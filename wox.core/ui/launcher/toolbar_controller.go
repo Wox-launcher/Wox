@@ -19,6 +19,8 @@ type toolbarController struct {
 	writeClipboard        func(string) error
 	showFullMessage       func(string) bool
 	openSettings          func(context.Context, common.SettingWindowContext) error
+	openQuery             func(string) error
+	emptyQuery            func() bool
 	sessionID             string
 	lifecycleCtx          context.Context
 	runOnUI               func(string, func()) error
@@ -39,6 +41,16 @@ func (a *App) bindToolbar() {
 	c := &a.toolbar
 	c.services = a.services
 	c.openSettings = a.OpenSetting
+	c.openQuery = func(text string) error {
+		a.setQuery(newInputQuery(text))
+		return a.sendCurrentQuery()
+	}
+	c.emptyQuery = func() bool {
+		query := a.querySession.query
+		return !a.show.HideQueryBox && !a.show.HideToolbar && !a.isPreviewFullscreen() &&
+			query.QueryType != "selection" && query.QueryHint == nil && len(query.QueryScope.Plugins) == 0 &&
+			a.querySession.editor != nil && a.querySession.editor.State().Text == ""
+	}
 	c.writeClipboard = func(text string) error { return a.window.WriteClipboardText(text) }
 	c.showFullMessage = func(text string) bool { return notifier.ShowToast(notifier.Toast{Message: text, Persistent: true}) }
 	c.sessionID = a.sessionID

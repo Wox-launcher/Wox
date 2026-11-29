@@ -46,17 +46,19 @@ func normalizeToolbarHotkey(hotkey string) string {
 }
 
 type toolbarMessage struct {
-	IsCurrent     func() bool
-	ID            string                 `json:"Id"`
-	Title         string                 `json:"Title"`
-	Icon          woxImage               `json:"Icon"`
-	Progress      *int                   `json:"Progress"`
-	Indeterminate bool                   `json:"Indeterminate"`
-	Actions       []toolbarMessageAction `json:"Actions"`
-	System        bool
+	IsCurrent          func() bool
+	ID                 string                 `json:"Id"`
+	Title              string                 `json:"Title"`
+	Icon               woxImage               `json:"Icon"`
+	Progress           *int                   `json:"Progress"`
+	Indeterminate      bool                   `json:"Indeterminate"`
+	Actions            []toolbarMessageAction `json:"Actions"`
+	System             bool
+	EmptyQueryFallback bool
 }
 
 type toolbarMessageAction struct {
+	QueryText              string
 	SettingsPath           string
 	SettingsParam          string
 	ID                     string            `json:"Id"`
@@ -78,6 +80,9 @@ type systemToolbarEntry struct {
 func (a *toolbarController) effectiveSystemToolbarMessage() *toolbarMessage {
 	var selected *systemToolbarEntry
 	for _, entry := range a.systemMessages {
+		if entry.message.EmptyQueryFallback && (a.emptyQuery == nil || !a.emptyQuery() || a.activePluginToolbarMessage() != nil) {
+			continue
+		}
 		if selected == nil || entry.priority > selected.priority || (entry.priority == selected.priority && entry.revision > selected.revision) {
 			selected = entry
 		}
@@ -92,6 +97,11 @@ func (a *toolbarController) effectiveToolbarMessage() *toolbarMessage {
 	if message := a.effectiveSystemToolbarMessage(); message != nil {
 		return message
 	}
+	return a.activePluginToolbarMessage()
+}
+
+// activePluginToolbarMessage excludes messages that no longer own the current plugin query.
+func (a *toolbarController) activePluginToolbarMessage() *toolbarMessage {
 	if a.toolbarMsg != nil && (a.toolbarMsg.IsCurrent == nil || a.toolbarMsg.IsCurrent()) {
 		return a.toolbarMsg
 	}
@@ -104,6 +114,7 @@ func (a *toolbarController) applySystemToolbarMessage(message toolbarMessage, pr
 		return
 	}
 	before := a.effectiveToolbarMessage()
+	message.System = true
 	if a.systemMessages == nil {
 		a.systemMessages = make(map[string]*systemToolbarEntry)
 	}
@@ -164,17 +175,18 @@ func (a *toolbarController) systemToolbarMessageChanged(before *toolbarMessage) 
 }
 
 func (a *toolbarController) applyToolbarMessage(message toolbarMessage) {
-	if a.effectiveSystemToolbarMessage() != nil {
+	before := a.effectiveToolbarMessage()
+	if before != nil && before.System && !before.EmptyQueryFallback {
 		a.toolbarMsg = &message
 		a.toolbarRevision++
 		_ = a.window().Invalidate()
 		return
 	}
-	wasVisible := a.effectiveToolbarMessage() != nil
-	if a.actions.actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeToolbar && (a.toolbarMsg == nil || a.toolbarMsg.ID != message.ID) {
-		a.actions.hideActionPanel()
-	}
-	if a.toolbarMsg == nil || a.toolbarMsg.ID != message.ID {
+	wasVisible := before != nil
+	if before == nil || before.System || before.ID != message.ID {
+		if a.actions.actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeToolbar {
+			a.actions.hideActionPanel()
+		}
 		a.messageTruncated = false
 	}
 	a.toolbarRevision++
@@ -270,40 +282,57 @@ func (a *App) showFullToolbarMessage() {
 }
 
 func (a *toolbarController) onToolbarKey(event woxui.KeyEvent) bool {
-	if a.effectiveSystemToolbarMessage() != nil {
-		return false
-	}
-	message := a.toolbarMsg
-	panelVisible := a.actions.actionPanel
-	if message == nil || panelVisible {
-		return false
-	}
-	if event.Key == woxui.KeyEnter && event.Modifiers == 0 {
+	message := a.effectiveToolbarMessage()
+	if message == nil || message.System || a.actions.actionPanel || (event.Key == woxui.KeyEnter && event.Modifiers == 0) {
 		return false
 	}
 	for _, action := range message.Actions {
 		if hotkeyMatches(action.Hotkey, event) {
-			a.activateToolbarAction(action)
+			a.activateToolbarActionForMessage(message.ID, action.ID)
 			return true
 		}
 	}
 	return false
 }
 
-func (a *toolbarController) activateToolbarAction(action toolbarMessageAction) {
-	message := a.toolbarMsg
-	if message == nil {
+// activateToolbarActionForMessage resolves the action against the current visible message.
+func (a *toolbarController) activateToolbarActionForMessage(messageID, actionID string) {
+	message := a.effectiveToolbarMessage()
+	if message == nil || message.ID != messageID || messageID == "" || actionID == "" {
 		return
 	}
-	a.activateToolbarActionForMessage(message.ID, action)
+	for _, action := range message.Actions {
+		if action.ID == actionID {
+			if message.System {
+				a.activateSystemToolbarAction(action)
+			} else {
+				a.activatePluginToolbarAction(messageID, action)
+			}
+			return
+		}
+	}
 }
 
-// activateToolbarActionForMessage prevents a refreshed toolbar from executing an action from an older panel snapshot.
-func (a *toolbarController) activateToolbarActionForMessage(messageID string, action toolbarMessageAction) {
-	message := a.toolbarMsg
-	if message == nil || message.ID != messageID || messageID == "" || action.ID == "" {
+// activateSystemToolbarAction routes pointer and keyboard actions through the same launcher commands.
+func (a *toolbarController) activateSystemToolbarAction(action toolbarMessageAction) {
+	a.actions.hideActionPanel()
+	if action.QueryText != "" {
+		if err := a.openQuery(action.QueryText); err != nil {
+			util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open toolbar query: %v", err))
+		}
 		return
 	}
+	if action.SettingsPath != "" {
+		util.Go(a.lifecycleCtx, "open toolbar settings", func() {
+			if err := a.openSettings(a.lifecycleCtx, common.SettingWindowContext{Path: action.SettingsPath, Param: action.SettingsParam}); err != nil {
+				util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open toolbar settings: %v", err))
+			}
+		})
+	}
+}
+
+// activatePluginToolbarAction executes a plugin action using the existing ownership checks.
+func (a *toolbarController) activatePluginToolbarAction(messageID string, action toolbarMessageAction) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err := a.services.ExecuteToolbarMessageAction(ctx, a.sessionID, messageID, action.ID)
 	cancel()

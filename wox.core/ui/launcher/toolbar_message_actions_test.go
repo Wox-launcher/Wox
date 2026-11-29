@@ -67,6 +67,59 @@ func TestFallbackToolbarActionOpensMainHotkeySettings(t *testing.T) {
 	}
 }
 
+// TestEmptyQueryToolbarFallback uses the same status menu shortcut as other actionable toolbar messages.
+func TestEmptyQueryToolbarFallback(t *testing.T) {
+	app := bindTestApp(&App{lifecycleCtx: t.Context(), querySession: queryController{editor: woxui.NewTextEditor("")}})
+	openedQuery := ""
+	app.toolbar.openQuery = func(text string) error {
+		openedQuery = text
+		return nil
+	}
+	message := fromSystemToolbarMessage(common.SystemToolbarMsg{
+		Id: "doctor", Title: "Permission required", EmptyQueryFallback: true,
+		Actions: []common.SystemToolbarAction{{Id: "open-doctor", Name: "Fix", QueryText: "doctor "}},
+	})
+	app.toolbar.applySystemToolbarMessage(message, common.SystemToolbarPriorityFallback, 0)
+	shortcut, ok := woxui.ParseHotkey(primaryHotkey("t"))
+	if !ok {
+		t.Fatal("invalid toolbar shortcut")
+	}
+	shortcutEvent := woxui.KeyEvent{Key: shortcut.Key, Modifiers: shortcut.Modifiers, Down: true}
+	enter := woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}
+	entries := app.toolbarActionPanelEntries()
+	if len(entries) == 0 || entries[0].ToolbarMessageAction.ID != "open-doctor" || app.toolbar.onToolbarKey(enter) {
+		t.Fatalf("unexpected toolbar actions: %+v", entries)
+	}
+
+	app.querySession.editor.SetText("search", false)
+	if app.toolbar.effectiveToolbarMessage() != nil || app.actions.onActionKey(shortcutEvent) {
+		t.Fatal("Doctor is active during a query")
+	}
+	app.activateActionPanelEntry(entries[0])
+	if openedQuery != "" {
+		t.Fatal("an action from a hidden Doctor message ran")
+	}
+	app.querySession.editor.SetText("", false)
+	app.toolbar.applyToolbarMessage(toolbarMessage{ID: "plugin", Title: "Plugin status"})
+	if active := app.toolbar.effectiveToolbarMessage(); active == nil || active.ID != "plugin" || app.actions.onActionKey(shortcutEvent) {
+		t.Fatalf("Doctor overrode plugin status: %+v", active)
+	}
+	app.toolbar.clearToolbarMessageByID("plugin")
+	app.toolbar.applySystemToolbarMessage(toolbarMessage{ID: "higher", Title: "System warning"}, common.SystemToolbarPriorityWarning, 0)
+	if active := app.toolbar.effectiveToolbarMessage(); active == nil || active.ID != "higher" {
+		t.Fatalf("Doctor overrode another system warning: %+v", active)
+	}
+	app.toolbar.clearSystemToolbarMessage("higher")
+	if !app.actions.onActionKey(shortcutEvent) || app.actions.actionPanelPurpose != actionPanelPurposeToolbar ||
+		!app.actions.onActionKey(enter) || openedQuery != "doctor " || app.actions.actionPanel {
+		t.Fatalf("toolbar action opened %q", openedQuery)
+	}
+	app.toolbar.clearSystemToolbarMessage("doctor")
+	if app.toolbar.effectiveToolbarMessage() != nil || app.actions.onActionKey(shortcutEvent) {
+		t.Fatal("cleared Doctor notice is still active")
+	}
+}
+
 func TestFocusRequestedHotkeySetting(t *testing.T) {
 	app := bindTestApp(&App{hotkeySettings: newHotkeySettingsController(CommonDeps{})})
 	form := newHotkeySettingsForm(settingsData{})
