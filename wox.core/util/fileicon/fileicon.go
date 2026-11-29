@@ -11,7 +11,7 @@ import (
 
 // All native icon caches share a version so conversion fixes also invalidate
 // file-type and Shell fallbacks, not just icons extracted from individual files.
-const fileIconCacheVersion = "v6"
+const fileIconCacheVersion = "v7"
 const fileIconPathCachePrefix = "fileicon_" + fileIconCacheVersion + "_"
 
 // GetFileIconByPath returns the default list-size cached OS icon path for the given path.
