@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 
 	"wox/ai"
@@ -62,7 +63,11 @@ func (s *CoreServices) StartHotkeyRecording(ctx context.Context, sessionID strin
 			return contract.HotkeyRecordingCapability{}, err
 		}
 		if !granted {
-			_, _ = GetUIManager().PostOnHotkeyRecording(ctx, false, "", nil)
+			manager := GetUIManager()
+			_, _ = manager.PostOnHotkeyRecording(ctx, false, "", nil)
+			if slices.Contains(allowedKinds, "capsLockCombo") {
+				manager.showCapsLockPermissionToast(ctx)
+			}
 			util.GetLogger().Warn(ctx, "hotkey recording blocked: Accessibility permission is required")
 			return contract.HotkeyRecordingCapability{}, errors.New("i18n:ui_hotkey_accessibility_required")
 		}

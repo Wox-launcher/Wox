@@ -359,6 +359,13 @@ var (
 	capsLockComboState     = newCapsLockComboTracker()
 )
 
+// HasRegisteredCapsLockCombos reports whether any Caps Lock shortcut has subscribed to keyboard events.
+func HasRegisteredCapsLockCombos() bool {
+	capsLockComboMu.Lock()
+	defer capsLockComboMu.Unlock()
+	return capsLockComboListener != nil
+}
+
 type capsLockComboCallback struct {
 	callback                func()
 	canTriggerBeforeRelease func() bool
