@@ -387,17 +387,19 @@ type ToastMsg struct {
 type SystemToolbarPriority int
 
 const (
+	SystemToolbarPriorityFallback     SystemToolbarPriority = 0
 	SystemToolbarPriorityWarning      SystemToolbarPriority = 10
 	SystemToolbarPriorityConfirmation SystemToolbarPriority = 20
 )
 
-// SystemToolbarAction describes an internal settings action.
+// SystemToolbarAction navigates to a core setting or a launcher query.
 type SystemToolbarAction struct {
 	Id            string
 	Name          string
 	Icon          WoxImage
 	SettingsPath  string
 	SettingsParam string
+	QueryText     string
 }
 
 // SystemToolbarMsg describes a plugin-independent system message; zero duration stays until cleared.
@@ -408,4 +410,6 @@ type SystemToolbarMsg struct {
 	Priority       SystemToolbarPriority
 	DisplaySeconds int
 	Actions        []SystemToolbarAction
+	// EmptyQueryFallback only appears in an empty search box with no active plugin toolbar message.
+	EmptyQueryFallback bool
 }

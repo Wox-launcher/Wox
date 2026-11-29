@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"wox/ai"
@@ -74,6 +75,9 @@ type Manager struct {
 	autoQueryHistory             *autoQueryHistoryRecorder
 	aiProviders                  *util.HashMap[string, ai.Provider]
 	activeBrowserUrl             string // Active browser URL before Wox is activated.
+
+	doctorToolbarCheckMu       sync.Mutex
+	doctorToolbarCheckRevision atomic.Uint64
 
 	systemActionOnce        sync.Once
 	pinInQueryActionFn      func(context.Context, ActionContext)

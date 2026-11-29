@@ -806,13 +806,16 @@ func fromCoreToolbarMessage(message plugin.ToolbarMsgUI) toolbarMessage {
 	return toolbarMessage{ID: message.Id, Title: message.Title, Icon: fromCoreImage(message.Icon), Progress: message.Progress, Indeterminate: message.Indeterminate, Actions: actions}
 }
 
-// fromSystemToolbarMessage adapts internal settings actions without exposing them to plugins.
+// fromSystemToolbarMessage adapts core navigation actions without exposing them to plugins.
 func fromSystemToolbarMessage(message common.SystemToolbarMsg) toolbarMessage {
 	actions := make([]toolbarMessageAction, len(message.Actions))
 	for index, action := range message.Actions {
-		actions[index] = toolbarMessageAction{ID: action.Id, Name: action.Name, Icon: fromCoreImage(action.Icon), SettingsPath: action.SettingsPath, SettingsParam: action.SettingsParam, PreventHideAfterAction: true}
+		actions[index] = toolbarMessageAction{
+			ID: action.Id, Name: action.Name, Icon: fromCoreImage(action.Icon),
+			SettingsPath: action.SettingsPath, SettingsParam: action.SettingsParam, QueryText: action.QueryText, PreventHideAfterAction: true,
+		}
 	}
-	return toolbarMessage{ID: message.Id, Title: message.Title, Icon: fromCoreImage(message.Icon), Actions: actions, System: true}
+	return toolbarMessage{ID: message.Id, Title: message.Title, Icon: fromCoreImage(message.Icon), Actions: actions, System: true, EmptyQueryFallback: message.EmptyQueryFallback}
 }
 
 func fromCoreChatData(chat common.AIChatData) chatData {

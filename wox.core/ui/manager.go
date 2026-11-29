@@ -44,6 +44,7 @@ import (
 	"wox/util/keyboard"
 	"wox/util/osvariant"
 	"wox/util/overlay/confettioverlay"
+	"wox/util/permission"
 	"wox/util/processmemory"
 	"wox/util/screen"
 	"wox/util/selection"
@@ -657,6 +658,18 @@ func (m *Manager) registerWoxHotkeys(ctx context.Context, config corehotkey.WoxC
 	return err
 }
 
+// showCapsLockPermissionToast points users to the same authorization flow as onboarding.
+func (m *Manager) showCapsLockPermissionToast(ctx context.Context) {
+	m.ui.ShowToast(ctx, common.ToastMsg{
+		Text:           i18n.GetI18nManager().TranslateWox(ctx, "i18n:ui_hotkey_caps_lock_permission_required"),
+		Icon:           icons.Get(icons.StatusWarning).String(),
+		DisplaySeconds: 8,
+		Action: &common.ToastAction{Name: "i18n:plugin_sys_open_system_settings", Action: func(ctx context.Context) {
+			m.ui.OpenMacOSPermissionFlow(ctx, string(permission.MacOSPermissionAccessibility))
+		}},
+	})
+}
+
 // notifyResultHotkeyRegistrationFailure links the warning to the relevant settings table.
 func (m *Manager) notifyResultHotkeyRegistrationFailure(ctx context.Context) {
 	m.ui.ShowToast(ctx, common.ToastMsg{
@@ -1216,6 +1229,9 @@ func (m *Manager) PostOnShow(ctx context.Context) {
 
 	analytics.TrackUIOpened(ctx)
 	m.showMainHotkeyToolbarWarning(ctx)
+	if isPrimary {
+		m.refreshDoctorToolbar(ctx)
+	}
 
 	if m.pendingStartupToast != nil {
 		logger.Info(ctx, "showing pending startup toast")
@@ -1264,8 +1280,7 @@ func (m *Manager) PostOnQueryBoxFocus(ctx context.Context) {
 
 func (m *Manager) PostOnHide(ctx context.Context) {
 	sessionID := util.GetContextSessionId(ctx)
-	m.cancelSessionQuery(sessionID)
-	// Update cached visibility state
+	// Keep the current query running so a continued session can show results received while hidden.
 	if impl, ok := m.ui.(*uiImpl); ok {
 		impl.sessionMu.Lock()
 		if impl.sessionVisible == nil {

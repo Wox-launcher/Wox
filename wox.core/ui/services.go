@@ -206,6 +206,9 @@ func (s *CoreServices) StartQuery(ctx context.Context, request contract.QueryReq
 		return errors.New("query session and query id are required")
 	}
 	ctx = s.BeginSessionQuery(ctx, request.SessionID, request.Query.QueryId)
+	if request.Query.IsEmpty() {
+		GetUIManager().refreshDoctorToolbar(ctx)
+	}
 	util.Go(ctx, "handle typed UI query", func() {
 		runUIQuery(ctx, request, view)
 	})
@@ -218,6 +221,7 @@ func (s *CoreServices) QueryMRU(ctx context.Context, sessionID string, queryID s
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	GetUIManager().refreshDoctorToolbar(ctx)
 	results := plugin.GetPluginManager().QueryMRU(ctx, sessionID, queryID)
 	logger.Info(ctx, fmt.Sprintf("found %d MRU results from UI", len(results)))
 	return results, nil

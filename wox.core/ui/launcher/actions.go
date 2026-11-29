@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"wox/common"
 	"wox/common/icons"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -852,18 +851,7 @@ func (a *App) activateActionPanelEntry(entry actionPanelEntry) {
 		return
 	}
 	if entry.Source == actionPanelSourceToolbar {
-		message := a.toolbar.effectiveToolbarMessage()
-		if message != nil && message.System && message.ID == entry.ToolbarMessageID && entry.ToolbarMessageAction.SettingsPath != "" {
-			a.actions.hideActionPanel()
-			action := entry.ToolbarMessageAction
-			util.Go(a.lifecycleCtx, "open toolbar settings", func() {
-				if err := a.toolbar.openSettings(a.lifecycleCtx, common.SettingWindowContext{Path: action.SettingsPath, Param: action.SettingsParam}); err != nil {
-					util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open toolbar settings: %v", err))
-				}
-			})
-			return
-		}
-		a.toolbar.activateToolbarActionForMessage(entry.ToolbarMessageID, entry.ToolbarMessageAction)
+		a.toolbar.activateToolbarActionForMessage(entry.ToolbarMessageID, entry.ToolbarMessageAction.ID)
 		return
 	}
 	a.activateAction(entry.ResultIndex, entry.ActionIndex)

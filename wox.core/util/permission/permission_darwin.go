@@ -8,6 +8,10 @@ package permission
 // #import <Foundation/Foundation.h>
 // #include <stdlib.h>
 //
+// static NSOperatingSystemVersion permissionOperatingSystemVersion(void) {
+//     return [[NSProcessInfo processInfo] operatingSystemVersion];
+// }
+//
 // bool hasAccessibilityPermission() {
 //     NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @NO};
 //     return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
@@ -60,6 +64,10 @@ var macOSPermissionProbeCache struct {
 
 func init() {
 	probeMacOSPermissionStatusPlatform = probeMacOSPermissionStatusInFreshProcess
+	macOSPermissionOperatingSystemVersion = func() (major, minor int) {
+		version := C.permissionOperatingSystemVersion()
+		return int(version.majorVersion), int(version.minorVersion)
+	}
 }
 
 func HasAccessibilityPermission(ctx context.Context) bool {
