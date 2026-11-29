@@ -12,6 +12,18 @@ var probeMacOSPermissionStatusPlatform = func(ctx context.Context) (MacOSPermiss
 	return GetMacOSPermissionStatusDirect(ctx), nil
 }
 
+var macOSPermissionOperatingSystemVersion = func() (major, minor int) { return 0, 0 }
+
+// MacOSUsesDeviceControlAndDataAccess reports whether macOS uses that name for the combined privacy setting.
+func MacOSUsesDeviceControlAndDataAccess() bool {
+	return macOSVersionUsesDeviceControlAndDataAccess(macOSPermissionOperatingSystemVersion())
+}
+
+func macOSVersionUsesDeviceControlAndDataAccess(major, minor int) bool {
+	// macOS 27 introduced the combined setting and 27.3 split it again.
+	return major == 27 && minor < 3
+}
+
 type MacOSPermissionType string
 
 const (

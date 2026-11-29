@@ -13,6 +13,7 @@ import (
 	"wox/setting"
 	"wox/updater"
 	"wox/util"
+	"wox/util/hotkey"
 	"wox/util/permission"
 	"wox/util/shell"
 )
@@ -68,7 +69,10 @@ func RunDoctorChecks(ctx context.Context) []DoctorCheckResult {
 			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to run isolated macOS permission probe for Doctor: %s", err.Error()))
 			permissionStatus = permission.GetMacOSPermissionStatusDirect(ctx)
 		}
-		results = append(results, checkAccessibilityPermission(ctx, permissionStatus.Accessibility == permission.MacOSPermissionGranted))
+		hasAccessibility := permissionStatus.Accessibility == permission.MacOSPermissionGranted
+		results = append(results, checkAccessibilityPermission(
+			hasAccessibility, hotkey.HasRegisteredCapsLockCombos(), permission.MacOSUsesDeviceControlAndDataAccess(),
+		))
 	}
 	if result, ok := checkGnomeTrayIndicator(ctx); ok {
 		results = append(results, result)
@@ -150,9 +154,8 @@ func checkTriggerKeywordConflicts(ctx context.Context) DoctorCheckResult {
 }
 
 func translateDoctorCheckResult(ctx context.Context, result DoctorCheckResult) DoctorCheckResult {
-	// Bug fix: doctor checks are consumed by both plugin query results and the /doctor/check API.
-	// The query-result path can resolve i18n keys later, but the toolbar renders API descriptions
-	// directly, so normalize every user-visible doctor field before returning the shared result.
+	// The query can resolve i18n keys later, but the toolbar also reads these
+	// descriptions directly from the check results.
 	result.Name = translateDoctorCheckText(ctx, result.Name)
 	result.Description = translateDoctorCheckText(ctx, result.Description)
 	result.ActionName = translateDoctorCheckText(ctx, result.ActionName)
@@ -236,14 +239,30 @@ func checkWoxVersion(ctx context.Context) DoctorCheckResult {
 	}
 }
 
-func checkAccessibilityPermission(ctx context.Context, hasPermission bool) DoctorCheckResult {
+// checkAccessibilityPermission describes the shortcut failure when a Caps Lock binding depends on this permission.
+func checkAccessibilityPermission(hasPermission, hasCapsLockCombos, usesCombinedSetting bool) DoctorCheckResult {
+	name := "i18n:plugin_doctor_accessibility"
+	grantedDescription := "i18n:plugin_doctor_accessibility_granted"
+	if usesCombinedSetting {
+		name = "i18n:plugin_doctor_device_control_and_data_access"
+		grantedDescription = "i18n:plugin_doctor_device_control_and_data_access_granted"
+	}
+
 	if !hasPermission {
+		description := "i18n:plugin_doctor_accessibility_required"
+		if hasCapsLockCombos {
+			description = "i18n:ui_hotkey_caps_lock_permission_required"
+		}
+		actionName := "i18n:plugin_doctor_accessibility_open_settings"
+		if hasCapsLockCombos || usesCombinedSetting {
+			actionName = "i18n:plugin_sys_open_system_settings"
+		}
 		return DoctorCheckResult{
-			Name:        "i18n:plugin_doctor_accessibility",
+			Name:        name,
 			Type:        DoctorCheckAccessibility,
 			Passed:      false,
-			Description: "i18n:plugin_doctor_accessibility_required",
-			ActionName:  "i18n:plugin_doctor_accessibility_open_settings",
+			Description: description,
+			ActionName:  actionName,
 			Action: func(ctx context.Context, actionContext ActionContext) {
 				GetPluginManager().GetUI().OpenMacOSPermissionFlow(ctx, string(permission.MacOSPermissionAccessibility))
 			},
@@ -251,10 +270,10 @@ func checkAccessibilityPermission(ctx context.Context, hasPermission bool) Docto
 	}
 
 	return DoctorCheckResult{
-		Name:        "i18n:plugin_doctor_accessibility",
+		Name:        name,
 		Type:        DoctorCheckAccessibility,
 		Passed:      hasPermission,
-		Description: "i18n:plugin_doctor_accessibility_granted",
+		Description: grantedDescription,
 		ActionName:  "",
 		Action: func(ctx context.Context, actionContext ActionContext) {
 		},

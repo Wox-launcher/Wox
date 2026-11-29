@@ -2,14 +2,19 @@ package system
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"wox/common"
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/setting"
+	"wox/util"
 )
 
 var doctorIcon = icons.Get(icons.PluginDoctor)
+var doctorCheckReminderMu sync.Mutex
 
 type doctorCommand string
 
@@ -104,27 +109,22 @@ func (r *DoctorPlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 			},
 		}
 
-		// For non-passed checks, add an Ignore or Unignore action so the user
-		// can suppress recurring warnings without fixing the underlying issue.
-		// Ignored checks remain visible here so they can be restored later.
 		if !check.Passed {
+			name, icon := "i18n:plugin_doctor_ignore", icons.Get(icons.ActionHide)
 			if check.Ignored {
-				actions = append(actions, plugin.QueryResultAction{
-					Name: "i18n:plugin_doctor_unignore",
-					Icon: icons.Get(icons.ActionPreview),
-					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						toggleDoctorCheckIgnored(ctx, string(check.Type), false)
-					},
-				})
-			} else {
-				actions = append(actions, plugin.QueryResultAction{
-					Name: "i18n:plugin_doctor_ignore",
-					Icon: icons.Get(icons.ActionHide),
-					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						toggleDoctorCheckIgnored(ctx, string(check.Type), true)
-					},
-				})
+				name, icon = "i18n:plugin_doctor_unignore", icons.Get(icons.ActionPreview)
 			}
+			actions = append(actions, plugin.QueryResultAction{
+				Name: name, Icon: icon, PreventHideAfterAction: true,
+				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+					if err := setDoctorCheckIgnored(ctx, check.Type, !check.Ignored); err != nil {
+						util.GetLogger().Error(ctx, fmt.Sprintf("save Doctor reminder for %s: %v", check.Type, err))
+						return
+					}
+					plugin.GetPluginManager().RefreshDoctorToolbar(ctx)
+					r.api.RefreshQuery(ctx, plugin.RefreshQueryParam{SelectedResultId: actionContext.ResultId})
+				},
+			})
 		}
 
 		result := plugin.QueryResult{
@@ -133,6 +133,9 @@ func (r *DoctorPlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 			IdentityKey: string(check.Type),
 			Icon:        icon,
 			Actions:     actions,
+		}
+		if check.Ignored {
+			result.Tails = plugin.NewQueryResultTailTexts("i18n:plugin_doctor_toolbar_reminder_disabled")
 		}
 
 		results = append(results, result)
@@ -149,28 +152,20 @@ func doctorQueryCommand(query plugin.Query) doctorCommand {
 	return doctorCommand(strings.TrimSpace(query.Search))
 }
 
-// toggleDoctorCheckIgnored adds or removes a doctor check type from the
-// IgnoredDoctorChecks setting. When ignored is true the check is added;
-// when false it is removed.
-func toggleDoctorCheckIgnored(ctx context.Context, checkType string, ignored bool) {
-	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
-	current := woxSetting.IgnoredDoctorChecks.Get()
+// setDoctorCheckIgnored updates only the selected check and leaves Doctor's readers with an immutable snapshot.
+func setDoctorCheckIgnored(ctx context.Context, checkType plugin.DoctorCheckType, ignored bool) error {
+	doctorCheckReminderMu.Lock()
+	defer doctorCheckReminderMu.Unlock()
 
+	reminders := setting.GetSettingManager().GetWoxSetting(ctx).IgnoredDoctorChecks
+	current := reminders.Get()
+	key := string(checkType)
+	if slices.Contains(current, key) == ignored {
+		return nil
+	}
+	next := slices.Clone(current)
 	if ignored {
-		for _, t := range current {
-			if t == checkType {
-				return
-			}
-		}
-		_ = woxSetting.IgnoredDoctorChecks.Set(append(current, checkType))
-		return
+		return reminders.Set(append(next, key))
 	}
-
-	filtered := current[:0]
-	for _, t := range current {
-		if t != checkType {
-			filtered = append(filtered, t)
-		}
-	}
-	_ = woxSetting.IgnoredDoctorChecks.Set(filtered)
+	return reminders.Set(slices.DeleteFunc(next, func(existing string) bool { return existing == key }))
 }
