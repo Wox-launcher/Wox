@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"wox/cloudsync"
 	corehotkey "wox/hotkey"
 	"wox/plugin"
@@ -17,8 +18,10 @@ func updateLocalHotkeySetting(ctx context.Context, settings *setting.WoxSetting,
 	var saveErr error
 	switch key {
 	case "MainHotkey":
-		if value != settings.MainHotkey.Get() {
-			if err := GetUIManager().RegisterMainHotkey(ctx, value); err != nil {
+		manager := GetUIManager()
+		// Re-recording the configured shortcut can recover a failed native binding.
+		if value != settings.MainHotkey.Get() || (strings.TrimSpace(value) != "" && !manager.hotkeyService.IsRegistered(corehotkey.SourceMain, "main")) {
+			if err := manager.RegisterMainHotkey(ctx, value); err != nil {
 				return err
 			}
 		}

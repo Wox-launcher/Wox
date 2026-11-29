@@ -263,7 +263,14 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			hotkeyBlocked = presentation.Error || (snapshot.general.Data.MainHotkeyRegistrationFailed && presentation.Value == snapshot.general.Data.MainHotkey)
 			hotkeyRecording = true
 		} else if hotkeyError {
-			hotkeyStatus = c.language.translate(firstNonEmpty(snapshot.general.Data.MainHotkeyRegistrationError, "i18n:ui_hotkey_registration_failed"))
+			registrationError := snapshot.general.Data.MainHotkeyRegistrationError
+			switch registrationError {
+			case "", "i18n:ui_hotkey_registration_failed":
+				registrationError = "i18n:onboarding_hotkey_registration_failed"
+			case "i18n:ui_hotkey_conflict_system":
+				registrationError = "i18n:onboarding_migrate_hotkey_next"
+			}
+			hotkeyStatus = c.language.translate(registrationError)
 		}
 		mainHotkeyLabels = formatHotkeyLabels(mainHotkey)
 		selectionHotkeyLabels = formatHotkeyLabels(snapshot.hotkey.Form.values["SelectionHotkey"])

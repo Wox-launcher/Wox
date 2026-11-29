@@ -296,8 +296,11 @@ func (c *hotkeyRecordingController) applyRecordedHotkey(payload recordedHotkeyPa
 		return nil
 	}
 	if canonical == state.display && !state.statusError {
-		util.GetLogger().Info(state.diagnosticCtx, "hotkey UI candidate ignored: reason=unchanged")
-		return nil
+		// Recording the displayed main shortcut retries a failed registration.
+		if state.persistKey != "MainHotkey" || !c.generalSettings().Data().MainHotkeyRegistrationFailed {
+			util.GetLogger().Info(state.diagnosticCtx, "hotkey UI candidate ignored: reason=unchanged")
+			return nil
+		}
 	}
 	if state.persistKey == "ActionPanelHotkey" || state.persistKey == "RefinementHotkey" {
 		if conflict := c.inAppHotkeyConflict(state.persistKey, canonical); conflict != "" {

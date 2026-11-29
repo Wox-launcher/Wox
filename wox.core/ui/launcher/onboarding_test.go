@@ -344,7 +344,7 @@ func (s *blockingMigrationHotkeyServices) UpdateGeneralSetting(context.Context, 
 
 type currentMainHotkeyServices struct {
 	contract.Services
-	saved string
+	saved chan string
 }
 
 func (s *currentMainHotkeyServices) CheckHotkeyAvailability(context.Context, string, string) (contract.HotkeyAvailability, error) {
@@ -352,35 +352,56 @@ func (s *currentMainHotkeyServices) CheckHotkeyAvailability(context.Context, str
 }
 
 func (s *currentMainHotkeyServices) UpdateGeneralSetting(_ context.Context, _, key, value string) error {
-	s.saved = key + "=" + value
+	s.saved <- key + "=" + value
 	return nil
 }
 
-func TestRecordingTheCurrentMainHotkeyIsNotASelfConflict(t *testing.T) {
-	services := &currentMainHotkeyServices{}
+func (s *currentMainHotkeyServices) StopHotkeyRecording(context.Context, string) error {
+	return nil
+}
+
+func TestOnboardingCanRecordTheSameMainHotkeyAfterRegistrationFailure(t *testing.T) {
+	services := &currentMainHotkeyServices{saved: make(chan string, 1)}
+	const hotkey = "alt+space"
 	form := newFormFieldsState(
 		[]formDefinition{{Type: "hotkey", Value: formDefinitionValue{Key: "MainHotkey"}}},
-		map[string]string{"MainHotkey": "ctrl+shift+space"},
+		map[string]string{"MainHotkey": hotkey},
 		true,
 	)
 	app := bindTestApp(&App{
 		services:        services,
 		onboarding:      onboardingController{open: true},
-		lifecycleCtx:    context.Background(),
+		lifecycleCtx:    t.Context(),
 		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
 		hotkeySettings:  newHotkeySettingsController(CommonDeps{}),
-		pluginSettings:  newPluginSettingsController(CommonDeps{}),
-		language:        languageCatalog{translations: map[string]string{"ui_hotkey_conflict_main": "used by the main hotkey"}},
 	})
-	app.generalSettings.ApplyData(settingsData{MainHotkey: "alt+space"})
+	app.generalSettings.ApplyData(settingsData{MainHotkey: hotkey, MainHotkeyRegistrationFailed: true})
 	app.hotkeySettings.SetForm(&form)
-	state := &hotkeyRecordingState{
-		diagnosticCtx: context.Background(), target: app.hotkeySettings.Form(), persistKey: "MainHotkey",
+	uiUpdates := make(chan func(), 2)
+	app.hotkeyRecording.runOnUI = func(_ string, update func()) error {
+		uiUpdates <- update
+		return nil
 	}
-	app.hotkeyRecording.SetRecording(state)
-	app.hotkeyRecording.checkRecordedHotkey(state, "alt+space")
-	if form.values["MainHotkey"] != "alt+space" || state.statusError || state.status == "used by the main hotkey" {
-		t.Fatalf("value=%q error=%v status=%q", form.values["MainHotkey"], state.statusError, state.status)
+	app.hotkeyRecording.SetRecording(&hotkeyRecordingState{
+		diagnosticCtx: t.Context(), target: &form, idPrefix: "hotkey-settings", persistKey: "MainHotkey",
+		display: hotkey, allowed: map[string]bool{"normalCombo": true},
+	})
+	if err := app.hotkeyRecording.applyRecordedHotkey(recordedHotkeyPayload{Hotkey: hotkey, Kind: "normalCombo"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"availability check", "save"} {
+		select {
+		case update := <-uiUpdates:
+			update()
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for hotkey %s", operation)
+		}
+	}
+	if got := <-services.saved; got != "MainHotkey="+hotkey {
+		t.Fatalf("saved %q, want the original main hotkey", got)
+	}
+	if data := app.generalSettings.Data(); data.MainHotkeyRegistrationFailed || data.MainHotkey != hotkey {
+		t.Fatalf("main hotkey = %q, registration failed = %t", data.MainHotkey, data.MainHotkeyRegistrationFailed)
 	}
 }
 
