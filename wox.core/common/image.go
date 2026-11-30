@@ -127,6 +127,8 @@ const (
 	WoxImageTypeUrl          = "url"
 	WoxImageTypeTheme        = "theme"
 	WoxImageTypeFileIcon     = "fileicon" // system associated file icon for given file absolute path
+	// Core-only lazy source, resolved before reaching a renderer or plugin SDK.
+	WoxImageTypeFileTypeIcon = "filetypeicon"
 	WoxImageTypeLazyLoad     = "lazyloadimage"
 )
 
@@ -828,6 +830,19 @@ func NewWoxImageFileIcon(filePath string) WoxImage {
 	}
 }
 
+// NewWoxImageFileTypeIcon identifies shared type artwork without probing a file.
+// This source stays inside core's lazy image store, not the plugin image API.
+func NewWoxImageFileTypeIcon(extension string) WoxImage {
+	extension = strings.ToLower(strings.TrimSpace(extension))
+	if extension == "" {
+		// An empty ImageData is rejected by lazy token registration.
+		extension = ".__unknown"
+	} else if !strings.HasPrefix(extension, ".") {
+		extension = "." + extension
+	}
+	return WoxImage{ImageType: WoxImageTypeFileTypeIcon, ImageData: extension}
+}
+
 func NewWoxImageBase64(data string) WoxImage {
 	return WoxImage{
 		ImageType: WoxImageTypeBase64,
@@ -1082,10 +1097,10 @@ func convertIconWithSize(ctx context.Context, image WoxImage, pluginDirectory st
 
 	// Defer before calling the OS: resolving every app's file icon can block a
 	// whole grid even when the extracted raster is too small for the lazy probe.
-	if allowLazy && size >= ResultGridIconSize && image.ImageType == WoxImageTypeFileIcon {
+	if allowLazy && (image.ImageType == WoxImageTypeFileTypeIcon || (size >= ResultGridIconSize && image.ImageType == WoxImageTypeFileIcon)) {
 		newImage = NewWoxImageLazyLoadCandidate(image, size)
 		timing.Lazy = true
-		timing.LazyReason = "grid_file_icon"
+		timing.LazyReason = "native_icon"
 		timing.TotalCost = util.GetSystemTimestamp() - convertStart
 		timing.TotalCostUs = time.Since(convertTimingStart).Microseconds()
 		timing.OutputType = newImage.ImageType
@@ -1220,7 +1235,7 @@ func convertIconWithSizeFast(ctx context.Context, image WoxImage, pluginDirector
 		size = ResultListIconSize
 	}
 
-	if allowLazy && size >= ResultGridIconSize && image.ImageType == WoxImageTypeFileIcon {
+	if allowLazy && (image.ImageType == WoxImageTypeFileTypeIcon || (size >= ResultGridIconSize && image.ImageType == WoxImageTypeFileIcon)) {
 		return NewWoxImageLazyLoadCandidate(image, size)
 	}
 
@@ -1664,6 +1679,12 @@ func ConvertFileIconToAbsolutePath(ctx context.Context, image WoxImage) (newImag
 
 func ConvertFileIconToAbsolutePathWithSize(ctx context.Context, image WoxImage, size int) (newImage WoxImage) {
 	newImage = image
+	if image.ImageType == WoxImageTypeFileTypeIcon {
+		if absPath, err := fileicon.GetFileTypeIconWithSize(ctx, image.ImageData, size); err == nil {
+			return NewWoxImageAbsolutePath(absPath)
+		}
+		return imageThumbnailPlaceholder
+	}
 
 	if image.ImageType == WoxImageTypeFileIcon {
 		absPath, err := fileicon.GetFileIconByPathWithSize(ctx, image.ImageData, size)

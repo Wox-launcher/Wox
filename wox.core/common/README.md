@@ -10,6 +10,14 @@ a nil `image.Image`, so optional icons can safely fall back without hiding a nil
 `*image.RGBA` inside the interface. Existing conversion methods keep their remote
 fetch behavior and default to the light icon color.
 
+File Search's `filetypeicon` is a core-only lazy source keyed by extension.
+It is held in the backend's lazy image store and resolved to an absolute image
+before rendering; it is not an additional SDK image type. With `AllowLazy`, type
+sources are deferred at list and grid sizes. Per-file artwork and thumbnail
+sources retain their own identities. Native extraction, like remote downloads,
+runs outside the plugin artifact lock, with generation checks before and after
+resolution so stale work cannot publish into a new plugin cache generation.
+
 ## Status colors
 
 `SuccessColor`, `WarningColor`, `WarningTextColor`, and `ErrorColor` are optional

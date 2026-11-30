@@ -22,6 +22,10 @@ invalidates artwork from the previous association-resource implementation.
 
 Windows EXE, DLL and ICO search results retain lazy per-file extraction.
 Native file-resource extraction runs within the Wox process.
+File Search also defers ordinary type icons and image thumbnails. Type sources
+retain extension identity, so they reuse shared OS artwork rather than probing
+every source file. Built-in folder icons require no native extraction. macOS
+app-bundle sources use the same deferred per-file path.
 
 ## Cold-cache performance probes (Windows)
 
@@ -81,6 +85,12 @@ Optional empty files are fixtures, not valid documents for thumbnail testing.
 - `fileicon`: repeated `GetFileTypeIconWithSize` calls through the real disk
   cache, serialized COM worker, image conversion and PNG publication. There is
   no query-local type cache at this layer.
+- `query_icons_hydration`: resolves all unique deferred sources through
+  `common.ConvertPluginIcon`, including native extraction, crop/resize and
+  plugin artifact caching. It runs after each query phase and finishes before
+  the warm phase. This is a synthetic all-types batch, not viewport scheduling,
+  token registration or UI drawing. Query-return and hydration times are
+  separate; deferral removes the wait from queries, not the extraction work.
 
 Every caller processes the entire generated result set. `elapsed_ms` is batch
 wall time until all callers complete, not individual-request latency. A fresh
@@ -111,7 +121,10 @@ go test -tags=wox_fileicon_perf ./util/fileicon ./plugin/system/file_search -run
 
 Deterministic checks cover generated-type query deduplication, disk reuse across
 queries, size-specific caching, shared failure fallback, cancellation followed by
-retry.
+retry, and lazy containers returning without entering a blocked Shell reader.
+They also cover ordinary documents and thumbnails, and a new lazy query being
+polished while a previous icon is blocked inside Shell extraction. Native work
+must run outside the plugin image-cache artifact lock to keep this path responsive.
 `internal/fileiconperf.Simulator` also supports extension-specific delays,
 failures, an extraction-start notification and a release channel for future
 lifecycle tests. Active simulated extraction deliberately ignores cancellation,

@@ -20,6 +20,31 @@ func TestExecutableResultUsesLazyPerFileIcon(t *testing.T) {
 	}
 }
 
+// TestOrdinaryFileResultsDeferTypeIcons verifies query construction does no
+// filesystem work even for missing documents, images and extensionless files.
+func TestOrdinaryFileResultsDeferTypeIcons(t *testing.T) {
+	cache := map[string]common.WoxImage{}
+	for _, extension := range []string{".pdf", ".PDF", ".txt", ".png", ".svg", ""} {
+		path := filepath.Join(t.TempDir(), "missing"+extension)
+		diagnostics := &fileSearchQueryDiagnostics{}
+		icon := resolveFileSearchResultIcon(t.Context(), filesearch.SearchResult{Path: path}, cache, diagnostics)
+		payload, err := common.ParseWoxLazyLoadImagePayload(icon)
+		want := common.NewWoxImageFileTypeIcon(extension)
+		if extension == ".png" || extension == ".svg" {
+			want = common.NewWoxImageAbsolutePath(path)
+		}
+		if err != nil || payload.Source == nil || *payload.Source != want {
+			t.Fatalf("unexpected source: %+v (%v)", payload, err)
+		}
+		if diagnostics.statCount != 0 {
+			t.Fatal("query probed the file")
+		}
+	}
+	if len(cache) != 3 {
+		t.Fatalf("expected shared PDF, TXT and extensionless markers, got %d", len(cache))
+	}
+}
+
 // TestIconContainerResultsUseLazyPerFileIcons ensures existing ICO files bypass
 // thumbnails and DLL/ICO results never reuse another file's cached type artwork.
 func TestIconContainerResultsUseLazyPerFileIcons(t *testing.T) {
