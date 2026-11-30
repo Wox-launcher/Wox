@@ -26,6 +26,10 @@ File Search also defers ordinary type icons and image thumbnails. Type sources
 retain extension identity, so they reuse shared OS artwork rather than probing
 every source file. Built-in folder icons require no native extraction. macOS
 app-bundle sources use the same deferred per-file path.
+For ordinary type sources, the plugin converter checks completed processed
+artifacts before querying this package. `FileTypeIconCachePath` predicts only
+the versioned PNG location and performs no source I/O; a fallback or Linux theme
+asset can have a different path and continues through normal native resolution.
 
 ## Cold-cache performance probes (Windows)
 

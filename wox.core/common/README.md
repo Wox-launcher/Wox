@@ -17,6 +17,12 @@ sources are deferred at list and grid sizes. Per-file artwork and thumbnail
 sources retain their own identities. Native extraction, like remote downloads,
 runs outside the plugin artifact lock, with generation checks before and after
 resolution so stale work cannot publish into a new plugin cache generation.
+Type icons first probe the completed direct-resize and crop-then-resize artifacts
+using the versioned native PNG path without accessing that source. A surviving
+final file is reusable even after the source or intermediate crop is removed.
+Only a miss performs native lookup. Generic fallback paths remain separate from
+successful per-type paths, preserving the native negative-cache retry policy.
+Per-file icons retain their source-mtime validation and normal resolution path.
 
 ## Status colors
 

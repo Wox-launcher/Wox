@@ -5,12 +5,14 @@ package system
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 	"wox/common"
 	"wox/internal/fileiconperf"
 	"wox/util"
+	"wox/util/fileicon"
 	"wox/util/filesearch"
 
 	"github.com/disintegration/imaging"
@@ -202,5 +204,116 @@ func TestFileSearchIconProbeDuringHydration(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Error("new lazy query blocked behind Shell hydration")
+	}
+}
+
+// TestFileSearchIconProbeProcessedCacheFirst proves that final artifacts remain
+// usable without either their native PNG or the intermediate crop on disk.
+func TestFileSearchIconProbeProcessedCacheFirst(t *testing.T) {
+	fileiconperf.Isolate(t)
+	sim := &fileiconperf.Simulator{}
+	sim.Install(t)
+	source := common.NewWoxImageFileTypeIcon(".wox-processed-first")
+	config := common.IconConversion{Size: common.ResultListIconSize}
+	first, err := common.ConvertPluginIcon(t.Context(), source, PluginID, "", config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := fileicon.FileTypeIconCachePath(source.ImageData, config.Size)
+	if err := os.Remove(native); err != nil {
+		t.Fatal(err)
+	}
+	crops, err := filepath.Glob(filepath.Join(filepath.Dir(first.ImageData), "crop_padding_*.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, crop := range crops {
+		if err := os.Remove(crop); err != nil {
+			t.Fatal(err)
+		}
+	}
+	common.ClearConvertIconPathExistenceCache()
+	second, err := common.ConvertPluginIcon(t.Context(), source, PluginID, "", config)
+	if err != nil || second != first {
+		t.Fatalf("final artifact was not reused: %+v (%v)", second, err)
+	}
+	if sim.Count() != 1 {
+		t.Fatalf("processed hit repeated native extraction: %d", sim.Count())
+	}
+	if _, err := os.Stat(native); !os.IsNotExist(err) {
+		t.Fatalf("source PNG was recreated: %v", err)
+	}
+	if _, err := imaging.Open(second.ImageData); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := common.ConvertPluginIcon(canceled, source, PluginID, "", config); err != context.Canceled {
+		t.Fatalf("processed cache ignored cancellation: %v", err)
+	}
+	if err := os.Remove(second.ImageData); err != nil {
+		t.Fatal(err)
+	}
+	common.ClearConvertIconPathExistenceCache()
+	third, err := common.ConvertPluginIcon(t.Context(), source, PluginID, "", config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sim.Count() != 2 {
+		t.Fatalf("missing final artifact did not trigger regeneration: %d", sim.Count())
+	}
+	if _, err := imaging.Open(third.ImageData); err != nil {
+		t.Fatal(err)
+	}
+	config.Size = common.ResultGridIconSize
+	grid, err := common.ConvertPluginIcon(t.Context(), source, PluginID, "", config)
+	if err != nil || grid == third {
+		t.Fatalf("different sizes shared a final artifact: %+v (%v)", grid, err)
+	}
+	if sim.Count() != 3 {
+		t.Fatalf("grid reused the list source size: %d", sim.Count())
+	}
+	config.CacheScope = filepath.Dir(third.ImageData)
+	if err := common.ClearPluginImageCache(PluginID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := common.ConvertPluginIcon(t.Context(), source, PluginID, "", config); err == nil {
+		t.Fatal("stale scope accepted")
+	}
+	if sim.Count() != 3 {
+		t.Fatal("stale request reached native extraction")
+	}
+	config.CacheScope = ""
+	fresh, err := common.ConvertPluginIcon(t.Context(), source, PluginID, "", config)
+	if err != nil || fresh.ImageData == grid.ImageData {
+		t.Fatalf("cache clear did not retire final artifact: %+v (%v)", fresh, err)
+	}
+}
+
+// TestFileSearchIconProbeProcessedFallbackRetry ensures a processed generic
+// fallback never shortcuts the native type cache's independent retry policy.
+func TestFileSearchIconProbeProcessedFallbackRetry(t *testing.T) {
+	fileiconperf.Isolate(t)
+	ext := ".wox-processed-failure"
+	sim := &fileiconperf.Simulator{Failures: map[string]bool{ext: true}}
+	sim.Install(t)
+	source := common.NewWoxImageFileTypeIcon(ext)
+	config := common.IconConversion{Size: common.ResultListIconSize}
+	first, err := common.ConvertPluginIcon(t.Context(), source, PluginID, "", config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := common.ConvertPluginIcon(t.Context(), source, PluginID, "", config)
+	if err != nil || first != second || sim.Count() != 1 {
+		t.Fatalf("negative cache was not reused: %+v (%v), calls=%d", second, err, sim.Count())
+	}
+	if err := os.Remove(fileicon.FileTypeIconCachePath(".__unknown", config.Size)); err != nil {
+		t.Fatal(err)
+	}
+	// Change the fake response only between completed requests.
+	sim.Failures[ext] = false
+	recovered, err := common.ConvertPluginIcon(t.Context(), source, PluginID, "", config)
+	if err != nil || recovered == first || sim.Count() != 2 {
+		t.Fatalf("processed fallback masked recovery: %+v (%v), calls=%d", recovered, err, sim.Count())
 	}
 }

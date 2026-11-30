@@ -94,6 +94,15 @@ func GetFileTypeIconWithSize(ctx context.Context, ext string, size int) (string,
 	return getFileTypeIconImpl(ctx, ext, size)
 }
 
+// FileTypeIconCachePath predicts the versioned PNG path without looking up an
+// icon. Native lookup may instead return a generic fallback or a theme asset.
+func FileTypeIconCachePath(ext string, size int) string {
+	if size <= 0 {
+		size = util.ResultListIconSize
+	}
+	return buildCachePath(ext, size)
+}
+
 // buildCachePath returns the cache file path for a given extension and size (in px).
 func buildCachePath(ext string, size int) string {
 	// sanitize ext for filename (remove dot)
