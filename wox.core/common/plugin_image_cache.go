@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"wox/util"
+	"wox/util/fileicon"
 	"wox/util/imagecache"
 	"wox/util/timetracking"
 )
@@ -75,8 +76,8 @@ func pluginImageCacheFor(pluginID string) (string, *pluginImageCache, error) {
 
 // ConvertPluginIcon owns all file artifacts produced for one plugin. The lock
 // keeps deletion from racing cache writes; different plugins run independently.
-// Remote bytes are fetched before that lock. A grid of URL icons must not wait
-// on one another for the network, and a stale generation must not spend a request.
+// Remote bytes and native artwork are fetched before that lock. Slow sources
+// must not block new lazy queries, and stale generations must not spend a request.
 func ConvertPluginIcon(ctx context.Context, image WoxImage, pluginID, pluginDirectory string, config IconConversion) (WoxImage, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -88,15 +89,35 @@ func ConvertPluginIcon(ctx context.Context, image WoxImage, pluginID, pluginDire
 	if err != nil {
 		return imageThumbnailPlaceholder, err
 	}
-	if image.ImageType == WoxImageTypeUrl && !config.AllowLazy {
+	if !config.AllowLazy && image.ImageType == WoxImageTypeFileTypeIcon {
+		if cached, hit, err := state.cachedFileTypeIcon(ctx, root, image, config); err != nil {
+			return imageThumbnailPlaceholder, err
+		} else if hit {
+			return cached, nil
+		}
+	}
+	if !config.AllowLazy && (image.ImageType == WoxImageTypeUrl || image.ImageType == WoxImageTypeFileIcon || image.ImageType == WoxImageTypeFileTypeIcon) {
 		if config.CacheScope != "" && config.CacheScope != state.currentDirectory(root) {
 			return imageThumbnailPlaceholder, fmt.Errorf("plugin image request is stale")
 		}
-		localized, fetchErr := fetchRemoteIcon(ctx, image)
-		if fetchErr != nil {
-			return imageThumbnailPlaceholder, fetchErr
+		// Native extraction shares the URL path's lock boundary: a slow Shell
+		// call must not hold the plugin artifact lock and stall newer lazy queries.
+		var resolveErr error
+		switch image.ImageType {
+		case WoxImageTypeUrl:
+			image, resolveErr = fetchRemoteIcon(ctx, image)
+		case WoxImageTypeFileIcon, WoxImageTypeFileTypeIcon:
+			var iconPath string
+			if image.ImageType == WoxImageTypeFileTypeIcon {
+				iconPath, resolveErr = fileicon.GetFileTypeIconWithSize(ctx, image.ImageData, config.Size)
+			} else {
+				iconPath, resolveErr = fileicon.GetFileIconByPathWithSize(ctx, image.ImageData, config.Size)
+			}
+			image = NewWoxImageAbsolutePath(iconPath)
 		}
-		image = localized
+		if resolveErr != nil {
+			return imageThumbnailPlaceholder, resolveErr
+		}
 	}
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -127,6 +148,39 @@ func ConvertPluginIcon(ctx context.Context, image WoxImage, pluginID, pluginDire
 		return imageThumbnailPlaceholder, err
 	}
 	return converted, nil
+}
+
+// cachedFileTypeIcon checks completed artifacts before touching the native
+// source. Both possible resize keys are deterministic even if the original PNG
+// or intermediate crop has been cleaned up. Generic fallbacks deliberately keep
+// their separate source identity, preserving native lookup's retry lifetime.
+func (s *pluginImageCache) cachedFileTypeIcon(ctx context.Context, root string, source WoxImage, config IconConversion) (WoxImage, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return WoxImage{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	directory := s.directoryLocked(root)
+	if config.CacheScope != "" && config.CacheScope != directory {
+		return WoxImage{}, false, fmt.Errorf("plugin image request is stale")
+	}
+	size := config.Size
+	if size <= 0 {
+		size = ResultListIconSize
+	}
+	ctx = context.WithValue(ctx, imageCacheDirectoryKey{}, directory)
+	native := NewWoxImageAbsolutePath(fileicon.FileTypeIconCachePath(source.ImageData, size))
+	cropped := NewWoxImageAbsolutePath(cropPngTransparentPaddingCachePath(ctx, native))
+	for _, input := range []WoxImage{native, cropped} {
+		cachePath := resizeImageCachePath(ctx, input, size)
+		// Verify the final file itself: a remembered intermediate path cannot
+		// prove that the processed image survived independent cache cleanup.
+		if info, err := os.Stat(cachePath); err == nil && !info.IsDir() {
+			imagecache.Touch(ctx, cachePath, info)
+			return NewWoxImageAbsolutePath(cachePath), true, nil
+		}
+	}
+	return WoxImage{}, false, nil
 }
 
 // ClearPluginImageCache clears disk and memory together and retires deferred work.

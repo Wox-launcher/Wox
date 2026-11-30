@@ -83,6 +83,25 @@ func TestGridFileIconDefersOSExtraction(t *testing.T) {
 	}
 }
 
+// TestFileTypeIconDefersListExtraction keeps cold native type lookups out of
+// list result polishing as well as the existing grid deferral path.
+func TestFileTypeIconDefersListExtraction(t *testing.T) {
+	initConvertIconTestLocation(t)
+	for _, extension := range []string{".PDF", "PDF", ""} {
+		source := NewWoxImageFileTypeIcon(extension)
+		if source.IsEmpty() {
+			t.Fatal("extensionless files need a nonempty lazy source")
+		}
+		for _, size := range []int{ResultListIconSize, ResultGridIconSize} {
+			icon, err := ConvertPluginIcon(t.Context(), source, "lazy-file-types", "", IconConversion{Size: size, AllowLazy: true})
+			payload, payloadErr := ParseWoxLazyLoadImagePayload(icon)
+			if err != nil || payloadErr != nil || payload.Source == nil || *payload.Source != source || payload.TargetSize != size || payload.CacheScope == "" {
+				t.Fatalf("type source was not deferred: %+v (%v, %v)", payload, err, payloadErr)
+			}
+		}
+	}
+}
+
 func TestPluginImageCacheIsolationAndReload(t *testing.T) {
 	initConvertIconTestLocation(t)
 	ctx := context.Background()
