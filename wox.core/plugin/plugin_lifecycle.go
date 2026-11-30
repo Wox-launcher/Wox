@@ -142,7 +142,7 @@ func (l *pluginLifecycle) ReloadPlugin(ctx context.Context, metadata Metadata) e
 	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
 		return err
 	}
-	logger.Info(ctx, fmt.Sprintf("start reloading dev plugin: %s", metadata.GetName(ctx)))
+	logger.Info(ctx, "reloading development plugin")
 	unlock := l.lockPluginLoad(metadata.Id)
 	defer unlock()
 
@@ -170,10 +170,10 @@ func (l *pluginLifecycle) ReloadPlugin(ctx context.Context, metadata Metadata) e
 		return strings.EqualFold(item.Metadata.Id, metadata.Id)
 	})
 	if pluginInstanceExist {
-		logger.Info(ctx, fmt.Sprintf("plugin(%s) is loaded, unload first", metadata.GetName(ctx)))
+		logger.Info(ctx, "unloading plugin before reload")
 		l.UnloadPlugin(ctx, pluginInstance)
 	} else {
-		logger.Info(ctx, fmt.Sprintf("plugin(%s) is not loaded, skip unload", metadata.GetName(ctx)))
+		logger.Info(ctx, "skipped unload of inactive plugin")
 	}
 
 	return l.loadHostPluginLocked(ctx, pluginHost, metadata)

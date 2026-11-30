@@ -260,12 +260,12 @@ func TestScheduleLinkPreviewFetchesVisibleLinkOnce(t *testing.T) {
 
 func TestClipboardLinkPreviewLogRedactsQuery(t *testing.T) {
 	raw := "https://example.com/reset?token=secret"
-	message := clipboardLinkPreviewLog("skipped", raw, &url.Error{Op: "Get", URL: raw, Err: errors.New("dial tcp: connection refused")})
-	if strings.Contains(message, "token=secret") || strings.Contains(message, "reset") {
+	message := clipboardLinkPreviewLog("skipped", &url.Error{Op: "Get", URL: raw, Err: errors.New("dial tcp: connection refused")})
+	if strings.Contains(message, "token=secret") || strings.Contains(message, "reset") || strings.Contains(message, "example.com") {
 		t.Fatalf("log leaked url: %s", message)
 	}
-	plain := clipboardLinkPreviewLog("skipped", raw, errors.New("Get \""+raw+"\": timeout"))
-	if strings.Contains(plain, "token=secret") {
+	plain := clipboardLinkPreviewLog("skipped", errors.New("Get \""+raw+"\": timeout"))
+	if strings.Contains(plain, "example.com") || strings.Contains(plain, "token=secret") {
 		t.Fatalf("log leaked url: %s", plain)
 	}
 }

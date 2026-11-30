@@ -14,6 +14,7 @@ import (
 	"time"
 	"wox/database"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/google/uuid"
 )
@@ -96,7 +97,7 @@ func (m *Manager) backupIfDue(ctx context.Context) bool {
 
 	backups, err := m.FindAllBackups(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("failed to list backups before auto backup: %s", err.Error()))
+		logger.Error(ctx, fmt.Sprintf("failed to list backups before auto backup: %s", diagnostic.ErrorKind(err)))
 		return true
 	}
 	if hasAutoBackupOnLocalDay(backups, time.Now()) {
@@ -110,7 +111,7 @@ func (m *Manager) backupIfDue(ctx context.Context) bool {
 			logger.Info(ctx, "auto backup skipped because another backup is already running")
 			return false
 		}
-		logger.Error(ctx, fmt.Sprintf("failed to backup data: %s", backupErr.Error()))
+		logger.Error(ctx, fmt.Sprintf("failed to backup data: %s", diagnostic.ErrorKind(backupErr)))
 		return true
 	}
 	return false
@@ -227,7 +228,7 @@ func (m *Manager) Backup(ctx context.Context, backupType BackupType) (err error)
 	ts := util.GetSystemTimestamp()
 	backupName := fmt.Sprintf("%d", ts)
 	backupPath := filepath.Join(backupRoot, backupName)
-	logger.Info(ctx, fmt.Sprintf("backup path: %s", backupPath))
+	logger.Info(ctx, fmt.Sprintf("backup pathKind: %s", diagnostic.PathKind(backupPath)))
 
 	err = database.WithFileMaintenance(func() error {
 		db := database.GetDB()
@@ -245,7 +246,7 @@ func (m *Manager) Backup(ctx context.Context, backupType BackupType) (err error)
 		// retrying and leaving another copy. Remove them before this attempt.
 		removed, cleanErr := removeIncompleteBackups(backupRoot)
 		if cleanErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to remove incomplete backups: %s", cleanErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to remove incomplete backups: %s", diagnostic.ErrorKind(cleanErr)))
 		}
 		if removed > 0 {
 			logger.Info(ctx, fmt.Sprintf("removed %d incomplete backups", removed))
@@ -270,9 +271,9 @@ func (m *Manager) Backup(ctx context.Context, backupType BackupType) (err error)
 		return os.WriteFile(filepath.Join(backupPath, "backup.json"), payload, 0644)
 	})
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("failed to backup data: %s", err.Error()))
+		logger.Error(ctx, fmt.Sprintf("failed to backup data: %s", diagnostic.ErrorKind(err)))
 		if rmErr := os.RemoveAll(backupPath); rmErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to remove partial backup: %s", rmErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to remove partial backup: %s", diagnostic.ErrorKind(rmErr)))
 		}
 		return err
 	}
@@ -307,7 +308,7 @@ func copyUserDataForBackup(ctx context.Context, userDataDir, backupPath string) 
 				return false, nil
 			}
 			if logger != nil {
-				logger.Info(ctx, fmt.Sprintf("skipped link during backup: %s", srcPath))
+				logger.Info(ctx, fmt.Sprintf("skipped link during backup: %s", diagnostic.PathKind(srcPath)))
 			}
 			return true, nil
 		},
@@ -316,7 +317,7 @@ func copyUserDataForBackup(ctx context.Context, userDataDir, backupPath string) 
 				return err
 			}
 			if logger != nil {
-				logger.Warn(ctx, fmt.Sprintf("skipped plugin path during backup: %s: %s", srcPath, err.Error()))
+				logger.Warn(ctx, fmt.Sprintf("skipped plugin path during backup: %s: %s", diagnostic.PathKind(srcPath), diagnostic.ErrorKind(err)))
 			}
 			if filepath.Clean(destPath) != filepath.Clean(backupPath) {
 				_ = os.RemoveAll(destPath)
@@ -394,7 +395,7 @@ func (m *Manager) Restore(ctx context.Context, backupId string) error {
 	logger.Info(ctx, fmt.Sprintf("restoring backup data: %s", backupId))
 	backups, getErr := m.FindAllBackups(ctx)
 	if getErr != nil {
-		logger.Error(ctx, fmt.Sprintf("failed to get all backups: %s", getErr.Error()))
+		logger.Error(ctx, fmt.Sprintf("failed to get all backups: %s", diagnostic.ErrorKind(getErr)))
 		return getErr
 	}
 
@@ -534,7 +535,7 @@ func (m *Manager) FindAllBackups(ctx context.Context) ([]Backup, error) {
 	backupDir := util.GetLocation().GetBackupDirectory()
 	backupDirEntries, readDirErr := os.ReadDir(backupDir)
 	if readDirErr != nil {
-		logger.Error(ctx, fmt.Sprintf("failed to read backup directory: %s", readDirErr.Error()))
+		logger.Error(ctx, fmt.Sprintf("failed to read backup directory: %s", diagnostic.ErrorKind(readDirErr)))
 		return nil, readDirErr
 	}
 
@@ -549,7 +550,7 @@ func (m *Manager) FindAllBackups(ctx context.Context) ([]Backup, error) {
 		file, readErr := os.ReadFile(backupInfoPath)
 		if readErr != nil {
 			if !os.IsNotExist(readErr) {
-				logger.Error(ctx, fmt.Sprintf("failed to read backup info file: %s", readErr.Error()))
+				logger.Error(ctx, fmt.Sprintf("failed to read backup info file: %s", diagnostic.ErrorKind(readErr)))
 			}
 			continue
 		}
@@ -557,7 +558,7 @@ func (m *Manager) FindAllBackups(ctx context.Context) ([]Backup, error) {
 		var backupInfo Backup
 		decodeErr := json.Unmarshal(file, &backupInfo)
 		if decodeErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to unmarshal backup info: %s", decodeErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to unmarshal backup info: %s", diagnostic.ErrorKind(decodeErr)))
 			continue
 		}
 
@@ -574,7 +575,7 @@ func (m *Manager) cleanBackups(ctx context.Context) error {
 
 	backups, getErr := m.FindAllBackups(ctx)
 	if getErr != nil {
-		logger.Error(ctx, fmt.Sprintf("failed to get all backups: %s", getErr.Error()))
+		logger.Error(ctx, fmt.Sprintf("failed to get all backups: %s", diagnostic.ErrorKind(getErr)))
 		return getErr
 	}
 
@@ -599,7 +600,7 @@ func (m *Manager) cleanBackups(ctx context.Context) error {
 		}
 		rmErr := deleteBackupDirectory(util.GetLocation().GetBackupDirectory(), backup)
 		if rmErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to remove backup: %s", rmErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to remove backup: %s", diagnostic.ErrorKind(rmErr)))
 			continue
 		} else {
 			removedCount++
@@ -632,7 +633,7 @@ func (m *Manager) DeleteBackup(ctx context.Context, backupID string) error {
 		return fmt.Errorf("backup not found: %s", backupID)
 	}
 	if err := deleteBackupDirectory(util.GetLocation().GetBackupDirectory(), *target); err != nil {
-		logger.Error(ctx, fmt.Sprintf("failed to remove backup: %s", err.Error()))
+		logger.Error(ctx, fmt.Sprintf("failed to remove backup: %s", diagnostic.ErrorKind(err)))
 		return err
 	}
 	logger.Info(ctx, fmt.Sprintf("backup removed: %s, date: %s", target.Id, util.FormatTimestamp(target.Timestamp)))

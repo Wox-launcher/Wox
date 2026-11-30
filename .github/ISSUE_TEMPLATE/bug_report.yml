@@ -45,11 +45,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        ### Logs
-        Please upload the Wox log to help identify your bug.
-        Attach the log file in the **Description** editor area where GitHub shows:
-        `Paste, drop, or click to add files`
-
-        In Wox, type `feedback` to export diagnostics or open the current log.
-        For a clean reproduction, choose **Clear logs** first, reproduce the issue, then **Export diagnostics**.
-        Crash reports are listed under `feedback crash`.
+        ### Optional diagnostic summary
+        GitHub issues and attachments are public. Include the steps to reproduce the problem.
+        To add a summary, run `feedback` in Wox (or `feedback crash` for a specific crash) and choose the GitHub issue action.
+        Review the generated `wox-feedback-*.zip` before attaching it. Older diagnostics, raw logs and private crash packages can contain searches, file paths, plugin output or process memory.

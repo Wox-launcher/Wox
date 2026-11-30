@@ -43,7 +43,7 @@ func (p *hostProcess) exitError() error {
 	return fmt.Errorf("%s", message)
 }
 
-// hostStderr retains only a bounded tail; full output is independently sent to the Wox logger.
+// hostStderr retains only a bounded tail; the settings UI can show a startup failure without recording it in normal logs.
 type hostStderr struct {
 	mu   sync.Mutex
 	tail []byte

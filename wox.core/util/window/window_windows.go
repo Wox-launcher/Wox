@@ -600,7 +600,7 @@ func getExplorerWindowZOrder() map[uintptr]int {
 // window title and z-order before calling Navigate so type-to-search stays on the current tab.
 func NavigateInFileExplorer(pid int, targetPath string, windowTitle string, windowId string) bool {
 	logFailure := func(stage string, detail string) bool {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("NavigateInFileExplorer failed: stage=%s pid=%d windowId=%q title=%q target=%q detail=%s", stage, pid, windowId, windowTitle, targetPath, detail))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("NavigateInFileExplorer failed: stage=%s pid=%d windowId=%q detail=%s", stage, pid, windowId, detail))
 		return false
 	}
 

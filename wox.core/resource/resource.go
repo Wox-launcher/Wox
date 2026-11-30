@@ -13,6 +13,7 @@ import (
 	"strings"
 	"wox/internal/assetfs"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 //go:embed hosts
@@ -236,7 +237,7 @@ func EnsureLinuxDesktopIcon(ctx context.Context) {
 
 	iconThemePath, err := util.LinuxIconThemePath()
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to get Linux icon theme path: %s", err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to get Linux icon theme path: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	if err := exec.Command("gtk-update-icon-cache", "-q", "-t", "-f", iconThemePath).Run(); err != nil {

@@ -472,7 +472,7 @@ func (r *WebSearchPlugin) indexWebSearchIcon(ctx context.Context, search webSear
 	img, err := fetchEmbeddedWebsiteIcon(fetchCtx, urls[0])
 	if err != nil || img.IsEmpty() {
 		if r.api != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get icon for %s: %v", search.Urls[0], err))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get web search icon: %T", err))
 		}
 		return webSearchIcon
 	}
@@ -726,7 +726,7 @@ func (r *WebSearchPlugin) openSearchUrls(ctx context.Context, search webSearch, 
 	for _, template := range search.Urls {
 		resolvedURL := renderWebSearchTemplate(template, values, true)
 		if err := r.openURLInWebSearchBrowser(resolvedURL, browser, search.OpenInPrivate); err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to open web search URL: %v", err))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to open web search URL: %T", err))
 		}
 		time.Sleep(time.Millisecond * 100)
 	}

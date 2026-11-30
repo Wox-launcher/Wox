@@ -7,12 +7,12 @@ import (
 	"wox/util/timetracking"
 )
 
-func (m *Manager) convertResultIcon(ctx context.Context, pluginInstance *Instance, query Query, layout QueryLayout, resultId string, resultTitle string, icon common.WoxImage) common.WoxImage {
-	return m.convertResultIconWithRecorder(ctx, pluginInstance, query, layout, resultId, resultTitle, icon, nil)
+func (m *Manager) convertResultIcon(ctx context.Context, pluginInstance *Instance, query Query, layout QueryLayout, resultId string, icon common.WoxImage) common.WoxImage {
+	return m.convertResultIconWithRecorder(ctx, pluginInstance, query, layout, resultId, icon, nil)
 }
 
 // convertResultIconWithRecorder lets the finalize hot path aggregate icon conversion diagnostics instead of logging inside each conversion.
-func (m *Manager) convertResultIconWithRecorder(ctx context.Context, pluginInstance *Instance, query Query, layout QueryLayout, resultId string, resultTitle string, icon common.WoxImage, recorder func(timetracking.IconConversionDiagnostics, timetracking.IconConversionTimingSummary)) common.WoxImage {
+func (m *Manager) convertResultIconWithRecorder(ctx context.Context, pluginInstance *Instance, query Query, layout QueryLayout, resultId string, icon common.WoxImage, recorder func(timetracking.IconConversionDiagnostics, timetracking.IconConversionTimingSummary)) common.WoxImage {
 	resultIconSize := m.getResultIconSizeForQuery(pluginInstance, query, layout)
 	pluginDirectory := ""
 	if pluginInstance != nil {
@@ -22,12 +22,11 @@ func (m *Manager) convertResultIconWithRecorder(ctx context.Context, pluginInsta
 	diagnostics := timetracking.IconConversionDiagnostics{}
 	if recorder != nil {
 		diagnostics = timetracking.IconConversionDiagnostics{
-			Purpose:     "result_icon",
-			QueryId:     query.Id,
-			Plugin:      queryDiagnosticPluginLabel(pluginInstance),
-			ResultId:    resultId,
-			ResultTitle: resultTitle,
-			Recorder:    recorder,
+			Purpose:  "result_icon",
+			QueryId:  query.Id,
+			Plugin:   queryDiagnosticPluginLabel(pluginInstance),
+			ResultId: resultId,
+			Recorder: recorder,
 		}
 	}
 	convertedIcon := pluginInstance.convertIcon(ctx, icon, common.IconConversion{Size: resultIconSize, AllowLazy: true, Diagnostics: diagnostics})

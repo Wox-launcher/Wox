@@ -817,7 +817,7 @@ func (m *Manager) restoreResultBinding(ctx context.Context, pluginInstance *Inst
 	})
 	select {
 	case <-restoreCtx.Done():
-		util.GetLogger().Debug(ctx, fmt.Sprintf("result binding restore canceled: hash=%s: %v", binding.Hash, restoreCtx.Err()))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("result binding restore canceled: %v", restoreCtx.Err()))
 		return nil
 	case restored := <-resultCh:
 		if restoreCtx.Err() != nil || restored == nil {
@@ -855,7 +855,7 @@ func (m *Manager) restoreResultAliases(ctx context.Context, query Query) QueryRe
 		}
 
 		if restored == nil {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("result alias restore skipped: hash=%s plugin=%s", binding.Hash, binding.PluginID))
+			util.GetLogger().Debug(ctx, "result alias restore skipped")
 			continue
 		}
 		if restored.Id == "" {
@@ -868,7 +868,7 @@ func (m *Manager) restoreResultAliases(ctx context.Context, query Query) QueryRe
 	if len(results) == 0 || ctx.Err() != nil {
 		return QueryResponse{}
 	}
-	util.GetLogger().Debug(ctx, fmt.Sprintf("result alias restore injected %d results for %q", len(results), query.Search))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("result alias restore injected %d results", len(results)))
 	return QueryResponse{Results: results}
 }
 

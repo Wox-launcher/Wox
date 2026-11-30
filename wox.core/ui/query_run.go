@@ -92,14 +92,12 @@ func (r *queryRun) start() {
 	managerQueryStart := util.GetSystemTimestamp()
 	if tracker := timetracking.New("manager_query_call"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
-		tracker.SetRawString("query", r.query.String())
 		tracker.SetRawString("ownerPlugin", queryPipelinePluginLabel(r.ctx, r.ownerPlugin))
 		tracker.Log(r.ctx)
 	}
 	execution := plugin.GetPluginManager().Query(r.ctx, r.query)
 	if tracker := timetracking.New("manager_query_return"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
-		tracker.SetRawString("query", r.query.String())
 		tracker.SetRawString("ownerPlugin", queryPipelinePluginLabel(r.ctx, r.ownerPlugin))
 		tracker.SetInt64("costMs", util.GetSystemTimestamp()-managerQueryStart)
 		tracker.Log(r.ctx)
@@ -110,10 +108,9 @@ func (r *queryRun) start() {
 	if firstFlushRemainingMs < 0 {
 		firstFlushRemainingMs = 0
 	}
-	logger.Info(r.ctx, fmt.Sprintf("query %s: %s, first flush deadline: %d ms, remaining: %d ms", r.query.Type, r.query.String(), r.firstFlushDeadlineMs, firstFlushRemainingMs))
+	logger.Info(r.ctx, fmt.Sprintf("query type=%s id=%s, first flush deadline: %d ms, remaining: %d ms", r.query.Type, r.queryId, r.firstFlushDeadlineMs, firstFlushRemainingMs))
 	if tracker := timetracking.New("query_run_start"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
-		tracker.SetRawString("query", r.query.String())
 		tracker.SetBool("usesClientStartTimestamp", r.request.SentTimestamp > 0)
 		tracker.SetInt64("clientToBackendStartMs", backendStartTimestamp-r.startTimestamp)
 		tracker.SetInt64("firstFlushDeadlineMs", r.firstFlushDeadlineMs)
@@ -133,7 +130,7 @@ func (r *queryRun) start() {
 		tracker.SetInt64("costMs", util.GetSystemTimestamp()-debouncerStart)
 		tracker.Log(r.ctx)
 	}
-	logger.Info(r.ctx, fmt.Sprintf("query %s: %s, result flushed (new start)", r.query.Type, r.query.String()))
+	logger.Info(r.ctx, fmt.Sprintf("query type=%s id=%s, result flushed (new start)", r.query.Type, r.queryId))
 	r.waitForResults(execution)
 }
 
@@ -348,7 +345,7 @@ func (r *queryRun) flush(results []plugin.QueryResultUI, reason string) {
 		return
 	}
 
-	logger.Info(r.ctx, fmt.Sprintf("query %s: %s, result flushed (reason: %s, isFinal: %v), current: %d, total results: %d", r.query.Type, r.query.String(), reason, isFinal, len(results), r.totalResultCount))
+	logger.Info(r.ctx, fmt.Sprintf("query type=%s id=%s, result flushed (reason: %s, isFinal: %v), current: %d, total results: %d", r.query.Type, r.queryId, reason, isFinal, len(results), r.totalResultCount))
 	if tracker := timetracking.New("flush_start"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
 		tracker.SetRawString("reason", reason)

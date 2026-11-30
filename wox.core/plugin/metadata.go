@@ -18,6 +18,7 @@ import (
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 var ErrFeatureNotSupported = errors.New("Plugin does not support this feature")
@@ -723,13 +724,13 @@ func (m *Metadata) LoadPluginI18nFromDirectory(ctx context.Context) {
 
 		content, readErr := os.ReadFile(path.Join(langDir, entry.Name()))
 		if readErr != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read lang file %s: %s", entry.Name(), readErr.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read language file: %s", diagnostic.ErrorKind(readErr)))
 			continue
 		}
 
 		translations, parseErr := flattenI18nJSON(content)
 		if parseErr != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to parse lang file %s: %s", entry.Name(), parseErr.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to parse language file: %s", diagnostic.ErrorKind(parseErr)))
 			continue
 		}
 

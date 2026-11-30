@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	woxwidget "wox/ui/widget"
 	"wox/util"
@@ -723,7 +724,7 @@ func (state *recordingToolbarState) ensureScrollBorder() {
 	}
 	closeBorder, err := showBorder(selection, frameSize)
 	if err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("show recording border: %v", err))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("show recording border: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	if closeBorder == nil {
@@ -1814,7 +1815,7 @@ func (state *recordingToolbarState) setToolbarCollapsed(collapsed bool) {
 	}
 	state.mu.Unlock()
 	if err := state.setToolbarBounds(bounds); err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("update recording toolbar bounds: %v", err))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("update recording toolbar bounds: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -2108,7 +2109,7 @@ func (state *recordingToolbarState) setFinishError(err error) {
 	state.finishing = false
 	state.lastError = err.Error()
 	state.mu.Unlock()
-	util.GetLogger().Warn(context.Background(), fmt.Sprintf("recording operation failed: %v", err))
+	util.GetLogger().Warn(context.Background(), fmt.Sprintf("recording operation failed: %s", diagnostic.ErrorKind(err)))
 	_ = Call(state.restorePreviewSurfacesAfterDialog)
 }
 

@@ -1255,8 +1255,6 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 
 	var results []plugin.QueryResult
 	for _, history := range histories {
-		s.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("History: %s, created_at:%s", history.Command, history.CreatedAt.String()))
-
 		runtimeSessionID := history.SessionID
 		hasRuntimeSession := runtimeSessionID != ""
 		if history.Status == "running" && hasRuntimeSession {
@@ -1684,7 +1682,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 // executeCommandWithUpdateResult executes a shell command and updates metadata via UpdateResult.
 // User-requested commands are independent of the offline policy for Wox-managed networking.
 func (s *ShellPlugin) executeCommandWithUpdateResult(ctx context.Context, resultId string, data shellContextData) {
-	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command: %s with interpreter: %s", data.Command, data.Interpreter))
+	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command with interpreter: %s", data.Interpreter))
 	data.WorkingDirectory = s.resolveExecutionWorkingDirectory(ctx, data.WorkingDirectory, true)
 
 	session, err := s.terminalManager.CreateSession(ctx, terminal.CreateSessionParams{
@@ -1935,7 +1933,7 @@ func (s *ShellPlugin) executeCommandWithUpdateResult(ctx context.Context, result
 
 func (s *ShellPlugin) executeCommandInBackground(ctx context.Context, data shellContextData) {
 	data.Background = true
-	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command in background: %s with interpreter: %s", data.Command, data.Interpreter))
+	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command in background with interpreter: %s", data.Interpreter))
 	data.WorkingDirectory = s.resolveExecutionWorkingDirectory(ctx, data.WorkingDirectory, true)
 
 	cmd := s.buildCommand(ctx, data.Interpreter, data.Command, data.WorkingDirectory)

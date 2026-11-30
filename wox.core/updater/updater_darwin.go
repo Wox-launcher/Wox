@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 func init() {
@@ -149,7 +150,7 @@ func getExecutablePath() (string, error) {
 // extractAppFromDMG extracts the app from a DMG file to a temporary directory
 // Returns the path to the extracted app
 func extractAppFromDMG(ctx context.Context, dmgPath string) (string, error) {
-	util.GetLogger().Info(ctx, fmt.Sprintf("Extracting app from DMG file: %s", dmgPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("Extracting app from DMG file: %s", diagnostic.PathKind(dmgPath)))
 
 	// Check if DMG file exists
 	if _, err := os.Stat(dmgPath); err != nil {
@@ -199,7 +200,7 @@ func extractAppFromDMG(ctx context.Context, dmgPath string) (string, error) {
 		return "", errors.New("no .app found in DMG")
 	}
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("Found app at: %s", appPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("Found app at: %s", diagnostic.PathKind(appPath)))
 
 	// Create a new temporary directory for the extracted app
 	extractDir, err := os.MkdirTemp("", "wox_app_*")
@@ -213,7 +214,7 @@ func extractAppFromDMG(ctx context.Context, dmgPath string) (string, error) {
 	appName := filepath.Base(appPath)
 	extractedAppPath := filepath.Join(extractDir, appName)
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("Copying app to temporary directory: %s", extractedAppPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("Copying app to temporary directoryKind: %s", diagnostic.PathKind(extractedAppPath)))
 	cmd = exec.Command("cp", "-R", appPath, extractDir)
 	cmd.Stderr = &stderr
 
@@ -226,13 +227,13 @@ func extractAppFromDMG(ctx context.Context, dmgPath string) (string, error) {
 
 	// Unmount the DMG
 	if err := exec.Command("hdiutil", "detach", tempDir, "-force").Run(); err != nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("Warning: failed to unmount DMG: %s", err))
+		util.GetLogger().Info(ctx, fmt.Sprintf("Warning: failed to unmount DMG: %s", diagnostic.ErrorKind(err)))
 	}
 
 	// Clean up the mount point
 	os.RemoveAll(tempDir)
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("App extracted successfully to: %s", extractedAppPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("App extracted successfully to: %s", diagnostic.PathKind(extractedAppPath)))
 	return extractedAppPath, nil
 }
 
@@ -240,12 +241,12 @@ func (u *MacOSUpdater) ApplyUpdate(ctx context.Context, pid int, oldPath, newPat
 	updateLogFile := filepath.Join(util.GetLocation().GetLogDirectory(), "update.log")
 
 	reportApplyProgress(progress, ApplyUpdateStageExtracting)
-	util.GetLogger().Info(ctx, fmt.Sprintf("Processing DMG file: %s", newPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("Processing DMG file: %s", diagnostic.PathKind(newPath)))
 	extractedAppPath, err := extractAppFromDMG(ctx, newPath)
 	if err != nil {
 		return fmt.Errorf("failed to extract app from DMG: %w", err)
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("App extracted to: %s", extractedAppPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("App extracted to: %s", diagnostic.PathKind(extractedAppPath)))
 
 	// Execute the shell script
 	reportApplyProgress(progress, ApplyUpdateStageReplacing)

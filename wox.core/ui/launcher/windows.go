@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"log"
+	"wox/util/diagnostic"
 
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -169,7 +170,7 @@ func (a *settingsWindowController) settingsNativeWindow() *woxui.Window {
 	if err := a.runOnUI("resolve settings native window", func() {
 		managed = a.view
 	}); err != nil {
-		log.Printf("resolve settings native window: %v", err)
+		log.Printf("resolve settings native window: %s", diagnostic.ErrorKind(err))
 		return a.window()
 	}
 	if managed == nil {
@@ -314,7 +315,7 @@ func (a *App) publishSettingsChanged(payload any) {
 		return
 	}
 	if err := a.windows.Publish(woxui.WindowMessage{Source: settingsWindowID, Topic: settingsChangedTopic, Payload: payload}); err != nil {
-		log.Printf("publish settings change: %v", err)
+		log.Printf("publish settings change: %s", diagnostic.ErrorKind(err))
 	}
 }
 
@@ -439,7 +440,7 @@ func (a *App) onSettingsWindowClosed() {
 	}
 	if wasOpen {
 		if err := a.notifySettingViewChanged(false); err != nil {
-			log.Printf("notify Wox core after settings close: %v", err)
+			log.Printf("notify Wox core after settings close: %s", diagnostic.ErrorKind(err))
 		}
 		if !launcherVisible {
 			if err := a.notifyHidden(); err != nil {

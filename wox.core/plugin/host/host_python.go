@@ -13,6 +13,7 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 
 	"github.com/Masterminds/semver/v3"
@@ -84,7 +85,7 @@ func ValidatePythonExecutable(ctx context.Context, pythonPath string) (*semver.V
 	// API and host resolver enforce the same executable and minimum-version rules.
 	if !util.IsFileExists(normalizedPath) {
 		message := fmt.Sprintf("custom Python path does not exist: %s", normalizedPath)
-		util.GetLogger().Warn(ctx, message)
+		util.GetLogger().Warn(ctx, "custom python executable missing")
 		return nil, &runtimeExecutableError{statusCode: plugin.RuntimeHostStatusExecutableMissing, message: message, path: normalizedPath}
 	}
 
@@ -94,7 +95,7 @@ func ValidatePythonExecutable(ctx context.Context, pythonPath string) (*semver.V
 	}
 	if installedVersion.LessThan(minimumPythonVersion) {
 		message := fmt.Sprintf("Python %s at %s is below the minimum required version %s.", installedVersion.String(), normalizedPath, minimumPythonVersion.String())
-		util.GetLogger().Warn(ctx, message)
+		util.GetLogger().Warn(ctx, fmt.Sprintf("unsupported runtime version: installed=%s minimum=%s", installedVersion.String(), minimumPythonVersion.String()))
 		return nil, &runtimeExecutableError{statusCode: plugin.RuntimeHostStatusUnsupportedVersion, message: message, path: normalizedPath}
 	}
 
@@ -113,7 +114,7 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 			return "", validateErr
 		}
 
-		util.GetLogger().Info(ctx, fmt.Sprintf("using custom python path: %s, version: %s", customPath, installedVersion.String()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("using custom python pathKind: %s, version: %s", diagnostic.PathKind(customPath), installedVersion.String()))
 		return customPath, nil
 	}
 
@@ -127,15 +128,15 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 		if util.IsFileExists(p) {
 			installedVersion, versionErr := getPythonExecutableVersion(ctx, p)
 			if versionErr != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("failed to get python version: %s, path=%s", versionErr, p))
+				util.GetLogger().Error(ctx, fmt.Sprintf("failed to get python version: %s, pathKind=%s", diagnostic.ErrorKind(versionErr), diagnostic.PathKind(p)))
 				continue
 			}
-			util.GetLogger().Debug(ctx, fmt.Sprintf("found python path: %s, version: %s", p, installedVersion.String()))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("found python pathKind: %s, version: %s", diagnostic.PathKind(p), installedVersion.String()))
 
 			// Feature: preserve the best unsupported version so the UI can guide
 			// users to upgrade Python instead of reporting a vague missing host.
 			if installedVersion.LessThan(minimumPythonVersion) {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("skipping python %s at %s: version is below minimum required %s, please upgrade your Python installation", installedVersion.String(), p, minimumPythonVersion.String()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("skipping python %s at %s: version is below minimum required %s, please upgrade your Python installation", installedVersion.String(), diagnostic.PathKind(p), minimumPythonVersion.String()))
 				if unsupportedVersion == nil || installedVersion.GreaterThan(unsupportedVersion) {
 					unsupportedPath = p
 					unsupportedVersion = installedVersion
@@ -151,7 +152,7 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 	}
 
 	if foundPath != "" {
-		util.GetLogger().Info(ctx, fmt.Sprintf("finally use python path: %s, version: %s", foundPath, foundVersion.String()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("finally use python pathKind: %s, version: %s", diagnostic.PathKind(foundPath), foundVersion.String()))
 		return foundPath, nil
 	}
 
@@ -162,7 +163,7 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 		}
 		installedVersion, versionErr := getPythonExecutableVersion(ctx, envPath)
 		if versionErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to get python version from env path: %s, path=%s", versionErr, envPath))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to get python version from env path: %s, pathKind=%s", diagnostic.ErrorKind(versionErr), diagnostic.PathKind(envPath)))
 			continue
 		}
 		if installedVersion.LessThan(minimumPythonVersion) {
@@ -173,13 +174,13 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 			continue
 		}
 
-		util.GetLogger().Info(ctx, fmt.Sprintf("finally use python path from env: %s, version: %s", envPath, installedVersion.String()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("finally use python path from env: %s, version: %s", diagnostic.PathKind(envPath), installedVersion.String()))
 		return envPath, nil
 	}
 
 	if unsupportedVersion != nil {
 		message := fmt.Sprintf("Python %s at %s is below the minimum required version %s.", unsupportedVersion.String(), unsupportedPath, minimumPythonVersion.String())
-		util.GetLogger().Warn(ctx, message)
+		util.GetLogger().Warn(ctx, fmt.Sprintf("unsupported runtime version: installed=%s minimum=%s", unsupportedVersion.String(), minimumPythonVersion.String()))
 		return "", &runtimeExecutableError{statusCode: plugin.RuntimeHostStatusUnsupportedVersion, message: message, path: unsupportedPath}
 	}
 
@@ -225,12 +226,13 @@ func (n *PythonHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 		}
 	}
 
-	if lastStartError := n.websocketHost.GetLastStartError(); lastStartError != "" {
+	if lastStartError, stage := n.websocketHost.lastStartFailure(); lastStartError != "" {
 		return plugin.RuntimeHostStatus{
 			StatusCode:     plugin.RuntimeHostStatusStartFailed,
 			StatusMessage:  "Python host failed to start.",
 			ExecutablePath: pythonPath,
 			LastStartError: lastStartError,
+			StartFailure:   stage,
 			CanRestart:     true,
 			InstallUrl:     pythonInstallUrl,
 		}
@@ -284,7 +286,7 @@ func getPythonExecutableVersion(ctx context.Context, pythonPath string) (*semver
 		return nil, err
 	}
 
-	util.GetLogger().Debug(ctx, fmt.Sprintf("resolved python version: %s, path=%s", installedVersion.String(), pythonPath))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("resolved python version: %s, pathKind=%s", installedVersion.String(), diagnostic.PathKind(pythonPath)))
 	return installedVersion, nil
 }
 

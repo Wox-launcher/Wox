@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/common/icons"
@@ -229,7 +230,7 @@ func (a *App) openAboutMenuSettings(path string) {
 		_ = a.window.Invalidate()
 	}
 	if err := a.OpenSetting(context.Background(), common.SettingWindowContext{Path: path}); err != nil {
-		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open about menu settings %s: %v", path, err))
+		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open about menu settings %s: %s", diagnostic.PathKind(path), diagnostic.ErrorKind(err)))
 		if a.visible {
 			a.actions.openActionPanel(actionPanelPurposeAbout)
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"wox/util/diagnostic"
 
 	"wox/util"
 )
@@ -56,11 +57,11 @@ func (m *CloudSyncManager) ensureRestoredSnapshotPushed(ctx context.Context) boo
 		return true
 	}
 	if err := m.PushLocalSnapshot(ctx, RestoreBackupPushReason); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("cloud sync deferred pull until the restored backup can be pushed: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("cloud sync deferred pull until the restored backup can be pushed: %s", diagnostic.ErrorKind(err)))
 		return false
 	}
 	if err := ClearPendingRestoreSnapshot(); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("cloud sync pushed the restored backup but could not clear the marker: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("cloud sync pushed the restored backup but could not clear the marker: %s", diagnostic.ErrorKind(err)))
 		return false
 	}
 	util.GetLogger().Info(ctx, "cloud sync pushed the restored backup before pulling")

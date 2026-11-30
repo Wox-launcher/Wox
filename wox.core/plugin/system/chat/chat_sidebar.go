@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"wox/util/diagnostic"
 
 	"wox/util"
 
@@ -18,7 +19,7 @@ func (r *AIChatPlugin) chatSidebarOpen(ctx context.Context) bool {
 	}
 	var open bool
 	if err := r.store.Get(chatSidebarOpenKey, &open); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		util.GetLogger().Warn(ctx, "AI: load chat sidebar preference: "+err.Error())
+		util.GetLogger().Warn(ctx, "AI: load chat sidebar preference: "+diagnostic.ErrorKind(err))
 	}
 	return open
 }

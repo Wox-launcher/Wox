@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/filesearch/directoryread"
 )
 
@@ -62,7 +62,7 @@ func (d *subtreeStreamDiagnostics) recordDirEntryInfo(elapsed time.Duration) {
 	d.dirEntryInfoCount.Add(1)
 }
 
-func (d *subtreeStreamDiagnostics) recordUnreadable(path string, err error) {
+func (d *subtreeStreamDiagnostics) recordUnreadable(err error) {
 	if d == nil || err == nil {
 		return
 	}
@@ -73,10 +73,7 @@ func (d *subtreeStreamDiagnostics) recordUnreadable(path string, err error) {
 	if len(d.unreadableExamples) >= maxUnreadableTraversalExamples {
 		return
 	}
-	example := strings.ReplaceAll(strings.TrimSpace(path+": "+err.Error()), "\n", " ")
-	if example == "" {
-		return
-	}
+	example := diagnostic.ErrorKind(err)
 	d.unreadableExamples = append(d.unreadableExamples, example)
 }
 
@@ -512,7 +509,7 @@ func (b *SnapshotBuilder) BuildSubtreeSnapshot(ctx context.Context, root RootRec
 				return batch, fmt.Errorf("failed to read scope directory %s: %w", current.path, readErr)
 			}
 			batch.UnreadableScopes = append(batch.UnreadableScopes, current.path)
-			util.GetLogger().Warn(ctx, "filesearch skipped unreadable directory "+current.path+": "+readErr.Error())
+			util.GetLogger().Warn(ctx, "filesearch skipped unreadable directory: location="+string(diagnostic.PathKind(current.path))+": "+diagnostic.ErrorKind(readErr))
 			continue
 		}
 		currentPolicy := traversalPolicyWithDirectoryEntries(current.policy, current.path, dirEntries)
@@ -816,7 +813,7 @@ func (b *SnapshotBuilder) streamSubtreeWorker(ctx context.Context, root RootReco
 				if current.path == scopePath {
 					return fmt.Errorf("failed to read scope directory %s: %w", current.path, readErr)
 				}
-				diagnostics.recordUnreadable(current.path, readErr)
+				diagnostics.recordUnreadable(readErr)
 				batch.UnreadableScopes = append(batch.UnreadableScopes, current.path)
 				batch.Records = append(batch.Records, observedInfoRecord(current.id, current.parentID, current.name, current.info))
 				if shouldFlush(batch) {
@@ -846,7 +843,7 @@ func (b *SnapshotBuilder) streamSubtreeWorker(ctx context.Context, root RootReco
 				diagnostics.recordDirEntryType(time.Since(typeStartedAt))
 				if infoErr != nil {
 					if !errors.Is(infoErr, os.ErrNotExist) {
-						diagnostics.recordUnreadable(childPath, infoErr)
+						diagnostics.recordUnreadable(infoErr)
 						batch.UnreadableScopes = append(batch.UnreadableScopes, childPath)
 					}
 					continue
@@ -866,7 +863,7 @@ func (b *SnapshotBuilder) streamSubtreeWorker(ctx context.Context, root RootReco
 					diagnostics.recordDirEntryInfo(time.Since(infoStartedAt))
 					if infoErr != nil {
 						if !errors.Is(infoErr, os.ErrNotExist) {
-							diagnostics.recordUnreadable(childPath, infoErr)
+							diagnostics.recordUnreadable(infoErr)
 							batch.UnreadableScopes = append(batch.UnreadableScopes, childPath)
 						}
 						continue

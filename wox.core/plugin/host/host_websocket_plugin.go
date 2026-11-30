@@ -44,7 +44,7 @@ func NewWebsocketPlugin(metadata plugin.Metadata, websocketHost *WebsocketHost) 
 
 func (w *WebsocketPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	if err := w.InitWithError(ctx, initParams); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("[%s] init failed: %s", w.metadata.GetName(ctx), err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("third-party plugin init failed: %T", err))
 	}
 }
 
@@ -66,7 +66,7 @@ func (w *WebsocketPlugin) CreateActionProxy(actionId string) func(context.Contex
 			"ContextData":    actionContext.ContextData.Marshal(),
 		})
 		if actionErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("[%s] action failed: %s", w.metadata.GetName(ctx), actionErr.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("third-party plugin action failed: %T", actionErr))
 		}
 	}
 }
@@ -83,7 +83,7 @@ func (w *WebsocketPlugin) CreateFormActionProxy(actionId string) func(context.Co
 			"Values":         string(valuesJson),
 		})
 		if actionErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("[%s] form action failed: %s", w.metadata.GetName(ctx), actionErr.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("third-party plugin form action failed: %T", actionErr))
 		}
 	}
 }
@@ -103,7 +103,7 @@ func (w *WebsocketPlugin) CreateManagedToolbarMsgActionProxy(actionId, snapshotI
 			"ContextData":        actionContext.ContextData.Marshal(),
 		})
 		if actionErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("[%s] toolbar msg action failed: %s", w.metadata.GetName(ctx), actionErr.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("third-party plugin toolbar msg action failed: %T", actionErr))
 		}
 	}
 }
@@ -116,7 +116,7 @@ func (w *WebsocketPlugin) RetireToolbarSnapshot(ctx context.Context, snapshotId 
 		if _, err := w.websocketHost.invokeMethod(ctx, w.metadata, "retireToolbarSnapshot", common.ContextData{"HostSnapshotId": snapshotId}); err == nil {
 			return
 		} else if !logged {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("[%s] retrying toolbar callback cleanup: %s", w.metadata.GetName(ctx), err))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("third-party plugin retrying toolbar callback cleanup: %s", err))
 			logged = true
 		}
 		// The same host can reconnect; a replacement host owns a fresh callback store.
@@ -198,7 +198,7 @@ func (w *WebsocketPlugin) QueryWithError(ctx context.Context, query plugin.Query
 	})
 	if queryErr != nil {
 		if ctx.Err() == nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("[%s] query failed: %s", w.metadata.GetName(ctx), queryErr.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("third-party plugin query failed: %T", queryErr))
 		}
 		return plugin.QueryResponse{}, queryErr
 	}

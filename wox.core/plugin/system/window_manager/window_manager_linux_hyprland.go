@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/plugin"
@@ -128,7 +129,7 @@ func (p *WindowManagerPlugin) queryHyprlandWindows(ctx context.Context, query pl
 			}
 		}
 	} else {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Hyprland target workspace: %v", err))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("Hyprland target workspace: %s", diagnostic.ErrorKind(err)))
 	}
 	for _, command := range commands {
 		if isHyprlandSwapCommand(command.Op) && !hyprlandSwapAvailable(query.Env, command.Op) {
@@ -148,7 +149,7 @@ func (p *WindowManagerPlugin) queryHyprlandWindows(ctx context.Context, query pl
 func (p *WindowManagerPlugin) queryHyprlandFocusWindows(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	clients, err := readHyprlandClients(ctx)
 	if err != nil {
-		p.api.Log(ctx, plugin.LogLevelWarning, "list Hyprland windows: "+err.Error())
+		p.api.Log(ctx, plugin.LogLevelWarning, "list Hyprland windows: "+diagnostic.ErrorKind(err))
 		return plugin.QueryResponse{}
 	}
 	var results []plugin.QueryResult
@@ -396,7 +397,7 @@ func hyprlandWorkspaceIDs(ctx context.Context) []int {
 			hyprlandWorkspaceCache.running = false
 			hyprlandWorkspaceCache.Unlock()
 			if err != nil {
-				util.GetLogger().Debug(ctx, fmt.Sprintf("Hyprland workspace list: %v", err))
+				util.GetLogger().Debug(ctx, fmt.Sprintf("Hyprland workspace list: %s", diagnostic.ErrorKind(err)))
 			}
 		})
 	}

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
@@ -205,7 +206,7 @@ func (state *screenshotEditorOverlayState) prepareWindowBackground() {
 			scheduleScreenshotMemoryRelease()
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
-			util.GetLogger().Warn(context.Background(), "screenshot wallpaper: "+err.Error())
+			util.GetLogger().Warn(context.Background(), "screenshot wallpaper: "+diagnostic.ErrorKind(err))
 		}
 		if current {
 			state.invalidate()

@@ -177,7 +177,7 @@ func (m *Manager) ClearActionedResults(ctx context.Context, resultHash ResultHas
 	}
 	actionedResults.Delete(resultHash)
 	m.woxSetting.ActionedResults.Set(actionedResults)
-	util.GetLogger().Info(ctx, fmt.Sprintf("clear actioned results: %s", resultHash))
+	util.GetLogger().Info(ctx, "cleared actioned result")
 	return true
 }
 
@@ -189,7 +189,7 @@ func (m *Manager) PinResult(ctx context.Context, resultHash ResultHash, query st
 	if current.hasQuery(query) {
 		return
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("pin result: %s, query: %s", resultHash, query))
+	util.GetLogger().Info(ctx, "pin result")
 	results.Store(resultHash, current.withQuery(query))
 	m.woxSetting.PinedResults.Set(results)
 }
@@ -208,7 +208,7 @@ func (m *Manager) UnpinResult(ctx context.Context, resultHash ResultHash, query 
 	if !ok || !current.hasQuery(query) {
 		return
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("unpin result: %s, query: %s", resultHash, query))
+	util.GetLogger().Info(ctx, "unpin result")
 	updated, keep := current.withoutQuery(query)
 	if keep {
 		results.Store(resultHash, updated)

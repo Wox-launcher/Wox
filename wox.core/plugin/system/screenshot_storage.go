@@ -17,6 +17,7 @@ import (
 	"wox/plugin"
 	"wox/setting/definition"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/screenshotedit"
 
 	"github.com/google/uuid"
@@ -47,7 +48,7 @@ func (p *ScreenshotPlugin) initScreenshotStorage(ctx context.Context) {
 	var state screenshotStorageState
 	if raw := p.api.GetSetting(ctx, screenshotStorageStateSettingKey); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &state); err != nil {
-			util.GetLogger().Error(ctx, "failed to read screenshot storage state: "+err.Error())
+			util.GetLogger().Error(ctx, "failed to read screenshot storage state: "+diagnostic.ErrorKind(err))
 			return
 		}
 	}
@@ -226,7 +227,7 @@ func (p *ScreenshotPlugin) startScreenshotTransfer(oldJobs *sync.WaitGroup) {
 				p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_directory_migration_complete"})
 				return
 			} else if ctx.Err() == nil {
-				util.GetLogger().Warn(ctx, "failed to move screenshot history; will retry: "+err.Error())
+				util.GetLogger().Warn(ctx, "failed to move screenshot history; will retry: "+diagnostic.ErrorKind(err))
 				if !reported {
 					p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_directory_migration_failed"})
 					reported = true

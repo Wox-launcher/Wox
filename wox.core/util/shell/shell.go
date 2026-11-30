@@ -38,7 +38,7 @@ func BuildCommandContext(ctx context.Context, name string, envs []string, arg ..
 // RunWithEnvLifetimeBound starts a command the same way RunWithEnv does, then binds its process
 // tree to Wox's lifetime so helpers it later spawns cannot outlive the app.
 func RunWithEnvLifetimeBound(ctx context.Context, name string, envs []string, arg ...string) (*exec.Cmd, error) {
-	return RunWithEnvLifetimeBoundOutput(ctx, name, envs, util.GetLogger().GetWriter(), util.GetLogger().GetWriter(), arg...)
+	return RunWithEnvLifetimeBoundOutput(ctx, name, envs, util.GetLogger().ExternalOutputWriter(), util.GetLogger().ExternalOutputWriter(), arg...)
 }
 
 // RunWithEnvLifetimeBoundOutput lets callers capture diagnostics while preserving process lifetime binding.

@@ -3,8 +3,12 @@ package cloudsync
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"strings"
 	"testing"
 	"time"
+	"wox/util"
 
 	"wox/database"
 )
@@ -763,5 +767,32 @@ func (a *pluginNotifyApplier) DeliverDeferredPluginSettingNotification(ctx conte
 			a.acquired = nil
 		}
 	case <-time.After(time.Second):
+	}
+}
+
+// Record keys can contain shortcuts and plugin IDs. Rejected records still need a conflict reason.
+func TestOlderRemoteChangeLogsOnlyKnownEntity(t *testing.T) {
+	ctx := context.Background()
+	logger := util.GetLogger()
+	logger.Info(ctx, "begin conflict diagnostic test")
+	f, err := os.Open(logger.CurrentLogPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "synthetic-private-setting"
+	for _, entity := range []string{EntityPluginSetting, marker} {
+		logSkippedOlderRemoteChange(ctx, CloudSyncRecord{EntityType: entity, Key: marker, ClientTs: 2}, 4)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(data)
+	if strings.Contains(log, marker) || !strings.Contains(log, "entity=plugin_setting remoteTs=2 localTs=4") || !strings.Contains(log, "entity=unknown") {
+		t.Fatal("unexpected conflict diagnostic fields")
 	}
 }

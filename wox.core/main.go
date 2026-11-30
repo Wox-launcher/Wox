@@ -18,6 +18,7 @@ import (
 	"wox/privacy"
 	"wox/supervisor"
 	"wox/telemetry"
+	"wox/util/diagnostic"
 
 	"runtime"
 	"strings"
@@ -229,17 +230,13 @@ func run() {
 	util.GetLogger().Info(ctx, fmt.Sprintf("Wox starting: %s", updater.CURRENT_VERSION))
 	util.GetLogger().Info(ctx, fmt.Sprintf("diagnostic debug mode: enabled=%t", supervisor.DebugModeEnabled()))
 	util.GetLogger().Info(ctx, fmt.Sprintf("golang version: %s", strings.ReplaceAll(runtime.Version(), "go", "")))
-	util.GetLogger().Info(ctx, fmt.Sprintf("wox data location: %s", util.GetLocation().GetWoxDataDirectory()))
-	util.GetLogger().Info(ctx, fmt.Sprintf("user data location: %s", util.GetLocation().GetUserDataDirectory()))
+	util.GetLogger().Info(ctx, fmt.Sprintf("wox data location: %s", diagnostic.PathKind(util.GetLocation().GetWoxDataDirectory())))
+	util.GetLogger().Info(ctx, fmt.Sprintf("user data location: %s", diagnostic.PathKind(util.GetLocation().GetUserDataDirectory())))
 	if util.GetLocation().IsPortableUserData() {
 		util.GetLogger().Info(ctx, "portable user data: using the wox-user directory beside the executable")
 	}
 	updater.CleanupStaleBackup(ctx)
-	if execPath, execErr := os.Executable(); execErr == nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d, executable: %s, args: %v", os.Getpid(), execPath, os.Args))
-	} else {
-		util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d, executable: <error>, args: %v", os.Getpid(), os.Args))
-	}
+	util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d", os.Getpid()))
 	// Keep cold-start protocol URLs and .wox file opens until the embedded UI is
 	// ready. A second process already forwards these to the running instance.
 	startupDeepLinks := util.CollectStartupDeepLinks(os.Args[1:])
@@ -400,7 +397,7 @@ func run() {
 				ui.GetUIManager().GetUI(actionCtx).ChangeQuery(actionCtx, common.PlainQuery{QueryType: plugin.QueryTypeInput, QueryText: "feedback crash "})
 			}},
 		})
-		util.GetLogger().Info(ctx, fmt.Sprintf("pending crash report is ready for a GitHub issue: %s", incident.ReportPath))
+		util.GetLogger().Info(ctx, fmt.Sprintf("pending crash report is ready for a GitHub issue: %s", diagnostic.PathKind(incident.ReportPath)))
 	}
 	if result, ok := supervisor.TakeTaskResult(); ok && result.Type == supervisor.TaskRestore {
 		if result.OK {

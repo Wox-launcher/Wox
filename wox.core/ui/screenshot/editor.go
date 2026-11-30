@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/common/icons"
@@ -671,7 +672,7 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 	if outcome.pinned {
 		pinStartedAt := time.Now()
 		if pinErr := pinScreenshotOverlay(exportedImage, exportPath, logicalSelection); pinErr != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to pin screenshot overlay: path=%s err=%s", exportPath, pinErr.Error()))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to pin screenshot overlay: pathKind=%s err=%s", diagnostic.PathKind(exportPath), diagnostic.ErrorKind(pinErr)))
 		} else {
 			pinOverlayShown = true
 		}
@@ -729,7 +730,7 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 	))
 	if savePath := screenshotSaveAsExportPath(outcome.saveAsPath); savePath != "" && !screenshotExportPathsEqual(savePath, exportPath) {
 		if err := writeScreenshotImage(savePath, exportedImage); err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to write screenshot download: path=%s err=%s", savePath, err.Error()))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to write screenshot download: pathKind=%s err=%s", diagnostic.PathKind(savePath), diagnostic.ErrorKind(err)))
 		}
 	}
 	if options.SaveEditableScene && !scrolling {
@@ -2617,7 +2618,7 @@ func (state *screenshotEditorOverlayState) key(event KeyEvent) bool {
 			}
 			if setPointerPosition != nil {
 				if err := setPointerPosition(point); err != nil {
-					util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to nudge screenshot color pointer: %s", err.Error()))
+					util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to nudge screenshot color pointer: %s", diagnostic.ErrorKind(err)))
 				}
 			}
 			state.invalidate()
@@ -2762,7 +2763,7 @@ func (state *screenshotEditorOverlayState) copyInspectedColor(format screenshotE
 	}
 	value := screenshotEditorColorText(pixel, format)
 	if err := writeClipboardText(value); err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to copy screenshot color: %s", err.Error()))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to copy screenshot color: %s", diagnostic.ErrorKind(err)))
 		return true
 	}
 	state.completeColorCopy(value)
@@ -3067,7 +3068,7 @@ func (state *screenshotEditorOverlayState) requestSave() {
 	state.saving = false
 	state.mu.Unlock()
 	if err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to choose screenshot save path: %s", err.Error()))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to choose screenshot save path: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	if path == "" {
@@ -3103,7 +3104,7 @@ func (state *screenshotEditorOverlayState) chooseScreenshotSavePath() (string, e
 	}
 	if path == "" || err != nil {
 		if _, showErr := window.Show(); showErr != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to restore screenshot overlay after save dialog: %s", showErr.Error()))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to restore screenshot overlay after save dialog: %s", diagnostic.ErrorKind(showErr)))
 		}
 		_ = window.Invalidate()
 	}

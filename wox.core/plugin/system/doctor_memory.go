@@ -243,7 +243,7 @@ func writeHeapProfile(ctx context.Context, profilePath string) {
 		util.GetLogger().Info(ctx, "failed to write memory profile: "+err.Error())
 		return
 	}
-	util.GetLogger().Info(ctx, "memory profile saved to "+profilePath)
+	util.GetLogger().Info(ctx, "memory profile saved")
 }
 
 const (

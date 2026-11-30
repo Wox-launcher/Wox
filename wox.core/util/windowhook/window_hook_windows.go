@@ -11,6 +11,7 @@ import (
 	"time"
 	"unsafe"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"golang.org/x/sys/windows"
 )
@@ -55,7 +56,7 @@ func AttachSticky(windowID string, pid int, observerHWND uintptr) *StickyHook {
 	}
 	dll, err := windows.LoadDLL(path)
 	if err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("sticky attach cannot load hook dll: path=%q err=%v", path, err))
+		util.GetLogger().Error(context.Background(), fmt.Sprintf("sticky attach cannot load hook dll: pathKind=%s err=%s", diagnostic.PathKind(path), diagnostic.ErrorKind(err)))
 		return nil
 	}
 	attach, err := dll.FindProc("WoxWindowHookAttachSticky")

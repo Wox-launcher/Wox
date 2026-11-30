@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/window"
 )
 
@@ -162,7 +163,7 @@ func (c *quickSwitchCoordinator) finishSuccess(ctx context.Context, startedAt ti
 	if c.deps.updateCache != nil {
 		c.deps.updateCache(targetPid, targetWindowID, path)
 	}
-	c.deps.logInfo(ctx, fmt.Sprintf("Explorer Quick Switch succeeded: platform=%s pid=%d windowId=%q path=%q elapsedMs=%d", c.deps.platform, targetPid, targetWindowID, path, time.Since(startedAt).Milliseconds()))
+	c.deps.logInfo(ctx, fmt.Sprintf("Explorer Quick Switch succeeded: platform=%s pid=%d windowId=%q pathKind=%s elapsedMs=%d", c.deps.platform, targetPid, targetWindowID, diagnostic.PathKind(path), time.Since(startedAt).Milliseconds()))
 }
 
 func (c *quickSwitchCoordinator) isCurrent(generation uint64) bool {

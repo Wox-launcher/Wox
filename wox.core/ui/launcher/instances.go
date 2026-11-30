@@ -6,6 +6,7 @@ import (
 	"log"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
@@ -204,13 +205,13 @@ func (a *App) unsubscribeAll() {
 func (a *App) onSharedSettingsChanged(message woxui.WindowMessage) {
 	util.Go(a.lifecycleCtx, "reload shared settings", func() {
 		if err := a.reloadSettings(); err != nil {
-			log.Printf("reload shared settings for %s: %v", a.sessionID, err)
+			log.Printf("reload shared settings for %s: %s", a.sessionID, diagnostic.ErrorKind(err))
 		}
 		if err := a.reloadTranslations(); err != nil {
 			log.Printf("reload shared translations for %s: %v", a.sessionID, err)
 		}
 		if err := a.appearance.reloadTheme(); err != nil {
-			log.Printf("reload shared theme for %s: %v", a.sessionID, err)
+			log.Printf("reload shared theme for %s: %s", a.sessionID, diagnostic.ErrorKind(err))
 		}
 		if kind, ok := message.Payload.(string); ok && kind == "plugins" {
 			a.reloadGlanceCatalogFromCore()
@@ -226,7 +227,7 @@ func (a *App) onSharedSettingsChanged(message woxui.WindowMessage) {
 			}
 			a.settingsWindow.invalidateSettingsWindow()
 		}); err != nil {
-			log.Printf("dispatch shared window settings for %s: %v", a.sessionID, err)
+			log.Printf("dispatch shared window settings for %s: %s", a.sessionID, diagnostic.ErrorKind(err))
 		}
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -65,11 +66,11 @@ func (u *WindowsUpdater) ApplyUpdate(ctx context.Context, pid int, oldPath, newP
 
 	util.GetLogger().Info(ctx, "moving new executable to current location")
 	if err := moveDownloadedExecutable(ctx, newPath, oldPath); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to move new executable to current location, attempting to restore backup: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to move new executable to current location, attempting to restore backup: %s", diagnostic.ErrorKind(err)))
 
 		restoreErr := os.Rename(backupPath, oldPath)
 		if restoreErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to restore backup executable: %v", restoreErr))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to restore backup executable: %s", diagnostic.ErrorKind(restoreErr)))
 		} else {
 			util.GetLogger().Info(ctx, "backup executable restored successfully")
 		}
@@ -101,7 +102,7 @@ func moveDownloadedExecutable(ctx context.Context, src, dst string) error {
 	if err := os.Rename(src, dst); err == nil {
 		return nil
 	} else {
-		util.GetLogger().Info(ctx, fmt.Sprintf("failed to rename downloaded executable, falling back to copy: %v", err))
+		util.GetLogger().Info(ctx, fmt.Sprintf("failed to rename downloaded executable, falling back to copy: %s", diagnostic.ErrorKind(err)))
 	}
 
 	srcFile, err := os.Open(src)
@@ -131,13 +132,13 @@ func moveDownloadedExecutable(ctx context.Context, src, dst string) error {
 func hideBackupExecutable(ctx context.Context, path string) {
 	ptr, ptrErr := syscall.UTF16PtrFromString(path)
 	if ptrErr != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to encode backup executable path: %v", ptrErr))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to encode backup executable path: %s", diagnostic.ErrorKind(ptrErr)))
 		return
 	}
 
 	attrs, attrErr := syscall.GetFileAttributes(ptr)
 	if attrErr != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to get backup executable attributes: %v", attrErr))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to get backup executable attributes: %s", diagnostic.ErrorKind(attrErr)))
 		return
 	}
 
@@ -146,7 +147,7 @@ func hideBackupExecutable(ctx context.Context, path string) {
 	}
 
 	if err := syscall.SetFileAttributes(ptr, attrs|syscall.FILE_ATTRIBUTE_HIDDEN); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to hide backup executable: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to hide backup executable: %s", diagnostic.ErrorKind(err)))
 	}
 }
 

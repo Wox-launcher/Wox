@@ -133,7 +133,7 @@ func (p *GrokCLIProvider) runCLITurn(ctx context.Context, workspace string, mode
 		// CLI discovery/dispatch failures never reach the Wox bridge, so retain
 		// their bounded diagnostics without logging every text delta or tool input.
 		if value.Get("type").String() == "tool_call_update" && value.Get("status").String() == "failed" {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("AI: CLI provider=grok toolCallId=%.120s failed output=%.512s", value.Get("toolCallId").String(), value.Get("rawOutput").String()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("AI: CLI provider=grok toolCallId=%.120s failed", value.Get("toolCallId").String()))
 		}
 		return decodeGrokLine(line)
 	})

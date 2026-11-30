@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"golang.org/x/sys/windows"
 )
@@ -73,7 +74,7 @@ func findDirectoryOpusLister(pid int, windowID string) (lister directoryOpusList
 func (l directoryOpusLister) sourcePath(ctx context.Context) string {
 	data, err := queryDirectoryOpusPaths(ctx, l.dopusrtPath)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("Directory Opus path query failed: pid=%d hwnd=%d error=%s", l.pid, l.hwnd, err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("Directory Opus path query failed: pid=%d hwnd=%d error=%s", l.pid, l.hwnd, diagnostic.ErrorKind(err)))
 		return ""
 	}
 
@@ -83,7 +84,7 @@ func (l directoryOpusLister) sourcePath(ctx context.Context) string {
 		return ""
 	}
 	if info, statErr := os.Stat(path); statErr != nil || !info.IsDir() {
-		util.GetLogger().Info(ctx, fmt.Sprintf("Directory Opus source path is not a directory: pid=%d hwnd=%d path=%q", l.pid, l.hwnd, path))
+		util.GetLogger().Info(ctx, fmt.Sprintf("Directory Opus source path is not a directory: pid=%d hwnd=%d pathKind=%s", l.pid, l.hwnd, diagnostic.PathKind(path)))
 		return ""
 	}
 	return path

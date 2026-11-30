@@ -8,6 +8,7 @@ import (
 	"sync"
 	"wox/common"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/window"
 )
 
@@ -36,7 +37,7 @@ func (c *QuickJumpPlugin) reloadIgnoredApplications(ctx context.Context) {
 	c.ignoredApps.mu.Lock()
 	defer c.ignoredApps.mu.Unlock()
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("explorer: failed to parse ignored applications: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("explorer: failed to parse ignored applications: %s", diagnostic.ErrorKind(err)))
 		// A corrupted ignore list must not keep intercepting apps the user excluded.
 		c.ignoredApps.rows = nil
 		c.ignoredApps.failClosed = true

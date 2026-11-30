@@ -259,7 +259,7 @@ func (m *NativeLibManager) downloadLibraries(ctx context.Context) error {
 	if err := verifyFileDigest(archivePath, packageInfo.SHA256, packageInfo.Size); err != nil {
 		return fmt.Errorf("verify native library archive: %w", err)
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("OCR native runtime: downloaded %s cost=%dms", packageInfo.URL, time.Since(downloadStart).Milliseconds()))
+	util.GetLogger().Info(ctx, fmt.Sprintf("OCR native runtime: downloaded runtime package cost=%dms", time.Since(downloadStart).Milliseconds()))
 
 	// Extract archive.
 	m.mu.Lock()

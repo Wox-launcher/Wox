@@ -10,7 +10,7 @@ void sendFilesViaAirDrop(const char **filePaths, int count) {
             if (url != nil) {
                 [fileURLs addObject:url];
             } else {
-                NSLog(@"Invalid file path: %s", filePaths[i]);
+                NSLog(@"Invalid AirDrop file path");
             }
         }
 

@@ -141,7 +141,7 @@ void performMenuAction(int pid, const char* title) {
         });
 
         if (!found) {
-            NSLog(@"Menu item not found: %@", menuPath);
+            NSLog(@"Menu item not found");
         }
 
         CFRelease(menuBar);

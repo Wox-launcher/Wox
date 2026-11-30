@@ -12,6 +12,19 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+// WindowsBuild returns the kernel build and its installed update revision for diagnostics.
+func WindowsBuild() string {
+	build := windows.RtlGetVersion().BuildNumber
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, registry.QUERY_VALUE)
+	if err == nil {
+		defer key.Close()
+		if revision, _, err := key.GetIntegerValue("UBR"); err == nil {
+			return fmt.Sprintf("%d.%d", build, revision)
+		}
+	}
+	return fmt.Sprint(build)
+}
+
 // LogPlatformDiagnostics records OS and present display drivers without starting a
 // shell or querying WMI. Renderer initialization separately identifies the GPU in use.
 func LogPlatformDiagnostics(ctx context.Context) {
@@ -30,14 +43,10 @@ func LogPlatformDiagnostics(ctx context.Context) {
 				logger.Info(ctx, fmt.Sprintf("windows system: %s=%q", name, value))
 			}
 		}
-		revision, _, readErr := key.GetIntegerValue("UBR")
-		if readErr != nil {
-			logger.Warn(ctx, fmt.Sprintf("windows system: read update revision failed: %v", readErr))
-		} else {
-			logger.Info(ctx, fmt.Sprintf("windows system: fullBuild=%d.%d", version.BuildNumber, revision))
-		}
 		key.Close()
 	}
+
+	logger.Info(ctx, fmt.Sprintf("windows system: fullBuild=%s", WindowsBuild()))
 
 	displayClass := windows.GUID{Data1: 0x4d36e968, Data2: 0xe325, Data3: 0x11ce, Data4: [8]byte{0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}}
 	devices, err := windows.SetupDiGetClassDevsEx(&displayClass, "", 0, windows.DIGCF_PRESENT, 0, "")

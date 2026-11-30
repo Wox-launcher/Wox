@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -45,7 +46,7 @@ func Touch(ctx context.Context, cachePath string, info os.FileInfo) {
 	}
 
 	if err := os.Chtimes(cleanPath, now, now); err != nil {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("failed to touch image cache file: path=%s err=%s", cleanPath, err.Error()))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("failed to touch image cache file: pathKind=%s err=%s", diagnostic.PathKind(cleanPath), diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -111,7 +112,7 @@ func CleanupExpired(ctx context.Context) (int, error) {
 			if filename == cacheDir {
 				return walkErr
 			}
-			util.GetLogger().Debug(ctx, fmt.Sprintf("failed to walk image cache: path=%s err=%v", filename, walkErr))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("failed to walk image cache: pathKind=%s err=%s", diagnostic.PathKind(filename), diagnostic.ErrorKind(walkErr)))
 			return nil
 		}
 		if entry.IsDir() {
@@ -119,7 +120,7 @@ func CleanupExpired(ctx context.Context) (int, error) {
 		}
 		info, err := entry.Info()
 		if err != nil {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("failed to read image cache file info: path=%s err=%v", filename, err))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("failed to read image cache file info: pathKind=%s err=%s", diagnostic.PathKind(filename), diagnostic.ErrorKind(err)))
 			return nil
 		}
 		if !info.ModTime().Before(cutoff) {
@@ -130,7 +131,7 @@ func CleanupExpired(ctx context.Context) (int, error) {
 				forgetMemoryState(filename)
 				return nil
 			}
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to remove expired image cache file: path=%s err=%s", filename, err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to remove expired image cache file: pathKind=%s err=%s", diagnostic.PathKind(filename), diagnostic.ErrorKind(err)))
 			return nil
 		}
 		forgetMemoryState(filename)
@@ -146,7 +147,7 @@ func StartCleanupRoutine(ctx context.Context) {
 		runCleanup := func(cleanupCtx context.Context) {
 			removedCount, err := CleanupExpired(cleanupCtx)
 			if err != nil {
-				util.GetLogger().Error(cleanupCtx, fmt.Sprintf("failed to cleanup image cache: %s", err.Error()))
+				util.GetLogger().Error(cleanupCtx, fmt.Sprintf("failed to cleanup image cache: %s", diagnostic.ErrorKind(err)))
 				return
 			}
 			if removedCount > 0 {

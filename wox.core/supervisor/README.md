@@ -91,7 +91,7 @@ enabling debug mode at runtime cannot restore symbols stripped during linking.
 
 Dump/report retention remains bounded to the latest five artifacts per kind.
 Full dumps can be large and contain private application data. They stay local;
-the feedback action prepares a package for manual upload. Full memory improves
+the GitHub feedback action builds a separate summary from the selected incident. The private package is available through a separate local action. Full memory improves
 postmortem inspection but does not record execution history or guarantee capture
 after forced termination, system failure, or before the first window exists.
 

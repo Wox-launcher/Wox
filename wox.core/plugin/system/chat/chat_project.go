@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/ai"
 	"wox/common"
@@ -73,7 +74,7 @@ func (r *AIChatPlugin) defaultChatProject(ctx context.Context) string {
 	var id string
 	if err := r.store.Get(chatDefaultProjectKey, &id); err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			util.GetLogger().Warn(ctx, "AI: load default chat project: "+err.Error())
+			util.GetLogger().Warn(ctx, "AI: load default chat project: "+diagnostic.ErrorKind(err))
 		}
 		return ""
 	}

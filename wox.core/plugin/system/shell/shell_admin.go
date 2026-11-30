@@ -55,7 +55,7 @@ func (s *ShellPlugin) executeCommandAsAdministrator(ctx context.Context, data sh
 	data.WorkingDirectory = s.resolveExecutionWorkingDirectory(ctx, data.WorkingDirectory, true)
 
 	launch := buildElevatedShellLaunch(data.Interpreter, data.Command, data.WorkingDirectory)
-	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command as administrator: %s with interpreter: %s", data.Command, data.Interpreter))
+	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command as administrator with interpreter: %s", data.Interpreter))
 
 	wait, err := shellutil.RunElevated(launch.File, launch.Parameters, launch.Directory)
 	if err != nil {

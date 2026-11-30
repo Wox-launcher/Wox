@@ -466,7 +466,18 @@ func PublishAttentionUnreadCount(ctx context.Context) {
 // Plugins used to get a private logger and log file each; that duplicated every
 // line already written here and cost a goroutine, a pipe, and an open file per plugin.
 func (a *APIImpl) Log(ctx context.Context, level LogLevel, msg string) {
-	logCtx := util.WithComponentContext(ctx, a.pluginInstance.GetName(ctx))
+	logCtx := util.WithComponentContext(ctx, queryDiagnosticPluginLabel(a.pluginInstance))
+	// Third-party messages are arbitrary text; retain the severity for support in normal sessions.
+	if !a.pluginInstance.IsSystemPlugin {
+		switch level {
+		case LogLevelError:
+			logger.Error(logCtx, "plugin reported an error")
+		case LogLevelWarning:
+			logger.Warn(logCtx, "plugin reported a warning")
+		}
+		logger.Debug(logCtx, msg)
+		return
+	}
 	switch level {
 	case LogLevelError:
 		logger.Error(logCtx, msg)
@@ -516,7 +527,7 @@ func (a *APIImpl) SaveSetting(ctx context.Context, key string, value string, isP
 		PlatformSpecific: isPlatformSpecific,
 	})
 	if !result.Success {
-		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to save setting %q: %s", key, result.ErrMsg))
+		a.Log(ctx, LogLevelError, "failed to save plugin setting")
 	}
 }
 
@@ -722,7 +733,7 @@ func (a *APIImpl) runChatLoop(ctx context.Context, model common.Model, conversat
 				state := common.ChatStreamData{ToolCalls: []common.ToolCallInfo{option.Call}}
 				defer func() {
 					if recovered := recover(); recovered != nil {
-						util.GetLogger().Error(toolCtx, fmt.Sprintf("AI: installed tool execution panicked: %v", recovered))
+						util.GetLogger().Error(toolCtx, fmt.Sprintf("AI: installed tool execution panicked: %T", recovered))
 						state.ToolCalls[0].Status = common.ToolCallStatusFailed
 						state.ToolCalls[0].Response = "tool execution failed"
 						option.OnUpdate(state.ToolCalls[0])
@@ -937,7 +948,7 @@ func (a *APIImpl) executeToolCalls(ctx context.Context, streamedResult *common.C
 			a.runSingleToolCall(ctx, tool, streamedResult, toolCallIndex, options, callback, retryCounts, iteration, parentCallId)
 		}, func() {
 			defer sw.Done()
-			util.GetLogger().Error(ctx, fmt.Sprintf("AI: tool execution panicked, name: %s", tool.Name))
+			util.GetLogger().Error(ctx, fmt.Sprintf("AI: tool execution panicked: source=%s", tool.Source))
 			streamedResult.ToolCalls[toolCallIndex].Status = common.ToolCallStatusFailed
 			streamedResult.ToolCalls[toolCallIndex].Response = "tool execution failed with panic"
 			streamedResult.ToolCalls[toolCallIndex].EndTimestamp = util.GetSystemTimestamp()
@@ -978,7 +989,7 @@ func findVisibleTool(tools []common.Tool, name string) (common.Tool, bool) {
 func (a *APIImpl) runSingleToolCall(ctx context.Context, tool common.Tool, streamedResult *common.ChatStreamData, toolCallIndex int, options common.ChatOptions, callback common.ChatStreamFunc, retryCounts map[string]int, iteration int, parentCallId string) common.ToolResult {
 	ai.ApplyToolOrigin(&streamedResult.ToolCalls[toolCallIndex], tool)
 	toolCall := streamedResult.ToolCalls[toolCallIndex]
-	util.GetLogger().Info(ctx, fmt.Sprintf("AI: Executing tool: %s with args: %v, toolcall id: %s", tool.Name, toolCall.Arguments, toolCall.Id))
+	util.GetLogger().Info(ctx, fmt.Sprintf("AI: executing tool: source=%s argumentCount=%d", tool.Source, len(toolCall.Arguments)))
 
 	streamedResult.ToolCalls[toolCallIndex].Status = common.ToolCallStatusRunning
 	runningToolCall := streamedResult.ToolCalls[toolCallIndex]
@@ -995,7 +1006,7 @@ func (a *APIImpl) runSingleToolCall(ctx context.Context, tool common.Tool, strea
 
 	toolResponse, toolErr := tool.Callback(ctx, toolCall.Arguments)
 	if toolErr != nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("AI: tool returned error (still counts as a result): %s", toolErr.Error()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("AI: tool returned error (still counts as a result): %T", toolErr))
 		// Allow a few retries for transient failures within the same iteration.
 		retryCounts[tool.Name]++
 		if retryCounts[tool.Name] < options.LoopPolicy.MaxRetries {

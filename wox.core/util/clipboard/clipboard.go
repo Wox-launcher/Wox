@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 var noDataErr = errors.New("no such data")
@@ -339,9 +340,9 @@ func watchChange() {
 	if err != nil {
 		snapshot := buildWatchSnapshot()
 		if snapshot != "" {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: changed but failed to read: %v %s", err, snapshot))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: changed but failed to read: %s %s", diagnostic.ErrorKind(err), snapshot))
 		} else {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: changed but failed to read: %v", err))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: changed but failed to read: %s", diagnostic.ErrorKind(err)))
 		}
 		return
 	}

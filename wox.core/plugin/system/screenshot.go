@@ -24,6 +24,7 @@ import (
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/ocr"
 	"wox/util/overlay/imageoverlay"
 	"wox/util/processmemory"
@@ -247,7 +248,7 @@ func (p *ScreenshotPlugin) Query(ctx context.Context, query plugin.Query) plugin
 	// creation do not compete for the same default result.
 	results, err := p.queryScreenshotHistory(ctx, query)
 	if err != nil {
-		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to query screenshot history: %s", err.Error()))
+		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to query screenshot history: %s", diagnostic.ErrorKind(err)))
 		return plugin.QueryResponse{}
 	}
 
@@ -498,7 +499,7 @@ func (p *ScreenshotPlugin) cleanupExpiredScreenshots(ctx context.Context) {
 		if os.IsNotExist(err) {
 			return
 		}
-		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to read screenshot directory for cleanup: %s", err.Error()))
+		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to read screenshot directory for cleanup: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -514,7 +515,7 @@ func (p *ScreenshotPlugin) cleanupExpiredScreenshots(ctx context.Context) {
 		screenshotPath := filepath.Join(screenshotDirectory, entry.Name())
 		info, infoErr := entry.Info()
 		if infoErr != nil {
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to read screenshot file info for cleanup: path=%s err=%s", screenshotPath, infoErr.Error()))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to read screenshot file info for cleanup: pathKind=%s err=%s", diagnostic.PathKind(screenshotPath), diagnostic.ErrorKind(infoErr)))
 			continue
 		}
 		if !info.ModTime().Before(cutoff) {
@@ -534,7 +535,7 @@ func (p *ScreenshotPlugin) cleanupExpiredScreenshots(ctx context.Context) {
 			if os.IsNotExist(removeErr) {
 				continue
 			}
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove expired screenshot: path=%s err=%s", screenshotPath, removeErr.Error()))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove expired screenshot: pathKind=%s err=%s", diagnostic.PathKind(screenshotPath), diagnostic.ErrorKind(removeErr)))
 			continue
 		}
 		removedCount++
@@ -556,7 +557,7 @@ func (p *ScreenshotPlugin) warmScreenshotHistoryThumbnails(ctx context.Context) 
 	}
 	items, err := p.listScreenshotHistory()
 	if err != nil {
-		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to warm screenshot history thumbnails: %s", err.Error()))
+		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to warm screenshot history thumbnails: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -565,7 +566,7 @@ func (p *ScreenshotPlugin) warmScreenshotHistoryThumbnails(ctx context.Context) 
 			return
 		}
 		if err := p.ensureScreenshotHistoryThumbnails(ctx, item); err != nil {
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to warm screenshot history thumbnail: path=%s err=%s", item.path, err.Error()))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to warm screenshot history thumbnail: pathKind=%s err=%s", diagnostic.PathKind(item.path), diagnostic.ErrorKind(err)))
 		}
 	}
 }
@@ -694,7 +695,7 @@ func (p *ScreenshotPlugin) removeScreenshotHistoryThumbnails(ctx context.Context
 			if os.IsNotExist(err) {
 				continue
 			}
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove expired screenshot thumbnail: path=%s err=%s", thumbnailPath, err.Error()))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove expired screenshot thumbnail: pathKind=%s err=%s", diagnostic.PathKind(thumbnailPath), diagnostic.ErrorKind(err)))
 		}
 	}
 }
@@ -732,7 +733,7 @@ func (p *ScreenshotPlugin) removeScreenshotOCRSidecar(ctx context.Context, scree
 		return
 	}
 	if err := os.Remove(sidecarPath); err != nil && !os.IsNotExist(err) {
-		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove expired screenshot ocr sidecar: path=%s err=%s", sidecarPath, err.Error()))
+		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove expired screenshot ocr sidecar: pathKind=%s err=%s", diagnostic.PathKind(sidecarPath), diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -755,10 +756,10 @@ func (p *ScreenshotPlugin) scheduleScreenshotOCR(screenshotPath string, jobs *sy
 				return
 			}
 			if errors.Is(err, ocr.ErrUnsupported) || errors.Is(err, ocr.ErrUnavailable) {
-				p.api.Log(runtimeCtx, plugin.LogLevelDebug, fmt.Sprintf("screenshot ocr skipped: path=%s err=%s", screenshotPath, err.Error()))
+				p.api.Log(runtimeCtx, plugin.LogLevelDebug, fmt.Sprintf("screenshot ocr skipped: pathKind=%s err=%s", diagnostic.PathKind(screenshotPath), diagnostic.ErrorKind(err)))
 				return
 			}
-			p.api.Log(runtimeCtx, plugin.LogLevelWarning, fmt.Sprintf("failed to recognize screenshot text: path=%s err=%s", screenshotPath, err.Error()))
+			p.api.Log(runtimeCtx, plugin.LogLevelWarning, fmt.Sprintf("failed to recognize screenshot text: pathKind=%s err=%s", diagnostic.PathKind(screenshotPath), diagnostic.ErrorKind(err)))
 		}
 	})
 	if !started && doneWG != nil {
@@ -806,7 +807,7 @@ func (p *ScreenshotPlugin) writeScreenshotOCRSidecar(ctx context.Context, screen
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to replace screenshot ocr sidecar: %w", err)
 	}
-	p.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("screenshot ocr sidecar written: path=%s engine=%s", sidecarPath, result.Engine))
+	p.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("screenshot ocr sidecar written: pathKind=%s engine=%s", diagnostic.PathKind(sidecarPath), result.Engine))
 	return nil
 }
 
@@ -868,7 +869,7 @@ func (p *ScreenshotPlugin) screenshotHistoryResult(item screenshotHistoryItem) p
 				Icon: icons.Get(icons.ActionOpen),
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					if err := shell.Open(item.path); err != nil {
-						p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open screenshot history item: path=%s err=%s", item.path, err.Error()))
+						p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open screenshot history item: pathKind=%s err=%s", diagnostic.PathKind(item.path), diagnostic.ErrorKind(err)))
 						p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_app_open_failed_description"), err.Error())})
 					}
 				},
@@ -878,7 +879,7 @@ func (p *ScreenshotPlugin) screenshotHistoryResult(item screenshotHistoryItem) p
 				Icon: icons.Get(icons.ActionOpenContainingFolder),
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					if err := shell.OpenFileInFolder(item.path); err != nil {
-						p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open screenshot history item folder: path=%s err=%s", item.path, err.Error()))
+						p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open screenshot history item folder: pathKind=%s err=%s", diagnostic.PathKind(item.path), diagnostic.ErrorKind(err)))
 						p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_app_open_failed_description"), err.Error())})
 					}
 				},
@@ -918,7 +919,7 @@ func (p *ScreenshotPlugin) screenshotHistoryGroup(timestamp int64) (string, int6
 // The generic clipboard writer consumes Wox's own change edge and would suppress this new entry.
 func (p *ScreenshotPlugin) copyScreenshotHistoryItem(ctx context.Context, screenshotPath string) {
 	if err := plugin.GetPluginManager().GetUI().WriteClipboardImageFile(ctx, screenshotPath); err != nil {
-		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy screenshot history item: path=%s err=%s", screenshotPath, err.Error()))
+		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy screenshot history item: pathKind=%s err=%s", diagnostic.PathKind(screenshotPath), diagnostic.ErrorKind(err)))
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_capture_clipboard_warning"})
 	}
 }
@@ -1019,18 +1020,18 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 	result, err := ui.CaptureScreenshot(ctx, request)
 	if clipboardReady && (err != nil || result.Status == common.CaptureScreenshotStatusFailed) {
 		// A failed history write cannot undo the clipboard image already delivered to the user.
-		detail := result.ErrorMessage
 		if err != nil {
-			detail = err.Error()
+			util.GetLogger().Warn(ctx, "screenshot history write failed after clipboard publication: "+diagnostic.ErrorKind(err))
+		} else {
+			util.GetLogger().Warn(ctx, "screenshot history write failed after clipboard publication")
 		}
-		util.GetLogger().Warn(ctx, "failed to save screenshot history after clipboard publication: "+detail)
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_capture_history_save_failed"})
 		return
 	}
 	if err != nil {
 		// The screenshot session spans Go, UI, and the native bridge, so transport failures need a local
 		// notification here instead of silently falling through to keep the action predictable for the user.
-		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("capture screenshot request failed: %s", err.Error()))
+		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("capture screenshot request failed: %s", diagnostic.ErrorKind(err)))
 		if editPath != "" {
 			p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_edit_failed"})
 			return
@@ -1053,7 +1054,7 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 		}()
 		defer p.saveScreenshotSceneWithTracker(result.ScreenshotPath, result.SaveEditableScene, jobs, &postCaptureWG)
 		if result.EditableSceneWarning != "" {
-			util.GetLogger().Warn(ctx, "failed to save screenshot scene: "+result.EditableSceneWarning)
+			util.GetLogger().Warn(ctx, "failed to save screenshot scene")
 			defer p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_edit_save_failed"})
 		}
 		// Animation exports are saved artifacts, not still screenshots for OCR and history thumbnails.
@@ -1078,7 +1079,7 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 		if !p.runScreenshotStorageTask(jobs, "generate screenshot history thumbnails", func(runtimeCtx context.Context) {
 			defer postCaptureWG.Done()
 			if err := p.ensureScreenshotHistoryThumbnailsForPath(runtimeCtx, screenshotPath); err != nil {
-				p.api.Log(runtimeCtx, plugin.LogLevelWarning, fmt.Sprintf("failed to generate screenshot history thumbnails: path=%s err=%s", screenshotPath, err.Error()))
+				p.api.Log(runtimeCtx, plugin.LogLevelWarning, fmt.Sprintf("failed to generate screenshot history thumbnails: pathKind=%s err=%s", diagnostic.PathKind(screenshotPath), diagnostic.ErrorKind(err)))
 			}
 		}) {
 			postCaptureWG.Done()
@@ -1097,7 +1098,7 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 			// write returns. Retry from the saved file only when that in-memory show failed.
 			if !result.PinOverlayShown {
 				if err := p.pinScreenshotToScreen(ctx, result.ScreenshotPath, result.LogicalSelectionRect); err != nil {
-					p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to pin screenshot: path=%s err=%s", result.ScreenshotPath, err.Error()))
+					p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to pin screenshot: pathKind=%s err=%s", diagnostic.PathKind(result.ScreenshotPath), diagnostic.ErrorKind(err)))
 					p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "plugin_screenshot_pin_failed"})
 				}
 			}
@@ -1105,12 +1106,12 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 		}
 
 		if result.ClipboardWarningMessage != "" {
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("screenshot clipboard warning: %s", result.ClipboardWarningMessage))
+			p.api.Log(ctx, plugin.LogLevelWarning, "screenshot clipboard publication warning")
 			p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "plugin_screenshot_capture_clipboard_warning"})
 		}
 	case common.CaptureScreenshotStatusFailed:
 		if editPath != "" {
-			util.GetLogger().Warn(ctx, "failed to restore screenshot scene: "+result.ErrorMessage)
+			util.GetLogger().Warn(ctx, "failed to restore screenshot scene")
 			if result.ErrorCode == "display_layout_changed" {
 				p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_edit_display_layout_changed"})
 				return
@@ -1122,7 +1123,7 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 		if errText == "" {
 			errText = "screenshot session failed"
 		}
-		p.api.Log(ctx, plugin.LogLevelError, errText)
+		p.api.Log(ctx, plugin.LogLevelError, "screenshot capture failed")
 		p.notifyCaptureFailure(ctx, result.ErrorCode, errText)
 	case common.CaptureScreenshotStatusCancelled:
 		if result.CopiedColor != "" {

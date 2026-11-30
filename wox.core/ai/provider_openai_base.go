@@ -82,13 +82,7 @@ func NewOpenAIBaseProviderWithOptions(connectContext setting.AIProvider, options
 func (o *OpenAIBaseProvider) ChatStream(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions) (ChatStream, error) {
 	util.GetLogger().Debug(ctx, fmt.Sprintf("AI: chat stream with model: %s, conversations: %d, tools: %d", model.Name, len(conversations), len(options.Tools)))
 
-	for i, conv := range conversations {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("AI: conversation[%d] - role: %s, text: %s, toolCallID: %s", i, conv.Role, conv.Text, conv.ToolCallInfo.Id))
-	}
 	convertedTools := o.convertTools(options.Tools)
-	for i, tool := range convertedTools {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("AI: converted tool[%d] name: %s, paramters: %v", i, tool.Function.Name, tool.Function.Parameters))
-	}
 
 	messages, err := o.convertConversations(conversations)
 	if err != nil {
@@ -107,7 +101,12 @@ func (o *OpenAIBaseProvider) ChatStream(ctx context.Context, model common.Model,
 
 	resp, err := o.doRequest(ctx, http.MethodPost, "chat/completions", nil, bodyBytes, "text/event-stream")
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("AI: Stream request error: %s", err.Error()))
+		var statusErr *ProviderAPIError
+		if errors.As(err, &statusErr) {
+			util.GetLogger().Error(ctx, fmt.Sprintf("AI: Stream request failed: httpStatus=%d", statusErr.StatusCode))
+		} else {
+			util.GetLogger().Error(ctx, fmt.Sprintf("AI: Stream request error: %T", err))
+		}
 		return nil, err
 	}
 
@@ -239,7 +238,7 @@ func (s *OpenAIBaseProviderStream) Receive(ctx context.Context) (common.ChatStre
 	rawEvent, err := s.stream.nextEvent()
 	if err != nil {
 		if !errors.Is(err, io.EOF) {
-			util.GetLogger().Error(ctx, fmt.Sprintf("AI: Stream error: %s", err.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("AI: Stream error: %T", err))
 			return common.ChatStreamData{}, err
 		}
 
@@ -260,7 +259,7 @@ func (s *OpenAIBaseProviderStream) Receive(ctx context.Context) (common.ChatStre
 					toolCallInfo.Arguments = s.normalizeArguments(ctx, toolCall.Name, argsMap)
 					toolCallInfo.Status = common.ToolCallStatusPending
 				} else {
-					util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to unmarshal tool call arguments, json=%s, err: %s", toolCall.Arguments, err.Error()))
+					util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to unmarshal tool call arguments: bytes=%d error=%T", len(toolCall.Arguments), err))
 					toolCallInfo.Arguments = map[string]any{}
 					toolCallInfo.Status = common.ToolCallStatusFailed
 					toolCallInfo.Response = err.Error()
@@ -277,7 +276,7 @@ func (s *OpenAIBaseProviderStream) Receive(ctx context.Context) (common.ChatStre
 		s.flushPendingData()
 		finalContent := s.accumulatedData
 
-		util.GetLogger().Debug(ctx, "AI: Stream ended, final message received"+finalContent)
+		util.GetLogger().Debug(ctx, "AI: Stream ended, final message received")
 		return common.ChatStreamData{
 			Status:    common.ChatStreamStatusStreamed,
 			Data:      finalContent,
@@ -286,12 +285,12 @@ func (s *OpenAIBaseProviderStream) Receive(ctx context.Context) (common.ChatStre
 		}, nil
 	}
 
-	util.GetLogger().Debug(ctx, fmt.Sprintf("AI: Received raw chunk: %s", string(rawEvent)))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("AI: stream chunk bytes=%d", len(rawEvent)))
 
 	var chunk openAIChatCompletionChunk
 	if unmarshalErr := json.Unmarshal(rawEvent, &chunk); unmarshalErr != nil {
 		s.stream.close()
-		util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to unmarshal stream chunk: %s, err: %s", string(rawEvent), unmarshalErr.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to unmarshal stream chunk: bytes=%d error=%T", len(rawEvent), unmarshalErr))
 		return common.ChatStreamData{}, unmarshalErr
 	}
 
@@ -301,7 +300,7 @@ func (s *OpenAIBaseProviderStream) Receive(ctx context.Context) (common.ChatStre
 		if msg == "" {
 			msg = string(rawEvent)
 		}
-		util.GetLogger().Error(ctx, fmt.Sprintf("AI: Stream error chunk: %s", msg))
+		util.GetLogger().Error(ctx, "AI: Stream returned an error chunk")
 		return common.ChatStreamData{}, errors.New(msg)
 	}
 
@@ -323,10 +322,10 @@ func (s *OpenAIBaseProviderStream) Receive(ctx context.Context) (common.ChatStre
 				if err := json.Unmarshal(rawReasoning, &reasoningStr); err == nil {
 					if reasoningStr != "" {
 						s.accumulatedReason += reasoningStr
-						util.GetLogger().Debug(ctx, fmt.Sprintf("AI: Extracted reasoning from chunk field %s: %s", reasoningFieldName, reasoningStr))
+						util.GetLogger().Debug(ctx, fmt.Sprintf("AI: Extracted reasoning from chunk field %s bytes=%d", reasoningFieldName, len(reasoningStr)))
 					}
 				} else {
-					util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to unmarshal reasoning field %s: %s, error: %s", reasoningFieldName, string(rawReasoning), err.Error()))
+					util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to unmarshal reasoning field %s: bytes=%d error=%T", reasoningFieldName, len(rawReasoning), err))
 				}
 			}
 		}
@@ -590,7 +589,7 @@ func (s *OpenAIBaseProviderStream) contentMarkerPrefixLength(content string, mar
 //
 //	sometimes required arguments are not provided, so we need to add them to the arguments
 func (s *OpenAIBaseProviderStream) normalizeArguments(ctx context.Context, toolName string, argsMap map[string]any) map[string]any {
-	util.GetLogger().Debug(ctx, fmt.Sprintf("AI: Start normalizing tool call arguments for tool: %s, args: %v", toolName, argsMap))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("AI: normalizing tool arguments: argumentCount=%d", len(argsMap)))
 
 	var tool common.Tool
 	if t, ok := GetToolRegistry().Get(toolName); ok {
@@ -598,7 +597,7 @@ func (s *OpenAIBaseProviderStream) normalizeArguments(ctx context.Context, toolN
 	}
 
 	if tool.Name == "" {
-		util.GetLogger().Error(ctx, fmt.Sprintf("AI: Tool not found: %s", toolName))
+		util.GetLogger().Error(ctx, "AI: requested tool not found")
 		return argsMap
 	}
 
@@ -637,14 +636,14 @@ func (s *OpenAIBaseProviderStream) normalizeArguments(ctx context.Context, toolN
 					argsMap[requiredName] = nil
 				}
 
-				util.GetLogger().Debug(ctx, fmt.Sprintf("AI: required argument %s missing, added with default value: %s", requiredName, argsMap[requiredName]))
+				util.GetLogger().Debug(ctx, fmt.Sprintf("AI: required argument %s missing, added default", requiredName))
 			} else {
 				argsMap[requiredName] = nil
 			}
 		}
 	}
 
-	util.GetLogger().Debug(ctx, fmt.Sprintf("AI: Normalized tool call arguments successfully, args: %v", argsMap))
+	util.GetLogger().Debug(ctx, "AI: Normalized tool call arguments successfully")
 
 	return argsMap
 }

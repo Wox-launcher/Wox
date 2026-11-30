@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -48,7 +49,7 @@ func main() {
 	}
 	resultPath := argumentValue(args, "--result")
 	if err != nil {
-		logServiceError("file index service command failed: " + err.Error())
+		logServiceError("file index service command failed: " + diagnostic.ErrorKind(err))
 		if resultPath != "" {
 			_ = os.WriteFile(resultPath, []byte(err.Error()), 0600)
 		}
@@ -144,7 +145,7 @@ func (service *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeReq
 		select {
 		case err := <-endpointErrors:
 			if err != nil && !errors.Is(err, context.Canceled) {
-				logServiceError("file index service endpoint failed: " + err.Error())
+				logServiceError("file index service endpoint failed: " + diagnostic.ErrorKind(err))
 			}
 			return false, 1
 		case <-service.updateRequested:

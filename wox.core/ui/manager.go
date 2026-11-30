@@ -38,6 +38,7 @@ import (
 	"wox/util/appearance"
 	"wox/util/autostart"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/fuzzymatch"
 	utilhotkey "wox/util/hotkey"
 	"wox/util/ime"
@@ -332,17 +333,17 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 		themeData, readThemeErr := os.ReadFile(themePath)
 		if readThemeErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to read user theme: %s, %s", entry.Name(), readThemeErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to read user theme: %s", diagnostic.ErrorKind(readThemeErr)))
 			continue
 		}
 
 		theme, themeErr := m.parseTheme(string(themeData))
 		if themeErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to parse user theme: %s, %s", entry.Name(), themeErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to parse user theme: %s", diagnostic.ErrorKind(themeErr)))
 			continue
 		}
 		if err := theme.LoadThemeAssets(filepath.Dir(themePath)); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("load theme assets: %v", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("load theme assets: %s", diagnostic.ErrorKind(err)))
 		}
 		m.rememberUserThemeFile(themePath, theme.ThemeId)
 		m.themes.Store(theme.ThemeId, stripThemeAssets(theme))
@@ -426,7 +427,7 @@ func (m *Manager) RegisterSelectionHotkey(ctx context.Context, combineKey string
 // portal-backed registrations.
 func (m *Manager) handleMainHotkeyTrigger(combineKey string) {
 	triggerCtx := util.NewTraceContext()
-	logger.Info(triggerCtx, fmt.Sprintf("main hotkey callback received: hotkey=%s recordingActive=%t", combineKey, m.isHotkeyRecordingActive()))
+	logger.Info(triggerCtx, fmt.Sprintf("main hotkey callback received: recordingActive=%t", m.isHotkeyRecordingActive()))
 	if m.recordHotkeyIfRecording(triggerCtx, combineKey) {
 		return
 	}
@@ -445,7 +446,7 @@ func (m *Manager) handleMainHotkeyTrigger(combineKey string) {
 // native and portal-backed registrations.
 func (m *Manager) handleSelectionHotkeyTrigger(combineKey string) {
 	triggerCtx := util.NewTraceContext()
-	logger.Info(triggerCtx, fmt.Sprintf("selection hotkey callback received: hotkey=%s recordingActive=%t", combineKey, m.isHotkeyRecordingActive()))
+	logger.Info(triggerCtx, fmt.Sprintf("selection hotkey callback received: recordingActive=%t", m.isHotkeyRecordingActive()))
 	if !selection.SupportsSelectionQuery() {
 		logger.Info(triggerCtx, "selection hotkey ignored: selection capture is unavailable on this desktop")
 		return
@@ -471,7 +472,7 @@ func queryCanTriggerBeforeRelease(queryHotkey setting.QueryHotkey) bool {
 // portal-backed registrations.
 func (m *Manager) handleQueryHotkeyTrigger(combineKey string, queryHotkey setting.QueryHotkey) {
 	queryCtx := util.WithCoreSessionContext(util.NewTraceContext())
-	logger.Info(queryCtx, fmt.Sprintf("query hotkey callback received: hotkey=%s query=%s recordingActive=%t", combineKey, queryHotkey.Query, m.isHotkeyRecordingActive()))
+	logger.Info(queryCtx, fmt.Sprintf("query hotkey callback received: recordingActive=%t", m.isHotkeyRecordingActive()))
 	if m.recordHotkeyIfRecording(queryCtx, combineKey) {
 		return
 	}
@@ -479,14 +480,14 @@ func (m *Manager) handleQueryHotkeyTrigger(combineKey string, queryHotkey settin
 		return
 	}
 	if err := m.triggerQueryHotkey(queryCtx, queryHotkey); err != nil {
-		logger.Error(queryCtx, fmt.Sprintf("failed to trigger query hotkey: %s", err.Error()))
+		logger.Error(queryCtx, fmt.Sprintf("failed to trigger query hotkey: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
 // handleResultBindingHotkeyTrigger restores one bound result and executes it without showing Wox.
 func (m *Manager) handleResultBindingHotkeyTrigger(combineKey string, binding setting.ResultBinding) {
 	queryCtx := util.WithCoreSessionContext(util.NewTraceContext())
-	util.GetLogger().Info(queryCtx, fmt.Sprintf("result binding hotkey callback received: hotkey=%s hash=%s", combineKey, binding.Hash))
+	util.GetLogger().Info(queryCtx, "result binding hotkey callback received")
 	if m.recordHotkeyIfRecording(queryCtx, combineKey) {
 		return
 	}
@@ -495,7 +496,7 @@ func (m *Manager) handleResultBindingHotkeyTrigger(combineKey string, binding se
 	}
 	m.RefreshActiveWindowSnapshotBlocking(queryCtx)
 	if err := plugin.GetPluginManager().ExecuteResultBindingHotkey(queryCtx, binding); err != nil {
-		util.GetLogger().Error(queryCtx, fmt.Sprintf("failed to trigger result binding hotkey: %s", err.Error()))
+		util.GetLogger().Error(queryCtx, fmt.Sprintf("failed to trigger result binding hotkey: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -618,9 +619,9 @@ func (m *Manager) triggerQueryHotkey(ctx context.Context, queryHotkey setting.Qu
 	if queryHotkey.IsSilentExecution {
 		success := plugin.GetPluginManager().QuerySilent(queryCtx, q)
 		if !success {
-			return fmt.Errorf("failed to execute silent query: %s", plainQuery.String())
+			return fmt.Errorf("failed to execute silent query")
 		}
-		logger.Info(queryCtx, fmt.Sprintf("silent query executed: %s", plainQuery.String()))
+		logger.Info(queryCtx, "silent query executed")
 		return nil
 	}
 
@@ -776,20 +777,20 @@ const (
 // CheckHotkeyAvailability checks Wox-owned settings before probing the platform registry.
 func (m *Manager) CheckHotkeyAvailability(ctx context.Context, hotkeyStr string) HotkeyAvailability {
 	if conflict := m.findConfiguredHotkeyConflict(ctx, hotkeyStr); conflict.ConflictType != "" {
-		logger.Info(ctx, fmt.Sprintf("hotkey availability check: hotkey=%s available=false reason=wox_setting conflictType=%s conflictValue=%s", hotkeyStr, conflict.ConflictType, conflict.ConflictValue))
+		logger.Info(ctx, fmt.Sprintf("hotkey availability check: available=false reason=wox_setting conflictType=%s", conflict.ConflictType))
 		return conflict
 	}
 
 	isAvailable, err := utilhotkey.CheckHotkeyAvailability(ctx, hotkeyStr)
 	if err != nil && !errors.Is(err, keyboard.ErrHotkeyConflict) {
-		logger.Warn(ctx, fmt.Sprintf("hotkey availability check failed: hotkey=%s err=%v", hotkeyStr, err))
+		logger.Warn(ctx, fmt.Sprintf("hotkey availability check failed: error=%s", diagnostic.ErrorKind(err)))
 		kind := "registration_failed"
 		if errors.Is(err, keyboard.ErrGlobalHotkeysUnavailable) {
 			kind = "unsupported"
 		}
 		return HotkeyAvailability{ConflictType: kind}
 	}
-	logger.Info(ctx, fmt.Sprintf("hotkey availability check: hotkey=%s available=%t reason=platform_probe", hotkeyStr, isAvailable))
+	logger.Info(ctx, fmt.Sprintf("hotkey availability check: available=%t reason=platform_probe", isAvailable))
 	if !isAvailable {
 		return HotkeyAvailability{Available: false, ConflictType: hotkeyConflictTypeSystem}
 	}
@@ -1435,7 +1436,7 @@ func (m *Manager) PostOnHotkeyRecording(ctx context.Context, isRecording bool, p
 }
 
 func (m *Manager) PostHotkeyRecordingCandidate(ctx context.Context, hotkeyStr string) error {
-	logger.Info(ctx, fmt.Sprintf("received hotkey recording fallback candidate: %s", hotkeyStr))
+	logger.Info(ctx, "received hotkey recording fallback candidate")
 	return utilhotkey.SubmitRecordingFallbackCandidate(hotkeyStr)
 }
 
@@ -1522,11 +1523,11 @@ func (m *Manager) PostSettingUpdate(ctx context.Context, key string, value strin
 		}
 	case "MainHotkey":
 		if err := m.RegisterMainHotkey(ctx, vs); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to update main hotkey: %s", err.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to update main hotkey: %s", diagnostic.ErrorKind(err)))
 		}
 	case "SelectionHotkey":
 		if err := m.RegisterSelectionHotkey(ctx, vs); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to update selection hotkey: %s", err.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to update selection hotkey: %s", diagnostic.ErrorKind(err)))
 		}
 	case "LogLevel":
 		if !supervisor.DebugModeEnabled() {
@@ -1537,7 +1538,7 @@ func (m *Manager) PostSettingUpdate(ctx context.Context, key string, value strin
 	case "QueryHotkeys":
 		woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
 		if err := m.registerWoxHotkeys(ctx, corehotkey.WoxConfigFromSetting(woxSetting), false); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to update query hotkeys: %s", err.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to update query hotkeys: %s", diagnostic.ErrorKind(err)))
 		}
 	case "ResultBindings":
 		woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
@@ -2240,7 +2241,6 @@ func (m *Manager) shouldIgnoreHotkeyTrigger(ctx context.Context) bool {
 		return false
 	}
 
-	activeWindowName := window.GetActiveWindowName()
 	activeWindowPid := window.GetActiveWindowPid()
 	if m.isUIWindow(activeWindowPid) {
 		return false
@@ -2253,7 +2253,7 @@ func (m *Manager) shouldIgnoreHotkeyTrigger(ctx context.Context) bool {
 
 	for _, app := range ignoredApps {
 		if strings.EqualFold(strings.TrimSpace(app.Identity), identity) {
-			logger.Info(ctx, fmt.Sprintf("ignore hotkey trigger for app identity=%s name=%s pid=%d", identity, activeWindowName, activeWindowPid))
+			logger.Info(ctx, "hotkey suppressed by application exclusion rule")
 			return true
 		}
 	}
@@ -2280,7 +2280,7 @@ func (m *Manager) recordHotkeyIfRecording(ctx context.Context, hotkeyStr string)
 		return false
 	}
 
-	logger.Info(ctx, fmt.Sprintf("record registered hotkey while recording: %s", hotkeyStr))
+	logger.Info(ctx, "record registered hotkey while recording")
 	util.Go(ctx, "record global hotkey in UI", func() {
 		m.ui.RecordHotkey(ctx, hotkeyStr, utilhotkey.RecordingKindForHotkeyString(hotkeyStr))
 	})
@@ -2301,7 +2301,7 @@ func (m *Manager) isUIWindow(activeWindowPid int) bool {
 
 func (m *Manager) ProcessDeeplink(ctx context.Context, deeplink string) {
 	ctx = util.WithCoreSessionContext(ctx)
-	logger.Info(ctx, fmt.Sprintf("start processing deeplink: %s", deeplink))
+	logger.Info(ctx, "processing deeplink")
 
 	parts := strings.SplitN(deeplink, "?", 2)
 	command := strings.TrimSuffix(strings.TrimPrefix(parts[0], "wox://"), "/")
@@ -2315,7 +2315,7 @@ func (m *Manager) ProcessDeeplink(ctx context.Context, deeplink string) {
 				key := keyValue[0]
 				value, err := url.QueryUnescape(keyValue[1])
 				if err != nil {
-					util.GetLogger().Error(ctx, fmt.Sprintf("failed to unescape value: %s", err.Error()))
+					util.GetLogger().Error(ctx, "invalid URL encoding in deeplink parameter")
 					continue
 				}
 				arguments[key] = value
@@ -2323,7 +2323,7 @@ func (m *Manager) ProcessDeeplink(ctx context.Context, deeplink string) {
 		}
 	}
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("parsed deeplink => command: %s, arguments: %v", command, arguments))
+	util.GetLogger().Info(ctx, fmt.Sprintf("parsed deeplink: parameterCount=%d", len(arguments)))
 
 	if command == "confetti" {
 		if err := confettioverlay.Show(); err != nil {
@@ -2447,7 +2447,7 @@ func (m *Manager) ChangeUserDataDirectory(ctx context.Context, newDirectory stri
 		}
 	}
 
-	logger.Info(ctx, fmt.Sprintf("Changing user data directory from %s to %s", oldDirectory, newDirectory))
+	logger.Info(ctx, fmt.Sprintf("Changing user data directory from %s to %s", diagnostic.PathKind(oldDirectory), diagnostic.PathKind(newDirectory)))
 
 	// Create the new directory if it doesn't exist
 	if err := os.MkdirAll(newDirectory, os.ModePerm); err != nil {
@@ -2480,11 +2480,11 @@ func (m *Manager) ChangeUserDataDirectory(ctx context.Context, newDirectory stri
 		// Copy each directory if it exists
 		for _, dir := range directoriesToCopy {
 			if _, err := os.Stat(dir.srcPath); os.IsNotExist(err) {
-				logger.Info(ctx, fmt.Sprintf("Source directory %s does not exist, skipping", dir.srcPath))
+				logger.Info(ctx, fmt.Sprintf("Source directory %s does not exist, skipping", diagnostic.PathKind(dir.srcPath)))
 				continue
 			}
 
-			logger.Info(ctx, fmt.Sprintf("Copying directory from %s to %s", dir.srcPath, dir.dstPath))
+			logger.Info(ctx, fmt.Sprintf("Copying directory from %s to %s", diagnostic.PathKind(dir.srcPath), diagnostic.PathKind(dir.dstPath)))
 			if err := util.CopyPath(dir.srcPath, dir.dstPath); err != nil {
 				return fmt.Errorf("failed to copy directory %s: %w", dir.srcPath, err)
 			}
@@ -2532,7 +2532,7 @@ func (m *Manager) applyAutoAppearanceThemeIfNeed(ctx context.Context) {
 	}
 
 	if targetTheme, ok := m.themes.Load(targetThemeId); ok {
-		logger.Info(ctx, fmt.Sprintf("auto apply theme: %s (isDark=%v)", targetTheme.ThemeName, m.isSystemDark))
+		logger.Info(ctx, fmt.Sprintf("auto apply theme: isDark=%v", m.isSystemDark))
 		// Apply the current-platform effective theme without saving to settings, so
 		// auto appearance keeps storing the auto theme ID while the UI receives the
 		// same flattened payload as normal theme changes.

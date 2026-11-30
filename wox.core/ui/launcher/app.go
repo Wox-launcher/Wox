@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/network"
@@ -677,10 +678,10 @@ func (a *App) start() error {
 		return errors.New("core lifecycle services are required")
 	}
 	if err := a.appearance.reloadTheme(); err != nil {
-		log.Printf("load Wox theme, using fallback palette: %v", err)
+		log.Printf("load Wox theme, using fallback palette: %s", diagnostic.ErrorKind(err))
 	}
 	if err := a.reloadSettings(); err != nil {
-		log.Printf("load Wox settings, using fallback launcher behavior: %v", err)
+		log.Printf("load Wox settings, using fallback launcher behavior: %s", diagnostic.ErrorKind(err))
 	}
 	if err := a.reloadTranslations(); err != nil {
 		log.Printf("load Wox translations, using source labels: %v", err)

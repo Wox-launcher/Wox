@@ -9,18 +9,26 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"wox/plugin"
 	"wox/plugin/system"
+	"wox/plugin/system/browser_bookmark/indexstats"
 	"wox/util"
 	"wox/util/browser"
+	"wox/util/diagnostic"
 )
 
 var chromeBookmarkProfiles = []string{"Default", "Profile 1", "Profile 2", "Profile 3"}
 
+type chromiumBookmarkSource string
+
+const (
+	chromiumLocalBookmarks   chromiumBookmarkSource = "Bookmarks"
+	chromiumAccountBookmarks chromiumBookmarkSource = "AccountBookmarks"
+)
+
 // chromiumBookmarkFileNames are the plaintext JSON files Chromium browsers write in a profile.
 // Chrome 146+ with account bookmark sync stores the real bookmarks in AccountBookmarks and
 // leaves Bookmarks as an empty skeleton. EncryptedBookmarks is OS-encrypted and is not readable here.
-var chromiumBookmarkFileNames = []string{"Bookmarks", "AccountBookmarks"}
+var chromiumBookmarkFileNames = []chromiumBookmarkSource{chromiumLocalBookmarks, chromiumAccountBookmarks}
 
 type chromiumBookmarkNodeType string
 
@@ -37,7 +45,7 @@ type chromiumBookmarkNode struct {
 }
 
 func init() {
-	registerBrowserBookmarkLoader(browser.BrowserIDChrome, func(c *BrowserBookmarkPlugin, ctx context.Context) []Bookmark {
+	registerBrowserBookmarkLoader(browser.BrowserIDChrome, func(c *bookmarkScan, ctx context.Context) []Bookmark {
 		var bookmarks []Bookmark
 		for _, profile := range chromeBookmarkProfiles {
 			bookmarks = append(bookmarks, c.loadChromeBookmark(ctx, profile)...)
@@ -46,7 +54,7 @@ func init() {
 	})
 }
 
-func (c *BrowserBookmarkPlugin) loadChromeBookmark(ctx context.Context, profile string) []Bookmark {
+func (c *bookmarkScan) loadChromeBookmark(ctx context.Context, profile string) []Bookmark {
 	switch {
 	case util.IsMacOS():
 		return c.loadChromeBookmarkInMacos(ctx, profile)
@@ -59,34 +67,38 @@ func (c *BrowserBookmarkPlugin) loadChromeBookmark(ctx context.Context, profile 
 	}
 }
 
-func (c *BrowserBookmarkPlugin) loadChromeBookmarkInMacos(ctx context.Context, profile string) []Bookmark {
-	return c.loadChromiumBookmarkFiles(ctx, fmt.Sprintf("~/Library/Application Support/Google/Chrome/%s", profile), "/", "Chrome")
+func (c *bookmarkScan) loadChromeBookmarkInMacos(ctx context.Context, profile string) []Bookmark {
+	return c.loadChromiumBookmarkFiles(ctx, fmt.Sprintf("~/Library/Application Support/Google/Chrome/%s", profile), "/")
 }
 
-func (c *BrowserBookmarkPlugin) loadChromeBookmarkInWindows(ctx context.Context, profile string) []Bookmark {
+func (c *bookmarkScan) loadChromeBookmarkInWindows(ctx context.Context, profile string) []Bookmark {
 	// Use a different approach to avoid fmt.Sprintf converting %% to %
 	profileDir := "%%LOCALAPPDATA%%\\Google\\Chrome\\User Data\\" + profile
-	return c.loadChromiumBookmarkFiles(ctx, profileDir, "\\", "Chrome")
+	return c.loadChromiumBookmarkFiles(ctx, profileDir, "\\")
 }
 
-func (c *BrowserBookmarkPlugin) loadChromeBookmarkInLinux(ctx context.Context, profile string) []Bookmark {
+func (c *bookmarkScan) loadChromeBookmarkInLinux(ctx context.Context, profile string) []Bookmark {
 	var bookmarks []Bookmark
 	for _, root := range getLinuxBookmarkRootDirs(browser.BrowserIDChrome) {
-		bookmarks = append(bookmarks, c.loadChromiumBookmarkFiles(ctx, filepath.Join(root, profile), "/", "Chrome")...)
+		bookmarks = append(bookmarks, c.loadChromiumBookmarkFiles(ctx, filepath.Join(root, profile), "/")...)
 	}
 	return bookmarks
 }
 
 // loadChromiumBookmarkFiles reads plaintext Chromium bookmark JSON files from a profile directory.
-func (c *BrowserBookmarkPlugin) loadChromiumBookmarkFiles(ctx context.Context, profileDir string, separator string, browserName string) []Bookmark {
+func (c *bookmarkScan) loadChromiumBookmarkFiles(ctx context.Context, profileDir string, separator string) []Bookmark {
 	var bookmarks []Bookmark
 	for _, fileName := range chromiumBookmarkFileNames {
-		bookmarks = append(bookmarks, c.loadBookmarkFromFile(ctx, profileDir+separator+fileName, browserName)...)
+		bookmarks = append(bookmarks, c.loadBookmarkFromFile(ctx, profileDir+separator+string(fileName), fileName)...)
 	}
 	return bookmarks
 }
 
-func (c *BrowserBookmarkPlugin) loadBookmarkFromFile(ctx context.Context, bookmarkPath string, browserName string) []Bookmark {
+func (c *bookmarkScan) loadBookmarkFromFile(ctx context.Context, bookmarkPath string, source chromiumBookmarkSource) []Bookmark {
+	stats := &c.stats.Bookmarks
+	if source == chromiumAccountBookmarks {
+		stats = &c.stats.AccountBookmarks
+	}
 	var bookmarkLocation string
 	var err error
 
@@ -94,6 +106,7 @@ func (c *BrowserBookmarkPlugin) loadBookmarkFromFile(ctx context.Context, bookma
 		// Windows path with environment variable
 		localAppData := os.Getenv("LOCALAPPDATA")
 		if localAppData == "" {
+			stats.Record(0, indexstats.ReadError)
 			return []Bookmark{}
 		}
 		bookmarkLocation = strings.Replace(bookmarkPath, "%%LOCALAPPDATA%%", localAppData, 1)
@@ -101,18 +114,21 @@ func (c *BrowserBookmarkPlugin) loadBookmarkFromFile(ctx context.Context, bookma
 		// Unix-style path
 		bookmarkLocation, err = util.ExpandHomeDir(bookmarkPath)
 		if err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error expanding %s bookmark path: %s", browserName, err.Error()))
+			stats.Record(0, indexstats.FileFailure(err, indexstats.ReadError))
+			util.GetLogger().Error(ctx, fmt.Sprintf("bookmark index: source=%s expand=%s", source, diagnostic.ErrorKind(err)))
 			return []Bookmark{}
 		}
 	}
 
-	if _, err := os.Stat(bookmarkLocation); os.IsNotExist(err) {
+	file, readErr := os.ReadFile(bookmarkLocation)
+	if os.IsNotExist(readErr) {
+		stats.Record(0, indexstats.NotFound)
 		return []Bookmark{}
 	}
 
-	file, readErr := os.ReadFile(bookmarkLocation)
 	if readErr != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error reading %s bookmark file: %s", browserName, readErr.Error()))
+		stats.Record(0, indexstats.FileFailure(readErr, indexstats.ReadError))
+		util.GetLogger().Error(ctx, fmt.Sprintf("bookmark index: source=%s read=%s", source, diagnostic.ErrorKind(readErr)))
 		return []Bookmark{}
 	}
 
@@ -121,7 +137,8 @@ func (c *BrowserBookmarkPlugin) loadBookmarkFromFile(ctx context.Context, bookma
 		Roots map[string]chromiumBookmarkNode `json:"roots"`
 	}
 	if err := json.Unmarshal(file, &tree); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("error parsing %s bookmark file %s: %v", browserName, bookmarkLocation, err))
+		stats.Record(0, indexstats.InvalidJSON)
+		util.GetLogger().Error(ctx, fmt.Sprintf("bookmark index: source=%s parse=%s", source, diagnostic.ErrorKind(err)))
 		return nil
 	}
 
@@ -129,6 +146,8 @@ func (c *BrowserBookmarkPlugin) loadBookmarkFromFile(ctx context.Context, bookma
 	for _, root := range slices.Sorted(maps.Keys(tree.Roots)) {
 		results = tree.Roots[root].appendBookmarks(ctx, results)
 	}
+	stats.Record(len(results), indexstats.Success)
+	util.GetLogger().Info(ctx, fmt.Sprintf("bookmark index: source=%s entries=%d", source, len(results)))
 	return results
 }
 

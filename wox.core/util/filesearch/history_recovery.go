@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/util"
 	"wox/util/filesearch/column"
@@ -71,9 +71,8 @@ func (s *Scanner) requestHistoryRecovery(ctx context.Context, rootID string, rea
 	s.historyRecoveryMu.Unlock()
 
 	util.GetLogger().Info(ctx, fmt.Sprintf(
-		"filesearch history recovery requested: root=%s reason=%q due_at=%s",
+		"filesearch history recovery requested: root=%s due_at=%s",
 		rootID,
-		strings.TrimSpace(reason),
 		state.DueAt.Format(time.RFC3339),
 	))
 	select {
@@ -136,7 +135,7 @@ func (s *Scanner) runDueHistoryRecoveries(ctx context.Context, now time.Time) {
 			if ctx.Err() != nil {
 				return
 			}
-			util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch history recovery failed, retrying after cooldown: root=%s err=%s", recovery.rootID, err.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch history recovery failed, retrying after cooldown: root=%s err=%s", recovery.rootID, diagnostic.ErrorKind(err)))
 			s.requestHistoryRecovery(ctx, recovery.rootID, recovery.reason, now)
 			continue
 		}
@@ -223,15 +222,7 @@ func (s *Scanner) recoverRootHistory(ctx context.Context, rootID string, reason 
 		})
 	}
 
-	util.GetLogger().Info(ctx, fmt.Sprintf(
-		"filesearch history recovery queued relists: root=%s path=%s reason=%q directories=%d changed_directories=%d elapsed=%s",
-		root.ID,
-		root.Path,
-		strings.TrimSpace(reason),
-		len(directories),
-		len(changed),
-		time.Since(startedAt).Round(time.Millisecond),
-	))
+	util.GetLogger().Info(ctx, fmt.Sprintf("filesearch history recovery queued relists: root=%s pathKind=%s directories=%d changed_directories=%d elapsed=%s", root.ID, diagnostic.PathKind(root.Path), len(directories), len(changed), time.Since(startedAt).Round(time.Millisecond)))
 	return len(changed) > 0, nil
 }
 

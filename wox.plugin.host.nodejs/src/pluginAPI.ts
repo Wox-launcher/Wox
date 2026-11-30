@@ -198,7 +198,7 @@ export class PluginAPI implements PublicAPI {
     const traceId = ctx.Get("traceId") || crypto.randomUUID()
 
     if (method !== "Log") {
-      logger.info(ctx, `<${this.pluginName}> start invoke method to Wox: ${method}, id: ${requestId}`)
+      logger.info(ctx, `start invoke method to Wox: ${method}, id: ${requestId}`)
     }
 
     const ws = currentConnection
@@ -534,7 +534,7 @@ export class PluginAPI implements PublicAPI {
     } else if (result.Actions?.length) {
       logger.warn(
         ctx,
-        `<${this.pluginName}> UpdateResult could not cache actions for result ${result.Id}: query scope is missing, ambiguous or released; preserve the original query Context (SessionId/QueryId)`
+        `UpdateResult could not cache actions: query scope is missing, ambiguous or released; preserve the original query Context (SessionId/QueryId)`
       )
     }
 

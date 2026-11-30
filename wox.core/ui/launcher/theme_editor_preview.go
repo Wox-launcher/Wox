@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	woxcomponent "wox/ui/launcher/component"
@@ -528,7 +529,7 @@ func (c *themeSettingsController) saveThemeEditorDraft(name string, overwrite bo
 			c.invalidateThemeEditorWindow()
 		})
 		if err != nil {
-			log.Printf("save theme editor draft: %v", err)
+			log.Printf("save theme editor draft: %s", diagnostic.ErrorKind(err))
 		}
 	})
 }

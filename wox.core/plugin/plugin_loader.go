@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"wox/util/diagnostic"
 
 	"wox/network"
 	"wox/setting"
@@ -22,7 +23,7 @@ import (
 func (l *pluginLifecycle) loadPlugins(ctx context.Context) error {
 	logger.Info(ctx, "start loading plugins")
 	if err := reconcileInterruptedPluginUpgrades(ctx, filepath.Dir(util.GetLocation().GetPluginDirectory())); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("plugin upgrade recovery incomplete: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("plugin upgrade recovery incomplete: %s", diagnostic.ErrorKind(err)))
 	}
 
 	// load system plugin first
@@ -51,7 +52,7 @@ func (l *pluginLifecycle) discoverUserPluginMetadata(ctx context.Context) ([]Met
 		pluginDirectory := path.Join(basePluginDirectory, entry.Name())
 		metadata, metadataErr := l.ParseMetadata(ctx, pluginDirectory)
 		if metadataErr != nil {
-			logger.Error(ctx, metadataErr.Error())
+			logger.Error(ctx, "plugin metadata discovery failed: "+diagnostic.ErrorKind(metadataErr))
 			var pathErr *os.PathError
 			if errors.As(metadataErr, &pathErr) && !errors.Is(pathErr, os.ErrNotExist) {
 				discoveryErrors = append(discoveryErrors, metadataErr)
@@ -59,7 +60,7 @@ func (l *pluginLifecycle) discoverUserPluginMetadata(ctx context.Context) ([]Met
 			continue
 		}
 		if !supportsPluginPlatform(metadata) {
-			util.GetLogger().Info(ctx, fmt.Sprintf("skip installed plugin %s: unsupported on current OS", metadata.Id))
+			util.GetLogger().Info(ctx, "skipped installed plugin: unsupported OS")
 			continue
 		}
 
@@ -72,11 +73,11 @@ func (l *pluginLifecycle) discoverUserPluginMetadata(ctx context.Context) ([]Met
 			currentVersion, currentVersionErr := semver.NewVersion(metadata.Version)
 			if existVersionErr == nil && currentVersionErr == nil {
 				if existVersion.GreaterThan(currentVersion) || existVersion.Equal(currentVersion) {
-					logger.Info(ctx, fmt.Sprintf("skip parse %s(%s) metadata, because it's already parsed(%s)", metadata.GetName(ctx), metadata.Version, existMetadata.Version))
+					logger.Info(ctx, "skipped already discovered plugin version")
 					continue
 				} else {
 					// remove older version
-					logger.Info(ctx, fmt.Sprintf("remove older metadata version %s(%s)", existMetadata.GetName(ctx), existMetadata.Version))
+					logger.Info(ctx, "superseded older plugin metadata")
 					var newMetaDataList []Metadata
 					for _, item := range metaDataList {
 						if item.Id != existMetadata.Id {
@@ -121,7 +122,7 @@ func (l *pluginLifecycle) discoverUserPluginMetadata(ctx context.Context) ([]Met
 		if supportsPluginPlatform(metadata) {
 			return false
 		}
-		util.GetLogger().Info(ctx, fmt.Sprintf("skip installed plugin %s: unsupported on current OS", metadata.Id))
+		util.GetLogger().Info(ctx, "skipped installed plugin: unsupported OS")
 		return true
 	}), errors.Join(discoveryErrors...)
 }
@@ -139,7 +140,7 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 
 	metaDataList, discoveryErr := l.discoverUserPluginMetadata(ctx)
 	if discoveryErr != nil {
-		logger.Error(ctx, discoveryErr.Error())
+		logger.Error(ctx, "plugin discovery failed: "+diagnostic.ErrorKind(discoveryErr))
 	}
 
 	uniqueMetadata := make([]Metadata, 0, len(metaDataList))
@@ -149,8 +150,8 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 	}
 	for _, metadata := range metaDataList {
 		key := strings.ToLower(metadata.Id)
-		if existing, exists := seenPluginIDs[key]; exists {
-			logger.Error(ctx, fmt.Sprintf("skip plugin %s from %s: ID is already used by %s from %s", metadata.Id, metadata.Directory, existing.Id, existing.Directory))
+		if _, exists := seenPluginIDs[key]; exists {
+			logger.Error(ctx, "skipped plugin with duplicate ID")
 			continue
 		}
 		seenPluginIDs[key] = metadata
@@ -168,7 +169,7 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 			for _, metadata := range metaDataList {
 				if strings.EqualFold(metadata.Runtime, string(host.GetRuntime(ctx))) {
 					if err := l.registerOfflinePlugin(ctx, host, metadata); err != nil {
-						util.GetLogger().Warn(ctx, err.Error())
+						util.GetLogger().Warn(ctx, "offline plugin registration failed: "+diagnostic.ErrorKind(err))
 					}
 				}
 			}
@@ -195,7 +196,7 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 				loadErrors = append(loadErrors, err)
 				loadMu.Unlock()
 				if !network.IsOffline() {
-					util.GetLogger().Error(newCtx, err.Error())
+					util.GetLogger().Error(newCtx, fmt.Sprintf("plugin startup failed: runtime=%s error=%s", host.GetRuntime(newCtx), diagnostic.ErrorKind(err)))
 				}
 			}
 			if !host.IsStarted(newCtx) {
@@ -248,14 +249,14 @@ func (l *pluginLifecycle) loadHostPluginLocked(ctx context.Context, host Host, m
 	if strings.TrimSpace(metadata.Id) != "" && l.GetPluginInstanceById(metadata.Id) != nil {
 		// Startup and store install can both try to load the same on-disk plugin.
 		// Treat the second call as success so install does not roll back the file.
-		logger.Info(ctx, fmt.Sprintf("[%s HOST] plugin %s (%s) is already loaded, skip duplicate load", host.GetRuntime(ctx), metadata.GetName(ctx), metadata.Id))
+		logger.Info(ctx, fmt.Sprintf("[%s HOST] skipped duplicate plugin", host.GetRuntime(ctx)))
 		return nil
 	}
 
 	loadStartTimestamp := util.GetSystemTimestamp()
 	plugin, loadErr := host.LoadPlugin(ctx, metadata, metadata.Directory)
 	if loadErr != nil {
-		logger.Error(ctx, fmt.Errorf("[%s HOST] failed to load plugin: %w", host.GetRuntime(ctx), loadErr).Error())
+		logger.Error(ctx, fmt.Sprintf("[%s HOST] plugin load failed: %s", host.GetRuntime(ctx), diagnostic.ErrorKind(loadErr)))
 		return loadErr
 	}
 	loadFinishTimestamp := util.GetSystemTimestamp()
@@ -282,13 +283,13 @@ func (l *pluginLifecycle) loadHostPluginLocked(ctx context.Context, host Host, m
 	instance.Setting = pluginSetting
 
 	if !l.appendPluginInstance(instance) {
-		logger.Info(ctx, fmt.Sprintf("[%s HOST] skip duplicate plugin instance %s (%s): ID is already loaded", host.GetRuntime(ctx), metadata.GetName(ctx), metadata.Id))
+		logger.Info(ctx, fmt.Sprintf("[%s HOST] skipped duplicate plugin", host.GetRuntime(ctx)))
 		instance.finishInit(false, nil)
 		return nil
 	}
 
 	if pluginSetting.Disabled.Get() {
-		logger.Info(ctx, fmt.Errorf("[%s HOST] plugin is disabled by user, skip init: %s", host.GetRuntime(ctx), metadata.GetName(ctx)).Error())
+		logger.Info(ctx, fmt.Sprintf("[%s HOST] skipped disabled plugin", host.GetRuntime(ctx)))
 		instance.API.Log(ctx, LogLevelWarning, fmt.Sprintf("[SYS] plugin is disabled by user, skip init: %s", metadata.GetName(ctx)))
 		instance.finishInit(false, nil)
 		return nil
@@ -333,7 +334,7 @@ func (l *pluginLifecycle) loadSystemPlugins(ctx context.Context) {
 		startTimestamp := util.GetSystemTimestamp()
 		pluginSetting, settingErr := setting.GetSettingManager().LoadPluginSetting(ctx, metadata.Id, metadata.SettingDefinitions.ToMap())
 		if settingErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to load system plugin[%s] setting, use default plugin setting. err: %s", metadata.GetName(ctx), settingErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to load system plugin[%s] setting, use default plugin setting. err: %s", metadata.GetName(ctx), diagnostic.ErrorKind(settingErr)))
 			instance.finishInit(false, settingErr)
 			continue
 		}
@@ -372,13 +373,13 @@ func (l *pluginLifecycle) initPluginLocked(ctx context.Context, instance *Instan
 		instance.finishInit(false, network.ErrOffline)
 		return
 	}
-	logger.Info(ctx, fmt.Sprintf("start init plugin: %s", instance.Metadata.GetName(ctx)))
+	logger.Info(ctx, fmt.Sprintf("start init plugin: %s", queryDiagnosticPluginLabel(instance)))
 	instance.InitStartTimestamp = util.GetSystemTimestamp()
 	defer func() {
 		if r := recover(); r != nil {
 			err := fmt.Errorf("plugin init panic: %v", r)
 			instance.InitFinishedTimestamp = util.GetSystemTimestamp()
-			logger.Error(ctx, fmt.Sprintf("init plugin %s panicked: %s", instance.Metadata.GetName(ctx), err.Error()))
+			logger.Error(ctx, fmt.Sprintf("init plugin %s panicked: %s", queryDiagnosticPluginLabel(instance), diagnostic.ErrorKind(err)))
 			l.clearRuntimeCallbacks(instance)
 			instance.finishInit(false, err)
 		}
@@ -392,13 +393,13 @@ func (l *pluginLifecycle) initPluginLocked(ctx context.Context, instance *Instan
 	}
 	instance.InitFinishedTimestamp = util.GetSystemTimestamp()
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("init plugin %s failed, cost %d ms: %s", instance.Metadata.GetName(ctx), instance.InitFinishedTimestamp-instance.InitStartTimestamp, err.Error()))
+		logger.Error(ctx, fmt.Sprintf("init plugin %s failed, cost %d ms: %s", queryDiagnosticPluginLabel(instance), instance.InitFinishedTimestamp-instance.InitStartTimestamp, diagnostic.ErrorKind(err)))
 		l.clearRuntimeCallbacks(instance)
 		instance.finishInit(false, err)
 		return
 	}
 
-	logger.Info(ctx, fmt.Sprintf("init plugin %s finished, cost %d ms", instance.Metadata.GetName(ctx), instance.InitFinishedTimestamp-instance.InitStartTimestamp))
+	logger.Info(ctx, fmt.Sprintf("init plugin %s finished, cost %d ms", queryDiagnosticPluginLabel(instance), instance.InitFinishedTimestamp-instance.InitStartTimestamp))
 	instance.finishInit(true, nil)
 }
 

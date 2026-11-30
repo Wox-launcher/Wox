@@ -2,7 +2,6 @@ import asyncio
 import json
 import secrets
 import uuid
-import traceback
 from http import HTTPStatus
 from typing import Any
 from wox_plugin import Context
@@ -88,7 +87,6 @@ async def handle_message(ws: ServerConnection, message: str) -> None:
                 }
                 await ws.send(json.dumps(response))
             except Exception as e:
-                error_stack = traceback.format_exc()
                 error_response = {
                     "TraceId": trace_id,
                     "Id": msg_data["Id"],
@@ -96,15 +94,14 @@ async def handle_message(ws: ServerConnection, message: str) -> None:
                     "Type": PLUGIN_JSONRPC_TYPE_RESPONSE,
                     "Error": str(e),
                 }
-                await logger.error(trace_id, f"handle request failed: {str(e)}\nStack trace:\n{error_stack}")
+                await logger.error(trace_id, f"handle request failed: {type(e).__name__}")
                 await ws.send(json.dumps(error_response))
         else:
-            await logger.error(trace_id, f"unknown message type: {message}")
+            await logger.error(trace_id, "unknown host message type")
     except Exception as e:
-        error_stack = traceback.format_exc()
         await logger.error(
             trace_id,
-            f"receive and handle msg error: {message}, err: {str(e)}\nStack trace:\n{error_stack}",
+            f"host message handling failed: {type(e).__name__}",
         )
 
 
@@ -124,8 +121,7 @@ async def handler(websocket: ServerConnection) -> None:
             except websockets.exceptions.ConnectionClosed:
                 break
             except Exception as e:
-                error_stack = traceback.format_exc()
-                await logger.error(str(uuid.uuid4()), f"connection error: {str(e)}\nStack trace:\n{error_stack}")
+                await logger.error(str(uuid.uuid4()), f"connection error: {type(e).__name__}")
     finally:
         if close_current_connection(websocket):
             await logger.info(str(uuid.uuid4()), "connection closed")
