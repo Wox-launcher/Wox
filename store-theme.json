@@ -420,5 +420,34 @@
         "theme_description": "Tokyo Night Light 配色的 Wox 移植：浅灰底、深蓝灰文字，浅灰选中配紫色指示条。非官方移植，与原作者无关。"
       }
     }
+  },
+  {
+    "Id": "d31033d8-a15d-4974-a47d-b7c7b958e0b1",
+    "Name": "Joy-Con",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#3E3F43",
+      "Query": "#3E3F43",
+      "Selected": "#DAF061"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.SwitchJoyCon",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.SwitchJoyCon/releases/latest/download/switch-joy-con.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.SwitchJoyCon/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-11-30 14:12:50",
+    "DateUpdated": "2026-11-30 14:12:50",
+    "I18n": {
+      "en_US": {
+        "theme_description": "Charcoal tablet frame with neon blue on the left and neon red on the right: white text, yellow-green links and selection."
+      },
+      "zh_CN": {
+        "theme_description": "炭黑平板框架，左侧为霓虹蓝色，右侧为霓虹红色：白色文本、黄绿色链接与选中状态。"
+      }
+    }
   }
 ]
