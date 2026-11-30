@@ -117,7 +117,7 @@ func (m *Manager) validateQueryRequirements(ctx context.Context, pluginInstance 
 	for _, requirement := range requirements {
 		settingDefinition, found := m.resolveQueryRequirementSettingDefinition(ctx, pluginInstance, requirement.SettingKey)
 		if !found {
-			logger.Error(ctx, fmt.Sprintf("<%s> query requirement setting not found: %s", pluginInstance.GetName(ctx), requirement.SettingKey))
+			logger.Error(ctx, fmt.Sprintf("<%s> query requirement setting not found", queryDiagnosticPluginLabel(pluginInstance)))
 			continue
 		}
 

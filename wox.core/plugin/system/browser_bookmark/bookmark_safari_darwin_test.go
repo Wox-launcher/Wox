@@ -60,7 +60,8 @@ func TestSafariBookmarkIndexing(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(bookmarkPath, data, 0o600))
 
-			p.bookmarks = p.loadBookmarks(ctx)
+			p.indexBookmarks(ctx, p.getSelectedBookmarkBrowsers(ctx))
+			require.Equal(t, 2, p.BookmarkIndexSummary().Safari.Entries)
 			results := p.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "b"}).Results
 			require.Len(t, results, 2)
 			assert.Equal(t, "Safari Docs", results[0].Title)

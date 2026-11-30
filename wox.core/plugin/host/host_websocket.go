@@ -10,12 +10,12 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 	"wox/network"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 
 	"github.com/google/uuid"
@@ -38,6 +38,7 @@ type WebsocketHost struct {
 	// failures, and websocket connection failures into the same stopped state.
 	executablePath string
 	lastStartError string
+	startFailure   plugin.RuntimeHostStartFailure
 }
 
 func (w *WebsocketHost) getHostName(ctx context.Context) string {
@@ -64,13 +65,12 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 			release()
 		}
 	}()
-	w.setStartState(executablePath, "")
+	w.setStartState(executablePath, "", "")
 
 	secretBytes := make([]byte, 32)
 	if _, err := rand.Read(secretBytes); err != nil {
 		startErr := fmt.Errorf("failed to generate host authentication secret: %w", err)
-		w.setStartState(executablePath, startErr.Error())
-		return startErr
+		return w.recordStartFailure(ctx, executablePath, plugin.RuntimeHostStartPrepare, startErr)
 	}
 	secret := hex.EncodeToString(secretBytes)
 	envs = append(envs, "WOX_HOST_SECRET="+secret)
@@ -78,15 +78,14 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 	port, portErr := util.GetAvailableTcpPort(ctx)
 	if portErr != nil {
 		startErr := fmt.Errorf("failed to get available port: %w", portErr)
-		w.setStartState(executablePath, startErr.Error())
-		return startErr
+		return w.recordStartFailure(ctx, executablePath, plugin.RuntimeHostStartPrepare, startErr)
 	}
 
 	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> starting host on port %d", w.getHostName(ctx), port))
-	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> host path: %s", w.getHostName(ctx), executablePath))
-	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> host entry: %s", w.getHostName(ctx), entry))
-	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> host args: %s", w.getHostName(ctx), strings.Join(executableArgs, " ")))
-	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> host log directory: %s", w.getHostName(ctx), util.GetLocation().GetLogHostsDirectory()))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("<%s> host pathKind: %s", w.getHostName(ctx), diagnostic.PathKind(executablePath)))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("<%s> host entry location: %s", w.getHostName(ctx), diagnostic.PathKind(entry)))
+	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> host argument count: %d", w.getHostName(ctx), len(executableArgs)))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("<%s> host log directoryKind: %s", w.getHostName(ctx), diagnostic.PathKind(util.GetLocation().GetLogHostsDirectory())))
 	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> wox pid: %d", w.getHostName(ctx), os.Getpid()))
 
 	var args []string
@@ -94,11 +93,10 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 	args = append(args, entry, fmt.Sprintf("%d", port), util.GetLocation().GetLogHostsDirectory(), fmt.Sprintf("%d", os.Getpid()))
 
 	stderr := &hostStderr{}
-	cmd, err := shell.RunWithEnvLifetimeBoundOutput(ctx, executablePath, envs, util.GetLogger().GetWriter(), io.MultiWriter(util.GetLogger().GetWriter(), stderr), args...)
+	cmd, err := shell.RunWithEnvLifetimeBoundOutput(ctx, executablePath, envs, util.GetLogger().ExternalOutputWriter(), io.MultiWriter(util.GetLogger().ExternalOutputWriter(), stderr), args...)
 	if err != nil {
 		startErr := fmt.Errorf("failed to start host process with %s: %w", executablePath, err)
-		w.setStartState(executablePath, startErr.Error())
-		return startErr
+		return w.recordStartFailure(ctx, executablePath, plugin.RuntimeHostStartSpawn, startErr)
 	}
 	stopOffline := context.AfterFunc(ctx, func() { shell.TerminateProcessTree(cmd.Process.Pid) })
 	defer func() {
@@ -113,10 +111,13 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 	process := watchHostProcess(cmd, stderr, cancelHost)
 	if connectErr := w.startWebsocketServer(hostCtx, port, secret); connectErr != nil {
 		// Snapshot the cause before terminating an otherwise live host on connection timeout.
+		stage := plugin.RuntimeHostStartConnect
 		startErr := fmt.Errorf("host process started but websocket connection failed: %w", connectErr)
 		select {
 		case <-process.done:
+			stage = plugin.RuntimeHostStartEarlyExit
 			startErr = process.exitError()
+			util.GetLogger().Info(ctx, fmt.Sprintf("<%s> host exited before connection: exitCode=%d", w.getHostName(ctx), process.cmd.ProcessState.ExitCode()))
 		default:
 			if detail := stderr.detail(); detail != "" {
 				startErr = fmt.Errorf("%w: %s", startErr, detail)
@@ -127,8 +128,7 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 			client.Close(ctx)
 		}
 		w.terminateHostProcess(ctx, process)
-		w.setStartState(executablePath, startErr.Error())
-		return startErr
+		return w.recordStartFailure(ctx, executablePath, stage, startErr)
 	}
 
 	w.statusLock.Lock()
@@ -136,7 +136,7 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 	started = true
 	w.offlineRelease = func() { stopOffline(); release() }
 	w.statusLock.Unlock()
-	w.setStartState(executablePath, "")
+	w.setStartState(executablePath, "", "")
 	return nil
 }
 
@@ -213,22 +213,35 @@ func (w *WebsocketHost) GetExecutablePath() string {
 }
 
 func (w *WebsocketHost) GetLastStartError() string {
+	detail, _ := w.lastStartFailure()
+	return detail
+}
+
+func (w *WebsocketHost) lastStartFailure() (string, plugin.RuntimeHostStartFailure) {
 	w.statusLock.RLock()
 	defer w.statusLock.RUnlock()
 
-	return w.lastStartError
+	return w.lastStartError, w.startFailure
 }
 
-func (w *WebsocketHost) setStartState(executablePath string, lastStartError string) {
+// recordStartFailure keeps detailed stderr in the local runtime card and a bounded reason in diagnostics.
+func (w *WebsocketHost) recordStartFailure(ctx context.Context, path string, stage plugin.RuntimeHostStartFailure, err error) error {
+	w.setStartState(path, err.Error(), stage)
+	util.GetLogger().Warn(ctx, fmt.Sprintf("<%s> host startup failed: stage=%s", w.getHostName(ctx), stage))
+	return err
+}
+
+func (w *WebsocketHost) setStartState(executablePath, lastStartError string, stage plugin.RuntimeHostStartFailure) {
 	w.statusLock.Lock()
 	defer w.statusLock.Unlock()
 
 	w.executablePath = executablePath
 	w.lastStartError = lastStartError
+	w.startFailure = stage
 }
 
 func (w *WebsocketHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, pluginDirectory string) (plugin.Plugin, error) {
-	util.GetLogger().Info(ctx, fmt.Sprintf("start loading %s plugin, directory: %s", metadata.GetName(ctx), pluginDirectory))
+	util.GetLogger().Info(ctx, fmt.Sprintf("start loading plugin, directoryKind: %s", diagnostic.PathKind(pluginDirectory)))
 	_, loadPluginErr := w.invokeMethod(ctx, metadata, "loadPlugin", map[string]string{
 		"PluginId":        metadata.Id,
 		"PluginDirectory": pluginDirectory,
@@ -247,7 +260,7 @@ func (w *WebsocketHost) UnloadPlugin(ctx context.Context, metadata plugin.Metada
 		"PluginId": metadata.Id,
 	})
 	if unloadPluginErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to unload %s plugin: %s", metadata.GetName(ctx), unloadPluginErr))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to unload plugin: %s", diagnostic.ErrorKind(unloadPluginErr)))
 	}
 }
 
@@ -297,13 +310,13 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 					}
 					releaseCtx := util.WithQueryIdContext(util.WithSessionContext(util.NewTraceContext(), sessionID), queryID)
 					if _, err := w.invokeMethod(releaseCtx, metadata, "releaseQueryResults", nil); err != nil {
-						util.GetLogger().Debug(releaseCtx, "failed to release host query callbacks: "+err.Error())
+						util.GetLogger().Debug(releaseCtx, "failed to release host query callbacks: "+diagnostic.ErrorKind(err))
 					}
 				})
 			})
 		}
 	}
-	util.GetLogger().Debug(ctx, fmt.Sprintf("<Wox -> %s> inovke plugin <%s> method: %s, request id: %s", w.getHostName(ctx), metadata.GetName(ctx), method, request.Id))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("<Wox -> %s> invoke plugin method: %s, request id: %s", w.getHostName(ctx), method, request.Id))
 
 	jsonData, marshalErr := json.Marshal(request)
 	if marshalErr != nil {
@@ -339,7 +352,7 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 		}
 		return "", fmt.Errorf("request canceled, request id: %s: %w", request.Id, context.Cause(ctx))
 	case response := <-resultChan:
-		util.GetLogger().Debug(ctx, fmt.Sprintf("inovke plugin <%s> method: %s finished, response time: %dms", metadata.GetName(ctx), method, util.GetSystemTimestamp()-startTimestamp))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("invoke plugin method: %s finished, response time: %dms", method, util.GetSystemTimestamp()-startTimestamp))
 		if response.Error != "" {
 			return "", errors.New(response.Error)
 		} else {
@@ -405,10 +418,10 @@ func (w *WebsocketHost) startWebsocketServer(ctx context.Context, port int, secr
 		}
 		lastErr = connErr
 		if attempt == maxAttempts {
-			util.GetLogger().Error(ctx, fmt.Sprintf("<%s> failed to connect to host after %d attempts: %s", w.getHostName(ctx), maxAttempts, connErr))
+			util.GetLogger().Error(ctx, fmt.Sprintf("<%s> failed to connect to host after %d attempts: %s", w.getHostName(ctx), maxAttempts, diagnostic.ErrorKind(connErr)))
 			break
 		}
-		util.GetLogger().Info(ctx, fmt.Sprintf("<%s> failed to connect to host (attempt %d/%d): %s", w.getHostName(ctx), attempt, maxAttempts, connErr))
+		util.GetLogger().Info(ctx, fmt.Sprintf("<%s> failed to connect to host (attempt %d/%d): %s", w.getHostName(ctx), attempt, maxAttempts, diagnostic.ErrorKind(connErr)))
 		select {
 		case <-ctx.Done():
 			return context.Cause(ctx)
@@ -428,7 +441,7 @@ func (w *WebsocketHost) onMessage(data string) {
 		Type    JsonRpcType
 	}
 	if err := json.Unmarshal([]byte(data), &envelope); err != nil {
-		util.GetLogger().Error(ctx, "failed to unmarshal host message envelope: "+err.Error())
+		util.GetLogger().Error(ctx, "failed to unmarshal host message envelope: "+diagnostic.ErrorKind(err))
 		return
 	}
 
@@ -439,17 +452,12 @@ func (w *WebsocketHost) onMessage(data string) {
 
 		logCtx := util.WithComponentContext(util.NewTraceContextWith(traceId), fmt.Sprintf("%s HOST", w.host.GetRuntime(ctx)))
 		if level == "error" {
-			util.GetLogger().Error(logCtx, msg)
+			util.GetLogger().Error(logCtx, "host reported an error")
 		}
 		if level == "warn" || level == "warning" {
-			util.GetLogger().Warn(logCtx, msg)
+			util.GetLogger().Warn(logCtx, "host reported a warning")
 		}
-		if level == "info" {
-			util.GetLogger().Info(logCtx, msg)
-		}
-		if level == "debug" {
-			util.GetLogger().Debug(logCtx, msg)
-		}
+		util.GetLogger().Debug(logCtx, msg)
 	} else if envelope.Type == JsonRpcTypeRequest {
 		var request JsonRpcRequest
 		unmarshalErr := json.Unmarshal([]byte(data), &request)
@@ -464,13 +472,13 @@ func (w *WebsocketHost) onMessage(data string) {
 		var response JsonRpcResponse
 		unmarshalErr := json.Unmarshal([]byte(data), &response)
 		if unmarshalErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("<%s> failed to unmarshal response: %s", w.getHostName(ctx), unmarshalErr))
+			util.GetLogger().Error(ctx, fmt.Sprintf("<%s> failed to unmarshal response: %s", w.getHostName(ctx), diagnostic.ErrorKind(unmarshalErr)))
 			return
 		}
 
 		w.handleResponseFromPlugin(util.NewTraceContextWith(response.TraceId), response)
 	} else {
-		util.GetLogger().Error(ctx, fmt.Sprintf("<%s> unknown message type: %s", w.getHostName(ctx), data))
+		util.GetLogger().Error(ctx, fmt.Sprintf("<%s> unrecognized host message, bytes=%d", w.getHostName(ctx), len(data)))
 	}
 }
 

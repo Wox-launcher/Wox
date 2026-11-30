@@ -290,7 +290,7 @@ func (s *CoreServices) SubmitFormAction(ctx context.Context, sessionID string, q
 func (s *CoreServices) AcceptQueryCompletionHint(ctx context.Context, sessionID string, inputPrefix string, completionText string, source string) error {
 	ctx = uiServiceContext(ctx, sessionID)
 	if !setting.GetSettingManager().RecordQueryCompletionFeedback(ctx, inputPrefix, completionText, source) {
-		logger.Debug(ctx, fmt.Sprintf("ignore invalid query completion feedback: inputPrefix=%q, completionText=%q, source=%q", inputPrefix, completionText, source))
+		logger.Debug(ctx, "ignore invalid query completion feedback")
 	}
 	return nil
 }

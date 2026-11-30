@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/util"
 )
@@ -13,7 +14,7 @@ func (s *Scanner) startupRestore(ctx context.Context) {
 
 	persistedFileCount, persistedEntryCount, err := s.db.SearchIndexCounts(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "filesearch startup restore failed to load persisted sqlite counts: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch startup restore failed to load persisted sqlite counts: "+diagnostic.ErrorKind(err))
 		s.scanAllRootsWithReason(ctx, "startup_restore_fallback")
 		s.refreshChangeFeed(ctx)
 		return
@@ -32,7 +33,7 @@ func (s *Scanner) startupRestore(ctx context.Context) {
 
 	roots, err := s.listRoots(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "filesearch startup restore failed to load roots: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch startup restore failed to load roots: "+diagnostic.ErrorKind(err))
 		s.refreshChangeFeed(ctx)
 		return
 	}
@@ -92,7 +93,7 @@ func (s *Scanner) startupRestore(ctx context.Context) {
 		len(reconcileRoots)-recoveryCount,
 	))
 	if err := s.processDirtyQueue(ctx, now.Add(2*s.dirtyDebounceWindow())); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch startup restore failed to process selective reconcile: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch startup restore failed to process selective reconcile: "+diagnostic.ErrorKind(err))
 	}
 	if shouldCollectFileSearchDiagnosticSnapshot() {
 		// Optimization: selective reconcile already calls the real dirty flush path.
@@ -122,11 +123,11 @@ func (s *Scanner) clearStartupTransientMissingPathErrors(ctx context.Context, ro
 		}
 		root.UpdatedAt = util.GetSystemTimestamp()
 		if err := s.updateRootStateAndCache(ctx, root); err != nil {
-			util.GetLogger().Warn(ctx, "filesearch startup restore failed to clear transient root error: "+err.Error())
+			util.GetLogger().Warn(ctx, "filesearch startup restore failed to clear transient root error: "+diagnostic.ErrorKind(err))
 			continue
 		}
 		roots[index] = root
-		util.GetLogger().Info(ctx, fmt.Sprintf("filesearch startup restore cleared transient root error: root=%s path=%s", root.ID, root.Path))
+		util.GetLogger().Info(ctx, fmt.Sprintf("filesearch startup restore cleared transient root error: root=%s pathKind=%s", root.ID, diagnostic.PathKind(root.Path)))
 	}
 	return roots
 }

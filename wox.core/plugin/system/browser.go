@@ -316,8 +316,7 @@ func (c *BrowserPlugin) newWebsocketMux() *http.ServeMux {
 		ctxNew := util.NewTraceContext()
 		origin := r.Header.Get("Origin")
 		ua := r.UserAgent()
-		remote := r.RemoteAddr
-		c.api.Log(ctxNew, plugin.LogLevelInfo, fmt.Sprintf("ws handshake origin=%s remote=%s ua=%s", origin, remote, ua))
+		c.api.Log(ctxNew, plugin.LogLevelInfo, "browser extension websocket handshake")
 
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
@@ -333,7 +332,7 @@ func (c *BrowserPlugin) newWebsocketMux() *http.ServeMux {
 			browserID: browserID,
 		}
 		c.sessionMap().Store(session, struct{}{})
-		c.api.Log(ctxNew, plugin.LogLevelInfo, fmt.Sprintf("browser extension connected browser=%s origin=%s remote=%s ua=%s", browserID, origin, remote, ua))
+		c.api.Log(ctxNew, plugin.LogLevelInfo, fmt.Sprintf("browser extension connected browser=%s", browserID))
 
 		defer func() {
 			c.sessionMap().Delete(session)
@@ -347,7 +346,7 @@ func (c *BrowserPlugin) newWebsocketMux() *http.ServeMux {
 			msgType, msg, readErr := conn.ReadMessage()
 			if readErr != nil {
 				if !websocket.IsCloseError(readErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-					c.api.Log(util.NewTraceContext(), plugin.LogLevelError, fmt.Sprintf("browser extension websocket error: %s", readErr.Error()))
+					c.api.Log(util.NewTraceContext(), plugin.LogLevelError, fmt.Sprintf("browser extension websocket error: %T", readErr))
 				}
 				return
 			}
@@ -378,7 +377,7 @@ func (c *BrowserPlugin) handleWebsocketMessage(session *browserWSSession, msg []
 		case "tabs":
 			c.onUpdateTabs(ctxNew, session, request.Data)
 		default:
-			c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("unknown websocket method: %s", request.Method))
+			c.api.Log(ctxNew, plugin.LogLevelError, "unknown websocket method")
 		}
 	})
 }
@@ -622,7 +621,7 @@ func (c *BrowserPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRU
 				ContextData: common.ContextData{"url": url, "title": title},
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					if err := browser.OpenURL(url, ""); err != nil {
-						c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open browser url: %s", err.Error()))
+						c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open browser url: %T", err))
 					}
 				},
 			},

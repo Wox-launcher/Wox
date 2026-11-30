@@ -39,7 +39,7 @@ func TestDoctorDiagnosticExportsExcludePrivateSourceData(t *testing.T) {
 	secrets := []string{`C:\Users\alice\private.log`, "/home/alice/.wox", "secret-token", "private query", "clipboard content", "note body"}
 	ctx := context.Background()
 	failedHost := doctorRuntimeStatus{plugin.PLUGIN_RUNTIME_PYTHON, plugin.RuntimeHostStatus{
-		StatusCode: plugin.RuntimeHostStatusStartFailed, LastStartError: secrets[2], ExecutablePath: secrets[0],
+		StatusCode: plugin.RuntimeHostStatusStartFailed, LastStartError: secrets[2], ExecutablePath: secrets[0], StartFailure: plugin.RuntimeHostStartFailure(secrets[2]),
 	}}
 	if preview := doctorHostPerformanceResult(failedHost).Preview; preview.PreviewType != plugin.WoxPreviewTypeText || preview.PreviewData != secrets[2] {
 		t.Fatal("host startup error is missing from the local performance preview")
@@ -92,7 +92,7 @@ func TestDoctorDiagnosticExportsExcludePrivateSourceData(t *testing.T) {
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.SchemaVersion != 1 || len(decoded.Checks) != 1 || len(decoded.Hosts) != 1 ||
+	if decoded.SchemaVersion != 1 || len(decoded.Checks) != 1 || len(decoded.Hosts) != 1 || decoded.Hosts[0].StartFailure != "" ||
 		len(decoded.PluginQueries) != 3 || decoded.PluginQueries[0].P95Millis != 27 || decoded.LinuxEnvironment == nil ||
 		decoded.LinuxEnvironment.DisplayProtocol != linuxDisplayWayland {
 		t.Fatalf("report lost diagnostic data: %+v", decoded)

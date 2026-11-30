@@ -18,6 +18,7 @@ import (
 	"wox/plugin"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -91,16 +92,16 @@ func (s *ScriptHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, p
 
 	// Make sure script is executable
 	if err := os.Chmod(scriptPath, 0755); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("Failed to make script executable: %s", err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("Failed to make script executable: %s", diagnostic.ErrorKind(err)))
 	}
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("Loaded script plugin: %s", metadata.GetName(ctx)))
+	util.GetLogger().Info(ctx, "Loaded script plugin")
 	return NewScriptPlugin(metadata, scriptPath), nil
 }
 
 func (s *ScriptHost) UnloadPlugin(ctx context.Context, metadata plugin.Metadata) {
 	// Script plugins don't need explicit unloading since they're not persistent
-	util.GetLogger().Info(ctx, fmt.Sprintf("Unloaded script plugin: %s", metadata.GetName(ctx)))
+	util.GetLogger().Info(ctx, "Unloaded script plugin")
 }
 
 // ScriptPlugin represents a script-based plugin
@@ -120,14 +121,13 @@ func NewScriptPlugin(metadata plugin.Metadata, scriptPath string) *ScriptPlugin 
 func (s *ScriptPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	// Save API reference for accessing settings
 	s.api = initParams.API
-	util.GetLogger().Debug(ctx, fmt.Sprintf("Script plugin %s initialized", s.metadata.GetName(ctx)))
+	util.GetLogger().Debug(ctx, "script plugin initialized")
 }
 
 func (s *ScriptPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	response, err := s.query(ctx, query)
 	if err != nil {
-		requestJSON, _ := json.Marshal(scriptQueryRequest(ctx, query))
-		util.GetLogger().Error(ctx, fmt.Sprintf("script plugin query failed for %s: %s, raw request: %s", s.metadata.GetName(ctx), err.Error(), requestJSON))
+		util.GetLogger().Error(ctx, fmt.Sprintf("script plugin query failed: %T", err))
 
 		if issueResponse, handled := s.runtimeIssueResponse(ctx, err); handled {
 			return issueResponse
@@ -219,7 +219,7 @@ func (s *ScriptPlugin) executeScript(ctx context.Context, request map[string]int
 		// Icon: WoxImage.String() format, e.g. "base64:data:image/png;base64,xxx" or "emoji:🧮"
 		if iconStr := getStringFromMap(itemMap, "icon"); iconStr != "" {
 			if img, err := common.ParseWoxImage(iconStr); err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("script plugin %s returned invalid icon: %s, err: %s", s.metadata.GetName(ctx), iconStr, err.Error()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("script plugin returned invalid icon: %T", err))
 			} else {
 				// Normalize base64 without data URI header to png
 				if img.ImageType == common.WoxImageTypeBase64 && !strings.Contains(img.ImageData, ",") {
@@ -254,7 +254,7 @@ func (s *ScriptPlugin) executeScript(ctx context.Context, request map[string]int
 						var actionIcon common.WoxImage
 						if iconStr := getFirstStringFromMap(actionMap, []string{"icon", "Icon"}); iconStr != "" {
 							if img, err := common.ParseWoxImage(iconStr); err != nil {
-								util.GetLogger().Warn(ctx, fmt.Sprintf("script plugin %s returned invalid action icon: %s, err: %s", s.metadata.GetName(ctx), iconStr, err.Error()))
+								util.GetLogger().Warn(ctx, fmt.Sprintf("script plugin returned invalid action icon: %T", err))
 							} else {
 								if img.ImageType == common.WoxImageTypeBase64 && !strings.Contains(img.ImageData, ",") {
 									img.ImageData = fmt.Sprintf("data:image/png;base64,%s", img.ImageData)
@@ -352,7 +352,7 @@ func (s *ScriptPlugin) executeAction(ctx context.Context, actionData map[string]
 	// Execute script for custom action
 	err := s.executeScriptAction(ctx, request)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Script plugin %s action failed: %s", s.metadata.GetName(ctx), err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("script plugin action failed: %T", err))
 	}
 }
 
@@ -375,7 +375,7 @@ func (s *ScriptPlugin) executeScriptRaw(ctx context.Context, request map[string]
 		return nil, err
 	}
 
-	util.GetLogger().Debug(ctx, fmt.Sprintf("Using interpreter: '%s' for script: %s", interpreter, s.scriptPath))
+	util.GetLogger().Debug(ctx, "resolved script interpreter")
 
 	timeoutCtx, cancel := context.WithTimeout(ctx, scriptExecutionTimeout())
 	defer cancel()
@@ -384,10 +384,10 @@ func (s *ScriptPlugin) executeScriptRaw(ctx context.Context, request map[string]
 	var cmd *exec.Cmd
 	if interpreter != "" {
 		cmd = shell.BuildCommandContext(timeoutCtx, interpreter, nil, s.scriptPath)
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Executing command: %s %s", interpreter, s.scriptPath))
+		util.GetLogger().Debug(ctx, "launching script with interpreter")
 	} else {
 		cmd = shell.BuildCommandContext(timeoutCtx, s.scriptPath, nil)
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Executing command: %s", s.scriptPath))
+		util.GetLogger().Debug(ctx, "launching script directly")
 	}
 
 	cmd.Cancel = func() error {
@@ -398,7 +398,7 @@ func (s *ScriptPlugin) executeScriptRaw(ctx context.Context, request map[string]
 	}
 	pluginCacheDirectory := ""
 	if cacheDir, cacheErr := util.GetLocation().EnsurePluginCacheDirectory(s.metadata.Id); cacheErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to create script plugin cache folder: %s", cacheErr.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to create script plugin cache folder: %s", diagnostic.ErrorKind(cacheErr)))
 	} else {
 		pluginCacheDirectory = cacheDir
 	}
@@ -443,6 +443,7 @@ func (s *ScriptPlugin) executeScriptRaw(ctx context.Context, request map[string]
 	output, err := cmd.Output()
 	if err != nil {
 		if exitError, ok := err.(*exec.ExitError); ok {
+			util.GetLogger().Warn(ctx, fmt.Sprintf("script execution failed: exitCode=%d", exitError.ExitCode()))
 			return nil, fmt.Errorf("script execution failed: %s, stderr: %s", exitError.Error(), string(exitError.Stderr))
 		}
 
@@ -493,9 +494,9 @@ func (s *ScriptPlugin) handleBuiltInAction(ctx context.Context, actionId string,
 		}
 		if text != "" {
 			if err := clipboard.WriteText(text); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("Script plugin %s failed to copy to clipboard: %s", s.metadata.GetName(ctx), err.Error()))
+				util.GetLogger().Error(ctx, fmt.Sprintf("script plugin failed to copy to clipboard: %T", err))
 			} else {
-				util.GetLogger().Info(ctx, fmt.Sprintf("Script plugin %s copied to clipboard: %s", s.metadata.GetName(ctx), text))
+				util.GetLogger().Info(ctx, "script plugin copied to clipboard")
 			}
 		}
 		return true
@@ -504,7 +505,7 @@ func (s *ScriptPlugin) handleBuiltInAction(ctx context.Context, actionId string,
 		url := getStringFromMap(actionData, "url")
 		if url != "" {
 			if err := shell.Open(url); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("Script plugin %s failed to open URL %s: %s", s.metadata.GetName(ctx), url, err.Error()))
+				util.GetLogger().Error(ctx, fmt.Sprintf("script plugin failed to open URL: %T", err))
 			}
 		}
 		return true
@@ -514,9 +515,9 @@ func (s *ScriptPlugin) handleBuiltInAction(ctx context.Context, actionId string,
 		if path != "" {
 			// Open directory using shell.Open
 			if err := shell.Open(path); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("Script plugin %s failed to open directory %s: %s", s.metadata.GetName(ctx), path, err.Error()))
+				util.GetLogger().Error(ctx, fmt.Sprintf("script plugin failed to open directory: %T", err))
 			} else {
-				util.GetLogger().Info(ctx, fmt.Sprintf("Script plugin %s opened directory: %s", s.metadata.GetName(ctx), path))
+				util.GetLogger().Info(ctx, "script plugin opened directory")
 			}
 		}
 		return true
@@ -550,7 +551,7 @@ func (s *ScriptPlugin) handleActionResult(ctx context.Context, result map[string
 
 	// This is for backward compatibility - if script returns an action result, handle it
 	if actionType != "" {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("Script plugin %s returned action result (deprecated): %s", s.metadata.GetName(ctx), actionType))
+		util.GetLogger().Warn(ctx, "script plugin returned action result (deprecated)")
 	}
 }
 
@@ -628,15 +629,15 @@ func (s *ScriptPlugin) getInterpreterFromShebang(ctx context.Context) (string, e
 
 	// Extract interpreter path from shebang
 	interpreterPath := strings.TrimSpace(shebangLine[2:])
-	util.GetLogger().Debug(ctx, fmt.Sprintf("Raw shebang line: %s", shebangLine))
-	util.GetLogger().Debug(ctx, fmt.Sprintf("Extracted interpreter path: %s", interpreterPath))
+	util.GetLogger().Debug(ctx, "parsed script shebang")
+	util.GetLogger().Debug(ctx, "parsed interpreter path")
 
 	// Handle common shebang patterns
 	// e.g., "#!/usr/bin/env python3" -> "python3"
 	// e.g., "#!/usr/bin/python3" -> "python3"
 	// e.g., "#!/bin/bash" -> "bash"
 	parts := strings.Fields(interpreterPath)
-	util.GetLogger().Debug(ctx, fmt.Sprintf("Shebang parts: %v (count: %d)", parts, len(parts)))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("parsed shebang: parts=%d", len(parts)))
 
 	if len(parts) == 0 {
 		return "", fmt.Errorf("empty shebang interpreter")
@@ -646,12 +647,12 @@ func (s *ScriptPlugin) getInterpreterFromShebang(ctx context.Context) (string, e
 	if len(parts) >= 2 && (filepath.Base(parts[0]) == "env") {
 		// Format: /usr/bin/env python3
 		interpreterPath = parts[1]
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Detected env-based shebang, using: %s", interpreterPath))
+		util.GetLogger().Debug(ctx, "resolved env-based shebang")
 	} else {
 		// Format: /usr/bin/python3 or /bin/bash
 		// Extract just the interpreter name from full path
 		interpreterPath = filepath.Base(parts[0])
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Detected direct path shebang, using: %s", interpreterPath))
+		util.GetLogger().Debug(ctx, "resolved direct shebang")
 	}
 
 	interpreterPath, mapErr := s.mapInterpreterWithCustomPath(ctx, interpreterPath)
@@ -659,7 +660,7 @@ func (s *ScriptPlugin) getInterpreterFromShebang(ctx context.Context) (string, e
 		return "", mapErr
 	}
 
-	util.GetLogger().Debug(ctx, fmt.Sprintf("Final interpreter after mapping: %s", interpreterPath))
+	util.GetLogger().Debug(ctx, "mapped script interpreter")
 	if interpreterPath == "bash" || interpreterPath == "sh" {
 		return "", fmt.Errorf("unsupported interpreter: %s", interpreterPath)
 	}
@@ -714,13 +715,13 @@ func (s *ScriptPlugin) runtimeIssueResponse(ctx context.Context, err error) (plu
 			Icon: icons.Get(icons.ActionInstall),
 			Action: func(actionCtx context.Context, _ plugin.ActionContext) {
 				if openErr := shell.Open(installURL); openErr != nil {
-					util.GetLogger().Error(actionCtx, fmt.Sprintf("script plugin %s failed to open runtime install url %s: %s", s.metadata.GetName(actionCtx), installURL, openErr.Error()))
+					util.GetLogger().Error(actionCtx, fmt.Sprintf("script plugin failed to open runtime install url %s: %s", installURL, diagnostic.ErrorKind(openErr)))
 				}
 			},
 		})
 	}
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("script plugin %s runtime issue: %s (%s)", s.metadata.GetName(ctx), runtimeName, statusCode))
+	util.GetLogger().Info(ctx, fmt.Sprintf("script plugin runtime issue: %s (%s)", runtimeName, statusCode))
 	return plugin.NewQueryResponse([]plugin.QueryResult{
 		{
 			Title:    s.metadata.GetName(ctx),
@@ -1075,7 +1076,7 @@ func parseScriptTails(ctx context.Context, metadata plugin.Metadata, itemMap map
 			}
 			img, err := common.ParseWoxImage(imageStr)
 			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("script plugin %s returned invalid tail image: %s, err: %s", metadata.GetName(ctx), imageStr, err.Error()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("script plugin returned invalid tail image: %T", err))
 				continue
 			}
 			tails = append(tails, plugin.QueryResultTail{

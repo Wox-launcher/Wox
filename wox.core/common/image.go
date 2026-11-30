@@ -1006,7 +1006,6 @@ func logIconConversionDiagnostics(ctx context.Context, diagnostics timetracking.
 	tracker.SetRawString("purpose", diagnostics.Purpose)
 	tracker.SetRawString("plugin", diagnostics.Plugin)
 	tracker.SetRawString("resultId", diagnostics.ResultId)
-	tracker.SetString("title", diagnostics.ResultTitle)
 	tracker.SetInt64("totalMs", timing.TotalCost)
 	tracker.SetInt64("totalUs", timing.TotalCostUs)
 	tracker.SetInt("size", size)

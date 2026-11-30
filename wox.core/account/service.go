@@ -684,7 +684,7 @@ func (s *Service) doEnvelopeRequest(ctx context.Context, req *http.Request) (res
 		if resp.StatusCode == http.StatusUnauthorized {
 			return responseEnvelope{}, errAccountUnauthorized
 		}
-		return responseEnvelope{}, fmt.Errorf("account request failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(responsePayload)))
+		return responseEnvelope{}, fmt.Errorf("account request failed (%d)", resp.StatusCode)
 	}
 	if envelopeErr == nil && envelope.Code != "" {
 		return envelope, nil

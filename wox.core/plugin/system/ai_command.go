@@ -16,6 +16,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/mouse"
 	"wox/util/overlay"
 	"wox/util/overlay/textoverlay"
@@ -282,7 +283,7 @@ func (c *Plugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	c.api.OnMRURestore(ctx, c.handleMRURestore)
 	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, value string) {
 		if key == "commands" {
-			c.api.Log(callbackCtx, plugin.LogLevelInfo, fmt.Sprintf("ai command setting changed: %s", value))
+			c.api.Log(callbackCtx, plugin.LogLevelInfo, "AI command settings changed")
 			c.registerQueryCommands(callbackCtx, value)
 		}
 	})
@@ -301,7 +302,7 @@ func (c *Plugin) registerQueryCommands(ctx context.Context, value string) {
 
 		return true
 	})
-	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("registering query commands: %v", commands))
+	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("registering query commands: count=%d", len(commands)))
 	c.api.RegisterQueryCommands(ctx, commands)
 }
 
@@ -355,7 +356,7 @@ func (c *Plugin) buildCopyAnswerAction(answer string) plugin.QueryResultAction {
 		Icon: icons.Get(icons.ActionCopy),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := clipboard.WriteText(answer); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy ai command answer: %s", err.Error()))
+				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy ai command answer: %s", diagnostic.ErrorKind(err)))
 				c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "plugin_ai_command_copy_failed"})
 			}
 		},
@@ -363,7 +364,7 @@ func (c *Plugin) buildCopyAnswerAction(answer string) plugin.QueryResultAction {
 }
 
 func (c *Plugin) notifyAICommandActionError(ctx context.Context, err error) {
-	c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("ai command action failed: %s", err.Error()))
+	c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("ai command action failed: %s", diagnostic.ErrorKind(err)))
 	c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_ai_command_action_failed_with_error"), err.Error())})
 }
 
@@ -447,7 +448,7 @@ func (c *Plugin) showAICommandResultOverlay(ctx context.Context, name string, ti
 		opts.CopyButtonSuccessTooltip = i18n.GetI18nManager().TranslateWox(ctx, "plugin_ai_command_copied")
 		opts.OnClick = func() bool {
 			if err := clipboard.WriteText(copyText); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy ai command overlay answer: %s", err.Error()))
+				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy ai command overlay answer: %s", diagnostic.ErrorKind(err)))
 				c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "plugin_ai_command_copy_failed"})
 				return false
 			}
@@ -714,7 +715,7 @@ func (c *Plugin) buildAIStreamPreview(ctx context.Context, streamResult common.C
 		// Streaming output can still fall back to markdown because the action is
 		// already running. The structured type is only needed for clearer visual
 		// separation between reasoning and answer, not for correctness.
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to marshal ai stream preview: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to marshal ai stream preview: %s", diagnostic.ErrorKind(err)))
 		return plugin.WoxPreview{PreviewType: plugin.WoxPreviewTypeMarkdown, PreviewData: streamResult.ToMarkdown()}
 	}
 
@@ -766,7 +767,7 @@ func (c *Plugin) buildSelectionPreview(ctx context.Context, command commandSetti
 		if err != nil {
 			// If JSON encoding fails, keep the legacy hint rather than blocking
 			// the command from running.
-			c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to marshal ai command file selection preview: %s", err.Error()))
+			c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to marshal ai command file selection preview: %s", diagnostic.ErrorKind(err)))
 			return plugin.WoxPreview{PreviewType: plugin.WoxPreviewTypeMarkdown, PreviewData: "i18n:plugin_ai_command_enter_to_start"}
 		}
 		return plugin.WoxPreview{PreviewType: plugin.WoxPreviewTypeList, PreviewData: string(previewJson), PreviewTags: previewTags}

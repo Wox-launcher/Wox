@@ -230,17 +230,6 @@ func (m *Manager) AppendBreadcrumb(ctx context.Context, event string, data map[s
 	_, _ = file.Write(append(encoded, '\n'))
 }
 
-func (m *Manager) Export(ctx context.Context) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if err := m.EnsureDirectories(); err != nil {
-		return "", err
-	}
-	exportPath := filepath.Join(m.ExportsDirectory(), fmt.Sprintf("wox-diagnostics-%s.zip", time.Now().Format("20060102-150405")))
-	return m.exportLocked(ctx, exportPath)
-}
-
 // ExportCrash writes an automatic report outside the manually reset diagnostics session.
 func (m *Manager) ExportCrash(ctx context.Context) (string, error) {
 	m.mu.Lock()

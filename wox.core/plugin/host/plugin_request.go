@@ -84,7 +84,7 @@ func (w *WebsocketHost) sendPluginResponse(ctx context.Context, request JsonRpcR
 		data, _ = json.Marshal(response)
 	}
 	if response.Error != "" {
-		util.GetLogger().Error(ctx, fmt.Sprintf("[%s] %s: %s", request.PluginName, request.Method, response.Error))
+		util.GetLogger().Error(ctx, fmt.Sprintf("[%s] RPC failed: method=%s", request.PluginName, request.Method))
 	}
 	client := w.websocketClient()
 	if client == nil {

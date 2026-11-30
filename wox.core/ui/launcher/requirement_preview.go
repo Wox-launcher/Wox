@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
@@ -666,23 +667,23 @@ func (a *requirementController) submitRequirementForm() {
 				query.QueryID = newID()
 				a.setQuery(query)
 				if err := a.applyWindowBounds(); err != nil {
-					log.Printf("resize launcher after requirement settings: %v", err)
+					log.Printf("resize launcher after requirement settings: %s", diagnostic.ErrorKind(err))
 				}
 				refreshQuery = true
 				return
 			}
 			_ = a.window().Invalidate()
 		}); dispatchErr != nil {
-			log.Printf("dispatch query requirement settings: %v", dispatchErr)
+			log.Printf("dispatch query requirement settings: %s", diagnostic.ErrorKind(dispatchErr))
 			return
 		}
 		if saveErr != nil {
-			log.Printf("save query requirement settings: %v", saveErr)
+			log.Printf("save query requirement settings: %s", diagnostic.ErrorKind(saveErr))
 			return
 		}
 		if refreshQuery {
 			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("refresh query after requirement settings: %v", err)
+				log.Printf("refresh query after requirement settings: %s", diagnostic.ErrorKind(err))
 			}
 		}
 	})

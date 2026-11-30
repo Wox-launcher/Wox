@@ -73,7 +73,7 @@ func (u *uiImpl) GetServerPort(ctx context.Context) int {
 }
 
 func (u *uiImpl) ChangeTheme(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("change theme: %s", theme.ThemeName))
+	logger.Info(ctx, "change theme")
 
 	// If it's an auto appearance theme, delegate to manager for proper handling
 	if theme.IsAutoAppearance {
@@ -94,18 +94,18 @@ func (u *uiImpl) ChangeTheme(ctx context.Context, theme common.Theme) {
 // ChangeThemeWithoutSave applies the theme without saving to settings
 // This is used for auto appearance theme switching
 func (u *uiImpl) ChangeThemeWithoutSave(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("change theme (without save): %s", theme.ThemeName))
+	logger.Info(ctx, "change theme (without save)")
 	effectiveTheme := GetUIManager().resolvePlatformTheme(ctx, theme)
 	u.applyView(ctx, "change theme without save", func(view contract.View) error { return view.ChangeTheme(ctx, effectiveTheme) })
 }
 
 func (u *uiImpl) InstallTheme(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("install theme: %s", theme.ThemeName))
+	logger.Info(ctx, "install theme")
 	GetStoreManager().Install(ctx, theme)
 }
 
 func (u *uiImpl) UninstallTheme(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("uninstall theme: %s", theme.ThemeName))
+	logger.Info(ctx, "uninstall theme")
 	GetStoreManager().Uninstall(ctx, theme)
 	GetUIManager().ChangeToDefaultTheme(ctx)
 }
@@ -541,7 +541,7 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 	sessionId := request.SessionID
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionId), queryId)
 
-	logger.Info(ctx, fmt.Sprintf("start to handle query changed: %s, queryId: %s", changedQuery.String(), queryId))
+	logger.Info(ctx, fmt.Sprintf("query changed: type=%s id=%s", changedQuery.QueryType, queryId))
 
 	if changedQuery.QueryType == plugin.QueryTypeInput && changedQuery.QueryText == "" && changedQuery.QueryScope.IsEmpty() {
 		emptyInputQuery := plugin.Query{
@@ -588,7 +588,6 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 	}
 	if tracker := timetracking.New("handle_query_new_query"); tracker.Enabled() {
 		tracker.SetRawString("queryId", queryId)
-		tracker.SetRawString("query", query.String())
 		tracker.SetRawString("ownerPlugin", queryPipelinePluginLabel(ctx, ownerPlugin))
 		tracker.SetInt64("costMs", util.GetSystemTimestamp()-newQueryStart)
 		tracker.SetInt64("elapsedMs", util.GetSystemTimestamp()-handlerStart)

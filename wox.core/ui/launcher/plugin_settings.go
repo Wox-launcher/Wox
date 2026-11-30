@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/plugin"
 	"wox/ui/contract"
@@ -463,7 +464,7 @@ func (c *pluginSettingsController) switchPluginList(store bool) {
 	}
 	util.Go(c.lifecycleCtx, "switch plugin list", func() {
 		if err := c.reloadPlugins(store, ""); err != nil {
-			log.Printf("switch plugin list: %v", err)
+			log.Printf("switch plugin list: %s", diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -538,7 +539,7 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 			})
 			util.Go(c.lifecycleCtx, "refresh related plugin catalog", func() {
 				if preloadErr := c.PreloadPlugins(c.lifecycleCtx, c.services, c.sessionID, !store); preloadErr != nil {
-					log.Printf("refresh related plugin catalog: %v", preloadErr)
+					log.Printf("refresh related plugin catalog: %s", diagnostic.ErrorKind(preloadErr))
 					return
 				}
 				if store {
@@ -561,7 +562,7 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 			c.settings.invalidateSettingsWindow()
 		})
 		if err != nil {
-			log.Printf("%s plugin %s: %v", kind, plugin.ID, err)
+			log.Printf("%s plugin: %s", kind, diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -2035,7 +2036,7 @@ func (c *pluginSettingsController) submitPluginSettings() {
 			c.settings.invalidateSettingsWindow()
 		})
 		if saveErr != nil {
-			log.Printf("save plugin settings: %v", saveErr)
+			log.Printf("save plugin settings: %s", diagnostic.ErrorKind(saveErr))
 			return
 		}
 		// Dynamic settings may depend on any saved value, so always resolve them again.
@@ -2101,7 +2102,7 @@ func (c *pluginSettingsController) reconcilePluginSettingSave(submitted *pluginS
 func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string, saveRevision uint64) {
 	plugins, err := loadPluginSettingsPlugins(c.lifecycleCtx, c.services, c.sessionID, false)
 	if err != nil {
-		log.Printf("refresh plugin form definitions: %v", err)
+		log.Printf("refresh plugin form definitions: %s", diagnostic.ErrorKind(err))
 		return
 	}
 	requestModels := false

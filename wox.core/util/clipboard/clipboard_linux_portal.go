@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -272,7 +273,7 @@ func ensureLinuxPortalClipboardLocked() error {
 	linuxClipboardPortal.sessionPath = sessionPath
 	linuxClipboardPortal.signals = signals
 	linuxClipboardPortal.initialized = true
-	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal backend active session=%s", sessionPath))
+	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal backend active session=%s", diagnostic.PathKind(sessionPath)))
 	drainLinuxPortalClipboardSignalsLocked()
 	return nil
 }

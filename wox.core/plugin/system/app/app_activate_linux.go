@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -37,7 +36,7 @@ func tryActivateExistingLinuxApp(ctx context.Context, api plugin.API, info appIn
 	if activation.Focus(ctx) {
 		return true
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("could not focus existing window for %s, launching", info.Name))
+	util.GetLogger().Info(ctx, "application window lookup missed")
 	return false
 }
 

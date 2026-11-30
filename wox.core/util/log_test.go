@@ -3,6 +3,7 @@ package util
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,5 +52,23 @@ func TestClearHistoryPreservesActiveLogWriter(t *testing.T) {
 	}
 	if _, err := logger.fileWriter.Write([]byte("after cleanup\n")); err != nil {
 		t.Fatalf("core writer stopped after cleanup: %v", err)
+	}
+}
+
+// External output can contain arbitrary queries, shell commands and tool arguments.
+func TestExternalOutputUsesCurrentDebugLevel(t *testing.T) {
+	logger := CreateLogger(t.TempDir())
+	defer logger.CloseFile()
+	writer := logger.ExternalOutputWriter()
+	const marker = "private-command-and-tool-argument"
+	for _, level := range []string{"INFO", "DEBUG", "INFO"} {
+		logger.SetLevel(level)
+		if _, err := writer.Write([]byte(level + marker)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body, err := os.ReadFile(logger.CurrentLogPath())
+	if err != nil || strings.Contains(string(body), "INFO"+marker) || !strings.Contains(string(body), "DEBUG"+marker) {
+		t.Fatalf("child output did not follow the current log level: %v", err)
 	}
 }

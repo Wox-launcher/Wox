@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common/icons"
 	"wox/plugin"
@@ -33,13 +34,13 @@ func (p *ScreenshotPlugin) saveScreenshotSceneWithTracker(path string, save func
 		}
 		started := time.Now()
 		if err := save(); err != nil {
-			util.GetLogger().Warn(ctx, "failed to save screenshot scene: "+err.Error())
+			util.GetLogger().Warn(ctx, "failed to save screenshot scene: "+diagnostic.ErrorKind(err))
 			if ctx.Err() == nil {
 				p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_edit_save_failed"})
 			}
 			return
 		}
-		util.GetLogger().Debug(ctx, "screenshot scene saved in background: path="+path+" duration="+time.Since(started).String())
+		util.GetLogger().Debug(ctx, "screenshot scene saved in background: duration="+time.Since(started).String())
 		if ctx.Err() == nil {
 			// This also updates an already-open clipboard/favorites list once its edit action becomes available.
 			p.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
@@ -62,7 +63,7 @@ func (p *ScreenshotPlugin) indexScreenshotScenesDirectory(ctx context.Context, d
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			util.GetLogger().Warn(ctx, "failed to index screenshot scenes: "+err.Error())
+			util.GetLogger().Warn(ctx, "failed to index screenshot scenes: "+diagnostic.ErrorKind(err))
 		}
 		return
 	}
@@ -82,7 +83,7 @@ func (p *ScreenshotPlugin) indexScreenshotScenesDirectory(ctx context.Context, d
 		}
 		metadata, err := screenshotedit.ReadMetadata(path)
 		if err != nil {
-			util.GetLogger().Warn(ctx, "failed to read screenshot scene metadata: "+err.Error())
+			util.GetLogger().Warn(ctx, "failed to read screenshot scene metadata: "+diagnostic.ErrorKind(err))
 			continue
 		}
 		screenshotedit.Register(path, metadata)

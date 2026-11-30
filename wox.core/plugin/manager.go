@@ -300,7 +300,7 @@ func (m *Manager) queryForPlugin(ctx context.Context, pluginInstance *Instance, 
 		query:        query,
 		queryContext: BuildQueryContext(query, pluginInstance),
 	}
-	defer util.GoRecover(ctx, fmt.Sprintf("<%s> query panic", pluginInstance.GetName(ctx)), func(err error) {
+	defer util.GoRecover(ctx, fmt.Sprintf("<%s> query panic", queryDiagnosticPluginLabel(pluginInstance)), func(err error) {
 		recovered = true
 		if tracker := timetracking.New("query_for_plugin_recovered"); tracker.Enabled() {
 			tracker.SetRawString("queryId", query.Id)
@@ -437,7 +437,7 @@ func (m *Manager) buildPluginQueryEnv(ctx context.Context, pluginInstance *Insta
 
 	queryEnvParams, err := pluginInstance.Metadata.GetFeatureParamsForQueryEnv()
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("<%s> invalid query env config: %s", pluginInstance.GetName(ctx), err))
+		logger.Error(ctx, fmt.Sprintf("<%s> invalid query env config: %s", queryDiagnosticPluginLabel(pluginInstance), err))
 		return query
 	}
 
@@ -470,16 +470,15 @@ func (m *Manager) buildPluginQueryEnv(ctx context.Context, pluginInstance *Insta
 }
 
 func (m *Manager) executePluginQuery(ctx context.Context, pluginInstance *Instance, query Query, metadataLayout QueryLayout, queryContext QueryContext) (response QueryResponse, pluginQueryCost int64, recovered bool) {
-	logger.Info(ctx, fmt.Sprintf("<%s> start query: %s", pluginInstance.GetName(ctx), query.RawQuery))
+	logger.Info(ctx, fmt.Sprintf("<%s> start query: id=%s", queryDiagnosticPluginLabel(pluginInstance), query.Id))
 	pluginLabel := queryDiagnosticPluginLabel(pluginInstance)
 	start := util.GetSystemTimestamp()
 	if tracker := timetracking.New("plugin_query_start"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
 		tracker.SetRawString("plugin", pluginLabel)
-		tracker.SetRawString("rawQuery", query.RawQuery)
 		tracker.Log(ctx)
 	}
-	defer util.GoRecover(ctx, fmt.Sprintf("<%s> query panic", pluginInstance.GetName(ctx)), func(err error) {
+	defer util.GoRecover(ctx, fmt.Sprintf("<%s> query panic", queryDiagnosticPluginLabel(pluginInstance)), func(err error) {
 		recovered = true
 		if tracker := timetracking.New("plugin_query_recovered"); tracker.Enabled() {
 			tracker.SetRawString("queryId", query.Id)
@@ -523,7 +522,6 @@ func (m *Manager) finalizePluginQueryResponse(ctx context.Context, pluginInstanc
 	var maxResultCostUs int64
 	var maxResultIndex int
 	var maxResultId string
-	var maxResultTitle string
 	var resultsAggregate timetracking.ResultsPolishAggregate
 	collectResultTiming := util.IsDev()
 	openPluginSettingActionStart := time.Now()
@@ -565,13 +563,11 @@ func (m *Manager) finalizePluginQueryResponse(ctx context.Context, pluginInstanc
 			maxResultCostUs = resultCostUs
 			maxResultIndex = i
 			maxResultId = response.Results[i].Id
-			maxResultTitle = response.Results[i].Title
 		}
 		if collectResultTiming {
 			resultsAggregate.Add(timetracking.ResultIdentity{
 				Index: i,
 				Id:    response.Results[i].Id,
-				Title: response.Results[i].Title,
 			}, defaultActionsCostUs, recordPluginElapsedCostUs, resultCostUs, polishTiming)
 		}
 	}
@@ -591,9 +587,9 @@ func (m *Manager) finalizePluginQueryResponse(ctx context.Context, pluginInstanc
 	finalizeCostUs := time.Since(finalizeTimingStart).Microseconds()
 
 	if pluginQueryCost >= 10 {
-		logger.Debug(ctx, fmt.Sprintf("<%s> finish query, result count: %d, cost: %dms, query is slow", pluginInstance.GetName(ctx), len(response.Results), pluginQueryCost))
+		logger.Debug(ctx, fmt.Sprintf("<%s> finish query, result count: %d, cost: %dms, query is slow", queryDiagnosticPluginLabel(pluginInstance), len(response.Results), pluginQueryCost))
 	} else {
-		logger.Debug(ctx, fmt.Sprintf("<%s> finish query, result count: %d, cost: %dms", pluginInstance.GetName(ctx), len(response.Results), pluginQueryCost))
+		logger.Debug(ctx, fmt.Sprintf("<%s> finish query, result count: %d, cost: %dms", queryDiagnosticPluginLabel(pluginInstance), len(response.Results), pluginQueryCost))
 	}
 	if collectResultTiming {
 		resultsAggregate.Log(ctx, query.Id, pluginLabel)
@@ -620,7 +616,6 @@ func (m *Manager) finalizePluginQueryResponse(ctx context.Context, pluginInstanc
 		tracker.SetInt64("maxResultUs", maxResultCostUs)
 		tracker.SetInt("maxResultIndex", maxResultIndex)
 		tracker.SetRawString("maxResultId", maxResultId)
-		tracker.SetString("maxResultTitle", maxResultTitle)
 		tracker.SetInt64("totalMs", finalizeCost)
 		tracker.SetInt64("totalUs", finalizeCostUs)
 		tracker.Log(ctx)
@@ -1604,7 +1599,6 @@ func (m *Manager) Query(ctx context.Context, query Query) QueryExecution {
 	}
 	if tracker := timetracking.New("manager_query_enter"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
-		tracker.SetRawString("query", query.String())
 		tracker.Log(ctx)
 	}
 
@@ -1649,7 +1643,6 @@ func (m *Manager) Query(ctx context.Context, query Query) QueryExecution {
 	})
 	if tracker := timetracking.New("manager_query_exit"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
-		tracker.SetRawString("query", query.String())
 		tracker.SetInt("scheduled", len(jobs))
 		tracker.SetInt("immediate", immediateCount)
 		tracker.SetInt("debounced", debouncedCount)
@@ -1720,7 +1713,7 @@ func (m *Manager) buildQueryPlan(ctx context.Context, query Query) (jobs []query
 		if supportsDebounce {
 			debounceParams, err := pluginInstance.Metadata.GetFeatureParamsForDebounce()
 			if err != nil {
-				logger.Error(ctx, fmt.Sprintf("[%s] %s, query directly", pluginInstance.GetName(ctx), err))
+				logger.Error(ctx, fmt.Sprintf("[%s] %s, query directly", queryDiagnosticPluginLabel(pluginInstance), err))
 			} else {
 				job.debounced = debounceParams.IntervalMs > 0
 				job.intervalMs = debounceParams.IntervalMs
@@ -1769,7 +1762,6 @@ func (m *Manager) buildQueryPlan(ctx context.Context, query Query) (jobs []query
 
 	if tracker := timetracking.New("query_plan"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
-		tracker.SetRawString("query", query.String())
 		tracker.SetInt("checked", checkedCount)
 		tracker.SetInt("scheduled", len(jobs))
 		tracker.SetInt("immediate", immediateCount)
@@ -1900,11 +1892,10 @@ func queryDiagnosticPluginLabel(pluginInstance *Instance) string {
 	if pluginInstance == nil {
 		return "<nil>"
 	}
-	name := string(pluginInstance.Metadata.Name)
-	if name == "" {
-		name = pluginInstance.Metadata.Id
+	if pluginInstance.IsSystemPlugin {
+		return pluginInstance.Metadata.Id
 	}
-	return fmt.Sprintf("%s(%s)", name, pluginInstance.Metadata.Id)
+	return "third-party"
 }
 
 func (m *Manager) translatePlugin(ctx context.Context, pluginInstance *Instance, key string) string {
@@ -2007,7 +1998,7 @@ func (m *Manager) NewQuery(ctx context.Context, plainQuery common.PlainQuery) (Q
 			originQuery := plainQuery.QueryText
 			expandedQuery := m.expandQueryAlias(ctx, plainQuery.QueryText, woxSetting.QueryAliases.Get())
 			if originQuery != expandedQuery {
-				logger.Info(ctx, fmt.Sprintf("expand query alias: %s -> %s", originQuery, expandedQuery))
+				logger.Info(ctx, "expanded query alias")
 				newQuery = expandedQuery
 			}
 		}
@@ -2407,7 +2398,7 @@ func (m *Manager) ExecutePluginDeeplink(ctx context.Context, pluginId string, ar
 		return
 	}
 
-	logger.Info(ctx, fmt.Sprintf("execute deeplink for plugin: %s, callbacks: %d", pluginInstance.GetName(ctx), len(pluginInstance.DeepLinkCallbacks)))
+	logger.Info(ctx, fmt.Sprintf("execute deeplink for plugin: %s, callbacks: %d", queryDiagnosticPluginLabel(pluginInstance), len(pluginInstance.DeepLinkCallbacks)))
 
 	for _, callback := range pluginInstance.DeepLinkCallbacks {
 		util.Go(ctx, fmt.Sprintf("[%s] execute deeplink callback", pluginInstance.GetName(ctx)), func() {
@@ -2457,14 +2448,14 @@ func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string
 		if ctx.Err() != nil {
 			return nil
 		}
-		util.GetLogger().Debug(ctx, fmt.Sprintf("start to restore mru item: %s", item.Title))
+		util.GetLogger().Debug(ctx, "start to restore mru item")
 		pluginInstance := m.getPluginInstance(item.PluginID)
 		if pluginInstance == nil {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("plugin not found, skip restore mru item: %s", item.Title))
+			util.GetLogger().Debug(ctx, "plugin not found, skip restore mru item")
 			continue
 		}
 		if !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("plugin does not support mru, skip restore mru item: %s", item.Title))
+			util.GetLogger().Debug(ctx, "plugin does not support mru, skip restore mru item")
 			continue
 		}
 
@@ -2475,7 +2466,7 @@ func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string
 			// Build a stable dedupe key using restored values, which are language-independent for Go plugins
 			key := fmt.Sprintf("%s|%s|%s|%s", item.PluginID, restored.Title, restored.SubTitle, m.serializeContextData(item.ContextData))
 			if seen[key] {
-				util.GetLogger().Debug(ctx, fmt.Sprintf("duplicate mru item, skip restore mru item: %s", item.Title))
+				util.GetLogger().Debug(ctx, "duplicate mru item, skip restore mru item")
 				continue
 			}
 			seen[key] = true
@@ -2496,7 +2487,7 @@ func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string
 					if err != nil {
 						util.GetLogger().Error(ctx, fmt.Sprintf("failed to remove MRU item: %s", err.Error()))
 					} else {
-						util.GetLogger().Info(ctx, fmt.Sprintf("removed MRU item: %s - %s", item.Title, item.SubTitle))
+						util.GetLogger().Info(ctx, "removed MRU item")
 						m.GetUI().RefreshQuery(ctx, common.RefreshQueryOptions{PreserveSelectedIndex: true})
 					}
 				},
@@ -2573,7 +2564,7 @@ func (m *Manager) restoreMRUItem(ctx context.Context, pluginInstance *Instance, 
 		return nil
 	case <-timer.C:
 		cancel()
-		util.GetLogger().Warn(ctx, fmt.Sprintf("MRU restore exceeded %s, skip to next item: plugin=%s title=%s", mruRestoreTimeout, pluginInstance.GetName(ctx), item.Title))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("MRU restore exceeded %s, skip to next item: plugin=%s", mruRestoreTimeout, queryDiagnosticPluginLabel(pluginInstance)))
 		return nil
 	case restored := <-done:
 		return restored
@@ -2599,14 +2590,14 @@ func (m *Manager) restoreFromMRU(ctx context.Context, pluginInstance *Instance, 
 		if restored, err := pluginInstance.MRURestoreCallbacks[0](ctx, mruData); err == nil {
 			return restored
 		} else {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("MRU restore failed for plugin %s: %s", pluginInstance.GetName(ctx), err.Error()))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("MRU restore failed for plugin %s: %s", queryDiagnosticPluginLabel(pluginInstance), err.Error()))
 		}
 	}
 
 	// For external plugins (Python/Node.js), MRU support will be implemented later
 	// Currently only Go plugins support MRU functionality
 	if pluginInstance.Host != nil {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("External plugin MRU restore not yet implemented for plugin %s", pluginInstance.GetName(ctx)))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("External plugin MRU restore not yet implemented for plugin %s", queryDiagnosticPluginLabel(pluginInstance)))
 	}
 
 	return nil

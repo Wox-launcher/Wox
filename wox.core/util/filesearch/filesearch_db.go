@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/sqlitememory"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -342,7 +343,7 @@ func (d *FileSearchDB) FinalizeRootRun(ctx context.Context, root RootRecord) err
 		return err
 	}
 	if err := d.compactColumns(ctx); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch deferred compaction: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch deferred compaction: "+diagnostic.ErrorKind(err))
 	}
 	return nil
 }

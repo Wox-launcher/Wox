@@ -9,6 +9,7 @@ import (
 	"wox/plugin/system"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -131,7 +132,7 @@ func (c *ClipboardPlugin) querySequentialPaste(ctx context.Context, query plugin
 
 	records, err := c.pasteHistoryRecords(ctx)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get clipboard history for paste: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get clipboard history for paste: %s", diagnostic.ErrorKind(err)))
 		return plugin.NewQueryResponse(nil)
 	}
 
@@ -172,7 +173,7 @@ func (c *ClipboardPlugin) sequentialPasteActions(ctx context.Context, record Cli
 			Icon: icons.Get(icons.ActionCopy),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := c.restoreRecordForSequentialPaste(ctx, record); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to restore clipboard record for sequential paste: id=%s err=%s", record.ID, err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to restore clipboard record for sequential paste: id=%s err=%s", record.ID, diagnostic.ErrorKind(err)))
 				}
 			},
 		},
@@ -189,7 +190,7 @@ func (c *ClipboardPlugin) sequentialPasteActions(ctx context.Context, record Cli
 		actions = append(actions, pasteToActiveWindowAction)
 	} else {
 		applyCopyPastePrimaryAction(&actions[0], nil, primaryActionValuePaste)
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", pasteToActiveWindowErr.Error()))
+		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", diagnostic.ErrorKind(pasteToActiveWindowErr)))
 	}
 
 	return actions
@@ -235,7 +236,7 @@ func (c *ClipboardPlugin) advancePasteCursorFromHistory(ctx context.Context) {
 	}
 	records, err := c.pasteHistoryRecords(ctx)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to advance paste cursor: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to advance paste cursor: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 

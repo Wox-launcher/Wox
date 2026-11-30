@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/common/icons"
@@ -602,7 +603,7 @@ func prepareFileImageOverlay(ctx context.Context, filePath string) (overlayImage
 	if err != nil {
 		return overlayImage{}, 0, 0, fmt.Errorf("failed to read image overlay file size: %w", err)
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("image overlay file prepared: path=%s, fileBytes=%d, size=%dx%d, headerCost=%s", filePath, info.Size(), width, height, time.Since(headerStart)))
+	util.GetLogger().Info(ctx, fmt.Sprintf("image overlay file prepared: pathKind=%s, fileBytes=%d, size=%dx%d, headerCost=%s", diagnostic.PathKind(filePath), info.Size(), width, height, time.Since(headerStart)))
 	return newFileOverlaySource(filePath), float64(width), float64(height), nil
 }
 
@@ -618,11 +619,11 @@ func prepareURLImageOverlay(ctx context.Context, imageURL string) (overlayImage,
 		width, height, headerErr := readFileImageSize(cachePath)
 		if headerErr == nil {
 			// Remote preview images are immutable enough for URL-keyed cache reuse.
-			util.GetLogger().Info(ctx, fmt.Sprintf("image overlay url cache hit: url=%s, path=%s, fileBytes=%d, size=%dx%d, headerCost=%s", imageURL, cachePath, cachedInfo.Size(), width, height, time.Since(headerStart)))
+			util.GetLogger().Info(ctx, fmt.Sprintf("image overlay url cache hit: fileBytes=%d, size=%dx%d, headerCost=%s", cachedInfo.Size(), width, height, time.Since(headerStart)))
 			imagecache.Touch(ctx, cachePath, cachedInfo)
 			return newFileOverlaySource(cachePath), float64(width), float64(height), nil
 		}
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read cached image overlay header, refreshing cache: url=%s path=%s err=%s", imageURL, cachePath, headerErr.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read cached image overlay header, refreshing cache: err=%T", headerErr))
 	}
 
 	// Cache remote raster bytes so repeated previews only pay the runtime decode cost.
@@ -645,7 +646,7 @@ func prepareURLImageOverlay(ctx context.Context, imageURL string) (overlayImage,
 		if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
 			return overlayImage{}, 0, 0, fmt.Errorf("image overlay url has invalid size")
 		}
-		util.GetLogger().Info(ctx, fmt.Sprintf("image overlay url prepared: url=%s, downloadedBytes=%d, size=%dx%d, downloadCost=%s, decodeCost=%s, totalCost=%s", imageURL, len(data), bounds.Dx(), bounds.Dy(), downloadCost, time.Since(headerStart), time.Since(totalStart)))
+		util.GetLogger().Info(ctx, fmt.Sprintf("image overlay url prepared: downloadedBytes=%d, size=%dx%d, downloadCost=%s, decodeCost=%s, totalCost=%s", len(data), bounds.Dx(), bounds.Dy(), downloadCost, time.Since(headerStart), time.Since(totalStart)))
 		return newImageOverlaySource(img), float64(bounds.Dx()), float64(bounds.Dy()), nil
 	}
 
@@ -661,7 +662,7 @@ func prepareURLImageOverlay(ctx context.Context, imageURL string) (overlayImage,
 	if writeErr := writeURLImageOverlayCache(cachePath, data); writeErr != nil {
 		return overlayImage{}, 0, 0, fmt.Errorf("failed to cache image overlay url: %w", writeErr)
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("image overlay url prepared: url=%s, cachePath=%s, downloadedBytes=%d, size=%dx%d, downloadCost=%s, headerCost=%s, writeCost=%s, totalCost=%s", imageURL, cachePath, len(data), config.Width, config.Height, downloadCost, time.Since(headerStart), time.Since(writeStart), time.Since(totalStart)))
+	util.GetLogger().Info(ctx, fmt.Sprintf("image overlay url prepared: downloadedBytes=%d, size=%dx%d, downloadCost=%s, headerCost=%s, writeCost=%s, totalCost=%s", len(data), config.Width, config.Height, downloadCost, time.Since(headerStart), time.Since(writeStart), time.Since(totalStart)))
 	return newFileOverlaySource(cachePath), float64(config.Width), float64(config.Height), nil
 }
 

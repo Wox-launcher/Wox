@@ -10,6 +10,7 @@ import (
 	"time"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/sqlitememory"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -73,7 +74,7 @@ func NewClipboardDB(ctx context.Context, pluginId string) (*ClipboardDB, error) 
 
 	for _, pragma := range pragmas {
 		if _, err := db.Exec(pragma); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to execute pragma %s: %v", pragma, err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to execute pragma %s: %s", pragma, diagnostic.ErrorKind(err)))
 		}
 	}
 
@@ -84,7 +85,7 @@ func NewClipboardDB(ctx context.Context, pluginId string) (*ClipboardDB, error) 
 	}
 	sqlitememory.Register(db, "clipboard")
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("clipboard database initialized at %s with DELETE journal mode enabled", dbPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("clipboard database initialized at %s with DELETE journal mode enabled", diagnostic.PathKind(dbPath)))
 	return clipboardDB, nil
 }
 
@@ -140,7 +141,7 @@ func (c *ClipboardDB) initTables(ctx context.Context) error {
 		// Ignore error if column already exists
 		if alterErr != nil && !strings.Contains(alterErr.Error(), "duplicate column name") {
 			// Log the error but don't fail initialization
-			util.GetLogger().Info(ctx, fmt.Sprintf("Failed to add column (likely already exists): %s", alterErr.Error()))
+			util.GetLogger().Info(ctx, fmt.Sprintf("Failed to add column (likely already exists): %s", diagnostic.ErrorKind(alterErr)))
 		}
 	}
 
@@ -148,7 +149,7 @@ func (c *ClipboardDB) initTables(ctx context.Context) error {
 	// existing databases gain ocr_text before SQLite validates the indexed
 	// column. Keeping it outside the CREATE TABLE block avoids startup failure.
 	if _, err := c.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_ocr_text ON clipboard_history(ocr_text)`); err != nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("Failed to add OCR text index: %s", err.Error()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("Failed to add OCR text index: %s", diagnostic.ErrorKind(err)))
 	}
 
 	return nil

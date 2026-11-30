@@ -334,7 +334,7 @@ func (p *scriptPlugin) mergeSettings(ctx context.Context, reply flowReply) {
 	for _, update := range updates {
 		result := api.SetSetting(ctx, update)
 		if !result.Success && result.ErrMsg != "" {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("[flow-jsonrpc:%s] setting %s: %s", p.metadata.Id, update.Key, result.ErrMsg))
+			util.GetLogger().Warn(ctx, "Flow plugin setting update failed")
 		}
 	}
 }
@@ -464,7 +464,7 @@ func (b pluginBridge) Log(ctx context.Context, message string) {
 		api.Log(ctx, plugin.LogLevelInfo, message)
 		return
 	}
-	util.GetLogger().Info(ctx, message)
+	util.GetLogger().Debug(ctx, message)
 }
 
 func (b pluginBridge) api() plugin.API {

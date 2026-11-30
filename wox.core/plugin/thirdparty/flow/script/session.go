@@ -299,7 +299,7 @@ func (s *flowSession) readStderr(stderr io.Reader) {
 			s.stderr.WriteByte('\n')
 		}
 		s.mu.Unlock()
-		util.GetLogger().Info(context.Background(), fmt.Sprintf("[flow-jsonrpc:%s] %s", s.name, line))
+		util.GetLogger().Debug(context.Background(), fmt.Sprintf("[flow-jsonrpc:%s] %s", s.name, line))
 	}
 }
 
@@ -375,7 +375,7 @@ func (s *flowSession) invokeV1(ctx context.Context, method string, params []any,
 	select {
 	case err := <-wait:
 		if text := strings.TrimSpace(stderr.String()); text != "" {
-			util.GetLogger().Info(ctx, fmt.Sprintf("[flow-jsonrpc:%s] %s", s.name, text))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("[flow-jsonrpc:%s] %s", s.name, text))
 		}
 		reply, parseErr := parseFlowOutput(ctx, s.bridge, stdout.String())
 		if parseErr != nil {

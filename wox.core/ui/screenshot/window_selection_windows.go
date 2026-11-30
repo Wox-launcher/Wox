@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"syscall"
 	"unsafe"
+	"wox/util/diagnostic"
 
 	"github.com/lxn/win"
 	woxui "wox/ui/runtime"
@@ -24,7 +25,7 @@ var screenshotGetShellWindow = syscall.NewLazyDLL("user32.dll").NewProc("GetShel
 func captureWindowsWindowCandidates() []window.ManagedWindow {
 	windows, err := window.ListManagedWindows()
 	if err != nil {
-		util.GetLogger().Debug(context.Background(), "screenshot window detection: "+err.Error())
+		util.GetLogger().Debug(context.Background(), "screenshot window detection: "+diagnostic.ErrorKind(err))
 		return nil
 	}
 	candidates := windows[:0]

@@ -386,7 +386,8 @@ test("ambiguous updates warn without replacing either query's callbacks", async 
   }
   assert.equal(await api.UpdateResult(context(), { Id: "row", Actions: [{ Id: "open", Action: replacement }] }), true)
   assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /Owner.*row.*ambiguous.*SessionId\/QueryId/)
+  assert.match(warnings[0], /UpdateResult.*ambiguous.*SessionId\/QueryId/)
+  assert.doesNotMatch(warnings[0], /Owner|row/)
   for (const query of ["old", "new"]) {
     assert.equal(callbacks.find("a", query, "row").results.get("row").get("open").Action, original)
   }

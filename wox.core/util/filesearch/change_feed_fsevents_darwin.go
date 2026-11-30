@@ -25,6 +25,7 @@ import (
 	"time"
 	"unsafe"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -351,7 +352,7 @@ func (f *FSEventsChangeFeed) logDroppedSignal(signal ChangeSignal) {
 		signal.Kind,
 		signal.SemanticKind,
 		signal.RootID,
-		summarizeLogPath(signal.Path),
+		diagnostic.PathKind(signal.Path),
 	))
 }
 
@@ -447,7 +448,7 @@ func (f *FSEventsChangeFeed) logSignalSummary(signal ChangeSignal, dropped bool)
 		signal.Kind,
 		signal.SemanticKind,
 		signal.RootID,
-		summarizeLogPath(signal.Path),
+		diagnostic.PathKind(signal.Path),
 	))
 }
 
@@ -517,7 +518,7 @@ func summarizeFSEventsRootPaths(roots []RootRecord) string {
 		if index >= maxRootPathSamples {
 			break
 		}
-		parts = append(parts, summarizeLogPath(root.Path))
+		parts = append(parts, string(diagnostic.PathKind(root.Path)))
 	}
 	if len(roots) > maxRootPathSamples {
 		parts = append(parts, fmt.Sprintf("+%d more", len(roots)-maxRootPathSamples))

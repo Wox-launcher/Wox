@@ -28,13 +28,13 @@ func TestGridFileIconCacheKeySurvivesQueriesButNotAppUpdates(t *testing.T) {
 	source := common.NewWoxImageFileIcon(file.Name())
 	query := Query{Id: "first", SessionId: "session"}
 	layout := QueryLayout{GridLayout: &MetadataFeatureParamsGridLayout{}}
-	first := manager.convertResultIcon(context.Background(), instance, query, layout, "row", "App", source)
+	first := manager.convertResultIcon(context.Background(), instance, query, layout, "row", source)
 	a, err := common.ParseWoxLazyLoadImagePayload(first)
 	if err != nil || a.Token == "" || a.QueryID != "first" || a.TargetSize != common.ResultGridIconSize {
 		t.Fatalf("grid icon not registered: %+v, %v", a, err)
 	}
 	query.Id = "second"
-	second := manager.convertResultIcon(context.Background(), instance, query, layout, "row", "App", source)
+	second := manager.convertResultIcon(context.Background(), instance, query, layout, "row", source)
 	b, err := common.ParseWoxLazyLoadImagePayload(second)
 	if err != nil || a.CacheKey != b.CacheKey || a.Token == b.Token || b.QueryID != "second" {
 		t.Fatalf("query token changed image cache identity: %+v, %v", b, err)
@@ -43,7 +43,7 @@ func TestGridFileIconCacheKeySurvivesQueriesButNotAppUpdates(t *testing.T) {
 	if err := os.Chtimes(file.Name(), updated, updated); err != nil {
 		t.Fatal(err)
 	}
-	third := manager.convertResultIcon(context.Background(), instance, query, layout, "row", "App", source)
+	third := manager.convertResultIcon(context.Background(), instance, query, layout, "row", source)
 	c, err := common.ParseWoxLazyLoadImagePayload(third)
 	if err != nil || c.CacheKey == b.CacheKey {
 		t.Fatalf("app update retained old UI pixels: %+v, %v", c, err)

@@ -25,6 +25,7 @@ import (
 	"time"
 	"unsafe"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 
 	"golang.org/x/sys/windows"
@@ -43,7 +44,7 @@ func recognizePlatform(ctx context.Context, request Request) (Result, error) {
 	if result, err := recognizeWindowsWithAIHelper(ctx, request); err == nil {
 		return result, nil
 	} else if !errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrUnsupported) {
-		util.GetLogger().Warn(ctx, "windows ai text recognizer helper failed: "+err.Error())
+		util.GetLogger().Warn(ctx, "windows ai text recognizer helper failed: "+diagnostic.ErrorKind(err))
 	}
 
 	return recognizeWindowsWithMediaOCR(ctx, request)

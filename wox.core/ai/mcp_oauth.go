@@ -60,7 +60,7 @@ func (t *mcpOAuthTransport) authorize(ctx context.Context, failed *http.Request,
 
 	authServer, err := discoverMCPAuthServer(ctx, metadataURL, resource)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("MCP OAuth discovery failed for %s: %s", t.config.Name, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("MCP OAuth discovery failed: %T", err))
 		return "", err
 	}
 
@@ -72,7 +72,7 @@ func (t *mcpOAuthTransport) authorize(ctx context.Context, failed *http.Request,
 
 	token, err = t.authorizationCodeToken(ctx, authServer)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("MCP OAuth login failed for %s: %s", t.config.Name, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("MCP OAuth login failed: %T", err))
 		return "", err
 	}
 	mcpOAuthTokens.Store(t.config.Name, token)
@@ -199,7 +199,7 @@ func waitMCPOAuthCode(ctx context.Context, authURL, state string) (string, error
 	if err := browser.OpenURL(authURL, ""); err != nil {
 		return "", fmt.Errorf("open OAuth browser: %w", err)
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("MCP OAuth: opened browser for %s", authURL))
+	util.GetLogger().Info(ctx, "MCP OAuth: opened authorization page")
 
 	select {
 	case <-ctx.Done():

@@ -6,6 +6,7 @@ import (
 	"time"
 	"wox/plugin"
 	"wox/setting/definition"
+	"wox/util/diagnostic"
 	"wox/util/filesearch"
 )
 
@@ -25,7 +26,7 @@ func (c *FileSearchPlugin) dynamicIndexStatsSetting(ctx context.Context, key str
 		defer cancel()
 		loaded, err := c.engine.GetIndexStats(statsCtx)
 		if err != nil {
-			c.api.Log(ctx, plugin.LogLevelWarning, "Failed to load file search index stats: "+err.Error())
+			c.api.Log(ctx, plugin.LogLevelWarning, "Failed to load file search index stats: "+diagnostic.ErrorKind(err))
 			stats.Error = err.Error()
 		} else {
 			stats = loaded

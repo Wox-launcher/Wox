@@ -10,7 +10,7 @@ import (
 var edgeBookmarkProfiles = []string{"Default", "Profile 1", "Profile 2", "Profile 3"}
 
 func init() {
-	registerBrowserBookmarkLoader(browser.BrowserIDEdge, func(c *BrowserBookmarkPlugin, ctx context.Context) []Bookmark {
+	registerBrowserBookmarkLoader(browser.BrowserIDEdge, func(c *bookmarkScan, ctx context.Context) []Bookmark {
 		var bookmarks []Bookmark
 		for _, profile := range edgeBookmarkProfiles {
 			bookmarks = append(bookmarks, c.loadEdgeBookmark(ctx, profile)...)
@@ -19,7 +19,7 @@ func init() {
 	})
 }
 
-func (c *BrowserBookmarkPlugin) loadEdgeBookmark(ctx context.Context, profile string) []Bookmark {
+func (c *bookmarkScan) loadEdgeBookmark(ctx context.Context, profile string) []Bookmark {
 	switch {
 	case util.IsMacOS():
 		return c.loadEdgeBookmarkInMacos(ctx, profile)
@@ -32,16 +32,16 @@ func (c *BrowserBookmarkPlugin) loadEdgeBookmark(ctx context.Context, profile st
 	}
 }
 
-func (c *BrowserBookmarkPlugin) loadEdgeBookmarkInMacos(ctx context.Context, profile string) []Bookmark {
-	return c.loadChromiumBookmarkFiles(ctx, fmt.Sprintf("~/Library/Application Support/Microsoft Edge/%s", profile), "/", "Edge")
+func (c *bookmarkScan) loadEdgeBookmarkInMacos(ctx context.Context, profile string) []Bookmark {
+	return c.loadChromiumBookmarkFiles(ctx, fmt.Sprintf("~/Library/Application Support/Microsoft Edge/%s", profile), "/")
 }
 
-func (c *BrowserBookmarkPlugin) loadEdgeBookmarkInWindows(ctx context.Context, profile string) []Bookmark {
+func (c *bookmarkScan) loadEdgeBookmarkInWindows(ctx context.Context, profile string) []Bookmark {
 	// Use a different approach to avoid fmt.Sprintf converting %% to %
 	profileDir := "%%LOCALAPPDATA%%\\Microsoft\\Edge\\User Data\\" + profile
-	return c.loadChromiumBookmarkFiles(ctx, profileDir, "\\", "Edge")
+	return c.loadChromiumBookmarkFiles(ctx, profileDir, "\\")
 }
 
-func (c *BrowserBookmarkPlugin) loadEdgeBookmarkInLinux(ctx context.Context, profile string) []Bookmark {
-	return c.loadChromiumBookmarkFiles(ctx, fmt.Sprintf("~/.config/microsoft-edge/%s", profile), "/", "Edge")
+func (c *bookmarkScan) loadEdgeBookmarkInLinux(ctx context.Context, profile string) []Bookmark {
+	return c.loadChromiumBookmarkFiles(ctx, fmt.Sprintf("~/.config/microsoft-edge/%s", profile), "/")
 }

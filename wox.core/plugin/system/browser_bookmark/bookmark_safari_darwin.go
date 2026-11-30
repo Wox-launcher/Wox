@@ -2,14 +2,14 @@ package browserbookmark
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"wox/plugin/system/browser_bookmark/indexstats"
 	"wox/util"
 	"wox/util/browser"
+	"wox/util/diagnostic"
 
 	"howett.net/plist"
 )
@@ -32,42 +32,44 @@ type safariBookmarkNode struct {
 }
 
 func init() {
-	registerBrowserBookmarkLoader(browser.BrowserIDSafari, func(_ *BrowserBookmarkPlugin, ctx context.Context) []Bookmark {
-		return loadSafariBookmarks(ctx)
+	registerBrowserBookmarkLoader(browser.BrowserIDSafari, func(c *bookmarkScan, ctx context.Context) []Bookmark {
+		return c.loadSafariBookmarks(ctx)
 	})
 }
 
 // loadSafariBookmarks reads the current user's Safari bookmarks and reports macOS access failures.
-func loadSafariBookmarks(ctx context.Context) []Bookmark {
+func (c *bookmarkScan) loadSafariBookmarks(ctx context.Context) []Bookmark {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("cannot locate Safari bookmarks: %v", err))
+		c.stats.Safari.Record(0, indexstats.ReadError)
+		util.GetLogger().Warn(ctx, fmt.Sprintf("cannot locate Safari bookmarks: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 
-	bookmarks, err := readSafariBookmarks(filepath.Join(home, "Library", "Safari", "Bookmarks.plist"))
-	switch {
-	case err == nil:
+	bookmarks, outcome, err := readSafariBookmarks(filepath.Join(home, "Library", "Safari", "Bookmarks.plist"))
+	c.stats.Safari.Record(len(bookmarks), outcome)
+	switch outcome {
+	case indexstats.Success:
 		return bookmarks
-	case errors.Is(err, fs.ErrNotExist):
+	case indexstats.NotFound:
 		return nil
-	case errors.Is(err, fs.ErrPermission):
-		util.GetLogger().Warn(ctx, fmt.Sprintf("cannot read Safari bookmarks: %v. Grant Wox Full Disk Access and restart it", err))
+	case indexstats.PermissionDenied:
+		util.GetLogger().Warn(ctx, fmt.Sprintf("cannot read Safari bookmarks: %s. Grant Wox Full Disk Access and restart it", diagnostic.ErrorKind(err)))
 	default:
-		util.GetLogger().Warn(ctx, fmt.Sprintf("cannot load Safari bookmarks: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("cannot load Safari bookmarks: %s", diagnostic.ErrorKind(err)))
 	}
 	return nil
 }
 
 // readSafariBookmarks flattens the bookmark tree while skipping Safari's system Reading List folder.
-func readSafariBookmarks(path string) ([]Bookmark, error) {
+func readSafariBookmarks(path string) ([]Bookmark, indexstats.Failure, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, indexstats.FileFailure(err, indexstats.ReadError), err
 	}
 	var root safariBookmarkNode
 	if _, err := plist.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse Safari bookmark plist: %w", err)
+		return nil, indexstats.InvalidPlist, fmt.Errorf("parse Safari bookmark plist: %w", err)
 	}
 
 	var bookmarks []Bookmark
@@ -77,7 +79,7 @@ func readSafariBookmarks(path string) ([]Bookmark, error) {
 		}
 		child.appendBookmarks(&bookmarks)
 	}
-	return bookmarks, nil
+	return bookmarks, indexstats.Success, nil
 }
 
 // appendBookmarks visits folders in Safari order and uses the URL for untitled bookmarks.

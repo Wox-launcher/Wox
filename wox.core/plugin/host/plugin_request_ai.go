@@ -65,7 +65,7 @@ func (w *WebsocketHost) handleAIChatStream(ctx context.Context, pluginInstance *
 // or the plugin callback never runs.
 // Keep the empty acknowledgement: stream errors belong to the callback contract.
 func (w *WebsocketHost) failAIChatStream(ctx context.Context, request JsonRpcRequest, pluginInstance *plugin.Instance, callbackId string, startErr error) (any, error) {
-	util.GetLogger().Error(ctx, fmt.Sprintf("[%s] %s", request.PluginName, startErr))
+	util.GetLogger().Error(ctx, fmt.Sprintf("[%s] AI stream startup failed: %T", request.PluginName, startErr))
 	if callbackId != "" && pluginInstance != nil {
 		errText := startErr.Error()
 		util.Go(ctx, "ai chat stream start error", func() {

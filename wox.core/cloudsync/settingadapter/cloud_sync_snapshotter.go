@@ -152,7 +152,7 @@ func appendInstalledPluginOplogs(ctx context.Context, disabledPlugins map[string
 
 		manifest, ok := resolveStorePluginManifest(ctx, instance.Metadata.Id)
 		if !ok {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("skip plugin install snapshot for %s: store manifest not found", instance.Metadata.Id))
+			util.GetLogger().Warn(ctx, "skipped plugin snapshot: manifest missing")
 			continue
 		}
 

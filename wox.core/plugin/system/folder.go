@@ -20,6 +20,7 @@ import (
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/pathquery"
 	"wox/util/shell"
 )
@@ -290,7 +291,7 @@ func (p *FolderPlugin) queryChildren(ctx context.Context, folderPath string, nam
 	entries, readErr := os.ReadDir(folderPath)
 	if readErr != nil {
 		if p.api != nil {
-			p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to read folder: path=%q err=%s", folderPath, readErr.Error()))
+			p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to read folder: pathKind=%s err=%s", diagnostic.PathKind(folderPath), diagnostic.ErrorKind(readErr)))
 		}
 		if parent, ok := p.parentDirectoryResult(ctx, folderPath, namePrefix, p.loadFavorites(ctx)); ok {
 			return []plugin.QueryResult{parent}
@@ -537,7 +538,7 @@ func (p *FolderPlugin) buildOpenContainingFolderAction(path string) plugin.Query
 		Hotkey: util.PrimaryHotkey("enter"),
 		Action: func(ctx context.Context, _ plugin.ActionContext) {
 			if err := shell.OpenFileInFolder(path); err != nil && p.api != nil {
-				p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open containing folder: path=%s err=%s", path, err.Error()))
+				p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open containing folder: pathKind=%s err=%s", diagnostic.PathKind(path), diagnostic.ErrorKind(err)))
 			}
 		},
 	}
@@ -774,7 +775,7 @@ func (p *FolderPlugin) loadFavorites(ctx context.Context) []folderFavorite {
 
 	var favorites []folderFavorite
 	if err := json.Unmarshal([]byte(raw), &favorites); err != nil {
-		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to unmarshal folder favorites: %s", err.Error()))
+		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to unmarshal folder favorites: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 
@@ -798,7 +799,7 @@ func (p *FolderPlugin) findFavoriteByPath(ctx context.Context, path string, favo
 		normalizedFavoritePath, favoriteNormalizeErr := normalizeFolderFavoritePath(favoritePath)
 		if favoriteNormalizeErr != nil {
 			if p.api != nil {
-				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Skipping folder favorite with invalid path syntax: name=%q path=%q err=%s", name, favoritePath, favoriteNormalizeErr.Error()))
+				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("invalid favorite directory: error=%s", diagnostic.ErrorKind(favoriteNormalizeErr)))
 			}
 			continue
 		}
@@ -906,7 +907,7 @@ func (p *FolderPlugin) resolveFavoritePath(ctx context.Context, path string, not
 		if notify && p.api != nil {
 			p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_folder_favorite_path_invalid"), cleanedPath)})
 		} else if p.api != nil {
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Skipping missing favorite path: path=%q err=%v", cleanedPath, statErr))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Skipping missing favorite path: pathKind=%s err=%s", diagnostic.PathKind(cleanedPath), diagnostic.ErrorKind(statErr)))
 		}
 		return "", false, false
 	}
@@ -938,7 +939,7 @@ func (p *FolderPlugin) notifyFavoriteSettingError(ctx context.Context, messageKe
 	if p.api == nil {
 		return
 	}
-	p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update folder favorites: %s", err.Error()))
+	p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update folder favorites: %s", diagnostic.ErrorKind(err)))
 	p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, messageKey), err.Error())})
 }
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"wox/util/diagnostic"
 
 	"wox/plugin"
 	"wox/util"
@@ -90,7 +91,7 @@ func (*Host) DiscoverMetadata(ctx context.Context) ([]plugin.Metadata, error) {
 		}
 		d, err := Parse(filepath.Join(CollectionDirectory(), entry.Name()))
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("Raycast extension %s: %v", entry.Name(), err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("Raycast extension discovery failed: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
 		metadata = append(metadata, d.Metadata)

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/util"
 
@@ -517,14 +518,7 @@ func (f *FallbackChangeFeed) markPartialRoot(root RootRecord, reason string) {
 	if alreadyPartial {
 		return
 	}
-	util.GetLogger().Warn(context.Background(), fmt.Sprintf(
-		"filesearch fallback feed cannot watch every directory, relisting periodically: root=%s path=%s watched=%d reason=%s interval=%s",
-		root.ID,
-		root.Path,
-		watchedCount,
-		reason,
-		fallbackPartialRootRelistInterval,
-	))
+	util.GetLogger().Warn(context.Background(), fmt.Sprintf("filesearch fallback feed cannot watch every directory, relisting periodically: root=%s pathKind=%s watched=%d interval=%s", root.ID, diagnostic.PathKind(root.Path), watchedCount, fallbackPartialRootRelistInterval))
 }
 
 // relistPartialRoots periodically reports history loss for roots whose deeper

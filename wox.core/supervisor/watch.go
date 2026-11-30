@@ -46,7 +46,8 @@ func supervisedChildArgs(args []string, firstLaunch bool) []string {
 func (m *Manager) recordChildExit(ctx context.Context, pid int, waitErr error, startedAt time.Time) time.Duration {
 	duration := time.Since(startedAt)
 	durationMs := duration.Milliseconds()
-	m.logf("child exited: pid=%d durationMs=%d err=%v", pid, durationMs, waitErr)
+	exitCode, _ := ResolveProcessExit(waitErr)
+	m.logf("child exited: pid=%d durationMs=%d exitCode=%d", pid, durationMs, exitCode)
 	m.RecordSupervisorExit(ctx, pid, waitErr, durationMs)
 	if waitErr != nil {
 		m.captureCrash(ctx, pid, waitErr, startedAt, durationMs)
@@ -59,7 +60,7 @@ func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, star
 	dumpPath := m.waitForCrashArtifacts(pid, startedAt)
 	exportPath, exportErr := m.ExportCrash(ctx)
 	if exportErr != nil {
-		m.logf("crash report export failed: %s", exportErr.Error())
+		m.logf("crash report export failed: %T", exportErr)
 		return
 	}
 	exitCode, signalName := ResolveProcessExit(waitErr)
@@ -76,12 +77,12 @@ func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, star
 		Version:    currentVersion(),
 	}
 	if saveErr := m.SaveCrashIncident(incident); saveErr != nil {
-		m.logf("failed to persist crash incident: %s", saveErr.Error())
+		m.logf("failed to persist crash incident: %T", saveErr)
 	}
 	if dumpPath != "" {
-		m.logf("crash dump captured: %s", dumpPath)
+		m.logf("crash dump captured")
 	}
-	m.logf("crash report exported: %s", exportPath)
+	m.logf("crash report exported")
 }
 
 // nextCrashRestart resets the crash budget after a stable run and bounds startup crash loops.

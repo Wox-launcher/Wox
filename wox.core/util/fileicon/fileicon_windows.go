@@ -187,7 +187,7 @@ func getFileIconImpl(ctx context.Context, filePath string, size int) (string, er
 	// Check if the file is an offline file (e.g. OneDrive, Phone Link)
 	// If it is, avoid reading its contents to extract high res icons, to prevent triggering an automatic file download.
 	if isOfflineIconSource(fi) {
-		util.GetLogger().Debug(ctx, "File is offline, falling back to extension icon to avoid download: "+filePath)
+		util.GetLogger().Debug(ctx, "File is offline, falling back to extension icon to avoid download")
 		return getFileTypeIconImpl(ctx, filepath.Ext(filePath), size)
 	}
 
@@ -200,7 +200,7 @@ func getFileIconImpl(ctx context.Context, filePath string, size int) (string, er
 		img, err = getShellFileIcon(ctx, filePath, size)
 	}
 	if err != nil {
-		util.GetLogger().Debug(ctx, "No embedded file icon found, fallback to associated file type icon: "+filePath)
+		util.GetLogger().Debug(ctx, "No embedded file icon found, fallback to associated file type icon")
 		return GetFileTypeIconWithSize(ctx, filepath.Ext(filePath), size)
 	}
 

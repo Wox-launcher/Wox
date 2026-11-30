@@ -8,6 +8,7 @@ import (
 	"strings"
 	"wox/common"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/fileicon"
 
 	"github.com/go-ole/go-ole"
@@ -25,7 +26,7 @@ const (
 func (a *WindowsRetriever) getControlPanelApps(ctx context.Context) []appInfo {
 	entries, err := listControlPanelEntries()
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("control panel enumeration failed: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("control panel enumeration failed: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 
@@ -57,7 +58,7 @@ func (a *WindowsRetriever) attachControlPanelIcons(ctx context.Context, apps []a
 	if needsTasks {
 		icons, err := fileicon.GetShellFolderIcons(ctx, controlPanelAllTasksNamespace)
 		if err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("control panel task icons failed: %v", err))
+			util.GetLogger().Error(ctx, fmt.Sprintf("control panel task icons failed: %s", diagnostic.ErrorKind(err)))
 		}
 		if icons != nil {
 			taskIcons = icons
@@ -78,7 +79,7 @@ func (a *WindowsRetriever) attachControlPanelIcons(ctx context.Context, apps []a
 			iconPath, iconErr = fileicon.GetShellNamespaceIcon(ctx, apps[i].Path)
 			if iconErr != nil {
 				iconPath = ""
-				util.GetLogger().Debug(ctx, fmt.Sprintf("control panel icon failed: name=%s err=%v", apps[i].Name, iconErr))
+				util.GetLogger().Debug(ctx, fmt.Sprintf("control panel icon extraction failed: %s", diagnostic.ErrorKind(iconErr)))
 			}
 		}
 		if iconPath == "" {

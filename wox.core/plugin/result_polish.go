@@ -72,7 +72,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	if converted, found := resultIconCache[sourceIcon]; found {
 		result.Icon = converted
 	} else {
-		result.Icon = m.convertResultIconWithRecorder(ctx, pluginInstance, query, layout, result.Id, result.Title, sourceIcon, iconRecorder)
+		result.Icon = m.convertResultIconWithRecorder(ctx, pluginInstance, query, layout, result.Id, sourceIcon, iconRecorder)
 		// This batch has one plugin/layout/size. Share ordinary conversions only:
 		// lazy icons carry per-result tokens and must retain distinct ownership.
 		if resultIconCache != nil && len(resultIconCache) < 128 && result.Icon.ImageType != common.WoxImageTypeLazyLoad {
@@ -365,7 +365,6 @@ func (m *Manager) logPolishResultTiming(ctx context.Context, query Query, plugin
 	tracker.SetRawString("queryId", query.Id)
 	tracker.SetRawString("plugin", pluginLabel)
 	tracker.SetRawString("resultId", result.Id)
-	tracker.SetString("title", result.Title)
 	tracker.SetInt64("totalMs", timing.TotalCost)
 	tracker.SetInt64("totalUs", timing.TotalCostUs)
 	tracker.SetInt64("actionSetupMs", timing.ActionSetupCost)

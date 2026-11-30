@@ -358,7 +358,8 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.api.update_result(context(), update))
         jsonrpc.logger.warning.assert_awaited_once()
         message = jsonrpc.logger.warning.call_args.args[1]
-        self.assertRegex(message, r"Owner.*row.*ambiguous.*SessionId/QueryId")
+        self.assertRegex(message, r"UpdateResult.*ambiguous.*SessionId/QueryId")
+        self.assertNotRegex(message, r"Owner|row")
         for query in ("old", "new"):
             self.assertIs(self.callbacks.find("a", query, "row").results["row"]["open"].action, original)
         await self.api.update_result(context("a", "new"), update)

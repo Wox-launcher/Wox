@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"wox/util/diagnostic"
 )
 
 // EnsureDeepLinkProtocolHandler registers the desktop entry as the wox URL
@@ -14,12 +15,12 @@ import (
 func EnsureDeepLinkProtocolHandler(ctx context.Context) bool {
 	desktopFilePath, err := LinuxDesktopEntryPath()
 	if err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to get Linux desktop entry path: %s", err.Error()))
+		GetLogger().Error(ctx, fmt.Sprintf("failed to get Linux desktop entry path: %s", diagnostic.ErrorKind(err)))
 		return false
 	}
 
 	if execPath, execErr := linuxDesktopExecPath(); execErr == nil && isEphemeralDebugExecutable(execPath) {
-		GetLogger().Info(ctx, fmt.Sprintf("skipping Linux desktop entry update for debug executable: %s", execPath))
+		GetLogger().Info(ctx, fmt.Sprintf("skipping Linux desktop entry update for debug executable: %s", diagnostic.PathKind(execPath)))
 		return IsFileExists(desktopFilePath)
 	}
 
@@ -63,6 +64,6 @@ func EnsureDeepLinkProtocolHandler(ctx context.Context) bool {
 		}
 	}
 
-	GetLogger().Info(ctx, fmt.Sprintf("Linux desktop entry registered successfully: %s", desktopFilePath))
+	GetLogger().Info(ctx, fmt.Sprintf("Linux desktop entry registered successfully: %s", diagnostic.PathKind(desktopFilePath)))
 	return true
 }

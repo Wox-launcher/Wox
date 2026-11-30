@@ -2,15 +2,20 @@ package shell
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"wox/common"
 	"wox/common/icons"
 	"wox/plugin"
+	"wox/plugin/system/shell/terminal"
 	"wox/setting/definition"
 )
 
 type shellQueryTestAPI struct {
 	plugin.API
+	messages     []string
 	settings     map[string]string
 	changedQuery common.PlainQuery
 }
@@ -31,7 +36,9 @@ func (a *shellQueryTestAPI) SetSetting(ctx context.Context, option plugin.SetSet
 	return plugin.SetSettingResult{Success: true}
 }
 
-func (a *shellQueryTestAPI) Log(ctx context.Context, level plugin.LogLevel, msg string) {}
+func (a *shellQueryTestAPI) Log(ctx context.Context, level plugin.LogLevel, msg string) {
+	a.messages = append(a.messages, msg)
+}
 
 func (a *shellQueryTestAPI) Notify(ctx context.Context, description string) {}
 
@@ -305,4 +312,20 @@ func resultHasChangeWorkingDirectoryAction(result plugin.QueryResult) bool {
 func (api *shellQueryTestAPI) ShowToastMsg(ctx context.Context, option plugin.ShowToastMsgOption) plugin.ShowToastMsgResult {
 	api.Notify(ctx, option.Message)
 	return plugin.ShowToastMsgResult{Success: true}
+}
+
+// Exercise the real foreground action without starting a user command.
+func TestShellActionLogsExcludeCommand(t *testing.T) {
+	blockedDir := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blockedDir, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	api := &shellQueryTestAPI{}
+	shell := &ShellPlugin{api: api, terminalManager: terminal.NewSessionManager(terminal.Config{OutputDirectory: blockedDir})}
+	const secret = "private-shell-marker"
+	shell.executeCommandWithUpdateResult(context.Background(), "row", shellContextData{Command: "echo " + secret, Interpreter: "sh"})
+	logged := strings.Join(api.messages, "\n")
+	if strings.Contains(logged, secret) || !strings.Contains(logged, "interpreter: sh") || !strings.Contains(logged, "Failed to create terminal session") {
+		t.Fatalf("unexpected shell action diagnostics: %s", logged)
+	}
 }

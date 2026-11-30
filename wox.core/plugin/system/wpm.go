@@ -18,6 +18,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 	"wox/util/trash"
 
@@ -214,7 +215,7 @@ func (w *WPMPlugin) reloadAllDevPlugins(ctx context.Context) {
 func (w *WPMPlugin) applyLocalPluginDirectories(ctx context.Context, raw string) {
 	localPluginDirs, err := parseLocalPluginDirectorySettings(raw)
 	if err != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to unmarshal local plugin directories: %s", err.Error()))
+		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to unmarshal local plugin directories: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -225,7 +226,7 @@ func (w *WPMPlugin) applyLocalPluginDirectories(ctx context.Context, raw string)
 			continue
 		}
 		if _, statErr := os.Stat(directory); statErr != nil {
-			w.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Failed to stat local plugin directory, remove it: %s", statErr.Error()))
+			w.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Failed to stat local plugin directory, remove it: %s", diagnostic.ErrorKind(statErr)))
 			os.RemoveAll(directory)
 			continue
 		}
@@ -290,7 +291,7 @@ func (w *WPMPlugin) loadDevPlugin(ctx context.Context, pluginDirectory string) {
 	if util.IsThirdPartyPluginsDisabled() {
 		return
 	}
-	w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("start to load dev plugin: %s", pluginDirectory))
+	w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("start to load dev plugin: %s", diagnostic.PathKind(pluginDirectory)))
 
 	metadata, err := w.parseMetadata(ctx, pluginDirectory)
 	if err != nil {
@@ -329,9 +330,9 @@ func (w *WPMPlugin) loadDevPlugin(ctx context.Context, pluginDirectory string) {
 			}
 		})
 		if watchErr != nil {
-			w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to watch dist directory: %s", watchErr.Error()))
+			w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to watch dist directory: %s", diagnostic.ErrorKind(watchErr)))
 		} else {
-			w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Watching dist directory: %s", distDirectory))
+			w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Watching dist directoryKind: %s", diagnostic.PathKind(distDirectory)))
 			lp.watcher = watcher
 		}
 	}
@@ -584,7 +585,7 @@ func (w *WPMPlugin) createCommand() []plugin.QueryResult {
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				prompt := i18n.GetI18nManager().TranslateWox(ctx, "plugin_wpm_creation_prompt")
 				if err := clipboard.WriteText(prompt); err != nil {
-					util.GetLogger().Error(ctx, fmt.Sprintf("Failed to copy plugin creation prompt: %s", err))
+					util.GetLogger().Error(ctx, fmt.Sprintf("Failed to copy plugin creation prompt: %s", diagnostic.ErrorKind(err)))
 					w.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_wpm_copy_ai_prompt_failed"})
 					return
 				}
@@ -1174,7 +1175,7 @@ func (w *WPMPlugin) listDevCommand(ctx context.Context) []plugin.QueryResult {
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						deleteErr := trash.MoveToTrash(lp.metadata.Directory)
 						if deleteErr != nil {
-							w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete plugin directory: %s", deleteErr.Error()))
+							w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete plugin directory: %s", diagnostic.ErrorKind(deleteErr)))
 							return
 						}
 
@@ -1227,7 +1228,7 @@ func (w *WPMPlugin) addDevCommand(ctx context.Context, query plugin.Query) []plu
 		return []plugin.QueryResult{}
 	}
 
-	w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Add local plugin: %s", pluginDirectory))
+	w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Add local plugin: %s", diagnostic.PathKind(pluginDirectory)))
 	w.localPluginDirectories = append(w.localPluginDirectories, pluginDirectory)
 	w.saveLocalPluginDirectories(ctx)
 	w.loadDevPlugin(ctx, pluginDirectory)
@@ -1258,7 +1259,7 @@ func (w *WPMPlugin) saveLocalPluginDirectories(ctx context.Context) {
 
 	data, marshalErr := json.Marshal(localPluginDirs)
 	if marshalErr != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to marshal local plugin directories: %s", marshalErr.Error()))
+		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to marshal local plugin directories: %s", diagnostic.ErrorKind(marshalErr)))
 		return
 	}
 	w.api.SaveSetting(ctx, localPluginDirectoriesKey, string(data), true)
@@ -1335,13 +1336,13 @@ func (w *WPMPlugin) reloadLocalDistPlugin(ctx context.Context, localPlugin plugi
 	distDirectory := path.Join(localPlugin.Directory, "dist")
 	_, statErr := os.Stat(distDirectory)
 	if statErr != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to stat dist directory: %s", statErr.Error()))
+		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to stat dist directory: %s", diagnostic.ErrorKind(statErr)))
 		return statErr
 	}
 
 	distPluginMetadata, err := w.parseMetadata(ctx, distDirectory)
 	if err != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to load local plugin: %s", err.Error()))
+		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to load local plugin: %s", diagnostic.ErrorKind(err)))
 		return err
 	}
 	distPluginMetadata.IsDev = true
@@ -1349,7 +1350,7 @@ func (w *WPMPlugin) reloadLocalDistPlugin(ctx context.Context, localPlugin plugi
 
 	reloadErr := plugin.GetPluginManager().ReloadPlugin(ctx, distPluginMetadata)
 	if reloadErr != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to reload plugin: %s", reloadErr.Error()))
+		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to reload plugin: %s", diagnostic.ErrorKind(reloadErr)))
 		return reloadErr
 	} else {
 		w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Reloaded plugin: %s", localPluginName))

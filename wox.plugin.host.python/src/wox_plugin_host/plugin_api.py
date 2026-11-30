@@ -107,7 +107,7 @@ class PluginAPI(PublicAPI):
         if method != "Log":
             await logger.info(
                 trace_id,
-                f"<{self.plugin_name}> start invoke method to Wox: {method}, id: {request_id}",
+                f"start invoke method to Wox: {method}, id: {request_id}",
             )
 
         # Core expects all params as strings; serialize non-string values to JSON strings.
@@ -146,7 +146,7 @@ class PluginAPI(PublicAPI):
             waiting_for_response.pop(request_id, None)
             if not future.done():
                 future.cancel()
-            await logger.error(trace_id, f"invoke method failed: {str(e)}")
+            await logger.error(trace_id, f"invoke method failed: {type(e).__name__}")
             raise e
 
     async def change_query(self, ctx: Context, query: ChangeQueryParam) -> None:
@@ -207,7 +207,7 @@ class PluginAPI(PublicAPI):
             except asyncio.CancelledError:
                 pass
             except Exception as error:
-                await logger.error(ctx.get_trace_id(), f"hotkey callback failed: {error}")
+                await logger.error(ctx.get_trace_id(), f"hotkey callback failed: {type(error).__name__}")
 
         task = asyncio.create_task(run())
         self.hotkey_tasks.add(task)
@@ -569,7 +569,7 @@ class PluginAPI(PublicAPI):
         elif result.actions:
             await logger.warning(
                 ctx.get_trace_id(),
-                f"<{self.plugin_name}> UpdateResult could not cache actions for result {result.id}: "
+                "UpdateResult could not cache actions: "
                 "query scope is missing, ambiguous or released; preserve the original query Context (SessionId/QueryId)",
             )
 

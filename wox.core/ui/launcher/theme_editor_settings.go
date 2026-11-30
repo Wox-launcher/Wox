@@ -18,6 +18,7 @@ import (
 	"time"
 	"wox/common"
 	"wox/common/icons"
+	"wox/util/diagnostic"
 
 	"github.com/disintegration/imaging"
 	woxcomponent "wox/ui/launcher/component"
@@ -389,7 +390,7 @@ func decodeDemoWallpaperCacheFile(path string) (*woxui.Image, error) {
 // persistDemoWallpaperCache keeps disk failures from hiding the already-generated in-memory preview.
 func persistDemoWallpaperCache(cacheDirectory, path string, source image.Image) {
 	if err := os.MkdirAll(cacheDirectory, 0755); err != nil {
-		log.Printf("create demo wallpaper cache directory: %v", err)
+		log.Printf("create demo wallpaper cache directory: %s", diagnostic.ErrorKind(err))
 		return
 	}
 	if err := writeDemoWallpaperCache(path, source); err != nil {

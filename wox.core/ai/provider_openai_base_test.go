@@ -589,3 +589,28 @@ func TestOpenAICompatibleProviderSpecificOptionsAndURLJoining(t *testing.T) {
 		}
 	})
 }
+
+// Invalid model output should retain a diagnostic category without echoing tool arguments.
+func TestFailedToolArgumentLogsExcludeContent(t *testing.T) {
+	ctx := context.Background()
+	logger := util.GetLogger()
+	logger.Info(ctx, "begin tool argument diagnostics test")
+	f, err := os.Open(logger.CurrentLogPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "synthetic-private-tool-argument"
+	stream := OpenAIBaseProviderStream{stream: newSSEReader(io.NopCloser(strings.NewReader(""))), toolCalls: []openAIAccumulatedToolCall{{Arguments: marker}}}
+	result, err := stream.Receive(ctx)
+	if err != nil || len(result.ToolCalls) != 1 || result.ToolCalls[0].Status != common.ToolCallStatusFailed {
+		t.Fatalf("expected malformed tool argument failure: %v", err)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil || bytes.Contains(data, []byte(marker)) || !bytes.Contains(data, []byte("Failed to unmarshal tool call arguments")) {
+		t.Fatalf("missing or unsafe tool argument diagnostic: %v", err)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"wox/util/diagnostic"
 
 	"wox/util"
 )
@@ -84,7 +85,7 @@ func (state *screenshotEditorOverlayState) captureSelectedWindow(selection Rect,
 	}
 	state.mu.Unlock()
 	if err != nil {
-		util.GetLogger().Debug(context.Background(), "screenshot native window capture: "+err.Error())
+		util.GetLogger().Debug(context.Background(), "screenshot native window capture: "+diagnostic.ErrorKind(err))
 	}
 	if current {
 		state.invalidate()

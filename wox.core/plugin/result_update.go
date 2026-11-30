@@ -154,7 +154,7 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 
 		// Updated result icons must keep the same surface-aware size as initial results;
 		// otherwise a grid plugin can become blurry after sending an icon update.
-		convertedIcon := m.convertResultIcon(ctx, pluginInstance, resultCache.Query, resultCache.Layout, result.Id, resultCache.Result.Title, *result.Icon)
+		convertedIcon := m.convertResultIcon(ctx, pluginInstance, resultCache.Query, resultCache.Layout, result.Id, *result.Icon)
 		result.Icon = &convertedIcon
 		resultCache.Result.Icon = *result.Icon
 	}

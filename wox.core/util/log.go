@@ -94,6 +94,18 @@ func (l *Log) GetWriter() io.Writer {
 	return l.writer
 }
 
+// ExternalOutputWriter routes arbitrary child process output through the current debug level.
+func (l *Log) ExternalOutputWriter() io.Writer { return externalOutputWriter{l} }
+
+type externalOutputWriter struct{ log *Log }
+
+func (w externalOutputWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && w.log.level.Enabled(zap.DebugLevel) {
+		w.log.Debug(context.Background(), "[child output] "+strings.TrimRight(string(p), "\r\n"))
+	}
+	return len(p), nil
+}
+
 // CloseFile releases the current log file. A later log entry can reopen it.
 func (l *Log) CloseFile() error { return l.fileWriter.Close() }
 

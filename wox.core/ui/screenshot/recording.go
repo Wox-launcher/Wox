@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/util"
 	"wox/util/ffmpeg"
@@ -313,7 +314,7 @@ func (session *recordingSession) Start(ctx context.Context) error {
 	}
 	session.notifyChanged()
 	if err := cleanupRecordingOrphans(session.config.TempRoot, session.config.Now(), recordingOrphanMaxAge); err != nil && session.config.Diagnostics {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("recording orphan cleanup failed: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("recording orphan cleanup failed: %s", diagnostic.ErrorKind(err)))
 	}
 	if err := os.MkdirAll(session.config.TempRoot, 0o700); err != nil {
 		return session.fail(fmt.Errorf("create recording temp directory: %w", err))
@@ -511,7 +512,7 @@ func (session *recordingSession) setRuntimeError(err error) {
 		cancel()
 	}
 	if session.config.Diagnostics {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("recording runtime failed: backend=ffmpeg pixels=%dx%d fps=%d written=%d dropped=%d reason=%v", session.config.PixelBounds.Dx(), session.config.PixelBounds.Dy(), session.config.FPS, atomic.LoadInt64(&session.framesWritten), atomic.LoadInt64(&session.framesDropped), err))
+		util.GetLogger().Error(context.Background(), fmt.Sprintf("recording runtime failed: backend=ffmpeg pixels=%dx%d fps=%d written=%d dropped=%d reason=%s", session.config.PixelBounds.Dx(), session.config.PixelBounds.Dy(), session.config.FPS, atomic.LoadInt64(&session.framesWritten), atomic.LoadInt64(&session.framesDropped), diagnostic.ErrorKind(err)))
 	}
 	session.notifyChanged()
 }

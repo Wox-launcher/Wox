@@ -14,6 +14,7 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // logRaycastImport writes import diagnostics only after user data is initialized.
@@ -36,24 +37,11 @@ func mapShortcutRows(payload Payload, quicklinks []mappedQuicklink) []mappedShor
 	)
 	var rows []mappedShortcut
 	for index, command := range payload.Settings.Commands {
-		if controlPanelPreferenceGUID(command) != "" || strings.Contains(strings.ToLower(command.ExtensionID), "preference") {
-			alias, hotkey, bound := shortcutBinding(command)
-			logRaycastImport(
-				"raycast import: preference command index=%d extension=%q id=%q alias=%q hotkey=%q bound=%v guid=%q",
-				index, command.ExtensionID, command.ID, alias, hotkey, bound, controlPanelPreferenceGUID(command),
-			)
-		}
 		row, ok := shortcutForCommand(index, command, quicklinks, apps, settings)
 		if !ok {
 			continue
 		}
 		resolveShortcut(&row)
-		if controlPanelPreferenceGUID(command) != "" {
-			logRaycastImport(
-				"raycast import: preference row title=%q selectable=%v status=%q search=%q path=%q",
-				row.title, row.selectable, row.status, row.search, row.path,
-			)
-		}
 		rows = append(rows, row)
 	}
 	return rows
@@ -132,8 +120,8 @@ func shortcutForCommand(index int, command Command, quicklinks []mappedQuicklink
 		guid := controlPanelPreferenceGUID(command)
 		app, found := matchSettingsAppByGUID(guid, settings)
 		logRaycastImport(
-			"raycast import: match control panel guid=%q settingsApps=%d found=%v name=%q",
-			guid, len(settings), found, app.Name,
+			"raycast import: match control panel settingsApps=%d found=%v",
+			len(settings), found,
 		)
 		if !found {
 			return mappedShortcut{}, false
@@ -472,7 +460,7 @@ func resolveShortcut(row *mappedShortcut) {
 	results, err := manager.QueryPlugin(context.Background(), row.pluginID, query)
 	if err != nil {
 		logRaycastImport(
-			"raycast import: query failed plugin=%s search=%q err=%v", row.pluginID, row.search, err,
+			"raycast import: query failed error=%s", diagnostic.ErrorKind(err),
 		)
 		if row.prerequisiteID == "" {
 			row.selectable = false
@@ -490,8 +478,7 @@ func resolveShortcut(row *mappedShortcut) {
 	}
 	if !ok {
 		logRaycastImport(
-			"raycast import: query missed plugin=%s search=%q results=%d identity=%q path=%q",
-			row.pluginID, row.search, len(results), row.identityKey, row.path,
+			"raycast import: query missed results=%d", len(results),
 		)
 		if row.prerequisiteID == "" {
 			row.selectable = false
@@ -502,8 +489,7 @@ func resolveShortcut(row *mappedShortcut) {
 	status, previewErr := manager.PreviewResultBinding(context.Background(), row.pluginID, query, picked, row.alias, row.hotkey)
 	if status != "ready" {
 		logRaycastImport(
-			"raycast import: preview plugin=%s title=%q status=%s err=%v alias=%q hotkey=%q",
-			row.pluginID, picked.Title, status, previewErr, row.alias, row.hotkey,
+			"raycast import: preview status=%s error=%s", status, diagnostic.ErrorKind(previewErr),
 		)
 	}
 	switch status {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/database"
 	"wox/util"
@@ -76,7 +77,7 @@ func MaintainOplogs(ctx context.Context) {
 		return vacuumErr
 	})
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("oplog maintenance failed: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("oplog maintenance failed: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 

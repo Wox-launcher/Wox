@@ -667,7 +667,7 @@ func (r *SysPlugin) buildDevCommands() []SysCommand {
 
 				time.AfterFunc(30*time.Second, func() {
 					pprof.StopCPUProfile()
-					util.GetLogger().Info(ctx, "cpu profile saved to "+cpuProfPath)
+					util.GetLogger().Info(ctx, "cpu profile saved")
 				})
 			},
 		},
@@ -782,7 +782,6 @@ func (r *SysPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	pluginSettingMatchUs := time.Since(pluginSettingMatchStart).Microseconds()
 	if tracker := timetracking.New("sys_query"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
-		tracker.SetString("search", query.Search)
 		tracker.SetBool("usePinyin", usePinyin)
 		tracker.SetInt("commandCount", len(r.commands))
 		tracker.SetInt("pluginCount", len(pluginInstances))

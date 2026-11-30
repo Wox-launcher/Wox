@@ -8,6 +8,7 @@ import (
 	"strings"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const ignoreRulesSettingKey = "IgnoreRules"
@@ -246,7 +247,7 @@ func (a *ApplicationPlugin) rebuildIgnoreRuleMatchers(ctx context.Context) {
 
 	rules, err := parseIgnoreRules(rawRules)
 	if err != nil {
-		a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to parse %s: %s", ignoreRulesSettingKey, err.Error()))
+		a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to parse %s: %s", ignoreRulesSettingKey, diagnostic.ErrorKind(err)))
 		return
 	}
 

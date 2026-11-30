@@ -16,8 +16,8 @@ func Open(path string) error {
 
 func Run(name string, arg ...string) (*exec.Cmd, error) {
 	cmd := BuildCommand(name, nil, arg...)
-	cmd.Stdout = util.GetLogger().GetWriter()
-	cmd.Stderr = util.GetLogger().GetWriter()
+	cmd.Stdout = util.GetLogger().ExternalOutputWriter()
+	cmd.Stderr = util.GetLogger().ExternalOutputWriter()
 	cmd.Dir = getWorkingDirectory(name)
 	cmdErr := cmd.Start()
 	if cmdErr != nil {
@@ -33,8 +33,8 @@ func RunWithEnv(name string, envs []string, arg ...string) (*exec.Cmd, error) {
 	}
 
 	cmd := BuildCommand(name, envs, arg...)
-	cmd.Stdout = util.GetLogger().GetWriter()
-	cmd.Stderr = util.GetLogger().GetWriter()
+	cmd.Stdout = util.GetLogger().ExternalOutputWriter()
+	cmd.Stderr = util.GetLogger().ExternalOutputWriter()
 	// Set working directory: use file's directory if name is a file path, otherwise use user home directory
 	cmd.Dir = getWorkingDirectory(name)
 	cmdErr := cmd.Start()

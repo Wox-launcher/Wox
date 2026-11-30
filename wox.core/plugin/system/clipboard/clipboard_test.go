@@ -1191,3 +1191,18 @@ func TestScheduleImagePostProcessCancelsCleanly(t *testing.T) {
 	cancel()
 	c.backgroundTasks.Wait()
 }
+
+// The history row keeps the fingerprint for deduplication; diagnostics retain only dimensions.
+func TestRepeatedClipboardImageLogsDimensions(t *testing.T) {
+	ctx := context.Background()
+	data := &clipboard.ImageData{Image: image.NewRGBA(image.Rect(0, 0, 31, 17))}
+	hash := clipboard.ImageHash(data.Image)
+	api := &clipboardFavoritesTestAPI{settings: map[string]string{isKeepImageHistorySettingKey: "true"}}
+	db := &trackingDB{recent: []ClipboardRecord{{ID: "previous", Type: string(clipboard.ClipboardTypeImage), ImageHash: &hash}}}
+	c := &ClipboardPlugin{api: api, db: db}
+	c.processClipboardData(ctx, data)
+	logged := strings.Join(api.logs, "\n")
+	if !strings.Contains(logged, "width=31 height=17") || !strings.Contains(logged, "duplicate clipboard content") || strings.Contains(logged, hash[:12]) || len(db.inserted) != 0 {
+		t.Fatal("expected dimensions and a duplicate event with no content fingerprint or additional row")
+	}
+}

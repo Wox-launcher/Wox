@@ -94,7 +94,7 @@ func (p *extensionPlugin) startSession(ctx context.Context, query plugin.Query, 
 	go func() {
 		scanner := bufio.NewScanner(stderr)
 		for scanner.Scan() {
-			util.GetLogger().Warn(s.logCtx, "[Raycast] "+scanner.Text())
+			util.GetLogger().Debug(s.logCtx, "[Raycast] "+scanner.Text())
 		}
 	}()
 	go func() {
@@ -145,7 +145,7 @@ func (s *commandSession) read(reader io.Reader) {
 			s.errorText = message.Error
 			s.scheduleLocked()
 		case "log":
-			util.GetLogger().Info(s.logCtx, "[Raycast] "+message.Text)
+			util.GetLogger().Debug(s.logCtx, "[Raycast] "+message.Text)
 		case "api":
 			go s.answerAPI(message)
 		}

@@ -492,7 +492,7 @@ func TestConvertResultIconDefersRemoteURLWithoutRequest(t *testing.T) {
 	manager := &Manager{resultStore: newQueryResultStore()}
 	query := Query{Id: "query-remote-icon", SessionId: "session-remote-icon"}
 
-	converted := manager.convertResultIcon(context.Background(), nil, query, QueryLayout{}, "result-remote-icon", "Remote", common.NewWoxImageUrl(server.URL+"/icon.png"))
+	converted := manager.convertResultIcon(context.Background(), nil, query, QueryLayout{}, "result-remote-icon", common.NewWoxImageUrl(server.URL+"/icon.png"))
 
 	if requestCount != 0 {
 		t.Fatalf("result polish made %d synchronous remote icon requests", requestCount)
@@ -630,7 +630,7 @@ func TestRemoteResultIconUsesPluginIconAsFallback(t *testing.T) {
 	instance.PluginDirectory = t.TempDir()
 	instance.Metadata.Icon = "relative:images/radio.png"
 
-	icon := manager.convertResultIcon(ctx, instance, query, QueryLayout{}, result.Id, result.Title, result.Icon)
+	icon := manager.convertResultIcon(ctx, instance, query, QueryLayout{}, result.Id, result.Icon)
 	payload, err := common.ParseWoxLazyLoadImagePayload(icon)
 	require.NoError(t, err)
 	require.Equal(t, common.WoxImageTypeAbsolutePath, payload.Placeholder.ImageType)
@@ -936,4 +936,23 @@ func TestNewResultHashFromPartsPrefersIdentityKey(t *testing.T) {
 
 	byTitle := setting.NewResultHashFromParts("plugin-id", "title", "subtitle", "")
 	assert.Equal(t, setting.NewResultHash("plugin-id", "title", "subtitle"), byTitle)
+}
+
+// Query IDs correlate plugin dispatches without retaining input text or the current selection.
+func TestPluginDispatchLogsExcludeQueryContent(t *testing.T) {
+	previous := logger
+	logger = util.CreateLogger(t.TempDir())
+	t.Cleanup(func() { _ = logger.CloseFile(); logger = previous })
+	instance := &Instance{Plugin: &fakeLifecyclePlugin{}, Metadata: Metadata{Name: "test-plugin"}}
+	const marker = "synthetic-private-query"
+	query := Query{Id: "query-trace-test", RawQuery: marker, Search: marker, Selection: selection.Selection{Type: selection.SelectionTypeText, Text: marker}}
+	manager := &Manager{}
+	_, _, recovered := manager.executePluginQuery(context.Background(), instance, query, QueryLayout{}, QueryContext{})
+	require.False(t, recovered)
+	data, err := os.ReadFile(logger.CurrentLogPath())
+	require.NoError(t, err)
+	require.Contains(t, string(data), query.Id)
+	require.NotContains(t, string(data), marker)
+	require.NotContains(t, string(data), "test-plugin")
+	require.Contains(t, string(data), "third-party")
 }

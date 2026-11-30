@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"log"
+	"wox/util/diagnostic"
 
 	woxui "wox/ui/runtime"
 )
@@ -25,7 +26,7 @@ func (d CommonDeps) OnUI(operation string, fn func()) bool {
 		return true
 	}
 	if err := d.RunOnUI(operation, fn); err != nil {
-		log.Printf("dispatch settings controller operation %q: %v", operation, err)
+		log.Printf("dispatch settings controller operation %q: %s", operation, diagnostic.ErrorKind(err))
 		return false
 	}
 	return true

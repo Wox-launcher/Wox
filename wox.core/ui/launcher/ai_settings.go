@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"wox/common"
+	"wox/util/diagnostic"
 
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
@@ -206,7 +207,7 @@ func (c *aiSettingsController) openAISkillPath(path string) {
 		err := c.services.OpenPath(ctx, c.sessionID, path)
 		cancel()
 		if err != nil {
-			log.Printf("open AI skill path: %v", err)
+			log.Printf("open AI skill path: %s", diagnostic.ErrorKind(err))
 		}
 	})
 }

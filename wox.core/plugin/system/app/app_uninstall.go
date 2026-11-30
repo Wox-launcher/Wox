@@ -10,6 +10,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -337,7 +338,7 @@ func (a *ApplicationPlugin) executeUninstall(ctx context.Context, info appInfo, 
 	// Hide before the platform uninstall UI so a Windows UAC prompt or macOS authorization dialog is not covered by the launcher.
 	a.api.HideApp(ctx)
 	if err := executeAppUninstall(ctx, info); err != nil {
-		a.api.Log(ctx, plugin.LogLevelError, "uninstall failed for "+displayName+": "+err.Error())
+		a.api.Log(ctx, plugin.LogLevelError, "application uninstall failed"+": "+diagnostic.ErrorKind(err))
 		if isAppUninstallNotFound(err) {
 			a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: a.api.GetTranslation(ctx, "plugin_app_uninstall_not_found")})
 			return

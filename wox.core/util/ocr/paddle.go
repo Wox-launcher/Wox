@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"wox/util/diagnostic"
 
 	"wox/util"
 	"wox/util/processmemory"
@@ -594,10 +595,10 @@ func (m *PaddleModelManager) closeWorkflow(ctx context.Context) {
 	}
 	closeErr := m.workflow.Close()
 	if closeErr != nil {
-		util.GetLogger().Warn(ctx, "failed to close PaddleOCR workflow: "+closeErr.Error())
+		util.GetLogger().Warn(ctx, "failed to close PaddleOCR workflow: "+diagnostic.ErrorKind(closeErr))
 	} else if ort.IsInitialized() {
 		if err := ort.DestroyEnvironment(); err != nil {
-			util.GetLogger().Warn(ctx, "failed to release PaddleOCR ONNX Runtime: "+err.Error())
+			util.GetLogger().Warn(ctx, "failed to release PaddleOCR ONNX Runtime: "+diagnostic.ErrorKind(err))
 		}
 	}
 	m.workflow = nil

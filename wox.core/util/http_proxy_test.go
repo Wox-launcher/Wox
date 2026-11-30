@@ -3,6 +3,7 @@ package util
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"wox/network"
 )
@@ -63,4 +64,13 @@ func proxyFor(t *testing.T, rawURL string) string {
 		return ""
 	}
 	return proxyURL.String()
+}
+
+// HTTP status errors can reach the core log through callers that format the error.
+func TestHTTPStatusErrorHidesURL(t *testing.T) {
+	const marker = "synthetic-private-url"
+	err := &HTTPStatusError{Method: http.MethodGet, URL: "https://user:" + marker + "@" + marker + ".example/" + marker + "?q=" + marker + "#" + marker, StatusCode: 403}
+	if text := err.Error(); strings.Contains(text, marker) || !strings.Contains(text, "403") || !strings.Contains(text, "GET") {
+		t.Fatalf("unexpected HTTP diagnostic: %s", text)
+	}
 }

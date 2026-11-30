@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -22,6 +21,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/common/icons"
@@ -181,14 +181,14 @@ func (c *ClipboardPlugin) scheduleLinkPreviewFetch(ctx context.Context, normaliz
 		defer cancel()
 		preview, err := fetchClipboardLinkPreview(fetchCtx, normalized)
 		if err != nil {
-			c.api.Log(ctx, plugin.LogLevelInfo, clipboardLinkPreviewLog("skipped", normalized, err))
+			c.api.Log(ctx, plugin.LogLevelInfo, clipboardLinkPreviewLog("skipped", err))
 			return
 		}
 		if preview.Title == "" && preview.Description == "" && len(preview.imagePNG) == 0 && preview.ImagePath == "" {
 			return
 		}
 		if err := saveClipboardLinkPreview(normalized, &preview); err != nil {
-			c.api.Log(ctx, plugin.LogLevelWarning, clipboardLinkPreviewLog("save failed", normalized, err))
+			c.api.Log(ctx, plugin.LogLevelWarning, clipboardLinkPreviewLog("save failed", err))
 			return
 		}
 		preview.imagePNG = nil
@@ -335,7 +335,7 @@ func (c *ClipboardPlugin) copyLinkTextAction(id string, name string, text string
 				return
 			}
 			if err := clipboard.WriteText(text); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy clipboard link text: %s", err.Error()))
+				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy clipboard link text: %s", diagnostic.ErrorKind(err)))
 			}
 		},
 	}
@@ -438,21 +438,9 @@ func writeClipboardLinkFile(dest string, payload []byte) error {
 	return os.Rename(temp, dest)
 }
 
-// clipboardLinkPreviewLog keeps query strings out of the log. HTTP clients include the full URL in errors.
-func clipboardLinkPreviewLog(action string, normalized string, err error) string {
-	message := ""
-	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) && urlErr.Err != nil {
-			message = urlErr.Err.Error()
-		} else {
-			message = err.Error()
-		}
-		if normalized != "" {
-			message = strings.ReplaceAll(message, normalized, clipboardLinkHostname(normalized))
-		}
-	}
-	return fmt.Sprintf("clipboard link preview %s: host=%s err=%s", action, clipboardLinkHostname(normalized), message)
+// The wrapped transport error can contain both the copied URL and its hostname.
+func clipboardLinkPreviewLog(action string, err error) string {
+	return fmt.Sprintf("clipboard link preview %s: error=%s", action, diagnostic.ErrorKind(err))
 }
 
 func clipboardLinkCacheKey(normalized string) string {

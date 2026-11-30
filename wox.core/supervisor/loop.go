@@ -17,17 +17,13 @@ const parentWaitTimeout = 10 * time.Second
 const parentWaitWithTask = 30 * time.Second
 
 // logStartup records the supervisor process itself, separate from the Wox child log.
-func (m *Manager) logStartup(args []string) {
-	executable, err := os.Executable()
-	if err != nil {
-		executable = "<error>"
-	}
+func (m *Manager) logStartup() {
 	m.logf("------------------------------")
 	m.logf("supervisor starting: %s", currentVersion())
 	m.logf("golang version: %s", strings.TrimPrefix(runtime.Version(), "go"))
-	m.logf("data location: %s", dataDirectory())
+	m.logf("data location initialized")
 	m.logf("diagnostic debug mode: enabled=%t", DebugModeEnabled())
-	m.logf("startup pid: %d, executable: %s, args: %v", os.Getpid(), executable, args)
+	m.logf("startup pid: %d", os.Getpid())
 }
 
 // StartSupervisorDetached launches a supervisor. Explicit child arguments replace the current launch arguments.
@@ -84,12 +80,12 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 		return 1
 	}
 	defer logFile.Close()
-	m.logStartup(args)
+	m.logStartup()
 
 	m.loadTaskJournal()
 	listener, err := listenControl()
 	if err != nil {
-		m.logf("control listen: %s", err.Error())
+		m.logf("control listen: %T", err)
 		return 1
 	}
 	// Close synchronously before main calls os.Exit, including removal of our Unix socket.
@@ -105,14 +101,14 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 			timeout = parentWaitWithTask
 		}
 		if err := m.waitForParentExit(ctx, waitParentPid, timeout); err != nil {
-			m.logf("parent exit not confirmed; leaving accepted task queued: %s", err.Error())
+			m.logf("parent exit not confirmed; leaving accepted task queued: %T", err)
 			return 1
 		}
 	}
 
 	executable, err := os.Executable()
 	if err != nil {
-		m.logf("failed to resolve executable: %s", err.Error())
+		m.logf("failed to resolve executable: %T", err)
 		return 1
 	}
 
@@ -160,9 +156,9 @@ func (m *Manager) startSupervisedChild(ctx context.Context, logFile io.Writer, e
 	cmd.Stderr = io.MultiWriter(logFile)
 	hideWindow(cmd)
 	startedAt := time.Now()
-	m.logf("starting child: %s %v", executable, childArgs)
+	m.logf("starting child: argumentCount=%d", len(childArgs))
 	if err := cmd.Start(); err != nil {
-		m.logf("failed to start child: %s", err.Error())
+		m.logf("failed to start child: %T", err)
 		return nil, startedAt, err
 	}
 	m.AppendBreadcrumb(ctx, "supervisor_child_started", map[string]any{"pid": cmd.Process.Pid})

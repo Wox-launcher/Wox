@@ -9,6 +9,7 @@ import (
 	"wox/common/jsonschema"
 	"wox/network"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 
 	"github.com/google/uuid"
@@ -125,11 +126,11 @@ func MCPListTools(ctx context.Context, config common.AIChatMCPServerConfig) ([]c
 		return nil, network.ErrOffline
 	}
 	if tools, ok := mcpTools.Load(config.Name); ok {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Listing tools for MCP server from cache: %s", config.Name))
+		util.GetLogger().Debug(ctx, "listing cached MCP tools")
 		return tools, nil
 	}
 
-	util.GetLogger().Debug(ctx, fmt.Sprintf("Listing tools for MCP server: %s", config.Name))
+	util.GetLogger().Debug(ctx, "listing MCP tools")
 
 	// Use channel and goroutine to implement timeout protection
 	type listToolsResult struct {
@@ -143,7 +144,7 @@ func MCPListTools(ctx context.Context, config common.AIChatMCPServerConfig) ([]c
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("Panic in MCPListTools for server %s: %v", config.Name, r))
+				util.GetLogger().Error(ctx, fmt.Sprintf("MCP tool discovery panic: %T", r))
 				resultChan <- listToolsResult{
 					tools: nil,
 					err:   fmt.Errorf("panic occurred while listing tools: %v", r),
@@ -179,7 +180,7 @@ func MCPListTools(ctx context.Context, config common.AIChatMCPServerConfig) ([]c
 		return result.tools, nil
 
 	case <-time.After(startupTimeout + 5*time.Second):
-		util.GetLogger().Error(ctx, fmt.Sprintf("Timeout listing tools for MCP server: %s", config.Name))
+		util.GetLogger().Error(ctx, "MCP tool discovery timed out")
 		return nil, fmt.Errorf("timeout listing tools for server: %s", config.Name)
 	}
 }
@@ -294,7 +295,7 @@ func processToolsFromSession(ctx context.Context, session *mcp.ClientSession, co
 						return common.Conversation{}, err
 					}
 				}
-				util.GetLogger().Debug(ctx, fmt.Sprintf("MCP: Tool call: %s, args: %v", toolName, args))
+				util.GetLogger().Debug(ctx, fmt.Sprintf("MCP tool call: argumentCount=%d", len(args)))
 
 				callCtx := ctx
 				var cancel context.CancelFunc
@@ -307,7 +308,7 @@ func processToolsFromSession(ctx context.Context, session *mcp.ClientSession, co
 					Arguments: args,
 				})
 				if err != nil {
-					util.GetLogger().Error(ctx, fmt.Sprintf("MCP: Tool call: %s, error: %s", toolName, err))
+					util.GetLogger().Error(ctx, fmt.Sprintf("MCP tool call failed: %s", diagnostic.ErrorKind(err)))
 					return common.Conversation{}, err
 				}
 

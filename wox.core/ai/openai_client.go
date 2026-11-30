@@ -32,6 +32,8 @@ type ProviderAPIError struct {
 	Body       string
 }
 
+func (e *ProviderAPIError) HTTPStatusCode() int { return e.StatusCode }
+
 func (e *ProviderAPIError) Error() string {
 	status := strings.TrimSpace(e.Status)
 	if status == "" && e.StatusCode > 0 {
