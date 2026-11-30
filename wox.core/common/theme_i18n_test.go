@@ -3,6 +3,8 @@ package common
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"wox/i18n"
@@ -14,6 +16,13 @@ func TestThemeMetadataI18n(t *testing.T) {
 	manager := i18n.GetI18nManager()
 	original := manager.GetCurrentLangCode()
 	t.Cleanup(func() { _ = manager.UpdateLang(ctx, original) })
+	// Japanese is downloadable rather than bundled. Seed a validated offline
+	// pack without theme keys so this test still exercises metadata fallback.
+	packDirectory := t.TempDir()
+	manager.ConfigurePacks(packDirectory)
+	if err := os.WriteFile(filepath.Join(packDirectory, "ja_JP.json"), []byte(`{"translations":{"ui_lang":"Japanese"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	input := strings.Replace(minimalV2Theme, `"ThemeName":"Test"`, `"ThemeName":"i18n:name","Description":"i18n:description","I18n":{"en_US":{"name":"Ming","description":"Imperial theme"},"zh_CN":{"name":"明"}}`, 1)
 	var theme Theme
 	if err := json.Unmarshal([]byte(input), &theme); err != nil {
