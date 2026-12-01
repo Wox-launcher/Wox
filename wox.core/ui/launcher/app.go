@@ -25,6 +25,7 @@ import (
 	"wox/util"
 	"wox/util/clipboard"
 	"wox/util/screen"
+	"wox/util/shell"
 )
 
 const (
@@ -688,8 +689,15 @@ func (a *App) start() error {
 
 	host := woxwidget.NewHost(a.buildLauncher)
 	var onPresented func(uint64, time.Time)
+	var onEnvironmentChanged func()
 	if a.isPrimary {
 		onPresented = a.wakeMetrics.presented
+		// Every top-level window receives the broadcast. Refresh once on the primary launcher.
+		onEnvironmentChanged = func() {
+			if err := shell.RefreshSearchPath(); err != nil {
+				util.GetLogger().Warn(a.lifecycleCtx, "refresh process PATH failed: "+err.Error())
+			}
+		}
 	}
 	launcher, _, err := a.windows.Open(a.windowID, woxui.WindowOptions{
 		Title:                     "Wox",
@@ -699,9 +707,10 @@ func (a *App) start() error {
 		// Windows uses HWND_TOPMOST so the query window stays above other apps.
 		// macOS floating level and Linux layer-shell TOP already do that without
 		// occupying the overlay band, so timer/tooltip HUDs can sit above Wox.
-		Topmost:          launcherQueryWindowTopmost(runtime.GOOS),
-		OnFrame:          host.Frame,
-		OnFramePresented: onPresented,
+		Topmost:              launcherQueryWindowTopmost(runtime.GOOS),
+		OnFrame:              host.Frame,
+		OnFramePresented:     onPresented,
+		OnEnvironmentChanged: onEnvironmentChanged,
 		OnPointer: func(event woxui.PointerEvent) {
 			if event.Kind == woxui.PointerDown {
 				a.resultDrag.releaseResultFileDragHold()

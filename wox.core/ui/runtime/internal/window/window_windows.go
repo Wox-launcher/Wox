@@ -9,6 +9,7 @@ import (
 	"image"
 	"math"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -26,6 +27,7 @@ import (
 	utilwindow "wox/util/window"
 
 	"github.com/lxn/win"
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -1351,6 +1353,14 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 	}
 
 	switch message {
+	case win.WM_SETTINGCHANGE:
+		if handler := window.options.OnEnvironmentChanged; handler != nil && lParam != 0 {
+			setting := windows.UTF16PtrToString((*uint16)(unsafe.Pointer(lParam)))
+			if strings.EqualFold(setting, "Environment") {
+				handler()
+				return 0
+			}
+		}
 	case 0x0218: // WM_POWERBROADCAST
 		const resumeSuspend, resumeAutomatic = 0x0007, 0x0012
 		if wParam == resumeSuspend || wParam == resumeAutomatic {

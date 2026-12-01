@@ -139,6 +139,8 @@ type WindowOptions struct {
 	OnWebViewHideRequested     func()
 	OnWebViewTooltip           func(event WebViewTooltipEvent)
 	OnWebViewNavigationChanged func(state WebViewNavigationState)
+	// OnEnvironmentChanged receives Windows broadcasts about user or system environment changes.
+	OnEnvironmentChanged func()
 	// OnStickyWindowChanged receives the Windows hook notification used by overlays
 	// that follow a foreign native window. Other platforms ignore it.
 	OnStickyWindowChanged func(target uintptr)
