@@ -59,7 +59,6 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
             ctx.values[key] = request[key]
 
     method = request.get("Method")
-    plugin_name = request.get("PluginName")
 
     if method == "ping":
         return True
@@ -183,7 +182,6 @@ async def load_plugin(ctx: Context, request: Dict[str, Any]) -> None:
     entry: str = params.get("Entry", "")
     entry_mode: str = params.get("EntryMode", "package")
     plugin_id: str = request.get("PluginId", "")
-    plugin_name: str = request.get("PluginName", "")
 
     await logger.info(
         ctx.get_trace_id(),
