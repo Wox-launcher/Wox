@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"wox/common"
 	"wox/common/icons"
@@ -22,6 +24,7 @@ import (
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
+	"wox/util/selection"
 	shellutil "wox/util/shell"
 
 	"github.com/google/uuid"
@@ -52,11 +55,12 @@ const (
 	shellActionTriggerKeywordKey             = "trigger_keyword"
 	shellOutputSummaryMaxBytes               = 64 * 1024
 
-	shellFormTitleKey       = "title"
-	shellFormCommandKey     = "command"
-	shellFormInterpreterKey = "interpreter"
-	shellFormWorkingDirKey  = "working_directory"
-	shellFormSilentKey      = "silent"
+	shellFormTitleKey           = "title"
+	shellFormCommandKey         = "command"
+	shellFormInterpreterKey     = "interpreter"
+	shellFormWorkingDirKey      = "working_directory"
+	shellFormSilentKey          = "silent"
+	shellFormShowInSelectionKey = "show_in_selection"
 
 	emptyCommandResultGroupScore int64 = 200
 )
@@ -68,9 +72,11 @@ func init() {
 }
 
 type ShellPlugin struct {
-	api             plugin.API
-	historyManager  *ShellHistoryManager
-	terminalManager *terminal.Manager
+	variableRefreshMu  sync.Mutex
+	requestedVariables atomic.Value // immutable []plugin.QueryVariable, derived from enabled presets
+	api                plugin.API
+	historyManager     *ShellHistoryManager
+	terminalManager    *terminal.Manager
 	// lastWorkingDirectory is the directory used by the most recent command in this Wox session.
 	lastWorkingDirectory   string
 	lastWorkingDirectoryMu sync.Mutex
@@ -90,6 +96,7 @@ type shellContextData struct {
 	Background        bool   `json:"-"`
 	IsSavedCommand    bool   `json:"-"`
 	SavedCommandIndex int    `json:"-"`
+	ShowInSelection   bool   `json:"-"`
 }
 
 type shellCommand struct {
@@ -97,8 +104,29 @@ type shellCommand struct {
 	Command          string `json:"Command"`
 	Interpreter      string `json:"Interpreter"`
 	WorkingDirectory string `json:"WorkingDirectory"`
-	Enabled          bool   `json:"Enabled"`
+	Disabled         bool   `json:"Disabled"`
+	ShowInSelection  bool   `json:"ShowInSelection"`
 	Silent           bool   `json:"Silent"` // If true, execute in background; if false, show output in the launcher preview.
+}
+
+// UnmarshalJSON also accepts presets synced or imported from an older Wox after migration.
+func (c *shellCommand) UnmarshalJSON(data []byte) error {
+	type commandFields shellCommand
+	var row struct {
+		commandFields
+		Disabled *bool
+		Enabled  *bool
+	}
+	if err := json.Unmarshal(data, &row); err != nil {
+		return err
+	}
+	*c = shellCommand(row.commandFields)
+	if row.Disabled != nil {
+		c.Disabled = *row.Disabled
+	} else if row.Enabled != nil {
+		c.Disabled = !*row.Enabled
+	}
+	return nil
 }
 
 type shellExecutionState struct {
@@ -138,6 +166,7 @@ func (s *ShellPlugin) GetMetadata() plugin.Metadata {
 			"Linux",
 		},
 		Features: []plugin.MetadataFeature{
+			{Name: plugin.MetadataFeatureQuerySelection},
 			{
 				Name: plugin.MetadataFeatureResultPreviewWidthRatio,
 				Params: map[string]any{
@@ -212,11 +241,12 @@ func (s *ShellPlugin) GetMetadata() plugin.Metadata {
 							},
 						},
 						{
-							Key:          "Command",
-							Label:        "i18n:plugin_shell_command_script",
-							Tooltip:      "i18n:plugin_shell_command_script_tooltip",
-							Type:         definition.PluginSettingValueTableColumnTypeText,
-							TextMaxLines: 5,
+							Key:               "Command",
+							Label:             "i18n:plugin_shell_command_script",
+							Tooltip:           "i18n:plugin_shell_command_script_tooltip",
+							Type:              definition.PluginSettingValueTableColumnTypeText,
+							TextMaxLines:      5,
+							QueryVariableKind: definition.PluginSettingQueryVariableKindShell,
 							Validators: []validator.PluginSettingValidator{
 								{
 									Type:  validator.PluginSettingValidatorTypeNotEmpty,
@@ -233,15 +263,16 @@ func (s *ShellPlugin) GetMetadata() plugin.Metadata {
 							SelectOptions: getCommandInterpreterOptions(),
 						},
 						{
-							Key:     "WorkingDirectory",
-							Label:   "i18n:plugin_shell_command_working_directory",
-							Tooltip: "i18n:plugin_shell_command_working_directory_tooltip",
-							Type:    definition.PluginSettingValueTableColumnTypeDirPath,
-							Width:   180,
+							Key:             "WorkingDirectory",
+							Label:           "i18n:plugin_shell_command_working_directory",
+							Tooltip:         "i18n:plugin_shell_command_working_directory_tooltip",
+							Type:            definition.PluginSettingValueTableColumnTypeDirPath,
+							Width:           180,
+							VariableOptions: []definition.PluginSettingVariableOption{{Value: plugin.QueryVariableFileExplorerPath, Label: "i18n:ui_query_variable_file_explorer_path", Description: "i18n:ui_query_variable_file_explorer_path_tooltip", Icon: "folder-open"}},
 						},
 						{
-							Key:   "Enabled",
-							Label: "i18n:plugin_shell_command_enabled",
+							Key:   "Disabled",
+							Label: "i18n:ui_disabled",
 							Type:  definition.PluginSettingValueTableColumnTypeCheckbox,
 							Width: 60,
 						},
@@ -251,6 +282,13 @@ func (s *ShellPlugin) GetMetadata() plugin.Metadata {
 							Tooltip: "i18n:plugin_shell_command_silent_tooltip",
 							Type:    definition.PluginSettingValueTableColumnTypeCheckbox,
 							Width:   60,
+						},
+						{
+							Key:     "ShowInSelection",
+							Label:   "i18n:plugin_shell_command_show_in_selection",
+							Tooltip: "i18n:plugin_shell_command_show_in_selection_tooltip",
+							Type:    definition.PluginSettingValueTableColumnTypeCheckbox,
+							Width:   110,
 						},
 					},
 				},
@@ -580,6 +618,7 @@ func shellContextDataFromActionContext(actionContext plugin.ActionContext, fallb
 		if index, err := strconv.Atoi(commandIndex); err == nil {
 			data.IsSavedCommand = true
 			data.SavedCommandIndex = index
+			data.ShowInSelection = actionContext.ContextData[shellFormShowInSelectionKey] == "true"
 		}
 	}
 	return data
@@ -587,6 +626,12 @@ func shellContextDataFromActionContext(actionContext plugin.ActionContext, fallb
 
 func (s *ShellPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	s.api = initParams.API
+	s.refreshRequestedVariables(ctx)
+	s.api.OnSettingChanged(ctx, func(ctx context.Context, key, _ string) {
+		if key == shellCommandsSettingKey {
+			s.refreshRequestedVariables(ctx)
+		}
+	})
 	s.historyManager = NewShellHistoryManager()
 	s.terminalManager = terminal.GetSessionManager()
 	s.api.RegisterPluginTool(ctx, plugin.RegisterPluginToolOption{
@@ -711,7 +756,7 @@ func (s *ShellPlugin) resolveWorkingDirectory(ctx context.Context, workingDirect
 func (s *ShellPlugin) buildEditCommandAction(data shellContextData) plugin.QueryResultAction {
 	form := s.buildCommandEditForm(data.Title, data.Command, data.Interpreter, data.WorkingDirectory)
 	if data.IsSavedCommand {
-		form = s.buildSavedCommandEditForm(data.Title, data.Command, data.Interpreter, data.WorkingDirectory)
+		form = s.buildSavedCommandEditForm(data)
 	}
 
 	return plugin.QueryResultAction{
@@ -739,6 +784,7 @@ func (s *ShellPlugin) buildEditCommandAction(data shellContextData) plugin.Query
 			}
 			if currentData.IsSavedCommand {
 				nextData.Interpreter = strings.TrimSpace(actionContext.Values[shellFormInterpreterKey])
+				nextData.ShowInSelection = actionContext.Values[shellFormShowInSelectionKey] == "true"
 				if err := s.updateConfiguredCommand(ctx, currentData.SavedCommandIndex, nextData); err != nil {
 					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update shell command: %s", err.Error()))
 					s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_command_update_failed"), err.Error())})
@@ -772,8 +818,8 @@ func (s *ShellPlugin) buildAddCommandAction(data shellContextData) plugin.QueryR
 				Command:          strings.TrimSpace(actionContext.Values[shellFormCommandKey]),
 				Interpreter:      strings.TrimSpace(actionContext.Values[shellFormInterpreterKey]),
 				WorkingDirectory: strings.TrimSpace(actionContext.Values[shellFormWorkingDirKey]),
-				Enabled:          true,
 				Silent:           actionContext.Values[shellFormSilentKey] == "true",
+				ShowInSelection:  actionContext.Values[shellFormShowInSelectionKey] == "true",
 			}
 			if command.Command == "" {
 				command.Command = currentData.Command
@@ -794,7 +840,7 @@ func (s *ShellPlugin) buildAddCommandAction(data shellContextData) plugin.QueryR
 }
 
 // buildRunWithInterpreterAction reruns the current command with a selected interpreter.
-func (s *ShellPlugin) buildRunWithInterpreterAction(data shellContextData) plugin.QueryResultAction {
+func (s *ShellPlugin) buildRunWithInterpreterAction(data shellContextData, template *shellCommandTemplate) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Id:                     "run_with_interpreter",
 		Name:                   "i18n:plugin_shell_run_with_interpreter",
@@ -806,6 +852,14 @@ func (s *ShellPlugin) buildRunWithInterpreterAction(data shellContextData) plugi
 		OnSubmit: func(ctx context.Context, actionContext plugin.FormActionContext) {
 			currentData := shellContextDataFromActionContext(actionContext.ActionContext, data)
 			interpreter := effectiveInterpreter(actionContext.Values[shellFormInterpreterKey], currentData.Interpreter)
+			if template != nil {
+				command, _, missing := template.resolve(interpreter)
+				if missing != "" {
+					s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(s.api.GetTranslation(ctx, "plugin_shell_variable_unavailable"), missing)})
+					return
+				}
+				currentData.Command = command
+			}
 			if strings.TrimSpace(currentData.Command) == "" {
 				s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_shell_command_body_required"})
 				return
@@ -983,10 +1037,10 @@ func (s *ShellPlugin) buildCommandEditForm(title string, command string, interpr
 }
 
 // buildSavedCommandEditForm builds the form used to update a command already stored in settings.
-func (s *ShellPlugin) buildSavedCommandEditForm(title string, command string, interpreter string, workingDirectory string) definition.PluginSettingDefinitions {
-	defaultTitle := strings.TrimSpace(title)
+func (s *ShellPlugin) buildSavedCommandEditForm(data shellContextData) definition.PluginSettingDefinitions {
+	defaultTitle := strings.TrimSpace(data.Title)
 	if defaultTitle == "" {
-		defaultTitle = commandDisplayTitle(command)
+		defaultTitle = commandDisplayTitle(data.Command)
 	}
 	return definition.PluginSettingDefinitions{
 		{
@@ -1003,7 +1057,7 @@ func (s *ShellPlugin) buildSavedCommandEditForm(title string, command string, in
 			Value: &definition.PluginSettingValueSelect{
 				Key:          shellFormInterpreterKey,
 				Label:        "i18n:plugin_shell_form_interpreter",
-				DefaultValue: strings.TrimSpace(interpreter),
+				DefaultValue: strings.TrimSpace(data.Interpreter),
 				Options:      getCommandInterpreterOptions(),
 			},
 		},
@@ -1012,7 +1066,7 @@ func (s *ShellPlugin) buildSavedCommandEditForm(title string, command string, in
 			Value: &definition.PluginSettingValueTextBox{
 				Key:          shellFormCommandKey,
 				Label:        "i18n:plugin_shell_form_command",
-				DefaultValue: command,
+				DefaultValue: data.Command,
 				MaxLines:     5,
 				Validators:   requiredTextValidator(),
 			},
@@ -1022,8 +1076,17 @@ func (s *ShellPlugin) buildSavedCommandEditForm(title string, command string, in
 			Value: &definition.PluginSettingValueTextBox{
 				Key:          shellFormWorkingDirKey,
 				Label:        "i18n:plugin_shell_form_working_directory",
-				DefaultValue: strings.TrimSpace(workingDirectory),
+				DefaultValue: strings.TrimSpace(data.WorkingDirectory),
 				Tooltip:      "i18n:plugin_shell_form_working_directory_tooltip",
+			},
+		},
+		{
+			Type: definition.PluginSettingDefinitionTypeCheckBox,
+			Value: &definition.PluginSettingValueCheckBox{
+				Key:          shellFormShowInSelectionKey,
+				Label:        "i18n:plugin_shell_command_show_in_selection",
+				Tooltip:      "i18n:plugin_shell_command_show_in_selection_tooltip",
+				DefaultValue: strconv.FormatBool(data.ShowInSelection),
 			},
 		},
 	}
@@ -1031,58 +1094,14 @@ func (s *ShellPlugin) buildSavedCommandEditForm(title string, command string, in
 
 // buildAddCommandForm builds the form used to save a command shortcut.
 func (s *ShellPlugin) buildAddCommandForm(title string, command string, interpreter string, workingDirectory string) definition.PluginSettingDefinitions {
-	alias := strings.TrimSpace(title)
-	if alias == "" {
-		alias = commandDisplayTitle(command)
-	}
-	return definition.PluginSettingDefinitions{
-		{
-			Type: definition.PluginSettingDefinitionTypeTextBox,
-			Value: &definition.PluginSettingValueTextBox{
-				Key:          shellFormTitleKey,
-				Label:        "i18n:plugin_shell_form_command_title",
-				DefaultValue: alias,
-				Validators:   requiredTextValidator(),
-			},
+	fields := s.buildSavedCommandEditForm(shellContextData{Title: title, Command: command, Interpreter: interpreter, WorkingDirectory: workingDirectory})
+	return append(fields, definition.PluginSettingDefinitionItem{
+		Type: definition.PluginSettingDefinitionTypeCheckBox,
+		Value: &definition.PluginSettingValueCheckBox{
+			Key: shellFormSilentKey, Label: "i18n:plugin_shell_command_silent",
+			DefaultValue: "false", Tooltip: "i18n:plugin_shell_command_silent_tooltip",
 		},
-		{
-			Type: definition.PluginSettingDefinitionTypeSelect,
-			Value: &definition.PluginSettingValueSelect{
-				Key:          shellFormInterpreterKey,
-				Label:        "i18n:plugin_shell_form_interpreter",
-				DefaultValue: strings.TrimSpace(interpreter),
-				Options:      getCommandInterpreterOptions(),
-			},
-		},
-		{
-			Type: definition.PluginSettingDefinitionTypeTextBox,
-			Value: &definition.PluginSettingValueTextBox{
-				Key:          shellFormCommandKey,
-				Label:        "i18n:plugin_shell_form_command",
-				DefaultValue: command,
-				MaxLines:     5,
-				Validators:   requiredTextValidator(),
-			},
-		},
-		{
-			Type: definition.PluginSettingDefinitionTypeTextBox,
-			Value: &definition.PluginSettingValueTextBox{
-				Key:          shellFormWorkingDirKey,
-				Label:        "i18n:plugin_shell_form_working_directory",
-				DefaultValue: strings.TrimSpace(workingDirectory),
-				Tooltip:      "i18n:plugin_shell_form_working_directory_tooltip",
-			},
-		},
-		{
-			Type: definition.PluginSettingDefinitionTypeCheckBox,
-			Value: &definition.PluginSettingValueCheckBox{
-				Key:          shellFormSilentKey,
-				Label:        "i18n:plugin_shell_command_silent",
-				DefaultValue: "false",
-				Tooltip:      "i18n:plugin_shell_command_silent_tooltip",
-			},
-		},
-	}
+	})
 }
 
 // addConfiguredCommand appends a shell command to the plugin setting table.
@@ -1099,6 +1118,7 @@ func (s *ShellPlugin) updateConfiguredCommand(ctx context.Context, commandIndex 
 		return fmt.Errorf("command index out of range: %d", commandIndex)
 	}
 
+	commands[commandIndex].ShowInSelection = data.ShowInSelection
 	commands[commandIndex].Alias = strings.TrimSpace(data.Title)
 	commands[commandIndex].Command = strings.TrimSpace(data.Command)
 	commands[commandIndex].Interpreter = strings.TrimSpace(data.Interpreter)
@@ -1143,7 +1163,7 @@ func (s *ShellPlugin) refreshCommandActionForms(actions []plugin.QueryResultActi
 			if actions[i].ContextData != nil {
 				if _, ok := actions[i].ContextData[shellActionCommandIndexKey]; ok {
 					currentData := shellContextDataFromActionContext(plugin.ActionContext{ContextData: actions[i].ContextData}, data)
-					actions[i].Form = s.buildSavedCommandEditForm(currentData.Title, currentData.Command, currentData.Interpreter, currentData.WorkingDirectory)
+					actions[i].Form = s.buildSavedCommandEditForm(currentData)
 					continue
 				}
 			}
@@ -1326,7 +1346,7 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 			},
 		})
 		actions = s.appendExecuteAsAdministratorAction(actions, historyContextData)
-		actions = append(actions, s.buildOpenInSystemTerminalAction(historyContextData), s.buildEditCommandAction(historyContextData), s.buildAddCommandAction(historyContextData), s.buildRunWithInterpreterAction(historyContextData), s.buildChangeWorkingDirectoryAction(historyContextData, triggerKeyword))
+		actions = append(actions, s.buildOpenInSystemTerminalAction(historyContextData), s.buildEditCommandAction(historyContextData), s.buildAddCommandAction(historyContextData), s.buildRunWithInterpreterAction(historyContextData, nil), s.buildChangeWorkingDirectoryAction(historyContextData, triggerKeyword))
 
 		// Only add stop action if command is still running
 		if history.Status == "running" {
@@ -1394,6 +1414,30 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 	interpreter := s.api.GetSetting(ctx, shellInterpreterSettingKey)
 	if interpreter == "" {
 		interpreter = getDefaultInterpreter()
+	}
+
+	if query.Type == plugin.QueryTypeSelection {
+		if query.Selection.IsEmpty() {
+			return plugin.QueryResponse{}
+		}
+		// A drop or selection hotkey supplies its own payload, which can differ from the active-window snapshot.
+		query.QueryVariables = maps.Clone(query.QueryVariables)
+		delete(query.QueryVariables, plugin.QueryVariableSelectedText)
+		query.SelectedFilePaths = nil
+		switch query.Selection.Type {
+		case selection.SelectionTypeText:
+			if query.QueryVariables == nil {
+				query.QueryVariables = make(map[string]string)
+			}
+			query.QueryVariables[plugin.QueryVariableSelectedText] = query.Selection.Text
+		case selection.SelectionTypeFile:
+			query.SelectedFilePaths = query.Selection.FilePaths
+		default:
+			return plugin.QueryResponse{}
+		}
+		// The manager filters selection result titles using the original search text.
+		query.Search = ""
+		return plugin.NewQueryResponse(s.queryCommands(ctx, query, interpreter, true))
 	}
 
 	// Handle global query - check for shell commands
@@ -1468,7 +1512,7 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 			s.stopSessionByResultID(ctx, actionContext.ResultId)
 		},
 	})
-	actions = append(actions, s.buildEditCommandAction(contextData), s.buildAddCommandAction(contextData), s.buildRunWithInterpreterAction(contextData), s.buildChangeWorkingDirectoryAction(contextData, query.TriggerKeyword))
+	actions = append(actions, s.buildEditCommandAction(contextData), s.buildAddCommandAction(contextData), s.buildRunWithInterpreterAction(contextData, nil), s.buildChangeWorkingDirectoryAction(contextData, query.TriggerKeyword))
 	actions = append(actions,
 		plugin.QueryResultAction{
 			Id:                     "reexecute",
@@ -1561,7 +1605,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 
 	var results []plugin.QueryResult
 	for commandIndex, cmd := range commands {
-		if !cmd.Enabled {
+		if cmd.Disabled || cmd.Alias == "" || cmd.Command == "" || (query.Type == plugin.QueryTypeSelection && !cmd.ShowInSelection) {
 			continue
 		}
 
@@ -1570,19 +1614,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 			continue
 		}
 
-		// Replace {query} placeholder with query parameter
-		finalCommand := strings.ReplaceAll(cmd.Command, "{query}", queryParam)
 		commandInterpreter := effectiveInterpreter(cmd.Interpreter, interpreter)
-
-		// Create context data for execution
-		contextData := shellContextData{
-			Title:            cmd.Alias,
-			Command:          finalCommand,
-			Interpreter:      commandInterpreter,
-			WorkingDirectory: strings.TrimSpace(cmd.WorkingDirectory),
-			FromHistory:      false,
-			Background:       cmd.Silent,
-		}
 		savedCommandData := shellContextData{
 			Title:             cmd.Alias,
 			Command:           cmd.Command,
@@ -1591,9 +1623,26 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 			FromHistory:       false,
 			IsSavedCommand:    true,
 			SavedCommandIndex: commandIndex,
+			ShowInSelection:   cmd.ShowInSelection,
 		}
 
-		subtitle := s.buildCommandLastRunSubtitle(ctx, cmd.Alias, commandInterpreter, strings.TrimSpace(cmd.WorkingDirectory))
+		template := shellCommandTemplate{command: cmd, input: queryParam, variables: query.QueryVariables, files: query.SelectedFilePaths}
+		finalCommand, workingDirectory, missing := template.resolve(commandInterpreter)
+		if missing != "" {
+			if query.Type == plugin.QueryTypeSelection {
+				continue
+			}
+			results = append(results, plugin.QueryResult{
+				Title: cmd.Alias, SubTitle: fmt.Sprintf(s.api.GetTranslation(ctx, "plugin_shell_variable_unavailable"), missing),
+				Icon: shellIcon, Actions: []plugin.QueryResultAction{s.buildEditCommandAction(savedCommandData), s.buildDeleteConfiguredCommandAction(savedCommandData)},
+			})
+			continue
+		}
+		contextData := shellContextData{
+			Title: cmd.Alias, Command: finalCommand, Interpreter: commandInterpreter,
+			WorkingDirectory: workingDirectory, Background: cmd.Silent,
+		}
+		subtitle := s.buildCommandLastRunSubtitle(ctx, cmd.Alias, commandInterpreter, workingDirectory)
 
 		// Build actions based on Silent option
 		var actions []plugin.QueryResultAction
@@ -1606,7 +1655,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 					Name:                   "i18n:plugin_shell_execute_background",
 					Icon:                   icons.Get(icons.ActionOpen),
 					PreventHideAfterAction: false,
-					ContextData:            s.buildActionContextData("", "", finalCommand, commandInterpreter, cmd.Alias, cmd.WorkingDirectory),
+					ContextData:            s.buildActionContextData("", "", finalCommand, commandInterpreter, cmd.Alias, workingDirectory),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						currentData := shellContextDataFromActionContext(actionContext, contextData)
 						util.Go(ctx, "execute shell command in background", func() {
@@ -1623,7 +1672,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 					Name:                   "i18n:plugin_shell_execute",
 					Icon:                   icons.Get(icons.ActionExecute),
 					PreventHideAfterAction: true,
-					ContextData:            s.buildActionContextData("", "", finalCommand, commandInterpreter, cmd.Alias, cmd.WorkingDirectory),
+					ContextData:            s.buildActionContextData("", "", finalCommand, commandInterpreter, cmd.Alias, workingDirectory),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						if s.stopSessionByResultID(ctx, actionContext.ResultId) {
 							return
@@ -1640,7 +1689,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 					Icon:                   icons.Get(icons.ActionOpen),
 					PreventHideAfterAction: false,
 					Hotkey:                 util.PrimaryHotkey("enter"),
-					ContextData:            s.buildActionContextData("", "", finalCommand, commandInterpreter, cmd.Alias, cmd.WorkingDirectory),
+					ContextData:            s.buildActionContextData("", "", finalCommand, commandInterpreter, cmd.Alias, workingDirectory),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						currentData := shellContextDataFromActionContext(actionContext, contextData)
 						util.Go(ctx, "execute shell command in background", func() {
@@ -1651,14 +1700,14 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 			}
 		}
 		actions = s.appendExecuteAsAdministratorAction(actions, contextData)
-		actions = append(actions, s.buildOpenInSystemTerminalAction(contextData), s.buildEditCommandAction(savedCommandData), s.buildDeleteConfiguredCommandAction(savedCommandData), s.buildRunWithInterpreterAction(contextData))
+		actions = append(actions, s.buildOpenInSystemTerminalAction(contextData), s.buildEditCommandAction(savedCommandData), s.buildDeleteConfiguredCommandAction(savedCommandData), s.buildRunWithInterpreterAction(contextData, &template))
 
 		result := plugin.QueryResult{
 			Title:       cmd.Alias,
 			SubTitle:    subtitle,
 			Icon:        shellIcon,
 			Score:       100 + int64(len(commands)-commandIndex),
-			IdentityKey: savedCommandIdentityKey(cmd.Alias, commandInterpreter, strings.TrimSpace(cmd.WorkingDirectory)),
+			IdentityKey: savedCommandIdentityKey(cmd.Alias, commandInterpreter, savedCommandData.WorkingDirectory),
 			Preview: plugin.WoxPreview{
 				PreviewType:    plugin.WoxPreviewTypeTerminal,
 				PreviewData:    s.buildTerminalPreviewData("", finalCommand, "idle"),
@@ -1671,7 +1720,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 			result.Group = "i18n:plugin_shell_commands"
 			result.GroupScore = 100
 		} else {
-			result.Tails = s.buildGlobalCommandTails(ctx, commandInterpreter, strings.TrimSpace(cmd.WorkingDirectory), cmd.Silent)
+			result.Tails = s.buildGlobalCommandTails(ctx, commandInterpreter, workingDirectory, cmd.Silent)
 		}
 		results = append(results, result)
 	}
@@ -2122,6 +2171,7 @@ func (s *ShellPlugin) buildActionContextDataForCommand(data shellContextData) ma
 	contextData := s.buildActionContextData("", data.HistoryID, data.Command, data.Interpreter, data.Title, data.WorkingDirectory)
 	if data.IsSavedCommand {
 		contextData[shellActionCommandIndexKey] = strconv.Itoa(data.SavedCommandIndex)
+		contextData[shellFormShowInSelectionKey] = strconv.FormatBool(data.ShowInSelection)
 	}
 	return contextData
 }

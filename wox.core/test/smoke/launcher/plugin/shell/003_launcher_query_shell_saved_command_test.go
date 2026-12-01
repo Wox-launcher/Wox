@@ -18,7 +18,7 @@ import (
 func Test003LauncherQueryShellSavedCommand(t *testing.T) {
 	const (
 		alias           = "woxsmokesaved"
-		commandTemplate = "echo {query}"
+		commandTemplate = "echo {wox:query}"
 		argument        = "wox-shell-saved-output"
 	)
 
