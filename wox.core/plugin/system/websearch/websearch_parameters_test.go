@@ -170,8 +170,20 @@ func TestWebSearchLegacyFallback(t *testing.T) {
 	if got := p.searchResult(ctx, search, map[string]string{}, nil, nil); len(got.Actions) != 0 {
 		t.Fatal("missing context can open URL")
 	}
-	encoded, _ := json.Marshal(plugin.RegisterTriggerKeywordOption{Keyword: "g", QueryVariables: []string{plugin.QueryVariableSelectedText}})
+	encoded, _ := json.Marshal(plugin.RegisterTriggerKeywordOption{Keyword: "g", QueryVariables: []string{plugin.QueryVariableClipboardText}})
 	if strings.Contains(string(encoded), "QueryVariables") {
 		t.Fatal("core context requirement leaked into public API")
+	}
+	triggerAPI := &webSearchTriggerTestAPI{}
+	triggerPlugin := &WebSearchPlugin{
+		api: triggerAPI,
+		webSearches: []webSearch{{
+			Keyword: "g",
+			Urls:    []string{"https://example.com/?q={wox:selected_text}&clip={wox:clipboard_text}"},
+		}},
+	}
+	triggerPlugin.registerTriggerKeywords(ctx)
+	if got := triggerAPI.queryVariables["g"]; !slices.Equal(got, []string{plugin.QueryVariableClipboardText}) {
+		t.Fatalf("registered trigger query variables = %v, want [%s]", got, plugin.QueryVariableClipboardText)
 	}
 }

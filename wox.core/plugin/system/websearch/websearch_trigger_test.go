@@ -10,8 +10,9 @@ import (
 
 type webSearchTriggerTestAPI struct {
 	plugin.API
-	keywords []string
-	debounce map[string]int
+	keywords       []string
+	debounce       map[string]int
+	queryVariables map[string][]plugin.QueryVariable
 }
 
 func (a *webSearchTriggerTestAPI) RegisterTriggerKeyword(_ context.Context, option plugin.RegisterTriggerKeywordOption) plugin.RegisterTriggerKeywordResult {
@@ -28,6 +29,10 @@ func (a *webSearchTriggerTestAPI) RegisterTriggerKeyword(_ context.Context, opti
 		}
 		a.debounce[keyword] = *option.DebounceMs
 	}
+	if a.queryVariables == nil {
+		a.queryVariables = make(map[string][]plugin.QueryVariable)
+	}
+	a.queryVariables[keyword] = slices.Clone(option.QueryVariables)
 	return plugin.RegisterTriggerKeywordResult{Success: true}
 }
 

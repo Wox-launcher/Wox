@@ -389,7 +389,7 @@ func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
 			}
 			parameterSets[search.Keyword] = names
 			for _, variable := range search.queryVariables() {
-				if !slices.Contains(variableSets[search.Keyword], variable) {
+				if variable == plugin.QueryVariableClipboardText && !slices.Contains(variableSets[search.Keyword], variable) {
 					variableSets[search.Keyword] = append(variableSets[search.Keyword], variable)
 				}
 			}

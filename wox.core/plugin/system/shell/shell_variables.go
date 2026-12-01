@@ -15,6 +15,10 @@ var shellContextVariables = []plugin.QueryVariable{
 	plugin.QueryVariableActiveBrowserUrl, plugin.QueryVariableFileExplorerPath,
 }
 
+var shellPreActivationVariables = []plugin.QueryVariable{
+	plugin.QueryVariableClipboardText, plugin.QueryVariableActiveBrowserUrl, plugin.QueryVariableFileExplorerPath,
+}
+
 // RequestedQueryVariables lets the launcher skip source application reads for unused variables.
 func (s *ShellPlugin) RequestedQueryVariables() []plugin.QueryVariable {
 	variables, _ := s.requestedVariables.Load().([]plugin.QueryVariable)
@@ -28,7 +32,7 @@ func (s *ShellPlugin) refreshRequestedVariables(ctx context.Context) {
 	defer s.variableRefreshMu.Unlock()
 	commands := s.loadCommands(ctx)
 	var requested []plugin.QueryVariable
-	for _, token := range shellContextVariables {
+	for _, token := range shellPreActivationVariables {
 		for _, cmd := range commands {
 			if !cmd.Disabled && (strings.Contains(cmd.Command, token) || token == plugin.QueryVariableFileExplorerPath && strings.Contains(cmd.WorkingDirectory, token)) {
 				requested = append(requested, token)
