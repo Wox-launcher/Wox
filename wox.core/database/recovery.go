@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/mattn/go-sqlite3"
 	"gorm.io/gorm"
@@ -115,7 +116,7 @@ func prepareRecovery(ctx context.Context, path, backupRoot, stage string) error 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		util.GetLogger().Warn(ctx, fmt.Sprintf("database salvage unavailable: %v", err))
+		util.GetLogger().Warn(ctx, "database salvage unavailable: "+diagnostic.ErrorKind(err))
 		backup, err := LatestHealthyBackup(ctx, backupRoot)
 		if err != nil {
 			return err
@@ -177,7 +178,7 @@ func finishRecovery(ctx context.Context, path, backupRoot, stage string, event R
 	if err := writeRecoveryEvent(event.QuarantineDir, event); err != nil {
 		return err
 	}
-	util.GetLogger().Warn(ctx, fmt.Sprintf("database recovery %s, original files in %s", event.Mode, event.QuarantineDir))
+	util.GetLogger().Warn(ctx, fmt.Sprintf("database recovery %s, original files in %s", event.Mode, diagnostic.PathKind(event.QuarantineDir)))
 	return os.RemoveAll(stage)
 }
 

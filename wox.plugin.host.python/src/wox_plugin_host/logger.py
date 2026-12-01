@@ -9,7 +9,13 @@ PLUGIN_JSONRPC_TYPE_SYSTEM_LOG = "WOX_JSONRPC_SYSTEM_LOG"
 def update_log_directory(log_directory: str) -> None:
     """Update the log directory for the logger"""
     logger.remove()
-    logger.add(f"{log_directory}/python.log", format="{time:YYYY-MM-DD HH:mm:ss.SSS} {message}")
+    logger.add(
+        f"{log_directory}/python.log",
+        level="INFO",
+        rotation="5 MB",
+        retention=2,
+        format="{time:YYYY-MM-DD HH:mm:ss.SSS} {message}",
+    )
 
 
 async def log(trace_id: str, level: str, msg: str) -> None:
@@ -29,7 +35,7 @@ async def log(trace_id: str, level: str, msg: str) -> None:
                 )
             )
         except Exception as e:
-            logger.error(f"Failed to send log message through websocket: {e}")
+            logger.error(f"Failed to send log message through websocket: {type(e).__name__}")
 
 
 async def debug(trace_id: str, msg: str) -> None:

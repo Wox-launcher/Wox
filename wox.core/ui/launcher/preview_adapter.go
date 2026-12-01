@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"log"
 	"math"
 	"net/url"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	woxwidget "wox/ui/widget"
 	"wox/ui/woxview"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // buildPreview resolves controller-owned preview state into a pure preview view.
@@ -207,7 +207,7 @@ func (a *App) buildWoxViewPreview(result queryResult, key string, preview queryP
 		OnOpenLink: func(target string) {
 			if a.window != nil {
 				if err := a.window.OpenExternalURL(target); err != nil {
-					util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open WoxView preview link: %v", err))
+					util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open WoxView preview link failed: %s", diagnostic.ErrorKind(err)))
 				}
 			}
 		},
@@ -335,7 +335,7 @@ func (a *previewController) markdownPropsWithDocument(id string, document woxcom
 		},
 		OnOpenLink: func(target string) {
 			if err := a.window().OpenExternalURL(target); err != nil {
-				log.Printf("open Markdown preview link: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "open Markdown preview link failed: "+diagnostic.ErrorKind(err))
 			}
 		},
 	}
@@ -613,7 +613,7 @@ func (a *previewController) openPreviewImageOverlay(image woxImage) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := a.services.ShowPreviewImage(ctx, a.sessionID, common.WoxImage{ImageType: image.ImageType, ImageData: image.ImageData}); err != nil {
-			log.Printf("open preview image overlay: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "open preview image overlay failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

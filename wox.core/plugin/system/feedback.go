@@ -15,6 +15,7 @@ import (
 	"wox/ui"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -161,7 +162,7 @@ func feedbackRestartArgs(debugMode, disablePlugins bool) []string {
 func (p *FeedbackPlugin) restart(ctx context.Context, debugMode, disablePlugins bool) {
 	util.GetLogger().Info(ctx, fmt.Sprintf("restarting diagnostic session: debugMode=%t thirdPartyPluginsDisabled=%t", debugMode, disablePlugins))
 	if err := supervisor.GetManager().StartSupervisorDetached(ctx, true, feedbackRestartArgs(debugMode, disablePlugins)...); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restart Wox: %s", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restart Wox: %s", diagnostic.ErrorKind(err)))
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_restart_failed"), err.Error())})
 		return
 	}
@@ -325,7 +326,7 @@ func (p *FeedbackPlugin) buildCrashIncidentActions(incident supervisor.CrashInci
 					return
 				}
 				if err := shell.OpenFileInFolder(incident.ReportPath); err != nil {
-					util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open crash report package: %s", err.Error()))
+					util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open crash report package: %s", diagnostic.ErrorKind(err)))
 				}
 			},
 		},
@@ -400,27 +401,27 @@ func (p *FeedbackPlugin) exportDiagnostics(ctx context.Context, incident *superv
 // openGitHubThenRevealFile opens the issue page first so Explorer is not covered by the browser.
 func (p *FeedbackPlugin) openGitHubThenRevealFile(ctx context.Context, issueURL, filePath string) {
 	if err := shell.Open(issueURL); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open GitHub issue page: %s", err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open GitHub issue page: %s", diagnostic.ErrorKind(err)))
 	} else {
 		time.Sleep(500 * time.Millisecond)
 	}
 	if err := shell.OpenFileInFolder(filePath); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to reveal exported file: %s", err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to reveal exported file: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
 func (p *FeedbackPlugin) openFeatureRequest(ctx context.Context) {
 	if err := shell.Open(githubIssueURL(feedbackFeatureTemplate, feedbackFeatureTitlePrefix, updater.CURRENT_VERSION)); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open GitHub feature request page: %s", err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open GitHub feature request page: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
 func (p *FeedbackPlugin) clearLogs(ctx context.Context) {
-	// The supervisor retains this handle for child output; deleting it also
-	// disconnects that output from diagnostic exports on platforms that allow unlink.
+	// The supervisor retains this handle for child output; ClearHistory truncates it in place.
 	if err := util.GetLogger().ClearHistory(filepath.Base(supervisor.GetManager().SupervisorLogPath())); err != nil {
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_notify_clear_failed"), err.Error())})
 		return
 	}
+	supervisor.GetManager().ClearBreadcrumbs()
 	p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: p.api.GetTranslation(ctx, "plugin_feedback_notify_logs_cleared")})
 }

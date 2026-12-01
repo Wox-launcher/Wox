@@ -3,7 +3,6 @@ package launcher
 import (
 	"context"
 	"fmt"
-	"log"
 	"runtime"
 	"slices"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -397,11 +397,11 @@ func actionPanelUnfilteredIndices(entries []actionPanelEntry) []int {
 // filtered list, or a group divider appearing, cannot move the filter field.
 func actionPanelFloatingPlacement(left, windowHeight, queryHeight, toolbarHeight, panelWidth, panelHeight, bottomOffset float32) (launcherview.LauncherFloatingView, woxui.Rect) {
 	return launcherview.LauncherFloatingView{
-		Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
-	}, woxui.Rect{
-		X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
-		Width: panelWidth, Height: panelHeight,
-	}
+			Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
+		}, woxui.Rect{
+			X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
+			Width: panelWidth, Height: panelHeight,
+		}
 }
 
 // buildActionPanel resolves action labels and icons before delegating to the pure panel view.
@@ -946,23 +946,23 @@ func (a *App) activateAction(resultIndex, actionIndex int) {
 		return
 	}
 	if action.Type == "local" {
-		log.Printf("Go UI local action %q is not implemented yet", action.ID)
+		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("Go UI local action %q is not implemented yet", action.ID))
 		return
 	}
 	util.Go(a.lifecycleCtx, "execute result action", func() {
 		if err := a.services.ExecuteAction(context.Background(), a.sessionID, result.QueryID, result.ID, action.ID); err != nil {
-			log.Printf("execute result action: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "execute result action failed: "+diagnostic.ErrorKind(err))
 			return
 		}
 		if err := a.runOnUI("finish result action", func() {
 			a.actions.hideActionPanel()
 			if !action.PreventHideAfterAction {
 				if err := a.hideWindow(true); err != nil {
-					log.Printf("hide launcher after action: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "hide launcher after action failed: "+diagnostic.ErrorKind(err))
 				}
 			}
 		}); err != nil {
-			log.Printf("dispatch result action completion: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch result action completion failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -999,7 +999,7 @@ func (a *App) notifyQueryBoxFocus() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := a.services.QueryBoxFocused(ctx, a.sessionID); err != nil {
-			log.Printf("notify query box focus: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "notify query box focus failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

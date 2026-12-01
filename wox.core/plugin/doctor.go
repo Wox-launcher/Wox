@@ -13,6 +13,7 @@ import (
 	"wox/setting"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/hotkey"
 	"wox/util/permission"
 	"wox/util/shell"
@@ -66,7 +67,7 @@ func RunDoctorChecks(ctx context.Context) []DoctorCheckResult {
 	if util.IsMacOS() {
 		permissionStatus, err := permission.ProbeMacOSPermissionStatus(ctx)
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to run isolated macOS permission probe for Doctor: %s", err.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to run isolated macOS permission probe for Doctor: %s", diagnostic.ErrorKind(err)))
 			permissionStatus = permission.GetMacOSPermissionStatusDirect(ctx)
 		}
 		hasAccessibility := permissionStatus.Accessibility == permission.MacOSPermissionGranted
@@ -326,7 +327,7 @@ func checkDatabaseHealth(ctx context.Context) DoctorCheckResult {
 
 			result, err := database.RecoverDatabase(ctx)
 			if err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("database repair failed: %v", err))
+				util.GetLogger().Error(ctx, fmt.Sprintf("database repair failed: %s", diagnostic.ErrorKind(err)))
 				if result.RecoveredPath != "" && !result.Swapped {
 					msg := fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_doctor_database_repair_manual"), result.RecoveredPath)
 					GetPluginManager().GetUI().ShowToast(ctx, databaseRecoveryManualNotify(msg, result.RecoveredPath))
@@ -390,7 +391,7 @@ func databaseRecoveryManualNotify(message, path string) common.ToastMsg {
 	if strings.TrimSpace(path) != "" {
 		notice.Action = &common.ToastAction{Name: "i18n:ui_toolbar_show_recovered_file", Action: func(ctx context.Context) {
 			if err := shell.OpenFileInFolder(path); err != nil {
-				util.GetLogger().Error(ctx, "open recovered database folder: "+err.Error())
+				util.GetLogger().Error(ctx, "open recovered database folder: "+diagnostic.ErrorKind(err))
 			}
 		}}
 	}

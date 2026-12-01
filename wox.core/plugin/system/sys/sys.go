@@ -22,6 +22,7 @@ import (
 	"wox/updater"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/fuzzymatch"
 	"wox/util/notifier"
 	"wox/util/overlay/confettioverlay"
@@ -148,7 +149,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			Aliases: []string{"confetti", "celebrate", "party", "撒花", "庆祝"},
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := confettioverlay.Show(); err != nil {
-					r.api.Log(ctx, plugin.LogLevelError, "failed to show confetti: "+err.Error())
+					r.api.Log(ctx, plugin.LogLevelError, "failed to show confetti: "+diagnostic.ErrorKind(err))
 				}
 			},
 		},
@@ -180,7 +181,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := ui.GetUIManager().RestartApp(ctx); err != nil {
-					util.GetLogger().Error(ctx, fmt.Sprintf("failed to restart Wox: %s", err))
+					util.GetLogger().Error(ctx, fmt.Sprintf("failed to restart Wox: %s", diagnostic.ErrorKind(err)))
 					r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(r.api.GetTranslation(ctx, "plugin_sys_restart_wox_failed"), err.Error())})
 					return
 				}
@@ -235,7 +236,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			ActionIcon: icons.Get(icons.ActionCopy),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := clipboard.WriteText(updater.CURRENT_VERSION); err != nil {
-					r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy Wox version: %s", err.Error()))
+					r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy Wox version: %s", diagnostic.ErrorKind(err)))
 				}
 			},
 		},
@@ -461,7 +462,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 				if _, err := os.Stat(cacheDirectory); err == nil {
 					removeErr := os.RemoveAll(cacheDirectory)
 					if removeErr != nil {
-						r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to remove cache directory: %s", removeErr.Error()))
+						r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to remove cache directory: %s", diagnostic.ErrorKind(removeErr)))
 						r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_sys_clear_cache_failed"})
 						return
 					}
@@ -654,14 +655,14 @@ func (r *SysPlugin) buildDevCommands() []SysCommand {
 				cpuProfPath := path.Join(util.GetLocation().GetWoxDataDirectory(), "cpu.prof")
 				f, err := os.Create(cpuProfPath)
 				if err != nil {
-					util.GetLogger().Info(ctx, "failed to create cpu profile file: "+err.Error())
+					util.GetLogger().Info(ctx, "failed to create cpu profile file: "+diagnostic.ErrorKind(err))
 					return
 				}
 
 				util.GetLogger().Info(ctx, "start cpu profile")
 				profileErr := pprof.StartCPUProfile(f)
 				if profileErr != nil {
-					util.GetLogger().Info(ctx, "failed to start cpu profile: "+profileErr.Error())
+					util.GetLogger().Info(ctx, "failed to start cpu profile: "+diagnostic.ErrorKind(profileErr))
 					return
 				}
 
@@ -1086,7 +1087,7 @@ func (r *SysPlugin) executeConfirmedSystemCommand(ctx context.Context, commandID
 	}
 
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, diagnostic.ErrorKind(err)))
 		r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 		return
 	}
@@ -1095,7 +1096,7 @@ func (r *SysPlugin) executeConfirmedSystemCommand(ctx context.Context, commandID
 func (r *SysPlugin) runSystemAction(ctx context.Context, commandID string, action func() (*exec.Cmd, error)) {
 	_, err := action()
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, diagnostic.ErrorKind(err)))
 		r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 	}
 }

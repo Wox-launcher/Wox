@@ -11,6 +11,7 @@ import (
 	"wox/common/icons"
 	"wox/database"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"gorm.io/gorm"
 )
@@ -157,7 +158,7 @@ func (m *AttentionManager) Push(ctx context.Context, source AttentionPluginSourc
 	}
 
 	if cleanupErr := m.Cleanup(ctx); cleanupErr != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to cleanup attention items: %v", cleanupErr))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to cleanup attention items: %s", diagnostic.ErrorKind(cleanupErr)))
 	}
 
 	return saved, nil

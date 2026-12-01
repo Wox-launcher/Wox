@@ -16,6 +16,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type cloudAccountStatus struct {
@@ -191,7 +192,7 @@ func (c *cloudSettingsController) ensureCloudBillingPlan() {
 // reloadCloudBillingPlan fetches display pricing independently so it cannot delay local sync status.
 func (c *cloudSettingsController) reloadCloudBillingPlan() {
 	if err := c.ReloadBillingPlan(context.Background(), c.services, c.sessionID); err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to load cloud billing plan: %v", err))
+		util.GetLogger().Warn(context.Background(), "failed to load cloud billing plan: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -279,7 +280,7 @@ func (c *cloudSettingsController) openCloudBilling() {
 func (c *cloudSettingsController) openCloudSupportEmail() {
 	subject := url.QueryEscape(c.language.translate("i18n:ui_cloud_sync_billing_help_email_subject"))
 	if err := c.settings.settingsNativeWindow().OpenExternalURL("mailto:billing@woxlauncher.com?subject=" + subject); err != nil {
-		util.GetLogger().Error(context.Background(), "failed to open cloud support email: "+err.Error())
+		util.GetLogger().Error(context.Background(), "failed to open cloud support email: "+diagnostic.ErrorKind(err))
 	}
 }
 

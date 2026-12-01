@@ -14,6 +14,7 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -156,7 +157,7 @@ func (c *omarchyGuardCache) kick(ctx context.Context) {
 	util.Go(ctx, "refresh omarchy menu guards", func() {
 		results, err := c.evaluate(context.Background(), script)
 		if err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("omarchy menu guards: %v", err))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("omarchy menu guards: %s", diagnostic.ErrorKind(err)))
 		} else if c.state != nil {
 			c.state.replace(results)
 		}

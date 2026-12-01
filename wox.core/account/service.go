@@ -17,6 +17,7 @@ import (
 	"wox/database"
 	"wox/network"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"gorm.io/gorm"
 )
@@ -394,7 +395,7 @@ func (s *Service) runTokenRefreshLoop(ctx context.Context) {
 			continue
 		}
 		if _, err := s.RefreshAccessToken(ctx); err != nil && !network.IsOffline() {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to refresh account token: %v", err))
+			util.GetLogger().Warn(ctx, "failed to refresh account token: "+diagnostic.ErrorKind(err))
 			s.waitTokenRefreshRetry(ctx)
 		}
 	}
@@ -539,7 +540,7 @@ func (s *Service) saveState(ctx context.Context, user User, syncEnabled bool, se
 func (s *Service) loadState(ctx context.Context) database.AccountState {
 	state, err := loadAccountState(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to load account state: %v", err))
+		util.GetLogger().Warn(ctx, "failed to load account state: "+diagnostic.ErrorKind(err))
 		return database.AccountState{ID: accountStateID}
 	}
 	return state

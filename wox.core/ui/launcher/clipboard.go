@@ -9,6 +9,7 @@ import (
 	"wox/ui/launcher/component"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/imageencode"
 )
 
@@ -93,7 +94,7 @@ func (a *App) pasteQueryClipboardImage() {
 	ctx := a.lifecycleCtx
 	snapshot, err := clipboard.ReadImageSnapshot()
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("read query clipboard image: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("read query clipboard image failed: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	if snapshot == nil {
@@ -105,7 +106,7 @@ func (a *App) pasteQueryClipboardImage() {
 	util.Go(ctx, "prepare pasted query image", func() {
 		path, err := saveQueryClipboardImage(snapshot)
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("save query clipboard image: %v", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("save query clipboard image failed: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		used := false
@@ -118,7 +119,7 @@ func (a *App) pasteQueryClipboardImage() {
 			used = true
 			a.handleLauncherSelectionFileDrop([]string{path})
 		}); err != nil {
-			util.GetLogger().Warn(ctx, err.Error())
+			util.GetLogger().Warn(ctx, "apply pasted query image failed: "+diagnostic.ErrorKind(err))
 		}
 		if !used {
 			_ = os.Remove(path)

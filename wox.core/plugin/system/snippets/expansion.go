@@ -11,6 +11,7 @@ import (
 
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 )
 
 var (
@@ -147,7 +148,7 @@ func (s *expansion) run(ctx context.Context, work replacement) {
 	if err := s.backend.replace(ctx, work.target, work.deletes, text, replacementChecks{
 		valid: valid, current: current, applied: applied, trigger: work.record.Keyword,
 	}); err != nil {
-		util.GetLogger().Warn(ctx, "snippet expansion cancelled: "+err.Error())
+		util.GetLogger().Warn(ctx, "snippet expansion cancelled: "+diagnostic.ErrorKind(err))
 		return
 	}
 	applied()

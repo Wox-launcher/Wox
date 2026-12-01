@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type ArtifactRecoveryKind string
@@ -27,14 +28,14 @@ func artifactRecoveryPath(kind ArtifactRecoveryKind) string {
 
 // recordArtifactRecovery retains one timestamp per outcome without persisting plugin content.
 func recordArtifactRecovery(ctx context.Context, kind ArtifactRecoveryKind, tx artifactUpgrade) {
-	util.GetLogger().Warn(ctx, fmt.Sprintf("plugin artifact recovery %s plugin=%s oldVersion=%s", kind, tx.PluginID, tx.OldVersion))
+	util.GetLogger().Warn(ctx, fmt.Sprintf("plugin artifact recovery %s oldVersion=%s", kind, tx.OldVersion))
 	path := artifactRecoveryPath(kind)
 	err := os.MkdirAll(filepath.Dir(path), 0700)
 	if err == nil {
 		err = os.WriteFile(path, []byte(strconv.FormatInt(util.GetSystemTimestamp(), 10)), 0600)
 	}
 	if err != nil {
-		util.GetLogger().Warn(ctx, "save plugin recovery diagnostic: "+err.Error())
+		util.GetLogger().Warn(ctx, "save plugin recovery diagnostic: "+diagnostic.ErrorKind(err))
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 
 	"github.com/samber/lo"
@@ -90,7 +91,7 @@ func (r *UrlPlugin) loadRecentUrls(ctx context.Context) []UrlHistory {
 	var urls []UrlHistory
 	err := json.Unmarshal([]byte(urlsJson), &urls)
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("load recent urls error: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("load recent urls error: %s", diagnostic.ErrorKind(err)))
 		return []UrlHistory{}
 	}
 
@@ -125,7 +126,7 @@ func (r *UrlPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 						Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 							openErr := shell.Open(history.Url)
 							if openErr != nil {
-								r.api.Log(ctx, "Error opening URL", openErr.Error())
+								r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening URL: %s", diagnostic.ErrorKind(openErr)))
 							}
 						},
 					},
@@ -166,7 +167,7 @@ func (r *UrlPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						openErr := shell.Open(normalizedURL)
 						if openErr != nil {
-							r.api.Log(ctx, "Error opening URL", openErr.Error())
+							r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening URL: %s", diagnostic.ErrorKind(openErr)))
 						} else {
 							util.Go(ctx, "saveRecentUrl", func() {
 								r.saveRecentUrl(ctx, normalizedURL)
@@ -183,7 +184,7 @@ func (r *UrlPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 func (r *UrlPlugin) saveRecentUrl(ctx context.Context, url string) {
 	icon, err := GetWebsiteIconWithCache(ctx, url)
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", diagnostic.ErrorKind(err)))
 		icon = urlIcon
 	}
 
@@ -196,7 +197,7 @@ func (r *UrlPlugin) saveRecentUrl(ctx context.Context, url string) {
 			title = string(body[titleStart+7 : titleEnd])
 		}
 	} else {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url title error: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url title error: %s", diagnostic.ErrorKind(err)))
 	}
 
 	newHistory := UrlHistory{
@@ -213,7 +214,7 @@ func (r *UrlPlugin) saveRecentUrl(ctx context.Context, url string) {
 
 	urlsJson, err := json.Marshal(r.recentUrls)
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("save url setting error: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("save url setting error: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -241,7 +242,7 @@ func (r *UrlPlugin) removeRecentUrl(ctx context.Context, url string) {
 
 	urlsJson, err := json.Marshal(r.recentUrls)
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("save url setting error: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("save url setting error: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -261,7 +262,7 @@ func (r *UrlPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData
 	if !mruData.Icon.IsValid() {
 		icon, err := GetWebsiteIconWithCache(ctx, url)
 		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", diagnostic.ErrorKind(err)))
 			icon = urlIcon
 		}
 		mruData.Icon = icon
@@ -296,7 +297,7 @@ func (r *UrlPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					openErr := shell.Open(url)
 					if openErr != nil {
-						r.api.Log(ctx, "Error opening URL", openErr.Error())
+						r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening URL: %s", diagnostic.ErrorKind(openErr)))
 					}
 				},
 			},
@@ -320,7 +321,7 @@ func (r *UrlPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					openErr := shell.Open(url)
 					if openErr != nil {
-						r.api.Log(ctx, "Error opening URL", openErr.Error())
+						r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening URL: %s", diagnostic.ErrorKind(openErr)))
 					} else {
 						util.Go(ctx, "saveRecentUrl", func() {
 							r.saveRecentUrl(ctx, url)

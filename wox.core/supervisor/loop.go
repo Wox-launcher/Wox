@@ -50,7 +50,7 @@ func (m *Manager) StartSupervisorDetached(ctx context.Context, waitParent bool, 
 	cmd.Env = append(os.Environ(), controlAddressEnv+"="+address)
 	cmd.Dir = executableDirectory(executable)
 	hideWindow(cmd)
-	logFile, openErr := os.OpenFile(m.SupervisorLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	logFile, openErr := os.OpenFile(m.SupervisorLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if openErr == nil {
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
@@ -75,7 +75,8 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 	if err := m.EnsureDirectories(); err != nil {
 		return 1
 	}
-	logFile, err := os.OpenFile(m.SupervisorLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	trimSupervisorLogIfOversized(m.SupervisorLogPath())
+	logFile, err := os.OpenFile(m.SupervisorLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return 1
 	}
@@ -218,6 +219,14 @@ func forwardedProcessArgs(args []string) []string {
 		}
 	}
 	return forwarded
+}
+
+const supervisorLogMaxBytes = 5 * 1024 * 1024
+
+func trimSupervisorLogIfOversized(path string) {
+	if info, err := os.Stat(path); err == nil && info.Size() > supervisorLogMaxBytes {
+		_ = os.Truncate(path, 0)
+	}
 }
 
 func executableDirectory(executable string) string {

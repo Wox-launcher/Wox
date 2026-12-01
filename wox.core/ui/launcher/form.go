@@ -3,12 +3,13 @@ package launcher
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -350,7 +351,7 @@ func (a *formActionController) submitFormAction() {
 	a.stopHotkeyRecording()
 	a.form = nil
 	if err := a.services.SubmitFormAction(context.Background(), a.sessionID, state.queryID, state.resultID, state.action.ID, values); err != nil {
-		log.Printf("submit form action: %v", err)
+		util.GetLogger().Warn(context.Background(), "submit form action failed: "+diagnostic.ErrorKind(err))
 	}
 	a.restoreQueryTextInput()
 	_ = a.applyWindowBounds()

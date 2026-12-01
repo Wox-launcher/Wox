@@ -435,7 +435,7 @@ func RestoreUserDataDirectory(ctx context.Context, backupPath string, userDataDi
 		return fmt.Errorf("backup path and user data directory are the same")
 	}
 	if _, statErr := os.Stat(backupPath); statErr != nil {
-		logRestore(ctx, fmt.Sprintf("failed to stat backup directory: %s", statErr.Error()))
+		logRestore(ctx, "failed to stat backup directory: "+diagnostic.ErrorKind(statErr))
 		return statErr
 	}
 	var marker Backup
@@ -469,12 +469,12 @@ func RestoreUserDataDirectory(ctx context.Context, backupPath string, userDataDi
 		candidate := fmt.Sprintf("%s.before_restore_%d", userDataDir, util.GetSystemTimestamp())
 		userDataBackupDir = ensureUniquePath(candidate)
 		if renameErr := renameForRestore(userDataDir, userDataBackupDir); renameErr != nil {
-			logRestore(ctx, fmt.Sprintf("failed to rename user data directory: %s", renameErr.Error()))
+			logRestore(ctx, "failed to rename user data directory: "+diagnostic.ErrorKind(renameErr))
 			return renameErr
 		}
-		logRestore(ctx, fmt.Sprintf("user data directory renamed to: %s", userDataBackupDir))
+		logRestore(ctx, fmt.Sprintf("user data directory renamed to backup (%s)", diagnostic.PathKind(userDataBackupDir)))
 	} else if !os.IsNotExist(statErr) {
-		logRestore(ctx, fmt.Sprintf("failed to stat user data directory: %s", statErr.Error()))
+		logRestore(ctx, "failed to stat user data directory: "+diagnostic.ErrorKind(statErr))
 		return statErr
 	}
 

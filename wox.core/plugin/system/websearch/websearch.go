@@ -18,6 +18,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/browser"
+	"wox/util/diagnostic"
 	"wox/util/selection"
 	"wox/util/websiteicon"
 )
@@ -378,12 +379,12 @@ func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
 		if !search.Disabled {
 			names, err := search.parameters()
 			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search %q: %v", search.Keyword, err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search configuration: %s", diagnostic.ErrorKind(err)))
 				continue
 			}
 			// A keyword has one hint. Entries sharing it must agree on input names and order.
 			if previous, exists := parameterSets[search.Keyword]; exists && !slices.Equal(previous, names) {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("web searches sharing keyword %q have different parameters", search.Keyword))
+				util.GetLogger().Warn(ctx, "web searches sharing a trigger keyword have different parameters")
 				continue
 			}
 			parameterSets[search.Keyword] = names
@@ -403,7 +404,7 @@ func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
 			if search.triggerRegistered {
 				keywords = append(keywords, search.Keyword)
 			} else {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to register web search trigger keyword %q: invalid or already occupied", search.Keyword))
+				util.GetLogger().Warn(ctx, "failed to register web search trigger keyword: invalid or already occupied")
 			}
 		}
 	}

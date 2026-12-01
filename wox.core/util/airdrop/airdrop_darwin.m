@@ -21,6 +21,6 @@ void sendFilesViaAirDrop(const char **filePaths, int count) {
             NSLog(@"Unable to create sharing service or no valid files to share.");
         }
     } @catch (NSException *exception) {
-        NSLog(@"Exception in sendFilesViaAirDrop: %@", exception);
+        NSLog(@"Exception in sendFilesViaAirDrop: %@", [exception name]);
     }
 }

@@ -12,6 +12,7 @@ import (
 	chatview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type chatProjectServices interface {
@@ -48,7 +49,7 @@ func (a *chatController) refreshChatProjectSkills() {
 	util.Go(a.lifecycleCtx, "discover project skills", func() {
 		skills, err := service.ChatProjectSkills(a.lifecycleCtx, a.sessionID, id)
 		if err != nil {
-			util.GetLogger().Warn(a.lifecycleCtx, "discover project skills: "+err.Error())
+			util.GetLogger().Warn(a.lifecycleCtx, "discover project skills failed: "+diagnostic.ErrorKind(err))
 		}
 		a.runOnUI("apply project skills", func() {
 			if a.chatPreview != state || state.chat.ProjectID != id || state.projectSkillsRevision != revision {

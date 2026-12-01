@@ -3,7 +3,6 @@ package launcher
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"math"
 	"strings"
 	"unicode/utf8"
@@ -15,6 +14,7 @@ import (
 	woxwidget "wox/ui/widget"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -198,7 +198,7 @@ func (a *terminalController) reconcileTerminalSubscription() {
 	}
 	if a.terminalSubscribed != "" {
 		if err := a.services.UnsubscribeTerminal(context.Background(), a.sessionID, a.terminalSubscribed); err != nil {
-			log.Printf("unsubscribe terminal session: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "unsubscribe terminal session failed: "+diagnostic.ErrorKind(err))
 			return
 		}
 		a.terminalSubscribed = ""
@@ -209,7 +209,7 @@ func (a *terminalController) reconcileTerminalSubscription() {
 		return
 	}
 	if _, err := a.services.SubscribeTerminal(context.Background(), a.sessionID, desiredSessionID, -1); err != nil {
-		log.Printf("subscribe terminal session: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "subscribe terminal session failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	a.terminalSubscribed = desiredSessionID
@@ -369,10 +369,10 @@ func (a *terminalController) requestTerminalHistory(sessionID string, cursor int
 		}
 		_ = a.window().Invalidate()
 	}); dispatchErr != nil {
-		log.Printf("dispatch terminal history result: %v", dispatchErr)
+		util.GetLogger().Warn(a.lifecycleCtx, "dispatch terminal history result failed: "+diagnostic.ErrorKind(dispatchErr))
 	}
 	if err != nil {
-		log.Printf("load terminal history: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "load terminal history failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -783,7 +783,7 @@ func (a *terminalController) releaseTerminalSubscription() {
 	if err := a.runOnUI("release terminal preview", func() {
 		a.terminalPreview = nil
 	}); err != nil {
-		log.Printf("dispatch terminal preview release: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "dispatch terminal preview release failed: "+diagnostic.ErrorKind(err))
 	}
 	a.terminalDesired.Store("")
 	a.terminalSubscriptionMu.Lock()
@@ -792,7 +792,7 @@ func (a *terminalController) releaseTerminalSubscription() {
 		return
 	}
 	if err := a.services.UnsubscribeTerminal(context.Background(), a.sessionID, a.terminalSubscribed); err != nil {
-		log.Printf("unsubscribe terminal during Wox instance cleanup: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "unsubscribe terminal during Wox instance cleanup failed: "+diagnostic.ErrorKind(err))
 	}
 	a.terminalSubscribed = ""
 }

@@ -12,6 +12,7 @@ import (
 	corehotkey "wox/hotkey"
 	"wox/setting/definition"
 	"wox/util"
+	"wox/util/diagnostic"
 	utilhotkey "wox/util/hotkey"
 
 	"github.com/google/uuid"
@@ -387,7 +388,7 @@ func (a *APIImpl) stopHotkeysLocked(ctx context.Context) {
 	hotkeyCapability.RUnlock()
 	if apply != nil {
 		if err := apply(ctx, a.pluginInstance.Metadata.Id, nil, nil); err != nil {
-			util.GetLogger().Error(ctx, "remove plugin hotkeys: "+err.Error())
+			util.GetLogger().Error(ctx, "remove plugin hotkeys: "+diagnostic.ErrorKind(err))
 		}
 	}
 	a.hotkeys = nil

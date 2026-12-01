@@ -11,6 +11,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // formTableFaviconState is copied into each frame; request identity prevents stale writes.
@@ -84,7 +85,7 @@ func (c *formTableController) fetchFormTableFavicon() {
 			encoded, err = json.Marshal(icon)
 		}
 		if err != nil {
-			util.GetLogger().Warn(ctx, "fetch settings favicon: "+err.Error())
+			util.GetLogger().Warn(ctx, "fetch settings favicon failed: "+diagnostic.ErrorKind(err))
 		}
 		_ = c.runOnUI("apply settings favicon", func() {
 			if c.activeFormTableEditor() != state || state.rowForm != row || state.favicon != picker {

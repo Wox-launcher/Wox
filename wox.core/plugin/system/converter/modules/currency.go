@@ -16,6 +16,7 @@ import (
 	"time"
 	"wox/network"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"golang.org/x/net/html"
 )
@@ -232,7 +233,7 @@ func (m *CurrencyModule) StartExchangeRateSyncSchedule(ctx context.Context) {
 			}
 			rates, err := source.parse(ctx)
 			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("Failed to update rates from %s: %s", source.name, err.Error()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("Failed to update rates from %s: %s", source.name, diagnostic.ErrorKind(err)))
 				continue
 			}
 			if len(rates) == 0 {
@@ -314,7 +315,7 @@ func (m *CurrencyModule) parseExchangeRateFromHKAB(ctx context.Context) (rates m
 
 	body, err := util.HttpGet(ctx, "https://www.hkab.org.hk/en/rates/exchange-rates")
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to get exchange rates from HKAB: %s", err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to get exchange rates from HKAB: %s", diagnostic.ErrorKind(err)))
 		return nil, err
 	}
 
@@ -325,7 +326,7 @@ func (m *CurrencyModule) parseExchangeRateFromHKAB(ctx context.Context) (rates m
 func parseHKABExchangeRateHTML(ctx context.Context, body []byte) (map[string]float64, error) {
 	doc, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to parse HTML: %s", err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to parse HTML: %s", diagnostic.ErrorKind(err)))
 		return nil, err
 	}
 
@@ -545,7 +546,7 @@ func (m *CurrencyModule) parseExchangeRateFromECB(ctx context.Context) (rates ma
 	// ECB provides daily reference rates in XML format
 	body, err := util.HttpGet(ctx, "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to get exchange rates from ECB: %s", err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to get exchange rates from ECB: %s", diagnostic.ErrorKind(err)))
 		return nil, err
 	}
 
@@ -567,7 +568,7 @@ func (m *CurrencyModule) parseExchangeRateFromECB(ctx context.Context) (rates ma
 	var result CubeWrapper
 	err = xml.Unmarshal(body, &result)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to parse XML: %s", err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to parse XML: %s", diagnostic.ErrorKind(err)))
 		return nil, err
 	}
 

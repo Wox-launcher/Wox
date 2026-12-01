@@ -302,7 +302,7 @@ async def _normalize_query_response(ctx: Context, plugin_name: str, raw_response
             await logger.log(
                 ctx.get_trace_id(),
                 "warning",
-                f"<{plugin_name}> returned deprecated List[Result] from query(); return QueryResponse instead",
+                "returned deprecated List[Result] from query(); return QueryResponse instead",
             )
         return {
             "Results": [_serialize_result(result) for result in raw_response],
@@ -448,7 +448,7 @@ async def action(ctx: Context, request: Dict[str, Any]) -> None:
         else:
             await logger.error(
                 ctx.get_trace_id(),
-                f"plugin action not found: {action_id}",
+                "plugin action not found",
             )
 
     except Exception as e:
@@ -495,7 +495,7 @@ async def toolbar_msg_action(ctx: Context, request: Dict[str, Any]) -> None:
         else:
             await logger.error(
                 ctx.get_trace_id(),
-                f"toolbar msg action not found: {action_id}",
+                "toolbar msg action not found",
             )
 
     except Exception as e:
@@ -541,7 +541,7 @@ async def form_action(ctx: Context, request: Dict[str, Any]) -> None:
         else:
             await logger.error(
                 ctx.get_trace_id(),
-                f"plugin form action not found: {action_id}",
+                "plugin form action not found",
             )
 
     except Exception as e:
@@ -634,7 +634,7 @@ async def on_mru_restore(ctx: Context, request: Dict[str, Any]) -> Any:
         request.get("SessionId", ""), request.get("QueryId", ""), request.get("ManagedQuery", False)
     )
     try:
-        await logger.info(ctx.get_trace_id(), f"invoke <{plugin_id}> method: onMRURestore")
+        await logger.info(ctx.get_trace_id(), "invoke method: onMRURestore")
         # Convert dict to MRUData object for type safety
         mru_data = MRUData.from_dict(mru_data_dict)
 

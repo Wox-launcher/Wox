@@ -7,6 +7,7 @@ import (
 	"strings"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/selection"
 )
 
@@ -31,7 +32,7 @@ func captureQueryInputs(ctx context.Context, template string, readClipboard func
 		if err == nil {
 			values[QueryVariableClipboardText] = value
 		} else {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read clipboard query variable: %v", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read clipboard query variable: %s", diagnostic.ErrorKind(err)))
 		}
 	}
 	if strings.Contains(template, QueryVariableSelectedText) || strings.Contains(template, QueryVariableSelectedFile) {
@@ -42,7 +43,7 @@ func captureQueryInputs(ctx context.Context, template string, readClipboard func
 				values[QueryVariableSelectedText] = value.Text
 			}
 		} else {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read selection query variable: %v", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read selection query variable: %s", diagnostic.ErrorKind(err)))
 		}
 	}
 	return values, selected

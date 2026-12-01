@@ -3,7 +3,6 @@ package launcher
 import (
 	"crypto/sha256"
 	"fmt"
-	"log"
 	"math"
 	"runtime"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	woxwidget "wox/ui/widget"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 )
 
 type launcherPreparedSectionProps struct {
@@ -345,7 +345,7 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		QueryAtBottom: snapshot.show.QueryBoxAtBottom, Floating: floating, Overlay: overlay, Theme: snapshot.palette.componentTheme(),
 		PreviewOnly: previewOnly, BorderWidth: snapshot.palette.appPadding.Top, OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {
-				log.Printf("start preview-only window drag: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "start preview-only window drag failed: "+diagnostic.ErrorKind(err))
 			}
 		},
 	})
@@ -625,7 +625,7 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		ShowQuerySeparator: len(snapshot.results) > 0,
 		OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {
-				log.Printf("start launcher window drag: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "start launcher window drag failed: "+diagnostic.ErrorKind(err))
 			}
 		},
 	})
@@ -704,7 +704,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		OnDoubleTapAt: func(point woxui.Point) { selectQueryAt(point, false) }, OnTripleTapAt: func(point woxui.Point) { selectQueryAt(point, true) },
 		OnTapEnd: focusQuery, OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {
-				log.Printf("start launcher window drag: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "start launcher window drag failed: "+diagnostic.ErrorKind(err))
 			}
 			focusQuery()
 		},
@@ -889,7 +889,7 @@ func (a *App) queryViewClipboardCut() error {
 	_ = a.window.Invalidate()
 	a.previews.reconcileSelectedPreview()
 	if err := a.sendCurrentQuery(); err != nil {
-		log.Printf("send query after cut: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "send query after cut failed: "+diagnostic.ErrorKind(err))
 	}
 	a.resizeLauncherForQueryLineChange(previousText)
 	return nil

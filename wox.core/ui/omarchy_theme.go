@@ -13,6 +13,7 @@ import (
 	"wox/ui/omarchytheme"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/samber/lo"
@@ -31,10 +32,10 @@ func (m *Manager) loadOmarchyAutoTheme(ctx context.Context) {
 	}
 	theme, err := omarchytheme.Load(updater.CURRENT_VERSION)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("omarchy auto theme uses fallback palette: %v", err))
+		util.GetLogger().Warn(ctx, "omarchy auto theme uses fallback palette: "+diagnostic.ErrorKind(err))
 		theme, err = omarchytheme.Fallback(updater.CURRENT_VERSION)
 		if err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("omarchy auto theme fallback: %v", err))
+			util.GetLogger().Error(ctx, "omarchy auto theme fallback failed: "+diagnostic.ErrorKind(err))
 			return
 		}
 	}
@@ -75,10 +76,10 @@ func (m *Manager) watchOmarchyTheme(ctx context.Context) {
 				m.scheduleOmarchyAutoReload(ctx)
 			}
 		}, func(err error) {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("omarchy theme watch: %v", err))
+			util.GetLogger().Warn(ctx, "omarchy theme watch error: "+diagnostic.ErrorKind(err))
 		})
 		if watchErr != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("watch omarchy theme directory %s: %v", dir, watchErr))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("watch omarchy theme directory (%s) failed: %s", diagnostic.PathKind(dir), diagnostic.ErrorKind(watchErr)))
 			return
 		}
 		mu.Lock()
@@ -125,7 +126,7 @@ func (m *Manager) reloadOmarchyAutoTheme(ctx context.Context) {
 			break
 		}
 		if time.Now().After(deadline) {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("omarchy auto theme: %v", err))
+			util.GetLogger().Warn(ctx, "omarchy auto theme failed: "+diagnostic.ErrorKind(err))
 			return
 		}
 		time.Sleep(50 * time.Millisecond)

@@ -2,11 +2,11 @@ package launcher
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	notesplugin "wox/plugin/system/notes"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // notesAutosave debounces writes; generation rejects callbacks already queued before
@@ -35,7 +35,7 @@ func (c *notesAutosave) scheduleSave() {
 				return
 			}
 			if err := c.save(); err != nil {
-				util.GetLogger().Error(context.Background(), fmt.Sprintf("autosave note: %v", err))
+				util.GetLogger().Error(context.Background(), "autosave note failed: "+diagnostic.ErrorKind(err))
 			}
 			c.invalidate()
 		})
@@ -100,7 +100,7 @@ func (c *notesWindowController) discardEmptyNote() {
 	c.cancelScheduledSave()
 	c.dirty = false
 	if err := c.owner.services.NotesDiscard(context.Background(), c.record.ID); err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("discard empty note: %v", err))
+		util.GetLogger().Error(context.Background(), "discard empty note failed: "+diagnostic.ErrorKind(err))
 	}
 }
 

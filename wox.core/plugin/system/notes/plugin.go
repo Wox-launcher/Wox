@@ -15,6 +15,7 @@ import (
 	"wox/setting"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -126,7 +127,7 @@ func (p *Plugin) newResult() plugin.QueryResult {
 func (p *Plugin) noteResults(ctx context.Context, search string) []plugin.QueryResult {
 	records, err := p.repository.List(false)
 	if err != nil {
-		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to list notes: %v", err))
+		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to list notes: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 	results := make([]plugin.QueryResult, 0, len(records))
@@ -351,7 +352,7 @@ func CreateNoteAction(api plugin.API, title string, text string, path string) pl
 				},
 			})
 			if created.Error != nil {
-				api.Log(ctx, plugin.LogLevelError, created.Error.Error())
+				api.Log(ctx, plugin.LogLevelError, "create note failed: "+created.Error.Code)
 				api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: created.Error.Message})
 				return
 			}
@@ -362,7 +363,7 @@ func CreateNoteAction(api plugin.API, title string, text string, path string) pl
 				Arguments: map[string]any{"noteId": noteID},
 			})
 			if opened.Error != nil {
-				api.Log(ctx, plugin.LogLevelError, opened.Error.Error())
+				api.Log(ctx, plugin.LogLevelError, "open note failed: "+opened.Error.Code)
 				api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: opened.Error.Message})
 			}
 		},
@@ -416,19 +417,19 @@ func (p *Plugin) openWindow(ctx context.Context, request common.NotesWindowReque
 
 func (p *Plugin) purgeExpired(ctx context.Context) {
 	if _, err := p.repository.PurgeDeletedBefore(time.Now().Add(-trashRetention)); err != nil {
-		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to purge Notes trash: %v", err))
+		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to purge Notes trash: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
 // purgeEmpty removes leftover untitled notes that were persisted without content.
 func (p *Plugin) purgeEmpty(ctx context.Context) {
 	if _, err := p.repository.PurgeEmpty(); err != nil {
-		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to purge empty notes: %v", err))
+		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to purge empty notes: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
 func (p *Plugin) notifyError(ctx context.Context, err error) {
-	p.api.Log(ctx, plugin.LogLevelError, err.Error())
+	p.api.Log(ctx, plugin.LogLevelError, diagnostic.ErrorKind(err))
 	p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 }
 

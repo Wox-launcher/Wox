@@ -15,6 +15,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // notesSidebarState belongs to one UI-thread window; persisted organization belongs to the repository.
@@ -350,7 +351,7 @@ func (c *notesWindowController) placeSidebarDraft() error {
 func (c *notesWindowController) organizeNotes(change common.NotesTreeChange) bool {
 	tree, err := c.owner.services.NotesOrganize(context.Background(), change)
 	if err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("organize Notes: %v", err))
+		util.GetLogger().Error(context.Background(), "organize Notes failed: "+diagnostic.ErrorKind(err))
 		c.sidebar.errorText = c.sidebarLabel("organize_failed")
 		c.invalidate()
 		return false

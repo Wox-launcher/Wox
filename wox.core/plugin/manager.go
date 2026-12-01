@@ -26,6 +26,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/browser"
+	"wox/util/diagnostic"
 	"wox/util/notifier"
 	"wox/util/selection"
 	"wox/util/timetracking"
@@ -232,7 +233,7 @@ func (m *Manager) buildMetadataBackedQueryLayout(ctx context.Context, pluginInst
 		convertedIcon := pluginInstance.ConvertIcon(ctx, iconImg)
 		layout.Icon = &convertedIcon
 	} else {
-		logger.Error(ctx, fmt.Sprintf("failed to parse icon: %s", parseErr.Error()))
+		logger.Error(ctx, fmt.Sprintf("failed to parse icon: %s", diagnostic.ErrorKind(parseErr)))
 	}
 
 	defaultWidthRatio := 0.4
@@ -962,7 +963,7 @@ func (m *Manager) newAddQueryAliasAction(pluginInstance *Instance, queryText str
 				return
 			}
 			if err := aliasSetting.Set(append(append([]setting.QueryAlias(nil), existing...), alias)); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("save query alias: %v", err))
+				util.GetLogger().Error(ctx, fmt.Sprintf("save query alias: %s", diagnostic.ErrorKind(err)))
 				api.ShowToastMsg(ctx, ShowToastMsgOption{Message: "i18n:plugin_manager_result_binding_save_failed"})
 				return
 			}
@@ -1665,7 +1666,7 @@ func (m *Manager) notifyPluginCircuitOpen(ctx context.Context, instance *Instanc
 		return
 	}
 	pluginName := instance.GetName(ctx)
-	util.GetLogger().Warn(ctx, fmt.Sprintf("<%s> global query circuit opened for %s after repeated timeouts", pluginName, cooldown))
+	util.GetLogger().Warn(ctx, fmt.Sprintf("<%s> global query circuit opened for %s after repeated timeouts", queryDiagnosticPluginLabel(instance), cooldown))
 	ui := m.GetUI()
 	if ui == nil {
 		return
@@ -1802,7 +1803,7 @@ func (m *Manager) QuerySilent(ctx context.Context, query Query) bool {
 						actionCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)
 						executeErr := m.ExecuteAction(actionCtx, query.SessionId, query.Id, result.Id, action.Id)
 						if executeErr != nil {
-							logger.Error(ctx, fmt.Sprintf("silent query execute failed: %s", executeErr.Error()))
+							logger.Error(ctx, fmt.Sprintf("silent query execute failed: %s", diagnostic.ErrorKind(executeErr)))
 							notifier.ShowToastAsync(ctx, notifier.Toast{Icon: woxIcon, Message: fmt.Sprintf("Silent query execute failed: %s", executeErr.Error())})
 							return false
 						}
@@ -2234,7 +2235,7 @@ func (m *Manager) postExecuteAction(ctx context.Context, resultCache *QueryResul
 		}
 		mruItem.Hash = resolveResultSourceHash(resultCache.PluginInstance, resultCache.Query, resultCache.Result, resultCache.SourceMRUHash)
 		if err := setting.GetSettingManager().AddMRUItem(ctx, mruItem); err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to add MRU item: %s", err.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to add MRU item: %s", diagnostic.ErrorKind(err)))
 		}
 	}
 
@@ -2368,7 +2369,7 @@ func (m *Manager) ExecutePluginDeeplink(ctx context.Context, pluginId string, ar
 		return item.Metadata.Id == pluginId
 	})
 	if !exist {
-		logger.Error(ctx, fmt.Sprintf("plugin not found: %s", pluginId))
+		logger.Error(ctx, "plugin not found for deeplink")
 		return
 	}
 
@@ -2410,7 +2411,7 @@ func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string
 
 	mruItems, err := setting.GetSettingManager().GetMRUItems(ctx, 10)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to get MRU items: %s", err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to get MRU items: %s", diagnostic.ErrorKind(err)))
 		return []QueryResultUI{}
 	}
 
@@ -2459,7 +2460,7 @@ func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string
 				Action: func(ctx context.Context, actionContext ActionContext) {
 					err := setting.GetSettingManager().RemoveMRUItem(ctx, item.Hash)
 					if err != nil {
-						util.GetLogger().Error(ctx, fmt.Sprintf("failed to remove MRU item: %s", err.Error()))
+						util.GetLogger().Error(ctx, fmt.Sprintf("failed to remove MRU item: %s", diagnostic.ErrorKind(err)))
 					} else {
 						util.GetLogger().Info(ctx, "removed MRU item")
 						m.GetUI().RefreshQuery(ctx, common.RefreshQueryOptions{PreserveSelectedIndex: true})
@@ -2497,7 +2498,7 @@ func (m *Manager) BuildScopeIcons(ctx context.Context, query Query) []common.Wox
 		}
 		iconImg, parseErr := common.ParseWoxImage(pluginInstance.Metadata.Icon)
 		if parseErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to parse scope icon for %s: %s", pluginInstance.Metadata.Id, parseErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to parse scope icon for %s: %s", queryDiagnosticPluginLabel(pluginInstance), diagnostic.ErrorKind(parseErr)))
 			continue
 		}
 		icons = append(icons, pluginInstance.ConvertIcon(ctx, iconImg))

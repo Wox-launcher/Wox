@@ -80,6 +80,11 @@ Contributions are welcome through issues, discussions, and pull requests.
 - [Issues](https://github.com/Wox-launcher/Wox/issues)
 - [Pull requests](https://github.com/Wox-launcher/Wox/pulls)
 
+## Security & Privacy
+
+- Please report security vulnerabilities privately via [Security Policy](./SECURITY.md) rather than opening a public issue.
+- See [Data and Privacy](./DATA_AND_PRIVACY.md) for what Wox records locally in logs, diagnostic summaries, crash archives, and anonymous usage statistics.
+
 ## Sponsors
 
 <table>

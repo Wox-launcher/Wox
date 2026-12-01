@@ -3,7 +3,6 @@ package launcher
 import (
 	"context"
 	"fmt"
-	"log"
 	"time"
 
 	"wox/common"
@@ -12,6 +11,7 @@ import (
 	"wox/setting/validator"
 	"wox/ui/contract"
 	"wox/util"
+	"wox/util/diagnostic"
 	utilselection "wox/util/selection"
 )
 
@@ -120,7 +120,7 @@ func (a *App) ApplyQueryResponse(ctx context.Context, response contract.QueryRes
 			util.GetLogger().Debug(context.Background(), fmt.Sprintf("native crash trace: query response ui exit queryId=%s", response.QueryID))
 		}
 	}); err != nil {
-		log.Printf("dispatch query response: %v", err)
+		util.GetLogger().Warn(ctx, "dispatch query response failed: "+diagnostic.ErrorKind(err))
 	}
 	if util.IsDev() {
 		util.GetLogger().Debug(context.Background(), fmt.Sprintf("native crash trace: query response exit queryId=%s", response.QueryID))
@@ -155,7 +155,7 @@ func (a *App) ApplyQueryCompletionHint(ctx context.Context, queryID string, hint
 		a.querySession.completionHint = &copy
 		_ = a.window.Invalidate()
 	}); err != nil {
-		log.Printf("dispatch query completion hint: %v", err)
+		util.GetLogger().Warn(ctx, "dispatch query completion hint failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -171,13 +171,13 @@ func (a *App) ApplyQueryError(ctx context.Context, queryID string, err error) {
 		current := a.querySession.query.QueryID == queryID
 		if current {
 			a.querySession.resetQueryLoadingLocked()
-			log.Printf("query %s failed: %v", queryID, err)
+			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("query %s failed: %s", queryID, diagnostic.ErrorKind(err)))
 			if a.window != nil {
 				_ = a.window.Invalidate()
 			}
 		}
 	}); dispatchErr != nil {
-		log.Printf("dispatch query error: %v", dispatchErr)
+		util.GetLogger().Warn(ctx, "dispatch query error failed: "+diagnostic.ErrorKind(dispatchErr))
 	}
 }
 
@@ -187,7 +187,7 @@ func (a *App) loadTypedMRU(ctx context.Context, queryID string) {
 		return
 	}
 	if err != nil {
-		log.Printf("load MRU results: %v", err)
+		util.GetLogger().Warn(ctx, "load MRU results failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	converted := make([]queryResult, len(results))
@@ -201,7 +201,7 @@ func (a *App) loadTypedMRU(ctx context.Context, queryID string) {
 			a.applyResults(queryID, converted, &queryLayout{}, nil, &queryContext{IsGlobalQuery: true}, 0, true)
 		}
 	}); err != nil {
-		log.Printf("dispatch MRU results: %v", err)
+		util.GetLogger().Warn(ctx, "dispatch MRU results failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -442,7 +442,7 @@ func fromCoreFormDefinition(item definition.PluginSettingDefinitionItem) (formDe
 		}
 		converted.Value = formDefinitionValue{Key: value.Key, Title: value.Title, Description: value.Description, Status: value.Status, Detail: value.Detail, Actions: actions}
 	default:
-		log.Printf("skip unsupported typed form definition %s (%T)", item.Type, item.Value)
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("skip unsupported typed form definition %s (%T)", item.Type, item.Value))
 		return formDefinition{}, false
 	}
 	return converted, true

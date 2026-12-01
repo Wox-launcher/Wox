@@ -3,6 +3,7 @@ package util
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -35,6 +36,16 @@ func TestClearHistoryPreservesActiveLogWriter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	hostsDir := filepath.Join(directory, "hosts")
+	if err := os.MkdirAll(hostsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostsDir, "node.log"), []byte("host log"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostsDir, "node1.log"), []byte("rotated host log"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := logger.ClearHistory(filepath.Base(activePath)); err != nil {
 		t.Fatalf("clear history with an open supervisor log: %v", err)
 	}
@@ -44,14 +55,29 @@ func TestClearHistoryPreservesActiveLogWriter(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(directory, "crash.log")); err != nil || len(data) != 0 {
 		t.Fatalf("crash log was not cleared: data=%q error=%v", data, err)
 	}
+	if data, err := os.ReadFile(filepath.Join(hostsDir, "node.log")); err != nil || len(data) != 0 {
+		t.Fatalf("active host log was not truncated: data=%q error=%v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(hostsDir, "node1.log")); !os.IsNotExist(err) {
+		t.Fatalf("rotated host log still exists: %v", err)
+	}
 	if _, err := active.WriteString("after cleanup\n"); err != nil {
 		t.Fatalf("supervisor writer stopped after cleanup: %v", err)
 	}
-	if data, err := os.ReadFile(activePath); err != nil || string(data) != "before cleanup\nafter cleanup\n" {
-		t.Fatalf("active log lost output: data=%q error=%v", data, err)
+	if data, err := os.ReadFile(activePath); err != nil || string(data) != "after cleanup\n" {
+		t.Fatalf("active log was not cleared or lost writer handle: data=%q error=%v", data, err)
 	}
 	if _, err := logger.fileWriter.Write([]byte("after cleanup\n")); err != nil {
 		t.Fatalf("core writer stopped after cleanup: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(logger.CurrentLogPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != 0600 {
+			t.Fatalf("log file mode = %o, want 0600", perm)
+		}
 	}
 }
 

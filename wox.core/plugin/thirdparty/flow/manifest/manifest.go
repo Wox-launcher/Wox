@@ -186,7 +186,7 @@ func LoadDirectory(ctx context.Context, root string) ([]Descriptor, error) {
 			util.GetLogger().Error(ctx, fmt.Sprintf("skip flow plugin %s: %s", diagnostic.PathKind(directory), diagnostic.ErrorKind(parseErr)))
 			continue
 		}
-		util.GetLogger().Info(ctx, fmt.Sprintf("found flow plugin %s (%s)", descriptor.Metadata.GetName(ctx), descriptor.Language))
+		util.GetLogger().Info(ctx, fmt.Sprintf("found flow plugin (%s)", descriptor.Language))
 		descriptors = append(descriptors, descriptor)
 	}
 	return descriptors, nil

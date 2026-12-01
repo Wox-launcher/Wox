@@ -9,6 +9,7 @@ import (
 
 	"wox/i18n"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/samber/lo"
 )
@@ -95,7 +96,7 @@ func (l *pluginLifecycle) loadUnloadedUserPluginsForRuntime(ctx context.Context,
 			continue
 		}
 		if err := l.loadHostPlugin(ctx, pluginHost, metadata); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to load %s plugin %s(%s) after runtime refresh: %s", runtime, metadata.GetName(ctx), metadata.Version, err.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to load %s plugin after runtime refresh: %s", runtime, diagnostic.ErrorKind(err)))
 			loadErrors = append(loadErrors, fmt.Sprintf("%s: %s", metadata.GetName(ctx), err.Error()))
 		}
 	}
@@ -111,7 +112,7 @@ func (l *pluginLifecycle) loadUnloadedUserPluginsForRuntime(ctx context.Context,
 			continue
 		}
 		if err := l.loadHostPlugin(ctx, pluginHost, metadata); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to load %s plugin %s(%s) after runtime refresh: %s", runtime, metadata.GetName(ctx), metadata.Version, err.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to load %s plugin after runtime refresh: %s", runtime, diagnostic.ErrorKind(err)))
 			loadErrors = append(loadErrors, fmt.Sprintf("%s: %s", metadata.GetName(ctx), err.Error()))
 		}
 	}
@@ -180,7 +181,7 @@ func (l *pluginLifecycle) restartHostInternal(ctx context.Context, pluginHost Ho
 			progressCallback(fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_uninstall_progress_restoring_runtime_plugin"), metadata.GetName(ctx)))
 		}
 		if err := l.loadHostPlugin(ctx, pluginHost, metadata); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to reload %s plugin %s(%s) after host restart: %s", runtime, metadata.GetName(ctx), metadata.Version, err.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to reload %s plugin after host restart: %s", runtime, diagnostic.ErrorKind(err)))
 			reloadErrors = append(reloadErrors, fmt.Sprintf("%s(%s)", metadata.GetName(ctx), metadata.Version))
 		}
 	}

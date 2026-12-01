@@ -10,6 +10,7 @@ import (
 	"wox/privacy"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/locale"
 )
 
@@ -28,7 +29,7 @@ func InitializeLanguage(ctx context.Context) {
 			fallback = i18n.LangCodeZhCn
 		}
 		if fallbackErr := manager.UpdateLang(ctx, fallback); fallbackErr != nil {
-			util.GetLogger().Error(ctx, "load bundled language: "+fallbackErr.Error())
+			util.GetLogger().Error(ctx, "load bundled language failed: "+diagnostic.ErrorKind(fallbackErr))
 		}
 	}
 }
@@ -135,7 +136,7 @@ func refreshCachedLanguages(ctx context.Context) {
 		i18n.GetI18nManager().RefreshCachedPacks(ctx, func(code i18n.LangCode) {
 			active, err := applyRefreshedLanguage(ctx, code)
 			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("apply refreshed language %s: %v", code, err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("apply refreshed language %s failed: %s", code, diagnostic.ErrorKind(err)))
 			} else if active {
 				GetUIManager().GetUI(ctx).ReloadSetting(ctx)
 			}
@@ -177,7 +178,7 @@ func downloadPreferredLanguage(ctx context.Context, code i18n.LangCode, revision
 				pack, err = manager.ReadPack(ctx, code)
 			}
 			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("download preferred language %s: %v", code, err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("download preferred language %s failed: %s", code, diagnostic.ErrorKind(err)))
 				languageAutomaticErrors.Store(code, err.Error())
 			} else {
 				languageAutomaticErrors.Delete(code)

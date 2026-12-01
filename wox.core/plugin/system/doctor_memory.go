@@ -17,6 +17,7 @@ import (
 	"wox/plugin"
 	"wox/ui"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/ocr"
 	"wox/util/processmemory"
 	"wox/util/sqlitememory"
@@ -233,14 +234,14 @@ func (p *DoctorPlugin) heapProfileResult(ctx context.Context) plugin.QueryResult
 func writeHeapProfile(ctx context.Context, profilePath string) {
 	file, err := os.Create(profilePath)
 	if err != nil {
-		util.GetLogger().Info(ctx, "failed to create memory profile file: "+err.Error())
+		util.GetLogger().Info(ctx, "failed to create memory profile file: "+diagnostic.ErrorKind(err))
 		return
 	}
 	defer file.Close()
 
 	util.GetLogger().Info(ctx, "start memory profile")
 	if err = pprof.WriteHeapProfile(file); err != nil {
-		util.GetLogger().Info(ctx, "failed to write memory profile: "+err.Error())
+		util.GetLogger().Info(ctx, "failed to write memory profile: "+diagnostic.ErrorKind(err))
 		return
 	}
 	util.GetLogger().Info(ctx, "memory profile saved")

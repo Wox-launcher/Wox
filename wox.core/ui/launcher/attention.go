@@ -1,13 +1,15 @@
 package launcher
 
 import (
-	"log"
+	"context"
 	"strings"
 
 	"wox/plugin"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // attentionPluginDisabled reports that the Attention inbox plugin is turned off.
@@ -60,7 +62,7 @@ func (a *attentionController) activateAttentionUnread() bool {
 	}
 	a.setQuery(newInputQuery("attention "))
 	if err := a.sendCurrentQuery(); err != nil {
-		log.Printf("send attention query: %v", err)
+		util.GetLogger().Warn(context.Background(), "send attention query failed: "+diagnostic.ErrorKind(err))
 	}
 	return true
 }

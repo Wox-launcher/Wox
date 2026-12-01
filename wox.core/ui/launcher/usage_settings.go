@@ -6,12 +6,13 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
-	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 
 	woxcomponent "wox/ui/launcher/component"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type usageStatsData struct {
@@ -103,7 +104,7 @@ func (a *App) shareUsageToX() {
 		return
 	}
 	if err := window.WriteClipboardImageFile(exportPath); err != nil {
-		log.Printf("copy usage share image: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "copy usage share image failed: "+diagnostic.ErrorKind(err))
 		a.setUsageShareError(a.language.translate("i18n:ui_usage_share_clipboard_unsupported"))
 	}
 

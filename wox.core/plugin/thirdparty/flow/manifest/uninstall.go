@@ -46,14 +46,14 @@ func Uninstall(ctx context.Context, instance *plugin.Instance, skipCleanSetting 
 		reportFlowProgress(ctx, progress, "plugin_uninstall_progress_cleaning_settings")
 		if db := database.GetDB(); db != nil {
 			if err := setting.NewPluginSettingStore(db, instance.Metadata.Id).DeleteAll(); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("failed to delete flow plugin settings %s: %s", instance.Metadata.Id, diagnostic.ErrorKind(err)))
+				util.GetLogger().Error(ctx, fmt.Sprintf("failed to delete flow plugin settings: %s", diagnostic.ErrorKind(err)))
 			}
 		}
 	}
 	if !preserveCache {
 		reportFlowProgress(ctx, progress, "plugin_uninstall_progress_cleaning_cache")
 		if err := util.GetLocation().RemovePluginCacheDirectory(instance.Metadata.Id); err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to delete flow plugin cache %s: %s", instance.Metadata.Id, diagnostic.ErrorKind(err)))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to delete flow plugin cache: %s", diagnostic.ErrorKind(err)))
 		}
 	}
 	reportFlowProgress(ctx, progress, "plugin_uninstall_progress_complete")

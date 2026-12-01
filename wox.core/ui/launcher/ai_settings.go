@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
@@ -207,7 +206,7 @@ func (c *aiSettingsController) openAISkillPath(path string) {
 		err := c.services.OpenPath(ctx, c.sessionID, path)
 		cancel()
 		if err != nil {
-			log.Printf("open AI skill path: %s", diagnostic.ErrorKind(err))
+			util.GetLogger().Warn(c.lifecycleCtx, "open AI skill path failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

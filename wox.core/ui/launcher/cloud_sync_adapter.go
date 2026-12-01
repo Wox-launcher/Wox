@@ -15,6 +15,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type cloudPlanTooltipState struct {
@@ -208,7 +209,7 @@ func (c *cloudSettingsController) setCloudPlanTooltip(inside bool, anchor woxui.
 			c.settings.invalidateSettingsWindow()
 		}
 		if err := c.runOnUI("show cloud plan tooltip", apply); err != nil {
-			util.GetLogger().Warn(c.lifecycleCtx, err.Error())
+			util.GetLogger().Warn(c.lifecycleCtx, "show cloud plan tooltip failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 	"wox/database"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"gorm.io/gorm"
 )
@@ -124,7 +125,7 @@ func runWithBackup(ctx context.Context, db *gorm.DB, backupRoot string) error {
 
 		if postCommit, ok := m.(PostCommitMigration); ok {
 			if err := postCommit.AfterCommit(ctx); err != nil {
-				logger.Warn(ctx, fmt.Sprintf("migration after-commit failed: %s: %v", id, err))
+				logger.Warn(ctx, fmt.Sprintf("migration after-commit failed: %s: %s", id, diagnostic.ErrorKind(err)))
 			}
 		}
 
@@ -167,7 +168,7 @@ func backupBeforeMigrations(ctx context.Context, db *gorm.DB, root string) error
 		}
 		for _, name := range snapshots[:max(0, len(snapshots)-3)] {
 			if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("remove old pre-migration snapshot: %v", err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("remove old pre-migration snapshot failed: %s", diagnostic.ErrorKind(err)))
 			}
 		}
 		return nil

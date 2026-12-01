@@ -8,10 +8,10 @@ import (
 
 // logf appends one supervisor line to ~/.wox/log/supervisor.log.
 func (m *Manager) logf(format string, args ...any) {
-	if err := os.MkdirAll(m.LogDirectory(), 0755); err != nil {
+	if err := os.MkdirAll(m.LogDirectory(), 0700); err != nil {
 		return
 	}
-	file, err := os.OpenFile(m.SupervisorLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	file, err := os.OpenFile(m.SupervisorLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return
 	}

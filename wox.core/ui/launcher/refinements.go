@@ -1,8 +1,8 @@
 package launcher
 
 import (
+	"context"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +12,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -232,7 +233,7 @@ func (a *queryController) beginQueryTransitionLocked(preservePluginLayout bool) 
 			if err := a.runOnUI("show pending query results", func() {
 				a.showPendingQueryResults(queryID, preservePluginLayout)
 			}); err != nil {
-				log.Printf("dispatch pending query results: %v", err)
+				util.GetLogger().Warn(context.Background(), "dispatch pending query results failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 	} else {
@@ -255,7 +256,7 @@ func (a *queryController) startQueryLoadingLocked() {
 	queryID := a.query.QueryID
 	a.queryLoadingTimer = time.AfterFunc(queryLoadingDelay, func() {
 		if err := a.runOnUI("show query loading", func() { a.showQueryLoading(queryID) }); err != nil {
-			log.Printf("dispatch query loading: %v", err)
+			util.GetLogger().Warn(context.Background(), "dispatch query loading failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -326,7 +327,7 @@ func (a *App) toggleRefinementBar() bool {
 		return true
 	}
 	if err := a.applyWindowBounds(); err != nil {
-		log.Printf("resize launcher for query refinements: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher for query refinements failed: "+diagnostic.ErrorKind(err))
 	}
 	_ = a.window.Invalidate()
 	return true

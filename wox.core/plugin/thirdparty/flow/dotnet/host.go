@@ -20,6 +20,7 @@ import (
 	"wox/plugin/thirdparty/flow/manifest"
 	"wox/plugin/thirdparty/settings"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -243,7 +244,7 @@ type dotnetPlugin struct {
 
 func (p *dotnetPlugin) Init(ctx context.Context, params plugin.InitParams) {
 	if err := p.InitWithError(ctx, params); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("[flow-dotnet:%s] init: %s", p.metadata.Id, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("[flow-dotnet] init failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 

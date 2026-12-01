@@ -15,6 +15,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -483,7 +484,7 @@ func (a *webViewPreviewController) closeWebViewPage() {
 // hideWebViewPage hides a cacheable full-preview window without destroying the page.
 func (a *webViewPreviewController) hideWebViewPage() {
 	if err := a.hideWindow(true); err != nil {
-		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("hide webview page: %v", err))
+		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("hide webview page failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -493,7 +494,7 @@ func (a *webViewPreviewController) openWebViewInSystemBrowser() {
 		return
 	}
 	if err := a.window().WebViewOpenInBrowser(); err != nil {
-		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open webview in browser: %v", err))
+		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open webview in browser failed: %s", diagnostic.ErrorKind(err)))
 		a.actions.hideActionPanel()
 		return
 	}
@@ -501,7 +502,7 @@ func (a *webViewPreviewController) openWebViewInSystemBrowser() {
 	// Ctrl+Enter cannot resume the same scroll position after Hide.
 	a.resetWebView()
 	if err := a.hideWindow(true); err != nil {
-		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("hide launcher after open webview in browser: %v", err))
+		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("hide launcher after open webview in browser failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 

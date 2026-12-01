@@ -1,14 +1,17 @@
 package launcher
 
 import (
-	"log"
+	"context"
+
 	"wox/plugin"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // reconcileSelectedPreview keeps stateful preview resources aligned with the selected render target.
 func (a *previewController) reconcileSelectedPreview() {
 	if err := a.runOnUI("reconcile selected preview", a.reconcileSelectedPreviewOnUI); err != nil {
-		log.Printf("dispatch selected preview reconciliation: %v", err)
+		util.GetLogger().Warn(context.Background(), "dispatch selected preview reconciliation failed: "+diagnostic.ErrorKind(err))
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -263,7 +264,7 @@ func (s *dotnetSession) startLocked() error {
 	done := s.done
 	go s.readStderr(stderr)
 	go s.readStdout(stdout, cmd, done)
-	util.GetLogger().Info(context.Background(), fmt.Sprintf("[flow-dotnet:%s] started %s", s.launch.Name, dll))
+	util.GetLogger().Info(context.Background(), fmt.Sprintf("[flow-dotnet] started pathKind=%s", diagnostic.PathKind(dll)))
 	return nil
 }
 
@@ -379,7 +380,7 @@ func (s *dotnetSession) dispatchLine(line string) {
 	}
 	var message dotnetMessage
 	if err := json.Unmarshal([]byte(line), &message); err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("[flow-dotnet:%s] %s", s.launch.Name, err.Error()))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("[flow-dotnet] invalid message: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	if message.Event != "" {
@@ -447,7 +448,7 @@ func (s *dotnetSession) reportMainWindowHidden(epoch int64) {
 		"visible": false,
 		"epoch":   epoch,
 	}); err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("[flow-dotnet:%s] visibility: %s", s.launch.Name, err.Error()))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("[flow-dotnet] visibility failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -474,15 +475,15 @@ func (s *dotnetSession) handleEvent(message dotnetMessage) {
 		bridge.CopyText(ctx, message.Text)
 	case "open":
 		if err := bridge.OpenPath(ctx, message.Path); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("[flow-dotnet:%s] open: %s", s.launch.Name, err.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("[flow-dotnet] open failed: %s", diagnostic.ErrorKind(err)))
 		}
 	case "openDirectory":
 		if err := bridge.OpenDirectory(ctx, message.Directory, message.File); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("[flow-dotnet:%s] open directory: %s", s.launch.Name, err.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("[flow-dotnet] open directory failed: %s", diagnostic.ErrorKind(err)))
 		}
 	case "shell":
 		if err := bridge.ShellRun(ctx, message.Program, message.Command); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("[flow-dotnet:%s] shell: %s", s.launch.Name, err.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("[flow-dotnet] shell failed: %s", diagnostic.ErrorKind(err)))
 		}
 	case "refresh":
 		bridge.Refresh(ctx)
@@ -540,12 +541,12 @@ func (s *dotnetSession) publishResultUpdate(message dotnetMessage) {
 		s.logDroppedPreview()
 		return
 	}
-	util.GetLogger().Info(context.Background(), fmt.Sprintf("[flow-dotnet:%s] results updated: %d", s.launch.Name, len(message.Results)))
+	util.GetLogger().Info(context.Background(), fmt.Sprintf("[flow-dotnet] results updated: %d", len(message.Results)))
 	bridge.UpdateResults(context.Background(), message.Query, message.Results)
 }
 
 func (s *dotnetSession) logDroppedPreview() {
-	util.GetLogger().Debug(context.Background(), fmt.Sprintf("[flow-dotnet:%s] dropped preview results", s.launch.Name))
+	util.GetLogger().Debug(context.Background(), "[flow-dotnet] dropped preview results")
 }
 
 // beginQuery marks the call whose response is the complete result list.
@@ -615,7 +616,7 @@ func (s *dotnetSession) readStderr(stderr io.Reader) {
 			s.stderr.WriteByte('\n')
 		}
 		s.mu.Unlock()
-		util.GetLogger().Info(context.Background(), fmt.Sprintf("[flow-dotnet:%s] %s", s.launch.Name, line))
+		util.GetLogger().Debug(context.Background(), fmt.Sprintf("[flow-dotnet] %s", line))
 	}
 }
 

@@ -45,7 +45,9 @@ body:
   - type: markdown
     attributes:
       value: |
+        > **Security vulnerabilities:** Do not report security issues here. Use [GitHub Private Vulnerability Reporting](https://github.com/Wox-launcher/Wox/security/advisories/new) as described in [SECURITY.md](https://github.com/Wox-launcher/Wox/blob/master/SECURITY.md).
+
         ### Optional diagnostic summary
         GitHub issues and attachments are public. Include the steps to reproduce the problem.
         To add a summary, run `feedback` in Wox (or `feedback crash` for a specific crash) and choose the GitHub issue action.
-        Review the generated `wox-feedback-*.zip` before attaching it. Older diagnostics, raw logs and private crash packages can contain searches, file paths, plugin output or process memory.
+        Review the generated `wox-feedback-*.zip` and [DATA_AND_PRIVACY.md](https://github.com/Wox-launcher/Wox/blob/master/DATA_AND_PRIVACY.md) before attaching it. You can run `feedback` -> `Clear logs` to clear older local logs. Never attach raw logs or private `wox-crash-*.zip` packages (they can contain searches, file paths, plugin output, or process memory).

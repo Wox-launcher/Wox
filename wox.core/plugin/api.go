@@ -14,6 +14,7 @@ import (
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/notifier"
 	"wox/util/overlay"
 
@@ -390,7 +391,7 @@ func (a *APIImpl) ShowToastMsg(ctx context.Context, option ShowToastMsgOption) S
 		converted := a.pluginInstance.ConvertIcon(ctx, parsed)
 		decoded, decodeErr := converted.ToImageWithOptions(ctx, common.WoxImageRenderOptions{LocalOnly: true, Dark: !overlay.CurrentThemeChrome().Light})
 		if decodeErr != nil {
-			util.GetLogger().Warn(ctx, "failed to load plugin toast icon: "+decodeErr.Error())
+			util.GetLogger().Warn(ctx, "failed to load plugin toast icon: "+diagnostic.ErrorKind(decodeErr))
 		} else {
 			imageIcon = decoded
 		}
@@ -436,7 +437,7 @@ func (a *APIImpl) PushAttention(ctx context.Context, request PushAttentionReques
 		DefaultIcon:     defaultIcon,
 	}, request)
 	if err != nil {
-		a.Log(ctx, LogLevelWarning, fmt.Sprintf("failed to push attention item: %v", err))
+		a.Log(ctx, LogLevelWarning, fmt.Sprintf("failed to push attention item: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -449,7 +450,7 @@ func PublishAttentionUnreadCount(ctx context.Context) {
 	if !IsAttentionPluginDisabled() {
 		unread, err := GetAttentionManager().UnreadCount(ctx)
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count unread attention items: %v", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count unread attention items: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		count = int(unread)
@@ -925,7 +926,8 @@ func (a *APIImpl) executeToolCalls(ctx context.Context, streamedResult *common.C
 				Status:       string(toolCall.Status),
 				ToolCallInfo: &toolCall,
 			})
-			util.GetLogger().Error(ctx, fmt.Sprintf("AI: tool not available in this chat step: %s", toolCall.Name))
+			util.GetLogger().Error(ctx, "AI: requested tool is not available in this chat step")
+			util.GetLogger().Debug(ctx, fmt.Sprintf("AI: tool not available in this chat step: %s", toolCall.Name))
 			streamedResult.ToolCalls[toolCallIndex].Status = common.ToolCallStatusSucceeded
 			streamedResult.ToolCalls[toolCallIndex].Response = fmt.Sprintf("tool %q is not loaded; call load_tools first", toolCall.Name)
 			streamedResult.ToolCalls[toolCallIndex].EndTimestamp = util.GetSystemTimestamp()
@@ -1314,7 +1316,7 @@ func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
 	if params.Type == CopyTypePlainText {
 		err := clipboard.WriteText(params.Text)
 		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy text to clipboard: %v", err))
+			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy text to clipboard: %s", diagnostic.ErrorKind(err)))
 		}
 		return
 	}
@@ -1323,26 +1325,26 @@ func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
 		if params.WoxImage.IsAnimatedGif() {
 			path, cleanup, err := params.WoxImage.ResolveAnimatedGIFPath(ctx)
 			if err != nil {
-				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to resolve animated gif for clipboard: %v", err))
+				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to resolve animated gif for clipboard: %s", diagnostic.ErrorKind(err)))
 				return
 			}
 			defer cleanup()
 			if err := clipboard.WriteAnimatedGIF(path); err != nil {
-				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy animated gif to clipboard: %v", err))
+				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy animated gif to clipboard: %s", diagnostic.ErrorKind(err)))
 			}
 			return
 		}
 
 		img, err := params.WoxImage.ToImage()
 		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to convert woximage to image: %v", err))
+			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to convert woximage to image: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		err = clipboard.Write(&clipboard.ImageData{
 			Image: img,
 		})
 		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy image to clipboard: %v", err))
+			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy image to clipboard: %s", diagnostic.ErrorKind(err)))
 		}
 		return
 	}
@@ -1441,7 +1443,7 @@ func (a *APIImpl) GetCacheFolder(ctx context.Context) string {
 
 	folder, err := util.GetLocation().EnsurePluginCacheDirectory(a.pluginInstance.Metadata.Id)
 	if err != nil {
-		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to create plugin cache folder: %v", err))
+		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to create plugin cache folder: %s", diagnostic.ErrorKind(err)))
 		return ""
 	}
 	return folder

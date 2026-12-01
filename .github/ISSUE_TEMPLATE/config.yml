@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability
+    url: https://github.com/Wox-launcher/Wox/security/advisories/new
+    about: Report security vulnerabilities privately instead of opening a public issue (see SECURITY.md).

@@ -18,6 +18,7 @@ import (
 	"wox/plugin"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/imagecache"
 	"wox/util/websiteicon"
 	"wox/util/window"
@@ -165,13 +166,13 @@ func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, target pl
 			// Some clipboard providers need the launcher to own focus during publication.
 			api.HideApp(ctx)
 			if err != nil {
-				api.Log(ctx, plugin.LogLevelError, err.Error())
+				api.Log(ctx, plugin.LogLevelError, diagnostic.ErrorKind(err))
 				api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 				return
 			}
 			util.Go(ctx, "paste to active window", func() {
 				if err := pasteToActiveWindow(ctx, api, target); err != nil {
-					api.Log(ctx, plugin.LogLevelError, err.Error())
+					api.Log(ctx, plugin.LogLevelError, diagnostic.ErrorKind(err))
 					api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 				}
 			})
@@ -221,7 +222,7 @@ func pasteToActiveWindow(ctx context.Context, api plugin.API, target plugin.Quer
 		return focusCtx.Err()
 	}
 	if err := simulatePasteAfterFocus(ctx, target, focus); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("automatic paste failed: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("automatic paste failed: %s", diagnostic.ErrorKind(err)))
 		return errors.New(i18n.GetI18nManager().TranslateWox(ctx, "plugin_paste_manually"))
 	}
 

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/url"
 	"strconv"
 	"strings"
@@ -104,7 +103,7 @@ func (a *requirementController) openRequirementFormLink(target string) {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		util.GetLogger().Error(ctx, fmt.Sprintf("open query requirement link: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("open query requirement link failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -204,7 +203,7 @@ func hasFormDefinitionType(definitions []formDefinition, definitionType string) 
 func (a *App) loadAIModels() {
 	a.aiSettings.LoadAIModels(context.Background(), a.services, a.sessionID, func(models []aiModel) {
 		if models == nil {
-			log.Printf("load AI models for requirement form: see controller error")
+			util.GetLogger().Warn(a.lifecycleCtx, "load AI models for requirement form failed")
 			a.invalidateChatSurfaces()
 			return
 		}
@@ -667,23 +666,23 @@ func (a *requirementController) submitRequirementForm() {
 				query.QueryID = newID()
 				a.setQuery(query)
 				if err := a.applyWindowBounds(); err != nil {
-					log.Printf("resize launcher after requirement settings: %s", diagnostic.ErrorKind(err))
+					util.GetLogger().Warn(a.lifecycleCtx, "resize launcher after requirement settings failed: "+diagnostic.ErrorKind(err))
 				}
 				refreshQuery = true
 				return
 			}
 			_ = a.window().Invalidate()
 		}); dispatchErr != nil {
-			log.Printf("dispatch query requirement settings: %s", diagnostic.ErrorKind(dispatchErr))
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch query requirement settings failed: "+diagnostic.ErrorKind(dispatchErr))
 			return
 		}
 		if saveErr != nil {
-			log.Printf("save query requirement settings: %s", diagnostic.ErrorKind(saveErr))
+			util.GetLogger().Warn(a.lifecycleCtx, "save query requirement settings failed: "+diagnostic.ErrorKind(saveErr))
 			return
 		}
 		if refreshQuery {
 			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("refresh query after requirement settings: %s", diagnostic.ErrorKind(err))
+				util.GetLogger().Warn(a.lifecycleCtx, "refresh query after requirement settings failed: "+diagnostic.ErrorKind(err))
 			}
 		}
 	})
