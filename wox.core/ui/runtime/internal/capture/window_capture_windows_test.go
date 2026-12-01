@@ -185,3 +185,39 @@ func testWindowsWindowAlpha(t *testing.T, customRegion, backdrop bool, preferenc
 		t.Fatalf("window content or channel order changed: %+v", c)
 	}
 }
+
+// TestWindowsCaptureMSVCCxxSEHGuard verifies that an uncaught MSVC C++ exception (0xE06D7363)
+// inside the capture bridge unwinds cleanly into an error code instead of crashing the Go runtime.
+func TestWindowsCaptureMSVCCxxSEHGuard(t *testing.T) {
+	if got := testWindowsCaptureMSVCCxxGuard(false); got != 0 {
+		t.Fatalf("guard without exception = 0x%08x, want 0", uint32(got))
+	}
+	if runtime.GOARCH != "amd64" {
+		t.Skip("x64 SEH trampoline is amd64-specific")
+	}
+	if got := uint32(testWindowsCaptureMSVCCxxGuard(true)); got != 0x8000FFFF {
+		t.Fatalf("guard with MSVC C++ exception = 0x%08x, want 0x8000ffff", got)
+	}
+}
+
+// TestWindowsWindowCaptureRejectsInvalidOrHiddenWindow ensures invalid or hidden HWNDs
+// fail cleanly before invoking Windows.Graphics.Capture.
+func TestWindowsWindowCaptureRejectsInvalidOrHiddenWindow(t *testing.T) {
+	if _, err := CaptureWindowsWindow(0xdeadbeef, image.Rect(0, 0, 100, 100)); err == nil {
+		t.Fatal("expected error for invalid HWND")
+	}
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	class, _ := syscall.UTF16PtrFromString("STATIC")
+	title, _ := syscall.UTF16PtrFromString("Wox hidden capture test")
+	hwnd := win.CreateWindowEx(win.WS_EX_TOOLWINDOW, class, title, win.WS_POPUP, 100, 100, 120, 80, 0, 0, 0, nil)
+	if hwnd == 0 {
+		t.Fatal("create hidden native test window")
+	}
+	defer win.DestroyWindow(hwnd)
+
+	if _, err := CaptureWindowsWindow(uintptr(hwnd), image.Rect(0, 0, 120, 80)); err == nil {
+		t.Fatal("expected error for hidden HWND")
+	}
+}

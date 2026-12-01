@@ -61,6 +61,11 @@ func captureWindowsSelectedWindow(windows []window.ManagedWindow, desktop image.
 		if err != nil {
 			return nil, err
 		}
+		// Recheck the frozen DWM frame before calling WGC; a window that closed, moved, or resized
+		// after the screenshot overlay opened should fall back cleanly to the frozen desktop image.
+		if !windowsScreenshotFrameMatches(uintptr(hwnd), bounds) {
+			return nil, fmt.Errorf("selected window is no longer available")
+		}
 		pixels, err := woxui.CaptureWindowsWindow(uintptr(hwnd), frame)
 		if err != nil {
 			return nil, err
