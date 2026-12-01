@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/url"
 	"sort"
 	"strings"
 	"time"
 
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type previewListData struct {
@@ -96,7 +96,7 @@ func (a *remotePreviewController) loadRemotePreview(path string, fallback queryP
 		a.remotePreviews[path] = resolved
 		a.onReady()
 	}); err != nil {
-		log.Printf("dispatch remote preview result: %v", err)
+		util.GetLogger().Warn(context.Background(), "dispatch remote preview result failed: "+diagnostic.ErrorKind(err))
 	}
 }
 

@@ -324,7 +324,7 @@ func (e *queryExecution) runPluginJob(job queryPluginJob) {
 		e.scheduler.recordPluginQuery(pluginInstance.Metadata.Id, jobTimingStart, recovered)
 		recorded = true
 	}, func() {
-		util.GetLogger().Warn(e.ctx, fmt.Sprintf("<%s> query goroutine recovered, force finishing tracker", pluginInstance.GetName(e.ctx)))
+		util.GetLogger().Warn(e.ctx, fmt.Sprintf("<%s> query goroutine recovered, force finishing tracker", pluginLabel))
 		if tracker := timetracking.New("plugin_job_recovered"); tracker.Enabled() {
 			tracker.SetRawString("queryId", e.query.Id)
 			tracker.SetRawString("plugin", pluginLabel)

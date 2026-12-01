@@ -2,7 +2,6 @@ package launcher
 
 import (
 	"context"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type glanceRef struct {
@@ -104,7 +104,7 @@ func (a *glanceController) refreshGlance(reason, pluginID string, ids []string) 
 		a.glanceLoading = true
 		request = &glanceRefreshRequest{ref: ref, reason: reason, revision: a.glanceRevision, queryID: a.queryID()}
 	}); err != nil {
-		log.Printf("dispatch glance refresh preparation: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "dispatch glance refresh preparation failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	if request == nil {
@@ -136,7 +136,7 @@ func (a *glanceController) refreshGlance(reason, pluginID string, ids []string) 
 		}
 		a.glanceLoading = false
 		if err != nil {
-			log.Printf("refresh glance: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "refresh glance failed: "+diagnostic.ErrorKind(err))
 			a.glanceItem = nil
 		} else {
 			a.glanceItem = selected
@@ -144,7 +144,7 @@ func (a *glanceController) refreshGlance(reason, pluginID string, ids []string) 
 		}
 		a.invalidateLauncherBoundary(launcherview.GlanceBoundaryKey)
 	}); dispatchErr != nil {
-		log.Printf("dispatch glance refresh result: %v", dispatchErr)
+		util.GetLogger().Warn(a.lifecycleCtx, "dispatch glance refresh result failed: "+diagnostic.ErrorKind(dispatchErr))
 	}
 }
 
@@ -246,12 +246,12 @@ func (a *glanceController) executeGlanceAction() {
 		err := a.services.ExecuteGlanceAction(ctx, a.sessionID, pluginID, glanceID, action.ID)
 		cancel()
 		if err != nil {
-			log.Printf("execute glance action: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "execute glance action failed: "+diagnostic.ErrorKind(err))
 			return
 		}
 		if !action.PreventHideAfterAction {
 			if err := a.hideWindow(true); err != nil {
-				log.Printf("hide after glance action: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "hide after glance action failed: "+diagnostic.ErrorKind(err))
 			}
 		}
 	})

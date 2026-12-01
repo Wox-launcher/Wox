@@ -12,6 +12,7 @@ import (
 	"wox/setting"
 	"wox/ui/contract"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/timetracking"
 )
 
@@ -243,12 +244,12 @@ func (u *uiImpl) UpdateResult(ctx context.Context, result interface{}) bool {
 	}
 	view, err := u.getView(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("UpdateResult error: %s", err.Error()))
+		logger.Error(ctx, "UpdateResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	success, err := view.UpdateResult(ctx, typedResult)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("UpdateResult error: %s", err.Error()))
+		logger.Error(ctx, "UpdateResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return success
@@ -296,12 +297,12 @@ func (u *uiImpl) RemoveResult(ctx context.Context, option interface{}) bool {
 	}
 	view, err := u.getView(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("RemoveResult error: %s", err.Error()))
+		logger.Error(ctx, "RemoveResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	success, err := view.RemoveResult(ctx, typed)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("RemoveResult error: %s", err.Error()))
+		logger.Error(ctx, "RemoveResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return success
@@ -315,12 +316,12 @@ func (u *uiImpl) PushResults(ctx context.Context, payload interface{}) bool {
 	}
 	view, err := u.getView(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("PushResults error: %s", err.Error()))
+		logger.Error(ctx, "PushResults error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	success, err := view.PushResults(ctx, typedPayload)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("PushResults error: %s", err.Error()))
+		logger.Error(ctx, "PushResults error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return success
@@ -385,7 +386,7 @@ func (u *uiImpl) PickFiles(ctx context.Context, params common.PickFilesParams) [
 	}
 	result, err := view.PickFiles(ctx, params)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("pick files failed: %v", err))
+		logger.Error(ctx, "pick files failed: "+diagnostic.ErrorKind(err))
 		return nil
 	}
 	return result
@@ -431,7 +432,7 @@ func (u *uiImpl) applyView(ctx context.Context, operation string, apply func(vie
 		err = apply(view)
 	}
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("%s failed: %v", operation, err))
+		logger.Error(ctx, fmt.Sprintf("%s failed: %s", operation, diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -582,7 +583,7 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 			view.ApplyQueryResponse(ctx, contract.QueryResponse{QueryID: queryId, Response: plugin.GetPluginManager().BuildTriggerKeywordConflictResponse(ctx, query, conflictErr.Conflict), IsFinal: true})
 			return
 		}
-		logger.Error(ctx, queryErr.Error())
+		logger.Error(ctx, "query execution failed: "+diagnostic.ErrorKind(queryErr))
 		view.ApplyQueryError(ctx, queryId, queryErr)
 		return
 	}

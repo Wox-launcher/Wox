@@ -19,6 +19,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 )
 
 func init() {
@@ -188,7 +189,7 @@ func (p *Plugin) reconcileExpansion(ctx context.Context) {
 	}
 	p.unavailable = classifyExpansionIssue(err)
 	if err != nil {
-		p.api.Log(ctx, plugin.LogLevelWarning, "snippet monitoring unavailable: "+err.Error())
+		p.api.Log(ctx, plugin.LogLevelWarning, "snippet monitoring unavailable: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -257,7 +258,7 @@ func (p *Plugin) expansionStatus(_ context.Context, key string) definition.Plugi
 }
 
 func (p *Plugin) reportError(ctx context.Context, err error) {
-	p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("snippets: %v", err))
+	p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("snippets: %s", diagnostic.ErrorKind(err)))
 	key := "plugin_snippets_error"
 	if errors.Is(err, ErrKeywordConflict) {
 		key = "plugin_snippets_keyword_conflict"

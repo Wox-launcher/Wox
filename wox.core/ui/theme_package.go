@@ -9,6 +9,7 @@ import (
 	"wox/common"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // InstallPackage shares the normal install/apply/sync path after archive validation.
@@ -78,7 +79,7 @@ func (m *Manager) persistThemePackage(directory string, theme common.Theme) erro
 	}
 	if hadPrevious {
 		if err := os.RemoveAll(backup); err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("remove previous theme package: %v", err))
+			util.GetLogger().Warn(context.Background(), "remove previous theme package failed: "+diagnostic.ErrorKind(err))
 		}
 	}
 	return nil

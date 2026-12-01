@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +14,8 @@ import (
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const chatHistorySidebarWidth = float32(240)
@@ -162,7 +163,7 @@ func (a *App) chatHeaderProps(snapshot *chatPreviewSnapshot, palette uiPalette, 
 		},
 		OnExit: a.closePreviewWindow, OnOpenWindow: a.requestOpenDedicatedChatWindow, OnDrag: func() {
 			if err := a.window.StartDragging(); err != nil {
-				log.Printf("start chat preview window drag: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "start chat preview window drag failed: "+diagnostic.ErrorKind(err))
 			}
 		}, OnExitHover: a.previews.setPreviewTooltip, OnOpenWindowHover: a.previews.setPreviewTooltip,
 	}

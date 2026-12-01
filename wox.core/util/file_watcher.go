@@ -129,7 +129,7 @@ func (w *DirectoryWatch) run() {
 func (w *DirectoryWatch) deliver(message directoryWatchMessage) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			GetLogger().Error(context.Background(), fmt.Sprintf("directory watch callback for %s panicked: %v", w.directory, recovered))
+			GetLogger().Error(context.Background(), fmt.Sprintf("directory watch callback (%s) panicked: %T", diagnostic.PathKind(w.directory), recovered))
 		}
 	}()
 	if message.err != nil {

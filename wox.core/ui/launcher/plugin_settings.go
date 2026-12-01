@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -464,7 +463,7 @@ func (c *pluginSettingsController) switchPluginList(store bool) {
 	}
 	util.Go(c.lifecycleCtx, "switch plugin list", func() {
 		if err := c.reloadPlugins(store, ""); err != nil {
-			log.Printf("switch plugin list: %s", diagnostic.ErrorKind(err))
+			util.GetLogger().Warn(c.lifecycleCtx, "switch plugin list failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -539,7 +538,7 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 			})
 			util.Go(c.lifecycleCtx, "refresh related plugin catalog", func() {
 				if preloadErr := c.PreloadPlugins(c.lifecycleCtx, c.services, c.sessionID, !store); preloadErr != nil {
-					log.Printf("refresh related plugin catalog: %s", diagnostic.ErrorKind(preloadErr))
+					util.GetLogger().Warn(c.lifecycleCtx, "refresh related plugin catalog failed: "+diagnostic.ErrorKind(preloadErr))
 					return
 				}
 				if store {
@@ -562,7 +561,7 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 			c.settings.invalidateSettingsWindow()
 		})
 		if err != nil {
-			log.Printf("%s plugin: %s", kind, diagnostic.ErrorKind(err))
+			util.GetLogger().Warn(c.lifecycleCtx, fmt.Sprintf("%s plugin failed: %s", kind, diagnostic.ErrorKind(err)))
 		}
 	})
 }
@@ -2036,7 +2035,7 @@ func (c *pluginSettingsController) submitPluginSettings() {
 			c.settings.invalidateSettingsWindow()
 		})
 		if saveErr != nil {
-			log.Printf("save plugin settings: %s", diagnostic.ErrorKind(saveErr))
+			util.GetLogger().Warn(c.lifecycleCtx, "save plugin settings failed: "+diagnostic.ErrorKind(saveErr))
 			return
 		}
 		// Dynamic settings may depend on any saved value, so always resolve them again.
@@ -2102,7 +2101,7 @@ func (c *pluginSettingsController) reconcilePluginSettingSave(submitted *pluginS
 func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string, saveRevision uint64) {
 	plugins, err := loadPluginSettingsPlugins(c.lifecycleCtx, c.services, c.sessionID, false)
 	if err != nil {
-		log.Printf("refresh plugin form definitions: %s", diagnostic.ErrorKind(err))
+		util.GetLogger().Warn(c.lifecycleCtx, "refresh plugin form definitions failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	requestModels := false

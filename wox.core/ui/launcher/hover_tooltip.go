@@ -2,7 +2,6 @@ package launcher
 
 import (
 	"context"
-	"log"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/mouse"
 )
 
@@ -257,7 +257,7 @@ func (a *tooltipController) showNativeHoverTooltip(revision *atomic.Uint64, revi
 	}
 	windowBounds, err := window.Bounds()
 	if err != nil {
-		log.Printf("read bounds for %s tooltip: %v", name, err)
+		util.GetLogger().Warn(context.Background(), "read bounds for tooltip ("+name+") failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	a.showNativeHoverTooltipAtBounds(revision, revisionID, name, text, hotkeyLabels, anchor, side, windowBounds, ignoreOwnerLeave)

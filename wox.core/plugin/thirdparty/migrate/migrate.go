@@ -12,6 +12,7 @@ import (
 
 	"wox/common"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -308,7 +309,7 @@ func Detect(ctx context.Context) ([]Installation, error) {
 	for _, source := range sources {
 		installation, err := source.Detect(ctx)
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("migration source %s: %s", source.ID(), err.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("migration source probe failed: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
 		if installation == nil {

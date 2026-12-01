@@ -7,6 +7,7 @@ import (
 	"wox/network"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // handleRequestFromPlugin resolves the caller before entering the shared response boundary.
@@ -32,7 +33,7 @@ func (w *WebsocketHost) respondToPluginRequest(ctx context.Context, request Json
 		ctx = util.WithQueryIdContext(ctx, request.QueryId)
 	}
 	if request.Method != "Log" {
-		util.GetLogger().Info(ctx, fmt.Sprintf("got request from plugin <%s>, method: %s", request.PluginName, request.Method))
+		util.GetLogger().Info(ctx, fmt.Sprintf("got request from plugin, method: %s", request.Method))
 	}
 	result, err := w.dispatchPluginRequest(ctx, request, caller)
 	w.sendPluginResponse(ctx, request, result, err)
@@ -84,14 +85,14 @@ func (w *WebsocketHost) sendPluginResponse(ctx context.Context, request JsonRpcR
 		data, _ = json.Marshal(response)
 	}
 	if response.Error != "" {
-		util.GetLogger().Error(ctx, fmt.Sprintf("[%s] RPC failed: method=%s", request.PluginName, request.Method))
+		util.GetLogger().Error(ctx, fmt.Sprintf("plugin RPC failed: method=%s", request.Method))
 	}
 	client := w.websocketClient()
 	if client == nil {
 		return
 	}
 	if err := client.Send(ctx, data); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("[%s] failed to send %s response: %s", request.PluginName, request.Method, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to send %s response: %s", request.Method, diagnostic.ErrorKind(err)))
 	}
 }
 

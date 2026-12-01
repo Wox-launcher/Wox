@@ -2,10 +2,11 @@ package launcher
 
 import (
 	"context"
-	"log"
 	"time"
 
 	"wox/ui/contract"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // updateSettingsSnapshot is the immutable Update tab state consumed by the view layer.
@@ -74,7 +75,7 @@ func (c *updateSettingsController) Reload(ctx context.Context, service contract.
 	})
 	if err != nil {
 		// Preserve existing behavior: failures are logged only, no error field is stored.
-		log.Printf("load update channel versions: %v", err)
+		util.GetLogger().Warn(context.Background(), "load update channel versions failed: "+diagnostic.ErrorKind(err))
 	}
 }
 

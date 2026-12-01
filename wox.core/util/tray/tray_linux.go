@@ -16,6 +16,7 @@ import (
 	"github.com/godbus/dbus/v5/prop"
 
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -507,13 +508,13 @@ func prepareTrayIcon(appIcon []byte) (pixmaps []sniIconPixmap, iconName string, 
 
 	iconDir := filepath.Join(util.GetLocation().GetCacheDirectory(), "tray-icons")
 	if err := os.MkdirAll(iconDir, 0o700); err != nil {
-		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("Linux tray: create icon cache: %s", err.Error()))
+		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("Linux tray: create icon cache failed: %s", diagnostic.ErrorKind(err)))
 		return pixmaps, util.LinuxDesktopAppID, "", ""
 	}
 
 	iconFile = filepath.Join(iconDir, "wox-tray.png")
 	if err := os.WriteFile(iconFile, appIcon, 0o600); err != nil {
-		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("Linux tray: write icon file: %s", err.Error()))
+		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("Linux tray: write icon file failed: %s", diagnostic.ErrorKind(err)))
 		return pixmaps, util.LinuxDesktopAppID, "", ""
 	}
 

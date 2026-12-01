@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 	"wox/network"
@@ -337,7 +336,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 			return err
 		}
 		if err := a.pluginSettings.reloadPlugins(store, windowContext.Param); err != nil {
-			log.Printf("load settings plugins: %s", diagnostic.ErrorKind(err))
+			util.GetLogger().Warn(a.lifecycleCtx, "load settings plugins failed: "+diagnostic.ErrorKind(err))
 		}
 	}
 	if err := a.runOnUI("open settings state", func() {
@@ -984,7 +983,7 @@ func (a *App) selectSettingTab(tab string) {
 	if loadPlugins {
 		util.Go(a.lifecycleCtx, "reload settings plugins", func() {
 			if err := a.pluginSettings.reloadPlugins(pluginStore, ""); err != nil {
-				log.Printf("load plugins: %s", diagnostic.ErrorKind(err))
+				util.GetLogger().Warn(a.lifecycleCtx, "load plugins failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 	}
@@ -1002,7 +1001,7 @@ func (a *App) selectSettingTab(tab string) {
 		mode := a.themeSettings.ThemesMode()
 		util.Go(a.lifecycleCtx, "reload settings themes", func() {
 			if err := a.themeSettings.reloadThemes(mode, ""); err != nil {
-				log.Printf("load themes: %s", diagnostic.ErrorKind(err))
+				util.GetLogger().Warn(a.lifecycleCtx, "load themes failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 	}
@@ -1303,7 +1302,7 @@ func (c *generalSettingsController) browseBuiltInSettingFile(item settingItem) {
 	}
 	path, err := settingsWindow.PickFile(woxui.FileDialogOptions{})
 	if err != nil {
-		log.Printf("select setting file: %s", diagnostic.ErrorKind(err))
+		util.GetLogger().Warn(c.lifecycleCtx, "select setting file failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	if path == "" {
@@ -1358,7 +1357,7 @@ func (c *generalSettingsController) writeGeneralSetting(key, value string) error
 func (c *generalSettingsController) saveSettingFailed(key string, err error) {
 	_ = c.runOnUI("apply general setting save", func() {
 		c.settings.saving = false
-		log.Printf("save setting: %s", diagnostic.ErrorKind(err))
+		util.GetLogger().Warn(c.lifecycleCtx, "save setting failed: "+diagnostic.ErrorKind(err))
 		c.settings.invalidateSettingsWindow()
 	})
 }
@@ -1410,7 +1409,7 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 			}
 		}
 		if err != nil {
-			log.Printf("save setting: %s", diagnostic.ErrorKind(err))
+			util.GetLogger().Warn(a.lifecycleCtx, "save setting failed: "+diagnostic.ErrorKind(err))
 		}
 		if err == nil && (item.key == "EnableGlance" || item.key == "PrimaryGlance") {
 			a.glance.stopGlanceLocked(true)

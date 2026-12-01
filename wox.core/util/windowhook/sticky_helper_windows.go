@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"golang.org/x/sys/windows"
 )
@@ -147,16 +148,16 @@ func AttachStickyViaHelper(target uintptr, pid int, overlayHWND uintptr) *Helper
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper stdin failed: err=%v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper stdin failed: err=%s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper stdout failed: err=%v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper stdout failed: err=%s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 	if err := cmd.Start(); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper start failed: helper=%q err=%v", helper, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper start failed: helper=%s err=%s", diagnostic.PathKind(helper), diagnostic.ErrorKind(err)))
 		return nil
 	}
 

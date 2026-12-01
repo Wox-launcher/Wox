@@ -18,6 +18,7 @@ import (
 	woxui "wox/ui/runtime"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -169,7 +170,7 @@ func (c *notesWindowController) runAction(action func() error) {
 func (c *notesWindowController) fail(err error) {
 	if err != nil {
 		c.errorText = err.Error()
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("Notes action: %v", err))
+		util.GetLogger().Error(context.Background(), "Notes action failed: "+diagnostic.ErrorKind(err))
 	}
 	c.invalidate()
 }
@@ -356,7 +357,7 @@ func (c *notesWindowController) copyDocumentSelection() bool {
 		return false
 	}
 	if err := clipboard.WriteText(notesplugin.ToMarkdown(c.document)); err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("note copy: %v", err))
+		util.GetLogger().Error(context.Background(), "note copy failed: "+diagnostic.ErrorKind(err))
 	}
 	return true
 }
@@ -471,7 +472,7 @@ func (c *notesWindowController) pasteFromClipboard(value string) bool {
 	}
 	img, imgErr := clipboard.ReadImage()
 	if imgErr != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("note paste: read image: %v", imgErr))
+		util.GetLogger().Error(context.Background(), "note paste read image failed: "+diagnostic.ErrorKind(imgErr))
 	}
 	if paths, err := clipboard.ReadFilePaths(); err == nil && len(paths) > 0 {
 		if pasted := notesplugin.DocumentFromClipboardFiles(paths); noteDocumentHasImage(pasted) || img == nil {
@@ -534,7 +535,7 @@ func (c *notesWindowController) pasteImportedImage(img image.Image, fileName str
 	pasted, err := notesplugin.DocumentFromClipboardImage(img, fileName)
 	if err != nil {
 		c.errorText = c.owner.language.translate("i18n:notes_paste_failed")
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("paste note image: %v", err))
+		util.GetLogger().Error(context.Background(), "paste note image failed: "+diagnostic.ErrorKind(err))
 		c.invalidate()
 		return true
 	}

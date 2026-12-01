@@ -19,6 +19,12 @@ Use `doctor memory` to see how much memory Wox and its helper processes use. Ope
 - `doctor memory go` shows retained Go memory by category.
 - `doctor memory native` shows native allocations by component.
 - `doctor memory processes` lists plugin hosts and helper processes.
-- `doctor memory profile` opens the action to save a Go heap profile.
+- `doctor memory profile` opens the action to save a Go heap profile locally (keep heap profiles local unless requested privately for memory debugging).
 
 You can select **Wox Memory** as your primary Glance to see the current memory footprint.
+
+## Diagnostic Export
+
+Use `doctor export` to preview, copy as Markdown, or save a JSON diagnostic report locally under `~/.wox/diagnostics/` (up to 5 newest reports are retained).
+
+The report excludes search queries, file contents, and raw error strings, and includes Wox version, OS/display layout, host statuses, process/GPU memory, per-plugin query timings (including installed plugin IDs and English names), and database/backup/Cloud Sync resilience metadata (including unsupported plugin IDs from sync history). Review the report before sharing it publicly; see [DATA_AND_PRIVACY.md](https://github.com/Wox-launcher/Wox/blob/master/DATA_AND_PRIVACY.md).

@@ -43,9 +43,7 @@ log() {
   echo "$now $1" >> "$LOG_FILE"
 }
 
-log "Update process started for version $VERSION"
-log "Args: log=$LOG_FILE app=$APP_PATH pid=$PID old=$OLD_PATH"
-log "Extracted app path: $APP_PATH"
+log "Update process started for version $VERSION (pid=$PID)"
 
 log "Waiting for application with PID $PID to exit..."
 WAIT_COUNT=0
@@ -94,12 +92,11 @@ if [ -z "$TARGET_DIR" ]; then
 fi
 
 TARGET_APP_PATH="$TARGET_DIR/$TARGET_APP_NAME"
-log "Target app path: $TARGET_APP_PATH"
 
-log "Copying $APP_NAME to $TARGET_DIR/"
+log "Copying $APP_NAME to target folder"
 
 if [ -d "$TARGET_APP_PATH" ]; then
-  log "Removing existing app: $TARGET_APP_PATH"
+  log "Removing existing app bundle"
   rm -rf "$TARGET_APP_PATH"
   if [ $? -ne 0 ]; then
     log "Failed to remove existing app, trying with sudo"
@@ -137,7 +134,7 @@ log "App copied successfully to target folder"
 log "Cleaning up temporary directory"
 rm -rf "$(dirname "$APP_PATH")"
 
-log "Opening new application: $TARGET_APP_PATH"
+log "Opening new application"
 open "$TARGET_APP_PATH" --args --updated
 
 log "Update process completed successfully"

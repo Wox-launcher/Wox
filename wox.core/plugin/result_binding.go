@@ -15,6 +15,7 @@ import (
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/util"
+	"wox/util/diagnostic"
 	utilhotkey "wox/util/hotkey"
 	"wox/util/notifier"
 
@@ -533,7 +534,7 @@ func (m *Manager) submitResultBindingField(ctx context.Context, pluginInstance *
 		return
 	}
 	if err := m.applyResultBindings(ctx, bindings); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("save result binding: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("save result binding: %s", diagnostic.ErrorKind(err)))
 		message := err.Error()
 		if !strings.HasPrefix(message, "i18n:") {
 			message = "i18n:plugin_manager_result_binding_save_failed"

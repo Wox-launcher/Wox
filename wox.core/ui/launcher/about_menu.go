@@ -198,7 +198,7 @@ func (a *App) activateAboutMenuEntry(entry actionPanelEntry) bool {
 // openAboutMenuQuery replaces the launcher query so a system plugin can take over.
 func (a *App) openAboutMenuQuery(text string) {
 	if err := a.ChangeQuery(a.lifecycleCtx, common.PlainQuery{QueryType: "input", QueryText: text}); err != nil {
-		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("change query from about menu: %v", err))
+		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("change query from about menu failed: %s", diagnostic.ErrorKind(err)))
 		if a.visible {
 			a.actions.openActionPanel(actionPanelPurposeAbout)
 		}
@@ -212,13 +212,13 @@ func (a *App) openAboutMenuURL(target string) {
 		return
 	}
 	if err := a.window.OpenExternalURL(target); err != nil {
-		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open about menu url %s: %v", target, err))
+		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open about menu url failed: %s", diagnostic.ErrorKind(err)))
 		a.notifyAboutMenuError("i18n:ui_about_menu_open_link_failed")
 		return
 	}
 	a.actions.hideActionPanel()
 	if err := a.hideWindow(true); err != nil {
-		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("hide launcher after about menu url: %v", err))
+		util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("hide launcher after about menu url failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 

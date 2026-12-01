@@ -16,6 +16,7 @@ import (
 	"wox/common"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 
 	"github.com/google/uuid"
@@ -169,7 +170,7 @@ func (p *CLIBaseProvider) removeSession(ctx context.Context, workspace string, a
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := p.runCommand(cleanupCtx, workspace, args, env, nil, func([]byte) error { return nil }); err != nil {
-		util.GetLogger().Warn(cleanupCtx, "AI: could not remove temporary CLI session: "+err.Error())
+		util.GetLogger().Warn(cleanupCtx, "AI: could not remove temporary CLI session: "+diagnostic.ErrorKind(err))
 	}
 }
 

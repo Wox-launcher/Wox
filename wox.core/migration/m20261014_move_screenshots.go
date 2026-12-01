@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"gorm.io/gorm"
 )
@@ -127,7 +128,7 @@ func renameScreenshotDirectory(ctx context.Context, legacy, dest string) (bool, 
 		return false, fmt.Errorf("create screenshot directory: %w", mkErr)
 	}
 	if !isCrossDeviceRename(err) {
-		util.GetLogger().Warn(ctx, "screenshot directory rename failed, moving files individually: "+err.Error())
+		util.GetLogger().Warn(ctx, fmt.Sprintf("screenshot directory rename failed, moving files individually: %s", diagnostic.ErrorKind(err)))
 	}
 	return false, nil
 }

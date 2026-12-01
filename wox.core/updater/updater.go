@@ -339,7 +339,7 @@ func parseLatestVersion(ctx context.Context, releaseChannel setting.ReleaseChann
 	util.GetLogger().Info(ctx, "start parsing lastest version")
 	latestVersion, err := getLatestVersion(ctx, releaseChannel)
 	if err != nil {
-		util.GetLogger().Error(ctx, err.Error())
+		util.GetLogger().Error(ctx, "failed to parse latest update version: "+diagnostic.ErrorKind(err))
 		return UpdateInfo{
 			ReleaseChannel: string(setting.NormalizeReleaseChannel(string(releaseChannel))),
 			Status:         UpdateStatusError,
@@ -565,7 +565,7 @@ func downloadUpdate(ctx context.Context, callback UpdateInfoCallback) {
 	}
 
 	util.Go(ctx, "download-update", func() {
-		util.GetLogger().Info(ctx, fmt.Sprintf("downloading update from %s to %s", currentUpdateInfo.DownloadUrl, diagnostic.PathKind(downloadPath)))
+		util.GetLogger().Info(ctx, fmt.Sprintf("downloading update to %s", diagnostic.PathKind(downloadPath)))
 		err := util.HttpDownload(ctx, currentUpdateInfo.DownloadUrl, downloadPath)
 		if err != nil {
 			currentUpdateInfo.Status = UpdateStatusError

@@ -2,7 +2,6 @@ package launcher
 
 import (
 	"context"
-	"log"
 	"wox/util/diagnostic"
 
 	launcherview "wox/ui/launcher/view"
@@ -170,7 +169,7 @@ func (a *settingsWindowController) settingsNativeWindow() *woxui.Window {
 	if err := a.runOnUI("resolve settings native window", func() {
 		managed = a.view
 	}); err != nil {
-		log.Printf("resolve settings native window: %s", diagnostic.ErrorKind(err))
+		util.GetLogger().Warn(context.Background(), "resolve settings native window failed: "+diagnostic.ErrorKind(err))
 		return a.window()
 	}
 	if managed == nil {
@@ -184,7 +183,7 @@ func (c *onboardingController) onboardingNativeWindow() *woxui.Window {
 	if err := c.runOnUI("resolve onboarding native window", func() {
 		managed = c.view
 	}); err != nil {
-		log.Printf("resolve onboarding native window: %v", err)
+		util.GetLogger().Warn(context.Background(), "resolve onboarding native window failed: "+diagnostic.ErrorKind(err))
 		return c.window()
 	}
 	if managed == nil {
@@ -315,7 +314,7 @@ func (a *App) publishSettingsChanged(payload any) {
 		return
 	}
 	if err := a.windows.Publish(woxui.WindowMessage{Source: settingsWindowID, Topic: settingsChangedTopic, Payload: payload}); err != nil {
-		log.Printf("publish settings change: %s", diagnostic.ErrorKind(err))
+		util.GetLogger().Warn(a.lifecycleCtx, "publish settings change failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -378,7 +377,7 @@ func (a *App) onLauncherWindowClosed() {
 		util.Go(a.lifecycleCtx, "destroy secondary launcher after close", func() {
 			if wasVisible {
 				if err := a.notifyHidden(); err != nil {
-					log.Printf("notify Wox core after secondary close: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after secondary close failed: "+diagnostic.ErrorKind(err))
 				}
 			}
 			a.destroySecondary()
@@ -440,11 +439,11 @@ func (a *App) onSettingsWindowClosed() {
 	}
 	if wasOpen {
 		if err := a.notifySettingViewChanged(false); err != nil {
-			log.Printf("notify Wox core after settings close: %s", diagnostic.ErrorKind(err))
+			util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after settings close failed: "+diagnostic.ErrorKind(err))
 		}
 		if !launcherVisible {
 			if err := a.notifyHidden(); err != nil {
-				log.Printf("notify Wox core after final window hide: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after final window hide failed: "+diagnostic.ErrorKind(err))
 			}
 		}
 	}
@@ -496,7 +495,7 @@ func (a *App) onOnboardingWindowClosed() {
 	}
 	if wasOpen {
 		if err := a.onboarding.notifyOnboardingViewChanged(false); err != nil {
-			log.Printf("notify Wox core after onboarding close: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after onboarding close failed: "+diagnostic.ErrorKind(err))
 		}
 	}
 }

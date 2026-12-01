@@ -192,17 +192,17 @@ func Write(data Data) error {
 	switch data.GetType() {
 	case ClipboardTypeText:
 		if err := writeTextData(data.String()); err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write text failed: %v", err))
+			util.GetLogger().Error(context.Background(), "clipboard: write text failed: "+diagnostic.ErrorKind(err))
 			return err
 		}
 	case ClipboardTypeImage:
 		if err := writeImageData(data.(*ImageData).Image); err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write image failed: %v", err))
+			util.GetLogger().Error(context.Background(), "clipboard: write image failed: "+diagnostic.ErrorKind(err))
 			return err
 		}
 	case ClipboardTypeFile:
 		if err := writeFilePaths(data.(*FilePathData).FilePaths); err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write file paths failed: %v", err))
+			util.GetLogger().Error(context.Background(), "clipboard: write file paths failed: "+diagnostic.ErrorKind(err))
 			return err
 		}
 	default:
@@ -218,7 +218,7 @@ func Write(data Data) error {
 func WriteImageBytes(pngData []byte, dibData []byte) error {
 	beginSelfWrite()
 	if err := writeImageBytes(pngData, dibData); err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write image bytes failed: %v", err))
+		util.GetLogger().Error(context.Background(), "clipboard: write image bytes failed: "+diagnostic.ErrorKind(err))
 		return err
 	}
 	endSelfWrite()
@@ -230,7 +230,7 @@ func WriteImageBytes(pngData []byte, dibData []byte) error {
 func WriteAnimatedGIF(filePath string) error {
 	beginSelfWrite()
 	if err := writeAnimatedGIFFile(filePath); err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write animated gif failed: %v", err))
+		util.GetLogger().Error(context.Background(), "clipboard: write animated gif failed: "+diagnostic.ErrorKind(err))
 		return err
 	}
 	endSelfWrite()
@@ -299,7 +299,7 @@ func CheckAfterWake() {
 func watchChange() {
 	defer func() {
 		if err := recover(); err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: watchChange panic: %v", err))
+			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: watchChange panic: %T", err))
 		}
 	}()
 
@@ -362,7 +362,7 @@ func watchChange() {
 		go func(subscription *watchSubscription) {
 			defer func() {
 				if err1 := recover(); err1 != nil {
-					util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: callback panic: %v", err1))
+					util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: callback panic: %T", err1))
 				}
 			}()
 

@@ -19,6 +19,7 @@ import (
 	"unsafe"
 
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type nativeRenderer struct {
@@ -94,10 +95,11 @@ func newNativeRenderer(windowHandle uintptr, width, height int, enableEmbeddedSu
 		height:                       height,
 		enableEmbeddedSurfaceOverlay: enableEmbeddedSurfaceOverlay,
 	}
+	util.GetLogger().Info(context.Background(), fmt.Sprintf("windows renderer initialized: forceWARP=%t software=%t", softwareRenderingEnabled.Load(), C.wox_renderer_uses_software_rendering(handle) != 0))
 	if diagnostics, err := renderer.diagnostics(); err == nil {
-		util.GetLogger().Info(context.Background(), fmt.Sprintf("windows renderer initialized: hwnd=%#x forceWARP=%t %s", windowHandle, softwareRenderingEnabled.Load(), diagnostics))
+		util.GetLogger().Debug(context.Background(), fmt.Sprintf("windows renderer diagnostics: hwnd=%#x %s", windowHandle, diagnostics))
 	} else {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("windows renderer diagnostics failed: hwnd=%#x error=%v", windowHandle, err))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("windows renderer diagnostics failed: hwnd=%#x err=%s", windowHandle, diagnostic.ErrorKind(err)))
 	}
 	return renderer, nil
 }

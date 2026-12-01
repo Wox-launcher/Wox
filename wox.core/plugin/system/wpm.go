@@ -295,7 +295,7 @@ func (w *WPMPlugin) loadDevPlugin(ctx context.Context, pluginDirectory string) {
 
 	metadata, err := w.parseMetadata(ctx, pluginDirectory)
 	if err != nil {
-		w.api.Log(ctx, plugin.LogLevelError, err.Error())
+		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to parse local plugin metadata: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -1330,7 +1330,7 @@ func (w *WPMPlugin) unloadLoadedDevPluginInstance(ctx context.Context, directory
 
 func (w *WPMPlugin) reloadLocalDistPlugin(ctx context.Context, localPlugin plugin.Metadata, reason string) error {
 	localPluginName := w.getLocalPluginName(ctx, localPlugin)
-	w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Reloading plugin: %s, reason: %s", localPluginName, reason))
+	w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Reloading local plugin, reason: %s", reason))
 
 	// find dist directory, if not exist, prompt user to build it
 	distDirectory := path.Join(localPlugin.Directory, "dist")
@@ -1353,7 +1353,7 @@ func (w *WPMPlugin) reloadLocalDistPlugin(ctx context.Context, localPlugin plugi
 		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to reload plugin: %s", diagnostic.ErrorKind(reloadErr)))
 		return reloadErr
 	} else {
-		w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Reloaded plugin: %s", localPluginName))
+		w.api.Log(ctx, plugin.LogLevelInfo, "Reloaded local plugin")
 	}
 
 	w.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_wpm_reload_success"), localPluginName, reason)})

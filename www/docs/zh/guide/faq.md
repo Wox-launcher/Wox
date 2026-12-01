@@ -14,6 +14,8 @@
 
 优先看 `wox.log` 中最新的记录。插件 API 日志也写入这个文件，并带有插件标识。运行时启动或插件 host 出错时，还应检查 `log/hosts` 目录。
 
+> **隐私提示：** 请勿直接把原始 `wox.log` 或 `log/hosts` 文件上传到公开的 GitHub issue（尤其在开启过 `DEBUG` 日志或调试模式后，其中可能包含第三方插件输出或本地路径）。请使用 `feedback` 生成可公开分享的 `summary.json` 摘要包，也可随时通过 `feedback` -> `清理日志` 删除旧日志。详见 [DATA_AND_PRIVACY.md](https://github.com/Wox-launcher/Wox/blob/master/DATA_AND_PRIVACY.md)。
+
 ### 如何重置 Wox？
 
 先创建[备份](./plugins/system/backup.md)，并复制到待删除目录之外。退出 Wox 前，确认实际用户数据位置，以及下面的本机数据目录：
@@ -88,7 +90,9 @@ macOS 可能会限制 Desktop、Documents、Downloads、外置磁盘等位置。
 
 ### 如何反馈问题？
 
-查询 `feedback` 可以导出诊断信息、查看崩溃报告、清理日志，或打开 GitHub issue。也可以查询 `doctor` 做常见配置检查。
+查询 `feedback` 可以生成可分享的诊断摘要、查看崩溃报告、清理日志，或打开 GitHub issue。也可以查询 `doctor` 做常见配置检查。
+
+如果你发现了安全或隐私漏洞，请按 [SECURITY.md](https://github.com/Wox-launcher/Wox/blob/master/SECURITY.md) 指引私密报告，切勿直接提交公开 issue。
 
 ## Wayland
 

@@ -24,6 +24,7 @@ import (
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/selection"
 	shellutil "wox/util/shell"
 
@@ -659,16 +660,23 @@ func (s *ShellPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	// Initialize history table
 	err := s.historyManager.Init(ctx)
 	if err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to initialize shell history: %s", err.Error()))
+		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to initialize shell history: %s", diagnostic.ErrorKind(err)))
 	}
 
 	// Enforce max history count (keep last 1000 records)
 	deleted, err := s.historyManager.EnforceMaxCount(ctx, 1000)
 	if err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to enforce max history count: %s", err.Error()))
+		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to enforce max history count: %s", diagnostic.ErrorKind(err)))
 	} else if deleted > 0 {
 		s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Deleted %d old shell history records", deleted))
 	}
+}
+
+func diagnosticInterpreterLabel(interpreter string) string {
+	if strings.ContainsAny(interpreter, `/\`) {
+		return string(diagnostic.PathKind(interpreter))
+	}
+	return interpreter
 }
 
 // openAtDirectoryTool opens the Shell prompt at a working directory without executing a command.
@@ -742,7 +750,7 @@ func (s *ShellPlugin) resolveWorkingDirectory(ctx context.Context, workingDirect
 		if statErr != nil {
 			message = fmt.Sprintf("%s (%s)", message, statErr.Error())
 		}
-		s.api.Log(ctx, plugin.LogLevelWarning, message)
+		s.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("invalid shell working directory: pathKind=%s err=%s", diagnostic.PathKind(workingDirectory), diagnostic.ErrorKind(statErr)))
 		if notify {
 			s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: message})
 		}
@@ -786,7 +794,7 @@ func (s *ShellPlugin) buildEditCommandAction(data shellContextData) plugin.Query
 				nextData.Interpreter = strings.TrimSpace(actionContext.Values[shellFormInterpreterKey])
 				nextData.ShowInSelection = actionContext.Values[shellFormShowInSelectionKey] == "true"
 				if err := s.updateConfiguredCommand(ctx, currentData.SavedCommandIndex, nextData); err != nil {
-					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update shell command: %s", err.Error()))
+					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update shell command: %s", diagnostic.ErrorKind(err)))
 					s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_command_update_failed"), err.Error())})
 					return
 				}
@@ -829,7 +837,7 @@ func (s *ShellPlugin) buildAddCommandAction(data shellContextData) plugin.QueryR
 				return
 			}
 			if err := s.addConfiguredCommand(ctx, command); err != nil {
-				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to add shell command: %s", err.Error()))
+				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to add shell command: %s", diagnostic.ErrorKind(err)))
 				s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_command_add_failed"), err.Error())})
 				return
 			}
@@ -964,7 +972,7 @@ func (s *ShellPlugin) buildDeleteConfiguredCommandAction(data shellContextData) 
 				return
 			}
 			if err := s.deleteConfiguredCommand(ctx, currentData.SavedCommandIndex); err != nil {
-				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell command: %s", err.Error()))
+				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell command: %s", diagnostic.ErrorKind(err)))
 				s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_command_delete_failed"), err.Error())})
 				return
 			}
@@ -1265,7 +1273,7 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 	// Get recent history from database
 	histories, err := s.historyManager.GetRecentHistory(ctx, 10)
 	if err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to get history: %s", err.Error()))
+		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to get history: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 
@@ -1286,7 +1294,7 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 				history.Duration = history.EndTime - history.StartTime
 				err := s.historyManager.UpdateStatus(ctx, history.ID, "failed", -1, history.EndTime, history.Duration)
 				if err != nil {
-					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", err.Error()))
+					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", diagnostic.ErrorKind(err)))
 				}
 			} else if runtimeState.Status != terminal.SessionStatusRunning {
 				history.Status = string(runtimeState.Status)
@@ -1295,7 +1303,7 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 				history.Duration = history.EndTime - history.StartTime
 				err := s.historyManager.UpdateStatus(ctx, history.ID, history.Status, history.ExitCode, history.EndTime, history.Duration)
 				if err != nil {
-					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", err.Error()))
+					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", diagnostic.ErrorKind(err)))
 				}
 			}
 		}
@@ -1307,7 +1315,7 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 			history.Duration = history.EndTime - history.StartTime
 			err := s.historyManager.UpdateStatus(ctx, history.ID, "failed", -1, history.EndTime, history.Duration)
 			if err != nil {
-				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", err.Error()))
+				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", diagnostic.ErrorKind(err)))
 			}
 		}
 
@@ -1372,7 +1380,7 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				util.Go(ctx, "delete shell session from history", func() {
 					if err := s.deleteSessionResources(ctx, history.ID, history.SessionID, actionContext.ResultId); err != nil {
-						s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell session(history=%s): %s", history.ID, err.Error()))
+						s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell session(history=%s): %s", history.ID, diagnostic.ErrorKind(err)))
 						return
 					}
 					s.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: false})
@@ -1539,7 +1547,7 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				util.Go(ctx, "delete shell session from current result", func() {
 					if err := s.deleteSessionByActionContext(ctx, actionContext); err != nil {
-						s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell session(result=%s): %s", actionContext.ResultId, err.Error()))
+						s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell session(result=%s): %s", actionContext.ResultId, diagnostic.ErrorKind(err)))
 						return
 					}
 					s.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: false})
@@ -1576,7 +1584,7 @@ func (s *ShellPlugin) loadCommands(ctx context.Context) []shellCommand {
 	var commands []shellCommand
 	err := json.Unmarshal([]byte(commandsJson), &commands)
 	if err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to unmarshal shell commands: %s", err.Error()))
+		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to unmarshal shell commands: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 
@@ -1731,7 +1739,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 // executeCommandWithUpdateResult executes a shell command and updates metadata via UpdateResult.
 // User-requested commands are independent of the offline policy for Wox-managed networking.
 func (s *ShellPlugin) executeCommandWithUpdateResult(ctx context.Context, resultId string, data shellContextData) {
-	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command with interpreter: %s", data.Interpreter))
+	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command with interpreter: %s", diagnosticInterpreterLabel(data.Interpreter)))
 	data.WorkingDirectory = s.resolveExecutionWorkingDirectory(ctx, data.WorkingDirectory, true)
 
 	session, err := s.terminalManager.CreateSession(ctx, terminal.CreateSessionParams{
@@ -1740,7 +1748,7 @@ func (s *ShellPlugin) executeCommandWithUpdateResult(ctx context.Context, result
 		WorkingDirectory: data.WorkingDirectory,
 	})
 	if err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create terminal session: %s", err.Error()))
+		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create terminal session: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -1748,7 +1756,7 @@ func (s *ShellPlugin) executeCommandWithUpdateResult(ctx context.Context, result
 	historyID := data.HistoryID
 	if data.HistoryID != "" {
 		if resetErr := s.historyManager.ResetForReexecute(ctx, data.HistoryID, session.ID, data.Title, data.Command, data.Interpreter, data.WorkingDirectory, startTs, session.OutputPath); resetErr != nil {
-			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to reset shell history for re-execute (id=%s): %s", data.HistoryID, resetErr.Error()))
+			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to reset shell history for re-execute (id=%s): %s", data.HistoryID, diagnostic.ErrorKind(resetErr)))
 			historyID = ""
 		}
 	}
@@ -1767,7 +1775,7 @@ func (s *ShellPlugin) executeCommandWithUpdateResult(ctx context.Context, result
 			OutputPath:       session.OutputPath,
 		})
 		if createErr != nil {
-			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create shell history: %s", createErr.Error()))
+			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create shell history: %s", diagnostic.ErrorKind(createErr)))
 		}
 	}
 
@@ -1982,7 +1990,7 @@ func (s *ShellPlugin) executeCommandWithUpdateResult(ctx context.Context, result
 
 func (s *ShellPlugin) executeCommandInBackground(ctx context.Context, data shellContextData) {
 	data.Background = true
-	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command in background with interpreter: %s", data.Interpreter))
+	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command in background with interpreter: %s", diagnosticInterpreterLabel(data.Interpreter)))
 	data.WorkingDirectory = s.resolveExecutionWorkingDirectory(ctx, data.WorkingDirectory, true)
 
 	cmd := s.buildCommand(ctx, data.Interpreter, data.Command, data.WorkingDirectory)
@@ -1990,7 +1998,7 @@ func (s *ShellPlugin) executeCommandInBackground(ctx context.Context, data shell
 
 	// Start command in background without waiting
 	if err := cmd.Start(); err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to start background command: %s", err.Error()))
+		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to start background command: %s", diagnostic.ErrorKind(err)))
 		s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_execute_failed"), err.Error())})
 		return
 	}
@@ -2013,7 +2021,7 @@ func (s *ShellPlugin) executeCommandInBackground(ctx context.Context, data shell
 		StartTime:        startTime.UnixMilli(),
 	}); err != nil {
 		historyCreated = false
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create background shell history: %s", err.Error()))
+		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create background shell history: %s", diagnostic.ErrorKind(err)))
 	}
 
 	// Optionally wait for completion in background and log result
@@ -2023,7 +2031,7 @@ func (s *ShellPlugin) executeCommandInBackground(ctx context.Context, data shell
 		status := "completed"
 		exitCode := 0
 		if err != nil {
-			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Background command failed: %s", err.Error()))
+			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Background command failed: %s", diagnostic.ErrorKind(err)))
 			status = "failed"
 			if exitErr, ok := err.(*exec.ExitError); ok {
 				exitCode = exitErr.ExitCode()
@@ -2035,7 +2043,7 @@ func (s *ShellPlugin) executeCommandInBackground(ctx context.Context, data shell
 		}
 		if historyCreated {
 			if updateErr := s.historyManager.UpdateStatus(ctx, historyID, status, exitCode, endTime.UnixMilli(), endTime.Sub(startTime).Milliseconds()); updateErr != nil {
-				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update background shell history: %s", updateErr.Error()))
+				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update background shell history: %s", diagnostic.ErrorKind(updateErr)))
 			}
 		}
 		s.notifyCommandFinished(ctx, data, status, exitCode)
@@ -2089,7 +2097,7 @@ func (s *ShellPlugin) pipeOutputToSession(ctx context.Context, reader io.Reader,
 		}
 		if err != nil {
 			if err != io.EOF {
-				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to read command output: %s", err.Error()))
+				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to read command output: %s", diagnostic.ErrorKind(err)))
 			}
 			return
 		}
@@ -2136,7 +2144,7 @@ func (s *ShellPlugin) stopSessionByID(ctx context.Context, sessionID string) boo
 	}
 	state.isKilledByUser = true
 	if err := killProcessGroup(state.cmd); err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to kill shell process group: %s", err.Error()))
+		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to kill shell process group: %s", diagnostic.ErrorKind(err)))
 		return false
 	}
 	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Shell session stopped: %s", sessionID))
@@ -2208,7 +2216,7 @@ func (s *ShellPlugin) deleteSessionResources(ctx context.Context, historyID stri
 	if historyID != "" {
 		record, err := s.historyManager.GetByID(ctx, historyID)
 		if err != nil {
-			s.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Failed to load shell history by id before delete(id=%s): %s", historyID, err.Error()))
+			s.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Failed to load shell history by id before delete(id=%s): %s", historyID, diagnostic.ErrorKind(err)))
 		} else {
 			history = record
 		}

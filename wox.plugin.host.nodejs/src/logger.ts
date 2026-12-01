@@ -14,7 +14,14 @@ const winstonLogger = winston.createLogger({
     winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss.SSS" }),
     winston.format.printf(info => `${info.timestamp} ${info.message}`)
   ),
-  transports: [new winston.transports.File({ filename: "node.log", dirname: logDirectory })]
+  transports: [
+    new winston.transports.File({
+      filename: "node.log",
+      dirname: logDirectory,
+      maxsize: 5 * 1024 * 1024,
+      maxFiles: 2
+    })
+  ]
 })
 
 function log(ctx: Context, level: string, msg: string) {

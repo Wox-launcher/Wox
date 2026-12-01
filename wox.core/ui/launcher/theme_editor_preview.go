@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 	"wox/util/diagnostic"
@@ -529,7 +528,7 @@ func (c *themeSettingsController) saveThemeEditorDraft(name string, overwrite bo
 			c.invalidateThemeEditorWindow()
 		})
 		if err != nil {
-			log.Printf("save theme editor draft: %s", diagnostic.ErrorKind(err))
+			util.GetLogger().Warn(context.Background(), "save theme editor draft failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

@@ -25,21 +25,19 @@ set "TARGET=%~1"
 set "LOG=%~2"
 
 echo [%date% %time%] restart script start >> "%LOG%"
-echo [%date% %time%] args: %* >> "%LOG%"
 if "%TARGET%"=="" (
   echo [%date% %time%] missing target >> "%LOG%"
   endlocal
   exit /b 1
 )
-echo [%date% %time%] target: %TARGET% >> "%LOG%"
 echo [%date% %time%] removing backup >> "%LOG%"
 for /l %%I in (1,1,10) do (
   if not exist "%TARGET%.old" goto backup_removed
-  del /f /q /a "%TARGET%.old" >> "%LOG%" 2>&1
+  del /f /q /a "%TARGET%.old" >nul 2>&1
   if not exist "%TARGET%.old" goto backup_removed
   timeout /t 1 /nobreak >nul
 )
-echo [%date% %time%] backup removal deferred: %TARGET%.old >> "%LOG%"
+echo [%date% %time%] backup removal deferred >> "%LOG%"
 :backup_removed
 echo [%date% %time%] launching >> "%LOG%"
 start "" "%TARGET%" "--updated"

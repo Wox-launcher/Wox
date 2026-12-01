@@ -1000,7 +1000,7 @@ func (m *Manager) ThemeWithAssets(ctx context.Context, theme common.Theme) commo
 		return theme
 	}
 	if err := theme.LoadThemeAssets(directory); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("load theme assets for %s: %v", theme.ThemeId, err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("load theme assets for %s failed: %s", theme.ThemeId, diagnostic.ErrorKind(err)))
 	}
 	return theme
 }
@@ -1101,7 +1101,7 @@ func (m *Manager) resolvePlatformTheme(ctx context.Context, theme common.Theme) 
 func resolvePlatformThemeForTarget(ctx context.Context, theme common.Theme, platformName string, variantName string, capabilities ...string) common.Theme {
 	resolved, err := theme.ResolveForTarget(platformName, variantName, capabilities...)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("resolve theme %s: %s", theme.ThemeId, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("resolve theme %s failed: %s", theme.ThemeId, diagnostic.ErrorKind(err)))
 		theme.Windows, theme.MacOS, theme.Linux = nil, nil, nil
 		return theme
 	}
@@ -1586,7 +1586,7 @@ func (m *Manager) PostSettingUpdate(ctx context.Context, key string, value strin
 	case "AISkills":
 		if chater := plugin.GetPluginManager().GetAIChatPluginChater(ctx); chater != nil {
 			if err := chater.ReloadSkills(ctx); err != nil {
-				logger.Error(ctx, fmt.Sprintf("failed to reload AI skills: %s", err.Error()))
+				logger.Error(ctx, fmt.Sprintf("failed to reload AI skills: %s", diagnostic.ErrorKind(err)))
 			}
 		}
 	}
@@ -1955,20 +1955,20 @@ func (m *Manager) toTrayIconBytes(ctx context.Context, icon common.WoxImage) []b
 		if icon.ImageType == common.WoxImageTypeEmoji {
 			m.warmTrayEmojiIconCache(ctx, icon)
 		}
-		logger.Warn(ctx, fmt.Sprintf("failed to parse tray query icon, fallback to app icon: %s", err.Error()))
+		logger.Warn(ctx, fmt.Sprintf("failed to parse tray query icon, fallback to app icon: %s", diagnostic.ErrorKind(err)))
 		return resource.GetAppIcon()
 	}
 
 	buf := bytes.NewBuffer(nil)
 	if err := png.Encode(buf, img); err != nil {
-		logger.Warn(ctx, fmt.Sprintf("failed to encode tray query icon, fallback to app icon: %s", err.Error()))
+		logger.Warn(ctx, fmt.Sprintf("failed to encode tray query icon, fallback to app icon: %s", diagnostic.ErrorKind(err)))
 		return resource.GetAppIcon()
 	}
 
 	if util.IsWindows() {
 		icoBytes, err := wrapPNGAsICO(buf.Bytes(), img.Bounds().Dx(), img.Bounds().Dy())
 		if err != nil {
-			logger.Warn(ctx, fmt.Sprintf("failed to convert tray query icon to ico, fallback to app icon: %s", err.Error()))
+			logger.Warn(ctx, fmt.Sprintf("failed to convert tray query icon to ico, fallback to app icon: %s", diagnostic.ErrorKind(err)))
 			return resource.GetAppIcon()
 		}
 		return icoBytes
@@ -2003,12 +2003,12 @@ func (m *Manager) warmTrayEmojiIconCache(ctx context.Context, icon common.WoxIma
 		defer cancel()
 
 		if _, err := icon.ToImageWithContext(warmCtx); err != nil {
-			logger.Warn(warmParentCtx, fmt.Sprintf("failed to warm tray query emoji icon cache: %s", err.Error()))
+			logger.Warn(warmParentCtx, fmt.Sprintf("failed to warm tray query emoji icon cache: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 
 		if setting.GetSettingManager().GetWoxSetting(warmParentCtx).ShowTray.Get() {
-			logger.Info(warmParentCtx, fmt.Sprintf("warmed tray query emoji icon cache, refreshing tray query icons: %s", icon.ImageData))
+			logger.Info(warmParentCtx, "warmed tray query emoji icon cache, refreshing tray query icons")
 			m.refreshTrayQueryIcons(warmParentCtx)
 		}
 	})
@@ -2398,7 +2398,7 @@ func (m *Manager) ProcessDeeplink(ctx context.Context, deeplink string) {
 		}
 		if accountService := account.GetService(); accountService != nil {
 			if err := accountService.RefreshAccount(ctx); err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to refresh account after billing deeplink: %v", err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to refresh account after billing deeplink: %s", diagnostic.ErrorKind(err)))
 			}
 		}
 		if isUIImpl {

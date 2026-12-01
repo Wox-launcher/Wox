@@ -9,7 +9,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
+	"strings"
 	"syscall"
+	"time"
 	"wox/common"
 	"wox/plugin"
 	"wox/plugin/system/browser_bookmark/indexstats"
@@ -108,6 +111,8 @@ func feedbackSessionFromDiagnostics(hosts []doctorRuntimeStatus, performance ui.
 	return session
 }
 
+const retainedDiagnosticExports = 5
+
 // writePackage publishes one fresh ZIP per action, even for a previously packaged incident.
 func (r feedbackReport) writePackage(dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -128,7 +133,41 @@ func (r feedbackReport) writePackage(dir string) (string, error) {
 		_ = os.Remove(file.Name())
 		return "", err
 	}
+	pruneOldDiagnosticExports(dir, "wox-feedback-", ".zip", retainedDiagnosticExports)
 	return file.Name(), nil
+}
+
+// pruneOldDiagnosticExports keeps generated shareable reports bounded locally.
+func pruneOldDiagnosticExports(dir, prefix, suffix string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path    string
+		modTime time.Time
+	}
+	var items []item
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, suffix) {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr == nil {
+			items = append(items, item{path: filepath.Join(dir, name), modTime: info.ModTime()})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].modTime.After(items[j].modTime) })
+	if len(items) <= keep {
+		return
+	}
+	for _, old := range items[keep:] {
+		_ = os.Remove(old.path)
+	}
 }
 
 func feedbackReportDirectory() string {

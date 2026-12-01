@@ -7,6 +7,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // notesController owns the independent Notes windows and active-note routing.
@@ -56,7 +57,7 @@ func (c *notesController) dispose() {
 	}
 	for _, window := range windows {
 		if err := window.flush(); err != nil {
-			util.GetLogger().Error(c.lifecycleCtx, "save note on shutdown: "+err.Error())
+			util.GetLogger().Error(c.lifecycleCtx, "save note on shutdown failed: "+diagnostic.ErrorKind(err))
 		}
 	}
 }

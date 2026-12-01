@@ -17,6 +17,7 @@ import (
 	"wox/updater"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/processmemory"
 	"wox/util/shell"
 )
@@ -101,7 +102,7 @@ func (r *DoctorPlugin) diagnosticExportResult(ctx context.Context, report Doctor
 						return
 					}
 					if err := shell.OpenFileInFolder(path); err != nil {
-						util.GetLogger().Warn(ctx, fmt.Sprintf("reveal Doctor diagnostic report: %v", err))
+						util.GetLogger().Warn(ctx, fmt.Sprintf("reveal Doctor diagnostic report: %s", diagnostic.ErrorKind(err)))
 					}
 					r.finishDoctorExport(ctx, nil, "i18n:plugin_doctor_saved")
 				},
@@ -112,7 +113,7 @@ func (r *DoctorPlugin) diagnosticExportResult(ctx context.Context, report Doctor
 
 func (r *DoctorPlugin) finishDoctorExport(ctx context.Context, err error, message string) {
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("export Doctor diagnostics: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("export Doctor diagnostics: %s", diagnostic.ErrorKind(err)))
 		message = "i18n:plugin_doctor_export_failed"
 	}
 	r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: message})
@@ -311,5 +312,6 @@ func (r DoctorDiagnosticReport) writeJSON(dir string) (string, error) {
 		}
 		return "", closeErr
 	}
+	pruneOldDiagnosticExports(dir, "wox-doctor-", ".json", retainedDiagnosticExports)
 	return file.Name(), nil
 }

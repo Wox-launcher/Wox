@@ -9,6 +9,7 @@ import (
 	"strings"
 	"wox/database"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"gorm.io/gorm"
 )
@@ -44,7 +45,7 @@ func (m *moveLocalIdentityStateMigration) Up(ctx context.Context, tx *gorm.DB) e
 				}
 			}
 		} else if !errors.Is(readErr, os.ErrNotExist) {
-			util.GetLogger().Warn(ctx, "failed to read legacy device identity: "+readErr.Error())
+			util.GetLogger().Warn(ctx, "failed to read legacy device identity: "+diagnostic.ErrorKind(readErr))
 		}
 	} else if err != nil {
 		return err
@@ -59,14 +60,14 @@ func (m *moveLocalIdentityStateMigration) Up(ctx context.Context, tx *gorm.DB) e
 				LastSentVersion string `json:"last_sent_version"`
 			}
 			if err := json.Unmarshal(raw, &legacy); err != nil {
-				util.GetLogger().Warn(ctx, "failed to parse legacy telemetry state: "+err.Error())
+				util.GetLogger().Warn(ctx, "failed to parse legacy telemetry state: "+diagnostic.ErrorKind(err))
 			} else if strings.TrimSpace(legacy.InstallID) != "" {
 				if err := tx.Create(&database.TelemetryState{ID: localIdentityStateID, InstallID: legacy.InstallID, LastSentAt: legacy.LastSentAt, LastSentVersion: legacy.LastSentVersion}).Error; err != nil {
 					return err
 				}
 			}
 		} else if !errors.Is(readErr, os.ErrNotExist) {
-			util.GetLogger().Warn(ctx, "failed to read legacy telemetry state: "+readErr.Error())
+			util.GetLogger().Warn(ctx, "failed to read legacy telemetry state: "+diagnostic.ErrorKind(readErr))
 		}
 	} else if err != nil {
 		return err

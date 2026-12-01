@@ -55,7 +55,7 @@ const char* GetClipboardText() {
         }
     }
     @catch (NSException *exception) {
-        NSLog(@"Exception occurred: %@, %@", exception, [exception userInfo]);
+        NSLog(@"Exception occurred in GetClipboardText: %@", [exception name]);
         return NULL;
     }
 }
@@ -84,7 +84,7 @@ char* GetAllClipboardFilePaths() {
         return strdup([allPaths UTF8String]);
     }
     @catch (NSException *exception) {
-        NSLog(@"Exception occurred: %@, %@", exception, [exception userInfo]);
+        NSLog(@"Exception occurred in GetAllClipboardFilePaths: %@", [exception name]);
         return NULL;
     }
 }
@@ -109,7 +109,7 @@ unsigned char *GetClipboardImage(size_t *length) {
         return bytes;
     }
     @catch (NSException *exception) {
-        NSLog(@"Exception occurred: %@, %@", exception, [exception userInfo]);
+        NSLog(@"Exception occurred in GetClipboardImage: %@", [exception name]);
         return NULL;
     }
 }

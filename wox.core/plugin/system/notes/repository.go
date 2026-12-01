@@ -15,6 +15,7 @@ import (
 	"wox/common"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const noteSettingPrefix = "note:"
@@ -289,7 +290,7 @@ func (r *Repository) removeUnreferencedAttachments(document common.NoteDocument)
 	}
 	records, err := r.List(true)
 	if err != nil {
-		util.GetLogger().Error(util.NewTraceContext(), fmt.Sprintf("list notes while removing attachments: %s", err.Error()))
+		util.GetLogger().Error(util.NewTraceContext(), fmt.Sprintf("list notes while removing attachments: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	used := map[string]struct{}{}
@@ -303,7 +304,7 @@ func (r *Repository) removeUnreferencedAttachments(document common.NoteDocument)
 			continue
 		}
 		if err := RemoveNoteAttachment(id); err != nil {
-			util.GetLogger().Error(util.NewTraceContext(), fmt.Sprintf("remove note attachment %s: %s", id, err.Error()))
+			util.GetLogger().Error(util.NewTraceContext(), fmt.Sprintf("remove note attachment %s: %s", id, diagnostic.ErrorKind(err)))
 		}
 	}
 }

@@ -1361,7 +1361,7 @@ func (c *FileSearchPlugin) getConfiguredGlobalResultLimit(ctx context.Context) i
 	}
 	limit, err := strconv.Atoi(raw)
 	if err != nil || limit <= 0 {
-		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search global result limit, using default: "+raw)
+		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search global result limit, using default")
 		return fileSearchGlobalResultLimit
 	}
 	if limit > fileSearchResultLimit {

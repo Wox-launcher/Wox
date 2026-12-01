@@ -8,6 +8,7 @@ import (
 	"wox/network"
 	"wox/ui/contract"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/ocr"
 )
 
@@ -59,14 +60,14 @@ func (s *CoreServices) OperateManagedModel(ctx context.Context, sessionID string
 			}
 			util.Go(ctx, "download OCR model", func() {
 				if err := ocr.DownloadPaddleModel(ctx); err != nil {
-					util.GetLogger().Error(ctx, fmt.Sprintf("failed to download OCR model: %s", err.Error()))
+					util.GetLogger().Error(ctx, "failed to download OCR model: "+diagnostic.ErrorKind(err))
 				}
 			})
 			return nil
 		case contract.ManagedModelOperationDownloadEngine:
 			util.Go(ctx, "download OCR engine", func() {
 				if err := ocr.DownloadPaddleEngine(ctx); err != nil {
-					util.GetLogger().Error(ctx, fmt.Sprintf("failed to download OCR engine: %s", err.Error()))
+					util.GetLogger().Error(ctx, "failed to download OCR engine: "+diagnostic.ErrorKind(err))
 				}
 			})
 			return nil

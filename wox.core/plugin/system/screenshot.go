@@ -542,7 +542,7 @@ func (p *ScreenshotPlugin) cleanupExpiredScreenshots(ctx context.Context) {
 		p.removeScreenshotHistoryThumbnails(ctx, item)
 		p.removeScreenshotOCRSidecar(ctx, item.path)
 		if err := screenshotedit.Remove(item.path); err != nil {
-			util.GetLogger().Warn(ctx, err.Error())
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to remove screenshot edit metadata: %s", diagnostic.ErrorKind(err)))
 		}
 	}
 

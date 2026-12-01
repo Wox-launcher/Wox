@@ -17,6 +17,7 @@ import (
 	"time"
 	"wox/internal/assetfs"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 
 	"embed"
@@ -120,7 +121,7 @@ func (s *flowSession) Invoke(ctx context.Context, method string, params []any, s
 	// The process left before speaking JSON-RPC. Retry once with the argv protocol
 	// used by clients that never read stdin. Stay on the long-lived protocol when
 	// that retry fails, so a crashed plugin is not pinned to the wrong dialect.
-	util.GetLogger().Info(ctx, fmt.Sprintf("[flow-jsonrpc:%s] process exited before a JSON-RPC response, retrying once as a one-shot call", s.name))
+	util.GetLogger().Info(ctx, "[flow-jsonrpc] process exited before a JSON-RPC response, retrying once as a one-shot call")
 	oneShotReply, oneShotErr := s.invokeV1(ctx, method, params, settings)
 	if oneShotErr != nil {
 		return flowReply{}, oneShotErr
@@ -250,7 +251,7 @@ func (s *flowSession) startV2Locked() error {
 	done := s.done
 	go s.readStderr(stderr)
 	go s.readStdout(stdout, cmd, stdin, done)
-	util.GetLogger().Info(context.Background(), fmt.Sprintf("[flow-jsonrpc:%s] started %s", s.name, program))
+	util.GetLogger().Info(context.Background(), fmt.Sprintf("[flow-jsonrpc] started pathKind=%s", diagnostic.PathKind(program)))
 	return nil
 }
 

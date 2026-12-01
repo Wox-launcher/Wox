@@ -8,6 +8,7 @@ import (
 	"wox/common"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // handleHideApp adapts the HideApp wire call to the plugin API.
@@ -43,7 +44,7 @@ func (w *WebsocketHost) handleCopy(ctx context.Context, pluginInstance *plugin.I
 
 		var woxImage common.WoxImage
 		if err := json.Unmarshal([]byte(woxImageStr), &woxImage); err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("[%s] failed to unmarshal woxImage: %s", request.PluginName, err))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to unmarshal woxImage: %s", diagnostic.ErrorKind(err)))
 		} else {
 			params.WoxImage = &woxImage
 		}
