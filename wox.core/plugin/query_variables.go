@@ -61,26 +61,24 @@ func (m *Manager) captureQueryVariables(ctx context.Context, template string) (m
 	return values, selected
 }
 
-// CaptureQueryVariables gathers only source context referenced by enabled plugins before Wox takes focus.
-func (m *Manager) CaptureQueryVariables(ctx context.Context) (map[string]string, []string) {
+// CaptureQueryVariables gathers only non-selection context referenced by enabled plugins before Wox takes focus.
+// Selection variables are excluded because reading OS selection can simulate Copy and stall up to 500ms when nothing
+// is selected; selection context belongs to selection queries and explicit query hotkeys.
+func (m *Manager) CaptureQueryVariables(ctx context.Context) map[string]string {
 	variables := m.requestedQueryVariables()
 	if len(variables) == 0 {
-		return nil, nil
+		return nil
 	}
-	values, selected := m.captureQueryVariables(ctx, strings.Join(variables, ""))
-	if selected.Type == selection.SelectionTypeFile && slices.Contains(variables, QueryVariableSelectedFile) {
-		return values, selected.FilePaths
-	}
-	return values, nil
+	values, _ := m.captureQueryVariables(ctx, strings.Join(variables, ""))
+	return values
 }
 
-// QueryVariablesRequireSelection also covers capture requested implicitly by saved templates.
-func (m *Manager) QueryVariablesRequireSelection() bool {
-	variables := m.requestedQueryVariables()
-	return slices.Contains(variables, QueryVariableSelectedText) || slices.Contains(variables, QueryVariableSelectedFile)
+func isSelectionQueryVariable(variable QueryVariable) bool {
+	return variable == QueryVariableSelectedText || variable == QueryVariableSelectedFile
 }
 
-// requestedQueryVariables shares the enabled-trigger snapshot between capture and its release guard.
+// requestedQueryVariables shares the enabled-trigger snapshot for pre-activation capture,
+// excluding selection variables that must only be read by selection queries or explicit query hotkeys.
 func (m *Manager) requestedQueryVariables() []string {
 	var variables []string
 	for _, instance := range m.pluginInstancesSnapshot() {
@@ -89,7 +87,7 @@ func (m *Manager) requestedQueryVariables() []string {
 		}
 		if provider, ok := instance.Plugin.(interface{ RequestedQueryVariables() []QueryVariable }); ok {
 			for _, variable := range provider.RequestedQueryVariables() {
-				if !slices.Contains(variables, variable) {
+				if !isSelectionQueryVariable(variable) && !slices.Contains(variables, variable) {
 					variables = append(variables, variable)
 				}
 			}
@@ -97,7 +95,7 @@ func (m *Manager) requestedQueryVariables() []string {
 		instance.runtimeTriggerKeywordsMu.RLock()
 		for _, option := range instance.runtimeTriggerOptions {
 			for _, variable := range option.QueryVariables {
-				if !slices.Contains(variables, variable) {
+				if !isSelectionQueryVariable(variable) && !slices.Contains(variables, variable) {
 					variables = append(variables, variable)
 				}
 			}

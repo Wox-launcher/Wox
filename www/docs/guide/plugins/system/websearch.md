@@ -37,7 +37,7 @@ The default configuration includes Google with the `g` keyword. Add more engines
 | --- | --- |
 | `{wox:parameter?name=query}` | Named input parameter |
 | `{wox:parameter?name=query&case=lower}` | Lowercase parameter value |
-| `{wox:selected_text}` | Text selected before Wox opens |
+| `{wox:selected_text}` | Selected text from selection queries or explicit query hotkeys (not captured on normal launcher activation) |
 | `{wox:clipboard_text}` | Clipboard text captured before Wox opens |
 
 Example URL:

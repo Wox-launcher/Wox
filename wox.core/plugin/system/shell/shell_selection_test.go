@@ -63,7 +63,7 @@ func TestShellSelectionQueriesUseCurrentPayload(t *testing.T) {
 		{selection.Selection{Type: selection.SelectionTypeFile, FilePaths: []string{"a b", "new-file"}}, []string{"files", "both"}, "new-file"},
 	} {
 		results := s.Query(context.Background(), plugin.Query{
-			Type: plugin.QueryTypeSelection, Selection: tc.selected, Search: "menu filter", QueryVariables: stale, SelectedFilePaths: []string{"stale-file"},
+			Type: plugin.QueryTypeSelection, Selection: tc.selected, Search: "menu filter", QueryVariables: stale,
 		}).Results
 		var titles []string
 		for _, result := range results {
@@ -75,6 +75,17 @@ func TestShellSelectionQueriesUseCurrentPayload(t *testing.T) {
 		command := results[0].Actions[0].ContextData[shellActionCommandKey]
 		if !strings.Contains(command, tc.input) || strings.Contains(command, "stale-") || strings.Contains(command, "menu filter") {
 			t.Fatalf("unexpected selection command %q", command)
+		}
+	}
+	normalResults := s.Query(context.Background(), plugin.Query{
+		Type: plugin.QueryTypeInput, Search: "files",
+	}).Results
+	if len(normalResults) != 1 || normalResults[0].Title != "files" {
+		t.Fatalf("normal query results = %+v", normalResults)
+	}
+	for _, action := range normalResults[0].Actions {
+		if action.Id == "execute" || action.Id == "execute_background" {
+			t.Fatalf("normal query without selection produced executable action: %+v", action)
 		}
 	}
 	if stale[plugin.QueryVariableSelectedText] != "stale-text" {

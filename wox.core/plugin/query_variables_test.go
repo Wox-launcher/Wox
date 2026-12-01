@@ -3,21 +3,43 @@ package plugin
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"wox/util/selection"
 )
 
-// TestQueryVariablesRequireSelection follows runtime declarations without reading the clipboard or selection.
-func TestQueryVariablesRequireSelection(t *testing.T) {
-	instance := &Instance{}
+type stubRequestedQueryVariablesPlugin struct {
+	Plugin
+	variables []QueryVariable
+}
+
+func (s stubRequestedQueryVariablesPlugin) RequestedQueryVariables() []QueryVariable {
+	return s.variables
+}
+
+// TestPassiveQueryVariableCaptureExcludesSelection verifies pre-activation capture accepts non-selection
+// variables while rejecting or filtering out selection variables reserved for selection/hotkey queries.
+func TestPassiveQueryVariableCaptureExcludesSelection(t *testing.T) {
+	instance := &Instance{
+		Plugin: stubRequestedQueryVariablesPlugin{
+			variables: []QueryVariable{
+				QueryVariableSelectedText,
+				QueryVariableSelectedFile,
+				QueryVariableClipboardText,
+				QueryVariableActiveBrowserUrl,
+				QueryVariableFileExplorerPath,
+			},
+		},
+	}
 	manager := &Manager{lifecycle: pluginLifecycle{instances: []*Instance{instance}}}
-	for _, variable := range []string{QueryVariableClipboardText, QueryVariableSelectedText, QueryVariableClipboardText} {
-		if !manager.registerTriggerKeyword(instance, RegisterTriggerKeywordOption{Keyword: "g", QueryVariables: []string{variable}}) {
-			t.Fatal("failed to register runtime query variable")
-		}
-		if got := manager.QueryVariablesRequireSelection(); got != (variable == QueryVariableSelectedText) {
-			t.Fatalf("variable %q requires selection = %t", variable, got)
-		}
+	if !manager.registerTriggerKeyword(instance, RegisterTriggerKeywordOption{Keyword: "g", QueryVariables: []string{QueryVariableClipboardText}}) {
+		t.Fatal("failed to register clipboard query variable")
+	}
+	if manager.registerTriggerKeyword(instance, RegisterTriggerKeywordOption{Keyword: "g", QueryVariables: []string{QueryVariableSelectedText}}) {
+		t.Fatal("runtime trigger must reject selection query variable")
+	}
+	if got, want := manager.requestedQueryVariables(), []string{QueryVariableClipboardText, QueryVariableActiveBrowserUrl, QueryVariableFileExplorerPath}; !slices.Equal(got, want) {
+		t.Fatalf("requestedQueryVariables = %v, want %v", got, want)
 	}
 }
 

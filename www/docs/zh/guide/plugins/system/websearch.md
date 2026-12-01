@@ -37,7 +37,7 @@ g Wox Launcher
 | --- | --- |
 | `{wox:parameter?name=query}` | 命名输入参数 |
 | `{wox:parameter?name=query&case=lower}` | 参数值的小写形式 |
-| `{wox:selected_text}` | 唤起 Wox 前的选中文本 |
+| `{wox:selected_text}` | 选区查询或显式查询快捷键传入的选中文本（普通唤起不采集） |
 | `{wox:clipboard_text}` | 唤起 Wox 前获取的剪贴板文本 |
 
 示例 URL：

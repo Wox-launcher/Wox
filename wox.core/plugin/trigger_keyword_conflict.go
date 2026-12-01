@@ -34,7 +34,7 @@ func (m *Manager) registerTriggerKeyword(instance *Instance, option RegisterTrig
 		}
 	}
 	for _, variable := range option.QueryVariables {
-		if variable != QueryVariableSelectedText && variable != QueryVariableClipboardText {
+		if variable != QueryVariableClipboardText {
 			return false
 		}
 	}

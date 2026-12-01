@@ -464,8 +464,7 @@ func (m *Manager) handleSelectionHotkeyTrigger(combineKey string) {
 // Selection capture may simulate Ctrl+C, which the Caps hook swallows until Caps is released.
 func queryCanTriggerBeforeRelease(queryHotkey setting.QueryHotkey) bool {
 	return !strings.Contains(queryHotkey.Query, plugin.QueryVariableSelectedText) &&
-		!strings.Contains(queryHotkey.Query, plugin.QueryVariableSelectedFile) &&
-		!plugin.GetPluginManager().QueryVariablesRequireSelection()
+		!strings.Contains(queryHotkey.Query, plugin.QueryVariableSelectedFile)
 }
 
 // handleQueryHotkeyTrigger runs a query shortcut callback shared by native and
@@ -2148,7 +2147,7 @@ func (m *Manager) refreshActiveWindowSnapshot(ctx context.Context, waitForDetail
 		return
 	}
 
-	queryVariables, selectedFiles := plugin.GetPluginManager().CaptureQueryVariables(ctx)
+	queryVariables := plugin.GetPluginManager().CaptureQueryVariables(ctx)
 
 	m.activeWindowSnapshotMu.Lock()
 	m.activeWindowSnapshotSeq++
@@ -2157,11 +2156,10 @@ func (m *Manager) refreshActiveWindowSnapshot(ctx context.Context, waitForDetail
 	// a previous window's details produced stale paste targets, and blocking here
 	// made every launcher activation wait for icon and AX dialog probes.
 	m.activeWindowSnapshot = common.ActiveWindowSnapshot{
-		QueryVariables:    queryVariables,
-		SelectedFilePaths: selectedFiles,
-		Pid:               activeWindowPid,
-		WindowId:          activeWindowId,
-		Name:              activeWindowName,
+		QueryVariables: queryVariables,
+		Pid:            activeWindowPid,
+		WindowId:       activeWindowId,
+		Name:           activeWindowName,
 	}
 	m.activeWindowSnapshotMu.Unlock()
 

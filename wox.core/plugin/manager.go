@@ -1959,7 +1959,6 @@ func (m *Manager) NewQuery(ctx context.Context, plainQuery common.PlainQuery) (Q
 		query.QueryHint = plainQuery.QueryHint.Clone()
 		activeWindowSnapshot := m.GetUI().GetActiveWindowSnapshot(ctx)
 		query.QueryVariables = activeWindowSnapshot.QueryVariables
-		query.SelectedFilePaths = activeWindowSnapshot.SelectedFilePaths
 		query.Env.ActiveWindowTitle = activeWindowSnapshot.Name
 		query.Env.ActiveWindowPid = activeWindowSnapshot.Pid
 		query.Env.ActiveWindowId = activeWindowSnapshot.WindowId

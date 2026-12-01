@@ -1431,7 +1431,6 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		// A drop or selection hotkey supplies its own payload, which can differ from the active-window snapshot.
 		query.QueryVariables = maps.Clone(query.QueryVariables)
 		delete(query.QueryVariables, plugin.QueryVariableSelectedText)
-		query.SelectedFilePaths = nil
 		switch query.Selection.Type {
 		case selection.SelectionTypeText:
 			if query.QueryVariables == nil {
@@ -1439,7 +1438,6 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 			}
 			query.QueryVariables[plugin.QueryVariableSelectedText] = query.Selection.Text
 		case selection.SelectionTypeFile:
-			query.SelectedFilePaths = query.Selection.FilePaths
 		default:
 			return plugin.QueryResponse{}
 		}
@@ -1634,7 +1632,11 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 			ShowInSelection:   cmd.ShowInSelection,
 		}
 
-		template := shellCommandTemplate{command: cmd, input: queryParam, variables: query.QueryVariables, files: query.SelectedFilePaths}
+		var selectedFiles []string
+		if query.Type == plugin.QueryTypeSelection && query.Selection.Type == selection.SelectionTypeFile {
+			selectedFiles = query.Selection.FilePaths
+		}
+		template := shellCommandTemplate{command: cmd, input: queryParam, variables: query.QueryVariables, files: selectedFiles}
 		finalCommand, workingDirectory, missing := template.resolve(commandInterpreter)
 		if missing != "" {
 			if query.Type == plugin.QueryTypeSelection {

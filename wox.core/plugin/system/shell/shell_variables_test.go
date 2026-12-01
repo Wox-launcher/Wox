@@ -70,13 +70,13 @@ func TestShellCommandTemplateExecution(t *testing.T) {
 func TestShellCaptureRequirementsFollowEnabledPresets(t *testing.T) {
 	commands := []shellCommand{
 		{Disabled: true, Command: "{wox:clipboard_text}"},
-		{Command: "{wox:selected_file} {wox:selected_file} {wox:query}", WorkingDirectory: "{wox:file_explorer_path}"},
+		{Command: "{wox:selected_file} {wox:selected_text} {wox:query}", WorkingDirectory: "{wox:file_explorer_path}"},
 	}
 	raw, _ := json.Marshal(commands)
 	api := &shellQueryTestAPI{settings: map[string]string{shellCommandsSettingKey: string(raw)}}
 	s := ShellPlugin{api: api}
 	s.refreshRequestedVariables(context.Background())
-	if got := s.RequestedQueryVariables(); !slices.Equal(got, []string{plugin.QueryVariableSelectedFile, plugin.QueryVariableFileExplorerPath}) {
+	if got := s.RequestedQueryVariables(); !slices.Equal(got, []string{plugin.QueryVariableFileExplorerPath}) {
 		t.Fatalf("capture requirements = %v", got)
 	}
 	api.settings[shellCommandsSettingKey] = "[]"
