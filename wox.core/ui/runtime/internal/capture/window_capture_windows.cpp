@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <excpt.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #include <roapi.h>
@@ -37,9 +38,106 @@ static void close_capture(IUnknown *object) {
   if (SUCCEEDED(object->QueryInterface(__uuidof(ABI::Windows::Foundation::IClosable), (void **)closable.address()))) closable->Close();
 }
 
+// validate_capture_window rejects closed, hidden, minimized, non-root, cloaked, or capture-excluded HWNDs
+// before invoking Windows.Graphics.Capture, avoiding avoidable CreateForWindow failures on older Windows 10.
+static HRESULT validate_capture_window(HWND target) {
+  if (!IsWindow(target) || !IsWindowVisible(target) || IsIconic(target) || GetAncestor(target, GA_ROOT) != target) {
+    return E_INVALIDARG;
+  }
+  if (HMODULE dwm_module = GetModuleHandleW(L"dwmapi.dll")) {
+    using DwmGetWindowAttributeFn = HRESULT(WINAPI *)(HWND, DWORD, PVOID, DWORD);
+    if (auto get_attr = (DwmGetWindowAttributeFn)GetProcAddress(dwm_module, "DwmGetWindowAttribute")) {
+      DWORD cloaked = 0;
+      if (SUCCEEDED(get_attr(target, 14, &cloaked, sizeof(cloaked))) && cloaked != 0) {
+        return E_INVALIDARG;
+      }
+    }
+  }
+  if (HMODULE user32_module = GetModuleHandleW(L"user32.dll")) {
+    using GetWindowDisplayAffinityFn = BOOL(WINAPI *)(HWND, DWORD *);
+    if (auto get_affinity = (GetWindowDisplayAffinityFn)GetProcAddress(user32_module, "GetWindowDisplayAffinity")) {
+      DWORD affinity = 0;
+      if (get_affinity(target, &affinity) && affinity != 0) {
+        return E_ACCESSDENIED;
+      }
+    }
+  }
+  return S_OK;
+}
+
+using WoxCaptureSEHAction = HRESULT (*)(void *context);
+static constexpr DWORD kMSVCCxxExceptionCode = 0xE06D7363u;
+
+#if defined(_MSC_VER)
+static HRESULT wox_capture_call_catching_msvc_cxx(WoxCaptureSEHAction action, void *context) {
+  __try {
+    return action(context);
+  } __except (GetExceptionCode() == kMSVCCxxExceptionCode ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+    return E_UNEXPECTED;
+  }
+}
+#elif defined(__x86_64__) && defined(__GNUC__)
+extern "C" {
+extern const char wox_capture_seh_catch_label[];
+HRESULT wox_capture_call_catching_msvc_cxx(WoxCaptureSEHAction action, void *context);
+
+// GraphicsCapture.dll can throw MSVC C++ exceptions (0xE06D7363) across the ABI boundary
+// instead of returning HRESULTs; MinGW C++ catch(...) cannot intercept them, so use a
+// frame-based Windows x64 SEH handler to unwind back to Go cleanly.
+__attribute__((used))
+EXCEPTION_DISPOSITION wox_capture_msvc_cxx_seh_handler(
+    PEXCEPTION_RECORD exception_record,
+    void *establisher_frame,
+    PCONTEXT context_record,
+    PDISPATCHER_CONTEXT dispatcher_context) {
+  (void)context_record;
+  if (!exception_record || (exception_record->ExceptionFlags & 0x66u) != 0 ||
+      exception_record->ExceptionCode != kMSVCCxxExceptionCode) {
+    return ExceptionContinueSearch;
+  }
+  alignas(16) CONTEXT unwind_context = {};
+  RtlUnwindEx(establisher_frame,
+              (PVOID)&wox_capture_seh_catch_label,
+              exception_record,
+              (PVOID)(uintptr_t)(uint32_t)E_UNEXPECTED,
+              &unwind_context,
+              dispatcher_context ? dispatcher_context->HistoryTable : nullptr);
+  return ExceptionContinueSearch;
+}
+}
+
+__asm__(
+    ".text\n"
+    ".p2align 4\n"
+    ".globl wox_capture_call_catching_msvc_cxx\n"
+    ".def wox_capture_call_catching_msvc_cxx; .scl 2; .type 32; .endef\n"
+    ".seh_proc wox_capture_call_catching_msvc_cxx\n"
+    "wox_capture_call_catching_msvc_cxx:\n"
+    "  subq $40, %rsp\n"
+    "  .seh_stackalloc 40\n"
+    "  .seh_endprologue\n"
+    "  movq %rcx, %rax\n"
+    "  movq %rdx, %rcx\n"
+    "  call *%rax\n"
+    "  nop\n"
+    ".globl wox_capture_seh_catch_label\n"
+    "wox_capture_seh_catch_label:\n"
+    "  nop\n"
+    "  addq $40, %rsp\n"
+    "  ret\n"
+    "  .seh_handler wox_capture_msvc_cxx_seh_handler, @except\n"
+    ".seh_endproc\n");
+#else
+static HRESULT wox_capture_call_catching_msvc_cxx(WoxCaptureSEHAction action, void *context) {
+  return action(context);
+}
+#endif
+
 // Capture one compositor frame of the HWND itself, including native alpha rather than desktop background pixels.
 int32_t wox_capture_windows_window(uintptr_t hwnd, int32_t width, int32_t height, uint8_t *rgba) {
   if (!hwnd || !rgba || width <= 0 || height <= 0 || width > 16384 || height > 16384) return E_INVALIDARG;
+  HRESULT valid = validate_capture_window((HWND)hwnd);
+  if (FAILED(valid)) return valid;
   HRESULT initialized = RoInitialize(RO_INIT_MULTITHREADED);
   if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) return initialized;
   HRESULT status;
@@ -54,13 +152,14 @@ int32_t wox_capture_windows_window(uintptr_t hwnd, int32_t width, int32_t height
     CaptureReference<capture::IDirect3D11CaptureFramePoolStatics2> factory;
     CaptureReference<capture::IDirect3D11CaptureFramePool> pool;
     CaptureReference<capture::IGraphicsCaptureSession> session;
+    CaptureReference<capture::IGraphicsCaptureSession2> cursor_options;
     CaptureReference<capture::IDirect3D11CaptureFrame> frame;
     CaptureReference<direct3d::IDirect3DSurface> surface;
     CaptureReference<CaptureSurfaceAccess> access;
     CaptureReference<ID3D11Texture2D> texture;
     CaptureReference<ID3D11Texture2D> staging;
     HSTRING item_name = nullptr, pool_name = nullptr;
-    status = [&]() -> HRESULT {
+    auto capture_frame = [&]() -> HRESULT {
       HRESULT result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                        nullptr, 0, D3D11_SDK_VERSION, device.address(), nullptr, context.address());
       if (FAILED(result)) return result;
@@ -102,7 +201,6 @@ int32_t wox_capture_windows_window(uintptr_t hwnd, int32_t width, int32_t height
       if (FAILED(result)) return result;
       result = pool->CreateCaptureSession(item.value, session.address());
       if (FAILED(result)) return result;
-      CaptureReference<capture::IGraphicsCaptureSession2> cursor_options;
       if (SUCCEEDED(session->QueryInterface(__uuidof(capture::IGraphicsCaptureSession2), (void **)cursor_options.address()))) cursor_options->put_IsCursorCaptureEnabled(false);
       result = session->StartCapture();
       if (FAILED(result)) return result;
@@ -146,7 +244,10 @@ int32_t wox_capture_windows_window(uintptr_t hwnd, int32_t width, int32_t height
       }
       context->Unmap(staging.value, 0);
       return S_OK;
-    }();
+    };
+    status = wox_capture_call_catching_msvc_cxx(
+        [](void *raw) -> HRESULT { return (*static_cast<decltype(capture_frame) *>(raw))(); },
+        &capture_frame);
     close_capture(frame.value);
     close_capture(session.value);
     close_capture(pool.value);
@@ -155,4 +256,16 @@ int32_t wox_capture_windows_window(uintptr_t hwnd, int32_t width, int32_t height
   }
   if (SUCCEEDED(initialized)) RoUninitialize();
   return status;
+}
+
+int32_t wox_capture_test_msvc_cxx_guard(int32_t raise_exception) {
+  return wox_capture_call_catching_msvc_cxx(
+      [](void *raw) -> HRESULT {
+        if (*static_cast<int32_t *>(raw) != 0) {
+          ULONG_PTR params[2] = {0x19930520u, 0};
+          RaiseException(kMSVCCxxExceptionCode, EXCEPTION_NONCONTINUABLE, 2, params);
+        }
+        return S_OK;
+      },
+      &raise_exception);
 }
