@@ -7,8 +7,11 @@ RELEASE_BUILD_TAGS := $(strip $(subst $(comma), ,$(SQLITE_BUILD_TAGS)) wox_relea
 # Determine the current platform
 ifeq ($(OS),Windows_NT)
     PLATFORM := windows
-    ARCH := amd64
-    GOARCH := amd64
+    # Follow the Go host arch: an emulated x64 make on a Windows ARM64 runner still reports AMD64 in its environment.
+    GOARCH := $(or $(filter arm64,$(shell go env GOHOSTARCH)),amd64)
+    ARCH := $(GOARCH)
+    # goversioninfo needs -arm with -64 to emit an arm64 COFF resource object.
+    GOVERSIONINFO_ARM := $(if $(filter arm64,$(GOARCH)),-arm)
 else
     UNAME_S := $(shell uname -s)
     ifeq ($(UNAME_S),Linux)
@@ -91,7 +94,7 @@ build: clean sync-ai-skills
 ifeq ($(PLATFORM),windows)
 	# Generate Windows VERSIONINFO using the version from updater.CURRENT_VERSION
 	cd . && go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.5.0 \
-		-o resource_windows.syso -64 -icon resource/app.ico \
+		-o resource_windows.syso -64 $(GOVERSIONINFO_ARM) -icon resource/app.ico \
 		-manifest resource/wox.exe.manifest \
 		-product-name "Wox" -description "Wox" -internal-name "Wox" -original-name "wox-windows-$(GOARCH).exe" \
 		-product-version "$(VERSION)" -file-version "$(VERSION)" \
@@ -162,6 +165,8 @@ WINDOW_HOOK_CFLAGS32 := $(WINDOW_HOOK_CFLAGS) -Wl,--kill-at
 # On Debian/Ubuntu the equivalent package is gcc-mingw-w64-i686.
 WINDOW_HOOK_CC32 ?= i686-w64-mingw32-gcc
 WINDOW_HOOK_PREBUILT ?= 0
+# Native C compiler for the host-arch hook DLL and crash handler; Windows ARM64 builds pass aarch64-w64-mingw32-clang.
+NATIVE_CC ?= gcc
 
 # Build the native window hook only for Windows so other platform binaries never embed it.
 window-hook-build:
@@ -174,7 +179,7 @@ ifeq ($(WINDOW_HOOK_PREBUILT),1)
 else
 	rm -rf $(WINDOW_HOOK_DIR)
 	mkdir -p $(WINDOW_HOOK_DIR)
-	gcc $(WINDOW_HOOK_CFLAGS) -o $(WINDOW_HOOK_DLL) $(WINDOW_HOOK_SOURCE) $(WINDOW_HOOK_LIBS)
+	$(NATIVE_CC) $(WINDOW_HOOK_CFLAGS) -o $(WINDOW_HOOK_DLL) $(WINDOW_HOOK_SOURCE) $(WINDOW_HOOK_LIBS)
 	@if command -v $(WINDOW_HOOK_CC32) >/dev/null 2>&1; then \
 		cc32="$$(command -v $(WINDOW_HOOK_CC32))"; \
 		bin32="$$(dirname "$$cc32")"; \
@@ -221,7 +226,7 @@ else
 	rm -f $(FILE_INDEX_SERVICE_EXE) $(FILE_INDEX_SERVICE_VERSIONINFO)
 	mkdir -p $(FILE_INDEX_SERVICE_DIR)
 	cd . && go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.5.0 \
-		-o $(FILE_INDEX_SERVICE_VERSIONINFO) -64 -icon resource/app.ico \
+		-o $(FILE_INDEX_SERVICE_VERSIONINFO) -64 $(GOVERSIONINFO_ARM) -icon resource/app.ico \
 		-product-name "Wox File Index Service" -description "Wox File Index Service" \
 		-internal-name "WoxFileIndexService" -original-name "wox-file-index-service.exe" \
 		-product-version "$(FILE_INDEX_SERVICE_VERSION)" -file-version "$(FILE_INDEX_SERVICE_VERSION)" \
@@ -240,7 +245,7 @@ crash-handler-build:
 	rm -rf $(CRASH_HANDLER_DIR)
 ifeq ($(PLATFORM),windows)
 	mkdir -p $(CRASH_HANDLER_DIR)
-	gcc -shared -O2 -s -o $(CRASH_HANDLER_DLL) $(CRASH_HANDLER_SOURCE) -ldbghelp -ladvapi32
+	$(NATIVE_CC) -shared -O2 -s -o $(CRASH_HANDLER_DLL) $(CRASH_HANDLER_SOURCE) -ldbghelp -ladvapi32
 else
 	@echo "Crash handler is only supported on Windows"
 endif
