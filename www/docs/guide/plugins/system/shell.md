@@ -14,3 +14,17 @@ Shell runs commands from Wox and keeps command history. Use `>` for an explicit 
 A running command shows a live indicator in history. Set a default working directory, or pick a per-command directory (home, last used, or custom) in plugin settings.
 
 The Action Panel can save output to Notes, rerun a previous command, or open the command in the system terminal.
+
+## Run a preset on selected files
+
+In the Shell plugin settings, add a command with an alias such as `compress`. Type `{` in the script field to choose a variable. This preset uses FFmpeg to compress one video:
+
+```text
+ffmpeg -n -i {wox:selected_file} -c:v libx265 output.mp4
+```
+
+Select a video in Finder or Windows File Explorer, open Wox, and run `compress`. Set the preset’s working directory to `{wox:file_explorer_path}` to save the output in the folder you were browsing. The `-n` option preserves an existing output file.
+
+`{wox:query}` inserts the text typed after the alias. Existing presets using `{query}` are migrated automatically. The variable menu also offers selected files, selected text, clipboard text, the browser URL, and the file manager folder. Insert context variables as standalone arguments without surrounding quotes. Each selected path becomes a separate shell argument. In Python and Node.js scripts, `{wox:selected_file}` evaluates to a list or array of paths.
+
+New presets are enabled by default. Turn on **Show in selection queries** to also offer a preset when you invoke the selection hotkey. For example, a preset using `{wox:selected_file}` appears for selected files, and a preset using `{wox:selected_text}` appears for selected text.

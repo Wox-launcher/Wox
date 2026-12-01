@@ -106,7 +106,8 @@ type Query struct {
 	// working directory.
 	QueryHint *common.QueryHint `json:",omitempty"`
 	// QueryVariables is immutable source context for built-in plugins, never sent to runtime hosts.
-	QueryVariables map[string]string `json:"-"`
+	QueryVariables    map[string]string `json:"-"`
+	SelectedFilePaths []string          `json:"-"`
 
 	ContextData common.ContextData
 

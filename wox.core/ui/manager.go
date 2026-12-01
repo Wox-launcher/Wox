@@ -2148,7 +2148,7 @@ func (m *Manager) refreshActiveWindowSnapshot(ctx context.Context, waitForDetail
 		return
 	}
 
-	queryVariables := plugin.GetPluginManager().CaptureQueryVariables(ctx)
+	queryVariables, selectedFiles := plugin.GetPluginManager().CaptureQueryVariables(ctx)
 
 	m.activeWindowSnapshotMu.Lock()
 	m.activeWindowSnapshotSeq++
@@ -2157,10 +2157,11 @@ func (m *Manager) refreshActiveWindowSnapshot(ctx context.Context, waitForDetail
 	// a previous window's details produced stale paste targets, and blocking here
 	// made every launcher activation wait for icon and AX dialog probes.
 	m.activeWindowSnapshot = common.ActiveWindowSnapshot{
-		QueryVariables: queryVariables,
-		Pid:            activeWindowPid,
-		WindowId:       activeWindowId,
-		Name:           activeWindowName,
+		QueryVariables:    queryVariables,
+		SelectedFilePaths: selectedFiles,
+		Pid:               activeWindowPid,
+		WindowId:          activeWindowId,
+		Name:              activeWindowName,
 	}
 	m.activeWindowSnapshotMu.Unlock()
 

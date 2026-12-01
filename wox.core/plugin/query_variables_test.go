@@ -35,20 +35,33 @@ func TestTextQueryVariableCapture(t *testing.T) {
 		return selection.Selection{Type: selection.SelectionTypeText, Text: "selected"}, nil
 	}
 	ctx := context.Background()
-	resolveTextQueryVariables(ctx, "plain", readClipboard, readSelection)
+	captureQueryInputs(ctx, "plain", readClipboard, readSelection)
 	if clipboardReads != 0 || selectionReads != 0 {
 		t.Fatal("plain query captured environment")
 	}
-	values := resolveTextQueryVariables(ctx, QueryVariableSelectedText+QueryVariableClipboardText+QueryVariableSelectedText, readClipboard, readSelection)
+	values, _ := captureQueryInputs(ctx, QueryVariableSelectedText+QueryVariableClipboardText+QueryVariableSelectedText, readClipboard, readSelection)
 	if clipboardReads != 1 || selectionReads != 1 || values[QueryVariableClipboardText] != "original clipboard" || values[QueryVariableSelectedText] != "selected" {
 		t.Fatalf("capture order or read count changed: %v, %d, %d", values, clipboardReads, selectionReads)
 	}
-	values = resolveTextQueryVariables(ctx, QueryVariableClipboardText+QueryVariableSelectedText,
+	values, _ = captureQueryInputs(ctx, QueryVariableClipboardText+QueryVariableSelectedText,
 		func() (string, error) { return "", errors.New("unavailable") },
 		func(context.Context) (selection.Selection, error) {
 			return selection.Selection{Type: selection.SelectionTypeFile}, nil
 		})
 	if len(values) != 0 {
 		t.Fatal("unavailable text was treated as resolved")
+	}
+}
+
+// Hotkeys and implicit Shell captures share a single selection read even when both file and text tokens occur.
+func TestCaptureSelectedFilesOnce(t *testing.T) {
+	reads := 0
+	values, selected := captureQueryInputs(context.Background(), QueryVariableSelectedFile+QueryVariableSelectedText, nil,
+		func(context.Context) (selection.Selection, error) {
+			reads++
+			return selection.Selection{Type: selection.SelectionTypeFile, FilePaths: []string{"a b", "c\nd"}}, nil
+		})
+	if reads != 1 || len(values) != 0 || len(selected.FilePaths) != 2 || selected.FilePaths[1] != "c\nd" {
+		t.Fatalf("unexpected capture: reads=%d, values=%v, selection=%v", reads, values, selected)
 	}
 }

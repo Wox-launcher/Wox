@@ -74,7 +74,7 @@ type Manager struct {
 	queryScheduler               *queryScheduler
 	autoQueryHistory             *autoQueryHistoryRecorder
 	aiProviders                  *util.HashMap[string, ai.Provider]
-	activeBrowserUrl             string // Active browser URL before Wox is activated.
+	activeBrowserUrl             atomic.Value // Active browser URL before Wox is activated.
 
 	doctorToolbarCheckMu       sync.Mutex
 	doctorToolbarCheckRevision atomic.Uint64
@@ -151,7 +151,12 @@ func (m *Manager) Start(ctx context.Context, ui common.UI) error {
 }
 
 func (m *Manager) SetActiveBrowserUrl(url string) {
-	m.activeBrowserUrl = url
+	m.activeBrowserUrl.Store(url)
+}
+
+func (m *Manager) lastBrowserURL() string {
+	url, _ := m.activeBrowserUrl.Load().(string)
+	return url
 }
 
 func pluginInstanceDisabled(instance *Instance) bool {
@@ -1953,6 +1958,7 @@ func (m *Manager) NewQuery(ctx context.Context, plainQuery common.PlainQuery) (Q
 		query.QueryHint = plainQuery.QueryHint.Clone()
 		activeWindowSnapshot := m.GetUI().GetActiveWindowSnapshot(ctx)
 		query.QueryVariables = activeWindowSnapshot.QueryVariables
+		query.SelectedFilePaths = activeWindowSnapshot.SelectedFilePaths
 		query.Env.ActiveWindowTitle = activeWindowSnapshot.Name
 		query.Env.ActiveWindowPid = activeWindowSnapshot.Pid
 		query.Env.ActiveWindowId = activeWindowSnapshot.WindowId
@@ -2049,7 +2055,7 @@ func (m *Manager) getActiveBrowserUrl(ctx context.Context) string {
 		return ""
 	}
 
-	return m.activeBrowserUrl
+	return m.lastBrowserURL()
 }
 
 func (m *Manager) getActiveFileExplorerPath(ctx context.Context) string {
@@ -2257,42 +2263,10 @@ func (m *Manager) GetResultPreview(ctx context.Context, sessionId string, queryI
 }
 
 func (m *Manager) ReplaceQueryVariable(ctx context.Context, queryText string) common.PlainQuery {
-	// Track whether {wox:selected_file} was resolved so we can promote the query to
-	// QueryTypeSelection. Plugins that handle file selections expect a Selection context,
-	// not raw file paths embedded in a text query.
-	var resolvedFileSelection *selection.Selection
-
-	values := ResolveTextQueryVariables(ctx, queryText)
-
-	// Replace selected file variable. When resolved, capture the selection so the caller
-	// can promote the query to QueryTypeSelection instead of embedding paths as plain text.
-	// Also strip the placeholder from queryText so the remaining text (e.g. a trigger keyword)
-	// is still passed as QueryText and can be used for plugin routing in NewQuery.
-	if strings.Contains(queryText, QueryVariableSelectedFile) {
-		selected, selectedErr := selection.GetSelected(ctx)
-		if selectedErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to get selected file: %s", selectedErr.Error()))
-		} else {
-			if selected.Type == selection.SelectionTypeFile {
-				resolvedFileSelection = &selected
-				values[QueryVariableSelectedFile] = ""
-			} else {
-				logger.Error(ctx, fmt.Sprintf("selected data is not file, type: %s", selected.Type))
-			}
-		}
-	}
-
-	if strings.Contains(queryText, QueryVariableActiveBrowserUrl) {
-		activeBrowserUrl := m.activeBrowserUrl
-		values[QueryVariableActiveBrowserUrl] = activeBrowserUrl
-	}
-
-	// Replace file explorer path variable if present
-	if strings.Contains(queryText, QueryVariableFileExplorerPath) {
-		startTime := time.Now()
-		explorerPath := m.getActiveFileExplorerPath(ctx)
-		values[QueryVariableFileExplorerPath] = explorerPath
-		logger.Debug(ctx, fmt.Sprintf("replaced file explorer path variable in %d ms", time.Since(startTime).Milliseconds()))
+	values, selected := m.captureQueryVariables(ctx, queryText)
+	fileQuery := selected.Type == selection.SelectionTypeFile && strings.Contains(queryText, QueryVariableSelectedFile)
+	if fileQuery {
+		values[QueryVariableSelectedFile] = ""
 	}
 
 	// Substitute the original template once so captured text cannot introduce new variables.
@@ -2307,11 +2281,11 @@ func (m *Manager) ReplaceQueryVariable(ctx context.Context, queryText string) co
 	// than raw path strings in a text query.
 	// QueryText carries the remainder of the template string (e.g. a trigger keyword like "files")
 	// so that NewQuery can parse it and route the query to the right plugin.
-	if resolvedFileSelection != nil {
+	if fileQuery {
 		return common.PlainQuery{
 			QueryType:      QueryTypeSelection,
 			QueryText:      queryText,
-			QuerySelection: *resolvedFileSelection,
+			QuerySelection: selected,
 		}
 	}
 
