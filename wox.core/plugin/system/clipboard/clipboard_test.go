@@ -1207,3 +1207,19 @@ func TestRepeatedClipboardImageLogsDimensions(t *testing.T) {
 		t.Fatal("expected dimensions and a duplicate event with no content fingerprint or additional row")
 	}
 }
+
+func TestClipboardTextRecordURLPayloads(t *testing.T) {
+	c := &ClipboardPlugin{api: &clipboardFavoritesTestAPI{}}
+	ctx := context.Background()
+	query := plugin.Query{}
+
+	urlResult := c.convertTextRecord(ctx, ClipboardRecord{ID: "u1", Type: string(clipboard.ClipboardTypeText), Content: "  https://example.com/path?a=1  "}, query)
+	if len(urlResult.Payloads) != 2 || urlResult.Payloads[0].Type != plugin.ResultPayloadURL || urlResult.Payloads[0].URL != "https://example.com/path?a=1" || urlResult.Payloads[1].Type != plugin.ResultPayloadText {
+		t.Fatalf("url record payloads = %#v, want [url, text]", urlResult.Payloads)
+	}
+
+	sentenceResult := c.convertTextRecord(ctx, ClipboardRecord{ID: "s1", Type: string(clipboard.ClipboardTypeText), Content: "https://example.com hello world"}, query)
+	if len(sentenceResult.Payloads) != 1 || sentenceResult.Payloads[0].Type != plugin.ResultPayloadText {
+		t.Fatalf("multi-word sentence payloads = %#v, want only [text]", sentenceResult.Payloads)
+	}
+}

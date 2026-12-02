@@ -264,6 +264,8 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 
 	cacheStart := util.GetSystemTimestamp()
 	cacheTimingStart := time.Now()
+	result.Payloads = cloneResultPayloads(result.Payloads)
+	result.Actions = m.appendInjectedActions(ctx, pluginInstance, query, result)
 	// Create cache at the end
 	resultCopy := result
 	// Because we may have replaced preview with remote preview

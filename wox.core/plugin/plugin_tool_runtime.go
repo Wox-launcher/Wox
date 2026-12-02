@@ -51,19 +51,25 @@ func (i *Instance) beginPluginToolCall(ctx context.Context, name string) (contex
 	if registration == nil {
 		return ctx, nil, nil, newPluginToolError(PluginToolErrorNotFound, "tool not found: "+name)
 	}
+	ctx, done := i.trackPluginCallLocked(ctx)
+	return ctx, registration, done, nil
+}
+
+// trackPluginCallLocked lets unload cancel and drain callbacks before releasing plugin resources.
+func (i *Instance) trackPluginCallLocked(ctx context.Context) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	call := &pluginToolActiveCall{cancel: cancel, done: make(chan struct{})}
 	if i.pluginToolCalls == nil {
 		i.pluginToolCalls = make(map[*pluginToolActiveCall]struct{})
 	}
 	i.pluginToolCalls[call] = struct{}{}
-	return ctx, registration, func() {
+	return ctx, func() {
 		cancel()
 		i.pluginToolsMu.Lock()
 		delete(i.pluginToolCalls, call)
 		close(call.done)
 		i.pluginToolsMu.Unlock()
-	}, nil
+	}
 }
 
 // stopPluginTools waits for handlers to exit before unload callbacks release resources.

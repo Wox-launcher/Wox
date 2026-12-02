@@ -1,4 +1,8 @@
 {
+  "ui_action_panel_group_plugin_actions": "Ações de plugins",
+  "ui_plugin_allow_action_injection_label": "Mostrar ações nos resultados de outros plugins",
+  "ui_plugin_allow_action_injection_tooltip": "Exibe no painel de ações as ações compatíveis deste plugin.",
+  "plugin_shell_execute_command_here": "Executar comando aqui",
   "plugin_snippets_plugin_name": "Trechos",
   "plugin_snippets_plugin_description": "Salve e expanda trechos de texto reutilizáveis",
   "plugin_snippets_new": "Novo trecho",
@@ -2887,8 +2891,6 @@
   "plugin_clipboard_ignored_applications_app": "Aplicativo",
   "plugin_clipboard_copy": "Copiar",
   "plugin_clipboard_image_restore_failed": "Não foi possível restaurar a imagem para a área de transferência. Tente copiar a imagem novamente.",
-  "plugin_clipboard_send_via_localsend": "Enviar via LocalSend",
-  "plugin_clipboard_localsend_image_missing": "Esta imagem não está mais disponível. Copie-a novamente para enviar.",
   "plugin_clipboard_open_path": "Abrir caminho",
   "plugin_clipboard_open_containing_folder": "Abrir pasta contendo",
   "plugin_clipboard_open_link": "Abrir link",

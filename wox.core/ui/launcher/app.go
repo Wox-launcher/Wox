@@ -280,6 +280,7 @@ type resultAction struct {
 	ShowInToolbar          bool              `json:"ShowInToolbar"`
 	Hotkey                 string            `json:"Hotkey"`
 	Form                   []formDefinition  `json:"Form"`
+	IsInjectedAction       bool              `json:"IsInjectedAction"`
 	IsSystemAction         bool              `json:"IsSystemAction"`
 	Tail                   string            `json:"Tail"`
 	TailIcon               woxImage          `json:"TailIcon"`
@@ -2396,7 +2397,7 @@ func (a *App) activateResult(index int) {
 	var entry actionPanelEntry
 	found := false
 	for _, candidate := range entries {
-		if candidate.Source == actionPanelSourceLocal {
+		if candidate.Source == actionPanelSourceLocal || candidate.IsInjectedAction {
 			continue
 		}
 		if !found {

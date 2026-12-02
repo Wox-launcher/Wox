@@ -1,4 +1,8 @@
 {
+  "ui_action_panel_group_plugin_actions": "플러그인 동작",
+  "ui_plugin_allow_action_injection_label": "다른 플러그인의 결과에 동작 표시",
+  "ui_plugin_allow_action_injection_tooltip": "동작 패널에 이 플러그인이 제공하는 관련 동작을 표시합니다.",
+  "plugin_shell_execute_command_here": "여기에서 명령 실행",
   "plugin_snippets_plugin_name": "텍스트 조각",
   "plugin_snippets_plugin_description": "자주 쓰는 텍스트를 저장하고 확장합니다",
   "plugin_snippets_new": "새 텍스트 조각",
@@ -2012,8 +2016,6 @@
   "plugin_clipboard_ignored_applications_app": "애플리케이션",
   "plugin_clipboard_copy": "복사",
   "plugin_clipboard_image_restore_failed": "이미지를 클립보드에 복원할 수 없습니다. 이미지를 다시 복사해 보세요.",
-  "plugin_clipboard_send_via_localsend": "LocalSend로 보내기",
-  "plugin_clipboard_localsend_image_missing": "이 이미지를 더 이상 사용할 수 없습니다. 다시 복사한 후 보내세요.",
   "plugin_clipboard_open_path": "경로 열기",
   "plugin_clipboard_open_containing_folder": "상위 폴더 열기",
   "plugin_clipboard_open_link": "링크 열기",

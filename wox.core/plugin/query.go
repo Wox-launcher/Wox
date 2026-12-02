@@ -298,6 +298,7 @@ type QueryResultDragData struct {
 
 // Query result return from plugin
 type QueryResult struct {
+	Payloads []QueryResultPayload `json:",omitempty"`
 	// Result id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you
 	Id string
 	// Title support i18n
@@ -420,7 +421,8 @@ type QueryResultAction struct {
 	OnSubmit func(ctx context.Context, actionContext FormActionContext) `json:"-"` // Exclude from JSON serialization
 
 	// internal use
-	IsSystemAction bool
+	IsInjectedAction bool `json:"-"`
+	IsSystemAction   bool
 	// Tail is optional trailing text on the Action Panel row, such as the
 	// usage-history score boost on Reset ranking.
 	Tail string
@@ -510,6 +512,7 @@ func (q *QueryResult) ToUI() QueryResultUI {
 				Hotkey:                 action.Hotkey,
 				Form:                   action.Form,
 				ContextData:            action.ContextData,
+				IsInjectedAction:       action.IsInjectedAction,
 				IsSystemAction:         action.IsSystemAction,
 				Tail:                   action.Tail,
 				TailIcon:               action.TailIcon,
@@ -598,6 +601,7 @@ type PushResultsPayload struct {
 }
 
 type QueryResultActionUI struct {
+	IsInjectedAction       bool
 	Id                     string
 	Type                   QueryResultActionType
 	Name                   string
@@ -644,6 +648,7 @@ type QueryResultActionUI struct {
 //	    api.UpdateResult(ctx, *updatableResult)
 //	}
 type UpdatableResult struct {
+	Payloads *[]QueryResultPayload `json:",omitempty"`
 	// Id is required - identifies which result to update
 	Id string
 

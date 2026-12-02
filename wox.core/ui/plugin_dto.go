@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"wox/common"
 	"wox/plugin"
@@ -149,6 +150,9 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 		if item.Value != nil {
 			nonDynamicSettings[item.Value.GetKey()] = pluginInstance.API.GetSetting(ctx, item.Value.GetKey())
 		}
+	}
+	if allow := pluginInstance.Setting.AllowActionInjection; allow != nil && (!allow.Get() || plugin.GetPluginManager().HasRegisteredResultActions(pluginInstance.Metadata.Id)) {
+		nonDynamicSettings["AllowActionInjection"] = strconv.FormatBool(allow.Get())
 	}
 	pluginDto.Setting = dto.PluginSettingDto{Disabled: pluginInstance.Setting.Disabled.Get(), TriggerKeywords: pluginInstance.Setting.TriggerKeywords.Get(), Settings: nonDynamicSettings}
 	pluginDto.Features = pluginInstance.Metadata.Features

@@ -161,3 +161,56 @@ test("nested invocation forwards the parent token", async () => {
   assert.equal(rejected.Error.Code, "PLUGIN_UNAVAILABLE")
   rpc.pluginInstances.delete("owner")
 })
+
+test("registered execute and form callbacks follow replacement and unregister", async () => {
+  const api = new PluginAPI({}, "action-owner", "Owner")
+  rpc.pluginInstances.set("action-owner", { API: api })
+  const received = []
+  let token
+  api.invokeMethod = async (_ctx, method, params) => {
+    const wire = JSON.parse(params.option)
+    if (method === "RegisterResultAction") {
+      assert.equal(wire.Action.Id, "capture")
+      assert.deepEqual(Object.keys(wire).sort(), ["Action", "CallbackId"])
+      token = wire.CallbackId
+    }
+    return { Success: true }
+  }
+  const Action = { Id: "capture", Name: "Capture", Matcher: { Types: ["text"] } }
+  const subject = { Payload: { Type: "text", Text: "selected" }, Source: { PluginId: "source", Title: "Title" } }
+  const invoke = (Method, CallbackId, data) => rpc.handleRequestFromWox(context(), {
+    PluginId: "action-owner", Method, Params: { CallbackId, ActionContext: JSON.stringify(data) }
+  })
+  try {
+    await api.RegisterResultAction(context(), { Action, Handler: (_ctx, data) => received.push(data) })
+    assert.deepEqual(received, [])
+    await invoke("onExecuteResultAction", token, subject)
+    const first = token
+    await api.RegisterResultAction(context(), { Action: { ...Action, Type: "form" }, OnSubmit: (_ctx, data) => received.push(data) })
+    await assert.rejects(invoke("onExecuteResultAction", first, subject))
+    const form = { ...subject, Values: { title: "edited" } }
+    await invoke("onSubmitResultActionForm", token, form)
+    assert.deepEqual(received, [subject, form])
+    await api.UnregisterResultAction(context(), { Id: Action.Id })
+    assert.equal(api.registeredResultActions.size, 0)
+    await assert.rejects(invoke("onSubmitResultActionForm", token, form))
+  } finally {
+    rpc.pluginInstances.delete("action-owner")
+  }
+})
+
+test("GetUpdatableResult preserves Payloads when present and omits it when absent", async () => {
+  const api = new PluginAPI({}, "producer", "Producer")
+  const payloads = [{ Type: "text", Text: "hello" }]
+  api.invokeMethod = async (_ctx, method, params) => {
+    assert.equal(method, "GetUpdatableResult")
+    if (params.resultId === "with-payloads") {
+      return { Id: "with-payloads", Title: "Title", Payloads: payloads }
+    }
+    return { Id: "without-payloads", Title: "Plain" }
+  }
+  const withPayloads = await api.GetUpdatableResult(context(), "with-payloads")
+  assert.deepEqual(withPayloads.Payloads, payloads)
+  const withoutPayloads = await api.GetUpdatableResult(context(), "without-payloads")
+  assert.equal("Payloads" in withoutPayloads, false)
+})

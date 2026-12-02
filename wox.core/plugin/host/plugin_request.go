@@ -150,6 +150,8 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"GetTriggerKeywords":       (*WebsocketHost).handleGetTriggerKeywords,
 	"GetPluginInfo":            (*WebsocketHost).handleGetPluginInfo,
 	"UnregisterTriggerKeyword": (*WebsocketHost).handleUnregisterTriggerKeyword,
+	"RegisterResultAction":     (*WebsocketHost).handleRegisterResultAction,
+	"UnregisterResultAction":   (*WebsocketHost).handleUnregisterResultAction,
 	"RegisterPluginTool":       (*WebsocketHost).handleRegisterPluginTool,
 	"UnregisterPluginTool":     (*WebsocketHost).handleUnregisterPluginTool,
 	"ListPluginTools":          (*WebsocketHost).handleListPluginTools,

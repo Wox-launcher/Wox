@@ -635,6 +635,18 @@ func (s *ShellPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	})
 	s.historyManager = NewShellHistoryManager()
 	s.terminalManager = terminal.GetSessionManager()
+	s.api.RegisterResultAction(ctx, plugin.RegisterResultActionOption{
+		Action: plugin.ResultActionDescriptor{
+			Id:                     "execute_command_here",
+			Name:                   "i18n:plugin_shell_execute_command_here",
+			Icon:                   icons.Get(icons.ActionExecute),
+			PreventHideAfterAction: true,
+			Matcher:                plugin.ResultActionMatcher{Types: []plugin.ResultPayloadType{plugin.ResultPayloadFile, plugin.ResultPayloadDirectory}},
+		},
+		Handler: func(ctx context.Context, action plugin.ResultActionContext) {
+			s.openPathPrompt(ctx, action.Payload.Path, action.Payload.Type == plugin.ResultPayloadDirectory)
+		},
+	})
 	s.api.RegisterPluginTool(ctx, plugin.RegisterPluginToolOption{
 		Tool: plugin.PluginToolDescriptor{
 			Name:        ToolOpenAtDirectory,
@@ -701,24 +713,13 @@ func (s *ShellPlugin) openAtDirectoryTool(ctx context.Context, option plugin.Inv
 	return plugin.InvokePluginToolHandlerResult{Output: map[string]any{}}
 }
 
-// OpenAtDirectoryAction hands a filesystem location to Shell without exposing it in the visible query.
-func OpenAtDirectoryAction(api plugin.API, path string, isDir bool) plugin.QueryResultAction {
-	workingDirectory := path
+// openPathPrompt keeps the working directory outside the visible command line.
+func (s *ShellPlugin) openPathPrompt(ctx context.Context, path string, isDir bool) {
 	if !isDir {
-		workingDirectory = filepath.Dir(path)
+		path = filepath.Dir(path)
 	}
-
-	return plugin.QueryResultAction{
-		Name:                   "i18n:plugin_file_execute_command_here",
-		Icon:                   icons.Get(icons.ActionRun),
-		PreventHideAfterAction: true,
-		Action: func(ctx context.Context, _ plugin.ActionContext) {
-			plugin.InvokePluginToolAndNotify(ctx, api, plugin.InvokePluginToolOption{
-				PluginId:  PluginID,
-				Name:      ToolOpenAtDirectory,
-				Arguments: map[string]any{"working_directory": workingDirectory},
-			})
-		},
+	if dir, ok := s.resolveWorkingDirectory(ctx, path, true); ok {
+		s.api.ChangeQuery(ctx, common.PlainQuery{QueryType: plugin.QueryTypeInput, QueryText: "> ", ContextData: common.ContextData{QueryContextWorkingDirectoryKey: dir}})
 	}
 }
 
@@ -1443,7 +1444,32 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		}
 		// The manager filters selection result titles using the original search text.
 		query.Search = ""
-		return plugin.NewQueryResponse(s.queryCommands(ctx, query, interpreter, true))
+		results := s.queryCommands(ctx, query, interpreter, true)
+		var path string
+		if query.Selection.Type == selection.SelectionTypeFile && len(query.Selection.FilePaths) == 1 {
+			path = query.Selection.FilePaths[0]
+		} else if query.Selection.Type == selection.SelectionTypeText && filepath.IsAbs(strings.TrimSpace(query.Selection.Text)) {
+			path = strings.TrimSpace(query.Selection.Text)
+		}
+		if path != "" {
+			if info, err := os.Stat(path); err == nil {
+				name := "i18n:plugin_shell_execute_command_here"
+				icon := icons.Get(icons.ActionExecute)
+				results = append(results, plugin.QueryResult{
+					Title: name,
+					Icon:  icon,
+					Actions: []plugin.QueryResultAction{{
+						Name:                   name,
+						Icon:                   icon,
+						PreventHideAfterAction: true,
+						Action: func(c context.Context, _ plugin.ActionContext) {
+							s.openPathPrompt(c, path, info.IsDir())
+						},
+					}},
+				})
+			}
+		}
+		return plugin.NewQueryResponse(results)
 	}
 
 	// Handle global query - check for shell commands

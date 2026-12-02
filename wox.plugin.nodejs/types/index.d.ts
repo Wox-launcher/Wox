@@ -53,6 +53,63 @@ export interface UnregisterTriggerKeywordResult {
   Success: boolean
 }
 
+export type ResultPayloadType = "text" | "url" | "file" | "directory" | "files" | "image" | "custom"
+
+export interface QueryResultPayload {
+  Type: ResultPayloadType
+  CustomType?: string
+  Text?: string
+  URL?: string
+  Path?: string
+  Paths?: string[]
+  Title?: string
+  Data?: Record<string, unknown>
+}
+
+export interface ResultActionMatcher {
+  Types?: ResultPayloadType[]
+  CustomTypes?: string[]
+  FileExtensions?: string[]
+  URLSchemes?: string[]
+  SourcePluginIds?: string[]
+}
+
+export interface ResultActionDescriptor {
+  Id: string
+  Type?: ResultActionType
+  Name: string
+  Matcher: ResultActionMatcher
+  Icon?: WoxImage
+  SearchAliases?: string[]
+  PreventHideAfterAction?: boolean
+  Form?: PluginSettingDefinitionItem[]
+}
+
+export interface ResultActionSource {
+  PluginId: string
+  Title: string
+}
+
+export interface ResultActionContext {
+  Payload: QueryResultPayload
+  Source: ResultActionSource
+}
+
+export interface ResultFormActionContext extends ResultActionContext {
+  Values: Record<string, string>
+}
+
+/** Only the matching payload is delivered, when the user invokes or submits the action. */
+export interface RegisterResultActionOption {
+  Action: ResultActionDescriptor
+  Handler?: (ctx: Context, subject: ResultActionContext) => void | Promise<void>
+  OnSubmit?: (ctx: Context, subject: ResultFormActionContext) => void | Promise<void>
+}
+
+export interface RegisterResultActionResult { Success: boolean; ErrMsg?: string }
+export interface UnregisterResultActionOption { Id: string }
+export interface UnregisterResultActionResult { Success: boolean; ErrMsg?: string }
+
 export interface PluginToolAnnotations {
   ReadOnly: boolean
   Destructive: boolean
@@ -662,6 +719,7 @@ export type QueryReturn = QueryResponse | LegacyQueryReturn
  * ```
  */
 export interface Result {
+  Payloads?: QueryResultPayload[]
   /**
    * Unique identifier for this result.
    *
@@ -919,6 +977,7 @@ export interface RemoveResultResult {
  * ```
  */
 export interface UpdatableResult {
+  Payloads?: QueryResultPayload[]
   /** Required - identifies which result to update */
   Id: string
   /** Optional - update the title */
@@ -1820,6 +1879,11 @@ export interface PublicAPI {
   RegisterTriggerKeyword: (ctx: Context, option: RegisterTriggerKeywordOption) => Promise<RegisterTriggerKeywordResult>
   /** Remove this plugin's runtime trigger registration; an absent registration also succeeds. */
   UnregisterTriggerKeyword: (ctx: Context, option: UnregisterTriggerKeywordOption) => Promise<UnregisterTriggerKeywordResult>
+
+  /** Publish or replace an action on matching results from other plugins. */
+  RegisterResultAction: (ctx: Context, option: RegisterResultActionOption) => Promise<RegisterResultActionResult>
+  /** Withdraw a result action. Repeating the operation succeeds. */
+  UnregisterResultAction: (ctx: Context, option: UnregisterResultActionOption) => Promise<UnregisterResultActionResult>
 
   /**
    * Register a plugin tool. Requires Wox >= 2.4.5.

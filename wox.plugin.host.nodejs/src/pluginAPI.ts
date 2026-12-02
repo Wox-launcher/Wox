@@ -30,6 +30,10 @@ import {
   DragOutListenResult,
   UnregisterTriggerKeywordOption,
   UnregisterTriggerKeywordResult,
+  RegisterResultActionOption,
+  RegisterResultActionResult,
+  UnregisterResultActionOption,
+  UnregisterResultActionResult,
   RegisterPluginToolOption,
   RegisterPluginToolResult,
   UnregisterPluginToolOption,
@@ -175,6 +179,9 @@ export class PluginAPI implements PublicAPI {
   dragOutCallbacks: Map<string, (ctx: Context, event: DragOutEvent) => Promise<void> | void>
   llmStreamCallbacks: Map<string, AI.ChatStreamFunc>
   mruRestoreCallbacks: Map<string, (ctx: Context, mruData: MRUData) => Promise<Result | null>>
+  registeredResultActions = new Map<string, Pick<RegisterResultActionOption, "Handler" | "OnSubmit">>()
+  private resultActionIds = new Map<string, string>()
+  private resultActionMutation = Promise.resolve()
   pluginToolCallbacks: Map<string, PluginToolHandler>
   pluginToolCallbackIds: Map<string, string>
   pluginToolCalls = new Set<Promise<unknown>>()
@@ -427,6 +434,58 @@ export class PluginAPI implements PublicAPI {
     return (await this.invokeMethod(ctx, "UnregisterTriggerKeyword", { option: JSON.stringify(option) })) as UnregisterTriggerKeywordResult
   }
 
+  // Serialize registry changes so late acknowledgements cannot discard a newer callback.
+  private mutateResultActions<T>(change: () => Promise<T>): Promise<T> {
+    const pending = this.resultActionMutation.then(change)
+    this.resultActionMutation = pending.then(() => {}, () => {})
+    return pending
+  }
+
+  RegisterResultAction(ctx: Context, option: RegisterResultActionOption): Promise<RegisterResultActionResult> {
+    return this.mutateResultActions(async () => {
+      const callback = option.Action.Type === "form" ? option.OnSubmit : option.Handler
+      if (typeof callback !== "function" || this.pluginToolsStopping) return { Success: false, ErrMsg: "Result action callback unavailable" }
+      const token = crypto.randomUUID()
+      const actionId = option.Action.Id
+      this.registeredResultActions.set(token, { Handler: option.Handler, OnSubmit: option.OnSubmit })
+      try {
+        const result = await this.invokeMethod(ctx, "RegisterResultAction", {
+          option: JSON.stringify({ Action: option.Action, CallbackId: token })
+        }) as RegisterResultActionResult
+        if (result.Success && !this.pluginToolsStopping) {
+          this.removeResultAction(actionId)
+          this.resultActionIds.set(actionId, token)
+        } else {
+          this.registeredResultActions.delete(token)
+        }
+        return result
+      } catch (error) {
+        this.registeredResultActions.delete(token)
+        throw error
+      }
+    })
+  }
+
+  UnregisterResultAction(ctx: Context, option: UnregisterResultActionOption): Promise<UnregisterResultActionResult> {
+    return this.mutateResultActions(async () => {
+      const actionId = option.Id
+      const result = await this.invokeMethod(ctx, "UnregisterResultAction", { option: JSON.stringify({ Id: actionId }) }) as UnregisterResultActionResult
+      if (result.Success) this.removeResultAction(actionId)
+      return result
+    })
+  }
+
+  private removeResultAction(id: string): void {
+    const token = this.resultActionIds.get(id)
+    if (token) this.registeredResultActions.delete(token)
+    this.resultActionIds.delete(id)
+  }
+
+  releaseResultActions(): void {
+    this.registeredResultActions.clear()
+    this.resultActionIds.clear()
+  }
+
   async RegisterPluginTool(ctx: Context, option: RegisterPluginToolOption): Promise<RegisterPluginToolResult> {
     const callbackId = crypto.randomUUID()
     this.pluginToolCallbacks.set(callbackId, option.Handler)
@@ -534,6 +593,9 @@ export class PluginAPI implements PublicAPI {
     }
     if (responseData.Tails !== undefined) {
       updatableResult.Tails = responseData.Tails
+    }
+    if (responseData.Payloads !== undefined) {
+      updatableResult.Payloads = responseData.Payloads
     }
     if (responseData.Preview !== undefined) {
       updatableResult.Preview = responseData.Preview
