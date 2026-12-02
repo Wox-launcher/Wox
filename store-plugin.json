@@ -2476,7 +2476,7 @@
     "Id": "7f3c9a2e-4b81-4e6a-9d54-c21f8e704b93",
     "Name": "i18n:plugin_name",
     "Author": "Autumn-Whisper",
-    "Version": "0.1.0",
+    "Version": "0.1.1",
     "MinWoxVersion": "2.4.8",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
@@ -2489,7 +2489,7 @@
       "Darwin"
     ],
     "DateCreated": "2026-12-02 17:23:47",
-    "DateUpdated": "2026-12-02 17:23:47",
+    "DateUpdated": "2026-12-02 20:32:03",
     "I18n": {
       "en_US": {
         "plugin_name": "Zen Browser",
@@ -2498,6 +2498,26 @@
       "zh_CN": {
         "plugin_name": "Zen Browser",
         "plugin_description": "搜索 Zen 浏览器的 Spaces、Essentials、固定标签、文件夹、打开的标签页、书签与历史记录"
+      },
+      "ja_JP": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Zen Browser のスペース、エッセンシャル、ピン留めタブ、フォルダ、開いているタブ、ブックマーク、履歴を検索"
+      },
+      "ko_KR": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Zen Browser의 스페이스, 에센셜, 고정 탭, 폴더, 열린 탭, 북마크 및 방문 기록 검색"
+      },
+      "ru_RU": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Поиск по пространствам, избранным, закреплённым вкладкам, папкам, открытым вкладкам, закладкам и истории Zen Browser"
+      },
+      "pt_BR": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Pesquise Spaces, Essentials, abas fixadas, pastas, abas abertas, favoritos e histórico do Zen Browser"
+      },
+      "es_ES": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Busca Spaces, Essentials, pestañas fijadas, carpetas, pestañas abiertas, marcadores e historial de Zen Browser"
       }
     }
   }
