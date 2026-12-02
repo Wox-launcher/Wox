@@ -2483,6 +2483,13 @@
     "IconUrl": "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/images/app.png",
     "Website": "https://github.com/Autumn-Whisper/Wox.Plugin.Zen",
     "DownloadUrl": "https://github.com/Autumn-Whisper/Wox.Plugin.Zen/releases/latest/download/wox.plugin.zen.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/overview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/spaces.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/pinned.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/tabs.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/search.png"
+    ],
     "SupportedOS": [
       "Windows",
       "Linux",
