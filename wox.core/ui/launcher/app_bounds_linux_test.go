@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -37,12 +38,18 @@ func TestLauncherToolbarResizeSupersedesPendingShrink(t *testing.T) {
 				resized = true
 				// Resize during rendering, before GTK delivers ConfigureNotify.
 				for _, visible := range []bool{true, false, true} {
+					wantHeight := float32(75)
 					app.toolbar.toolbarMsg = nil
 					if visible {
 						app.toolbar.toolbarMsg = &toolbarMessage{ID: "uninstall", Title: "Plugin uninstalled"}
+						wantHeight = 115
 					}
 					if err := app.applyWindowBounds(); err != nil {
 						resizeErr = err
+						return
+					}
+					if app.requestedWindowBounds.Height != wantHeight {
+						resizeErr = fmt.Errorf("requested height = %v, want %v", app.requestedWindowBounds.Height, wantHeight)
 						return
 					}
 				}
@@ -56,25 +63,35 @@ func TestLauncherToolbarResizeSupersedesPendingShrink(t *testing.T) {
 			return err
 		}
 		go func() {
-			time.Sleep(200 * time.Millisecond)
-			var boundsErr error
-			callErr := woxui.Call(func() {
-				defer window.Close()
-				if !resized || resizeErr != nil {
-					boundsErr = fmt.Errorf("resize callback ran=%t: %v", resized, resizeErr)
+			defer woxui.Call(func() { window.Close() })
+			var bounds woxui.Rect
+			var stableSince time.Time
+			// GTK may still report the old size, or briefly report the initial 115
+			// before delivering the queued shrink. Require a stable restored size.
+			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+				var sampleErr error
+				callErr := woxui.Call(func() {
+					sampleErr = resizeErr
+					if resized && sampleErr == nil {
+						bounds, sampleErr = window.Bounds()
+					}
+				})
+				if callErr != nil || sampleErr != nil {
+					result <- errors.Join(callErr, sampleErr)
 					return
 				}
-				bounds, err := window.Bounds()
-				if err != nil {
-					boundsErr = err
-				} else if bounds.Width != 750 || bounds.Height != 115 {
-					boundsErr = fmt.Errorf("restored toolbar bounds = %+v, want 750x115 logical units", bounds)
+				if bounds.Width != 750 || bounds.Height != 115 {
+					stableSince = time.Time{}
+					continue
 				}
-			})
-			if callErr != nil {
-				boundsErr = callErr
+				if stableSince.IsZero() {
+					stableSince = time.Now()
+				} else if time.Since(stableSince) >= 200*time.Millisecond {
+					result <- nil
+					return
+				}
 			}
-			result <- boundsErr
+			result <- fmt.Errorf("last toolbar bounds = %+v, want stable 750x115 logical units", bounds)
 		}()
 		return nil
 	})

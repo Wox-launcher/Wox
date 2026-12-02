@@ -227,7 +227,12 @@ func (c *Client) WaitFor(ctx context.Context, predicate func(woxwidget.Automatio
 // message looks identical whether the wait was stuck on a label, a value, or
 // semantics diagnostics.
 func (c *Client) WaitForReason(ctx context.Context, predicate func(woxwidget.AutomationSnapshot) (bool, string)) (woxwidget.AutomationSnapshot, error) {
-	ctx, cancel := withActionTimeout(ctx)
+	return c.WaitForReasonWithTimeout(ctx, ActionTimeout, predicate)
+}
+
+// WaitForReasonWithTimeout allows a case observing an application deadline to wait for its result frame.
+func (c *Client) WaitForReasonWithTimeout(ctx context.Context, timeout time.Duration, predicate func(woxwidget.AutomationSnapshot) (bool, string)) (woxwidget.AutomationSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	snapshot, err := c.Snapshot(ctx)
 	if err != nil {

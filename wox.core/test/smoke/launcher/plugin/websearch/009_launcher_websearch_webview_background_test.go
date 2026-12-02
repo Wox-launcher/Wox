@@ -21,17 +21,17 @@ func Test009LauncherWebsearchWebviewBackground(t *testing.T) {
 	const keyword = "woxsmokewvb"
 	token := plugin.ParameterQueryVariable("query")
 	title := "Background Preview " + token
-	query := keyword + " hello"
-
-	server, requests := startCountingWebSearchPreviewServer(t)
+	server, requestsFor := startCountingWebSearchPreviewServer(t)
 	urls := server.URL + "/search?q=" + token
-	previewURL := server.URL + "/search?q=hello"
 
 	smoke.CaseWithTimeout(t, 120*time.Second, func(ctx context.Context, client *automationdriver.Client) {
 		t.Cleanup(func() { deleteWebSearchRow(t, client, keyword) })
 		addWebSearchAutomaticPreviewRow(t, ctx, client, keyword, title, urls, "", "", false)
 		confirmWebSearchAutomaticPreviewPersisted(t, ctx, client, keyword, title, urls, "", "", false)
 
+		query := keyword + " reload"
+		previewURL := server.URL + "/search?q=reload"
+		requests := requestsFor("reload")
 		queryWebSearchAutomaticPreview(t, ctx, client, keyword, query, previewURL, requests)
 		reloaded := requests.Load()
 		hideAndShowWebSearchLauncher(t, ctx, client)
@@ -39,6 +39,9 @@ func Test009LauncherWebsearchWebviewBackground(t *testing.T) {
 
 		setWebSearchKeepInBackground(t, ctx, client, keyword, true)
 		confirmWebSearchAutomaticPreviewPersisted(t, ctx, client, keyword, title, urls, "", "", true)
+		query = keyword + " retain"
+		previewURL = server.URL + "/search?q=retain"
+		requests = requestsFor("retain")
 		queryWebSearchAutomaticPreview(t, ctx, client, keyword, query, previewURL, requests)
 		retained := requests.Load()
 		hideAndShowWebSearchLauncher(t, ctx, client)

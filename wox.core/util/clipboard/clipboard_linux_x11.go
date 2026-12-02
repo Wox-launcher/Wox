@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -55,7 +56,12 @@ func (c *x11Clipboard) readContentType() Type {
 }
 
 func (c *x11Clipboard) readText() (string, error) {
-	data, err := c.readMIME(portalMimeTextUTF8, portalMimeTextPlain, "UTF8_STRING", "STRING", "TEXT")
+	return c.readTextFromTargets(nil)
+}
+
+// readTextFromTargets reuses the watcher's selection formats when available.
+func (c *x11Clipboard) readTextFromTargets(targets []string) (string, error) {
+	data, err := c.readMIME(targets, portalMimeTextUTF8, portalMimeTextPlain, x11MimeUTF8String, "STRING", "TEXT")
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +73,12 @@ func (c *x11Clipboard) readText() (string, error) {
 }
 
 func (c *x11Clipboard) readFilePaths() ([]string, error) {
-	data, err := c.readMIME(portalMimeURIList)
+	return c.readFilePathsFromTargets(nil)
+}
+
+// readFilePathsFromTargets decodes the URI list for both paste and change detection.
+func (c *x11Clipboard) readFilePathsFromTargets(targets []string) ([]string, error) {
+	data, err := c.readMIME(targets, portalMimeURIList)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +90,7 @@ func (c *x11Clipboard) readFilePaths() ([]string, error) {
 }
 
 func (c *x11Clipboard) readImageSnapshot() (*ImageSnapshot, error) {
-	data, err := c.readMIME(portalMimePNG)
+	data, err := c.readMIME(nil, portalMimePNG)
 	if err != nil {
 		return nil, err
 	}
@@ -122,14 +133,14 @@ func (c *x11Clipboard) isChanged() bool {
 	switch contentType {
 	case ClipboardTypeText:
 		var text string
-		text, err = c.readText()
+		text, err = c.readTextFromTargets(targets)
 		payload = []byte(text)
 	case ClipboardTypeFile:
 		var paths []string
-		paths, err = c.readFilePaths()
+		paths, err = c.readFilePathsFromTargets(targets)
 		payload = []byte(strings.Join(paths, "\n"))
 	case ClipboardTypeImage:
-		payload, err = c.readMIME(portalMimePNG)
+		payload, err = c.readMIME(targets, portalMimePNG)
 	default:
 		c.logNoData(targets, contentType, noDataErr)
 		return false
@@ -194,7 +205,9 @@ func (c *x11Clipboard) readTargets() ([]string, error) {
 	return splitClipboardLines(string(output)), nil
 }
 
-func (c *x11Clipboard) readMIME(mimeTypes ...string) ([]byte, error) {
+// readMIME only requests advertised targets. Some xclip owners return the original
+// bytes for any target, which otherwise lets a PNG masquerade as query text.
+func (c *x11Clipboard) readMIME(targets []string, mimeTypes ...string) ([]byte, error) {
 	tool, err := c.clipboardTool()
 	if err != nil {
 		return nil, err
@@ -210,21 +223,24 @@ func (c *x11Clipboard) readMIME(mimeTypes ...string) ([]byte, error) {
 		return output, nil
 	}
 
-	var lastErr error
-	for _, mimeType := range mimeTypes {
-		output, readErr := runX11ClipboardCommand(tool.bin, []string{"-selection", "clipboard", "-t", mimeType, "-o"}, nil)
-		if readErr != nil {
-			lastErr = readErr
-			continue
+	if targets == nil {
+		targets, err = c.readTargets()
+		if err != nil {
+			return nil, err
 		}
-		if len(output) == 0 {
-			lastErr = noDataErr
-			continue
-		}
-		return output, nil
 	}
-	if lastErr == nil {
-		return nil, noDataErr
+	lastErr := noDataErr
+	for _, mimeType := range mimeTypes {
+		i := slices.IndexFunc(targets, func(target string) bool { return strings.EqualFold(target, mimeType) })
+		if i < 0 {
+			continue
+		}
+		output, err := runX11ClipboardCommand(tool.bin, []string{"-selection", "clipboard", "-t", targets[i], "-o"}, nil)
+		if err != nil {
+			lastErr = err
+		} else if len(output) > 0 {
+			return output, nil
+		}
 	}
 	return nil, lastErr
 }

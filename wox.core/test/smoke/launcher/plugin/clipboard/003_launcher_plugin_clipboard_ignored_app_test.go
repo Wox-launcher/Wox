@@ -27,7 +27,7 @@ const (
 
 // Test003LauncherPluginClipboardIgnoredApp verifies ignored applications bypass Clipboard history.
 // Flow: add the platform editor to Clipboard privacy settings -> copy unique text in that editor -> query Clipboard.
-// Evidence: a fresh ignore log identifies the source application and the completed Clipboard query omits the marker.
+// Evidence: a fresh exclusion event omits the app identity and the completed Clipboard query omits the marker.
 func Test003LauncherPluginClipboardIgnoredApp(t *testing.T) {
 	// Asynchronous native copy events can outlive editor focus on shared CI desktops.
 	if os.Getenv("GITHUB_ACTIONS") == "true" {
@@ -51,13 +51,15 @@ func Test003LauncherPluginClipboardIgnoredApp(t *testing.T) {
 		logOffset := currentLogSize(t, logPath)
 		copyTextFromIgnoredApplication(t, ctx, marker)
 		waitForSystemClipboardText(t, ctx, marker)
-		smoke.WaitForFile(t, ctx, logPath, func(data []byte) bool {
-			if logOffset > int64(len(data)) {
-				return false
-			}
-			freshLogs := string(data[logOffset:])
-			return strings.Contains(freshLogs, "clipboard: ignored change from app identity="+appIdentity)
+		const excluded = "clipboard change excluded by application rule"
+		logs := smoke.WaitForFile(t, ctx, logPath, func(data []byte) bool {
+			return logOffset <= int64(len(data)) && strings.Contains(string(data[logOffset:]), excluded)
 		})
+		for line := range strings.SplitSeq(string(logs[logOffset:]), "\n") {
+			if strings.Contains(line, excluded) && (strings.Contains(line, appIdentity) || strings.Contains(line, marker)) {
+				t.Fatal("clipboard exclusion event disclosed the source application or clipboard text")
+			}
+		}
 
 		smoke.ShowLauncher(t, ctx, client)
 		snapshot := queryClipboardWithoutMarker(t, ctx, client, marker)
