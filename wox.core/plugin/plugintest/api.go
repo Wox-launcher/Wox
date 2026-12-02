@@ -91,6 +91,13 @@ func (e StubAPI) AIChatStream(ctx context.Context, model common.Model, conversat
 func (e StubAPI) OnMRURestore(ctx context.Context, callback func(context.Context, plugin.MRUData) (*plugin.QueryResult, error)) {
 }
 
+func (StubAPI) RegisterResultAction(context.Context, plugin.RegisterResultActionOption) plugin.RegisterResultActionResult {
+	return plugin.RegisterResultActionResult{}
+}
+func (StubAPI) UnregisterResultAction(context.Context, plugin.UnregisterResultActionOption) plugin.UnregisterResultActionResult {
+	return plugin.UnregisterResultActionResult{}
+}
+
 func (e StubAPI) RegisterPluginTool(context.Context, plugin.RegisterPluginToolOption) plugin.RegisterPluginToolResult {
 	return plugin.RegisterPluginToolResult{}
 }

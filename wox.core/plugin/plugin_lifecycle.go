@@ -19,7 +19,8 @@ import (
 // Query scheduling and UI routing remain outside this owner. Locks stay with the
 // operations they protect; releasePresentation clears plugin-owned UI messages and callbacks.
 type pluginLifecycle struct {
-	instances []*Instance
+	resultActions *util.HashMap[*Instance, []*registeredResultAction]
+	instances     []*Instance
 	// Offline transitions wait for in-flight loads before suspending instances.
 	offlineLifecycle       sync.RWMutex
 	instancesMu            sync.RWMutex
@@ -45,6 +46,7 @@ type pluginLifecycle struct {
 // newPluginLifecycle creates runtime state before any asynchronous load or watcher starts.
 func newPluginLifecycle() pluginLifecycle {
 	return pluginLifecycle{
+		resultActions:          util.NewHashMap[*Instance, []*registeredResultAction](),
 		systemPluginsReady:     make(chan struct{}),
 		scriptReloadTimers:     util.NewHashMap[string, *time.Timer](),
 		artifactWatchIgnored:   util.NewHashMap[string, int64](),
@@ -377,6 +379,9 @@ func (l *pluginLifecycle) clearRuntimeCallbacks(pluginInstance *Instance) {
 	pluginInstance.DeepLinkCallbacks = nil
 	pluginInstance.UnloadCallbacks = nil
 	pluginInstance.MRURestoreCallbacks = nil
+	if l.resultActions != nil {
+		l.resultActions.Delete(pluginInstance)
+	}
 	pluginInstance.clearPluginTools()
 	pluginInstance.EnterPluginQueryCallbacks = nil
 	pluginInstance.LeavePluginQueryCallbacks = nil

@@ -740,8 +740,11 @@ func pluginSettingsFormDefinitions(plugin pluginSettingsPlugin) []formDefinition
 	// preserves its save flow without duplicating either control in the Settings tab.
 	definitions := []formDefinition{pluginTriggerKeywordDefinition()}
 	definitions = append(definitions, plugin.SettingDefinitions...)
-	allSettingsAreTables := len(plugin.SettingDefinitions) > 0
-	for _, definition := range plugin.SettingDefinitions {
+	if _, ok := plugin.Setting.Settings["AllowActionInjection"]; ok {
+		definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "AllowActionInjection", Label: "i18n:ui_plugin_allow_action_injection_label", Tooltip: "i18n:ui_plugin_allow_action_injection_tooltip", DefaultValue: "true"}})
+	}
+	allSettingsAreTables := len(definitions) > 1
+	for _, definition := range definitions[1:] {
 		if definition.Type != "table" {
 			allSettingsAreTables = false
 			break

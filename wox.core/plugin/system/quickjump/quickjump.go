@@ -14,9 +14,7 @@ import (
 	"wox/common/icons"
 	"wox/i18n"
 	"wox/plugin"
-	"wox/plugin/integration/notetool"
 	filesearchplugin "wox/plugin/system/file_search"
-	shellplugin "wox/plugin/system/shell"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
@@ -467,24 +465,18 @@ func (c *QuickJumpPlugin) buildDirectoryEntryResult(ctx context.Context, query p
 				shell.Open(fullPath)
 			},
 		},
-		c.buildExecuteCommandAtLocationAction(fullPath, isDir),
 	}
-	actions = notetool.AppendCreateNoteAction(ctx, actions, c.api, "", "", fullPath)
 	actions = append(actions, defaultAction)
 
 	return plugin.QueryResult{
 		Title:       title,
 		SubTitle:    fullPath,
+		Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(fullPath, title, isDir)},
 		IdentityKey: fullPath,
 		Icon:        icon,
 		Score:       score,
 		Actions:     actions,
 	}
-}
-
-// buildExecuteCommandAtLocationAction opens Shell with the selected location as its working directory.
-func (c *QuickJumpPlugin) buildExecuteCommandAtLocationAction(path string, isDir bool) plugin.QueryResultAction {
-	return shellplugin.OpenAtDirectoryAction(c.api, path, isDir)
 }
 
 func (c *QuickJumpPlugin) revealEntry(ctx context.Context, env plugin.QueryEnv, fullPath string, isDir bool, isGlobalResult bool) {
@@ -595,11 +587,10 @@ func (c *QuickJumpPlugin) buildJumpFolderResult(ctx context.Context, query plugi
 				c.jumpToFolder(ctx, query.Env, folderPath)
 			},
 		},
-		c.buildExecuteCommandAtLocationAction(folderPath, true),
 	}
-	actions = notetool.AppendCreateNoteAction(ctx, actions, c.api, "", "", folderPath)
 	return plugin.QueryResult{
 		Title:       title,
+		Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(folderPath, title, true)},
 		SubTitle:    folderPath,
 		IdentityKey: folderPath,
 		Icon:        icons.Get(icons.PluginQuickJump),

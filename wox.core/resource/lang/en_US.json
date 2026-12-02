@@ -1,4 +1,8 @@
 {
+  "ui_action_panel_group_plugin_actions": "Plugin Actions",
+  "ui_plugin_allow_action_injection_label": "Show actions on other plugins’ results",
+  "ui_plugin_allow_action_injection_tooltip": "Include matching actions from this plugin in the Action Panel.",
+  "plugin_shell_execute_command_here": "Run command here",
   "plugin_snippets_plugin_name": "Snippets",
   "plugin_snippets_plugin_description": "Save and expand reusable text snippets",
   "plugin_snippets_new": "New snippet",
@@ -2009,8 +2013,6 @@
   "plugin_clipboard_ignored_applications_app": "Application",
   "plugin_clipboard_copy": "Copy",
   "plugin_clipboard_image_restore_failed": "Could not restore the image to the clipboard. Try copying the image again.",
-  "plugin_clipboard_send_via_localsend": "Send via LocalSend",
-  "plugin_clipboard_localsend_image_missing": "This image is no longer available. Copy it again to send it.",
   "plugin_clipboard_open_path": "Open path",
   "plugin_clipboard_open_containing_folder": "Open containing folder",
   "plugin_clipboard_open_link": "Open link",

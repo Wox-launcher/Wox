@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"slices"
 	"sort"
 )
 
@@ -11,10 +12,16 @@ import (
 func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Instance, result UpdatableResult) UpdatableResult {
 	// Get result cache to update it
 	resultCache, found := m.resultStore.findWithContext(ctx, result.Id)
-	if !found {
-		return result // Result not in cache, just return as-is
+	if !found || resultCache.PluginInstance != pluginInstance {
+		return result
 	}
 
+	return m.polishCachedResultUpdate(ctx, resultCache, result)
+}
+
+// polishCachedResultUpdate patches the same snapshot whose ownership the API verified.
+func (m *Manager) polishCachedResultUpdate(ctx context.Context, resultCache *QueryResultCache, result UpdatableResult) UpdatableResult {
+	pluginInstance := resultCache.PluginInstance
 	// Polish actions if they are being updated
 	if result.Actions != nil {
 		actions := *result.Actions
@@ -57,7 +64,7 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 			// Find matching action in cache by ID
 			var cachedAction *QueryResultAction
 			for j := range resultCache.Result.Actions {
-				if resultCache.Result.Actions[j].Id == actions[i].Id {
+				if !resultCache.Result.Actions[j].IsInjectedAction && resultCache.Result.Actions[j].Id == actions[i].Id {
 					cachedAction = &resultCache.Result.Actions[j]
 					break
 				}
@@ -83,6 +90,22 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 		translated := m.translatePlugin(ctx, pluginInstance, *result.Title)
 		result.Title = &translated
 		resultCache.Result.Title = translated
+	}
+
+	if result.Payloads != nil {
+		resultCache.Result.Payloads = cloneResultPayloads(*result.Payloads)
+	}
+	if result.Title != nil || result.Payloads != nil || result.Actions != nil {
+		// A partial update can change both the matched subject and the source title.
+		current := resultCache.Result
+		native := slices.DeleteFunc(slices.Clone(current.Actions), func(a QueryResultAction) bool { return a.IsInjectedAction })
+		hadInjected := len(native) != len(current.Actions)
+		current.Actions = native
+		actions := m.appendInjectedActions(ctx, pluginInstance, resultCache.Query, current)
+		if result.Actions != nil || hadInjected || len(actions) != len(native) {
+			resultCache.Result.Actions = actions
+			result.Actions = &actions
+		}
 	}
 
 	// Translate subtitle if present
@@ -169,7 +192,12 @@ func (m *Manager) GetUpdatableResult(ctx context.Context, resultId string) *Upda
 		return nil // Result not found (no longer visible)
 	}
 
-	// Construct UpdatableResult from cache
+	return updatableResultFromCache(resultCache)
+}
+
+// updatableResultFromCache exposes only fields owned by the result producer.
+func updatableResultFromCache(resultCache *QueryResultCache) *UpdatableResult {
+	payloads := cloneResultPayloads(resultCache.Result.Payloads)
 	title := resultCache.Result.Title
 	subTitle := resultCache.Result.SubTitle
 	icon := resultCache.Result.Icon
@@ -194,14 +222,15 @@ func (m *Manager) GetUpdatableResult(ctx context.Context, resultId string) *Upda
 	// Filter out system actions (they will be added back in polish)
 	actions := []QueryResultAction{}
 	for _, action := range resultCache.Result.Actions {
-		if !action.IsSystemAction {
+		if !action.IsSystemAction && !action.IsInjectedAction {
 			actions = append(actions, action)
 		}
 	}
 
 	titleTags := append([]QueryResultTitleTag(nil), resultCache.Result.TitleTags...)
 	return &UpdatableResult{
-		Id:        resultId,
+		Id:        resultCache.Result.Id,
+		Payloads:  &payloads,
 		Title:     &title,
 		SubTitle:  &subTitle,
 		Icon:      &icon,

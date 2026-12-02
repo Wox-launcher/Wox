@@ -579,3 +579,16 @@ Wox Cloud Sync currently synchronizes eligible setting records. Attachment bytes
 in this folder stay on the device.
 
 `MatchStrings(ctx, {Query, Candidates})` scores candidates in input order using the launcher fuzzy matcher and the user’s pinyin setting. Each result contains a match flag and a numeric score.
+
+## Cross-plugin result actions
+
+A producer can attach a payload to a result, for example `Payloads: [{ Type: "url", URL: url }]`. A consumer can register an action during initialization.
+
+```ts
+await API.RegisterResultAction(ctx, {
+  Action: { Id: "save_link", Name: "Save link", Matcher: { Types: ["url"], URLSchemes: ["https"] } },
+  Handler: async (ctx, { Payload, Source }) => saveLink(ctx, Payload.URL, Source.Title)
+})
+```
+
+Core delivers the selected payload when the user invokes the action. For a form, use `Type: "form"`, supply `Form` fields, and read `Values` in `OnSubmit`. See the [matching and lifecycle guide](../wox.core/plugin/README.md#cross-plugin-result-actions).

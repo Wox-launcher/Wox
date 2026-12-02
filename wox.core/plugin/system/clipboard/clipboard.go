@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -23,10 +24,8 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/plugin"
-	"wox/plugin/integration/notetool"
 	"wox/plugin/system"
 	"wox/plugin/system/migrateapply"
-	shellplugin "wox/plugin/system/shell"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
@@ -872,12 +871,9 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 	var favoriteScores map[string]int64
 	selectedType := c.getSelectedClipboardType(query)
 	showFavorites := c.api.GetSetting(ctx, showFavoritesByDefaultSettingKey) == "true"
-	localSend := sync.OnceValue(func() localSendTarget { return getLocalSendTarget(ctx) })
-	notesAvailable := sync.OnceValue(func() bool { return notetool.Available(ctx, c.api) })
 	addResult := func(record ClipboardRecord) *plugin.QueryResult {
 		iconRecords = append(iconRecords, record)
-		result := c.convertRecordToResultWithNotes(ctx, record, query, notesAvailable)
-		c.appendLocalSendAction(&result, record, localSend)
+		result := c.convertRecordToResult(ctx, record, query)
 		if record.IsFavorite && !query.IsGlobalQuery() {
 			result.Score = favoriteScores[record.ID]
 		}
@@ -1210,18 +1206,6 @@ func resolveClipboardFilesystemPath(content string) (string, bool) {
 	return path, info.IsDir()
 }
 
-// locationLinkActions hands a clipboard filesystem location to Shell, Folder, and Notes.
-func (c *ClipboardPlugin) locationLinkActions(path string, isDir bool, includeNotes bool) []plugin.QueryResultAction {
-	actions := []plugin.QueryResultAction{
-		shellplugin.OpenAtDirectoryAction(c.api, path, isDir),
-		system.BrowsePathAction(c.api, path),
-	}
-	if includeNotes {
-		actions = append(actions, notetool.CreateNoteAction(c.api, "", "", path))
-	}
-	return actions
-}
-
 // openContainingFolderAction reveals a clipboard-backed file in the system file manager.
 func (c *ClipboardPlugin) openContainingFolderAction(record ClipboardRecord, filePath string) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
@@ -1295,17 +1279,13 @@ func (c *ClipboardPlugin) editTitleAction(record ClipboardRecord) plugin.QueryRe
 
 // convertRecordToResult converts a database record to a query result
 func (c *ClipboardPlugin) convertRecordToResult(ctx context.Context, record ClipboardRecord, query plugin.Query) plugin.QueryResult {
-	return c.convertRecordToResultWithNotes(ctx, record, query, func() bool { return notetool.Available(ctx, c.api) })
-}
-
-func (c *ClipboardPlugin) convertRecordToResultWithNotes(ctx context.Context, record ClipboardRecord, query plugin.Query, notesAvailable func() bool) plugin.QueryResult {
 	var result plugin.QueryResult
 	if record.Type == string(clipboard.ClipboardTypeText) {
-		result = c.convertTextRecordWithNotes(ctx, record, query, notesAvailable)
+		result = c.convertTextRecord(ctx, record, query)
 	} else if record.Type == string(clipboard.ClipboardTypeFile) {
-		result = c.convertFileRecordWithNotes(ctx, record, query, notesAvailable)
+		result = c.convertFileRecord(ctx, record, query)
 	} else if record.Type == string(clipboard.ClipboardTypeImage) {
-		result = c.convertImageRecordWithNotes(ctx, record, query, notesAvailable)
+		result = c.convertImageRecord(ctx, record, query)
 	} else {
 		return plugin.QueryResult{
 			Title: "ERR: Unknown record type",
@@ -1372,7 +1352,6 @@ func (c *ClipboardPlugin) handleMRURestore(ctx context.Context, mruData plugin.M
 		return nil, err
 	}
 	result := c.convertRecordToResult(ctx, *record, plugin.Query{Env: mruData.Env})
-	c.appendLocalSendAction(&result, *record, func() localSendTarget { return getLocalSendTarget(ctx) })
 	return &result, nil
 }
 
@@ -1432,10 +1411,6 @@ func clipboardFavoriteFilePaths(item FavoriteClipboardItem) []string {
 
 // convertFileRecord converts a file list record to a query result.
 func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record ClipboardRecord, query plugin.Query) plugin.QueryResult {
-	return c.convertFileRecordWithNotes(ctx, record, query, func() bool { return notetool.Available(ctx, c.api) })
-}
-
-func (c *ClipboardPlugin) convertFileRecordWithNotes(ctx context.Context, record ClipboardRecord, query plugin.Query, notesAvailable func() bool) plugin.QueryResult {
 	filePaths := clipboardRecordFilePaths(record)
 	primaryActionCode := c.primaryActionCode(ctx)
 	group, groupScore := c.getResultGroup(ctx, record)
@@ -1481,8 +1456,11 @@ func (c *ClipboardPlugin) convertFileRecordWithNotes(ctx context.Context, record
 		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", diagnostic.ErrorKind(pasteToActiveWindowErr)))
 	}
 
+	var payloads []plugin.QueryResultPayload
 	if len(filePaths) == 1 {
 		singlePath := filePaths[0]
+		isDir := util.IsDirExists(singlePath)
+		payloads = []plugin.QueryResultPayload{plugin.PathResultPayload(singlePath, filepath.Base(singlePath), isDir)}
 		actions = append(actions, plugin.QueryResultAction{
 			Name: "i18n:plugin_clipboard_open_path",
 			Icon: icons.Get(icons.ActionOpen),
@@ -1495,15 +1473,13 @@ func (c *ClipboardPlugin) convertFileRecordWithNotes(ctx context.Context, record
 			},
 		})
 
-		if !util.IsDirExists(singlePath) {
+		if !isDir {
 			actions = append(actions, c.openContainingFolderAction(record, singlePath))
 		}
-		actions = append(actions, c.locationLinkActions(singlePath, util.IsDirExists(singlePath), notesAvailable())...)
+		actions = append(actions, system.BrowsePathAction(c.api, singlePath))
 	} else if len(filePaths) > 0 {
+		payloads = []plugin.QueryResultPayload{{Type: plugin.ResultPayloadFiles, Paths: filePaths}}
 		actions = append(actions, c.openContainingFolderAction(record, filePaths[0]))
-		if notesAvailable() {
-			actions = append(actions, notetool.CreateNoteAction(c.api, "", strings.Join(filePaths, "\n"), ""))
-		}
 	}
 
 	if !record.IsFavorite {
@@ -1553,6 +1529,7 @@ func (c *ClipboardPlugin) convertFileRecordWithNotes(ctx context.Context, record
 	})
 
 	return plugin.QueryResult{
+		Payloads:   payloads,
 		Title:      title,
 		Icon:       icon,
 		Group:      group,
@@ -1656,13 +1633,18 @@ func (c *ClipboardPlugin) buildClipboardFilePreview(ctx context.Context, filePat
 
 // convertTextRecord converts a text record to a query result
 func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record ClipboardRecord, query plugin.Query) plugin.QueryResult {
-	return c.convertTextRecordWithNotes(ctx, record, query, func() bool { return notetool.Available(ctx, c.api) })
-}
-
-func (c *ClipboardPlugin) convertTextRecordWithNotes(ctx context.Context, record ClipboardRecord, query plugin.Query, notesAvailable func() bool) plugin.QueryResult {
 	primaryActionCode := c.primaryActionCode(ctx)
 	openDirectoryPath := resolveClipboardDirectoryPath(record.Content)
 	filesystemPath, filesystemIsDir := resolveClipboardFilesystemPath(record.Content)
+	payloads := []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: record.Content}}
+	if raw := strings.TrimSpace(record.Content); raw != "" && !strings.ContainsAny(raw, " \t\r\n") {
+		if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" {
+			payloads = append([]plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: raw}}, payloads...)
+		}
+	}
+	if filesystemPath != "" {
+		payloads = append([]plugin.QueryResultPayload{plugin.PathResultPayload(filesystemPath, filepath.Base(filesystemPath), filesystemIsDir)}, payloads...)
+	}
 	normalizedLink := ""
 	if util.IsUrl(record.Content) {
 		normalizedLink = util.NormalizeUrl(record.Content)
@@ -1742,9 +1724,7 @@ func (c *ClipboardPlugin) convertTextRecordWithNotes(ctx context.Context, record
 	}
 
 	if filesystemPath != "" {
-		actions = append(actions, c.locationLinkActions(filesystemPath, filesystemIsDir, notesAvailable())...)
-	} else if notesAvailable() {
-		actions = append(actions, notetool.CreateNoteAction(c.api, "", record.Content, ""))
+		actions = append(actions, system.BrowsePathAction(c.api, filesystemPath))
 	}
 
 	if !record.IsFavorite {
@@ -1871,6 +1851,7 @@ func (c *ClipboardPlugin) convertTextRecordWithNotes(ctx context.Context, record
 	}
 
 	return plugin.QueryResult{
+		Payloads:   payloads,
 		Title:      title,
 		SubTitle:   subtitle,
 		Icon:       icon,
@@ -1911,10 +1892,6 @@ func escapeClipboardMarkdownLinkDestination(link string) string {
 
 // convertImageRecord converts an image record to a query result
 func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record ClipboardRecord, query plugin.Query) plugin.QueryResult {
-	return c.convertImageRecordWithNotes(ctx, record, query, func() bool { return notetool.Available(ctx, c.api) })
-}
-
-func (c *ClipboardPlugin) convertImageRecordWithNotes(ctx context.Context, record ClipboardRecord, query plugin.Query, notesAvailable func() bool) plugin.QueryResult {
 	previewWoxImage, iconWoxImage := c.resolveImagePreviewAndIcon(record)
 	overlayWoxImage := common.NewWoxImageAbsolutePath(record.FilePath)
 
@@ -2039,6 +2016,9 @@ func (c *ClipboardPlugin) convertImageRecordWithNotes(ctx context.Context, recor
 		})
 	}
 
+	if record.FilePath != "" && util.IsFileExists(record.FilePath) {
+		result.Payloads = []plugin.QueryResultPayload{{Type: plugin.ResultPayloadImage, Path: record.FilePath}}
+	}
 	if record.ImageHash != nil {
 		if action, ok := system.ScreenshotEditActionForImage(*record.ImageHash); ok {
 			result.Actions = append(result.Actions, action)
@@ -2064,9 +2044,6 @@ func (c *ClipboardPlugin) convertImageRecordWithNotes(ctx context.Context, recor
 			actions := []plugin.QueryResultAction{result.Actions[0], system.NewCopyOCRTextAction(c.api, ocrText)}
 			result.Actions = append(actions, result.Actions[1:]...)
 		}
-	}
-	if notesAvailable() {
-		result.Actions = append(result.Actions, notetool.CreateNoteAction(c.api, "", "", record.FilePath))
 	}
 	return result
 }

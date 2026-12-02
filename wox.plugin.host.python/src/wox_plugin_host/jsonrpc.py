@@ -168,6 +168,8 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
         return await on_deep_link(ctx, request)
     elif method == "onLLMStream":
         return await on_llm_stream(ctx, request)
+    elif method in ("onExecuteResultAction", "onSubmitResultActionForm"):
+        return await on_registered_result_action(ctx, request)
     elif method == "onInvokePluginTool":
         return await on_invoke_plugin_tool(ctx, request)
     else:
@@ -590,6 +592,8 @@ async def unload_plugin(ctx: Context, request: Dict[str, Any]) -> None:
         plugin_instance.result_actions.close()
         plugin_instance.toolbar_msg_actions.clear()
         if isinstance(plugin_instance.api, PluginAPI):
+            plugin_instance.api.registered_result_actions.clear()
+            plugin_instance.api.result_action_ids.clear()
             plugin_instance.api.plugin_tool_callbacks.clear()
             plugin_instance.api.plugin_tool_callback_ids.clear()
 
@@ -962,6 +966,37 @@ async def on_llm_stream(ctx: Context, request: Dict[str, Any]) -> None:
         reasoning=reasoning,
     )
     callback(stream_data)
+
+
+async def on_registered_result_action(ctx: Context, request: Dict[str, Any]) -> bool:
+    """Deliver one user-selected payload to its registered callback."""
+    from wox_plugin import ResultActionContext, ResultFormActionContext
+
+    instance = plugin_instances.get(request["PluginId"])
+    if not instance or not isinstance(instance.api, PluginAPI) or instance.api.plugin_tools_stopping:
+        raise ValueError("Result action is unavailable")
+    api = instance.api
+    params = request["Params"]
+    option = api.registered_result_actions.get(params.get("CallbackId", ""))
+    if not option:
+        raise ValueError("Result action is unavailable")
+    subject = json.loads(params["ActionContext"])
+    task = asyncio.current_task()
+    if task:
+        api.plugin_tool_calls.add(task)
+    try:
+        if request["Method"] == "onSubmitResultActionForm" and option.on_submit:
+            pending = option.on_submit(ctx, ResultFormActionContext.from_dict(subject))
+        elif request["Method"] == "onExecuteResultAction" and option.handler:
+            pending = option.handler(ctx, ResultActionContext.from_dict(subject))
+        else:
+            raise ValueError("Result action callback is unavailable")
+        if inspect.isawaitable(pending):
+            await pending
+        return True
+    finally:
+        if task:
+            api.plugin_tool_calls.discard(task)
 
 
 async def on_invoke_plugin_tool(ctx: Context, request: Dict[str, Any]) -> Any:

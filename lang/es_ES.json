@@ -1,4 +1,8 @@
 {
+  "ui_action_panel_group_plugin_actions": "Acciones de plugins",
+  "ui_plugin_allow_action_injection_label": "Mostrar acciones en los resultados de otros plugins",
+  "ui_plugin_allow_action_injection_tooltip": "Muestra las acciones compatibles de este plugin en el panel de acciones.",
+  "plugin_shell_execute_command_here": "Ejecutar comando aquí",
   "plugin_snippets_plugin_name": "Fragmentos",
   "plugin_snippets_plugin_description": "Guardar y ampliar fragmentos de texto reutilizables",
   "plugin_snippets_new": "Nuevo fragmento",
@@ -2012,8 +2016,6 @@
   "plugin_clipboard_ignored_applications_app": "Aplicación",
   "plugin_clipboard_copy": "Copiar",
   "plugin_clipboard_image_restore_failed": "No se pudo restaurar la imagen en el portapapeles. Intente copiar la imagen de nuevo.",
-  "plugin_clipboard_send_via_localsend": "Enviar por LocalSend",
-  "plugin_clipboard_localsend_image_missing": "Esta imagen ya no está disponible. Cópiala de nuevo para enviarla.",
   "plugin_clipboard_open_path": "Abrir ruta",
   "plugin_clipboard_open_containing_folder": "Abrir la carpeta contenedora",
   "plugin_clipboard_open_link": "Abrir enlace",

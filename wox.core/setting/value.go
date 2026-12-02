@@ -193,6 +193,13 @@ func (v *SettingValue[T]) Set(newValue T) error {
 	})
 }
 
+// Invalidate makes the next read observe a change already committed by Cloud Sync.
+func (v *SettingValue[T]) Invalidate() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.isLoaded = false
+}
+
 func (v *SettingValue[T]) Key() string {
 	return v.key
 }

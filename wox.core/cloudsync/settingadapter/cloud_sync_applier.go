@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"wox/cloudsync"
+	"wox/common"
 	"wox/database"
 	"wox/plugin"
 	"wox/setting"
@@ -349,6 +350,14 @@ func notifyPluginSettingChanged(ctx context.Context, pluginID string, key string
 	for _, instance := range instances {
 		if instance.Metadata.Id != pluginID {
 			continue
+		}
+		if instance.Setting != nil {
+			if allow := instance.Setting.AllowActionInjection; allow != nil && key == allow.Key() {
+				allow.Invalidate()
+				if launcher := plugin.GetPluginManager().GetUI(); launcher != nil {
+					launcher.RefreshQuery(ctx, common.RefreshQueryOptions{PreserveSelectedIndex: true})
+				}
+			}
 		}
 		if refresher, ok := instance.API.(interface{ RefreshHotkeys(context.Context) error }); ok {
 			if err := refresher.RefreshHotkeys(ctx); err != nil {

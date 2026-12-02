@@ -45,6 +45,12 @@ from .models.trigger_keyword import (
     UnregisterTriggerKeywordOption,
     UnregisterTriggerKeywordResult,
 )
+from .models.result_action import (
+    RegisterResultActionOption,
+    RegisterResultActionResult,
+    UnregisterResultActionOption,
+    UnregisterResultActionResult,
+)
 from .models.plugin_tool import (
     InvokePluginToolOption,
     InvokePluginToolResult,
@@ -735,6 +741,14 @@ class PublicAPI(Protocol):
 
     async def unregister_trigger_keyword(self, ctx: Context, option: UnregisterTriggerKeywordOption) -> UnregisterTriggerKeywordResult:
         """Release this plugin's runtime trigger and hint; repeating the operation succeeds."""
+        ...
+
+    async def register_result_action(self, ctx: Context, option: RegisterResultActionOption) -> RegisterResultActionResult:
+        """Offer an action on matching results from other plugins."""
+        ...
+
+    async def unregister_result_action(self, ctx: Context, option: UnregisterResultActionOption) -> UnregisterResultActionResult:
+        """Remove a previously offered action by id."""
         ...
 
     async def register_plugin_tool(self, ctx: Context, option: RegisterPluginToolOption) -> RegisterPluginToolResult:

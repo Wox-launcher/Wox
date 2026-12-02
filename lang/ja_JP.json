@@ -1,4 +1,8 @@
 {
+  "ui_action_panel_group_plugin_actions": "プラグインのアクション",
+  "ui_plugin_allow_action_injection_label": "他のプラグインの結果にアクションを表示",
+  "ui_plugin_allow_action_injection_tooltip": "このプラグインが提供する対応アクションをアクションパネルに表示します。",
+  "plugin_shell_execute_command_here": "ここでコマンドを実行",
   "plugin_snippets_plugin_name": "スニペット",
   "plugin_snippets_plugin_description": "よく使うテキストを保存して展開します",
   "plugin_snippets_new": "スニペットを新規作成",
@@ -2012,8 +2016,6 @@
   "plugin_clipboard_ignored_applications_app": "アプリケーション",
   "plugin_clipboard_copy": "コピー",
   "plugin_clipboard_image_restore_failed": "画像をクリップボードに復元できませんでした。画像を再度コピーしてください。",
-  "plugin_clipboard_send_via_localsend": "LocalSend で送信",
-  "plugin_clipboard_localsend_image_missing": "この画像は利用できなくなりました。送信するにはもう一度コピーしてください。",
   "plugin_clipboard_open_path": "パスを開く",
   "plugin_clipboard_open_containing_folder": "含むフォルダーを開く",
   "plugin_clipboard_open_link": "リンクを開く",

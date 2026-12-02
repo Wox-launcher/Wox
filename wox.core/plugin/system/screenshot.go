@@ -18,7 +18,6 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/plugin"
-	"wox/plugin/integration/notetool"
 	chatplugin "wox/plugin/system/chat"
 	"wox/setting"
 	"wox/setting/definition"
@@ -835,6 +834,7 @@ func (p *ScreenshotPlugin) screenshotHistoryResult(item screenshotHistoryItem) p
 	}
 
 	result := plugin.QueryResult{
+		Payloads:          []plugin.QueryResultPayload{{Type: plugin.ResultPayloadImage, Path: item.path, Title: item.fileName}},
 		Title:             item.fileName,
 		SubTitle:          util.FormatTimestamp(item.timestamp),
 		IdentityKey:       item.path,
@@ -886,7 +886,6 @@ func (p *ScreenshotPlugin) screenshotHistoryResult(item screenshotHistoryItem) p
 			},
 		},
 	}
-	result.Actions = notetool.AppendCreateNoteAction(context.Background(), result.Actions, p.api, "", "", item.path)
 	if ocrText := strings.TrimSpace(item.ocrText); ocrText != "" {
 		actions := []plugin.QueryResultAction{result.Actions[0], NewCopyOCRTextAction(p.api, ocrText)}
 		result.Actions = append(actions, result.Actions[1:]...)

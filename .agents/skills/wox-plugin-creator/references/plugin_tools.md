@@ -6,6 +6,8 @@ Requires **Wox >= 2.4.5**. Set `MinWoxVersion` to `"2.4.5"` or newer before call
 
 Do not declare tools in `plugin.json`. Registration is the only source.
 
+For a user-facing operation on another plugin’s result, register a [cross-plugin result action](result_actions.md). A producer can publish a typed payload once and let Core match available consumers. A Plugin Tool remains the entry point for programmatic calls.
+
 ## When to register
 
 Register tools in `init()` at the same time as query and action features. Other plugins can then invoke the same capabilities without parsing this plugin's query syntax.

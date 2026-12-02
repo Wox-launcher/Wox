@@ -16,7 +16,6 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	"wox/plugin/system/migrateapply"
-	shellplugin "wox/plugin/system/shell"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
@@ -37,7 +36,6 @@ const (
 	folderOpenContainingFolderActionID   = "open_containing_folder"
 	folderCopyPathActionID               = "copy_path"
 	folderCopyNameActionID               = "copy_name"
-	folderExecuteCommandHereActionID     = "execute_command_here"
 	folderToggleHiddenFilesActionID      = "toggle_hidden_files"
 
 	folderFavoritesSettingKey     = "favorites"
@@ -375,6 +373,7 @@ func folderPathPreview(path string) plugin.WoxPreview {
 // Enter returns to the parent listing inside Wox.
 func (p *FolderPlugin) buildParentDirectoryResult(parentPath string, favoriteMatch *folderFavoriteMatch) plugin.QueryResult {
 	return plugin.QueryResult{
+		Payloads:       []plugin.QueryResultPayload{plugin.PathResultPayload(parentPath, filepath.Base(parentPath), true)},
 		Title:          "..",
 		SubTitle:       parentPath,
 		Icon:           getFolderPluginPathIcon(parentPath, true),
@@ -416,7 +415,6 @@ func (p *FolderPlugin) buildParentDirectoryActions(parentPath string, favoriteMa
 		},
 		p.buildCopyPathAction(parentPath),
 		p.buildCopyNameAction("", parentPath),
-		p.buildExecuteCommandAtLocationAction(parentPath, true),
 	}
 	if favoriteMatch != nil {
 		actions = append(actions, p.buildEditFavoriteAction(favoriteMatch.Name, favoriteMatch.Path, favoriteMatch.Index), p.buildDeleteFavoriteAction(favoriteMatch.Name, favoriteMatch.Path, favoriteMatch.Index))
@@ -434,6 +432,7 @@ func (p *FolderPlugin) buildPathResult(path string, title string, isDir bool, sc
 	}
 
 	return plugin.QueryResult{
+		Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(path, title, isDir)},
 		Title:       title,
 		SubTitle:    path,
 		Icon:        getFolderPluginPathIcon(path, isDir),
@@ -452,6 +451,7 @@ func (p *FolderPlugin) buildPathResult(path string, title string, isDir bool, sc
 // buildFavoriteResult creates a saved file or folder result. Enter opens it; Shift+Enter browses its directory.
 func (p *FolderPlugin) buildFavoriteResult(name string, path string, isDir bool, favoriteIndex int, scoreBoost int64) plugin.QueryResult {
 	return plugin.QueryResult{
+		Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(path, name, isDir)},
 		Title:       name,
 		SubTitle:    path,
 		Icon:        getFolderPluginPathIcon(path, isDir),
@@ -484,7 +484,6 @@ func (p *FolderPlugin) buildPathActions(path string, isDir bool, favoriteMatch *
 
 	if isDir {
 		actions = append(actions, p.buildCopyPathAction(path), p.buildCopyNameAction("", path))
-		actions = append(actions, p.buildExecuteCommandAtLocationAction(path, true))
 		if favoriteMatch != nil {
 			actions = append(actions, p.buildEditFavoriteAction(favoriteMatch.Name, favoriteMatch.Path, favoriteMatch.Index), p.buildDeleteFavoriteAction(favoriteMatch.Name, favoriteMatch.Path, favoriteMatch.Index))
 		} else {
@@ -493,7 +492,6 @@ func (p *FolderPlugin) buildPathActions(path string, isDir bool, favoriteMatch *
 	} else {
 		actions = append(actions, p.buildOpenContainingFolderAction(path))
 		actions = append(actions, p.buildCopyPathAction(path), p.buildCopyNameAction("", path))
-		actions = append(actions, p.buildExecuteCommandAtLocationAction(path, false))
 	}
 
 	actions = append(actions, p.buildToggleHiddenFilesAction())
@@ -520,7 +518,6 @@ func (p *FolderPlugin) buildFavoriteActions(name string, path string, isDir bool
 	actions = append(actions,
 		p.buildCopyPathAction(path),
 		p.buildCopyNameAction(name, path),
-		p.buildExecuteCommandAtLocationAction(path, isDir),
 		p.buildEditFavoriteAction(name, path, favoriteIndex),
 		p.buildDeleteFavoriteAction(name, path, favoriteIndex),
 	)
@@ -607,13 +604,6 @@ func folderCopyName(name string, path string) string {
 		return clean
 	}
 	return base
-}
-
-// buildExecuteCommandAtLocationAction opens Shell with the selected location as its working directory.
-func (p *FolderPlugin) buildExecuteCommandAtLocationAction(path string, isDir bool) plugin.QueryResultAction {
-	action := shellplugin.OpenAtDirectoryAction(p.api, path, isDir)
-	action.Id = folderExecuteCommandHereActionID
-	return action
 }
 
 // buildToggleHiddenFilesAction flips hidden-child visibility and refreshes the current folder query.

@@ -304,6 +304,19 @@ from .models.trigger_keyword import (
     UnregisterTriggerKeywordResult,
 )
 from .models.plugin_info import GetPluginInfoOption, GetPluginInfoResult
+from .models.result_action import (
+    QueryResultPayload,
+    ResultPayloadType,
+    ResultActionMatcher,
+    ResultActionDescriptor,
+    ResultActionSource,
+    ResultActionContext,
+    ResultFormActionContext,
+    RegisterResultActionOption,
+    RegisterResultActionResult,
+    UnregisterResultActionOption,
+    UnregisterResultActionResult,
+)
 from .models.plugin_tool import (
     InvokePluginToolHandlerOption,
     InvokePluginToolHandlerResult,
@@ -469,6 +482,17 @@ __all__: List[str] = [
     "PluginToolError",
     "PluginToolHandler",
     "PluginToolListItem",
+    "QueryResultPayload",
+    "ResultPayloadType",
+    "ResultActionMatcher",
+    "ResultActionDescriptor",
+    "ResultActionSource",
+    "ResultActionContext",
+    "ResultFormActionContext",
+    "RegisterResultActionOption",
+    "RegisterResultActionResult",
+    "UnregisterResultActionOption",
+    "UnregisterResultActionResult",
     "RegisterPluginToolOption",
     "RegisterPluginToolResult",
     "UnregisterPluginToolOption",

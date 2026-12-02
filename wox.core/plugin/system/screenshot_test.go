@@ -246,44 +246,11 @@ func TestScreenshotHistoryImageExtensions(t *testing.T) {
 	}
 }
 
-type screenshotNotesTestAPI struct {
-	plugin.API
-	notesReady bool
-}
-
-func (api screenshotNotesTestAPI) GetPluginInfo(_ context.Context, option plugin.GetPluginInfoOption) plugin.GetPluginInfoResult {
-	if option.PluginId == common.NotesPluginID && api.notesReady {
-		return plugin.GetPluginInfoResult{PluginId: common.NotesPluginID, Installed: true, Enabled: true, Ready: true}
-	}
-	return plugin.GetPluginInfoResult{}
-}
-
-func TestScreenshotHistoryResultIncludesNotesAction(t *testing.T) {
-	item := screenshotHistoryItem{
-		path:      "/tmp/capture.png",
-		fileName:  "capture.png",
-		size:      128,
-		timestamp: 1,
-		ocrText:   "hello",
-	}
-
-	withoutNotes := (&ScreenshotPlugin{}).screenshotHistoryResult(item)
-	for _, action := range withoutNotes.Actions {
-		if action.Name == "i18n:plugin_notes_action_save" {
-			t.Fatalf("unexpected notes action when Notes is unavailable: %#v", withoutNotes.Actions)
-		}
-	}
-
-	result := (&ScreenshotPlugin{api: screenshotNotesTestAPI{notesReady: true}}).screenshotHistoryResult(item)
-	found := false
-	for _, action := range result.Actions {
-		if action.Name == "i18n:plugin_notes_action_save" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("screenshot history actions = %#v", result.Actions)
+func TestScreenshotHistoryResultDeclaresImage(t *testing.T) {
+	item := screenshotHistoryItem{path: "/tmp/capture.png", fileName: "capture.png"}
+	result := (&ScreenshotPlugin{}).screenshotHistoryResult(item)
+	if len(result.Payloads) != 1 || result.Payloads[0].Type != plugin.ResultPayloadImage || result.Payloads[0].Path != item.path {
+		t.Fatalf("unexpected payloads: %#v", result.Payloads)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"wox/common"
 	"wox/plugin"
 	"wox/plugin/plugintest"
 	"wox/util/filesearch"
@@ -12,14 +11,6 @@ import (
 
 type fileSearchToolbarTestAPI struct {
 	plugintest.StubAPI
-	notesReady bool
-}
-
-func (a fileSearchToolbarTestAPI) GetPluginInfo(_ context.Context, option plugin.GetPluginInfoOption) plugin.GetPluginInfoResult {
-	if option.PluginId == common.NotesPluginID && a.notesReady {
-		return plugin.GetPluginInfoResult{PluginId: common.NotesPluginID, Installed: true, Enabled: true, Ready: true}
-	}
-	return plugin.GetPluginInfoResult{}
 }
 
 type fullProgressToolbarAPI struct {
@@ -126,37 +117,12 @@ func TestNewFullIndexReplacesCompletionHold(t *testing.T) {
 	}
 }
 
-func TestFileSearchResultActionsIncludeNotesAndShell(t *testing.T) {
-	item := filesearch.SearchResult{
-		Path:  `/Users/demo/main.go`,
-		IsDir: false,
-	}
-
-	withoutNotes := (&FileSearchPlugin{api: fileSearchToolbarTestAPI{}}).buildFileSearchResultActions(context.Background(), item, false)
-	for _, action := range withoutNotes {
-		if action.Name == "i18n:plugin_notes_action_save" {
-			t.Fatalf("unexpected notes action when Notes is unavailable: %#v", withoutNotes)
-		}
-	}
-
-	plugin := &FileSearchPlugin{api: fileSearchToolbarTestAPI{notesReady: true}}
-	actions := plugin.buildFileSearchResultActions(context.Background(), item, false)
-
-	want := map[string]bool{
-		"i18n:plugin_file_copy_path":            false,
-		"i18n:plugin_file_copy_name":            false,
-		"i18n:plugin_file_execute_command_here": false,
-		"i18n:plugin_notes_action_save":         false,
-	}
-	for _, action := range actions {
-		if _, ok := want[action.Name]; ok {
-			want[action.Name] = true
-		}
-	}
-	for name, found := range want {
-		if !found {
-			t.Fatalf("missing file search action %s in %#v", name, actions)
-		}
+func TestFileSearchResultDeclaresPath(t *testing.T) {
+	c := &FileSearchPlugin{api: fileSearchToolbarTestAPI{}}
+	item := filesearch.SearchResult{Path: t.TempDir(), Name: "folder", IsDir: true}
+	results := c.materializeFileSearchResults(t.Context(), plugin.Query{}, []filesearch.SearchResult{item}, false, &fileSearchQueryDiagnostics{})
+	if len(results) != 1 || len(results[0].Payloads) != 1 || results[0].Payloads[0].Path != item.Path || results[0].Payloads[0].Type != plugin.ResultPayloadDirectory {
+		t.Fatalf("unexpected path result: %#v", results)
 	}
 }
 

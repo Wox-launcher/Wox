@@ -399,3 +399,22 @@ rolls back. Cloud Sync still resolves changes independently by key.
 It survives plugin upgrades. Files in this directory are local to the device.
 
 `match_strings(ctx, MatchStringsOption(query, candidates))` scores candidates in input order using the launcher fuzzy matcher and the user’s pinyin setting. Each result contains a match flag and a numeric score.
+
+## Cross-plugin result actions
+
+Publish typed subjects with `Result(title=title, icon=icon, payloads=[QueryResultPayload(type=ResultPayloadType.URL, url=url)])`. A consumer can register an action during initialization.
+
+```python
+async def save_link(ctx, subject):
+    await store_link(ctx, subject.payload.url, subject.source.title)
+
+await api.register_result_action(ctx, RegisterResultActionOption(
+    action=ResultActionDescriptor(
+        id="save_link", name="Save link",
+        matcher=ResultActionMatcher(types=[ResultPayloadType.URL], url_schemes=["https"]),
+    ),
+    handler=save_link,
+))
+```
+
+For a form, supply `type="form"`, `form` fields and `on_submit`. The callback receives the selected payload, its source and the submitted values. See the [matching and lifecycle guide](../wox.core/plugin/README.md#cross-plugin-result-actions).

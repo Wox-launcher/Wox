@@ -247,6 +247,11 @@ type API interface {
 	// OnUnload registers a callback invoked when the plugin is unloaded.
 	OnUnload(ctx context.Context, callback func(ctx context.Context))
 
+	// RegisterResultAction publishes or replaces an action on matching results from other plugins.
+	RegisterResultAction(ctx context.Context, option RegisterResultActionOption) RegisterResultActionResult
+	// UnregisterResultAction withdraws this plugin's action and invalidates its cached callbacks.
+	UnregisterResultAction(ctx context.Context, option UnregisterResultActionOption) UnregisterResultActionResult
+
 	// Plugin tools and AI.
 
 	// RegisterPluginTool publishes a callable tool owned by this plugin.
@@ -1159,41 +1164,25 @@ func (a *APIImpl) OnMRURestore(ctx context.Context, callback func(ctx context.Co
 }
 
 func (a *APIImpl) UpdateResult(ctx context.Context, result UpdatableResult) bool {
-	// Preserve an explicit query scope: stable result ids can occur in several
-	// cached queries, and id-only lookup can select an obsolete action snapshot.
-	if util.GetContextSessionId(ctx) == "" || util.GetContextQueryId(ctx) == "" {
-		if sessionId, queryId := GetPluginManager().GetQueryInfoByResultId(result.Id); sessionId != "" {
-			ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionId), queryId)
-		}
+	// Resolve the producer and query together. Stable result IDs can occur in different windows.
+	manager := GetPluginManager()
+	cache, found := manager.resultStore.findWithContext(ctx, result.Id)
+	if !found || cache.PluginInstance != a.pluginInstance {
+		return false
 	}
-	if util.GetContextSessionId(ctx) != "" && util.GetContextQueryId(ctx) != "" {
-		if _, found := GetPluginManager().resultStore.findWithContext(ctx, result.Id); !found {
-			return false
-		}
-	}
-	if _, command, err := WebViewScriptUpdate(result.Preview); command {
-		cache, found := GetPluginManager().resultStore.findWithContext(ctx, result.Id)
-		if err != nil || !found || cache.PluginInstance != a.pluginInstance || !IsInlineWebViewPreview(cache.Result.Preview) {
-			return false
-		}
+	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, cache.Query.SessionId), cache.Query.Id)
+	if _, command, err := WebViewScriptUpdate(result.Preview); command && (err != nil || !IsInlineWebViewPreview(cache.Result.Preview)) {
+		return false
 	}
 	var previousPreview *WoxPreview
-	var previewCache *QueryResultCache
 	if result.Preview != nil && result.Preview.PreviewType == WoxPreviewTypeWoxView {
-		if cache, found := GetPluginManager().resultStore.findWithContext(ctx, result.Id); found {
-			if cache.PluginInstance != a.pluginInstance {
-				return false
-			}
-			previousPreview, previewCache = cache.previewSnapshot.Load(), cache
-		} else {
-			return false
-		}
+		previousPreview = cache.previewSnapshot.Load()
 	}
-	polishedResult := GetPluginManager().PolishUpdatableResult(ctx, a.pluginInstance, result)
+	polishedResult := manager.polishCachedResultUpdate(ctx, cache, result)
 	success := GetPluginManager().GetUI().UpdateResult(ctx, polishedResult)
-	if !success && previousPreview != nil && polishedResult.Preview != nil && previewCache.previewSnapshot.CompareAndSwap(polishedResult.Preview, previousPreview) {
+	if !success && previousPreview != nil && polishedResult.Preview != nil && cache.previewSnapshot.CompareAndSwap(polishedResult.Preview, previousPreview) {
 		// A rejected tree must not become the callback owner in Core's result cache.
-		previewCache.Result.Preview = *previousPreview
+		cache.Result.Preview = *previousPreview
 	}
 	return success
 }
@@ -1301,7 +1290,12 @@ func (a *APIImpl) PushResults(ctx context.Context, query Query, results []QueryR
 }
 
 func (a *APIImpl) GetUpdatableResult(ctx context.Context, resultId string) *UpdatableResult {
-	return GetPluginManager().GetUpdatableResult(ctx, resultId)
+	m := GetPluginManager()
+	cache, found := m.resultStore.findWithContext(ctx, resultId)
+	if !found || cache.PluginInstance != a.pluginInstance {
+		return nil
+	}
+	return updatableResultFromCache(cache)
 }
 
 func (a *APIImpl) IsVisible(ctx context.Context) bool {

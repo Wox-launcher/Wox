@@ -1,4 +1,8 @@
 {
+  "ui_action_panel_group_plugin_actions": "插件动作",
+  "ui_plugin_allow_action_injection_label": "在其他插件的结果中显示动作",
+  "ui_plugin_allow_action_injection_tooltip": "在动作面板中显示此插件为当前结果提供的动作。",
+  "plugin_shell_execute_command_here": "在此位置执行命令",
   "plugin_snippets_plugin_name": "文本片段",
   "plugin_snippets_plugin_description": "保存并展开常用文本片段",
   "plugin_snippets_new": "新建片段",
@@ -2010,8 +2014,6 @@
   "plugin_clipboard_ignored_applications_app": "应用",
   "plugin_clipboard_copy": "复制",
   "plugin_clipboard_image_restore_failed": "无法将图片恢复到剪贴板，请重新复制图片后再试。",
-  "plugin_clipboard_send_via_localsend": "通过 LocalSend 发送",
-  "plugin_clipboard_localsend_image_missing": "这张图片已不存在，请重新复制后发送。",
   "plugin_clipboard_open_path": "打开此路径",
   "plugin_clipboard_open_containing_folder": "打开所在文件夹",
   "plugin_clipboard_open_link": "打开链接",

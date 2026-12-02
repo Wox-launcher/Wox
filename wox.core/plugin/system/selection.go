@@ -8,9 +8,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/plugin"
-	"wox/plugin/integration/notetool"
 	"wox/plugin/system/quickjump"
-	shellplugin "wox/plugin/system/shell"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/airdrop"
@@ -350,13 +348,6 @@ func (i *SelectionPlugin) queryForSelectionText(ctx context.Context, text string
 
 	if util.IsFileExists(strings.TrimSpace(text)) {
 		results = append(results, i.queryForFile(ctx, strings.TrimSpace(text))...)
-	} else if notetool.Available(ctx, i.api) {
-		noteAction := notetool.CreateNoteAction(i.api, "", text, "")
-		results = append(results, plugin.QueryResult{
-			Title:   noteAction.Name,
-			Icon:    noteAction.Icon,
-			Actions: []plugin.QueryResultAction{noteAction},
-		})
 	}
 
 	return results
@@ -429,23 +420,6 @@ func (i *SelectionPlugin) queryForFile(ctx context.Context, filePath string) (re
 			},
 		},
 	})
-
-	isDir := util.IsDirExists(filePath)
-	executeAction := shellplugin.OpenAtDirectoryAction(i.api, filePath, isDir)
-	results = append(results, plugin.QueryResult{
-		Title:   executeAction.Name,
-		Icon:    executeAction.Icon,
-		Actions: []plugin.QueryResultAction{executeAction},
-	})
-
-	if notetool.Available(ctx, i.api) {
-		noteAction := notetool.CreateNoteAction(i.api, "", "", filePath)
-		results = append(results, plugin.QueryResult{
-			Title:   noteAction.Name,
-			Icon:    noteAction.Icon,
-			Actions: []plugin.QueryResultAction{noteAction},
-		})
-	}
 
 	results = append(results, plugin.QueryResult{
 		Title: i.api.GetTranslation(ctx, "selection_preview"),

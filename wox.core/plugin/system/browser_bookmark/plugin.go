@@ -122,6 +122,7 @@ func (c *BrowserBookmarkPlugin) Query(ctx context.Context, query plugin.Query) p
 			results = append(results, plugin.QueryResult{
 				Title:       bookmark.Name,
 				SubTitle:    bookmark.Url,
+				Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: bookmark.Url, Title: bookmark.Name}},
 				IdentityKey: bookmark.Url,
 				Score:       matchScore,
 				Icon:        icon,
@@ -480,6 +481,7 @@ func (c *BrowserBookmarkPlugin) handleMRURestore(ctx context.Context, mruData pl
 	result := &plugin.QueryResult{
 		Title:       name,
 		SubTitle:    url,
+		Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: url, Title: name}},
 		IdentityKey: url,
 		Icon:        mruData.Icon,
 		Actions: []plugin.QueryResultAction{
