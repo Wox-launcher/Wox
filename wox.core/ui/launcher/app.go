@@ -264,8 +264,9 @@ type queryPreview struct {
 }
 
 type previewTag struct {
-	Label   string `json:"Label"`
-	Tooltip string `json:"Tooltip"`
+	Label          string `json:"Label"`
+	Tooltip        string `json:"Tooltip"`
+	MiddleEllipsis bool   `json:"-"`
 }
 
 type resultAction struct {

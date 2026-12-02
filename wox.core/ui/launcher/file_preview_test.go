@@ -514,6 +514,58 @@ func TestInspectPreviewFilePreservesUTF8AndMarkdown(t *testing.T) {
 	}
 }
 
+func TestPreviewBodyTagsIncludeFullPathTagForFilesAndFolders(t *testing.T) {
+	dir := t.TempDir()
+	codePath := writeSizedPreviewFile(t, "main.go", 128, 'a')
+	imgPath := writeSizedPreviewFile(t, "shot.png", 256, 0x89)
+	subDir := filepath.Join(dir, "workspace")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "note.txt"), []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := bindTestApp(&App{
+		filePreview: filePreviewController{
+			filePreviews: map[string]filePreviewContent{},
+		},
+		language: languageCatalog{
+			translations: map[string]string{
+				"ui_file_preview_folder_folders_count": "{count} folders",
+				"ui_file_preview_folder_files_count":   "{count} files",
+			},
+		},
+	})
+	app.filePreview.filePreviews[codePath] = inspectPreviewFile(codePath, ".go", false)
+	app.filePreview.filePreviews[subDir] = inspectPreviewFile(subDir, "", false)
+	missingPath := filepath.Join(dir, "missing.txt")
+
+	assertLastPathTag := func(name string, tags []previewTag, wantPath string) {
+		t.Helper()
+		if len(tags) == 0 {
+			t.Fatalf("%s: expected path tag, got empty tags", name)
+		}
+		last := tags[len(tags)-1]
+		if last.Label != wantPath || last.Tooltip != wantPath || !last.MiddleEllipsis {
+			t.Fatalf("%s: last tag = %+v, want full path %q with MiddleEllipsis=true", name, last, wantPath)
+		}
+	}
+
+	assertLastPathTag("loaded file", app.previews.previewBodyTags(queryPreview{PreviewType: "file", PreviewData: codePath}), codePath)
+	assertLastPathTag("image file", app.previews.previewBodyTags(queryPreview{PreviewType: "file", PreviewData: imgPath}), imgPath)
+	assertLastPathTag("loading file", app.previews.previewBodyTags(queryPreview{PreviewType: "file", PreviewData: missingPath}), missingPath)
+	assertLastPathTag("folder", app.previews.previewBodyTags(queryPreview{PreviewType: "file", PreviewData: subDir}), subDir)
+
+	errDir := filepath.Join(dir, "unreadable")
+	app.filePreview.filePreviews[errDir] = filePreviewContent{Kind: "folder", Path: errDir, Folder: folderPreviewContent{Path: errDir, Error: "permission denied"}}
+	errTags := app.previews.previewBodyTags(queryPreview{PreviewType: "file", PreviewData: errDir})
+	if len(errTags) != 1 {
+		t.Fatalf("unreadable folder tags = %#v, want only the path tag", errTags)
+	}
+	assertLastPathTag("unreadable folder", errTags, errDir)
+}
+
 func writeSizedPreviewFile(t *testing.T, name string, size int, fill byte) string {
 	t.Helper()
 	filePath := filepath.Join(t.TempDir(), name)

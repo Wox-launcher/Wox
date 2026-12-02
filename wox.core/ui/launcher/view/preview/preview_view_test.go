@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"strings"
 	"testing"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -443,6 +444,62 @@ func TestChatCatalogModelRowHighlightsOnHover(t *testing.T) {
 	wantIcon := woxcomponent.SparklesGlyph(18, theme.PreviewText).(woxwidget.Image)
 	if aligned.Vertical != 0.5 || row.OnHover == nil || container.Color.A != 40 || icon.Source != wantIcon.Source || icon.Width != 18 {
 		t.Fatalf("hovered model row = color %#v icon %.0f; want centered hover and 18px sparkles", container.Color, icon.Width)
+	}
+}
+
+type previewTagTestMeasurer struct{}
+
+func (previewTagTestMeasurer) MeasureText(text string, style woxui.TextStyle) (woxui.TextMetrics, error) {
+	return woxui.TextMetrics{Size: woxui.Size{Width: float32(len([]rune(text))) * max(style.Size/2, 1), Height: max(style.Size, 1)}}, nil
+}
+
+// TestPreviewTagsMiddleEllipsisPathKeepsCompactPillAndFullTooltip checks compact path tags and full tooltips.
+func TestPreviewTagsMiddleEllipsisPathKeepsCompactPillAndFullTooltip(t *testing.T) {
+	fullPath := "/Users/qianlifeng/Projects/VeryLongOrganizationWorkspace/Wox/ci/main.go"
+	var hovered bool
+	var tooltip string
+	var anchor woxui.Rect
+	view := PreviewTags([]PreviewTag{
+		{Label: "GO"},
+		{Label: "634 B"},
+		{Label: fullPath, Tooltip: fullPath, MiddleEllipsis: true},
+	}, woxcomponent.Theme{}, previewTagTestMeasurer{}, 500, func(inside bool, text string, bounds woxui.Rect) {
+		hovered, tooltip, anchor = inside, text, bounds
+	}).(woxwidget.ScrollView)
+
+	row := view.Child.(woxwidget.Flex)
+	if len(row.Children) != 3 {
+		t.Fatalf("tag count = %d, want 3", len(row.Children))
+	}
+	pathWrapper := row.Children[2].(woxwidget.Container)
+	if pathWrapper.Width > 220 {
+		t.Fatalf("path pill width = %v, want <= 220 compact cap", pathWrapper.Width)
+	}
+	semantics := pathWrapper.Child.(woxwidget.Semantics)
+	if semantics.Description != fullPath {
+		t.Fatalf("path semantics description = %q, want full path %q", semantics.Description, fullPath)
+	}
+	if semantics.Label == fullPath || !strings.Contains(semantics.Label, "…") || !strings.HasSuffix(semantics.Label, "/ci/main.go") {
+		t.Fatalf("path visible label = %q, want middle-ellipsized path preserving trailing segments", semantics.Label)
+	}
+	gesture := semantics.Child.(woxwidget.Gesture)
+	pill := gesture.Child.(woxwidget.Container)
+	text := pill.Child.(woxwidget.Align).Child.(woxwidget.Text)
+	if text.Value != semantics.Label {
+		t.Fatalf("rendered text = %q, want %q", text.Value, semantics.Label)
+	}
+	wantAnchor := woxui.Rect{X: 10, Y: 20, Width: pathWrapper.Width, Height: PreviewTagHeight}
+	gesture.OnHoverAt(true, wantAnchor)
+	if !hovered || tooltip != fullPath || anchor != wantAnchor {
+		t.Fatalf("hover = (%v, %q, %#v), want full path tooltip", hovered, tooltip, anchor)
+	}
+
+	shortPath := "/tmp/a.go"
+	shortView := PreviewTags([]PreviewTag{{Label: shortPath, Tooltip: shortPath, MiddleEllipsis: true}}, woxcomponent.Theme{}, previewTagTestMeasurer{}, 500, nil).(woxwidget.ScrollView)
+	shortPill := shortView.Child.(woxwidget.Flex).Children[0].(woxwidget.Container)
+	shortText := shortPill.Child.(woxwidget.Align).Child.(woxwidget.Text)
+	if shortText.Value != shortPath || shortPill.Width >= 220 {
+		t.Fatalf("short path tag = (%q, width=%v), want full text and tight pill", shortText.Value, shortPill.Width)
 	}
 }
 
