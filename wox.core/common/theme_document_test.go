@@ -89,3 +89,32 @@ func TestThemeV2CompleteDocument(t *testing.T) {
 		t.Fatal("v2 inherited legacy aliases or allowed platform metadata")
 	}
 }
+
+// TestThemeV2ResolveForTargetFastPath checks that skipping JSON round-trips when no
+// platform override exists returns the same resolved theme as an explicit resolve.
+func TestThemeV2ResolveForTargetFastPath(t *testing.T) {
+	data := []byte(`{"SchemaVersion":2,"ThemeId":"fast-path","ThemeName":"Fast Path","BaseBackgroundColor":"#112233","BaseTextColor":"#EEEEEE","BaseAccentColor":"#44AA88","windows":{"AppBackgroundColor":"#223344"}}`)
+	var parsed Theme
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+
+	resolvedDarwin, err := parsed.ResolveForTarget("darwin", "", "blur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolvedDarwin.AppBackgroundColor != parsed.AppBackgroundColor {
+		t.Fatalf("darwin app background = %q, want %q", resolvedDarwin.AppBackgroundColor, parsed.AppBackgroundColor)
+	}
+	if resolvedDarwin.UsesCustomWindowChrome() != parsed.UsesCustomWindowChrome() {
+		t.Fatalf("darwin custom window chrome changed: got %v, want %v", resolvedDarwin.UsesCustomWindowChrome(), parsed.UsesCustomWindowChrome())
+	}
+
+	resolvedWindows, err := parsed.ResolveForTarget("windows", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolvedWindows.AppBackgroundColor != "#223344FF" {
+		t.Fatalf("windows app background = %q, want #223344FF", resolvedWindows.AppBackgroundColor)
+	}
+}

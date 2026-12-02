@@ -105,15 +105,17 @@ int32_t wox_clipboard_darwin_write_text(const char *text) {
   }
   __block int32_t result = 0;
   clipboard_on_main_sync(^{
-    NSString *value = [NSString stringWithUTF8String:text];
-    if (value == nil) {
-      result = -1;
-      return;
-    }
-    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
-    [pasteboard clearContents];
-    if (![pasteboard setString:value forType:NSPasteboardTypeString]) {
-      result = -1;
+    @autoreleasepool {
+      NSString *value = [NSString stringWithUTF8String:text];
+      if (value == nil) {
+        result = -1;
+        return;
+      }
+      NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+      [pasteboard clearContents];
+      if (![pasteboard setString:value forType:NSPasteboardTypeString]) {
+        result = -1;
+      }
     }
   });
   return result;
@@ -125,33 +127,35 @@ int32_t wox_clipboard_darwin_write_pixels(const uint8_t *pixels, int32_t width, 
   }
   __block int32_t result = 0;
   clipboard_on_main_sync(^{
-    NSBitmapImageRep *representation = [[NSBitmapImageRep alloc]
-        initWithBitmapDataPlanes:NULL
-                  pixelsWide:width
-                  pixelsHigh:height
-               bitsPerSample:8
-             samplesPerPixel:4
-                    hasAlpha:YES
-                    isPlanar:NO
-              colorSpaceName:NSCalibratedRGBColorSpace
-                 bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
-                  bytesPerRow:row_stride
-                 bitsPerPixel:32];
-    if (representation == nil || representation.bitmapData == NULL) {
+    @autoreleasepool {
+      NSBitmapImageRep *representation = [[NSBitmapImageRep alloc]
+          initWithBitmapDataPlanes:NULL
+                    pixelsWide:width
+                    pixelsHigh:height
+                 bitsPerSample:8
+               samplesPerPixel:4
+                      hasAlpha:YES
+                      isPlanar:NO
+                colorSpaceName:NSCalibratedRGBColorSpace
+                   bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
+                    bytesPerRow:row_stride
+                   bitsPerPixel:32];
+      if (representation == nil || representation.bitmapData == NULL) {
+        [representation release];
+        result = -1;
+        return;
+      }
+      memcpy(representation.bitmapData, pixels, (size_t)row_stride * (size_t)height);
+      NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(width, height)];
+      [image addRepresentation:representation];
+      NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+      [pasteboard clearContents];
+      if (![pasteboard writeObjects:@[ image ]]) {
+        result = -1;
+      }
+      [image release];
       [representation release];
-      result = -1;
-      return;
     }
-    memcpy(representation.bitmapData, pixels, (size_t)row_stride * (size_t)height);
-    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(width, height)];
-    [image addRepresentation:representation];
-    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
-    [pasteboard clearContents];
-    if (![pasteboard writeObjects:@[ image ]]) {
-      result = -1;
-    }
-    [image release];
-    [representation release];
   });
   return result;
 }
