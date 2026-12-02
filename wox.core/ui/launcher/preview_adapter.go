@@ -453,15 +453,33 @@ func (a *previewController) folderPreviewTags(folder folderPreviewContent) []pre
 	}
 }
 
+// filePreviewPathTag builds the trailing compact path tag with a full-path tooltip for file and folder previews.
+func filePreviewPathTag(previewData string, file filePreviewContent) (previewTag, bool) {
+	path := strings.TrimSpace(file.Path)
+	if path == "" {
+		path = strings.TrimSpace(previewData)
+	}
+	if path == "" {
+		return previewTag{}, false
+	}
+	return previewTag{Label: path, Tooltip: path, MiddleEllipsis: true}, true
+}
+
 // previewBodyTags resolves metadata before the body is built at its final tagged height.
 func (a *previewController) previewBodyTags(preview queryPreview) []previewTag {
 	switch preview.PreviewType {
 	case "file":
 		file := a.filePreview.filePreviewFor(preview.PreviewData)
+		var tags []previewTag
 		if file.Kind == "folder" {
-			return a.folderPreviewTags(file.Folder)
+			tags = a.folderPreviewTags(file.Folder)
+		} else {
+			tags = append([]previewTag(nil), file.Tags...)
 		}
-		return file.Tags
+		if pathTag, ok := filePreviewPathTag(preview.PreviewData, file); ok {
+			tags = append(tags, pathTag)
+		}
+		return tags
 	case "ai_stream":
 		data, err := decodeStructuredPreview[aiStreamPreviewData](preview.PreviewData)
 		if err == nil {
@@ -651,7 +669,7 @@ func previewTagsWith(tags []previewTag, translate func(string) string) []preview
 			label = tooltip
 		}
 		if label != "" {
-			resolved = append(resolved, previewview.PreviewTag{Label: label, Tooltip: tooltip})
+			resolved = append(resolved, previewview.PreviewTag{Label: label, Tooltip: tooltip, MiddleEllipsis: tag.MiddleEllipsis})
 		}
 	}
 	return resolved

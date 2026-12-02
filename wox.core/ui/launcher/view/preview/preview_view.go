@@ -30,8 +30,9 @@ type PreviewProps struct {
 
 // PreviewTag keeps compact metadata text and its explanatory tooltip together.
 type PreviewTag struct {
-	Label   string
-	Tooltip string
+	Label          string
+	Tooltip        string
+	MiddleEllipsis bool
 }
 
 // PreviewLayout contains the body dimensions shared by the adapter and preview shell.
@@ -104,20 +105,31 @@ func previewSurface(body woxwidget.Widget, theme woxcomponent.Theme, width, heig
 }
 
 // PreviewTags builds the metadata pills shared by real and theme-editor previews.
-func PreviewTags(tags []PreviewTag, theme woxcomponent.Theme, window *woxui.Window, width float32, onHover func(bool, string, woxui.Rect)) woxwidget.Widget {
+func PreviewTags(tags []PreviewTag, theme woxcomponent.Theme, measurer woxwidget.TextMeasurer, width float32, onHover func(bool, string, woxui.Rect)) woxwidget.Widget {
 	children := make([]woxwidget.Widget, 0, len(tags))
 	contentWidth := float32(0)
 	height := theme.Controls.Scaled(PreviewTagHeight)
 	padding := theme.Controls.Scaled(7)
 	gap := theme.Controls.Scaled(6)
+	minChipWidth := theme.Controls.Scaled(28)
+	maxChipWidth := min(theme.Controls.Scaled(220), max(minChipWidth, width))
 	for index, tag := range tags {
 		label := strings.TrimSpace(tag.Label)
-		if strings.TrimSpace(label) == "" {
+		if label == "" {
 			continue
 		}
 		style := woxui.TextStyle{Size: theme.Controls.Scaled(11)}
-		metrics, _ := window.MeasureText(label, style)
-		chipWidth := min(max(theme.Controls.Scaled(28), metrics.Size.Width+2*padding), min(theme.Controls.Scaled(220), max(theme.Controls.Scaled(28), width)))
+		displayLabel := label
+		if tag.MiddleEllipsis {
+			displayLabel, _ = woxwidget.EllipsizeMiddle(measurer, label, style, max(float32(0), maxChipWidth-2*padding))
+		}
+		measuredWidth := float32(0)
+		if measurer != nil {
+			if metrics, err := measurer.MeasureText(displayLabel, style); err == nil {
+				measuredWidth = metrics.Size.Width
+			}
+		}
+		chipWidth := min(max(minChipWidth, measuredWidth+2*padding), maxChipWidth)
 		if len(children) > 0 {
 			contentWidth += gap
 		}
@@ -142,7 +154,7 @@ func PreviewTags(tags []PreviewTag, theme woxcomponent.Theme, window *woxui.Wind
 			Width: chipWidth, Height: height, Radius: radius, Color: background,
 			BorderColor: border, BorderWidth: 1,
 			Padding: woxwidget.Insets{Left: padding, Right: padding},
-			Child:   woxwidget.Align{Height: height, Vertical: 0.5, Child: woxwidget.Text{Value: label, Style: style, Color: foreground}},
+			Child:   woxwidget.Align{Height: height, Vertical: 0.5, Child: woxwidget.Text{Value: displayLabel, Style: style, Color: foreground}},
 		}
 		tooltip := strings.TrimSpace(tag.Tooltip)
 		if tooltip == "" {
@@ -151,7 +163,7 @@ func PreviewTags(tags []PreviewTag, theme woxcomponent.Theme, window *woxui.Wind
 		if onHover != nil {
 			id := fmt.Sprintf("preview-tag-%d", index)
 			pill = woxwidget.Container{Width: chipWidth, Height: height, Child: woxwidget.Semantics{
-				Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleText, Label: label, Description: tooltip,
+				Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleText, Label: displayLabel, Description: tooltip,
 				Child: woxwidget.Gesture{
 					ID: id, OnHoverAt: func(inside bool, bounds woxui.Rect) { onHover(inside, tooltip, bounds) }, Child: pill,
 				},

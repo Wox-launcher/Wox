@@ -163,14 +163,32 @@ func (p launcherResultIconProps) Equal(other launcherResultIconProps) bool {
 	return p == other
 }
 
+type launcherResultEllipsisMode uint8
+
+const (
+	launcherResultEllipsisNone launcherResultEllipsisMode = iota
+	launcherResultEllipsisEnd
+	launcherResultEllipsisMiddle
+)
+
 type launcherResultTextProps struct {
-	Value string
-	Style woxui.TextStyle
-	Color woxui.Color
+	Value              string
+	Style              woxui.TextStyle
+	Color              woxui.Color
+	Width              float32
+	Ellipsis           launcherResultEllipsisMode
+	TooltipID          string
+	OnHover            func(bool)                     `boundary:"stable"`
+	OnSelect           func()                         `boundary:"stable"`
+	OnSecondaryTapDown func()                         `boundary:"stable"`
+	OnActivate         func()                         `boundary:"stable"`
+	OnDragStart        func()                         `boundary:"stable"`
+	OnTooltip          func(bool, string, woxui.Rect) `boundary:"stable"`
 }
 
 func (p launcherResultTextProps) Equal(other launcherResultTextProps) bool {
-	return p == other
+	return p.Value == other.Value && p.Style == other.Style && p.Color == other.Color &&
+		p.Width == other.Width && p.Ellipsis == other.Ellipsis && p.TooltipID == other.TooltipID
 }
 
 // launcherResultSingleLineText keeps result titles and subtitles on one line.
@@ -216,7 +234,82 @@ func launcherResultTextBoundary(key woxwidget.Key, label string, props launcherR
 	return woxwidget.Boundary[launcherResultTextProps]{
 		Key: key, Label: label, Props: props,
 		Build: func(props launcherResultTextProps) woxwidget.Widget {
-			return woxwidget.Text{Value: props.Value, Style: props.Style, Color: props.Color}
+			if props.Ellipsis == launcherResultEllipsisNone {
+				return woxwidget.Text{Value: props.Value, Style: props.Style, Color: props.Color}
+			}
+			return woxwidget.TextLayoutBuilder{Build: func(size woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+				maxWidth := props.Width
+				if maxWidth <= 0 || (size.Width >= 0 && size.Width < maxWidth) {
+					maxWidth = size.Width
+				}
+				var display string
+				var truncated bool
+				switch props.Ellipsis {
+				case launcherResultEllipsisMiddle:
+					display, truncated = woxwidget.EllipsizeMiddle(measurer, props.Value, props.Style, maxWidth)
+				case launcherResultEllipsisEnd:
+					display, truncated = woxwidget.EllipsizeEnd(measurer, props.Value, props.Style, maxWidth)
+				}
+				text := woxwidget.Text{Value: display, Style: props.Style, Color: props.Color}
+				if truncated && props.OnTooltip != nil && props.TooltipID != "" {
+					return launcherResultTextHover(props, display, text)
+				}
+				return text
+			}}
+		},
+	}
+}
+
+func launcherResultEllipsizedTextProps(value string, style woxui.TextStyle, color woxui.Color, width float32, ellipsis launcherResultEllipsisMode, tooltipID string, item LauncherResultItem) launcherResultTextProps {
+	return launcherResultTextProps{
+		Value: value, Style: style, Color: color, Width: width, Ellipsis: ellipsis, TooltipID: tooltipID,
+		OnHover: item.OnHover, OnSelect: item.OnSelect, OnSecondaryTapDown: item.OnSecondaryTapDown,
+		OnActivate: item.OnActivate, OnDragStart: item.OnDragStart, OnTooltip: item.OnTooltip,
+	}
+}
+
+// launcherResultLooksLikeFilePath reports whether a single-line subtitle looks like a filesystem path.
+func launcherResultLooksLikeFilePath(value string) bool {
+	if len(value) >= 3 && ((value[0] >= 'a' && value[0] <= 'z') || (value[0] >= 'A' && value[0] <= 'Z')) && value[1] == ':' && (value[2] == '\\' || value[2] == '/') {
+		return true
+	}
+	if strings.HasPrefix(value, `\\`) && len(value) > 2 && strings.ContainsRune(value[2:], '\\') {
+		return true
+	}
+	if (strings.HasPrefix(value, "~/") || strings.HasPrefix(value, `~\`)) && len(value) > 2 {
+		return true
+	}
+	if strings.HasPrefix(value, "/") && len(value) > 1 && strings.ContainsRune(value[1:], '/') {
+		return true
+	}
+	return false
+}
+
+// launcherResultTextHover attaches a full-text tooltip to truncated labels while preserving row actions.
+func launcherResultTextHover(props launcherResultTextProps, display string, content woxwidget.Widget) woxwidget.Widget {
+	return woxwidget.Semantics{
+		Key: woxwidget.Key(props.TooltipID), AutomationID: props.TooltipID, Role: woxui.AccessibilityRoleText, Label: display, Description: props.Value,
+		Child: woxwidget.Gesture{
+			ID: props.TooltipID,
+			OnHoverAt: func(inside bool, bounds woxui.Rect) {
+				props.OnTooltip(inside, props.Value, bounds)
+			},
+			OnTap: props.OnSelect,
+			OnSecondaryTapDown: func(woxui.Point) {
+				if props.OnSecondaryTapDown != nil {
+					props.OnSecondaryTapDown()
+				}
+			},
+			OnDragStart: props.OnDragStart,
+			OnDoubleTap: func() {
+				if props.OnSelect != nil {
+					props.OnSelect()
+				}
+				if props.OnActivate != nil {
+					props.OnActivate()
+				}
+			},
+			Child: content,
 		},
 	}
 }
@@ -410,7 +503,9 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 	}
 	labelContentWidth := max(props.BaseHeight, props.InnerRowWidth-props.IconSize-scaledLauncherSize(20, props.DensityScale))
 	labelWidth := max(props.BaseHeight, props.InnerRowWidth-props.IconSize-trailingWidth-props.IconGap*float32(gapCount))
-	titleProps := launcherResultTextProps{Value: titleValue, Style: props.TitleStyle, Color: title}
+	titleProps := launcherResultEllipsizedTextProps(
+		titleValue, props.TitleStyle, title, labelWidth, launcherResultEllipsisEnd, fmt.Sprintf("result-title-%s", item.ID), item,
+	)
 	titleText := launcherResultTextBoundary(LauncherResultTitleBoundaryKey(item.ID), "result-title:"+item.ID, titleProps)
 	titleWidget := titleText
 	titleTags := launcherResultVisibleTitleTags(item.TitleTags)
@@ -432,7 +527,13 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 	subtitleValue := launcherResultSingleLineText(item.Subtitle)
 	labelGap := float32(0)
 	if subtitleValue != "" {
-		subtitleProps := launcherResultTextProps{Value: subtitleValue, Style: props.SubtitleStyle, Color: subtitle}
+		ellipsis := launcherResultEllipsisEnd
+		if launcherResultLooksLikeFilePath(subtitleValue) {
+			ellipsis = launcherResultEllipsisMiddle
+		}
+		subtitleProps := launcherResultEllipsizedTextProps(
+			subtitleValue, props.SubtitleStyle, subtitle, labelWidth, ellipsis, fmt.Sprintf("result-subtitle-%s", item.ID), item,
+		)
 		labelChildren = append(labelChildren, launcherResultTextBoundary(LauncherResultSubtitleBoundaryKey(item.ID), "result-subtitle:"+item.ID, subtitleProps))
 		labelGap = scaledLauncherSize(2, props.DensityScale)
 	}
@@ -465,10 +566,11 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 	}
 	onPointer, onHover := hoverEnterOnPointerMove(item.OnHover)
 	resultControl := woxwidget.Gesture{
-		ID:        fmt.Sprintf("result-gesture-%s", item.ID),
-		OnPointer: onPointer,
-		OnHover:   onHover,
-		OnTap:     item.OnSelect,
+		ID:         fmt.Sprintf("result-gesture-%s", item.ID),
+		CoverHover: true,
+		OnPointer:  onPointer,
+		OnHover:    onHover,
+		OnTap:      item.OnSelect,
 		OnSecondaryTapDown: func(woxui.Point) {
 			if item.OnSecondaryTapDown != nil {
 				item.OnSecondaryTapDown()
@@ -557,11 +659,10 @@ func launcherResultTitleTag(item LauncherResultItem, tag LauncherResultTitleTag,
 // nested hover target would otherwise swallow select, actions, and drag.
 func launcherResultTitleTagHover(item LauncherResultItem, tag LauncherResultTitleTag, tooltip string, content woxwidget.Widget) woxwidget.Widget {
 	id := fmt.Sprintf("result-title-tag-%s-%s", item.ID, tag.Text)
-	onPointer, onHover := hoverEnterOnPointerMove(item.OnHover)
 	return woxwidget.Semantics{
 		Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleText, Label: tag.Text, Description: tooltip,
 		Child: woxwidget.Gesture{
-			ID: id, OnPointer: onPointer, OnHover: onHover, OnHoverAt: func(inside bool, bounds woxui.Rect) {
+			ID: id, OnHoverAt: func(inside bool, bounds woxui.Rect) {
 				item.OnTooltip(inside, tooltip, bounds)
 			}, OnTap: item.OnSelect, OnSecondaryTapDown: func(woxui.Point) {
 				if item.OnSecondaryTapDown != nil {
@@ -648,11 +749,10 @@ func launcherResultTailHover(props launcherResultTailsProps, index int, tooltip 
 	if label == "" {
 		label = strings.TrimSpace(props.Items[index].ImageText)
 	}
-	onPointer, onHover := hoverEnterOnPointerMove(props.OnHover)
 	return woxwidget.Semantics{
 		Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleText, Label: label, Description: tooltip,
 		Child: woxwidget.Gesture{
-			ID: id, OnPointer: onPointer, OnHover: onHover, OnHoverAt: func(inside bool, bounds woxui.Rect) {
+			ID: id, OnHoverAt: func(inside bool, bounds woxui.Rect) {
 				props.OnTooltip(inside, tooltip, bounds)
 			}, OnTap: props.OnSelect, OnSecondaryTapDown: func(woxui.Point) {
 				if props.OnSecondaryTapDown != nil {
