@@ -35,6 +35,7 @@ import (
 	"wox/util/clipboard"
 	"wox/util/imagecache"
 	"wox/util/mainthread"
+	"wox/util/ocr"
 	"wox/util/overlay"
 	"wox/util/overlay/imageoverlay"
 	"wox/util/permission"
@@ -141,6 +142,9 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	if ocr.IsMacOSVisionOCRHelperProcess() {
+		os.Exit(ocr.RunMacOSVisionOCRHelper(os.Stdin, os.Stdout))
 	}
 	if supervisor.GetManager().IsSupervisorArg(os.Args) {
 		ctx := util.NewTraceContext()
