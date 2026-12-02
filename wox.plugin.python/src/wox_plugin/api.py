@@ -9,6 +9,15 @@ and provides access to UI control, settings, logging, and more.
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, List, Literal, Optional, Protocol, TypedDict
 
+from .models.plugin_storage import (
+    ListSettingsOption,
+    ListSettingsResult,
+    SetSettingsOption,
+    SetSettingsResult,
+    GetDataFolderOption,
+    GetDataFolderResult,
+)
+from .models.search import MatchStringsOption, MatchStringsResult
 from .models.hotkey import OnHotkeyOption, OnHotkeyResult
 from .models.ai import AIModel, ChatOptions, ChatStreamCallback, Conversation
 from .models.attention import PushAttentionRequest
@@ -517,6 +526,22 @@ class PublicAPI(Protocol):
             # Save platform-specific setting
             await api.save_setting(ctx, "path", "/usr/local/bin", True)
         """
+        ...
+
+    async def list_settings(self, ctx: Context, option: ListSettingsOption) -> ListSettingsResult:
+        """List a page of stored plugin records by prefix."""
+        ...
+
+    async def set_settings(self, ctx: Context, option: SetSettingsOption) -> SetSettingsResult:
+        """Apply a conditional batch of plugin settings in one local transaction."""
+        ...
+
+    async def match_strings(self, ctx: Context, option: MatchStringsOption) -> MatchStringsResult:
+        """Score the candidates in input order using launcher search preferences."""
+        ...
+
+    async def get_data_folder(self, ctx: Context, option: GetDataFolderOption) -> GetDataFolderResult:
+        """Return the persistent directory under the active user data root."""
         ...
 
     async def set_setting(self, ctx: Context, option: SetSettingOption) -> SetSettingResult:

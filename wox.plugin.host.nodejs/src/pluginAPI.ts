@@ -39,6 +39,14 @@ import {
   InvokePluginToolOption,
   InvokePluginToolResult,
   PluginToolHandler,
+  ListSettingsOption,
+  ListSettingsResult,
+  SetSettingsOption,
+  SetSettingsResult,
+  MatchStringsOption,
+  MatchStringsResult,
+  GetDataFolderOption,
+  GetDataFolderResult,
   SetSettingOption,
   SetSettingResult,
   ShowToastMsgOption,
@@ -332,6 +340,22 @@ export class PluginAPI implements PublicAPI {
 
   async SaveSetting(ctx: Context, key: string, value: string, isPlatformSpecific: boolean): Promise<void> {
     await this.invokeMethod(ctx, "SaveSetting", { key, value, isPlatformSpecific: isPlatformSpecific.toString() })
+  }
+
+  async ListSettings(ctx: Context, option: ListSettingsOption): Promise<ListSettingsResult> {
+    return (await this.invokeMethod(ctx, "ListSettings", { option: JSON.stringify(option) })) as ListSettingsResult
+  }
+
+  async SetSettings(ctx: Context, option: SetSettingsOption): Promise<SetSettingsResult> {
+    return (await this.invokeMethod(ctx, "SetSettings", { option: JSON.stringify(option) })) as SetSettingsResult
+  }
+
+  async MatchStrings(ctx: Context, option: MatchStringsOption): Promise<MatchStringsResult> {
+    return (await this.invokeMethod(ctx, "MatchStrings", { option: JSON.stringify(option) })) as MatchStringsResult
+  }
+
+  async GetDataFolder(ctx: Context, option: GetDataFolderOption): Promise<GetDataFolderResult> {
+    return (await this.invokeMethod(ctx, "GetDataFolder", { option: JSON.stringify(option) })) as GetDataFolderResult
   }
 
   async SetSetting(ctx: Context, option: SetSettingOption): Promise<SetSettingResult> {

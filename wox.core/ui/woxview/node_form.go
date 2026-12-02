@@ -94,7 +94,7 @@ func (b *builder) formSubmit() func() {
 	}
 	local := *b
 	local.eventOwner = b.view.nodes[b.form.id]
-	emit := local.emit(b.form.handler)
+	emit := local.emitAction(b.form.handler)
 	if emit == nil {
 		return nil
 	}

@@ -18,6 +18,7 @@ import (
 	"wox/common/icons"
 	"wox/database"
 	"wox/plugin"
+	"wox/plugin/plugintest"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/clipboard"
@@ -121,7 +122,7 @@ func TestBulkFilePreviewIsBounded(t *testing.T) {
 }
 
 type imagePasteFailureAPI struct {
-	plugin.API
+	plugintest.StubAPI
 	notification string
 	logs         []string
 }

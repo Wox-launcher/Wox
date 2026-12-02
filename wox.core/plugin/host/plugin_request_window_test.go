@@ -146,3 +146,8 @@ func TestWindowRequestRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func (d *windowRequestDriver) GetBounds() (*plugin.WindowBounds, *plugin.WindowBounds, error) {
+	return &plugin.WindowBounds{Width: 400, Height: 300}, nil, nil
+}
+func (d *windowRequestDriver) SaveFile(plugin.WindowSaveFileOption) (string, error) { return "", nil }

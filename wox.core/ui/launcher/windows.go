@@ -225,11 +225,6 @@ func (a *App) invalidateAllWindows() {
 		_ = onboardingWindow.Invalidate()
 	}
 	a.chatWindow.invalidateChatWindow()
-	for _, controller := range a.notes.noteWindows {
-		if controller.managed != nil {
-			_ = controller.managed.Window().Invalidate()
-		}
-	}
 }
 
 func (a *App) updateSettingsTextInput(enabled bool) {

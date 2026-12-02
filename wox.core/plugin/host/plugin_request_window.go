@@ -67,6 +67,18 @@ func (w *WebsocketHost) handleWindowOperation(ctx context.Context, instance *plu
 			return nil, err
 		}
 		return window.Close(ctx, o), nil
+	case "WindowGetBounds":
+		var o plugin.WindowGetBoundsOption
+		if err := json.Unmarshal(raw, &o); err != nil {
+			return nil, err
+		}
+		return window.GetBounds(ctx, o), nil
+	case "WindowSaveFile":
+		var o plugin.WindowSaveFileOption
+		if err := json.Unmarshal(raw, &o); err != nil {
+			return nil, err
+		}
+		return window.SaveFile(ctx, o), nil
 	case "WindowSetOptions":
 		var o plugin.WindowSetOptionsOption
 		if err := json.Unmarshal(raw, &o); err != nil {

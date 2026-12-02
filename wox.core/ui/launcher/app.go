@@ -450,7 +450,6 @@ type App struct {
 	conflicts    triggerConflictController
 	quickSelect  quickSelectController
 	previews     previewController
-	notes        notesController
 	forms        formActionController
 	formTables   formTableController
 	// hotkeyRecording is shared by Settings, onboarding and launcher forms; only one field records at a time.
@@ -611,7 +610,6 @@ func newApp(isDev bool, services contract.Services, windows *woxui.WindowManager
 			mdDocs:         map[string]woxcomponent.MarkdownDocument{},
 			previewLayouts: map[string]*textLayoutCache{},
 		},
-		notes: notesController{noteWindows: map[string]*notesWindowController{}},
 		show: showAppParams{
 			WindowWidth:    defaultWidth,
 			MaxResultCount: defaultMaxResult,

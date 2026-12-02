@@ -36,7 +36,6 @@ func (app *App) bindControllers() {
 	app.bindRuntimeSettings()
 	app.bindAISettings()
 	app.bindHotkeySettings()
-	app.bindNotes()
 	app.bindPreviews()
 	app.bindRequirements()
 	app.bindConflicts()
@@ -63,7 +62,6 @@ func (a *App) disposeControllers() {
 	a.nativeFile.dispose()
 	a.webView.dispose()
 	a.settingsWindow.clearFlashLocked()
-	a.notes.dispose()
 	a.tooltips.disposeOnUI()
 	a.chat.cancelChatAttachmentImports()
 	a.toolbar.toolbarRevision++

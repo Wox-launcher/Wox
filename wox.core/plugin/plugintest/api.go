@@ -179,3 +179,19 @@ func (api StubAPI) CreateWindow(ctx context.Context, option plugin.CreateWindowO
 func (e StubAPI) OnHotkey(ctx context.Context, option plugin.OnHotkeyOption) plugin.OnHotkeyResult {
 	return plugin.OnHotkeyResult{Success: true}
 }
+
+func (e StubAPI) ListSettings(ctx context.Context, option plugin.ListSettingsOption) plugin.ListSettingsResult {
+	return plugin.ListSettingsResult{Success: true}
+}
+
+func (e StubAPI) SetSettings(ctx context.Context, option plugin.SetSettingsOption) plugin.SetSettingsResult {
+	return plugin.SetSettingsResult{Success: true}
+}
+
+func (e StubAPI) GetDataFolder(ctx context.Context, option plugin.GetDataFolderOption) plugin.GetDataFolderResult {
+	return plugin.GetDataFolderResult{Success: true}
+}
+
+func (e StubAPI) MatchStrings(ctx context.Context, option plugin.MatchStringsOption) plugin.MatchStringsResult {
+	return plugin.MatchStringsResult{}
+}

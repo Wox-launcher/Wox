@@ -2,6 +2,7 @@ package component
 
 import (
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -181,6 +182,7 @@ type TextFieldProps struct {
 	dismissHoverProgress float32
 	OnSetValue           func(string) error
 	editingState         woxui.TextEditingState
+	wrapped              textFieldWrap
 	onCaret              func(int)
 	onWordSelection      func(int)
 	onLineSelection      func(int)
@@ -219,6 +221,16 @@ type TextFieldTrailingHandle struct {
 	OnPanStart   func()
 	OnPanUpdate  func(contentY float32)
 	OnPanEnd     func()
+}
+
+// textStyle resolves the logical font used to measure and paint the field.
+func (p TextFieldProps) textStyle() woxui.TextStyle {
+	style := p.Style
+	if style.Size <= 0 {
+		style.Size = SettingsControlFontSize
+	}
+	style.Size = p.Theme.Scaled(style.Size)
+	return style
 }
 
 // textMeasurer keeps layout and input geometry on one supplied font backend.
@@ -379,12 +391,7 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 	props.editingState = displayState
 	props.caretActive = props.Focused
 	props.Focused = s.focusNode.HasFocus()
-	style := props.Style
-	if style.Size <= 0 {
-		style.Size = SettingsControlFontSize
-	}
-	// Callers pass normal-density sizes. The field applies Interface size once.
-	style.Size = props.Theme.Scaled(style.Size)
+	style := props.textStyle()
 	s.style = style
 	s.richRuns = props.RichRuns
 	s.atomicTokens = props.AtomicTokens
@@ -406,7 +413,11 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 	s.innerWidth = innerWidth
 	s.innerHeight = innerHeight
 	softWrap := s.maxLines > 1
-	lines := textFieldRichLines(displayState.Text, props.textMeasurer(), style, innerWidth, softWrap, props.RichRuns)
+	lines := props.wrapped.lines
+	if lines == nil || props.wrapped.width != innerWidth || props.Value != displayState.Text {
+		lines = textFieldRichLines(displayState.Text, props.textMeasurer(), style, innerWidth, softWrap, props.RichRuns)
+		props.wrapped = textFieldWrap{width: innerWidth, lines: lines}
+	}
 	layout := textFieldLayoutLines(lines, s.lineHeight)
 	caretLine := textFieldLineIndex(lines, displayState.Selection.Focus)
 	maximumVerticalOffset := max(float32(0), layout.total-innerHeight)
@@ -1244,14 +1255,14 @@ func buildWoxTextField(props TextFieldProps, realState woxui.TextEditingState, c
 		point := contentPoint(position)
 		point.X = max(float32(0), point.X)
 		point.Y = max(float32(0), point.Y)
-		return textFieldOffsetAt(state, props.textMeasurer(), style, props.RichRuns, maxLines, props.LineHeight, props.verticalOffset, innerWidth, softWrap, props.Focused, point)
+		return textFieldOffsetOnLines(state, props.textMeasurer(), style, props.RichRuns, maxLines, props.LineHeight, props.verticalOffset, innerWidth, props.wrapped.lines, props.Focused, point)
 	}
 	if field := props.markdownSelection; field != nil {
 		field.hitTest = offsetAt
 		field.padding = padding
 	}
 	glyphHitAt := func(position woxui.Point) (int, bool) {
-		return textFieldGlyphHitAt(state, props.textMeasurer(), style, props.RichRuns, maxLines, props.LineHeight, props.verticalOffset, innerWidth, softWrap, props.Focused, contentPoint(position))
+		return textFieldGlyphHitAt(state, props.textMeasurer(), style, props.RichRuns, maxLines, props.LineHeight, props.verticalOffset, innerWidth, props.wrapped.lines, props.Focused, contentPoint(position))
 	}
 	dismissHit := func(position woxui.Point) (int, int, tokenChipAction, bool) {
 		if (props.OnDismissRun == nil && props.OnEditRun == nil) || props.Disabled || props.ReadOnly {
@@ -1282,8 +1293,10 @@ func buildWoxTextField(props TextFieldProps, realState woxui.TextEditingState, c
 		if ok && action.isButton() {
 			return woxui.PointerCursorHand
 		}
-		if offset, hit := glyphHitAt(position); hit && props.CursorAtOffset != nil {
-			return props.CursorAtOffset(offset)
+		if props.CursorAtOffset != nil {
+			if offset, hit := glyphHitAt(position); hit {
+				return props.CursorAtOffset(offset)
+			}
 		}
 		return pointerCursor
 	}, OnHoverAt: onHoverAt, OnScrollHandled: props.onScroll, OnTapAt: func(position woxui.Point) {
@@ -1300,8 +1313,7 @@ func buildWoxTextField(props TextFieldProps, realState woxui.TextEditingState, c
 			}
 		}
 		if !props.ReadOnly && maxLines > 1 && props.OnTapBelowText != nil {
-			lines := textFieldRichLines(state.Text, props.textMeasurer(), style, innerWidth, softWrap, props.RichRuns)
-			if contentPoint(position).Y+props.verticalOffset >= textFieldLayoutLines(lines, props.LineHeight).total && props.OnTapBelowText() {
+			if contentPoint(position).Y+props.verticalOffset >= textFieldLayoutLines(props.wrapped.lines, props.LineHeight).total && props.OnTapBelowText() {
 				return
 			}
 		}
@@ -1374,7 +1386,7 @@ func buildWoxTextField(props TextFieldProps, realState woxui.TextEditingState, c
 		FocusRingColor: focusRingColor, FocusRingRadius: radius, FocusRingOutsets: props.FocusRingOutsets,
 		OnFocusChange: props.OnFocusChange, OnSetValue: props.OnSetValue,
 		HasTextSelection: true, SelectionStart: selection.Start(), SelectionEnd: selection.End(),
-		TextLines: textFieldAccessibilityLines(state, style, innerWidth, maxLines, props),
+		TextLines: props.accessibilityLines(),
 		OnSelectAll: func() error {
 			if props.Disabled {
 				return nil
@@ -1403,7 +1415,7 @@ func buildWoxTextField(props TextFieldProps, realState woxui.TextEditingState, c
 				// Keep the captured field's origin current when scrolling moves it outside the paint clip.
 				field.bounds = innerBounds
 			}
-			return woxui.TextInputState{Enabled: true, CursorRect: textFieldCursorRect(state, style, props.RichRuns, maxLines, props.LineHeight, props.verticalOffset, innerBounds, softWrap, props.textMeasurer())}
+			return woxui.TextInputState{Enabled: true, CursorRect: textFieldCursorRect(state, style, props.RichRuns, maxLines, props.LineHeight, props.verticalOffset, innerBounds, softWrap, props.textMeasurer(), props.wrapped)}
 		},
 		Child: content,
 	}
@@ -1421,7 +1433,7 @@ func textFieldInnerContent(props TextFieldProps, state woxui.TextEditingState, s
 		}
 		if props.textMeasurer() != nil {
 			drawTextFieldTrailingHandleHighlight(displayList, bounds, state, style, props, softWrap)
-			drawTextField(displayList, bounds, state, style, props.RichRuns, textColor, props.Theme, focused, caretVisible, props.PaintSelection, maxLines, props.LineHeight, props.verticalOffset, props.TextAlignmentY, softWrap, props.textMeasurer(), props.Find)
+			drawTextField(displayList, bounds, state, style, props.RichRuns, textColor, props.Theme, focused, caretVisible, props.PaintSelection, maxLines, props.LineHeight, props.verticalOffset, props.TextAlignmentY, softWrap, props.textMeasurer(), props.wrapped, props.Find)
 			drawTextFieldTrailingHandleDropLine(displayList, bounds, props)
 		}
 	}}
@@ -1429,7 +1441,7 @@ func textFieldInnerContent(props TextFieldProps, state woxui.TextEditingState, s
 		Width: props.Width, Height: height, Radius: radius, Color: background, BorderColor: props.BorderColor, BorderWidth: props.BorderWidth, Padding: padding,
 		Child: woxwidget.Clip{Width: innerWidth, Height: innerHeight, Child: painter},
 	})
-	handle := textFieldTrailingHandleWidget(props, state, style, innerWidth, innerHeight, padding.Left, maxLines, softWrap)
+	handle := textFieldTrailingHandleWidget(props, innerHeight, padding.Left)
 	if handle == nil {
 		return content
 	}
@@ -1453,7 +1465,7 @@ type textFieldHandleOverlay struct {
 }
 
 // textFieldTrailingHandleWidget places the drag handle in the left gutter of the first line.
-func textFieldTrailingHandleWidget(props TextFieldProps, state woxui.TextEditingState, style woxui.TextStyle, innerWidth, innerHeight, leadingPad float32, maxLines int, softWrap bool) *textFieldHandleOverlay {
+func textFieldTrailingHandleWidget(props TextFieldProps, innerHeight, leadingPad float32) *textFieldHandleOverlay {
 	spec := props.TrailingHandle
 	if spec == nil || props.ReadOnly || props.Disabled || props.textMeasurer() == nil || spec.Start > spec.End {
 		return nil
@@ -1462,7 +1474,7 @@ func textFieldTrailingHandleWidget(props TextFieldProps, state woxui.TextEditing
 	if size <= 0 {
 		size = 16
 	}
-	bounds, ok := textFieldTrailingHandleBounds(state, props.textMeasurer(), style, props.RichRuns, maxLines, props.LineHeight, props.verticalOffset, innerWidth, innerHeight, leadingPad, spec.Start, spec.End, size, softWrap)
+	bounds, ok := textFieldTrailingHandleBounds(props.wrapped.lines, props.LineHeight, props.verticalOffset, innerHeight, leadingPad, spec.Start, spec.End, size)
 	if !ok {
 		return nil
 	}
@@ -1517,12 +1529,10 @@ func textFieldTrailingHandleWidget(props TextFieldProps, state woxui.TextEditing
 }
 
 // textFieldTrailingHandleBounds returns the inner-content box for a left-gutter handle.
-func textFieldTrailingHandleBounds(state woxui.TextEditingState, window textFieldMeasurer, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset, innerWidth, innerHeight, leadingPad float32, start, end int, size float32, softWrap bool) (woxui.Rect, bool) {
-	_ = maxLines
+func textFieldTrailingHandleBounds(lines []textFieldLine, lineHeight, verticalOffset, innerHeight, leadingPad float32, start, end int, size float32) (woxui.Rect, bool) {
 	if lineHeight <= 0 || size <= 0 {
 		return woxui.Rect{}, false
 	}
-	lines := textFieldRichLines(state.Text, window, style, innerWidth, softWrap, richRuns)
 	if len(lines) == 0 {
 		return woxui.Rect{}, false
 	}
@@ -1723,6 +1733,21 @@ func textFieldLines(value string, window textFieldMeasurer, style woxui.TextStyl
 		lines = append(lines, textFieldLine{start: 0, end: 0, text: ""})
 	}
 	return lines
+}
+
+// textFieldWrap shares the current build's measured lines between hit-testing,
+// accessibility, painting and IME cursor placement.
+type textFieldWrap struct {
+	width float32
+	lines []textFieldLine
+}
+
+// A constrained painter or an active IME replacement can wrap differently from the backing text.
+func (w textFieldWrap) displayLines(runes []rune, composition string, window textFieldMeasurer, style woxui.TextStyle, width float32, softWrap bool, runs []TextFieldRichRun) []textFieldLine {
+	if w.lines != nil && composition == "" && width == w.width {
+		return w.lines
+	}
+	return textFieldRichLines(string(runes), window, style, width, softWrap, runs)
 }
 
 func textFieldRichLines(value string, window textFieldMeasurer, style woxui.TextStyle, width float32, softWrap bool, richRuns []TextFieldRichRun) []textFieldLine {
@@ -1937,14 +1962,13 @@ type textFieldMeasurer interface {
 	MeasureText(text string, style woxui.TextStyle) (woxui.TextMetrics, error)
 }
 
+// Paragraphs are ranges of the same ordered document spans. Slicing avoids
+// scanning and allocating a document-sized buffer for every hard break.
 func graphemeSpansInRange(spans []woxui.GraphemeSpan, start, end int) []woxui.GraphemeSpan {
-	filtered := make([]woxui.GraphemeSpan, 0, len(spans))
-	for _, span := range spans {
-		if span.Start >= start && span.End <= end {
-			filtered = append(filtered, span)
-		}
-	}
-	return filtered
+	first := sort.Search(len(spans), func(i int) bool { return spans[i].Start >= start })
+	tail := spans[first:]
+	count := sort.Search(len(tail), func(i int) bool { return tail[i].End > end })
+	return tail[:count:count]
 }
 
 func fittingGraphemePrefix(window textFieldMeasurer, spans []woxui.GraphemeSpan, style woxui.TextStyle, width float32) int {
@@ -2069,11 +2093,11 @@ func TextFieldVisualHeight(value string, window *woxui.Window, style woxui.TextS
 	return max(lineHeight, total+padding.Top+padding.Bottom)
 }
 
-func textFieldAccessibilityLines(state woxui.TextEditingState, style woxui.TextStyle, width float32, maxLines int, props TextFieldProps) []woxui.AccessibilityTextLine {
+func (props TextFieldProps) accessibilityLines() []woxui.AccessibilityTextLine {
 	if !props.ExposeVisualLines {
 		return nil
 	}
-	return accessibilityLinesFromTextField(textFieldRichLines(state.Text, props.textMeasurer(), style, width, maxLines > 1, props.RichRuns))
+	return accessibilityLinesFromTextField(props.wrapped.lines)
 }
 
 func accessibilityLinesFromTextField(lines []textFieldLine) []woxui.AccessibilityTextLine {
@@ -2094,7 +2118,8 @@ func textFieldLineIndex(lines []textFieldLine, offset int) int {
 }
 
 func textFieldOffsetAt(state woxui.TextEditingState, window textFieldMeasurer, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset, width float32, softWrap bool, focused bool, point woxui.Point) int {
-	return textFieldOffsetOnLines(state, window, style, richRuns, maxLines, lineHeight, verticalOffset, width, softWrap, focused, point)
+	lines := textFieldRichLines(state.Text, window, style, width, softWrap, richRuns)
+	return textFieldOffsetOnLines(state, window, style, richRuns, maxLines, lineHeight, verticalOffset, width, lines, focused, point)
 }
 
 // TextFieldCaretLayout is the content-local caret box used when remapping across layouts.
@@ -2135,11 +2160,10 @@ func TextFieldOffsetAtContentPoint(value string, point woxui.Point, window *woxu
 }
 
 // textFieldGlyphHitAt reports whether a content-local point sits on a rendered glyph, not just a snapped caret.
-func textFieldGlyphHitAt(state woxui.TextEditingState, window textFieldMeasurer, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset, width float32, softWrap bool, focused bool, point woxui.Point) (int, bool) {
+func textFieldGlyphHitAt(state woxui.TextEditingState, window textFieldMeasurer, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset, width float32, lines []textFieldLine, focused bool, point woxui.Point) (int, bool) {
 	if window == nil || lineHeight <= 0 {
 		return 0, false
 	}
-	lines := textFieldRichLines(state.Text, window, style, width, softWrap, richRuns)
 	if len(lines) == 0 {
 		return 0, false
 	}
@@ -2167,11 +2191,10 @@ func textFieldGlyphHitAt(state woxui.TextEditingState, window textFieldMeasurer,
 	if point.X > line.indent+lineWidth {
 		return line.end, false
 	}
-	return textFieldOffsetOnLines(state, window, style, richRuns, maxLines, lineHeight, verticalOffset, width, softWrap, focused, point), true
+	return textFieldOffsetOnLines(state, window, style, richRuns, maxLines, lineHeight, verticalOffset, width, lines, focused, point), true
 }
 
-func textFieldOffsetOnLines(state woxui.TextEditingState, window textFieldMeasurer, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset, width float32, softWrap bool, focused bool, point woxui.Point) int {
-	lines := textFieldRichLines(state.Text, window, style, width, softWrap, richRuns)
+func textFieldOffsetOnLines(state woxui.TextEditingState, window textFieldMeasurer, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset, width float32, lines []textFieldLine, focused bool, point woxui.Point) int {
 	if len(lines) == 0 {
 		return 0
 	}
@@ -2189,10 +2212,11 @@ func textFieldOffsetOnLines(state woxui.TextEditingState, window textFieldMeasur
 		return line.start
 	}
 	offset := line.end - line.start
+	runes := []rune(state.Text)
 	previousWidth := float32(0)
 	for candidate := 1; candidate <= len(spans); candidate++ {
 		candidateEnd := line.start + spans[candidate-1].End
-		measured := textFieldMeasureRange(window, []rune(state.Text), line.start, candidateEnd, style, richRuns)
+		measured := textFieldMeasureRange(window, runes, line.start, candidateEnd, style, richRuns)
 		if point.X < (previousWidth+measured)*0.5 {
 			offset = spans[candidate-1].Start
 			break
@@ -2228,10 +2252,10 @@ func textFieldAlignedTextBounds(bounds woxui.Rect, value string, style woxui.Tex
 	return bounds
 }
 
-func drawTextField(displayList *woxui.DisplayList, bounds woxui.Rect, state woxui.TextEditingState, style woxui.TextStyle, richRuns []TextFieldRichRun, textColor woxui.Color, theme ControlTheme, focused, caretVisible, paintSelection bool, maxLines int, lineHeight, verticalOffset, textAlignmentY float32, softWrap bool, window textFieldMeasurer, find ...*TextFieldFind) {
+func drawTextField(displayList *woxui.DisplayList, bounds woxui.Rect, state woxui.TextEditingState, style woxui.TextStyle, richRuns []TextFieldRichRun, textColor woxui.Color, theme ControlTheme, focused, caretVisible, paintSelection bool, maxLines int, lineHeight, verticalOffset, textAlignmentY float32, softWrap bool, window textFieldMeasurer, wrapped textFieldWrap, find ...*TextFieldFind) {
 	richRuns = textFieldCompositionRichRuns(state, richRuns)
 	displayRunes, start, end, focus, compositionStart, compositionEnd := textFieldDisplayState(state)
-	lines := textFieldRichLines(string(displayRunes), window, style, bounds.Width, softWrap, richRuns)
+	lines := wrapped.displayLines(displayRunes, state.Composition, window, style, bounds.Width, softWrap, richRuns)
 	layout := textFieldLayoutLines(lines, lineHeight)
 	caretLine := textFieldLineIndex(lines, focus)
 	visibleLines := max(1, min(maxLines, int(bounds.Height/lineHeight)))
@@ -2247,14 +2271,21 @@ func drawTextField(displayList *woxui.DisplayList, bounds woxui.Rect, state woxu
 	if len(find) > 0 && find[0] != nil {
 		findMatches = FindTextMatches(state.Text, find[0].Query)
 	}
-	for lineIndex := 0; lineIndex < len(lines); lineIndex++ {
+	// A document-sized field can sit inside an outer scroller. Only record
+	// lines inside its current clip, including partially visible edge lines.
+	visibleTop, visibleBottom := verticalOffset, verticalOffset+bounds.Height
+	if clip, ok := displayList.ClipRect(); ok {
+		visibleTop = max(visibleTop, verticalOffset+clip.Y-bounds.Y)
+		visibleBottom = min(visibleBottom, verticalOffset+clip.Y+clip.Height-bounds.Y)
+	}
+	for lineIndex := layout.lineIndexAt(visibleTop); lineIndex < len(lines); lineIndex++ {
 		line := lines[lineIndex]
 		top := layout.top(lineIndex)
 		lineBox := layout.box(lineIndex)
-		if top+lineBox <= verticalOffset {
+		if top+lineBox <= visibleTop {
 			continue
 		}
-		if top >= verticalOffset+bounds.Height {
+		if top >= visibleBottom {
 			break
 		}
 		y := bounds.Y + top - verticalOffset
@@ -2367,10 +2398,10 @@ func drawTextField(displayList *woxui.DisplayList, bounds woxui.Rect, state woxu
 	}
 }
 
-func textFieldCursorRect(state woxui.TextEditingState, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset float32, bounds woxui.Rect, softWrap bool, window textFieldMeasurer) woxui.Rect {
+func textFieldCursorRect(state woxui.TextEditingState, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset float32, bounds woxui.Rect, softWrap bool, window textFieldMeasurer, wrapped textFieldWrap) woxui.Rect {
 	richRuns = textFieldCompositionRichRuns(state, richRuns)
 	displayRunes, _, _, focus, _, _ := textFieldDisplayState(state)
-	lines := textFieldRichLines(string(displayRunes), window, style, bounds.Width, softWrap, richRuns)
+	lines := wrapped.displayLines(displayRunes, state.Composition, window, style, bounds.Width, softWrap, richRuns)
 	layout := textFieldLayoutLines(lines, lineHeight)
 	caretLine := textFieldLineIndex(lines, focus)
 	visibleLines := max(1, min(maxLines, int(bounds.Height/lineHeight)))

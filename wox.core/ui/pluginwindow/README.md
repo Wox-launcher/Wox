@@ -23,7 +23,31 @@ origins. Bounds are clamped to the work area.
 Set `Presentation: "window"` for an independent application window that participates
 in native window discovery and task switching. This presentation defaults to
 focusable and not topmost; explicit `Focusable` and `Topmost` values still win.
-Other defaults are unchanged. The WoxView showcase and note examples use this mode.
+With chrome enabled, a docked WoxView `window-titlebar` replaces the default
+strip and hosts the platform caption controls alongside the plugin's actions.
+Place it at the root or first in the root column. A tree update can change its
+title/actions or restore the standard strip by removing the header.
+
+`MinWidth` and `MinHeight` specify native resize limits in logical units,
+from 0 (default, unconstrained) to 16384. They work at creation and in
+`SetOptions`. Raising a limit grows a smaller window at its existing position.
+Lowering a limit lets the user resize the window again.
+
+Use `GetBounds(ctx, {})` to read the current native window frame. Its `Bounds`
+has `X`, `Y`, `Width`, and `Height` in desktop logical units and an optional
+`DisplayID`. A `closed` event carries the last readable frame in `Data.Bounds`.
+Save these values locally and pass them back in `Window.Bounds` on creation,
+or in `SetOptions`. Wox fits the frame onto a connected display's work area.
+A maximized window also returns `RestoreBounds` in both payloads. Reopen a
+resizable window with a docked titlebar using that normal frame and
+`Window.Maximized: true` to retain maximize/restore behavior.
+The macOS launcher appears above pinned application windows when opened.
+
+`SaveFile(ctx, {Title, DefaultFileName, Extension})` opens the platform save
+dialog for this window. All fields are optional. Supply a filename without a
+directory and a single extension such as `md`. On success, `Path` is the
+confirmed destination, or `Cancelled` is true if the user dismissed the dialog.
+The plugin writes its content after the user confirms the destination.
 
 `Show({})` does not steal focus. Set `Focusable: true` at creation for keyboard
 interaction; `Show({Activate: true})` then explicitly activates the window.
@@ -197,3 +221,5 @@ make this decision. Nonmergeable overflow remains observable through error event
 The inbox mechanism is shared with launcher previews through `util.CoalescingQueue`;
 each owner supplies its document and event identities without coupling the queue
 to plugin or UI types.
+
+A closed window containing a changed Markdown editor delivers its final snapshot in `Data.Editors`. Serialize this event with `onChange` saves. Each entry contains `Key`, `Markdown`, and `Document`.

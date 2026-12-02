@@ -2,17 +2,22 @@ package component
 
 import (
 	"reflect"
+	"time"
 
 	ui "wox/ui/runtime"
 	widget "wox/ui/widget"
 )
 
+// HoverTooltipDelay is the dwell shared by window-local hints and native launcher tooltips.
+const HoverTooltipDelay = 300 * time.Millisecond
+
 // TooltipProps adds a noninteractive, theme-aware hint without changing its trigger's geometry.
 type TooltipProps struct {
-	Key     widget.Key
-	Message string
-	Theme   ControlTheme
-	Child   widget.Widget
+	Key               widget.Key
+	Message           string
+	OnlyWhenTruncated bool
+	Theme             ControlTheme
+	Child             widget.Widget
 }
 
 // WoxTooltip uses the shared hover path, including when a child control owns pointer input.
@@ -25,6 +30,8 @@ func WoxTooltip(p TooltipProps) widget.Widget {
 
 type tooltipState struct {
 	hovered  bool
+	timer    *time.Timer
+	showAt   time.Time
 	dirty    bool
 	anchor   ui.Rect
 	viewport ui.Size
@@ -32,7 +39,15 @@ type tooltipState struct {
 }
 
 func (*tooltipState) InitState(widget.StateContext, any) {}
-func (*tooltipState) Dispose()                           {}
+
+func (s *tooltipState) cancelDwell() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+}
+
+func (s *tooltipState) Dispose() { s.cancelDwell() }
 
 // DidUpdateWidget refreshes translations and theme colors while a hint stays open.
 func (s *tooltipState) DidUpdateWidget(_ widget.StateContext, old, next any) {
@@ -45,9 +60,6 @@ func (s *tooltipState) Build(ctx widget.StateContext, value any) widget.Widget {
 	p := value.(TooltipProps)
 	key := widget.Key(string(p.Key) + "/trigger")
 	show := func(anchor ui.Rect) {
-		if owner := ctx.HostOverlayOwner(); owner != "" && owner != key {
-			return
-		}
 		s.anchor, s.viewport, s.dirty = anchor, ctx.HostFrameSize(), false
 		s.token = ctx.SetHostOverlay(key, widget.AnchoredOverlay{Anchor: anchor, Gap: p.Theme.Scaled(4), Margin: p.Theme.Scaled(8),
 			Child: widget.Constrained{MaxWidth: p.Theme.Scaled(400), Child: widget.Container{
@@ -59,18 +71,36 @@ func (s *tooltipState) Build(ctx widget.StateContext, value any) widget.Widget {
 		})
 	}
 	ctx.PostFrame(func() {
-		if !s.hovered || !ctx.Mounted() || ctx.HostOverlayOwner() != key {
+		if !s.hovered || !ctx.Mounted() {
 			return
 		}
-		if bounds, ok := ctx.HostBoundsForKey(key); ok && (bounds != s.anchor || ctx.HostFrameSize() != s.viewport || s.dirty) {
+		owner := ctx.HostOverlayOwner()
+		if s.timer != nil {
+			if time.Now().Before(s.showAt) {
+				return
+			}
+			s.cancelDwell()
+			if owner != "" {
+				return
+			}
+		} else if owner != key {
+			return
+		}
+		if bounds, ok := ctx.HostBoundsForKey(key); ok && (owner == "" || bounds != s.anchor || ctx.HostFrameSize() != s.viewport || s.dirty) {
 			show(bounds)
 		}
 	})
-	return widget.Gesture{ID: string(key), CoverHover: true, OnHoverAt: func(inside bool, bounds ui.Rect) {
+	return widget.Gesture{ID: string(key), CoverHover: true, HoverOnlyWhenTextTruncated: p.OnlyWhenTruncated, OnHoverAt: func(inside bool, _ ui.Rect) {
+		if inside == s.hovered {
+			return
+		}
 		s.hovered = inside
 		if inside {
-			show(bounds)
+			s.showAt = time.Now().Add(HoverTooltipDelay)
+			// The timer only requests a frame. That frame uses the latest hover, bounds and message.
+			s.timer = time.AfterFunc(HoverTooltipDelay, func() { _ = ui.Post(ctx.Invalidate) })
 		} else {
+			s.cancelDwell()
 			ctx.ClearHostOverlay(key, s.token)
 		}
 	}, Child: p.Child}

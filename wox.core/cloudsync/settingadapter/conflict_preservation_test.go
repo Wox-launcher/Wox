@@ -9,7 +9,6 @@ import (
 	"wox/cloudsync"
 	"wox/common"
 	"wox/database"
-	"wox/plugin/system/notes"
 	"wox/setting"
 	"wox/util"
 
@@ -31,23 +30,20 @@ func (conflictPlaintextCrypto) Decrypt(_ context.Context, value cloudsync.CloudS
 	return value.Ciphertext, nil
 }
 
-func TestCloudNotesPreservesLocalDraftAndArchivesBothVersions(t *testing.T) {
+func TestCloudNoteUsesLastWriteWinsAndArchivesBothVersions(t *testing.T) {
 	initSnapshotterTestDatabase(t)
 	ctx := context.Background()
 	store := setting.NewPluginSettingStore(database.GetDB(), common.NotesPluginID)
-	local := common.NoteRecord{ID: "original", Revision: "local", SchemaVersion: 1, Document: notes.ParseMarkdown("# Project\n\nLocal **draft**")}
-	remote := common.NoteRecord{ID: local.ID, Revision: "remote", SchemaVersion: 1, Document: notes.ParseMarkdown("# Project\n\nRemote winner")}
-	localJSON, err := json.Marshal(local)
-	require.NoError(t, err)
-	remoteJSON, err := json.Marshal(remote)
-	require.NoError(t, err)
-	require.NoError(t, store.SetWithSync("note:"+local.ID, string(localJSON), true))
-	require.NoError(t, store.Set("placement:"+local.ID, common.NotePlacement{NoteID: local.ID, ParentID: "group-1"}))
+	const key = "note:original"
+	const local = `{"revision":"local","document":{"version":1,"blocks":[]}}`
+	const remote = `{"revision":"remote","document":{"version":1,"blocks":[]}}`
+	require.NoError(t, store.SetWithSync(key, local, true))
+	require.NoError(t, store.Set("placement:original", map[string]string{"noteId": "original", "parentId": "group-1"}))
 	manager := cloudsync.NewCloudSyncManager(cloudsync.DefaultCloudSyncConfig(), cloudsync.CloudSyncDependencies{
 		Client: conflictPullClient{record: cloudsync.CloudSyncRecord{
-			EntityType: cloudsync.EntityPluginSetting, PluginID: common.NotesPluginID, Key: "note:" + local.ID,
+			EntityType: cloudsync.EntityPluginSetting, PluginID: common.NotesPluginID, Key: key,
 			Op: cloudsync.OpUpsert, ClientTs: util.GetSystemTimestamp() + 100,
-			Value: &cloudsync.CloudSyncEncryptedValue{KeyVersion: 1, Ciphertext: string(remoteJSON)},
+			Value: &cloudsync.CloudSyncEncryptedValue{KeyVersion: 1, Ciphertext: remote},
 		}},
 		Crypto: conflictPlaintextCrypto{}, DeviceProvider: cloudsync.NewDatabaseDeviceProvider(),
 		Applier: NewLocalSettingApplier(), OplogStore: cloudsync.NewDefaultOplogStore(), ConflictPreserver: LocalConflictPreserver{},
@@ -55,36 +51,25 @@ func TestCloudNotesPreservesLocalDraftAndArchivesBothVersions(t *testing.T) {
 
 	manager.Pull(ctx, "conflict-test")
 	manager.Pull(ctx, "retry")
-	repository := notes.NewRepository(store)
-	winner, err := repository.Get(local.ID)
+	var winner string
+	require.NoError(t, store.Get(key, &winner))
+	require.Equal(t, remote, winner)
+	rows, err := store.ListByPrefix("note:")
 	require.NoError(t, err)
-	require.Equal(t, "remote", winner.Revision)
-	all, err := repository.List(false)
-	require.NoError(t, err)
-	require.Len(t, all, 2)
-	for _, note := range all {
-		if note.ID == local.ID {
-			continue
-		}
-		require.Contains(t, notes.ToMarkdown(note.Document), "Local **draft**")
-		require.Contains(t, notes.NoteTitle(note.Document), "Sync conflict")
-		var placement common.NotePlacement
-		require.NoError(t, store.Get("placement:"+note.ID, &placement))
-		require.Equal(t, "group-1", placement.ParentID)
-	}
+	require.Len(t, rows, 1)
 	root := util.GetLocation().GetBackupDirectory()
 	total, copies := cloudsync.ConflictCounts(root)
 	require.Equal(t, 1, total)
-	require.Equal(t, 1, copies)
-	files, err := filepath.Glob(filepath.Join(root, "sync_conflicts", "note-*.json"))
+	require.Equal(t, 0, copies)
+	files, err := filepath.Glob(filepath.Join(root, "sync_conflicts", "conflict-*.json"))
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	raw, err := os.ReadFile(files[0])
 	require.NoError(t, err)
 	var archived cloudsync.Conflict
 	require.NoError(t, json.Unmarshal(raw, &archived))
-	require.Equal(t, string(localJSON), archived.LocalValue)
-	require.Equal(t, string(remoteJSON), archived.RemoteValue)
+	require.Equal(t, local, archived.LocalValue)
+	require.Equal(t, remote, archived.RemoteValue)
 }
 
 func TestCustomPluginConflictHandlerRunsWithoutSettingAdapterCoupling(t *testing.T) {

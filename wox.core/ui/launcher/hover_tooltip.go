@@ -7,15 +7,14 @@ import (
 	"time"
 
 	"wox/ui/contract"
+	"wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	"wox/util"
 	"wox/util/diagnostic"
 	"wox/util/mouse"
 )
 
-// nativeHoverTooltipDelay is the shared dwell before hover help or a demo overlay appears.
-// Passing through a control should not flash help.
-const nativeHoverTooltipDelay = 300 * time.Millisecond
+const nativeHoverTooltipDelay = component.HoverTooltipDelay
 
 // nativeHoverTooltipExplicitDismiss reports a caller-owned hide, such as window
 // close. Ordinary pointer-leave is not a dismiss: showing the topmost tooltip
