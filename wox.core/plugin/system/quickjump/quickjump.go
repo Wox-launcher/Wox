@@ -14,8 +14,8 @@ import (
 	"wox/common/icons"
 	"wox/i18n"
 	"wox/plugin"
+	"wox/plugin/integration/notetool"
 	filesearchplugin "wox/plugin/system/file_search"
-	notesplugin "wox/plugin/system/notes"
 	shellplugin "wox/plugin/system/shell"
 	"wox/setting"
 	"wox/setting/definition"
@@ -340,7 +340,7 @@ func (c *QuickJumpPlugin) queryFileSearchResults(ctx context.Context, query plug
 		if folderOnly && !item.IsDir {
 			continue
 		}
-		results = append(results, c.buildDirectoryEntryResult(query, item.Name, item.Path, item.IsDir, item.Score, true))
+		results = append(results, c.buildDirectoryEntryResult(ctx, query, item.Name, item.Path, item.IsDir, item.Score, true))
 	}
 	return results, true
 }
@@ -426,13 +426,13 @@ func (c *QuickJumpPlugin) queryDirectoryEntriesAtPath(ctx context.Context, query
 		}
 
 		fullPath := filepath.Join(dirPath, entry.Name())
-		results = append(results, c.buildDirectoryEntryResult(query, entry.Name(), fullPath, isDir, matchScore, false))
+		results = append(results, c.buildDirectoryEntryResult(ctx, query, entry.Name(), fullPath, isDir, matchScore, false))
 	}
 
 	return results
 }
 
-func (c *QuickJumpPlugin) buildDirectoryEntryResult(query plugin.Query, title string, fullPath string, isDir bool, score int64, isGlobalResult bool) plugin.QueryResult {
+func (c *QuickJumpPlugin) buildDirectoryEntryResult(ctx context.Context, query plugin.Query, title string, fullPath string, isDir bool, score int64, isGlobalResult bool) plugin.QueryResult {
 	defaultAction := plugin.QueryResultAction{
 		Name:                   "i18n:plugin_quickjump_reveal_in_explorer",
 		Icon:                   icons.Get(icons.ActionOpenContainingFolder),
@@ -459,24 +459,26 @@ func (c *QuickJumpPlugin) buildDirectoryEntryResult(query plugin.Query, title st
 		icon = common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileIcon(fullPath), common.ResultListIconSize)
 	}
 
+	actions := []plugin.QueryResultAction{
+		{
+			Name: "i18n:plugin_quickjump_open",
+			Icon: icons.Get(icons.ActionOpen),
+			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				shell.Open(fullPath)
+			},
+		},
+		c.buildExecuteCommandAtLocationAction(fullPath, isDir),
+	}
+	actions = notetool.AppendCreateNoteAction(ctx, actions, c.api, "", "", fullPath)
+	actions = append(actions, defaultAction)
+
 	return plugin.QueryResult{
 		Title:       title,
 		SubTitle:    fullPath,
 		IdentityKey: fullPath,
 		Icon:        icon,
 		Score:       score,
-		Actions: []plugin.QueryResultAction{
-			{
-				Name: "i18n:plugin_quickjump_open",
-				Icon: icons.Get(icons.ActionOpen),
-				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					shell.Open(fullPath)
-				},
-			},
-			c.buildExecuteCommandAtLocationAction(fullPath, isDir),
-			notesplugin.CreateNoteAction(c.api, "", "", fullPath),
-			defaultAction,
-		},
+		Actions:     actions,
 	}
 }
 
@@ -577,31 +579,32 @@ func (c *QuickJumpPlugin) queryJumpFolders(ctx context.Context, query plugin.Que
 		}
 
 		score := matchScore + folder.scoreBoost
-		results = append(results, c.buildJumpFolderResult(query, title, folder.path, score))
+		results = append(results, c.buildJumpFolderResult(ctx, query, title, folder.path, score))
 	}
 
 	return results
 }
 
-func (c *QuickJumpPlugin) buildJumpFolderResult(query plugin.Query, title string, folderPath string, score int64) plugin.QueryResult {
+func (c *QuickJumpPlugin) buildJumpFolderResult(ctx context.Context, query plugin.Query, title string, folderPath string, score int64) plugin.QueryResult {
+	actions := []plugin.QueryResultAction{
+		{
+			Name:                   "i18n:plugin_quickjump_jump_to",
+			Icon:                   icons.Get(icons.ActionOpen),
+			PreventHideAfterAction: true,
+			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				c.jumpToFolder(ctx, query.Env, folderPath)
+			},
+		},
+		c.buildExecuteCommandAtLocationAction(folderPath, true),
+	}
+	actions = notetool.AppendCreateNoteAction(ctx, actions, c.api, "", "", folderPath)
 	return plugin.QueryResult{
 		Title:       title,
 		SubTitle:    folderPath,
 		IdentityKey: folderPath,
 		Icon:        icons.Get(icons.PluginQuickJump),
 		Score:       score,
-		Actions: []plugin.QueryResultAction{
-			{
-				Name:                   "i18n:plugin_quickjump_jump_to",
-				Icon:                   icons.Get(icons.ActionOpen),
-				PreventHideAfterAction: true,
-				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					c.jumpToFolder(ctx, query.Env, folderPath)
-				},
-			},
-			c.buildExecuteCommandAtLocationAction(folderPath, true),
-			notesplugin.CreateNoteAction(c.api, "", "", folderPath),
-		},
+		Actions:     actions,
 	}
 }
 

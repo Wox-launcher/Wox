@@ -18,8 +18,8 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/plugin"
+	"wox/plugin/integration/notetool"
 	chatplugin "wox/plugin/system/chat"
-	notesplugin "wox/plugin/system/notes"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
@@ -884,9 +884,9 @@ func (p *ScreenshotPlugin) screenshotHistoryResult(item screenshotHistoryItem) p
 					}
 				},
 			},
-			notesplugin.CreateNoteAction(p.api, "", "", item.path),
 		},
 	}
+	result.Actions = notetool.AppendCreateNoteAction(context.Background(), result.Actions, p.api, "", "", item.path)
 	if ocrText := strings.TrimSpace(item.ocrText); ocrText != "" {
 		actions := []plugin.QueryResultAction{result.Actions[0], NewCopyOCRTextAction(p.api, ocrText)}
 		result.Actions = append(actions, result.Actions[1:]...)

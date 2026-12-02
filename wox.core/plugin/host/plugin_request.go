@@ -104,6 +104,8 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"WindowShow":           (*WebsocketHost).handleWindowOperation,
 	"WindowHide":           (*WebsocketHost).handleWindowOperation,
 	"WindowClose":          (*WebsocketHost).handleWindowOperation,
+	"WindowGetBounds":      (*WebsocketHost).handleWindowOperation,
+	"WindowSaveFile":       (*WebsocketHost).handleWindowOperation,
 	"WindowSetOptions":     (*WebsocketHost).handleWindowOperation,
 	"WindowContentSet":     (*WebsocketHost).handleWindowOperation,
 	"WindowContentUpdate":  (*WebsocketHost).handleWindowOperation,
@@ -129,6 +131,10 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"GetTranslation":           (*WebsocketHost).handleGetTranslation,
 	"GetSetting":               (*WebsocketHost).handleGetSetting,
 	"SaveSetting":              (*WebsocketHost).handleSaveSetting,
+	"ListSettings":             (*WebsocketHost).handleListSettings,
+	"SetSettings":              (*WebsocketHost).handleSetSettings,
+	"MatchStrings":             (*WebsocketHost).handleMatchStrings,
+	"GetDataFolder":            (*WebsocketHost).handleGetDataFolder,
 	"SetSetting":               (*WebsocketHost).handleSetSetting,
 	"OnHotkey":                 (*WebsocketHost).handleOnHotkey,
 	"OnPluginSettingChanged":   (*WebsocketHost).handleOnPluginSettingChanged,
@@ -156,4 +162,12 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"PushResults":              (*WebsocketHost).handlePushResults,
 	"ExecuteToolbarMsgAction":  (*WebsocketHost).handleExecuteToolbarMsgAction,
 	"AIChatStream":             (*WebsocketHost).handleAIChatStream,
+}
+
+func (w *WebsocketHost) handleMatchStrings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.MatchStringsOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, err
+	}
+	return instance.API.MatchStrings(ctx, option), nil
 }

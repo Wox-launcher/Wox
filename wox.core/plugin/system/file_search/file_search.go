@@ -17,8 +17,8 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/plugin"
+	"wox/plugin/integration/notetool"
 	"wox/plugin/system/file_search/indexpolicy"
-	notesplugin "wox/plugin/system/notes"
 	shellplugin "wox/plugin/system/shell"
 	"wox/setting"
 	"wox/setting/definition"
@@ -1502,7 +1502,7 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 	}
 	actions = append(actions, c.buildCopyPathAction(item.Path), c.buildCopyNameAction(item))
 	actions = append(actions, c.buildExecuteCommandAtLocationAction(item))
-	actions = append(actions, notesplugin.CreateNoteAction(c.api, "", "", item.Path))
+	actions = notetool.AppendCreateNoteAction(ctx, actions, c.api, "", "", item.Path)
 
 	actions = append(actions, plugin.QueryResultAction{
 		Name: "i18n:plugin_clipboard_delete",

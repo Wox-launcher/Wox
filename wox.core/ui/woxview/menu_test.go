@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 	widget "wox/ui/widget"
 )
@@ -174,9 +175,66 @@ func TestContextMenuUpdatesHandlersAndPreservesDisabledRows(t *testing.T) {
 	}
 }
 
+// Check the painted glyph and label independently, including the empty icon slot in mixed menus.
+func TestContextMenuIconColumnAndTint(t *testing.T) {
+	for _, tc := range []struct {
+		name, iconProps string
+		labelInset      int
+		dark            bool
+	}{
+		{"Delete", `,"icon":"control.delete","iconColor":"$error"`, 32, true},
+		{"Approve", `,"icon":"control.check","iconColor":"$success"`, 32, false},
+		{"Rename", "", 8, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := NewView()
+			v.SetTree(mustParse(t, fmt.Sprintf(`{"version":1,"root":{"type":"button","props":{"label":"Actions","contextMenu":[
+				{"label":%q%s,"onPress":{"$handler":"action"}},{"label":"Other","onPress":{"$handler":"other"}}]}}}`, tc.name, tc.iconProps)))
+			labelColor, glyphColor := ui.Color{G: 255, A: 255}, ui.Color{R: 255, A: 255}
+			if !tc.dark {
+				glyphColor = ui.Color{B: 255, A: 255}
+			}
+			theme := component.ControlTheme{Dark: tc.dark, Text: labelColor, Error: glyphColor, Success: glyphColor, Surface: ui.Color{A: 255}}
+			host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+				return v.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, Theme: theme})
+			})
+			host.AttachServices(fakeServices{})
+			defer host.Dispose()
+			renderLayout(host, 200, 120, 2)
+			host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonSecondary, Position: ui.Point{X: 10, Y: 10}})
+			for _, scale := range []float32{1, 1.5, 2} {
+				img := animationFrameImage(t, host, scale)
+				for row := 0; row < 2; row++ {
+					bounds := automationBounds(t, host, fmt.Sprintf("woxview/button0/context-menu/item:%d", row))
+					if bounds.Width >= 192 {
+						t.Fatalf("short menu filled the window: %+v", bounds)
+					}
+					firstText := img.Bounds().Max.X
+					sawTint := false
+					for y := int((bounds.Y + 4) * scale); y < int((bounds.Y+bounds.Height-4)*scale); y++ {
+						for x := int(bounds.X * scale); x < int((bounds.X+bounds.Width)*scale); x++ {
+							pixel := img.RGBAAt(x, y)
+							if pixel.G > 240 && pixel.R < 10 && pixel.B < 10 {
+								firstText = min(firstText, x)
+							}
+							if x < int((bounds.X+float32(tc.labelInset))*scale) && pixel.R == glyphColor.R && pixel.G == glyphColor.G && pixel.B == glyphColor.B && pixel.A == 255 {
+								sawTint = true
+							}
+						}
+					}
+					wantX := int((bounds.X + float32(tc.labelInset)) * scale)
+					if firstText != wantX || sawTint != (row == 0 && tc.iconProps != "") {
+						t.Fatalf("row %d at %g×: text x=%d want %d, tinted glyph=%v", row, scale, firstText, wantX, sawTint)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestContextMenuRejectsInvalidContracts covers nested callbacks, icons, and required labels.
 func TestContextMenuRejectsInvalidContracts(t *testing.T) {
-	for _, item := range []string{`{}`, `{"label":"X"}`, `{"label":"","onPress":{"$handler":"go"}}`, `{"label":"X","onPress":null}`, `{"label":"X","onPress":{"$handler":""}}`, `{"label":"X","icon":"missing-icon","onPress":{"$handler":"go"}}`, `{"label":"X","disabled":"true","onPress":{"$handler":"go"}}`} {
+	for _, item := range []string{`{}`, `{"label":"X"}`, `{"label":"","onPress":{"$handler":"go"}}`, `{"label":"X","onPress":null}`, `{"label":"X","onPress":{"$handler":""}}`, `{"label":"X","icon":"control.delete","iconColor":"$missing","onPress":{"$handler":"go"}}`, `{"label":"X","icon":"missing-icon","onPress":{"$handler":"go"}}`, `{"label":"X","disabled":"true","onPress":{"$handler":"go"}}`} {
 		if _, err := Parse([]byte(`{"version":1,"root":{"type":"text","props":{"contextMenu":[` + item + `]}}}`)); err == nil {
 			t.Fatalf("accepted %s", item)
 		}

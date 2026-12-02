@@ -112,7 +112,7 @@ func buildTextField(b *builder, node *Node, id string) widget.Widget {
 	p.Error = b.translate(p.Error)
 	p.Placeholder = b.translate(p.Placeholder)
 	props := &p
-	config := textFieldConfig{props: props, id: id, theme: b.theme(), window: b.props.Window, onChange: b.emitChange(props.OnChange), onSubmit: b.emit(props.OnSubmit), view: b.view}
+	config := textFieldConfig{props: props, id: id, theme: b.theme(), window: b.props.Window, onChange: b.emitChange(props.OnChange), onSubmit: b.emitAction(props.OnSubmit), view: b.view}
 	config.submitForm = b.formSubmit()
 	return props.Style.wrapControl(b.theme(), props.decorateField(props.Label, id, b.theme(), widget.Stateful{
 		Key: widget.Key(id), Type: (*textFieldState)(nil), Widget: config,

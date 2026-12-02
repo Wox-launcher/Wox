@@ -97,7 +97,7 @@ func buildTable(b *builder, node *Node, id string) widget.Widget {
 			r.Cells = append(r.Cells, b.translate(text))
 		}
 		for _, action := range row.Actions {
-			emit := b.emit(action.OnPress)
+			emit := b.emitAction(action.OnPress)
 			r.Actions = append(r.Actions, component.MenuItem{
 				ID: r.ID + "/action:" + base64.RawURLEncoding.EncodeToString([]byte(action.Key)), Label: b.translate(action.Label), Icon: action.Icon, Disabled: p.Disabled || action.Disabled,
 				OnSelect: func() {

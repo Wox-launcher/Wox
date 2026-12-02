@@ -156,6 +156,11 @@ func (s *PluginSettingStore) UpdateWithSync(update func(*PluginSettingStore) ([]
 					if change.Delete {
 						var existing database.PluginSetting
 						err := tx.Where("plugin_id = ? AND key = ?", s.pluginId, change.Key).First(&existing).Error
+						if !change.Syncable {
+							if discardErr := store.discardPendingOplogs(change.Key); discardErr != nil {
+								return discardErr
+							}
+						}
 						if errors.Is(err, gorm.ErrRecordNotFound) {
 							continue
 						}

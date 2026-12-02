@@ -3146,7 +3146,8 @@ static void apply_darwin_window_topmost(WoxDarwinWindow *window, bool topmost) {
   }
 
   if (topmost) {
-    window->window.level = NSModalPanelWindowLevel;
+    // A pinned document floats above ordinary apps while the query panel and HUDs retain priority.
+    window->window.level = window->application_window ? NSFloatingWindowLevel - 1 : NSModalPanelWindowLevel;
     window->window.collectionBehavior = darwin_pinned_collection_behavior();
   } else {
     window->window.level = NSNormalWindowLevel;

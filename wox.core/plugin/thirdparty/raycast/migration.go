@@ -122,6 +122,12 @@ func (i *installation) Unlock(ctx context.Context, path, passphrase string) erro
 	}
 	mapped := buildMapped(payload, currentSnapshot())
 	payload = Payload{}
+	if len(mapped.notes) > 0 {
+		previewNoteImports(ctx, mapped.notes, plugin.GetPluginManager().InvokePluginTool)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	i.mu.Lock()
 	defer i.mu.Unlock()

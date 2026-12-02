@@ -33,12 +33,12 @@ func TestWrapTextLinesUsesAvailableWidthForMixedCJKText(t *testing.T) {
 	measurer := &fakeHostServices{}
 	style := woxui.TextStyle{Size: 2}
 
-	mixed := wrapTextLines(measurer, "帮助我们了解 Wox 的整体使用情况", style, 16, 0)
+	mixed, _ := wrapTextLines(measurer, "帮助我们了解 Wox 的整体使用情况", style, 16, 0)
 	if mixed[0] != "帮助我们了解 Wox 的整体使用" {
 		t.Fatalf("mixed CJK first line = %q, want available width filled", mixed[0])
 	}
 
-	latin := wrapTextLines(measurer, "alpha beta gamma", style, 11, 0)
+	latin, _ := wrapTextLines(measurer, "alpha beta gamma", style, 11, 0)
 	if latin[0] != "alpha beta" {
 		t.Fatalf("Latin first line = %q, want whitespace boundary preserved", latin[0])
 	}
@@ -228,11 +228,11 @@ func TestSingleLineTextBlockAddsEllipsisOnlyWhenTruncated(t *testing.T) {
 	style := woxui.TextStyle{Size: 10}
 	value := "A long message that needs truncation"
 	narrow := layoutTextBlock(measurer, value, style, 80, 1, 18)
-	if len(narrow.Lines) != 1 || !strings.HasSuffix(narrow.Lines[0], "…") {
+	if !narrow.Truncated || len(narrow.Lines) != 1 || !strings.HasSuffix(narrow.Lines[0], "…") {
 		t.Fatalf("narrow text = %v, want an ellipsis", narrow.Lines)
 	}
 	wide := layoutTextBlock(measurer, value, style, 400, 1, 18)
-	if len(wide.Lines) != 1 || wide.Lines[0] != value {
+	if wide.Truncated || len(wide.Lines) != 1 || wide.Lines[0] != value {
 		t.Fatalf("wide text = %v, want the complete message", wide.Lines)
 	}
 }
@@ -253,7 +253,7 @@ func TestHardEllipsisUsesAvailableWidth(t *testing.T) {
 		{"no room", "too long", "", 0.5},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := ellipsizeSingleLine(measurer, test.value, style, test.width); got != test.want {
+			if got, truncated := ellipsizeSingleLine(measurer, test.value, style, test.width); got != test.want || truncated != (test.want != test.value) {
 				t.Fatalf("ellipsized text = %q, want %q", got, test.want)
 			}
 		})
@@ -272,7 +272,7 @@ func TestHardEllipsisUsesAvailableWidth(t *testing.T) {
 			t.Fatalf("hard-ellipsized text rendering with precomputed=%t: %v", layout != nil, err)
 		}
 	}
-	if normal := wrapTextLines(measurer, value, style, 16, 1); len(normal) != 1 || normal[0] != "error:…" {
+	if normal, _ := wrapTextLines(measurer, value, style, 16, 1); len(normal) != 1 || normal[0] != "error:…" {
 		t.Fatalf("word-wrapped text changed: %v", normal)
 	}
 }

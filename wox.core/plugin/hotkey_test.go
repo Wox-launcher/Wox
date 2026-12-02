@@ -88,7 +88,7 @@ func TestDeclarativeHotkeyLifecycle(t *testing.T) {
 	}
 	fail = true
 	persisted := false
-	if err := a.applyHotkeys(ctx, "record", "ctrl+alt+d", func() error { persisted = true; return nil }); err == nil || persisted {
+	if err := a.applyHotkeys(ctx, map[string]string{"record": "ctrl+alt+d"}, func() error { persisted = true; return nil }); err == nil || persisted {
 		t.Fatal("failed change persisted")
 	}
 	// A synced invalid value must disable stale bindings without losing the subscriber.
@@ -159,17 +159,17 @@ func TestGlobalHotkeyTableIdentity(t *testing.T) {
 	p := &hotkeySettingsPlugin{values: map[string]string{"legacy": "invalid", "actions": `[{"id":"a","key":"hold:right_alt"},{"key":"invalid","disabled":true}]`}}
 	table := &definition.PluginSettingValueTable{Key: "actions", HotkeyDisabledField: "disabled", Columns: []definition.PluginSettingValueTableColumn{{Key: "key", Type: definition.PluginSettingValueTableColumnTypeHotkey, Scope: definition.HotkeyScopeGlobal}}}
 	a := NewAPI(&Instance{Plugin: p, Metadata: Metadata{SettingDefinitions: []definition.PluginSettingDefinitionItem{{Value: &definition.PluginSettingValueHotkey{Key: "legacy"}}, {Value: table}}}}).(*APIImpl)
-	bindings, err := a.collectHotkeys(t.Context(), "", "")
+	bindings, err := a.collectHotkeys(t.Context(), nil)
 	if err != nil || len(bindings) != 1 || bindings[0].event.ItemID != "a" || bindings[0].event.ColumnKey != "key" {
 		t.Fatalf("bindings=%+v err=%v", bindings, err)
 	}
 	for _, raw := range []string{`[{"key":"ctrl+d"}]`, `[{"id":"a","key":"ctrl+d"},{"id":"a","key":"ctrl+e"}]`, `[{"id":"a","key":42}]`} {
-		if _, err := a.collectHotkeys(t.Context(), "actions", raw); err == nil {
+		if _, err := a.collectHotkeys(t.Context(), map[string]string{"actions": raw}); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
 	table.Columns[0].AllowedHotkeyKinds = []string{"normalCombo"}
-	if _, err := a.collectHotkeys(t.Context(), "", ""); err == nil {
+	if _, err := a.collectHotkeys(t.Context(), nil); err == nil {
 		t.Fatal("allowed kinds ignored")
 	}
 }
@@ -205,7 +205,7 @@ func TestHotkeyChangeKeepsUnchangedBinding(t *testing.T) {
 	held := entries[0]
 	held.OnHoldTransition(utilhotkey.HoldTransition{Started: true})
 	start := <-events
-	if err := a.applyHotkeys(t.Context(), "second", "ctrl+f11", nil); err != nil {
+	if err := a.applyHotkeys(t.Context(), map[string]string{"second": "ctrl+f11"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	held.OnHoldTransition(utilhotkey.HoldTransition{Reason: utilhotkey.HoldEndReleased})

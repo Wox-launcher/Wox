@@ -557,3 +557,25 @@ its query cache is released, or the plugin unloads. Start background work in
 tasks that ignore the signal. Hooks must not block: asynchronous work should
 check the signal before starting and after awaiting. Each `asPreview()` owns
 its own hooks and must be used for only one result.
+
+## Durable plugin records and files
+
+`GetSetting(ctx, key)` and `SetSetting(ctx, option)` continue to work for individual keys.
+`ListSettings(ctx, { Prefix, Cursor, Limit })` returns the calling plugin's stored
+`Items` in key order. The default page size is 100 and the maximum is 1000.
+Pass the returned `NextCursor` unchanged until it is empty. Metadata defaults
+are excluded. Concurrent changes can appear between pages.
+
+`SetSettings(ctx, { Items })` commits related writes, deletes and their sync log
+entries in one local transaction. Each item has a `Key` and may supply `Value`,
+`Delete`, `IsLocal` or `PlatformSpecific`. Use `ExpectedValue` to compare the
+stored string, including an empty string, or `ExpectMissing` to create only when
+absent. A failed comparison returns `Success: false` and `ConflictKey` and rolls
+back every item. Cloud Sync still resolves changes independently by key.
+
+`GetDataFolder(ctx, {})` returns `{ Success, Path, ErrMsg }`. Files live under
+`<active Wox user data>/plugin-data/<plugin ID>/`, across plugin upgrades.
+Wox Cloud Sync currently synchronizes eligible setting records. Attachment bytes
+in this folder stay on the device.
+
+`MatchStrings(ctx, {Query, Candidates})` scores candidates in input order using the launcher fuzzy matcher and the user’s pinyin setting. Each result contains a match flag and a numeric score.

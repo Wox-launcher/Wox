@@ -33,7 +33,6 @@ type woxSnapshot struct {
 	WebSearches               []webSearchRow
 	Favorites                 []favoriteRow
 	OccupiedKeywords          map[string]struct{}
-	Notes                     []noteRow
 	Snippets                  []snippetRow
 	ClipboardTexts            map[string]clipboardHit
 	ClipboardImages           map[string]clipboardHit
@@ -86,14 +85,6 @@ type favoriteRow struct {
 	Path string
 }
 
-type noteRow struct {
-	Title       string
-	Body        string
-	Fingerprint string
-	SourceID    string
-	Deleted     bool
-}
-
 type snippetRow struct {
 	Title       string
 	Text        string
@@ -138,7 +129,7 @@ func buildMapped(payload Payload, current woxSnapshot) mappedExport {
 	mapped.hotkeys = mapHotkeyRows(payload, current, claimed)
 	mapped.queries = mapQueryRows(payload, current, claimed)
 	mapped.snippets = mapSnippetRows(payload, current)
-	mapped.notes = mapNoteRows(payload, current)
+	mapped.notes = mapNoteRows(payload)
 	mapped.clipboard, mapped.summary = mapClipboardRows(payload, current)
 	mapped.clipboardSettings = append(mapClipboardSettings(payload, current), mapIgnoredClipboardApps(payload, desktopApplications(), current)...)
 	return mapped

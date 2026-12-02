@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"wox/common"
 	"wox/plugin"
 	"wox/plugin/plugintest"
 	"wox/util/filesearch"
@@ -11,6 +12,14 @@ import (
 
 type fileSearchToolbarTestAPI struct {
 	plugintest.StubAPI
+	notesReady bool
+}
+
+func (a fileSearchToolbarTestAPI) GetPluginInfo(_ context.Context, option plugin.GetPluginInfoOption) plugin.GetPluginInfoResult {
+	if option.PluginId == common.NotesPluginID && a.notesReady {
+		return plugin.GetPluginInfoResult{PluginId: common.NotesPluginID, Installed: true, Enabled: true, Ready: true}
+	}
+	return plugin.GetPluginInfoResult{}
 }
 
 type fullProgressToolbarAPI struct {
@@ -118,11 +127,20 @@ func TestNewFullIndexReplacesCompletionHold(t *testing.T) {
 }
 
 func TestFileSearchResultActionsIncludeNotesAndShell(t *testing.T) {
-	plugin := &FileSearchPlugin{api: fileSearchToolbarTestAPI{}}
-	actions := plugin.buildFileSearchResultActions(context.Background(), filesearch.SearchResult{
+	item := filesearch.SearchResult{
 		Path:  `/Users/demo/main.go`,
 		IsDir: false,
-	}, false)
+	}
+
+	withoutNotes := (&FileSearchPlugin{api: fileSearchToolbarTestAPI{}}).buildFileSearchResultActions(context.Background(), item, false)
+	for _, action := range withoutNotes {
+		if action.Name == "i18n:plugin_notes_action_save" {
+			t.Fatalf("unexpected notes action when Notes is unavailable: %#v", withoutNotes)
+		}
+	}
+
+	plugin := &FileSearchPlugin{api: fileSearchToolbarTestAPI{notesReady: true}}
+	actions := plugin.buildFileSearchResultActions(context.Background(), item, false)
 
 	want := map[string]bool{
 		"i18n:plugin_file_copy_path":            false,

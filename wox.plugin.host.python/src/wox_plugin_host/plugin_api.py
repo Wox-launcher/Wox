@@ -58,6 +58,16 @@ from wox_plugin import (
     RegisterPluginToolResult,
     UnregisterPluginToolOption,
     UnregisterPluginToolResult,
+    ListSettingsOption,
+    ListSettingsResult,
+    SetSettingsOption,
+    SetSettingsResult,
+    MatchStringsOption,
+    MatchStringsResult,
+    StringMatch,
+    GetDataFolderOption,
+    GetDataFolderResult,
+    StoredPluginSetting,
     SetSettingOption,
     SetSettingResult,
     ShowToastMsgOption,
@@ -324,6 +334,31 @@ class PluginAPI(PublicAPI):
             "SaveSetting",
             {"key": key, "value": value, "isPlatformSpecific": is_platform_specific},
         )
+
+    async def list_settings(self, ctx: Context, option: ListSettingsOption) -> ListSettingsResult:
+        payload = {"Prefix": option.prefix, "Cursor": option.cursor, "Limit": option.limit}
+        result = await self.invoke_method(ctx, "ListSettings", {"option": json.dumps(payload)})
+        return ListSettingsResult(
+            success=result["Success"],
+            items=[StoredPluginSetting(row["Key"], row["Value"], row["IsLocal"]) for row in result.get("Items") or []],
+            next_cursor=result["NextCursor"],
+            errmsg=result["ErrMsg"],
+        )
+
+    async def set_settings(self, ctx: Context, option: SetSettingsOption) -> SetSettingsResult:
+        payload = {"Items": [edit.to_dict() for edit in option.items]}
+        result = await self.invoke_method(ctx, "SetSettings", {"option": json.dumps(payload)})
+        return SetSettingsResult(success=result["Success"], conflict_key=result["ConflictKey"], errmsg=result["ErrMsg"])
+
+    async def match_strings(self, ctx: Context, option: MatchStringsOption) -> MatchStringsResult:
+        result = await self.invoke_method(
+            ctx, "MatchStrings", {"option": json.dumps({"Query": option.query, "Candidates": option.candidates})}
+        )
+        return MatchStringsResult(matches=[StringMatch(m["Matched"], m["Score"]) for m in result["Matches"]])
+
+    async def get_data_folder(self, ctx: Context, option: GetDataFolderOption) -> GetDataFolderResult:
+        result = await self.invoke_method(ctx, "GetDataFolder", {"option": "{}"})
+        return GetDataFolderResult(success=result["Success"], path=result["Path"], errmsg=result["ErrMsg"])
 
     async def set_setting(self, ctx: Context, option: SetSettingOption) -> SetSettingResult:
         """Save a setting value with explicit persistence options."""

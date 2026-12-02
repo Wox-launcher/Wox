@@ -220,6 +220,16 @@ type API interface {
 	// since Wox v2.4.0.
 	SetSetting(ctx context.Context, option SetSettingOption) SetSettingResult
 
+	// ListSettings enumerates stored keys owned by this plugin, in key order.
+	ListSettings(ctx context.Context, option ListSettingsOption) ListSettingsResult
+	// SetSettings applies a conditional batch of local writes and their sync logs atomically.
+	SetSettings(ctx context.Context, option SetSettingsOption) SetSettingsResult
+	// MatchStrings scores candidates using the launcher search preferences.
+	MatchStrings(ctx context.Context, option MatchStringsOption) MatchStringsResult
+
+	// GetDataFolder creates the plugin's persistent directory under the active user-data root.
+	GetDataFolder(ctx context.Context, option GetDataFolderOption) GetDataFolderResult
+
 	// OnSettingChanged registers a callback for plugin setting changes.
 	OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string))
 

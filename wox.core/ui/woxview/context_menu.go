@@ -13,10 +13,11 @@ import (
 
 // ContextMenuItem declares a local popup action with an optional catalog icon.
 type ContextMenuItem struct {
-	Label    string   `json:"label"`
-	Icon     string   `json:"icon,omitempty"`
-	OnPress  *Handler `json:"onPress"`
-	Disabled bool     `json:"disabled,omitempty"`
+	Label     string   `json:"label"`
+	Icon      string   `json:"icon,omitempty"`
+	IconColor *Color   `json:"iconColor,omitempty"`
+	OnPress   *Handler `json:"onPress"`
+	Disabled  bool     `json:"disabled,omitempty"`
 }
 
 // validateCommon checks shared props independently of each component's own prepare method.
@@ -42,11 +43,12 @@ func (p CommonProps) validateCommon() error {
 }
 
 type contextMenuConfig struct {
-	owner  widget.Key
-	items  []component.MenuItem
-	source []ContextMenuItem
-	theme  component.ControlTheme
-	child  widget.Widget
+	primary func(func()) widget.Widget
+	owner   widget.Key
+	items   []component.MenuItem
+	source  []ContextMenuItem
+	theme   component.ControlTheme
+	child   widget.Widget
 }
 
 type contextMenuState struct {
@@ -58,10 +60,20 @@ type contextMenuState struct {
 
 // contextMenu retains popup lifecycle under its owning node and compiles translated labels.
 func (b *builder) contextMenu(id string, items []ContextMenuItem, child widget.Widget) widget.Widget {
+	return b.menuTrigger(id, items, child, nil)
+}
+
+// menuTrigger shares popup selection, anchoring and keyboard navigation with context menus.
+func (b *builder) menuTrigger(id string, items []ContextMenuItem, child widget.Widget, primary func(func()) widget.Widget) widget.Widget {
 	owner := widget.Key(id + "/context-menu")
-	c := contextMenuConfig{owner: owner, source: items, theme: b.theme(), child: child}
+	c := contextMenuConfig{primary: primary, owner: owner, source: items, theme: b.theme(), child: child}
 	for i, item := range items {
-		c.items = append(c.items, component.MenuItem{ID: fmt.Sprintf("%s/item:%d", owner, i), Label: b.translate(item.Label), Icon: item.Icon, Disabled: item.Disabled, OnSelect: b.tap(item.OnPress)})
+		row := component.MenuItem{ID: fmt.Sprintf("%s/item:%d", owner, i), Label: b.translate(item.Label), Icon: item.Icon, Disabled: item.Disabled, OnSelect: b.tap(item.OnPress)}
+		if item.IconColor != nil {
+			color := item.IconColor.resolve(c.theme, c.theme.Text)
+			row.IconColor = &color
+		}
+		c.items = append(c.items, row)
 	}
 	return widget.Stateful{Key: owner, Type: (*contextMenuState)(nil), Widget: c, CreateState: func() widget.State { return &contextMenuState{} }}
 }
@@ -108,7 +120,7 @@ func (s *contextMenuState) show(ctx widget.StateContext, c contextMenuConfig) {
 		}
 	}
 	s.token = ctx.SetHostOverlay(c.owner, component.WoxPopupMenu(component.PopupMenuProps{
-		MenuListProps: component.MenuListProps{ID: string(c.owner) + "/menu", Items: items, Width: c.theme.Scaled(240), Theme: c.theme}, Anchor: s.anchor, OnDismiss: dismiss,
+		MenuListProps: component.MenuListProps{ID: string(c.owner) + "/menu", Items: items, Theme: c.theme}, Anchor: s.anchor, OnDismiss: dismiss,
 	}))
 }
 
@@ -127,5 +139,14 @@ func (s *contextMenuState) Build(ctx widget.StateContext, value any) widget.Widg
 			s.show(ctx, c)
 		}
 	})
+	if c.primary != nil {
+		key := widget.Key(string(c.owner) + "/anchor")
+		c.child = widget.Target{Key: key, Child: c.primary(func() {
+			if bounds, ok := ctx.HostBoundsForKey(key); ok {
+				s.anchor = bounds
+				s.show(ctx, c)
+			}
+		})}
+	}
 	return widget.Gesture{ID: string(c.owner), ObserveDescendants: true, OnSecondaryTapDown: func(p ui.Point) { s.anchor = ui.Rect{X: p.X, Y: p.Y}; s.show(ctx, c) }, Child: widget.Container{Child: c.child}}
 }

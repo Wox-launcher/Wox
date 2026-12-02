@@ -75,7 +75,7 @@ func TestFixedReadOnlyViewportDoesNotFollowCaret(t *testing.T) {
 		t.Fatal("read-only selection scrolled text away from overlays")
 	}
 	state := s.controller.State()
-	caret := textFieldCursorRect(state, p.Style, nil, 8, 21, 0, ui.Rect{Width: 90, Height: 21}, true, p.Measurer)
+	caret := textFieldCursorRect(state, p.Style, nil, 8, 21, 0, ui.Rect{Width: 90, Height: 21}, true, p.Measurer, textFieldWrap{})
 	if caret.X < 0 || caret.X > 90 {
 		t.Fatalf("wrapped one-line viewport scrolled horizontally: %+v", caret)
 	}

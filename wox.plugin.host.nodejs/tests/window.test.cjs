@@ -41,6 +41,7 @@ test("window instances route operations and early events through RPC", async () 
   rpc.pluginInstances.set("window-owner", { API: api })
   const fired = [],
     calls = []
+  const bounds = { X: -16, Y: 4, Width: 400, Height: 300, DisplayID: "left" }
   let callbackID
   api.invokeMethod = async (_ctx, method, params) => {
     const option = JSON.parse(params.option)
@@ -56,6 +57,8 @@ test("window instances route operations and early events through RPC", async () 
       )
       return { Success: true, WindowID: "native-1" }
     }
+    if (method === "WindowGetBounds") return { Success: true, Bounds: bounds, RestoreBounds: { ...bounds, Width: 300 } }
+    if (method === "WindowSaveFile") return { Success: true, Cancelled: false, Path: "/tmp/Résumé.md" }
     return { Success: true }
   }
   const tree = JSON.stringify({ version: 1, root: { type: "text", props: { text: "hello" } } })
@@ -68,7 +71,14 @@ test("window instances route operations and early events through RPC", async () 
   assert.equal(created.Window.ID, "native-1")
   await created.Window.Show(context(), {})
   await created.Window.Hide(context(), {})
-  await created.Window.SetOptions(context(), { Topmost: false, OffsetY: 0 })
+  const geometry = await created.Window.GetBounds(context(), {})
+  assert.deepEqual(geometry.Bounds, bounds)
+  assert.deepEqual(geometry.RestoreBounds, { ...bounds, Width: 300 })
+  await created.Window.SetOptions(context(), { Topmost: false, OffsetY: 0, Bounds: bounds })
+  assert.deepEqual(calls.at(-1).option.Bounds, bounds)
+  const save = { DefaultFileName: "Résumé.md", Extension: "md" }
+  assert.equal((await created.Window.SaveFile(context(), save)).Path, "/tmp/Résumé.md")
+  assert.deepEqual(calls.at(-1), { method: "WindowSaveFile", id: "native-1", option: save })
   await created.Window.Content.Set(context(), { Content: { Type: "woxview", Data: tree } })
   assert.deepEqual(calls.at(-1).option.Content, { Type: "woxview", Data: tree })
   assert.equal((await created.Window.Content.Update(context(), { Data: tree, DocumentID: "doc-1", Sequence: 7 })).Success, true)

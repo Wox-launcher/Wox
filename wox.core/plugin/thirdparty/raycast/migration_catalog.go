@@ -127,7 +127,7 @@ func snippetItems(rows []mappedSnippet) []migrate.Item {
 func noteItems(rows []mappedNote) []migrate.Item {
 	items := make([]migrate.Item, 0, len(rows))
 	for _, row := range rows {
-		if !row.selectable {
+		if !row.selectable && row.status != statusUnsupported {
 			continue
 		}
 		items = append(items, migrate.Item{

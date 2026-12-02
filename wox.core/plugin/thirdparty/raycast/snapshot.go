@@ -88,7 +88,6 @@ func readLiveSnapshot() woxSnapshot {
 	readWebSearchSnapshot(&snap)
 	readFileSearchSnapshot(&snap)
 	readFavoriteSnapshot(&snap)
-	readNotesSnapshot(&snap)
 	readSnippetsSnapshot(&snap)
 	readClipboardSnapshot(&snap)
 	readOverlapSnapshot(&snap)
@@ -222,28 +221,6 @@ func readFavoriteSnapshot(snap *woxSnapshot) {
 		return
 	}
 	snap.Favorites = rows
-}
-
-func readNotesSnapshot(snap *woxSnapshot) {
-	store := setting.NewPluginSettingStore(database.GetDB(), common.NotesPluginID)
-	values, err := store.ListByPrefix("note:")
-	if err != nil {
-		return
-	}
-	for _, raw := range values {
-		var record common.NoteRecord
-		if json.Unmarshal([]byte(raw), &record) != nil {
-			continue
-		}
-		title, body := snapshotNoteText(record)
-		snap.Notes = append(snap.Notes, noteRow{
-			Title: title, Body: body, Fingerprint: record.ImportFingerprint, Deleted: record.DeletedAt != 0,
-		})
-	}
-}
-
-func snapshotNoteText(record common.NoteRecord) (title, body string) {
-	return noteSnapshotText(record.Document)
 }
 
 func readClipboardSnapshot(snap *woxSnapshot) {

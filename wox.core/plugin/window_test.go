@@ -192,3 +192,8 @@ func TestWindowQueueOverflowReportsError(t *testing.T) {
 	}
 	_ = r.Window.Close(t.Context(), WindowCloseOption{})
 }
+
+func (d *testWindowDriver) GetBounds() (*WindowBounds, *WindowBounds, error) {
+	return &WindowBounds{Width: 400, Height: 300}, nil, nil
+}
+func (d *testWindowDriver) SaveFile(WindowSaveFileOption) (string, error) { return "", nil }
