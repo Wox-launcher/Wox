@@ -28,7 +28,8 @@ func Test008LauncherWebsearchWebviewDefaultPreview(t *testing.T) {
 	widthText := "640"
 	heightText := "520"
 
-	server, requests := startCountingWebSearchPreviewServer(t)
+	server, requestsFor := startCountingWebSearchPreviewServer(t)
+	requests := requestsFor("hello")
 	urls := server.URL + "/search?q=" + token
 	previewURL := server.URL + "/search?q=hello"
 

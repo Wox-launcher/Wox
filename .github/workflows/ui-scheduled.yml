@@ -35,6 +35,7 @@ jobs:
             libxtst-dev \
             libkeybinder-3.0-dev \
             libpipewire-0.3-dev \
+            xclip \
             xvfb \
             xauth
       - name: Setup Go
@@ -44,9 +45,9 @@ jobs:
           cache: false
       - name: Test UI contracts
         run: make test-go-ui-unit
-      - name: Test Linux window backend
+      - name: Test Linux window and clipboard backends
         working-directory: wox.core
-        run: GDK_BACKEND=x11 xvfb-run -a go test ./ui/runtime/internal/window
+        run: GDK_BACKEND=x11 xvfb-run -a go test ./ui/runtime/internal/window ./util/clipboard
       - name: Test WoxView and plugin window contracts
         working-directory: wox.core
         run: >-

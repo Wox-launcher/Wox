@@ -18,7 +18,14 @@ func processSoakCounters() (int64, int, error) {
 	if runtime.GOOS == "darwin" {
 		path = "/dev/fd"
 	}
-	files, err := os.ReadDir(path)
+	dir, err := os.Open(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer dir.Close()
+	// Only the descriptor names matter. On macOS a concurrent close can make
+	// ReadDir's per-entry metadata lookup on /dev/fd fail with EBADF.
+	files, err := dir.Readdirnames(-1)
 	if err != nil {
 		return 0, 0, err
 	}

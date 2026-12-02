@@ -11,7 +11,6 @@ import (
 
 	"wox/test/automationdriver"
 	"wox/test/smoke"
-	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
 
@@ -27,13 +26,9 @@ func Test001SettingDataLogLevel(t *testing.T) {
 		}
 
 		smoke.ShowLauncher(t, ctx, client)
-		debugOffset := currentLogSize(t, logPath)
-		runQueries(t, ctx, client, []string{"smoke-debug-one", "smoke-debug-two", "smoke-debug-three"})
-		debugLogs := waitForLog(t, ctx, logPath, debugOffset, func(logs string) bool {
-			return strings.Contains(logs, "smoke-debug-three") && strings.Contains(logs, "[DBG]")
-		})
-		if !strings.Contains(debugLogs, "[INF]") {
-			t.Fatalf("DEBUG query logs contain no INFO entry:\n%s", debugLogs)
+		debugLogs := logsForQuery(t, ctx, client, logPath, "smoke-debug-query")
+		if !strings.Contains(debugLogs, "[DBG]") || !strings.Contains(debugLogs, "[INF]") {
+			t.Fatal("DEBUG logging must record both DEBUG and INFO entries during the query")
 		}
 
 		if err := client.OpenSettings(ctx, "/data"); err != nil {
@@ -46,13 +41,9 @@ func Test001SettingDataLogLevel(t *testing.T) {
 		}
 
 		smoke.ShowLauncher(t, ctx, client)
-		infoOffset := currentLogSize(t, logPath)
-		runQueries(t, ctx, client, []string{"smoke-info-one", "smoke-info-two", "smoke-info-three"})
-		infoLogs := waitForLog(t, ctx, logPath, infoOffset, func(logs string) bool {
-			return strings.Contains(logs, "smoke-info-three") && strings.Contains(logs, "[INF]")
-		})
-		if strings.Contains(infoLogs, "[DBG]") {
-			t.Fatalf("INFO query logs unexpectedly contain DEBUG entries:\n%s", infoLogs)
+		infoLogs := logsForQuery(t, ctx, client, logPath, "smoke-info-query")
+		if !strings.Contains(infoLogs, "[INF]") || strings.Contains(infoLogs, "[DBG]") {
+			t.Fatal("INFO logging must record INFO entries and filter DEBUG entries during the query")
 		}
 	})
 }
@@ -84,41 +75,22 @@ func setLogLevel(t *testing.T, ctx context.Context, client *automationdriver.Cli
 	smoke.SelectSettingChoiceByLabel(t, ctx, client, "data-log-level", expected)
 }
 
-// runQueries drives several launcher changes and waits for the final input to reconcile.
-func runQueries(t *testing.T, ctx context.Context, client *automationdriver.Client, queries []string) {
-	t.Helper()
-	for _, query := range queries {
-		if err := client.Perform(ctx, "launcher.query.input", woxui.AccessibilityActionSetValue, query); err != nil {
-			t.Fatalf("enter query %q: %v", query, err)
-		}
-	}
-	want := queries[len(queries)-1]
-	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-		node, found := automationdriver.Find(snapshot, "launcher.query.input")
-		return found && node.Value == want
-	}); err != nil {
-		t.Fatalf("wait for query %q: %v", want, err)
-	}
-}
-
-func currentLogSize(t *testing.T, path string) int64 {
+// logsForQuery waits for the final result flush by ID because query text is private.
+func logsForQuery(t *testing.T, ctx context.Context, client *automationdriver.Client, path, query string) string {
 	t.Helper()
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("stat Wox log %q: %v", path, err)
 	}
-	return info.Size()
-}
-
-// waitForLog tails only entries written after offset until the expected query activity appears.
-func waitForLog(t *testing.T, ctx context.Context, path string, offset int64, matches func(string) bool) string {
-	t.Helper()
+	offset := info.Size()
+	smoke.SetLauncherQueryAndWaitComplete(t, ctx, client, query)
+	state, err := client.QueryState(ctx)
+	if err != nil || state.QueryText != query || state.QueryID == "" {
+		t.Fatalf("read completed query ID: state=%+v err=%v", state, err)
+	}
+	marker := "id=" + state.QueryID + ", result flushed (reason: done"
 	data := smoke.WaitForFile(t, ctx, path, func(data []byte) bool {
-		if int64(len(data)) >= offset {
-			logs := string(data[offset:])
-			return matches(logs)
-		}
-		return false
+		return int64(len(data)) >= offset && strings.Contains(string(data[offset:]), marker)
 	})
 	return string(data[offset:])
 }

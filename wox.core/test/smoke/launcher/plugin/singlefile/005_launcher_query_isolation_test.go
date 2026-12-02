@@ -4,12 +4,10 @@ package singlefile
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
-	"wox/resource"
 	"wox/test/automationdriver"
 	"wox/test/smoke"
 	woxui "wox/ui/runtime"
@@ -56,21 +54,20 @@ func Test005LauncherQueryIsolation(t *testing.T) {
 		if _, found := resultByLabel(snapshot, "Started 3, canceled 3"); !found {
 			t.Fatalf("unexpected Node activity after the circuit opened: %+v", launcherResults(snapshot))
 		}
-		snapshot = smoke.SetLauncherQueryAndWaitComplete(t, ctx, client, "phase2slow wait")
-		for _, lang := range []string{"en_US", "zh_CN"} {
-			data, err := resource.GetLangJson(ctx, lang)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var catalog map[string]string
-			if err := json.Unmarshal(data, &catalog); err != nil {
-				t.Fatal(err)
-			}
-			if _, found := resultByLabel(snapshot, catalog["plugin_manager_query_timeout"]); found {
-				return
-			}
+		const query = "phase2slow wait"
+		title := smoke.LocalizedText(t, ctx, client, "plugin_manager_query_timeout")
+		if err := client.Perform(ctx, "launcher.query.input", woxui.AccessibilityActionSetValue, query); err != nil {
+			t.Fatal(err)
 		}
-		t.Fatalf("explicit timeout did not produce a result: %+v", launcherResults(snapshot))
+		// A targeted plugin has ten seconds to respond before Wox publishes the timeout result.
+		if _, err := client.WaitForReasonWithTimeout(ctx, 20*time.Second, func(snapshot woxwidget.AutomationSnapshot) (bool, string) {
+			input, _ := automationdriver.Find(snapshot, "launcher.query.input")
+			results, _ := automationdriver.Find(snapshot, "launcher.results")
+			_, found := resultByLabel(snapshot, title)
+			return input.Value == query && results.Value == "complete" && found, fmt.Sprintf("results=%q, timeout result present=%t", results.Value, found)
+		}); err != nil {
+			t.Fatalf("wait for explicit plugin timeout: %v", err)
+		}
 	})
 }
 
@@ -92,13 +89,13 @@ module.exports.plugin = {
   async query(ctx, query) {
     if ((query.IsGlobalQuery() && /^100\+\d+$/.test(query.RawQuery)) || query.RawQuery === "phase2slow wait") {
       started++
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(resolve, 10000)
-        ctx.Signal?.addEventListener("abort", () => {
+      await new Promise((_, reject) => {
+        const onAbort = () => {
           canceled++
-          clearTimeout(timer)
           reject(ctx.Signal.reason)
-        }, { once: true })
+        }
+        if (ctx.Signal.aborted) onAbort()
+        else ctx.Signal.addEventListener("abort", onAbort, { once: true })
       })
     }
     if (query.IsGlobalQuery()) return { Results: [] }

@@ -31,7 +31,8 @@ const autoThemeSmokeNamePrefix = "SmokeAuto-"
 func Test006SettingUIAutoTheme(t *testing.T) {
 	smoke.Case(t, func(ctx context.Context, client *automationdriver.Client) {
 		previousThemeID := persistedThemeID(t)
-		name := fmt.Sprintf("%s%d", autoThemeSmokeNamePrefix, time.Now().UnixNano()%1_000_000_000)
+		// A long title exercises the space left by the version and the applied, edit, and uninstall actions.
+		name := fmt.Sprintf("%sLight and dark themes for my workspace %d", autoThemeSmokeNamePrefix, time.Now().UnixNano())
 		openInstalledThemes(t, ctx, client)
 
 		if err := client.Perform(ctx, "theme-create-auto", woxui.AccessibilityActionActivate, ""); err != nil {
