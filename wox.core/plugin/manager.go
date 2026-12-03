@@ -2159,6 +2159,10 @@ func (m *Manager) ExecuteAction(ctx context.Context, sessionId string, queryId s
 		ContextData:    actionCache.ContextData,
 	})
 
+	// A foreign callback has no producer-owned restore context to write into MRU.
+	if actionCache.IsInjectedAction {
+		return nil
+	}
 	util.Go(actionCtx, fmt.Sprintf("[%s] post execute action", resultCache.PluginInstance.GetName(actionCtx)), func() {
 		m.postExecuteAction(actionCtx, resultCache, actionId, actionCache.ContextData)
 	})
@@ -2205,6 +2209,10 @@ func (m *Manager) SubmitFormAction(ctx context.Context, sessionId string, queryI
 		Values: values,
 	})
 
+	// A foreign callback has no producer-owned restore context to write into MRU.
+	if actionCache.IsInjectedAction {
+		return nil
+	}
 	util.Go(actionCtx, fmt.Sprintf("[%s] post execute action", resultCache.PluginInstance.GetName(actionCtx)), func() {
 		m.postExecuteAction(actionCtx, resultCache, actionId, actionCache.ContextData)
 	})

@@ -647,7 +647,10 @@ func (w *Window) SaveFile(options SaveFileOptions) (string, error) {
 		return "", errors.New("window is not initialized")
 	}
 	options.Title = strings.TrimSpace(options.Title)
-	options.DefaultFileName = filepath.Base(strings.TrimSpace(options.DefaultFileName))
+	options.DefaultFileName = strings.TrimSpace(options.DefaultFileName)
+	if options.DefaultFileName != "" {
+		options.DefaultFileName = filepath.Base(options.DefaultFileName)
+	}
 	options.Extension = strings.TrimPrefix(strings.TrimSpace(options.Extension), ".")
 	return w.native.saveFile(options)
 }

@@ -21,7 +21,6 @@ func TestFolderActionsExposeStableIDs(t *testing.T) {
 		folderEnterActionID,
 		folderCopyPathActionID,
 		folderCopyNameActionID,
-		folderExecuteCommandHereActionID,
 		"add_folder_favorite",
 		folderToggleHiddenFilesActionID,
 	})
@@ -33,7 +32,6 @@ func TestFolderActionsExposeStableIDs(t *testing.T) {
 		folderOpenContainingFolderActionID,
 		folderCopyPathActionID,
 		folderCopyNameActionID,
-		folderExecuteCommandHereActionID,
 		folderToggleHiddenFilesActionID,
 	})
 
@@ -43,7 +41,6 @@ func TestFolderActionsExposeStableIDs(t *testing.T) {
 		folderEnterActionID,
 		folderCopyPathActionID,
 		folderCopyNameActionID,
-		folderExecuteCommandHereActionID,
 		"edit_folder_favorite",
 		"delete_folder_favorite",
 		folderToggleHiddenFilesActionID,
@@ -56,7 +53,6 @@ func TestFolderActionsExposeStableIDs(t *testing.T) {
 		folderOpenContainingFolderActionID,
 		folderCopyPathActionID,
 		folderCopyNameActionID,
-		folderExecuteCommandHereActionID,
 		"edit_folder_favorite",
 		"delete_folder_favorite",
 		folderToggleHiddenFilesActionID,
@@ -417,7 +413,6 @@ func TestFolderQueryFindsFileAndFolderFavorites(t *testing.T) {
 		folderOpenContainingFolderActionID,
 		folderCopyPathActionID,
 		folderCopyNameActionID,
-		folderExecuteCommandHereActionID,
 		"edit_folder_favorite",
 		"delete_folder_favorite",
 		folderToggleHiddenFilesActionID,

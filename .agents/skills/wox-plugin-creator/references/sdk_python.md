@@ -52,6 +52,7 @@ class Result:
     icon: WoxImage
     sub_title: str = "" # Supports "i18n:key" prefix
     actions: List[ResultAction] = []
+    payloads: list[QueryResultPayload] = []
     score: float = 0.0
     context_data: Any = None
 
@@ -121,7 +122,52 @@ Prefer these APIs for user settings. A normal write syncs across machines throug
 - `update_result(ctx, result: UpdatableResult)`: Update one visible result in place. Keep the same id. See `SKILL.md`.
 - `push_results(ctx, query, results)`: Append results for the original query. The return value tells you whether Wox accepted the batch. See [query lifetimes and cancellation](query_lifecycle.md).
 - `refresh_query(ctx, param)`: Re-run the current query. Use only when rows must be added or removed. See `SKILL.md`.
-- `get_updatable_result(ctx, result_id)`: Get current result state.
+- `get_updatable_result(ctx, result_id)`: Get your plugin’s editable row, including its payloads and native actions.
+
+### Cross-plugin result actions
+
+A producer can return this text row from `query` and MRU restore. Use the original text as the payload when the visible title is abbreviated.
+
+```python
+from wox_plugin import QueryResultPayload, Result, ResultPayloadType, WoxImage
+
+def excerpt(record_id: str, title: str, text: str) -> Result:
+    return Result(
+        title=title,
+        icon=WoxImage.new_emoji("📄"),
+        identity_key=record_id,
+        payloads=[QueryResultPayload(type=ResultPayloadType.TEXT, text=text)],
+    )
+```
+
+In a separate consumer, call `await register_quote_action(ctx, params.api)` during `init`. Define `copy_as_quote` and `line_prefix` in the consumer’s translations. On form submission this action copies the text with the user's chosen prefix on each line.
+
+```python
+from wox_plugin import (
+    Context, CopyParams, CopyType, PublicAPI, RegisterResultActionOption,
+    ResultActionDescriptor, ResultActionMatcher, ResultFormActionContext,
+    ResultPayloadType, create_textbox_setting,
+)
+
+async def register_quote_action(ctx: Context, api: PublicAPI) -> None:
+    async def submit(action_ctx: Context, subject: ResultFormActionContext) -> None:
+        prefix = subject.values["prefix"]
+        quoted = "\n".join(prefix + line for line in subject.payload.text.splitlines())
+        await api.copy(action_ctx, CopyParams(type=CopyType.TEXT, text=quoted))
+
+    result = await api.register_result_action(ctx, RegisterResultActionOption(
+        action=ResultActionDescriptor(
+            id="copy_as_quote", name="i18n:copy_as_quote", type="form",
+            matcher=ResultActionMatcher(types=[ResultPayloadType.TEXT]),
+            form=[create_textbox_setting("prefix", "i18n:line_prefix", default_value="> ")],
+        ),
+        on_submit=submit,
+    ))
+    if not result.success:
+        raise RuntimeError(result.err_msg)
+```
+
+For an execute action, supply `handler` and omit the form fields. The handler receives `ResultActionContext` with `payload` and `source`. To withdraw the action, pass `UnregisterResultActionOption(id="copy_as_quote")` to `await api.unregister_result_action(ctx, option)`. Packaged and single-file Python plugins use the same SDK models. [Matching, ownership and lifecycle](result_actions.md)
 
 ### Plugin Tools
 

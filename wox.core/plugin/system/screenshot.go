@@ -19,7 +19,6 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	chatplugin "wox/plugin/system/chat"
-	notesplugin "wox/plugin/system/notes"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
@@ -835,6 +834,7 @@ func (p *ScreenshotPlugin) screenshotHistoryResult(item screenshotHistoryItem) p
 	}
 
 	result := plugin.QueryResult{
+		Payloads:          []plugin.QueryResultPayload{{Type: plugin.ResultPayloadImage, Path: item.path, Title: item.fileName}},
 		Title:             item.fileName,
 		SubTitle:          util.FormatTimestamp(item.timestamp),
 		IdentityKey:       item.path,
@@ -884,7 +884,6 @@ func (p *ScreenshotPlugin) screenshotHistoryResult(item screenshotHistoryItem) p
 					}
 				},
 			},
-			notesplugin.CreateNoteAction(p.api, "", "", item.path),
 		},
 	}
 	if ocrText := strings.TrimSpace(item.ocrText); ocrText != "" {

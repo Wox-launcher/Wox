@@ -280,6 +280,7 @@ type resultAction struct {
 	ShowInToolbar          bool              `json:"ShowInToolbar"`
 	Hotkey                 string            `json:"Hotkey"`
 	Form                   []formDefinition  `json:"Form"`
+	IsInjectedAction       bool              `json:"IsInjectedAction"`
 	IsSystemAction         bool              `json:"IsSystemAction"`
 	Tail                   string            `json:"Tail"`
 	TailIcon               woxImage          `json:"TailIcon"`
@@ -450,7 +451,6 @@ type App struct {
 	conflicts    triggerConflictController
 	quickSelect  quickSelectController
 	previews     previewController
-	notes        notesController
 	forms        formActionController
 	formTables   formTableController
 	// hotkeyRecording is shared by Settings, onboarding and launcher forms; only one field records at a time.
@@ -611,7 +611,6 @@ func newApp(isDev bool, services contract.Services, windows *woxui.WindowManager
 			mdDocs:         map[string]woxcomponent.MarkdownDocument{},
 			previewLayouts: map[string]*textLayoutCache{},
 		},
-		notes: notesController{noteWindows: map[string]*notesWindowController{}},
 		show: showAppParams{
 			WindowWidth:    defaultWidth,
 			MaxResultCount: defaultMaxResult,
@@ -2398,7 +2397,7 @@ func (a *App) activateResult(index int) {
 	var entry actionPanelEntry
 	found := false
 	for _, candidate := range entries {
-		if candidate.Source == actionPanelSourceLocal {
+		if candidate.Source == actionPanelSourceLocal || candidate.IsInjectedAction {
 			continue
 		}
 		if !found {

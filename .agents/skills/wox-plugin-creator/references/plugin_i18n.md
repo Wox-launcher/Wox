@@ -101,6 +101,8 @@ message = raw.format("World")
 
 The easiest way to specific localized strings is using the `i18n:` prefix. Wox will automatically translate these strings before displaying them in the UI.
 
+For a [cross-plugin result action](result_actions.md), put the action name and form field labels and tooltips in the registering plugin’s catalog. Wox resolves them there even when another plugin produced the selected row.
+
 ### 1. In `plugin.json` (Manifest)
 
 Use this for static metadata like Name and Description.

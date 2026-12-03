@@ -142,6 +142,7 @@ func (c constraints) constrainNode(result *node) *node {
 }
 
 type node struct {
+	dragRegion          *DragRegion
 	id                  woxui.AccessibilityNodeID
 	key                 Key
 	kind                string
@@ -168,6 +169,7 @@ type node struct {
 	fadeRight           float32
 	fadeRightInset      float32
 	clip                bool
+	textTruncated       bool
 	opacity             *float32
 	transform           *woxui.AffineTransform
 	paintMatrix         woxui.AffineTransform
@@ -201,7 +203,7 @@ func (n *node) hitTestAt(point woxui.Point, origin woxui.Point) *node {
 			return hit
 		}
 	}
-	if n.gesture != nil {
+	if n.gesture != nil || n.dragRegion != nil {
 		return n
 	}
 	// Modal scopes are opaque pointer surfaces. Returning the scope for an otherwise
@@ -1276,6 +1278,7 @@ type TextBlockLayout struct {
 	LineHeight         float32
 	ConstraintWidth    float32
 	HasConstraintWidth bool
+	Truncated          bool
 }
 
 // ImageFit controls how an image preserves its aspect ratio inside its bounds.
@@ -1410,7 +1413,8 @@ func (w TextBlock) layout(ctx context, available constraints) *node {
 	}
 	buildLayout := func() TextBlockLayout {
 		if w.HardEllipsis && maxLines == 1 {
-			return TextBlockLayout{Lines: []string{ellipsizeSingleLine(ctx.window, w.Value, w.Style, width)}, Size: woxui.Size{Width: width, Height: lineHeight}, LineHeight: lineHeight, ConstraintWidth: width, HasConstraintWidth: true}
+			line, truncated := ellipsizeSingleLine(ctx.window, w.Value, w.Style, width)
+			return TextBlockLayout{Lines: []string{line}, Truncated: truncated, Size: woxui.Size{Width: width, Height: lineHeight}, LineHeight: lineHeight, ConstraintWidth: width, HasConstraintWidth: true}
 		}
 		return layoutTextBlock(ctx.window, w.Value, w.Style, width, maxLines, lineHeight)
 	}
@@ -1439,7 +1443,8 @@ func (w TextBlock) layout(ctx context, available constraints) *node {
 	height = available.constrainHeight(height)
 	window := ctx.window
 	return &node{
-		bounds: woxui.Rect{Width: width, Height: height},
+		textTruncated: textLayout.Truncated,
+		bounds:        woxui.Rect{Width: width, Height: height},
 		paint: func(displayList *woxui.DisplayList, bounds woxui.Rect) {
 			start := 0
 			end := len(textLayout.Lines)
@@ -1486,16 +1491,16 @@ func (w TextBlock) layout(ctx context, available constraints) *node {
 }
 
 // ellipsizeSingleLine fills the available width without splitting a grapheme.
-func ellipsizeSingleLine(window textMeasurer, value string, style woxui.TextStyle, width float32) string {
+func ellipsizeSingleLine(window textMeasurer, value string, style woxui.TextStyle, width float32) (string, bool) {
 	value = strings.ReplaceAll(strings.ReplaceAll(value, "\r\n", "\n"), "\r", "\n")
 	line, _, hasNextLine := strings.Cut(value, "\n")
 	metrics, _ := window.MeasureText(line, style)
 	if !hasNextLine && metrics.Size.Width <= width {
-		return line
+		return line, false
 	}
 	ellipsis, _ := window.MeasureText("…", style)
 	if ellipsis.Size.Width > width {
-		return ""
+		return "", true
 	}
 	runes := []rune(line)
 	spans := woxui.GraphemeSpans(line)
@@ -1510,9 +1515,9 @@ func ellipsizeSingleLine(window textMeasurer, value string, style woxui.TextStyl
 		}
 	}
 	if low == 0 {
-		return "…"
+		return "…", true
 	}
-	return strings.TrimRightFunc(string(runes[:spans[low-1].End]), unicode.IsSpace) + "…"
+	return strings.TrimRightFunc(string(runes[:spans[low-1].End]), unicode.IsSpace) + "…", true
 }
 
 // alignedTextLineBounds places a measured line box inside an authored slot.
@@ -1536,11 +1541,11 @@ func layoutTextBlock(window textMeasurer, value string, style woxui.TextStyle, w
 		metrics, _ := window.MeasureText("Mg", style)
 		lineHeight = max(metrics.Size.Height, style.Size*1.35)
 	}
-	lines := wrapTextLines(window, value, style, width, maxLines)
-	return TextBlockLayout{Lines: lines, Size: woxui.Size{Width: width, Height: float32(len(lines)) * lineHeight}, LineHeight: lineHeight, ConstraintWidth: width, HasConstraintWidth: true}
+	lines, truncated := wrapTextLines(window, value, style, width, maxLines)
+	return TextBlockLayout{Lines: lines, Truncated: truncated, Size: woxui.Size{Width: width, Height: float32(len(lines)) * lineHeight}, LineHeight: lineHeight, ConstraintWidth: width, HasConstraintWidth: true}
 }
 
-func wrapTextLines(window textMeasurer, value string, style woxui.TextStyle, width float32, maxLines int) []string {
+func wrapTextLines(window textMeasurer, value string, style woxui.TextStyle, width float32, maxLines int) ([]string, bool) {
 	value = strings.ReplaceAll(value, "\r\n", "\n")
 	value = strings.ReplaceAll(value, "\r", "\n")
 	paragraphs := strings.Split(value, "\n")
@@ -1612,7 +1617,7 @@ func wrapTextLines(window textMeasurer, value string, style woxui.TextStyle, wid
 		}
 		lines[len(lines)-1] = string(last) + "…"
 	}
-	return lines
+	return lines, truncated
 }
 
 func fittingRunePrefix(window textMeasurer, runes []rune, style woxui.TextStyle, width float32) int {
@@ -1690,6 +1695,8 @@ type Gesture struct {
 	// surface can reveal its thumb after motion instead of appearing under a
 	// popup that just opened beneath the cursor.
 	CoverHover bool
+	// HoverOnlyWhenTextTruncated gates hover callbacks on the ellipsis decision of a laid-out descendant.
+	HoverOnlyWhenTextTruncated bool
 	// ObserveDescendants also receives primary press state, double and secondary taps
 	// handled by descendants, without replacing their normal activation. Observed
 	// presses cancel on pointer leave, window blur, drag handoff, or target removal.
@@ -1730,8 +1737,24 @@ type Gesture struct {
 	OnSelectionEnd func()
 }
 
+// hasTruncatedText reads the final line layouts, including labels inside nested rows.
+func (n *node) hasTruncatedText() bool {
+	if n.textTruncated {
+		return true
+	}
+	for _, child := range n.children {
+		if child.hasTruncatedText() {
+			return true
+		}
+	}
+	return false
+}
+
 func (w Gesture) layout(ctx context, available constraints) *node {
 	child := layoutBehaviorChild(ctx, available, w.Child)
+	if w.HoverOnlyWhenTextTruncated && !child.hasTruncatedText() {
+		w.OnHover, w.OnHoverAt = nil, nil
+	}
 	target := child
 	if child.gesture != nil {
 		target = &node{

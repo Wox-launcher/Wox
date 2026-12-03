@@ -427,6 +427,8 @@ Allows the plugin to access the user's currently selected text or files from the
 { "Name": "querySelection" }
 ```
 
+A file or text selection comes through the selection query. To offer an action on a result already shown by another plugin, register it through the runtime API. This works independently of manifest features. [Cross-plugin result actions](result_actions.md)
+
 ### 3. Query Environment
 
 Allows the plugin to access context about the active window or browser.

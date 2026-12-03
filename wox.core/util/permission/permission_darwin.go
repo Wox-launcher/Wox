@@ -13,13 +13,17 @@ package permission
 // }
 //
 // bool hasAccessibilityPermission() {
-//     NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @NO};
-//     return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+//     @autoreleasepool {
+//         NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @NO};
+//         return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+//     }
 // }
 //
 // void openPrivacySecurityPreferences() {
-//     NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"];
-//     [[NSWorkspace sharedWorkspace] openURL:url];
+//     @autoreleasepool {
+//         NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"];
+//         [[NSWorkspace sharedWorkspace] openURL:url];
+//     }
 // }
 //
 // static AVAuthorizationStatus microphoneAuthorizationStatus() {

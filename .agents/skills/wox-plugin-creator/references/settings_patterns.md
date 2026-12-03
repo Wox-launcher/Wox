@@ -22,6 +22,8 @@ Use it when `plugin.json` needs `SettingDefinitions`, validators, dynamic settin
 - Use `DisabledInPlatforms` only to disable a setting on selected platforms. It does not isolate stored values.
 - When saving settings from code, pass the same platform-specific flag that the setting metadata declares.
 
+Wox supplies the `AllowActionInjection` switch for plugins that register [cross-plugin result actions](result_actions.md). Its registration and visibility are managed by Core. Keep plugin-defined settings for choices specific to the operation.
+
 ## Pattern 1: Textbox With Validators
 
 ```json

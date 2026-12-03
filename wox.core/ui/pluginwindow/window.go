@@ -14,6 +14,7 @@ import (
 	widget "wox/ui/widget"
 	"wox/ui/woxview"
 	"wox/util/overlay"
+	"wox/util/screen"
 
 	"github.com/google/uuid"
 )
@@ -26,20 +27,27 @@ var anchors = map[plugin.WindowAnchor]int{
 
 // session fields are confined to the UI thread, including native window callbacks.
 type session struct {
-	id               string
-	options          plugin.WindowOptions
-	placement        overlay.WindowOptions
-	document         string
-	sequence         uint64
-	view             *woxview.View
-	window           *ui.Window
-	managed          *ui.ManagedWindow
-	host             *widget.Host
-	emit             func(plugin.WindowEvent)
-	closed           bool
-	workArea         func() (ui.Rect, bool)
-	translate        func(string) string
-	unsubscribeTheme func()
+	closingBounds     *plugin.WindowBounds
+	absolutePlacement bool
+	dockedTitle       bool
+	maximizedBounds   ui.Rect
+	restoreBounds     ui.Rect
+	restoreDisplay    screen.Display
+	id                string
+	options           plugin.WindowOptions
+	dataFolder        string
+	placement         overlay.WindowOptions
+	document          string
+	sequence          uint64
+	view              *woxview.View
+	window            *ui.Window
+	managed           *ui.ManagedWindow
+	host              *widget.Host
+	emit              func(plugin.WindowEvent)
+	closed            bool
+	workArea          func() (ui.Rect, bool)
+	translate         func(string) string
+	unsubscribeTheme  func()
 }
 
 func boolValue(p *bool, fallback bool) bool {
@@ -77,6 +85,15 @@ func validateGeometry(width, height float64, anchor plugin.WindowAnchor, x, y fl
 		return errors.New("unsupported window anchor")
 	}
 	return nil
+}
+
+// minimumSize validates native resize limits in logical units; zero releases a limit.
+func minimumSize(width, height *float64) (ui.Size, error) {
+	w, h := number(width, 0), number(height, 0)
+	if math.IsNaN(w) || math.IsNaN(h) || w < 0 || h < 0 || w > 16384 || h > 16384 {
+		return ui.Size{}, errors.New("minimum size must be between 0 and 16384 logical units")
+	}
+	return ui.Size{Width: float32(w), Height: float32(h)}, nil
 }
 
 // Create allocates a hidden registered window and prepares content without showing the launcher.
@@ -126,12 +143,23 @@ func CreateWithWorkArea(id string, o plugin.CreateWindowOption, emit func(plugin
 	if o.Window.Anchor == "" {
 		o.Window.Anchor = plugin.WindowAnchorBottomCenter
 	}
+	if o.Window.Bounds != nil {
+		if err := validateBounds(*o.Window.Bounds); err != nil {
+			return nil, err
+		}
+		o.Window.Width, o.Window.Height = &o.Window.Bounds.Width, &o.Window.Bounds.Height
+	}
 	width, height := number(o.Window.Width, 360), number(o.Window.Height, 160)
+	minimum, err := minimumSize(o.Window.MinWidth, o.Window.MinHeight)
+	if err != nil {
+		return nil, err
+	}
 	x, y := number(o.Window.OffsetX, 0), number(o.Window.OffsetY, -80)
 	if err := validateGeometry(width, height, o.Window.Anchor, x, y); err != nil {
 		return nil, err
 	}
-	s := &session{id: id, options: o.Window, emit: emit, workArea: workArea, translate: translate, placement: overlay.WindowOptions{Width: width, Height: height, Anchor: anchors[o.Window.Anchor], OffsetX: x, OffsetY: y}}
+	width, height = max(width, float64(minimum.Width)), max(height, float64(minimum.Height))
+	s := &session{id: id, options: o.Window, dataFolder: o.DataFolder, emit: emit, workArea: workArea, translate: translate, placement: overlay.WindowOptions{Width: width, Height: height, Anchor: anchors[o.Window.Anchor], OffsetX: x, OffsetY: y}}
 	var createErr error
 	dispatchErr := ui.Call(func() {
 		manager := overlay.WindowManager()
@@ -140,33 +168,54 @@ func CreateWithWorkArea(id string, o plugin.CreateWindowOption, emit func(plugin
 			return
 		}
 		s.host = widget.NewHost(s.build)
-		opts := ui.WindowOptions{Title: o.Window.Title, Size: ui.Size{Width: float32(width), Height: float32(height)}, Role: role,
+		opts := ui.WindowOptions{Title: o.Window.Title, Size: ui.Size{Width: float32(width), Height: float32(height)}, Role: role, MinSize: minimum,
 			Nonactivating: !boolValue(o.Window.Focusable, false), Transparent: boolValue(o.Window.Transparent, false), PassThroughTransparent: boolValue(o.Window.PassThroughTransparent, false), Topmost: boolValue(o.Window.Topmost, true), Resizable: boolValue(o.Window.Resizable, false),
-			OnFrame: s.host.Frame, OnPointer: s.host.Pointer, OnTextInput: func(e ui.TextInputEvent) { s.host.TextInput(e) },
+			OnMaximizeRequested: s.toggleZoom,
+			OnFrame:             s.host.Frame, OnPointer: s.host.Pointer, OnTextInput: func(e ui.TextInputEvent) { s.host.TextInput(e) },
 			OnKey: func(e ui.KeyEvent) bool {
 				if s.host.Key(e) {
 					return true
 				}
 				if e.Down && e.Key == ui.KeyEscape && boolValue(s.options.Closable, true) {
-					_ = s.managed.Close()
+					_ = s.closeNative()
 					return true
 				}
 				return false
 			},
-			OnFocus: func(e ui.FocusEvent) { s.host.SetWindowFocused(e.Active) },
+			OnFileDrop: func(paths []string) {
+				if s.view != nil && !s.host.HasModalScope() {
+					s.view.DropEditorFiles(paths)
+				}
+			},
+			OnFocus: func(e ui.FocusEvent) {
+				if !e.Active && s.view != nil {
+					s.view.FlushPendingEditorChanges()
+				}
+				s.host.SetWindowFocused(e.Active)
+			},
 			OnCloseRequested: func() {
 				if boolValue(s.options.Closable, true) {
-					_ = s.managed.Close()
+					_ = s.closeNative()
 				}
 			},
 			OnClosed: func() {
 				s.closed = true
+				clearAutomationWindow(s)
 				if s.unsubscribeTheme != nil {
 					s.unsubscribeTheme()
 					s.unsubscribeTheme = nil
 				}
+				payload := struct {
+					Bounds        *plugin.WindowBounds     `json:",omitempty"`
+					RestoreBounds *plugin.WindowBounds     `json:",omitempty"`
+					Editors       []woxview.EditorSnapshot `json:",omitempty"`
+				}{Bounds: s.closingBounds, RestoreBounds: s.restorableBounds()}
+				if s.view != nil {
+					payload.Editors = s.view.EditorSnapshots()
+				}
+				data, _ := json.Marshal(payload)
 				s.host.Dispose()
-				s.emit(plugin.WindowEvent{Type: plugin.WindowEventClosed})
+				s.emit(plugin.WindowEvent{Type: plugin.WindowEventClosed, DocumentID: s.document, Data: data})
 			},
 		}
 		s.managed, _, createErr = manager.Open(ui.WindowID("plugin."+id), opts)
@@ -178,12 +227,23 @@ func CreateWithWorkArea(id string, o plugin.CreateWindowOption, emit func(plugin
 		_ = s.window.SetAppearance(!overlay.CurrentThemeChrome().Light)
 		s.unsubscribeTheme = overlay.SubscribeThemeChanges(s.themeChanged)
 		s.host.Attach(s.window)
-		createErr = s.layout(false)
+		if o.Window.Bounds != nil {
+			createErr = s.restoreFrame(*o.Window.Bounds, minimum)
+		} else {
+			createErr = s.layout(false)
+		}
 		if createErr == nil {
 			createErr = s.setContent(tree)
 		}
+		if createErr == nil && o.Window.Maximized {
+			if !s.dockedTitle || !boolValue(o.Window.Resizable, false) {
+				createErr = errors.New("maximized requires a resizable window with a docked titlebar")
+			} else {
+				createErr = s.maximize()
+			}
+		}
 		if createErr != nil {
-			_ = s.managed.Close()
+			_ = s.closeNative()
 		}
 	})
 	if dispatchErr != nil {
@@ -221,7 +281,7 @@ func (s *session) Show(o plugin.WindowShowOption) error {
 }
 
 func (s *session) show(o plugin.WindowShowOption) error {
-	if s.workArea != nil {
+	if !s.absolutePlacement && s.workArea != nil {
 		if area, ok := s.workArea(); ok {
 			current, err := s.window.Bounds()
 			if err == nil && !windowCenterInWorkArea(current, area) {
@@ -233,6 +293,9 @@ func (s *session) show(o plugin.WindowShowOption) error {
 	}
 	if o.Activate {
 		_, err := s.managed.Show()
+		if err == nil {
+			trackAutomationWindow(s)
+		}
 		return err
 	}
 	_, err := s.managed.ShowInactive()
@@ -247,6 +310,9 @@ func windowCenterInWorkArea(bounds, area ui.Rect) bool {
 
 func (s *session) Hide() error {
 	return s.call(func() error {
+		if s.view != nil {
+			s.view.FlushPendingEditorChanges()
+		}
 		return s.managed.Hide()
 	})
 }
@@ -256,7 +322,7 @@ func (s *session) Close() error {
 	var err error
 	dispatchErr := ui.Call(func() {
 		if !s.closed {
-			err = s.managed.Close()
+			err = s.closeNative()
 		}
 	})
 	if dispatchErr != nil {
@@ -283,6 +349,11 @@ func (s *session) layout(preserve bool) error {
 // SetOptions applies a patch without recreating the native window or its document.
 func (s *session) SetOptions(o plugin.WindowSetOptionsOption) error {
 	return s.call(func() error {
+		if o.Bounds != nil {
+			if err := validateBounds(*o.Bounds); err != nil {
+				return err
+			}
+		}
 		next := s.placement
 		anchor := s.options.Anchor
 		if o.Width != nil {
@@ -304,10 +375,56 @@ func (s *session) SetOptions(o plugin.WindowSetOptionsOption) error {
 		if err := validateGeometry(next.Width, next.Height, anchor, next.OffsetX, next.OffsetY); err != nil {
 			return err
 		}
+		w, h := s.options.MinWidth, s.options.MinHeight
+		if o.MinWidth != nil {
+			w = o.MinWidth
+		}
+		if o.MinHeight != nil {
+			h = o.MinHeight
+		}
+		minimum, err := minimumSize(w, h)
+		if err != nil {
+			return err
+		}
+		if o.MinWidth != nil || o.MinHeight != nil {
+			current, err := s.window.Bounds()
+			if err != nil {
+				return err
+			}
+			if err = s.window.SetMinSize(minimum); err != nil {
+				return err
+			}
+			s.options.MinWidth, s.options.MinHeight = w, h
+			if o.Width == nil {
+				next.Width = float64(current.Width)
+			}
+			if o.Height == nil {
+				next.Height = float64(current.Height)
+			}
+			if current.Width < minimum.Width || current.Height < minimum.Height {
+				current.Width = max(current.Width, minimum.Width)
+				current.Height = max(current.Height, minimum.Height)
+				if err = s.window.SetBounds(current); err != nil {
+					return err
+				}
+			}
+		}
+		next.Width = max(next.Width, float64(minimum.Width))
+		next.Height = max(next.Height, float64(minimum.Height))
 		if o.Topmost != nil {
 			if err := s.window.SetTopmost(*o.Topmost); err != nil {
 				return err
 			}
+		}
+		if o.Bounds != nil {
+			return s.restoreFrame(*o.Bounds, minimum)
+		}
+		if o.Anchor != "" || o.OffsetX != nil || o.OffsetY != nil {
+			s.absolutePlacement = false
+		}
+		if o.Width == nil && o.Height == nil && o.Anchor == "" && o.OffsetX == nil && o.OffsetY == nil {
+			s.placement = next
+			return s.window.Invalidate()
 		}
 		s.placement = next
 		s.options.Anchor = anchor
@@ -338,6 +455,9 @@ func (s *session) UpdateContent(o plugin.WindowContentUpdateOption) error {
 		if err := s.validateUpdate(o); err != nil {
 			return err
 		}
+		if err := s.syncTitleBar(tree); err != nil {
+			return err
+		}
 		if o.Sequence != 0 {
 			s.sequence = o.Sequence
 		}
@@ -359,6 +479,9 @@ func (s *session) validateUpdate(o plugin.WindowContentUpdateOption) error {
 
 // setContent replaces the document identity and drops retained state and pending callbacks.
 func (s *session) setContent(tree *woxview.Tree) error {
+	if err := s.syncTitleBar(tree); err != nil {
+		return err
+	}
 	if s.view != nil {
 		s.view.CancelPending()
 	}
@@ -371,7 +494,7 @@ func (s *session) setContent(tree *woxview.Tree) error {
 }
 
 func (s *session) chromeHeight() float32 {
-	if boolValue(s.options.HideChrome, false) {
+	if s.dockedTitle || boolValue(s.options.HideChrome, false) {
 		return 0
 	}
 	if boolValue(s.options.Closable, true) || boolValue(s.options.Movable, false) {
@@ -387,8 +510,10 @@ func (s *session) build(frame ui.FrameInfo) widget.Widget {
 	width, height := frame.Size.Width, max(float32(1), frame.Size.Height-h)
 	// Replaced documents must never inherit retained widget state.
 	document := s.document
+	theme := controlTheme(chrome)
 	body := s.view.Build(woxview.BuildProps{
-		Translate: s.translate, Width: width, Height: height, Theme: controlTheme(chrome), Window: s.window, IDPrefix: "plugin-window/" + document,
+		Caption:    s.caption(width, theme),
+		DataFolder: s.dataFolder, Translate: s.translate, Width: width, Height: height, Theme: theme, Window: s.window, IDPrefix: "plugin-window/" + document,
 		OnNodeEvent: func(event woxview.Event) {
 			data, _ := json.Marshal(event)
 			s.emit(plugin.WindowEvent{Type: plugin.WindowEventWoxView, DocumentID: document, Data: data, CoalesceKey: event.CoalescingKey()})
@@ -402,7 +527,7 @@ func (s *session) build(frame ui.FrameInfo) widget.Widget {
 			children = append(children, widget.StackChild{Child: widget.Gesture{ID: "plugin-window-drag", OnDragStart: func() { _ = s.window.StartDragging() }, Child: widget.Container{Width: width - 30, Height: h}}})
 		}
 		if boolValue(s.options.Closable, true) {
-			children = append(children, widget.StackChild{Right: 0, AnchorRight: true, Child: component.WoxIconButton(component.IconButtonProps{ID: "plugin-window-close", Label: i18n.GetI18nManager().TranslateWox(context.Background(), "ui_close"), Icon: component.CloseGlyph(12, chrome.Foreground), Width: 30, Height: 30, OnTap: func() { _ = s.managed.Close() }})})
+			children = append(children, widget.StackChild{Right: 0, AnchorRight: true, Child: component.WoxIconButton(component.IconButtonProps{ID: "plugin-window-close", Label: i18n.GetI18nManager().TranslateWox(context.Background(), "ui_close"), Icon: component.CloseGlyph(12, chrome.Foreground), Width: 30, Height: 30, OnTap: func() { _ = s.closeNative() }})})
 		}
 	}
 	background := chrome.Background

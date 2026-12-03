@@ -5,7 +5,7 @@ package clipboard
 #cgo LDFLAGS: -framework Foundation -framework Cocoa
 #include <stdlib.h>
 
-const char* GetClipboardText();
+char* GetClipboardText();
 char* GetAllClipboardFilePaths();
 unsigned char *GetClipboardImage(size_t *length);
 unsigned char *GetClipboardImageSnapshot(size_t *length);
@@ -26,13 +26,20 @@ import (
 	"image/png"
 	"os"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/samber/lo"
 )
 
+// AppKit's NSPasteboard is not safe for concurrent multi-thread access.
+var darwinPasteboardMu sync.Mutex
+
 // readClipboardContentType detects the current clipboard content type.
 func readClipboardContentType() Type {
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
+
 	t := C.GetClipboardContentType()
 	switch int(t) {
 	case 1:
@@ -47,8 +54,12 @@ func readClipboardContentType() Type {
 }
 
 func readText() (string, error) {
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
+
 	text := C.GetClipboardText()
 	if text != nil {
+		defer C.free(unsafe.Pointer(text))
 		return C.GoString(text), nil
 	}
 
@@ -56,6 +67,9 @@ func readText() (string, error) {
 }
 
 func readFilePaths() ([]string, error) {
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
+
 	cstr := C.GetAllClipboardFilePaths()
 	if cstr != nil {
 		defer C.free(unsafe.Pointer(cstr))
@@ -70,38 +84,46 @@ func readFilePaths() ([]string, error) {
 }
 
 func readImage() (image.Image, error) {
+	darwinPasteboardMu.Lock()
 	var length C.size_t
 	imageData := C.GetClipboardImage(&length)
-	if imageData != nil {
-		defer C.free(unsafe.Pointer(imageData))
-		pngBytes := C.GoBytes(unsafe.Pointer(imageData), C.int(length))
-		imgReader := bytes.NewReader(pngBytes)
-		img, _, err := image.Decode(imgReader)
-		if err != nil {
-			return nil, fmt.Errorf("failed to decode image: %v", err)
-		}
-		return img, nil
+	if imageData == nil {
+		darwinPasteboardMu.Unlock()
+		return nil, noDataErr
 	}
+	pngBytes := C.GoBytes(unsafe.Pointer(imageData), C.int(length))
+	C.free(unsafe.Pointer(imageData))
+	darwinPasteboardMu.Unlock()
 
-	return nil, noDataErr
+	imgReader := bytes.NewReader(pngBytes)
+	img, _, err := image.Decode(imgReader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode image: %v", err)
+	}
+	return img, nil
 }
 
 // readImageSnapshot captures native encoded data without NSImage rasterization.
 func readImageSnapshot() (*ImageSnapshot, error) {
+	darwinPasteboardMu.Lock()
 	var length C.size_t
 	imageData := C.GetClipboardImageSnapshot(&length)
-	if imageData != nil {
-		defer C.free(unsafe.Pointer(imageData))
-		data := C.GoBytes(unsafe.Pointer(imageData), C.int(length))
-		return encodedImageSnapshot(data)
+	if imageData == nil {
+		darwinPasteboardMu.Unlock()
+		return nil, noDataErr
 	}
+	data := C.GoBytes(unsafe.Pointer(imageData), C.int(length))
+	C.free(unsafe.Pointer(imageData))
+	darwinPasteboardMu.Unlock()
 
-	return nil, noDataErr
+	return encodedImageSnapshot(data)
 }
 
 func writeTextData(text string) error {
 	cText := C.CString(text)
 	defer C.free(unsafe.Pointer(cText))
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
 	C.WriteClipboardText(cText)
 
 	return nil
@@ -125,6 +147,8 @@ func writeFilePaths(filePaths []string) error {
 		return errors.New("file paths are empty")
 	}
 
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
 	C.WriteClipboardFiles((**C.char)(unsafe.Pointer(&cFilePaths[0])), C.int(len(cFilePaths)))
 	return nil
 }
@@ -152,6 +176,8 @@ func writeAnimatedGIFFile(filePath string) error {
 
 	cPath := C.CString(filePath)
 	defer C.free(unsafe.Pointer(cPath))
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
 	C.WriteClipboardAnimatedGIF(cPath, cGIF, cGIFLen)
 	return nil
 }
@@ -164,6 +190,8 @@ func writeImageData(img image.Image) error {
 	}
 
 	data := buf.Bytes()
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
 	C.WriteClipboardImage((*C.char)(unsafe.Pointer(&data[0])), C.int(len(data)))
 	return nil
 }
@@ -173,15 +201,21 @@ func writeImageBytes(pngData []byte, dibData []byte) error {
 		return errors.New("png data is empty")
 	}
 
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
 	C.WriteClipboardImage((*C.char)(unsafe.Pointer(&pngData[0])), C.int(len(pngData)))
 	return nil
 }
 
 func isClipboardChanged() bool {
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
 	return bool(C.hasClipboardChanged())
 }
 
 func readClipboardSequenceNumber() uint64 {
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
 	count := C.GetClipboardChangeCount()
 	if count < 0 {
 		return 0

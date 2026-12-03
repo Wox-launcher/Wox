@@ -171,7 +171,7 @@ func (s *timerState) Build(ctx widget.StateContext, value any) widget.Widget {
 		complete := p.Duration != nil && elapsed >= time.Duration(*p.Duration)*time.Millisecond
 		if p.Running && !p.Paused && complete && !s.completed {
 			s.completed = true
-			if callback := c.builder.tap(p.OnComplete); callback != nil {
+			if callback := c.builder.notify(p.OnComplete); callback != nil {
 				playback := s.playback
 				ctx.PostFrame(func() {
 					// An earlier post-frame callback can replace this playback before

@@ -21,49 +21,52 @@ var catalog map[NodeType]nodeSpec
 // because build functions recurse through the catalog.
 func init() {
 	catalog = map[NodeType]nodeSpec{
-		NodeView:         {newProps: func() any { return &BoxProps{} }, children: true, build: buildBox},
-		NodeRow:          {newProps: func() any { return &RowProps{} }, children: true, build: buildRow},
-		NodeColumn:       {newProps: func() any { return &BoxProps{} }, children: true, build: buildBox},
-		NodeStack:        {newProps: func() any { return &BoxProps{} }, children: true, build: buildStack},
-		NodeScroll:       {newProps: func() any { return &ScrollProps{} }, children: true, build: buildScroll},
-		NodeLazyList:     {newProps: func() any { return &LazyListProps{} }, children: true, build: buildLazyList},
-		NodeGrid:         {newProps: func() any { return &GridProps{} }, children: true, build: buildGrid},
-		NodeSpacer:       {newProps: func() any { return &SpacerProps{} }, build: buildSpacer},
-		NodeText:         {newProps: func() any { return &TextProps{} }, children: true, build: buildText},
-		NodeSpan:         {newProps: func() any { return &SpanProps{} }},
-		NodeMarkdown:     {newProps: func() any { return &MarkdownProps{} }, build: buildMarkdown},
-		NodeTimer:        {newProps: func() any { return &TimerProps{} }, build: buildTimer},
-		NodeSprite:       {newProps: func() any { return &SpriteProps{} }, build: buildSprite},
-		NodeImage:        {newProps: func() any { return &ImageProps{} }, build: buildImage},
-		NodeLineChart:    {newProps: func() any { return &LineChartProps{} }, build: buildLineChart},
-		NodeBarChart:     {newProps: func() any { return &BarChartProps{} }, build: buildBarChart},
-		NodePieChart:     {newProps: func() any { return &PieChartProps{} }, build: buildPieChart},
-		NodeScatterChart: {newProps: func() any { return &ScatterChartProps{} }, build: buildScatterChart},
-		NodeMorphPath:    {newProps: func() any { return &MorphPathProps{} }, build: buildMorphPath},
-		NodeButton:       {newProps: func() any { return &ButtonProps{} }, build: buildButton},
-		NodeIconButton:   {newProps: func() any { return &IconButtonProps{} }, build: buildIconButton},
-		NodeTextField:    {newProps: func() any { return &TextFieldProps{} }, build: buildTextField},
-		NodeSwitch:       {newProps: func() any { return &ToggleProps{} }, build: buildSwitch},
-		NodeCheckbox:     {newProps: func() any { return &ToggleProps{} }, build: buildCheckbox},
-		NodeSlider:       {newProps: func() any { return &SliderProps{} }, build: buildSlider},
-		NodeProgress:     {newProps: func() any { return &ProgressProps{} }, build: buildProgress},
-		NodeLoading:      {newProps: func() any { return &LoadingProps{} }, build: buildLoading},
-		NodeDivider:      {newProps: func() any { return &DividerProps{} }, build: buildDivider},
-		NodeForm:         {newProps: func() any { return &FormProps{} }, children: true, build: buildForm},
-		NodeSubmit:       {newProps: func() any { return &ButtonProps{} }, build: buildSubmit},
-		NodeSelect:       {newProps: func() any { return &ChoiceProps{} }, build: buildChoice},
-		NodeList:         {newProps: func() any { return &ChoiceProps{} }, build: buildChoice},
-		NodeRadioGroup:   {newProps: func() any { return &ChoiceProps{} }, build: buildChoice},
-		NodeTabs:         {newProps: func() any { return &TabsProps{} }, build: buildTabs},
-		NodeMultiSelect:  {newProps: func() any { return &MultiSelectProps{} }, build: buildMultiSelect},
-		NodeTags:         {newProps: func() any { return &MultiSelectProps{} }, build: buildMultiSelect},
-		NodeTag:          {newProps: func() any { return &TagProps{} }, build: buildTag},
-		NodeBadge:        {newProps: func() any { return &TagProps{} }, build: buildTag},
-		NodeNumberField:  {newProps: func() any { return &NumberFieldProps{} }, build: buildNumberField},
-		NodeHotkey:       {newProps: func() any { return &HotkeyProps{} }, build: buildHotkey},
-		NodeTable:        {newProps: func() any { return &TableProps{} }, build: buildTable},
-		NodeCode:         {newProps: func() any { return &CodeProps{} }, build: buildCode},
-		NodeLink:         {newProps: func() any { return &LinkProps{} }, build: buildLink},
+		NodeConfirmDialog:  {newProps: func() any { return &ConfirmDialogProps{} }, build: buildConfirmDialog},
+		NodeWindowTitleBar: {newProps: func() any { return &WindowTitleBarProps{} }, children: true, build: buildWindowTitleBar},
+		NodeView:           {newProps: func() any { return &BoxProps{} }, children: true, build: buildBox},
+		NodeRow:            {newProps: func() any { return &RowProps{} }, children: true, build: buildRow},
+		NodeColumn:         {newProps: func() any { return &BoxProps{} }, children: true, build: buildBox},
+		NodeStack:          {newProps: func() any { return &BoxProps{} }, children: true, build: buildStack},
+		NodeScroll:         {newProps: func() any { return &ScrollProps{} }, children: true, build: buildScroll},
+		NodeLazyList:       {newProps: func() any { return &LazyListProps{} }, children: true, build: buildLazyList},
+		NodeGrid:           {newProps: func() any { return &GridProps{} }, children: true, build: buildGrid},
+		NodeSpacer:         {newProps: func() any { return &SpacerProps{} }, build: buildSpacer},
+		NodeText:           {newProps: func() any { return &TextProps{} }, children: true, build: buildText},
+		NodeSpan:           {newProps: func() any { return &SpanProps{} }},
+		NodeMarkdown:       {newProps: func() any { return &MarkdownProps{} }, build: buildMarkdown},
+		NodeTimer:          {newProps: func() any { return &TimerProps{} }, build: buildTimer},
+		NodeSprite:         {newProps: func() any { return &SpriteProps{} }, build: buildSprite},
+		NodeImage:          {newProps: func() any { return &ImageProps{} }, build: buildImage},
+		NodeLineChart:      {newProps: func() any { return &LineChartProps{} }, build: buildLineChart},
+		NodeBarChart:       {newProps: func() any { return &BarChartProps{} }, build: buildBarChart},
+		NodePieChart:       {newProps: func() any { return &PieChartProps{} }, build: buildPieChart},
+		NodeScatterChart:   {newProps: func() any { return &ScatterChartProps{} }, build: buildScatterChart},
+		NodeMorphPath:      {newProps: func() any { return &MorphPathProps{} }, build: buildMorphPath},
+		NodeButton:         {newProps: func() any { return &ButtonProps{} }, build: buildButton},
+		NodeIconButton:     {newProps: func() any { return &IconButtonProps{} }, build: buildIconButton},
+		NodeMarkdownEditor: {newProps: func() any { return &MarkdownEditorProps{} }, build: buildMarkdownEditor},
+		NodeTextField:      {newProps: func() any { return &TextFieldProps{} }, build: buildTextField},
+		NodeSwitch:         {newProps: func() any { return &ToggleProps{} }, build: buildSwitch},
+		NodeCheckbox:       {newProps: func() any { return &ToggleProps{} }, build: buildCheckbox},
+		NodeSlider:         {newProps: func() any { return &SliderProps{} }, build: buildSlider},
+		NodeProgress:       {newProps: func() any { return &ProgressProps{} }, build: buildProgress},
+		NodeLoading:        {newProps: func() any { return &LoadingProps{} }, build: buildLoading},
+		NodeDivider:        {newProps: func() any { return &DividerProps{} }, build: buildDivider},
+		NodeForm:           {newProps: func() any { return &FormProps{} }, children: true, build: buildForm},
+		NodeSubmit:         {newProps: func() any { return &ButtonProps{} }, build: buildSubmit},
+		NodeSelect:         {newProps: func() any { return &ChoiceProps{} }, build: buildChoice},
+		NodeList:           {newProps: func() any { return &ChoiceProps{} }, build: buildChoice},
+		NodeRadioGroup:     {newProps: func() any { return &ChoiceProps{} }, build: buildChoice},
+		NodeTabs:           {newProps: func() any { return &TabsProps{} }, build: buildTabs},
+		NodeMultiSelect:    {newProps: func() any { return &MultiSelectProps{} }, build: buildMultiSelect},
+		NodeTags:           {newProps: func() any { return &MultiSelectProps{} }, build: buildMultiSelect},
+		NodeTag:            {newProps: func() any { return &TagProps{} }, build: buildTag},
+		NodeBadge:          {newProps: func() any { return &TagProps{} }, build: buildTag},
+		NodeNumberField:    {newProps: func() any { return &NumberFieldProps{} }, build: buildNumberField},
+		NodeHotkey:         {newProps: func() any { return &HotkeyProps{} }, build: buildHotkey},
+		NodeTable:          {newProps: func() any { return &TableProps{} }, build: buildTable},
+		NodeCode:           {newProps: func() any { return &CodeProps{} }, build: buildCode},
+		NodeLink:           {newProps: func() any { return &LinkProps{} }, build: buildLink},
 	}
 }
 
@@ -90,23 +93,29 @@ type Styled struct {
 
 // CommonProps carries node interactions independently of its layout or inline style contract.
 type CommonProps struct {
-	Enter         *PresenceAnimation `json:"enter,omitempty"`
-	Exit          *PresenceAnimation `json:"exit,omitempty"`
-	Transition    *Transition        `json:"transition,omitempty"`
-	Timeline      *Timeline          `json:"timeline,omitempty"`
-	Animation     *Animation         `json:"animation,omitempty"`
-	InputRegion   bool               `json:"inputRegion,omitempty"`
-	Tooltip       string             `json:"tooltip,omitempty"`
-	OnHoverChange *Handler           `json:"onHoverChange,omitempty"`
-	OnDoubleTap   *Handler           `json:"onDoubleTap,omitempty"`
-	OnContextMenu *Handler           `json:"onContextMenu,omitempty"`
-	OnFocusChange *Handler           `json:"onFocusChange,omitempty"`
-	ContextMenu   []ContextMenuItem  `json:"contextMenu,omitempty"`
-	Shortcuts     []Shortcut         `json:"shortcuts,omitempty"`
+	DragType                 string             `json:"dragType,omitempty"`
+	DropTarget               *DropTarget        `json:"dropTarget,omitempty"`
+	Enter                    *PresenceAnimation `json:"enter,omitempty"`
+	Exit                     *PresenceAnimation `json:"exit,omitempty"`
+	Transition               *Transition        `json:"transition,omitempty"`
+	Timeline                 *Timeline          `json:"timeline,omitempty"`
+	Animation                *Animation         `json:"animation,omitempty"`
+	InputRegion              bool               `json:"inputRegion,omitempty"`
+	Tooltip                  string             `json:"tooltip,omitempty"`
+	TooltipOnlyWhenTruncated bool               `json:"tooltipOnlyWhenTruncated,omitempty"`
+	OnHoverChange            *Handler           `json:"onHoverChange,omitempty"`
+	OnDoubleTap              *Handler           `json:"onDoubleTap,omitempty"`
+	OnContextMenu            *Handler           `json:"onContextMenu,omitempty"`
+	OnFocusChange            *Handler           `json:"onFocusChange,omitempty"`
+	ContextMenu              []ContextMenuItem  `json:"contextMenu,omitempty"`
+	Shortcuts                []Shortcut         `json:"shortcuts,omitempty"`
 }
 
 func (s CommonProps) handlers() []namedHandler {
 	handlers := []namedHandler{{"onHoverChange", s.OnHoverChange}, {"onDoubleTap", s.OnDoubleTap}, {"onContextMenu", s.OnContextMenu}, {"onFocusChange", s.OnFocusChange}}
+	if s.DropTarget != nil {
+		handlers = append(handlers, namedHandler{"dropTarget.onDrop", s.DropTarget.OnDrop}, namedHandler{"dropTarget.onHoverInside", s.DropTarget.OnHoverInside})
+	}
 	for i, item := range s.ContextMenu {
 		handlers = append(handlers, namedHandler{fmt.Sprintf("contextMenu[%d].onPress", i), item.OnPress})
 	}
@@ -194,6 +203,9 @@ func prepareNode(node *Node, depth int, count *int, path string, handlers map[Ha
 		return invalid(path+".props", "%s: nil props", path)
 	}
 	if p, ok := node.Props.(interface{ commonProps() CommonProps }); ok {
+		if err := validateDrag(node.Key, p.commonProps()); err != nil {
+			return invalid(path+".props", "%s: %w", path, err)
+		}
 		if err := p.commonProps().Exit.validate(); err != nil {
 			return invalid(path+".props.exit", "%s props: %w", path, err)
 		}
@@ -233,6 +245,9 @@ func prepareNode(node *Node, depth int, count *int, path string, handlers map[Ha
 			return invalid(path+".props", "%s props: %w", path, err)
 		}
 	}
+	if node.Type == NodeWindowTitleBar && len(node.Children) > 2 {
+		return invalid(path+".children", "%s: window-titlebar accepts a leading and a trailing slot", path)
+	}
 	if len(node.Children) > 0 && !spec.children {
 		return invalid(path+".children", "%s: %s does not accept children", path, node.Type)
 	}
@@ -260,6 +275,9 @@ func prepareNode(node *Node, depth int, count *int, path string, handlers map[Ha
 		}
 		if err := prepareNode(child, depth+1, count, fmt.Sprintf("%s[%d]", path, index), handlers); err != nil {
 			return err
+		}
+		if node.Type == NodeWindowTitleBar && styleOf(child).Width == (Size{}) && child.Type != NodeSpacer {
+			return invalid(fmt.Sprintf("%s[%d].props.style.width", path, index), "title-bar slots need an explicit width")
 		}
 	}
 	if node.Type == NodeForm {

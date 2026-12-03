@@ -64,16 +64,22 @@ var logger *util.Log
 
 const mainHotkeyRegistrationToolbarMessageID = "wox-main-hotkey-registration-failed"
 
+type resolvedThemeCacheEntry struct {
+	targetKey string
+	theme     common.Theme
+}
+
 type Manager struct {
-	activeQueries *util.HashMap[string, context.CancelCauseFunc]
-	hotkeyService *corehotkey.Service
-	ui            common.UI
-	viewMu        sync.RWMutex
-	primaryView   contract.View
-	views         map[string]contract.View
-	serverPort    int
-	themes        *util.HashMap[string, common.Theme]
-	themeFileIDs  *util.HashMap[string, string]
+	activeQueries  *util.HashMap[string, context.CancelCauseFunc]
+	hotkeyService  *corehotkey.Service
+	ui             common.UI
+	viewMu         sync.RWMutex
+	primaryView    contract.View
+	views          map[string]contract.View
+	serverPort     int
+	themes         *util.HashMap[string, common.Theme]
+	resolvedThemes *util.HashMap[string, resolvedThemeCacheEntry]
+	themeFileIDs   *util.HashMap[string, string]
 	// themePackageDirs maps a user theme id to the directory holding its asset files. Stored
 	// themes keep AssetFiles nil and reload the bytes from here only when a theme is applied,
 	// previewed, or exported, so packaged wallpapers do not stay resident for inactive themes.
@@ -140,6 +146,7 @@ func GetUIManager() *Manager {
 			},
 		})
 		managerInstance.themes = util.NewHashMap[string, common.Theme]()
+		managerInstance.resolvedThemes = util.NewHashMap[string, resolvedThemeCacheEntry]()
 		managerInstance.themeFileIDs = util.NewHashMap[string, string]()
 		managerInstance.themePackageDirs = util.NewHashMap[string, string]()
 		managerInstance.themeReloadTimers = util.NewHashMap[string, *time.Timer]()
@@ -314,6 +321,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		theme.IsInstalled = true
 		theme.IsSystem = true
 		m.themes.Store(theme.ThemeId, theme)
+		m.invalidateResolvedTheme(theme.ThemeId)
 		m.systemThemeIds = append(m.systemThemeIds, theme.ThemeId)
 	}
 
@@ -347,6 +355,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 		m.rememberUserThemeFile(themePath, theme.ThemeId)
 		m.themes.Store(theme.ThemeId, stripThemeAssets(theme))
+		m.invalidateResolvedTheme(theme.ThemeId)
 	}
 
 	// Omarchy Auto is registered only on Omarchy, before theme file watches start,
@@ -1034,13 +1043,38 @@ func (m *Manager) getActualTheme(ctx context.Context, autoTheme common.Theme) co
 	return m.resolvePlatformTheme(ctx, autoTheme)
 }
 
+func resolvedThemeTargetKey(platformName, variantName string, capabilities []string) string {
+	return platformName + "|" + variantName + "|" + strings.Join(capabilities, ",")
+}
+
+func (m *Manager) invalidateResolvedTheme(themeID string) {
+	if m.resolvedThemes != nil {
+		m.resolvedThemes.Delete(themeID)
+	}
+}
+
 func (m *Manager) GetAllThemes(ctx context.Context) []common.Theme {
+	platformName := util.GetCurrentPlatform()
+	variantName := osvariant.GetCurrentPlatformVariant()
+	capabilities := woxui.ThemeCapabilities()
+	targetKey := resolvedThemeTargetKey(platformName, variantName, capabilities)
+
 	var themes []common.Theme
 	m.themes.Range(func(key string, value common.Theme) bool {
 		if !omarchyAutoThemeForDisplay(key) {
 			return true
 		}
-		themes = append(themes, m.resolvePlatformTheme(ctx, value))
+		if m.resolvedThemes != nil {
+			if cached, ok := m.resolvedThemes.Load(key); ok && cached.targetKey == targetKey {
+				themes = append(themes, cached.theme)
+				return true
+			}
+		}
+		resolved := resolvePlatformThemeForTarget(ctx, value, platformName, variantName, capabilities...)
+		if m.resolvedThemes != nil {
+			m.resolvedThemes.Store(key, resolvedThemeCacheEntry{targetKey: targetKey, theme: resolved})
+		}
+		themes = append(themes, resolved)
 		return true
 	})
 	return themes
@@ -1054,14 +1088,18 @@ func (m *Manager) AddTheme(ctx context.Context, theme common.Theme) {
 // StoreTheme registers a theme without applying it. Asset bytes are dropped when the theme's
 // package directory is known, because ThemeWithAssets can reload them on demand.
 func (m *Manager) StoreTheme(theme common.Theme) {
-	if _, known := m.themePackageDirs.Load(theme.ThemeId); known {
-		theme = stripThemeAssets(theme)
+	if m.themePackageDirs != nil {
+		if _, known := m.themePackageDirs.Load(theme.ThemeId); known {
+			theme = stripThemeAssets(theme)
+		}
 	}
 	m.themes.Store(theme.ThemeId, theme)
+	m.invalidateResolvedTheme(theme.ThemeId)
 }
 
 func (m *Manager) RemoveTheme(ctx context.Context, theme common.Theme) {
 	m.themes.Delete(theme.ThemeId)
+	m.invalidateResolvedTheme(theme.ThemeId)
 }
 
 func (m *Manager) ChangeToDefaultTheme(ctx context.Context) {

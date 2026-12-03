@@ -13,6 +13,7 @@ import (
 	"wox/common"
 	"wox/util"
 	"wox/util/diagnostic"
+	"wox/util/markdowndoc"
 )
 
 const (
@@ -246,7 +247,7 @@ type NoteWrite struct {
 	Fingerprint string
 	Title       string
 	Body        string
-	Document    common.NoteDocument
+	Document    markdowndoc.Document
 }
 
 // SnippetWrite preserves the source keyword and template separately.

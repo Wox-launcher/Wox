@@ -612,3 +612,26 @@ func TestToolbarPanelShortcutOverridesConflictingActionLabels(t *testing.T) {
 		t.Fatalf("result shortcut not restored: %+v", entries)
 	}
 }
+
+func TestInjectedActionsPanelGroupingAndFilter(t *testing.T) {
+	rows := []queryResult{{ID: "row", Actions: []resultAction{
+		{ID: "system", Name: "Settings", IsSystemAction: true},
+		{ID: "native", Name: "Open", IsDefault: true},
+		{ID: "injected", Name: "Save", SearchAliases: []string{"Notes"}, IsInjectedAction: true},
+	}}}
+	entries := unifiedActionPanelEntries(rows, 0, nil)
+	if len(entries) != 3 || !entries[0].IsDefault || !entries[1].IsInjectedAction || !entries[2].IsSystemAction {
+		t.Fatalf("panel order = %+v", entries)
+	}
+	items := actionPanelDisplayItems(entries, actionPanelUnfilteredIndices(entries), false, nil)
+	if len(items) != 5 || items[1].Kind != launcherview.ActionItemKindGroupHeader || items[3].Kind != launcherview.ActionItemKindSeparator {
+		t.Fatalf("display items = %+v", items)
+	}
+	filtered := actionPanelDisplayItems(entries, filteredActionIndices(entries, "notes", nil, false), true, nil)
+	if len(filtered) != 1 || filtered[0].ID != entries[1].ID {
+		t.Fatalf("filtered = %+v", filtered)
+	}
+	if toolbar := toolbarActionEntries(entries, false); len(toolbar) != 1 || !toolbar[0].IsDefault {
+		t.Fatalf("toolbar = %+v", toolbar)
+	}
+}

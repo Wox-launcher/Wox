@@ -8,6 +8,10 @@ import type {
   WindowShowOption,
   WindowHideOption,
   WindowCloseOption,
+  WindowGetBoundsOption,
+  WindowGetBoundsResult,
+  WindowSaveFileOption,
+  WindowSaveFileResult,
   WindowSetOptionsOption
 } from "@wox-launcher/wox-plugin"
 
@@ -60,6 +64,12 @@ export class WindowProxy implements PluginWindow {
   }
   Close(ctx: Context, option: WindowCloseOption) {
     return this.call(ctx, "WindowClose", option)
+  }
+  GetBounds(ctx: Context, option: WindowGetBoundsOption): Promise<WindowGetBoundsResult> {
+    return this.call(ctx, "WindowGetBounds", option)
+  }
+  SaveFile(ctx: Context, option: WindowSaveFileOption): Promise<WindowSaveFileResult> {
+    return this.call(ctx, "WindowSaveFile", option)
   }
   SetOptions(ctx: Context, option: WindowSetOptionsOption) {
     return this.call(ctx, "WindowSetOptions", option)

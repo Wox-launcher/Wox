@@ -4,6 +4,8 @@ Wox uses the operating system OCR implementation by default. It does not downloa
 
 On Windows, Wox tries the optional Windows App SDK AI helper first and falls back to calling `Windows.Media.Ocr` directly through WinRT. The built-in engine uses the OCR languages installed in Windows.
 
+On macOS, Wox runs Apple Vision (`VNRecognizeTextRequest`) inside a short-lived self-exec helper process (`WOX_MACOS_VISION_OCR_HELPER=1`) so `Vision.framework`, `TextRecognition`, and `CoreML` do not stay resident in the main launcher process after OCR finishes.
+
 Each OCR consumer keeps its own `ocr_model` setting. The setting stores `system` or `paddle_ppocrv6_small`; model files themselves are shared.
 
 The local layout is:

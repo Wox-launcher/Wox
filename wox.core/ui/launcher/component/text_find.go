@@ -12,10 +12,10 @@ type TextFieldFind struct {
 	Active int // Rune offset of the current match, or -1 for other fields.
 }
 
-// NoteFindTarget addresses one text segment or table cell without moving editor focus.
-type NoteFindTarget struct{ Block, Row, Column, Offset int }
+// MarkdownFindTarget addresses one text segment or table cell without moving editor focus.
+type MarkdownFindTarget struct{ Block, Row, Column, Offset int }
 
-func noteFieldFind(query string, target *NoteFindTarget, block, row, column int) *TextFieldFind {
+func markdownFieldFind(query string, target *MarkdownFindTarget, block, row, column int) *TextFieldFind {
 	active := -1
 	if target != nil && target.Block == block && target.Row == row && target.Column == column {
 		active = target.Offset

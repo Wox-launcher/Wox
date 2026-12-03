@@ -127,7 +127,7 @@ func (a *APIImpl) OnHotkey(ctx context.Context, option OnHotkeyOption) OnHotkeyR
 }
 
 // collectHotkeys reads static metadata only; dynamic settings do not silently acquire global bindings.
-func (a *APIImpl) collectHotkeys(ctx context.Context, key, value string) ([]*pluginHotkeyBinding, error) {
+func (a *APIImpl) collectHotkeys(ctx context.Context, overrides map[string]string) ([]*pluginHotkeyBinding, error) {
 	var result []*pluginHotkeyBinding
 	add := func(settingKey, itemID, columnKey, hotkey string, allowed []string) error {
 		hotkey = strings.TrimSpace(hotkey)
@@ -153,7 +153,7 @@ func (a *APIImpl) collectHotkeys(ctx context.Context, key, value string) ([]*plu
 		}
 		settingKey := item.Value.GetKey()
 		read := func() string {
-			if settingKey == key {
+			if value, ok := overrides[settingKey]; ok {
 				return value
 			}
 			return a.GetSetting(ctx, settingKey)
@@ -236,8 +236,8 @@ func (a *APIImpl) collectHotkeys(ctx context.Context, key, value string) ([]*plu
 }
 
 // applyHotkeys keeps the last working registration when validation or persistence fails.
-func (a *APIImpl) applyHotkeys(ctx context.Context, key, value string, persist func() error) error {
-	next, err := a.collectHotkeys(ctx, key, value)
+func (a *APIImpl) applyHotkeys(ctx context.Context, overrides map[string]string, persist func() error) error {
+	next, err := a.collectHotkeys(ctx, overrides)
 	if err != nil {
 		return err
 	}
@@ -329,7 +329,7 @@ func (a *APIImpl) activateHotkeysLocked(ctx context.Context) error {
 	if a.hotkeys == nil {
 		return nil
 	}
-	if err := a.applyHotkeys(ctx, "", "", nil); err != nil {
+	if err := a.applyHotkeys(ctx, nil, nil); err != nil {
 		return err
 	}
 	a.hotkeys.mu.Lock()
@@ -352,7 +352,7 @@ func (a *APIImpl) RefreshHotkeys(ctx context.Context) error {
 	if a.hotkeys == nil || !a.hotkeys.enabled {
 		return nil
 	}
-	if err := a.applyHotkeys(ctx, "", "", nil); err != nil {
+	if err := a.applyHotkeys(ctx, nil, nil); err != nil {
 		// The synchronized value is already persisted. Disable stale bindings, but
 		// retain the subscription so a later corrected value can recover.
 		for _, binding := range a.hotkeys.bindings {
@@ -510,9 +510,28 @@ func (a *APIImpl) setHotkeySetting(ctx context.Context, option SetSettingOption)
 	if a.hotkeys == nil || !a.hotkeys.enabled {
 		return a.persistSetting(ctx, option)
 	}
+	if !a.isGlobalHotkeySetting(option.Key) {
+		return a.persistSetting(ctx, option)
+	}
+	result := SetSettingResult{}
+	err := a.applyHotkeys(ctx, map[string]string{option.Key: option.Value}, func() error {
+		result = a.persistSetting(ctx, option)
+		if !result.Success {
+			return errors.New(result.ErrMsg)
+		}
+		return nil
+	})
+	if err != nil {
+		return SetSettingResult{ErrMsg: err.Error()}
+	}
+	return result
+}
+
+// isGlobalHotkeySetting includes tables that declare a global hotkey column.
+func (a *APIImpl) isGlobalHotkeySetting(key string) bool {
 	relevant := false
 	for _, item := range a.pluginInstance.Metadata.SettingDefinitions {
-		if item.Value == nil || item.Value.GetKey() != option.Key {
+		if item.Value == nil || item.Value.GetKey() != key {
 			continue
 		}
 		switch v := item.Value.(type) {
@@ -526,19 +545,5 @@ func (a *APIImpl) setHotkeySetting(ctx context.Context, option SetSettingOption)
 			}
 		}
 	}
-	if !relevant {
-		return a.persistSetting(ctx, option)
-	}
-	result := SetSettingResult{}
-	err := a.applyHotkeys(ctx, option.Key, option.Value, func() error {
-		result = a.persistSetting(ctx, option)
-		if !result.Success {
-			return errors.New(result.ErrMsg)
-		}
-		return nil
-	})
-	if err != nil {
-		return SetSettingResult{ErrMsg: err.Error()}
-	}
-	return result
+	return relevant
 }

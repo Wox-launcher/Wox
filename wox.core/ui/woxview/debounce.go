@@ -1,6 +1,8 @@
 package woxview
 
 import (
+	"slices"
+	"strings"
 	"time"
 
 	ui "wox/ui/runtime"
@@ -72,13 +74,47 @@ func (v *View) flushFormChanges(node *Node, id string) {
 	}
 }
 
+// FlushPendingEditorChanges delivers pending debounced markdown-editor edits in deterministic order
+// before focus leaves the window or a discrete action can act on or replace the editor.
+func (v *View) FlushPendingEditorChanges() {
+	if len(v.editors) == 0 {
+		return
+	}
+	var pending []*markdownEditorState
+	for _, editor := range v.editors {
+		if editor.pendingChangeToken != nil {
+			pending = append(pending, editor)
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	slices.SortFunc(pending, func(a, b *markdownEditorState) int {
+		if c := strings.Compare(a.config.key, b.config.key); c != 0 {
+			return c
+		}
+		return strings.Compare(a.config.id, b.config.id)
+	})
+	for _, editor := range pending {
+		editor.flushPendingChange()
+	}
+}
+
 // reconcileChanges revokes delayed work on removal, reset, handler replacement,
 // delay changes, disabling, or an authoritative value change, even offscreen.
 func (v *View) reconcileChanges() {
-	if len(v.changes) == 0 {
+	hasPendingEditors := false
+	for _, editor := range v.editors {
+		if editor.pendingChangeToken != nil {
+			hasPendingEditors = true
+			break
+		}
+	}
+	if len(v.changes) == 0 && !hasPendingEditors {
 		return
 	}
 	live := map[string]bool{}
+	liveEditors := map[string]bool{}
 	var walk func(*Node, string, bool)
 	walk = func(node *Node, id string, disabled bool) {
 		if form, ok := node.Props.(*FormProps); ok {
@@ -87,6 +123,18 @@ func (v *View) reconcileChanges() {
 		if pending := v.changes[id]; pending != nil {
 			if field, ok := node.Props.(*TextFieldProps); ok {
 				live[id] = !disabled && !field.Disabled && field.OnChange != nil && field.OnChange.ID == pending.handler && field.Revision == pending.revision && field.ChangeDebounce == pending.delay && v.fieldValues[id] == pending.value
+			}
+		}
+		if editor := v.editors[id]; editor != nil && editor.pendingChangeToken != nil {
+			if props, ok := node.Props.(*MarkdownEditorProps); ok {
+				oldHandler, newHandler := HandlerID(""), HandlerID("")
+				if editor.config.props.OnChange != nil {
+					oldHandler = editor.config.props.OnChange.ID
+				}
+				if props.OnChange != nil {
+					newHandler = props.OnChange.ID
+				}
+				liveEditors[id] = !props.ReadOnly && newHandler != "" && newHandler == oldHandler && props.Revision == editor.config.props.Revision && props.ChangeDebounce == editor.config.props.ChangeDebounce
 			}
 		}
 		for i, child := range node.Children {
@@ -101,6 +149,11 @@ func (v *View) reconcileChanges() {
 			v.cancelChange(id)
 		}
 	}
+	for id, editor := range v.editors {
+		if editor.pendingChangeToken != nil && !liveEditors[id] {
+			editor.cancelPendingChange()
+		}
+	}
 }
 
 func (v *View) cancelChanges() {
@@ -112,6 +165,9 @@ func (v *View) cancelChanges() {
 // CancelPending releases document-owned deferred work on replacement or unmount.
 func (v *View) CancelPending() {
 	v.cancelChanges()
+	for _, editor := range v.editors {
+		editor.cancelPendingChange()
+	}
 	v.commands = nil
 	v.clearPresence()
 }

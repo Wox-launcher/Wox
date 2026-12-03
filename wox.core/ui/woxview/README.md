@@ -7,6 +7,103 @@ without replacing the document; `Content.Set` replaces the document and its stat
 The window must be focusable and activated for keyboard input. Window content is
 WoxView-only; use `text` and `markdown` nodes to display those formats.
 
+### Window title bar
+
+For an application window, place `window-titlebar` at the root or as the first child
+of the root `column`. Wox reserves space for the platform window controls and
+uses empty header space for dragging and double-click zoom when enabled. The
+`title` follows display translation and can change on each tree update. Up to
+two optional children provide leading and trailing action slots, in that order.
+Give each action slot an explicit `style.width` in logical units. For trailing
+actions alone, use an empty `spacer` as the first child.
+
+A project inspector can use just a title:
+
+```json
+{"type":"window-titlebar","props":{"title":"Project inspector"}}
+```
+
+A two-pane editor can put its navigation toggle and document actions in the header:
+
+```json
+{"type":"window-titlebar","props":{"title":"Release checklist"},"children":[
+  {"type":"icon-button","props":{"label":"Sidebar","icon":"control.sidebar","onPress":{"$handler":"sidebar"},"style":{"width":32}}},
+  {"type":"icon-button","props":{"label":"Actions","icon":"control.menu","style":{"width":32},"menuOnPress":true,
+    "contextMenu":[{"label":"Export","onPress":{"$handler":"export"}}]}}
+]}
+```
+
+### Dragging between nodes
+
+A keyed node with `props.dragType` is a drag source. A destination in the same
+document can set `props.dropTarget` with `accept` rules and an `onDrop` handler.
+For example, a board column can accept tasks anywhere within it:
+
+```json
+{"type":"column","key":"done","props":{"dropTarget":{"accept":[{"type":"task"}],"onDrop":{"$handler":"move-task"}}}}
+```
+
+To reorder tabs, each tab can be both a source and a destination:
+
+```json
+{"type":"button","key":"overview","props":{"label":"Overview","dragType":"tab","dropTarget":{"horizontal":true,"accept":[{"type":"tab","positions":["before","after"]}],"onDrop":{"$handler":"move-tab"}}}}
+```
+
+Positions are `before`, `inside` (the default), and `after`. Wox shows the
+proposed insertion line or destination border during a drag. On release, the
+destination receives `Args: [sourceKey, position]` and its own `Key`. Use
+document-wide unique source keys when the same type appears under multiple
+parents. An ordinary click still runs the source's press action.
+
+Set `dragAutoScroll: true` on a scroll container to scroll its own axis while
+dragging near either edge. A drop target with `onHoverInside` receives the
+source key once after a 600 ms dwell over an accepted inside position. For
+example, a file browser can open a folder and a task board can expand a lane.
+Moving to another target or insertion position starts a fresh dwell interval.
+A scroll node can restore its logical offset on mount with `initialOffset`. Its
+optional `onOffsetChange` receives the current offset in the same units.
+
+### Editing Markdown
+
+Use `markdown-editor` in a focusable plugin window. Its value is the initial Markdown
+string. A structured `document` can be supplied instead to retain block IDs, Unicode
+style spans, tables, tasks and image references. Keep the node key and `revision`
+stable across unrelated tree updates, and avoid resending large unchanged `value` or
+`document` payloads on unrelated `Content.Update` calls while `revision` is unchanged.
+Increment `revision` to replace the content and reset local history. `sourceMode` selects
+the initial representation, `readOnly` disables editing actions and mutations, and
+`showToolbar` defaults to true. `onChange` receives the Markdown string followed by
+the structured document, and `changeDebounce` (0–60000 ms, default 0) coalesces
+projection and delivery to the trailing edge. `onLinkPress` receives the link target. Window close
+events include final edits in `Data.Editors`, with `Key`, `Markdown`, and `Document`
+for each changed editor with an onChange handler.
+
+`contentPadding` sets the inner text insets. `edgeFade` sets the length of the
+vertical scroll-edge fade in logical units and defaults to zero. `toolbarAlign`
+accepts `start` (default), `center` or `end`; narrower viewports scroll the
+actions horizontally. Set `showSourceToggle: false` to put source switching in
+an external menu while keeping the formatting actions visible.
+
+Set `zoom` to restore the editor scale (0.75–2, default 1). When `zoom` or
+`onZoomChange` is provided, Ctrl/Cmd with +, − or 0 adjusts or resets the
+scale in either representation. The callback receives the resulting number
+for persistence. Applying a saved scale preserves selection and undo history. Set
+`showCharacterCount: true` to show a localized count in the toolbar when it
+fits alongside the formatting buttons.
+
+A README editor can start with this tree:
+
+```json
+{"version":1,"root":{"type":"markdown-editor","key":"readme","props":{"value":"# README","sourceMode":true,"onChange":{"$handler":"save"}}}}
+```
+
+The structured document format is defined by [markdowndoc.Document](../../util/markdowndoc/document.go). Its version, block IDs, styles and attachment references are also used in editor events.
+
+For a rich-text notebook, supply `document` and set `attachmentDirectory` to
+`attachments`. This one relative directory name enables file drops and clipboard
+image imports under the owning plugin's durable data folder. The Markdown and JSON
+representations keep attachment IDs independent of the machine's absolute paths.
+
 Launcher results can also set `PreviewType` to `woxview` and `PreviewData` to a
 serialized tree. Interactive previews need a unique `WoxViewID` and a callback
 owned by the result's query. The Node `asPreview()` and Python `as_preview()`
@@ -407,11 +504,13 @@ font features the runtime cannot consistently measure and render.
 | `view`, `column`, `stack` | `label`, `onPress` for an accessible clickable container |
 | `row` | Container props plus `wrap` (default false); wrapped runs use `style.gap` |
 | `grid` | Container props plus required `columns` and optional `gap` |
-| `scroll` | Container props plus `horizontal`, `stickToEnd`, `onEndReached`, `endThreshold` |
+| `scroll` | Container props plus `horizontal`, `dragAutoScroll`, `initialOffset`, `onOffsetChange`, `stickToEnd`, `onEndReached`, `endThreshold` |
 | `lazy-list` | Container props plus required positive `itemHeight`, `stickToEnd`, `onEndReached`; each child requires a stable key |
 | `text` | `text`, `selectable`, optional direct `span` children |
 | `span` | `text`, `onPress`; inline style subset and common interactions; only allowed inside `text` |
 | `markdown` | `content`, `onLinkPress`; links open externally only when the handler is absent |
+| `window-titlebar` | `title`, optional leading and trailing children with explicit widths |
+| `markdown-editor` | `value` or `document`, `revision`, `readOnly`, `changeDebounce` (0–60000 ms, default 0), `zoom`, `onZoomChange`, `showCharacterCount`, `sourceMode`, `showToolbar`, `showSourceToggle`, `toolbarAlign`, `contentPadding`, `edgeFade`, `attachmentDirectory`, `onChange`, `onLinkPress` |
 | `image` | exactly one of `icon` (Wox catalog name) or `source` (`imageType`, `imageData`); `fit`: `contain`, `cover`, `fill`. Sources support `base64`, `svg`, `absolute`; catalog icons accept `iconColorMode` |
 | `line-chart` | `values`: up to 4096 evenly spaced numbers in −1e100..1e100; optional `pointLabels` supplies one label per value for the hover readout and X axis; optional accessible `label`. `chart` configures axes, grid, fill and hover; see below. `style.color` sets the line color and `style.height` defaults to 160 logical units |
 | `bar-chart` | `values` and optional `pointLabels` describe categories. Supports positive and negative bars, a zero baseline, configurable axes, colors and local hover. |
@@ -420,7 +519,7 @@ font features the runtime cannot consistently measure and render.
 | `morph-path` | `keyframes`, `progress`, `duration`, `curve`; filled vector outlines interpolated by Core |
 | `spacer` | `size` |
 | `button` | `label`, optional catalog `icon` and `iconColorMode`, `variant` (`secondary`, `primary`, `outline`, `text`, `surface`), `disabled`, `onPress` |
-| `icon-button` | `icon`, optional `iconColorMode`, accessible `label`, `disabled`, `onPress` |
+| `icon-button` | `icon`, optional `iconColorMode`, accessible `label`, `disabled`, `onPress` or `menuOnPress` with `contextMenu` |
 | `text-field` | `name`, accessible `label`, `value`, `placeholder`, `maxLines`, `disabled`, `autofocus`, `password`, `onChange`, `onSubmit`, `changeDebounce` (0–60000 ms, default 0) |
 | `number-field` | `name`, accessible `label`, numeric `value`, optional `min`/`max`, `step` (default 1), `placeholder`, `disabled`, `autofocus`, `onChange`, `onSubmit` |
 | `hotkey` | `name`, accessible `label`, `placeholder`, shortcut-string `value` (default empty), `disabled`, `onChange`; records normal local key combinations without global registration |
@@ -800,15 +899,19 @@ forms, ranges and catalog icons. See Schema and compatibility below.
 
 ## Debounced changes
 
-Text fields can set `changeDebounce: 200` to emit only the latest `onChange` after
-200 ms without another edit. The local editor and form value update immediately;
-zero retains immediate delivery. Blur and submit flush pending changes before
-their subsequent events, so no delayed edit arrives after its form submission.
-Virtualizing a row does not discard its value or notification. Removing a field,
-changing its handler or debounce interval, disabling it or its form, applying a
-revision reset or authoritative value, replacing the document, or unmounting the
-View cancels that field's pending notification. Stale value echoes do not cancel
-newer local edits. Core owns the timer; no per-frame RPC is involved.
+Text fields and `markdown-editor` nodes can set `changeDebounce: 200` to emit only
+the latest `onChange` after 200 ms without another edit. The local editor and form
+value update immediately; zero retains immediate delivery. Blur and submit flush
+pending `text-field` changes before their subsequent events, so no delayed edit
+arrives after its form submission. Pending debounced `markdown-editor` changes
+flush immediately on editor blur, window focus loss or hide, and before discrete
+user actions in the same view, while `EditorSnapshots()` continues to return the
+latest unsaved snapshot on close. Virtualizing a row does not discard its value or
+notification. Removing a field or editor, changing its handler, `readOnly` state, or
+debounce interval, disabling a field or its form, applying a revision reset or
+authoritative value, replacing the document, or unmounting the View cancels that
+node's pending notification. Stale value echoes do not cancel newer local edits.
+Core owns the timer; no per-frame RPC is involved.
 
 ## Content commands
 
@@ -938,11 +1041,38 @@ dragging from ordinary text selects across styled spans. Copy preserves the
 concatenated text, including whitespace and Unicode. Select-all includes clipped
 text without scrolling the text away from its link regions.
 
+## Confirmation dialogs
+
+Place a `confirm-dialog` as the last child of a full-window `stack`. Keep the
+workspace mounted as the first child and include the dialog only while awaiting
+a decision. For a workspace with a `window-titlebar`, set the base column's
+`left`, `top`, `right`, and `bottom` style insets to zero so its native captions
+remain anchored to the window.
+
+The centered dialog takes a title, optional message, and two labeled actions.
+The cancel button receives initial focus. Escape and a backdrop click invoke
+`onCancel`. On either action the producer removes the dialog from the next
+tree. Labels and text support the usual `i18n:` lookup. `destructive` defaults
+to false. For example, a publish confirmation can use the normal accent:
+
+```json
+{"type":"confirm-dialog","key":"publish","props":{"title":"Publish this draft?","message":"Readers will be able to open it.","cancelLabel":"Cancel","confirmLabel":"Publish","onCancel":{"$handler":"cancel"},"onConfirm":{"$handler":"publish"}}}
+```
+
+For deletion, set `destructive: true` to use the theme's destructive action
+color and describe what will happen in the message.
+
 ## Common interactions
 
 Every node accepts `tooltip`, `onHoverChange`, `onDoubleTap`, `onContextMenu`,
 and `onFocusChange` alongside its component-specific props. Tooltip display text
-uses the same `i18n:` translation hook as labels. Hints use a window-level floating
+uses the same `i18n:` translation hook as labels. A hint appears after the pointer
+stays over its trigger for 300 ms. Moving to another trigger starts a new delay.
+Set `tooltipOnlyWhenTruncated: true` alongside `tooltip` to show the hint only
+when text within the trigger is ellipsized by the current layout. For example,
+a file-list row can show a full filename, or a two-line summary can reveal the
+rest of its text. The default is false.
+Hints use a window-level floating
 surface, flip above their trigger when needed, stay inside the logical viewport,
 and preserve the trigger's layout, click handling, and keyboard focus. They do
 not replace an existing interactive overlay.
@@ -965,13 +1095,19 @@ focused row into view. Inline `list` uses the same row navigation; give it
 `style.height` for a bounded scrollable viewport. Removing/disabling a select
 closes its menu; updating options or translations refreshes an open menu.
 
-Every node accepts `contextMenu: [{label, icon?, onPress, disabled?}]` (at most 500
-items). Labels and handlers are required; icons use the Wox catalog. Labels pass
+Every node accepts `contextMenu: [{label, icon?, iconColor?, onPress, disabled?}]` (up to 500
+items). Labels and handlers are required. Icons use the Wox catalog. If any item has
+an icon, all labels share one inset. The popup fits the translated labels and icon
+column within the window. An enabled item's icon follows its label color by default.
+Set `iconColor` to a WoxView color, such as `"$error"` for Delete or `"$success"` for
+Approve, to tint just the glyph. Disabled items use their muted foreground. Labels pass
 through the `i18n:` display translation hook. Secondary click opens a local Wox
 popup; only activating an enabled item emits its `onPress` with `[]`. The event's
 `Key` identifies the node owning the context menu. An optional `onContextMenu`
 event still reports the secondary press. Open menus update with the tree and
-cannot outlive their owner.
+cannot outlive their owner. An `icon-button` with `menuOnPress: true` also opens its
+menu on primary activation (pointer, keyboard or accessibility). Supply a nonempty
+`contextMenu` and omit the button's `onPress`; each menu item has its own handler.
 
 Every node also accepts `shortcuts: [{key, onPress}]` (at most 128 entries).
 Shortcut syntax reuses Wox's normal hotkey parser; `mod` means Command on macOS

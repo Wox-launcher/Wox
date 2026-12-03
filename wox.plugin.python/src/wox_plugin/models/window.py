@@ -53,6 +53,15 @@ class WindowContent:
 
 
 @dataclass
+class WindowBounds:
+    x: float
+    y: float
+    width: float
+    height: float
+    display_id: str = ""
+
+
+@dataclass
 class WindowOptions:
     title: str = ""
     presentation: WindowPresentation = WindowPresentation.OVERLAY
@@ -70,6 +79,10 @@ class WindowOptions:
     drag_content: Optional[bool] = None
     transparent: Optional[bool] = None
     pass_through_transparent: Optional[bool] = None
+    min_width: Optional[float] = None
+    min_height: Optional[float] = None
+    bounds: Optional[WindowBounds] = None
+    maximized: Optional[bool] = None
 
 
 @dataclass
@@ -124,6 +137,9 @@ class WindowSetOptionsOption:
     offset_x: Optional[float] = None
     offset_y: Optional[float] = None
     topmost: Optional[bool] = None
+    min_width: Optional[float] = None
+    min_height: Optional[float] = None
+    bounds: Optional[WindowBounds] = None
 
 
 @dataclass
@@ -196,6 +212,30 @@ class PluginWindowContent(Protocol):
     async def command(self, ctx: Context, option: WindowContentCommandOption) -> WindowContentCommandResult: ...
 
 
+@dataclass
+class WindowGetBoundsOption:
+    pass
+
+
+@dataclass
+class WindowGetBoundsResult(WindowResult):
+    bounds: Optional[WindowBounds] = None
+    restore_bounds: Optional[WindowBounds] = None
+
+
+@dataclass
+class WindowSaveFileOption:
+    title: str = ""
+    default_file_name: str = ""
+    extension: str = ""
+
+
+@dataclass
+class WindowSaveFileResult(WindowResult):
+    path: str = ""
+    cancelled: bool = False
+
+
 class PluginWindow(Protocol):
     id: str
     content: PluginWindowContent
@@ -203,6 +243,8 @@ class PluginWindow(Protocol):
     async def show(self, ctx: Context, option: WindowShowOption) -> WindowShowResult: ...
     async def hide(self, ctx: Context, option: WindowHideOption) -> WindowHideResult: ...
     async def close(self, ctx: Context, option: WindowCloseOption) -> WindowCloseResult: ...
+    async def get_bounds(self, ctx: Context, option: WindowGetBoundsOption) -> WindowGetBoundsResult: ...
+    async def save_file(self, ctx: Context, option: WindowSaveFileOption) -> WindowSaveFileResult: ...
     async def set_options(self, ctx: Context, option: WindowSetOptionsOption) -> WindowSetOptionsResult: ...
 
 
@@ -214,7 +256,9 @@ def window_option_payload(option: Any) -> dict[str, Any]:
         if item.name == "on_event" or value is None:
             continue
         key = "DocumentID" if item.name == "document_id" else "".join(part.capitalize() for part in item.name.split("_"))
-        if item.name in ("window", "content"):
+        if item.name == "display_id":
+            key = "DisplayID"
+        if item.name in ("window", "content", "bounds"):
             value = window_option_payload(value)
         result[key] = value
     return result

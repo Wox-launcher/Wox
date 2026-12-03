@@ -1,0 +1,511 @@
+package woxview
+
+import (
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	ui "wox/ui/runtime"
+	"wox/ui/widget"
+	"wox/util/markdowndoc"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Exercise a Markdown-based README editor and a structured note through the same keyed control.
+func TestMarkdownEditorRetainsEditsUntilExplicitReplacement(t *testing.T) {
+	v := NewView()
+	tree := func(props map[string]any) *Tree {
+		props["onChange"] = map[string]string{"$handler": "save"}
+		data, err := json.Marshal(map[string]any{"version": 1, "root": map[string]any{"type": "markdown-editor", "key": "draft", "props": props}})
+		require.NoError(t, err)
+		return mustParse(t, string(data))
+	}
+	v.SetTree(tree(map[string]any{"value": "# README", "sourceMode": true}))
+	var events []Event
+	host := widget.NewHost(func(info ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{Width: info.Size.Width, Height: info.Size.Height, OnNodeEvent: func(e Event) { events = append(events, e) }})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	renderLayout(host, 520, 320, 1)
+	require.Len(t, v.editors, 1)
+	var editor *markdownEditorState
+	for _, state := range v.editors {
+		editor = state
+	}
+	editor.Editor.SetText("# Updated", false)
+	editor.OnMarkdownChanged("# Updated")
+	require.NotEmpty(t, events)
+	var args []json.RawMessage
+	require.NoError(t, json.Unmarshal(events[len(events)-1].Args, &args))
+	require.Len(t, args, 2)
+	require.JSONEq(t, `"# Updated"`, string(args[0]))
+	v.SetTree(tree(map[string]any{"value": "stale", "sourceMode": true}))
+	renderLayout(host, 520, 320, 1)
+	require.Equal(t, "# Updated", editor.Editor.Text())
+	require.Contains(t, v.EditorSnapshots()[0].Markdown, "Updated")
+	doc := markdowndoc.Document{Version: 1, Blocks: []markdowndoc.Block{{ID: "legacy", Type: markdowndoc.BlockTask, Text: "Ship", Checked: true}}}
+	v.SetTree(tree(map[string]any{"revision": 1, "document": doc}))
+	renderLayout(host, 520, 320, 1)
+	require.Equal(t, "legacy", editor.Document.Blocks[0].ID)
+	require.True(t, editor.Document.Blocks[0].Checked)
+	require.Empty(t, v.EditorSnapshots())
+}
+
+// Zoom is local presentation state for both rich and source editors.
+func TestMarkdownEditorZoom(t *testing.T) {
+	for _, source := range []bool{true, false} {
+		view := NewView()
+		props := map[string]any{"value": "# Release 🚀", "zoom": 1.25, "sourceMode": source, "onZoomChange": map[string]string{"$handler": "zoom"}}
+		update := func() {
+			raw, err := json.Marshal(map[string]any{"version": 1, "root": map[string]any{"type": "markdown-editor", "key": "readme", "props": props}})
+			require.NoError(t, err)
+			view.SetTree(mustParse(t, string(raw)))
+		}
+		update()
+		var events []Event
+		host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+			return view.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, OnNodeEvent: func(e Event) { events = append(events, e) }})
+		})
+		host.AttachServices(fakeServices{})
+		renderLayout(host, 520, 320, 1)
+		for _, editor := range view.editors {
+			require.Equal(t, float32(1.25), editor.Zoom)
+			editor.Editor.SetSelection(1, 3)
+			doc := editor.markdown()
+			editor.setZoom(2.5, true)
+			require.JSONEq(t, "[2]", string(events[0].Args))
+			require.Equal(t, "zoom", string(events[0].Handler))
+			require.Equal(t, 3, editor.Editor.State().Selection.Focus)
+			require.Equal(t, doc, editor.markdown())
+			props["zoom"] = .85
+			update()
+			renderLayout(host, 520, 320, 1)
+			require.Equal(t, float32(.85), editor.Zoom)
+			require.Len(t, events, 1)
+		}
+		host.Dispose()
+	}
+}
+
+func TestMarkdownEditorDebounceAndDeterministicSnapshots(t *testing.T) {
+	v := NewView()
+	clock := &testChangeClock{}
+	v.scheduleChange = clock.schedule
+	raw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "column",
+			"children": []any{
+				map[string]any{"type": "markdown-editor", "key": "zeta", "props": map[string]any{"value": "z0", "sourceMode": true, "changeDebounce": 250, "onChange": map[string]string{"$handler": "save"}}},
+				map[string]any{"type": "markdown-editor", "key": "alpha", "props": map[string]any{"value": "a0", "sourceMode": true, "changeDebounce": 250, "onChange": map[string]string{"$handler": "save"}}},
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(raw)))
+	var events []Event
+	host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, OnNodeEvent: func(e Event) { events = append(events, e) }})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	renderLayout(host, 520, 320, 1)
+
+	var alpha, zeta *markdownEditorState
+	for _, editor := range v.editors {
+		if editor.config.key == "alpha" {
+			alpha = editor
+		} else if editor.config.key == "zeta" {
+			zeta = editor
+		}
+	}
+	require.NotNil(t, alpha)
+	require.NotNil(t, zeta)
+
+	alpha.Editor.SetText("a1", false)
+	alpha.OnMarkdownChanged("a1")
+	alpha.Editor.SetText("a2", false)
+	alpha.OnMarkdownChanged("a2")
+	zeta.Editor.SetText("z1", false)
+	zeta.OnMarkdownChanged("z1")
+	require.Empty(t, events)
+
+	snaps := v.EditorSnapshots()
+	require.Len(t, snaps, 2)
+	require.Equal(t, "alpha", snaps[0].Key)
+	require.Equal(t, "a2", snaps[0].Markdown)
+	require.Equal(t, "zeta", snaps[1].Key)
+	require.Equal(t, "z1", snaps[1].Markdown)
+
+	clock.advance(200 * time.Millisecond)
+	require.Empty(t, events)
+	clock.advance(50 * time.Millisecond)
+	require.Len(t, events, 2)
+
+	// Revision reset cancels pending debounced delivery.
+	alpha.Editor.SetText("a3", false)
+	alpha.OnMarkdownChanged("a3")
+	resetRaw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "column",
+			"children": []any{
+				map[string]any{"type": "markdown-editor", "key": "zeta", "props": map[string]any{"value": "z0", "sourceMode": true, "changeDebounce": 250, "onChange": map[string]string{"$handler": "save"}}},
+				map[string]any{"type": "markdown-editor", "key": "alpha", "props": map[string]any{"value": "fresh", "revision": 1, "sourceMode": true, "changeDebounce": 250, "onChange": map[string]string{"$handler": "save"}}},
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(resetRaw)))
+	renderLayout(host, 520, 320, 1)
+	clock.advance(300 * time.Millisecond)
+	require.Len(t, events, 2)
+}
+
+func TestMarkdownEditorReadOnlyAndOneShotReveal(t *testing.T) {
+	v := NewView()
+	raw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "markdown-editor",
+			"key":  "doc",
+			"props": map[string]any{
+				"value":    "Hello **world**",
+				"readOnly": true,
+				"zoom":     1.0,
+				"onChange": map[string]string{"$handler": "save"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(raw)))
+	var events []Event
+	host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, OnNodeEvent: func(e Event) { events = append(events, e) }})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	renderLayout(host, 520, 320, 1)
+
+	var editor *markdownEditorState
+	for _, s := range v.editors {
+		editor = s
+	}
+	require.NotNil(t, editor)
+	require.True(t, editor.ReadOnly)
+
+	primary := ui.KeyModifierControl
+	if runtime.GOOS == "darwin" {
+		primary = ui.KeyModifierMeta
+	}
+
+	// Mutating shortcuts and link bar are blocked in read-only mode.
+	editor.Editor.SetSelection(0, 5)
+	editor.Selection = editor.Editor.State().Selection
+	require.False(t, editor.key(ui.KeyEvent{Key: "b", Modifiers: primary, Down: true}))
+	require.False(t, editor.key(ui.KeyEvent{Key: "k", Modifiers: primary, Down: true}))
+	require.False(t, editor.linkOpen)
+	require.False(t, editor.insertFiles([]string{"/tmp/file.txt"}))
+	require.Empty(t, events)
+
+	// Find, source toggle, and select-all still work and reset one-shot reveal flags after a frame.
+	require.True(t, editor.key(ui.KeyEvent{Key: "f", Modifiers: primary, Down: true}))
+	require.True(t, editor.findOpen)
+	require.True(t, editor.findReveal)
+	renderLayout(host, 520, 320, 1)
+	require.False(t, editor.findReveal)
+
+	require.True(t, editor.key(ui.KeyEvent{Key: "e", Modifiers: primary, Down: true}))
+	require.True(t, editor.MarkdownView)
+	require.True(t, editor.RevealEditorCaret)
+	renderLayout(host, 520, 320, 1)
+	require.False(t, editor.RevealEditorCaret)
+}
+
+func TestMarkdownEditorAsyncPreviewImageCache(t *testing.T) {
+	dataDir := t.TempDir()
+	attachmentsDir := filepath.Join(dataDir, "attachments")
+	require.NoError(t, os.MkdirAll(attachmentsDir, 0o700))
+
+	imgPath := filepath.Join(attachmentsDir, "large.png")
+	srcImg := image.NewRGBA(image.Rect(0, 0, 2400, 1200))
+	for y := 0; y < 1200; y++ {
+		for x := 0; x < 2400; x++ {
+			srcImg.SetRGBA(x, y, color.RGBA{R: 120, G: 180, B: 220, A: 255})
+		}
+	}
+	f, err := os.Create(imgPath)
+	require.NoError(t, err)
+	require.NoError(t, png.Encode(f, srcImg))
+	require.NoError(t, f.Close())
+
+	v := NewView()
+	posted := make(chan func(), 8)
+	v.postUI = func(fn func()) { posted <- fn }
+	doc := markdowndoc.Document{
+		Version: 1,
+		Blocks: []markdowndoc.Block{
+			{ID: "img1", Type: markdowndoc.BlockImage, Image: &markdowndoc.Image{ID: "large.png"}},
+			{ID: "p1", Type: markdowndoc.BlockParagraph, Text: "tail"},
+		},
+	}
+	raw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "markdown-editor",
+			"key":  "notes",
+			"props": map[string]any{
+				"document":            doc,
+				"attachmentDirectory": "attachments",
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(raw)))
+	host := widget.NewHost(func(info ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{DataFolder: dataDir, Width: info.Size.Width, Height: info.Size.Height})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	renderLayout(host, 520, 320, 1)
+
+	var editor *markdownEditorState
+	for _, s := range v.editors {
+		editor = s
+	}
+	require.NotNil(t, editor)
+
+	imgRef := markdowndoc.Image{ID: "large.png"}
+	// Initial lookup triggers async decode without blocking the UI thread.
+	require.Nil(t, editor.image(imgRef))
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for async editor image decode")
+	}
+
+	preview := editor.image(imgRef)
+	require.NotNil(t, preview)
+	require.LessOrEqual(t, preview.Width, editor.editorImageMaxDim())
+	require.LessOrEqual(t, preview.Height, editor.editorImageMaxDim())
+	require.Less(t, preview.Width, 2400)
+
+	// Releasing keeps the decoded preview warm in LRU within budget.
+	editor.releaseImage(imgRef)
+	require.Equal(t, preview, editor.image(imgRef))
+
+	// Missing attachment failure is cached while pinned, and retried after releaseImage.
+	missingRef := markdowndoc.Image{ID: "transient.png"}
+	require.Nil(t, editor.image(missingRef))
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for missing image decode completion")
+	}
+	require.Nil(t, editor.image(missingRef))
+	select {
+	case <-posted:
+		t.Fatal("failed pinned image should not retry every frame")
+	default:
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(attachmentsDir, "transient.png"), func() []byte {
+		b, readErr := os.ReadFile(imgPath)
+		require.NoError(t, readErr)
+		return b
+	}(), 0o600))
+	editor.releaseImage(missingRef)
+	require.Nil(t, editor.image(missingRef))
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for retried image decode")
+	}
+	require.NotNil(t, editor.image(missingRef))
+}
+
+func TestMarkdownEditorDebounceFlushAndPreFrameRevoke(t *testing.T) {
+	v := NewView()
+	clock := &testChangeClock{}
+	v.scheduleChange = clock.schedule
+	buildTree := func(props map[string]any) *Tree {
+		raw, err := json.Marshal(map[string]any{
+			"version": 1,
+			"root": map[string]any{
+				"type": "column",
+				"children": []any{
+					map[string]any{"type": "markdown-editor", "key": "doc", "props": props},
+					map[string]any{"type": "text-field", "key": "other", "props": map[string]any{"value": ""}},
+					map[string]any{"type": "button", "key": "switch", "props": map[string]any{"label": "Switch", "onPress": map[string]string{"$handler": "switchNote"}}},
+				},
+			},
+		})
+		require.NoError(t, err)
+		return mustParse(t, string(raw))
+	}
+	v.SetTree(buildTree(map[string]any{
+		"value":          "initial",
+		"sourceMode":     true,
+		"autofocus":      true,
+		"changeDebounce": 200,
+		"onChange":       map[string]string{"$handler": "save"},
+	}))
+	var events []Event
+	host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, OnNodeEvent: func(e Event) { events = append(events, e) }})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	renderLayout(host, 520, 320, 1)
+
+	var editor *markdownEditorState
+	for _, s := range v.editors {
+		editor = s
+	}
+	require.NotNil(t, editor)
+
+	// 1. Focus loss flushes pending debounced edit once immediately.
+	editor.Editor.SetText("from blur", false)
+	editor.OnMarkdownChanged("from blur")
+	require.Empty(t, events)
+	host.FocusAutomationID("woxview/column0/k:other/text-field/field")
+	require.Len(t, events, 1)
+	require.Equal(t, HandlerID("save"), events[0].Handler)
+	clock.advance(time.Second)
+	require.Len(t, events, 1)
+
+	// 2. Discrete user action flushes pending debounced edit before dispatching the action.
+	host.FocusAutomationID("woxview/column0/k:doc/markdown-editor/source")
+	editor.Editor.SetText("before action", false)
+	editor.OnMarkdownChanged("before action")
+	require.Len(t, events, 1)
+	host.FocusAutomationID("woxview/column0/k:switch/button")
+	require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEnter, Down: true}))
+	// Blur from focusing the button or emitAction guarantees save precedes switchNote.
+	require.GreaterOrEqual(t, len(events), 3)
+	require.Equal(t, HandlerID("switchNote"), events[len(events)-1].Handler)
+	countBeforeClock := len(events)
+	clock.advance(time.Second)
+	require.Len(t, events, countBeforeClock)
+
+	// 2b. Explicitly verify emitAction without moving focus via direct root shortcut press.
+	host.FocusAutomationID("woxview/column0/k:doc/markdown-editor/source")
+	shortcutRaw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "column",
+			"props": map[string]any{
+				"shortcuts": []any{map[string]any{"key": "mod+n", "onPress": map[string]string{"$handler": "newNote"}}},
+			},
+			"children": []any{
+				map[string]any{"type": "markdown-editor", "key": "doc", "props": map[string]any{"value": "before action", "sourceMode": true, "changeDebounce": 200, "onChange": map[string]string{"$handler": "save"}}},
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(shortcutRaw)))
+	renderLayout(host, 520, 320, 1)
+	editor = v.editors["woxview/column0/k:doc/markdown-editor"]
+	require.NotNil(t, editor)
+	prevEvents := len(events)
+	editor.Editor.SetText("via shortcut", false)
+	editor.OnMarkdownChanged("via shortcut")
+	require.Len(t, events, prevEvents)
+	primary := ui.KeyModifierControl
+	if runtime.GOOS == "darwin" {
+		primary = ui.KeyModifierMeta
+	}
+	require.True(t, host.Key(ui.KeyEvent{Key: "n", Modifiers: primary, Down: true}))
+	require.Len(t, events, prevEvents+2)
+	require.Equal(t, HandlerID("save"), events[prevEvents].Handler)
+	require.Contains(t, string(events[prevEvents].Args), `"via shortcut"`)
+	require.Equal(t, HandlerID("newNote"), events[prevEvents+1].Handler)
+	clock.advance(time.Second)
+	require.Len(t, events, prevEvents+2)
+
+	// 3. FlushPendingEditorChanges flushes multiple editors in deterministic key order.
+	multiRaw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "column",
+			"children": []any{
+				map[string]any{"type": "markdown-editor", "key": "zeta", "props": map[string]any{"value": "z0", "sourceMode": true, "changeDebounce": 200, "onChange": map[string]string{"$handler": "save"}}},
+				map[string]any{"type": "markdown-editor", "key": "alpha", "props": map[string]any{"value": "a0", "sourceMode": true, "changeDebounce": 200, "onChange": map[string]string{"$handler": "save"}}},
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(multiRaw)))
+	renderLayout(host, 520, 320, 1)
+	var alpha, zeta *markdownEditorState
+	for _, s := range v.editors {
+		if s.config.key == "alpha" {
+			alpha = s
+		} else if s.config.key == "zeta" {
+			zeta = s
+		}
+	}
+	require.NotNil(t, alpha)
+	require.NotNil(t, zeta)
+	zeta.Editor.SetText("z1", false)
+	zeta.OnMarkdownChanged("z1")
+	alpha.Editor.SetText("a1", false)
+	alpha.OnMarkdownChanged("a1")
+	prevEvents = len(events)
+	v.FlushPendingEditorChanges()
+	require.Len(t, events, prevEvents+2)
+	require.Equal(t, "alpha", events[prevEvents].Key)
+	require.Equal(t, "zeta", events[prevEvents+1].Key)
+
+	// 4. Pre-frame SetTree revokes pending timers on revision change, readOnly, or removal even before renderLayout.
+	cases := []struct {
+		name string
+		next func() *Tree
+	}{
+		{"revision", func() *Tree {
+			return mustParse(t, `{"version":1,"root":{"type":"markdown-editor","key":"solo","props":{"value":"v1","revision":1,"sourceMode":true,"changeDebounce":200,"onChange":{"$handler":"save"}}}}`)
+		}},
+		{"readOnly", func() *Tree {
+			return mustParse(t, `{"version":1,"root":{"type":"markdown-editor","key":"solo","props":{"value":"v0","readOnly":true,"sourceMode":true,"changeDebounce":200,"onChange":{"$handler":"save"}}}}`)
+		}},
+		{"removed", func() *Tree {
+			return mustParse(t, `{"version":1,"root":{"type":"text","props":{"text":"gone"}}}`)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tv := NewView()
+			tClock := &testChangeClock{}
+			tv.scheduleChange = tClock.schedule
+			tv.SetTree(mustParse(t, `{"version":1,"root":{"type":"markdown-editor","key":"solo","props":{"value":"v0","sourceMode":true,"changeDebounce":200,"onChange":{"$handler":"save"}}}}`))
+			var tEvents []Event
+			tHost := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+				return tv.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, OnNodeEvent: func(e Event) { tEvents = append(tEvents, e) }})
+			})
+			tHost.AttachServices(fakeServices{})
+			defer tHost.Dispose()
+			renderLayout(tHost, 520, 320, 1)
+			solo := tv.editors["woxview/k:solo/markdown-editor"]
+			require.NotNil(t, solo)
+			solo.Editor.SetText("stale", false)
+			solo.OnMarkdownChanged("stale")
+			require.Len(t, tClock.timers, 1)
+			tv.SetTree(tc.next())
+			// Firing an already-posted callback before renderLayout must not emit.
+			tClock.timers[0].call()
+			tClock.advance(time.Second)
+			require.Empty(t, tEvents)
+		})
+	}
+}

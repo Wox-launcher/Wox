@@ -698,7 +698,7 @@ func (w *WoxImage) ResolveAnimatedGIFPath(ctx context.Context) (path string, cle
 		}
 		return path, cleanup, nil
 	case WoxImageTypeUrl:
-		localized, materializeErr := w.materializeURLImage(ctx)
+		localized, materializeErr := w.MaterializeURLImage(ctx)
 		if materializeErr != nil {
 			return "", cleanup, materializeErr
 		}
@@ -750,8 +750,8 @@ func isGIFBytes(data []byte) bool {
 	return header == "GIF87a" || header == "GIF89a"
 }
 
-// materializeURLImage downloads a remote image into the local cache and returns an absolute-path image.
-func (w *WoxImage) materializeURLImage(ctx context.Context) (WoxImage, error) {
+// MaterializeURLImage downloads a remote image into the local cache and returns an absolute-path image.
+func (w *WoxImage) MaterializeURLImage(ctx context.Context) (WoxImage, error) {
 	if w.ImageType != WoxImageTypeUrl {
 		return *w, nil
 	}
@@ -800,7 +800,7 @@ func localizeRemoteIconSource(ctx context.Context, image WoxImage, allowLazy boo
 	if allowLazy || image.ImageType != WoxImageTypeUrl || !image.IsGif() {
 		return image
 	}
-	localized, err := image.materializeURLImage(ctx)
+	localized, err := image.MaterializeURLImage(ctx)
 	if err != nil {
 		return image
 	}

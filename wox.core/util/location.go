@@ -183,9 +183,6 @@ func (l *Location) Init() error {
 	if directoryErr := l.EnsureDirectoryExist(l.GetFileSearchDirectory()); directoryErr != nil {
 		return directoryErr
 	}
-	if directoryErr := l.EnsureDirectoryExist(l.GetNotesAttachmentsDirectory()); directoryErr != nil {
-		return directoryErr
-	}
 	if directoryErr := l.EnsureDirectoryExist(l.GetScreenshotDirectory()); directoryErr != nil {
 		return directoryErr
 	}
@@ -371,7 +368,7 @@ func (l *Location) GetPluginCacheRootDirectory() string {
 
 // GetPluginCacheDirectory returns ~/.wox/cache/plugins/<plugin-id> for a loaded plugin.
 func (l *Location) GetPluginCacheDirectory(pluginID string) (string, error) {
-	safeID, err := sanitizePluginCacheID(pluginID)
+	safeID, err := sanitizePluginDirectoryID(pluginID)
 	if err != nil {
 		return "", err
 	}
@@ -405,16 +402,28 @@ func (l *Location) RemovePluginCacheDirectory(pluginID string) error {
 	return nil
 }
 
-func sanitizePluginCacheID(pluginID string) (string, error) {
+func sanitizePluginDirectoryID(pluginID string) (string, error) {
 	id := strings.TrimSpace(pluginID)
 	if id == "" {
 		return "", fmt.Errorf("plugin id is empty")
 	}
-	// Keep cache folders under cache/plugins and reject path traversal from a hostile plugin id.
-	if strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") || path.Base(id) != id {
-		return "", fmt.Errorf("plugin id is not a safe cache folder name: %s", pluginID)
+	// Both data and cache paths must stay inside their per-plugin roots.
+	if id == "." || !filepath.IsLocal(id) || strings.ContainsAny(id, `/\:`) || strings.Contains(id, "..") || path.Base(id) != id {
+		return "", fmt.Errorf("plugin id is not a safe folder name: %s", pluginID)
 	}
 	return id, nil
+}
+
+// GetPluginDataDirectory resolves durable files relative to the active, possibly portable, user data directory.
+func (l *Location) GetPluginDataDirectory(pluginID string) (string, error) {
+	id, err := sanitizePluginDirectoryID(pluginID)
+	if err != nil {
+		return "", err
+	}
+	if l.userDataDirectory == "" {
+		return "", errors.New("user data directory is unavailable")
+	}
+	return filepath.Join(l.userDataDirectory, "plugin-data", id), nil
 }
 
 func (l *Location) GetImageCacheDirectory() string {
@@ -430,11 +439,6 @@ func (l *Location) GetBackupDirectory() string {
 
 func (l *Location) GetFileSearchDirectory() string {
 	return path.Join(l.woxDataDirectory, "filesearch")
-}
-
-// GetNotesAttachmentsDirectory stores note image files on disk so Cloud Sync only transports the attachment id.
-func (l *Location) GetNotesAttachmentsDirectory() string {
-	return path.Join(l.userDataDirectory, "notes", "attachments")
 }
 
 // GetScreenshotDirectory stores captured images with the user's other data, alongside notes and chats.

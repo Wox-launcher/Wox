@@ -18,8 +18,6 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/plugin/system/file_search/indexpolicy"
-	notesplugin "wox/plugin/system/notes"
-	shellplugin "wox/plugin/system/shell"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
@@ -1229,6 +1227,7 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 
 		group, groupScore := fileSearchResultGroup(query)
 		queryResult := plugin.QueryResult{
+			Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(item.Path, item.Name, item.IsDir)},
 			Title:       item.Name,
 			SubTitle:    item.Path,
 			Icon:        icon,
@@ -1501,8 +1500,6 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 		})
 	}
 	actions = append(actions, c.buildCopyPathAction(item.Path), c.buildCopyNameAction(item))
-	actions = append(actions, c.buildExecuteCommandAtLocationAction(item))
-	actions = append(actions, notesplugin.CreateNoteAction(c.api, "", "", item.Path))
 
 	actions = append(actions, plugin.QueryResultAction{
 		Name: "i18n:plugin_clipboard_delete",
@@ -1628,11 +1625,6 @@ func fileSearchCopyName(item filesearch.SearchResult) string {
 		return clean
 	}
 	return name
-}
-
-// buildExecuteCommandAtLocationAction hands the selected filesystem location to Shell without exposing it in the visible query.
-func (c *FileSearchPlugin) buildExecuteCommandAtLocationAction(item filesearch.SearchResult) plugin.QueryResultAction {
-	return shellplugin.OpenAtDirectoryAction(c.api, item.Path, item.IsDir)
 }
 
 func (c *FileSearchPlugin) buildIndexFilesAction() plugin.QueryResultAction {
