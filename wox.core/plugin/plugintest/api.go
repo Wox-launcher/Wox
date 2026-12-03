@@ -148,6 +148,10 @@ func (e StubAPI) RefreshGlance(ctx context.Context, ids []string) {
 func (e StubAPI) Copy(ctx context.Context, params plugin.CopyParams) {
 }
 
+func (e StubAPI) Paste(context.Context, plugin.PasteOption) plugin.PasteResult {
+	return plugin.PasteResult{}
+}
+
 func (e StubAPI) Screenshot(ctx context.Context, option plugin.ScreenshotOption) plugin.ScreenshotResult {
 	return plugin.ScreenshotResult{}
 }

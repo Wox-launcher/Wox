@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"wox/common/icons"
@@ -179,21 +180,39 @@ func (c *ClipboardPlugin) sequentialPasteActions(ctx context.Context, record Cli
 		},
 	}
 
-	pasteToActiveWindowAction, pasteToActiveWindowErr := system.GetPasteToActiveWindowAction(ctx, c.api, query.Env, func(actionCtx context.Context) error {
+	return c.withPasteAction(ctx, actions, query.Env, primaryActionValuePaste, func(actionCtx context.Context) error {
 		if err := c.restoreRecordForSequentialPaste(actionCtx, record); err != nil {
 			return fmt.Errorf("failed to restore clipboard record before paste: %w", err)
 		}
 		return nil
 	})
-	if pasteToActiveWindowErr == nil {
-		applyCopyPastePrimaryAction(&actions[0], &pasteToActiveWindowAction, primaryActionValuePaste)
-		actions = append(actions, pasteToActiveWindowAction)
-	} else {
-		applyCopyPastePrimaryAction(&actions[0], nil, primaryActionValuePaste)
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", diagnostic.ErrorKind(pasteToActiveWindowErr)))
-	}
+}
 
-	return actions
+// withHistoryPasteAction restores any record format and updates recency only after publication.
+func (c *ClipboardPlugin) withHistoryPasteAction(ctx context.Context, actions []plugin.QueryResultAction, target plugin.QueryEnv, record ClipboardRecord, primaryAction string) []plugin.QueryResultAction {
+	return c.withPasteAction(ctx, actions, target, primaryAction, func(actionCtx context.Context) error {
+		if err := c.writeRecordToClipboard(actionCtx, record); err != nil {
+			if record.Type == string(clipboard.ClipboardTypeImage) {
+				c.api.Log(actionCtx, plugin.LogLevelError, err.Error())
+				return errors.New(c.api.GetTranslation(actionCtx, "plugin_clipboard_image_restore_failed"))
+			}
+			return err
+		}
+		c.recordUsed(actionCtx, record)
+		return nil
+	})
+}
+
+// withPasteAction applies the configured Copy/Paste primary action for both history and sequential paste.
+func (c *ClipboardPlugin) withPasteAction(ctx context.Context, actions []plugin.QueryResultAction, target plugin.QueryEnv, primaryAction string, prepare func(context.Context) error) []plugin.QueryResultAction {
+	action, err := system.GetPasteToActiveWindowAction(ctx, c.api, target, prepare)
+	if err != nil {
+		applyCopyPastePrimaryAction(&actions[0], nil, primaryAction)
+		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", diagnostic.ErrorKind(err)))
+		return actions
+	}
+	applyCopyPastePrimaryAction(&actions[0], &action, primaryAction)
+	return append(actions, action)
 }
 
 // restoreRecordForSequentialPaste writes the current item back to the system

@@ -26,6 +26,7 @@ type aiCommandTestAPI struct {
 	streamEvents []common.ChatStreamData
 	notifyCh     chan string
 	beforeStream func()
+	pasteOptions chan plugin.PasteOption
 }
 
 func newAICommandTestAPI(t *testing.T, commands []map[string]any) *aiCommandTestAPI {
@@ -49,7 +50,14 @@ func (a *aiCommandTestAPI) Notify(ctx context.Context, description string) {
 }
 
 func (a *aiCommandTestAPI) GetTranslation(ctx context.Context, key string) string { return key }
-func (a *aiCommandTestAPI) GetSetting(ctx context.Context, key string) string     { return a.settings[key] }
+func (a *aiCommandTestAPI) Paste(_ context.Context, option plugin.PasteOption) plugin.PasteResult {
+	if a.pasteOptions != nil {
+		a.pasteOptions <- option
+	}
+	return plugin.PasteResult{Success: true}
+}
+
+func (a *aiCommandTestAPI) GetSetting(ctx context.Context, key string) string { return a.settings[key] }
 func (a *aiCommandTestAPI) SaveSetting(ctx context.Context, key string, value string, isPlatformSpecific bool) {
 	a.settings[key] = value
 }
@@ -213,6 +221,38 @@ func TestAICommandRunAndPasteNotifiesStreamErrors(t *testing.T) {
 	runAndPasteAction.Action(context.Background(), plugin.ActionContext{ResultId: results[0].Id})
 
 	require.Equal(t, "AI command action failed: model failed", api.waitForNotification(t))
+}
+
+func TestAICommandRunAndPasteSendsAnswerThroughAPI(t *testing.T) {
+	previousShow, previousClose := aiCommandShowOverlay, aiCommandCloseOverlay
+	closed := make(chan struct{}, 2)
+	aiCommandShowOverlay = func(textoverlay.Options) {}
+	aiCommandCloseOverlay = func(string) { closed <- struct{}{} }
+	t.Cleanup(func() { aiCommandShowOverlay, aiCommandCloseOverlay = previousShow, previousClose })
+
+	api := newAICommandTestAPI(t, []map[string]any{aiCommandTestCommand("run_and_paste")})
+	api.pasteOptions = make(chan plugin.PasteOption, 1)
+	p := &Plugin{api: api}
+	ctx := t.Context()
+	results := p.queryCommand(ctx, plugin.Query{Command: "grammar", Search: "this are bad"})
+	require.Len(t, results, 1)
+
+	action := findAICommandAction(t, results[0].Actions, "i18n:plugin_ai_command_run_and_paste")
+	action.Action(ctx, plugin.ActionContext{ResultId: results[0].Id})
+	for range 2 {
+		select {
+		case <-closed:
+		case <-time.After(time.Second):
+			t.Fatal("Run and Paste did not close its overlay")
+		}
+	}
+	select {
+	case option := <-api.pasteOptions:
+		require.Equal(t, plugin.CopyTypePlainText, option.Type)
+		require.Equal(t, "fixed text", option.Text)
+	default:
+		t.Fatal("Run and Paste did not call the Paste API")
+	}
 }
 
 func TestAICommandRunAndPasteShowsLoadingOverlayBeforeStream(t *testing.T) {

@@ -111,6 +111,22 @@ class UpdatePluginPreviewDataResult:
 
 
 @dataclass
+class PasteOption(CopyParams):
+    """The text or image to paste."""
+
+    def to_dict(self) -> Dict[str, object]:
+        return {"type": self.type, "text": self.text, "woxImage": self.wox_image}
+
+
+@dataclass
+class PasteResult:
+    """Whether the paste shortcut was sent after verifying focus."""
+
+    success: bool = False
+    errmsg: str = ""
+
+
+@dataclass
 class ScreenshotOption:
     """
     Options for the built-in screenshot workflow.
@@ -1011,6 +1027,10 @@ class PublicAPI(Protocol):
                 wox_image=WoxImage.new_absolute("/path/to/image.png").to_dict()
             ))
         """
+        ...
+
+    async def paste(self, ctx: Context, option: PasteOption) -> PasteResult:
+        """Paste into the last active window recorded by Wox."""
         ...
 
     async def screenshot(self, ctx: Context, option: ScreenshotOption) -> ScreenshotResult:

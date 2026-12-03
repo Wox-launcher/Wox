@@ -254,6 +254,8 @@ from .api import (
     OSPermissionStatus,
     OSPermissionOption,
     OSPermissionResult,
+    PasteOption,
+    PasteResult,
     ScreenshotOption,
     ScreenshotResult,
     SetSettingOption,
@@ -432,6 +434,8 @@ __all__: List[str] = [
     # API
     "PublicAPI",
     "ChatStreamCallback",
+    "PasteOption",
+    "PasteResult",
     "ScreenshotOption",
     "ScreenshotResult",
     "RemoveResultOption",

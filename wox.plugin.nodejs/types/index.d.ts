@@ -1592,6 +1592,15 @@ export interface CopyParams {
   woxImage?: WoxImage
 }
 
+/** The text or image to paste. Uses the same content types as Copy. */
+export type PasteOption = { type: "text"; text: string } | { type: "image"; woxImage: WoxImage }
+
+export interface PasteResult {
+  /** Whether the shortcut was sent after confirming the target window had focus. */
+  Success: boolean
+  ErrMsg: string
+}
+
 export type AttentionActionType = "change_query" | "open_plugin_settings"
 
 /**
@@ -2052,6 +2061,9 @@ export interface PublicAPI {
    * @param params CopyParams
    */
   Copy: (ctx: Context, params: CopyParams) => Promise<void>
+
+  /** Paste into the last active window recorded by Wox. */
+  Paste?: (ctx: Context, option: PasteOption) => Promise<PasteResult>
 
   /**
    * Start the built-in screenshot workflow.

@@ -33,6 +33,8 @@ from wox_plugin import (
     RefreshQueryParam,
     Result,
     ResultActionType,
+    PasteOption,
+    PasteResult,
     ScreenshotOption,
     ScreenshotResult,
     GetThemeColorsOption,
@@ -744,6 +746,13 @@ class PluginAPI(PublicAPI):
                 "woxImage": (json.dumps(params.wox_image) if params.wox_image else ""),
             },
         )
+
+    async def paste(self, ctx: Context, option: PasteOption) -> PasteResult:
+        """Paste into the window active before Wox opened."""
+        response = await self.invoke_method(ctx, "Paste", {"option": json.dumps(option.to_dict())})
+        if not isinstance(response, dict):
+            return PasteResult(errmsg="invalid paste response")
+        return PasteResult(success=bool(response.get("Success")), errmsg=str(response.get("ErrMsg") or ""))
 
     async def screenshot(self, ctx: Context, option: ScreenshotOption) -> ScreenshotResult:
         """Start the built-in screenshot workflow."""

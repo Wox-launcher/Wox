@@ -205,6 +205,7 @@ type requestTestAPI struct {
 	query                                  common.PlainQuery
 	refresh                                plugin.RefreshQueryParam
 	copy                                   plugin.CopyParams
+	paste                                  plugin.PasteOption
 	screenshot                             plugin.ScreenshotOption
 	result                                 *plugin.UpdatableResult
 	remove                                 plugin.RemoveResultOption
@@ -302,6 +303,35 @@ func (a *requestTestAPI) RefreshQuery(_ context.Context, option plugin.RefreshQu
 	a.refresh = option
 }
 func (a *requestTestAPI) Copy(_ context.Context, option plugin.CopyParams) { a.copy = option }
+func (a *requestTestAPI) Paste(_ context.Context, option plugin.PasteOption) plugin.PasteResult {
+	a.paste = option
+	return plugin.PasteResult{Success: true}
+}
+
+func TestPasteRPCAcceptsTextAndImage(t *testing.T) {
+	api := &requestTestAPI{}
+	host := &WebsocketHost{}
+	for _, payload := range []string{`{"type":"text","text":"one\ntwo"}`, `{"type":"image","woxImage":{"ImageType":"base64","ImageData":"example"}}`} {
+		request := JsonRpcRequest{Params: map[string]string{"option": payload}}
+		result, err := host.handlePaste(t.Context(), &plugin.Instance{API: api}, request)
+		if err != nil || result != (plugin.PasteResult{Success: true}) {
+			t.Fatalf("paste response = %+v, %v", result, err)
+		}
+		switch api.paste.Type {
+		case plugin.CopyTypePlainText:
+			if api.paste.Text != "one\ntwo" {
+				t.Fatalf("paste text = %q", api.paste.Text)
+			}
+		case plugin.CopyTypeImage:
+			if api.paste.WoxImage == nil || api.paste.WoxImage.ImageData != "example" {
+				t.Fatalf("paste image = %+v", api.paste.WoxImage)
+			}
+		default:
+			t.Fatalf("unexpected paste type: %q", api.paste.Type)
+		}
+	}
+}
+
 func (a *requestTestAPI) Screenshot(_ context.Context, option plugin.ScreenshotOption) plugin.ScreenshotResult {
 	a.screenshot = option
 	return plugin.ScreenshotResult{Success: true, ScreenshotPath: "capture.png"}

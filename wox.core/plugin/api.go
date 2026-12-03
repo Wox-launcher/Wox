@@ -292,6 +292,9 @@ type API interface {
 	// Copy copies text or an image to the system clipboard according to params.Type.
 	Copy(ctx context.Context, params CopyParams)
 
+	// Paste sends text or an image to the last active window recorded by Wox.
+	Paste(ctx context.Context, option PasteOption) PasteResult
+
 	// Screenshot captures a user-selected screen area and returns the saved image path.
 	Screenshot(ctx context.Context, option ScreenshotOption) ScreenshotResult
 }
@@ -1317,40 +1320,38 @@ func (a *APIImpl) RefreshGlance(ctx context.Context, ids []string) {
 }
 
 func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
-	if params.Type == CopyTypePlainText {
-		err := clipboard.WriteText(params.Text)
-		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy text to clipboard: %s", diagnostic.ErrorKind(err)))
-		}
+	if params.Type != CopyTypePlainText && params.Type != CopyTypeImage {
 		return
 	}
+	if err := writeClipboardContent(ctx, params); err != nil {
+		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to write clipboard: %s", diagnostic.ErrorKind(err)))
+	}
+}
 
-	if params.Type == CopyTypeImage {
+// writeClipboardContent shares the clipboard formats and image handling between Copy and Paste.
+func writeClipboardContent(ctx context.Context, params CopyParams) error {
+	switch params.Type {
+	case CopyTypePlainText:
+		return clipboard.WriteText(params.Text)
+	case CopyTypeImage:
+		if params.WoxImage == nil {
+			return fmt.Errorf("clipboard image is required")
+		}
 		if params.WoxImage.IsAnimatedGif() {
 			path, cleanup, err := params.WoxImage.ResolveAnimatedGIFPath(ctx)
 			if err != nil {
-				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to resolve animated gif for clipboard: %s", diagnostic.ErrorKind(err)))
-				return
+				return fmt.Errorf("resolve animated GIF: %w", err)
 			}
 			defer cleanup()
-			if err := clipboard.WriteAnimatedGIF(path); err != nil {
-				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy animated gif to clipboard: %s", diagnostic.ErrorKind(err)))
-			}
-			return
+			return clipboard.WriteAnimatedGIF(path)
 		}
-
 		img, err := params.WoxImage.ToImage()
 		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to convert woximage to image: %s", diagnostic.ErrorKind(err)))
-			return
+			return fmt.Errorf("decode clipboard image: %w", err)
 		}
-		err = clipboard.Write(&clipboard.ImageData{
-			Image: img,
-		})
-		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy image to clipboard: %s", diagnostic.ErrorKind(err)))
-		}
-		return
+		return clipboard.Write(&clipboard.ImageData{Image: img})
+	default:
+		return fmt.Errorf("unsupported clipboard content type %q", params.Type)
 	}
 }
 

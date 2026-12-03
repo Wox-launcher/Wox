@@ -54,6 +54,15 @@ func (w *WebsocketHost) handleCopy(ctx context.Context, pluginInstance *plugin.I
 	return "", nil
 }
 
+// handlePaste decodes text or image content sent by the plugin.
+func (w *WebsocketHost) handlePaste(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.PasteOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("invalid paste option: %w", err)
+	}
+	return pluginInstance.API.Paste(ctx, option), nil
+}
+
 // handleScreenshot adapts the Screenshot wire call to the plugin API.
 func (w *WebsocketHost) handleScreenshot(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ScreenshotOption

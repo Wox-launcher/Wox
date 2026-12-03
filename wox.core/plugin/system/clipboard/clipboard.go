@@ -1440,21 +1440,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 		},
 	}
 
-	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("active window pid=%d", query.Env.ActiveWindowPid))
-	pasteToActiveWindowAction, pasteToActiveWindowErr := system.GetPasteToActiveWindowAction(ctx, c.api, query.Env, func(actionCtx context.Context) error {
-		if err := clipboard.Write(&clipboard.FilePathData{FilePaths: append([]string(nil), filePaths...)}); err != nil {
-			return fmt.Errorf("failed to restore file clipboard record before paste: %w", err)
-		}
-		c.recordUsed(actionCtx, record)
-		return nil
-	})
-	if pasteToActiveWindowErr == nil {
-		applyCopyPastePrimaryAction(&actions[0], &pasteToActiveWindowAction, primaryActionCode)
-		actions = append(actions, pasteToActiveWindowAction)
-	} else {
-		applyCopyPastePrimaryAction(&actions[0], nil, primaryActionCode)
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", diagnostic.ErrorKind(pasteToActiveWindowErr)))
-	}
+	actions = c.withHistoryPasteAction(ctx, actions, query.Env, record, primaryActionCode)
 
 	var payloads []plugin.QueryResultPayload
 	if len(filePaths) == 1 {
@@ -1664,22 +1650,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 		},
 	}
 
-	// paste to active window
-	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("active window pid=%d", query.Env.ActiveWindowPid))
-	pasteToActiveWindowAction, pasteToActiveWindowErr := system.GetPasteToActiveWindowAction(ctx, c.api, query.Env, func(actionCtx context.Context) error {
-		if err := clipboard.WriteText(record.Content); err != nil {
-			return fmt.Errorf("failed to copy text record before paste action: %w", err)
-		}
-		c.recordUsed(actionCtx, record)
-		return nil
-	})
-	if pasteToActiveWindowErr == nil {
-		applyCopyPastePrimaryAction(&actions[0], &pasteToActiveWindowAction, primaryActionCode)
-		actions = append(actions, pasteToActiveWindowAction)
-	} else {
-		applyCopyPastePrimaryAction(&actions[0], nil, primaryActionCode)
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", diagnostic.ErrorKind(pasteToActiveWindowErr)))
-	}
+	actions = c.withHistoryPasteAction(ctx, actions, query.Env, record, primaryActionCode)
 
 	var linkPreview clipboardLinkPreview
 	var linkPreviewOK bool
@@ -1964,23 +1935,7 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 		},
 	}
 
-	primaryActionCode := c.primaryActionCode(ctx)
-	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("active window pid=%d", query.Env.ActiveWindowPid))
-	pasteToActiveWindowAction, pasteToActiveWindowErr := system.GetPasteToActiveWindowAction(ctx, c.api, query.Env, func(actionCtx context.Context) error {
-		if err := c.restoreImageRecordToClipboard(actionCtx, record); err != nil {
-			c.api.Log(actionCtx, plugin.LogLevelError, err.Error())
-			return errors.New(c.api.GetTranslation(actionCtx, "plugin_clipboard_image_restore_failed"))
-		}
-		c.recordUsed(actionCtx, record)
-		return nil
-	})
-	if pasteToActiveWindowErr == nil {
-		applyCopyPastePrimaryAction(&result.Actions[0], &pasteToActiveWindowAction, primaryActionCode)
-		result.Actions = append(result.Actions, pasteToActiveWindowAction)
-	} else {
-		applyCopyPastePrimaryAction(&result.Actions[0], nil, primaryActionCode)
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", diagnostic.ErrorKind(pasteToActiveWindowErr)))
-	}
+	result.Actions = c.withHistoryPasteAction(ctx, result.Actions, query.Env, record, c.primaryActionCode(ctx))
 
 	if strings.TrimSpace(record.FilePath) != "" {
 		result.Actions = append(result.Actions, c.openContainingFolderAction(record, record.FilePath))
