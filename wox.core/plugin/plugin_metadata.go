@@ -37,6 +37,9 @@ func (l *pluginLifecycle) ParseMetadata(ctx context.Context, pluginDirectory str
 	if err := metadata.ValidateLifecycle(); err != nil {
 		return Metadata{}, err
 	}
+	if err := metadata.ValidatePermissions(); err != nil {
+		return Metadata{}, fmt.Errorf("invalid permissions in plugin.json file (%s): %w", pluginDirectory, err)
+	}
 	if err := metadata.ValidateGlances(); err != nil {
 		// Global Glance selections are persisted as PluginId + GlanceId, so the
 		// backend must reject ambiguous plugin-local ids before settings can point

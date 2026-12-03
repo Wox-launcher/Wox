@@ -510,7 +510,7 @@ func pluginSettingsPluginsFromContract(items []contract.PluginCatalogItem) ([]pl
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Store: item.Store, StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,
 			Icon:           woxImage{ImageType: item.Icon.ImageType, ImageData: item.Icon.ImageData},
 			ScreenshotURLs: append([]string(nil), item.ScreenshotURLs...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...),
-			Commands: commands, SupportedOS: append([]string(nil), item.SupportedOS...), Features: features, Glances: glances,
+			Commands: commands, SupportedOS: append([]string(nil), item.SupportedOS...), Features: features, Permissions: item.Permissions, Glances: glances,
 			IsSystem: item.IsSystem, IsDev: item.IsDev, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			SettingDefinitions: definitions,
 			Process:            item.Process, HasDynamicSettings: item.HasDynamicSettings,

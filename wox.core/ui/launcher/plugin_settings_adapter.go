@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"wox/common/icons"
@@ -47,13 +48,17 @@ func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, wi
 		Focused:               plugins.PluginSearchFocused,
 		Window:                c.settings.settingsNativeWindow(),
 		FilterIcon:            c.imageForTint(settingControlIconSource("filter"), &iconTint, physicalImageSize(16, imageScale)),
+		SandboxedIcon:         c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSandboxed)), physicalImageSize(16, imageScale), settingsPalette().Background),
 		InstalledIcon:         c.imageForTint(settingControlIconSource("check-circle"), &installedTint, physicalImageSize(20, imageScale)),
 		InstalledSelectedIcon: c.imageForTint(settingControlIconSource("check-circle"), &selectedIconTint, physicalImageSize(20, imageScale)),
 		FilterLabel:           c.language.translate("i18n:ui_filter_placeholder"),
 		FilterActive:          plugins.PluginFilters.applied(plugins.PluginsStore),
 		Theme:                 snapshot.palette,
-		OnClear:               c.clearPluginSearch,
-		OnSearchKey:           c.onPluginSearchKey, OnSearchFocusChange: c.setPluginSearchFocused,
+		OnSandboxedHover: func(inside bool, anchor woxui.Rect) {
+			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_sandboxed_tooltip"), anchor)
+		},
+		OnClear:     c.clearPluginSearch,
+		OnSearchKey: c.onPluginSearchKey, OnSearchFocusChange: c.setPluginSearchFocused,
 		OnSearchChanged: func(value string) { _ = c.setPluginSearchValue(value) }, OnSetSearchValue: c.setPluginSearchValue,
 		OnFilter: c.togglePluginFilterPanel,
 	}
@@ -130,7 +135,8 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 		return append(entries, launcherview.PluginListEntry{
 			ID: plugin.ID,
 			Item: launcherview.PluginListItem{
-				ID: plugin.ID, Name: plugin.Name, Status: status, SortMetric: sortMetric, Badge: badge, ShowInstalledIcon: plugins.PluginsStore && plugin.IsInstalled,
+				ID: plugin.ID, Name: plugin.Name, Status: status, SortMetric: sortMetric, Badge: badge,
+				ShowSandboxedIcon: strings.EqualFold(plugin.Runtime, "wasm"), ShowInstalledIcon: plugins.PluginsStore && plugin.IsInstalled,
 				FallbackColor: resultColors[itemIndex%len(resultColors)], Selected: index == plugins.PluginSelected,
 				Highlighted: snapshot.highlight == "plugin:"+plugin.ID, Disabled: plugin.IsDisable,
 				OnSelect: func() { c.selectPlugin(index) },
@@ -305,7 +311,39 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	rows := buildRows(settingDefinitions, 1, callbacks)
 	processCallbacks := callbacks
 	processCallbacks.labelWidth = c.pluginFormLabelWidth(processDefinitions)
-	if processRows := buildRows(processDefinitions, 1+len(settingDefinitions), processCallbacks); len(processRows) > 0 {
+	if len(processDefinitions) > 0 {
+		rawProcessRows := buildRows(processDefinitions, 1+len(settingDefinitions), processCallbacks)
+		processRows := make([]woxwidget.Widget, 0, len(rawProcessRows)+2)
+		lastGroup := ""
+		for idx, def := range processDefinitions {
+			isRequested := def.Value.Key == "wox.lifecycle.scheduled" ||
+				(def.Value.Key == "wox.lifecycle.background" && plugin.Process != nil && plugin.Process.Mode == woxplugin.LifecycleBackground)
+			group := "user"
+			headerKey := "i18n:ui_plugin_process_group_user"
+			if isRequested {
+				group = "requested"
+				headerKey = "i18n:ui_plugin_process_group_requested"
+			}
+			if group != lastGroup {
+				topPad := float32(0)
+				if lastGroup != "" {
+					topPad = 10
+				}
+				processRows = append(processRows, woxwidget.Container{
+					Width:   innerWidth,
+					Padding: woxwidget.Insets{Top: topPad, Bottom: 4},
+					Child: woxwidget.TextBlock{
+						Value:         c.language.translate(headerKey),
+						Width:         innerWidth,
+						MinLineHeight: snapshot.palette.Scaled(16),
+						Style:         woxui.TextStyle{Size: snapshot.palette.Scaled(11), Weight: woxui.FontWeightSemibold},
+						Color:         snapshot.palette.TextSecondary,
+					},
+				})
+				lastGroup = group
+			}
+			processRows = append(processRows, rawProcessRows[idx])
+		}
 		editor.Process = &launcherview.PluginFormProps{SectionLabel: c.language.translate("i18n:ui_plugin_tab_process"), Rows: processRows}
 	}
 	if plugin.HasNativeSettings {
@@ -624,20 +662,51 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 		props.Description = plugin.Description
 	case "privacy":
 		props.Header = c.language.translate("i18n:ui_plugin_tab_privacy")
-		accesses := pluginPrivacyAccesses(plugin.Features)
-		if len(accesses) == 0 {
+		props.Items = pluginPrivacyItems(c.language, plugin)
+		if len(props.Items) == 0 {
 			props.EmptyTitle = c.language.translate("i18n:ui_plugin_no_data_access")
 			props.EmptyDescription = c.language.translate("i18n:ui_plugin_no_data_access_subtitle")
-			break
-		}
-		for _, access := range accesses {
-			props.Items = append(props.Items, launcherview.PluginMetadataItem{Title: pluginPrivacyTitle(c.language, access), Description: pluginPrivacyDescription(c.language, access)})
 		}
 	}
 	return props
 }
 
+func pluginPrivacyItems(language *languageCatalog, plugin pluginSettingsPlugin) []launcherview.PluginMetadataItem {
+	var items []launcherview.PluginMetadataItem
+	isWasm := strings.EqualFold(plugin.Runtime, "wasm")
+	if isWasm {
+		items = append(items, launcherview.PluginMetadataItem{
+			Title:       language.translate("i18n:ui_plugin_privacy_sandboxed"),
+			Description: language.translate("i18n:ui_plugin_privacy_sandboxed_desc"),
+		})
+	}
+	if plugin.Permissions != nil && len(plugin.Permissions.Network) > 0 {
+		items = append(items, launcherview.PluginMetadataItem{
+			Title:       language.translate("i18n:ui_plugin_privacy_network"),
+			Description: language.translate("i18n:ui_plugin_privacy_network_desc"),
+			Entries:     slices.Clone(plugin.Permissions.Network),
+		})
+	} else if isWasm {
+		items = append(items, launcherview.PluginMetadataItem{
+			Title:       language.translate("i18n:ui_plugin_privacy_network"),
+			Description: language.translate("i18n:ui_plugin_privacy_network_none_desc"),
+		})
+	}
+	accesses := pluginPrivacyAccessesWithPermissions(plugin.Features, plugin.Permissions)
+	for _, access := range accesses {
+		items = append(items, launcherview.PluginMetadataItem{
+			Title:       pluginPrivacyTitle(language, access),
+			Description: pluginPrivacyDescription(language, access),
+		})
+	}
+	return items
+}
+
 func pluginPrivacyAccesses(features []pluginFeature) []string {
+	return pluginPrivacyAccessesWithPermissions(features, nil)
+}
+
+func pluginPrivacyAccessesWithPermissions(features []pluginFeature, permissions *woxplugin.MetadataPermissions) []string {
 	accessSet := map[string]bool{}
 	for _, feature := range features {
 		if feature.Name == "queryEnv" {
@@ -656,7 +725,22 @@ func pluginPrivacyAccesses(features []pluginFeature) []string {
 			accessSet["llm"] = true
 		}
 	}
-	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm"}
+	if permissions != nil {
+		for _, cap := range permissions.Capabilities {
+			switch strings.ToLower(strings.TrimSpace(string(cap))) {
+			case string(woxplugin.PluginCapabilityAI):
+				accessSet["llm"] = true
+			case string(woxplugin.PluginCapabilityClipboard),
+				string(woxplugin.PluginCapabilityScreenshot),
+				string(woxplugin.PluginCapabilityOSPermission),
+				string(woxplugin.PluginCapabilityWindow),
+				string(woxplugin.PluginCapabilityPluginTools),
+				string(woxplugin.PluginCapabilityOpenURL):
+				accessSet["cap:"+strings.ToLower(strings.TrimSpace(string(cap)))] = true
+			}
+		}
+	}
+	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm", "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url"}
 	accesses := make([]string, 0, len(accessSet))
 	for _, access := range order {
 		if accessSet[access] {
@@ -690,6 +774,8 @@ func pluginPrivacyDescription(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url_desc")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm_desc")
+	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper":
+		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:") + "_desc")
 	default:
 		return ""
 	}
@@ -713,6 +799,8 @@ func pluginPrivacyTitle(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm")
+	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper":
+		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:"))
 	default:
 		return access
 	}
@@ -771,6 +859,26 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 		Icon: c.imageForSurface(plugin.Icon, 256, settingsPalette().Background), ExternalIcon: externalIcon, RuntimeIcon: runtimeIcon, WebsiteIcon: websiteIcon,
 		OnRuntimeHover: onRuntimeHover,
 		FallbackColor:  resultColors[plugins.PluginSelected%len(resultColors)], Management: c.pluginManagementActions(snapshot, plugin),
+		SandboxedLabel: func() string {
+			if strings.EqualFold(plugin.Runtime, "wasm") {
+				return c.language.translate("i18n:ui_plugin_sandboxed")
+			}
+			return ""
+		}(),
+		SandboxedIcon: func() *woxui.Image {
+			if strings.EqualFold(plugin.Runtime, "wasm") {
+				return c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSandboxed)), physicalImageSize(16, imageScale), settingsPalette().Background)
+			}
+			return nil
+		}(),
+		OnSandboxedHover: func() func(bool, woxui.Rect) {
+			if strings.EqualFold(plugin.Runtime, "wasm") {
+				return func(inside bool, anchor woxui.Rect) {
+					c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_sandboxed_tooltip"), anchor)
+				}
+			}
+			return nil
+		}(),
 		ScrollID: "plugin-detail-" + plugin.ID, Metadata: &metadata,
 		Keywords:   c.pluginKeywordsFormProps(snapshot, plugin, contentWidth, imageScale, true),
 		Commands:   c.pluginCommandsFormProps(snapshot, plugin, contentWidth, imageScale, true, false, nil),
@@ -887,6 +995,7 @@ func (c *pluginSettingsController) pluginFilterChoices(id string) []settingChoic
 	case "runtime":
 		choices := []settingChoice{
 			all,
+			{value: pluginFilterRuntimeWasm, label: c.language.translate("i18n:ui_runtime_name_wasm")},
 			{value: pluginFilterRuntimeNodeJS, label: c.language.translate("i18n:ui_runtime_name_nodejs")},
 			{value: pluginFilterRuntimePython, label: c.language.translate("i18n:ui_runtime_name_python")},
 			{value: pluginFilterRuntimeScript, label: c.language.translate("i18n:ui_runtime_name_script")},
@@ -911,6 +1020,8 @@ func pluginRuntimeLabel(runtime string) string {
 		return "Wox Python"
 	case "script":
 		return "Wox Script"
+	case "wasm":
+		return "Wox WASM"
 	case "flowjsonrpc":
 		return "Flow JSON-RPC"
 	case "flowdotnet":

@@ -38,7 +38,7 @@ func pluginMetadataIconSource(kind string) woxImage {
 	if kind == "go" {
 		return fromCoreImage(icons.Get(icons.ControlCode))
 	}
-	if kind == "nodejs" || kind == "python" {
+	if kind == "nodejs" || kind == "python" || kind == "wasm" {
 		return runtimeIconSource(kind)
 	}
 	return fromCoreImage(icons.Get("plugin." + kind))

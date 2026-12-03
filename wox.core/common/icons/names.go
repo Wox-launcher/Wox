@@ -38,6 +38,7 @@ const (
 	PluginCloudSync     = "plugin.cloudsync"
 	PluginQuickJump     = "plugin.quickjump"
 	PluginFolder        = "plugin.folder"
+	PluginSandboxed     = "plugin.sandboxed"
 
 	// Window-management operations.
 	LayoutLeftHalf        = "window.layout-left-half"
@@ -344,5 +345,6 @@ const (
 	RuntimePython              = "runtime.python"
 	RuntimeNodejs              = "runtime.nodejs"
 	RuntimeScript              = "runtime.script"
+	RuntimeWasm                = "runtime.wasm"
 	PluginGithub               = "plugin.github"
 )

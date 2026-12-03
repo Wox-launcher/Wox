@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"wox/common/icons"
 	"wox/network"
 	woxplugin "wox/plugin"
 	woxsetting "wox/setting"
@@ -179,7 +180,7 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 	items := make([]contract.PluginProcessItem, 0, len(snapshot.runtime.Processes.Items))
 	all := snapshot.runtime.ProcessFilter == runtimeProcessFilterAll
 	for _, item := range snapshot.runtime.Processes.Items {
-		if all || item.Snapshot.PID > 0 || item.Snapshot.State == woxplugin.ProcessStarting || item.Snapshot.State == woxplugin.ProcessWarning || item.Snapshot.State == woxplugin.ProcessSuspended {
+		if all || item.Snapshot.IsRunning() || item.Snapshot.State == woxplugin.ProcessStarting || item.Snapshot.State == woxplugin.ProcessSuspended {
 			items = append(items, item)
 		}
 	}
@@ -187,8 +188,8 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		a, b := items[i], items[j]
 		switch snapshot.runtime.ProcessSort {
 		case runtimeProcessSortCPU:
-			if (a.Snapshot.PID > 0) != (b.Snapshot.PID > 0) {
-				return a.Snapshot.PID > 0
+			if a.Snapshot.IsRunning() != b.Snapshot.IsRunning() {
+				return a.Snapshot.IsRunning()
 			}
 			if a.Snapshot.CPUPercent != b.Snapshot.CPUPercent {
 				return a.Snapshot.CPUPercent > b.Snapshot.CPUPercent
@@ -199,8 +200,8 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		case runtimeProcessSortName:
 			// Fall through to case-insensitive name comparison.
 		default:
-			if (a.Snapshot.PID > 0) != (b.Snapshot.PID > 0) {
-				return a.Snapshot.PID > 0
+			if a.Snapshot.IsRunning() != b.Snapshot.IsRunning() {
+				return a.Snapshot.IsRunning()
 			}
 			if a.Snapshot.MemoryBytes != b.Snapshot.MemoryBytes {
 				return a.Snapshot.MemoryBytes > b.Snapshot.MemoryBytes
@@ -214,10 +215,11 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 	for _, item := range items {
 		pluginID := item.PluginID
 		s := item.Snapshot
+		running := s.IsRunning()
 		// Idle countdown and pin explanations sit beside the plugin name; the status pill keeps only secondary details.
 		var tags []launcherview.PluginProcessTag
 		pinParts := []string{}
-		if s.PID > 0 {
+		if running {
 			for _, reason := range s.PinReasons {
 				pinParts = append(pinParts, c.language.translate("i18n:ui_plugin_process_pin_"+string(reason)))
 			}
@@ -225,8 +227,15 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		}
 		if len(pinParts) > 0 {
 			tags = append(tags, launcherview.PluginProcessTag{ID: "pinned", Label: c.language.translate("i18n:ui_plugin_process_pinned"), Tooltip: strings.Join(pinParts, " · "), Accent: true})
-		} else if s.PID > 0 && s.State == woxplugin.ProcessRunning {
+		} else if running && s.State == woxplugin.ProcessRunning {
 			tags = append(tags, launcherview.PluginProcessTag{ID: "idle", Label: fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_idle"), s.IdleSeconds)})
+		}
+		if !item.Disabled && s.State != woxplugin.ProcessScheduled && s.State != woxplugin.ProcessSuspended && s.NextRunSeconds != nil {
+			tags = append(tags, launcherview.PluginProcessTag{
+				ID:      "next-run",
+				Label:   fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_next_run"), formatProcessCountdown(*s.NextRunSeconds)),
+				Tooltip: s.Reason,
+			})
 		}
 		details := []string{}
 		if len(s.Children) > 0 {
@@ -242,32 +251,46 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 			statusLabel = c.language.translate("i18n:ui_disabled")
 		}
 		memory, cpu, pid := "—", "—", "—"
-		if s.PID > 0 {
+		if running {
 			memory = fmt.Sprintf("%.1f MB", float64(s.MemoryBytes)/(1<<20))
 			cpu = fmt.Sprintf("%.1f%%", s.CPUPercent)
-			pid = fmt.Sprintf("%d", s.PID)
+			if s.PID > 0 {
+				pid = fmt.Sprintf("%d", s.PID)
+			} else if strings.EqualFold(item.Runtime, string(woxplugin.PLUGIN_RUNTIME_WASM)) {
+				pid = "WASM"
+			}
 		}
 		showOnDemand := s.Policy.Background || s.Policy.Scheduled
 		var icon *woxui.Image
+		var sandboxedIcon *woxui.Image
+		var sandboxedTooltip string
 		if c.imageForSurface != nil {
 			icon = c.imageForSurface(fromCoreImage(item.Icon), physicalImageSize(20, imageScale), settingsPalette().Background)
 		}
+		if strings.EqualFold(item.Runtime, string(woxplugin.PLUGIN_RUNTIME_WASM)) {
+			sandboxedTooltip = c.language.translate("i18n:ui_plugin_sandboxed_tooltip")
+			if c.imageForSurface != nil {
+				sandboxedIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSandboxed)), physicalImageSize(16, imageScale), settingsPalette().Background)
+			}
+		}
 		rows = append(rows, launcherview.PluginProcessRow{
-			ID:            pluginID,
-			Name:          item.Name,
-			Mark:          runtimeFallbackMark(item.Runtime),
-			Icon:          icon,
-			StatusCode:    statusCode,
-			StatusLabel:   statusLabel,
-			StatusTooltip: strings.Join(details, " · "),
-			Tags:          tags,
-			Memory:        memory,
-			CPU:           cpu,
-			PID:           pid,
-			CanStop:       !busy && !item.Disabled && s.PID > 0,
-			CanRestart:    !busy && !item.Disabled && !offline,
-			ShowOnDemand:  showOnDemand,
-			CanOnDemand:   !busy && !item.Disabled && showOnDemand,
+			ID:               pluginID,
+			Name:             item.Name,
+			Mark:             runtimeFallbackMark(item.Runtime),
+			Icon:             icon,
+			SandboxedIcon:    sandboxedIcon,
+			SandboxedTooltip: sandboxedTooltip,
+			StatusCode:       statusCode,
+			StatusLabel:      statusLabel,
+			StatusTooltip:    strings.Join(details, " · "),
+			Tags:             tags,
+			Memory:           memory,
+			CPU:              cpu,
+			PID:              pid,
+			CanStop:          !busy && !item.Disabled && running,
+			CanRestart:       !busy && !item.Disabled && !offline,
+			ShowOnDemand:     showOnDemand,
+			CanOnDemand:      !busy && !item.Disabled && showOnDemand,
 			OnOpenSettings: func() {
 				if c.openPluginSettings != nil {
 					c.openPluginSettings(pluginID)
@@ -279,6 +302,27 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		})
 	}
 	return rows
+}
+
+func formatProcessCountdown(seconds int) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", seconds)
+	}
+	if seconds < 3600 {
+		m, s := seconds/60, seconds%60
+		if s == 0 {
+			return fmt.Sprintf("%dm", m)
+		}
+		return fmt.Sprintf("%dm %ds", m, s)
+	}
+	h, m := seconds/3600, (seconds%3600)/60
+	if m == 0 {
+		return fmt.Sprintf("%dh", h)
+	}
+	return fmt.Sprintf("%dh %dm", h, m)
 }
 
 func (c *runtimeSettingsController) pluginProcessesLabels() launcherview.PluginProcessesLabels {
@@ -322,6 +366,8 @@ func (c *runtimeSettingsController) localizedRuntimeDisplayName(runtime string) 
 		key = "ui_runtime_name_python"
 	case "SCRIPT":
 		key = "ui_runtime_name_script"
+	case "WASM":
+		key = "ui_runtime_name_wasm"
 	case "GO":
 		key = "ui_runtime_name_go"
 	case "FLOWJSONRPC":

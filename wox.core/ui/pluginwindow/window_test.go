@@ -146,3 +146,19 @@ func TestWindowMinimumSize(t *testing.T) {
 		}
 	}
 }
+
+func TestFocusableOverlayPresentationPreservesTopmostAndRole(t *testing.T) {
+	yes := true
+	options := plugin.WindowOptions{
+		Presentation: plugin.WindowPresentationOverlay,
+		Focusable:    &yes,
+		Topmost:      &yes,
+	}
+	role, err := normalizePresentation(&options)
+	if err != nil {
+		t.Fatalf("normalizePresentation failed: %v", err)
+	}
+	if role != ui.WindowRoleUtility || !boolValue(options.Focusable, false) || !boolValue(options.Topmost, false) {
+		t.Fatalf("unexpected focusable overlay options: role=%v options=%+v", role, options)
+	}
+}

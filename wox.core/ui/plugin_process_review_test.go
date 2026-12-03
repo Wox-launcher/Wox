@@ -49,7 +49,11 @@ func TestProcessReviewDocument(t *testing.T) {
 	}
 	tr := func(key string) string { return strings.TrimPrefix(key, "ui_") }
 	dialog := processReviewDialog{items: items, tr: tr, finished: make(chan reviewOutcome, 1)}
-	doc := dialog.options().Content.Data
+	options := dialog.options()
+	require.Equal(t, plugin.WindowPresentationOverlay, options.Window.Presentation)
+	require.True(t, *options.Window.Focusable)
+	require.True(t, *options.Window.Topmost)
+	doc := options.Content.Data
 	tree, err := woxview.Parse([]byte(doc))
 	require.NoError(t, err)
 	require.NotNil(t, tree.TitleBar())
@@ -71,7 +75,9 @@ func TestProcessReviewMigrationDocument(t *testing.T) {
 	tr := func(key string) string { return strings.TrimPrefix(key, "ui_") }
 	dialog := processReviewDialog{items: items, tr: tr, finished: make(chan reviewOutcome, 1)}
 	options := dialog.options()
-	require.Equal(t, plugin.WindowPresentationWindow, options.Window.Presentation)
+	require.Equal(t, plugin.WindowPresentationOverlay, options.Window.Presentation)
+	require.True(t, *options.Window.Focusable)
+	require.True(t, *options.Window.Topmost)
 	require.True(t, *options.Window.Movable)
 	doc := options.Content.Data
 	tree, err := woxview.Parse([]byte(doc))

@@ -1,0 +1,230 @@
+use crate::api::{Context, WoxApi};
+use crate::types::{ActionContext, FormActionContext, MRUData, QueryResult, WoxViewPreviewEvent};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+
+pub type ActionHandler = Box<dyn Fn(&Context, &WoxApi, ActionContext) + Send + Sync>;
+pub type FormActionHandler = Box<dyn Fn(&Context, &WoxApi, FormActionContext) + Send + Sync>;
+pub type UnloadHandler = Box<dyn Fn(&Context, &WoxApi) + Send + Sync>;
+pub type SettingChangedHandler = Box<dyn Fn(&Context, &WoxApi, String, String) + Send + Sync>;
+pub type MruRestoreHandler = Box<dyn Fn(&Context, &WoxApi, MRUData) -> Option<QueryResult> + Send + Sync>;
+pub type WoxViewEventHandler =
+    Box<dyn Fn(&Context, &WoxApi, String, String, WoxViewPreviewEvent) + Send + Sync>;
+
+const MAX_RETAINED_QUERIES_PER_SESSION: usize = 32;
+
+#[derive(Default)]
+struct QueryCallbacks {
+    actions: HashMap<String, ActionHandler>,
+    form_actions: HashMap<String, FormActionHandler>,
+}
+
+#[derive(Default)]
+pub struct CallbackRegistry {
+    next_id: u64,
+    sessions: HashMap<String, VecDeque<(String, QueryCallbacks)>>,
+    unload_handlers: HashMap<String, UnloadHandler>,
+    setting_changed_handlers: HashMap<String, SettingChangedHandler>,
+    mru_restore_handlers: HashMap<String, MruRestoreHandler>,
+    wox_view_handlers: HashMap<String, WoxViewEventHandler>,
+}
+
+static REGISTRY: Mutex<Option<CallbackRegistry>> = Mutex::new(None);
+
+fn with_registry<R>(f: impl FnOnce(&mut CallbackRegistry) -> R) -> R {
+    let mut guard = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    let reg = guard.get_or_insert_with(CallbackRegistry::default);
+    f(reg)
+}
+
+pub fn next_callback_id(prefix: &str) -> String {
+    with_registry(|reg| {
+        reg.next_id += 1;
+        format!("{prefix}_{}", reg.next_id)
+    })
+}
+
+pub fn register_action(session_id: &str, query_id: &str, action_id: String, handler: ActionHandler) {
+    with_registry(|reg| {
+        let queue = reg.sessions.entry(session_id.to_string()).or_default();
+        if let Some((_, entry)) = queue.iter_mut().find(|(qid, _)| qid == query_id) {
+            entry.actions.insert(action_id, handler);
+            return;
+        }
+        if queue.len() >= MAX_RETAINED_QUERIES_PER_SESSION {
+            queue.pop_front();
+        }
+        let mut entry = QueryCallbacks::default();
+        entry.actions.insert(action_id, handler);
+        queue.push_back((query_id.to_string(), entry));
+    });
+}
+
+pub fn register_form_action(
+    session_id: &str,
+    query_id: &str,
+    action_id: String,
+    handler: FormActionHandler,
+) {
+    with_registry(|reg| {
+        let queue = reg.sessions.entry(session_id.to_string()).or_default();
+        if let Some((_, entry)) = queue.iter_mut().find(|(qid, _)| qid == query_id) {
+            entry.form_actions.insert(action_id, handler);
+            return;
+        }
+        if queue.len() >= MAX_RETAINED_QUERIES_PER_SESSION {
+            queue.pop_front();
+        }
+        let mut entry = QueryCallbacks::default();
+        entry.form_actions.insert(action_id, handler);
+        queue.push_back((query_id.to_string(), entry));
+    });
+}
+
+pub fn release_query_results(session_id: &str, query_id: &str) {
+    with_registry(|reg| {
+        if let Some(queue) = reg.sessions.get_mut(session_id) {
+            queue.retain(|(qid, _)| qid != query_id);
+            if queue.is_empty() {
+                reg.sessions.remove(session_id);
+            }
+        }
+    });
+}
+
+pub fn invoke_action(ctx: &Context, api: &WoxApi, action_id: &str, act_ctx: ActionContext) -> bool {
+    // Take or look up across sessions; scoped query_id is preferred when present.
+    let handler = with_registry(|reg| {
+        for queue in reg.sessions.values_mut() {
+            if !ctx.query_id.is_empty() {
+                if let Some((_, entry)) = queue.iter_mut().find(|(qid, _)| qid == &ctx.query_id) {
+                    if let Some(h) = entry.actions.remove(action_id) {
+                        return Some((ctx.session_id.clone(), ctx.query_id.clone(), h));
+                    }
+                }
+            }
+            for (qid, entry) in queue.iter_mut().rev() {
+                if let Some(h) = entry.actions.remove(action_id) {
+                    return Some((ctx.session_id.clone(), qid.clone(), h));
+                }
+            }
+        }
+        None
+    });
+
+    if let Some((sid, qid, h)) = handler {
+        h(ctx, api, act_ctx);
+        // Re-insert so the user can invoke the same action multiple times while the result lives.
+        register_action(&sid, &qid, action_id.to_string(), h);
+        true
+    } else {
+        false
+    }
+}
+
+pub fn invoke_form_action(
+    ctx: &Context,
+    api: &WoxApi,
+    action_id: &str,
+    act_ctx: FormActionContext,
+) -> bool {
+    let handler = with_registry(|reg| {
+        for queue in reg.sessions.values_mut() {
+            for (qid, entry) in queue.iter_mut().rev() {
+                if let Some(h) = entry.form_actions.remove(action_id) {
+                    return Some((ctx.session_id.clone(), qid.clone(), h));
+                }
+            }
+        }
+        None
+    });
+
+    if let Some((sid, qid, h)) = handler {
+        h(ctx, api, act_ctx);
+        register_form_action(&sid, &qid, action_id.to_string(), h);
+        true
+    } else {
+        false
+    }
+}
+
+pub fn register_unload(callback_id: String, handler: UnloadHandler) {
+    with_registry(|reg| {
+        reg.unload_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn invoke_unload(ctx: &Context, api: &WoxApi, callback_id: &str) {
+    let handler = with_registry(|reg| reg.unload_handlers.remove(callback_id));
+    if let Some(h) = handler {
+        h(ctx, api);
+    }
+}
+
+pub fn register_setting_changed(callback_id: String, handler: SettingChangedHandler) {
+    with_registry(|reg| {
+        reg.setting_changed_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn invoke_setting_changed(ctx: &Context, api: &WoxApi, callback_id: &str, key: String, val: String) {
+    let handler = with_registry(|reg| reg.setting_changed_handlers.remove(callback_id));
+    if let Some(h) = handler {
+        h(ctx, api, key, val);
+        register_setting_changed(callback_id.to_string(), h);
+    }
+}
+
+pub fn register_mru_restore(callback_id: String, handler: MruRestoreHandler) {
+    with_registry(|reg| {
+        reg.mru_restore_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn invoke_mru_restore(
+    ctx: &Context,
+    api: &WoxApi,
+    callback_id: &str,
+    data: MRUData,
+) -> Option<QueryResult> {
+    let handler = with_registry(|reg| reg.mru_restore_handlers.remove(callback_id));
+    if let Some(h) = handler {
+        let res = h(ctx, api, data);
+        register_mru_restore(callback_id.to_string(), h);
+        res
+    } else {
+        None
+    }
+}
+
+pub fn register_wox_view_event(document_id: String, handler: WoxViewEventHandler) {
+    with_registry(|reg| {
+        reg.wox_view_handlers.insert(document_id, handler);
+    });
+}
+
+pub fn invoke_wox_view_event(
+    ctx: &Context,
+    api: &WoxApi,
+    result_id: String,
+    document_id: String,
+    event: WoxViewPreviewEvent,
+) -> bool {
+    let handler = with_registry(|reg| reg.wox_view_handlers.remove(&document_id));
+    if let Some(h) = handler {
+        h(ctx, api, result_id, document_id.clone(), event);
+        // Re-insert only if not released during the callback.
+        with_registry(|reg| {
+            reg.wox_view_handlers.entry(document_id).or_insert(h);
+        });
+        true
+    } else {
+        false
+    }
+}
+
+pub fn release_wox_view_event(document_id: &str) {
+    with_registry(|reg| {
+        reg.wox_view_handlers.remove(document_id);
+    });
+}

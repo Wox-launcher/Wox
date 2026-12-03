@@ -23,37 +23,38 @@ import (
 type pluginSettingsPlugin struct {
 	Process            *plugin.ProcessSnapshot
 	HasDynamicSettings bool
-	ID                 string             `json:"Id"`
-	Name               string             `json:"Name"`
-	NameEn             string             `json:"NameEn"`
-	Description        string             `json:"Description"`
-	DescriptionEn      string             `json:"DescriptionEn"`
-	Author             string             `json:"Author"`
-	Website            string             `json:"Website"`
-	Version            string             `json:"Version"`
-	Runtime            string             `json:"Runtime"`
-	Entry              string             `json:"Entry"`
-	PluginDirectory    string             `json:"PluginDirectory"`
-	Icon               woxImage           `json:"Icon"`
-	ScreenshotURLs     []string           `json:"ScreenshotUrls"`
-	TriggerKeywords    []string           `json:"TriggerKeywords"`
-	Commands           []pluginCommand    `json:"Commands"`
-	Tools              []pluginTool       `json:"Tools"`
-	SupportedOS        []string           `json:"SupportedOS"`
-	Features           []pluginFeature    `json:"Features"`
-	Glances            []pluginGlance     `json:"Glances"`
-	IsSystem           bool               `json:"IsSystem"`
-	IsDev              bool               `json:"IsDev"`
-	IsInstalled        bool               `json:"IsInstalled"`
-	IsDisable          bool               `json:"IsDisable"`
-	IsUpgradable       bool               `json:"IsUpgradable"`
-	Store              string             `json:"Store"`
-	StarCount          *int               `json:"StarCount"`
-	DownloadCount      *int               `json:"DownloadCount"`
-	DateUpdated        string             `json:"DateUpdated"`
-	SettingDefinitions []formDefinition   `json:"SettingDefinitions"`
-	Setting            pluginSettingsData `json:"Setting"`
-	HasNativeSettings  bool               `json:"HasNativeSettings"`
+	ID                 string                      `json:"Id"`
+	Name               string                      `json:"Name"`
+	NameEn             string                      `json:"NameEn"`
+	Description        string                      `json:"Description"`
+	DescriptionEn      string                      `json:"DescriptionEn"`
+	Author             string                      `json:"Author"`
+	Website            string                      `json:"Website"`
+	Version            string                      `json:"Version"`
+	Runtime            string                      `json:"Runtime"`
+	Entry              string                      `json:"Entry"`
+	PluginDirectory    string                      `json:"PluginDirectory"`
+	Icon               woxImage                    `json:"Icon"`
+	ScreenshotURLs     []string                    `json:"ScreenshotUrls"`
+	TriggerKeywords    []string                    `json:"TriggerKeywords"`
+	Commands           []pluginCommand             `json:"Commands"`
+	Tools              []pluginTool                `json:"Tools"`
+	SupportedOS        []string                    `json:"SupportedOS"`
+	Features           []pluginFeature             `json:"Features"`
+	Permissions        *plugin.MetadataPermissions `json:"Permissions,omitempty"`
+	Glances            []pluginGlance              `json:"Glances"`
+	IsSystem           bool                        `json:"IsSystem"`
+	IsDev              bool                        `json:"IsDev"`
+	IsInstalled        bool                        `json:"IsInstalled"`
+	IsDisable          bool                        `json:"IsDisable"`
+	IsUpgradable       bool                        `json:"IsUpgradable"`
+	Store              string                      `json:"Store"`
+	StarCount          *int                        `json:"StarCount"`
+	DownloadCount      *int                        `json:"DownloadCount"`
+	DateUpdated        string                      `json:"DateUpdated"`
+	SettingDefinitions []formDefinition            `json:"SettingDefinitions"`
+	Setting            pluginSettingsData          `json:"Setting"`
+	HasNativeSettings  bool                        `json:"HasNativeSettings"`
 }
 
 type pluginCommand struct {
@@ -94,6 +95,7 @@ const (
 	pluginFilterRuntimeNodeJS = "nodejs"
 	pluginFilterRuntimePython = "python"
 	pluginFilterRuntimeScript = "script"
+	pluginFilterRuntimeWasm   = "wasm"
 )
 
 // pluginFilterState stores exclusive catalog dropdowns. Empty or "all" means no restriction.
@@ -304,6 +306,8 @@ func pluginMatchesRuntimeFilter(plugin pluginSettingsPlugin, runtime string) boo
 		return strings.EqualFold(plugin.Runtime, "python")
 	case pluginFilterRuntimeScript:
 		return strings.EqualFold(plugin.Runtime, "script")
+	case pluginFilterRuntimeWasm:
+		return strings.EqualFold(plugin.Runtime, "wasm")
 	default:
 		return strings.EqualFold(plugin.Runtime, runtime)
 	}
@@ -338,7 +342,7 @@ func thirdPartyRuntimeFilterValues() []string {
 // isBuiltinRuntimeFilter reports runtimes that already have their own filter rows.
 func isBuiltinRuntimeFilter(runtime string) bool {
 	switch strings.ToLower(strings.TrimSpace(runtime)) {
-	case pluginFilterRuntimeNodeJS, pluginFilterRuntimePython, pluginFilterRuntimeScript, "go":
+	case pluginFilterRuntimeNodeJS, pluginFilterRuntimePython, pluginFilterRuntimeScript, pluginFilterRuntimeWasm, "go":
 		return true
 	default:
 		return false
@@ -766,14 +770,19 @@ func pluginSettingsFormDefinitions(selected pluginSettingsPlugin) []formDefiniti
 		}
 	}
 	// Process controls render in their own section after the plugin's settings.
+	// Plugin-declared lifecycle permissions come first, followed by the user's optional keep-resident override.
 	if s := selected.Process; s != nil {
-		bgTooltip := "i18n:ui_plugin_process_allow_background_tooltip"
-		if s.Mode == plugin.LifecycleBackground && strings.TrimSpace(s.Reason) != "" {
-			bgTooltip = s.Reason
-		}
-		definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.background", Label: "i18n:ui_plugin_process_allow_background", Tooltip: bgTooltip}})
 		if s.Mode == plugin.LifecycleScheduled {
 			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.scheduled", Label: "i18n:ui_plugin_process_allow_scheduled", Tooltip: s.Reason}})
+		}
+		if s.Mode == plugin.LifecycleBackground {
+			bgTooltip := "i18n:ui_plugin_process_allow_background_tooltip"
+			if strings.TrimSpace(s.Reason) != "" {
+				bgTooltip = s.Reason
+			}
+			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.background", Label: "i18n:ui_plugin_process_allow_background", Tooltip: bgTooltip}})
+		} else {
+			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.background", Label: "i18n:ui_plugin_process_keep_resident", Tooltip: "i18n:ui_plugin_process_keep_resident_tooltip"}})
 		}
 	}
 	return definitions

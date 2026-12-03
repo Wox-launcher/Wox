@@ -1,12 +1,15 @@
 ---
 name: wox-plugin-creator
-description: Create, scaffold, implement, design logos for, and package Wox plugins (nodejs, python, singlefile-python, singlefile-nodejs). Use for plugin metadata, settings, i18n, APIs, refinements, hotkeys, structured queries, cross-plugin result actions, Plugin Tools, and local packaging. For official store submission or listing checks, prefer wox-plugin-submit2store.
+description: Create, scaffold, implement, design logos for, and package Wox plugins (wasm [Rust, default recommended], nodejs, python, singlefile-python, singlefile-nodejs). Use for plugin metadata, settings, i18n, APIs, refinements, hotkeys, structured queries, cross-plugin result actions, Plugin Tools, permissions, lifecycle, and local packaging. For official store submission or listing checks, prefer wox-plugin-submit2store.
 ---
 
 # Wox Plugin Creator
 
 ## Quick Start
 
+- **WASM (Rust — default recommended for new packaged plugins)**:
+  - Stronger security (isolated WebAssembly sandbox with zero default filesystem, environment, or network access; explicit permission allowlist; green shield badge in the Wox Store), ~1–3 MB memory footprint, millisecond cold start, and zero external runtime dependencies for end users.
+  - Read [Rust WASM SDK](references/sdk_rust_wasm.md) for `Cargo.toml`, `plugin.json` (`Runtime: "WASM"`, `Entry: "plugin.wasm"`), `WoxPlugin` + `export_wox_plugin!`, `cargo build --release --target wasm32-wasip1`, and `.wox` ZIP packaging.
 - Scaffold a Node.js plugin (clones template repo):
   - `python3 scripts/scaffold_wox_plugin.py --type nodejs --output-dir ./MyPlugin --name "My Plugin" --trigger-keywords my`
 - Scaffold a Python plugin (clones template repo):
@@ -53,16 +56,26 @@ Choose the API by lifetime and scope:
 
 ## Choose a plugin type
 
-- **Single-file SDK plugin**: one `.py` or CommonJS `.js` file with full Public API, loaded into the existing Python/Node runtime host. No extra process per query. Create and edit **only** `~/.wox/wox-user/plugins/single-file/Wox.Plugin.<Name>.js` (or `.py`); Wox watches that directory and reloads on save. Requires Wox 2.4.2+; header `MinWoxVersion` must be `"2.4.2"`.
-- **SDK plugin (`.wox`)**: multi-file package with dependencies, resources, TypeScript, and `plugin.json`.
+- **WASM SDK plugin (`.wox`, default recommended)**: compiled Rust `wasm32-wasip1` module (`Runtime: "WASM"`, `Entry: "plugin.wasm"`) running inside Wox's built-in `wazero` WebAssembly sandbox. Zero default filesystem, environment, or network access; explicit `Permissions.Network` / `Permissions.Capabilities` allowlist; ~1–3 MB memory; zero external runtime dependencies for end users; and receives the green **Sandboxed** shield badge in the Wox Store and Installed list.
+- **Node.js / Python SDK plugin (`.wox`)**: multi-file package with npm/pip dependencies, resources, TypeScript/Python, and `plugin.json`. Use when the plugin needs host-OS capabilities outside the WASM sandbox.
+- **Single-file SDK plugin**: one `.py` or CommonJS `.js` file with full Public API, loaded into the existing Python/Node runtime host. No extra process per query. Create and edit **only** `~/.wox/wox-user/plugins/single-file/Wox.Plugin.<Name>.js` (or `.py`); Wox watches that directory and reloads on save. Requires Wox 2.4.2+; header `MinWoxVersion` must be `"2.4.2"`. Use for quick personal scripts or when the user asks for a single-file `.js`/`.py` plugin.
 
 Node.js first version must stay CommonJS (`module.exports.plugin`) and must not import `@wox-launcher/wox-plugin`.
 
 ## Choose a runtime language
 
-Honor an explicit Python or Node.js request from the user, including a `.py` or `.js` output filename.
+**Default to WASM (Rust)** for new packaged plugins whenever the plugin works through Wox's general sandbox APIs (queries, HTTP requests via `HttpFetch` / `HttpFetchBatch`, settings, translations, clipboard, `OpenURL`, `WoxView`, `UpdateResult`, MRU, scheduled refreshes, static `PluginTools`).
 
-When the user does not specify a language, detect this machine before scaffolding. Do not default to Python.
+Use **Node.js**, **Python**, or **single-file SDK** only when one of these applies:
+
+1. The user explicitly requests Node.js, Python, or a single-file `.js`/`.py` plugin (including a `.py` or `.js` output filename).
+2. The plugin requires capabilities intentionally outside the WASM sandbox, such as:
+   - Spawning local CLI tools, shells, or background OS processes
+   - Reading/writing arbitrary host filesystem paths or local application databases
+   - OS-specific automation or native system APIs (e.g., setting desktop wallpaper, AppleScript/Win32/DBus calls)
+   - Heavyweight third-party npm/pip packages with no lightweight Rust/WASM equivalent
+
+When using Node.js or Python and the user does not specify which one, detect this machine before scaffolding. Do not default to Python.
 
 1. Run `python3 scripts/detect_local_runtime.py` (use `python` if `python3` is missing). It prints `nodejs`, `python`, or `none`.
 2. If that script cannot run, check the floors yourself: `node --version` for Node.js 20+, and `python3 --version` for Python 3.10+. On Windows also try `py -3 --version` and `python --version`.
@@ -86,7 +99,8 @@ When the user does not specify a language, detect this machine before scaffoldin
 - Single-file SDK plugins must set header `MinWoxVersion` to `"2.4.2"`. The scaffold applies this default when `--min-wox-version` is omitted. Do not lower it; Wox 2.4.2 is the first release that can load this plugin type, and store/CI reject older floors.
 - For single-file SDK plugins, the scaffold downloads the selected template from the official Wox repository’s `master` branch at creation time. Creating a scaffold requires network access.
 - Prefer standard library features; avoid third-party dependencies unless absolutely necessary. Single-file SDK plugins cannot use pip/npm packages.
-- For SDK usage and API details, read `references/sdk_nodejs.md` or `references/sdk_python.md`.
+- For SDK usage and API details, read `references/sdk_rust_wasm.md` (WASM default), `references/sdk_nodejs.md`, or `references/sdk_python.md`.
+- For WASM plugins, declare `Permissions` (`Network` host allowlist and `Capabilities` such as `clipboard`, `open_url`, `plugin_tools`), optional `Lifecycle` (`on_demand`, `scheduled` with `IntervalSeconds >= 1` + `Handler`, `background`), and static `PluginTools` in `plugin.json`. Handle `on_scheduled` / `on_manifest_tool` in `WoxPlugin`.
 - When a result represents usable text, a URL, an image, files, a directory, or a custom object, publish it in `Payloads` / `payloads`. To offer an operation on another plugin’s results, register a stable action in `init()`. See [Cross-plugin result actions](references/result_actions.md) for matching rules, execute and form examples, and the selection and Plugin Tool entry points.
 - For plugins declaring `querySelection`, return results only for selection types and content the plugin can process. Return an empty results list for unsupported, missing, or empty selection data instead of showing usage or help rows for unrelated selections.
 - Keep a result on the row. `Title` is the name to scan. `SubTitle` is one short identity line, such as a code, place, or source. `Tails` are the few facts that must stay visible, such as a price and its change. Use at most three tail tags on one result. A fourth tag can be clipped, so part of a tag is not shown. Put any further fact in the subtitle, the copied text, or a preview. Do not add `Preview` for a quote, status, short record, or anything that fits on that row.
@@ -226,15 +240,14 @@ Example command suffix (Wox adds the command text):
 
 ## Runtime Requirements
 
-Wox enforces the same interpreter floors for SDK plugins and single-file SDK plugins. Store install fails, and queries show a setup result, when the machine is below these versions:
-
+- **WASM**: Built directly into Wox (`wazero`). End users need **zero** external runtimes installed. Plugin authors build with Rust (`rustup target add wasm32-wasip1`).
 - **Python**: 3.10 or later
 - **Node.js**: 20 or later
 
-Do not target older interpreters. Single-file SDK plugins run inside Wox's existing Python/Node runtime host and require **Wox 2.4.2 or later** (`MinWoxVersion`: `"2.4.2"`).
+For Python and Node.js, Wox enforces the same interpreter floors for SDK plugins and single-file SDK plugins (store install fails and queries show a setup result below these versions). Single-file SDK plugins run inside Wox's existing Python/Node runtime host and require **Wox 2.4.2 or later** (`MinWoxVersion`: `"2.4.2"`).
 
 ## Resources
 
 - scripts: `scripts/scaffold_wox_plugin.py`, `scripts/detect_local_runtime.py`, `scripts/search_iconify.py`, `scripts/round_plugin_logo.py`
-- references: `references/plugin_overview.md`, `references/scaffold_nodejs.md`, `references/scaffold_python.md`, `references/sdk_nodejs.md`, `references/sdk_python.md`, `references/plugin_json_schema.md`, `references/settings_patterns.md`, `references/plugin_i18n.md`, `references/plugin_logo_design.md`, `references/icons.md`, `references/refinements.md`, `references/hotkeys.md`, `references/result_actions.md`, `references/plugin_tools.md`
+- references: `references/plugin_overview.md`, `references/sdk_rust_wasm.md`, `references/scaffold_nodejs.md`, `references/scaffold_python.md`, `references/sdk_nodejs.md`, `references/sdk_python.md`, `references/plugin_json_schema.md`, `references/settings_patterns.md`, `references/plugin_i18n.md`, `references/plugin_logo_design.md`, `references/icons.md`, `references/refinements.md`, `references/hotkeys.md`, `references/result_actions.md`, `references/plugin_tools.md`
 - assets: `assets/iconify/action/`

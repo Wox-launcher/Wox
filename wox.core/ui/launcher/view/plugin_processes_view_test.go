@@ -162,3 +162,42 @@ func TestPluginProcessesIdleSettingErrorRendersBelowRow(t *testing.T) {
 		t.Fatal("clean row must not reserve error space")
 	}
 }
+
+func TestPluginProcessTableRowRendersSandboxedShieldBeforeTags(t *testing.T) {
+	shield := &woxui.Image{}
+	hovered := ""
+	props := PluginProcessesProps{
+		Width: 1000, Height: 700, Theme: woxcomponent.ControlTheme{DensityScale: 1},
+		Processes: []PluginProcessRow{
+			{
+				ID: "stock", Name: "Stock", SandboxedIcon: shield, SandboxedTooltip: "Runs in WASM sandbox",
+				Tags: []PluginProcessTag{{ID: "next-run", Label: "Next run in 9s"}},
+			},
+		},
+		OnTooltip: func(inside bool, text string, _ woxui.Rect) {
+			if inside {
+				hovered = text
+			}
+		},
+	}
+	table := pluginProcessTable(props, 900).(woxwidget.Stack)
+	body := table.Children[1].Child.(woxwidget.Flex).Children[1].(woxwidget.Flex)
+	row := body.Children[0].(woxwidget.Flex)
+	pluginCell := row.Children[0].(woxwidget.Container)
+	nameFlex := pluginCell.Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if len(nameFlex.Children) != 4 {
+		t.Fatalf("nameChildren = %d, want icon, name, shield, tag", len(nameFlex.Children))
+	}
+	shieldGesture := nameFlex.Children[2].(woxwidget.Gesture)
+	if shieldGesture.ID != "runtime-process-sandboxed-stock" {
+		t.Fatalf("shield gesture ID = %q, want runtime-process-sandboxed-stock", shieldGesture.ID)
+	}
+	shieldImg := shieldGesture.Child.(woxwidget.Image)
+	if shieldImg.Source != shield || shieldImg.Width != 16 || shieldImg.Height != 16 {
+		t.Fatalf("shield image = %+v, want 16x16 shield", shieldImg)
+	}
+	shieldGesture.OnHoverAt(true, woxui.Rect{})
+	if hovered != "Runs in WASM sandbox" {
+		t.Fatalf("hovered tooltip = %q, want Runs in WASM sandbox", hovered)
+	}
+}

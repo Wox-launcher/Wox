@@ -128,9 +128,11 @@ func TestProcessPoolIsolatesConcurrentTriggersAndIdleLeases(t *testing.T) {
 }
 
 func TestLifecycleManifestMinimumIntervalAndBackgroundReason(t *testing.T) {
-	m := Metadata{Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", Reason: "Refresh feeds", IntervalSeconds: 59}}
+	m := Metadata{Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", Reason: "Refresh feeds", IntervalSeconds: 0}}
 	require.Error(t, m.ValidateLifecycle())
-	m.Lifecycle.IntervalSeconds = 60
+	m.Lifecycle.IntervalSeconds = -1
+	require.Error(t, m.ValidateLifecycle())
+	m.Lifecycle.IntervalSeconds = 1
 	require.NoError(t, m.ValidateLifecycle())
 	m.Lifecycle.Handler = "_private"
 	require.Error(t, m.ValidateLifecycle())
@@ -415,4 +417,59 @@ func TestReviewPendingProcessesStartsUnchecked(t *testing.T) {
 	for _, i := range instances {
 		require.False(t, i.process.policy.Get().ReviewPending)
 	}
+}
+
+func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
+	ctx := context.Background()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	m := newManager()
+	ran := make(chan struct{}, 2)
+	pool := NewProcessPool(func() Host {
+		return &lifecycleTestHost{implementation: lifecycleManifestFixture{scheduled: func(context.Context) error {
+			ran <- struct{}{}
+			return nil
+		}}}
+	})
+	defer pool.Stop(ctx)
+
+	slow := &Instance{
+		Metadata: Metadata{Id: "slow", Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 5, Reason: "Slow"}},
+		Host:     &dedicatedHost{ProcessPool: pool, id: "slow"},
+		process:  newProcessLifecycle("slow"),
+	}
+	slow.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "slow", ProcessPolicy{Scheduled: true})
+	slow.API = NewAPI(slow)
+	m.lifecycle.appendPluginInstance(slow)
+	require.Zero(t, m.lifecycle.fastScheduleInterval())
+
+	fast := &Instance{
+		Metadata: Metadata{Id: "fast", Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 1, Reason: "Fast"}},
+		Host:     &dedicatedHost{ProcessPool: pool, id: "fast"},
+		process:  newProcessLifecycle("fast"),
+	}
+	fast.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "fast", ProcessPolicy{Scheduled: false})
+	fast.API = NewAPI(fast)
+	m.lifecycle.appendPluginInstance(fast)
+	require.Zero(t, m.lifecycle.fastScheduleInterval())
+	require.Nil(t, fast.ProcessStatus().NextRunSeconds)
+
+	require.NoError(t, fast.process.policy.Set(ProcessPolicy{Scheduled: true}))
+	require.Equal(t, time.Second, m.lifecycle.fastScheduleInterval())
+	require.NotNil(t, fast.ProcessStatus().NextRunSeconds)
+	require.Equal(t, 1, *fast.ProcessStatus().NextRunSeconds)
+
+	// Force due and verify runDueScheduledPlugins invokes it.
+	fast.process.mu.Lock()
+	fast.process.nextRun = time.Now().Add(-time.Second)
+	fast.process.mu.Unlock()
+	m.lifecycle.runDueScheduledPlugins(ctx)
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fast scheduled plugin did not execute")
+	}
+	m.lifecycle.deactivatePlugin(ctx, fast)
+	m.lifecycle.deactivatePlugin(ctx, slow)
 }

@@ -72,25 +72,27 @@ type PluginProcessTag struct {
 
 // PluginProcessRow contains one isolated external plugin's live process row.
 type PluginProcessRow struct {
-	ID             string
-	Name           string
-	Mark           string
-	Icon           *woxui.Image
-	StatusCode     string
-	StatusLabel    string
-	StatusTooltip  string
-	Tags           []PluginProcessTag
-	Memory         string
-	CPU            string
-	PID            string
-	CanStop        bool
-	CanRestart     bool
-	ShowOnDemand   bool
-	CanOnDemand    bool
-	OnOpenSettings func()
-	OnStop         func()
-	OnRestart      func()
-	OnOnDemand     func()
+	ID               string
+	Name             string
+	Mark             string
+	Icon             *woxui.Image
+	SandboxedIcon    *woxui.Image
+	SandboxedTooltip string
+	StatusCode       string
+	StatusLabel      string
+	StatusTooltip    string
+	Tags             []PluginProcessTag
+	Memory           string
+	CPU              string
+	PID              string
+	CanStop          bool
+	CanRestart       bool
+	ShowOnDemand     bool
+	CanOnDemand      bool
+	OnOpenSettings   func()
+	OnStop           func()
+	OnRestart        func()
+	OnOnDemand       func()
 }
 
 // PluginProcessesProps renders the standalone Plugin Processes task-manager page.
@@ -294,6 +296,26 @@ func pluginProcessTableRow(props PluginProcessesProps, row PluginProcessRow, sty
 			HoverBackground: &noHoverBackground,
 			Cursor:          woxui.PointerCursorHand, Disabled: row.OnOpenSettings == nil, OnTap: row.OnOpenSettings, Theme: theme,
 		})},
+	}
+	if row.SandboxedIcon != nil {
+		shieldSize := theme.Scaled(16)
+		var shieldWidget woxwidget.Widget = woxwidget.Image{Source: row.SandboxedIcon, Width: shieldSize, Height: shieldSize, Fit: woxwidget.ImageFitContain}
+		if row.SandboxedTooltip != "" && props.OnTooltip != nil {
+			tooltip := row.SandboxedTooltip
+			shieldWidget = woxwidget.Gesture{
+				ID: "runtime-process-sandboxed-" + row.ID,
+				OnHoverAt: func(inside bool, bounds woxui.Rect) {
+					props.OnTooltip(inside, tooltip, bounds)
+				},
+				Child: shieldWidget,
+			}
+		} else {
+			shieldWidget = woxwidget.Gesture{
+				ID:    "runtime-process-sandboxed-" + row.ID,
+				Child: shieldWidget,
+			}
+		}
+		nameChildren = append(nameChildren, shieldWidget)
 	}
 	for _, tag := range row.Tags {
 		tagColor := theme.TextSecondary

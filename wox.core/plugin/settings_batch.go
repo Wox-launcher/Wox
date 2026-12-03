@@ -38,6 +38,9 @@ type GetDataFolderResult struct {
 
 // GetDataFolder keeps durable assets separate from the replaceable plugin installation and cache.
 func (a *APIImpl) GetDataFolder(_ context.Context, _ GetDataFolderOption) GetDataFolderResult {
+	if a.pluginInstance.IsSandboxed() {
+		return GetDataFolderResult{ErrMsg: "filesystem access is disabled in sandboxed runtime"}
+	}
 	dir, err := util.GetLocation().GetPluginDataDirectory(a.pluginInstance.Metadata.Id)
 	if err == nil {
 		err = os.MkdirAll(dir, 0700)

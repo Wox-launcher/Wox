@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -38,7 +39,21 @@ type ProcessSnapshot struct {
 	Reasons                []string
 	PinReasons             []ProcessPinReason
 	IdleSeconds            int
+	NextRunSeconds         *int
 	Policy                 ProcessPolicy
+}
+
+// IsRunning reports whether the plugin currently has a live OS process or in-process runtime instance.
+func (s ProcessSnapshot) IsRunning() bool {
+	if s.PID > 0 {
+		return true
+	}
+	switch s.State {
+	case ProcessRunning, ProcessKeepAlive, ProcessScheduled, ProcessBackground, ProcessWarning:
+		return true
+	default:
+		return false
+	}
 }
 
 type processSample struct {
@@ -46,12 +61,20 @@ type processSample struct {
 	sampled   time.Time
 	cpu       map[int]time.Duration
 	highSince time.Time
+	// inProcess samples have no PID, so generation and host identity tell instances apart.
+	inProcess bool
+	host      Host
+	cpuTotal  time.Duration
 }
 
 // sampleResources measures only members of the host group/job, including surviving orphan helpers.
 func (i *Instance) sampleResources(ctx context.Context, now time.Time) {
 	p := i.process
 	host := i.Host.(*dedicatedHost).current()
+	if embedded, ok := host.(InProcessResourceHost); ok {
+		i.sampleInProcessResources(ctx, now, host, embedded)
+		return
+	}
 	source, ok := host.(interface {
 		ProcessMembers() ([]processmemory.DescendantProcess, error)
 	})
@@ -107,6 +130,37 @@ func (i *Instance) sampleResources(ctx context.Context, now time.Time) {
 	}
 }
 
+// sampleInProcessResources applies the same memory and sustained-CPU warnings to embedded
+// runtimes, using the runtime's own counters because there is no OS process to measure.
+func (i *Instance) sampleInProcessResources(ctx context.Context, now time.Time, host Host, embedded InProcessResourceHost) {
+	p := i.process
+	prev := p.sample.Load()
+	sample := &processSample{sampled: now, inProcess: true, host: host, cpuTotal: embedded.InProcessCPUTime()}
+	s := &sample.snapshot
+	s.MemoryBytes = embedded.InProcessMemoryBytes()
+	s.PeakBytes = s.MemoryBytes
+	same := prev != nil && prev.inProcess && prev.host == host
+	if same {
+		s.PeakBytes = max(s.PeakBytes, prev.snapshot.PeakBytes)
+		if now.After(prev.sampled) && sample.cpuTotal >= prev.cpuTotal {
+			s.CPUPercent = float64(sample.cpuTotal-prev.cpuTotal) * 100 / float64(now.Sub(prev.sampled))
+		}
+	}
+	if same && s.CPUPercent > 50 {
+		sample.highSince = prev.sampled
+		if !prev.highSince.IsZero() {
+			sample.highSince = prev.highSince
+		}
+	}
+	if s.MemoryBytes > 250<<20 || (!sample.highSince.IsZero() && now.Sub(sample.highSince) >= 30*time.Second) {
+		s.State = ProcessWarning
+	}
+	p.sample.Store(sample)
+	if s.State == ProcessWarning && (!same || prev.snapshot.State != ProcessWarning) {
+		i.processAlert(ctx, "ui_plugin_process_warning")
+	}
+}
+
 // ProcessStatus returns a detached snapshot for settings without waking the process.
 func (i *Instance) ProcessStatus() *ProcessSnapshot {
 	if i == nil || i.process == nil {
@@ -119,19 +173,43 @@ func (i *Instance) ProcessStatus() *ProcessSnapshot {
 		s.Mode = d.Mode
 		s.Reason = d.Reason
 	}
+	embeddedRunning := false
+	var embeddedHost InProcessResourceHost
+	if dh, ok := i.Host.(*dedicatedHost); ok && dh.isInProcess() {
+		embeddedRunning = dh.IsStarted(context.Background())
+		if embeddedRunning {
+			embeddedHost, _ = dh.current().(InProcessResourceHost)
+		}
+	}
 	if sample := p.sample.Load(); sample != nil {
 		s.PeakBytes = sample.snapshot.PeakBytes
-		if s.PID > 0 && s.PID == sample.snapshot.PID {
+		if embeddedRunning && sample.inProcess && sample.host == i.Host.(*dedicatedHost).current() {
+			s.MemoryBytes = sample.snapshot.MemoryBytes
+			s.CPUPercent = sample.snapshot.CPUPercent
+			s.State = sample.snapshot.State
+		} else if s.PID > 0 && s.PID == sample.snapshot.PID {
 			s.MemoryBytes = sample.snapshot.MemoryBytes
 			s.CPUPercent = sample.snapshot.CPUPercent
 			s.Children = slices.Clone(sample.snapshot.Children)
 			s.State = sample.snapshot.State
 		}
 	}
+	// Populate live footprint immediately after an embedded runtime wakes, before the 5s watchdog sample tick.
+	if embeddedRunning && embeddedHost != nil && s.MemoryBytes == 0 {
+		s.MemoryBytes = embeddedHost.InProcessMemoryBytes()
+		s.PeakBytes = max(s.PeakBytes, s.MemoryBytes)
+	}
 	p.mu.Lock()
 	s.IdleSeconds = max(0, int((pluginIdleTimeoutDuration(context.Background()) - time.Since(p.idleSince)).Seconds()))
 	if p.active > 0 {
 		s.PinReasons = append(s.PinReasons, ProcessPinActiveTask)
+	}
+	if d := i.Metadata.Lifecycle; d != nil && d.Mode == LifecycleScheduled && s.Policy.Scheduled && !pluginInstanceDisabled(i) {
+		remaining := d.IntervalSeconds
+		if !p.nextRun.IsZero() {
+			remaining = max(0, int(math.Ceil(time.Until(p.nextRun).Seconds())))
+		}
+		s.NextRunSeconds = &remaining
 	}
 	p.mu.Unlock()
 	s.Reasons = p.leases.FilterList(func(string, string) bool { return true })
@@ -144,7 +222,7 @@ func (i *Instance) ProcessStatus() *ProcessSnapshot {
 		s.State = ProcessSuspended
 	case p.starting.Load():
 		s.State = ProcessStarting
-	case s.PID == 0:
+	case s.PID == 0 && !embeddedRunning:
 		s.State = ProcessSleeping
 	case len(s.Reasons) > 0:
 		s.State = ProcessKeepAlive
@@ -234,7 +312,19 @@ func (m *Manager) SetProcessPermission(ctx context.Context, id string, key Proce
 	}
 	p.manualStop.Store(false)
 	p.suspended.Store(false)
-	p.nextRun = time.Time{}
+	p.mu.Lock()
+	if key == PermissionScheduled && allow && i.Metadata.Lifecycle != nil && i.Metadata.Lifecycle.Mode == LifecycleScheduled && i.Metadata.Lifecycle.IntervalSeconds > 0 {
+		p.nextRun = time.Now().Add(time.Duration(i.Metadata.Lifecycle.IntervalSeconds) * time.Second)
+	} else {
+		p.nextRun = time.Time{}
+	}
+	p.mu.Unlock()
+	if key == PermissionScheduled {
+		select {
+		case l.hostWatchdogWake <- struct{}{}:
+		default:
+		}
+	}
 	if network.IsOffline() {
 		return nil
 	}

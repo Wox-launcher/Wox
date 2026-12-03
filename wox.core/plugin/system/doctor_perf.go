@@ -27,6 +27,10 @@ func snapshotDoctorHosts(ctx context.Context) []doctorRuntimeStatus {
 		}
 		hosts = append(hosts, doctorRuntimeStatus{runtime, status})
 	}
+	// The WASM host is optional in builds and tests, so only list it when registered.
+	if status, registered := plugin.RuntimeStatusForRegisteredHost(ctx, plugin.PLUGIN_RUNTIME_WASM); registered {
+		hosts = append(hosts, doctorRuntimeStatus{plugin.PLUGIN_RUNTIME_WASM, status})
+	}
 	return hosts
 }
 
@@ -111,6 +115,9 @@ func doctorHostName(runtime plugin.Runtime) string {
 	}
 	if runtime == plugin.PLUGIN_RUNTIME_PYTHON {
 		return "Python"
+	}
+	if runtime == plugin.PLUGIN_RUNTIME_WASM {
+		return "WebAssembly"
 	}
 	return "Script"
 }

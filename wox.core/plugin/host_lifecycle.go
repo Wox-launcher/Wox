@@ -248,7 +248,8 @@ func (l *pluginLifecycle) IsHostStarted(ctx context.Context, runtime Runtime) bo
 // EnsureHostStarted makes runtime startup an explicit, reusable preflight for
 // install and load paths that need a live plugin host before mutating plugin files.
 func (l *pluginLifecycle) EnsureHostStarted(ctx context.Context, runtime Runtime) error {
-	if runtime == PLUGIN_RUNTIME_GO || runtime == PLUGIN_RUNTIME_SCRIPT {
+	// The WASM runtime is embedded in Core, so there is no interpreter to prepare.
+	if runtime == PLUGIN_RUNTIME_GO || runtime == PLUGIN_RUNTIME_SCRIPT || runtime == PLUGIN_RUNTIME_WASM {
 		return nil
 	}
 

@@ -279,6 +279,16 @@ type API interface {
 
 	// Utilities.
 
+	// HttpFetch performs an HTTP request through Core, using Wox's proxy and enforcing
+	// Permissions.Network. Sandboxed plugins have no other network access.
+	HttpFetch(ctx context.Context, option HttpFetchOption) HttpFetchResult
+
+	// HttpFetchBatch runs several HttpFetch requests concurrently and returns results in request order.
+	HttpFetchBatch(ctx context.Context, option HttpFetchBatchOption) HttpFetchBatchResult
+
+	// OpenURL opens an http/https URL in the user's default browser.
+	OpenURL(ctx context.Context, option OpenURLOption) OpenURLResult
+
 	// Log writes a message to the Wox log under this plugin name.
 	Log(ctx context.Context, level LogLevel, msg string)
 
@@ -290,6 +300,15 @@ type API interface {
 	// empty string on failure. Wox deletes it on uninstall; store settings through GetSetting and
 	// SetSetting instead.
 	GetCacheFolder(ctx context.Context) string
+
+	// ReadCache reads a machine-local cache entry scoped to this plugin.
+	ReadCache(ctx context.Context, option ReadCacheOption) ReadCacheResult
+
+	// WriteCache writes a machine-local cache entry scoped to this plugin.
+	WriteCache(ctx context.Context, option WriteCacheOption) WriteCacheResult
+
+	// DeleteCache deletes a machine-local cache entry scoped to this plugin.
+	DeleteCache(ctx context.Context, option DeleteCacheOption) DeleteCacheResult
 
 	// Copy copies text or an image to the system clipboard according to params.Type.
 	Copy(ctx context.Context, params CopyParams)
@@ -684,7 +703,7 @@ func (a *APIImpl) UnregisterTriggerKeyword(ctx context.Context, option Unregiste
 
 func (a *APIImpl) AIChatStream(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions, callback common.ChatStreamFunc) error {
 	//check if plugin has the feature permission
-	if !a.pluginInstance.Metadata.IsSupportFeature(MetadataFeatureAI) {
+	if !a.pluginInstance.Metadata.IsSupportFeature(MetadataFeatureAI) || !a.pluginInstance.HasCapability(PluginCapabilityAI) {
 		return fmt.Errorf("plugin has no access to ai feature")
 	}
 
@@ -1340,6 +1359,10 @@ func (a *APIImpl) RefreshGlance(ctx context.Context, ids []string) {
 }
 
 func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
+	if !a.pluginInstance.HasCapability(PluginCapabilityClipboard) {
+		a.Log(ctx, LogLevelWarning, "permission denied: clipboard capability not declared")
+		return
+	}
 	if params.Type == CopyTypePlainText {
 		err := clipboard.WriteText(params.Text)
 		if err != nil {
@@ -1378,6 +1401,9 @@ func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
 }
 
 func (a *APIImpl) Screenshot(ctx context.Context, option ScreenshotOption) ScreenshotResult {
+	if !a.pluginInstance.HasCapability(PluginCapabilityScreenshot) {
+		return ScreenshotResult{ErrMsg: "permission denied: screenshot capability not declared"}
+	}
 	request := common.DefaultCaptureScreenshotRequest()
 	// Plugin screenshots return a saved file path and leave clipboard handling to the caller.
 	request.Output = "file"
@@ -1465,6 +1491,10 @@ func themeColorsResult(colors common.ThemePluginColors) GetThemeColorsResult {
 // GetCacheFolder returns this plugin's cache directory, creating it if needed.
 func (a *APIImpl) GetCacheFolder(ctx context.Context) string {
 	if a.pluginInstance == nil {
+		return ""
+	}
+	// Sandboxed plugins have no filesystem access; Core writes their cache through HttpFetch.
+	if a.pluginInstance.IsSandboxed() {
 		return ""
 	}
 

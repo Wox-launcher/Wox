@@ -51,7 +51,7 @@ This document defines the target architecture for Node.js and Python plugin isol
 | --- | --- | --- | --- |
 | `on_demand` | Default for all plugins | None | Starts on demand; exits after 5 minutes idle. |
 | `keep_alive` | Acquired dynamically during user-initiated tasks | None upfront | Extends lifetime only while an active lease is held; caller must pass a human-readable `Reason` shown in UI with a manual Stop control. Releasing all leases resumes the 5-minute idle countdown. |
-| `scheduled` | Declared in manifest (`plugin.json` / single-file header) | User approval at install (and toggleable in Settings) | Core wakes the plugin on schedule, invokes its scheduled handler, and terminates/unloads it once complete. Enforces minimum interval `>= 1m` and per-run timeout `60s` (force-killed on hang). |
+| `scheduled` | Declared in manifest (`plugin.json` / single-file header) | User approval at install (and toggleable in Settings) | Core wakes the plugin on schedule, invokes its scheduled handler, and terminates/unloads it once complete. Enforces minimum interval `>= 1s` and per-run timeout `60s` (force-killed on hang). |
 | `background` | Declared in manifest or requested by `*` / live MRU | User approval at install (and toggleable in Settings) | Starts with Wox and stays resident until disabled, stopped by user, or suspended after repeated crash loops. |
 
 ### `keep_alive` SDK Contract

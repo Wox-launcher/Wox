@@ -1,0 +1,23 @@
+[package]
+name = "wox-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "Rust SDK for Wox WebAssembly (WASM) sandboxed plugins"
+license = "MIT"
+
+[workspace]
+members = [
+    ".",
+    "examples/test-fixture-wasm",
+]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

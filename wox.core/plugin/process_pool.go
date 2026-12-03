@@ -24,6 +24,24 @@ type ProcessPool struct {
 	standby     Host
 	generation  uint64
 	hiddenSince time.Time
+	// disableStandby is for embedded runtimes: creating an instance costs microseconds
+	// and no OS process exists, so a pre-warmed empty instance would only waste memory.
+	disableStandby bool
+}
+
+// InProcessResourceHost is implemented by runtimes that execute inside Core's own process.
+// Their footprint cannot be sampled by PID, so they report it directly.
+type InProcessResourceHost interface {
+	InProcessMemoryBytes() uint64
+	InProcessCPUTime() time.Duration
+}
+
+// NewProcessPoolWithoutStandby registers an embedded runtime with the same per-plugin
+// lifecycle as external hosts but without a warm standby instance.
+func NewProcessPoolWithoutStandby(factory func() Host) *ProcessPool {
+	pool := NewProcessPool(factory)
+	pool.disableStandby = true
+	return pool
 }
 
 func NewProcessPool(factory func() Host) *ProcessPool {
@@ -31,6 +49,9 @@ func NewProcessPool(factory func() Host) *ProcessPool {
 }
 
 func (p *ProcessPool) Start(ctx context.Context) error {
+	if p.disableStandby {
+		return nil
+	}
 	p.mu.Lock()
 	generation := p.generation
 	p.reclaimed = false
@@ -113,6 +134,9 @@ func (p *ProcessPool) releaseStandbyLocked() (Host, <-chan struct{}) {
 }
 
 func (p *ProcessPool) IsStarted(ctx context.Context) bool {
+	if p.disableStandby {
+		return true
+	}
 	if p.ProcessID() > 0 {
 		return true
 	}
@@ -171,6 +195,25 @@ func (p *ProcessPool) LoadPlugin(context.Context, Metadata, string) (Plugin, err
 // take transfers exclusive ownership and replenishes asynchronously. A stop
 // between handoff and replenishment invalidates the pending refill.
 func (p *ProcessPool) take(ctx context.Context) (Host, error) {
+	if p.disableStandby {
+		p.mu.Lock()
+		generation := p.generation
+		p.mu.Unlock()
+		host := p.newHost()
+		if err := host.Start(ctx); err != nil {
+			host.Stop(ctx)
+			return nil, err
+		}
+		p.mu.Lock()
+		if generation != p.generation {
+			p.mu.Unlock()
+			host.Stop(ctx)
+			return nil, fmt.Errorf("plugin pool stopped during startup")
+		}
+		p.active.Store(host, true)
+		p.mu.Unlock()
+		return host, nil
+	}
 	p.mu.Lock()
 	host := p.standby
 	p.standby = nil
@@ -259,6 +302,27 @@ func (h *dedicatedHost) IsStarted(ctx context.Context) bool {
 }
 
 func (h *dedicatedHost) ProcessID() int { return hostPID(h.current()) }
+
+// InProcessMemoryBytes reports the embedded runtime footprint, or zero for process-backed hosts.
+func (h *dedicatedHost) InProcessMemoryBytes() uint64 {
+	if source, ok := h.current().(InProcessResourceHost); ok {
+		return source.InProcessMemoryBytes()
+	}
+	return 0
+}
+
+func (h *dedicatedHost) InProcessCPUTime() time.Duration {
+	if source, ok := h.current().(InProcessResourceHost); ok {
+		return source.InProcessCPUTime()
+	}
+	return 0
+}
+
+// isInProcess reports whether the current generation runs inside Core.
+func (h *dedicatedHost) isInProcess() bool {
+	_, ok := h.current().(InProcessResourceHost)
+	return ok
+}
 
 func (h *dedicatedHost) LoadPlugin(ctx context.Context, m Metadata, dir string) (Plugin, error) {
 	process := h.current()

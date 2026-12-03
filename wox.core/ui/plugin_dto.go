@@ -25,7 +25,8 @@ func pluginMetadataDTO(metadata *plugin.Metadata) dto.PluginDto {
 		Website: metadata.Website, Entry: metadata.Entry,
 		TriggerKeywords: metadata.TriggerKeywords, Commands: metadata.Commands,
 		SupportedOS: metadata.SupportedOS, Features: metadata.Features,
-		Glances: metadata.Glances, SettingDefinitions: metadata.SettingDefinitions,
+		Permissions: metadata.Permissions,
+		Glances:     metadata.Glances, SettingDefinitions: metadata.SettingDefinitions,
 		IsDev: metadata.IsDev,
 	}
 }
@@ -40,7 +41,7 @@ func storeManifestDTOs(manifests []plugin.StorePluginManifest) []dto.PluginDto {
 			Version: manifest.Version, MinWoxVersion: manifest.MinWoxVersion,
 			Runtime: string(manifest.Runtime), Description: manifest.Description,
 			Website: manifest.Website, ScreenshotUrls: manifest.ScreenshotUrls,
-			SupportedOS: manifest.SupportedOS, Store: manifest.Store, StarCount: manifest.StarCount, DownloadCount: manifest.DownloadCount, DateUpdated: manifest.DateUpdated,
+			SupportedOS: manifest.SupportedOS, Permissions: manifest.Permissions, Store: manifest.Store, StarCount: manifest.StarCount, DownloadCount: manifest.DownloadCount, DateUpdated: manifest.DateUpdated,
 		}
 	}
 	return plugins
@@ -172,6 +173,7 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 	}
 	pluginDto.Setting = dto.PluginSettingDto{Disabled: pluginInstance.Setting.Disabled.Get(), TriggerKeywords: pluginInstance.Setting.TriggerKeywords.Get(), Settings: nonDynamicSettings}
 	pluginDto.Features = pluginInstance.Metadata.Features
+	pluginDto.Permissions = pluginInstance.Metadata.Permissions
 	pluginDto.TriggerKeywords = pluginInstance.ConfiguredTriggerKeywords()
 	pluginDto.Name = pluginInstance.GetName(ctx)
 	pluginDto.Description = pluginInstance.GetDescription(ctx)

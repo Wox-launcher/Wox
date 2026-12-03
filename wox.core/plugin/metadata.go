@@ -73,9 +73,11 @@ const SystemPluginGuideBaseURL = "https://www.woxlauncher.com"
 // Metadata parsed from plugin.json, see `Plugin.json.md` for more detail
 // All properties are immutable after initialization
 type Metadata struct {
-	PluginTools       []ManifestTool         `json:",omitempty"`
-	ResultActions     []ManifestResultAction `json:",omitempty"`
-	Lifecycle         *LifecycleDeclaration  `json:",omitempty"`
+	PluginTools   []ManifestTool         `json:",omitempty"`
+	ResultActions []ManifestResultAction `json:",omitempty"`
+	Lifecycle     *LifecycleDeclaration  `json:",omitempty"`
+	// Permissions is enforced by Core for network access and, for sandboxed runtimes, sensitive APIs.
+	Permissions       *MetadataPermissions `json:",omitempty"`
 	Id                string
 	Name              common.I18nString // support i18n: prefix, so don't use "name" directly
 	Author            string

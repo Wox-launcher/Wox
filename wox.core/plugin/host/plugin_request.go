@@ -163,6 +163,9 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"PushResults":              (*WebsocketHost).handlePushResults,
 	"ExecuteToolbarMsgAction":  (*WebsocketHost).handleExecuteToolbarMsgAction,
 	"AIChatStream":             (*WebsocketHost).handleAIChatStream,
+	"HttpFetch":                (*WebsocketHost).handleHttpFetch,
+	"HttpFetchBatch":           (*WebsocketHost).handleHttpFetchBatch,
+	"OpenURL":                  (*WebsocketHost).handleOpenURL,
 }
 
 func (w *WebsocketHost) handleMatchStrings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
@@ -171,4 +174,31 @@ func (w *WebsocketHost) handleMatchStrings(ctx context.Context, instance *plugin
 		return nil, err
 	}
 	return instance.API.MatchStrings(ctx, option), nil
+}
+
+// handleHttpFetch adapts the HttpFetch wire call to the plugin API.
+func (w *WebsocketHost) handleHttpFetch(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.HttpFetchOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal HttpFetch option: %w", err)
+	}
+	return instance.API.HttpFetch(ctx, option), nil
+}
+
+// handleHttpFetchBatch adapts the HttpFetchBatch wire call to the plugin API.
+func (w *WebsocketHost) handleHttpFetchBatch(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.HttpFetchBatchOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal HttpFetchBatch option: %w", err)
+	}
+	return instance.API.HttpFetchBatch(ctx, option), nil
+}
+
+// handleOpenURL adapts the OpenURL wire call to the plugin API.
+func (w *WebsocketHost) handleOpenURL(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.OpenURLOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal OpenURL option: %w", err)
+	}
+	return instance.API.OpenURL(ctx, option), nil
 }

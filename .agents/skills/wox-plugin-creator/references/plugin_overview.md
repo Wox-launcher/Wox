@@ -17,8 +17,9 @@ A Wox plugin is an event-driven module that interacts with the main application 
 
 Designed for complex, production-grade extensions. Wox manages the lifecycle of these plugins.
 
-- **Node.js**: Written in TypeScript/JavaScript. Uses `@wox-launcher/wox-plugin`. Requires Node.js 20+.
-- **Python**: Written in Python 3.10+. Uses `wox-plugin`.
+- **WASM (Rust — Recommended Default)**: Written in Rust (`wox.plugin.rust`) and compiled to `wasm32-wasip1` (`Runtime: "WASM"`, `Entry: "plugin.wasm"`). Runs in Wox's built-in `wazero` sandbox with zero external runtime dependencies, ~1–3 MB memory, explicit `Permissions`, and the green **Sandboxed** shield badge in the Store. Prefer WASM unless the plugin needs host OS/filesystem/process capabilities outside the sandbox.
+- **Node.js**: Written in TypeScript/JavaScript. Uses `@wox-launcher/wox-plugin`. Requires Node.js 20+. Use when OS-specific / host-filesystem / local-process access or npm packages are needed.
+- **Python**: Written in Python 3.10+. Uses `wox-plugin`. Use when OS-specific / host-filesystem / local-process access or Python packages are needed.
 
 **Benefits**:
 

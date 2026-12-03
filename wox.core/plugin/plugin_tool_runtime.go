@@ -172,10 +172,16 @@ func (a *APIImpl) UnregisterPluginTool(ctx context.Context, option UnregisterPlu
 }
 
 func (a *APIImpl) ListPluginTools(ctx context.Context, option ListPluginToolsOption) ListPluginToolsResult {
+	if !a.pluginInstance.HasCapability(PluginCapabilityPluginTools) {
+		return ListPluginToolsResult{Error: newPluginToolError(PluginToolErrorPluginUnavailable, "permission denied: plugin_tools capability not declared")}
+	}
 	return GetPluginManager().ListPluginTools(ctx, a.pluginInstance, option)
 }
 
 func (a *APIImpl) InvokePluginTool(ctx context.Context, option InvokePluginToolOption) InvokePluginToolResult {
+	if !a.pluginInstance.HasCapability(PluginCapabilityPluginTools) {
+		return InvokePluginToolResult{Error: newPluginToolError(PluginToolErrorPluginUnavailable, "permission denied: plugin_tools capability not declared")}
+	}
 	return GetPluginManager().InvokePluginTool(ctx, a.pluginInstance, option)
 }
 

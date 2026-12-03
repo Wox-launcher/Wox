@@ -21,8 +21,8 @@ The `plugin.json` file must be a valid JSON object located in the root of your p
 | `Website`         | `string`   | URL to the plugin's website or repository.                                                         | `"http://www.github.com/Wox-launcher/Wox"` |
 | `Version`         | `string`   | Semantic version string.                                                                           | `"1.0.0"`                                  |
 | `MinWoxVersion`   | `string`   | Minimum Wox version required (SemVer). Single-file SDK plugins must use `"2.4.2"`.                  | `"2.0.0"` / `"2.4.2"`                      |
-| `Runtime`         | `string`   | Runtime environment. Enum: `PYTHON`, `NODEJS`. Wox requires Python 3.10+ or Node.js 20+.           | `"PYTHON"`                                 |
-| `Entry`           | `string`   | Main entry file path relative to plugin root.                                                      | `"main.py"` or `"dist/index.js"`           |
+| `Runtime`         | `string`   | Runtime environment. Enum: `WASM` (default recommended), `NODEJS`, `PYTHON`. Wox requires Python 3.10+ or Node.js 20+ for non-WASM runtimes. | `"WASM"`                                 |
+| `Entry`           | `string`   | Main entry file path relative to plugin root.                                                      | `"plugin.wasm"`, `"main.py"`, or `"dist/index.js"` |
 | `Icon`            | `Icon`     | Plugin logo. See [Icon Formats](#icon-formats) below.                                              | `"emoji:🧮"`                               |
 | `TriggerKeywords` | `string[]` | Array of keywords to trigger the plugin. Use `"*"` for global triggers (careful!). Can't be empty. | `["calc", "math"]`                         |
 | `SupportedOS`     | `string[]` | Array of supported operating systems. Enum: `Windows`, `Linux`, `Darwin`. Can't be empty.          | `["Windows", "Darwin"]`                    |
@@ -36,6 +36,9 @@ The `plugin.json` file must be a valid JSON object located in the root of your p
 | `Features`           | `Feature[]`            | List of advanced features enabled for the plugin.                                              |
 | `SettingDefinitions` | `Setting[]`            | Definition of user-configurable settings. See [SettingDefinitions](#settingdefinitions) below. |
 | `QueryRequirements`  | `QueryRequirements`    | Static query preconditions for required settings. See [QueryRequirements](#queryrequirements). |
+| `Permissions`        | `MetadataPermissions`  | WASM sandbox allowlist: `{"Network": ["api.example.com"], "Capabilities": ["open_url", "clipboard"]}`. |
+| `Lifecycle`          | `LifecycleConfig`      | Process lifecycle policy: `Mode` (`"on_demand"`, `"scheduled"`, `"background"`), plus `IntervalSeconds` (`>= 1`), `Handler`, `Description` for `scheduled`. |
+| `PluginTools`        | `PluginTool[]`         | Static tool definitions for WASM/manifest-declared tools handled by `on_manifest_tool`. |
 
 ### QueryRequirements
 

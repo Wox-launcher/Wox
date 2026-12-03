@@ -55,7 +55,7 @@ func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Icon: item.Icon,
 			ScreenshotURLs: append([]string(nil), item.ScreenshotUrls...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...),
 			Commands: append([]plugin.MetadataCommand(nil), item.Commands...), SupportedOS: append([]string(nil), item.SupportedOS...),
-			Features: append([]plugin.MetadataFeature(nil), item.Features...), Glances: append([]plugin.MetadataGlance(nil), item.Glances...),
+			Features: append([]plugin.MetadataFeature(nil), item.Features...), Permissions: item.Permissions, Glances: append([]plugin.MetadataGlance(nil), item.Glances...),
 			IsSystem: item.IsSystem, IsDev: item.IsDev, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			Store:     item.Store,
 			StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,
@@ -313,7 +313,7 @@ func (s *CoreServices) RuntimePluginProcesses(ctx context.Context, sessionID str
 		if status == nil {
 			continue
 		}
-		if status.PID > 0 {
+		if status.IsRunning() {
 			summary.RunningCount++
 			summary.TotalBytes += status.MemoryBytes
 			// Query-session pins come first so the tooltip leads with what the user sees.

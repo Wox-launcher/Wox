@@ -59,7 +59,7 @@ The default mode is `on_demand`. Core retires an idle process after five minutes
 In `continue` mode the latest hidden query retains its result providers. A stopped
 interpreter invalidates its ordinary callbacks. Only static MRU and alias rows
 can restore their actions from persisted MRU data.
-Scheduled execution requires local approval, a minimum interval of 60 seconds
+Scheduled execution requires local approval, a minimum interval of 1 second
 and completion within 60 seconds. Store refresh results in the plugin cache
 or local settings so the next process can read them. Persistent services declare
 `background` and a user-facing reason. Check `BackgroundAllowed` (Python

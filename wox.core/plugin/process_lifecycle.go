@@ -227,8 +227,8 @@ func (m *Metadata) ValidateLifecycle() error {
 			return fmt.Errorf("background lifecycle requires Reason")
 		}
 	case LifecycleScheduled:
-		if d.IntervalSeconds < 60 || !manifestHandlerName.MatchString(d.Handler) || strings.TrimSpace(d.Reason) == "" {
-			return fmt.Errorf("scheduled lifecycle requires Reason, Handler and IntervalSeconds >= 60")
+		if d.IntervalSeconds < 1 || !manifestHandlerName.MatchString(d.Handler) || strings.TrimSpace(d.Reason) == "" {
+			return fmt.Errorf("scheduled lifecycle requires Reason, Handler and IntervalSeconds >= 1")
 		}
 	default:
 		return fmt.Errorf("unknown lifecycle mode %q", d.Mode)
@@ -303,6 +303,34 @@ func (i *Instance) recordBackgroundFailure(ctx context.Context, now time.Time) {
 }
 
 // maintainProcess reconciles a single plugin independently of other instances of its runtime.
+// triggerScheduledLocked fires a scheduled plugin if it is approved and due; caller must hold p.transition.
+func (l *pluginLifecycle) triggerScheduledLocked(ctx context.Context, i *Instance, now time.Time) bool {
+	p := i.process
+	d := i.Metadata.Lifecycle
+	if d == nil || d.Mode != LifecycleScheduled || !p.policy.Get().Scheduled {
+		return false
+	}
+	p.mu.Lock()
+	if p.nextRun.IsZero() {
+		p.nextRun = now.Add(time.Duration(d.IntervalSeconds) * time.Second)
+	}
+	due := !p.runningSchedule && !now.Before(p.nextRun)
+	if due {
+		p.nextRun = now.Add(time.Duration(d.IntervalSeconds) * time.Second)
+	}
+	p.mu.Unlock()
+	if due {
+		p.runningSchedule = true
+		p.scheduled.Store(true)
+		util.Go(ctx, "scheduled plugin", func() {
+			runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			l.runScheduled(runCtx, i, *d)
+		})
+	}
+	return p.runningSchedule
+}
+
 func (l *pluginLifecycle) maintainProcess(ctx context.Context, i *Instance, visible bool, now time.Time) {
 	p := i.process
 	if !p.transition.TryLock() {
@@ -324,23 +352,8 @@ func (l *pluginLifecycle) maintainProcess(ctx context.Context, i *Instance, visi
 	if i.RuntimeLoaded {
 		i.sampleResources(ctx, now)
 	}
-	if d := i.Metadata.Lifecycle; d != nil && d.Mode == LifecycleScheduled && p.policy.Get().Scheduled {
-		if p.nextRun.IsZero() {
-			p.nextRun = now.Add(time.Duration(d.IntervalSeconds) * time.Second)
-		}
-		if !p.runningSchedule && !now.Before(p.nextRun) {
-			p.runningSchedule = true
-			p.scheduled.Store(true)
-			p.nextRun = now.Add(time.Duration(d.IntervalSeconds) * time.Second)
-			util.Go(ctx, "scheduled plugin", func() {
-				runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-				defer cancel()
-				l.runScheduled(runCtx, i, *d)
-			})
-		}
-		if p.runningSchedule {
-			return
-		}
+	if l.triggerScheduledLocked(ctx, i, now) {
+		return
 	}
 	if i.backgroundAllowed() {
 		if !i.RuntimeLoaded && !now.Before(p.retryAt) {
@@ -404,6 +417,9 @@ func (l *pluginLifecycle) registerProcessPlugin(ctx context.Context, pool *Proce
 
 // maintainStandby avoids keeping unused interpreters resident while the launcher is hidden.
 func (l *pluginLifecycle) maintainStandby(ctx context.Context, pool *ProcessPool, visible bool, now time.Time) {
+	if pool.disableStandby {
+		return
+	}
 	pool.mu.Lock()
 	if !visible {
 		if pool.hiddenSince.IsZero() {

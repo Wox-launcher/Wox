@@ -162,13 +162,15 @@ func (d *processReviewDialog) options() plugin.CreateWindowOption {
 		height += 80
 		minHeight += 100
 	}
-	movable, resizable := true, true
+	movable, resizable, focusable, topmost := true, true, true, true
 	centerOffset := float64(0)
+	// Use a focusable topmost overlay so the prompt always opens above the floating Launcher window.
 	return plugin.CreateWindowOption{
 		Window: plugin.WindowOptions{
 			Title: d.title(), Width: &width, Height: &height, MinWidth: &minWidth, MinHeight: &minHeight,
-			Movable: &movable, Resizable: &resizable, Presentation: plugin.WindowPresentationWindow,
-			Anchor: plugin.WindowAnchorCenter, OffsetY: &centerOffset,
+			Movable: &movable, Resizable: &resizable, Focusable: &focusable, Topmost: &topmost,
+			Presentation: plugin.WindowPresentationOverlay,
+			Anchor:       plugin.WindowAnchorCenter, OffsetY: &centerOffset,
 		},
 		Content: plugin.WindowContent{Type: plugin.WindowContentWoxView, Data: d.document()},
 	}

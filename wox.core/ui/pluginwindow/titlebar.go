@@ -11,15 +11,15 @@ import (
 	"wox/util/screen"
 )
 
-// syncTitleBar replaces the default strip only for a docked header in an application window.
+// syncTitleBar replaces the default strip for a docked header in an application window or focusable overlay.
 func (s *session) syncTitleBar(tree *woxview.Tree) error {
-	docked := s.options.Presentation == plugin.WindowPresentationWindow && tree.TitleBar() != nil && !boolValue(s.options.HideChrome, false)
+	docked := (s.options.Presentation == plugin.WindowPresentationWindow || boolValue(s.options.Focusable, false)) && tree.TitleBar() != nil && !boolValue(s.options.HideChrome, false)
 	if s.dockedTitle == docked {
 		return nil
 	}
 	controls := ui.TitleBarControls{}
 	if docked && boolValue(s.options.Closable, true) {
-		controls = ui.TitleBarControls{Height: component.TitleBarHeight, Close: true, Minimize: true, Maximize: boolValue(s.options.Resizable, false)}
+		controls = ui.TitleBarControls{Height: component.TitleBarHeight, Close: true, Minimize: s.options.Presentation == plugin.WindowPresentationWindow, Maximize: boolValue(s.options.Resizable, false)}
 	}
 	if runtime.GOOS == "darwin" {
 		if err := s.window.SetTitleBarControls(controls); err != nil {

@@ -467,6 +467,7 @@ type PluginCatalogItem struct {
 	Commands           []plugin.MetadataCommand
 	SupportedOS        []string
 	Features           []plugin.MetadataFeature
+	Permissions        *plugin.MetadataPermissions
 	Glances            []plugin.MetadataGlance
 	IsSystem           bool
 	IsDev              bool

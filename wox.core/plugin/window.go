@@ -211,6 +211,9 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 	if a.pluginInstance == nil || a.windowSuspended.Load() {
 		return CreateWindowResult{WindowResult: windowResult(errors.New("plugin instance unavailable"))}
 	}
+	if !a.pluginInstance.HasCapability(PluginCapabilityWindow) {
+		return CreateWindowResult{WindowResult: windowResult(errors.New("permission denied: window capability not declared"))}
+	}
 	windowFactory.RLock()
 	factory := windowFactory.create
 	windowFactory.RUnlock()

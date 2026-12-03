@@ -66,3 +66,4 @@ wox.core/.build/assets/
 wox.core/.build/diagnostics/
 .build
 .pnpm-store/
+target/

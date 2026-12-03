@@ -1,0 +1,360 @@
+use crate::api::{Context, WoxApi};
+use crate::callback;
+use crate::types::{
+    ActionContext, FormActionContext, InitParams, MRUData, Query, WoxViewPreviewEvent,
+};
+use crate::WoxPlugin;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::alloc::{alloc, dealloc, Layout};
+use std::slice;
+
+pub const WOX_ABI_VERSION: u32 = 1;
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "wox")]
+extern "C" {
+    fn wox_api(req_ptr: u32, req_len: u32) -> u64;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn wox_api(_req_ptr: u32, _req_len: u32) -> u64 {
+    0
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct GuestEnvelope {
+    method: String,
+    #[serde(rename = "sessionId")]
+    session_id: String,
+    #[serde(rename = "queryId")]
+    query_id: String,
+    params: serde_json::Value,
+}
+
+impl Default for GuestEnvelope {
+    fn default() -> Self {
+        Self {
+            method: String::new(),
+            session_id: String::new(),
+            query_id: String::new(),
+            params: serde_json::Value::Null,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct GuestResponse<T: Serialize> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<T>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    error: String,
+}
+
+#[derive(Serialize)]
+struct HostAPIRequest<'a, P: Serialize> {
+    method: &'a str,
+    params: &'a P,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct HostAPIResponse<R> {
+    result: R,
+    error: String,
+}
+
+pub fn pack_ptr_len(ptr: u32, len: u32) -> u64 {
+    ((ptr as u64) << 32) | (len as u64)
+}
+
+pub fn unpack_ptr_len(packed: u64) -> (u32, u32) {
+    ((packed >> 32) as u32, (packed & 0xffff_ffff) as u32)
+}
+
+pub fn guest_alloc(size: u32) -> u32 {
+    if size == 0 {
+        return 0;
+    }
+    let Ok(layout) = Layout::from_size_align(size as usize, 1) else {
+        return 0;
+    };
+    unsafe { alloc(layout) as u32 }
+}
+
+pub fn guest_free(ptr: u32, size: u32) {
+    if ptr == 0 || size == 0 {
+        return;
+    }
+    if let Ok(layout) = Layout::from_size_align(size as usize, 1) {
+        unsafe { dealloc(ptr as *mut u8, layout) };
+    }
+}
+
+pub fn call_wox_api<P: Serialize, R: DeserializeOwned + Default>(
+    method: &str,
+    params: &P,
+) -> Result<R, String> {
+    let payload = serde_json::to_vec(&HostAPIRequest { method, params })
+        .map_err(|e| format!("failed to serialize wox_api request: {e}"))?;
+    let packed = unsafe { wox_api(payload.as_ptr() as u32, payload.len() as u32) };
+    if packed == 0 {
+        return Err("wox_api returned null".to_string());
+    }
+    let (res_ptr, res_len) = unpack_ptr_len(packed);
+    let bytes = unsafe { slice::from_raw_parts(res_ptr as *const u8, res_len as usize) }.to_vec();
+    guest_free(res_ptr, res_len);
+
+    let parsed: HostAPIResponse<R> = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("failed to deserialize wox_api response: {e}"))?;
+    if !parsed.error.is_empty() {
+        return Err(parsed.error);
+    }
+    Ok(parsed.result)
+}
+
+fn write_response<T: Serialize>(resp: GuestResponse<T>) -> u64 {
+    let bytes = serde_json::to_vec(&resp).unwrap_or_else(|e| {
+        serde_json::to_vec(&GuestResponse::<()> {
+            result: None,
+            error: format!("failed to marshal response: {e}"),
+        })
+        .unwrap_or_default()
+    });
+    let ptr = guest_alloc(bytes.len() as u32);
+    if ptr == 0 && !bytes.is_empty() {
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+    }
+    pack_ptr_len(ptr, bytes.len() as u32)
+}
+
+pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32) -> u64 {
+    let slice = if req_ptr == 0 || req_len == 0 {
+        &[][..]
+    } else {
+        unsafe { slice::from_raw_parts(req_ptr as *const u8, req_len as usize) }
+    };
+    let env: GuestEnvelope = match serde_json::from_slice(slice) {
+        Ok(v) => v,
+        Err(e) => {
+            return write_response(GuestResponse::<()> {
+                result: None,
+                error: format!("invalid request envelope: {e}"),
+            });
+        }
+    };
+
+    let ctx = Context::new(env.session_id, env.query_id);
+    let api = WoxApi;
+
+    match env.method.as_str() {
+        "init" => {
+            let params: InitParams = serde_json::from_value(env.params).unwrap_or_default();
+            match plugin.init(&ctx, &api, params) {
+                Ok(()) => write_response(GuestResponse {
+                    result: Some(""),
+                    error: String::new(),
+                }),
+                Err(err) => write_response(GuestResponse::<()> {
+                    result: None,
+                    error: err,
+                }),
+            }
+        }
+        "query" => {
+            let query: Query = match serde_json::from_value(env.params) {
+                Ok(q) => q,
+                Err(e) => {
+                    return write_response(GuestResponse::<()> {
+                        result: None,
+                        error: format!("invalid query payload: {e}"),
+                    });
+                }
+            };
+            match plugin.query(&ctx, &api, query) {
+                Ok(resp) => write_response(GuestResponse {
+                    result: Some(resp),
+                    error: String::new(),
+                }),
+                Err(err) => write_response(GuestResponse::<()> {
+                    result: None,
+                    error: err,
+                }),
+            }
+        }
+        "action" => {
+            let act: ActionContext = serde_json::from_value(env.params).unwrap_or_default();
+            let action_id = act.action_id.clone();
+            callback::invoke_action(&ctx, &api, &action_id, act);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "formAction" => {
+            let act: FormActionContext = serde_json::from_value(env.params).unwrap_or_default();
+            let action_id = act.action_id.clone();
+            callback::invoke_form_action(&ctx, &api, &action_id, act);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "releaseQueryResults" => {
+            let sid = env
+                .params
+                .get("SessionId")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&ctx.session_id);
+            let qid = env
+                .params
+                .get("QueryId")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&ctx.query_id);
+            callback::release_query_results(sid, qid);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "onUnload" => {
+            let cb_id = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            callback::invoke_unload(&ctx, &api, cb_id);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "onPluginSettingChange" => {
+            let cb_id = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let key = env
+                .params
+                .get("Key")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let val = env
+                .params
+                .get("Value")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            callback::invoke_setting_changed(&ctx, &api, cb_id, key, val);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "scheduled" => {
+            let handler = env
+                .params
+                .get("Handler")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            match plugin.on_scheduled(&ctx, &api, handler) {
+                Ok(()) => write_response(GuestResponse {
+                    result: Some(""),
+                    error: String::new(),
+                }),
+                Err(err) => write_response(GuestResponse::<()> {
+                    result: None,
+                    error: err,
+                }),
+            }
+        }
+        "onInvokePluginTool" => {
+            let handler = env
+                .params
+                .get("Handler")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let arguments = env
+                .params
+                .get("Arguments")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            let res = plugin.on_manifest_tool(
+                &ctx,
+                &api,
+                handler,
+                crate::types::InvokePluginToolHandlerOption { arguments },
+            );
+            write_response(GuestResponse {
+                result: Some(res),
+                error: String::new(),
+            })
+        }
+        "onMRURestore" => {
+            let cb_id = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let data: MRUData = env
+                .params
+                .get("MRUData")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let res = callback::invoke_mru_restore(&ctx, &api, cb_id, data);
+            write_response(GuestResponse {
+                result: Some(res),
+                error: String::new(),
+            })
+        }
+        "woxviewPreviewEvent" => {
+            let result_id = env
+                .params
+                .get("ResultId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let document_id = env
+                .params
+                .get("DocumentID")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let event: WoxViewPreviewEvent = env
+                .params
+                .get("Event")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            callback::invoke_wox_view_event(&ctx, &api, result_id, document_id, event);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "releasePluginPreview" => {
+            let document_id = env
+                .params
+                .get("DocumentID")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            callback::release_wox_view_event(document_id);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        other => write_response(GuestResponse::<()> {
+            result: None,
+            error: format!("unsupported method: {other}"),
+        }),
+    }
+}

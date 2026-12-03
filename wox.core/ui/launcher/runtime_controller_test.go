@@ -9,6 +9,7 @@ import (
 
 	woxplugin "wox/plugin"
 	"wox/ui/contract"
+	woxui "wox/ui/runtime"
 )
 
 // runtimeBlockingSettingsService blocks one selected operation after notifying the test.
@@ -528,5 +529,154 @@ func TestProcessesTabExposesIdleExitSetting(t *testing.T) {
 	items = settingItems("processes", settingsData{PluginIdleExitSeconds: 90})
 	if items[0].value != "90" {
 		t.Fatalf("configured value = %q, want 90", items[0].value)
+	}
+}
+
+func TestRuntimeProcessRowsIncludeRunningWasmWithoutPID(t *testing.T) {
+	deps := CommonDeps{Invalidate: func() {}, Translate: func(s string) string { return s }, RunOnUI: func(_ string, f func()) error { f(); return nil }}
+	c := newRuntimeSettingsController(deps)
+	c.language = &languageCatalog{translations: map[string]string{
+		"ui_plugin_process_idle":     "Idle exit in %d s",
+		"ui_plugin_process_running":  "Running",
+		"ui_plugin_process_sleeping": "Sleeping",
+	}}
+	wasmRunning := woxplugin.ProcessSnapshot{
+		State:       woxplugin.ProcessRunning,
+		PID:         0,
+		MemoryBytes: 3<<20 + 512<<10,
+		CPUPercent:  1.4,
+		IdleSeconds: 42,
+	}
+	wasmSleeping := woxplugin.ProcessSnapshot{State: woxplugin.ProcessSleeping, PID: 0}
+	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
+		ProcessFilter: runtimeProcessFilterRunning, ProcessSort: runtimeProcessSortMemory,
+		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
+			{PluginID: "unsplash", Name: "Unsplash", Runtime: "WASM", Snapshot: wasmRunning},
+			{PluginID: "offline", Name: "Offline", Runtime: "WASM", Snapshot: wasmSleeping},
+		}},
+	}}
+	rows := c.runtimeProcessRows(snapshot, 1)
+	if len(rows) != 1 {
+		t.Fatalf("running filter rows = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.ID != "unsplash" || row.Memory != "3.5 MB" || row.CPU != "1.4%" || row.PID != "WASM" || !row.CanStop {
+		t.Fatalf("wasm running row = %+v", row)
+	}
+	if len(row.Tags) != 1 || row.Tags[0].ID != "idle" || row.Tags[0].Label != "Idle exit in 42 s" {
+		t.Fatalf("wasm running tags = %+v", row.Tags)
+	}
+
+	snapshot.runtime.ProcessFilter = runtimeProcessFilterAll
+	allRows := c.runtimeProcessRows(snapshot, 1)
+	if len(allRows) != 2 || allRows[0].ID != "unsplash" || allRows[1].CanStop {
+		t.Fatalf("all filter rows = %+v", allRows)
+	}
+}
+
+func TestRuntimeProcessRowsShowScheduledNextRunCountdown(t *testing.T) {
+	deps := CommonDeps{Invalidate: func() {}, Translate: func(s string) string { return s }, RunOnUI: func(_ string, f func()) error { f(); return nil }}
+	c := newRuntimeSettingsController(deps)
+	c.language = &languageCatalog{translations: map[string]string{
+		"ui_plugin_process_next_run":  "Next run in %s",
+		"ui_plugin_process_sleeping":  "Sleeping",
+		"ui_plugin_process_scheduled": "Scheduled",
+	}}
+	sec42, sec90 := 42, 90
+	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
+		ProcessFilter: runtimeProcessFilterAll, ProcessSort: runtimeProcessSortName,
+		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
+			{
+				PluginID: "stock",
+				Name:     "Stock",
+				Runtime:  "WASM",
+				Snapshot: woxplugin.ProcessSnapshot{
+					Mode:           woxplugin.LifecycleScheduled,
+					State:          woxplugin.ProcessSleeping,
+					Reason:         "Refresh watchlist",
+					NextRunSeconds: &sec42,
+				},
+			},
+			{
+				PluginID: "feed",
+				Name:     "Feed",
+				Runtime:  "WASM",
+				Snapshot: woxplugin.ProcessSnapshot{
+					Mode:           woxplugin.LifecycleScheduled,
+					State:          woxplugin.ProcessSleeping,
+					NextRunSeconds: &sec90,
+				},
+			},
+			{
+				PluginID: "active",
+				Name:     "Active",
+				Runtime:  "WASM",
+				Snapshot: woxplugin.ProcessSnapshot{
+					Mode:           woxplugin.LifecycleScheduled,
+					State:          woxplugin.ProcessScheduled,
+					NextRunSeconds: &sec42,
+				},
+			},
+			{
+				PluginID: "disabled",
+				Name:     "Disabled",
+				Runtime:  "WASM",
+				Disabled: true,
+				Snapshot: woxplugin.ProcessSnapshot{
+					Mode:           woxplugin.LifecycleScheduled,
+					State:          woxplugin.ProcessSleeping,
+					NextRunSeconds: &sec42,
+				},
+			},
+		}},
+	}}
+	rows := c.runtimeProcessRows(snapshot, 1)
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d, want 4", len(rows))
+	}
+	// Sorted by name: Active, Disabled, Feed, Stock
+	if len(rows[0].Tags) != 0 {
+		t.Fatalf("active ProcessScheduled row should omit next-run tag: %+v", rows[0].Tags)
+	}
+	if len(rows[1].Tags) != 0 {
+		t.Fatalf("disabled row should omit next-run tag: %+v", rows[1].Tags)
+	}
+	if len(rows[2].Tags) != 1 || rows[2].Tags[0].ID != "next-run" || rows[2].Tags[0].Label != "Next run in 1m 30s" {
+		t.Fatalf("feed tags = %+v", rows[2].Tags)
+	}
+	if len(rows[3].Tags) != 1 || rows[3].Tags[0].ID != "next-run" || rows[3].Tags[0].Label != "Next run in 42s" || rows[3].Tags[0].Tooltip != "Refresh watchlist" {
+		t.Fatalf("stock tags = %+v", rows[3].Tags)
+	}
+}
+
+func TestRuntimeProcessRowsSetSandboxedShieldOnlyForWasm(t *testing.T) {
+	shield := &woxui.Image{Width: 16, Height: 16}
+	c := newRuntimeSettingsController(CommonDeps{})
+	c.language = &languageCatalog{translations: map[string]string{
+		"ui_plugin_sandboxed_tooltip": "Runs in WASM sandbox",
+		"ui_plugin_process_sleeping":  "Sleeping",
+	}}
+	c.imageForSurface = func(_ woxImage, size int, _ woxui.Color) *woxui.Image {
+		if size == 16 {
+			return shield
+		}
+		return nil
+	}
+	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
+		ProcessFilter: runtimeProcessFilterAll, ProcessSort: runtimeProcessSortName,
+		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
+			{PluginID: "calc", Name: "Calc", Runtime: "PYTHON", Snapshot: woxplugin.ProcessSnapshot{State: woxplugin.ProcessSleeping}},
+			{PluginID: "stock", Name: "Stock", Runtime: "WASM", Snapshot: woxplugin.ProcessSnapshot{State: woxplugin.ProcessSleeping}},
+		}},
+	}}
+	rows := c.runtimeProcessRows(snapshot, 1)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	if rows[0].ID != "calc" || rows[0].SandboxedIcon != nil || rows[0].SandboxedTooltip != "" {
+		t.Fatalf("non-wasm row should not have sandboxed shield: %+v", rows[0])
+	}
+	if rows[1].ID != "stock" || rows[1].SandboxedIcon != shield || rows[1].SandboxedTooltip != "Runs in WASM sandbox" {
+		t.Fatalf("wasm row missing sandboxed shield or tooltip: %+v", rows[1])
 	}
 }

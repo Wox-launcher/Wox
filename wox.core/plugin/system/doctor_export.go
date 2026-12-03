@@ -41,6 +41,7 @@ const (
 	doctorPluginRuntimeNode   doctorPluginRuntime = "nodejs"
 	doctorPluginRuntimePython doctorPluginRuntime = "python"
 	doctorPluginRuntimeScript doctorPluginRuntime = "script"
+	doctorPluginRuntimeWasm   doctorPluginRuntime = "wasm"
 	doctorPluginRuntimeOther  doctorPluginRuntime = "other"
 )
 
@@ -178,7 +179,7 @@ func diagnosticHostHealth(hosts []doctorRuntimeStatus) []doctorHostHealth {
 	result := make([]doctorHostHealth, 0, len(hosts))
 	for _, host := range hosts {
 		switch host.runtime {
-		case plugin.PLUGIN_RUNTIME_NODEJS, plugin.PLUGIN_RUNTIME_PYTHON, plugin.PLUGIN_RUNTIME_SCRIPT:
+		case plugin.PLUGIN_RUNTIME_NODEJS, plugin.PLUGIN_RUNTIME_PYTHON, plugin.PLUGIN_RUNTIME_SCRIPT, plugin.PLUGIN_RUNTIME_WASM:
 			switch host.status.StatusCode {
 			case plugin.RuntimeHostStatusRunning, plugin.RuntimeHostStatusStopped, plugin.RuntimeHostStatusExecutableMissing,
 				plugin.RuntimeHostStatusUnsupportedVersion, plugin.RuntimeHostStatusStartFailed:
@@ -207,6 +208,8 @@ func doctorExportRuntime(value string) doctorPluginRuntime {
 		return doctorPluginRuntimePython
 	case plugin.PLUGIN_RUNTIME_SCRIPT:
 		return doctorPluginRuntimeScript
+	case plugin.PLUGIN_RUNTIME_WASM:
+		return doctorPluginRuntimeWasm
 	default:
 		return doctorPluginRuntimeOther
 	}

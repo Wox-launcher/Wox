@@ -170,16 +170,28 @@ func TestInstalledPluginDetailsOmitProcessTelemetryAndKeepProcessControlsSeparat
 		keys = append(keys, d.Value.Key)
 	}
 	assert.Equal(t, []string{"TriggerKeywords", "wox.lifecycle.background"}, keys)
-	assert.Equal(t, "i18n:ui_plugin_process_allow_background_tooltip", onDemandDefs[1].Value.Tooltip)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident", onDemandDefs[1].Value.Label)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident_tooltip", onDemandDefs[1].Value.Tooltip)
 
-	modern := plugin
-	modern.Process = &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleScheduled, Reason: "Refresh feeds"}
-	modernDefs := pluginSettingsFormDefinitions(modern)
+	scheduled := plugin
+	scheduled.Process = &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleScheduled, Reason: "Refresh feeds"}
+	scheduledDefs := pluginSettingsFormDefinitions(scheduled)
 	keys = nil
-	for _, d := range modernDefs {
+	for _, d := range scheduledDefs {
 		keys = append(keys, d.Value.Key)
 	}
-	assert.Equal(t, []string{"TriggerKeywords", "wox.lifecycle.background", "wox.lifecycle.scheduled"}, keys)
+	assert.Equal(t, []string{"TriggerKeywords", "wox.lifecycle.scheduled", "wox.lifecycle.background"}, keys)
+	assert.Equal(t, "i18n:ui_plugin_process_allow_scheduled", scheduledDefs[1].Value.Label)
+	assert.Equal(t, "Refresh feeds", scheduledDefs[1].Value.Tooltip)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident", scheduledDefs[2].Value.Label)
+
+	bg := plugin
+	bg.Process = &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleBackground, Reason: "Listen for clipboard"}
+	bgDefs := pluginSettingsFormDefinitions(bg)
+	assert.Len(t, bgDefs, 2)
+	assert.Equal(t, "wox.lifecycle.background", bgDefs[1].Value.Key)
+	assert.Equal(t, "i18n:ui_plugin_process_allow_background", bgDefs[1].Value.Label)
+	assert.Equal(t, "Listen for clipboard", bgDefs[1].Value.Tooltip)
 }
 
 func TestPluginRuntimeLabelOmitsNativeGoHost(t *testing.T) {

@@ -152,8 +152,32 @@ func (e StubAPI) Screenshot(ctx context.Context, option plugin.ScreenshotOption)
 	return plugin.ScreenshotResult{}
 }
 
+func (e StubAPI) HttpFetch(ctx context.Context, option plugin.HttpFetchOption) plugin.HttpFetchResult {
+	return plugin.HttpFetchResult{}
+}
+
+func (e StubAPI) HttpFetchBatch(ctx context.Context, option plugin.HttpFetchBatchOption) plugin.HttpFetchBatchResult {
+	return plugin.HttpFetchBatchResult{}
+}
+
+func (e StubAPI) OpenURL(ctx context.Context, option plugin.OpenURLOption) plugin.OpenURLResult {
+	return plugin.OpenURLResult{}
+}
+
 func (e StubAPI) GetCacheFolder(ctx context.Context) string {
 	return ""
+}
+
+func (e StubAPI) ReadCache(ctx context.Context, option plugin.ReadCacheOption) plugin.ReadCacheResult {
+	return plugin.ReadCacheResult{Success: true}
+}
+
+func (e StubAPI) WriteCache(ctx context.Context, option plugin.WriteCacheOption) plugin.WriteCacheResult {
+	return plugin.WriteCacheResult{Success: true}
+}
+
+func (e StubAPI) DeleteCache(ctx context.Context, option plugin.DeleteCacheOption) plugin.DeleteCacheResult {
+	return plugin.DeleteCacheResult{Success: true}
 }
 
 func (e StubAPI) GetThemeColors(ctx context.Context, option plugin.GetThemeColorsOption) plugin.GetThemeColorsResult {

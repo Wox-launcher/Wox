@@ -62,6 +62,11 @@ func ClassifyPluginArtifact(runtime Runtime, downloadURL string) (PluginArtifact
 		default:
 			return PluginArtifactUnknown, fmt.Errorf("unsupported NODEJS plugin download extension %s", ext)
 		}
+	case PLUGIN_RUNTIME_WASM:
+		if ext != ".wox" {
+			return PluginArtifactUnknown, fmt.Errorf("WASM plugins must be delivered as .wox packages")
+		}
+		return PluginArtifactPackage, nil
 	case PLUGIN_RUNTIME_GO:
 		if ext != ".wox" {
 			return PluginArtifactUnknown, fmt.Errorf("GO plugins must be delivered as .wox packages")

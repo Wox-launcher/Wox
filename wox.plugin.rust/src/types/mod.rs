@@ -1,0 +1,1120 @@
+pub mod http;
+
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashMap;
+
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    let opt = Option::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
+pub use http::*;
+
+pub type ContextData = HashMap<String, String>;
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum QueryType {
+    #[default]
+    #[serde(rename = "input")]
+    Input,
+    #[serde(rename = "selection")]
+    Selection,
+    #[serde(other)]
+    Unknown,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LogLevel {
+    #[default]
+    #[serde(rename = "Info")]
+    Info,
+    #[serde(rename = "Error")]
+    Error,
+    #[serde(rename = "Debug")]
+    Debug,
+    #[serde(rename = "Warning")]
+    Warning,
+    #[serde(other)]
+    Unknown,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum CopyType {
+    #[default]
+    #[serde(rename = "text")]
+    PlainText,
+    #[serde(rename = "image")]
+    Image,
+    #[serde(other)]
+    Unknown,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum WoxImageType {
+    #[default]
+    #[serde(rename = "emoji")]
+    Emoji,
+    #[serde(rename = "url")]
+    Url,
+    #[serde(rename = "absolute")]
+    AbsolutePath,
+    #[serde(rename = "relative")]
+    RelativePath,
+    #[serde(rename = "base64")]
+    Base64,
+    #[serde(rename = "svg")]
+    Svg,
+    #[serde(rename = "theme")]
+    Theme,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WoxImage {
+    pub image_type: WoxImageType,
+    pub image_data: String,
+}
+
+impl WoxImage {
+    pub fn emoji(emoji: impl Into<String>) -> Self {
+        Self {
+            image_type: WoxImageType::Emoji,
+            image_data: emoji.into(),
+        }
+    }
+
+    pub fn url(url: impl Into<String>) -> Self {
+        Self {
+            image_type: WoxImageType::Url,
+            image_data: url.into(),
+        }
+    }
+
+    pub fn absolute_path(path: impl Into<String>) -> Self {
+        Self {
+            image_type: WoxImageType::AbsolutePath,
+            image_data: path.into(),
+        }
+    }
+
+    pub fn relative_path(path: impl Into<String>) -> Self {
+        Self {
+            image_type: WoxImageType::RelativePath,
+            image_data: path.into(),
+        }
+    }
+
+    pub fn svg(svg: impl Into<String>) -> Self {
+        Self {
+            image_type: WoxImageType::Svg,
+            image_data: svg.into(),
+        }
+    }
+
+    pub fn theme(name: impl Into<String>) -> Self {
+        Self {
+            image_type: WoxImageType::Theme,
+            image_data: name.into(),
+        }
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum WoxPreviewType {
+    #[default]
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "markdown")]
+    Markdown,
+    #[serde(rename = "image")]
+    Image,
+    #[serde(rename = "url")]
+    Url,
+    #[serde(rename = "file")]
+    File,
+    #[serde(rename = "remote")]
+    Remote,
+    #[serde(rename = "terminal")]
+    Terminal,
+    #[serde(rename = "webview")]
+    WebView,
+    #[serde(rename = "woxview")]
+    WoxView,
+    #[serde(rename = "list")]
+    List,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WoxPreviewTag {
+    pub label: String,
+    pub tooltip: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WoxPreview {
+    pub preview_type: WoxPreviewType,
+    pub preview_data: String,
+    #[serde(rename = "WoxViewID", skip_serializing_if = "String::is_empty")]
+    pub wox_view_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub preview_overlay_data: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub preview_tags: Vec<WoxPreviewTag>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub preview_properties: HashMap<String, String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub scroll_position: String,
+}
+
+impl WoxPreview {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            preview_type: WoxPreviewType::Text,
+            preview_data: text.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn markdown(md: impl Into<String>) -> Self {
+        Self {
+            preview_type: WoxPreviewType::Markdown,
+            preview_data: md.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn wox_view(document_id: impl Into<String>, data: impl Into<String>) -> Self {
+        Self {
+            preview_type: WoxPreviewType::WoxView,
+            preview_data: data.into(),
+            wox_view_id: document_id.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn image_raw(raw: impl Into<String>) -> Self {
+        Self {
+            preview_type: WoxPreviewType::Image,
+            preview_data: raw.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn image(image: WoxImage) -> Self {
+        let encoded = serde_json::to_string(&image).unwrap_or_default();
+        Self {
+            preview_type: WoxPreviewType::Image,
+            preview_data: encoded,
+            ..Default::default()
+        }
+    }
+
+    pub fn with_overlay_image(mut self, image: WoxImage) -> Self {
+        self.preview_overlay_data = serde_json::to_string(&image).unwrap_or_default();
+        self
+    }
+
+    pub fn with_tags(mut self, tags: Vec<WoxPreviewTag>) -> Self {
+        self.preview_tags = tags;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct InitParams {
+    pub plugin_directory: String,
+    pub background_allowed: bool,
+    pub platform: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryEnv {
+    pub active_window_title: String,
+    pub active_window_pid: i32,
+    pub active_window_icon: WoxImage,
+    pub active_browser_url: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Selection {
+    #[serde(rename = "Type")]
+    pub selection_type: String,
+    pub text: String,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub file_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryHintElement {
+    pub id: String,
+    pub kind: String,
+    pub value: String,
+    pub placeholder: String,
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryHint {
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub elements: Vec<QueryHintElement>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Query {
+    pub id: String,
+    pub session_id: String,
+    #[serde(rename = "Type")]
+    pub query_type: QueryType,
+    pub raw_query: String,
+    pub trigger_keyword: String,
+    pub command: String,
+    pub search: String,
+    pub selection: Selection,
+    pub query_hint: Option<QueryHint>,
+    pub env: QueryEnv,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub refinements: HashMap<String, String>,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub context_data: ContextData,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum QueryResultActionType {
+    #[default]
+    #[serde(rename = "execute")]
+    Execute,
+    #[serde(rename = "form")]
+    Form,
+    #[serde(other)]
+    Unknown,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum QueryResultTailType {
+    #[default]
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "image")]
+    Image,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryResultTail {
+    pub id: String,
+    #[serde(rename = "Type")]
+    pub tail_type: QueryResultTailType,
+    pub text: String,
+    pub text_category: String,
+    pub image: WoxImage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_height: Option<f64>,
+    pub tooltip: String,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub context_data: ContextData,
+}
+
+impl QueryResultTail {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            tail_type: QueryResultTailType::Text,
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn image(image: WoxImage) -> Self {
+        Self {
+            tail_type: QueryResultTailType::Image,
+            image,
+            ..Default::default()
+        }
+    }
+
+    pub fn with_size(mut self, width: f64, height: f64) -> Self {
+        self.image_width = Some(width);
+        self.image_height = Some(height);
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = tooltip.into();
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryResultAction {
+    pub id: String,
+    #[serde(rename = "Type")]
+    pub action_type: QueryResultActionType,
+    pub name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub search_aliases: Vec<String>,
+    pub icon: WoxImage,
+    pub is_default: bool,
+    pub prevent_hide_after_action: bool,
+    pub show_in_toolbar: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hotkey: String,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub context_data: ContextData,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub form: Vec<serde_json::Value>,
+}
+
+impl QueryResultAction {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            action_type: QueryResultActionType::Execute,
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn with_icon(mut self, icon: WoxImage) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    pub fn with_default(mut self, is_default: bool) -> Self {
+        self.is_default = is_default;
+        self
+    }
+
+    pub fn with_prevent_hide(mut self, prevent: bool) -> Self {
+        self.prevent_hide_after_action = prevent;
+        self
+    }
+
+    pub fn with_hotkey(mut self, hotkey: impl Into<String>) -> Self {
+        self.hotkey = hotkey.into();
+        self
+    }
+
+    pub fn with_context_data(mut self, data: ContextData) -> Self {
+        self.context_data = data;
+        self
+    }
+
+    pub fn with_form(mut self, form: Vec<serde_json::Value>) -> Self {
+        self.form = form;
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct GridLayout {
+    pub columns: i32,
+    pub show_title: bool,
+    pub item_padding: i32,
+    pub item_margin: i32,
+    pub aspect_ratio: f64,
+}
+
+impl GridLayout {
+    pub fn new(columns: i32, aspect_ratio: f64) -> Self {
+        Self {
+            columns,
+            aspect_ratio,
+            item_margin: 6,
+            ..Default::default()
+        }
+    }
+
+    pub fn show_title(mut self, show: bool) -> Self {
+        self.show_title = show;
+        self
+    }
+
+    pub fn item_padding(mut self, padding: i32) -> Self {
+        self.item_padding = padding;
+        self
+    }
+
+    pub fn item_margin(mut self, margin: i32) -> Self {
+        self.item_margin = margin;
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryLayout {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<WoxImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result_preview_width_ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid_layout: Option<GridLayout>,
+}
+
+impl QueryLayout {
+    pub fn grid(mut self, grid: GridLayout) -> Self {
+        self.grid_layout = Some(grid);
+        self
+    }
+
+    pub fn preview_width_ratio(mut self, ratio: f64) -> Self {
+        self.result_preview_width_ratio = Some(ratio);
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryResult {
+    pub id: String,
+    pub title: String,
+    pub sub_title: String,
+    pub icon: WoxImage,
+    pub icon_show_container: bool,
+    pub preview: WoxPreview,
+    pub score: i64,
+    pub identity_key: String,
+    pub group: String,
+    pub group_score: i64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub tails: Vec<QueryResultTail>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub actions: Vec<QueryResultAction>,
+}
+
+impl QueryResult {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    pub fn with_subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.sub_title = subtitle.into();
+        self
+    }
+
+    pub fn with_icon(mut self, icon: WoxImage) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    pub fn with_preview(mut self, preview: WoxPreview) -> Self {
+        self.preview = preview;
+        self
+    }
+
+    pub fn with_score(mut self, score: i64) -> Self {
+        self.score = score;
+        self
+    }
+
+    pub fn with_identity_key(mut self, identity_key: impl Into<String>) -> Self {
+        self.identity_key = identity_key.into();
+        self
+    }
+
+    pub fn with_group(mut self, group: impl Into<String>, score: i64) -> Self {
+        self.group = group.into();
+        self.group_score = score;
+        self
+    }
+
+    pub fn with_tails(mut self, tails: Vec<QueryResultTail>) -> Self {
+        self.tails = tails;
+        self
+    }
+
+    pub fn with_actions(mut self, actions: Vec<QueryResultAction>) -> Self {
+        self.actions = actions;
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryResponse {
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub results: Vec<QueryResult>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub refinements: Vec<QueryRefinement>,
+    pub layout: QueryLayout,
+}
+
+impl QueryResponse {
+    pub fn from_results(results: Vec<QueryResult>) -> Self {
+        Self {
+            results,
+            ..Default::default()
+        }
+    }
+
+    pub fn with_layout(mut self, layout: QueryLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ActionContext {
+    pub result_id: String,
+    pub action_id: String,
+    pub result_action_id: String,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub context_data: ContextData,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct FormActionContext {
+    pub result_id: String,
+    pub action_id: String,
+    pub result_action_id: String,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub context_data: ContextData,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub values: HashMap<String, String>,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct CopyParams {
+    #[serde(rename = "Type")]
+    pub copy_type: CopyType,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wox_image: Option<WoxImage>,
+}
+
+impl CopyParams {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            copy_type: CopyType::PlainText,
+            text: text.into(),
+            wox_image: None,
+        }
+    }
+
+    pub fn image(image: WoxImage) -> Self {
+        Self {
+            copy_type: CopyType::Image,
+            text: String::new(),
+            wox_image: Some(image),
+        }
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct SetSettingOption {
+    #[serde(rename = "key")]
+    pub key: String,
+    #[serde(rename = "value")]
+    pub value: String,
+    #[serde(rename = "platformSpecific")]
+    pub platform_specific: bool,
+    #[serde(rename = "isLocal")]
+    pub is_local: bool,
+}
+
+impl SetSettingOption {
+    pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            value: value.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn platform_specific(mut self, enabled: bool) -> Self {
+        self.platform_specific = enabled;
+        self
+    }
+
+    pub fn is_local(mut self, enabled: bool) -> Self {
+        self.is_local = enabled;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct SetSettingResult {
+    pub success: bool,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ShowToastMsgOption {
+    pub message: String,
+    pub title: String,
+}
+
+impl ShowToastMsgOption {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ShowToastMsgResult {
+    pub success: bool,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RefreshQueryParam {
+    pub preserve_selected_index: bool,
+    pub selected_result_id: String,
+}
+
+impl RefreshQueryParam {
+    pub fn preserve_selected_index(mut self, preserve: bool) -> Self {
+        self.preserve_selected_index = preserve;
+        self
+    }
+
+    pub fn selected_result_id(mut self, id: impl Into<String>) -> Self {
+        self.selected_result_id = id.into();
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum QueryRefinementType {
+    #[default]
+    #[serde(rename = "singleSelect")]
+    SingleSelect,
+    #[serde(rename = "multiSelect")]
+    MultiSelect,
+    #[serde(rename = "toggle")]
+    Toggle,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryRefinementOption {
+    pub value: String,
+    pub title: String,
+    pub icon: WoxImage,
+}
+
+impl QueryRefinementOption {
+    pub fn new(value: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryRefinement {
+    pub id: String,
+    pub title: String,
+    #[serde(rename = "Type")]
+    pub refinement_type: QueryRefinementType,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub options: Vec<QueryRefinementOption>,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub default_value: Vec<String>,
+    pub hotkey: String,
+    pub persist: bool,
+}
+
+impl QueryRefinement {
+    pub fn single_select(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        options: Vec<QueryRefinementOption>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            refinement_type: QueryRefinementType::SingleSelect,
+            options,
+            ..Default::default()
+        }
+    }
+
+    pub fn with_default_value(mut self, values: Vec<String>) -> Self {
+        self.default_value = values;
+        self
+    }
+
+    pub fn with_hotkey(mut self, hotkey: impl Into<String>) -> Self {
+        self.hotkey = hotkey.into();
+        self
+    }
+
+    pub fn with_persist(mut self, persist: bool) -> Self {
+        self.persist = persist;
+        self
+    }
+}
+
+impl QueryResponse {
+    pub fn with_refinements(mut self, refinements: Vec<QueryRefinement>) -> Self {
+        self.refinements = refinements;
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ToolbarMsg {
+    pub id: String,
+    pub title: String,
+    pub icon: WoxImage,
+    pub hide_icon: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<i32>,
+    pub indeterminate: bool,
+    pub is_persist: bool,
+}
+
+impl ToolbarMsg {
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn with_icon(mut self, icon: WoxImage) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    pub fn with_progress(mut self, progress: i32) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    pub fn with_indeterminate(mut self, indeterminate: bool) -> Self {
+        self.indeterminate = indeterminate;
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct OpenUrlOption {
+    #[serde(rename = "URL")]
+    pub url: String,
+}
+
+impl OpenUrlOption {
+    pub fn new(url: impl Into<String>) -> Self {
+        Self { url: url.into() }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct OpenUrlResult {
+    pub success: bool,
+    pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct InvokePluginToolHandlerOption {
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub arguments: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct PluginToolError {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct InvokePluginToolHandlerResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<PluginToolError>,
+}
+
+impl InvokePluginToolHandlerResult {
+    pub fn ok(output: serde_json::Map<String, serde_json::Value>) -> Self {
+        Self {
+            output: Some(output),
+            error: None,
+        }
+    }
+
+    pub fn err(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            output: None,
+            error: Some(PluginToolError {
+                code: code.into(),
+                message: message.into(),
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WoxViewPreviewEvent {
+    #[serde(rename = "Type", skip_serializing_if = "String::is_empty")]
+    pub event_type: String,
+    pub handler: String,
+    pub args: serde_json::Value,
+    pub key: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct PlainQuery {
+    pub query_id: String,
+    pub query_type: String,
+    pub query_text: String,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub query_refinements: HashMap<String, String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub context_data: ContextData,
+}
+
+impl PlainQuery {
+    pub fn input(query_text: impl Into<String>) -> Self {
+        Self {
+            query_type: "input".to_string(),
+            query_text: query_text.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn with_context_data(mut self, data: ContextData) -> Self {
+        self.context_data = data;
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UpdatableResult {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<WoxImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<WoxPreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tails: Option<Vec<QueryResultTail>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<QueryResultAction>>,
+}
+
+impl UpdatableResult {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn with_subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.sub_title = Some(subtitle.into());
+        self
+    }
+
+    pub fn with_icon(mut self, icon: WoxImage) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn with_preview(mut self, preview: WoxPreview) -> Self {
+        self.preview = Some(preview);
+        self
+    }
+
+    pub fn with_tails(mut self, tails: Vec<QueryResultTail>) -> Self {
+        self.tails = Some(tails);
+        self
+    }
+
+    pub fn with_actions(mut self, actions: Vec<QueryResultAction>) -> Self {
+        self.actions = Some(actions);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct GetThemeColorsResult {
+    pub background: String,
+    pub text: String,
+    pub secondary_text: String,
+    pub border: String,
+    pub accent: String,
+    pub accent_text: String,
+    pub selection: String,
+    pub dark: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct MRUData {
+    #[serde(rename = "PluginID")]
+    pub plugin_id: String,
+    pub title: String,
+    pub sub_title: String,
+    pub icon: WoxImage,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub context_data: ContextData,
+    pub env: QueryEnv,
+    pub last_used: i64,
+    pub use_count: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ReadCacheOption {
+    pub key: String,
+}
+
+impl ReadCacheOption {
+    pub fn new(key: impl Into<String>) -> Self {
+        Self { key: key.into() }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ReadCacheResult {
+    pub success: bool,
+    pub found: bool,
+    pub data: String,
+    pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct WriteCacheOption {
+    pub key: String,
+    pub data: String,
+}
+
+impl WriteCacheOption {
+    pub fn new(key: impl Into<String>, data: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            data: data.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WriteCacheResult {
+    pub success: bool,
+    pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct DeleteCacheOption {
+    pub key: String,
+}
+
+impl DeleteCacheOption {
+    pub fn new(key: impl Into<String>) -> Self {
+        Self { key: key.into() }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct DeleteCacheResult {
+    pub success: bool,
+    pub err_msg: String,
+}

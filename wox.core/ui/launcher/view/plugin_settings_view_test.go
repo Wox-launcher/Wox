@@ -1361,3 +1361,82 @@ func TestPluginHeaderStatisticsFitBesideLongAuthor(t *testing.T) {
 		host.Dispose()
 	}
 }
+
+func TestPluginMetadataRowRendersEntriesOnePerLine(t *testing.T) {
+	row := pluginMetadataRow(PluginMetadataItem{
+		Title:       "Network access",
+		Description: "Allowed to send HTTP requests through Wox only to:",
+		Entries:     []string{"api.unsplash.com", "images.unsplash.com"},
+	}, 360, woxcomponent.ControlTheme{}).(woxwidget.Container)
+	outerFlex := row.Child.(woxwidget.Flex)
+	content := outerFlex.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	if len(content.Children) != 3 {
+		t.Fatalf("metadata content children = %d, want 3 (title, description, entries box)", len(content.Children))
+	}
+	entriesBox, ok := content.Children[2].(woxwidget.Container)
+	if !ok {
+		t.Fatalf("entries child = %T, want woxwidget.Container", content.Children[2])
+	}
+	entriesFlex := entriesBox.Child.(woxwidget.Flex)
+	if len(entriesFlex.Children) != 2 {
+		t.Fatalf("entries count = %d, want 2", len(entriesFlex.Children))
+	}
+	if entriesFlex.Children[0].(woxwidget.TextBlock).Value != "api.unsplash.com" {
+		t.Fatalf("first entry = %q", entriesFlex.Children[0].(woxwidget.TextBlock).Value)
+	}
+	if entriesFlex.Children[1].(woxwidget.TextBlock).Value != "images.unsplash.com" {
+		t.Fatalf("second entry = %q", entriesFlex.Children[1].(woxwidget.TextBlock).Value)
+	}
+}
+
+func TestPluginWasmGreenShieldInListAndDetail(t *testing.T) {
+	shield := &woxui.Image{}
+	installed := &woxui.Image{}
+
+	list := PluginList(PluginListProps{
+		Width: 260, Height: 660, SandboxedIcon: shield, InstalledIcon: installed,
+		Entries: pluginListEntries(
+			PluginListItem{ID: "stock", Name: "Stock", ShowSandboxedIcon: true, ShowInstalledIcon: true},
+			PluginListItem{ID: "notes", Name: "Notes", ShowSandboxedIcon: true, ShowInstalledIcon: false},
+		),
+		Theme: woxcomponent.ControlTheme{},
+	})
+	rows := list.(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.LazyList)
+
+	rowWithInstalled := focusedControlGesture(rows.ItemBuilder(0)).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if len(rowWithInstalled.Children) != 4 {
+		t.Fatalf("row with sandboxed+installed children = %d, want 4", len(rowWithInstalled.Children))
+	}
+	shieldGesture := rowWithInstalled.Children[2].(woxwidget.Gesture)
+	if shieldGesture.ID != "plugin-list-sandboxed-stock" {
+		t.Fatalf("sandboxed gesture ID = %q, want plugin-list-sandboxed-stock", shieldGesture.ID)
+	}
+	shieldImg := shieldGesture.Child.(woxwidget.Align).Child.(woxwidget.Image)
+	if shieldImg.Source != shield || shieldImg.Width != 16 || shieldImg.Height != 16 {
+		t.Fatalf("sandboxed list image = %+v, want 16x16 shield", shieldImg)
+	}
+
+	rowWithoutInstalled := focusedControlGesture(rows.ItemBuilder(1)).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if len(rowWithoutInstalled.Children) != 3 {
+		t.Fatalf("row with sandboxed only children = %d, want 3", len(rowWithoutInstalled.Children))
+	}
+	if rowWithoutInstalled.Children[2].(woxwidget.Gesture).ID != "plugin-list-sandboxed-notes" {
+		t.Fatalf("sandboxed gesture ID = %q, want plugin-list-sandboxed-notes", rowWithoutInstalled.Children[2].(woxwidget.Gesture).ID)
+	}
+
+	detail := pluginStoreDescriptionContent(PluginStoreDetailProps{
+		Description: "Stock quotes", Runtime: "Wox WASM", SandboxedLabel: "Sandboxed", SandboxedIcon: shield, WebsiteChipLabel: "GitHub",
+	}, 580, woxcomponent.ControlTheme{}).(woxwidget.Flex)
+	chips := detail.Children[0].(woxwidget.Flex).Children[1].(woxwidget.Flex)
+	if len(chips.Children) != 3 {
+		t.Fatalf("detail metadata chips = %d, want 3", len(chips.Children))
+	}
+	detailShieldGesture := chips.Children[1].(woxwidget.Gesture)
+	if detailShieldGesture.ID != "plugin-sandboxed" {
+		t.Fatalf("detail sandboxed gesture ID = %q, want plugin-sandboxed", detailShieldGesture.ID)
+	}
+	detailShieldImg := detailShieldGesture.Child.(woxwidget.Align).Child.(woxwidget.Image)
+	if detailShieldImg.Source != shield || detailShieldImg.Width != 16 || detailShieldImg.Height != 16 {
+		t.Fatalf("detail sandboxed image = %+v, want 16x16 shield", detailShieldImg)
+	}
+}

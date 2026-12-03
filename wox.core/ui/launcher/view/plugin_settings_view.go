@@ -62,6 +62,7 @@ type PluginListItem struct {
 	Status            string
 	SortMetric        string
 	Badge             string
+	ShowSandboxedIcon bool
 	ShowInstalledIcon bool
 	Icon              *woxui.Image
 	FallbackColor     woxui.Color
@@ -96,6 +97,7 @@ type PluginListProps struct {
 	Focused               bool
 	Window                *woxui.Window
 	FilterIcon            *woxui.Image
+	SandboxedIcon         *woxui.Image
 	InstalledIcon         *woxui.Image
 	InstalledSelectedIcon *woxui.Image
 	FilterLabel           string
@@ -108,6 +110,7 @@ type PluginListProps struct {
 	// ResolveIcon decodes one catalog icon while its row is materialized.
 	// LazyList calls it only for the visible window plus overscan.
 	ResolveIcon         func(id string) *woxui.Image
+	OnSandboxedHover    func(bool, woxui.Rect)
 	OnClear             func()
 	OnSearchKey         func(woxui.KeyEvent) bool
 	OnSearchFocusChange func(bool)
@@ -333,6 +336,16 @@ func pluginListRow(item PluginListItem, props PluginListProps, rowHeight float32
 		badge := woxcomponent.WoxTag(item.Badge, props.Theme.TextSecondary, props.Theme)
 		rowChildren = append(rowChildren, badge)
 	}
+	if item.ShowSandboxedIcon && props.SandboxedIcon != nil {
+		rowChildren = append(rowChildren, woxwidget.Gesture{
+			ID:        "plugin-list-sandboxed-" + item.ID,
+			OnHoverAt: props.OnSandboxedHover,
+			Child: woxwidget.Align{
+				Width: 20, Height: 44, Horizontal: 0.5, Vertical: 0.5,
+				Child: woxwidget.Image{Source: props.SandboxedIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
+			},
+		})
+	}
 	if item.ShowInstalledIcon {
 		installedIcon := props.InstalledIcon
 		if item.Selected {
@@ -443,10 +456,11 @@ type PluginHeaderProps struct {
 	Management      []PluginAction
 }
 
-// PluginMetadataItem contains one metadata title and description pair.
+// PluginMetadataItem contains one metadata title, description, and optional per-line detail entries.
 type PluginMetadataItem struct {
 	Title       string
 	Description string
+	Entries     []string
 }
 
 // PluginMetadataProps contains one non-editing detail tab.
@@ -493,6 +507,9 @@ type PluginStoreDetailProps struct {
 	DisabledLabel     string
 	Description       string
 	Runtime           string
+	SandboxedLabel    string
+	SandboxedIcon     *woxui.Image
+	OnSandboxedHover  func(bool, woxui.Rect)
 	Statistics        []PluginHeaderStatistic
 	WebsiteLabel      string
 	WebsiteChipLabel  string
@@ -656,15 +673,40 @@ func pluginDetailHeader(props PluginHeaderProps, width, height float32, theme wo
 	}}}
 }
 
-// pluginMetadataRow keeps access names and explanations readable at narrow detail widths.
+// pluginMetadataRow keeps access names, explanations, and optional per-line entries readable at narrow detail widths.
 func pluginMetadataRow(item PluginMetadataItem, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	border := theme.Border
 	border.A /= 2
+	children := []woxwidget.Widget{
+		woxwidget.TextBlock{Value: item.Title, Width: width, MinLineHeight: theme.Scaled(20), Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+	}
+	if item.Description != "" {
+		children = append(children, woxwidget.TextBlock{Value: item.Description, Width: width, MinLineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(12)}, Color: theme.TextSecondary})
+	}
+	if len(item.Entries) > 0 {
+		entryWidth := max(float32(0), width-20)
+		entryWidgets := make([]woxwidget.Widget, 0, len(item.Entries))
+		for _, entry := range item.Entries {
+			entryWidgets = append(entryWidgets, woxwidget.TextBlock{
+				Value:         entry,
+				Width:         entryWidth,
+				MinLineHeight: theme.Scaled(18),
+				Style:         woxui.TextStyle{Size: theme.Scaled(12)},
+				Color:         theme.Text,
+			})
+		}
+		children = append(children, woxwidget.Container{
+			Width:       width,
+			Radius:      6,
+			Color:       theme.InputBackground,
+			BorderColor: border,
+			BorderWidth: 1,
+			Padding:     woxwidget.Insets{Left: 10, Right: 10, Top: 8, Bottom: 8},
+			Child:       woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: entryWidgets},
+		})
+	}
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: 16, Bottom: 16}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: []woxwidget.Widget{
-			woxwidget.TextBlock{Value: item.Title, Width: width, MinLineHeight: theme.Scaled(20), Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
-			woxwidget.TextBlock{Value: item.Description, Width: width, MinLineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(12)}, Color: theme.TextSecondary},
-		}}},
+		woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: 16, Bottom: 16}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: children}},
 		woxwidget.Container{Width: width, Height: 1, Color: border},
 	}}}
 }
@@ -679,9 +721,23 @@ func pluginStoreDetail(props PluginStoreDetailProps, width, height float32, them
 
 // pluginStoreDescriptionContent shares intrinsic description layout with the installed page.
 func pluginStoreDescriptionContent(props PluginStoreDetailProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	chips := make([]woxwidget.Widget, 0, 2)
+	chips := make([]woxwidget.Widget, 0, 3)
 	if props.Runtime != "" {
 		chips = append(chips, woxwidget.Gesture{ID: "plugin-runtime", OnHoverAt: props.OnRuntimeHover, Child: pluginStoreChip(props.Runtime, props.RuntimeIcon, nil, theme)})
+	}
+	if props.SandboxedIcon != nil {
+		chips = append(chips, woxwidget.Gesture{
+			ID:        "plugin-sandboxed",
+			OnHoverAt: props.OnSandboxedHover,
+			Child: woxwidget.Align{
+				Width: 24, Height: 32, Horizontal: 0.5, Vertical: 0.5,
+				Child: woxwidget.Image{Source: props.SandboxedIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
+			},
+		})
+	} else if props.SandboxedLabel != "" {
+		tagTheme := theme
+		tagTheme.Text = theme.Success
+		chips = append(chips, woxwidget.Gesture{ID: "plugin-sandboxed", OnHoverAt: props.OnSandboxedHover, Child: woxcomponent.WoxTag(props.SandboxedLabel, theme.Success, tagTheme)})
 	}
 	if chip := pluginStoreChip(props.WebsiteChipLabel, props.WebsiteIcon, props.OnWebsite, theme); chip != nil {
 		chips = append(chips, chip)

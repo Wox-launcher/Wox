@@ -1,0 +1,167 @@
+package plugin
+
+import (
+	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// PluginCapability names a sensitive Core capability that sandboxed plugins must declare.
+type PluginCapability string
+
+const (
+	PluginCapabilityClipboard    PluginCapability = "clipboard"
+	PluginCapabilityScreenshot   PluginCapability = "screenshot"
+	PluginCapabilityAI           PluginCapability = "ai"
+	PluginCapabilityQueryEnv     PluginCapability = "query_env"
+	PluginCapabilityOSPermission PluginCapability = "os_permission"
+	PluginCapabilityWindow       PluginCapability = "window"
+	PluginCapabilityPluginTools  PluginCapability = "plugin_tools"
+	PluginCapabilityOpenURL      PluginCapability = "open_url"
+)
+
+// MetadataPermissions is the hard permission declaration in plugin.json.
+// Unknown capability names are kept so manifests written for newer Wox versions still load;
+// they simply grant nothing on this version.
+type MetadataPermissions struct {
+	// Network lists allowed hosts: "api.example.com", "*.example.com" or either with ":port".
+	Network      []string           `json:",omitempty"`
+	Capabilities []PluginCapability `json:",omitempty"`
+}
+
+// ValidatePermissions rejects malformed or overly broad network patterns before a plugin loads.
+func (m *Metadata) ValidatePermissions() error {
+	if m.Permissions == nil {
+		return nil
+	}
+	for _, pattern := range m.Permissions.Network {
+		if _, err := parseNetworkPattern(pattern); err != nil {
+			return fmt.Errorf("invalid Permissions.Network entry %q: %w", pattern, err)
+		}
+	}
+	for _, capability := range m.Permissions.Capabilities {
+		if strings.TrimSpace(string(capability)) == "" {
+			return fmt.Errorf("empty Permissions.Capabilities entry")
+		}
+	}
+	return nil
+}
+
+type networkPattern struct {
+	host     string
+	wildcard bool
+	port     int // zero means any port
+}
+
+// parseNetworkPattern accepts exact hosts and "*.domain.tld" subdomain wildcards, never a bare "*".
+func parseNetworkPattern(raw string) (networkPattern, error) {
+	pattern := strings.ToLower(strings.TrimSpace(raw))
+	if pattern == "" {
+		return networkPattern{}, fmt.Errorf("pattern is empty")
+	}
+	if strings.ContainsAny(pattern, "/\\ \t@?#") || strings.Contains(pattern, "://") {
+		return networkPattern{}, fmt.Errorf("pattern must be a host name without scheme, path or credentials")
+	}
+	result := networkPattern{}
+	host := pattern
+	if index := strings.LastIndex(pattern, ":"); index >= 0 {
+		port, err := strconv.Atoi(pattern[index+1:])
+		if err != nil || port < 1 || port > 65535 {
+			return networkPattern{}, fmt.Errorf("invalid port")
+		}
+		result.port = port
+		host = pattern[:index]
+	}
+	if strings.HasPrefix(host, "*.") {
+		result.wildcard = true
+		host = strings.TrimPrefix(host, "*.")
+		// A wildcard needs at least a registrable-looking suffix such as example.com.
+		if strings.Count(host, ".") < 1 {
+			return networkPattern{}, fmt.Errorf("wildcard is too broad")
+		}
+	}
+	if host == "" || strings.Contains(host, "*") || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+		return networkPattern{}, fmt.Errorf("invalid host")
+	}
+	result.host = host
+	return result, nil
+}
+
+func (p networkPattern) matches(host string, port int) bool {
+	if p.port != 0 && p.port != port {
+		return false
+	}
+	if p.wildcard {
+		return strings.HasSuffix(host, "."+p.host)
+	}
+	return host == p.host
+}
+
+// IsSandboxed reports whether the plugin runs in the permission-restricted WASM runtime.
+func (i *Instance) IsSandboxed() bool {
+	if i == nil {
+		return false
+	}
+	return ConvertToRuntime(i.Metadata.Runtime) == PLUGIN_RUNTIME_WASM
+}
+
+// CanAccessNetworkURL is the single Core gate for plugin network access, also used for every redirect hop.
+func (i *Instance) CanAccessNetworkURL(rawURL string) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+		return fmt.Errorf("invalid url: only absolute http and https urls are supported")
+	}
+	// Built-in plugins are Wox code and keep unrestricted access.
+	if i.IsSystemPlugin {
+		return nil
+	}
+	port := 80
+	if parsed.Scheme == "https" {
+		port = 443
+	}
+	if explicit := parsed.Port(); explicit != "" {
+		if value, convErr := strconv.Atoi(explicit); convErr == nil {
+			port = value
+		}
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if ip := net.ParseIP(host); ip != nil {
+		host = ip.String()
+	}
+	if i.Metadata.Permissions != nil {
+		for _, raw := range i.Metadata.Permissions.Network {
+			if pattern, parseErr := parseNetworkPattern(raw); parseErr == nil && pattern.matches(host, port) {
+				return nil
+			}
+		}
+	}
+	// Existing Node.js and Python plugins predate Permissions and keep their open network access.
+	if !i.IsSandboxed() && (i.Metadata.Permissions == nil || len(i.Metadata.Permissions.Network) == 0) {
+		return nil
+	}
+	return fmt.Errorf("permission denied: %s is not in Permissions.Network", host)
+}
+
+// HasCapability gates sensitive APIs. Only sandboxed plugins are restricted, which keeps
+// every existing Go, Node.js and Python plugin working unchanged.
+func (i *Instance) HasCapability(capability PluginCapability) bool {
+	if i == nil || !i.IsSandboxed() || i.IsSystemPlugin {
+		return true
+	}
+	if i.Metadata.Permissions != nil {
+		for _, declared := range i.Metadata.Permissions.Capabilities {
+			if strings.EqualFold(string(declared), string(capability)) {
+				return true
+			}
+		}
+	}
+	switch capability {
+	case PluginCapabilityAI:
+		return i.Metadata.IsSupportFeature(MetadataFeatureAI)
+	case PluginCapabilityQueryEnv:
+		return i.Metadata.IsSupportFeature(MetadataFeatureQueryEnv)
+	}
+	return false
+}

@@ -1,0 +1,319 @@
+package wasm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"wox/plugin"
+	"wox/util"
+
+	"github.com/tetratelabs/wazero/api"
+)
+
+const maxABIPayloadBytes = 16 << 20 // 16 MiB
+
+type guestEnvelope struct {
+	Method    string `json:"method"`
+	SessionId string `json:"sessionId,omitempty"`
+	QueryId   string `json:"queryId,omitempty"`
+	Params    any    `json:"params,omitempty"`
+}
+
+type guestResponseEnvelope struct {
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+type hostAPIRequest struct {
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type hostAPIResponse struct {
+	Result any    `json:"result,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+type activeGuestCall struct {
+	ctx        context.Context
+	api        plugin.API
+	enterWasm  time.Time
+	inHostCall bool
+}
+
+func packPtrLen(ptr, length uint32) uint64 {
+	return (uint64(ptr) << 32) | (uint64(length) & 0xffffffff)
+}
+
+func unpackPtrLen(packed uint64) (uint32, uint32) {
+	return uint32(packed >> 32), uint32(packed & 0xffffffff)
+}
+
+func (p *WasmPlugin) instantiateWoxHostModule(ctx context.Context) error {
+	b := p.runtime.NewHostModuleBuilder("wox")
+	b.NewFunctionBuilder().WithFunc(func(callCtx context.Context, m api.Module, reqPtr, reqLen uint32) uint64 {
+		return p.handleWoxAPI(callCtx, m, reqPtr, reqLen)
+	}).Export("wox_api")
+	_, err := b.Instantiate(ctx)
+	return err
+}
+
+func (p *WasmPlugin) handleWoxAPI(callCtx context.Context, m api.Module, reqPtr, reqLen uint32) uint64 {
+	active := p.activeCall.Load()
+	if active != nil && !active.enterWasm.IsZero() && !active.inHostCall {
+		p.wasmCPUNanos.Add(time.Since(active.enterWasm).Nanoseconds())
+		active.inHostCall = true
+	}
+	defer func() {
+		if active != nil && active.inHostCall {
+			active.enterWasm = time.Now()
+			active.inHostCall = false
+		}
+	}()
+
+	var resp hostAPIResponse
+	if reqLen > maxABIPayloadBytes {
+		resp.Error = fmt.Sprintf("wox_api request exceeds %d bytes", maxABIPayloadBytes)
+		return p.writeHostAPIResponse(callCtx, m, resp)
+	}
+
+	reqBytes, ok := m.Memory().Read(reqPtr, reqLen)
+	if !ok {
+		resp.Error = "invalid wox_api request pointer/length"
+		return p.writeHostAPIResponse(callCtx, m, resp)
+	}
+
+	var req hostAPIRequest
+	if err := json.Unmarshal(reqBytes, &req); err != nil {
+		resp.Error = fmt.Sprintf("invalid wox_api request json: %v", err)
+		return p.writeHostAPIResponse(callCtx, m, resp)
+	}
+
+	apiCtx := callCtx
+	if active != nil && active.ctx != nil {
+		apiCtx = active.ctx
+	}
+	var pluginAPI plugin.API
+	if active != nil {
+		pluginAPI = active.api
+	}
+	if pluginAPI == nil {
+		pluginAPI = p.resolveAPI()
+	}
+
+	result, err := p.dispatchAPI(apiCtx, pluginAPI, req)
+	if err != nil {
+		resp.Error = err.Error()
+	} else {
+		resp.Result = result
+	}
+	return p.writeHostAPIResponse(callCtx, m, resp)
+}
+
+func (p *WasmPlugin) writeHostAPIResponse(ctx context.Context, m api.Module, resp hostAPIResponse) uint64 {
+	data, err := json.Marshal(resp)
+	if err != nil {
+		data, _ = json.Marshal(hostAPIResponse{Error: fmt.Sprintf("failed to marshal wox_api response: %v", err)})
+	}
+	if len(data) > maxABIPayloadBytes {
+		data, _ = json.Marshal(hostAPIResponse{Error: fmt.Sprintf("wox_api response exceeds %d bytes", maxABIPayloadBytes)})
+	}
+	allocFn := p.fnAlloc
+	if allocFn == nil {
+		return 0
+	}
+	res, err := allocFn.Call(ctx, uint64(len(data)))
+	if err != nil || len(res) != 1 {
+		return 0
+	}
+	ptr := uint32(res[0])
+	if ptr == 0 && len(data) > 0 {
+		return 0
+	}
+	if !m.Memory().Write(ptr, data) {
+		return 0
+	}
+	return packPtrLen(ptr, uint32(len(data)))
+}
+
+// callGuest serializes invocations into the WASM module, tracks pure-WASM CPU time,
+// and transparently re-instantiates a clean module if a prior query was canceled or trapped.
+func (p *WasmPlugin) callGuest(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if p.closed.Load() {
+		return nil, context.Canceled
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	// Wait on the module gate in a context-aware select so superseded queries abort immediately.
+	select {
+	case p.callGate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-p.hostCtx.Done():
+		return nil, context.Canceled
+	}
+	defer func() { <-p.callGate }()
+
+	if p.closed.Load() {
+		return nil, context.Canceled
+	}
+
+	if err := p.ensureLiveModule(ctx, method); err != nil {
+		return nil, err
+	}
+
+	// Combine caller ctx with hostCtx so Stop/Unload interrupts active WASM immediately,
+	// without imposing any artificial wall-clock timeout on long-running I/O or actions.
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	stopHostWatch := context.AfterFunc(p.hostCtx, cancelRun)
+	defer stopHostWatch()
+
+	env := guestEnvelope{
+		Method:    method,
+		SessionId: util.GetContextSessionId(ctx),
+		QueryId:   util.GetContextQueryId(ctx),
+		Params:    params,
+	}
+	reqBytes, err := json.Marshal(env)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal wasm request: %w", err)
+	}
+	if len(reqBytes) > maxABIPayloadBytes {
+		return nil, fmt.Errorf("wasm request exceeds %d bytes", maxABIPayloadBytes)
+	}
+
+	reqPtr, err := p.guestAlloc(runCtx, uint32(len(reqBytes)))
+	if err != nil {
+		return nil, p.handleGuestFailure(runCtx, err)
+	}
+	if !p.mod.Memory().Write(reqPtr, reqBytes) {
+		p.guestFree(context.Background(), reqPtr, uint32(len(reqBytes)))
+		return nil, fmt.Errorf("failed to write request into wasm memory")
+	}
+
+	callState := &activeGuestCall{
+		ctx:       runCtx,
+		api:       p.resolveAPI(),
+		enterWasm: time.Now(),
+	}
+	p.activeCall.Store(callState)
+	res, err := p.fnHandle.Call(runCtx, uint64(reqPtr), uint64(len(reqBytes)))
+	p.activeCall.Store(nil)
+	if !callState.inHostCall && !callState.enterWasm.IsZero() {
+		p.wasmCPUNanos.Add(time.Since(callState.enterWasm).Nanoseconds())
+	}
+
+	if err != nil {
+		// Module may have been closed by WithCloseOnContextDone; free only if still open.
+		p.guestFree(context.Background(), reqPtr, uint32(len(reqBytes)))
+		return nil, p.handleGuestFailure(ctx, err)
+	}
+	p.guestFree(context.Background(), reqPtr, uint32(len(reqBytes)))
+
+	if len(res) != 1 {
+		return nil, fmt.Errorf("unexpected wox_handle return count: %d", len(res))
+	}
+	resPtr, resLen := unpackPtrLen(res[0])
+	defer p.guestFree(context.Background(), resPtr, resLen)
+
+	if resLen > maxABIPayloadBytes {
+		return nil, fmt.Errorf("wasm response exceeds %d bytes", maxABIPayloadBytes)
+	}
+	if resLen == 0 {
+		return nil, nil
+	}
+	resBytes, ok := p.mod.Memory().Read(resPtr, resLen)
+	if !ok {
+		return nil, fmt.Errorf("failed to read wasm response memory")
+	}
+	// Copy out before defer frees guest buffer.
+	rawCopy := append([]byte(nil), resBytes...)
+
+	var resp guestResponseEnvelope
+	if err := json.Unmarshal(rawCopy, &resp); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal wasm response: %w", err)
+	}
+	if resp.Error != "" {
+		return nil, errors.New(resp.Error)
+	}
+	return resp.Result, nil
+}
+
+func (p *WasmPlugin) ensureLiveModule(ctx context.Context, method string) error {
+	p.modMu.Lock()
+	defer p.modMu.Unlock()
+
+	if p.mod != nil && !p.mod.IsClosed() && !p.tainted.Load() {
+		return nil
+	}
+	if p.mod != nil {
+		_ = p.mod.Close(context.Background())
+		p.mod = nil
+	}
+	if err := p.instantiateGuestLocked(ctx); err != nil {
+		return err
+	}
+
+	// If we recovered after a trap/cancellation and this call isn't init/onUnload,
+	// replay init so the fresh instance has its plugin state ready.
+	if method != "init" && method != "onUnload" {
+		if initParams, ok := p.lastInitParams.Load().(*plugin.InitParams); ok && initParams != nil {
+			p.modMu.Unlock()
+			err := p.invokeInitLocked(ctx, *initParams)
+			p.modMu.Lock()
+			if err != nil {
+				return fmt.Errorf("failed to re-initialize recovered wasm instance: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func (p *WasmPlugin) guestAlloc(ctx context.Context, size uint32) (uint32, error) {
+	if size == 0 {
+		return 0, nil
+	}
+	res, err := p.fnAlloc.Call(ctx, uint64(size))
+	if err != nil {
+		return 0, err
+	}
+	if len(res) != 1 || res[0] == 0 {
+		return 0, fmt.Errorf("wasm wox_alloc(%d) returned null", size)
+	}
+	return uint32(res[0]), nil
+}
+
+func (p *WasmPlugin) guestFree(ctx context.Context, ptr, size uint32) {
+	if ptr == 0 || size == 0 || p.mod == nil || p.mod.IsClosed() || p.fnFree == nil {
+		return
+	}
+	_, _ = p.fnFree.Call(ctx, uint64(ptr), uint64(size))
+}
+
+func (p *WasmPlugin) handleGuestFailure(callerCtx context.Context, err error) error {
+	p.tainted.Store(true)
+	p.modMu.Lock()
+	if p.mod != nil {
+		_ = p.mod.Close(context.Background())
+		p.mod = nil
+	}
+	p.modMu.Unlock()
+
+	stderrMsg := p.stderr.takeString()
+	if stderrMsg != "" {
+		util.GetLogger().Error(callerCtx, fmt.Sprintf("wasm plugin %s stderr: %s", p.metadata.Id, stderrMsg))
+	}
+	if callerCtx.Err() != nil {
+		return callerCtx.Err()
+	}
+	if stderrMsg != "" {
+		return fmt.Errorf("%w (stderr: %s)", err, stderrMsg)
+	}
+	return err
+}

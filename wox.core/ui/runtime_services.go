@@ -62,6 +62,8 @@ func localizeRuntimeStatusMessage(ctx context.Context, runtime string, status pl
 		runtimeName = "Node.js"
 	case string(plugin.PLUGIN_RUNTIME_PYTHON):
 		runtimeName = "Python"
+	case string(plugin.PLUGIN_RUNTIME_WASM):
+		runtimeName = "WebAssembly"
 	}
 
 	// Keep raw resolver details out of localized settings text. LastStartError

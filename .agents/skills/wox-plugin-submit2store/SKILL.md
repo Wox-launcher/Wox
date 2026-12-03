@@ -55,8 +55,8 @@ For a **single-file SDK plugin**, read the JSON metadata header in the live `.js
 
 For a **packaged SDK plugin**, read at least:
 
-- `plugin.json`
-- `package.json` when version information needs confirmation
+- `plugin.json` (`Runtime` may be `WASM`, `NODEJS`, or `PYTHON`)
+- `Cargo.toml` (for `WASM` plugins) or `package.json` when version information needs confirmation
 - local screenshots or icon files when URLs need to be derived
 - git remotes to determine the GitHub repository URL
 

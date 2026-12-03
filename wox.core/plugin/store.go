@@ -54,6 +54,8 @@ type StorePluginManifest struct {
 	DateUpdated    string
 	StarCount      *int
 	DownloadCount  *int
+	// Permissions mirrors plugin.json so users can review them before installing.
+	Permissions *MetadataPermissions `json:",omitempty"`
 	// Store is the catalog that published this manifest. It is assigned while
 	// catalogs are merged and is not part of the downloaded JSON.
 	Store string `json:"-"`

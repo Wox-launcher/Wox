@@ -56,6 +56,31 @@ func (l *pluginLifecycle) startHostWatchdog(ctx context.Context) {
 		logger.Info(ctx, "start host watchdog")
 		ticker := time.NewTicker(hostWatchdogCheckInterval)
 		defer ticker.Stop()
+		var fastTimer *time.Timer
+		var fastCh <-chan time.Time
+		resetFastTimer := func() {
+			interval := l.fastScheduleInterval()
+			if fastTimer != nil {
+				if !fastTimer.Stop() {
+					select {
+					case <-fastTimer.C:
+					default:
+					}
+				}
+				fastTimer = nil
+				fastCh = nil
+			}
+			if interval > 0 {
+				fastTimer = time.NewTimer(interval)
+				fastCh = fastTimer.C
+			}
+		}
+		defer func() {
+			if fastTimer != nil {
+				fastTimer.Stop()
+			}
+		}()
+		resetFastTimer()
 		for {
 			select {
 			case <-l.hostWatchdogStop:
@@ -63,11 +88,66 @@ func (l *pluginLifecycle) startHostWatchdog(ctx context.Context) {
 				return
 			case <-ticker.C:
 				l.checkHostsHealth(util.NewTraceContext())
+				resetFastTimer()
 			case <-l.hostWatchdogWake:
 				l.checkHostsHealth(util.NewTraceContext())
+				resetFastTimer()
+			case <-fastCh:
+				l.runDueScheduledPlugins(util.NewTraceContext())
+				resetFastTimer()
 			}
 		}
 	})
+}
+
+// fastScheduleInterval returns the shortest interval (<5s) among enabled, approved scheduled plugins, or 0 if none.
+func (l *pluginLifecycle) fastScheduleInterval() time.Duration {
+	var shortest time.Duration
+	for _, i := range l.pluginInstancesSnapshot() {
+		if i.process == nil || pluginInstanceDisabled(i) {
+			continue
+		}
+		d := i.Metadata.Lifecycle
+		if d == nil || d.Mode != LifecycleScheduled || d.IntervalSeconds < 1 || time.Duration(d.IntervalSeconds)*time.Second >= hostWatchdogCheckInterval {
+			continue
+		}
+		if !i.process.policy.Get().Scheduled {
+			continue
+		}
+		interval := time.Duration(d.IntervalSeconds) * time.Second
+		if shortest == 0 || interval < shortest {
+			shortest = interval
+		}
+	}
+	return shortest
+}
+
+// runDueScheduledPlugins fires sub-5s scheduled plugins without running full health/resource reconciliation.
+func (l *pluginLifecycle) runDueScheduledPlugins(ctx context.Context) {
+	if network.IsOffline() || l.stopping.Load() {
+		return
+	}
+	now := time.Now()
+	l.offlineLifecycle.RLock()
+	defer l.offlineLifecycle.RUnlock()
+	if network.IsOffline() || l.stopping.Load() {
+		return
+	}
+	for _, i := range l.pluginInstancesSnapshot() {
+		if i.process == nil || pluginInstanceDisabled(i) {
+			continue
+		}
+		d := i.Metadata.Lifecycle
+		if d == nil || d.Mode != LifecycleScheduled || d.IntervalSeconds < 1 || time.Duration(d.IntervalSeconds)*time.Second >= hostWatchdogCheckInterval {
+			continue
+		}
+		p := i.process
+		p.transition.Lock()
+		if l.GetPluginInstanceById(i.Metadata.Id) == i {
+			l.triggerScheduledLocked(ctx, i, now)
+		}
+		p.transition.Unlock()
+	}
 }
 
 // CheckHostsAfterWake coalesces resume checks into the existing watchdog loop.

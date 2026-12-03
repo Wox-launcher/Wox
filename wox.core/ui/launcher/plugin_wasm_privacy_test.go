@@ -1,0 +1,141 @@
+package launcher
+
+import (
+	"fmt"
+	"testing"
+
+	"wox/common/icons"
+	"wox/plugin"
+	woxui "wox/ui/runtime"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func seedSandboxedShieldImage(a *App, size int) *woxui.Image {
+	source := fromCoreImage(icons.Get(icons.PluginSandboxed))
+	img := &woxui.Image{Width: size, Height: size}
+	key := fmt.Sprintf("%s-svg-%d", imageKey(source), size)
+	a.imageStore.images[key] = img
+	a.imageStore.images[key+"-dark"] = img
+	return img
+}
+
+func TestPluginWasmRuntimeFilterAndLabel(t *testing.T) {
+	wasm := pluginSettingsPlugin{ID: "unsplash", Runtime: "WASM"}
+	py := pluginSettingsPlugin{ID: "calc", Runtime: "python"}
+	assert.True(t, pluginMatchesRuntimeFilter(wasm, pluginFilterRuntimeWasm))
+	assert.False(t, pluginMatchesRuntimeFilter(py, pluginFilterRuntimeWasm))
+	assert.True(t, isBuiltinRuntimeFilter("WASM"))
+	assert.Equal(t, "Wox WASM", pluginRuntimeLabel("wasm"))
+}
+
+func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.uiCall = func(callback func()) error { callback(); return nil }
+	a.pluginSettings = newPluginSettingsController(CommonDeps{})
+	a.bindPluginSettings()
+	shieldImg := seedSandboxedShieldImage(a, 16)
+	a.language.translations = map[string]string{
+		"ui_plugin_tab_privacy":                       "Privacy",
+		"ui_plugin_sandboxed":                         "Sandboxed",
+		"ui_plugin_sandboxed_tooltip":                 "Runs in WASM sandbox",
+		"ui_plugin_privacy_sandboxed":                 "WebAssembly Sandbox",
+		"ui_plugin_privacy_sandboxed_desc":            "Isolated execution",
+		"ui_plugin_privacy_network":                   "Network access",
+		"ui_plugin_privacy_network_desc":              "Allowed to send HTTP requests through Wox only to:",
+		"ui_plugin_privacy_network_none_desc":         "No network access",
+		"ui_plugin_privacy_capability_clipboard":      "Clipboard",
+		"ui_plugin_privacy_capability_clipboard_desc": "Writes clipboard",
+		"ui_plugin_privacy_llm":                       "LLM",
+		"ui_plugin_privacy_llm_desc":                  "Uses LLM",
+	}
+
+	wasmPlugin := pluginSettingsPlugin{
+		ID:      "unsplash-wasm",
+		Name:    "Unsplash",
+		Runtime: "WASM",
+		Permissions: &plugin.MetadataPermissions{
+			Network:      []string{"api.unsplash.com", "images.unsplash.com"},
+			Capabilities: []plugin.PluginCapability{plugin.PluginCapabilityClipboard},
+		},
+	}
+
+	storeDetail := a.pluginSettings.pluginStoreDetailProps(settingsSnapshot{}, wasmPlugin, 600, 1)
+	assert.Equal(t, "Wox WASM", storeDetail.Runtime)
+	assert.Equal(t, "Sandboxed", storeDetail.SandboxedLabel)
+	assert.Equal(t, shieldImg, storeDetail.SandboxedIcon)
+	require.NotNil(t, storeDetail.Metadata)
+	require.Len(t, storeDetail.Metadata.Items, 3)
+	assert.Equal(t, "WebAssembly Sandbox", storeDetail.Metadata.Items[0].Title)
+	assert.Equal(t, "Network access", storeDetail.Metadata.Items[1].Title)
+	assert.Equal(t, "Allowed to send HTTP requests through Wox only to:", storeDetail.Metadata.Items[1].Description)
+	assert.Equal(t, []string{"api.unsplash.com", "images.unsplash.com"}, storeDetail.Metadata.Items[1].Entries)
+	assert.Equal(t, "Clipboard", storeDetail.Metadata.Items[2].Title)
+
+	pyPlugin := pluginSettingsPlugin{ID: "calc", Name: "Calc", Runtime: "PYTHON"}
+	pyDetail := a.pluginSettings.pluginStoreDetailProps(settingsSnapshot{}, pyPlugin, 600, 1)
+	assert.Empty(t, pyDetail.SandboxedLabel)
+	assert.Nil(t, pyDetail.SandboxedIcon)
+
+	// No network permissions declared -> explicitly show none.
+	noNet := pluginSettingsPlugin{ID: "offline-wasm", Runtime: "WASM"}
+	items := pluginPrivacyItems(&a.language, noNet)
+	require.Len(t, items, 2)
+	assert.Equal(t, "No network access", items[1].Description)
+}
+
+func TestPluginWasmCatalogShieldAndRuntimeFilterOrder(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.uiCall = func(callback func()) error { callback(); return nil }
+	a.pluginSettings = newPluginSettingsController(CommonDeps{})
+	a.bindPluginSettings()
+	shieldImg := seedSandboxedShieldImage(a, 16)
+	a.language.translations = map[string]string{
+		"ui_all":                            "All",
+		"ui_runtime_name_wasm":              "WASM",
+		"ui_runtime_name_nodejs":            "Node.js",
+		"ui_runtime_name_python":            "Python",
+		"ui_runtime_name_script":            "Script",
+		"ui_plugin_sandboxed_tooltip":       "Runs in WASM sandbox",
+		"ui_setting_plugin_section_enabled": "Enabled",
+	}
+
+	choices := a.pluginSettings.pluginFilterChoices("runtime")
+	require.GreaterOrEqual(t, len(choices), 5)
+	assert.Equal(t, pluginFilterAll, choices[0].value)
+	assert.Equal(t, pluginFilterRuntimeWasm, choices[1].value)
+
+	for _, isStore := range []bool{true, false} {
+		snap := settingsSnapshot{
+			plugins: pluginSettingsSnapshot{
+				PluginsStore: isStore,
+				Plugins: []pluginSettingsPlugin{
+					{ID: "stock", Name: "Stock", Runtime: "WASM"},
+					{ID: "calc", Name: "Calc", Runtime: "PYTHON"},
+				},
+			},
+		}
+		listProps := a.pluginSettings.pluginListProps(snap, 260, 600, 1)
+		assert.Equal(t, shieldImg, listProps.SandboxedIcon)
+		assert.NotNil(t, listProps.OnSandboxedHover)
+
+		var stockItem, calcItem *bool
+		for _, entry := range listProps.Entries {
+			if entry.Item.ID == "stock" {
+				v := entry.Item.ShowSandboxedIcon
+				stockItem = &v
+			}
+			if entry.Item.ID == "calc" {
+				v := entry.Item.ShowSandboxedIcon
+				calcItem = &v
+			}
+		}
+		require.NotNil(t, stockItem)
+		require.NotNil(t, calcItem)
+		assert.True(t, *stockItem)
+		assert.False(t, *calcItem)
+	}
+}
