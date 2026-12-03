@@ -99,7 +99,7 @@ func RequestUserDataRestore(ctx context.Context, backupID string) error {
 	}); err != nil {
 		return err
 	}
-	GetUIManager().ExitApp(ctx)
+	GetUIManager().ExitAppForRestart(ctx)
 	return nil
 }
 

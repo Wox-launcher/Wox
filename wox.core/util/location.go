@@ -56,6 +56,8 @@ type Location struct {
 // It has to already exist beside the executable. Creating it automatically would make every launch portable.
 const portableUserDataDirectoryName = "wox-user"
 
+const appLockFileName = "wox.lock"
+
 // currentExecutablePath is replaced by tests that need a fake binary location.
 var currentExecutablePath = os.Executable
 
@@ -66,15 +68,31 @@ func GetLocation() *Location {
 	return locationInstance
 }
 
-func (l *Location) Init() error {
+// ResolveWoxDataDirectory returns the Wox data directory without creating files or directories.
+func ResolveWoxDataDirectory() (string, error) {
+	if override := GetTestWoxDataDirectoryOverride(); override != "" {
+		return override, nil
+	}
 	dirname, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("failed to get user home dir: %w", err)
+		return "", fmt.Errorf("failed to get user home dir: %w", err)
 	}
+	return filepath.Join(dirname, ".wox"), nil
+}
 
-	woxDataDirectory := GetTestWoxDataDirectoryOverride()
-	if woxDataDirectory == "" {
-		woxDataDirectory = path.Join(dirname, ".wox")
+// ResolveAppLockPath returns the lock file path without initializing Location or creating directories.
+func ResolveAppLockPath() (string, error) {
+	woxDataDirectory, err := ResolveWoxDataDirectory()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(woxDataDirectory, appLockFileName), nil
+}
+
+func (l *Location) Init() error {
+	woxDataDirectory, err := ResolveWoxDataDirectory()
+	if err != nil {
+		return err
 	}
 
 	// check if wox data directory exists, if not, create it
@@ -452,7 +470,7 @@ func (l *Location) GetLegacyScreenshotDirectory() string {
 }
 
 func (l *Location) GetAppLockPath() string {
-	return path.Join(l.GetWoxDataDirectory(), "wox.lock")
+	return filepath.Join(l.GetWoxDataDirectory(), appLockFileName)
 }
 
 func (l *Location) UpdateUserDataDirectory(newDirectory string) {

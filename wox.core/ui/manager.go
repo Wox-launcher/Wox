@@ -2115,11 +2115,21 @@ func (m *Manager) RestartApp(ctx context.Context) error {
 	if err := supervisor.GetManager().StartSupervisorDetached(ctx, true, args...); err != nil {
 		return err
 	}
-	m.ExitApp(ctx)
+	m.ExitAppForRestart(ctx)
 	return nil
 }
 
+// ExitAppForRestart exits during a supervisor handoff without spawning --privacy-cleanup,
+// which would otherwise race with the replacement supervisor and child.
+func (m *Manager) ExitAppForRestart(ctx context.Context) {
+	m.exitApp(ctx, false)
+}
+
 func (m *Manager) ExitApp(ctx context.Context) {
+	m.exitApp(ctx, true)
+}
+
+func (m *Manager) exitApp(ctx context.Context, cleanupPrivateSession bool) {
 	m.exitOnce.Do(func() {
 		util.GetLogger().Info(ctx, "start quitting")
 		plugin.GetPluginManager().Stop(ctx)
@@ -2129,8 +2139,15 @@ func (m *Manager) ExitApp(ctx context.Context) {
 		shell.CloseLifetimeBoundJob()
 		supervisor.GetManager().MarkCleanExit(ctx)
 		util.GetLogger().Info(ctx, "bye~")
-		if err := privacy.StartExitCleanup(setting.GetSettingManager().GetWoxSetting(ctx)); err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to start private mode cleanup: %s", err.Error()))
+		woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
+		if cleanupPrivateSession {
+			if err := privacy.StartExitCleanup(woxSetting); err != nil {
+				util.GetLogger().Error(ctx, fmt.Sprintf("failed to start private mode cleanup: %s", err.Error()))
+			}
+		} else {
+			if err := privacy.RefreshPreservedSettings(woxSetting); err != nil {
+				util.GetLogger().Error(ctx, fmt.Sprintf("failed to refresh private mode settings: %s", err.Error()))
+			}
 		}
 		if err := clipboard.Flush(woxui.Call); err != nil {
 			util.GetLogger().Warn(ctx, err.Error())
