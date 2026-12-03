@@ -210,6 +210,18 @@ func (a *imagePasteFailureAPI) GetSetting(context.Context, string) string { retu
 
 func (a *imagePasteFailureAPI) HideApp(context.Context) {}
 
+func (a *imagePasteFailureAPI) Paste(ctx context.Context, option plugin.PasteOption) plugin.PasteResult {
+	return (&plugin.APIImpl{}).Paste(ctx, option)
+}
+
+type imagePasteFailureUI struct{ common.UI }
+
+func (imagePasteFailureUI) GetActiveWindowSnapshot(context.Context) common.ActiveWindowSnapshot {
+	return common.ActiveWindowSnapshot{}
+}
+
+func (imagePasteFailureUI) HideApp(context.Context) {}
+
 func (a *imagePasteFailureAPI) GetTranslation(_ context.Context, key string) string {
 	return "translated:" + key
 }
@@ -224,10 +236,14 @@ func (a *imagePasteFailureAPI) Notify(_ context.Context, message string) {
 
 // TestImagePasteFailureUsesTranslatedNotification exercises the shared paste action's error display.
 func TestImagePasteFailureUsesTranslatedNotification(t *testing.T) {
+	manager := plugin.GetPluginManager()
+	previous := manager.GetUI()
+	manager.AttachUI(imagePasteFailureUI{})
+	t.Cleanup(func() { manager.AttachUI(previous) })
 	api := &imagePasteFailureAPI{}
 	c := &ClipboardPlugin{api: api, imageCache: util.NewHashMap[string, *ImageCacheEntry]()}
 	c.imageCache.Store("missing-image", &ImageCacheEntry{})
-	result := c.convertImageRecord(context.Background(), ClipboardRecord{ID: "missing-image"}, plugin.Query{
+	result := c.convertImageRecord(context.Background(), ClipboardRecord{ID: "missing-image", Type: string(clipboard.ClipboardTypeImage)}, plugin.Query{
 		Env: plugin.QueryEnv{ActiveWindowTitle: "Test window", ActiveWindowPid: 1234},
 	})
 	for _, action := range result.Actions {

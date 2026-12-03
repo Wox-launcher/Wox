@@ -19,6 +19,20 @@ An exact match takes precedence over a projection. A local image can supply a fi
 
 Only invoking or submitting a matching action delivers its selected payload and source to the consumer. Re-registering the same ID replaces the descriptor and callback together. Unregistering or unloading invalidates previously displayed callbacks. The Action Panel lists injected actions below native actions, and their ranking history stays on the device.
 
+## Pasting into the last recorded window
+
+`Paste` accepts the same text and image content as `Copy`. It uses the latest
+active window recorded by Wox when processing the call. Showing the launcher
+or triggering a plugin hotkey can update this window. The context follows the
+standard plugin API convention and is independent of the paste target.
+
+Core publishes the content to the clipboard, hides the launcher, and verifies
+focus before sending the shortcut. Clipboard History, Emoji, Snippets search
+results, and AI Command use this same operation. Built-in actions can supply a
+clipboard writer to retain formats such as file selections and cached images.
+If focus or shortcut delivery fails after the write, the content remains
+available for manual paste.
+
 ## Plugin and host lifecycle
 
 `pluginLifecycle` owns the installed instance list, snapshot lock, per-plugin

@@ -117,6 +117,7 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"ChangeQuery":              (*WebsocketHost).handleChangeQuery,
 	"RefreshQuery":             (*WebsocketHost).handleRefreshQuery,
 	"Copy":                     (*WebsocketHost).handleCopy,
+	"Paste":                    (*WebsocketHost).handlePaste,
 	"Screenshot":               (*WebsocketHost).handleScreenshot,
 	"GetCacheFolder":           (*WebsocketHost).handleGetCacheFolder,
 	"GetThemeColors":           (*WebsocketHost).handleGetThemeColors,
