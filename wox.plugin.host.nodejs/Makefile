@@ -42,4 +42,8 @@ build: install
 	# Explicit CommonJS prevents an ancestor package.json from changing the host's module type.
 	rm -f $(HOSTS_DIR)/node-host.js
 	cp dist/index.js $(HOSTS_DIR)/node-host.cjs
+ifeq ($(OS),Windows_NT)
+	npm run build:windows-detached
+	cp native/build/Release/detached.node $(HOSTS_DIR)/node-detached-$(shell node -p process.arch).node
+endif
 	rm -rf dist/

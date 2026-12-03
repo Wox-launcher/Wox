@@ -295,6 +295,12 @@ from .models.drag_out import (
     DragOutListenOption,
     DragOutListenResult,
 )
+from .models.lifecycle import (
+    AcquireKeepAliveOption,
+    AcquireKeepAliveResult,
+    ReleaseKeepAliveOption,
+    ReleaseKeepAliveResult,
+)
 from .models.trigger_keyword import (
     GetTriggerKeywordsOption,
     GetTriggerKeywordsResult,
@@ -474,6 +480,10 @@ __all__: List[str] = [
     "GetTriggerKeywordsResult",
     "GetPluginInfoOption",
     "GetPluginInfoResult",
+    "AcquireKeepAliveOption",
+    "AcquireKeepAliveResult",
+    "ReleaseKeepAliveOption",
+    "ReleaseKeepAliveResult",
     "RegisterTriggerKeywordResult",
     "UnregisterTriggerKeywordOption",
     "UnregisterTriggerKeywordResult",

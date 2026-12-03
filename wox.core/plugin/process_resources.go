@@ -1,0 +1,296 @@
+package plugin
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"wox/common"
+	"wox/common/icons"
+	"wox/i18n"
+	"wox/network"
+	"wox/util"
+	"wox/util/processmemory"
+)
+
+type ProcessState string
+
+const (
+	ProcessSleeping   ProcessState = "sleeping"
+	ProcessStarting   ProcessState = "starting"
+	ProcessRunning    ProcessState = "running"
+	ProcessKeepAlive  ProcessState = "keep_alive"
+	ProcessScheduled  ProcessState = "scheduled"
+	ProcessBackground ProcessState = "background"
+	ProcessWarning    ProcessState = "warning"
+	ProcessSuspended  ProcessState = "suspended"
+)
+
+type ProcessSnapshot struct {
+	Mode                   LifecycleMode
+	Reason                 string
+	State                  ProcessState
+	PID                    int
+	MemoryBytes, PeakBytes uint64
+	CPUPercent             float64
+	Children               []processmemory.DescendantProcess
+	Reasons                []string
+	PinReasons             []ProcessPinReason
+	IdleSeconds            int
+	Policy                 ProcessPolicy
+}
+
+type processSample struct {
+	snapshot  ProcessSnapshot
+	sampled   time.Time
+	cpu       map[int]time.Duration
+	highSince time.Time
+}
+
+// sampleResources measures only members of the host group/job, including surviving orphan helpers.
+func (i *Instance) sampleResources(ctx context.Context, now time.Time) {
+	p := i.process
+	host := i.Host.(*dedicatedHost).current()
+	source, ok := host.(interface {
+		ProcessMembers() ([]processmemory.DescendantProcess, error)
+	})
+	if !ok {
+		return
+	}
+	members, err := source.ProcessMembers()
+	if err != nil {
+		return
+	}
+	pid := hostPID(host)
+	prev := p.sample.Load()
+	sample := &processSample{sampled: now, cpu: make(map[int]time.Duration, len(members))}
+	s := &sample.snapshot
+	s.PID = pid
+	var elapsedCPU time.Duration
+	for _, member := range members {
+		if member.ProcessID != pid {
+			s.Children = append(s.Children, member)
+		}
+		memory, _ := processmemory.GetProcessMemoryBytes(member.ProcessID)
+		s.MemoryBytes += memory
+		cpu, err := processmemory.ProcessCPUTime(member.ProcessID)
+		if err != nil {
+			continue
+		}
+		sample.cpu[member.ProcessID] = cpu
+		if prev != nil && prev.snapshot.PID == pid {
+			if last, ok := prev.cpu[member.ProcessID]; ok && cpu >= last {
+				elapsedCPU += cpu - last
+			}
+		}
+	}
+	s.PeakBytes = s.MemoryBytes
+	if prev != nil {
+		s.PeakBytes = max(s.PeakBytes, prev.snapshot.PeakBytes)
+		if prev.snapshot.PID == pid && now.After(prev.sampled) {
+			s.CPUPercent = float64(elapsedCPU) * 100 / float64(now.Sub(prev.sampled))
+		}
+	}
+	if prev != nil && s.CPUPercent > 50 {
+		sample.highSince = prev.sampled
+		if prev != nil && prev.snapshot.PID == pid && !prev.highSince.IsZero() {
+			sample.highSince = prev.highSince
+		}
+	}
+	if s.MemoryBytes > 250<<20 || (!sample.highSince.IsZero() && now.Sub(sample.highSince) >= 30*time.Second) {
+		s.State = ProcessWarning
+	}
+	p.sample.Store(sample)
+	if s.State == ProcessWarning && (prev == nil || prev.snapshot.State != ProcessWarning || prev.snapshot.PID != pid) {
+		i.processAlert(ctx, "ui_plugin_process_warning")
+	}
+}
+
+// ProcessStatus returns a detached snapshot for settings without waking the process.
+func (i *Instance) ProcessStatus() *ProcessSnapshot {
+	if i == nil || i.process == nil {
+		return nil
+	}
+	p := i.process
+	s := ProcessSnapshot{State: ProcessSleeping, Policy: p.policy.Get(), PID: hostPID(i.Host)}
+	s.Mode = LifecycleOnDemand
+	if d := i.Metadata.Lifecycle; d != nil {
+		s.Mode = d.Mode
+		s.Reason = d.Reason
+	}
+	if sample := p.sample.Load(); sample != nil {
+		s.PeakBytes = sample.snapshot.PeakBytes
+		if s.PID > 0 && s.PID == sample.snapshot.PID {
+			s.MemoryBytes = sample.snapshot.MemoryBytes
+			s.CPUPercent = sample.snapshot.CPUPercent
+			s.Children = slices.Clone(sample.snapshot.Children)
+			s.State = sample.snapshot.State
+		}
+	}
+	p.mu.Lock()
+	s.IdleSeconds = max(0, int((pluginIdleTimeoutDuration(context.Background()) - time.Since(p.idleSince)).Seconds()))
+	if p.active > 0 {
+		s.PinReasons = append(s.PinReasons, ProcessPinActiveTask)
+	}
+	p.mu.Unlock()
+	s.Reasons = p.leases.FilterList(func(string, string) bool { return true })
+	slices.Sort(s.Reasons)
+	if s.State == ProcessWarning {
+		return &s
+	}
+	switch {
+	case p.suspended.Load():
+		s.State = ProcessSuspended
+	case p.starting.Load():
+		s.State = ProcessStarting
+	case s.PID == 0:
+		s.State = ProcessSleeping
+	case len(s.Reasons) > 0:
+		s.State = ProcessKeepAlive
+	case p.scheduled.Load():
+		s.State = ProcessScheduled
+	case i.backgroundAllowed():
+		s.State = ProcessBackground
+	default:
+		s.State = ProcessRunning
+	}
+	return &s
+}
+
+// ControlProcess serializes user controls with watchdog recovery and idle exit.
+func (m *Manager) ControlProcess(ctx context.Context, id string, restart bool) error {
+	i := m.GetPluginInstanceById(id)
+	if i == nil || i.process == nil {
+		return fmt.Errorf("no external process for %s", id)
+	}
+	l := &m.lifecycle
+	l.offlineLifecycle.RLock()
+	defer l.offlineLifecycle.RUnlock()
+	p := i.process
+	p.transition.Lock()
+	defer p.transition.Unlock()
+	if l.GetPluginInstanceById(id) != i {
+		return fmt.Errorf("plugin replaced: %s", id)
+	}
+	if restart && network.IsOffline() {
+		return network.ErrOffline
+	}
+	p.manualStop.Store(!restart)
+	p.suspended.Store(false)
+	p.crashes = nil
+	p.retryAt = time.Time{}
+	l.deactivatePluginLocked(ctx, i)
+	if restart && !pluginInstanceDisabled(i) {
+		if err := l.activatePluginOnline(ctx, i); err != nil {
+			if !l.stopping.Load() && !network.IsOffline() {
+				i.armProcessHotkeys(ctx)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+type ProcessPermission string
+
+const (
+	PermissionBackground ProcessPermission = "background"
+	PermissionScheduled  ProcessPermission = "scheduled"
+	PermissionOnDemand   ProcessPermission = "on_demand"
+)
+
+// SetProcessPermission writes Core-owned local policy before applying any runtime change.
+func (m *Manager) SetProcessPermission(ctx context.Context, id string, key ProcessPermission, allow bool) error {
+	i := m.GetPluginInstanceById(id)
+	if i == nil || i.process == nil {
+		return fmt.Errorf("unknown external plugin %q", id)
+	}
+	l := &m.lifecycle
+	l.offlineLifecycle.RLock()
+	defer l.offlineLifecycle.RUnlock()
+	p := i.process
+	p.transition.Lock()
+	defer p.transition.Unlock()
+	policy := p.policy.Get()
+	if l.GetPluginInstanceById(id) != i {
+		return fmt.Errorf("plugin replaced: %s", id)
+	}
+	wasBackground := i.backgroundAllowed()
+	switch key {
+	case PermissionBackground:
+		policy.Background = allow
+		policy.ReviewPending = false
+	case PermissionScheduled:
+		policy.Scheduled = allow
+		policy.ReviewPending = false
+	case PermissionOnDemand:
+		policy = ProcessPolicy{}
+	default:
+		return fmt.Errorf("unknown process permission")
+	}
+	if err := p.policy.Set(policy); err != nil {
+		return err
+	}
+	p.manualStop.Store(false)
+	p.suspended.Store(false)
+	p.nextRun = time.Time{}
+	if network.IsOffline() {
+		return nil
+	}
+	if !allow || key == PermissionOnDemand || (i.RuntimeLoaded && wasBackground != i.backgroundAllowed()) {
+		l.deactivatePluginLocked(ctx, i)
+	}
+	if i.backgroundAllowed() && !pluginInstanceDisabled(i) {
+		return l.activatePluginOnline(ctx, i)
+	}
+	if !pluginInstanceDisabled(i) && !i.RuntimeLoaded {
+		i.armProcessHotkeys(ctx)
+	}
+	return nil
+}
+
+// processAlert delivers Core-owned controls outside the lifecycle transition.
+func (i *Instance) processAlert(ctx context.Context, message string) {
+	m := GetPluginManager()
+	ui := m.GetUI()
+	if ui == nil {
+		return
+	}
+	id := i.Metadata.Id
+	util.Go(ctx, "show plugin resource alert", func() {
+		if m.GetPluginInstanceById(id) != i {
+			return
+		}
+		tr := func(key string) string { return i18n.GetI18nManager().TranslateWox(ctx, key) }
+		title := i.GetName(ctx) + " · " + tr(message)
+		toolbar := common.SystemToolbarMsg{Priority: common.SystemToolbarPriorityWarning, DisplaySeconds: 30, Icon: icons.Get(icons.StatusWarning), Id: "wox-process-" + id, Title: title}
+		primary := "stop"
+		if message == "ui_plugin_process_crash_loop" {
+			primary = "restart"
+		}
+		for _, option := range []struct{ key, icon string }{{"stop", icons.ControlStop}, {"restart", icons.ControlRefresh}, {"on_demand", icons.ActionExecute}} {
+			action := common.SystemToolbarAction{ShowInToolbar: option.key == primary, Id: option.key, Name: tr("ui_plugin_process_" + option.key), Icon: icons.Get(option.icon), Execute: func(c context.Context) {
+				if m.GetPluginInstanceById(id) != i {
+					return
+				}
+				var err error
+				if option.key == "on_demand" {
+					err = m.SetProcessPermission(c, id, PermissionOnDemand, true)
+				} else {
+					err = m.ControlProcess(c, id, option.key == "restart")
+				}
+				if err != nil {
+					util.GetLogger().Warn(c, err.Error())
+					return
+				}
+				ui.ClearSystemToolbarMsg(c, toolbar.Id)
+			}}
+			toolbar.Actions = append(toolbar.Actions, action)
+			if option.key == primary {
+				ui.ShowToast(ctx, common.ToastMsg{Text: title, Action: &common.ToastAction{Name: action.Name, Action: action.Execute}})
+			}
+		}
+		ui.ShowSystemToolbarMsg(ctx, toolbar)
+	})
+}

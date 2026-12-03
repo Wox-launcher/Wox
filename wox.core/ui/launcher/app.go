@@ -270,6 +270,7 @@ type previewTag struct {
 }
 
 type resultAction struct {
+	RestoreDefault         bool
 	ID                     string            `json:"Id"`
 	Type                   string            `json:"Type"`
 	Name                   string            `json:"Name"`

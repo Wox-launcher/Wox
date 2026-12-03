@@ -166,6 +166,11 @@ func (l *pluginLifecycle) ParseScriptMetadata(ctx context.Context, scriptPath st
 
 // ParseSingleFilePluginMetadata parses a Python or Node.js single-file SDK plugin.
 func (l *pluginLifecycle) ParseSingleFilePluginMetadata(ctx context.Context, filePath string) (Metadata, error) {
+	return ParseSingleFilePluginMetadata(ctx, filePath)
+}
+
+// ParseSingleFilePluginMetadata reads a manifest without initializing a runtime manager.
+func ParseSingleFilePluginMetadata(ctx context.Context, filePath string) (Metadata, error) {
 	parsed, err := parseInlineMetadata(filePath)
 	if err != nil {
 		return Metadata{}, err
@@ -215,6 +220,9 @@ func validateSingleFilePluginMetadata(_ context.Context, filePath string, parsed
 	metadata.Runtime = string(expectedRuntime)
 
 	if err := validateSingleFileMetadataIcon(metadata.Icon); err != nil {
+		return Metadata{}, err
+	}
+	if err := metadata.ValidateLifecycle(); err != nil {
 		return Metadata{}, err
 	}
 	if err := metadata.ValidateGlances(); err != nil {

@@ -418,3 +418,18 @@ await api.register_result_action(ctx, RegisterResultActionOption(
 ```
 
 For a form, supply `type="form"`, `form` fields and `on_submit`. The callback receives the selected payload, its source and the submitted values. See the [matching and lifecycle guide](../wox.core/plugin/README.md#cross-plugin-result-actions).
+
+## Process lifecycle
+
+Acquire a lease during the user action that starts a long-running task. Release it when the task finishes, fails, or is canceled. Core clears outstanding leases when the user stops the process.
+
+```python
+from wox_plugin import AcquireKeepAliveOption, ReleaseKeepAliveOption
+
+lease = await api.acquire_keep_alive(ctx, AcquireKeepAliveOption(reason="Playing radio", key="playback"))
+async def finish_playback():
+    if lease.success:
+        await api.release_keep_alive(ctx, ReleaseKeepAliveOption(lease_id=lease.lease_id))
+```
+
+Declare scheduled work, tools and result actions in the package manifest or single-file header. Core indexes their names while the plugin sleeps. [Manifest examples and handler signatures](../wox.core/plugin/README.md#external-plugin-declarations)

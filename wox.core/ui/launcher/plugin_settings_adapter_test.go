@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	woxplugin "wox/plugin"
 )
 
 func TestPluginListEntriesGroupInstalledAndStoreCatalogs(t *testing.T) {
@@ -126,6 +127,59 @@ func TestPluginListEntriesOmitScriptBadge(t *testing.T) {
 		}
 		assert.Equal(t, map[string]string{"script": "", "system": "System", "dev": "Dev"}, badges)
 	}
+}
+
+func TestInstalledPluginDetailsOmitProcessTelemetryAndKeepProcessControlsSeparate(t *testing.T) {
+	app := bindTestApp(&App{
+		language: languageCatalog{
+			translations: map[string]string{
+				"ui_plugin_uninstall": "Uninstall",
+				"ui_plugin_disable":   "Disable",
+			},
+		},
+	})
+	plugin := pluginSettingsPlugin{
+		ID:          "ai-quota",
+		Name:        "AI Quota",
+		Description: "Check quotas",
+		IsInstalled: true,
+		Process: &woxplugin.ProcessSnapshot{
+			State:       woxplugin.ProcessBackground,
+			PID:         90398,
+			MemoryBytes: 29 << 20,
+			PeakBytes:   33 << 20,
+			CPUPercent:  0.1,
+		},
+	}
+	entries := app.pluginSettings.pluginListEntries(settingsSnapshot{}, []filteredPlugin{{plugin: plugin}}, 1)
+	if len(entries) != 2 || entries[1].Item.Badge != "" {
+		t.Fatalf("installed list badge = %q, want empty", entries[1].Item.Badge)
+	}
+	for _, action := range app.pluginSettings.pluginManagementActions(settingsSnapshot{}, plugin) {
+		if action.ID == "plugin-process-stop" || action.ID == "plugin-process-restart" {
+			t.Fatalf("unexpected process control in detail header: %s", action.ID)
+		}
+	}
+	meta := app.pluginSettings.pluginMetadataProps(plugin, "description")
+	if meta.Description != "Check quotas" {
+		t.Fatalf("description = %q, want plain metadata description", meta.Description)
+	}
+	onDemandDefs := pluginSettingsFormDefinitions(plugin)
+	var keys []string
+	for _, d := range onDemandDefs {
+		keys = append(keys, d.Value.Key)
+	}
+	assert.Equal(t, []string{"TriggerKeywords", "wox.lifecycle.background"}, keys)
+	assert.Equal(t, "i18n:ui_plugin_process_allow_background_tooltip", onDemandDefs[1].Value.Tooltip)
+
+	modern := plugin
+	modern.Process = &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleScheduled, Reason: "Refresh feeds"}
+	modernDefs := pluginSettingsFormDefinitions(modern)
+	keys = nil
+	for _, d := range modernDefs {
+		keys = append(keys, d.Value.Key)
+	}
+	assert.Equal(t, []string{"TriggerKeywords", "wox.lifecycle.background", "wox.lifecycle.scheduled"}, keys)
 }
 
 func TestPluginRuntimeLabelOmitsNativeGoHost(t *testing.T) {

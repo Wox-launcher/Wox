@@ -65,31 +65,34 @@ func (w *WebsocketHost) registerHostPluginTool(ctx context.Context, pluginInstan
 	return pluginInstance.API.RegisterPluginTool(ctx, plugin.RegisterPluginToolOption{
 		Tool: payload.Tool,
 		Handler: func(callbackCtx context.Context, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
-			token := uuid.NewString()
-			w.pluginToolCalls.Store(token, hostPluginToolCall{ctx: callbackCtx, pluginID: metadata.Id})
-			defer w.pluginToolCalls.Delete(token)
-			argumentsJSON, marshalErr := json.Marshal(option.Arguments)
-			if marshalErr != nil {
-				return plugin.InvokePluginToolHandlerResult{Error: &plugin.PluginToolError{Code: plugin.PluginToolErrorInvalidArguments, Message: marshalErr.Error()}}
-			}
-			raw, invokeErr := w.invokeMethod(callbackCtx, metadata, "onInvokePluginTool", map[string]string{
-				"CallbackId":       callbackId,
-				"Arguments":        string(argumentsJSON),
-				"PluginToolCallId": token,
-			})
-			if invokeErr != nil {
-				return plugin.InvokePluginToolHandlerResult{Error: plugin.PluginToolErrorFromHost(invokeErr)}
-			}
-			var handlerResult plugin.InvokePluginToolHandlerResult
-			if raw == nil {
-				return plugin.InvokePluginToolHandlerResult{Output: map[string]any{}}
-			}
-			if decodeErr := w.decodeHostResult(raw, &handlerResult); decodeErr != nil {
-				return plugin.InvokePluginToolHandlerResult{Error: &plugin.PluginToolError{Code: plugin.PluginToolErrorExecutionFailed, Message: decodeErr.Error()}}
-			}
-			return handlerResult
+			return w.invokeTool(callbackCtx, metadata, map[string]string{"CallbackId": callbackId}, option)
 		},
 	})
+}
+
+// invokeTool binds nested calls to the parent deadline for either registration path.
+func (w *WebsocketHost) invokeTool(callbackCtx context.Context, metadata plugin.Metadata, params map[string]string, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
+	token := uuid.NewString()
+	w.pluginToolCalls.Store(token, hostPluginToolCall{ctx: callbackCtx, pluginID: metadata.Id})
+	defer w.pluginToolCalls.Delete(token)
+	argumentsJSON, marshalErr := json.Marshal(option.Arguments)
+	if marshalErr != nil {
+		return plugin.InvokePluginToolHandlerResult{Error: &plugin.PluginToolError{Code: plugin.PluginToolErrorInvalidArguments, Message: marshalErr.Error()}}
+	}
+	params["Arguments"] = string(argumentsJSON)
+	params["PluginToolCallId"] = token
+	raw, invokeErr := w.invokeMethod(callbackCtx, metadata, "onInvokePluginTool", params)
+	if invokeErr != nil {
+		return plugin.InvokePluginToolHandlerResult{Error: plugin.PluginToolErrorFromHost(invokeErr)}
+	}
+	var handlerResult plugin.InvokePluginToolHandlerResult
+	if raw == nil {
+		return plugin.InvokePluginToolHandlerResult{Output: map[string]any{}}
+	}
+	if decodeErr := w.decodeHostResult(raw, &handlerResult); decodeErr != nil {
+		return plugin.InvokePluginToolHandlerResult{Error: &plugin.PluginToolError{Code: plugin.PluginToolErrorExecutionFailed, Message: decodeErr.Error()}}
+	}
+	return handlerResult
 }
 
 type hostPluginToolCall struct {

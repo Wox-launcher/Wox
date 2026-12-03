@@ -9,6 +9,9 @@ import (
 	"wox/util"
 )
 
+// PluginProcessPolicyPrefix identifies per-device lifecycle approvals, including keys unknown to the typed settings catalog.
+const PluginProcessPolicyPrefix = "PluginProcessPolicy."
+
 // ValidatorFunc is a function type for validating setting values
 type ValidatorFunc[T any] func(T) bool
 

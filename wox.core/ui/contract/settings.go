@@ -199,6 +199,7 @@ type GeneralSettings struct {
 	HiddenPluginStores                 []string
 	AppWidth                           int
 	MaxResultCount                     int
+	PluginIdleExitSeconds              int
 	UIDensity                          setting.UiDensity
 	ThemeID                            string
 	AppFontFamily                      string
@@ -447,6 +448,8 @@ type PluginSetting struct {
 
 // PluginCatalogItem contains the plugin metadata consumed across settings surfaces.
 type PluginCatalogItem struct {
+	Process            *plugin.ProcessSnapshot
+	HasDynamicSettings bool
 	ID                 string
 	Name               string
 	NameEn             string
@@ -479,6 +482,32 @@ type PluginCatalogItem struct {
 	HasNativeSettings  bool
 }
 
+// PluginProcessItem summarizes one external plugin's runtime identity and resource sample.
+type PluginProcessItem struct {
+	PluginID string
+	Name     string
+	Runtime  string
+	Icon     common.WoxImage
+	Disabled bool
+	Snapshot plugin.ProcessSnapshot
+}
+
+// RuntimeProcessSummary aggregates active plugin processes and warm standby pools.
+type RuntimeProcessSummary struct {
+	RunningCount int
+	StandbyCount int
+	TotalBytes   uint64
+	Items        []PluginProcessItem
+}
+
+// PluginProcessSettingsServices supplies live process details independently of a catalog refresh.
+type PluginProcessSettingsServices interface {
+	RuntimePluginProcesses(ctx context.Context, sessionID string) (RuntimeProcessSummary, error)
+	ControlPluginProcess(ctx context.Context, sessionID string, pluginID string, restart bool) error
+	SetPluginProcessOnDemand(ctx context.Context, sessionID string, pluginID string) error
+	PluginSettingsDetail(context.Context, string, string) (PluginCatalogItem, error)
+}
+
 // PluginCatalogSettingsServices exposes installed and store plugin collections.
 type PluginCatalogSettingsServices interface {
 	Plugins(ctx context.Context, sessionID string, catalog PluginCatalog) ([]PluginCatalogItem, error)
@@ -492,6 +521,8 @@ const (
 	PluginOperationUninstall PluginOperation = "uninstall"
 	PluginOperationEnable    PluginOperation = "enable"
 	PluginOperationDisable   PluginOperation = "disable"
+	PluginOperationStop      PluginOperation = "stop"
+	PluginOperationRestart   PluginOperation = "restart"
 )
 
 // PluginOperationSettingsServices exposes plugin lifecycle and persisted setting changes.

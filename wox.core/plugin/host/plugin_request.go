@@ -14,11 +14,8 @@ import (
 func (w *WebsocketHost) handleRequestFromPlugin(ctx context.Context, request JsonRpcRequest) {
 	var caller *plugin.Instance
 	if !network.IsOffline() {
-		for _, instance := range plugin.GetPluginManager().GetPluginInstances() {
-			if instance.Metadata.Id == request.PluginId {
-				caller = instance
-				break
-			}
+		if i := w.owner.Load(); i != nil && i.Metadata.Id == request.PluginId && i.OwnsProcess(w.host) {
+			caller = i
 		}
 	}
 	w.respondToPluginRequest(ctx, request, caller)
@@ -100,6 +97,8 @@ func (w *WebsocketHost) sendPluginResponse(ctx context.Context, request JsonRpcR
 type pluginRequestHandler func(*WebsocketHost, context.Context, *plugin.Instance, JsonRpcRequest) (any, error)
 
 var pluginRequestHandlers = map[string]pluginRequestHandler{
+	"AcquireKeepAlive":     (*WebsocketHost).handleAcquireKeepAlive,
+	"ReleaseKeepAlive":     (*WebsocketHost).handleReleaseKeepAlive,
 	"CreateWindow":         (*WebsocketHost).handleCreateWindow,
 	"WindowShow":           (*WebsocketHost).handleWindowOperation,
 	"WindowHide":           (*WebsocketHost).handleWindowOperation,

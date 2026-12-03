@@ -134,6 +134,8 @@ type UI interface {
 	// or the named session when one is present. Used for refresh gating and
 	// in-app notification routing.
 	IsVisible(ctx context.Context) bool
+	IsPrimarySession(sessionID string) bool
+	HasAnyVisibleSession() bool
 
 	// AI chat plugin related methods
 	SendChatResponse(ctx context.Context, chatData AIChatData)
@@ -392,6 +394,8 @@ const (
 
 // SystemToolbarAction navigates to a core setting or a launcher query.
 type SystemToolbarAction struct {
+	ShowInToolbar bool
+	Execute       func(context.Context) `json:"-"`
 	Id            string
 	Name          string
 	Icon          WoxImage

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 	"wox/common"
 	"wox/plugin"
@@ -51,7 +52,8 @@ func (w *WebsocketPlugin) Init(ctx context.Context, initParams plugin.InitParams
 // InitWithError runs the host init RPC and returns the transport or plugin error.
 func (w *WebsocketPlugin) InitWithError(ctx context.Context, initParams plugin.InitParams) error {
 	_, err := w.websocketHost.invokeMethod(ctx, w.metadata, "init", map[string]string{
-		"PluginDirectory": initParams.PluginDirectory,
+		"PluginDirectory":   initParams.PluginDirectory,
+		"BackgroundAllowed": strconv.FormatBool(initParams.BackgroundAllowed),
 	})
 	return err
 }
@@ -66,6 +68,7 @@ func (w *WebsocketPlugin) CreateActionProxy(actionId string) func(context.Contex
 			"ContextData":    actionContext.ContextData.Marshal(),
 		})
 		if actionErr != nil {
+			actionContext.ReportDispatchError(actionErr)
 			util.GetLogger().Error(ctx, fmt.Sprintf("third-party plugin action failed: %T", actionErr))
 		}
 	}
@@ -83,6 +86,7 @@ func (w *WebsocketPlugin) CreateFormActionProxy(actionId string) func(context.Co
 			"Values":         string(valuesJson),
 		})
 		if actionErr != nil {
+			actionContext.ReportDispatchError(actionErr)
 			util.GetLogger().Error(ctx, fmt.Sprintf("third-party plugin form action failed: %T", actionErr))
 		}
 	}
@@ -220,4 +224,27 @@ func (w *WebsocketPlugin) QueryWithError(ctx context.Context, query plugin.Query
 
 	response.QueryBackpressured = response.QuerySkipped
 	return response.QueryResponse, nil
+}
+
+// InvokeManifestTool uses the same opaque parent token as a dynamically registered tool.
+func (w *WebsocketPlugin) InvokeManifestTool(ctx context.Context, handler string, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
+	return w.websocketHost.invokeTool(ctx, w.metadata, map[string]string{"Handler": handler}, option)
+}
+
+func (w *WebsocketPlugin) InvokeManifestAction(ctx context.Context, handler string, subject any) error {
+	data, err := json.Marshal(subject)
+	if err != nil {
+		return err
+	}
+	method := "onExecuteResultAction"
+	if _, form := subject.(plugin.ResultFormActionContext); form {
+		method = "onSubmitResultActionForm"
+	}
+	_, err = w.websocketHost.invokeMethod(ctx, w.metadata, method, map[string]string{"Handler": handler, "ActionContext": string(data)})
+	return err
+}
+
+func (w *WebsocketPlugin) RunScheduled(ctx context.Context, handler string) error {
+	_, err := w.websocketHost.invokeMethod(ctx, w.metadata, "scheduled", map[string]string{"Handler": handler})
+	return err
 }

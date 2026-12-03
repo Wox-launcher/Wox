@@ -29,7 +29,7 @@ func (m *Manager) polishCachedResultUpdate(ctx context.Context, resultCache *Que
 		normalizeResultActionDefaults(actions)
 		// Updates must convert both action images, just like initial results.
 		convertActionIcons(ctx, actions, pluginInstance, nil)
-		m.attachExternalActionCallbacks(pluginInstance, actions)
+		m.attachExternalActionCallbacks(pluginInstance.implementationSlot(), actions)
 
 		ensureDefaultResultAction(actions)
 		normalizeResultActionHotkeys(actions)

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"wox/plugin"
 	"wox/setting/definition"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
@@ -101,6 +102,42 @@ func TestPluginDefinitionRefreshAppliesCurrentSave(t *testing.T) {
 			form := a.pluginSettings.Form()
 			if len(form.definitions) != 2 || form.definitions[1].Value.Label != "Precision" || form.values["precision"] != "20" {
 				t.Fatalf("current refresh did not apply dynamic definition and value: %+v", form)
+			}
+		})
+	}
+}
+
+// A catalog-only refresh may finish while the user is editing or browsing the store.
+func TestPluginDefinitionRefreshKeepsResolvedValuesInInstalledCatalog(t *testing.T) {
+	for _, store := range []bool{false, true} {
+		t.Run(fmt.Sprintf("store=%t", store), func(t *testing.T) {
+			a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+			defer a.cancel()
+			a.uiCall = nil
+			c := a.pluginSettings
+			installed := []pluginSettingsPlugin{{ID: "dynamic", SettingDefinitions: []formDefinition{{Type: "textbox", Value: formDefinitionValue{Key: "secret"}}}, Setting: pluginSettingsData{Settings: map[string]string{"secret": "already saved"}}}}
+			c.SetPlugins(installed)
+			c.cachePlugins(false, installed)
+			c.setPluginSelectionLocked(0)
+			a.services = pluginDefinitionRefreshServices{plugins: []contract.PluginCatalogItem{{ID: "dynamic", Process: &plugin.ProcessSnapshot{}, HasDynamicSettings: true, Setting: contract.PluginSetting{Settings: map[string]string{"static": "changed"}}}}, duringLoad: func() {
+				if store {
+					c.SetPluginsStore(true)
+					c.SetPlugins([]pluginSettingsPlugin{{ID: "store-only"}})
+					c.SetForm(nil)
+				}
+			}}
+			a.bindPluginSettings()
+			c.refreshPluginFormDefinitions("dynamic", 0)
+			items, _ := c.CachedPlugins(false)
+			if len(items) != 1 || items[0].ID != "dynamic" || items[0].Setting.Settings["secret"] != "already saved" || items[0].Setting.Settings["static"] != "changed" {
+				t.Fatalf("installed catalog = %+v", items)
+			}
+			if store {
+				if c.Plugins()[0].ID != "store-only" {
+					t.Fatal("installed refresh replaced store")
+				}
+			} else if c.Form().values["secret"] != "already saved" {
+				t.Fatalf("lost dynamic draft: %+v", c.Form().values)
 			}
 		})
 	}

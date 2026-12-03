@@ -1,4 +1,6 @@
 import "winston-daily-rotate-file"
+import { dirname, join } from "node:path"
+import { installWindowsDetachedLauncher } from "./windowsDetached"
 import { WebSocketServer } from "ws"
 import type { IncomingMessage } from "http"
 import { closeCurrentConnection, currentConnection, setCurrentConnection, settleResponse } from "./connection"
@@ -13,6 +15,9 @@ if (process.argv.length < 5) {
   console.error("Usage: node node.js <port> <logDirectory> <woxPid>")
   process.exit(1)
 }
+
+// The launcher is staged alongside the actual release bundle.
+if (process.platform === "win32") installWindowsDetachedLauncher(join(dirname(process.argv[1]), `node-detached-${process.arch}.node`))
 
 const port = process.argv[2]
 const woxPid = process.argv[4]

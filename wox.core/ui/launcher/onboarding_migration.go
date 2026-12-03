@@ -806,6 +806,8 @@ func (c *onboardingController) rememberOnboardingMigrationSetting(key, value str
 					data.AppWidth, _ = strconv.Atoi(value)
 				case "MaxResultCount":
 					data.MaxResultCount, _ = strconv.Atoi(value)
+				case "PluginIdleExitSeconds":
+					data.PluginIdleExitSeconds, _ = strconv.Atoi(value)
 				case "ShowPosition":
 					data.ShowPosition = value
 				case "LangCode":

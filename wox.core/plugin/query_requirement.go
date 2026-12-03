@@ -154,7 +154,7 @@ func (m *Manager) resolveQueryRequirementSettingDefinition(ctx context.Context, 
 		// Dynamic settings are resolved here for the same reason the settings page
 		// resolves them before display: the query blocker must render the actual
 		// input widget, not the placeholder metadata entry.
-		for _, callback := range pluginInstance.DynamicSettingCallbacks {
+		for _, callback := range pluginInstance.Callbacks().DynamicSettingCallbacks {
 			newSettingDefinition := callback(ctx, key)
 			if newSettingDefinition.Value != nil && newSettingDefinition.Type != definition.PluginSettingDefinitionTypeDynamic {
 				return newSettingDefinition, true

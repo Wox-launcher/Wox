@@ -7,6 +7,8 @@ import (
 )
 
 type PluginDto struct {
+	Process            *plugin.ProcessSnapshot
+	HasDynamicSettings bool
 	Id                 string
 	Name               string
 	NameEn             string

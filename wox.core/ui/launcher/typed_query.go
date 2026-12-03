@@ -309,6 +309,7 @@ func fromCoreResultActionWithCache(action plugin.QueryResultActionUI, formCache 
 		searchAliases = action.SearchAliases
 	}
 	return resultAction{
+		RestoreDefault:         action.RestoreDefault,
 		ID:                     action.Id,
 		Type:                   action.Type,
 		Name:                   action.Name,

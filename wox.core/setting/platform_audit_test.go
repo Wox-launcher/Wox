@@ -19,7 +19,7 @@ func TestWoxSettingSyncClassification(t *testing.T) {
 			AppWidth MaxResultCount UiDensity ThemeId EnableQueryCompletionHint EnableGlance PrimaryGlance HideGlanceIcon
 			ShowScoreTail ShowPerformanceTail ShowPerformanceTailBatch ShowPerformanceTailPluginQuery ShowPerformanceTailBackendPrepared
 			ShowPerformanceTailUiReceived QueryHistories QueryCompletionFeedbacks PinedResults ActionedResults EnableAnonymousUsageStats
-			IgnoredDoctorChecks`,
+			IgnoredDoctorChecks PluginIdleExitSeconds`,
 	} {
 		for _, field := range strings.Fields(fields) {
 			expected[field] = scope

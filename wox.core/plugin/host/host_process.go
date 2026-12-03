@@ -7,23 +7,40 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wox/util/processmemory"
 )
+
+// processGroup owns the native helper cleanup and membership boundary.
+type processGroup struct {
+	waitForExit func() bool
+	stop        func()
+	members     func() ([]processmemory.DescendantProcess, error)
+}
 
 // hostProcess has one Wait owner; closing done publishes the exit result after stderr is drained.
 type hostProcess struct {
+	group  *processGroup
 	cmd    *exec.Cmd
 	done   chan struct{}
 	err    error
 	stderr *hostStderr
+	stop   func()
 }
 
 // watchHostProcess cancels transport retries when the child exits, including a successful early exit.
-func watchHostProcess(cmd *exec.Cmd, stderr *hostStderr, cancel context.CancelCauseFunc) *hostProcess {
-	process := &hostProcess{cmd: cmd, done: make(chan struct{}), stderr: stderr}
+func watchHostProcess(cmd *exec.Cmd, stderr *hostStderr, group *processGroup, cancel context.CancelCauseFunc) *hostProcess {
+	process := &hostProcess{cmd: cmd, done: make(chan struct{}), stderr: stderr, stop: sync.OnceFunc(group.stop), group: group}
 	// Descendants can inherit stderr. Do not let an inherited pipe hide the host's exit indefinitely.
 	cmd.WaitDelay = time.Second
 	go func() {
+		// Keep the group leader unreaped until the group signal has been delivered.
+		if group.waitForExit != nil && group.waitForExit() {
+			process.stop()
+		}
 		process.err = cmd.Wait()
+		if group.waitForExit == nil {
+			process.stop()
+		}
 		close(process.done)
 		cancel(process.exitError())
 	}()

@@ -88,6 +88,7 @@ type settingsData struct {
 	CloudSyncServerURL                 string `json:"CloudSyncServerUrl"`
 	AppWidth                           int
 	MaxResultCount                     int
+	PluginIdleExitSeconds              int
 	UIDensity                          string `json:"UiDensity"`
 	ThemeID                            string `json:"ThemeId"`
 	AppFontFamily                      string
@@ -198,6 +199,7 @@ var baseSettingTabs = []settingTab{
 	{id: "data", label: "Data & backup"},
 	{id: "cloud", label: "Cloud Sync"},
 	{id: "runtime", label: "Runtime"},
+	{id: "processes", label: "Plugin Processes"},
 	{id: "theme", label: "Themes"},
 	{id: "plugins", label: "Plugins"},
 	{id: "ai", label: "AI"},
@@ -246,6 +248,7 @@ func settingNavSpecs(isDev bool) []settingNavSpec {
 		{id: "plugins.store", tab: "plugins", labelKey: "ui_store_plugins", fallback: "Plugin Store", icon: "▢", mode: "store", depth: 1},
 		{id: "plugins.installed", tab: "plugins", labelKey: "ui_installed_plugins", fallback: "Installed Plugins", icon: "▦", mode: "installed", depth: 1},
 		{id: "plugins.runtime", tab: "runtime", labelKey: "ui_runtime_settings", fallback: "Runtime Settings", icon: "▣", depth: 1},
+		{id: "plugins.processes", tab: "processes", labelKey: "ui_runtime_processes_section", fallback: "Plugin Processes", icon: "⚡", depth: 1},
 		{id: "themes", labelKey: "ui_themes", fallback: "Themes", icon: "◉", parent: true},
 		{id: "themes.store", tab: "theme", labelKey: "ui_store_themes", fallback: "Theme Store", icon: "▢", mode: "store", depth: 1},
 		{id: "themes.installed", tab: "theme", labelKey: "ui_installed_themes", fallback: "Installed Themes", icon: "⌁", mode: "installed", depth: 1},
@@ -277,6 +280,8 @@ func activeSettingNavID(tab string, pluginsStore bool, themesMode string) string
 		return "plugins.installed"
 	case "runtime":
 		return "plugins.runtime"
+	case "processes":
+		return "plugins.processes"
 	case "theme":
 		switch themesMode {
 		case "store":
@@ -341,6 +346,9 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if err := a.runOnUI("open settings state", func() {
 		a.settingsWindow.beginSessionLocked(tab)
+		if tab == "processes" {
+			a.runtimeSettings.pollPluginProcesses()
+		}
 		a.settingsSearch.SetEditor(woxwidget.NewTextEditingController(""))
 		a.settingsSearch.SetFocused(tab != "plugins")
 		a.settingsSearch.SetPanel(false)
@@ -436,6 +444,9 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if tab == "runtime" {
 		util.Go(a.lifecycleCtx, "reload runtime statuses", a.runtimeSettings.reloadRuntimeStatuses)
+	}
+	if tab == "processes" {
+		util.Go(a.lifecycleCtx, "reload runtime plugin processes", a.runtimeSettings.reloadPluginProcesses)
 	}
 	if tab == "about" {
 		util.Go(a.lifecycleCtx, "reload about version", a.reloadAboutVersion)
@@ -698,6 +709,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		CloudSyncServerURL:                 loaded.CloudSyncServerURL,
 		AppWidth:                           loaded.AppWidth,
 		MaxResultCount:                     loaded.MaxResultCount,
+		PluginIdleExitSeconds:              loaded.PluginIdleExitSeconds,
 		UIDensity:                          string(loaded.UIDensity),
 		ThemeID:                            loaded.ThemeID,
 		AppFontFamily:                      loaded.AppFontFamily,
@@ -952,6 +964,10 @@ func (a *App) selectSettingTab(tab string) {
 	}
 	if tab == "theme" && a.themeSettings.ThemesMode() == "" {
 		a.themeSettings.SetThemesMode("installed")
+	}
+	if tab == "processes" {
+		a.runtimeSettings.pollPluginProcesses()
+		util.Go(a.lifecycleCtx, "reload runtime plugin processes", a.runtimeSettings.reloadPluginProcesses)
 	}
 	pluginSnap := a.pluginSettings.Snapshot()
 	loadPlugins = tab == "plugins" && !pluginSnap.PluginsLoaded && !pluginSnap.PluginsLoading
@@ -1437,7 +1453,51 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 			util.Go(a.lifecycleCtx, "reload runtime statuses", a.runtimeSettings.reloadRuntimeStatuses)
 		}
 	}
+	if item.key == "PluginIdleExitSeconds" {
+		if err != nil {
+			a.runtimeSettings.SetIdleSettingError(err.Error())
+		} else {
+			a.runtimeSettings.SetIdleSettingError("")
+			util.Go(a.lifecycleCtx, "reload plugin processes after idle timeout change", a.runtimeSettings.reloadPluginProcesses)
+		}
+	}
 	a.publishSettingsChanged(item.key)
+}
+
+// openInstalledPluginSettings jumps from another Settings page to one installed plugin's detail page.
+// It runs on the UI thread and mirrors the dirty-form guard used by settings search results.
+func (a *App) openInstalledPluginSettings(pluginID string) {
+	if pluginID == "" {
+		return
+	}
+	plugins := a.pluginSettings.Plugins()
+	if !a.pluginSettings.PluginsStore() && a.pluginSettings.PluginsLoaded() && !a.pluginSettings.PluginsLoading() {
+		for index, item := range plugins {
+			if item.ID == pluginID {
+				a.selectSettingTab("plugins")
+				a.pluginSettings.selectPlugin(index)
+				return
+			}
+		}
+	}
+	if form := a.pluginSettings.Form(); form != nil {
+		syncFormFieldsEditorLocked(&form.formFieldsState)
+		if pluginFormDirty(form.definitions, form.values, form.initial) {
+			a.pluginSettings.submitPluginSettings()
+		}
+	}
+	a.pluginSettings.SetPluginsStore(false)
+	a.pluginSettings.SetPluginsLoaded(false)
+	a.pluginSettings.SetPluginsLoading(true)
+	a.pluginSettings.SetPluginsError("")
+	a.pluginSettings.SetSelected(-1)
+	a.pluginSettings.SetForm(nil)
+	a.selectSettingTab("plugins")
+	util.Go(a.lifecycleCtx, "open plugin settings", func() {
+		if err := a.pluginSettings.reloadPlugins(false, pluginID); err != nil {
+			util.GetLogger().Warn(a.lifecycleCtx, "open plugin settings failed: "+diagnostic.ErrorKind(err))
+		}
+	})
 }
 
 func settingTabForPath(path string) string {
@@ -1456,6 +1516,8 @@ func settingTabForPath(path string) string {
 		return "cloud"
 	case "/runtime", "/plugins/runtime", "plugins.runtime":
 		return "runtime"
+	case "/processes", "/plugins/processes", "plugins.processes":
+		return "processes"
 	case "/themes", "/themes/installed", "themes.installed", "/themes/store", "themes.store", "/themes/edit", "/themes.edit", "themes.edit":
 		return "theme"
 	case "/plugin", "/plugins", "/plugins/installed", "plugins.installed", "/plugin/setting":
@@ -1621,6 +1683,14 @@ func settingItems(tab string, data settingsData) []settingItem {
 		return []settingItem{
 			{key: "CustomPythonPath", title: "Python executable", description: "Optional Python 3.10 or newer executable", value: data.CustomPythonPath, text: true, browseFile: true},
 			{key: "CustomNodejsPath", title: "Node.js executable", description: "Optional Node.js 20 or newer executable", value: data.CustomNodejsPath, text: true, browseFile: true},
+		}
+	case "processes":
+		idleSeconds := data.PluginIdleExitSeconds
+		if idleSeconds < setting.MinPluginIdleExitSeconds {
+			idleSeconds = setting.DefaultPluginIdleExitSeconds
+		}
+		return []settingItem{
+			{key: "PluginIdleExitSeconds", title: "Idle exit timeout", description: "Automatically stop idle on-demand plugins after this many seconds (minimum 30).", value: fmt.Sprintf("%d", idleSeconds), text: true},
 		}
 	case "debug":
 		performanceDisabled := !data.ShowPerformanceTail

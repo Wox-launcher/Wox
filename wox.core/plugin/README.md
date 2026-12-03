@@ -13,7 +13,7 @@ it through the shared capability contracts rather than its concrete type.
 
 ## Cross-plugin result actions
 
-Producers publish optional typed subjects in `QueryResult.Payloads`. Consumers register an execute or form action during initialization with `RegisterResultAction`. Core matches the declared types and filters in memory for ordinary results, partial updates and MRU restores. Selection queries use the plugin's `querySelection` feature.
+Producers publish optional typed subjects in `QueryResult.Payloads`. External plugins declare execute or form actions in the manifest. In-process consumers and legacy plugins can register at initialization with `RegisterResultAction`. Core matches the declared types and filters in memory for ordinary results, partial updates and MRU restores. Selection queries use the plugin's `querySelection` feature.
 
 An exact match takes precedence over a projection. A local image can supply a file, a file can supply a one-element file list, and a URL can supply text. A matcher with only source plugin IDs receives the source title and an empty custom payload. Custom payloads match by their declared custom type.
 
@@ -28,18 +28,44 @@ preserves the public entry points and keeps UI refreshes in the coordinator.
 
 - `plugin_loader.go` discovers plugins and performs host loading and Init.
 - `plugin_lifecycle.go` owns registration, enable/disable, unload and shutdown.
-- `host_lifecycle.go` and `host_watchdog.go` share the same restart lock and
-  recovery state, including cooldowns and metadata restoration.
-- `script_plugin_watcher.go` and `single_file_watcher.go` own their distinct
-  watch policies and reload flows. `plugin_metadata.go`, `inline_metadata.go`
-  and `single_file.go` retain metadata validation and source identity rules.
-- `offline.go` suspends/resumes runtimes without changing saved enablement.
+- `process_pool.go` hands off a connected, empty Node.js or Python host to one
+  plugin. Each runtime has at most one standby. Hidden idle launchers release it.
+- `process_lifecycle.go` owns wake-up, task leases, idle expiry, scheduled runs
+  and per-plugin crash recovery. `process_manifest.go` indexes static handlers
+  before the first wake. `process_resources.go` samples the native process group
+  or job and exposes snapshots and manual controls to the Plugin Processes settings page (`Settings > Plugins > Plugin Processes`), while per-plugin permissions remain in `Installed Plugins`.
+- `offline.go` suspends external processes while preserving installed metadata and grants.
 
-Startup still initializes system plugins on the calling UI thread, starts
-third-party hosts asynchronously, and serializes loads by plugin ID. Shutdown
-stops the watchdog before closing watchers, cancelling pending reload timers
-and stopping hosts. This refactor does not add cancellation or waits for already
-executing reload/Init callbacks, or change plugin/SDK contracts.
+### External plugin declarations
+
+Use the same JSON in a package manifest or the opening comment block of a
+single-file plugin. Handler names identify public methods on the exported plugin
+object. A scheduled method receives the SDK context. A tool also receives the
+usual handler option. A result action receives its action or form context.
+
+```json
+{
+  "Lifecycle": { "Mode": "scheduled", "Reason": "Refresh saved feeds", "IntervalSeconds": 900, "Handler": "refresh" },
+  "PluginTools": [
+    { "Name": "list_feeds", "Description": "List saved feeds", "InputSchema": { "type": "object", "properties": {} }, "OutputSchema": { "type": "object" }, "Handler": "listFeeds" }
+  ],
+  "ResultActions": [
+    { "Id": "save_text", "Name": "Save text", "Matcher": { "Types": ["text"] }, "Handler": "saveText" }
+  ]
+}
+```
+
+The default mode is `on_demand`. Core retires an idle process after five minutes.
+In `continue` mode the latest hidden query retains its result providers. A stopped
+interpreter invalidates its ordinary callbacks. Only static MRU and alias rows
+can restore their actions from persisted MRU data.
+Scheduled execution requires local approval, a minimum interval of 60 seconds
+and completion within 60 seconds. Store refresh results in the plugin cache
+or local settings so the next process can read them. Persistent services declare
+`background` and a user-facing reason. Check `BackgroundAllowed` (Python
+`background_allowed`) in the initialization parameters before starting a listener. Wildcard triggers and live MRU restoration
+also require background permission. Core retains static MRU results while the
+plugin sleeps.
 
 Plugin minimum Wox versions are validated on install and load. Development
 builds allow a future minimum version, while release builds enforce it.

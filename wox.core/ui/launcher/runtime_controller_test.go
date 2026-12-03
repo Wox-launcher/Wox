@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	woxplugin "wox/plugin"
 	"wox/ui/contract"
 )
 
@@ -364,5 +365,168 @@ func TestRuntimeControllerRefreshKeepsCardStatusWithoutBannerWhenReadyCheckFails
 	}
 	if len(snap.Statuses) != 1 || snap.Statuses[0].StatusCode != "unsupported_version" {
 		t.Fatalf("Statuses = %+v, want unsupported Python card", snap.Statuses)
+	}
+}
+
+type fakeRuntimeProcessService struct {
+	fakeRuntimeSettingsService
+	summary     contract.RuntimeProcessSummary
+	summaryErr  error
+	controlErr  error
+	onDemandErr error
+	controlled  []string
+	onDemanded  []string
+}
+
+func (f *fakeRuntimeProcessService) RuntimePluginProcesses(context.Context, string) (contract.RuntimeProcessSummary, error) {
+	return f.summary, f.summaryErr
+}
+
+func (f *fakeRuntimeProcessService) ControlPluginProcess(_ context.Context, _ string, pluginID string, restart bool) error {
+	op := "stop:" + pluginID
+	if restart {
+		op = "restart:" + pluginID
+	}
+	f.controlled = append(f.controlled, op)
+	return f.controlErr
+}
+
+func (f *fakeRuntimeProcessService) SetPluginProcessOnDemand(_ context.Context, _ string, pluginID string) error {
+	f.onDemanded = append(f.onDemanded, pluginID)
+	return f.onDemandErr
+}
+
+func (f *fakeRuntimeProcessService) PluginSettingsDetail(context.Context, string, string) (contract.PluginCatalogItem, error) {
+	return contract.PluginCatalogItem{}, nil
+}
+
+func TestRuntimeControllerProcessesFilterSortAndControl(t *testing.T) {
+	ui := &testUIRunner{}
+	deps := CommonDeps{Invalidate: func() {}, Translate: func(s string) string { return s }, RunOnUI: ui.Run}
+	c := newRuntimeSettingsController(deps)
+	service := &fakeRuntimeProcessService{
+		summary: contract.RuntimeProcessSummary{
+			RunningCount: 2,
+			StandbyCount: 1,
+			TotalBytes:   60 << 20,
+			Items: []contract.PluginProcessItem{
+				{PluginID: "sleeping", Name: "Zeta", Runtime: "python", Snapshot: woxplugin.ProcessSnapshot{State: woxplugin.ProcessSleeping, PeakBytes: 5 << 20}},
+				{PluginID: "low", Name: "Beta", Runtime: "nodejs", Snapshot: woxplugin.ProcessSnapshot{State: woxplugin.ProcessRunning, PID: 101, MemoryBytes: 10 << 20, CPUPercent: 8.5}},
+				{PluginID: "high", Name: "Alpha", Runtime: "nodejs", Snapshot: woxplugin.ProcessSnapshot{State: woxplugin.ProcessBackground, PID: 102, MemoryBytes: 50 << 20, CPUPercent: 1.2, Policy: woxplugin.ProcessPolicy{Background: true}}},
+			},
+		},
+	}
+	invalidatedCache := 0
+	c.services = service
+	c.processServices = service
+	c.lifecycleCtx = context.Background()
+	c.invalidatePluginCache = func() { invalidatedCache++ }
+	c.language = &languageCatalog{translations: map[string]string{
+		"ui_runtime_processes_summary":        "Running %d · Standby %d · Total %.1f MB",
+		"ui_runtime_processes_filter_running": "Running",
+		"ui_runtime_processes_filter_all":     "All",
+		"ui_runtime_processes_sort_memory":    "Memory",
+		"ui_runtime_processes_sort_cpu":       "CPU",
+		"ui_runtime_processes_sort_name":      "Name",
+		"ui_plugin_process_background":        "Background",
+		"ui_plugin_process_running":           "Running",
+		"ui_plugin_process_sleeping":          "Sleeping",
+		"ui_plugin_process_idle":              "Idle %d s",
+	}}
+	opened := ""
+	c.openPluginSettings = func(id string) { opened = id }
+	c.ReloadProcesses(context.Background(), service, "session")
+
+	snap := runtimeSnapshotOnUI(ui, c)
+	rows := c.runtimeProcessRows(settingsSnapshot{runtime: snap}, 1)
+	if len(rows) != 2 || rows[0].ID != "high" || rows[1].ID != "low" {
+		t.Fatalf("running memory-sorted rows = %+v, want [high, low]", rows)
+	}
+	rows[0].OnOpenSettings()
+	if opened != "high" {
+		t.Fatalf("opened plugin = %q, want high", opened)
+	}
+
+	c.SetProcessSort(runtimeProcessSortCPU)
+	snap = runtimeSnapshotOnUI(ui, c)
+	rows = c.runtimeProcessRows(settingsSnapshot{runtime: snap}, 1)
+	if len(rows) != 2 || rows[0].ID != "low" || rows[1].ID != "high" {
+		t.Fatalf("running cpu-sorted rows = %+v, want [low, high]", rows)
+	}
+
+	c.SetProcessFilter(runtimeProcessFilterAll)
+	c.SetProcessSort(runtimeProcessSortName)
+	snap = runtimeSnapshotOnUI(ui, c)
+	rows = c.runtimeProcessRows(settingsSnapshot{runtime: snap}, 1)
+	if len(rows) != 3 || rows[0].ID != "high" || rows[1].ID != "low" || rows[2].ID != "sleeping" {
+		t.Fatalf("all name-sorted rows = %+v, want [high, low, sleeping]", rows)
+	}
+
+	c.SwitchProcessOnDemand("high")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && (runtimeSnapshotOnUI(ui, c).ProcessAction != "" || invalidatedCache == 0) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if invalidatedCache != 1 || len(service.onDemanded) != 1 || service.onDemanded[0] != "high" {
+		t.Fatalf("on-demand switch did not run/invalidate cache: invalidated=%d calls=%v", invalidatedCache, service.onDemanded)
+	}
+
+	c.ControlProcess("low", false)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && (runtimeSnapshotOnUI(ui, c).ProcessAction != "" || len(service.controlled) == 0) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(service.controlled) != 1 || service.controlled[0] != "stop:low" {
+		t.Fatalf("control calls = %v, want [stop:low]", service.controlled)
+	}
+}
+
+// Idle countdowns and pin explanations render as tags beside the plugin name, not in the status tooltip.
+func TestRuntimeProcessRowsShowIdleAndPinnedTags(t *testing.T) {
+	deps := CommonDeps{Invalidate: func() {}, Translate: func(s string) string { return s }, RunOnUI: func(_ string, f func()) error { f(); return nil }}
+	c := newRuntimeSettingsController(deps)
+	c.language = &languageCatalog{translations: map[string]string{
+		"ui_plugin_process_idle":               "Idle exit in %d s",
+		"ui_plugin_process_pinned":             "Pinned",
+		"ui_plugin_process_pin_retained_query": "Kept for the last query",
+		"ui_plugin_process_running":            "Running",
+		"ui_plugin_process_keep_alive":         "Keep alive",
+	}}
+	running := woxplugin.ProcessSnapshot{State: woxplugin.ProcessRunning, PID: 11, IdleSeconds: 46}
+	pinned := running
+	pinned.PID = 12
+	pinned.PinReasons = []woxplugin.ProcessPinReason{woxplugin.ProcessPinRetainedQuery}
+	keepAlive := woxplugin.ProcessSnapshot{State: woxplugin.ProcessKeepAlive, PID: 13, Reasons: []string{"Playing radio"}}
+	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
+		ProcessFilter: runtimeProcessFilterRunning, ProcessSort: runtimeProcessSortName,
+		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
+			{PluginID: "idle", Name: "A", Snapshot: running},
+			{PluginID: "pinned", Name: "B", Snapshot: pinned},
+			{PluginID: "radio", Name: "C", Snapshot: keepAlive},
+		}},
+	}}
+	rows := c.runtimeProcessRows(snapshot, 1)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want 3", len(rows))
+	}
+	if len(rows[0].Tags) != 1 || rows[0].Tags[0].ID != "idle" || rows[0].Tags[0].Label != "Idle exit in 46 s" || rows[0].StatusTooltip != "" {
+		t.Fatalf("idle row = %+v", rows[0])
+	}
+	if len(rows[1].Tags) != 1 || rows[1].Tags[0].ID != "pinned" || !rows[1].Tags[0].Accent || rows[1].Tags[0].Tooltip != "Kept for the last query" {
+		t.Fatalf("pinned row tags = %+v", rows[1].Tags)
+	}
+	if len(rows[2].Tags) != 1 || rows[2].Tags[0].Tooltip != "Playing radio" {
+		t.Fatalf("keep-alive row tags = %+v", rows[2].Tags)
+	}
+}
+
+func TestProcessesTabExposesIdleExitSetting(t *testing.T) {
+	items := settingItems("processes", settingsData{})
+	if len(items) != 1 || items[0].key != "PluginIdleExitSeconds" || !items[0].text || items[0].value != "60" {
+		t.Fatalf("default items = %+v, want one text field with 60", items)
+	}
+	items = settingItems("processes", settingsData{PluginIdleExitSeconds: 90})
+	if items[0].value != "90" {
+		t.Fatalf("configured value = %q, want 90", items[0].value)
 	}
 }

@@ -34,6 +34,24 @@ export interface GetPluginInfoResult {
   ErrMsg?: string
 }
 
+export interface AcquireKeepAliveOption {
+  Reason: string
+  LeaseID?: string
+  Key?: string
+}
+export interface AcquireKeepAliveResult {
+  Success: boolean
+  LeaseID: string
+  ErrMsg: string
+}
+export interface ReleaseKeepAliveOption {
+  LeaseID: string
+}
+export interface ReleaseKeepAliveResult {
+  Success: boolean
+  ErrMsg: string
+}
+
 export interface RegisterTriggerKeywordOption {
   Keyword: string
   QueryHint?: QueryHint
@@ -1483,6 +1501,8 @@ export interface MRUData {
  * ```
  */
 export interface PluginInitParams {
+  /** Local permission for persistent listeners and background work. */
+  BackgroundAllowed?: boolean
   /** WoxView helpers bundled by supporting Node hosts, including for single-file plugins. */
   /**
    * The public API for interacting with Wox.
@@ -1728,6 +1748,8 @@ export interface ShowToastMsgResult {
 
 /** Runtime services available to a plugin through its initialization parameters. */
 export interface PublicAPI {
+  AcquireKeepAlive: (ctx: Context, option: AcquireKeepAliveOption) => Promise<AcquireKeepAliveResult>
+  ReleaseKeepAlive: (ctx: Context, option: ReleaseKeepAliveOption) => Promise<ReleaseKeepAliveResult>
   /** Subscribe once during init; global settings own registration and cleanup. */
   OnHotkey(ctx: Context, option: OnHotkeyOption): Promise<OnHotkeyResult>
   /** Create a hidden WoxView window and install its event callback before the ready event. */

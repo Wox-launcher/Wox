@@ -19,6 +19,10 @@ import {
   GetThemeColorsResult,
   OSPermissionOption,
   OSPermissionResult,
+  AcquireKeepAliveOption,
+  AcquireKeepAliveResult,
+  ReleaseKeepAliveOption,
+  ReleaseKeepAliveResult,
   RegisterTriggerKeywordOption,
   RegisterTriggerKeywordResult,
   GetTriggerKeywordsOption,
@@ -424,6 +428,14 @@ export class PluginAPI implements PublicAPI {
 
   async GetPluginInfo(ctx: Context, option: GetPluginInfoOption): Promise<GetPluginInfoResult> {
     return (await this.invokeMethod(ctx, "GetPluginInfo", { option: JSON.stringify(option) })) as GetPluginInfoResult
+  }
+
+  async AcquireKeepAlive(ctx: Context, option: AcquireKeepAliveOption): Promise<AcquireKeepAliveResult> {
+    return (await this.invokeMethod(ctx, "AcquireKeepAlive", { option: JSON.stringify(option) })) as AcquireKeepAliveResult
+  }
+
+  async ReleaseKeepAlive(ctx: Context, option: ReleaseKeepAliveOption): Promise<ReleaseKeepAliveResult> {
+    return (await this.invokeMethod(ctx, "ReleaseKeepAlive", { option: JSON.stringify(option) })) as ReleaseKeepAliveResult
   }
 
   async RegisterTriggerKeyword(ctx: Context, option: RegisterTriggerKeywordOption): Promise<RegisterTriggerKeywordResult> {

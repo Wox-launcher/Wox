@@ -265,15 +265,15 @@ func (s *CoreServices) ReleasePluginPreview(sessionID, queryID, ownerID, documen
 	return plugin.GetPluginManager().ReleasePluginPreview(sessionID, queryID, ownerID, documentID)
 }
 
-// ExecuteAction schedules one cached query-result action.
+// ResolveDefaultAction restores a sleeping MRU result in the window that selected it.
+func (s *CoreServices) ResolveDefaultAction(ctx context.Context, sessionID, queryID, resultID string) (plugin.QueryResultUI, string, error) {
+	return plugin.GetPluginManager().ResolveDefaultAction(uiServiceContext(ctx, sessionID), sessionID, queryID, resultID)
+}
+
+// ExecuteAction dispatches one cached query-result action.
 func (s *CoreServices) ExecuteAction(ctx context.Context, sessionID string, queryID string, resultID string, actionID string) error {
 	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
-	util.Go(ctx, "execute typed UI action", func() {
-		if err := plugin.GetPluginManager().ExecuteAction(ctx, sessionID, queryID, resultID, actionID); err != nil {
-			logger.Error(ctx, "failed to execute UI action: "+diagnostic.ErrorKind(err))
-		}
-	})
-	return nil
+	return plugin.GetPluginManager().ExecuteAction(ctx, sessionID, queryID, resultID, actionID)
 }
 
 // SubmitFormAction schedules one cached form action with already-decoded values.

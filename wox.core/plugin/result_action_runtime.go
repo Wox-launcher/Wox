@@ -15,6 +15,7 @@ import (
 )
 
 type registeredResultAction struct {
+	manifest bool
 	RegisterResultActionOption
 	owner    *Instance
 	tailIcon common.WoxImage
@@ -30,6 +31,13 @@ func (a *APIImpl) UnregisterResultAction(ctx context.Context, option UnregisterR
 
 // RegisterResultAction atomically replaces the owner's descriptor and callback together.
 func (m *Manager) RegisterResultAction(ctx context.Context, owner *Instance, option RegisterResultActionOption) RegisterResultActionResult {
+	return m.lifecycle.registerResultAction(ctx, owner, option, false)
+}
+
+func (l *pluginLifecycle) registerResultAction(ctx context.Context, owner *Instance, option RegisterResultActionOption, manifest bool) RegisterResultActionResult {
+	if !manifest && owner != nil && slices.ContainsFunc(owner.Metadata.ResultActions, func(a ManifestResultAction) bool { return a.Id == option.Action.Id }) {
+		return RegisterResultActionResult{ErrMsg: "action ID is declared in manifest"}
+	}
 	if err := ValidateResultActionDescriptor(option.Action); err != nil {
 		return RegisterResultActionResult{ErrMsg: err.Error()}
 	}
@@ -65,8 +73,8 @@ func (m *Manager) RegisterResultAction(ctx context.Context, owner *Instance, opt
 	if owner.pluginToolsStopping {
 		return RegisterResultActionResult{ErrMsg: "plugin is unloading"}
 	}
-	reg := &registeredResultAction{RegisterResultActionOption: option, owner: owner, tailIcon: tailIcon}
-	m.lifecycle.resultActions.Compute(owner, func(old []*registeredResultAction, _ bool) ([]*registeredResultAction, bool) {
+	reg := &registeredResultAction{manifest: manifest, RegisterResultActionOption: option, owner: owner, tailIcon: tailIcon}
+	l.resultActions.Compute(owner, func(old []*registeredResultAction, _ bool) ([]*registeredResultAction, bool) {
 		next := slices.Clone(old)
 		for i, r := range next {
 			if r.Action.Id == reg.Action.Id {
@@ -85,7 +93,7 @@ func (m *Manager) UnregisterResultAction(ctx context.Context, owner *Instance, o
 		return UnregisterResultActionResult{ErrMsg: "invalid result action id"}
 	}
 	m.lifecycle.resultActions.Compute(owner, func(old []*registeredResultAction, _ bool) ([]*registeredResultAction, bool) {
-		next := slices.DeleteFunc(slices.Clone(old), func(r *registeredResultAction) bool { return r.Action.Id == option.Id })
+		next := slices.DeleteFunc(slices.Clone(old), func(r *registeredResultAction) bool { return !r.manifest && r.Action.Id == option.Id })
 		return next, len(next) > 0
 	})
 	return UnregisterResultActionResult{Success: true}
@@ -119,10 +127,13 @@ func (m *Manager) appendInjectedActions(ctx context.Context, source *Instance, q
 		return !strings.EqualFold(owner.Metadata.Id, sourceInfo.PluginId)
 	}) {
 		owner := registrations[0].owner
-		if !owner.pluginToolsCallable() || !actionInjectionAllowed(owner) {
+		if pluginInstanceDisabled(owner) || !actionInjectionAllowed(owner) {
 			continue
 		}
 		for _, reg := range registrations {
+			if !reg.manifest && !owner.pluginToolsCallable() {
+				continue
+			}
 			d := reg.Action
 			payload, ok := matchResultAction(result.Payloads, sourceInfo.PluginId, d.Matcher)
 			if !ok {
@@ -183,6 +194,16 @@ func (m *Manager) appendInjectedActions(ctx context.Context, source *Instance, q
 // cannot call a replacement callback using a subject that matched the previous descriptor.
 func (m *Manager) invokeResultAction(ctx context.Context, reg *registeredResultAction, subject ResultActionContext, values map[string]string) {
 	owner := reg.owner
+	if reg.manifest {
+		if !actionInjectionAllowed(owner) {
+			return
+		}
+		done, err := m.lifecycle.useProcess(ctx, owner)
+		if err != nil {
+			return
+		}
+		defer done()
+	}
 	owner.pluginToolsMu.Lock()
 	ready, err := owner.initStatus()
 	regs, _ := m.lifecycle.resultActions.Load(owner)

@@ -89,3 +89,25 @@ launching plugin processes or changing user settings.
 
 Legacy plugin `Notify` requests and script `notify` actions display a Toast via
 `ShowToastMsg`; they do not replace or depend on the launcher toolbar message.
+
+Each external host accepts one plugin load over its lifetime, including failed
+imports. Core binds inbound calls to the dedicated process and plugin ID.
+An empty standby receives no plugin privileges. Native process groups on Unix
+and Job Objects on Windows define helper cleanup and resource attribution.
+The `scheduled`, `onInvokePluginTool`, `onExecuteResultAction` and
+`onSubmitResultActionForm` requests resolve the public manifest handler on the
+loaded plugin. Core validates declarative metadata before assigning a host.
+
+## Isolated host lifetime
+
+A dispatched action, form submission, toolbar action, hotkey or deep link carries a private
+`TaskCompletionId`. The host acknowledges dispatch after looking up the callback and sends a
+second response when its asynchronous work settles. Core releases the activity on completion
+or disconnect of the dispatch socket, and on interpreter exit. This keeps the RPC deadline independent of the user's task.
+
+On Windows, ordinary helper processes inherit the plugin job. Python adds
+`CREATE_BREAKAWAY_FROM_JOB` to explicit `DETACHED_PROCESS` launches. For Node's asynchronous
+`spawn(..., { detached: true })`, a Windows Node-API module creates the application with breakaway and
+returns its actual PID directly. Node retains its ChildProcess streams and events.
+The build stages the architecture-specific module beside the host. A missing module
+reports an unsupported detached launch while ordinary plugin helpers remain usable.

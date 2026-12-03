@@ -28,14 +28,14 @@ func TestQueryResultToUICopiesTitleTags(t *testing.T) {
 func TestResultBindingRestoreCancellation(t *testing.T) {
 	m := &Manager{}
 	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	instance := &Instance{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
+	instance := &Instance{RuntimeCallbacks: RuntimeCallbacks{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
 		func(context.Context, MRUData) (*QueryResult, error) {
 			close(entered)
 			<-release
 			defer close(finished)
 			return &QueryResult{Title: "late"}, nil
 		},
-	}}
+	}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	defer func() { close(release); <-finished }()
@@ -58,14 +58,14 @@ func TestResultBindingRestoreCancellation(t *testing.T) {
 // TestResultBindingRestoreFiltersEnv preserves the plugin opt-in boundary.
 func TestResultBindingRestoreFiltersEnv(t *testing.T) {
 	m := &Manager{}
-	instance := &Instance{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
+	instance := &Instance{RuntimeCallbacks: RuntimeCallbacks{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
 		func(_ context.Context, data MRUData) (*QueryResult, error) {
 			if data.Env.ActiveBrowserUrl != "" || data.Env.ActiveWindowTitle != "" || data.Env.ActiveWindowPid != 0 {
 				t.Error("undeclared desktop context was exposed")
 			}
 			return &QueryResult{Title: "restored"}, nil
 		},
-	}}
+	}}}
 	result := m.restoreResultBinding(context.Background(), instance, setting.ResultBinding{}, QueryEnv{ActiveBrowserUrl: "private", ActiveWindowTitle: "private", ActiveWindowPid: 123})
 	if result == nil || result.Title != "restored" {
 		t.Fatal("restore failed")
@@ -335,9 +335,9 @@ func TestSharedSystemActionHandlersResolveResultStore(t *testing.T) {
 			Name:     "Test Plugin",
 			Features: []MetadataFeature{{Name: MetadataFeatureMRU}},
 		},
-		MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
+		RuntimeCallbacks: RuntimeCallbacks{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
 			func(context.Context, MRUData) (*QueryResult, error) { return nil, nil },
-		},
+		}},
 	}
 	instance.API = NewAPI(instance)
 

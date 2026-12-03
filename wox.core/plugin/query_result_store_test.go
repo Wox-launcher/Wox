@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"wox/common"
+	"wox/setting"
 	"wox/util"
 
 	"github.com/stretchr/testify/assert"
@@ -16,7 +18,7 @@ func TestClearSessionStateLeavesOnlyDestroyedWindow(t *testing.T) {
 	manager := newManager()
 	left := make(chan context.Context, 2)
 	instance := &Instance{Metadata: Metadata{Id: "session-owner", Name: "Session Owner"},
-		LeavePluginQueryCallbacks: []func(context.Context){func(ctx context.Context) { left <- ctx }}}
+		RuntimeCallbacks: RuntimeCallbacks{LeavePluginQueryCallbacks: []func(context.Context){func(ctx context.Context) { left <- ctx }}}}
 	manager.lifecycle.appendPluginInstance(instance)
 	for _, session := range []string{"first", "second"} {
 		manager.presentation.sessionPluginQueries.Store(session, &sessionPluginQueryState{PluginId: instance.Metadata.Id, QueryId: "query-" + session})
@@ -124,4 +126,56 @@ func TestTrimHiddenSessionQueryCacheKeepsNewest(t *testing.T) {
 	if sessionQueries.Len() != 1 {
 		t.Fatalf("second hide trim changed the kept query set, len=%d", sessionQueries.Len())
 	}
+}
+
+type resultSessionUI struct {
+	common.UI
+	visible bool
+}
+
+func (ui resultSessionUI) IsVisible(context.Context) bool    { return ui.visible }
+func (resultSessionUI) IsPrimarySession(session string) bool { return session == "primary" }
+
+// Continue pins only interpreters owning callbacks in the retained query, including pushed rows.
+func TestHiddenContinuePinsLatestLiveResults(t *testing.T) {
+	ctx := context.Background()
+	m := newManager()
+	m.AttachUI(resultSessionUI{})
+	q := Query{SessionId: "hidden", Id: "latest"}
+	i := &Instance{Metadata: Metadata{Id: "producer"}, process: &processLifecycle{}}
+	i.setImplementation(lifecycleTestPlugin{})
+	m.BeginSessionQuery(q.SessionId, q.Id)
+	m.resultStore.startQuery(ctx, q)
+	m.resultStore.storeResult(ctx, i, q, QueryLayout{}, QueryResult{Id: "pushed", producer: i.implementationSlot()}, "", aliasMatchNone)
+	static := &Instance{Metadata: Metadata{Id: "static"}, process: &processLifecycle{}}
+	m.resultStore.storeResult(ctx, static, q, QueryLayout{}, QueryResult{Id: "mru", restoreItem: &setting.MRUItem{}}, "", aliasMatchNone)
+	// A late older pipeline can start after the launcher has already selected its latest query.
+	old := Query{Id: "late-old", SessionId: q.SessionId}
+	m.resultStore.startQuery(ctx, old)
+	m.TrimHiddenSessionQueryCache(ctx, q.SessionId)
+	require.Equal(t, map[string]bool{"producer": true}, m.pinnedProcessOwners(ctx, setting.LaunchModeContinue))
+	require.Empty(t, m.pinnedProcessOwners(ctx, setting.LaunchModeFresh))
+	require.Equal(t, map[string][]ProcessPinReason{"producer": {ProcessPinRetainedQuery}}, m.pinnedProcessReasons(ctx, setting.LaunchModeContinue))
+	m.AttachUI(resultSessionUI{visible: true})
+	require.Equal(t, map[string][]ProcessPinReason{"producer": {ProcessPinVisibleQuery}}, m.pinnedProcessReasons(ctx, setting.LaunchModeFresh))
+	m.AttachUI(resultSessionUI{})
+	i.setImplementation(lifecycleTestPlugin{})
+	require.Empty(t, m.pinnedProcessOwners(ctx, setting.LaunchModeContinue))
+}
+
+func TestContinueSelectionProcessOwners(t *testing.T) {
+	ctx := context.Background()
+	m := newManager()
+	for _, session := range []string{"primary", "secondary"} {
+		q := Query{Id: "selection", SessionId: session, Type: QueryTypeSelection}
+		i := &Instance{Metadata: Metadata{Id: session}, process: &processLifecycle{}}
+		i.setImplementation(lifecycleTestPlugin{})
+		m.BeginSessionQuery(session, q.Id)
+		m.resultStore.startQuery(ctx, q)
+		m.resultStore.storeResult(ctx, i, q, QueryLayout{}, QueryResult{Id: "row", producer: i.implementationSlot()}, "", aliasMatchNone)
+	}
+	m.AttachUI(resultSessionUI{visible: true})
+	require.Equal(t, map[string]bool{"primary": true, "secondary": true}, m.pinnedProcessOwners(ctx, setting.LaunchModeContinue))
+	m.AttachUI(resultSessionUI{})
+	require.Equal(t, map[string]bool{"secondary": true}, m.pinnedProcessOwners(ctx, setting.LaunchModeContinue))
 }

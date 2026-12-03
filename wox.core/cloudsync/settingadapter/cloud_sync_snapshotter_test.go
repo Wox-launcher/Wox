@@ -19,7 +19,9 @@ func TestCollectLocalSnapshotOplogsKeepsOnlyCommonAndCurrentPlatformSettings(t *
 	currentPlatform := util.GetCurrentPlatform()
 	otherPlatform := snapshotterTestOtherPlatform()
 	db := database.GetDB()
+	policyKey := setting.PluginProcessPolicyPrefix + "fixture"
 	rows := []database.WoxSetting{
+		{Key: policyKey, Value: "local"},
 		{Key: "ThemeId", Value: "dark"},
 		{Key: setting.PlatformSettingKey("MainHotkey", currentPlatform), Value: "current-hotkey"},
 		{Key: setting.PlatformSettingKey("MainHotkey", otherPlatform), Value: "other-hotkey"},
@@ -43,6 +45,18 @@ func TestCollectLocalSnapshotOplogsKeepsOnlyCommonAndCurrentPlatformSettings(t *
 	}
 
 	woxKeys := snapshotterTestOplogKeys(oplogs, cloudsync.EntityWoxSetting, "")
+	if slices.Contains(woxKeys, policyKey) {
+		t.Fatal("snapshot exported local plugin policy")
+	}
+	for _, op := range []string{cloudsync.OpUpsert, cloudsync.OpDelete} {
+		if err := NewLocalSettingApplier().ApplyWoxSetting(ctx, policyKey, op, "remote"); err != nil {
+			t.Fatal(err)
+		}
+		var policy database.WoxSetting
+		if err := db.Where("key = ?", policyKey).First(&policy).Error; err != nil || policy.Value != "local" {
+			t.Fatalf("remote %s changed local policy: %v, %v", op, policy, err)
+		}
+	}
 	if !slices.Contains(woxKeys, "ThemeId") {
 		t.Fatalf("wox keys = %#v, want ThemeId", woxKeys)
 	}

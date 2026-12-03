@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"wox/util/diagnostic"
 
 	"wox/network"
@@ -175,7 +176,8 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 			}
 			continue
 		}
-		if wait {
+		_, pooled := host.(*ProcessPool)
+		if wait || pooled {
 			hasPending := false
 			for _, metadata := range metaDataList {
 				if strings.EqualFold(metadata.Runtime, string(host.GetRuntime(ctx))) {
@@ -199,7 +201,7 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 					util.GetLogger().Error(newCtx, fmt.Sprintf("plugin startup failed: runtime=%s error=%s", host.GetRuntime(newCtx), diagnostic.ErrorKind(err)))
 				}
 			}
-			if !host.IsStarted(newCtx) {
+			if !pooled && !host.IsStarted(newCtx) {
 				if err := host.Start(newCtx); err != nil {
 					recordError(err)
 					return
@@ -213,6 +215,13 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 					recordError(err)
 				}
 			}
+			if pool, ok := host.(*ProcessPool); ok {
+				l.offlineLifecycle.RLock()
+				if !l.stopping.Load() && !network.IsOffline() {
+					l.maintainStandby(newCtx, pool, true, time.Now())
+				}
+				l.offlineLifecycle.RUnlock()
+			}
 		})
 	}
 	if wait {
@@ -220,6 +229,10 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 		return errors.Join(loadErrors...)
 	}
 
+	util.Go(ctx, "review pending plugin processes", func() {
+		pending.Wait()
+		GetPluginManager().reviewPendingProcesses(context.WithoutCancel(ctx))
+	})
 	return nil
 }
 
@@ -232,6 +245,9 @@ func (l *pluginLifecycle) loadHostPlugin(ctx context.Context, host Host, metadat
 func (l *pluginLifecycle) loadHostPluginLocked(ctx context.Context, host Host, metadata Metadata) error {
 	l.offlineLifecycle.RLock()
 	defer l.offlineLifecycle.RUnlock()
+	if l.stopping.Load() {
+		return context.Canceled
+	}
 	// Installs and reloads must not bypass the startup-only troubleshooting mode.
 	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
 		return err
@@ -253,6 +269,9 @@ func (l *pluginLifecycle) loadHostPluginLocked(ctx context.Context, host Host, m
 		return nil
 	}
 
+	if pool, ok := host.(*ProcessPool); ok {
+		return l.registerProcessPlugin(ctx, pool, metadata, false)
+	}
 	loadStartTimestamp := util.GetSystemTimestamp()
 	plugin, loadErr := host.LoadPlugin(ctx, metadata, metadata.Directory)
 	if loadErr != nil {
@@ -406,13 +425,14 @@ func (l *pluginLifecycle) initPluginLocked(ctx context.Context, instance *Instan
 // runPluginInit preserves the legacy Plugin contract while exposing host errors.
 func runPluginInit(ctx context.Context, instance *Instance) error {
 	params := InitParams{
-		API:             instance.API,
-		PluginDirectory: instance.PluginDirectory,
-		ConvertIcon:     instance.ConvertIcon,
+		BackgroundAllowed: instance.backgroundAllowed(),
+		API:               instance.API,
+		PluginDirectory:   instance.PluginDirectory,
+		ConvertIcon:       instance.ConvertIcon,
 	}
-	if initer, ok := instance.Plugin.(FallibleInit); ok {
+	if initer, ok := instance.Implementation().(FallibleInit); ok {
 		return initer.InitWithError(ctx, params)
 	}
-	instance.Plugin.Init(ctx, params)
+	instance.Implementation().Init(ctx, params)
 	return nil
 }

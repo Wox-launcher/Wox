@@ -14,6 +14,7 @@ import (
 	"wox/setting"
 	"wox/util"
 	"wox/util/diagnostic"
+	"wox/util/processmemory"
 	"wox/util/shell"
 
 	"github.com/Masterminds/semver/v3"
@@ -22,14 +23,20 @@ import (
 const nodejsInstallUrl = "https://nodejs.org/"
 
 func init() {
+	plugin.AllHosts = append(plugin.AllHosts, plugin.NewProcessPool(newNodejsHost))
+	plugin.ResolveNodePath = (&NodejsHost{}).resolveNodejsPath
+}
+
+func newNodejsHost() plugin.Host {
 	host := &NodejsHost{}
 	host.websocketHost = &WebsocketHost{
 		host:       host,
 		requestMap: util.NewHashMap[string, chan JsonRpcResponse](),
 	}
-	plugin.AllHosts = append(plugin.AllHosts, host)
-	plugin.ResolveNodePath = host.resolveNodejsPath
+	return host
 }
+
+var nodejsPaths = interpreterPathCache{gate: make(chan struct{}, 1)}
 
 type NodejsHost struct {
 	websocketHost *WebsocketHost
@@ -46,7 +53,7 @@ func (n *NodejsHost) GetRuntime(ctx context.Context) plugin.Runtime {
 }
 
 func (n *NodejsHost) Start(ctx context.Context) error {
-	nodePath, nodeErr := n.resolveNodejsPath(ctx)
+	nodePath, nodeErr := nodejsPaths.resolve(ctx, setting.GetSettingManager().GetWoxSetting(ctx).CustomNodejsPath.Get(), n.resolveNodejsPath)
 	if nodeErr != nil {
 		return nodeErr
 	}
@@ -265,7 +272,7 @@ func collectNodejsPaths() []string {
 }
 
 func getNodejsExecutableVersion(ctx context.Context, nodePath string) (*semver.Version, error) {
-	versionOriginal, versionErr := shell.RunOutput(nodePath, "-v")
+	versionOriginal, versionErr := shell.BuildCommandContext(ctx, nodePath, nil, "-v").CombinedOutput()
 	if versionErr != nil {
 		return nil, versionErr
 	}
@@ -419,4 +426,8 @@ func collectMisePaths(tool string) []string {
 	}
 	// Keep alias paths intact so mise link entries continue to follow package-manager upgrades.
 	return util.CollectExecutables(filepath.Join(dataDir, "installs", tool), binaries, nil)
+}
+
+func (n *NodejsHost) ProcessMembers() ([]processmemory.DescendantProcess, error) {
+	return n.websocketHost.ProcessMembers()
 }

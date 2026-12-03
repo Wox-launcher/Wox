@@ -85,7 +85,7 @@ func (m *Manager) requestedQueryVariables() []string {
 		if instance == nil || pluginInstanceDisabled(instance) {
 			continue
 		}
-		if provider, ok := instance.Plugin.(interface{ RequestedQueryVariables() []QueryVariable }); ok {
+		if provider, ok := instance.Implementation().(interface{ RequestedQueryVariables() []QueryVariable }); ok {
 			for _, variable := range provider.RequestedQueryVariables() {
 				if !isSelectionQueryVariable(variable) && !slices.Contains(variables, variable) {
 					variables = append(variables, variable)

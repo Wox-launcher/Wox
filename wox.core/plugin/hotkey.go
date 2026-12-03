@@ -83,11 +83,13 @@ func SetHotkeyBindingApplier(apply HotkeyBindingApplier) {
 
 // hotkeySubscription owns one init cycle, immutable binding definitions and event delivery.
 type hotkeySubscription struct {
-	mu       sync.Mutex
-	callback func(context.Context, HotkeyEvent)
-	enabled  bool
-	closed   bool
-	bindings []*pluginHotkeyBinding
+	managed         bool
+	runtimeCallback func(context.Context, HotkeyEvent)
+	mu              sync.Mutex
+	callback        func(context.Context, HotkeyEvent)
+	enabled         bool
+	closed          bool
+	bindings        []*pluginHotkeyBinding
 }
 type pluginHotkeyBinding struct {
 	event        HotkeyEvent
@@ -102,6 +104,57 @@ type pluginHotkeyBinding struct {
 	done         chan struct{}
 }
 
+// armProcessHotkeys installs static global bindings while the plugin sleeps. A press waits
+// for Init to supply its callback before forwarding the original activation.
+func (i *Instance) armProcessHotkeys(ctx context.Context) {
+	api, ok := i.API.(*APIImpl)
+	if !ok || i.Setting == nil {
+		return
+	}
+	hasBinding := slices.ContainsFunc(i.Metadata.SettingDefinitions, func(item definition.PluginSettingDefinitionItem) bool {
+		return item.Value != nil && api.isGlobalHotkeySetting(item.Value.GetKey())
+	})
+	if !hasBinding {
+		return
+	}
+	api.hotkeyMu.Lock()
+	defer api.hotkeyMu.Unlock()
+	if api.hotkeys != nil {
+		return
+	}
+	// Keep the sleeping subscription editable even if its initial binding conflicts.
+	sub := &hotkeySubscription{managed: true, enabled: true}
+	sub.callback = func(c context.Context, event HotkeyEvent) {
+		done, err := GetPluginManager().UsePluginProcess(c, i)
+		if err != nil {
+			return
+		}
+		defer done()
+		// Recovery can install a fresh subscription while this press is waking the interpreter.
+		api.hotkeyMu.Lock()
+		current := api.hotkeys
+		api.hotkeyMu.Unlock()
+		if current == nil {
+			return
+		}
+		current.mu.Lock()
+		callback := current.callback
+		if current.managed {
+			callback = current.runtimeCallback
+		}
+		closed := current.closed
+		current.mu.Unlock()
+		if !closed && callback != nil {
+			callback(c, event)
+		}
+	}
+	api.hotkeysStopped = false
+	api.hotkeys = sub
+	if err := api.applyHotkeys(ctx, nil, nil); err != nil {
+		util.GetLogger().Warn(ctx, "register sleeping plugin hotkeys: "+err.Error())
+	}
+}
+
 // OnHotkey subscribes once per init cycle; global settings become live only after successful Init.
 func (a *APIImpl) OnHotkey(ctx context.Context, option OnHotkeyOption) OnHotkeyResult {
 	if a.pluginInstance == nil || option.Callback == nil {
@@ -111,6 +164,15 @@ func (a *APIImpl) OnHotkey(ctx context.Context, option OnHotkeyOption) OnHotkeyR
 	defer a.hotkeyMu.Unlock()
 	if a.hotkeysStopped {
 		return OnHotkeyResult{ErrMsg: "plugin is stopped"}
+	}
+	if sub := a.hotkeys; sub != nil && sub.managed {
+		sub.mu.Lock()
+		defer sub.mu.Unlock()
+		if sub.runtimeCallback != nil {
+			return OnHotkeyResult{ErrMsg: "OnHotkey is already subscribed"}
+		}
+		sub.runtimeCallback = option.Callback
+		return OnHotkeyResult{Success: true}
 	}
 	if a.hotkeys != nil {
 		return OnHotkeyResult{ErrMsg: "OnHotkey is already subscribed"}

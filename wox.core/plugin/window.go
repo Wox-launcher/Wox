@@ -223,6 +223,10 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 	// The queue keeps callbacks off the UI thread and coalesces producer-marked changes.
 	events := newWindowEventQueue()
 	done := make(chan struct{})
+	releaseProcess := a.pluginInstance.TrackProcessActivity()
+	if releaseProcess == nil {
+		return CreateWindowResult{WindowResult: windowResult(errors.New("plugin is stopping"))}
+	}
 	var closedEvent WindowEvent
 	var stop sync.Once
 	var overflow atomic.Bool
@@ -230,6 +234,7 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 		event.WindowID = w.ID
 		if event.Type == WindowEventClosed {
 			events.close()
+			releaseProcess()
 			a.windows.Delete(w.ID)
 			stop.Do(func() { closedEvent = event; close(done) })
 			return
@@ -244,6 +249,7 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 	option.DataFolder, _ = util.GetLocation().GetPluginDataDirectory(a.pluginInstance.Metadata.Id)
 	driver, err := factory(w.ID, option, emit, func(text string) string { return a.GetTranslation(translationContext, text) })
 	if err != nil {
+		releaseProcess()
 		if option.Release != nil {
 			option.Release()
 		}

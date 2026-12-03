@@ -511,6 +511,7 @@ func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginMan
 	reloadSettingPlugins(ctx)
 	if syncInstall {
 		s.logInstalledPluginUpsert(ctx, manifest)
+		util.Go(ctx, "review installed plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
 	}
 	return nil
 }
@@ -612,6 +613,7 @@ func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath strin
 		return err
 	}
 	reloadSettingPlugins(ctx)
+	util.Go(ctx, "review local plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
 	return nil
 }
 
@@ -732,9 +734,11 @@ func (s *Store) uninstallLocked(ctx context.Context, plugin *Instance, skipClean
 				plugin.Host.Stop(ctx)
 				reportProgress("plugin_uninstall_progress_retrying_removal")
 				removeErr = moveToTrashWithRetry(ctx, plugin.PluginDirectory)
-				restartErr := GetPluginManager().RestartHostForRuntime(ctx, runtime, []string{plugin.Metadata.Id}, progressCallback)
-				if restartErr != nil {
-					logger.Error(ctx, fmt.Sprintf("host restart during plugin uninstall failed: %s", diagnostic.ErrorKind(restartErr)))
+				if plugin.process == nil {
+					restartErr := GetPluginManager().RestartHostForRuntime(ctx, runtime, []string{plugin.Metadata.Id}, progressCallback)
+					if restartErr != nil {
+						logger.Error(ctx, fmt.Sprintf("host restart during plugin uninstall failed: %s", diagnostic.ErrorKind(restartErr)))
+					}
 				}
 			}
 			if removeErr != nil {
@@ -770,6 +774,11 @@ func (s *Store) uninstallLocked(ctx context.Context, plugin *Instance, skipClean
 	if !pluginAlreadyUnloaded {
 		reportProgress("plugin_uninstall_progress_unloading")
 		GetPluginManager().UnloadPlugin(ctx, plugin)
+	}
+	if !preserveCache && plugin.process != nil {
+		if err := plugin.process.policy.DeleteLocal(); err != nil {
+			return err
+		}
 	}
 	reloadSettingPlugins(ctx)
 

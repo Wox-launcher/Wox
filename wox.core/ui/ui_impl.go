@@ -336,10 +336,16 @@ func (u *uiImpl) IsVisible(ctx context.Context) bool {
 	return u.isVisible
 }
 
-// hasAnyVisibleSession reports whether any primary or secondary UI session is
+func (u *uiImpl) IsPrimarySession(sessionID string) bool {
+	u.sessionMu.RLock()
+	defer u.sessionMu.RUnlock()
+	return sessionID == "" || sessionID == u.primarySessionID
+}
+
+// HasAnyVisibleSession reports whether any primary or secondary UI session is
 // currently marked visible. Used for process-wide cleanup that must wait until
 // every window is gone, not just the primary launcher.
-func (u *uiImpl) hasAnyVisibleSession() bool {
+func (u *uiImpl) HasAnyVisibleSession() bool {
 	u.sessionMu.RLock()
 	defer u.sessionMu.RUnlock()
 	if u.isVisible {

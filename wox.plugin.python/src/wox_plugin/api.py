@@ -37,6 +37,12 @@ from .models.drag_out import (
     DragOutListenOption,
     DragOutListenResult,
 )
+from .models.lifecycle import (
+    AcquireKeepAliveOption,
+    AcquireKeepAliveResult,
+    ReleaseKeepAliveOption,
+    ReleaseKeepAliveResult,
+)
 from .models.trigger_keyword import (
     GetTriggerKeywordsOption,
     GetTriggerKeywordsResult,
@@ -734,6 +740,10 @@ class PublicAPI(Protocol):
     async def get_plugin_info(self, ctx: Context, option: GetPluginInfoOption) -> GetPluginInfoResult:
         """Look up a local plugin by ID without starting its runtime."""
         ...
+
+    async def acquire_keep_alive(self, ctx: Context, option: AcquireKeepAliveOption) -> AcquireKeepAliveResult: ...
+
+    async def release_keep_alive(self, ctx: Context, option: ReleaseKeepAliveOption) -> ReleaseKeepAliveResult: ...
 
     async def register_trigger_keyword(self, ctx: Context, option: RegisterTriggerKeywordOption) -> RegisterTriggerKeywordResult:
         """Register or update this plugin's trigger; invalid or occupied keywords fail."""

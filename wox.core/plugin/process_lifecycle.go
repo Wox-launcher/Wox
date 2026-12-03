@@ -1,0 +1,494 @@
+package plugin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"wox/database"
+	"wox/network"
+	"wox/setting"
+	"wox/util"
+
+	"github.com/google/uuid"
+)
+
+var errWildcardDisabled = errors.New("wildcard query disabled")
+
+// pluginIdleTimeout is the default; users change it with the PluginIdleExitSeconds setting.
+const pluginIdleTimeout = time.Duration(setting.DefaultPluginIdleExitSeconds) * time.Second
+
+// pluginIdleTimeoutDuration resolves the user's idle-exit setting and falls back to the default
+// when the setting manager is not available (for example in isolated tests).
+func pluginIdleTimeoutDuration(ctx context.Context) (timeout time.Duration) {
+	timeout = pluginIdleTimeout
+	defer func() { _ = recover() }()
+	if ws := setting.GetSettingManager().GetWoxSetting(ctx); ws != nil && ws.PluginIdleExitSeconds != nil {
+		timeout = time.Duration(setting.NormalizePluginIdleExitSeconds(ws.PluginIdleExitSeconds.Get())) * time.Second
+	}
+	return timeout
+}
+
+type LifecycleMode string
+
+const (
+	LifecycleOnDemand   LifecycleMode = "on_demand"
+	LifecycleScheduled  LifecycleMode = "scheduled"
+	LifecycleBackground LifecycleMode = "background"
+)
+
+type LifecycleDeclaration struct {
+	Mode            LifecycleMode
+	Reason          string
+	IntervalSeconds int
+	Handler         string
+}
+
+// ProcessPolicy is stored in Core's local settings namespace, outside plugin-writable settings.
+type ProcessPolicy struct {
+	Background bool
+	Scheduled  bool
+	// ReviewPending marks installed plugins that should appear in the one-time upgrade prompt.
+	ReviewPending bool
+}
+
+type processLifecycle struct {
+	implementation                 atomic.Pointer[Plugin]
+	sample                         atomic.Pointer[processSample]
+	starting, scheduled, suspended atomic.Bool
+	policy                         *setting.WoxSettingValue[ProcessPolicy]
+	transition                     sync.Mutex
+	leases                         *util.HashMap[string, string]
+	userTasks                      int
+	generation                     uint64
+	mu                             sync.Mutex
+	active                         int
+	closing                        bool
+	idleSince                      time.Time
+	manualStop                     atomic.Bool
+	nextRun                        time.Time
+	runningSchedule                bool
+	crashes                        []time.Time
+	retryAt                        time.Time
+}
+
+func newProcessLifecycle(id string) *processLifecycle {
+	return &processLifecycle{
+		policy: setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(database.GetDB()), setting.PluginProcessPolicyPrefix+strings.ToLower(id), ProcessPolicy{}),
+		leases: util.NewHashMap[string, string](), idleSince: time.Now(),
+	}
+}
+
+func (i *Instance) backgroundAllowed() bool {
+	if i.process == nil {
+		return true
+	}
+	// Plugins without a lifecycle declaration are on-demand until the user grants background operation.
+	return i.process.policy.Get().Background
+}
+
+// TrackProcessActivity pauses idle expiry until the last outstanding operation returns.
+func (i *Instance) TrackProcessActivity() func() {
+	return i.trackActivity(false)
+}
+
+// trackActivity closes admission atomically with idle shutdown. Releases from a stopped
+// interpreter cannot decrement counters or refresh the idle clock of its replacement.
+func (i *Instance) trackActivity(userTask bool) func() {
+	p := i.process
+	if p == nil {
+		return func() {}
+	}
+	p.mu.Lock()
+	if p.closing {
+		p.mu.Unlock()
+		return nil
+	}
+	generation := p.generation
+	p.active++
+	if userTask {
+		p.userTasks++
+	}
+	p.mu.Unlock()
+	return sync.OnceFunc(func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.generation == generation {
+			p.active--
+			if userTask {
+				p.userTasks--
+			}
+			p.idleSince = time.Now()
+		}
+	})
+}
+
+// useProcess wakes only the addressed instance. Admission and idle exit share the transition lock.
+func (l *pluginLifecycle) useProcess(ctx context.Context, i *Instance) (func(), error) {
+	return l.admitProcess(ctx, i, true)
+}
+
+// admitProcess rechecks permission under the transition lock for queued wildcard queries.
+func (l *pluginLifecycle) admitProcess(ctx context.Context, i *Instance, explicit bool) (func(), error) {
+	if i.process == nil {
+		return func() {}, nil
+	}
+	l.offlineLifecycle.RLock()
+	defer l.offlineLifecycle.RUnlock()
+	p := i.process
+	p.transition.Lock()
+	defer p.transition.Unlock()
+	if l.stopping.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
+		return nil, fmt.Errorf("plugin is unavailable")
+	}
+	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+		return nil, err
+	}
+	if !explicit && (p.manualStop.Load() || !i.backgroundAllowed()) {
+		return nil, errWildcardDisabled
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if i.RuntimeLoaded && !i.Host.IsStarted(ctx) {
+		l.deactivatePluginLocked(ctx, i)
+		if !i.backgroundAllowed() {
+			i.armProcessHotkeys(ctx)
+		}
+	}
+	p.manualStop.Store(false)
+	p.suspended.Store(false)
+	// A new keystroke may cancel this query while the next one needs the same interpreter.
+	startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if l.stopCtx != nil {
+		detach := context.AfterFunc(l.stopCtx, cancel)
+		defer detach()
+	}
+	if err := l.activatePluginOnline(startCtx, i); err != nil {
+		if !l.stopping.Load() && !pluginInstanceDisabled(i) && !network.IsOffline() {
+			i.armProcessHotkeys(startCtx)
+		}
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return i.TrackProcessActivity(), nil
+}
+
+func (m *Manager) UsePluginProcess(ctx context.Context, i *Instance) (func(), error) {
+	return m.lifecycle.useProcess(ctx, i)
+}
+
+func (m *Metadata) ValidateLifecycle() error {
+	seen := map[string]bool{}
+	for _, t := range m.PluginTools {
+		if !manifestHandlerName.MatchString(t.Handler) || seen[t.Name] {
+			return fmt.Errorf("invalid or duplicate manifest tool %s", t.Name)
+		}
+		seen[t.Name] = true
+		if e := validatePluginToolName(t.Name); e != nil {
+			return fmt.Errorf("%s", e.Message)
+		}
+		if e := validatePluginToolDescription(t.Description); e != nil {
+			return fmt.Errorf("%s", e.Message)
+		}
+		if _, e := compilePluginToolSchema(t.InputSchema, true); e != nil {
+			return fmt.Errorf("%s", e.Message)
+		}
+		if _, e := compilePluginToolSchema(t.OutputSchema, false); e != nil {
+			return fmt.Errorf("%s", e.Message)
+		}
+	}
+	clear(seen)
+	for _, a := range m.ResultActions {
+		if !manifestHandlerName.MatchString(a.Handler) || seen[a.Id] {
+			return fmt.Errorf("invalid or duplicate manifest action %s", a.Id)
+		}
+		seen[a.Id] = true
+		if e := ValidateResultActionDescriptor(a.ResultActionDescriptor); e != nil {
+			return e
+		}
+	}
+	if m.Lifecycle == nil {
+		return nil
+	}
+	d := m.Lifecycle
+	switch d.Mode {
+	case LifecycleOnDemand:
+		return nil
+	case LifecycleBackground:
+		if strings.TrimSpace(d.Reason) == "" {
+			return fmt.Errorf("background lifecycle requires Reason")
+		}
+	case LifecycleScheduled:
+		if d.IntervalSeconds < 60 || !manifestHandlerName.MatchString(d.Handler) || strings.TrimSpace(d.Reason) == "" {
+			return fmt.Errorf("scheduled lifecycle requires Reason, Handler and IntervalSeconds >= 60")
+		}
+	default:
+		return fmt.Errorf("unknown lifecycle mode %q", d.Mode)
+	}
+	return nil
+}
+
+type AcquireKeepAliveOption struct{ Reason, LeaseID, Key string }
+type AcquireKeepAliveResult struct {
+	Success         bool
+	LeaseID, ErrMsg string
+}
+type ReleaseKeepAliveOption struct{ LeaseID string }
+type ReleaseKeepAliveResult struct {
+	Success bool
+	ErrMsg  string
+}
+
+// TrackUserTask admits leases only from the context of an interactive host callback.
+func (i *Instance) TrackUserTask() func() {
+	return i.trackActivity(true)
+}
+
+// AcquireKeepAlive binds an idempotent task lease to the current plugin process.
+func (a *APIImpl) AcquireKeepAlive(ctx context.Context, option AcquireKeepAliveOption) AcquireKeepAliveResult {
+	p := a.pluginInstance.process
+	if p == nil || strings.TrimSpace(option.Reason) == "" {
+		return AcquireKeepAliveResult{ErrMsg: "a running external plugin and a reason are required"}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.userTasks == 0 || p.implementation.Load() == nil || p.closing {
+		return AcquireKeepAliveResult{ErrMsg: "keep-alive requires an active user task"}
+	}
+	id := strings.TrimSpace(option.LeaseID)
+	if id == "" {
+		id = strings.TrimSpace(option.Key)
+	}
+	if id == "" {
+		id = uuid.NewString()
+	}
+	p.leases.Store(id, strings.TrimSpace(option.Reason))
+	return AcquireKeepAliveResult{Success: true, LeaseID: id}
+}
+
+// ReleaseKeepAlive restarts the idle countdown when the last lease is released.
+func (a *APIImpl) ReleaseKeepAlive(ctx context.Context, option ReleaseKeepAliveOption) ReleaseKeepAliveResult {
+	option.LeaseID = strings.TrimSpace(option.LeaseID)
+	p := a.pluginInstance.process
+	if p == nil || option.LeaseID == "" {
+		return ReleaseKeepAliveResult{ErrMsg: "a lease ID is required"}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.leases.Delete(option.LeaseID)
+	p.idleSince = time.Now()
+	return ReleaseKeepAliveResult{Success: true}
+}
+
+// recordBackgroundFailure counts failed initializations and unexpected exits against the same retry budget.
+func (i *Instance) recordBackgroundFailure(ctx context.Context, now time.Time) {
+	p := i.process
+	p.crashes = slices.DeleteFunc(p.crashes, func(t time.Time) bool { return now.Sub(t) > 5*time.Minute })
+	p.crashes = append(p.crashes, now)
+	p.retryAt = now.Add(time.Second << min(len(p.crashes), 6))
+	if len(p.crashes) >= 3 {
+		p.manualStop.Store(true)
+		p.suspended.Store(true)
+		i.processAlert(ctx, "ui_plugin_process_crash_loop")
+		i.API.Log(ctx, LogLevelWarning, "plugin suspended after repeated crashes")
+	}
+}
+
+// maintainProcess reconciles a single plugin independently of other instances of its runtime.
+func (l *pluginLifecycle) maintainProcess(ctx context.Context, i *Instance, visible bool, now time.Time) {
+	p := i.process
+	if !p.transition.TryLock() {
+		return
+	}
+	defer p.transition.Unlock()
+	if l.stopping.Load() || l.GetPluginInstanceById(i.Metadata.Id) != i || pluginInstanceDisabled(i) || p.manualStop.Load() {
+		return
+	}
+	if i.RuntimeLoaded && !i.Host.IsStarted(ctx) {
+		l.deactivatePluginLocked(ctx, i)
+		if i.backgroundAllowed() {
+			i.recordBackgroundFailure(ctx, now)
+		} else {
+			i.armProcessHotkeys(ctx)
+		}
+		return
+	}
+	if i.RuntimeLoaded {
+		i.sampleResources(ctx, now)
+	}
+	if d := i.Metadata.Lifecycle; d != nil && d.Mode == LifecycleScheduled && p.policy.Get().Scheduled {
+		if p.nextRun.IsZero() {
+			p.nextRun = now.Add(time.Duration(d.IntervalSeconds) * time.Second)
+		}
+		if !p.runningSchedule && !now.Before(p.nextRun) {
+			p.runningSchedule = true
+			p.scheduled.Store(true)
+			p.nextRun = now.Add(time.Duration(d.IntervalSeconds) * time.Second)
+			util.Go(ctx, "scheduled plugin", func() {
+				runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+				defer cancel()
+				l.runScheduled(runCtx, i, *d)
+			})
+		}
+		if p.runningSchedule {
+			return
+		}
+	}
+	if i.backgroundAllowed() {
+		if !i.RuntimeLoaded && !now.Before(p.retryAt) {
+			if err := l.activatePluginOnline(ctx, i); err != nil {
+				i.recordBackgroundFailure(ctx, now)
+			}
+		}
+		return
+	}
+	if !i.RuntimeLoaded {
+		return
+	}
+	p.mu.Lock()
+	if visible || p.active > 0 || p.leases.Len() > 0 {
+		p.idleSince = now
+	}
+	idle := !visible && p.active == 0 && p.leases.Len() == 0 && now.Sub(p.idleSince) >= pluginIdleTimeoutDuration(ctx)
+	if idle {
+		p.closing = true
+	}
+	p.mu.Unlock()
+	if idle {
+		l.deactivatePluginLocked(ctx, i)
+		i.armProcessHotkeys(ctx)
+	}
+}
+
+// registerProcessPlugin publishes metadata and settings before any plugin RPC can arrive.
+func (l *pluginLifecycle) registerProcessPlugin(ctx context.Context, pool *ProcessPool, m Metadata, offline bool) error {
+	settings, err := setting.GetSettingManager().LoadPluginSetting(ctx, m.Id, m.SettingDefinitions.ToMap())
+	if err != nil {
+		return err
+	}
+	i := &Instance{Metadata: m, PluginDirectory: m.Directory, IsDevPlugin: m.IsDev, DevPluginDirectory: m.DevPluginDirectory, Setting: settings, process: newProcessLifecycle(m.Id), Host: &dedicatedHost{ProcessPool: pool, id: m.Id}}
+	i.API = NewAPI(i)
+	i.process.transition.Lock()
+	defer i.process.transition.Unlock()
+	i.beginInitCycle()
+	if err := l.indexProcessManifest(ctx, i); err != nil {
+		l.resultActions.Delete(i)
+		return err
+	}
+	if !l.appendPluginInstance(i) {
+		l.resultActions.Delete(i)
+		return nil
+	}
+	if offline || settings.Disabled.Get() || !i.backgroundAllowed() {
+		if !offline && !settings.Disabled.Get() {
+			i.armProcessHotkeys(ctx)
+		}
+		i.finishInit(false, nil)
+		return nil
+	}
+	if err := l.activatePluginOnline(ctx, i); err != nil {
+		i.finishInit(false, err)
+		i.recordBackgroundFailure(ctx, time.Now())
+		return err
+	}
+	return nil
+}
+
+// maintainStandby avoids keeping unused interpreters resident while the launcher is hidden.
+func (l *pluginLifecycle) maintainStandby(ctx context.Context, pool *ProcessPool, visible bool, now time.Time) {
+	pool.mu.Lock()
+	if !visible {
+		if pool.hiddenSince.IsZero() {
+			pool.hiddenSince = now
+		}
+		if !pool.reclaimed && now.Sub(pool.hiddenSince) >= pluginIdleTimeoutDuration(ctx) {
+			pool.reclaimed = true
+			host, _ := pool.releaseStandbyLocked()
+			pool.mu.Unlock()
+			if host != nil {
+				host.Stop(ctx)
+			}
+			return
+		}
+		pool.mu.Unlock()
+		return
+	}
+	pool.hiddenSince = time.Time{}
+	pool.reclaimed = false
+	ready := pool.standby != nil && pool.standby.IsStarted(ctx)
+	generation := pool.generation
+	pool.mu.Unlock()
+	for _, i := range l.pluginInstancesSnapshot() {
+		if h, ok := i.Host.(*dedicatedHost); ok && h.ProcessPool == pool && !pluginInstanceDisabled(i) {
+			if !ready {
+				_ = pool.warm(ctx, generation)
+			}
+			return
+		}
+	}
+	if ready {
+		pool.Stop(ctx)
+	}
+}
+
+// runScheduled enforces the scheduler deadline and rechecks the process generation before cleanup.
+func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d LifecycleDeclaration) {
+	p := i.process
+	l.offlineLifecycle.RLock()
+	p.transition.Lock()
+	if network.IsOffline() || l.stopping.Load() || !p.policy.Get().Scheduled || p.manualStop.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
+		p.runningSchedule = false
+		p.scheduled.Store(false)
+		p.transition.Unlock()
+		l.offlineLifecycle.RUnlock()
+		return
+	}
+	err := l.activatePluginOnline(ctx, i)
+	host := i.Host.(*dedicatedHost)
+	generation := host.current()
+	dispatcher, _ := i.Implementation().(manifestDispatcher)
+	p.transition.Unlock()
+	l.offlineLifecycle.RUnlock()
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		l.offlineLifecycle.RLock()
+		defer l.offlineLifecycle.RUnlock()
+		p.transition.Lock()
+		defer p.transition.Unlock()
+		p.runningSchedule = false
+		p.scheduled.Store(false)
+		if generation != nil && host.current() == generation && l.GetPluginInstanceById(i.Metadata.Id) == i {
+			if ctx.Err() != nil {
+				host.Stop(cleanupCtx)
+			}
+			p.mu.Lock()
+			pinned := p.active > 0 || p.leases.Len() > 0
+			retire := !pinned && !i.backgroundAllowed() && (l.pinnedOwners == nil || !l.pinnedOwners(cleanupCtx)[i.Metadata.Id])
+			if retire {
+				p.closing = true
+			}
+			p.mu.Unlock()
+			if ctx.Err() != nil || dispatcher == nil || retire {
+				l.deactivatePluginLocked(cleanupCtx, i)
+				if !network.IsOffline() && !p.manualStop.Load() && !pluginInstanceDisabled(i) && !l.stopping.Load() {
+					i.armProcessHotkeys(cleanupCtx)
+				}
+			}
+		}
+	}()
+	if err == nil && dispatcher != nil {
+		err = dispatcher.RunScheduled(ctx, d.Handler)
+	}
+	if err != nil {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("scheduled plugin run failed: %v", err))
+	}
+}

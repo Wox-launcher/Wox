@@ -3,6 +3,7 @@
 coverage/
 dist/
 node_modules/
+native/build/
 
 # Project files:
 *.sublime-*

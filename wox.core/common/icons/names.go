@@ -176,6 +176,7 @@ const (
 	SettingsPluginsStore       = "settings.plugins.store"
 	SettingsPluginsInstalled   = "settings.plugins.installed"
 	SettingsPluginsRuntime     = "settings.plugins.runtime"
+	SettingsPluginsProcesses   = "settings.plugins.processes"
 	SettingsThemes             = "settings.themes"
 	SettingsThemesStore        = "settings.themes.store"
 	SettingsThemesInstalled    = "settings.themes.installed"

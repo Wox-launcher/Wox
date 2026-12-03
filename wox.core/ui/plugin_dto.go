@@ -56,7 +56,7 @@ func convertPluginInstanceToDto(ctx context.Context, pluginInstance *plugin.Inst
 	installedPlugin.IsDev = pluginInstance.IsDevPlugin
 	installedPlugin.IsInstalled = true
 	installedPlugin.IsDisable = pluginInstance.Setting.Disabled.Get()
-	installedPlugin.TriggerKeywords = pluginInstance.GetTriggerKeywords()
+	installedPlugin.TriggerKeywords = pluginInstance.ConfiguredTriggerKeywords()
 	installedPlugin.Commands = pluginInstance.GetQueryCommands()
 	installedPlugin.Glances = translatePluginGlances(ctx, pluginInstance)
 
@@ -73,17 +73,19 @@ func convertPluginInstanceToDto(ctx context.Context, pluginInstance *plugin.Inst
 		installedPlugin.IsUpgradable = false
 	}
 
-	icon, iconErr := common.ParseWoxImage(pluginInstance.Metadata.Icon)
-	if iconErr == nil {
-		installedPlugin.Icon = icon
-	} else {
-		installedPlugin.Icon = common.NewWoxImageBase64(`data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAsTAAALEwEAmpwYAAAELUlEQVR4nO3ZW2xTdRwH8JPgkxE1XuKFQUe73rb1IriNyYOJvoiALRszvhqffHBLJjEx8Q0TlRiN0RiNrPd27boLY1wUFAQHyquJiTIYpefay7au2yiJG1/zb6Kx/ZfS055T1mS/5JtzXpr+Pufy//9P/gyzURulXIHp28Rp7H5eY/OSc6bRiiPNN9tBQs4bDsFrbN5/AQ2JANO3qRgx9dZ76I2vwingvsQhgHUK2NPQCKeAuOw7Mf72B1hPCEZu9bBrWE8IRm6RH60nBFMNQA3Eh6kVzCzzyOVu5I+HUyvqApREkOZxe5bKR+kVdQFKIcgVLwW4usyrD1ACcSsXKwm4lYvVB1Ar4r7fAWeNCPLClgIcruBFVhRQK4Jc8Vwulj/WZRQqh4i8+X5d5glGaYCDBzp/WYQ5KsJ98JDqCEZJgIO/g53nM9BHpXxMEQHuXnURjFIA0vyOHxfQMiIVxBgW4FIRwSgBcLB3YPt+DrqwWDKGEA9Xz7tlES/9nkPHuQyeP5/By3/crh9gf3wNlpMpaENC2egDHFwHSiBurqL78hLaJlNoPZaCeSIJ01gSu68sqw/YF1uDeTKF5qBQUXR+DkNFiOgbg7BOSBTAOJrIw1QD7J1dzf+Jxs/LitbL4qhjsAAROjAA67hEAQzRBLovLSkPePX6an6U2eblqorWE4en7xCFsIxJFEAfkcoiZANeufo3tMMitnq4qkIArZMp2E+k4H29COEcQPuoSAH0YQm7prPKAMhjsMXFVpUmN4f2qTRsp+dgPTUH21SyJKJtRKQALcNiSYRswLNH46gmTW4W7SfSsP8w/x/AcjIN6/EkvEWPU9AxgNaIQAF0IRFdF7O1AZ75Lg65aXKxsJxKw35mngIQlOVYoiTCHBYogDZQiJANePrbm5AT8uhYT8/hubPzdwW0HU/BMpGA5yCNMIV4CrDdL6DzQrY6wFPfxFBpSPOkabLEuBeAzAOWcYIonCcCr/XDFOQpQLOPIBblA578OoZKQprfcXYeO88tVAwg80D7mARPL40wBjgKoPHy8gFPfHUD90q++Z8W8usauQAyD7RFJbiLEfv7YfBztQMe/3IW5bLFzeYb7/g5UzXANJZE64gIdw+N0Hu52gCPfTGLu2Wrm0XHhQw6Ly7WDDCOJmCOiNQq1r+vHy0etnrAo59fR6mQcZ40Tr7GlAIYogmYhgVqFUsQOjdbHeCRz66hONt8HLqmF9E1nVUcoI9IMIUIYpBGuOLyAQ9/eg3/jybAo/tyFrsuZVUD6MMSjEGeQvj2vgMwLz4gC7D5yAy7+cgMSLYHBbzw2xK6f1Uf0DIswhDgMeQsRPAae0QW4sGP/9zz0Cd/seRTcfeVpboCdCEReh+PIUeNiHWx7dtsDxQibF6mkQpFCHLONOYGvM1Hmm+obd+NYhqg/gG2aOxED6eh5gAAAABJRU5ErkJggg==`)
-	}
-	installedPlugin.Icon = pluginInstance.ConvertIcon(ctx, installedPlugin.Icon)
-	if panel, ok := pluginInstance.Plugin.(settings.Native); ok {
+	installedPlugin.Icon = resolvePluginInstanceIcon(ctx, pluginInstance)
+	if panel, ok := pluginInstance.Implementation().(settings.Native); ok {
 		installedPlugin.HasNativeSettings = panel.HasNativeSettings()
 	}
 	return convertPluginDto(ctx, installedPlugin, pluginInstance), nil
+}
+
+func resolvePluginInstanceIcon(ctx context.Context, pluginInstance *plugin.Instance) common.WoxImage {
+	icon, iconErr := common.ParseWoxImage(pluginInstance.Metadata.Icon)
+	if iconErr != nil {
+		icon = common.NewWoxImageBase64(`data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAsTAAALEwEAmpwYAAAELUlEQVR4nO3ZW2xTdRwH8JPgkxE1XuKFQUe73rb1IriNyYOJvoiALRszvhqffHBLJjEx8Q0TlRiN0RiNrPd27boLY1wUFAQHyquJiTIYpefay7au2yiJG1/zb6Kx/ZfS055T1mS/5JtzXpr+Pufy//9P/gyzURulXIHp28Rp7H5eY/OSc6bRiiPNN9tBQs4bDsFrbN5/AQ2JANO3qRgx9dZ76I2vwingvsQhgHUK2NPQCKeAuOw7Mf72B1hPCEZu9bBrWE8IRm6RH60nBFMNQA3Eh6kVzCzzyOVu5I+HUyvqApREkOZxe5bKR+kVdQFKIcgVLwW4usyrD1ACcSsXKwm4lYvVB1Ar4r7fAWeNCPLClgIcruBFVhRQK4Jc8Vwulj/WZRQqh4i8+X5d5glGaYCDBzp/WYQ5KsJ98JDqCEZJgIO/g53nM9BHpXxMEQHuXnURjFIA0vyOHxfQMiIVxBgW4FIRwSgBcLB3YPt+DrqwWDKGEA9Xz7tlES/9nkPHuQyeP5/By3/crh9gf3wNlpMpaENC2egDHFwHSiBurqL78hLaJlNoPZaCeSIJ01gSu68sqw/YF1uDeTKF5qBQUXR+DkNFiOgbg7BOSBTAOJrIw1QD7J1dzf+Jxs/LitbL4qhjsAAROjAA67hEAQzRBLovLSkPePX6an6U2eblqorWE4en7xCFsIxJFEAfkcoiZANeufo3tMMitnq4qkIArZMp2E+k4H29COEcQPuoSAH0YQm7prPKAMhjsMXFVpUmN4f2qTRsp+dgPTUH21SyJKJtRKQALcNiSYRswLNH46gmTW4W7SfSsP8w/x/AcjIN6/EkvEWPU9AxgNaIQAF0IRFdF7O1AZ75Lg65aXKxsJxKw35mngIQlOVYoiTCHBYogDZQiJANePrbm5AT8uhYT8/hubPzdwW0HU/BMpGA5yCNMIV4CrDdL6DzQrY6wFPfxFBpSPOkabLEuBeAzAOWcYIonCcCr/XDFOQpQLOPIBblA578OoZKQprfcXYeO88tVAwg80D7mARPL40wBjgKoPHy8gFPfHUD90q++Z8W8usauQAyD7RFJbiLEfv7YfBztQMe/3IW5bLFzeYb7/g5UzXANJZE64gIdw+N0Hu52gCPfTGLu2Wrm0XHhQw6Ly7WDDCOJmCOiNQq1r+vHy0etnrAo59fR6mQcZ40Tr7GlAIYogmYhgVqFUsQOjdbHeCRz66hONt8HLqmF9E1nVUcoI9IMIUIYpBGuOLyAQ9/eg3/jybAo/tyFrsuZVUD6MMSjEGeQvj2vgMwLz4gC7D5yAy7+cgMSLYHBbzw2xK6f1Uf0DIswhDgMeQsRPAae0QW4sGP/9zz0Cd/seRTcfeVpboCdCEReh+PIUeNiHWx7dtsDxQibF6mkQpFCHLONOYGvM1Hmm+obd+NYhqg/gG2aOxED6eh5gAAAABJRU5ErkJggg==`)
+	}
+	return pluginInstance.ConvertIcon(ctx, icon)
 }
 
 func translatePluginGlances(ctx context.Context, pluginInstance *plugin.Instance) []plugin.MetadataGlance {
@@ -103,9 +105,13 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 	}
 
 	logger.Debug(ctx, fmt.Sprintf("get plugin setting: %s", pluginInstance.GetName(ctx)))
+	pluginDto.Process = localizedProcessStatus(ctx, pluginInstance)
 	pluginDto.PluginDirectory = pluginInstance.PluginDirectory
 	pluginDto.SettingDefinitions = lo.Filter(pluginInstance.Metadata.SettingDefinitions, func(item definition.PluginSettingDefinitionItem, _ int) bool {
 		return !lo.Contains(item.DisabledInPlatforms, util.GetCurrentPlatform())
+	})
+	pluginDto.HasDynamicSettings = lo.ContainsBy(pluginDto.SettingDefinitions, func(d definition.PluginSettingDefinitionItem) bool {
+		return d.Type == definition.PluginSettingDefinitionTypeDynamic
 	})
 
 	var removedKeys []string
@@ -115,7 +121,11 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 		}
 		replaced := false
 		hidden := false
-		for _, callback := range pluginInstance.DynamicSettingCallbacks {
+		if pluginDto.Process != nil && ctx.Value(dynamicPluginSettingsKey{}) != pluginInstance.Metadata.Id {
+			removedKeys = append(removedKeys, settingDefinition.Value.GetKey())
+			continue
+		}
+		for _, callback := range pluginInstance.Callbacks().DynamicSettingCallbacks {
 			newSettingDefinition := callback(ctx, settingDefinition.Value.GetKey())
 			if newSettingDefinition.IsEmpty() {
 				hidden = true
@@ -151,14 +161,29 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 			nonDynamicSettings[item.Value.GetKey()] = pluginInstance.API.GetSetting(ctx, item.Value.GetKey())
 		}
 	}
+	if s := pluginDto.Process; s != nil {
+		nonDynamicSettings["wox.lifecycle.background"] = strconv.FormatBool(s.Policy.Background)
+		if s.Mode == plugin.LifecycleScheduled {
+			nonDynamicSettings["wox.lifecycle.scheduled"] = strconv.FormatBool(s.Policy.Scheduled)
+		}
+	}
 	if allow := pluginInstance.Setting.AllowActionInjection; allow != nil && (!allow.Get() || plugin.GetPluginManager().HasRegisteredResultActions(pluginInstance.Metadata.Id)) {
 		nonDynamicSettings["AllowActionInjection"] = strconv.FormatBool(allow.Get())
 	}
 	pluginDto.Setting = dto.PluginSettingDto{Disabled: pluginInstance.Setting.Disabled.Get(), TriggerKeywords: pluginInstance.Setting.TriggerKeywords.Get(), Settings: nonDynamicSettings}
 	pluginDto.Features = pluginInstance.Metadata.Features
-	pluginDto.TriggerKeywords = pluginInstance.GetTriggerKeywords()
+	pluginDto.TriggerKeywords = pluginInstance.ConfiguredTriggerKeywords()
 	pluginDto.Name = pluginInstance.GetName(ctx)
 	pluginDto.Description = pluginInstance.GetDescription(ctx)
 	pluginDto.Commands = pluginInstance.GetQueryCommands()
 	return pluginDto
+}
+
+// localizedProcessStatus is shared by catalog loads and periodic resource samples.
+func localizedProcessStatus(ctx context.Context, i *plugin.Instance) *plugin.ProcessSnapshot {
+	s := i.ProcessStatus()
+	if s != nil && s.Reason != "" {
+		s.Reason = i.TranslateMetadataText(ctx, common.I18nString(s.Reason))
+	}
+	return s
 }

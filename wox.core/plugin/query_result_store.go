@@ -427,7 +427,7 @@ func newestCachedQueryID(sessionQueries *util.HashMap[string, *QueryResultSet]) 
 // Each typed character starts a new query id, so a 32-entry cap would otherwise
 // retain many complete result snapshots (including action closures and icon
 // strings) until the next query starts.
-func (s *queryResultStore) trimHidden(sessionId string) (string, int) {
+func (s *queryResultStore) trimHidden(sessionId, latest string) (string, int) {
 	s.lifecycleMu.Lock()
 	var released []*QueryResultSet
 	defer func() {
@@ -441,7 +441,10 @@ func (s *queryResultStore) trimHidden(sessionId string) (string, int) {
 		return "", 0
 	}
 
-	keepQueryId := newestCachedQueryID(sessionQueries)
+	keepQueryId := latest
+	if _, found := sessionQueries.Load(keepQueryId); !found {
+		keepQueryId = newestCachedQueryID(sessionQueries)
+	}
 	if keepQueryId == "" {
 		return "", 0
 	}

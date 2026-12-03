@@ -39,6 +39,10 @@ from wox_plugin import (
     GetThemeColorsResult,
     OSPermissionOption,
     OSPermissionResult,
+    AcquireKeepAliveOption,
+    AcquireKeepAliveResult,
+    ReleaseKeepAliveOption,
+    ReleaseKeepAliveResult,
     RegisterTriggerKeywordOption,
     RegisterTriggerKeywordResult,
     GetTriggerKeywordsOption,
@@ -211,11 +215,11 @@ class PluginAPI(PublicAPI):
             self.hotkey_callbacks.pop(callback_id, None)
             raise
 
-    def dispatch_hotkey(self, ctx: Context, callback_id: str, data: dict) -> None:
+    def dispatch_hotkey(self, ctx: Context, callback_id: str, data: dict) -> asyncio.Task | None:
         """Acknowledge dispatch immediately so a pending start cannot block release."""
         callback = self.hotkey_callbacks.get(callback_id)
         if not callback:
-            return
+            return None
         event = HotkeyEvent.from_dict(data)
 
         async def run():
@@ -231,6 +235,7 @@ class PluginAPI(PublicAPI):
         task = asyncio.create_task(run())
         self.hotkey_tasks.add(task)
         task.add_done_callback(self.hotkey_tasks.discard)
+        return task
 
     def release_hotkeys(self):
         """Stop delivery and cancel tasks owned by this init cycle."""
@@ -450,6 +455,16 @@ class PluginAPI(PublicAPI):
     async def get_plugin_info(self, ctx: Context, option: GetPluginInfoOption) -> GetPluginInfoResult:
         result = await self.invoke_method(ctx, "GetPluginInfo", {"option": json.dumps(option.to_dict())})
         return GetPluginInfoResult.from_dict(result)
+
+    async def acquire_keep_alive(self, ctx: Context, option: AcquireKeepAliveOption) -> AcquireKeepAliveResult:
+        result = await self.invoke_method(
+            ctx, "AcquireKeepAlive", {"option": json.dumps({"Reason": option.reason, "LeaseID": option.lease_id, "Key": option.key})}
+        )
+        return AcquireKeepAliveResult(bool(result["Success"]), result["LeaseID"], result["ErrMsg"])
+
+    async def release_keep_alive(self, ctx: Context, option: ReleaseKeepAliveOption) -> ReleaseKeepAliveResult:
+        result = await self.invoke_method(ctx, "ReleaseKeepAlive", {"option": json.dumps({"LeaseID": option.lease_id})})
+        return ReleaseKeepAliveResult(bool(result["Success"]), result["ErrMsg"])
 
     async def register_trigger_keyword(self, ctx: Context, option: RegisterTriggerKeywordOption) -> RegisterTriggerKeywordResult:
         """Forward a typed trigger declaration and decode registration success."""

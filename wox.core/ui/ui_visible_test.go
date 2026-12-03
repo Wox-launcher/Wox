@@ -16,8 +16,8 @@ func TestIsVisibleIgnoresSecondarySessionsWithoutSessionID(t *testing.T) {
 	if impl.IsVisible(context.Background()) {
 		t.Fatal("expected primary-only IsVisible to stay false while only a secondary session is visible")
 	}
-	if !impl.hasAnyVisibleSession() {
-		t.Fatal("expected hasAnyVisibleSession to see the secondary session")
+	if !impl.HasAnyVisibleSession() {
+		t.Fatal("expected HasAnyVisibleSession to see the secondary session")
 	}
 
 	primaryCtx := util.WithSessionContext(context.Background(), "primary")

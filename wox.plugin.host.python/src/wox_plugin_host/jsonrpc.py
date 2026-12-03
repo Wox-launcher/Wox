@@ -2,10 +2,12 @@ import asyncio
 import inspect
 import json
 import sys
+from collections.abc import Awaitable
 from os import path
 from typing import Any, Dict, Optional, Union
 
 from websockets.asyncio.server import ServerConnection
+from websockets.exceptions import ConnectionClosed
 from wox_plugin import (
     ActionContext,
     ChatStreamData,
@@ -32,6 +34,7 @@ from .plugin_manager import PluginInstance, plugin_instances
 from .single_file import load_single_file_module
 
 legacy_query_return_warnings: set[str] = set()
+host_claimed = False
 active_query_tasks: dict[str, asyncio.Task[Any]] = {}
 active_query_slots: set[tuple[str, str]] = set()
 
@@ -52,12 +55,46 @@ def _parse_context_data(raw: Optional[Union[str, Dict[str, Any]]]) -> Dict[str, 
     return {}
 
 
+_user_tasks: set[asyncio.Task] = set()
+
+
+def _dispatch_user_task(ctx: Context, request: Dict[str, Any], ws: ServerConnection, result: Any) -> None:
+    """Retain callbacks until they finish and report completion independently of dispatch."""
+
+    async def run() -> None:
+        try:
+            if inspect.isawaitable(result):
+                await result
+        except Exception as error:
+            await logger.error(ctx.get_trace_id(), f"plugin callback failed: {type(error).__name__}")
+        finally:
+            if completion_id := request["Params"].get("TaskCompletionId"):
+                try:
+                    await ws.send(
+                        json.dumps(
+                            {
+                                "Type": "WOX_JSONRPC_RESPONSE",
+                                "Id": completion_id,
+                                "TraceId": request.get("TraceId", ""),
+                                "Method": request["Method"],
+                            }
+                        )
+                    )
+                except ConnectionClosed:
+                    pass
+
+    task = asyncio.create_task(run())
+    _user_tasks.add(task)
+    task.add_done_callback(_user_tasks.discard)
+
+
 async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: ServerConnection) -> Any:
     """Handle incoming request from Wox, retaining its UI routing context."""
     for key in ("SessionId", "QueryId"):
         if isinstance(request.get(key), str) and request[key]:
             ctx.values[key] = request[key]
 
+    params = request.get("Params") or {}
     method = request.get("Method")
 
     if method == "ping":
@@ -85,22 +122,34 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
     if method == "onMRURestore":
         return await on_mru_restore(ctx, request)
     if method == "action":
-        return await action(ctx, request)
+        return await action(ctx, request, ws)
     if method == "formAction":
-        return await form_action(ctx, request)
+        return await form_action(ctx, request, ws)
     await logger.info(ctx.get_trace_id(), f"invoke method: {method}")
 
+    if method == "scheduled":
+        instance = plugin_instances.get(request.get("PluginId", ""))
+        handler = params.get("Handler")
+        if instance is None or not isinstance(handler, str):
+            raise ValueError("Scheduled callback unavailable")
+        result = manifest_handler(instance, handler)(ctx)
+        if inspect.isawaitable(result):
+            await result
+        return None
     if method == "loadPlugin":
         return await load_plugin(ctx, request)
     elif method == "init":
         return await init_plugin(ctx, request, ws)
     elif method == "toolbarMsgAction":
-        return await toolbar_msg_action(ctx, request)
+        return await toolbar_msg_action(ctx, request, ws)
     elif method == "hotkeyEvent":
         hotkey_instance = plugin_instances.get(request.get("PluginId", ""))
         params = request.get("Params", {})
+        hotkey = None
         if hotkey_instance and isinstance(hotkey_instance.api, PluginAPI):
-            hotkey_instance.api.dispatch_hotkey(ctx, params.get("CallbackID", ""), json.loads(params["Event"]))
+            hotkey = hotkey_instance.api.dispatch_hotkey(ctx, params.get("CallbackID", ""), json.loads(params["Event"]))
+        if params.get("TaskCompletionId"):
+            _dispatch_user_task(ctx, request, ws, hotkey)
         return None
     elif method == "windowEvent":
         window_instance = plugin_instances.get(request.get("PluginId", ""))
@@ -165,6 +214,9 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
     elif method == "onDragOut":
         return await on_drag_out(ctx, request)
     elif method == "onDeepLink":
+        if params.get("TaskCompletionId"):
+            _dispatch_user_task(ctx, request, ws, on_deep_link(ctx, request))
+            return None
         return await on_deep_link(ctx, request)
     elif method == "onLLMStream":
         return await on_llm_stream(ctx, request)
@@ -177,8 +229,22 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
         raise Exception(f"unknown method handler: {method}")
 
 
+def manifest_handler(instance: PluginInstance, name: str):
+    """Resolve a public method on the plugin object named by its manifest."""
+    if not name.isascii() or not name.isidentifier() or name.startswith("_"):
+        raise ValueError("Invalid manifest handler")
+    handler = getattr(instance.plugin, name, None)
+    if not callable(handler):
+        raise ValueError(f"Missing manifest handler: {name}")
+    return handler
+
+
 async def load_plugin(ctx: Context, request: Dict[str, Any]) -> None:
-    """Load a plugin"""
+    """Claim this interpreter before loading any user code, even if loading fails."""
+    global host_claimed
+    if host_claimed:
+        raise ValueError("Host process already claimed")
+    host_claimed = True
     params: Dict[str, str] = request.get("Params", {})
     plugin_directory: str = params.get("PluginDirectory", "")
     entry: str = params.get("Entry", "")
@@ -259,7 +325,9 @@ async def init_plugin(ctx: Context, request: Dict[str, Any], ws: ServerConnectio
         plugin_directory: str = params.get("PluginDirectory", "")
 
         # Call plugin's init method
-        init_params = PluginInitParams(api=api, plugin_directory=plugin_directory)
+        init_params = PluginInitParams(
+            api=api, plugin_directory=plugin_directory, background_allowed=params.get("BackgroundAllowed") == "true"
+        )
         await plugin_instance.plugin.init(ctx, init_params)
 
         await logger.info(ctx.get_trace_id(), "init plugin successfully")
@@ -419,7 +487,7 @@ async def query(ctx: Context, request: Dict[str, Any], track_cancellation: bool 
         raise e
 
 
-async def action(ctx: Context, request: Dict[str, Any]) -> None:
+async def action(ctx: Context, request: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
     """Handle action request"""
     plugin_id = request.get("PluginId", "")
     plugin_name = request.get("PluginName", "")
@@ -445,13 +513,17 @@ async def action(ctx: Context, request: Dict[str, Any]) -> None:
                 ctx,
                 ActionContext(result_id=result_id, result_action_id=result_action_id, context_data=context_data),
             )
-            if asyncio.iscoroutine(result):
-                asyncio.create_task(result)
+            if ws is not None:
+                _dispatch_user_task(ctx, request, ws, result)
+            elif inspect.isawaitable(result):
+                asyncio.ensure_future(result)
         else:
             await logger.error(
                 ctx.get_trace_id(),
                 "plugin action not found",
             )
+            if params.get("TaskCompletionId"):
+                raise ValueError("plugin action not found")
 
     except Exception as e:
         await logger.error(
@@ -461,7 +533,7 @@ async def action(ctx: Context, request: Dict[str, Any]) -> None:
         raise e
 
 
-async def toolbar_msg_action(ctx: Context, request: Dict[str, Any]) -> None:
+async def toolbar_msg_action(ctx: Context, request: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
     plugin_id = request.get("PluginId", "")
     plugin_name = request.get("PluginName", "")
     plugin_instance = plugin_instances.get(plugin_id)
@@ -492,13 +564,17 @@ async def toolbar_msg_action(ctx: Context, request: Dict[str, Any]) -> None:
                     context_data=context_data,
                 ),
             )
-            if asyncio.iscoroutine(result):
-                asyncio.create_task(result)
+            if ws is not None:
+                _dispatch_user_task(ctx, request, ws, result)
+            elif inspect.isawaitable(result):
+                asyncio.ensure_future(result)
         else:
             await logger.error(
                 ctx.get_trace_id(),
                 "toolbar msg action not found",
             )
+            if params.get("TaskCompletionId"):
+                raise ValueError("toolbar msg action not found")
 
     except Exception as e:
         await logger.error(
@@ -508,7 +584,7 @@ async def toolbar_msg_action(ctx: Context, request: Dict[str, Any]) -> None:
         raise e
 
 
-async def form_action(ctx: Context, request: Dict[str, Any]) -> None:
+async def form_action(ctx: Context, request: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
     """Handle form action request"""
     plugin_id = request.get("PluginId", "")
     plugin_name = request.get("PluginName", "")
@@ -538,13 +614,17 @@ async def form_action(ctx: Context, request: Dict[str, Any]) -> None:
                     values=values,
                 ),
             )
-            if asyncio.iscoroutine(result):
-                asyncio.create_task(result)
+            if ws is not None:
+                _dispatch_user_task(ctx, request, ws, result)
+            elif inspect.isawaitable(result):
+                asyncio.ensure_future(result)
         else:
             await logger.error(
                 ctx.get_trace_id(),
                 "plugin form action not found",
             )
+            if params.get("TaskCompletionId"):
+                raise ValueError("plugin form action not found")
 
     except Exception as e:
         await logger.error(
@@ -644,10 +724,12 @@ async def on_mru_restore(ctx: Context, request: Dict[str, Any]) -> Any:
 
         # Call the callback (may or may not be async)
         result = callback(ctx, mru_data)
-        if hasattr(result, "__await__"):
-            result = await result  # type: ignore
+        if isinstance(result, Awaitable):
+            result = await result
 
         if result is not None:
+            if result_id := request.get("Params", {}).get("ResultId"):
+                result.id = result_id
             callbacks.cache(result, ctx=ctx, api=plugin_instance.api)
 
         # Convert Result object back to dict for JSON serialization
@@ -978,19 +1060,24 @@ async def on_registered_result_action(ctx: Context, request: Dict[str, Any]) -> 
     api = instance.api
     params = request["Params"]
     option = api.registered_result_actions.get(params.get("CallbackId", ""))
-    if not option:
+    handler = manifest_handler(instance, params["Handler"]) if params.get("Handler") else None
+    if not handler and not option:
         raise ValueError("Result action is unavailable")
     subject = json.loads(params["ActionContext"])
     task = asyncio.current_task()
     if task:
         api.plugin_tool_calls.add(task)
     try:
-        if request["Method"] == "onSubmitResultActionForm" and option.on_submit:
-            pending = option.on_submit(ctx, ResultFormActionContext.from_dict(subject))
-        elif request["Method"] == "onExecuteResultAction" and option.handler:
-            pending = option.handler(ctx, ResultActionContext.from_dict(subject))
+        if request["Method"] == "onSubmitResultActionForm":
+            submit = handler or (option.on_submit if option else None)
+            if submit is None:
+                raise ValueError("Result form callback is unavailable")
+            pending = submit(ctx, ResultFormActionContext.from_dict(subject))
         else:
-            raise ValueError("Result action callback is unavailable")
+            execute = handler or (option.handler if option else None)
+            if execute is None:
+                raise ValueError("Result action callback is unavailable")
+            pending = execute(ctx, ResultActionContext.from_dict(subject))
         if inspect.isawaitable(pending):
             await pending
         return True
@@ -1009,7 +1096,7 @@ async def on_invoke_plugin_tool(ctx: Context, request: Dict[str, Any]) -> Any:
     # Core owns the deadline and call chain; only echo its opaque parent token.
     ctx.values["PluginToolCallId"] = params.get("PluginToolCallId", "")
     callback_id = params.get("CallbackId")
-    if not callback_id:
+    if not callback_id and not params.get("Handler"):
         raise Exception("CallbackId is required")
 
     plugin_instance = plugin_instances.get(plugin_id)
@@ -1025,7 +1112,7 @@ async def on_invoke_plugin_tool(ctx: Context, request: Dict[str, Any]) -> Any:
     if api.plugin_tools_stopping:
         return InvokePluginToolHandlerResult(error=PluginToolError(code="PLUGIN_UNAVAILABLE", message="plugin is unloading")).to_dict()
 
-    callback = api.plugin_tool_callbacks.get(callback_id)
+    callback = manifest_handler(plugin_instance, params["Handler"]) if params.get("Handler") else api.plugin_tool_callbacks.get(callback_id)
     if not callback:
         raise Exception(f"plugin tool callback not found: {callback_id}")
 

@@ -21,6 +21,7 @@ var defaultUIIcons = map[string]common.WoxImage{
 	SettingsPluginsStore:     newMonochromeUIIcon(`<path d="M6 8h12l1 13H5zM9 8V6a3 3 0 0 1 6 0v2"/>`),
 	SettingsPluginsInstalled: newMonochromeUIIcon(`<rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><path d="M17 14v6M14 17h6"/>`),
 	SettingsPluginsRuntime:   newMonochromeUIIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 2 2-2 2M12 15h4"/>`),
+	SettingsPluginsProcesses: newMonochromeUIIcon(`<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>`),
 	SettingsThemes:           newMonochromeUIIcon(`<path d="M12 3a9 9 0 1 0 0 18h1.5a1.5 1.5 0 0 0 0-3H12a1.5 1.5 0 0 1 0-3h2a7 7 0 0 0 7-7c0-2.76-4.03-5-9-5z"/><path d="M7.5 10.5h.01M9.5 6.5h.01M14.5 6.5h.01M17 10h.01"/>`),
 	SettingsThemesStore:      newMonochromeUIIcon(`<path d="M6 8h12l1 13H5zM9 8V6a3 3 0 0 1 6 0v2"/>`),
 	SettingsThemesInstalled:  newMonochromeUIIcon(`<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>`),

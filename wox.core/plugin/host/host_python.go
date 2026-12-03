@@ -14,6 +14,7 @@ import (
 	"wox/setting"
 	"wox/util"
 	"wox/util/diagnostic"
+	"wox/util/processmemory"
 	"wox/util/shell"
 
 	"github.com/Masterminds/semver/v3"
@@ -22,14 +23,20 @@ import (
 const pythonInstallUrl = "https://www.python.org/downloads/"
 
 func init() {
+	plugin.AllHosts = append(plugin.AllHosts, plugin.NewProcessPool(newPythonHost))
+	plugin.ResolvePythonPath = (&PythonHost{}).resolvePythonPath
+}
+
+func newPythonHost() plugin.Host {
 	host := &PythonHost{}
 	host.websocketHost = &WebsocketHost{
 		host:       host,
 		requestMap: util.NewHashMap[string, chan JsonRpcResponse](),
 	}
-	plugin.AllHosts = append(plugin.AllHosts, host)
-	plugin.ResolvePythonPath = host.resolvePythonPath
+	return host
 }
+
+var pythonPaths = interpreterPathCache{gate: make(chan struct{}, 1)}
 
 type PythonHost struct {
 	websocketHost *WebsocketHost
@@ -46,7 +53,7 @@ func (n *PythonHost) GetRuntime(ctx context.Context) plugin.Runtime {
 }
 
 func (n *PythonHost) Start(ctx context.Context) error {
-	pythonPath, pythonErr := n.resolvePythonPath(ctx)
+	pythonPath, pythonErr := pythonPaths.resolve(ctx, setting.GetSettingManager().GetWoxSetting(ctx).CustomPythonPath.Get(), n.resolvePythonPath)
 	if pythonErr != nil {
 		return pythonErr
 	}
@@ -271,7 +278,7 @@ func collectPythonPaths() []string {
 }
 
 func getPythonExecutableVersion(ctx context.Context, pythonPath string) (*semver.Version, error) {
-	versionOriginal, versionErr := shell.RunOutput(pythonPath, "--version")
+	versionOriginal, versionErr := shell.BuildCommandContext(ctx, pythonPath, nil, "--version").CombinedOutput()
 	if versionErr != nil {
 		return nil, versionErr
 	}
@@ -389,4 +396,8 @@ func collectPythonPathsFromPyenvWin() []string {
 	}
 
 	return paths
+}
+
+func (n *PythonHost) ProcessMembers() ([]processmemory.DescendantProcess, error) {
+	return n.websocketHost.ProcessMembers()
 }

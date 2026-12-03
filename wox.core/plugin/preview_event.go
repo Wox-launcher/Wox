@@ -20,7 +20,7 @@ func (m *Manager) DispatchWoxViewPreviewEvent(ctx context.Context, sessionID, qu
 			callback(ctx, event)
 			return nil
 		}
-		if proxy, ok := entry.owner.Plugin.(WoxViewPreviewEventProxy); ok {
+		if proxy, ok := entry.owner.Implementation().(WoxViewPreviewEventProxy); ok {
 			return proxy.DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
 		}
 		return errors.New("plugin preview callback unavailable")
@@ -38,7 +38,7 @@ func (m *Manager) DispatchWoxViewPreviewEvent(ctx context.Context, sessionID, qu
 		callback(ctx, event)
 		return nil
 	}
-	if proxy, ok := cache.PluginInstance.Plugin.(WoxViewPreviewEventProxy); ok {
+	if proxy, ok := cache.PluginInstance.Implementation().(WoxViewPreviewEventProxy); ok {
 		return proxy.DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
 	}
 	return errors.New("WoxView preview callback unavailable")
@@ -71,7 +71,7 @@ func (m *Manager) ReleasePluginPreview(sessionID, queryID, ownerID, documentID s
 	if !found || !m.pluginPreviews.release(sessionID, queryID, ownerID, documentID) {
 		return false
 	}
-	if proxy, ok := entry.owner.Plugin.(interface {
+	if proxy, ok := entry.owner.Implementation().(interface {
 		ReleasePluginPreview(context.Context, string, string) error
 	}); ok {
 		ctx := util.WithQueryIdContext(util.WithSessionContext(context.Background(), sessionID), queryID)

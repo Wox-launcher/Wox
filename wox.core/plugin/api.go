@@ -91,6 +91,8 @@ const (
 // API exposes the runtime services available to a plugin instance.
 // Published plugin and SDK entry points must remain backward compatible.
 type API interface {
+	AcquireKeepAlive(ctx context.Context, option AcquireKeepAliveOption) AcquireKeepAliveResult
+	ReleaseKeepAlive(ctx context.Context, option ReleaseKeepAliveOption) ReleaseKeepAliveResult
 	// Launcher and query lifecycle.
 
 	// ChangeQuery changes the launcher query. Only input and selection query types are accepted.
@@ -512,7 +514,7 @@ func (a *APIImpl) GetTranslation(ctx context.Context, key string) string {
 
 func (a *APIImpl) GetSetting(ctx context.Context, key string) string {
 	// Wox-owned workflow settings can derive their displayed value from one atomic persisted state.
-	if provider, ok := a.pluginInstance.Plugin.(interface {
+	if provider, ok := a.pluginInstance.Implementation().(interface {
 		GetSettingOverride(context.Context, string) (string, bool)
 	}); ok {
 		if value, handled := provider.GetSettingOverride(ctx, key); handled {
@@ -587,7 +589,7 @@ func (a *APIImpl) persistSetting(ctx context.Context, option SetSettingOption) S
 	}
 
 	if !exist || existValue != option.Value {
-		for _, callback := range a.pluginInstance.SettingChangeCallbacks {
+		for _, callback := range a.pluginInstance.Callbacks().SettingChangeCallbacks {
 			util.Go(ctx, "plugin setting change callback", func() {
 				callback(ctx, option.Key, option.Value)
 			})
@@ -597,14 +599,18 @@ func (a *APIImpl) persistSetting(ctx context.Context, option SetSettingOption) S
 }
 
 func (a *APIImpl) OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string)) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.SettingChangeCallbacks = append(a.pluginInstance.SettingChangeCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnGetDynamicSetting(
 	ctx context.Context,
 	callback func(ctx context.Context, key string) definition.PluginSettingDefinitionItem,
 ) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.DynamicSettingCallbacks = append(a.pluginInstance.DynamicSettingCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnDeepLink(ctx context.Context, callback func(ctx context.Context, arguments map[string]string)) {
@@ -613,11 +619,15 @@ func (a *APIImpl) OnDeepLink(ctx context.Context, callback func(ctx context.Cont
 		return
 	}
 
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.DeepLinkCallbacks = append(a.pluginInstance.DeepLinkCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnUnload(ctx context.Context, callback func(ctx context.Context)) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.UnloadCallbacks = append(a.pluginInstance.UnloadCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) ShowToolbarMsg(ctx context.Context, msg ToolbarMsg) {
@@ -629,18 +639,24 @@ func (a *APIImpl) ClearToolbarMsg(ctx context.Context, toolbarMsgId string) {
 }
 
 func (a *APIImpl) OnEnterPluginQuery(ctx context.Context, callback func(ctx context.Context)) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.EnterPluginQueryCallbacks = append(a.pluginInstance.EnterPluginQueryCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnLeavePluginQuery(ctx context.Context, callback func(ctx context.Context)) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.LeavePluginQueryCallbacks = append(a.pluginInstance.LeavePluginQueryCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnDragOut(ctx context.Context, option DragOutListenOption) DragOutListenResult {
 	if option.Callback == nil {
 		return DragOutListenResult{Success: false}
 	}
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.DragOutCallbacks = append(a.pluginInstance.DragOutCallbacks, option.Callback)
+	a.pluginInstance.callbacksMu.Unlock()
 	return DragOutListenResult{Success: true}
 }
 
@@ -686,7 +702,12 @@ func (a *APIImpl) AIChatStream(ctx context.Context, model common.Model, conversa
 	}
 
 	if callback != nil {
+		done := a.pluginInstance.TrackProcessActivity()
+		if done == nil {
+			return fmt.Errorf("plugin is stopping")
+		}
 		util.Go(ctx, "ai chat stream", func() {
+			defer done()
 			a.runChatLoop(ctx, model, conversations, options, policy, provider, callback)
 		})
 	}
@@ -1160,7 +1181,9 @@ func (a *APIImpl) OnMRURestore(ctx context.Context, callback func(ctx context.Co
 		return
 	}
 
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.MRURestoreCallbacks = append(a.pluginInstance.MRURestoreCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) UpdateResult(ctx context.Context, result UpdatableResult) bool {

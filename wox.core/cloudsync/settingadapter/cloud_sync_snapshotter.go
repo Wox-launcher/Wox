@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"wox/cloudsync"
 	"wox/database"
 	"wox/plugin"
@@ -70,7 +71,7 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 	oplogs := make([]database.Oplog, 0, len(woxSettings)+len(pluginSettings))
 
 	for _, item := range woxSettings {
-		if !isCurrentPlatformSettingKey(item.Key) || cloudsync.SharedHotkeyBase(item.Key) != "" {
+		if strings.HasPrefix(item.Key, setting.PluginProcessPolicyPrefix) || !isCurrentPlatformSettingKey(item.Key) || cloudsync.SharedHotkeyBase(item.Key) != "" {
 			continue
 		}
 		if syncable, ok := syncableWoxSettings[item.Key]; ok && !syncable {

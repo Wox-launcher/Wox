@@ -60,7 +60,9 @@ type pluginSettingsServices interface {
 // picker, search index, AI model catalog and table editor with other pages; those
 // collaborators and the App-owned flows it starts are injected by bindPluginSettings.
 type pluginSettingsController struct {
-	deps CommonDeps
+	resolvingDynamic string
+	dynamicRevision  uint64
+	deps             CommonDeps
 
 	services     pluginSettingsServices
 	sessionID    string
@@ -347,6 +349,8 @@ func (c *pluginSettingsController) SetModelManager(state *modelManagerState) {
 // ReleaseWindowMemory drops catalogs and interaction state owned only by Settings.
 func (c *pluginSettingsController) ReleaseWindowMemory() {
 	c.memoryRevision++
+	c.dynamicRevision++
+	c.resolvingDynamic = ""
 	c.plugins = nil
 	c.installedPlugins = nil
 	c.storePlugins = nil
@@ -509,7 +513,8 @@ func pluginSettingsPluginsFromContract(items []contract.PluginCatalogItem) ([]pl
 			Commands: commands, SupportedOS: append([]string(nil), item.SupportedOS...), Features: features, Glances: glances,
 			IsSystem: item.IsSystem, IsDev: item.IsDev, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			SettingDefinitions: definitions,
-			HasNativeSettings:  item.HasNativeSettings,
+			Process:            item.Process, HasDynamicSettings: item.HasDynamicSettings,
+			HasNativeSettings: item.HasNativeSettings,
 			Setting: pluginSettingsData{
 				Disabled: item.Setting.Disabled, TriggerKeywords: append([]string(nil), item.Setting.TriggerKeywords...), Settings: cloneStringMap(item.Setting.Settings),
 			},

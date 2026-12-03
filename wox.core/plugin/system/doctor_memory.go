@@ -91,6 +91,8 @@ type memoryProcessOwnerKind int
 const (
 	memoryOwnerPluginHost memoryProcessOwnerKind = iota
 	memoryOwnerMCPServer
+	memoryOwnerPlugin
+	memoryOwnerStandby
 )
 
 // memoryProcessOwner carries a process Wox started plus the helpers below it, such as the
@@ -98,12 +100,15 @@ const (
 // default page shows the combined total so one line represents everything that owner costs.
 type memoryProcessOwner struct {
 	kind memoryProcessOwnerKind
+	id   string
 	// label is the runtime for a plugin host and the configured server name for an MCP server.
 	label       string
 	processID   int
 	processName string
 	pluginCount int
 	memoryBytes uint64
+	isolated    bool
+	members     []processmemory.DescendantProcess
 	helperBytes uint64
 	helpers     []memoryProcessDiagnostics
 }
@@ -115,6 +120,9 @@ func (o memoryProcessOwner) totalBytes() uint64 {
 
 // title names the owner on the default page.
 func (o memoryProcessOwner) title(ctx context.Context) string {
+	if o.kind == memoryOwnerPlugin || o.kind == memoryOwnerStandby {
+		return o.label
+	}
 	if o.kind == memoryOwnerMCPServer {
 		return fmt.Sprintf(translateMemory(ctx, "plugin_doctor_memory_mcp_server"), o.label)
 	}
@@ -136,6 +144,12 @@ func (o memoryProcessOwner) detail(ctx context.Context) string {
 
 // resultID keeps a stable score key per owner so result ordering does not jump between queries.
 func (o memoryProcessOwner) resultID() string {
+	if o.kind == memoryOwnerPlugin {
+		return "memory.plugin." + o.id
+	}
+	if o.kind == memoryOwnerStandby {
+		return "memory.standby." + o.id
+	}
 	if o.kind == memoryOwnerMCPServer {
 		return fmt.Sprintf("memory.mcp.%s", o.label)
 	}
@@ -144,6 +158,9 @@ func (o memoryProcessOwner) resultID() string {
 
 // detailGroup heads the owner's section on the per-process page.
 func (o memoryProcessOwner) detailGroup(ctx context.Context) string {
+	if o.kind == memoryOwnerPlugin || o.kind == memoryOwnerStandby {
+		return o.label + " · " + formatMemoryBytes(o.totalBytes())
+	}
 	if o.kind == memoryOwnerMCPServer {
 		return fmt.Sprintf(translateMemory(ctx, "plugin_doctor_memory_mcp_process_group"), o.label, formatMemoryBytes(o.totalBytes()))
 	}
@@ -769,6 +786,26 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 	}
 
 	instances := plugin.GetPluginManager().GetPluginInstances()
+	for _, instance := range instances {
+		stats := instance.ProcessStatus()
+		if stats == nil || stats.PID == 0 {
+			continue
+		}
+		memory, err := processmemory.GetProcessMemoryBytes(stats.PID)
+		if err != nil {
+			continue
+		}
+		var members []processmemory.DescendantProcess
+		if group, ok := instance.Host.(interface {
+			ProcessMembers() ([]processmemory.DescendantProcess, error)
+		}); ok {
+			members, _ = group.ProcessMembers()
+		}
+		diagnostics.owners = append(diagnostics.owners, memoryProcessOwner{
+			kind: memoryOwnerPlugin, id: instance.Metadata.Id, label: instance.GetName(ctx),
+			isolated: true, members: members, processID: stats.PID, memoryBytes: memory,
+		})
+	}
 	for _, host := range plugin.AllHosts {
 		hostWithProcess, ok := host.(processHost)
 		if !ok {
@@ -788,9 +825,17 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 				pluginCount++
 			}
 		}
+		label := string(host.GetRuntime(ctx))
+		kind := memoryOwnerPluginHost
+		var members []processmemory.DescendantProcess
+		if pool, ok := host.(*plugin.ProcessPool); ok {
+			members = pool.StandbyMembers(pid)
+			kind = memoryOwnerStandby
+			label += " · " + i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_process_standby")
+		}
 		diagnostics.owners = append(diagnostics.owners, memoryProcessOwner{
-			kind:        memoryOwnerPluginHost,
-			label:       string(host.GetRuntime(ctx)),
+			kind: kind, id: string(host.GetRuntime(ctx)), isolated: kind == memoryOwnerStandby, members: members,
+			label:       label,
 			processID:   pid,
 			pluginCount: pluginCount,
 			memoryBytes: hostBytes,
@@ -812,9 +857,8 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 		})
 	}
 
-	if descendants, err := processmemory.ListDescendantProcesses(os.Getpid()); err == nil {
-		diagnostics.otherProcesses = attributeDescendantsToOwners(descendants, diagnostics.owners)
-	}
+	descendants, _ := processmemory.ListDescendantProcesses(os.Getpid())
+	diagnostics.otherProcesses = attributeDescendantsToOwners(descendants, diagnostics.owners)
 	sort.Slice(diagnostics.owners, func(left, right int) bool {
 		return diagnostics.owners[left].totalBytes() > diagnostics.owners[right].totalBytes()
 	})
@@ -846,6 +890,17 @@ func attributeDescendantsToOwners(descendants []processmemory.DescendantProcess,
 		parents[descendant.ProcessID] = descendant.ParentProcessID
 	}
 
+	// A reparented helper can remain in the job/group while a detached application's parent is still the plugin.
+	membership := make(map[int]int)
+	for index, owner := range owners {
+		for _, member := range owner.members {
+			membership[member.ProcessID] = index
+			if _, found := parents[member.ProcessID]; !found {
+				descendants = append(descendants, member)
+				parents[member.ProcessID] = member.ParentProcessID
+			}
+		}
+	}
 	var other []memoryProcessDiagnostics
 	for _, descendant := range descendants {
 		if descendant.Name == "" {
@@ -860,7 +915,14 @@ func attributeDescendantsToOwners(descendants []processmemory.DescendantProcess,
 			continue
 		}
 		process := memoryProcessDiagnostics{name: descendant.Name, processID: descendant.ProcessID, memoryBytes: memoryBytes}
-		if index, owned := owningProcessIndex(descendant.ParentProcessID, parents, ownerIndexByProcessID); owned {
+		index, owned := membership[descendant.ProcessID]
+		if !owned {
+			index, owned = owningProcessIndex(descendant.ParentProcessID, parents, ownerIndexByProcessID)
+			if owned && owners[index].isolated {
+				continue
+			}
+		}
+		if owned {
 			owners[index].helpers = append(owners[index].helpers, process)
 			owners[index].helperBytes += memoryBytes
 			continue

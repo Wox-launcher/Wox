@@ -13,6 +13,19 @@ import (
 	"wox/util/locale"
 )
 
+const (
+	DefaultPluginIdleExitSeconds = 60
+	MinPluginIdleExitSeconds     = 30
+)
+
+// NormalizePluginIdleExitSeconds keeps the idle-exit timeout at or above the supported minimum.
+func NormalizePluginIdleExitSeconds(seconds int) int {
+	if seconds < MinPluginIdleExitSeconds {
+		return MinPluginIdleExitSeconds
+	}
+	return seconds
+}
+
 type WoxSetting struct {
 	EnableAutostart           *PlatformValue[bool]
 	MainHotkey                *PlatformValue[string]
@@ -75,6 +88,8 @@ type WoxSetting struct {
 	// UI related
 	AppWidth       *WoxSettingValue[int]
 	MaxResultCount *WoxSettingValue[int]
+	// PluginIdleExitSeconds is how long an on-demand plugin process may sit idle before Wox stops it.
+	PluginIdleExitSeconds *WoxSettingValue[int]
 	// UiDensity keeps launcher, chat, and text-overlay sizing in one user preference.
 	// The setting is stored as an enum instead of individual dimensions so Go
 	// window estimates and UI rendering can derive the same compact,
@@ -508,6 +523,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		ShowDisplay:                        NewLocalWoxSettingValue(store, "ShowDisplay", ShowDisplayTarget{}),
 		AppWidth:                           NewWoxSettingValue(store, "AppWidth", 750),
 		MaxResultCount:                     NewWoxSettingValue(store, "MaxResultCount", 8),
+		PluginIdleExitSeconds:              NewWoxSettingValue(store, "PluginIdleExitSeconds", DefaultPluginIdleExitSeconds),
 		UiDensity:                          NewWoxSettingValueWithValidator(store, "UiDensity", UiDensityNormal, IsValidUiDensity),
 		ThemeId:                            NewWoxSettingValue(store, "ThemeId", DefaultThemeId),
 		AppFontFamily:                      NewPlatformValue(store, "AppFontFamily", "", "", ""),

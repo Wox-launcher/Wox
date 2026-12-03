@@ -8,14 +8,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 	"wox/network"
 	"wox/plugin"
 	"wox/util"
 	"wox/util/diagnostic"
+	"wox/util/processmemory"
 	"wox/util/shell"
 
 	"github.com/google/uuid"
@@ -23,6 +27,8 @@ import (
 )
 
 type WebsocketHost struct {
+	owner          atomic.Pointer[plugin.Instance]
+	claimed        atomic.Bool
 	ws             *util.WebsocketClient
 	host           plugin.Host
 	requestMap     *util.HashMap[string, chan JsonRpcResponse]
@@ -55,6 +61,7 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 		w.offlineRelease()
 		w.offlineRelease = nil
 	}
+	callerCtx := ctx
 	ctx, release, policyErr := network.Default.Begin(context.WithoutCancel(ctx))
 	if policyErr != nil {
 		return policyErr
@@ -93,23 +100,32 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 	args = append(args, entry, fmt.Sprintf("%d", port), util.GetLocation().GetLogHostsDirectory(), fmt.Sprintf("%d", os.Getpid()))
 
 	stderr := &hostStderr{}
-	cmd, err := shell.RunWithEnvLifetimeBoundOutput(ctx, executablePath, envs, util.GetLogger().ExternalOutputWriter(), io.MultiWriter(util.GetLogger().ExternalOutputWriter(), stderr), args...)
+	cmd := shell.BuildCommand(executablePath, envs, args...)
+	if filepath.IsAbs(executablePath) {
+		cmd.Dir = filepath.Dir(executablePath)
+	}
+	cmd.Stdout = util.GetLogger().ExternalOutputWriter()
+	cmd.Stderr = io.MultiWriter(cmd.Stdout, stderr)
+	group, err := startHostGroup(cmd)
 	if err != nil {
 		startErr := fmt.Errorf("failed to start host process with %s: %w", executablePath, err)
 		return w.recordStartFailure(ctx, executablePath, plugin.RuntimeHostStartSpawn, startErr)
 	}
-	stopOffline := context.AfterFunc(ctx, func() { shell.TerminateProcessTree(cmd.Process.Pid) })
+	hostCtx, cancelHost := context.WithCancelCause(ctx)
+	process := watchHostProcess(cmd, stderr, group, cancelHost)
+	stopOffline := context.AfterFunc(ctx, process.stop)
 	defer func() {
 		if !started {
 			stopOffline()
 		}
 	}()
-	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> host pid: %d", w.getHostName(ctx), cmd.Process.Pid))
-
-	// Keep this context alive with the host: WebsocketClient uses it for the connected transport too.
-	hostCtx, cancelHost := context.WithCancelCause(ctx)
-	process := watchHostProcess(cmd, stderr, cancelHost)
-	if connectErr := w.startWebsocketServer(hostCtx, port, secret); connectErr != nil {
+	// Caller cancellation applies to connection setup, while the established host stays under offline policy.
+	stopStartup := context.AfterFunc(callerCtx, func() { cancelHost(callerCtx.Err()) })
+	connectErr := w.startWebsocketServer(hostCtx, port, secret)
+	if !stopStartup() && connectErr == nil {
+		connectErr = callerCtx.Err()
+	}
+	if connectErr != nil {
 		// Snapshot the cause before terminating an otherwise live host on connection timeout.
 		stage := plugin.RuntimeHostStartConnect
 		startErr := fmt.Errorf("host process started but websocket connection failed: %w", connectErr)
@@ -132,6 +148,8 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 	}
 
 	w.statusLock.Lock()
+	w.claimed.Store(false)
+	w.owner.Store(nil)
 	w.hostProcess = process
 	started = true
 	w.offlineRelease = func() { stopOffline(); release() }
@@ -170,7 +188,12 @@ func (w *WebsocketHost) ProcessID() int {
 	if w.hostProcess == nil {
 		return 0
 	}
-	return w.hostProcess.cmd.Process.Pid
+	select {
+	case <-w.hostProcess.done:
+		return 0
+	default:
+		return w.hostProcess.cmd.Process.Pid
+	}
 }
 
 // terminateHostProcess kills a host and waits for Windows to release its file handles.
@@ -187,7 +210,7 @@ func (w *WebsocketHost) terminateHostProcess(ctx context.Context, process *hostP
 	pid := process.cmd.Process.Pid
 	// Kill the host tree, not only the host. A Python plugin that shells out to uv leaves
 	// uv.exe behind if we only TerminateProcess the interpreter.
-	shell.TerminateProcessTree(pid)
+	process.stop()
 	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> killed host process tree(%d)", w.getHostName(ctx), pid))
 
 	<-process.done
@@ -241,6 +264,10 @@ func (w *WebsocketHost) setStartState(executablePath, lastStartError string, sta
 }
 
 func (w *WebsocketHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, pluginDirectory string) (plugin.Plugin, error) {
+	if !w.claimed.CompareAndSwap(false, true) {
+		return nil, fmt.Errorf("host already assigned a plugin")
+	}
+	w.owner.Store(plugin.GetPluginManager().GetPluginInstanceById(metadata.Id))
 	util.GetLogger().Info(ctx, fmt.Sprintf("start loading plugin, directoryKind: %s", diagnostic.PathKind(pluginDirectory)))
 	_, loadPluginErr := w.invokeMethod(ctx, metadata, "loadPlugin", map[string]string{
 		"PluginId":        metadata.Id,
@@ -285,6 +312,45 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 		return "", fmt.Errorf("host is not connected")
 	}
 
+	w.statusLock.RLock()
+	var processDone <-chan struct{}
+	if w.hostProcess != nil {
+		processDone = w.hostProcess.done
+	}
+	w.statusLock.RUnlock()
+	var completion chan JsonRpcResponse
+	var completionID string
+	var releaseTask func()
+	if owner := w.owner.Load(); owner != nil {
+		detached := method == "action" || method == "formAction" || method == "hotkeyEvent" || method == "toolbarMsgAction" || method == "onDeepLink"
+		interactive := detached || method == "query" || method == "onInvokePluginTool" || method == "onExecuteResultAction" || method == "onSubmitResultActionForm" ||
+			(method == "windowEvent" && params["Release"] != "true") || (method == "toastMsgAction" && params["Invoke"] == "true") || (method == "woxviewPreviewEvent" && params["Lifecycle"] != "true")
+		if interactive {
+			releaseTask = owner.TrackUserTask()
+			if releaseTask == nil {
+				return nil, fmt.Errorf("plugin process is stopping")
+			}
+			if detached && processDone != nil {
+				// Dispatch has its normal RPC deadline. Completion stays tied to this interpreter.
+				completionID = uuid.NewString()
+				completion = make(chan JsonRpcResponse, 1)
+				w.requestMap.Store(completionID, completion)
+				params = maps.Clone(params)
+				if params == nil {
+					params = map[string]string{}
+				}
+				params["TaskCompletionId"] = completionID
+			}
+			defer func() {
+				if releaseTask != nil {
+					releaseTask()
+					if completion != nil {
+						w.requestMap.Delete(completionID)
+					}
+				}
+			}()
+		}
+	}
 	request := JsonRpcRequest{
 		SessionId:  util.GetContextSessionId(ctx),
 		QueryId:    util.GetContextQueryId(ctx),
@@ -330,7 +396,7 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 	defer w.requestMap.Delete(request.Id)
 
 	startTimestamp := util.GetSystemTimestamp()
-	sendErr := client.Send(ctx, jsonData)
+	disconnected, sendErr := client.SendWithLifetime(ctx, jsonData)
 	if sendErr != nil {
 		return "", sendErr
 	}
@@ -351,13 +417,32 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 			}
 		}
 		return "", fmt.Errorf("request canceled, request id: %s: %w", request.Id, context.Cause(ctx))
+	case <-disconnected:
+		return nil, fmt.Errorf("host disconnected during %s", method)
+	case <-processDone:
+		return nil, fmt.Errorf("plugin host exited during %s", method)
 	case response := <-resultChan:
 		util.GetLogger().Debug(ctx, fmt.Sprintf("invoke plugin method: %s finished, response time: %dms", method, util.GetSystemTimestamp()-startTimestamp))
 		if response.Error != "" {
 			return "", errors.New(response.Error)
-		} else {
-			return response.Result, nil
 		}
+		// Only acknowledged dispatches outlive the RPC deadline. A lost transport
+		// invalidates every completion promised on that socket, even after reconnect.
+		if completion != nil {
+			done := releaseTask
+			releaseTask = nil
+			util.Go(ctx, "wait for plugin callback completion", func() {
+				defer done()
+				defer w.requestMap.Delete(completionID)
+				select {
+				case <-disconnected:
+				case <-processDone:
+				case <-completion:
+				}
+			})
+		}
+
+		return response.Result, nil
 	}
 }
 
@@ -489,5 +574,24 @@ func (w *WebsocketHost) handleResponseFromPlugin(ctx context.Context, response J
 		return
 	}
 
-	resultChan <- response
+	select {
+	case resultChan <- response:
+	default:
+		util.GetLogger().Debug(ctx, "late or duplicate host response")
+	}
+}
+
+func (w *WebsocketHost) ProcessMembers() ([]processmemory.DescendantProcess, error) {
+	w.statusLock.RLock()
+	p := w.hostProcess
+	w.statusLock.RUnlock()
+	if p == nil {
+		return nil, nil
+	}
+	select {
+	case <-p.done:
+		return nil, nil
+	default:
+		return p.group.members()
+	}
 }

@@ -788,7 +788,7 @@ func fromSystemToolbarMessage(message common.SystemToolbarMsg) toolbarMessage {
 	for index, action := range message.Actions {
 		actions[index] = toolbarMessageAction{
 			ID: action.Id, Name: action.Name, Icon: fromCoreImage(action.Icon),
-			SettingsPath: action.SettingsPath, SettingsParam: action.SettingsParam, QueryText: action.QueryText, PreventHideAfterAction: true,
+			ShowInToolbar: action.ShowInToolbar, Execute: action.Execute, SettingsPath: action.SettingsPath, SettingsParam: action.SettingsParam, QueryText: action.QueryText, PreventHideAfterAction: true,
 		}
 	}
 	return toolbarMessage{ID: message.Id, Title: message.Title, Icon: fromCoreImage(message.Icon), Actions: actions, System: true, EmptyQueryFallback: message.EmptyQueryFallback}

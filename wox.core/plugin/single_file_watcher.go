@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"wox/util/diagnostic"
 
@@ -132,6 +133,11 @@ func (l *pluginLifecycle) reloadSingleFilePlugin(ctx context.Context, filePath, 
 		return
 	}
 
+	previous := l.GetPluginInstanceById(metadata.Id)
+	review := previous == nil || (slices.Contains(metadata.TriggerKeywords, "*") && !slices.Contains(previous.Metadata.TriggerKeywords, "*"))
+	if previous != nil && metadata.Lifecycle != nil {
+		review = review || previous.Metadata.Lifecycle == nil || metadata.Lifecycle.Mode != previous.Metadata.Lifecycle.Mode
+	}
 	l.unloadSingleFilePluginByPath(ctx, filePath)
 
 	pluginHost, exist := lo.Find(AllHosts, func(item Host) bool {
@@ -141,7 +147,7 @@ func (l *pluginLifecycle) reloadSingleFilePlugin(ctx context.Context, filePath, 
 		logger.Error(ctx, fmt.Sprintf("unsupported runtime for single-file plugin: %s", metadata.Runtime))
 		return
 	}
-	if !pluginHost.IsStarted(ctx) {
+	if _, pooled := pluginHost.(*ProcessPool); !pooled && !pluginHost.IsStarted(ctx) {
 		if startErr := pluginHost.Start(ctx); startErr != nil {
 			logger.Error(ctx, fmt.Sprintf("Failed to start host for single-file plugin: %s", diagnostic.ErrorKind(startErr)))
 			return
@@ -151,6 +157,9 @@ func (l *pluginLifecycle) reloadSingleFilePlugin(ctx context.Context, filePath, 
 	if err := l.loadHostPlugin(ctx, pluginHost, metadata); err != nil {
 		logger.Error(ctx, fmt.Sprintf("Failed to reload single-file plugin: %s", diagnostic.ErrorKind(err)))
 		return
+	}
+	if review && GetPluginManager().GetPluginInstanceById(metadata.Id) != nil {
+		util.Go(ctx, "review single-file plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), metadata.Id) })
 	}
 	logger.Info(ctx, "Successfully reloaded single-file plugin")
 }

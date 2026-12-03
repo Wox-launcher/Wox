@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,15 +12,37 @@ import (
 	"wox/util"
 )
 
+type runtimeProcessFilter string
+
+const (
+	runtimeProcessFilterRunning runtimeProcessFilter = "running"
+	runtimeProcessFilterAll     runtimeProcessFilter = "all"
+)
+
+type runtimeProcessSort string
+
+const (
+	runtimeProcessSortMemory runtimeProcessSort = "memory"
+	runtimeProcessSortCPU    runtimeProcessSort = "cpu"
+	runtimeProcessSortName   runtimeProcessSort = "name"
+)
+
 // runtimeSettingsSnapshot is the immutable Runtime tab state consumed by the view layer.
 type runtimeSettingsSnapshot struct {
-	Statuses   []runtimeStatus
-	Loading    bool
-	Loaded     bool
-	Error      string
-	Restarting string
-	Refreshing string
-	Revision   uint64
+	Statuses      []runtimeStatus
+	Loading       bool
+	Loaded        bool
+	Error         string
+	Restarting    string
+	Refreshing    string
+	Revision      uint64
+	Processes     contract.RuntimeProcessSummary
+	ProcessFilter runtimeProcessFilter
+	ProcessSort   runtimeProcessSort
+	ProcessAction string
+	ProcessError  string
+	// IdleSettingError is the validation message shown under the idle-exit timeout field.
+	IdleSettingError string
 }
 
 // runtimeSettingsController owns the Runtime tab (statuses, loading, restarting,
@@ -29,12 +52,16 @@ type runtimeSettingsSnapshot struct {
 type runtimeSettingsController struct {
 	deps CommonDeps
 
-	services  contract.RuntimeSettingsServices
-	sessionID string
-	language  *languageCatalog
-	settings  *settingsWindowController
+	services        contract.RuntimeSettingsServices
+	processServices contract.PluginProcessSettingsServices
+	sessionID       string
+	lifecycleCtx    context.Context
+	language        *languageCatalog
+	settings        *settingsWindowController
 
 	generalSettings         func() *generalSettingsController
+	invalidatePluginCache   func()
+	openPluginSettings      func(pluginID string)
 	imageForTint            func(woxImage, *woxui.Color, int) *woxui.Image
 	imageForSurface         func(woxImage, int, woxui.Color) *woxui.Image
 	updateSettingsText      func(bool)
@@ -56,10 +83,23 @@ type runtimeSettingsController struct {
 	restarting string
 	refreshing string
 	revision   uint64
+
+	processes        contract.RuntimeProcessSummary
+	processFilter    runtimeProcessFilter
+	processSort      runtimeProcessSort
+	processAction    string
+	processErr       string
+	idleSettingErr   string
+	pollingProcesses bool
+	processRevision  uint64
 }
 
 func newRuntimeSettingsController(deps CommonDeps) *runtimeSettingsController {
-	return &runtimeSettingsController{deps: deps}
+	return &runtimeSettingsController{
+		deps:          deps,
+		processFilter: runtimeProcessFilterRunning,
+		processSort:   runtimeProcessSortMemory,
+	}
 }
 
 // bindRuntimeSettings wires the Runtime page to Core, the Settings window and the
@@ -70,9 +110,19 @@ func (a *App) bindRuntimeSettings() {
 		return
 	}
 	c.services = a.services
+	if processServices, ok := a.services.(contract.PluginProcessSettingsServices); ok {
+		c.processServices = processServices
+	}
 	c.sessionID = a.sessionID
+	c.lifecycleCtx = a.lifecycleCtx
 	c.language = &a.language
 	c.settings = &a.settingsWindow
+	c.openPluginSettings = a.openInstalledPluginSettings
+	c.invalidatePluginCache = func() {
+		if a.pluginSettings != nil {
+			a.pluginSettings.invalidateCachedPlugins(false)
+		}
+	}
 
 	c.generalSettings = func() *generalSettingsController { return a.generalSettings }
 	c.imageForTint = a.imageForTint
@@ -253,15 +303,202 @@ func (c *runtimeSettingsController) SetError(msg string) {
 	})
 }
 
+// SetIdleSettingError shows a validation failure directly below the idle-exit timeout field.
+func (c *runtimeSettingsController) SetIdleSettingError(msg string) {
+	c.deps.OnUI("set idle exit setting error", func() {
+		c.idleSettingErr = msg
+		c.deps.Invalidate()
+	})
+}
+
+// SetProcessError shows a validation or save failure above the Plugin Processes table.
+func (c *runtimeSettingsController) SetProcessError(msg string) {
+	c.deps.OnUI("set plugin processes error", func() {
+		c.processErr = msg
+		c.deps.Invalidate()
+	})
+}
+
 // Snapshot returns a copy of the Runtime state for the view layer.
 func (c *runtimeSettingsController) Snapshot() runtimeSettingsSnapshot {
-	return runtimeSettingsSnapshot{
-		Statuses:   cloneRuntimeStatuses(c.statuses),
-		Loading:    c.loading,
-		Loaded:     c.loaded,
-		Error:      c.errMsg,
-		Restarting: c.restarting,
-		Refreshing: c.refreshing,
-		Revision:   c.revision,
+	filter := c.processFilter
+	if filter == "" {
+		filter = runtimeProcessFilterRunning
 	}
+	sortBy := c.processSort
+	if sortBy == "" {
+		sortBy = runtimeProcessSortMemory
+	}
+	return runtimeSettingsSnapshot{
+		Statuses:         cloneRuntimeStatuses(c.statuses),
+		Loading:          c.loading,
+		Loaded:           c.loaded,
+		Error:            c.errMsg,
+		Restarting:       c.restarting,
+		Refreshing:       c.refreshing,
+		Revision:         c.revision,
+		Processes:        cloneRuntimeProcessSummary(c.processes),
+		ProcessFilter:    filter,
+		ProcessSort:      sortBy,
+		ProcessAction:    c.processAction,
+		ProcessError:     c.processErr,
+		IdleSettingError: c.idleSettingErr,
+	}
+}
+
+// ReloadProcesses refreshes per-plugin process snapshots; ignores superseded responses.
+func (c *runtimeSettingsController) ReloadProcesses(ctx context.Context, service contract.PluginProcessSettingsServices, sessionID string) {
+	if service == nil {
+		return
+	}
+	var revision uint64
+	if !c.deps.OnUI("start loading runtime plugin processes", func() {
+		c.processRevision++
+		revision = c.processRevision
+	}) {
+		return
+	}
+	timeoutCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	loaded, err := service.RuntimePluginProcesses(timeoutCtx, sessionID)
+	c.deps.OnUI("apply runtime plugin processes", func() {
+		if revision != c.processRevision {
+			return
+		}
+		if err != nil {
+			c.processErr = err.Error()
+		} else {
+			c.processes = cloneRuntimeProcessSummary(loaded)
+		}
+		c.deps.Invalidate()
+	})
+}
+
+func (c *runtimeSettingsController) reloadPluginProcesses() {
+	if c.processServices == nil {
+		return
+	}
+	ctx := c.lifecycleCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.ReloadProcesses(ctx, c.processServices, c.sessionID)
+}
+
+func (c *runtimeSettingsController) pollPluginProcesses() {
+	if c.processServices == nil || c.pollingProcesses || c.lifecycleCtx == nil || c.settings == nil {
+		return
+	}
+	c.pollingProcesses = true
+	util.Go(c.lifecycleCtx, "poll runtime plugin processes", func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-c.lifecycleCtx.Done():
+				return
+			case <-ticker.C:
+				visible := false
+				if !c.deps.OnUI("check runtime settings visibility", func() {
+					visible = c.settings.open && c.settings.tab == "processes"
+					if !visible {
+						c.pollingProcesses = false
+					}
+				}) || !visible {
+					return
+				}
+				c.reloadPluginProcesses()
+			}
+		}
+	})
+}
+
+func (c *runtimeSettingsController) SetProcessFilter(filter runtimeProcessFilter) {
+	c.deps.OnUI("set runtime process filter", func() {
+		if c.processFilter == filter {
+			return
+		}
+		c.processFilter = filter
+		c.deps.Invalidate()
+	})
+}
+
+func (c *runtimeSettingsController) SetProcessSort(sortBy runtimeProcessSort) {
+	c.deps.OnUI("set runtime process sort", func() {
+		if c.processSort == sortBy {
+			return
+		}
+		c.processSort = sortBy
+		c.deps.Invalidate()
+	})
+}
+
+func (c *runtimeSettingsController) ControlProcess(pluginID string, restart bool) {
+	action := "stop:" + pluginID
+	if restart {
+		action = "restart:" + pluginID
+	}
+	c.runProcessAction(action, func(ctx context.Context, service contract.PluginProcessSettingsServices) error {
+		return service.ControlPluginProcess(ctx, c.sessionID, pluginID, restart)
+	}, nil)
+}
+
+func (c *runtimeSettingsController) SwitchProcessOnDemand(pluginID string) {
+	c.runProcessAction("on_demand:"+pluginID, func(ctx context.Context, service contract.PluginProcessSettingsServices) error {
+		return service.SetPluginProcessOnDemand(ctx, c.sessionID, pluginID)
+	}, c.invalidatePluginCache)
+}
+
+func (c *runtimeSettingsController) runProcessAction(actionKey string, run func(context.Context, contract.PluginProcessSettingsServices) error, afterSuccess func()) {
+	service := c.processServices
+	if service == nil || actionKey == "" {
+		return
+	}
+	accepted := false
+	if !c.deps.OnUI("start plugin process control", func() {
+		if c.processAction != "" {
+			return
+		}
+		c.processAction = actionKey
+		c.processErr = ""
+		accepted = true
+		c.deps.Invalidate()
+	}) || !accepted {
+		return
+	}
+	baseCtx := c.lifecycleCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	util.Go(baseCtx, "control plugin process", func() {
+		timeoutCtx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+		err := run(timeoutCtx, service)
+		cancel()
+		c.deps.OnUI("finish plugin process control", func() {
+			c.processAction = ""
+			if err != nil {
+				c.processErr = err.Error()
+			} else if afterSuccess != nil {
+				afterSuccess()
+			}
+			c.deps.Invalidate()
+		})
+		c.reloadPluginProcesses()
+		if c.services != nil {
+			c.Reload(baseCtx, c.services, c.sessionID)
+		}
+	})
+}
+
+func cloneRuntimeProcessSummary(summary contract.RuntimeProcessSummary) contract.RuntimeProcessSummary {
+	cloned := summary
+	if len(summary.Items) > 0 {
+		cloned.Items = make([]contract.PluginProcessItem, len(summary.Items))
+		for i, item := range summary.Items {
+			item.Snapshot.Children = slices.Clone(item.Snapshot.Children)
+			item.Snapshot.Reasons = slices.Clone(item.Snapshot.Reasons)
+			cloned.Items[i] = item
+		}
+	}
+	return cloned
 }

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"wox/setting"
 	"wox/ui/contract"
 	"wox/ui/dto"
+	"wox/util/processmemory"
 
 	"github.com/samber/lo"
 )
@@ -40,9 +42,14 @@ func (s *CoreServices) Plugins(ctx context.Context, sessionID string, catalog co
 		return nil, err
 	}
 
+	return pluginCatalogItems(plugins), nil
+}
+
+func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 	result := make([]contract.PluginCatalogItem, len(plugins))
 	for index, item := range plugins {
 		result[index] = contract.PluginCatalogItem{
+			Process: item.Process, HasDynamicSettings: item.HasDynamicSettings,
 			ID: item.Id, Name: item.Name, NameEn: item.NameEn, Description: item.Description, DescriptionEn: item.DescriptionEn,
 			Author: item.Author, Website: item.Website, Version: item.Version,
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Icon: item.Icon,
@@ -59,7 +66,7 @@ func (s *CoreServices) Plugins(ctx context.Context, sessionID string, catalog co
 			},
 		}
 	}
-	return result, nil
+	return result
 }
 
 // OperatePlugin performs one plugin lifecycle action against core-owned managers.
@@ -86,6 +93,8 @@ func (s *CoreServices) OperatePlugin(ctx context.Context, sessionID string, plug
 			return fmt.Errorf("uninstall plugin %q: %w", pluginID, err)
 		}
 		return nil
+	case contract.PluginOperationStop, contract.PluginOperationRestart:
+		return plugin.GetPluginManager().ControlProcess(ctx, pluginID, operation == contract.PluginOperationRestart)
 	case contract.PluginOperationEnable:
 		return plugin.GetPluginManager().EnablePlugin(ctx, pluginID)
 	case contract.PluginOperationDisable:
@@ -102,7 +111,7 @@ func (s *CoreServices) OpenNativePluginSettings(ctx context.Context, sessionID s
 	if !exists {
 		return fmt.Errorf("plugin %q is not installed", pluginID)
 	}
-	opener, ok := instance.Plugin.(settings.Native)
+	opener, ok := instance.Implementation().(settings.Native)
 	if !ok || !opener.HasNativeSettings() {
 		return fmt.Errorf("plugin %q does not open its own settings window", pluginID)
 	}
@@ -116,7 +125,7 @@ func (s *CoreServices) ExecutePluginSettingAction(ctx context.Context, sessionID
 	if !exists {
 		return fmt.Errorf("plugin %q is not installed", pluginID)
 	}
-	handler, ok := instance.Plugin.(interface {
+	handler, ok := instance.Implementation().(interface {
 		HandleSettingAction(context.Context, string) error
 	})
 	if !ok {
@@ -151,6 +160,14 @@ func (s *CoreServices) UpdatePluginSettings(ctx context.Context, sessionID strin
 			if err != nil {
 				return &contract.PluginSettingUpdateError{Key: key, Err: err}
 			}
+		case "wox.lifecycle.background", "wox.lifecycle.scheduled":
+			allow, err := strconv.ParseBool(value)
+			if err == nil {
+				err = plugin.GetPluginManager().SetProcessPermission(ctx, pluginID, plugin.ProcessPermission(strings.TrimPrefix(key, "wox.lifecycle.")), allow)
+			}
+			if err != nil {
+				return &contract.PluginSettingUpdateError{Key: key, Err: err}
+			}
 		case "AllowActionInjection":
 			allow, err := strconv.ParseBool(value)
 			if err == nil {
@@ -170,10 +187,17 @@ func (s *CoreServices) UpdatePluginSettings(ctx context.Context, sessionID strin
 					return &contract.PluginSettingUpdateError{Key: key, Err: err}
 				}
 			}
-			instance.Setting.TriggerKeywords.Set(keywords)
+			if slices.Contains(keywords, "*") && !slices.Contains(instance.ConfiguredTriggerKeywords(), "*") {
+				if err := plugin.GetPluginManager().ReviewWildcard(ctx, instance); err != nil {
+					return &contract.PluginSettingUpdateError{Key: key, Err: err}
+				}
+			}
+			if err := instance.Setting.TriggerKeywords.Set(keywords); err != nil {
+				return &contract.PluginSettingUpdateError{Key: key, Err: err}
+			}
 		default:
 			// System plugins can own settings whose persistence includes a coordinated workflow.
-			if handler, ok := instance.Plugin.(interface {
+			if handler, ok := instance.Implementation().(interface {
 				HandleSettingUpdate(context.Context, string, string) (bool, error)
 			}); ok {
 				handled, err := handler.HandleSettingUpdate(ctx, key, value)
@@ -255,4 +279,78 @@ func cloneStringMap(source map[string]string) map[string]string {
 		result[key] = value
 	}
 	return result
+}
+
+type dynamicPluginSettingsKey struct{}
+
+// PluginSettingsDetail resolves dynamic fields only for the plugin selected in Settings.
+func (s *CoreServices) PluginSettingsDetail(ctx context.Context, sessionID, id string) (contract.PluginCatalogItem, error) {
+	ctx = uiServiceContext(ctx, sessionID)
+	i, ok := findPluginInstance(id)
+	if !ok {
+		return contract.PluginCatalogItem{}, fmt.Errorf("unknown plugin %s", id)
+	}
+	done, err := plugin.GetPluginManager().UsePluginProcess(ctx, i)
+	if err != nil {
+		return contract.PluginCatalogItem{}, err
+	}
+	defer done()
+	item, err := convertPluginInstanceToDto(context.WithValue(ctx, dynamicPluginSettingsKey{}, id), i)
+	if err != nil {
+		return contract.PluginCatalogItem{}, err
+	}
+	return pluginCatalogItems([]dto.PluginDto{item})[0], nil
+}
+
+// RuntimePluginProcesses aggregates localized per-plugin process samples and warm standby footprints.
+func (s *CoreServices) RuntimePluginProcesses(ctx context.Context, sessionID string) (contract.RuntimeProcessSummary, error) {
+	ctx = uiServiceContext(ctx, sessionID)
+	instances := plugin.GetPluginManager().GetPluginInstances()
+	summary := contract.RuntimeProcessSummary{Items: make([]contract.PluginProcessItem, 0, len(instances))}
+	pinned := plugin.GetPluginManager().PinnedProcessReasons(ctx)
+	for _, i := range instances {
+		status := localizedProcessStatus(ctx, i)
+		if status == nil {
+			continue
+		}
+		if status.PID > 0 {
+			summary.RunningCount++
+			summary.TotalBytes += status.MemoryBytes
+			// Query-session pins come first so the tooltip leads with what the user sees.
+			status.PinReasons = append(slices.Clone(pinned[i.Metadata.Id]), status.PinReasons...)
+		}
+		summary.Items = append(summary.Items, contract.PluginProcessItem{
+			PluginID: i.Metadata.Id,
+			Name:     i.GetName(ctx),
+			Runtime:  i.Metadata.Runtime,
+			Icon:     resolvePluginInstanceIcon(ctx, i),
+			Disabled: i.Setting.Disabled.Get(),
+			Snapshot: *status,
+		})
+	}
+	for _, host := range plugin.AllHosts {
+		pool, ok := host.(*plugin.ProcessPool)
+		if !ok {
+			continue
+		}
+		pid := pool.ProcessID()
+		if pid <= 0 {
+			continue
+		}
+		summary.StandbyCount++
+		if memory, err := processmemory.GetProcessMemoryBytes(pid); err == nil {
+			summary.TotalBytes += memory
+		}
+	}
+	return summary, nil
+}
+
+// ControlPluginProcess stops or restarts a single isolated plugin process.
+func (s *CoreServices) ControlPluginProcess(ctx context.Context, sessionID string, pluginID string, restart bool) error {
+	return plugin.GetPluginManager().ControlProcess(uiServiceContext(ctx, sessionID), pluginID, restart)
+}
+
+// SetPluginProcessOnDemand revokes persistent lifecycle grants so an external plugin exits when idle.
+func (s *CoreServices) SetPluginProcessOnDemand(ctx context.Context, sessionID string, pluginID string) error {
+	return plugin.GetPluginManager().SetProcessPermission(uiServiceContext(ctx, sessionID), pluginID, plugin.PermissionOnDemand, true)
 }

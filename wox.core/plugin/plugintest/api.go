@@ -202,3 +202,10 @@ func (e StubAPI) GetDataFolder(ctx context.Context, option plugin.GetDataFolderO
 func (e StubAPI) MatchStrings(ctx context.Context, option plugin.MatchStringsOption) plugin.MatchStringsResult {
 	return plugin.MatchStringsResult{}
 }
+
+func (StubAPI) AcquireKeepAlive(context.Context, plugin.AcquireKeepAliveOption) plugin.AcquireKeepAliveResult {
+	return plugin.AcquireKeepAliveResult{}
+}
+func (StubAPI) ReleaseKeepAlive(context.Context, plugin.ReleaseKeepAliveOption) plugin.ReleaseKeepAliveResult {
+	return plugin.ReleaseKeepAliveResult{}
+}

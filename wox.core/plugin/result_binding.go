@@ -126,10 +126,13 @@ func isDirectlyExecutableAction(action *QueryResultAction) bool {
 // canBindResultHotkey recognizes host actions before polish attaches their proxies.
 func canBindResultHotkey(instance *Instance, result QueryResult) bool {
 	action := defaultPluginAction(result)
+	if action != nil && action.restoreDefault {
+		return true
+	}
 	if action == nil || isFormResultAction(*action) || (action.Type != "" && action.Type != QueryResultActionTypeExecute) {
 		return false
 	}
-	_, hasActionProxy := instance.Plugin.(ActionProxyCreator)
+	_, hasActionProxy := instance.Implementation().(ActionProxyCreator)
 	return action.Action != nil || hasActionProxy
 }
 
@@ -258,7 +261,7 @@ func (m *Manager) appendResultBindingActionsWithBatch(dst []QueryResultAction, c
 	if pluginInstance == nil || !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) {
 		return dst
 	}
-	if len(pluginInstance.MRURestoreCallbacks) == 0 {
+	if pluginInstance.process == nil && len(pluginInstance.Callbacks().MRURestoreCallbacks) == 0 {
 		return dst
 	}
 
@@ -334,10 +337,19 @@ func (m *Manager) QueryPlugin(ctx context.Context, pluginID string, query Query)
 		}
 	}()
 	instance := m.getPluginInstance(pluginID)
-	if instance == nil || instance.Plugin == nil {
+	if instance == nil {
 		return nil, fmt.Errorf("plugin %s is unavailable", pluginID)
 	}
-	return instance.Plugin.Query(ctx, query).Results, nil
+	done, err := m.lifecycle.useProcess(ctx, instance)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	implementation := instance.Implementation()
+	if implementation == nil {
+		return nil, fmt.Errorf("plugin %s unavailable", pluginID)
+	}
+	return implementation.Query(ctx, query).Results, nil
 }
 
 // SelectQueryResult returns the first result that matches the selector.
@@ -738,10 +750,16 @@ func dropResultCachesDuplicateOfAlias(aliasResults, ordinaryResults []*QueryResu
 // ExecuteResultBindingHotkey uses an isolated query cache for the restored action.
 func (m *Manager) ExecuteResultBindingHotkey(ctx context.Context, binding setting.ResultBinding) error {
 	pluginInstance := m.getPluginInstance(binding.PluginID)
-	if pluginInstance == nil || pluginInstanceDisabled(pluginInstance) || !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) || len(pluginInstance.MRURestoreCallbacks) == 0 {
+	if pluginInstance == nil || pluginInstanceDisabled(pluginInstance) || !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) {
 		notifyResultBindingFailure("i18n:plugin_manager_result_binding_unavailable")
 		return fmt.Errorf("result binding plugin unavailable: %s", binding.PluginID)
 	}
+	done, err := m.lifecycle.useProcess(ctx, pluginInstance)
+	if err != nil {
+		notifyResultBindingFailure("i18n:plugin_manager_result_binding_unavailable")
+		return err
+	}
+	defer done()
 
 	sessionID := uuid.NewString()
 	queryID := uuid.NewString()
@@ -753,7 +771,7 @@ func (m *Manager) ExecuteResultBindingHotkey(ctx context.Context, binding settin
 	// Silent restores can still register image tokens; release them with the temporary results.
 	defer m.resultStore.clearSession(sessionID)
 
-	restored := m.restoreResultBinding(queryCtx, pluginInstance, binding, query.Env)
+	restored := m.restoreResultBindingWith(queryCtx, pluginInstance, binding, query.Env, m.restoreLiveMRU)
 	if restored == nil {
 		notifyResultBindingFailure("i18n:plugin_manager_result_binding_restore_failed")
 		return fmt.Errorf("result binding restore failed: %s", binding.Hash)
@@ -788,6 +806,10 @@ func (m *Manager) fillResultBindingQueryEnv(ctx context.Context, query *Query) {
 
 // restoreResultBinding bounds the wait even when a plugin ignores cancellation.
 func (m *Manager) restoreResultBinding(ctx context.Context, pluginInstance *Instance, binding setting.ResultBinding, env QueryEnv) *QueryResult {
+	return m.restoreResultBindingWith(ctx, pluginInstance, binding, env, m.restoreFromMRU)
+}
+
+func (m *Manager) restoreResultBindingWith(ctx context.Context, pluginInstance *Instance, binding setting.ResultBinding, env QueryEnv, restore func(context.Context, *Instance, setting.MRUItem, QueryEnv) *QueryResult) *QueryResult {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -813,7 +835,7 @@ func (m *Manager) restoreResultBinding(ctx context.Context, pluginInstance *Inst
 	util.Go(restoreCtx, "restore result binding", func() {
 		defer m.resultBindingRestores.Delete(restoreKey)
 		defer close(resultCh)
-		restored := m.restoreFromMRU(restoreCtx, pluginInstance, item, pluginQuery.Env)
+		restored := restore(restoreCtx, pluginInstance, item, pluginQuery.Env)
 		resultCh <- restored
 	})
 	select {
@@ -846,7 +868,7 @@ func (m *Manager) restoreResultAliases(ctx context.Context, query Query) QueryRe
 		}
 
 		pluginInstance := m.getPluginInstance(binding.PluginID)
-		if pluginInstance == nil || pluginInstanceDisabled(pluginInstance) || !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) || len(pluginInstance.MRURestoreCallbacks) == 0 {
+		if pluginInstance == nil || pluginInstanceDisabled(pluginInstance) || !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) || (pluginInstance.process == nil && len(pluginInstance.Callbacks().MRURestoreCallbacks) == 0) {
 			continue
 		}
 

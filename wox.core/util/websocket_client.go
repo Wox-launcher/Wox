@@ -211,23 +211,27 @@ func (w *WebsocketClient) reconnect(ctx context.Context, reason string) {
 }
 
 func (w *WebsocketClient) Send(ctx context.Context, data []byte) error {
-	return w.sendMsg(ctx, websocket.TextMessage, data)
+	_, err := w.SendWithLifetime(ctx, data)
+	return err
 }
 
-func (w *WebsocketClient) sendMsg(ctx context.Context, msgType int, data []byte) error {
+// SendWithLifetime returns the disconnect signal for the exact socket used for this frame.
+func (w *WebsocketClient) SendWithLifetime(ctx context.Context, data []byte) (<-chan struct{}, error) {
 	select {
 	case w.writeGate <- struct{}{}:
 	case <-ctx.Done():
-		return context.Cause(ctx)
+		return nil, context.Cause(ctx)
 	}
 	defer func() { <-w.writeGate }()
 
-	conn := w.currentConn()
+	w.mu.RLock()
+	conn, disconnected := w.conn, w.cancelReceiveMsgChan
+	w.mu.RUnlock()
 	if conn == nil {
-		return fmt.Errorf("websocket client is not connected")
+		return nil, fmt.Errorf("websocket client is not connected")
 	}
 	if ctx.Err() != nil {
-		return context.Cause(ctx)
+		return nil, context.Cause(ctx)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	if requested, ok := ctx.Deadline(); ok && requested.Before(deadline) {
@@ -235,13 +239,7 @@ func (w *WebsocketClient) sendMsg(ctx context.Context, msgType int, data []byte)
 	}
 	_ = conn.SetWriteDeadline(deadline)
 	defer conn.SetWriteDeadline(time.Time{})
-	return conn.WriteMessage(msgType, data)
-}
-
-func (w *WebsocketClient) currentConn() *websocket.Conn {
-	w.mu.RLock()
-	defer w.mu.RUnlock()
-	return w.conn
+	return disconnected, conn.WriteMessage(websocket.TextMessage, data)
 }
 
 func (w *WebsocketClient) disconnect(ctx context.Context) {

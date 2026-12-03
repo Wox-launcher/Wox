@@ -107,7 +107,7 @@ func (a *APIImpl) SetSettings(ctx context.Context, option SetSettingsOption) Set
 		if edit.Delete {
 			value = a.pluginInstance.Setting.ValueAfterDelete(edit.Key, edit.PlatformSpecific)
 		}
-		for _, callback := range a.pluginInstance.SettingChangeCallbacks {
+		for _, callback := range a.pluginInstance.Callbacks().SettingChangeCallbacks {
 			util.Go(ctx, "plugin setting change callback", func() { callback(ctx, edit.Key, value) })
 		}
 	}

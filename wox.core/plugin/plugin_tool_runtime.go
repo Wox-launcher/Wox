@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"wox/common"
+	"wox/network"
 	"wox/util"
 )
 
@@ -73,7 +74,7 @@ func (i *Instance) trackPluginCallLocked(ctx context.Context) (context.Context, 
 }
 
 // stopPluginTools waits for handlers to exit before unload callbacks release resources.
-func (i *Instance) stopPluginTools() {
+func (i *Instance) stopPluginTools(ctx context.Context) {
 	i.pluginToolsMu.Lock()
 	i.pluginToolsStopping = true
 	calls := make([]*pluginToolActiveCall, 0, len(i.pluginToolCalls))
@@ -85,7 +86,11 @@ func (i *Instance) stopPluginTools() {
 		call.cancel()
 	}
 	for _, call := range calls {
-		<-call.done
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
@@ -114,7 +119,9 @@ func (i *Instance) deletePluginTool(name string) {
 	}
 	i.pluginToolsMu.Lock()
 	defer i.pluginToolsMu.Unlock()
-	delete(i.pluginTools, name)
+	if !i.isManifestTool(name) {
+		delete(i.pluginTools, name)
+	}
 }
 
 func (i *Instance) snapshotPluginTools() []*pluginToolRegistration {
@@ -139,7 +146,11 @@ func (i *Instance) clearPluginTools() {
 	}
 	i.pluginToolsMu.Lock()
 	defer i.pluginToolsMu.Unlock()
-	i.pluginTools = nil
+	for name := range i.pluginTools {
+		if !i.isManifestTool(name) {
+			delete(i.pluginTools, name)
+		}
+	}
 }
 
 func (i *Instance) pluginToolsCallable() bool {
@@ -169,6 +180,11 @@ func (a *APIImpl) InvokePluginTool(ctx context.Context, option InvokePluginToolO
 }
 
 func (m *Manager) RegisterPluginTool(ctx context.Context, owner *Instance, option RegisterPluginToolOption) RegisterPluginToolResult {
+	return registerPluginTool(ctx, owner, option)
+}
+
+// registerPluginTool compiles the schema before publishing the descriptor to the owner's catalog.
+func registerPluginTool(ctx context.Context, owner *Instance, option RegisterPluginToolOption) RegisterPluginToolResult {
 	if owner == nil {
 		return RegisterPluginToolResult{Error: newPluginToolError(PluginToolErrorPluginUnavailable, "plugin instance is nil")}
 	}
@@ -232,11 +248,14 @@ func (m *Manager) ListPluginTools(ctx context.Context, caller *Instance, option 
 		if filterID != "" && !strings.EqualFold(instance.Metadata.Id, filterID) {
 			continue
 		}
-		if !instance.pluginToolsCallable() {
+		if (instance.Host != nil && network.IsOffline()) || pluginInstanceDisabled(instance) || (!instance.pluginToolsCallable() && len(instance.Metadata.PluginTools) == 0) {
 			continue
 		}
 		pluginName := instance.GetName(ctx)
 		for _, registration := range instance.snapshotPluginTools() {
+			if !instance.isManifestTool(registration.descriptor.Name) && !instance.pluginToolsCallable() {
+				continue
+			}
 			// Catalog consumers own their maps; mutations must not change the registered contract.
 			descriptor := registration.descriptor
 			descriptor.InputSchema, _ = copyJSONObject(descriptor.InputSchema)
@@ -274,7 +293,7 @@ func (m *Manager) InvokePluginTool(ctx context.Context, caller *Instance, option
 	}
 
 	target := m.GetPluginInstanceById(pluginID)
-	if target == nil || !target.pluginToolsCallable() {
+	if target == nil || pluginInstanceDisabled(target) || (!target.isManifestTool(name) && !target.pluginToolsCallable()) {
 		return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(newPluginToolError(PluginToolErrorPluginUnavailable, fmt.Sprintf("plugin is unavailable: %s", pluginID))))
 	}
 
@@ -284,16 +303,32 @@ func (m *Manager) InvokePluginTool(ctx context.Context, caller *Instance, option
 	}
 	callCtx, cancel := withPluginToolDeadline(callCtx)
 	defer cancel()
+	arguments, normalizeErr := normalizeJSONObject(option.Arguments)
+	if normalizeErr != nil {
+		return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(newPluginToolError(PluginToolErrorInvalidArguments, normalizeErr.Error())))
+	}
+	if target.isManifestTool(name) {
+		target.pluginToolsMu.RLock()
+		declared := target.pluginTools[name]
+		target.pluginToolsMu.RUnlock()
+		if declared == nil {
+			return pluginToolResultFromError(newPluginToolError(PluginToolErrorNotFound, "tool not found: "+name))
+		}
+		if schemaErr := validateAgainstSchema(declared.inputSchema.resolved, arguments, PluginToolErrorInvalidArguments); schemaErr != nil {
+			return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(schemaErr))
+		}
+		done, err := m.lifecycle.useProcess(callCtx, target)
+		if err != nil {
+			return pluginToolResultFromError(PluginToolErrorFromHost(err))
+		}
+		defer done()
+	}
 	callCtx, registration, finish, admissionErr := target.beginPluginToolCall(callCtx, name)
 	if admissionErr != nil {
 		return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(admissionErr))
 	}
 	defer finish()
 
-	arguments, normalizeErr := normalizeJSONObject(option.Arguments)
-	if normalizeErr != nil {
-		return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(newPluginToolError(PluginToolErrorInvalidArguments, normalizeErr.Error())))
-	}
 	if schemaErr := validateAgainstSchema(registration.inputSchema.resolved, arguments, PluginToolErrorInvalidArguments); schemaErr != nil {
 		return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(schemaErr))
 	}

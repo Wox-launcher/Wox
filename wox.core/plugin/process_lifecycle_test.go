@@ -1,0 +1,418 @@
+package plugin
+
+import (
+	"context"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"wox/common"
+	"wox/database"
+	"wox/setting"
+	"wox/util"
+
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+type lifecycleTestHost struct {
+	fakeHost
+	loads          int
+	implementation Plugin
+}
+
+type lifecycleTestPlugin struct{}
+
+func (lifecycleTestPlugin) Init(context.Context, InitParams)           {}
+func (lifecycleTestPlugin) Query(context.Context, Query) QueryResponse { return QueryResponse{} }
+func (h *lifecycleTestHost) LoadPlugin(context.Context, Metadata, string) (Plugin, error) {
+	h.loads++
+	if h.implementation != nil {
+		return h.implementation, nil
+	}
+	return lifecycleTestPlugin{}, nil
+}
+func (h *lifecycleTestHost) Stop(context.Context) { h.started = false }
+
+// Two simultaneous cold triggers must never see the same interpreter or a shared idle deadline.
+func TestProcessPoolIsolatesConcurrentTriggersAndIdleLeases(t *testing.T) {
+	logger = util.GetLogger()
+	ctx := util.NewTraceContext()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	m := newManager()
+	pool := NewProcessPool(func() Host { return &lifecycleTestHost{} })
+	defer pool.Stop(ctx)
+	instances := make([]*Instance, 2)
+	for n, id := range []string{"one", "two"} {
+		i := &Instance{Metadata: Metadata{Id: id, Name: common.I18nString(id), TriggerKeywords: []string{"*", id}}, Host: &dedicatedHost{ProcessPool: pool, id: id}, process: newProcessLifecycle(id)}
+		i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), id, ProcessPolicy{})
+		i.API = NewAPI(i)
+		m.lifecycle.appendPluginInstance(i)
+		require.Equal(t, []string{id}, i.GetTriggerKeywords())
+		require.Nil(t, i.Implementation())
+		instances[n] = i
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, i := range instances {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			done, err := m.lifecycle.useProcess(ctx, i)
+			if err == nil {
+				done()
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	first, second := instances[0], instances[1]
+	host1, host2 := first.Host.(*dedicatedHost).current(), second.Host.(*dedicatedHost).current()
+	require.NotSame(t, host1, host2)
+	require.True(t, first.OwnsProcess(host1))
+	require.False(t, first.OwnsProcess(host2))
+	require.False(t, first.API.AcquireKeepAlive(ctx, AcquireKeepAliveOption{Reason: "playing"}).Success)
+	end := first.TrackUserTask()
+	lease := first.API.AcquireKeepAlive(ctx, AcquireKeepAliveOption{Reason: "playing", Key: "playback"})
+	require.True(t, lease.Success)
+	require.Equal(t, lease, first.API.AcquireKeepAlive(ctx, AcquireKeepAliveOption{Reason: "playing", Key: "playback"}))
+	require.Equal(t, []ProcessPinReason{ProcessPinActiveTask}, first.ProcessStatus().PinReasons)
+	end()
+	require.Empty(t, first.ProcessStatus().PinReasons)
+	m.lifecycle.maintainProcess(ctx, first, false, time.Now().Add(pluginIdleTimeout+10*time.Second))
+	require.True(t, first.Host.IsStarted(ctx))
+	require.True(t, first.API.ReleaseKeepAlive(ctx, ReleaseKeepAliveOption{LeaseID: lease.LeaseID}).Success)
+	m.lifecycle.maintainProcess(ctx, first, false, time.Now().Add(pluginIdleTimeout-10*time.Second))
+	require.True(t, first.Host.IsStarted(ctx))
+	m.lifecycle.maintainProcess(ctx, first, false, time.Now().Add(pluginIdleTimeout+10*time.Second))
+	require.False(t, first.Host.IsStarted(ctx))
+	require.False(t, first.OwnsProcess(host1))
+	require.True(t, second.Host.IsStarted(ctx))
+	done, err := m.lifecycle.useProcess(ctx, first)
+	require.NoError(t, err)
+	done()
+	require.NotSame(t, host1, first.Host.(*dedicatedHost).current())
+	require.True(t, second.OwnsProcess(host2))
+	// Only a background grant permits automatic recovery, and each crash counts against its own instance.
+	require.NoError(t, first.process.policy.Set(ProcessPolicy{Background: true}))
+	now := time.Now()
+	for n := 0; n < 3; n++ {
+		first.Host.(*dedicatedHost).current().Stop(ctx)
+		m.lifecycle.maintainProcess(ctx, first, false, now)
+		require.False(t, first.Host.IsStarted(ctx))
+		require.True(t, second.OwnsProcess(host2))
+		m.lifecycle.maintainProcess(ctx, first, false, now.Add(time.Second))
+		require.False(t, first.Host.IsStarted(ctx))
+		now = now.Add(20 * time.Second)
+		m.lifecycle.maintainProcess(ctx, first, false, now)
+		require.Equal(t, n < 2, first.Host.IsStarted(ctx))
+	}
+	require.True(t, first.process.suspended.Load())
+	require.Equal(t, []string{"one"}, first.GetTriggerKeywords())
+	require.Contains(t, first.ConfiguredTriggerKeywords(), "*")
+	second.Host.(*dedicatedHost).current().Stop(ctx)
+	m.lifecycle.maintainProcess(ctx, second, false, now)
+	m.lifecycle.maintainProcess(ctx, second, false, now.Add(time.Minute))
+	require.False(t, second.Host.IsStarted(ctx))
+	for _, i := range instances {
+		m.lifecycle.deactivatePlugin(ctx, i)
+	}
+}
+
+func TestLifecycleManifestMinimumIntervalAndBackgroundReason(t *testing.T) {
+	m := Metadata{Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", Reason: "Refresh feeds", IntervalSeconds: 59}}
+	require.Error(t, m.ValidateLifecycle())
+	m.Lifecycle.IntervalSeconds = 60
+	require.NoError(t, m.ValidateLifecycle())
+	m.Lifecycle.Handler = "_private"
+	require.Error(t, m.ValidateLifecycle())
+	m.Lifecycle = &LifecycleDeclaration{Mode: LifecycleBackground}
+	require.Error(t, m.ValidateLifecycle())
+}
+
+// The handler can model a hung scheduled task without advancing a real one-minute clock.
+type lifecycleManifestFixture struct {
+	lifecycleTestPlugin
+	scheduled func(context.Context) error
+}
+
+func (f lifecycleManifestFixture) RunScheduled(ctx context.Context, _ string) error {
+	return f.scheduled(ctx)
+}
+func (f lifecycleManifestFixture) InvokeManifestAction(context.Context, string, any) error {
+	return nil
+}
+func (f lifecycleManifestFixture) InvokeManifestTool(_ context.Context, handler string, _ InvokePluginToolHandlerOption) InvokePluginToolHandlerResult {
+	return InvokePluginToolHandlerResult{Output: map[string]any{"handler": handler}}
+}
+
+// Catalog reads stay local, one invocation wakes the target, and scheduler deadlines override leases.
+func TestManifestDiscoveryAndScheduledLifetime(t *testing.T) {
+	logger = util.GetLogger()
+	ctx := util.NewTraceContext()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	m := newManager()
+	block := false
+	fixture := lifecycleManifestFixture{scheduled: func(ctx context.Context) error {
+		if block {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}}
+	pool := NewProcessPool(func() Host { return &lifecycleTestHost{implementation: fixture} })
+	defer pool.Stop(ctx)
+	descriptor := PluginToolDescriptor{
+		Name: "lookup", Description: "Look up a saved item",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"n": map[string]any{"type": "integer"}}}, OutputSchema: map[string]any{"type": "object"},
+	}
+	action := ResultActionDescriptor{Id: "save_text", Name: "Save text", Matcher: ResultActionMatcher{SourcePluginIds: []string{"source"}}}
+	i := &Instance{
+		Metadata: Metadata{Id: "catalog", Name: "Catalog",
+			PluginTools:   []ManifestTool{{Handler: "lookup", PluginToolDescriptor: descriptor}},
+			ResultActions: []ManifestResultAction{{Handler: "saveText", ResultActionDescriptor: action}},
+		},
+		Host: &dedicatedHost{ProcessPool: pool, id: "catalog"}, process: newProcessLifecycle("catalog"),
+	}
+	i.API = NewAPI(i)
+	i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "catalog", ProcessPolicy{})
+	require.NoError(t, m.lifecycle.indexProcessManifest(ctx, i))
+	m.lifecycle.appendPluginInstance(i)
+	source := &Instance{Metadata: Metadata{Id: "source", Name: "Source"}}
+	require.Len(t, m.ListPluginTools(ctx, nil, ListPluginToolsOption{}).Tools, 1)
+	require.Len(t, m.appendInjectedActions(ctx, source, Query{}, QueryResult{Title: "item"}), 1)
+	require.Nil(t, i.Implementation())
+	bad := m.InvokePluginTool(ctx, nil, InvokePluginToolOption{PluginId: "catalog", Name: "lookup", Arguments: map[string]any{"n": "wrong"}})
+	require.NotNil(t, bad.Error)
+	require.Nil(t, i.Implementation(), "invalid arguments must not start a host")
+	invoked := m.InvokePluginTool(ctx, nil, InvokePluginToolOption{PluginId: "catalog", Name: "lookup", Arguments: map[string]any{}})
+	require.Nil(t, invoked.Error)
+	require.Equal(t, "lookup", invoked.Output["handler"])
+	require.NotNil(t, i.Implementation())
+	require.NoError(t, i.process.policy.Set(ProcessPolicy{Scheduled: true}))
+	d := LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 60, Reason: "Update"}
+	m.lifecycle.runScheduled(ctx, i, d)
+	require.Nil(t, i.Implementation())
+	require.Len(t, m.ListPluginTools(ctx, nil, ListPluginToolsOption{}).Tools, 1)
+	require.Len(t, m.appendInjectedActions(ctx, source, Query{}, QueryResult{Title: "item"}), 1)
+	_, err = m.lifecycle.admitProcess(ctx, i, false)
+	require.Error(t, err)
+	require.Nil(t, i.Implementation())
+	done, err := m.lifecycle.useProcess(ctx, i)
+	require.NoError(t, err)
+	m.lifecycle.runScheduled(ctx, i, d)
+	require.NotNil(t, i.Implementation())
+	block = true
+	short, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	m.lifecycle.runScheduled(short, i, d)
+	require.Nil(t, i.Implementation())
+	done()
+}
+
+// TestReplacedProcessCannotRestart covers a watchdog snapshot taken before reload.
+func TestReplacedProcessCannotRestart(t *testing.T) {
+	ctx := context.Background()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	m := newManager()
+	pool := NewProcessPool(func() Host { return &lifecycleTestHost{} })
+	defer pool.Stop(ctx)
+	old := &Instance{Metadata: Metadata{Id: "same"}, Host: &dedicatedHost{ProcessPool: pool, id: "same"}, process: newProcessLifecycle("same")}
+	old.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "stale", ProcessPolicy{Background: true})
+	old.API = NewAPI(old)
+	m.lifecycle.appendPluginInstance(old)
+	m.UnloadPlugin(ctx, old)
+	replacement := &Instance{Metadata: Metadata{Id: "same"}}
+	m.lifecycle.appendPluginInstance(replacement)
+	m.lifecycle.maintainProcess(ctx, old, false, time.Now())
+	require.Nil(t, old.Implementation())
+	require.Zero(t, pool.active.Len())
+	require.Same(t, replacement, m.GetPluginInstanceById("same"))
+}
+
+type blockedLoadHost struct {
+	lifecycleTestHost
+	startedLoad chan struct{}
+	proceed     chan struct{}
+}
+
+// LoadPlugin waits for a second query or a cancellation just as an interpreter import would.
+func (h *blockedLoadHost) LoadPlugin(ctx context.Context, meta Metadata, dir string) (Plugin, error) {
+	close(h.startedLoad)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-h.proceed:
+		return h.lifecycleTestHost.LoadPlugin(ctx, meta, dir)
+	}
+}
+
+// TestQueryCancellationDoesNotRestartImport verifies that the second keypress reuses the completed load.
+func TestQueryCancellationDoesNotRestartImport(t *testing.T) {
+	ctx := context.Background()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	m := newManager()
+	ready, proceed := make(chan struct{}), make(chan struct{})
+	pool := NewProcessPool(func() Host { return &blockedLoadHost{startedLoad: ready, proceed: proceed} })
+	defer pool.Stop(ctx)
+	i := &Instance{Metadata: Metadata{Id: "cold"}, Host: &dedicatedHost{ProcessPool: pool, id: "cold"}, process: newProcessLifecycle("cold")}
+	i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "cold", ProcessPolicy{})
+	i.API = NewAPI(i)
+	m.lifecycle.appendPluginInstance(i)
+	first, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := m.lifecycle.useProcess(first, i); result <- err }()
+	<-ready
+	cancel()
+	close(proceed)
+	require.ErrorIs(t, <-result, context.Canceled)
+	done, err := m.lifecycle.useProcess(ctx, i)
+	require.NoError(t, err)
+	done()
+	require.Equal(t, 1, i.Host.(*dedicatedHost).current().(*blockedLoadHost).loads)
+	m.lifecycle.deactivatePlugin(ctx, i)
+}
+
+type cancellableStartHost struct {
+	lifecycleTestHost
+	entered chan struct{}
+	proceed chan struct{}
+}
+
+func (h *cancellableStartHost) Start(ctx context.Context) error {
+	close(h.entered)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-h.proceed:
+		h.started = true
+		return nil
+	}
+}
+
+// Hidden reclamation discards only a standby, while a true pool stop cancels a blocked refill.
+func TestStandbyReclaimDuringDedicatedStart(t *testing.T) {
+	ctx := context.Background()
+	newPool := func() (*ProcessPool, chan struct{}, chan struct{}) {
+		entered, proceed := make(chan struct{}), make(chan struct{})
+		return NewProcessPool(func() Host { return &cancellableStartHost{entered: entered, proceed: proceed} }), entered, proceed
+	}
+	pool, entered, proceed := newPool()
+	pool.hiddenSince = time.Now().Add(-2 * pluginIdleTimeout)
+	done := make(chan error, 1)
+	go func() { _, err := pool.take(ctx); done <- err }()
+	<-entered
+	(&pluginLifecycle{}).maintainStandby(ctx, pool, false, time.Now())
+	close(proceed)
+	require.NoError(t, <-done)
+	require.Equal(t, 1, pool.active.Len())
+
+	warm, entered, _ := newPool()
+	go func() { done <- warm.Start(ctx) }()
+	<-entered
+	warm.Stop(ctx)
+	require.ErrorIs(t, <-done, context.Canceled)
+	require.Nil(t, warm.standby)
+}
+
+// Shutdown cancels a cold import before waiting for offline admission to drain.
+func TestShutdownInterruptsColdImport(t *testing.T) {
+	ctx := context.Background()
+	m := newManager()
+	ready := make(chan struct{})
+	pool := NewProcessPool(func() Host { return &blockedLoadHost{startedLoad: ready, proceed: make(chan struct{})} })
+	defer pool.Stop(ctx)
+	i := &Instance{Metadata: Metadata{Id: "closing"}, Host: &dedicatedHost{ProcessPool: pool, id: "closing"}, process: newProcessLifecycle("closing")}
+	i.API = NewAPI(i)
+	m.lifecycle.appendPluginInstance(i)
+	result := make(chan error, 1)
+	go func() { _, err := m.lifecycle.useProcess(ctx, i); result <- err }()
+	<-ready
+	stopped := make(chan struct{})
+	go func() { m.lifecycle.Stop(ctx); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown waited for the query-independent startup deadline")
+	}
+	require.ErrorIs(t, <-result, context.Canceled)
+	require.Zero(t, pool.active.Len())
+}
+
+// Undeclared plugins are on-demand; policy blobs written by earlier builds must not keep them resident.
+func TestUndeclaredPluginDefaultsToOnDemand(t *testing.T) {
+	ctx := context.Background()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	m := newManager()
+	pool := NewProcessPool(func() Host { return &lifecycleTestHost{} })
+	defer pool.Stop(ctx)
+	i := &Instance{Metadata: Metadata{Id: "legacy"}, Host: &dedicatedHost{ProcessPool: pool, id: "legacy"}, process: newProcessLifecycle("legacy")}
+	require.NoError(t, db.Create(&database.WoxSetting{Key: "legacy", Value: `{"Compatibility":true,"ReviewPending":true,"Background":false,"Scheduled":false}`}).Error)
+	i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "legacy", ProcessPolicy{})
+	i.API = NewAPI(i)
+	m.lifecycle.appendPluginInstance(i)
+
+	require.False(t, i.backgroundAllowed())
+	require.Equal(t, LifecycleOnDemand, i.ProcessStatus().Mode)
+	require.NoError(t, m.SetProcessPermission(ctx, "legacy", PermissionBackground, true))
+	require.True(t, i.backgroundAllowed())
+	require.NoError(t, m.SetProcessPermission(ctx, "legacy", PermissionBackground, false))
+	require.False(t, i.backgroundAllowed())
+}
+
+// The upgrade prompt lists pending plugins unchecked and a saved choice clears the pending mark.
+func TestReviewPendingProcessesStartsUnchecked(t *testing.T) {
+	ctx := context.Background()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	m := newManager()
+	pool := NewProcessPool(func() Host { return &lifecycleTestHost{} })
+	defer pool.Stop(ctx)
+	var instances []*Instance
+	for _, id := range []string{"b-plugin", "a-plugin"} {
+		i := &Instance{Metadata: Metadata{Id: id}, Host: &dedicatedHost{ProcessPool: pool, id: id}, process: newProcessLifecycle(id)}
+		i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), id, ProcessPolicy{ReviewPending: true})
+		i.API = NewAPI(i)
+		m.lifecycle.appendPluginInstance(i)
+		instances = append(instances, i)
+	}
+	var presented []ProcessReviewItem
+	SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
+		presented = items
+		return []bool{true, false}, nil
+	})
+	defer SetProcessReviewPresenter(nil)
+
+	m.reviewPendingProcesses(ctx)
+
+	require.Len(t, presented, 2)
+	require.Equal(t, "a-plugin", presented[0].PluginID)
+	for _, item := range presented {
+		require.Equal(t, ProcessReviewMigration, item.Kind)
+		require.Equal(t, PermissionBackground, item.Permission)
+		require.False(t, item.Allowed)
+	}
+	require.True(t, instances[1].backgroundAllowed())
+	require.False(t, instances[0].backgroundAllowed())
+	for _, i := range instances {
+		require.False(t, i.process.policy.Get().ReviewPending)
+	}
+}

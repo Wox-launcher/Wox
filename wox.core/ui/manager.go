@@ -152,6 +152,7 @@ func GetUIManager() *Manager {
 		managerInstance.themeReloadTimers = util.NewHashMap[string, *time.Timer]()
 		managerInstance.themeWatchIgnored = util.NewHashMap[string, int64]()
 		logger = util.GetLogger()
+		plugin.SetProcessReviewPresenter(showProcessReview)
 		plugin.SetWindowFactory(func(id string, option plugin.CreateWindowOption, emit func(plugin.WindowEvent), translate func(string) string) (plugin.WindowDriver, error) {
 			return pluginwindow.CreateWithWorkArea(id, option, emit, pluginWindowWorkArea, translate)
 		})
@@ -1357,7 +1358,7 @@ func (m *Manager) releaseHiddenCoreMemory(ctx context.Context) {
 				return false
 			case <-timer.C:
 				impl, ok := m.ui.(*uiImpl)
-				return ctx.Err() == nil && (!ok || !impl.hasAnyVisibleSession())
+				return ctx.Err() == nil && (!ok || !impl.HasAnyVisibleSession())
 			}
 		}
 		if !waitWhileHidden(10 * time.Second) {

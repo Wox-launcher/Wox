@@ -6,6 +6,7 @@ import (
 	"maps"
 	"strings"
 	"wox/common"
+	"wox/setting"
 	"wox/setting/definition"
 	"wox/util/selection"
 
@@ -298,7 +299,9 @@ type QueryResultDragData struct {
 
 // Query result return from plugin
 type QueryResult struct {
-	Payloads []QueryResultPayload `json:",omitempty"`
+	producer    *Plugin
+	restoreItem *setting.MRUItem
+	Payloads    []QueryResultPayload `json:",omitempty"`
 	// Result id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you
 	Id string
 	// Title support i18n
@@ -388,6 +391,8 @@ func NewQueryResultTailTexts(texts ...string) []QueryResultTail {
 }
 
 type QueryResultAction struct {
+	restoreDefault bool
+	callbackOwner  *Plugin
 	// Action id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you
 	Id string
 	// Action type, use QueryResultActionTypeExecute for immediate execution and QueryResultActionTypeForm for form submission
@@ -432,6 +437,7 @@ type QueryResultAction struct {
 }
 
 type ActionContext struct {
+	dispatchErr *error
 	// The ID of the result that triggered this action
 	// This is automatically set by Wox when the action is invoked
 	// Useful for calling UpdateResult API to update the result's UI
@@ -444,6 +450,13 @@ type ActionContext struct {
 
 	// Additional data associate with this action
 	ContextData common.ContextData
+}
+
+// ReportDispatchError returns host dispatch failures to the originating Core action.
+func (c ActionContext) ReportDispatchError(err error) {
+	if c.dispatchErr != nil {
+		*c.dispatchErr = err
+	}
 }
 
 type FormActionContext struct {
@@ -501,6 +514,7 @@ func (q *QueryResult) ToUI() QueryResultUI {
 				searchAliases = append([]string(nil), action.SearchAliases...)
 			}
 			actions[index] = QueryResultActionUI{
+				RestoreDefault:         action.restoreDefault,
 				Id:                     action.Id,
 				Type:                   actionType,
 				Name:                   action.Name,
@@ -601,6 +615,7 @@ type PushResultsPayload struct {
 }
 
 type QueryResultActionUI struct {
+	RestoreDefault         bool `json:",omitempty"`
 	IsInjectedAction       bool
 	Id                     string
 	Type                   QueryResultActionType

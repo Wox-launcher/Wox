@@ -185,6 +185,7 @@ func (w *WebsocketHost) handleOnMRURestore(ctx context.Context, pluginInstance *
 		result, invokeErr := w.invokeMethod(callbackCtx, metadata, "onMRURestore", map[string]string{
 			"CallbackId": callbackId,
 			"MRUData":    string(mruDataJson),
+			"ResultId":   mruData.RestoredResultID,
 		})
 		if invokeErr != nil {
 			util.GetLogger().Error(callbackCtx, fmt.Sprintf("failed to invoke MRU restore callback: %s", diagnostic.ErrorKind(invokeErr)))

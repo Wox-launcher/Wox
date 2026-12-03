@@ -479,6 +479,7 @@ type PluginEditorProps struct {
 	DescriptionDetail *PluginStoreDetailProps
 	Metadata          *PluginMetadataProps
 	Form              *PluginFormProps
+	Process           *PluginFormProps
 	Keywords          *PluginFormProps
 	Commands          *PluginFormProps
 	Tools             *PluginFormProps
@@ -560,7 +561,7 @@ func pluginEditor(props PluginEditorProps, width, height float32, theme woxcompo
 		}
 		content = append(content, pluginStoreDescriptionContent(description, innerWidth, theme))
 	}
-	for _, form := range []*PluginFormProps{props.Form, props.Keywords, props.Commands, props.Tools} {
+	for _, form := range []*PluginFormProps{props.Form, props.Process, props.Keywords, props.Commands, props.Tools} {
 		if form == nil || len(form.Rows) == 0 {
 			continue
 		}

@@ -8,6 +8,7 @@ import {
   MapString,
   Plugin,
   PluginInitParams,
+  InvokePluginToolHandlerResult,
   Query,
   QueryEnv,
   QueryResponse,
@@ -79,6 +80,18 @@ function normalizeQueryResponse(ctx: Context, pluginName: string, rawResponse: Q
   }
 }
 
+// Dispatch and completion are separate frames so long-running callbacks can acquire leases after the ACK.
+function userTask(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket, callback: () => unknown) {
+  const task = Promise.resolve()
+    .then(callback)
+    .catch(() => logger.error(ctx, "plugin callback failed"))
+  const id = request.Params.TaskCompletionId
+  if (id)
+    void task.finally(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ Type: PluginJsonRpcTypeResponse, Id: id, TraceId: request.TraceId, Method: request.Method }))
+    })
+}
+
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
 export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket): unknown {
@@ -103,6 +116,9 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
   logger.info(ctx, `invoke method: ${request.Method}`)
 
   switch (request.Method) {
+    case "scheduled":
+      await manifestHandler(request)(ctx)
+      return null
     case "loadPlugin":
       return loadPlugin(ctx, request)
     case "init":
@@ -110,20 +126,14 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
     case "query":
       return runQuery(ctx, request)
     case "action":
-      return action(ctx, request)
+      return action(ctx, request, ws)
     case "formAction":
-      return formAction(ctx, request)
+      return formAction(ctx, request, ws)
     case "toolbarMsgAction":
-      return toolbarMsgAction(ctx, request)
+      return toolbarMsgAction(ctx, request, ws)
     case "hotkeyEvent": {
       const callback = pluginInstances.get(request.PluginId)?.API?.hotkeyCallbacks.get(request.Params.CallbackID)
-      if (callback) {
-        try {
-          void Promise.resolve(callback(ctx, JSON.parse(request.Params.Event))).catch(error => logger.error(ctx, `hotkey callback failed`))
-        } catch (error) {
-          logger.error(ctx, `hotkey callback failed`)
-        }
-      }
+      userTask(ctx, request, ws, () => callback?.(ctx, JSON.parse(request.Params.Event)))
       return
     }
     case "windowEvent": {
@@ -162,6 +172,7 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
     case "onGetDynamicSetting":
       return onGetDynamicSetting(ctx, request)
     case "onDeepLink":
+      if (request.Params.TaskCompletionId) return userTask(ctx, request, ws, () => onDeepLink(ctx, request))
       return onDeepLink(ctx, request)
     case "onUnload":
       return onUnload(ctx, request)
@@ -186,7 +197,22 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
   }
 }
 
+// Resolve public methods on the plugin or its class. Exclude built-in Object methods.
+function manifestHandler<T = void>(request: PluginJsonRpcRequest): (...args: unknown[]) => T | Promise<T> {
+  const plugin = pluginInstances.get(request.PluginId)?.Plugin
+  const name = request.Params.Handler
+  if (typeof name !== "string" || !plugin || !/^[A-Za-z][A-Za-z0-9_]*$/.test(name) || name in Object.prototype) throw new Error("Invalid manifest handler")
+  const fn = Reflect.get(plugin, name)
+  if (typeof fn !== "function") throw new Error(`Missing manifest handler: ${name}`)
+  return fn.bind(plugin)
+}
+
+let hostClaimed = false
+
 async function loadPlugin(ctx: Context, request: PluginJsonRpcRequest) {
+  // Claim before importing user code so concurrent or failed imports cannot share an interpreter.
+  if (hostClaimed) throw new Error("Host process already claimed")
+  hostClaimed = true
   const pluginDirectory = request.Params.PluginDirectory
   const entry = request.Params.Entry
   const entryMode = request.Params.EntryMode || "package"
@@ -225,11 +251,11 @@ async function unloadPlugin(ctx: Context, request: PluginJsonRpcRequest) {
     throw new Error(`plugin instance not found: ${request.PluginName}`)
   }
 
-  await pluginInstance.API?.stopPluginTools()
+  await pluginInstance.API?.stopPluginTools?.()
   pluginInstance.ResultActions.close()
-  pluginInstance.API?.toastCallbacks.clear()
-  pluginInstance.API?.releaseHotkeys()
-  pluginInstance.API?.releaseWindows()
+  pluginInstance.API?.toastCallbacks?.clear()
+  pluginInstance.API?.releaseHotkeys?.()
+  pluginInstance.API?.releaseWindows?.()
   pluginInstance.API?.releaseResultActions?.()
   pluginInstance.API?.pluginToolCallbacks?.clear()
   pluginInstance.API?.pluginToolCallbackIds?.clear()
@@ -265,7 +291,7 @@ async function initPlugin(ctx: Context, request: PluginJsonRpcRequest, ws: WebSo
   const init = getMethod(ctx, request, "init")
   const pluginApi = new PluginAPI(ws, request.PluginId, request.PluginName, plugin.ResultActions)
   plugin.API = pluginApi
-  const initParams: PluginInitParams = { API: pluginApi, PluginDirectory: request.Params.PluginDirectory }
+  const initParams: PluginInitParams = { API: pluginApi, PluginDirectory: request.Params.PluginDirectory, BackgroundAllowed: request.Params.BackgroundAllowed === "true" }
   return init(ctx, initParams)
 }
 
@@ -309,7 +335,7 @@ async function onDeepLink(ctx: Context, request: PluginJsonRpcRequest) {
 
   const callbackId = request.Params.CallbackId
   const params = JSON.parse(request.Params.Arguments) as MapString
-  plugin.API.deepLinkCallbacks.get(callbackId)?.(ctx, params)
+  await plugin.API.deepLinkCallbacks.get(callbackId)?.(ctx, params)
 }
 
 async function onUnload(ctx: Context, request: PluginJsonRpcRequest) {
@@ -482,7 +508,7 @@ async function query(ctx: Context, request: PluginJsonRpcRequest) {
   return response
 }
 
-async function action(ctx: Context, request: PluginJsonRpcRequest) {
+async function action(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
     logger.error(ctx, `plugin not found, forget to load plugin?`)
@@ -493,6 +519,7 @@ async function action(ctx: Context, request: PluginJsonRpcRequest) {
   const pluginAction = cached?.Type !== "form" ? cached?.Action : undefined
   if (pluginAction === undefined || pluginAction === null) {
     logger.error(ctx, `plugin action not found`)
+    if (request.Params.TaskCompletionId) throw new Error("plugin action not found")
     return
   }
 
@@ -502,14 +529,12 @@ async function action(ctx: Context, request: PluginJsonRpcRequest) {
     ContextData: parseContextData(request.Params.ContextData)
   }
 
-  pluginAction(ctx, actionContext).catch(err => {
-    logger.error(ctx, `plugin action failed`)
-  })
+  userTask(ctx, request, ws, () => pluginAction(ctx, actionContext))
 
   return
 }
 
-async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest) {
+async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
     logger.error(ctx, `plugin not found, forget to load plugin?`)
@@ -520,9 +545,13 @@ async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest) {
   const snapshotId = request.Params.HostSnapshotId
   const pluginAction = snapshotId
     ? snapshots.get(snapshotId)?.get(request.Params.ActionId)
-    : Array.from(snapshots.values()).reverse().map(actions => actions.get(request.Params.ActionId)).find(Boolean)
+    : Array.from(snapshots.values())
+        .reverse()
+        .map(actions => actions.get(request.Params.ActionId))
+        .find(Boolean)
   if (pluginAction === undefined || pluginAction === null) {
     logger.error(ctx, `toolbar msg action not found`)
+    if (request.Params.TaskCompletionId) throw new Error("toolbar msg action not found")
     return
   }
 
@@ -532,12 +561,10 @@ async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest) {
     ContextData: parseContextData(request.Params.ContextData)
   }
 
-  Promise.resolve(pluginAction(ctx, actionContext)).catch(err => {
-    logger.error(ctx, `toolbar msg action failed`)
-  })
+  userTask(ctx, request, ws, () => pluginAction(ctx, actionContext))
 }
 
-async function formAction(ctx: Context, request: PluginJsonRpcRequest) {
+async function formAction(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
     logger.error(ctx, `plugin not found, forget to load plugin?`)
@@ -548,6 +575,7 @@ async function formAction(ctx: Context, request: PluginJsonRpcRequest) {
   const pluginAction = cached?.Type === "form" ? cached.OnSubmit : undefined
   if (pluginAction === undefined || pluginAction === null) {
     logger.error(ctx, `plugin form action not found`)
+    if (request.Params.TaskCompletionId) throw new Error("plugin form action not found")
     return
   }
 
@@ -559,9 +587,7 @@ async function formAction(ctx: Context, request: PluginJsonRpcRequest) {
     Values: values ?? {}
   }
 
-  pluginAction(ctx, actionContext).catch(err => {
-    logger.error(ctx, `plugin form action failed`)
-  })
+  userTask(ctx, request, ws, () => pluginAction(ctx, actionContext))
 
   return
 }
@@ -595,6 +621,7 @@ async function onMRURestore(ctx: Context, request: PluginJsonRpcRequest): Promis
   try {
     const result = await callback(ctx, mruData)
     if (result) {
+      if (request.Params.ResultId) result.Id = request.Params.ResultId
       callbacks.cache(result, false, ctx, pluginInstance.API)
     }
     return result
@@ -608,7 +635,7 @@ async function onMRURestore(ctx: Context, request: PluginJsonRpcRequest): Promis
 async function onRegisteredResultAction(ctx: Context, request: PluginJsonRpcRequest) {
   const api = pluginInstances.get(request.PluginId)?.API
   const option = api?.registeredResultActions.get(request.Params.CallbackId)
-  const callback = request.Method === "onSubmitResultActionForm" ? option?.OnSubmit : option?.Handler
+  const callback = request.Params.Handler ? manifestHandler(request) : request.Method === "onSubmitResultActionForm" ? option?.OnSubmit : option?.Handler
   if (!api || api.pluginToolsStopping || !callback) throw new Error("Result action is unavailable")
   const subject = JSON.parse(request.Params.ActionContext)
   const pending = Promise.resolve().then(() => callback(ctx, subject))
@@ -634,7 +661,7 @@ async function onInvokePluginTool(ctx: Context, request: PluginJsonRpcRequest) {
   }
 
   const callbackId = request.Params.CallbackId
-  const callback = plugin.API.pluginToolCallbacks.get(callbackId)
+  const callback = request.Params.Handler ? manifestHandler<InvokePluginToolHandlerResult>(request) : plugin.API.pluginToolCallbacks.get(callbackId)
   if (!callback) {
     throw new Error(`plugin tool callback not found: ${callbackId}`)
   }

@@ -34,6 +34,9 @@ func NewLocalSettingApplier() *LocalSettingApplier {
 }
 
 func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, op string, rawValue string) error {
+	if strings.HasPrefix(key, setting.PluginProcessPolicyPrefix) {
+		return nil
+	}
 	if base := cloudsync.SharedHotkeyBase(key); base != "" {
 		return a.applySharedHotkey(ctx, base, op, rawValue)
 	}
@@ -364,7 +367,7 @@ func notifyPluginSettingChanged(ctx context.Context, pluginID string, key string
 				util.GetLogger().Error(ctx, "synced plugin hotkeys unavailable: "+diagnostic.ErrorKind(err))
 			}
 		}
-		for _, callback := range instance.SettingChangeCallbacks {
+		for _, callback := range instance.Callbacks().SettingChangeCallbacks {
 			callback(ctx, key, value)
 		}
 		return

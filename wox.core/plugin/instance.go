@@ -12,6 +12,9 @@ import (
 )
 
 type Instance struct {
+	RuntimeCallbacks
+	callbacksMu      sync.RWMutex
+	process          *processLifecycle
 	toastEpoch       atomic.Uint64
 	toolbarEpoch     atomic.Uint64
 	imageMu          sync.RWMutex
@@ -35,19 +38,11 @@ type Instance struct {
 	runtimeTriggerOptions    map[string]RegisterTriggerKeywordOption
 	runtimeTriggerKeywordsMu sync.RWMutex
 
-	DynamicSettingCallbacks []func(ctx context.Context, key string) definition.PluginSettingDefinitionItem // dynamic setting callbacks
-	SettingChangeCallbacks  []func(ctx context.Context, key string, value string)
-	DeepLinkCallbacks       []func(ctx context.Context, arguments map[string]string)
-	UnloadCallbacks         []func(ctx context.Context)
-	MRURestoreCallbacks     []func(ctx context.Context, mruData MRUData) (*QueryResult, error) // MRU restore callbacks
-	pluginTools             map[string]*pluginToolRegistration
-	pluginToolsMu           sync.RWMutex
+	pluginTools   map[string]*pluginToolRegistration
+	pluginToolsMu sync.RWMutex
 	// Unload closes admission before cancelling and draining active handlers.
-	pluginToolsStopping       bool
-	pluginToolCalls           map[*pluginToolActiveCall]struct{}
-	EnterPluginQueryCallbacks []func(ctx context.Context)
-	LeavePluginQueryCallbacks []func(ctx context.Context)
-	DragOutCallbacks          []func(ctx context.Context, event DragOutEvent)
+	pluginToolsStopping bool
+	pluginToolCalls     map[*pluginToolActiveCall]struct{}
 
 	// for measure performance
 	LoadStartTimestamp    int64
@@ -56,11 +51,65 @@ type Instance struct {
 	InitFinishedTimestamp int64
 
 	// InitError is set when Init finishes unsuccessfully. Waiters distinguish
-	// "still initializing" from "init completed with an error" through initDone.
+	// "still initializing" from "init completed with an error" through the current init cycle.
 	InitError       error
-	initDone        chan struct{}
+	initCycle       *pluginInitCycle
 	initStateMu     sync.Mutex
 	initLifecycleMu sync.Mutex
+}
+
+// Closing done publishes this attempt's error, even if a later retry has already begun.
+type pluginInitCycle struct {
+	done chan struct{}
+	err  error
+}
+
+// RuntimeCallbacks contains the subscriptions published by a plugin initialization.
+type RuntimeCallbacks struct {
+	DynamicSettingCallbacks   []func(ctx context.Context, key string) definition.PluginSettingDefinitionItem // dynamic setting callbacks
+	SettingChangeCallbacks    []func(ctx context.Context, key string, value string)
+	DeepLinkCallbacks         []func(ctx context.Context, arguments map[string]string)
+	UnloadCallbacks           []func(ctx context.Context)
+	MRURestoreCallbacks       []func(ctx context.Context, mruData MRUData) (*QueryResult, error) // MRU restore callbacks
+	EnterPluginQueryCallbacks []func(ctx context.Context)
+	LeavePluginQueryCallbacks []func(ctx context.Context)
+	DragOutCallbacks          []func(ctx context.Context, event DragOutEvent)
+}
+
+// Callbacks captures the current subscriptions before invoking plugin code outside the lock.
+func (i *Instance) Callbacks() RuntimeCallbacks {
+	i.callbacksMu.RLock()
+	defer i.callbacksMu.RUnlock()
+	return i.RuntimeCallbacks
+}
+
+// Implementation returns a single generation's interface while a managed host may be stopped concurrently.
+func (i *Instance) Implementation() Plugin {
+	if current := i.implementationSlot(); current != nil {
+		return *current
+	}
+	return nil
+}
+
+// implementationSlot identifies the host generation that owns a callback, independent of the plugin's concrete type.
+func (i *Instance) implementationSlot() *Plugin {
+	if i.process == nil {
+		return &i.Plugin
+	}
+	return i.process.implementation.Load()
+}
+
+// setImplementation publishes a new runtime generation while holding the instance lifecycle lock.
+func (i *Instance) setImplementation(loaded Plugin) {
+	if i.process == nil {
+		i.Plugin = loaded
+		return
+	}
+	if loaded == nil {
+		i.process.implementation.Store(nil)
+		return
+	}
+	i.process.implementation.Store(&loaded)
 }
 
 // beginInitCycle opens a new wait channel so later WaitInit calls block on this
@@ -83,7 +132,7 @@ func (i *Instance) beginInitCycle() {
 	defer i.initStateMu.Unlock()
 	i.Initialized = false
 	i.InitError = nil
-	i.initDone = make(chan struct{})
+	i.initCycle = &pluginInitCycle{done: make(chan struct{})}
 }
 
 // finishInit publishes the result before waking every waiter for this cycle.
@@ -95,13 +144,14 @@ func (i *Instance) finishInit(initialized bool, err error) {
 	defer i.initStateMu.Unlock()
 	i.Initialized = initialized
 	i.InitError = err
-	if i.initDone == nil {
+	if i.initCycle == nil {
 		return
 	}
 	select {
-	case <-i.initDone:
+	case <-i.initCycle.done:
 	default:
-		close(i.initDone)
+		i.initCycle.err = err
+		close(i.initCycle.done)
 	}
 }
 
@@ -125,11 +175,11 @@ func (i *Instance) initCycleFinished() bool {
 	}
 	i.initStateMu.Lock()
 	defer i.initStateMu.Unlock()
-	if i.initDone == nil {
+	if i.initCycle == nil {
 		return true
 	}
 	select {
-	case <-i.initDone:
+	case <-i.initCycle.done:
 		return true
 	default:
 		return false
@@ -142,16 +192,14 @@ func (i *Instance) WaitInit(ctx context.Context) error {
 		return fmt.Errorf("plugin instance is nil")
 	}
 	i.initStateMu.Lock()
-	initDone := i.initDone
+	cycle := i.initCycle
 	i.initStateMu.Unlock()
-	if initDone == nil {
+	if cycle == nil {
 		return fmt.Errorf("plugin init has not started")
 	}
 	select {
-	case <-initDone:
-		i.initStateMu.Lock()
-		defer i.initStateMu.Unlock()
-		return i.InitError
+	case <-cycle.done:
+		return cycle.err
 	case <-ctx.Done():
 		return fmt.Errorf("timed out waiting for plugin init: %w", ctx.Err())
 	}
@@ -175,6 +223,15 @@ func (i *Instance) GetDescription(ctx context.Context) string {
 
 // trigger keywords to trigger this plugin. Maybe user defined or pre-defined in plugin.json
 func (i *Instance) GetTriggerKeywords() []string {
+	keywords := i.ConfiguredTriggerKeywords()
+	if i.process != nil && (!i.backgroundAllowed() || i.process.manualStop.Load()) && slices.Contains(keywords, "*") {
+		return slices.DeleteFunc(slices.Clone(keywords), func(keyword string) bool { return keyword == "*" })
+	}
+	return keywords
+}
+
+// ConfiguredTriggerKeywords preserves denied wildcard entries in the settings editor.
+func (i *Instance) ConfiguredTriggerKeywords() []string {
 	keywords := i.Metadata.TriggerKeywords
 	if i.Setting != nil && i.Setting.TriggerKeywords != nil {
 		userDefinedKeywords := i.Setting.TriggerKeywords.Get()
@@ -185,10 +242,10 @@ func (i *Instance) GetTriggerKeywords() []string {
 
 	i.runtimeTriggerKeywordsMu.RLock()
 	defer i.runtimeTriggerKeywordsMu.RUnlock()
-	if len(i.runtimeTriggerKeywords) == 0 {
-		return keywords
+	if len(i.runtimeTriggerKeywords) > 0 {
+		keywords = append(slices.Clone(keywords), i.runtimeTriggerKeywords...)
 	}
-	return append(append([]string(nil), keywords...), i.runtimeTriggerKeywords...)
+	return keywords
 }
 
 // setRuntimeTriggerKeywords replaces runtime registrations without persisting them as user overrides.

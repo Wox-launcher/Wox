@@ -123,6 +123,14 @@ func newManager() *Manager {
 	}
 	m.lifecycle = newPluginLifecycle()
 	m.presentation = newPluginPresentation(m.lifecycle.GetPluginInstanceById, func() common.UI { return m.ui })
+	m.presentation.wake = m.lifecycle.useProcess
+	m.lifecycle.anySessionVisible = func() bool { ui := m.GetUI(); return ui != nil && ui.HasAnyVisibleSession() }
+	m.lifecycle.pinnedOwners = func(ctx context.Context) map[string]bool {
+		if m.GetUI() == nil {
+			return nil
+		}
+		return m.pinnedProcessOwners(ctx, setting.GetSettingManager().GetWoxSetting(ctx).LaunchMode.Get())
+	}
 	m.lifecycle.releasePresentation = m.presentation.releasePlugin
 	return m
 }
@@ -320,6 +328,15 @@ func (m *Manager) queryForPlugin(ctx context.Context, pluginInstance *Instance, 
 	inputStart := util.GetSystemTimestamp()
 	inputTimingStart := time.Now()
 	preInputUs := inputTimingStart.Sub(afterStartLog).Microseconds()
+	explicit := query.Type != QueryTypeInput || query.TriggerKeyword != "" || len(query.Scope.Plugins) > 0
+	done, err := m.lifecycle.admitProcess(ctx, pluginInstance, explicit)
+	if (err != nil && !explicit) || errors.Is(err, context.Canceled) {
+		return QueryResponse{}, false
+	}
+	if err != nil {
+		return m.buildFailedPluginQueryResponse(ctx, pluginInstance, query, m.buildMetadataBackedQueryLayout(ctx, pluginInstance, query), BuildQueryContext(query, pluginInstance), err), false
+	}
+	defer done()
 	input = m.buildPluginQueryInput(ctx, pluginInstance, query)
 	if tracker := timetracking.New("build_plugin_query_input"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
@@ -494,7 +511,16 @@ func (m *Manager) executePluginQuery(ctx context.Context, pluginInstance *Instan
 		}
 		response = m.buildFailedPluginQueryResponse(ctx, pluginInstance, query, metadataLayout, queryContext, err)
 	})
-	response = pluginInstance.Plugin.Query(ctx, query)
+	producer := pluginInstance.implementationSlot()
+	if producer == nil || *producer == nil {
+		return QueryResponse{}, 0, false
+	}
+	response = (*producer).Query(ctx, query)
+	if pluginInstance.process != nil {
+		for n := range response.Results {
+			response.Results[n].producer = producer
+		}
+	}
 	pluginQueryCost = util.GetSystemTimestamp() - start
 	if tracker := timetracking.New("plugin_query_end"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
@@ -805,7 +831,7 @@ func (m *Manager) newDefaultActionBatchContext(ctx context.Context, pluginInstan
 	m.translateSingleResultAction(ctx, pluginInstance, &batch.unpinAction)
 	m.translateSingleResultAction(ctx, pluginInstance, &batch.resetRankingAction)
 
-	if pluginInstance != nil && pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) && len(pluginInstance.MRURestoreCallbacks) > 0 {
+	if pluginInstance != nil && pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) && len(pluginInstance.Callbacks().MRURestoreCallbacks) > 0 {
 		batch.supportsBindings = true
 		batch.bindings = currentResultBindings()
 		batch.emptyHotkeyForm = newResultHotkeyForm("")
@@ -1277,10 +1303,10 @@ func actionedRankingScoreTail(score int64) string {
 // Plugins rebuild it on the next query.
 func (m *Manager) ReleasePreparedSearchText() {
 	for _, instance := range m.GetPluginInstances() {
-		if instance == nil || instance.Plugin == nil {
+		if instance == nil || instance.Implementation() == nil {
 			continue
 		}
-		releaser, ok := instance.Plugin.(PreparedSearchReleaser)
+		releaser, ok := instance.Implementation().(PreparedSearchReleaser)
 		if !ok {
 			continue
 		}
@@ -1330,7 +1356,7 @@ func (m *Manager) NotifyDragOut(ctx context.Context, pluginId string, event Drag
 	if instance == nil {
 		return
 	}
-	callbacks := slices.Clone(instance.DragOutCallbacks)
+	callbacks := slices.Clone(instance.Callbacks().DragOutCallbacks)
 	if len(callbacks) == 0 {
 		return
 	}
@@ -1841,7 +1867,7 @@ func (m *Manager) QueryFallback(ctx context.Context, query Query, queryPlugin *I
 			if pluginInstanceDisabled(pluginInstance) {
 				continue
 			}
-			if v, ok := pluginInstance.Plugin.(FallbackSearcher); ok {
+			if v, ok := pluginInstance.Implementation().(FallbackSearcher); ok {
 				fallbackResults := v.QueryFallback(ctx, query)
 				for _, fallbackResult := range fallbackResults {
 					fallbackResult.isFallback = true
@@ -2123,33 +2149,16 @@ func (m *Manager) expandQueryAlias(ctx context.Context, query string, queryAlias
 }
 
 func (m *Manager) ExecuteAction(ctx context.Context, sessionId string, queryId string, resultId string, actionId string) error {
-	resultCache, found := m.resultStore.findInSession(sessionId, queryId, resultId)
-	if !found {
-		return fmt.Errorf("result cache not found for result id (execute action): %s", resultId)
+	resultCache, actionCache, done, err := m.prepareCachedAction(ctx, sessionId, queryId, resultId, actionId)
+	if err != nil {
+		return err
 	}
-
-	if network.IsOffline() && resultCache.PluginInstance.Host != nil {
-		return network.ErrOffline
-	}
-	// Find the action in cache
-	var actionCache *QueryResultAction
-	for i := range resultCache.Result.Actions {
-		if resultCache.Result.Actions[i].Id == actionId {
-			actionCache = &resultCache.Result.Actions[i]
-			break
-		}
-	}
-	if actionCache == nil {
-		return fmt.Errorf("action not found for result id: %s, action id: %s", resultId, actionId)
-	}
-
-	// Check if action callback is nil
+	defer done()
 	if actionCache.Action == nil {
-		return fmt.Errorf("action callback is nil for result id: %s, action id: %s", resultId, actionId)
+		return fmt.Errorf("action %s cannot be dispatched", actionId)
 	}
-
+	resultId, actionId = resultCache.Result.Id, actionCache.Id
 	meta := resultCache.PluginInstance.Metadata
-	analytics.TrackActionExecuted(ctx, meta.Id, resultCache.PluginInstance.GetName(ctx))
 
 	m.presentation.allowGlobalToolbarForAction(sessionId, queryId, meta.Id)
 	actionCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, resultCache.Query.SessionId), resultCache.Query.Id)
@@ -2157,8 +2166,13 @@ func (m *Manager) ExecuteAction(ctx context.Context, sessionId string, queryId s
 		ResultId:       resultId,
 		ResultActionId: actionId,
 		ContextData:    actionCache.ContextData,
+		dispatchErr:    &err,
 	})
 
+	if err != nil {
+		return err
+	}
+	analytics.TrackActionExecuted(ctx, meta.Id, resultCache.PluginInstance.GetName(ctx))
 	// A foreign callback has no producer-owned restore context to write into MRU.
 	if actionCache.IsInjectedAction {
 		return nil
@@ -2171,32 +2185,16 @@ func (m *Manager) ExecuteAction(ctx context.Context, sessionId string, queryId s
 }
 
 func (m *Manager) SubmitFormAction(ctx context.Context, sessionId string, queryId string, resultId string, actionId string, values map[string]string) error {
-	resultCache, found := m.resultStore.findInSession(sessionId, queryId, resultId)
-	if !found {
-		return fmt.Errorf("result cache not found for result id (submit form action): %s", resultId)
+	resultCache, actionCache, done, err := m.prepareCachedAction(ctx, sessionId, queryId, resultId, actionId)
+	if err != nil {
+		return err
 	}
-
-	if network.IsOffline() && resultCache.PluginInstance.Host != nil {
-		return network.ErrOffline
+	defer done()
+	if actionCache.OnSubmit == nil || actionCache.Type != QueryResultActionTypeForm {
+		return fmt.Errorf("action %s cannot be dispatched", actionId)
 	}
-
-	var actionCache *QueryResultAction
-	for i := range resultCache.Result.Actions {
-		if resultCache.Result.Actions[i].Id == actionId && resultCache.Result.Actions[i].Type == QueryResultActionTypeForm {
-			actionCache = &resultCache.Result.Actions[i]
-			break
-		}
-	}
-	if actionCache == nil {
-		return fmt.Errorf("form action not found for result id: %s, action id: %s", resultId, actionId)
-	}
-
-	if actionCache.OnSubmit == nil {
-		return fmt.Errorf("form action callback is nil for result id: %s, action id: %s", resultId, actionId)
-	}
-
+	resultId, actionId = resultCache.Result.Id, actionCache.Id
 	meta := resultCache.PluginInstance.Metadata
-	analytics.TrackActionExecuted(ctx, meta.Id, resultCache.PluginInstance.GetName(ctx))
 
 	m.presentation.allowGlobalToolbarForAction(sessionId, queryId, meta.Id)
 	actionCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, resultCache.Query.SessionId), resultCache.Query.Id)
@@ -2205,10 +2203,15 @@ func (m *Manager) SubmitFormAction(ctx context.Context, sessionId string, queryI
 			ResultId:       resultId,
 			ResultActionId: actionId,
 			ContextData:    actionCache.ContextData,
+			dispatchErr:    &err,
 		},
 		Values: values,
 	})
 
+	if err != nil {
+		return err
+	}
+	analytics.TrackActionExecuted(ctx, meta.Id, resultCache.PluginInstance.GetName(ctx))
 	// A foreign callback has no producer-owned restore context to write into MRU.
 	if actionCache.IsInjectedAction {
 		return nil
@@ -2380,13 +2383,17 @@ func (m *Manager) ExecutePluginDeeplink(ctx context.Context, pluginId string, ar
 		return
 	}
 
-	logger.Info(ctx, fmt.Sprintf("execute deeplink for plugin: %s, callbacks: %d", queryDiagnosticPluginLabel(pluginInstance), len(pluginInstance.DeepLinkCallbacks)))
-
-	for _, callback := range pluginInstance.DeepLinkCallbacks {
-		util.Go(ctx, fmt.Sprintf("[%s] execute deeplink callback", pluginInstance.GetName(ctx)), func() {
-			callback(ctx, arguments)
-		})
+	done, err := m.lifecycle.useProcess(ctx, pluginInstance)
+	if err != nil {
+		return
 	}
+	callbacks := pluginInstance.Callbacks().DeepLinkCallbacks
+	util.Go(ctx, "dispatch plugin deeplink", func() {
+		defer done()
+		for _, callback := range callbacks {
+			callback(ctx, arguments)
+		}
+	})
 }
 
 // mruRestoreTimeout bounds one start-page MRU restore. The list is not drawn
@@ -2555,31 +2562,51 @@ func (m *Manager) restoreMRUItem(ctx context.Context, pluginInstance *Instance, 
 
 // restoreFromMRU attempts to restore a QueryResult from MRU data
 func (m *Manager) restoreFromMRU(ctx context.Context, pluginInstance *Instance, item setting.MRUItem, env QueryEnv) *QueryResult {
+	if pluginInstanceDisabled(pluginInstance) {
+		return nil
+	}
+	if pluginInstance.process != nil && (!pluginInstance.backgroundAllowed() || pluginInstance.process.manualStop.Load()) {
+		return &QueryResult{Title: item.Title, SubTitle: item.SubTitle, Icon: item.Icon, restoreItem: &item,
+			Actions: []QueryResultAction{{Id: RestoreDefaultActionID, restoreDefault: true, Name: "i18n:ui_plugin_process_execute", IsDefault: true, ContextData: item.ContextData}},
+		}
+	}
+	return m.restoreLiveMRU(ctx, pluginInstance, item, env)
+}
+
+func (m *Manager) restoreLiveMRU(ctx context.Context, i *Instance, item setting.MRUItem, env QueryEnv) *QueryResult {
+	return m.restoreLiveMRURow(ctx, i, item, env, "")
+}
+
+// restoreLiveMRURow registers external callbacks against an existing row during deferred restoration.
+func (m *Manager) restoreLiveMRURow(ctx context.Context, pluginInstance *Instance, item setting.MRUItem, env QueryEnv, resultID string) *QueryResult {
 	// For Go plugins, call MRU restore callbacks directly
-	if len(pluginInstance.MRURestoreCallbacks) > 0 {
+	if callbacks := pluginInstance.Callbacks().MRURestoreCallbacks; len(callbacks) > 0 {
 		mruData := MRUData{
-			PluginID:    item.PluginID,
-			Title:       item.Title,
-			SubTitle:    item.SubTitle,
-			Icon:        item.Icon,
-			ContextData: item.ContextData,
-			Env:         env,
-			LastUsed:    item.LastUsed,
-			UseCount:    item.UseCount,
+			RestoredResultID: resultID,
+			PluginID:         item.PluginID,
+			Title:            item.Title,
+			SubTitle:         item.SubTitle,
+			Icon:             item.Icon,
+			ContextData:      item.ContextData,
+			Env:              env,
+			LastUsed:         item.LastUsed,
+			UseCount:         item.UseCount,
 		}
 
 		// Call the first (and typically only) MRU restore callback
-		if restored, err := pluginInstance.MRURestoreCallbacks[0](ctx, mruData); err == nil {
+		producer := pluginInstance.implementationSlot()
+		if restored, err := callbacks[0](ctx, mruData); err == nil {
+			if restored != nil && pluginInstance.process != nil {
+				if producer == nil || producer != pluginInstance.implementationSlot() {
+					return nil
+				}
+				restored.restoreItem = &item
+				restored.producer = producer
+			}
 			return restored
 		} else {
 			util.GetLogger().Debug(ctx, fmt.Sprintf("MRU restore failed for plugin %s: %s", queryDiagnosticPluginLabel(pluginInstance), err.Error()))
 		}
-	}
-
-	// For external plugins (Python/Node.js), MRU support will be implemented later
-	// Currently only Go plugins support MRU functionality
-	if pluginInstance.Host != nil {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("External plugin MRU restore not yet implemented for plugin %s", queryDiagnosticPluginLabel(pluginInstance)))
 	}
 
 	return nil

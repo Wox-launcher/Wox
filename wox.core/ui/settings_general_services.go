@@ -95,6 +95,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		HiddenPluginStores:                 append([]string(nil), woxSetting.HiddenPluginStores.Get()...),
 		AppWidth:                           woxSetting.AppWidth.Get(),
 		MaxResultCount:                     woxSetting.MaxResultCount.Get(),
+		PluginIdleExitSeconds:              setting.NormalizePluginIdleExitSeconds(woxSetting.PluginIdleExitSeconds.Get()),
 		UIDensity:                          woxSetting.UiDensity.Get(),
 		ThemeID:                            woxSetting.ThemeId.Get(),
 		AppFontFamily:                      woxSetting.AppFontFamily.Get(),
@@ -335,6 +336,16 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		woxSetting.AppWidth.Set(int(floatValue))
 	case "MaxResultCount":
 		woxSetting.MaxResultCount.Set(int(floatValue))
+	case "PluginIdleExitSeconds":
+		seconds, parseErr := strconv.Atoi(strings.TrimSpace(value))
+		if parseErr != nil || seconds < setting.MinPluginIdleExitSeconds {
+			return fmt.Errorf("%s", i18n.GetI18nManager().TranslateWox(ctx, "ui_runtime_processes_idle_exit_error"))
+		}
+		if err := woxSetting.PluginIdleExitSeconds.Set(seconds); err != nil {
+			return err
+		}
+		// Wake the watchdog so countdowns and idle exits follow the new timeout promptly.
+		plugin.GetPluginManager().CheckHostsAfterWake()
 	case "UiDensity":
 		density := setting.NormalizeUiDensity(value)
 		updatedValue = string(density)

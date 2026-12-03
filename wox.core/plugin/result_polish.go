@@ -54,7 +54,14 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	ActionIconCostUs := time.Since(actionIconTimingStart).Microseconds()
 	actionCallbackStart := util.GetSystemTimestamp()
 	actionCallbackTimingStart := time.Now()
-	m.attachExternalActionCallbacks(pluginInstance, result.Actions)
+	producer := result.producer
+	if producer == nil {
+		producer = pluginInstance.implementationSlot()
+		if pluginInstance.process != nil && result.restoreItem == nil {
+			result.producer = producer
+		}
+	}
+	m.attachExternalActionCallbacks(producer, result.Actions)
 	ActionCallbackCost := util.GetSystemTimestamp() - actionCallbackStart
 	ActionCallbackCostUs := time.Since(actionCallbackTimingStart).Microseconds()
 	ActionSetupCost := util.GetSystemTimestamp() - actionSetupStart

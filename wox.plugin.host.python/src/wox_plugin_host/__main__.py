@@ -109,4 +109,8 @@ async def main() -> None:
 
 
 def run() -> None:
+    if sys.platform == "win32":
+        from .windows_detached import install_detached_launcher
+
+        install_detached_launcher()
     asyncio.run(main())

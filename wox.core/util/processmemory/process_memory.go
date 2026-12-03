@@ -96,3 +96,22 @@ func getProcessRSSBytes(pid int) (uint64, error) {
 	// implementation because pidusage has no working Windows stat backend.
 	return uint64(stat.Memory), nil
 }
+
+// processDescendants groups a single OS snapshot by parent. Removing visited parents
+// bounds the walk even when a recycled PID produces a cycle in the snapshot.
+func processDescendants(root int, processes []DescendantProcess) []DescendantProcess {
+	children := make(map[int][]DescendantProcess)
+	for _, p := range processes {
+		if p.ProcessID != root {
+			children[p.ParentProcessID] = append(children[p.ParentProcessID], p)
+		}
+	}
+	descendants := append([]DescendantProcess(nil), children[root]...)
+	delete(children, root)
+	for i := 0; i < len(descendants); i++ {
+		pid := descendants[i].ProcessID
+		descendants = append(descendants, children[pid]...)
+		delete(children, pid)
+	}
+	return descendants
+}

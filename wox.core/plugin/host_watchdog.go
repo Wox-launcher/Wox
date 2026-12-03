@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"wox/network"
@@ -11,11 +12,6 @@ import (
 )
 
 const (
-	// hostWatchdogCheckInterval is how often the manager verifies that shared
-	// runtime host processes (python/nodejs) are still alive. All plugins of a
-	// runtime live in one host process, so one crashed process takes the whole
-	// runtime down with it; the watchdog restarts the host instead of leaving
-	// the runtime broken until the next manual plugin load.
 	hostWatchdogCheckInterval = 5 * time.Second
 	hostWatchdogPingTimeout   = 3 * time.Second
 	hostWatchdogPingThreshold = 2
@@ -39,9 +35,7 @@ type hostWatchdogState struct {
 	cooldownUntil       int64
 }
 
-// startHostWatchdog launches the shared-host health monitor. The watchdog only
-// acts when a runtime host was started and still has loaded plugin instances;
-// a stopped host with no plugins is left alone.
+// startHostWatchdog schedules health, idle and resource checks for installed plugins.
 func (l *pluginLifecycle) startHostWatchdog(ctx context.Context) {
 	l.hostWatchdogLifecycle.Lock()
 	if l.hostWatchdogStarted {
@@ -102,13 +96,47 @@ func (l *pluginLifecycle) stopHostWatchdog() {
 	<-done
 }
 
-// checkHostsHealth verifies every shared runtime host is still alive and
-// recovers dead hosts by restarting them together with their plugins.
+// checkHostsHealth reconciles isolated plugins concurrently so a slow init cannot delay other idle exits.
 func (l *pluginLifecycle) checkHostsHealth(ctx context.Context) {
 	if network.IsOffline() {
 		return
 	}
+	if l.stopCtx != nil {
+		checkCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		detach := context.AfterFunc(l.stopCtx, cancel)
+		defer detach()
+		ctx = checkCtx
+	}
+	visible := l.anySessionVisible != nil && l.anySessionVisible()
+	now := time.Now()
+	var pinnedOwners map[string]bool
+	if l.pinnedOwners != nil {
+		pinnedOwners = l.pinnedOwners(ctx)
+	}
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	reconcile := func(f func()) {
+		workers.Add(1)
+		util.Go(ctx, "plugin watchdog", func() {
+			defer workers.Done()
+			l.offlineLifecycle.RLock()
+			defer l.offlineLifecycle.RUnlock()
+			if !network.IsOffline() && !l.stopping.Load() {
+				f()
+			}
+		})
+	}
+	for _, i := range l.pluginInstancesSnapshot() {
+		if i.process != nil {
+			reconcile(func() { l.maintainProcess(ctx, i, pinnedOwners[i.Metadata.Id], now) })
+		}
+	}
 	for _, pluginHost := range AllHosts {
+		if pool, ok := pluginHost.(*ProcessPool); ok {
+			reconcile(func() { l.maintainStandby(ctx, pool, visible, now) })
+			continue
+		}
 		runtimeName := pluginHost.GetRuntime(ctx)
 		if runtimeName == PLUGIN_RUNTIME_GO || runtimeName == PLUGIN_RUNTIME_SCRIPT {
 			continue
@@ -229,7 +257,7 @@ func (l *pluginLifecycle) restartHostForWatchdog(ctx context.Context, pluginHost
 func (m *Manager) CheckWatchersAfterWake(ctx context.Context) {
 	for _, instance := range m.GetPluginInstances() {
 		if instance.IsSystemPlugin {
-			if watcher, ok := instance.Plugin.(interface{ CheckAfterWake(context.Context) }); ok {
+			if watcher, ok := instance.Implementation().(interface{ CheckAfterWake(context.Context) }); ok {
 				watcher.CheckAfterWake(ctx)
 			}
 		}

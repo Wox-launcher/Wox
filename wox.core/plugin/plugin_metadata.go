@@ -34,6 +34,9 @@ func (l *pluginLifecycle) ParseMetadata(ctx context.Context, pluginDirectory str
 	if !IsAllSupportedOS(metadata.SupportedOS) {
 		return Metadata{}, fmt.Errorf("unsupported os in plugin.json file (%s), os=%s", pluginDirectory, metadata.SupportedOS)
 	}
+	if err := metadata.ValidateLifecycle(); err != nil {
+		return Metadata{}, err
+	}
 	if err := metadata.ValidateGlances(); err != nil {
 		// Global Glance selections are persisted as PluginId + GlanceId, so the
 		// backend must reject ambiguous plugin-local ids before settings can point

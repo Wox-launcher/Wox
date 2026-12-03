@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"wox/i18n"
@@ -19,6 +21,9 @@ import (
 // Query scheduling and UI routing remain outside this owner. Locks stay with the
 // operations they protect; releasePresentation clears plugin-owned UI messages and callbacks.
 type pluginLifecycle struct {
+	stopCtx       context.Context
+	cancelStop    context.CancelFunc
+	stopping      atomic.Bool
 	resultActions *util.HashMap[*Instance, []*registeredResultAction]
 	instances     []*Instance
 	// Offline transitions wait for in-flight loads before suspending instances.
@@ -41,11 +46,16 @@ type pluginLifecycle struct {
 	// Startup, store installs and reloads of the same ID must not publish duplicates.
 	pluginLoadLocks     sync.Map
 	releasePresentation func(string)
+	anySessionVisible   func() bool
+	pinnedOwners        func(context.Context) map[string]bool
 }
 
 // newPluginLifecycle creates runtime state before any asynchronous load or watcher starts.
 func newPluginLifecycle() pluginLifecycle {
+	ctx, cancel := context.WithCancel(context.Background())
 	return pluginLifecycle{
+		stopCtx:                ctx,
+		cancelStop:             cancel,
 		resultActions:          util.NewHashMap[*Instance, []*registeredResultAction](),
 		systemPluginsReady:     make(chan struct{}),
 		scriptReloadTimers:     util.NewHashMap[string, *time.Timer](),
@@ -62,7 +72,13 @@ func newPluginLifecycle() pluginLifecycle {
 func (l *pluginLifecycle) Stop(ctx context.Context) {
 	// Stop host health monitoring before tearing down hosts so the watchdog
 	// cannot mistake an intentional shutdown for a dead host.
+	l.stopping.Store(true)
+	if l.cancelStop != nil {
+		l.cancelStop()
+	}
 	l.stopHostWatchdog()
+	l.offlineLifecycle.Lock()
+	defer l.offlineLifecycle.Unlock()
 
 	// Stop script plugin monitoring
 	l.scriptPluginWatch.Close()
@@ -78,6 +94,11 @@ func (l *pluginLifecycle) Stop(ctx context.Context) {
 	})
 	l.singleFileReloadTimers.Clear()
 
+	for _, i := range l.pluginInstancesSnapshot() {
+		if i.process != nil {
+			l.deactivatePlugin(ctx, i)
+		}
+	}
 	for _, host := range AllHosts {
 		host.Stop(ctx)
 	}
@@ -197,8 +218,8 @@ func (l *pluginLifecycle) LoadPlugin(ctx context.Context, pluginDirectory string
 		return fmt.Errorf("unsupported runtime: %s", metadata.Runtime)
 	}
 
-	// Ensure host is started before loading the plugin
-	if !pluginHost.IsStarted(ctx) {
+	// A pooled runtime registers metadata even if the interpreter is unavailable.
+	if _, pooled := pluginHost.(*ProcessPool); !pooled && !pluginHost.IsStarted(ctx) {
 		if err := pluginHost.Start(ctx); err != nil {
 			return fmt.Errorf("failed to start host for runtime %s: %w", metadata.Runtime, err)
 		}
@@ -224,7 +245,7 @@ func (l *pluginLifecycle) LoadRuntimePlugin(ctx context.Context, metadata Metada
 	if !exist {
 		return fmt.Errorf("unsupported runtime: %s", metadata.Runtime)
 	}
-	if !pluginHost.IsStarted(ctx) {
+	if _, pooled := pluginHost.(*ProcessPool); !pooled && !pluginHost.IsStarted(ctx) {
 		if err := pluginHost.Start(ctx); err != nil {
 			return fmt.Errorf("failed to start host for runtime %s: %w", metadata.Runtime, err)
 		}
@@ -244,11 +265,18 @@ func ensureThirdPartyPluginsEnabled(ctx context.Context) error {
 }
 
 func (l *pluginLifecycle) UnloadPlugin(ctx context.Context, pluginInstance *Instance) {
-	l.deactivatePlugin(ctx, pluginInstance)
+	if pluginInstance.process != nil {
+		pluginInstance.process.transition.Lock()
+		defer pluginInstance.process.transition.Unlock()
+	}
+	l.deactivatePluginLocked(ctx, pluginInstance)
+	if l.resultActions != nil {
+		l.resultActions.Delete(pluginInstance)
+	}
 	pluginInstance.closeImageCache(ctx)
 
 	l.removePluginInstances(func(instance *Instance) bool {
-		return instance.Metadata.Id == pluginInstance.Metadata.Id
+		return instance == pluginInstance
 	})
 }
 
@@ -259,29 +287,53 @@ func (l *pluginLifecycle) DisablePlugin(ctx context.Context, pluginId string) er
 	if pluginInstance == nil {
 		return fmt.Errorf("can't find plugin")
 	}
+	if p := pluginInstance.process; p != nil {
+		p.transition.Lock()
+		defer p.transition.Unlock()
+		if l.GetPluginInstanceById(pluginId) != pluginInstance {
+			return fmt.Errorf("plugin replaced: %s", pluginId)
+		}
+	}
 	if err := pluginInstance.Setting.Disabled.Set(true); err != nil {
 		return err
 	}
-	l.deactivatePlugin(ctx, pluginInstance)
+	l.deactivatePluginLocked(ctx, pluginInstance)
 	return nil
 }
 
 // EnablePlugin marks a plugin enabled and initializes its runtime if it was
 // previously deactivated by DisablePlugin.
 func (l *pluginLifecycle) EnablePlugin(ctx context.Context, pluginId string) error {
-	if instance := l.GetPluginInstanceById(pluginId); instance != nil && instance.Host != nil {
-		if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
-			return err
-		}
-	}
+	l.offlineLifecycle.RLock()
+	defer l.offlineLifecycle.RUnlock()
 	pluginInstance := l.GetPluginInstanceById(pluginId)
 	if pluginInstance == nil {
 		return fmt.Errorf("can't find plugin")
 	}
+	if p := pluginInstance.process; p != nil {
+		p.transition.Lock()
+		defer p.transition.Unlock()
+		if l.GetPluginInstanceById(pluginId) != pluginInstance {
+			return fmt.Errorf("plugin replaced: %s", pluginId)
+		}
+	}
+	if pluginInstance.Host != nil {
+		if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+			return err
+		}
+	}
 	if err := pluginInstance.Setting.Disabled.Set(false); err != nil {
 		return err
 	}
-	if err := l.activatePlugin(ctx, pluginInstance); err != nil {
+	if pluginInstance.process != nil {
+		pluginInstance.process.manualStop.Store(false)
+		pluginInstance.process.suspended.Store(false)
+	}
+	if pluginInstance.process != nil && !pluginInstance.backgroundAllowed() {
+		pluginInstance.armProcessHotkeys(ctx)
+		return nil
+	}
+	if err := l.activatePluginOnline(ctx, pluginInstance); err != nil {
 		_ = pluginInstance.Setting.Disabled.Set(true)
 		return err
 	}
@@ -294,32 +346,81 @@ func (l *pluginLifecycle) deactivatePlugin(ctx context.Context, pluginInstance *
 	if pluginInstance == nil {
 		return
 	}
+	if pluginInstance.process != nil {
+		pluginInstance.process.transition.Lock()
+		defer pluginInstance.process.transition.Unlock()
+	}
+	l.deactivatePluginLocked(ctx, pluginInstance)
+}
+
+func (l *pluginLifecycle) deactivatePluginLocked(ctx context.Context, pluginInstance *Instance) {
+	l.deactivatePluginWithError(ctx, pluginInstance, nil)
+}
+
+// deactivatePluginWithError preserves activation errors for concurrent initialization waiters.
+func (l *pluginLifecycle) deactivatePluginWithError(ctx context.Context, pluginInstance *Instance, initErr error) {
 	pluginInstance.initLifecycleMu.Lock()
 	defer pluginInstance.initLifecycleMu.Unlock()
-	pluginInstance.stopPluginTools()
+	if pluginInstance.process != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		p := pluginInstance.process
+		p.mu.Lock()
+		p.closing = true
+		p.generation++
+		p.active = 0
+		p.userTasks = 0
+		p.leases.Clear()
+		p.mu.Unlock()
+		defer func() { pluginInstance.Host.Stop(ctx); p.mu.Lock(); p.closing = false; p.mu.Unlock() }()
+	}
+	pluginInstance.stopPluginTools(ctx)
 	initialized, _ := pluginInstance.initStatus()
 	if initialized && !(network.IsOffline() && pluginInstance.Host != nil) {
-		for _, callback := range pluginInstance.UnloadCallbacks {
+		for _, callback := range pluginInstance.Callbacks().UnloadCallbacks {
 			callback(ctx)
 		}
 	}
 	l.clearRuntimeCallbacks(pluginInstance)
-	pluginInstance.resetInitState()
+	if initErr != nil {
+		pluginInstance.finishInit(false, initErr)
+	} else {
+		pluginInstance.resetInitState()
+	}
 
 	if pluginInstance.Host != nil && pluginInstance.RuntimeLoaded {
 		if !network.IsOffline() {
 			pluginInstance.Host.UnloadPlugin(ctx, pluginInstance.Metadata)
 		}
 		pluginInstance.RuntimeLoaded = false
-		pluginInstance.Plugin = nil
+		pluginInstance.setImplementation(nil)
 	}
 }
 
-// activatePlugin loads host runtime state if needed and runs Init once for the
-// current enabled lifecycle.
+// activatePlugin rechecks the snapshot under offline and instance admission before restoring bindings or code.
 func (l *pluginLifecycle) activatePlugin(ctx context.Context, pluginInstance *Instance) error {
 	l.offlineLifecycle.RLock()
 	defer l.offlineLifecycle.RUnlock()
+	if pluginInstance != nil && pluginInstance.process != nil {
+		pluginInstance.process.transition.Lock()
+		defer pluginInstance.process.transition.Unlock()
+		if l.GetPluginInstanceById(pluginInstance.Metadata.Id) != pluginInstance || pluginInstance.process.manualStop.Load() || pluginInstanceDisabled(pluginInstance) {
+			return nil
+		}
+		if network.IsOffline() {
+			return network.ErrOffline
+		}
+		if !pluginInstance.backgroundAllowed() {
+			pluginInstance.armProcessHotkeys(ctx)
+			return nil
+		}
+	}
+	return l.activatePluginOnline(ctx, pluginInstance)
+}
+
+// activatePluginOnline runs under offlineLifecycle read admission.
+func (l *pluginLifecycle) activatePluginOnline(ctx context.Context, pluginInstance *Instance) (err error) {
 	if pluginInstance != nil && pluginInstance.Host != nil {
 		if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
 			return err
@@ -328,6 +429,17 @@ func (l *pluginLifecycle) activatePlugin(ctx context.Context, pluginInstance *In
 	if pluginInstance == nil {
 		return fmt.Errorf("can't find plugin")
 	}
+	if p := pluginInstance.process; p != nil {
+		if l.GetPluginInstanceById(pluginInstance.Metadata.Id) != pluginInstance {
+			return fmt.Errorf("obsolete plugin instance")
+		}
+		// Roll back the dedicated host after releasing the init lock; every activation path uses this boundary.
+		defer func() {
+			if err != nil {
+				l.deactivatePluginWithError(ctx, pluginInstance, err)
+			}
+		}()
+	}
 	pluginInstance.initLifecycleMu.Lock()
 	defer pluginInstance.initLifecycleMu.Unlock()
 	initialized, _ := pluginInstance.initStatus()
@@ -335,6 +447,10 @@ func (l *pluginLifecycle) activatePlugin(ctx context.Context, pluginInstance *In
 		return nil
 	}
 	if pluginInstance.Host != nil && !pluginInstance.RuntimeLoaded {
+		if p := pluginInstance.process; p != nil {
+			p.starting.Store(true)
+			defer p.starting.Store(false)
+		}
 		if !pluginInstance.Host.IsStarted(ctx) {
 			if err := pluginInstance.Host.Start(ctx); err != nil {
 				return fmt.Errorf("failed to start host for runtime %s: %w", pluginInstance.Metadata.Runtime, err)
@@ -344,14 +460,17 @@ func (l *pluginLifecycle) activatePlugin(ctx context.Context, pluginInstance *In
 		if err != nil {
 			return err
 		}
-		pluginInstance.Plugin = loadedPlugin
+		pluginInstance.setImplementation(loadedPlugin)
 		pluginInstance.RuntimeLoaded = true
 	}
-	if pluginInstance.Plugin == nil {
+	if pluginInstance.Implementation() == nil {
 		return fmt.Errorf("plugin runtime is not loaded: %s", pluginInstance.Metadata.GetName(ctx))
 	}
 	if pluginInstance.initCycleFinished() {
 		pluginInstance.beginInitCycle()
+	}
+	if pluginInstance.process != nil {
+		pluginInstance.armProcessHotkeys(ctx)
 	}
 	l.initPluginLocked(ctx, pluginInstance)
 	initialized, initErr := pluginInstance.initStatus()
@@ -360,6 +479,11 @@ func (l *pluginLifecycle) activatePlugin(ctx context.Context, pluginInstance *In
 	}
 	if !initialized {
 		return fmt.Errorf("plugin did not initialize: %s", pluginInstance.Metadata.GetName(ctx))
+	}
+	if p := pluginInstance.process; p != nil {
+		p.mu.Lock()
+		p.idleSince = time.Now()
+		p.mu.Unlock()
 	}
 	return nil
 }
@@ -374,18 +498,16 @@ func (l *pluginLifecycle) clearRuntimeCallbacks(pluginInstance *Instance) {
 	if l.releasePresentation != nil {
 		l.releasePresentation(pluginInstance.Metadata.Id)
 	}
-	pluginInstance.DynamicSettingCallbacks = nil
-	pluginInstance.SettingChangeCallbacks = nil
-	pluginInstance.DeepLinkCallbacks = nil
-	pluginInstance.UnloadCallbacks = nil
-	pluginInstance.MRURestoreCallbacks = nil
 	if l.resultActions != nil {
-		l.resultActions.Delete(pluginInstance)
+		l.resultActions.Compute(pluginInstance, func(old []*registeredResultAction, _ bool) ([]*registeredResultAction, bool) {
+			kept := slices.DeleteFunc(slices.Clone(old), func(r *registeredResultAction) bool { return !r.manifest })
+			return kept, len(kept) > 0
+		})
 	}
+	pluginInstance.callbacksMu.Lock()
+	pluginInstance.RuntimeCallbacks = RuntimeCallbacks{}
+	pluginInstance.callbacksMu.Unlock()
 	pluginInstance.clearPluginTools()
-	pluginInstance.EnterPluginQueryCallbacks = nil
-	pluginInstance.LeavePluginQueryCallbacks = nil
-	pluginInstance.DragOutCallbacks = nil
 	pluginInstance.setRuntimeQueryCommands(nil)
 	pluginInstance.setRuntimeTriggerKeywords(nil)
 }
@@ -416,5 +538,5 @@ func (l *pluginLifecycle) GetSystemPlugin(pluginId string) SystemPlugin {
 	if instance == nil || !instance.IsSystemPlugin {
 		return nil
 	}
-	return instance.Plugin.(SystemPlugin)
+	return instance.Implementation().(SystemPlugin)
 }

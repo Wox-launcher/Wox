@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wox/common/icons"
+
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -246,7 +247,7 @@ func unifiedActionPanelEntriesWithHide(results []queryResult, selected int, mess
 				Key: fmt.Sprintf("toolbar:%s:%s:%d", message.ID, action.ID, index), ID: fmt.Sprintf("toolbar-%s-%d", action.ID, index),
 				Name: action.Name, Icon: action.Icon, Hotkey: hotkey, IsDefault: action.IsDefault, Source: actionPanelSourceToolbar,
 				// Keep system recovery actions with their status message.
-				ShowInToolbar: !message.System, ToolbarMessageID: message.ID, ToolbarMessageAction: action,
+				ShowInToolbar: !message.System || action.ShowInToolbar, ToolbarMessageID: message.ID, ToolbarMessageAction: action,
 			})
 			if hotkey := normalizeToolbarHotkey(action.Hotkey); hotkey != "" {
 				reservedHotkeys[hotkey] = struct{}{}
@@ -953,6 +954,34 @@ func (a *App) activateAction(resultIndex, actionIndex int) {
 		a.webView.enterWebViewPreviewMode(resultIndex, action.ContextData)
 		return
 	}
+	if action.RestoreDefault {
+		util.Go(a.lifecycleCtx, "restore selected result action", func() {
+			restored, id, err := a.services.ResolveDefaultAction(a.lifecycleCtx, a.sessionID, result.QueryID, result.ID)
+			if err != nil {
+				util.GetLogger().Warn(a.lifecycleCtx, err.Error())
+				return
+			}
+			_ = a.runOnUI("dispatch restored result", func() {
+				if resultIndex >= len(a.resultList.results) || a.resultList.results[resultIndex].ID != result.ID || a.resultList.results[resultIndex].QueryID != result.QueryID {
+					return
+				}
+				row := fromCoreQueryResult(restored)
+				row.QueryID = result.QueryID
+				for _, candidate := range row.Actions {
+					if candidate.ID == id {
+						a.dispatchResultAction(row, candidate)
+						return
+					}
+				}
+			})
+		})
+		return
+	}
+	a.dispatchResultAction(result, action)
+}
+
+// dispatchResultAction honors the resolved action's form and window visibility policy.
+func (a *App) dispatchResultAction(result queryResult, action resultAction) {
 	if action.Type == "form" {
 		a.forms.openFormAction(result, action)
 		return

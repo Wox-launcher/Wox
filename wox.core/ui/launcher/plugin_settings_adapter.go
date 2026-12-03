@@ -119,7 +119,11 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 			badge = c.language.translate("i18n:ui_plugin_dev_tag")
 		}
 		if network.IsOffline() && !plugin.IsSystem {
-			badge = c.language.translate("i18n:ui_plugin_offline_paused")
+			offlineBadge := c.language.translate("i18n:ui_plugin_offline_paused")
+			if badge != "" {
+				badge += " · "
+			}
+			badge += offlineBadge
 		}
 		itemIndex := visibleIndex
 		visibleIndex++
@@ -216,7 +220,16 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 		ScrollID: "plugin-detail-" + plugin.ID,
 		Error:    plugins.PluginOperationError,
 	}
-	labelWidth := c.pluginFormLabelWidth(form.definitions[1:])
+	// Plugin-owned settings and Wox-owned process controls are separate sections, each with its own label column.
+	var settingDefinitions, processDefinitions []formDefinition
+	for _, definition := range form.definitions[1:] {
+		if isPluginProcessSettingKey(definition.Value.Key) {
+			processDefinitions = append(processDefinitions, definition)
+		} else {
+			settingDefinitions = append(settingDefinitions, definition)
+		}
+	}
+	labelWidth := c.pluginFormLabelWidth(settingDefinitions)
 	if plugin.HasNativeSettings {
 		labelWidth = max(labelWidth, c.pluginFormLabelWidth([]formDefinition{{Value: formDefinitionValue{Label: "i18n:ui_plugin_native_settings_title"}}}))
 	}
@@ -270,21 +283,30 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	editor.Tools = c.pluginToolsFormProps(snapshot, plugin, innerWidth, imageScale)
 
 	keepVisibleKey := pluginSettingKeepVisibleKey(form.formFieldsSnapshot, 0)
-	settingDefinitions := form.definitions[1:]
-	rows := make([]woxwidget.Widget, 0, len(settingDefinitions))
-	for index, definition := range settingDefinitions {
-		formIndex := index + 1
-		if snapshot.highlight == "plugin-setting:"+plugin.ID+"\x00"+definition.Value.Key {
-			keepVisibleKey = pluginSettingRowKey(formIndex)
+	// buildRows keeps the shared form index so focus, saving, and search highlighting work in either section.
+	buildRows := func(definitions []formDefinition, firstIndex int, rowCallbacks formFieldCallbacks) []woxwidget.Widget {
+		built := make([]woxwidget.Widget, 0, len(definitions))
+		for index, definition := range definitions {
+			formIndex := firstIndex + index
+			if snapshot.highlight == "plugin-setting:"+plugin.ID+"\x00"+definition.Value.Key {
+				keepVisibleKey = pluginSettingRowKey(formIndex)
+			}
+			field := c.buildFormField(form.formFieldsSnapshot, rowCallbacks, snapshot.palette, formIndex, definition, innerWidth, 0)
+			if definition.Type == "table" || definition.Type == "app" || definition.Type == "ocrModel" {
+				field = pluginSettingFieldWithError(field, form.fieldErrors[definition.Value.Key], formIndex, snapshot.palette)
+			}
+			target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
+				Width: innerWidth, Highlighted: snapshot.highlight == "plugin-setting:"+plugin.ID+"\x00"+definition.Value.Key, Child: field, Theme: snapshot.palette,
+			})
+			built = append(built, woxwidget.Keyed{Key: pluginSettingRowKey(formIndex), Child: target})
 		}
-		field := c.buildFormField(form.formFieldsSnapshot, callbacks, snapshot.palette, formIndex, definition, innerWidth, 0)
-		if definition.Type == "table" || definition.Type == "app" || definition.Type == "ocrModel" {
-			field = pluginSettingFieldWithError(field, form.fieldErrors[definition.Value.Key], formIndex, snapshot.palette)
-		}
-		target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
-			Width: innerWidth, Highlighted: snapshot.highlight == "plugin-setting:"+plugin.ID+"\x00"+definition.Value.Key, Child: field, Theme: snapshot.palette,
-		})
-		rows = append(rows, woxwidget.Keyed{Key: pluginSettingRowKey(formIndex), Child: target})
+		return built
+	}
+	rows := buildRows(settingDefinitions, 1, callbacks)
+	processCallbacks := callbacks
+	processCallbacks.labelWidth = c.pluginFormLabelWidth(processDefinitions)
+	if processRows := buildRows(processDefinitions, 1+len(settingDefinitions), processCallbacks); len(processRows) > 0 {
+		editor.Process = &launcherview.PluginFormProps{SectionLabel: c.language.translate("i18n:ui_plugin_tab_process"), Rows: processRows}
 	}
 	if plugin.HasNativeSettings {
 		pluginID := plugin.ID

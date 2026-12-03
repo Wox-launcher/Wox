@@ -1,0 +1,143 @@
+# Plugin Process Isolation, Lifecycle, and Resource Governance
+
+This document defines the target architecture for Node.js and Python plugin isolation, lifecycle modes, permission contracts, static manifest declarations, default on-demand behavior, and resource observability in Wox.
+
+## Goals and Scope
+
+- Replace shared Node.js and Python host processes with **strict one-plugin-per-process isolation** across all Node.js and Python plugins, including single-file plugins.
+- Keep resting memory near zero by making **`on_demand` (lazy start + idle exit)** the default lifecycle rather than keeping all installed plugins resident.
+- Provide explicit, permission-gated lifecycle modes (`keep_alive`, `scheduled`, `background`) so legitimate long-running or periodic plugins continue to work without forcing every plugin into permanent residency.
+- Attribute CPU, physical memory, and non-detached child processes to individual plugins across macOS, Windows, and Linux, surfacing actionable warnings and manual controls instead of opaque host-level totals.
+- **Scope exclusions**:
+  - Built-in Go system plugins run inside `wox.core` and are outside the per-plugin external process model.
+  - `Glance` remains restricted to Go system plugins and is not exposed to third-party plugins.
+
+## Process Model and Cold-Start Mitigation
+
+### One Plugin Per Process
+
+- Core manages one `WebsocketHost` instance per active plugin process instead of one shared host per runtime (`Nodejs` / `Python`).
+- Each host process loads at most one plugin, preserving the existing `WOX_HOST_SECRET` loopback WebSocket protocol (`X-Wox-Host-Protocol`) as the transport boundary.
+- When a plugin process exits, the OS reclaims its entire V8/Python heap, C/C++ malloc arenas, fragmentation, and native extension memory immediately.
+
+### Warm Standby Pool
+
+- To avoid 150–800 ms cold-start latency when invoking a sleeping plugin, Core maintains **at most one pre-warmed empty host process per runtime** that has installed plugins (`Nodejs`, `Python`).
+- A standby host is already spawned and WebSocket-connected with no plugin loaded. When a sleeping plugin is triggered, Core dispatches `loadPlugin` + `init` into the standby host (~20 ms handoff), converts that process into the plugin's dedicated host, and replenishes the standby slot asynchronously if needed.
+- When the launcher remains hidden across an idle window, Core reclaims standby hosts so an idle launcher keeps zero unused runtime processes alive.
+
+### Default Idle Exit (`on_demand`)
+
+- `on_demand` plugins start lazily on their first trigger and automatically unload after **5 minutes** of inactivity.
+- The idle timer is paused while any of the following is active for that plugin:
+  - In-flight `query`, `action`, `formAction`, `pluginTool`, or `resultAction` execution
+  - In `continue` launch mode, live results in the latest retained query of a hidden launcher session, except a primary launcher's selection query, which the main hotkey resets
+  - Visible query results or active `WoxView` plugin/result preview
+  - Open custom `PluginWindow`
+  - Active `AIChatStream`
+  - Active `keep_alive` lease
+- On idle expiry, Core sends `onUnload`, waits within a bounded grace period, and terminates the plugin process.
+
+### Child-Process Cleanup Boundary
+
+- Plugin processes frequently spawn helper tools (such as `mpv` for audio playback or `yt-dlp` for downloads) as well as external desktop apps (such as Finder or VS Code).
+- Stopping or unloading a plugin must terminate non-detached helper children together with the plugin process while preserving `detached` external desktop applications:
+  - **Unix (macOS / Linux)**: Run each plugin host in its own process group (`Setpgid`); helper children remain in that group and are terminated with the group on unload/stop, while `detached` launches start a new session/group (`Setsid` / `Setpgid`).
+  - **Windows**: Assign each plugin host to a Job Object configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and `JOB_OBJECT_LIMIT_BREAKAWAY_OK` so non-detached children terminate when the job closes while explicitly detached desktop launches can break away.
+
+## Lifecycle Modes and Permission Model
+
+| Mode | Default / Trigger | Permission Required | Lifetime and Constraints |
+| --- | --- | --- | --- |
+| `on_demand` | Default for all plugins | None | Starts on demand; exits after 5 minutes idle. |
+| `keep_alive` | Acquired dynamically during user-initiated tasks | None upfront | Extends lifetime only while an active lease is held; caller must pass a human-readable `Reason` shown in UI with a manual Stop control. Releasing all leases resumes the 5-minute idle countdown. |
+| `scheduled` | Declared in manifest (`plugin.json` / single-file header) | User approval at install (and toggleable in Settings) | Core wakes the plugin on schedule, invokes its scheduled handler, and terminates/unloads it once complete. Enforces minimum interval `>= 1m` and per-run timeout `60s` (force-killed on hang). |
+| `background` | Declared in manifest or requested by `*` / live MRU | User approval at install (and toggleable in Settings) | Starts with Wox and stays resident until disabled, stopped by user, or suspended after repeated crash loops. |
+
+### `keep_alive` SDK Contract
+
+Following Wox's `context + named option struct + named result struct` public plugin API convention:
+
+- `AcquireKeepAlive(ctx context.Context, option AcquireKeepAliveOption) AcquireKeepAliveResult`
+  - `AcquireKeepAliveOption` requires `Reason string` (and optional `LeaseID string` / `Key string` for idempotent replacement).
+  - `AcquireKeepAliveResult` returns `Success bool`, `LeaseID string`, and `ErrMsg string`.
+- `ReleaseKeepAlive(ctx context.Context, option ReleaseKeepAliveOption) ReleaseKeepAliveResult`
+  - Releases the lease by `LeaseID`; Core also exposes a manual Stop action in the UI that revokes all leases and unloads the plugin.
+
+### Activities Gated by `background` Permission
+
+Three capabilities require explicit `background` permission from the user:
+
+1. **Persistent background services**: Listeners, multicast/LAN servers (e.g., LocalSend), or continuous background workers declared with `background` and a human-readable `Reason`.
+2. **Wildcard global trigger (`TriggerKeywords: ["*"]`)**: Because `*` invokes the plugin on every ordinary launcher query, plugins declaring `*` (or users adding `*` to a plugin's triggers) must prompt for `background` permission. If the user denies `background`, `*` is disabled and only named trigger keywords remain active.
+3. **Live dynamic MRU (`OnMRURestore`)**: Opening an empty launcher must never wake sleeping `on_demand` plugins. Only plugins granted `background` permission receive live `OnMRURestore` callbacks when restoring MRU entries; `on_demand` MRU items render Core's persisted static snapshot (`Title`, `SubTitle`, `Icon`, `ContextData`) and wake the plugin only when the user selects and executes the result.
+
+### Dynamic Settings (`OnGetDynamicSetting`)
+
+- `OnGetDynamicSetting` does **not** require `background` permission.
+- When the user opens `Settings > Plugins` and selects a sleeping plugin whose settings form includes dynamic fields, Core wakes only that single plugin (via the standby pool when available) to resolve the dynamic setting definition; once settings close, normal 5-minute idle exit applies.
+
+## Static Manifest Declarations (Phase 1)
+
+To ensure sleeping plugins remain discoverable and routable with zero process wake-ups, **Phase 1 moves `PluginTools` and `ResultActions` into static manifest declarations** (`plugin.json` and single-file plugin headers), alongside existing static declarations (`TriggerKeywords`, `Commands`, `DeepLink`, `Hotkeys`, `SettingDefinitions`):
+
+- **AI Plugin Tools (`PluginTools`)**: Declared statically with name, description, parameters JSON schema, and handler identifier. Core indexes and exposes tools to AI Chat without starting the plugin process; invoking the tool wakes the plugin on demand and routes to the handler.
+- **Cross-Plugin Result Actions (`ResultActions`)**: Declared statically with action ID, display metadata, matchers/payload types, optional form schema, and handler identifier. Core matches and renders injected actions on results from other plugins without waking the consumer plugin; executing or submitting the form wakes the consumer plugin on demand.
+- Because static declaration lands together with one-plugin-per-process in Phase 1, there is no fragile interim `init()`-snapshot guessing layer for tools or cross-plugin actions.
+
+## Official Plugin Updates and Default Behavior
+
+### First-Party and Maintained Plugins (`qianlifeng` / `wox-launcher`)
+
+- Update maintained plugins to declare their lifecycle mode (`on_demand`, `scheduled`, or `background` with `Reason`), adopt `AcquireKeepAlive` / `ReleaseKeepAlive` where task-scoped residency is needed (e.g., Radio playback, Timer countdown, Awake, Video Downloader), migrate periodic polling plugins (e.g., Stock, RSS Reader, Crypto Portfolio, AI Quota) to `scheduled`, and declare `PluginTools` / `ResultActions` statically.
+- Older Wox builds ignore unknown `plugin.json` fields, so manifest additions can be shipped cleanly ahead of Core enforcement.
+
+### Third-Party Plugins Without Lifecycle Metadata
+
+- Plugins that do not declare `Lifecycle` simply default to **`on_demand`**: they start when needed and exit once idle (60 seconds by default, configurable on the Plugin Processes page). There is no compatibility mode.
+- On the first launch after upgrading, an ordered migration marks installed Node.js/Python plugins without `Lifecycle` as `ReviewPending`. Wox then shows a one-time "Background plugins" prompt with every plugin unchecked; checking a plugin grants the same `background` permission as the `Process` section in Settings.
+- Users can grant `Allow background operation` (and `Allow scheduled runs` for scheduled plugins) at any time from the dedicated `Process` section of `Settings > Plugins > Installed Plugins`.
+
+## Resource Observability, Watchdog, and UI Integration
+
+### Cross-Platform Process-Tree Attribution
+
+- Implement `listDescendantProcesses` on macOS (alongside Windows and Linux) so Core attributes the exact physical footprint and CPU usage of **each plugin host process plus all non-detached child processes** in its subtree.
+- Track per-plugin metrics in Core: runtime state (`sleeping`, `standby` / `starting`, `running`, `keep_alive`, `scheduled`, `background`, `warning`, `suspended`), current and peak memory, sustained CPU, active `KeepAlive` reason, child process list, and idle countdown.
+
+### Watchdog and Warn-Only Resource Governance
+
+- **Per-plugin crash handling**:
+  - `background` plugins use per-plugin backoff/cooldown restarts on unexpected exit; repeated rapid crashes pause the plugin and notify the user without affecting any other plugin.
+  - `on_demand` plugins are never restarted automatically in the background after a crash; the next explicit user trigger starts a fresh process cleanly.
+- **Warn-only resource thresholds**:
+  - Built-in default thresholds (initial defaults: **> 250 MB** combined memory including non-detached children, or **> 50% CPU** sustained for **30 seconds**) trigger warnings only—**never auto-kill**—so legitimate heavy user operations (downloads, media transcoding, image compression) are not aborted unexpectedly.
+
+### Three Coordinated UI Surfaces
+
+1. **`Settings > Plugins` & `Settings > Plugins > Plugin Processes`**:
+   - `Installed Plugins` stays focused on plugin metadata, settings, and simplified per-plugin lifecycle permissions (`background` / `scheduled`) rendered in their own `Process` section, separate from the plugin's own settings).
+   - `Plugin Processes` (under `PLUGINS` below `Runtime Settings`) hosts the live task manager (filterable by running/all, sortable by memory/CPU/name) showing PID, child processes, memory/peak/CPU usage, active `KeepAlive` reason, and manual **Stop**, **Restart**, and **Switch to on-demand** actions.
+2. **`doctor memory`**:
+   - Replaces opaque per-runtime host rows with per-plugin process attribution (host + child processes) and standby pool totals.
+3. **Toast / Toolbar Proactive Alerts**:
+   - When a plugin exceeds the default memory/CPU threshold or hits a crash loop, Wox surfaces a notification with one-click actions to **Stop**, **Restart**, or **Switch to On-Demand**.
+
+## Implementation Breakdown
+
+1. **Core Process & Host Refactor (`wox.core/plugin`, `wox.core/plugin/host`)**:
+   - Decouple `WebsocketHost` from per-runtime singletons into per-plugin instances plus a 1-per-runtime warm standby pool.
+   - Add Unix process-group (`Setpgid`) and Windows Job Object isolation for non-detached child cleanup.
+   - Implement idle-exit timer, `AcquireKeepAlive` / `ReleaseKeepAlive`, `scheduled` runner with 60s timeout, and per-plugin watchdog.
+2. **Manifest, SDKs & Hosts (`wox.core/plugin/metadata.go`, `wox.plugin.*`, `wox.plugin.host.*`)**:
+   - Add lifecycle/permission schema (`Background`, `Scheduled`, static `PluginTools`, static `ResultActions`) to `plugin.json` and single-file metadata parsers.
+   - Expose `AcquireKeepAlive` / `ReleaseKeepAlive`, scheduled callback entrypoint, and static tool/result-action dispatch in Node.js and Python SDKs and hosts.
+   - Gate `*` triggers and live `OnMRURestore` behind `background` permission; serve cached static MRU snapshots for `on_demand` plugins.
+3. **Resource Attribution & Watchdog (`wox.core/util/processmemory`, `wox.core/plugin/system/doctor_memory.go`)**:
+   - Implement macOS `listDescendantProcesses` and per-plugin CPU/memory sampler.
+   - Add warn-only threshold monitor and update `doctor memory` to report per-plugin + child-process footprints.
+4. **UI & Migration (`wox.core/ui`, `wox.core/migration`)**:
+   - Build install-time / `*`-enablement permission prompts.
+   - Update `Settings > Plugins` list badges, detail resource/permission controls, and Toast/Toolbar alert actions.
+5. **Maintained Plugin Migration**:
+   - Update official and `qianlifeng` / `wox-launcher` Node.js and Python plugins to declare static manifests and appropriate lifecycle modes.

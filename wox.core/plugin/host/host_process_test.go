@@ -38,13 +38,15 @@ func TestLiveHostConnectionDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := shell.RunWithEnvLifetimeBoundOutput(context.Background(), executable, []string{"WOX_HOST_EXIT_TEST=idle"}, io.Discard, io.Discard, "-test.run=^TestHostExitHelper$")
+	cmd := shell.BuildCommand(executable, []string{"WOX_HOST_EXIT_TEST=idle"}, "-test.run=^TestHostExitHelper$")
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	group, err := startHostGroup(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	process := watchHostProcess(cmd, &hostStderr{}, cancel)
+	process := watchHostProcess(cmd, &hostStderr{}, group, cancel)
 	host := &WebsocketHost{host: &NodejsHost{}}
 	defer host.terminateHostProcess(context.Background(), process)
 	port, err := util.GetAvailableTcpPort(ctx)
@@ -139,8 +141,22 @@ func TestPackagedScriptHostLifecycle(t *testing.T) {
 		name, executable, bundle, entry, source string
 		runtime                                 plugin.Host
 	}{
-		{"node", "node", "node-host.cjs", "plugin.cjs", "module.exports.plugin = {}\n", &NodejsHost{}},
-		{"python", os.Getenv("WOX_TEST_PYTHON"), "python-host.pyz", "plugin.py", "plugin = object()\n", &PythonHost{}},
+		{"node", "node", "node-host.cjs", "plugin.cjs", `let calls = 0
+module.exports.plugin = {
+  async init() {},
+  async refresh() { calls++ },
+  async saveAction() { calls++ },
+  async toolEcho(ctx, option) { return { Output: { calls, n: option.Arguments.n } } }
+}`, &NodejsHost{}},
+		{"python", os.Getenv("WOX_TEST_PYTHON"), "python-host.pyz", "plugin.py", `from wox_plugin import InvokePluginToolHandlerResult
+class Fixture:
+    async def init(self, ctx, params): self.calls = 0
+    async def refresh(self, ctx): self.calls += 1
+    async def saveAction(self, ctx, action): self.calls += 1
+    async def toolEcho(self, ctx, option):
+        return InvokePluginToolHandlerResult(output={"calls": self.calls, "n": option.arguments["n"]})
+plugin = Fixture()
+`, &PythonHost{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -166,17 +182,40 @@ func TestPackagedScriptHostLifecycle(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			defer host.StopHost(context.Background())
-			for range 2 {
+			for _, mode := range []string{"package", "singleFile"} {
 				if err := host.StartHost(ctx, executable, bundle, nil); err != nil {
 					t.Fatal(err)
 				}
-				for _, mode := range []string{"package", "singleFile"} {
-					_, err := host.invokeMethod(ctx, plugin.Metadata{Id: mode}, "loadPlugin", map[string]string{
-						"PluginDirectory": directory, "Entry": tc.entry, "EntryMode": mode,
-					})
-					if err != nil {
-						t.Fatalf("load %s plugin: %v", mode, err)
+				params := map[string]string{"PluginDirectory": directory, "Entry": tc.entry, "EntryMode": mode}
+				if _, err := host.invokeMethod(ctx, plugin.Metadata{Id: mode}, "loadPlugin", params); err != nil {
+					t.Fatalf("load %s plugin: %v", mode, err)
+				}
+				metadata := plugin.Metadata{Id: mode}
+				for _, call := range []struct {
+					method string
+					params map[string]string
+				}{
+					{"init", params},
+					{"scheduled", map[string]string{"Handler": "refresh"}},
+					{"onExecuteResultAction", map[string]string{"Handler": "saveAction", "ActionContext": `{"Source":{"PluginId":"source","Title":"title"},"Payload":{"Type":"text","Text":"ok"}}`}},
+				} {
+					if _, err := host.invokeMethod(ctx, metadata, call.method, call.params); err != nil {
+						t.Fatalf("%s: %v", call.method, err)
 					}
+				}
+				raw, err := host.invokeMethod(ctx, metadata, "onInvokePluginTool", map[string]string{"Handler": "toolEcho", "Arguments": `{"n":4}`})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var received struct{ Output struct{ Calls, N int } }
+				if err := host.decodeHostResult(raw, &received); err != nil || received.Output.Calls != 2 || received.Output.N != 4 {
+					t.Fatalf("unexpected tool result: %v (%v)", raw, err)
+				}
+				if _, err := host.invokeMethod(ctx, metadata, "unloadPlugin", nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := host.invokeMethod(ctx, plugin.Metadata{Id: "second"}, "loadPlugin", params); err == nil || !strings.Contains(err.Error(), "already claimed") {
+					t.Fatalf("expected second plugin to be rejected, got %v", err)
 				}
 				host.StopHost(ctx)
 			}

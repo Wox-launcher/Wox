@@ -58,6 +58,8 @@ type toolbarMessage struct {
 }
 
 type toolbarMessageAction struct {
+	ShowInToolbar          bool
+	Execute                func(context.Context) `json:"-"`
 	QueryText              string
 	SettingsPath           string
 	SettingsParam          string
@@ -316,6 +318,10 @@ func (a *toolbarController) activateToolbarActionForMessage(messageID, actionID 
 // activateSystemToolbarAction routes pointer and keyboard actions through the same launcher commands.
 func (a *toolbarController) activateSystemToolbarAction(action toolbarMessageAction) {
 	a.actions.hideActionPanel()
+	if action.Execute != nil {
+		util.Go(a.lifecycleCtx, "system toolbar action", func() { action.Execute(util.WithSessionContext(a.lifecycleCtx, a.sessionID)) })
+		return
+	}
 	if action.QueryText != "" {
 		if err := a.openQuery(action.QueryText); err != nil {
 			util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open toolbar query: %v", err))

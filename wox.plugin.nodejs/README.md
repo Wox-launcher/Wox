@@ -592,3 +592,16 @@ await API.RegisterResultAction(ctx, {
 ```
 
 Core delivers the selected payload when the user invokes the action. For a form, use `Type: "form"`, supply `Form` fields, and read `Values` in `OnSubmit`. See the [matching and lifecycle guide](../wox.core/plugin/README.md#cross-plugin-result-actions).
+
+## Process lifecycle
+
+Acquire a lease during the user action that starts a long-running task. Release it when the task finishes, fails, or is canceled. Core clears outstanding leases when the user stops the process.
+
+```ts
+const lease = await api.AcquireKeepAlive(ctx, { Key: "playback", Reason: "Playing radio" })
+if (lease.Success) {
+  player.once("close", () => api.ReleaseKeepAlive(ctx, { LeaseID: lease.LeaseID }))
+}
+```
+
+Declare scheduled work, tools and result actions in the package manifest or single-file header. Core indexes their names while the plugin sleeps. [Manifest examples and handler signatures](../wox.core/plugin/README.md#external-plugin-declarations)

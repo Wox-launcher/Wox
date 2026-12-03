@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,6 +21,8 @@ import (
 )
 
 type pluginSettingsPlugin struct {
+	Process            *plugin.ProcessSnapshot
+	HasDynamicSettings bool
 	ID                 string             `json:"Id"`
 	Name               string             `json:"Name"`
 	NameEn             string             `json:"NameEn"`
@@ -652,6 +655,7 @@ func (c *pluginSettingsController) setPluginSelectionLocked(index int) {
 		return
 	}
 	plugin := plugins[index]
+	c.resolveSelectedDynamicFields(plugin)
 	previousForm := c.Form()
 	if form := previousForm; form != nil && form.pluginID == plugin.ID {
 		syncFormFieldsEditorLocked(&form.formFieldsState)
@@ -734,15 +738,21 @@ func (c *pluginSettingsController) setPluginSelectionLocked(index int) {
 
 // pluginSettingsFormDefinitions separates plugin metadata controls from the
 // manifest-defined Settings tab while retaining one shared save transaction.
-func pluginSettingsFormDefinitions(plugin pluginSettingsPlugin) []formDefinition {
+func pluginSettingsFormDefinitions(selected pluginSettingsPlugin) []formDefinition {
 	// Plugin lifecycle actions belong to the detail header, while trigger keywords have
 	// their own tab. Keeping only the keyword editor ahead of manifest definitions
 	// preserves its save flow without duplicating either control in the Settings tab.
 	definitions := []formDefinition{pluginTriggerKeywordDefinition()}
-	definitions = append(definitions, plugin.SettingDefinitions...)
-	if _, ok := plugin.Setting.Settings["AllowActionInjection"]; ok {
+	// Permission fields are rendered from Core policy, including their display text.
+	for _, field := range selected.SettingDefinitions {
+		if !isPluginProcessSettingKey(field.Value.Key) {
+			definitions = append(definitions, field)
+		}
+	}
+	if _, ok := selected.Setting.Settings["AllowActionInjection"]; ok {
 		definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "AllowActionInjection", Label: "i18n:ui_plugin_allow_action_injection_label", Tooltip: "i18n:ui_plugin_allow_action_injection_tooltip", DefaultValue: "true"}})
 	}
+	// Inline layout depends only on plugin-owned settings; Wox-owned process controls are appended after them.
 	allSettingsAreTables := len(definitions) > 1
 	for _, definition := range definitions[1:] {
 		if definition.Type != "table" {
@@ -755,7 +765,23 @@ func pluginSettingsFormDefinitions(plugin pluginSettingsPlugin) []formDefinition
 			definitions[index].Value.InlineTable = true
 		}
 	}
+	// Process controls render in their own section after the plugin's settings.
+	if s := selected.Process; s != nil {
+		bgTooltip := "i18n:ui_plugin_process_allow_background_tooltip"
+		if s.Mode == plugin.LifecycleBackground && strings.TrimSpace(s.Reason) != "" {
+			bgTooltip = s.Reason
+		}
+		definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.background", Label: "i18n:ui_plugin_process_allow_background", Tooltip: bgTooltip}})
+		if s.Mode == plugin.LifecycleScheduled {
+			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.scheduled", Label: "i18n:ui_plugin_process_allow_scheduled", Tooltip: s.Reason}})
+		}
+	}
 	return definitions
+}
+
+// isPluginProcessSettingKey reports Wox-owned process lifecycle controls that render outside the plugin's Settings.
+func isPluginProcessSettingKey(key string) bool {
+	return strings.HasPrefix(key, "wox.lifecycle.")
 }
 
 // pluginTriggerKeywordDefinition maps the built-in keyword editor onto the shared table flow.
@@ -2025,8 +2051,12 @@ func (c *pluginSettingsController) submitPluginSettings() {
 	c.settings.invalidateSettingsWindow()
 
 	util.Go(c.lifecycleCtx, "save plugin settings", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := c.lifecycleCtx
+		if !slices.Contains(splitPluginTriggerKeywords(persistedValues["TriggerKeywords"]), "*") {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+		}
 		saveErr := c.services.UpdatePluginSettings(ctx, c.sessionID, pluginID, persistedValues)
 		var saveRevision uint64
 		_ = c.runOnUI("apply plugin settings save", func() {
@@ -2116,6 +2146,9 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 			return
 		}
 		current := c.Plugins()
+		if c.PluginsStore() {
+			current = c.installedPlugins
+		}
 		for index := range current {
 			if current[index].ID != pluginID {
 				continue
@@ -2124,14 +2157,38 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 				if updated.ID != pluginID {
 					continue
 				}
-				current[index].SettingDefinitions = updated.SettingDefinitions
+				if updated.Process == nil || !updated.HasDynamicSettings {
+					current[index].SettingDefinitions = updated.SettingDefinitions
+				} else {
+					// A catalog row omits dynamic keys. Keep the resolved definitions and
+					// their values together until the selected plugin returns fresh detail.
+					if updated.Setting.Settings == nil {
+						updated.Setting.Settings = make(map[string]string)
+					}
+					for _, def := range current[index].SettingDefinitions {
+						key := def.Value.Key
+						if _, present := updated.Setting.Settings[key]; !present {
+							if value, ok := current[index].Setting.Settings[key]; ok {
+								updated.Setting.Settings[key] = value
+							}
+						}
+					}
+				}
+				current[index].HasDynamicSettings = updated.HasDynamicSettings
+				current[index].Process = updated.Process
+				if c.resolvingDynamic == pluginID {
+					c.dynamicRevision++
+					c.resolvingDynamic = ""
+				}
 				current[index].Setting = updated.Setting
 				break
 			}
-			c.SetPlugins(current)
+			if !c.PluginsStore() {
+				c.SetPlugins(current)
+			}
 			c.cachePlugins(false, current)
 			c.settingsSearch().SetPlugins(current)
-			if form := c.Form(); form != nil && form.pluginID == pluginID {
+			if form := c.Form(); !c.PluginsStore() && form != nil && form.pluginID == pluginID {
 				c.setPluginSelectionLocked(c.Selected())
 				requestModels, requestProviders = c.queuePluginFormAIModelsLocked()
 			}
@@ -2145,6 +2202,9 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 // applySavedPluginSettingValues keeps the local catalog consistent until its next normal refresh.
 func (c *pluginSettingsController) applySavedPluginSettingValues(pluginID string, values map[string]string) {
 	plugins := c.Plugins()
+	if c.PluginsStore() {
+		plugins = c.installedPlugins
+	}
 	for index := range plugins {
 		if plugins[index].ID != pluginID {
 			continue
@@ -2163,8 +2223,10 @@ func (c *pluginSettingsController) applySavedPluginSettingValues(pluginID string
 		}
 		break
 	}
-	c.SetPlugins(plugins)
-	c.cachePlugins(c.PluginsStore(), plugins)
+	if !c.PluginsStore() {
+		c.SetPlugins(plugins)
+	}
+	c.cachePlugins(false, plugins)
 	c.settingsSearch().SetPlugins(plugins)
 }
 
@@ -2178,4 +2240,49 @@ func splitPluginTriggerKeywords(value string) []string {
 		}
 	}
 	return keywords
+}
+
+// resolveSelectedDynamicFields runs plugin callbacks off the UI thread and discards stale selections.
+func (c *pluginSettingsController) resolveSelectedDynamicFields(p pluginSettingsPlugin) {
+	if c.resolvingDynamic != p.ID {
+		c.dynamicRevision++
+		c.resolvingDynamic = ""
+	}
+	if c.PluginsStore() || p.IsDisable || p.Process == nil || !p.HasDynamicSettings || c.resolvingDynamic == p.ID {
+		return
+	}
+	resolver, ok := c.services.(contract.PluginProcessSettingsServices)
+	if !ok {
+		return
+	}
+	c.resolvingDynamic = p.ID
+	rev := c.dynamicRevision
+	util.Go(c.lifecycleCtx, "resolve selected plugin settings", func() {
+		item, err := resolver.PluginSettingsDetail(c.lifecycleCtx, c.sessionID, p.ID)
+		var resolved []pluginSettingsPlugin
+		if err == nil {
+			resolved, err = pluginSettingsPluginsFromContract([]contract.PluginCatalogItem{item})
+		}
+		_ = c.runOnUI("apply dynamic plugin settings", func() {
+			if rev != c.dynamicRevision {
+				return
+			}
+			c.resolvingDynamic = ""
+			index := c.Selected()
+			if c.PluginsStore() || index < 0 || index >= len(c.plugins) || c.plugins[index].ID != p.ID {
+				return
+			}
+			if err != nil {
+				c.SetOperationError(err.Error())
+			} else {
+				detail := resolved[0]
+				detail.HasDynamicSettings = false
+				c.plugins[index] = detail
+				c.cachePlugins(false, c.plugins)
+				c.settingsSearch().SetPlugins(c.plugins)
+				c.setPluginSelectionLocked(index)
+			}
+			c.settings.invalidateSettingsWindow()
+		})
+	})
 }

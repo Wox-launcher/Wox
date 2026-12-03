@@ -1,0 +1,164 @@
+package view
+
+import (
+	"testing"
+
+	woxcomponent "wox/ui/launcher/component"
+	woxui "wox/ui/runtime"
+	woxwidget "wox/ui/widget"
+)
+
+func TestPluginProcessesViewAndTableActions(t *testing.T) {
+	stops, restarts, onDemands, opens := 0, 0, 0, 0
+	filterClicks, sortClicks := 0, 0
+	tooltips := []string{}
+	props := PluginProcessesProps{
+		OnTooltip: func(inside bool, text string, _ woxui.Rect) {
+			if inside {
+				tooltips = append(tooltips, text)
+			}
+		},
+		Width:  1000,
+		Height: 700,
+		Theme:  woxcomponent.ControlTheme{DensityScale: 1.2, Text: woxui.Color{R: 240, G: 240, B: 240, A: 255}, TextSecondary: woxui.Color{R: 150, G: 150, B: 150, A: 255}},
+		Labels: PluginProcessesLabels{
+			Title: "Plugin Processes", Description: "Monitor processes",
+			ColPlugin: "Plugin", ColStatus: "Status", ColMemory: "Memory", ColCPU: "CPU", ColPID: "PID", ColActions: "Actions",
+			Stop: "Stop", Restart: "Restart", OnDemand: "Switch to on-demand",
+		},
+		Summary: "Running 1 · Standby 1 · Total 29.0 MB",
+		Empty:   "No plugin processes",
+		Filters: []PluginProcessFilterOption{{ID: "running", Label: "Running", Selected: true, OnSelect: func() { filterClicks++ }}},
+		Sorts:   []PluginProcessSortOption{{ID: "memory", Label: "Memory", Selected: true, OnSelect: func() { sortClicks++ }}},
+		Processes: []PluginProcessRow{
+			{
+				ID: "p1", Name: "Alpha", Mark: "JS", StatusCode: "background", StatusLabel: "Background",
+				Memory: "29.0 MB", CPU: "1.2%", PID: "1234",
+				Tags:    []PluginProcessTag{{ID: "idle", Label: "Idle exit in 46 s"}, {ID: "pinned", Label: "Pinned", Tooltip: "Kept for the last query", Accent: true}},
+				CanStop: true, CanRestart: true, ShowOnDemand: true, CanOnDemand: true,
+				OnOpenSettings: func() { opens++ },
+				OnStop:         func() { stops++ }, OnRestart: func() { restarts++ }, OnOnDemand: func() { onDemands++ },
+			},
+			{
+				ID: "p2", Name: "Beta", Mark: "PY", StatusCode: "sleeping", StatusLabel: "Sleeping",
+				Memory: "—", CPU: "—", PID: "—",
+				CanStop: false, CanRestart: true, ShowOnDemand: false,
+			},
+		},
+	}
+
+	page := PluginProcessesView(props).(woxwidget.Container)
+	scroll := page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
+	if scroll.Key != woxwidget.Key("processes-page-scroll") {
+		t.Fatalf("scroll key = %v, want processes-page-scroll", scroll.Key)
+	}
+	content := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex)
+	if len(content.Children) != 4 {
+		t.Fatalf("processes page children = %d, want 4 (header, toolbar, table, spacer)", len(content.Children))
+	}
+
+	table := pluginProcessTable(props, 900).(woxwidget.Stack)
+	column := table.Children[1].Child.(woxwidget.Flex)
+	rows := column.Children[1].(woxwidget.Flex)
+	if len(rows.Children) != 2 {
+		t.Fatalf("process rows = %d, want 2", len(rows.Children))
+	}
+	firstRow := rows.Children[0].(woxwidget.Flex)
+	pluginCell := firstRow.Children[0].(woxwidget.Container)
+	if pluginCell.Height != props.Theme.Scaled(tableSurfaceRowHeight) {
+		t.Fatalf("row height = %v, want single-line %v", pluginCell.Height, props.Theme.Scaled(tableSurfaceRowHeight))
+	}
+	link := pluginCell.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.Flexible).Child.(woxwidget.Semantics)
+	if link.AutomationID != "runtime-process-open-p1" || link.Role != woxui.AccessibilityRoleLink || link.Label != "Alpha" {
+		t.Fatalf("plugin name link = %+v", link)
+	}
+	link.Child.(woxwidget.Focusable).OnKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true})
+	if opens != 1 {
+		t.Fatalf("open settings calls = %d, want 1", opens)
+	}
+	nameItems := pluginCell.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+	if len(nameItems) != 4 {
+		t.Fatalf("plugin cell items = %d, want icon, name and two tags", len(nameItems))
+	}
+	nameItems[3].(woxwidget.Gesture).OnHoverAt(true, woxui.Rect{})
+	if len(tooltips) != 1 || tooltips[0] != "Kept for the last query" {
+		t.Fatalf("pinned tag tooltips = %v", tooltips)
+	}
+	actionsCell := firstRow.Children[5].(woxwidget.Container)
+	buttons := actionsCell.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+	if len(buttons) != 3 {
+		t.Fatalf("action buttons = %d, want 3", len(buttons))
+	}
+	stopBtn := buttons[0].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
+	if stopBtn.ID != "runtime-process-stop-p1" || stopBtn.Width != props.Theme.Scaled(28) || stopBtn.Height != props.Theme.Scaled(28) || stopBtn.Disabled {
+		t.Fatalf("unexpected stop button: %+v", stopBtn)
+	}
+	stopBtn.OnTap()
+	buttons[1].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps).OnTap()
+	buttons[2].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps).OnTap()
+	if stops != 1 || restarts != 1 || onDemands != 1 {
+		t.Fatalf("action counts = %d/%d/%d, want 1/1/1", stops, restarts, onDemands)
+	}
+	secondButtons := rows.Children[1].(woxwidget.Flex).Children[5].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+	if len(secondButtons) != 2 || !secondButtons[0].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps).Disabled {
+		t.Fatalf("sleeping row actions = %#v, want 2 with stop disabled", secondButtons)
+	}
+	narrow := pluginProcessTable(props, 420)
+	if _, ok := narrow.(woxwidget.Stateful); !ok {
+		t.Fatalf("narrow process table = %T, want horizontal WoxScrollView wrapper", narrow)
+	}
+	emptyProps := props
+	emptyProps.Processes = nil
+	if _, ok := pluginProcessTable(emptyProps, 900).(woxwidget.Stack); !ok {
+		t.Fatalf("empty process table did not render framed empty row")
+	}
+}
+
+func TestPluginProcessesViewRendersIdleSettingBelowTable(t *testing.T) {
+	changed := ""
+	props := PluginProcessesProps{
+		Width: 1000, Height: 700, Theme: woxcomponent.ControlTheme{DensityScale: 1},
+		Labels: PluginProcessesLabels{Title: "Plugin Processes", SettingsSection: "Settings"},
+		IdleSetting: &PluginProcessIdleSetting{
+			ID: "runtime-setting-PluginIdleExitSeconds", Title: "Idle exit timeout", Unit: "s", Placeholder: "300",
+			State: woxui.TextEditingState{Text: "300"}, OnChanged: func(value string) { changed = value },
+		},
+	}
+	page := PluginProcessesView(props).(woxwidget.Container)
+	scroll := page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
+	content := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex)
+	// header, toolbar, table, gap, section header, setting row, bottom gap
+	if len(content.Children) != 7 {
+		t.Fatalf("page children = %d, want 7 with the idle setting section", len(content.Children))
+	}
+	props.IdleSetting.OnChanged("120")
+	if changed != "120" {
+		t.Fatalf("OnChanged value = %q", changed)
+	}
+	props.IdleSetting = nil
+	page = PluginProcessesView(props).(woxwidget.Container)
+	content = page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container).Child.(woxwidget.Flex)
+	if len(content.Children) != 4 {
+		t.Fatalf("page children = %d, want 4 without the idle setting", len(content.Children))
+	}
+}
+
+func TestPluginProcessesIdleSettingErrorRendersBelowRow(t *testing.T) {
+	props := PluginProcessesProps{
+		Width: 1000, Height: 700, Theme: woxcomponent.ControlTheme{DensityScale: 1},
+		IdleSetting: &PluginProcessIdleSetting{ID: "idle", Title: "Idle exit timeout", Error: "Enter at least 30."},
+		Error:       "",
+	}
+	row := pluginProcessIdleSettingRow(props, 800).(woxwidget.Gesture).Child.(woxwidget.Flex)
+	if len(row.Children) != 2 {
+		t.Fatalf("row children = %d, want setting row plus error", len(row.Children))
+	}
+	message := row.Children[1].(woxwidget.Semantics)
+	if message.AutomationID != "idle-error" || message.Value != "Enter at least 30." {
+		t.Fatalf("error semantics = %+v", message)
+	}
+	props.IdleSetting.Error = ""
+	if _, ok := pluginProcessIdleSettingRow(props, 800).(woxwidget.Gesture).Child.(woxwidget.Flex); ok {
+		t.Fatal("clean row must not reserve error space")
+	}
+}

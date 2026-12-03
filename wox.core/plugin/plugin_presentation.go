@@ -25,6 +25,7 @@ type pluginPresentation struct {
 	glanceActions         *util.HashMap[string, GlanceAction]
 	sessionPluginQueries  *util.HashMap[string, *sessionPluginQueryState]
 	latestSessionQueries  *util.HashMap[string, string]
+	wake                  func(context.Context, *Instance) (func(), error)
 	lookup                func(string) *Instance
 	currentUI             func() common.UI
 	scheduleToolbarExpiry func(time.Duration, func())
@@ -157,7 +158,7 @@ func (p *pluginPresentation) GetGlanceItems(ctx context.Context, keys []GlanceKe
 		if pluginInstance == nil || pluginInstance.Setting.Disabled.Get() {
 			continue
 		}
-		provider, ok := pluginInstance.Plugin.(GlanceProvider)
+		provider, ok := pluginInstance.Implementation().(GlanceProvider)
 		if !ok {
 			continue
 		}
@@ -542,7 +543,7 @@ func (p *pluginPresentation) retireToolbarSnapshot(instance *Instance, snapshotI
 	if instance == nil || snapshotID == "" {
 		return
 	}
-	if releaser, ok := instance.Plugin.(ToolbarSnapshotRetirer); ok {
+	if releaser, ok := instance.Implementation().(ToolbarSnapshotRetirer); ok {
 		ctx := util.NewTraceContext()
 		util.Go(ctx, "retire toolbar snapshot", func() { releaser.RetireToolbarSnapshot(ctx, snapshotID) })
 	}
@@ -631,9 +632,9 @@ func (p *pluginPresentation) normalizeToolbarMsg(ctx context.Context, pluginInst
 		}
 
 		if action.Action == nil {
-			if proxyCreator, ok := pluginInstance.Plugin.(ManagedToolbarMsgActionProxyCreator); ok && msg.HostSnapshotId != "" {
+			if proxyCreator, ok := pluginInstance.Implementation().(ManagedToolbarMsgActionProxyCreator); ok && msg.HostSnapshotId != "" {
 				action.Action = proxyCreator.CreateManagedToolbarMsgActionProxy(action.Id, msg.HostSnapshotId)
-			} else if proxyCreator, ok := pluginInstance.Plugin.(ToolbarMsgActionProxyCreator); ok {
+			} else if proxyCreator, ok := pluginInstance.Implementation().(ToolbarMsgActionProxyCreator); ok {
 				action.Action = proxyCreator.CreateToolbarMsgActionProxy(action.Id)
 			}
 		}
@@ -845,7 +846,7 @@ func (p *pluginPresentation) dispatchSessionOwnerChange(ctx context.Context, ses
 	if previous != nil && previous.PluginId != "" {
 		leaveCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, sessionID), previous.QueryId)
 		if instance := p.activePlugin(previous.PluginId); instance != nil {
-			for _, callback := range instance.LeavePluginQueryCallbacks {
+			for _, callback := range instance.Callbacks().LeavePluginQueryCallbacks {
 				util.Go(leaveCtx, fmt.Sprintf("[%s] leave plugin query callback", instance.GetName(leaveCtx)), func() { callback(leaveCtx) })
 			}
 		}
@@ -855,7 +856,26 @@ func (p *pluginPresentation) dispatchSessionOwnerChange(ctx context.Context, ses
 	}
 	if instance := p.activePlugin(next.PluginId); instance != nil {
 		enterCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, sessionID), next.QueryId)
-		for _, callback := range instance.EnterPluginQueryCallbacks {
+		// Selecting a static MRU result must leave its sleeping owner untouched.
+		if instance.process != nil && !next.SelectedOwner && p.wake != nil {
+			util.Go(enterCtx, "enter plugin query", func() {
+				if !p.isPluginActiveInSession(sessionID, instance.Metadata.Id) {
+					return
+				}
+				done, err := p.wake(enterCtx, instance)
+				if err != nil {
+					return
+				}
+				defer done()
+				if p.isPluginActiveInSession(sessionID, instance.Metadata.Id) {
+					for _, callback := range instance.Callbacks().EnterPluginQueryCallbacks {
+						callback(enterCtx)
+					}
+				}
+			})
+			return
+		}
+		for _, callback := range instance.Callbacks().EnterPluginQueryCallbacks {
 			util.Go(enterCtx, fmt.Sprintf("[%s] enter plugin query callback", instance.GetName(enterCtx)), func() { callback(enterCtx) })
 		}
 	}

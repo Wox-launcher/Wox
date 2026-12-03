@@ -68,18 +68,24 @@ func (m *Manager) appendDevScoreTail(ctx context.Context, tails []QueryResultTai
 // For external plugins (Node.js/Python), create proxy action callbacks
 // These callbacks will invoke the host's action method, which will then
 // call the actual cached callback in the plugin host
-func (m *Manager) attachExternalActionCallbacks(pluginInstance *Instance, actions []QueryResultAction) {
-	if proxyCreator, ok := pluginInstance.Plugin.(ActionProxyCreator); ok {
+func (m *Manager) attachExternalActionCallbacks(owner *Plugin, actions []QueryResultAction) {
+	if owner == nil {
+		return
+	}
+	implementation := *owner
+	if proxyCreator, ok := implementation.(ActionProxyCreator); ok {
 		for actionIndex := range actions {
 			if actions[actionIndex].Type == QueryResultActionTypeExecute && actions[actionIndex].Action == nil {
+				actions[actionIndex].callbackOwner = owner
 				actions[actionIndex].Action = proxyCreator.CreateActionProxy(actions[actionIndex].Id)
 			}
 		}
 	}
 
-	if proxyCreator, ok := pluginInstance.Plugin.(FormActionProxyCreator); ok {
+	if proxyCreator, ok := implementation.(FormActionProxyCreator); ok {
 		for actionIndex := range actions {
 			if actions[actionIndex].Type == QueryResultActionTypeForm && actions[actionIndex].OnSubmit == nil {
+				actions[actionIndex].callbackOwner = owner
 				actions[actionIndex].OnSubmit = proxyCreator.CreateFormActionProxy(actions[actionIndex].Id)
 			}
 		}

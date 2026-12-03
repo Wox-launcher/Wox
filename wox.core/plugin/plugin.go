@@ -71,8 +71,9 @@ type ToolbarSnapshotRetirer interface {
 }
 
 type InitParams struct {
-	API             API
-	PluginDirectory string
+	BackgroundAllowed bool
+	API               API
+	PluginDirectory   string
 	// ConvertIcon prepares an icon in this instance's image cache.
 	ConvertIcon func(context.Context, common.WoxImage) common.WoxImage
 }

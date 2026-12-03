@@ -2,10 +2,13 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
+	"wox/network"
 
 	"wox/i18n"
 	"wox/util"
@@ -129,6 +132,41 @@ func (l *pluginLifecycle) loadUnloadedUserPluginsForRuntime(ctx context.Context,
 func (l *pluginLifecycle) restartHostInternal(ctx context.Context, pluginHost Host, skipPluginIDs []string, progressCallback UninstallProgressCallback) error {
 	runtime := pluginHost.GetRuntime(ctx)
 
+	if pool, ok := pluginHost.(*ProcessPool); ok {
+		l.offlineLifecycle.RLock()
+		defer l.offlineLifecycle.RUnlock()
+		if len(skipPluginIDs) == 0 {
+			pluginHost.Stop(ctx)
+		}
+		var errs []error
+		var hasEnabled bool
+		for _, i := range l.pluginInstancesSnapshot() {
+			host, managed := i.Host.(*dedicatedHost)
+			if !managed || host.ProcessPool != pool || slices.Contains(skipPluginIDs, i.Metadata.Id) {
+				continue
+			}
+			hasEnabled = hasEnabled || !pluginInstanceDisabled(i)
+			i.process.transition.Lock()
+			if !i.RuntimeLoaded || l.GetPluginInstanceById(i.Metadata.Id) != i {
+				i.process.transition.Unlock()
+				continue
+			}
+			l.deactivatePluginLocked(ctx, i)
+			if !pluginInstanceDisabled(i) {
+				if err := l.activatePluginOnline(ctx, i); err != nil {
+					errs = append(errs, err)
+					if !i.backgroundAllowed() && !network.IsOffline() {
+						i.armProcessHotkeys(ctx)
+					}
+				}
+			}
+			i.process.transition.Unlock()
+		}
+		if len(skipPluginIDs) == 0 && hasEnabled && !network.IsOffline() && !l.stopping.Load() {
+			errs = append(errs, pluginHost.Start(ctx))
+		}
+		return errors.Join(errs...)
+	}
 	skipPluginIDSet := make(map[string]struct{}, len(skipPluginIDs))
 	for _, pluginID := range skipPluginIDs {
 		skipPluginIDSet[pluginID] = struct{}{}

@@ -492,3 +492,22 @@ func TestAttributeDescendantsSkipsUnnamedProcesses(t *testing.T) {
 		t.Fatalf("unnamed processes must be skipped, got %#v", other)
 	}
 }
+
+// TestIsolatedPluginMemoryOwners checks platform group membership separately from process ancestry.
+func TestIsolatedPluginMemoryOwners(t *testing.T) {
+	ctx := context.Background()
+	owner := memoryProcessOwner{kind: memoryOwnerPlugin, id: "one", label: "Same", processID: 900000, isolated: true}
+	other := owner
+	other.id = "two"
+	standby := memoryProcessOwner{kind: memoryOwnerStandby, id: "nodejs", label: "Node.js · Standby", processID: 900001}
+	if owner.resultID() == other.resultID() || owner.title(ctx) != "Same" || standby.title(ctx) != standby.label || standby.resultID() != "memory.standby.nodejs" {
+		t.Fatal("incorrect process identity")
+	}
+	owner.members = []processmemory.DescendantProcess{{ProcessID: os.Getpid(), ParentProcessID: 1, Name: "orphan"}}
+	owners := []memoryProcessOwner{owner, standby}
+	detached := processmemory.DescendantProcess{ProcessID: os.Getppid(), ParentProcessID: owner.processID, Name: "detached"}
+	rest := attributeDescendantsToOwners([]processmemory.DescendantProcess{detached}, owners)
+	if len(owners[0].helpers) != 1 || owners[0].helpers[0].processID != os.Getpid() || len(owners[1].helpers) != 0 {
+		t.Fatalf("incorrect attribution: owners=%v other=%v", owners, rest)
+	}
+}

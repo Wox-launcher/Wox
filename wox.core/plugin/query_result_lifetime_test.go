@@ -32,7 +32,7 @@ func TestQueryResultLifetime(t *testing.T) {
 	require.Zero(t, released["other"])
 	late("late-host", func() { released["late"]++ })
 	require.Equal(t, 1, released["late"])
-	keep, count := store.trimHidden("main")
+	keep, count := store.trimHidden("main", "")
 	require.Equal(t, fmt.Sprint(maxCachedQueriesPerSession-1), keep)
 	require.Equal(t, maxCachedQueriesPerSession-1, count)
 	require.Zero(t, released[keep])

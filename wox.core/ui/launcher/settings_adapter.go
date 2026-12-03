@@ -46,6 +46,8 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		page = a.cloudSettings.buildCloudSettingsPage(snapshot, width-railWidth, pageHeight, frame.Scale)
 	} else if snapshot.tab == "runtime" {
 		page = a.runtimeSettings.buildRuntimeSettingsPage(snapshot, items, width-railWidth, pageHeight, frame.Scale)
+	} else if snapshot.tab == "processes" {
+		page = a.runtimeSettings.buildPluginProcessesPage(snapshot, items, width-railWidth, pageHeight, frame.Scale)
 	} else if snapshot.tab == "usage" {
 		page = a.buildUsageSettingsPage(snapshot, width-railWidth, pageHeight, frame.Scale)
 	} else if snapshot.tab == "about" {
@@ -501,8 +503,9 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"HideGlanceIcon": {"ui_glance_hide_icon", "ui_glance_hide_icon_tips"}, "PrimaryGlance": {"ui_glance_primary", "ui_glance_primary_tips"},
 		"HttpProxyEnabled": {"ui_proxy_enabled", ""}, "HttpProxyUrl": {"ui_proxy_url", "ui_proxy_url_tips"},
 		"CustomPythonPath": {"ui_runtime_python_path", "ui_runtime_python_path_tips"}, "CustomNodejsPath": {"ui_runtime_nodejs_path", "ui_runtime_nodejs_path_tips"},
-		"CloudSyncServerUrl": {"ui_cloud_sync_server_url", "ui_cloud_sync_server_url_tips"},
-		"ShowScoreTail":      {"ui_debug_show_score_tail", "ui_debug_show_score_tail_tips"}, "ShowPerformanceTail": {"ui_debug_show_performance_tail", "ui_debug_show_performance_tail_tips"},
+		"PluginIdleExitSeconds": {"ui_runtime_processes_idle_exit", "ui_runtime_processes_idle_exit_tips"},
+		"CloudSyncServerUrl":    {"ui_cloud_sync_server_url", "ui_cloud_sync_server_url_tips"},
+		"ShowScoreTail":         {"ui_debug_show_score_tail", "ui_debug_show_score_tail_tips"}, "ShowPerformanceTail": {"ui_debug_show_performance_tail", "ui_debug_show_performance_tail_tips"},
 		"ShowPerformanceTailBatch": {"ui_debug_show_performance_tail_batch", "ui_debug_show_performance_tail_batch_tips"}, "ShowPerformanceTailPluginQuery": {"ui_debug_show_performance_tail_plugin_query", "ui_debug_show_performance_tail_plugin_query_tips"},
 		"ShowPerformanceTailBackendPrepared": {"ui_debug_show_performance_tail_backend_prepared", "ui_debug_show_performance_tail_backend_prepared_tips"}, "ShowPerformanceTailUiReceived": {"ui_debug_show_performance_tail_ui_received", "ui_debug_show_performance_tail_ui_received_tips"},
 		"EnableOfflineMode": {"ui_offline_title", "ui_offline_description"},

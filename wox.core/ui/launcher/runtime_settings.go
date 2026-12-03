@@ -3,8 +3,13 @@ package launcher
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
+	"wox/network"
+	woxplugin "wox/plugin"
+	woxsetting "wox/setting"
+	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -103,6 +108,194 @@ func (c *runtimeSettingsController) buildRuntimeSettingsPage(snapshot settingsSn
 		Editing: snapshot.general.EditKey != "", Saving: snapshot.saving, OnTooltip: c.setSettingChoiceTooltip,
 		Selected: snapshot.row, Statuses: statuses, Settings: rows,
 	})
+}
+
+// buildPluginProcessesPage builds the standalone Plugin Processes task-manager page under Plugins.
+func (c *runtimeSettingsController) buildPluginProcessesPage(snapshot settingsSnapshot, items []settingItem, width, height, imageScale float32) woxwidget.Widget {
+	processes := c.runtimeProcessRows(snapshot, imageScale)
+	filters := []launcherview.PluginProcessFilterOption{
+		{ID: string(runtimeProcessFilterRunning), Label: c.language.translate("i18n:ui_runtime_processes_filter_running"), Selected: snapshot.runtime.ProcessFilter == runtimeProcessFilterRunning, OnSelect: func() { c.SetProcessFilter(runtimeProcessFilterRunning) }},
+		{ID: string(runtimeProcessFilterAll), Label: c.language.translate("i18n:ui_runtime_processes_filter_all"), Selected: snapshot.runtime.ProcessFilter == runtimeProcessFilterAll, OnSelect: func() { c.SetProcessFilter(runtimeProcessFilterAll) }},
+	}
+	sorts := []launcherview.PluginProcessSortOption{
+		{ID: string(runtimeProcessSortMemory), Label: c.language.translate("i18n:ui_runtime_processes_sort_memory"), Selected: snapshot.runtime.ProcessSort == runtimeProcessSortMemory, OnSelect: func() { c.SetProcessSort(runtimeProcessSortMemory) }},
+		{ID: string(runtimeProcessSortCPU), Label: c.language.translate("i18n:ui_runtime_processes_sort_cpu"), Selected: snapshot.runtime.ProcessSort == runtimeProcessSortCPU, OnSelect: func() { c.SetProcessSort(runtimeProcessSortCPU) }},
+		{ID: string(runtimeProcessSortName), Label: c.language.translate("i18n:ui_runtime_processes_sort_name"), Selected: snapshot.runtime.ProcessSort == runtimeProcessSortName, OnSelect: func() { c.SetProcessSort(runtimeProcessSortName) }},
+	}
+	processEmpty := c.language.translate("i18n:ui_runtime_processes_empty_running")
+	if snapshot.runtime.ProcessFilter == runtimeProcessFilterAll {
+		processEmpty = c.language.translate("i18n:ui_runtime_processes_empty_all")
+	}
+	summary := snapshot.runtime.Processes
+	processSummary := fmt.Sprintf(c.language.translate("i18n:ui_runtime_processes_summary"), summary.RunningCount, summary.StandbyCount, float64(summary.TotalBytes)/(1<<20))
+	var idleSetting *launcherview.PluginProcessIdleSetting
+	for index, item := range items {
+		if item.key != "PluginIdleExitSeconds" {
+			continue
+		}
+		item := c.localizedSettingItem(item)
+		index := index
+		state := woxui.TextEditingState{Text: item.value}
+		focused := snapshot.general.EditKey == item.key
+		if focused {
+			state = snapshot.general.Editing
+		}
+		idleSetting = &launcherview.PluginProcessIdleSetting{
+			ID: "runtime-setting-" + item.key, Title: item.title, Description: item.description,
+			Unit: c.language.translate("i18n:ui_runtime_processes_idle_exit_unit"), Placeholder: fmt.Sprintf("%d", woxsetting.DefaultPluginIdleExitSeconds),
+			Error: snapshot.runtime.IdleSettingError,
+			State: state, Focused: focused, Disabled: snapshot.saving || item.disabled, Highlighted: snapshot.highlight == "built-in:"+item.key,
+			Window:  c.settings.settingsNativeWindow(),
+			OnHover: func() { c.selectSettingRow(index) },
+			OnFocus: func() { c.selectSettingRow(index); c.startBuiltInSettingEdit(item, -1) },
+			OnChanged: func(value string) {
+				// A new edit supersedes the previous validation message.
+				// Widget callbacks already run on the UI thread, so the field can be cleared directly.
+				c.idleSettingErr = ""
+				c.setBuiltInSettingEditValue(item, value)
+			}, OnKey: c.onBuiltInSettingsEditorKey,
+			OnSave: func() {
+				if c.generalSettings().EditKey() != item.key || c.settings.saving {
+					return
+				}
+				// Leaving an unchanged value must not write the setting.
+				if c.generalSettings().Editor().State().Text == item.value {
+					c.cancelBuiltInSettingEdit()
+					return
+				}
+				c.submitBuiltInSettingEdit()
+			},
+		}
+	}
+	return launcherview.PluginProcessesView(launcherview.PluginProcessesProps{
+		IdleSetting: idleSetting,
+		Width:       width, Height: height, Theme: snapshot.palette, Labels: c.pluginProcessesLabels(),
+		Summary: processSummary, Error: snapshot.runtime.ProcessError, Empty: processEmpty,
+		Filters: filters, Sorts: sorts, Processes: processes, OnTooltip: c.setSettingChoiceTooltip,
+	})
+}
+
+func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot, imageScale float32) []launcherview.PluginProcessRow {
+	items := make([]contract.PluginProcessItem, 0, len(snapshot.runtime.Processes.Items))
+	all := snapshot.runtime.ProcessFilter == runtimeProcessFilterAll
+	for _, item := range snapshot.runtime.Processes.Items {
+		if all || item.Snapshot.PID > 0 || item.Snapshot.State == woxplugin.ProcessStarting || item.Snapshot.State == woxplugin.ProcessWarning || item.Snapshot.State == woxplugin.ProcessSuspended {
+			items = append(items, item)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		switch snapshot.runtime.ProcessSort {
+		case runtimeProcessSortCPU:
+			if (a.Snapshot.PID > 0) != (b.Snapshot.PID > 0) {
+				return a.Snapshot.PID > 0
+			}
+			if a.Snapshot.CPUPercent != b.Snapshot.CPUPercent {
+				return a.Snapshot.CPUPercent > b.Snapshot.CPUPercent
+			}
+			if a.Snapshot.MemoryBytes != b.Snapshot.MemoryBytes {
+				return a.Snapshot.MemoryBytes > b.Snapshot.MemoryBytes
+			}
+		case runtimeProcessSortName:
+			// Fall through to case-insensitive name comparison.
+		default:
+			if (a.Snapshot.PID > 0) != (b.Snapshot.PID > 0) {
+				return a.Snapshot.PID > 0
+			}
+			if a.Snapshot.MemoryBytes != b.Snapshot.MemoryBytes {
+				return a.Snapshot.MemoryBytes > b.Snapshot.MemoryBytes
+			}
+		}
+		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+	})
+	busy := snapshot.runtime.ProcessAction != "" || snapshot.runtime.Restarting != "" || snapshot.runtime.Refreshing != ""
+	offline := network.IsOffline()
+	rows := make([]launcherview.PluginProcessRow, 0, len(items))
+	for _, item := range items {
+		pluginID := item.PluginID
+		s := item.Snapshot
+		// Idle countdown and pin explanations sit beside the plugin name; the status pill keeps only secondary details.
+		var tags []launcherview.PluginProcessTag
+		pinParts := []string{}
+		if s.PID > 0 {
+			for _, reason := range s.PinReasons {
+				pinParts = append(pinParts, c.language.translate("i18n:ui_plugin_process_pin_"+string(reason)))
+			}
+			pinParts = append(pinParts, s.Reasons...)
+		}
+		if len(pinParts) > 0 {
+			tags = append(tags, launcherview.PluginProcessTag{ID: "pinned", Label: c.language.translate("i18n:ui_plugin_process_pinned"), Tooltip: strings.Join(pinParts, " · "), Accent: true})
+		} else if s.PID > 0 && s.State == woxplugin.ProcessRunning {
+			tags = append(tags, launcherview.PluginProcessTag{ID: "idle", Label: fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_idle"), s.IdleSeconds)})
+		}
+		details := []string{}
+		if len(s.Children) > 0 {
+			details = append(details, fmt.Sprintf(c.language.translate("i18n:ui_runtime_processes_children"), len(s.Children)))
+		}
+		if s.Reason != "" {
+			details = append(details, s.Reason)
+		}
+		statusCode := string(s.State)
+		statusLabel := c.language.translate("i18n:ui_plugin_process_" + statusCode)
+		if item.Disabled {
+			statusCode = "disabled"
+			statusLabel = c.language.translate("i18n:ui_disabled")
+		}
+		memory, cpu, pid := "—", "—", "—"
+		if s.PID > 0 {
+			memory = fmt.Sprintf("%.1f MB", float64(s.MemoryBytes)/(1<<20))
+			cpu = fmt.Sprintf("%.1f%%", s.CPUPercent)
+			pid = fmt.Sprintf("%d", s.PID)
+		}
+		showOnDemand := s.Policy.Background || s.Policy.Scheduled
+		var icon *woxui.Image
+		if c.imageForSurface != nil {
+			icon = c.imageForSurface(fromCoreImage(item.Icon), physicalImageSize(20, imageScale), settingsPalette().Background)
+		}
+		rows = append(rows, launcherview.PluginProcessRow{
+			ID:            pluginID,
+			Name:          item.Name,
+			Mark:          runtimeFallbackMark(item.Runtime),
+			Icon:          icon,
+			StatusCode:    statusCode,
+			StatusLabel:   statusLabel,
+			StatusTooltip: strings.Join(details, " · "),
+			Tags:          tags,
+			Memory:        memory,
+			CPU:           cpu,
+			PID:           pid,
+			CanStop:       !busy && !item.Disabled && s.PID > 0,
+			CanRestart:    !busy && !item.Disabled && !offline,
+			ShowOnDemand:  showOnDemand,
+			CanOnDemand:   !busy && !item.Disabled && showOnDemand,
+			OnOpenSettings: func() {
+				if c.openPluginSettings != nil {
+					c.openPluginSettings(pluginID)
+				}
+			},
+			OnStop:     func() { c.ControlProcess(pluginID, false) },
+			OnRestart:  func() { c.ControlProcess(pluginID, true) },
+			OnOnDemand: func() { c.SwitchProcessOnDemand(pluginID) },
+		})
+	}
+	return rows
+}
+
+func (c *runtimeSettingsController) pluginProcessesLabels() launcherview.PluginProcessesLabels {
+	return launcherview.PluginProcessesLabels{
+		Title:           c.language.translate("i18n:ui_runtime_processes_section"),
+		SettingsSection: c.language.translate("i18n:ui_plugin_tab_settings"),
+		Description:     c.language.translate("i18n:ui_runtime_processes_description"),
+		ColPlugin:       c.language.translate("i18n:ui_runtime_processes_col_plugin"),
+		ColStatus:       c.language.translate("i18n:ui_runtime_processes_col_status"),
+		ColMemory:       c.language.translate("i18n:ui_runtime_processes_col_memory"),
+		ColCPU:          c.language.translate("i18n:ui_runtime_processes_col_cpu"),
+		ColPID:          c.language.translate("i18n:ui_runtime_processes_col_pid"),
+		ColActions:      c.language.translate("i18n:ui_runtime_processes_col_actions"),
+		Stop:            c.language.translate("i18n:ui_plugin_process_stop"),
+		Restart:         c.language.translate("i18n:ui_plugin_process_restart"),
+		OnDemand:        c.language.translate("i18n:ui_plugin_process_on_demand"),
+	}
 }
 
 // runtimeSettingsLabels resolves Flutter-compatible page copy before entering the pure view layer.
@@ -229,12 +422,15 @@ func (c *runtimeSettingsController) reloadRuntimeStatuses() {
 
 // restartRuntimeHost restarts a recoverable Node.js or Python host and then reloads the authoritative status.
 func (c *runtimeSettingsController) restartRuntimeHost(runtime string) {
-	c.Restart(context.Background(), c.services, c.sessionID, runtime, c.reloadRuntimeStatuses)
+	c.Restart(context.Background(), c.services, c.sessionID, runtime, func() {
+		c.reloadRuntimeStatuses()
+		c.reloadPluginProcesses()
+	})
 }
 
 // refreshRuntimeHost re-detects a Node.js or Python interpreter after the user installs it.
 func (c *runtimeSettingsController) refreshRuntimeHost(runtime string) {
-	c.Refresh(context.Background(), c.services, c.sessionID, runtime, nil)
+	c.Refresh(context.Background(), c.services, c.sessionID, runtime, c.reloadPluginProcesses)
 }
 
 // openRuntimeInstallURL delegates installation guidance to the platform browser without owning platform code in the page.
