@@ -12,6 +12,8 @@ Before editing a new project, run `make init` in the project root when initializ
 
 Then follow the template README, update `plugin.json` fields (ID, Name, Description, TriggerKeywords), and implement your plugin logic.
 
+For an Action Panel integration, publish typed payloads in `query` or register a consumer in `init`. [SDK example](sdk_python.md#cross-plugin-result-actions)
+
 Build and publish:
 
 ```bash

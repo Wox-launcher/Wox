@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -25,8 +26,6 @@ import (
 	"wox/plugin"
 	"wox/plugin/system"
 	"wox/plugin/system/migrateapply"
-	notesplugin "wox/plugin/system/notes"
-	shellplugin "wox/plugin/system/shell"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
@@ -872,11 +871,9 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 	var favoriteScores map[string]int64
 	selectedType := c.getSelectedClipboardType(query)
 	showFavorites := c.api.GetSetting(ctx, showFavoritesByDefaultSettingKey) == "true"
-	localSend := sync.OnceValue(func() localSendTarget { return getLocalSendTarget(ctx) })
 	addResult := func(record ClipboardRecord) *plugin.QueryResult {
 		iconRecords = append(iconRecords, record)
 		result := c.convertRecordToResult(ctx, record, query)
-		c.appendLocalSendAction(&result, record, localSend)
 		if record.IsFavorite && !query.IsGlobalQuery() {
 			result.Score = favoriteScores[record.ID]
 		}
@@ -1209,15 +1206,6 @@ func resolveClipboardFilesystemPath(content string) (string, bool) {
 	return path, info.IsDir()
 }
 
-// locationLinkActions hands a clipboard filesystem location to Shell, Folder, and Notes.
-func (c *ClipboardPlugin) locationLinkActions(path string, isDir bool) []plugin.QueryResultAction {
-	return []plugin.QueryResultAction{
-		shellplugin.OpenAtDirectoryAction(c.api, path, isDir),
-		system.BrowsePathAction(c.api, path),
-		notesplugin.CreateNoteAction(c.api, "", "", path),
-	}
-}
-
 // openContainingFolderAction reveals a clipboard-backed file in the system file manager.
 func (c *ClipboardPlugin) openContainingFolderAction(record ClipboardRecord, filePath string) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
@@ -1364,7 +1352,6 @@ func (c *ClipboardPlugin) handleMRURestore(ctx context.Context, mruData plugin.M
 		return nil, err
 	}
 	result := c.convertRecordToResult(ctx, *record, plugin.Query{Env: mruData.Env})
-	c.appendLocalSendAction(&result, *record, func() localSendTarget { return getLocalSendTarget(ctx) })
 	return &result, nil
 }
 
@@ -1469,8 +1456,11 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", diagnostic.ErrorKind(pasteToActiveWindowErr)))
 	}
 
+	var payloads []plugin.QueryResultPayload
 	if len(filePaths) == 1 {
 		singlePath := filePaths[0]
+		isDir := util.IsDirExists(singlePath)
+		payloads = []plugin.QueryResultPayload{plugin.PathResultPayload(singlePath, filepath.Base(singlePath), isDir)}
 		actions = append(actions, plugin.QueryResultAction{
 			Name: "i18n:plugin_clipboard_open_path",
 			Icon: icons.Get(icons.ActionOpen),
@@ -1483,13 +1473,13 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 			},
 		})
 
-		if !util.IsDirExists(singlePath) {
+		if !isDir {
 			actions = append(actions, c.openContainingFolderAction(record, singlePath))
 		}
-		actions = append(actions, c.locationLinkActions(singlePath, util.IsDirExists(singlePath))...)
+		actions = append(actions, system.BrowsePathAction(c.api, singlePath))
 	} else if len(filePaths) > 0 {
+		payloads = []plugin.QueryResultPayload{{Type: plugin.ResultPayloadFiles, Paths: filePaths}}
 		actions = append(actions, c.openContainingFolderAction(record, filePaths[0]))
-		actions = append(actions, notesplugin.CreateNoteAction(c.api, "", strings.Join(filePaths, "\n"), ""))
 	}
 
 	if !record.IsFavorite {
@@ -1539,6 +1529,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 	})
 
 	return plugin.QueryResult{
+		Payloads:   payloads,
 		Title:      title,
 		Icon:       icon,
 		Group:      group,
@@ -1645,6 +1636,15 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	primaryActionCode := c.primaryActionCode(ctx)
 	openDirectoryPath := resolveClipboardDirectoryPath(record.Content)
 	filesystemPath, filesystemIsDir := resolveClipboardFilesystemPath(record.Content)
+	payloads := []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: record.Content}}
+	if raw := strings.TrimSpace(record.Content); raw != "" && !strings.ContainsAny(raw, " \t\r\n") {
+		if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" {
+			payloads = append([]plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: raw}}, payloads...)
+		}
+	}
+	if filesystemPath != "" {
+		payloads = append([]plugin.QueryResultPayload{plugin.PathResultPayload(filesystemPath, filepath.Base(filesystemPath), filesystemIsDir)}, payloads...)
+	}
 	normalizedLink := ""
 	if util.IsUrl(record.Content) {
 		normalizedLink = util.NormalizeUrl(record.Content)
@@ -1724,9 +1724,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	}
 
 	if filesystemPath != "" {
-		actions = append(actions, c.locationLinkActions(filesystemPath, filesystemIsDir)...)
-	} else {
-		actions = append(actions, notesplugin.CreateNoteAction(c.api, "", record.Content, ""))
+		actions = append(actions, system.BrowsePathAction(c.api, filesystemPath))
 	}
 
 	if !record.IsFavorite {
@@ -1853,6 +1851,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	}
 
 	return plugin.QueryResult{
+		Payloads:   payloads,
 		Title:      title,
 		SubTitle:   subtitle,
 		Icon:       icon,
@@ -2017,6 +2016,9 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 		})
 	}
 
+	if record.FilePath != "" && util.IsFileExists(record.FilePath) {
+		result.Payloads = []plugin.QueryResultPayload{{Type: plugin.ResultPayloadImage, Path: record.FilePath}}
+	}
 	if record.ImageHash != nil {
 		if action, ok := system.ScreenshotEditActionForImage(*record.ImageHash); ok {
 			result.Actions = append(result.Actions, action)
@@ -2043,7 +2045,6 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 			result.Actions = append(actions, result.Actions[1:]...)
 		}
 	}
-	result.Actions = append(result.Actions, notesplugin.CreateNoteAction(c.api, "", "", record.FilePath))
 	return result
 }
 

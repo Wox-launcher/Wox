@@ -182,7 +182,7 @@ func TestChatHistoryShortcutOpensAndFocusesSearch(t *testing.T) {
 		} else {
 			app.host = host
 		}
-		host.AttachServices(&notesEditorHostServices{})
+		host.AttachServices(&chatEditorHostServices{})
 		frame := woxui.FrameInfo{Size: woxui.Size{Width: 240, Height: 600}, Scale: 1}
 		host.Frame(&woxui.DisplayList{}, frame)
 		hotkey, ok := woxui.ParseHotkey(primaryHotkey("p"))
@@ -225,7 +225,7 @@ func TestChatHistorySearchFieldFiltersOnTextInput(t *testing.T) {
 		return chatview.ChatCatalog(props)
 	})
 	defer host.Dispose()
-	host.AttachServices(&notesEditorHostServices{})
+	host.AttachServices(&chatEditorHostServices{})
 	frame := woxui.FrameInfo{Size: woxui.Size{Width: 240, Height: 600}, Scale: 1}
 	host.Frame(&woxui.DisplayList{}, frame)
 	var search woxui.Rect
@@ -286,7 +286,7 @@ func TestChatHistorySearchEscapeReturnsToComposer(t *testing.T) {
 				app.chatWindow.chatHost = host
 			}
 			defer host.Dispose()
-			host.AttachServices(&notesEditorHostServices{})
+			host.AttachServices(&chatEditorHostServices{})
 			frame := woxui.FrameInfo{Size: woxui.Size{Width: 240, Height: 600}, Scale: 1}
 			host.Frame(&woxui.DisplayList{}, frame)
 			var search woxui.Rect
@@ -677,4 +677,26 @@ func TestRapidProjectSelectionsAllRecordUsage(t *testing.T) {
 	if got["a"] != 2 || got["b"] != 1 {
 		t.Fatalf("recorded selections = %+v", got)
 	}
+}
+
+type chatEditorHostServices struct {
+	textInput woxui.TextInputState
+}
+
+func (s *chatEditorHostServices) MeasureText(text string, style woxui.TextStyle) (woxui.TextMetrics, error) {
+	return woxui.TextMetrics{Size: woxui.Size{Width: float32(len([]rune(text))) * style.Size / 2, Height: style.Size}}, nil
+}
+
+func (s *chatEditorHostServices) Invalidate() error               { return nil }
+func (s *chatEditorHostServices) InvalidateRect(woxui.Rect) error { return nil }
+
+func (s *chatEditorHostServices) SetTextInputState(state woxui.TextInputState) error {
+	s.textInput = state
+	return nil
+}
+
+func (s *chatEditorHostServices) SetPointerCursor(woxui.PointerCursor) error { return nil }
+
+func (s *chatEditorHostServices) UpdateAccessibility(woxui.AccessibilityTree, woxui.AccessibilityActionHandler) error {
+	return nil
 }

@@ -3,6 +3,9 @@
 import inspect
 
 from wox_plugin.models.window import (
+    WindowBounds,
+    WindowGetBoundsResult,
+    WindowSaveFileResult,
     WindowCloseResult,
     WindowContentSetResult,
     WindowContentUpdateResult,
@@ -71,7 +74,15 @@ class WindowProxy:
         if self.closed:
             return result_type(success=method == "WindowClose", err_msg="" if method == "WindowClose" else "window closed")
         result = await self.invoke(ctx, method, {"windowID": self.id, "option": window_option_payload(option)})
-        return result_type(success=result.get("Success", False), err_msg=result.get("ErrMsg", ""))
+        reply = result_type(success=result.get("Success", False), err_msg=result.get("ErrMsg", ""))
+        if isinstance(reply, WindowGetBoundsResult) and result.get("Bounds"):
+            for key, field in (("Bounds", "bounds"), ("RestoreBounds", "restore_bounds")):
+                if b := result.get(key):
+                    setattr(reply, field, WindowBounds(b["X"], b["Y"], b["Width"], b["Height"], b.get("DisplayID", "")))
+        elif isinstance(reply, WindowSaveFileResult):
+            reply.path = result.get("Path", "")
+            reply.cancelled = result.get("Cancelled", False)
+        return reply
 
     async def show(self, ctx, option):
         return await self.call(ctx, "WindowShow", option, WindowShowResult)
@@ -81,6 +92,12 @@ class WindowProxy:
 
     async def close(self, ctx, option):
         return await self.call(ctx, "WindowClose", option, WindowCloseResult)
+
+    async def get_bounds(self, ctx, option):
+        return await self.call(ctx, "WindowGetBounds", option, WindowGetBoundsResult)
+
+    async def save_file(self, ctx, option):
+        return await self.call(ctx, "WindowSaveFile", option, WindowSaveFileResult)
 
     async def set_options(self, ctx, option):
         return await self.call(ctx, "WindowSetOptions", option, WindowSetOptionsResult)

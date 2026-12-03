@@ -11,6 +11,14 @@ AI Chat owns conversation lifecycle, project storage, runtime context, and
 plugin mentions in [`system/chat`](system/chat/README.md); the manager accesses
 it through the shared capability contracts rather than its concrete type.
 
+## Cross-plugin result actions
+
+Producers publish optional typed subjects in `QueryResult.Payloads`. Consumers register an execute or form action during initialization with `RegisterResultAction`. Core matches the declared types and filters in memory for ordinary results, partial updates and MRU restores. Selection queries use the plugin's `querySelection` feature.
+
+An exact match takes precedence over a projection. A local image can supply a file, a file can supply a one-element file list, and a URL can supply text. A matcher with only source plugin IDs receives the source title and an empty custom payload. Custom payloads match by their declared custom type.
+
+Only invoking or submitting a matching action delivers its selected payload and source to the consumer. Re-registering the same ID replaces the descriptor and callback together. Unregistering or unloading invalidates previously displayed callbacks. The Action Panel lists injected actions below native actions, and their ranking history stays on the device.
+
 ## Plugin and host lifecycle
 
 `pluginLifecycle` owns the installed instance list, snapshot lock, per-plugin

@@ -2,6 +2,8 @@
 
 Read this before assigning `QueryResponse.Refinements[].Hotkey` or `ResultAction.Hotkey` (Python: `hotkey`). The tables describe application-local bindings and their scopes, not a global blacklist enforced by the SDK.
 
+Wox reserves bindings and default Enter for native actions. A [cross-plugin result action](result_actions.md) is accessible through the Action Panel by its name, aliases and consumer plugin name.
+
 ## Choosing a binding
 
 - Give every refinement a non-empty hotkey. Prefer `Primary+Shift+<key>` for refinements and `Primary+<key>` for action defaults. For example, use `ctrl+shift+t` on Windows and Linux or `cmd+shift+t` on macOS for a type filter.

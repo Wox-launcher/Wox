@@ -58,6 +58,7 @@ func (p *ButtonProps) prepare() error {
 // IconButtonProps is a compact icon-only button; Label is its accessible name.
 type IconButtonProps struct {
 	Styled
+	MenuOnPress   bool          `json:"menuOnPress,omitempty"`
 	Icon          string        `json:"icon"`
 	IconColorMode IconColorMode `json:"iconColorMode,omitempty"`
 	Label         string        `json:"label,omitempty"`
@@ -70,6 +71,9 @@ func (p *IconButtonProps) handlers() []namedHandler {
 }
 
 func (p *IconButtonProps) prepare() error {
+	if p.MenuOnPress && (len(p.ContextMenu) == 0 || p.OnPress != nil) {
+		return errors.New("menuOnPress requires contextMenu and owns the primary action")
+	}
 	if err := p.IconColorMode.validate(); err != nil {
 		return err
 	}
@@ -177,11 +181,17 @@ func buildIconButton(b *builder, node *Node, id string) widget.Widget {
 	} else {
 		icon = component.IconGlyph(props.Icon, size, color)
 	}
-	return props.Style.wrapControl(b.theme(), component.WoxIconButton(component.IconButtonProps{
-		ID: id, Label: b.translate(props.Label), Icon: icon,
-		Width: width, Height: height, Radius: radius, Background: background, Paint: props.Style.controlPaint(theme),
-		HoverBackground: hover, FocusRingColor: theme.Focus, Disabled: props.Disabled, OnTap: b.tap(props.OnPress),
-	}))
+	makeButton := func(tap func()) widget.Widget {
+		return props.Style.wrapControl(b.theme(), component.WoxIconButton(component.IconButtonProps{
+			ID: id, Label: b.translate(props.Label), Icon: icon,
+			Width: width, Height: height, Radius: radius, Background: background, Paint: props.Style.controlPaint(theme),
+			HoverBackground: hover, FocusRingColor: theme.Focus, Disabled: props.Disabled, OnTap: tap,
+		}))
+	}
+	if props.MenuOnPress {
+		return b.menuTrigger(id, props.ContextMenu, nil, makeButton)
+	}
+	return makeButton(b.tap(props.OnPress))
 }
 
 func (p *ButtonProps) isDisabled() bool { return p.Disabled }

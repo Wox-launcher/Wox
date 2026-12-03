@@ -48,6 +48,7 @@ type displayListDamageHostServices interface {
 
 // Host reconciles, lays out, paints, and routes input for one retained widget tree.
 type Host struct {
+	regionDrag     regionDrag
 	focusObservers map[Key]func(bool)
 	pressObservers []pressObservation
 	pressTarget    pressObservation
@@ -241,6 +242,7 @@ func (h *Host) SetWindowFocused(focused bool) {
 	window := h.window
 	h.caretBlinkMu.Unlock()
 	if !focused {
+		h.cancelRegionDrag()
 		h.endObservedPress()
 		h.caretScene = nil
 		h.updateCaretBlink(false)
@@ -527,6 +529,7 @@ func (h *Host) Dispose() {
 		return
 	}
 	h.disposed = true
+	h.cancelRegionDrag()
 	h.pressObservers = nil
 	h.pressTarget = pressObservation{}
 	for _, anchor := range h.hoverAnchors {
@@ -812,17 +815,17 @@ func (h *Host) refreshHoverFromPointer() {
 	}
 	target := h.root.hitTest(h.pointerAt)
 	h.observePointer(target, woxui.PointerEvent{Kind: woxui.PointerMove, Position: h.pointerAt})
-	if nodeID(target) == h.hovered {
-		h.updatePointerCursor(target, h.pointerAt)
-		return
-	}
 	targetGesture := ""
 	if target != nil && target.gesture != nil {
 		targetGesture = target.gesture.id
 	}
-	if targetGesture != "" && targetGesture == h.hoveredGestureID {
-		h.hovered = target.id
+	if nodeID(target) == h.hovered || (targetGesture != "" && targetGesture == h.hoveredGestureID) {
+		h.hovered = nodeID(target)
 		h.updatePointerCursor(target, h.pointerAt)
+		// Layout can enable or remove an ancestor's hover hint without moving the pointer.
+		if damage := h.syncCoverHover(target); damage.Width > 0 && damage.Height > 0 {
+			h.invalidateRect(damage)
+		}
 		return
 	}
 	h.setHovered(target, h.pointerAt)
@@ -1338,6 +1341,11 @@ func (h *Host) performAutomationAction(automationID string, action woxui.Accessi
 
 // Key routes one semantic key event through capture, target, and bubble phases.
 func (h *Host) Key(event woxui.KeyEvent) (handled bool) {
+	if h.regionDrag.active && event.Down && event.Key == woxui.KeyEscape {
+		h.cancelRegionDrag()
+		h.invalidate()
+		return true
+	}
 	if event.Down {
 		h.resetCaretBlink()
 		defer func() {
@@ -1456,6 +1464,9 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 	}
 	if event.Kind == woxui.PointerMove {
 		h.dispatchCoverPointerMove(event)
+	}
+	if h.handleRegionDrag(event) {
+		return
 	}
 	if h.dispatchRawPointer(event) {
 		return

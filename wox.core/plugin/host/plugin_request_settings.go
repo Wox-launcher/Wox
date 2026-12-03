@@ -54,3 +54,27 @@ func (w *WebsocketHost) handleSetSetting(ctx context.Context, pluginInstance *pl
 	result := pluginInstance.API.SetSetting(ctx, setSettingOption)
 	return result, nil
 }
+
+func (w *WebsocketHost) handleListSettings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.ListSettingsOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal ListSettings option: %w", err)
+	}
+	return instance.API.ListSettings(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleSetSettings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.SetSettingsOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal SetSettings option: %w", err)
+	}
+	return instance.API.SetSettings(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleGetDataFolder(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.GetDataFolderOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal GetDataFolder option: %w", err)
+	}
+	return instance.API.GetDataFolder(ctx, option), nil
+}

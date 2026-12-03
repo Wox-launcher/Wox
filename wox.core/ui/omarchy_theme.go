@@ -144,6 +144,7 @@ func (m *Manager) replaceOmarchyAutoTheme(ctx context.Context, theme common.Them
 		return
 	}
 	m.themes.Store(omarchytheme.ThemeID, theme)
+	m.invalidateResolvedTheme(omarchytheme.ThemeID)
 	if !lo.Contains(m.systemThemeIds, omarchytheme.ThemeID) {
 		m.systemThemeIds = append(m.systemThemeIds, omarchytheme.ThemeID)
 	}

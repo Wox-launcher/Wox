@@ -215,6 +215,7 @@ func (m *Manager) reloadEmbedThemeFile(ctx context.Context, themePath string) {
 	theme.IsInstalled = true
 	theme.IsSystem = existing.IsSystem
 	m.themes.Store(theme.ThemeId, theme)
+	m.invalidateResolvedTheme(theme.ThemeId)
 	util.GetLogger().Info(ctx, "updated embedded theme")
 	if m.currentThemeID(ctx) == theme.ThemeId {
 		m.ChangeTheme(ctx, theme)
@@ -244,10 +245,12 @@ func (m *Manager) upsertUserThemeFromFile(ctx context.Context, themePath string)
 	key := themeWatchKey(themePath)
 	if oldID, ok := m.themeFileIDs.Load(key); ok && oldID != theme.ThemeId {
 		m.themes.Delete(oldID)
+		m.invalidateResolvedTheme(oldID)
 		m.themePackageDirs.Delete(oldID)
 	}
 	m.rememberUserThemeFile(themePath, theme.ThemeId)
 	m.themes.Store(theme.ThemeId, stripThemeAssets(theme))
+	m.invalidateResolvedTheme(theme.ThemeId)
 	util.GetLogger().Info(ctx, "loaded user theme")
 	return theme, nil
 }
@@ -268,6 +271,7 @@ func (m *Manager) removeUserThemeByPath(themePath string) (string, bool) {
 		return "", false
 	}
 	m.themes.Delete(themeID)
+	m.invalidateResolvedTheme(themeID)
 	util.GetLogger().Info(context.Background(), "unloaded user theme")
 	return themeID, true
 }
@@ -305,6 +309,9 @@ func (m *Manager) currentThemeID(ctx context.Context) string {
 func (m *Manager) ensureThemeWatchMaps() {
 	if m.themes == nil {
 		m.themes = util.NewHashMap[string, common.Theme]()
+	}
+	if m.resolvedThemes == nil {
+		m.resolvedThemes = util.NewHashMap[string, resolvedThemeCacheEntry]()
 	}
 	if m.themeFileIDs == nil {
 		m.themeFileIDs = util.NewHashMap[string, string]()

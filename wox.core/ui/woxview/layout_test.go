@@ -289,3 +289,30 @@ func TestLayoutContractsRejectInvalidInputs(t *testing.T) {
 		}
 	}
 }
+
+// Bookmark offsets are logical units and should survive producer refreshes at any display scale.
+func TestScrollReportsAndRestoresOffset(t *testing.T) {
+	for _, horizontal := range []bool{false, true} {
+		v := NewView()
+		props := fmt.Sprintf(`"horizontal":%t,"initialOffset":42,"dragAutoScroll":true,"onOffsetChange":{"$handler":"save"}`, horizontal)
+		v.SetTree(scrollTree(t, props, 10))
+		var events []recordedEvent
+		host := layoutHost(v, &events)
+		defer host.Dispose()
+		renderLayout(host, 200, 200, 2)
+		for _, c := range v.scrolls {
+			if c.Offset() != 42 {
+				t.Fatalf("initial offset %v", c.Offset())
+			}
+			c.ScrollBy(16)
+			if len(events) == 0 || events[len(events)-1] != (recordedEvent{"save", "[58]"}) {
+				t.Fatalf("scroll events %v", events)
+			}
+			v.SetTree(scrollTree(t, props, 12))
+			renderLayout(host, 200, 200, 2)
+			if c.Offset() != 58 {
+				t.Fatalf("offset reset to %v", c.Offset())
+			}
+		}
+	}
+}

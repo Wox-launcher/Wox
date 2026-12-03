@@ -97,7 +97,7 @@ func resolveResultSourceHash(pluginInstance *Instance, query Query, result Query
 // defaultPluginAction follows default-action selection without choosing core maintenance actions.
 func defaultPluginAction(result QueryResult) *QueryResultAction {
 	for i := range result.Actions {
-		if result.Actions[i].IsSystemAction {
+		if result.Actions[i].IsSystemAction || result.Actions[i].IsInjectedAction {
 			continue
 		}
 		if result.Actions[i].IsDefault {
@@ -105,7 +105,7 @@ func defaultPluginAction(result QueryResult) *QueryResultAction {
 		}
 	}
 	for i := range result.Actions {
-		if !result.Actions[i].IsSystemAction {
+		if !result.Actions[i].IsSystemAction && !result.Actions[i].IsInjectedAction {
 			return &result.Actions[i]
 		}
 	}

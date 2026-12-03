@@ -175,6 +175,9 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
       return onLLMStream(ctx, request)
     case "onMRURestore":
       return onMRURestore(ctx, request)
+    case "onExecuteResultAction":
+    case "onSubmitResultActionForm":
+      return onRegisteredResultAction(ctx, request)
     case "onInvokePluginTool":
       return onInvokePluginTool(ctx, request)
     default:
@@ -227,6 +230,7 @@ async function unloadPlugin(ctx: Context, request: PluginJsonRpcRequest) {
   pluginInstance.API?.toastCallbacks.clear()
   pluginInstance.API?.releaseHotkeys()
   pluginInstance.API?.releaseWindows()
+  pluginInstance.API?.releaseResultActions?.()
   pluginInstance.API?.pluginToolCallbacks?.clear()
   pluginInstance.API?.pluginToolCallbackIds?.clear()
   evictCommonJSModule(pluginInstance.ModulePath)
@@ -597,6 +601,23 @@ async function onMRURestore(ctx: Context, request: PluginJsonRpcRequest): Promis
   } catch (error) {
     logger.error(ctx, `MRU restore callback error`)
     throw error
+  }
+}
+
+// The callback token belongs to one plugin instance and one descriptor revision.
+async function onRegisteredResultAction(ctx: Context, request: PluginJsonRpcRequest) {
+  const api = pluginInstances.get(request.PluginId)?.API
+  const option = api?.registeredResultActions.get(request.Params.CallbackId)
+  const callback = request.Method === "onSubmitResultActionForm" ? option?.OnSubmit : option?.Handler
+  if (!api || api.pluginToolsStopping || !callback) throw new Error("Result action is unavailable")
+  const subject = JSON.parse(request.Params.ActionContext)
+  const pending = Promise.resolve().then(() => callback(ctx, subject))
+  api.pluginToolCalls.add(pending)
+  try {
+    await pending
+    return true
+  } finally {
+    api.pluginToolCalls.delete(pending)
   }
 }
 

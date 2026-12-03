@@ -110,6 +110,7 @@ type WoxSetting struct {
 	QueryHistories           *WoxSettingValue[[]QueryHistory]
 	QueryCompletionFeedbacks *WoxSettingValue[[]QueryCompletionFeedback]
 	PinedResults             *WoxSettingValue[*util.HashMap[ResultHash, PinedQueryResult]]
+	InjectedActionUsages     *WoxSettingValue[*util.HashMap[string, InjectedActionUsage]]
 	ActionedResults          *WoxSettingValue[*util.HashMap[ResultHash, []ActionedResult]]
 
 	// Anonymous usage statistics
@@ -546,6 +547,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		QueryHistories:                     NewWoxSettingValue(store, "QueryHistories", []QueryHistory{}),
 		QueryCompletionFeedbacks:           NewWoxSettingValue(store, "QueryCompletionFeedback", []QueryCompletionFeedback{}),
 		PinedResults:                       NewWoxSettingValue(store, "PinedResults", util.NewHashMap[ResultHash, PinedQueryResult]()),
+		InjectedActionUsages:               NewLocalWoxSettingValue(store, "InjectedActionUsages", util.NewHashMap[string, InjectedActionUsage]()),
 		ActionedResults:                    NewWoxSettingValue(store, "ActionedResults", util.NewHashMap[ResultHash, []ActionedResult]()),
 		EnableOfflineMode:                  NewLocalWoxSettingValue(store, "EnableOfflineMode", false),
 		EnableAnonymousUsageStats:          NewWoxSettingValue(store, "EnableAnonymousUsageStats", true),

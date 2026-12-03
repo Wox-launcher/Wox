@@ -2523,7 +2523,7 @@ static void apply_layer_shell_exclusive_zone(WoxLinuxWindow *window) {
 static void raise_linux_topmost_windows(WoxLinuxWindow *except) {
   for (GList *node = linux_windows; node != NULL; node = node->next) {
     WoxLinuxWindow *window = node->data;
-    if (window == except || window->closed || !window->visible || (!window->topmost && !window->screenshot_window)) {
+    if (window == except || window->application_window || window->closed || !window->visible || (!window->topmost && !window->screenshot_window)) {
       continue;
     }
     if (window->layer_shell_enabled) {

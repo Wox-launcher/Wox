@@ -6,7 +6,7 @@ import (
 	"wox/common"
 	"wox/plugin"
 	"wox/plugin/system/migrateapply"
-	"wox/plugin/system/notes"
+
 	"wox/ui/contract"
 )
 
@@ -41,21 +41,30 @@ func (s *CoreServices) ImportMigratedFavorites(ctx context.Context, _ string, it
 }
 
 func (s *CoreServices) ImportMigratedNotes(ctx context.Context, _ string, items []contract.MigratedNote) []contract.MigratedItemResult {
-	_ = ctx
 	results := make([]contract.MigratedItemResult, len(items))
-	target, _ := systemPlugin(common.NotesPluginID).(*notes.Plugin)
-	if target == nil {
-		return migrationUnavailable(results, migrationIDs(len(items), func(index int) string { return items[index].ItemID }))
-	}
-	incoming := make([]notes.ImportedNote, len(items))
+	manager := plugin.GetPluginManager()
 	for index, item := range items {
-		incoming[index] = notes.ImportedNote{
-			Source: item.Source, SourceID: item.SourceID, Fingerprint: item.Fingerprint,
-			Title: item.Title, Body: item.Body, Document: item.Document,
+		result := contract.MigratedItemResult{ID: item.ItemID, Status: "failed", ErrorCode: "unavailable"}
+		if manager != nil {
+			reply := manager.InvokePluginTool(ctx, nil, plugin.InvokePluginToolOption{
+				PluginId: common.NotesPluginID, Name: "import_note",
+				Arguments: map[string]any{"source": item.Source, "sourceId": item.SourceID, "fingerprint": item.Fingerprint, "title": item.Title, "body": item.Body, "document": item.Document},
+			})
+			if reply.Error == nil {
+				status, _ := reply.Output["status"].(string)
+				switch status {
+				case "imported", "exists":
+					result.Status, result.ErrorCode = status, ""
+				case "conflict":
+					result.Status, result.ErrorCode = status, status
+				default:
+					result.ErrorCode = "failed"
+				}
+			} else if reply.Error.Code != plugin.PluginToolErrorPluginUnavailable {
+				result.ErrorCode = "failed"
+			}
 		}
-	}
-	for index, result := range target.ImportPlainNotes(incoming) {
-		results[index] = contract.MigratedItemResult{ID: items[index].ItemID, Status: result.Status, ErrorCode: result.ErrorCode}
+		results[index] = result
 	}
 	return results
 }
@@ -127,14 +136,6 @@ func (s *CoreServices) ImportMigratedResultBindings(ctx context.Context, _ strin
 		}
 	}
 	return results
-}
-
-func systemPlugin(id string) any {
-	manager := plugin.GetPluginManager()
-	if manager == nil {
-		return nil
-	}
-	return manager.GetSystemPlugin(id)
 }
 
 func migrationUnavailable(results []contract.MigratedItemResult, ids []string) []contract.MigratedItemResult {

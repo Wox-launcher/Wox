@@ -57,9 +57,30 @@ type WindowContent struct {
 	Data string
 }
 
+// WindowBounds uses logical desktop coordinates. DisplayID disambiguates mixed-DPI monitors.
+type WindowBounds struct {
+	X, Y, Width, Height float64
+	DisplayID           string `json:",omitempty"`
+}
+type WindowGetBoundsOption struct{}
+type WindowGetBoundsResult struct {
+	WindowResult
+	Bounds        *WindowBounds `json:",omitempty"`
+	RestoreBounds *WindowBounds `json:",omitempty"`
+}
+type WindowSaveFileOption struct{ Title, DefaultFileName, Extension string }
+type WindowSaveFileResult struct {
+	WindowResult
+	Path      string
+	Cancelled bool
+}
+
 // WindowOptions uses logical units. Nil fields select the documented defaults.
 type WindowOptions struct {
+	Maximized                                        bool
+	Bounds                                           *WindowBounds
 	Title                                            string
+	MinWidth, MinHeight                              *float64
 	Presentation                                     WindowPresentation
 	Width, Height                                    *float64
 	Anchor                                           WindowAnchor
@@ -69,9 +90,10 @@ type WindowOptions struct {
 	PassThroughTransparent                           *bool
 }
 type CreateWindowOption struct {
-	Content WindowContent
-	Window  WindowOptions
-	OnEvent func(context.Context, WindowEvent) `json:"-"`
+	DataFolder string `json:"-"`
+	Content    WindowContent
+	Window     WindowOptions
+	OnEvent    func(context.Context, WindowEvent) `json:"-"`
 	// Release is host bookkeeping, called after event delivery has stopped.
 	Release func() `json:"-"`
 }
@@ -97,10 +119,12 @@ type WindowShowOption struct{ Activate bool }
 type WindowHideOption struct{}
 type WindowCloseOption struct{}
 type WindowSetOptionsOption struct {
-	Width, Height    *float64
-	Anchor           WindowAnchor
-	OffsetX, OffsetY *float64
-	Topmost          *bool
+	Bounds              *WindowBounds
+	MinWidth, MinHeight *float64
+	Width, Height       *float64
+	Anchor              WindowAnchor
+	OffsetX, OffsetY    *float64
+	Topmost             *bool
 }
 type WindowContentSetOption struct{ Content WindowContent }
 
@@ -142,6 +166,8 @@ type WindowDriver interface {
 	Hide() error
 	Close() error
 	SetOptions(WindowSetOptionsOption) error
+	GetBounds() (current, restore *WindowBounds, err error)
+	SaveFile(WindowSaveFileOption) (string, error)
 	SetContent(WindowContent) error
 	UpdateContent(WindowContentUpdateOption) error
 	ContentCommand(WindowContentCommandOption) error
@@ -197,6 +223,7 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 	// The queue keeps callbacks off the UI thread and coalesces producer-marked changes.
 	events := newWindowEventQueue()
 	done := make(chan struct{})
+	var closedEvent WindowEvent
 	var stop sync.Once
 	var overflow atomic.Bool
 	emit := func(event WindowEvent) {
@@ -204,7 +231,7 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 		if event.Type == WindowEventClosed {
 			events.close()
 			a.windows.Delete(w.ID)
-			stop.Do(func() { close(done) })
+			stop.Do(func() { closedEvent = event; close(done) })
 			return
 		}
 		if !events.push(event) {
@@ -214,6 +241,7 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 	}
 	// Retained windows outlive the query that created them; translation follows the current locale.
 	translationContext := context.WithoutCancel(ctx)
+	option.DataFolder, _ = util.GetLocation().GetPluginDataDirectory(a.pluginInstance.Metadata.Id)
 	driver, err := factory(w.ID, option, emit, func(text string) string { return a.GetTranslation(translationContext, text) })
 	if err != nil {
 		if option.Release != nil {
@@ -245,7 +273,7 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 			select {
 			case <-done:
 				if w.valid() && option.OnEvent != nil {
-					deliver(WindowEvent{Type: WindowEventClosed, WindowID: w.ID})
+					deliver(closedEvent)
 				}
 				return
 			case <-events.ready:
@@ -292,6 +320,19 @@ func (w *PluginWindow) Close(ctx context.Context, o WindowCloseOption) WindowClo
 }
 func (w *PluginWindow) SetOptions(ctx context.Context, o WindowSetOptionsOption) WindowSetOptionsResult {
 	return WindowSetOptionsResult{w.call(func() error { return w.driver.SetOptions(o) })}
+}
+
+// GetBounds reads the current native frame, including interactive moves and resizes.
+func (w *PluginWindow) GetBounds(ctx context.Context, o WindowGetBoundsOption) (r WindowGetBoundsResult) {
+	r.WindowResult = w.call(func() (err error) { r.Bounds, r.RestoreBounds, err = w.driver.GetBounds(); return err })
+	return
+}
+
+// SaveFile opens the owning window's native save dialog. Cancellation is a successful dismissal.
+func (w *PluginWindow) SaveFile(ctx context.Context, o WindowSaveFileOption) (r WindowSaveFileResult) {
+	r.WindowResult = w.call(func() (err error) { r.Path, err = w.driver.SaveFile(o); return err })
+	r.Cancelled = r.Success && r.Path == ""
+	return
 }
 func (c *PluginWindowContent) Set(ctx context.Context, o WindowContentSetOption) WindowContentSetResult {
 	return WindowContentSetResult{c.window.call(func() error { return c.window.driver.SetContent(o.Content) })}

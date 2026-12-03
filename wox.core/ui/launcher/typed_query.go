@@ -319,6 +319,7 @@ func fromCoreResultActionWithCache(action plugin.QueryResultActionUI, formCache 
 		ShowInToolbar:          action.ShowInToolbar,
 		Hotkey:                 action.Hotkey,
 		Form:                   fromCoreFormDefinitionsCached(action.Form, formCache),
+		IsInjectedAction:       action.IsInjectedAction,
 		IsSystemAction:         action.IsSystemAction,
 		Tail:                   action.Tail,
 		TailIcon:               fromCoreImage(action.TailIcon),

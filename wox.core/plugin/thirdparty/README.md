@@ -20,3 +20,11 @@ A link quicklink becomes a Web Search row. A file or folder quicklink becomes a 
 - An `http` or `https` target stays a quicklink: keyword from the name, URL with Wox parameter placeholders, optional browser.
 - An absolute path, a `file:` URL, or a `~/` path stays in the Quicklinks catalog and imports as a Folder favorite. The favorite name is the quicklink name and the path is the file or folder. Folder search opens either one by that name.
 - Hide a path that is missing, a name that already points at the same path, and a name that already points at a different path. Do not overwrite an existing favorite.
+
+## Raycast notes
+
+Raycast maps the source blocks into `markdowndoc.Document`. During preview it asks
+the Note plugin's read-only `preview_note_imports` tool to classify candidates by
+fingerprint and title/body digest. The plugin owns duplicate and conflict checks
+and repeats them on `import_note` before writing. When Note is unavailable, its
+rows are disabled and the other import categories remain usable.

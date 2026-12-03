@@ -10,6 +10,7 @@ Treat result icons and Action Panel icons as different contracts.
 - **Result-row icons** should preferably be SVG and may be colorful. A result representing the plugin itself may reuse its logo. When the row represents a company, app, or product with a stable logo URL, use that image; emoji and other supported formats remain available when appropriate.
 - **Action Panel leading icons must be monochrome theme-adaptive SVGs.** Prefer verbs that match Wox's built-in `action.*` catalog: copy, open, execute (lightning), delete, edit, paste, add, search, settings.
 - Do not reuse the plugin logo, a colored result icon, an emoji, or a brand logo as the leading action glyph. The Action Panel only tints SVGs that contain `var(--wox-theme-icon-color)`. A colored or emoji action stays authored and looks out of place next to system actions.
+- For a [cross-plugin result action](result_actions.md), Wox supplies the consumer’s metadata logo as the trailing icon. Use the optional descriptor icon for the leading verb.
 - Execute actions use the lightning verb, not a gear or a play triangle.
 - Result identity can stay colorful even when the same row's actions are monochrome.
 
