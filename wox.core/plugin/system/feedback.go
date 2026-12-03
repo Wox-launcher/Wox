@@ -166,7 +166,7 @@ func (p *FeedbackPlugin) restart(ctx context.Context, debugMode, disablePlugins 
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_restart_failed"), err.Error())})
 		return
 	}
-	ui.GetUIManager().ExitApp(ctx)
+	ui.GetUIManager().ExitAppForRestart(ctx)
 }
 
 // buildCrashResults lists retained crash events under the explicit crash command.

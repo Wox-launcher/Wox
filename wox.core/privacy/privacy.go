@@ -62,6 +62,16 @@ func IsCleanupProcess(args []string) bool {
 
 // PrepareAtStartup removes data left by the previous private session before Wox opens logs or databases.
 func PrepareAtStartup() error {
+	return prepareAtStartup(false)
+}
+
+// PrepareAtStartupForSupervisedChild cleans private session data while preserving
+// log/supervisor.log, supervisor/, and diagnostics/ owned by the running supervisor.
+func PrepareAtStartupForSupervisedChild() error {
+	return prepareAtStartup(true)
+}
+
+func prepareAtStartup(preserveSupervisorRuntime bool) error {
 	root, err := dataDirectory()
 	if err != nil {
 		return err
@@ -69,7 +79,7 @@ func PrepareAtStartup() error {
 	if !profileExists(root) {
 		return nil
 	}
-	return cleanup(root)
+	return cleanup(root, preserveSupervisorRuntime)
 }
 
 func IsEnabled() bool {
@@ -228,7 +238,7 @@ func RunCleanupProcess(args []string) int {
 		if !profileExists(root) {
 			return 0
 		}
-		if err := cleanup(root); err == nil {
+		if err := cleanup(root, false); err == nil {
 			return 0
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -355,7 +365,7 @@ func saveProfile(profile Profile) error {
 	return os.WriteFile(filepath.Join(root, profileFileName), data, 0600)
 }
 
-func cleanup(root string) error {
+func cleanup(root string, preserveSupervisorRuntime bool) error {
 	info, err := os.Lstat(root)
 	if os.IsNotExist(err) {
 		return nil
@@ -371,12 +381,55 @@ func cleanup(root string) error {
 	if err != nil {
 		return err
 	}
+
+	sup := supervisor.GetManager()
+	diagnosticsDirName := filepath.Base(sup.DiagnosticsDirectory())
+	runtimeDirName := filepath.Base(sup.RuntimeDirectory())
+	logDirName := filepath.Base(sup.LogDirectory())
+	supervisorLogName := filepath.Base(sup.SupervisorLogPath())
+
 	var cleanupErrors []error
 	for _, entry := range entries {
-		if entry.Name() == profileFileName {
+		name := entry.Name()
+		if name == profileFileName {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
+		entryPath := filepath.Join(root, name)
+		if preserveSupervisorRuntime {
+			if name == diagnosticsDirName || name == runtimeDirName {
+				continue
+			}
+			if name == logDirName {
+				entryInfo, lstatErr := os.Lstat(entryPath)
+				if lstatErr == nil && entryInfo.Mode()&os.ModeSymlink == 0 && entryInfo.IsDir() {
+					if err := cleanupLogDirectory(entryPath, supervisorLogName); err != nil {
+						cleanupErrors = append(cleanupErrors, err)
+					}
+					continue
+				}
+			}
+		}
+		if err := os.RemoveAll(entryPath); err != nil {
+			cleanupErrors = append(cleanupErrors, err)
+		}
+	}
+	return errors.Join(cleanupErrors...)
+}
+
+func cleanupLogDirectory(logDir, preserveFileName string) error {
+	entries, err := os.ReadDir(logDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var cleanupErrors []error
+	for _, entry := range entries {
+		if entry.Name() == preserveFileName {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(logDir, entry.Name())); err != nil {
 			cleanupErrors = append(cleanupErrors, err)
 		}
 	}
