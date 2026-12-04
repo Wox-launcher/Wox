@@ -2527,5 +2527,26 @@
         "plugin_description": "Busca Spaces, Essentials, pestañas fijadas, carpetas, pestañas abiertas, marcadores e historial de Zen Browser"
       }
     }
+  },
+  {
+    "Id": "188c431f-2778-446a-a101-961524cb355f",
+    "Name": "Desearch",
+    "Author": "Desearch",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.5.1",
+    "Runtime": "nodejs",
+    "Description": "Search the web and open ranked sources with matching passages.",
+    "IconUrl": "https://raw.githubusercontent.com/Desearch-ai/desearch-wox/v0.1.0/images/desearch.png",
+    "Website": "https://github.com/Desearch-ai/desearch-wox",
+    "DownloadUrl": "https://github.com/Desearch-ai/desearch-wox/releases/latest/download/wox.plugin.desearch.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Desearch-ai/desearch-wox/v0.1.0/screenshots/desearch-wox.png"
+    ],
+    "SupportedOS": [
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-04 11:34:59",
+    "DateUpdated": "2026-12-04 07:32:28"
   }
 ]
