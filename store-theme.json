@@ -541,5 +541,37 @@
         "theme_description": "深蓝夜色，左上角一颗星形的凸出边框，顶部是天空、底部是大海，操作菜单是一扇金色的门。"
       }
     }
+  },
+  {
+    "Id": "744b34b1-d922-4fef-b473-f831f2c1fe43",
+    "Name": "i18n:theme_name",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#16222E",
+      "Query": "#16222E",
+      "Selected": "#FFC85E",
+      "Indicator": "#8FBEDD"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.RainyDay",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.RainyDay/releases/latest/download/rainy-day.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.RainyDay/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-12-04 20:58:38",
+    "DateUpdated": "2026-12-04 20:58:38",
+    "I18n": {
+      "en_US": {
+        "theme_name": "Rainy Day",
+        "theme_description": "Overcast sky, a raindrop tab at the top left, rain streaks and puddle ripples, with a yellow umbrella as the selected row and a rainy window as the action menu."
+      },
+      "zh_CN": {
+        "theme_name": "小雨天气",
+        "theme_description": "阴雨天空，左上角一颗雨滴状的凸出边框，雨丝与水洼涟漪，选中行是一把暖黄的伞，操作菜单是一扇沾着雨滴的窗。"
+      }
+    }
   }
 ]
