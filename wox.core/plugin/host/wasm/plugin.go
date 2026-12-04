@@ -38,9 +38,11 @@ type WasmPlugin struct {
 	fnFree   api.Function
 	fnHandle api.Function
 
-	closed       atomic.Bool
-	tainted      atomic.Bool
-	wasmCPUNanos atomic.Int64
+	closed        atomic.Bool
+	tainted       atomic.Bool
+	wasmCPUNanos  atomic.Int64
+	peakMemBytes  atomic.Uint64
+	loggedPeakMem atomic.Uint64
 
 	toastCallbacks *util.HashMap[string, func(context.Context, string)]
 }
@@ -329,4 +331,46 @@ func (p *WasmPlugin) InvokeManifestAction(ctx context.Context, handler string, s
 func (p *WasmPlugin) RunScheduled(ctx context.Context, handler string) error {
 	_, err := p.callGuest(ctx, "scheduled", map[string]any{"Handler": handler})
 	return err
+}
+
+func (p *WasmPlugin) RunAlarm(ctx context.Context, alarm plugin.PluginAlarm) error {
+	_, err := p.callGuest(ctx, "alarm", map[string]any{"Alarm": alarm})
+	return err
+}
+
+func (p *WasmPlugin) peakMemoryBytes() uint64 {
+	return p.peakMemBytes.Load()
+}
+
+func (p *WasmPlugin) recordPeakMemory() uint64 {
+	mem := p.memoryBytes()
+	if mem == 0 {
+		return 0
+	}
+	for {
+		cur := p.peakMemBytes.Load()
+		if mem <= cur || p.peakMemBytes.CompareAndSwap(cur, mem) {
+			break
+		}
+	}
+	if inst := plugin.GetPluginManager().GetPluginInstanceById(p.metadata.Id); inst != nil {
+		inst.RecordPeakMemory(mem)
+	}
+	return mem
+}
+
+// invokeDownloadProgress delivers one download status to the guest and reports whether it wants
+// another cooperative post-processing step. Any failure ends the sequence.
+func (p *WasmPlugin) invokeDownloadProgress(ctx context.Context, callbackID string, status plugin.DownloadStatus) bool {
+	raw, err := p.callGuest(ctx, "downloadProgress", map[string]any{"CallbackID": callbackID, "Status": status})
+	if err != nil {
+		return false
+	}
+	var out struct {
+		Continue bool `json:"Continue"`
+	}
+	if len(raw) > 0 && string(raw) != "null" {
+		_ = json.Unmarshal(raw, &out)
+	}
+	return out.Continue
 }

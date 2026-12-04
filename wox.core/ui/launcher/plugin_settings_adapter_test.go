@@ -6,6 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	woxplugin "wox/plugin"
+	launcherview "wox/ui/launcher/view"
+	woxui "wox/ui/runtime"
+	woxwidget "wox/ui/widget"
 )
 
 func TestPluginListEntriesGroupInstalledAndStoreCatalogs(t *testing.T) {
@@ -230,4 +233,70 @@ func TestPluginPrivacyAccessesIncludesFolderOnlyDialogState(t *testing.T) {
 		"requireActiveWindowIsOpenSaveDialog",
 		"requireActiveWindowIsOpenSaveDialogSelectFolder",
 	}, pluginPrivacyAccesses(features))
+}
+
+// A global trigger that cannot run because background running is off must say so beside the table.
+func TestPluginGlobalTriggerInactiveNotice(t *testing.T) {
+	build := func(process *woxplugin.ProcessSnapshot, values map[string]string) *launcherview.PluginFormProps {
+		controller := newPluginSettingsController(CommonDeps{})
+		p := pluginSettingsPlugin{
+			ID: "projects", Name: "Projects", IsInstalled: true, TriggerKeywords: []string{"proj", "*"},
+			Setting: pluginSettingsData{TriggerKeywords: []string{"proj", "*"}}, Process: process,
+		}
+		controller.SetPlugins([]pluginSettingsPlugin{p})
+		controller.SetSelected(0)
+		formValues := map[string]string{"TriggerKeywords": encodePluginTriggerKeywordRows([]string{"proj", "*"})}
+		for key, value := range values {
+			formValues[key] = value
+		}
+		controller.SetForm(&pluginSettingsFormState{formFieldsState: newFormFieldsState(pluginSettingsFormDefinitions(p), formValues, true)})
+		a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+		t.Cleanup(a.cancel)
+		a.uiCall = func(callback func()) error { callback(); return nil }
+		a.pluginSettings = controller
+		a.bindPluginSettings()
+		a.language.translations = map[string]string{
+			"ui_plugin_trigger_keyword_global":                        "Global trigger",
+			"ui_plugin_trigger_keyword_global_inactive_keep_resident": "Needs keep running",
+			"ui_plugin_trigger_keyword_global_inactive_background":    "Needs background",
+		}
+		props := controller.pluginDetailProps(settingsSnapshot{plugins: controller.Snapshot()}, 800, 600, 1)
+		assert.NotNil(t, props.Editor)
+		assert.NotNil(t, props.Editor.Keywords)
+		return props.Editor.Keywords
+	}
+	hasNotice := func(form *launcherview.PluginFormProps) bool {
+		for _, row := range form.Rows {
+			if keyed, ok := row.(woxwidget.Keyed); ok && keyed.Key == "plugin-global-trigger-inactive-notice" {
+				return true
+			}
+		}
+		return false
+	}
+
+	assert.True(t, hasNotice(build(&woxplugin.ProcessSnapshot{}, nil)))
+	assert.True(t, hasNotice(build(&woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleBackground}, nil)))
+	assert.False(t, hasNotice(build(&woxplugin.ProcessSnapshot{}, map[string]string{"wox.lifecycle.background": "true"})))
+	assert.False(t, hasNotice(build(nil, nil)))
+}
+
+func TestPluginGlobalTriggerInactiveReasonText(t *testing.T) {
+	lang := &languageCatalog{translations: map[string]string{
+		"ui_plugin_trigger_keyword_global_inactive_keep_resident": "keep",
+		"ui_plugin_trigger_keyword_global_inactive_background":    "bg",
+	}}
+	assert.Equal(t, "keep", pluginGlobalTriggerInactiveReason(lang, pluginSettingsPlugin{Process: &woxplugin.ProcessSnapshot{}}, nil))
+	assert.Equal(t, "bg", pluginGlobalTriggerInactiveReason(lang, pluginSettingsPlugin{Process: &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleBackground}}, nil))
+	assert.Empty(t, pluginGlobalTriggerInactiveReason(lang, pluginSettingsPlugin{Process: &woxplugin.ProcessSnapshot{Policy: woxplugin.ProcessPolicy{Background: true}}}, nil))
+	assert.Empty(t, pluginGlobalTriggerInactiveReason(lang, pluginSettingsPlugin{}, nil))
+}
+
+func TestPluginKeepResidentTooltipMentionsGlobalTrigger(t *testing.T) {
+	p := pluginSettingsPlugin{ID: "a", Process: &woxplugin.ProcessSnapshot{}, TriggerKeywords: []string{"a", "*"}}
+	defs := pluginSettingsFormDefinitions(p)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident_global_tooltip", defs[len(defs)-1].Value.Tooltip)
+
+	p.TriggerKeywords = []string{"a"}
+	defs = pluginSettingsFormDefinitions(p)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident_tooltip", defs[len(defs)-1].Value.Tooltip)
 }

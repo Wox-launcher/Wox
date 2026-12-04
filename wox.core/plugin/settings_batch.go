@@ -73,6 +73,14 @@ func (a *APIImpl) ListSettings(_ context.Context, option ListSettingsOption) Lis
 
 // SetSettings validates the combined global bindings before committing the entire batch.
 func (a *APIImpl) SetSettings(ctx context.Context, option SetSettingsOption) SetSettingsResult {
+	if a.pluginInstance.IsSandboxed() && !isTrustedSettingWrite(ctx) {
+		for _, edit := range option.Items {
+			if a.pluginInstance.Metadata.isDirPathSettingKey(edit.Key) {
+				return SetSettingsResult{ErrMsg: "permission denied: directory path settings can only be modified by the user in Settings"}
+			}
+		}
+	}
+
 	a.hotkeyMu.Lock()
 	defer a.hotkeyMu.Unlock()
 	var overrides map[string]string

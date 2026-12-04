@@ -53,6 +53,8 @@ func TestProcessReviewDocument(t *testing.T) {
 	require.Equal(t, plugin.WindowPresentationOverlay, options.Window.Presentation)
 	require.True(t, *options.Window.Focusable)
 	require.True(t, *options.Window.Topmost)
+	// Wildcard reasons can wrap onto several lines, so one request needs more than a bare checkbox row.
+	require.GreaterOrEqual(t, *options.Window.Height, float64(320))
 	doc := options.Content.Data
 	tree, err := woxview.Parse([]byte(doc))
 	require.NoError(t, err)

@@ -45,6 +45,7 @@ type pluginLifecycle struct {
 	hostWatchdogWake      chan struct{}
 	// Startup, store installs and reloads of the same ID must not publish duplicates.
 	pluginLoadLocks     sync.Map
+	alarms              *pluginAlarmScheduler
 	releasePresentation func(string)
 	anySessionVisible   func() bool
 	pinnedOwners        func(context.Context) map[string]bool
@@ -65,6 +66,7 @@ func newPluginLifecycle() pluginLifecycle {
 		hostWatchdogWake:       make(chan struct{}, 1),
 		hostWatchdogStop:       make(chan struct{}),
 		hostWatchdogDone:       make(chan struct{}),
+		alarms:                 newPluginAlarmScheduler(),
 	}
 }
 
@@ -75,6 +77,9 @@ func (l *pluginLifecycle) Stop(ctx context.Context) {
 	l.stopping.Store(true)
 	if l.cancelStop != nil {
 		l.cancelStop()
+	}
+	if l.alarms != nil {
+		l.alarms.Stop()
 	}
 	l.stopHostWatchdog()
 	l.offlineLifecycle.Lock()
@@ -331,11 +336,17 @@ func (l *pluginLifecycle) EnablePlugin(ctx context.Context, pluginId string) err
 	}
 	if pluginInstance.process != nil && !pluginInstance.backgroundAllowed() {
 		pluginInstance.armProcessHotkeys(ctx)
+		if l.alarms != nil {
+			l.alarms.Wake()
+		}
 		return nil
 	}
 	if err := l.activatePluginOnline(ctx, pluginInstance); err != nil {
 		_ = pluginInstance.Setting.Disabled.Set(true)
 		return err
+	}
+	if l.alarms != nil {
+		l.alarms.Wake()
 	}
 	return nil
 }
@@ -383,6 +394,13 @@ func (l *pluginLifecycle) deactivatePluginWithError(ctx context.Context, pluginI
 		}
 	}
 	l.clearRuntimeCallbacks(pluginInstance)
+	if l.alarms != nil {
+		l.alarms.ClearEphemeralForPlugin(pluginInstance.Metadata.Id)
+	}
+	// Downloads, open archives and database handles belong to the loaded runtime and must not outlive it.
+	CancelPluginDownloads(pluginInstance.Metadata.Id)
+	ClosePluginArchives(pluginInstance.Metadata.Id)
+	ClosePluginDBs(pluginInstance.Metadata.Id)
 	if initErr != nil {
 		pluginInstance.finishInit(false, initErr)
 	} else {

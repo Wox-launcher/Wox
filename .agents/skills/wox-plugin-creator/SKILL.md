@@ -126,6 +126,7 @@ Anything the plugin can rebuild is cache: fetched JSON, subject or entity snapsh
 
 Plugin settings are cloud-synced. Each settings write becomes a sync record and is copied to the user's other devices, including a hidden key that is absent from `SettingDefinitions`. A cache blob stored this way is uploaded on every refresh and fills sync history. `IsPlatformSpecific` still syncs; it only keeps a separate value per operating system. `IsLocal` / `is_local` is for a small machine-local preference that must remain in the settings store, such as a window position. It is not a place for cache.
 
+- For WASM plugins, `read_cache`/`write_cache`, plugin SQLite (`db_exec`/`db_query`/`db_delete`/`db_rename`), and `start_download` files all live in this same machine-local cache directory: they are never cloud-synced, stay on the local machine only, and may be deleted. Treat them as rebuildable data and keep all configuration and persistent preferences in the settings API (`GetSetting`/`SaveSetting`/`SetSetting`).
 - Call `GetCacheFolder(ctx)` / `get_cache_folder(ctx)` once in `init()`, keep the path, and write cache files under it.
 - If the API returns an empty path, report the failure or disable caching; never fall back to a user-data or working-directory cache. Pass the resolved path explicitly to background processes or tasks that need it.
 - The folder is `~/.wox/cache/plugins/<plugin-id>/`. Wox creates it and deletes it when the plugin is uninstalled.

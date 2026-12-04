@@ -473,3 +473,15 @@ func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
 	m.lifecycle.deactivatePlugin(ctx, fast)
 	m.lifecycle.deactivatePlugin(ctx, slow)
 }
+
+// The wildcard prompt names the plugin's explicit keywords so declining still leaves a way to use it.
+func TestWildcardPermissionReasonMentionsExplicitKeywords(t *testing.T) {
+	ctx := context.Background()
+	withKeywords := &Instance{Metadata: Metadata{Id: "p", TriggerKeywords: []string{"proj", "*", " proj ", "git"}}}
+	reason := wildcardPermissionReason(ctx, withKeywords)
+	require.Contains(t, reason, "proj, git")
+	require.NotContains(t, reason, "*, ")
+
+	onlyGlobal := &Instance{Metadata: Metadata{Id: "q", TriggerKeywords: []string{"*"}}}
+	require.NotContains(t, wildcardPermissionReason(ctx, onlyGlobal), "%s")
+}

@@ -5,19 +5,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	runtimedebug "runtime/debug"
 	"strings"
 	"sync"
 	"time"
 
 	"wox/plugin"
 	"wox/util"
+	"wox/util/processmemory"
 
 	"github.com/tetratelabs/wazero"
 )
 
 const (
-	defaultMaxMemoryPages uint32 = 1024 // 64 MiB (1024 * 64 KiB)
-	supportedABIVersion   uint32 = 1
+	// 256 MiB is only a cap: wazero commits pages lazily, and plugins that index large datasets
+	// (for example icon sets of 10+ MiB) need headroom beyond the old 64 MiB.
+	defaultMaxMemoryPages     uint32 = 4096 // 256 MiB (4096 * 64 KiB)
+	supportedABIVersion       uint32 = 1
+	wasmReclaimThresholdBytes uint64 = 16 << 20
 )
 
 var (
@@ -95,7 +100,12 @@ func (h *WasmHost) Stop(ctx context.Context) {
 		cancel()
 	}
 	if active != nil {
+		peak := max(active.peakMemoryBytes(), active.memoryBytes())
 		active.close(ctx)
+		if peak >= wasmReclaimThresholdBytes {
+			runtimedebug.FreeOSMemory()
+			_ = processmemory.ReleaseIdleNativeHeap()
+		}
 	}
 }
 

@@ -1,4 +1,8 @@
+pub mod alarm;
+pub mod fs;
 pub mod http;
+pub mod storage;
+pub mod window;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -12,7 +16,11 @@ where
     Ok(opt.unwrap_or_default())
 }
 
+pub use alarm::*;
+pub use fs::*;
 pub use http::*;
+pub use storage::*;
+pub use window::*;
 
 pub type ContextData = HashMap<String, String>;
 

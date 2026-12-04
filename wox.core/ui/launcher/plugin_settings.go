@@ -782,7 +782,12 @@ func pluginSettingsFormDefinitions(selected pluginSettingsPlugin) []formDefiniti
 			}
 			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.background", Label: "i18n:ui_plugin_process_allow_background", Tooltip: bgTooltip}})
 		} else {
-			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.background", Label: "i18n:ui_plugin_process_keep_resident", Tooltip: "i18n:ui_plugin_process_keep_resident_tooltip"}})
+			tooltip := "i18n:ui_plugin_process_keep_resident_tooltip"
+			// A global trigger only works while the plugin stays loaded, so say so where the user decides.
+			if slices.Contains(selected.TriggerKeywords, "*") {
+				tooltip = "i18n:ui_plugin_process_keep_resident_global_tooltip"
+			}
+			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.background", Label: "i18n:ui_plugin_process_keep_resident", Tooltip: tooltip}})
 		}
 	}
 	return definitions

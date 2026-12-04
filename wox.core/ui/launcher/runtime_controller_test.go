@@ -680,3 +680,94 @@ func TestRuntimeProcessRowsSetSandboxedShieldOnlyForWasm(t *testing.T) {
 		t.Fatalf("wasm row missing sandboxed shield or tooltip: %+v", rows[1])
 	}
 }
+
+func TestRuntimeProcessRowsShowSpecificResourceWarnings(t *testing.T) {
+	c := newRuntimeSettingsController(CommonDeps{})
+	c.language = &languageCatalog{translations: map[string]string{
+		"ui_plugin_process_warning_high_cpu":               "High CPU",
+		"ui_plugin_process_warning_high_memory":            "High memory",
+		"ui_plugin_process_warning_high_cpu_memory":        "High CPU & memory",
+		"ui_plugin_process_warning_high_cpu_detail":        "CPU usage stayed above %d%% for %d s",
+		"ui_plugin_process_warning_high_memory_detail":     "Memory usage stayed above %d MB for %d s",
+		"ui_plugin_process_warning_high_cpu_memory_detail": "CPU (>%d%%) and memory (>%d MB) stayed high for %d s",
+	}}
+	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
+		ProcessFilter: runtimeProcessFilterAll, ProcessSort: runtimeProcessSortName,
+		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
+			{PluginID: "a", Name: "Alpha", Runtime: "WASM", Snapshot: woxplugin.ProcessSnapshot{
+				State: woxplugin.ProcessWarning, WarningKind: woxplugin.ProcessWarningHighCPU, PID: 1,
+			}},
+			{PluginID: "b", Name: "Beta", Runtime: "WASM", Snapshot: woxplugin.ProcessSnapshot{
+				State: woxplugin.ProcessWarning, WarningKind: woxplugin.ProcessWarningHighMemory, PID: 2,
+			}},
+			{PluginID: "c", Name: "Gamma", Runtime: "WASM", Snapshot: woxplugin.ProcessSnapshot{
+				State: woxplugin.ProcessWarning, WarningKind: woxplugin.ProcessWarningHighCPUMemory, PID: 3,
+			}},
+		}},
+	}}
+	rows := c.runtimeProcessRows(snapshot, 1)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want 3", len(rows))
+	}
+	want := []struct {
+		label   string
+		tooltip string
+	}{
+		{"High CPU", "CPU usage stayed above 80% for 60 s"},
+		{"High memory", "Memory usage stayed above 500 MB for 60 s"},
+		{"High CPU & memory", "CPU (>80%) and memory (>500 MB) stayed high for 60 s"},
+	}
+	for idx, row := range rows {
+		if row.StatusCode != "warning" {
+			t.Fatalf("row[%d] StatusCode = %q, want warning", idx, row.StatusCode)
+		}
+		if row.StatusLabel != want[idx].label || row.StatusTooltip != want[idx].tooltip {
+			t.Fatalf("row[%d] = (%q, %q), want (%q, %q)", idx, row.StatusLabel, row.StatusTooltip, want[idx].label, want[idx].tooltip)
+		}
+	}
+}
+
+func TestRuntimeProcessRowsPopulateMemoryTooltipForRunningAndSleeping(t *testing.T) {
+	c := newRuntimeSettingsController(CommonDeps{})
+	c.language = &languageCatalog{translations: map[string]string{
+		"ui_plugin_process_running":            "Running",
+		"ui_plugin_process_sleeping":           "Sleeping",
+		"ui_plugin_process_memory_peak":        "Peak %s",
+		"ui_plugin_process_memory_host_alloc":  "Host alloc %s",
+		"ui_plugin_process_memory_sqlite_rows": "SQLite %d rows",
+	}}
+	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
+		ProcessFilter: runtimeProcessFilterAll, ProcessSort: runtimeProcessSortName,
+		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
+			{
+				PluginID: "iconify", Name: "Iconify", Runtime: "WASM",
+				Snapshot: woxplugin.ProcessSnapshot{
+					State:     woxplugin.ProcessSleeping,
+					PeakBytes: 57 << 20,
+					HostActivity: woxplugin.HostActivityStats{
+						HostAllocBytes:    1536 << 20,
+						SQLiteRowsWritten: 590805,
+					},
+				},
+			},
+			{
+				PluginID: "projects", Name: "Projects", Runtime: "WASM",
+				Snapshot: woxplugin.ProcessSnapshot{
+					State:       woxplugin.ProcessRunning,
+					MemoryBytes: 5 << 20,
+					PeakBytes:   7 << 20,
+				},
+			},
+		}},
+	}}
+	rows := c.runtimeProcessRows(snapshot, 1)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	if rows[0].Memory != "—" || rows[0].MemoryTooltip != "Peak 57.0 MB · Host alloc 1.5 GB · SQLite 590805 rows" {
+		t.Fatalf("sleeping row memory = (%q, %q)", rows[0].Memory, rows[0].MemoryTooltip)
+	}
+	if rows[1].Memory != "5.0 MB" || rows[1].MemoryTooltip != "Peak 7.0 MB" {
+		t.Fatalf("running row memory = (%q, %q)", rows[1].Memory, rows[1].MemoryTooltip)
+	}
+}

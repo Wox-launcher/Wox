@@ -156,6 +156,9 @@ func (m *Manager) CheckHostsAfterWake() {
 	case m.lifecycle.hostWatchdogWake <- struct{}{}:
 	default:
 	}
+	if m.lifecycle.alarms != nil {
+		m.lifecycle.alarms.Wake()
+	}
 }
 
 // stopHostWatchdog stops the health monitor so Wox shutdown does not try to

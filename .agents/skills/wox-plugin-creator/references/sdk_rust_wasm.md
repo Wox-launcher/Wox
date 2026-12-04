@@ -77,9 +77,15 @@ export_wox_plugin!(MyPlugin);
 
 ### Core `WoxApi` Methods
 - **Network (allowlisted via `Permissions.Network`)**: `http_fetch`, `http_fetch_batch`
-- **UI / Results**: `action`, `action_with_id`, `form_action`, `form_action_with_id`, `wox_view_preview`, `update_result`, `refresh_query`, `change_query`, `get_theme_colors`, `show_toast_msg`, `show_toolbar_msg`, `clear_toolbar_msg`, `hide_app`, `show_app`, `is_visible`
+- **UI / Results / Windows**: `action`, `action_with_id`, `form_action`, `form_action_with_id`, `wox_view_preview`, `update_result`, `refresh_query`, `change_query`, `get_theme_colors`, `show_toast_msg`, `show_toolbar_msg`, `clear_toolbar_msg`, `hide_app`, `show_app`, `is_visible`, `create_window`, `window_show`, `window_hide`, `window_close`, `window_set_options`, `window_content_set`, `window_content_update`, `window_content_command`
+- **Alarms / Sound / KeepAlive**: `create_alarm`, `clear_alarm`, `clear_all_alarms`, `get_alarm`, `list_alarms` (handled via `WoxPlugin::on_alarm`, persistent across restarts by default), `play_sound`, `acquire_keep_alive`, `release_keep_alive`
+- **Authorized Directory Access**: `list_dir`, `stat_path`, `read_file` (requires `filesystem_read`), `open_folder` (requires `open_folder`) — strictly confined to directories the user explicitly configured in `dirPath` settings or `table` `dirPath` columns (sandboxed plugins cannot write their own `dirPath` settings)
+- **Plugin SQLite (cache-backed, no capability needed, isolated per plugin)**: `db_exec` (single statement or `DbExecOption::batch` in one transaction; use `DbStatement::with_rows` for prepared bulk inserts), `db_query`, `db_delete`, `db_rename` (atomic swap, e.g. build `index_building` then rename to `index`). `ATTACH`, `DETACH`, `load_extension` and `VACUUM INTO` are rejected.
+- **Large downloads and archives (URLs must match `Permissions.Network`)**: `start_download` (background, resumable, retries and `FallbackURLs`, optional SRI `Integrity`; the closure receives every `DownloadStatus` and, after `Completed`, is called again while it returns `true` so heavy post-processing can run in short steps without blocking queries), `get_download_status`, `cancel_download`, `delete_download_cache`, `open_archive` / `read_next_archive_entry` / `close_archive` (sequential `.tar.gz` / `.zip` reader over a downloaded file).
 - **State & System**: `get_setting`, `set_setting`, `read_cache`, `write_cache`, `delete_cache` (machine-local rebuildable cache persisted across cold starts/scheduled runs), `get_translation`, `copy`, `open_url`, `log`
-- **Lifecycle**: `on_mru_restore`, `on_setting_changed`, `on_unload`
+- **Lifecycle**: `on_mru_restore`, `on_setting_changed`, `on_enter_plugin_query`, `on_leave_plugin_query`, `on_unload`
+
+> **Storage vs. Settings**: Plugin SQLite (`db_*`), `read_cache`/`write_cache`, and `start_download` files all live under the plugin's machine-local cache directory. They are **not cloud-synced**, stay on the local machine only, and **may be deleted** (cache cleanup, privacy clear, or uninstall). Only store rebuildable data (indexes, offline catalogs, downloaded assets) there. Always use `get_setting` / `set_setting` (and `SettingDefinitions` in `plugin.json`) for user configuration and persistent preferences.
 
 ---
 
@@ -110,7 +116,8 @@ export_wox_plugin!(MyPlugin);
 
 ### `Permissions`
 - `Network`: Domain allowlist (e.g., `["api.example.com", "*.yahoo.com"]`). Without it, `http_fetch` / `http_fetch_batch` are denied by Core.
-- `Capabilities`: Optional host capabilities such as `"clipboard"`, `"open_url"`, `"plugin_tools"`.
+- `Capabilities`: Optional host capabilities such as `"clipboard"`, `"open_url"`, `"plugin_tools"`, `"window"`, `"alarm"`, `"sound"`, `"filesystem_read"`, `"open_folder"`.
+  - `filesystem_read` and `open_folder` only allow access to directories explicitly persisted by the user in Settings (`dirPath` settings or `table` columns with `Type: "dirPath"`). `DefaultValue` in `plugin.json` never grants access, and sandboxed plugins cannot write `dirPath` settings. `open_folder` supports the OS file manager (`App: ""`) or allowlisted editors (`vscode`, `cursor`, `windsurf`, `zed`, `antigravity`).
 
 ### `Lifecycle`
 - `Mode`: `"on_demand"` (default), `"scheduled"`, or `"background"`.

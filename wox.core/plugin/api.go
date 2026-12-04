@@ -318,6 +318,60 @@ type API interface {
 
 	// Screenshot captures a user-selected screen area and returns the saved image path.
 	Screenshot(ctx context.Context, option ScreenshotOption) ScreenshotResult
+
+	// CreateAlarm schedules a one-shot or repeating alarm managed by Core.
+	CreateAlarm(ctx context.Context, option CreateAlarmOption) CreateAlarmResult
+	// ClearAlarm cancels a scheduled alarm by name.
+	ClearAlarm(ctx context.Context, option ClearAlarmOption) ClearAlarmResult
+	// ClearAllAlarms cancels all alarms owned by this plugin.
+	ClearAllAlarms(ctx context.Context, option ClearAllAlarmsOption) ClearAllAlarmsResult
+	// GetAlarm returns a scheduled alarm by name.
+	GetAlarm(ctx context.Context, option GetAlarmOption) GetAlarmResult
+	// ListAlarms returns all scheduled alarms owned by this plugin.
+	ListAlarms(ctx context.Context, option ListAlarmsOption) ListAlarmsResult
+
+	// PlaySound plays a short audio file packaged inside this plugin's directory.
+	PlaySound(ctx context.Context, option PlaySoundOption) PlaySoundResult
+
+	// ListDir lists entries of a directory authorized in this plugin's settings.
+	ListDir(ctx context.Context, option ListDirOption) ListDirResult
+	// StatPath returns metadata for a path inside a directory authorized in this plugin's settings.
+	StatPath(ctx context.Context, option StatPathOption) StatPathResult
+	// ReadFile reads a file inside a directory authorized in this plugin's settings.
+	ReadFile(ctx context.Context, option ReadFileOption) ReadFileResult
+	// OpenFolder opens an authorized directory in the file manager or an allowlisted editor.
+	OpenFolder(ctx context.Context, option OpenFolderOption) OpenFolderResult
+
+	// Plugin SQLite databases live under the plugin's machine-local cache directory (<plugin-cache-dir>/db/).
+	// They are NOT cloud-synced, stay on this machine only, and MAY BE DELETED (cache cleanup, privacy
+	// clear, uninstall). Store only rebuildable data such as indexes or cached catalogs; use GetSetting /
+	// SaveSetting / SetSetting (and SettingDefinitions) for configuration and persistent preferences.
+
+	// DBExec runs a write statement, or a batch in one transaction, on a plugin-scoped SQLite database.
+	DBExec(ctx context.Context, option DBExecOption) DBExecResult
+	// DBQuery runs a read statement on a plugin-scoped SQLite database and returns bounded rows.
+	DBQuery(ctx context.Context, option DBQueryOption) DBQueryResult
+	// DBDelete removes a plugin-scoped SQLite database.
+	DBDelete(ctx context.Context, option DBDeleteOption) DBDeleteResult
+	// DBRename atomically replaces one plugin database with another.
+	DBRename(ctx context.Context, option DBRenameOption) DBRenameResult
+
+	// StartDownload downloads an allowlisted URL into the plugin's download cache in the background.
+	// Downloaded files are machine-local cache: not synced and may be deleted at any time.
+	StartDownload(ctx context.Context, option StartDownloadOption) StartDownloadResult
+	// GetDownloadStatus returns the latest snapshot of a download job.
+	GetDownloadStatus(ctx context.Context, option GetDownloadStatusOption) GetDownloadStatusResult
+	// CancelDownload stops a running download job.
+	CancelDownload(ctx context.Context, option CancelDownloadOption) CancelDownloadResult
+	// DeleteDownloadCache removes a downloaded file.
+	DeleteDownloadCache(ctx context.Context, option DeleteDownloadCacheOption) DeleteDownloadCacheResult
+
+	// OpenArchive opens a downloaded .tar.gz or .zip for sequential reading.
+	OpenArchive(ctx context.Context, option OpenArchiveOption) OpenArchiveResult
+	// ReadNextArchiveEntry reads the next matching entry of an open archive.
+	ReadNextArchiveEntry(ctx context.Context, option ReadNextArchiveEntryOption) ReadNextArchiveEntryResult
+	// CloseArchive releases an open archive.
+	CloseArchive(ctx context.Context, option CloseArchiveOption) CloseArchiveResult
 }
 
 type CopyParams struct {
@@ -580,6 +634,9 @@ func (a *APIImpl) SetSetting(ctx context.Context, option SetSettingOption) SetSe
 func (a *APIImpl) persistSetting(ctx context.Context, option SetSettingOption) SetSettingResult {
 	if option.Key == "" {
 		return SetSettingResult{ErrMsg: "setting key cannot be empty"}
+	}
+	if a.pluginInstance.IsSandboxed() && !isTrustedSettingWrite(ctx) && a.pluginInstance.Metadata.isDirPathSettingKey(option.Key) {
+		return SetSettingResult{ErrMsg: "permission denied: directory path settings can only be modified by the user in Settings"}
 	}
 
 	finalKey := option.Key

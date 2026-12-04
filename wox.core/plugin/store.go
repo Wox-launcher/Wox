@@ -782,6 +782,9 @@ func (s *Store) uninstallLocked(ctx context.Context, plugin *Instance, skipClean
 			return err
 		}
 	}
+	if !preserveCache && GetPluginManager().lifecycle.alarms != nil {
+		GetPluginManager().lifecycle.alarms.DeleteAllForPlugin(plugin.Metadata.Id)
+	}
 	reloadSettingPlugins(ctx)
 
 	reportProgress("plugin_uninstall_progress_complete")

@@ -83,6 +83,7 @@ type PluginProcessRow struct {
 	StatusTooltip    string
 	Tags             []PluginProcessTag
 	Memory           string
+	MemoryTooltip    string
 	CPU              string
 	PID              string
 	CanStop          bool
@@ -212,7 +213,7 @@ func pluginProcessTable(props PluginProcessesProps, width float32) woxwidget.Wid
 	actionGap := theme.Scaled(4)
 	padX := theme.Scaled(10)
 
-	statusWidth := theme.Scaled(120)
+	statusWidth := theme.Scaled(140)
 	memoryWidth := theme.Scaled(96)
 	cpuWidth := theme.Scaled(64)
 	pidWidth := theme.Scaled(68)
@@ -389,8 +390,16 @@ func pluginProcessTableRow(props PluginProcessesProps, row PluginProcessRow, sty
 		}},
 	})
 
+	memoryCell := textCell(memoryWidth, row.Memory)
+	if row.MemoryTooltip != "" && props.OnTooltip != nil {
+		tooltip := row.MemoryTooltip
+		memoryCell = woxwidget.Gesture{ID: "runtime-process-memory-" + row.ID, OnHoverAt: func(inside bool, bounds woxui.Rect) {
+			props.OnTooltip(inside, tooltip, bounds)
+		}, Child: memoryCell}
+	}
+
 	return woxwidget.Flex{Axis: woxwidget.Horizontal, Children: []woxwidget.Widget{
-		pluginCell, statusCell, textCell(memoryWidth, row.Memory), textCell(cpuWidth, row.CPU), textCell(pidWidth, row.PID), actionsCell,
+		pluginCell, statusCell, memoryCell, textCell(cpuWidth, row.CPU), textCell(pidWidth, row.PID), actionsCell,
 	}}
 }
 

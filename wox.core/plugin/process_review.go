@@ -2,8 +2,10 @@ package plugin
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"wox/common"
 	"wox/common/icons"
@@ -101,7 +103,23 @@ func (m *Manager) ReviewWildcard(ctx context.Context, i *Instance) error {
 	if i.process == nil || i.backgroundAllowed() {
 		return nil
 	}
-	return m.reviewPermissions(ctx, []ProcessReviewItem{i.processReviewItem(ctx, PermissionBackground, i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_process_wildcard_reason"), false)})
+	return m.reviewPermissions(ctx, []ProcessReviewItem{i.processReviewItem(ctx, PermissionBackground, wildcardPermissionReason(ctx, i), false)})
+}
+
+// wildcardPermissionReason explains why the global trigger needs background running and, when the
+// plugin also has explicit keywords, tells the user those keep working if the permission is declined.
+func wildcardPermissionReason(ctx context.Context, i *Instance) string {
+	var keywords []string
+	for _, keyword := range i.ConfiguredTriggerKeywords() {
+		keyword = strings.TrimSpace(keyword)
+		if keyword != "" && keyword != "*" && !slices.Contains(keywords, keyword) {
+			keywords = append(keywords, keyword)
+		}
+	}
+	if len(keywords) > 0 {
+		return fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_process_wildcard_reason_with_keywords"), strings.Join(keywords, ", "))
+	}
+	return i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_process_wildcard_reason")
 }
 
 func (m *Manager) reviewInstalledProcess(ctx context.Context, id string) {
@@ -113,8 +131,8 @@ func (m *Manager) reviewInstalledProcess(ctx context.Context, id string) {
 	var items []ProcessReviewItem
 	d := i.Metadata.Lifecycle
 	if !i.backgroundAllowed() && (slices.Contains(i.Metadata.TriggerKeywords, "*") || (d != nil && d.Mode == LifecycleBackground)) {
-		reason := i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_process_wildcard_reason")
-		if d != nil && d.Mode == LifecycleBackground {
+		reason := wildcardPermissionReason(ctx, i)
+		if d != nil && d.Mode == LifecycleBackground && strings.TrimSpace(d.Reason) != "" {
 			reason = i.TranslateMetadataText(ctx, common.I18nString(d.Reason))
 		}
 		items = append(items, i.processReviewItem(ctx, PermissionBackground, reason, false))

@@ -241,7 +241,11 @@ func (s *timerState) display(c timerConfig, elapsed time.Duration, complete bool
 		}
 		children = append(children, widget.Clip{Width: width, Height: textStyle.Size * 1.5, Child: widget.Align{Horizontal: .5, Vertical: .5, Child: glyph}})
 	}
-	return style.wrapOuter(theme, widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Children: children})
+	mainAxis := widget.MainAxisStart
+	if style.TextAlign == TextAlignCenter {
+		mainAxis = widget.MainAxisCenter
+	}
+	return style.wrapOuter(theme, widget.Flex{Axis: widget.Horizontal, MainAxisAlignment: mainAxis, CrossAxisAlignment: widget.CrossAxisCenter, Children: children})
 }
 
 func buildTimer(b *builder, node *Node, _ string) widget.Widget {

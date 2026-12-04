@@ -200,4 +200,18 @@ func TestPluginProcessTableRowRendersSandboxedShieldBeforeTags(t *testing.T) {
 	if hovered != "Runs in WASM sandbox" {
 		t.Fatalf("hovered tooltip = %q, want Runs in WASM sandbox", hovered)
 	}
+
+	// Memory cell renders a hover Gesture when MemoryTooltip is set.
+	props.Processes[0].Memory = "5.0 MB"
+	props.Processes[0].MemoryTooltip = "Peak 57.0 MB · Host alloc 1.5 GB"
+	tableWithMem := pluginProcessTable(props, 900).(woxwidget.Stack)
+	rowWithMem := tableWithMem.Children[1].Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Flex)
+	memGesture := rowWithMem.Children[2].(woxwidget.Gesture)
+	if memGesture.ID != "runtime-process-memory-stock" {
+		t.Fatalf("memory gesture ID = %q, want runtime-process-memory-stock", memGesture.ID)
+	}
+	memGesture.OnHoverAt(true, woxui.Rect{})
+	if hovered != "Peak 57.0 MB · Host alloc 1.5 GB" {
+		t.Fatalf("hovered memory tooltip = %q", hovered)
+	}
 }

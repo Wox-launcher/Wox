@@ -1,10 +1,13 @@
 package wasm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/metrics"
+	"sync/atomic"
 	"time"
 
 	"wox/plugin"
@@ -13,7 +16,7 @@ import (
 	"github.com/tetratelabs/wazero/api"
 )
 
-const maxABIPayloadBytes = 16 << 20 // 16 MiB
+const maxABIPayloadBytes = 32 << 20 // 32 MiB
 
 type guestEnvelope struct {
 	Method    string `json:"method"`
@@ -104,22 +107,74 @@ func (p *WasmPlugin) handleWoxAPI(callCtx context.Context, m api.Module, reqPtr,
 		pluginAPI = p.resolveAPI()
 	}
 
-	result, err := p.dispatchAPI(apiCtx, pluginAPI, req)
-	if err != nil {
+	if result, err := p.dispatchAPI(apiCtx, pluginAPI, req); err != nil {
 		resp.Error = err.Error()
 	} else {
 		resp.Result = result
 	}
+	if inst := plugin.GetPluginManager().GetPluginInstanceById(p.metadata.Id); inst != nil {
+		inst.RecordABITransfer(uint64(reqLen))
+	}
 	return p.writeHostAPIResponse(callCtx, m, resp)
 }
 
+func readProcessTotalAllocBytes() uint64 {
+	var sample [1]metrics.Sample
+	sample[0].Name = "/gc/heap/allocs:bytes"
+	metrics.Read(sample[:])
+	if sample[0].Value.Kind() == metrics.KindUint64 {
+		return sample[0].Value.Uint64()
+	}
+	return 0
+}
+
+var (
+	activeGuestCalls  atomic.Int32
+	guestOverlapEpoch atomic.Uint64
+)
+
+// beginExclusiveAllocWindow tracks whether a guest call ran without overlapping any other WASM
+// plugin call, so process-wide Go heap-alloc deltas are never blamed on a concurrent plugin.
+func beginExclusiveAllocWindow() func() (delta uint64, exclusive bool) {
+	enteredConcurrent := activeGuestCalls.Add(1) > 1
+	if enteredConcurrent {
+		guestOverlapEpoch.Add(1)
+	}
+	startEpoch := guestOverlapEpoch.Load()
+	beforeAlloc := readProcessTotalAllocBytes()
+	return func() (uint64, bool) {
+		afterAlloc := readProcessTotalAllocBytes()
+		remaining := activeGuestCalls.Add(-1)
+		exclusive := !enteredConcurrent && remaining == 0 && guestOverlapEpoch.Load() == startEpoch
+		if !exclusive || afterAlloc <= beforeAlloc {
+			return 0, exclusive
+		}
+		return afterAlloc - beforeAlloc, true
+	}
+}
+
 func (p *WasmPlugin) writeHostAPIResponse(ctx context.Context, m api.Module, resp hostAPIResponse) uint64 {
-	data, err := json.Marshal(resp)
-	if err != nil {
+	var buf bytes.Buffer
+	if ar, ok := resp.Result.(plugin.ReadNextArchiveEntryResult); ok {
+		extra := len(ar.Data) + len(ar.DataBase64)
+		if extra > 0 {
+			buf.Grow(extra + extra/8 + 256)
+		}
+	}
+	enc := json.NewEncoder(&buf)
+	// Disable HTML escaping so SVG/HTML payloads do not expand <, >, & into 6-byte \u00xx escapes.
+	enc.SetEscapeHTML(false)
+	var data []byte
+	if err := enc.Encode(resp); err != nil {
 		data, _ = json.Marshal(hostAPIResponse{Error: fmt.Sprintf("failed to marshal wox_api response: %v", err)})
+	} else {
+		data = bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 	}
 	if len(data) > maxABIPayloadBytes {
 		data, _ = json.Marshal(hostAPIResponse{Error: fmt.Sprintf("wox_api response exceeds %d bytes", maxABIPayloadBytes)})
+	}
+	if inst := plugin.GetPluginManager().GetPluginInstanceById(p.metadata.Id); inst != nil {
+		inst.RecordABITransfer(uint64(len(data)))
 	}
 	allocFn := p.fnAlloc
 	if allocFn == nil {
@@ -202,11 +257,32 @@ func (p *WasmPlugin) callGuest(ctx context.Context, method string, params any) (
 		api:       p.resolveAPI(),
 		enterWasm: time.Now(),
 	}
+	finishAllocWindow := beginExclusiveAllocWindow()
 	p.activeCall.Store(callState)
 	res, err := p.fnHandle.Call(runCtx, uint64(reqPtr), uint64(len(reqBytes)))
 	p.activeCall.Store(nil)
+	allocDelta, exclusiveAlloc := finishAllocWindow()
 	if !callState.inHostCall && !callState.enterWasm.IsZero() {
 		p.wasmCPUNanos.Add(time.Since(callState.enterWasm).Nanoseconds())
+	}
+	var resLen uint32
+	if err == nil && len(res) == 1 {
+		_, resLen = unpackPtrLen(res[0])
+	}
+	if inst := plugin.GetPluginManager().GetPluginInstanceById(p.metadata.Id); inst != nil {
+		if exclusiveAlloc && allocDelta > 0 {
+			inst.RecordHostAlloc(allocDelta)
+		}
+		inst.RecordABITransfer(uint64(len(reqBytes)) + uint64(resLen))
+	}
+	mem := p.recordPeakMemory()
+	const (
+		wasmLogStepBytes       = 32 << 20
+		hostAllocWarnThreshold = 64 << 20
+	)
+	prevLogged := p.loggedPeakMem.Load()
+	if (exclusiveAlloc && allocDelta >= hostAllocWarnThreshold) || (mem >= wasmLogStepBytes && mem >= prevLogged+wasmLogStepBytes && p.loggedPeakMem.CompareAndSwap(prevLogged, mem)) {
+		util.GetLogger().Info(ctx, fmt.Sprintf("wasm plugin %s (%s) resource spike: method=%s wasmMem=%.1fMB hostAllocDelta=%.1fMB", p.metadata.GetName(ctx), p.metadata.Id, method, float64(mem)/(1<<20), float64(allocDelta)/(1<<20)))
 	}
 
 	if err != nil {

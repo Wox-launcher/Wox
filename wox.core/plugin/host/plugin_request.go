@@ -167,6 +167,12 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"HttpFetch":                (*WebsocketHost).handleHttpFetch,
 	"HttpFetchBatch":           (*WebsocketHost).handleHttpFetchBatch,
 	"OpenURL":                  (*WebsocketHost).handleOpenURL,
+	"CreateAlarm":              (*WebsocketHost).handleCreateAlarm,
+	"ClearAlarm":               (*WebsocketHost).handleClearAlarm,
+	"ClearAllAlarms":           (*WebsocketHost).handleClearAllAlarms,
+	"GetAlarm":                 (*WebsocketHost).handleGetAlarm,
+	"ListAlarms":               (*WebsocketHost).handleListAlarms,
+	"PlaySound":                (*WebsocketHost).handlePlaySound,
 }
 
 func (w *WebsocketHost) handleMatchStrings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
@@ -202,4 +208,56 @@ func (w *WebsocketHost) handleOpenURL(ctx context.Context, instance *plugin.Inst
 		return nil, fmt.Errorf("failed to unmarshal OpenURL option: %w", err)
 	}
 	return instance.API.OpenURL(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleCreateAlarm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.CreateAlarmOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal CreateAlarm option: %w", err)
+	}
+	return instance.API.CreateAlarm(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleClearAlarm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.ClearAlarmOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal ClearAlarm option: %w", err)
+	}
+	return instance.API.ClearAlarm(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleClearAllAlarms(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.ClearAllAlarmsOption
+	if raw := request.Params["option"]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &option); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal ClearAllAlarms option: %w", err)
+		}
+	}
+	return instance.API.ClearAllAlarms(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleGetAlarm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.GetAlarmOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal GetAlarm option: %w", err)
+	}
+	return instance.API.GetAlarm(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleListAlarms(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.ListAlarmsOption
+	if raw := request.Params["option"]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &option); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal ListAlarms option: %w", err)
+		}
+	}
+	return instance.API.ListAlarms(ctx, option), nil
+}
+
+func (w *WebsocketHost) handlePlaySound(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.PlaySoundOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal PlaySound option: %w", err)
+	}
+	return instance.API.PlaySound(ctx, option), nil
 }

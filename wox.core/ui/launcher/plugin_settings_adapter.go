@@ -273,17 +273,35 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	keywordTable := c.formTables.formTableFieldProps(form.formFieldsSnapshot, callbacks, snapshot.palette, 0, keywordDefinition, innerWidth, 0)
 	keywordTable.Title = ""
 	keywordTable.Description = c.language.translate("i18n:ui_plugin_trigger_keywords_tip")
+	inactiveReason := pluginGlobalTriggerInactiveReason(c.language, plugin, form.values)
+	hasGlobalTrigger := false
 	for index := range keywordTable.Rows {
 		if len(keywordTable.Rows[index].Cells) > 0 && keywordTable.Rows[index].Cells[0].Text == "*" {
+			hasGlobalTrigger = true
 			keywordTable.Rows[index].Cells[0].Text = c.language.translate("i18n:ui_plugin_trigger_keyword_global")
+			if inactiveReason != "" {
+				keywordTable.Rows[index].Status = c.language.translate("i18n:ui_plugin_trigger_keyword_global_inactive")
+				keywordTable.Rows[index].Cells[0].Tooltip = inactiveReason
+			}
 		}
 	}
 	c.addPluginKeywordQueryTests(&keywordTable, plugin.ID, form.values["TriggerKeywords"], imageScale)
 	accent := snapshot.palette.Info
 	keywordField := pluginSettingFieldWithError(launcherview.FormTableField(keywordTable), form.fieldErrors[keywordDefinition.Value.Key], 0, snapshot.palette)
-	editor.Keywords = c.pluginDetailIntroFormProps(snapshot, imageScale, "", []woxwidget.Widget{
-		woxwidget.Keyed{Key: pluginSettingRowKey(0), Child: keywordField},
-	}, accent)
+	keywordRows := []woxwidget.Widget{woxwidget.Keyed{Key: pluginSettingRowKey(0), Child: keywordField}}
+	if hasGlobalTrigger && inactiveReason != "" {
+		// Explain the disabled global trigger next to the table, not only in a hover tooltip.
+		warning := snapshot.palette.Warning
+		notice := woxcomponent.WoxHintBox(woxcomponent.HintBoxProps{
+			Text: inactiveReason, Width: innerWidth, MaxLines: 4, Accent: warning, Theme: snapshot.palette,
+			Icon: c.imageForTint(settingNavIconSource("about"), &warning, physicalImageSize(16, imageScale)),
+		})
+		keywordRows = append(keywordRows, woxwidget.Keyed{Key: "plugin-global-trigger-inactive-notice", Child: woxwidget.Container{
+			Padding: woxwidget.Insets{Top: 8},
+			Child:   woxwidget.Semantics{AutomationID: "plugin-global-trigger-inactive-notice", Role: woxui.AccessibilityRoleText, Label: inactiveReason, Value: inactiveReason, Child: notice},
+		}})
+	}
+	editor.Keywords = c.pluginDetailIntroFormProps(snapshot, imageScale, "", keywordRows, accent)
 	editor.Keywords.SectionLabel = c.language.translate("i18n:ui_plugin_tab_trigger_keywords")
 	editor.Commands = c.pluginCommandsFormProps(snapshot, plugin, innerWidth, imageScale, true, true, pluginFormTriggerKeywords(plugin, form.values))
 	editor.Tools = c.pluginToolsFormProps(snapshot, plugin, innerWidth, imageScale)
@@ -294,6 +312,10 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 		built := make([]woxwidget.Widget, 0, len(definitions))
 		for index, definition := range definitions {
 			formIndex := firstIndex + index
+			if hasGlobalTrigger && definition.Value.Key == "wox.lifecycle.background" && plugin.Process != nil && plugin.Process.Mode != woxplugin.LifecycleBackground {
+				// Keyword edits are unsaved form state, so keep the process help in sync with them.
+				definition.Value.Tooltip = "i18n:ui_plugin_process_keep_resident_global_tooltip"
+			}
 			if snapshot.highlight == "plugin-setting:"+plugin.ID+"\x00"+definition.Value.Key {
 				keepVisibleKey = pluginSettingRowKey(formIndex)
 			}
@@ -371,6 +393,25 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	}
 	props.Editor = editor
 	return props
+}
+
+// pluginGlobalTriggerInactiveReason explains why a configured global trigger cannot run yet.
+// It returns an empty string when the trigger is usable or the plugin is not process-managed.
+func pluginGlobalTriggerInactiveReason(language *languageCatalog, plugin pluginSettingsPlugin, formValues map[string]string) string {
+	if plugin.Process == nil {
+		return ""
+	}
+	background := plugin.Process.Policy.Background
+	if raw, ok := formValues["wox.lifecycle.background"]; ok {
+		background = strings.EqualFold(strings.TrimSpace(raw), "true")
+	}
+	if background {
+		return ""
+	}
+	if plugin.Process.Mode == woxplugin.LifecycleBackground {
+		return language.translate("i18n:ui_plugin_trigger_keyword_global_inactive_background")
+	}
+	return language.translate("i18n:ui_plugin_trigger_keyword_global_inactive_keep_resident")
 }
 
 // pluginSettingFieldWithError attaches save errors to fields without their own error slot.
@@ -735,12 +776,16 @@ func pluginPrivacyAccessesWithPermissions(features []pluginFeature, permissions 
 				string(woxplugin.PluginCapabilityOSPermission),
 				string(woxplugin.PluginCapabilityWindow),
 				string(woxplugin.PluginCapabilityPluginTools),
-				string(woxplugin.PluginCapabilityOpenURL):
+				string(woxplugin.PluginCapabilityOpenURL),
+				string(woxplugin.PluginCapabilityAlarm),
+				string(woxplugin.PluginCapabilitySound),
+				string(woxplugin.PluginCapabilityFilesystemRead),
+				string(woxplugin.PluginCapabilityOpenFolder):
 				accessSet["cap:"+strings.ToLower(strings.TrimSpace(string(cap)))] = true
 			}
 		}
 	}
-	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm", "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url"}
+	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm", "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:alarm", "cap:sound", "cap:filesystem_read", "cap:open_folder"}
 	accesses := make([]string, 0, len(accessSet))
 	for _, access := range order {
 		if accessSet[access] {
@@ -774,7 +819,7 @@ func pluginPrivacyDescription(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url_desc")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm_desc")
-	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper":
+	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:sound", "cap:filesystem_read", "cap:open_folder":
 		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:") + "_desc")
 	default:
 		return ""
@@ -799,7 +844,7 @@ func pluginPrivacyTitle(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm")
-	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper":
+	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:sound", "cap:filesystem_read", "cap:open_folder":
 		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:"))
 	default:
 		return access

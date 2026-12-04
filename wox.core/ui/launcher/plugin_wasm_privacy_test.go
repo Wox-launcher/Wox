@@ -38,18 +38,26 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 	a.bindPluginSettings()
 	shieldImg := seedSandboxedShieldImage(a, 16)
 	a.language.translations = map[string]string{
-		"ui_plugin_tab_privacy":                       "Privacy",
-		"ui_plugin_sandboxed":                         "Sandboxed",
-		"ui_plugin_sandboxed_tooltip":                 "Runs in WASM sandbox",
-		"ui_plugin_privacy_sandboxed":                 "WebAssembly Sandbox",
-		"ui_plugin_privacy_sandboxed_desc":            "Isolated execution",
-		"ui_plugin_privacy_network":                   "Network access",
-		"ui_plugin_privacy_network_desc":              "Allowed to send HTTP requests through Wox only to:",
-		"ui_plugin_privacy_network_none_desc":         "No network access",
-		"ui_plugin_privacy_capability_clipboard":      "Clipboard",
-		"ui_plugin_privacy_capability_clipboard_desc": "Writes clipboard",
-		"ui_plugin_privacy_llm":                       "LLM",
-		"ui_plugin_privacy_llm_desc":                  "Uses LLM",
+		"ui_plugin_tab_privacy":                             "Privacy",
+		"ui_plugin_sandboxed":                               "Sandboxed",
+		"ui_plugin_sandboxed_tooltip":                       "Runs in WASM sandbox",
+		"ui_plugin_privacy_sandboxed":                       "WebAssembly Sandbox",
+		"ui_plugin_privacy_sandboxed_desc":                  "Isolated execution",
+		"ui_plugin_privacy_network":                         "Network access",
+		"ui_plugin_privacy_network_desc":                    "Allowed to send HTTP requests through Wox only to:",
+		"ui_plugin_privacy_network_none_desc":               "No network access",
+		"ui_plugin_privacy_capability_clipboard":            "Clipboard",
+		"ui_plugin_privacy_capability_clipboard_desc":       "Writes clipboard",
+		"ui_plugin_privacy_capability_alarm":                "Alarms",
+		"ui_plugin_privacy_capability_alarm_desc":           "Schedules alarms",
+		"ui_plugin_privacy_capability_sound":                "Play sounds",
+		"ui_plugin_privacy_capability_sound_desc":           "Plays packaged audio",
+		"ui_plugin_privacy_capability_filesystem_read":      "Read selected folders",
+		"ui_plugin_privacy_capability_filesystem_read_desc": "Reads configured folders",
+		"ui_plugin_privacy_capability_open_folder":          "Open selected folders",
+		"ui_plugin_privacy_capability_open_folder_desc":     "Opens configured folders",
+		"ui_plugin_privacy_llm":                             "LLM",
+		"ui_plugin_privacy_llm_desc":                        "Uses LLM",
 	}
 
 	wasmPlugin := pluginSettingsPlugin{
@@ -57,8 +65,14 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 		Name:    "Unsplash",
 		Runtime: "WASM",
 		Permissions: &plugin.MetadataPermissions{
-			Network:      []string{"api.unsplash.com", "images.unsplash.com"},
-			Capabilities: []plugin.PluginCapability{plugin.PluginCapabilityClipboard},
+			Network: []string{"api.unsplash.com", "images.unsplash.com"},
+			Capabilities: []plugin.PluginCapability{
+				plugin.PluginCapabilityClipboard,
+				plugin.PluginCapabilityAlarm,
+				plugin.PluginCapabilitySound,
+				plugin.PluginCapabilityFilesystemRead,
+				plugin.PluginCapabilityOpenFolder,
+			},
 		},
 	}
 
@@ -67,12 +81,16 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 	assert.Equal(t, "Sandboxed", storeDetail.SandboxedLabel)
 	assert.Equal(t, shieldImg, storeDetail.SandboxedIcon)
 	require.NotNil(t, storeDetail.Metadata)
-	require.Len(t, storeDetail.Metadata.Items, 3)
+	require.Len(t, storeDetail.Metadata.Items, 7)
 	assert.Equal(t, "WebAssembly Sandbox", storeDetail.Metadata.Items[0].Title)
 	assert.Equal(t, "Network access", storeDetail.Metadata.Items[1].Title)
 	assert.Equal(t, "Allowed to send HTTP requests through Wox only to:", storeDetail.Metadata.Items[1].Description)
 	assert.Equal(t, []string{"api.unsplash.com", "images.unsplash.com"}, storeDetail.Metadata.Items[1].Entries)
 	assert.Equal(t, "Clipboard", storeDetail.Metadata.Items[2].Title)
+	assert.Equal(t, "Alarms", storeDetail.Metadata.Items[3].Title)
+	assert.Equal(t, "Play sounds", storeDetail.Metadata.Items[4].Title)
+	assert.Equal(t, "Read selected folders", storeDetail.Metadata.Items[5].Title)
+	assert.Equal(t, "Open selected folders", storeDetail.Metadata.Items[6].Title)
 
 	pyPlugin := pluginSettingsPlugin{ID: "calc", Name: "Calc", Runtime: "PYTHON"}
 	pyDetail := a.pluginSettings.pluginStoreDetailProps(settingsSnapshot{}, pyPlugin, 600, 1)

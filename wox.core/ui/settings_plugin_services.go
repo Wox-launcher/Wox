@@ -215,7 +215,7 @@ func (s *CoreServices) UpdatePluginSettings(ctx context.Context, sessionID strin
 					break
 				}
 			}
-			result := instance.API.SetSetting(ctx, plugin.SetSettingOption{Key: key, Value: value, PlatformSpecific: isPlatformSpecific})
+			result := instance.API.SetSetting(plugin.WithTrustedSettingWrite(ctx), plugin.SetSettingOption{Key: key, Value: value, PlatformSpecific: isPlatformSpecific})
 			if !result.Success {
 				return &contract.PluginSettingUpdateError{Key: key, Err: fmt.Errorf("%s", result.ErrMsg)}
 			}

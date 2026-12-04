@@ -73,7 +73,14 @@ type processLifecycle struct {
 	nextRun                        time.Time
 	runningSchedule                bool
 	crashes                        []time.Time
-	retryAt                        time.Time
+	// Session-wide resource attribution counters; intentionally survive idle exit.
+	peakMemoryBytes   atomic.Uint64
+	hostAllocBytes    atomic.Uint64
+	abiTransferBytes  atomic.Uint64
+	abiPeakPayload    atomic.Uint64
+	sqliteRowsWritten atomic.Uint64
+	sqliteExecCalls   atomic.Uint64
+	retryAt           time.Time
 }
 
 func newProcessLifecycle(id string) *processLifecycle {

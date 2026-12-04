@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"wox/common"
@@ -509,5 +510,40 @@ func TestIsolatedPluginMemoryOwners(t *testing.T) {
 	rest := attributeDescendantsToOwners([]processmemory.DescendantProcess{detached}, owners)
 	if len(owners[0].helpers) != 1 || owners[0].helpers[0].processID != os.Getpid() || len(owners[1].helpers) != 0 {
 		t.Fatalf("incorrect attribution: owners=%v other=%v", owners, rest)
+	}
+}
+
+func TestEmbeddedPluginResultsReportRunningAndSleepingWasm(t *testing.T) {
+	results := embeddedPluginResults(context.Background(), memoryDiagnostics{
+		embeddedPlugins: []memoryEmbeddedPluginDiagnostics{
+			{
+				id:                "iconify",
+				name:              "Iconify",
+				running:           false,
+				peakBytes:         57 << 20,
+				hostAllocBytes:    512 << 20,
+				sqliteRowsWritten: 590805,
+			},
+			{
+				id:             "projects",
+				name:           "Git Projects",
+				running:        true,
+				memoryBytes:    6 << 20,
+				peakBytes:      8 << 20,
+				hostAllocBytes: 12 << 20,
+			},
+		},
+	})
+	if len(results) != 2 {
+		t.Fatalf("embeddedPluginResults = %d, want 2", len(results))
+	}
+	if results[0].Id != "memory.wasm.iconify" || results[0].Score != 57<<20 {
+		t.Fatalf("first result = %+v", results[0])
+	}
+	if !strings.Contains(results[0].SubTitle, "590805") {
+		t.Fatalf("sleeping wasm subtitle missing SQLite rows: %q", results[0].SubTitle)
+	}
+	if results[1].Id != "memory.wasm.projects" || !strings.Contains(results[1].SubTitle, "6.0 MB") {
+		t.Fatalf("running wasm result = %+v", results[1])
 	}
 }

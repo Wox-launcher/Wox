@@ -1,15 +1,22 @@
 use crate::api::{Context, WoxApi};
-use crate::types::{ActionContext, FormActionContext, MRUData, QueryResult, WoxViewPreviewEvent};
+use crate::types::{
+    ActionContext, DownloadStatus, FormActionContext, MRUData, QueryResult, WindowEvent,
+    WoxViewPreviewEvent,
+};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 pub type ActionHandler = Box<dyn Fn(&Context, &WoxApi, ActionContext) + Send + Sync>;
+/// Returns true to ask Core for another cooperative step after the download has completed.
+pub type DownloadProgressHandler = Box<dyn Fn(&Context, &WoxApi, DownloadStatus) -> bool + Send + Sync>;
 pub type FormActionHandler = Box<dyn Fn(&Context, &WoxApi, FormActionContext) + Send + Sync>;
 pub type UnloadHandler = Box<dyn Fn(&Context, &WoxApi) + Send + Sync>;
 pub type SettingChangedHandler = Box<dyn Fn(&Context, &WoxApi, String, String) + Send + Sync>;
 pub type MruRestoreHandler = Box<dyn Fn(&Context, &WoxApi, MRUData) -> Option<QueryResult> + Send + Sync>;
 pub type WoxViewEventHandler =
     Box<dyn Fn(&Context, &WoxApi, String, String, WoxViewPreviewEvent) + Send + Sync>;
+pub type WindowEventHandler = Box<dyn Fn(&Context, &WoxApi, WindowEvent) + Send + Sync>;
+pub type QueryLifecycleHandler = Box<dyn Fn(&Context, &WoxApi) + Send + Sync>;
 
 const MAX_RETAINED_QUERIES_PER_SESSION: usize = 32;
 
@@ -27,6 +34,10 @@ pub struct CallbackRegistry {
     setting_changed_handlers: HashMap<String, SettingChangedHandler>,
     mru_restore_handlers: HashMap<String, MruRestoreHandler>,
     wox_view_handlers: HashMap<String, WoxViewEventHandler>,
+    window_event_handlers: HashMap<String, WindowEventHandler>,
+    enter_query_handlers: HashMap<String, QueryLifecycleHandler>,
+    leave_query_handlers: HashMap<String, QueryLifecycleHandler>,
+    download_handlers: HashMap<String, DownloadProgressHandler>,
 }
 
 static REGISTRY: Mutex<Option<CallbackRegistry>> = Mutex::new(None);
@@ -227,4 +238,95 @@ pub fn release_wox_view_event(document_id: &str) {
     with_registry(|reg| {
         reg.wox_view_handlers.remove(document_id);
     });
+}
+
+pub fn register_window_event(callback_id: String, handler: WindowEventHandler) {
+    with_registry(|reg| {
+        reg.window_event_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn invoke_window_event(ctx: &Context, api: &WoxApi, callback_id: &str, event: WindowEvent) -> bool {
+    let handler = with_registry(|reg| reg.window_event_handlers.remove(callback_id));
+    if let Some(h) = handler {
+        h(ctx, api, event);
+        with_registry(|reg| {
+            reg.window_event_handlers
+                .entry(callback_id.to_string())
+                .or_insert(h);
+        });
+        true
+    } else {
+        false
+    }
+}
+
+pub fn release_window_event(callback_id: &str) {
+    with_registry(|reg| {
+        reg.window_event_handlers.remove(callback_id);
+    });
+}
+
+pub fn register_enter_query(callback_id: String, handler: QueryLifecycleHandler) {
+    with_registry(|reg| {
+        reg.enter_query_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn invoke_enter_query(ctx: &Context, api: &WoxApi, callback_id: &str) {
+    let handler = with_registry(|reg| reg.enter_query_handlers.remove(callback_id));
+    if let Some(h) = handler {
+        h(ctx, api);
+        register_enter_query(callback_id.to_string(), h);
+    }
+}
+
+pub fn register_leave_query(callback_id: String, handler: QueryLifecycleHandler) {
+    with_registry(|reg| {
+        reg.leave_query_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn invoke_leave_query(ctx: &Context, api: &WoxApi, callback_id: &str) {
+    let handler = with_registry(|reg| reg.leave_query_handlers.remove(callback_id));
+    if let Some(h) = handler {
+        h(ctx, api);
+        register_leave_query(callback_id.to_string(), h);
+    }
+}
+
+pub fn register_download_progress(callback_id: String, handler: DownloadProgressHandler) {
+    with_registry(|reg| {
+        reg.download_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn release_download_progress(callback_id: &str) {
+    with_registry(|reg| {
+        reg.download_handlers.remove(callback_id);
+    });
+}
+
+/// Runs the handler and keeps it registered until a terminal status is answered with `false`,
+/// so a completed download can be post-processed over several calls.
+pub fn invoke_download_progress(
+    ctx: &Context,
+    api: &WoxApi,
+    callback_id: &str,
+    status: DownloadStatus,
+) -> bool {
+    let handler = with_registry(|reg| reg.download_handlers.remove(callback_id));
+    let Some(h) = handler else {
+        return false;
+    };
+    let terminal = status.state.is_terminal();
+    let keep_going = h(ctx, api, status);
+    if !(terminal && !keep_going) {
+        with_registry(|reg| {
+            reg.download_handlers
+                .entry(callback_id.to_string())
+                .or_insert(h);
+        });
+    }
+    keep_going
 }

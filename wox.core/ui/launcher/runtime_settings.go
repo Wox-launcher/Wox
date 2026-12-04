@@ -246,6 +246,22 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		}
 		statusCode := string(s.State)
 		statusLabel := c.language.translate("i18n:ui_plugin_process_" + statusCode)
+		// Name the exact sustained resource instead of a generic "high usage" label.
+		if s.State == woxplugin.ProcessWarning && s.WarningKind != woxplugin.ProcessWarningNone {
+			statusLabel = c.language.translate("i18n:" + s.WarningKind.MessageKey())
+			cpuSeconds := int(woxplugin.ProcessHighCPUDuration.Seconds())
+			memorySeconds := int(woxplugin.ProcessHighMemoryDuration.Seconds())
+			var warningDetail string
+			switch s.WarningKind {
+			case woxplugin.ProcessWarningHighCPU:
+				warningDetail = fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_warning_high_cpu_detail"), woxplugin.ProcessHighCPUThresholdPct, cpuSeconds)
+			case woxplugin.ProcessWarningHighMemory:
+				warningDetail = fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_warning_high_memory_detail"), woxplugin.ProcessHighMemoryThresholdMB, memorySeconds)
+			case woxplugin.ProcessWarningHighCPUMemory:
+				warningDetail = fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_warning_high_cpu_memory_detail"), woxplugin.ProcessHighCPUThresholdPct, woxplugin.ProcessHighMemoryThresholdMB, cpuSeconds)
+			}
+			details = append([]string{warningDetail}, details...)
+		}
 		if item.Disabled {
 			statusCode = "disabled"
 			statusLabel = c.language.translate("i18n:ui_disabled")
@@ -260,6 +276,17 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 				pid = "WASM"
 			}
 		}
+		var memoryTooltipParts []string
+		if s.PeakBytes > 0 {
+			memoryTooltipParts = append(memoryTooltipParts, fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_memory_peak"), formatCompactBytes(s.PeakBytes)))
+		}
+		if s.HostActivity.HostAllocBytes > 0 {
+			memoryTooltipParts = append(memoryTooltipParts, fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_memory_host_alloc"), formatCompactBytes(s.HostActivity.HostAllocBytes)))
+		}
+		if s.HostActivity.SQLiteRowsWritten > 0 {
+			memoryTooltipParts = append(memoryTooltipParts, fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_memory_sqlite_rows"), s.HostActivity.SQLiteRowsWritten))
+		}
+		memoryTooltip := strings.Join(memoryTooltipParts, " · ")
 		showOnDemand := s.Policy.Background || s.Policy.Scheduled
 		var icon *woxui.Image
 		var sandboxedIcon *woxui.Image
@@ -285,6 +312,7 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 			StatusTooltip:    strings.Join(details, " · "),
 			Tags:             tags,
 			Memory:           memory,
+			MemoryTooltip:    memoryTooltip,
 			CPU:              cpu,
 			PID:              pid,
 			CanStop:          !busy && !item.Disabled && running,
@@ -302,6 +330,17 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		})
 	}
 	return rows
+}
+
+func formatCompactBytes(bytes uint64) string {
+	switch {
+	case bytes >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(bytes)/(1<<30))
+	case bytes >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(bytes)/(1<<20))
+	default:
+		return fmt.Sprintf("%.1f KB", float64(bytes)/(1<<10))
+	}
 }
 
 func formatProcessCountdown(seconds int) string {

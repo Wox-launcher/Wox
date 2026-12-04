@@ -237,3 +237,87 @@ func (StubAPI) AcquireKeepAlive(context.Context, plugin.AcquireKeepAliveOption) 
 func (StubAPI) ReleaseKeepAlive(context.Context, plugin.ReleaseKeepAliveOption) plugin.ReleaseKeepAliveResult {
 	return plugin.ReleaseKeepAliveResult{}
 }
+
+func (StubAPI) CreateAlarm(context.Context, plugin.CreateAlarmOption) plugin.CreateAlarmResult {
+	return plugin.CreateAlarmResult{}
+}
+
+func (StubAPI) ClearAlarm(context.Context, plugin.ClearAlarmOption) plugin.ClearAlarmResult {
+	return plugin.ClearAlarmResult{}
+}
+
+func (StubAPI) ClearAllAlarms(context.Context, plugin.ClearAllAlarmsOption) plugin.ClearAllAlarmsResult {
+	return plugin.ClearAllAlarmsResult{}
+}
+
+func (StubAPI) GetAlarm(context.Context, plugin.GetAlarmOption) plugin.GetAlarmResult {
+	return plugin.GetAlarmResult{}
+}
+
+func (StubAPI) ListAlarms(context.Context, plugin.ListAlarmsOption) plugin.ListAlarmsResult {
+	return plugin.ListAlarmsResult{}
+}
+
+func (StubAPI) PlaySound(context.Context, plugin.PlaySoundOption) plugin.PlaySoundResult {
+	return plugin.PlaySoundResult{}
+}
+
+func (StubAPI) ListDir(context.Context, plugin.ListDirOption) plugin.ListDirResult {
+	return plugin.ListDirResult{}
+}
+
+func (StubAPI) StatPath(context.Context, plugin.StatPathOption) plugin.StatPathResult {
+	return plugin.StatPathResult{}
+}
+
+func (StubAPI) ReadFile(context.Context, plugin.ReadFileOption) plugin.ReadFileResult {
+	return plugin.ReadFileResult{}
+}
+
+func (StubAPI) OpenFolder(context.Context, plugin.OpenFolderOption) plugin.OpenFolderResult {
+	return plugin.OpenFolderResult{}
+}
+
+func (StubAPI) DBExec(context.Context, plugin.DBExecOption) plugin.DBExecResult {
+	return plugin.DBExecResult{}
+}
+
+func (StubAPI) DBQuery(context.Context, plugin.DBQueryOption) plugin.DBQueryResult {
+	return plugin.DBQueryResult{}
+}
+
+func (StubAPI) DBDelete(context.Context, plugin.DBDeleteOption) plugin.DBDeleteResult {
+	return plugin.DBDeleteResult{}
+}
+
+func (StubAPI) DBRename(context.Context, plugin.DBRenameOption) plugin.DBRenameResult {
+	return plugin.DBRenameResult{}
+}
+
+func (StubAPI) StartDownload(context.Context, plugin.StartDownloadOption) plugin.StartDownloadResult {
+	return plugin.StartDownloadResult{}
+}
+
+func (StubAPI) GetDownloadStatus(context.Context, plugin.GetDownloadStatusOption) plugin.GetDownloadStatusResult {
+	return plugin.GetDownloadStatusResult{}
+}
+
+func (StubAPI) CancelDownload(context.Context, plugin.CancelDownloadOption) plugin.CancelDownloadResult {
+	return plugin.CancelDownloadResult{}
+}
+
+func (StubAPI) DeleteDownloadCache(context.Context, plugin.DeleteDownloadCacheOption) plugin.DeleteDownloadCacheResult {
+	return plugin.DeleteDownloadCacheResult{}
+}
+
+func (StubAPI) OpenArchive(context.Context, plugin.OpenArchiveOption) plugin.OpenArchiveResult {
+	return plugin.OpenArchiveResult{}
+}
+
+func (StubAPI) ReadNextArchiveEntry(context.Context, plugin.ReadNextArchiveEntryOption) plugin.ReadNextArchiveEntryResult {
+	return plugin.ReadNextArchiveEntryResult{}
+}
+
+func (StubAPI) CloseArchive(context.Context, plugin.CloseArchiveOption) plugin.CloseArchiveResult {
+	return plugin.CloseArchiveResult{}
+}

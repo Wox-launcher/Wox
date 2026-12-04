@@ -174,3 +174,35 @@ func TestDispatchAPIHandlesUnknownMethodAndStubAPI(t *testing.T) {
 	_, ok := res.(plugin.MatchStringsResult)
 	assert.True(t, ok)
 }
+
+func TestExclusiveAllocWindowDetectsConcurrentOverlap(t *testing.T) {
+	// 1. Solo call is exclusive.
+	endSolo := beginExclusiveAllocWindow()
+	_, exclusive := endSolo()
+	assert.True(t, exclusive)
+
+	// 2. Nested overlap: neither A nor B is exclusive.
+	endA := beginExclusiveAllocWindow()
+	endB := beginExclusiveAllocWindow()
+	deltaB, exB := endB()
+	deltaA, exA := endA()
+	assert.False(t, exB)
+	assert.Zero(t, deltaB)
+	assert.False(t, exA)
+	assert.Zero(t, deltaA)
+
+	// 3. Staggered overlap: A starts, B starts, A ends, B ends -> neither is exclusive.
+	endA2 := beginExclusiveAllocWindow()
+	endB2 := beginExclusiveAllocWindow()
+	deltaA2, exA2 := endA2()
+	deltaB2, exB2 := endB2()
+	assert.False(t, exA2)
+	assert.Zero(t, deltaA2)
+	assert.False(t, exB2)
+	assert.Zero(t, deltaB2)
+
+	// 4. Subsequent solo call recovers exclusive attribution cleanly.
+	endSoloAfter := beginExclusiveAllocWindow()
+	_, exclusiveAfter := endSoloAfter()
+	assert.True(t, exclusiveAfter)
+}

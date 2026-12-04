@@ -3,6 +3,7 @@ package wasm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"wox/common"
 	"wox/plugin"
@@ -65,6 +66,20 @@ var apiHandlers = map[string]apiHandler{
 	"GetOSPermissionStatus": handleGetOSPermissionStatus,
 	"RequestOSPermission":   handleRequestOSPermission,
 	"CreateWindow":          handleCreateWindow,
+	"WindowShow":            handleWindowOperation("WindowShow"),
+	"WindowHide":            handleWindowOperation("WindowHide"),
+	"WindowClose":           handleWindowOperation("WindowClose"),
+	"WindowGetBounds":       handleWindowOperation("WindowGetBounds"),
+	"WindowSetOptions":      handleWindowOperation("WindowSetOptions"),
+	"WindowContentSet":      handleWindowOperation("WindowContentSet"),
+	"WindowContentUpdate":   handleWindowOperation("WindowContentUpdate"),
+	"WindowContentCommand":  handleWindowOperation("WindowContentCommand"),
+	"CreateAlarm":           handleCreateAlarm,
+	"ClearAlarm":            handleClearAlarm,
+	"ClearAllAlarms":        handleClearAllAlarms,
+	"GetAlarm":              handleGetAlarm,
+	"ListAlarms":            handleListAlarms,
+	"PlaySound":             handlePlaySound,
 	"ListPluginTools":       handleListPluginTools,
 	"InvokePluginTool":      handleInvokePluginTool,
 	"GetDataFolder":         handleGetDataFolder,
@@ -72,6 +87,21 @@ var apiHandlers = map[string]apiHandler{
 	"ReadCache":             handleReadCache,
 	"WriteCache":            handleWriteCache,
 	"DeleteCache":           handleDeleteCache,
+	"ListDir":               handleListDir,
+	"StatPath":              handleStatPath,
+	"ReadFile":              handleReadFile,
+	"OpenFolder":            handleOpenFolder,
+	"DBExec":                handleDBExec,
+	"DBQuery":               handleDBQuery,
+	"DBDelete":              handleDBDelete,
+	"DBRename":              handleDBRename,
+	"StartDownload":         handleStartDownload,
+	"GetDownloadStatus":     handleGetDownloadStatus,
+	"CancelDownload":        handleCancelDownload,
+	"DeleteDownloadCache":   handleDeleteDownloadCache,
+	"OpenArchive":           handleOpenArchive,
+	"ReadNextArchiveEntry":  handleReadNextArchiveEntry,
+	"CloseArchive":          handleCloseArchive,
 
 	"AcquireKeepAlive": handleAcquireKeepAlive,
 	"ReleaseKeepAlive": handleReleaseKeepAlive,
@@ -432,12 +462,337 @@ func handleRequestOSPermission(_ *WasmPlugin, ctx context.Context, api plugin.AP
 	return api.RequestOSPermission(ctx, option), nil
 }
 
-func handleCreateWindow(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
-	var option plugin.CreateWindowOption
+func handleCreateWindow(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var payload struct {
+		plugin.CreateWindowOption
+		CallbackID string `json:"CallbackID"`
+	}
+	if err := unmarshalParams(raw, &payload); err != nil {
+		return nil, err
+	}
+	if payload.CallbackID != "" {
+		cbID := payload.CallbackID
+		payload.OnEvent = func(eventCtx context.Context, event plugin.WindowEvent) {
+			if p.closed.Load() {
+				return
+			}
+			_, _ = p.callGuest(eventCtx, "windowEvent", map[string]any{
+				"CallbackID": cbID,
+				"Event":      event,
+			})
+		}
+		// APIImpl.CreateWindow invokes Release synchronously on factory error while callGate is held,
+		// so dispatch the guest cleanup asynchronously to avoid re-entering callGate.
+		payload.Release = func() {
+			util.Go(util.NewTraceContext(), "release wasm window callback", func() {
+				if p.closed.Load() {
+					return
+				}
+				_, _ = p.callGuest(context.Background(), "windowEvent", map[string]any{
+					"CallbackID": cbID,
+					"Release":    true,
+				})
+			})
+		}
+	}
+	return api.CreateWindow(ctx, payload.CreateWindowOption), nil
+}
+
+func handleWindowOperation(method string) apiHandler {
+	return func(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+		var payload struct {
+			WindowID string          `json:"windowID"`
+			Option   json.RawMessage `json:"option"`
+		}
+		if err := unmarshalParams(raw, &payload); err != nil {
+			return nil, err
+		}
+		owner, ok := api.(interface {
+			PluginWindowByID(string) (*plugin.PluginWindow, bool)
+		})
+		if !ok {
+			return nil, errors.New("window API unavailable")
+		}
+		window, found := owner.PluginWindowByID(payload.WindowID)
+		if !found {
+			if method == "WindowClose" {
+				return plugin.WindowCloseResult{WindowResult: plugin.WindowResult{Success: true}}, nil
+			}
+			return plugin.WindowResult{ErrMsg: "window not found"}, nil
+		}
+		switch method {
+		case "WindowShow":
+			var o plugin.WindowShowOption
+			if err := unmarshalParams(payload.Option, &o); err != nil {
+				return nil, err
+			}
+			return window.Show(ctx, o), nil
+		case "WindowHide":
+			var o plugin.WindowHideOption
+			if err := unmarshalParams(payload.Option, &o); err != nil {
+				return nil, err
+			}
+			return window.Hide(ctx, o), nil
+		case "WindowClose":
+			var o plugin.WindowCloseOption
+			if err := unmarshalParams(payload.Option, &o); err != nil {
+				return nil, err
+			}
+			return window.Close(ctx, o), nil
+		case "WindowGetBounds":
+			var o plugin.WindowGetBoundsOption
+			if err := unmarshalParams(payload.Option, &o); err != nil {
+				return nil, err
+			}
+			return window.GetBounds(ctx, o), nil
+		case "WindowSetOptions":
+			var o plugin.WindowSetOptionsOption
+			if err := unmarshalParams(payload.Option, &o); err != nil {
+				return nil, err
+			}
+			return window.SetOptions(ctx, o), nil
+		case "WindowContentSet":
+			var o plugin.WindowContentSetOption
+			if err := unmarshalParams(payload.Option, &o); err != nil {
+				return nil, err
+			}
+			return window.Content.Set(ctx, o), nil
+		case "WindowContentUpdate":
+			var o plugin.WindowContentUpdateOption
+			if err := unmarshalParams(payload.Option, &o); err != nil {
+				return nil, err
+			}
+			return window.Content.Update(ctx, o), nil
+		case "WindowContentCommand":
+			var o plugin.WindowContentCommandOption
+			if err := unmarshalParams(payload.Option, &o); err != nil {
+				return nil, err
+			}
+			return window.Content.Command(ctx, o), nil
+		}
+		return nil, fmt.Errorf("unknown window operation %q", method)
+	}
+}
+
+func handleCreateAlarm(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.CreateAlarmOption
 	if err := unmarshalParams(raw, &option); err != nil {
 		return nil, err
 	}
-	return api.CreateWindow(ctx, option), nil
+	return api.CreateAlarm(ctx, option), nil
+}
+
+func handleClearAlarm(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ClearAlarmOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ClearAlarm(ctx, option), nil
+}
+
+func handleClearAllAlarms(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ClearAllAlarmsOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ClearAllAlarms(ctx, option), nil
+}
+
+func handleGetAlarm(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.GetAlarmOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.GetAlarm(ctx, option), nil
+}
+
+func handleListAlarms(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ListAlarmsOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ListAlarms(ctx, option), nil
+}
+
+func handlePlaySound(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.PlaySoundOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.PlaySound(ctx, option), nil
+}
+
+func handleListDir(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ListDirOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ListDir(ctx, option), nil
+}
+
+func handleStatPath(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.StatPathOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.StatPath(ctx, option), nil
+}
+
+func handleReadFile(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ReadFileOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ReadFile(ctx, option), nil
+}
+
+func handleOpenFolder(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.OpenFolderOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.OpenFolder(ctx, option), nil
+}
+
+func handleDBExec(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.DBExecOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.DBExec(ctx, option), nil
+}
+
+func handleDBQuery(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.DBQueryOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.DBQuery(ctx, option), nil
+}
+
+func handleDBDelete(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.DBDeleteOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.DBDelete(ctx, option), nil
+}
+
+func handleDBRename(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.DBRenameOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.DBRename(ctx, option), nil
+}
+
+// handleStartDownload wires the optional guest progress callback to the download job.
+func handleStartDownload(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var params struct {
+		plugin.StartDownloadOption
+		CallbackID string `json:"CallbackID"`
+	}
+	if err := unmarshalParams(raw, &params); err != nil {
+		return nil, err
+	}
+	option := params.StartDownloadOption
+	if params.CallbackID != "" {
+		callbackID := params.CallbackID
+		option.OnProgress = func(cbCtx context.Context, status plugin.DownloadStatus) bool {
+			return p.invokeDownloadProgress(cbCtx, callbackID, status)
+		}
+	}
+	return api.StartDownload(ctx, option), nil
+}
+
+func handleGetDownloadStatus(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.GetDownloadStatusOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.GetDownloadStatus(ctx, option), nil
+}
+
+func handleCancelDownload(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.CancelDownloadOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.CancelDownload(ctx, option), nil
+}
+
+func handleDeleteDownloadCache(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.DeleteDownloadCacheOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.DeleteDownloadCache(ctx, option), nil
+}
+
+func handleOpenArchive(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.OpenArchiveOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.OpenArchive(ctx, option), nil
+}
+
+func handleReadNextArchiveEntry(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option struct {
+		plugin.ReadNextArchiveEntryOption
+		RawBuffer bool `json:"RawBuffer,omitempty"`
+	}
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	if option.RawBuffer && !option.Binary {
+		if apiImpl, ok := api.(*plugin.APIImpl); ok {
+			meta, rawBytes := apiImpl.ReadNextArchiveEntryRaw(ctx, option.ReadNextArchiveEntryOption)
+			if !meta.Success || meta.EOF || len(rawBytes) == 0 {
+				return meta, nil
+			}
+			if len(rawBytes) > maxABIPayloadBytes {
+				return plugin.ReadNextArchiveEntryResult{ErrMsg: fmt.Sprintf("archive entry exceeds %d bytes", maxABIPayloadBytes)}, nil
+			}
+			ptr, err := p.guestAlloc(ctx, uint32(len(rawBytes)))
+			if err != nil {
+				return plugin.ReadNextArchiveEntryResult{ErrMsg: err.Error()}, nil
+			}
+			if !p.mod.Memory().Write(ptr, rawBytes) {
+				p.guestFree(context.Background(), ptr, uint32(len(rawBytes)))
+				return plugin.ReadNextArchiveEntryResult{ErrMsg: "failed to write archive entry into wasm memory"}, nil
+			}
+			if inst := plugin.GetPluginManager().GetPluginInstanceById(p.metadata.Id); inst != nil {
+				inst.RecordABITransfer(uint64(len(rawBytes)))
+			}
+			return struct {
+				Success   bool   `json:"Success"`
+				EOF       bool   `json:"EOF,omitempty"`
+				Name      string `json:"Name,omitempty"`
+				Size      int64  `json:"Size,omitempty"`
+				Truncated bool   `json:"Truncated,omitempty"`
+				ErrMsg    string `json:"ErrMsg,omitempty"`
+				RawPtr    uint32 `json:"RawPtr,omitempty"`
+				RawLen    uint32 `json:"RawLen,omitempty"`
+			}{
+				Success:   meta.Success,
+				Name:      meta.Name,
+				Size:      meta.Size,
+				Truncated: meta.Truncated,
+				RawPtr:    ptr,
+				RawLen:    uint32(len(rawBytes)),
+			}, nil
+		}
+	}
+	return api.ReadNextArchiveEntry(ctx, option.ReadNextArchiveEntryOption), nil
+}
+
+func handleCloseArchive(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.CloseArchiveOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.CloseArchive(ctx, option), nil
 }
 
 func handleListPluginTools(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {

@@ -1,25 +1,31 @@
 package plugin
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
+	"wox/setting/definition"
 )
 
 // PluginCapability names a sensitive Core capability that sandboxed plugins must declare.
 type PluginCapability string
 
 const (
-	PluginCapabilityClipboard    PluginCapability = "clipboard"
-	PluginCapabilityScreenshot   PluginCapability = "screenshot"
-	PluginCapabilityAI           PluginCapability = "ai"
-	PluginCapabilityQueryEnv     PluginCapability = "query_env"
-	PluginCapabilityOSPermission PluginCapability = "os_permission"
-	PluginCapabilityWindow       PluginCapability = "window"
-	PluginCapabilityPluginTools  PluginCapability = "plugin_tools"
-	PluginCapabilityOpenURL      PluginCapability = "open_url"
+	PluginCapabilityClipboard      PluginCapability = "clipboard"
+	PluginCapabilityScreenshot     PluginCapability = "screenshot"
+	PluginCapabilityAI             PluginCapability = "ai"
+	PluginCapabilityQueryEnv       PluginCapability = "query_env"
+	PluginCapabilityOSPermission   PluginCapability = "os_permission"
+	PluginCapabilityWindow         PluginCapability = "window"
+	PluginCapabilityPluginTools    PluginCapability = "plugin_tools"
+	PluginCapabilityOpenURL        PluginCapability = "open_url"
+	PluginCapabilityAlarm          PluginCapability = "alarm"
+	PluginCapabilitySound          PluginCapability = "sound"
+	PluginCapabilityFilesystemRead PluginCapability = "filesystem_read"
+	PluginCapabilityOpenFolder     PluginCapability = "open_folder"
 )
 
 // MetadataPermissions is the hard permission declaration in plugin.json.
@@ -162,6 +168,61 @@ func (i *Instance) HasCapability(capability PluginCapability) bool {
 		return i.Metadata.IsSupportFeature(MetadataFeatureAI)
 	case PluginCapabilityQueryEnv:
 		return i.Metadata.IsSupportFeature(MetadataFeatureQueryEnv)
+	}
+	return false
+}
+
+type trustedSettingWriteContextKey struct{}
+
+// WithTrustedSettingWrite marks a context as originating from Wox's own Settings UI so
+// user-controlled dirPath settings can be persisted for sandboxed plugins.
+func WithTrustedSettingWrite(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, trustedSettingWriteContextKey{}, true)
+}
+
+func isTrustedSettingWrite(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	trusted, _ := ctx.Value(trustedSettingWriteContextKey{}).(bool)
+	return trusted
+}
+
+// isDirPathSettingKey reports whether key (or its platform-suffixed variant) targets a dirPath setting
+// or a table setting containing any dirPath column.
+func (m *Metadata) isDirPathSettingKey(key string) bool {
+	if m == nil {
+		return false
+	}
+	baseKey := key
+	if idx := strings.IndexByte(key, '@'); idx >= 0 {
+		baseKey = key[:idx]
+	}
+	for _, def := range m.SettingDefinitions {
+		if def.Value == nil {
+			continue
+		}
+		defKey := def.Value.GetKey()
+		if defKey != key && defKey != baseKey {
+			continue
+		}
+		switch def.Type {
+		case definition.PluginSettingDefinitionTypeDirPath:
+			return true
+		case definition.PluginSettingDefinitionTypeTable:
+			table, ok := def.Value.(*definition.PluginSettingValueTable)
+			if !ok {
+				continue
+			}
+			for _, col := range table.Columns {
+				if col.Type == definition.PluginSettingValueTableColumnTypeDirPath {
+					return true
+				}
+			}
+		}
 	}
 	return false
 }

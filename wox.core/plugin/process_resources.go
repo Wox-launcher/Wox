@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"wox/common"
@@ -28,13 +29,60 @@ const (
 	ProcessSuspended  ProcessState = "suspended"
 )
 
+// Sustained-usage thresholds for ProcessWarning. A value must stay above its threshold for the whole
+// duration; dropping below it once resets the timer, so short spikes never raise a warning.
+const (
+	ProcessHighMemoryThresholdMB = 500
+	ProcessHighMemoryBytes       = uint64(ProcessHighMemoryThresholdMB) << 20
+	ProcessHighMemoryDuration    = 60 * time.Second
+	ProcessHighCPUThresholdPct   = 80
+	ProcessHighCPUDuration       = 60 * time.Second
+)
+
+// ProcessWarningKind identifies which sustained resource threshold triggered ProcessWarning.
+type ProcessWarningKind string
+
+const (
+	ProcessWarningNone          ProcessWarningKind = ""
+	ProcessWarningHighCPU       ProcessWarningKind = "high_cpu"
+	ProcessWarningHighMemory    ProcessWarningKind = "high_memory"
+	ProcessWarningHighCPUMemory ProcessWarningKind = "high_cpu_memory"
+)
+
+// MessageKey returns the Wox i18n key that names this warning kind.
+func (k ProcessWarningKind) MessageKey() string {
+	switch k {
+	case ProcessWarningHighCPU:
+		return "ui_plugin_process_warning_high_cpu"
+	case ProcessWarningHighMemory:
+		return "ui_plugin_process_warning_high_memory"
+	case ProcessWarningHighCPUMemory:
+		return "ui_plugin_process_warning_high_cpu_memory"
+	default:
+		return "ui_plugin_process_warning"
+	}
+}
+
+// HostActivityStats summarizes cumulative host-side work attributed to this plugin during the
+// current Wox session, surviving idle exit so developers can trace host heap or SQLite growth.
+type HostActivityStats struct {
+	HostAllocBytes    uint64
+	ABITransferBytes  uint64
+	ABIPeakPayload    uint64
+	SQLiteRowsWritten uint64
+	SQLiteExecCalls   uint64
+	SQLiteOpenDBs     int
+}
+
 type ProcessSnapshot struct {
 	Mode                   LifecycleMode
 	Reason                 string
 	State                  ProcessState
+	WarningKind            ProcessWarningKind
 	PID                    int
 	MemoryBytes, PeakBytes uint64
 	CPUPercent             float64
+	HostActivity           HostActivityStats
 	Children               []processmemory.DescendantProcess
 	Reasons                []string
 	PinReasons             []ProcessPinReason
@@ -57,10 +105,12 @@ func (s ProcessSnapshot) IsRunning() bool {
 }
 
 type processSample struct {
-	snapshot  ProcessSnapshot
-	sampled   time.Time
-	cpu       map[int]time.Duration
-	highSince time.Time
+	snapshot ProcessSnapshot
+	sampled  time.Time
+	cpu      map[int]time.Duration
+	// Each dimension tracks when it first went (and stayed) above its threshold.
+	highCPUSince    time.Time
+	highMemorySince time.Time
 	// inProcess samples have no PID, so generation and host identity tell instances apart.
 	inProcess bool
 	host      Host
@@ -109,25 +159,55 @@ func (i *Instance) sampleResources(ctx context.Context, now time.Time) {
 		}
 	}
 	s.PeakBytes = s.MemoryBytes
+	i.RecordPeakMemory(s.MemoryBytes)
 	if prev != nil {
 		s.PeakBytes = max(s.PeakBytes, prev.snapshot.PeakBytes)
 		if prev.snapshot.PID == pid && now.After(prev.sampled) {
 			s.CPUPercent = float64(elapsedCPU) * 100 / float64(now.Sub(prev.sampled))
 		}
 	}
-	if prev != nil && s.CPUPercent > 50 {
-		sample.highSince = prev.sampled
-		if prev != nil && prev.snapshot.PID == pid && !prev.highSince.IsZero() {
-			sample.highSince = prev.highSince
+	alertKey := evaluateResourceWarning(prev, prev != nil && prev.snapshot.PID == pid, now, sample)
+	p.sample.Store(sample)
+	if alertKey != "" {
+		i.processAlert(ctx, alertKey)
+	}
+}
+
+// evaluateResourceWarning updates the sustained-usage timers and warning kind of sample from the
+// previous sample of the same process. It returns the alert i18n key only when a dimension newly
+// enters warning, so steady state and de-escalation never repeat the alert.
+func evaluateResourceWarning(prev *processSample, same bool, now time.Time, sample *processSample) string {
+	s := &sample.snapshot
+	if same && s.CPUPercent > ProcessHighCPUThresholdPct {
+		sample.highCPUSince = prev.sampled
+		if !prev.highCPUSince.IsZero() {
+			sample.highCPUSince = prev.highCPUSince
 		}
 	}
-	if s.MemoryBytes > 250<<20 || (!sample.highSince.IsZero() && now.Sub(sample.highSince) >= 30*time.Second) {
-		s.State = ProcessWarning
+	if s.MemoryBytes > ProcessHighMemoryBytes {
+		sample.highMemorySince = now
+		if same && !prev.highMemorySince.IsZero() {
+			sample.highMemorySince = prev.highMemorySince
+		}
 	}
-	p.sample.Store(sample)
-	if s.State == ProcessWarning && (prev == nil || prev.snapshot.State != ProcessWarning || prev.snapshot.PID != pid) {
-		i.processAlert(ctx, "ui_plugin_process_warning")
+	highCPU := !sample.highCPUSince.IsZero() && now.Sub(sample.highCPUSince) >= ProcessHighCPUDuration
+	highMemory := !sample.highMemorySince.IsZero() && now.Sub(sample.highMemorySince) >= ProcessHighMemoryDuration
+	switch {
+	case highCPU && highMemory:
+		s.State, s.WarningKind = ProcessWarning, ProcessWarningHighCPUMemory
+	case highCPU:
+		s.State, s.WarningKind = ProcessWarning, ProcessWarningHighCPU
+	case highMemory:
+		s.State, s.WarningKind = ProcessWarning, ProcessWarningHighMemory
+	default:
+		return ""
 	}
+	prevCPU := same && (prev.snapshot.WarningKind == ProcessWarningHighCPU || prev.snapshot.WarningKind == ProcessWarningHighCPUMemory)
+	prevMemory := same && (prev.snapshot.WarningKind == ProcessWarningHighMemory || prev.snapshot.WarningKind == ProcessWarningHighCPUMemory)
+	if (highCPU && !prevCPU) || (highMemory && !prevMemory) {
+		return s.WarningKind.MessageKey()
+	}
+	return ""
 }
 
 // sampleInProcessResources applies the same memory and sustained-CPU warnings to embedded
@@ -139,6 +219,7 @@ func (i *Instance) sampleInProcessResources(ctx context.Context, now time.Time, 
 	s := &sample.snapshot
 	s.MemoryBytes = embedded.InProcessMemoryBytes()
 	s.PeakBytes = s.MemoryBytes
+	i.RecordPeakMemory(s.MemoryBytes)
 	same := prev != nil && prev.inProcess && prev.host == host
 	if same {
 		s.PeakBytes = max(s.PeakBytes, prev.snapshot.PeakBytes)
@@ -146,18 +227,71 @@ func (i *Instance) sampleInProcessResources(ctx context.Context, now time.Time, 
 			s.CPUPercent = float64(sample.cpuTotal-prev.cpuTotal) * 100 / float64(now.Sub(prev.sampled))
 		}
 	}
-	if same && s.CPUPercent > 50 {
-		sample.highSince = prev.sampled
-		if !prev.highSince.IsZero() {
-			sample.highSince = prev.highSince
+	alertKey := evaluateResourceWarning(prev, same, now, sample)
+	p.sample.Store(sample)
+	if alertKey != "" {
+		i.processAlert(ctx, alertKey)
+	}
+}
+
+func recordAtomicMax(target *atomic.Uint64, value uint64) {
+	for {
+		current := target.Load()
+		if value <= current || target.CompareAndSwap(current, value) {
+			return
 		}
 	}
-	if s.MemoryBytes > 250<<20 || (!sample.highSince.IsZero() && now.Sub(sample.highSince) >= 30*time.Second) {
-		s.State = ProcessWarning
+}
+
+// RecordPeakMemory updates the session-wide high-water mark for this plugin's reported memory.
+func (i *Instance) RecordPeakMemory(bytes uint64) {
+	if i == nil || i.process == nil || bytes == 0 {
+		return
 	}
-	p.sample.Store(sample)
-	if s.State == ProcessWarning && (!same || prev.snapshot.State != ProcessWarning) {
-		i.processAlert(ctx, "ui_plugin_process_warning")
+	recordAtomicMax(&i.process.peakMemoryBytes, bytes)
+}
+
+// RecordHostAlloc attributes Go heap allocations observed during a host-managed plugin call.
+func (i *Instance) RecordHostAlloc(bytes uint64) {
+	if i == nil || i.process == nil || bytes == 0 {
+		return
+	}
+	i.process.hostAllocBytes.Add(bytes)
+}
+
+// RecordABITransfer records bytes marshaled across the plugin ABI and tracks the largest payload.
+func (i *Instance) RecordABITransfer(bytes uint64) {
+	if i == nil || i.process == nil || bytes == 0 {
+		return
+	}
+	i.process.abiTransferBytes.Add(bytes)
+	recordAtomicMax(&i.process.abiPeakPayload, bytes)
+}
+
+// RecordSQLiteWrite records committed SQLite write operations and total rows written by this plugin.
+func (i *Instance) RecordSQLiteWrite(rows uint64) {
+	if i == nil || i.process == nil {
+		return
+	}
+	i.process.sqliteExecCalls.Add(1)
+	if rows > 0 {
+		i.process.sqliteRowsWritten.Add(rows)
+	}
+}
+
+// HostActivityStats returns session-wide host resource attribution for this plugin.
+func (i *Instance) HostActivityStats() HostActivityStats {
+	if i == nil || i.process == nil {
+		return HostActivityStats{}
+	}
+	p := i.process
+	return HostActivityStats{
+		HostAllocBytes:    p.hostAllocBytes.Load(),
+		ABITransferBytes:  p.abiTransferBytes.Load(),
+		ABIPeakPayload:    p.abiPeakPayload.Load(),
+		SQLiteRowsWritten: p.sqliteRowsWritten.Load(),
+		SQLiteExecCalls:   p.sqliteExecCalls.Load(),
+		SQLiteOpenDBs:     CountPluginDBs(i.Metadata.Id),
 	}
 }
 
@@ -167,7 +301,13 @@ func (i *Instance) ProcessStatus() *ProcessSnapshot {
 		return nil
 	}
 	p := i.process
-	s := ProcessSnapshot{State: ProcessSleeping, Policy: p.policy.Get(), PID: hostPID(i.Host)}
+	s := ProcessSnapshot{
+		State:        ProcessSleeping,
+		Policy:       p.policy.Get(),
+		PID:          hostPID(i.Host),
+		PeakBytes:    p.peakMemoryBytes.Load(),
+		HostActivity: i.HostActivityStats(),
+	}
 	s.Mode = LifecycleOnDemand
 	if d := i.Metadata.Lifecycle; d != nil {
 		s.Mode = d.Mode
@@ -182,16 +322,18 @@ func (i *Instance) ProcessStatus() *ProcessSnapshot {
 		}
 	}
 	if sample := p.sample.Load(); sample != nil {
-		s.PeakBytes = sample.snapshot.PeakBytes
+		s.PeakBytes = max(s.PeakBytes, sample.snapshot.PeakBytes)
 		if embeddedRunning && sample.inProcess && sample.host == i.Host.(*dedicatedHost).current() {
 			s.MemoryBytes = sample.snapshot.MemoryBytes
 			s.CPUPercent = sample.snapshot.CPUPercent
 			s.State = sample.snapshot.State
+			s.WarningKind = sample.snapshot.WarningKind
 		} else if s.PID > 0 && s.PID == sample.snapshot.PID {
 			s.MemoryBytes = sample.snapshot.MemoryBytes
 			s.CPUPercent = sample.snapshot.CPUPercent
 			s.Children = slices.Clone(sample.snapshot.Children)
 			s.State = sample.snapshot.State
+			s.WarningKind = sample.snapshot.WarningKind
 		}
 	}
 	// Populate live footprint immediately after an embedded runtime wakes, before the 5s watchdog sample tick.

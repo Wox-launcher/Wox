@@ -19,6 +19,10 @@ pub trait WoxPlugin: Default + 'static {
         Ok(())
     }
 
+    fn on_alarm(&mut self, _ctx: &Context, _api: &WoxApi, _alarm: PluginAlarm) -> PluginResult<()> {
+        Ok(())
+    }
+
     fn on_manifest_tool(
         &mut self,
         _ctx: &Context,
@@ -194,5 +198,160 @@ mod tests {
             serde_json::from_str(r#"{"Success":true,"Found":true,"Data":"ok"}"#).unwrap();
         assert!(decoded_read.success && decoded_read.found);
         assert_eq!(decoded_read.data, "ok");
+    }
+
+    #[test]
+    fn alarm_sound_and_window_types_round_trip_serde() {
+        let alarm_opt = CreateAlarmOption::at("timer:1", 1_700_000_000_000)
+            .with_data("tea")
+            .persist_across_sessions(true);
+        let alarm_json = serde_json::to_string(&alarm_opt).unwrap();
+        assert!(alarm_json.contains("\"Name\":\"timer:1\""));
+        assert!(alarm_json.contains("\"WhenUnixMs\":1700000000000"));
+        assert!(alarm_json.contains("\"PersistAcrossSessions\":true"));
+
+        let sound_json = serde_json::to_string(&PlaySoundOption::new("sounds/chime.wav")).unwrap();
+        assert!(sound_json.contains("\"Path\":\"sounds/chime.wav\""));
+
+        let win_opt = CreateWindowOption {
+            content: WindowContent::wox_view(r#"{"version":1}"#),
+            window: WindowOptions {
+                width: Some(128.0),
+                height: Some(76.0),
+                topmost: Some(true),
+                ..Default::default()
+            },
+        };
+        let win_json = serde_json::to_string(&win_opt).unwrap();
+        assert!(win_json.contains("\"Type\":\"woxview\""));
+        assert!(win_json.contains("\"Topmost\":true"));
+
+        let ctx = Context::new("sess-w", "q-w");
+        let api = WoxApi;
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen_clone = seen.clone();
+        callback::register_window_event(
+            "win_cb_1".to_string(),
+            Box::new(move |_, _, ev| {
+                if ev.event_type == WindowEventType::Closed {
+                    seen_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }),
+        );
+        assert!(callback::invoke_window_event(
+            &ctx,
+            &api,
+            "win_cb_1",
+            WindowEvent {
+                event_type: WindowEventType::Closed,
+                window_id: "w1".to_string(),
+                ..Default::default()
+            }
+        ));
+        assert!(seen.load(std::sync::atomic::Ordering::SeqCst));
+        callback::release_window_event("win_cb_1");
+        assert!(!callback::invoke_window_event(
+            &ctx,
+            &api,
+            "win_cb_1",
+            WindowEvent::default()
+        ));
+    }
+
+    #[test]
+    fn storage_types_round_trip_serde() {
+        let batch = DbExecOption::batch(
+            "icons",
+            vec![DbStatement::new(
+                "INSERT INTO t VALUES (?, ?)",
+                vec![serde_json::json!(1), serde_json::json!("a")],
+            )],
+        );
+        let json = serde_json::to_string(&batch).unwrap();
+        assert!(json.contains("\"Database\":\"icons\""));
+        assert!(json.contains("\"SQL\":\"INSERT INTO t VALUES (?, ?)\""));
+        assert!(!json.contains("\"Args\":[]"));
+
+        let rows: DbQueryResult = serde_json::from_str(
+            r#"{"Success":true,"Columns":["a"],"Rows":[[1,"x",null]],"Truncated":false}"#,
+        )
+        .unwrap();
+        assert_eq!(rows.rows[0][1], "x");
+        let empty: DbQueryResult = serde_json::from_str(r#"{"Success":true,"Rows":null}"#).unwrap();
+        assert!(empty.rows.is_empty());
+
+        let start = StartDownloadOption::new("job", "https://example.com/a.tgz", "a.tgz")
+            .fallback_url("https://mirror.example.com/a.tgz")
+            .integrity("sha512-abc");
+        let start_json = serde_json::to_string(&start).unwrap();
+        assert!(start_json.contains("\"ID\":\"job\""));
+        assert!(start_json.contains("\"FallbackURLs\":[\"https://mirror.example.com/a.tgz\"]"));
+
+        let status: DownloadStatus = serde_json::from_str(
+            r#"{"ID":"job","State":"completed","BytesDone":5,"BytesTotal":5,"CacheKey":"a.tgz"}"#,
+        )
+        .unwrap();
+        assert!(status.state.is_terminal());
+        let future: DownloadStatus = serde_json::from_str(r#"{"State":"future_state"}"#).unwrap();
+        assert_eq!(future.state, DownloadState::Unknown);
+
+        let entry: ReadNextArchiveEntryResult =
+            serde_json::from_str(r#"{"Success":true,"EOF":true}"#).unwrap();
+        assert!(entry.eof);
+    }
+
+    #[test]
+    fn download_callback_stays_registered_until_terminal_step_finishes() {
+        let ctx = Context::new("s", "q");
+        let api = WoxApi;
+        let steps = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = steps.clone();
+        callback::register_download_progress(
+            "dl_test".to_string(),
+            Box::new(move |_, _, status| {
+                if status.state != DownloadState::Completed {
+                    return false;
+                }
+                // Ask for three post-processing steps, then finish.
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2
+            }),
+        );
+        let mut downloading = DownloadStatus::default();
+        downloading.state = DownloadState::Downloading;
+        assert!(!callback::invoke_download_progress(&ctx, &api, "dl_test", downloading));
+
+        let mut done = DownloadStatus::default();
+        done.state = DownloadState::Completed;
+        assert!(callback::invoke_download_progress(&ctx, &api, "dl_test", done.clone()));
+        assert!(callback::invoke_download_progress(&ctx, &api, "dl_test", done.clone()));
+        // The third step answers false, which releases the handler.
+        assert!(!callback::invoke_download_progress(&ctx, &api, "dl_test", done.clone()));
+        assert!(!callback::invoke_download_progress(&ctx, &api, "dl_test", done));
+        assert_eq!(steps.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn fs_and_open_folder_types_roundtrip() {
+        let list_opt = ListDirOption::new("/tmp/projects");
+        let list_json = serde_json::to_string(&list_opt).unwrap();
+        assert!(list_json.contains("\"Path\":\"/tmp/projects\""));
+
+        let stat_res: StatPathResult =
+            serde_json::from_str(r#"{"Success":true,"Exists":true,"Path":"/tmp/projects","IsDir":true,"ModTimeUnix":1700000000}"#).unwrap();
+        assert!(stat_res.success);
+        assert!(stat_res.exists);
+        assert!(stat_res.is_dir);
+        assert_eq!(stat_res.mod_time_unix, 1700000000);
+
+        let read_opt = ReadFileOption::new("/tmp/projects/a/.git/logs/HEAD")
+            .with_tail_bytes(8192)
+            .binary(false);
+        let read_json = serde_json::to_string(&read_opt).unwrap();
+        assert!(read_json.contains("\"TailBytes\":8192"));
+        assert!(!read_json.contains("MaxBytes"));
+
+        let open_opt = OpenFolderOption::with_app("/tmp/projects/a", "vscode");
+        let open_json = serde_json::to_string(&open_opt).unwrap();
+        assert!(open_json.contains("\"App\":\"vscode\""));
     }
 }

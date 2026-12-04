@@ -248,3 +248,12 @@ func (w *WebsocketPlugin) RunScheduled(ctx context.Context, handler string) erro
 	_, err := w.websocketHost.invokeMethod(ctx, w.metadata, "scheduled", map[string]string{"Handler": handler})
 	return err
 }
+
+func (w *WebsocketPlugin) RunAlarm(ctx context.Context, alarm plugin.PluginAlarm) error {
+	data, err := json.Marshal(alarm)
+	if err != nil {
+		return err
+	}
+	_, err = w.websocketHost.invokeMethod(ctx, w.metadata, "alarm", map[string]string{"Alarm": string(data)})
+	return err
+}

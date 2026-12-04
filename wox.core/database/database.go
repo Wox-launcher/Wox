@@ -161,6 +161,16 @@ type MigrationRecord struct {
 	Status    string `gorm:"not null"` // applied | skipped
 }
 
+// PluginAlarm stores persistent plugin alarms scheduled through the Alarm API.
+type PluginAlarm struct {
+	PluginID    string `gorm:"primaryKey"`
+	Name        string `gorm:"primaryKey"`
+	ScheduledAt int64  `gorm:"index;not null"`
+	PeriodMs    int64  `gorm:"not null;default:0"`
+	Data        string
+	CreatedAt   int64 `gorm:"not null"`
+}
+
 func Init(ctx context.Context) error {
 	util.GetLogger().Info(ctx, "initializing database")
 	location := util.GetLocation()
@@ -242,6 +252,6 @@ func databaseModels() []any {
 	return []any{
 		&analytics.Event{}, &WoxSetting{}, &PluginSetting{}, &Oplog{}, &CloudSyncState{},
 		&CloudSyncRecordVersion{}, &DeviceIdentity{}, &TelemetryState{}, &CloudSyncHistory{},
-		&AccountState{}, &MRURecord{}, &AttentionItem{}, &MigrationRecord{},
+		&AccountState{}, &MRURecord{}, &AttentionItem{}, &MigrationRecord{}, &PluginAlarm{},
 	}
 }

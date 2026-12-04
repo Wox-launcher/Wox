@@ -1,15 +1,28 @@
 use crate::abi::call_wox_api;
 use crate::callback;
 use crate::types::{
-    ActionContext, CopyParams, DeleteCacheOption, DeleteCacheResult, FormActionContext,
-    GetThemeColorsResult, HttpFetchBatchOption, HttpFetchBatchResult, HttpFetchOption,
-    HttpFetchResult, LogLevel, MRUData, OpenUrlOption, OpenUrlResult, PlainQuery, QueryResult,
-    QueryResultAction, ReadCacheOption, ReadCacheResult, RefreshQueryParam, SetSettingOption,
-    SetSettingResult, ShowToastMsgOption, ShowToastMsgResult, ToolbarMsg, UpdatableResult,
-    WoxPreview, WoxViewPreviewEvent, WriteCacheOption, WriteCacheResult,
+    AcquireKeepAliveOption, AcquireKeepAliveResult, ActionContext, CancelDownloadOption,
+    CancelDownloadResult, ClearAlarmOption, ClearAlarmResult, ClearAllAlarmsOption,
+    ClearAllAlarmsResult, CloseArchiveOption, CloseArchiveResult, CopyParams, CreateAlarmOption,
+    CreateAlarmResult, CreateWindowOption, CreateWindowResult, DbDeleteOption, DbDeleteResult,
+    DbExecOption, DbExecResult, DbQueryOption, DbQueryResult, DbRenameOption, DbRenameResult,
+    DeleteCacheOption, DeleteCacheResult, DeleteDownloadCacheOption, DeleteDownloadCacheResult,
+    DownloadStatus, FormActionContext, GetAlarmOption, GetAlarmResult, GetDownloadStatusOption,
+    GetDownloadStatusResult, GetThemeColorsResult,
+    HttpFetchBatchOption, HttpFetchBatchResult, HttpFetchOption, HttpFetchResult, ListAlarmsOption,
+    ListAlarmsResult, ListDirOption, ListDirResult, LogLevel, MRUData, OpenArchiveOption,
+    OpenArchiveResult, OpenFolderOption, OpenFolderResult, OpenUrlOption, OpenUrlResult,
+    PlainQuery, PlaySoundOption, PlaySoundResult, QueryResult, QueryResultAction, ReadCacheOption,
+    ReadCacheResult, ReadFileOption, ReadFileResult, ReadNextArchiveEntryOption,
+    ReadNextArchiveEntryResult, RefreshQueryParam, ReleaseKeepAliveOption, ReleaseKeepAliveResult,
+    SetSettingOption, SetSettingResult, ShowToastMsgOption, ShowToastMsgResult,
+    StartDownloadOption, StartDownloadResult, StatPathOption, StatPathResult, ToolbarMsg,
+    UpdatableResult, WindowCloseOption, WindowContentCommandOption, WindowContentSetOption,
+    WindowContentUpdateOption, WindowEvent, WindowHideOption, WindowResult, WindowSetOptionsOption,
+    WindowShowOption, WoxPreview, WoxViewPreviewEvent, WriteCacheOption, WriteCacheResult,
 };
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default)]
 pub struct Context {
@@ -78,6 +91,8 @@ impl WoxApi {
         })
     }
 
+    /// Cache entries are machine-local: not cloud-synced and may be deleted at any time.
+    /// Store configuration and preferences with `get_setting` / `set_setting` instead.
     pub fn read_cache(&self, _ctx: &Context, option: ReadCacheOption) -> ReadCacheResult {
         self.invoke("ReadCache", &option)
             .unwrap_or_else(|e| ReadCacheResult {
@@ -102,6 +117,215 @@ impl WoxApi {
                 success: false,
                 err_msg: e,
             })
+    }
+
+    pub fn create_alarm(&self, _ctx: &Context, option: CreateAlarmOption) -> CreateAlarmResult {
+        self.invoke("CreateAlarm", &option)
+            .unwrap_or_else(|e| CreateAlarmResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn clear_alarm(&self, _ctx: &Context, option: ClearAlarmOption) -> ClearAlarmResult {
+        self.invoke("ClearAlarm", &option)
+            .unwrap_or_else(|e| ClearAlarmResult {
+                success: false,
+                cleared: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn clear_all_alarms(&self, _ctx: &Context) -> ClearAllAlarmsResult {
+        self.invoke("ClearAllAlarms", &ClearAllAlarmsOption {})
+            .unwrap_or_else(|e| ClearAllAlarmsResult {
+                success: false,
+                cleared: 0,
+                err_msg: e,
+            })
+    }
+
+    pub fn get_alarm(&self, _ctx: &Context, option: GetAlarmOption) -> GetAlarmResult {
+        self.invoke("GetAlarm", &option)
+            .unwrap_or_else(|e| GetAlarmResult {
+                success: false,
+                found: false,
+                alarm: None,
+                err_msg: e,
+            })
+    }
+
+    pub fn list_alarms(&self, _ctx: &Context) -> ListAlarmsResult {
+        self.invoke("ListAlarms", &ListAlarmsOption {})
+            .unwrap_or_else(|e| ListAlarmsResult {
+                success: false,
+                alarms: Vec::new(),
+                err_msg: e,
+            })
+    }
+
+    pub fn play_sound(&self, _ctx: &Context, option: PlaySoundOption) -> PlaySoundResult {
+        self.invoke("PlaySound", &option)
+            .unwrap_or_else(|e| PlaySoundResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn acquire_keep_alive(
+        &self,
+        _ctx: &Context,
+        option: AcquireKeepAliveOption,
+    ) -> AcquireKeepAliveResult {
+        self.invoke("AcquireKeepAlive", &option)
+            .unwrap_or_else(|e| AcquireKeepAliveResult {
+                success: false,
+                lease_id: String::new(),
+                err_msg: e,
+            })
+    }
+
+    pub fn release_keep_alive(
+        &self,
+        _ctx: &Context,
+        option: ReleaseKeepAliveOption,
+    ) -> ReleaseKeepAliveResult {
+        self.invoke("ReleaseKeepAlive", &option)
+            .unwrap_or_else(|e| ReleaseKeepAliveResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn create_window<F>(
+        &self,
+        _ctx: &Context,
+        option: CreateWindowOption,
+        on_event: F,
+    ) -> CreateWindowResult
+    where
+        F: Fn(&Context, &WoxApi, WindowEvent) + Send + Sync + 'static,
+    {
+        #[derive(Serialize)]
+        struct CreateWindowRequest {
+            #[serde(rename = "Content")]
+            content: crate::types::WindowContent,
+            #[serde(rename = "Window")]
+            window: crate::types::WindowOptions,
+            #[serde(rename = "CallbackID")]
+            callback_id: String,
+        }
+
+        let callback_id = callback::next_callback_id("win");
+        callback::register_window_event(callback_id.clone(), Box::new(on_event));
+
+        let res: Result<CreateWindowResult, String> = self.invoke(
+            "CreateWindow",
+            &CreateWindowRequest {
+                content: option.content,
+                window: option.window,
+                callback_id: callback_id.clone(),
+            },
+        );
+        match res {
+            Ok(out) => {
+                if !out.success {
+                    callback::release_window_event(&callback_id);
+                }
+                out
+            }
+            Err(e) => {
+                callback::release_window_event(&callback_id);
+                CreateWindowResult {
+                    success: false,
+                    err_msg: e,
+                    window_id: String::new(),
+                }
+            }
+        }
+    }
+
+    fn window_op<O: Serialize>(
+        &self,
+        method: &str,
+        window_id: &str,
+        option: &O,
+    ) -> WindowResult {
+        #[derive(Serialize)]
+        struct WindowOpRequest<'a, O: Serialize> {
+            #[serde(rename = "windowID")]
+            window_id: &'a str,
+            option: &'a O,
+        }
+        self.invoke(method, &WindowOpRequest { window_id, option })
+            .unwrap_or_else(|e| WindowResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn window_show(
+        &self,
+        _ctx: &Context,
+        window_id: &str,
+        option: WindowShowOption,
+    ) -> WindowResult {
+        self.window_op("WindowShow", window_id, &option)
+    }
+
+    pub fn window_hide(
+        &self,
+        _ctx: &Context,
+        window_id: &str,
+        option: WindowHideOption,
+    ) -> WindowResult {
+        self.window_op("WindowHide", window_id, &option)
+    }
+
+    pub fn window_close(
+        &self,
+        _ctx: &Context,
+        window_id: &str,
+        option: WindowCloseOption,
+    ) -> WindowResult {
+        self.window_op("WindowClose", window_id, &option)
+    }
+
+    pub fn window_set_options(
+        &self,
+        _ctx: &Context,
+        window_id: &str,
+        option: WindowSetOptionsOption,
+    ) -> WindowResult {
+        self.window_op("WindowSetOptions", window_id, &option)
+    }
+
+    pub fn window_content_set(
+        &self,
+        _ctx: &Context,
+        window_id: &str,
+        option: WindowContentSetOption,
+    ) -> WindowResult {
+        self.window_op("WindowContentSet", window_id, &option)
+    }
+
+    pub fn window_content_update(
+        &self,
+        _ctx: &Context,
+        window_id: &str,
+        option: WindowContentUpdateOption,
+    ) -> WindowResult {
+        self.window_op("WindowContentUpdate", window_id, &option)
+    }
+
+    pub fn window_content_command(
+        &self,
+        _ctx: &Context,
+        window_id: &str,
+        option: WindowContentCommandOption,
+    ) -> WindowResult {
+        self.window_op("WindowContentCommand", window_id, &option)
     }
 
     pub fn http_fetch(&self, _ctx: &Context, option: HttpFetchOption) -> HttpFetchResult {
@@ -291,5 +515,276 @@ impl WoxApi {
         callback::register_setting_changed(id.clone(), Box::new(handler));
         let _: Result<String, _> =
             self.invoke("OnSettingChanged", &serde_json::json!({ "callbackId": id }));
+    }
+
+    pub fn on_enter_plugin_query<F>(&self, _ctx: &Context, handler: F)
+    where
+        F: Fn(&Context, &WoxApi) + Send + Sync + 'static,
+    {
+        let id = callback::next_callback_id("enter");
+        callback::register_enter_query(id.clone(), Box::new(handler));
+        let _: Result<String, _> =
+            self.invoke("OnEnterPluginQuery", &serde_json::json!({ "callbackId": id }));
+    }
+
+    pub fn on_leave_plugin_query<F>(&self, _ctx: &Context, handler: F)
+    where
+        F: Fn(&Context, &WoxApi) + Send + Sync + 'static,
+    {
+        let id = callback::next_callback_id("leave");
+        callback::register_leave_query(id.clone(), Box::new(handler));
+        let _: Result<String, _> =
+            self.invoke("OnLeavePluginQuery", &serde_json::json!({ "callbackId": id }));
+    }
+
+    pub fn list_dir(&self, _ctx: &Context, option: ListDirOption) -> ListDirResult {
+        self.invoke("ListDir", &option)
+            .unwrap_or_else(|e| ListDirResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn stat_path(&self, _ctx: &Context, option: StatPathOption) -> StatPathResult {
+        self.invoke("StatPath", &option)
+            .unwrap_or_else(|e| StatPathResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn read_file(&self, _ctx: &Context, option: ReadFileOption) -> ReadFileResult {
+        self.invoke("ReadFile", &option)
+            .unwrap_or_else(|e| ReadFileResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn open_folder(&self, _ctx: &Context, option: OpenFolderOption) -> OpenFolderResult {
+        self.invoke("OpenFolder", &option)
+            .unwrap_or_else(|e| OpenFolderResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    /// Plugin SQLite lives in the plugin's machine-local cache directory: it is NOT synced across
+    /// devices, stays on this machine only, and MAY BE DELETED (cache cleanup or uninstall). Keep only
+    /// rebuildable data (indexes, offline catalogs) here; use `get_setting` / `set_setting` (and
+    /// `SettingDefinitions`) for configuration and persistent preferences.
+    pub fn db_exec(&self, _ctx: &Context, option: DbExecOption) -> DbExecResult {
+        self.invoke("DBExec", &option).unwrap_or_else(|e| DbExecResult {
+            err_msg: e,
+            ..Default::default()
+        })
+    }
+
+    /// Reads from plugin SQLite, which is machine-local, not synced and may be deleted; see `db_exec`.
+    pub fn db_query(&self, _ctx: &Context, option: DbQueryOption) -> DbQueryResult {
+        self.invoke("DBQuery", &option)
+            .unwrap_or_else(|e| DbQueryResult {
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    /// Removes a plugin SQLite database; see `db_exec` for the cache-only storage contract.
+    pub fn db_delete(&self, _ctx: &Context, option: DbDeleteOption) -> DbDeleteResult {
+        self.invoke("DBDelete", &option)
+            .unwrap_or_else(|e| DbDeleteResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    /// Atomically swaps plugin SQLite databases; see `db_exec` for the cache-only storage contract.
+    pub fn db_rename(&self, _ctx: &Context, option: DbRenameOption) -> DbRenameResult {
+        self.invoke("DBRename", &option)
+            .unwrap_or_else(|e| DbRenameResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    /// Downloaded files are machine-local cache: not cloud-synced and may be deleted at any time.
+    /// Starts a background download. `on_progress` runs for every status change; once the download
+    /// completes it is called again for as long as it returns true, so post-processing can be split
+    /// into short steps that never block queries.
+    pub fn start_download<F>(
+        &self,
+        _ctx: &Context,
+        option: StartDownloadOption,
+        on_progress: F,
+    ) -> StartDownloadResult
+    where
+        F: Fn(&Context, &WoxApi, DownloadStatus) -> bool + Send + Sync + 'static,
+    {
+        #[derive(Serialize)]
+        struct StartDownloadRequest {
+            #[serde(flatten)]
+            option: StartDownloadOption,
+            #[serde(rename = "CallbackID")]
+            callback_id: String,
+        }
+
+        let callback_id = callback::next_callback_id("dl");
+        callback::register_download_progress(callback_id.clone(), Box::new(on_progress));
+        let res: Result<StartDownloadResult, String> = self.invoke(
+            "StartDownload",
+            &StartDownloadRequest {
+                option,
+                callback_id: callback_id.clone(),
+            },
+        );
+        match res {
+            // A job that was already running keeps its original callback.
+            Ok(out) if !out.success || out.already_running => {
+                callback::release_download_progress(&callback_id);
+                out
+            }
+            Ok(out) => out,
+            Err(e) => {
+                callback::release_download_progress(&callback_id);
+                StartDownloadResult {
+                    err_msg: e,
+                    ..Default::default()
+                }
+            }
+        }
+    }
+
+    pub fn get_download_status(
+        &self,
+        _ctx: &Context,
+        option: GetDownloadStatusOption,
+    ) -> GetDownloadStatusResult {
+        self.invoke("GetDownloadStatus", &option)
+            .unwrap_or_else(|e| GetDownloadStatusResult {
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn cancel_download(&self, _ctx: &Context, option: CancelDownloadOption) -> CancelDownloadResult {
+        self.invoke("CancelDownload", &option)
+            .unwrap_or_else(|e| CancelDownloadResult {
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn delete_download_cache(
+        &self,
+        _ctx: &Context,
+        option: DeleteDownloadCacheOption,
+    ) -> DeleteDownloadCacheResult {
+        self.invoke("DeleteDownloadCache", &option)
+            .unwrap_or_else(|e| DeleteDownloadCacheResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn open_archive(&self, _ctx: &Context, option: OpenArchiveOption) -> OpenArchiveResult {
+        self.invoke("OpenArchive", &option)
+            .unwrap_or_else(|e| OpenArchiveResult {
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn read_next_archive_entry(
+        &self,
+        _ctx: &Context,
+        option: ReadNextArchiveEntryOption,
+    ) -> ReadNextArchiveEntryResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct RawArchiveRequest {
+            handle: String,
+            #[serde(skip_serializing_if = "is_zero_usize")]
+            max_bytes: usize,
+            binary: bool,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            raw_buffer: bool,
+        }
+
+        #[derive(Deserialize, Default)]
+        #[serde(default, rename_all = "PascalCase")]
+        struct RawArchiveResponse {
+            success: bool,
+            #[serde(rename = "EOF")]
+            eof: bool,
+            name: String,
+            size: i64,
+            data: String,
+            data_base64: String,
+            truncated: bool,
+            err_msg: String,
+            raw_ptr: u32,
+            raw_len: u32,
+        }
+
+        fn is_zero_usize(v: &usize) -> bool {
+            *v == 0
+        }
+
+        let req = RawArchiveRequest {
+            handle: option.handle,
+            max_bytes: option.max_bytes,
+            binary: option.binary,
+            raw_buffer: !option.binary,
+        };
+        let resp: RawArchiveResponse = match self.invoke("ReadNextArchiveEntry", &req) {
+            Ok(resp) => resp,
+            Err(e) => {
+                return ReadNextArchiveEntryResult {
+                    err_msg: e,
+                    ..Default::default()
+                };
+            }
+        };
+
+        #[allow(unused_mut)]
+        let mut data = resp.data;
+        #[cfg(target_arch = "wasm32")]
+        if resp.raw_ptr != 0 && resp.raw_len > 0 {
+            // Host allocated this buffer with guest_alloc(size, align=1); reclaim ownership directly
+            // to skip JSON string escaping/unescaping overhead on multi-MB entries.
+            let bytes = unsafe {
+                Vec::from_raw_parts(
+                    resp.raw_ptr as *mut u8,
+                    resp.raw_len as usize,
+                    resp.raw_len as usize,
+                )
+            };
+            data = match String::from_utf8(bytes) {
+                Ok(s) => s,
+                Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+            };
+        }
+
+        ReadNextArchiveEntryResult {
+            success: resp.success,
+            eof: resp.eof,
+            name: resp.name,
+            size: resp.size,
+            data,
+            data_base64: resp.data_base64,
+            truncated: resp.truncated,
+            err_msg: resp.err_msg,
+        }
+    }
+
+    pub fn close_archive(&self, _ctx: &Context, option: CloseArchiveOption) -> CloseArchiveResult {
+        self.invoke("CloseArchive", &option)
+            .unwrap_or_else(|e| CloseArchiveResult {
+                success: false,
+                err_msg: e,
+            })
     }
 }

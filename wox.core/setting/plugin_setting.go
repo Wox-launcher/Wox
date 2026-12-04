@@ -65,6 +65,15 @@ func (p *PluginSetting) Get(key string) (string, bool) {
 	return val, true
 }
 
+// GetStored reads only user-persisted values from the backing store without falling back to plugin metadata defaults.
+func (p *PluginSetting) GetStored(key string) (string, bool) {
+	var val string
+	if err := p.store.Get(key, &val); err != nil {
+		return "", false
+	}
+	return val, true
+}
+
 func (p *PluginSetting) Set(key string, value string) error {
 	if syncStore, ok := any(p.store).(SyncableStore); ok {
 		return syncStore.SetWithSync(key, value, true)

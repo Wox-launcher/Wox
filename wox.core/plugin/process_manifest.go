@@ -24,6 +24,10 @@ type manifestDispatcher interface {
 	RunScheduled(context.Context, string) error
 }
 
+type alarmDispatcher interface {
+	RunAlarm(context.Context, PluginAlarm) error
+}
+
 // indexProcessManifest installs immutable registrations with no host startup.
 func (l *pluginLifecycle) indexProcessManifest(ctx context.Context, i *Instance) error {
 	for _, tool := range i.Metadata.PluginTools {

@@ -19,6 +19,7 @@ import (
 	"wox/analytics"
 	"wox/common"
 	"wox/common/icons"
+	"wox/database"
 	"wox/i18n"
 	"wox/network"
 	"wox/setting"
@@ -151,6 +152,7 @@ func (m *Manager) Start(ctx context.Context, ui common.UI) error {
 
 	// Start shared runtime host health monitoring
 	m.lifecycle.startHostWatchdog(ctx)
+	m.lifecycle.alarms.Start(ctx, database.GetDB(), &m.lifecycle)
 
 	util.Go(ctx, "start store manager", func() {
 		GetStoreManager().Start(util.NewTraceContext())

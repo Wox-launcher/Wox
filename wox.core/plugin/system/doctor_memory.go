@@ -79,8 +79,20 @@ type memoryDiagnostics struct {
 	paddleOCRLoaded bool
 	paddleOCRBytes  uint64
 
-	owners         []memoryProcessOwner
-	otherProcesses []memoryProcessDiagnostics
+	owners          []memoryProcessOwner
+	embeddedPlugins []memoryEmbeddedPluginDiagnostics
+	otherProcesses  []memoryProcessDiagnostics
+}
+
+type memoryEmbeddedPluginDiagnostics struct {
+	id                string
+	name              string
+	running           bool
+	memoryBytes       uint64
+	peakBytes         uint64
+	hostAllocBytes    uint64
+	abiTransferBytes  uint64
+	sqliteRowsWritten uint64
 }
 
 // memoryProcessOwnerKind separates the two kinds of process trees Wox is responsible for. They
@@ -270,6 +282,7 @@ const (
 	nativeOwnerGroupScore = 950
 	gpuOwnerGroupScore    = 940
 	externalGroupScore    = 900
+	wasmGroupScore        = 920
 	// Child processes below this size add noise without changing any conclusion.
 	minimumReportedChildBytes = 1 << 20
 	gpuOwnerResultID          = "memory.native.gpu"
@@ -281,6 +294,7 @@ const (
 // The named owners of the native component are one level deeper, behind the native command.
 func (p *DoctorPlugin) buildMemoryDiagnosticResults(ctx context.Context, query plugin.Query, diagnostics memoryDiagnostics) []plugin.QueryResult {
 	results := p.processMemoryResults(ctx, query, diagnostics)
+	results = append(results, embeddedPluginResults(ctx, diagnostics)...)
 	results = append(results, p.externalProcessResults(ctx, query, diagnostics)...)
 	if query.IsGlobalQuery() {
 		for index := range results {
@@ -619,6 +633,45 @@ func nativeComponentBytes(diagnostics memoryDiagnostics) uint64 {
 	return diagnostics.nativeGapBytes
 }
 
+// embeddedPluginResults surfaces in-process WASM plugins (active and sleeping plugins with notable
+// peak/host activity) so host heap and SQLite growth can be attributed per plugin.
+func embeddedPluginResults(ctx context.Context, diagnostics memoryDiagnostics) []plugin.QueryResult {
+	if len(diagnostics.embeddedPlugins) == 0 {
+		return nil
+	}
+	group := translateMemory(ctx, "plugin_doctor_memory_wasm_group")
+	results := make([]plugin.QueryResult, 0, len(diagnostics.embeddedPlugins))
+	for _, entry := range diagnostics.embeddedPlugins {
+		var detail string
+		if entry.running {
+			detail = fmt.Sprintf(
+				translateMemory(ctx, "plugin_doctor_memory_wasm_detail_running"),
+				formatMemoryBytes(entry.memoryBytes),
+				formatMemoryBytes(entry.peakBytes),
+				formatMemoryBytes(entry.hostAllocBytes),
+			)
+		} else {
+			detail = fmt.Sprintf(
+				translateMemory(ctx, "plugin_doctor_memory_wasm_detail_sleeping"),
+				formatMemoryBytes(entry.peakBytes),
+				formatMemoryBytes(entry.hostAllocBytes),
+			)
+		}
+		if entry.sqliteRowsWritten > 0 {
+			detail += " · " + fmt.Sprintf(translateMemory(ctx, "plugin_doctor_memory_wasm_detail_sqlite"), entry.sqliteRowsWritten)
+		}
+		results = append(results, memoryDiagnosticResult(
+			"memory.wasm."+entry.id,
+			entry.name,
+			detail,
+			max(entry.memoryBytes, entry.peakBytes),
+			group,
+			wasmGroupScore,
+		))
+	}
+	return results
+}
+
 // externalProcessResults keeps the default page to one line per owner, each carrying the combined
 // cost of that owner and its helper processes. Individual processes are one level deeper, behind
 // the process command.
@@ -788,7 +841,22 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 	instances := plugin.GetPluginManager().GetPluginInstances()
 	for _, instance := range instances {
 		stats := instance.ProcessStatus()
-		if stats == nil || stats.PID == 0 {
+		if stats == nil {
+			continue
+		}
+		if stats.PID == 0 {
+			if stats.IsRunning() || stats.PeakBytes > 0 || stats.HostActivity.HostAllocBytes > 0 || stats.HostActivity.SQLiteRowsWritten > 0 {
+				diagnostics.embeddedPlugins = append(diagnostics.embeddedPlugins, memoryEmbeddedPluginDiagnostics{
+					id:                instance.Metadata.Id,
+					name:              instance.GetName(ctx),
+					running:           stats.IsRunning(),
+					memoryBytes:       stats.MemoryBytes,
+					peakBytes:         stats.PeakBytes,
+					hostAllocBytes:    stats.HostActivity.HostAllocBytes,
+					abiTransferBytes:  stats.HostActivity.ABITransferBytes,
+					sqliteRowsWritten: stats.HostActivity.SQLiteRowsWritten,
+				})
+			}
 			continue
 		}
 		memory, err := processmemory.GetProcessMemoryBytes(stats.PID)
@@ -806,6 +874,16 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 			isolated: true, members: members, processID: stats.PID, memoryBytes: memory,
 		})
 	}
+	sort.Slice(diagnostics.embeddedPlugins, func(i, j int) bool {
+		a, b := diagnostics.embeddedPlugins[i], diagnostics.embeddedPlugins[j]
+		if a.memoryBytes != b.memoryBytes {
+			return a.memoryBytes > b.memoryBytes
+		}
+		if a.peakBytes != b.peakBytes {
+			return a.peakBytes > b.peakBytes
+		}
+		return a.hostAllocBytes > b.hostAllocBytes
+	})
 	for _, host := range plugin.AllHosts {
 		hostWithProcess, ok := host.(processHost)
 		if !ok {

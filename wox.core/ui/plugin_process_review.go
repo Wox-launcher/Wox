@@ -161,6 +161,9 @@ func (d *processReviewDialog) options() plugin.CreateWindowOption {
 	if d.migration() {
 		height += 80
 		minHeight += 100
+	} else {
+		// Permission reasons can span several lines, so give each request more room than a bare checkbox row.
+		height, minHeight = float64(250+76*min(len(d.items), 5)), 280
 	}
 	movable, resizable, focusable, topmost := true, true, true, true
 	centerOffset := float64(0)

@@ -1,7 +1,8 @@
 use crate::api::{Context, WoxApi};
 use crate::callback;
 use crate::types::{
-    ActionContext, FormActionContext, InitParams, MRUData, Query, WoxViewPreviewEvent,
+    ActionContext, FormActionContext, InitParams, MRUData, PluginAlarm, Query, WindowEvent,
+    WoxViewPreviewEvent,
 };
 use crate::WoxPlugin;
 use serde::de::DeserializeOwned;
@@ -274,6 +275,75 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 }),
             }
         }
+        "alarm" => {
+            let alarm: PluginAlarm = env
+                .params
+                .get("Alarm")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            match plugin.on_alarm(&ctx, &api, alarm) {
+                Ok(()) => write_response(GuestResponse {
+                    result: Some(""),
+                    error: String::new(),
+                }),
+                Err(err) => write_response(GuestResponse::<()> {
+                    result: None,
+                    error: err,
+                }),
+            }
+        }
+        "windowEvent" => {
+            let cb_id = env
+                .params
+                .get("CallbackID")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let release = env
+                .params
+                .get("Release")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if release {
+                callback::release_window_event(cb_id);
+            } else {
+                let event: WindowEvent = env
+                    .params
+                    .get("Event")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                callback::invoke_window_event(&ctx, &api, cb_id, event);
+            }
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "onEnterPluginQuery" => {
+            let cb_id = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            callback::invoke_enter_query(&ctx, &api, cb_id);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "onLeavePluginQuery" => {
+            let cb_id = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            callback::invoke_leave_query(&ctx, &api, cb_id);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
         "onInvokePluginTool" => {
             let handler = env
                 .params
@@ -337,6 +407,24 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
             callback::invoke_wox_view_event(&ctx, &api, result_id, document_id, event);
             write_response(GuestResponse {
                 result: Some(""),
+                error: String::new(),
+            })
+        }
+        "downloadProgress" => {
+            let cb_id = env
+                .params
+                .get("CallbackID")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let status: crate::types::DownloadStatus = env
+                .params
+                .get("Status")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let keep_going = callback::invoke_download_progress(&ctx, &api, cb_id, status);
+            write_response(GuestResponse {
+                result: Some(serde_json::json!({ "Continue": keep_going })),
                 error: String::new(),
             })
         }
