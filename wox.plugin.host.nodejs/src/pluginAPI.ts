@@ -6,6 +6,8 @@ import {
   ChangeQueryParam,
   Context,
   CopyParams,
+  PasteOption,
+  PasteResult,
   MapString,
   PublicAPI,
   PushAttentionRequest,
@@ -700,6 +702,10 @@ export class PluginAPI implements PublicAPI {
       text: params.text,
       woxImage: params.woxImage ? JSON.stringify(params.woxImage) : ""
     })
+  }
+
+  async Paste(ctx: Context, option: PasteOption): Promise<PasteResult> {
+    return (await this.invokeMethod(ctx, "Paste", { option: JSON.stringify(option) })) as PasteResult
   }
 
   async Screenshot(ctx: Context, option: ScreenshotOption): Promise<ScreenshotResult> {

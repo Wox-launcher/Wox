@@ -67,6 +67,7 @@ func TestFormTableInlineHeaderKeepsTranslatedActionLabelsVisible(t *testing.T) {
 		{language: "ko_KR", add: "추가", template: "템플릿에서"},
 		{language: "ja_JP", add: "追加", template: "テンプレートから"},
 		{language: "es_ES", add: "Añadir", template: "Desde plantillas"},
+		{language: "ar_SA", add: "إضافة", template: "من القوالب"},
 	} {
 		t.Run(label.language, func(t *testing.T) {
 			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {

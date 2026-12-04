@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -602,7 +603,7 @@ func (c *Plugin) startAICommandStream(ctx context.Context, command commandSettin
 	return finalCh
 }
 
-func (c *Plugin) buildAICommandActions(ctx context.Context, command commandSetting, conversations []common.Conversation, modelLabel string, query plugin.Query) []plugin.QueryResultAction {
+func (c *Plugin) buildAICommandActions(command commandSetting, conversations []common.Conversation, modelLabel string) []plugin.QueryResultAction {
 	allowRunAndPaste := !command.Vision
 	defaultAction := command.NormalizedDefaultAction(allowRunAndPaste)
 
@@ -683,8 +684,9 @@ func (c *Plugin) buildAICommandActions(ctx context.Context, command commandSetti
 					// simulating paste so the overlay cannot sit above the destination
 					// while the replacement keystroke is delivered.
 					aiCommandCloseOverlay(overlayName)
-					if err := pasteTextToActiveWindow(ctx, c.api, query.Env, final.Answer); err != nil {
-						c.notifyAICommandActionError(ctx, err)
+					paste := plugin.PasteOption{Type: plugin.CopyTypePlainText, Text: final.Answer}
+					if result := c.api.Paste(ctx, paste); !result.Success {
+						c.notifyAICommandActionError(ctx, errors.New(result.ErrMsg))
 					}
 				})
 			},
@@ -826,7 +828,7 @@ func (c *Plugin) querySelection(ctx context.Context, query plugin.Query) []plugi
 			Icon:        aiCommandIcon,
 			IdentityKey: command.Command,
 			Preview:     c.buildSelectionPreview(ctx, command, query),
-			Actions:     attachAICommandMRUContext(c.buildAICommandActions(ctx, command, conversations, modelLabel, query), command.Command, query.Search),
+			Actions:     attachAICommandMRUContext(c.buildAICommandActions(command, conversations, modelLabel), command.Command, query.Search),
 		}
 		results = append(results, result)
 	}
@@ -956,7 +958,7 @@ func (c *Plugin) queryCommand(ctx context.Context, query plugin.Query) []plugin.
 			PreviewTags: []plugin.WoxPreviewTag{{Label: chatModelLabel, Tooltip: "i18n:plugin_ai_command_model"}},
 		},
 		Icon:    aiCommandIcon,
-		Actions: attachAICommandMRUContext(c.buildAICommandActions(ctx, aiCommandSetting, conversations, chatModelLabel, query), aiCommandSetting.Command, query.Search),
+		Actions: attachAICommandMRUContext(c.buildAICommandActions(aiCommandSetting, conversations, chatModelLabel), aiCommandSetting.Command, query.Search),
 	}
 
 	return []plugin.QueryResult{result}

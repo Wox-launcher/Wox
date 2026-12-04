@@ -78,6 +78,9 @@ func TestHasCapability(t *testing.T) {
 
 func TestSandboxedAPIEnforcesCapabilities(t *testing.T) {
 	api := NewAPI(sandboxedInstance("p", nil))
+	paste := api.Paste(t.Context(), PasteOption{Type: CopyTypePlainText, Text: "test"})
+	assert.False(t, paste.Success)
+	assert.Equal(t, "permission denied: clipboard capability not declared", paste.ErrMsg)
 	assert.Contains(t, api.Screenshot(context.Background(), ScreenshotOption{}).ErrMsg, "permission denied")
 	assert.Empty(t, api.GetCacheFolder(context.Background()))
 	assert.False(t, api.GetDataFolder(context.Background(), GetDataFolderOption{}).Success)

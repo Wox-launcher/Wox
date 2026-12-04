@@ -549,10 +549,12 @@ func (b *pluginHotkeyBinding) deliver() {
 				manager := GetPluginManager()
 				// Global activation can happen without showing Wox, so the last query's
 				// cached foreground window is not necessarily the current target.
-				if b.owner.pluginInstance.Metadata.IsSupportFeature(MetadataFeatureQueryEnv) {
-					if ui, ok := manager.GetUI().(interface{ RefreshActiveWindowSnapshot(context.Context) }); ok {
-						ui.RefreshActiveWindowSnapshot(ctx)
+				if ui := manager.GetUI(); ui != nil {
+					if refresher, ok := ui.(interface{ RefreshActiveWindowSnapshot(context.Context) }); ok {
+						refresher.RefreshActiveWindowSnapshot(ctx)
 					}
+				}
+				if b.owner.pluginInstance.Metadata.IsSupportFeature(MetadataFeatureQueryEnv) {
 					manager.fillResultBindingQueryEnv(ctx, &query)
 				}
 				query = manager.buildPluginQueryEnv(ctx, b.owner.pluginInstance, query)

@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"image/png"
 	"net/url"
@@ -17,8 +16,6 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	"wox/util"
-	"wox/util/clipboard"
-	"wox/util/diagnostic"
 	"wox/util/imagecache"
 	"wox/util/websiteicon"
 	"wox/util/window"
@@ -137,8 +134,7 @@ func GetActiveWindowIcon(ctx context.Context) (common.WoxImage, error) {
 	return woxIcon, nil
 }
 
-// GetPasteToActiveWindowAction builds a paste action for the captured foreground
-// window. A PID is enough when the window title has not been resolved yet.
+// GetPasteToActiveWindowAction uses the query's foreground window to label the action.
 func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, target plugin.QueryEnv, prepareClipboard func(context.Context) error) (plugin.QueryResultAction, error) {
 	windowName, windowPid := target.ActiveWindowTitle, target.ActiveWindowPid
 	if windowName == "" {
@@ -153,29 +149,16 @@ func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, target pl
 		actionName = fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_paste_to_window"), window.CompactTitle(windowName, window.ActionTitleMaxRunes))
 	}
 
+	option := plugin.PasteOption{}.WithClipboardPreparation(prepareClipboard)
 	action := plugin.QueryResultAction{
 		Name:                   actionName,
 		Icon:                   icons.Get(icons.ActionPaste),
 		IsDefault:              true,
 		PreventHideAfterAction: true,
-		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-			var err error
-			if prepareClipboard != nil {
-				err = prepareClipboard(ctx)
+		Action: func(ctx context.Context, _ plugin.ActionContext) {
+			if result := api.Paste(ctx, option); !result.Success {
+				api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: result.ErrMsg})
 			}
-			// Some clipboard providers need the launcher to own focus during publication.
-			api.HideApp(ctx)
-			if err != nil {
-				api.Log(ctx, plugin.LogLevelError, diagnostic.ErrorKind(err))
-				api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
-				return
-			}
-			util.Go(ctx, "paste to active window", func() {
-				if err := pasteToActiveWindow(ctx, api, target); err != nil {
-					api.Log(ctx, plugin.LogLevelError, diagnostic.ErrorKind(err))
-					api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
-				}
-			})
 		},
 	}
 
@@ -184,48 +167,4 @@ func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, target pl
 	}
 
 	return action, nil
-}
-
-func pasteTextToActiveWindow(ctx context.Context, api plugin.API, target plugin.QueryEnv, text string) error {
-	if target.ActiveWindowId == "" && target.ActiveWindowPid <= 0 {
-		return fmt.Errorf("no active window")
-	}
-	if text == "" {
-		return fmt.Errorf("paste text is empty")
-	}
-	if err := clipboard.WriteText(text); err != nil {
-		return fmt.Errorf("write ai command answer to clipboard failed: %w", err)
-	}
-	return pasteToActiveWindow(ctx, api, target)
-}
-
-// pasteToActiveWindow sends the clipboard contents after the caller has published them.
-func pasteToActiveWindow(ctx context.Context, api plugin.API, target plugin.QueryEnv) error {
-	focus := func() error {
-		focusCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
-		defer cancel()
-		ticker := time.NewTicker(10 * time.Millisecond)
-		defer ticker.Stop()
-		for api.IsVisible(focusCtx) {
-			select {
-			case <-focusCtx.Done():
-				return fmt.Errorf("launcher did not hide: %w", focusCtx.Err())
-			case <-ticker.C:
-			}
-		}
-		if err := window.FocusWindow(focusCtx, target.ActiveWindowId, target.ActiveWindowPid); err != nil {
-			return err
-		}
-		if api.IsVisible(focusCtx) {
-			return fmt.Errorf("launcher reopened during focus restoration")
-		}
-		return focusCtx.Err()
-	}
-	if err := simulatePasteAfterFocus(ctx, target, focus); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("automatic paste failed: %s", diagnostic.ErrorKind(err)))
-		return errors.New(i18n.GetI18nManager().TranslateWox(ctx, "plugin_paste_manually"))
-	}
-
-	api.Log(ctx, plugin.LogLevelInfo, "simulate paste clipboard success")
-	return nil
 }
