@@ -17,6 +17,7 @@ const (
 	LangCodeKoKr LangCode = "ko_KR"
 	LangCodeJaJp LangCode = "ja_JP"
 	LangCodeEsEs LangCode = "es_ES"
+	LangCodeArSa LangCode = "ar_SA"
 )
 
 func GetSupportedLanguages() []Lang {
@@ -48,6 +49,10 @@ func GetSupportedLanguages() []Lang {
 		{
 			Code: LangCodeEsEs,
 			Name: "Español",
+		},
+		{
+			Code: LangCodeArSa,
+			Name: "العربية",
 		},
 	}
 }
