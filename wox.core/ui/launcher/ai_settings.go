@@ -213,7 +213,7 @@ func (c *aiSettingsController) openAISkillPath(path string) {
 
 // newAISettingsForm maps the core settings arrays onto the shared portable table editor.
 func newAISettingsForm(data settingsData) formFieldsState {
-	installed := formTableColumnVisibleWhen{Key: "Name", Values: []string{"claude-cli", "codex-cli", "opencode-cli", "grok-cli"}}
+	installed := formTableColumnVisibleWhen{Key: "Name", Values: []string{"antigravity-cli", "claude-cli", "codex-cli", "opencode-cli", "grok-cli"}}
 	api := installed
 	api.Not = true
 	efforts := []formOption{{Label: "i18n:ui_ai_cli_effort_default", Value: ""}}
