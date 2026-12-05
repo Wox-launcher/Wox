@@ -573,5 +573,47 @@
         "theme_description": "阴雨天空，左上角一颗雨滴状的凸出边框，雨丝与水洼涟漪，选中行是一把暖黄的伞，操作菜单是一扇沾着雨滴的窗。"
       }
     }
+  },
+  {
+    "Id": "a4e6af6c-df08-5981-ada5-83a61cc9f6f0",
+    "Name": "Gruvbox Dark",
+    "Author": "aroum",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "Warm charcoal, cream text, and golden selection accents. An unofficial port of morhetz's Gruvbox.",
+    "ImageTheme": false,
+    "IconColors": {
+      "Background": "#282828",
+      "Query": "#32302F",
+      "Selected": "#504945"
+    },
+    "Website": "https://github.com/aroum/wox-theme-gruvbox",
+    "DownloadUrl": "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-dark.json",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-dark.png"
+    ],
+    "DateCreated": "2026-12-05 12:39:18",
+    "DateUpdated": "2026-12-05 12:39:18"
+  },
+  {
+    "Id": "6918ad4f-eb88-5cdf-850f-8ccbee1e6751",
+    "Name": "Gruvbox Light",
+    "Author": "aroum",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "Warm parchment, charcoal text, and burnt-orange selection accents. An unofficial port of morhetz's Gruvbox.",
+    "ImageTheme": false,
+    "IconColors": {
+      "Background": "#FBF1C7",
+      "Query": "#F9F5D7",
+      "Selected": "#EBDBB2"
+    },
+    "Website": "https://github.com/aroum/wox-theme-gruvbox",
+    "DownloadUrl": "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-light.json",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-light.png"
+    ],
+    "DateCreated": "2026-12-05 12:39:18",
+    "DateUpdated": "2026-12-05 12:39:18"
   }
 ]
