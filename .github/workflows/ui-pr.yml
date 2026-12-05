@@ -52,9 +52,28 @@ jobs:
             os: macos-latest
           - name: Windows
             os: windows-latest
+          - name: Windows ARM64
+            os: windows-11-arm
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      # Install MSYS2 CLANGARM64 clang for CGO; ARM64 runners ship no gcc.
+      - name: Install MSYS2 CLANGARM64
+        id: msys2
+        if: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' }}
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          update: false
+          install: mingw-w64-clang-aarch64-clang
+      - name: Put ARM64 clang on PATH for CGO
+        if: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' }}
+        shell: pwsh
+        run: |
+          "${{ steps.msys2.outputs.msys2-location }}\clangarm64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "CC=aarch64-w64-mingw32-clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CXX=aarch64-w64-mingw32-clang++" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "NATIVE_CC=aarch64-w64-mingw32-clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Install Linux UI dependencies
         if: runner.os == 'Linux'
         run: |
@@ -114,9 +133,28 @@ jobs:
             runner: ""
           - os: windows-latest
             runner: ""
+          - os: windows-11-arm
+            runner: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      # Install MSYS2 CLANGARM64 clang for CGO; ARM64 runners ship no gcc.
+      - name: Install MSYS2 CLANGARM64
+        id: msys2
+        if: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' }}
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          update: false
+          install: mingw-w64-clang-aarch64-clang
+      - name: Put ARM64 clang on PATH for CGO
+        if: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' }}
+        shell: pwsh
+        run: |
+          "${{ steps.msys2.outputs.msys2-location }}\clangarm64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "CC=aarch64-w64-mingw32-clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CXX=aarch64-w64-mingw32-clang++" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "NATIVE_CC=aarch64-w64-mingw32-clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |
@@ -162,9 +200,29 @@ jobs:
           - name: Windows
             os: windows-latest
             runner: ""
+          - name: Windows ARM64
+            os: windows-11-arm
+            runner: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      # Install MSYS2 CLANGARM64 clang for CGO; ARM64 runners ship no gcc.
+      - name: Install MSYS2 CLANGARM64
+        id: msys2
+        if: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' }}
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          update: false
+          install: mingw-w64-clang-aarch64-clang
+      - name: Put ARM64 clang on PATH for CGO
+        if: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' }}
+        shell: pwsh
+        run: |
+          "${{ steps.msys2.outputs.msys2-location }}\clangarm64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "CC=aarch64-w64-mingw32-clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CXX=aarch64-w64-mingw32-clang++" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "NATIVE_CC=aarch64-w64-mingw32-clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Install Linux UI dependencies
         if: runner.os == 'Linux'
         run: |
