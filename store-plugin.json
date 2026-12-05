@@ -2526,5 +2526,26 @@
     ],
     "DateCreated": "2026-12-04 11:34:59",
     "DateUpdated": "2026-12-04 07:32:28"
+  },
+  {
+    "Id": "f4200bd2-291c-4214-a125-a1a6c26c5805",
+    "Name": "Obsidian Quick Capture",
+    "Author": "Archetype444",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.2",
+    "Runtime": "nodejs",
+    "Description": "Capture logs, text and tasks into daily notes; search note titles and contents. Optional TaskNotes integration adds native tasks and natural-language parsing.",
+    "IconUrl": "https://raw.githubusercontent.com/Archetype444/Obsidian-Quick-Capture/main/src/icon.svg",
+    "Website": "https://github.com/Archetype444/Obsidian-Quick-Capture",
+    "DownloadUrl": "https://github.com/Archetype444/Obsidian-Quick-Capture/releases/latest/download/ObsidianQuickCapture.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Archetype444/Obsidian-Quick-Capture/main/screenshots/log-capture.png",
+      "https://raw.githubusercontent.com/Archetype444/Obsidian-Quick-Capture/main/screenshots/append-capture.png"
+    ],
+    "SupportedOS": [
+      "Windows"
+    ],
+    "DateCreated": "2026-12-05 23:45:03",
+    "DateUpdated": "2026-12-05 22:41:03"
   }
 ]
