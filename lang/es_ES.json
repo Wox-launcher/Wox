@@ -114,7 +114,7 @@
   "ui_hotkey_ignore_fullscreen_tips": "Ignora los atajos del lanzador mientras la ventana activa esté en pantalla completa.",
   "ui_hotkey_ignore_fullscreen_unavailable": "La detección de pantalla completa no está disponible. En Linux se requiere xprop en X11 o hyprctl en Hyprland. Los demás escritorios Wayland no son compatibles.",
   "ui_ai_cli_executable": "Ejecutable CLI (opcional)",
-  "ui_ai_cli_executable_tooltip": "Dejar en blanco para encontrar el comando instalado, o introducir su ruta absoluta. Iniciar sesión primero: claude auth login, codex login, opencode auth login, o grok login. Wox reutiliza que login y proporciona sus propias herramientas.",
+  "ui_ai_cli_executable_tooltip": "Dejar en blanco para encontrar el comando instalado, o introducir su ruta absoluta. Iniciar sesión primero: agy, claude auth login, codex login, opencode auth login, o grok login. Wox reutiliza que login y proporciona sus propias herramientas.",
   "ui_ai_cli_effort": "Motivación",
   "ui_ai_cli_effort_tooltip": "Se aplica a esta configuración del proveedor. Elija un nivel soportado por su modelo y CLI; los niveles no soportados pueden ser rechazados.",
   "ui_ai_cli_effort_default": "Predeterminado del modelo",

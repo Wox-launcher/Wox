@@ -114,7 +114,7 @@
   "ui_hotkey_ignore_fullscreen_tips": "تجاهل اختصارات المُشغِّل عندما تكون النافذة النشطة في وضع ملء الشاشة.",
   "ui_hotkey_ignore_fullscreen_unavailable": "الكشف عن ملء الشاشة غير متاح. يتطلب Linux الأداة xprop على X11 أو hyprctl على Hyprland؛ أما سطوح المكتب الأخرى على Wayland فغير مدعومة.",
   "ui_ai_cli_executable": "ملف CLI التنفيذي (اختياري)",
-  "ui_ai_cli_executable_tooltip": "اتركه فارغًا للبحث عن الأمر المثبّت، أو أدخل مساره المطلق. سجّل الدخول أولًا: claude auth login أو codex login أو opencode auth login أو grok login. يعيد Wox استخدام تسجيل الدخول هذا ويوفّر أدواته الخاصة.",
+  "ui_ai_cli_executable_tooltip": "اتركه فارغًا للبحث عن الأمر المثبّت، أو أدخل مساره المطلق. سجّل الدخول أولًا: agy أو claude auth login أو codex login أو opencode auth login أو grok login. يعيد Wox استخدام تسجيل الدخول هذا ويوفّر أدواته الخاصة.",
   "ui_ai_cli_effort": "مستوى الاستدلال",
   "ui_ai_cli_effort_tooltip": "ينطبق على إعداد هذا المزوّد. اختر مستوى يدعمه نموذجك وCLI؛ قد يتم رفض المستويات غير المدعومة. الافتراضي يحافظ على إعداد النموذج.",
   "ui_ai_cli_effort_default": "افتراضي النموذج",
