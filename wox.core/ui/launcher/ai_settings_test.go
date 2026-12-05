@@ -70,7 +70,7 @@ func TestNewAISettingsFormMatchesFlutterTableDefinitions(t *testing.T) {
 // TestInstalledAIProviderFields checks transport switching, credential validation, and persistence.
 func TestInstalledAIProviderFields(t *testing.T) {
 	definition := newAISettingsForm(settingsData{}).definitions[0]
-	for _, name := range []string{"claude-cli", "codex-cli", "opencode-cli", "grok-cli"} {
+	for _, name := range []string{"antigravity-cli", "claude-cli", "codex-cli", "opencode-cli", "grok-cli"} {
 		fields, _ := formTableRowFields(definition, map[string]any{"Name": name, "Executable": "C:/tools/agent.exe", "ReasoningEffort": "high"})
 		assertFormFieldKeys(t, fields, []string{"Name", "Alias", "Executable", "ReasoningEffort"})
 		if errors := validateAISettingsTableRow(definition, &fields); len(errors) != 0 {
@@ -324,6 +324,7 @@ func TestAIProviderIconsDeclareWoxThemeIconColor(t *testing.T) {
 		icon common.WoxImage
 	}{
 		{"openai", ai.NewOpenAIClient(ctx, setting.AIProvider{Name: "openai"}).GetIcon()},
+		{"antigravity-cli", ai.NewAntigravityCLIClient(ctx, setting.AIProvider{Name: "antigravity-cli"}).GetIcon()},
 		{"claude-cli", ai.NewClaudeCodeCLIClient(ctx, setting.AIProvider{Name: "claude-cli"}).GetIcon()},
 		{"codex-cli", ai.NewCodexCLIClient(ctx, setting.AIProvider{Name: "codex-cli"}).GetIcon()},
 		{"grok-cli", ai.NewGrokCLIClient(ctx, setting.AIProvider{Name: "grok-cli"}).GetIcon()},
