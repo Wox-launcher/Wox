@@ -3890,5 +3890,13 @@
   "ui_plugin_privacy_custom_network": "自定义网络域名",
   "ui_plugin_privacy_custom_network_desc": "你已授权此插件访问的自定义域名：",
   "ui_plugin_privacy_custom_network_empty_desc": "此插件可按需请求访问其他域名，当前尚未授权任何自定义域名。",
-  "ui_plugin_privacy_revoke": "撤销"
+  "ui_plugin_privacy_revoke": "撤销",
+  "ui_plugin_filesystem_permission_title": "插件文件访问权限",
+  "ui_plugin_filesystem_permission_intro": "是否允许此插件读取以下文件或文件夹？你随时可以在「设置 → 隐私」中撤销授权。",
+  "ui_plugin_filesystem_permission_allow": "允许",
+  "ui_plugin_privacy_custom_filesystem": "自定义文件与文件夹访问",
+  "ui_plugin_privacy_custom_filesystem_desc": "你已授权此插件访问的文件或文件夹：",
+  "ui_plugin_privacy_custom_filesystem_empty_desc": "此插件可按需请求读取特定文件或文件夹，当前尚未授权任何路径。",
+  "ui_plugin_privacy_url_schemes": "自定义协议链接",
+  "ui_plugin_privacy_url_schemes_desc": "允许打开以下应用协议链接："
 }

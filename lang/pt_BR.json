@@ -3666,5 +3666,13 @@
   "ui_plugin_privacy_custom_network": "Domínios de rede personalizados",
   "ui_plugin_privacy_custom_network_desc": "Domínios aprovados pelo usuário que este plugin pode acessar atualmente:",
   "ui_plugin_privacy_custom_network_empty_desc": "Pode solicitar acesso a domínios adicionais quando necessário. Nenhum domínio personalizado concedido ainda.",
-  "ui_plugin_privacy_revoke": "Revogar"
+  "ui_plugin_privacy_revoke": "Revogar",
+  "ui_plugin_filesystem_permission_title": "Permissão de acesso a arquivos do plugin",
+  "ui_plugin_filesystem_permission_intro": "Permitir que este plugin leia os seguintes arquivos ou pastas? Você pode revogar o acesso a qualquer momento em Configurações → Privacidade.",
+  "ui_plugin_filesystem_permission_allow": "Permitir",
+  "ui_plugin_privacy_custom_filesystem": "Acesso personalizado a arquivos e pastas",
+  "ui_plugin_privacy_custom_filesystem_desc": "Arquivos e pastas aprovados pelo usuário que este plugin pode acessar:",
+  "ui_plugin_privacy_custom_filesystem_empty_desc": "Pode solicitar acesso de leitura a arquivos ou pastas específicos quando necessário. Nenhum caminho concedido ainda.",
+  "ui_plugin_privacy_url_schemes": "Esquemas de URL personalizados",
+  "ui_plugin_privacy_url_schemes_desc": "Pode abrir links tratados por estes aplicativos:"
 }

@@ -35,8 +35,64 @@ type MetadataPermissions struct {
 	// Network lists allowed hosts: "api.example.com", "*.example.com" or either with ":port".
 	Network []string `json:",omitempty"`
 	// AllowCustomNetwork lets the plugin request user approval for additional hosts at runtime.
-	AllowCustomNetwork bool               `json:",omitempty"`
-	Capabilities       []PluginCapability `json:",omitempty"`
+	AllowCustomNetwork bool `json:",omitempty"`
+	// AllowCustomFilesystem lets the plugin request user approval for additional host files or directories at runtime.
+	AllowCustomFilesystem bool `json:",omitempty"`
+	// URLSchemes lists allowed custom URL schemes for OpenURL (e.g. "obsidian", "notion").
+	URLSchemes   []string           `json:",omitempty"`
+	Capabilities []PluginCapability `json:",omitempty"`
+}
+
+var blockedCustomURLSchemes = map[string]struct{}{
+	"file":         {},
+	"file-ms":      {},
+	"javascript":   {},
+	"jscript":      {},
+	"livescript":   {},
+	"vbscript":     {},
+	"data":         {},
+	"blob":         {},
+	"about":        {},
+	"view-source":  {},
+	"cmd":          {},
+	"shell":        {},
+	"powershell":   {},
+	"ms-msdt":      {},
+	"ms-officecmd": {},
+	"search-ms":    {},
+	"search":       {},
+	"ms-cxh":       {},
+	"smb":          {},
+	"afp":          {},
+	"nfs":          {},
+}
+
+// normalizeCustomURLScheme validates an RFC 3986 URL scheme for Permissions.URLSchemes and OpenURL,
+// rejecting built-in web/mailto schemes and dangerous local-execution or script schemes.
+func normalizeCustomURLScheme(raw string) (string, error) {
+	scheme := strings.ToLower(strings.TrimSpace(raw))
+	if len(scheme) < 2 || len(scheme) > 64 {
+		return "", fmt.Errorf("scheme must be 2 to 64 characters")
+	}
+	for i := 0; i < len(scheme); i++ {
+		c := scheme[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		isSpecial := c == '+' || c == '.' || c == '-'
+		if i == 0 && !isLower {
+			return "", fmt.Errorf("scheme must start with an ASCII letter")
+		}
+		if !isLower && !isDigit && !isSpecial {
+			return "", fmt.Errorf("scheme contains invalid character %q", c)
+		}
+	}
+	if scheme == "http" || scheme == "https" || scheme == "mailto" {
+		return "", fmt.Errorf("scheme %q is already covered by open_url", scheme)
+	}
+	if _, blocked := blockedCustomURLSchemes[scheme]; blocked {
+		return "", fmt.Errorf("scheme %q is not allowed", scheme)
+	}
+	return scheme, nil
 }
 
 // ValidatePermissions rejects malformed or overly broad network patterns before a plugin loads.
@@ -47,6 +103,11 @@ func (m *Metadata) ValidatePermissions() error {
 	for _, pattern := range m.Permissions.Network {
 		if _, err := parseNetworkPattern(pattern); err != nil {
 			return fmt.Errorf("invalid Permissions.Network entry %q: %w", pattern, err)
+		}
+	}
+	for _, scheme := range m.Permissions.URLSchemes {
+		if _, err := normalizeCustomURLScheme(scheme); err != nil {
+			return fmt.Errorf("invalid Permissions.URLSchemes entry %q: %w", scheme, err)
 		}
 	}
 	for _, capability := range m.Permissions.Capabilities {
@@ -197,6 +258,26 @@ func (i *Instance) HasCapability(capability PluginCapability) bool {
 		return i.Metadata.IsSupportFeature(MetadataFeatureAI)
 	case PluginCapabilityQueryEnv:
 		return i.Metadata.IsSupportFeature(MetadataFeatureQueryEnv)
+	}
+	return false
+}
+
+// CanOpenCustomURLScheme reports whether the plugin is allowed to launch URLs with the given custom scheme.
+func (i *Instance) CanOpenCustomURLScheme(scheme string) bool {
+	normalized, err := normalizeCustomURLScheme(scheme)
+	if err != nil {
+		return false
+	}
+	if i == nil || !i.IsSandboxed() || i.IsSystemPlugin {
+		return true
+	}
+	if i.Metadata.Permissions == nil {
+		return false
+	}
+	for _, declared := range i.Metadata.Permissions.URLSchemes {
+		if d, normErr := normalizeCustomURLScheme(declared); normErr == nil && d == normalized {
+			return true
+		}
 	}
 	return false
 }

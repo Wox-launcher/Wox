@@ -110,79 +110,82 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"WindowContentUpdate":  (*WebsocketHost).handleWindowOperation,
 	"WindowContentCommand": (*WebsocketHost).handleWindowOperation,
 
-	"HideApp":                  (*WebsocketHost).handleHideApp,
-	"ShowApp":                  (*WebsocketHost).handleShowApp,
-	"IsVisible":                (*WebsocketHost).handleIsVisible,
-	"ChangeQuery":              (*WebsocketHost).handleChangeQuery,
-	"RefreshQuery":             (*WebsocketHost).handleRefreshQuery,
-	"Copy":                     (*WebsocketHost).handleCopy,
-	"Paste":                    (*WebsocketHost).handlePaste,
-	"Screenshot":               (*WebsocketHost).handleScreenshot,
-	"GetCacheFolder":           (*WebsocketHost).handleGetCacheFolder,
-	"GetThemeColors":           (*WebsocketHost).handleGetThemeColors,
-	"GetOSPermissionStatus":    (*WebsocketHost).handleGetOSPermissionStatus,
-	"RequestOSPermission":      (*WebsocketHost).handleRequestOSPermission,
-	"Notify":                   (*WebsocketHost).handleNotify,
-	"ShowToastMsg":             (*WebsocketHost).handleShowToastMsg,
-	"PushAttention":            (*WebsocketHost).handlePushAttention,
-	"ShowToolbarMsg":           (*WebsocketHost).handleShowToolbarMsg,
-	"ClearToolbarMsg":          (*WebsocketHost).handleClearToolbarMsg,
-	"Log":                      (*WebsocketHost).handleLog,
-	"GetTranslation":           (*WebsocketHost).handleGetTranslation,
-	"GetSetting":               (*WebsocketHost).handleGetSetting,
-	"SaveSetting":              (*WebsocketHost).handleSaveSetting,
-	"ListSettings":             (*WebsocketHost).handleListSettings,
-	"SetSettings":              (*WebsocketHost).handleSetSettings,
-	"MatchStrings":             (*WebsocketHost).handleMatchStrings,
-	"GetDataFolder":            (*WebsocketHost).handleGetDataFolder,
-	"ReadDataFile":             (*WebsocketHost).handleReadDataFile,
-	"WriteDataFile":            (*WebsocketHost).handleWriteDataFile,
-	"DeleteDataFile":           (*WebsocketHost).handleDeleteDataFile,
-	"ListDataFiles":            (*WebsocketHost).handleListDataFiles,
-	"CopyFileToData":           (*WebsocketHost).handleCopyFileToData,
-	"SetSetting":               (*WebsocketHost).handleSetSetting,
-	"OnHotkey":                 (*WebsocketHost).handleOnHotkey,
-	"OnPluginSettingChanged":   (*WebsocketHost).handleOnPluginSettingChanged,
-	"OnGetDynamicSetting":      (*WebsocketHost).handleOnGetDynamicSetting,
-	"OnDeepLink":               (*WebsocketHost).handleOnDeepLink,
-	"OnUnload":                 (*WebsocketHost).handleOnUnload,
-	"OnEnterPluginQuery":       (*WebsocketHost).handleOnEnterPluginQuery,
-	"OnLeavePluginQuery":       (*WebsocketHost).handleOnLeavePluginQuery,
-	"OnDragOut":                (*WebsocketHost).handleOnDragOut,
-	"OnMRURestore":             (*WebsocketHost).handleOnMRURestore,
-	"RegisterQueryCommands":    (*WebsocketHost).handleRegisterQueryCommands,
-	"RegisterTriggerKeyword":   (*WebsocketHost).handleRegisterTriggerKeyword,
-	"GetTriggerKeywords":       (*WebsocketHost).handleGetTriggerKeywords,
-	"GetPluginInfo":            (*WebsocketHost).handleGetPluginInfo,
-	"UnregisterTriggerKeyword": (*WebsocketHost).handleUnregisterTriggerKeyword,
-	"RegisterResultAction":     (*WebsocketHost).handleRegisterResultAction,
-	"UnregisterResultAction":   (*WebsocketHost).handleUnregisterResultAction,
-	"RegisterPluginTool":       (*WebsocketHost).handleRegisterPluginTool,
-	"UnregisterPluginTool":     (*WebsocketHost).handleUnregisterPluginTool,
-	"ListPluginTools":          (*WebsocketHost).handleListPluginTools,
-	"InvokePluginTool":         (*WebsocketHost).handleInvokePluginTool,
-	"GetUpdatableResult":       (*WebsocketHost).handleGetUpdatableResult,
-	"UpdateResult":             (*WebsocketHost).handleUpdateResult,
-	"UpdatePluginPreview":      (*WebsocketHost).handleUpdatePluginPreview,
-	"UpdatePluginPreviewData":  (*WebsocketHost).handleUpdatePluginPreviewData,
-	"RemoveResult":             (*WebsocketHost).handleRemoveResult,
-	"PushResults":              (*WebsocketHost).handlePushResults,
-	"ExecuteToolbarMsgAction":  (*WebsocketHost).handleExecuteToolbarMsgAction,
-	"AIChatStream":             (*WebsocketHost).handleAIChatStream,
-	"HttpFetch":                (*WebsocketHost).handleHttpFetch,
-	"HttpFetchBatch":           (*WebsocketHost).handleHttpFetchBatch,
-	"RequestNetworkPermission": (*WebsocketHost).handleRequestNetworkPermission,
-	"ListNetworkPermissions":   (*WebsocketHost).handleListNetworkPermissions,
-	"RevokeNetworkPermission":  (*WebsocketHost).handleRevokeNetworkPermission,
-	"OpenURL":                  (*WebsocketHost).handleOpenURL,
-	"CreateAlarm":              (*WebsocketHost).handleCreateAlarm,
-	"ClearAlarm":               (*WebsocketHost).handleClearAlarm,
-	"ClearAllAlarms":           (*WebsocketHost).handleClearAllAlarms,
-	"GetAlarm":                 (*WebsocketHost).handleGetAlarm,
-	"ListAlarms":               (*WebsocketHost).handleListAlarms,
-	"PlayAudio":                (*WebsocketHost).handlePlayAudio,
-	"ControlAudio":             (*WebsocketHost).handleControlAudio,
-	"GetAudioState":            (*WebsocketHost).handleGetAudioState,
+	"HideApp":                     (*WebsocketHost).handleHideApp,
+	"ShowApp":                     (*WebsocketHost).handleShowApp,
+	"IsVisible":                   (*WebsocketHost).handleIsVisible,
+	"ChangeQuery":                 (*WebsocketHost).handleChangeQuery,
+	"RefreshQuery":                (*WebsocketHost).handleRefreshQuery,
+	"Copy":                        (*WebsocketHost).handleCopy,
+	"Paste":                       (*WebsocketHost).handlePaste,
+	"Screenshot":                  (*WebsocketHost).handleScreenshot,
+	"GetCacheFolder":              (*WebsocketHost).handleGetCacheFolder,
+	"GetThemeColors":              (*WebsocketHost).handleGetThemeColors,
+	"GetOSPermissionStatus":       (*WebsocketHost).handleGetOSPermissionStatus,
+	"RequestOSPermission":         (*WebsocketHost).handleRequestOSPermission,
+	"Notify":                      (*WebsocketHost).handleNotify,
+	"ShowToastMsg":                (*WebsocketHost).handleShowToastMsg,
+	"PushAttention":               (*WebsocketHost).handlePushAttention,
+	"ShowToolbarMsg":              (*WebsocketHost).handleShowToolbarMsg,
+	"ClearToolbarMsg":             (*WebsocketHost).handleClearToolbarMsg,
+	"Log":                         (*WebsocketHost).handleLog,
+	"GetTranslation":              (*WebsocketHost).handleGetTranslation,
+	"GetSetting":                  (*WebsocketHost).handleGetSetting,
+	"SaveSetting":                 (*WebsocketHost).handleSaveSetting,
+	"ListSettings":                (*WebsocketHost).handleListSettings,
+	"SetSettings":                 (*WebsocketHost).handleSetSettings,
+	"MatchStrings":                (*WebsocketHost).handleMatchStrings,
+	"GetDataFolder":               (*WebsocketHost).handleGetDataFolder,
+	"ReadDataFile":                (*WebsocketHost).handleReadDataFile,
+	"WriteDataFile":               (*WebsocketHost).handleWriteDataFile,
+	"DeleteDataFile":              (*WebsocketHost).handleDeleteDataFile,
+	"ListDataFiles":               (*WebsocketHost).handleListDataFiles,
+	"CopyFileToData":              (*WebsocketHost).handleCopyFileToData,
+	"SetSetting":                  (*WebsocketHost).handleSetSetting,
+	"OnHotkey":                    (*WebsocketHost).handleOnHotkey,
+	"OnPluginSettingChanged":      (*WebsocketHost).handleOnPluginSettingChanged,
+	"OnGetDynamicSetting":         (*WebsocketHost).handleOnGetDynamicSetting,
+	"OnDeepLink":                  (*WebsocketHost).handleOnDeepLink,
+	"OnUnload":                    (*WebsocketHost).handleOnUnload,
+	"OnEnterPluginQuery":          (*WebsocketHost).handleOnEnterPluginQuery,
+	"OnLeavePluginQuery":          (*WebsocketHost).handleOnLeavePluginQuery,
+	"OnDragOut":                   (*WebsocketHost).handleOnDragOut,
+	"OnMRURestore":                (*WebsocketHost).handleOnMRURestore,
+	"RegisterQueryCommands":       (*WebsocketHost).handleRegisterQueryCommands,
+	"RegisterTriggerKeyword":      (*WebsocketHost).handleRegisterTriggerKeyword,
+	"GetTriggerKeywords":          (*WebsocketHost).handleGetTriggerKeywords,
+	"GetPluginInfo":               (*WebsocketHost).handleGetPluginInfo,
+	"UnregisterTriggerKeyword":    (*WebsocketHost).handleUnregisterTriggerKeyword,
+	"RegisterResultAction":        (*WebsocketHost).handleRegisterResultAction,
+	"UnregisterResultAction":      (*WebsocketHost).handleUnregisterResultAction,
+	"RegisterPluginTool":          (*WebsocketHost).handleRegisterPluginTool,
+	"UnregisterPluginTool":        (*WebsocketHost).handleUnregisterPluginTool,
+	"ListPluginTools":             (*WebsocketHost).handleListPluginTools,
+	"InvokePluginTool":            (*WebsocketHost).handleInvokePluginTool,
+	"GetUpdatableResult":          (*WebsocketHost).handleGetUpdatableResult,
+	"UpdateResult":                (*WebsocketHost).handleUpdateResult,
+	"UpdatePluginPreview":         (*WebsocketHost).handleUpdatePluginPreview,
+	"UpdatePluginPreviewData":     (*WebsocketHost).handleUpdatePluginPreviewData,
+	"RemoveResult":                (*WebsocketHost).handleRemoveResult,
+	"PushResults":                 (*WebsocketHost).handlePushResults,
+	"ExecuteToolbarMsgAction":     (*WebsocketHost).handleExecuteToolbarMsgAction,
+	"AIChatStream":                (*WebsocketHost).handleAIChatStream,
+	"HttpFetch":                   (*WebsocketHost).handleHttpFetch,
+	"HttpFetchBatch":              (*WebsocketHost).handleHttpFetchBatch,
+	"RequestNetworkPermission":    (*WebsocketHost).handleRequestNetworkPermission,
+	"ListNetworkPermissions":      (*WebsocketHost).handleListNetworkPermissions,
+	"RevokeNetworkPermission":     (*WebsocketHost).handleRevokeNetworkPermission,
+	"RequestFilesystemPermission": (*WebsocketHost).handleRequestFilesystemPermission,
+	"ListFilesystemPermissions":   (*WebsocketHost).handleListFilesystemPermissions,
+	"RevokeFilesystemPermission":  (*WebsocketHost).handleRevokeFilesystemPermission,
+	"OpenURL":                     (*WebsocketHost).handleOpenURL,
+	"CreateAlarm":                 (*WebsocketHost).handleCreateAlarm,
+	"ClearAlarm":                  (*WebsocketHost).handleClearAlarm,
+	"ClearAllAlarms":              (*WebsocketHost).handleClearAllAlarms,
+	"GetAlarm":                    (*WebsocketHost).handleGetAlarm,
+	"ListAlarms":                  (*WebsocketHost).handleListAlarms,
+	"PlayAudio":                   (*WebsocketHost).handlePlayAudio,
+	"ControlAudio":                (*WebsocketHost).handleControlAudio,
+	"GetAudioState":               (*WebsocketHost).handleGetAudioState,
 }
 
 func (w *WebsocketHost) handleMatchStrings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
@@ -235,6 +238,32 @@ func (w *WebsocketHost) handleRevokeNetworkPermission(ctx context.Context, insta
 		return nil, fmt.Errorf("failed to unmarshal RevokeNetworkPermission option: %w", err)
 	}
 	return instance.API.RevokeNetworkPermission(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleRequestFilesystemPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.FilesystemPermissionRequestOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal RequestFilesystemPermission option: %w", err)
+	}
+	return instance.API.RequestFilesystemPermission(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleListFilesystemPermissions(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.ListFilesystemPermissionsOption
+	if raw := request.Params["option"]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &option); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal ListFilesystemPermissions option: %w", err)
+		}
+	}
+	return instance.API.ListFilesystemPermissions(ctx, option), nil
+}
+
+func (w *WebsocketHost) handleRevokeFilesystemPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.RevokeFilesystemPermissionOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal RevokeFilesystemPermission option: %w", err)
+	}
+	return instance.API.RevokeFilesystemPermission(ctx, option), nil
 }
 
 // handleOpenURL adapts the OpenURL wire call to the plugin API.

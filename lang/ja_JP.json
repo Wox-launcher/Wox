@@ -3923,5 +3923,13 @@
   "ui_plugin_privacy_custom_network": "カスタムネットワークドメイン",
   "ui_plugin_privacy_custom_network_desc": "このプラグインへのアクセスを許可したカスタムドメイン:",
   "ui_plugin_privacy_custom_network_empty_desc": "必要に応じて追加ドメインへのアクセスをリクエストできます。まだ許可されたカスタムドメインはありません。",
-  "ui_plugin_privacy_revoke": "取り消す"
+  "ui_plugin_privacy_revoke": "取り消す",
+  "ui_plugin_filesystem_permission_title": "プラグインのファイルアクセス権限",
+  "ui_plugin_filesystem_permission_intro": "このプラグインに以下のファイルまたはフォルダの読み取りを許可しますか？設定 → プライバシーからいつでも取り消せます。",
+  "ui_plugin_filesystem_permission_allow": "許可",
+  "ui_plugin_privacy_custom_filesystem": "カスタムファイルとフォルダへのアクセス",
+  "ui_plugin_privacy_custom_filesystem_desc": "このプラグインへのアクセスを許可したファイルとフォルダ:",
+  "ui_plugin_privacy_custom_filesystem_empty_desc": "必要に応じて特定のファイルやフォルダの読み取りをリクエストできます。まだ許可されたパスはありません。",
+  "ui_plugin_privacy_url_schemes": "カスタム URL スキーム",
+  "ui_plugin_privacy_url_schemes_desc": "以下のアプリで処理されるリンクを開けます:"
 }

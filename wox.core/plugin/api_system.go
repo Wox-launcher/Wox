@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -44,7 +45,19 @@ func (a *APIImpl) OpenURL(_ context.Context, option OpenURLOption) OpenURLResult
 			return OpenURLResult{ErrMsg: err.Error()}
 		}
 	default:
-		return OpenURLResult{ErrMsg: "invalid url: only absolute http, https, and mailto urls are supported"}
+		normalized, schemeErr := normalizeCustomURLScheme(scheme)
+		if schemeErr != nil {
+			return OpenURLResult{ErrMsg: "invalid url: only absolute http, https, mailto, or allowlisted custom scheme urls are supported"}
+		}
+		if !a.pluginInstance.CanOpenCustomURLScheme(normalized) {
+			return OpenURLResult{ErrMsg: fmt.Sprintf("permission denied: url scheme %q is not in Permissions.URLSchemes", normalized)}
+		}
+		if parsed.Host == "" && strings.TrimSpace(parsed.Opaque) == "" && parsed.Path == "" && parsed.RawQuery == "" {
+			return OpenURLResult{ErrMsg: "invalid url: custom scheme url must include a target"}
+		}
+		if err := shell.Open(parsed.String()); err != nil {
+			return OpenURLResult{ErrMsg: err.Error()}
+		}
 	}
 	return OpenURLResult{Success: true}
 }

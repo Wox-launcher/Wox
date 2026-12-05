@@ -710,6 +710,8 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 		props.Header = c.language.translate("i18n:ui_plugin_tab_privacy")
 		props.Items = pluginPrivacyItemsWithActions(c.language, plugin, func(host string) {
 			c.revokePluginNetworkHost(plugin.ID, host)
+		}, func(path string) {
+			c.revokePluginFilesystemPath(plugin.ID, path)
 		})
 		if len(props.Items) == 0 {
 			props.EmptyTitle = c.language.translate("i18n:ui_plugin_no_data_access")
@@ -720,10 +722,10 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 }
 
 func pluginPrivacyItems(language *languageCatalog, plugin pluginSettingsPlugin) []launcherview.PluginMetadataItem {
-	return pluginPrivacyItemsWithActions(language, plugin, nil)
+	return pluginPrivacyItemsWithActions(language, plugin, nil, nil)
 }
 
-func pluginPrivacyItemsWithActions(language *languageCatalog, plugin pluginSettingsPlugin, onRevokeNetworkHost func(string)) []launcherview.PluginMetadataItem {
+func pluginPrivacyItemsWithActions(language *languageCatalog, plugin pluginSettingsPlugin, onRevokeNetworkHost func(string), onRevokeFilesystemPath func(string)) []launcherview.PluginMetadataItem {
 	var items []launcherview.PluginMetadataItem
 	isWasm := strings.EqualFold(plugin.Runtime, "wasm")
 	if isWasm {
@@ -770,6 +772,38 @@ func pluginPrivacyItemsWithActions(language *languageCatalog, plugin pluginSetti
 			customItem.Description = language.translate("i18n:ui_plugin_privacy_custom_network_empty_desc")
 		}
 		items = append(items, customItem)
+	}
+	if plugin.Permissions != nil && len(plugin.Permissions.URLSchemes) > 0 {
+		items = append(items, launcherview.PluginMetadataItem{
+			Title:       language.translate("i18n:ui_plugin_privacy_url_schemes"),
+			Description: language.translate("i18n:ui_plugin_privacy_url_schemes_desc"),
+			Entries:     slices.Clone(plugin.Permissions.URLSchemes),
+		})
+	}
+	if plugin.Permissions != nil && plugin.Permissions.AllowCustomFilesystem {
+		customFS := launcherview.PluginMetadataItem{
+			Title: language.translate("i18n:ui_plugin_privacy_custom_filesystem"),
+		}
+		if len(plugin.GrantedFilesystemPaths) > 0 {
+			customFS.Description = language.translate("i18n:ui_plugin_privacy_custom_filesystem_desc")
+			revokeLabel := language.translate("i18n:ui_plugin_privacy_revoke")
+			for _, path := range plugin.GrantedFilesystemPaths {
+				p := path
+				var onAction func()
+				if onRevokeFilesystemPath != nil {
+					onAction = func() { onRevokeFilesystemPath(p) }
+				}
+				customFS.ActionEntries = append(customFS.ActionEntries, launcherview.PluginMetadataActionEntry{
+					ID:          "plugin-privacy-revoke-fs-" + p,
+					Label:       p,
+					ActionLabel: revokeLabel,
+					OnAction:    onAction,
+				})
+			}
+		} else {
+			customFS.Description = language.translate("i18n:ui_plugin_privacy_custom_filesystem_empty_desc")
+		}
+		items = append(items, customFS)
 	}
 	accesses := pluginPrivacyAccessesWithPermissions(plugin.Features, plugin.Permissions)
 	for _, access := range accesses {

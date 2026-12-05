@@ -11,6 +11,8 @@ use crate::types::{
     DeleteDataFileResult, DeleteDownloadCacheOption, DeleteDownloadCacheResult, DownloadStatus,
     FormActionContext, GetAlarmOption, GetAlarmResult, GetAudioStateOption, GetAudioStateResult,
     GetDownloadStatusOption, GetDownloadStatusResult, GetThemeColorsResult, OnHotkeyOption, OnHotkeyResult, HttpFetchBatchOption,
+    FilesystemPermissionRequestOption, FilesystemPermissionRequestResult, ListFilesystemPermissionsOption, ListFilesystemPermissionsResult,
+    RevokeFilesystemPermissionOption, RevokeFilesystemPermissionResult,
     HttpFetchBatchResult, HttpFetchOption, HttpFetchResult, ListAlarmsOption, ListAlarmsResult,
     ListDataFilesOption, ListDataFilesResult, ListDirOption, ListDirResult,
     ListNetworkPermissionsOption, ListNetworkPermissionsResult, ListSettingsOption,
@@ -763,6 +765,45 @@ impl WoxApi {
             .unwrap_or_else(|e| OpenFolderResult {
                 success: false,
                 err_msg: e,
+            })
+    }
+
+    pub fn request_filesystem_permission(
+        &self,
+        _ctx: &Context,
+        option: FilesystemPermissionRequestOption,
+    ) -> FilesystemPermissionRequestResult {
+        self.invoke("RequestFilesystemPermission", &option)
+            .unwrap_or_else(|e| FilesystemPermissionRequestResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn list_filesystem_permissions(
+        &self,
+        _ctx: &Context,
+        option: ListFilesystemPermissionsOption,
+    ) -> ListFilesystemPermissionsResult {
+        self.invoke("ListFilesystemPermissions", &option)
+            .unwrap_or_else(|e| ListFilesystemPermissionsResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn revoke_filesystem_permission(
+        &self,
+        _ctx: &Context,
+        option: RevokeFilesystemPermissionOption,
+    ) -> RevokeFilesystemPermissionResult {
+        self.invoke("RevokeFilesystemPermission", &option)
+            .unwrap_or_else(|e| RevokeFilesystemPermissionResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
             })
     }
 

@@ -175,6 +175,7 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 	pluginDto.Features = pluginInstance.Metadata.Features
 	pluginDto.Permissions = pluginInstance.Metadata.Permissions
 	pluginDto.GrantedNetworkHosts = pluginInstance.GrantedNetworkHosts()
+	pluginDto.GrantedFilesystemPaths = pluginInstance.GrantedFilesystemPaths()
 	pluginDto.AuthorizedDirectories = pluginInstance.AuthorizedDirectories()
 	pluginDto.TriggerKeywords = pluginInstance.ConfiguredTriggerKeywords()
 	pluginDto.Name = pluginInstance.GetName(ctx)

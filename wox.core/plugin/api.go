@@ -380,6 +380,13 @@ type API interface {
 	// OpenFolder opens an authorized directory in the file manager or an allowlisted editor.
 	OpenFolder(ctx context.Context, option OpenFolderOption) OpenFolderResult
 
+	// RequestFilesystemPermission asks the user to approve custom host files or directories during an interactive flow.
+	RequestFilesystemPermission(ctx context.Context, option FilesystemPermissionRequestOption) FilesystemPermissionRequestResult
+	// ListFilesystemPermissions lists setting-configured directories and user-approved custom filesystem paths.
+	ListFilesystemPermissions(ctx context.Context, option ListFilesystemPermissionsOption) ListFilesystemPermissionsResult
+	// RevokeFilesystemPermission removes user-approved custom filesystem paths from Core's permission ledger.
+	RevokeFilesystemPermission(ctx context.Context, option RevokeFilesystemPermissionOption) RevokeFilesystemPermissionResult
+
 	// Plugin SQLite databases live under the plugin's machine-local cache directory (<plugin-cache-dir>/db/).
 	// They are NOT cloud-synced, stay on this machine only, and MAY BE DELETED (cache cleanup, privacy
 	// clear, uninstall). Store only rebuildable data such as indexes or cached catalogs; use GetSetting /

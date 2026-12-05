@@ -15,6 +15,7 @@ func (m *Metadata) effectivePermissions() MetadataPermissions {
 	if m.Permissions != nil {
 		p = *m.Permissions
 		p.Capabilities = slices.Clone(p.Capabilities)
+		p.URLSchemes = slices.Clone(p.URLSchemes)
 	}
 	if m.IsSupportFeature(MetadataFeatureAI) {
 		p.Capabilities = append(p.Capabilities, PluginCapabilityAI)
@@ -36,6 +37,22 @@ func addedPermissions(previous, next MetadataPermissions) MetadataPermissions {
 	if next.AllowCustomNetwork && !previous.AllowCustomNetwork {
 		added.AllowCustomNetwork = true
 	}
+	if next.AllowCustomFilesystem && !previous.AllowCustomFilesystem {
+		added.AllowCustomFilesystem = true
+	}
+	for _, raw := range next.URLSchemes {
+		norm, err := normalizeCustomURLScheme(raw)
+		if err != nil {
+			continue
+		}
+		covered := slices.ContainsFunc(previous.URLSchemes, func(old string) bool {
+			prevNorm, prevErr := normalizeCustomURLScheme(old)
+			return prevErr == nil && prevNorm == norm
+		})
+		if !covered {
+			added.URLSchemes = append(added.URLSchemes, norm)
+		}
+	}
 	for _, raw := range next.Network {
 		request, err := parseNetworkPattern(raw)
 		covered := err == nil && slices.ContainsFunc(previous.Network, func(old string) bool {
@@ -46,7 +63,7 @@ func addedPermissions(previous, next MetadataPermissions) MetadataPermissions {
 			if grant.wildcard {
 				return strings.HasSuffix(request.host, "."+grant.host) || (request.wildcard && grant.host == request.host)
 			}
-			return !request.wildcard && request.host == grant.host
+			return !request.wildcard && grant.host == request.host
 		})
 		if !covered {
 			added.Network = append(added.Network, strings.ToLower(strings.TrimSpace(raw)))
@@ -54,13 +71,15 @@ func addedPermissions(previous, next MetadataPermissions) MetadataPermissions {
 	}
 	slices.Sort(added.Network)
 	added.Network = slices.Compact(added.Network)
+	slices.Sort(added.URLSchemes)
+	added.URLSchemes = slices.Compact(added.URLSchemes)
 	slices.Sort(added.Capabilities)
 	added.Capabilities = slices.Compact(added.Capabilities)
 	return added
 }
 
 func (p MetadataPermissions) empty() bool {
-	return len(p.Capabilities) == 0 && len(p.Network) == 0 && !p.AllowCustomNetwork
+	return len(p.Capabilities) == 0 && len(p.Network) == 0 && !p.AllowCustomNetwork && !p.AllowCustomFilesystem && len(p.URLSchemes) == 0
 }
 
 // Describe the actual changes with the same labels used by the plugin privacy panel.
@@ -86,6 +105,12 @@ func (p MetadataPermissions) reviewLabels(ctx context.Context) []string {
 	}
 	if p.AllowCustomNetwork {
 		labels = append(labels, tr("ui_plugin_privacy_custom_network"))
+	}
+	if p.AllowCustomFilesystem {
+		labels = append(labels, tr("ui_plugin_privacy_custom_filesystem"))
+	}
+	if len(p.URLSchemes) > 0 {
+		labels = append(labels, tr("ui_plugin_privacy_url_schemes")+" · "+strings.Join(p.URLSchemes, ", "))
 	}
 	return labels
 }

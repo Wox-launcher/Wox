@@ -176,6 +176,18 @@ func (e StubAPI) RevokeNetworkPermission(ctx context.Context, option plugin.Revo
 	return plugin.RevokeNetworkPermissionResult{}
 }
 
+func (e StubAPI) RequestFilesystemPermission(ctx context.Context, option plugin.FilesystemPermissionRequestOption) plugin.FilesystemPermissionRequestResult {
+	return plugin.FilesystemPermissionRequestResult{}
+}
+
+func (e StubAPI) ListFilesystemPermissions(ctx context.Context, option plugin.ListFilesystemPermissionsOption) plugin.ListFilesystemPermissionsResult {
+	return plugin.ListFilesystemPermissionsResult{}
+}
+
+func (e StubAPI) RevokeFilesystemPermission(ctx context.Context, option plugin.RevokeFilesystemPermissionOption) plugin.RevokeFilesystemPermissionResult {
+	return plugin.RevokeFilesystemPermissionResult{}
+}
+
 func (e StubAPI) OpenURL(ctx context.Context, option plugin.OpenURLOption) plugin.OpenURLResult {
 	return plugin.OpenURLResult{}
 }

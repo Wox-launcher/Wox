@@ -3813,5 +3813,13 @@
   "ui_plugin_privacy_custom_network": "نطاقات الشبكة المخصصة",
   "ui_plugin_privacy_custom_network_desc": "النطاقات المعتمدة من المستخدم والتي يمكن لهذه الإضافة الوصول إليها حالياً:",
   "ui_plugin_privacy_custom_network_empty_desc": "قد تطلب الإضافة الوصول إلى نطاقات إضافية عند الحاجة. لم يتم منح أي نطاقات مخصصة بعد.",
-  "ui_plugin_privacy_revoke": "إلغاء"
+  "ui_plugin_privacy_revoke": "إلغاء",
+  "ui_plugin_filesystem_permission_title": "إذن وصول الإضافة إلى الملفات",
+  "ui_plugin_filesystem_permission_intro": "هل تسمح لهذه الإضافة بقراءة الملفات أو المجلدات التالية؟ يمكنك إلغاء الوصول في أي وقت من الإعدادات ← الخصوصية.",
+  "ui_plugin_filesystem_permission_allow": "سماح",
+  "ui_plugin_privacy_custom_filesystem": "الوصول المخصص إلى الملفات والمجلدات",
+  "ui_plugin_privacy_custom_filesystem_desc": "الملفات والمجلدات المعتمدة من المستخدم والتي يمكن لهذه الإضافة الوصول إليها:",
+  "ui_plugin_privacy_custom_filesystem_empty_desc": "قد تطلب الإضافة إذن قراءة ملفات أو مجلدات محددة عند الحاجة. لم يتم منح أي مسارات بعد.",
+  "ui_plugin_privacy_url_schemes": "مخططات URL المخصصة",
+  "ui_plugin_privacy_url_schemes_desc": "يمكنها فتح الروابط التي تعالجها هذه التطبيقات:"
 }

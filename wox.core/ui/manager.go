@@ -154,6 +154,7 @@ func GetUIManager() *Manager {
 		logger = util.GetLogger()
 		plugin.SetProcessReviewPresenter(showProcessReview)
 		plugin.SetNetworkPermissionReviewPresenter(showNetworkPermissionReview)
+		plugin.SetFilesystemPermissionReviewPresenter(showFilesystemPermissionReview)
 		plugin.SetWindowFactory(func(id string, option plugin.CreateWindowOption, emit func(plugin.WindowEvent), translate func(string) string) (plugin.WindowDriver, error) {
 			return pluginwindow.CreateWithWorkArea(id, option, emit, pluginWindowWorkArea, translate)
 		})

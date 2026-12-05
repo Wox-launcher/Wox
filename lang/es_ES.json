@@ -3923,5 +3923,13 @@
   "ui_plugin_privacy_custom_network": "Dominios de red personalizados",
   "ui_plugin_privacy_custom_network_desc": "Dominios aprobados por el usuario a los que este complemento puede acceder:",
   "ui_plugin_privacy_custom_network_empty_desc": "Puede solicitar acceso a dominios adicionales cuando sea necesario. Aún no hay dominios personalizados concedidos.",
-  "ui_plugin_privacy_revoke": "Revocar"
+  "ui_plugin_privacy_revoke": "Revocar",
+  "ui_plugin_filesystem_permission_title": "Permiso de acceso a archivos del complemento",
+  "ui_plugin_filesystem_permission_intro": "¿Permitir que este complemento lea los siguientes archivos o carpetas? Puedes revocar el acceso en Ajustes → Privacidad.",
+  "ui_plugin_filesystem_permission_allow": "Permitir",
+  "ui_plugin_privacy_custom_filesystem": "Acceso personalizado a archivos y carpetas",
+  "ui_plugin_privacy_custom_filesystem_desc": "Archivos y carpetas aprobados por el usuario a los que este complemento puede acceder:",
+  "ui_plugin_privacy_custom_filesystem_empty_desc": "Puede solicitar acceso de lectura a archivos o carpetas específicos cuando sea necesario. Aún no hay rutas concedidas.",
+  "ui_plugin_privacy_url_schemes": "Esquemas de URL personalizados",
+  "ui_plugin_privacy_url_schemes_desc": "Puede abrir enlaces gestionados por estas aplicaciones:"
 }

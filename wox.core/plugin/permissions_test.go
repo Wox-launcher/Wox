@@ -258,6 +258,44 @@ func TestOpenURLCapability(t *testing.T) {
 	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "file:///etc/passwd"}).ErrMsg, "invalid url")
 	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "javascript:alert(1)"}).ErrMsg, "invalid url")
 	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "mailto:"}).ErrMsg, "invalid url")
+	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "obsidian://open?vault=notes"}).ErrMsg, "permission denied")
+
+	// With URLSchemes: ["obsidian"] -> allows obsidian scheme check, still blocks dangerous or undeclared schemes
+	obsidianInst := sandboxedInstance("open-url-obsidian", nil, PluginCapabilityOpenURL)
+	obsidianInst.Metadata.Permissions.URLSchemes = []string{"obsidian"}
+	assert.True(t, obsidianInst.CanOpenCustomURLScheme("obsidian"))
+	assert.True(t, obsidianInst.CanOpenCustomURLScheme("OBSIDIAN"))
+	assert.False(t, obsidianInst.CanOpenCustomURLScheme("notion"))
+	assert.False(t, obsidianInst.CanOpenCustomURLScheme("file"))
+	obsidianAPI := NewAPI(obsidianInst)
+	assert.Contains(t, obsidianAPI.OpenURL(ctx, OpenURLOption{URL: "notion://page"}).ErrMsg, "permission denied")
+	assert.Contains(t, obsidianAPI.OpenURL(ctx, OpenURLOption{URL: "obsidian://"}).ErrMsg, "invalid url")
+}
+
+func TestValidatePermissionsURLSchemes(t *testing.T) {
+	valid := Metadata{
+		Permissions: &MetadataPermissions{
+			URLSchemes:   []string{"obsidian", "x-callback-url"},
+			Capabilities: []PluginCapability{PluginCapabilityOpenURL},
+		},
+	}
+	require.NoError(t, valid.ValidatePermissions())
+
+	for _, bad := range []string{"file", "javascript", "ms-msdt", "http", "https", "mailto", "bad scheme", "1abc", ""} {
+		m := Metadata{Permissions: &MetadataPermissions{URLSchemes: []string{bad}}}
+		assert.Errorf(t, m.ValidatePermissions(), "expected %q to be rejected", bad)
+	}
+}
+
+func TestAddedPermissionsTracksURLSchemesAndCustomFilesystem(t *testing.T) {
+	prev := MetadataPermissions{URLSchemes: []string{"obsidian"}}
+	next := MetadataPermissions{
+		AllowCustomFilesystem: true,
+		URLSchemes:            []string{"OBSIDIAN", "notion"},
+	}
+	added := addedPermissions(prev, next)
+	assert.True(t, added.AllowCustomFilesystem)
+	assert.Equal(t, []string{"notion"}, added.URLSchemes)
 }
 
 func TestHttpFetchBatchBoundsRequestsAndRetainedBytes(t *testing.T) {

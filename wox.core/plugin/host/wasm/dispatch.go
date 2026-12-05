@@ -64,59 +64,62 @@ var apiHandlers = map[string]apiHandler{
 	"PushAttention":  handlePushAttention,
 	"GetThemeColors": handleGetThemeColors,
 
-	"Copy":                   handleCopy,
-	"Screenshot":             handleScreenshot,
-	"GetOSPermissionStatus":  handleGetOSPermissionStatus,
-	"RequestOSPermission":    handleRequestOSPermission,
-	"CreateWindow":           handleCreateWindow,
-	"WindowShow":             handleWindowOperation("WindowShow"),
-	"WindowHide":             handleWindowOperation("WindowHide"),
-	"WindowClose":            handleWindowOperation("WindowClose"),
-	"WindowGetBounds":        handleWindowOperation("WindowGetBounds"),
-	"WindowSaveFile":         handleWindowOperation("WindowSaveFile"),
-	"WindowSetOptions":       handleWindowOperation("WindowSetOptions"),
-	"WindowContentSet":       handleWindowOperation("WindowContentSet"),
-	"WindowContentUpdate":    handleWindowOperation("WindowContentUpdate"),
-	"WindowContentCommand":   handleWindowOperation("WindowContentCommand"),
-	"CreateAlarm":            handleCreateAlarm,
-	"ClearAlarm":             handleClearAlarm,
-	"ClearAllAlarms":         handleClearAllAlarms,
-	"GetAlarm":               handleGetAlarm,
-	"ListAlarms":             handleListAlarms,
-	"PlayAudio":              handlePlayAudio,
-	"ControlAudio":           handleControlAudio,
-	"GetAudioState":          handleGetAudioState,
-	"ListPluginTools":        handleListPluginTools,
-	"InvokePluginTool":       handleInvokePluginTool,
-	"RegisterPluginTool":     handleRegisterPluginTool,
-	"UnregisterPluginTool":   handleUnregisterPluginTool,
-	"RegisterResultAction":   handleRegisterResultAction,
-	"UnregisterResultAction": handleUnregisterResultAction,
-	"GetDataFolder":          handleGetDataFolder,
-	"ReadDataFile":           handleReadDataFile,
-	"WriteDataFile":          handleWriteDataFile,
-	"DeleteDataFile":         handleDeleteDataFile,
-	"ListDataFiles":          handleListDataFiles,
-	"CopyFileToData":         handleCopyFileToData,
-	"GetCacheFolder":         handleGetCacheFolder,
-	"ReadCache":              handleReadCache,
-	"WriteCache":             handleWriteCache,
-	"DeleteCache":            handleDeleteCache,
-	"ListDir":                handleListDir,
-	"StatPath":               handleStatPath,
-	"ReadFile":               handleReadFile,
-	"OpenFolder":             handleOpenFolder,
-	"DBExec":                 handleDBExec,
-	"DBQuery":                handleDBQuery,
-	"DBDelete":               handleDBDelete,
-	"DBRename":               handleDBRename,
-	"StartDownload":          handleStartDownload,
-	"GetDownloadStatus":      handleGetDownloadStatus,
-	"CancelDownload":         handleCancelDownload,
-	"DeleteDownloadCache":    handleDeleteDownloadCache,
-	"OpenArchive":            handleOpenArchive,
-	"ReadNextArchiveEntry":   handleReadNextArchiveEntry,
-	"CloseArchive":           handleCloseArchive,
+	"Copy":                        handleCopy,
+	"Screenshot":                  handleScreenshot,
+	"GetOSPermissionStatus":       handleGetOSPermissionStatus,
+	"RequestOSPermission":         handleRequestOSPermission,
+	"CreateWindow":                handleCreateWindow,
+	"WindowShow":                  handleWindowOperation("WindowShow"),
+	"WindowHide":                  handleWindowOperation("WindowHide"),
+	"WindowClose":                 handleWindowOperation("WindowClose"),
+	"WindowGetBounds":             handleWindowOperation("WindowGetBounds"),
+	"WindowSaveFile":              handleWindowOperation("WindowSaveFile"),
+	"WindowSetOptions":            handleWindowOperation("WindowSetOptions"),
+	"WindowContentSet":            handleWindowOperation("WindowContentSet"),
+	"WindowContentUpdate":         handleWindowOperation("WindowContentUpdate"),
+	"WindowContentCommand":        handleWindowOperation("WindowContentCommand"),
+	"CreateAlarm":                 handleCreateAlarm,
+	"ClearAlarm":                  handleClearAlarm,
+	"ClearAllAlarms":              handleClearAllAlarms,
+	"GetAlarm":                    handleGetAlarm,
+	"ListAlarms":                  handleListAlarms,
+	"PlayAudio":                   handlePlayAudio,
+	"ControlAudio":                handleControlAudio,
+	"GetAudioState":               handleGetAudioState,
+	"ListPluginTools":             handleListPluginTools,
+	"InvokePluginTool":            handleInvokePluginTool,
+	"RegisterPluginTool":          handleRegisterPluginTool,
+	"UnregisterPluginTool":        handleUnregisterPluginTool,
+	"RegisterResultAction":        handleRegisterResultAction,
+	"UnregisterResultAction":      handleUnregisterResultAction,
+	"GetDataFolder":               handleGetDataFolder,
+	"ReadDataFile":                handleReadDataFile,
+	"WriteDataFile":               handleWriteDataFile,
+	"DeleteDataFile":              handleDeleteDataFile,
+	"ListDataFiles":               handleListDataFiles,
+	"CopyFileToData":              handleCopyFileToData,
+	"GetCacheFolder":              handleGetCacheFolder,
+	"ReadCache":                   handleReadCache,
+	"WriteCache":                  handleWriteCache,
+	"DeleteCache":                 handleDeleteCache,
+	"ListDir":                     handleListDir,
+	"StatPath":                    handleStatPath,
+	"ReadFile":                    handleReadFile,
+	"OpenFolder":                  handleOpenFolder,
+	"RequestFilesystemPermission": handleRequestFilesystemPermission,
+	"ListFilesystemPermissions":   handleListFilesystemPermissions,
+	"RevokeFilesystemPermission":  handleRevokeFilesystemPermission,
+	"DBExec":                      handleDBExec,
+	"DBQuery":                     handleDBQuery,
+	"DBDelete":                    handleDBDelete,
+	"DBRename":                    handleDBRename,
+	"StartDownload":               handleStartDownload,
+	"GetDownloadStatus":           handleGetDownloadStatus,
+	"CancelDownload":              handleCancelDownload,
+	"DeleteDownloadCache":         handleDeleteDownloadCache,
+	"OpenArchive":                 handleOpenArchive,
+	"ReadNextArchiveEntry":        handleReadNextArchiveEntry,
+	"CloseArchive":                handleCloseArchive,
 
 	"AcquireKeepAlive": handleAcquireKeepAlive,
 	"ReleaseKeepAlive": handleReleaseKeepAlive,
@@ -728,6 +731,30 @@ func handleOpenFolder(_ *WasmPlugin, ctx context.Context, api plugin.API, raw js
 		return nil, err
 	}
 	return api.OpenFolder(ctx, option), nil
+}
+
+func handleRequestFilesystemPermission(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.FilesystemPermissionRequestOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.RequestFilesystemPermission(ctx, option), nil
+}
+
+func handleListFilesystemPermissions(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ListFilesystemPermissionsOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ListFilesystemPermissions(ctx, option), nil
+}
+
+func handleRevokeFilesystemPermission(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.RevokeFilesystemPermissionOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.RevokeFilesystemPermission(ctx, option), nil
 }
 
 func handleDBExec(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {

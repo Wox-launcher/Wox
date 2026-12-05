@@ -97,6 +97,40 @@ func (i *Instance) AuthorizedDirectories() []string {
 	return authorizedDirs(i)
 }
 
+// expandFilesystemPath expands leading $CONFIG_DIR or ~ tokens and requires an absolute path.
+func expandFilesystemPath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("path is required")
+	}
+
+	var expanded string
+	if trimmed == "$CONFIG_DIR" || strings.HasPrefix(trimmed, "$CONFIG_DIR/") || strings.HasPrefix(trimmed, `$CONFIG_DIR\`) {
+		configDir, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		rest := strings.TrimPrefix(trimmed, "$CONFIG_DIR")
+		rest = strings.TrimLeft(rest, `/\`)
+		if rest == "" {
+			expanded = configDir
+		} else {
+			expanded = filepath.Join(configDir, filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/")))
+		}
+	} else {
+		var err error
+		expanded, err = util.ExpandHomeDir(trimmed)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	if !filepath.IsAbs(expanded) {
+		return "", fmt.Errorf("path must be absolute")
+	}
+	return filepath.Clean(expanded), nil
+}
+
 // authorizedDirs collects existing, canonicalized directories explicitly persisted by the user
 // in this plugin's dirPath or table dirPath settings (never from plugin.json DefaultValue).
 func authorizedDirs(instance *Instance) []string {
@@ -108,15 +142,7 @@ func authorizedDirs(instance *Instance) []string {
 	var roots []string
 
 	addCandidate := func(raw string) {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			return
-		}
-		expanded, err := util.ExpandHomeDir(trimmed)
-		if err != nil {
-			return
-		}
-		absPath, err := filepath.Abs(expanded)
+		absPath, err := expandFilesystemPath(raw)
 		if err != nil {
 			return
 		}
@@ -206,6 +232,41 @@ func isTruthySettingFlag(raw any) bool {
 	}
 }
 
+// authorizedRoots combines user-configured Settings directories with runtime-granted files and directories.
+func authorizedRoots(instance *Instance) []string {
+	dirs := authorizedDirs(instance)
+	if instance == nil {
+		return dirs
+	}
+	grants := instance.GrantedFilesystemPaths()
+	if len(grants) == 0 {
+		return dirs
+	}
+	seen := make(map[string]bool, len(dirs)+len(grants))
+	roots := make([]string, 0, len(dirs)+len(grants))
+	for _, d := range dirs {
+		if !seen[d] {
+			seen[d] = true
+			roots = append(roots, d)
+		}
+	}
+	for _, g := range grants {
+		expanded, err := expandFilesystemPath(g)
+		if err != nil {
+			continue
+		}
+		realPath, err := filepath.EvalSymlinks(expanded)
+		if err != nil {
+			continue
+		}
+		if !seen[realPath] {
+			seen[realPath] = true
+			roots = append(roots, realPath)
+		}
+	}
+	return roots
+}
+
 func isPathWithinAnyRoot(roots []string, target string) bool {
 	for _, root := range roots {
 		rel, err := filepath.Rel(root, target)
@@ -223,22 +284,17 @@ func isPathWithinAnyRoot(roots []string, target string) bool {
 // For missing targets, it resolves the nearest existing ancestor so unauthorized missing paths still
 // return permission denied instead of leaking existence.
 func resolveAuthorizedPath(roots []string, rawPath string, enforceRoots bool, allowNotExist bool) (realPath string, cleanedPath string, exists bool, err error) {
-	trimmed := strings.TrimSpace(rawPath)
-	if trimmed == "" {
-		return "", "", false, fmt.Errorf("path is required")
-	}
 	if enforceRoots && len(roots) == 0 {
+		if strings.TrimSpace(rawPath) == "" {
+			return "", "", false, fmt.Errorf("path is required")
+		}
 		return "", "", false, fmt.Errorf("permission denied: no authorized directories configured in plugin settings")
 	}
 
-	expanded, err := util.ExpandHomeDir(trimmed)
+	cleaned, err := expandFilesystemPath(rawPath)
 	if err != nil {
 		return "", "", false, err
 	}
-	if !filepath.IsAbs(expanded) {
-		return "", "", false, fmt.Errorf("path must be absolute")
-	}
-	cleaned := filepath.Clean(expanded)
 
 	realTarget, evalErr := filepath.EvalSymlinks(cleaned)
 	if evalErr == nil {
@@ -288,7 +344,7 @@ func (a *APIImpl) ListDir(ctx context.Context, option ListDirOption) ListDirResu
 	enforceRoots := a.pluginInstance.IsSandboxed() && !a.pluginInstance.IsSystemPlugin
 	var roots []string
 	if enforceRoots {
-		roots = authorizedDirs(a.pluginInstance)
+		roots = authorizedRoots(a.pluginInstance)
 	}
 	realDir, _, _, err := resolveAuthorizedPath(roots, option.Path, enforceRoots, false)
 	if err != nil {
@@ -358,15 +414,10 @@ func WithTransientReadPaths(ctx context.Context, paths []string) context.Context
 		merged = append(merged, p)
 	}
 	for _, raw := range paths {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
+		cleaned, err := expandFilesystemPath(raw)
+		if err != nil {
 			continue
 		}
-		expanded, err := util.ExpandHomeDir(trimmed)
-		if err != nil || !filepath.IsAbs(expanded) {
-			continue
-		}
-		cleaned := filepath.Clean(expanded)
 		if realPath, evalErr := filepath.EvalSymlinks(cleaned); evalErr == nil {
 			cleaned = realPath
 		}
@@ -421,7 +472,7 @@ func resolveAuthorizedReadPath(ctx context.Context, instance *Instance, rawPath 
 	if !instance.HasCapability(PluginCapabilityFilesystemRead) {
 		return "", nil, fmt.Errorf("permission denied: filesystem_read capability not declared")
 	}
-	roots := authorizedDirs(instance)
+	roots := authorizedRoots(instance)
 	realPath, _, _, err := resolveAuthorizedPath(roots, rawPath, true, false)
 	if err != nil {
 		return "", nil, err
@@ -448,7 +499,7 @@ func (a *APIImpl) StatPath(ctx context.Context, option StatPathOption) StatPathR
 	var roots []string
 	if enforceRoots {
 		if hasCap {
-			roots = append(roots, authorizedDirs(a.pluginInstance)...)
+			roots = append(roots, authorizedRoots(a.pluginInstance)...)
 		}
 		roots = append(roots, transient...)
 	}
@@ -563,7 +614,7 @@ func (a *APIImpl) OpenFolder(ctx context.Context, option OpenFolderOption) OpenF
 	enforceRoots := a.pluginInstance.IsSandboxed() && !a.pluginInstance.IsSystemPlugin
 	var roots []string
 	if enforceRoots {
-		roots = authorizedDirs(a.pluginInstance)
+		roots = authorizedRoots(a.pluginInstance)
 	}
 	realDir, _, _, err := resolveAuthorizedPath(roots, option.Path, enforceRoots, false)
 	if err != nil {

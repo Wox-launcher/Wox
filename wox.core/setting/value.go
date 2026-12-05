@@ -15,6 +15,9 @@ const PluginProcessPolicyPrefix = "PluginProcessPolicy."
 // PluginNetworkPermissionPrefix identifies per-device custom network host approvals granted to sandboxed plugins.
 const PluginNetworkPermissionPrefix = "PluginNetworkPermission."
 
+// PluginFilesystemPermissionPrefix identifies per-device custom filesystem path approvals granted to sandboxed plugins.
+const PluginFilesystemPermissionPrefix = "PluginFilesystemPermission."
+
 // ValidatorFunc is a function type for validating setting values
 type ValidatorFunc[T any] func(T) bool
 

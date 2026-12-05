@@ -3667,5 +3667,13 @@
   "ui_plugin_privacy_custom_network": "Пользовательские сетевые домены",
   "ui_plugin_privacy_custom_network_desc": "Одобренные вами домены, к которым у плагина сейчас есть доступ:",
   "ui_plugin_privacy_custom_network_empty_desc": "Может запрашивать доступ к дополнительным доменам при необходимости. Пока ни один домен не одобрен.",
-  "ui_plugin_privacy_revoke": "Отозвать"
+  "ui_plugin_privacy_revoke": "Отозвать",
+  "ui_plugin_filesystem_permission_title": "Разрешение доступа плагина к файлам",
+  "ui_plugin_filesystem_permission_intro": "Разрешить этому плагину чтение следующих файлов или папок? Вы можете отозвать доступ в Настройки → Конфиденциальность.",
+  "ui_plugin_filesystem_permission_allow": "Разрешить",
+  "ui_plugin_privacy_custom_filesystem": "Пользовательский доступ к файлам и папкам",
+  "ui_plugin_privacy_custom_filesystem_desc": "Одобренные вами файлы и папки, к которым у плагина есть доступ:",
+  "ui_plugin_privacy_custom_filesystem_empty_desc": "Может запрашивать доступ на чтение конкретных файлов или папок при необходимости. Пути ещё не одобрены.",
+  "ui_plugin_privacy_url_schemes": "Пользовательские схемы URL",
+  "ui_plugin_privacy_url_schemes_desc": "Может открывать ссылки, обрабатываемые этими приложениями:"
 }

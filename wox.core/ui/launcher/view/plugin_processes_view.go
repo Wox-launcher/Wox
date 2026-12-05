@@ -293,7 +293,7 @@ func pluginProcessTableRow(props PluginProcessesProps, row PluginProcessRow, sty
 		icon,
 		woxwidget.Flexible{Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
 			ID: "runtime-process-open-" + row.ID, Label: row.Name, Role: woxui.AccessibilityRoleLink,
-			Variant: woxcomponent.ButtonText, IntrinsicWidth: true, Height: theme.Scaled(28),
+			Variant: woxcomponent.ButtonText, IntrinsicWidth: true, HardEllipsis: true, Height: theme.Scaled(28),
 			Padding:  woxwidget.Insets{Left: 1, Right: 1},
 			FontSize: woxcomponent.TableBodyFontSize, FontWeight: woxui.FontWeightSemibold,
 			HoverBackground: &noHoverBackground,

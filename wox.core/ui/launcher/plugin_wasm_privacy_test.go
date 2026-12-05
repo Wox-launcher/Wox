@@ -169,28 +169,39 @@ func TestPluginPrivacyCustomNetworkAndAuthorizedDirs(t *testing.T) {
 		"ui_plugin_privacy_custom_network":                  "Custom network domains",
 		"ui_plugin_privacy_custom_network_desc":             "User-approved domains:",
 		"ui_plugin_privacy_custom_network_empty_desc":       "May request domains",
+		"ui_plugin_privacy_url_schemes":                     "Custom URL schemes",
+		"ui_plugin_privacy_url_schemes_desc":                "Can open links handled by these apps:",
+		"ui_plugin_privacy_custom_filesystem":               "Custom file & folder access",
+		"ui_plugin_privacy_custom_filesystem_desc":          "User-approved files and folders:",
+		"ui_plugin_privacy_custom_filesystem_empty_desc":    "May request files",
 		"ui_plugin_privacy_revoke":                          "Revoke",
 		"ui_plugin_privacy_capability_filesystem_read":      "Read selected folders",
 		"ui_plugin_privacy_capability_filesystem_read_desc": "Reads configured folders",
 	}
 
 	var revokedHost string
+	var revokedPath string
 	rss := pluginSettingsPlugin{
 		ID:      "rss",
 		Name:    "RSS Reader",
 		Runtime: "WASM",
 		Permissions: &plugin.MetadataPermissions{
-			AllowCustomNetwork: true,
-			Capabilities:       []plugin.PluginCapability{plugin.PluginCapabilityFilesystemRead},
+			AllowCustomNetwork:    true,
+			AllowCustomFilesystem: true,
+			URLSchemes:            []string{"obsidian"},
+			Capabilities:          []plugin.PluginCapability{plugin.PluginCapabilityFilesystemRead},
 		},
-		GrantedNetworkHosts:   []string{"blog.example.com", "news.example.org"},
-		AuthorizedDirectories: []string{"/Users/demo/Notes"},
+		GrantedNetworkHosts:    []string{"blog.example.com", "news.example.org"},
+		GrantedFilesystemPaths: []string{"/Users/demo/Library/Application Support/obsidian/obsidian.json"},
+		AuthorizedDirectories:  []string{"/Users/demo/Notes"},
 	}
 
 	items := pluginPrivacyItemsWithActions(&a.language, rss, func(host string) {
 		revokedHost = host
+	}, func(path string) {
+		revokedPath = path
 	})
-	require.Len(t, items, 3)
+	require.Len(t, items, 5)
 	assert.Equal(t, "WebAssembly Sandbox", items[0].Title)
 	assert.Equal(t, "Custom network domains", items[1].Title)
 	assert.Equal(t, "User-approved domains:", items[1].Description)
@@ -200,6 +211,15 @@ func TestPluginPrivacyCustomNetworkAndAuthorizedDirs(t *testing.T) {
 	items[1].ActionEntries[0].OnAction()
 	assert.Equal(t, "blog.example.com", revokedHost)
 
-	assert.Equal(t, "Read selected folders", items[2].Title)
-	assert.Equal(t, []string{"/Users/demo/Notes"}, items[2].Entries)
+	assert.Equal(t, "Custom URL schemes", items[2].Title)
+	assert.Equal(t, []string{"obsidian"}, items[2].Entries)
+
+	assert.Equal(t, "Custom file & folder access", items[3].Title)
+	require.Len(t, items[3].ActionEntries, 1)
+	assert.Equal(t, "/Users/demo/Library/Application Support/obsidian/obsidian.json", items[3].ActionEntries[0].Label)
+	items[3].ActionEntries[0].OnAction()
+	assert.Equal(t, "/Users/demo/Library/Application Support/obsidian/obsidian.json", revokedPath)
+
+	assert.Equal(t, "Read selected folders", items[4].Title)
+	assert.Equal(t, []string{"/Users/demo/Notes"}, items[4].Entries)
 }

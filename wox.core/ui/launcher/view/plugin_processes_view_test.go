@@ -1,6 +1,7 @@
 package view
 
 import (
+	"image"
 	"testing"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -182,6 +183,36 @@ func TestPluginProcessSettingErrorRendersBelowRow(t *testing.T) {
 	setting.Error = ""
 	if _, ok := pluginProcessSettingRow(setting, theme, 800).(woxwidget.Gesture).Child.(woxwidget.Flex); ok {
 		t.Fatal("clean row must not reserve error space")
+	}
+}
+
+// Compare the plugin cells so the truncation and the shield position are both checked.
+func TestPluginProcessTruncatedNameKeepsShieldBesideEllipsis(t *testing.T) {
+	const width = 230
+	shield, err := woxui.NewImage(image.NewRGBA(image.Rect(0, 0, 16, 16)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := func(name string) *woxui.DisplayList {
+		row := PluginProcessRow{
+			ID: "crypto", Name: name, SandboxedIcon: shield,
+			Tags: []PluginProcessTag{{ID: "idle", Label: "Idle"}},
+		}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			tableRow := pluginProcessTableRow(PluginProcessesProps{}, row, tableSurfaceStyle{}, width, 0, 0, 0, 0, 40, 28, 4, 10, false)
+			return tableRow.(woxwidget.Flex).Children[0]
+		})
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		draw := &woxui.DisplayList{}
+		host.Frame(draw, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 100}, Scale: 1})
+		if draw.ImageDrawCount() != 1 {
+			t.Fatal("expected the sandbox shield to be drawn")
+		}
+		return draw
+	}
+	if err := render("Crypto PortfolioTracker").Compare(render("Crypto Portfolio…")); err != nil {
+		t.Fatalf("truncated name and shield should render like the already shortened name: %v", err)
 	}
 }
 

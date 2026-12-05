@@ -137,3 +137,69 @@ pub struct OpenFolderResult {
     pub success: bool,
     pub err_msg: String,
 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct FilesystemPermissionRequestOption {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
+impl FilesystemPermissionRequestOption {
+    pub fn new(paths: Vec<String>, reason: impl Into<String>) -> Self {
+        Self {
+            paths,
+            reason: reason.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct FilesystemPermissionRequestResult {
+    pub success: bool,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub granted_paths: Vec<String>,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub denied_paths: Vec<String>,
+    pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListFilesystemPermissionsOption {}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListFilesystemPermissionsResult {
+    pub success: bool,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub setting_directories: Vec<String>,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub granted_paths: Vec<String>,
+    pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RevokeFilesystemPermissionOption {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+}
+
+impl RevokeFilesystemPermissionOption {
+    pub fn new(paths: Vec<String>) -> Self {
+        Self { paths }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RevokeFilesystemPermissionResult {
+    pub success: bool,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub granted_paths: Vec<String>,
+    pub err_msg: String,
+}

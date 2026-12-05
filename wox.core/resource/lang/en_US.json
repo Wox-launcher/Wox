@@ -3890,5 +3890,13 @@
   "ui_plugin_privacy_custom_network": "Custom network domains",
   "ui_plugin_privacy_custom_network_desc": "User-approved domains this plugin can currently access:",
   "ui_plugin_privacy_custom_network_empty_desc": "May request access to additional domains when needed. No custom domains granted yet.",
-  "ui_plugin_privacy_revoke": "Revoke"
+  "ui_plugin_privacy_revoke": "Revoke",
+  "ui_plugin_filesystem_permission_title": "Plugin file access permission",
+  "ui_plugin_filesystem_permission_intro": "Allow this plugin to read the following files or folders? You can revoke access anytime in Settings → Privacy.",
+  "ui_plugin_filesystem_permission_allow": "Allow",
+  "ui_plugin_privacy_custom_filesystem": "Custom file & folder access",
+  "ui_plugin_privacy_custom_filesystem_desc": "User-approved files and folders this plugin can currently access:",
+  "ui_plugin_privacy_custom_filesystem_empty_desc": "May request read access to specific files or folders when needed. No custom paths granted yet.",
+  "ui_plugin_privacy_url_schemes": "Custom URL schemes",
+  "ui_plugin_privacy_url_schemes_desc": "Can open links handled by these apps:"
 }

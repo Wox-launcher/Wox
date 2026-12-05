@@ -3922,5 +3922,13 @@
   "ui_plugin_privacy_custom_network": "사용자 지정 네트워크 도메인",
   "ui_plugin_privacy_custom_network_desc": "이 플러그인에 허용한 사용자 지정 도메인:",
   "ui_plugin_privacy_custom_network_empty_desc": "필요 시 추가 도메인 접근을 요청할 수 있습니다. 아직 허용된 사용자 지정 도메인이 없습니다.",
-  "ui_plugin_privacy_revoke": "취소"
+  "ui_plugin_privacy_revoke": "취소",
+  "ui_plugin_filesystem_permission_title": "플러그인 파일 접근 권한",
+  "ui_plugin_filesystem_permission_intro": "이 플러그인이 다음 파일 또는 폴더를 읽도록 허용하시겠습니까? 설정 → 개인정보 보호에서 언제든지 취소할 수 있습니다.",
+  "ui_plugin_filesystem_permission_allow": "허용",
+  "ui_plugin_privacy_custom_filesystem": "사용자 지정 파일 및 폴더 접근",
+  "ui_plugin_privacy_custom_filesystem_desc": "이 플러그인에 허용한 파일 및 폴더:",
+  "ui_plugin_privacy_custom_filesystem_empty_desc": "필요 시 특정 파일 또는 폴더 읽기 권한을 요청할 수 있습니다. 아직 허용된 경로가 없습니다.",
+  "ui_plugin_privacy_url_schemes": "사용자 지정 URL 스킴",
+  "ui_plugin_privacy_url_schemes_desc": "다음 앱에서 처리하는 링크를 열 수 있습니다:"
 }
