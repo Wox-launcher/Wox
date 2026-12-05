@@ -1,10 +1,17 @@
 package plugin
 
 import (
+	"archive/zip"
 	"context"
+	"encoding/base64"
 	"fmt"
+	"io"
+	"mime"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
+	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
 )
@@ -115,9 +122,61 @@ func (p MetadataPermissions) reviewLabels(ctx context.Context) []string {
 	return labels
 }
 
+const maxPackageIconBytes = 2 << 20 // 2 MiB
+
+// ResolvePackageIcon resolves a plugin manifest icon string, extracting relative: entries from a .wox zip package.
+func ResolvePackageIcon(filePath string, iconStr string, fallback common.WoxImage) common.WoxImage {
+	icon := common.ParseWoxImageOrDefault(iconStr, fallback)
+	if icon.ImageType != common.WoxImageTypeRelativePath {
+		return icon
+	}
+	iconBytes, err := readZipEntryLimited(filePath, icon.ImageData, maxPackageIconBytes)
+	if err != nil {
+		return fallback
+	}
+	ext := strings.ToLower(filepath.Ext(icon.ImageData))
+	if ext == ".svg" {
+		return common.NewWoxImageSvg(string(iconBytes))
+	}
+	mimeType := mime.TypeByExtension(ext)
+	if mimeType == "" {
+		mimeType = "image/png"
+	}
+	return common.NewWoxImageBase64(fmt.Sprintf("data:%s;base64,%s", mimeType, base64.StdEncoding.EncodeToString(iconBytes)))
+}
+
+func readZipEntryLimited(filePath string, target string, maxBytes int64) ([]byte, error) {
+	reader, err := zip.OpenReader(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+
+	targetPath := strings.TrimPrefix(path.Clean(target), "/")
+	for _, file := range reader.File {
+		if strings.TrimPrefix(path.Clean(file.Name), "/") != targetPath {
+			continue
+		}
+		rc, openErr := file.Open()
+		if openErr != nil {
+			return nil, openErr
+		}
+		data, readErr := io.ReadAll(io.LimitReader(rc, maxBytes+1))
+		_ = rc.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if int64(len(data)) > maxBytes {
+			return nil, fmt.Errorf("icon %s exceeds %d bytes", targetPath, maxBytes)
+		}
+		return data, nil
+	}
+	return nil, fmt.Errorf("file %s not found in archive", targetPath)
+}
+
 // lockReviewedInstall leaves the installed version live during user review, then verifies its identity
 // under the transaction lock so approval cannot accidentally apply to a different upgrade.
-func (s *Store) lockReviewedInstall(ctx context.Context, manifest StorePluginManifest) error {
+func (s *Store) lockReviewedInstall(ctx context.Context, manifest StorePluginManifest, icon common.WoxImage) error {
 	manager := GetPluginManager()
 	old := manager.GetPluginInstanceById(manifest.Id)
 	sandboxed := ConvertToRuntime(string(manifest.Runtime)) == PLUGIN_RUNTIME_WASM
@@ -134,7 +193,8 @@ func (s *Store) lockReviewedInstall(ctx context.Context, manifest StorePluginMan
 			added = []string{fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_install_external_runtime"), manifest.Runtime)}
 		}
 		if len(added) > 0 {
-			if err := confirmInstallPermissions(ctx, manifest, added); err != nil {
+			resolvedIcon := resolveInstallReviewIcon(ctx, manifest, old, icon)
+			if err := confirmInstallPermissions(ctx, manifest, resolvedIcon, added); err != nil {
 				return err
 			}
 		}
@@ -147,8 +207,28 @@ func (s *Store) lockReviewedInstall(ctx context.Context, manifest StorePluginMan
 	return nil
 }
 
+func resolveInstallReviewIcon(ctx context.Context, manifest StorePluginManifest, old *Instance, icon common.WoxImage) common.WoxImage {
+	if icon.ImageData != "" {
+		return icon
+	}
+	if trimmed := strings.TrimSpace(manifest.IconUrl); trimmed != "" {
+		parsed := common.ParseWoxImageOrDefault(trimmed, common.NewWoxImageUrl(trimmed))
+		if parsed.ImageType == common.WoxImageTypeUrl {
+			if converted, err := common.ConvertPluginIcon(ctx, parsed, manifest.Id, "", common.IconConversion{}); err == nil && converted.ImageData != "" {
+				return converted
+			}
+		} else if parsed.ImageData != "" {
+			return parsed
+		}
+	}
+	if old != nil && strings.TrimSpace(old.Metadata.Icon) != "" {
+		return old.ConvertIcon(ctx, common.ParseWoxImageOrDefault(old.Metadata.Icon, icons.Get(icons.SettingsPlugins)))
+	}
+	return icons.Get(icons.SettingsPlugins)
+}
+
 // confirmInstallPermissions requires an explicit approval before promoting a staged plugin.
-func confirmInstallPermissions(ctx context.Context, manifest StorePluginManifest, added []string) error {
+func confirmInstallPermissions(ctx context.Context, manifest StorePluginManifest, icon common.WoxImage, added []string) error {
 	processReview.serial.Lock()
 	defer processReview.serial.Unlock()
 	processReview.RLock()
@@ -157,7 +237,10 @@ func confirmInstallPermissions(ctx context.Context, manifest StorePluginManifest
 	if present == nil {
 		return fmt.Errorf("plugin permission review unavailable")
 	}
-	items := []ProcessReviewItem{{PluginID: manifest.Id, Name: manifest.GetName(ctx), Icon: icons.Get(icons.SettingsPlugins), Kind: ProcessReviewInstall, Reason: strings.Join(added, " · ")}}
+	if icon.ImageData == "" {
+		icon = icons.Get(icons.SettingsPlugins)
+	}
+	items := []ProcessReviewItem{{PluginID: manifest.Id, Name: manifest.GetName(ctx), Icon: icon, Kind: ProcessReviewInstall, Reason: strings.Join(added, " · ")}}
 	choices, err := present(ctx, items)
 	if err != nil {
 		return err

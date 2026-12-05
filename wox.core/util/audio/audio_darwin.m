@@ -235,13 +235,23 @@ static void tapProcess(
 @property (nonatomic, assign) BOOL isHTTP;
 @property (nonatomic, assign) float volume;
 @property (nonatomic, assign) BOOL loop;
+@property (nonatomic, assign) float crossfadeSeconds;
 @property (nonatomic, assign) int spectrumBands;
 @property (nonatomic, assign) int retryCount;
 @property (nonatomic, assign) CFAbsoluteTime lastPlayingTime;
 @property (nonatomic, assign) BOOL pausedByUser;
 @property (nonatomic, assign) BOOL stopped;
 @property (nonatomic, assign) BOOL observersAttached;
+@property (nonatomic, assign) BOOL useAudioPlayer;
+@property (nonatomic, retain) AVAudioPlayer *audioPrimary;
+@property (nonatomic, retain) AVAudioPlayer *audioSecondary;
+@property (nonatomic, assign) dispatch_source_t loopTimer;
+@property (nonatomic, assign) BOOL crossfadeActive;
+@property (nonatomic, assign) double effectiveFade;
+@property (nonatomic, assign) double crossfadeElapsed;
+@property (nonatomic, assign) CFAbsoluteTime crossfadeLastTick;
 @property (nonatomic, retain) AVPlayer *player;
+@property (nonatomic, retain) AVPlayerLooper *looper;
 @property (nonatomic, retain) AVPlayerItem *item;
 @property (nonatomic, assign) WoxTapContext *tapCtx;
 @property (nonatomic, assign) dispatch_queue_t controlQueue;
@@ -256,8 +266,16 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
 
 - (void)dealloc {
     [_sourceURL release];
+    [_audioPrimary release];
+    [_audioSecondary release];
+    [_looper release];
     [_player release];
     [_item release];
+    if (_loopTimer) {
+        dispatch_source_cancel(_loopTimer);
+        dispatch_release(_loopTimer);
+        _loopTimer = NULL;
+    }
     if (_controlQueue) {
         dispatch_release(_controlQueue);
         _controlQueue = NULL;
@@ -265,7 +283,30 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
     [super dealloc];
 }
 
+- (void)cancelLoopTimerLocked {
+    if (self.loopTimer) {
+        dispatch_source_cancel(self.loopTimer);
+        dispatch_release(self.loopTimer);
+        self.loopTimer = NULL;
+    }
+}
+
 - (void)teardownPlayerLocked {
+    [self cancelLoopTimerLocked];
+    self.crossfadeActive = NO;
+    self.useAudioPlayer = NO;
+    if (self.audioPrimary) {
+        [self.audioPrimary stop];
+        self.audioPrimary = nil;
+    }
+    if (self.audioSecondary) {
+        [self.audioSecondary stop];
+        self.audioSecondary = nil;
+    }
+    if (self.looper) {
+        [self.looper disableLooping];
+        self.looper = nil;
+    }
     if (self.tapCtx) {
         self.tapCtx->closed = 1;
         self.tapCtx = NULL; // Owned and freed by MTAudioProcessingTap finalize.
@@ -360,13 +401,188 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
     dispatch_resume(timer);
 }
 
+- (void)scheduleLoopLeadInLocked:(double)delaySec {
+    [self cancelLoopTimerLocked];
+    if (self.stopped || self.pausedByUser || !self.useAudioPlayer || !self.audioSecondary) {
+        return;
+    }
+    double clampedDelay = delaySec < 0.05 ? 0.05 : delaySec;
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.controlQueue);
+    uint64_t delayNs = (uint64_t)(clampedDelay * (double)NSEC_PER_SEC);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)delayNs), DISPATCH_TIME_FOREVER, 15 * NSEC_PER_MSEC);
+    WoxDarwinMediaSession *weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        [weakSelf beginCrossfadeLocked];
+    });
+    self.loopTimer = timer;
+    dispatch_resume(timer);
+}
+
+- (void)scheduleCrossfadeTickLocked {
+    [self cancelLoopTimerLocked];
+    if (self.stopped || self.pausedByUser || !self.useAudioPlayer || !self.crossfadeActive) {
+        return;
+    }
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.controlQueue);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC), 25 * NSEC_PER_MSEC, 5 * NSEC_PER_MSEC);
+    WoxDarwinMediaSession *weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        [weakSelf stepCrossfadeLocked];
+    });
+    self.loopTimer = timer;
+    dispatch_resume(timer);
+}
+
+- (void)beginCrossfadeLocked {
+    if (self.stopped || self.pausedByUser || !self.useAudioPlayer || !self.audioPrimary || !self.audioSecondary) {
+        return;
+    }
+    double dur = self.audioPrimary.duration;
+    double rem = dur - self.audioPrimary.currentTime;
+    if (rem > self.effectiveFade + 0.05) {
+        [self scheduleLoopLeadInLocked:(rem - self.effectiveFade)];
+        return;
+    }
+
+    self.audioSecondary.currentTime = 0;
+    self.audioSecondary.volume = 0.0f;
+    [self.audioSecondary play];
+
+    self.crossfadeActive = YES;
+    self.crossfadeElapsed = 0.0;
+    self.crossfadeLastTick = CFAbsoluteTimeGetCurrent();
+    [self scheduleCrossfadeTickLocked];
+}
+
+- (void)applyCrossfadeVolumesLocked {
+    if (!self.useAudioPlayer || !self.audioPrimary) return;
+    if (!self.crossfadeActive || !self.audioSecondary) {
+        self.audioPrimary.volume = self.volume;
+        return;
+    }
+    double p = self.effectiveFade > 0.0 ? fmin(1.0, self.crossfadeElapsed / self.effectiveFade) : 1.0;
+    float outGain = cosf((float)(p * M_PI_2));
+    float inGain = sinf((float)(p * M_PI_2));
+    self.audioPrimary.volume = self.volume * outGain;
+    self.audioSecondary.volume = self.volume * inGain;
+}
+
+- (void)stepCrossfadeLocked {
+    if (self.stopped || self.pausedByUser || !self.useAudioPlayer || !self.crossfadeActive || !self.audioPrimary || !self.audioSecondary) {
+        return;
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    double dt = now - self.crossfadeLastTick;
+    self.crossfadeLastTick = now;
+    if (dt > 0.0) {
+        self.crossfadeElapsed += dt;
+    }
+    double p = self.effectiveFade > 0.0 ? fmin(1.0, self.crossfadeElapsed / self.effectiveFade) : 1.0;
+    if (p < 1.0 && self.audioPrimary.isPlaying) {
+        [self applyCrossfadeVolumesLocked];
+        return;
+    }
+
+    // Complete handoff: stop outgoing player, reset it for the next cycle, and promote secondary.
+    [self cancelLoopTimerLocked];
+    [self.audioPrimary stop];
+    self.audioPrimary.currentTime = 0;
+    [self.audioPrimary prepareToPlay];
+    self.audioPrimary.volume = 0.0f;
+
+    self.audioSecondary.volume = self.volume;
+    AVAudioPlayer *finished = [self.audioPrimary retain];
+    self.audioPrimary = self.audioSecondary;
+    self.audioSecondary = finished;
+    [finished release];
+
+    self.crossfadeActive = NO;
+    self.crossfadeElapsed = 0.0;
+    double nextLead = self.audioPrimary.duration - self.audioPrimary.currentTime - self.effectiveFade;
+    [self scheduleLoopLeadInLocked:nextLead];
+}
+
+- (BOOL)startAudioPlayerLocked {
+    if (self.stopped || !self.sourceURL) return NO;
+    NSError *err = nil;
+    AVAudioPlayer *primary = [[AVAudioPlayer alloc] initWithContentsOfURL:self.sourceURL error:&err];
+    if (!primary) {
+        return NO;
+    }
+    [primary prepareToPlay];
+    double dur = primary.duration;
+    if (dur <= 0.0) {
+        [primary release];
+        return NO;
+    }
+
+    if (self.crossfadeSeconds > 0.0f && dur > 1.0) {
+        double fade = fmin((double)self.crossfadeSeconds, dur * 0.25);
+        if (fade < 0.15) fade = 0.15;
+        if (fade > 2.0) fade = 2.0;
+
+        AVAudioPlayer *secondary = [[AVAudioPlayer alloc] initWithContentsOfURL:self.sourceURL error:&err];
+        if (secondary) {
+            [secondary prepareToPlay];
+            primary.numberOfLoops = 0;
+            secondary.numberOfLoops = 0;
+            primary.volume = self.volume;
+            secondary.volume = 0.0f;
+            self.audioPrimary = primary;
+            [primary release];
+            self.audioSecondary = secondary;
+            [secondary release];
+            self.useAudioPlayer = YES;
+            self.effectiveFade = fade;
+            self.crossfadeActive = NO;
+            self.crossfadeElapsed = 0.0;
+
+            if (!self.pausedByUser) {
+                [self.audioPrimary play];
+                self.lastPlayingTime = CFAbsoluteTimeGetCurrent();
+                woxEmitStateAsync(self.sessionID, WOX_AUDIO_STATE_PLAYING, nil);
+                [self scheduleLoopLeadInLocked:(dur - fade)];
+            }
+            return YES;
+        }
+    }
+
+    // Gapless hardware loop without overlap (used for media single-track loop or very short files).
+    primary.numberOfLoops = -1;
+    primary.volume = self.volume;
+    self.audioPrimary = primary;
+    [primary release];
+    self.audioSecondary = nil;
+    self.useAudioPlayer = YES;
+    self.crossfadeActive = NO;
+    if (!self.pausedByUser) {
+        [self.audioPrimary play];
+        self.lastPlayingTime = CFAbsoluteTimeGetCurrent();
+        woxEmitStateAsync(self.sessionID, WOX_AUDIO_STATE_PLAYING, nil);
+    }
+    return YES;
+}
+
 - (void)startPlayerLocked {
     if (self.stopped || !self.sourceURL) return;
     [self teardownPlayerLocked];
 
+    if (self.loop && !self.isHTTP && self.spectrumBands == 0) {
+        if ([self startAudioPlayerLocked]) {
+            return;
+        }
+    }
+
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:self.sourceURL options:nil];
     AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
-    AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
+    AVPlayer *player = nil;
+    if (self.loop && !self.isHTTP) {
+        AVQueuePlayer *qPlayer = [AVQueuePlayer queuePlayerWithItems:@[]];
+        self.looper = [AVPlayerLooper playerLooperWithPlayer:qPlayer templateItem:item];
+        player = qPlayer;
+    } else {
+        player = [AVPlayer playerWithPlayerItem:item];
+    }
     player.volume = self.volume;
     player.automaticallyWaitsToMinimizeStalling = YES;
 
@@ -527,7 +743,7 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
 
 @end
 
-void *wox_darwin_media_start(uint64_t session_id, const char *source, float volume, int loop, int spectrum_bands, char *err_buf, int err_len) {
+void *wox_darwin_media_start(uint64_t session_id, const char *source, float volume, int loop, float crossfade_seconds, int spectrum_bands, char *err_buf, int err_len) {
     @autoreleasepool {
         if (!source || source[0] == '\0') {
             copyErr(err_buf, err_len, nil, "audio source is required");
@@ -547,6 +763,7 @@ void *wox_darwin_media_start(uint64_t session_id, const char *source, float volu
         session.isHTTP = isHTTP;
         session.volume = volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume);
         session.loop = loop ? YES : NO;
+        session.crossfadeSeconds = crossfade_seconds > 0.0f ? crossfade_seconds : 0.0f;
         session.spectrumBands = spectrum_bands;
         session.controlQueue = dispatch_queue_create("com.wox.audio.control", DISPATCH_QUEUE_SERIAL);
 
@@ -564,7 +781,16 @@ void wox_darwin_media_pause(void *handle) {
         dispatch_async(session.controlQueue, ^{
             if (!session.stopped) {
                 session.pausedByUser = YES;
-                [session.player pause];
+                if (session.useAudioPlayer) {
+                    [session cancelLoopTimerLocked];
+                    [session.audioPrimary pause];
+                    if (session.crossfadeActive && session.audioSecondary) {
+                        [session.audioSecondary pause];
+                    }
+                    woxEmitStateAsync(session.sessionID, WOX_AUDIO_STATE_PAUSED, nil);
+                } else {
+                    [session.player pause];
+                }
             }
             [session release];
         });
@@ -578,7 +804,18 @@ void wox_darwin_media_resume(void *handle) {
         dispatch_async(session.controlQueue, ^{
             if (!session.stopped) {
                 session.pausedByUser = NO;
-                if (session.player) {
+                if (session.useAudioPlayer && session.audioPrimary) {
+                    [session.audioPrimary play];
+                    if (session.crossfadeActive && session.audioSecondary) {
+                        [session.audioSecondary play];
+                        session.crossfadeLastTick = CFAbsoluteTimeGetCurrent();
+                        [session scheduleCrossfadeTickLocked];
+                    } else if (session.audioSecondary) {
+                        double rem = session.audioPrimary.duration - session.audioPrimary.currentTime - session.effectiveFade;
+                        [session scheduleLoopLeadInLocked:rem];
+                    }
+                    woxEmitStateAsync(session.sessionID, WOX_AUDIO_STATE_PLAYING, nil);
+                } else if (session.player) {
                     [session.player play];
                 } else {
                     [session startPlayerLocked];
@@ -608,7 +845,11 @@ void wox_darwin_media_set_volume(void *handle, float volume) {
         dispatch_async(session.controlQueue, ^{
             if (!session.stopped) {
                 session.volume = clamped;
-                session.player.volume = clamped;
+                if (session.useAudioPlayer) {
+                    [session applyCrossfadeVolumesLocked];
+                } else {
+                    session.player.volume = clamped;
+                }
             }
             [session release];
         });
@@ -621,12 +862,19 @@ double wox_darwin_media_position(void *handle) {
         WoxDarwinMediaSession *session = (WoxDarwinMediaSession *)handle;
         __block double out = 0;
         dispatch_sync(session.controlQueue, ^{
-            if (!session.stopped && session.player) {
-                CMTime t = session.player.currentTime;
-                if (CMTIME_IS_NUMERIC(t)) {
-                    double sec = CMTimeGetSeconds(t);
+            if (!session.stopped) {
+                if (session.useAudioPlayer && session.audioPrimary) {
+                    double sec = session.audioPrimary.currentTime;
                     if (isfinite(sec) && sec > 0) {
                         out = sec;
+                    }
+                } else if (session.player) {
+                    CMTime t = session.player.currentTime;
+                    if (CMTIME_IS_NUMERIC(t)) {
+                        double sec = CMTimeGetSeconds(t);
+                        if (isfinite(sec) && sec > 0) {
+                            out = sec;
+                        }
                     }
                 }
             }
@@ -641,12 +889,19 @@ double wox_darwin_media_duration(void *handle) {
         WoxDarwinMediaSession *session = (WoxDarwinMediaSession *)handle;
         __block double out = 0;
         dispatch_sync(session.controlQueue, ^{
-            if (!session.stopped && session.item) {
-                CMTime d = session.item.duration;
-                if (CMTIME_IS_NUMERIC(d)) {
-                    double sec = CMTimeGetSeconds(d);
+            if (!session.stopped) {
+                if (session.useAudioPlayer && session.audioPrimary) {
+                    double sec = session.audioPrimary.duration;
                     if (isfinite(sec) && sec > 0) {
                         out = sec;
+                    }
+                } else if (session.item) {
+                    CMTime d = session.item.duration;
+                    if (CMTIME_IS_NUMERIC(d)) {
+                        double sec = CMTimeGetSeconds(d);
+                        if (isfinite(sec) && sec > 0) {
+                            out = sec;
+                        }
                     }
                 }
             }

@@ -1,8 +1,13 @@
 package plugin
 
 import (
+	"archive/zip"
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
+	"wox/common"
+	"wox/common/icons"
 	"wox/util"
 
 	"github.com/stretchr/testify/assert"
@@ -116,12 +121,14 @@ func TestSandboxArtifactPermissionsAndUpgradeDecisions(t *testing.T) {
 	manifest.Name = "Plugin"
 	SetProcessReviewPresenter(nil)
 	defer SetProcessReviewPresenter(nil)
-	check := func() error { return confirmInstallPermissions(t.Context(), manifest, []string{"audio"}) }
+	pluginIcon := common.NewWoxImageBase64("data:image/png;base64,iVBORw0KGgo=")
+	check := func() error { return confirmInstallPermissions(t.Context(), manifest, pluginIcon, []string{"audio"}) }
 	require.Error(t, check())
 	for _, allow := range []bool{false, true} {
 		SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
 			require.Len(t, items, 1)
 			require.Equal(t, ProcessReviewInstall, items[0].Kind)
+			require.Equal(t, pluginIcon, items[0].Icon)
 			require.Contains(t, items[0].Reason, "audio")
 			return []bool{allow}, nil
 		})
@@ -131,6 +138,35 @@ func TestSandboxArtifactPermissionsAndUpgradeDecisions(t *testing.T) {
 			require.Error(t, check())
 		}
 	}
+}
+
+func TestResolvePackageIconExtractsRelativeImages(t *testing.T) {
+	pkgPath := filepath.Join(t.TempDir(), "sample.wox")
+	f, err := os.Create(pkgPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("images/app.png")
+	require.NoError(t, err)
+	_, err = w.Write([]byte("PNGDATA"))
+	require.NoError(t, err)
+	wSvg, err := zw.Create("images/app.svg")
+	require.NoError(t, err)
+	_, err = wSvg.Write([]byte("<svg/>"))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	fallback := icons.Get(icons.SettingsPlugins)
+	pngImg := ResolvePackageIcon(pkgPath, "relative:images/app.png", fallback)
+	require.Equal(t, common.WoxImageTypeBase64, pngImg.ImageType)
+	require.Contains(t, pngImg.ImageData, "data:image/png;base64,")
+
+	svgImg := ResolvePackageIcon(pkgPath, "relative:images/app.svg", fallback)
+	require.Equal(t, common.WoxImageTypeSvg, svgImg.ImageType)
+	require.Equal(t, "<svg/>", svgImg.ImageData)
+
+	missingImg := ResolvePackageIcon(pkgPath, "relative:images/missing.png", fallback)
+	require.Equal(t, fallback, missingImg)
 }
 
 // Rejection happens before runtime startup or artifact promotion, including the sync restore entry point.

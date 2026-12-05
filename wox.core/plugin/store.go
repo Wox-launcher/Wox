@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"wox/cloudsync"
+	"wox/common"
+	"wox/common/icons"
 	"wox/database"
 	"wox/i18n"
 	"wox/network"
@@ -483,7 +485,7 @@ func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginMan
 		return classifyErr
 	}
 
-	if err := s.lockReviewedInstall(ctx, manifest); err != nil {
+	if err := s.lockReviewedInstall(ctx, manifest, common.WoxImage{}); err != nil {
 		return err
 	}
 	defer s.installMu.Unlock()
@@ -605,7 +607,8 @@ func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath strin
 
 	effective := pluginMetadata.effectivePermissions()
 	manifest := StorePluginManifest{Id: pluginMetadata.Id, Name: pluginMetadata.GetName(ctx), Version: pluginMetadata.Version, Runtime: ConvertToRuntime(pluginMetadata.Runtime), Permissions: &effective}
-	if err := s.lockReviewedInstall(ctx, manifest); err != nil {
+	icon := ResolvePackageIcon(filePath, pluginMetadata.Icon, icons.Get(icons.SettingsPlugins))
+	if err := s.lockReviewedInstall(ctx, manifest, icon); err != nil {
 		return err
 	}
 	defer s.installMu.Unlock()

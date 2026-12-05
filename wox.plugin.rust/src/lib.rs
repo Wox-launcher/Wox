@@ -483,4 +483,19 @@ mod tests {
         let sort_json = serde_json::to_string(&sort_ref).unwrap();
         assert!(sort_json.contains("\"Type\":\"sort\""));
     }
+
+    #[test]
+    fn ambient_audio_option_roundtrip() {
+        let opt = PlayAudioOption::ambient_path("sounds/rain/heavy-rain.mp3")
+            .with_loop(true)
+            .volume(80);
+        let raw = serde_json::to_string(&opt).unwrap();
+        assert!(raw.contains("\"Kind\":\"ambient\""));
+        assert!(raw.contains("\"Loop\":true"));
+        assert!(raw.contains("\"Volume\":80"));
+        let decoded: PlayAudioOption = serde_json::from_str(&raw).unwrap();
+        assert_eq!(decoded.kind, AudioKind::Ambient);
+        assert!(decoded.loop_playback);
+        assert_eq!(decoded.volume, Some(80));
+    }
 }

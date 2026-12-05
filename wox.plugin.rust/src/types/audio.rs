@@ -10,6 +10,8 @@ pub enum AudioKind {
     Effect,
     #[serde(rename = "media")]
     Media,
+    #[serde(rename = "ambient")]
+    Ambient,
 }
 
 #[non_exhaustive]
@@ -146,6 +148,22 @@ impl PlayAudioOption {
     pub fn media_data_path(data_path: impl Into<String>) -> Self {
         Self {
             kind: AudioKind::Media,
+            data_path: data_path.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn ambient_path(path: impl Into<String>) -> Self {
+        Self {
+            kind: AudioKind::Ambient,
+            path: path.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn ambient_data_path(data_path: impl Into<String>) -> Self {
+        Self {
+            kind: AudioKind::Ambient,
             data_path: data_path.into(),
             ..Default::default()
         }

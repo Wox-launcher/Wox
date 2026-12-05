@@ -9,8 +9,9 @@ import (
 type Kind string
 
 const (
-	KindEffect Kind = "effect"
-	KindMedia  Kind = "media"
+	KindEffect  Kind = "effect"
+	KindMedia   Kind = "media"
+	KindAmbient Kind = "ambient"
 )
 
 // State represents the playback lifecycle of an audio session.
@@ -27,10 +28,11 @@ const (
 
 // MediaStartOptions configures a media playback session on a platform backend.
 type MediaStartOptions struct {
-	Source        string
-	Volume        float64
-	Loop          bool
-	SpectrumBands int
+	Source           string
+	Volume           float64
+	Loop             bool
+	CrossfadeSeconds float64 // > 0 enables equal-power crossfade across loop boundaries for local files
+	SpectrumBands    int
 }
 
 // BackendCallbacks delivers asynchronous state transitions and spectrum frames from a backend.

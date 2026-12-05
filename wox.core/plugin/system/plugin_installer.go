@@ -1,15 +1,10 @@
 package system
 
 import (
-	"archive/zip"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
-	"mime"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"wox/common"
@@ -293,64 +288,7 @@ func (i *PluginInstallerPlugin) handleMRURestore(ctx context.Context, mruData pl
 }
 
 func resolvePluginIcon(filePath string, metadata plugin.Metadata) common.WoxImage {
-	icon := common.ParseWoxImageOrDefault(metadata.Icon, icons.Get(icons.BrandWox))
-	if icon.ImageType != common.WoxImageTypeRelativePath {
-		return icon
-	}
-
-	iconBytes, err := readFileFromZip(filePath, icon.ImageData)
-	if err != nil {
-		return icons.Get(icons.BrandWox)
-	}
-
-	return newArchiveIconImage(icon.ImageData, iconBytes)
-}
-
-func newArchiveIconImage(iconPath string, iconBytes []byte) common.WoxImage {
-	ext := strings.ToLower(filepath.Ext(iconPath))
-	if ext == ".svg" {
-		return common.NewWoxImageSvg(string(iconBytes))
-	}
-
-	mimeType := mime.TypeByExtension(ext)
-	if mimeType == "" {
-		mimeType = "image/png"
-	}
-
-	iconDataURL := fmt.Sprintf("data:%s;base64,%s", mimeType, base64.StdEncoding.EncodeToString(iconBytes))
-	return common.NewWoxImageBase64(iconDataURL)
-}
-
-func readFileFromZip(filePath string, target string) ([]byte, error) {
-	reader, err := zip.OpenReader(filePath)
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-
-	targetPath := strings.TrimPrefix(path.Clean(target), "/")
-
-	for _, file := range reader.File {
-		candidate := strings.TrimPrefix(path.Clean(file.Name), "/")
-		if candidate != targetPath {
-			continue
-		}
-
-		rc, err := file.Open()
-		if err != nil {
-			return nil, err
-		}
-
-		data, err := io.ReadAll(rc)
-		rc.Close()
-		if err != nil {
-			return nil, err
-		}
-
-		return data, nil
-	}
-
-	return nil, fmt.Errorf("file %s not found in archive", targetPath)
+	return plugin.ResolvePackageIcon(filePath, metadata.Icon, icons.Get(icons.BrandWox))
 }
 
 // queryThemePackage presents the parsed identity before installing the exact reviewed package.

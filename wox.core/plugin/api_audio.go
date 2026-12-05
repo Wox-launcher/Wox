@@ -14,14 +14,18 @@ import (
 	"github.com/google/uuid"
 )
 
-const maxPluginEffectBytes = 10 << 20 // 10 MiB
+const (
+	maxPluginEffectBytes     = 10 << 20 // 10 MiB
+	maxPluginAmbientSessions = 16
+)
 
-// AudioKind selects concurrent short effects or exclusive media playback.
+// AudioKind selects concurrent short effects, exclusive media playback, or concurrent ambient audio.
 type AudioKind string
 
 const (
-	AudioKindEffect AudioKind = "effect"
-	AudioKindMedia  AudioKind = "media"
+	AudioKindEffect  AudioKind = "effect"
+	AudioKindMedia   AudioKind = "media"
+	AudioKindAmbient AudioKind = "ambient"
 )
 
 // AudioControlAction names a playback control command issued by the owning plugin.
@@ -218,6 +222,7 @@ func resolvePluginAudioPath(pluginDirectory, rawPath string, checkSize bool) (st
 
 type managedAudioSession struct {
 	id         string
+	kind       AudioKind
 	pluginID   string
 	pluginName string
 	instance   *Instance
@@ -345,8 +350,21 @@ func (a *APIImpl) PlayAudio(ctx context.Context, option PlayAudioOption) PlayAud
 			kind = AudioKindEffect
 		}
 	}
-	if kind != AudioKindEffect && kind != AudioKindMedia {
+	if kind != AudioKindEffect && kind != AudioKindMedia && kind != AudioKindAmbient {
 		return PlayAudioResult{ErrMsg: fmt.Sprintf("unsupported audio kind %q", kind)}
+	}
+
+	if kind == AudioKindAmbient {
+		activeAmbientCount := 0
+		audioManager.sessions.Range(func(_ string, existing *managedAudioSession) bool {
+			if existing.pluginID == a.pluginInstance.Metadata.Id && existing.kind == AudioKindAmbient {
+				activeAmbientCount++
+			}
+			return true
+		})
+		if activeAmbientCount >= maxPluginAmbientSessions {
+			return PlayAudioResult{ErrMsg: fmt.Sprintf("ambient audio limit reached (max %d concurrent sessions)", maxPluginAmbientSessions)}
+		}
 	}
 
 	source, err := a.resolveAudioSource(ctx, option, kind == AudioKindEffect)
@@ -366,7 +384,7 @@ func (a *APIImpl) PlayAudio(ctx context.Context, option PlayAudioOption) PlayAud
 
 	var meta AudioMetadata
 	var artwork []byte
-	if option.Metadata != nil {
+	if kind == AudioKindMedia && option.Metadata != nil {
 		meta = *option.Metadata
 		artwork, err = a.loadAudioArtwork(ctx, meta)
 		if err != nil {
@@ -393,6 +411,7 @@ func (a *APIImpl) PlayAudio(ctx context.Context, option PlayAudioOption) PlayAud
 	sessionID := uuid.NewString()
 	sess := &managedAudioSession{
 		id:          sessionID,
+		kind:        kind,
 		pluginID:    a.pluginInstance.Metadata.Id,
 		pluginName:  a.pluginInstance.GetName(ctx),
 		instance:    a.pluginInstance,
@@ -408,20 +427,27 @@ func (a *APIImpl) PlayAudio(ctx context.Context, option PlayAudioOption) PlayAud
 	sess.mu.Unlock()
 
 	audioManager.sessions.Store(sessionID, sess)
-	audioManager.mediaMu.Lock()
-	previous := audioManager.activeMedia
-	audioManager.activeMedia = sess
-	audioManager.mediaMu.Unlock()
-	if previous != nil {
-		audioManager.stopSession(ctx, previous)
+	if kind == AudioKindMedia {
+		audioManager.mediaMu.Lock()
+		previous := audioManager.activeMedia
+		audioManager.activeMedia = sess
+		audioManager.mediaMu.Unlock()
+		if previous != nil {
+			audioManager.stopSession(ctx, previous)
+		}
 	}
 
+	crossfadeSec := 0.0
+	if kind == AudioKindAmbient && option.Loop && strings.TrimSpace(option.URL) == "" {
+		crossfadeSec = 1.5
+	}
 	eventCtx := context.WithoutCancel(ctx)
 	handle, startErr := audio.DefaultBackend().StartMedia(eventCtx, audio.MediaStartOptions{
-		Source:        source,
-		Volume:        volFloat,
-		Loop:          option.Loop,
-		SpectrumBands: option.SpectrumBands,
+		Source:           source,
+		Volume:           volFloat,
+		Loop:             option.Loop,
+		CrossfadeSeconds: crossfadeSec,
+		SpectrumBands:    option.SpectrumBands,
 	}, audio.BackendCallbacks{
 		OnState: func(st audio.State, errMsg string) {
 			audioManager.handleBackendState(eventCtx, sess, st, errMsg)

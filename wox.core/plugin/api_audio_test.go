@@ -239,3 +239,86 @@ func TestAudioChecksNetworkAndOwnsArtwork(t *testing.T) {
 	require.True(t, resURL.Success, resURL.ErrMsg)
 	require.Empty(t, GetActiveMediaAudio(ctx).Artwork)
 }
+
+func TestAudioAmbientConcurrentLifecycleAndIsolation(t *testing.T) {
+	initSingleFileTestLocation(t)
+	tmpDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "sounds"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sounds", "rain.mp3"), []byte("ID3"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sounds", "fire.mp3"), []byte("ID3"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sounds", "radio.mp3"), []byte("ID3"), 0o644))
+
+	backend := &fakeAudioBackend{}
+	defer audio.SetBackendForTest(backend)()
+
+	inst := sandboxedInstance("ambient-test", nil, PluginCapabilityAudio)
+	inst.PluginDirectory = tmpDir
+	api := NewAPI(inst)
+	defer stopPluginAudio(inst.Metadata.Id)
+
+	ctx := context.Background()
+
+	// 1. Start two concurrent ambient loops: both stay alive and neither sets activeMedia.
+	amb1 := api.PlayAudio(ctx, PlayAudioOption{Kind: AudioKindAmbient, Path: "sounds/rain.mp3", Loop: true})
+	require.True(t, amb1.Success, amb1.ErrMsg)
+	amb2 := api.PlayAudio(ctx, PlayAudioOption{Kind: AudioKindAmbient, Path: "sounds/fire.mp3", Loop: true})
+	require.True(t, amb2.Success, amb2.ErrMsg)
+	assert.Nil(t, GetActiveMediaAudio(ctx))
+	require.Len(t, backend.handles, 2)
+	assert.False(t, backend.handles[0].stopped)
+	assert.False(t, backend.handles[1].stopped)
+	assert.True(t, backend.mediaStarts[0].Loop)
+	assert.True(t, backend.mediaStarts[1].Loop)
+	assert.Greater(t, backend.mediaStarts[0].CrossfadeSeconds, 0.0)
+	assert.Greater(t, backend.mediaStarts[1].CrossfadeSeconds, 0.0)
+
+	// 2. Starting an exclusive media session does not stop ambient sessions, and vice versa.
+	mediaInst := sandboxedInstance("media-other", nil, PluginCapabilityAudio)
+	mediaInst.PluginDirectory = tmpDir
+	mediaAPI := NewAPI(mediaInst)
+	defer stopPluginAudio(mediaInst.Metadata.Id)
+
+	med := mediaAPI.PlayAudio(ctx, PlayAudioOption{Kind: AudioKindMedia, Path: "sounds/radio.mp3", Metadata: &AudioMetadata{Title: "Radio"}})
+	require.True(t, med.Success, med.ErrMsg)
+	assert.Equal(t, 0.0, backend.mediaStarts[2].CrossfadeSeconds)
+	assert.False(t, backend.handles[0].stopped)
+	assert.False(t, backend.handles[1].stopped)
+	require.NotNil(t, GetActiveMediaAudio(ctx))
+	assert.Equal(t, "Radio", GetActiveMediaAudio(ctx).Metadata.Title)
+
+	amb3 := api.PlayAudio(ctx, PlayAudioOption{Kind: AudioKindAmbient, Path: "sounds/rain.mp3", Loop: true})
+	require.True(t, amb3.Success, amb3.ErrMsg)
+	assert.False(t, backend.handles[2].stopped)
+	require.NotNil(t, GetActiveMediaAudio(ctx))
+
+	// 3. ControlAudio targets only the requested ambient SessionID.
+	vol := 60
+	require.True(t, api.ControlAudio(ctx, ControlAudioOption{SessionID: amb1.SessionID, Action: AudioControlSetVolume, Volume: &vol}).Success)
+	assert.InDelta(t, 0.6, backend.handles[0].volume, 0.001)
+	assert.InDelta(t, 1.0, backend.handles[1].volume, 0.001)
+
+	require.True(t, api.ControlAudio(ctx, ControlAudioOption{SessionID: amb1.SessionID, Action: AudioControlPause}).Success)
+	assert.True(t, backend.handles[0].paused)
+	assert.False(t, backend.handles[1].paused)
+
+	require.True(t, api.ControlAudio(ctx, ControlAudioOption{SessionID: amb1.SessionID, Action: AudioControlResume}).Success)
+	assert.False(t, backend.handles[0].paused)
+
+	require.True(t, api.ControlAudio(ctx, ControlAudioOption{SessionID: amb1.SessionID, Action: AudioControlStop}).Success)
+	assert.True(t, backend.handles[0].stopped)
+	assert.False(t, backend.handles[1].stopped)
+
+	// 4. Enforce maxPluginAmbientSessions (16) limit.
+	for i := 0; i < maxPluginAmbientSessions-2; i++ {
+		res := api.PlayAudio(ctx, PlayAudioOption{Kind: AudioKindAmbient, Path: "sounds/rain.mp3", Loop: true})
+		require.True(t, res.Success, res.ErrMsg)
+	}
+	overflow := api.PlayAudio(ctx, PlayAudioOption{Kind: AudioKindAmbient, Path: "sounds/rain.mp3", Loop: true})
+	assert.False(t, overflow.Success)
+	assert.Contains(t, overflow.ErrMsg, "ambient audio limit reached")
+
+	// 5. stopPluginAudio stops all ambient sessions for this plugin without affecting mediaInst.
+	stopPluginAudio(inst.Metadata.Id)
+	assert.True(t, backend.handles[1].stopped)
+	assert.False(t, backend.handles[2].stopped)
+}

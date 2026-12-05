@@ -77,6 +77,7 @@ func (b *darwinBackend) StartMedia(_ context.Context, opts MediaStartOptions, cb
 		cSrc,
 		C.float(opts.Volume),
 		C.int(loopInt),
+		C.float(opts.CrossfadeSeconds),
 		C.int(opts.SpectrumBands),
 		(*C.char)(unsafe.Pointer(&errBuf[0])),
 		C.int(len(errBuf)),
