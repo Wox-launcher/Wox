@@ -445,19 +445,22 @@ type formValidatorValue struct {
 // App composes one launcher instance and coordinates cross-feature transitions.
 // Feature controllers own their state and receive only the capabilities they need.
 type App struct {
-	wakeMetrics  launcherWakeMetrics
-	attention    attentionController
-	resultDrag   resultDragController
-	appearance   appearanceController
-	requirements requirementController
-	conflicts    triggerConflictController
-	quickSelect  quickSelectController
-	previews     previewController
-	forms        formActionController
-	formTables   formTableController
+	wakeMetrics     launcherWakeMetrics
+	attention       attentionController
+	resultDrag      resultDragController
+	decoration      holidayDecorationWindow
+	decorationTimer *time.Timer
+	appearance      appearanceController
+	requirements    requirementController
+	conflicts       triggerConflictController
+	quickSelect     quickSelectController
+	previews        previewController
+	forms           formActionController
+	formTables      formTableController
 	// hotkeyRecording is shared by Settings, onboarding and launcher forms; only one field records at a time.
 	hotkeyRecording hotkeyRecordingController
 	windowGroups    windowGroupEditorController
+	mediaIndicator  mediaIndicatorState
 	glance          glanceController
 	toolbar         toolbarController
 	settingsWindow  settingsWindowController
@@ -478,23 +481,24 @@ type App struct {
 
 	unsubscribersMu sync.Mutex
 
-	isDev         bool
-	isPrimary     bool
-	instanceName  string
-	sessionID     string
-	windowID      woxui.WindowID
-	services      contract.Services
-	uiCall        func(func()) error
-	uiPost        func(func()) error
-	windows       *woxui.WindowManager
-	instances     *appInstanceRegistry
-	primary       *App
-	destroyOnce   sync.Once
-	unsubscribers []func()
-	lifecycleCtx  context.Context
-	cancel        context.CancelFunc
-	destroyed     atomic.Bool
-	launcher      *woxui.ManagedWindow
+	isDev                        bool
+	isPrimary                    bool
+	instanceName                 string
+	sessionID                    string
+	windowID                     woxui.WindowID
+	services                     contract.Services
+	uiCall                       func(func()) error
+	uiPost                       func(func()) error
+	windows                      *woxui.WindowManager
+	instances                    *appInstanceRegistry
+	primary                      *App
+	destroyOnce                  sync.Once
+	unsubscribers                []func()
+	lifecycleCtx                 context.Context
+	cancel                       context.CancelFunc
+	destroyed                    atomic.Bool
+	launcher                     *woxui.ManagedWindow
+	beforeFocusSwitchInputMethod func() error
 
 	window *woxui.Window
 	host   *woxwidget.Host
@@ -712,6 +716,7 @@ func (a *App) start() error {
 		Topmost:              launcherQueryWindowTopmost(runtime.GOOS),
 		OnFrame:              host.Frame,
 		OnFramePresented:     onPresented,
+		OnBoundsChanged:      a.scheduleDecorationPlacement,
 		OnBeforeFocus:        a.onBeforeLauncherFocus,
 		OnEnvironmentChanged: onEnvironmentChanged,
 		OnPointer: func(event woxui.PointerEvent) {
@@ -845,6 +850,15 @@ func (a *App) Close() error {
 	return errors.Join(cleanupErr, closeErr)
 }
 
+// Hiding a native window can stop frames without rebuilding the launcher header.
+func (a *App) setLauncherVisible(visible bool) {
+	a.visible = visible
+	if !visible {
+		a.syncHolidayDecoration()
+		a.stopMediaIndicator()
+	}
+}
+
 func (a *App) showWindow(params showAppParams) error {
 	started := time.Now()
 	refreshInlinePreview := false
@@ -868,7 +882,7 @@ func (a *App) showWindow(params showAppParams) error {
 		}
 		defer func() {
 			if showErr != nil {
-				a.visible = wasVisible
+				a.setLauncherVisible(wasVisible)
 			}
 		}()
 		a.show = params
@@ -888,7 +902,7 @@ func (a *App) showWindow(params showAppParams) error {
 		}
 		a.actions.clearActionPanelStateLocked()
 		a.forms.form = nil
-		a.visible = true
+		a.setLauncherVisible(true)
 		a.stopIdleImageTrim()
 		a.webView.keepQueryFocusOnWebViewActivate = true
 		a.previews.reconcileSelectedPreview()
@@ -921,6 +935,7 @@ func (a *App) showWindow(params showAppParams) error {
 			a.wakeMetrics.cancel(started)
 			return
 		}
+		a.syncHolidayDecoration()
 		// Native input can run as soon as this UI turn returns.
 		a.restoreQueryFocusAfterShow()
 	}); err != nil {
@@ -954,12 +969,19 @@ func (a *App) shouldSwitchInputMethodBeforeFocus() bool {
 }
 
 func (a *App) onBeforeLauncherFocus() {
+	a.querySession.switchedInputMethodBeforeFocusAt = time.Time{}
 	if !a.shouldSwitchInputMethodBeforeFocus() {
 		return
 	}
-	if err := ime.SwitchInputMethodABC(); err != nil {
-		util.GetLogger().Warn(a.lifecycleCtx, "switch input method before focus failed: "+diagnostic.ErrorKind(err))
+	switchFn := a.beforeFocusSwitchInputMethod
+	if switchFn == nil {
+		switchFn = ime.SwitchInputMethodABC
 	}
+	if err := switchFn(); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "switch input method before focus failed: "+diagnostic.ErrorKind(err))
+		return
+	}
+	a.querySession.switchedInputMethodBeforeFocusAt = time.Now()
 }
 
 // restoreQueryFocusAfterShow resets retained preview focus once the visible query tree is mounted.
@@ -1023,7 +1045,7 @@ func (a *App) hideWindow(notify bool) error {
 		a.resultList.refinementFocusPending = ""
 		a.forms.form = nil
 		a.quickSelect.stopQuickSelectLocked()
-		a.visible = false
+		a.setLauncherVisible(false)
 		a.wakeMetrics.cancel(time.Time{})
 		a.bottomAnchorY = 0
 		a.glance.stopGlanceLocked(false)
@@ -1147,6 +1169,7 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 		return
 	}
 	a.querySession.queryFocusNotifiedInActiveWindow = false
+	a.querySession.switchedInputMethodBeforeFocusAt = time.Time{}
 	a.querySession.clipboardImagePasteGeneration++
 	if !a.visible {
 		return
@@ -1167,7 +1190,7 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 	if hideOnBlur {
 		a.resultList.refinementPicker = refinementPicker{}
 		a.resultList.refinementFocusPending = ""
-		a.visible = false
+		a.setLauncherVisible(false)
 		a.bottomAnchorY = 0
 		a.glance.stopGlanceLocked(false)
 	}
@@ -1244,9 +1267,7 @@ func (a *App) notifySettingViewChanged(inSettingView bool) error {
 // Callers that replace the whole query, such as setQuery, own this bookkeeping already.
 func (a *App) beginQueryGenerationLocked() {
 	a.querySession.releaseRefreshResultHoldLocked()
-	if previous, known := a.querySession.startNewGeneration(); known {
-		a.attention.attentionQueryWasGlobal = previous.IsGlobalQuery
-	}
+	a.querySession.startNewGeneration()
 	a.resultList.pendingSelection = nil
 }
 
@@ -1293,7 +1314,7 @@ func (a *App) replaceQuery(query plainQuery, rememberPrevious bool) {
 	query.QueryHint = query.QueryHint.NormalizeForQuery(query.QueryType, query.QueryText)
 	a.querySession.query = query
 	a.resultList.pendingSelection = nil
-	a.attention.attentionQueryWasGlobal = false
+	a.querySession.previousQueryWasGlobal = false
 	a.querySession.queryContext = queryContext{}
 	a.querySession.queryContextKnown = false
 	a.querySession.editor.SetText(query.QueryText, false)

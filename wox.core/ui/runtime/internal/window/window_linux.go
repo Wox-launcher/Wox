@@ -304,6 +304,31 @@ func (w *platformWindow) setBounds(bounds Rect) error {
 	return nil
 }
 
+// Embedding before Show avoids mapping a second GTK toplevel or taking focus.
+func (w *platformWindow) setTopAccessory(parent *platformWindow, height float32) error {
+	var err error
+	if callErr := platformCall(func() {
+		child, openErr := w.openNative()
+		if openErr != nil {
+			err = openErr
+			return
+		}
+		var owner *C.WoxLinuxWindow
+		if parent != nil {
+			owner, err = parent.openNative()
+			if err != nil {
+				return
+			}
+		}
+		if C.wox_linux_window_set_top_accessory(child, owner, C.float(height)) != 0 {
+			err = errors.New("failed to attach Linux top accessory")
+		}
+	}); callErr != nil {
+		return callErr
+	}
+	return err
+}
+
 // setMinSize updates the native window's logical geometry hints.
 func (w *platformWindow) setMinSize(size Size) error {
 	native, err := w.openNative()
@@ -1153,6 +1178,16 @@ func woxGoLinuxStart(runHandle C.uintptr_t) C.int32_t {
 //export woxGoLinuxCall
 func woxGoLinuxCall(context C.uintptr_t) {
 	cgo.Handle(context).Value().(func())()
+}
+
+//export woxGoLinuxBoundsChanged
+func woxGoLinuxBoundsChanged(context C.uintptr_t) {
+	// GTK can configure the surface before its Go handle is bound or during teardown.
+	if context == 0 {
+		return
+	}
+	window := cgo.Handle(context).Value().(*platformWindow)
+	window.options.notifyBoundsChanged()
 }
 
 //export woxGoLinuxFrame

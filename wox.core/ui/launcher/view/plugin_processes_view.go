@@ -23,8 +23,8 @@ type PluginProcessesLabels struct {
 	OnDemand        string
 }
 
-// PluginProcessIdleSetting is the editable idle-exit timeout shown below the process table.
-type PluginProcessIdleSetting struct {
+// PluginProcessSetting describes an editable numeric setting shown below the process table.
+type PluginProcessSetting struct {
 	ID          string
 	Title       string
 	Description string
@@ -107,8 +107,7 @@ type PluginProcessesProps struct {
 	Sorts     []PluginProcessSortOption
 	Processes []PluginProcessRow
 	OnTooltip func(bool, string, woxui.Rect)
-	// IdleSetting is optional; nil hides the settings section.
-	IdleSetting *PluginProcessIdleSetting
+	Settings  []PluginProcessSetting
 }
 
 // PluginProcessesView composes the Settings task manager inside SettingsPage.
@@ -128,16 +127,23 @@ func buildPluginProcessesView(props PluginProcessesProps) woxwidget.Widget {
 		}})
 	}
 	children = append(children, pluginProcessTable(props, contentWidth))
-	if props.IdleSetting != nil {
+	var keepVisible woxwidget.Key
+	if len(props.Settings) > 0 {
 		children = append(children,
 			woxwidget.Container{Width: contentWidth, Height: 16},
 			woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Labels.SettingsSection, Width: contentWidth, Theme: props.Theme}),
-			pluginProcessIdleSettingRow(props, contentWidth),
 		)
+		for _, row := range props.Settings {
+			key := woxwidget.Key(row.ID)
+			children = append(children, woxwidget.Keyed{Key: key, Child: pluginProcessSettingRow(row, props.Theme, contentWidth)})
+			if row.Highlighted || row.Focused {
+				keepVisible = key
+			}
+		}
 	}
 	children = append(children, woxwidget.Container{Width: contentWidth, Height: 16})
 	return SettingsPage(SettingsPageProps{
-		Theme: props.Theme, ID: "processes-page-scroll", Width: props.Width, Height: props.Height, Children: children,
+		Theme: props.Theme, ID: "processes-page-scroll", Width: props.Width, Height: props.Height, Children: children, KeepVisibleKey: keepVisible,
 	})
 }
 
@@ -439,10 +445,8 @@ func pluginProcessStatusColor(statusCode string, theme woxcomponent.ControlTheme
 	}
 }
 
-// pluginProcessIdleSettingRow renders the idle-exit seconds input with its unit beside it.
-func pluginProcessIdleSettingRow(props PluginProcessesProps, width float32) woxwidget.Widget {
-	row := props.IdleSetting
-	theme := props.Theme
+// pluginProcessSettingRow aligns numeric inputs and displays validation errors under their row.
+func pluginProcessSettingRow(row PluginProcessSetting, theme woxcomponent.ControlTheme, width float32) woxwidget.Widget {
 	input := woxcomponent.WoxSettingTextField(woxcomponent.TextFieldProps{
 		ID: row.ID + "-input", Label: row.Title, Hint: row.Placeholder, Width: theme.Scaled(96),
 		Value: row.State.Text, Focused: row.Focused, Window: row.Window,
@@ -458,7 +462,9 @@ func pluginProcessIdleSettingRow(props PluginProcessesProps, width float32) woxw
 	})
 	controls := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 		input,
-		woxwidget.Text{Value: row.Unit, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
+		woxwidget.Container{Width: theme.Scaled(20), Child: woxwidget.Text{
+			Value: row.Unit, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
+		}},
 	}}
 	height := woxcomponent.SettingsRowHeight
 	hasError := strings.TrimSpace(row.Error) != ""

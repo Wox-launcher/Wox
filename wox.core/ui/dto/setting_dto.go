@@ -61,6 +61,7 @@ type WoxSettingDto struct {
 	UiDensity                 setting.UiDensity
 	ThemeId                   string
 	AppFontFamily             string
+	HolidayDecorations        bool
 	EnableQueryCompletionHint bool
 	EnableGlance              bool
 	PrimaryGlance             setting.GlanceRef

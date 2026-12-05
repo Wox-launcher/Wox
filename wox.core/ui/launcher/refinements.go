@@ -189,7 +189,7 @@ func (a *App) applyQueryTextChangeLocked(text string) {
 		a.querySession.query.QueryRefinements = map[string]string{}
 	}
 	if a.querySession.query.QueryText == "" {
-		a.attention.attentionQueryWasGlobal = true
+		a.querySession.previousQueryWasGlobal = true
 	}
 	a.querySession.query.QueryText = text
 	a.beginQueryGenerationLocked()

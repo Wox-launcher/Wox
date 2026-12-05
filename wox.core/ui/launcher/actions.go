@@ -1033,6 +1033,11 @@ func (a *App) notifyQueryBoxFocusOnWindowActivation() {
 		return
 	}
 	a.querySession.queryFocusNotifiedInActiveWindow = true
+	switchedBeforeFocusAt := a.querySession.switchedInputMethodBeforeFocusAt
+	a.querySession.switchedInputMethodBeforeFocusAt = time.Time{}
+	if !switchedBeforeFocusAt.IsZero() && time.Since(switchedBeforeFocusAt) < 2*time.Second {
+		return
+	}
 	a.notifyQueryBoxFocus()
 }
 

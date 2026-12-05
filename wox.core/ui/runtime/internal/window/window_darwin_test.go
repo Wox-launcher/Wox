@@ -150,3 +150,49 @@ func TestDarwinSurfaceBusyRetryCoalescesAndBoundsAttempts(t *testing.T) {
 	case <-time.After(60 * time.Millisecond):
 	}
 }
+
+func TestDarwinPresentationRecoveryTriggersSingleInvalidateAfterSurfaceBusy(t *testing.T) {
+	fired := make(chan struct{}, 4)
+	window := &platformWindow{
+		surfaceBusyRetryFn: func() {
+			fired <- struct{}{}
+		},
+	}
+
+	for attempt := 0; attempt < darwinSurfaceBusyRetryMaxCount; attempt++ {
+		window.scheduleSurfaceBusyRetry()
+		select {
+		case <-fired:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatalf("surface_busy retry attempt %d did not fire", attempt+1)
+		}
+	}
+
+	window.mu.Lock()
+	countBeforeRecovery := window.surfaceBusyRetryCount
+	window.mu.Unlock()
+	if countBeforeRecovery != darwinSurfaceBusyRetryMaxCount {
+		t.Fatalf("retry count before recovery = %d, want %d", countBeforeRecovery, darwinSurfaceBusyRetryMaxCount)
+	}
+
+	window.onPresentationRecovered()
+	select {
+	case <-fired:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("presentation recovery did not trigger invalidation after surface_busy")
+	}
+
+	window.mu.Lock()
+	countAfterRecovery := window.surfaceBusyRetryCount
+	window.mu.Unlock()
+	if countAfterRecovery != 0 {
+		t.Fatalf("retry count after recovery = %d, want 0", countAfterRecovery)
+	}
+
+	window.onPresentationRecovered()
+	select {
+	case <-fired:
+		t.Fatal("repeated presentation recovery triggered duplicate invalidation")
+	case <-time.After(20 * time.Millisecond):
+	}
+}

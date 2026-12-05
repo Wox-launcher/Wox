@@ -23,7 +23,9 @@ import (
 const nodejsInstallUrl = "https://nodejs.org/"
 
 func init() {
-	plugin.AllHosts = append(plugin.AllHosts, plugin.NewProcessPool(newNodejsHost))
+	plugin.AllHosts = append(plugin.AllHosts, plugin.NewProcessPoolWithStandbyLimit(newNodejsHost, func(ctx context.Context) int {
+		return setting.GetSettingManager().GetWoxSetting(ctx).NodejsStandbyCount.Get()
+	}))
 	plugin.ResolveNodePath = (&NodejsHost{}).resolveNodejsPath
 }
 

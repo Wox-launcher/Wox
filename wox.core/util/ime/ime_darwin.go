@@ -57,8 +57,9 @@ func SwitchInputMethodABC() error {
 		}
 	})
 
-	if switchErr == nil && switched {
-		util.GetLogger().Debug(context.Background(), fmt.Sprintf("darwin_ime switched from=%q to=%q costMs=%d", fromID, toID, time.Since(started).Milliseconds()))
+	costMs := time.Since(started).Milliseconds()
+	if switchErr == nil && (switched || costMs >= 20) {
+		util.GetLogger().Debug(context.Background(), fmt.Sprintf("darwin_ime switched=%t from=%q to=%q costMs=%d", switched, fromID, toID, costMs))
 	}
 	return switchErr
 }

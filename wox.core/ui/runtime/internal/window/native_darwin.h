@@ -32,6 +32,7 @@ int32_t wox_darwin_window_hide(WoxDarwinWindow *window);
 int32_t wox_darwin_window_is_focused(WoxDarwinWindow *window);
 int32_t wox_darwin_window_set_bounds(WoxDarwinWindow *window, float x, float y, float width, float height);
 int32_t wox_darwin_window_get_bounds(WoxDarwinWindow *window, float *x, float *y, float *width, float *height);
+int32_t wox_darwin_window_set_move_parent(WoxDarwinWindow *child, WoxDarwinWindow *parent);
 int32_t wox_darwin_window_capture_png(WoxDarwinWindow *window, const char *path);
 int32_t wox_darwin_capture_display_png(uint32_t display_id, const char *path);
 int32_t wox_darwin_capture_display_bgra(uint32_t display_id, int32_t x, int32_t y, int32_t width, int32_t height, void *pixels);

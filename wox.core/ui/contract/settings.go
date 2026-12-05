@@ -200,9 +200,12 @@ type GeneralSettings struct {
 	AppWidth                           int
 	MaxResultCount                     int
 	PluginIdleExitSeconds              int
+	NodejsStandbyCount                 int
+	PythonStandbyCount                 int
 	UIDensity                          setting.UiDensity
 	ThemeID                            string
 	AppFontFamily                      string
+	HolidayDecorations                 bool
 	EnableQueryCompletionHint          bool
 	EnableGlance                       bool
 	PrimaryGlance                      setting.GlanceRef

@@ -46,6 +46,19 @@ func (s *CoreServices) HideTooltip(_ context.Context, _ string, name string) err
 	return nil
 }
 
+// MediaPlaybackIndicator supplies the Media Player's current entry point only while it is playing.
+func (s *CoreServices) MediaPlaybackIndicator(ctx context.Context) (string, bool) {
+	instance := plugin.GetPluginManager().GetPluginInstanceById(common.MediaPlayerPluginID)
+	if instance == nil || instance.Setting == nil || instance.Setting.Disabled.Get() {
+		return "", false
+	}
+	player, ok := instance.Implementation().(interface{ PlaybackIndicatorVisible(context.Context) bool })
+	if !ok || !player.PlaybackIndicatorVisible(ctx) {
+		return "", false
+	}
+	return instance.PrimaryTriggerKeyword(), true
+}
+
 // GlanceItems refreshes selected plugin glance items.
 func (s *CoreServices) GlanceItems(ctx context.Context, sessionID string, keys []plugin.GlanceKey, reason plugin.GlanceRefreshReason) ([]plugin.GlanceItemUI, error) {
 	return plugin.GetPluginManager().GetGlanceItems(uiServiceContext(ctx, sessionID), keys, reason), nil

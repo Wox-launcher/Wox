@@ -1,0 +1,270 @@
+package launcher
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"wox/ui/launcher/decoration"
+	ui "wox/ui/runtime"
+	"wox/util"
+	"wox/util/screen"
+)
+
+// holidayDecorationWindow owns a passive surface above one launcher. All state and
+// frame callbacks live on the UI thread, independently of launcher repainting.
+type holidayDecorationWindow struct {
+	window                   *ui.ManagedWindow
+	bounds                   ui.Rect
+	display                  screen.Display
+	active, placementPending bool
+	followsParent            bool
+	nativeAccessory          bool
+	ownerHeight              float32
+	started                  time.Time
+	visibleElapsed           time.Duration
+	density, radius          float32
+	definition               *decoration.Definition
+	effect                   decoration.Effect
+}
+
+// scheduleDecorationPlacement defers until native move/resize finishes. Several
+// notifications can describe a single drag or DPI transition.
+func (a *App) scheduleDecorationPlacement() {
+	s := &a.decoration
+	if s.window == nil || !a.visible || s.placementPending {
+		return
+	}
+	s.placementPending = true
+	if err := ui.Post(func() {
+		s.placementPending = false
+		if s.window != nil && a.visible {
+			a.syncHolidayDecoration()
+		}
+	}); err != nil {
+		s.placementPending = false
+	}
+}
+
+func (a *App) holidayDecorationsEnabled() bool {
+	return a.generalSettings != nil && a.generalSettings.Data().HolidayDecorations && !a.appearance.palette.Surfaces.UsesImages()
+}
+
+// Settings can be open while the launcher is hidden, so resolve the calendar
+// directly instead of reading the last effect painted by the accessory window.
+func (a *App) holidayDecorationDescription(now time.Time) string {
+	description := a.language.translate("i18n:ui_holiday_decorations_tips")
+	if a.holidayDecorationsEnabled() {
+		if d, period := decoration.Active(now); d != nil {
+			description += "\n" + fmt.Sprintf(a.language.translate("i18n:ui_holiday_decoration_active"), a.language.translate(d.NameKey),
+				period.From.Format(time.DateOnly), period.Through.Format(time.DateOnly))
+		}
+	}
+	return description
+}
+
+// syncHolidayDecoration applies the live preference and shares the local-date
+// rollover between the accessory and its status in Settings.
+func (a *App) syncHolidayDecoration() {
+	s := &a.decoration
+	if !a.holidayDecorationsEnabled() {
+		a.stopDecorationTimer()
+		s.close()
+		return
+	}
+	launcherVisible := a.visible && a.launcher != nil && a.launcher.Lifecycle() == ui.WindowLifecycleVisible
+	if !launcherVisible && !a.settingsWindow.open {
+		a.stopDecorationTimer()
+		s.hide()
+		return
+	}
+	now := time.Now()
+	if a.decorationTimer == nil {
+		// Use the next local calendar day rather than a 24-hour interval across DST.
+		next := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+		var timer *time.Timer
+		timer = time.AfterFunc(next.Sub(now), func() {
+			_ = ui.Post(func() {
+				if a.decorationTimer == timer {
+					a.decorationTimer = nil
+					a.syncHolidayDecoration()
+					if a.settingsWindow.open && a.settingsWindow.tab == "appearance" {
+						a.settingsWindow.invalidateSettingsWindow()
+					}
+				}
+			})
+		})
+		a.decorationTimer = timer
+	}
+	if !launcherVisible {
+		s.hide()
+		return
+	}
+	definition, _ := decoration.Active(now)
+	if definition != s.definition {
+		s.close()
+		s.definition = definition
+		if definition != nil {
+			s.effect = definition.New()
+		}
+	}
+	if definition == nil {
+		return
+	}
+	if err := a.placeHolidayDecoration(); err != nil {
+		s.close()
+		util.GetLogger().Warn(a.lifecycleCtx, "place holiday decoration: "+err.Error())
+	}
+}
+
+// placeHolidayDecoration anchors the passive window to its owner's current native monitor.
+func (a *App) placeHolidayDecoration() error {
+	s := &a.decoration
+	owner, err := a.window.Bounds()
+	if err != nil {
+		return err
+	}
+	density := a.appearance.densityMetrics.normalized().scale
+	height := s.definition.Height * density
+	radius := ui.DefaultWindowCornerRadius
+	if authored := a.appearance.palette.AppBorderRadius; authored != nil {
+		radius = max(0, float32(*authored))
+	}
+	radius = min(radius, owner.Height/2, owner.Width/2)
+	refreshAttachment := !s.active || s.density != density
+	repaint := s.active && (s.radius != radius || s.density != density)
+	s.radius, s.density = radius, density
+	if s.window == nil {
+		win, _, err := a.windows.Open(a.windowID+".holiday-decoration", ui.WindowOptions{
+			Title: "Wox Holiday Decorations", Size: ui.Size{Width: owner.Width, Height: height},
+			Transparent: true, Nonactivating: true, Topmost: true, OnFrame: s.draw,
+			OnClosed: func() { *s = holidayDecorationWindow{} },
+		})
+		if err != nil {
+			return err
+		}
+		s.window = win
+		if err := win.Window().SetPointerPassthrough(true); err != nil {
+			return err
+		}
+	}
+	if repaint {
+		_ = s.window.Window().Invalidate()
+	}
+	if refreshAttachment {
+		err := s.window.Window().SetTopAccessory(a.window, height)
+		if err != nil && !errors.Is(err, ui.ErrPlatformUnsupported) {
+			return err
+		}
+		s.nativeAccessory = err == nil
+	}
+	if s.nativeAccessory {
+		if !s.active {
+			s.active, s.started = true, time.Now()
+			_, err = s.window.ShowInactive()
+		}
+		return err
+	}
+	displays, err := screen.ListDisplays()
+	if err != nil {
+		return err
+	}
+	display, err := a.window.BoundsDisplay(owner, true, displays)
+	if err != nil {
+		return err
+	}
+	workArea := display.WorkArea
+	if workArea.IsEmpty() {
+		workArea, _ = launcherWorkAreaAt(owner.X+owner.Width/2, owner.Y, displays)
+	}
+	target := decorationBounds(owner, workArea, height)
+	if target.Height < 2 {
+		s.hide()
+		return nil
+	}
+	if s.needsPlacement(target, owner.Height, display) {
+		if err := s.window.Window().SetBoundsOnDisplay(target, display); err != nil {
+			return err
+		}
+	}
+	s.bounds, s.display, s.ownerHeight = target, display, owner.Height
+	if !s.active {
+		s.active, s.started = true, time.Now()
+		if _, err := s.window.ShowInactive(); err != nil {
+			return err
+		}
+		err := s.window.Window().SetMoveParent(a.window)
+		if err != nil && !errors.Is(err, ui.ErrPlatformUnsupported) {
+			return err
+		}
+		s.followsParent = err == nil
+	}
+	return nil
+}
+
+// AppKit translates an attached window during the drag. Writing the changed
+// desktop origin back would race that translation. A resize of either window
+// can still change the top-edge anchor, including clipping near the menu bar.
+func (s *holidayDecorationWindow) needsPlacement(target ui.Rect, ownerHeight float32, display screen.Display) bool {
+	if s.followsParent {
+		return target.Width != s.bounds.Width || target.Height != s.bounds.Height || ownerHeight != s.ownerHeight
+	}
+	return target != s.bounds || display != s.display
+}
+
+// Restrict the decoration to the owner's logical work area. Its lower edge always
+// ends at the launcher edge even when only a sliver fits above it.
+func decorationBounds(owner ui.Rect, workArea screen.Rect, height float32) ui.Rect {
+	if !workArea.IsEmpty() {
+		height = min(height, max(0, owner.Y-float32(workArea.Y)))
+	}
+	return ui.Rect{X: owner.X, Y: owner.Y - height, Width: owner.Width, Height: height}
+}
+
+func (s *holidayDecorationWindow) hide() {
+	if !s.active {
+		return
+	}
+	// A launcher may open for only a few seconds at a time. Keep the effect's
+	// visible age across summons without counting time spent hidden.
+	s.visibleElapsed += time.Since(s.started)
+	s.active = false
+	if s.followsParent {
+		_ = s.window.Window().SetMoveParent(nil)
+		s.followsParent = false
+		// The native drag may have moved the child since the last Go callback.
+		s.bounds = ui.Rect{}
+	}
+	_ = s.window.Window().StopAnimationFrames()
+	_ = s.window.Hide()
+	if s.nativeAccessory {
+		_ = s.window.Window().SetTopAccessory(nil, 0)
+		s.nativeAccessory = false
+	}
+}
+
+func (s *holidayDecorationWindow) close() {
+	if s.window == nil {
+		return
+	}
+	s.hide()
+	_ = s.window.Close()
+}
+
+func (a *App) stopDecorationTimer() {
+	if a.decorationTimer != nil {
+		a.decorationTimer.Stop()
+		a.decorationTimer = nil
+	}
+}
+
+// Each effect owns its paint state. Static decorations can stop after one frame.
+func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo) {
+	list.Clear(ui.Color{})
+	if !s.active || s.effect == nil || s.window == nil {
+		return
+	}
+	if s.effect.Draw(list, decoration.Frame{FrameInfo: frame, Elapsed: s.visibleElapsed + time.Since(s.started), Density: s.density, CornerRadius: s.radius}) {
+		_ = s.window.Window().RequestAnimationFrame()
+	}
+}

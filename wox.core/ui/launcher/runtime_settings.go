@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"wox/common/icons"
@@ -129,22 +130,27 @@ func (c *runtimeSettingsController) buildPluginProcessesPage(snapshot settingsSn
 	}
 	summary := snapshot.runtime.Processes
 	processSummary := fmt.Sprintf(c.language.translate("i18n:ui_runtime_processes_summary"), summary.RunningCount, summary.StandbyCount, float64(summary.TotalBytes)/(1<<20))
-	var idleSetting *launcherview.PluginProcessIdleSetting
+	settings := make([]launcherview.PluginProcessSetting, 0, len(items))
 	for index, item := range items {
-		if item.key != "PluginIdleExitSeconds" {
-			continue
-		}
 		item := c.localizedSettingItem(item)
-		index := index
 		state := woxui.TextEditingState{Text: item.value}
 		focused := snapshot.general.EditKey == item.key
 		if focused {
 			state = snapshot.general.Editing
 		}
-		idleSetting = &launcherview.PluginProcessIdleSetting{
+		unit := ""
+		placeholder := strconv.Itoa(woxsetting.DefaultPluginStandbyCount)
+		if item.key == "PluginIdleExitSeconds" {
+			unit = c.language.translate("i18n:ui_runtime_processes_idle_exit_unit")
+			placeholder = strconv.Itoa(woxsetting.DefaultPluginIdleExitSeconds)
+		}
+		var fieldError string
+		if snapshot.runtime.SettingError.key == item.key {
+			fieldError = snapshot.runtime.SettingError.message
+		}
+		settings = append(settings, launcherview.PluginProcessSetting{
 			ID: "runtime-setting-" + item.key, Title: item.title, Description: item.description,
-			Unit: c.language.translate("i18n:ui_runtime_processes_idle_exit_unit"), Placeholder: fmt.Sprintf("%d", woxsetting.DefaultPluginIdleExitSeconds),
-			Error: snapshot.runtime.IdleSettingError,
+			Unit: unit, Placeholder: placeholder, Error: fieldError,
 			State: state, Focused: focused, Disabled: snapshot.saving || item.disabled, Highlighted: snapshot.highlight == "built-in:"+item.key,
 			Window:  c.settings.settingsNativeWindow(),
 			OnHover: func() { c.selectSettingRow(index) },
@@ -152,7 +158,9 @@ func (c *runtimeSettingsController) buildPluginProcessesPage(snapshot settingsSn
 			OnChanged: func(value string) {
 				// A new edit supersedes the previous validation message.
 				// Widget callbacks already run on the UI thread, so the field can be cleared directly.
-				c.idleSettingErr = ""
+				if c.settingErr.key == item.key {
+					c.settingErr = processSettingError{}
+				}
 				c.setBuiltInSettingEditValue(item, value)
 			}, OnKey: c.onBuiltInSettingsEditorKey,
 			OnSave: func() {
@@ -166,11 +174,11 @@ func (c *runtimeSettingsController) buildPluginProcessesPage(snapshot settingsSn
 				}
 				c.submitBuiltInSettingEdit()
 			},
-		}
+		})
 	}
 	return launcherview.PluginProcessesView(launcherview.PluginProcessesProps{
-		IdleSetting: idleSetting,
-		Width:       width, Height: height, Theme: snapshot.palette, Labels: c.pluginProcessesLabels(),
+		Settings: settings,
+		Width:    width, Height: height, Theme: snapshot.palette, Labels: c.pluginProcessesLabels(),
 		Summary: processSummary, Error: snapshot.runtime.ProcessError, Empty: processEmpty,
 		Filters: filters, Sorts: sorts, Processes: processes, OnTooltip: c.setSettingChoiceTooltip,
 	})

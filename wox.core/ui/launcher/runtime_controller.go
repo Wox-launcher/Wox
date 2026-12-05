@@ -41,8 +41,12 @@ type runtimeSettingsSnapshot struct {
 	ProcessSort   runtimeProcessSort
 	ProcessAction string
 	ProcessError  string
-	// IdleSettingError is the validation message shown under the idle-exit timeout field.
-	IdleSettingError string
+	SettingError  processSettingError
+}
+
+type processSettingError struct {
+	key     string
+	message string
 }
 
 // runtimeSettingsController owns the Runtime tab (statuses, loading, restarting,
@@ -89,7 +93,7 @@ type runtimeSettingsController struct {
 	processSort      runtimeProcessSort
 	processAction    string
 	processErr       string
-	idleSettingErr   string
+	settingErr       processSettingError
 	pollingProcesses bool
 	processRevision  uint64
 }
@@ -303,10 +307,12 @@ func (c *runtimeSettingsController) SetError(msg string) {
 	})
 }
 
-// SetIdleSettingError shows a validation failure directly below the idle-exit timeout field.
-func (c *runtimeSettingsController) SetIdleSettingError(msg string) {
-	c.deps.OnUI("set idle exit setting error", func() {
-		c.idleSettingErr = msg
+// SetProcessSettingError shows a validation failure directly below the affected field.
+func (c *runtimeSettingsController) SetProcessSettingError(key, msg string) {
+	c.deps.OnUI("set plugin process setting error", func() {
+		if msg != "" || c.settingErr.key == key {
+			c.settingErr = processSettingError{key: key, message: msg}
+		}
 		c.deps.Invalidate()
 	})
 }
@@ -330,19 +336,19 @@ func (c *runtimeSettingsController) Snapshot() runtimeSettingsSnapshot {
 		sortBy = runtimeProcessSortMemory
 	}
 	return runtimeSettingsSnapshot{
-		Statuses:         cloneRuntimeStatuses(c.statuses),
-		Loading:          c.loading,
-		Loaded:           c.loaded,
-		Error:            c.errMsg,
-		Restarting:       c.restarting,
-		Refreshing:       c.refreshing,
-		Revision:         c.revision,
-		Processes:        cloneRuntimeProcessSummary(c.processes),
-		ProcessFilter:    filter,
-		ProcessSort:      sortBy,
-		ProcessAction:    c.processAction,
-		ProcessError:     c.processErr,
-		IdleSettingError: c.idleSettingErr,
+		Statuses:      cloneRuntimeStatuses(c.statuses),
+		Loading:       c.loading,
+		Loaded:        c.loaded,
+		Error:         c.errMsg,
+		Restarting:    c.restarting,
+		Refreshing:    c.refreshing,
+		Revision:      c.revision,
+		Processes:     cloneRuntimeProcessSummary(c.processes),
+		ProcessFilter: filter,
+		ProcessSort:   sortBy,
+		ProcessAction: c.processAction,
+		ProcessError:  c.processErr,
+		SettingError:  c.settingErr,
 	}
 }
 

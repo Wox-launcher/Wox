@@ -9,10 +9,8 @@ import (
 // attentionController owns inbox counts and their visibility during query classification.
 type attentionController struct {
 	attentionUnreadCount     int
-	attentionQueryWasGlobal  bool
 	attentionTooltipRevision atomic.Uint64
 	querySession             *queryController
-	resultList               *resultController
 	language                 *languageCatalog
 	tooltips                 *tooltipController
 	hideQueryBox             func() bool
@@ -25,7 +23,6 @@ type attentionController struct {
 func (a *App) bindAttention() {
 	c := &a.attention
 	c.querySession = &a.querySession
-	c.resultList = &a.resultList
 	c.language = &a.language
 	c.tooltips = &a.tooltips
 	c.hideQueryBox = func() bool { return a.show.HideQueryBox }

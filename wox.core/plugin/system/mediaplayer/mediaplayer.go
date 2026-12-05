@@ -11,10 +11,13 @@ import (
 	"image/png"
 	"math"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"wox/common"
 	"wox/common/icons"
 	"wox/plugin"
+	"wox/setting/definition"
 	"wox/util"
 	"wox/util/diagnostic"
 
@@ -28,7 +31,8 @@ var mediaIcon = icons.Get(icons.PluginMediaPlayer)
 
 const (
 	// PluginID identifies the built-in media player plugin for internal plugin tools.
-	PluginID = common.MediaPlayerPluginID
+	PluginID                     = common.MediaPlayerPluginID
+	showPlaybackIndicatorSetting = "showPlaybackIndicator"
 
 	ToolGetStatus = "get_status"
 	ToolPlay      = "play"
@@ -71,9 +75,10 @@ func init() {
 }
 
 type MediaPlayerPlugin struct {
-	api             plugin.API
-	pluginDirectory string
-	retriever       MediaRetriever
+	api                      plugin.API
+	pluginDirectory          string
+	retriever                MediaRetriever
+	playbackIndicatorEnabled atomic.Bool
 
 	// Track results that need periodic refresh
 	trackedResults *util.HashMap[string, mediaTrackedResult]
@@ -127,6 +132,13 @@ func (m *MediaPlayerPlugin) GetMetadata() plugin.Metadata {
 			"Macos",
 			"Linux",
 		},
+		SettingDefinitions: definition.PluginSettingDefinitions{{
+			Type: definition.PluginSettingDefinitionTypeCheckBox,
+			Value: &definition.PluginSettingValueCheckBox{
+				Key: showPlaybackIndicatorSetting, DefaultValue: "true",
+				Label: "i18n:plugin_media_player_show_playback_indicator",
+			},
+		}},
 		Features: []plugin.MetadataFeature{
 			{
 				Name: plugin.MetadataFeatureMRU,
@@ -142,7 +154,22 @@ func (m *MediaPlayerPlugin) Init(ctx context.Context, initParams plugin.InitPara
 	m.api = initParams.API
 	m.pluginDirectory = initParams.PluginDirectory
 	mediaRetriever.UpdateAPI(m.api)
-	m.retriever = &compositeMediaRetriever{system: mediaRetriever}
+	if m.retriever == nil {
+		m.retriever = &compositeMediaRetriever{system: mediaRetriever}
+	}
+	// Setting callbacks run concurrently. Read the latest saved preference even if notifications arrive out of order.
+	var preferenceMu sync.Mutex
+	refreshIndicatorSetting := func(ctx context.Context) {
+		preferenceMu.Lock()
+		defer preferenceMu.Unlock()
+		m.playbackIndicatorEnabled.Store(initParams.API.GetSetting(ctx, showPlaybackIndicatorSetting) != "false")
+	}
+	m.api.OnSettingChanged(ctx, func(ctx context.Context, key, _ string) {
+		if key == showPlaybackIndicatorSetting {
+			refreshIndicatorSetting(ctx)
+		}
+	})
+	refreshIndicatorSetting(ctx)
 	m.trackedResults = util.NewHashMap[string, mediaTrackedResult]()
 	m.api.OnMRURestore(ctx, m.handleMRURestore)
 
@@ -203,6 +230,15 @@ func (m *MediaPlayerPlugin) Init(ctx context.Context, initParams plugin.InitPara
 			m.refreshMediaPlayer(util.NewTraceContext())
 		}
 	})
+}
+
+// PlaybackIndicatorVisible skips native media lookups when the shortcut is disabled.
+func (m *MediaPlayerPlugin) PlaybackIndicatorVisible(ctx context.Context) bool {
+	if !m.playbackIndicatorEnabled.Load() {
+		return false
+	}
+	info, err := m.retriever.GetCurrentMedia(ctx)
+	return err == nil && info != nil && info.State == PlaybackStatePlaying && m.playbackIndicatorEnabled.Load()
 }
 
 func (m *MediaPlayerPlugin) getStatusTool(ctx context.Context, _ plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {

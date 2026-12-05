@@ -547,14 +547,21 @@ func TestRuntimeProcessRowsJoinMultiplePinReasons(t *testing.T) {
 	}
 }
 
-func TestProcessesTabExposesIdleExitSetting(t *testing.T) {
-	items := settingItems("processes", settingsData{})
-	if len(items) != 1 || items[0].key != "PluginIdleExitSeconds" || !items[0].text || items[0].value != "60" {
-		t.Fatalf("default items = %+v, want one text field with 60", items)
+func TestProcessesTabExposesIdleExitAndStandbySettings(t *testing.T) {
+	items := settingItems("processes", settingsData{NodejsStandbyCount: 3, PythonStandbyCount: 0})
+	want := []struct{ key, value string }{
+		{"PluginIdleExitSeconds", "60"},
+		{"NodejsStandbyCount", "3"},
+		{"PythonStandbyCount", "0"},
 	}
-	items = settingItems("processes", settingsData{PluginIdleExitSeconds: 90})
-	if items[0].value != "90" {
-		t.Fatalf("configured value = %q, want 90", items[0].value)
+	if len(items) != len(want) {
+		t.Fatalf("process settings = %+v", items)
+	}
+	for index, field := range want {
+		item := items[index]
+		if item.key != field.key || item.value != field.value || !item.text {
+			t.Errorf("process setting = %+v, want editable %s = %s", item, field.key, field.value)
+		}
 	}
 }
 

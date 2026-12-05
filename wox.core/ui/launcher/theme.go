@@ -531,6 +531,7 @@ func (a *App) applyTheme(theme themeData) {
 			util.GetLogger().Error(context.Background(), fmt.Sprintf("apply theme window chrome: %v", err))
 		}
 		_ = a.applyWindowBounds()
+		a.syncHolidayDecoration()
 		_ = a.window.Invalidate()
 	}
 	if settingsView != nil {

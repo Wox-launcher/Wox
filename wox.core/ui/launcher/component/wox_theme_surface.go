@@ -17,7 +17,11 @@ import (
 type ThemeSurfaceSet struct {
 	Items         map[string]*woxwidget.ImageSurface
 	ContentInsets woxwidget.Insets
+	hasImages     bool
 }
+
+// UsesImages also recognizes packaged images from inactive platform variants.
+func (s *ThemeSurfaceSet) UsesImages() bool { return s != nil && s.hasImages }
 
 func (s *ThemeSurfaceSet) Get(name string) *woxwidget.ImageSurface {
 	if s == nil {
@@ -28,10 +32,10 @@ func (s *ThemeSurfaceSet) Get(name string) *woxwidget.ImageSurface {
 
 // LoadThemeSurfaces decodes shared resources once and keeps invalid assets on the color fallback.
 func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byte) *ThemeSurfaceSet {
-	if len(definitions) == 0 {
+	if len(definitions) == 0 && len(assets) == 0 {
 		return nil
 	}
-	set := &ThemeSurfaceSet{Items: map[string]*woxwidget.ImageSurface{}}
+	set := &ThemeSurfaceSet{Items: map[string]*woxwidget.ImageSurface{}, hasImages: len(assets) > 0}
 	decoded := map[string]*image.RGBA{}
 	images := map[string]*woxui.Image{}
 	load := func(source string) *image.RGBA {
@@ -112,6 +116,9 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 	for name, def := range definitions {
 		if def == nil {
 			continue
+		}
+		if def.Background != nil || def.Frame != nil || len(def.Decorations) > 0 {
+			set.hasImages = true
 		}
 		surface := &woxwidget.ImageSurface{Background: layer(def.Background), Frame: layer(def.Frame)}
 		if shadow := def.InnerShadow; shadow != nil {

@@ -184,6 +184,7 @@ type LauncherHeaderProps struct {
 	RefinementWidth   float32
 	Attention         woxwidget.Widget
 	AttentionWidth    float32
+	MediaIndicator    woxwidget.Widget
 	StatusTags        []LauncherStatusTag
 	Glance            woxwidget.Widget
 	GlanceWidth       float32
@@ -257,24 +258,22 @@ func LauncherHeaderView(props LauncherHeaderProps) woxwidget.Widget {
 			},
 		})
 	}
-	if props.Attention != nil {
-		children = append(children, woxwidget.Align{
-			Width: props.AttentionWidth, Height: props.QueryBoxHeight, Vertical: 0.5, Child: props.Attention,
-		})
+	var accessories []woxwidget.Widget
+	for _, slot := range []woxwidget.Align{
+		{Width: props.AttentionWidth, Child: props.Attention},
+		{Width: scaledLauncherSize(MediaIndicatorSize, props.DensityScale), Child: props.MediaIndicator},
+		{Width: props.GlanceWidth, Child: props.Glance},
+	} {
+		if slot.Child != nil {
+			slot.Height, slot.Vertical = props.QueryBoxHeight, 0.5
+			accessories = append(accessories, slot)
+		}
 	}
-	if props.Glance != nil {
-		glance := woxwidget.Align{
-			Width: props.GlanceWidth, Height: props.QueryBoxHeight, Vertical: 0.5, Child: props.Glance,
-		}
-		if props.Attention != nil {
-			// Keep the related accessories together without tightening the query's other gaps.
-			children[len(children)-1] = woxwidget.Flex{
-				Axis: woxwidget.Horizontal, Gap: scaledLauncherSize(4, props.DensityScale), CrossAxisAlignment: woxwidget.CrossAxisCenter,
-				Children: []woxwidget.Widget{children[len(children)-1], glance},
-			}
-		} else {
-			children = append(children, glance)
-		}
+	if len(accessories) > 1 {
+		children = append(children, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: scaledLauncherSize(4, props.DensityScale),
+			CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: accessories})
+	} else {
+		children = append(children, accessories...)
 	}
 	if len(props.Icons) > 0 {
 		iconSize := scaledLauncherSize(30, props.DensityScale)

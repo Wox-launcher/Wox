@@ -38,6 +38,7 @@ type queryController struct {
 	query                         plainQuery
 	queryContext                  queryContext
 	queryContextKnown             bool
+	previousQueryWasGlobal        bool
 	queryHistories                []plainQuery
 	queryHistoryIndex             int
 	canRecallHistory              bool
@@ -63,6 +64,9 @@ type queryController struct {
 	// queryFocusNotifiedInActiveWindow prevents the initial native activation
 	// from duplicating the query-focus notification already sent while laying out.
 	queryFocusNotifiedInActiveWindow bool
+	// switchedInputMethodBeforeFocusAt deduplicates the immediate activation-time
+	// QueryBoxFocused IME switch after onBeforeLauncherFocus already switched to Latin.
+	switchedInputMethodBeforeFocusAt time.Time
 }
 
 // bindQuery connects generation ownership to result publication and UI effects.
@@ -87,15 +91,30 @@ func (a *App) bindQuery() {
 	c.applyResults = a.applyResults
 }
 
-// startNewGeneration gives the current query a new identity. The context and completion
-// state described the previous generation's results, so they are returned and cleared.
-func (a *queryController) startNewGeneration() (previous queryContext, known bool) {
-	previous, known = a.queryContext, a.queryContextKnown
+// Global accessories can retain their previous visibility while a typed edit awaits classification.
+func (a *queryController) globalAccessoryEligible(globalWhilePending bool) bool {
+	if a.query.QueryType != "input" || len(a.query.QueryScope.Plugins) > 0 ||
+		a.resultList.layout.Icon.ImageData != "" || len(a.resultList.layout.ScopeIcons) > 0 {
+		return false
+	}
+	if a.query.QueryText == "" {
+		return true
+	}
+	if !a.queryContextKnown {
+		return globalWhilePending
+	}
+	return a.queryContext.IsGlobalQuery
+}
+
+// startNewGeneration preserves the last known classification across consecutive pending edits.
+func (a *queryController) startNewGeneration() {
+	if a.queryContextKnown {
+		a.previousQueryWasGlobal = a.queryContext.IsGlobalQuery
+	}
 	a.query.QueryID = newID()
 	a.queryContext = queryContext{}
 	a.queryContextKnown = false
 	a.queryComplete = false
-	return previous, known
 }
 
 // resetToGlobalInputLocked replaces the query with an empty global input query and starts

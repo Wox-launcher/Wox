@@ -1,0 +1,84 @@
+package launcher
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"wox/common"
+	"wox/ui/launcher/component"
+	ui "wox/ui/runtime"
+	"wox/util/screen"
+)
+
+// Settings describes the eligible occurrence even when its launcher is hidden.
+func TestHolidayDecorationDescription(t *testing.T) {
+	app := bindTestApp(&App{language: languageCatalog{translations: map[string]string{
+		"ui_holiday_decorations_tips":       "Seasonal decorations",
+		"ui_holiday_decoration_active":      "%s (%s to %s)",
+		"ui_holiday_decoration_winter_snow": "Snowfall",
+	}}})
+	december := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.Local)
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
+	if got := app.holidayDecorationDescription(december); got != "Seasonal decorations\nSnowfall (2026-12-01 to 2026-12-25)" {
+		t.Fatalf("active description = %q", got)
+	}
+	if got := app.holidayDecorationDescription(december.AddDate(0, 1, 0)); got != "Seasonal decorations" {
+		t.Fatalf("out-of-season description = %q", got)
+	}
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: false})
+	if got := app.holidayDecorationDescription(december); got != "Seasonal decorations" {
+		t.Fatalf("disabled description = %q", got)
+	}
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
+	app.appearance.palette.Surfaces = component.LoadThemeSurfaces(common.ThemeSurfaces{"App": {Frame: &common.ThemeSurfaceImage{Source: "frame.png"}}}, nil)
+	if got := app.holidayDecorationDescription(december); got != "Seasonal decorations" {
+		t.Fatalf("image theme description = %q", got)
+	}
+}
+
+// TestHolidayDecorationDragPlacement keeps native motion and explicit positioning
+// mutually exclusive while preserving resize, clipping and monitor updates.
+func TestHolidayDecorationDragPlacement(t *testing.T) {
+	first := screen.Display{ID: "external", Scale: 1.25}
+	second := screen.Display{ID: "internal", Scale: 2}
+	start := ui.Rect{X: -800, Y: 150, Width: 750, Height: 90}
+	s := holidayDecorationWindow{bounds: start, ownerHeight: 75, display: first, followsParent: true}
+	moved := start
+	moved.X, moved.Y = 100, 80
+	if s.needsPlacement(moved, 75, second) {
+		t.Fatal("a desktop translation must not reposition a natively attached window")
+	}
+	clipped := moved
+	clipped.Height = 30
+	wider := moved
+	wider.Width = 900
+	if !s.needsPlacement(clipped, 75, second) || !s.needsPlacement(wider, 75, second) || !s.needsPlacement(moved, 120, second) {
+		t.Fatal("resizing the launcher or clipping the sky must re-anchor the window")
+	}
+	s.followsParent = false
+	if !s.needsPlacement(moved, 75, first) || !s.needsPlacement(start, 75, second) || s.needsPlacement(start, 75, first) {
+		t.Fatal("independent windows must follow changes to absolute bounds or display")
+	}
+}
+
+// TestHolidayDecorationBounds follows the same owner across logical desktops, including
+// a negative-origin monitor and a display with only a sliver of sky left.
+func TestHolidayDecorationBounds(t *testing.T) {
+	cases := []struct {
+		owner           ui.Rect
+		work            screen.Rect
+		density, height float32
+	}{
+		{ui.Rect{X: 240, Y: 300, Width: 750}, screen.Rect{Y: 32, Width: 1600, Height: 900}, 1, 90},
+		{ui.Rect{X: -1500, Y: -205, Width: 750}, screen.Rect{X: -1920, Y: -240, Width: 1920, Height: 1080}, 1.2, 35},
+		{ui.Rect{X: -1500, Y: -241, Width: 750}, screen.Rect{X: -1920, Y: -240, Width: 1920, Height: 1080}, 1, 0},
+		{ui.Rect{X: 400, Y: 300, Width: 900}, screen.Rect{Width: 2000, Height: 1080}, 1.2, 108},
+	}
+	for _, c := range cases {
+		b := decorationBounds(c.owner, c.work, 90*c.density)
+		if b.X != c.owner.X || b.Width != c.owner.Width || b.Y+b.Height != c.owner.Y || math.Abs(float64(b.Height-c.height)) > .001 {
+			t.Errorf("owner %+v, work area %+v: got snow bounds %+v", c.owner, c.work, b)
+		}
+	}
+}

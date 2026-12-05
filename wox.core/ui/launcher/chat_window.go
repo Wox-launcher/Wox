@@ -159,7 +159,7 @@ func (a *App) openDedicatedChatWindowLocked() error {
 
 // hideLauncherAfterChatPopOut leaves the conversation in the dedicated window.
 func (a *App) hideLauncherAfterChatPopOut() {
-	a.visible = false
+	a.setLauncherVisible(false)
 	a.chat.chatFullscreen = false
 	if a.launcher == nil {
 		return

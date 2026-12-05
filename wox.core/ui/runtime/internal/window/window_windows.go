@@ -219,12 +219,16 @@ type focusRuntime struct {
 
 // platformWindow owns one Win32 window and its DirectComposition surface.
 type platformWindow struct {
-	customCornerRadius *float32
-	customWindowChrome bool
-	cornerRegion       [3]int32
-	inputMask          *SoftwareRenderer
-	inputRegionHash    [32]byte
-	inputRegionValid   bool
+	accessoryParent     *platformWindow
+	topAccessory        *platformWindow
+	accessoryHeight     float32
+	movingWithAccessory bool
+	customCornerRadius  *float32
+	customWindowChrome  bool
+	cornerRegion        [3]int32
+	inputMask           *SoftwareRenderer
+	inputRegionHash     [32]byte
+	inputRegionValid    bool
 
 	options WindowOptions
 
@@ -1353,6 +1357,17 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 	}
 
 	switch message {
+	case win.WM_WINDOWPOSCHANGING:
+		if window.topAccessory != nil && !window.movingWithAccessory && lParam != 0 {
+			// Let USER32 constrain the proposed rectangle before grouping it.
+			result := win.DefWindowProc(hwnd, message, wParam, lParam)
+			window.moveWithTopAccessory((*win.WINDOWPOS)(unsafe.Pointer(lParam)))
+			return result
+		}
+	case win.WM_WINDOWPOSCHANGED:
+		if window.topAccessory != nil && !window.movingWithAccessory {
+			window.positionTopAccessory()
+		}
 	case win.WM_SETTINGCHANGE:
 		if handler := window.options.OnEnvironmentChanged; handler != nil && lParam != 0 {
 			setting := windows.UTF16PtrToString((*uint16)(unsafe.Pointer(lParam)))
@@ -1383,7 +1398,10 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 	case win.WM_DROPFILES:
 		window.handleFileDrop(win.HDROP(wParam))
 		return 0
+	case win.WM_MOVE:
+		window.options.notifyBoundsChanged()
 	case win.WM_SIZE:
+		window.options.notifyBoundsChanged()
 		if wParam == windowsSizeMinimized {
 			// Clear active state immediately on minimize even during the post-show blur guard
 			// so restoring later always emits a fresh OnFocus(Active: true) transition.
@@ -1418,6 +1436,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		}
 		return 0
 	case win.WM_DPICHANGED:
+		window.options.notifyBoundsChanged()
 		dpi := uint32(win.LOWORD(uint32(wParam)))
 		if dpi == 0 {
 			dpi = 96
@@ -1426,7 +1445,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		// it avoids deriving a second size from GetWindowRect while the drag is crossing monitors.
 		window.mu.Lock()
 		window.scale = windowsWindowScale(window.options.Role, dpi)
-		suppressDPIBounds := window.suppressDPIBounds || window.options.Role == WindowRoleScreenshot
+		suppressDPIBounds := window.suppressDPIBounds || window.accessoryParent != nil || window.options.Role == WindowRoleScreenshot
 		window.mu.Unlock()
 		if !suppressDPIBounds {
 			if bounds, ok := windowsSuggestedDPIBounds(lParam); ok {
@@ -1667,6 +1686,10 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		win.DestroyWindow(hwnd)
 		return 0
 	case win.WM_DESTROY:
+		window.releaseTopAccessory()
+		if window.accessoryParent != nil {
+			window.accessoryParent.releaseTopAccessory()
+		}
 		// UI Automation requires its provider map to be disconnected while the
 		// HWND is still in WM_DESTROY. Waiting until WM_NCDESTROY can block the
 		// only message-pump thread after native teardown has already started.

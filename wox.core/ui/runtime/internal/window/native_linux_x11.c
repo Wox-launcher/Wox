@@ -205,7 +205,26 @@ void wox_linux_desktop_restore_focus(GtkWidget *widget) {
 }
 #endif
 
-// wox_linux_desktop_compositor_present reports whether the current X screen owns the standard compositor selection.
+// Ordinary Wayland toplevels cannot report a global origin, including on GNOME.
+bool wox_linux_desktop_get_position(GtkWidget *widget, int *x, int *y) {
+  if (wox_linux_desktop_window_id(widget) == 0) return false;
+  gtk_window_get_position(GTK_WINDOW(widget), x, y);
+  return true;
+}
+
+// A window-manager drag can uncover more space above a previously clipped
+// strip. Reallocate only when its visible height changes.
+bool wox_linux_desktop_accessory_needs_resize(GtkWidget *widget, int inset, int height, int *x, int *content_y) {
+  if (!wox_linux_desktop_get_position(widget, x, content_y)) return false;
+  *content_y += inset;
+  GdkMonitor *monitor = gdk_display_get_monitor_at_point(gtk_widget_get_display(widget), *x, *content_y);
+  if (monitor == NULL) return false;
+  GdkRectangle area;
+  gdk_monitor_get_workarea(monitor, &area);
+  return inset != CLAMP(*content_y - area.y, 0, height);
+}
+
+// Report whether the X screen owns the standard compositor selection.
 int wox_linux_desktop_compositor_present(GtkWidget *widget) {
 #ifdef GDK_WINDOWING_X11
   Display *display = x11_display(widget);

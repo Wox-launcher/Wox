@@ -244,7 +244,7 @@ func TestWasmIntegrationProcessPoolWithoutStandbyAndCapabilities(t *testing.T) {
 
 	pool := plugin.NewProcessPoolWithoutStandby(newWasmHost)
 	require.NoError(t, pool.Start(ctx))
-	assert.Zero(t, pool.ProcessID())
+	assert.Empty(t, pool.StandbyPIDs())
 
 	// Without clipboard capability: APIImpl denies Copy
 	deniedInst := &plugin.Instance{

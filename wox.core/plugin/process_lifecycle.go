@@ -490,38 +490,41 @@ func (l *pluginLifecycle) maintainStandby(ctx context.Context, pool *ProcessPool
 	if pool.disableStandby {
 		return
 	}
+	var enabled bool
+	if visible {
+		enabled = slices.ContainsFunc(l.pluginInstancesSnapshot(), func(i *Instance) bool {
+			h, ok := i.Host.(*dedicatedHost)
+			return ok && h.ProcessPool == pool && !pluginInstanceDisabled(i)
+		})
+	}
 	pool.mu.Lock()
-	if !visible {
-		if pool.hiddenSince.IsZero() {
-			pool.hiddenSince = now
-		}
-		if !pool.reclaimed && now.Sub(pool.hiddenSince) >= pluginIdleTimeoutDuration(ctx) {
-			pool.reclaimed = true
-			host, _ := pool.releaseStandbyLocked()
+	if visible {
+		pool.hiddenSince = time.Time{}
+	} else if pool.hiddenSince.IsZero() {
+		pool.hiddenSince = now
+	}
+	if (visible && !enabled) || (!visible && now.Sub(pool.hiddenSince) >= pluginIdleTimeoutDuration(ctx)) {
+		if pool.reclaimed {
 			pool.mu.Unlock()
-			if host != nil {
-				host.Stop(ctx)
-			}
 			return
 		}
+		pool.reclaimed = true
+		hosts, _ := pool.releaseStandbyLocked()
 		pool.mu.Unlock()
+		stopHosts(ctx, hosts)
 		return
 	}
-	pool.hiddenSince = time.Time{}
-	pool.reclaimed = false
-	ready := pool.standby != nil && pool.standby.IsStarted(ctx)
+	if visible {
+		pool.reclaimed = false
+	}
+	limit := pool.standbyLimit(ctx)
+	removed := pool.trimStandbyLocked(ctx, limit)
+	refill := visible && len(pool.standby) < limit
 	generation := pool.generation
 	pool.mu.Unlock()
-	for _, i := range l.pluginInstancesSnapshot() {
-		if h, ok := i.Host.(*dedicatedHost); ok && h.ProcessPool == pool && !pluginInstanceDisabled(i) {
-			if !ready {
-				_ = pool.warm(ctx, generation)
-			}
-			return
-		}
-	}
-	if ready {
-		pool.Stop(ctx)
+	stopHosts(ctx, removed)
+	if refill {
+		_ = pool.warm(ctx, generation, false)
 	}
 }
 

@@ -343,13 +343,11 @@ func (s *CoreServices) RuntimePluginProcesses(ctx context.Context, sessionID str
 		if !ok {
 			continue
 		}
-		pid := pool.ProcessID()
-		if pid <= 0 {
-			continue
-		}
-		summary.StandbyCount++
-		if memory, err := processmemory.GetProcessMemoryBytes(pid); err == nil {
-			summary.TotalBytes += memory
+		for _, pid := range pool.StandbyPIDs() {
+			summary.StandbyCount++
+			if memory, err := processmemory.GetProcessMemoryBytes(pid); err == nil {
+				summary.TotalBytes += memory
+			}
 		}
 	}
 	return summary, nil

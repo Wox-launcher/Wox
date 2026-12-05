@@ -96,9 +96,12 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		AppWidth:                           woxSetting.AppWidth.Get(),
 		MaxResultCount:                     woxSetting.MaxResultCount.Get(),
 		PluginIdleExitSeconds:              setting.NormalizePluginIdleExitSeconds(woxSetting.PluginIdleExitSeconds.Get()),
+		NodejsStandbyCount:                 setting.NormalizePluginStandbyCount(woxSetting.NodejsStandbyCount.Get()),
+		PythonStandbyCount:                 setting.NormalizePluginStandbyCount(woxSetting.PythonStandbyCount.Get()),
 		UIDensity:                          woxSetting.UiDensity.Get(),
 		ThemeID:                            woxSetting.ThemeId.Get(),
 		AppFontFamily:                      woxSetting.AppFontFamily.Get(),
+		HolidayDecorations:                 woxSetting.HolidayDecorations.Get(),
 		EnableQueryCompletionHint:          woxSetting.EnableQueryCompletionHint.Get(),
 		EnableGlance:                       woxSetting.EnableGlance.Get(),
 		PrimaryGlance:                      woxSetting.PrimaryGlance.Get(),
@@ -346,6 +349,20 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		}
 		// Wake the watchdog so countdowns and idle exits follow the new timeout promptly.
 		plugin.GetPluginManager().CheckHostsAfterWake()
+	case "NodejsStandbyCount", "PythonStandbyCount":
+		count, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || count != setting.NormalizePluginStandbyCount(count) {
+			return fmt.Errorf(i18n.GetI18nManager().TranslateWox(ctx, "ui_runtime_processes_standby_count_error"), setting.MaxPluginStandbyCount)
+		}
+		target := woxSetting.NodejsStandbyCount
+		if key == "PythonStandbyCount" {
+			target = woxSetting.PythonStandbyCount
+		}
+		if err := target.Set(count); err != nil {
+			return err
+		}
+		updatedValue = strconv.Itoa(count)
+		plugin.GetPluginManager().CheckHostsAfterWake()
 	case "UiDensity":
 		density := setting.NormalizeUiDensity(value)
 		updatedValue = string(density)
@@ -357,6 +374,14 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 	case "AppFontFamily":
 		normalized := font.NormalizeConfiguredFontFamily(value, font.GetSystemFontFamilies(ctx))
 		woxSetting.AppFontFamily.Set(normalized)
+	case "HolidayDecorations":
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return err
+		}
+		if err := woxSetting.HolidayDecorations.Set(enabled); err != nil {
+			return err
+		}
 	case "EnableQueryCompletionHint":
 		woxSetting.EnableQueryCompletionHint.Set(boolValue)
 	case "EnableGlance":

@@ -96,6 +96,7 @@ type viewSnapshot struct {
 	hideGlanceIcon        bool
 	attentionUnreadCount  int
 	attentionVisible      bool
+	mediaIndicatorVisible bool
 	form                  *formSnapshot
 	tableEditor           *formTableEditorSnapshot
 	requirementFormActive bool
@@ -193,6 +194,7 @@ func (a *App) snapshot() viewSnapshot {
 		glance:                glance,
 		hideGlanceIcon:        a.generalSettings.Data().HideGlanceIcon,
 		attentionUnreadCount:  a.attention.attentionUnreadCount,
+		mediaIndicatorVisible: a.mediaIndicator.playing && !a.querySession.queryLoading,
 		attentionVisible:      a.attention.attentionEligibleLocked(),
 		form:                  snapshotFormLocked(a.forms.form),
 		tableEditor:           tableEditor,
@@ -222,6 +224,7 @@ func (a *App) snapshot() viewSnapshot {
 }
 
 func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
+	a.syncMediaIndicator()
 	snapshotStart := time.Now()
 	snapshot := a.snapshot()
 	if a.host != nil {
@@ -513,6 +516,21 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		attentionWidth = launcherview.AttentionUnreadWidth(metrics.Size.Width, snapshot.densityMetrics.scale)
 		queryWidth -= attentionWidth + accessoryGap
 	}
+	var media woxwidget.Widget
+	if snapshot.mediaIndicatorVisible {
+		mediaWidth := snapshot.densityMetrics.scaled(launcherview.MediaIndicatorSize)
+		media = launcherview.MediaIndicatorView(snapshot.palette.componentTheme(), snapshot.densityMetrics.scale,
+			a.language.translate("i18n:plugin_mediaplayer_open"), a.openPlayingMedia, a.setMediaIndicatorHover)
+		if snapshot.attentionVisible {
+			queryWidth -= mediaWidth + snapshot.densityMetrics.scaled(4)
+		} else {
+			queryWidth -= mediaWidth + accessoryGap
+		}
+	}
+	glanceGap := accessoryGap
+	if snapshot.attentionVisible || media != nil {
+		glanceGap = snapshot.densityMetrics.scaled(4)
+	}
 	glanceWidth := float32(0)
 	if !snapshot.queryLoading && snapshot.glance != nil {
 		metrics, _ := a.window.MeasureText(strings.TrimSpace(snapshot.glance.Text), woxui.TextStyle{Size: snapshot.densityMetrics.scaled(woxcomponent.GlanceFontSize)})
@@ -521,10 +539,7 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 			glanceWidth += snapshot.densityMetrics.scaled(21)
 		}
 		glanceWidth = min(snapshot.densityMetrics.scaled(192), max(snapshot.densityMetrics.scaled(44), glanceWidth))
-		queryWidth -= glanceWidth + accessoryGap
-		if snapshot.attentionVisible {
-			queryWidth += accessoryGap - snapshot.densityMetrics.scaled(4)
-		}
+		queryWidth -= glanceWidth + glanceGap
 	}
 	refinementWidth := float32(0)
 	if !snapshot.queryLoading && len(snapshot.refinements) > 0 {
@@ -593,10 +608,7 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		// Session indicators take priority over optional glance content on narrow windows.
 		if glance != nil && queryWidth-statusWidth-gaps < snapshot.densityMetrics.scaled(140) {
 			glance = nil
-			queryWidth += glanceWidth + accessoryGap
-			if snapshot.attentionVisible {
-				queryWidth -= accessoryGap - snapshot.densityMetrics.scaled(4)
-			}
+			queryWidth += glanceWidth + glanceGap
 		}
 		available := max(0, queryWidth-snapshot.densityMetrics.scaled(140)-gaps)
 		for i := range statusTags {
@@ -620,8 +632,9 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		QueryWidth: queryWidth, QueryRadius: snapshot.palette.queryRadius, AppPadding: headerPadding, Theme: snapshot.palette.componentTheme(),
 		Query: a.queryViewProps(snapshot, queryWidth, queryEditorHeight, queryLineHeight), Refinement: refinement, RefinementWidth: refinementWidth,
 		Attention: attention, AttentionWidth: attentionWidth, Glance: glance, GlanceWidth: glanceWidth, Icon: queryIcon, Icons: queryIcons,
-		StatusTags: statusTags,
-		Loading:    loading, LoadingWidth: loadingWidth, LoadingSize: loadingSize, LoadingColor: snapshot.palette.cursor,
+		MediaIndicator: media,
+		StatusTags:     statusTags,
+		Loading:        loading, LoadingWidth: loadingWidth, LoadingSize: loadingSize, LoadingColor: snapshot.palette.cursor,
 		ShowQuerySeparator: len(snapshot.results) > 0,
 		OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {

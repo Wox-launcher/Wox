@@ -817,3 +817,49 @@ func TestLauncherHeaderDiagnosticTagsCoexist(t *testing.T) {
 		}
 	}
 }
+
+func TestLauncherHeaderPlacesPlaybackImmediatelyBeforeGlance(t *testing.T) {
+	media := woxwidget.Container{Width: 30}
+	glance := woxwidget.Container{Width: 60}
+	props := LauncherHeaderProps{QueryBoxHeight: 50, MediaIndicator: media}
+	for _, hasGlance := range []bool{false, true} {
+		if hasGlance {
+			props.Attention, props.AttentionWidth = woxwidget.Container{Width: 40}, 40
+			props.Glance, props.GlanceWidth = glance, 60
+		}
+		header := LauncherHeaderView(props).(woxwidget.Container)
+		row := header.Child.(woxwidget.Constrained).Child.(woxwidget.Container).Child.(woxwidget.Flex)
+		if len(row.Children) != 2 {
+			t.Fatalf("unexpected query and accessory layout: %#v", row.Children)
+		}
+		if !hasGlance {
+			if row.Children[1].(woxwidget.Align).Width != 30 {
+				t.Fatal("playback alone should occupy its own slot")
+			}
+			continue
+		}
+		group := row.Children[1].(woxwidget.Flex)
+		if len(group.Children) != 3 || group.Children[1].(woxwidget.Align).Width != 30 || group.Children[2].(woxwidget.Align).Width != 60 {
+			t.Fatalf("unexpected playback and Glance order: %#v", group)
+		}
+	}
+}
+
+func TestMediaIndicatorAnimatesInsideScaledButton(t *testing.T) {
+	opened := false
+	theme := woxcomponent.Theme{QueryText: woxui.Color{A: 255}}
+	button := MediaIndicatorView(theme, 1.2, "Open Media Player", func() { opened = true }, nil).(woxwidget.Stateful)
+	props := button.Widget.(woxcomponent.IconButtonProps)
+	if props.Width != 36 || props.Height != 36 || props.Label != "Open Media Player" {
+		t.Fatalf("unexpected playback button geometry or label: %+v", props)
+	}
+	wave := props.Icon.(woxwidget.Boundary[mediaWaveformProps])
+	animation := wave.Build(wave.Props).(woxwidget.LoopAnimation)
+	if animation.Builder(0).(woxwidget.Transform).Matrix == animation.Builder(0.5).(woxwidget.Transform).Matrix {
+		t.Fatal("waveform did not change between animation phases")
+	}
+	semantics := button.CreateState().Build(woxwidget.StateContext{}, button.Widget).(woxwidget.Semantics)
+	if err := semantics.OnAction(woxui.AccessibilityActionActivate, ""); err != nil || !opened {
+		t.Fatalf("activate failed: opened=%v err=%v", opened, err)
+	}
+}

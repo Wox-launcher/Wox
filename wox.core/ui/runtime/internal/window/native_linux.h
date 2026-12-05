@@ -31,6 +31,7 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
 uint64_t wox_linux_window_show(WoxLinuxWindow *window);
 int32_t wox_linux_window_hide(WoxLinuxWindow *window);
 int32_t wox_linux_window_set_bounds(WoxLinuxWindow *window, float x, float y, float width, float height);
+int32_t wox_linux_window_set_top_accessory(WoxLinuxWindow *child, WoxLinuxWindow *owner, float height);
 int32_t wox_linux_window_get_bounds(WoxLinuxWindow *window, float *x, float *y, float *width, float *height);
 int32_t wox_linux_window_capture_png(WoxLinuxWindow *window, const char *path);
 int32_t wox_linux_capture_desktop_png(const char *path, float *x, float *y, float *width, float *height);

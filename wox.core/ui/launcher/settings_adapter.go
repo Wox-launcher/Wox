@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 	"wox/util/diagnostic"
 
 	"wox/common/icons"
@@ -323,6 +324,9 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 	currentSection := ""
 	for index, item := range items {
 		item = a.generalSettings.localizedSettingItem(item)
+		if item.key == "HolidayDecorations" {
+			item.description = a.holidayDecorationDescription(time.Now())
+		}
 		if index == snapshot.row {
 			keepVisibleKey = woxwidget.Key("setting-row-" + item.key)
 		}
@@ -489,6 +493,7 @@ func (a *App) settingsSectionLabel(tab, key string) string {
 
 func (c *generalSettingsController) localizedSettingItem(item settingItem) settingItem {
 	keys := map[string][2]string{
+		"HolidayDecorations":   {"ui_holiday_decorations", "ui_holiday_decorations_tips"},
 		"UseSoftwareRendering": {"ui_software_rendering", "ui_software_rendering_tips"},
 		"EnableAutostart":      {"ui_autostart", "ui_autostart_tips"}, "HideOnStart": {"ui_hide_on_start", "ui_hide_on_start_tips"},
 		"LaunchMode": {"ui_launch_mode", "ui_launch_mode_tips"}, "StartPage": {"ui_start_page", "ui_start_page_tips"},
@@ -504,6 +509,8 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"HttpProxyEnabled": {"ui_proxy_enabled", ""}, "HttpProxyUrl": {"ui_proxy_url", "ui_proxy_url_tips"},
 		"CustomPythonPath": {"ui_runtime_python_path", "ui_runtime_python_path_tips"}, "CustomNodejsPath": {"ui_runtime_nodejs_path", "ui_runtime_nodejs_path_tips"},
 		"PluginIdleExitSeconds": {"ui_runtime_processes_idle_exit", "ui_runtime_processes_idle_exit_tips"},
+		"NodejsStandbyCount":    {"ui_runtime_processes_nodejs_standby_count", "ui_runtime_processes_standby_count_tips"},
+		"PythonStandbyCount":    {"ui_runtime_processes_python_standby_count", "ui_runtime_processes_standby_count_tips"},
 		"CloudSyncServerUrl":    {"ui_cloud_sync_server_url", "ui_cloud_sync_server_url_tips"},
 		"ShowScoreTail":         {"ui_debug_show_score_tail", "ui_debug_show_score_tail_tips"}, "ShowPerformanceTail": {"ui_debug_show_performance_tail", "ui_debug_show_performance_tail_tips"},
 		"ShowPerformanceTailBatch": {"ui_debug_show_performance_tail_batch", "ui_debug_show_performance_tail_batch_tips"}, "ShowPerformanceTailPluginQuery": {"ui_debug_show_performance_tail_plugin_query", "ui_debug_show_performance_tail_plugin_query_tips"},

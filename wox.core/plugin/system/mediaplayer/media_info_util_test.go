@@ -65,3 +65,22 @@ func TestAdvancePlaybackPosition(t *testing.T) {
 		t.Fatalf("position=%d, want 4", info.Position)
 	}
 }
+
+func TestPlaybackIndicatorFollowsSettingAndPlayerState(t *testing.T) {
+	player := &MediaPlayerPlugin{}
+	if player.GetMetadata().SettingDefinitions.ToMap()[showPlaybackIndicatorSetting] != "true" {
+		t.Fatal("playback indicator setting must default to enabled")
+	}
+	if player.PlaybackIndicatorVisible(t.Context()) {
+		t.Fatal("disabled indicator must skip the retriever")
+	}
+	retriever := &stubSystemMediaRetriever{}
+	player.retriever = retriever
+	player.playbackIndicatorEnabled.Store(true)
+	for _, info := range []*MediaInfo{nil, {State: PlaybackStateStopped}, {State: PlaybackStatePaused}, {State: PlaybackStateUnknown}, {State: PlaybackStatePlaying}} {
+		retriever.info = info
+		if got := player.PlaybackIndicatorVisible(t.Context()); got != (info != nil && info.State == PlaybackStatePlaying) {
+			t.Fatalf("indicator = %t for %+v", got, info)
+		}
+	}
+}

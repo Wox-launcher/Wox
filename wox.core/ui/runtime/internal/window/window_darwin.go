@@ -348,6 +348,32 @@ func (w *platformWindow) bounds() (Rect, error) {
 	return Rect{X: float32(x), Y: float32(y), Width: float32(width), Height: float32(height)}, nil
 }
 
+// Resolve both native handles on the main thread so neither can close while
+// AppKit is changing the child relationship.
+func (w *platformWindow) setMoveParent(parent *platformWindow) error {
+	var err error
+	if callErr := platformCall(func() {
+		child, openErr := w.openNative()
+		if openErr != nil {
+			err = openErr
+			return
+		}
+		var owner *C.WoxDarwinWindow
+		if parent != nil {
+			owner, err = parent.openNative()
+			if err != nil {
+				return
+			}
+		}
+		if C.wox_darwin_window_set_move_parent(child, owner) != 0 {
+			err = errors.New("woxui: failed to set macOS window move parent")
+		}
+	}); callErr != nil {
+		return callErr
+	}
+	return err
+}
+
 func (w *platformWindow) capturePNG(path string) error {
 	return w.runLockedOnMain(func() error {
 		native, err := w.openNative()
@@ -1094,6 +1120,29 @@ func (w *platformWindow) scheduleSurfaceBusyRetry() {
 	w.mu.Unlock()
 }
 
+// onPresentationRecovered dispatches a single repaint when Core Animation unblocks after
+// surface_busy drops exhausted retries or left a retry timer pending.
+func (w *platformWindow) onPresentationRecovered() {
+	w.mu.Lock()
+	if w.closed || w.closing || w.renderStopped || w.surfaceBusyRetryCount == 0 {
+		w.mu.Unlock()
+		return
+	}
+	w.cancelSurfaceBusyRetryLocked(true)
+	retryFn := w.surfaceBusyRetryFn
+	w.mu.Unlock()
+	if retryFn != nil {
+		retryFn()
+		return
+	}
+	_ = platformPost(func() {
+		native, err := w.openNative()
+		if err == nil {
+			_ = C.wox_darwin_window_invalidate(native)
+		}
+	})
+}
+
 func mergeFrameDamage(current, replaced Rect) Rect {
 	if current.Width <= 0 || current.Height <= 0 || replaced.Width <= 0 || replaced.Height <= 0 {
 		return Rect{}
@@ -1518,6 +1567,16 @@ func woxGoDarwinMaximizeRequested(context C.uintptr_t) {
 	}
 }
 
+//export woxGoDarwinBoundsChanged
+func woxGoDarwinBoundsChanged(context C.uintptr_t) {
+	// AppKit may deliver geometry events while the delegate is being attached.
+	if context == 0 {
+		return
+	}
+	window := cgo.Handle(context).Value().(*platformWindow)
+	window.options.notifyBoundsChanged()
+}
+
 //export woxGoDarwinFrame
 func woxGoDarwinFrame(context C.uintptr_t, width C.float, height C.float, pixelWidth C.int32_t, pixelHeight C.int32_t, scale C.float) {
 	window := cgo.Handle(context).Value().(*platformWindow)
@@ -1582,6 +1641,9 @@ func woxGoDarwinPresentationDiagnostic(context C.uintptr_t, frameID C.uint64_t, 
 		uint64(generation),
 		uint64(currentGeneration),
 	))
+	if uint8(event) == darwinRenderDiagnosticRecovered {
+		window.onPresentationRecovered()
+	}
 }
 
 // woxGoDarwinWindowDiagnostic routes native window and Space snapshots through Wox's logger.

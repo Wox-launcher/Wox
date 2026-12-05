@@ -129,51 +129,58 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 	}
 }
 
-func TestPluginProcessesViewRendersIdleSettingBelowTable(t *testing.T) {
+func TestPluginProcessesViewRendersSettingsBelowTable(t *testing.T) {
 	changed := ""
 	props := PluginProcessesProps{
 		Width: 1000, Height: 700, Theme: woxcomponent.ControlTheme{DensityScale: 1},
 		Labels: PluginProcessesLabels{Title: "Plugin Processes", SettingsSection: "Settings"},
-		IdleSetting: &PluginProcessIdleSetting{
-			ID: "runtime-setting-PluginIdleExitSeconds", Title: "Idle exit timeout", Unit: "s", Placeholder: "300",
-			State: woxui.TextEditingState{Text: "300"}, OnChanged: func(value string) { changed = value },
+		Settings: []PluginProcessSetting{
+			{ID: "runtime-setting-PluginIdleExitSeconds", Title: "Idle exit timeout", Unit: "s", Placeholder: "60"},
+			{ID: "runtime-setting-NodejsStandbyCount", Title: "Node.js standby processes", Placeholder: "1", State: woxui.TextEditingState{Text: "1"}, OnChanged: func(value string) { changed = value }},
+			{ID: "runtime-setting-PythonStandbyCount", Title: "Python standby processes", Placeholder: "1", State: woxui.TextEditingState{Text: "0"}, Highlighted: true},
 		},
 	}
 	page := PluginProcessesView(props).(woxwidget.Container)
 	scroll := page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
 	content := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex)
-	// header, toolbar, table, gap, section header, setting row, bottom gap
-	if len(content.Children) != 7 {
-		t.Fatalf("page children = %d, want 7 with the idle setting section", len(content.Children))
+	// header, toolbar, table, gap, section header, three setting rows, bottom gap
+	if len(content.Children) != 9 {
+		t.Fatalf("page children = %d, want 9 with process settings", len(content.Children))
 	}
-	props.IdleSetting.OnChanged("120")
-	if changed != "120" {
+	for index, setting := range props.Settings {
+		row := content.Children[5+index].(woxwidget.Keyed).Child.(woxwidget.Gesture)
+		if row.ID != setting.ID {
+			t.Fatalf("setting row = %q, want %q", row.ID, setting.ID)
+		}
+	}
+	if scroll.KeepVisibleKey != woxwidget.Key(props.Settings[2].ID) {
+		t.Fatalf("highlighted Python setting was not revealed: %q", scroll.KeepVisibleKey)
+	}
+	props.Settings[1].OnChanged("3")
+	if changed != "3" {
 		t.Fatalf("OnChanged value = %q", changed)
 	}
-	props.IdleSetting = nil
+	props.Settings = nil
 	page = PluginProcessesView(props).(woxwidget.Container)
 	content = page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container).Child.(woxwidget.Flex)
 	if len(content.Children) != 4 {
-		t.Fatalf("page children = %d, want 4 without the idle setting", len(content.Children))
+		t.Fatalf("page children = %d, want 4 without process settings", len(content.Children))
 	}
 }
 
-func TestPluginProcessesIdleSettingErrorRendersBelowRow(t *testing.T) {
-	props := PluginProcessesProps{
-		Width: 1000, Height: 700, Theme: woxcomponent.ControlTheme{DensityScale: 1},
-		IdleSetting: &PluginProcessIdleSetting{ID: "idle", Title: "Idle exit timeout", Error: "Enter at least 30."},
-		Error:       "",
-	}
-	row := pluginProcessIdleSettingRow(props, 800).(woxwidget.Gesture).Child.(woxwidget.Flex)
+func TestPluginProcessSettingErrorRendersBelowRow(t *testing.T) {
+	theme := woxcomponent.ControlTheme{DensityScale: 1}
+	setting := PluginProcessSetting{ID: "standby", Title: "Python standby processes", Error: "Enter a whole number from 0 to 8."}
+	row := pluginProcessSettingRow(setting, theme, 800).(woxwidget.Gesture).Child.(woxwidget.Flex)
 	if len(row.Children) != 2 {
 		t.Fatalf("row children = %d, want setting row plus error", len(row.Children))
 	}
 	message := row.Children[1].(woxwidget.Semantics)
-	if message.AutomationID != "idle-error" || message.Value != "Enter at least 30." {
+	if message.AutomationID != "standby-error" || message.Value != setting.Error {
 		t.Fatalf("error semantics = %+v", message)
 	}
-	props.IdleSetting.Error = ""
-	if _, ok := pluginProcessIdleSettingRow(props, 800).(woxwidget.Gesture).Child.(woxwidget.Flex); ok {
+	setting.Error = ""
+	if _, ok := pluginProcessSettingRow(setting, theme, 800).(woxwidget.Gesture).Child.(woxwidget.Flex); ok {
 		t.Fatal("clean row must not reserve error space")
 	}
 }

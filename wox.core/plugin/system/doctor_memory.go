@@ -87,6 +87,7 @@ type memoryDiagnostics struct {
 type memoryEmbeddedPluginDiagnostics struct {
 	id                string
 	name              string
+	icon              common.WoxImage
 	running           bool
 	memoryBytes       uint64
 	peakBytes         uint64
@@ -113,8 +114,9 @@ const (
 type memoryProcessOwner struct {
 	kind memoryProcessOwnerKind
 	id   string
-	// label is the runtime for a plugin host and the configured server name for an MCP server.
+	// label names the runtime, plugin or configured MCP server.
 	label       string
+	icon        common.WoxImage
 	processID   int
 	processName string
 	pluginCount int
@@ -160,7 +162,7 @@ func (o memoryProcessOwner) resultID() string {
 		return "memory.plugin." + o.id
 	}
 	if o.kind == memoryOwnerStandby {
-		return "memory.standby." + o.id
+		return fmt.Sprintf("memory.standby.%s.%d", o.id, o.processID)
 	}
 	if o.kind == memoryOwnerMCPServer {
 		return fmt.Sprintf("memory.mcp.%s", o.label)
@@ -182,6 +184,7 @@ func (o memoryProcessOwner) detailGroup(ctx context.Context) string {
 // memoryProcessDiagnostics identifies one separate process listed on the detail page.
 type memoryProcessDiagnostics struct {
 	name        string
+	icon        common.WoxImage
 	processID   int
 	memoryBytes uint64
 }
@@ -660,14 +663,18 @@ func embeddedPluginResults(ctx context.Context, diagnostics memoryDiagnostics) [
 		if entry.sqliteRowsWritten > 0 {
 			detail += " · " + fmt.Sprintf(translateMemory(ctx, "plugin_doctor_memory_wasm_detail_sqlite"), entry.sqliteRowsWritten)
 		}
-		results = append(results, memoryDiagnosticResult(
+		result := memoryDiagnosticResult(
 			"memory.wasm."+entry.id,
 			entry.name,
 			detail,
 			max(entry.memoryBytes, entry.peakBytes),
 			group,
 			wasmGroupScore,
-		))
+		)
+		if !entry.icon.IsEmpty() {
+			result.Icon = entry.icon
+		}
+		results = append(results, result)
 	}
 	return results
 }
@@ -687,6 +694,9 @@ func (p *DoctorPlugin) externalProcessResults(ctx context.Context, query plugin.
 			group,
 			externalGroupScore,
 		)
+		if !owner.icon.IsEmpty() {
+			result.Icon = owner.icon
+		}
 		result.Actions = []plugin.QueryResultAction{p.separateProcessAction(query)}
 		results = append(results, result)
 	}
@@ -738,7 +748,7 @@ func separateProcessResults(ctx context.Context, diagnostics memoryDiagnostics) 
 		if name == "" {
 			name = owner.title(ctx)
 		}
-		processes := append([]memoryProcessDiagnostics{{name: name, processID: owner.processID, memoryBytes: owner.memoryBytes}}, owner.helpers...)
+		processes := append([]memoryProcessDiagnostics{{name: name, icon: owner.icon, processID: owner.processID, memoryBytes: owner.memoryBytes}}, owner.helpers...)
 		results = append(results, processDetailResults(ctx, processes, owner.detailGroup(ctx), groupScore)...)
 		groupScore--
 	}
@@ -762,14 +772,18 @@ func separateProcessResults(ctx context.Context, diagnostics memoryDiagnostics) 
 func processDetailResults(ctx context.Context, processes []memoryProcessDiagnostics, group string, groupScore int64) []plugin.QueryResult {
 	results := make([]plugin.QueryResult, 0, len(processes))
 	for _, process := range processes {
-		results = append(results, memoryDiagnosticResult(
+		result := memoryDiagnosticResult(
 			fmt.Sprintf("memory.process.%d", process.processID),
 			process.name,
 			fmt.Sprintf(translateMemory(ctx, "plugin_doctor_memory_process_detail"), formatMemoryBytes(process.memoryBytes), process.processID),
 			process.memoryBytes,
 			group,
 			groupScore,
-		))
+		)
+		if !process.icon.IsEmpty() {
+			result.Icon = process.icon
+		}
+		results = append(results, result)
 	}
 	return sortMemoryResultsBySize(results)
 }
@@ -849,6 +863,7 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 				diagnostics.embeddedPlugins = append(diagnostics.embeddedPlugins, memoryEmbeddedPluginDiagnostics{
 					id:                instance.Metadata.Id,
 					name:              instance.GetName(ctx),
+					icon:              instance.Metadata.GetIconOrDefault(instance.PluginDirectory, common.WoxImage{}),
 					running:           stats.IsRunning(),
 					memoryBytes:       stats.MemoryBytes,
 					peakBytes:         stats.PeakBytes,
@@ -870,8 +885,14 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 			members, _ = group.ProcessMembers()
 		}
 		diagnostics.owners = append(diagnostics.owners, memoryProcessOwner{
-			kind: memoryOwnerPlugin, id: instance.Metadata.Id, label: instance.GetName(ctx),
-			isolated: true, members: members, processID: stats.PID, memoryBytes: memory,
+			kind:        memoryOwnerPlugin,
+			id:          instance.Metadata.Id,
+			label:       instance.GetName(ctx),
+			icon:        instance.Metadata.GetIconOrDefault(instance.PluginDirectory, common.WoxImage{}),
+			isolated:    true,
+			members:     members,
+			processID:   stats.PID,
+			memoryBytes: memory,
 		})
 	}
 	sort.Slice(diagnostics.embeddedPlugins, func(i, j int) bool {
@@ -885,39 +906,48 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 		return a.hostAllocBytes > b.hostAllocBytes
 	})
 	for _, host := range plugin.AllHosts {
-		hostWithProcess, ok := host.(processHost)
-		if !ok {
-			continue
-		}
-		pid := hostWithProcess.ProcessID()
-		if pid <= 0 {
-			continue
-		}
-		hostBytes, err := processmemory.GetProcessMemoryBytes(pid)
-		if err != nil {
-			continue
-		}
+		pool, pooled := host.(*plugin.ProcessPool)
+		var pids []int
 		pluginCount := 0
-		for _, instance := range instances {
-			if instance.Host == host && instance.RuntimeLoaded {
-				pluginCount++
-			}
-		}
-		label := string(host.GetRuntime(ctx))
+		runtime := string(host.GetRuntime(ctx))
+		label := runtime
 		kind := memoryOwnerPluginHost
-		var members []processmemory.DescendantProcess
-		if pool, ok := host.(*plugin.ProcessPool); ok {
-			members = pool.StandbyMembers(pid)
+		if pooled {
+			pids = pool.StandbyPIDs()
+			if len(pids) == 0 {
+				continue
+			}
 			kind = memoryOwnerStandby
 			label += " · " + i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_process_standby")
+		} else if process, ok := host.(processHost); ok {
+			pid := process.ProcessID()
+			if pid <= 0 {
+				continue
+			}
+			pids = []int{pid}
+			for _, instance := range instances {
+				if instance.Host == host && instance.RuntimeLoaded {
+					pluginCount++
+				}
+			}
 		}
-		diagnostics.owners = append(diagnostics.owners, memoryProcessOwner{
-			kind: kind, id: string(host.GetRuntime(ctx)), isolated: kind == memoryOwnerStandby, members: members,
-			label:       label,
-			processID:   pid,
-			pluginCount: pluginCount,
-			memoryBytes: hostBytes,
-		})
+		for _, pid := range pids {
+			hostBytes, err := processmemory.GetProcessMemoryBytes(pid)
+			if err != nil {
+				continue
+			}
+			var members []processmemory.DescendantProcess
+			if pooled {
+				members = pool.StandbyMembers(pid)
+			}
+			diagnostics.owners = append(diagnostics.owners, memoryProcessOwner{
+				kind: kind, id: runtime, isolated: pooled, members: members,
+				label:       label,
+				processID:   pid,
+				pluginCount: pluginCount,
+				memoryBytes: hostBytes,
+			})
+		}
 	}
 
 	// A stdio MCP server is a process tree Wox started just like a plugin host, so it belongs to

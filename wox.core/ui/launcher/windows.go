@@ -363,7 +363,7 @@ func (a *App) onLauncherWindowClosed() {
 	wasVisible := a.visible
 	a.launcher = nil
 	a.host = nil
-	a.visible = false
+	a.setLauncherVisible(false)
 	isPrimary := a.isPrimary
 	if !isPrimary {
 		a.destroyed.Store(true)
@@ -384,6 +384,9 @@ func (a *App) onLauncherWindowClosed() {
 func (a *App) onSettingsWindowClosed() {
 	wasRecording := a.hotkeyRecordingUsesSettingsWindow()
 	wasOpen := a.settingsWindow.endSessionLocked()
+	if !a.visible {
+		a.stopDecorationTimer()
+	}
 	a.formTables.discardSettingsEditor()
 	a.generalSettings.EndEdit()
 	a.settingsSearch.ReleaseWindowMemory()

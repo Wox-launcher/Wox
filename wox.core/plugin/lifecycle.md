@@ -22,8 +22,8 @@ This document defines the target architecture for Node.js and Python plugin isol
 
 ### Warm Standby Pool
 
-- To avoid 150–800 ms cold-start latency when invoking a sleeping plugin, Core maintains **at most one pre-warmed empty host process per runtime** that has installed plugins (`Nodejs`, `Python`).
-- A standby host is already spawned and WebSocket-connected with no plugin loaded. When a sleeping plugin is triggered, Core dispatches `loadPlugin` + `init` into the standby host (~20 ms handoff), converts that process into the plugin's dedicated host, and replenishes the standby slot asynchronously if needed.
+- Core pre-warms empty Node.js and Python hosts for runtimes with enabled plugins. Each runtime defaults to **one standby process**. The Plugin Processes page lets users set each device's limits independently from 0 to 8. A limit of 0 starts plugin hosts on demand.
+- A standby host is already spawned and WebSocket-connected with no plugin loaded. When a sleeping plugin is triggered, Core dispatches `loadPlugin` + `init` into a standby host, converts that process into the plugin's dedicated host, and replenishes the pool asynchronously if needed.
 - When the launcher remains hidden across an idle window, Core reclaims standby hosts so an idle launcher keeps zero unused runtime processes alive.
 
 ### Default Idle Exit (`on_demand`)
@@ -126,7 +126,7 @@ To ensure sleeping plugins remain discoverable and routable with zero process wa
 ## Implementation Breakdown
 
 1. **Core Process & Host Refactor (`wox.core/plugin`, `wox.core/plugin/host`)**:
-   - Decouple `WebsocketHost` from per-runtime singletons into per-plugin instances plus a 1-per-runtime warm standby pool.
+   - Decouple `WebsocketHost` from per-runtime singletons into per-plugin instances plus configurable per-runtime warm standby pools.
    - Add Unix process-group (`Setpgid`) and Windows Job Object isolation for non-detached child cleanup.
    - Implement idle-exit timer, `AcquireKeepAlive` / `ReleaseKeepAlive`, `scheduled` runner with 60s timeout, and per-plugin watchdog.
 2. **Manifest, SDKs & Hosts (`wox.core/plugin/metadata.go`, `wox.plugin.*`, `wox.plugin.host.*`)**:

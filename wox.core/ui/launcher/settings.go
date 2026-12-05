@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"wox/network"
@@ -89,9 +90,12 @@ type settingsData struct {
 	AppWidth                           int
 	MaxResultCount                     int
 	PluginIdleExitSeconds              int
+	NodejsStandbyCount                 int
+	PythonStandbyCount                 int
 	UIDensity                          string `json:"UiDensity"`
 	ThemeID                            string `json:"ThemeId"`
 	AppFontFamily                      string
+	HolidayDecorations                 bool
 	EnableQueryCompletionHint          bool
 	EnableGlance                       bool
 	PrimaryGlance                      glanceRef
@@ -346,6 +350,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if err := a.runOnUI("open settings state", func() {
 		a.settingsWindow.beginSessionLocked(tab)
+		a.syncHolidayDecoration()
 		if tab == "processes" {
 			a.runtimeSettings.pollPluginProcesses()
 		}
@@ -587,6 +592,7 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 		a.appearance.densityMetrics = nextDensityMetrics
 		// Domain controllers receive the same authoritative payload in one UI transaction.
 		a.generalSettings.ApplyData(data)
+		a.syncHolidayDecoration()
 		a.generalSettings.SetLanguages(languageChoices)
 		a.generalSettings.languagePicker.setCatalog(languages)
 		a.networkSettings.ApplyData(data.HttpProxyEnabled, data.HttpProxyURL)
@@ -710,9 +716,12 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		AppWidth:                           loaded.AppWidth,
 		MaxResultCount:                     loaded.MaxResultCount,
 		PluginIdleExitSeconds:              loaded.PluginIdleExitSeconds,
+		NodejsStandbyCount:                 loaded.NodejsStandbyCount,
+		PythonStandbyCount:                 loaded.PythonStandbyCount,
 		UIDensity:                          string(loaded.UIDensity),
 		ThemeID:                            loaded.ThemeID,
 		AppFontFamily:                      loaded.AppFontFamily,
+		HolidayDecorations:                 loaded.HolidayDecorations,
 		EnableQueryCompletionHint:          loaded.EnableQueryCompletionHint,
 		EnableGlance:                       loaded.EnableGlance,
 		PrimaryGlance:                      glanceRef{PluginID: loaded.PrimaryGlance.PluginId, GlanceID: loaded.PrimaryGlance.GlanceId},
@@ -1453,12 +1462,13 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 			util.Go(a.lifecycleCtx, "reload runtime statuses", a.runtimeSettings.reloadRuntimeStatuses)
 		}
 	}
-	if item.key == "PluginIdleExitSeconds" {
+	switch item.key {
+	case "PluginIdleExitSeconds", "NodejsStandbyCount", "PythonStandbyCount":
 		if err != nil {
-			a.runtimeSettings.SetIdleSettingError(err.Error())
+			a.runtimeSettings.SetProcessSettingError(item.key, err.Error())
 		} else {
-			a.runtimeSettings.SetIdleSettingError("")
-			util.Go(a.lifecycleCtx, "reload plugin processes after idle timeout change", a.runtimeSettings.reloadPluginProcesses)
+			a.runtimeSettings.SetProcessSettingError(item.key, "")
+			util.Go(a.lifecycleCtx, "reload plugin processes after settings change", a.runtimeSettings.reloadPluginProcesses)
 		}
 	}
 	a.publishSettingsChanged(item.key)
@@ -1656,6 +1666,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "AppWidth", title: "Launcher width", description: "Logical width of the query and result window", value: fmt.Sprintf("%d", data.AppWidth), choices: widthChoices},
 			{key: "UiDensity", title: "UI density", description: "Spacing and row size across the launcher", value: data.UIDensity, choices: []settingChoice{{"compact", "Compact"}, {"normal", "Normal"}, {"comfortable", "Comfortable"}, {"large", "Large"}}},
 			{key: "EnableQueryCompletionHint", title: "Query completion hints", description: "Show completion text while typing", value: boolValue(data.EnableQueryCompletionHint), choices: boolChoices},
+			{key: "HolidayDecorations", title: "i18n:ui_holiday_decorations", description: "i18n:ui_holiday_decorations_tips", value: boolValue(data.HolidayDecorations), choices: boolChoices},
 			{key: "MaxResultCount", title: "Maximum results", description: "Number of result rows visible before scrolling", value: fmt.Sprintf("%d", data.MaxResultCount), choices: resultChoices},
 			{key: "EnableGlance", title: "Glance", description: "Show glance content beside the query", value: boolValue(data.EnableGlance), choices: boolChoices},
 			{key: "HideGlanceIcon", title: "Hide glance icon", description: "Keep the query box visually minimal", value: boolValue(data.HideGlanceIcon), choices: boolChoices},
@@ -1691,6 +1702,8 @@ func settingItems(tab string, data settingsData) []settingItem {
 		}
 		return []settingItem{
 			{key: "PluginIdleExitSeconds", title: "Idle exit timeout", description: "Automatically stop idle on-demand plugins after this many seconds (minimum 30).", value: fmt.Sprintf("%d", idleSeconds), text: true},
+			{key: "NodejsStandbyCount", value: strconv.Itoa(data.NodejsStandbyCount), text: true},
+			{key: "PythonStandbyCount", value: strconv.Itoa(data.PythonStandbyCount), text: true},
 		}
 	case "debug":
 		performanceDisabled := !data.ShowPerformanceTail

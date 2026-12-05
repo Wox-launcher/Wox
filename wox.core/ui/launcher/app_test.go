@@ -710,6 +710,64 @@ func TestShouldSwitchInputMethodBeforeFocus(t *testing.T) {
 	}
 }
 
+func TestOnBeforeLauncherFocusSkipsDuplicateActivationQueryFocusNotification(t *testing.T) {
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return woxwidget.EditableText{
+			Key:       launcherview.LauncherQueryInputKey,
+			Autofocus: true,
+			Child:     woxwidget.Container{Width: 100, Height: 30},
+		}
+	})
+	host.AttachServices(formTableHostServices{})
+	defer host.Dispose()
+	var displayList woxui.DisplayList
+	host.Frame(&displayList, woxui.FrameInfo{Size: woxui.Size{Width: 100, Height: 30}, PixelSize: woxui.PixelSize{Width: 100, Height: 30}, Scale: 1})
+
+	services := &queryFocusLifecycleTestServices{calls: make(chan struct{}, 2)}
+	beforeFocusCalls := 0
+	var switchErr error
+	app := bindTestApp(&App{
+		visible:         true,
+		host:            host,
+		services:        services,
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+		beforeFocusSwitchInputMethod: func() error {
+			beforeFocusCalls++
+			return switchErr
+		},
+	})
+	app.generalSettings.ApplyData(settingsData{SwitchInputMethodABC: true})
+
+	app.onBeforeLauncherFocus()
+	if beforeFocusCalls != 1 {
+		t.Fatalf("beforeFocusCalls = %d, want 1", beforeFocusCalls)
+	}
+	app.onFocus(woxui.FocusEvent{Active: true})
+	select {
+	case <-services.calls:
+		t.Fatal("activation duplicated QueryBoxFocused after before-focus switch")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	app.onFocus(woxui.FocusEvent{Active: false})
+	app.onFocus(woxui.FocusEvent{Active: true})
+	select {
+	case <-services.calls:
+	case <-time.After(time.Second):
+		t.Fatal("reactivation without before-focus switch did not notify QueryBoxFocused")
+	}
+
+	app.onFocus(woxui.FocusEvent{Active: false})
+	switchErr = errors.New("switch failed")
+	app.onBeforeLauncherFocus()
+	app.onFocus(woxui.FocusEvent{Active: true})
+	select {
+	case <-services.calls:
+	case <-time.After(time.Second):
+		t.Fatal("activation did not fall back to QueryBoxFocused after before-focus error")
+	}
+}
+
 func TestQueryCanFocusWhileTerminalSearchIsOpen(t *testing.T) {
 	app := bindTestApp(&App{terminal: terminalController{terminalPreview: &terminalPreviewState{SearchOpen: true}}})
 	if !app.queryCanFocus() {

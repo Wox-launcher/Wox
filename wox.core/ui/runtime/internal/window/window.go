@@ -143,6 +143,9 @@ type WindowOptions struct {
 	OnWebViewHideRequested     func()
 	OnWebViewTooltip           func(event WebViewTooltipEvent)
 	OnWebViewNavigationChanged func(state WebViewNavigationState)
+	// OnBoundsChanged signals native moves, resizes and display transitions on the UI thread.
+	// Defer dependent geometry updates until the native event has returned.
+	OnBoundsChanged func()
 	// OnEnvironmentChanged receives Windows broadcasts about user or system environment changes.
 	OnEnvironmentChanged func()
 	// OnStickyWindowChanged receives the Windows hook notification used by overlays
@@ -155,6 +158,12 @@ type WindowOptions struct {
 	TitleBarControls TitleBarControls
 	OnClosed         func()
 	frameMetrics     *frameMetricsRecorder
+}
+
+func (o *WindowOptions) notifyBoundsChanged() {
+	if o.OnBoundsChanged != nil {
+		o.OnBoundsChanged()
+	}
 }
 
 // TitleBarControls describes native caption visibility in logical units.
@@ -360,6 +369,48 @@ func (w *Window) Bounds() (Rect, error) {
 		return Rect{}, errors.New("window is not initialized")
 	}
 	return w.native.bounds()
+}
+
+// SetTopAccessory attaches a passive window above the parent's content. The
+// backend owns its width and position during moves. Height is in logical units.
+// Passing nil releases the attachment after hiding the accessory.
+func (w *Window) SetTopAccessory(parent *Window, height float32) error {
+	if w == nil || w.native == nil || (parent != nil && parent.native == nil) {
+		return errors.New("window is not initialized")
+	}
+	setter, ok := any(w.native).(interface {
+		setTopAccessory(*platformWindow, float32) error
+	})
+	if !ok {
+		return ErrPlatformUnsupported
+	}
+	if parent == nil {
+		return setter.setTopAccessory(nil, 0)
+	}
+	if parent == w || !(height > 0) {
+		return errors.New("invalid top accessory attachment")
+	}
+	return setter.setTopAccessory(parent.native, height)
+}
+
+// SetMoveParent lets the window server translate this window together with its
+// parent during an interactive drag. Nil detaches it at its current position.
+// Backends without native grouped movement return ErrPlatformUnsupported.
+func (w *Window) SetMoveParent(parent *Window) error {
+	if w == nil || w.native == nil || (parent != nil && parent.native == nil) {
+		return errors.New("window is not initialized")
+	}
+	if parent == w {
+		return errors.New("window cannot be its own move parent")
+	}
+	setter, ok := any(w.native).(interface{ setMoveParent(*platformWindow) error })
+	if !ok {
+		return ErrPlatformUnsupported
+	}
+	if parent == nil {
+		return setter.setMoveParent(nil)
+	}
+	return setter.setMoveParent(parent.native)
 }
 
 // CapturePNG writes the current native window pixels for visual automation.

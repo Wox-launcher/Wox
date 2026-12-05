@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"wox/common"
+	"wox/common/icons"
 	"wox/plugin"
 	"wox/plugin/plugintest"
 	"wox/ui"
@@ -227,6 +228,38 @@ func TestSeparateProcessResultsGroupHelpersUnderTheirOwner(t *testing.T) {
 	})
 	if len(unnamed) != 1 || unnamed[0].Title == "" {
 		t.Fatalf("an owner without an executable name still needs a title, got %#v", unnamed)
+	}
+}
+
+func TestPluginProcessMemoryResultsUseOwnerIcon(t *testing.T) {
+	ctx := context.Background()
+	pluginIcon := icons.Get(icons.BrandWox)
+	diagnosticIcon := icons.Get(icons.ActionCPUProfile)
+	diagnostics := memoryDiagnostics{owners: []memoryProcessOwner{
+		{
+			kind: memoryOwnerPlugin, id: "isolated", label: "Isolated", icon: pluginIcon,
+			processID: 7, memoryBytes: 300, helperBytes: 20,
+			helpers: []memoryProcessDiagnostics{{name: "helper", processID: 8, memoryBytes: 20}},
+		},
+		{kind: memoryOwnerStandby, id: "python", label: "Python", processID: 9, memoryBytes: 100},
+	}}
+	summary := (&DoctorPlugin{}).externalProcessResults(ctx, plugin.Query{}, diagnostics)
+	details := separateProcessResults(ctx, diagnostics)
+	for _, test := range []struct {
+		results []plugin.QueryResult
+		icons   []common.WoxImage
+	}{
+		{summary, []common.WoxImage{pluginIcon, diagnosticIcon}},
+		{details, []common.WoxImage{pluginIcon, diagnosticIcon, diagnosticIcon}},
+	} {
+		if len(test.results) != len(test.icons) {
+			t.Fatalf("got %d results, want %d", len(test.results), len(test.icons))
+		}
+		for index, result := range test.results {
+			if result.Icon != test.icons[index] {
+				t.Errorf("wrong icon for %s", result.Id)
+			}
+		}
 	}
 }
 
@@ -501,7 +534,9 @@ func TestIsolatedPluginMemoryOwners(t *testing.T) {
 	other := owner
 	other.id = "two"
 	standby := memoryProcessOwner{kind: memoryOwnerStandby, id: "nodejs", label: "Node.js · Standby", processID: 900001}
-	if owner.resultID() == other.resultID() || owner.title(ctx) != "Same" || standby.title(ctx) != standby.label || standby.resultID() != "memory.standby.nodejs" {
+	secondStandby := standby
+	secondStandby.processID++
+	if owner.resultID() == other.resultID() || owner.title(ctx) != "Same" || standby.title(ctx) != standby.label || standby.resultID() == secondStandby.resultID() {
 		t.Fatal("incorrect process identity")
 	}
 	owner.members = []processmemory.DescendantProcess{{ProcessID: os.Getpid(), ParentProcessID: 1, Name: "orphan"}}
@@ -514,11 +549,14 @@ func TestIsolatedPluginMemoryOwners(t *testing.T) {
 }
 
 func TestEmbeddedPluginResultsReportRunningAndSleepingWasm(t *testing.T) {
+	sleepingIcon := icons.Get(icons.BrandWox)
+	runningIcon := common.NewWoxImageAbsolutePath(filepath.Join(t.TempDir(), "projects.png"))
 	results := embeddedPluginResults(context.Background(), memoryDiagnostics{
 		embeddedPlugins: []memoryEmbeddedPluginDiagnostics{
 			{
 				id:                "iconify",
 				name:              "Iconify",
+				icon:              sleepingIcon,
 				running:           false,
 				peakBytes:         57 << 20,
 				hostAllocBytes:    512 << 20,
@@ -527,6 +565,7 @@ func TestEmbeddedPluginResultsReportRunningAndSleepingWasm(t *testing.T) {
 			{
 				id:             "projects",
 				name:           "Git Projects",
+				icon:           runningIcon,
 				running:        true,
 				memoryBytes:    6 << 20,
 				peakBytes:      8 << 20,
@@ -545,5 +584,8 @@ func TestEmbeddedPluginResultsReportRunningAndSleepingWasm(t *testing.T) {
 	}
 	if results[1].Id != "memory.wasm.projects" || !strings.Contains(results[1].SubTitle, "6.0 MB") {
 		t.Fatalf("running wasm result = %+v", results[1])
+	}
+	if results[0].Icon != sleepingIcon || results[1].Icon != runningIcon {
+		t.Fatal("WASM results did not keep their plugin icons")
 	}
 }

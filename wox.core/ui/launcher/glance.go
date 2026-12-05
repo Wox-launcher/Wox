@@ -71,16 +71,8 @@ func (a *App) glanceEligibleLocked() bool {
 	if !a.visible || !a.generalSettings.Data().EnableGlance || primary.PluginID == "" || primary.GlanceID == "" {
 		return false
 	}
-	if a.querySession.query.QueryType != "input" || a.resultList.layout.Icon.ImageData != "" || len(a.resultList.layout.ScopeIcons) > 0 {
-		return false
-	}
-	if len(a.querySession.query.QueryScope.Plugins) > 0 {
-		return false
-	}
-	if a.querySession.query.QueryText == "" {
-		return true
-	}
-	return a.querySession.queryContextKnown && a.querySession.queryContext.IsGlobalQuery
+	// A retained Glance stays on screen during typing, but a new provider request waits for classification.
+	return a.querySession.globalAccessoryEligible(false)
 }
 
 // refreshGlance loads the selected global accessory and rejects replies for superseded query sessions.
