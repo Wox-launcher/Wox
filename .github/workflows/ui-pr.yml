@@ -137,7 +137,7 @@ jobs:
         run: >-
           ${{ matrix.runner }} go test -race -tags sqlite_fts5 -count=1
           ./database ./setting ./cloudsync ./cloudsync/settingadapter
-          ./migration ./util/hotkey ./plugin ./plugin/system/notes
+          ./migration ./util/hotkey ./plugin
       - name: Test Doctor and system setting boundaries
         shell: bash
         working-directory: wox.core

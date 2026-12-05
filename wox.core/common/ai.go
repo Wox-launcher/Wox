@@ -18,7 +18,7 @@ const ProviderNameLMStudio ProviderName = "lmstudio"
 // IsInstalledCLI identifies providers that reuse a locally authenticated command.
 func (p ProviderName) IsInstalledCLI() bool {
 	switch p {
-	case "claude-cli", "codex-cli", "opencode-cli", "grok-cli":
+	case "antigravity-cli", "claude-cli", "codex-cli", "opencode-cli", "grok-cli":
 		return true
 	}
 	return false
