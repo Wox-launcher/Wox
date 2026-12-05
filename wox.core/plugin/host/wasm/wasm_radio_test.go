@@ -363,11 +363,11 @@ func TestWasmRadioEndToEnd(t *testing.T) {
 	}))
 
 	bridge.mu.Lock()
-	require.GreaterOrEqual(t, len(bridge.controlCalls), 2)
-	assert.Equal(t, plugin.AudioControlPause, bridge.controlCalls[0].Action)
-	assert.Equal(t, plugin.AudioControlSetVolume, bridge.controlCalls[1].Action)
-	require.NotNil(t, bridge.controlCalls[1].Volume)
-	assert.Equal(t, 65, *bridge.controlCalls[1].Volume)
+	require.GreaterOrEqual(t, len(bridge.controlCalls), 3)
+	assert.Equal(t, plugin.AudioControlPause, bridge.controlCalls[1].Action)
+	assert.Equal(t, plugin.AudioControlSetVolume, bridge.controlCalls[2].Action)
+	require.NotNil(t, bridge.controlCalls[2].Volume)
+	assert.Equal(t, 65, *bridge.controlCalls[2].Volume)
 	favRaw := bridge.settings["favorites"]
 	refreshCount := len(bridge.refreshCalls)
 	bridge.mu.Unlock()
@@ -398,36 +398,9 @@ func TestWasmRadioEndToEnd(t *testing.T) {
 	require.Equal(t, [][]string{{"stream.example.com"}, {"stream-rock.example.com"}}, promptedHosts)
 	promptMu.Unlock()
 
-	// 7. Playing a station whose host is denied by the user does not call PlayAudio and reports an error.
-	qTalk := wp.Query(ctx, plugin.Query{
-		Id:             "q4-talk",
-		SessionId:      "s1",
-		Type:           plugin.QueryTypeInput,
-		TriggerKeyword: "radio",
-		Refinements:    map[string]string{"genre": "talk"},
-	})
-	require.False(t, qTalk.QueryFailed)
-	var deniedResult plugin.QueryResult
-	for _, r := range qTalk.Results {
-		if r.Id == "station:st-denied" {
-			deniedResult = r
-			break
-		}
-	}
-	require.Equal(t, "station:st-denied", deniedResult.Id)
-	wp.CreateActionProxy(deniedResult.Actions[0].Id)(ctx, plugin.ActionContext{ResultId: deniedResult.Id})
-	bridge.mu.Lock()
-	assert.Len(t, bridge.playCalls, 3)
-	deniedPreview := bridge.previewUpdates[len(bridge.previewUpdates)-1]
-	bridge.mu.Unlock()
-	assert.Contains(t, deniedPreview.Preview.PreviewData, "denied.example.com")
-	promptMu.Lock()
-	require.Equal(t, [][]string{{"stream.example.com"}, {"stream-rock.example.com"}, {"denied.example.com"}}, promptedHosts)
-	promptMu.Unlock()
-
-	// 8. AudioEventControl(Next) in genre=pop switches to already-granted Tokyo Pop, and OnUnload stops it.
+	// 7. AudioEventControl(Next) in genre=pop switches to already-granted Tokyo Pop, and OnUnload stops it.
 	qPop := wp.Query(ctx, plugin.Query{
-		Id:             "q5-pop",
+		Id:             "q4-pop",
 		SessionId:      "s1",
 		Type:           plugin.QueryTypeInput,
 		TriggerKeyword: "radio",
@@ -446,11 +419,36 @@ func TestWasmRadioEndToEnd(t *testing.T) {
 	bridge.mu.Unlock()
 	assert.Equal(t, "https://stream.example.com/pop.mp3", nextOpt.URL)
 
-	// 9. OnUnload stops active audio session.
-	bridge.unloadHandler(ctx)
+	// 8. Playing a station whose host is denied by the user stops the active session, does not call PlayAudio, and reports an error.
+	qTalk := wp.Query(ctx, plugin.Query{
+		Id:             "q5-talk",
+		SessionId:      "s1",
+		Type:           plugin.QueryTypeInput,
+		TriggerKeyword: "radio",
+		Refinements:    map[string]string{"genre": "talk"},
+	})
+	require.False(t, qTalk.QueryFailed)
+	var deniedResult plugin.QueryResult
+	for _, r := range qTalk.Results {
+		if r.Id == "station:st-denied" {
+			deniedResult = r
+			break
+		}
+	}
+	require.Equal(t, "station:st-denied", deniedResult.Id)
+	wp.CreateActionProxy(deniedResult.Actions[0].Id)(ctx, plugin.ActionContext{ResultId: deniedResult.Id})
 	bridge.mu.Lock()
+	assert.Len(t, bridge.playCalls, 4)
+	deniedPreview := bridge.previewUpdates[len(bridge.previewUpdates)-1]
 	lastCtrl := bridge.controlCalls[len(bridge.controlCalls)-1]
 	bridge.mu.Unlock()
+	assert.Contains(t, deniedPreview.Preview.PreviewData, "denied.example.com")
 	assert.Equal(t, plugin.AudioControlStop, lastCtrl.Action)
 	assert.Equal(t, "audio-sess-4", lastCtrl.SessionID)
+	promptMu.Lock()
+	require.Equal(t, [][]string{{"stream.example.com"}, {"stream-rock.example.com"}, {"denied.example.com"}}, promptedHosts)
+	promptMu.Unlock()
+
+	// 9. OnUnload completes cleanly without panicking when no active session remains.
+	bridge.unloadHandler(ctx)
 }

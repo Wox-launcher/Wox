@@ -146,6 +146,7 @@ struct WoxDarwinWindow {
   uint8_t pointer_cursor;
   NSCursor *web_view_cursor;
   bool pointer_over_web_view;
+  bool pointer_hover_active;
   NSEvent *dispatching_pointer_event;
   NSEvent *primary_mouse_down_event;
   bool closed;
@@ -1747,13 +1748,26 @@ static NSCursor *resolved_darwin_pointer_cursor(WoxDarwinWindow *window) {
              : darwin_host_pointer_cursor(window != NULL ? window->pointer_cursor : 0);
 }
 
+// darwin_window_is_topmost_at_pointer reports whether this window is the frontmost window under
+// the current global pointer. NSTrackingActiveAlways delivers mouseMoved to occluded windows, so
+// without this check a background window would overwrite the foreground window's cursor and hover.
+static BOOL darwin_window_is_topmost_at_pointer(WoxDarwinWindow *window) {
+  if (window == NULL || window->closed || window->window == nil || !window->window.isVisible) {
+    return NO;
+  }
+  NSInteger top_window_number = [NSWindow windowNumberAtPoint:[NSEvent mouseLocation] belowWindowWithWindowNumber:0];
+  return top_window_number == window->window.windowNumber;
+}
+
 // apply_darwin_pointer_cursor refreshes cursor rectangles before setting the immediate pointer image.
 static void apply_darwin_pointer_cursor(WoxDarwinWindow *window) {
   if (window == NULL || window->closed) {
     return;
   }
   [window->window invalidateCursorRectsForView:window->view];
-  [resolved_darwin_pointer_cursor(window) set];
+  if (darwin_window_is_topmost_at_pointer(window) || window->primary_mouse_down_event != nil) {
+    [resolved_darwin_pointer_cursor(window) set];
+  }
 }
 
 // web_view_cursor_script reports computed CSS cursors because WoxRenderView owns native hit testing above WKWebView.
@@ -2211,27 +2225,50 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 }
 
 - (void)mouseEntered:(NSEvent *)event {
+  if (!darwin_window_is_topmost_at_pointer(_owner)) {
+    if (_owner != NULL && _owner->pointer_hover_active) {
+      _owner->pointer_hover_active = false;
+      [self emitPointer:event kind:WOX_POINTER_LEAVE button:0 scrollX:0.0f scrollY:0.0f];
+    }
+    return;
+  }
+  if (_owner != NULL) {
+    _owner->pointer_hover_active = true;
+  }
   [self emitPointer:event kind:WOX_POINTER_ENTER button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)mouseExited:(NSEvent *)event {
+  if (_owner != NULL) {
+    _owner->pointer_hover_active = false;
+  }
   [self emitPointer:event kind:WOX_POINTER_LEAVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)mouseMoved:(NSEvent *)event {
+  if (!darwin_window_is_topmost_at_pointer(_owner)) {
+    if (_owner != NULL && _owner->pointer_hover_active) {
+      _owner->pointer_hover_active = false;
+      [self emitPointer:event kind:WOX_POINTER_LEAVE button:0 scrollX:0.0f scrollY:0.0f];
+    }
+    return;
+  }
+  if (_owner != NULL) {
+    _owner->pointer_hover_active = true;
+  }
   [self emitPointer:event kind:WOX_POINTER_MOVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
-  [self mouseMoved:event];
+  [self emitPointer:event kind:WOX_POINTER_MOVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)rightMouseDragged:(NSEvent *)event {
-  [self mouseMoved:event];
+  [self emitPointer:event kind:WOX_POINTER_MOVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)otherMouseDragged:(NSEvent *)event {
-  [self mouseMoved:event];
+  [self emitPointer:event kind:WOX_POINTER_MOVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -3923,7 +3960,7 @@ int32_t wox_darwin_window_set_pointer_cursor(WoxDarwinWindow *window, uint8_t cu
     if (window->pointer_cursor != cursor) {
       window->pointer_cursor = cursor;
       apply_darwin_pointer_cursor(window);
-    } else {
+    } else if (darwin_window_is_topmost_at_pointer(window) || window->primary_mouse_down_event != nil) {
       // Restore a cursor overridden by native mouse handling without rebuilding unchanged cursor rectangles.
       [resolved_darwin_pointer_cursor(window) set];
     }
