@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"testing"
 	"wox/util"
 
@@ -99,4 +100,59 @@ func TestPluginEntryMode(t *testing.T) {
 		Directory: util.GetLocation().GetUserSingleFilePluginsDirectory(),
 		Entry:     "plugin.py",
 	}))
+}
+
+func TestSandboxArtifactPermissionsAndUpgradeDecisions(t *testing.T) {
+	meta := Metadata{Id: "test", Runtime: "WASM", Version: "1.0.0", Features: []MetadataFeature{{Name: MetadataFeatureAI}}, Permissions: &MetadataPermissions{Capabilities: []PluginCapability{PluginCapabilityAudio}, Network: []string{"api.example.org:443"}}}
+	manifest := StorePluginManifest{Id: meta.Id, Runtime: PLUGIN_RUNTIME_WASM, Version: meta.Version}
+	require.Error(t, validateArtifactMetadataMatchesManifest(meta, manifest))
+	manifest.Permissions = &MetadataPermissions{Network: []string{"API.EXAMPLE.ORG:443"}, Capabilities: []PluginCapability{"AI", "audio"}}
+	require.NoError(t, validateArtifactMetadataMatchesManifest(meta, manifest))
+	previous := MetadataPermissions{Network: []string{"*.example.org"}, Capabilities: []PluginCapability{"ai"}}
+	require.Equal(t, []PluginCapability{"audio"}, addedPermissions(previous, *manifest.Permissions).Capabilities)
+	require.Contains(t, addedPermissions(*manifest.Permissions, previous).Network, "*.example.org")
+	require.True(t, addedPermissions(MetadataPermissions{}, MetadataPermissions{AllowCustomNetwork: true}).AllowCustomNetwork)
+
+	manifest.Name = "Plugin"
+	SetProcessReviewPresenter(nil)
+	defer SetProcessReviewPresenter(nil)
+	check := func() error { return confirmInstallPermissions(t.Context(), manifest, []string{"audio"}) }
+	require.Error(t, check())
+	for _, allow := range []bool{false, true} {
+		SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
+			require.Len(t, items, 1)
+			require.Equal(t, ProcessReviewInstall, items[0].Kind)
+			require.Contains(t, items[0].Reason, "audio")
+			return []bool{allow}, nil
+		})
+		if allow {
+			require.NoError(t, check())
+		} else {
+			require.Error(t, check())
+		}
+	}
+}
+
+// Rejection happens before runtime startup or artifact promotion, including the sync restore entry point.
+func TestWasmInstallDeclineKeepsInstalledVersion(t *testing.T) {
+	initPluginManagerLoadTest(t)
+	manager := GetPluginManager()
+	old := sandboxedInstance("wasm-decline-upgrade", []string{"old.example"})
+	old.Metadata.Version = "1.0.0"
+	require.True(t, manager.lifecycle.appendPluginInstance(old))
+	t.Cleanup(func() { manager.lifecycle.removePluginInstances(func(i *Instance) bool { return i == old }) })
+	var prompts int
+	SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
+		prompts++
+		require.Contains(t, items[0].Reason, "new.example")
+		require.NotContains(t, items[0].Reason, "old.example")
+		return []bool{false}, nil
+	})
+	t.Cleanup(func() { SetProcessReviewPresenter(nil) })
+	manifest := StorePluginManifest{Id: old.Metadata.Id, Name: "Reader", Version: "2.0.0", Runtime: PLUGIN_RUNTIME_WASM, DownloadUrl: "https://example.invalid/reader.wox", Permissions: &MetadataPermissions{Network: []string{"old.example", "new.example"}}}
+	err := (&Store{}).InstallLocal(t.Context(), manifest)
+	require.ErrorContains(t, err, "not approved")
+	require.Equal(t, 1, prompts)
+	require.Same(t, old, manager.GetPluginInstanceById(manifest.Id))
+	require.Equal(t, "1.0.0", old.Metadata.Version)
 }

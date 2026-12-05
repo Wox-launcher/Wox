@@ -637,16 +637,36 @@ static AXUIElementRef copyWindowAfterFullScreenExit(pid_t pid, CGWindowID target
 }
 
 static CGWindowID getFocusedWindowID(pid_t expectedPID) {
-    AXUIElementRef systemWide = AXUIElementCreateSystemWide();
-    if (!systemWide) {
+    // kAXFocusedWindowAttribute is supported on application AXUIElements rather than the system-wide element.
+    AXUIElementRef app = NULL;
+    if (expectedPID > 0) {
+        app = AXUIElementCreateApplication(expectedPID);
+    } else {
+        AXUIElementRef systemWide = AXUIElementCreateSystemWide();
+        if (!systemWide) {
+            return 0;
+        }
+        AXError appStatus = AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute, (CFTypeRef *)&app);
+        CFRelease(systemWide);
+        if (appStatus != kAXErrorSuccess) {
+            if (app) {
+                CFRelease(app);
+            }
+            return 0;
+        }
+    }
+    if (!app) {
         return 0;
     }
+
+    AXUIElementSetMessagingTimeout(app, 0.15f);
     AXUIElementRef focusedWindow = NULL;
-    AXError status = AXUIElementCopyAttributeValue(systemWide, kAXFocusedWindowAttribute, (CFTypeRef *)&focusedWindow);
-    CFRelease(systemWide);
+    AXError status = AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, (CFTypeRef *)&focusedWindow);
+    CFRelease(app);
     if (status != kAXErrorSuccess || !focusedWindow) {
         return 0;
     }
+
     CGWindowID id = 0;
     pid_t owner = 0;
     if (expectedPID <= 0 || (AXUIElementGetPid(focusedWindow, &owner) == kAXErrorSuccess && owner == expectedPID)) {

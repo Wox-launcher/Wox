@@ -71,7 +71,7 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 	oplogs := make([]database.Oplog, 0, len(woxSettings)+len(pluginSettings))
 
 	for _, item := range woxSettings {
-		if strings.HasPrefix(item.Key, setting.PluginProcessPolicyPrefix) || !isCurrentPlatformSettingKey(item.Key) || cloudsync.SharedHotkeyBase(item.Key) != "" {
+		if strings.HasPrefix(item.Key, setting.PluginProcessPolicyPrefix) || strings.HasPrefix(item.Key, setting.PluginNetworkPermissionPrefix) || !isCurrentPlatformSettingKey(item.Key) || cloudsync.SharedHotkeyBase(item.Key) != "" {
 			continue
 		}
 		if syncable, ok := syncableWoxSettings[item.Key]; ok && !syncable {

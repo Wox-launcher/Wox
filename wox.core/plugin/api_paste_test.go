@@ -65,6 +65,17 @@ func TestPasteChecksLatestRecordedWindowWithOrWithoutQuery(t *testing.T) {
 			t.Fatalf("paste with a recent window = %+v", got)
 		}
 	}
+
+	// A recorded PID without a WindowId should still be accepted as a valid target.
+	manager.AttachUI(pasteTestUI{snapshot: common.ActiveWindowSnapshot{Pid: 42}})
+	if got := api.Paste(ctx, option); got.ErrMsg != "clipboard image is required" {
+		t.Fatalf("paste with a PID-only window = %+v", got)
+	}
+
+	manager.AttachUI(pasteTestUI{snapshot: common.ActiveWindowSnapshot{}})
+	if got := api.Paste(ctx, option); got.ErrMsg != "there is no recorded window to paste into" {
+		t.Fatalf("paste with an empty window snapshot = %+v", got)
+	}
 }
 
 func TestPasteKeepsWindowIDInternal(t *testing.T) {

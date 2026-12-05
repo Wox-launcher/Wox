@@ -21,40 +21,42 @@ import (
 )
 
 type pluginSettingsPlugin struct {
-	Process            *plugin.ProcessSnapshot
-	HasDynamicSettings bool
-	ID                 string                      `json:"Id"`
-	Name               string                      `json:"Name"`
-	NameEn             string                      `json:"NameEn"`
-	Description        string                      `json:"Description"`
-	DescriptionEn      string                      `json:"DescriptionEn"`
-	Author             string                      `json:"Author"`
-	Website            string                      `json:"Website"`
-	Version            string                      `json:"Version"`
-	Runtime            string                      `json:"Runtime"`
-	Entry              string                      `json:"Entry"`
-	PluginDirectory    string                      `json:"PluginDirectory"`
-	Icon               woxImage                    `json:"Icon"`
-	ScreenshotURLs     []string                    `json:"ScreenshotUrls"`
-	TriggerKeywords    []string                    `json:"TriggerKeywords"`
-	Commands           []pluginCommand             `json:"Commands"`
-	Tools              []pluginTool                `json:"Tools"`
-	SupportedOS        []string                    `json:"SupportedOS"`
-	Features           []pluginFeature             `json:"Features"`
-	Permissions        *plugin.MetadataPermissions `json:"Permissions,omitempty"`
-	Glances            []pluginGlance              `json:"Glances"`
-	IsSystem           bool                        `json:"IsSystem"`
-	IsDev              bool                        `json:"IsDev"`
-	IsInstalled        bool                        `json:"IsInstalled"`
-	IsDisable          bool                        `json:"IsDisable"`
-	IsUpgradable       bool                        `json:"IsUpgradable"`
-	Store              string                      `json:"Store"`
-	StarCount          *int                        `json:"StarCount"`
-	DownloadCount      *int                        `json:"DownloadCount"`
-	DateUpdated        string                      `json:"DateUpdated"`
-	SettingDefinitions []formDefinition            `json:"SettingDefinitions"`
-	Setting            pluginSettingsData          `json:"Setting"`
-	HasNativeSettings  bool                        `json:"HasNativeSettings"`
+	Process               *plugin.ProcessSnapshot
+	HasDynamicSettings    bool
+	ID                    string                      `json:"Id"`
+	Name                  string                      `json:"Name"`
+	NameEn                string                      `json:"NameEn"`
+	Description           string                      `json:"Description"`
+	DescriptionEn         string                      `json:"DescriptionEn"`
+	Author                string                      `json:"Author"`
+	Website               string                      `json:"Website"`
+	Version               string                      `json:"Version"`
+	Runtime               string                      `json:"Runtime"`
+	Entry                 string                      `json:"Entry"`
+	PluginDirectory       string                      `json:"PluginDirectory"`
+	Icon                  woxImage                    `json:"Icon"`
+	ScreenshotURLs        []string                    `json:"ScreenshotUrls"`
+	TriggerKeywords       []string                    `json:"TriggerKeywords"`
+	Commands              []pluginCommand             `json:"Commands"`
+	Tools                 []pluginTool                `json:"Tools"`
+	SupportedOS           []string                    `json:"SupportedOS"`
+	Features              []pluginFeature             `json:"Features"`
+	Permissions           *plugin.MetadataPermissions `json:"Permissions,omitempty"`
+	GrantedNetworkHosts   []string                    `json:"GrantedNetworkHosts,omitempty"`
+	AuthorizedDirectories []string                    `json:"AuthorizedDirectories,omitempty"`
+	Glances               []pluginGlance              `json:"Glances"`
+	IsSystem              bool                        `json:"IsSystem"`
+	IsDev                 bool                        `json:"IsDev"`
+	IsInstalled           bool                        `json:"IsInstalled"`
+	IsDisable             bool                        `json:"IsDisable"`
+	IsUpgradable          bool                        `json:"IsUpgradable"`
+	Store                 string                      `json:"Store"`
+	StarCount             *int                        `json:"StarCount"`
+	DownloadCount         *int                        `json:"DownloadCount"`
+	DateUpdated           string                      `json:"DateUpdated"`
+	SettingDefinitions    []formDefinition            `json:"SettingDefinitions"`
+	Setting               pluginSettingsData          `json:"Setting"`
+	HasNativeSettings     bool                        `json:"HasNativeSettings"`
 }
 
 type pluginCommand struct {
@@ -1377,6 +1379,24 @@ func (c *pluginSettingsController) openNativePluginSettings(pluginID string) {
 			}
 			c.settings.invalidateSettingsWindow()
 		})
+	})
+}
+
+// revokePluginNetworkHost revokes a user-granted custom network host and refreshes the plugin catalog.
+func (c *pluginSettingsController) revokePluginNetworkHost(pluginID, host string) {
+	pluginID = strings.TrimSpace(pluginID)
+	host = strings.TrimSpace(host)
+	if pluginID == "" || host == "" || c.services == nil {
+		return
+	}
+	util.Go(c.lifecycleCtx, "revoke plugin network host", func() {
+		err := c.services.RevokePluginNetworkHost(context.Background(), c.sessionID, pluginID, host)
+		if err == nil {
+			err = c.reloadPlugins(false, pluginID)
+		}
+		if err != nil {
+			util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("revoke plugin network host %q for %s: %v", host, pluginID, err))
+		}
 	})
 }
 

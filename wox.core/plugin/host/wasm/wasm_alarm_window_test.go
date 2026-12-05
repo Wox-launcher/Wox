@@ -136,11 +136,11 @@ func (a *timerBridgeAPI) ListAlarms(context.Context, plugin.ListAlarmsOption) pl
 	}
 	return plugin.ListAlarmsResult{Success: true, Alarms: out}
 }
-func (a *timerBridgeAPI) PlaySound(_ context.Context, option plugin.PlaySoundOption) plugin.PlaySoundResult {
+func (a *timerBridgeAPI) PlayAudio(_ context.Context, option plugin.PlayAudioOption) plugin.PlayAudioResult {
 	a.mu.Lock()
 	a.playedSounds = append(a.playedSounds, option.Path)
 	a.mu.Unlock()
-	return a.APIImpl.PlaySound(context.Background(), option)
+	return a.APIImpl.PlayAudio(context.Background(), option)
 }
 
 func TestWasmTimerAlarmWindowAndSoundIntegration(t *testing.T) {
@@ -165,7 +165,7 @@ func TestWasmTimerAlarmWindowAndSoundIntegration(t *testing.T) {
 			Capabilities: []plugin.PluginCapability{
 				plugin.PluginCapabilityWindow,
 				plugin.PluginCapabilityAlarm,
-				plugin.PluginCapabilitySound,
+				plugin.PluginCapabilityAudio,
 			},
 		},
 	}

@@ -142,12 +142,12 @@ var pluginDownloads = util.NewHashMap[string, *pluginDownloadJob]()
 
 func pluginDownloadKey(pluginID, id string) string { return pluginID + "\x00" + id }
 
-// CancelPluginDownloads cancels every running download owned by a plugin when it unloads.
+// CancelPluginDownloads forgets the unloaded plugin's jobs and signals any remaining workers.
 func CancelPluginDownloads(pluginID string) {
 	prefix := pluginID + "\x00"
 	for _, key := range pluginDownloads.Keys() {
 		if strings.HasPrefix(key, prefix) {
-			if job, ok := pluginDownloads.Load(key); ok {
+			if job, ok := pluginDownloads.LoadAndDelete(key); ok {
 				job.cancel()
 			}
 		}
@@ -177,9 +177,14 @@ func (a *APIImpl) StartDownload(_ context.Context, option StartDownloadOption) S
 	if err := validateCacheKey(option.CacheKey); err != nil {
 		return StartDownloadResult{ErrMsg: "invalid cache key: " + err.Error()}
 	}
+	owner := a.pluginInstance
+	if owner == nil {
+		return StartDownloadResult{ErrMsg: "plugin instance is not initialized"}
+	}
+	generation := owner.implementationSlot()
 	urls := append([]string{option.URL}, option.FallbackURLs...)
 	for _, rawURL := range urls {
-		if err := a.pluginInstance.CanAccessNetworkURL(rawURL); err != nil {
+		if err := owner.CanAccessNetworkURL(rawURL); err != nil {
 			return StartDownloadResult{ErrMsg: err.Error()}
 		}
 	}
@@ -196,9 +201,17 @@ func (a *APIImpl) StartDownload(_ context.Context, option StartDownloadOption) S
 		return StartDownloadResult{ErrMsg: err.Error()}
 	}
 
+	// Unload closes admission under the same lock before removing this generation's jobs.
+	if p := owner.process; p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.closing || generation == nil || owner.implementationSlot() != generation {
+			return StartDownloadResult{ErrMsg: "plugin is stopping"}
+		}
+	}
 	jobCtx, cancel := context.WithCancel(util.NewTraceContext())
 	job := &pluginDownloadJob{cancel: cancel, status: DownloadStatus{ID: option.ID, State: DownloadStatePending, CacheKey: option.CacheKey}}
-	key := pluginDownloadKey(a.pluginInstance.Metadata.Id, option.ID)
+	key := pluginDownloadKey(owner.Metadata.Id, option.ID)
 	var existing *pluginDownloadJob
 	pluginDownloads.Compute(key, func(current *pluginDownloadJob, exists bool) (*pluginDownloadJob, bool) {
 		if exists && current.snapshot().State.active() {
@@ -221,7 +234,7 @@ func (a *APIImpl) StartDownload(_ context.Context, option StartDownloadOption) S
 // runDownload owns the job from the first byte to the last post-processing step.
 func (a *APIImpl) runDownload(ctx context.Context, job *pluginDownloadJob, option StartDownloadOption, urls []string, maxBytes int64, dir string) {
 	// Keep an on-demand plugin loaded until its progress callbacks have all returned.
-	if release := a.pluginInstance.TrackProcessActivity(); release != nil {
+	if release := a.pluginInstance.TrackProcessActivityWithReason(ProcessPinDownloading); release != nil {
 		defer release()
 	}
 	final := filepath.Join(dir, option.CacheKey)

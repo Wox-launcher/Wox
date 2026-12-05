@@ -300,3 +300,78 @@ func TestPluginKeepResidentTooltipMentionsGlobalTrigger(t *testing.T) {
 	defs = pluginSettingsFormDefinitions(p)
 	assert.Equal(t, "i18n:ui_plugin_process_keep_resident_tooltip", defs[len(defs)-1].Value.Tooltip)
 }
+
+func TestPluginProcessSettingsShowsScheduleIntervalTag(t *testing.T) {
+	controller := newPluginSettingsController(CommonDeps{})
+	p := pluginSettingsPlugin{
+		ID:          "crypto",
+		Name:        "Crypto Portfolio",
+		IsInstalled: true,
+		Process: &woxplugin.ProcessSnapshot{
+			Mode:            woxplugin.LifecycleScheduled,
+			Reason:          "Sync balances",
+			IntervalSeconds: 60,
+		},
+	}
+	controller.SetPlugins([]pluginSettingsPlugin{p})
+	controller.SetSelected(0)
+	controller.SetForm(&pluginSettingsFormState{
+		formFieldsState: newFormFieldsState(pluginSettingsFormDefinitions(p), map[string]string{}, true),
+		pluginID:        p.ID,
+	})
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	t.Cleanup(a.cancel)
+	a.uiCall = func(callback func()) error { callback(); return nil }
+	a.pluginSettings = controller
+	a.bindPluginSettings()
+	a.language.translations = map[string]string{
+		"ui_plugin_tab_process":                    "Process",
+		"ui_plugin_process_group_requested":        "Requested by plugin",
+		"ui_plugin_process_group_user":             "User preference",
+		"ui_plugin_process_allow_scheduled":        "Allow scheduled runs",
+		"ui_plugin_process_schedule_every_minutes": "Every %d min",
+	}
+	props := controller.pluginDetailProps(settingsSnapshot{plugins: controller.Snapshot()}, 800, 600, 1)
+	assert.NotNil(t, props.Editor)
+	assert.NotNil(t, props.Editor.Process)
+
+	// Find the scheduled switch row and confirm its suffix tag displays "Every 1 min".
+	var foundTag string
+	for _, row := range props.Editor.Process.Rows {
+		keyed, ok := row.(woxwidget.Keyed)
+		if !ok {
+			continue
+		}
+		target, ok := keyed.Child.(woxwidget.Container)
+		if !ok {
+			continue
+		}
+		outerRow, ok := target.Child.(woxwidget.Container)
+		if !ok {
+			continue
+		}
+		flex, ok := outerRow.Child.(woxwidget.Flex)
+		if !ok || len(flex.Children) < 2 {
+			continue
+		}
+		exp, ok := flex.Children[1].(woxwidget.Expanded)
+		if !ok {
+			continue
+		}
+		col, ok := exp.Child.(woxwidget.Flex)
+		if !ok || len(col.Children) == 0 {
+			continue
+		}
+		switchRow, ok := col.Children[0].(woxwidget.Flex)
+		if !ok || len(switchRow.Children) != 2 {
+			continue
+		}
+		if tagContainer, ok := switchRow.Children[1].(woxwidget.Container); ok {
+			if tagText, ok := tagContainer.Child.(woxwidget.TextBlock); ok {
+				foundTag = tagText.Value
+				break
+			}
+		}
+	}
+	assert.Equal(t, "Every 1 min", foundTag)
+}

@@ -24,6 +24,7 @@ import (
 	"wox/ui/woxview"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/ime"
 	"wox/util/screen"
 	"wox/util/shell"
 )
@@ -711,6 +712,7 @@ func (a *App) start() error {
 		Topmost:              launcherQueryWindowTopmost(runtime.GOOS),
 		OnFrame:              host.Frame,
 		OnFramePresented:     onPresented,
+		OnBeforeFocus:        a.onBeforeLauncherFocus,
 		OnEnvironmentChanged: onEnvironmentChanged,
 		OnPointer: func(event woxui.PointerEvent) {
 			if event.Kind == woxui.PointerDown {
@@ -940,6 +942,24 @@ func (a *App) showWindow(params showAppParams) error {
 		a.glance.refreshGlance("windowShown", "", nil)
 	})
 	return nil
+}
+
+// shouldSwitchInputMethodBeforeFocus reports whether native show should switch to a Latin
+// input source before AppKit binds an IMK session to the query view.
+func (a *App) shouldSwitchInputMethodBeforeFocus() bool {
+	return a.generalSettings != nil &&
+		a.generalSettings.Data().SwitchInputMethodABC &&
+		a.queryCanFocus() &&
+		!(a.webView.isWebViewFullPreviewWindow() && a.webView.isGlobalWebViewPreview())
+}
+
+func (a *App) onBeforeLauncherFocus() {
+	if !a.shouldSwitchInputMethodBeforeFocus() {
+		return
+	}
+	if err := ime.SwitchInputMethodABC(); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "switch input method before focus failed: "+diagnostic.ErrorKind(err))
+	}
 }
 
 // restoreQueryFocusAfterShow resets retained preview focus once the visible query tree is mounted.

@@ -6,9 +6,26 @@ use super::deserialize_null_default;
 // ---------------------------------------------------------------------------
 // Plugin-scoped SQLite
 //
-// Databases live in the plugin's machine-local cache directory: they are NOT synced, stay on this
-// machine only and MAY BE DELETED. Keep only rebuildable data; use the settings API for configuration.
+// Databases stay on this machine only (never synced): Scope::Cache (default) stores under the
+// plugin cache directory and may be deleted; Scope::Data stores under the durable plugin data
+// directory so it survives cache cleanup.
 // ---------------------------------------------------------------------------
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DbScope {
+    #[default]
+    #[serde(rename = "cache")]
+    Cache,
+    #[serde(rename = "data")]
+    Data,
+}
+
+impl DbScope {
+    fn is_cache(&self) -> bool {
+        matches!(self, DbScope::Cache)
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
@@ -45,6 +62,8 @@ impl DbStatement {
 pub struct DbExecOption {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub database: String,
+    #[serde(skip_serializing_if = "DbScope::is_cache")]
+    pub scope: DbScope,
     #[serde(rename = "SQL", skip_serializing_if = "String::is_empty")]
     pub sql: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -75,6 +94,11 @@ impl DbExecOption {
             ..Default::default()
         }
     }
+
+    pub fn scope(mut self, scope: DbScope) -> Self {
+        self.scope = scope;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -91,6 +115,8 @@ pub struct DbExecResult {
 pub struct DbQueryOption {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub database: String,
+    #[serde(skip_serializing_if = "DbScope::is_cache")]
+    pub scope: DbScope,
     #[serde(rename = "SQL")]
     pub sql: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -121,6 +147,11 @@ impl DbQueryOption {
         self.max_rows = max_rows;
         self
     }
+
+    pub fn scope(mut self, scope: DbScope) -> Self {
+        self.scope = scope;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -140,13 +171,21 @@ pub struct DbQueryResult {
 pub struct DbDeleteOption {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub database: String,
+    #[serde(skip_serializing_if = "DbScope::is_cache")]
+    pub scope: DbScope,
 }
 
 impl DbDeleteOption {
     pub fn new(database: impl Into<String>) -> Self {
         Self {
             database: database.into(),
+            scope: DbScope::Cache,
         }
+    }
+
+    pub fn scope(mut self, scope: DbScope) -> Self {
+        self.scope = scope;
+        self
     }
 }
 
@@ -162,6 +201,8 @@ pub struct DbDeleteResult {
 pub struct DbRenameOption {
     pub from: String,
     pub to: String,
+    #[serde(skip_serializing_if = "DbScope::is_cache")]
+    pub scope: DbScope,
 }
 
 impl DbRenameOption {
@@ -169,8 +210,172 @@ impl DbRenameOption {
         Self {
             from: from.into(),
             to: to.into(),
+            scope: DbScope::Cache,
         }
     }
+
+    pub fn scope(mut self, scope: DbScope) -> Self {
+        self.scope = scope;
+        self
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Plugin-private durable DataFolder files
+// ---------------------------------------------------------------------------
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ReadDataFileOption {
+    pub path: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+}
+
+impl ReadDataFileOption {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            binary: false,
+        }
+    }
+
+    pub fn binary(mut self, binary: bool) -> Self {
+        self.binary = binary;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ReadDataFileResult {
+    pub success: bool,
+    pub found: bool,
+    pub data: String,
+    pub data_base64: String,
+    pub path: String,
+    pub size: i64,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WriteDataFileOption {
+    pub path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub data: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub data_base64: String,
+}
+
+impl WriteDataFileOption {
+    pub fn text(path: impl Into<String>, data: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            data: data.into(),
+            data_base64: String::new(),
+        }
+    }
+
+    pub fn base64(path: impl Into<String>, data_base64: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            data: String::new(),
+            data_base64: data_base64.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WriteDataFileResult {
+    pub success: bool,
+    pub path: String,
+    pub size: i64,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct DeleteDataFileOption {
+    pub path: String,
+}
+
+impl DeleteDataFileOption {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self { path: path.into() }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct DeleteDataFileResult {
+    pub success: bool,
+    pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct DataFileEntry {
+    pub path: String,
+    pub size: i64,
+    pub mod_time_unix: i64,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListDataFilesOption {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub prefix: String,
+}
+
+impl ListDataFilesOption {
+    pub fn with_prefix(prefix: impl Into<String>) -> Self {
+        Self {
+            prefix: prefix.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListDataFilesResult {
+    pub success: bool,
+    pub root_path: String,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub files: Vec<DataFileEntry>,
+    pub truncated: bool,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct CopyFileToDataOption {
+    pub source_path: String,
+    pub dest_path: String,
+}
+
+impl CopyFileToDataOption {
+    pub fn new(source_path: impl Into<String>, dest_path: impl Into<String>) -> Self {
+        Self {
+            source_path: source_path.into(),
+            dest_path: dest_path.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct CopyFileToDataResult {
+    pub success: bool,
+    pub path: String,
+    pub size: i64,
+    pub err_msg: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

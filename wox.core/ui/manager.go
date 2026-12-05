@@ -153,6 +153,7 @@ func GetUIManager() *Manager {
 		managerInstance.themeWatchIgnored = util.NewHashMap[string, int64]()
 		logger = util.GetLogger()
 		plugin.SetProcessReviewPresenter(showProcessReview)
+		plugin.SetNetworkPermissionReviewPresenter(showNetworkPermissionReview)
 		plugin.SetWindowFactory(func(id string, option plugin.CreateWindowOption, emit func(plugin.WindowEvent), translate func(string) string) (plugin.WindowDriver, error) {
 			return pluginwindow.CreateWithWorkArea(id, option, emit, pluginWindowWorkArea, translate)
 		})

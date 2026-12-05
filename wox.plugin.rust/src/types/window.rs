@@ -243,3 +243,68 @@ pub struct WindowContentCommandOption {
     pub command: String,
     pub key: String,
 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WindowGetBoundsOption {}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WindowGetBoundsResult {
+    pub success: bool,
+    pub err_msg: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<WindowBounds>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore_bounds: Option<WindowBounds>,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WindowSaveFileOption {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub default_file_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub extension: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub content: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub content_base64: String,
+}
+
+impl WindowSaveFileOption {
+    pub fn new(
+        title: impl Into<String>,
+        default_file_name: impl Into<String>,
+        extension: impl Into<String>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            default_file_name: default_file_name.into(),
+            extension: extension.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn with_content(mut self, content: impl Into<String>) -> Self {
+        self.content = content.into();
+        self
+    }
+
+    pub fn with_content_base64(mut self, content_base64: impl Into<String>) -> Self {
+        self.content_base64 = content_base64.into();
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct WindowSaveFileResult {
+    pub success: bool,
+    pub err_msg: String,
+    pub path: String,
+    pub cancelled: bool,
+}

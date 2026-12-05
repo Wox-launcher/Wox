@@ -150,25 +150,6 @@ pub struct ListAlarmsResult {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct PlaySoundOption {
-    pub path: String,
-}
-
-impl PlaySoundOption {
-    pub fn new(path: impl Into<String>) -> Self {
-        Self { path: path.into() }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "PascalCase")]
-pub struct PlaySoundResult {
-    pub success: bool,
-    pub err_msg: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct AcquireKeepAliveOption {
     pub reason: String,

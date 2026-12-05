@@ -164,6 +164,18 @@ func (e StubAPI) HttpFetchBatch(ctx context.Context, option plugin.HttpFetchBatc
 	return plugin.HttpFetchBatchResult{}
 }
 
+func (e StubAPI) RequestNetworkPermission(ctx context.Context, option plugin.NetworkPermissionRequestOption) plugin.NetworkPermissionRequestResult {
+	return plugin.NetworkPermissionRequestResult{}
+}
+
+func (e StubAPI) ListNetworkPermissions(ctx context.Context, option plugin.ListNetworkPermissionsOption) plugin.ListNetworkPermissionsResult {
+	return plugin.ListNetworkPermissionsResult{}
+}
+
+func (e StubAPI) RevokeNetworkPermission(ctx context.Context, option plugin.RevokeNetworkPermissionOption) plugin.RevokeNetworkPermissionResult {
+	return plugin.RevokeNetworkPermissionResult{}
+}
+
 func (e StubAPI) OpenURL(ctx context.Context, option plugin.OpenURLOption) plugin.OpenURLResult {
 	return plugin.OpenURLResult{}
 }
@@ -227,6 +239,26 @@ func (e StubAPI) GetDataFolder(ctx context.Context, option plugin.GetDataFolderO
 	return plugin.GetDataFolderResult{Success: true}
 }
 
+func (e StubAPI) ReadDataFile(ctx context.Context, option plugin.ReadDataFileOption) plugin.ReadDataFileResult {
+	return plugin.ReadDataFileResult{}
+}
+
+func (e StubAPI) WriteDataFile(ctx context.Context, option plugin.WriteDataFileOption) plugin.WriteDataFileResult {
+	return plugin.WriteDataFileResult{}
+}
+
+func (e StubAPI) DeleteDataFile(ctx context.Context, option plugin.DeleteDataFileOption) plugin.DeleteDataFileResult {
+	return plugin.DeleteDataFileResult{}
+}
+
+func (e StubAPI) ListDataFiles(ctx context.Context, option plugin.ListDataFilesOption) plugin.ListDataFilesResult {
+	return plugin.ListDataFilesResult{}
+}
+
+func (e StubAPI) CopyFileToData(ctx context.Context, option plugin.CopyFileToDataOption) plugin.CopyFileToDataResult {
+	return plugin.CopyFileToDataResult{}
+}
+
 func (e StubAPI) MatchStrings(ctx context.Context, option plugin.MatchStringsOption) plugin.MatchStringsResult {
 	return plugin.MatchStringsResult{}
 }
@@ -258,8 +290,16 @@ func (StubAPI) ListAlarms(context.Context, plugin.ListAlarmsOption) plugin.ListA
 	return plugin.ListAlarmsResult{}
 }
 
-func (StubAPI) PlaySound(context.Context, plugin.PlaySoundOption) plugin.PlaySoundResult {
-	return plugin.PlaySoundResult{}
+func (StubAPI) PlayAudio(context.Context, plugin.PlayAudioOption) plugin.PlayAudioResult {
+	return plugin.PlayAudioResult{}
+}
+
+func (StubAPI) ControlAudio(context.Context, plugin.ControlAudioOption) plugin.ControlAudioResult {
+	return plugin.ControlAudioResult{}
+}
+
+func (StubAPI) GetAudioState(context.Context, plugin.GetAudioStateOption) plugin.GetAudioStateResult {
+	return plugin.GetAudioStateResult{}
 }
 
 func (StubAPI) ListDir(context.Context, plugin.ListDirOption) plugin.ListDirResult {

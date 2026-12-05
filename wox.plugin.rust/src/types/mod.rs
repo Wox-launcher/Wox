@@ -1,7 +1,10 @@
 pub mod alarm;
+pub mod audio;
 pub mod fs;
+pub mod hotkey;
 pub mod http;
 pub mod storage;
+pub mod tools;
 pub mod window;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,9 +20,12 @@ where
 }
 
 pub use alarm::*;
+pub use audio::*;
 pub use fs::*;
+pub use hotkey::*;
 pub use http::*;
 pub use storage::*;
+pub use tools::*;
 pub use window::*;
 
 pub type ContextData = HashMap<String, String>;
@@ -277,9 +283,34 @@ pub struct Selection {
 pub struct QueryHintElement {
     pub id: String,
     pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub value: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub placeholder: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
+}
+
+impl QueryHintElement {
+    pub fn text(id: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: "text".to_string(),
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn block(id: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: "block".to_string(),
+            value: value.into(),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -287,6 +318,12 @@ pub struct QueryHintElement {
 pub struct QueryHint {
     #[serde(deserialize_with = "deserialize_null_default")]
     pub elements: Vec<QueryHintElement>,
+}
+
+impl QueryHint {
+    pub fn new(elements: Vec<QueryHintElement>) -> Self {
+        Self { elements }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -593,6 +630,8 @@ pub struct QueryResponse {
     #[serde(deserialize_with = "deserialize_null_default")]
     pub refinements: Vec<QueryRefinement>,
     pub layout: QueryLayout,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin_preview: Option<WoxPreview>,
 }
 
 impl QueryResponse {
@@ -605,6 +644,11 @@ impl QueryResponse {
 
     pub fn with_layout(mut self, layout: QueryLayout) -> Self {
         self.layout = layout;
+        self
+    }
+
+    pub fn with_plugin_preview(mut self, preview: WoxPreview) -> Self {
+        self.plugin_preview = Some(preview);
         self
     }
 }
@@ -760,6 +804,8 @@ pub enum QueryRefinementType {
     MultiSelect,
     #[serde(rename = "toggle")]
     Toggle,
+    #[serde(rename = "sort")]
+    Sort,
     #[serde(other)]
     Unknown,
 }
@@ -770,6 +816,11 @@ pub struct QueryRefinementOption {
     pub value: String,
     pub title: String,
     pub icon: WoxImage,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub keywords: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
 }
 
 impl QueryRefinementOption {
@@ -779,6 +830,16 @@ impl QueryRefinementOption {
             title: title.into(),
             ..Default::default()
         }
+    }
+
+    pub fn with_keywords(mut self, keywords: Vec<String>) -> Self {
+        self.keywords = keywords;
+        self
+    }
+
+    pub fn with_count(mut self, count: i64) -> Self {
+        self.count = Some(count);
+        self
     }
 }
 
@@ -808,6 +869,48 @@ impl QueryRefinement {
             id: id.into(),
             title: title.into(),
             refinement_type: QueryRefinementType::SingleSelect,
+            options,
+            ..Default::default()
+        }
+    }
+
+    pub fn multi_select(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        options: Vec<QueryRefinementOption>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            refinement_type: QueryRefinementType::MultiSelect,
+            options,
+            ..Default::default()
+        }
+    }
+
+    pub fn toggle(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        options: Vec<QueryRefinementOption>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            refinement_type: QueryRefinementType::Toggle,
+            options,
+            ..Default::default()
+        }
+    }
+
+    pub fn sort(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        options: Vec<QueryRefinementOption>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            refinement_type: QueryRefinementType::Sort,
             options,
             ..Default::default()
         }
@@ -954,6 +1057,8 @@ pub struct WoxViewPreviewEvent {
 pub struct PlainQuery {
     pub query_id: String,
     pub query_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query_hint: Option<QueryHint>,
     pub query_text: String,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     #[serde(deserialize_with = "deserialize_null_default")]
@@ -972,8 +1077,81 @@ impl PlainQuery {
         }
     }
 
+    pub fn with_query_hint(mut self, hint: QueryHint) -> Self {
+        self.query_hint = Some(hint);
+        self
+    }
+
     pub fn with_context_data(mut self, data: ContextData) -> Self {
         self.context_data = data;
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AttentionActionType {
+    #[default]
+    #[serde(rename = "change_query")]
+    ChangeQuery,
+    #[serde(rename = "open_plugin_settings")]
+    OpenPluginSettings,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AttentionAction {
+    #[serde(rename = "type")]
+    pub action_type: AttentionActionType,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub query: String,
+}
+
+impl AttentionAction {
+    pub fn change_query(query: impl Into<String>) -> Self {
+        Self {
+            action_type: AttentionActionType::ChangeQuery,
+            query: query.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PushAttentionRequest {
+    pub key: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<WoxImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<AttentionAction>,
+}
+
+impl PushAttentionRequest {
+    pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    pub fn with_icon(mut self, icon: WoxImage) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn with_action(mut self, action: AttentionAction) -> Self {
+        self.action = Some(action);
         self
     }
 }
@@ -1125,4 +1303,51 @@ impl DeleteCacheOption {
 pub struct DeleteCacheResult {
     pub success: bool,
     pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UpdatePluginPreviewOption {
+    pub preview: WoxPreview,
+}
+
+impl UpdatePluginPreviewOption {
+    pub fn new(preview: WoxPreview) -> Self {
+        Self { preview }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UpdatePluginPreviewResult {
+    pub success: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UpdatePluginPreviewDataOption {
+    #[serde(rename = "WoxViewID")]
+    pub wox_view_id: String,
+    pub wox_view_node_key: String,
+    pub wox_view_data: serde_json::Value,
+}
+
+impl UpdatePluginPreviewDataOption {
+    pub fn new(
+        wox_view_id: impl Into<String>,
+        wox_view_node_key: impl Into<String>,
+        wox_view_data: serde_json::Value,
+    ) -> Self {
+        Self {
+            wox_view_id: wox_view_id.into(),
+            wox_view_node_key: wox_view_node_key.into(),
+            wox_view_data,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UpdatePluginPreviewDataResult {
+    pub success: bool,
 }

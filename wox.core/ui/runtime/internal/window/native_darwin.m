@@ -40,6 +40,7 @@ extern void woxGoDarwinFrame(uintptr_t context, float width, float height, int32
 extern void woxGoDarwinFrameSync(uintptr_t context, float width, float height, int32_t pixel_width, int32_t pixel_height, float scale, int32_t transactional);
 extern void woxGoDarwinPresentationDiagnostic(uintptr_t context, uint64_t frame_id, uint8_t event, uint8_t renderer_kind, uint64_t sequence, uint64_t generation, uint64_t current_generation);
 extern void woxGoDarwinWindowDiagnostic(const char *detail);
+extern void woxGoDarwinBeforeFocus(uintptr_t context);
 extern void woxGoDarwinFocus(uintptr_t context, uint64_t epoch, int32_t active);
 extern int32_t woxGoDarwinKey(uintptr_t context, const char *key, uint8_t modifiers, int32_t down, int32_t repeat, int32_t composing);
 extern void woxGoDarwinWebViewEscapeDiagnostic(uintptr_t context, const char *detail);
@@ -289,6 +290,12 @@ static const CGFloat wox_window_corner_radius = 14.0;
 static CGFloat desktop_top(void);
 static void update_darwin_activation_policy(void);
 
+// is_current_darwin_application compares process identities rather than NSRunningApplication
+// instance pointers, which differ between currentApplication and frontmostApplication.
+static bool is_current_darwin_application(NSRunningApplication *app) {
+  return app != nil && app.processIdentifier == NSRunningApplication.currentApplication.processIdentifier;
+}
+
 // save_previous_active_app_if_needed keeps the app-level focus target used by the legacy Flutter launcher.
 static void save_previous_active_app_if_needed(WoxDarwinWindow *window) {
   if (window == NULL) {
@@ -296,8 +303,7 @@ static void save_previous_active_app_if_needed(WoxDarwinWindow *window) {
   }
 
   NSRunningApplication *front_app = [[NSWorkspace sharedWorkspace] frontmostApplication];
-  NSRunningApplication *current_app = [NSRunningApplication currentApplication];
-  if (front_app == nil || front_app == current_app || front_app.isTerminated) {
+  if (front_app == nil || is_current_darwin_application(front_app) || front_app.isTerminated) {
     return;
   }
 
@@ -327,9 +333,9 @@ static void restore_previous_active_app(WoxDarwinWindow *window, BOOL was_wox_fr
     dispatch_async(dispatch_get_main_queue(), ^{
       // A new Wox window may become key in the same AppKit turn. Restoring
       // immediately would steal focus back and close that window on blur.
-      NSRunningApplication *current_app = [NSRunningApplication currentApplication];
-      if (NSApp.keyWindow == nil && previous_app != nil && previous_app != current_app && !previous_app.isTerminated) {
+      if (NSApp.keyWindow == nil && previous_app != nil && !is_current_darwin_application(previous_app) && !previous_app.isTerminated) {
         if (@available(macOS 14.0, *)) {
+          [NSApp yieldActivationToApplication:previous_app];
           [previous_app activateWithOptions:0];
         } else {
 #pragma clang diagnostic push
@@ -2775,6 +2781,9 @@ static void focus_darwin_window(WoxDarwinWindow *window, bool activate_app) {
   if (activate_app && !(window->focus_without_activation && IsSecureEventInputEnabled())) {
     [NSApp activateIgnoringOtherApps:YES];
   }
+  if (activate_app && !window->closed && window->context != 0 && !IsSecureEventInputEnabled()) {
+    woxGoDarwinBeforeFocus(window->context);
+  }
   [window->window makeKeyAndOrderFront:nil];
   [window->window makeFirstResponder:window->view];
 }
@@ -2850,7 +2859,7 @@ int32_t wox_darwin_window_hide(WoxDarwinWindow *window) {
     }
     // AppKit may report a key panel as active even while another app is frontmost.
     BOOL was_wox_frontmost = (!window->focus_without_activation && NSApp.isActive) ||
-                             NSWorkspace.sharedWorkspace.frontmostApplication == NSRunningApplication.currentApplication;
+                             is_current_darwin_application(NSWorkspace.sharedWorkspace.frontmostApplication);
     emit_focus(window, false);
     if (!window->closed) {
       stop_darwin_display_link(window);
@@ -3879,14 +3888,24 @@ int32_t wox_darwin_window_set_text_input_state(WoxDarwinWindow *window, int32_t 
       result = -1;
       return;
     }
-    window->input_enabled = enabled != 0;
-    window->input_cursor_rect = NSMakeRect(x, y, fmaxf(width, 1.0f), fmaxf(height, 1.0f));
+    bool next_enabled = enabled != 0;
+    NSRect next_rect = NSMakeRect(x, y, fmaxf(width, 1.0f), fmaxf(height, 1.0f));
+    bool enabled_changed = window->input_enabled != next_enabled;
+    bool rect_changed = !NSEqualRects(window->input_cursor_rect, next_rect);
+    window->input_enabled = next_enabled;
+    window->input_cursor_rect = next_rect;
+
+    BOOL has_marked_text = [window->view hasMarkedText];
     if (!window->input_enabled) {
-      [window->view unmarkText];
-    } else if (window->window.isKeyWindow) {
+      if (enabled_changed || has_marked_text) {
+        [window->view unmarkText];
+      }
+    } else if (window->window.isKeyWindow && window->window.firstResponder != window->view) {
       [window->window makeFirstResponder:window->view];
     }
-    [[window->view inputContext] invalidateCharacterCoordinates];
+    if (enabled_changed || (rect_changed && has_marked_text)) {
+      [[window->view inputContext] invalidateCharacterCoordinates];
+    }
   });
   return result;
 }

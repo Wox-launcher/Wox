@@ -312,6 +312,11 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 		built := make([]woxwidget.Widget, 0, len(definitions))
 		for index, definition := range definitions {
 			formIndex := firstIndex + index
+			if definition.Value.Key == "wox.lifecycle.scheduled" && plugin.Process != nil && plugin.Process.IntervalSeconds > 0 {
+				definition.Value.Suffix = woxplugin.FormatScheduleInterval(plugin.Process.IntervalSeconds, func(key string) string {
+					return c.language.translate("i18n:" + key)
+				})
+			}
 			if hasGlobalTrigger && definition.Value.Key == "wox.lifecycle.background" && plugin.Process != nil && plugin.Process.Mode != woxplugin.LifecycleBackground {
 				// Keyword edits are unsaved form state, so keep the process help in sync with them.
 				definition.Value.Tooltip = "i18n:ui_plugin_process_keep_resident_global_tooltip"
@@ -703,7 +708,9 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 		props.Description = plugin.Description
 	case "privacy":
 		props.Header = c.language.translate("i18n:ui_plugin_tab_privacy")
-		props.Items = pluginPrivacyItems(c.language, plugin)
+		props.Items = pluginPrivacyItemsWithActions(c.language, plugin, func(host string) {
+			c.revokePluginNetworkHost(plugin.ID, host)
+		})
 		if len(props.Items) == 0 {
 			props.EmptyTitle = c.language.translate("i18n:ui_plugin_no_data_access")
 			props.EmptyDescription = c.language.translate("i18n:ui_plugin_no_data_access_subtitle")
@@ -713,6 +720,10 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 }
 
 func pluginPrivacyItems(language *languageCatalog, plugin pluginSettingsPlugin) []launcherview.PluginMetadataItem {
+	return pluginPrivacyItemsWithActions(language, plugin, nil)
+}
+
+func pluginPrivacyItemsWithActions(language *languageCatalog, plugin pluginSettingsPlugin, onRevokeNetworkHost func(string)) []launcherview.PluginMetadataItem {
 	var items []launcherview.PluginMetadataItem
 	isWasm := strings.EqualFold(plugin.Runtime, "wasm")
 	if isWasm {
@@ -721,24 +732,55 @@ func pluginPrivacyItems(language *languageCatalog, plugin pluginSettingsPlugin) 
 			Description: language.translate("i18n:ui_plugin_privacy_sandboxed_desc"),
 		})
 	}
-	if plugin.Permissions != nil && len(plugin.Permissions.Network) > 0 {
+	hasDeclaredNetwork := plugin.Permissions != nil && len(plugin.Permissions.Network) > 0
+	allowsCustomNetwork := plugin.Permissions != nil && plugin.Permissions.AllowCustomNetwork
+	if hasDeclaredNetwork {
 		items = append(items, launcherview.PluginMetadataItem{
 			Title:       language.translate("i18n:ui_plugin_privacy_network"),
 			Description: language.translate("i18n:ui_plugin_privacy_network_desc"),
 			Entries:     slices.Clone(plugin.Permissions.Network),
 		})
-	} else if isWasm {
+	} else if isWasm && !allowsCustomNetwork {
 		items = append(items, launcherview.PluginMetadataItem{
 			Title:       language.translate("i18n:ui_plugin_privacy_network"),
 			Description: language.translate("i18n:ui_plugin_privacy_network_none_desc"),
 		})
 	}
+	if allowsCustomNetwork {
+		customItem := launcherview.PluginMetadataItem{
+			Title: language.translate("i18n:ui_plugin_privacy_custom_network"),
+		}
+		if len(plugin.GrantedNetworkHosts) > 0 {
+			customItem.Description = language.translate("i18n:ui_plugin_privacy_custom_network_desc")
+			revokeLabel := language.translate("i18n:ui_plugin_privacy_revoke")
+			for _, host := range plugin.GrantedNetworkHosts {
+				h := host
+				var onAction func()
+				if onRevokeNetworkHost != nil {
+					onAction = func() { onRevokeNetworkHost(h) }
+				}
+				customItem.ActionEntries = append(customItem.ActionEntries, launcherview.PluginMetadataActionEntry{
+					ID:          "plugin-privacy-revoke-network-" + h,
+					Label:       h,
+					ActionLabel: revokeLabel,
+					OnAction:    onAction,
+				})
+			}
+		} else {
+			customItem.Description = language.translate("i18n:ui_plugin_privacy_custom_network_empty_desc")
+		}
+		items = append(items, customItem)
+	}
 	accesses := pluginPrivacyAccessesWithPermissions(plugin.Features, plugin.Permissions)
 	for _, access := range accesses {
-		items = append(items, launcherview.PluginMetadataItem{
+		item := launcherview.PluginMetadataItem{
 			Title:       pluginPrivacyTitle(language, access),
 			Description: pluginPrivacyDescription(language, access),
-		})
+		}
+		if access == "cap:filesystem_read" && len(plugin.AuthorizedDirectories) > 0 {
+			item.Entries = slices.Clone(plugin.AuthorizedDirectories)
+		}
+		items = append(items, item)
 	}
 	return items
 }
@@ -778,14 +820,14 @@ func pluginPrivacyAccessesWithPermissions(features []pluginFeature, permissions 
 				string(woxplugin.PluginCapabilityPluginTools),
 				string(woxplugin.PluginCapabilityOpenURL),
 				string(woxplugin.PluginCapabilityAlarm),
-				string(woxplugin.PluginCapabilitySound),
+				string(woxplugin.PluginCapabilityAudio),
 				string(woxplugin.PluginCapabilityFilesystemRead),
 				string(woxplugin.PluginCapabilityOpenFolder):
 				accessSet["cap:"+strings.ToLower(strings.TrimSpace(string(cap)))] = true
 			}
 		}
 	}
-	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm", "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:alarm", "cap:sound", "cap:filesystem_read", "cap:open_folder"}
+	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm", "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder"}
 	accesses := make([]string, 0, len(accessSet))
 	for _, access := range order {
 		if accessSet[access] {
@@ -819,7 +861,7 @@ func pluginPrivacyDescription(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url_desc")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm_desc")
-	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:sound", "cap:filesystem_read", "cap:open_folder":
+	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder":
 		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:") + "_desc")
 	default:
 		return ""
@@ -844,7 +886,7 @@ func pluginPrivacyTitle(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm")
-	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:sound", "cap:filesystem_read", "cap:open_folder":
+	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder":
 		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:"))
 	default:
 		return access

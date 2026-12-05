@@ -459,8 +459,6 @@ func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginMan
 	// both may try to unload/reload the same runtime host, write to overlapping
 	// directories, or toggle loading state concurrently — producing the
 	// "loading number alternate abnormally" symptom reported in issue #4401.
-	s.installMu.Lock()
-	defer s.installMu.Unlock()
 
 	if !IsSupportedRuntime(string(manifest.Runtime)) {
 		return fmt.Errorf("plugin runtime %s is not available", manifest.Runtime)
@@ -485,6 +483,10 @@ func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginMan
 		return classifyErr
 	}
 
+	if err := s.lockReviewedInstall(ctx, manifest); err != nil {
+		return err
+	}
+	defer s.installMu.Unlock()
 	if err := ensureStorePluginRuntimeReady(ctx, manifest); err != nil {
 		logger.Error(ctx, fmt.Sprintf("plugin runtime preparation failed: %s", diagnostic.ErrorKind(err)))
 		return fmt.Errorf("failed to prepare %s runtime for plugin %s(%s): %w", manifest.Runtime, manifest.GetName(ctx), manifest.Version, err)
@@ -589,9 +591,6 @@ func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath strin
 	}
 	// Serialize local installs with remote installs and uninstalls for the same
 	// reasons as InstallWithProgress (issue #4401).
-	s.installMu.Lock()
-	defer s.installMu.Unlock()
-
 	pluginMetadata, err := s.ParsePluginManifestFromLocal(ctx, filePath)
 	if err != nil {
 		return err
@@ -604,12 +603,17 @@ func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath strin
 		return err
 	}
 
+	effective := pluginMetadata.effectivePermissions()
+	manifest := StorePluginManifest{Id: pluginMetadata.Id, Name: pluginMetadata.GetName(ctx), Version: pluginMetadata.Version, Runtime: ConvertToRuntime(pluginMetadata.Runtime), Permissions: &effective}
+	if err := s.lockReviewedInstall(ctx, manifest); err != nil {
+		return err
+	}
+	defer s.installMu.Unlock()
 	if err := GetPluginManager().EnsureHostStarted(ctx, ConvertToRuntime(pluginMetadata.Runtime)); err != nil {
 		logger.Error(ctx, fmt.Sprintf("local plugin runtime preparation failed: %s", diagnostic.ErrorKind(err)))
 		return fmt.Errorf("failed to prepare %s runtime for local plugin %s(%s): %w", pluginMetadata.Runtime, pluginMetadata.GetName(ctx), pluginMetadata.Version, err)
 	}
 
-	manifest := StorePluginManifest{Id: pluginMetadata.Id, Version: pluginMetadata.Version, Runtime: ConvertToRuntime(pluginMetadata.Runtime)}
 	old := GetPluginManager().GetPluginInstanceById(pluginMetadata.Id)
 	if err := s.installStagedArtifact(ctx, old, manifest, PluginArtifactPackage, filePath, progressCallback); err != nil {
 		return err

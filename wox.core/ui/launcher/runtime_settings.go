@@ -266,15 +266,10 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 			statusCode = "disabled"
 			statusLabel = c.language.translate("i18n:ui_disabled")
 		}
-		memory, cpu, pid := "—", "—", "—"
+		memory, cpu := "—", "—"
 		if running {
 			memory = fmt.Sprintf("%.1f MB", float64(s.MemoryBytes)/(1<<20))
 			cpu = fmt.Sprintf("%.1f%%", s.CPUPercent)
-			if s.PID > 0 {
-				pid = fmt.Sprintf("%d", s.PID)
-			} else if strings.EqualFold(item.Runtime, string(woxplugin.PLUGIN_RUNTIME_WASM)) {
-				pid = "WASM"
-			}
 		}
 		var memoryTooltipParts []string
 		if s.PeakBytes > 0 {
@@ -314,7 +309,6 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 			Memory:           memory,
 			MemoryTooltip:    memoryTooltip,
 			CPU:              cpu,
-			PID:              pid,
 			CanStop:          !busy && !item.Disabled && running,
 			CanRestart:       !busy && !item.Disabled && !offline,
 			ShowOnDemand:     showOnDemand,
@@ -373,7 +367,6 @@ func (c *runtimeSettingsController) pluginProcessesLabels() launcherview.PluginP
 		ColStatus:       c.language.translate("i18n:ui_runtime_processes_col_status"),
 		ColMemory:       c.language.translate("i18n:ui_runtime_processes_col_memory"),
 		ColCPU:          c.language.translate("i18n:ui_runtime_processes_col_cpu"),
-		ColPID:          c.language.translate("i18n:ui_runtime_processes_col_pid"),
 		ColActions:      c.language.translate("i18n:ui_runtime_processes_col_actions"),
 		Stop:            c.language.translate("i18n:ui_plugin_process_stop"),
 		Restart:         c.language.translate("i18n:ui_plugin_process_restart"),

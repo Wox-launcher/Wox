@@ -20,6 +20,11 @@ type Instance struct {
 	imageMu          sync.RWMutex
 	imageCacheClosed bool
 
+	networkGrantsMu     sync.Mutex
+	networkGrantsLoaded bool
+	networkGrants       []string
+	networkGrantsStore  *setting.WoxSettingStore
+
 	Plugin                 Plugin                 // plugin implementation
 	API                    API                    // APIs exposed to plugin
 	Metadata               Metadata               // metadata parsed from plugin.json
@@ -81,6 +86,32 @@ func (i *Instance) Callbacks() RuntimeCallbacks {
 	i.callbacksMu.RLock()
 	defer i.callbacksMu.RUnlock()
 	return i.RuntimeCallbacks
+}
+
+func (i *Instance) clearEventSubscriptions() {
+	i.callbacksMu.Lock()
+	i.RuntimeCallbacks = RuntimeCallbacks{}
+	i.callbacksMu.Unlock()
+}
+
+// ResetRuntimeSubscriptions lets an embedded host replace its guest's listeners before replaying Init.
+func (a *APIImpl) ResetRuntimeSubscriptions(ctx context.Context) {
+	GetPluginManager().lifecycle.clearGuestRegistrations(a.pluginInstance)
+	a.hotkeyMu.Lock()
+	defer a.hotkeyMu.Unlock()
+	sub := a.hotkeys
+	if sub == nil {
+		return
+	}
+	if sub.managed {
+		// The native wake-up binding belongs to the installed plugin, across guest lifetimes.
+		sub.mu.Lock()
+		sub.runtimeCallback = nil
+		sub.mu.Unlock()
+		return
+	}
+	a.stopHotkeysLocked(ctx)
+	a.hotkeysStopped = false
 }
 
 // Implementation returns a single generation's interface while a managed host may be stopped concurrently.

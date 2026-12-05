@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -252,8 +253,40 @@ func TestOpenURLCapability(t *testing.T) {
 	denied := NewAPI(sandboxedInstance("open-url-test", nil))
 	assert.Contains(t, denied.OpenURL(ctx, OpenURLOption{URL: "https://unsplash.com"}).ErrMsg, "permission denied")
 
-	// With open_url -> blocks non-http(s) schemes
+	// With open_url -> blocks non-http(s)/mailto schemes and empty mailto
 	openAPI := NewAPI(sandboxedInstance("open-url-test", nil, PluginCapabilityOpenURL))
 	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "file:///etc/passwd"}).ErrMsg, "invalid url")
 	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "javascript:alert(1)"}).ErrMsg, "invalid url")
+	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "mailto:"}).ErrMsg, "invalid url")
+}
+
+func TestHttpFetchBatchBoundsRequestsAndRetainedBytes(t *testing.T) {
+	data := strings.Repeat("z", 1<<20)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, data) }))
+	defer server.Close()
+	api, _ := newFetchAPI(t, hostPort(t, server))
+	oversized := HttpFetchBatchOption{Requests: make([]HttpFetchOption, httpFetchMaxBatchRequests+1)}
+	encoded, err := json.Marshal(oversized)
+	require.NoError(t, err)
+	var decoded HttpFetchBatchOption
+	require.Error(t, json.Unmarshal(encoded, &decoded))
+	require.False(t, api.HttpFetchBatch(t.Context(), oversized).Success)
+	requests := make([]HttpFetchOption, 18)
+	for i := range requests {
+		requests[i] = HttpFetchOption{URL: server.URL, ResponseBinary: true}
+	}
+	batch := api.HttpFetchBatch(t.Context(), HttpFetchBatchOption{Requests: requests})
+	require.Len(t, batch.Results, len(requests))
+	var retained, failed int
+	for _, res := range batch.Results {
+		if res.Success {
+			retained += len(res.BodyBase64)
+		} else {
+			require.Equal(t, HttpFetchErrorResponseTooLarge, res.ErrCode)
+			failed++
+		}
+	}
+	require.Positive(t, failed)
+	require.Positive(t, retained)
+	require.LessOrEqual(t, retained, httpFetchBatchBudgetBytes)
 }

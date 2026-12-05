@@ -143,6 +143,19 @@ func validateArtifactMetadataMatchesManifest(metadata Metadata, manifest StorePl
 	if metadataErr != nil || manifestErr != nil || !metadataVersion.Equal(manifestVersion) {
 		return fmt.Errorf("plugin metadata Version %s does not match store manifest Version %s", metadata.Version, manifest.Version)
 	}
+	if ConvertToRuntime(metadata.Runtime) == PLUGIN_RUNTIME_WASM {
+		if err := metadata.ValidatePermissions(); err != nil {
+			return err
+		}
+		var catalog MetadataPermissions
+		if manifest.Permissions != nil {
+			catalog = *manifest.Permissions
+		}
+		actual := metadata.effectivePermissions()
+		if !addedPermissions(catalog, actual).empty() || !addedPermissions(actual, catalog).empty() {
+			return fmt.Errorf("plugin permissions differ from the reviewed store manifest")
+		}
+	}
 	return nil
 }
 

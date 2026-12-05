@@ -2,6 +2,7 @@
 #import "../../../util/window/file_dialog_detect_darwin.h"
 #import <ctype.h>
 #include <stdint.h>
+#include <unistd.h>
 
 extern void fileExplorerActivatedCallbackCGO(int pid, int isFileDialog, uintptr_t windowId, int x, int y, int w, int h);
 extern void fileExplorerDeactivatedCallbackCGO(void);
@@ -666,6 +667,17 @@ static void activateIfNeeded(pid_t pid, MonitorContextState state, int x, int y,
     fileExplorerActivatedCallbackCGO((int)pid, state == MonitorContextStateDialog ? 1 : 0, 0, x, y, w, h);
 }
 
+static BOOL isOwnNonDialogWindowFocused(pid_t frontmostPid) {
+    if ([NSThread isMainThread] && NSApp != nil) {
+        NSWindow *keyWindow = [NSApp keyWindow];
+        if (keyWindow != nil) {
+            return !([keyWindow isKindOfClass:[NSOpenPanel class]] ||
+                     [keyWindow isKindOfClass:[NSSavePanel class]]);
+        }
+    }
+    return frontmostPid == getpid();
+}
+
 static void evaluateFrontmostApplicationState() {
     NSRunningApplication *activeApp = [[NSWorkspace sharedWorkspace] frontmostApplication];
     if (!activeApp) {
@@ -675,6 +687,10 @@ static void evaluateFrontmostApplicationState() {
 
     pid_t pid = [activeApp processIdentifier];
     if (pid <= 0) {
+        deactivateIfNeeded();
+        return;
+    }
+    if (isOwnNonDialogWindowFocused(pid)) {
         deactivateIfNeeded();
         return;
     }
@@ -784,6 +800,10 @@ static void syncFrontmostWindowObserver() {
     }
 
     pid_t pid = [activeApp processIdentifier];
+    if (isOwnNonDialogWindowFocused(pid)) {
+        stopFrontmostWindowObserver();
+        return;
+    }
     startFrontmostWindowObserver(pid);
 }
 

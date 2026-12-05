@@ -55,8 +55,11 @@ func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Icon: item.Icon,
 			ScreenshotURLs: append([]string(nil), item.ScreenshotUrls...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...),
 			Commands: append([]plugin.MetadataCommand(nil), item.Commands...), SupportedOS: append([]string(nil), item.SupportedOS...),
-			Features: append([]plugin.MetadataFeature(nil), item.Features...), Permissions: item.Permissions, Glances: append([]plugin.MetadataGlance(nil), item.Glances...),
-			IsSystem: item.IsSystem, IsDev: item.IsDev, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
+			Features: append([]plugin.MetadataFeature(nil), item.Features...), Permissions: item.Permissions,
+			GrantedNetworkHosts:   append([]string(nil), item.GrantedNetworkHosts...),
+			AuthorizedDirectories: append([]string(nil), item.AuthorizedDirectories...),
+			Glances:               append([]plugin.MetadataGlance(nil), item.Glances...),
+			IsSystem:              item.IsSystem, IsDev: item.IsDev, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			Store:     item.Store,
 			StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,
 			SettingDefinitions: item.SettingDefinitions,
@@ -132,6 +135,13 @@ func (s *CoreServices) ExecutePluginSettingAction(ctx context.Context, sessionID
 		return fmt.Errorf("plugin %q does not support setting actions", pluginID)
 	}
 	return handler.HandleSettingAction(ctx, actionID)
+}
+
+// RevokePluginNetworkHost removes one user-approved custom network host from the plugin's ledger.
+func (s *CoreServices) RevokePluginNetworkHost(ctx context.Context, sessionID string, pluginID string, host string) error {
+	ctx = uiServiceContext(ctx, sessionID)
+	_, err := plugin.GetPluginManager().RevokeNetworkHosts(ctx, pluginID, []string{host})
+	return err
 }
 
 // UpdatePluginSettings persists a deterministic batch of changes for one installed plugin.

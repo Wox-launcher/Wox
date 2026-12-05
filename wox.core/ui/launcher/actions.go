@@ -295,7 +295,7 @@ func unifiedActionPanelEntriesWithHide(results []queryResult, selected int, mess
 // actionPanelDisplayItems keeps plugin and local/toolbar actions above system actions
 // and separates their sources only when browsing without a search filter.
 func actionPanelDisplayItems(entries []actionPanelEntry, indices []int, searching bool, makeItem func(int, actionPanelEntry) launcherview.ActionItem) []launcherview.ActionItem {
-	hasPrimary, hasSystem := false, false
+	hasNative, hasPrimary, hasSystem := false, false, false
 	groups := actionPanelGroupIndices(entries)
 	for _, index := range indices {
 		if index < 0 || index >= len(entries) {
@@ -308,10 +308,13 @@ func actionPanelDisplayItems(entries []actionPanelEntry, indices []int, searchin
 			hasSystem = true
 		} else {
 			hasPrimary = true
+			if !entries[index].IsInjectedAction {
+				hasNative = true
+			}
 		}
 	}
 	items := make([]launcherview.ActionItem, 0, len(indices)+2)
-	insertedPluginHeader := false
+	insertedPluginDivider := false
 	insertedDivider := false
 	lastHeader := -1
 	for _, index := range indices {
@@ -326,10 +329,9 @@ func actionPanelDisplayItems(entries []actionPanelEntry, indices []int, searchin
 			items = append(items, actionPanelGroupHeaderItem(entries[headerIndex], headerIndex, makeItem))
 			lastHeader = headerIndex
 		}
-		if !searching && entry.IsInjectedAction && !insertedPluginHeader {
-			header := actionPanelEntry{ID: "injected-plugin-actions", Name: "i18n:ui_action_panel_group_plugin_actions", IsGroupHeader: true}
-			items = append(items, actionPanelGroupHeaderItem(header, index, makeItem))
-			insertedPluginHeader = true
+		if !searching && hasNative && entry.IsInjectedAction && !insertedPluginDivider {
+			items = append(items, launcherview.ActionItem{Kind: launcherview.ActionItemKindSeparator})
+			insertedPluginDivider = true
 		}
 		if !searching && hasPrimary && hasSystem && entry.IsSystemAction && !insertedDivider {
 			items = append(items, launcherview.ActionItem{Kind: launcherview.ActionItemKindSeparator})

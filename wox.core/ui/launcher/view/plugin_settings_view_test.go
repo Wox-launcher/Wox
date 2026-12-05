@@ -1440,3 +1440,32 @@ func TestPluginWasmGreenShieldInListAndDetail(t *testing.T) {
 		t.Fatalf("detail sandboxed image = %+v, want 16x16 shield", detailShieldImg)
 	}
 }
+
+func TestPluginMetadataRowRendersActionEntries(t *testing.T) {
+	clicked := false
+	row := pluginMetadataRow(PluginMetadataItem{
+		Title:       "Custom network domains",
+		Description: "User-approved domains:",
+		ActionEntries: []PluginMetadataActionEntry{
+			{ID: "revoke-blog", Label: "blog.example.com", ActionLabel: "Revoke", OnAction: func() { clicked = true }},
+		},
+	}, 360, woxcomponent.ControlTheme{}).(woxwidget.Container)
+	content := row.Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	if len(content.Children) != 3 {
+		t.Fatalf("metadata content children = %d, want 3", len(content.Children))
+	}
+	box := content.Children[2].(woxwidget.Container).Child.(woxwidget.Flex)
+	if len(box.Children) != 1 {
+		t.Fatalf("action entries count = %d, want 1", len(box.Children))
+	}
+	entryRow := box.Children[0].(woxwidget.Flex)
+	label := entryRow.Children[0].(woxwidget.Expanded).Child.(woxwidget.TextBlock)
+	if label.Value != "blog.example.com" {
+		t.Fatalf("entry label = %q, want blog.example.com", label.Value)
+	}
+	btn := entryRow.Children[1].(woxwidget.Semantics)
+	if btn.Label != "Revoke" || btn.AutomationID != "revoke-blog" {
+		t.Fatalf("action button = %+v, want Revoke", btn)
+	}
+	_ = clicked
+}

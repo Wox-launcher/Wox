@@ -216,6 +216,16 @@ func (m *Manager) invokeResultAction(ctx context.Context, reg *registeredResultA
 	owner.pluginToolsMu.Unlock()
 	defer done()
 	subject.Payload = subject.Payload.clone()
+	var transient []string
+	if subject.Payload.Path != "" {
+		transient = append(transient, subject.Payload.Path)
+	}
+	if len(subject.Payload.Paths) > 0 {
+		transient = append(transient, subject.Payload.Paths...)
+	}
+	if len(transient) > 0 {
+		c = WithTransientReadPaths(c, transient)
+	}
 	setting.CurrentWoxSetting().RecordInjectedActionUsage(c, subject.Source.PluginId, owner.Metadata.Id, reg.Action.Id)
 	if reg.Action.Type == QueryResultActionTypeForm {
 		reg.OnSubmit(c, ResultFormActionContext{subject.Payload, subject.Source, values})

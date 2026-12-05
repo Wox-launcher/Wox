@@ -3,23 +3,38 @@ use crate::callback;
 use crate::types::{
     AcquireKeepAliveOption, AcquireKeepAliveResult, ActionContext, CancelDownloadOption,
     CancelDownloadResult, ClearAlarmOption, ClearAlarmResult, ClearAllAlarmsOption,
-    ClearAllAlarmsResult, CloseArchiveOption, CloseArchiveResult, CopyParams, CreateAlarmOption,
-    CreateAlarmResult, CreateWindowOption, CreateWindowResult, DbDeleteOption, DbDeleteResult,
-    DbExecOption, DbExecResult, DbQueryOption, DbQueryResult, DbRenameOption, DbRenameResult,
-    DeleteCacheOption, DeleteCacheResult, DeleteDownloadCacheOption, DeleteDownloadCacheResult,
-    DownloadStatus, FormActionContext, GetAlarmOption, GetAlarmResult, GetDownloadStatusOption,
-    GetDownloadStatusResult, GetThemeColorsResult,
-    HttpFetchBatchOption, HttpFetchBatchResult, HttpFetchOption, HttpFetchResult, ListAlarmsOption,
-    ListAlarmsResult, ListDirOption, ListDirResult, LogLevel, MRUData, OpenArchiveOption,
+    ClearAllAlarmsResult, CloseArchiveOption, CloseArchiveResult, ControlAudioOption,
+    ControlAudioResult, CopyFileToDataOption, CopyFileToDataResult, CopyParams, CreateAlarmOption,
+    CreateAlarmResult, CreateWindowOption, CreateWindowResult, DataFileEntry, DbDeleteOption,
+    DbDeleteResult, DbExecOption, DbExecResult, DbQueryOption, DbQueryResult, DbRenameOption,
+    DbRenameResult, DeleteCacheOption, DeleteCacheResult, DeleteDataFileOption,
+    DeleteDataFileResult, DeleteDownloadCacheOption, DeleteDownloadCacheResult, DownloadStatus,
+    FormActionContext, GetAlarmOption, GetAlarmResult, GetAudioStateOption, GetAudioStateResult,
+    GetDownloadStatusOption, GetDownloadStatusResult, GetThemeColorsResult, OnHotkeyOption, OnHotkeyResult, HttpFetchBatchOption,
+    HttpFetchBatchResult, HttpFetchOption, HttpFetchResult, ListAlarmsOption, ListAlarmsResult,
+    ListDataFilesOption, ListDataFilesResult, ListDirOption, ListDirResult,
+    ListNetworkPermissionsOption, ListNetworkPermissionsResult, ListSettingsOption,
+    ListSettingsResult, LogLevel, MRUData, MatchStringsOption, MatchStringsResult,
+    NetworkPermissionRequestOption, NetworkPermissionRequestResult, OpenArchiveOption,
     OpenArchiveResult, OpenFolderOption, OpenFolderResult, OpenUrlOption, OpenUrlResult,
-    PlainQuery, PlaySoundOption, PlaySoundResult, QueryResult, QueryResultAction, ReadCacheOption,
-    ReadCacheResult, ReadFileOption, ReadFileResult, ReadNextArchiveEntryOption,
-    ReadNextArchiveEntryResult, RefreshQueryParam, ReleaseKeepAliveOption, ReleaseKeepAliveResult,
-    SetSettingOption, SetSettingResult, ShowToastMsgOption, ShowToastMsgResult,
-    StartDownloadOption, StartDownloadResult, StatPathOption, StatPathResult, ToolbarMsg,
-    UpdatableResult, WindowCloseOption, WindowContentCommandOption, WindowContentSetOption,
-    WindowContentUpdateOption, WindowEvent, WindowHideOption, WindowResult, WindowSetOptionsOption,
-    WindowShowOption, WoxPreview, WoxViewPreviewEvent, WriteCacheOption, WriteCacheResult,
+    PlainQuery, PlayAudioOption, PlayAudioResult, PluginToolDescriptor, PluginToolError,
+    PushAttentionRequest, QueryResult, QueryResultAction, ReadCacheOption, ReadCacheResult,
+    ReadDataFileOption,
+    ReadDataFileResult, ReadFileOption, ReadFileResult, ReadNextArchiveEntryOption,
+    ReadNextArchiveEntryResult, RefreshQueryParam, RegisterPluginToolResult,
+    RegisterResultActionResult, ReleaseKeepAliveOption, ReleaseKeepAliveResult,
+    ResultActionDescriptor, RevokeNetworkPermissionOption, RevokeNetworkPermissionResult,
+    SetSettingOption, SetSettingResult, SetSettingsOption, SetSettingsResult, ShowToastMsgOption,
+    ShowToastMsgResult, StartDownloadOption, StartDownloadResult, StatPathOption, StatPathResult,
+    ToolbarMsg, UnregisterPluginToolOption, UnregisterPluginToolResult,
+    UnregisterResultActionOption, UnregisterResultActionResult, UpdatableResult,
+    UpdatePluginPreviewDataOption, UpdatePluginPreviewDataResult, UpdatePluginPreviewOption,
+    UpdatePluginPreviewResult, WindowCloseOption,
+    WindowContentCommandOption, WindowContentSetOption, WindowContentUpdateOption, WindowEvent,
+    WindowGetBoundsOption, WindowGetBoundsResult, WindowHideOption, WindowResult,
+    WindowSaveFileOption, WindowSaveFileResult, WindowSetOptionsOption, WindowShowOption,
+    WoxPreview, WoxViewPreviewEvent, WriteCacheOption, WriteCacheResult, WriteDataFileOption,
+    WriteDataFileResult,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -165,11 +180,74 @@ impl WoxApi {
             })
     }
 
-    pub fn play_sound(&self, _ctx: &Context, option: PlaySoundOption) -> PlaySoundResult {
-        self.invoke("PlaySound", &option)
-            .unwrap_or_else(|e| PlaySoundResult {
+    pub fn play_audio_effect(&self, ctx: &Context, path: impl Into<String>) -> PlayAudioResult {
+        self.play_audio(ctx, PlayAudioOption::effect(path), None)
+    }
+
+    pub fn play_audio(
+        &self,
+        _ctx: &Context,
+        option: PlayAudioOption,
+        on_event: Option<callback::AudioEventHandler>,
+    ) -> PlayAudioResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct PlayAudioRequest {
+            #[serde(flatten)]
+            option: PlayAudioOption,
+            #[serde(skip_serializing_if = "String::is_empty")]
+            callback_id: String,
+        }
+
+        let callback_id = if let Some(handler) = on_event {
+            let id = callback::next_callback_id("audio");
+            callback::register_audio_event(id.clone(), handler);
+            id
+        } else {
+            String::new()
+        };
+        let req = PlayAudioRequest {
+            option,
+            callback_id: callback_id.clone(),
+        };
+        match self.invoke::<_, PlayAudioResult>("PlayAudio", &req) {
+            Ok(res) => {
+                if !res.success && !callback_id.is_empty() {
+                    callback::release_audio_event(&callback_id);
+                }
+                res
+            }
+            Err(e) => {
+                if !callback_id.is_empty() {
+                    callback::release_audio_event(&callback_id);
+                }
+                PlayAudioResult {
+                    success: false,
+                    session_id: String::new(),
+                    err_msg: e,
+                }
+            }
+        }
+    }
+
+    pub fn control_audio(&self, _ctx: &Context, option: ControlAudioOption) -> ControlAudioResult {
+        self.invoke("ControlAudio", &option)
+            .unwrap_or_else(|e| ControlAudioResult {
                 success: false,
                 err_msg: e,
+            })
+    }
+
+    pub fn get_audio_state(
+        &self,
+        _ctx: &Context,
+        option: GetAudioStateOption,
+    ) -> GetAudioStateResult {
+        self.invoke("GetAudioState", &option)
+            .unwrap_or_else(|e| GetAudioStateResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
             })
     }
 
@@ -328,6 +406,46 @@ impl WoxApi {
         self.window_op("WindowContentCommand", window_id, &option)
     }
 
+    pub fn window_get_bounds(&self, _ctx: &Context, window_id: &str) -> WindowGetBoundsResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct WindowBoundsRequest<'a> {
+            window_id: &'a str,
+            option: WindowGetBoundsOption,
+        }
+        let req = WindowBoundsRequest {
+            window_id,
+            option: WindowGetBoundsOption {},
+        };
+        self.invoke("WindowGetBounds", &req)
+            .unwrap_or_else(|e| WindowGetBoundsResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn window_save_file(
+        &self,
+        _ctx: &Context,
+        window_id: &str,
+        option: WindowSaveFileOption,
+    ) -> WindowSaveFileResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct WindowSaveFileRequest<'a> {
+            window_id: &'a str,
+            option: WindowSaveFileOption,
+        }
+        let req = WindowSaveFileRequest { window_id, option };
+        self.invoke("WindowSaveFile", &req)
+            .unwrap_or_else(|e| WindowSaveFileResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
     pub fn http_fetch(&self, _ctx: &Context, option: HttpFetchOption) -> HttpFetchResult {
         self.invoke("HttpFetch", &option).unwrap_or_else(|e| HttpFetchResult {
             success: false,
@@ -346,6 +464,45 @@ impl WoxApi {
                 success: false,
                 err_msg: e,
                 results: Vec::new(),
+            })
+    }
+
+    pub fn request_network_permission(
+        &self,
+        _ctx: &Context,
+        option: NetworkPermissionRequestOption,
+    ) -> NetworkPermissionRequestResult {
+        self.invoke("RequestNetworkPermission", &option)
+            .unwrap_or_else(|e| NetworkPermissionRequestResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn list_network_permissions(
+        &self,
+        _ctx: &Context,
+        option: ListNetworkPermissionsOption,
+    ) -> ListNetworkPermissionsResult {
+        self.invoke("ListNetworkPermissions", &option)
+            .unwrap_or_else(|e| ListNetworkPermissionsResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn revoke_network_permission(
+        &self,
+        _ctx: &Context,
+        option: RevokeNetworkPermissionOption,
+    ) -> RevokeNetworkPermissionResult {
+        self.invoke("RevokeNetworkPermission", &option)
+            .unwrap_or_else(|e| RevokeNetworkPermissionResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
             })
     }
 
@@ -379,6 +536,10 @@ impl WoxApi {
         );
     }
 
+    pub fn push_attention(&self, _ctx: &Context, req: PushAttentionRequest) {
+        let _: Result<String, _> = self.invoke("PushAttention", &req);
+    }
+
     pub fn open_url(&self, _ctx: &Context, option: OpenUrlOption) -> OpenUrlResult {
         self.invoke("OpenURL", &option)
             .unwrap_or_else(|e| OpenUrlResult {
@@ -397,6 +558,24 @@ impl WoxApi {
 
     pub fn update_result(&self, _ctx: &Context, result: UpdatableResult) -> bool {
         self.invoke("UpdateResult", &result).unwrap_or(false)
+    }
+
+    pub fn update_plugin_preview(
+        &self,
+        _ctx: &Context,
+        option: UpdatePluginPreviewOption,
+    ) -> UpdatePluginPreviewResult {
+        self.invoke("UpdatePluginPreview", &option)
+            .unwrap_or_default()
+    }
+
+    pub fn update_plugin_preview_data(
+        &self,
+        _ctx: &Context,
+        option: UpdatePluginPreviewDataOption,
+    ) -> UpdatePluginPreviewDataResult {
+        self.invoke("UpdatePluginPreviewData", &option)
+            .unwrap_or_default()
     }
 
     pub fn get_theme_colors(&self, _ctx: &Context) -> GetThemeColorsResult {
@@ -515,6 +694,21 @@ impl WoxApi {
         callback::register_setting_changed(id.clone(), Box::new(handler));
         let _: Result<String, _> =
             self.invoke("OnSettingChanged", &serde_json::json!({ "callbackId": id }));
+    }
+
+    /// Subscribe once during Init to the hotkeys configured for this plugin.
+    pub fn on_hotkey(&self, _ctx: &Context, option: OnHotkeyOption) -> OnHotkeyResult {
+        let id = callback::next_callback_id("hotkey");
+        let result = self
+            .invoke::<_, OnHotkeyResult>("OnHotkey", &serde_json::json!({"CallbackId": id}))
+            .unwrap_or_else(|err_msg| OnHotkeyResult {
+                success: false,
+                err_msg,
+            });
+        if result.success {
+            callback::register_hotkey(id, option.callback);
+        }
+        result
     }
 
     pub fn on_enter_plugin_query<F>(&self, _ctx: &Context, handler: F)
@@ -783,6 +977,223 @@ impl WoxApi {
     pub fn close_archive(&self, _ctx: &Context, option: CloseArchiveOption) -> CloseArchiveResult {
         self.invoke("CloseArchive", &option)
             .unwrap_or_else(|e| CloseArchiveResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    // -----------------------------------------------------------------------
+    // Plugin-private durable DataFolder files
+    // -----------------------------------------------------------------------
+
+    pub fn read_data_file(
+        &self,
+        _ctx: &Context,
+        option: ReadDataFileOption,
+    ) -> ReadDataFileResult {
+        self.invoke("ReadDataFile", &option)
+            .unwrap_or_else(|e| ReadDataFileResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn write_data_file(
+        &self,
+        _ctx: &Context,
+        option: WriteDataFileOption,
+    ) -> WriteDataFileResult {
+        self.invoke("WriteDataFile", &option)
+            .unwrap_or_else(|e| WriteDataFileResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn delete_data_file(
+        &self,
+        _ctx: &Context,
+        option: DeleteDataFileOption,
+    ) -> DeleteDataFileResult {
+        self.invoke("DeleteDataFile", &option)
+            .unwrap_or_else(|e| DeleteDataFileResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn list_data_files(
+        &self,
+        _ctx: &Context,
+        option: ListDataFilesOption,
+    ) -> ListDataFilesResult {
+        self.invoke("ListDataFiles", &option)
+            .unwrap_or_else(|e| ListDataFilesResult {
+                success: false,
+                err_msg: e,
+                files: Vec::<DataFileEntry>::new(),
+                ..Default::default()
+            })
+    }
+
+    pub fn copy_file_to_data(
+        &self,
+        _ctx: &Context,
+        option: CopyFileToDataOption,
+    ) -> CopyFileToDataResult {
+        self.invoke("CopyFileToData", &option)
+            .unwrap_or_else(|e| CopyFileToDataResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    // -----------------------------------------------------------------------
+    // Settings batching, string matching, deep links, plugin tools, result actions
+    // -----------------------------------------------------------------------
+
+    pub fn list_settings(&self, _ctx: &Context, option: ListSettingsOption) -> ListSettingsResult {
+        self.invoke("ListSettings", &option)
+            .unwrap_or_else(|e| ListSettingsResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn set_settings(&self, _ctx: &Context, option: SetSettingsOption) -> SetSettingsResult {
+        self.invoke("SetSettings", &option)
+            .unwrap_or_else(|e| SetSettingsResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn match_strings(&self, _ctx: &Context, option: MatchStringsOption) -> MatchStringsResult {
+        self.invoke("MatchStrings", &option)
+            .unwrap_or_else(|e| MatchStringsResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn on_deep_link(&self, _ctx: &Context, handler: callback::DeepLinkHandler) {
+        let callback_id = callback::next_callback_id("deep_link");
+        callback::register_deep_link(callback_id.clone(), handler);
+        let _: Result<serde_json::Value, String> = self.invoke(
+            "OnDeepLink",
+            &serde_json::json!({ "callbackId": callback_id }),
+        );
+    }
+
+    #[deprecated(note = "Declare static PluginTools in plugin.json instead.")]
+    pub fn register_plugin_tool(
+        &self,
+        _ctx: &Context,
+        tool: PluginToolDescriptor,
+        handler: callback::PluginToolHandler,
+    ) -> RegisterPluginToolResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct RegisterPluginToolRequest {
+            tool: PluginToolDescriptor,
+            callback_id: String,
+        }
+        let callback_id = callback::next_callback_id("plugin_tool");
+        callback::register_plugin_tool(callback_id.clone(), handler);
+        self.invoke("RegisterPluginTool", &RegisterPluginToolRequest { tool, callback_id })
+            .unwrap_or_else(|e| RegisterPluginToolResult {
+                error: Some(PluginToolError {
+                    code: "execution_failed".to_string(),
+                    message: e,
+                }),
+            })
+    }
+
+    #[deprecated(note = "Declare static PluginTools in plugin.json instead.")]
+    pub fn unregister_plugin_tool(
+        &self,
+        _ctx: &Context,
+        option: UnregisterPluginToolOption,
+    ) -> UnregisterPluginToolResult {
+        self.invoke("UnregisterPluginTool", &option)
+            .unwrap_or_else(|e| UnregisterPluginToolResult {
+                error: Some(PluginToolError {
+                    code: "execution_failed".to_string(),
+                    message: e,
+                }),
+            })
+    }
+
+    #[deprecated(note = "Declare static ResultActions in plugin.json instead.")]
+    pub fn register_result_action(
+        &self,
+        _ctx: &Context,
+        action: ResultActionDescriptor,
+        handler: callback::ResultActionHandler,
+    ) -> RegisterResultActionResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct RegisterResultActionRequest {
+            action: ResultActionDescriptor,
+            callback_id: String,
+        }
+        let callback_id = callback::next_callback_id("result_action");
+        callback::register_result_action(callback_id.clone(), handler);
+        self.invoke(
+            "RegisterResultAction",
+            &RegisterResultActionRequest {
+                action,
+                callback_id,
+            },
+        )
+        .unwrap_or_else(|e| RegisterResultActionResult {
+            success: false,
+            err_msg: e,
+        })
+    }
+
+    #[deprecated(note = "Declare static ResultActions in plugin.json instead.")]
+    pub fn register_result_form_action(
+        &self,
+        _ctx: &Context,
+        action: ResultActionDescriptor,
+        handler: callback::ResultFormActionHandler,
+    ) -> RegisterResultActionResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct RegisterResultActionRequest {
+            action: ResultActionDescriptor,
+            callback_id: String,
+        }
+        let callback_id = callback::next_callback_id("result_form_action");
+        callback::register_result_form_action(callback_id.clone(), handler);
+        self.invoke(
+            "RegisterResultAction",
+            &RegisterResultActionRequest {
+                action,
+                callback_id,
+            },
+        )
+        .unwrap_or_else(|e| RegisterResultActionResult {
+            success: false,
+            err_msg: e,
+        })
+    }
+
+    #[deprecated(note = "Declare static ResultActions in plugin.json instead.")]
+    pub fn unregister_result_action(
+        &self,
+        _ctx: &Context,
+        option: UnregisterResultActionOption,
+    ) -> UnregisterResultActionResult {
+        self.invoke("UnregisterResultAction", &option)
+            .unwrap_or_else(|e| UnregisterResultActionResult {
                 success: false,
                 err_msg: e,
             })

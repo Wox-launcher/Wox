@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -87,6 +88,7 @@ type ProcessSnapshot struct {
 	Reasons                []string
 	PinReasons             []ProcessPinReason
 	IdleSeconds            int
+	IntervalSeconds        int
 	NextRunSeconds         *int
 	Policy                 ProcessPolicy
 }
@@ -101,6 +103,49 @@ func (s ProcessSnapshot) IsRunning() bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// FormatScheduleInterval formats a scheduled wake-up interval in seconds into a localized human-readable string.
+func FormatScheduleInterval(seconds int, translate func(key string) string) string {
+	if seconds <= 0 {
+		return ""
+	}
+	resolvePattern := func(key, fallback, placeholder string) string {
+		if translate != nil {
+			if translated := translate(key); strings.Contains(translated, placeholder) {
+				return translated
+			}
+		}
+		return fallback
+	}
+	switch {
+	case seconds >= 86400 && seconds%86400 == 0:
+		return fmt.Sprintf(resolvePattern("ui_plugin_process_schedule_every_days", "Every %d d", "%d"), seconds/86400)
+	case seconds >= 3600 && seconds < 86400 && seconds%3600 == 0:
+		return fmt.Sprintf(resolvePattern("ui_plugin_process_schedule_every_hours", "Every %d h", "%d"), seconds/3600)
+	case seconds >= 60 && seconds < 3600 && seconds%60 == 0:
+		return fmt.Sprintf(resolvePattern("ui_plugin_process_schedule_every_minutes", "Every %d min", "%d"), seconds/60)
+	case seconds < 60:
+		return fmt.Sprintf(resolvePattern("ui_plugin_process_schedule_every_seconds", "Every %d s", "%d"), seconds)
+	default:
+		var parts []string
+		if d := seconds / 86400; d > 0 {
+			parts = append(parts, fmt.Sprintf("%dd", d))
+			seconds %= 86400
+		}
+		if h := seconds / 3600; h > 0 {
+			parts = append(parts, fmt.Sprintf("%dh", h))
+			seconds %= 3600
+		}
+		if m := seconds / 60; m > 0 {
+			parts = append(parts, fmt.Sprintf("%dm", m))
+			seconds %= 60
+		}
+		if seconds > 0 {
+			parts = append(parts, fmt.Sprintf("%ds", seconds))
+		}
+		return fmt.Sprintf(resolvePattern("ui_plugin_process_schedule_every", "Every %s", "%s"), strings.Join(parts, " "))
 	}
 }
 
@@ -312,6 +357,9 @@ func (i *Instance) ProcessStatus() *ProcessSnapshot {
 	if d := i.Metadata.Lifecycle; d != nil {
 		s.Mode = d.Mode
 		s.Reason = d.Reason
+		if d.Mode == LifecycleScheduled && d.IntervalSeconds > 0 {
+			s.IntervalSeconds = d.IntervalSeconds
+		}
 	}
 	embeddedRunning := false
 	var embeddedHost InProcessResourceHost
@@ -343,7 +391,9 @@ func (i *Instance) ProcessStatus() *ProcessSnapshot {
 	}
 	p.mu.Lock()
 	s.IdleSeconds = max(0, int((pluginIdleTimeoutDuration(context.Background()) - time.Since(p.idleSince)).Seconds()))
-	if p.active > 0 {
+	if reasons := p.activeReasons.reasons(); len(reasons) > 0 {
+		s.PinReasons = append(s.PinReasons, reasons...)
+	} else if p.active > 0 {
 		s.PinReasons = append(s.PinReasons, ProcessPinActiveTask)
 	}
 	if d := i.Metadata.Lifecycle; d != nil && d.Mode == LifecycleScheduled && s.Policy.Scheduled && !pluginInstanceDisabled(i) {

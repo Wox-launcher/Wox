@@ -23,7 +23,7 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 		Theme:  woxcomponent.ControlTheme{DensityScale: 1.2, Text: woxui.Color{R: 240, G: 240, B: 240, A: 255}, TextSecondary: woxui.Color{R: 150, G: 150, B: 150, A: 255}},
 		Labels: PluginProcessesLabels{
 			Title: "Plugin Processes", Description: "Monitor processes",
-			ColPlugin: "Plugin", ColStatus: "Status", ColMemory: "Memory", ColCPU: "CPU", ColPID: "PID", ColActions: "Actions",
+			ColPlugin: "Plugin", ColStatus: "Status", ColMemory: "Memory", ColCPU: "CPU", ColActions: "Actions",
 			Stop: "Stop", Restart: "Restart", OnDemand: "Switch to on-demand",
 		},
 		Summary: "Running 1 · Standby 1 · Total 29.0 MB",
@@ -33,7 +33,7 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 		Processes: []PluginProcessRow{
 			{
 				ID: "p1", Name: "Alpha", Mark: "JS", StatusCode: "background", StatusLabel: "Background",
-				Memory: "29.0 MB", CPU: "1.2%", PID: "1234",
+				Memory: "29.0 MB", CPU: "1.2%",
 				Tags:    []PluginProcessTag{{ID: "idle", Label: "Idle exit in 46 s"}, {ID: "pinned", Label: "Pinned", Tooltip: "Kept for the last query", Accent: true}},
 				CanStop: true, CanRestart: true, ShowOnDemand: true, CanOnDemand: true,
 				OnOpenSettings: func() { opens++ },
@@ -41,7 +41,7 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 			},
 			{
 				ID: "p2", Name: "Beta", Mark: "PY", StatusCode: "sleeping", StatusLabel: "Sleeping",
-				Memory: "—", CPU: "—", PID: "—",
+				Memory: "—", CPU: "—",
 				CanStop: false, CanRestart: true, ShowOnDemand: false,
 			},
 		},
@@ -57,14 +57,29 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 		t.Fatalf("processes page children = %d, want 4 (header, toolbar, table, spacer)", len(content.Children))
 	}
 
-	table := pluginProcessTable(props, 900).(woxwidget.Stack)
+	const tableWidth = 900
+	table := pluginProcessTable(props, tableWidth).(woxwidget.Stack)
 	column := table.Children[1].Child.(woxwidget.Flex)
+	header := column.Children[0].(woxwidget.Flex)
 	rows := column.Children[1].(woxwidget.Flex)
 	if len(rows.Children) != 2 {
 		t.Fatalf("process rows = %d, want 2", len(rows.Children))
 	}
 	firstRow := rows.Children[0].(woxwidget.Flex)
+	if len(header.Children) != 5 || len(firstRow.Children) != 5 {
+		t.Fatalf("header and row column counts = %d and %d, want 5 each", len(header.Children), len(firstRow.Children))
+	}
 	pluginCell := firstRow.Children[0].(woxwidget.Container)
+	if pluginCell.Width != header.Children[0].(woxwidget.Container).Width {
+		t.Fatal("plugin header and row widths must match")
+	}
+	remainingWidth := float32(tableWidth)
+	for _, cell := range header.Children[1:] {
+		remainingWidth -= cell.(woxwidget.Container).Width
+	}
+	if pluginCell.Width != remainingWidth {
+		t.Fatalf("plugin column width = %v, want remaining width %v", pluginCell.Width, remainingWidth)
+	}
 	if pluginCell.Height != props.Theme.Scaled(tableSurfaceRowHeight) {
 		t.Fatalf("row height = %v, want single-line %v", pluginCell.Height, props.Theme.Scaled(tableSurfaceRowHeight))
 	}
@@ -84,7 +99,7 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 	if len(tooltips) != 1 || tooltips[0] != "Kept for the last query" {
 		t.Fatalf("pinned tag tooltips = %v", tooltips)
 	}
-	actionsCell := firstRow.Children[5].(woxwidget.Container)
+	actionsCell := firstRow.Children[4].(woxwidget.Container)
 	buttons := actionsCell.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
 	if len(buttons) != 3 {
 		t.Fatalf("action buttons = %d, want 3", len(buttons))
@@ -99,7 +114,7 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 	if stops != 1 || restarts != 1 || onDemands != 1 {
 		t.Fatalf("action counts = %d/%d/%d, want 1/1/1", stops, restarts, onDemands)
 	}
-	secondButtons := rows.Children[1].(woxwidget.Flex).Children[5].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+	secondButtons := rows.Children[1].(woxwidget.Flex).Children[4].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
 	if len(secondButtons) != 2 || !secondButtons[0].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps).Disabled {
 		t.Fatalf("sleeping row actions = %#v, want 2 with stop disabled", secondButtons)
 	}

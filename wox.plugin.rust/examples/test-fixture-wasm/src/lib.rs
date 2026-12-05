@@ -1,4 +1,7 @@
+use std::sync::atomic::{AtomicU32, Ordering};
 use wox_plugin::*;
+
+static SETTING_CHANGES: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Default)]
 struct TestFixturePlugin;
@@ -6,11 +9,56 @@ struct TestFixturePlugin;
 impl WoxPlugin for TestFixturePlugin {
     fn init(&mut self, ctx: &Context, api: &WoxApi, _params: InitParams) -> PluginResult<()> {
         api.log(ctx, LogLevel::Info, "test-fixture-wasm initialized");
+        api.on_setting_changed(ctx, |_, _, _, _| {
+            SETTING_CHANGES.fetch_add(1, Ordering::Relaxed);
+        });
+        api.on_setting_changed(ctx, |_, _, _, _| {
+            SETTING_CHANGES.fetch_add(10, Ordering::Relaxed);
+        });
+        api.on_hotkey(
+            ctx,
+            OnHotkeyOption::new(|ctx, api, event| {
+                api.log(
+                    ctx,
+                    LogLevel::Info,
+                    format!(
+                        "hotkey {} {} {:?}",
+                        event.item_id, event.activation_id, event.phase
+                    ),
+                );
+            }),
+        );
         Ok(())
     }
 
     fn query(&mut self, ctx: &Context, api: &WoxApi, query: Query) -> PluginResult<QueryResponse> {
         let search = query.search.trim();
+
+        if search == "resource_callbacks" {
+            api.create_window(ctx, CreateWindowOption::default(), |ctx, api, _| {
+                api.log(ctx, LogLevel::Info, "window event delivered");
+            });
+            api.start_download(ctx, StartDownloadOption::default(), |ctx, api, _| {
+                api.log(ctx, LogLevel::Info, "download event delivered");
+                true
+            });
+            api.play_audio(
+                ctx,
+                PlayAudioOption::default(),
+                Some(Box::new(|ctx, api, _| {
+                    api.log(ctx, LogLevel::Info, "audio event delivered");
+                })),
+            );
+            return Ok(QueryResponse::default());
+        }
+        if search == "wait_for_stop" {
+            api.log(ctx, LogLevel::Info, "wait for stop");
+        }
+
+        if search == "setting_changes" {
+            let count = SETTING_CHANGES.load(Ordering::Relaxed).to_string();
+            return Ok(QueryResponse::from_results(vec![QueryResult::new(count)]));
+        }
 
         if let Some(url) = search.strip_prefix("fetch ") {
             let res = api.http_fetch(ctx, HttpFetchOption::new(url.trim()));

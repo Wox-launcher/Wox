@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"wox/plugin"
 	"wox/util"
+	"wox/util/selection"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -31,6 +34,8 @@ type WasmPlugin struct {
 
 	callGate   chan struct{}
 	activeCall atomic.Pointer[activeGuestCall]
+	// Guest callback IDs can be reused by the next module. Core may bind result actions outside callGate.
+	moduleGeneration atomic.Uint64
 
 	modMu    sync.RWMutex
 	mod      api.Module
@@ -45,6 +50,7 @@ type WasmPlugin struct {
 	loggedPeakMem atomic.Uint64
 
 	toastCallbacks *util.HashMap[string, func(context.Context, string)]
+	selectionPaths *util.HashMap[string, []string]
 }
 
 func (p *WasmPlugin) setAPI(api plugin.API) {
@@ -113,26 +119,26 @@ func (p *WasmPlugin) invokeInitLocked(ctx context.Context, initParams plugin.Ini
 		return err
 	}
 	if !p.mod.Memory().Write(reqPtr, reqBytes) {
-		p.guestFree(context.Background(), reqPtr, uint32(len(reqBytes)))
+		p.guestFree(runCtx, reqPtr, uint32(len(reqBytes)))
 		return fmt.Errorf("failed to write init request")
 	}
 
-	callState := &activeGuestCall{ctx: runCtx, api: p.resolveAPI(), enterWasm: time.Now()}
+	callState := &activeGuestCall{ctx: plugin.GuestCallbackContext(runCtx, false), api: p.resolveAPI(), enterWasm: time.Now()}
 	p.activeCall.Store(callState)
 	res, err := p.fnHandle.Call(runCtx, uint64(reqPtr), uint64(len(reqBytes)))
 	p.activeCall.Store(nil)
 	if !callState.inHostCall && !callState.enterWasm.IsZero() {
 		p.wasmCPUNanos.Add(time.Since(callState.enterWasm).Nanoseconds())
 	}
-	p.guestFree(context.Background(), reqPtr, uint32(len(reqBytes)))
+	p.guestFree(runCtx, reqPtr, uint32(len(reqBytes)))
 	if err != nil {
-		return p.handleGuestFailure(ctx, err)
+		return err
 	}
 	if len(res) != 1 {
 		return fmt.Errorf("unexpected init return count: %d", len(res))
 	}
 	resPtr, resLen := unpackPtrLen(res[0])
-	defer p.guestFree(context.Background(), resPtr, resLen)
+	defer p.guestFree(runCtx, resPtr, resLen)
 	if resLen == 0 {
 		return nil
 	}
@@ -164,8 +170,39 @@ func (p *WasmPlugin) Query(ctx context.Context, query plugin.Query) plugin.Query
 	return resp
 }
 
+func (p *WasmPlugin) selectionKey(sessionID, queryID string) string {
+	return sessionID + "\x00" + queryID
+}
+
+func (p *WasmPlugin) attachQuerySelectionPaths(ctx context.Context) context.Context {
+	if p.selectionPaths == nil {
+		return ctx
+	}
+	if paths, ok := p.selectionPaths.Load(p.selectionKey(util.GetContextSessionId(ctx), util.GetContextQueryId(ctx))); ok && len(paths) > 0 {
+		return plugin.WithTransientReadPaths(ctx, paths)
+	}
+	return ctx
+}
+
 func (p *WasmPlugin) QueryWithError(ctx context.Context, query plugin.Query) (plugin.QueryResponse, error) {
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)
+	if query.Type == plugin.QueryTypeSelection {
+		var paths []string
+		if len(query.Selection.FilePaths) > 0 {
+			paths = append(paths, query.Selection.FilePaths...)
+		} else if query.Selection.Type == selection.SelectionTypeText {
+			candidate := strings.TrimSpace(query.Selection.Text)
+			if filepath.IsAbs(candidate) {
+				paths = append(paths, candidate)
+			}
+		}
+		if len(paths) > 0 {
+			if p.selectionPaths != nil {
+				p.selectionPaths.Store(p.selectionKey(query.SessionId, query.Id), paths)
+			}
+			ctx = plugin.WithTransientReadPaths(ctx, paths)
+		}
+	}
 	if register, managed := plugin.QueryResultLifetime(ctx); managed {
 		sessionID, queryID := query.SessionId, query.Id
 		defer register(p.host, func() {
@@ -210,8 +247,10 @@ func (p *WasmPlugin) QueryWithError(ctx context.Context, query plugin.Query) (pl
 }
 
 func (p *WasmPlugin) CreateActionProxy(actionId string) func(context.Context, plugin.ActionContext) {
+	call := p.bindSubscription()
 	return func(ctx context.Context, actionContext plugin.ActionContext) {
-		_, err := p.callGuest(ctx, "action", map[string]any{
+		ctx = p.attachQuerySelectionPaths(ctx)
+		_, err := call(ctx, "action", map[string]any{
 			"ResultId":       actionContext.ResultId,
 			"ActionId":       actionId,
 			"ResultActionId": actionContext.ResultActionId,
@@ -225,8 +264,10 @@ func (p *WasmPlugin) CreateActionProxy(actionId string) func(context.Context, pl
 }
 
 func (p *WasmPlugin) CreateFormActionProxy(actionId string) func(context.Context, plugin.FormActionContext) {
+	call := p.bindSubscription()
 	return func(ctx context.Context, actionContext plugin.FormActionContext) {
-		_, err := p.callGuest(ctx, "formAction", map[string]any{
+		ctx = p.attachQuerySelectionPaths(ctx)
+		_, err := call(ctx, "formAction", map[string]any{
 			"ResultId":       actionContext.ResultId,
 			"ActionId":       actionId,
 			"ResultActionId": actionContext.ResultActionId,
@@ -245,8 +286,9 @@ func (p *WasmPlugin) CreateToolbarMsgActionProxy(actionId string) func(context.C
 }
 
 func (p *WasmPlugin) CreateManagedToolbarMsgActionProxy(actionId, snapshotId string) func(context.Context, plugin.ToolbarMsgActionContext) {
+	call := p.bindSubscription()
 	return func(ctx context.Context, actionContext plugin.ToolbarMsgActionContext) {
-		_, err := p.callGuest(ctx, "toolbarMsgAction", map[string]any{
+		_, err := call(ctx, "toolbarMsgAction", map[string]any{
 			"ToolbarMsgId":       actionContext.ToolbarMsgId,
 			"ActionId":           actionId,
 			"ToolbarMsgActionId": actionContext.ToolbarMsgActionId,
@@ -281,6 +323,9 @@ func (p *WasmPlugin) ReleasePluginPreview(ctx context.Context, resultID, documen
 }
 
 func (p *WasmPlugin) ReleaseQueryResults(ctx context.Context, sessionId, queryId string) error {
+	if p.selectionPaths != nil {
+		p.selectionPaths.Delete(p.selectionKey(sessionId, queryId))
+	}
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionId), queryId)
 	_, err := p.callGuest(ctx, "releaseQueryResults", map[string]any{
 		"SessionId": sessionId,
@@ -357,20 +402,4 @@ func (p *WasmPlugin) recordPeakMemory() uint64 {
 		inst.RecordPeakMemory(mem)
 	}
 	return mem
-}
-
-// invokeDownloadProgress delivers one download status to the guest and reports whether it wants
-// another cooperative post-processing step. Any failure ends the sequence.
-func (p *WasmPlugin) invokeDownloadProgress(ctx context.Context, callbackID string, status plugin.DownloadStatus) bool {
-	raw, err := p.callGuest(ctx, "downloadProgress", map[string]any{"CallbackID": callbackID, "Status": status})
-	if err != nil {
-		return false
-	}
-	var out struct {
-		Continue bool `json:"Continue"`
-	}
-	if len(raw) > 0 && string(raw) != "null" {
-		_ = json.Unmarshal(raw, &out)
-	}
-	return out.Continue
 }

@@ -672,6 +672,44 @@ func TestQueryCanFocusWhileChatPreviewIsActive(t *testing.T) {
 	}
 }
 
+func TestShouldSwitchInputMethodBeforeFocus(t *testing.T) {
+	app := bindTestApp(&App{
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+	})
+	if app.shouldSwitchInputMethodBeforeFocus() {
+		t.Fatal("input method switch should stay disabled when SwitchInputMethodABC is false")
+	}
+
+	app.generalSettings.ApplyData(settingsData{SwitchInputMethodABC: true})
+	if !app.shouldSwitchInputMethodBeforeFocus() {
+		t.Fatal("input method switch should run when SwitchInputMethodABC is true and query can focus")
+	}
+
+	app.show.HideQueryBox = true
+	if app.shouldSwitchInputMethodBeforeFocus() {
+		t.Fatal("input method switch should be skipped when query box is hidden")
+	}
+	app.show.HideQueryBox = false
+
+	app.webView.webViewPreviewData = `{"Url":"https://example.com"}`
+	app.show = showAppParams{
+		ShowSource:          "query_hotkey",
+		ShowPreviewTitleBar: true,
+		HideQueryBox:        true,
+		HideToolbar:         true,
+	}
+	app.querySession.query = newInputQuery("test")
+	app.querySession.queryContext = queryContext{PluginID: common.WebSearchPluginID}
+	app.resultList.results = []queryResult{{
+		ID:      "preview",
+		Preview: queryPreview{PreviewType: "webview", PreviewData: `{"Url":"https://example.com"}`},
+	}}
+	app.resultList.selected = 0
+	if app.shouldSwitchInputMethodBeforeFocus() {
+		t.Fatal("input method switch should be skipped for global full WebView preview")
+	}
+}
+
 func TestQueryCanFocusWhileTerminalSearchIsOpen(t *testing.T) {
 	app := bindTestApp(&App{terminal: terminalController{terminalPreview: &terminalPreviewState{SearchOpen: true}}})
 	if !app.queryCanFocus() {

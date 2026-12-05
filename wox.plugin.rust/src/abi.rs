@@ -320,6 +320,27 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 error: String::new(),
             })
         }
+        "hotkeyEvent" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "PascalCase")]
+            struct Params {
+                callback_id: String,
+                event: crate::types::HotkeyEvent,
+            }
+            match serde_json::from_value::<Params>(env.params) {
+                Ok(params) => {
+                    callback::invoke_hotkey(&ctx, &api, &params.callback_id, params.event);
+                    write_response(GuestResponse {
+                        result: Some(""),
+                        error: String::new(),
+                    })
+                }
+                Err(err) => write_response(GuestResponse::<()> {
+                    result: None,
+                    error: err.to_string(),
+                }),
+            }
+        }
         "onEnterPluginQuery" => {
             let cb_id = env
                 .params
@@ -345,25 +366,102 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
             })
         }
         "onInvokePluginTool" => {
-            let handler = env
-                .params
-                .get("Handler")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
             let arguments = env
                 .params
                 .get("Arguments")
                 .and_then(|v| v.as_object())
                 .cloned()
                 .unwrap_or_default();
-            let res = plugin.on_manifest_tool(
-                &ctx,
-                &api,
-                handler,
-                crate::types::InvokePluginToolHandlerOption { arguments },
-            );
+            let option = crate::types::InvokePluginToolHandlerOption { arguments };
+            let res = if let Some(cb_id) = env.params.get("CallbackId").and_then(|v| v.as_str()) {
+                callback::invoke_plugin_tool(&ctx, &api, cb_id, option).unwrap_or_else(|| {
+                    crate::types::InvokePluginToolHandlerResult::err(
+                        "EXECUTION_FAILED",
+                        "plugin tool callback not found",
+                    )
+                })
+            } else {
+                let handler = env
+                    .params
+                    .get("Handler")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                plugin.on_manifest_tool(&ctx, &api, handler, option)
+            };
             write_response(GuestResponse {
                 result: Some(res),
+                error: String::new(),
+            })
+        }
+        "onExecuteResultAction" => {
+            let subject: crate::types::ResultActionContext = env
+                .params
+                .get("ActionContext")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            if let Some(cb_id) = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                callback::invoke_result_action(&ctx, &api, cb_id, subject);
+            } else {
+                let handler = env
+                    .params
+                    .get("Handler")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                plugin.on_manifest_result_action(&ctx, &api, handler, subject);
+            }
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "onSubmitResultActionForm" => {
+            let subject: crate::types::ResultFormActionContext = env
+                .params
+                .get("ActionContext")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            if let Some(cb_id) = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                callback::invoke_result_form_action(&ctx, &api, cb_id, subject);
+            } else {
+                let handler = env
+                    .params
+                    .get("Handler")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                plugin.on_manifest_result_form_action(&ctx, &api, handler, subject);
+            }
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "onDeepLink" => {
+            let cb_id = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let args: std::collections::HashMap<String, String> = env
+                .params
+                .get("Arguments")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            callback::invoke_deep_link(&ctx, &api, cb_id, args);
+            write_response(GuestResponse {
+                result: Some(""),
                 error: String::new(),
             })
         }
@@ -435,6 +533,24 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 .and_then(|v| v.as_str())
                 .unwrap_or_default();
             callback::release_wox_view_event(document_id);
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
+        "onAudioEvent" => {
+            let cb_id = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let event: crate::types::AudioEvent = env
+                .params
+                .get("Event")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            callback::invoke_audio_event(&ctx, &api, cb_id, event);
             write_response(GuestResponse {
                 result: Some(""),
                 error: String::new(),

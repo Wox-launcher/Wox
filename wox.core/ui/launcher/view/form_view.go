@@ -467,6 +467,7 @@ type FormSwitchFieldProps struct {
 	ID          string
 	Label       string
 	Description string
+	Suffix      string
 	Error       string
 	Width       float32
 	Height      float32
@@ -506,7 +507,18 @@ func FormButtonField(props FormButtonFieldProps) woxwidget.Widget {
 
 // FormSwitchField builds a real switch instead of exposing the boolean as text.
 func FormSwitchField(props FormSwitchFieldProps) woxwidget.Widget {
-	control := woxcomponent.WoxSwitch(woxcomponent.SwitchProps{ID: props.ID, Label: props.Label, Value: props.Checked, OnChange: props.OnChange, Theme: props.Theme})
+	var control woxwidget.Widget = woxcomponent.WoxSwitch(woxcomponent.SwitchProps{ID: props.ID, Label: props.Label, Value: props.Checked, OnChange: props.OnChange, Theme: props.Theme})
+	if strings.TrimSpace(props.Suffix) != "" {
+		control = woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                8,
+			CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children: []woxwidget.Widget{
+				control,
+				woxcomponent.WoxTag(props.Suffix, props.Theme.TextSecondary, props.Theme),
+			},
+		}
+	}
 	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, formFieldControlWithError(props.ID, props.Error, control, props.Theme), 24, props.Theme, props.OnOpenLink, nil)
 }
 

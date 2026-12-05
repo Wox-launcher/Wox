@@ -148,11 +148,6 @@ func (h *WasmHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, plu
 	if err != nil {
 		return nil, err
 	}
-	wasmBytes, err := os.ReadFile(entryPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read wasm entry %s: %w", metadata.Entry, err)
-	}
-
 	h.mu.Lock()
 	if !h.started {
 		h.hostCtx, h.cancelHost = context.WithCancel(context.Background())
@@ -168,6 +163,15 @@ func (h *WasmHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, plu
 		cache = getCompilationCache()
 	}
 	h.mu.Unlock()
+
+	ctx, cancelLoad := context.WithCancel(ctx)
+	defer cancelLoad()
+	stopWatch := context.AfterFunc(hostCtx, cancelLoad)
+	defer stopWatch()
+	wasmBytes, err := os.ReadFile(entryPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read wasm entry %s: %w", metadata.Entry, err)
+	}
 
 	cfg := wazero.NewRuntimeConfig().
 		WithCloseOnContextDone(true).
@@ -190,6 +194,7 @@ func (h *WasmHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, plu
 		stderr:          stderr,
 		callGate:        make(chan struct{}, 1),
 		toastCallbacks:  util.NewHashMap[string, func(context.Context, string)](),
+		selectionPaths:  util.NewHashMap[string, []string](),
 	}
 
 	if err := wp.instantiateWoxHostModule(ctx); err != nil {
@@ -210,6 +215,11 @@ func (h *WasmHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, plu
 	}
 
 	h.mu.Lock()
+	if h.hostCtx != hostCtx || h.activePlugin != nil {
+		h.mu.Unlock()
+		wp.close(ctx)
+		return nil, context.Canceled
+	}
 	h.activePlugin = wp
 	h.mu.Unlock()
 
@@ -241,6 +251,7 @@ func resolveSafeEntryPath(pluginDirectory, entry string) (string, error) {
 }
 
 func (p *WasmPlugin) instantiateGuestLocked(ctx context.Context) error {
+	p.moduleGeneration.Add(1)
 	modCfg := wazero.NewModuleConfig().WithName("")
 	mod, err := p.runtime.InstantiateModule(ctx, p.compiled, modCfg)
 	if err != nil {
@@ -298,6 +309,10 @@ func (p *WasmPlugin) cpuTime() time.Duration {
 
 func (p *WasmPlugin) close(ctx context.Context) {
 	p.closed.Store(true)
+	// Stop cancels hostCtx before waiting. Let the current call finish using its
+	// module exports, including the final free, before clearing the handles.
+	p.callGate <- struct{}{}
+	defer func() { <-p.callGate }()
 	p.modMu.Lock()
 	if p.mod != nil {
 		_ = p.mod.Close(ctx)

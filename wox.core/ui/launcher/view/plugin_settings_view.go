@@ -456,11 +456,20 @@ type PluginHeaderProps struct {
 	Management      []PluginAction
 }
 
+// PluginMetadataActionEntry renders one detail entry paired with a compact inline action button.
+type PluginMetadataActionEntry struct {
+	ID          string
+	Label       string
+	ActionLabel string
+	OnAction    func()
+}
+
 // PluginMetadataItem contains one metadata title, description, and optional per-line detail entries.
 type PluginMetadataItem struct {
-	Title       string
-	Description string
-	Entries     []string
+	Title         string
+	Description   string
+	Entries       []string
+	ActionEntries []PluginMetadataActionEntry
 }
 
 // PluginMetadataProps contains one non-editing detail tab.
@@ -693,6 +702,46 @@ func pluginMetadataRow(item PluginMetadataItem, width float32, theme woxcomponen
 				MinLineHeight: theme.Scaled(18),
 				Style:         woxui.TextStyle{Size: theme.Scaled(12)},
 				Color:         theme.Text,
+			})
+		}
+		children = append(children, woxwidget.Container{
+			Width:       width,
+			Radius:      6,
+			Color:       theme.InputBackground,
+			BorderColor: border,
+			BorderWidth: 1,
+			Padding:     woxwidget.Insets{Left: 10, Right: 10, Top: 8, Bottom: 8},
+			Child:       woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: entryWidgets},
+		})
+	}
+	if len(item.ActionEntries) > 0 {
+		entryWidgets := make([]woxwidget.Widget, 0, len(item.ActionEntries))
+		for _, entry := range item.ActionEntries {
+			rowChildren := []woxwidget.Widget{
+				woxwidget.Expanded{Child: woxwidget.TextBlock{
+					Value:         entry.Label,
+					MinLineHeight: theme.Scaled(18),
+					Style:         woxui.TextStyle{Size: theme.Scaled(12)},
+					Color:         theme.Text,
+				}},
+			}
+			if entry.ActionLabel != "" && entry.OnAction != nil {
+				rowChildren = append(rowChildren, woxcomponent.WoxButton(woxcomponent.ButtonProps{
+					ID:             entry.ID,
+					Label:          entry.ActionLabel,
+					Variant:        woxcomponent.ButtonText,
+					IntrinsicWidth: true,
+					Height:         theme.Scaled(24),
+					FontSize:       woxcomponent.CompactButtonFontSize,
+					Theme:          theme,
+					OnTap:          entry.OnAction,
+				}))
+			}
+			entryWidgets = append(entryWidgets, woxwidget.Flex{
+				Axis:               woxwidget.Horizontal,
+				CrossAxisAlignment: woxwidget.CrossAxisCenter,
+				Gap:                8,
+				Children:           rowChildren,
 			})
 		}
 		children = append(children, woxwidget.Container{

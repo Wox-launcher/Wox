@@ -61,8 +61,14 @@ func TestProcessReviewDocument(t *testing.T) {
 	require.NotNil(t, tree.TitleBar())
 	require.Contains(t, doc, "Refresh feeds")
 	require.Contains(t, doc, "plugin_process_allow_background")
+	require.NotContains(t, doc, "Every ")
 	require.NotContains(t, doc, "select_all")
 	require.Equal(t, tr("ui_plugin_process_permission_intro"), tree.Root.Children[1].Children[0].Props.(*woxview.TextProps).Text)
+
+	items[1].IntervalSeconds = 60
+	withIntervalDialog := processReviewDialog{items: items, tr: tr, finished: make(chan reviewOutcome, 1)}
+	withIntervalDoc := withIntervalDialog.options().Content.Data
+	require.Contains(t, withIntervalDoc, "plugin_process_allow_scheduled · Every 1 min")
 }
 
 // The upgrade prompt starts with every plugin unchecked and offers bulk selection.
@@ -166,4 +172,17 @@ func TestProcessReviewMigrationDocument(t *testing.T) {
 		tap("cancel")
 		require.Nil(t, (<-dialog.finished).choices)
 	}
+}
+
+// The reviewed permission changes must be visible before the checkbox can approve installation.
+func TestInstallPermissionReviewDocument(t *testing.T) {
+	dialog := processReviewDialog{items: []plugin.ProcessReviewItem{{Kind: plugin.ProcessReviewInstall, Name: "Feed reader", Reason: "Network · feed.example"}}, tr: func(k string) string { return k }}
+	require.Equal(t, "ui_plugin_install_permissions_title", dialog.title())
+	doc := dialog.document()
+	_, err := woxview.Parse([]byte(doc))
+	require.NoError(t, err)
+	require.Contains(t, doc, "ui_plugin_install_permissions_intro")
+	require.Contains(t, doc, "Network · feed.example")
+	require.NotContains(t, doc, "allow_background")
+	require.Contains(t, doc, `"value":false`)
 }

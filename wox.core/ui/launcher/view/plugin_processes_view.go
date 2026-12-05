@@ -17,7 +17,6 @@ type PluginProcessesLabels struct {
 	ColStatus       string
 	ColMemory       string
 	ColCPU          string
-	ColPID          string
 	ColActions      string
 	Stop            string
 	Restart         string
@@ -85,7 +84,6 @@ type PluginProcessRow struct {
 	Memory           string
 	MemoryTooltip    string
 	CPU              string
-	PID              string
 	CanStop          bool
 	CanRestart       bool
 	ShowOnDemand     bool
@@ -216,9 +214,8 @@ func pluginProcessTable(props PluginProcessesProps, width float32) woxwidget.Wid
 	statusWidth := theme.Scaled(140)
 	memoryWidth := theme.Scaled(96)
 	cpuWidth := theme.Scaled(64)
-	pidWidth := theme.Scaled(68)
 	actionsWidth := actionSize*3 + actionGap*2 + padX*2
-	fixedWidth := statusWidth + memoryWidth + cpuWidth + pidWidth + actionsWidth
+	fixedWidth := statusWidth + memoryWidth + cpuWidth + actionsWidth
 	pluginWidth := max(theme.Scaled(220), width-fixedWidth)
 	tableWidth := pluginWidth + fixedWidth
 
@@ -238,7 +235,6 @@ func pluginProcessTable(props PluginProcessesProps, width float32) woxwidget.Wid
 		headerCell(statusWidth, props.Labels.ColStatus),
 		headerCell(memoryWidth, props.Labels.ColMemory),
 		headerCell(cpuWidth, props.Labels.ColCPU),
-		headerCell(pidWidth, props.Labels.ColPID),
 		headerCell(actionsWidth, props.Labels.ColActions),
 	}}
 
@@ -259,7 +255,7 @@ func pluginProcessTable(props PluginProcessesProps, width float32) woxwidget.Wid
 		bodyRows = make([]woxwidget.Widget, 0, len(props.Processes))
 		for index, row := range props.Processes {
 			bottom := index < len(props.Processes)-1
-			bodyRows = append(bodyRows, pluginProcessTableRow(props, row, style, pluginWidth, statusWidth, memoryWidth, cpuWidth, pidWidth, actionsWidth, rowHeight, actionSize, actionGap, padX, bottom))
+			bodyRows = append(bodyRows, pluginProcessTableRow(props, row, style, pluginWidth, statusWidth, memoryWidth, cpuWidth, actionsWidth, rowHeight, actionSize, actionGap, padX, bottom))
 		}
 	}
 	table := woxcomponent.WoxSettingsTableFrame(tableWidth, headerHeight+bodyHeight, headerHeight, style.border, style.headerBackground, style.bodyBackground,
@@ -274,7 +270,7 @@ func pluginProcessTable(props PluginProcessesProps, width float32) woxwidget.Wid
 	return table
 }
 
-func pluginProcessTableRow(props PluginProcessesProps, row PluginProcessRow, style tableSurfaceStyle, pluginWidth, statusWidth, memoryWidth, cpuWidth, pidWidth, actionsWidth, rowHeight, actionSize, actionGap, padX float32, bottom bool) woxwidget.Widget {
+func pluginProcessTableRow(props PluginProcessesProps, row PluginProcessRow, style tableSurfaceStyle, pluginWidth, statusWidth, memoryWidth, cpuWidth, actionsWidth, rowHeight, actionSize, actionGap, padX float32, bottom bool) woxwidget.Widget {
 	theme := props.Theme
 	iconSize := theme.Scaled(20)
 	var icon woxwidget.Widget = woxwidget.Align{
@@ -399,7 +395,7 @@ func pluginProcessTableRow(props PluginProcessesProps, row PluginProcessRow, sty
 	}
 
 	return woxwidget.Flex{Axis: woxwidget.Horizontal, Children: []woxwidget.Widget{
-		pluginCell, statusCell, memoryCell, textCell(cpuWidth, row.CPU), textCell(pidWidth, row.PID), actionsCell,
+		pluginCell, statusCell, memoryCell, textCell(cpuWidth, row.CPU), actionsCell,
 	}}
 }
 

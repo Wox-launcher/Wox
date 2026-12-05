@@ -50,8 +50,8 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 		"ui_plugin_privacy_capability_clipboard_desc":       "Writes clipboard",
 		"ui_plugin_privacy_capability_alarm":                "Alarms",
 		"ui_plugin_privacy_capability_alarm_desc":           "Schedules alarms",
-		"ui_plugin_privacy_capability_sound":                "Play sounds",
-		"ui_plugin_privacy_capability_sound_desc":           "Plays packaged audio",
+		"ui_plugin_privacy_capability_audio":                "Play audio",
+		"ui_plugin_privacy_capability_audio_desc":           "Plays packaged or streaming audio",
 		"ui_plugin_privacy_capability_filesystem_read":      "Read selected folders",
 		"ui_plugin_privacy_capability_filesystem_read_desc": "Reads configured folders",
 		"ui_plugin_privacy_capability_open_folder":          "Open selected folders",
@@ -69,7 +69,7 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 			Capabilities: []plugin.PluginCapability{
 				plugin.PluginCapabilityClipboard,
 				plugin.PluginCapabilityAlarm,
-				plugin.PluginCapabilitySound,
+				plugin.PluginCapabilityAudio,
 				plugin.PluginCapabilityFilesystemRead,
 				plugin.PluginCapabilityOpenFolder,
 			},
@@ -88,7 +88,7 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 	assert.Equal(t, []string{"api.unsplash.com", "images.unsplash.com"}, storeDetail.Metadata.Items[1].Entries)
 	assert.Equal(t, "Clipboard", storeDetail.Metadata.Items[2].Title)
 	assert.Equal(t, "Alarms", storeDetail.Metadata.Items[3].Title)
-	assert.Equal(t, "Play sounds", storeDetail.Metadata.Items[4].Title)
+	assert.Equal(t, "Play audio", storeDetail.Metadata.Items[4].Title)
 	assert.Equal(t, "Read selected folders", storeDetail.Metadata.Items[5].Title)
 	assert.Equal(t, "Open selected folders", storeDetail.Metadata.Items[6].Title)
 
@@ -156,4 +156,50 @@ func TestPluginWasmCatalogShieldAndRuntimeFilterOrder(t *testing.T) {
 		assert.True(t, *stockItem)
 		assert.False(t, *calcItem)
 	}
+}
+
+func TestPluginPrivacyCustomNetworkAndAuthorizedDirs(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.language.translations = map[string]string{
+		"ui_plugin_privacy_sandboxed":                       "WebAssembly Sandbox",
+		"ui_plugin_privacy_sandboxed_desc":                  "Sandboxed",
+		"ui_plugin_privacy_network":                         "Network access",
+		"ui_plugin_privacy_network_none_desc":               "No network access",
+		"ui_plugin_privacy_custom_network":                  "Custom network domains",
+		"ui_plugin_privacy_custom_network_desc":             "User-approved domains:",
+		"ui_plugin_privacy_custom_network_empty_desc":       "May request domains",
+		"ui_plugin_privacy_revoke":                          "Revoke",
+		"ui_plugin_privacy_capability_filesystem_read":      "Read selected folders",
+		"ui_plugin_privacy_capability_filesystem_read_desc": "Reads configured folders",
+	}
+
+	var revokedHost string
+	rss := pluginSettingsPlugin{
+		ID:      "rss",
+		Name:    "RSS Reader",
+		Runtime: "WASM",
+		Permissions: &plugin.MetadataPermissions{
+			AllowCustomNetwork: true,
+			Capabilities:       []plugin.PluginCapability{plugin.PluginCapabilityFilesystemRead},
+		},
+		GrantedNetworkHosts:   []string{"blog.example.com", "news.example.org"},
+		AuthorizedDirectories: []string{"/Users/demo/Notes"},
+	}
+
+	items := pluginPrivacyItemsWithActions(&a.language, rss, func(host string) {
+		revokedHost = host
+	})
+	require.Len(t, items, 3)
+	assert.Equal(t, "WebAssembly Sandbox", items[0].Title)
+	assert.Equal(t, "Custom network domains", items[1].Title)
+	assert.Equal(t, "User-approved domains:", items[1].Description)
+	require.Len(t, items[1].ActionEntries, 2)
+	assert.Equal(t, "blog.example.com", items[1].ActionEntries[0].Label)
+	assert.Equal(t, "Revoke", items[1].ActionEntries[0].ActionLabel)
+	items[1].ActionEntries[0].OnAction()
+	assert.Equal(t, "blog.example.com", revokedHost)
+
+	assert.Equal(t, "Read selected folders", items[2].Title)
+	assert.Equal(t, []string{"/Users/demo/Notes"}, items[2].Entries)
 }

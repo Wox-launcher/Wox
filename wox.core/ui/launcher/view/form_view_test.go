@@ -628,3 +628,28 @@ func TestFormTextFieldUsesMeasuredActionLabelWidth(t *testing.T) {
 		t.Fatalf("form label/input widths = %.0f/%.0f, want measured 60 and expanded 288", label.Width, input.Width)
 	}
 }
+
+func TestFormSwitchFieldRendersOptionalSuffixTag(t *testing.T) {
+	theme := woxcomponent.ControlTheme{Text: woxui.Color{A: 255}, TextSecondary: woxui.Color{A: 180}}
+
+	bare := FormSwitchField(FormSwitchFieldProps{ID: "plain", Label: "Plain", Width: 400, LabelWidth: 100, Theme: theme, OnChange: func(bool) {}})
+	bareRow := bare.(woxwidget.Container).Child.(woxwidget.Flex)
+	bareControl := bareRow.Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex).Children[0]
+	if _, ok := bareControl.(woxwidget.Semantics); !ok {
+		t.Fatalf("plain switch control = %T, want bare Semantics", bareControl)
+	}
+
+	withSuffix := FormSwitchField(FormSwitchFieldProps{ID: "sched", Label: "Allow scheduled runs", Suffix: "Every 1 min", Width: 400, LabelWidth: 100, Theme: theme, OnChange: func(bool) {}})
+	schedRow := withSuffix.(woxwidget.Container).Child.(woxwidget.Flex)
+	schedControl := schedRow.Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
+	if schedControl.Axis != woxwidget.Horizontal || len(schedControl.Children) != 2 {
+		t.Fatalf("switch with suffix = %#v, want horizontal Flex with switch and tag", schedControl)
+	}
+	if _, ok := schedControl.Children[0].(woxwidget.Semantics); !ok {
+		t.Fatalf("first child = %T, want WoxSwitch Semantics", schedControl.Children[0])
+	}
+	tagText := schedControl.Children[1].(woxwidget.Container).Child.(woxwidget.TextBlock)
+	if tagText.Value != "Every 1 min" {
+		t.Fatalf("switch suffix tag = %q, want %q", tagText.Value, "Every 1 min")
+	}
+}

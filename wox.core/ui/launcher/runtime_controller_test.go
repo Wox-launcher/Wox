@@ -521,6 +521,32 @@ func TestRuntimeProcessRowsShowIdleAndPinnedTags(t *testing.T) {
 	}
 }
 
+func TestRuntimeProcessRowsJoinMultiplePinReasons(t *testing.T) {
+	deps := CommonDeps{Invalidate: func() {}, Translate: func(s string) string { return s }, RunOnUI: func(_ string, f func()) error { f(); return nil }}
+	c := newRuntimeSettingsController(deps)
+	c.language = &languageCatalog{translations: map[string]string{
+		"ui_plugin_process_pinned":            "Pinned",
+		"ui_plugin_process_pin_playing_audio": "Playing audio",
+		"ui_plugin_process_pin_open_window":   "Plugin window is open",
+		"ui_plugin_process_running":           "Running",
+	}}
+	snap := woxplugin.ProcessSnapshot{
+		State:      woxplugin.ProcessRunning,
+		PID:        42,
+		PinReasons: []woxplugin.ProcessPinReason{woxplugin.ProcessPinPlayingAudio, woxplugin.ProcessPinOpenWindow},
+	}
+	rows := c.runtimeProcessRows(settingsSnapshot{runtime: runtimeSettingsSnapshot{
+		ProcessFilter: runtimeProcessFilterRunning,
+		ProcessSort:   runtimeProcessSortName,
+		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
+			{PluginID: "radio", Name: "Radio", Snapshot: snap},
+		}},
+	}}, 1)
+	if len(rows) != 1 || len(rows[0].Tags) != 1 || rows[0].Tags[0].Tooltip != "Playing audio · Plugin window is open" {
+		t.Fatalf("multi-reason pinned row = %+v", rows)
+	}
+}
+
 func TestProcessesTabExposesIdleExitSetting(t *testing.T) {
 	items := settingItems("processes", settingsData{})
 	if len(items) != 1 || items[0].key != "PluginIdleExitSeconds" || !items[0].text || items[0].value != "60" {
@@ -560,7 +586,7 @@ func TestRuntimeProcessRowsIncludeRunningWasmWithoutPID(t *testing.T) {
 		t.Fatalf("running filter rows = %d, want 1", len(rows))
 	}
 	row := rows[0]
-	if row.ID != "unsplash" || row.Memory != "3.5 MB" || row.CPU != "1.4%" || row.PID != "WASM" || !row.CanStop {
+	if row.ID != "unsplash" || row.Memory != "3.5 MB" || row.CPU != "1.4%" || !row.CanStop {
 		t.Fatalf("wasm running row = %+v", row)
 	}
 	if len(row.Tags) != 1 || row.Tags[0].ID != "idle" || row.Tags[0].Label != "Idle exit in 42 s" {

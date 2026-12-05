@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"wox/network"
 	"wox/util"
@@ -46,6 +48,8 @@ const (
 	httpFetchMaxRedirects       = 10
 	httpFetchDefaultConcurrency = 6
 	httpFetchMaxConcurrency     = 16
+	httpFetchMaxBatchRequests   = 128
+	httpFetchBatchBudgetBytes   = 20 << 20
 )
 
 // HttpFetchOption describes one request executed by Core on behalf of a plugin.
@@ -79,14 +83,46 @@ type HttpFetchResult struct {
 	BodyBase64     string
 	CachedFilePath string
 	FinalURL       string
+	BlockedHost    string
 	ErrCode        HttpFetchErrorCode
 	ErrMsg         string
 }
 
 type HttpFetchBatchOption struct {
+	// A batch accepts 128 requests and shares 20 MiB for response headers and in-memory bodies.
 	Requests []HttpFetchOption
 	// MaxConcurrency defaults to 6 and is capped at 16.
 	MaxConcurrency int
+}
+
+// UnmarshalJSON checks the item limit while decoding, before an untrusted array can grow the request slice.
+func (o *HttpFetchBatchOption) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Requests       json.RawMessage
+		MaxConcurrency int
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	next := HttpFetchBatchOption{MaxConcurrency: wire.MaxConcurrency}
+	if len(wire.Requests) > 0 && !bytes.Equal(wire.Requests, []byte("null")) {
+		d := json.NewDecoder(bytes.NewReader(wire.Requests))
+		if token, err := d.Token(); err != nil || token != json.Delim('[') {
+			return errors.New("Requests must be an array")
+		}
+		for d.More() {
+			if len(next.Requests) >= httpFetchMaxBatchRequests {
+				return fmt.Errorf("batch exceeds %d requests", httpFetchMaxBatchRequests)
+			}
+			var item HttpFetchOption
+			if err := d.Decode(&item); err != nil {
+				return err
+			}
+			next.Requests = append(next.Requests, item)
+		}
+	}
+	*o = next
+	return nil
 }
 
 // HttpFetchBatchResult keeps Results in the same order as the requests.
@@ -97,10 +133,25 @@ type HttpFetchBatchResult struct {
 }
 
 // errRedirectDenied marks a redirect blocked by the network allowlist.
-type errRedirectDenied struct{ cause error }
+type errRedirectDenied struct {
+	cause error
+	host  string
+}
 
 func (e *errRedirectDenied) Error() string { return e.cause.Error() }
 func (e *errRedirectDenied) Unwrap() error { return e.cause }
+
+func extractBlockedHost(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Hostname() == "" {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if port := parsed.Port(); port != "" {
+		return host + ":" + port
+	}
+	return host
+}
 
 func httpFetchFailure(code HttpFetchErrorCode, message string) HttpFetchResult {
 	return HttpFetchResult{ErrCode: code, ErrMsg: message}
@@ -109,6 +160,11 @@ func httpFetchFailure(code HttpFetchErrorCode, message string) HttpFetchResult {
 // HttpFetch performs the request in Core so the proxy, offline mode and permission policy
 // apply uniformly, whatever runtime the plugin uses.
 func (a *APIImpl) HttpFetch(ctx context.Context, option HttpFetchOption) HttpFetchResult {
+	return a.httpFetch(ctx, option, nil)
+}
+
+// httpFetch charges retained headers and in-memory bodies to the optional shared batch budget.
+func (a *APIImpl) httpFetch(ctx context.Context, option HttpFetchOption, budget *httpBatchBudget) HttpFetchResult {
 	if network.IsOffline() {
 		return httpFetchFailure(HttpFetchErrorOffline, network.ErrOffline.Error())
 	}
@@ -117,7 +173,11 @@ func (a *APIImpl) HttpFetch(ctx context.Context, option HttpFetchOption) HttpFet
 		if strings.HasPrefix(err.Error(), "invalid url") {
 			code = HttpFetchErrorInvalidURL
 		}
-		return httpFetchFailure(code, err.Error())
+		failure := httpFetchFailure(code, err.Error())
+		if code == HttpFetchErrorPermissionDenied {
+			failure.BlockedHost = extractBlockedHost(option.URL)
+		}
+		return failure
 	}
 
 	method := strings.ToUpper(strings.TrimSpace(option.Method))
@@ -181,7 +241,7 @@ func (a *APIImpl) HttpFetch(ctx context.Context, option HttpFetchOption) HttpFet
 			return errors.New("stopped after too many redirects")
 		}
 		if err := a.pluginInstance.CanAccessNetworkURL(req.URL.String()); err != nil {
-			return &errRedirectDenied{cause: err}
+			return &errRedirectDenied{cause: err, host: extractBlockedHost(req.URL.String())}
 		}
 		return nil
 	}}
@@ -199,7 +259,11 @@ func (a *APIImpl) HttpFetch(ctx context.Context, option HttpFetchOption) HttpFet
 		FinalURL:   response.Request.URL.String(),
 	}
 	for key := range response.Header {
-		result.Headers[key] = response.Header.Get(key)
+		value := response.Header.Get(key)
+		if budget != nil && !budget.reserve(len(key)+len(value)) {
+			return httpFetchFailure(HttpFetchErrorResponseTooLarge, "batch response budget exceeded")
+		}
+		result.Headers[key] = value
 	}
 
 	if option.SaveToCache && response.StatusCode >= 200 && response.StatusCode < 300 {
@@ -213,7 +277,11 @@ func (a *APIImpl) HttpFetch(ctx context.Context, option HttpFetchOption) HttpFet
 		return result
 	}
 
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
+	var responseReader io.Reader = response.Body
+	if budget != nil {
+		responseReader = &batchBodyReader{Reader: responseReader, budget: budget, binary: option.ResponseBinary}
+	}
+	data, err := io.ReadAll(io.LimitReader(responseReader, maxBytes+1))
 	if err != nil {
 		return classifyHttpFetchError(ctx, requestCtx, err)
 	}
@@ -242,7 +310,9 @@ func classifyHttpFetchError(parent, request context.Context, err error) HttpFetc
 	var tooLarge *errResponseTooLarge
 	switch {
 	case errors.As(err, &denied):
-		return httpFetchFailure(HttpFetchErrorPermissionDenied, denied.Error())
+		failure := httpFetchFailure(HttpFetchErrorPermissionDenied, denied.Error())
+		failure.BlockedHost = denied.host
+		return failure
 	case errors.As(err, &cacheErr):
 		return httpFetchFailure(HttpFetchErrorCacheWrite, cacheErr.Error())
 	case errors.As(err, &tooLarge):
@@ -332,8 +402,46 @@ func httpFetchCacheExtension(finalURL, contentType string) string {
 	return ".bin"
 }
 
+// The shared budget counts bytes as they arrive, before concurrent workers retain their bodies.
+type httpBatchBudget struct{ remaining atomic.Int64 }
+
+func (b *httpBatchBudget) reserve(n int) bool {
+	for {
+		left := b.remaining.Load()
+		if int64(n) > left {
+			return false
+		}
+		if b.remaining.CompareAndSwap(left, left-int64(n)) {
+			return true
+		}
+	}
+}
+
+type batchBodyReader struct {
+	io.Reader
+	budget    *httpBatchBudget
+	binary    bool
+	bytesRead int
+}
+
+func (r *batchBodyReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	cost := n
+	if r.binary {
+		cost = base64.StdEncoding.EncodedLen(r.bytesRead+n) - base64.StdEncoding.EncodedLen(r.bytesRead)
+		r.bytesRead += n
+	}
+	if !r.budget.reserve(cost) {
+		return 0, &errResponseTooLarge{limit: httpFetchBatchBudgetBytes}
+	}
+	return n, err
+}
+
 // HttpFetchBatch runs requests concurrently while keeping result order and isolating failures.
 func (a *APIImpl) HttpFetchBatch(ctx context.Context, option HttpFetchBatchOption) HttpFetchBatchResult {
+	if len(option.Requests) > httpFetchMaxBatchRequests {
+		return HttpFetchBatchResult{ErrMsg: fmt.Sprintf("batch exceeds %d requests", httpFetchMaxBatchRequests)}
+	}
 	results := make([]HttpFetchResult, len(option.Requests))
 	concurrency := option.MaxConcurrency
 	if concurrency <= 0 {
@@ -341,21 +449,24 @@ func (a *APIImpl) HttpFetchBatch(ctx context.Context, option HttpFetchBatchOptio
 	}
 	concurrency = min(concurrency, httpFetchMaxConcurrency)
 
-	slots := make(chan struct{}, concurrency)
+	var budget httpBatchBudget
+	budget.remaining.Store(httpFetchBatchBudgetBytes)
+	var next atomic.Int64
 	var wait sync.WaitGroup
-	for index := range option.Requests {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			case <-ctx.Done():
-				results[index] = httpFetchFailure(HttpFetchErrorCanceled, ctx.Err().Error())
-				return
+	for range min(concurrency, len(results)) {
+		wait.Go(func() {
+			for {
+				index := int(next.Add(1) - 1)
+				if index >= len(results) {
+					return
+				}
+				if err := ctx.Err(); err != nil {
+					results[index] = httpFetchFailure(HttpFetchErrorCanceled, err.Error())
+					continue
+				}
+				results[index] = a.httpFetch(ctx, option.Requests[index], &budget)
 			}
-			results[index] = a.HttpFetch(ctx, option.Requests[index])
-		}()
+		})
 	}
 	wait.Wait()
 	return HttpFetchBatchResult{Success: true, Results: results}

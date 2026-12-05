@@ -128,7 +128,11 @@ type WindowOptions struct {
 	HideOnBlur bool
 	OnFrame    func(displayList *DisplayList, frame FrameInfo)
 	// OnFramePresented observes successful native presentation on the rendering thread.
-	OnFramePresented           func(frameID uint64, presentedAt time.Time)
+	OnFramePresented func(frameID uint64, presentedAt time.Time)
+	// OnBeforeFocus runs on the UI thread after app activation and before the native window
+	// claims first-responder input focus (macOS uses this to prepare input state before AppKit
+	// binds an IMK session; other platforms may ignore it).
+	OnBeforeFocus              func()
 	OnFocus                    func(event FocusEvent)
 	OnKey                      func(event KeyEvent) bool
 	OnTextInput                func(event TextInputEvent)

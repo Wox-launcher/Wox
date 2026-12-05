@@ -35,6 +35,24 @@ pub trait WoxPlugin: Default + 'static {
             format!("unhandled manifest tool handler: {handler}"),
         )
     }
+
+    fn on_manifest_result_action(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        _handler: &str,
+        _subject: ResultActionContext,
+    ) {
+    }
+
+    fn on_manifest_result_form_action(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        _handler: &str,
+        _subject: ResultFormActionContext,
+    ) {
+    }
 }
 
 #[macro_export]
@@ -210,7 +228,7 @@ mod tests {
         assert!(alarm_json.contains("\"WhenUnixMs\":1700000000000"));
         assert!(alarm_json.contains("\"PersistAcrossSessions\":true"));
 
-        let sound_json = serde_json::to_string(&PlaySoundOption::new("sounds/chime.wav")).unwrap();
+        let sound_json = serde_json::to_string(&PlayAudioOption::effect("sounds/chime.wav")).unwrap();
         assert!(sound_json.contains("\"Path\":\"sounds/chime.wav\""));
 
         let win_opt = CreateWindowOption {
@@ -353,5 +371,116 @@ mod tests {
         let open_opt = OpenFolderOption::with_app("/tmp/projects/a", "vscode");
         let open_json = serde_json::to_string(&open_opt).unwrap();
         assert!(open_json.contains("\"App\":\"vscode\""));
+    }
+
+    #[test]
+    fn db_scope_data_files_save_file_and_tools_roundtrip() {
+        let db_opt = DbExecOption::new("notes", "CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY)")
+            .scope(DbScope::Data);
+        let db_json = serde_json::to_string(&db_opt).unwrap();
+        assert!(db_json.contains("\"Scope\":\"data\""));
+
+        let default_db_opt = DbQueryOption::new("cache_db", "SELECT 1");
+        let default_db_json = serde_json::to_string(&default_db_opt).unwrap();
+        assert!(!default_db_json.contains("\"Scope\""));
+
+        let write_df = WriteDataFileOption::text("attachments/hello.txt", "world");
+        let write_df_json = serde_json::to_string(&write_df).unwrap();
+        assert!(write_df_json.contains("\"Path\":\"attachments/hello.txt\""));
+        assert!(write_df_json.contains("\"Data\":\"world\""));
+
+        let copy_df = CopyFileToDataOption::new("/tmp/source.png", "images/source.png");
+        let copy_df_json = serde_json::to_string(&copy_df).unwrap();
+        assert!(copy_df_json.contains("\"SourcePath\":\"/tmp/source.png\""));
+        assert!(copy_df_json.contains("\"DestPath\":\"images/source.png\""));
+
+        let save_opt = WindowSaveFileOption::new("Export Note", "note.md", "md")
+            .with_content("# Hello");
+        let save_json = serde_json::to_string(&save_opt).unwrap();
+        assert!(save_json.contains("\"DefaultFileName\":\"note.md\""));
+        assert!(save_json.contains("\"Content\":\"# Hello\""));
+
+        let tool_desc = PluginToolDescriptor {
+            name: "search_notes".to_string(),
+            description: "Search notes".to_string(),
+            ..Default::default()
+        };
+        let tool_json = serde_json::to_string(&tool_desc).unwrap();
+        assert!(tool_json.contains("\"Name\":\"search_notes\""));
+
+        let action_desc = ResultActionDescriptor {
+            id: "save-note".to_string(),
+            action_type: QueryResultActionType::Execute,
+            name: "Save as Note".to_string(),
+            matcher: ResultActionMatcher {
+                types: vec![ResultPayloadType::Text],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let action_json = serde_json::to_string(&action_desc).unwrap();
+        assert!(action_json.contains("\"Id\":\"save-note\""));
+        assert!(action_json.contains("\"Types\":[\"text\"]"));
+
+        let match_opt = MatchStringsOption::new("nt", vec!["note".to_string(), "other".to_string()]);
+        let match_json = serde_json::to_string(&match_opt).unwrap();
+        assert!(match_json.contains("\"Query\":\"nt\""));
+    }
+
+    #[test]
+    fn plugin_preview_and_refinement_metadata_roundtrip() {
+        let preview = WoxPreview::wox_view("radio-doc", r#"{"version":1}"#);
+        let resp = QueryResponse::from_results(vec![])
+            .with_layout(QueryLayout::default().preview_width_ratio(0.42))
+            .with_plugin_preview(preview.clone())
+            .with_refinements(vec![QueryRefinement::single_select(
+                "genre",
+                "Genre",
+                vec![QueryRefinementOption::new("jazz", "Jazz")
+                    .with_keywords(vec!["爵士".to_string()])
+                    .with_count(42)],
+            )]);
+        let resp_json = serde_json::to_string(&resp).unwrap();
+        assert!(resp_json.contains("\"PluginPreview\""));
+        assert!(resp_json.contains("\"WoxViewID\":\"radio-doc\""));
+        assert!(resp_json.contains("\"Keywords\":[\"爵士\"]"));
+        assert!(resp_json.contains("\"Count\":42"));
+
+        let update_opt = UpdatePluginPreviewOption::new(preview);
+        let update_json = serde_json::to_string(&update_opt).unwrap();
+        assert!(update_json.contains("\"Preview\""));
+
+        let data_opt = UpdatePluginPreviewDataOption::new(
+            "radio-doc",
+            "signal",
+            serde_json::json!({ "pointRadii": [1.0, 2.0] }),
+        );
+        let data_json = serde_json::to_string(&data_opt).unwrap();
+        assert!(data_json.contains("\"WoxViewID\":\"radio-doc\""));
+        assert!(data_json.contains("\"WoxViewNodeKey\":\"signal\""));
+        assert!(data_json.contains("\"WoxViewData\":{\"pointRadii\":[1.0,2.0]}"));
+    }
+
+    #[test]
+    fn push_attention_query_hint_and_sort_refinement_roundtrip() {
+        let attention = PushAttentionRequest::new("notifications-unread", "GitHub: 3 unread")
+            .with_icon(WoxImage::relative_path("images/app.svg"))
+            .with_action(AttentionAction::change_query("gh notifications "));
+        let att_json = serde_json::to_string(&attention).unwrap();
+        assert!(att_json.contains("\"key\":\"notifications-unread\""));
+        assert!(att_json.contains("\"title\":\"GitHub: 3 unread\""));
+        assert!(att_json.contains("\"action\":{\"type\":\"change_query\",\"query\":\"gh notifications \"}"));
+
+        let pq = PlainQuery::input("gh issues owner/repo#42").with_query_hint(QueryHint::new(vec![
+            QueryHintElement::text("command", "gh issues "),
+            QueryHintElement::block("issue", "owner/repo#42"),
+        ]));
+        let pq_json = serde_json::to_string(&pq).unwrap();
+        assert!(pq_json.contains("\"QueryHint\":{\"Elements\":[{\"Id\":\"command\",\"Kind\":\"text\",\"Text\":\"gh issues \"}"));
+        assert!(pq_json.contains("{\"Id\":\"issue\",\"Kind\":\"block\",\"Value\":\"owner/repo#42\"}"));
+
+        let sort_ref = QueryRefinement::sort("starred_sort", "Sort", vec![]);
+        let sort_json = serde_json::to_string(&sort_ref).unwrap();
+        assert!(sort_json.contains("\"Type\":\"sort\""));
     }
 }

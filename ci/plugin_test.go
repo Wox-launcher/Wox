@@ -214,3 +214,17 @@ func pluginTestPackage(t *testing.T, name, content string) []byte {
 	}
 	return buffer.Bytes()
 }
+
+func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
+	const catalog = `[{"Id":"demo","Runtime":"WASM","Version":"1.0.0","MinWoxVersion":"2.0.0","Custom":true}]`
+	metadata := storePluginManifest{Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.0.0", Permissions: &catalogPermissions{Network: []string{"radio.example"}}}
+	load := func(string) (storePluginManifest, error) { return metadata, nil }
+	updated, err := updatePluginStore([]byte(catalog), load, nil)
+	if err != nil || !strings.Contains(string(updated), `"radio.example"`) || !strings.Contains(string(updated), `"Custom":true`) {
+		t.Fatalf("permission update: %s %v", updated, err)
+	}
+	again, err := updatePluginStore(updated, load, nil)
+	if err != nil || !bytes.Equal(again, updated) {
+		t.Fatalf("repeated update: %s %v", again, err)
+	}
+}

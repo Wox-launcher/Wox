@@ -194,9 +194,21 @@ func (p *WasmPlugin) writeHostAPIResponse(ctx context.Context, m api.Module, res
 	return packPtrLen(ptr, uint32(len(data)))
 }
 
-// callGuest serializes invocations into the WASM module, tracks pure-WASM CPU time,
-// and transparently re-instantiates a clean module if a prior query was canceled or trapped.
 func (p *WasmPlugin) callGuest(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	return p.callGuestGeneration(ctx, method, params, 0)
+}
+
+// bindSubscription captures the module that supplied the callback ID. Core can already
+// have copied a listener for delivery when recovery replaces the subscription list.
+func (p *WasmPlugin) bindSubscription() func(context.Context, string, any) (json.RawMessage, error) {
+	generation := p.moduleGeneration.Load()
+	return func(ctx context.Context, method string, params any) (json.RawMessage, error) {
+		return p.callGuestGeneration(ctx, method, params, generation)
+	}
+}
+
+// callGuestGeneration serializes execution and checks listener ownership after any recovery.
+func (p *WasmPlugin) callGuestGeneration(ctx context.Context, method string, params any, generation uint64) (json.RawMessage, error) {
 	if p.closed.Load() {
 		return nil, context.Canceled
 	}
@@ -218,16 +230,20 @@ func (p *WasmPlugin) callGuest(ctx context.Context, method string, params any) (
 		return nil, context.Canceled
 	}
 
-	if err := p.ensureLiveModule(ctx, method); err != nil {
-		return nil, err
-	}
-
 	// Combine caller ctx with hostCtx so Stop/Unload interrupts active WASM immediately,
 	// without imposing any artificial wall-clock timeout on long-running I/O or actions.
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	stopHostWatch := context.AfterFunc(p.hostCtx, cancelRun)
 	defer stopHostWatch()
+
+	// A callback owned by a dead module must not wake or initialize a replacement.
+	if generation != 0 && (generation != p.moduleGeneration.Load() || p.mod == nil || p.mod.IsClosed() || p.tainted.Load()) {
+		return nil, context.Canceled
+	}
+	if err := p.ensureLiveModule(runCtx, method); err != nil {
+		return nil, err
+	}
 
 	env := guestEnvelope{
 		Method:    method,
@@ -248,12 +264,12 @@ func (p *WasmPlugin) callGuest(ctx context.Context, method string, params any) (
 		return nil, p.handleGuestFailure(runCtx, err)
 	}
 	if !p.mod.Memory().Write(reqPtr, reqBytes) {
-		p.guestFree(context.Background(), reqPtr, uint32(len(reqBytes)))
+		p.guestFree(runCtx, reqPtr, uint32(len(reqBytes)))
 		return nil, fmt.Errorf("failed to write request into wasm memory")
 	}
 
 	callState := &activeGuestCall{
-		ctx:       runCtx,
+		ctx:       plugin.GuestCallbackContext(runCtx, interactiveGuestCall(runCtx, method, params)),
 		api:       p.resolveAPI(),
 		enterWasm: time.Now(),
 	}
@@ -287,16 +303,16 @@ func (p *WasmPlugin) callGuest(ctx context.Context, method string, params any) (
 
 	if err != nil {
 		// Module may have been closed by WithCloseOnContextDone; free only if still open.
-		p.guestFree(context.Background(), reqPtr, uint32(len(reqBytes)))
+		p.guestFree(runCtx, reqPtr, uint32(len(reqBytes)))
 		return nil, p.handleGuestFailure(ctx, err)
 	}
-	p.guestFree(context.Background(), reqPtr, uint32(len(reqBytes)))
+	p.guestFree(runCtx, reqPtr, uint32(len(reqBytes)))
 
 	if len(res) != 1 {
 		return nil, fmt.Errorf("unexpected wox_handle return count: %d", len(res))
 	}
 	resPtr, resLen := unpackPtrLen(res[0])
-	defer p.guestFree(context.Background(), resPtr, resLen)
+	defer p.guestFree(runCtx, resPtr, resLen)
 
 	if resLen > maxABIPayloadBytes {
 		return nil, fmt.Errorf("wasm response exceeds %d bytes", maxABIPayloadBytes)
@@ -321,30 +337,65 @@ func (p *WasmPlugin) callGuest(ctx context.Context, method string, params any) (
 	return resp.Result, nil
 }
 
-func (p *WasmPlugin) ensureLiveModule(ctx context.Context, method string) error {
-	p.modMu.Lock()
-	defer p.modMu.Unlock()
+// Only dispatches initiated by a user action may open an optional permission prompt.
+func interactiveGuestCall(ctx context.Context, method string, params any) bool {
+	switch method {
+	case "action", "formAction", "toolbarMsgAction", "hotkeyEvent", "onExecuteResultAction", "onSubmitResultActionForm", "windowEvent":
+		return true
+	case "woxviewPreviewEvent":
+		// Preview lifecycle events (show/hide) have an empty Handler and are not explicit user actions;
+		// only control clicks carrying a non-empty Handler may trigger interactive permission prompts.
+		if payload, ok := params.(map[string]any); ok {
+			if ev, ok := payload["Event"].(plugin.WoxViewPreviewEvent); ok {
+				return ev.Handler != ""
+			}
+		}
+		return false
+	case "onPluginSettingChange":
+		return plugin.PluginSettingInteraction(ctx)
+	default:
+		return false
+	}
+}
 
-	if p.mod != nil && !p.mod.IsClosed() && !p.tainted.Load() {
+func (p *WasmPlugin) ensureLiveModule(ctx context.Context, method string) error {
+	p.modMu.RLock()
+	live := p.mod != nil && !p.mod.IsClosed() && !p.tainted.Load()
+	p.modMu.RUnlock()
+	if live {
 		return nil
+	}
+	if method == "onUnload" {
+		return context.Canceled
+	}
+
+	// The host and its API outlive the guest. Drop subscriptions before Init can
+	// register different listeners, including several for the same event.
+	subscriptions, _ := p.resolveAPI().(interface{ ResetRuntimeSubscriptions(context.Context) })
+	if subscriptions != nil {
+		subscriptions.ResetRuntimeSubscriptions(ctx)
+	}
+	p.modMu.Lock()
+	if p.closed.Load() {
+		p.modMu.Unlock()
+		return context.Canceled
 	}
 	if p.mod != nil {
 		_ = p.mod.Close(context.Background())
 		p.mod = nil
 	}
-	if err := p.instantiateGuestLocked(ctx); err != nil {
+	err := p.instantiateGuestLocked(ctx)
+	p.modMu.Unlock()
+	if err != nil {
 		return err
 	}
-
-	// If we recovered after a trap/cancellation and this call isn't init/onUnload,
-	// replay init so the fresh instance has its plugin state ready.
-	if method != "init" && method != "onUnload" {
+	if method != "init" {
 		if initParams, ok := p.lastInitParams.Load().(*plugin.InitParams); ok && initParams != nil {
-			p.modMu.Unlock()
-			err := p.invokeInitLocked(ctx, *initParams)
-			p.modMu.Lock()
-			if err != nil {
-				return fmt.Errorf("failed to re-initialize recovered wasm instance: %w", err)
+			if err := p.invokeInitLocked(ctx, *initParams); err != nil {
+				if subscriptions != nil {
+					subscriptions.ResetRuntimeSubscriptions(ctx)
+				}
+				return fmt.Errorf("failed to re-initialize recovered wasm instance: %w", p.handleGuestFailure(ctx, err))
 			}
 		}
 	}

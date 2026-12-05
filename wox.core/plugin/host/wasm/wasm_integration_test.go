@@ -205,6 +205,38 @@ func TestWasmIntegrationMemoryLimitAndRelease(t *testing.T) {
 	assert.False(t, host.IsStarted(ctx))
 }
 
+func TestWasmRecoveryReplacesCallbackSubscriptions(t *testing.T) {
+	_, wp, instance := loadFixturePlugin(t, 1024, nil)
+	ctx := context.Background()
+	for range 2 {
+		previous := instance.Callbacks().SettingChangeCallbacks
+		require.Len(t, previous, 2)
+		spinCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		_, err := wp.QueryWithError(spinCtx, plugin.Query{Search: "spin"})
+		cancel()
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		query := plugin.Query{Search: "setting_changes"}
+		result, err := wp.QueryWithError(ctx, query)
+		require.NoError(t, err)
+		require.Len(t, result.Results, 1)
+		require.Equal(t, "0", result.Results[0].Title)
+		current := instance.Callbacks().SettingChangeCallbacks
+		require.Len(t, current, 2)
+		// An event may have captured the old subscriptions before recovery.
+		for _, callback := range previous {
+			callback(ctx, "theme", "dark")
+		}
+		for _, callback := range current {
+			callback(ctx, "theme", "dark")
+		}
+		result, err = wp.QueryWithError(ctx, query)
+		require.NoError(t, err)
+		require.Len(t, result.Results, 1)
+		require.Equal(t, "11", result.Results[0].Title)
+	}
+}
+
 func TestWasmIntegrationProcessPoolWithoutStandbyAndCapabilities(t *testing.T) {
 	initTestWoxDirs(t)
 	ctx := context.Background()

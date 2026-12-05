@@ -49,7 +49,7 @@ func (m *Manager) prepareCachedAction(ctx context.Context, sessionID, queryID, r
 		if action.callbackOwner == nil || i.process == nil {
 			return cache, action, func() {}, nil
 		}
-		done := i.TrackProcessActivity()
+		done := i.TrackProcessActivityWithReason(ProcessPinRunningAction)
 		if done != nil {
 			if action.callbackOwner == i.implementationSlot() && i.Host.IsStarted(ctx) {
 				return cache, action, done, nil

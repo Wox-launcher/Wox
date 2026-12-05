@@ -2,7 +2,10 @@
 
 package window
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestDarwinQueueFramePreservesReplacedNativeDamage(t *testing.T) {
 	window := &platformWindow{}
@@ -88,5 +91,62 @@ func TestDarwinRecoverableFrameStatusDoesNotLatchRenderError(t *testing.T) {
 	window.recordRenderError("present macOS frame", 2)
 	if window.renderErr != nil {
 		t.Fatalf("recoverable frame status latched render error: %v", window.renderErr)
+	}
+}
+
+func TestDarwinSurfaceBusyRetryCoalescesAndBoundsAttempts(t *testing.T) {
+	fired := make(chan struct{}, 8)
+	window := &platformWindow{
+		surfaceBusyRetryFn: func() {
+			fired <- struct{}{}
+		},
+	}
+
+	window.scheduleSurfaceBusyRetry()
+	window.scheduleSurfaceBusyRetry()
+	if window.surfaceBusyRetryCount != 1 {
+		t.Fatalf("coalesced retry count = %d, want 1", window.surfaceBusyRetryCount)
+	}
+
+	select {
+	case <-fired:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("first surface_busy retry did not fire")
+	}
+
+	for attempt := 2; attempt <= darwinSurfaceBusyRetryMaxCount; attempt++ {
+		window.scheduleSurfaceBusyRetry()
+		select {
+		case <-fired:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatalf("surface_busy retry attempt %d did not fire", attempt)
+		}
+	}
+
+	window.scheduleSurfaceBusyRetry()
+	if window.surfaceBusyRetryTimer != nil || window.surfaceBusyRetryCount != darwinSurfaceBusyRetryMaxCount {
+		t.Fatalf("retry exceeded max count: timer=%v count=%d", window.surfaceBusyRetryTimer, window.surfaceBusyRetryCount)
+	}
+
+	window.mu.Lock()
+	window.cancelSurfaceBusyRetryLocked(true)
+	window.mu.Unlock()
+	if window.surfaceBusyRetryCount != 0 {
+		t.Fatalf("retry count after reset = %d, want 0", window.surfaceBusyRetryCount)
+	}
+
+	window.scheduleSurfaceBusyRetry()
+	window.mu.Lock()
+	window.stopRenderWorkerLocked()
+	stoppedTimer := window.surfaceBusyRetryTimer
+	stoppedCount := window.surfaceBusyRetryCount
+	window.mu.Unlock()
+	if stoppedTimer != nil || stoppedCount != 0 {
+		t.Fatalf("stopRenderWorkerLocked did not clear retry state: timer=%v count=%d", stoppedTimer, stoppedCount)
+	}
+	select {
+	case <-fired:
+		t.Fatal("cancelled surface_busy retry should not fire after stopRenderWorkerLocked")
+	case <-time.After(60 * time.Millisecond):
 	}
 }

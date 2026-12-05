@@ -91,6 +91,12 @@ type OpenFolderResult struct {
 	ErrMsg  string `json:"ErrMsg,omitempty"`
 }
 
+// AuthorizedDirectories returns the canonicalized directories currently authorized for this plugin
+// via user-configured dirPath settings.
+func (i *Instance) AuthorizedDirectories() []string {
+	return authorizedDirs(i)
+}
+
 // authorizedDirs collects existing, canonicalized directories explicitly persisted by the user
 // in this plugin's dirPath or table dirPath settings (never from plugin.json DefaultValue).
 func authorizedDirs(instance *Instance) []string {
@@ -336,19 +342,115 @@ func (a *APIImpl) ListDir(ctx context.Context, option ListDirOption) ListDirResu
 	}
 }
 
-// StatPath returns metadata for a path inside this plugin's user-configured directories.
+type transientReadPathsContextKey struct{}
+
+// WithTransientReadPaths grants temporary read access to specific paths (for example from a
+// user selection or injected ResultAction payload) for the duration of the context.
+func WithTransientReadPaths(ctx context.Context, paths []string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	existing := transientReadPaths(ctx)
+	seen := make(map[string]struct{}, len(existing)+len(paths))
+	merged := make([]string, 0, len(existing)+len(paths))
+	for _, p := range existing {
+		seen[p] = struct{}{}
+		merged = append(merged, p)
+	}
+	for _, raw := range paths {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		expanded, err := util.ExpandHomeDir(trimmed)
+		if err != nil || !filepath.IsAbs(expanded) {
+			continue
+		}
+		cleaned := filepath.Clean(expanded)
+		if realPath, evalErr := filepath.EvalSymlinks(cleaned); evalErr == nil {
+			cleaned = realPath
+		}
+		if _, ok := seen[cleaned]; ok {
+			continue
+		}
+		seen[cleaned] = struct{}{}
+		merged = append(merged, cleaned)
+	}
+	if len(merged) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, transientReadPathsContextKey{}, merged)
+}
+
+func transientReadPaths(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	paths, _ := ctx.Value(transientReadPathsContextKey{}).([]string)
+	return paths
+}
+
+// resolveAuthorizedReadPath authorizes a readable path against transient user-selection paths
+// or, when filesystem_read is declared, the plugin's user-configured directories.
+func resolveAuthorizedReadPath(ctx context.Context, instance *Instance, rawPath string) (string, os.FileInfo, error) {
+	if instance == nil {
+		return "", nil, fmt.Errorf("plugin instance is not initialized")
+	}
+	enforceRoots := instance.IsSandboxed() && !instance.IsSystemPlugin
+	if !enforceRoots {
+		realPath, _, _, err := resolveAuthorizedPath(nil, rawPath, false, false)
+		if err != nil {
+			return "", nil, err
+		}
+		info, err := os.Stat(realPath)
+		if err != nil {
+			return "", nil, err
+		}
+		return realPath, info, nil
+	}
+
+	transient := transientReadPaths(ctx)
+	if len(transient) > 0 {
+		if realPath, _, _, err := resolveAuthorizedPath(transient, rawPath, true, false); err == nil {
+			if info, statErr := os.Stat(realPath); statErr == nil {
+				return realPath, info, nil
+			}
+		}
+	}
+
+	if !instance.HasCapability(PluginCapabilityFilesystemRead) {
+		return "", nil, fmt.Errorf("permission denied: filesystem_read capability not declared")
+	}
+	roots := authorizedDirs(instance)
+	realPath, _, _, err := resolveAuthorizedPath(roots, rawPath, true, false)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := os.Stat(realPath)
+	if err != nil {
+		return "", nil, err
+	}
+	return realPath, info, nil
+}
+
+// StatPath returns metadata for a path inside this plugin's user-configured directories or transient selection.
 func (a *APIImpl) StatPath(ctx context.Context, option StatPathOption) StatPathResult {
 	if a.pluginInstance == nil {
 		return StatPathResult{ErrMsg: "plugin instance is not initialized"}
 	}
-	if !a.pluginInstance.HasCapability(PluginCapabilityFilesystemRead) {
+	enforceRoots := a.pluginInstance.IsSandboxed() && !a.pluginInstance.IsSystemPlugin
+	transient := transientReadPaths(ctx)
+	hasCap := a.pluginInstance.HasCapability(PluginCapabilityFilesystemRead)
+	if enforceRoots && !hasCap && len(transient) == 0 {
 		return StatPathResult{ErrMsg: "permission denied: filesystem_read capability not declared"}
 	}
 
-	enforceRoots := a.pluginInstance.IsSandboxed() && !a.pluginInstance.IsSystemPlugin
 	var roots []string
 	if enforceRoots {
-		roots = authorizedDirs(a.pluginInstance)
+		if hasCap {
+			roots = append(roots, authorizedDirs(a.pluginInstance)...)
+		}
+		roots = append(roots, transient...)
 	}
 	realPath, cleanedPath, exists, err := resolveAuthorizedPath(roots, option.Path, enforceRoots, true)
 	if err != nil {
@@ -385,26 +487,9 @@ func (a *APIImpl) StatPath(ctx context.Context, option StatPathOption) StatPathR
 	}
 }
 
-// ReadFile reads a bounded regular file inside this plugin's user-configured directories.
+// ReadFile reads a bounded regular file inside this plugin's user-configured directories or transient selection.
 func (a *APIImpl) ReadFile(ctx context.Context, option ReadFileOption) ReadFileResult {
-	if a.pluginInstance == nil {
-		return ReadFileResult{ErrMsg: "plugin instance is not initialized"}
-	}
-	if !a.pluginInstance.HasCapability(PluginCapabilityFilesystemRead) {
-		return ReadFileResult{ErrMsg: "permission denied: filesystem_read capability not declared"}
-	}
-
-	enforceRoots := a.pluginInstance.IsSandboxed() && !a.pluginInstance.IsSystemPlugin
-	var roots []string
-	if enforceRoots {
-		roots = authorizedDirs(a.pluginInstance)
-	}
-	realPath, _, _, err := resolveAuthorizedPath(roots, option.Path, enforceRoots, false)
-	if err != nil {
-		return ReadFileResult{ErrMsg: err.Error()}
-	}
-
-	info, err := os.Stat(realPath)
+	realPath, info, err := resolveAuthorizedReadPath(ctx, a.pluginInstance, option.Path)
 	if err != nil {
 		return ReadFileResult{ErrMsg: err.Error()}
 	}

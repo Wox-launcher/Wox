@@ -722,6 +722,8 @@ class PublicAPI(Protocol):
 
     async def register_query_commands(self, ctx: Context, commands: List[MetadataCommand]) -> None:
         """
+        Deprecated: Declare static ``Commands`` in ``plugin.json`` instead.
+
         Replace the plugin's runtime query commands.
 
         Invalid debounce values leave the previous commands intact. Metadata
@@ -770,19 +772,19 @@ class PublicAPI(Protocol):
         ...
 
     async def register_result_action(self, ctx: Context, option: RegisterResultActionOption) -> RegisterResultActionResult:
-        """Offer an action on matching results from other plugins."""
+        """Deprecated: Declare static ``ResultActions`` in ``plugin.json`` instead. Offer an action on matching results from other plugins."""
         ...
 
     async def unregister_result_action(self, ctx: Context, option: UnregisterResultActionOption) -> UnregisterResultActionResult:
-        """Remove a previously offered action by id."""
+        """Deprecated: Declare static ``ResultActions`` in ``plugin.json`` instead. Remove a previously offered action by id."""
         ...
 
     async def register_plugin_tool(self, ctx: Context, option: RegisterPluginToolOption) -> RegisterPluginToolResult:
-        """Register a plugin tool. Requires Wox >= 2.4.5."""
+        """Deprecated: Declare static ``PluginTools`` in ``plugin.json`` instead. Register a plugin tool. Requires Wox >= 2.4.5."""
         ...
 
     async def unregister_plugin_tool(self, ctx: Context, option: UnregisterPluginToolOption) -> UnregisterPluginToolResult:
-        """Unregister this plugin's tool; repeating the operation succeeds. Requires Wox >= 2.4.5."""
+        """Deprecated: Declare static ``PluginTools`` in ``plugin.json`` instead. Unregister this plugin's tool; repeating the operation succeeds. Requires Wox >= 2.4.5."""
         ...
 
     async def list_plugin_tools(self, ctx: Context, option: ListPluginToolsOption) -> ListPluginToolsResult:

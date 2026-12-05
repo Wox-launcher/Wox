@@ -23,7 +23,7 @@ const (
 	PluginCapabilityPluginTools    PluginCapability = "plugin_tools"
 	PluginCapabilityOpenURL        PluginCapability = "open_url"
 	PluginCapabilityAlarm          PluginCapability = "alarm"
-	PluginCapabilitySound          PluginCapability = "sound"
+	PluginCapabilityAudio          PluginCapability = "audio"
 	PluginCapabilityFilesystemRead PluginCapability = "filesystem_read"
 	PluginCapabilityOpenFolder     PluginCapability = "open_folder"
 )
@@ -33,8 +33,10 @@ const (
 // they simply grant nothing on this version.
 type MetadataPermissions struct {
 	// Network lists allowed hosts: "api.example.com", "*.example.com" or either with ":port".
-	Network      []string           `json:",omitempty"`
-	Capabilities []PluginCapability `json:",omitempty"`
+	Network []string `json:",omitempty"`
+	// AllowCustomNetwork lets the plugin request user approval for additional hosts at runtime.
+	AllowCustomNetwork bool               `json:",omitempty"`
+	Capabilities       []PluginCapability `json:",omitempty"`
 }
 
 // ValidatePermissions rejects malformed or overly broad network patterns before a plugin loads.
@@ -105,6 +107,26 @@ func (p networkPattern) matches(host string, port int) bool {
 	return host == p.host
 }
 
+// NormalizeNetworkGrantHost validates and canonicalizes an exact host or host:port for runtime grants.
+// Wildcard patterns are rejected so runtime grants always apply to an explicit host.
+func NormalizeNetworkGrantHost(raw string) (string, error) {
+	pattern, err := parseNetworkPattern(raw)
+	if err != nil {
+		return "", err
+	}
+	if pattern.wildcard {
+		return "", fmt.Errorf("wildcard host %q is not allowed in runtime network grants", raw)
+	}
+	host := pattern.host
+	if ip := net.ParseIP(host); ip != nil {
+		host = ip.String()
+	}
+	if pattern.port != 0 {
+		return fmt.Sprintf("%s:%d", host, pattern.port), nil
+	}
+	return host, nil
+}
+
 // IsSandboxed reports whether the plugin runs in the permission-restricted WASM runtime.
 func (i *Instance) IsSandboxed() bool {
 	if i == nil {
@@ -142,6 +164,13 @@ func (i *Instance) CanAccessNetworkURL(rawURL string) error {
 				return nil
 			}
 		}
+		if i.Metadata.Permissions.AllowCustomNetwork {
+			for _, raw := range i.GrantedNetworkHosts() {
+				if pattern, parseErr := parseNetworkPattern(raw); parseErr == nil && pattern.matches(host, port) {
+					return nil
+				}
+			}
+		}
 	}
 	// Existing Node.js and Python plugins predate Permissions and keep their open network access.
 	if !i.IsSandboxed() && (i.Metadata.Permissions == nil || len(i.Metadata.Permissions.Network) == 0) {
@@ -170,6 +199,41 @@ func (i *Instance) HasCapability(capability PluginCapability) bool {
 		return i.Metadata.IsSupportFeature(MetadataFeatureQueryEnv)
 	}
 	return false
+}
+
+type backgroundScheduleContextKey struct{}
+
+// WithBackgroundSchedule marks a context as originating from a background scheduled run,
+// where interactive permission prompts must not be shown to the user.
+func WithBackgroundSchedule(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, backgroundScheduleContextKey{}, true)
+}
+
+func isBackgroundSchedule(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	scheduled, _ := ctx.Value(backgroundScheduleContextKey{}).(bool)
+	return scheduled
+}
+
+type permissionInteractionKey struct{}
+
+// WithPermissionInteraction identifies a user-initiated callback for the duration of its guest invocation.
+// A fresh value also prevents recovery Init and unrelated asynchronous events from inheriting a gesture.
+func WithPermissionInteraction(ctx context.Context, interactive bool) context.Context {
+	return context.WithValue(ctx, permissionInteractionKey{}, interactive)
+}
+
+// PluginSettingInteraction reports whether a settings callback originates in the Core settings UI.
+func PluginSettingInteraction(ctx context.Context) bool { return isTrustedSettingWrite(ctx) }
+
+// GuestCallbackContext consumes Core's setting-write authority before entering plugin code.
+func GuestCallbackContext(ctx context.Context, interactive bool) context.Context {
+	return WithPermissionInteraction(context.WithValue(ctx, trustedSettingWriteContextKey{}, false), interactive)
 }
 
 type trustedSettingWriteContextKey struct{}

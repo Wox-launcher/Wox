@@ -16,9 +16,18 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// Plugin-scoped databases are cache storage: they live under <plugin-cache-dir>/db/, stay on this
-// machine only (never Cloud Sync'd) and may be deleted by cache cleanup, privacy clear or uninstall.
-// Callers must only keep rebuildable data here; configuration and preferences belong in the Settings API.
+// Plugin-scoped databases stay on this machine only (never Cloud Sync'd).
+// By default (Scope == "cache" or ""), databases live under <plugin-cache-dir>/db/ and may be
+// deleted by cache cleanup, privacy clear, or uninstall. Callers that need durable machine-local
+// storage not evicted by cache cleanup can set Scope == "data" to store under <plugin-data-dir>/db/.
+
+// DBScope selects whether a plugin SQLite database lives in cache or durable data storage.
+type DBScope string
+
+const (
+	DBScopeCache DBScope = "cache"
+	DBScopeData  DBScope = "data"
+)
 
 const (
 	defaultDBName         = "default"
@@ -37,6 +46,7 @@ type DBStatement struct {
 // DBExecOption runs one statement, or Batch inside a single transaction when Batch is set.
 type DBExecOption struct {
 	Database string        `json:"Database,omitempty"`
+	Scope    DBScope       `json:"Scope,omitempty"`
 	SQL      string        `json:"SQL,omitempty"`
 	Args     []any         `json:"Args,omitempty"`
 	Batch    []DBStatement `json:"Batch,omitempty"`
@@ -52,10 +62,11 @@ type DBExecResult struct {
 
 // DBQueryOption runs one read statement and returns at most MaxRows rows.
 type DBQueryOption struct {
-	Database string `json:"Database,omitempty"`
-	SQL      string `json:"SQL"`
-	Args     []any  `json:"Args,omitempty"`
-	MaxRows  int    `json:"MaxRows,omitempty"`
+	Database string  `json:"Database,omitempty"`
+	Scope    DBScope `json:"Scope,omitempty"`
+	SQL      string  `json:"SQL"`
+	Args     []any   `json:"Args,omitempty"`
+	MaxRows  int     `json:"MaxRows,omitempty"`
 }
 
 // DBQueryResult returns rows as JSON-compatible values (integers, floats, strings, nil).
@@ -69,7 +80,8 @@ type DBQueryResult struct {
 
 // DBDeleteOption removes a plugin database and its sidecar files.
 type DBDeleteOption struct {
-	Database string `json:"Database,omitempty"`
+	Database string  `json:"Database,omitempty"`
+	Scope    DBScope `json:"Scope,omitempty"`
 }
 
 // DBDeleteResult reports whether the database was removed.
@@ -80,8 +92,9 @@ type DBDeleteResult struct {
 
 // DBRenameOption atomically replaces database To with database From.
 type DBRenameOption struct {
-	From string `json:"From"`
-	To   string `json:"To"`
+	From  string  `json:"From"`
+	To    string  `json:"To"`
+	Scope DBScope `json:"Scope,omitempty"`
 }
 
 // DBRenameResult reports whether the swap succeeded.
@@ -93,7 +106,20 @@ type DBRenameResult struct {
 // pluginDBPool keeps one handle per plugin database, keyed by pluginID + NUL + database name.
 var pluginDBPool = util.NewHashMap[string, *sql.DB]()
 
-func pluginDBKey(pluginID, name string) string { return pluginID + "\x00" + name }
+func pluginDBKey(pluginID string, scope DBScope, name string) string {
+	return pluginID + "\x00" + string(scope) + "\x00" + name
+}
+
+func normalizeDBScope(scope DBScope) (DBScope, error) {
+	switch scope {
+	case "", DBScopeCache:
+		return DBScopeCache, nil
+	case DBScopeData:
+		return DBScopeData, nil
+	default:
+		return "", fmt.Errorf("invalid database scope %q", scope)
+	}
+}
 
 func normalizeDBName(name string) (string, error) {
 	if strings.TrimSpace(name) == "" {
@@ -105,28 +131,36 @@ func normalizeDBName(name string) (string, error) {
 	return name, nil
 }
 
-func (a *APIImpl) pluginDBPath(name string) (string, error) {
+func (a *APIImpl) pluginDBPath(scope DBScope, name string) (string, error) {
 	if a.pluginInstance == nil {
 		return "", fmt.Errorf("plugin instance is not initialized")
 	}
-	cacheDir, err := util.GetLocation().EnsurePluginCacheDirectory(a.pluginInstance.Metadata.Id)
+	var baseDir string
+	var err error
+	perm := os.FileMode(0o755)
+	if scope == DBScopeData {
+		baseDir, err = util.GetLocation().GetPluginDataDirectory(a.pluginInstance.Metadata.Id)
+		perm = 0o700
+	} else {
+		baseDir, err = util.GetLocation().EnsurePluginCacheDirectory(a.pluginInstance.Metadata.Id)
+	}
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(cacheDir, "db")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir := filepath.Join(baseDir, "db")
+	if err := os.MkdirAll(dir, perm); err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, name+".sqlite"), nil
 }
 
 // openPluginDB returns the shared handle for this plugin's database, creating the file on demand.
-func (a *APIImpl) openPluginDB(name string) (*sql.DB, error) {
-	key := pluginDBKey(a.pluginInstance.Metadata.Id, name)
+func (a *APIImpl) openPluginDB(scope DBScope, name string) (*sql.DB, error) {
+	key := pluginDBKey(a.pluginInstance.Metadata.Id, scope, name)
 	if db, ok := pluginDBPool.Load(key); ok {
 		return db, nil
 	}
-	path, err := a.pluginDBPath(name)
+	path, err := a.pluginDBPath(scope, name)
 	if err != nil {
 		return nil, err
 	}
@@ -142,12 +176,12 @@ func (a *APIImpl) openPluginDB(name string) (*sql.DB, error) {
 		_ = db.Close()
 		return actual, nil
 	}
-	sqlitememory.Register(db, "plugin:"+a.pluginInstance.Metadata.Id+":"+name)
+	sqlitememory.Register(db, "plugin:"+a.pluginInstance.Metadata.Id+":"+string(scope)+":"+name)
 	return db, nil
 }
 
-func closePluginDB(pluginID, name string) {
-	if db, ok := pluginDBPool.LoadAndDelete(pluginDBKey(pluginID, name)); ok {
+func closePluginDB(pluginID string, scope DBScope, name string) {
+	if db, ok := pluginDBPool.LoadAndDelete(pluginDBKey(pluginID, scope, name)); ok {
 		sqlitememory.Unregister(db)
 		_ = db.Close()
 	}
@@ -262,6 +296,10 @@ func normalizeDBArgsInPlace(args []any) {
 
 // DBExec runs a write statement, or a batch of statements in one transaction.
 func (a *APIImpl) DBExec(ctx context.Context, option DBExecOption) DBExecResult {
+	scope, err := normalizeDBScope(option.Scope)
+	if err != nil {
+		return DBExecResult{ErrMsg: err.Error()}
+	}
 	name, err := normalizeDBName(option.Database)
 	if err != nil {
 		return DBExecResult{ErrMsg: err.Error()}
@@ -287,7 +325,7 @@ func (a *APIImpl) DBExec(ctx context.Context, option DBExecOption) DBExecResult 
 	if totalExecs > maxDBBatchStatements {
 		return DBExecResult{ErrMsg: fmt.Sprintf("batch exceeds %d statements", maxDBBatchStatements)}
 	}
-	db, err := a.openPluginDB(name)
+	db, err := a.openPluginDB(scope, name)
 	if err != nil {
 		return DBExecResult{ErrMsg: err.Error()}
 	}
@@ -336,6 +374,10 @@ func (a *APIImpl) DBExec(ctx context.Context, option DBExecOption) DBExecResult 
 
 // DBQuery runs a read statement and returns a bounded number of rows.
 func (a *APIImpl) DBQuery(ctx context.Context, option DBQueryOption) DBQueryResult {
+	scope, err := normalizeDBScope(option.Scope)
+	if err != nil {
+		return DBQueryResult{ErrMsg: err.Error()}
+	}
 	name, err := normalizeDBName(option.Database)
 	if err != nil {
 		return DBQueryResult{ErrMsg: err.Error()}
@@ -348,7 +390,7 @@ func (a *APIImpl) DBQuery(ctx context.Context, option DBQueryOption) DBQueryResu
 		maxRows = defaultDBQueryMaxRows
 	}
 	maxRows = min(maxRows, hardDBQueryMaxRows)
-	db, err := a.openPluginDB(name)
+	db, err := a.openPluginDB(scope, name)
 	if err != nil {
 		return DBQueryResult{ErrMsg: err.Error()}
 	}
@@ -400,15 +442,19 @@ func removeDBFiles(path string) error {
 
 // DBDelete closes and removes one plugin database.
 func (a *APIImpl) DBDelete(_ context.Context, option DBDeleteOption) DBDeleteResult {
+	scope, err := normalizeDBScope(option.Scope)
+	if err != nil {
+		return DBDeleteResult{ErrMsg: err.Error()}
+	}
 	name, err := normalizeDBName(option.Database)
 	if err != nil {
 		return DBDeleteResult{ErrMsg: err.Error()}
 	}
-	path, err := a.pluginDBPath(name)
+	path, err := a.pluginDBPath(scope, name)
 	if err != nil {
 		return DBDeleteResult{ErrMsg: err.Error()}
 	}
-	closePluginDB(a.pluginInstance.Metadata.Id, name)
+	closePluginDB(a.pluginInstance.Metadata.Id, scope, name)
 	if err := removeDBFiles(path); err != nil {
 		return DBDeleteResult{ErrMsg: err.Error()}
 	}
@@ -417,6 +463,10 @@ func (a *APIImpl) DBDelete(_ context.Context, option DBDeleteOption) DBDeleteRes
 
 // DBRename atomically replaces database To with database From, so a rebuilt index goes live in one step.
 func (a *APIImpl) DBRename(_ context.Context, option DBRenameOption) DBRenameResult {
+	scope, err := normalizeDBScope(option.Scope)
+	if err != nil {
+		return DBRenameResult{ErrMsg: err.Error()}
+	}
 	from, err := normalizeDBName(option.From)
 	if err != nil {
 		return DBRenameResult{ErrMsg: err.Error()}
@@ -428,18 +478,18 @@ func (a *APIImpl) DBRename(_ context.Context, option DBRenameOption) DBRenameRes
 	if from == to {
 		return DBRenameResult{ErrMsg: "From and To must differ"}
 	}
-	fromPath, err := a.pluginDBPath(from)
+	fromPath, err := a.pluginDBPath(scope, from)
 	if err != nil {
 		return DBRenameResult{ErrMsg: err.Error()}
 	}
-	toPath, err := a.pluginDBPath(to)
+	toPath, err := a.pluginDBPath(scope, to)
 	if err != nil {
 		return DBRenameResult{ErrMsg: err.Error()}
 	}
 	pluginID := a.pluginInstance.Metadata.Id
 	// Closing checkpoints the WAL, so the main file is complete before it is moved.
-	closePluginDB(pluginID, from)
-	closePluginDB(pluginID, to)
+	closePluginDB(pluginID, scope, from)
+	closePluginDB(pluginID, scope, to)
 	if _, statErr := os.Stat(fromPath); statErr != nil {
 		return DBRenameResult{ErrMsg: statErr.Error()}
 	}

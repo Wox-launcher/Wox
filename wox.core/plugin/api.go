@@ -117,6 +117,8 @@ type API interface {
 
 	// RegisterQueryCommands replaces runtime query commands. Invalid debounce values leave the
 	// previous commands intact; metadata commands take precedence over duplicates.
+	//
+	// Deprecated: Declare static Commands in plugin.json instead.
 	RegisterQueryCommands(ctx context.Context, commands []MetadataCommand)
 
 	// GetTriggerKeywords returns a snapshot of this plugin's effective triggers in configured order,
@@ -232,6 +234,21 @@ type API interface {
 	// GetDataFolder creates the plugin's persistent directory under the active user-data root.
 	GetDataFolder(ctx context.Context, option GetDataFolderOption) GetDataFolderResult
 
+	// ReadDataFile reads a file scoped to the plugin's persistent DataFolder.
+	ReadDataFile(ctx context.Context, option ReadDataFileOption) ReadDataFileResult
+
+	// WriteDataFile writes a file scoped to the plugin's persistent DataFolder.
+	WriteDataFile(ctx context.Context, option WriteDataFileOption) WriteDataFileResult
+
+	// DeleteDataFile deletes a file scoped to the plugin's persistent DataFolder.
+	DeleteDataFile(ctx context.Context, option DeleteDataFileOption) DeleteDataFileResult
+
+	// ListDataFiles lists files inside the plugin's persistent DataFolder.
+	ListDataFiles(ctx context.Context, option ListDataFilesOption) ListDataFilesResult
+
+	// CopyFileToData copies an authorized host file into the plugin's persistent DataFolder.
+	CopyFileToData(ctx context.Context, option CopyFileToDataOption) CopyFileToDataResult
+
 	// OnSettingChanged registers a callback for plugin setting changes.
 	OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string))
 
@@ -250,18 +267,26 @@ type API interface {
 	OnUnload(ctx context.Context, callback func(ctx context.Context))
 
 	// RegisterResultAction publishes or replaces an action on matching results from other plugins.
+	//
+	// Deprecated: Declare static ResultActions in plugin.json instead.
 	RegisterResultAction(ctx context.Context, option RegisterResultActionOption) RegisterResultActionResult
 	// UnregisterResultAction withdraws this plugin's action and invalidates its cached callbacks.
+	//
+	// Deprecated: Declare static ResultActions in plugin.json instead.
 	UnregisterResultAction(ctx context.Context, option UnregisterResultActionOption) UnregisterResultActionResult
 
 	// Plugin tools and AI.
 
 	// RegisterPluginTool publishes a callable tool owned by this plugin.
 	// Requires Wox >= 2.4.5.
+	//
+	// Deprecated: Declare static PluginTools in plugin.json instead.
 	RegisterPluginTool(ctx context.Context, option RegisterPluginToolOption) RegisterPluginToolResult
 
 	// UnregisterPluginTool removes a tool registered by this plugin. Repeating the operation succeeds.
 	// Requires Wox >= 2.4.5.
+	//
+	// Deprecated: Declare static PluginTools in plugin.json instead.
 	UnregisterPluginTool(ctx context.Context, option UnregisterPluginToolOption) UnregisterPluginToolResult
 
 	// ListPluginTools returns callable tools from initialized, enabled plugins.
@@ -285,6 +310,15 @@ type API interface {
 
 	// HttpFetchBatch runs several HttpFetch requests concurrently and returns results in request order.
 	HttpFetchBatch(ctx context.Context, option HttpFetchBatchOption) HttpFetchBatchResult
+
+	// RequestNetworkPermission asks the user to approve custom network hosts during an interactive flow.
+	RequestNetworkPermission(ctx context.Context, option NetworkPermissionRequestOption) NetworkPermissionRequestResult
+
+	// ListNetworkPermissions lists manifest-declared and user-approved custom network hosts.
+	ListNetworkPermissions(ctx context.Context, option ListNetworkPermissionsOption) ListNetworkPermissionsResult
+
+	// RevokeNetworkPermission removes user-approved custom network hosts from Core's permission ledger.
+	RevokeNetworkPermission(ctx context.Context, option RevokeNetworkPermissionOption) RevokeNetworkPermissionResult
 
 	// OpenURL opens an http/https URL in the user's default browser.
 	OpenURL(ctx context.Context, option OpenURLOption) OpenURLResult
@@ -330,8 +364,12 @@ type API interface {
 	// ListAlarms returns all scheduled alarms owned by this plugin.
 	ListAlarms(ctx context.Context, option ListAlarmsOption) ListAlarmsResult
 
-	// PlaySound plays a short audio file packaged inside this plugin's directory.
-	PlaySound(ctx context.Context, option PlaySoundOption) PlaySoundResult
+	// PlayAudio plays a packaged/data audio file or streams an audio URL.
+	PlayAudio(ctx context.Context, option PlayAudioOption) PlayAudioResult
+	// ControlAudio pauses, resumes, toggles, stops, adjusts volume, or updates metadata for an active audio session.
+	ControlAudio(ctx context.Context, option ControlAudioOption) ControlAudioResult
+	// GetAudioState returns the current state of an audio session owned by this plugin.
+	GetAudioState(ctx context.Context, option GetAudioStateOption) GetAudioStateResult
 
 	// ListDir lists entries of a directory authorized in this plugin's settings.
 	ListDir(ctx context.Context, option ListDirOption) ListDirResult
@@ -781,7 +819,7 @@ func (a *APIImpl) AIChatStream(ctx context.Context, model common.Model, conversa
 	}
 
 	if callback != nil {
-		done := a.pluginInstance.TrackProcessActivity()
+		done := a.pluginInstance.TrackProcessActivityWithReason(ProcessPinAIChat)
 		if done == nil {
 			return fmt.Errorf("plugin is stopping")
 		}

@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +19,12 @@ import (
 	"github.com/imroc/req/v3"
 	"github.com/tidwall/sjson"
 )
+
+type catalogPermissions struct {
+	Network            []string `json:",omitempty"`
+	Capabilities       []string `json:",omitempty"`
+	AllowCustomNetwork bool     `json:",omitempty"`
+}
 
 // should be same as StorePluginManifest in store.go
 type storePluginManifest struct {
@@ -35,6 +43,7 @@ type storePluginManifest struct {
 	SupportedOS    []string
 	DateCreated    string
 	DateUpdated    string
+	Permissions    *catalogPermissions `json:",omitempty"`
 
 	// I18n holds inline translations for the store manifest.
 	// Map structure: langCode -> key -> translatedValue
@@ -109,8 +118,9 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 			continue
 		}
 
+		permissionChange := strings.EqualFold(metadata.Runtime, "WASM") && !reflect.DeepEqual(plugin.Permissions, metadata.Permissions)
 		// Equal versions must still repair compatibility metadata missed by older CI runs.
-		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && minimum != plugin.MinWoxVersion) {
+		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && (minimum != plugin.MinWoxVersion || permissionChange)) {
 			updatedAt := plugin.DateUpdated
 			if currentVersion.GreaterThan(existVersion) {
 				release, releaseErr := loadRelease(plugin.DownloadUrl)
@@ -124,7 +134,7 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 				} else {
 					// A latest URL can change between requests; verify the timestamp belongs to the artifact we inspected.
 					pinned, pinnedErr := loadMetadata(release.DownloadURL)
-					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version || pinned.MinWoxVersion != metadata.MinWoxVersion {
+					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version || pinned.MinWoxVersion != metadata.MinWoxVersion || !reflect.DeepEqual(pinned.Permissions, metadata.Permissions) {
 						fmt.Printf("[%s] Release artifact changed or could not be verified: %v\n", plugin.Name, pinnedErr)
 						continue
 					}
@@ -145,6 +155,17 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 			updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.DateUpdated", index), updatedAt)
 			if setErr != nil {
 				return nil, fmt.Errorf("set DateUpdated err: %w", setErr)
+			}
+			if permissionChange {
+				key := fmt.Sprintf("%d.Permissions", index)
+				if metadata.Permissions == nil {
+					updatedBytes, setErr = sjson.DeleteBytes(updatedBytes, key)
+				} else {
+					updatedBytes, setErr = sjson.SetBytes(updatedBytes, key, metadata.Permissions)
+				}
+				if setErr != nil {
+					return nil, setErr
+				}
 			}
 			fileStr = updatedBytes
 
@@ -268,6 +289,29 @@ func getLatestPluginMetadata(downloadURL string) (storePluginManifest, error) {
 			}
 			if err := json.Unmarshal(content, &metadata); err != nil {
 				return metadata, fmt.Errorf("parse plugin.json: %w", err)
+			}
+			if strings.EqualFold(metadata.Runtime, "WASM") {
+				var declaration struct{ Features []struct{ Name string } }
+				if err := json.Unmarshal(content, &declaration); err != nil {
+					return metadata, err
+				}
+				for _, feature := range declaration.Features {
+					var cap string
+					switch strings.ToLower(feature.Name) {
+					case "ai":
+						cap = "ai"
+					case "queryenv":
+						cap = "query_env"
+					default:
+						continue
+					}
+					if metadata.Permissions == nil {
+						metadata.Permissions = &catalogPermissions{}
+					}
+					if !slices.Contains(metadata.Permissions.Capabilities, cap) {
+						metadata.Permissions.Capabilities = append(metadata.Permissions.Capabilities, cap)
+					}
+				}
 			}
 			return metadata, nil
 		}

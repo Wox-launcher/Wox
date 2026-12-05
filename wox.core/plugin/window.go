@@ -2,8 +2,11 @@ package plugin
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"wox/util"
@@ -68,7 +71,11 @@ type WindowGetBoundsResult struct {
 	Bounds        *WindowBounds `json:",omitempty"`
 	RestoreBounds *WindowBounds `json:",omitempty"`
 }
-type WindowSaveFileOption struct{ Title, DefaultFileName, Extension string }
+type WindowSaveFileOption struct {
+	Title, DefaultFileName, Extension string
+	Content                           string `json:",omitempty"`
+	ContentBase64                     string `json:",omitempty"`
+}
 type WindowSaveFileResult struct {
 	WindowResult
 	Path      string
@@ -226,7 +233,7 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 	// The queue keeps callbacks off the UI thread and coalesces producer-marked changes.
 	events := newWindowEventQueue()
 	done := make(chan struct{})
-	releaseProcess := a.pluginInstance.TrackProcessActivity()
+	releaseProcess := a.pluginInstance.TrackProcessActivityWithReason(ProcessPinOpenWindow)
 	if releaseProcess == nil {
 		return CreateWindowResult{WindowResult: windowResult(errors.New("plugin is stopping"))}
 	}
@@ -338,9 +345,35 @@ func (w *PluginWindow) GetBounds(ctx context.Context, o WindowGetBoundsOption) (
 }
 
 // SaveFile opens the owning window's native save dialog. Cancellation is a successful dismissal.
+// When Content or ContentBase64 is supplied, Core writes the selected file directly so sandboxed plugins
+// can export without broad filesystem write access.
 func (w *PluginWindow) SaveFile(ctx context.Context, o WindowSaveFileOption) (r WindowSaveFileResult) {
 	r.WindowResult = w.call(func() (err error) { r.Path, err = w.driver.SaveFile(o); return err })
 	r.Cancelled = r.Success && r.Path == ""
+	if !r.Success || r.Cancelled || (o.Content == "" && o.ContentBase64 == "") {
+		return
+	}
+	target := r.Path
+	if filepath.Ext(target) == "" {
+		if ext := strings.TrimPrefix(strings.TrimSpace(o.Extension), "."); ext != "" {
+			target += "." + ext
+			r.Path = target
+		}
+	}
+	var payload []byte
+	if o.ContentBase64 != "" {
+		decoded, err := base64.StdEncoding.DecodeString(o.ContentBase64)
+		if err != nil {
+			r.WindowResult = windowResult(err)
+			return
+		}
+		payload = decoded
+	} else {
+		payload = []byte(o.Content)
+	}
+	if err := writeAtomicFile(target, payload, 0o600); err != nil {
+		r.WindowResult = windowResult(err)
+	}
 	return
 }
 func (c *PluginWindowContent) Set(ctx context.Context, o WindowContentSetOption) WindowContentSetResult {

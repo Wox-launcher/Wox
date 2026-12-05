@@ -51,7 +51,7 @@ func (a *APIImpl) Paste(ctx context.Context, option PasteOption) PasteResult {
 	}
 	target := ui.GetActiveWindowSnapshot(ctx)
 	// History actions can still publish their content for manual paste when no window was recorded.
-	if target.WindowId == "" && option.prepareClipboard == nil {
+	if target.WindowId == "" && target.Pid <= 0 && option.prepareClipboard == nil {
 		return PasteResult{ErrMsg: "there is no recorded window to paste into"}
 	}
 	if option.Type == CopyTypePlainText && option.Text == "" {

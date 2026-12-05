@@ -381,6 +381,7 @@ func (l *pluginLifecycle) deactivatePluginWithError(ctx context.Context, pluginI
 		p.closing = true
 		p.generation++
 		p.active = 0
+		p.activeReasons = activePinCounts{}
 		p.userTasks = 0
 		p.leases.Clear()
 		p.mu.Unlock()
@@ -392,6 +393,11 @@ func (l *pluginLifecycle) deactivatePluginWithError(ctx context.Context, pluginI
 		for _, callback := range pluginInstance.Callbacks().UnloadCallbacks {
 			callback(ctx)
 		}
+	}
+	// Drain in-process guest calls before sweeping their Core-owned resources.
+	// Otherwise a call already inside a host API can publish a handle after the sweep.
+	if pluginInstance.IsSandboxed() && pluginInstance.Host != nil && pluginInstance.RuntimeLoaded {
+		pluginInstance.Host.Stop(ctx)
 	}
 	l.clearRuntimeCallbacks(pluginInstance)
 	if l.alarms != nil {
@@ -513,18 +519,22 @@ func (l *pluginLifecycle) clearRuntimeCallbacks(pluginInstance *Instance) {
 		api.stopHotkeys()
 	}
 	pluginInstance.toastEpoch.Add(1)
+	stopPluginAudio(pluginInstance.Metadata.Id)
 	if l.releasePresentation != nil {
 		l.releasePresentation(pluginInstance.Metadata.Id)
 	}
+	l.clearGuestRegistrations(pluginInstance)
+}
+
+// clearGuestRegistrations removes registrations whose handlers were allocated by the old guest.
+func (l *pluginLifecycle) clearGuestRegistrations(pluginInstance *Instance) {
 	if l.resultActions != nil {
 		l.resultActions.Compute(pluginInstance, func(old []*registeredResultAction, _ bool) ([]*registeredResultAction, bool) {
 			kept := slices.DeleteFunc(slices.Clone(old), func(r *registeredResultAction) bool { return !r.manifest })
 			return kept, len(kept) > 0
 		})
 	}
-	pluginInstance.callbacksMu.Lock()
-	pluginInstance.RuntimeCallbacks = RuntimeCallbacks{}
-	pluginInstance.callbacksMu.Unlock()
+	pluginInstance.clearEventSubscriptions()
 	pluginInstance.clearPluginTools()
 	pluginInstance.setRuntimeQueryCommands(nil)
 	pluginInstance.setRuntimeTriggerKeywords(nil)

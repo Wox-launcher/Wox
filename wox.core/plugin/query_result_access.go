@@ -91,6 +91,12 @@ type ProcessPinReason string
 const (
 	ProcessPinVisibleQuery  ProcessPinReason = "visible_query"
 	ProcessPinRetainedQuery ProcessPinReason = "retained_query"
+	ProcessPinPlayingAudio  ProcessPinReason = "playing_audio"
+	ProcessPinOpenWindow    ProcessPinReason = "open_window"
+	ProcessPinDownloading   ProcessPinReason = "downloading"
+	ProcessPinAIChat        ProcessPinReason = "ai_chat"
+	ProcessPinRunningAlarm  ProcessPinReason = "running_alarm"
+	ProcessPinRunningAction ProcessPinReason = "running_action"
 	ProcessPinActiveTask    ProcessPinReason = "active_task"
 )
 

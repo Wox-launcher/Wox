@@ -17,6 +17,7 @@ import (
 type ProcessReviewKind string
 
 const (
+	ProcessReviewInstall    ProcessReviewKind = "install"
 	ProcessReviewPermission ProcessReviewKind = "permission"
 	ProcessReviewMigration  ProcessReviewKind = "migration"
 )
@@ -28,6 +29,7 @@ type ProcessReviewItem struct {
 	Permission             ProcessPermission
 	Kind                   ProcessReviewKind
 	Allowed                bool
+	IntervalSeconds        int
 }
 
 type ProcessReviewPresenter func(context.Context, []ProcessReviewItem) ([]bool, error)
@@ -138,7 +140,9 @@ func (m *Manager) reviewInstalledProcess(ctx context.Context, id string) {
 		items = append(items, i.processReviewItem(ctx, PermissionBackground, reason, false))
 	}
 	if !policy.Scheduled && d != nil && d.Mode == LifecycleScheduled {
-		items = append(items, i.processReviewItem(ctx, PermissionScheduled, i.TranslateMetadataText(ctx, common.I18nString(d.Reason)), false))
+		item := i.processReviewItem(ctx, PermissionScheduled, i.TranslateMetadataText(ctx, common.I18nString(d.Reason)), false)
+		item.IntervalSeconds = d.IntervalSeconds
+		items = append(items, item)
 	}
 	if err := m.reviewPermissions(ctx, items); err != nil {
 		util.GetLogger().Warn(ctx, err.Error())

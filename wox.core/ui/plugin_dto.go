@@ -174,6 +174,8 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 	pluginDto.Setting = dto.PluginSettingDto{Disabled: pluginInstance.Setting.Disabled.Get(), TriggerKeywords: pluginInstance.Setting.TriggerKeywords.Get(), Settings: nonDynamicSettings}
 	pluginDto.Features = pluginInstance.Metadata.Features
 	pluginDto.Permissions = pluginInstance.Metadata.Permissions
+	pluginDto.GrantedNetworkHosts = pluginInstance.GrantedNetworkHosts()
+	pluginDto.AuthorizedDirectories = pluginInstance.AuthorizedDirectories()
 	pluginDto.TriggerKeywords = pluginInstance.ConfiguredTriggerKeywords()
 	pluginDto.Name = pluginInstance.GetName(ctx)
 	pluginDto.Description = pluginInstance.GetDescription(ctx)

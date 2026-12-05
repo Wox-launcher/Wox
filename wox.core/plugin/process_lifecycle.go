@@ -56,6 +56,61 @@ type ProcessPolicy struct {
 	ReviewPending bool
 }
 
+type activePinCounts struct {
+	playingAudio  int
+	openWindow    int
+	downloading   int
+	aiChat        int
+	runningAlarm  int
+	runningAction int
+	activeTask    int
+}
+
+func (c *activePinCounts) add(reason ProcessPinReason, delta int) {
+	switch reason {
+	case ProcessPinPlayingAudio:
+		c.playingAudio += delta
+	case ProcessPinOpenWindow:
+		c.openWindow += delta
+	case ProcessPinDownloading:
+		c.downloading += delta
+	case ProcessPinAIChat:
+		c.aiChat += delta
+	case ProcessPinRunningAlarm:
+		c.runningAlarm += delta
+	case ProcessPinRunningAction:
+		c.runningAction += delta
+	default:
+		c.activeTask += delta
+	}
+}
+
+func (c *activePinCounts) reasons() []ProcessPinReason {
+	var out []ProcessPinReason
+	if c.playingAudio > 0 {
+		out = append(out, ProcessPinPlayingAudio)
+	}
+	if c.openWindow > 0 {
+		out = append(out, ProcessPinOpenWindow)
+	}
+	if c.downloading > 0 {
+		out = append(out, ProcessPinDownloading)
+	}
+	if c.aiChat > 0 {
+		out = append(out, ProcessPinAIChat)
+	}
+	if c.runningAlarm > 0 {
+		out = append(out, ProcessPinRunningAlarm)
+	}
+	if c.runningAction > 0 {
+		out = append(out, ProcessPinRunningAction)
+	}
+	if c.activeTask > 0 {
+		out = append(out, ProcessPinActiveTask)
+	}
+	return out
+}
+
 type processLifecycle struct {
 	implementation                 atomic.Pointer[Plugin]
 	sample                         atomic.Pointer[processSample]
@@ -67,6 +122,7 @@ type processLifecycle struct {
 	generation                     uint64
 	mu                             sync.Mutex
 	active                         int
+	activeReasons                  activePinCounts
 	closing                        bool
 	idleSince                      time.Time
 	manualStop                     atomic.Bool
@@ -100,12 +156,17 @@ func (i *Instance) backgroundAllowed() bool {
 
 // TrackProcessActivity pauses idle expiry until the last outstanding operation returns.
 func (i *Instance) TrackProcessActivity() func() {
-	return i.trackActivity(false)
+	return i.trackActivity(false, ProcessPinActiveTask)
+}
+
+// TrackProcessActivityWithReason pauses idle expiry and records the specific reason for the pin tooltip.
+func (i *Instance) TrackProcessActivityWithReason(reason ProcessPinReason) func() {
+	return i.trackActivity(false, reason)
 }
 
 // trackActivity closes admission atomically with idle shutdown. Releases from a stopped
 // interpreter cannot decrement counters or refresh the idle clock of its replacement.
-func (i *Instance) trackActivity(userTask bool) func() {
+func (i *Instance) trackActivity(userTask bool, reason ProcessPinReason) func() {
 	p := i.process
 	if p == nil {
 		return func() {}
@@ -117,6 +178,7 @@ func (i *Instance) trackActivity(userTask bool) func() {
 	}
 	generation := p.generation
 	p.active++
+	p.activeReasons.add(reason, 1)
 	if userTask {
 		p.userTasks++
 	}
@@ -126,6 +188,7 @@ func (i *Instance) trackActivity(userTask bool) func() {
 		defer p.mu.Unlock()
 		if p.generation == generation {
 			p.active--
+			p.activeReasons.add(reason, -1)
 			if userTask {
 				p.userTasks--
 			}
@@ -256,7 +319,7 @@ type ReleaseKeepAliveResult struct {
 
 // TrackUserTask admits leases only from the context of an interactive host callback.
 func (i *Instance) TrackUserTask() func() {
-	return i.trackActivity(true)
+	return i.trackActivity(true, ProcessPinActiveTask)
 }
 
 // AcquireKeepAlive binds an idempotent task lease to the current plugin process.
@@ -509,7 +572,7 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 		}
 	}()
 	if err == nil && dispatcher != nil {
-		err = dispatcher.RunScheduled(ctx, d.Handler)
+		err = dispatcher.RunScheduled(WithBackgroundSchedule(ctx), d.Handler)
 	}
 	if err != nil {
 		util.GetLogger().Warn(ctx, fmt.Sprintf("scheduled plugin run failed: %v", err))

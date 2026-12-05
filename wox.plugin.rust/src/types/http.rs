@@ -144,6 +144,7 @@ pub struct HttpFetchResult {
     pub cached_file_path: String,
     #[serde(rename = "FinalURL")]
     pub final_url: String,
+    pub blocked_host: String,
     pub err_code: HttpFetchErrorCode,
     pub err_msg: String,
 }
@@ -152,6 +153,7 @@ pub struct HttpFetchResult {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct HttpFetchBatchOption {
+    /// Up to 128 requests share a 20 MiB budget for retained headers and bodies.
     pub requests: Vec<HttpFetchOption>,
     #[serde(skip_serializing_if = "is_zero_i32")]
     pub max_concurrency: i32,
@@ -178,4 +180,76 @@ pub struct HttpFetchBatchResult {
     pub err_msg: String,
     #[serde(deserialize_with = "deserialize_null_default")]
     pub results: Vec<HttpFetchResult>,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct NetworkPermissionRequestOption {
+    pub hosts: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
+impl NetworkPermissionRequestOption {
+    pub fn new(hosts: Vec<String>) -> Self {
+        Self {
+            hosts,
+            ..Default::default()
+        }
+    }
+
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+        self.reason = reason.into();
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct NetworkPermissionRequestResult {
+    pub success: bool,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub granted_hosts: Vec<String>,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub denied_hosts: Vec<String>,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListNetworkPermissionsOption {}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListNetworkPermissionsResult {
+    pub success: bool,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub manifest_hosts: Vec<String>,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub granted_hosts: Vec<String>,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RevokeNetworkPermissionOption {
+    pub hosts: Vec<String>,
+}
+
+impl RevokeNetworkPermissionOption {
+    pub fn new(hosts: Vec<String>) -> Self {
+        Self { hosts }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RevokeNetworkPermissionResult {
+    pub success: bool,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub granted_hosts: Vec<String>,
+    pub err_msg: String,
 }

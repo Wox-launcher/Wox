@@ -43,8 +43,13 @@ func reviewIcon(icon common.WoxImage) reviewNode {
 func reviewRow(item plugin.ProcessReviewItem, field string, revision uint64, tr func(string) string) reviewNode {
 	label := item.Name
 	lines := []reviewNode{{Type: "text", Props: map[string]any{"text": item.Name, "style": map[string]any{"fontSize": "$fontMd", "fontWeight": "semibold"}}}}
-	if item.Kind != plugin.ProcessReviewMigration {
+	if item.Kind == plugin.ProcessReviewPermission {
 		permission := tr("ui_plugin_process_allow_" + string(item.Permission))
+		if item.Permission == plugin.PermissionScheduled && item.IntervalSeconds > 0 {
+			if formatted := plugin.FormatScheduleInterval(item.IntervalSeconds, tr); formatted != "" {
+				permission += " · " + formatted
+			}
+		}
 		label += " · " + permission
 		lines = append(lines, reviewNode{Type: "text", Props: map[string]any{"text": permission, "style": map[string]any{"fontSize": "$fontMd"}}})
 	}
@@ -82,6 +87,9 @@ func (d *processReviewDialog) migration() bool {
 }
 
 func (d *processReviewDialog) title() string {
+	if len(d.items) > 0 && d.items[0].Kind == plugin.ProcessReviewInstall {
+		return d.tr("ui_plugin_install_permissions_title")
+	}
 	if d.migration() {
 		return d.tr("ui_plugin_process_migration_title")
 	}
@@ -90,7 +98,11 @@ func (d *processReviewDialog) title() string {
 
 func (d *processReviewDialog) introduction() reviewNode {
 	if !d.migration() {
-		return reviewNode{Type: "text", Props: map[string]any{"text": d.tr("ui_plugin_process_permission_intro"), "style": map[string]any{"fontSize": "$fontMd", "color": "$textSecondary"}}}
+		key := "ui_plugin_process_permission_intro"
+		if len(d.items) > 0 && d.items[0].Kind == plugin.ProcessReviewInstall {
+			key = "ui_plugin_install_permissions_intro"
+		}
+		return reviewNode{Type: "text", Props: map[string]any{"text": d.tr(key), "style": map[string]any{"fontSize": "$fontMd", "color": "$textSecondary"}}}
 	}
 	return reviewNode{Type: "column", Props: map[string]any{"style": map[string]any{"gap": "$space2", "alignItems": "stretch"}}, Children: []reviewNode{
 		{Type: "text", Props: map[string]any{"text": d.tr("ui_plugin_process_on_demand_intro"), "style": map[string]any{"fontSize": "$fontMd"}}},

@@ -624,8 +624,16 @@ func TestInjectedActionsPanelGroupingAndFilter(t *testing.T) {
 		t.Fatalf("panel order = %+v", entries)
 	}
 	items := actionPanelDisplayItems(entries, actionPanelUnfilteredIndices(entries), false, nil)
-	if len(items) != 5 || items[1].Kind != launcherview.ActionItemKindGroupHeader || items[3].Kind != launcherview.ActionItemKindSeparator {
+	if len(items) != 5 || items[1].Kind != launcherview.ActionItemKindSeparator || items[3].Kind != launcherview.ActionItemKindSeparator {
 		t.Fatalf("display items = %+v", items)
+	}
+	noNative := unifiedActionPanelEntries([]queryResult{{ID: "row", Actions: []resultAction{
+		{ID: "system", Name: "Settings", IsSystemAction: true},
+		{ID: "injected", Name: "Save", SearchAliases: []string{"Notes"}, IsInjectedAction: true},
+	}}}, 0, nil)
+	noNativeItems := actionPanelDisplayItems(noNative, actionPanelUnfilteredIndices(noNative), false, nil)
+	if len(noNativeItems) != 3 || noNativeItems[0].Kind != launcherview.ActionItemKindAction || noNativeItems[1].Kind != launcherview.ActionItemKindSeparator || noNativeItems[2].Kind != launcherview.ActionItemKindAction {
+		t.Fatalf("no-native display items = %+v", noNativeItems)
 	}
 	filtered := actionPanelDisplayItems(entries, filteredActionIndices(entries, "notes", nil, false), true, nil)
 	if len(filtered) != 1 || filtered[0].ID != entries[1].ID {

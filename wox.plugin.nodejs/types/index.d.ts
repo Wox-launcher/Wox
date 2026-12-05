@@ -1897,6 +1897,8 @@ export interface PublicAPI {
   /**
    * Replace runtime query commands. Invalid debounce values leave the previous
    * commands intact; metadata commands take precedence over duplicates.
+   *
+   * @deprecated Declare static `Commands` in `plugin.json` instead.
    */
   RegisterQueryCommands: (ctx: Context, commands: MetadataCommand[]) => Promise<void>
 
@@ -1911,18 +1913,26 @@ export interface PublicAPI {
   /** Remove this plugin's runtime trigger registration; an absent registration also succeeds. */
   UnregisterTriggerKeyword: (ctx: Context, option: UnregisterTriggerKeywordOption) => Promise<UnregisterTriggerKeywordResult>
 
-  /** Publish or replace an action on matching results from other plugins. */
+  /**
+   * Publish or replace an action on matching results from other plugins.
+   * @deprecated Declare static `ResultActions` in `plugin.json` instead.
+   */
   RegisterResultAction: (ctx: Context, option: RegisterResultActionOption) => Promise<RegisterResultActionResult>
-  /** Withdraw a result action. Repeating the operation succeeds. */
+  /**
+   * Withdraw a result action. Repeating the operation succeeds.
+   * @deprecated Declare static `ResultActions` in `plugin.json` instead.
+   */
   UnregisterResultAction: (ctx: Context, option: UnregisterResultActionOption) => Promise<UnregisterResultActionResult>
 
   /**
    * Register a plugin tool. Requires Wox >= 2.4.5.
+   * @deprecated Declare static `PluginTools` in `plugin.json` instead.
    */
   RegisterPluginTool: (ctx: Context, option: RegisterPluginToolOption) => Promise<RegisterPluginToolResult>
   /**
    * Unregister a plugin tool previously registered by this plugin. Repeating the operation succeeds.
    * Requires Wox >= 2.4.5.
+   * @deprecated Declare static `PluginTools` in `plugin.json` instead.
    */
   UnregisterPluginTool: (ctx: Context, option: UnregisterPluginToolOption) => Promise<UnregisterPluginToolResult>
   /**

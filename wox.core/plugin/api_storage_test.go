@@ -288,6 +288,52 @@ func TestPluginDownloadAndArchive(t *testing.T) {
 	assert.Equal(t, DownloadStateCanceled, slow.wait(t).State)
 }
 
+func TestPluginUnloadClearsDownloadRecords(t *testing.T) {
+	initStorageTestLocation(t)
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/pending" {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte("cached"))
+	}))
+	t.Cleanup(server.Close)
+	host, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	owner := sandboxedInstance("download-owner", []string{host.Host})
+	owner.Host = &lifecycleTestHost{}
+	owner.process = newProcessLifecycle(owner.Metadata.Id)
+	owner.setImplementation(lifecycleTestPlugin{})
+	owner.RuntimeLoaded = true
+	other := sandboxedInstance("download-owner-other", []string{host.Host})
+	for _, instance := range []*Instance{owner, other} {
+		instance.API = NewAPI(instance)
+		t.Cleanup(func() { CancelPluginDownloads(instance.Metadata.Id) })
+		finished := newDownloadRecorder(0)
+		start := instance.API.StartDownload(ctx, StartDownloadOption{ID: "shared", CacheKey: "archive", URL: server.URL, OnProgress: finished.progress})
+		require.True(t, start.Success, start.ErrMsg)
+		require.Equal(t, DownloadStateCompleted, finished.wait(t).State)
+	}
+	pending := newDownloadRecorder(0)
+	start := owner.API.StartDownload(ctx, StartDownloadOption{ID: "active", CacheKey: "active", URL: server.URL + "/pending", OnProgress: pending.progress})
+	require.True(t, start.Success, start.ErrMsg)
+
+	lifecycle := &pluginLifecycle{}
+	lifecycle.UnloadPlugin(ctx, owner)
+	require.Equal(t, DownloadStateCanceled, pending.wait(t).State)
+	for _, id := range []string{"active", "shared"} {
+		status := owner.API.GetDownloadStatus(ctx, GetDownloadStatusOption{ID: id})
+		require.True(t, status.Success)
+		assert.False(t, status.Found, id)
+	}
+	assert.True(t, other.API.GetDownloadStatus(ctx, GetDownloadStatusOption{ID: "shared"}).Found)
+	assert.False(t, owner.API.StartDownload(ctx, StartDownloadOption{ID: "late", CacheKey: "late", URL: server.URL}).Success)
+	dir, err := owner.API.(*APIImpl).pluginDownloadsDir()
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(dir, "archive"))
+}
+
 func TestPluginDBPreparedRowsArgsBulkInsert(t *testing.T) {
 	initStorageTestLocation(t)
 	ctx := context.Background()

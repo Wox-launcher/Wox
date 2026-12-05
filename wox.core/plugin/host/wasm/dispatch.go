@@ -14,9 +14,12 @@ import (
 type apiHandler func(p *WasmPlugin, ctx context.Context, api plugin.API, rawParams json.RawMessage) (any, error)
 
 var apiHandlers = map[string]apiHandler{
-	"HttpFetch":      handleHttpFetch,
-	"HttpFetchBatch": handleHttpFetchBatch,
-	"OpenURL":        handleOpenURL,
+	"HttpFetch":                handleHttpFetch,
+	"HttpFetchBatch":           handleHttpFetchBatch,
+	"RequestNetworkPermission": handleRequestNetworkPermission,
+	"ListNetworkPermissions":   handleListNetworkPermissions,
+	"RevokeNetworkPermission":  handleRevokeNetworkPermission,
+	"OpenURL":                  handleOpenURL,
 
 	"Log":            handleLog,
 	"GetTranslation": handleGetTranslation,
@@ -61,47 +64,59 @@ var apiHandlers = map[string]apiHandler{
 	"PushAttention":  handlePushAttention,
 	"GetThemeColors": handleGetThemeColors,
 
-	"Copy":                  handleCopy,
-	"Screenshot":            handleScreenshot,
-	"GetOSPermissionStatus": handleGetOSPermissionStatus,
-	"RequestOSPermission":   handleRequestOSPermission,
-	"CreateWindow":          handleCreateWindow,
-	"WindowShow":            handleWindowOperation("WindowShow"),
-	"WindowHide":            handleWindowOperation("WindowHide"),
-	"WindowClose":           handleWindowOperation("WindowClose"),
-	"WindowGetBounds":       handleWindowOperation("WindowGetBounds"),
-	"WindowSetOptions":      handleWindowOperation("WindowSetOptions"),
-	"WindowContentSet":      handleWindowOperation("WindowContentSet"),
-	"WindowContentUpdate":   handleWindowOperation("WindowContentUpdate"),
-	"WindowContentCommand":  handleWindowOperation("WindowContentCommand"),
-	"CreateAlarm":           handleCreateAlarm,
-	"ClearAlarm":            handleClearAlarm,
-	"ClearAllAlarms":        handleClearAllAlarms,
-	"GetAlarm":              handleGetAlarm,
-	"ListAlarms":            handleListAlarms,
-	"PlaySound":             handlePlaySound,
-	"ListPluginTools":       handleListPluginTools,
-	"InvokePluginTool":      handleInvokePluginTool,
-	"GetDataFolder":         handleGetDataFolder,
-	"GetCacheFolder":        handleGetCacheFolder,
-	"ReadCache":             handleReadCache,
-	"WriteCache":            handleWriteCache,
-	"DeleteCache":           handleDeleteCache,
-	"ListDir":               handleListDir,
-	"StatPath":              handleStatPath,
-	"ReadFile":              handleReadFile,
-	"OpenFolder":            handleOpenFolder,
-	"DBExec":                handleDBExec,
-	"DBQuery":               handleDBQuery,
-	"DBDelete":              handleDBDelete,
-	"DBRename":              handleDBRename,
-	"StartDownload":         handleStartDownload,
-	"GetDownloadStatus":     handleGetDownloadStatus,
-	"CancelDownload":        handleCancelDownload,
-	"DeleteDownloadCache":   handleDeleteDownloadCache,
-	"OpenArchive":           handleOpenArchive,
-	"ReadNextArchiveEntry":  handleReadNextArchiveEntry,
-	"CloseArchive":          handleCloseArchive,
+	"Copy":                   handleCopy,
+	"Screenshot":             handleScreenshot,
+	"GetOSPermissionStatus":  handleGetOSPermissionStatus,
+	"RequestOSPermission":    handleRequestOSPermission,
+	"CreateWindow":           handleCreateWindow,
+	"WindowShow":             handleWindowOperation("WindowShow"),
+	"WindowHide":             handleWindowOperation("WindowHide"),
+	"WindowClose":            handleWindowOperation("WindowClose"),
+	"WindowGetBounds":        handleWindowOperation("WindowGetBounds"),
+	"WindowSaveFile":         handleWindowOperation("WindowSaveFile"),
+	"WindowSetOptions":       handleWindowOperation("WindowSetOptions"),
+	"WindowContentSet":       handleWindowOperation("WindowContentSet"),
+	"WindowContentUpdate":    handleWindowOperation("WindowContentUpdate"),
+	"WindowContentCommand":   handleWindowOperation("WindowContentCommand"),
+	"CreateAlarm":            handleCreateAlarm,
+	"ClearAlarm":             handleClearAlarm,
+	"ClearAllAlarms":         handleClearAllAlarms,
+	"GetAlarm":               handleGetAlarm,
+	"ListAlarms":             handleListAlarms,
+	"PlayAudio":              handlePlayAudio,
+	"ControlAudio":           handleControlAudio,
+	"GetAudioState":          handleGetAudioState,
+	"ListPluginTools":        handleListPluginTools,
+	"InvokePluginTool":       handleInvokePluginTool,
+	"RegisterPluginTool":     handleRegisterPluginTool,
+	"UnregisterPluginTool":   handleUnregisterPluginTool,
+	"RegisterResultAction":   handleRegisterResultAction,
+	"UnregisterResultAction": handleUnregisterResultAction,
+	"GetDataFolder":          handleGetDataFolder,
+	"ReadDataFile":           handleReadDataFile,
+	"WriteDataFile":          handleWriteDataFile,
+	"DeleteDataFile":         handleDeleteDataFile,
+	"ListDataFiles":          handleListDataFiles,
+	"CopyFileToData":         handleCopyFileToData,
+	"GetCacheFolder":         handleGetCacheFolder,
+	"ReadCache":              handleReadCache,
+	"WriteCache":             handleWriteCache,
+	"DeleteCache":            handleDeleteCache,
+	"ListDir":                handleListDir,
+	"StatPath":               handleStatPath,
+	"ReadFile":               handleReadFile,
+	"OpenFolder":             handleOpenFolder,
+	"DBExec":                 handleDBExec,
+	"DBQuery":                handleDBQuery,
+	"DBDelete":               handleDBDelete,
+	"DBRename":               handleDBRename,
+	"StartDownload":          handleStartDownload,
+	"GetDownloadStatus":      handleGetDownloadStatus,
+	"CancelDownload":         handleCancelDownload,
+	"DeleteDownloadCache":    handleDeleteDownloadCache,
+	"OpenArchive":            handleOpenArchive,
+	"ReadNextArchiveEntry":   handleReadNextArchiveEntry,
+	"CloseArchive":           handleCloseArchive,
 
 	"AcquireKeepAlive": handleAcquireKeepAlive,
 	"ReleaseKeepAlive": handleReleaseKeepAlive,
@@ -155,6 +170,30 @@ func handleHttpFetchBatch(_ *WasmPlugin, ctx context.Context, api plugin.API, ra
 		return nil, err
 	}
 	return api.HttpFetchBatch(ctx, option), nil
+}
+
+func handleRequestNetworkPermission(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.NetworkPermissionRequestOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.RequestNetworkPermission(ctx, option), nil
+}
+
+func handleListNetworkPermissions(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ListNetworkPermissionsOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ListNetworkPermissions(ctx, option), nil
+}
+
+func handleRevokeNetworkPermission(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.RevokeNetworkPermissionOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.RevokeNetworkPermission(ctx, option), nil
 }
 
 func handleOpenURL(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
@@ -385,9 +424,10 @@ func handleShowToastMsg(p *WasmPlugin, ctx context.Context, api plugin.API, raw 
 	}
 	option := plugin.ShowToastMsgOption{Message: payload.Message, Title: payload.Title}
 	if payload.Action != nil {
+		call := p.bindSubscription()
 		cbID := payload.Action.CallbackId
 		invoke := func(cbCtx context.Context, run bool, data common.ContextData) {
-			_, _ = p.callGuest(cbCtx, "toastMsgAction", map[string]any{
+			_, _ = call(cbCtx, "toastMsgAction", map[string]any{
 				"CallbackId":  cbID,
 				"Invoke":      run,
 				"ContextData": data,
@@ -471,12 +511,13 @@ func handleCreateWindow(p *WasmPlugin, ctx context.Context, api plugin.API, raw 
 		return nil, err
 	}
 	if payload.CallbackID != "" {
+		call := p.bindSubscription()
 		cbID := payload.CallbackID
 		payload.OnEvent = func(eventCtx context.Context, event plugin.WindowEvent) {
 			if p.closed.Load() {
 				return
 			}
-			_, _ = p.callGuest(eventCtx, "windowEvent", map[string]any{
+			_, _ = call(eventCtx, "windowEvent", map[string]any{
 				"CallbackID": cbID,
 				"Event":      event,
 			})
@@ -488,7 +529,7 @@ func handleCreateWindow(p *WasmPlugin, ctx context.Context, api plugin.API, raw 
 				if p.closed.Load() {
 					return
 				}
-				_, _ = p.callGuest(context.Background(), "windowEvent", map[string]any{
+				_, _ = call(context.Background(), "windowEvent", map[string]any{
 					"CallbackID": cbID,
 					"Release":    true,
 				})
@@ -545,6 +586,12 @@ func handleWindowOperation(method string) apiHandler {
 				return nil, err
 			}
 			return window.GetBounds(ctx, o), nil
+		case "WindowSaveFile":
+			var o plugin.WindowSaveFileOption
+			if err := unmarshalParams(payload.Option, &o); err != nil {
+				return nil, err
+			}
+			return window.SaveFile(ctx, o), nil
 		case "WindowSetOptions":
 			var o plugin.WindowSetOptionsOption
 			if err := unmarshalParams(payload.Option, &o); err != nil {
@@ -614,12 +661,41 @@ func handleListAlarms(_ *WasmPlugin, ctx context.Context, api plugin.API, raw js
 	return api.ListAlarms(ctx, option), nil
 }
 
-func handlePlaySound(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
-	var option plugin.PlaySoundOption
+func handlePlayAudio(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var payload struct {
+		plugin.PlayAudioOption
+		CallbackId string `json:"CallbackId"`
+	}
+	if err := unmarshalParams(raw, &payload); err != nil {
+		return nil, err
+	}
+	if payload.CallbackId != "" {
+		call := p.bindSubscription()
+		cbID := payload.CallbackId
+		payload.PlayAudioOption.OnEvent = func(cbCtx context.Context, ev plugin.AudioEvent) {
+			_, _ = call(cbCtx, "onAudioEvent", map[string]any{
+				"CallbackId": cbID,
+				"Event":      ev,
+			})
+		}
+	}
+	return api.PlayAudio(ctx, payload.PlayAudioOption), nil
+}
+
+func handleControlAudio(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ControlAudioOption
 	if err := unmarshalParams(raw, &option); err != nil {
 		return nil, err
 	}
-	return api.PlaySound(ctx, option), nil
+	return api.ControlAudio(ctx, option), nil
+}
+
+func handleGetAudioState(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.GetAudioStateOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.GetAudioState(ctx, option), nil
 }
 
 func handleListDir(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
@@ -698,8 +774,11 @@ func handleStartDownload(p *WasmPlugin, ctx context.Context, api plugin.API, raw
 	option := params.StartDownloadOption
 	if params.CallbackID != "" {
 		callbackID := params.CallbackID
+		call := p.bindSubscription()
 		option.OnProgress = func(cbCtx context.Context, status plugin.DownloadStatus) bool {
-			return p.invokeDownloadProgress(cbCtx, callbackID, status)
+			raw, err := call(cbCtx, "downloadProgress", map[string]any{"CallbackID": callbackID, "Status": status})
+			var out struct{ Continue bool }
+			return err == nil && json.Unmarshal(raw, &out) == nil && out.Continue
 		}
 	}
 	return api.StartDownload(ctx, option), nil
@@ -819,6 +898,130 @@ func handleGetDataFolder(_ *WasmPlugin, ctx context.Context, api plugin.API, raw
 	return api.GetDataFolder(ctx, option), nil
 }
 
+func handleReadDataFile(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ReadDataFileOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ReadDataFile(ctx, option), nil
+}
+
+func handleWriteDataFile(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.WriteDataFileOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.WriteDataFile(ctx, option), nil
+}
+
+func handleDeleteDataFile(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.DeleteDataFileOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.DeleteDataFile(ctx, option), nil
+}
+
+func handleListDataFiles(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ListDataFilesOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ListDataFiles(ctx, option), nil
+}
+
+func handleCopyFileToData(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.CopyFileToDataOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.CopyFileToData(ctx, option), nil
+}
+
+func handleRegisterPluginTool(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var payload struct {
+		Tool       plugin.PluginToolDescriptor
+		CallbackId string
+	}
+	if err := unmarshalParams(raw, &payload); err != nil {
+		return nil, err
+	}
+	call := p.bindSubscription()
+	return api.RegisterPluginTool(ctx, plugin.RegisterPluginToolOption{
+		Tool: payload.Tool,
+		Handler: func(cbCtx context.Context, opt plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
+			resRaw, err := call(cbCtx, "onInvokePluginTool", map[string]any{
+				"CallbackId": payload.CallbackId,
+				"Arguments":  opt.Arguments,
+			})
+			if err != nil {
+				return plugin.InvokePluginToolHandlerResult{
+					Error: &plugin.PluginToolError{
+						Code:    plugin.PluginToolErrorExecutionFailed,
+						Message: err.Error(),
+					},
+				}
+			}
+			var out plugin.InvokePluginToolHandlerResult
+			if len(resRaw) > 0 && string(resRaw) != "null" {
+				if jsonErr := json.Unmarshal(resRaw, &out); jsonErr != nil {
+					return plugin.InvokePluginToolHandlerResult{
+						Error: &plugin.PluginToolError{
+							Code:    plugin.PluginToolErrorInvalidOutput,
+							Message: jsonErr.Error(),
+						},
+					}
+				}
+			}
+			return out
+		},
+	}), nil
+}
+
+func handleUnregisterPluginTool(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.UnregisterPluginToolOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.UnregisterPluginTool(ctx, option), nil
+}
+
+func handleRegisterResultAction(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var payload struct {
+		Action     plugin.ResultActionDescriptor
+		CallbackId string
+	}
+	if err := unmarshalParams(raw, &payload); err != nil {
+		return nil, err
+	}
+	call := p.bindSubscription()
+	option := plugin.RegisterResultActionOption{Action: payload.Action}
+	if payload.Action.Type == plugin.QueryResultActionTypeForm {
+		option.OnSubmit = func(cbCtx context.Context, subject plugin.ResultFormActionContext) {
+			_, _ = call(cbCtx, "onSubmitResultActionForm", map[string]any{
+				"CallbackId":    payload.CallbackId,
+				"ActionContext": subject,
+			})
+		}
+	} else {
+		option.Handler = func(cbCtx context.Context, subject plugin.ResultActionContext) {
+			_, _ = call(cbCtx, "onExecuteResultAction", map[string]any{
+				"CallbackId":    payload.CallbackId,
+				"ActionContext": subject,
+			})
+		}
+	}
+	return api.RegisterResultAction(ctx, option), nil
+}
+
+func handleUnregisterResultAction(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.UnregisterResultActionOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.UnregisterResultAction(ctx, option), nil
+}
+
 func handleGetCacheFolder(_ *WasmPlugin, ctx context.Context, api plugin.API, _ json.RawMessage) (any, error) {
 	return api.GetCacheFolder(ctx), nil
 }
@@ -872,8 +1075,9 @@ func handleOnSettingChanged(p *WasmPlugin, ctx context.Context, api plugin.API, 
 	if err := unmarshalParams(raw, &param); err != nil {
 		return nil, err
 	}
+	call := p.bindSubscription()
 	api.OnSettingChanged(ctx, func(cbCtx context.Context, key, value string) {
-		_, _ = p.callGuest(cbCtx, "onPluginSettingChange", map[string]string{
+		_, _ = call(cbCtx, "onPluginSettingChange", map[string]string{
 			"CallbackId": param.CallbackId,
 			"Key":        key,
 			"Value":      value,
@@ -887,8 +1091,9 @@ func handleOnGetDynamicSetting(p *WasmPlugin, ctx context.Context, api plugin.AP
 	if err := unmarshalParams(raw, &param); err != nil {
 		return nil, err
 	}
+	call := p.bindSubscription()
 	api.OnGetDynamicSetting(ctx, func(cbCtx context.Context, key string) definition.PluginSettingDefinitionItem {
-		res, err := p.callGuest(cbCtx, "onGetDynamicSetting", map[string]string{
+		res, err := call(cbCtx, "onGetDynamicSetting", map[string]string{
 			"CallbackId": param.CallbackId,
 			"Key":        key,
 		})
@@ -909,8 +1114,9 @@ func handleOnDeepLink(p *WasmPlugin, ctx context.Context, api plugin.API, raw js
 	if err := unmarshalParams(raw, &param); err != nil {
 		return nil, err
 	}
+	call := p.bindSubscription()
 	api.OnDeepLink(ctx, func(cbCtx context.Context, args map[string]string) {
-		_, _ = p.callGuest(cbCtx, "onDeepLink", map[string]any{
+		_, _ = call(cbCtx, "onDeepLink", map[string]any{
 			"CallbackId": param.CallbackId,
 			"Arguments":  args,
 		})
@@ -923,8 +1129,9 @@ func handleOnUnload(p *WasmPlugin, ctx context.Context, api plugin.API, raw json
 	if err := unmarshalParams(raw, &param); err != nil {
 		return nil, err
 	}
+	call := p.bindSubscription()
 	api.OnUnload(ctx, func(cbCtx context.Context) {
-		_, _ = p.callGuest(cbCtx, "onUnload", map[string]string{"CallbackId": param.CallbackId})
+		_, _ = call(cbCtx, "onUnload", map[string]string{"CallbackId": param.CallbackId})
 	})
 	return "", nil
 }
@@ -934,8 +1141,9 @@ func handleOnEnterPluginQuery(p *WasmPlugin, ctx context.Context, api plugin.API
 	if err := unmarshalParams(raw, &param); err != nil {
 		return nil, err
 	}
+	call := p.bindSubscription()
 	api.OnEnterPluginQuery(ctx, func(cbCtx context.Context) {
-		_, _ = p.callGuest(cbCtx, "onEnterPluginQuery", map[string]string{"CallbackId": param.CallbackId})
+		_, _ = call(cbCtx, "onEnterPluginQuery", map[string]string{"CallbackId": param.CallbackId})
 	})
 	return "", nil
 }
@@ -945,8 +1153,9 @@ func handleOnLeavePluginQuery(p *WasmPlugin, ctx context.Context, api plugin.API
 	if err := unmarshalParams(raw, &param); err != nil {
 		return nil, err
 	}
+	call := p.bindSubscription()
 	api.OnLeavePluginQuery(ctx, func(cbCtx context.Context) {
-		_, _ = p.callGuest(cbCtx, "onLeavePluginQuery", map[string]string{"CallbackId": param.CallbackId})
+		_, _ = call(cbCtx, "onLeavePluginQuery", map[string]string{"CallbackId": param.CallbackId})
 	})
 	return "", nil
 }
@@ -956,9 +1165,10 @@ func handleOnHotkey(p *WasmPlugin, ctx context.Context, api plugin.API, raw json
 	if err := unmarshalParams(raw, &param); err != nil {
 		return nil, err
 	}
+	call := p.bindSubscription()
 	return api.OnHotkey(ctx, plugin.OnHotkeyOption{
 		Callback: func(cbCtx context.Context, event plugin.HotkeyEvent) {
-			_, _ = p.callGuest(cbCtx, "hotkeyEvent", map[string]any{
+			_, _ = call(cbCtx, "hotkeyEvent", map[string]any{
 				"CallbackId": param.CallbackId,
 				"Event":      event,
 			})
@@ -971,8 +1181,9 @@ func handleOnMRURestore(p *WasmPlugin, ctx context.Context, api plugin.API, raw 
 	if err := unmarshalParams(raw, &param); err != nil {
 		return nil, err
 	}
+	call := p.bindSubscription()
 	api.OnMRURestore(ctx, func(cbCtx context.Context, data plugin.MRUData) (*plugin.QueryResult, error) {
-		res, err := p.callGuest(cbCtx, "onMRURestore", map[string]any{
+		res, err := call(cbCtx, "onMRURestore", map[string]any{
 			"CallbackId": param.CallbackId,
 			"MRUData":    data,
 			"ResultId":   data.RestoredResultID,
@@ -994,9 +1205,10 @@ func handleOnDragOut(p *WasmPlugin, ctx context.Context, api plugin.API, raw jso
 	if err := unmarshalParams(raw, &param); err != nil {
 		return nil, err
 	}
+	call := p.bindSubscription()
 	return api.OnDragOut(ctx, plugin.DragOutListenOption{
 		Callback: func(cbCtx context.Context, event plugin.DragOutEvent) {
-			_, _ = p.callGuest(cbCtx, "onDragOut", map[string]any{
+			_, _ = call(cbCtx, "onDragOut", map[string]any{
 				"CallbackId": param.CallbackId,
 				"Event":      event,
 			})

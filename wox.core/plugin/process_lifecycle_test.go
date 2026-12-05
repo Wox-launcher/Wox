@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -484,4 +485,82 @@ func TestWildcardPermissionReasonMentionsExplicitKeywords(t *testing.T) {
 
 	onlyGlobal := &Instance{Metadata: Metadata{Id: "q", TriggerKeywords: []string{"*"}}}
 	require.NotContains(t, wildcardPermissionReason(ctx, onlyGlobal), "%s")
+}
+
+func TestProcessStatusIntervalSeconds(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	scheduled := &Instance{
+		Metadata: Metadata{Id: "sched", Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 60, Reason: "Sync"}},
+		process:  newProcessLifecycle("sched"),
+	}
+	scheduled.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "sched", ProcessPolicy{Scheduled: false})
+	require.Equal(t, 60, scheduled.ProcessStatus().IntervalSeconds)
+
+	bg := &Instance{
+		Metadata: Metadata{Id: "bg", Lifecycle: &LifecycleDeclaration{Mode: LifecycleBackground, Reason: "Listen"}},
+		process:  newProcessLifecycle("bg"),
+	}
+	bg.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "bg", ProcessPolicy{})
+	require.Equal(t, 0, bg.ProcessStatus().IntervalSeconds)
+
+	onDemand := &Instance{
+		Metadata: Metadata{Id: "od"},
+		process:  newProcessLifecycle("od"),
+	}
+	onDemand.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "od", ProcessPolicy{})
+	require.Equal(t, 0, onDemand.ProcessStatus().IntervalSeconds)
+}
+
+func TestFormatScheduleInterval(t *testing.T) {
+	require.Equal(t, "", FormatScheduleInterval(0, nil))
+	require.Equal(t, "", FormatScheduleInterval(-5, nil))
+	require.Equal(t, "Every 30 s", FormatScheduleInterval(30, nil))
+	require.Equal(t, "Every 1 min", FormatScheduleInterval(60, nil))
+	require.Equal(t, "Every 5 min", FormatScheduleInterval(300, nil))
+	require.Equal(t, "Every 1 h", FormatScheduleInterval(3600, nil))
+	require.Equal(t, "Every 1 d", FormatScheduleInterval(86400, nil))
+	require.Equal(t, "Every 1m 30s", FormatScheduleInterval(90, nil))
+	require.Equal(t, "Every 1h 1m", FormatScheduleInterval(3660, nil))
+	require.Equal(t, "Every 1h 5s", FormatScheduleInterval(3605, nil))
+	require.Equal(t, "Every 1d 1h", FormatScheduleInterval(90000, nil))
+
+	zh := map[string]string{
+		"ui_plugin_process_schedule_every_minutes": "每 %d 分钟",
+		"ui_plugin_process_schedule_every":         "每 %s",
+	}
+	require.Equal(t, "每 1 分钟", FormatScheduleInterval(60, func(key string) string { return zh[key] }))
+	require.Equal(t, "每 1m 30s", FormatScheduleInterval(90, func(key string) string { return zh[key] }))
+
+	// Missing translation keys (like languageCatalog's underscore fallback) must not panic or produce %!(EXTRA).
+	require.Equal(t, "Every 1 min", FormatScheduleInterval(60, func(key string) string { return strings.ReplaceAll(key, "_", " ") }))
+	require.Equal(t, "Every 1m 30s", FormatScheduleInterval(90, func(key string) string { return strings.ReplaceAll(key, "_", " ") }))
+}
+
+func TestTrackProcessActivityWithReasonPinReasons(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+
+	inst := &Instance{
+		Metadata: Metadata{Id: "radio"},
+		process:  newProcessLifecycle("radio"),
+	}
+	inst.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "radio", ProcessPolicy{})
+
+	releaseAudio := inst.TrackProcessActivityWithReason(ProcessPinPlayingAudio)
+	releaseWin := inst.TrackProcessActivityWithReason(ProcessPinOpenWindow)
+	require.Equal(t, []ProcessPinReason{ProcessPinPlayingAudio, ProcessPinOpenWindow}, inst.ProcessStatus().PinReasons)
+
+	releaseWin()
+	require.Equal(t, []ProcessPinReason{ProcessPinPlayingAudio}, inst.ProcessStatus().PinReasons)
+
+	releaseAudio()
+	require.Empty(t, inst.ProcessStatus().PinReasons)
+
+	releaseGeneric := inst.TrackProcessActivity()
+	require.Equal(t, []ProcessPinReason{ProcessPinActiveTask}, inst.ProcessStatus().PinReasons)
+	releaseGeneric()
+	require.Empty(t, inst.ProcessStatus().PinReasons)
 }

@@ -489,7 +489,7 @@ func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *plu
 		if network.IsOffline() || lifecycle.stopping.Load() || pluginInstanceDisabled(inst) || !inst.RuntimeLoaded || lifecycle.GetPluginInstanceById(inst.Metadata.Id) != inst {
 			return
 		}
-		done := inst.TrackProcessActivity()
+		done := inst.TrackProcessActivityWithReason(ProcessPinRunningAlarm)
 		if done == nil {
 			return
 		}

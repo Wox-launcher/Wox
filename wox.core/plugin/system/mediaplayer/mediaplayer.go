@@ -141,8 +141,8 @@ func (m *MediaPlayerPlugin) GetMetadata() plugin.Metadata {
 func (m *MediaPlayerPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	m.api = initParams.API
 	m.pluginDirectory = initParams.PluginDirectory
-	m.retriever = mediaRetriever
-	m.retriever.UpdateAPI(m.api)
+	mediaRetriever.UpdateAPI(m.api)
+	m.retriever = &compositeMediaRetriever{system: mediaRetriever}
 	m.trackedResults = util.NewHashMap[string, mediaTrackedResult]()
 	m.api.OnMRURestore(ctx, m.handleMRURestore)
 
