@@ -36,6 +36,7 @@ var (
 	platformHotkeyAvailableCheck func(ctx context.Context, hotkeyStr string) (available bool, handled bool, err error)
 	availabilityProbeMu          sync.Mutex
 	addRawKeyListener            = keyboard.AddRawKeyListener
+	registerStandaloneHold       = startStandaloneHold
 	registerGlobalHotkey         = keyboard.RegisterGlobalHotkey
 	tryRegisterGlobalHotkey      = keyboard.TryRegisterGlobalHotkey
 )
@@ -145,7 +146,7 @@ func (h *Hotkey) register(ctx context.Context, combineKey string, onPress func()
 
 	switch kind {
 	case hotkeyKindHoldKey:
-		hold, err := startStandaloneHold(spec.key, onPress, onRelease, options.onHoldTransition)
+		hold, err := registerStandaloneHold(spec.key, onPress, onRelease, options.onHoldTransition)
 		h.holdKey = hold
 		return err
 	case hotkeyKindHoldModifier:
