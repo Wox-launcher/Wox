@@ -59,19 +59,29 @@ func TestStandaloneHoldTapAndHold(t *testing.T) {
 
 // TestStandaloneHoldGroupRegistersAndUnregisters verifies the plugin registration path.
 func TestStandaloneHoldGroupRegistersAndUnregisters(t *testing.T) {
-	if !keyboard.SupportsStandaloneHold(keyboard.KeyDelete) {
-		t.Skip("standalone hold interception unavailable")
+	// A fake raw subscription cannot make the native macOS event tap ready.
+	// Substitute the whole native registration so the group owns a real hold lifecycle.
+	original := registerStandaloneHold
+	t.Cleanup(func() { registerStandaloneHold = original })
+	var hold *standaloneHold
+	registerStandaloneHold = func(key keyboard.Key, onPress, onRelease func(), _ func(HoldTransition)) (*standaloneHold, error) {
+		if key != keyboard.KeyDelete || onPress == nil || onRelease == nil {
+			t.Fatal("expected a Delete hold with press and release callbacks")
+		}
+		hold = &standaloneHold{key: key, onPress: onPress, onRelease: onRelease}
+		return hold, nil
 	}
-	raw, restore := captureRawKeyListenerForTest(t)
-	defer restore()
 	group, err := RegisterGroup(context.Background(), []Spec{{CombineKey: "delete", Callback: func() {}, OnRelease: func() {}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(group.RegisteredCombineKeys()) != 1 || raw() == nil {
-		t.Fatal("standalone hold was not registered")
+	if keys := group.RegisteredCombineKeys(); len(keys) != 1 || keys[0] != "delete" || hold == nil {
+		t.Fatalf("registered keys = %v, want a standalone Delete hold", keys)
 	}
 	group.Unregister(context.Background())
+	if !hold.closed {
+		t.Fatal("unregistering the group did not close the standalone hold")
+	}
 }
 
 // TestStandaloneHoldPreservesModifiedKeysAndInterruptedTaps checks non-hold input.
