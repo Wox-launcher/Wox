@@ -72,6 +72,9 @@ func (m *Manager) polishCachedResultUpdate(ctx context.Context, resultCache *Que
 
 			// Preserve callbacks when a host returns only UI-safe fields.
 			if cachedAction != nil {
+				if actions[i].Type == cachedAction.Type && actions[i].HostCallbackId == "" {
+					actions[i].HostCallbackId = cachedAction.HostCallbackId
+				}
 				if actions[i].Action == nil && cachedAction.Action != nil {
 					actions[i].Action = cachedAction.Action
 				}

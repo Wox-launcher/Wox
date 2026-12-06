@@ -133,6 +133,35 @@ fn write_response<T: Serialize>(resp: GuestResponse<T>) -> u64 {
     pack_ptr_len(ptr, bytes.len() as u32)
 }
 
+// Decode the optional binding separately so plugin callbacks see only their public action context.
+fn dispatch_result_action<A: DeserializeOwned>(
+    params: serde_json::Value,
+    invoke: impl FnOnce(&str, A) -> bool,
+) -> u64 {
+    #[derive(Deserialize)]
+    struct Dispatch<A> {
+        #[serde(default, rename = "HostCallbackId")]
+        binding: String,
+        #[serde(flatten)]
+        action: A,
+    }
+
+    let error = match serde_json::from_value::<Dispatch<A>>(params) {
+        Ok(dispatch) => {
+            if invoke(&dispatch.binding, dispatch.action) {
+                String::new()
+            } else {
+                "action callback unavailable".to_owned()
+            }
+        }
+        Err(err) => format!("invalid action payload: {err}"),
+    };
+    write_response(GuestResponse {
+        result: error.is_empty().then_some(""),
+        error,
+    })
+}
+
 pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32) -> u64 {
     let slice = if req_ptr == 0 || req_len == 0 {
         &[][..]
@@ -187,24 +216,14 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 }),
             }
         }
-        "action" => {
-            let act: ActionContext = serde_json::from_value(env.params).unwrap_or_default();
-            let action_id = act.action_id.clone();
-            callback::invoke_action(&ctx, &api, &action_id, act);
-            write_response(GuestResponse {
-                result: Some(""),
-                error: String::new(),
-            })
-        }
-        "formAction" => {
-            let act: FormActionContext = serde_json::from_value(env.params).unwrap_or_default();
-            let action_id = act.action_id.clone();
-            callback::invoke_form_action(&ctx, &api, &action_id, act);
-            write_response(GuestResponse {
-                result: Some(""),
-                error: String::new(),
-            })
-        }
+        "action" => dispatch_result_action(env.params, |binding, act: ActionContext| {
+            let id = act.action_id.clone();
+            callback::invoke_bound_action(&ctx, &api, &id, binding, act)
+        }),
+        "formAction" => dispatch_result_action(env.params, |binding, act: FormActionContext| {
+            let id = act.action_id.clone();
+            callback::invoke_bound_form_action(&ctx, &api, &id, binding, act)
+        }),
         "releaseQueryResults" => {
             let sid = env
                 .params

@@ -47,6 +47,9 @@ func (a *obsidianBridgeAPI) ShowToastMsg(_ context.Context, option plugin.ShowTo
 	return plugin.ShowToastMsgResult{Success: true}
 }
 func (a *obsidianBridgeAPI) Copy(_ context.Context, params plugin.CopyParams) {
+	if !a.inst.HasCapability(plugin.PluginCapabilityClipboardWrite) {
+		return
+	}
 	a.mu.Lock()
 	a.copied = append(a.copied, params.Text)
 	a.mu.Unlock()

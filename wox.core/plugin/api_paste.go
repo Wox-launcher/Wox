@@ -36,8 +36,9 @@ var pasteMu sync.Mutex
 
 // Paste publishes the requested content and restores Wox's latest recorded window.
 func (a *APIImpl) Paste(ctx context.Context, option PasteOption) PasteResult {
-	if !a.pluginInstance.HasCapability(PluginCapabilityClipboard) {
-		return PasteResult{ErrMsg: "permission denied: clipboard capability not declared"}
+	if !a.pluginInstance.HasCapability(PluginCapabilityClipboardWrite) {
+		a.Log(ctx, LogLevelWarning, "permission denied: clipboard_write capability not declared")
+		return PasteResult{ErrMsg: "permission denied: clipboard_write capability not declared"}
 	}
 	// Serialize publication and shortcut delivery so concurrent Paste calls cannot exchange clipboard contents.
 	pasteMu.Lock()

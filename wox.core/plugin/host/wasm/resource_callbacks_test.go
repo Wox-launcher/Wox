@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 	"wox/plugin"
+	"wox/util"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,6 +20,61 @@ type callbackTestAPI struct {
 	delivered []string
 	waiting   chan context.Context
 	release   chan struct{}
+}
+
+func TestWasmBindsSameActionIDsToTheirResultRows(t *testing.T) {
+	_, wp, inst := loadFixturePlugin(t, 1024, nil)
+	ctx := t.Context()
+	rec := &recordingAPI{API: inst.API}
+	wp.setAPI(rec)
+	query := plugin.Query{SessionId: "rows", Id: "query", Search: "row_actions"}
+	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)
+	resp, err := wp.QueryWithError(ctx, query)
+	require.NoError(t, err)
+	require.Len(t, resp.Results, 2)
+	for _, index := range []int{0, 1, 0} {
+		row := resp.Results[index]
+		for _, action := range row.Actions {
+			actionCtx := plugin.ActionContext{ResultId: row.Id, ResultActionId: action.Id, HostCallbackId: action.HostCallbackId}
+			if action.Type == plugin.QueryResultActionTypeForm {
+				wp.CreateFormActionProxy(action.Id)(ctx, plugin.FormActionContext{ActionContext: actionCtx, Values: map[string]string{"name": "new"}})
+			} else {
+				wp.CreateActionProxy(action.Id)(ctx, actionCtx)
+			}
+		}
+	}
+	require.Equal(t, []string{"first:open", "first:edit:new", "second:open", "second:edit:new", "first:open", "first:edit:new"}, rec.copiedTexts)
+}
+
+func TestWasmReleasingQueryDoesNotRecoverClosedGuest(t *testing.T) {
+	_, wp, _ := loadFixturePlugin(t, 1024, nil)
+	ctx := t.Context()
+	generation := wp.moduleGeneration.Load()
+	releaseOld := wp.bindQueryRelease("old-session", "old-query")
+	require.NoError(t, wp.mod.Close(ctx))
+	require.NoError(t, releaseOld(ctx))
+	require.Equal(t, generation, wp.moduleGeneration.Load())
+	require.Zero(t, wp.memoryBytes())
+
+	// A delayed eviction must not release a replacement's callbacks even if all IDs match.
+	query := plugin.Query{SessionId: "old-session", Id: "old-query", Search: "row_actions"}
+	resp, err := wp.QueryWithError(ctx, query)
+	require.NoError(t, err)
+	require.Greater(t, wp.moduleGeneration.Load(), generation)
+	action := resp.Results[0].Actions[0]
+	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)
+	params := map[string]any{"ResultId": resp.Results[0].Id, "ActionId": action.Id, "HostCallbackId": action.HostCallbackId}
+	rec := &recordingAPI{API: wp.resolveAPI()}
+	wp.setAPI(rec)
+	require.NoError(t, releaseOld(ctx))
+	_, err = wp.callGuest(ctx, "action", params)
+	require.NoError(t, err)
+	require.Equal(t, []string{"first:open"}, rec.copiedTexts)
+
+	releaseCurrent := wp.bindQueryRelease(query.SessionId, query.Id)
+	require.NoError(t, releaseCurrent(ctx))
+	_, err = wp.callGuest(ctx, "action", params)
+	require.ErrorContains(t, err, "callback unavailable")
 }
 
 func (a *callbackTestAPI) CreateWindow(_ context.Context, o plugin.CreateWindowOption) plugin.CreateWindowResult {

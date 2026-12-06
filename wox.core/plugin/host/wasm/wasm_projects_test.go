@@ -22,6 +22,7 @@ import (
 
 type projectsBridgeAPI struct {
 	*plugin.APIImpl
+	inst        *plugin.Instance
 	t           *testing.T
 	mu          sync.Mutex
 	openFolders []plugin.OpenFolderOption
@@ -34,11 +35,17 @@ func (a *projectsBridgeAPI) Log(_ context.Context, level plugin.LogLevel, msg st
 	a.t.Logf("WASM LOG [%s]: %s", level, msg)
 }
 func (a *projectsBridgeAPI) Copy(_ context.Context, params plugin.CopyParams) {
+	if !a.inst.HasCapability(plugin.PluginCapabilityClipboardWrite) {
+		return
+	}
 	a.mu.Lock()
 	a.copied = append(a.copied, params.Text)
 	a.mu.Unlock()
 }
 func (a *projectsBridgeAPI) OpenURL(_ context.Context, option plugin.OpenURLOption) plugin.OpenURLResult {
+	if !a.inst.HasCapability(plugin.PluginCapabilityOpenURL) {
+		return plugin.OpenURLResult{ErrMsg: "permission denied: open_url capability not declared"}
+	}
 	a.mu.Lock()
 	a.openedURLs = append(a.openedURLs, option.URL)
 	a.mu.Unlock()
@@ -110,7 +117,7 @@ func TestWasmProjectsPluginScanQueryAndActionsIntegration(t *testing.T) {
 	require.Equal(t, definition.PluginSettingDefinitionTypeTable, metadata.SettingDefinitions[0].Type)
 
 	innerAPI := plugin.NewAPI(inst).(*plugin.APIImpl)
-	bridge := &projectsBridgeAPI{APIImpl: innerAPI, t: t}
+	bridge := &projectsBridgeAPI{APIImpl: innerAPI, inst: inst, t: t}
 
 	// Configure authorized root via trusted Settings UI context.
 	rowsJSON, err := json.Marshal([]map[string]any{

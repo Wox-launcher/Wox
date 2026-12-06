@@ -68,9 +68,10 @@ func TestCanAccessNetworkURLAllowlist(t *testing.T) {
 }
 
 func TestHasCapability(t *testing.T) {
-	assert.False(t, sandboxedInstance("p", nil).HasCapability(PluginCapabilityClipboard))
-	assert.True(t, sandboxedInstance("p", nil, PluginCapabilityClipboard).HasCapability(PluginCapabilityClipboard))
-	assert.False(t, sandboxedInstance("p", nil, PluginCapabilityClipboard).HasCapability(PluginCapabilityScreenshot))
+	assert.False(t, sandboxedInstance("p", nil).HasCapability(PluginCapabilityClipboardWrite))
+	assert.False(t, sandboxedInstance("p", nil, PluginCapability("clipboard")).HasCapability(PluginCapabilityClipboardWrite))
+	assert.True(t, sandboxedInstance("p", nil, PluginCapabilityClipboardWrite).HasCapability(PluginCapabilityClipboardWrite))
+	assert.False(t, sandboxedInstance("p", nil, PluginCapabilityClipboardWrite).HasCapability(PluginCapabilityScreenshot))
 	assert.True(t, (&Instance{Metadata: Metadata{Runtime: string(PLUGIN_RUNTIME_NODEJS)}}).HasCapability(PluginCapabilityScreenshot))
 	withFeature := sandboxedInstance("p", nil)
 	withFeature.Metadata.Features = []MetadataFeature{{Name: MetadataFeatureAI}}
@@ -81,7 +82,7 @@ func TestSandboxedAPIEnforcesCapabilities(t *testing.T) {
 	api := NewAPI(sandboxedInstance("p", nil))
 	paste := api.Paste(t.Context(), PasteOption{Type: CopyTypePlainText, Text: "test"})
 	assert.False(t, paste.Success)
-	assert.Equal(t, "permission denied: clipboard capability not declared", paste.ErrMsg)
+	assert.Equal(t, "permission denied: clipboard_write capability not declared", paste.ErrMsg)
 	assert.Contains(t, api.Screenshot(context.Background(), ScreenshotOption{}).ErrMsg, "permission denied")
 	assert.Empty(t, api.GetCacheFolder(context.Background()))
 	assert.False(t, api.GetDataFolder(context.Background(), GetDataFolderOption{}).Success)

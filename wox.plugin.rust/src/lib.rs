@@ -144,6 +144,31 @@ mod tests {
     }
 
     #[test]
+    fn callback_dispatch_respects_scope_and_rejects_ambiguous_legacy_calls() {
+        let api = WoxApi;
+        let first = Context::new("callback-scope-a", "shared-query");
+        let second = Context::new("callback-scope-b", "shared-query");
+        let id = "shared-open";
+        let a = api.action_with_id(&first, id, "Open", |_, _, _| {});
+        let b = api.action_with_id(&second, id, "Open", |_, _, _| {});
+        let dispatch = |ctx: &Context, binding: &str| {
+            callback::invoke_bound_action(ctx, &api, id, binding, ActionContext::default())
+        };
+        assert!(dispatch(&first, &a.host_callback_id));
+        assert!(!dispatch(&second, &a.host_callback_id));
+        assert!(!dispatch(
+            &Context::new(&first.session_id, "missing"),
+            &a.host_callback_id
+        ));
+        assert!(!dispatch(&Context::new("", ""), ""));
+        assert!(dispatch(&second, ""));
+        callback::release_query_results(&first.session_id, &first.query_id);
+        assert!(!dispatch(&first, &a.host_callback_id));
+        assert!(dispatch(&second, &b.host_callback_id));
+        callback::release_query_results(&second.session_id, &second.query_id);
+    }
+
+    #[test]
     fn extended_general_types_and_callbacks_work() {
         let ctx = Context::new("sess-2", "query-2");
         let api = WoxApi;

@@ -22,7 +22,7 @@ This document defines the target architecture for Node.js and Python plugin isol
 
 ### Warm Standby Pool
 
-- Core pre-warms empty Node.js and Python hosts for runtimes with enabled plugins. Each runtime defaults to **one standby process**. The Plugin Processes page lets users set each device's limits independently from 0 to 8. A limit of 0 starts plugin hosts on demand.
+- Core pre-warms one empty host each for Node.js and Python runtimes with enabled plugins. The device preference in Plugin Processes is on by default. Turning it off reclaims the empty hosts and starts plugin hosts on demand.
 - A standby host is already spawned and WebSocket-connected with no plugin loaded. When a sleeping plugin is triggered, Core dispatches `loadPlugin` + `init` into a standby host, converts that process into the plugin's dedicated host, and replenishes the pool asynchronously if needed.
 - When the launcher remains hidden across an idle window, Core reclaims standby hosts so an idle launcher keeps zero unused runtime processes alive.
 
@@ -126,7 +126,7 @@ To ensure sleeping plugins remain discoverable and routable with zero process wa
 ## Implementation Breakdown
 
 1. **Core Process & Host Refactor (`wox.core/plugin`, `wox.core/plugin/host`)**:
-   - Decouple `WebsocketHost` from per-runtime singletons into per-plugin instances plus configurable per-runtime warm standby pools.
+   - Decouple `WebsocketHost` from per-runtime singletons into per-plugin instances plus one optional standby host per runtime.
    - Add Unix process-group (`Setpgid`) and Windows Job Object isolation for non-detached child cleanup.
    - Implement idle-exit timer, `AcquireKeepAlive` / `ReleaseKeepAlive`, `scheduled` runner with 60s timeout, and per-plugin watchdog.
 2. **Manifest, SDKs & Hosts (`wox.core/plugin/metadata.go`, `wox.plugin.*`, `wox.plugin.host.*`)**:

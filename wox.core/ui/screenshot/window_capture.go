@@ -112,7 +112,7 @@ func (state *screenshotEditorOverlayState) installWindowCapture(selection Rect, 
 	} else {
 		// Native backing resolution can differ from the display owning a clipped cross-display window.
 		window = image.NewRGBA(clip)
-		scaleImageCatmullRom(window, pixels, pixels.Bounds(), false)
+		scaleImageCatmullRom(context.Background(), window, pixels, pixels.Bounds(), false)
 	}
 	state.windowSource = &screenshotWindowCaptureImage{
 		bounds:   original.Bounds(),

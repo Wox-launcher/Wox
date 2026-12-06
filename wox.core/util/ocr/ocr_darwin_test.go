@@ -11,15 +11,18 @@ import (
 	"image/color"
 	"image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
+	"wox/internal/selfexec"
 )
 
-func TestMacOSVisionOCRHelperProcess(t *testing.T) {
-	if IsMacOSVisionOCRHelperProcess() {
-		os.Exit(RunMacOSVisionOCRHelper(os.Stdin, os.Stdout))
+func TestMain(m *testing.M) {
+	if code, handled := selfexec.Dispatch(os.Args[1:], map[selfexec.Task]func() int{
+		VisionHelperTask: func() int { return RunMacOSVisionOCRHelper(os.Stdin, os.Stdout) },
+	}); handled {
+		os.Exit(code)
 	}
+	os.Exit(m.Run())
 }
 
 func TestRunMacOSVisionOCRHelperRoundTrip(t *testing.T) {
@@ -47,16 +50,6 @@ func TestRunMacOSVisionOCRHelperRoundTrip(t *testing.T) {
 }
 
 func TestMacOSVisionOCRHelperSubprocess(t *testing.T) {
-	previousCommand := macOSVisionOCRHelperCommand
-	macOSVisionOCRHelperCommand = func(ctx context.Context, executable string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, executable, "-test.run=^TestMacOSVisionOCRHelperProcess$")
-		cmd.Env = append(os.Environ(), macOSVisionOCRHelperEnv+"=1")
-		return cmd
-	}
-	defer func() {
-		macOSVisionOCRHelperCommand = previousCommand
-	}()
-
 	imagePath := filepath.Join(t.TempDir(), "blank.png")
 	img := image.NewRGBA(image.Rect(0, 0, 64, 32))
 	for y := range 32 {
@@ -76,7 +69,7 @@ func TestMacOSVisionOCRHelperSubprocess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := Recognize(context.Background(), Request{ImagePath: imagePath})
+	result, err := recognizeMacOSVisionViaHelper(context.Background(), Request{ImagePath: imagePath})
 	if err != nil {
 		t.Fatalf("Recognize via helper failed: %v", err)
 	}
@@ -84,7 +77,7 @@ func TestMacOSVisionOCRHelperSubprocess(t *testing.T) {
 		t.Fatalf("expected engine %q, got %q", EngineMacOSVision, result.Engine)
 	}
 
-	_, err = recognizePlatform(context.Background(), Request{ImagePath: filepath.Join(t.TempDir(), "missing.png")})
+	_, err = recognizeMacOSVisionViaHelper(context.Background(), Request{ImagePath: filepath.Join(t.TempDir(), "missing.png")})
 	if !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("expected ErrUnavailable from helper, got %v", err)
 	}

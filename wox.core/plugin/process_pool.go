@@ -11,21 +11,21 @@ import (
 	"wox/util/processmemory"
 )
 
-// ProcessPool exposes runtime diagnostics and keeps connected, empty interpreters for reuse.
+// ProcessPool exposes runtime diagnostics and keeps one connected, empty interpreter when standby is enabled.
 // Only a dedicated host can load code, and a process is never returned to standby.
 type ProcessPool struct {
 	reclaimed bool
 	Host
-	newHost      func() Host
-	standbyCount func(context.Context) int
-	warmCancel   context.CancelFunc
-	warmDone     chan struct{}
-	active       *util.HashMap[Host, bool]
-	lastAttempt  Host
-	mu           sync.Mutex
-	standby      []Host
-	generation   uint64
-	hiddenSince  time.Time
+	newHost        func() Host
+	standbyEnabled func() bool
+	warmCancel     context.CancelFunc
+	warmDone       chan struct{}
+	active         *util.HashMap[Host, bool]
+	lastAttempt    Host
+	mu             sync.Mutex
+	standby        Host
+	generation     uint64
+	hiddenSince    time.Time
 	// disableStandby is for embedded runtimes: creating an instance costs microseconds
 	// and no OS process exists, so a pre-warmed empty instance would only waste memory.
 	disableStandby bool
@@ -47,16 +47,13 @@ func NewProcessPoolWithoutStandby(factory func() Host) *ProcessPool {
 }
 
 func NewProcessPool(factory func() Host) *ProcessPool {
-	return NewProcessPoolWithStandbyLimit(factory, func(context.Context) int { return setting.DefaultPluginStandbyCount })
+	return &ProcessPool{Host: factory(), newHost: factory, standbyEnabled: pluginStandbyEnabled, active: util.NewHashMap[Host, bool]()}
 }
 
-// NewProcessPoolWithStandbyLimit reads the configured capacity when reconciling the pool.
-func NewProcessPoolWithStandbyLimit(factory func() Host, limit func(context.Context) int) *ProcessPool {
-	return &ProcessPool{Host: factory(), newHost: factory, standbyCount: limit, active: util.NewHashMap[Host, bool]()}
-}
-
-func (p *ProcessPool) standbyLimit(ctx context.Context) int {
-	return setting.NormalizePluginStandbyCount(p.standbyCount(ctx))
+// The enabled default applies before settings initialization, including in isolated tests.
+func pluginStandbyEnabled() bool {
+	settings := setting.CurrentWoxSetting()
+	return settings == nil || settings.EnablePluginStandby.Get()
 }
 
 // Start checks that the runtime can launch even when standby is disabled.
@@ -72,7 +69,7 @@ func (p *ProcessPool) Start(ctx context.Context) error {
 }
 
 // warm serializes empty-host creation separately from handoff and status reads.
-// Preflight only needs one successful start and discards that host at a limit of zero.
+// A preflight start still validates the runtime when standby is disabled.
 func (p *ProcessPool) warm(ctx context.Context, generation uint64, preflight bool) error {
 	p.mu.Lock()
 	for p.warmDone != nil {
@@ -89,20 +86,17 @@ func (p *ProcessPool) warm(ctx context.Context, generation uint64, preflight boo
 		p.mu.Unlock()
 		return nil
 	}
-	limit := p.standbyLimit(ctx)
-	removed := p.trimStandbyLocked(ctx, limit)
-	required := limit
-	if preflight {
-		required = 1
-	}
-	if len(p.standby) >= required {
+	enabled := p.standbyEnabled()
+	if (!enabled && !preflight) || (enabled && p.standby != nil && p.standby.IsStarted(ctx)) {
 		p.mu.Unlock()
-		stopHosts(ctx, removed)
 		return nil
 	}
 	warmCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	p.warmCancel, p.warmDone = cancel, done
+	previous := p.standby
+	p.standby = nil
+	p.mu.Unlock()
 	defer func() {
 		cancel()
 		p.mu.Lock()
@@ -110,85 +104,52 @@ func (p *ProcessPool) warm(ctx context.Context, generation uint64, preflight boo
 		close(done)
 		p.mu.Unlock()
 	}()
-	p.mu.Unlock()
-	stopHosts(ctx, removed)
-	for {
-		p.mu.Lock()
-		limit := p.standbyLimit(ctx)
-		if warmCtx.Err() != nil || generation != p.generation || p.reclaimed || (!preflight && len(p.standby) >= limit) {
+	if previous != nil {
+		previous.Stop(ctx)
+	}
+	host := p.newHost()
+	err := host.Start(warmCtx)
+	p.mu.Lock()
+	current := warmCtx.Err() == nil && generation == p.generation && !p.reclaimed
+	if current {
+		p.lastAttempt = host
+		if err == nil && p.standbyEnabled() {
+			p.standby = host
 			p.mu.Unlock()
-			return warmCtx.Err()
-		}
-		p.mu.Unlock()
-
-		host := p.newHost()
-		err := host.Start(warmCtx)
-		p.mu.Lock()
-		current := warmCtx.Err() == nil && generation == p.generation && !p.reclaimed
-		limit = p.standbyLimit(ctx)
-		keep := current && err == nil && len(p.standby) < limit
-		if current {
-			p.lastAttempt = host
-		}
-		if keep {
-			p.standby = append(p.standby, host)
-		}
-		p.mu.Unlock()
-		if !keep {
-			host.Stop(ctx)
-		}
-		if err != nil {
-			return err
-		}
-		if preflight || !current {
-			return warmCtx.Err()
+			return nil
 		}
 	}
+	p.mu.Unlock()
+	host.Stop(ctx)
+	if err != nil {
+		return err
+	}
+	return warmCtx.Err()
 }
 
 func (p *ProcessPool) Stop(ctx context.Context) {
 	p.mu.Lock()
 	p.generation++
-	hosts, done := p.releaseStandbyLocked()
+	host, done := p.releaseStandbyLocked()
 	p.mu.Unlock()
-	stopHosts(ctx, hosts)
+	if host != nil {
+		host.Stop(ctx)
+	}
 	if done != nil {
 		<-done
 	}
 }
 
-// releaseStandbyLocked cancels only empty interpreters. Idle reclamation must
+// releaseStandbyLocked cancels only the empty interpreter. Idle reclamation must
 // leave the pool generation intact so an in-flight dedicated start can finish.
-func (p *ProcessPool) releaseStandbyLocked() ([]Host, <-chan struct{}) {
-	hosts := p.standby
+func (p *ProcessPool) releaseStandbyLocked() (Host, <-chan struct{}) {
+	host := p.standby
 	p.standby = nil
 	p.lastAttempt = nil
 	if p.warmCancel != nil {
 		p.warmCancel()
 	}
-	return hosts, p.warmDone
-}
-
-// trimStandbyLocked detaches excess and exited hosts so they can be stopped outside the lock.
-func (p *ProcessPool) trimStandbyLocked(ctx context.Context, limit int) []Host {
-	var removed []Host
-	kept := p.standby[:0]
-	for _, host := range p.standby {
-		if len(kept) < limit && host.IsStarted(ctx) {
-			kept = append(kept, host)
-		} else {
-			removed = append(removed, host)
-		}
-	}
-	clear(p.standby[len(kept):])
-	p.standby = kept
-	return removed
-}
-
-func stopHosts(ctx context.Context, hosts []Host) {
-	for _, host := range hosts {
-		host.Stop(ctx)
-	}
+	return host, p.warmDone
 }
 
 func (p *ProcessPool) IsStarted(ctx context.Context) bool {
@@ -196,7 +157,7 @@ func (p *ProcessPool) IsStarted(ctx context.Context) bool {
 		return true
 	}
 	p.mu.Lock()
-	ready := slices.ContainsFunc(p.standby, func(h Host) bool { return h.IsStarted(ctx) })
+	ready := p.standby != nil && p.standby.IsStarted(ctx)
 	p.mu.Unlock()
 	if ready {
 		return true
@@ -207,11 +168,8 @@ func (p *ProcessPool) IsStarted(ctx context.Context) bool {
 func (p *ProcessPool) RuntimeStatus(ctx context.Context) RuntimeHostStatus {
 	p.mu.Lock()
 	source := p.lastAttempt
-	for _, host := range p.standby {
-		if host.IsStarted(ctx) {
-			source = host
-			break
-		}
+	if p.standby != nil && p.standby.IsStarted(ctx) {
+		source = p.standby
 	}
 	p.mu.Unlock()
 	for _, h := range p.active.Keys() {
@@ -225,28 +183,21 @@ func (p *ProcessPool) RuntimeStatus(ctx context.Context) RuntimeHostStatus {
 	return p.Host.RuntimeStatus(ctx)
 }
 
-// StandbyPIDs snapshots every empty interpreter for resource accounting.
-func (p *ProcessPool) StandbyPIDs() []int {
+// ProcessID returns the current standby interpreter's PID, or zero if none exists.
+func (p *ProcessPool) ProcessID() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	pids := make([]int, 0, len(p.standby))
-	for _, host := range p.standby {
-		if pid := hostPID(host); pid > 0 {
-			pids = append(pids, pid)
-		}
-	}
-	return pids
+	return hostPID(p.standby)
 }
 
 // StandbyMembers reads only the sampled standby generation. It may be handed off between samples.
 func (p *ProcessPool) StandbyMembers(pid int) []processmemory.DescendantProcess {
 	p.mu.Lock()
-	index := slices.IndexFunc(p.standby, func(host Host) bool { return hostPID(host) == pid })
-	var host Host
-	if index >= 0 {
-		host = p.standby[index]
-	}
+	host := p.standby
 	p.mu.Unlock()
+	if host == nil || hostPID(host) != pid {
+		return nil
+	}
 	if source, ok := host.(interface {
 		ProcessMembers() ([]processmemory.DescendantProcess, error)
 	}); ok {
@@ -272,21 +223,15 @@ func (p *ProcessPool) LoadPlugin(context.Context, Metadata, string) (Plugin, err
 func (p *ProcessPool) take(ctx context.Context) (Host, error) {
 	p.mu.Lock()
 	generation := p.generation
-	var host Host
-	var removed []Host
-	replenish := false
-	if !p.disableStandby {
-		limit := p.standbyLimit(ctx)
-		removed = p.trimStandbyLocked(ctx, limit)
-		if last := len(p.standby) - 1; last >= 0 {
-			host = p.standby[last]
-			p.standby[last] = nil
-			p.standby = p.standby[:last]
-		}
-		replenish = limit > 0 && !p.reclaimed && (p.hiddenSince.IsZero() || time.Since(p.hiddenSince) < pluginIdleTimeoutDuration(ctx))
-	}
+	host := p.standby
+	p.standby = nil
+	enabled := !p.disableStandby && p.standbyEnabled()
+	replenish := enabled && !p.reclaimed && (p.hiddenSince.IsZero() || time.Since(p.hiddenSince) < pluginIdleTimeoutDuration(ctx))
 	p.mu.Unlock()
-	stopHosts(ctx, removed)
+	if host != nil && (!enabled || !host.IsStarted(ctx)) {
+		host.Stop(ctx)
+		host = nil
+	}
 	if host == nil {
 		host = p.newHost()
 		if err := host.Start(ctx); err != nil {

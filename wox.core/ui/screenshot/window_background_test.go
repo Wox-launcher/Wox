@@ -42,7 +42,7 @@ func TestScreenshotWindowBackgroundComposition(t *testing.T) {
 			// A finite wallpaper avoids sampling an unbounded uniform in the aspect-fill resizer.
 			finite := image.NewRGBA(image.Rect(0, 0, 400, 300))
 			draw.Draw(finite, finite.Bounds(), wallpaper, image.Point{}, draw.Src)
-			background := fitScreenshotWallpaper(finite, clip.Size().Add(padding.Mul(2)))
+			background := fitScreenshotWallpaper(context.Background(), finite, clip.Size().Add(padding.Mul(2)))
 			output := composeScreenshotWindowBackground(window, background)
 			if output.Opaque() || output.Bounds().Size() != clip.Size().Add(padding.Mul(2)) {
 				t.Fatal("background output dimensions or alpha are wrong")
@@ -123,7 +123,7 @@ func TestScreenshotWindowBackgroundOuterSelection(t *testing.T) {
 					t.Fatal(err)
 				}
 				padding := screenshotWindowBackgroundPadding(desktop.Bounds(), selection, frame, 1)
-				state.backgroundSource = fitScreenshotWallpaper(desktop, clip.Size().Add(padding.Mul(2)))
+				state.backgroundSource = fitScreenshotWallpaper(context.Background(), desktop, clip.Size().Add(padding.Mul(2)))
 				state.backgroundPreview, err = newScreenshotEditorImage(composeScreenshotWindowBackgroundPreview(state.windowSource, clip, state.backgroundSource))
 				if err != nil {
 					t.Fatal(err)
@@ -392,13 +392,122 @@ func TestScreenshotWindowBackgroundPreload(t *testing.T) {
 	}
 }
 
+// TestPreparedWallpaperToggle exercises the editor frame that starts work before Space and after a resize.
+func TestPreparedWallpaperToggle(t *testing.T) {
+	frame := Size{Width: 250, Height: 180}
+	selection := Rect{X: 50, Y: 40, Width: 70, Height: 55}
+	source := image.NewRGBA(image.Rect(0, 0, 500, 360))
+	wallpaper := preloadScreenshotWallpaper(func(context.Context) (image.Image, error) { return source, nil })
+	preview, err := newScreenshotEditorImage(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := newScreenshotEditorOverlayState(ScreenshotOptions{}, preview, screenshotEditorPlatform{
+		frameSize: frame, initialSelection: &selection, preloadedWallpaper: wallpaper,
+	})
+	state.originalSource = source
+	t.Cleanup(state.releaseWindowBackground)
+	for _, pressEarly := range []bool{false, true} {
+		state.draw(&DisplayList{}, FrameInfo{Size: frame})
+		done := state.backgroundDone
+		if done == nil || state.showBackground {
+			t.Fatal("settled selection should prepare a hidden preview")
+		}
+		if pressEarly {
+			state.key(KeyEvent{Key: KeySpace, Down: true})
+		}
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("selection preview was not prepared")
+		}
+		cached := state.backgroundPreview
+		if cached == nil || state.backgroundWallpaper != wallpaper || state.showBackground != pressEarly {
+			t.Fatal("preparation lost the wallpaper or changed visibility")
+		}
+		if !pressEarly {
+			path := filepath.Join(t.TempDir(), "plain.png")
+			if err := writeScreenshotImage(path, source); err != nil {
+				t.Fatal(err)
+			}
+			save, err := prepareScreenshotDocumentSave(path, source, source, state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := save(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = screenshotedit.Remove(path) })
+			doc, _, _, _, err := loadScreenshotDocument(path)
+			if err != nil || doc.backgroundPixels != nil || doc.ShowBackground {
+				t.Fatalf("unused wallpaper persisted in plain capture: %v", err)
+			}
+			state.key(KeyEvent{Key: KeySpace, Down: true})
+		}
+		if !state.showBackground || state.backgroundPreviewOnly || state.backgroundDone != done || state.backgroundPreview != cached {
+			t.Fatal("Space should display the current preview without recomputing it")
+		}
+		state.key(KeyEvent{Key: KeySpace, Down: true})
+		state.setSelectionLocked(Rect{X: 60, Y: 30, Width: 120, Height: 80})
+	}
+}
+
+// A failed speculative load stays quiet until the user requests it.
+func TestFailedWallpaperPreloadRetriesOnSpace(t *testing.T) {
+	frame := Size{Width: 120, Height: 90}
+	selection := Rect{X: 15, Y: 10, Width: 80, Height: 65}
+	source := image.NewRGBA(image.Rect(0, 0, 120, 90))
+	preview, err := newScreenshotEditorImage(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := newScreenshotEditorOverlayState(ScreenshotOptions{}, preview, screenshotEditorPlatform{
+		frameSize: frame, initialSelection: &selection,
+		preloadedWallpaper: preloadScreenshotWallpaper(func(context.Context) (image.Image, error) {
+			return nil, errors.New("wallpaper unavailable")
+		}),
+	})
+	state.originalSource = source
+	t.Cleanup(state.releaseWindowBackground)
+	state.draw(&DisplayList{}, FrameInfo{Size: frame})
+	first := state.backgroundDone
+	if first == nil {
+		t.Fatal("settled selection did not start wallpaper preparation")
+	}
+	<-first
+	state.draw(&DisplayList{}, FrameInfo{Size: frame})
+	if state.backgroundDone != first || state.backgroundFailed || state.backgroundWallpaper != nil {
+		t.Fatal("an idle redraw should not retry or show a speculative failure")
+	}
+	resume := make(chan struct{})
+	state.backgroundWallpaper = preloadScreenshotWallpaper(func(ctx context.Context) (image.Image, error) {
+		select {
+		case <-resume:
+			return source, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	state.key(KeyEvent{Key: KeySpace, Down: true})
+	retry := state.backgroundDone
+	if !state.showBackground || !state.backgroundLoading || retry == first {
+		t.Fatal("Space did not retry the failed preview")
+	}
+	state.key(KeyEvent{Key: KeySpace, Down: true})
+	close(resume)
+	<-retry
+	if state.showBackground || state.backgroundPreview == nil {
+		t.Fatal("finishing a pending preview should respect the second Space press")
+	}
+}
+
 // TestFitScreenshotWallpaperAspectFill covers landscape, portrait, negative origins, and translucent edges.
 func TestFitScreenshotWallpaperAspectFill(t *testing.T) {
 	// Landscape wallpaper (400x200) fitted into portrait canvas (100x200) must center-crop horizontally.
 	landscape := image.NewRGBA(image.Rect(-50, -20, 350, 180))
 	draw.Draw(landscape, landscape.Bounds(), image.NewUniform(color.RGBA{R: 10, G: 20, B: 30, A: 255}), image.Point{}, draw.Src)
 	draw.Draw(landscape, image.Rect(100, -20, 200, 180), image.NewUniform(color.RGBA{R: 200, G: 100, B: 50, A: 255}), image.Point{}, draw.Src)
-	out := fitScreenshotWallpaper(landscape, image.Pt(100, 200))
+	out := fitScreenshotWallpaper(context.Background(), landscape, image.Pt(100, 200))
 	if out.Bounds().Size() != image.Pt(100, 200) || !out.Opaque() {
 		t.Fatalf("landscape->portrait output invalid: bounds=%v opaque=%t", out.Bounds(), out.Opaque())
 	}
@@ -410,7 +519,7 @@ func TestFitScreenshotWallpaperAspectFill(t *testing.T) {
 	portrait := image.NewRGBA(image.Rect(0, 0, 200, 400))
 	draw.Draw(portrait, portrait.Bounds(), image.NewUniform(color.RGBA{R: 0, G: 0, B: 0, A: 0}), image.Point{}, draw.Src)
 	draw.Draw(portrait, image.Rect(0, 150, 200, 250), image.NewUniform(color.RGBA{R: 60, G: 120, B: 180, A: 255}), image.Point{}, draw.Src)
-	out2 := fitScreenshotWallpaper(portrait, image.Pt(200, 100))
+	out2 := fitScreenshotWallpaper(context.Background(), portrait, image.Pt(200, 100))
 	if out2.Bounds().Size() != image.Pt(200, 100) || !out2.Opaque() {
 		t.Fatalf("portrait->landscape output invalid: bounds=%v opaque=%t", out2.Bounds(), out2.Opaque())
 	}
@@ -421,7 +530,7 @@ func TestFitScreenshotWallpaperAspectFill(t *testing.T) {
 	// NRGBA with partial alpha composites over the dark fallback cleanly.
 	nrgba := image.NewNRGBA(image.Rect(0, 0, 120, 80))
 	draw.Draw(nrgba, nrgba.Bounds(), image.NewUniform(color.NRGBA{R: 200, G: 100, B: 50, A: 128}), image.Point{}, draw.Src)
-	outNRGBA := fitScreenshotWallpaper(nrgba, image.Pt(60, 40))
+	outNRGBA := fitScreenshotWallpaper(context.Background(), nrgba, image.Pt(60, 40))
 	if outNRGBA.Bounds().Size() != image.Pt(60, 40) || !outNRGBA.Opaque() {
 		t.Fatalf("NRGBA output invalid: bounds=%v opaque=%t", outNRGBA.Bounds(), outNRGBA.Opaque())
 	}
@@ -438,7 +547,7 @@ func TestFitScreenshotWallpaperAspectFill(t *testing.T) {
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	outYCbCr := fitScreenshotWallpaper(ycbcr, image.Pt(1200, 900))
+	outYCbCr := fitScreenshotWallpaper(context.Background(), ycbcr, image.Pt(1200, 900))
 	runtime.ReadMemStats(&after)
 	if outYCbCr.Bounds().Size() != image.Pt(1200, 900) || !outYCbCr.Opaque() {
 		t.Fatalf("YCbCr output invalid: bounds=%v opaque=%t", outYCbCr.Bounds(), outYCbCr.Opaque())
@@ -544,7 +653,7 @@ func TestScreenshotWindowBackgroundScene(t *testing.T) {
 	if err := state.installWindowCapture(selection, window); err != nil {
 		t.Fatal(err)
 	}
-	state.backgroundSource = fitScreenshotWallpaper(desktop, image.Pt(264, 164))
+	state.backgroundSource = fitScreenshotWallpaper(context.Background(), desktop, image.Pt(264, 164))
 	for _, enabled := range []bool{false, true} {
 		state.showBackground = enabled
 		output := composeScreenshotWindowBackground(window, state.backgroundSource)

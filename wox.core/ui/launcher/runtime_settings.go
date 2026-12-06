@@ -133,48 +133,46 @@ func (c *runtimeSettingsController) buildPluginProcessesPage(snapshot settingsSn
 	settings := make([]launcherview.PluginProcessSetting, 0, len(items))
 	for index, item := range items {
 		item := c.localizedSettingItem(item)
+		row := launcherview.PluginProcessSetting{
+			ID: "runtime-setting-" + item.key, Title: item.title, Description: item.description,
+			Disabled: snapshot.saving || item.disabled, Highlighted: snapshot.highlight == "built-in:"+item.key,
+			OnHover: func() { c.selectSettingRow(index) },
+		}
+		if snapshot.runtime.SettingError.key == item.key {
+			row.Error = snapshot.runtime.SettingError.message
+		}
+		if item.key == "EnablePluginStandby" {
+			row.Checked = item.value == "true"
+			row.OnToggle = func(enabled bool) {
+				if c.settings.saving {
+					return
+				}
+				c.selectSettingRow(index)
+				c.startGeneralSettingSave("save plugin standby setting", item, settingChoice{value: strconv.FormatBool(enabled)})
+			}
+			settings = append(settings, row)
+			continue
+		}
 		state := woxui.TextEditingState{Text: item.value}
 		focused := snapshot.general.EditKey == item.key
 		if focused {
 			state = snapshot.general.Editing
 		}
-		unit := ""
-		placeholder := strconv.Itoa(woxsetting.DefaultPluginStandbyCount)
-		if item.key == "PluginIdleExitSeconds" {
-			unit = c.language.translate("i18n:ui_runtime_processes_idle_exit_unit")
-			placeholder = strconv.Itoa(woxsetting.DefaultPluginIdleExitSeconds)
+		row.Unit = c.language.translate("i18n:ui_runtime_processes_idle_exit_unit")
+		row.Placeholder = strconv.Itoa(woxsetting.DefaultPluginIdleExitSeconds)
+		row.State = state
+		row.Focused = focused
+		row.Window = c.settings.settingsNativeWindow()
+		row.OnFocus = func() { c.selectSettingRow(index); c.startBuiltInSettingEdit(item, -1) }
+		row.OnChanged = func(value string) {
+			if c.settingErr.key == item.key {
+				c.settingErr = processSettingError{}
+			}
+			c.setBuiltInSettingEditValue(item, value)
 		}
-		var fieldError string
-		if snapshot.runtime.SettingError.key == item.key {
-			fieldError = snapshot.runtime.SettingError.message
-		}
-		settings = append(settings, launcherview.PluginProcessSetting{
-			ID: "runtime-setting-" + item.key, Title: item.title, Description: item.description,
-			Unit: unit, Placeholder: placeholder, Error: fieldError,
-			State: state, Focused: focused, Disabled: snapshot.saving || item.disabled, Highlighted: snapshot.highlight == "built-in:"+item.key,
-			Window:  c.settings.settingsNativeWindow(),
-			OnHover: func() { c.selectSettingRow(index) },
-			OnFocus: func() { c.selectSettingRow(index); c.startBuiltInSettingEdit(item, -1) },
-			OnChanged: func(value string) {
-				// A new edit supersedes the previous validation message.
-				// Widget callbacks already run on the UI thread, so the field can be cleared directly.
-				if c.settingErr.key == item.key {
-					c.settingErr = processSettingError{}
-				}
-				c.setBuiltInSettingEditValue(item, value)
-			}, OnKey: c.onBuiltInSettingsEditorKey,
-			OnSave: func() {
-				if c.generalSettings().EditKey() != item.key || c.settings.saving {
-					return
-				}
-				// Leaving an unchanged value must not write the setting.
-				if c.generalSettings().Editor().State().Text == item.value {
-					c.cancelBuiltInSettingEdit()
-					return
-				}
-				c.submitBuiltInSettingEdit()
-			},
-		})
+		row.OnKey = c.onBuiltInSettingsEditorKey
+		row.OnSave = func() { c.generalSettings().blurBuiltInSettingEdit(item) }
+		settings = append(settings, row)
 	}
 	return launcherview.PluginProcessesView(launcherview.PluginProcessesProps{
 		Settings: settings,

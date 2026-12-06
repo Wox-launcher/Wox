@@ -19,9 +19,10 @@ import (
 )
 
 var (
-	httpClient  *http.Client
-	clientMutex sync.Mutex
-	defaultUA   = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
+	httpClient          *http.Client
+	currentHTTPProxyURL string
+	clientMutex         sync.Mutex
+	defaultUA           = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
 
 	// fallbackDNSServers are used when the primary DNS resolution fails (e.g., "no such host").
 	fallbackDNSServers = []string{"1.1.1.1:53", "8.8.8.8:53"}
@@ -222,6 +223,7 @@ func UpdateHTTPProxy(ctx context.Context, proxyUrl string) {
 		// An empty address means Wox's own proxy is off. Drop the explicit client so the
 		// next request uses the same default transport as a startup with the switch off.
 		// Keeping the previous client is why turning the switch off still dialed the old proxy.
+		currentHTTPProxyURL = ""
 		if httpClient == nil {
 			return
 		}
@@ -238,10 +240,18 @@ func UpdateHTTPProxy(ctx context.Context, proxyUrl string) {
 	}
 
 	GetLogger().Info(ctx, "enabled HTTP proxy")
+	currentHTTPProxyURL = proxyUrl
 	httpClient = &http.Client{
 		Transport: network.Wrap(&http.Transport{Proxy: http.ProxyURL(proxyURL)}),
 	}
 	closeIdleHTTPClient(previous)
+}
+
+// CurrentHTTPProxyURL returns the active explicit proxy URL so short-lived helpers can mirror it.
+func CurrentHTTPProxyURL() string {
+	clientMutex.Lock()
+	defer clientMutex.Unlock()
+	return currentHTTPProxyURL
 }
 
 func closeIdleHTTPClient(client *http.Client) {

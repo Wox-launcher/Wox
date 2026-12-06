@@ -14,7 +14,8 @@ enum {
   WOX_DARWIN_FRAME_SURFACE_BUSY = 2,
 };
 
-int32_t wox_darwin_run(uintptr_t context);
+int32_t wox_darwin_run(uintptr_t context, int32_t task_owned);
+void wox_darwin_stop_run_loop(void);
 int32_t wox_darwin_call(uintptr_t context);
 int32_t wox_darwin_post(uintptr_t context);
 int32_t wox_darwin_acquire_overlay_cursor(void);

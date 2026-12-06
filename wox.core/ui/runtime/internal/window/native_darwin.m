@@ -2696,7 +2696,28 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 }
 @end
 
-int32_t wox_darwin_run(uintptr_t context) {
+// Short-lived UI tasks keep AppKit running across gaps between native windows.
+static BOOL wox_task_owned_loop;
+
+static void stop_darwin_application(void) {
+  [NSApp stop:nil];
+  NSEvent *wake_event = [NSEvent otherEventWithType:NSApplicationDefined
+                                           location:NSZeroPoint
+                                      modifierFlags:0
+                                          timestamp:0
+                                       windowNumber:0
+                                            context:nil
+                                            subtype:0
+                                              data1:0
+                                              data2:0];
+  [NSApp postEvent:wake_event atStart:NO];
+}
+
+void wox_darwin_stop_run_loop(void) {
+  dispatch_async(dispatch_get_main_queue(), ^{ stop_darwin_application(); });
+}
+
+int32_t wox_darwin_run(uintptr_t context, int32_t task_owned) {
   if (![NSThread isMainThread]) {
     return -2;
   }
@@ -2705,17 +2726,20 @@ int32_t wox_darwin_run(uintptr_t context) {
     // for Wox so rapid typing after an automatic IME switch does not hit AppKit's 500ms
     // deferral timeout while dismissing the indicator window.
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{@"TSMLanguageIndicatorEnabled": @NO}];
+    wox_task_owned_loop = task_owned != 0;
     NSApplication *application = [NSApplication sharedApplication];
     [application setActivationPolicy:NSApplicationActivationPolicyAccessory];
     WoxApplicationDelegate *application_delegate = [[WoxApplicationDelegate alloc] initWithContext:context];
     [application setDelegate:application_delegate];
     [application finishLaunching];
     if (woxGoDarwinStart(context) != 0) {
+      wox_task_owned_loop = NO;
       [application setDelegate:nil];
       [application_delegate release];
       return -1;
     }
-    if (wox_open_window_count == 0) {
+    if (wox_open_window_count == 0 && !wox_task_owned_loop) {
+      wox_task_owned_loop = NO;
       [application setDelegate:nil];
       [application_delegate release];
       return 0;
@@ -2731,6 +2755,7 @@ int32_t wox_darwin_run(uintptr_t context) {
       CFRunLoopAddObserver(CFRunLoopGetMain(), main_observer, kCFRunLoopCommonModes);
     }
     [application run];
+    wox_task_owned_loop = NO;
     if (main_observer != NULL) {
       CFRunLoopRemoveObserver(CFRunLoopGetMain(), main_observer, kCFRunLoopCommonModes);
       CFRelease(main_observer);
@@ -4461,18 +4486,8 @@ int32_t wox_darwin_window_close(WoxDarwinWindow *window) {
       }
       update_darwin_activation_policy();
     }
-    if (wox_open_window_count == 0) {
-      [NSApp stop:nil];
-      NSEvent *wake_event = [NSEvent otherEventWithType:NSApplicationDefined
-                                               location:NSZeroPoint
-                                          modifierFlags:0
-                                              timestamp:0
-                                           windowNumber:0
-                                                context:nil
-                                                subtype:0
-                                                  data1:0
-                                                  data2:0];
-      [NSApp postEvent:wake_event atStart:NO];
+    if (wox_open_window_count == 0 && !wox_task_owned_loop) {
+      stop_darwin_application();
     }
     // ponytail: retain the small closed handle as a tombstone; add reference-counted destruction only if windows are created repeatedly.
   });

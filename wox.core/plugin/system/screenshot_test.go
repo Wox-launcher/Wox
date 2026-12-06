@@ -36,13 +36,15 @@ func (api *screenshotSceneTestAPI) Log(context.Context, plugin.LogLevel, string)
 // screenshotCompletionTestUI models clipboard publication before the capture result is available.
 type screenshotCompletionTestUI struct {
 	common.UI
-	clipboardReady bool
-	result         common.CaptureScreenshotResult
-	err            error
+	clipboardReady    bool
+	hideBeforeCapture bool
+	result            common.CaptureScreenshotResult
+	err               error
 }
 
 // CaptureScreenshot separates clipboard readiness from the file-backed result without touching the system clipboard.
 func (ui *screenshotCompletionTestUI) CaptureScreenshot(_ context.Context, request common.CaptureScreenshotRequest) (common.CaptureScreenshotResult, error) {
+	ui.hideBeforeCapture = request.HideLauncherBeforeCapture
 	if ui.clipboardReady {
 		request.OnClipboardReady()
 	}
@@ -291,13 +293,21 @@ func TestScreenshotAIToolbarActionsRequiresSettingAndProvider(t *testing.T) {
 	}
 }
 
-func TestNewScreenshotActionAllowsLauncherHide(t *testing.T) {
-	result := (&ScreenshotPlugin{}).newScreenshotResult()
+func TestNewScreenshotDismissesLauncherBeforeCapture(t *testing.T) {
+	p := &ScreenshotPlugin{}
+	result := p.newScreenshotResult()
 	if len(result.Actions) != 1 {
 		t.Fatalf("screenshot action count = %d", len(result.Actions))
 	}
-	if result.Actions[0].PreventHideAfterAction {
-		t.Fatal("new screenshot action must allow the launcher to hide")
+	if !result.Actions[0].PreventHideAfterAction {
+		t.Fatal("finishing an export must not hide a reopened launcher")
+	}
+	for _, editPath := range []string{"", "history.png"} {
+		ui := &screenshotCompletionTestUI{result: common.CaptureScreenshotResult{Status: common.CaptureScreenshotStatusCancelled}}
+		p.runScreenshotRequest(t.Context(), editPath, common.DefaultCaptureScreenshotRequest(), ui)
+		if ui.hideBeforeCapture != (editPath == "") {
+			t.Fatalf("edit path %q: hide before capture = %t", editPath, ui.hideBeforeCapture)
+		}
 	}
 }
 

@@ -63,6 +63,8 @@ func TestScriptQueueLoadingOrderingAndRedraw(t *testing.T) {
 		}
 		d.callbacks[0]("pending", nil)
 		time.Sleep(51 * time.Millisecond)
+		// Advancing the synthetic clock does not synchronize the retry's writes to the driver.
+		synctest.Wait()
 		if len(d.scripts) != 2 || d.scripts[0] != d.scripts[1] {
 			t.Fatal("loading retry changed command")
 		}

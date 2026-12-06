@@ -36,7 +36,6 @@ import (
 	"wox/util/shell"
 	"wox/util/window"
 
-	"github.com/disintegration/imaging"
 	"github.com/google/uuid"
 	"golang.org/x/image/bmp"
 )
@@ -422,7 +421,7 @@ func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams
 	// Log initial database statistics
 	c.logDatabaseStats(ctx)
 
-	unwatch := clipboard.Watch(func(data clipboard.Data) {
+	unwatch := clipboard.WatchSnapshots(func(data clipboard.Data) {
 		if runtimeCtx.Err() != nil {
 			return
 		}
@@ -435,33 +434,8 @@ func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams
 		}
 		c.api.Log(runtimeCtx, plugin.LogLevelInfo, fmt.Sprintf("clipboard data changed, type=%s", data.GetType()))
 
-		// Defer post-processing until after this Watch callback returns so data
-		// drops out of scope before Go heap release and WinRT OCR allocate memory.
-		var postTasks []clipboardImagePostProcess
-		defer func() {
-			for _, task := range postTasks {
-				c.scheduleImagePostProcess(runtimeCtx, task)
-			}
-		}()
-
-		if data.GetType() == clipboard.ClipboardTypeFile {
-			fileData := data.(*clipboard.FilePathData)
-			if c.shouldTreatFileClipboardAsImages(fileData.FilePaths) {
-				imageDataList := c.getImageDataListFromFilePaths(runtimeCtx, fileData.FilePaths)
-				if len(imageDataList) == 0 {
-					return
-				}
-				for _, imageData := range imageDataList {
-					if task := c.processClipboardData(runtimeCtx, imageData); task.needed() {
-						postTasks = append(postTasks, task)
-					}
-				}
-				return
-			}
-		}
-
 		if task := c.processClipboardData(runtimeCtx, data); task.needed() {
-			postTasks = append(postTasks, task)
+			c.scheduleImagePostProcess(runtimeCtx, task)
 		}
 	})
 
@@ -534,33 +508,20 @@ func isIgnoredClipboardApplication(rows []ignoredClipboardApplicationRow, identi
 }
 
 func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboard.Data) clipboardImagePostProcess {
-	var fileSignature string
-	var imageHash string
-	var isLargeImage bool
-	if data.GetType() == clipboard.ClipboardTypeImage {
-		imageData := data.(*clipboard.ImageData)
-		bounds := imageData.Image.Bounds()
-		isLargeImage = int64(bounds.Dx())*int64(bounds.Dy()) >= clipboardLargeImageReleasePixels
+	var fileSignature, imageHash, sourcePath string
+	if file, ok := data.(*clipboard.FilePathData); ok && c.shouldTreatFileClipboardAsImages(file.FilePaths) {
+		sourcePath = file.FilePaths[0]
+		data = &clipboard.ImageData{}
 	}
-
 	if data.GetType() == clipboard.ClipboardTypeText && !c.isKeepTextHistory(ctx) {
 		return clipboardImagePostProcess{}
 	}
 	if data.GetType() == clipboard.ClipboardTypeFile && !c.isKeepTextHistory(ctx) {
 		return clipboardImagePostProcess{}
 	}
-	if data.GetType() == clipboard.ClipboardTypeImage && !c.isKeepImageHistory(ctx) {
-		return clipboardImagePostProcess{releaseMemory: isLargeImage}
-	}
-	if data.GetType() == clipboard.ClipboardTypeImage {
-		imageData := data.(*clipboard.ImageData)
-		imageHash = c.calculateImageHash(imageData.Image)
-		bounds := imageData.Image.Bounds()
-		c.api.Log(
-			ctx,
-			plugin.LogLevelInfo,
-			fmt.Sprintf("clipboard image captured: width=%d height=%d", bounds.Dx(), bounds.Dy()),
-		)
+	if item, ok := data.(*clipboard.ImageData); ok && !c.isKeepImageHistory(ctx) {
+		size := item.Bounds().Size()
+		return clipboardImagePostProcess{releaseMemory: int64(size.X)*int64(size.Y) >= clipboardLargeImageReleasePixels}
 	}
 	if data.GetType() == clipboard.ClipboardTypeFile {
 		fileData := data.(*clipboard.FilePathData)
@@ -578,8 +539,44 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 		}
 	}
 
-	// Check for duplicate content by querying the most recent record
-	if c.isDuplicateContent(ctx, data, imageHash, fileSignature) {
+	// Create new record (always non-favorite initially)
+	record := ClipboardRecord{
+		ID:         uuid.NewString(),
+		Type:       string(data.GetType()),
+		Timestamp:  util.GetSystemTimestamp(),
+		IsFavorite: false,
+		CreatedAt:  time.Now(),
+	}
+
+	recent := c.mostRecentClipboardRecord(ctx)
+	var prepared historyImageResult
+	var paths historyImagePaths
+	var committed, large bool
+	if item, ok := data.(*clipboard.ImageData); ok {
+		paths = newHistoryImagePaths(util.GetLocation().GetImageCacheDirectory(), record.ID)
+		defer func() {
+			if !committed {
+				paths.remove()
+			}
+		}()
+		var previousHash string
+		if recent != nil && recent.Type == string(clipboard.ClipboardTypeImage) && recent.ImageHash != nil {
+			previousHash = *recent.ImageHash
+		}
+		var err error
+		prepared, large, err = prepareHistoryImage(ctx, item, sourcePath, paths, previousHash)
+		if err != nil {
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to prepare clipboard history image: %s", diagnostic.ErrorKind(err)))
+			return clipboardImagePostProcess{releaseMemory: large}
+		}
+		if prepared.CacheWarning != "" {
+			c.api.Log(ctx, plugin.LogLevelWarning, prepared.CacheWarning)
+		}
+		imageHash = prepared.Hash
+		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("clipboard image captured: width=%d height=%d", prepared.Width, prepared.Height))
+	}
+	// Keep duplicate timestamp updates in the launcher even when a helper computed the hash.
+	if c.isDuplicateContent(ctx, recent, data, imageHash, fileSignature) {
 		c.api.Log(ctx, plugin.LogLevelInfo, "duplicate clipboard content, skipping")
 		c.resetPasteCursor()
 		// Repeated copies may predate this session's preview fetch, even though
@@ -590,16 +587,7 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 				c.scheduleLinkPreviewFetch(ctx, util.NormalizeUrl(textData.Text))
 			}
 		}
-		return clipboardImagePostProcess{releaseMemory: isLargeImage}
-	}
-
-	// Create new record (always non-favorite initially)
-	record := ClipboardRecord{
-		ID:         uuid.NewString(),
-		Type:       string(data.GetType()),
-		Timestamp:  util.GetSystemTimestamp(),
-		IsFavorite: false,
-		CreatedAt:  time.Now(),
+		return clipboardImagePostProcess{releaseMemory: large}
 	}
 
 	// Handle different data types
@@ -613,58 +601,10 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 			record.IconData = &iconStr
 		}
 	} else if data.GetType() == clipboard.ClipboardTypeImage {
-		// Save image to disk
-		imageData := data.(*clipboard.ImageData)
-		imageFilePath := path.Join(util.GetLocation().GetImageCacheDirectory(), fmt.Sprintf("clipboard_%s.png", record.ID))
-
-		if saveErr := imaging.Save(imageData.Image, imageFilePath); saveErr != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save image to disk: %s", diagnostic.ErrorKind(saveErr)))
-			return clipboardImagePostProcess{releaseMemory: isLargeImage}
-		}
-
-		// Get image dimensions
-		width := imageData.Image.Bounds().Dx()
-		height := imageData.Image.Bounds().Dy()
-
-		// Get file size
-		var fileSize int64
-		if fileInfo, err := os.Stat(imageFilePath); err == nil {
-			fileSize = fileInfo.Size()
-		}
-
-		record.FilePath = imageFilePath
+		record.FilePath = paths.Image
 		record.ImageHash = &imageHash
-		record.Width = &width
-		record.Height = &height
-		record.FileSize = &fileSize
-		record.Content = fmt.Sprintf("Image (%d×%d) (%s)", width, height, c.formatFileSize(fileSize))
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("saved clipboard image to disk: %s", diagnostic.PathKind(imageFilePath)))
-
-		c.saveDibCache(ctx, imageData.Image, record.ID)
-
-		// Generate preview and icon caches at insert time to avoid query-time decoding/resizing
-		imagePreviewFile := path.Join(util.GetLocation().GetImageCacheDirectory(), fmt.Sprintf("clipboard_%s_preview.png", record.ID))
-		imageIconFile := path.Join(util.GetLocation().GetImageCacheDirectory(), fmt.Sprintf("clipboard_%s_icon_plain.png", record.ID))
-		previewImg := imaging.Resize(imageData.Image, 400, 0, imaging.Lanczos)
-		// Reuse the 400px preview when downscaling large images instead of scanning the full raster twice.
-		iconSource := imageData.Image
-		if width >= 400 {
-			iconSource = previewImg
-		}
-		iconImg := common.NewImageThumbnail(iconSource)
-		if err := imaging.Save(previewImg, imagePreviewFile); err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save clipboard image preview cache: %s", diagnostic.ErrorKind(err)))
-		}
-		if err := imaging.Save(iconImg, imageIconFile); err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save clipboard image icon cache: %s", diagnostic.ErrorKind(err)))
-		}
-		// Pre-warm memory cache so first query is instant
-		if util.IsFileExists(imagePreviewFile) && util.IsFileExists(imageIconFile) {
-			c.imageCache.Store(record.ID, &ImageCacheEntry{
-				Preview: common.NewWoxImageAbsolutePath(imagePreviewFile),
-				Icon:    common.NewWoxImageAbsolutePath(imageIconFile),
-			})
-		}
+		record.Width, record.Height, record.FileSize = &prepared.Width, &prepared.Height, &prepared.FileSize
+		record.Content = fmt.Sprintf("Image (%d×%d) (%s)", prepared.Width, prepared.Height, c.formatFileSize(prepared.FileSize))
 	} else if data.GetType() == clipboard.ClipboardTypeFile {
 		fileData := data.(*clipboard.FilePathData)
 		record.FilePaths = append([]string(nil), fileData.FilePaths...)
@@ -674,7 +614,11 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 	// Insert into database (non-favorite items only)
 	if err := c.db.Insert(ctx, record); err != nil {
 		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to insert clipboard record: %s", diagnostic.ErrorKind(err)))
-		return clipboardImagePostProcess{releaseMemory: isLargeImage}
+		return clipboardImagePostProcess{releaseMemory: large}
+	}
+	committed = true
+	if paths.Image != "" && util.IsFileExists(paths.Preview) && util.IsFileExists(paths.Icon) {
+		c.imageCache.Store(record.ID, &ImageCacheEntry{Preview: common.NewWoxImageAbsolutePath(paths.Preview), Icon: common.NewWoxImageAbsolutePath(paths.Icon)})
 	}
 	c.resetPasteCursor()
 
@@ -698,7 +642,7 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 			recordID:      record.ID,
 			imagePath:     record.FilePath,
 			runOCR:        c.isImageTextRecognitionEnabled(ctx),
-			releaseMemory: isLargeImage,
+			releaseMemory: large,
 		}
 	}
 	return clipboardImagePostProcess{}
@@ -1034,8 +978,8 @@ func (c *ClipboardPlugin) searchClipboardRecords(ctx context.Context, search str
 	return results, nil
 }
 
-// isDuplicateContent checks if the content is duplicate by comparing with the most recent record
-func (c *ClipboardPlugin) isDuplicateContent(ctx context.Context, data clipboard.Data, imageHash string, fileSignature string) bool {
+// mostRecentClipboardRecord includes favorites when determining the preceding copy.
+func (c *ClipboardPlugin) mostRecentClipboardRecord(ctx context.Context) *ClipboardRecord {
 	// Check most recent record from database
 	recent, err := c.db.GetRecent(ctx, 1, 0)
 	var lastRecord *ClipboardRecord
@@ -1069,11 +1013,12 @@ func (c *ClipboardPlugin) isDuplicateContent(ctx context.Context, data clipboard
 	} else if lastFavorite != nil {
 		favoriteRecord := c.convertFavoriteToRecord(*lastFavorite)
 		mostRecentRecord = &favoriteRecord
-	} else {
-		return false
 	}
+	return mostRecentRecord
+}
 
-	if mostRecentRecord.Type != string(data.GetType()) {
+func (c *ClipboardPlugin) isDuplicateContent(ctx context.Context, mostRecentRecord *ClipboardRecord, data clipboard.Data, imageHash, fileSignature string) bool {
+	if mostRecentRecord == nil || mostRecentRecord.Type != string(data.GetType()) {
 		return false
 	}
 
@@ -1102,10 +1047,6 @@ func (c *ClipboardPlugin) isDuplicateContent(ctx context.Context, data clipboard
 	}
 
 	return false
-}
-
-func (c *ClipboardPlugin) calculateImageHash(img image.Image) string {
-	return clipboard.ImageHash(img)
 }
 
 func (c *ClipboardPlugin) calculateFileListHash(filePaths []string) string {
@@ -2228,16 +2169,6 @@ func (c *ClipboardPlugin) getDibCachePath(id string) string {
 	return path.Join(util.GetLocation().GetImageCacheDirectory(), fmt.Sprintf("clipboard_%s.dib", id))
 }
 
-func (c *ClipboardPlugin) saveDibCache(ctx context.Context, img image.Image, recordID string) {
-	if !util.IsWindows() {
-		return
-	}
-
-	if err := writeDIBCache(c.getDibCachePath(recordID), img); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save dib cache: %s", diagnostic.ErrorKind(err)))
-	}
-}
-
 // writeDIBCache streams the bitmap rows to disk and publishes the cache only after a successful close.
 func writeDIBCache(path string, img image.Image) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".clipboard-dib-*.tmp")
@@ -2276,20 +2207,6 @@ func (w *dibWriter) Write(p []byte) (int, error) {
 	}
 	n, err := w.dst.Write(p[skip:])
 	return skip + n, err
-}
-
-func (c *ClipboardPlugin) getImageDataListFromFilePaths(ctx context.Context, filePaths []string) []*clipboard.ImageData {
-	imageDataList := make([]*clipboard.ImageData, 0)
-	for _, filePath := range filePaths {
-		if !c.isImageFilePath(filePath) {
-			continue
-		}
-		if img := c.loadImageFromFile(ctx, filePath); img != nil {
-			imageDataList = append(imageDataList, &clipboard.ImageData{Image: img})
-		}
-	}
-
-	return imageDataList
 }
 
 func (c *ClipboardPlugin) isImageFilePath(filePath string) bool {

@@ -14,7 +14,7 @@ import (
 type PluginCapability string
 
 const (
-	PluginCapabilityClipboard      PluginCapability = "clipboard"
+	PluginCapabilityClipboardWrite PluginCapability = "clipboard_write"
 	PluginCapabilityScreenshot     PluginCapability = "screenshot"
 	PluginCapabilityAI             PluginCapability = "ai"
 	PluginCapabilityQueryEnv       PluginCapability = "query_env"

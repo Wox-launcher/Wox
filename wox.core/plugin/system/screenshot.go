@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,9 +16,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"testing"
 	"time"
 	"wox/common"
 	"wox/common/icons"
+	"wox/internal/selfexec"
 	"wox/plugin"
 	chatplugin "wox/plugin/system/chat"
 	"wox/setting"
@@ -296,7 +301,9 @@ func (p *ScreenshotPlugin) newScreenshotResult() plugin.QueryResult {
 				Name:      "i18n:plugin_screenshot_capture_action",
 				Icon:      icons.Get(icons.ActionRun),
 				IsDefault: true,
-				Action:    p.captureScreenshot,
+				// Capture dismisses its launcher up front. The user may reopen it before export finishes.
+				PreventHideAfterAction: true,
+				Action:                 p.captureScreenshot,
 			},
 		},
 	}
@@ -550,6 +557,38 @@ func (p *ScreenshotPlugin) cleanupExpiredScreenshots(ctx context.Context) {
 	}
 }
 
+const (
+	ScreenshotThumbnailsHelperTask    selfexec.Task = "screenshot-thumbnails"
+	screenshotThumbnailsHelperTimeout               = 2 * time.Minute
+)
+
+type screenshotThumbnailsRequest struct {
+	Paths []string `json:"paths"`
+}
+
+type screenshotThumbnailsResponse struct {
+	Errors map[string]string `json:"errors,omitempty"`
+}
+
+// RunScreenshotThumbnailsHelper generates missing history thumbnails in a short-lived process.
+func RunScreenshotThumbnailsHelper(in io.Reader, out io.Writer) int {
+	if err := util.GetLocation().Init(); err != nil {
+		return 1
+	}
+	return selfexec.ServeJSON(in, out, func(req screenshotThumbnailsRequest) screenshotThumbnailsResponse {
+		resp := screenshotThumbnailsResponse{}
+		for _, path := range req.Paths {
+			if err := PrepareScreenshotHistoryThumbnails(path); err != nil {
+				if resp.Errors == nil {
+					resp.Errors = map[string]string{}
+				}
+				resp.Errors[path] = err.Error()
+			}
+		}
+		return resp
+	})
+}
+
 func (p *ScreenshotPlugin) warmScreenshotHistoryThumbnails(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
@@ -560,26 +599,65 @@ func (p *ScreenshotPlugin) warmScreenshotHistoryThumbnails(ctx context.Context) 
 		return
 	}
 
+	var missing []screenshotHistoryItem
+	var missingPaths []string
 	for _, item := range items {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := p.ensureScreenshotHistoryThumbnails(ctx, item); err != nil {
+		previewPath, iconPath := screenshotHistoryThumbnailPaths(item)
+		if screenshotHistoryThumbnailHasWidth(previewPath, screenshotHistoryPreviewWidth) && util.IsFileExists(iconPath) {
+			p.warmScreenshotHistoryManagerIconCache(ctx, iconPath)
+			continue
+		}
+		missing = append(missing, item)
+		missingPaths = append(missingPaths, item.path)
+	}
+	if len(missing) == 0 {
+		return
+	}
+
+	if !testing.Testing() {
+		helperCtx, cancel := context.WithTimeout(ctx, screenshotThumbnailsHelperTimeout)
+		var resp screenshotThumbnailsResponse
+		helperErr := selfexec.CallJSON(helperCtx, ScreenshotThumbnailsHelperTask, screenshotThumbnailsRequest{Paths: missingPaths}, &resp)
+		cancel()
+		if helperErr == nil {
+			for _, item := range missing {
+				if errText := resp.Errors[item.path]; errText != "" {
+					p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to warm screenshot history thumbnail: pathKind=%s err=%s", diagnostic.PathKind(item.path), errText))
+					continue
+				}
+				_, iconPath := screenshotHistoryThumbnailPaths(item)
+				if util.IsFileExists(iconPath) {
+					p.warmScreenshotHistoryManagerIconCache(ctx, iconPath)
+				}
+			}
+			return
+		}
+		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("screenshot thumbnail helper failed, falling back in-process: %s", diagnostic.ErrorKind(helperErr)))
+	}
+
+	for _, item := range missing {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := p.ensureScreenshotHistoryThumbnails(ctx, item); err != nil {
 			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to warm screenshot history thumbnail: pathKind=%s err=%s", diagnostic.PathKind(item.path), diagnostic.ErrorKind(err)))
 		}
 	}
 }
 
-func (p *ScreenshotPlugin) ensureScreenshotHistoryThumbnailsForPath(ctx context.Context, screenshotPath string) error {
-	item, err := p.screenshotHistoryItemFromPath(screenshotPath)
+func (p *ScreenshotPlugin) ensureScreenshotHistoryThumbnailsForPath(ctx context.Context, screenshotPath string) (bool, error) {
+	item, err := screenshotHistoryItemFromPath(screenshotPath)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	return p.ensureScreenshotHistoryThumbnails(ctx, item)
 }
 
-func (p *ScreenshotPlugin) screenshotHistoryItemFromPath(screenshotPath string) (screenshotHistoryItem, error) {
+func screenshotHistoryItemFromPath(screenshotPath string) (screenshotHistoryItem, error) {
 	info, err := os.Stat(screenshotPath)
 	if err != nil {
 		return screenshotHistoryItem{}, fmt.Errorf("failed to read screenshot file info: %w", err)
@@ -608,11 +686,11 @@ func isScreenshotHistoryImage(path string) bool {
 	return extension == ".png" || extension == ".jpg" || extension == ".jpeg"
 }
 
-func (p *ScreenshotPlugin) ensureScreenshotHistoryThumbnails(ctx context.Context, item screenshotHistoryItem) error {
-	previewPath, iconPath := p.screenshotHistoryThumbnailPaths(item)
+func (p *ScreenshotPlugin) ensureScreenshotHistoryThumbnails(ctx context.Context, item screenshotHistoryItem) (bool, error) {
+	previewPath, iconPath := screenshotHistoryThumbnailPaths(item)
 	if screenshotHistoryThumbnailHasWidth(previewPath, screenshotHistoryPreviewWidth) && util.IsFileExists(iconPath) {
 		p.warmScreenshotHistoryManagerIconCache(ctx, iconPath)
-		return nil
+		return false, nil
 	}
 
 	p.thumbnailM.Lock()
@@ -620,13 +698,47 @@ func (p *ScreenshotPlugin) ensureScreenshotHistoryThumbnails(ctx context.Context
 
 	if screenshotHistoryThumbnailHasWidth(previewPath, screenshotHistoryPreviewWidth) && util.IsFileExists(iconPath) {
 		p.warmScreenshotHistoryManagerIconCache(ctx, iconPath)
-		return nil
+		return false, nil
 	}
+	if err := writeScreenshotThumbnails(item.path, previewPath, iconPath); err != nil {
+		return false, err
+	}
+	p.warmScreenshotHistoryManagerIconCache(ctx, iconPath)
+	return true, nil
+}
+
+// PrepareScreenshotHistoryThumbnails lets a capture worker produce the plugin-owned cache
+// without opening the launcher's plugin manager or decoding a full-size image in the launcher.
+func PrepareScreenshotHistoryThumbnails(path string) error {
+	item, err := screenshotHistoryItemFromPath(path)
+	if err != nil {
+		return err
+	}
+	preview, icon := screenshotHistoryThumbnailPaths(item)
+	return writeScreenshotThumbnails(path, preview, icon)
+}
+
+// Publish each complete thumbnail before readers in another process can open it.
+func saveScreenshotThumbnail(path string, img image.Image) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), ".screenshot-thumb-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	encodeErr := imaging.Encode(temp, img, imaging.PNG)
+	if err := errors.Join(encodeErr, temp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), path)
+}
+
+// Both the history warm-up and the capture helper use the same cache dimensions and filters.
+func writeScreenshotThumbnails(path, previewPath, iconPath string) error {
 	if err := util.GetLocation().EnsureDirectoryExist(util.GetLocation().GetImageCacheDirectory()); err != nil {
 		return fmt.Errorf("failed to ensure image cache directory: %w", err)
 	}
 
-	sourceImage, err := imaging.Open(item.path)
+	sourceImage, err := imaging.Open(path)
 	if err != nil {
 		return fmt.Errorf("failed to decode screenshot image: %w", err)
 	}
@@ -635,16 +747,15 @@ func (p *ScreenshotPlugin) ensureScreenshotHistoryThumbnails(ctx context.Context
 	// The old path decoded full-size screenshots during query polishing; generating bounded
 	// cache files here moves that work to init/capture time and keeps query latency stable.
 	previewImage := imaging.Resize(sourceImage, screenshotHistoryPreviewWidth, 0, imaging.Lanczos)
-	if err := imaging.Save(previewImage, previewPath); err != nil {
+	if err := saveScreenshotThumbnail(previewPath, previewImage); err != nil {
 		return fmt.Errorf("failed to save screenshot preview thumbnail: %w", err)
 	}
 
 	iconImage := common.NewImageThumbnail(sourceImage)
-	if err := imaging.Save(iconImage, iconPath); err != nil {
+	if err := saveScreenshotThumbnail(iconPath, iconImage); err != nil {
 		return fmt.Errorf("failed to save screenshot icon thumbnail: %w", err)
 	}
 
-	p.warmScreenshotHistoryManagerIconCache(ctx, iconPath)
 	return nil
 }
 
@@ -667,7 +778,7 @@ func (p *ScreenshotPlugin) warmScreenshotHistoryManagerIconCache(ctx context.Con
 }
 
 func (p *ScreenshotPlugin) getScreenshotHistoryThumbnails(item screenshotHistoryItem) (previewImage common.WoxImage, iconImage common.WoxImage, ok bool) {
-	previewPath, iconPath := p.screenshotHistoryThumbnailPaths(item)
+	previewPath, iconPath := screenshotHistoryThumbnailPaths(item)
 	if !util.IsFileExists(previewPath) || !util.IsFileExists(iconPath) {
 		return common.WoxImage{}, common.WoxImage{}, false
 	}
@@ -675,7 +786,7 @@ func (p *ScreenshotPlugin) getScreenshotHistoryThumbnails(item screenshotHistory
 	return common.NewWoxImageAbsolutePath(previewPath), common.NewWoxImageAbsolutePath(iconPath), true
 }
 
-func (p *ScreenshotPlugin) screenshotHistoryThumbnailPaths(item screenshotHistoryItem) (previewPath string, iconPath string) {
+func screenshotHistoryThumbnailPaths(item screenshotHistoryItem) (previewPath string, iconPath string) {
 	cacheKey := util.Md5([]byte(fmt.Sprintf("%s:%d:%d", item.path, item.size, item.timestamp)))
 	cacheDirectory := util.GetLocation().GetImageCacheDirectory()
 	return filepath.Join(cacheDirectory, fmt.Sprintf("screenshot_%s_preview.png", cacheKey)),
@@ -683,7 +794,7 @@ func (p *ScreenshotPlugin) screenshotHistoryThumbnailPaths(item screenshotHistor
 }
 
 func (p *ScreenshotPlugin) removeScreenshotHistoryThumbnails(ctx context.Context, item screenshotHistoryItem) {
-	previewPath, iconPath := p.screenshotHistoryThumbnailPaths(item)
+	previewPath, iconPath := screenshotHistoryThumbnailPaths(item)
 	for _, thumbnailPath := range []string{previewPath, iconPath, strings.Replace(iconPath, "_icon_plain.png", "_icon_rounded.png", 1), strings.Replace(iconPath, "_icon_plain.png", "_icon.png", 1)} {
 		if !util.IsFileExists(thumbnailPath) {
 			continue
@@ -1011,6 +1122,7 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 	directory, jobs := p.beginScreenshotStorageUse()
 	defer jobs.Done()
 	request.ExportDirectory = directory
+	request.HideLauncherBeforeCapture = editPath == ""
 	// A later history write can fail without returning the clipboard status in the result.
 	clipboardReady := false
 	request.OnClipboardReady = func() {
@@ -1042,13 +1154,16 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 	switch result.Status {
 	case common.CaptureScreenshotStatusCompleted:
 		var postCaptureWG sync.WaitGroup
+		var needMemoryRelease atomic.Bool
 		// Registered first (runs last in LIFO) so scene, thumbnail, and OCR jobs all register
 		// on postCaptureWG before the cleanup goroutine begins waiting.
 		defer func() {
 			util.Go(util.NewTraceContext(), "release screenshot memory", func() {
 				postCaptureWG.Wait()
-				runtimedebug.FreeOSMemory()
-				_ = processmemory.ReleaseIdleNativeHeap()
+				if needMemoryRelease.Load() {
+					runtimedebug.FreeOSMemory()
+					_ = processmemory.ReleaseIdleNativeHeap()
+				}
 			})
 		}()
 		defer p.saveScreenshotSceneWithTracker(result.ScreenshotPath, result.SaveEditableScene, jobs, &postCaptureWG)
@@ -1077,7 +1192,11 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 		postCaptureWG.Add(1)
 		if !p.runScreenshotStorageTask(jobs, "generate screenshot history thumbnails", func(runtimeCtx context.Context) {
 			defer postCaptureWG.Done()
-			if err := p.ensureScreenshotHistoryThumbnailsForPath(runtimeCtx, screenshotPath); err != nil {
+			generated, err := p.ensureScreenshotHistoryThumbnailsForPath(runtimeCtx, screenshotPath)
+			if generated {
+				needMemoryRelease.Store(true)
+			}
+			if err != nil {
 				p.api.Log(runtimeCtx, plugin.LogLevelWarning, fmt.Sprintf("failed to generate screenshot history thumbnails: pathKind=%s err=%s", diagnostic.PathKind(screenshotPath), diagnostic.ErrorKind(err)))
 			}
 		}) {

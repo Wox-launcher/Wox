@@ -1464,8 +1464,8 @@ func (a *APIImpl) RefreshGlance(ctx context.Context, ids []string) {
 }
 
 func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
-	if !a.pluginInstance.HasCapability(PluginCapabilityClipboard) {
-		a.Log(ctx, LogLevelWarning, "permission denied: clipboard capability not declared")
+	if !a.pluginInstance.HasCapability(PluginCapabilityClipboardWrite) {
+		a.Log(ctx, LogLevelWarning, "permission denied: clipboard_write capability not declared")
 		return
 	}
 	if params.Type != CopyTypePlainText && params.Type != CopyTypeImage {

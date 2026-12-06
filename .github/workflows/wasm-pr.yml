@@ -1,0 +1,44 @@
+name: WASM plugins
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/wasm-pr.yml"
+      - "Makefile"
+      - "wox.core/**"
+      - "wox.plugin.rust/**"
+
+permissions:
+  contents: read
+
+env:
+  LINUX_UI_DEPENDENCIES: >-
+    pkg-config libgtk-3-dev libsecret-1-dev libx11-dev libxfixes-dev libxi-dev
+    libxrandr-dev libxkbcommon-dev libxkbcommon-x11-dev libxtst-dev
+    libkeybinder-3.0-dev libpipewire-0.3-dev
+
+jobs:
+  wasm-pr:
+    name: WASM host and Rust SDK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_UI_DEPENDENCIES xvfb xauth
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: wox.core/go.mod
+          cache: false
+      - name: Prepare embedded resources
+        run: make ensure-resources
+      - name: Test Rust plugin SDK and build WASM test plugin
+        working-directory: wox.plugin.rust
+        run: |
+          rustup target add --toolchain stable wasm32-wasip1
+          cargo +stable test --locked -p wox-plugin
+          cargo +stable build --locked --release --target wasm32-wasip1 -p test-fixture-wasm
+      - name: Test WASM host against the Rust plugin
+        working-directory: wox.core
+        run: GDK_BACKEND=x11 xvfb-run -a go test -race -tags sqlite_fts5 ./plugin/host/wasm -count=1

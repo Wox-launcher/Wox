@@ -418,24 +418,39 @@ func parseZapLevel(level string) zapcore.Level {
 	return zap.InfoLevel
 }
 
+// ChildLogOutput gives a worker the parent's level and a serialized sink for its formatted lines.
+// Only the parent should open, rotate, or maintain the active file.
+func (l *Log) ChildLogOutput() (io.Writer, string) {
+	if l.fileWriter != nil {
+		return l.fileWriter, l.level.Level().String()
+	}
+	return l.writer, l.level.Level().String()
+}
+
+// InitChildLogger directs a short-lived process's diagnostics to its parent without opening a log file.
+func InitChildLogger(output io.Writer, level string) {
+	logOnce.Do(func() {
+		atomicLevel := zap.NewAtomicLevelAt(parseZapLevel(level))
+		logInstance = &Log{logger: newOutputLogger(output, atomicLevel), writer: output, level: atomicLevel}
+		log.SetOutput(output)
+	})
+}
+
+func newOutputLogger(output io.Writer, level zap.AtomicLevel) *zap.Logger {
+	cfg := zap.NewDevelopmentEncoderConfig()
+	cfg.EncodeTime = nil
+	cfg.EncodeLevel = nil
+	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(cfg), zapcore.AddSync(output), level))
+}
+
 func createLogger(logFolder string, initialLevel zapcore.Level) (*zap.Logger, io.Writer, *Lumberjack, zap.AtomicLevel) {
 	fileWriter := &Lumberjack{
 		Filename:  path.Join(logFolder, logFileBaseName),
 		LocalTime: true,
 		Daily:     true,
 	}
-	writeSyncer := zapcore.AddSync(fileWriter)
 	atomicLevel := zap.NewAtomicLevelAt(initialLevel)
-
-	cfg := zap.NewDevelopmentEncoderConfig()
-	cfg.EncodeTime = nil
-	cfg.EncodeLevel = nil
-
-	zapLogger := zap.New(zapcore.NewCore(
-		zapcore.NewConsoleEncoder(cfg),
-		writeSyncer,
-		atomicLevel,
-	))
+	zapLogger := newOutputLogger(fileWriter, atomicLevel)
 
 	reader, writer := io.Pipe()
 	Go(NewTraceContext(), "log reader", func() {

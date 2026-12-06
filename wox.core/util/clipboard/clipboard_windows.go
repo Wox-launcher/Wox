@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -175,25 +176,93 @@ func readImageSnapshot() (*ImageSnapshot, error) {
 		return encodedImageSnapshot(data)
 	}
 
-	// DIB format: decode based on header info
-	headerSize := int(cInfo.headerSize)
-	width := int(cInfo.width)
 	height := int(cInfo.height)
-	bitCount := int(cInfo.bitCount)
-	compression := int(cInfo.compression)
-	clrUsed := int(cInfo.clrUsed)
-	sizeImage := int(cInfo.sizeImage)
+	if height < 0 {
+		height = -height
+	}
+	return &ImageSnapshot{bounds: image.Rect(0, 0, int(cInfo.width), height), data: data, native: true}, nil
+}
 
-	height = max(height, -height)
-	return &ImageSnapshot{
-		bounds: image.Rect(0, 0, width, height),
-		decode: func() (image.Image, error) {
-			if bitCount == 32 {
-				return decode32bppDIB(data, headerSize, width, int(cInfo.height), compression)
-			}
-			return decodeNon32bppDIB(data, headerSize, width, int(cInfo.height), bitCount, compression, sizeImage, clrUsed)
-		},
-	}, nil
+// readWatchImageSnapshot spills large clipboard images directly to disk without a Go heap copy.
+func readWatchImageSnapshot() (*ImageSnapshot, error) {
+	f, err := os.CreateTemp("", "wox-clip-stage-*")
+	if err != nil {
+		return readImageSnapshot()
+	}
+	stagePath := f.Name()
+	_ = f.Close()
+	stagePtr, err := syscall.UTF16PtrFromString(stagePath)
+	if err != nil {
+		_ = os.Remove(stagePath)
+		return readImageSnapshot()
+	}
+
+	var cData *C.uchar
+	var cLen, cIsPNG, cStaged C.int
+	var cInfo C.BitmapInfo
+	ret := C.clipboardReadImageSnapshot(
+		(*C.wchar_t)(unsafe.Pointer(stagePtr)),
+		C.int(directStageClipboardImageBytes),
+		&cData,
+		&cLen,
+		&cIsPNG,
+		&cStaged,
+		&cInfo,
+	)
+	if ret != 0 {
+		_ = os.Remove(stagePath)
+		if ret == -1 {
+			return nil, noDataErr
+		}
+		return nil, fmt.Errorf("clipboard: readWatchImageSnapshot failed (code=%d)", int(ret))
+	}
+
+	if int(cStaged) == 0 {
+		_ = os.Remove(stagePath)
+		data := C.GoBytes(unsafe.Pointer(cData), cLen)
+		C.free(unsafe.Pointer(cData))
+		if int(cIsPNG) != 0 {
+			return encodedImageSnapshot(data)
+		}
+		height := int(cInfo.height)
+		if height < 0 {
+			height = -height
+		}
+		return &ImageSnapshot{bounds: image.Rect(0, 0, int(cInfo.width), height), data: data, native: true}, nil
+	}
+
+	if int(cIsPNG) != 0 {
+		snap, err := encodedImageSnapshotFile(stagePath)
+		if err != nil {
+			_ = os.Remove(stagePath)
+			return nil, err
+		}
+		return snap, nil
+	}
+	height := int(cInfo.height)
+	if height < 0 {
+		height = -height
+	}
+	return &ImageSnapshot{bounds: image.Rect(0, 0, int(cInfo.width), height), stagedPath: stagePath, native: true}, nil
+}
+
+// The snapshot keeps the full DIB header, including palette and signed row order.
+func decodeNativeSnapshotWithPNG(data []byte) (image.Image, []byte, error) {
+	if len(data) < 40 {
+		return nil, nil, fmt.Errorf("clipboard: truncated DIB header")
+	}
+	u32 := binary.LittleEndian.Uint32
+	headerSize, width, height := int(u32(data)), int(int32(u32(data[4:]))), int(int32(u32(data[8:])))
+	bitCount, compression := int(binary.LittleEndian.Uint16(data[14:])), int(u32(data[16:]))
+	if headerSize < 40 || headerSize > len(data) {
+		return nil, nil, fmt.Errorf("clipboard: invalid DIB header")
+	}
+	if bitCount == 32 {
+		img, err := decode32bppDIB(data, headerSize, width, height, compression)
+		return img, nil, err
+	}
+	img, err := decodeNon32bppDIB(data, headerSize, width, height, bitCount, compression, int(u32(data[20:])), int(u32(data[32:])))
+	return img, nil, err
 }
 
 // decode32bppDIB manually decodes a 32-bit per pixel DIB from raw data.

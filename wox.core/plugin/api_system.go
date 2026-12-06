@@ -20,8 +20,9 @@ type OpenURLResult struct {
 }
 
 // OpenURL opens an http, https, or mailto URL in the user's default handler.
-func (a *APIImpl) OpenURL(_ context.Context, option OpenURLOption) OpenURLResult {
+func (a *APIImpl) OpenURL(ctx context.Context, option OpenURLOption) OpenURLResult {
 	if !a.pluginInstance.HasCapability(PluginCapabilityOpenURL) {
+		a.Log(ctx, LogLevelWarning, "permission denied: open_url capability not declared")
 		return OpenURLResult{ErrMsg: "permission denied: open_url capability not declared"}
 	}
 	parsed, err := url.Parse(strings.TrimSpace(option.URL))
@@ -50,7 +51,9 @@ func (a *APIImpl) OpenURL(_ context.Context, option OpenURLOption) OpenURLResult
 			return OpenURLResult{ErrMsg: "invalid url: only absolute http, https, mailto, or allowlisted custom scheme urls are supported"}
 		}
 		if !a.pluginInstance.CanOpenCustomURLScheme(normalized) {
-			return OpenURLResult{ErrMsg: fmt.Sprintf("permission denied: url scheme %q is not in Permissions.URLSchemes", normalized)}
+			msg := fmt.Sprintf("permission denied: url scheme %q is not in Permissions.URLSchemes", normalized)
+			a.Log(ctx, LogLevelWarning, msg)
+			return OpenURLResult{ErrMsg: msg}
 		}
 		if parsed.Host == "" && strings.TrimSpace(parsed.Opaque) == "" && parsed.Path == "" && parsed.RawQuery == "" {
 			return OpenURLResult{ErrMsg: "invalid url: custom scheme url must include a target"}

@@ -121,7 +121,9 @@ func (session *linuxScreenshotSelectionSession) open(manager *WindowManager) err
 		}
 		surface.managed = managed
 		surface.state.window = managed.Window()
-		surface.state.writeClipboardText = managed.Window().WriteClipboardText
+		if surface.state.writeClipboardText == nil {
+			surface.state.writeClipboardText = managed.Window().WriteClipboardText
+		}
 		if err := managed.Window().SetBounds(session.outputs[index].bounds); err != nil {
 			return err
 		}

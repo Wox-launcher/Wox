@@ -251,6 +251,7 @@ func resolveSafeEntryPath(pluginDirectory, entry string) (string, error) {
 }
 
 func (p *WasmPlugin) instantiateGuestLocked(ctx context.Context) error {
+	p.selectionPaths.Clear()
 	p.moduleGeneration.Add(1)
 	modCfg := wazero.NewModuleConfig().WithName("")
 	mod, err := p.runtime.InstantiateModule(ctx, p.compiled, modCfg)
@@ -313,6 +314,7 @@ func (p *WasmPlugin) close(ctx context.Context) {
 	// module exports, including the final free, before clearing the handles.
 	p.callGate <- struct{}{}
 	defer func() { <-p.callGate }()
+	p.selectionPaths.Clear()
 	p.modMu.Lock()
 	if p.mod != nil {
 		_ = p.mod.Close(ctx)

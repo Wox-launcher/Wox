@@ -351,7 +351,7 @@ func (s *CoreServices) RuntimePluginProcesses(ctx context.Context, sessionID str
 		if !ok {
 			continue
 		}
-		for _, pid := range pool.StandbyPIDs() {
+		if pid := pool.ProcessID(); pid > 0 {
 			summary.StandbyCount++
 			if memory, err := processmemory.GetProcessMemoryBytes(pid); err == nil {
 				summary.TotalBytes += memory

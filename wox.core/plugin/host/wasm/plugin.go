@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"wox/plugin"
 	"wox/util"
@@ -87,73 +86,16 @@ func (p *WasmPlugin) InitWithError(ctx context.Context, initParams plugin.InitPa
 	copied.ConvertIcon = nil
 	p.lastInitParams.Store(&copied)
 
-	_, err := p.callGuest(ctx, "init", map[string]any{
-		"PluginDirectory":   initParams.PluginDirectory,
-		"BackgroundAllowed": initParams.BackgroundAllowed,
-		"Platform":          util.GetCurrentPlatform(),
-	})
+	_, err := p.callGuest(ctx, "init", wasmInitPayload(initParams))
 	return err
 }
 
-// invokeInitLocked runs init directly on a freshly recovered module while callGate is held.
-func (p *WasmPlugin) invokeInitLocked(ctx context.Context, initParams plugin.InitParams) error {
-	runCtx, cancelRun := context.WithCancel(ctx)
-	defer cancelRun()
-	stopWatch := context.AfterFunc(p.hostCtx, cancelRun)
-	defer stopWatch()
-
-	env := guestEnvelope{
-		Method: "init",
-		Params: map[string]any{
-			"PluginDirectory":   initParams.PluginDirectory,
-			"BackgroundAllowed": initParams.BackgroundAllowed,
-			"Platform":          util.GetCurrentPlatform(),
-		},
+func wasmInitPayload(params plugin.InitParams) map[string]any {
+	return map[string]any{
+		"PluginDirectory":   params.PluginDirectory,
+		"BackgroundAllowed": params.BackgroundAllowed,
+		"Platform":          util.GetCurrentPlatform(),
 	}
-	reqBytes, err := json.Marshal(env)
-	if err != nil {
-		return err
-	}
-	reqPtr, err := p.guestAlloc(runCtx, uint32(len(reqBytes)))
-	if err != nil {
-		return err
-	}
-	if !p.mod.Memory().Write(reqPtr, reqBytes) {
-		p.guestFree(runCtx, reqPtr, uint32(len(reqBytes)))
-		return fmt.Errorf("failed to write init request")
-	}
-
-	callState := &activeGuestCall{ctx: plugin.GuestCallbackContext(runCtx, false), api: p.resolveAPI(), enterWasm: time.Now()}
-	p.activeCall.Store(callState)
-	res, err := p.fnHandle.Call(runCtx, uint64(reqPtr), uint64(len(reqBytes)))
-	p.activeCall.Store(nil)
-	if !callState.inHostCall && !callState.enterWasm.IsZero() {
-		p.wasmCPUNanos.Add(time.Since(callState.enterWasm).Nanoseconds())
-	}
-	p.guestFree(runCtx, reqPtr, uint32(len(reqBytes)))
-	if err != nil {
-		return err
-	}
-	if len(res) != 1 {
-		return fmt.Errorf("unexpected init return count: %d", len(res))
-	}
-	resPtr, resLen := unpackPtrLen(res[0])
-	defer p.guestFree(runCtx, resPtr, resLen)
-	if resLen == 0 {
-		return nil
-	}
-	resBytes, ok := p.mod.Memory().Read(resPtr, resLen)
-	if !ok {
-		return fmt.Errorf("failed to read init response")
-	}
-	var resp guestResponseEnvelope
-	if err := json.Unmarshal(resBytes, &resp); err != nil {
-		return err
-	}
-	if resp.Error != "" {
-		return fmt.Errorf("%s", resp.Error)
-	}
-	return nil
 }
 
 func (p *WasmPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -186,8 +128,8 @@ func (p *WasmPlugin) attachQuerySelectionPaths(ctx context.Context) context.Cont
 
 func (p *WasmPlugin) QueryWithError(ctx context.Context, query plugin.Query) (plugin.QueryResponse, error) {
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)
+	var paths []string
 	if query.Type == plugin.QueryTypeSelection {
-		var paths []string
 		if len(query.Selection.FilePaths) > 0 {
 			paths = append(paths, query.Selection.FilePaths...)
 		} else if query.Selection.Type == selection.SelectionTypeText {
@@ -197,22 +139,8 @@ func (p *WasmPlugin) QueryWithError(ctx context.Context, query plugin.Query) (pl
 			}
 		}
 		if len(paths) > 0 {
-			if p.selectionPaths != nil {
-				p.selectionPaths.Store(p.selectionKey(query.SessionId, query.Id), paths)
-			}
 			ctx = plugin.WithTransientReadPaths(ctx, paths)
 		}
-	}
-	if register, managed := plugin.QueryResultLifetime(ctx); managed {
-		sessionID, queryID := query.SessionId, query.Id
-		defer register(p.host, func() {
-			util.Go(util.NewTraceContext(), "release wasm query callbacks", func() {
-				if p.closed.Load() {
-					return
-				}
-				_ = p.ReleaseQueryResults(context.Background(), sessionID, queryID)
-			})
-		})
 	}
 	payload := map[string]any{
 		"Id":             query.Id,
@@ -229,7 +157,24 @@ func (p *WasmPlugin) QueryWithError(ctx context.Context, query plugin.Query) (pl
 		"ContextData":    query.ContextData,
 	}
 
-	raw, err := p.callGuest(ctx, "query", payload)
+	raw, err := p.withCallGate(ctx, func(runCtx context.Context) (json.RawMessage, error) {
+		if err := p.ensureLiveModule(runCtx, "query"); err != nil {
+			return nil, err
+		}
+		if len(paths) > 0 {
+			p.selectionPaths.Store(p.selectionKey(query.SessionId, query.Id), paths)
+		}
+		// Recovery can happen while a query waits for the gate. Bind eviction to the module that actually runs it.
+		if register, managed := plugin.QueryResultLifetime(ctx); managed {
+			release := p.bindQueryRelease(query.SessionId, query.Id)
+			defer register(p.host, func() {
+				util.Go(util.NewTraceContext(), "release wasm query callbacks", func() {
+					_ = release(context.Background())
+				})
+			})
+		}
+		return p.invokeGuestLocked(runCtx, "query", payload)
+	})
 	if err != nil {
 		if ctx.Err() == nil {
 			util.GetLogger().Error(ctx, fmt.Sprintf("wasm plugin query failed: %v", err))
@@ -251,6 +196,7 @@ func (p *WasmPlugin) CreateActionProxy(actionId string) func(context.Context, pl
 	return func(ctx context.Context, actionContext plugin.ActionContext) {
 		ctx = p.attachQuerySelectionPaths(ctx)
 		_, err := call(ctx, "action", map[string]any{
+			"HostCallbackId": actionContext.HostCallbackId,
 			"ResultId":       actionContext.ResultId,
 			"ActionId":       actionId,
 			"ResultActionId": actionContext.ResultActionId,
@@ -268,6 +214,7 @@ func (p *WasmPlugin) CreateFormActionProxy(actionId string) func(context.Context
 	return func(ctx context.Context, actionContext plugin.FormActionContext) {
 		ctx = p.attachQuerySelectionPaths(ctx)
 		_, err := call(ctx, "formAction", map[string]any{
+			"HostCallbackId": actionContext.HostCallbackId,
 			"ResultId":       actionContext.ResultId,
 			"ActionId":       actionId,
 			"ResultActionId": actionContext.ResultActionId,
@@ -322,16 +269,23 @@ func (p *WasmPlugin) ReleasePluginPreview(ctx context.Context, resultID, documen
 	return err
 }
 
-func (p *WasmPlugin) ReleaseQueryResults(ctx context.Context, sessionId, queryId string) error {
-	if p.selectionPaths != nil {
-		p.selectionPaths.Delete(p.selectionKey(sessionId, queryId))
+// Capture the owner under callGate. A delayed eviction must not wake or clean up a replacement.
+func (p *WasmPlugin) bindQueryRelease(sessionID, queryID string) func(context.Context) error {
+	generation := p.moduleGeneration.Load()
+	return func(ctx context.Context) error {
+		ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionID), queryID)
+		_, err := p.withCallGate(ctx, func(runCtx context.Context) (json.RawMessage, error) {
+			if p.moduleGeneration.Load() != generation {
+				return nil, nil
+			}
+			p.selectionPaths.Delete(p.selectionKey(sessionID, queryID))
+			if !p.hasLiveModuleLocked() {
+				return nil, nil
+			}
+			return p.invokeGuestLocked(runCtx, "releaseQueryResults", map[string]any{"SessionId": sessionID, "QueryId": queryID})
+		})
+		return err
 	}
-	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionId), queryId)
-	_, err := p.callGuest(ctx, "releaseQueryResults", map[string]any{
-		"SessionId": sessionId,
-		"QueryId":   queryId,
-	})
-	return err
 }
 
 func (p *WasmPlugin) InvokeManifestTool(ctx context.Context, handler string, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {

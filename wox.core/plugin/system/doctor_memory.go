@@ -162,7 +162,7 @@ func (o memoryProcessOwner) resultID() string {
 		return "memory.plugin." + o.id
 	}
 	if o.kind == memoryOwnerStandby {
-		return fmt.Sprintf("memory.standby.%s.%d", o.id, o.processID)
+		return "memory.standby." + o.id
 	}
 	if o.kind == memoryOwnerMCPServer {
 		return fmt.Sprintf("memory.mcp.%s", o.label)
@@ -906,48 +906,40 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 		return a.hostAllocBytes > b.hostAllocBytes
 	})
 	for _, host := range plugin.AllHosts {
-		pool, pooled := host.(*plugin.ProcessPool)
-		var pids []int
+		process, ok := host.(processHost)
+		if !ok {
+			continue
+		}
+		pid := process.ProcessID()
+		if pid <= 0 {
+			continue
+		}
+		hostBytes, err := processmemory.GetProcessMemoryBytes(pid)
+		if err != nil {
+			continue
+		}
 		pluginCount := 0
+		for _, instance := range instances {
+			if instance.Host == host && instance.RuntimeLoaded {
+				pluginCount++
+			}
+		}
 		runtime := string(host.GetRuntime(ctx))
 		label := runtime
 		kind := memoryOwnerPluginHost
-		if pooled {
-			pids = pool.StandbyPIDs()
-			if len(pids) == 0 {
-				continue
-			}
+		var members []processmemory.DescendantProcess
+		if pool, ok := host.(*plugin.ProcessPool); ok {
+			members = pool.StandbyMembers(pid)
 			kind = memoryOwnerStandby
 			label += " · " + i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_process_standby")
-		} else if process, ok := host.(processHost); ok {
-			pid := process.ProcessID()
-			if pid <= 0 {
-				continue
-			}
-			pids = []int{pid}
-			for _, instance := range instances {
-				if instance.Host == host && instance.RuntimeLoaded {
-					pluginCount++
-				}
-			}
 		}
-		for _, pid := range pids {
-			hostBytes, err := processmemory.GetProcessMemoryBytes(pid)
-			if err != nil {
-				continue
-			}
-			var members []processmemory.DescendantProcess
-			if pooled {
-				members = pool.StandbyMembers(pid)
-			}
-			diagnostics.owners = append(diagnostics.owners, memoryProcessOwner{
-				kind: kind, id: runtime, isolated: pooled, members: members,
-				label:       label,
-				processID:   pid,
-				pluginCount: pluginCount,
-				memoryBytes: hostBytes,
-			})
-		}
+		diagnostics.owners = append(diagnostics.owners, memoryProcessOwner{
+			kind: kind, id: runtime, isolated: kind == memoryOwnerStandby, members: members,
+			label:       label,
+			processID:   pid,
+			pluginCount: pluginCount,
+			memoryBytes: hostBytes,
+		})
 	}
 
 	// A stdio MCP server is a process tree Wox started just like a plugin host, so it belongs to

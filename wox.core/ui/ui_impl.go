@@ -400,6 +400,16 @@ func (u *uiImpl) CaptureScreenshot(ctx context.Context, request common.CaptureSc
 	if err != nil {
 		return common.CaptureScreenshotResult{}, err
 	}
+	if request.HideLauncherBeforeCapture {
+		if err := view.Hide(ctx); err != nil {
+			return common.CaptureScreenshotResult{}, fmt.Errorf("hide launcher before screenshot: %w", err)
+		}
+		// Dismissing a secondary launcher can detach its view. Route the helper through the surviving host.
+		view, err = u.getView(ctx)
+		if err != nil {
+			return common.CaptureScreenshotResult{}, err
+		}
+	}
 	return view.CaptureScreenshot(ctx, request)
 }
 

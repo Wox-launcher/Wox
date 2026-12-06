@@ -16,6 +16,7 @@ import (
 	"wox/appcontrol"
 	"wox/cloudsync"
 	"wox/database"
+	"wox/internal/apphelpers"
 	"wox/migration"
 	"wox/network"
 	"wox/privacy"
@@ -38,10 +39,8 @@ import (
 	"wox/util/clipboard"
 	"wox/util/imagecache"
 	"wox/util/mainthread"
-	"wox/util/ocr"
 	"wox/util/overlay"
 	"wox/util/overlay/imageoverlay"
-	"wox/util/permission"
 	"wox/util/power"
 	"wox/util/selection"
 	"wox/util/windowhook"
@@ -133,23 +132,14 @@ func main() {
 	// without opening their UI. Clear it once, before spawning any child processes,
 	// rather than changing the process environment around concurrent Shell launches.
 	_ = os.Unsetenv("ELECTRON_RUN_AS_NODE")
+	if code, handled := apphelpers.Dispatch(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	configureSupervisor()
 	if privacy.IsCleanupProcess(os.Args) {
 		os.Exit(privacy.RunCleanupProcess(os.Args))
 	}
 
-	// Permission APIs cache an initial denial for the lifetime of a process. Run the
-	// passive checks before AppKit and the normal Wox lifecycle initialize so the
-	// parent can observe permissions granted while it is already running.
-	if permission.IsMacOSPermissionProbeProcess() {
-		if err := json.NewEncoder(os.Stdout).Encode(permission.GetMacOSPermissionStatusDirect(context.Background())); err != nil {
-			os.Exit(1)
-		}
-		return
-	}
-	if ocr.IsMacOSVisionOCRHelperProcess() {
-		os.Exit(ocr.RunMacOSVisionOCRHelper(os.Stdin, os.Stdout))
-	}
 	if supervisor.GetManager().IsSupervisorArg(os.Args) {
 		ctx := util.NewTraceContext()
 		if locationErr := util.GetLocation().Init(); locationErr != nil {

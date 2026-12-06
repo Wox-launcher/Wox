@@ -29,6 +29,7 @@ import (
 // the clipboard and result updates so the plugin runs end to end without the network.
 type iconifyBridgeAPI struct {
 	*plugin.APIImpl
+	inst        *plugin.Instance
 	t           *testing.T
 	mu          sync.Mutex
 	tarballURL  string
@@ -46,6 +47,9 @@ func (a *iconifyBridgeAPI) Log(_ context.Context, level plugin.LogLevel, msg str
 	a.t.Logf("WASM LOG [%s]: %s", level, msg)
 }
 func (a *iconifyBridgeAPI) Copy(_ context.Context, params plugin.CopyParams) {
+	if !a.inst.HasCapability(plugin.PluginCapabilityClipboardWrite) {
+		return
+	}
 	a.mu.Lock()
 	a.copied = append(a.copied, params.Text)
 	a.mu.Unlock()
@@ -164,6 +168,7 @@ func TestWasmIconifyDownloadIndexSearchAndTools(t *testing.T) {
 	})
 	bridge := &iconifyBridgeAPI{
 		APIImpl:    plugin.NewAPI(inst).(*plugin.APIImpl),
+		inst:       inst,
 		t:          t,
 		tarballURL: server.URL + "/json.tgz",
 		integrity:  "sha512-" + base64.StdEncoding.EncodeToString(sum[:]),

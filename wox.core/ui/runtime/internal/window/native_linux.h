@@ -13,7 +13,8 @@ uintptr_t wox_linux_window_handle(WoxLinuxWindow *window);
 int32_t wox_linux_window_software_rendering(WoxLinuxWindow *window);
 
 int32_t wox_linux_enable_software_rendering(void);
-int32_t wox_linux_run(uintptr_t context);
+int32_t wox_linux_run(uintptr_t context, int32_t task_owned);
+int32_t wox_linux_finish_task(void);
 int32_t wox_linux_call(uintptr_t context);
 // Native adapters report diagnostic stages using strings with static lifetime.
 void wox_linux_note_stage(const char *stage);

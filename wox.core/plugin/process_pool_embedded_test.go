@@ -43,7 +43,7 @@ func TestProcessPoolWithoutStandbyAndInProcessResources(t *testing.T) {
 	baseline := created
 	require.NoError(t, pool.Start(ctx))
 	require.Equal(t, baseline, created)
-	require.Empty(t, pool.StandbyPIDs())
+	require.Zero(t, pool.ProcessID())
 	m.lifecycle.maintainStandby(ctx, pool, true, time.Now())
 	require.Equal(t, baseline, created)
 

@@ -393,6 +393,8 @@ func NewQueryResultTailTexts(texts ...string) []QueryResultTail {
 type QueryResultAction struct {
 	restoreDefault bool
 	callbackOwner  *Plugin
+	// HostCallbackId identifies the closure for this row when a runtime reuses public action IDs.
+	HostCallbackId string `json:",omitempty"`
 	// Action id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you
 	Id string
 	// Action type, use QueryResultActionTypeExecute for immediate execution and QueryResultActionTypeForm for form submission
@@ -437,7 +439,8 @@ type QueryResultAction struct {
 }
 
 type ActionContext struct {
-	dispatchErr *error
+	dispatchErr    *error
+	HostCallbackId string `json:"-"`
 	// The ID of the result that triggered this action
 	// This is automatically set by Wox when the action is invoked
 	// Useful for calling UpdateResult API to update the result's UI

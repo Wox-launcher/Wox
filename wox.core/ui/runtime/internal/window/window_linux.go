@@ -80,7 +80,25 @@ func init() {
 	runtime.LockOSThread()
 }
 
-func platformRun(start func() error) error {
+func platformRun(start func() error) error { return runLinux(start, 0) }
+
+// RunTask owns the GTK loop until all work, including export after window close, completes.
+func RunTask(task func() error) error {
+	done := make(chan error, 1)
+	err := runLinux(func() error {
+		go func() {
+			done <- task()
+			_ = platformCall(func() { C.wox_linux_finish_task() })
+		}()
+		return nil
+	}, 1)
+	if err != nil {
+		return err
+	}
+	return <-done
+}
+
+func runLinux(start func() error, taskOwned C.int32_t) error {
 	state := &linuxRunState{start: start, accepting: true}
 	linuxRuntime.Lock()
 	if linuxRuntime.current != nil {
@@ -108,7 +126,7 @@ func platformRun(start func() error) error {
 	})
 	defer close(stopLinuxUIWatch)
 	handle := cgo.NewHandle(state)
-	result := C.wox_linux_run(C.uintptr_t(handle))
+	result := C.wox_linux_run(C.uintptr_t(handle), taskOwned)
 	handle.Delete()
 	if state.err != nil {
 		return state.err

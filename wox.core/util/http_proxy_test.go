@@ -19,11 +19,14 @@ func TestUpdateHTTPProxyReplacesAndClearsExplicitProxy(t *testing.T) {
 
 	clientMutex.Lock()
 	previous := httpClient
+	previousProxyURL := currentHTTPProxyURL
 	httpClient = nil
+	currentHTTPProxyURL = ""
 	clientMutex.Unlock()
 	t.Cleanup(func() {
 		clientMutex.Lock()
 		httpClient = previous
+		currentHTTPProxyURL = previousProxyURL
 		clientMutex.Unlock()
 	})
 
@@ -33,15 +36,24 @@ func TestUpdateHTTPProxyReplacesAndClearsExplicitProxy(t *testing.T) {
 	if got := proxyFor(t, rawURL); got != "http://127.0.0.1:7890" {
 		t.Fatalf("proxy = %q, want http://127.0.0.1:7890", got)
 	}
+	if got := CurrentHTTPProxyURL(); got != "http://127.0.0.1:7890" {
+		t.Fatalf("CurrentHTTPProxyURL() = %q, want http://127.0.0.1:7890", got)
+	}
 
 	ApplyHTTPProxy(ctx, true, "http://127.0.0.1:8080")
 	if got := proxyFor(t, rawURL); got != "http://127.0.0.1:8080" {
 		t.Fatalf("proxy = %q, want http://127.0.0.1:8080", got)
 	}
+	if got := CurrentHTTPProxyURL(); got != "http://127.0.0.1:8080" {
+		t.Fatalf("CurrentHTTPProxyURL() = %q, want http://127.0.0.1:8080", got)
+	}
 
 	ApplyHTTPProxy(ctx, false, "http://127.0.0.1:8080")
 	if got := proxyFor(t, rawURL); got != "" {
 		t.Fatalf("proxy after disable = %q, want direct", got)
+	}
+	if got := CurrentHTTPProxyURL(); got != "" {
+		t.Fatalf("CurrentHTTPProxyURL() after disable = %q, want empty", got)
 	}
 }
 

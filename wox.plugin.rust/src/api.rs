@@ -621,9 +621,16 @@ impl WoxApi {
     where
         F: Fn(&Context, &WoxApi, ActionContext) + Send + Sync + 'static,
     {
-        let id = id.into();
-        callback::register_action(&ctx.session_id, &ctx.query_id, id.clone(), Box::new(handler));
-        QueryResultAction::new(id, name)
+        let mut action = QueryResultAction::new(id, name);
+        action.host_callback_id = callback::next_callback_id("cb");
+        callback::bind_action(
+            &ctx.session_id,
+            &ctx.query_id,
+            action.id.clone(),
+            action.host_callback_id.clone(),
+            Box::new(handler),
+        );
+        action
     }
 
     pub fn form_action<F>(
@@ -649,9 +656,15 @@ impl WoxApi {
     where
         F: Fn(&Context, &WoxApi, FormActionContext) + Send + Sync + 'static,
     {
-        let id = id.into();
-        callback::register_form_action(&ctx.session_id, &ctx.query_id, id.clone(), Box::new(handler));
         let mut action = QueryResultAction::new(id, name);
+        action.host_callback_id = callback::next_callback_id("cb");
+        callback::bind_form_action(
+            &ctx.session_id,
+            &ctx.query_id,
+            action.id.clone(),
+            action.host_callback_id.clone(),
+            Box::new(handler),
+        );
         action.action_type = crate::types::QueryResultActionType::Form;
         action
     }

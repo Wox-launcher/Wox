@@ -200,8 +200,7 @@ type GeneralSettings struct {
 	AppWidth                           int
 	MaxResultCount                     int
 	PluginIdleExitSeconds              int
-	NodejsStandbyCount                 int
-	PythonStandbyCount                 int
+	EnablePluginStandby                bool
 	UIDensity                          setting.UiDensity
 	ThemeID                            string
 	AppFontFamily                      string

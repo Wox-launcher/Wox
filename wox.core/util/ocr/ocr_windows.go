@@ -22,8 +22,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 	"unsafe"
+	"wox/internal/selfexec"
 	"wox/util"
 	"wox/util/diagnostic"
 	"wox/util/shell"
@@ -104,9 +106,33 @@ func findWindowsAITextRecognizerHelper() string {
 	return ""
 }
 
-// recognizeWindowsWithMediaOCR runs WinRT on the calling native thread and
-// signals its async waits when the request is canceled or times out.
+// recognizeWindowsWithMediaOCR isolates WinRT OCR in a helper process outside unit tests.
 func recognizeWindowsWithMediaOCR(ctx context.Context, request Request) (Result, error) {
+	if testing.Testing() {
+		return recognizeWindowsWithMediaOCRDirect(ctx, request)
+	}
+	return recognizeWindowsWithMediaOCRViaHelper(ctx, request)
+}
+
+func recognizeWindowsWithMediaOCRViaHelper(ctx context.Context, request Request) (Result, error) {
+	ocrCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var response windowsMediaOCRHelperResponse
+	if err := selfexec.CallJSON(ocrCtx, WindowsMediaHelperTask, request, &response); err != nil {
+		return Result{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	if response.Error != "" {
+		if response.Unavailable {
+			return Result{}, fmt.Errorf("%w: %s", ErrUnavailable, response.Error)
+		}
+		return Result{}, fmt.Errorf("Windows Media OCR failed: %s", response.Error)
+	}
+	return response.Result, nil
+}
+
+// recognizeWindowsWithMediaOCRDirect runs WinRT on the calling native thread and
+// signals its async waits when the request is canceled or times out.
+func recognizeWindowsWithMediaOCRDirect(ctx context.Context, request Request) (Result, error) {
 	ocrCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if err := ocrCtx.Err(); err != nil {

@@ -131,22 +131,21 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 }
 
 func TestPluginProcessesViewRendersSettingsBelowTable(t *testing.T) {
-	changed := ""
+	checked := true
 	props := PluginProcessesProps{
 		Width: 1000, Height: 700, Theme: woxcomponent.ControlTheme{DensityScale: 1},
 		Labels: PluginProcessesLabels{Title: "Plugin Processes", SettingsSection: "Settings"},
 		Settings: []PluginProcessSetting{
 			{ID: "runtime-setting-PluginIdleExitSeconds", Title: "Idle exit timeout", Unit: "s", Placeholder: "60"},
-			{ID: "runtime-setting-NodejsStandbyCount", Title: "Node.js standby processes", Placeholder: "1", State: woxui.TextEditingState{Text: "1"}, OnChanged: func(value string) { changed = value }},
-			{ID: "runtime-setting-PythonStandbyCount", Title: "Python standby processes", Placeholder: "1", State: woxui.TextEditingState{Text: "0"}, Highlighted: true},
+			{ID: "runtime-setting-EnablePluginStandby", Title: "Enable standby processes", Checked: true, Highlighted: true, OnToggle: func(value bool) { checked = value }},
 		},
 	}
 	page := PluginProcessesView(props).(woxwidget.Container)
 	scroll := page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
 	content := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex)
-	// header, toolbar, table, gap, section header, three setting rows, bottom gap
-	if len(content.Children) != 9 {
-		t.Fatalf("page children = %d, want 9 with process settings", len(content.Children))
+	// header, toolbar, table, gap, section header, two setting rows, bottom gap
+	if len(content.Children) != 8 {
+		t.Fatalf("page children = %d, want 8 with process settings", len(content.Children))
 	}
 	for index, setting := range props.Settings {
 		row := content.Children[5+index].(woxwidget.Keyed).Child.(woxwidget.Gesture)
@@ -154,12 +153,17 @@ func TestPluginProcessesViewRendersSettingsBelowTable(t *testing.T) {
 			t.Fatalf("setting row = %q, want %q", row.ID, setting.ID)
 		}
 	}
-	if scroll.KeepVisibleKey != woxwidget.Key(props.Settings[2].ID) {
-		t.Fatalf("highlighted Python setting was not revealed: %q", scroll.KeepVisibleKey)
+	if scroll.KeepVisibleKey != woxwidget.Key(props.Settings[1].ID) {
+		t.Fatalf("highlighted standby switch was not revealed: %q", scroll.KeepVisibleKey)
 	}
-	props.Settings[1].OnChanged("3")
-	if changed != "3" {
-		t.Fatalf("OnChanged value = %q", changed)
+	row := content.Children[6].(woxwidget.Keyed).Child.(woxwidget.Gesture)
+	field := row.Child.(woxwidget.Container).Child.(woxwidget.Container).Child.(woxwidget.Flex)
+	switchControl := field.Children[1].(woxwidget.Align).Child.(woxwidget.Semantics)
+	if !switchControl.Checked || switchControl.Label != props.Settings[1].Title {
+		t.Fatalf("switch semantics = %+v", switchControl)
+	}
+	if err := switchControl.OnAction(woxui.AccessibilityActionToggle, ""); err != nil || checked {
+		t.Fatalf("toggle left switch checked = %t, error = %v", checked, err)
 	}
 	props.Settings = nil
 	page = PluginProcessesView(props).(woxwidget.Container)
@@ -171,13 +175,13 @@ func TestPluginProcessesViewRendersSettingsBelowTable(t *testing.T) {
 
 func TestPluginProcessSettingErrorRendersBelowRow(t *testing.T) {
 	theme := woxcomponent.ControlTheme{DensityScale: 1}
-	setting := PluginProcessSetting{ID: "standby", Title: "Python standby processes", Error: "Enter a whole number from 0 to 8."}
+	setting := PluginProcessSetting{ID: "idle", Title: "Idle exit timeout", Error: "Enter a whole number of at least 30 seconds."}
 	row := pluginProcessSettingRow(setting, theme, 800).(woxwidget.Gesture).Child.(woxwidget.Flex)
 	if len(row.Children) != 2 {
 		t.Fatalf("row children = %d, want setting row plus error", len(row.Children))
 	}
 	message := row.Children[1].(woxwidget.Semantics)
-	if message.AutomationID != "standby-error" || message.Value != setting.Error {
+	if message.AutomationID != "idle-error" || message.Value != setting.Error {
 		t.Fatalf("error semantics = %+v", message)
 	}
 	setting.Error = ""

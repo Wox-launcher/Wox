@@ -23,6 +23,11 @@ func (w *Window) WriteClipboardImageFile(path string) error {
 	return w.writeClipboardImage(func() (*clipboard.PreparedImage, error) { return clipboard.PrepareImageFile(path) })
 }
 
+// WriteClipboardPNGFile publishes a PNG produced by a worker without rasterizing it again.
+func (w *Window) WriteClipboardPNGFile(path string) error {
+	return w.writeClipboardImage(func() (*clipboard.PreparedImage, error) { return clipboard.PrepareEncodedPNGFile(path) })
+}
+
 func (w *Window) WriteClipboardImage(source image.Image) error {
 	return w.WriteClipboardImageWithPNG(source, nil)
 }

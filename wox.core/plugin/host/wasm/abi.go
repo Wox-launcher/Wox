@@ -207,8 +207,22 @@ func (p *WasmPlugin) bindSubscription() func(context.Context, string, any) (json
 	}
 }
 
-// callGuestGeneration serializes execution and checks listener ownership after any recovery.
 func (p *WasmPlugin) callGuestGeneration(ctx context.Context, method string, params any, generation uint64) (json.RawMessage, error) {
+	return p.withCallGate(ctx, func(runCtx context.Context) (json.RawMessage, error) {
+		if generation != 0 {
+			// A callback owned by a dead module must not wake or initialize a replacement.
+			if generation != p.moduleGeneration.Load() || !p.hasLiveModuleLocked() {
+				return nil, context.Canceled
+			}
+		} else if err := p.ensureLiveModule(runCtx, method); err != nil {
+			return nil, err
+		}
+		return p.invokeGuestLocked(runCtx, method, params)
+	})
+}
+
+// Hold the gate across generation validation and use so delayed callbacks cannot reach a replacement.
+func (p *WasmPlugin) withCallGate(ctx context.Context, run func(context.Context) (json.RawMessage, error)) (json.RawMessage, error) {
 	if p.closed.Load() {
 		return nil, context.Canceled
 	}
@@ -226,6 +240,9 @@ func (p *WasmPlugin) callGuestGeneration(ctx context.Context, method string, par
 	}
 	defer func() { <-p.callGate }()
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if p.closed.Load() {
 		return nil, context.Canceled
 	}
@@ -237,18 +254,15 @@ func (p *WasmPlugin) callGuestGeneration(ctx context.Context, method string, par
 	stopHostWatch := context.AfterFunc(p.hostCtx, cancelRun)
 	defer stopHostWatch()
 
-	// A callback owned by a dead module must not wake or initialize a replacement.
-	if generation != 0 && (generation != p.moduleGeneration.Load() || p.mod == nil || p.mod.IsClosed() || p.tainted.Load()) {
-		return nil, context.Canceled
-	}
-	if err := p.ensureLiveModule(runCtx, method); err != nil {
-		return nil, err
-	}
+	return run(runCtx)
+}
 
+// invokeGuestLocked uses the same ABI checks and accounting for initial, recovered and ordinary calls.
+func (p *WasmPlugin) invokeGuestLocked(runCtx context.Context, method string, params any) (json.RawMessage, error) {
 	env := guestEnvelope{
 		Method:    method,
-		SessionId: util.GetContextSessionId(ctx),
-		QueryId:   util.GetContextQueryId(ctx),
+		SessionId: util.GetContextSessionId(runCtx),
+		QueryId:   util.GetContextQueryId(runCtx),
 		Params:    params,
 	}
 	reqBytes, err := json.Marshal(env)
@@ -298,13 +312,13 @@ func (p *WasmPlugin) callGuestGeneration(ctx context.Context, method string, par
 	)
 	prevLogged := p.loggedPeakMem.Load()
 	if (exclusiveAlloc && allocDelta >= hostAllocWarnThreshold) || (mem >= wasmLogStepBytes && mem >= prevLogged+wasmLogStepBytes && p.loggedPeakMem.CompareAndSwap(prevLogged, mem)) {
-		util.GetLogger().Info(ctx, fmt.Sprintf("wasm plugin %s (%s) resource spike: method=%s wasmMem=%.1fMB hostAllocDelta=%.1fMB", p.metadata.GetName(ctx), p.metadata.Id, method, float64(mem)/(1<<20), float64(allocDelta)/(1<<20)))
+		util.GetLogger().Info(runCtx, fmt.Sprintf("wasm plugin %s (%s) resource spike: method=%s wasmMem=%.1fMB hostAllocDelta=%.1fMB", p.metadata.GetName(runCtx), p.metadata.Id, method, float64(mem)/(1<<20), float64(allocDelta)/(1<<20)))
 	}
 
 	if err != nil {
 		// Module may have been closed by WithCloseOnContextDone; free only if still open.
 		p.guestFree(runCtx, reqPtr, uint32(len(reqBytes)))
-		return nil, p.handleGuestFailure(ctx, err)
+		return nil, p.handleGuestFailure(runCtx, err)
 	}
 	p.guestFree(runCtx, reqPtr, uint32(len(reqBytes)))
 
@@ -358,11 +372,13 @@ func interactiveGuestCall(ctx context.Context, method string, params any) bool {
 	}
 }
 
+// Only the caller holding callGate can replace or discard the module.
+func (p *WasmPlugin) hasLiveModuleLocked() bool {
+	return p.mod != nil && !p.mod.IsClosed() && !p.tainted.Load()
+}
+
 func (p *WasmPlugin) ensureLiveModule(ctx context.Context, method string) error {
-	p.modMu.RLock()
-	live := p.mod != nil && !p.mod.IsClosed() && !p.tainted.Load()
-	p.modMu.RUnlock()
-	if live {
+	if p.hasLiveModuleLocked() {
 		return nil
 	}
 	if method == "onUnload" {
@@ -391,11 +407,16 @@ func (p *WasmPlugin) ensureLiveModule(ctx context.Context, method string) error 
 	}
 	if method != "init" {
 		if initParams, ok := p.lastInitParams.Load().(*plugin.InitParams); ok && initParams != nil {
-			if err := p.invokeInitLocked(ctx, *initParams); err != nil {
+			// Recovery belongs to the plugin, even when a new launcher query triggered it.
+			initCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, ""), "")
+			if _, err := p.invokeGuestLocked(initCtx, "init", wasmInitPayload(*initParams)); err != nil {
 				if subscriptions != nil {
 					subscriptions.ResetRuntimeSubscriptions(ctx)
 				}
-				return fmt.Errorf("failed to re-initialize recovered wasm instance: %w", p.handleGuestFailure(ctx, err))
+				if !p.tainted.Load() {
+					err = p.handleGuestFailure(ctx, err)
+				}
+				return fmt.Errorf("failed to re-initialize recovered wasm instance: %w", err)
 			}
 		}
 	}
@@ -425,6 +446,7 @@ func (p *WasmPlugin) guestFree(ctx context.Context, ptr, size uint32) {
 
 func (p *WasmPlugin) handleGuestFailure(callerCtx context.Context, err error) error {
 	p.tainted.Store(true)
+	p.selectionPaths.Clear()
 	p.modMu.Lock()
 	if p.mod != nil {
 		_ = p.mod.Close(context.Background())

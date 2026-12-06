@@ -17,6 +17,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/database"
+	"wox/internal/selfexec"
 	"wox/plugin"
 	"wox/plugin/plugintest"
 	"wox/setting/definition"
@@ -26,6 +27,14 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/image/bmp"
 )
+
+// The large-image tests launch this executable through the production selfexec path.
+func TestMain(m *testing.M) {
+	if code, ok := selfexec.Dispatch(os.Args[1:], map[selfexec.Task]func() int{HistoryImageHelperTask: func() int { return RunHistoryImageHelper(os.Stdin, os.Stdout) }}); ok {
+		os.Exit(code)
+	}
+	os.Exit(m.Run())
+}
 
 // TestDIBCacheMatchesBMP checks row padding, alpha, and palette bytes used by Windows paste.
 func TestDIBCacheMatchesBMP(t *testing.T) {

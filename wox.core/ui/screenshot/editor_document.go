@@ -112,7 +112,7 @@ func prepareScreenshotDocumentSave(path string, source, composited image.Image, 
 		window = pixels
 	}
 	windowPreparedAt := time.Now()
-	if state.backgroundSource != nil {
+	if state.backgroundSource != nil && !state.backgroundPreviewOnly {
 		background = state.backgroundSource
 	}
 	document.ShowBackground = state.showBackground && background != nil

@@ -2,12 +2,14 @@ package filesearch
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 	"unicode"
 	"wox/util"
@@ -86,7 +88,14 @@ func readPlainContentFile(path string, maxBytes int64) (string, error) {
 
 // extractPDFText indexes the embedded text layer only. Scanned image-only PDFs
 // need OCR and intentionally stay outside the lightweight content index path.
-func extractPDFText(path string, maxBytes int64) (text string, err error) {
+func extractPDFText(path string, maxBytes int64) (string, error) {
+	if testing.Testing() {
+		return extractPDFTextDirect(path, maxBytes)
+	}
+	return extractPDFTextViaHelper(context.Background(), path, maxBytes)
+}
+
+func extractPDFTextDirect(path string, maxBytes int64) (text string, err error) {
 	if maxBytes <= 0 {
 		return "", nil
 	}

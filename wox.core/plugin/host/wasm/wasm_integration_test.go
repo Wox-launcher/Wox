@@ -244,9 +244,9 @@ func TestWasmIntegrationProcessPoolWithoutStandbyAndCapabilities(t *testing.T) {
 
 	pool := plugin.NewProcessPoolWithoutStandby(newWasmHost)
 	require.NoError(t, pool.Start(ctx))
-	assert.Empty(t, pool.StandbyPIDs())
+	assert.Zero(t, pool.ProcessID())
 
-	// Without clipboard capability: APIImpl denies Copy
+	// Without clipboard_write capability: APIImpl denies Copy
 	deniedInst := &plugin.Instance{
 		Metadata: plugin.Metadata{
 			Id:      "cap-denied",
@@ -255,21 +255,21 @@ func TestWasmIntegrationProcessPoolWithoutStandbyAndCapabilities(t *testing.T) {
 		},
 		PluginDirectory: dir,
 	}
-	assert.False(t, deniedInst.HasCapability(plugin.PluginCapabilityClipboard))
+	assert.False(t, deniedInst.HasCapability(plugin.PluginCapabilityClipboardWrite))
 
-	// With clipboard capability: action callback executes through WASM proxy
+	// With clipboard_write capability: action callback executes through WASM proxy
 	allowedInst := &plugin.Instance{
 		Metadata: plugin.Metadata{
 			Id:      "cap-allowed",
 			Runtime: string(plugin.PLUGIN_RUNTIME_WASM),
 			Entry:   "fixture.wasm",
 			Permissions: &plugin.MetadataPermissions{
-				Capabilities: []plugin.PluginCapability{plugin.PluginCapabilityClipboard},
+				Capabilities: []plugin.PluginCapability{plugin.PluginCapabilityClipboardWrite},
 			},
 		},
 		PluginDirectory: dir,
 	}
-	assert.True(t, allowedInst.HasCapability(plugin.PluginCapabilityClipboard))
+	assert.True(t, allowedInst.HasCapability(plugin.PluginCapabilityClipboardWrite))
 	rec := &recordingAPI{API: plugin.NewAPI(allowedInst)}
 	allowedInst.API = rec
 

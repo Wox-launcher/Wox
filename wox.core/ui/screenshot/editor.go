@@ -191,17 +191,19 @@ type screenshotEditorOverlayState struct {
 	pressedWindow     Rect
 	selectionDragged  bool
 	// Native window pixels are export-only; any selection change cancels their use.
-	originalSource      image.Image
-	windowSource        *screenshotWindowCaptureImage
-	backgroundSource    *image.RGBA
-	backgroundPreview   *Image // Cropped padded capture card drawn over the cached dimmed desktop.
-	showBackground      bool
-	backgroundLoading   bool
-	backgroundFailed    bool
-	backgroundDone      chan struct{}
-	backgroundWallpaper *screenshotWallpaperLoad
-	backgroundClosed    bool
-	backgroundCancel    context.CancelFunc
+	originalSource        image.Image
+	windowSource          *screenshotWindowCaptureImage
+	backgroundSource      *image.RGBA
+	backgroundPreview     *Image // Cropped padded capture card drawn over the cached dimmed desktop.
+	showBackground        bool
+	backgroundLoading     bool
+	backgroundFailed      bool
+	backgroundDone        chan struct{}
+	backgroundWallpaper   *screenshotWallpaperLoad
+	preloadBackground     bool
+	backgroundPreviewOnly bool // Exclude unused preloads from editable history.
+	backgroundClosed      bool
+	backgroundCancel      context.CancelFunc
 	// Track abandoned selections too, so no preparation worker owns capture pixels after cleanup.
 	backgroundWorkers       sync.WaitGroup
 	backgroundRect          Rect
@@ -348,6 +350,7 @@ type screenshotEditorPlatform struct {
 	captureWindow           func(Rect) (*image.RGBA, error)
 	initialWindowSource     *image.RGBA
 	initialBackgroundSource *image.RGBA
+	preloadedWallpaper      *screenshotWallpaperLoad
 	cursorPixel             *Point
 	capturedCursor          *screenshotEditorCapturedCursor
 	afterShow               func()
@@ -381,8 +384,11 @@ func (capture screenshotDesktopCapture) close() {
 // newScreenshotEditorOverlayState applies an optional native selection before the portable editor is shown.
 func newScreenshotEditorOverlayState(options ScreenshotOptions, uiImage *Image, platform screenshotEditorPlatform) *screenshotEditorOverlayState {
 	state := &screenshotEditorOverlayState{
+		writeClipboardText:  options.PublishClipboardText,
 		capturedDisplays:    options.capturedDisplays,
 		document:            platform.document,
+		backgroundWallpaper: platform.preloadedWallpaper,
+		preloadBackground:   platform.preloadedWallpaper != nil,
 		viewportScale:       1,
 		image:               uiImage,
 		captureWindow:       platform.captureWindow,
@@ -514,7 +520,9 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 		overlay := managed.Window()
 		state.mu.Lock()
 		state.window = overlay
-		state.writeClipboardText = overlay.WriteClipboardText
+		if state.writeClipboardText == nil {
+			state.writeClipboardText = overlay.WriteClipboardText
+		}
 		state.mu.Unlock()
 		openErr = platform.setWindowBounds(overlay)
 		if openErr == nil && platform.document == nil && platform.cursorPosition != nil {
@@ -669,7 +677,7 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 	}
 	logicalSelection := platform.logicalSelection(logicalSelectionInput, frameSize)
 	pinOverlayShown := false
-	if outcome.pinned {
+	if outcome.pinned && !options.inHelper {
 		pinStartedAt := time.Now()
 		if pinErr := pinScreenshotOverlay(exportedImage, exportPath, logicalSelection); pinErr != nil {
 			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to pin screenshot overlay: pathKind=%s err=%s", diagnostic.PathKind(exportPath), diagnostic.ErrorKind(pinErr)))
@@ -705,7 +713,11 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 		))
 		// Publish before filesystem work; history reuses the exact bytes after the image becomes pasteable.
 		clipboardStartedAt := time.Now()
-		if err := publishScreenshotClipboard(overlay.WriteClipboardImageWithPNG, exportedImage, clipboardPNG.Bytes(), options.OnClipboardReady); err != nil {
+		write := overlay.WriteClipboardImageWithPNG
+		if options.publishPNG != nil {
+			write = func(_ image.Image, png []byte) error { return options.publishPNG(png) }
+		}
+		if err := publishScreenshotClipboard(write, exportedImage, clipboardPNG.Bytes(), options.OnClipboardReady); err != nil {
 			result.ClipboardWarningMessage = err.Error()
 		} else {
 			result.ClipboardWriteSucceeded = true
@@ -862,6 +874,10 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 	hasSelection := state.hasSelection || state.dragging
 	previewImage := state.image
 	backgroundAvailable := state.hasSelection && !state.dragging
+	if state.preloadBackground && backgroundAvailable && state.editMode == screenshotEditorEditNone && state.backgroundDone == nil && !state.backgroundClosed && !state.scrollingStarting {
+		// The first frame of each settled selection has its actual geometry and display scale.
+		defer state.prepareWindowBackground()
+	}
 	backgroundEnabled := state.showBackground && state.backgroundSource != nil
 	backgroundLoading := (state.showBackground && state.backgroundLoading) || (state.windowSelection != nil && state.windowSource == nil)
 	backgroundFailed := state.backgroundFailed

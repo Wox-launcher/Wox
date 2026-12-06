@@ -38,7 +38,7 @@ type Selection struct {
 }
 
 func InitSelection() {
-	clipboard.Watch(func(data clipboard.Data) {
+	clipboard.WatchSnapshots(func(data clipboard.Data) {
 		lastClipboardChangeTimestamp.Store(util.GetSystemTimestamp())
 	})
 }

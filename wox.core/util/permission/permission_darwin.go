@@ -46,19 +46,19 @@ import "C"
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
 	"unsafe"
+	"wox/internal/selfexec"
 	"wox/util/mainthread"
 )
 
 const macOSPermissionProbeCacheDuration = 500 * time.Millisecond
+const ProbeHelperTask selfexec.Task = "permission-probe"
 
 var macOSPermissionProbeCache struct {
 	sync.Mutex
@@ -87,27 +87,22 @@ func probeMacOSPermissionStatusInFreshProcess(ctx context.Context) (MacOSPermiss
 		return macOSPermissionProbeCache.status, nil
 	}
 
-	executable, err := os.Executable()
-	if err != nil {
-		return MacOSPermissionStatus{}, fmt.Errorf("resolve Wox executable for permission probe: %w", err)
-	}
-
 	probeContext, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	command := exec.CommandContext(probeContext, executable)
-	command.Env = append(os.Environ(), macOSPermissionProbeEnvironment+"=1")
-	output, err := command.Output()
-	if err != nil {
-		return MacOSPermissionStatus{}, fmt.Errorf("run macOS permission probe: %w", err)
-	}
-
 	var status MacOSPermissionStatus
-	if err := json.Unmarshal(output, &status); err != nil {
-		return MacOSPermissionStatus{}, fmt.Errorf("decode macOS permission probe response: %w", err)
+	if err := selfexec.CallJSON(probeContext, ProbeHelperTask, struct{}{}, &status); err != nil {
+		return MacOSPermissionStatus{}, err
 	}
 	macOSPermissionProbeCache.status = status
 	macOSPermissionProbeCache.expiresAt = time.Now().Add(macOSPermissionProbeCacheDuration)
 	return status, nil
+}
+
+// RunProbeHelper reads the permission state before AppKit can cache an earlier denial.
+func RunProbeHelper(in io.Reader, out io.Writer) int {
+	return selfexec.ServeJSON(in, out, func(struct{}) MacOSPermissionStatus {
+		return GetMacOSPermissionStatusDirect(context.Background())
+	})
 }
 
 // GetFullDiskAccessPermissionState probes the protected user TCC database without prompting for access.

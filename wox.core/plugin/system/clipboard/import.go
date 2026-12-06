@@ -2,6 +2,10 @@ package system
 
 import (
 	"context"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +16,7 @@ import (
 
 	"github.com/disintegration/imaging"
 	"github.com/google/uuid"
+	_ "golang.org/x/image/webp"
 
 	"wox/common"
 	"wox/plugin"
@@ -264,7 +269,7 @@ func (c *ClipboardPlugin) promoteClipboardText(ctx context.Context, text string,
 }
 
 func (c *ClipboardPlugin) importClipboardImage(ctx context.Context, item ImportedClipboard, state *clipboardImportState) ImportedClipboardResult {
-	file, hash, errCode := stageClipboardImage(item.ImagePath)
+	file, hash, width, height, errCode := stageClipboardImage(item.ImagePath)
 	if errCode != "" {
 		return ImportedClipboardResult{Status: clipboardImportMissing, ErrorCode: errCode}
 	}
@@ -288,12 +293,6 @@ func (c *ClipboardPlugin) importClipboardImage(ctx context.Context, item Importe
 	if info != nil {
 		size = info.Size()
 	}
-	img, err := imaging.Open(file)
-	if err != nil {
-		_ = os.Remove(file)
-		return ImportedClipboardResult{Status: clipboardImportFailed, ErrorCode: "failed"}
-	}
-	width, height := img.Bounds().Dx(), img.Bounds().Dy()
 	record := ClipboardRecord{
 		ID: uuid.NewString(), Type: string(clipboard.ClipboardTypeImage), FilePath: file, ImageHash: &hash,
 		Width: &width, Height: &height, FileSize: &size,
@@ -352,36 +351,44 @@ func (c *ClipboardPlugin) commitClipboardRecord(ctx context.Context, record Clip
 	return nil
 }
 
-func stageClipboardImage(source string) (dest, hash, errCode string) {
+func stageClipboardImage(source string) (dest, hash string, width, height int, errCode string) {
 	source = strings.TrimSpace(source)
 	if source == "" || strings.Contains(source, "://") {
-		return "", "", "missing"
+		return "", "", 0, 0, "missing"
 	}
 	info, err := os.Stat(source)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", "", "missing"
+		return "", "", 0, 0, "missing"
 	}
 	if info.Size() > clipboardImportMaxImageBytes {
-		return "", "", "limit"
+		return "", "", 0, 0, "limit"
+	}
+	if f, openErr := os.Open(source); openErr == nil {
+		cfg, _, cfgErr := image.DecodeConfig(f)
+		_ = f.Close()
+		if cfgErr == nil && (cfg.Width > clipboardImportMaxDimension || cfg.Height > clipboardImportMaxDimension) {
+			return "", "", 0, 0, "limit"
+		}
 	}
 	img, err := imaging.Open(source)
 	if err != nil {
-		return "", "", "failed"
+		return "", "", 0, 0, "failed"
 	}
 	bounds := img.Bounds()
-	if bounds.Dx() > clipboardImportMaxDimension || bounds.Dy() > clipboardImportMaxDimension {
-		return "", "", "limit"
+	width, height = bounds.Dx(), bounds.Dy()
+	if width > clipboardImportMaxDimension || height > clipboardImportMaxDimension {
+		return "", "", 0, 0, "limit"
 	}
 	hash = clipboard.ImageHash(img)
 	dir := util.GetLocation().GetImageCacheDirectory()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", "", "failed"
+		return "", "", 0, 0, "failed"
 	}
 	dest = path.Join(dir, "clipboard_"+uuid.NewString()+".png")
 	if err := imaging.Save(img, dest); err != nil {
-		return "", "", "failed"
+		return "", "", 0, 0, "failed"
 	}
-	return dest, hash, ""
+	return dest, hash, width, height, ""
 }
 
 func clipboardExpired(created, now time.Time, days int) bool {

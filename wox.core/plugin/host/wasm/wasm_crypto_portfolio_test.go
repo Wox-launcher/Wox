@@ -18,6 +18,7 @@ import (
 
 type cryptoBridgeAPI struct {
 	*plugin.APIImpl
+	inst      *plugin.Instance
 	t         *testing.T
 	mu        sync.Mutex
 	settings  map[string]string
@@ -38,11 +39,17 @@ func (a *cryptoBridgeAPI) GetSetting(_ context.Context, key string) string {
 	return a.settings[key]
 }
 func (a *cryptoBridgeAPI) Copy(_ context.Context, params plugin.CopyParams) {
+	if !a.inst.HasCapability(plugin.PluginCapabilityClipboardWrite) {
+		return
+	}
 	a.mu.Lock()
 	a.copied = append(a.copied, params.Text)
 	a.mu.Unlock()
 }
 func (a *cryptoBridgeAPI) OpenURL(_ context.Context, option plugin.OpenURLOption) plugin.OpenURLResult {
+	if !a.inst.HasCapability(plugin.PluginCapabilityOpenURL) {
+		return plugin.OpenURLResult{ErrMsg: "permission denied: open_url capability not declared"}
+	}
 	a.mu.Lock()
 	a.openedURL = append(a.openedURL, option.URL)
 	a.mu.Unlock()
@@ -155,6 +162,7 @@ func TestWasmCryptoPortfolioIntegration(t *testing.T) {
 	inst := &plugin.Instance{Metadata: metadata, PluginDirectory: pluginDir}
 	bridge := &cryptoBridgeAPI{
 		APIImpl: plugin.NewAPI(inst).(*plugin.APIImpl),
+		inst:    inst,
 		t:       t,
 		settings: map[string]string{
 			"currency":              "USD",

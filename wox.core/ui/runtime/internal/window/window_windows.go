@@ -113,6 +113,7 @@ var (
 		sync.Mutex
 		running           bool
 		messageLoopActive bool
+		taskOwned         bool
 		uiThreadID        uint32
 		callWindow        win.HWND
 		windowCount       int
@@ -361,7 +362,25 @@ func (w *platformWindow) capturePNG(path string) error {
 }
 
 // platformRun owns the Win32 message pump on the caller's OS main thread.
-func platformRun(start func() error) (runErr error) {
+func platformRun(start func() error) error { return runWindows(start, false) }
+
+// RunTask keeps the dispatcher alive between selector, editor, and export.
+func RunTask(task func() error) error {
+	done := make(chan error, 1)
+	err := runWindows(func() error {
+		go func() {
+			done <- task()
+			_ = platformCall(func() { win.PostQuitMessage(0) })
+		}()
+		return nil
+	}, true)
+	if err != nil {
+		return err
+	}
+	return <-done
+}
+
+func runWindows(start func() error, taskOwned bool) (runErr error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	enablePerMonitorDPIAwareness()
@@ -372,6 +391,7 @@ func platformRun(start func() error) (runErr error) {
 		return errors.New("window runtime is already running")
 	}
 	platformRuntime.running = true
+	platformRuntime.taskOwned = taskOwned
 	platformRuntime.messageLoopActive = false
 	platformRuntime.uiThreadID = win.GetCurrentThreadId()
 	platformRuntime.callWindow = 0
@@ -438,7 +458,7 @@ func platformRun(start func() error) (runErr error) {
 	}
 
 	platformRuntime.Lock()
-	if platformRuntime.windowCount == 0 {
+	if platformRuntime.windowCount == 0 && !taskOwned {
 		platformRuntime.Unlock()
 		return nil
 	}
@@ -1705,7 +1725,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		if platformRuntime.windowCount > 0 {
 			platformRuntime.windowCount--
 		}
-		shouldQuit := platformRuntime.windowCount == 0 && platformRuntime.messageLoopActive
+		shouldQuit := platformRuntime.windowCount == 0 && !platformRuntime.taskOwned && platformRuntime.messageLoopActive
 		platformRuntime.Unlock()
 		if shouldQuit {
 			win.PostQuitMessage(0)

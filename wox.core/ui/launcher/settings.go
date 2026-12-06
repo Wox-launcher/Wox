@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 	"wox/network"
@@ -90,8 +89,7 @@ type settingsData struct {
 	AppWidth                           int
 	MaxResultCount                     int
 	PluginIdleExitSeconds              int
-	NodejsStandbyCount                 int
-	PythonStandbyCount                 int
+	EnablePluginStandby                bool
 	UIDensity                          string `json:"UiDensity"`
 	ThemeID                            string `json:"ThemeId"`
 	AppFontFamily                      string
@@ -716,8 +714,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		AppWidth:                           loaded.AppWidth,
 		MaxResultCount:                     loaded.MaxResultCount,
 		PluginIdleExitSeconds:              loaded.PluginIdleExitSeconds,
-		NodejsStandbyCount:                 loaded.NodejsStandbyCount,
-		PythonStandbyCount:                 loaded.PythonStandbyCount,
+		EnablePluginStandby:                loaded.EnablePluginStandby,
 		UIDensity:                          string(loaded.UIDensity),
 		ThemeID:                            loaded.ThemeID,
 		AppFontFamily:                      loaded.AppFontFamily,
@@ -1463,7 +1460,7 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 		}
 	}
 	switch item.key {
-	case "PluginIdleExitSeconds", "NodejsStandbyCount", "PythonStandbyCount":
+	case "PluginIdleExitSeconds", "EnablePluginStandby":
 		if err != nil {
 			a.runtimeSettings.SetProcessSettingError(item.key, err.Error())
 		} else {
@@ -1702,8 +1699,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 		}
 		return []settingItem{
 			{key: "PluginIdleExitSeconds", title: "Idle exit timeout", description: "Automatically stop idle on-demand plugins after this many seconds (minimum 30).", value: fmt.Sprintf("%d", idleSeconds), text: true},
-			{key: "NodejsStandbyCount", value: strconv.Itoa(data.NodejsStandbyCount), text: true},
-			{key: "PythonStandbyCount", value: strconv.Itoa(data.PythonStandbyCount), text: true},
+			{key: "EnablePluginStandby", value: boolValue(data.EnablePluginStandby), choices: boolChoices},
 		}
 	case "debug":
 		performanceDisabled := !data.ShowPerformanceTail

@@ -23,7 +23,7 @@ type PluginProcessesLabels struct {
 	OnDemand        string
 }
 
-// PluginProcessSetting describes an editable numeric setting shown below the process table.
+// PluginProcessSetting describes a setting shown below the process table.
 type PluginProcessSetting struct {
 	ID          string
 	Title       string
@@ -42,6 +42,8 @@ type PluginProcessSetting struct {
 	OnChanged func(string)
 	OnKey     func(woxui.KeyEvent) bool
 	OnSave    func()
+	Checked   bool
+	OnToggle  func(bool)
 }
 
 // PluginProcessFilterOption describes one filter chip in the Plugin Processes toolbar.
@@ -445,27 +447,33 @@ func pluginProcessStatusColor(statusCode string, theme woxcomponent.ControlTheme
 	}
 }
 
-// pluginProcessSettingRow aligns numeric inputs and displays validation errors under their row.
+// pluginProcessSettingRow aligns the control and displays errors under the row.
 func pluginProcessSettingRow(row PluginProcessSetting, theme woxcomponent.ControlTheme, width float32) woxwidget.Widget {
-	input := woxcomponent.WoxSettingTextField(woxcomponent.TextFieldProps{
-		ID: row.ID + "-input", Label: row.Title, Hint: row.Placeholder, Width: theme.Scaled(96),
-		Value: row.State.Text, Focused: row.Focused, Window: row.Window,
-		Theme: theme, Disabled: row.Disabled, OnChanged: row.OnChanged, OnKey: row.OnKey,
-		OnFocusChange: func(focused bool) {
-			if focused && row.OnFocus != nil {
-				row.OnFocus()
-			}
-			if !focused && row.Focused && row.OnSave != nil {
-				row.OnSave()
-			}
-		},
-	})
-	controls := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		input,
-		woxwidget.Container{Width: theme.Scaled(20), Child: woxwidget.Text{
-			Value: row.Unit, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
-		}},
-	}}
+	var control woxwidget.Widget
+	if row.OnToggle != nil {
+		control = woxwidget.Align{Width: woxcomponent.SettingsSwitchWidth, Height: theme.Scaled(woxcomponent.SettingsControlHeight), Vertical: 0.5, Child: woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
+			ID: row.ID + "-switch", Label: row.Title, Value: row.Checked,
+			Theme: theme, Disabled: row.Disabled, OnChange: row.OnToggle,
+		})}
+	} else {
+		input := woxcomponent.WoxSettingTextField(woxcomponent.TextFieldProps{
+			ID: row.ID + "-input", Label: row.Title, Hint: row.Placeholder, Width: theme.Scaled(96),
+			Value: row.State.Text, Focused: row.Focused, Window: row.Window,
+			Theme: theme, Disabled: row.Disabled, OnChanged: row.OnChanged, OnKey: row.OnKey,
+			OnFocusChange: func(focused bool) {
+				if focused && row.OnFocus != nil {
+					row.OnFocus()
+				}
+				if !focused && row.Focused && row.OnSave != nil {
+					row.OnSave()
+				}
+			},
+		})
+		control = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+			input,
+			woxwidget.Text{Value: row.Unit, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
+		}}
+	}
 	height := woxcomponent.SettingsRowHeight
 	hasError := strings.TrimSpace(row.Error) != ""
 	if hasError {
@@ -474,7 +482,7 @@ func pluginProcessSettingRow(row PluginProcessSetting, theme woxcomponent.Contro
 	}
 	field := woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
 		Label: row.Title, Description: row.Description, Width: width, Height: height, Gap: 28,
-		Padding: woxwidget.Insets{Top: 5}, DescriptionMaxLines: 2, Child: controls, Theme: theme,
+		Padding: woxwidget.Insets{Top: 5}, DescriptionMaxLines: 2, Child: control, Theme: theme,
 	})
 	target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{Width: width, Height: height, Highlighted: row.Highlighted, Child: field, Theme: theme})
 	var content woxwidget.Widget = target

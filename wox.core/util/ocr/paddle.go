@@ -17,6 +17,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"testing"
+	"time"
 	"wox/util/diagnostic"
 
 	"wox/util"
@@ -110,9 +112,13 @@ type PaddleModelManager struct {
 	downloadMu sync.Mutex
 	status     PaddleModelStatus
 
-	engineMu sync.Mutex
-	workflow *paddleocr.Workflow
-	runMu    sync.Mutex
+	engineMu         sync.Mutex
+	workflow         *paddleocr.Workflow
+	helper           *paddleHelperProcess
+	helperTimer      *time.Timer
+	helperGeneration uint64
+	helperInUse      bool
+	runMu            sync.Mutex
 	// Consumers prevent one OCR feature from releasing sessions still selected by another.
 	consumerMu        sync.Mutex
 	workflowConsumers map[string]struct{}
@@ -514,6 +520,13 @@ func writePaddleCharacterDictionary(configPath string, dictionaryPath string) er
 // Recognize runs the selected PP-OCRv6 small model and returns line-level
 // text with the quadrilateral bounds supplied by the detector.
 func (m *PaddleModelManager) Recognize(ctx context.Context, imagePath string) (Result, error) {
+	if testing.Testing() {
+		return m.recognizeDirect(ctx, imagePath)
+	}
+	return m.recognizeViaHelper(ctx, imagePath)
+}
+
+func (m *PaddleModelManager) recognizeDirect(ctx context.Context, imagePath string) (Result, error) {
 	m.runMu.Lock()
 	defer func() {
 		m.runMu.Unlock()
@@ -584,16 +597,31 @@ func (m *PaddleModelManager) releaseWorkflowIfUnused(ctx context.Context) {
 	}
 }
 
-// closeWorkflow waits for active inference before releasing both ONNX sessions.
+// closeWorkflow waits for active inference before releasing both ONNX sessions and any helper.
 func (m *PaddleModelManager) closeWorkflow(ctx context.Context) {
 	m.runMu.Lock()
 	defer m.runMu.Unlock()
+	m.closeDirect(ctx)
+}
+
+func (m *PaddleModelManager) closeDirect(ctx context.Context) {
 	m.engineMu.Lock()
-	defer m.engineMu.Unlock()
-	if m.workflow == nil {
+	staleHelper := m.stopHelperLocked()
+	workflow := m.workflow
+	m.workflow = nil
+	m.workflowMemoryBaseline = 0
+	m.workflowMemoryBaselineValid = false
+	m.workflowMemoryEstimate = 0
+	m.workflowMemoryMeasured = false
+	m.engineMu.Unlock()
+
+	if staleHelper != nil {
+		staleHelper.close()
+	}
+	if workflow == nil {
 		return
 	}
-	closeErr := m.workflow.Close()
+	closeErr := workflow.Close()
 	if closeErr != nil {
 		util.GetLogger().Warn(ctx, "failed to close PaddleOCR workflow: "+diagnostic.ErrorKind(closeErr))
 	} else if ort.IsInitialized() {
@@ -601,11 +629,6 @@ func (m *PaddleModelManager) closeWorkflow(ctx context.Context) {
 			util.GetLogger().Warn(ctx, "failed to release PaddleOCR ONNX Runtime: "+diagnostic.ErrorKind(err))
 		}
 	}
-	m.workflow = nil
-	m.workflowMemoryBaseline = 0
-	m.workflowMemoryBaselineValid = false
-	m.workflowMemoryEstimate = 0
-	m.workflowMemoryMeasured = false
 }
 
 // ensureWorkflow initializes the process-wide PaddleOCR workflow on first use.

@@ -548,20 +548,18 @@ func TestRuntimeProcessRowsJoinMultiplePinReasons(t *testing.T) {
 }
 
 func TestProcessesTabExposesIdleExitAndStandbySettings(t *testing.T) {
-	items := settingItems("processes", settingsData{NodejsStandbyCount: 3, PythonStandbyCount: 0})
-	want := []struct{ key, value string }{
-		{"PluginIdleExitSeconds", "60"},
-		{"NodejsStandbyCount", "3"},
-		{"PythonStandbyCount", "0"},
-	}
-	if len(items) != len(want) {
+	items := settingItems("processes", settingsData{EnablePluginStandby: true})
+	if len(items) != 2 {
 		t.Fatalf("process settings = %+v", items)
 	}
-	for index, field := range want {
-		item := items[index]
-		if item.key != field.key || item.value != field.value || !item.text {
-			t.Errorf("process setting = %+v, want editable %s = %s", item, field.key, field.value)
-		}
+	if idle := items[0]; idle.key != "PluginIdleExitSeconds" || idle.value != "60" || !idle.text {
+		t.Errorf("idle exit setting = %+v", idle)
+	}
+	if standby := items[1]; standby.key != "EnablePluginStandby" || standby.value != "true" || standby.text || len(standby.choices) != 2 {
+		t.Errorf("standby switch = %+v", standby)
+	}
+	if standby := settingItems("processes", settingsData{})[1]; standby.value != "false" {
+		t.Errorf("disabled standby switch = %+v", standby)
 	}
 }
 

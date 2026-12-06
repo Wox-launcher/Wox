@@ -2,12 +2,17 @@ package raycast
 
 import (
 	"encoding/json"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/disintegration/imaging"
+	_ "golang.org/x/image/webp"
 
 	"wox/util/clipboard"
 )
@@ -150,6 +155,13 @@ func localImageHash(path string) string {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > DefaultLimits().MaxImageBytes {
 		return ""
+	}
+	if f, openErr := os.Open(path); openErr == nil {
+		cfg, _, cfgErr := image.DecodeConfig(f)
+		_ = f.Close()
+		if cfgErr == nil && (cfg.Width > 8192 || cfg.Height > 8192) {
+			return ""
+		}
 	}
 	img, err := imaging.Open(path)
 	if err != nil || img.Bounds().Dx() > 8192 || img.Bounds().Dy() > 8192 {

@@ -2165,6 +2165,7 @@ func (m *Manager) ExecuteAction(ctx context.Context, sessionId string, queryId s
 	m.presentation.allowGlobalToolbarForAction(sessionId, queryId, meta.Id)
 	actionCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, resultCache.Query.SessionId), resultCache.Query.Id)
 	actionCache.Action(actionCtx, ActionContext{
+		HostCallbackId: actionCache.HostCallbackId,
 		ResultId:       resultId,
 		ResultActionId: actionId,
 		ContextData:    actionCache.ContextData,
@@ -2202,6 +2203,7 @@ func (m *Manager) SubmitFormAction(ctx context.Context, sessionId string, queryI
 	actionCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, resultCache.Query.SessionId), resultCache.Query.Id)
 	actionCache.OnSubmit(actionCtx, FormActionContext{
 		ActionContext: ActionContext{
+			HostCallbackId: actionCache.HostCallbackId,
 			ResultId:       resultId,
 			ResultActionId: actionId,
 			ContextData:    actionCache.ContextData,

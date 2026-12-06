@@ -1,5 +1,10 @@
 #import <Cocoa/Cocoa.h>
 #import <Foundation/Foundation.h>
+#import <ImageIO/ImageIO.h>
+#import <errno.h>
+#import <fcntl.h>
+#import <limits.h>
+#import <unistd.h>
 
 static NSInteger lastChangeCount = 0;
 
@@ -148,7 +153,10 @@ unsigned char *GetClipboardImage(size_t *length) {
     }
 }
 
-unsigned char *GetClipboardImageSnapshot(size_t *length) {
+unsigned char *GetClipboardImageSnapshot(size_t *length, int *tiff) {
+    if (tiff != NULL) {
+        *tiff = 0;
+    }
     @autoreleasepool {
         @try {
             NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
@@ -156,6 +164,7 @@ unsigned char *GetClipboardImageSnapshot(size_t *length) {
             NSData *imageData = [pasteboard dataForType:NSPasteboardTypePNG];
             if (imageData == nil) {
                 imageData = [pasteboard dataForType:NSPasteboardTypeTIFF];
+                *tiff = imageData != nil;
             }
             if (imageData == nil) {
                 imageData = [pasteboard dataForType:@"public.jpeg"];
@@ -176,6 +185,130 @@ unsigned char *GetClipboardImageSnapshot(size_t *length) {
             return bytes;
         }
         @catch (NSException *exception) {
+            return NULL;
+        }
+    }
+}
+
+// CaptureClipboardImageSnapshot either spills large pasteboard payloads straight to stagePath
+// or returns small payloads in memory, avoiding a Go heap copy for desktop-sized images.
+int CaptureClipboardImageSnapshot(const char *stagePath, size_t spillThreshold, unsigned char **outData, size_t *outLength, int *outTIFF, int *outStaged, int *outWidth, int *outHeight) {
+    if (outData != NULL) *outData = NULL;
+    if (outLength != NULL) *outLength = 0;
+    if (outTIFF != NULL) *outTIFF = 0;
+    if (outStaged != NULL) *outStaged = 0;
+    if (outWidth != NULL) *outWidth = 0;
+    if (outHeight != NULL) *outHeight = 0;
+    @autoreleasepool {
+        @try {
+            NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+            NSData *imageData = [pasteboard dataForType:NSPasteboardTypePNG];
+            int isTIFF = 0;
+            if (imageData == nil) {
+                imageData = [pasteboard dataForType:NSPasteboardTypeTIFF];
+                isTIFF = imageData != nil;
+            }
+            if (imageData == nil) {
+                imageData = [pasteboard dataForType:@"public.jpeg"];
+            }
+            if (imageData == nil) {
+                imageData = [pasteboard dataForType:@"com.compuserve.gif"];
+            }
+            if (imageData == nil || [imageData length] == 0 || [imageData bytes] == NULL) {
+                return 0;
+            }
+            if (isTIFF) {
+                CGImageSourceRef source = CGImageSourceCreateWithData((CFDataRef)imageData, NULL);
+                if (!source) return 0;
+                NSDictionary *properties = (NSDictionary *)CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+                NSInteger w = [properties[(NSString *)kCGImagePropertyPixelWidth] integerValue];
+                NSInteger h = [properties[(NSString *)kCGImagePropertyPixelHeight] integerValue];
+                [properties release];
+                CFRelease(source);
+                if (w <= 0 || w > INT_MAX || h <= 0 || h > INT_MAX) return 0;
+                if (outTIFF != NULL) *outTIFF = 1;
+                if (outWidth != NULL) *outWidth = (int)w;
+                if (outHeight != NULL) *outHeight = (int)h;
+            }
+
+            size_t len = [imageData length];
+            if (stagePath != NULL && len >= spillThreshold) {
+                int fd = open(stagePath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+                if (fd >= 0) {
+                    const unsigned char *ptr = (const unsigned char *)[imageData bytes];
+                    size_t remaining = len;
+                    BOOL writeOK = YES;
+                    while (remaining > 0) {
+                        ssize_t written = write(fd, ptr, remaining);
+                        if (written < 0) {
+                            if (errno == EINTR) continue;
+                            writeOK = NO;
+                            break;
+                        }
+                        ptr += written;
+                        remaining -= (size_t)written;
+                    }
+                    if (close(fd) != 0) {
+                        writeOK = NO;
+                    }
+                    if (writeOK) {
+                        if (outLength != NULL) *outLength = len;
+                        if (outStaged != NULL) *outStaged = 1;
+                        return 1;
+                    }
+                    unlink(stagePath);
+                }
+            }
+
+            unsigned char *bytes = (unsigned char *)malloc(len);
+            if (bytes == NULL) {
+                return 0;
+            }
+            memcpy(bytes, [imageData bytes], len);
+            if (outData != NULL) *outData = bytes;
+            else free(bytes);
+            if (outLength != NULL) *outLength = len;
+            return 1;
+        }
+        @catch (NSException *exception) {
+            return 0;
+        }
+    }
+}
+
+// ImageIO reads the TIFF directory without instantiating a desktop-sized bitmap.
+int GetClipboardSnapshotDimensions(const unsigned char *data, size_t length, int *width, int *height) {
+    @autoreleasepool {
+        NSData *bytes = [NSData dataWithBytesNoCopy:(void *)data length:length freeWhenDone:NO];
+        CGImageSourceRef source = CGImageSourceCreateWithData((CFDataRef)bytes, NULL);
+        if (!source) return 0;
+        NSDictionary *properties = (NSDictionary *)CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+        NSInteger w = [properties[(NSString *)kCGImagePropertyPixelWidth] integerValue];
+        NSInteger h = [properties[(NSString *)kCGImagePropertyPixelHeight] integerValue];
+        [properties release];
+        CFRelease(source);
+        if (w <= 0 || w > INT_MAX || h <= 0 || h > INT_MAX) return 0;
+        *width = (int)w;
+        *height = (int)h;
+        return 1;
+    }
+}
+
+// Use AppKit's existing TIFF-to-PNG conversion on the immutable clipboard snapshot.
+unsigned char *DecodeClipboardSnapshot(const unsigned char *data, size_t length, size_t *outputLength) {
+    @autoreleasepool {
+        NSData *bytes = [NSData dataWithBytesNoCopy:(void *)data length:length freeWhenDone:NO];
+        @try {
+            NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:bytes];
+            NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            if (!png.length) return NULL;
+            unsigned char *out = malloc(png.length);
+            if (out) {
+                memcpy(out, png.bytes, png.length);
+                *outputLength = png.length;
+            }
+            return out;
+        } @catch (NSException *exception) {
             return NULL;
         }
     }

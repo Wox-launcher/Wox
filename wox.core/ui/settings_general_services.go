@@ -96,8 +96,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		AppWidth:                           woxSetting.AppWidth.Get(),
 		MaxResultCount:                     woxSetting.MaxResultCount.Get(),
 		PluginIdleExitSeconds:              setting.NormalizePluginIdleExitSeconds(woxSetting.PluginIdleExitSeconds.Get()),
-		NodejsStandbyCount:                 setting.NormalizePluginStandbyCount(woxSetting.NodejsStandbyCount.Get()),
-		PythonStandbyCount:                 setting.NormalizePluginStandbyCount(woxSetting.PythonStandbyCount.Get()),
+		EnablePluginStandby:                woxSetting.EnablePluginStandby.Get(),
 		UIDensity:                          woxSetting.UiDensity.Get(),
 		ThemeID:                            woxSetting.ThemeId.Get(),
 		AppFontFamily:                      woxSetting.AppFontFamily.Get(),
@@ -349,19 +348,15 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		}
 		// Wake the watchdog so countdowns and idle exits follow the new timeout promptly.
 		plugin.GetPluginManager().CheckHostsAfterWake()
-	case "NodejsStandbyCount", "PythonStandbyCount":
-		count, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil || count != setting.NormalizePluginStandbyCount(count) {
-			return fmt.Errorf(i18n.GetI18nManager().TranslateWox(ctx, "ui_runtime_processes_standby_count_error"), setting.MaxPluginStandbyCount)
-		}
-		target := woxSetting.NodejsStandbyCount
-		if key == "PythonStandbyCount" {
-			target = woxSetting.PythonStandbyCount
-		}
-		if err := target.Set(count); err != nil {
+	case "EnablePluginStandby":
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
 			return err
 		}
-		updatedValue = strconv.Itoa(count)
+		if err := woxSetting.EnablePluginStandby.Set(enabled); err != nil {
+			return err
+		}
+		updatedValue = strconv.FormatBool(enabled)
 		plugin.GetPluginManager().CheckHostsAfterWake()
 	case "UiDensity":
 		density := setting.NormalizeUiDensity(value)

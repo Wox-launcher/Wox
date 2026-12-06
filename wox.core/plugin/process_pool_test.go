@@ -30,71 +30,69 @@ func (h *standbyTestHost) ProcessID() int {
 	return 0
 }
 
-func TestProcessPoolResizesWithoutStoppingDedicatedHosts(t *testing.T) {
+func TestProcessPoolTogglesStandbyWithoutStoppingDedicatedHosts(t *testing.T) {
 	ctx := t.Context()
-	var count, nextPID atomic.Int32
-	count.Store(3)
-	pool := NewProcessPoolWithStandbyLimit(func() Host {
+	var enabled atomic.Bool
+	var nextPID atomic.Int32
+	enabled.Store(true)
+	pool := NewProcessPool(func() Host {
 		return &standbyTestHost{pid: int(nextPID.Add(1))}
-	}, func(context.Context) int { return int(count.Load()) })
+	})
+	pool.standbyEnabled = enabled.Load
 	t.Cleanup(func() { pool.Stop(context.Background()) })
 	dedicated := &dedicatedHost{ProcessPool: pool, id: "one"}
 	t.Cleanup(func() { dedicated.Stop(context.Background()) })
 	lifecycle := &pluginLifecycle{instances: []*Instance{{Host: dedicated}}}
 	now := time.Now()
 	lifecycle.maintainStandby(ctx, pool, true, now)
-	initial := pool.StandbyPIDs()
-	require.Len(t, initial, 3)
+	initial := pool.ProcessID()
+	require.Positive(t, initial)
 
 	require.NoError(t, dedicated.Start(ctx))
-	require.Contains(t, initial, dedicated.ProcessID())
-	require.Eventually(t, func() bool { return len(pool.StandbyPIDs()) == 3 }, time.Second, time.Millisecond)
-	require.NotContains(t, pool.StandbyPIDs(), dedicated.ProcessID())
+	require.Equal(t, initial, dedicated.ProcessID())
+	require.Eventually(t, func() bool { return pool.ProcessID() > 0 }, time.Second, time.Millisecond)
+	require.NotEqual(t, pool.ProcessID(), dedicated.ProcessID())
 
-	count.Store(1)
+	enabled.Store(false)
 	lifecycle.maintainStandby(ctx, pool, false, now)
-	require.Len(t, pool.StandbyPIDs(), 1)
-	require.True(t, dedicated.IsStarted(ctx))
-
-	count.Store(0)
-	lifecycle.maintainStandby(ctx, pool, true, now)
-	require.Empty(t, pool.StandbyPIDs())
+	require.Zero(t, pool.ProcessID())
 	require.True(t, dedicated.IsStarted(ctx))
 	// Install and refresh can still check the runtime without retaining an interpreter.
 	beforeProbe := nextPID.Load()
 	require.NoError(t, pool.Start(ctx))
 	require.Equal(t, beforeProbe+1, nextPID.Load())
-	require.Empty(t, pool.StandbyPIDs())
+	require.Zero(t, pool.ProcessID())
 	dedicated.Stop(ctx)
 	require.NoError(t, dedicated.Start(ctx))
 	require.True(t, dedicated.IsStarted(ctx))
-	require.Empty(t, pool.StandbyPIDs())
+	require.Zero(t, pool.ProcessID())
 
-	count.Store(2)
+	enabled.Store(true)
 	lifecycle.maintainStandby(ctx, pool, true, now)
-	require.Len(t, pool.StandbyPIDs(), 2)
+	require.Positive(t, pool.ProcessID())
 	lifecycle.maintainStandby(ctx, pool, false, now)
 	lifecycle.maintainStandby(ctx, pool, false, now.Add(pluginIdleTimeoutDuration(ctx)))
-	require.Empty(t, pool.StandbyPIDs())
+	require.Zero(t, pool.ProcessID())
 	require.True(t, dedicated.IsStarted(ctx))
 	lifecycle.maintainStandby(ctx, pool, true, now.Add(pluginIdleTimeoutDuration(ctx)))
-	require.Len(t, pool.StandbyPIDs(), 2)
+	require.Positive(t, pool.ProcessID())
 }
 
-func TestProcessPoolDiscardsInFlightStandbyAfterLimitDrops(t *testing.T) {
+func TestProcessPoolDiscardsInFlightStandbyWhenDisabled(t *testing.T) {
 	ctx := t.Context()
-	var count atomic.Int32
-	count.Store(1)
+	var enabled atomic.Bool
+	enabled.Store(true)
 	entered, proceed := make(chan struct{}), make(chan struct{})
-	pool := NewProcessPoolWithStandbyLimit(func() Host {
+	pool := NewProcessPool(func() Host {
 		return &cancellableStartHost{entered: entered, proceed: proceed}
-	}, func(context.Context) int { return int(count.Load()) })
+	})
+	pool.standbyEnabled = enabled.Load
 	done := make(chan error, 1)
 	go func() { done <- pool.warm(ctx, 0, false) }()
 	<-entered
-	count.Store(0)
+	enabled.Store(false)
 	close(proceed)
 	require.NoError(t, <-done)
-	require.Empty(t, pool.standby)
+	require.Nil(t, pool.standby)
 	require.False(t, pool.IsStarted(ctx))
 }

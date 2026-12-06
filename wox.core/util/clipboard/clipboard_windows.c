@@ -397,6 +397,138 @@ int clipboardReadImage(unsigned char **outData, int *outLen, int *outIsPNG, Bitm
     return -6;
 }
 
+static BOOL writeClipboardBufferToFile(const wchar_t *path, const void *src, SIZE_T size) {
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        return FALSE;
+    }
+    unsigned char chunk[65536];
+    SIZE_T offset = 0;
+    BOOL ok = TRUE;
+    while (offset < size) {
+        SIZE_T n = size - offset;
+        if (n > sizeof(chunk)) {
+            n = sizeof(chunk);
+        }
+        if (!copyReadableMemory(chunk, (const unsigned char *)src + offset, n)) {
+            ok = FALSE;
+            break;
+        }
+        DWORD written = 0;
+        if (!WriteFile(file, chunk, (DWORD)n, &written, NULL) || written != (DWORD)n) {
+            ok = FALSE;
+            break;
+        }
+        offset += n;
+    }
+    CloseHandle(file);
+    if (!ok) {
+        DeleteFileW(path);
+    }
+    return ok;
+}
+
+static int readClipboardFormatSnapshot(UINT format, int isPNG, const wchar_t *stagePath, int spillThreshold, unsigned char **outData, int *outLen, int *outIsPNG, int *outStaged, BitmapInfo *outInfo) {
+    HANDLE hMem = GetClipboardData(format);
+    if (hMem == NULL) {
+        return -3;
+    }
+    SIZE_T size = GlobalSize(hMem);
+    if (size == 0 || size > 128 * 1024 * 1024) {
+        return -4;
+    }
+    void *pMem = GlobalLock(hMem);
+    if (pMem == NULL) {
+        return -5;
+    }
+
+    if (!isPNG && size >= sizeof(BITMAPINFOHEADER)) {
+        BITMAPINFOHEADER hdr;
+        if (!copyReadableMemory(&hdr, pMem, sizeof(BITMAPINFOHEADER))) {
+            GlobalUnlock(hMem);
+            return -8;
+        }
+        outInfo->headerSize = (int)hdr.biSize;
+        outInfo->width = (int)hdr.biWidth;
+        outInfo->height = (int)hdr.biHeight;
+        outInfo->bitCount = (int)hdr.biBitCount;
+        outInfo->compression = (int)hdr.biCompression;
+        outInfo->sizeImage = (int)hdr.biSizeImage;
+        outInfo->clrUsed = (int)hdr.biClrUsed;
+    }
+
+    if (stagePath != NULL && size >= (SIZE_T)spillThreshold) {
+        BOOL stagedOK = writeClipboardBufferToFile(stagePath, pMem, size);
+        GlobalUnlock(hMem);
+        if (!stagedOK) {
+            return -8;
+        }
+        *outStaged = 1;
+        *outLen = (int)size;
+        *outIsPNG = isPNG;
+        return 0;
+    }
+
+    unsigned char *buf = (unsigned char *)malloc(size);
+    if (buf == NULL) {
+        GlobalUnlock(hMem);
+        return -7;
+    }
+    if (!copyReadableMemory(buf, pMem, size)) {
+        free(buf);
+        GlobalUnlock(hMem);
+        return -8;
+    }
+    GlobalUnlock(hMem);
+    *outData = buf;
+    *outLen = (int)size;
+    *outIsPNG = isPNG;
+    return 0;
+}
+
+// clipboardReadImageSnapshot spills large PNG/DIB clipboard images directly to stagePath without a Go heap copy.
+int clipboardReadImageSnapshot(const wchar_t *stagePath, int spillThreshold, unsigned char **outData, int *outLen, int *outIsPNG, int *outStaged, BitmapInfo *outInfo) {
+    *outData = NULL;
+    *outLen = 0;
+    *outIsPNG = 0;
+    *outStaged = 0;
+    memset(outInfo, 0, sizeof(BitmapInfo));
+
+    UINT pngFmt = getPNGFormat();
+    int hasPNG = (pngFmt != 0 && IsClipboardFormatAvailable(pngFmt));
+    int hasDIB = IsClipboardFormatAvailable(CF_DIB);
+    int hasDIBV5 = IsClipboardFormatAvailable(CF_DIBV5);
+
+    if (!hasPNG && !hasDIB && !hasDIBV5) {
+        return -1;
+    }
+    if (!openClipboardRetry(NULL)) {
+        return -2;
+    }
+
+    int rc = -6;
+    if (hasPNG) {
+        rc = readClipboardFormatSnapshot(pngFmt, 1, stagePath, spillThreshold, outData, outLen, outIsPNG, outStaged, outInfo);
+        if (rc == 0) {
+            closeClipboardAndReleaseCache();
+            return 0;
+        }
+    }
+    if (hasDIB) {
+        rc = readClipboardFormatSnapshot(CF_DIB, 0, stagePath, spillThreshold, outData, outLen, outIsPNG, outStaged, outInfo);
+        closeClipboardAndReleaseCache();
+        return rc;
+    }
+    if (hasDIBV5) {
+        rc = readClipboardFormatSnapshot(CF_DIBV5, 0, stagePath, spillThreshold, outData, outLen, outIsPNG, outStaged, outInfo);
+        closeClipboardAndReleaseCache();
+        return rc;
+    }
+
+    closeClipboardAndReleaseCache();
+    return rc;
+}
+
 // clipboardWriteText writes CF_UNICODETEXT to the clipboard.
 // text must be a null-terminated wide string, textLen is the number of characters (not including null).
 // Returns 0 on success, negative on error.

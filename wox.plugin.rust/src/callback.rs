@@ -5,12 +5,14 @@ use crate::types::{
     ResultFormActionContext, WindowEvent, WoxViewPreviewEvent,
 };
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-pub type ActionHandler = Box<dyn Fn(&Context, &WoxApi, ActionContext) + Send + Sync>;
+type ActionFn = dyn Fn(&Context, &WoxApi, ActionContext) + Send + Sync;
+pub type ActionHandler = Box<ActionFn>;
 /// Returns true to ask Core for another cooperative step after the download has completed.
 pub type DownloadProgressHandler = Box<dyn Fn(&Context, &WoxApi, DownloadStatus) -> bool + Send + Sync>;
-pub type FormActionHandler = Box<dyn Fn(&Context, &WoxApi, FormActionContext) + Send + Sync>;
+type FormActionFn = dyn Fn(&Context, &WoxApi, FormActionContext) + Send + Sync;
+pub type FormActionHandler = Box<FormActionFn>;
 pub type HotkeyHandler = Box<dyn Fn(&Context, &WoxApi, HotkeyEvent) + Send + Sync>;
 pub type UnloadHandler = Box<dyn Fn(&Context, &WoxApi) + Send + Sync>;
 pub type SettingChangedHandler = Box<dyn Fn(&Context, &WoxApi, String, String) + Send + Sync>;
@@ -33,10 +35,18 @@ pub type AudioEventHandler = Box<dyn Fn(&Context, &WoxApi, AudioEvent) + Send + 
 
 const MAX_RETAINED_QUERIES_PER_SESSION: usize = 32;
 
+// Key by the private binding. Only legacy dispatch needs to search by public action ID.
+struct BoundAction<F: ?Sized> {
+    public_id: String,
+    handler: Arc<F>,
+}
+
+type ActionBindings<F> = HashMap<String, BoundAction<F>>;
+
 #[derive(Default)]
 struct QueryCallbacks {
-    actions: HashMap<String, ActionHandler>,
-    form_actions: HashMap<String, FormActionHandler>,
+    actions: ActionBindings<ActionFn>,
+    form_actions: ActionBindings<FormActionFn>,
 }
 
 #[derive(Default)]
@@ -74,41 +84,71 @@ pub fn next_callback_id(prefix: &str) -> String {
     })
 }
 
-pub fn register_action(session_id: &str, query_id: &str, action_id: String, handler: ActionHandler) {
+// Keep both action kinds in the same query lifetime, including legacy unscoped callers.
+fn with_query_callbacks(
+    session_id: &str,
+    query_id: &str,
+    register: impl FnOnce(&mut QueryCallbacks),
+) {
     with_registry(|reg| {
-        let queue = reg.sessions.entry(session_id.to_string()).or_default();
+        let queue = reg.sessions.entry(session_id.to_owned()).or_default();
         if let Some((_, entry)) = queue.iter_mut().find(|(qid, _)| qid == query_id) {
-            entry.actions.insert(action_id, handler);
+            register(entry);
             return;
         }
         if queue.len() >= MAX_RETAINED_QUERIES_PER_SESSION {
             queue.pop_front();
         }
         let mut entry = QueryCallbacks::default();
-        entry.actions.insert(action_id, handler);
-        queue.push_back((query_id.to_string(), entry));
+        register(&mut entry);
+        queue.push_back((query_id.to_owned(), entry));
     });
 }
 
-pub fn register_form_action(
-    session_id: &str,
-    query_id: &str,
-    action_id: String,
+pub(crate) fn bind_action(
+    session: &str,
+    query: &str,
+    id: String,
+    binding: String,
+    handler: ActionHandler,
+) {
+    with_query_callbacks(session, query, |entry| {
+        entry.actions.insert(
+            binding,
+            BoundAction {
+                public_id: id,
+                handler: handler.into(),
+            },
+        );
+    });
+}
+
+pub fn register_action(session: &str, query: &str, id: String, handler: ActionHandler) {
+    let binding = format!("public:{id}");
+    bind_action(session, query, id, binding, handler);
+}
+
+pub(crate) fn bind_form_action(
+    session: &str,
+    query: &str,
+    id: String,
+    binding: String,
     handler: FormActionHandler,
 ) {
-    with_registry(|reg| {
-        let queue = reg.sessions.entry(session_id.to_string()).or_default();
-        if let Some((_, entry)) = queue.iter_mut().find(|(qid, _)| qid == query_id) {
-            entry.form_actions.insert(action_id, handler);
-            return;
-        }
-        if queue.len() >= MAX_RETAINED_QUERIES_PER_SESSION {
-            queue.pop_front();
-        }
-        let mut entry = QueryCallbacks::default();
-        entry.form_actions.insert(action_id, handler);
-        queue.push_back((query_id.to_string(), entry));
+    with_query_callbacks(session, query, |entry| {
+        entry.form_actions.insert(
+            binding,
+            BoundAction {
+                public_id: id,
+                handler: handler.into(),
+            },
+        );
     });
+}
+
+pub fn register_form_action(session: &str, query: &str, id: String, handler: FormActionHandler) {
+    let binding = format!("public:{id}");
+    bind_form_action(session, query, id, binding, handler);
 }
 
 pub fn release_query_results(session_id: &str, query_id: &str) {
@@ -122,60 +162,85 @@ pub fn release_query_results(session_id: &str, query_id: &str) {
     });
 }
 
-pub fn invoke_action(ctx: &Context, api: &WoxApi, action_id: &str, act_ctx: ActionContext) -> bool {
-    // Take or look up across sessions; scoped query_id is preferred when present.
-    let handler = with_registry(|reg| {
-        for queue in reg.sessions.values_mut() {
-            if !ctx.query_id.is_empty() {
-                if let Some((_, entry)) = queue.iter_mut().find(|(qid, _)| qid == &ctx.query_id) {
-                    if let Some(h) = entry.actions.remove(action_id) {
-                        return Some((ctx.session_id.clone(), ctx.query_id.clone(), h));
-                    }
-                }
+// Older hosts omit the binding or scope. Dispatch only when the supplied fields identify one handler.
+fn find_action<F: ?Sized>(
+    ctx: &Context,
+    id: &str,
+    binding: &str,
+    bindings: fn(&QueryCallbacks) -> &ActionBindings<F>,
+) -> Option<Arc<F>> {
+    with_registry(|reg| {
+        let mut found = None;
+        for (session, queue) in &reg.sessions {
+            if !ctx.session_id.is_empty() && session != &ctx.session_id {
+                continue;
             }
-            for (qid, entry) in queue.iter_mut().rev() {
-                if let Some(h) = entry.actions.remove(action_id) {
-                    return Some((ctx.session_id.clone(), qid.clone(), h));
+            for (query, entry) in queue {
+                if !ctx.query_id.is_empty() && query != &ctx.query_id {
+                    continue;
+                }
+                let actions = bindings(entry);
+                let matched = if binding.is_empty() {
+                    let mut candidates = actions.values().filter(|a| a.public_id == id);
+                    let first = candidates.next();
+                    if candidates.next().is_some() {
+                        return None;
+                    }
+                    first
+                } else {
+                    actions.get(binding).filter(|a| a.public_id == id)
+                };
+                if let Some(action) = matched {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(Arc::clone(&action.handler));
                 }
             }
         }
-        None
-    });
+        found
+    })
+}
 
-    if let Some((sid, qid, h)) = handler {
-        h(ctx, api, act_ctx);
-        // Re-insert so the user can invoke the same action multiple times while the result lives.
-        register_action(&sid, &qid, action_id.to_string(), h);
-        true
-    } else {
-        false
-    }
+pub(crate) fn invoke_bound_action(
+    ctx: &Context,
+    api: &WoxApi,
+    id: &str,
+    binding: &str,
+    action: ActionContext,
+) -> bool {
+    let Some(handler) = find_action(ctx, id, binding, |entry| &entry.actions) else {
+        return false;
+    };
+    handler(ctx, api, action);
+    true
+}
+
+pub fn invoke_action(ctx: &Context, api: &WoxApi, id: &str, action: ActionContext) -> bool {
+    invoke_bound_action(ctx, api, id, "", action)
+}
+
+pub(crate) fn invoke_bound_form_action(
+    ctx: &Context,
+    api: &WoxApi,
+    id: &str,
+    binding: &str,
+    action: FormActionContext,
+) -> bool {
+    let Some(handler) = find_action(ctx, id, binding, |entry| &entry.form_actions) else {
+        return false;
+    };
+    handler(ctx, api, action);
+    true
 }
 
 pub fn invoke_form_action(
     ctx: &Context,
     api: &WoxApi,
-    action_id: &str,
-    act_ctx: FormActionContext,
+    id: &str,
+    action: FormActionContext,
 ) -> bool {
-    let handler = with_registry(|reg| {
-        for queue in reg.sessions.values_mut() {
-            for (qid, entry) in queue.iter_mut().rev() {
-                if let Some(h) = entry.form_actions.remove(action_id) {
-                    return Some((ctx.session_id.clone(), qid.clone(), h));
-                }
-            }
-        }
-        None
-    });
-
-    if let Some((sid, qid, h)) = handler {
-        h(ctx, api, act_ctx);
-        register_form_action(&sid, &qid, action_id.to_string(), h);
-        true
-    } else {
-        false
-    }
+    invoke_bound_form_action(ctx, api, id, "", action)
 }
 
 pub fn register_hotkey(id: String, handler: HotkeyHandler) {

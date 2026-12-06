@@ -83,6 +83,7 @@ func (state *screenshotEditorOverlayState) stopWindowBackgroundPreparation() {
 }
 
 func (state *screenshotEditorOverlayState) cancelWindowBackgroundPreparationLocked() {
+	state.backgroundDone = nil
 	if state.backgroundCancel != nil {
 		state.backgroundCancel()
 		state.backgroundCancel = nil
@@ -110,6 +111,9 @@ func (state *screenshotEditorOverlayState) toggleWindowBackground() {
 		return
 	}
 	state.showBackground = !state.showBackground
+	if state.showBackground {
+		state.backgroundPreviewOnly = false
+	}
 	state.backgroundFailed = false
 	prepare := state.showBackground && (state.backgroundSource == nil || state.backgroundPreview == nil) && !state.backgroundLoading
 	state.mu.Unlock()
@@ -119,7 +123,7 @@ func (state *screenshotEditorOverlayState) toggleWindowBackground() {
 	state.invalidate()
 }
 
-// prepareWindowBackground loads and composes the wallpaper lazily when requested by the user.
+// prepareWindowBackground builds one preview per selection without changing the user's toggle.
 func (state *screenshotEditorOverlayState) prepareWindowBackground() {
 	state.mu.Lock()
 	source := state.backgroundCaptureSourceLocked()
@@ -147,8 +151,8 @@ func (state *screenshotEditorOverlayState) prepareWindowBackground() {
 	state.backgroundCancel = cancel
 	state.backgroundWorkers.Add(1)
 	state.backgroundLoading, state.backgroundDone = true, done
+	state.backgroundPreviewOnly = !state.showBackground
 	state.mu.Unlock()
-	state.invalidate()
 	go func() {
 		defer state.backgroundWorkers.Done()
 		defer close(done)
@@ -177,7 +181,7 @@ func (state *screenshotEditorOverlayState) prepareWindowBackground() {
 			if err == nil {
 				if background == nil {
 					padding := screenshotWindowBackgroundPadding(source.Bounds(), selection, frame, scale)
-					background = fitScreenshotWallpaper(pixels, clip.Size().Add(padding.Mul(2)))
+					background = fitScreenshotWallpaper(ctx, pixels, clip.Size().Add(padding.Mul(2)))
 					if ctx.Err() != nil {
 						return
 					}
@@ -187,6 +191,8 @@ func (state *screenshotEditorOverlayState) prepareWindowBackground() {
 		}
 		state.mu.Lock()
 		current = ctx.Err() == nil && !state.backgroundClosed && generation == state.windowCaptureGeneration && state.hasSelection && state.selection == selection
+		redraw := current && state.showBackground
+		releaseWallpaper := current && wallpaper != nil && (err != nil || !state.preloadBackground)
 		if current {
 			state.backgroundLoading = false
 			state.backgroundFailed = err != nil && state.showBackground
@@ -196,19 +202,23 @@ func (state *screenshotEditorOverlayState) prepareWindowBackground() {
 			if err == nil {
 				state.backgroundSource, state.backgroundPreview = background, preview
 			}
-			// Keep only the fitted canvas, and allow a failed decode to be retried on the next click.
-			state.backgroundWallpaper = nil
+			if releaseWallpaper {
+				// The capture helper reuses decoded pixels when the selection changes. Failed loads can retry.
+				state.backgroundWallpaper = nil
+			}
 		}
 		state.mu.Unlock()
-		if current && wallpaper != nil {
+		if releaseWallpaper {
 			wallpaper.close()
 			pixels = nil
-			scheduleScreenshotMemoryRelease()
+			if !state.preloadBackground {
+				scheduleScreenshotMemoryRelease()
+			}
 		}
-		if err != nil && !errors.Is(err, context.Canceled) {
+		if redraw && err != nil && !errors.Is(err, context.Canceled) {
 			util.GetLogger().Warn(context.Background(), "screenshot wallpaper: "+diagnostic.ErrorKind(err))
 		}
-		if current {
+		if redraw {
 			state.invalidate()
 		}
 	}()
@@ -284,7 +294,7 @@ func screenshotWindowBackgroundPadding(bounds image.Rectangle, selection Rect, f
 }
 
 // fitScreenshotWallpaper fills the output canvas without distorting the desktop image's aspect ratio.
-func fitScreenshotWallpaper(pixels image.Image, size image.Point) *image.RGBA {
+func fitScreenshotWallpaper(ctx context.Context, pixels image.Image, size image.Point) *image.RGBA {
 	result := image.NewRGBA(image.Rectangle{Max: size})
 	draw.Draw(result, result.Bounds(), image.NewUniform(color.RGBA{R: 24, G: 29, B: 38, A: 255}), image.Point{}, draw.Src)
 	if pixels == nil || pixels.Bounds().Empty() || size.X <= 0 || size.Y <= 0 {
@@ -303,7 +313,7 @@ func fitScreenshotWallpaper(pixels image.Image, size image.Point) *image.RGBA {
 	x0 := srcBounds.Min.X + (srcW-cropW)/2
 	y0 := srcBounds.Min.Y + (srcH-cropH)/2
 	cropRect := image.Rect(x0, y0, x0+cropW, y0+cropH)
-	scaleImageCatmullRom(result, pixels, cropRect, true)
+	scaleImageCatmullRom(ctx, result, pixels, cropRect, true)
 	return result
 }
 
@@ -418,7 +428,7 @@ func clampScaledByte(value float32, limit uint8) uint8 {
 
 // scaleImageCatmullRom resamples srcRect into dst using a rolling-row ring buffer so large
 // wallpapers never allocate a full dstW*srcH float64 intermediate slice.
-func scaleImageCatmullRom(dst *image.RGBA, src image.Image, srcRect image.Rectangle, over bool) {
+func scaleImageCatmullRom(ctx context.Context, dst *image.RGBA, src image.Image, srcRect image.Rectangle, over bool) {
 	if dst == nil || dst.Bounds().Empty() || src == nil {
 		return
 	}
@@ -446,6 +456,10 @@ func scaleImageCatmullRom(dst *image.RGBA, src image.Image, srcRect image.Rectan
 	}
 
 	for dy := 0; dy < dstH; dy++ {
+		// A plain export or a new selection can abandon a speculative high-DPI preview mid-resize.
+		if ctx.Err() != nil {
+			return
+		}
 		yr := yDistrib[dy]
 		for sy := yr.start; sy < yr.end; sy++ {
 			slot := sy % maxWindow

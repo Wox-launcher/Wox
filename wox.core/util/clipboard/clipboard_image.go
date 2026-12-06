@@ -51,6 +51,25 @@ func PrepareImageFile(path string) (*PreparedImage, error) {
 	return prepareImagePayload(payload)
 }
 
+// PrepareEncodedPNGFile retains a worker-produced PNG for a native delayed-rendering provider.
+func PrepareEncodedPNGFile(path string) (*PreparedImage, error) {
+	if !clipboardUsesEncodedPNG {
+		return PrepareImageFile(path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	config, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if config.Width <= 0 || config.Height <= 0 || config.Width > 16384 || config.Height > 16384 {
+		return nil, fmt.Errorf("clipboard image dimensions are invalid: %dx%d", config.Width, config.Height)
+	}
+	return prepareImagePayload(&clipboardImage{width: config.Width, height: config.Height, png: data})
+}
+
 // prepareImagePayload creates native formats before UI-thread dispatch or clipboard locking.
 func prepareImagePayload(payload *clipboardImage) (*PreparedImage, error) {
 	if payload == nil {

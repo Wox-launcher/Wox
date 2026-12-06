@@ -25,6 +25,17 @@ func SetThemeProvider(provider func() common.Theme) {
 	themeMu.Unlock()
 }
 
+// CurrentTheme snapshots the active theme so short-lived helpers can style overlays consistently.
+func CurrentTheme() common.Theme {
+	themeMu.Lock()
+	provider := themeProvider
+	themeMu.Unlock()
+	if provider == nil {
+		return common.Theme{}
+	}
+	return provider()
+}
+
 // ThemeChrome is the window wash and readable text color shared by overlays.
 type ThemeChrome struct {
 	Background woxui.Color

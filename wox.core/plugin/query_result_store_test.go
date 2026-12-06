@@ -64,6 +64,26 @@ func newTestManagerWithCachedResult(query Query, result QueryResult) (*Manager, 
 	return manager, pluginInstance
 }
 
+// Exercise the launcher dispatch path with distinct host bindings and stable public action IDs.
+func TestCachedActionsForwardHostCallbackID(t *testing.T) {
+	query := Query{Id: "query", SessionId: "session"}
+	called := []string{}
+	record := func(_ context.Context, action ActionContext) {
+		called = append(called, action.ResultId+"/"+action.ResultActionId+"/"+action.HostCallbackId)
+		action.ReportDispatchError(context.Canceled)
+	}
+	manager, _ := newTestManagerWithCachedResult(query, QueryResult{
+		Id: "row", Actions: []QueryResultAction{
+			{Id: "open", HostCallbackId: "cb1", Action: record},
+			{Id: "edit", HostCallbackId: "cb2", Type: QueryResultActionTypeForm, OnSubmit: func(ctx context.Context, form FormActionContext) { record(ctx, form.ActionContext) }},
+		},
+	})
+	manager.presentation = newPluginPresentation(nil, nil)
+	require.ErrorIs(t, manager.ExecuteAction(t.Context(), "session", "query", "row", "open"), context.Canceled)
+	require.ErrorIs(t, manager.SubmitFormAction(t.Context(), "session", "query", "row", "edit", nil), context.Canceled)
+	require.Equal(t, []string{"row/open/cb1", "row/edit/cb2"}, called)
+}
+
 func TestGetUpdatableResultKeepsExplicitQueryScope(t *testing.T) {
 	oldQuery := Query{Id: "old", SessionId: "session"}
 	manager, instance := newTestManagerWithCachedResult(oldQuery, QueryResult{Id: "row", Title: "old title"})

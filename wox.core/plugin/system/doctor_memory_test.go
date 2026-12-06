@@ -534,9 +534,7 @@ func TestIsolatedPluginMemoryOwners(t *testing.T) {
 	other := owner
 	other.id = "two"
 	standby := memoryProcessOwner{kind: memoryOwnerStandby, id: "nodejs", label: "Node.js · Standby", processID: 900001}
-	secondStandby := standby
-	secondStandby.processID++
-	if owner.resultID() == other.resultID() || owner.title(ctx) != "Same" || standby.title(ctx) != standby.label || standby.resultID() == secondStandby.resultID() {
+	if owner.resultID() == other.resultID() || owner.title(ctx) != "Same" || standby.title(ctx) != standby.label || standby.resultID() != "memory.standby.nodejs" {
 		t.Fatal("incorrect process identity")
 	}
 	owner.members = []processmemory.DescendantProcess{{ProcessID: os.Getpid(), ParentProcessID: 1, Name: "orphan"}}

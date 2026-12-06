@@ -16,13 +16,7 @@ import (
 const (
 	DefaultPluginIdleExitSeconds = 60
 	MinPluginIdleExitSeconds     = 30
-	DefaultPluginStandbyCount    = 1
-	MaxPluginStandbyCount        = 8
 )
-
-func NormalizePluginStandbyCount(count int) int {
-	return min(max(count, 0), MaxPluginStandbyCount)
-}
 
 // NormalizePluginIdleExitSeconds keeps the idle-exit timeout at or above the supported minimum.
 func NormalizePluginIdleExitSeconds(seconds int) int {
@@ -96,8 +90,7 @@ type WoxSetting struct {
 	MaxResultCount *WoxSettingValue[int]
 	// PluginIdleExitSeconds is how long an on-demand plugin process may sit idle before Wox stops it.
 	PluginIdleExitSeconds *WoxSettingValue[int]
-	NodejsStandbyCount    *WoxSettingValue[int]
-	PythonStandbyCount    *WoxSettingValue[int]
+	EnablePluginStandby   *WoxSettingValue[bool]
 	// UiDensity keeps launcher, chat, and text-overlay sizing in one user preference.
 	// The setting is stored as an enum instead of individual dimensions so Go
 	// window estimates and UI rendering can derive the same compact,
@@ -533,8 +526,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		AppWidth:                           NewWoxSettingValue(store, "AppWidth", 750),
 		MaxResultCount:                     NewWoxSettingValue(store, "MaxResultCount", 8),
 		PluginIdleExitSeconds:              NewWoxSettingValue(store, "PluginIdleExitSeconds", DefaultPluginIdleExitSeconds),
-		NodejsStandbyCount:                 NewLocalWoxSettingValue(store, "NodejsStandbyCount", DefaultPluginStandbyCount),
-		PythonStandbyCount:                 NewLocalWoxSettingValue(store, "PythonStandbyCount", DefaultPluginStandbyCount),
+		EnablePluginStandby:                NewLocalWoxSettingValue(store, "EnablePluginStandby", true),
 		UiDensity:                          NewWoxSettingValueWithValidator(store, "UiDensity", UiDensityNormal, IsValidUiDensity),
 		ThemeId:                            NewWoxSettingValue(store, "ThemeId", DefaultThemeId),
 		AppFontFamily:                      NewPlatformValue(store, "AppFontFamily", "", "", ""),

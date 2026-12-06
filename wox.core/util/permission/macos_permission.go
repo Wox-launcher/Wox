@@ -2,11 +2,8 @@ package permission
 
 import (
 	"context"
-	"os"
 	"runtime"
 )
-
-const macOSPermissionProbeEnvironment = "WOX_MACOS_PERMISSION_PROBE"
 
 var probeMacOSPermissionStatusPlatform = func(ctx context.Context) (MacOSPermissionStatus, error) {
 	return GetMacOSPermissionStatusDirect(ctx), nil
@@ -64,11 +61,6 @@ func GetMacOSPermissionStatusDirect(ctx context.Context) MacOSPermissionStatus {
 // ProbeMacOSPermissionStatus reads permission state through the platform probe so cached process state cannot hide a newly granted permission.
 func ProbeMacOSPermissionStatus(ctx context.Context) (MacOSPermissionStatus, error) {
 	return probeMacOSPermissionStatusPlatform(ctx)
-}
-
-// IsMacOSPermissionProbeProcess identifies the short-lived permission probe before normal Wox startup begins.
-func IsMacOSPermissionProbeProcess() bool {
-	return runtime.GOOS == "darwin" && os.Getenv(macOSPermissionProbeEnvironment) == "1"
 }
 
 // IsValidMacOSPermissionType rejects unknown values before they reach the native permission bridge.

@@ -26,7 +26,8 @@ type githubHTTPCall struct {
 
 type githubBridgeAPI struct {
 	*plugin.APIImpl
-	t *testing.T
+	inst *plugin.Instance
+	t    *testing.T
 
 	mu             sync.Mutex
 	settings       map[string]string
@@ -41,9 +42,10 @@ type githubBridgeAPI struct {
 	unloadHandler  func(context.Context)
 }
 
-func newGithubBridgeAPI(t *testing.T, impl *plugin.APIImpl) *githubBridgeAPI {
+func newGithubBridgeAPI(t *testing.T, inst *plugin.Instance, impl *plugin.APIImpl) *githubBridgeAPI {
 	return &githubBridgeAPI{
 		APIImpl:  impl,
+		inst:     inst,
 		t:        t,
 		settings: make(map[string]string),
 	}
@@ -75,6 +77,9 @@ func (a *githubBridgeAPI) SetSetting(_ context.Context, opt plugin.SetSettingOpt
 }
 
 func (a *githubBridgeAPI) OpenURL(_ context.Context, opt plugin.OpenURLOption) plugin.OpenURLResult {
+	if !a.inst.HasCapability(plugin.PluginCapabilityOpenURL) {
+		return plugin.OpenURLResult{ErrMsg: "permission denied: open_url capability not declared"}
+	}
 	a.mu.Lock()
 	a.openURLs = append(a.openURLs, opt.URL)
 	a.mu.Unlock()
@@ -82,6 +87,9 @@ func (a *githubBridgeAPI) OpenURL(_ context.Context, opt plugin.OpenURLOption) p
 }
 
 func (a *githubBridgeAPI) Copy(_ context.Context, params plugin.CopyParams) {
+	if !a.inst.HasCapability(plugin.PluginCapabilityClipboardWrite) {
+		return
+	}
 	a.mu.Lock()
 	a.copiedTexts = append(a.copiedTexts, params.Text)
 	a.mu.Unlock()
@@ -381,7 +389,7 @@ func TestWasmGithubEndToEnd(t *testing.T) {
 
 	ctx := context.Background()
 	inst := &plugin.Instance{Metadata: meta}
-	bridge := newGithubBridgeAPI(t, plugin.NewAPI(inst).(*plugin.APIImpl))
+	bridge := newGithubBridgeAPI(t, inst, plugin.NewAPI(inst).(*plugin.APIImpl))
 
 	host := newWasmHost()
 	require.NoError(t, host.Start(ctx))

@@ -89,6 +89,27 @@ func init() {
 }
 
 func platformRun(start func() error) error {
+	return runDarwin(start, 0)
+}
+
+// RunTask services AppKit on the main thread while a worker owns the lifetime of the loop.
+func RunTask(task func() error) error {
+	done := make(chan error, 1)
+	err := runDarwin(func() error {
+		go func() {
+			done <- task()
+			C.wox_darwin_stop_run_loop()
+		}()
+		return nil
+	}, 1)
+	if err != nil {
+		return err
+	}
+	return <-done
+}
+
+// Both loop lifetimes use the same AppKit application and main-thread dispatcher.
+func runDarwin(start func() error, taskOwned C.int32_t) error {
 	state := &darwinRunState{start: start, accepting: true}
 	darwinRuntime.Lock()
 	if darwinRuntime.current != nil {
@@ -104,7 +125,7 @@ func platformRun(start func() error) error {
 	}()
 
 	handle := cgo.NewHandle(state)
-	result := C.wox_darwin_run(C.uintptr_t(handle))
+	result := C.wox_darwin_run(C.uintptr_t(handle), taskOwned)
 	handle.Delete()
 
 	if state.err != nil {

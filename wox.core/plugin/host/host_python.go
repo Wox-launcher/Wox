@@ -23,9 +23,7 @@ import (
 const pythonInstallUrl = "https://www.python.org/downloads/"
 
 func init() {
-	plugin.AllHosts = append(plugin.AllHosts, plugin.NewProcessPoolWithStandbyLimit(newPythonHost, func(ctx context.Context) int {
-		return setting.GetSettingManager().GetWoxSetting(ctx).PythonStandbyCount.Get()
-	}))
+	plugin.AllHosts = append(plugin.AllHosts, plugin.NewProcessPool(newPythonHost))
 	plugin.ResolvePythonPath = (&PythonHost{}).resolvePythonPath
 }
 

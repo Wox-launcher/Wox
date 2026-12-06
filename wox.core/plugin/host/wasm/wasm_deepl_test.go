@@ -18,6 +18,7 @@ import (
 // deeplBridgeAPI replaces the network, clipboard and result UI so the plugin can run offline.
 type deeplBridgeAPI struct {
 	*plugin.APIImpl
+	inst     *plugin.Instance
 	t        *testing.T
 	mu       sync.Mutex
 	settings map[string]string
@@ -37,6 +38,9 @@ func (a *deeplBridgeAPI) GetSetting(_ context.Context, key string) string {
 	return a.settings[key]
 }
 func (a *deeplBridgeAPI) Copy(_ context.Context, params plugin.CopyParams) {
+	if !a.inst.HasCapability(plugin.PluginCapabilityClipboardWrite) {
+		return
+	}
 	a.mu.Lock()
 	a.copied = append(a.copied, params.Text)
 	a.mu.Unlock()
@@ -106,6 +110,7 @@ func TestWasmDeepLPluginIntegration(t *testing.T) {
 	inst := &plugin.Instance{Metadata: metadata, PluginDirectory: pluginDir}
 	bridge := &deeplBridgeAPI{
 		APIImpl:  plugin.NewAPI(inst).(*plugin.APIImpl),
+		inst:     inst,
 		t:        t,
 		settings: map[string]string{},
 	}

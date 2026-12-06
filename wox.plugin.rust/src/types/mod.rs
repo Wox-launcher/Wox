@@ -421,6 +421,10 @@ impl QueryResultTail {
 #[serde(default, rename_all = "PascalCase")]
 pub struct QueryResultAction {
     pub id: String,
+    /// Opaque SDK binding echoed by Core when this result's action is dispatched.
+    #[doc(hidden)]
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub host_callback_id: String,
     #[serde(rename = "Type")]
     pub action_type: QueryResultActionType,
     pub name: String,

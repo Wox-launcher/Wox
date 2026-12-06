@@ -46,8 +46,8 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 		"ui_plugin_privacy_network":                         "Network access",
 		"ui_plugin_privacy_network_desc":                    "Allowed to send HTTP requests through Wox only to:",
 		"ui_plugin_privacy_network_none_desc":               "No network access",
-		"ui_plugin_privacy_capability_clipboard":            "Clipboard",
-		"ui_plugin_privacy_capability_clipboard_desc":       "Writes clipboard",
+		"ui_plugin_privacy_capability_clipboard_write":      "Write to clipboard",
+		"ui_plugin_privacy_capability_clipboard_write_desc": "Writes clipboard",
 		"ui_plugin_privacy_capability_alarm":                "Alarms",
 		"ui_plugin_privacy_capability_alarm_desc":           "Schedules alarms",
 		"ui_plugin_privacy_capability_audio":                "Play audio",
@@ -67,7 +67,7 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 		Permissions: &plugin.MetadataPermissions{
 			Network: []string{"api.unsplash.com", "images.unsplash.com"},
 			Capabilities: []plugin.PluginCapability{
-				plugin.PluginCapabilityClipboard,
+				plugin.PluginCapabilityClipboardWrite,
 				plugin.PluginCapabilityAlarm,
 				plugin.PluginCapabilityAudio,
 				plugin.PluginCapabilityFilesystemRead,
@@ -86,7 +86,7 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 	assert.Equal(t, "Network access", storeDetail.Metadata.Items[1].Title)
 	assert.Equal(t, "Allowed to send HTTP requests through Wox only to:", storeDetail.Metadata.Items[1].Description)
 	assert.Equal(t, []string{"api.unsplash.com", "images.unsplash.com"}, storeDetail.Metadata.Items[1].Entries)
-	assert.Equal(t, "Clipboard", storeDetail.Metadata.Items[2].Title)
+	assert.Equal(t, "Write to clipboard", storeDetail.Metadata.Items[2].Title)
 	assert.Equal(t, "Alarms", storeDetail.Metadata.Items[3].Title)
 	assert.Equal(t, "Play audio", storeDetail.Metadata.Items[4].Title)
 	assert.Equal(t, "Read selected folders", storeDetail.Metadata.Items[5].Title)

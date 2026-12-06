@@ -509,20 +509,28 @@ func (l *pluginLifecycle) maintainStandby(ctx context.Context, pool *ProcessPool
 			return
 		}
 		pool.reclaimed = true
-		hosts, _ := pool.releaseStandbyLocked()
+		host, _ := pool.releaseStandbyLocked()
 		pool.mu.Unlock()
-		stopHosts(ctx, hosts)
+		if host != nil {
+			host.Stop(ctx)
+		}
 		return
 	}
 	if visible {
 		pool.reclaimed = false
 	}
-	limit := pool.standbyLimit(ctx)
-	removed := pool.trimStandbyLocked(ctx, limit)
-	refill := visible && len(pool.standby) < limit
+	standbyEnabled := pool.standbyEnabled()
+	var removed Host
+	if pool.standby != nil && (!standbyEnabled || !pool.standby.IsStarted(ctx)) {
+		removed = pool.standby
+		pool.standby = nil
+	}
+	refill := visible && standbyEnabled && pool.standby == nil
 	generation := pool.generation
 	pool.mu.Unlock()
-	stopHosts(ctx, removed)
+	if removed != nil {
+		removed.Stop(ctx)
+	}
 	if refill {
 		_ = pool.warm(ctx, generation, false)
 	}

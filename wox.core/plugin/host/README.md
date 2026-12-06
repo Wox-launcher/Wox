@@ -111,3 +111,13 @@ On Windows, ordinary helper processes inherit the plugin job. Python adds
 returns its actual PID directly. Node retains its ChildProcess streams and events.
 The build stages the architecture-specific module beside the host. A missing module
 reports an unsupported detached launch while ordinary plugin helpers remain usable.
+
+## Embedded WASM host
+
+In ABI v1, a Rust SDK action may send an optional `HostCallbackId` alongside its
+public `Id`. Core caches the binding on the result row and echoes it when executing
+the action or submitting its form. Plugins continue to receive their public action
+IDs and context data. When an older Core omits the binding, the SDK can dispatch a
+public ID only if it identifies one callback in the supplied session and query.
+Query eviction captures the running guest generation, so releasing callbacks after
+that generation exits cannot start a guest or clear a replacement's callbacks.

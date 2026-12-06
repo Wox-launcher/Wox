@@ -847,7 +847,7 @@ func pluginPrivacyAccessesWithPermissions(features []pluginFeature, permissions 
 			switch strings.ToLower(strings.TrimSpace(string(cap))) {
 			case string(woxplugin.PluginCapabilityAI):
 				accessSet["llm"] = true
-			case string(woxplugin.PluginCapabilityClipboard),
+			case string(woxplugin.PluginCapabilityClipboardWrite),
 				string(woxplugin.PluginCapabilityScreenshot),
 				string(woxplugin.PluginCapabilityOSPermission),
 				string(woxplugin.PluginCapabilityWindow),
@@ -861,7 +861,7 @@ func pluginPrivacyAccessesWithPermissions(features []pluginFeature, permissions 
 			}
 		}
 	}
-	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm", "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder"}
+	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm", "cap:clipboard_write", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder"}
 	accesses := make([]string, 0, len(accessSet))
 	for _, access := range order {
 		if accessSet[access] {
@@ -895,7 +895,7 @@ func pluginPrivacyDescription(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url_desc")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm_desc")
-	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder":
+	case "cap:clipboard_write", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder":
 		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:") + "_desc")
 	default:
 		return ""
@@ -920,7 +920,7 @@ func pluginPrivacyTitle(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm")
-	case "cap:clipboard", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder":
+	case "cap:clipboard_write", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder":
 		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:"))
 	default:
 		return access

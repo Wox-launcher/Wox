@@ -47,6 +47,9 @@ func (a *rssBridgeAPI) OnSettingChanged(_ context.Context, cb func(context.Conte
 	a.mu.Unlock()
 }
 func (a *rssBridgeAPI) OpenURL(_ context.Context, option plugin.OpenURLOption) plugin.OpenURLResult {
+	if !a.inst.HasCapability(plugin.PluginCapabilityOpenURL) {
+		return plugin.OpenURLResult{ErrMsg: "permission denied: open_url capability not declared"}
+	}
 	a.mu.Lock()
 	a.openedURLs = append(a.openedURLs, option.URL)
 	a.mu.Unlock()

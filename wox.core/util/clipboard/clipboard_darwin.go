@@ -2,13 +2,16 @@ package clipboard
 
 /*
 #cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework Foundation -framework Cocoa
+#cgo LDFLAGS: -framework Foundation -framework Cocoa -framework ImageIO
 #include <stdlib.h>
 
 char* GetClipboardText();
 char* GetAllClipboardFilePaths();
 unsigned char *GetClipboardImage(size_t *length);
-unsigned char *GetClipboardImageSnapshot(size_t *length);
+unsigned char *GetClipboardImageSnapshot(size_t *length, int *tiff);
+int CaptureClipboardImageSnapshot(const char *stagePath, size_t spillThreshold, unsigned char **outData, size_t *outLength, int *outTIFF, int *outStaged, int *outWidth, int *outHeight);
+int GetClipboardSnapshotDimensions(const unsigned char *data, size_t length, int *width, int *height);
+unsigned char *DecodeClipboardSnapshot(const unsigned char *data, size_t length, size_t *outputLength);
 void WriteClipboardText(const char *text);
 void WriteClipboardFiles(const char **filePaths, int count);
 void WriteClipboardImage(const char *imageData, int length);
@@ -107,7 +110,8 @@ func readImage() (image.Image, error) {
 func readImageSnapshot() (*ImageSnapshot, error) {
 	darwinPasteboardMu.Lock()
 	var length C.size_t
-	imageData := C.GetClipboardImageSnapshot(&length)
+	var tiff C.int
+	imageData := C.GetClipboardImageSnapshot(&length, &tiff)
 	if imageData == nil {
 		darwinPasteboardMu.Unlock()
 		return nil, noDataErr
@@ -116,7 +120,81 @@ func readImageSnapshot() (*ImageSnapshot, error) {
 	C.free(unsafe.Pointer(imageData))
 	darwinPasteboardMu.Unlock()
 
+	if tiff != 0 {
+		// AppKit accepts TIFF variants outside Go's decoder. Only inspect dimensions here.
+		var width, height C.int
+		if len(data) == 0 || C.GetClipboardSnapshotDimensions((*C.uchar)(unsafe.Pointer(&data[0])), C.size_t(len(data)), &width, &height) == 0 {
+			return nil, errors.New("clipboard: invalid TIFF dimensions")
+		}
+		return &ImageSnapshot{bounds: image.Rect(0, 0, int(width), int(height)), data: data, native: true}, nil
+	}
 	return encodedImageSnapshot(data)
+}
+
+// readWatchImageSnapshot spills large pasteboard images directly to disk so Go never allocates them.
+func readWatchImageSnapshot() (*ImageSnapshot, error) {
+	f, err := os.CreateTemp("", "wox-clip-stage-*")
+	if err != nil {
+		return readImageSnapshot()
+	}
+	stagePath := f.Name()
+	_ = f.Close()
+	cPath := C.CString(stagePath)
+	defer C.free(unsafe.Pointer(cPath))
+
+	darwinPasteboardMu.Lock()
+	var cData *C.uchar
+	var length C.size_t
+	var tiff, staged, width, height C.int
+	ok := C.CaptureClipboardImageSnapshot(cPath, C.size_t(directStageClipboardImageBytes), &cData, &length, &tiff, &staged, &width, &height)
+	if ok == 0 {
+		darwinPasteboardMu.Unlock()
+		_ = os.Remove(stagePath)
+		return nil, noDataErr
+	}
+	var data []byte
+	if staged == 0 && cData != nil {
+		data = C.GoBytes(unsafe.Pointer(cData), C.int(length))
+		C.free(unsafe.Pointer(cData))
+	}
+	darwinPasteboardMu.Unlock()
+
+	if staged == 0 {
+		_ = os.Remove(stagePath)
+		if tiff != 0 {
+			return &ImageSnapshot{bounds: image.Rect(0, 0, int(width), int(height)), data: data, native: true}, nil
+		}
+		return encodedImageSnapshot(data)
+	}
+
+	if tiff != 0 {
+		return &ImageSnapshot{bounds: image.Rect(0, 0, int(width), int(height)), stagedPath: stagePath, native: true}, nil
+	}
+	snap, err := encodedImageSnapshotFile(stagePath)
+	if err != nil {
+		_ = os.Remove(stagePath)
+		return nil, err
+	}
+	return snap, nil
+}
+
+// Decode the captured TIFF rather than asking the pasteboard for the current image again.
+func decodeNativeSnapshotWithPNG(data []byte) (image.Image, []byte, error) {
+	if len(data) == 0 {
+		return nil, nil, noDataErr
+	}
+	var length C.size_t
+	output := C.DecodeClipboardSnapshot((*C.uchar)(unsafe.Pointer(&data[0])), C.size_t(len(data)), &length)
+	if output == nil {
+		return nil, nil, errors.New("clipboard: could not decode native image")
+	}
+	pngBytes := C.GoBytes(unsafe.Pointer(output), C.int(length))
+	C.free(unsafe.Pointer(output))
+	img, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		return nil, nil, err
+	}
+	return img, pngBytes, nil
 }
 
 func writeTextData(text string) error {

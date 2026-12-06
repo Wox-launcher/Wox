@@ -108,6 +108,10 @@ func readImageSnapshot() (*ImageSnapshot, error) {
 	return linuxClipboardBackend().readImageSnapshot()
 }
 
+func readWatchImageSnapshot() (*ImageSnapshot, error) {
+	return readImageSnapshot()
+}
+
 func writeTextData(text string) error {
 	if err := linuxClipboardBackend().writeText(text); err != nil {
 		return err

@@ -346,6 +346,7 @@ struct WoxLinuxWindow {
 static pthread_t wox_linux_main_thread;
 static gint wox_linux_runtime_running = 0;
 static gint wox_linux_loop_active = 0;
+static gboolean wox_linux_task_owned;
 static gint wox_linux_window_count = 0;
 static GList *linux_windows;
 static bool wox_linux_render_trace_enabled = false;
@@ -3448,7 +3449,7 @@ static void on_window_destroy(GtkWidget *widget, gpointer data) {
       g_atomic_int_add(&wox_linux_window_count, -1);
     }
     woxGoLinuxDestroyed(context, epoch, active ? 1 : 0);
-    if (g_atomic_int_get(&wox_linux_window_count) == 0 && gtk_main_level() > 0) {
+    if (!wox_linux_task_owned && g_atomic_int_get(&wox_linux_window_count) == 0 && gtk_main_level() > 0) {
       gtk_main_quit();
     }
   }
@@ -3465,7 +3466,7 @@ typedef struct {
 static gboolean start_linux_runtime(gpointer data) {
   WoxLinuxStart *start = data;
   start->result = woxGoLinuxStart(start->context);
-  if (start->result != 0 || g_atomic_int_get(&wox_linux_window_count) == 0) {
+  if (start->result != 0 || (!wox_linux_task_owned && g_atomic_int_get(&wox_linux_window_count) == 0)) {
     gtk_main_quit();
   }
   return G_SOURCE_REMOVE;
@@ -3478,7 +3479,14 @@ int32_t wox_linux_enable_software_rendering(void) {
          g_setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", TRUE);
 }
 
-int32_t wox_linux_run(uintptr_t context) {
+// Called on the GTK thread after the worker has released its last native resource.
+int32_t wox_linux_finish_task(void) {
+  if (!wox_linux_task_owned || gtk_main_level() == 0) return 0;
+  gtk_main_quit();
+  return 1;
+}
+
+int32_t wox_linux_run(uintptr_t context, int32_t task_owned) {
   if (context == 0 || g_atomic_int_get(&wox_linux_runtime_running) != 0) {
     return -1;
   }
@@ -3493,12 +3501,14 @@ int32_t wox_linux_run(uintptr_t context) {
   wox_linux_background_effect_probe(gdk_display_get_default());
   wox_linux_main_thread = pthread_self();
   g_atomic_int_set(&wox_linux_runtime_running, 1);
+  wox_linux_task_owned = task_owned != 0;
   WoxLinuxStart start = {.context = context, .result = -1};
   g_idle_add(start_linux_runtime, &start);
   g_atomic_int_set(&wox_linux_loop_active, 1);
   wox_linux_note_stage("gtk-main");
   gtk_main();
   wox_linux_note_stage("gtk-main-done");
+  wox_linux_task_owned = FALSE;
   g_atomic_int_set(&wox_linux_loop_active, 0);
   g_atomic_int_set(&wox_linux_runtime_running, 0);
   return start.result == 0 ? 0 : -1;

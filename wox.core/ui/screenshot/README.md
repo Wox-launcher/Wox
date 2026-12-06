@@ -19,6 +19,25 @@ all masks close once that editor is shown. No desktop-spanning image is resample
 
 Dependencies point from `screenshot` to `runtime`. Runtime supplies general window/event-loop, cursor, coordinate, and image-capture capabilities; it does not own selection policy or call screenshot implementations. `runtime/internal/window/native_darwin_platform.h` exposes the shared overlay panel and platform primitives to native feature code without depending on screenshot headers or session types. Selector tests and native provider fixtures live in this package; shared overlay cursor tests stay in runtime.
 
+## Screenshot process
+
+On macOS, Windows and Linux, new captures, history edits and plugin screenshot
+requests launch `--internal-helper screenshot`. The helper owns the selector,
+editor, export and editable scene. Stdin carries controls. A separate inherited
+pipe carries clipboard, editor-closed and completion events. Unix uses descriptor
+3 and Windows inherits the pipe's explicit handle. The native UI loop stays
+alive through export, even after the last editor window closes.
+
+macOS and Windows publish clipboard formats in the helper. macOS materializes
+promised formats before exit. On Linux, the helper stages the encoded PNG and
+the launcher publishes it on its GTK display so it can answer selection requests
+after the helper exits. Text publication uses the same acknowledgment. The
+launcher owns pinned windows, clipboard history and the committed scene index.
+The helper prepares history thumbnails for built-in captures and edits.
+
+On macOS, interactive capture prepares the wallpaper preview during selection.
+Space toggles it, and the editable scene stores it when enabled.
+
 ## Coordinate contract
 
 macOS native selection uses global top-left logical points and maps captured pixels using the actual image dimensions. Windows selection uses physical desktop pixels relative to the captured virtual desktop. Linux selection uses the capture's logical bounds, with native pixel geometry converted at the platform boundary. Selection chrome follows the active display's scale.

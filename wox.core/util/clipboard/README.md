@@ -24,6 +24,14 @@ Borrowed input pixels and PNG bytes remain immutable until publication returns.
 before normal process exit. Windows eager formats need no dispatcher. The
 clipboard package never calls a UI-specific native symbol or stores a UI window type.
 
+The history watcher captures one immutable image payload per clipboard change.
+Images of at least one million pixels go through `--internal-helper clipboard-history-image`
+on macOS, Windows and Linux. The helper decodes a staged file, hashes the pixels,
+and writes the full PNG, preview, icon and Windows DIB cache. The launcher owns
+duplicate detection, history insertion, failed-job cleanup and subsequent OCR.
+Text, file lists and smaller images keep their existing in-process handling.
+A single copied image file follows the same size policy.
+
 High-level `Write`, `WriteImageBytes`, and `WriteAnimatedGIF` open a short
 settle window so the watcher does not read a half-published clipboard. The copy
 stays visible after that window, so clipboard history records text and images

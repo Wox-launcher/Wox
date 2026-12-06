@@ -106,7 +106,7 @@ export_wox_plugin!(MyPlugin);
   "SupportedOS": ["Windows", "Darwin", "Linux"],
   "Permissions": {
     "Network": ["api.example.com"],
-    "Capabilities": ["open_url", "clipboard"]
+    "Capabilities": ["open_url", "clipboard_write"]
   },
   "Lifecycle": {
     "Mode": "on_demand"
@@ -119,7 +119,7 @@ export_wox_plugin!(MyPlugin);
 - `AllowCustomNetwork`: Allows runtime `request_network_permission` prompts for additional exact hosts.
 - `AllowCustomFilesystem`: Allows runtime `request_filesystem_permission` prompts for specific files or directories (supports `$CONFIG_DIR` and `~` expansion; requires `filesystem_read`).
 - `URLSchemes`: Custom app URL schemes allowed for `open_url` (e.g., `["obsidian"]`; dangerous/script schemes like `file` or `javascript` are rejected).
-- `Capabilities`: Optional host capabilities such as `"clipboard"`, `"open_url"`, `"plugin_tools"`, `"window"`, `"alarm"`, `"sound"`, `"filesystem_read"`, `"open_folder"`.
+- `Capabilities`: Optional host capabilities such as `"clipboard_write"`, `"open_url"`, `"plugin_tools"`, `"window"`, `"alarm"`, `"sound"`, `"filesystem_read"`, `"open_folder"`.
   - `filesystem_read` and `open_folder` only allow access to directories explicitly persisted by the user in Settings (`dirPath` settings or `table` columns with `Type: "dirPath"`) or approved at runtime via `request_filesystem_permission`. `DefaultValue` in `plugin.json` never grants access, and sandboxed plugins cannot write `dirPath` settings. `open_folder` supports the OS file manager (`App: ""`) or allowlisted editors (`vscode`, `cursor`, `windsurf`, `zed`, `antigravity`).
 
 ### `Lifecycle`

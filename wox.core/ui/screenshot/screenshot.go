@@ -16,7 +16,12 @@ var ErrScreenshotDisplayLayoutChanged = errors.New("screenshot display layout is
 // ScreenshotOptions configures one interactive desktop-region capture.
 type ScreenshotOptions struct {
 	// OnClipboardReady runs on the capture worker before file writes and editable-scene preparation.
-	OnClipboardReady      func()
+	OnClipboardReady func() `json:"-"`
+	// Linux selection ownership outlives the capture process.
+	PublishClipboardPNG   func(string) error `json:"-"`
+	PublishClipboardText  func(string) error `json:"-"`
+	publishPNG            func([]byte) error
+	inHelper              bool
 	capturedDisplays      []screenshotDisplay
 	recordingDisplays     []screen.Display
 	SaveEditableScene     bool
@@ -29,7 +34,7 @@ type ScreenshotOptions struct {
 	AllowVideoRecording   bool
 	ExtraActions          []common.ScreenshotExtraAction
 	RecordingDefaults     RecordingDefaults
-	WindowManager         *woxui.WindowManager
+	WindowManager         *woxui.WindowManager `json:"-"`
 	AnnotationTooltips    ScreenshotAnnotationTooltips
 	ActionTooltips        ScreenshotActionTooltips
 	RecordingTooltips     RecordingTooltips
@@ -117,7 +122,7 @@ const ScreenshotWindowID WindowID = "wox.screenshot"
 
 // ScreenshotResult reports the exported image and its logical desktop selection.
 type ScreenshotResult struct {
-	SaveEditableScene    func() error
+	SaveEditableScene    func() error `json:"-"`
 	EditableSceneWarning string
 	Cancelled            bool
 	ArtifactKind         string
@@ -152,6 +157,11 @@ func scheduleScreenshotMemoryRelease() {
 
 // CaptureScreenshot runs the native desktop capture and Go-rendered selection surface.
 func CaptureScreenshot(options ScreenshotOptions) (ScreenshotResult, error) {
+	return captureSession(options)
+}
+
+// captureInProcess owns the native resources until the editor has detached any deferred scene.
+func captureInProcess(options ScreenshotOptions) (ScreenshotResult, error) {
 	var (
 		result ScreenshotResult
 		err    error
@@ -181,7 +191,7 @@ func CaptureScreenshot(options ScreenshotOptions) (ScreenshotResult, error) {
 		}
 		result, err = captureScreenshotPlatform(options)
 	}
-	if result.SaveEditableScene == nil {
+	if !options.inHelper && result.SaveEditableScene == nil {
 		scheduleScreenshotMemoryRelease()
 	}
 	return result, err

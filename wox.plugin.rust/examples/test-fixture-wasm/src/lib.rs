@@ -34,6 +34,27 @@ impl WoxPlugin for TestFixturePlugin {
     fn query(&mut self, ctx: &Context, api: &WoxApi, query: Query) -> PluginResult<QueryResponse> {
         let search = query.search.trim();
 
+        if search == "row_actions" {
+            let rows = ["first", "second"].map(|row| {
+                let open = api.action_with_id(ctx, "open", "Open", move |ctx, api, action| {
+                    api.copy(ctx, CopyParams::text(format!("{row}:{}", action.action_id)));
+                });
+                let edit = api.form_action_with_id(ctx, "edit", "Edit", move |ctx, api, form| {
+                    api.copy(
+                        ctx,
+                        CopyParams::text(format!(
+                            "{row}:{}:{}",
+                            form.action_id, form.values["name"]
+                        )),
+                    );
+                });
+                QueryResult::new(row)
+                    .with_id(row)
+                    .with_actions(vec![open, edit])
+            });
+            return Ok(QueryResponse::from_results(rows.into()));
+        }
+
         if search == "resource_callbacks" {
             api.create_window(ctx, CreateWindowOption::default(), |ctx, api, _| {
                 api.log(ctx, LogLevel::Info, "window event delivered");
