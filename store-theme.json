@@ -615,5 +615,37 @@
     ],
     "DateCreated": "2026-12-05 12:39:18",
     "DateUpdated": "2026-12-05 12:39:18"
+  },
+  {
+    "Id": "339257da-2756-4ba2-89c7-e3840479fd99",
+    "Name": "i18n:theme_name",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#0D1526",
+      "Query": "#0D1526",
+      "Selected": "#BAE6FD",
+      "Indicator": "#BAE6FD"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.3DBox",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.3DBox/releases/latest/download/3d-box.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.3DBox/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-12-06 22:08:41",
+    "DateUpdated": "2026-12-06 22:08:41",
+    "I18n": {
+      "en_US": {
+        "theme_name": "3D Box",
+        "theme_description": "The whole Wox window is one isometric box standing on the desktop: a dark front face holding all content, a pale top face above it and a dark-blue side face on its right, with a soft shadow underneath."
+      },
+      "zh_CN": {
+        "theme_name": "立体盒子",
+        "theme_description": "整个 Wox 窗口就是一只立在桌面上的等距盒子：深色正面板装全部内容，上面是一块浅色顶面，右边是一块深蓝侧面，下面有一道软阴影。"
+      }
+    }
   }
 ]
