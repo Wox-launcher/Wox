@@ -2658,5 +2658,61 @@
     ],
     "DateCreated": "2026-12-06 19:11:12",
     "DateUpdated": "2026-12-06 11:11:12"
+  },
+  {
+    "Id": "79145573-be34-485c-ac34-991123b3b4a5",
+    "Name": "i18n:plugin_name",
+    "Author": "Autumn-Whisper",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.5.0",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/images/app.png",
+    "Website": "https://github.com/Autumn-Whisper/Wox.Plugin.ZCode",
+    "DownloadUrl": "https://github.com/Autumn-Whisper/Wox.Plugin.ZCode/releases/latest/download/wox.plugin.zcode.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/overview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/preview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/unread.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/auto.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/host.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-06 11:45:04",
+    "DateUpdated": "2026-12-06 11:45:04",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "ZCode",
+        "plugin_description": "Search ZCode Desktop App projects, tasks, unread/handoff inbox, scheduled automations & remote hosts"
+      },
+      "zh_CN": {
+        "plugin_name": "ZCode",
+        "plugin_description": "搜索 ZCode 桌面应用的项目、任务、未读与待接管收件箱、定时自动化任务与远程主机状态"
+      },
+      "ja_JP": {
+        "plugin_name": "ZCode",
+        "plugin_description": "ZCode デスクトップアプリのプロジェクト・タスク・未読/ハンドオフ受信箱・定期自動化・リモートホストを検索"
+      },
+      "ko_KR": {
+        "plugin_name": "ZCode",
+        "plugin_description": "ZCode 데스크톱 앱의 프로젝트, 작업, 읽지 않음/핸드오프 받은편지함, 예약 자동화 및 원격 호스트 검색"
+      },
+      "ru_RU": {
+        "plugin_name": "ZCode",
+        "plugin_description": "Поиск проектов, задач, непрочитанных/ожидающих передачи задач, расписаний автоматизации и удалённых хостов ZCode App"
+      },
+      "pt_BR": {
+        "plugin_name": "ZCode",
+        "plugin_description": "Pesquise projetos, tarefas, caixa de não lidas/handoff, automações agendadas e hosts remotos do ZCode App"
+      },
+      "es_ES": {
+        "plugin_name": "ZCode",
+        "plugin_description": "Busca proyectos, tareas, bandeja de no leídas/handoff, automatizaciones programadas y hosts remotos de ZCode App"
+      }
+    }
   }
 ]
