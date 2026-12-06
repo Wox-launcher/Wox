@@ -2280,7 +2280,7 @@
       }
     }
   },
-    {
+  {
     "Id": "31ea5f56-fd15-40ca-bb98-e4ae369ee8e8",
     "Name": "i18n:plugin_name",
     "Author": "nanhaiya",
@@ -2526,5 +2526,61 @@
     ],
     "DateCreated": "2026-12-04 11:34:59",
     "DateUpdated": "2026-12-04 07:32:28"
+  },
+  {
+    "Id": "c9a4e17b-5d23-4f88-a612-8b3f19e4d20c",
+    "Name": "i18n:plugin_name",
+    "Author": "Autumn-Whisper",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.4.8",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/images/app.png",
+    "Website": "https://github.com/Autumn-Whisper/Wox.Plugin.1Password",
+    "DownloadUrl": "https://github.com/Autumn-Whisper/Wox.Plugin.1Password/releases/latest/download/wox.plugin.1password.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/overview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/preview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/otp.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/ssh.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/generator.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-05 20:07:15",
+    "DateUpdated": "2026-12-05 20:07:15",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "1Password",
+        "plugin_description": "Search 1Password vaults and securely copy passwords, usernames, and 2FA codes via 1Password CLI"
+      },
+      "zh_CN": {
+        "plugin_name": "1Password",
+        "plugin_description": "搜索 1Password 保险库，通过官方 CLI 安全复制密码、用户名与 2FA 验证码"
+      },
+      "ja_JP": {
+        "plugin_name": "1Password",
+        "plugin_description": "1Password の保管庫を検索し、公式 CLI 経由でパスワード・ユーザー名・2FA コードを安全にコピー"
+      },
+      "ko_KR": {
+        "plugin_name": "1Password",
+        "plugin_description": "1Password 보관함을 검색하고 공식 CLI로 비밀번호, 사용자 이름 및 2FA 코드를 안전하게 복사"
+      },
+      "ru_RU": {
+        "plugin_name": "1Password",
+        "plugin_description": "Поиск по сейфам 1Password и безопасное копирование паролей, логинов и 2FA-кодов через 1Password CLI"
+      },
+      "pt_BR": {
+        "plugin_name": "1Password",
+        "plugin_description": "Pesquise cofres do 1Password e copie senhas, usuários e códigos 2FA com segurança via 1Password CLI"
+      },
+      "es_ES": {
+        "plugin_name": "1Password",
+        "plugin_description": "Busca en bóvedas de 1Password y copia contraseñas, usuarios y códigos 2FA de forma segura con 1Password CLI"
+      }
+    }
   }
 ]
