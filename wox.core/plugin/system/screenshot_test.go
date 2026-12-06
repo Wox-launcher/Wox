@@ -14,6 +14,7 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/setting/definition"
+	"wox/util"
 	"wox/util/screenshotedit"
 )
 
@@ -293,7 +294,7 @@ func TestScreenshotAIToolbarActionsRequiresSettingAndProvider(t *testing.T) {
 	}
 }
 
-func TestNewScreenshotDismissesLauncherBeforeCapture(t *testing.T) {
+func TestScreenshotLauncherVisibilityByTrigger(t *testing.T) {
 	p := &ScreenshotPlugin{}
 	result := p.newScreenshotResult()
 	if len(result.Actions) != 1 {
@@ -302,12 +303,24 @@ func TestNewScreenshotDismissesLauncherBeforeCapture(t *testing.T) {
 	if !result.Actions[0].PreventHideAfterAction {
 		t.Fatal("finishing an export must not hide a reopened launcher")
 	}
-	for _, editPath := range []string{"", "history.png"} {
-		ui := &screenshotCompletionTestUI{result: common.CaptureScreenshotResult{Status: common.CaptureScreenshotStatusCancelled}}
-		p.runScreenshotRequest(t.Context(), editPath, common.DefaultCaptureScreenshotRequest(), ui)
-		if ui.hideBeforeCapture != (editPath == "") {
-			t.Fatalf("edit path %q: hide before capture = %t", editPath, ui.hideBeforeCapture)
-		}
+	for _, tc := range []struct {
+		name     string
+		source   common.ShowSource
+		editPath string
+		wantHide bool
+	}{
+		{name: "execute launcher result", wantHide: true},
+		{name: "silent query hotkey", source: common.ShowSourceQueryHotkey},
+		{name: "edit history", editPath: "history.png"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ui := &screenshotCompletionTestUI{result: common.CaptureScreenshotResult{Status: common.CaptureScreenshotStatusCancelled}}
+			ctx := util.WithShowSourceContext(t.Context(), string(tc.source))
+			p.runScreenshotRequest(ctx, tc.editPath, common.DefaultCaptureScreenshotRequest(), ui)
+			if ui.hideBeforeCapture != tc.wantHide {
+				t.Fatalf("hide before capture = %t, want %t", ui.hideBeforeCapture, tc.wantHide)
+			}
+		})
 	}
 }
 

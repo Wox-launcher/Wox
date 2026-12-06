@@ -1965,29 +1965,30 @@ func (state *recordingToolbarState) stopRecording() {
 	}()
 }
 
-// hidePreviewSurfacesForDialog uncovers the desktop so a keep-above preview cannot
-// stack above the native Save As dialog, then restorePreviewSurfacesAfterDialog
-// puts countdown/preview chrome back if the user cancels.
-func (state *recordingToolbarState) hidePreviewSurfacesForDialog() {
-	_ = state.setManagedVisible(state.overlayManaged, false)
-	if state.platform.retainRecordingBorder {
-		_ = state.setManagedVisible(state.borderManaged, false)
-	}
-}
-
-// hideRecordingSurfacesForExport leaves the progress notification as the only visible recording UI.
-func (state *recordingToolbarState) hideRecordingSurfacesForExport() error {
+// The destination picker and export share one hidden interval. A queued preview update
+// must not raise the toolbar or recreate the native border over the modal dialog.
+func (state *recordingToolbarState) chooseRecordingExportPath(format recordingExportFormat, saveFile func(SaveFileOptions) (string, error)) (string, error) {
 	state.mu.Lock()
 	state.exporting = true
 	state.mu.Unlock()
 	state.closeScrollBorder()
+	if err := state.setManagedVisible(state.overlayManaged, false); err != nil {
+		return "", err
+	}
 	if err := state.setManagedVisible(state.borderManaged, false); err != nil {
-		return err
+		return "", err
 	}
 	if state.window != nil {
-		return state.window.Hide()
+		if err := state.window.Hide(); err != nil {
+			return "", err
+		}
 	}
-	return nil
+	defaultName := time.Now().Format("20060102_150405") + "_wox_recording." + format.extension()
+	path, err := saveFile(SaveFileOptions{Title: state.options.RecordingTooltips.Save, DefaultFileName: defaultName, Extension: format.extension()})
+	if path == "" && err == nil {
+		state.restorePreviewSurfacesAfterDialog()
+	}
+	return path, err
 }
 
 func (state *recordingToolbarState) restorePreviewSurfacesAfterDialog() {
@@ -2030,12 +2031,7 @@ func (state *recordingToolbarState) saveRecording() {
 		var target string
 		var saveErr error
 		callErr := Call(func() {
-			state.hidePreviewSurfacesForDialog()
-			defaultName := time.Now().Format("20060102_150405") + "_wox_recording." + exportFormat.extension()
-			target, saveErr = state.window.SaveFile(SaveFileOptions{Title: state.options.RecordingTooltips.Save, DefaultFileName: defaultName, Extension: exportFormat.extension()})
-			if target == "" || saveErr != nil {
-				state.restorePreviewSurfacesAfterDialog()
-			}
+			target, saveErr = state.chooseRecordingExportPath(exportFormat, state.window.SaveFile)
 		})
 		if callErr != nil {
 			state.setFinishError(callErr)
@@ -2057,16 +2053,6 @@ func (state *recordingToolbarState) saveRecording() {
 			return
 		}
 		target = recordingExportPath(target, exportFormat)
-		var hideErr error
-		if err := Call(func() {
-			hideErr = state.hideRecordingSurfacesForExport()
-		}); err != nil {
-			hideErr = err
-		}
-		if hideErr != nil {
-			state.setFinishError(hideErr)
-			return
-		}
 		notificationID := fmt.Sprintf("wox-recording-export-%p", state)
 		showProgress := func(percent int) {
 			message := state.options.RecordingTooltips.Exporting

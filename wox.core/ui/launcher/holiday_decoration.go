@@ -26,6 +26,8 @@ type holidayDecorationWindow struct {
 	density, radius          float32
 	definition               *decoration.Definition
 	effect                   decoration.Effect
+	edge                     decoration.LauncherEdge
+	invalidateEdge           func(ui.Rect) error
 }
 
 // scheduleDecorationPlacement defers until native move/resize finishes. Several
@@ -138,12 +140,16 @@ func (a *App) placeHolidayDecoration() error {
 		win, _, err := a.windows.Open(a.windowID+".holiday-decoration", ui.WindowOptions{
 			Title: "Wox Holiday Decorations", Size: ui.Size{Width: owner.Width, Height: height},
 			Transparent: true, Nonactivating: true, Topmost: true, OnFrame: s.draw,
-			OnClosed: func() { *s = holidayDecorationWindow{} },
+			OnClosed: func() {
+				s.setLauncherEdge(decoration.LauncherEdge{})
+				*s = holidayDecorationWindow{}
+			},
 		})
 		if err != nil {
 			return err
 		}
 		s.window = win
+		s.invalidateEdge = a.window.InvalidateRect
 		if err := win.Window().SetPointerPassthrough(true); err != nil {
 			return err
 		}
@@ -180,6 +186,7 @@ func (a *App) placeHolidayDecoration() error {
 	target := decorationBounds(owner, workArea, height)
 	if target.Height < 2 {
 		s.hide()
+		s.setLauncherEdge(decoration.LauncherEdge{})
 		return nil
 	}
 	if s.needsPlacement(target, owner.Height, display) {
@@ -247,6 +254,7 @@ func (s *holidayDecorationWindow) close() {
 	if s.window == nil {
 		return
 	}
+	s.setLauncherEdge(decoration.LauncherEdge{})
 	s.hide()
 	_ = s.window.Close()
 }
@@ -264,7 +272,21 @@ func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo)
 	if !s.active || s.effect == nil || s.window == nil {
 		return
 	}
-	if s.effect.Draw(list, decoration.Frame{FrameInfo: frame, Elapsed: s.visibleElapsed + time.Since(s.started), Density: s.density, CornerRadius: s.radius}) {
+	result := s.effect.Draw(list, decoration.Frame{FrameInfo: frame, Elapsed: s.visibleElapsed + time.Since(s.started), Density: s.density, CornerRadius: s.radius})
+	s.setLauncherEdge(result.Edge)
+	if result.Animate {
 		_ = s.window.Window().RequestAnimationFrame()
+	}
+}
+
+// Repaint both footprints so shrinking or removing a decoration clears its old tips.
+func (s *holidayDecorationWindow) setLauncherEdge(edge decoration.LauncherEdge) {
+	if edge == s.edge {
+		return
+	}
+	previous := s.edge.Size
+	s.edge = edge
+	if s.invalidateEdge != nil {
+		_ = s.invalidateEdge(ui.Rect{Width: max(previous.Width, edge.Size.Width), Height: max(previous.Height, edge.Size.Height)})
 	}
 }

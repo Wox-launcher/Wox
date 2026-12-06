@@ -66,12 +66,14 @@ Node.js first version must stay CommonJS (`module.exports.plugin`) and must not 
 
 **Default to WASM (Rust)** for new packaged plugins whenever the plugin works through Wox's general sandbox APIs (queries, HTTP requests via `HttpFetch` / `HttpFetchBatch`, settings, translations, clipboard, `OpenURL`, `WoxView`, `UpdateResult`, MRU, scheduled refreshes, static `PluginTools`).
 
+Use WASM for local file reads and directory listing when the user can grant access. For a directory configured by the user, use a `dirPath` setting. To request access to a specific file or directory at runtime, declare `filesystem_read` in `Permissions.Capabilities`, set `Permissions.AllowCustomFilesystem: true`, and call `request_filesystem_permission` from a user-triggered action. Once granted, use `read_file`, `list_dir`, or `stat_path` as appropriate. See [Rust WASM SDK permissions](references/sdk_rust_wasm.md#permissions).
+
 Use **Node.js**, **Python**, or **single-file SDK** only when one of these applies:
 
 1. The user explicitly requests Node.js, Python, or a single-file `.js`/`.py` plugin (including a `.py` or `.js` output filename).
 2. The plugin requires capabilities intentionally outside the WASM sandbox, such as:
    - Spawning local CLI tools, shells, or background OS processes
-   - Reading/writing arbitrary host filesystem paths or local application databases
+   - Writing directly to arbitrary host paths, such as modifying another application's files or database in place
    - OS-specific automation or native system APIs (e.g., setting desktop wallpaper, AppleScript/Win32/DBus calls)
    - Heavyweight third-party npm/pip packages with no lightweight Rust/WASM equivalent
 

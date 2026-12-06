@@ -43,6 +43,63 @@ func TestSnowflakeSpriteFrames(t *testing.T) {
 	}
 }
 
+// Measure the painted tips in backing pixels, including fractional display and UI scales.
+func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
+	const width = 750
+	for _, scale := range []float32{1, 1.25, 2} {
+		frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: 90}, Scale: scale}, Density: 1.2, CornerRadius: 14}
+		effect := newSnowfall()
+		var sky ui.DisplayList
+		if effect.Draw(&sky, frame).Edge.Image != nil {
+			t.Fatal("icicles visible before snow started accumulating")
+		}
+		var full LauncherEdge
+		for _, minutes := range []int{5, 10, 20} {
+			frame.Elapsed = time.Duration(minutes) * time.Minute
+			sky = ui.DisplayList{}
+			edge := effect.Draw(&sky, frame).Edge
+			if edge.Image == nil || (full.Image != nil && edge.Image != full.Image) {
+				t.Fatal("expected a single cached icicle texture")
+			}
+			if minutes == 20 && edge != full {
+				t.Fatal("ice continued changing after ten minutes")
+			}
+			full = edge
+			want := maxIcicleLength * frame.Density * scale * float32(min(minutes, 10)) / 10
+			w, h := edge.Image.Width, edge.Image.Height+1
+			renderer, err := ui.NewSoftwareRenderer(w, h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var inside ui.DisplayList
+			inside.DrawImage(edge.Image, ui.Rect{Width: edge.Size.Width * scale, Height: edge.Size.Height * scale})
+			if err := renderer.Render(&inside); err != nil {
+				t.Fatal(err)
+			}
+			pixels := renderer.RGBA()
+			var longest, roots int
+			for x := 0; x < w; x++ {
+				root := pixels.RGBAAt(x, 0).A
+				if root > 0 && pixels.RGBAAt(x-1, 0).A == 0 {
+					roots++
+				}
+				for y := 0; y < h; y++ {
+					if pixels.RGBAAt(x, y).A <= 1 {
+						continue
+					}
+					if root == 0 || x < int(frame.CornerRadius*scale) || x >= w-int(frame.CornerRadius*scale) {
+						t.Fatalf("detached tip or ice over rounded corner at x=%d", x)
+					}
+					longest = max(longest, y+1)
+				}
+			}
+			if roots != 13 || math.Abs(float64(longest)-float64(want)) > 2 {
+				t.Fatalf("at %d minutes and scale %g found %d roots, longest %d px, want 13 roots and %.1f px", minutes, scale, roots, longest, want)
+			}
+		}
+	}
+}
+
 // TestWinterSnowBankScale checks that the desktop scale changes the texture
 // resolution while the ridge stays attached inside the same logical corners.
 func TestWinterSnowBankScale(t *testing.T) {
@@ -73,7 +130,7 @@ func TestSnowBankAccumulation(t *testing.T) {
 	effect := snowfall{flakes: []winterFlake{{period: 4}}}
 	var texture *ui.Image
 	var depths []int
-	for _, elapsed := range []time.Duration{0, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, 24 * time.Hour} {
+	for _, elapsed := range []time.Duration{0, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 24 * time.Hour} {
 		frame.Elapsed = elapsed
 		var list ui.DisplayList
 		effect.Draw(&list, frame)
@@ -98,5 +155,8 @@ func TestSnowBankAccumulation(t *testing.T) {
 	if depths[0] != 0 || depths[0] >= depths[1] || depths[1] >= depths[2] || depths[2] >= depths[3] ||
 		depths[3] > maxSnowDepth || depths[4] != depths[3] {
 		t.Fatalf("expected steady growth to a capped depth, got %v", depths)
+	}
+	if math.Abs(float64(depths[2])-float64(depths[3])/2) > 1 {
+		t.Fatalf("expected half the final depth after five minutes, got %v", depths)
 	}
 }

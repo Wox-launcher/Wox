@@ -196,3 +196,9 @@ func TestDarwinPresentationRecoveryTriggersSingleInvalidateAfterSurfaceBusy(t *t
 	case <-time.After(20 * time.Millisecond):
 	}
 }
+
+func TestDarwinRenderBackingLayerDropsTransitions(t *testing.T) {
+	if result := testDarwinRenderLayerDropsTransitions(); result != 0 {
+		t.Fatalf("render backing layer failed transition guard, status=%d", result)
+	}
+}

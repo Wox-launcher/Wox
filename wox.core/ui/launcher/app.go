@@ -713,8 +713,12 @@ func (a *App) start() error {
 		// Windows uses HWND_TOPMOST so the query window stays above other apps.
 		// macOS floating level and Linux layer-shell TOP already do that without
 		// occupying the overlay band, so timer/tooltip HUDs can sit above Wox.
-		Topmost:              launcherQueryWindowTopmost(runtime.GOOS),
-		OnFrame:              host.Frame,
+		Topmost: launcherQueryWindowTopmost(runtime.GOOS),
+		OnFrame: func(list *woxui.DisplayList, frame woxui.FrameInfo) {
+			host.Frame(list, frame)
+			edge := a.decoration.edge
+			list.DrawImage(edge.Image, woxui.Rect{Width: edge.Size.Width, Height: edge.Size.Height})
+		},
 		OnFramePresented:     onPresented,
 		OnBoundsChanged:      a.scheduleDecorationPlacement,
 		OnBeforeFocus:        a.onBeforeLauncherFocus,

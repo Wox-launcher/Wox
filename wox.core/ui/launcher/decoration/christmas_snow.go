@@ -13,7 +13,7 @@ import (
 const (
 	winterSnowHeight = 90
 	maxSnowDepth     = 12 // Logical units at the default launcher density.
-	snowFillTime     = 30 * time.Minute
+	snowFillTime     = 10 * time.Minute
 	flakeSpriteSize  = 16 // Source pixels; the destination follows the launcher's density.
 	flakeAlphaLevels = 64
 )
@@ -31,6 +31,7 @@ type snowfall struct {
 	flakes  []winterFlake
 	sprites *ui.Image
 	bank    *ui.Image
+	icicles *ui.Image
 	bankKey winterBankKey
 }
 
@@ -70,10 +71,11 @@ func newSnowfall() *snowfall {
 
 // Draw advances deterministic trajectories from elapsed time. Resizing the
 // available strip crops the sky from the top instead of speeding up the flakes.
-func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) bool {
+func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) FrameResult {
 	width, height := frame.Size.Width, frame.Size.Height
 	t := frame.Elapsed.Seconds()
-	bankHeight := maxSnowDepth * frame.Density * float32(min(1, t/snowFillTime.Seconds()))
+	growth := float32(min(1, t/snowFillTime.Seconds()))
+	bankHeight := maxSnowDepth * frame.Density * growth
 	count := min(len(s.flakes), max(1, int(width/(24*frame.Density))))
 	for _, f := range s.flakes[:count] {
 		progress := math.Mod(f.phase+t/f.period, 1)
@@ -94,6 +96,7 @@ func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) bool {
 	key := winterBankKey{width: width, scale: frame.Scale, density: frame.Density, radius: frame.CornerRadius}
 	if s.bank == nil || key != s.bankKey {
 		s.bank = winterSnowBank(key)
+		s.icicles = winterIcicles(key)
 		s.bankKey = key
 	}
 	if s.bank != nil {
@@ -101,7 +104,20 @@ func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) bool {
 		// changes the draw rectangle without uploading another texture per frame.
 		list.DrawImage(s.bank, ui.Rect{X: 0, Y: height - bankHeight, Width: width, Height: bankHeight})
 	}
-	return true
+	result := FrameResult{Animate: true}
+	if s.icicles != nil {
+		// The snow surface animates continuously. Repaint the launcher only when
+		// the longest tip has grown by a visible fraction of a backing pixel.
+		fullHeight := maxIcicleLength * frame.Density
+		height := fullHeight
+		if growth < 1 {
+			height = float32(math.Floor(float64(fullHeight*growth*frame.Scale*4))) / (frame.Scale * 4)
+		}
+		if height > 0 {
+			result.Edge = LauncherEdge{Image: s.icicles, Size: ui.Size{Width: width, Height: height}}
+		}
+	}
+	return result
 }
 
 // The same normalized contour shapes the ridge and determines where falling flakes land.

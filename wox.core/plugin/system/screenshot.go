@@ -301,7 +301,7 @@ func (p *ScreenshotPlugin) newScreenshotResult() plugin.QueryResult {
 				Name:      "i18n:plugin_screenshot_capture_action",
 				Icon:      icons.Get(icons.ActionRun),
 				IsDefault: true,
-				// Capture dismisses its launcher up front. The user may reopen it before export finishes.
+				// A launcher result dismisses its window before capture. The user may reopen it during export.
 				PreventHideAfterAction: true,
 				Action:                 p.captureScreenshot,
 			},
@@ -1122,7 +1122,8 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 	directory, jobs := p.beginScreenshotStorageUse()
 	defer jobs.Done()
 	request.ExportDirectory = directory
-	request.HideLauncherBeforeCapture = editPath == ""
+	// A silent query hotkey captures the desktop as shown, even when Wox itself is the intended subject.
+	request.HideLauncherBeforeCapture = editPath == "" && common.ShowSource(util.GetContextShowSource(ctx)) != common.ShowSourceQueryHotkey
 	// A later history write can fail without returning the clipboard status in the result.
 	clipboardReady := false
 	request.OnClipboardReady = func() {

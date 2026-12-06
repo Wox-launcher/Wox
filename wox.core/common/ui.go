@@ -267,7 +267,7 @@ type ScreenshotRect struct {
 // We keep the request explicit instead of inferring defaults in UI so both layers stay aligned
 // when tests trigger the flow directly through the UI bridge.
 type CaptureScreenshotRequest struct {
-	// The built-in new command dismisses its launcher before the helper freezes the desktop.
+	// Set when the invoking launcher should disappear before the helper freezes the desktop.
 	HideLauncherBeforeCapture bool `json:"-"`
 	// ExportDirectory is an in-process history destination supplied by Wox-owned callers.
 	ExportDirectory string `json:"-"`

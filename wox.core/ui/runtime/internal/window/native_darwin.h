@@ -108,5 +108,6 @@ int32_t wox_darwin_window_end_edge_fade(WoxDarwinWindow *window, float x, float 
 
 int32_t wox_darwin_test_opacity(uint8_t *pixels, int32_t size, float scale, float opacity);
 int32_t wox_darwin_test_edge_fade(uint8_t *pixels, int32_t size, float scale, float top, float bottom);
+int32_t wox_darwin_test_render_layer_drops_transitions(void);
 
 #endif

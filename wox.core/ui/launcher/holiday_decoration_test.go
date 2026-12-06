@@ -7,9 +7,28 @@ import (
 
 	"wox/common"
 	"wox/ui/launcher/component"
+	"wox/ui/launcher/decoration"
 	ui "wox/ui/runtime"
 	"wox/util/screen"
 )
+
+// Falling snow keeps animating after the ice stops growing. Only changes to the
+// launcher-side image should damage the launcher, including clearing its old area.
+func TestHolidayDecorationEdgeDamage(t *testing.T) {
+	var damage []ui.Rect
+	s := holidayDecorationWindow{invalidateEdge: func(r ui.Rect) error { damage = append(damage, r); return nil }}
+	edge := decoration.LauncherEdge{Image: &ui.Image{}, Size: ui.Size{Width: 750, Height: 12}}
+	s.setLauncherEdge(edge)
+	s.setLauncherEdge(edge)
+	edge.Size = ui.Size{Width: 625, Height: 26}
+	s.setLauncherEdge(edge)
+	s.setLauncherEdge(decoration.LauncherEdge{})
+	s.setLauncherEdge(decoration.LauncherEdge{})
+	if len(damage) != 3 || damage[0] != (ui.Rect{Width: 750, Height: 12}) ||
+		damage[1] != (ui.Rect{Width: 750, Height: 26}) || damage[2] != (ui.Rect{Width: 625, Height: 26}) {
+		t.Fatalf("launcher edge damage = %+v", damage)
+	}
+}
 
 // Settings describes the eligible occurrence even when its launcher is hidden.
 func TestHolidayDecorationDescription(t *testing.T) {

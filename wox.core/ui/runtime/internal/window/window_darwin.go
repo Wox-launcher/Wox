@@ -1511,6 +1511,11 @@ func testLargeImageAdmission() int32 {
 	return int32(C.wox_darwin_test_large_image_admission())
 }
 
+// testDarwinRenderLayerDropsTransitions wraps the backing-layer transition guard check for Go tests.
+func testDarwinRenderLayerDropsTransitions() int32 {
+	return int32(C.wox_darwin_test_render_layer_drops_transitions())
+}
+
 // trimRenderSurfaces releases idle back buffers without changing active triple-buffer behavior.
 func (w *platformWindow) trimRenderSurfaces() int {
 	w.renderMu.Lock()

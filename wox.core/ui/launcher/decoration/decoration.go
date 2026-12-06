@@ -26,7 +26,18 @@ type Definition struct {
 
 // Each launcher gets its own effect, including any cached drawing resources.
 type Effect interface {
-	Draw(*ui.DisplayList, Frame) bool // True requests another animation frame.
+	Draw(*ui.DisplayList, Frame) FrameResult
+}
+
+// An effect paints above the launcher and can also hang an image from its inner top edge.
+type FrameResult struct {
+	Animate bool
+	Edge    LauncherEdge
+}
+
+type LauncherEdge struct {
+	Image *ui.Image
+	Size  ui.Size // Destination in logical units, anchored at the launcher's top left.
 }
 
 type Frame struct {

@@ -268,8 +268,15 @@ func TestRecordingExportHidesSelectionUntilRetry(t *testing.T) {
 			return func() { closed++ }, nil
 		}},
 	}
-	if err := state.hideRecordingSurfacesForExport(); err != nil {
-		t.Fatal(err)
+	pick := func(SaveFileOptions) (string, error) {
+		state.syncRecordingSurfaces()
+		if !state.exporting || closed != 1 || opened != 0 {
+			t.Fatal("the native border was visible while the destination picker was open")
+		}
+		return "take.mp4", nil
+	}
+	if path, err := state.chooseRecordingExportPath(recordingExportMP4, pick); err != nil || path != "take.mp4" {
+		t.Fatalf("destination = %q, err = %v", path, err)
 	}
 	state.syncRecordingSurfaces()
 	if !state.exporting || closed != 1 || opened != 0 {

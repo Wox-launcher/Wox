@@ -9,6 +9,7 @@
 #import <CoreText/CoreText.h>
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurface.h>
+#import <QuartzCore/CAAnimation.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <QuartzCore/CATransaction.h>
@@ -1140,6 +1141,12 @@ static void draw_cached_cgimage(WoxDarwinRenderer *renderer, CGImageRef image, f
   CGContextRestoreGState(renderer->context);
 }
 
+CGFloat wox_darwin_conceal_window(NSWindow *window) {
+  CGFloat alpha = window.alphaValue;
+  window.alphaValue = 0.0;
+  return alpha;
+}
+
 // release_presented_surfaces drops WindowServer's mapping before the window leaves
 // the screen. orderOut or close while an IOSurface is still layer.contents pins
 // those display-sized buffers for the rest of the window's server lifetime, and
@@ -1169,10 +1176,10 @@ static void hide_window_and_release_surfaces(WoxDarwinWindow *window) {
   [window->primary_mouse_down_event release];
   window->primary_mouse_down_event = nil;
   atomic_fetch_add_explicit(&window->presentation_generation, 1, memory_order_relaxed);
-  // Flush the cleared contents before orderOut so both messages land in one
-  // compositor frame and the window does not flash empty.
+  CGFloat alpha = wox_darwin_conceal_window(window->window);
   release_presented_surfaces(window);
   [window->window orderOut:nil];
+  window->window.alphaValue = alpha;
 }
 
 // acquire_render_surface returns a retained backing store no longer owned by Core Animation.
@@ -2193,6 +2200,21 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   }
 }
 
+// NSGlassEffectView attaches an explicit 0.6s CATransition (with key nil) to its
+// contentView backing layer when effectiveAppearance changes. Wox renders complete
+// frames itself and switches themes immediately, so drop transitions on this layer.
+@interface WoxRenderBackingLayer : CALayer
+@end
+
+@implementation WoxRenderBackingLayer
+- (void)addAnimation:(CAAnimation *)animation forKey:(NSString *)key {
+  if ([animation isKindOfClass:[CATransition class]]) {
+    return;
+  }
+  [super addAnimation:animation forKey:key];
+}
+@end
+
 @implementation WoxRenderView
 - (NSView *)hitTest:(NSPoint)point {
   if (_owner != NULL && !_owner->closed && !_owner->forwarding_embedded_pointer && _owner->active_web_view != nil && !_owner->active_web_view.hidden && NSPointInRect(point, _owner->active_web_view.frame)) {
@@ -2231,7 +2253,7 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 }
 
 - (CALayer *)makeBackingLayer {
-  CALayer *layer = [CALayer layer];
+  CALayer *layer = [WoxRenderBackingLayer layer];
   layer.opaque = NO;
   layer.needsDisplayOnBoundsChange = NO;
   return layer;
@@ -3512,6 +3534,11 @@ int32_t wox_darwin_window_save_file(WoxDarwinWindow *window, const char *title, 
       panel.allowsOtherFileTypes = NO;
     }
     window->native_dialog_active = true;
+    // Screenshot panels take keyboard focus without activating their process. The
+    // standalone save panel needs that activation for Finder sidebar mouse events.
+    if (window->screenshot_window && !is_current_darwin_application(NSWorkspace.sharedWorkspace.frontmostApplication)) {
+      [NSApp activateIgnoringOtherApps:YES];
+    }
     NSInteger response = [panel runModal];
     window->native_dialog_active = false;
     if (response == NSModalResponseOK) {
@@ -4425,6 +4452,8 @@ int32_t wox_darwin_window_close(WoxDarwinWindow *window) {
     window->closed = true;
     window->visible = false;
     window->active = false;
+    // Focus callbacks and WebView teardown can change visible content before close.
+    wox_darwin_conceal_window(window->window);
     stop_darwin_display_link(window);
     window->context = 0;
     clear_previous_active_app(window);
@@ -5451,6 +5480,26 @@ int32_t wox_darwin_test_edge_fade(uint8_t *pixels, int32_t size, float scale, fl
 
 int32_t wox_darwin_test_opacity(uint8_t *pixels, int32_t size, float scale, float opacity) {
   return test_darwin_composite(pixels, size, scale, 0, 0, opacity);
+}
+
+int32_t wox_darwin_test_render_layer_drops_transitions(void) {
+  @autoreleasepool {
+    WoxRenderBackingLayer *layer = [WoxRenderBackingLayer layer];
+    [layer addAnimation:[CATransition animation] forKey:nil];
+    if ([layer animationKeys].count != 0) {
+      return 1;
+    }
+    [layer addAnimation:[CATransition animation] forKey:kCATransition];
+    if ([layer animationKeys].count != 0) {
+      return 2;
+    }
+    [layer addAnimation:[CABasicAnimation animationWithKeyPath:@"opacity"] forKey:@"opacity"];
+    if ([layer animationForKey:@"opacity"] == nil) {
+      return 3;
+    }
+    [layer removeAllAnimations];
+    return 0;
+  }
 }
 
 void wox_darwin_dispatch_sync(dispatch_block_t block) {

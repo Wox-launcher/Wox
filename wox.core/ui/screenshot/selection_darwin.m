@@ -1022,6 +1022,7 @@ int32_t wox_darwin_test_screenshot_window_selection(void) {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   for (WoxOverlayPanel *window in _windows) {
+    wox_darwin_conceal_window(window);
     window.contentView.layer.contents = nil;
   }
   [CATransaction commit];

@@ -756,13 +756,20 @@ func TestRecordingDurationTickerStopsSafely(t *testing.T) {
 	state.stopDurationTicker()
 }
 
-func TestRecordingSaveDialogCanHidePreviewSurfacesWithoutWindows(t *testing.T) {
+func TestRecordingSaveDialogCancellationRestoresPreview(t *testing.T) {
 	state := &recordingToolbarState{
 		platform: screenshotEditorPlatform{retainRecordingBorder: true},
 		session:  &recordingSession{state: recordingStateSave},
 	}
-	state.hidePreviewSurfacesForDialog()
-	state.restorePreviewSurfacesAfterDialog()
+	path, err := state.chooseRecordingExportPath(recordingExportMP4, func(SaveFileOptions) (string, error) {
+		if !state.exporting {
+			t.Fatal("preview updates must be suspended before opening the picker")
+		}
+		return "", nil
+	})
+	if err != nil || path != "" || state.exporting || state.recordingStatus() != recordingStateSave {
+		t.Fatalf("cancelled picker: path=%q, err=%v, exporting=%v, status=%v", path, err, state.exporting, state.recordingStatus())
+	}
 }
 
 func TestRecordingRecordIconUsesRingAndDot(t *testing.T) {
