@@ -512,12 +512,47 @@ impl WoxApi {
         let _: Result<String, _> = self.invoke("Copy", &params);
     }
 
-    pub fn show_toast_msg(&self, _ctx: &Context, option: ShowToastMsgOption) -> ShowToastMsgResult {
-        self.invoke("ShowToastMsg", &option)
+    pub fn show_toast_msg(
+        &self,
+        _ctx: &Context,
+        mut option: ShowToastMsgOption,
+    ) -> ShowToastMsgResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Action {
+            name: String,
+            context_data: crate::types::ContextData,
+            callback_id: String,
+        }
+        #[derive(Serialize)]
+        struct Request<'a> {
+            #[serde(flatten)]
+            option: ShowToastMsgOption,
+            #[serde(rename = "Action", skip_serializing_if = "Option::is_none")]
+            action: Option<&'a Action>,
+        }
+
+        let action = option.action.take().map(|action| Action {
+            name: action.name,
+            context_data: action.context_data,
+            callback_id: callback::register_toast_action(action.callback),
+        });
+        let request = Request {
+            option,
+            action: action.as_ref(),
+        };
+        let result = self
+            .invoke("ShowToastMsg", &request)
             .unwrap_or_else(|e| ShowToastMsgResult {
                 success: false,
                 err_msg: e,
-            })
+            });
+        if !result.success {
+            if let Some(action) = action {
+                callback::take_toast_action(&action.callback_id);
+            }
+        }
+        result
     }
 
     pub fn show_toolbar_msg(&self, _ctx: &Context, msg: ToolbarMsg) {

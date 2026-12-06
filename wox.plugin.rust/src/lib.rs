@@ -90,6 +90,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_toast_transport_drops_the_registered_callback() {
+        // The native test import returns a null host response before it can deliver a release.
+        let owner = std::sync::Arc::new(());
+        let weak = std::sync::Arc::downgrade(&owner);
+        let option = ShowToastMsgOption::new("Done").with_action(ToastMsgAction::new(
+            "Open",
+            move |_, _, _| {
+                std::hint::black_box(&owner);
+            },
+        ));
+        let shown = WoxApi.show_toast_msg(&Context::default(), option);
+        assert!(!shown.success);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
     fn forward_compat_ignores_unknown_fields_and_defaults_missing_ones() {
         let raw = r#"{
             "Id": "q1",

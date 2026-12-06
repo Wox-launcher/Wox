@@ -2,6 +2,7 @@ package wasm
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"wox/util"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tetratelabs/wazero/api"
 )
 
 type callbackTestAPI struct {
@@ -17,6 +19,7 @@ type callbackTestAPI struct {
 	download  plugin.StartDownloadOption
 	audio     plugin.PlayAudioOption
 	hotkey    plugin.OnHotkeyOption
+	toolbar   plugin.ToolbarMsg
 	delivered []string
 	waiting   chan context.Context
 	release   chan struct{}
@@ -95,6 +98,75 @@ func (a *callbackTestAPI) PlayAudio(_ context.Context, o plugin.PlayAudioOption)
 func (a *callbackTestAPI) OnHotkey(_ context.Context, o plugin.OnHotkeyOption) plugin.OnHotkeyResult {
 	a.hotkey = o
 	return plugin.OnHotkeyResult{Success: true}
+}
+
+func (a *callbackTestAPI) ShowToolbarMsg(_ context.Context, msg plugin.ToolbarMsg) {
+	a.toolbar = msg
+}
+
+// Record the wire call because a managed toolbar snapshot is optional in ABI v1.
+type guestRequestRecorder struct {
+	api.Function
+	memory   api.Memory
+	requests []guestEnvelope
+}
+
+func (r *guestRequestRecorder) Call(ctx context.Context, args ...uint64) ([]uint64, error) {
+	raw, _ := r.memory.Read(uint32(args[0]), uint32(args[1]))
+	var request guestEnvelope
+	if err := json.Unmarshal(raw, &request); err != nil {
+		return nil, err
+	}
+	r.requests = append(r.requests, request)
+	return r.Function.Call(ctx, args...)
+}
+
+// A cleanup queued by the UI may run before or after a new guest reuses both IDs.
+func TestWasmPreviewAndToolbarCleanupStaysWithOriginalGuest(t *testing.T) {
+	_, wp, instance := loadFixturePlugin(t, 1024, nil)
+	ctx := t.Context()
+	rec := &callbackTestAPI{API: instance.API}
+	wp.setAPI(rec)
+	query := plugin.Query{SessionId: "window", Id: "query", Search: "preview_and_toolbar"}
+	publish := func() (plugin.PluginPreviewHost, plugin.ToolbarMsg) {
+		response, err := wp.QueryWithError(ctx, query)
+		require.NoError(t, err)
+		require.NotNil(t, response.PluginPreview)
+		require.Equal(t, "document", response.PluginPreview.WoxViewID)
+		require.NotNil(t, response.PluginPreview.HostCallbacks)
+		require.Equal(t, "snapshot", rec.toolbar.HostSnapshotId)
+		require.NotNil(t, rec.toolbar.ReleaseSnapshot)
+		return response.PluginPreview.HostCallbacks, rec.toolbar
+	}
+
+	oldPreview, oldToolbar := publish()
+	generation := wp.moduleGeneration.Load()
+	require.NoError(t, wp.mod.Close(ctx))
+	const resultID = "plugin-preview:wasm-fixture-test"
+	hide := plugin.WoxViewPreviewEvent{Type: plugin.WoxViewPreviewEventHide}
+	require.ErrorIs(t, oldPreview.DispatchWoxViewPreviewEvent(ctx, resultID, "document", hide), context.Canceled)
+	require.ErrorIs(t, oldPreview.ReleasePluginPreview(ctx, resultID, "document"), context.Canceled)
+	oldToolbar.ReleaseSnapshot(ctx)
+	require.Equal(t, generation, wp.moduleGeneration.Load())
+	require.Zero(t, wp.memoryBytes())
+
+	currentPreview, currentToolbar := publish()
+	wire := &guestRequestRecorder{Function: wp.fnHandle, memory: wp.mod.Memory()}
+	wp.fnHandle = wire
+	require.ErrorIs(t, oldPreview.ReleasePluginPreview(ctx, resultID, "document"), context.Canceled)
+	oldToolbar.ReleaseSnapshot(ctx)
+	require.Empty(t, wire.requests)
+
+	require.NoError(t, currentPreview.DispatchWoxViewPreviewEvent(ctx, resultID, "document", hide))
+	require.Equal(t, []string{"preview event delivered"}, rec.delivered)
+	require.NoError(t, currentPreview.ReleasePluginPreview(ctx, resultID, "document"))
+	require.NoError(t, currentPreview.DispatchWoxViewPreviewEvent(ctx, resultID, "document", hide))
+	require.Len(t, rec.delivered, 1, "the live preview's release must remove its callback")
+	wire.requests = nil
+	currentToolbar.ReleaseSnapshot(ctx)
+	require.Len(t, wire.requests, 1)
+	require.Equal(t, "retireToolbarSnapshot", wire.requests[0].Method)
+	require.Equal(t, map[string]any{"HostSnapshotId": "snapshot"}, wire.requests[0].Params)
 }
 
 func (a *callbackTestAPI) Log(ctx context.Context, _ plugin.LogLevel, msg string) {

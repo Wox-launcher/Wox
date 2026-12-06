@@ -83,7 +83,7 @@ func (p *pluginPresentation) releasePlugin(pluginID string) {
 			return state, found
 		})
 		if discarded != nil {
-			p.retireToolbarSnapshot(discarded.instance, discarded.message.HostSnapshotId)
+			retireToolbarSnapshot(discarded.message.ReleaseSnapshot)
 		}
 	}
 	// Clear the visible message along with its callbacks, including persistent messages.
@@ -102,13 +102,12 @@ func (p *pluginPresentation) releasePlugin(pluginID string) {
 }
 
 type toolbarMsgActionEntry struct {
-	PluginId      string
-	MessageId     string
-	QueryId       string
-	RequireActive bool
-	Actions       map[string]ToolbarMsgAction
-	instance      *Instance
-	snapshotID    string
+	PluginId        string
+	MessageId       string
+	QueryId         string
+	RequireActive   bool
+	Actions         map[string]ToolbarMsgAction
+	releaseSnapshot func(context.Context)
 	// A retired snapshot stays in the host until already-started actions finish.
 	mu      sync.Mutex
 	active  int
@@ -281,7 +280,7 @@ func (p *pluginPresentation) ShowToolbarMsg(ctx context.Context, pluginInstance 
 	}
 	resolvedCtx, ok := p.resolveActiveToolbarMsgContext(ctx, pluginInstance.Metadata.Id)
 	if !ok {
-		p.retireToolbarSnapshot(pluginInstance, msg.HostSnapshotId)
+		retireToolbarSnapshot(msg.snapshotRelease(pluginInstance))
 		return
 	}
 	p.showSessionToolbarMsg(resolvedCtx, pluginInstance, msg, true, false, pluginInstance.toolbarEpoch.Load())
@@ -289,8 +288,9 @@ func (p *pluginPresentation) ShowToolbarMsg(ctx context.Context, pluginInstance 
 
 // showSessionToolbarMsg publishes a message after its session has been resolved.
 func (p *pluginPresentation) showSessionToolbarMsg(resolvedCtx context.Context, pluginInstance *Instance, msg ToolbarMsg, requireActive, onlyIfAbsent bool, epoch uint64) {
+	msg.ReleaseSnapshot = msg.snapshotRelease(pluginInstance)
 	if pluginInstance.toolbarEpoch.Load() != epoch {
-		p.retireToolbarSnapshot(pluginInstance, msg.HostSnapshotId)
+		retireToolbarSnapshot(msg.ReleaseSnapshot)
 		return
 	}
 	if msg.Id == "" {
@@ -299,13 +299,12 @@ func (p *pluginPresentation) showSessionToolbarMsg(resolvedCtx context.Context, 
 
 	normalized := p.normalizeToolbarMsg(resolvedCtx, pluginInstance, msg)
 	actionEntry := &toolbarMsgActionEntry{
-		PluginId:      pluginInstance.Metadata.Id,
-		MessageId:     normalized.Id,
-		QueryId:       util.GetContextQueryId(resolvedCtx),
-		RequireActive: requireActive,
-		Actions:       make(map[string]ToolbarMsgAction, len(normalized.Actions)),
-		instance:      pluginInstance,
-		snapshotID:    normalized.HostSnapshotId,
+		PluginId:        pluginInstance.Metadata.Id,
+		MessageId:       normalized.Id,
+		QueryId:         util.GetContextQueryId(resolvedCtx),
+		RequireActive:   requireActive,
+		Actions:         make(map[string]ToolbarMsgAction, len(normalized.Actions)),
+		releaseSnapshot: normalized.ReleaseSnapshot,
 	}
 	for _, action := range normalized.Actions {
 		actionEntry.Actions[action.Id] = action
@@ -358,11 +357,11 @@ func (p *pluginPresentation) showSessionToolbarMsg(resolvedCtx context.Context, 
 		commit()
 	}
 	if displaced != nil {
-		p.retireToolbarSnapshot(displaced.instance, displaced.message.HostSnapshotId)
+		retireToolbarSnapshot(displaced.message.ReleaseSnapshot)
 	}
 	if !committed {
 		if !queued {
-			p.retireToolbarSnapshot(pluginInstance, normalized.HostSnapshotId)
+			retireToolbarSnapshot(normalized.ReleaseSnapshot)
 		}
 		return
 	}
@@ -417,7 +416,7 @@ func (p *pluginPresentation) ClearToolbarMsg(ctx context.Context, pluginInstance
 		})
 	}
 	if discarded != nil {
-		p.retireToolbarSnapshot(discarded.instance, discarded.message.HostSnapshotId)
+		retireToolbarSnapshot(discarded.message.ReleaseSnapshot)
 	}
 	resolvedCtx, ok := p.resolveActiveToolbarMsgContext(ctx, pluginInstance.Metadata.Id)
 	if !ok {
@@ -457,7 +456,7 @@ func (p *pluginPresentation) ExecuteToolbarMsgAction(ctx context.Context, sessio
 		release := entry.retired && entry.active == 0
 		entry.mu.Unlock()
 		if release {
-			p.retireToolbarSnapshot(entry.instance, entry.snapshotID)
+			retireToolbarSnapshot(entry.releaseSnapshot)
 		}
 	}()
 	queryID := entry.QueryId
@@ -532,20 +531,17 @@ func (p *pluginPresentation) removePluginToolbarMsgAction(ctx context.Context, p
 		release := removed.active == 0
 		removed.mu.Unlock()
 		if release {
-			p.retireToolbarSnapshot(removed.instance, removed.snapshotID)
+			retireToolbarSnapshot(removed.releaseSnapshot)
 		}
 	}
 	return removed
 }
 
 // retireToolbarSnapshot discards a host-owned message without waiting under presentation locks.
-func (p *pluginPresentation) retireToolbarSnapshot(instance *Instance, snapshotID string) {
-	if instance == nil || snapshotID == "" {
-		return
-	}
-	if releaser, ok := instance.Implementation().(ToolbarSnapshotRetirer); ok {
+func retireToolbarSnapshot(release func(context.Context)) {
+	if release != nil {
 		ctx := util.NewTraceContext()
-		util.Go(ctx, "retire toolbar snapshot", func() { releaser.RetireToolbarSnapshot(ctx, snapshotID) })
+		util.Go(ctx, "retire toolbar snapshot", func() { release(ctx) })
 	}
 }
 
@@ -606,15 +602,16 @@ func (p *pluginPresentation) normalizeToolbarMsg(ctx context.Context, pluginInst
 		progress = &value
 	}
 	normalized := ToolbarMsg{
-		Id:             msg.Id,
-		Title:          pluginInstance.translateMetadataText(ctx, common.I18nString(msg.Title)),
-		Icon:           normalizedIcon,
-		HideIcon:       msg.HideIcon,
-		Progress:       progress,
-		Indeterminate:  msg.Indeterminate,
-		IsPersist:      msg.IsPersist,
-		HostSnapshotId: msg.HostSnapshotId,
-		Actions:        make([]ToolbarMsgAction, 0, len(msg.Actions)),
+		Id:              msg.Id,
+		Title:           pluginInstance.translateMetadataText(ctx, common.I18nString(msg.Title)),
+		Icon:            normalizedIcon,
+		HideIcon:        msg.HideIcon,
+		Progress:        progress,
+		Indeterminate:   msg.Indeterminate,
+		IsPersist:       msg.IsPersist,
+		HostSnapshotId:  msg.HostSnapshotId,
+		ReleaseSnapshot: msg.ReleaseSnapshot,
+		Actions:         make([]ToolbarMsgAction, 0, len(msg.Actions)),
 	}
 
 	for _, action := range msg.Actions {
@@ -741,7 +738,7 @@ func (p *pluginPresentation) transitionToolbarOwner(ctx context.Context, session
 				queuedOwner := copyHold.queued.instance.Metadata.Id
 				waitingForResult := next.PluginId == "" && previous.GlobalInput && previous.ToolbarActionPluginId == queuedOwner
 				if next.PluginId != queuedOwner && !waitingForResult {
-					p.retireToolbarSnapshot(copyHold.queued.instance, copyHold.queued.message.HostSnapshotId)
+					retireToolbarSnapshot(copyHold.queued.message.ReleaseSnapshot)
 					copyHold.queued = nil
 				}
 			}
@@ -750,12 +747,12 @@ func (p *pluginPresentation) transitionToolbarOwner(ctx context.Context, session
 		}
 		if next.PluginId == hold.owner && allowHold {
 			if hold.queued != nil {
-				p.retireToolbarSnapshot(hold.queued.instance, hold.queued.message.HostSnapshotId)
+				retireToolbarSnapshot(hold.queued.message.ReleaseSnapshot)
 			}
 			return nil, nil
 		}
 		if hold.queued != nil {
-			p.retireToolbarSnapshot(hold.queued.instance, hold.queued.message.HostSnapshotId)
+			retireToolbarSnapshot(hold.queued.message.ReleaseSnapshot)
 		}
 		return nil, p.clearCurrentPluginToolbarMsgAction(util.WithSessionContext(ctx, sessionID), hold.owner)
 	}
@@ -802,7 +799,7 @@ func (p *pluginPresentation) startToolbarSelectionHold(sessionID string, hold *t
 				// A newer status may have arrived after the hold was released.
 				p.showSessionToolbarMsg(resolvedCtx, queued.instance, queued.message, true, true, queued.epoch)
 			} else {
-				p.retireToolbarSnapshot(queued.instance, queued.message.HostSnapshotId)
+				retireToolbarSnapshot(queued.message.ReleaseSnapshot)
 			}
 		}
 	})

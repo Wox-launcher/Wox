@@ -755,6 +755,9 @@ pub struct SetSettingResult {
 pub struct ShowToastMsgOption {
     pub message: String,
     pub title: String,
+    /// The SDK binds this callback when the notification is shown.
+    #[serde(skip)]
+    pub action: Option<ToastMsgAction>,
 }
 
 impl ShowToastMsgOption {
@@ -769,6 +772,54 @@ impl ShowToastMsgOption {
         self.title = title.into();
         self
     }
+
+    pub fn with_action(mut self, action: ToastMsgAction) -> Self {
+        self.action = Some(action);
+        self
+    }
+}
+
+/// A notification button with a callback that can run once per shown toast.
+#[derive(Clone)]
+pub struct ToastMsgAction {
+    pub name: String,
+    pub context_data: ContextData,
+    pub(crate) callback: crate::callback::ToastMsgHandler,
+}
+
+impl ToastMsgAction {
+    pub fn new<F>(name: impl Into<String>, callback: F) -> Self
+    where
+        F: Fn(&crate::Context, &crate::WoxApi, ToastMsgActionContext) + Send + Sync + 'static,
+    {
+        Self {
+            name: name.into(),
+            context_data: ContextData::default(),
+            callback: std::sync::Arc::new(callback),
+        }
+    }
+
+    pub fn with_context_data(mut self, data: ContextData) -> Self {
+        self.context_data = data;
+        self
+    }
+}
+
+impl std::fmt::Debug for ToastMsgAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToastMsgAction")
+            .field("name", &self.name)
+            .field("context_data", &self.context_data)
+            .finish_non_exhaustive()
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ToastMsgActionContext {
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub context_data: ContextData,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

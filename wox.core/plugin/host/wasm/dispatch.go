@@ -427,6 +427,9 @@ func handleShowToastMsg(p *WasmPlugin, ctx context.Context, api plugin.API, raw 
 	}
 	option := plugin.ShowToastMsgOption{Message: payload.Message, Title: payload.Title}
 	if payload.Action != nil {
+		if payload.Action.CallbackId == "" {
+			return plugin.ShowToastMsgResult{ErrMsg: "action callback is required"}, nil
+		}
 		call := p.bindSubscription()
 		cbID := payload.Action.CallbackId
 		invoke := func(cbCtx context.Context, run bool, data common.ContextData) {
@@ -446,10 +449,21 @@ func handleShowToastMsg(p *WasmPlugin, ctx context.Context, api plugin.API, raw 
 	return api.ShowToastMsg(ctx, option), nil
 }
 
-func handleShowToolbarMsg(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
-	var msg plugin.ToolbarMsg
-	if err := unmarshalParams(raw, &msg); err != nil {
+func handleShowToolbarMsg(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var wire struct {
+		plugin.ToolbarMsg
+		HostSnapshotId string
+	}
+	if err := unmarshalParams(raw, &wire); err != nil {
 		return nil, err
+	}
+	msg := wire.ToolbarMsg
+	if id := wire.HostSnapshotId; id != "" {
+		call := p.bindSubscription()
+		msg.HostSnapshotId = id
+		msg.ReleaseSnapshot = func(ctx context.Context) {
+			_, _ = call(ctx, "retireToolbarSnapshot", map[string]any{"HostSnapshotId": id})
+		}
 	}
 	api.ShowToolbarMsg(ctx, msg)
 	return "", nil

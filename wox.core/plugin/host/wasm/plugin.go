@@ -8,10 +8,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"wox/plugin"
 	"wox/util"
 	"wox/util/selection"
+	"wox/util/timetracking"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -48,7 +50,6 @@ type WasmPlugin struct {
 	peakMemBytes  atomic.Uint64
 	loggedPeakMem atomic.Uint64
 
-	toastCallbacks *util.HashMap[string, func(context.Context, string)]
 	selectionPaths *util.HashMap[string, []string]
 }
 
@@ -127,6 +128,34 @@ func (p *WasmPlugin) attachQuerySelectionPaths(ctx context.Context) context.Cont
 }
 
 func (p *WasmPlugin) QueryWithError(ctx context.Context, query plugin.Query) (plugin.QueryResponse, error) {
+	tracker := timetracking.New("wasm_query")
+	if !tracker.Enabled() {
+		return p.queryWithTiming(ctx, query, nil)
+	}
+	var timing wasmQueryTiming
+	response, err := p.queryWithTiming(ctx, query, &timing)
+	tracker.SetRawString("pluginId", p.metadata.Id)
+	tracker.SetRawString("queryId", query.Id)
+	tracker.SetRawString("sessionId", query.SessionId)
+	tracker.SetInt64("queueUs", timing.queueWait.Microseconds())
+	tracker.SetBool("enteredGate", timing.enteredGate)
+	tracker.SetInt("rebuilds", timing.rebuilds)
+	tracker.SetInt64("recoveryInitUs", timing.recoveryInit.Microseconds())
+	tracker.SetBool("canceled", ctx.Err() != nil)
+	tracker.Log(ctx)
+	return response, err
+}
+
+// Each query owns its timings, including superseded queries that only waited for the gate.
+type wasmQueryTiming struct {
+	queueWait    time.Duration
+	enteredGate  bool
+	rebuilds     int
+	recoveryInit time.Duration
+}
+
+// queryWithTiming runs the same query path for ordinary calls and latency benchmarks.
+func (p *WasmPlugin) queryWithTiming(ctx context.Context, query plugin.Query, timing *wasmQueryTiming) (plugin.QueryResponse, error) {
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)
 	var paths []string
 	if query.Type == plugin.QueryTypeSelection {
@@ -157,10 +186,21 @@ func (p *WasmPlugin) QueryWithError(ctx context.Context, query plugin.Query) (pl
 		"ContextData":    query.ContextData,
 	}
 
+	var previewHost wasmPreviewHost
+	var queuedAt time.Time
+	if timing != nil {
+		queuedAt = time.Now()
+	}
 	raw, err := p.withCallGate(ctx, func(runCtx context.Context) (json.RawMessage, error) {
-		if err := p.ensureLiveModule(runCtx, "query"); err != nil {
+		if timing != nil {
+			timing.queueWait = time.Since(queuedAt)
+			timing.enteredGate = true
+		}
+		if err := p.ensureLiveModule(runCtx, "query", timing); err != nil {
 			return nil, err
 		}
+		// The UI may install the returned preview after another query has recovered the guest.
+		previewHost = wasmPreviewHost{plugin: p, generation: p.moduleGeneration.Load()}
 		if len(paths) > 0 {
 			p.selectionPaths.Store(p.selectionKey(query.SessionId, query.Id), paths)
 		}
@@ -175,6 +215,9 @@ func (p *WasmPlugin) QueryWithError(ctx context.Context, query plugin.Query) (pl
 		}
 		return p.invokeGuestLocked(runCtx, "query", payload)
 	})
+	if timing != nil && !timing.enteredGate {
+		timing.queueWait = time.Since(queuedAt)
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			util.GetLogger().Error(ctx, fmt.Sprintf("wasm plugin query failed: %v", err))
@@ -186,6 +229,9 @@ func (p *WasmPlugin) QueryWithError(ctx context.Context, query plugin.Query) (pl
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &response); err != nil {
 			return plugin.QueryResponse{}, fmt.Errorf("failed to unmarshal wasm query response: %w", err)
+		}
+		if response.PluginPreview != nil {
+			response.PluginPreview.HostCallbacks = previewHost
 		}
 	}
 	return response, nil
@@ -248,24 +294,31 @@ func (p *WasmPlugin) CreateManagedToolbarMsgActionProxy(actionId, snapshotId str
 	}
 }
 
-func (p *WasmPlugin) RetireToolbarSnapshot(ctx context.Context, snapshotId string) {
-	_, _ = p.callGuest(ctx, "retireToolbarSnapshot", map[string]any{"HostSnapshotId": snapshotId})
+// wasmPreviewHost carries the originating module across UI installation, hide and release.
+type wasmPreviewHost struct {
+	plugin     *WasmPlugin
+	generation uint64
 }
 
 func (p *WasmPlugin) DispatchWoxViewPreviewEvent(ctx context.Context, resultID, documentID string, event plugin.WoxViewPreviewEvent) error {
-	_, err := p.callGuest(ctx, "woxviewPreviewEvent", map[string]any{
+	// Result-row previews use the ordinary query result proxy.
+	return wasmPreviewHost{plugin: p}.DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
+}
+
+func (h wasmPreviewHost) DispatchWoxViewPreviewEvent(ctx context.Context, resultID, documentID string, event plugin.WoxViewPreviewEvent) error {
+	_, err := h.plugin.callGuestGeneration(ctx, "woxviewPreviewEvent", map[string]any{
 		"ResultId":   resultID,
 		"DocumentID": documentID,
 		"Event":      event,
-	})
+	}, h.generation)
 	return err
 }
 
-func (p *WasmPlugin) ReleasePluginPreview(ctx context.Context, resultID, documentID string) error {
-	_, err := p.callGuest(ctx, "releasePluginPreview", map[string]any{
+func (h wasmPreviewHost) ReleasePluginPreview(ctx context.Context, resultID, documentID string) error {
+	_, err := h.plugin.callGuestGeneration(ctx, "releasePluginPreview", map[string]any{
 		"ResultId":   resultID,
 		"DocumentID": documentID,
-	})
+	}, h.generation)
 	return err
 }
 

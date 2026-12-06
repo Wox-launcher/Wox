@@ -193,7 +193,6 @@ func (h *WasmHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, plu
 		runtime:         rt,
 		stderr:          stderr,
 		callGate:        make(chan struct{}, 1),
-		toastCallbacks:  util.NewHashMap[string, func(context.Context, string)](),
 		selectionPaths:  util.NewHashMap[string, []string](),
 	}
 

@@ -119,5 +119,47 @@ public `Id`. Core caches the binding on the result row and echoes it when execut
 the action or submitting its form. Plugins continue to receive their public action
 IDs and context data. When an older Core omits the binding, the SDK can dispatch a
 public ID only if it identifies one callback in the supplied session and query.
-Query eviction captures the running guest generation, so releasing callbacks after
-that generation exits cannot start a guest or clear a replacement's callbacks.
+Query eviction, plugin preview events and releases, and managed toolbar snapshot
+retirement all target the guest generation that published the resource. Queued
+cleanup may finish after recovery, even if the new guest reuses a document or
+snapshot ID. Only the original live guest receives the cleanup.
+
+The WASM PR workflow builds the Rust fixture and runs `TestRustToastActionContract`
+against the Go host. `ShowToastMsgOption::with_action` registers one callback
+when the toast is shown. A click consumes it and delivers the action's context
+data. Dismissal, replacement and a failed show discard it. A plain toast omits
+the action field.
+
+### Continuous typing benchmarks
+
+Build the fixture from `wox.plugin.rust` with
+`cargo +stable build --locked --release --target wasm32-wasip1 -p test-fixture-wasm`.
+Run the benchmarks separately from `wox.core` to avoid competing for CPU.
+
+```sh
+go test -tags sqlite_fts5 ./plugin/host/wasm -run '^$' -bench '^BenchmarkWasmTyping$' -benchtime=100x
+go test -tags sqlite_fts5 ./test/wasmtyping -run '^$' -bench '^BenchmarkTypingFirstBatch$' -benchtime=100x
+```
+
+Each sample sends four edits 20 ms apart. The host benchmark measures the final
+edit through the guest's first result batch, gate waits across all four edits,
+successful module rebuilds per burst and time spent replaying Init (including
+interrupted attempts). The queued case holds the gate until the final edit.
+The executing cases give intermediate prefixes 150 ms of guest work. The indexed
+fixture constructs and sorts 50,000 strings on each Init.
+
+The UI benchmark uses the same guest through CoreServices, the query scheduler
+and result batching. It measures the final edit until the view receives the first
+snapshot with that edit's result, before native rendering. In development logs,
+join `query_timing stage=wasm_query` to `record_flush_batch` by query ID to
+compare gate wait, rebuild count and recovery Init time with the first visible flush.
+The indexed debounce control runs the same search with the fixture command's
+`DebounceMs` set to 35.
+
+In a 100-burst run per scenario on an Apple M3 Max (macOS arm64), canceling three
+queued prefixes caused zero rebuilds. Interrupting the guest on the same cadence
+averaged three rebuilds per burst. With the 50,000-entry index, recovery Init
+took 157 ms at P95. The UI first-batch P95 was 5.6 ms with a warm index, 166 ms
+when typing interrupted the guest, and 41 ms with the 35 ms command debounce.
+These results support keeping immediate cancellation as the default and tuning
+debounce per command when rebuilding expensive plugin state dominates latency.

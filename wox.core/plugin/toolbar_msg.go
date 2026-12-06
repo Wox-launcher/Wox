@@ -16,6 +16,21 @@ type ToolbarMsg struct {
 	IsPersist      bool // IsPersist keeps the message until it is cleared or the plugin context is left.
 	Actions        []ToolbarMsgAction
 	HostSnapshotId string `json:"-"` // HostSnapshotId identifies a host-owned callback snapshot.
+	// ReleaseSnapshot is bound when the originating host publishes a managed message.
+	ReleaseSnapshot func(context.Context) `json:"-"`
+}
+
+// snapshotRelease captures the transport before presentation can queue or discard the message.
+func (m ToolbarMsg) snapshotRelease(instance *Instance) func(context.Context) {
+	if m.HostSnapshotId == "" || m.ReleaseSnapshot != nil {
+		return m.ReleaseSnapshot
+	}
+	owner, ok := instance.Implementation().(ToolbarSnapshotRetirer)
+	if !ok {
+		return nil
+	}
+	id := m.HostSnapshotId
+	return func(ctx context.Context) { owner.RetireToolbarSnapshot(ctx, id) }
 }
 
 // ToolbarMsgAction describes one action rendered on the toolbar while the

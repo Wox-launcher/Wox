@@ -214,7 +214,7 @@ func (p *WasmPlugin) callGuestGeneration(ctx context.Context, method string, par
 			if generation != p.moduleGeneration.Load() || !p.hasLiveModuleLocked() {
 				return nil, context.Canceled
 			}
-		} else if err := p.ensureLiveModule(runCtx, method); err != nil {
+		} else if err := p.ensureLiveModule(runCtx, method, nil); err != nil {
 			return nil, err
 		}
 		return p.invokeGuestLocked(runCtx, method, params)
@@ -356,6 +356,10 @@ func interactiveGuestCall(ctx context.Context, method string, params any) bool {
 	switch method {
 	case "action", "formAction", "toolbarMsgAction", "hotkeyEvent", "onExecuteResultAction", "onSubmitResultActionForm", "windowEvent":
 		return true
+	case "toastMsgAction":
+		payload, _ := params.(map[string]any)
+		clicked, _ := payload["Invoke"].(bool)
+		return clicked
 	case "woxviewPreviewEvent":
 		// Preview lifecycle events (show/hide) have an empty Handler and are not explicit user actions;
 		// only control clicks carrying a non-empty Handler may trigger interactive permission prompts.
@@ -377,7 +381,7 @@ func (p *WasmPlugin) hasLiveModuleLocked() bool {
 	return p.mod != nil && !p.mod.IsClosed() && !p.tainted.Load()
 }
 
-func (p *WasmPlugin) ensureLiveModule(ctx context.Context, method string) error {
+func (p *WasmPlugin) ensureLiveModule(ctx context.Context, method string, timing *wasmQueryTiming) error {
 	if p.hasLiveModuleLocked() {
 		return nil
 	}
@@ -405,11 +409,22 @@ func (p *WasmPlugin) ensureLiveModule(ctx context.Context, method string) error 
 	if err != nil {
 		return err
 	}
+	if timing != nil {
+		timing.rebuilds++
+	}
 	if method != "init" {
 		if initParams, ok := p.lastInitParams.Load().(*plugin.InitParams); ok && initParams != nil {
 			// Recovery belongs to the plugin, even when a new launcher query triggered it.
 			initCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, ""), "")
-			if _, err := p.invokeGuestLocked(initCtx, "init", wasmInitPayload(*initParams)); err != nil {
+			var initStart time.Time
+			if timing != nil {
+				initStart = time.Now()
+			}
+			_, err := p.invokeGuestLocked(initCtx, "init", wasmInitPayload(*initParams))
+			if timing != nil {
+				timing.recoveryInit = time.Since(initStart)
+			}
+			if err != nil {
 				if subscriptions != nil {
 					subscriptions.ResetRuntimeSubscriptions(ctx)
 				}

@@ -28,6 +28,37 @@ func (p *toolbarCallbackTestPlugin) RetireToolbarSnapshot(_ context.Context, id 
 	p.released <- id
 }
 
+// A host may reuse a snapshot ID in the replacement message while the old release is pending.
+func TestToolbarReleasesOriginalSnapshotWhenIDIsReused(t *testing.T) {
+	manager := newPresentationTestManager()
+	manager.AttachUI(&presentationTestUI{})
+	instance := newInitTestInstance(&fakeLifecyclePlugin{})
+	instance.Metadata.Id = "owner"
+	ctx := util.WithSessionContext(t.Context(), "window")
+	released := make(chan string, 2)
+	publish := func(owner string) {
+		manager.ShowSessionToolbarMsg(ctx, instance, ToolbarMsg{
+			Id: "status", HideIcon: true, IsPersist: true, HostSnapshotId: "snapshot",
+			ReleaseSnapshot: func(context.Context) { released <- owner },
+		})
+	}
+	publish("old")
+	publish("new")
+	select {
+	case generation := <-released:
+		require.Equal(t, "old", generation)
+	case <-time.After(time.Second):
+		t.Fatal("replacement did not release the original snapshot")
+	}
+	manager.ClearToolbarMsg(ctx, instance, "status")
+	select {
+	case generation := <-released:
+		require.Equal(t, "new", generation)
+	case <-time.After(time.Second):
+		t.Fatal("clear did not release the current snapshot")
+	}
+}
+
 // TestManagedToolbarCallbacksFollowMessageLifetime covers dropped, replaced, and in-flight callbacks.
 func TestManagedToolbarCallbacksFollowMessageLifetime(t *testing.T) {
 	logger = util.GetLogger()

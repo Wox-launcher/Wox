@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func wasmFixturePath(t *testing.T, name string) string {
+func wasmFixturePath(t testing.TB, name string) string {
 	t.Helper()
 	p := filepath.Join("..", "..", "..", "..", "wox.plugin.rust", "target", "wasm32-wasip1", "release", name)
 	abs, err := filepath.Abs(p)
@@ -31,7 +31,7 @@ func wasmFixturePath(t *testing.T, name string) string {
 	return abs
 }
 
-func initTestWoxDirs(t *testing.T) {
+func initTestWoxDirs(t testing.TB) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv(util.TestWoxDataDirEnv, root)
@@ -39,7 +39,7 @@ func initTestWoxDirs(t *testing.T) {
 	require.NoError(t, util.GetLocation().Init())
 }
 
-func stageWasmPluginDir(t *testing.T, wasmSrc string, entryName string) string {
+func stageWasmPluginDir(t testing.TB, wasmSrc string, entryName string) string {
 	t.Helper()
 	dir := t.TempDir()
 	data, err := os.ReadFile(wasmSrc)
@@ -48,7 +48,7 @@ func stageWasmPluginDir(t *testing.T, wasmSrc string, entryName string) string {
 	return dir
 }
 
-func loadFixturePlugin(t *testing.T, maxPages uint32, network []string, capabilities ...plugin.PluginCapability) (*WasmHost, *WasmPlugin, *plugin.Instance) {
+func loadFixturePlugin(t testing.TB, maxPages uint32, network []string, capabilities ...plugin.PluginCapability) (*WasmHost, *WasmPlugin, *plugin.Instance) {
 	t.Helper()
 	initTestWoxDirs(t)
 	ctx := context.Background()

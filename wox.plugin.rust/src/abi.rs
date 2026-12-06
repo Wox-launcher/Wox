@@ -312,6 +312,34 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 }),
             }
         }
+        "toastMsgAction" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "PascalCase")]
+            struct Dispatch {
+                callback_id: String,
+                invoke: bool,
+                #[serde(flatten)]
+                action: crate::types::ToastMsgActionContext,
+            }
+            let dispatch: Dispatch = match serde_json::from_value(env.params) {
+                Ok(dispatch) => dispatch,
+                Err(e) => {
+                    return write_response(GuestResponse::<()> {
+                        result: None,
+                        error: format!("invalid toast action payload: {e}"),
+                    })
+                }
+            };
+            if let Some(handler) = callback::take_toast_action(&dispatch.callback_id) {
+                if dispatch.invoke {
+                    handler(&ctx, &api, dispatch.action);
+                }
+            }
+            write_response(GuestResponse {
+                result: Some(""),
+                error: String::new(),
+            })
+        }
         "windowEvent" => {
             let cb_id = env
                 .params

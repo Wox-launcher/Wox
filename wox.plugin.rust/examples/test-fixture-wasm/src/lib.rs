@@ -4,10 +4,19 @@ use wox_plugin::*;
 static SETTING_CHANGES: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Default)]
-struct TestFixturePlugin;
+struct TestFixturePlugin {
+    index: Vec<String>,
+}
 
 impl WoxPlugin for TestFixturePlugin {
-    fn init(&mut self, ctx: &Context, api: &WoxApi, _params: InitParams) -> PluginResult<()> {
+    fn init(&mut self, ctx: &Context, api: &WoxApi, params: InitParams) -> PluginResult<()> {
+        // The background-enabled benchmark fixture rebuilds an in-memory search index on Init.
+        if params.background_allowed {
+            self.index = (0..50_000u32)
+                .map(|i| format!("item-{:08x}", i.wrapping_mul(2_654_435_761)))
+                .collect();
+            self.index.sort_unstable();
+        }
         api.log(ctx, LogLevel::Info, "test-fixture-wasm initialized");
         api.on_setting_changed(ctx, |_, _, _, _| {
             SETTING_CHANGES.fetch_add(1, Ordering::Relaxed);
@@ -34,6 +43,43 @@ impl WoxPlugin for TestFixturePlugin {
     fn query(&mut self, ctx: &Context, api: &WoxApi, query: Query) -> PluginResult<QueryResponse> {
         let search = query.search.trim();
 
+        // Short prefixes model an in-flight guest search that outlasts the next edit.
+        if matches!(
+            query.command.as_str(),
+            "slow-prefix" | "slow-prefix-debounced"
+        ) && search != "item"
+        {
+            let started = std::time::Instant::now();
+            while started.elapsed() < std::time::Duration::from_millis(150) {
+                std::hint::spin_loop();
+            }
+        }
+
+        if let Some(mode) = search.strip_prefix("toast ") {
+            let mut option = ShowToastMsgOption::new("Finished").title("Fixture");
+            if mode != "plain" {
+                let action = ToastMsgAction::new("Open", |ctx, api, action| {
+                    api.copy(ctx, CopyParams::text(action.context_data["item"].clone()));
+                })
+                .with_context_data(ContextData::from([("item".into(), mode.into())]));
+                option = option.with_action(action);
+            }
+            let shown = api.show_toast_msg(ctx, option);
+            return Ok(QueryResponse::from_results(vec![QueryResult::new(
+                if shown.success {
+                    "shown".into()
+                } else {
+                    shown.err_msg
+                },
+            )]));
+        }
+
+        if search == "index-size" {
+            return Ok(QueryResponse::from_results(vec![QueryResult::new(
+                self.index.len().to_string(),
+            )]));
+        }
+
         if search == "row_actions" {
             let rows = ["first", "second"].map(|row| {
                 let open = api.action_with_id(ctx, "open", "Open", move |ctx, api, action| {
@@ -53,6 +99,17 @@ impl WoxPlugin for TestFixturePlugin {
                     .with_actions(vec![open, edit])
             });
             return Ok(QueryResponse::from_results(rows.into()));
+        }
+
+        if search == "preview_and_toolbar" {
+            let _: String = abi::call_wox_api(
+                "ShowToolbarMsg",
+                &serde_json::json!({ "Id": "status", "HostSnapshotId": "snapshot" }),
+            )?;
+            let preview = api.wox_view_preview("document", "{}", |ctx, api, _, _, _| {
+                api.log(ctx, LogLevel::Info, "preview event delivered");
+            });
+            return Ok(QueryResponse::default().with_plugin_preview(preview));
         }
 
         if search == "resource_callbacks" {

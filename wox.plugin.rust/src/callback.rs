@@ -8,6 +8,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 type ActionFn = dyn Fn(&Context, &WoxApi, ActionContext) + Send + Sync;
+pub(crate) type ToastMsgHandler =
+    Arc<dyn Fn(&Context, &WoxApi, crate::types::ToastMsgActionContext) + Send + Sync>;
 pub type ActionHandler = Box<ActionFn>;
 /// Returns true to ask Core for another cooperative step after the download has completed.
 pub type DownloadProgressHandler = Box<dyn Fn(&Context, &WoxApi, DownloadStatus) -> bool + Send + Sync>;
@@ -52,6 +54,7 @@ struct QueryCallbacks {
 #[derive(Default)]
 pub struct CallbackRegistry {
     next_id: u64,
+    toast_handlers: HashMap<String, ToastMsgHandler>,
     sessions: HashMap<String, VecDeque<(String, QueryCallbacks)>>,
     hotkey_handlers: HashMap<String, HotkeyHandler>,
     unload_handlers: HashMap<String, UnloadHandler>,
@@ -82,6 +85,17 @@ pub fn next_callback_id(prefix: &str) -> String {
         reg.next_id += 1;
         format!("{prefix}_{}", reg.next_id)
     })
+}
+
+pub(crate) fn register_toast_action(handler: ToastMsgHandler) -> String {
+    let id = next_callback_id("toast");
+    with_registry(|reg| reg.toast_handlers.insert(id.clone(), handler));
+    id
+}
+
+// Click, dismissal and failed registration all consume the same one-shot binding.
+pub(crate) fn take_toast_action(id: &str) -> Option<ToastMsgHandler> {
+    with_registry(|reg| reg.toast_handlers.remove(id))
 }
 
 // Keep both action kinds in the same query lifetime, including legacy unscoped callers.
