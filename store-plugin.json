@@ -2638,5 +2638,25 @@
         "plugin_description": "Búsqueda FTS5 en conversaciones de Antigravity App, monitorea agentes activos y abre proyectos, artefactos y skills"
       }
     }
+  },
+  {
+    "Id": "e00fb8cf-f6d1-4359-93a6-ae49aaa613e7",
+    "Name": "Giky Quote Planner",
+    "Author": "Giky API",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.5.1",
+    "Runtime": "script",
+    "Description": "Estimate complete media outputs from a recorded USD quote and a budget reserve.",
+    "IconUrl": "https://raw.githubusercontent.com/shisan12323/giky-quote-planner-wox/6c3250ba56b35d8742a4960f1f265de27cbe1560/Images/quote.png",
+    "Website": "https://github.com/shisan12323/giky-quote-planner-wox",
+    "DownloadUrl": "https://raw.githubusercontent.com/shisan12323/giky-quote-planner-wox/main/Wox.Plugin.Script.GikyQuotePlanner.py",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/shisan12323/giky-quote-planner-wox/6c3250ba56b35d8742a4960f1f265de27cbe1560/docs/wox-giky-quote.png"
+    ],
+    "SupportedOS": [
+      "Linux"
+    ],
+    "DateCreated": "2026-12-06 19:11:12",
+    "DateUpdated": "2026-12-06 11:11:12"
   }
 ]
