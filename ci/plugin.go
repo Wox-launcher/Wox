@@ -21,9 +21,11 @@ import (
 )
 
 type catalogPermissions struct {
-	Network            []string `json:",omitempty"`
-	Capabilities       []string `json:",omitempty"`
-	AllowCustomNetwork bool     `json:",omitempty"`
+	Network               []string `json:",omitempty"`
+	Capabilities          []string `json:",omitempty"`
+	AllowCustomNetwork    bool     `json:",omitempty"`
+	AllowCustomFilesystem bool     `json:",omitempty"`
+	URLSchemes            []string `json:",omitempty"`
 }
 
 // should be same as StorePluginManifest in store.go
@@ -118,9 +120,11 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 			continue
 		}
 
-		permissionChange := strings.EqualFold(metadata.Runtime, "WASM") && !reflect.DeepEqual(plugin.Permissions, metadata.Permissions)
+		newRuntime := strings.TrimSpace(metadata.Runtime)
+		runtimeChange := newRuntime != "" && !strings.EqualFold(plugin.Runtime, newRuntime)
+		permissionChange := (strings.EqualFold(metadata.Runtime, "WASM") && !reflect.DeepEqual(plugin.Permissions, metadata.Permissions)) || (!strings.EqualFold(metadata.Runtime, "WASM") && plugin.Permissions != nil)
 		// Equal versions must still repair compatibility metadata missed by older CI runs.
-		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && (minimum != plugin.MinWoxVersion || permissionChange)) {
+		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && (minimum != plugin.MinWoxVersion || permissionChange || runtimeChange)) {
 			updatedAt := plugin.DateUpdated
 			if currentVersion.GreaterThan(existVersion) {
 				release, releaseErr := loadRelease(plugin.DownloadUrl)
@@ -134,7 +138,7 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 				} else {
 					// A latest URL can change between requests; verify the timestamp belongs to the artifact we inspected.
 					pinned, pinnedErr := loadMetadata(release.DownloadURL)
-					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version || pinned.MinWoxVersion != metadata.MinWoxVersion || !reflect.DeepEqual(pinned.Permissions, metadata.Permissions) {
+					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version || pinned.MinWoxVersion != metadata.MinWoxVersion || !strings.EqualFold(pinned.Runtime, metadata.Runtime) || !reflect.DeepEqual(pinned.Permissions, metadata.Permissions) {
 						fmt.Printf("[%s] Release artifact changed or could not be verified: %v\n", plugin.Name, pinnedErr)
 						continue
 					}
@@ -156,9 +160,15 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 			if setErr != nil {
 				return nil, fmt.Errorf("set DateUpdated err: %w", setErr)
 			}
+			if runtimeChange {
+				updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.Runtime", index), newRuntime)
+				if setErr != nil {
+					return nil, fmt.Errorf("set Runtime err: %w", setErr)
+				}
+			}
 			if permissionChange {
 				key := fmt.Sprintf("%d.Permissions", index)
-				if metadata.Permissions == nil {
+				if !strings.EqualFold(metadata.Runtime, "WASM") || metadata.Permissions == nil {
 					updatedBytes, setErr = sjson.DeleteBytes(updatedBytes, key)
 				} else {
 					updatedBytes, setErr = sjson.SetBytes(updatedBytes, key, metadata.Permissions)

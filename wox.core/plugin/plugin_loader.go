@@ -229,10 +229,6 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 		return errors.Join(loadErrors...)
 	}
 
-	util.Go(ctx, "review pending plugin processes", func() {
-		pending.Wait()
-		GetPluginManager().reviewPendingProcesses(context.WithoutCancel(ctx))
-	})
 	return nil
 }
 

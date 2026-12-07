@@ -65,6 +65,19 @@ type pluginQueryInput struct {
 	blockedResponse QueryResponse
 }
 
+type mruRefreshState struct {
+	lastRefreshedAt time.Time
+	inFlight        bool
+}
+
+type pendingMRURefresh struct {
+	resultID       string
+	pluginInstance *Instance
+	item           setting.MRUItem
+	query          Query
+	env            QueryEnv
+}
+
 type Manager struct {
 	resultBindingRestores        sync.Map
 	applyResultBindings          ResultBindingApplier
@@ -77,6 +90,8 @@ type Manager struct {
 	queryScheduler               *queryScheduler
 	autoQueryHistory             *autoQueryHistoryRecorder
 	aiProviders                  *util.HashMap[string, ai.Provider]
+	mruRefreshStates             *util.HashMap[string, mruRefreshState]
+	mruExternalRefreshSem        chan struct{}
 	activeBrowserUrl             atomic.Value // Active browser URL before Wox is activated.
 
 	doctorToolbarCheckMu       sync.Mutex
@@ -115,10 +130,12 @@ func GetPluginManager() *Manager {
 // newManager wires independent owners without giving them access to query orchestration.
 func newManager() *Manager {
 	m := &Manager{
-		resultStore:    newQueryResultStore(),
-		pluginPreviews: newPluginPreviewRegistry(),
-		queryScheduler: newQueryScheduler(),
-		aiProviders:    util.NewHashMap[string, ai.Provider](),
+		resultStore:           newQueryResultStore(),
+		pluginPreviews:        newPluginPreviewRegistry(),
+		queryScheduler:        newQueryScheduler(),
+		aiProviders:           util.NewHashMap[string, ai.Provider](),
+		mruRefreshStates:      util.NewHashMap[string, mruRefreshState](),
+		mruExternalRefreshSem: make(chan struct{}, 2),
 		autoQueryHistory: newAutoQueryHistoryRecorder(autoRecordQueryHistoryDelay, func(ctx context.Context, query common.PlainQuery) {
 			setting.GetSettingManager().AddQueryHistory(ctx, query)
 		}),
@@ -2465,6 +2482,7 @@ func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string
 	seen := make(map[string]bool)
 
 	var results []QueryResultUI
+	var pendingRefreshes []pendingMRURefresh
 	for _, item := range mruItems {
 		if ctx.Err() != nil {
 			return nil
@@ -2519,6 +2537,23 @@ func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string
 
 			polishedResult := m.polishResultWithSource(ctx, pluginInstance, query, QueryLayout{}, *restored, item.Hash, aliasMatchNone)
 			results = append(results, polishedResult.ToUI())
+
+			if isDeferredMRUPlaceholder(*restored) {
+				if m.canScheduleDynamicMRURefresh(pluginInstance, item.Hash) {
+					pendingRefreshes = append(pendingRefreshes, pendingMRURefresh{
+						resultID:       polishedResult.Id,
+						pluginInstance: pluginInstance,
+						item:           item,
+						query:          query,
+						env:            pluginQuery.Env,
+					})
+				}
+			} else if pluginInstance.process != nil {
+				m.recordMRURefreshed(item.Hash, time.Now())
+				if restored.Title != item.Title || restored.SubTitle != item.SubTitle || restored.Icon != item.Icon {
+					_ = setting.GetSettingManager().UpdateMRUSnapshot(ctx, item.Hash, restored.Title, restored.SubTitle, restored.Icon)
+				}
+			}
 		}
 	}
 
@@ -2526,7 +2561,190 @@ func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string
 		return results
 	}
 
-	return m.BuildQueryResultsSnapshot(query.SessionId, query.Id)
+	snapshot := m.BuildQueryResultsSnapshot(query.SessionId, query.Id)
+	for _, pending := range pendingRefreshes {
+		item := pending
+		util.Go(util.NewTraceContext(), "refresh dynamic MRU item", func() {
+			m.refreshDynamicMRUItem(util.NewTraceContext(), item)
+		})
+	}
+	return snapshot
+}
+
+func isDeferredMRUPlaceholder(result QueryResult) bool {
+	return len(result.Actions) > 0 && result.Actions[0].Id == RestoreDefaultActionID && result.Actions[0].restoreDefault
+}
+
+func (m *Manager) ensureMRURefreshStates() *util.HashMap[string, mruRefreshState] {
+	if m.mruRefreshStates == nil {
+		m.mruRefreshStates = util.NewHashMap[string, mruRefreshState]()
+	}
+	return m.mruRefreshStates
+}
+
+func (m *Manager) canScheduleDynamicMRURefresh(pluginInstance *Instance, hash string) bool {
+	if hash == "" || pluginInstance == nil || pluginInstance.process == nil || pluginInstance.process.manualStop.Load() || network.IsOffline() {
+		return false
+	}
+	params, err := pluginInstance.Metadata.GetFeatureParamsForMRU()
+	if err != nil {
+		return false
+	}
+	interval, ok := params.EffectiveRefreshInterval(ConvertToRuntime(pluginInstance.Metadata.Runtime))
+	if !ok {
+		return false
+	}
+	return m.tryClaimMRURefresh(hash, interval, time.Now())
+}
+
+func (m *Manager) tryClaimMRURefresh(hash string, interval time.Duration, now time.Time) bool {
+	claimed := false
+	m.ensureMRURefreshStates().Compute(hash, func(cur mruRefreshState, exists bool) (mruRefreshState, bool) {
+		if cur.inFlight {
+			return cur, true
+		}
+		if exists && !cur.lastRefreshedAt.IsZero() && now.Sub(cur.lastRefreshedAt) < interval {
+			return cur, true
+		}
+		claimed = true
+		cur.inFlight = true
+		return cur, true
+	})
+	return claimed
+}
+
+func (m *Manager) finishMRURefresh(hash string, now time.Time) {
+	m.ensureMRURefreshStates().Compute(hash, func(cur mruRefreshState, _ bool) (mruRefreshState, bool) {
+		cur.inFlight = false
+		cur.lastRefreshedAt = now
+		return cur, true
+	})
+}
+
+func (m *Manager) recordMRURefreshed(hash string, now time.Time) {
+	if hash == "" {
+		return
+	}
+	m.ensureMRURefreshStates().Compute(hash, func(cur mruRefreshState, _ bool) (mruRefreshState, bool) {
+		cur.lastRefreshedAt = now
+		return cur, true
+	})
+}
+
+func (m *Manager) refreshDynamicMRUItem(ctx context.Context, pending pendingMRURefresh) {
+	defer m.finishMRURefresh(pending.item.Hash, time.Now())
+
+	if !pending.pluginInstance.IsSandboxed() && m.mruExternalRefreshSem != nil {
+		select {
+		case m.mruExternalRefreshSem <- struct{}{}:
+			defer func() { <-m.mruExternalRefreshSem }()
+		case <-ctx.Done():
+			return
+		}
+	}
+
+	timeout := mruRestoreTimeout
+	if !pending.pluginInstance.IsSandboxed() && timeout < 10*time.Second {
+		timeout = 10 * time.Second
+	}
+	refreshCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	done, err := m.lifecycle.useProcess(refreshCtx, pending.pluginInstance)
+	if err != nil {
+		return
+	}
+	defer done()
+
+	restoreCtx := util.WithQueryIdContext(util.WithSessionContext(refreshCtx, pending.query.SessionId), pending.query.Id)
+	restoreCtx = m.resultStore.withQueryResultLifetime(restoreCtx, pending.query.SessionId, pending.query.Id)
+	fresh := m.restoreLiveMRURow(restoreCtx, pending.pluginInstance, pending.item, pending.env, pending.resultID)
+	if fresh == nil {
+		_ = setting.GetSettingManager().RemoveMRUItem(refreshCtx, pending.item.Hash)
+		m.removeStaleDynamicMRURow(restoreCtx, pending)
+		return
+	}
+
+	_ = setting.GetSettingManager().UpdateMRUSnapshot(refreshCtx, pending.item.Hash, fresh.Title, fresh.SubTitle, fresh.Icon)
+
+	cache, ok := m.resultStore.findInSession(pending.query.SessionId, pending.query.Id, pending.resultID)
+	if !ok {
+		return
+	}
+
+	fresh.Id = pending.resultID
+	fresh.Score = cache.Result.Score
+	for _, a := range cache.Result.Actions {
+		if a.IsSystemAction && !a.IsInjectedAction {
+			fresh.Actions = append(fresh.Actions, a)
+		}
+	}
+	polished := m.polishResultWithSource(restoreCtx, pending.pluginInstance, pending.query, cache.Layout, *fresh, cache.SourceMRUHash, cache.AliasMatchKind)
+	updatable := UpdatableResult{
+		Id:        polished.Id,
+		Title:     &polished.Title,
+		SubTitle:  &polished.SubTitle,
+		Icon:      &polished.Icon,
+		Preview:   &polished.Preview,
+		Tails:     &polished.Tails,
+		TitleTags: &polished.TitleTags,
+		Actions:   &polished.Actions,
+	}
+	m.applyDynamicMRUUpdateWithRetry(restoreCtx, pending, updatable)
+}
+
+func (m *Manager) applyDynamicMRUUpdateWithRetry(ctx context.Context, pending pendingMRURefresh, updatable UpdatableResult) {
+	ui := m.GetUI()
+	if ui == nil {
+		return
+	}
+	for _, delay := range []time.Duration{0, 20 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond} {
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		if _, ok := m.resultStore.findInSession(pending.query.SessionId, pending.query.Id, pending.resultID); !ok {
+			return
+		}
+		if ui.UpdateResult(ctx, updatable) {
+			return
+		}
+	}
+}
+
+func (m *Manager) removeStaleDynamicMRURow(ctx context.Context, pending pendingMRURefresh) {
+	ui := m.GetUI()
+	if ui == nil {
+		return
+	}
+	opt := RemoveResultOption{ResultId: pending.resultID}
+	for _, delay := range []time.Duration{0, 20 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond} {
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		if _, ok := m.resultStore.findInSession(pending.query.SessionId, pending.query.Id, pending.resultID); !ok {
+			return
+		}
+		if ui.RemoveResult(ctx, opt) {
+			if set, ok := m.resultStore.getQuery(pending.query.SessionId, pending.query.Id); ok {
+				set.Results.Compute(pending.resultID, func(current *QueryResultCache, exists bool) (*QueryResultCache, bool) {
+					return current, false
+				})
+			}
+			return
+		}
+	}
 }
 
 // BuildScopeIcons resolves core-owned query-box icons from QueryScope order.
@@ -2597,12 +2815,28 @@ func (m *Manager) restoreFromMRU(ctx context.Context, pluginInstance *Instance, 
 	if pluginInstanceDisabled(pluginInstance) {
 		return nil
 	}
-	if pluginInstance.process != nil && (!pluginInstance.backgroundAllowed() || pluginInstance.process.manualStop.Load()) {
-		return &QueryResult{Title: item.Title, SubTitle: item.SubTitle, Icon: item.Icon, restoreItem: &item,
-			Actions: []QueryResultAction{{Id: RestoreDefaultActionID, restoreDefault: true, Name: "i18n:ui_plugin_process_execute", IsDefault: true, ContextData: item.ContextData}},
+	if pluginInstance.process != nil {
+		if pluginInstance.process.manualStop.Load() {
+			return staticMRUPlaceholder(item)
+		}
+		if !pluginInstance.backgroundAllowed() {
+			// Reuse an already-running on-demand instance for fresh MRU without cold-starting sleeping plugins.
+			if pluginInstance.RuntimeLoaded && pluginInstance.Host != nil && pluginInstance.Host.IsStarted(ctx) {
+				if done := pluginInstance.TrackProcessActivity(); done != nil {
+					defer done()
+					return m.restoreLiveMRU(ctx, pluginInstance, item, env)
+				}
+			}
+			return staticMRUPlaceholder(item)
 		}
 	}
 	return m.restoreLiveMRU(ctx, pluginInstance, item, env)
+}
+
+func staticMRUPlaceholder(item setting.MRUItem) *QueryResult {
+	return &QueryResult{Title: item.Title, SubTitle: item.SubTitle, Icon: item.Icon, restoreItem: &item,
+		Actions: []QueryResultAction{{Id: RestoreDefaultActionID, restoreDefault: true, Name: "i18n:ui_plugin_process_execute", IsDefault: true, ContextData: item.ContextData}},
+	}
 }
 
 func (m *Manager) restoreLiveMRU(ctx context.Context, i *Instance, item setting.MRUItem, env QueryEnv) *QueryResult {

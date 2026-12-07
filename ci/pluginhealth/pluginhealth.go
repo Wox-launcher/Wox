@@ -19,6 +19,7 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	_ "wox/plugin/host"
+	_ "wox/plugin/host/wasm"
 	"wox/resource"
 	"wox/setting"
 	"wox/util"

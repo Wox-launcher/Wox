@@ -110,22 +110,29 @@ func ValidateStorePluginManifest(manifest StorePluginManifest) error {
 	if err != nil {
 		return err
 	}
+	if ConvertToRuntime(string(manifest.Runtime)) == PLUGIN_RUNTIME_WASM {
+		return validateMinWoxVersionFloor(manifest, "WASM plugin", WasmPluginMinWoxVersion)
+	}
 	if kind != PluginArtifactSingleFile {
 		return nil
 	}
+	return validateMinWoxVersionFloor(manifest, "single-file plugin", SingleFilePluginMinWoxVersion)
+}
+
+func validateMinWoxVersionFloor(manifest StorePluginManifest, label string, minFloor string) error {
 	if strings.TrimSpace(manifest.MinWoxVersion) == "" {
-		return fmt.Errorf("single-file plugin %s must declare MinWoxVersion", manifest.Id)
+		return fmt.Errorf("%s %s must declare MinWoxVersion", label, manifest.Id)
 	}
 	required, err := semver.NewVersion(manifest.MinWoxVersion)
 	if err != nil {
-		return fmt.Errorf("single-file plugin %s has invalid MinWoxVersion %q: %w", manifest.Id, manifest.MinWoxVersion, err)
+		return fmt.Errorf("%s %s has invalid MinWoxVersion %q: %w", label, manifest.Id, manifest.MinWoxVersion, err)
 	}
-	floor, err := semver.NewVersion(SingleFilePluginMinWoxVersion)
+	floor, err := semver.NewVersion(minFloor)
 	if err != nil {
-		return fmt.Errorf("invalid SingleFilePluginMinWoxVersion %q: %w", SingleFilePluginMinWoxVersion, err)
+		return fmt.Errorf("invalid %s minimum version %q: %w", label, minFloor, err)
 	}
 	if required.LessThan(floor) {
-		return fmt.Errorf("single-file plugin %s MinWoxVersion %s is below %s", manifest.Id, required.String(), floor.String())
+		return fmt.Errorf("%s %s MinWoxVersion %s is below %s", label, manifest.Id, required.String(), floor.String())
 	}
 	return nil
 }

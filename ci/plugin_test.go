@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -216,15 +217,49 @@ func pluginTestPackage(t *testing.T, name, content string) []byte {
 }
 
 func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
-	const catalog = `[{"Id":"demo","Runtime":"WASM","Version":"1.0.0","MinWoxVersion":"2.0.0","Custom":true}]`
-	metadata := storePluginManifest{Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.0.0", Permissions: &catalogPermissions{Network: []string{"radio.example"}}}
+	const catalog = `[{"Id":"demo","Runtime":"WASM","Version":"1.0.0","MinWoxVersion":"2.5.2","Custom":true}]`
+	metadata := storePluginManifest{
+		Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2",
+		Permissions: &catalogPermissions{
+			Network:               []string{"radio.example"},
+			AllowCustomFilesystem: true,
+			URLSchemes:            []string{"obsidian"},
+		},
+	}
 	load := func(string) (storePluginManifest, error) { return metadata, nil }
 	updated, err := updatePluginStore([]byte(catalog), load, nil)
-	if err != nil || !strings.Contains(string(updated), `"radio.example"`) || !strings.Contains(string(updated), `"Custom":true`) {
+	if err != nil ||
+		!strings.Contains(string(updated), `"radio.example"`) ||
+		!strings.Contains(string(updated), `"AllowCustomFilesystem":true`) ||
+		!strings.Contains(string(updated), `"obsidian"`) ||
+		!strings.Contains(string(updated), `"Custom":true`) {
 		t.Fatalf("permission update: %s %v", updated, err)
 	}
 	again, err := updatePluginStore(updated, load, nil)
 	if err != nil || !bytes.Equal(again, updated) {
 		t.Fatalf("repeated update: %s %v", again, err)
+	}
+}
+
+func TestUpdatePluginStoreSyncsRuntimeTransitions(t *testing.T) {
+	const catalog = `[{"Id":"demo","Runtime":"nodejs","Version":"1.0.0","MinWoxVersion":"2.0.0","DownloadUrl":"https://example.com/demo.wox","DateUpdated":"old"}]`
+	metadata := storePluginManifest{
+		Id: "demo", Runtime: "WASM", Version: "1.1.0", MinWoxVersion: "2.5.2",
+		Permissions: &catalogPermissions{Capabilities: []string{"audio"}},
+	}
+	release := func(string) (*pluginRelease, error) {
+		return &pluginRelease{DownloadURL: "pinned", PublishedAt: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)}, nil
+	}
+	load := func(string) (storePluginManifest, error) { return metadata, nil }
+	updated, err := updatePluginStore([]byte(catalog), load, release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plugins []storePluginManifest
+	if err := json.Unmarshal(updated, &plugins); err != nil {
+		t.Fatal(err)
+	}
+	if len(plugins) != 1 || plugins[0].Runtime != "WASM" || plugins[0].Permissions == nil || !slices.Equal(plugins[0].Permissions.Capabilities, []string{"audio"}) {
+		t.Fatalf("unexpected runtime transition result: %+v", plugins)
 	}
 }

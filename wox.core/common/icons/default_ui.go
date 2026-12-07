@@ -30,7 +30,7 @@ var defaultUIIcons = map[string]common.WoxImage{
 	SettingsDebug:            newMonochromeUIIcon(`<path d="M8 9h8M9 4h6l1 3H8zM6 12h12v5a6 6 0 0 1-12 0zM3 14h3M18 14h3M4 20l3-2M20 20l-3-2"/>`),
 	SettingsUpdate:           newMonochromeUIIcon(`<path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/>`),
 	SettingsPrivacy:          newMonochromeUIIcon(`<path d="M12 3 5 6v5c0 4.8 2.9 8.2 7 10 4.1-1.8 7-5.2 7-10V6z"/>`),
-	PluginSandboxed:          common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path fill="#22C55E" d="M12 2.25L4.25 5.4v5.35c0 5.05 3.3 9.45 7.75 11 4.45-1.55 7.75-5.95 7.75-11V5.4L12 2.25z"/><path stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M8.6 12.2l2.3 2.35 4.6-4.8"/></svg>`),
+	PluginSandboxed:          common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path fill="#22C55E" d="M12 2.25L3.25 5.4v5.35c0 5.05 3.73 9.45 8.75 11 5.02-1.55 8.75-5.95 8.75-11V5.4L12 2.25z"/><path stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M8.6 12.2l2.3 2.35 4.6-4.8"/></svg>`),
 	SettingsAbout:            newMonochromeUIIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>`),
 
 	// Query hotkey window positions.

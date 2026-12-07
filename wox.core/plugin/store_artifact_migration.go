@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -187,9 +188,24 @@ func (s *Store) installStagedArtifact(ctx context.Context, old *Instance, manife
 	if err != nil {
 		return err
 	}
+	resetLegacyBackgroundAfterWasmMigration(ctx, manager, old, manager.GetPluginInstanceById(manifest.Id))
 	report("plugin_install_progress_loaded")
 	report("plugin_install_progress_complete")
 	return nil
+}
+
+// resetLegacyBackgroundAfterWasmMigration clears a prior external-runtime Background: true grant
+// when an upgrade switches the plugin to sandboxed WASM without a background lifecycle or "*" trigger.
+func resetLegacyBackgroundAfterWasmMigration(ctx context.Context, manager *Manager, old *Instance, installed *Instance) {
+	if old == nil || old.IsSandboxed() || installed == nil || !installed.IsSandboxed() || installed.process == nil || !installed.backgroundAllowed() {
+		return
+	}
+	if (installed.Metadata.Lifecycle != nil && installed.Metadata.Lifecycle.Mode == LifecycleBackground) || slices.Contains(installed.ConfiguredTriggerKeywords(), "*") {
+		return
+	}
+	if err := manager.SetProcessPermission(ctx, installed.Metadata.Id, PermissionBackground, false); err != nil {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to reset legacy background permission after WASM upgrade for %s: %s", installed.Metadata.Id, diagnostic.ErrorKind(err)))
+	}
 }
 
 // promoteStagedArtifact journals the swap so shutdown during loading still leaves a recoverable old version.

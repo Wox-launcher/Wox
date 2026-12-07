@@ -3,7 +3,7 @@
 package audio
 
 /*
-#cgo LDFLAGS: -lmfplat -lmfreadwrite -lmfuuid -lole32 -lwinmm
+#cgo LDFLAGS: -lmfuuid -lole32 -lwinmm
 #include <stdlib.h>
 #include "audio_windows.h"
 */

@@ -146,6 +146,23 @@ func (m *MRUManager) GetMRUItems(ctx context.Context, limit int) ([]MRUItem, err
 	return items, nil
 }
 
+// UpdateMRUSnapshot updates the cached presentation fields for an MRU entry without altering usage stats.
+func (m *MRUManager) UpdateMRUSnapshot(ctx context.Context, hash string, title string, subTitle string, icon common.WoxImage) error {
+	if hash == "" {
+		return nil
+	}
+	iconData, err := json.Marshal(icon)
+	if err != nil {
+		return fmt.Errorf("failed to serialize icon: %w", err)
+	}
+	return m.db.Model(&database.MRURecord{}).Where("hash = ?", hash).Updates(map[string]interface{}{
+		"title":      title,
+		"sub_title":  subTitle,
+		"icon":       string(iconData),
+		"updated_at": time.Now(),
+	}).Error
+}
+
 // RemoveMRUItem removes an MRU item by hash
 func (m *MRUManager) RemoveMRUItem(ctx context.Context, hash string) error {
 	result := m.db.Where("hash = ?", hash).Delete(&database.MRURecord{})

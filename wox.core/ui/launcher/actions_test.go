@@ -1,13 +1,16 @@
 package launcher
 
 import (
+	"context"
 	"encoding/json"
 	"runtime"
 	"testing"
+	"time"
 
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/setting"
+	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -641,5 +644,66 @@ func TestInjectedActionsPanelGroupingAndFilter(t *testing.T) {
 	}
 	if toolbar := toolbarActionEntries(entries, false); len(toolbar) != 1 || !toolbar[0].IsDefault {
 		t.Fatalf("toolbar = %+v", toolbar)
+	}
+}
+
+type deferredRestoreActionServices struct {
+	contract.Services
+	called chan struct{}
+}
+
+func (s *deferredRestoreActionServices) ResolveDefaultAction(context.Context, string, string, string) (plugin.QueryResultUI, string, error) {
+	close(s.called)
+	return plugin.QueryResultUI{
+		Id:    "mru-row",
+		Title: "Live Title",
+		Actions: []plugin.QueryResultActionUI{
+			{Id: "real-open", Name: "Open Live", IsDefault: true},
+			{Id: "real-copy", Name: "Copy Live"},
+		},
+	}, "real-open", nil
+}
+
+func TestRestoreDeferredResultOnActionPanelOpen(t *testing.T) {
+	services := &deferredRestoreActionServices{called: make(chan struct{})}
+	app := bindTestApp(&App{
+		lifecycleCtx:    context.Background(),
+		sessionID:       "main",
+		services:        services,
+		generalSettings: &generalSettingsController{},
+		querySession:    queryController{query: plainQuery{QueryID: "q-mru"}},
+		resultList: resultController{
+			resultsQueryID: "q-mru",
+			selected:       0,
+			results: []queryResult{{
+				ID:      "mru-row",
+				QueryID: "q-mru",
+				Title:   "Cached Title",
+				Actions: []resultAction{{ID: plugin.RestoreDefaultActionID, Name: "Execute", IsDefault: true, RestoreDefault: true}},
+			}},
+		},
+	})
+
+	app.actions.openActionPanel(actionPanelPurposeResult)
+
+	select {
+	case <-services.called:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected ResolveDefaultAction to be called when opening Action Panel")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.resultList.results[0].Title == "Live Title" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := app.resultList.results[0].Title; got != "Live Title" {
+		t.Fatalf("restored title = %q, want %q", got, "Live Title")
+	}
+	entries := app.resultActionPanelEntries()
+	if len(entries) != 2 || entries[0].Name != "Open Live" || entries[1].Name != "Copy Live" {
+		t.Fatalf("restored action panel entries = %+v", entries)
 	}
 }

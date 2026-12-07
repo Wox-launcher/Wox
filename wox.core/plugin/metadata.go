@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"wox/common"
 	"wox/i18n"
@@ -299,6 +300,11 @@ func (m *Metadata) GetFeatureParamsForResultPreviewWidthRatioCommand(command str
 	return params, params.IsEnabledForCommand(command), nil
 }
 
+const (
+	MinWasmMRURefreshInterval     = 3 * time.Second
+	MinExternalMRURefreshInterval = 30 * time.Second
+)
+
 type MetadataFeatureParamsMRU struct {
 	// HashBy controls how MRU identity hash is calculated for this plugin.
 	// Supported values:
@@ -307,21 +313,84 @@ type MetadataFeatureParamsMRU struct {
 	//   - "search":  use Query.Search as identity
 	//   - "identityKey": use result IdentityKey when available. "scoreKey" is the older name.
 	HashBy string
+	// Dynamic enables throttled asynchronous MRU refresh for sleeping on-demand plugins.
+	Dynamic bool
+	// RefreshIntervalSeconds is the minimum interval between cold-wake MRU refreshes.
+	// Core clamps this to a runtime-specific floor (3s for WASM, 30s for Node.js/Python).
+	RefreshIntervalSeconds int
+}
+
+// EffectiveRefreshInterval returns the clamped cold-wake refresh interval for dynamic MRU plugins.
+func (p MetadataFeatureParamsMRU) EffectiveRefreshInterval(runtime Runtime) (time.Duration, bool) {
+	if !p.Dynamic {
+		return 0, false
+	}
+	floor := MinExternalMRURefreshInterval
+	if ConvertToRuntime(string(runtime)) == PLUGIN_RUNTIME_WASM {
+		floor = MinWasmMRURefreshInterval
+	}
+	if p.RefreshIntervalSeconds <= 0 {
+		return floor, true
+	}
+	interval := time.Duration(p.RefreshIntervalSeconds) * time.Second
+	if interval < floor {
+		return floor, true
+	}
+	return interval, true
 }
 
 func (m *Metadata) GetFeatureParamsForMRU() (MetadataFeatureParamsMRU, error) {
 	for _, feature := range m.Features {
 		if strings.EqualFold(feature.Name, MetadataFeatureMRU) {
 			params := MetadataFeatureParamsMRU{HashBy: "title"}
-			if v, ok := feature.Params["HashBy"]; ok && v != "" {
-				if hashby, ok := v.(string); ok {
-					params.HashBy = strings.ToLower(hashby)
+			for key, v := range feature.Params {
+				switch strings.ToLower(key) {
+				case "hashby":
+					if hashby, ok := v.(string); ok && hashby != "" {
+						params.HashBy = strings.ToLower(hashby)
+					}
+				case "dynamic":
+					if b, ok := parseFeatureBool(v); ok {
+						params.Dynamic = b
+					}
+				case "refreshintervalseconds":
+					if n, ok := parseFeatureInt(v); ok {
+						params.RefreshIntervalSeconds = n
+					}
 				}
 			}
 			return params, nil
 		}
 	}
 	return MetadataFeatureParamsMRU{}, ErrFeatureNotSupported
+}
+
+func parseFeatureBool(v any) (bool, bool) {
+	switch val := v.(type) {
+	case bool:
+		return val, true
+	case string:
+		b, err := strconv.ParseBool(strings.TrimSpace(val))
+		return b, err == nil
+	default:
+		return false, false
+	}
+}
+
+func parseFeatureInt(v any) (int, bool) {
+	switch val := v.(type) {
+	case int:
+		return val, true
+	case int64:
+		return int(val), true
+	case float64:
+		return int(val), true
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(val))
+		return n, err == nil
+	default:
+		return 0, false
+	}
 }
 
 func (m *Metadata) GetFeatureParamsForQueryEnv() (MetadataFeatureParamsQueryEnv, error) {

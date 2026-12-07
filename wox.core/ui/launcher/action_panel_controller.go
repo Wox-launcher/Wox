@@ -11,31 +11,32 @@ import (
 // actionPanelController owns filtering, selection, and panel purpose. Execution
 // is dispatched through one semantic callback to the selected action's owner.
 type actionPanelController struct {
-	window                     func() *woxui.Window
-	host                       func() *woxwidget.Host
-	language                   *languageCatalog
-	resultActionPanelEntries   func() []actionPanelEntry
-	toolbarActionPanelEntries  func() []actionPanelEntry
-	toggleToolbarPanel         func()
-	toolbarPanelAvailable      func() bool
-	runningVersion             func() string
-	actionPanelHotkey          func() string
-	navigationBindings         func() setting.NavigationBindingMode
-	usePinYin                  func() bool
-	toggleAboutMenu            func()
-	activateActionPanelEntry   func(actionPanelEntry)
-	beforeOpen                 func()
-	dismissAboutMenuTooltip    func()
-	restoreQueryTextInput      func()
-	applyWindowBounds          func() error
-	actionPanel                bool
-	actionPanelPurpose         actionPanelPurpose
-	toolbarPanelHasFullMessage bool
-	aboutMenuError             string
-	aboutMenuTooltipRevision   atomic.Uint64
-	actionSelected             int
-	actionSelectionKey         string
-	actionFilter               *woxui.TextEditor
+	window                        func() *woxui.Window
+	host                          func() *woxwidget.Host
+	language                      *languageCatalog
+	resultActionPanelEntries      func() []actionPanelEntry
+	toolbarActionPanelEntries     func() []actionPanelEntry
+	toggleToolbarPanel            func()
+	toolbarPanelAvailable         func() bool
+	runningVersion                func() string
+	actionPanelHotkey             func() string
+	navigationBindings            func() setting.NavigationBindingMode
+	usePinYin                     func() bool
+	toggleAboutMenu               func()
+	activateActionPanelEntry      func(actionPanelEntry)
+	beforeOpen                    func()
+	restoreSelectedDeferredResult func()
+	dismissAboutMenuTooltip       func()
+	restoreQueryTextInput         func()
+	applyWindowBounds             func() error
+	actionPanel                   bool
+	actionPanelPurpose            actionPanelPurpose
+	toolbarPanelHasFullMessage    bool
+	aboutMenuError                string
+	aboutMenuTooltipRevision      atomic.Uint64
+	actionSelected                int
+	actionSelectionKey            string
+	actionFilter                  *woxui.TextEditor
 }
 
 // bindActions wires action sources and cross-feature input handoffs.
@@ -61,6 +62,7 @@ func (a *App) bindActions() {
 		a.quickSelect.stopQuickSelectLocked()
 		a.forms.form = nil
 	}
+	a.actions.restoreSelectedDeferredResult = a.restoreSelectedDeferredResult
 	a.actions.dismissAboutMenuTooltip = a.dismissAboutMenuTooltip
 	a.actions.restoreQueryTextInput = a.restoreQueryTextInput
 	a.actions.applyWindowBounds = a.applyWindowBounds

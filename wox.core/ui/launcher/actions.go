@@ -610,6 +610,9 @@ func (a *actionPanelController) toggleActionPanel() {
 // openActionPanel switches the shared panel to one purpose and clears retained filter state.
 func (a *actionPanelController) openActionPanel(purpose actionPanelPurpose) {
 	a.beforeOpen()
+	if purpose == actionPanelPurposeResult && a.restoreSelectedDeferredResult != nil {
+		a.restoreSelectedDeferredResult()
+	}
 	a.actionPanel = true
 	a.actionPanelPurpose = purpose
 	if purpose != actionPanelPurposeToolbar {
@@ -980,6 +983,56 @@ func (a *App) activateAction(resultIndex, actionIndex int) {
 		return
 	}
 	a.dispatchResultAction(result, action)
+}
+
+// restoreSelectedDeferredResult wakes a sleeping MRU plugin when the user opens its Action Panel,
+// replacing the static placeholder row with live actions and preview.
+func (a *App) restoreSelectedDeferredResult() {
+	if a.services == nil || a.resultList.selected < 0 || a.resultList.selected >= len(a.resultList.results) {
+		return
+	}
+	result := a.resultList.results[a.resultList.selected]
+	if result.IsGroup || !slices.ContainsFunc(result.Actions, func(action resultAction) bool { return action.RestoreDefault }) {
+		return
+	}
+	ctx := a.lifecycleCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	util.Go(ctx, "restore action panel result", func() {
+		restored, _, err := a.services.ResolveDefaultAction(ctx, a.sessionID, result.QueryID, result.ID)
+		if err != nil {
+			util.GetLogger().Warn(ctx, err.Error())
+			return
+		}
+		_ = a.runOnUI("apply restored action panel result", func() {
+			targetIndex := -1
+			for index := range a.resultList.results {
+				candidate := a.resultList.results[index]
+				if candidate.ID == result.ID && candidate.QueryID == result.QueryID && slices.ContainsFunc(candidate.Actions, func(action resultAction) bool { return action.RestoreDefault }) {
+					targetIndex = index
+					break
+				}
+			}
+			if targetIndex < 0 {
+				return
+			}
+			row := fromCoreQueryResult(restored)
+			row.QueryID = result.QueryID
+			a.resultList.resultRevision++
+			row.Revision = a.resultList.resultRevision
+			a.resultList.results[targetIndex] = row
+			a.resultList.resultsSectionRevision++
+			a.previews.reconcileSelectedPreview()
+			if a.actions.shouldSyncActionPanelWithResults() {
+				a.actions.normalizeActionSelectionLocked()
+			}
+			_ = a.applyWindowBounds()
+			if a.window != nil {
+				_ = a.window.Invalidate()
+			}
+		})
+	})
 }
 
 // dispatchResultAction honors the resolved action's form and window visibility policy.

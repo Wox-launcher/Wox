@@ -45,12 +45,63 @@ static wchar_t *utf8_to_wide(const char *s) {
     return w;
 }
 
+typedef HRESULT (WINAPI *PFN_MFStartup)(ULONG Version, DWORD dwFlags);
+typedef HRESULT (WINAPI *PFN_MFShutdown)(void);
+typedef HRESULT (WINAPI *PFN_MFCreateMediaType)(IMFMediaType **ppMFType);
+typedef HRESULT (WINAPI *PFN_MFCreateSourceReaderFromURL)(LPCWSTR pwszURL, IMFAttributes *pAttributes, IMFSourceReader **ppSourceReader);
+
+typedef struct {
+    int loaded;
+    int init_ok;
+    HMODULE mod_mfplat;
+    HMODULE mod_mfreadwrite;
+    PFN_MFStartup fn_MFStartup;
+    PFN_MFShutdown fn_MFShutdown;
+    PFN_MFCreateMediaType fn_MFCreateMediaType;
+    PFN_MFCreateSourceReaderFromURL fn_MFCreateSourceReaderFromURL;
+} WoxWinMFAPI;
+
+static INIT_ONCE g_mf_once = INIT_ONCE_STATIC_INIT;
+static WoxWinMFAPI g_mf = {0};
+
+static BOOL CALLBACK init_mf_once_cb(PINIT_ONCE once, PVOID param, PVOID *context) {
+    (void)once;
+    (void)param;
+    (void)context;
+    g_mf.loaded = 1;
+    // Load Media Foundation at runtime so Windows N/KN editions without the Media Feature Pack can still start Wox.
+    g_mf.mod_mfplat = LoadLibraryW(L"mfplat.dll");
+    g_mf.mod_mfreadwrite = LoadLibraryW(L"mfreadwrite.dll");
+    if (!g_mf.mod_mfplat || !g_mf.mod_mfreadwrite) {
+        return TRUE;
+    }
+    g_mf.fn_MFStartup = (PFN_MFStartup)GetProcAddress(g_mf.mod_mfplat, "MFStartup");
+    g_mf.fn_MFShutdown = (PFN_MFShutdown)GetProcAddress(g_mf.mod_mfplat, "MFShutdown");
+    g_mf.fn_MFCreateMediaType = (PFN_MFCreateMediaType)GetProcAddress(g_mf.mod_mfplat, "MFCreateMediaType");
+    g_mf.fn_MFCreateSourceReaderFromURL = (PFN_MFCreateSourceReaderFromURL)GetProcAddress(g_mf.mod_mfreadwrite, "MFCreateSourceReaderFromURL");
+    if (g_mf.fn_MFStartup && g_mf.fn_MFShutdown && g_mf.fn_MFCreateMediaType && g_mf.fn_MFCreateSourceReaderFromURL) {
+        g_mf.init_ok = 1;
+    }
+    return TRUE;
+}
+
+static int ensure_mf_loaded(void) {
+    InitOnceExecuteOnce(&g_mf_once, init_mf_once_cb, NULL, NULL);
+    return g_mf.init_ok;
+}
+
 static DWORD WINAPI media_worker(LPVOID arg) {
     WoxWinMediaSession *s = (WoxWinMediaSession *)arg;
     HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     BOOL com_init = SUCCEEDED(hr);
 
-    hr = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET);
+    if (!ensure_mf_loaded()) {
+        woxWinAudioOnState(s->session_id, WOX_WIN_AUDIO_ERROR, "Windows Media Foundation is unavailable");
+        if (com_init) CoUninitialize();
+        return 0;
+    }
+
+    hr = g_mf.fn_MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET);
     if (FAILED(hr)) {
         woxWinAudioOnState(s->session_id, WOX_WIN_AUDIO_ERROR, "MFStartup failed");
         if (com_init) CoUninitialize();
@@ -67,13 +118,13 @@ static DWORD WINAPI media_worker(LPVOID arg) {
     WAVEFORMATEX *mixFmt = NULL;
     float *monoBuf = NULL;
 
-    hr = MFCreateSourceReaderFromURL(s->source_w, NULL, &reader);
+    hr = g_mf.fn_MFCreateSourceReaderFromURL(s->source_w, NULL, &reader);
     if (FAILED(hr) || !reader) {
         woxWinAudioOnState(s->session_id, WOX_WIN_AUDIO_ERROR, "failed to open audio stream");
         goto cleanup;
     }
 
-    hr = MFCreateMediaType(&pcmType);
+    hr = g_mf.fn_MFCreateMediaType(&pcmType);
     if (FAILED(hr)) goto err_setup;
     IMFMediaType_SetGUID(pcmType, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
     IMFMediaType_SetGUID(pcmType, &MF_MT_SUBTYPE, &MFAudioFormat_Float);
@@ -244,7 +295,7 @@ cleanup:
     if (actualType) IMFMediaType_Release(actualType);
     if (pcmType) IMFMediaType_Release(pcmType);
     if (reader) IMFSourceReader_Release(reader);
-    MFShutdown();
+    g_mf.fn_MFShutdown();
     if (com_init) CoUninitialize();
     return 0;
 }

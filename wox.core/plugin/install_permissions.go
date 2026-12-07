@@ -176,11 +176,11 @@ func readZipEntryLimited(filePath string, target string, maxBytes int64) ([]byte
 
 // lockReviewedInstall leaves the installed version live during user review, then verifies its identity
 // under the transaction lock so approval cannot accidentally apply to a different upgrade.
-func (s *Store) lockReviewedInstall(ctx context.Context, manifest StorePluginManifest, icon common.WoxImage) error {
+func (s *Store) lockReviewedInstall(ctx context.Context, manifest StorePluginManifest, icon common.WoxImage, requireReview bool) error {
 	manager := GetPluginManager()
 	old := manager.GetPluginInstanceById(manifest.Id)
 	sandboxed := ConvertToRuntime(string(manifest.Runtime)) == PLUGIN_RUNTIME_WASM
-	if sandboxed || (old != nil && old.IsSandboxed()) {
+	if (requireReview || old != nil) && (sandboxed || (old != nil && old.IsSandboxed())) {
 		var previous, next MetadataPermissions
 		if old != nil && old.IsSandboxed() {
 			previous = old.Metadata.effectivePermissions()

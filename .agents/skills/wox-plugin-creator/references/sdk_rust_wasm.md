@@ -123,7 +123,7 @@ Choose a batch size that takes comfortably less than the grace period on a slowe
   "Description": "Sandboxed plugin",
   "Author": "YourName",
   "Version": "1.0.0",
-  "MinWoxVersion": "2.4.5",
+  "MinWoxVersion": "2.5.2",
   "Runtime": "WASM",
   "Entry": "plugin.wasm",
   "Icon": "relative:images/app.png",

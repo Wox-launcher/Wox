@@ -480,9 +480,18 @@ The restore callback must return immediately from memory or local cache. Wox wai
 ```json
 {
   "Name": "mru",
-  "Params": { "HashBy": "identityKey" }
+  "Params": {
+    "HashBy": "identityKey",
+    "Dynamic": true,
+    "RefreshIntervalSeconds": 30
+  }
 }
 ```
+
+Optional dynamic refresh parameters for `on_demand` plugins whose MRU display changes over time (for example weather, stock quotes, or container status):
+
+- `Dynamic` (`bool`, default `false`): When `true`, Core renders the cached snapshot immediately on the start page and wakes the sleeping plugin asynchronously to refresh the row in place and persist the updated snapshot. Already-running plugins always restore live without throttling.
+- `RefreshIntervalSeconds` (`number`): Minimum interval between cold-wake refreshes. Core enforces a runtime floor of `3` seconds for `WASM` and `30` seconds for `Node.js` / `Python`.
 
 ### 6. Grid Layout (Deprecated)
 

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"wox/common"
 	"wox/common/icons"
+	"wox/database"
+	"wox/setting"
 	"wox/util"
 
 	"github.com/stretchr/testify/assert"
@@ -78,6 +80,26 @@ func TestValidateStorePluginManifestRequiresSingleFileMinWoxVersion(t *testing.T
 		Runtime:       PLUGIN_RUNTIME_PYTHON,
 		DownloadUrl:   "https://example.com/plugin.py",
 		MinWoxVersion: SingleFilePluginMinWoxVersion,
+	})
+	require.NoError(t, err)
+}
+
+func TestValidateStorePluginManifestRequiresWasmMinWoxVersion(t *testing.T) {
+	for _, minVer := range []string{"", "2.4.5", "2.5.1"} {
+		err := ValidateStorePluginManifest(StorePluginManifest{
+			Id:            "wasm-id",
+			Runtime:       PLUGIN_RUNTIME_WASM,
+			DownloadUrl:   "https://example.com/plugin.wox",
+			MinWoxVersion: minVer,
+		})
+		require.Error(t, err)
+	}
+
+	err := ValidateStorePluginManifest(StorePluginManifest{
+		Id:            "wasm-id",
+		Runtime:       PLUGIN_RUNTIME_WASM,
+		DownloadUrl:   "https://example.com/plugin.wox",
+		MinWoxVersion: WasmPluginMinWoxVersion,
 	})
 	require.NoError(t, err)
 }
@@ -185,10 +207,121 @@ func TestWasmInstallDeclineKeepsInstalledVersion(t *testing.T) {
 		return []bool{false}, nil
 	})
 	t.Cleanup(func() { SetProcessReviewPresenter(nil) })
-	manifest := StorePluginManifest{Id: old.Metadata.Id, Name: "Reader", Version: "2.0.0", Runtime: PLUGIN_RUNTIME_WASM, DownloadUrl: "https://example.invalid/reader.wox", Permissions: &MetadataPermissions{Network: []string{"old.example", "new.example"}}}
+	manifest := StorePluginManifest{Id: old.Metadata.Id, Name: "Reader", Version: "2.0.0", MinWoxVersion: WasmPluginMinWoxVersion, Runtime: PLUGIN_RUNTIME_WASM, DownloadUrl: "https://example.invalid/reader.wox", Permissions: &MetadataPermissions{Network: []string{"old.example", "new.example"}}}
 	err := (&Store{}).InstallLocal(t.Context(), manifest)
 	require.ErrorContains(t, err, "not approved")
 	require.Equal(t, 1, prompts)
 	require.Same(t, old, manager.GetPluginInstanceById(manifest.Id))
 	require.Equal(t, "1.0.0", old.Metadata.Version)
+}
+
+func TestLockReviewedInstallSkipsPromptForFreshNonInteractiveInstall(t *testing.T) {
+	initPluginManagerLoadTest(t)
+	SetProcessReviewPresenter(nil)
+	t.Cleanup(func() { SetProcessReviewPresenter(nil) })
+
+	store := &Store{}
+	manifest := StorePluginManifest{
+		Id:            "fresh-wasm-sync",
+		Name:          "Fresh WASM",
+		Version:       "1.0.0",
+		MinWoxVersion: WasmPluginMinWoxVersion,
+		Runtime:       PLUGIN_RUNTIME_WASM,
+		Permissions:   &MetadataPermissions{Network: []string{"api.example"}},
+	}
+
+	require.NoError(t, store.lockReviewedInstall(t.Context(), manifest, common.WoxImage{}, false))
+	store.installMu.Unlock()
+
+	err := store.lockReviewedInstall(t.Context(), manifest, common.WoxImage{}, true)
+	require.ErrorContains(t, err, "unavailable")
+}
+
+func TestResetLegacyBackgroundAfterWasmMigration(t *testing.T) {
+	initPluginManagerLoadTest(t)
+	manager := GetPluginManager()
+
+	register := func(id string, runtime Runtime, lifecycle *LifecycleDeclaration, keywords []string, background bool) *Instance {
+		inst := &Instance{
+			Metadata: Metadata{Id: id, Name: common.I18nString(id), Runtime: string(runtime), Lifecycle: lifecycle, TriggerKeywords: keywords},
+			Host:     &lifecycleTestHost{},
+			Setting:  &setting.PluginSetting{Disabled: setting.NewPluginSettingValue(setting.NewPluginSettingStore(database.GetDB(), id), "disabled", false)},
+			process:  newProcessLifecycle(id),
+		}
+		require.NoError(t, inst.process.policy.Set(ProcessPolicy{Background: background}))
+		require.True(t, manager.lifecycle.appendPluginInstance(inst))
+		t.Cleanup(func() {
+			_ = inst.process.policy.DeleteLocal()
+			manager.lifecycle.removePluginInstances(func(i *Instance) bool { return i == inst })
+		})
+		return inst
+	}
+
+	oldNode := &Instance{Metadata: Metadata{Id: "wasm-reset", Runtime: string(PLUGIN_RUNTIME_NODEJS)}}
+	onDemandWasm := register("wasm-reset", PLUGIN_RUNTIME_WASM, &LifecycleDeclaration{Mode: LifecycleOnDemand}, []string{"radio"}, true)
+	resetLegacyBackgroundAfterWasmMigration(t.Context(), manager, oldNode, onDemandWasm)
+	require.False(t, onDemandWasm.backgroundAllowed())
+
+	wildcardWasm := register("wasm-wildcard", PLUGIN_RUNTIME_WASM, &LifecycleDeclaration{Mode: LifecycleOnDemand}, []string{"*"}, true)
+	resetLegacyBackgroundAfterWasmMigration(t.Context(), manager, &Instance{Metadata: Metadata{Id: "wasm-wildcard", Runtime: string(PLUGIN_RUNTIME_NODEJS)}}, wildcardWasm)
+	require.True(t, wildcardWasm.backgroundAllowed())
+
+	bgWasm := register("wasm-bg", PLUGIN_RUNTIME_WASM, &LifecycleDeclaration{Mode: LifecycleBackground, Reason: "bg"}, []string{"bg"}, true)
+	resetLegacyBackgroundAfterWasmMigration(t.Context(), manager, &Instance{Metadata: Metadata{Id: "wasm-bg", Runtime: string(PLUGIN_RUNTIME_NODEJS)}}, bgWasm)
+	require.True(t, bgWasm.backgroundAllowed())
+
+	sameRuntimeWasm := register("wasm-same", PLUGIN_RUNTIME_WASM, &LifecycleDeclaration{Mode: LifecycleOnDemand}, []string{"same"}, true)
+	resetLegacyBackgroundAfterWasmMigration(t.Context(), manager, &Instance{Metadata: Metadata{Id: "wasm-same", Runtime: string(PLUGIN_RUNTIME_WASM)}}, sameRuntimeWasm)
+	require.True(t, sameRuntimeWasm.backgroundAllowed())
+}
+
+func TestRestoreFromMRURunningOnDemandPlugin(t *testing.T) {
+	initPluginManagerLoadTest(t)
+	manager := GetPluginManager()
+
+	makeInst := func(id string, started bool, manualStop bool) (*Instance, *int) {
+		calls := 0
+		host := &lifecycleTestHost{}
+		host.started = started
+		inst := &Instance{
+			Metadata:      Metadata{Id: id, Name: common.I18nString(id), Runtime: string(PLUGIN_RUNTIME_NODEJS)},
+			Host:          host,
+			Setting:       &setting.PluginSetting{Disabled: setting.NewPluginSettingValue(setting.NewPluginSettingStore(database.GetDB(), id), "disabled", false)},
+			process:       newProcessLifecycle(id),
+			RuntimeLoaded: started,
+		}
+		if started {
+			inst.setImplementation(lifecycleTestPlugin{})
+		}
+		inst.process.manualStop.Store(manualStop)
+		inst.MRURestoreCallbacks = []func(context.Context, MRUData) (*QueryResult, error){
+			func(_ context.Context, data MRUData) (*QueryResult, error) {
+				calls++
+				return &QueryResult{Title: "live:" + data.Title, Actions: []QueryResultAction{{Id: "real", Name: "Real", IsDefault: true}}}, nil
+			},
+		}
+		return inst, &calls
+	}
+
+	item := setting.MRUItem{Title: "Cached", SubTitle: "Sub"}
+
+	sleeping, sleepingCalls := makeInst("mru-sleeping", false, false)
+	res := manager.restoreFromMRU(t.Context(), sleeping, item, QueryEnv{})
+	require.NotNil(t, res)
+	require.Equal(t, 0, *sleepingCalls)
+	require.Len(t, res.Actions, 1)
+	require.Equal(t, RestoreDefaultActionID, res.Actions[0].Id)
+
+	running, runningCalls := makeInst("mru-running", true, false)
+	res = manager.restoreFromMRU(t.Context(), running, item, QueryEnv{})
+	require.NotNil(t, res)
+	require.Equal(t, 1, *runningCalls)
+	require.Equal(t, "live:Cached", res.Title)
+	require.Equal(t, "real", res.Actions[0].Id)
+
+	stopped, stoppedCalls := makeInst("mru-stopped", true, true)
+	res = manager.restoreFromMRU(t.Context(), stopped, item, QueryEnv{})
+	require.NotNil(t, res)
+	require.Equal(t, 0, *stoppedCalls)
+	require.Equal(t, RestoreDefaultActionID, res.Actions[0].Id)
 }

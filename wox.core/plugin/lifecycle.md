@@ -70,7 +70,7 @@ Three capabilities require explicit `background` permission from the user:
 
 1. **Persistent background services**: Listeners, multicast/LAN servers (e.g., LocalSend), or continuous background workers declared with `background` and a human-readable `Reason`.
 2. **Wildcard global trigger (`TriggerKeywords: ["*"]`)**: Because `*` invokes the plugin on every ordinary launcher query, plugins declaring `*` (or users adding `*` to a plugin's triggers) must prompt for `background` permission. If the user denies `background`, `*` is disabled and only named trigger keywords remain active.
-3. **Live dynamic MRU (`OnMRURestore`)**: Opening an empty launcher must never wake sleeping `on_demand` plugins. Only plugins granted `background` permission receive live `OnMRURestore` callbacks when restoring MRU entries; `on_demand` MRU items render Core's persisted static snapshot (`Title`, `SubTitle`, `Icon`, `ContextData`) and wake the plugin only when the user selects and executes the result.
+3. **Live dynamic MRU (`OnMRURestore`)**: Opening an empty launcher never blocks on sleeping `on_demand` plugins. Background-allowed plugins and already-running `on_demand` plugins receive live `OnMRURestore` callbacks directly (unthrottled). Sleeping `on_demand` plugins render Core's persisted static snapshot immediately (`Title`, `SubTitle`, `Icon`, `ContextData`) and wake on demand when executed or when opening their Action Panel; plugins that also declare `"mru"` with `Params: { "Dynamic": true, "RefreshIntervalSeconds": N }` receive throttled Stale-While-Revalidate background refreshes (clamped to `>= 3s` for WASM and `>= 30s` for Node.js/Python) that update the visible row in place and write back the snapshot.
 
 ### Dynamic Settings (`OnGetDynamicSetting`)
 
@@ -94,8 +94,8 @@ To ensure sleeping plugins remain discoverable and routable with zero process wa
 
 ### Third-Party Plugins Without Lifecycle Metadata
 
-- Plugins that do not declare `Lifecycle` simply default to **`on_demand`**: they start when needed and exit once idle (60 seconds by default, configurable on the Plugin Processes page). There is no compatibility mode.
-- On the first launch after upgrading, an ordered migration marks installed Node.js/Python plugins without `Lifecycle` as `ReviewPending`. Wox then shows a one-time "Background plugins" prompt with every plugin unchecked; checking a plugin grants the same `background` permission as the `Process` section in Settings.
+- Plugins that do not declare `Lifecycle` simply default to **`on_demand`**: they start when needed and exit once idle (60 seconds by default, configurable on the Plugin Processes page).
+- On the first launch after upgrading, an ordered migration automatically grants `Background: true` (without showing a blocking startup popup) to installed Node.js/Python plugins without `Lifecycle` that use a `*` trigger (in their manifest or user-configured `TriggerKeywords`), appear in the user's active top-10 MRU list, or belong to the audited store list of background/long-running plugins. All other undeclared plugins start in `on_demand` mode.
 - Users can grant `Allow background operation` (and `Allow scheduled runs` for scheduled plugins) at any time from the dedicated `Process` section of `Settings > Plugins > Installed Plugins`.
 
 ## Resource Observability, Watchdog, and UI Integration
