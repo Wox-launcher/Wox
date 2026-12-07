@@ -1096,7 +1096,12 @@ func (p *ScreenshotPlugin) notifyCaptureFailure(ctx context.Context, errorCode s
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_permission_denied"})
 		return
 	}
-	p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_capture_failed"})
+	const failure = "i18n:plugin_screenshot_capture_failed"
+	if detail := strings.TrimSpace(errorMessage); detail != "" {
+		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Title: failure, Message: detail})
+		return
+	}
+	p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: failure})
 }
 
 func (p *ScreenshotPlugin) captureScreenshot(ctx context.Context, actionContext plugin.ActionContext) {
@@ -1238,12 +1243,8 @@ func (p *ScreenshotPlugin) runScreenshotRequest(ctx context.Context, editPath st
 			p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_screenshot_edit_failed"})
 			return
 		}
-		errText := result.ErrorMessage
-		if errText == "" {
-			errText = "screenshot session failed"
-		}
 		p.api.Log(ctx, plugin.LogLevelError, "screenshot capture failed")
-		p.notifyCaptureFailure(ctx, result.ErrorCode, errText)
+		p.notifyCaptureFailure(ctx, result.ErrorCode, result.ErrorMessage)
 	case common.CaptureScreenshotStatusCancelled:
 		if result.CopiedColor != "" {
 			p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_screenshot_color_copy_success"), result.CopiedColor)})

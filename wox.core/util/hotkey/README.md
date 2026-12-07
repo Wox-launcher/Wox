@@ -11,3 +11,8 @@ native global registration backends. CapsLock combinations, double modifiers,
 hold triggers, and side-specific modifier chords remain native capabilities.
 UI adapters translate the parsed names and bits into their own event types;
 this package does not import UI or retain its windows.
+
+On KDE Wayland, a standalone Delete hold uses evdev and a uinput keyboard
+relay. Both device permissions are needed to register the binding. The relay
+forwards ordinary input while the binding is active and replays a short Delete
+only for the same focused window.

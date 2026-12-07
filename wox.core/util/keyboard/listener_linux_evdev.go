@@ -305,15 +305,17 @@ func (s *evdevRawSubscription) Close() error {
 // modifier-key double-press detection and similar patterns that consume
 // RawKeyEvent sequences.
 func addRawKeyListenerLinuxEvdev(handler RawKeyHandler) (RawKeySubscription, error) {
-	if handler == nil {
-		return nil, fmt.Errorf("raw key handler is required")
-	}
-
 	devices, err := discoverKeyboardDevices()
 	if err != nil {
 		return nil, err
 	}
+	return addRawKeyListenerLinuxEvdevDevices(devices, handler)
+}
 
+func addRawKeyListenerLinuxEvdevDevices(devices []string, handler RawKeyHandler) (RawKeySubscription, error) {
+	if handler == nil {
+		return nil, fmt.Errorf("raw key handler is required")
+	}
 	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf(
 		"[hotkey] evdev: discovered %d keyboard devices: %v", len(devices), devices))
 

@@ -84,6 +84,44 @@ func TestStandaloneHoldGroupRegistersAndUnregisters(t *testing.T) {
 	}
 }
 
+// TestStandaloneHoldClosesInterceptingListener covers the backend lifecycle without native devices.
+func TestStandaloneHoldClosesInterceptingListener(t *testing.T) {
+	previousSupport, previousListener := supportsStandaloneHold, tryAddStandaloneHoldListener
+	t.Cleanup(func() { supportsStandaloneHold, tryAddStandaloneHoldListener = previousSupport, previousListener })
+	supportsStandaloneHold = func(key keyboard.Key) bool { return key == keyboard.KeyDelete }
+	listener := &testStandaloneHoldListener{}
+	tryAddStandaloneHoldListener = func(key keyboard.Key, handler keyboard.RawKeyHandler) (keyboard.StandaloneHoldSubscription, bool, error) {
+		if key != keyboard.KeyDelete {
+			t.Fatalf("intercepting listener key = %v, want Delete", key)
+		}
+		listener.handler = handler
+		return listener, true, nil
+	}
+	hold, err := startStandaloneHold(keyboard.KeyDelete, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.close()
+	if listener.handler == nil {
+		t.Fatal("standalone hold did not register a key handler")
+	}
+	if !listener.closed {
+		t.Fatal("standalone hold listener was not closed")
+	}
+}
+
+type testStandaloneHoldListener struct {
+	handler keyboard.RawKeyHandler
+	closed  bool
+}
+
+func (s *testStandaloneHoldListener) ReplayTap(uint32) error { return nil }
+
+func (s *testStandaloneHoldListener) Close() error {
+	s.closed = true
+	return nil
+}
+
 // TestStandaloneHoldPreservesModifiedKeysAndInterruptedTaps checks non-hold input.
 func TestStandaloneHoldPreservesModifiedKeysAndInterruptedTaps(t *testing.T) {
 	count := 0
