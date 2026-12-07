@@ -124,6 +124,10 @@ func (t *capsLockComboTracker) handleStateCaptureCapsLockEvent(event keyboard.Ra
 		shouldUndoToggle := t.comboTriggered
 		t.resetCapsSequence()
 		if allowSetState && shouldUndoToggle {
+			if event.UndoCapsLockToggle != nil {
+				event.UndoCapsLockToggle()
+				return keyboard.KeyUnknown, true
+			}
 			// On Linux, the CapsLock undo press is injected via /dev/uinput,
 			// which creates a separate virtual keyboard device. Our evdev
 			// listener only reads physical keyboard devices (/dev/input/event*),

@@ -85,6 +85,9 @@ func AddRawKeyListener(handler RawKeyHandler) (RawKeySubscription, error) {
 		// Other Wayland desktops and older Hyprland versions can use evdev
 		// when the user already has read access to /dev/input/event*.
 		if IsEvdevReadAvailable() {
+			if util.IsKDEWayland() {
+				return addRawKeyListenerLinuxKDE(handler)
+			}
 			return addRawKeyListenerLinuxEvdev(handler)
 		}
 		return addRawKeyListenerLinuxWayland(handler)

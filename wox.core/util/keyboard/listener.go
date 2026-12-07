@@ -534,6 +534,9 @@ type RawKeyEvent struct {
 	NativeExtraInfo              uint64
 	NativeCapsLockStateAvailable bool
 	NativeCapsLockPressed        bool
+	// UndoCapsLockToggle requests a tap after this Caps Lock release is forwarded.
+	// Call it synchronously from the raw handler when a Caps Lock combo matched.
+	UndoCapsLockToggle func()
 }
 
 type RawKeyHandler func(event RawKeyEvent) bool

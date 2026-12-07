@@ -5,15 +5,10 @@ package keyboard
 import (
 	"fmt"
 	"strings"
-	"wox/util"
 	"wox/util/screen"
 
 	"github.com/google/uuid"
 )
-
-func init() {
-	standaloneHoldListenerPlatform = addStandaloneHoldListenerHyprland
-}
 
 type hyprlandStandaloneHold struct {
 	*hyprlandRawSubscription
@@ -22,9 +17,6 @@ type hyprlandStandaloneHold struct {
 // addStandaloneHoldListenerHyprland consumes only the unmodified binding; all
 // other keyboard input is observed solely to interrupt a pending gesture.
 func addStandaloneHoldListenerHyprland(key Key, handler RawKeyHandler) (StandaloneHoldSubscription, bool, error) {
-	if !util.IsHyprlandSession() {
-		return nil, false, nil
-	}
 	if !SupportsStandaloneHold(key) {
 		return nil, true, fmt.Errorf("unsupported Hyprland standalone hold key")
 	}
