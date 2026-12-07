@@ -793,7 +793,8 @@ func (a *APIImpl) RegisterQueryCommands(ctx context.Context, commands []Metadata
 }
 
 func (a *APIImpl) RegisterTriggerKeyword(ctx context.Context, option RegisterTriggerKeywordOption) RegisterTriggerKeywordResult {
-	return RegisterTriggerKeywordResult{Success: GetPluginManager().registerTriggerKeyword(a.pluginInstance, option)}
+	ok, _ := GetPluginManager().lifecycle.registerTriggerKeyword(ctx, a.pluginInstance, option, true)
+	return RegisterTriggerKeywordResult{Success: ok}
 }
 
 // GetTriggerKeywords copies the effective list so callers cannot mutate routing state.
@@ -802,8 +803,7 @@ func (a *APIImpl) GetTriggerKeywords(ctx context.Context, option GetTriggerKeywo
 }
 
 func (a *APIImpl) UnregisterTriggerKeyword(ctx context.Context, option UnregisterTriggerKeywordOption) UnregisterTriggerKeywordResult {
-	a.pluginInstance.unregisterTriggerKeyword(option.Keyword)
-	return UnregisterTriggerKeywordResult{Success: true}
+	return UnregisterTriggerKeywordResult{Success: GetPluginManager().lifecycle.unregisterTriggerKeyword(ctx, a.pluginInstance, option.Keyword)}
 }
 
 func (a *APIImpl) AIChatStream(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions, callback common.ChatStreamFunc) error {

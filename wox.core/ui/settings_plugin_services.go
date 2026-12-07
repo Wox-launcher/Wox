@@ -53,7 +53,7 @@ func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 			ID: item.Id, Name: item.Name, NameEn: item.NameEn, Description: item.Description, DescriptionEn: item.DescriptionEn,
 			Author: item.Author, Website: item.Website, Version: item.Version,
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Icon: item.Icon,
-			ScreenshotURLs: append([]string(nil), item.ScreenshotUrls...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...),
+			ScreenshotURLs: append([]string(nil), item.ScreenshotUrls...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...), RuntimeTriggerKeywords: append([]string(nil), item.RuntimeTriggerKeywords...),
 			Commands: append([]plugin.MetadataCommand(nil), item.Commands...), SupportedOS: append([]string(nil), item.SupportedOS...),
 			Features: append([]plugin.MetadataFeature(nil), item.Features...), Permissions: item.Permissions,
 			GrantedNetworkHosts:    append([]string(nil), item.GrantedNetworkHosts...),

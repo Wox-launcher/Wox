@@ -37,6 +37,7 @@ type pluginSettingsPlugin struct {
 	Icon                   woxImage                    `json:"Icon"`
 	ScreenshotURLs         []string                    `json:"ScreenshotUrls"`
 	TriggerKeywords        []string                    `json:"TriggerKeywords"`
+	RuntimeTriggerKeywords []string                    `json:"RuntimeTriggerKeywords,omitempty"`
 	Commands               []pluginCommand             `json:"Commands"`
 	Tools                  []pluginTool                `json:"Tools"`
 	SupportedOS            []string                    `json:"SupportedOS"`
@@ -704,11 +705,8 @@ func (c *pluginSettingsController) setPluginSelectionLocked(index int) {
 	}
 	definitions := pluginSettingsFormDefinitions(plugin)
 	values := make(map[string]string, len(plugin.Setting.Settings)+2)
-	triggerKeywords := plugin.Setting.TriggerKeywords
-	if len(triggerKeywords) == 0 {
-		triggerKeywords = plugin.TriggerKeywords
-	}
-	values["TriggerKeywords"] = encodePluginTriggerKeywordRows(triggerKeywords)
+	// Keep only editable static trigger keywords in the form; runtime triggers are rendered as read-only rows.
+	values["TriggerKeywords"] = encodePluginTriggerKeywordRows(staticPluginTriggerKeywords(plugin))
 	for key, value := range plugin.Setting.Settings {
 		values[key] = value
 	}
@@ -854,15 +852,43 @@ func primaryPluginTriggerKeyword(keywords []string) string {
 	return ""
 }
 
+// staticPluginTriggerKeywords returns only the editable static keywords, excluding runtime registrations.
+func staticPluginTriggerKeywords(plugin pluginSettingsPlugin) []string {
+	if len(plugin.Setting.TriggerKeywords) > 0 {
+		return append([]string(nil), plugin.Setting.TriggerKeywords...)
+	}
+	if len(plugin.RuntimeTriggerKeywords) == 0 {
+		return append([]string(nil), plugin.TriggerKeywords...)
+	}
+	static := make([]string, 0, len(plugin.TriggerKeywords))
+	for _, keyword := range plugin.TriggerKeywords {
+		if !slices.Contains(plugin.RuntimeTriggerKeywords, keyword) {
+			static = append(static, keyword)
+		}
+	}
+	return static
+}
+
+// mergePluginTriggerKeywords combines editable static keywords with deduplicated runtime keywords.
+func mergePluginTriggerKeywords(staticKeywords, runtimeKeywords []string) []string {
+	merged := append([]string(nil), staticKeywords...)
+	for _, keyword := range runtimeKeywords {
+		if !slices.Contains(merged, keyword) {
+			merged = append(merged, keyword)
+		}
+	}
+	return merged
+}
+
 // pluginFormTriggerKeywords prefers unsaved keyword editor values so command tests match the table.
 func pluginFormTriggerKeywords(plugin pluginSettingsPlugin, values map[string]string) []string {
+	var static []string
 	if keywords, err := decodePluginTriggerKeywordRows(values["TriggerKeywords"]); err == nil && len(keywords) > 0 {
-		return keywords
+		static = keywords
+	} else {
+		static = staticPluginTriggerKeywords(plugin)
 	}
-	if len(plugin.Setting.TriggerKeywords) > 0 {
-		return plugin.Setting.TriggerKeywords
-	}
-	return plugin.TriggerKeywords
+	return mergePluginTriggerKeywords(static, plugin.RuntimeTriggerKeywords)
 }
 
 // decodePluginTriggerKeywordRows adapts table rows back to core's normalized string list.
@@ -2054,6 +2080,9 @@ func (c *pluginSettingsController) validatePluginTriggerKeywordTableRow(state *f
 	}
 	for _, plugin := range c.Plugins() {
 		if plugin.ID == pluginForm.pluginID {
+			if slices.Contains(plugin.RuntimeTriggerKeywords, keyword) {
+				return c.language.translate("i18n:ui_plugin_trigger_keyword_duplicate_in_plugin")
+			}
 			continue
 		}
 		for _, existing := range plugin.TriggerKeywords {
@@ -2229,6 +2258,9 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 				}
 				current[index].HasDynamicSettings = updated.HasDynamicSettings
 				current[index].Process = updated.Process
+				current[index].TriggerKeywords = updated.TriggerKeywords
+				current[index].RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
+				current[index].Commands = updated.Commands
 				if c.resolvingDynamic == pluginID {
 					c.dynamicRevision++
 					c.resolvingDynamic = ""
@@ -2269,7 +2301,7 @@ func (c *pluginSettingsController) applySavedPluginSettingValues(pluginID string
 			if key == "TriggerKeywords" {
 				keywords := splitPluginTriggerKeywords(value)
 				plugins[index].Setting.TriggerKeywords = keywords
-				plugins[index].TriggerKeywords = append([]string(nil), keywords...)
+				plugins[index].TriggerKeywords = mergePluginTriggerKeywords(keywords, plugins[index].RuntimeTriggerKeywords)
 				continue
 			}
 			plugins[index].Setting.Settings[key] = value
@@ -2338,4 +2370,59 @@ func (c *pluginSettingsController) resolveSelectedDynamicFields(p pluginSettings
 			c.settings.invalidateSettingsWindow()
 		})
 	})
+}
+
+// refreshInstalledRuntimeState updates runtime-owned trigger keywords and commands in place
+// without rebuilding the active form or discarding unsaved user edits.
+func (c *pluginSettingsController) refreshInstalledRuntimeState() {
+	if c == nil || c.services == nil {
+		return
+	}
+	_, hasCached := c.CachedPlugins(false)
+	if !hasCached && len(c.installedPlugins) == 0 && (c.PluginsStore() || len(c.Plugins()) == 0) {
+		return
+	}
+	util.Go(c.lifecycleCtx, "refresh installed plugin runtime state", func() {
+		plugins, err := loadPluginSettingsPlugins(c.lifecycleCtx, c.services, c.sessionID, false)
+		if err != nil {
+			util.GetLogger().Warn(c.lifecycleCtx, "refresh installed plugin runtime state failed: "+diagnostic.ErrorKind(err))
+			return
+		}
+		_ = c.runOnUI("apply installed plugin runtime state", func() {
+			c.applyInstalledRuntimeStateLocked(plugins)
+			c.settings.invalidateSettingsWindow()
+		})
+	})
+}
+
+func (c *pluginSettingsController) applyInstalledRuntimeStateLocked(updatedPlugins []pluginSettingsPlugin) {
+	byID := make(map[string]pluginSettingsPlugin, len(updatedPlugins))
+	for _, updated := range updatedPlugins {
+		byID[updated.ID] = updated
+	}
+	current := c.Plugins()
+	if c.PluginsStore() {
+		current = c.installedPlugins
+	}
+	if len(current) == 0 {
+		cached, ok := c.CachedPlugins(false)
+		if !ok || len(cached) == 0 {
+			return
+		}
+		current = cached
+	}
+	for index := range current {
+		updated, ok := byID[current[index].ID]
+		if !ok {
+			continue
+		}
+		current[index].TriggerKeywords = updated.TriggerKeywords
+		current[index].RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
+		current[index].Commands = updated.Commands
+	}
+	if !c.PluginsStore() {
+		c.SetPlugins(current)
+	}
+	c.cachePlugins(false, current)
+	c.settingsSearch().SetPlugins(current)
 }

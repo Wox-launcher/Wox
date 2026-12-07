@@ -895,6 +895,8 @@
   "ui_plugin_trigger_keyword_duplicate_in_plugin": "此插件已存在相同的触发关键词",
   "ui_plugin_trigger_keyword_duplicate_in_other_plugin": "%s 已使用此触发关键词",
   "ui_plugin_trigger_keyword_global": "全局触发",
+  "ui_plugin_trigger_keyword_dynamic": "动态",
+  "ui_plugin_trigger_keyword_dynamic_tooltip": "由插件动态注册，请在插件自身的设置中修改。",
   "ui_plugin_process_wildcard_reason_with_keywords": "此插件声明了全局触发词（*），会在每次普通搜索时被调用，因此需要保持后台运行。如果不允许，全局搜索将不可用，但你仍可通过触发关键词（%s）随时使用此插件。",
   "ui_plugin_process_keep_resident_global_tooltip": "让插件在空闲时继续在后台运行。开启后，全局触发词（*）才会在普通搜索中生效。",
   "ui_plugin_trigger_keyword_global_inactive": "未生效",

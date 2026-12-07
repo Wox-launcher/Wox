@@ -44,11 +44,12 @@ type pluginLifecycle struct {
 	hostWatchdogStarted   bool
 	hostWatchdogWake      chan struct{}
 	// Startup, store installs and reloads of the same ID must not publish duplicates.
-	pluginLoadLocks     sync.Map
-	alarms              *pluginAlarmScheduler
-	releasePresentation func(string)
-	anySessionVisible   func() bool
-	pinnedOwners        func(context.Context) map[string]bool
+	pluginLoadLocks              sync.Map
+	runtimeTriggerRegistrationMu sync.Mutex
+	alarms                       *pluginAlarmScheduler
+	releasePresentation          func(string)
+	anySessionVisible            func() bool
+	pinnedOwners                 func(context.Context) map[string]bool
 }
 
 // newPluginLifecycle creates runtime state before any asynchronous load or watcher starts.
@@ -275,6 +276,7 @@ func (l *pluginLifecycle) UnloadPlugin(ctx context.Context, pluginInstance *Inst
 		defer pluginInstance.process.transition.Unlock()
 	}
 	l.deactivatePluginLocked(ctx, pluginInstance)
+	pluginInstance.setRuntimeTriggerKeywords(nil)
 	if l.resultActions != nil {
 		l.resultActions.Delete(pluginInstance)
 	}
@@ -303,6 +305,7 @@ func (l *pluginLifecycle) DisablePlugin(ctx context.Context, pluginId string) er
 		return err
 	}
 	l.deactivatePluginLocked(ctx, pluginInstance)
+	pluginInstance.setRuntimeTriggerKeywords(nil)
 	return nil
 }
 
@@ -333,6 +336,7 @@ func (l *pluginLifecycle) EnablePlugin(ctx context.Context, pluginId string) err
 	if pluginInstance.process != nil {
 		pluginInstance.process.manualStop.Store(false)
 		pluginInstance.process.suspended.Store(false)
+		l.restoreRuntimeTriggerKeywords(ctx, pluginInstance)
 	}
 	if pluginInstance.process != nil && !pluginInstance.backgroundAllowed() {
 		pluginInstance.armProcessHotkeys(ctx)
@@ -537,7 +541,12 @@ func (l *pluginLifecycle) clearGuestRegistrations(pluginInstance *Instance) {
 	pluginInstance.clearEventSubscriptions()
 	pluginInstance.clearPluginTools()
 	pluginInstance.setRuntimeQueryCommands(nil)
-	pluginInstance.setRuntimeTriggerKeywords(nil)
+	// Managed (process != nil) plugins keep runtime trigger keywords across idle exit,
+	// process retirement, stop/restart, and guest recovery so those keywords can wake
+	// the plugin on demand; DisablePlugin and UnloadPlugin clear them explicitly.
+	if pluginInstance.process == nil {
+		pluginInstance.setRuntimeTriggerKeywords(nil)
+	}
 }
 
 // WaitForSystemPlugins blocks until all system plugins have finished loading and initializing.

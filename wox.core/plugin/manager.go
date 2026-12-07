@@ -79,20 +79,19 @@ type pendingMRURefresh struct {
 }
 
 type Manager struct {
-	resultBindingRestores        sync.Map
-	applyResultBindings          ResultBindingApplier
-	runtimeTriggerRegistrationMu sync.Mutex
-	lifecycle                    pluginLifecycle
-	presentation                 pluginPresentation
-	ui                           common.UI
-	resultStore                  *queryResultStore
-	pluginPreviews               *pluginPreviewRegistry
-	queryScheduler               *queryScheduler
-	autoQueryHistory             *autoQueryHistoryRecorder
-	aiProviders                  *util.HashMap[string, ai.Provider]
-	mruRefreshStates             *util.HashMap[string, mruRefreshState]
-	mruExternalRefreshSem        chan struct{}
-	activeBrowserUrl             atomic.Value // Active browser URL before Wox is activated.
+	resultBindingRestores sync.Map
+	applyResultBindings   ResultBindingApplier
+	lifecycle             pluginLifecycle
+	presentation          pluginPresentation
+	ui                    common.UI
+	resultStore           *queryResultStore
+	pluginPreviews        *pluginPreviewRegistry
+	queryScheduler        *queryScheduler
+	autoQueryHistory      *autoQueryHistoryRecorder
+	aiProviders           *util.HashMap[string, ai.Provider]
+	mruRefreshStates      *util.HashMap[string, mruRefreshState]
+	mruExternalRefreshSem chan struct{}
+	activeBrowserUrl      atomic.Value // Active browser URL before Wox is activated.
 
 	doctorToolbarCheckMu       sync.Mutex
 	doctorToolbarCheckRevision atomic.Uint64

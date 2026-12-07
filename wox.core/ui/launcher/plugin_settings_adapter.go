@@ -286,6 +286,38 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 		}
 	}
 	c.addPluginKeywordQueryTests(&keywordTable, plugin.ID, form.values["TriggerKeywords"], imageScale)
+	staticKeywords := make(map[string]struct{}, len(keywordTable.Rows))
+	if decodedRows, err := decodeFormTableRows(form.values["TriggerKeywords"]); err == nil {
+		for _, row := range decodedRows {
+			if kw := strings.TrimSpace(fmt.Sprint(row["keyword"])); kw != "" {
+				staticKeywords[kw] = struct{}{}
+			}
+		}
+	}
+	for runtimeIdx, keyword := range plugin.RuntimeTriggerKeywords {
+		keyword = strings.TrimSpace(keyword)
+		if keyword == "" {
+			continue
+		}
+		if _, exists := staticKeywords[keyword]; exists {
+			continue
+		}
+		kw := keyword
+		keywordTable.Rows = append(keywordTable.Rows, launcherview.FormTableRow{
+			Index:    -(runtimeIdx + 1),
+			ReadOnly: true,
+			Cells: []launcherview.FormTableCell{{
+				Text:    kw,
+				Tooltip: c.language.translate("i18n:ui_plugin_trigger_keyword_dynamic_tooltip"),
+			}},
+			Status: c.language.translate("i18n:ui_plugin_trigger_keyword_dynamic"),
+			LeadingActions: []launcherview.FormTableRowAction{
+				c.pluginQueryTestAction(keywordTable.Theme, imageScale, c.language.translate("i18n:ui_plugin_test_keyword"), func() {
+					c.runPluginKeywordQueryTest(plugin.ID, kw)
+				}),
+			},
+		})
+	}
 	accent := snapshot.palette.Info
 	keywordField := pluginSettingFieldWithError(launcherview.FormTableField(keywordTable), form.fieldErrors[keywordDefinition.Value.Key], 0, snapshot.palette)
 	keywordRows := []woxwidget.Widget{woxwidget.Keyed{Key: pluginSettingRowKey(0), Child: keywordField}}

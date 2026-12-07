@@ -18,6 +18,9 @@ const PluginNetworkPermissionPrefix = "PluginNetworkPermission."
 // PluginFilesystemPermissionPrefix identifies per-device custom filesystem path approvals granted to sandboxed plugins.
 const PluginFilesystemPermissionPrefix = "PluginFilesystemPermission."
 
+// PluginRuntimeTriggerKeywordsPrefix identifies per-device runtime trigger keywords registered by managed plugins.
+const PluginRuntimeTriggerKeywordsPrefix = "PluginRuntimeTriggerKeywords."
+
 // ValidatorFunc is a function type for validating setting values
 type ValidatorFunc[T any] func(T) bool
 

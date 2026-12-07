@@ -466,6 +466,7 @@ type PluginCatalogItem struct {
 	Icon                   common.WoxImage
 	ScreenshotURLs         []string
 	TriggerKeywords        []string
+	RuntimeTriggerKeywords []string
 	Commands               []plugin.MetadataCommand
 	SupportedOS            []string
 	Features               []plugin.MetadataFeature

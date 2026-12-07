@@ -884,6 +884,8 @@
   "ui_plugin_trigger_keyword_duplicate_in_plugin": "Este plugin já tem esta palavra-chave de acionamento",
   "ui_plugin_trigger_keyword_duplicate_in_other_plugin": "%s já usa esta palavra-chave de acionamento",
   "ui_plugin_trigger_keyword_global": "Acionamento global",
+  "ui_plugin_trigger_keyword_dynamic": "Dinâmico",
+  "ui_plugin_trigger_keyword_dynamic_tooltip": "Registrada dinamicamente por este plugin. Edite nas próprias configurações do plugin.",
   "ui_plugin_process_wildcard_reason_with_keywords": "This plugin declares a global trigger (*), which runs on every ordinary search and requires staying loaded in the background. If you do not allow this, global search will be disabled, and you can still activate this plugin with its trigger keyword (%s).",
   "ui_plugin_process_keep_resident_global_tooltip": "Mantém este plugin em execução em segundo plano mesmo quando ocioso. O acionamento global (*) precisa desta opção para funcionar nas buscas comuns.",
   "ui_plugin_trigger_keyword_global_inactive": "Inactive",

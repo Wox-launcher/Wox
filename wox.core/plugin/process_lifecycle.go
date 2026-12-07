@@ -116,6 +116,7 @@ type processLifecycle struct {
 	sample                         atomic.Pointer[processSample]
 	starting, scheduled, suspended atomic.Bool
 	policy                         *setting.WoxSettingValue[ProcessPolicy]
+	runtimeTriggers                *setting.WoxSettingValue[[]RegisterTriggerKeywordOption]
 	transition                     sync.Mutex
 	leases                         *util.HashMap[string, string]
 	userTasks                      int
@@ -140,9 +141,15 @@ type processLifecycle struct {
 }
 
 func newProcessLifecycle(id string) *processLifecycle {
+	db := database.GetDB()
+	var runtimeTriggers *setting.WoxSettingValue[[]RegisterTriggerKeywordOption]
+	if db != nil {
+		runtimeTriggers = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), setting.PluginRuntimeTriggerKeywordsPrefix+strings.ToLower(id), []RegisterTriggerKeywordOption(nil))
+	}
 	return &processLifecycle{
-		policy: setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(database.GetDB()), setting.PluginProcessPolicyPrefix+strings.ToLower(id), ProcessPolicy{}),
-		leases: util.NewHashMap[string, string](), idleSince: time.Now(),
+		policy:          setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), setting.PluginProcessPolicyPrefix+strings.ToLower(id), ProcessPolicy{}),
+		runtimeTriggers: runtimeTriggers,
+		leases:          util.NewHashMap[string, string](), idleSince: time.Now(),
 	}
 }
 
@@ -469,6 +476,9 @@ func (l *pluginLifecycle) registerProcessPlugin(ctx context.Context, pool *Proce
 	if !l.appendPluginInstance(i) {
 		l.resultActions.Delete(i)
 		return nil
+	}
+	if !settings.Disabled.Get() {
+		l.restoreRuntimeTriggerKeywords(ctx, i)
 	}
 	if offline || settings.Disabled.Get() || !i.backgroundAllowed() {
 		if !offline && !settings.Disabled.Get() {

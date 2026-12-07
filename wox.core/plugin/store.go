@@ -870,6 +870,11 @@ func (s *Store) uninstallLocked(ctx context.Context, plugin *Instance, skipClean
 		if err := plugin.process.policy.DeleteLocal(); err != nil {
 			return err
 		}
+		if plugin.process.runtimeTriggers != nil {
+			if err := plugin.process.runtimeTriggers.DeleteLocal(); err != nil {
+				return err
+			}
+		}
 	}
 	if !preserveCache && GetPluginManager().lifecycle.alarms != nil {
 		GetPluginManager().lifecycle.alarms.DeleteAllForPlugin(plugin.Metadata.Id)

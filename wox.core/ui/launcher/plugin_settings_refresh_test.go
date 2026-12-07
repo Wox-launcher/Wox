@@ -142,3 +142,59 @@ func TestPluginDefinitionRefreshKeepsResolvedValuesInInstalledCatalog(t *testing
 		})
 	}
 }
+
+func TestPluginRuntimeStateRefreshUpdatesKeywordsWithoutDiscardingEdits(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.uiCall = func(callback func()) error {
+		callback()
+		return nil
+	}
+	c := a.pluginSettings
+	c.SetPlugins([]pluginSettingsPlugin{{
+		ID:                     "websearch",
+		Name:                   "Web Search",
+		TriggerKeywords:        []string{"*"},
+		RuntimeTriggerKeywords: nil,
+		SettingDefinitions:     []formDefinition{{Type: "textbox", Value: formDefinitionValue{Key: "note"}}},
+		Setting:                pluginSettingsData{TriggerKeywords: []string{"*"}, Settings: map[string]string{"note": "initial"}},
+	}})
+	c.setPluginSelectionLocked(0)
+	c.Form().values["note"] = "unsaved edit"
+
+	a.services = pluginDefinitionRefreshServices{
+		plugins: []contract.PluginCatalogItem{{
+			ID:                     "websearch",
+			TriggerKeywords:        []string{"*", "g", "x"},
+			RuntimeTriggerKeywords: []string{"g", "x"},
+			Commands:               []plugin.MetadataCommand{{Command: "search", Description: "Search"}},
+			Setting:                contract.PluginSetting{TriggerKeywords: []string{"*"}, Settings: map[string]string{"note": "initial"}},
+		}},
+	}
+	a.bindPluginSettings()
+	c.refreshPluginFormDefinitions("websearch", c.settingSaveRevisions["websearch"])
+
+	plugins := c.Plugins()
+	if !reflect.DeepEqual(plugins[0].RuntimeTriggerKeywords, []string{"g", "x"}) || !reflect.DeepEqual(plugins[0].TriggerKeywords, []string{"*", "g", "x"}) {
+		t.Fatalf("refreshPluginFormDefinitions did not update trigger keywords: %+v", plugins[0])
+	}
+	if len(plugins[0].Commands) != 1 || plugins[0].Commands[0].Command != "search" {
+		t.Fatalf("refreshPluginFormDefinitions did not update commands: %+v", plugins[0].Commands)
+	}
+
+	// applyInstalledRuntimeStateLocked updates runtime keywords/commands without discarding unsaved form edits.
+	c.Form().values["note"] = "still unsaved"
+	c.applyInstalledRuntimeStateLocked([]pluginSettingsPlugin{{
+		ID:                     "websearch",
+		TriggerKeywords:        []string{"*", "g", "x", "yt"},
+		RuntimeTriggerKeywords: []string{"g", "x", "yt"},
+		Commands:               []pluginCommand{{Command: "open", Description: "Open"}},
+	}})
+	plugins = c.Plugins()
+	if !reflect.DeepEqual(plugins[0].RuntimeTriggerKeywords, []string{"g", "x", "yt"}) || len(plugins[0].Commands) != 1 || plugins[0].Commands[0].Command != "open" {
+		t.Fatalf("applyInstalledRuntimeStateLocked did not update runtime state: %+v", plugins[0])
+	}
+	if c.Form().values["note"] != "still unsaved" {
+		t.Fatalf("applyInstalledRuntimeStateLocked discarded unsaved edit: %+v", c.Form().values)
+	}
+}

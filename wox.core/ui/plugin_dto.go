@@ -58,6 +58,7 @@ func convertPluginInstanceToDto(ctx context.Context, pluginInstance *plugin.Inst
 	installedPlugin.IsInstalled = true
 	installedPlugin.IsDisable = pluginInstance.Setting.Disabled.Get()
 	installedPlugin.TriggerKeywords = pluginInstance.ConfiguredTriggerKeywords()
+	installedPlugin.RuntimeTriggerKeywords = pluginInstance.RuntimeOnlyTriggerKeywords()
 	installedPlugin.Commands = pluginInstance.GetQueryCommands()
 	installedPlugin.Glances = translatePluginGlances(ctx, pluginInstance)
 
@@ -178,6 +179,7 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 	pluginDto.GrantedFilesystemPaths = pluginInstance.GrantedFilesystemPaths()
 	pluginDto.AuthorizedDirectories = pluginInstance.AuthorizedDirectories()
 	pluginDto.TriggerKeywords = pluginInstance.ConfiguredTriggerKeywords()
+	pluginDto.RuntimeTriggerKeywords = pluginInstance.RuntimeOnlyTriggerKeywords()
 	pluginDto.Name = pluginInstance.GetName(ctx)
 	pluginDto.Description = pluginInstance.GetDescription(ctx)
 	pluginDto.Commands = pluginInstance.GetQueryCommands()

@@ -311,6 +311,7 @@ func (a *App) SendAIQuestion(_ context.Context, questionID string, question stri
 func (a *App) ReloadSettingPlugins(_ context.Context) error {
 	if err := a.runOnUI("invalidate chat plugin mentions", func() {
 		a.chat.reloadChatResourceName("mentions")
+		a.pluginSettings.refreshInstalledRuntimeState()
 	}); err != nil {
 		return err
 	}

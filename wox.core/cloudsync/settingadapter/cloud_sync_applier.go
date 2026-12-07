@@ -34,7 +34,7 @@ func NewLocalSettingApplier() *LocalSettingApplier {
 }
 
 func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, op string, rawValue string) error {
-	if strings.HasPrefix(key, setting.PluginProcessPolicyPrefix) || strings.HasPrefix(key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemPermissionPrefix) {
+	if strings.HasPrefix(key, setting.PluginProcessPolicyPrefix) || strings.HasPrefix(key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(key, setting.PluginRuntimeTriggerKeywordsPrefix) {
 		return nil
 	}
 	if base := cloudsync.SharedHotkeyBase(key); base != "" {

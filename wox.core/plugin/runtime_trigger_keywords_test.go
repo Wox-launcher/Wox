@@ -7,8 +7,10 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"wox/common"
 	"wox/database"
 	"wox/setting"
+	"wox/util"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -124,5 +126,135 @@ func TestConcurrentTriggerRegistration(t *testing.T) {
 	group.Wait()
 	if first, second := <-results, <-results; first == second {
 		t.Fatalf("expected exactly one owner, got %v, %v", first, second)
+	}
+}
+
+// TestManagedRuntimeTriggerKeywordsSurviveIdleExitAndRestart covers managed on-demand plugins:
+// runtime triggers survive idle exit, persist across restarts, respect disable/enable/unload, and deduplicate static keys.
+func TestManagedRuntimeTriggerKeywordsSurviveIdleExitAndRestart(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "runtime-triggers.db")), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&database.WoxSetting{}, &database.PluginSetting{}, &database.Oplog{}); err != nil {
+		t.Fatal(err)
+	}
+
+	newManagedInstance := func(id string, staticKeywords []string) *Instance {
+		ps := setting.NewPluginSetting(setting.NewPluginSettingStore(db, id), nil)
+		return &Instance{
+			Metadata: Metadata{Id: id, TriggerKeywords: staticKeywords},
+			Setting:  ps,
+			Host:     &fakeHost{},
+			process: &processLifecycle{
+				policy:          setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), setting.PluginProcessPolicyPrefix+id, ProcessPolicy{}),
+				runtimeTriggers: setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), setting.PluginRuntimeTriggerKeywordsPrefix+id, []RegisterTriggerKeywordOption(nil)),
+				leases:          util.NewHashMap[string, string](),
+			},
+		}
+	}
+
+	first := newManagedInstance("managed-plugin", []string{"*"})
+	other := newManagedInstance("other-plugin", []string{"occupied"})
+	manager := &Manager{lifecycle: pluginLifecycle{instances: []*Instance{first, other}}}
+
+	debounce := 250
+	hint := &common.QueryHint{Elements: []common.QueryElement{{Id: "q", Kind: common.QueryElementArgument, Placeholder: "query", Required: true}}}
+	if ok, _ := manager.lifecycle.registerTriggerKeyword(context.Background(), first, RegisterTriggerKeywordOption{
+		Keyword: "dyn", QueryHint: hint, DebounceMs: &debounce,
+	}, true); !ok {
+		t.Fatal("failed to register runtime trigger on managed plugin")
+	}
+	// Registering runtime options on an existing static keyword must not duplicate ConfiguredTriggerKeywords.
+	if ok, _ := manager.lifecycle.registerTriggerKeyword(context.Background(), first, RegisterTriggerKeywordOption{
+		Keyword: "*", DebounceMs: &debounce,
+	}, true); ok {
+		t.Fatal("wildcard must still be rejected")
+	}
+	firstStatic := newManagedInstance("static-dup", []string{"st"})
+	manager.lifecycle.instances = append(manager.lifecycle.instances, firstStatic)
+	if ok, _ := manager.lifecycle.registerTriggerKeyword(context.Background(), firstStatic, RegisterTriggerKeywordOption{
+		Keyword: "st", DebounceMs: &debounce,
+	}, true); !ok {
+		t.Fatal("failed to register runtime options on static keyword")
+	}
+	if got := firstStatic.ConfiguredTriggerKeywords(); !slices.Equal(got, []string{"st"}) {
+		t.Fatalf("ConfiguredTriggerKeywords duplicated static keyword: %v", got)
+	}
+	if got := firstStatic.RuntimeOnlyTriggerKeywords(); len(got) != 0 {
+		t.Fatalf("RuntimeOnlyTriggerKeywords should exclude static keyword, got %v", got)
+	}
+
+	// Simulate idle exit / guest cleanup: runtime trigger must remain on managed instance.
+	manager.lifecycle.clearGuestRegistrations(first)
+	if got := first.GetTriggerKeywords(); !slices.Equal(got, []string{"dyn"}) {
+		t.Fatalf("after idle exit GetTriggerKeywords = %v, want [dyn]", got)
+	}
+	if got := first.ConfiguredTriggerKeywords(); !slices.Equal(got, []string{"*", "dyn"}) {
+		t.Fatalf("after idle exit ConfiguredTriggerKeywords = %v, want [* dyn]", got)
+	}
+	if got := first.RuntimeOnlyTriggerKeywords(); !slices.Equal(got, []string{"dyn"}) {
+		t.Fatalf("after idle exit RuntimeOnlyTriggerKeywords = %v, want [dyn]", got)
+	}
+	if got := first.triggerQueryHint("dyn"); got == nil || len(got.Elements) != 1 || got.Elements[0].Id != "q" {
+		t.Fatalf("after idle exit QueryHint = %+v", got)
+	}
+	if got, ok := first.queryDebounceOverride(Query{Type: QueryTypeInput, TriggerKeyword: "dyn"}); !ok || got != 250 {
+		t.Fatalf("after idle exit DebounceMs = %d (%v), want 250", got, ok)
+	}
+	if q, owner := newQueryInputWithPlugins("dyn hello", manager.lifecycle.instances); owner != first || q.TriggerKeyword != "dyn" || q.Search != "hello" {
+		t.Fatalf("sleeping plugin routing failed: owner=%v query=%+v", owner, q)
+	}
+
+	// Simulate Wox restart with fresh instance reading from the same SQLite DB.
+	restarted := newManagedInstance("managed-plugin", []string{"*"})
+	manager2 := &Manager{lifecycle: pluginLifecycle{instances: []*Instance{restarted, other}}}
+	manager2.lifecycle.restoreRuntimeTriggerKeywords(context.Background(), restarted)
+	if got := restarted.GetTriggerKeywords(); !slices.Equal(got, []string{"dyn"}) {
+		t.Fatalf("after restart GetTriggerKeywords = %v, want [dyn]", got)
+	}
+	if got := restarted.triggerQueryHint("dyn"); got == nil || len(got.Elements) != 1 || got.Elements[0].Id != "q" {
+		t.Fatalf("after restart QueryHint = %+v", got)
+	}
+	if got, ok := restarted.queryDebounceOverride(Query{Type: QueryTypeInput, TriggerKeyword: "dyn"}); !ok || got != 250 {
+		t.Fatalf("after restart DebounceMs = %d (%v), want 250", got, ok)
+	}
+
+	// DisablePlugin clears in-memory runtime keywords; EnablePlugin restores them without starting the process.
+	if err := manager2.lifecycle.DisablePlugin(context.Background(), "managed-plugin"); err != nil {
+		t.Fatalf("DisablePlugin: %v", err)
+	}
+	if got := restarted.RuntimeTriggerKeywords(); len(got) != 0 {
+		t.Fatalf("after DisablePlugin RuntimeTriggerKeywords = %v, want empty", got)
+	}
+	if err := manager2.lifecycle.EnablePlugin(context.Background(), "managed-plugin"); err != nil {
+		t.Fatalf("EnablePlugin: %v", err)
+	}
+	if got := restarted.GetTriggerKeywords(); !slices.Equal(got, []string{"dyn"}) {
+		t.Fatalf("after EnablePlugin GetTriggerKeywords = %v, want [dyn]", got)
+	}
+
+	// UnloadPlugin clears in-memory runtime keywords.
+	manager2.lifecycle.UnloadPlugin(context.Background(), restarted)
+	if got := restarted.RuntimeTriggerKeywords(); len(got) != 0 {
+		t.Fatalf("after UnloadPlugin RuntimeTriggerKeywords = %v, want empty", got)
+	}
+
+	// Unregistration deletes persisted entry.
+	restarted2 := newManagedInstance("managed-plugin", []string{"*"})
+	manager3 := &Manager{lifecycle: pluginLifecycle{instances: []*Instance{restarted2}}}
+	manager3.lifecycle.restoreRuntimeTriggerKeywords(context.Background(), restarted2)
+	if !manager3.lifecycle.unregisterTriggerKeyword(context.Background(), restarted2, "dyn") {
+		t.Fatal("unregisterTriggerKeyword failed")
+	}
+	restarted3 := newManagedInstance("managed-plugin", []string{"*"})
+	manager3.lifecycle.restoreRuntimeTriggerKeywords(context.Background(), restarted3)
+	if got := restarted3.RuntimeTriggerKeywords(); len(got) != 0 {
+		t.Fatalf("unregistered keyword survived restart: %v", got)
 	}
 }

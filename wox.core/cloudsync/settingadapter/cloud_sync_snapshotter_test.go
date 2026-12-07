@@ -20,8 +20,10 @@ func TestCollectLocalSnapshotOplogsKeepsOnlyCommonAndCurrentPlatformSettings(t *
 	otherPlatform := snapshotterTestOtherPlatform()
 	db := database.GetDB()
 	policyKey := setting.PluginProcessPolicyPrefix + "fixture"
+	runtimeTriggerKey := setting.PluginRuntimeTriggerKeywordsPrefix + "fixture"
 	rows := []database.WoxSetting{
 		{Key: policyKey, Value: "local"},
+		{Key: runtimeTriggerKey, Value: "local"},
 		{Key: "ThemeId", Value: "dark"},
 		{Key: setting.PlatformSettingKey("MainHotkey", currentPlatform), Value: "current-hotkey"},
 		{Key: setting.PlatformSettingKey("MainHotkey", otherPlatform), Value: "other-hotkey"},
@@ -48,13 +50,18 @@ func TestCollectLocalSnapshotOplogsKeepsOnlyCommonAndCurrentPlatformSettings(t *
 	if slices.Contains(woxKeys, policyKey) {
 		t.Fatal("snapshot exported local plugin policy")
 	}
-	for _, op := range []string{cloudsync.OpUpsert, cloudsync.OpDelete} {
-		if err := NewLocalSettingApplier().ApplyWoxSetting(ctx, policyKey, op, "remote"); err != nil {
-			t.Fatal(err)
-		}
-		var policy database.WoxSetting
-		if err := db.Where("key = ?", policyKey).First(&policy).Error; err != nil || policy.Value != "local" {
-			t.Fatalf("remote %s changed local policy: %v, %v", op, policy, err)
+	if slices.Contains(woxKeys, runtimeTriggerKey) {
+		t.Fatal("snapshot exported local runtime trigger keywords")
+	}
+	for _, key := range []string{policyKey, runtimeTriggerKey} {
+		for _, op := range []string{cloudsync.OpUpsert, cloudsync.OpDelete} {
+			if err := NewLocalSettingApplier().ApplyWoxSetting(ctx, key, op, "remote"); err != nil {
+				t.Fatal(err)
+			}
+			var stored database.WoxSetting
+			if err := db.Where("key = ?", key).First(&stored).Error; err != nil || stored.Value != "local" {
+				t.Fatalf("remote %s changed local key %s: %v, %v", op, key, stored, err)
+			}
 		}
 	}
 	if !slices.Contains(woxKeys, "ThemeId") {

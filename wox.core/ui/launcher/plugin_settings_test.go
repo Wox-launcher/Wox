@@ -765,6 +765,20 @@ func TestPluginStoreTablesOmitQueryTest(t *testing.T) {
 }
 
 func pluginTableOperationButtons(t *testing.T, tableWidget woxwidget.Widget) []woxcomponent.IconButtonProps {
+	return pluginTableOperationButtonsAt(t, tableWidget, 0)
+}
+
+func pluginTableOperationButtonsAt(t *testing.T, tableWidget woxwidget.Widget, rowIndex int) []woxcomponent.IconButtonProps {
+	t.Helper()
+	actions := pluginTableOperationActionWidgetsAt(t, tableWidget, rowIndex)
+	buttons := make([]woxcomponent.IconButtonProps, 0, len(actions))
+	for _, action := range actions {
+		buttons = append(buttons, pluginTableOperationIconButton(t, action))
+	}
+	return buttons
+}
+
+func pluginTableOperationActionWidgetsAt(t *testing.T, tableWidget woxwidget.Widget, rowIndex int) []woxwidget.Widget {
 	t.Helper()
 	table := tableWidget.(woxwidget.Keyed).Child.(woxwidget.Container)
 	children := table.Child.(woxwidget.Flex).Children
@@ -784,15 +798,10 @@ func pluginTableOperationButtons(t *testing.T, tableWidget woxwidget.Widget) []w
 		return nil
 	}
 	operationRows, ok := body.Children[1].(woxwidget.Flex)
-	if !ok || len(operationRows.Children) == 0 {
+	if !ok || rowIndex < 0 || rowIndex >= len(operationRows.Children) {
 		return nil
 	}
-	actions := operationRows.Children[0].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	buttons := make([]woxcomponent.IconButtonProps, 0, len(actions.Children))
-	for _, action := range actions.Children {
-		buttons = append(buttons, pluginTableOperationIconButton(t, action))
-	}
-	return buttons
+	return operationRows.Children[rowIndex].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
 }
 
 func pluginTableScrollContent(t *testing.T, body woxwidget.Widget) woxwidget.Widget {
@@ -1581,5 +1590,102 @@ func TestStorePluginStatisticsFollowSortAndAppearInDetails(t *testing.T) {
 	}
 	if got := app.pluginSettings.pluginStoreDetailProps(settingsSnapshot{}, pluginSettingsPlugin{}, 600, 1).Statistics; len(got) != 0 {
 		t.Fatalf("unknown statistics = %#v", got)
+	}
+}
+
+func TestPluginSettingsRendersDynamicRuntimeTriggerKeywordsSeparately(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.uiCall = func(callback func()) error {
+		callback()
+		return nil
+	}
+	a.bindPluginSettings()
+	a.language.translations = map[string]string{
+		"ui_plugin_tab_trigger_keywords":                "Keywords",
+		"ui_plugin_tab_settings":                        "Settings",
+		"ui_plugin_tab_description":                     "Description",
+		"ui_plugin_tab_privacy":                         "Privacy",
+		"ui_plugin_tab_commands":                        "Commands",
+		"ui_plugin_trigger_keywords_tip":                "Keyword help",
+		"ui_plugin_trigger_keyword_column":              "Keyword",
+		"ui_plugin_trigger_keyword_global":              "Global trigger",
+		"ui_plugin_trigger_keyword_dynamic":             "Dynamic",
+		"ui_plugin_trigger_keyword_dynamic_tooltip":     "Registered dynamically",
+		"ui_plugin_trigger_keyword_duplicate_in_plugin": "Duplicate keyword",
+		"ui_plugin_test_keyword":                        "Test this keyword",
+		"ui_operation":                                  "Operation",
+		"ui_add":                                        "Add",
+		"ui_setting_theme_edit":                         "Edit",
+		"ui_clone_row":                                  "Clone",
+		"ui_delete":                                     "Delete",
+	}
+
+	plugins := a.pluginSettings
+	plugin := pluginSettingsPlugin{
+		ID:                     "websearch",
+		Name:                   "Web Search",
+		TriggerKeywords:        []string{"*", "g", "x"},
+		RuntimeTriggerKeywords: []string{"g", "x"},
+		Setting:                pluginSettingsData{TriggerKeywords: []string{"*"}},
+	}
+	plugins.SetPlugins([]pluginSettingsPlugin{plugin})
+	plugins.setPluginSelectionLocked(0)
+
+	form := plugins.Form()
+	staticRows, err := decodePluginTriggerKeywordRows(form.values["TriggerKeywords"])
+	if err != nil || !reflect.DeepEqual(staticRows, []string{"*"}) {
+		t.Fatalf("editable static keywords = %v (err %v), want [*]", staticRows, err)
+	}
+	_, persisted, err := preparePluginSettingSaveValues(&pluginSettingsFormState{
+		formFieldsState: formFieldsState{definitions: form.definitions, values: form.values},
+		initial:         map[string]string{"TriggerKeywords": "[]"},
+	})
+	if err != nil || persisted["TriggerKeywords"] != "*" {
+		t.Fatalf("persisted trigger keywords = %q (err %v), want *", persisted["TriggerKeywords"], err)
+	}
+
+	// Duplicate validation must reject a keyword already registered dynamically by the same plugin.
+	dupState := &formTableEditorState{
+		definition: pluginTriggerKeywordDefinition(),
+		rowForm:    &formFieldsState{values: map[string]string{"keyword": "g"}},
+		rowIndex:   -1,
+	}
+	if got := a.pluginSettings.validatePluginTriggerKeywordTableRow(dupState); got != "Duplicate keyword" {
+		t.Fatalf("duplicate validation against runtime keyword = %q, want Duplicate keyword", got)
+	}
+
+	props := a.pluginSettings.pluginDetailProps(settingsSnapshot{plugins: plugins.Snapshot()}, 800, 600, 1)
+	if props.Editor == nil || props.Editor.Keywords == nil || len(props.Editor.Keywords.Rows) == 0 {
+		t.Fatal("missing keywords section")
+	}
+	row0Ops := pluginTableOperationButtonsAt(t, props.Editor.Keywords.Rows[0], 0)
+	if len(row0Ops) != 3 {
+		t.Fatalf("global row operations count = %d, want 3: %+v", len(row0Ops), row0Ops)
+	}
+	row1Widgets := pluginTableOperationActionWidgetsAt(t, props.Editor.Keywords.Rows[0], 1)
+	if len(row1Widgets) != 4 {
+		t.Fatalf("first dynamic row operations count = %d, want 4", len(row1Widgets))
+	}
+	row1Test := pluginTableOperationIconButton(t, row1Widgets[0])
+	if row1Test.ID != "plugin-settings-field-0-row--1-test-query" || row1Test.Disabled || row1Test.OnTap == nil {
+		t.Fatalf("first dynamic row test action = %+v, want enabled test-query", row1Test)
+	}
+	if !pluginTableOperationIconButton(t, row1Widgets[1]).Disabled || !pluginTableOperationIconButton(t, row1Widgets[2]).Disabled {
+		t.Fatal("first dynamic row edit/clone buttons should be disabled")
+	}
+	row2Widgets := pluginTableOperationActionWidgetsAt(t, props.Editor.Keywords.Rows[0], 2)
+	if len(row2Widgets) != 4 {
+		t.Fatalf("second dynamic row operations count = %d, want 4", len(row2Widgets))
+	}
+	row2Test := pluginTableOperationIconButton(t, row2Widgets[0])
+	if row2Test.ID != "plugin-settings-field-0-row--2-test-query" || row2Test.Disabled || row2Test.OnTap == nil {
+		t.Fatalf("second dynamic row test action = %+v, want enabled test-query", row2Test)
+	}
+	if !pluginTableOperationIconButton(t, row2Widgets[1]).Disabled || !pluginTableOperationIconButton(t, row2Widgets[2]).Disabled {
+		t.Fatal("second dynamic row edit/clone buttons should be disabled")
+	}
+	if got := pluginFormTriggerKeywords(plugin, form.values); !reflect.DeepEqual(got, []string{"*", "g", "x"}) {
+		t.Fatalf("pluginFormTriggerKeywords = %v, want [* g x]", got)
 	}
 }

@@ -884,6 +884,8 @@
   "ui_plugin_trigger_keyword_duplicate_in_plugin": "У этого плагина уже есть это ключевое слово запуска",
   "ui_plugin_trigger_keyword_duplicate_in_other_plugin": "%s уже использует это ключевое слово запуска",
   "ui_plugin_trigger_keyword_global": "Глобальный запуск",
+  "ui_plugin_trigger_keyword_dynamic": "Динамическое",
+  "ui_plugin_trigger_keyword_dynamic_tooltip": "Зарегистрировано этим плагином динамически. Измените его в настройках самого плагина.",
   "ui_plugin_process_wildcard_reason_with_keywords": "This plugin declares a global trigger (*), which runs on every ordinary search and requires staying loaded in the background. If you do not allow this, global search will be disabled, and you can still activate this plugin with its trigger keyword (%s).",
   "ui_plugin_process_keep_resident_global_tooltip": "Плагин продолжает работать в фоне даже при простое. Для глобального запуска (*) в обычном поиске нужно включить эту настройку.",
   "ui_plugin_trigger_keyword_global_inactive": "Inactive",

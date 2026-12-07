@@ -9,6 +9,7 @@ import (
 	"wox/common"
 	"wox/setting"
 	"wox/setting/definition"
+	"wox/util"
 )
 
 type Instance struct {
@@ -266,8 +267,8 @@ func (i *Instance) GetTriggerKeywords() []string {
 	return keywords
 }
 
-// ConfiguredTriggerKeywords preserves denied wildcard entries in the settings editor.
-func (i *Instance) ConfiguredTriggerKeywords() []string {
+// StaticTriggerKeywords returns user-configured trigger keywords or manifest defaults.
+func (i *Instance) StaticTriggerKeywords() []string {
 	keywords := i.Metadata.TriggerKeywords
 	if i.Setting != nil && i.Setting.TriggerKeywords != nil {
 		userDefinedKeywords := i.Setting.TriggerKeywords.Get()
@@ -275,13 +276,88 @@ func (i *Instance) ConfiguredTriggerKeywords() []string {
 			keywords = userDefinedKeywords
 		}
 	}
+	return slices.Clone(keywords)
+}
 
+// RuntimeTriggerKeywords returns a copy of the plugin's runtime-registered trigger keywords.
+func (i *Instance) RuntimeTriggerKeywords() []string {
 	i.runtimeTriggerKeywordsMu.RLock()
 	defer i.runtimeTriggerKeywordsMu.RUnlock()
-	if len(i.runtimeTriggerKeywords) > 0 {
-		keywords = append(slices.Clone(keywords), i.runtimeTriggerKeywords...)
+	return slices.Clone(i.runtimeTriggerKeywords)
+}
+
+// RuntimeOnlyTriggerKeywords returns runtime trigger keywords that are not already in StaticTriggerKeywords.
+func (i *Instance) RuntimeOnlyTriggerKeywords() []string {
+	static := i.StaticTriggerKeywords()
+	i.runtimeTriggerKeywordsMu.RLock()
+	defer i.runtimeTriggerKeywordsMu.RUnlock()
+	if len(i.runtimeTriggerKeywords) == 0 {
+		return nil
+	}
+	var out []string
+	for _, keyword := range i.runtimeTriggerKeywords {
+		if !slices.Contains(static, keyword) && !slices.Contains(out, keyword) {
+			out = append(out, keyword)
+		}
+	}
+	return out
+}
+
+// ConfiguredTriggerKeywords preserves denied wildcard entries in the settings editor.
+func (i *Instance) ConfiguredTriggerKeywords() []string {
+	keywords := i.StaticTriggerKeywords()
+	if runtimeOnly := i.RuntimeOnlyTriggerKeywords(); len(runtimeOnly) > 0 {
+		keywords = append(keywords, runtimeOnly...)
 	}
 	return keywords
+}
+
+func cloneRegisterTriggerKeywordOption(option RegisterTriggerKeywordOption) RegisterTriggerKeywordOption {
+	option.QueryHint = option.QueryHint.Clone()
+	option.QueryVariables = slices.Clone(option.QueryVariables)
+	if option.DebounceMs != nil {
+		interval := *option.DebounceMs
+		option.DebounceMs = &interval
+	}
+	return option
+}
+
+// runtimeTriggerOptionSnapshot returns ordered cloned registration options matching runtimeTriggerKeywords.
+func (i *Instance) runtimeTriggerOptionSnapshot() []RegisterTriggerKeywordOption {
+	i.runtimeTriggerKeywordsMu.RLock()
+	defer i.runtimeTriggerKeywordsMu.RUnlock()
+	return i.runtimeTriggerOptionSnapshotLocked()
+}
+
+func (i *Instance) runtimeTriggerOptionSnapshotLocked() []RegisterTriggerKeywordOption {
+	if len(i.runtimeTriggerKeywords) == 0 {
+		return nil
+	}
+	snapshot := make([]RegisterTriggerKeywordOption, 0, len(i.runtimeTriggerKeywords))
+	for _, keyword := range i.runtimeTriggerKeywords {
+		if option, ok := i.runtimeTriggerOptions[keyword]; ok {
+			snapshot = append(snapshot, cloneRegisterTriggerKeywordOption(option))
+		} else {
+			snapshot = append(snapshot, RegisterTriggerKeywordOption{Keyword: keyword})
+		}
+	}
+	return snapshot
+}
+
+// persistRuntimeTriggerKeywords stores or clears runtime trigger registrations for managed plugins.
+func (i *Instance) persistRuntimeTriggerKeywords(ctx context.Context, snapshot []RegisterTriggerKeywordOption) {
+	if i == nil || i.process == nil || i.process.runtimeTriggers == nil {
+		return
+	}
+	var err error
+	if len(snapshot) == 0 {
+		err = i.process.runtimeTriggers.DeleteLocal()
+	} else {
+		err = i.process.runtimeTriggers.Set(snapshot)
+	}
+	if err != nil {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("persist runtime trigger keywords for %s failed: %v", i.Metadata.Id, err))
+	}
 }
 
 // setRuntimeTriggerKeywords replaces runtime registrations without persisting them as user overrides.
