@@ -23,6 +23,7 @@ Publish typed payloads with query results, pushed batches and MRU restores when 
 
 ## Handle cancellation in the runtime
 
+- **Rust/WASM.** Wox cancels in-flight host HTTP requests when input changes. For CPU work inside the guest, poll the query context inside the loop or pass it into the helper doing the scan. Stop before issuing further work for the old input. [Cooperative query cancellation](sdk_rust_wasm.md#cooperative-query-cancellation)
 - **Node.js.** The query callback can receive an optional `ctx.Signal` (`AbortSignal`). Pass it to cancellable I/O such as `fetch(url, { signal: ctx.Signal })` and stop scheduling follow-up work when it is aborted. Release readers, timers, and listeners in `finally`. Keep an operation-level timeout for older hosts that lack the signal. Treat cancellation as the end of an outdated query and leave error rows for failures the user can act on.
 - **Python.** The host requests cancellation of the running query task with `asyncio.Task.cancel()`. Use awaitable I/O with bounded timeouts, clean up in `finally`, and re-raise `asyncio.CancelledError` after any cancellation-specific cleanup. Avoid blocking the event loop with synchronous I/O or long CPU work. Offloading a blocking call to a thread keeps the event loop responsive, and the underlying call still needs its own timeout or cancellation support.
 

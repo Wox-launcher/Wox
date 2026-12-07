@@ -9,6 +9,37 @@ pub mod window;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
+use std::fmt;
+
+pub(crate) const JSON_CHUNK_BYTES: usize = 16 * 1024;
+
+// serde_json scans a string for escapes before writing it. Feed large image and preview
+// payloads in UTF-8 fragments so even an unbroken SVG path reaches the writer regularly.
+fn serialize_payload_str<S: serde::Serializer>(
+    text: &str,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if text.len() <= JSON_CHUNK_BYTES {
+        return serializer.serialize_str(text);
+    }
+    struct Fragments<'a>(&'a str);
+    impl fmt::Display for Fragments<'_> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            let mut rest = self.0;
+            while rest.len() > JSON_CHUNK_BYTES {
+                let mut end = JSON_CHUNK_BYTES;
+                while !rest.is_char_boundary(end) {
+                    end -= 1;
+                }
+                let (chunk, tail) = rest.split_at(end);
+                f.write_str(chunk)?;
+                rest = tail;
+            }
+            f.write_str(rest)
+        }
+    }
+    serializer.collect_str(&Fragments(text))
+}
 
 fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -96,6 +127,7 @@ pub enum WoxImageType {
 #[serde(default, rename_all = "PascalCase")]
 pub struct WoxImage {
     pub image_type: WoxImageType,
+    #[serde(serialize_with = "serialize_payload_str")]
     pub image_data: String,
 }
 
@@ -182,10 +214,14 @@ pub struct WoxPreviewTag {
 #[serde(default, rename_all = "PascalCase")]
 pub struct WoxPreview {
     pub preview_type: WoxPreviewType,
+    #[serde(serialize_with = "serialize_payload_str")]
     pub preview_data: String,
     #[serde(rename = "WoxViewID", skip_serializing_if = "String::is_empty")]
     pub wox_view_id: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(
+        skip_serializing_if = "String::is_empty",
+        serialize_with = "serialize_payload_str"
+    )]
     pub preview_overlay_data: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[serde(deserialize_with = "deserialize_null_default")]

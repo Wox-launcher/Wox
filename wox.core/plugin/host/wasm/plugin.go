@@ -3,6 +3,7 @@ package wasm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -33,8 +34,9 @@ type WasmPlugin struct {
 	api            plugin.API
 	lastInitParams atomic.Value // *plugin.InitParams
 
-	callGate   chan struct{}
-	activeCall atomic.Pointer[activeGuestCall]
+	callGate         chan struct{}
+	queryCancelGrace time.Duration
+	activeCall       atomic.Pointer[activeGuestCall]
 	// Guest callback IDs can be reused by the next module. Core may bind result actions outside callGate.
 	moduleGeneration atomic.Uint64
 
@@ -213,7 +215,7 @@ func (p *WasmPlugin) queryWithTiming(ctx context.Context, query plugin.Query, ti
 				})
 			})
 		}
-		return p.invokeGuestLocked(runCtx, "query", payload)
+		return p.invokeQueryLocked(runCtx, payload)
 	})
 	if timing != nil && !timing.enteredGate {
 		timing.queueWait = time.Since(queuedAt)
@@ -235,6 +237,34 @@ func (p *WasmPlugin) queryWithTiming(ctx context.Context, query plugin.Query, ti
 		}
 	}
 	return response, nil
+}
+
+// invokeQueryLocked gives canceled host I/O time to unwind before wazero closes the guest.
+func (p *WasmPlugin) invokeQueryLocked(queryCtx context.Context, payload any) (json.RawMessage, error) {
+	if err := queryCtx.Err(); err != nil {
+		return nil, err
+	}
+	guestCtx, cancelGuest := context.WithCancel(p.hostCtx)
+	defer cancelGuest()
+	stopWatch := context.AfterFunc(queryCtx, func() {
+		if p.queryCancelGrace > 0 && !errors.Is(context.Cause(queryCtx), context.DeadlineExceeded) {
+			timer := time.NewTimer(p.queryCancelGrace)
+			defer timer.Stop()
+			select {
+			case <-guestCtx.Done():
+				return
+			case <-timer.C:
+			}
+		}
+		cancelGuest()
+	})
+	defer stopWatch()
+
+	raw, err := p.invokeGuestLocked(guestCtx, queryCtx, "query", payload)
+	if queryCtx.Err() != nil {
+		return nil, queryCtx.Err()
+	}
+	return raw, err
 }
 
 func (p *WasmPlugin) CreateActionProxy(actionId string) func(context.Context, plugin.ActionContext) {
@@ -335,7 +365,7 @@ func (p *WasmPlugin) bindQueryRelease(sessionID, queryID string) func(context.Co
 			if !p.hasLiveModuleLocked() {
 				return nil, nil
 			}
-			return p.invokeGuestLocked(runCtx, "releaseQueryResults", map[string]any{"SessionId": sessionID, "QueryId": queryID})
+			return p.invokeGuestLocked(runCtx, runCtx, "releaseQueryResults", map[string]any{"SessionId": sessionID, "QueryId": queryID})
 		})
 		return err
 	}

@@ -2,10 +2,14 @@ package wasmtyping
 
 import (
 	"context"
+	"flag"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +26,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+var slowFinalCPUQuery = flag.Bool("wasm-slow-final", false, "also run the 150 ms CPU workload for the final edit in executing and cooperative cases")
 
 // Query routing needs an active window snapshot even when measuring without a native window.
 type benchmarkUI struct{ common.UI }
@@ -76,11 +82,19 @@ func BenchmarkTypingFirstBatch(b *testing.B) {
 	wasm, err := os.ReadFile("../../../wox.plugin.rust/target/wasm32-wasip1/release/test_fixture_wasm.wasm")
 	require.NoError(b, err)
 	require.NoError(b, os.WriteFile(filepath.Join(dir, "fixture.wasm"), wasm, 0600))
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		<-r.Context().Done()
+	}))
+	b.Cleanup(server.Close)
 	const id = "566ccaca-bc24-4ee8-a13d-3c43488931d3"
 	manifest := `{"Id":"` + id + `","Name":"Typing fixture","Version":"1.0.0","MinWoxVersion":"2.0.0",
 		"Runtime":"WASM","Entry":"fixture.wasm","Icon":"emoji:🔎","SupportedOS":["Macos","Windows","Linux"],
 		"TriggerKeywords":["fixture"],"TriggerDebounceMs":{"fixture":0},
-		"Commands":[{"Command":"slow-prefix","DebounceMs":0},{"Command":"slow-prefix-debounced","DebounceMs":35}]}`
+		"Permissions":{"Network":["` + server.Listener.Addr().String() + `"]},
+		"Commands":[{"Command":"short-prefix","DebounceMs":0},{"Command":"slow-prefix","DebounceMs":0},
+		{"Command":"cooperative-prefix","DebounceMs":0},{"Command":"slow-prefix-debounced","DebounceMs":35}]}`
 	require.NoError(b, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0600))
 	require.NoError(b, manager.LoadPlugin(ctx, dir))
 	b.Cleanup(func() { manager.UnloadPlugin(context.Background(), manager.GetPluginInstanceById(id)) })
@@ -116,7 +130,7 @@ func BenchmarkTypingFirstBatch(b *testing.B) {
 		}
 		workloads := []string{"warm", "executing"}
 		if indexed {
-			workloads = append(workloads, "debounced")
+			workloads = append(workloads, "cooperative", "http", "short", "debounced")
 		}
 		for _, workload := range workloads {
 			b.Run(workload+suffix, func(b *testing.B) {
@@ -124,20 +138,48 @@ func BenchmarkTypingFirstBatch(b *testing.B) {
 				wait(b, view, started)
 				command := ""
 				switch workload {
+				case "short":
+					command = "short-prefix "
 				case "executing":
 					command = "slow-prefix "
+				case "cooperative":
+					command = "cooperative-prefix "
 				case "debounced":
 					command = "slow-prefix-debounced "
 				}
+				edits := [...]string{"i", "it", "ite", "item"}
+				if *slowFinalCPUQuery && (workload == "executing" || workload == "cooperative") {
+					// Only the exact search "item" takes the fixture's fast path.
+					edits[len(edits)-1] = "items"
+				}
+				before := requests.Load()
 				var samples []time.Duration
 				for b.Loop() {
-					for _, prefix := range []string{"i", "it", "ite", "item"} {
-						view, started = start(b, command+prefix, "echo:"+prefix)
-						if prefix != "item" {
+					for i, prefix := range edits {
+						text := command + prefix
+						if workload == "http" && i < len(edits)-1 {
+							text = "fetch " + server.URL + "/" + prefix
+						}
+						view, started = start(b, text, "echo:"+prefix)
+						if i < len(edits)-1 {
 							time.Sleep(time.Until(started.Add(20 * time.Millisecond)))
 						}
 					}
 					samples = append(samples, wait(b, view, started))
+				}
+				if workload == "http" {
+					count := requests.Load() - before
+					require.Positive(b, count, "prefixes must reach the loopback HTTP server")
+					b.ReportMetric(float64(count)/float64(b.N), "requests/burst")
+				}
+				if workload == "cooperative" {
+					// This counter lives alongside the index and resets on a guest rebuild.
+					guest := manager.GetPluginInstanceById(id).Implementation()
+					stats := guest.Query(ctx, plugin.Query{Search: "cooperative-cancellations"})
+					require.Len(b, stats.Results, 1)
+					exits, err := strconv.Atoi(stats.Results[0].Title)
+					require.NoError(b, err)
+					b.ReportMetric(float64(exits)/float64(b.N), "retained-exits/burst")
 				}
 				slices.Sort(samples)
 				b.ReportMetric(float64(samples[(95*len(samples)+99)/100-1])/float64(time.Millisecond), "ms/first-batch-p95")

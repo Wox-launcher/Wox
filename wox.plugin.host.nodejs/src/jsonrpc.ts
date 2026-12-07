@@ -97,7 +97,9 @@ function userTask(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket, ca
 export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket): unknown {
   if (request.Method === "ping") return true
   if (request.Method === "cancelQuery") {
-    activeQueries.get(request.Params.RequestId)?.abort()
+    const controller = activeQueries.get(request.Params.RequestId)
+    activeQueries.delete(request.Params.RequestId)
+    controller?.abort()
     pluginInstances.get(request.PluginId)?.ResultActions.release(request.SessionId ?? "", request.QueryId ?? "")
     return
   }
@@ -441,18 +443,23 @@ async function onLLMStream(ctx: Context, request: PluginJsonRpcRequest) {
   })
 }
 
+const MAX_CONCURRENT_QUERIES_PER_SESSION = 4
 const activeQueries = new Map<string, AbortController>()
-const activeQuerySlots = new Set<string>()
+const activeQueryCounts = new Map<string, number>()
 
-// Keep the slot occupied until the plugin settles, even if it ignores cancellation.
+// A new query can start while an older promise unwinds. Cancellation targets its RPC only,
+// while the per-session cap bounds uncooperative plugins that ignore AbortSignal.
 async function runQuery(ctx: Context, request: PluginJsonRpcRequest) {
-  const key = JSON.stringify([request.PluginId, request.SessionId ?? request.Params.SessionId ?? ""])
-  // A cooperative abort may still be unwinding its promise from the preceding RPC.
-  if (activeQuerySlots.has(key)) await new Promise<void>(resolve => setImmediate(resolve))
-  if (activeQuerySlots.has(key)) return { Results: [], QuerySkipped: true }
+  const slotKey = JSON.stringify([request.PluginId, request.SessionId ?? request.Params.SessionId ?? ""])
+  if ((activeQueryCounts.get(slotKey) ?? 0) >= MAX_CONCURRENT_QUERIES_PER_SESSION) {
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  if ((activeQueryCounts.get(slotKey) ?? 0) >= MAX_CONCURRENT_QUERIES_PER_SESSION) {
+    return { Results: [], QuerySkipped: true }
+  }
   const controller = new AbortController()
   activeQueries.set(request.Id, controller)
-  activeQuerySlots.add(key)
+  activeQueryCounts.set(slotKey, (activeQueryCounts.get(slotKey) ?? 0) + 1)
   ctx.Signal = controller.signal
   try {
     return await query(ctx, request)
@@ -461,7 +468,12 @@ async function runQuery(ctx: Context, request: PluginJsonRpcRequest) {
     return { Results: [] }
   } finally {
     activeQueries.delete(request.Id)
-    activeQuerySlots.delete(key)
+    const remaining = (activeQueryCounts.get(slotKey) ?? 1) - 1
+    if (remaining <= 0) {
+      activeQueryCounts.delete(slotKey)
+    } else {
+      activeQueryCounts.set(slotKey, remaining)
+    }
   }
 }
 

@@ -6,6 +6,7 @@ static SETTING_CHANGES: AtomicU32 = AtomicU32::new(0);
 #[derive(Default)]
 struct TestFixturePlugin {
     index: Vec<String>,
+    cooperative_cancellations: u32,
 }
 
 impl WoxPlugin for TestFixturePlugin {
@@ -44,15 +45,32 @@ impl WoxPlugin for TestFixturePlugin {
         let search = query.search.trim();
 
         // Short prefixes model an in-flight guest search that outlasts the next edit.
-        if matches!(
-            query.command.as_str(),
-            "slow-prefix" | "slow-prefix-debounced"
-        ) && search != "item"
-        {
+        let work_ms = match query.command.as_str() {
+            "short-prefix" => 24,
+            "slow-prefix" | "slow-prefix-debounced" | "cooperative-prefix" => 150,
+            _ => 0,
+        };
+        if work_ms > 0 && search != "item" {
+            let cooperative = query.command == "cooperative-prefix";
+            if search == "observe-cancel" {
+                api.log(ctx, LogLevel::Info, "entering CPU search");
+            }
             let started = std::time::Instant::now();
-            while started.elapsed() < std::time::Duration::from_millis(150) {
+            let mut iterations = 0u32;
+            while started.elapsed() < std::time::Duration::from_millis(work_ms) {
+                if cooperative && iterations % 256 == 0 && ctx.is_canceled() {
+                    self.cooperative_cancellations += 1;
+                    return Ok(QueryResponse::default());
+                }
+                iterations = iterations.wrapping_add(1);
                 std::hint::spin_loop();
             }
+        }
+
+        if search == "cooperative-cancellations" {
+            return Ok(QueryResponse::from_results(vec![QueryResult::new(
+                self.cooperative_cancellations.to_string(),
+            )]));
         }
 
         if let Some(mode) = search.strip_prefix("toast ") {
@@ -140,6 +158,9 @@ impl WoxPlugin for TestFixturePlugin {
 
         if let Some(url) = search.strip_prefix("fetch ") {
             let res = api.http_fetch(ctx, HttpFetchOption::new(url.trim()));
+            if query.command == "copy-after-fetch" {
+                api.copy(ctx, CopyParams::text("fetch finished"));
+            }
             let title = if res.success {
                 format!("OK {}: {}", res.status_code, res.body)
             } else {
@@ -191,6 +212,7 @@ impl WoxPlugin for TestFixturePlugin {
         }
 
         if search == "spin" {
+            api.log(ctx, LogLevel::Info, "entering spin");
             let mut x: u64 = 0;
             loop {
                 x = x.wrapping_add(1);

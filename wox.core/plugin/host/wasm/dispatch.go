@@ -879,7 +879,7 @@ func handleReadNextArchiveEntry(p *WasmPlugin, ctx context.Context, api plugin.A
 				return plugin.ReadNextArchiveEntryResult{ErrMsg: err.Error()}, nil
 			}
 			if !p.mod.Memory().Write(ptr, rawBytes) {
-				p.guestFree(context.Background(), ptr, uint32(len(rawBytes)))
+				p.guestFree(ptr, uint32(len(rawBytes)))
 				return plugin.ReadNextArchiveEntryResult{ErrMsg: "failed to write archive entry into wasm memory"}, nil
 			}
 			if inst := plugin.GetPluginManager().GetPluginInstanceById(p.metadata.Id); inst != nil {

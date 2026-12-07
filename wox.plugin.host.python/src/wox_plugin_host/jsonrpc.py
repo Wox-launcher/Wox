@@ -35,8 +35,9 @@ from .single_file import load_single_file_module
 
 legacy_query_return_warnings: set[str] = set()
 host_claimed = False
+MAX_CONCURRENT_QUERIES_PER_SESSION = 4
 active_query_tasks: dict[str, asyncio.Task[Any]] = {}
-active_query_slots: set[tuple[str, str]] = set()
+active_query_counts: dict[tuple[str, str], int] = {}
 
 
 def _parse_context_data(raw: Optional[Union[str, Dict[str, Any]]]) -> Dict[str, str]:
@@ -412,23 +413,27 @@ async def _normalize_query_response(ctx: Context, plugin_name: str, raw_response
 
 
 async def _run_query(ctx: Context, request: Dict[str, Any]) -> Dict[str, Any]:
-    """Hold one execution slot until the coroutine actually settles."""
+    """Track cancellation per RPC and bound concurrent uncooperative queries per plugin session."""
     request_id = request["Id"]
     slot = (request.get("PluginId", ""), request.get("SessionId", request.get("Params", {}).get("SessionId", "")))
-    if slot in active_query_slots:
+    if active_query_counts.get(slot, 0) >= MAX_CONCURRENT_QUERIES_PER_SESSION:
         await asyncio.sleep(0)
-    if slot in active_query_slots:
+    if active_query_counts.get(slot, 0) >= MAX_CONCURRENT_QUERIES_PER_SESSION:
         return {"Results": [], "QuerySkipped": True}
     task = asyncio.current_task()
     if task is not None:
         active_query_tasks[request_id] = task
-    active_query_slots.add(slot)
+    active_query_counts[slot] = active_query_counts.get(slot, 0) + 1
     try:
         return await query(ctx, request, track_cancellation=True)
     except asyncio.CancelledError:
         return {"Results": []}
     finally:
-        active_query_slots.discard(slot)
+        remaining = active_query_counts.get(slot, 1) - 1
+        if remaining <= 0:
+            active_query_counts.pop(slot, None)
+        else:
+            active_query_counts[slot] = remaining
         active_query_tasks.pop(request_id, None)
 
 

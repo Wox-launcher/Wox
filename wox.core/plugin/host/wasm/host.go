@@ -22,6 +22,7 @@ const (
 	// (for example icon sets of 10+ MiB) need headroom beyond the old 64 MiB.
 	defaultMaxMemoryPages     uint32 = 4096 // 256 MiB (4096 * 64 KiB)
 	supportedABIVersion       uint32 = 1
+	defaultQueryCancelGrace          = 15 * time.Millisecond
 	wasmReclaimThresholdBytes uint64 = 16 << 20
 )
 
@@ -186,14 +187,15 @@ func (h *WasmHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, plu
 	}
 
 	wp := &WasmPlugin{
-		metadata:        metadata,
-		pluginDirectory: pluginDirectory,
-		host:            h,
-		hostCtx:         hostCtx,
-		runtime:         rt,
-		stderr:          stderr,
-		callGate:        make(chan struct{}, 1),
-		selectionPaths:  util.NewHashMap[string, []string](),
+		metadata:         metadata,
+		pluginDirectory:  pluginDirectory,
+		host:             h,
+		hostCtx:          hostCtx,
+		runtime:          rt,
+		stderr:           stderr,
+		callGate:         make(chan struct{}, 1),
+		queryCancelGrace: defaultQueryCancelGrace,
+		selectionPaths:   util.NewHashMap[string, []string](),
 	}
 
 	if err := wp.instantiateWoxHostModule(ctx); err != nil {

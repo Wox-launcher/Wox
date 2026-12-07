@@ -75,6 +75,31 @@ impl WoxPlugin for MyPlugin {
 export_wox_plugin!(MyPlugin);
 ```
 
+### Cooperative query cancellation
+
+Wox runs one query at a time on a WASM instance. When new input supersedes a running query, the guest currently has a 15 ms grace period to return. Returning in time keeps the in-memory index available for the next query. If the guest is still executing after the grace period, Wox interrupts the instance and the next query has to restore it and run `init` again.
+
+In a CPU-heavy `query`, place the check inside the loop that does the expensive work. For example, if `self.index` holds stable IDs and titles as `Vec<(String, String)>`, the query body can scan it in batches.
+
+```rust
+let mut results = Vec::new();
+for batch in self.index.chunks(256) {
+    if ctx.is_canceled() {
+        return Ok(QueryResponse::default());
+    }
+    for (id, title) in batch {
+        if title.contains(query.search.as_str()) {
+            results.push(QueryResult::new(title.as_str()).with_identity_key(id.as_str()));
+        }
+    }
+}
+Ok(QueryResponse::from_results(results))
+```
+
+Choose a batch size that takes comfortably less than the grace period on a slower machine. If one helper call takes most of that time, pass `ctx` into the helper and check there, or use the library's chunked or cancellable API. Keep partial matches local. When rebuilding a shared index, build the replacement separately and assign it to `self.index` only once complete, so an early return leaves a usable index.
+
+`ctx.is_canceled()` uses the existing ABI v1 `wox_api` cancel probe when advertised by the host and safely returns `false` on older hosts, so plugins do not need to bump `MinWoxVersion` to use it.
+
 ### Core `WoxApi` Methods
 - **Network (allowlisted via `Permissions.Network`)**: `http_fetch`, `http_fetch_batch`
 - **UI / Results / Windows**: `action`, `action_with_id`, `form_action`, `form_action_with_id`, `wox_view_preview`, `update_result`, `refresh_query`, `change_query`, `get_theme_colors`, `show_toast_msg`, `show_toolbar_msg`, `clear_toolbar_msg`, `hide_app`, `show_app`, `is_visible`, `create_window`, `window_show`, `window_hide`, `window_close`, `window_set_options`, `window_content_set`, `window_content_update`, `window_content_command`

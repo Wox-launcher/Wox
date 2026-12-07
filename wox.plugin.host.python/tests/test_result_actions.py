@@ -39,10 +39,11 @@ def result(result_id, callback, form=False):
 
 
 class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
-    async def test_cancel_query_cancels_task_and_releases_its_callbacks(self):
+    async def test_new_queries_complete_while_superseded_query_handles_cancellation(self):
         started = asyncio.Event()
         canceled = asyncio.Event()
         resume = asyncio.Event()
+        self.addCleanup(resume.set)
         callback = AsyncMock()
 
         async def query(ctx, value):
@@ -60,15 +61,50 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
         request = asyncio.create_task(self.call("query", "a", "slow"))
         await asyncio.wait_for(started.wait(), 1)
         self.assertIn("early", self.callbacks.find("a", "slow", "early").results)
+        # The next RPC can arrive before Core's cancellation notification.
+        next_response = await asyncio.wait_for(self.call("query", "a", "next"), 1)
+        self.assertEqual(len(next_response["Results"]), 1)
         await self.call("cancelQuery", "a", "slow", RequestId="a:slow:query")
         await asyncio.wait_for(canceled.wait(), 1)
         self.assertIsNone(self.callbacks.find("a", "slow", "early"))
-        self.assertTrue((await self.call("query", "a", "next"))["QuerySkipped"])
+        latest_response = await asyncio.wait_for(self.call("query", "a", "latest"), 1)
+        self.assertEqual(len(latest_response["Results"]), 1)
         self.assertEqual(len((await self.call("query", "other", "next"))["Results"]), 1)
         resume.set()
         self.assertEqual(await request, {"Results": []})
         self.assertIsNone(self.callbacks.find("a", "slow", "late"))
-        self.assertEqual(len((await self.call("query", "a", "next"))["Results"]), 1)
+        self.assertIn("late", self.callbacks.find("a", "latest", "late").results)
+
+    async def test_concurrent_uncooperative_queries_are_capped_per_session(self):
+        releases = []
+
+        async def query(ctx, value):
+            gate = asyncio.Event()
+            releases.append(gate)
+            self.addCleanup(gate.set)
+            await gate.wait()
+            return [result("ok", lambda *_: None)]
+
+        self.plugin.query = query
+        pending = [asyncio.create_task(self.call("query", "a", f"q{i}")) for i in range(4)]
+        await asyncio.sleep(0)
+        self.assertEqual(len(releases), 4)
+        self.assertTrue((await self.call("query", "a", "overflow"))["QuerySkipped"])
+
+        other_session = asyncio.create_task(self.call("query", "other", "q0"))
+        await asyncio.sleep(0)
+        self.assertEqual(len(releases), 5)
+        releases.pop().set()
+        self.assertEqual(len((await other_session)["Results"]), 1)
+
+        releases.pop(0).set()
+        self.assertEqual(len((await pending[0])["Results"]), 1)
+        recovered = asyncio.create_task(self.call("query", "a", "recovered"))
+        await asyncio.sleep(0)
+        self.assertEqual(len(releases), 4)
+        while releases:
+            releases.pop().set()
+        await asyncio.gather(*pending[1:], recovered)
 
     async def test_plugin_preview_data_sends_chart_snapshot(self):
         from wox_plugin import UpdatePluginPreviewDataOption

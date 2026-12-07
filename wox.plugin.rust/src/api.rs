@@ -54,6 +54,13 @@ impl Context {
             query_id: query_id.into(),
         }
     }
+
+    /// Reports whether Wox canceled the currently executing query. Poll between bounded
+    /// batches of CPU work and return early when true. Uses the host's advertised query
+    /// cancel probe on `wox_api`, and safely returns `false` outside a query or on older hosts.
+    pub fn is_canceled(&self) -> bool {
+        crate::abi::query_is_canceled()
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]

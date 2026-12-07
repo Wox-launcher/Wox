@@ -9,13 +9,30 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::alloc::{alloc, dealloc, Layout};
 use std::slice;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+mod query_response;
 
 pub const WOX_ABI_VERSION: u32 = 1;
+
+static QUERY_CANCEL_PROBE: AtomicBool = AtomicBool::new(false);
+
+struct QueryCancelProbeGuard;
+
+impl Drop for QueryCancelProbeGuard {
+    fn drop(&mut self) {
+        QUERY_CANCEL_PROBE.store(false, Ordering::Relaxed);
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "wox")]
 extern "C" {
     fn wox_api(req_ptr: u32, req_len: u32) -> u64;
+}
+
+pub(crate) fn query_is_canceled() -> bool {
+    QUERY_CANCEL_PROBE.load(Ordering::Relaxed) && unsafe { wox_api(0, 0) != 0 }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -31,6 +48,8 @@ struct GuestEnvelope {
     session_id: String,
     #[serde(rename = "queryId")]
     query_id: String,
+    #[serde(rename = "queryCancelProbe")]
+    query_cancel_probe: bool,
     params: serde_json::Value,
 }
 
@@ -40,6 +59,7 @@ impl Default for GuestEnvelope {
             method: String::new(),
             session_id: String::new(),
             query_id: String::new(),
+            query_cancel_probe: false,
             params: serde_json::Value::Null,
         }
     }
@@ -116,7 +136,12 @@ pub fn call_wox_api<P: Serialize, R: DeserializeOwned + Default>(
 }
 
 fn write_response<T: Serialize>(resp: GuestResponse<T>) -> u64 {
-    let bytes = serde_json::to_vec(&resp).unwrap_or_else(|e| {
+    write_response_bytes(serde_json::to_vec(&resp))
+}
+
+// Transfer a complete envelope to the host, including serialization failures.
+fn write_response_bytes(encoded: serde_json::Result<Vec<u8>>) -> u64 {
+    let bytes = encoded.unwrap_or_else(|e| {
         serde_json::to_vec(&GuestResponse::<()> {
             result: None,
             error: format!("failed to marshal response: {e}"),
@@ -205,11 +230,21 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                     });
                 }
             };
+            QUERY_CANCEL_PROBE.store(env.query_cancel_probe, Ordering::Relaxed);
+            let _cancel_probe = QueryCancelProbeGuard;
             match plugin.query(&ctx, &api, query) {
-                Ok(resp) => write_response(GuestResponse {
-                    result: Some(resp),
-                    error: String::new(),
-                }),
+                Ok(resp) => {
+                    let envelope = GuestResponse {
+                        result: Some(resp),
+                        error: String::new(),
+                    };
+                    if env.query_cancel_probe {
+                        // Older hosts omit the flag. Keep SDK-internal polling on the original import.
+                        write_response_bytes(query_response::encode(&envelope, query_is_canceled))
+                    } else {
+                        write_response(envelope)
+                    }
+                }
                 Err(err) => write_response(GuestResponse::<()> {
                     result: None,
                     error: err,

@@ -3,8 +3,12 @@ package wasm
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 	"wox/plugin"
@@ -12,21 +16,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var benchmarkQueryGrace = flag.Duration("wasm-query-grace", -1, "override the WASM typing benchmark's query cancellation grace period")
+
 // BenchmarkWasmTyping measures the final edit to its first nonempty guest batch.
 // Intermediate edits use separate contexts and are superseded at a 20 ms cadence.
 func BenchmarkWasmTyping(b *testing.B) {
 	for _, scenario := range []struct {
 		name                       string
-		queue, slowPrefix, indexed bool
+		queue, indexed, httpPrefix bool
+		command                    string
 	}{
 		{name: "warm"},
 		{name: "warm-indexed", indexed: true},
 		{name: "queued", queue: true},
-		{name: "executing", slowPrefix: true},
-		{name: "executing-indexed", slowPrefix: true, indexed: true},
+		{name: "http-indexed", httpPrefix: true, indexed: true},
+		{name: "short-indexed", command: "short-prefix", indexed: true},
+		{name: "executing", command: "slow-prefix"},
+		{name: "executing-indexed", command: "slow-prefix", indexed: true},
+		{name: "cooperative-indexed", command: "cooperative-prefix", indexed: true},
 	} {
 		b.Run(scenario.name, func(b *testing.B) {
-			_, wp, instance := loadFixturePlugin(b, 1024, nil)
+			var requests atomic.Int64
+			var network []string
+			var httpSearch string
+			if scenario.httpPrefix {
+				server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					requests.Add(1)
+					<-r.Context().Done()
+				}))
+				b.Cleanup(server.Close)
+				network = []string{server.Listener.Addr().String()}
+				httpSearch = "fetch " + server.URL
+			}
+			_, wp, instance := loadFixturePlugin(b, 1024, network)
+			if *benchmarkQueryGrace >= 0 {
+				wp.queryCancelGrace = *benchmarkQueryGrace
+			}
 			wantRows := "0"
 			if scenario.indexed {
 				// Configure the fixture before the timed bursts, including all future recovery Init calls.
@@ -42,10 +67,6 @@ func BenchmarkWasmTyping(b *testing.B) {
 
 			var firstBatches, waits, inits []time.Duration
 			var rebuilds, queuedCancellations int
-			command := ""
-			if scenario.slowPrefix {
-				command = "slow-prefix"
-			}
 			for b.Loop() {
 				if scenario.queue {
 					wp.callGate <- struct{}{} // Another operation holds the module until the final edit.
@@ -66,7 +87,10 @@ func BenchmarkWasmTyping(b *testing.B) {
 					}
 					ctx, stop := context.WithCancel(b.Context())
 					cancel = stop
-					query := plugin.Query{SessionId: "typing", Id: fmt.Sprintf("%d-%d", len(firstBatches), i), Search: prefix, Command: command}
+					if scenario.httpPrefix && prefix != "item" {
+						prefix = httpSearch
+					}
+					query := plugin.Query{SessionId: "typing", Id: fmt.Sprintf("%d-%d", len(firstBatches), i), Search: prefix, Command: scenario.command}
 					finished[i] = make(chan struct{})
 					go func() {
 						defer close(finished[i])
@@ -110,6 +134,9 @@ func BenchmarkWasmTyping(b *testing.B) {
 					rank := (95*len(values) + 99) / 100
 					b.ReportMetric(float64(values[rank-1])/float64(time.Millisecond), label)
 				}
+			}
+			if scenario.httpPrefix {
+				require.Positive(b, requests.Load(), "prefixes must reach the loopback HTTP server")
 			}
 			reportP95("ms/first-batch-p95", firstBatches)
 			reportP95("ms/gate-p95", waits)

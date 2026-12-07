@@ -212,7 +212,8 @@ func TestWasmIconifyDownloadIndexSearchAndTools(t *testing.T) {
 	require.Len(t, offer.Results[0].Actions, 1)
 
 	// 2. Running the action downloads, verifies and indexes in the background.
-	wp.CreateActionProxy(offer.Results[0].Actions[0].Id)(ctx, plugin.ActionContext{ResultId: offer.Results[0].Id})
+	download := offer.Results[0].Actions[0]
+	wp.CreateActionProxy(download.Id)(ctx, plugin.ActionContext{ResultId: offer.Results[0].Id, HostCallbackId: download.HostCallbackId})
 	require.Eventually(t, func() bool {
 		_, toasts := bridge.snapshot()
 		for _, toast := range toasts {
@@ -258,7 +259,7 @@ func TestWasmIconifyDownloadIndexSearchAndTools(t *testing.T) {
 	house := query(wp, "mdi:house", nil).Results[0]
 	require.Len(t, house.Actions, 3)
 	for _, action := range house.Actions {
-		wp.CreateActionProxy(action.Id)(ctx, plugin.ActionContext{ResultId: house.Id, ContextData: action.ContextData})
+		wp.CreateActionProxy(action.Id)(ctx, plugin.ActionContext{ResultId: house.Id, HostCallbackId: action.HostCallbackId, ContextData: action.ContextData})
 	}
 	copied, _ := bridge.snapshot()
 	require.Len(t, copied, 3)

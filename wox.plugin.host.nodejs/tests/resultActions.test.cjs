@@ -63,7 +63,7 @@ function fixture(query) {
   return { callbacks, api }
 }
 
-test("cancelQuery aborts the matching request and releases its callbacks", async () => {
+test("new queries complete while a superseded query ignores cancellation", async () => {
   let finish, signal
   const hold = new Promise(resolve => { finish = resolve })
   const { callbacks, api } = fixture(async (ctx, query) => {
@@ -76,15 +76,52 @@ test("cancelQuery aborts the matching request and releases its callbacks", async
   })
   const slow = call("query", "a", "slow")
   assert.ok(callbacks.find("a", "slow", "early")?.results.has("early"))
+  // Core sends cancelQuery independently, so the next query can arrive first.
+  assert.equal((await call("query", "a", "next")).Results.length, 1)
   await call("cancelQuery", "a", "slow", { RequestId: "a:slow:query" })
   assert.equal(signal.aborted, true)
   assert.equal(callbacks.find("a", "slow", "early"), undefined)
-  assert.equal((await call("query", "a", "next")).QuerySkipped, true)
+  assert.equal((await call("query", "a", "latest")).Results.length, 1)
   assert.equal((await call("query", "other", "next")).Results.length, 1)
   finish()
   assert.deepEqual(await slow, { Results: [] })
   assert.equal(callbacks.find("a", "slow", "late"), undefined)
-  assert.equal((await call("query", "a", "next")).Results.length, 1)
+  assert.ok(callbacks.find("a", "latest", "late")?.results.has("late"))
+})
+
+test("concurrent uncooperative queries are capped per plugin session", async t => {
+  const releases = []
+  t.after(() => {
+    while (releases.length > 0) {
+      releases.pop()()
+    }
+  })
+  fixture(async () => {
+    await new Promise(resolve => {
+      releases.push(resolve)
+    })
+    return { Results: [{ Id: "ok", Actions: [{ Id: "open", Action() {} }] }] }
+  })
+  const pending = []
+  for (let i = 0; i < 4; i++) {
+    pending.push(call("query", "a", `q${i}`))
+  }
+  assert.equal(releases.length, 4)
+  assert.equal((await call("query", "a", "overflow")).QuerySkipped, true)
+
+  const otherSession = call("query", "other", "q0")
+  assert.equal(releases.length, 5)
+  releases.pop()()
+  assert.equal((await otherSession).Results.length, 1)
+
+  releases.shift()()
+  assert.equal((await pending[0]).Results.length, 1)
+  const recovered = call("query", "a", "recovered")
+  assert.equal(releases.length, 4)
+  while (releases.length > 0) {
+    releases.pop()()
+  }
+  await Promise.all([...pending.slice(1), recovered])
 })
 
 test("preview events stay scoped to their result and released document", async () => {
