@@ -94,7 +94,7 @@ func TestDarwinRecoverableFrameStatusDoesNotLatchRenderError(t *testing.T) {
 	}
 }
 
-func TestDarwinSurfaceBusyRetryCoalescesAndBoundsAttempts(t *testing.T) {
+func TestDarwinSurfaceBusyRetryCoalescesAndBacksOffWhileDamageIsPending(t *testing.T) {
 	fired := make(chan struct{}, 8)
 	window := &platformWindow{
 		surfaceBusyRetryFn: func() {
@@ -102,6 +102,8 @@ func TestDarwinSurfaceBusyRetryCoalescesAndBoundsAttempts(t *testing.T) {
 		},
 	}
 
+	damage := Rect{X: 2, Y: 3, Width: 10, Height: 12}
+	window.restoreFrameDamage(damage)
 	window.scheduleSurfaceBusyRetry()
 	window.scheduleSurfaceBusyRetry()
 	if window.surfaceBusyRetryCount != 1 {
@@ -114,7 +116,7 @@ func TestDarwinSurfaceBusyRetryCoalescesAndBoundsAttempts(t *testing.T) {
 		t.Fatal("first surface_busy retry did not fire")
 	}
 
-	for attempt := 2; attempt <= darwinSurfaceBusyRetryMaxCount; attempt++ {
+	for attempt := 2; attempt <= darwinSurfaceBusyFastRetryCount; attempt++ {
 		window.scheduleSurfaceBusyRetry()
 		select {
 		case <-fired:
@@ -123,9 +125,26 @@ func TestDarwinSurfaceBusyRetryCoalescesAndBoundsAttempts(t *testing.T) {
 		}
 	}
 
+	slowStart := time.Now()
 	window.scheduleSurfaceBusyRetry()
-	if window.surfaceBusyRetryTimer != nil || window.surfaceBusyRetryCount != darwinSurfaceBusyRetryMaxCount {
-		t.Fatalf("retry exceeded max count: timer=%v count=%d", window.surfaceBusyRetryTimer, window.surfaceBusyRetryCount)
+	select {
+	case <-fired:
+		if elapsed := time.Since(slowStart); elapsed < darwinSurfaceBusySlowRetryDelay {
+			t.Fatalf("retry under sustained backpressure fired after %v", elapsed)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending damage lost its retry after the fast attempts")
+	}
+	window.scheduleSurfaceBusyRetry()
+	if got := window.consumePendingDamage(); got != damage {
+		t.Fatalf("retained damage = %+v, want %+v", got, damage)
+	}
+	window.scheduleSurfaceBusyRetry()
+	window.mu.Lock()
+	timer, count := window.surfaceBusyRetryTimer, window.surfaceBusyRetryCount
+	window.mu.Unlock()
+	if timer != nil || count != darwinSurfaceBusyFastRetryCount {
+		t.Fatalf("after consuming damage: timer=%v count=%d", timer, count)
 	}
 
 	window.mu.Lock()
@@ -135,6 +154,7 @@ func TestDarwinSurfaceBusyRetryCoalescesAndBoundsAttempts(t *testing.T) {
 		t.Fatalf("retry count after reset = %d, want 0", window.surfaceBusyRetryCount)
 	}
 
+	window.restoreFrameDamage(damage)
 	window.scheduleSurfaceBusyRetry()
 	window.mu.Lock()
 	window.stopRenderWorkerLocked()
@@ -159,7 +179,8 @@ func TestDarwinPresentationRecoveryTriggersSingleInvalidateAfterSurfaceBusy(t *t
 		},
 	}
 
-	for attempt := 0; attempt < darwinSurfaceBusyRetryMaxCount; attempt++ {
+	window.restoreFrameDamage(Rect{})
+	for attempt := 0; attempt < darwinSurfaceBusyFastRetryCount; attempt++ {
 		window.scheduleSurfaceBusyRetry()
 		select {
 		case <-fired:
@@ -171,10 +192,11 @@ func TestDarwinPresentationRecoveryTriggersSingleInvalidateAfterSurfaceBusy(t *t
 	window.mu.Lock()
 	countBeforeRecovery := window.surfaceBusyRetryCount
 	window.mu.Unlock()
-	if countBeforeRecovery != darwinSurfaceBusyRetryMaxCount {
-		t.Fatalf("retry count before recovery = %d, want %d", countBeforeRecovery, darwinSurfaceBusyRetryMaxCount)
+	if countBeforeRecovery != darwinSurfaceBusyFastRetryCount {
+		t.Fatalf("retry count before recovery = %d, want %d", countBeforeRecovery, darwinSurfaceBusyFastRetryCount)
 	}
 
+	window.scheduleSurfaceBusyRetry()
 	window.onPresentationRecovered()
 	select {
 	case <-fired:
@@ -183,10 +205,10 @@ func TestDarwinPresentationRecoveryTriggersSingleInvalidateAfterSurfaceBusy(t *t
 	}
 
 	window.mu.Lock()
-	countAfterRecovery := window.surfaceBusyRetryCount
+	countAfterRecovery, timerAfterRecovery := window.surfaceBusyRetryCount, window.surfaceBusyRetryTimer
 	window.mu.Unlock()
-	if countAfterRecovery != 0 {
-		t.Fatalf("retry count after recovery = %d, want 0", countAfterRecovery)
+	if countAfterRecovery != 0 || timerAfterRecovery != nil {
+		t.Fatalf("pending retry after recovery: count=%d timer=%v", countAfterRecovery, timerAfterRecovery)
 	}
 
 	window.onPresentationRecovered()

@@ -28,6 +28,6 @@ func Test001LauncherQuerySinglefilePython(t *testing.T) {
 		if err := client.Perform(ctx, result.AutomationID, woxui.AccessibilityActionActivate, ""); err != nil {
 			t.Fatalf("activate python single-file result: %v", err)
 		}
-		waitForClipboardText(t, ctx, "single-file-python-copied")
+		smoke.WaitForClipboardText(t, ctx, "single-file-python-copied")
 	})
 }

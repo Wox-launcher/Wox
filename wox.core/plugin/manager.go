@@ -1832,6 +1832,11 @@ func (m *Manager) QuerySilent(ctx context.Context, query Query) bool {
 		case r := <-execution.Results:
 			results = append(results, r.Results...)
 		case <-execution.Done:
+			// All producers have sent their responses, but select can receive Done first.
+			for range len(execution.Results) {
+				response := <-execution.Results
+				results = append(results, response.Results...)
+			}
 			logger.Info(ctx, fmt.Sprintf("silent query done, total results: %d, cost %d ms", len(results), util.GetSystemTimestamp()-startTimestamp))
 
 			// execute default action if only one result

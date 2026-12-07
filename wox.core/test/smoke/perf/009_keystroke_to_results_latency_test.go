@@ -77,11 +77,16 @@ func measureKeystrokeToResults(t *testing.T, ctx context.Context, client *automa
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	var latency time.Duration
-	for latency == 0 {
+	var lastMetrics woxui.FrameMetricsSnapshot
+	for latency == 0 && wait.Err() == nil {
 		metrics, err := client.FrameMetrics(wait)
 		if err != nil {
+			if wait.Err() != nil {
+				break
+			}
 			t.Fatalf("read result frame metrics: %v", err)
 		}
+		lastMetrics = metrics
 		for _, frame := range metrics.Recent {
 			// A coalesced result frame can be replaced by a later frame with the same query.
 			if frame.FrameID >= snapshot.FrameID && frame.HostCompleted && frame.Presented &&
@@ -95,10 +100,13 @@ func measureKeystrokeToResults(t *testing.T, ctx context.Context, client *automa
 		if latency == 0 {
 			select {
 			case <-wait.Done():
-				t.Fatalf("result frame %d did not present: %s", snapshot.FrameID, describeFrameMetrics(metrics))
 			case <-ticker.C:
 			}
 		}
+	}
+	if latency == 0 {
+		metrics := finalFrameMetrics(ctx, client, lastMetrics)
+		t.Fatalf("result frame %d did not present: %s", snapshot.FrameID, describeFrameMetrics(metrics))
 	}
 	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
 		input, hasInput := automationdriver.Find(snapshot, "launcher.query.input")

@@ -14,7 +14,6 @@ import (
 	"wox/test/automationdriver"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
-	"wox/util/clipboard"
 )
 
 // QueryHotkeyTableID identifies the query shortcut table in Windows Hotkey settings.
@@ -188,26 +187,6 @@ func RestoreSettingSwitch(t *testing.T, client *automationdriver.Client, path, s
 	if err := client.Hide(ctx); err != nil {
 		t.Errorf("close settings after restoring switch %q: %v", settingKey, err)
 	}
-}
-
-// PreserveClipboard restores the platform clipboard after a smoke case changes it.
-func PreserveClipboard(t *testing.T) {
-	t.Helper()
-	previousClipboard, err := clipboard.Read()
-	if err != nil && !errors.Is(err, clipboard.NoDataErr()) {
-		t.Fatalf("read clipboard before smoke case: %v", err)
-	}
-	t.Cleanup(func() {
-		if previousClipboard != nil {
-			if restoreErr := clipboard.Write(previousClipboard); restoreErr != nil {
-				t.Errorf("restore clipboard after smoke case: %v", restoreErr)
-			}
-			return
-		}
-		if restoreErr := clipboard.WriteText(""); restoreErr != nil {
-			t.Errorf("clear clipboard after smoke case: %v", restoreErr)
-		}
-	})
 }
 
 // HasLauncherResultLabel reports whether the current launcher generation exposes one matching result.

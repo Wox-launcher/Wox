@@ -21,12 +21,7 @@ func Test046LauncherIMECompositionEscape(t *testing.T) {
 	smoke.Case(t, func(ctx context.Context, client *automationdriver.Client) {
 		smoke.ConfigureStartPage(t, ctx, client, 0)
 		smoke.ShowLauncher(t, ctx, client)
-		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			input, found := automationdriver.Find(snapshot, "launcher.query.input")
-			return snapshot.Tree.WindowFocused && found && input.Focused
-		}); err != nil {
-			t.Fatal(err)
-		}
+		smoke.WaitForLauncherInputFocus(t, ctx, client)
 		hwnd := win.GetForegroundWindow()
 		var foregroundPID uint32
 		win.GetWindowThreadProcessId(hwnd, &foregroundPID)
@@ -58,10 +53,6 @@ func Test046LauncherIMECompositionEscape(t *testing.T) {
 		if err := smoke.SendNativeKeyChord("escape"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := client.WaitForWindowState(ctx, "primary", func(state automationdriver.WindowState) bool {
-			return !state.Visible
-		}); err != nil {
-			t.Fatalf("second Escape did not hide the launcher: %v", err)
-		}
+		smoke.WaitForLauncherHidden(t, ctx, client)
 	})
 }

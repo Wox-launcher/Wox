@@ -29,9 +29,10 @@ import (
 )
 
 const (
-	darwinSurfaceBusyRetryBaseDelay = 16 * time.Millisecond
-	darwinSurfaceBusyRetryMaxDelay  = 64 * time.Millisecond
-	darwinSurfaceBusyRetryMaxCount  = 4
+	darwinSurfaceBusyRetryBaseDelay    = 16 * time.Millisecond
+	darwinSurfaceBusyFastRetryMaxDelay = 64 * time.Millisecond
+	darwinSurfaceBusyFastRetryCount    = 4
+	darwinSurfaceBusySlowRetryDelay    = 250 * time.Millisecond
 )
 
 type darwinRunState struct {
@@ -1066,6 +1067,7 @@ func (w *platformWindow) drawFrameSync(frame FrameInfo, transactional bool) {
 func (w *platformWindow) consumePendingDamage() Rect {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.cancelSurfaceBusyRetryLocked(false)
 	if !w.damagePending || w.fullDamage {
 		w.pendingDamage = Rect{}
 		w.damagePending = false
@@ -1078,7 +1080,7 @@ func (w *platformWindow) consumePendingDamage() Rect {
 	return damage
 }
 
-// restoreFrameDamage keeps a skipped partial frame's cleanup region in the next frame.
+// restoreFrameDamage preserves the skipped region for the next draw, whether triggered by input or a retry.
 func (w *platformWindow) restoreFrameDamage(damage Rect) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1106,12 +1108,17 @@ func (w *platformWindow) cancelSurfaceBusyRetryLocked(resetCount bool) {
 // for an unrelated timer (such as caret blink).
 func (w *platformWindow) scheduleSurfaceBusyRetry() {
 	w.mu.Lock()
-	if w.closed || w.closing || w.renderStopped || w.surfaceBusyRetryTimer != nil || w.surfaceBusyRetryCount >= darwinSurfaceBusyRetryMaxCount {
+	if w.closed || w.closing || w.renderStopped || !w.damagePending || w.surfaceBusyRetryTimer != nil {
 		w.mu.Unlock()
 		return
 	}
-	delay := min(darwinSurfaceBusyRetryBaseDelay<<w.surfaceBusyRetryCount, darwinSurfaceBusyRetryMaxDelay)
-	w.surfaceBusyRetryCount++
+	// WindowServer can release a busy surface without a presentation recovery notification.
+	// Keep retrying outstanding damage at a low rate after the initial burst.
+	delay := darwinSurfaceBusySlowRetryDelay
+	if w.surfaceBusyRetryCount < darwinSurfaceBusyFastRetryCount {
+		delay = min(darwinSurfaceBusyRetryBaseDelay<<w.surfaceBusyRetryCount, darwinSurfaceBusyFastRetryMaxDelay)
+		w.surfaceBusyRetryCount++
+	}
 	var timer *time.Timer
 	timer = time.AfterFunc(delay, func() {
 		w.mu.Lock()
@@ -1142,7 +1149,7 @@ func (w *platformWindow) scheduleSurfaceBusyRetry() {
 }
 
 // onPresentationRecovered dispatches a single repaint when Core Animation unblocks after
-// surface_busy drops exhausted retries or left a retry timer pending.
+// a run of surface_busy drops, without waiting for a scheduled retry.
 func (w *platformWindow) onPresentationRecovered() {
 	w.mu.Lock()
 	if w.closed || w.closing || w.renderStopped || w.surfaceBusyRetryCount == 0 {
@@ -1375,8 +1382,6 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	)
 	beginCost := time.Since(beginStart)
 	if result > 0 {
-		// Preserve cleanup damage for the next naturally scheduled frame. Scheduling
-		// an immediate retry here can starve AppKit while every surface is still busy.
 		reason := darwinFrameStatusName(int32(result))
 		if result == C.WOX_DARWIN_FRAME_SURFACE_BUSY {
 			w.restoreFrameDamage(nativeDamage)

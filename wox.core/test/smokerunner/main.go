@@ -67,7 +67,7 @@ func main() {
 // processes repeat package loading and test-binary linking, which on a warm cache
 // still costs a few seconds per package before any case runs.
 func run(caseSelector, suite string) (int, error) {
-	targets, err := smokeSuiteTargets(caseSelector, suite)
+	targets, err := smokeSuiteTargets(caseSelector, suite, runtime.GOOS)
 	if err != nil {
 		return 2, err
 	}
@@ -622,7 +622,7 @@ type smokeTarget struct {
 }
 
 // smokeSuiteTargets resolves the quick suite through the existing numbered-case selector.
-func smokeSuiteTargets(caseSelector, suite string) ([]smokeTarget, error) {
+func smokeSuiteTargets(caseSelector, suite, goos string) ([]smokeTarget, error) {
 	if suite == "" {
 		return smokeTargets(caseSelector)
 	}
@@ -640,6 +640,10 @@ func smokeSuiteTargets(caseSelector, suite string) ([]smokeTarget, error) {
 		"launcher/009",
 		"launcher/047",
 		"launcher/plugin/singlefile/002",
+	}
+	if goos == "windows" {
+		// Group both numbered cases into the same clipboard test binary so the image case reopens after text Copy.
+		core = append(core, "launcher/plugin/clipboard/002")
 	}
 	targets := make([]smokeTarget, 0, len(core))
 	packageIndex := make(map[string]int, len(core))

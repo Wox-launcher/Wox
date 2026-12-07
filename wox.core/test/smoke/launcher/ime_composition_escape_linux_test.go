@@ -22,12 +22,7 @@ func Test046LauncherGTKCompositionEscape(t *testing.T) {
 	smoke.Case(t, func(ctx context.Context, client *automationdriver.Client) {
 		smoke.ConfigureStartPage(t, ctx, client, 0)
 		smoke.ShowLauncher(t, ctx, client)
-		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			input, found := automationdriver.Find(snapshot, "launcher.query.input")
-			return snapshot.Tree.WindowFocused && found && input.Focused
-		}); err != nil {
-			t.Fatal(err)
-		}
+		smoke.WaitForLauncherInputFocus(t, ctx, client)
 		if err := smoke.SendNativeKeyChord("Control_L", "Shift_L", "u"); err != nil {
 			t.Fatal(err)
 		}
@@ -45,10 +40,6 @@ func Test046LauncherGTKCompositionEscape(t *testing.T) {
 		if err := smoke.SendNativeKeyChord("Escape"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := client.WaitForWindowState(ctx, "primary", func(state automationdriver.WindowState) bool {
-			return !state.Visible
-		}); err != nil {
-			t.Fatalf("second Escape did not hide Wox: %v", err)
-		}
+		smoke.WaitForLauncherHidden(t, ctx, client)
 	})
 }

@@ -345,6 +345,10 @@ func (w *platformWindow) capturePNG(path string) error {
 	if hwnd == 0 {
 		return errors.New("woxui: Windows window is not initialized")
 	}
+	// A desktop crop at a hidden window's coordinates would capture an unrelated application.
+	if !win.IsWindowVisible(hwnd) || win.IsIconic(hwnd) {
+		return errors.New("woxui: cannot capture a hidden or minimized Windows window")
+	}
 	var nativeBounds win.RECT
 	if !win.GetWindowRect(hwnd, &nativeBounds) {
 		return errors.New("woxui: failed to read Windows capture bounds")

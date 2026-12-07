@@ -19,11 +19,14 @@ import (
 
 // Client drives one authenticated wox_automation process.
 type Client struct {
-	address   string
-	token     string
-	http      *http.Client
-	nextID    atomic.Uint64
-	stepDelay time.Duration
+	address      string
+	token        string
+	http         *http.Client
+	nextID       atomic.Uint64
+	stepDelay    time.Duration
+	lastAction   atomic.Value // string
+	lastWindow   atomic.Pointer[observedWindow]
+	lastSnapshot atomic.Pointer[woxwidget.AutomationSnapshot]
 }
 
 // WindowState is the driver's public view of one managed Wox window.
@@ -135,7 +138,11 @@ func ReadInfo(ctx context.Context, path string) (automation.Info, error) {
 
 // Snapshot returns the latest retained semantics tree.
 func (c *Client) Snapshot(ctx context.Context) (woxwidget.AutomationSnapshot, error) {
-	return call[woxwidget.AutomationSnapshot](ctx, c, "semantics.snapshot", nil)
+	snapshot, err := call[woxwidget.AutomationSnapshot](ctx, c, "semantics.snapshot", nil)
+	if err == nil {
+		c.lastSnapshot.Store(&snapshot)
+	}
+	return snapshot, err
 }
 
 // Translate resolves a Wox string in the running application's active language.
@@ -209,10 +216,14 @@ func (c *Client) WaitForChange(ctx context.Context, afterGeneration uint64) (wox
 		}
 		timeoutMS = min(timeoutMS, max(1, int(remaining.Milliseconds())))
 	}
-	return call[woxwidget.AutomationSnapshot](ctx, c, "semantics.wait", map[string]any{
+	snapshot, err := call[woxwidget.AutomationSnapshot](ctx, c, "semantics.wait", map[string]any{
 		"afterGeneration": afterGeneration,
 		"timeoutMs":       timeoutMS,
 	})
+	if err == nil {
+		c.lastSnapshot.Store(&snapshot)
+	}
+	return snapshot, err
 }
 
 // WaitFor polls the active surface until predicate succeeds.
@@ -507,7 +518,11 @@ func (c *Client) Hide(ctx context.Context) error {
 
 // WindowState returns the current managed lifecycle state for one launcher instance.
 func (c *Client) WindowState(ctx context.Context, instanceName string) (automation.WindowState, error) {
-	return call[automation.WindowState](ctx, c, "window.state", map[string]string{"instanceName": instanceName})
+	state, err := call[automation.WindowState](ctx, c, "window.state", map[string]string{"instanceName": instanceName})
+	if err == nil {
+		c.lastWindow.Store(&observedWindow{instanceName, state})
+	}
+	return state, err
 }
 
 // WaitForWindowState polls real managed-window state until predicate accepts it.
@@ -520,7 +535,7 @@ func (c *Client) WaitForWindowState(ctx context.Context, instanceName string, pr
 	for {
 		state, err := c.WindowState(ctx, instanceName)
 		if err != nil {
-			return last, err
+			return last, fmt.Errorf("read window %q state: %w", instanceName, err)
 		}
 		last = state
 		if predicate(state) {
@@ -557,6 +572,7 @@ func call[T any](ctx context.Context, client *Client, method string, params any)
 
 // callWithTimeout keeps the request and HTTP transport budgets aligned while honoring an earlier caller deadline.
 func callWithTimeout[T any](ctx context.Context, client *Client, method string, params any, timeout time.Duration) (T, error) {
+	client.recordAction(method, params)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var result T
