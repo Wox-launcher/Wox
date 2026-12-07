@@ -166,14 +166,8 @@ type ClipboardPlugin struct {
 	// faviconFetchAttempted remembers hosts already requested this session so a
 	// missing or failed favicon is not retried until Wox restarts.
 	faviconFetchAttempted *util.HashMap[string, bool]
-	// linkPreviewAttempted remembers URLs already requested this session.
-	linkPreviewAttempted sync.Map
-	// linkResults maps the result ids from the latest clipboard query to their URLs.
-	linkResultsMu sync.Mutex
-	linkResults   map[string]clipboardVisibleLink
-	// Query identity is protected by linkResultsMu so a late response cannot repopulate old rows.
-	linkQueryID   string
-	linkSessionID string
+	// Each channel closes when the first preview request for that URL finishes.
+	linkPreviewAttempts *util.HashMap[string, chan struct{}]
 
 	pasteMu sync.Mutex
 	// pasteCursorID is the history record shown by `cb paste`. Empty means newest.
@@ -188,6 +182,7 @@ type ClipboardPlugin struct {
 }
 
 const (
+	clipboardLinkPreviewSettingKey         = "link_preview_enabled"
 	clipboardLargeImageReleasePixels int64 = 1_000_000
 	clipboardPostProcessSettleDelay        = 50 * time.Millisecond
 )
@@ -270,6 +265,34 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 		},
 		SettingDefinitions: []definition.PluginSettingDefinitionItem{
 			{
+				Type: definition.PluginSettingDefinitionTypeSelect,
+				Value: &definition.PluginSettingValueSelect{
+					Key:          primaryActionSettingKey,
+					Label:        "i18n:plugin_clipboard_primary_action",
+					Tooltip:      "i18n:plugin_clipboard_primary_action_tooltip",
+					DefaultValue: primaryActionValuePaste,
+					Options: []definition.PluginSettingValueSelectOption{
+						{Label: "i18n:plugin_clipboard_primary_action_copy_to_clipboard", Value: primaryActionValueCopy},
+						{Label: "i18n:plugin_clipboard_primary_action_paste_to_active_app", Value: primaryActionValuePaste},
+					},
+				},
+			},
+			{
+				Type: definition.PluginSettingDefinitionTypeCheckBox,
+				Value: &definition.PluginSettingValueCheckBox{
+					Key:          showFavoritesByDefaultSettingKey,
+					Label:        "i18n:plugin_clipboard_show_favorites_by_default",
+					Tooltip:      "i18n:plugin_clipboard_show_favorites_by_default_tooltip",
+					DefaultValue: "false",
+				},
+			},
+			{
+				Type: definition.PluginSettingDefinitionTypeHead,
+				Value: &definition.PluginSettingValueHead{
+					Content: "i18n:plugin_clipboard_history_settings",
+				},
+			},
+			{
 				Type: definition.PluginSettingDefinitionTypeCheckBox,
 				Value: &definition.PluginSettingValueCheckBox{
 					Key:          isKeepTextHistorySettingKey,
@@ -304,6 +327,21 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 				},
 			},
 			{
+				Type: definition.PluginSettingDefinitionTypeHead,
+				Value: &definition.PluginSettingValueHead{
+					Content: "i18n:plugin_clipboard_preview_and_recognition",
+				},
+			},
+			{
+				Type: definition.PluginSettingDefinitionTypeCheckBox,
+				Value: &definition.PluginSettingValueCheckBox{
+					Key:          clipboardLinkPreviewSettingKey,
+					Label:        "i18n:plugin_clipboard_link_preview",
+					Tooltip:      "i18n:plugin_clipboard_link_preview_tooltip",
+					DefaultValue: "true",
+				},
+			},
+			{
 				Type: definition.PluginSettingDefinitionTypeCheckBox,
 				Value: &definition.PluginSettingValueCheckBox{
 					Key:          clipboardImageTextRecognitionSettingKey,
@@ -316,28 +354,6 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 				Type: definition.PluginSettingDefinitionTypeDynamic,
 				Value: &definition.PluginSettingValueDynamic{
 					Key: clipboardOCRModelSettingKey,
-				},
-			},
-			{
-				Type: definition.PluginSettingDefinitionTypeSelect,
-				Value: &definition.PluginSettingValueSelect{
-					Key:          primaryActionSettingKey,
-					Label:        "i18n:plugin_clipboard_primary_action",
-					Tooltip:      "i18n:plugin_clipboard_primary_action_tooltip",
-					DefaultValue: primaryActionValuePaste,
-					Options: []definition.PluginSettingValueSelectOption{
-						{Label: "i18n:plugin_clipboard_primary_action_copy_to_clipboard", Value: primaryActionValueCopy},
-						{Label: "i18n:plugin_clipboard_primary_action_paste_to_active_app", Value: primaryActionValuePaste},
-					},
-				},
-			},
-			{
-				Type: definition.PluginSettingDefinitionTypeCheckBox,
-				Value: &definition.PluginSettingValueCheckBox{
-					Key:          showFavoritesByDefaultSettingKey,
-					Label:        "i18n:plugin_clipboard_show_favorites_by_default",
-					Tooltip:      "i18n:plugin_clipboard_show_favorites_by_default_tooltip",
-					DefaultValue: "false",
 				},
 			},
 			{
@@ -380,6 +396,9 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	c.api = initParams.API
 	c.backgroundTasks = sync.WaitGroup{}
+	if c.linkPreviewAttempts == nil {
+		c.linkPreviewAttempts = util.NewHashMap[string, chan struct{}]()
+	}
 	if c.imageCache == nil {
 		c.imageCache = util.NewHashMap[string, *ImageCacheEntry]()
 	}
@@ -402,6 +421,9 @@ func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams
 	c.api.OnMRURestore(ctx, c.handleMRURestore)
 	c.syncPaddleWorkflowConsumer(ctx)
 	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, _ string) {
+		if key == clipboardLinkPreviewSettingKey {
+			c.api.RefreshQuery(callbackCtx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
+		}
 		if key == clipboardImageTextRecognitionSettingKey || key == clipboardOCRModelSettingKey {
 			c.syncPaddleWorkflowConsumer(callbackCtx)
 		}
@@ -579,14 +601,6 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 	if c.isDuplicateContent(ctx, recent, data, imageHash, fileSignature) {
 		c.api.Log(ctx, plugin.LogLevelInfo, "duplicate clipboard content, skipping")
 		c.resetPasteCursor()
-		// Repeated copies may predate this session's preview fetch, even though
-		// they do not insert another history row.
-		if data.GetType() == clipboard.ClipboardTypeText {
-			textData := data.(*clipboard.TextData)
-			if util.IsUrl(textData.Text) {
-				c.scheduleLinkPreviewFetch(ctx, util.NormalizeUrl(textData.Text))
-			}
-		}
 		return clipboardImagePostProcess{releaseMemory: large}
 	}
 
@@ -630,12 +644,6 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 	}
 
 	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("saved clipboard %s to database", data.GetType()))
-	// Page metadata is fetched after the record is stored so a slow or failed
-	// request cannot delay clipboard history. Queries only read the cache.
-	if link := clipboardRecordLink(record); link != "" {
-		c.scheduleLinkPreviewFetch(ctx, link)
-	}
-	c.scheduleLinkFaviconPrefetch(ctx, []ClipboardRecord{record})
 
 	if data.GetType() == clipboard.ClipboardTypeImage {
 		return clipboardImagePostProcess{
@@ -809,14 +817,11 @@ func clipboardSearchCandidateMatches(ctx context.Context, candidate string, sear
 }
 
 func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
-	c.beginClipboardLinkQuery(query)
 	var results []plugin.QueryResult
-	var iconRecords []ClipboardRecord
 	var favoriteScores map[string]int64
 	selectedType := c.getSelectedClipboardType(query)
 	showFavorites := c.api.GetSetting(ctx, showFavoritesByDefaultSettingKey) == "true"
 	addResult := func(record ClipboardRecord) *plugin.QueryResult {
-		iconRecords = append(iconRecords, record)
 		result := c.convertRecordToResult(ctx, record, query)
 		if record.IsFavorite && !query.IsGlobalQuery() {
 			result.Score = favoriteScores[record.ID]
@@ -854,7 +859,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 				c.appendFavoriteMoveActions(result, record.ID, i, len(favorites))
 			}
 		}
-		return c.clipboardQueryResponse(ctx, query, results, iconRecords)
+		return c.newClipboardQueryResponse(results)
 	}
 
 	if query.Search == "" {
@@ -903,7 +908,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			}
 		}
 
-		return c.clipboardQueryResponse(ctx, query, results, iconRecords)
+		return c.newClipboardQueryResponse(results)
 	}
 
 	// Search historical content. All matches text records and image OCR text.
@@ -940,7 +945,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		addResult(record)
 	}
 
-	return c.clipboardQueryResponse(ctx, query, results, iconRecords)
+	return c.newClipboardQueryResponse(results)
 }
 
 func (c *ClipboardPlugin) searchClipboardRecords(ctx context.Context, search string, selectedType string, limit int) ([]ClipboardRecord, error) {
@@ -1595,8 +1600,11 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 
 	var linkPreview clipboardLinkPreview
 	var linkPreviewOK bool
-	if normalizedLink != "" {
+	linkPreviewEnabled := normalizedLink != "" && c.isLinkPreviewEnabled(ctx)
+	if linkPreviewEnabled {
 		linkPreview, linkPreviewOK = loadClipboardLinkPreview(ctx, normalizedLink)
+	}
+	if normalizedLink != "" {
 		actions = append(actions, plugin.QueryResultAction{
 			Id:   clipboardOpenLinkActionID,
 			Name: "i18n:plugin_clipboard_open_link",
@@ -1752,7 +1760,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	previewData := record.Content
 	previewOverlay := ""
 	subtitle := ""
-	if normalizedLink != "" {
+	if linkPreviewOK {
 		// Link rows stay on the shared Markdown preview. A cached page image is a
 		// standalone Markdown image, and a direct image URL uses the image preview.
 		linkResult := buildClipboardLinkResultPreview(record.Content, normalizedLink, linkPreview, linkPreviewOK)
@@ -1762,7 +1770,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 		subtitle = linkResult.SubTitle
 	}
 
-	return plugin.QueryResult{
+	result := plugin.QueryResult{
 		Payloads:   payloads,
 		Title:      title,
 		SubTitle:   subtitle,
@@ -1785,6 +1793,12 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 		Score:   record.Timestamp,
 		Actions: actions,
 	}
+	if linkPreviewEnabled && !linkPreviewOK {
+		result.Preview.Load = func(ctx context.Context, preview *plugin.WoxPreview) {
+			c.resolveLinkPreview(ctx, record.ID, record.Content, normalizedLink, preview)
+		}
+	}
+	return result
 }
 
 func formatClipboardLinkMarkdown(rawContent string, normalizedLink string) string {

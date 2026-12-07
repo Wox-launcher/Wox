@@ -101,152 +101,93 @@ type clipboardLinkMeta struct {
 	ImageURL    string
 }
 
-// clipboardRecordLink returns the normalized URL for a text record that is a single link.
-func clipboardRecordLink(record ClipboardRecord) string {
-	if record.Type != string(clipboard.ClipboardTypeText) || !util.IsUrl(record.Content) {
-		return ""
-	}
-	return util.NormalizeUrl(record.Content)
+func (c *ClipboardPlugin) isLinkPreviewEnabled(ctx context.Context) bool {
+	return c.api.GetSetting(ctx, clipboardLinkPreviewSettingKey) != "false"
 }
 
-// clipboardVisibleLink is one link row from the latest clipboard query.
-type clipboardVisibleLink struct {
-	ID        string
-	URL       string
-	Content   string
-	QueryID   string
-	SessionID string
-}
-
-// beginClipboardLinkQuery invalidates pending row updates even for queries
-// such as cb paste that deliberately do not expose link previews.
-func (c *ClipboardPlugin) beginClipboardLinkQuery(query plugin.Query) {
-	c.linkResultsMu.Lock()
-	defer c.linkResultsMu.Unlock()
-	c.linkQueryID = query.Id
-	c.linkSessionID = query.SessionId
-	c.linkResults = nil
-}
-
-// rememberClipboardLinks keeps the result ids from the latest clipboard query
-// so a finished fetch can patch those rows without reading the database.
-func (c *ClipboardPlugin) rememberClipboardLinks(query plugin.Query, records []ClipboardRecord) {
-	links := make(map[string]clipboardVisibleLink, len(records))
-	for _, record := range records {
-		link := clipboardRecordLink(record)
-		if link == "" || record.ID == "" {
-			continue
-		}
-		links[record.ID] = clipboardVisibleLink{ID: record.ID, URL: link, Content: record.Content, QueryID: query.Id, SessionID: query.SessionId}
-	}
-	c.linkResultsMu.Lock()
-	// An older backend query can finish after a newer one has already begun.
-	if c.linkQueryID == query.Id && c.linkSessionID == query.SessionId {
-		c.linkResults = links
-	}
-	c.linkResultsMu.Unlock()
-}
-
-// scheduleLinkPreviewFetch reads or downloads one link preview without blocking capture or query.
-// A URL is attempted once per session. Successful metadata stays in the image cache.
-func (c *ClipboardPlugin) scheduleLinkPreviewFetch(ctx context.Context, normalized string) {
-	if ctx == nil || ctx.Err() != nil || normalized == "" || c.api == nil {
-		return
-	}
-	if _, loaded := c.linkPreviewAttempted.LoadOrStore(normalized, struct{}{}); loaded {
+// resolveLinkPreview runs on the remote preview worker for the selected row.
+func (c *ClipboardPlugin) resolveLinkPreview(ctx context.Context, recordID, raw, normalized string, preview *plugin.WoxPreview) {
+	// A row can outlive the setting under which its query was built.
+	if ctx.Err() != nil || !c.isLinkPreviewEnabled(ctx) {
 		return
 	}
 
-	c.backgroundTasks.Add(1)
-	util.Go(ctx, "clipboard link preview", func() {
-		defer c.backgroundTasks.Done()
-		if ctx.Err() != nil {
-			return
-		}
-		if _, ok := loadClipboardLinkPreview(ctx, normalized); ok {
-			if ctx.Err() == nil {
-				c.publishClipboardLinkPreview(ctx, normalized)
-			}
-			return
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case clipboardLinkSlots() <- struct{}{}:
-		}
-		defer func() { <-clipboardLinkSlots() }()
-
-		fetchCtx, cancel := context.WithTimeout(ctx, clipboardLinkFetchTimeout)
-		defer cancel()
-		preview, err := fetchClipboardLinkPreview(fetchCtx, normalized)
-		if err != nil {
-			c.api.Log(ctx, plugin.LogLevelInfo, clipboardLinkPreviewLog("skipped", err))
-			return
-		}
-		if preview.Title == "" && preview.Description == "" && len(preview.imagePNG) == 0 && preview.ImagePath == "" {
-			return
-		}
-		if err := saveClipboardLinkPreview(normalized, &preview); err != nil {
-			c.api.Log(ctx, plugin.LogLevelWarning, clipboardLinkPreviewLog("save failed", err))
-			return
-		}
-		preview.imagePNG = nil
-		if ctx.Err() != nil {
-			return
-		}
-		c.publishClipboardLinkPreview(ctx, normalized)
-	})
-}
-
-// publishClipboardLinkPreview patches link rows that are still on screen.
-// Rows from an older query are left alone, so a finished fetch does not refresh another search.
-func (c *ClipboardPlugin) publishClipboardLinkPreview(ctx context.Context, normalized string) {
-	preview, ok := loadClipboardLinkPreview(ctx, normalized)
-	if !ok {
+	page, ok := c.loadOrFetchLinkPreview(ctx, normalized)
+	if !c.isLinkPreviewEnabled(ctx) {
 		return
 	}
-	for _, row := range c.visibleClipboardLinks(normalized) {
-		c.updateVisibleLinkPreview(ctx, row, preview)
+	update := plugin.UpdatableResult{Id: recordID}
+	if icon, fetched := c.fetchMissingLinkFavicon(ctx, normalized); fetched {
+		update.Icon = &icon
 	}
-}
-
-// visibleClipboardLinks snapshots matching rows without holding a lock during API calls.
-func (c *ClipboardPlugin) visibleClipboardLinks(normalized string) []clipboardVisibleLink {
-	c.linkResultsMu.Lock()
-	defer c.linkResultsMu.Unlock()
-	rows := make([]clipboardVisibleLink, 0)
-	for _, row := range c.linkResults {
-		if row.URL == normalized {
-			rows = append(rows, row)
-		}
+	if !c.isLinkPreviewEnabled(ctx) {
+		return
 	}
-	return rows
-}
-
-// updateVisibleLinkPreview updates only preview-owned fields within the row's query scope.
-func (c *ClipboardPlugin) updateVisibleLinkPreview(ctx context.Context, row clipboardVisibleLink, preview clipboardLinkPreview) {
-	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, row.SessionID), row.QueryID)
-	current := c.api.GetUpdatableResult(ctx, row.ID)
+	shown := buildClipboardLinkResultPreview(raw, normalized, page, ok)
+	preview.PreviewType, preview.PreviewData, preview.PreviewOverlayData = shown.Type, shown.Data, shown.OverlayData
+	if ctx.Err() != nil || (!ok && update.Icon == nil) {
+		return
+	}
+	current := c.api.GetUpdatableResult(ctx, recordID)
 	if current == nil {
 		return
 	}
-	shown := buildClipboardLinkResultPreview(row.Content, row.URL, preview, true)
-	updatedPreview := plugin.WoxPreview{PreviewType: shown.Type, PreviewData: shown.Data, PreviewOverlayData: shown.OverlayData}
-	if current.Preview != nil {
-		updatedPreview = *current.Preview
-		updatedPreview.PreviewType = shown.Type
-		updatedPreview.PreviewData = shown.Data
-		updatedPreview.PreviewOverlayData = shown.OverlayData
+	if current.SubTitle != nil && *current.SubTitle != shown.SubTitle {
+		update.SubTitle = &shown.SubTitle
 	}
-	update := plugin.UpdatableResult{Id: row.ID, Preview: &updatedPreview, SubTitle: &shown.SubTitle}
-	if current.Actions != nil {
-		actions := c.insertClipboardLinkCopyActions(*current.Actions, shown, row.ID)
+	if current.Actions != nil && ok {
+		actions := c.insertClipboardLinkCopyActions(*current.Actions, shown, recordID)
 		if len(actions) != len(*current.Actions) {
 			update.Actions = &actions
 		}
 	}
-	c.api.UpdateResult(ctx, update)
+	if update.Icon != nil || update.SubTitle != nil || update.Actions != nil {
+		c.api.UpdateResult(ctx, update)
+	}
+}
+
+// loadOrFetchLinkPreview coalesces concurrent opens across queries. Only the first
+// opener contacts the site, including when a one-time link returns no metadata.
+func (c *ClipboardPlugin) loadOrFetchLinkPreview(ctx context.Context, normalized string) (clipboardLinkPreview, bool) {
+	if preview, ok := loadClipboardLinkPreview(ctx, normalized); ok {
+		return preview, true
+	}
+	done, attempted := c.linkPreviewAttempts.LoadOrStore(normalized, make(chan struct{}))
+	if attempted {
+		select {
+		case <-done:
+			return loadClipboardLinkPreview(ctx, normalized)
+		case <-ctx.Done():
+			return clipboardLinkPreview{}, false
+		}
+	}
+	defer close(done)
+	select {
+	case clipboardLinkSlots() <- struct{}{}:
+		defer func() { <-clipboardLinkSlots() }()
+	case <-ctx.Done():
+		c.linkPreviewAttempts.Delete(normalized)
+		return clipboardLinkPreview{}, false
+	}
+	if ctx.Err() != nil || !c.isLinkPreviewEnabled(ctx) {
+		c.linkPreviewAttempts.Delete(normalized)
+		return clipboardLinkPreview{}, false
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, clipboardLinkFetchTimeout)
+	defer cancel()
+	preview, err := fetchClipboardLinkPreview(fetchCtx, normalized)
+	if err != nil {
+		c.api.Log(ctx, plugin.LogLevelInfo, clipboardLinkPreviewLog("skipped", err))
+		return clipboardLinkPreview{}, false
+	}
+	if preview.Title == "" && preview.Description == "" && len(preview.imagePNG) == 0 {
+		return clipboardLinkPreview{}, false
+	}
+	if err := saveClipboardLinkPreview(normalized, &preview); err != nil {
+		c.api.Log(ctx, plugin.LogLevelWarning, clipboardLinkPreviewLog("save failed", err))
+	}
+	preview.imagePNG = nil
+	return preview, true
 }
 
 // insertClipboardLinkCopyActions uses stable ids because cached action names are translated.
@@ -299,15 +240,12 @@ type clipboardLinkResultPreview struct {
 }
 
 // buildClipboardLinkResultPreview uses a cached preview when one exists and otherwise
-// keeps the clickable URL. Direct image links use the image preview surface.
+// shows the original clipboard text. Direct image links use the image preview surface.
 func buildClipboardLinkResultPreview(rawContent string, normalized string, preview clipboardLinkPreview, ok bool) clipboardLinkResultPreview {
-	result := clipboardLinkResultPreview{
-		Type: plugin.WoxPreviewTypeMarkdown,
-		Data: formatClipboardLinkMarkdown(rawContent, normalized),
-	}
 	if !ok {
-		return result
+		return clipboardLinkResultPreview{Type: plugin.WoxPreviewTypeText, Data: rawContent}
 	}
+	result := clipboardLinkResultPreview{Type: plugin.WoxPreviewTypeMarkdown}
 	result.Title = preview.Title
 	result.Description = preview.Description
 	if preview.Title != "" && preview.Title != strings.TrimSpace(rawContent) && preview.Title != normalized {

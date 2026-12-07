@@ -153,6 +153,10 @@ func (m *Manager) polishCachedResultUpdate(ctx context.Context, resultCache *Que
 		result.Preview = &preview
 		resultCache.Result.Preview = preview
 		resultCache.previewSnapshot.Store(&preview)
+		if preview.Load != nil {
+			remote := previewForUI(preview, resultCache.Query.SessionId, resultCache.Query.Id, result.Id)
+			result.Preview = &remote
+		}
 	}
 
 	// Update drag data in cache if present. An empty or invalid payload clears the
