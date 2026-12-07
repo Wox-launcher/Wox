@@ -514,7 +514,7 @@
     "Id": "61628fbc-8ae7-43cf-8184-56b51d2d79bd",
     "Name": "i18n:theme_name",
     "Author": "dragonish",
-    "Version": "1.0.2",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.4.5",
     "Description": "i18n:theme_description",
     "ImageTheme": true,
@@ -530,7 +530,7 @@
       "https://raw.githubusercontent.com/dragonish/Wox.Theme.BrightestStar/main/screenshot.jpg"
     ],
     "DateCreated": "2026-12-03 20:44:05",
-    "DateUpdated": "2026-12-03 20:44:05",
+    "DateUpdated": "2026-12-07 03:03:59",
     "I18n": {
       "en_US": {
         "theme_name": "Brightest Star in the Night Sky",
