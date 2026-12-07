@@ -3,6 +3,7 @@
 #include <node_api.h>
 #include <uv.h>
 #include <windows.h>
+#include <delayimp.h>
 #include <memory>
 #include <array>
 #include <cstdint>
@@ -174,5 +175,14 @@ napi_value init(napi_env env, napi_value exports) {
   napi_define_properties(env, exports, 3, methods);
   return exports;
 }
+
+// Resolve Node imports from the loaded runtime even when the executable has been renamed.
+FARPROC WINAPI loadNodeImage(unsigned event, DelayLoadInfo* info) {
+  if (event != dliNotePreLoadLibrary || std::strcmp(info->szDll, "node.exe") != 0) return nullptr;
+  HMODULE module = GetModuleHandleW(L"libnode.dll");
+  return reinterpret_cast<FARPROC>(module ? module : GetModuleHandleW(nullptr));
 }
+}
+
+decltype(__pfnDliNotifyHook2) __pfnDliNotifyHook2 = loadNodeImage;
 NAPI_MODULE(NODE_GYP_MODULE_NAME, init)

@@ -3,7 +3,8 @@
 package audio
 
 /*
-#cgo LDFLAGS: -lmfuuid -lole32 -lwinmm
+// ksguid supplies the IEEE float format GUID used by WASAPI playback.
+#cgo LDFLAGS: -lksguid -lmfuuid -lole32 -lwinmm
 #include <stdlib.h>
 #include "audio_windows.h"
 */

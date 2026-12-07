@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"wox/util/filesearch/column"
 	"wox/util/filesearchservice"
@@ -18,6 +21,11 @@ import (
 type factStream func(context.Context, protocol.Kind, protocol.Boundary, filesearchservice.FactSink) error
 
 var errStopForCompaction = errors.New("stop NTFS subscription for compaction")
+
+const (
+	defaultNTFSCompactionMinInterval = 5 * time.Minute
+	defaultNTFSCompactionQuietWindow = 15 * time.Second
+)
 
 type nativeBuildProgress struct {
 	files, entries int64
@@ -32,12 +40,91 @@ type ntfsSource struct {
 	stream factStream
 	// Idle metadata events advance only this volatile cursor. Persisting a
 	// checkpoint for our own journal write would create another USN event.
-	readCursor         protocol.Boundary
-	notify             func(context.Context, []ContentHookNotification)
-	wantsNotifications func() bool
-	progress           func(nativeBuildProgress)
-	changed            func()
-	onCheckpoint       func()
+	readCursor            protocol.Boundary
+	notify                func(context.Context, []ContentHookNotification)
+	wantsNotifications    func() bool
+	notificationScopes    func() ([]string, bool)
+	progress              func(nativeBuildProgress)
+	changed               func()
+	onCheckpoint          func()
+	lastCompacted         time.Time
+	lastWriteAt           time.Time
+	compactionMu          sync.Mutex
+	compactionMinInterval time.Duration
+	compactionQuietWindow time.Duration
+	now                   func() time.Time
+}
+
+func (s *ntfsSource) currentTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *ntfsSource) compactionPolicy() (minInterval, quietWindow time.Duration) {
+	minInterval = defaultNTFSCompactionMinInterval
+	if s.compactionMinInterval > 0 {
+		minInterval = s.compactionMinInterval
+	}
+	quietWindow = defaultNTFSCompactionQuietWindow
+	if s.compactionQuietWindow > 0 {
+		quietWindow = s.compactionQuietWindow
+	}
+	return minInterval, quietWindow
+}
+
+// markCompacted records the latest full-volume generation publication so
+// subsequent compactions wait out the cooldown during bursty disk activity.
+func (s *ntfsSource) markCompacted() {
+	now := s.currentTime()
+	s.compactionMu.Lock()
+	s.lastCompacted = now
+	s.compactionMu.Unlock()
+}
+
+// markWritten records the latest durable index mutation to debounce routine
+// compaction until disk activity quiets down.
+func (s *ntfsSource) markWritten() {
+	now := s.currentTime()
+	s.compactionMu.Lock()
+	s.lastWriteAt = now
+	s.compactionMu.Unlock()
+}
+
+// compactionDelay defers routine whole-volume compactions until both the cooldown
+// and write-quiet window elapse, while never deferring past the urgent ceiling.
+func (s *ntfsSource) compactionDelay(now time.Time) (time.Duration, bool) {
+	if !s.store.NeedsCompaction() {
+		return 0, false
+	}
+	if s.store.NeedsUrgentCompaction() {
+		return 0, true
+	}
+	minInterval, quietWindow := s.compactionPolicy()
+	s.compactionMu.Lock()
+	lastCompacted, lastWriteAt := s.lastCompacted, s.lastWriteAt
+	s.compactionMu.Unlock()
+	readyAt := now
+	if !lastCompacted.IsZero() {
+		if cooldownAt := lastCompacted.Add(minInterval); cooldownAt.After(readyAt) {
+			readyAt = cooldownAt
+		}
+	}
+	if !lastWriteAt.IsZero() {
+		if quietAt := lastWriteAt.Add(quietWindow); quietAt.After(readyAt) {
+			readyAt = quietAt
+		}
+	}
+	if readyAt.After(now) {
+		return readyAt.Sub(now), true
+	}
+	return 0, true
+}
+
+func (s *ntfsSource) shouldCompactNow() bool {
+	delay, needed := s.compactionDelay(s.currentTime())
+	return needed && delay == 0
 }
 
 // build retains the old searchable generation until enumeration and journal
@@ -142,6 +229,7 @@ func (s *ntfsSource) build(ctx context.Context) error {
 		return err
 	}
 	s.readCursor = boundary
+	s.markCompacted()
 	return nil
 }
 
@@ -163,9 +251,64 @@ func (s *ntfsSource) replay(ctx context.Context, wait bool) error {
 	if s.readCursor.JournalID == boundary.JournalID && s.readCursor.RootID == boundary.RootID && s.readCursor.NextUSN >= boundary.NextUSN {
 		boundary = s.readCursor
 	}
+	if wait {
+		if delay, needed := s.compactionDelay(s.currentTime()); needed && delay == 0 {
+			return nil
+		}
+	}
 	kind := protocol.Replay
+	streamCtx := ctx
+	var cancelStream context.CancelFunc
+	var compactTimerMu sync.Mutex
+	var compactTimer *time.Timer
+	var compactTimerClosed bool
+	var stoppedForCompaction atomic.Bool
+	stopCompactTimer := func() {
+		compactTimerMu.Lock()
+		if compactTimer != nil {
+			compactTimer.Stop()
+			compactTimer = nil
+		}
+		compactTimerMu.Unlock()
+	}
+	var scheduleCompactTimer func(time.Duration)
+	scheduleCompactTimer = func(delay time.Duration) {
+		compactTimerMu.Lock()
+		defer compactTimerMu.Unlock()
+		if compactTimerClosed {
+			return
+		}
+		if compactTimer != nil {
+			compactTimer.Stop()
+		}
+		compactTimer = time.AfterFunc(delay, func() {
+			// Recheck at wake time in case a recent write pushed out the quiet window.
+			if d, ok := s.compactionDelay(s.currentTime()); !ok {
+				return
+			} else if d > 0 {
+				scheduleCompactTimer(d)
+				return
+			}
+			stoppedForCompaction.Store(true)
+			cancelStream()
+		})
+	}
 	if wait {
 		kind = protocol.Subscribe
+		streamCtx, cancelStream = context.WithCancel(ctx)
+		defer cancelStream()
+		defer func() {
+			compactTimerMu.Lock()
+			compactTimerClosed = true
+			if compactTimer != nil {
+				compactTimer.Stop()
+				compactTimer = nil
+			}
+			compactTimerMu.Unlock()
+		}()
+		if delay, needed := s.compactionDelay(s.currentTime()); needed && delay > 0 {
+			scheduleCompactTimer(delay)
+		}
 	}
 	wrote := false
 	defer func() {
@@ -177,7 +320,7 @@ func (s *ntfsSource) replay(ctx context.Context, wait bool) error {
 	}()
 	batchBytes := 0
 	gotCheckpoint := false
-	err := s.stream(ctx, kind, boundary, func(frameKind protocol.Kind, payload []byte) error {
+	err := s.stream(streamCtx, kind, boundary, func(frameKind protocol.Kind, payload []byte) error {
 		batchBytes += len(payload)
 		if batchBytes > 4<<20 {
 			return errors.New("NTFS read exceeded bounded response size")
@@ -188,7 +331,7 @@ func (s *ntfsSource) replay(ctx context.Context, wait bool) error {
 			if err != nil {
 				return err
 			}
-			return s.applyReplayChanges(ctx, cursor, changes, &wrote)
+			return s.applyReplayChanges(streamCtx, cursor, changes, &wrote)
 		case protocol.Checkpoint:
 			next, err := protocol.DecodeBoundary(payload)
 			if err != nil {
@@ -209,6 +352,7 @@ func (s *ntfsSource) replay(ctx context.Context, wait bool) error {
 				}
 				cursor = string(encoded)
 				wrote = false
+				s.markWritten()
 				if s.changed != nil {
 					s.changed()
 				}
@@ -218,15 +362,24 @@ func (s *ntfsSource) replay(ctx context.Context, wait bool) error {
 			if s.onCheckpoint != nil {
 				s.onCheckpoint()
 			}
-			if wait && s.store.NeedsCompaction() {
-				return errStopForCompaction
+			if wait {
+				delay, needed := s.compactionDelay(s.currentTime())
+				switch {
+				case !needed:
+					stopCompactTimer()
+				case delay == 0:
+					stopCompactTimer()
+					return errStopForCompaction
+				default:
+					scheduleCompactTimer(delay)
+				}
 			}
 			return nil
 		default:
 			return fmt.Errorf("unexpected NTFS replay frame %d", frameKind)
 		}
 	})
-	if errors.Is(err, errStopForCompaction) {
+	if errors.Is(err, errStopForCompaction) || (stoppedForCompaction.Load() && ctx.Err() == nil) {
 		return nil
 	}
 	if err != nil {
@@ -238,10 +391,95 @@ func (s *ntfsSource) replay(ctx context.Context, wait bool) error {
 	return nil
 }
 
+type parentScopeRelation uint8
+
+const (
+	scopeDisjoint parentScopeRelation = iota
+	scopeInside
+	scopeAncestor
+)
+
+type cachedParentScope struct {
+	path      string
+	reachable bool
+	relation  parentScopeRelation
+}
+
+func classifyParentPath(scopes []string, matchAll bool, parentPath string) parentScopeRelation {
+	if matchAll {
+		return scopeInside
+	}
+	ancestor := false
+	for _, scope := range scopes {
+		if pathWithinScope(scope, parentPath) {
+			return scopeInside
+		}
+		if pathWithinScope(parentPath, scope) {
+			ancestor = true
+		}
+	}
+	if ancestor {
+		return scopeAncestor
+	}
+	return scopeDisjoint
+}
+
+func pathMatchesNotificationScope(scopes []string, path string, isDir bool) bool {
+	for _, scope := range scopes {
+		if pathWithinScope(scope, path) {
+			return true
+		}
+		if isDir && pathWithinScope(path, scope) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveParentScope caches parent paths and scope classification per batch so
+// unrelated volume bursts do not materialize full paths for every record.
+func resolveParentScope(view column.View, cache map[uint64]cachedParentScope, parentID uint64, scopes []string, matchAll bool) cachedParentScope {
+	if cached, ok := cache[parentID]; ok {
+		return cached
+	}
+	result := cachedParentScope{}
+	if parentID != view.Base.IDs[0] {
+		parent, exists := view.Lookup(parentID)
+		if !exists || parent.Flags&column.Directory == 0 {
+			cache[parentID] = result
+			return result
+		}
+	}
+	path, reachable := view.Path(parentID)
+	if !reachable {
+		cache[parentID] = result
+		return result
+	}
+	result.path = path
+	result.reachable = true
+	result.relation = classifyParentPath(scopes, matchAll, path)
+	cache[parentID] = result
+	return result
+}
+
 func (s *ntfsSource) applyReplayChanges(ctx context.Context, cursor string, changes []column.Change, wrote *bool) error {
-	notifyContent := s.notify != nil && (s.wantsNotifications == nil || s.wantsNotifications())
+	var (
+		notifyContent bool
+		scopes        []string
+		matchAll      bool
+	)
+	if s.notify != nil {
+		if s.notificationScopes != nil {
+			scopes, matchAll = s.notificationScopes()
+			notifyContent = matchAll || len(scopes) > 0
+		} else {
+			notifyContent = s.wantsNotifications == nil || s.wantsNotifications()
+			matchAll = true
+		}
+	}
 	var notifications []ContentHookNotification
 	if notifyContent {
+		preParents := make(map[uint64]cachedParentScope)
 		if err := s.store.Read(func(view column.View) error {
 			for _, change := range changes {
 				old, exists := view.Lookup(change.ID)
@@ -254,12 +492,16 @@ func (s *ntfsSource) applyReplayChanges(ctx context.Context, cursor string, chan
 				if !exists {
 					old = change.Record
 				}
-				parent, reachable := view.Path(old.ParentID)
-				if !reachable {
+				parent := resolveParentScope(view, preParents, old.ParentID, scopes, matchAll)
+				if !parent.reachable || parent.relation == scopeDisjoint {
 					continue
 				}
-				path := filepath.Join(parent, old.Name)
-				if old.Flags&column.Directory != 0 {
+				path := filepath.Join(parent.path, old.Name)
+				isDir := old.Flags&column.Directory != 0
+				if parent.relation == scopeAncestor && !pathMatchesNotificationScope(scopes, path, isDir) {
+					continue
+				}
+				if isDir {
 					notifications = append(notifications, ContentHookNotification{Kind: ContentHookKindScopeReplaced, ScopePath: path})
 				} else {
 					notifications = append(notifications, ContentHookNotification{Kind: ContentHookKindDelete, Path: path})
@@ -300,40 +542,65 @@ func (s *ntfsSource) applyReplayChanges(ctx context.Context, cursor string, chan
 		if err := s.store.Apply(filtered, cursor); err != nil {
 			return err
 		}
+		s.markWritten()
 		*wrote = true
 	}
 	if notifyContent {
+		postParents := make(map[uint64]cachedParentScope)
 		if err := s.store.Read(func(view column.View) error {
 			for _, change := range changes {
 				if change.Deleted {
 					continue
 				}
 				record, exists := view.Lookup(change.ID)
-				if !exists || record.Version > change.Version {
+				if !exists || record.Version > change.Version || record.Flags&column.Directory != 0 {
 					continue
 				}
-				path, reachable := view.Path(change.ID)
-				if !reachable {
+				parent := resolveParentScope(view, postParents, record.ParentID, scopes, matchAll)
+				if !parent.reachable || parent.relation == scopeDisjoint {
 					continue
 				}
-				if record.Flags&column.Directory == 0 {
-					notifications = append(notifications, ContentHookNotification{Kind: ContentHookKindUpsert, Path: path})
+				path := filepath.Join(parent.path, record.Name)
+				if parent.relation == scopeAncestor && !pathMatchesNotificationScope(scopes, path, false) {
+					continue
 				}
+				notifications = append(notifications, ContentHookNotification{Kind: ContentHookKindUpsert, Path: path})
 			}
 			// Directory mutations need reconciliation of descendants at the
 			// new path, while metadata-only directory events need no content work.
 			for _, change := range filtered {
-				if !change.Deleted && change.Flags&column.Directory != 0 {
-					if path, ok := view.Path(change.ID); ok {
-						notifications = append(notifications, ContentHookNotification{Kind: ContentHookKindScopeReplaced, ScopePath: path})
+				if change.Deleted || change.Flags&column.Directory == 0 {
+					continue
+				}
+				record, exists := view.Lookup(change.ID)
+				if !exists || record.Flags&column.Directory == 0 {
+					continue
+				}
+				var path string
+				if record.ID == view.Base.IDs[0] {
+					path = view.Base.Root
+					if !matchAll && !pathMatchesNotificationScope(scopes, path, true) {
+						continue
+					}
+				} else {
+					parent := resolveParentScope(view, postParents, record.ParentID, scopes, matchAll)
+					if !parent.reachable || parent.relation == scopeDisjoint {
+						continue
+					}
+					path = filepath.Join(parent.path, record.Name)
+					if parent.relation == scopeAncestor && !pathMatchesNotificationScope(scopes, path, true) {
+						continue
 					}
 				}
+				notifications = append(notifications, ContentHookNotification{Kind: ContentHookKindScopeReplaced, ScopePath: path})
 			}
 			return nil
 		}); err != nil {
 			return err
 		}
-		s.notify(ctx, notifications)
+		if len(notifications) > 0 {
+			s.notify(ctx, notifications)
+		}
 	}
 	return nil
 }

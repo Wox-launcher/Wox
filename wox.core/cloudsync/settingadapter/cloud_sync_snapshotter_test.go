@@ -19,10 +19,14 @@ func TestCollectLocalSnapshotOplogsKeepsOnlyCommonAndCurrentPlatformSettings(t *
 	currentPlatform := util.GetCurrentPlatform()
 	otherPlatform := snapshotterTestOtherPlatform()
 	db := database.GetDB()
-	policyKey := setting.PluginProcessPolicyPrefix + "fixture"
+	backgroundKey := cloudsync.PluginBackgroundSettingPrefix + "fixture"
+	scheduledKey := cloudsync.PluginScheduledSettingPrefix + "fixture"
+	networkKey := setting.PluginNetworkPermissionPrefix + "fixture"
 	runtimeTriggerKey := setting.PluginRuntimeTriggerKeywordsPrefix + "fixture"
 	rows := []database.WoxSetting{
-		{Key: policyKey, Value: "local"},
+		{Key: backgroundKey, Value: "true"},
+		{Key: scheduledKey, Value: "false"},
+		{Key: networkKey, Value: "local"},
 		{Key: runtimeTriggerKey, Value: "local"},
 		{Key: "ThemeId", Value: "dark"},
 		{Key: setting.PlatformSettingKey("MainHotkey", currentPlatform), Value: "current-hotkey"},
@@ -47,13 +51,31 @@ func TestCollectLocalSnapshotOplogsKeepsOnlyCommonAndCurrentPlatformSettings(t *
 	}
 
 	woxKeys := snapshotterTestOplogKeys(oplogs, cloudsync.EntityWoxSetting, "")
-	if slices.Contains(woxKeys, policyKey) {
-		t.Fatal("snapshot exported local plugin policy")
+	if !slices.Contains(woxKeys, backgroundKey) || !slices.Contains(woxKeys, scheduledKey) {
+		t.Fatal("snapshot omitted a plugin process permission")
+	}
+	applier := NewLocalSettingApplier()
+	if err := applier.ApplyWoxSetting(ctx, scheduledKey, cloudsync.OpUpsert, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := applier.ApplyWoxSetting(ctx, backgroundKey, cloudsync.OpDelete, ""); err != nil {
+		t.Fatal(err)
+	}
+	store := setting.NewWoxSettingStore(db)
+	var allowed bool
+	if err := store.Get(scheduledKey, &allowed); err != nil || !allowed {
+		t.Fatalf("scheduled permission = %v, %v", allowed, err)
+	}
+	if err := store.Get(backgroundKey, &allowed); err == nil {
+		t.Fatal("remote delete left the background permission in the store")
 	}
 	if slices.Contains(woxKeys, runtimeTriggerKey) {
 		t.Fatal("snapshot exported local runtime trigger keywords")
 	}
-	for _, key := range []string{policyKey, runtimeTriggerKey} {
+	if slices.Contains(woxKeys, networkKey) {
+		t.Fatal("snapshot exported local network permission")
+	}
+	for _, key := range []string{networkKey, runtimeTriggerKey} {
 		for _, op := range []string{cloudsync.OpUpsert, cloudsync.OpDelete} {
 			if err := NewLocalSettingApplier().ApplyWoxSetting(ctx, key, op, "remote"); err != nil {
 				t.Fatal(err)

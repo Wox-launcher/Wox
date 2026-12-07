@@ -9,9 +9,6 @@ import (
 	"wox/util"
 )
 
-// PluginProcessPolicyPrefix identifies per-device lifecycle approvals, including keys unknown to the typed settings catalog.
-const PluginProcessPolicyPrefix = "PluginProcessPolicy."
-
 // PluginNetworkPermissionPrefix identifies per-device custom network host approvals granted to sandboxed plugins.
 const PluginNetworkPermissionPrefix = "PluginNetworkPermission."
 

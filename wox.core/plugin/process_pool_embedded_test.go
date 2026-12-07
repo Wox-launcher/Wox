@@ -8,7 +8,6 @@ import (
 
 	"wox/common"
 	"wox/database"
-	"wox/setting"
 	"wox/util"
 
 	"github.com/stretchr/testify/require"
@@ -47,8 +46,7 @@ func TestProcessPoolWithoutStandbyAndInProcessResources(t *testing.T) {
 	m.lifecycle.maintainStandby(ctx, pool, true, time.Now())
 	require.Equal(t, baseline, created)
 
-	i := &Instance{Metadata: Metadata{Id: "embedded", Name: common.I18nString("embedded"), TriggerKeywords: []string{"e"}}, Host: &dedicatedHost{ProcessPool: pool, id: "embedded"}, process: newProcessLifecycle("embedded")}
-	i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "embedded", ProcessPolicy{})
+	i := &Instance{Metadata: Metadata{Id: "embedded", Name: common.I18nString("embedded"), TriggerKeywords: []string{"e"}}, Host: &dedicatedHost{ProcessPool: pool, id: "embedded"}, process: newProcessLifecycleWithDB("embedded", db)}
 	i.API = NewAPI(i)
 	m.lifecycle.appendPluginInstance(i)
 

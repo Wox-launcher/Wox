@@ -70,9 +70,11 @@ func TestHolidayDecorationDragPlacement(t *testing.T) {
 	}
 	clipped := moved
 	clipped.Height = 30
+	overlapped := start
+	overlapped.Height = 91
 	wider := moved
 	wider.Width = 900
-	if !s.needsPlacement(clipped, 75, second) || !s.needsPlacement(wider, 75, second) || !s.needsPlacement(moved, 120, second) {
+	if !s.needsPlacement(clipped, 75, second) || !s.needsPlacement(overlapped, 75, second) || !s.needsPlacement(wider, 75, second) || !s.needsPlacement(moved, 120, second) {
 		t.Fatal("resizing the launcher or clipping the sky must re-anchor the window")
 	}
 	s.followsParent = false
@@ -82,22 +84,26 @@ func TestHolidayDecorationDragPlacement(t *testing.T) {
 }
 
 // TestHolidayDecorationBounds follows the same owner across logical desktops, including
-// a negative-origin monitor and a display with only a sliver of sky left.
+// a negative-origin monitor, a display with only a sliver of sky left, and macOS rim overlap.
 func TestHolidayDecorationBounds(t *testing.T) {
 	cases := []struct {
-		owner           ui.Rect
-		work            screen.Rect
-		density, height float32
+		owner                    ui.Rect
+		work                     screen.Rect
+		density, overlap, height float32
+		wantOverlap              float32
 	}{
-		{ui.Rect{X: 240, Y: 300, Width: 750}, screen.Rect{Y: 32, Width: 1600, Height: 900}, 1, 90},
-		{ui.Rect{X: -1500, Y: -205, Width: 750}, screen.Rect{X: -1920, Y: -240, Width: 1920, Height: 1080}, 1.2, 35},
-		{ui.Rect{X: -1500, Y: -241, Width: 750}, screen.Rect{X: -1920, Y: -240, Width: 1920, Height: 1080}, 1, 0},
-		{ui.Rect{X: 400, Y: 300, Width: 900}, screen.Rect{Width: 2000, Height: 1080}, 1.2, 108},
+		{ui.Rect{X: 240, Y: 300, Width: 750, Height: 75}, screen.Rect{Y: 32, Width: 1600, Height: 900}, 1, 0, 90, 0},
+		{ui.Rect{X: 240, Y: 300, Width: 750, Height: 75}, screen.Rect{Y: 32, Width: 1600, Height: 900}, 1, 1, 90, 1},
+		{ui.Rect{X: -1500, Y: -205, Width: 750, Height: 75}, screen.Rect{X: -1920, Y: -240, Width: 1920, Height: 1080}, 1.2, 1, 35, 1},
+		{ui.Rect{X: -1500, Y: -241, Width: 750, Height: 75}, screen.Rect{X: -1920, Y: -240, Width: 1920, Height: 1080}, 1, 1, 0, 0},
+		{ui.Rect{X: 400, Y: 300, Width: 900, Height: 75}, screen.Rect{Width: 2000, Height: 1080}, 1.2, 0, 108, 0},
 	}
 	for _, c := range cases {
-		b := decorationBounds(c.owner, c.work, 90*c.density)
-		if b.X != c.owner.X || b.Width != c.owner.Width || b.Y+b.Height != c.owner.Y || math.Abs(float64(b.Height-c.height)) > .001 {
-			t.Errorf("owner %+v, work area %+v: got snow bounds %+v", c.owner, c.work, b)
+		b := decorationBounds(c.owner, c.work, 90*c.density, c.overlap)
+		if b.X != c.owner.X || b.Width != c.owner.Width ||
+			math.Abs(float64(b.Y-(c.owner.Y-c.height))) > .001 ||
+			math.Abs(float64((b.Y+b.Height)-(c.owner.Y+c.wantOverlap))) > .001 {
+			t.Errorf("owner %+v, work area %+v, overlap %g: got snow bounds %+v", c.owner, c.work, c.overlap, b)
 		}
 	}
 }

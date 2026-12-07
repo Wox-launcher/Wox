@@ -6,6 +6,8 @@ import (
 	"errors"
 	"unsafe"
 
+	"wox/util/osvariant"
+
 	"github.com/lxn/win"
 )
 
@@ -27,9 +29,22 @@ func (w *platformWindow) setTopAccessory(parent *platformWindow, height float32)
 			return
 		}
 		parent.topAccessory, w.accessoryParent, w.accessoryHeight = w, parent, height
+		// Own the accessory HWND so USER32 always keeps it above the launcher when
+		// the launcher is activated or restacked.
+		win.SetWindowLongPtr(w.hwnd, win.GWLP_HWNDPARENT, uintptr(parent.hwnd))
 		if !parent.positionTopAccessory() {
 			parent.releaseTopAccessory()
 			err = errors.New("failed to position Windows top accessory")
+			return
+		}
+		if win.IsWindowVisible(w.hwnd) {
+			insertAfter := win.GetWindow(parent.hwnd, win.GW_HWNDPREV)
+			if insertAfter == 0 {
+				if w.options.Topmost {
+					insertAfter = windowsHWNDTopmost
+				}
+			}
+			win.SetWindowPos(w.hwnd, insertAfter, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE)
 		}
 	}); callErr != nil {
 		return callErr
@@ -39,9 +54,33 @@ func (w *platformWindow) setTopAccessory(parent *platformWindow, height float32)
 
 func (w *platformWindow) releaseTopAccessory() {
 	if w.topAccessory != nil {
+		if w.topAccessory.hwnd != 0 {
+			win.SetWindowLongPtr(w.topAccessory.hwnd, win.GWLP_HWNDPARENT, 0)
+		}
 		w.topAccessory.accessoryParent = nil
 		w.topAccessory = nil
 	}
+}
+
+// Windows 11 DWM draws a visible top border inside the system-backdrop window, so extending
+// the transparent snow accessory down by that border thickness lets the snow bank cover the
+// dark top seam while leaving the transparent rounded corners intact.
+func (w *platformWindow) topAccessoryBorderOverlap(owner win.RECT, scale float32) int32 {
+	if osvariant.GetCurrentPlatformVariant() != "win11" || !w.usesSystemBackdrop() {
+		return 0
+	}
+	var border uint32
+	var hr uintptr
+	if dwmGetWindowAttribute.Find() == nil {
+		hr, _, _ = dwmGetWindowAttribute.Call(uintptr(w.hwnd), dwmwaVisibleFrameBorderThickness, uintptr(unsafe.Pointer(&border)), unsafe.Sizeof(border))
+	}
+	var overlap int32
+	if dwmGetWindowAttribute.Find() != nil || int32(hr) < 0 || border == 0 {
+		overlap = int32(logicalToPhysical(1, scale))
+	} else {
+		overlap = int32(border)
+	}
+	return min(overlap, max(0, owner.Bottom-owner.Top))
 }
 
 // Work-area clipping and rounding happen in the same physical coordinate space
@@ -49,13 +88,18 @@ func (w *platformWindow) releaseTopAccessory() {
 func (w *platformWindow) topAccessoryRect(owner win.RECT) win.RECT {
 	handle, _, _ := monitorFromRect.Call(uintptr(unsafe.Pointer(&owner)), win.MONITOR_DEFAULTTONEAREST)
 	monitor := win.HMONITOR(handle)
-	height := int32(logicalToPhysical(w.topAccessory.accessoryHeight, monitorScale(monitor)))
+	scale := monitorScale(monitor)
+	height := int32(logicalToPhysical(w.topAccessory.accessoryHeight, scale))
 	var info win.MONITORINFO
 	info.CbSize = uint32(unsafe.Sizeof(info))
 	if win.GetMonitorInfo(monitor, &info) {
 		height = min(height, max(0, owner.Top-info.RcWork.Top))
 	}
-	return win.RECT{Left: owner.Left, Right: owner.Right, Top: owner.Top - height, Bottom: owner.Top}
+	if height <= 0 {
+		return win.RECT{Left: owner.Left, Right: owner.Right, Top: owner.Top, Bottom: owner.Top}
+	}
+	overlap := w.topAccessoryBorderOverlap(owner, scale)
+	return win.RECT{Left: owner.Left, Right: owner.Right, Top: owner.Top - height, Bottom: owner.Top + overlap}
 }
 
 // Reconcile explicit resizes and native moves that bypass WM_WINDOWPOSCHANGING.

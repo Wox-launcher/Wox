@@ -54,13 +54,31 @@ func openNativeNameIndex(ctx context.Context, dir string, callbacks nativeIndexC
 	}
 	// Reuse the old/new path resolution already needed by content indexing.
 	// Subscribers receive changes even when content extraction is disabled.
-	content, wants := callbacks.content, callbacks.wantsContent
+	content, wants, contentScopes := callbacks.content, callbacks.wantsContent, callbacks.contentScopes
 	callbacks.availability = sharedNativeChanges.setAvailable
 	callbacks.wantsContent = func() bool {
 		sharedNativeChanges.mu.Lock()
 		subscribed := len(sharedNativeChanges.feeds) != 0
 		sharedNativeChanges.mu.Unlock()
 		return subscribed || content != nil && (wants == nil || wants())
+	}
+	callbacks.notificationScopes = func(volume string) ([]string, bool) {
+		scopes := sharedNativeChanges.scopePaths(volume)
+		if content != nil && (wants == nil || wants()) {
+			if contentScopes == nil {
+				return nil, true
+			}
+			roots, known := contentScopes()
+			if !known {
+				return nil, true
+			}
+			for _, root := range roots {
+				if pathWithinScope(volume, root) {
+					scopes = append(scopes, root)
+				}
+			}
+		}
+		return scopes, false
 	}
 	callbacks.content = func(ctx context.Context, notifications []ContentHookNotification) {
 		if content != nil && (wants == nil || wants()) {
@@ -129,8 +147,13 @@ func newNTFSNameIndex(ctx context.Context, dir string, roots []string, stream fa
 	}
 	for id, shard := range index.directory.shards {
 		index.workers.Add(1)
+		volumeRoot := shard.root.Path
+		var scopeFn func() ([]string, bool)
+		if callbacks.notificationScopes != nil {
+			scopeFn = func() ([]string, bool) { return callbacks.notificationScopes(volumeRoot) }
+		}
 		go index.runVolume(workerCtx, id, &ntfsSource{
-			root: shard.root.Path, store: shard.store, stream: stream, notify: callbacks.content, wantsNotifications: callbacks.wantsContent,
+			root: shard.root.Path, store: shard.store, stream: stream, notify: callbacks.content, wantsNotifications: callbacks.wantsContent, notificationScopes: scopeFn,
 			progress: func(progress nativeBuildProgress) { index.updateProgress(id, progress) },
 			changed:  index.queueStatusChange,
 		})
@@ -206,7 +229,7 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 	for ctx.Err() == nil {
 		var err error
 		subscribed := false
-		if needsBuild || source.store.NeedsCompaction() {
+		if needsBuild || source.shouldCompactNow() {
 			if needsBuild {
 				setAvailable(false)
 				caughtUp = false
@@ -227,6 +250,9 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 				}
 			} else {
 				err = source.store.Compact(ctx)
+				if err == nil {
+					source.markCompacted()
+				}
 			}
 			<-i.work
 		} else if !caughtUp {
@@ -245,7 +271,7 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 			setAvailable(true)
 			i.clearError(id)
 			// Avoid tight reconnects if a legacy service closes Subscribe after one checkpoint.
-			if subscribed && !source.store.NeedsCompaction() {
+			if subscribed && !source.shouldCompactNow() {
 				timer := time.NewTimer(250 * time.Millisecond)
 				select {
 				case <-ctx.Done():

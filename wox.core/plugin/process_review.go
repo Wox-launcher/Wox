@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"wox/common"
@@ -78,29 +77,7 @@ func (i *Instance) processReviewItem(ctx context.Context, permission ProcessPerm
 	return ProcessReviewItem{PluginID: i.Metadata.Id, Name: i.GetName(ctx), Icon: i.ConvertIcon(ctx, icon), Permission: permission, Kind: ProcessReviewPermission, Reason: reason, Allowed: allowed}
 }
 
-// reviewPendingProcesses asks once after an upgrade which undeclared plugins should keep running.
-// Every plugin starts unchecked so the default stays on-demand.
-func (m *Manager) reviewPendingProcesses(ctx context.Context) {
-	var items []ProcessReviewItem
-	for _, i := range m.GetPluginInstances() {
-		if p := i.process; p != nil && i.Metadata.Lifecycle == nil && p.policy.Get().ReviewPending {
-			item := i.processReviewItem(ctx, PermissionBackground, "", false)
-			item.Kind = ProcessReviewMigration
-			items = append(items, item)
-		}
-	}
-	sort.Slice(items, func(a, b int) bool {
-		if items[a].Name != items[b].Name {
-			return items[a].Name < items[b].Name
-		}
-		return items[a].PluginID < items[b].PluginID
-	})
-	if err := m.reviewPermissions(ctx, items); err != nil {
-		util.GetLogger().Warn(ctx, err.Error())
-	}
-}
-
-// ReviewWildcard requests the same local grant used by manifest global triggers.
+// ReviewWildcard requests the same background grant used by manifest global triggers.
 func (m *Manager) ReviewWildcard(ctx context.Context, i *Instance) error {
 	if i.process == nil || i.backgroundAllowed() {
 		return nil
@@ -129,7 +106,6 @@ func (m *Manager) reviewInstalledProcess(ctx context.Context, id string) {
 	if i == nil || i.process == nil {
 		return
 	}
-	policy := i.process.policy.Get()
 	var items []ProcessReviewItem
 	d := i.Metadata.Lifecycle
 	if !i.backgroundAllowed() && (slices.Contains(i.Metadata.TriggerKeywords, "*") || (d != nil && d.Mode == LifecycleBackground)) {
@@ -139,7 +115,7 @@ func (m *Manager) reviewInstalledProcess(ctx context.Context, id string) {
 		}
 		items = append(items, i.processReviewItem(ctx, PermissionBackground, reason, false))
 	}
-	if !policy.Scheduled && d != nil && d.Mode == LifecycleScheduled {
+	if d != nil && d.Mode == LifecycleScheduled && !processPermissionAllowed(i.process.scheduledPermission) {
 		item := i.processReviewItem(ctx, PermissionScheduled, i.TranslateMetadataText(ctx, common.I18nString(d.Reason)), false)
 		item.IntervalSeconds = d.IntervalSeconds
 		items = append(items, item)

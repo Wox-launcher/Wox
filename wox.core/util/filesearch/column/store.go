@@ -196,6 +196,11 @@ func countVisibleEntries(ctx context.Context, view View) (files, entries int64, 
 	return files, entries, nil
 }
 
+const (
+	urgentCompactionDeltaThreshold = 200000
+	urgentCompactionLogBytes       = 128 << 20
+)
+
 // NeedsCompaction bounds both live overlay growth and repeated writes to the
 // same entries. The latter grow the journal even when the overlay remains small.
 func (s *Store) NeedsCompaction() bool {
@@ -210,6 +215,21 @@ func (s *Store) NeedsCompaction() bool {
 	}
 	info, err := s.log.Stat()
 	return err == nil && info.Size() >= 64<<20
+}
+
+// NeedsUrgentCompaction enforces a hard upper bound so deferred background
+// compaction cannot let the live overlay or replay journal grow unboundedly.
+func (s *Store) NeedsUrgentCompaction() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.base == nil || s.closed {
+		return false
+	}
+	if len(s.delta) >= urgentCompactionDeltaThreshold {
+		return true
+	}
+	info, err := s.log.Stat()
+	return err == nil && info.Size() >= urgentCompactionLogBytes
 }
 
 // ScoredName stores immutable basename scores for a literal query. A zero

@@ -14,7 +14,7 @@ import (
 )
 
 func (s *Store) installSingleFilePluginWithProgress(ctx context.Context, manifest StorePluginManifest, progress InstallProgressCallback) error {
-	return s.installStagedArtifact(ctx, GetPluginManager().GetPluginInstanceById(manifest.Id), manifest, PluginArtifactSingleFile, "", progress)
+	return s.installStagedArtifact(ctx, GetPluginManager().GetPluginInstanceById(manifest.Id), manifest, PluginArtifactSingleFile, "", progress, true)
 }
 func (s *Store) uninstallSingleFilePlugin(ctx context.Context, plugin *Instance) error {
 	filePath, err := singleFilePluginPath(plugin.Metadata)

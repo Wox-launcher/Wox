@@ -34,8 +34,19 @@ func NewLocalSettingApplier() *LocalSettingApplier {
 }
 
 func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, op string, rawValue string) error {
-	if strings.HasPrefix(key, setting.PluginProcessPolicyPrefix) || strings.HasPrefix(key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(key, setting.PluginRuntimeTriggerKeywordsPrefix) {
+	if strings.HasPrefix(key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(key, setting.PluginRuntimeTriggerKeywordsPrefix) {
 		return nil
+	}
+	if cloudsync.PluginProcessSettingID(key) != "" {
+		value := setting.NewWoxSettingValue(setting.NewWoxSettingStore(database.GetDB()), key, false)
+		switch op {
+		case cloudsync.OpDelete:
+			return value.DeleteLocal()
+		case cloudsync.OpUpsert:
+			return value.SetFromString(rawValue)
+		default:
+			return fmt.Errorf("unknown oplog op: %s", op)
+		}
 	}
 	if base := cloudsync.SharedHotkeyBase(key); base != "" {
 		return a.applySharedHotkey(ctx, base, op, rawValue)
@@ -92,6 +103,10 @@ func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, o
 	default:
 		return fmt.Errorf("unknown oplog op: %s", op)
 	}
+}
+
+func (a *LocalSettingApplier) RefreshSyncedPluginProcess(ctx context.Context, pluginID string) {
+	plugin.GetPluginManager().RefreshSyncedProcessPermissions(ctx, pluginID)
 }
 
 func (a *LocalSettingApplier) ApplyPluginSetting(ctx context.Context, pluginID string, key string, op string, rawValue string) error {

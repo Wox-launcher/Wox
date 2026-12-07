@@ -10,7 +10,6 @@ import (
 	"wox/common"
 	"wox/database"
 	"wox/setting"
-	"wox/util"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -151,11 +150,7 @@ func TestManagedRuntimeTriggerKeywordsSurviveIdleExitAndRestart(t *testing.T) {
 			Metadata: Metadata{Id: id, TriggerKeywords: staticKeywords},
 			Setting:  ps,
 			Host:     &fakeHost{},
-			process: &processLifecycle{
-				policy:          setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), setting.PluginProcessPolicyPrefix+id, ProcessPolicy{}),
-				runtimeTriggers: setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), setting.PluginRuntimeTriggerKeywordsPrefix+id, []RegisterTriggerKeywordOption(nil)),
-				leases:          util.NewHashMap[string, string](),
-			},
+			process:  newProcessLifecycleWithDB(id, db),
 		}
 	}
 

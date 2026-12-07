@@ -49,8 +49,7 @@ func TestProcessPoolIsolatesConcurrentTriggersAndIdleLeases(t *testing.T) {
 	defer pool.Stop(ctx)
 	instances := make([]*Instance, 2)
 	for n, id := range []string{"one", "two"} {
-		i := &Instance{Metadata: Metadata{Id: id, Name: common.I18nString(id), TriggerKeywords: []string{"*", id}}, Host: &dedicatedHost{ProcessPool: pool, id: id}, process: newProcessLifecycle(id)}
-		i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), id, ProcessPolicy{})
+		i := &Instance{Metadata: Metadata{Id: id, Name: common.I18nString(id), TriggerKeywords: []string{"*", id}}, Host: &dedicatedHost{ProcessPool: pool, id: id}, process: newProcessLifecycleWithDB(id, db)}
 		i.API = NewAPI(i)
 		m.lifecycle.appendPluginInstance(i)
 		require.Equal(t, []string{id}, i.GetTriggerKeywords())
@@ -103,7 +102,7 @@ func TestProcessPoolIsolatesConcurrentTriggersAndIdleLeases(t *testing.T) {
 	require.NotSame(t, host1, first.Host.(*dedicatedHost).current())
 	require.True(t, second.OwnsProcess(host2))
 	// Only a background grant permits automatic recovery, and each crash counts against its own instance.
-	require.NoError(t, first.process.policy.Set(ProcessPolicy{Background: true}))
+	require.NoError(t, first.process.backgroundPermission.SetLocal(true))
 	now := time.Now()
 	for n := 0; n < 3; n++ {
 		first.Host.(*dedicatedHost).current().Stop(ctx)
@@ -185,10 +184,9 @@ func TestManifestDiscoveryAndScheduledLifetime(t *testing.T) {
 			PluginTools:   []ManifestTool{{Handler: "lookup", PluginToolDescriptor: descriptor}},
 			ResultActions: []ManifestResultAction{{Handler: "saveText", ResultActionDescriptor: action}},
 		},
-		Host: &dedicatedHost{ProcessPool: pool, id: "catalog"}, process: newProcessLifecycle("catalog"),
+		Host: &dedicatedHost{ProcessPool: pool, id: "catalog"}, process: newProcessLifecycleWithDB("catalog", db),
 	}
 	i.API = NewAPI(i)
-	i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "catalog", ProcessPolicy{})
 	require.NoError(t, m.lifecycle.indexProcessManifest(ctx, i))
 	m.lifecycle.appendPluginInstance(i)
 	source := &Instance{Metadata: Metadata{Id: "source", Name: "Source"}}
@@ -202,7 +200,7 @@ func TestManifestDiscoveryAndScheduledLifetime(t *testing.T) {
 	require.Nil(t, invoked.Error)
 	require.Equal(t, "lookup", invoked.Output["handler"])
 	require.NotNil(t, i.Implementation())
-	require.NoError(t, i.process.policy.Set(ProcessPolicy{Scheduled: true}))
+	require.NoError(t, i.process.scheduledPermission.SetLocal(true))
 	d := LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 60, Reason: "Update"}
 	m.lifecycle.runScheduled(ctx, i, d)
 	require.Nil(t, i.Implementation())
@@ -232,8 +230,8 @@ func TestReplacedProcessCannotRestart(t *testing.T) {
 	m := newManager()
 	pool := NewProcessPool(func() Host { return &lifecycleTestHost{} })
 	defer pool.Stop(ctx)
-	old := &Instance{Metadata: Metadata{Id: "same"}, Host: &dedicatedHost{ProcessPool: pool, id: "same"}, process: newProcessLifecycle("same")}
-	old.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "stale", ProcessPolicy{Background: true})
+	old := &Instance{Metadata: Metadata{Id: "same"}, Host: &dedicatedHost{ProcessPool: pool, id: "same"}, process: newProcessLifecycleWithDB("stale", db)}
+	require.NoError(t, old.process.backgroundPermission.SetLocal(true))
 	old.API = NewAPI(old)
 	m.lifecycle.appendPluginInstance(old)
 	m.UnloadPlugin(ctx, old)
@@ -272,8 +270,7 @@ func TestQueryCancellationDoesNotRestartImport(t *testing.T) {
 	ready, proceed := make(chan struct{}), make(chan struct{})
 	pool := NewProcessPool(func() Host { return &blockedLoadHost{startedLoad: ready, proceed: proceed} })
 	defer pool.Stop(ctx)
-	i := &Instance{Metadata: Metadata{Id: "cold"}, Host: &dedicatedHost{ProcessPool: pool, id: "cold"}, process: newProcessLifecycle("cold")}
-	i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "cold", ProcessPolicy{})
+	i := &Instance{Metadata: Metadata{Id: "cold"}, Host: &dedicatedHost{ProcessPool: pool, id: "cold"}, process: newProcessLifecycleWithDB("cold", db)}
 	i.API = NewAPI(i)
 	m.lifecycle.appendPluginInstance(i)
 	first, cancel := context.WithCancel(ctx)
@@ -357,18 +354,20 @@ func TestShutdownInterruptsColdImport(t *testing.T) {
 	require.Zero(t, pool.active.Len())
 }
 
-// Undeclared plugins are on-demand; policy blobs written by earlier builds must not keep them resident.
+// Undeclared plugins start on demand until the background switch is enabled.
 func TestUndeclaredPluginDefaultsToOnDemand(t *testing.T) {
+	logger = util.GetLogger()
 	ctx := context.Background()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}, &database.Oplog{}))
 	m := newManager()
 	pool := NewProcessPool(func() Host { return &lifecycleTestHost{} })
 	defer pool.Stop(ctx)
-	i := &Instance{Metadata: Metadata{Id: "legacy"}, Host: &dedicatedHost{ProcessPool: pool, id: "legacy"}, process: newProcessLifecycle("legacy")}
-	require.NoError(t, db.Create(&database.WoxSetting{Key: "legacy", Value: `{"Compatibility":true,"ReviewPending":true,"Background":false,"Scheduled":false}`}).Error)
-	i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "legacy", ProcessPolicy{})
+	i := &Instance{Metadata: Metadata{Id: "legacy"}, Host: &dedicatedHost{ProcessPool: pool, id: "legacy"}, process: newProcessLifecycleWithDB("legacy", db)}
 	i.API = NewAPI(i)
 	m.lifecycle.appendPluginInstance(i)
 
@@ -380,44 +379,59 @@ func TestUndeclaredPluginDefaultsToOnDemand(t *testing.T) {
 	require.False(t, i.backgroundAllowed())
 }
 
-// The upgrade prompt lists pending plugins unchecked and a saved choice clears the pending mark.
-func TestReviewPendingProcessesStartsUnchecked(t *testing.T) {
-	ctx := context.Background()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
+func TestProcessPermissionsSyncIndependently(t *testing.T) {
+	logger = util.GetLogger()
+	ctx := t.Context()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "process-sync.db")), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}, &database.Oplog{}))
 	m := newManager()
 	pool := NewProcessPool(func() Host { return &lifecycleTestHost{} })
 	defer pool.Stop(ctx)
-	var instances []*Instance
-	for _, id := range []string{"b-plugin", "a-plugin"} {
-		i := &Instance{Metadata: Metadata{Id: id}, Host: &dedicatedHost{ProcessPool: pool, id: id}, process: newProcessLifecycle(id)}
-		i.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), id, ProcessPolicy{ReviewPending: true})
-		i.API = NewAPI(i)
-		m.lifecycle.appendPluginInstance(i)
-		instances = append(instances, i)
+	const id = "process-sync"
+	p := newProcessLifecycleWithDB(id, db)
+	i := &Instance{
+		Metadata: Metadata{Id: id, TriggerKeywords: []string{"*"}, Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, IntervalSeconds: 60, Handler: "refresh"}},
+		Host:     &dedicatedHost{ProcessPool: pool, id: id},
+		process:  p,
 	}
-	var presented []ProcessReviewItem
-	SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
-		presented = items
-		return []bool{true, false}, nil
-	})
-	defer SetProcessReviewPresenter(nil)
+	i.API = NewAPI(i)
+	require.True(t, m.lifecycle.appendPluginInstance(i))
+	require.Equal(t, ProcessPolicy{}, i.ProcessStatus().Policy)
 
-	m.reviewPendingProcesses(ctx)
+	// Receive scheduling permission while the plugin still runs on demand.
+	require.NoError(t, setting.NewWoxSettingStore(db).Set(p.scheduledPermission.Key(), true))
+	m.RefreshSyncedProcessPermissions(ctx, id)
+	require.Equal(t, ProcessPolicy{Scheduled: true}, i.ProcessStatus().Policy)
+	require.False(t, p.nextRun.IsZero())
+	require.False(t, i.Host.IsStarted(ctx))
 
-	require.Len(t, presented, 2)
-	require.Equal(t, "a-plugin", presented[0].PluginID)
-	for _, item := range presented {
-		require.Equal(t, ProcessReviewMigration, item.Kind)
-		require.Equal(t, PermissionBackground, item.Permission)
-		require.False(t, item.Allowed)
-	}
-	require.True(t, instances[1].backgroundAllowed())
-	require.False(t, instances[0].backgroundAllowed())
-	for _, i := range instances {
-		require.False(t, i.process.policy.Get().ReviewPending)
-	}
+	require.NoError(t, m.SetProcessPermission(ctx, id, PermissionBackground, true))
+	require.True(t, i.Host.IsStarted(ctx))
+	require.Equal(t, ProcessPolicy{Background: true, Scheduled: true}, i.ProcessStatus().Policy)
+	var oplogs []database.Oplog
+	require.NoError(t, db.Find(&oplogs).Error)
+	require.Len(t, oplogs, 1)
+	require.Equal(t, p.backgroundPermission.Key(), oplogs[0].Key)
+	require.Equal(t, "true", oplogs[0].Value)
+
+	require.NoError(t, setting.NewWoxSettingStore(db).Set(p.backgroundPermission.Key(), false))
+	m.RefreshSyncedProcessPermissions(ctx, id)
+	require.Equal(t, ProcessPolicy{Scheduled: true}, i.ProcessStatus().Policy)
+	require.False(t, i.Host.IsStarted(ctx))
+	require.Empty(t, i.GetTriggerKeywords())
+
+	require.NoError(t, m.SetProcessPermission(ctx, id, PermissionOnDemand, true))
+	require.Equal(t, ProcessPolicy{}, i.ProcessStatus().Policy)
+	require.NoError(t, db.Order("id").Find(&oplogs).Error)
+	require.Len(t, oplogs, 3)
+	require.Equal(t, p.backgroundPermission.Key(), oplogs[1].Key)
+	require.Equal(t, p.scheduledPermission.Key(), oplogs[2].Key)
+	require.Equal(t, "false", oplogs[1].Value)
+	require.Equal(t, "false", oplogs[2].Value)
 }
 
 func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
@@ -438,9 +452,9 @@ func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
 	slow := &Instance{
 		Metadata: Metadata{Id: "slow", Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 5, Reason: "Slow"}},
 		Host:     &dedicatedHost{ProcessPool: pool, id: "slow"},
-		process:  newProcessLifecycle("slow"),
+		process:  newProcessLifecycleWithDB("slow", db),
 	}
-	slow.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "slow", ProcessPolicy{Scheduled: true})
+	require.NoError(t, slow.process.scheduledPermission.SetLocal(true))
 	slow.API = NewAPI(slow)
 	m.lifecycle.appendPluginInstance(slow)
 	require.Zero(t, m.lifecycle.fastScheduleInterval())
@@ -448,15 +462,14 @@ func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
 	fast := &Instance{
 		Metadata: Metadata{Id: "fast", Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 1, Reason: "Fast"}},
 		Host:     &dedicatedHost{ProcessPool: pool, id: "fast"},
-		process:  newProcessLifecycle("fast"),
+		process:  newProcessLifecycleWithDB("fast", db),
 	}
-	fast.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "fast", ProcessPolicy{Scheduled: false})
 	fast.API = NewAPI(fast)
 	m.lifecycle.appendPluginInstance(fast)
 	require.Zero(t, m.lifecycle.fastScheduleInterval())
 	require.Nil(t, fast.ProcessStatus().NextRunSeconds)
 
-	require.NoError(t, fast.process.policy.Set(ProcessPolicy{Scheduled: true}))
+	require.NoError(t, fast.process.scheduledPermission.SetLocal(true))
 	require.Equal(t, time.Second, m.lifecycle.fastScheduleInterval())
 	require.NotNil(t, fast.ProcessStatus().NextRunSeconds)
 	require.Equal(t, 1, *fast.ProcessStatus().NextRunSeconds)
@@ -493,23 +506,20 @@ func TestProcessStatusIntervalSeconds(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
 	scheduled := &Instance{
 		Metadata: Metadata{Id: "sched", Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 60, Reason: "Sync"}},
-		process:  newProcessLifecycle("sched"),
+		process:  newProcessLifecycleWithDB("sched", db),
 	}
-	scheduled.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "sched", ProcessPolicy{Scheduled: false})
 	require.Equal(t, 60, scheduled.ProcessStatus().IntervalSeconds)
 
 	bg := &Instance{
 		Metadata: Metadata{Id: "bg", Lifecycle: &LifecycleDeclaration{Mode: LifecycleBackground, Reason: "Listen"}},
-		process:  newProcessLifecycle("bg"),
+		process:  newProcessLifecycleWithDB("bg", db),
 	}
-	bg.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "bg", ProcessPolicy{})
 	require.Equal(t, 0, bg.ProcessStatus().IntervalSeconds)
 
 	onDemand := &Instance{
 		Metadata: Metadata{Id: "od"},
-		process:  newProcessLifecycle("od"),
+		process:  newProcessLifecycleWithDB("od", db),
 	}
-	onDemand.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "od", ProcessPolicy{})
 	require.Equal(t, 0, onDemand.ProcessStatus().IntervalSeconds)
 }
 
@@ -545,9 +555,8 @@ func TestTrackProcessActivityWithReasonPinReasons(t *testing.T) {
 
 	inst := &Instance{
 		Metadata: Metadata{Id: "radio"},
-		process:  newProcessLifecycle("radio"),
+		process:  newProcessLifecycleWithDB("radio", db),
 	}
-	inst.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "radio", ProcessPolicy{})
 
 	releaseAudio := inst.TrackProcessActivityWithReason(ProcessPinPlayingAudio)
 	releaseWin := inst.TrackProcessActivityWithReason(ProcessPinOpenWindow)

@@ -124,7 +124,11 @@ func frequentVisibleMatches(b *column.Snapshot, flags []byte, visible []uint64) 
 				}
 			}
 		}
-		matches[term] = candidates
+		// Clone the map key because b.Name borrows b.NameBytes via unsafe.String
+		// and strings.ToLower returns lowercase ASCII inputs without copying.
+		// Retaining the borrowed key in frequentMatches would pin the entire
+		// unpublished NameBytes slice in Go heap after Store.Publish.
+		matches[strings.Clone(term)] = candidates
 		remainingBudget -= len(candidates)
 	}
 	return matches

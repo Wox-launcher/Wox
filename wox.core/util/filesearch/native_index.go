@@ -20,13 +20,15 @@ type nativeNameIndex interface {
 }
 
 type nativeIndexCallbacks struct {
-	ignore       FilenameIgnoreRules
-	availability func(string, bool)
-	status       func()
-	content      func(context.Context, []ContentHookNotification)
-	wantsContent func() bool
-	loadElapsed  func(context.Context, string) (int64, error)
-	saveElapsed  func(context.Context, string, int64) error
+	ignore             FilenameIgnoreRules
+	availability       func(string, bool)
+	status             func()
+	content            func(context.Context, []ContentHookNotification)
+	wantsContent       func() bool
+	contentScopes      func() ([]string, bool)
+	notificationScopes func(string) ([]string, bool)
+	loadElapsed        func(context.Context, string) (int64, error)
+	saveElapsed        func(context.Context, string, int64) error
 }
 
 // NativeVolumeRoots returns the volumes actually attached after ignore rules.
@@ -67,9 +69,10 @@ func (e *Engine) refreshNativeNameIndex(ctx context.Context) error {
 		}
 	}
 	callbacks := nativeIndexCallbacks{
-		status:       func() { e.notifyStatusChanged(util.NewTraceContext()) },
-		content:      e.notifyNativeContent,
-		wantsContent: func() bool { e.mu.RLock(); defer e.mu.RUnlock(); return e.contentHook != nil },
+		status:        func() { e.notifyStatusChanged(util.NewTraceContext()) },
+		content:       e.notifyNativeContent,
+		wantsContent:  func() bool { e.mu.RLock(); defer e.mu.RUnlock(); return e.contentHook != nil },
+		contentScopes: e.nativeContentScopes,
 	}
 	if e.policy != nil {
 		e.policy.mu.RLock()
@@ -88,6 +91,18 @@ func (e *Engine) refreshNativeNameIndex(ctx context.Context) error {
 	e.nativeIndex = index
 	e.mu.Unlock()
 	return nil
+}
+
+func (e *Engine) nativeContentScopes() ([]string, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.contentHook == nil {
+		return nil, true
+	}
+	if hook, ok := e.contentHook.(*ContentIndexHook); ok {
+		return hook.rootPaths(), true
+	}
+	return nil, false
 }
 
 // notifyNativeContent runs only after the directory mutation is visible. The

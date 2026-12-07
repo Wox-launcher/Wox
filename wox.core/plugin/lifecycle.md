@@ -96,7 +96,7 @@ To ensure sleeping plugins remain discoverable and routable with zero process wa
 
 - Plugins that do not declare `Lifecycle` simply default to **`on_demand`**: they start when needed and exit once idle (60 seconds by default, configurable on the Plugin Processes page).
 - On the first launch after upgrading, an ordered migration automatically grants `Background: true` (without showing a blocking startup popup) to installed Node.js/Python plugins without `Lifecycle` that use a `*` trigger (in their manifest or user-configured `TriggerKeywords`), appear in the user's active top-10 MRU list, or belong to the audited store list of background/long-running plugins. All other undeclared plugins start in `on_demand` mode.
-- Users can grant `Allow background operation` (and `Allow scheduled runs` for scheduled plugins) at any time from the dedicated `Process` section of `Settings > Plugins > Installed Plugins`.
+- Users can change `Background running` and, for plugins declaring a schedule, `Allow scheduled runs` from the `Process` section of `Settings > Plugins > Installed Plugins`. Cloud Sync carries each switch independently across devices for plugins included in sync.
 
 ## Resource Observability, Watchdog, and UI Integration
 

@@ -3,6 +3,7 @@ package launcher
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"time"
 
 	"wox/ui/launcher/decoration"
@@ -183,8 +184,8 @@ func (a *App) placeHolidayDecoration() error {
 	if workArea.IsEmpty() {
 		workArea, _ = launcherWorkAreaAt(owner.X+owner.Width/2, owner.Y, displays)
 	}
-	target := decorationBounds(owner, workArea, height)
-	if target.Height < 2 {
+	target := decorationBounds(owner, workArea, height, a.holidayDecorationOverlap())
+	if owner.Y-target.Y < 2 {
 		s.hide()
 		s.setLauncherEdge(decoration.LauncherEdge{})
 		return nil
@@ -219,13 +220,28 @@ func (s *holidayDecorationWindow) needsPlacement(target ui.Rect, ownerHeight flo
 	return target != s.bounds || display != s.display
 }
 
-// Restrict the decoration to the owner's logical work area. Its lower edge always
-// ends at the launcher edge even when only a sliver fits above it.
-func decorationBounds(owner ui.Rect, workArea screen.Rect, height float32) ui.Rect {
+// macOS system-material windows draw a 1pt bright rim along their top edge.
+// Extending the child snow window down by 1pt lets the snow bank cover that
+// rim seamlessly while keeping the transparent rounded corners intact.
+func (a *App) holidayDecorationOverlap() float32 {
+	if runtime.GOOS == "darwin" && !a.appearance.palette.AppWindowChrome {
+		return 1
+	}
+	return 0
+}
+
+// Restrict the decoration to the owner's logical work area. Its lower edge normally
+// ends at the launcher edge, or extends across the native 1pt macOS top rim when
+// requested, even when only a sliver of sky fits above the launcher.
+func decorationBounds(owner ui.Rect, workArea screen.Rect, height, overlap float32) ui.Rect {
 	if !workArea.IsEmpty() {
 		height = min(height, max(0, owner.Y-float32(workArea.Y)))
 	}
-	return ui.Rect{X: owner.X, Y: owner.Y - height, Width: owner.Width, Height: height}
+	if height <= 0 {
+		return ui.Rect{X: owner.X, Y: owner.Y, Width: owner.Width, Height: 0}
+	}
+	overlap = min(max(0, overlap), max(0, owner.Height))
+	return ui.Rect{X: owner.X, Y: owner.Y - height, Width: owner.Width, Height: height + overlap}
 }
 
 func (s *holidayDecorationWindow) hide() {

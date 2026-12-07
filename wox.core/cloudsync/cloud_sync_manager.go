@@ -883,14 +883,8 @@ records:
 			// Include the current item in the count so long installs still show movement.
 			m.setProgressFromRecord(progress.Operation, record, progress.Base+index+1, progress.Total)
 		}
-		if record.EntityType == EntityPluginSetting || record.EntityType == EntityInstalledPlugin {
-			pluginID := record.PluginID
-			if record.EntityType == EntityInstalledPlugin && pluginID == "" {
-				pluginID = record.Key
-			}
-			if _, blocked := disabled[pluginID]; blocked {
-				continue
-			}
+		if _, blocked := disabled[syncExclusionPluginID(record.EntityType, record.PluginID, record.Key)]; blocked {
+			continue
 		}
 		if !isSyncRecordForCurrentPlatform(record) || !m.shouldApplyHotkeyRecord(record) {
 			continue
@@ -926,8 +920,15 @@ records:
 			if !applied {
 				continue
 			}
-			appliedWoxSetting = true
-			themeSettingChanged = themeSettingChanged || willChangeCurrentTheme
+			if pluginID := PluginProcessSettingID(record.Key); pluginID != "" {
+				if notifier, ok := m.applier.(SyncedPluginProcessNotifier); ok {
+					notifier.RefreshSyncedPluginProcess(ctx, pluginID)
+				}
+				appliedPluginSetting = true
+			} else {
+				appliedWoxSetting = true
+				themeSettingChanged = themeSettingChanged || willChangeCurrentTheme
+			}
 		case EntityPluginSetting:
 			halt, applied := m.finishRemoteApply(ctx, &result, record, rawValue, restore, true, true, func() error {
 				return m.applier.ApplyPluginSetting(ctx, record.PluginID, record.Key, record.Op, rawValue)
@@ -1272,20 +1273,29 @@ func (m *CloudSyncManager) filterOplogsByDisabledPlugins(ctx context.Context, op
 	eligible := make([]database.Oplog, 0, len(oplogs))
 	var dropped []uint
 	for _, oplog := range oplogs {
-		if oplog.EntityType == EntityPluginSetting || oplog.EntityType == EntityInstalledPlugin {
-			pluginID := oplog.EntityID
-			if pluginID == "" {
-				pluginID = oplog.Key
-			}
-			if _, blocked := disabled[pluginID]; blocked {
-				dropped = append(dropped, oplog.ID)
-				continue
-			}
+		if _, blocked := disabled[syncExclusionPluginID(oplog.EntityType, oplog.EntityID, oplog.Key)]; blocked {
+			dropped = append(dropped, oplog.ID)
+			continue
 		}
 		eligible = append(eligible, oplog)
 	}
 
 	return eligible, dropped
+}
+
+// syncExclusionPluginID includes Core-owned process settings in per-plugin Cloud Sync exclusions.
+func syncExclusionPluginID(entityType string, pluginID string, key string) string {
+	switch entityType {
+	case EntityWoxSetting:
+		return strings.ToLower(PluginProcessSettingID(key))
+	case EntityInstalledPlugin, EntityPluginSetting:
+		if pluginID == "" {
+			pluginID = key
+		}
+		return strings.ToLower(pluginID)
+	default:
+		return ""
+	}
 }
 
 func (m *CloudSyncManager) disabledPluginSet(ctx context.Context) map[string]struct{} {
@@ -1303,7 +1313,7 @@ func (m *CloudSyncManager) disabledPluginSet(ctx context.Context) map[string]str
 		if pluginId == "" {
 			continue
 		}
-		disabled[pluginId] = struct{}{}
+		disabled[strings.ToLower(pluginId)] = struct{}{}
 	}
 
 	return disabled

@@ -175,6 +175,10 @@ func TestResolvePackageIconExtractsRelativeImages(t *testing.T) {
 	require.NoError(t, err)
 	_, err = wSvg.Write([]byte("<svg/>"))
 	require.NoError(t, err)
+	wWin, err := zw.Create(`images\win.png`)
+	require.NoError(t, err)
+	_, err = wWin.Write([]byte("WINPNGDATA"))
+	require.NoError(t, err)
 	require.NoError(t, zw.Close())
 	require.NoError(t, f.Close())
 
@@ -183,12 +187,50 @@ func TestResolvePackageIconExtractsRelativeImages(t *testing.T) {
 	require.Equal(t, common.WoxImageTypeBase64, pngImg.ImageType)
 	require.Contains(t, pngImg.ImageData, "data:image/png;base64,")
 
+	winPngImg := ResolvePackageIcon(pkgPath, "relative:images/win.png", fallback)
+	require.Equal(t, common.WoxImageTypeBase64, winPngImg.ImageType)
+	require.Contains(t, winPngImg.ImageData, "data:image/png;base64,")
+
 	svgImg := ResolvePackageIcon(pkgPath, "relative:images/app.svg", fallback)
 	require.Equal(t, common.WoxImageTypeSvg, svgImg.ImageType)
 	require.Equal(t, "<svg/>", svgImg.ImageData)
 
 	missingImg := ResolvePackageIcon(pkgPath, "relative:images/missing.png", fallback)
 	require.Equal(t, fallback, missingImg)
+}
+
+func TestResolveInstallReviewIconFallsBackToOldPlugin(t *testing.T) {
+	// Keep the process-wide crash log outside the disposable test directory on Windows.
+	util.GetLogger()
+	initSingleFileTestLocation(t)
+	pluginDir := t.TempDir()
+	imgDir := filepath.Join(pluginDir, "images")
+	require.NoError(t, os.MkdirAll(imgDir, 0755))
+	iconFile := filepath.Join(imgDir, "radio.png")
+	require.NoError(t, os.WriteFile(iconFile, []byte("PNGDATA"), 0644))
+
+	old := &Instance{
+		PluginDirectory: pluginDir,
+		Metadata: Metadata{
+			Id:   "radio-id",
+			Icon: "relative:images/radio.png",
+		},
+	}
+	resolved := resolveInstallReviewIcon(t.Context(), StorePluginManifest{Id: "radio-id"}, old, common.WoxImage{})
+	require.Equal(t, common.WoxImageTypeAbsolutePath, resolved.ImageType)
+	resolvedBytes, err := os.ReadFile(resolved.ImageData)
+	require.NoError(t, err)
+	require.Equal(t, []byte("PNGDATA"), resolvedBytes)
+
+	oldEmoji := &Instance{
+		Metadata: Metadata{
+			Id:   "emoji-id",
+			Icon: "emoji:📻",
+		},
+	}
+	resolvedEmoji := resolveInstallReviewIcon(t.Context(), StorePluginManifest{Id: "emoji-id"}, oldEmoji, common.WoxImage{})
+	require.Equal(t, common.WoxImageTypeEmoji, resolvedEmoji.ImageType)
+	require.Equal(t, "📻", resolvedEmoji.ImageData)
 }
 
 // Rejection happens before runtime startup or artifact promotion, including the sync restore entry point.
@@ -248,10 +290,10 @@ func TestResetLegacyBackgroundAfterWasmMigration(t *testing.T) {
 			Setting:  &setting.PluginSetting{Disabled: setting.NewPluginSettingValue(setting.NewPluginSettingStore(database.GetDB(), id), "disabled", false)},
 			process:  newProcessLifecycle(id),
 		}
-		require.NoError(t, inst.process.policy.Set(ProcessPolicy{Background: background}))
+		require.NoError(t, inst.process.backgroundPermission.SetLocal(background))
 		require.True(t, manager.lifecycle.appendPluginInstance(inst))
 		t.Cleanup(func() {
-			_ = inst.process.policy.DeleteLocal()
+			_ = inst.process.backgroundPermission.DeleteLocal()
 			manager.lifecycle.removePluginInstances(func(i *Instance) bool { return i == inst })
 		})
 		return inst

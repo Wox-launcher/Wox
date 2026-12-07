@@ -324,6 +324,17 @@ func (h *ContentIndexHook) reconcileScope(ctx context.Context, rootID, scopePath
 	}
 }
 
+func (h *ContentIndexHook) rootPaths() []string {
+	if h == nil || h.selection == nil {
+		return nil
+	}
+	paths := make([]string, 0, len(h.selection.roots))
+	for _, root := range h.selection.roots {
+		paths = append(paths, root.Path)
+	}
+	return paths
+}
+
 func (h *ContentIndexHook) done() <-chan struct{} {
 	if h == nil || h.ctx == nil {
 		return nil

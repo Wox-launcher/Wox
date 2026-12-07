@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"unsafe"
 
 	"wox/plugin/system/file_search/indexpolicy"
 	"wox/util/filesearch/column"
@@ -281,6 +282,43 @@ func TestNativeIgnorePathScopes(t *testing.T) {
 		root := filepath.VolumeName(tc.path) + "\\"
 		if got := filter.ignoredDirectory(root, tc.path); got != tc.ignored {
 			t.Errorf("%q: ignored = %t, want %t", tc.path, got, tc.ignored)
+		}
+	}
+}
+
+func TestFrequentVisibleMatchesDoesNotPinSnapshotNameBytes(t *testing.T) {
+	builder := column.NewBuilder("C:\\", 1)
+	add := func(id, parent uint64, name string, flags byte) {
+		if err := builder.Add(column.Record{ID: id, ParentID: parent, Name: name, Flags: flags}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(2, 1, "node_modules", column.Directory)
+	for n := uint64(0); n < 40; n++ {
+		id := 20 + n*2
+		add(id, 2, fmt.Sprint(n), column.Directory)
+		add(id+1, id, "node", 0)
+	}
+	add(200, 1, "node-app.txt", 0)
+
+	base, err := builder.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := indexpolicy.New()
+	p.SetIgnorePatterns([]string{"node_modules"})
+	filter := &nativeQueryVisibility{rules: p.FilenameMatcher()}
+	mask := filter.buildMask(base)
+	if len(mask.frequentMatches["node"]) == 0 {
+		t.Fatal("expected frequentMatches to include \"node\"")
+	}
+
+	nameStart := uintptr(unsafe.Pointer(unsafe.SliceData(base.NameBytes)))
+	nameEnd := nameStart + uintptr(len(base.NameBytes))
+	for key := range mask.frequentMatches {
+		ptr := uintptr(unsafe.Pointer(unsafe.StringData(key)))
+		if ptr >= nameStart && ptr < nameEnd {
+			t.Fatalf("map key %q aliases snapshot NameBytes (%#x in [%#x, %#x))", key, ptr, nameStart, nameEnd)
 		}
 	}
 }

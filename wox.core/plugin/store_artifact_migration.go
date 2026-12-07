@@ -54,7 +54,7 @@ func validateArtifactPath(path string) error {
 }
 
 // installStagedArtifact validates the complete replacement before unloading the live instance.
-func (s *Store) installStagedArtifact(ctx context.Context, old *Instance, manifest StorePluginManifest, kind PluginArtifactKind, localArchive string, progress InstallProgressCallback) error {
+func (s *Store) installStagedArtifact(ctx context.Context, old *Instance, manifest StorePluginManifest, kind PluginArtifactKind, localArchive string, progress InstallProgressCallback, resetBackground bool) error {
 	manager := GetPluginManager()
 	tx := artifactUpgrade{PluginID: manifest.Id}
 	if old != nil {
@@ -188,7 +188,10 @@ func (s *Store) installStagedArtifact(ctx context.Context, old *Instance, manife
 	if err != nil {
 		return err
 	}
-	resetLegacyBackgroundAfterWasmMigration(ctx, manager, old, manager.GetPluginInstanceById(manifest.Id))
+	// A synced install can arrive after the user's current process preferences.
+	if resetBackground {
+		resetLegacyBackgroundAfterWasmMigration(ctx, manager, old, manager.GetPluginInstanceById(manifest.Id))
+	}
 	report("plugin_install_progress_loaded")
 	report("plugin_install_progress_complete")
 	return nil

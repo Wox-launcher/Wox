@@ -10,7 +10,6 @@ import (
 
 	"wox/common"
 	"wox/database"
-	"wox/setting"
 	"wox/util"
 
 	"github.com/stretchr/testify/assert"
@@ -116,9 +115,8 @@ func TestAlarmPersistenceRestartWakesOnDemandPlugin(t *testing.T) {
 			},
 		},
 		Host:    &dedicatedHost{ProcessPool: pool, id: "timer-plugin"},
-		process: newProcessLifecycle("timer-plugin"),
+		process: newProcessLifecycleWithDB("timer-plugin", db),
 	}
-	inst.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "timer-plugin", ProcessPolicy{})
 	inst.API = NewAPI(inst)
 	m.lifecycle.appendPluginInstance(inst)
 
@@ -167,9 +165,8 @@ func TestRepeatingAlarmFiresOnceWhenMissedAndEphemeralClearsOnDeactivate(t *test
 	inst := &Instance{
 		Metadata: Metadata{Id: "rep-plugin", Name: common.I18nString("Rep"), Runtime: string(PLUGIN_RUNTIME_WASM)},
 		Host:     &dedicatedHost{ProcessPool: pool, id: "rep-plugin"},
-		process:  newProcessLifecycle("rep-plugin"),
+		process:  newProcessLifecycleWithDB("rep-plugin", db),
 	}
-	inst.process.policy = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "rep-plugin", ProcessPolicy{})
 	inst.API = NewAPI(inst)
 	m.lifecycle.appendPluginInstance(inst)
 

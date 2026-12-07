@@ -9,12 +9,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"wox/cloudsync"
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
 	"wox/network"
+	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/processmemory"
+
+	"gorm.io/gorm"
 )
 
 type ProcessState string
@@ -347,8 +352,11 @@ func (i *Instance) ProcessStatus() *ProcessSnapshot {
 	}
 	p := i.process
 	s := ProcessSnapshot{
-		State:        ProcessSleeping,
-		Policy:       p.policy.Get(),
+		State: ProcessSleeping,
+		Policy: ProcessPolicy{
+			Background: i.backgroundAllowed(),
+			Scheduled:  processPermissionAllowed(p.scheduledPermission),
+		},
 		PID:          hostPID(i.Host),
 		PeakBytes:    p.peakMemoryBytes.Load(),
 		HostActivity: i.HostActivityStats(),
@@ -470,7 +478,7 @@ const (
 	PermissionOnDemand   ProcessPermission = "on_demand"
 )
 
-// SetProcessPermission writes Core-owned local policy before applying any runtime change.
+// SetProcessPermission saves the user preference before changing the runtime.
 func (m *Manager) SetProcessPermission(ctx context.Context, id string, key ProcessPermission, allow bool) error {
 	i := m.GetPluginInstanceById(id)
 	if i == nil || i.process == nil {
@@ -482,26 +490,89 @@ func (m *Manager) SetProcessPermission(ctx context.Context, id string, key Proce
 	p := i.process
 	p.transition.Lock()
 	defer p.transition.Unlock()
-	policy := p.policy.Get()
 	if l.GetPluginInstanceById(id) != i {
 		return fmt.Errorf("plugin replaced: %s", id)
 	}
+	if p.policyDB == nil {
+		return fmt.Errorf("plugin process settings are unavailable")
+	}
 	wasBackground := i.backgroundAllowed()
+	var err error
 	switch key {
 	case PermissionBackground:
-		policy.Background = allow
-		policy.ReviewPending = false
+		err = p.backgroundPermission.Set(allow)
 	case PermissionScheduled:
-		policy.Scheduled = allow
-		policy.ReviewPending = false
+		err = p.scheduledPermission.Set(allow)
 	case PermissionOnDemand:
-		policy = ProcessPolicy{}
+		err = p.clearProcessPermissions(false)
 	default:
 		return fmt.Errorf("unknown process permission")
 	}
-	if err := p.policy.Set(policy); err != nil {
+	if err != nil {
 		return err
 	}
+	return l.applyProcessPermission(ctx, i, key, allow, wasBackground)
+}
+
+// clearProcessPermissions commits both switches and their oplogs before publishing either change.
+func (p *processLifecycle) clearProcessPermissions(uninstalling bool) error {
+	return cloudsync.WithLocalSyncMutation(func() error {
+		err := p.policyDB.Transaction(func(tx *gorm.DB) error {
+			store := setting.NewWoxSettingStore(tx)
+			for _, key := range []string{p.backgroundPermission.Key(), p.scheduledPermission.Key()} {
+				if uninstalling {
+					if err := store.DeleteWithSync(key, true); err != nil {
+						return err
+					}
+				} else if err := store.SetWithSync(key, false, true); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err == nil {
+			p.backgroundPermission.Invalidate()
+			p.scheduledPermission.Invalidate()
+		}
+		return err
+	})
+}
+
+// RefreshSyncedProcessPermissions reads the committed settings after Cloud Sync releases its lock.
+func (m *Manager) RefreshSyncedProcessPermissions(ctx context.Context, id string) {
+	i := m.GetPluginInstanceById(id)
+	if i == nil || i.process == nil || i.process.policyDB == nil {
+		return
+	}
+	l := &m.lifecycle
+	l.offlineLifecycle.RLock()
+	defer l.offlineLifecycle.RUnlock()
+	p := i.process
+	p.transition.Lock()
+	defer p.transition.Unlock()
+	if l.GetPluginInstanceById(id) != i {
+		return
+	}
+	wasBackground := i.backgroundAllowed()
+	wasScheduled := processPermissionAllowed(p.scheduledPermission)
+	p.backgroundPermission.Invalidate()
+	p.scheduledPermission.Invalidate()
+	background := i.backgroundAllowed()
+	scheduled := processPermissionAllowed(p.scheduledPermission)
+	var err error
+	if scheduled != wasScheduled {
+		err = l.applyProcessPermission(ctx, i, PermissionScheduled, scheduled, wasBackground)
+	} else if background != wasBackground {
+		err = l.applyProcessPermission(ctx, i, PermissionBackground, background, wasBackground)
+	}
+	if err != nil {
+		util.GetLogger().Warn(ctx, "failed to apply synced plugin process permission: "+diagnostic.ErrorKind(err))
+	}
+}
+
+// applyProcessPermission resets the process or schedule after a saved permission changes.
+func (l *pluginLifecycle) applyProcessPermission(ctx context.Context, i *Instance, key ProcessPermission, allow bool, wasBackground bool) error {
+	p := i.process
 	p.manualStop.Store(false)
 	p.suspended.Store(false)
 	p.mu.Lock()

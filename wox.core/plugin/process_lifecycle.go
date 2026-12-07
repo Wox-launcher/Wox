@@ -9,12 +9,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"wox/cloudsync"
 	"wox/database"
 	"wox/network"
 	"wox/setting"
 	"wox/util"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 var errWildcardDisabled = errors.New("wildcard query disabled")
@@ -48,12 +50,10 @@ type LifecycleDeclaration struct {
 	Handler         string
 }
 
-// ProcessPolicy is stored in Core's local settings namespace, outside plugin-writable settings.
+// ProcessPolicy reports Core-owned lifecycle permissions.
 type ProcessPolicy struct {
 	Background bool
 	Scheduled  bool
-	// ReviewPending marks installed plugins that should appear in the one-time upgrade prompt.
-	ReviewPending bool
 }
 
 type activePinCounts struct {
@@ -115,7 +115,9 @@ type processLifecycle struct {
 	implementation                 atomic.Pointer[Plugin]
 	sample                         atomic.Pointer[processSample]
 	starting, scheduled, suspended atomic.Bool
-	policy                         *setting.WoxSettingValue[ProcessPolicy]
+	policyDB                       *gorm.DB
+	backgroundPermission           *setting.WoxSettingValue[bool]
+	scheduledPermission            *setting.WoxSettingValue[bool]
 	runtimeTriggers                *setting.WoxSettingValue[[]RegisterTriggerKeywordOption]
 	transition                     sync.Mutex
 	leases                         *util.HashMap[string, string]
@@ -141,16 +143,24 @@ type processLifecycle struct {
 }
 
 func newProcessLifecycle(id string) *processLifecycle {
-	db := database.GetDB()
-	var runtimeTriggers *setting.WoxSettingValue[[]RegisterTriggerKeywordOption]
+	return newProcessLifecycleWithDB(id, database.GetDB())
+}
+
+// newProcessLifecycleWithDB binds process preferences to the Core settings store.
+func newProcessLifecycleWithDB(id string, db *gorm.DB) *processLifecycle {
+	p := &processLifecycle{policyDB: db, leases: util.NewHashMap[string, string](), idleSince: time.Now()}
 	if db != nil {
-		runtimeTriggers = setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), setting.PluginRuntimeTriggerKeywordsPrefix+strings.ToLower(id), []RegisterTriggerKeywordOption(nil))
+		store := setting.NewWoxSettingStore(db)
+		id = strings.ToLower(id)
+		p.backgroundPermission = setting.NewWoxSettingValue(store, cloudsync.PluginBackgroundSettingPrefix+id, false)
+		p.scheduledPermission = setting.NewWoxSettingValue(store, cloudsync.PluginScheduledSettingPrefix+id, false)
+		p.runtimeTriggers = setting.NewLocalWoxSettingValue(store, setting.PluginRuntimeTriggerKeywordsPrefix+id, []RegisterTriggerKeywordOption(nil))
 	}
-	return &processLifecycle{
-		policy:          setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), setting.PluginProcessPolicyPrefix+strings.ToLower(id), ProcessPolicy{}),
-		runtimeTriggers: runtimeTriggers,
-		leases:          util.NewHashMap[string, string](), idleSince: time.Now(),
-	}
+	return p
+}
+
+func processPermissionAllowed(value *setting.WoxSettingValue[bool]) bool {
+	return value != nil && value.Get()
 }
 
 func (i *Instance) backgroundAllowed() bool {
@@ -158,7 +168,7 @@ func (i *Instance) backgroundAllowed() bool {
 		return true
 	}
 	// Plugins without a lifecycle declaration are on-demand until the user grants background operation.
-	return i.process.policy.Get().Background
+	return processPermissionAllowed(i.process.backgroundPermission)
 }
 
 // TrackProcessActivity pauses idle expiry until the last outstanding operation returns.
@@ -384,7 +394,7 @@ func (i *Instance) recordBackgroundFailure(ctx context.Context, now time.Time) {
 func (l *pluginLifecycle) triggerScheduledLocked(ctx context.Context, i *Instance, now time.Time) bool {
 	p := i.process
 	d := i.Metadata.Lifecycle
-	if d == nil || d.Mode != LifecycleScheduled || !p.policy.Get().Scheduled {
+	if d == nil || d.Mode != LifecycleScheduled || !processPermissionAllowed(p.scheduledPermission) {
 		return false
 	}
 	p.mu.Lock()
@@ -551,7 +561,7 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 	p := i.process
 	l.offlineLifecycle.RLock()
 	p.transition.Lock()
-	if network.IsOffline() || l.stopping.Load() || !p.policy.Get().Scheduled || p.manualStop.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
+	if network.IsOffline() || l.stopping.Load() || !processPermissionAllowed(p.scheduledPermission) || p.manualStop.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
 		p.runningSchedule = false
 		p.scheduled.Store(false)
 		p.transition.Unlock()

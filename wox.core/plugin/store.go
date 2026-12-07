@@ -15,7 +15,6 @@ import (
 	"time"
 	"wox/cloudsync"
 	"wox/common"
-	"wox/common/icons"
 	"wox/database"
 	"wox/i18n"
 	"wox/network"
@@ -540,7 +539,7 @@ func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginMan
 		}
 	}
 
-	if err := s.installStagedArtifact(ctx, installedPlugin, manifest, kind, "", progressCallback); err != nil {
+	if err := s.installStagedArtifact(ctx, installedPlugin, manifest, kind, "", progressCallback, syncInstall); err != nil {
 		return err
 	}
 
@@ -596,7 +595,7 @@ func (s *Store) AutoUpgrade(ctx context.Context, manifest StorePluginManifest) e
 	if err := ensureStorePluginRuntimeReady(ctx, manifest); err != nil {
 		return fmt.Errorf("failed to prepare %s runtime for plugin %s(%s): %w", manifest.Runtime, manifest.GetName(ctx), manifest.Version, err)
 	}
-	if err := s.installStagedArtifact(ctx, installedPlugin, manifest, kind, "", nil); err != nil {
+	if err := s.installStagedArtifact(ctx, installedPlugin, manifest, kind, "", nil, true); err != nil {
 		return err
 	}
 
@@ -689,7 +688,7 @@ func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath strin
 
 	effective := pluginMetadata.effectivePermissions()
 	manifest := StorePluginManifest{Id: pluginMetadata.Id, Name: pluginMetadata.GetName(ctx), Version: pluginMetadata.Version, Runtime: ConvertToRuntime(pluginMetadata.Runtime), Permissions: &effective}
-	icon := ResolvePackageIcon(filePath, pluginMetadata.Icon, icons.Get(icons.SettingsPlugins))
+	icon := ResolvePackageIcon(filePath, pluginMetadata.Icon, common.WoxImage{})
 	if err := s.lockReviewedInstall(ctx, manifest, icon, true); err != nil {
 		return err
 	}
@@ -700,7 +699,7 @@ func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath strin
 	}
 
 	old := GetPluginManager().GetPluginInstanceById(pluginMetadata.Id)
-	if err := s.installStagedArtifact(ctx, old, manifest, PluginArtifactPackage, filePath, progressCallback); err != nil {
+	if err := s.installStagedArtifact(ctx, old, manifest, PluginArtifactPackage, filePath, progressCallback, true); err != nil {
 		return err
 	}
 	reloadSettingPlugins(ctx)
@@ -730,6 +729,11 @@ func (s *Store) uninstallWithProgress(ctx context.Context, plugin *Instance, ski
 	defer s.installMu.Unlock()
 	if err := s.uninstallLocked(ctx, plugin, skipCleanSetting, false, progressCallback); err != nil {
 		return err
+	}
+	if syncInstall && plugin.process != nil && plugin.process.policyDB != nil {
+		if err := plugin.process.clearProcessPermissions(true); err != nil {
+			return err
+		}
 	}
 	if syncInstall && !plugin.IsSystemPlugin && !plugin.IsDevPlugin {
 		s.logInstalledPluginDelete(ctx, plugin.Metadata.Id)
@@ -867,9 +871,6 @@ func (s *Store) uninstallLocked(ctx context.Context, plugin *Instance, skipClean
 		GetPluginManager().UnloadPlugin(ctx, plugin)
 	}
 	if !preserveCache && plugin.process != nil {
-		if err := plugin.process.policy.DeleteLocal(); err != nil {
-			return err
-		}
 		if plugin.process.runtimeTriggers != nil {
 			if err := plugin.process.runtimeTriggers.DeleteLocal(); err != nil {
 				return err

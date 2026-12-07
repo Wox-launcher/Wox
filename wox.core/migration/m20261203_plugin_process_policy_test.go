@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"wox/cloudsync"
 	"wox/database"
-	"wox/setting"
 
 	"github.com/stretchr/testify/require"
 )
@@ -43,7 +43,8 @@ func TestPluginProcessPolicyMigrationTargetsBackgroundPlugins(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(singleFileDir, "single.js"), []byte("// {\"Id\":\"single-js\",\"Name\":\"Single\",\"Version\":\"1.0.0\",\"MinWoxVersion\":\"2.4.2\",\"Description\":\"d\",\"Author\":\"a\",\"Icon\":\"emoji:x\",\"Runtime\":\"nodejs\",\"TriggerKeywords\":[\"s\"]}\n"), 0o600))
 
 	require.NoError(t, db.Create(&database.PluginSetting{PluginID: "user-wildcard", Key: "TriggerKeywords", Value: `["uw","*"]`}).Error)
-	require.NoError(t, db.Create(&database.WoxSetting{Key: setting.PluginProcessPolicyPrefix + "kept", Value: `{"Background":false}`}).Error)
+	prefix := cloudsync.PluginBackgroundSettingPrefix
+	require.NoError(t, db.Create(&database.WoxSetting{Key: prefix + "kept", Value: "false"}).Error)
 	require.NoError(t, db.Create(&database.MRURecord{Hash: "h1", PluginID: "mru-active", Title: "Active", UseCount: 3, LastUsed: 100}).Error)
 	require.NoError(t, db.Create(&database.MRURecord{Hash: "h2", PluginID: "mru-low-count", Title: "Low", UseCount: 2, LastUsed: 100}).Error)
 	require.NoError(t, db.Create(&database.MRURecord{Hash: "h3", PluginID: "mru-wasm", Title: "Wasm", UseCount: 5, LastUsed: 100}).Error)
@@ -53,26 +54,17 @@ func TestPluginProcessPolicyMigrationTargetsBackgroundPlugins(t *testing.T) {
 	}
 
 	var rows []database.WoxSetting
-	require.NoError(t, db.Where("key LIKE ?", setting.PluginProcessPolicyPrefix+"%").Find(&rows).Error)
+	require.NoError(t, db.Where("key LIKE ?", prefix+"%").Find(&rows).Error)
 	got := map[string]string{}
 	for _, row := range rows {
 		got[row.Key] = row.Value
 	}
-	bg := `{"Background":true,"Scheduled":false,"ReviewPending":false}`
-	require.JSONEq(t, bg, got[setting.PluginProcessPolicyPrefix+"wildcard-plugin"])
-	require.JSONEq(t, bg, got[setting.PluginProcessPolicyPrefix+"user-wildcard"])
-	require.JSONEq(t, bg, got[setting.PluginProcessPolicyPrefix+"mru-active"])
-	require.JSONEq(t, bg, got[setting.PluginProcessPolicyPrefix+"407fdbba-bdab-4bc1-aa09-b46e811155a6"])
-	require.JSONEq(t, bg, got[setting.PluginProcessPolicyPrefix+"b7e2c4a1-8f3d-4e91-9c6a-2d5b1a0e8f47"])
-	require.Equal(t, `{"Background":false}`, got[setting.PluginProcessPolicyPrefix+"kept"])
-	require.NotContains(t, got, setting.PluginProcessPolicyPrefix+"ordinary-node")
-	require.NotContains(t, got, setting.PluginProcessPolicyPrefix+"ordinary-py")
-	require.NotContains(t, got, setting.PluginProcessPolicyPrefix+"mru-low-count")
-	require.NotContains(t, got, setting.PluginProcessPolicyPrefix+"mru-wasm")
-	require.NotContains(t, got, setting.PluginProcessPolicyPrefix+"single-js")
-	require.NotContains(t, got, setting.PluginProcessPolicyPrefix+"declared-wildcard")
-	require.NotContains(t, got, setting.PluginProcessPolicyPrefix+"go-plugin")
-	require.NotContains(t, got, setting.PluginProcessPolicyPrefix+"2bc0acfb-88c9-49d1-9acf-7d93ab315a53")
-	require.NotContains(t, got, setting.PluginProcessPolicyPrefix+"dup-plugin")
-	require.Len(t, got, 6)
+	require.Equal(t, map[string]string{
+		prefix + "kept":                                 "false",
+		prefix + "wildcard-plugin":                      "true",
+		prefix + "user-wildcard":                        "true",
+		prefix + "mru-active":                           "true",
+		prefix + "407fdbba-bdab-4bc1-aa09-b46e811155a6": "true",
+		prefix + "b7e2c4a1-8f3d-4e91-9c6a-2d5b1a0e8f47": "true",
+	}, got)
 }

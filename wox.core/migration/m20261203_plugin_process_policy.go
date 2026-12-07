@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"wox/cloudsync"
 	"wox/database"
 	"wox/plugin"
 	"wox/setting"
@@ -64,10 +65,6 @@ func (*pluginProcessPolicyMigration) Up(ctx context.Context, tx *gorm.DB) error 
 
 // migrateLegacyBackgroundPlugins takes directories as parameters so tests can use fixtures.
 func migrateLegacyBackgroundPlugins(ctx context.Context, tx *gorm.DB, pluginDirectory, singleFileDirectory string) error {
-	value, err := json.Marshal(plugin.ProcessPolicy{Background: true})
-	if err != nil {
-		return err
-	}
 	userWildcardIDs, err := loadUserWildcardPluginIDs(tx)
 	if err != nil {
 		return err
@@ -77,8 +74,8 @@ func migrateLegacyBackgroundPlugins(ctx context.Context, tx *gorm.DB, pluginDire
 		return err
 	}
 	for _, id := range legacyBackgroundPluginIDs(ctx, pluginDirectory, singleFileDirectory, userWildcardIDs, activeMRUIDs) {
-		row := database.WoxSetting{Key: setting.PluginProcessPolicyPrefix + id, Value: string(value)}
-		// An existing policy is user data and must survive reruns.
+		row := database.WoxSetting{Key: cloudsync.PluginBackgroundSettingPrefix + id, Value: "true"}
+		// The missing-key snapshot can publish this default without overriding a cloud choice.
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 			return err
 		}

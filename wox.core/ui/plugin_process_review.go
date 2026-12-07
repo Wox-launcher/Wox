@@ -10,6 +10,7 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	"wox/ui/pluginwindow"
+	"wox/ui/woxview"
 
 	"github.com/google/uuid"
 )
@@ -25,17 +26,23 @@ type reviewNode struct {
 func reviewIcon(icon common.WoxImage) reviewNode {
 	style := map[string]any{"width": 28, "height": 28}
 	props := map[string]any{"style": style}
-	switch icon.ImageType {
-	case common.WoxImageTypeAbsolutePath, common.WoxImageTypeBase64, common.WoxImageTypeSvg:
-		if icon.ImageData != "" {
-			props["source"] = map[string]string{"imageType": icon.ImageType, "imageData": icon.ImageData}
-			return reviewNode{Type: "image", Props: props}
+	defaultIcon := icons.Get(icons.SettingsPlugins)
+	isDefaultIcon := icon.ImageType == defaultIcon.ImageType && icon.ImageData == defaultIcon.ImageData
+	if !isDefaultIcon {
+		switch icon.ImageType {
+		case common.WoxImageTypeAbsolutePath, common.WoxImageTypeBase64, common.WoxImageTypeSvg:
+			if icon.ImageData != "" {
+				props["source"] = map[string]string{"imageType": icon.ImageType, "imageData": icon.ImageData}
+				return reviewNode{Type: "image", Props: props}
+			}
+		case common.WoxImageTypeEmoji:
+			style["fontSize"], style["textAlign"] = 22, "center"
+			return reviewNode{Type: "text", Props: map[string]any{"text": icon.ImageData, "style": style}}
 		}
-	case common.WoxImageTypeEmoji:
-		style["fontSize"], style["textAlign"] = 22, "center"
-		return reviewNode{Type: "text", Props: map[string]any{"text": icon.ImageData, "style": style}}
 	}
+	// icons.SettingsPlugins is authored with white strokes (#fff), so tint it to match the active theme.
 	props["icon"] = icons.SettingsPlugins
+	props["iconColorMode"] = string(woxview.IconColorTint)
 	return reviewNode{Type: "image", Props: props}
 }
 

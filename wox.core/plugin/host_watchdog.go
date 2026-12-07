@@ -111,7 +111,7 @@ func (l *pluginLifecycle) fastScheduleInterval() time.Duration {
 		if d == nil || d.Mode != LifecycleScheduled || d.IntervalSeconds < 1 || time.Duration(d.IntervalSeconds)*time.Second >= hostWatchdogCheckInterval {
 			continue
 		}
-		if !i.process.policy.Get().Scheduled {
+		if !processPermissionAllowed(i.process.scheduledPermission) {
 			continue
 		}
 		interval := time.Duration(d.IntervalSeconds) * time.Second

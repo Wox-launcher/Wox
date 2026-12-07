@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"wox/database"
-	"wox/setting"
-	"wox/util"
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
@@ -106,10 +104,7 @@ func TestHostActivityAttributionSurvivesIdleExit(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
-	lifecycle := &processLifecycle{
-		policy: setting.NewLocalWoxSettingValue(setting.NewWoxSettingStore(db), "wasm-attr-test", ProcessPolicy{}),
-		leases: util.NewHashMap[string, string](),
-	}
+	lifecycle := newProcessLifecycleWithDB("wasm-attr-test", db)
 	i := &Instance{
 		Metadata: Metadata{Id: "wasm-attr-test"},
 		process:  lifecycle,

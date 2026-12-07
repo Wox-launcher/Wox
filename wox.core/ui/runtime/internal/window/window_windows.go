@@ -36,33 +36,35 @@ const (
 	windowTextInputMessage = win.WM_APP + 2
 	runtimeCallMessage     = win.WM_APP + 3
 	// Fatal renderer failures destroy the HWND without invoking a user close policy.
-	windowForceCloseMessage = win.WM_APP + 4
-	windowBlurGuardDuration = 300 * time.Millisecond
+	windowForceCloseMessage     = win.WM_APP + 4
+	windowAnimationFrameMessage = win.WM_APP + 5
+	windowBlurGuardDuration     = 300 * time.Millisecond
 	// Keep the renderer warm for quick launcher toggles before accepting the measured cold-show penalty.
 	windowsRendererTrimDelay = 30 * time.Second
 	// A quick hide/show toggle keeps icon textures, shaped text, and D2D's glyph caches warm. Matching the
 	// launcher's own 10s idle image trim keeps hidden memory unchanged once the window stays hidden.
-	windowsRendererCacheClearDelay = 10 * time.Second
-	windowsForegroundRestoreDelay1 = 30 * time.Millisecond
-	windowsForegroundRestoreDelay2 = 200 * time.Millisecond
-	wsExNoRedirectionBitmap        = 0x00200000
-	errorClassAlreadyExists        = syscall.Errno(1410)
-	wmIMEStartComposition          = 0x010D
-	wmIMEEndComposition            = 0x010E
-	wmIMEComposition               = 0x010F
-	wmIMEChar                      = 0x0286
-	wmGetObject                    = 0x003D
-	gcsCompositionString           = 0x0008
-	gcsResultString                = 0x0800
-	cfsCandidatePosition           = 0x0040
-	unicodeNoCharacter             = 0xFFFF
-	wmMouseHorizontalWheel         = 0x020E
-	pointerScrollLine              = 40
-	windowsMouseActivateNoActivate = 3
-	dwmwaUseImmersiveDark          = 20
-	dwmwaWindowCorner              = 33
-	dwmwaSystemBackdrop            = 38
-	dwmWindowCornerRound           = 2
+	windowsRendererCacheClearDelay   = 10 * time.Second
+	windowsForegroundRestoreDelay1   = 30 * time.Millisecond
+	windowsForegroundRestoreDelay2   = 200 * time.Millisecond
+	wsExNoRedirectionBitmap          = 0x00200000
+	errorClassAlreadyExists          = syscall.Errno(1410)
+	wmIMEStartComposition            = 0x010D
+	wmIMEEndComposition              = 0x010E
+	wmIMEComposition                 = 0x010F
+	wmIMEChar                        = 0x0286
+	wmGetObject                      = 0x003D
+	gcsCompositionString             = 0x0008
+	gcsResultString                  = 0x0800
+	cfsCandidatePosition             = 0x0040
+	unicodeNoCharacter               = 0xFFFF
+	wmMouseHorizontalWheel           = 0x020E
+	pointerScrollLine                = 40
+	windowsMouseActivateNoActivate   = 3
+	dwmwaUseImmersiveDark            = 20
+	dwmwaWindowCorner                = 33
+	dwmwaVisibleFrameBorderThickness = 37
+	dwmwaSystemBackdrop              = 38
+	dwmWindowCornerRound             = 2
 	// DWM_SYSTEMBACKDROP_TYPE starts with AUTO=0 and NONE=1; keep these material values aligned with the Windows SDK.
 	dwmSystemBackdropNone    = 1
 	dwmSystemBackdropMica    = 2
@@ -103,6 +105,7 @@ var (
 	immGetCompositionString              = syscall.NewLazyDLL("imm32.dll").NewProc("ImmGetCompositionStringW")
 	immSetCandidateWindow                = syscall.NewLazyDLL("imm32.dll").NewProc("ImmSetCandidateWindow")
 	dwmSetWindowAttribute                = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
+	dwmGetWindowAttribute                = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute")
 	dwmExtendFrameIntoClientArea         = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmExtendFrameIntoClientArea")
 	setWindowCompositionAttribute        = syscall.NewLazyDLL("user32.dll").NewProc("SetWindowCompositionAttribute")
 	registerWindowMessageW               = syscall.NewLazyDLL("user32.dll").NewProc("RegisterWindowMessageW")
@@ -301,8 +304,10 @@ type platformWindow struct {
 	pointerScreen         Point
 	pointerScreenKnown    bool
 	damageHistory         bufferDamageHistory
+	zeroSized             bool
 	animationFramePending bool
 	animationVsyncRunning bool
+	animationTickPosted   bool
 	// animationVsyncEpoch retires a wait loop that is still blocked inside DwmFlush when
 	// stopAnimationFrames runs, so a replacement goroutine cannot coexist with it.
 	animationVsyncEpoch uint64
@@ -785,6 +790,7 @@ func (w *platformWindow) stopAnimationFrames() error {
 	w.mu.Lock()
 	w.animationFramePending = false
 	w.animationVsyncRunning = false
+	w.animationTickPosted = false
 	w.animationVsyncEpoch++
 	w.mu.Unlock()
 	return nil
@@ -795,7 +801,10 @@ func (w *platformWindow) stopAnimationFrames() error {
 func (w *platformWindow) runWindowsAnimationVsync(hwnd win.HWND, epoch uint64) {
 	for {
 		if dwmFlush.Find() == nil {
-			_, _, _ = dwmFlush.Call()
+			result, _, _ := dwmFlush.Call()
+			if int32(result) < 0 {
+				time.Sleep(16 * time.Millisecond)
+			}
 		} else {
 			time.Sleep(16 * time.Millisecond)
 		}
@@ -809,16 +818,54 @@ func (w *platformWindow) runWindowsAnimationVsync(hwnd win.HWND, epoch uint64) {
 		if w.hwnd != hwnd {
 			w.animationFramePending = false
 			w.animationVsyncRunning = false
+			w.animationTickPosted = false
 			w.mu.Unlock()
 			return
 		}
-		pending := w.animationFramePending
-		w.animationFramePending = false
+		if !w.animationFramePending && !w.animationTickPosted {
+			w.animationVsyncRunning = false
+			w.mu.Unlock()
+			return
+		}
+		postTick := w.animationFramePending && !w.animationTickPosted
+		if postTick {
+			w.animationTickPosted = true
+		}
 		w.mu.Unlock()
-		if pending {
-			_ = w.invalidate()
+		if postTick {
+			if win.PostMessage(hwnd, windowAnimationFrameMessage, uintptr(epoch), 0) == 0 {
+				w.mu.Lock()
+				if w.animationVsyncEpoch == epoch {
+					w.animationTickPosted = false
+				}
+				w.mu.Unlock()
+			}
 		}
 	}
+}
+
+// Consuming animationFramePending on the UI thread after checking visibility and non-empty
+// client area prevents Win32 from silently dropping InvalidateRect during showNative (before
+// ShowWindow) or while clipped to zero height.
+func (w *platformWindow) handleAnimationFrameTick(hwnd win.HWND, epoch uint64) {
+	w.mu.Lock()
+	if w.animationVsyncEpoch != epoch {
+		w.mu.Unlock()
+		return
+	}
+	w.animationTickPosted = false
+	if !w.animationFramePending || !w.focus.visible || w.hwnd != hwnd {
+		w.mu.Unlock()
+		return
+	}
+	var client win.RECT
+	if !win.IsWindowVisible(hwnd) || win.IsIconic(hwnd) || !win.GetClientRect(hwnd, &client) || client.Right <= client.Left || client.Bottom <= client.Top {
+		w.mu.Unlock()
+		return
+	}
+	w.animationFramePending = false
+	w.mu.Unlock()
+	win.InvalidateRect(hwnd, nil, false)
 }
 
 // setTextInputState stores logical editor geometry for the next native IME interaction.
@@ -1414,6 +1461,9 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 	case windowCommandMessage:
 		window.drainCommands()
 		return 0
+	case windowAnimationFrameMessage:
+		window.handleAnimationFrameTick(hwnd, uint64(wParam))
+		return 0
 	case windowTextInputMessage:
 		if window.inputComposing {
 			window.updateIMECandidatePosition(hwnd)
@@ -1441,7 +1491,9 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 			window.damageHistory.reset()
 			width := int(win.LOWORD(uint32(lParam)))
 			height := int(win.HIWORD(uint32(lParam)))
-			prepared := window.renderer.width == width && window.renderer.height == height
+			wasZeroSized := window.zeroSized
+			window.zeroSized = width == 0 || height == 0
+			prepared := !wasZeroSized && window.renderer.width == width && window.renderer.height == height
 			err := window.renderer.resize(width, height)
 			if isRecoverableRendererError(err) {
 				err = window.recoverWindowsRenderer(err)
@@ -2451,7 +2503,9 @@ func (w *platformWindow) showNative() (FocusEpoch, error) {
 		w.focus.active = false
 	}
 	w.focus.epoch++
+	w.mu.Lock()
 	w.focus.visible = true
+	w.mu.Unlock()
 	w.focus.activationConfirmed = false
 	w.focus.blurGuardUntil = time.Now().Add(windowBlurGuardDuration)
 
@@ -2542,7 +2596,9 @@ func (w *platformWindow) hideNative() {
 	previous := w.focus.previousForeground
 	w.stopForegroundRestoreTimers()
 	w.stopActivationConfirmTimers()
+	w.mu.Lock()
 	w.focus.visible = false
+	w.mu.Unlock()
 	w.focus.activationConfirmed = false
 	w.focus.restorePreviousOnHide = false
 	w.focus.previousForeground = 0
@@ -2933,6 +2989,7 @@ func (w *platformWindow) destroyNativeResources() {
 		w.renderer = nil
 	}
 	w.destroyWindowIcons()
+	_ = w.stopAnimationFrames()
 
 	w.mu.Lock()
 	w.hwnd = 0

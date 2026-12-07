@@ -8,7 +8,6 @@ import (
 	"io"
 	"mime"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"wox/common"
@@ -134,7 +133,7 @@ func ResolvePackageIcon(filePath string, iconStr string, fallback common.WoxImag
 	if err != nil {
 		return fallback
 	}
-	ext := strings.ToLower(filepath.Ext(icon.ImageData))
+	ext := strings.ToLower(path.Ext(strings.ReplaceAll(icon.ImageData, "\\", "/")))
 	if ext == ".svg" {
 		return common.NewWoxImageSvg(string(iconBytes))
 	}
@@ -152,9 +151,13 @@ func readZipEntryLimited(filePath string, target string, maxBytes int64) ([]byte
 	}
 	defer reader.Close()
 
-	targetPath := strings.TrimPrefix(path.Clean(target), "/")
+	// Packages built on Windows may store backslash entry names (images\icon.png) while plugin.json uses forward slashes.
+	normalizeZipPath := func(p string) string {
+		return strings.TrimPrefix(path.Clean(strings.ReplaceAll(p, "\\", "/")), "/")
+	}
+	targetPath := normalizeZipPath(target)
 	for _, file := range reader.File {
-		if strings.TrimPrefix(path.Clean(file.Name), "/") != targetPath {
+		if normalizeZipPath(file.Name) != targetPath {
 			continue
 		}
 		rc, openErr := file.Open()

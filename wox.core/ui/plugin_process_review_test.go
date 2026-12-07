@@ -73,11 +73,13 @@ func TestProcessReviewDocument(t *testing.T) {
 
 // The upgrade prompt starts with every plugin unchecked and offers bulk selection.
 func TestProcessReviewMigrationDocument(t *testing.T) {
+	customSvg := common.NewWoxImageSvg("<svg viewBox='0 0 24 24'><circle cx='12' cy='12' r='10'/></svg>")
 	items := []plugin.ProcessReviewItem{
-		{Name: "First", Icon: icons.Get(icons.SettingsPlugins), Permission: plugin.PermissionBackground, Kind: plugin.ProcessReviewMigration},
+		{Name: "First", Icon: customSvg, Permission: plugin.PermissionBackground, Kind: plugin.ProcessReviewMigration},
 		{Name: "Second", Icon: common.NewWoxImageEmoji("📰"), Permission: plugin.PermissionBackground, Kind: plugin.ProcessReviewMigration},
+		{Name: "FallbackExplicit", Icon: icons.Get(icons.SettingsPlugins), Permission: plugin.PermissionBackground, Kind: plugin.ProcessReviewMigration},
 	}
-	for n := 0; n < 24; n++ {
+	for n := 0; n < 23; n++ {
 		items = append(items, plugin.ProcessReviewItem{Name: "Plugin", Permission: plugin.PermissionBackground, Kind: plugin.ProcessReviewMigration})
 	}
 	tr := func(key string) string { return strings.TrimPrefix(key, "ui_") }
@@ -98,6 +100,12 @@ func TestProcessReviewMigrationDocument(t *testing.T) {
 	list := tree.Root.Children[1].Children[1]
 	require.Equal(t, items[0].Icon.ImageData, list.Children[0].Children[0].Props.(*woxview.ImageProps).Source.ImageData)
 	require.Equal(t, "📰", list.Children[1].Children[0].Props.(*woxview.TextProps).Text)
+	for _, rowIdx := range []int{2, 3} {
+		imgProps := list.Children[rowIdx].Children[0].Props.(*woxview.ImageProps)
+		require.Nil(t, imgProps.Source)
+		require.Equal(t, icons.SettingsPlugins, imgProps.Icon)
+		require.Equal(t, woxview.IconColorTint, imgProps.IconColorMode)
+	}
 
 	view := woxview.NewView()
 	view.SetTree(tree)
