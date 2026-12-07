@@ -4,6 +4,11 @@ version = "0.1.2"
 edition = "2021"
 description = "Rust SDK for Wox WebAssembly (WASM) sandboxed plugins"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/Wox-launcher/Wox"
+keywords = ["wox", "plugin", "wasm", "launcher"]
+categories = ["wasm", "api-bindings"]
+include = ["src/**", "Cargo.toml", "README.md"]
 
 [workspace]
 members = [
