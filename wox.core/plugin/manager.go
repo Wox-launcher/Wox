@@ -41,6 +41,7 @@ var logger *util.Log
 
 const (
 	previewDataMaxSize          = 1024
+	remotePreviewTextMaxRunes   = 2000
 	globalQueryPluginScoreLimit = 200
 	// rankAboveUsageScore sits above action history. Query pins are a separate display tier.
 	rankAboveUsageScore int64 = 50000
@@ -1345,6 +1346,9 @@ func (m *Manager) NotifyDragOut(ctx context.Context, pluginId string, event Drag
 
 // shouldWrapRemotePreview keeps previews that need their concrete type on the initial UI response inline.
 func shouldWrapRemotePreview(preview WoxPreview) bool {
+	if preview.Load != nil {
+		return true
+	}
 	if preview.IsEmpty() || len(preview.PreviewData) <= previewDataMaxSize {
 		return false
 	}
@@ -1356,18 +1360,26 @@ func shouldWrapRemotePreview(preview WoxPreview) bool {
 	}
 }
 
+// previewForUI keeps the callback in Core and gives the launcher a scoped lookup path.
+func previewForUI(preview WoxPreview, sessionID, queryID, resultID string) WoxPreview {
+	if !shouldWrapRemotePreview(preview) {
+		return preview
+	}
+	remote := WoxPreview{
+		PreviewType:   WoxPreviewTypeRemote,
+		PreviewData:   fmt.Sprintf("/preview?sessionId=%s&queryId=%s&id=%s", sessionID, queryID, resultID),
+		DefaultHidden: preview.DefaultHidden,
+	}
+	if preview.Load != nil && preview.PreviewType == WoxPreviewTypeText {
+		remote.FallbackText = util.EllipsisMiddle(preview.PreviewData, remotePreviewTextMaxRunes)
+		remote.PreviewTags = preview.PreviewTags
+	}
+	return remote
+}
+
 func (m *Manager) buildResultUI(resultCache *QueryResultCache, queryId string) QueryResultUI {
 	uiResult := resultCache.Result
-	// Core-owned interactive previews must keep their concrete preview type in the
-	// result payload. If they were wrapped as remote previews, UI could not
-	// choose the dedicated fullscreen/editing surface before loading the preview.
-	if shouldWrapRemotePreview(uiResult.Preview) {
-		uiResult.Preview = WoxPreview{
-			PreviewType:   WoxPreviewTypeRemote,
-			PreviewData:   fmt.Sprintf("/preview?sessionId=%s&queryId=%s&id=%s", resultCache.Query.SessionId, queryId, uiResult.Id),
-			DefaultHidden: uiResult.Preview.DefaultHidden,
-		}
-	}
+	uiResult.Preview = previewForUI(uiResult.Preview, resultCache.Query.SessionId, queryId, uiResult.Id)
 	resultUI := uiResult.ToUI()
 	resultUI.QueryId = queryId
 	return resultUI
@@ -2258,10 +2270,21 @@ func (m *Manager) GetResultPreview(ctx context.Context, sessionId string, queryI
 		return WoxPreview{}, fmt.Errorf("result cache not found for result id (get preview): %s", resultId)
 	}
 
-	// if preview text is too long, ellipsis it, otherwise UI maybe freeze when render
-	preview := resultCache.Result.Preview
+	snapshot := resultCache.previewSnapshot.Load()
+	if snapshot == nil {
+		return WoxPreview{}, fmt.Errorf("preview unavailable for result id: %s", resultId)
+	}
+	preview := *snapshot
+	preview.PreviewTags = slices.Clone(preview.PreviewTags)
+	if load := preview.Load; load != nil {
+		preview.Load = nil
+		ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, resultCache.Query.SessionId), resultCache.Query.Id)
+		load(ctx, &preview)
+	}
+
+	// Bound long text before passing it to the renderer.
 	if preview.PreviewType == WoxPreviewTypeText {
-		preview.PreviewData = util.EllipsisMiddle(preview.PreviewData, 2000)
+		preview.PreviewData = util.EllipsisMiddle(preview.PreviewData, remotePreviewTextMaxRunes)
 		// translate preview data if preview type is text
 		preview.PreviewData = m.translatePlugin(ctx, resultCache.PluginInstance, preview.PreviewData)
 	}

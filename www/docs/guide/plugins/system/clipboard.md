@@ -22,7 +22,7 @@ cb fav invoice
 
 Press `Enter` to run the configured primary action: copy the item back to the clipboard or paste it into the active app, including images and emoji.
 
-Copied links show the site favicon on the result row, using the same local cache as Bookmarks and URL.
+When a copied link is selected and its preview pane is visible, Wox shows the copied text while it loads the page title, description, and image. Turn off **Website previews** in the Clipboard plugin settings to keep the original text and skip page and site icon requests.
 
 ## Actions
 

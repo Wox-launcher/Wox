@@ -60,6 +60,11 @@ type WoxPreviewTag struct {
 type WoxPreview struct {
 	PreviewType WoxPreviewType
 	PreviewData string
+	// Load lets a built-in result resolve its preview when the launcher shows it.
+	// The callback receives a copy with its fallback content and query-scoped context.
+	Load func(context.Context, *WoxPreview) `json:"-"`
+	// FallbackText is displayed while a remote preview is loading or unavailable.
+	FallbackText string `json:",omitempty"`
 	// WoxViewID identifies one interactive document across in-place updates.
 	WoxViewID      string                                     `json:",omitempty"`
 	OnWoxViewEvent func(context.Context, WoxViewPreviewEvent) `json:"-"`

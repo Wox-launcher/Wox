@@ -63,25 +63,21 @@ func TestConvertTextRecordUsesCachedFavicon(t *testing.T) {
 	}
 }
 
-func TestCollectMissingLinkFaviconURLsIsOncePerHostAndSkipsCache(t *testing.T) {
+func TestVisibleLinkFaviconSkipsCachedAndPreviouslyAttemptedHosts(t *testing.T) {
 	initClipboardFaviconCache(t)
 	cached := "https://github.com/Wox-launcher/Wox"
 	writeClipboardWebsiteIconCache(t, cached)
+	var requested []string
+	previous := prefetchClipboardWebsiteIcons
+	t.Cleanup(func() { prefetchClipboardWebsiteIcons = previous })
+	prefetchClipboardWebsiteIcons = func(_ context.Context, urls []string) { requested = append(requested, urls...) }
+	c := &ClipboardPlugin{faviconFetchAttempted: util.NewHashMap[string, bool]()}
 	missing := "https://example.com/path"
-	clipboardPlugin := &ClipboardPlugin{faviconFetchAttempted: util.NewHashMap[string, bool]()}
-
-	records := []ClipboardRecord{
-		{Type: string(clipboard.ClipboardTypeText), Content: cached},
-		{Type: string(clipboard.ClipboardTypeText), Content: missing},
-		{Type: string(clipboard.ClipboardTypeText), Content: "https://example.com/other"},
-		{Type: string(clipboard.ClipboardTypeText), Content: "plain text"},
+	for _, link := range []string{cached, missing, "https://example.com/other"} {
+		c.fetchMissingLinkFavicon(context.Background(), link)
 	}
-	got := clipboardPlugin.collectMissingLinkFaviconURLs(context.Background(), records)
-	if len(got) != 1 || got[0] != missing {
-		t.Fatalf("first collect = %v, want [%q]", got, missing)
-	}
-	if again := clipboardPlugin.collectMissingLinkFaviconURLs(context.Background(), records); len(again) != 0 {
-		t.Fatalf("second collect = %v, want none after the session attempt", again)
+	if len(requested) != 1 || requested[0] != missing {
+		t.Fatalf("icon requests = %v, want [%s]", requested, missing)
 	}
 }
 

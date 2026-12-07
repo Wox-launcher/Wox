@@ -176,6 +176,39 @@ func TestRemotePreviewKeepsDefaultHidden(t *testing.T) {
 	assert.True(t, result.Preview.DefaultHidden)
 }
 
+// The launcher gets fallback text immediately. Only resolving its own row runs the loader.
+func TestDeferredPreviewLoadsWithinResultScope(t *testing.T) {
+	ctx := context.Background()
+	query := Query{Id: "query", SessionId: "session"}
+	var calls int
+	result := QueryResult{Id: "link", Preview: WoxPreview{
+		PreviewType: WoxPreviewTypeText, PreviewData: "original URL",
+		Load: func(ctx context.Context, preview *WoxPreview) {
+			calls++
+			assert.Equal(t, query.Id, util.GetContextQueryId(ctx))
+			assert.Equal(t, query.SessionId, util.GetContextSessionId(ctx))
+			preview.PreviewType, preview.PreviewData = WoxPreviewTypeMarkdown, "page title"
+		},
+	}}
+	manager, instance := newTestManagerWithCachedResult(query, result)
+	manager.resultStore.storeResult(ctx, instance, query, QueryLayout{}, result, "", aliasMatchNone)
+	cache, _ := manager.resultStore.findInSession(query.SessionId, query.Id, result.Id)
+	remote := manager.buildResultUI(cache, query.Id).Preview
+	assert.Equal(t, WoxPreviewTypeRemote, remote.PreviewType)
+	assert.Equal(t, result.Preview.PreviewData, remote.FallbackText)
+	assert.False(t, remote.DefaultHidden)
+	assert.Nil(t, remote.Load)
+	_, err := manager.GetResultPreview(ctx, "other", query.Id, result.Id)
+	require.Error(t, err)
+	require.Zero(t, calls)
+	loaded, err := manager.GetResultPreview(ctx, query.SessionId, query.Id, result.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, WoxPreviewTypeMarkdown, loaded.PreviewType)
+	assert.Equal(t, "page title", loaded.PreviewData)
+	assert.Nil(t, loaded.Load)
+}
+
 func TestLargeChatAndTerminalPreviewsBypassRemoteWrapping(t *testing.T) {
 	previewData := strings.Repeat("x", previewDataMaxSize+1)
 	for _, previewType := range []string{WoxPreviewTypeChat, WoxPreviewTypeTerminal} {

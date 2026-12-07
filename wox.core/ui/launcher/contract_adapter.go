@@ -1017,7 +1017,7 @@ func fromCorePreview(preview plugin.WoxPreview) queryPreview {
 		tags[index] = previewTag{Label: tag.Label, Tooltip: tag.Tooltip}
 	}
 	return queryPreview{
-		PreviewType: preview.PreviewType, PreviewData: preview.PreviewData, WoxViewID: preview.WoxViewID, PreviewOverlayData: preview.PreviewOverlayData, DefaultHidden: preview.DefaultHidden,
+		PreviewType: preview.PreviewType, PreviewData: preview.PreviewData, WoxViewID: preview.WoxViewID, PreviewOverlayData: preview.PreviewOverlayData, DefaultHidden: preview.DefaultHidden, FallbackText: preview.FallbackText,
 		PreviewTags: tags, PreviewProperties: cloneStringMap(preview.PreviewProperties), ScrollPosition: preview.ScrollPosition,
 	}
 }

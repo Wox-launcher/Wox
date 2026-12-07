@@ -198,15 +198,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	var originalPreview = result.Preview
 	previewWrapStart := util.GetSystemTimestamp()
 	previewWrapTimingStart := time.Now()
-	// Core-owned interactive previews intentionally bypass remote wrapping so the UI
-	// can detect the type before deciding whether grid previews are allowed.
-	if shouldWrapRemotePreview(result.Preview) {
-		result.Preview = WoxPreview{
-			PreviewType:   WoxPreviewTypeRemote,
-			PreviewData:   fmt.Sprintf("/preview?sessionId=%s&queryId=%s&id=%s", query.SessionId, query.Id, result.Id),
-			DefaultHidden: originalPreview.DefaultHidden,
-		}
-	}
+	result.Preview = previewForUI(result.Preview, query.SessionId, query.Id, result.Id)
 	PreviewWrapCost := util.GetSystemTimestamp() - previewWrapStart
 	PreviewWrapCostUs := time.Since(previewWrapTimingStart).Microseconds()
 	PreviewRemoteCost := util.GetSystemTimestamp() - previewRemoteStart

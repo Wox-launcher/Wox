@@ -253,6 +253,7 @@ func appendUIReceivedTails(results []queryResult, elapsed int64) {
 type queryPreview struct {
 	// woxViewTree carries validation work across the UI handoff; it is never wire data.
 	woxViewTree        *woxview.Tree
+	FallbackText       string            `json:"FallbackText,omitempty"`
 	DefaultHidden      bool              `json:"DefaultHidden"`
 	PreviewType        string            `json:"PreviewType"`
 	PreviewData        string            `json:"PreviewData"`
