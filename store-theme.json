@@ -647,5 +647,37 @@
         "theme_description": "整个 Wox 窗口就是一只立在桌面上的等距盒子：深色正面板装全部内容，上面是一块浅色顶面，右边是一块深蓝侧面，下面有一道软阴影。"
       }
     }
+  },
+  {
+    "Id": "ebdcd554-a3ef-42a7-9892-0bd1c396d212",
+    "Name": "i18n:theme_name",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#150A26",
+      "Query": "#150A26",
+      "Selected": "#C77DFF",
+      "Indicator": "#C77DFF"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.AlienSpaceship",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.AlienSpaceship/releases/latest/download/alien-spaceship.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.AlienSpaceship/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-12-07 20:52:05",
+    "DateUpdated": "2026-12-07 20:52:05",
+    "I18n": {
+      "en_US": {
+        "theme_name": "Alien Spaceship",
+        "theme_description": "Deep-space night in cosmic violet: a UFO hovers over the top-left corner, its glow pooled on the frame below; a little alien stands in the action menu's bottom-right corner."
+      },
+      "zh_CN": {
+        "theme_name": "外星飞船",
+        "theme_description": "深空之夜，星紫：左上角一艘飞碟悬停在窗口上方，下方框沿上落着一团光晕；操作菜单右下角站着一只小外星人。"
+      }
+    }
   }
 ]
