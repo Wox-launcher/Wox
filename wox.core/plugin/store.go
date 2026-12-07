@@ -151,9 +151,20 @@ func ensureStorePluginRuntimeReady(ctx context.Context, manifest StorePluginMani
 var storeInstance *Store
 var storeOnce sync.Once
 
+var (
+	// ErrAutoUpgradeUnsupportedRuntime indicates the plugin or update is not a sandboxed WASM plugin.
+	ErrAutoUpgradeUnsupportedRuntime = errors.New("auto upgrade only supports sandboxed WASM plugins")
+	// ErrAutoUpgradeRequiresPermissionReview indicates the update requests new permissions and needs manual confirmation.
+	ErrAutoUpgradeRequiresPermissionReview = errors.New("auto upgrade skipped: plugin requires permission review")
+	// ErrAutoUpgradeSkipped indicates the plugin is not eligible for auto-upgrade (missing, disabled, dev, system, or up to date).
+	ErrAutoUpgradeSkipped = errors.New("auto upgrade skipped")
+)
+
 type Store struct {
 	pluginManifests       []StorePluginManifest
 	lastManifestSignature string // to avoid notifying UI reload if no changes
+	manifestListenersMu   sync.Mutex
+	manifestListeners     []func(ctx context.Context)
 
 	// installMu serializes install and uninstall operations so that concurrent
 	// invocations (e.g. the user quickly installs two plugins in a row) cannot
@@ -203,6 +214,16 @@ func (s *Store) Start(ctx context.Context) {
 	})
 }
 
+// OnManifestsUpdated registers a callback invoked whenever store manifests change.
+func (s *Store) OnManifestsUpdated(callback func(ctx context.Context)) {
+	if callback == nil {
+		return
+	}
+	s.manifestListenersMu.Lock()
+	s.manifestListeners = append(s.manifestListeners, callback)
+	s.manifestListenersMu.Unlock()
+}
+
 func (s *Store) setPluginManifests(ctx context.Context, manifests []StorePluginManifest) {
 	s.pluginManifests = manifests
 
@@ -213,6 +234,15 @@ func (s *Store) setPluginManifests(ctx context.Context, manifests []StorePluginM
 	s.lastManifestSignature = signature
 
 	reloadSettingPlugins(ctx)
+	if len(manifests) == 0 {
+		return
+	}
+	s.manifestListenersMu.Lock()
+	listeners := append([]func(ctx context.Context){}, s.manifestListeners...)
+	s.manifestListenersMu.Unlock()
+	for _, listener := range listeners {
+		listener(ctx)
+	}
 }
 
 func (s *Store) buildManifestSignature(manifests []StorePluginManifest) string {
@@ -519,6 +549,58 @@ func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginMan
 		s.logInstalledPluginUpsert(ctx, manifest)
 		util.Go(ctx, "review installed plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
 	}
+	return nil
+}
+
+// AutoUpgrade silently upgrades an enabled sandboxed WASM plugin when the update
+// requests no new permissions. It never prompts interactively, skips process
+// permission review popups, and avoids writing duplicate cloud-sync oplogs.
+func (s *Store) AutoUpgrade(ctx context.Context, manifest StorePluginManifest) error {
+	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+		return err
+	}
+	if network.IsOffline() {
+		return network.ErrOffline
+	}
+	if ConvertToRuntime(string(manifest.Runtime)) != PLUGIN_RUNTIME_WASM {
+		return ErrAutoUpgradeUnsupportedRuntime
+	}
+	if err := ensureWoxVersionSupported(manifest.GetName(ctx), manifest.MinWoxVersion); err != nil {
+		return err
+	}
+	if err := ValidateStorePluginManifest(manifest); err != nil {
+		return err
+	}
+	kind, classifyErr := ClassifyPluginArtifact(manifest.Runtime, manifest.DownloadUrl)
+	if classifyErr != nil {
+		return classifyErr
+	}
+
+	s.installMu.Lock()
+	defer s.installMu.Unlock()
+
+	installedPlugin := GetPluginManager().GetPluginInstanceById(manifest.Id)
+	if installedPlugin == nil || installedPlugin.IsSystemPlugin || installedPlugin.IsDevPlugin || pluginInstanceDisabled(installedPlugin) {
+		return ErrAutoUpgradeSkipped
+	}
+	if !installedPlugin.IsSandboxed() {
+		return ErrAutoUpgradeUnsupportedRuntime
+	}
+	if !IsVersionUpgradable(installedPlugin.Metadata.Version, manifest.Version) {
+		return ErrAutoUpgradeSkipped
+	}
+	if requiresAutoUpgradePermissionReview(installedPlugin, manifest) {
+		return ErrAutoUpgradeRequiresPermissionReview
+	}
+
+	if err := ensureStorePluginRuntimeReady(ctx, manifest); err != nil {
+		return fmt.Errorf("failed to prepare %s runtime for plugin %s(%s): %w", manifest.Runtime, manifest.GetName(ctx), manifest.Version, err)
+	}
+	if err := s.installStagedArtifact(ctx, installedPlugin, manifest, kind, "", nil); err != nil {
+		return err
+	}
+
+	reloadSettingPlugins(ctx)
 	return nil
 }
 

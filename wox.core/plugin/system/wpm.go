@@ -29,8 +29,10 @@ import (
 
 var wpmIcon = icons.Get(icons.PluginWPM)
 var localPluginDirectoriesKey = "local_plugin_directories"
+var autoUpgradePluginsKey = "auto_upgrade_plugins"
 
 const (
+	wpmPluginID                            = "e2c5f005-6c73-43c8-bc53-ab04def265b2"
 	wpmRecentlyInstalledContextKey         = "wpm_recently_installed"
 	wpmInstallOutcomeContextKey            = "wpm_install_outcome"
 	wpmStoreSortRefinementKey              = "wpm_store_sort"
@@ -59,6 +61,7 @@ type WPMPlugin struct {
 	localPluginDirectories []string
 	localPlugins           []localPlugin
 	reloadPluginTimers     *util.HashMap[string, *time.Timer]
+	autoUpgrader           *wpmAutoUpgrader
 }
 
 type localPlugin struct {
@@ -80,7 +83,7 @@ func (w *WPMPlugin) GetMetadata() plugin.Metadata {
 		{Id: "operation", Kind: common.QueryElementArgument, Suggestions: []string{"create", "install", "uninstall", "update"}},
 	}}
 	return plugin.Metadata{
-		Id:            "e2c5f005-6c73-43c8-bc53-ab04def265b2",
+		Id:            wpmPluginID,
 		Name:          "i18n:plugin_wpm_plugin_name",
 		Author:        "Wox Launcher",
 		Website:       plugin.SystemPluginGuideBaseURL + "/guide/plugins/system/wpm.html",
@@ -155,6 +158,15 @@ func (w *WPMPlugin) GetMetadata() plugin.Metadata {
 		},
 		SettingDefinitions: definition.PluginSettingDefinitions{
 			{
+				Type: definition.PluginSettingDefinitionTypeCheckBox,
+				Value: &definition.PluginSettingValueCheckBox{
+					Key:          autoUpgradePluginsKey,
+					Label:        "i18n:plugin_wpm_auto_upgrade_plugins",
+					Tooltip:      "i18n:plugin_wpm_auto_upgrade_plugins_tooltip",
+					DefaultValue: "false",
+				},
+			},
+			{
 				Type:               definition.PluginSettingDefinitionTypeTable,
 				IsPlatformSpecific: true,
 				Value: &definition.PluginSettingValueTable{
@@ -188,12 +200,30 @@ func (w *WPMPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	}
 
 	w.reloadAllDevPlugins(ctx)
+	w.autoUpgrader = w.newAutoUpgrader()
 	w.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, value string) {
-		if key != localPluginDirectoriesKey {
-			return
+		switch key {
+		case localPluginDirectoriesKey:
+			w.applyLocalPluginDirectories(callbackCtx, value)
+		case autoUpgradePluginsKey:
+			if value == "true" {
+				w.autoUpgrader.ResetAttempted()
+				w.autoUpgrader.Trigger(callbackCtx, false)
+			} else {
+				w.autoUpgrader.CancelPending()
+			}
 		}
-		w.applyLocalPluginDirectories(callbackCtx, value)
 	})
+
+	plugin.GetStoreManager().OnManifestsUpdated(func(callbackCtx context.Context) {
+		w.autoUpgrader.Trigger(callbackCtx, true)
+	})
+	plugin.GetPluginManager().OnAllSessionsHidden(func(callbackCtx context.Context) {
+		w.autoUpgrader.OnAllSessionsHidden(callbackCtx)
+	})
+	if w.api.GetSetting(ctx, autoUpgradePluginsKey) == "true" && len(plugin.GetStoreManager().Search(ctx, "")) > 0 {
+		w.autoUpgrader.Trigger(ctx, true)
+	}
 
 	util.Go(ctx, "reload dev plugins in dist", func() {
 		// must delay reload, because host env is not ready when system plugin init

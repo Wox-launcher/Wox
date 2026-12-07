@@ -97,6 +97,9 @@ type Manager struct {
 	doctorToolbarCheckMu       sync.Mutex
 	doctorToolbarCheckRevision atomic.Uint64
 
+	hiddenListenersMu sync.Mutex
+	hiddenListeners   []func(ctx context.Context)
+
 	systemActionOnce        sync.Once
 	pinInQueryActionFn      func(context.Context, ActionContext)
 	unpinInQueryActionFn    func(context.Context, ActionContext)

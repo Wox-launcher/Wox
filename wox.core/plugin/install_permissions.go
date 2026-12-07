@@ -174,6 +174,20 @@ func readZipEntryLimited(filePath string, target string, maxBytes int64) ([]byte
 	return nil, fmt.Errorf("file %s not found in archive", targetPath)
 }
 
+// requiresAutoUpgradePermissionReview reports whether a sandboxed WASM update
+// requests any new permission compared to the currently installed WASM instance.
+func requiresAutoUpgradePermissionReview(old *Instance, manifest StorePluginManifest) bool {
+	if old == nil || !old.IsSandboxed() || ConvertToRuntime(string(manifest.Runtime)) != PLUGIN_RUNTIME_WASM {
+		return true
+	}
+	previous := old.Metadata.effectivePermissions()
+	var next MetadataPermissions
+	if manifest.Permissions != nil {
+		next = *manifest.Permissions
+	}
+	return !addedPermissions(previous, next).empty()
+}
+
 // lockReviewedInstall leaves the installed version live during user review, then verifies its identity
 // under the transaction lock so approval cannot accidentally apply to a different upgrade.
 func (s *Store) lockReviewedInstall(ctx context.Context, manifest StorePluginManifest, icon common.WoxImage, requireReview bool) error {

@@ -24,6 +24,22 @@ func (m *Manager) ClearSessionState(ctx context.Context, sessionId string) {
 	logger.Info(ctx, fmt.Sprintf("cleared plugin session state: %s", sessionId))
 }
 
+// HasAnyVisibleSession reports whether any primary or secondary UI session is visible.
+func (m *Manager) HasAnyVisibleSession() bool {
+	ui := m.GetUI()
+	return ui != nil && ui.HasAnyVisibleSession()
+}
+
+// OnAllSessionsHidden registers a callback invoked when a session hides and no visible sessions remain.
+func (m *Manager) OnAllSessionsHidden(callback func(ctx context.Context)) {
+	if callback == nil {
+		return
+	}
+	m.hiddenListenersMu.Lock()
+	m.hiddenListeners = append(m.hiddenListeners, callback)
+	m.hiddenListenersMu.Unlock()
+}
+
 // TrimHiddenSessionQueryCache retains the newest query without ending the plugin session.
 func (m *Manager) TrimHiddenSessionQueryCache(ctx context.Context, sessionId string) {
 	var latest string
@@ -33,6 +49,15 @@ func (m *Manager) TrimHiddenSessionQueryCache(ctx context.Context, sessionId str
 	keepQueryId, dropped := m.resultStore.trimHidden(sessionId, latest)
 	if dropped > 0 {
 		util.GetLogger().Info(ctx, fmt.Sprintf("trimmed hidden session query cache: session=%s kept=%s dropped=%d", sessionId, keepQueryId, dropped))
+	}
+	if m.HasAnyVisibleSession() {
+		return
+	}
+	m.hiddenListenersMu.Lock()
+	listeners := append([]func(ctx context.Context){}, m.hiddenListeners...)
+	m.hiddenListenersMu.Unlock()
+	for _, listener := range listeners {
+		listener(ctx)
 	}
 }
 
