@@ -74,7 +74,21 @@ func TestScreenshotCompletionNotifications(t *testing.T) {
 		{
 			name:   "capture failed",
 			result: common.CaptureScreenshotResult{Status: common.CaptureScreenshotStatusFailed, ErrorMessage: "capture failed"},
+			want:   []string{"capture failed"},
+		},
+		{
+			name: "capture request failed", err: errors.New("capture unavailable"),
+			want: []string{"capture unavailable"},
+		},
+		{
+			name:   "capture failed without details",
+			result: common.CaptureScreenshotResult{Status: common.CaptureScreenshotStatusFailed},
 			want:   []string{"i18n:plugin_screenshot_capture_failed"},
+		},
+		{
+			name:   "capture permission denied",
+			result: common.CaptureScreenshotResult{Status: common.CaptureScreenshotStatusFailed, ErrorCode: "permission_denied", ErrorMessage: "native error"},
+			want:   []string{"i18n:plugin_screenshot_permission_denied"},
 		},
 		{
 			name:   "file output",
