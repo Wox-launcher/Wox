@@ -2,7 +2,6 @@ package launcher
 
 import (
 	"context"
-	"strings"
 
 	"wox/common/icons"
 	woxplugin "wox/plugin"
@@ -24,11 +23,16 @@ func runtimeIconSource(runtime string) woxImage {
 	if icon, ok := woxplugin.HostRuntimeIcon(context.Background(), runtime); ok {
 		return fromCoreImage(icon)
 	}
-	name := strings.ToLower(runtime)
-	if name != "python" && name != "nodejs" {
-		name = "script"
+	name := icons.RuntimeScript
+	switch woxplugin.ConvertToRuntime(runtime) {
+	case woxplugin.PLUGIN_RUNTIME_PYTHON:
+		name = icons.RuntimePython
+	case woxplugin.PLUGIN_RUNTIME_NODEJS:
+		name = icons.RuntimeNodejs
+	case woxplugin.PLUGIN_RUNTIME_WASM:
+		name = icons.RuntimeWasm
 	}
-	return fromCoreImage(icons.Get("runtime." + name))
+	return fromCoreImage(icons.Get(name))
 }
 
 func pluginMetadataIconSource(kind string) woxImage {

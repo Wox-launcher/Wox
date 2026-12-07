@@ -288,6 +288,9 @@ static void unwind_darwin_drawing_state(WoxDarwinRenderer *renderer) {
 }
 
 static NSInteger wox_open_window_count = 0;
+// Short-lived UI tasks keep AppKit running across gaps between native windows.
+static BOOL wox_task_owned_loop;
+static BOOL wox_application_did_finish_launching;
 static NSInteger wox_unpinned_application_window_count = 0;
 static const CGFloat wox_window_corner_radius = 14.0;
 static CGFloat desktop_top(void);
@@ -634,8 +637,11 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
 
 @interface WoxApplicationDelegate : NSObject <NSApplicationDelegate> {
   uintptr_t _context;
+  int32_t _startup_status;
 }
 - (instancetype)initWithContext:(uintptr_t)context;
+- (BOOL)startRuntime;
+- (int32_t)startupStatus;
 @end
 
 @implementation WoxApplicationDelegate
@@ -645,6 +651,25 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
     _context = context;
   }
   return self;
+}
+
+- (BOOL)startRuntime {
+  _startup_status = woxGoDarwinStart(_context);
+  return _startup_status == 0 && (wox_open_window_count > 0 || wox_task_owned_loop);
+}
+
+- (int32_t)startupStatus {
+  return _startup_status;
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+  (void)notification;
+  wox_application_did_finish_launching = YES;
+  // AppKit delivers the initial openURLs event during launch. Go must see it
+  // before it can hand off to an existing instance or start a supervised child.
+  if (![self startRuntime]) {
+    wox_darwin_stop_run_loop();
+  }
 }
 
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
@@ -2718,9 +2743,6 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 }
 @end
 
-// Short-lived UI tasks keep AppKit running across gaps between native windows.
-static BOOL wox_task_owned_loop;
-
 static void stop_darwin_application(void) {
   [NSApp stop:nil];
   NSEvent *wake_event = [NSEvent otherEventWithType:NSApplicationDefined
@@ -2753,39 +2775,30 @@ int32_t wox_darwin_run(uintptr_t context, int32_t task_owned) {
     [application setActivationPolicy:NSApplicationActivationPolicyAccessory];
     WoxApplicationDelegate *application_delegate = [[WoxApplicationDelegate alloc] initWithContext:context];
     [application setDelegate:application_delegate];
-    [application finishLaunching];
-    if (woxGoDarwinStart(context) != 0) {
-      wox_task_owned_loop = NO;
-      [application setDelegate:nil];
-      [application_delegate release];
-      return -1;
+    // AppKit only posts its launch notification once, even if a later task restarts the loop.
+    if (!wox_application_did_finish_launching || [application_delegate startRuntime]) {
+      CFRunLoopObserverRef main_observer = CFRunLoopObserverCreate(
+          kCFAllocatorDefault,
+          kCFRunLoopAfterWaiting | kCFRunLoopBeforeTimers | kCFRunLoopBeforeWaiting,
+          true,
+          0,
+          wox_darwin_main_runloop_observer,
+          NULL);
+      if (main_observer != NULL) {
+        CFRunLoopAddObserver(CFRunLoopGetMain(), main_observer, kCFRunLoopCommonModes);
+      }
+      [application run];
+      if (main_observer != NULL) {
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), main_observer, kCFRunLoopCommonModes);
+        CFRelease(main_observer);
+      }
     }
-    if (wox_open_window_count == 0 && !wox_task_owned_loop) {
-      wox_task_owned_loop = NO;
-      [application setDelegate:nil];
-      [application_delegate release];
-      return 0;
-    }
-    CFRunLoopObserverRef main_observer = CFRunLoopObserverCreate(
-        kCFAllocatorDefault,
-        kCFRunLoopAfterWaiting | kCFRunLoopBeforeTimers | kCFRunLoopBeforeWaiting,
-        true,
-        0,
-        wox_darwin_main_runloop_observer,
-        NULL);
-    if (main_observer != NULL) {
-      CFRunLoopAddObserver(CFRunLoopGetMain(), main_observer, kCFRunLoopCommonModes);
-    }
-    [application run];
     wox_task_owned_loop = NO;
-    if (main_observer != NULL) {
-      CFRunLoopRemoveObserver(CFRunLoopGetMain(), main_observer, kCFRunLoopCommonModes);
-      CFRelease(main_observer);
-    }
     [application setDelegate:nil];
+    int32_t startup_status = [application_delegate startupStatus];
     [application_delegate release];
+    return startup_status;
   }
-  return 0;
 }
 
 WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t focus_without_activation, int32_t resizable, int32_t transparent, float aspect_ratio, uintptr_t context) {

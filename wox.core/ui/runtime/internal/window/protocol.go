@@ -8,6 +8,15 @@ var protocolURLDispatcher struct {
 	pending []string
 }
 
+// TakePendingProtocolURLs removes native launch URLs so startup can forward them across processes.
+func TakePendingProtocolURLs() []string {
+	protocolURLDispatcher.Lock()
+	defer protocolURLDispatcher.Unlock()
+	pending := protocolURLDispatcher.pending
+	protocolURLDispatcher.pending = nil
+	return pending
+}
+
 // SetProtocolURLHandler installs the application-level handler and drains URLs received before startup finished.
 func SetProtocolURLHandler(handler func(string)) {
 	protocolURLDispatcher.Lock()
@@ -16,7 +25,7 @@ func SetProtocolURLHandler(handler func(string)) {
 		protocolURLDispatcher.Unlock()
 		return
 	}
-	pending := append([]string(nil), protocolURLDispatcher.pending...)
+	pending := protocolURLDispatcher.pending
 	protocolURLDispatcher.pending = nil
 	protocolURLDispatcher.Unlock()
 

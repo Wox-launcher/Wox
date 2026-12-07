@@ -1,6 +1,21 @@
 package launcher
 
-import "testing"
+import (
+	"testing"
+
+	"wox/common/icons"
+	woxplugin "wox/plugin"
+)
+
+func TestRuntimeSettingsUsesDedicatedWasmIcon(t *testing.T) {
+	want := fromCoreImage(icons.MustGet(icons.RuntimeWasm))
+	if got := runtimeIconSource(string(woxplugin.PLUGIN_RUNTIME_WASM)); got != want {
+		t.Fatal("WASM runtime settings must use the WASM catalog icon")
+	}
+	if got := pluginMetadataIconSource("wasm"); got != want {
+		t.Fatal("WASM plugin metadata must use the same catalog icon")
+	}
+}
 
 func TestRuntimeStatusRefreshableOnlyForMissingPythonAndNode(t *testing.T) {
 	cases := []struct {

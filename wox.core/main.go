@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"time"
 	"wox/ai"
@@ -236,9 +237,9 @@ func run() {
 	}
 	updater.CleanupStaleBackup(ctx)
 	util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d", os.Getpid()))
-	// Keep cold-start protocol URLs and .wox file opens until the embedded UI is
-	// ready. A second process already forwards these to the running instance.
-	startupDeepLinks := util.CollectStartupDeepLinks(os.Args[1:])
+	// macOS supplies launch URLs and files through AppKit rather than argv.
+	startupArgs := slices.Concat(os.Args[1:], woxui.TakePendingProtocolURLs())
+	startupDeepLinks := util.CollectStartupDeepLinks(startupArgs)
 
 	// Check for an existing instance BEFORE doing any heavy initialization (database, analytics,
 	// migrations). When this process is launched as a one-shot deeplink forwarder (e.g. via the
@@ -249,15 +250,16 @@ func run() {
 	if existingPort > 0 {
 		util.GetLogger().Info(ctx, fmt.Sprintf("there is existing instance running, port: %d", existingPort))
 
-		// if args has deeplink, post it to the existing instance and exit immediately
-		for _, deeplink := range startupDeepLinks {
-			_, postDeepLinkErr := util.HttpPost(ctx, fmt.Sprintf("http://127.0.0.1:%d/deeplink", existingPort), map[string]string{
-				"deeplink": deeplink,
-			})
-			if postDeepLinkErr != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("failed to post deeplink to existing instance: %s", postDeepLinkErr.Error()))
-			} else {
-				util.GetLogger().Info(ctx, "post deeplink to existing instance successfully, bye~")
+		if len(startupDeepLinks) > 0 {
+			for _, deeplink := range startupDeepLinks {
+				_, postDeepLinkErr := util.HttpPost(ctx, fmt.Sprintf("http://127.0.0.1:%d/deeplink", existingPort), map[string]string{
+					"deeplink": deeplink,
+				})
+				if postDeepLinkErr != nil {
+					util.GetLogger().Error(ctx, fmt.Sprintf("failed to post deeplink to existing instance: %s", postDeepLinkErr.Error()))
+				} else {
+					util.GetLogger().Info(ctx, "post deeplink to existing instance successfully, bye~")
+				}
 			}
 			// Exit regardless of success/failure: this process has no further role.
 			os.Exit(0)
@@ -283,7 +285,7 @@ func run() {
 	// Production and diagnostic launches run under an external supervisor so native crashes
 	// can still be recorded after the Go process is no longer able to write logs.
 	if (util.IsProd() || supervisor.DebugModeEnabled()) && !supervisor.GetManager().IsChildArg(os.Args) {
-		if supervisorErr := supervisor.GetManager().StartSupervisorDetached(ctx, true); supervisorErr != nil {
+		if supervisorErr := supervisor.GetManager().StartSupervisorDetached(ctx, true, startupArgs...); supervisorErr != nil {
 			util.GetLogger().Error(ctx, fmt.Sprintf("failed to start crash supervisor; continuing without supervision: %s", supervisorErr.Error()))
 		} else {
 			util.GetLogger().Info(ctx, "crash supervisor started, exiting bootstrap process")
