@@ -31,6 +31,7 @@ func Test002LauncherPluginClipboardImage(t *testing.T) {
 	smoke.Case(t, func(ctx context.Context, client *automationdriver.Client) {
 		smoke.PreserveClipboard(t)
 		smoke.ShowLauncher(t, ctx, client)
+		smoke.WaitForLauncherInputFocus(t, ctx, client)
 
 		imagePath, width, height, expectedColor := createClipboardSmokeImage(t)
 		injectClipboardSmokeImage(t, ctx, imagePath, expectedColor, width, height)
@@ -39,24 +40,9 @@ func Test002LauncherPluginClipboardImage(t *testing.T) {
 		waitForClipboardImageResult(t, ctx, client, dimensions)
 		smoke.SelectLauncherResultDescriptionContains(t, ctx, client, dimensions)
 
-		snapshot := smoke.OpenResultActionPanel(t, ctx, client)
-		// Paste is the default action and sorts first; choosing it can leave native
-		// input running after this case finishes and interfere with the next case.
-		copyLabel := smoke.LocalizedText(t, ctx, client, "plugin_clipboard_primary_action_copy_to_clipboard")
-		var copyAction woxui.AccessibilityNode
-		for _, node := range snapshot.Tree.Nodes {
-			if strings.HasPrefix(node.AutomationID, "action-result-") && node.Role == woxui.AccessibilityRoleMenuItem && node.Label == copyLabel {
-				copyAction = node
-				break
-			}
-		}
-		if copyAction.AutomationID == "" {
-			t.Fatal("Clipboard image Copy action was not exposed")
-		}
-		if err := client.Perform(ctx, copyAction.AutomationID, woxui.AccessibilityActionActivate, ""); err != nil {
-			t.Fatalf("activate Clipboard image Copy action: %v", err)
-		}
-		waitForClipboardImage(t, ctx, expectedColor, width, height)
+		smoke.CopySelectedResultAndWait(t, ctx, client, "plugin_clipboard_primary_action_copy_to_clipboard", func(data woxclipboard.Data) bool {
+			return clipboardImageMatches(data, expectedColor, width, height)
+		})
 
 		snapshot, err := client.Snapshot(ctx)
 		if err != nil {
@@ -86,44 +72,26 @@ func injectClipboardSmokeImage(t *testing.T, ctx context.Context, imagePath stri
 		if err := writeExternalImageClipboard(imagePath); err != nil {
 			t.Fatalf("write external image clipboard: %v", err)
 		}
-		if clipboardInjectionSettled(ctx, imagePath, expectedColor, width, height) {
+		settleCtx, cancel := context.WithTimeout(ctx, clipboardImageInjectTimeout)
+		err := smoke.WaitForClipboard(settleCtx, woxclipboard.Read, func(data woxclipboard.Data) bool {
+			return clipboardHoldsInjection(data, imagePath, expectedColor, width, height)
+		})
+		cancel()
+		if err == nil {
 			return
 		}
-		t.Logf("external clipboard image was not readable after write attempt %d/%d", attempt, clipboardImageInjectAttempts)
+		t.Logf("external clipboard image was not readable after write attempt %d/%d: %v", attempt, clipboardImageInjectAttempts, err)
 	}
 	t.Fatalf("external clipboard image %dx%d never became readable on the OS clipboard after %d writes; the platform clipboard owner did not retain the injected payload", width, height, clipboardImageInjectAttempts)
-}
-
-// clipboardInjectionSettled polls the OS clipboard for one write attempt and
-// reports whether the injected payload became readable within the timeout.
-func clipboardInjectionSettled(ctx context.Context, imagePath string, expectedColor color.RGBA, width, height int) bool {
-	settleCtx, cancel := context.WithTimeout(ctx, clipboardImageInjectTimeout)
-	defer cancel()
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if clipboardHoldsInjection(imagePath, expectedColor, width, height) {
-			return true
-		}
-		select {
-		case <-settleCtx.Done():
-			return false
-		case <-ticker.C:
-		}
-	}
 }
 
 // clipboardHoldsInjection reports whether the OS clipboard still exposes what
 // writeExternalImageClipboard put there. Windows injects a file drop list that the
 // Clipboard plugin promotes to an image, so the readback has to match the format
 // that was written instead of always expecting image bytes.
-func clipboardHoldsInjection(imagePath string, expectedColor color.RGBA, width, height int) bool {
+func clipboardHoldsInjection(data woxclipboard.Data, imagePath string, expectedColor color.RGBA, width, height int) bool {
 	if runtime.GOOS != "windows" {
-		return clipboardImageMatches(expectedColor, width, height)
-	}
-	data, err := woxclipboard.Read()
-	if err != nil {
-		return false
+		return clipboardImageMatches(data, expectedColor, width, height)
 	}
 	fileData, ok := data.(*woxclipboard.FilePathData)
 	if !ok {
@@ -135,23 +103,6 @@ func clipboardHoldsInjection(imagePath string, expectedColor color.RGBA, width, 
 		}
 	}
 	return false
-}
-
-// waitForClipboardImage polls the OS clipboard because clipboard ownership changes do not publish UI semantics.
-func waitForClipboardImage(t *testing.T, ctx context.Context, expectedColor color.RGBA, width, height int) {
-	t.Helper()
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if clipboardImageMatches(expectedColor, width, height) {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("wait for Clipboard image Copy result: %v", ctx.Err())
-		case <-ticker.C:
-		}
-	}
 }
 
 // createClipboardSmokeImage writes a uniquely sized solid-color PNG for the external clipboard boundary.
@@ -302,11 +253,7 @@ end run`, imagePath)
 	return nil
 }
 
-func clipboardImageMatches(expectedColor color.RGBA, width, height int) bool {
-	data, err := woxclipboard.Read()
-	if err != nil {
-		return false
-	}
+func clipboardImageMatches(data woxclipboard.Data, expectedColor color.RGBA, width, height int) bool {
 	imageData, ok := data.(*woxclipboard.ImageData)
 	if !ok || imageData.Image.Bounds().Dx() != width || imageData.Image.Bounds().Dy() != height {
 		return false

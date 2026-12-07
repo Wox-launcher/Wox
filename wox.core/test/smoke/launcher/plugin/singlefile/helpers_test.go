@@ -14,7 +14,6 @@ import (
 	"wox/test/smoke"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
-	"wox/util/clipboard"
 )
 
 const (
@@ -145,27 +144,6 @@ func waitForPluginResult(t *testing.T, ctx context.Context, client *automationdr
 		select {
 		case <-ctx.Done():
 			t.Fatalf("wait for single-file result %q from %q: last results = %+v: %v", title, query, launcherResults(last), ctx.Err())
-		case <-ticker.C:
-		}
-	}
-}
-
-func waitForClipboardText(t *testing.T, ctx context.Context, expected string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(ctx, automationdriver.ActionTimeout)
-	defer cancel()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	var lastText string
-	var lastErr error
-	for {
-		lastText, lastErr = clipboard.ReadText()
-		if lastErr == nil && lastText == expected {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("wait for clipboard text %q: %v (last read error=%v, last text length=%d)", expected, ctx.Err(), lastErr, len(lastText))
 		case <-ticker.C:
 		}
 	}

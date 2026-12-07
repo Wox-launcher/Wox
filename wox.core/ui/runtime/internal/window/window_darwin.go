@@ -60,6 +60,8 @@ type platformWindow struct {
 	pendingDamage       Rect
 	damagePending       bool
 	fullDamage          bool
+	surfaceRetry        *time.Timer
+	surfaceRetryDelay   time.Duration // Owned by the encoder under renderMu.
 	webView             *webviewruntime.Controller
 	webViewActionHotkey string
 }
@@ -1008,6 +1010,9 @@ func (w *platformWindow) drawFrameSync(frame FrameInfo, transactional bool) {
 func (w *platformWindow) consumePendingDamage() Rect {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.surfaceRetry != nil && w.surfaceRetry.Stop() {
+		w.surfaceRetry = nil
+	}
 	if !w.damagePending || w.fullDamage {
 		w.pendingDamage = Rect{}
 		w.damagePending = false
@@ -1020,7 +1025,7 @@ func (w *platformWindow) consumePendingDamage() Rect {
 	return damage
 }
 
-// restoreFrameDamage keeps a skipped partial frame's cleanup region in the next frame.
+// restoreFrameDamage preserves the skipped region and schedules a redraw even if input has stopped.
 func (w *platformWindow) restoreFrameDamage(damage Rect) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1031,6 +1036,23 @@ func (w *platformWindow) restoreFrameDamage(damage Rect) {
 		w.pendingDamage = unionRects(w.pendingDamage, damage)
 	}
 	w.damagePending = true
+	if w.native != nil && w.surfaceRetry == nil {
+		// Give Core Animation time to release a surface. Back off on sustained pressure.
+		w.surfaceRetryDelay = min(max(time.Second/60, w.surfaceRetryDelay*2), 250*time.Millisecond)
+		w.surfaceRetry = time.AfterFunc(w.surfaceRetryDelay, w.retrySurfaceDamage)
+	}
+}
+
+// retrySurfaceDamage wakes AppKit without holding a renderer lock or widening partial damage.
+func (w *platformWindow) retrySurfaceDamage() {
+	w.mu.Lock()
+	w.surfaceRetry = nil
+	native := w.native
+	pending := w.damagePending && !w.closed && !w.closing
+	w.mu.Unlock()
+	if pending && native != nil {
+		C.wox_darwin_window_invalidate(native)
+	}
 }
 
 func mergeFrameDamage(current, replaced Rect) Rect {
@@ -1244,8 +1266,6 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	)
 	beginCost := time.Since(beginStart)
 	if result > 0 {
-		// Preserve cleanup damage for the next naturally scheduled frame. Scheduling
-		// an immediate retry here can starve AppKit while every surface is still busy.
 		reason := darwinFrameStatusName(int32(result))
 		if result == C.WOX_DARWIN_FRAME_SURFACE_BUSY {
 			w.restoreFrameDamage(nativeDamage)
@@ -1314,7 +1334,9 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 		return
 	}
 	result = endResult
-	if result > 0 {
+	if result == 0 {
+		w.surfaceRetryDelay = 0
+	} else if result > 0 {
 		if result == C.WOX_DARWIN_FRAME_SURFACE_BUSY {
 			w.restoreFrameDamage(nativeDamage)
 		}
