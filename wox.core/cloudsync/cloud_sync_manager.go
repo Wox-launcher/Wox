@@ -75,6 +75,7 @@ type CloudSyncManager struct {
 	rand       *rand.Rand
 	cancel     context.CancelFunc
 	started    bool
+	loopWG     sync.WaitGroup
 }
 
 func NewCloudSyncManager(config CloudSyncConfig, deps CloudSyncDependencies) *CloudSyncManager {
@@ -107,9 +108,11 @@ func (m *CloudSyncManager) Start(ctx context.Context) {
 	// Manager startup can do network I/O and must outlive short-lived UI and request contexts.
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	m.cancel = cancel
+	m.loopWG.Add(1)
 	m.mu.Unlock()
 
 	util.Go(runCtx, "cloud sync loop", func() {
+		defer m.loopWG.Done()
 		if err := m.updateCurrentDevice(runCtx); err != nil {
 			m.recordFailure(runCtx, err)
 			if isCloudSyncDeviceRevokedError(err) {
