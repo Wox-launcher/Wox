@@ -24,31 +24,70 @@ const (
 	supportedABIVersion       uint32 = 1
 	defaultQueryCancelGrace          = 15 * time.Millisecond
 	wasmReclaimThresholdBytes uint64 = 16 << 20
+	wasmReclaimDebounceDelay         = 2 * time.Second
 )
 
 var (
-	sharedCompileCacheMu  sync.Mutex
-	sharedCompileCacheDir string
-	sharedCompileCache    wazero.CompilationCache
+	wasmReclaimMu    sync.Mutex
+	wasmReclaimTimer *time.Timer
+	wasmReclaimFunc  = defaultReclaimWasmMemory
+	wasmReclaimDelay = wasmReclaimDebounceDelay
 )
 
-func getCompilationCache() wazero.CompilationCache {
-	cacheDir := filepath.Join(util.GetLocation().GetCacheDirectory(), "wasm-compile-cache")
-	sharedCompileCacheMu.Lock()
-	defer sharedCompileCacheMu.Unlock()
-	if sharedCompileCache != nil && sharedCompileCacheDir == cacheDir {
-		return sharedCompileCache
+func defaultReclaimWasmMemory() {
+	// FreeOSMemory runs a GC cycle (so wazevo executable finalizers release JIT pages)
+	// and scavenges idle Go heap spans back to the OS.
+	runtimedebug.FreeOSMemory()
+	_ = processmemory.ReleaseIdleNativeHeap()
+}
+
+// reclaimWasmMemoryNow cancels any pending debounced reclaim and releases freed WASM memory immediately.
+func reclaimWasmMemoryNow() {
+	wasmReclaimMu.Lock()
+	if wasmReclaimTimer != nil {
+		wasmReclaimTimer.Stop()
+		wasmReclaimTimer = nil
 	}
+	reclaim := wasmReclaimFunc
+	wasmReclaimMu.Unlock()
+	reclaim()
+}
+
+// scheduleWasmMemoryReclaim coalesces consecutive WASM plugin exits (such as scheduled runs)
+// into a single GC + OS memory reclaim after the burst settles.
+func scheduleWasmMemoryReclaim() {
+	wasmReclaimMu.Lock()
+	delay := wasmReclaimDelay
+	if wasmReclaimTimer != nil {
+		wasmReclaimTimer.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		wasmReclaimMu.Lock()
+		if wasmReclaimTimer != timer {
+			wasmReclaimMu.Unlock()
+			return
+		}
+		wasmReclaimTimer = nil
+		reclaim := wasmReclaimFunc
+		wasmReclaimMu.Unlock()
+		reclaim()
+	})
+	wasmReclaimTimer = timer
+	wasmReclaimMu.Unlock()
+}
+
+// newDiskCompilationCache opens a per-plugin compilation cache backed by the shared on-disk
+// directory so compiled machine code is reused across runs while allowing Close to tear down
+// the wazevo engine completely (avoiding wazero's sortedCompiledModules backing-array retention).
+func newDiskCompilationCache() wazero.CompilationCache {
+	cacheDir := filepath.Join(util.GetLocation().GetCacheDirectory(), "wasm-compile-cache")
 	if err := os.MkdirAll(cacheDir, 0o755); err == nil {
 		if cache, cacheErr := wazero.NewCompilationCacheWithDir(cacheDir); cacheErr == nil {
-			sharedCompileCache = cache
-			sharedCompileCacheDir = cacheDir
-			return sharedCompileCache
+			return cache
 		}
 	}
-	sharedCompileCache = wazero.NewCompilationCache()
-	sharedCompileCacheDir = cacheDir
-	return sharedCompileCache
+	return wazero.NewCompilationCache()
 }
 
 func init() {
@@ -104,8 +143,9 @@ func (h *WasmHost) Stop(ctx context.Context) {
 		peak := max(active.peakMemoryBytes(), active.memoryBytes())
 		active.close(ctx)
 		if peak >= wasmReclaimThresholdBytes {
-			runtimedebug.FreeOSMemory()
-			_ = processmemory.ReleaseIdleNativeHeap()
+			reclaimWasmMemoryNow()
+		} else {
+			scheduleWasmMemoryReclaim()
 		}
 	}
 }
@@ -160,10 +200,18 @@ func (h *WasmHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, plu
 		maxPages = defaultMaxMemoryPages
 	}
 	cache := h.compileCache
+	var ownedCache wazero.CompilationCache
 	if cache == nil {
-		cache = getCompilationCache()
+		ownedCache = newDiskCompilationCache()
+		cache = ownedCache
 	}
 	h.mu.Unlock()
+
+	closeOwnedCache := func() {
+		if ownedCache != nil {
+			_ = ownedCache.Close(context.Background())
+		}
+	}
 
 	ctx, cancelLoad := context.WithCancel(ctx)
 	defer cancelLoad()
@@ -171,6 +219,7 @@ func (h *WasmHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, plu
 	defer stopWatch()
 	wasmBytes, err := os.ReadFile(entryPath)
 	if err != nil {
+		closeOwnedCache()
 		return nil, fmt.Errorf("failed to read wasm entry %s: %w", metadata.Entry, err)
 	}
 
@@ -182,36 +231,42 @@ func (h *WasmHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, plu
 	rt := wazero.NewRuntimeWithConfig(hostCtx, cfg)
 	stderr := newStderrRing(wasiMaxStderrBytes)
 	if _, err := instantiateMinimalWASI(ctx, rt, stderr); err != nil {
-		_ = rt.Close(ctx)
+		_ = rt.Close(context.Background())
+		closeOwnedCache()
 		return nil, fmt.Errorf("failed to instantiate WASI host module: %w", err)
 	}
 
 	wp := &WasmPlugin{
-		metadata:         metadata,
-		pluginDirectory:  pluginDirectory,
-		host:             h,
-		hostCtx:          hostCtx,
-		runtime:          rt,
-		stderr:           stderr,
-		callGate:         make(chan struct{}, 1),
-		queryCancelGrace: defaultQueryCancelGrace,
-		selectionPaths:   util.NewHashMap[string, []string](),
+		metadata:          metadata,
+		pluginDirectory:   pluginDirectory,
+		host:              h,
+		hostCtx:           hostCtx,
+		runtime:           rt,
+		ownedCompileCache: ownedCache,
+		stderr:            stderr,
+		callGate:          make(chan struct{}, 1),
+		queryCancelGrace:  defaultQueryCancelGrace,
+		selectionPaths:    util.NewHashMap[string, []string](),
 	}
 
 	if err := wp.instantiateWoxHostModule(ctx); err != nil {
-		_ = rt.Close(ctx)
+		_ = rt.Close(context.Background())
+		closeOwnedCache()
 		return nil, fmt.Errorf("failed to instantiate wox host module: %w", err)
 	}
 
 	compiled, err := rt.CompileModule(ctx, wasmBytes)
 	if err != nil {
-		_ = rt.Close(ctx)
+		_ = rt.Close(context.Background())
+		closeOwnedCache()
 		return nil, fmt.Errorf("failed to compile wasm module: %w", err)
 	}
 	wp.compiled = compiled
 
 	if err := wp.instantiateGuestLocked(ctx); err != nil {
-		_ = rt.Close(ctx)
+		_ = compiled.Close(context.Background())
+		_ = rt.Close(context.Background())
+		closeOwnedCache()
 		return nil, err
 	}
 
@@ -316,16 +371,26 @@ func (p *WasmPlugin) close(ctx context.Context) {
 	p.callGate <- struct{}{}
 	defer func() { <-p.callGate }()
 	p.selectionPaths.Clear()
+	closeCtx := context.Background()
 	p.modMu.Lock()
 	if p.mod != nil {
-		_ = p.mod.Close(ctx)
+		_ = p.mod.Close(closeCtx)
 		p.mod = nil
 		p.fnAlloc = nil
 		p.fnFree = nil
 		p.fnHandle = nil
 	}
 	p.modMu.Unlock()
+	if p.compiled != nil {
+		_ = p.compiled.Close(closeCtx)
+		p.compiled = nil
+	}
 	if p.runtime != nil {
-		_ = p.runtime.Close(ctx)
+		_ = p.runtime.Close(closeCtx)
+		p.runtime = nil
+	}
+	if p.ownedCompileCache != nil {
+		_ = p.ownedCompileCache.Close(closeCtx)
+		p.ownedCompileCache = nil
 	}
 }

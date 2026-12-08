@@ -284,9 +284,9 @@ Report the reduced private commit separately from file-page residency: dropping
 mapped pages can leave them in the OS file cache, and the next query pays for
 faulting them back. Include first-after-idle latency in comparisons.
 
-Settings > Interface offers **Use software rendering (CPU)** (`UseSoftwareRendering`), a local-only preference applied after settings/privacy restoration and before the first window opens. Changes take effect after restarting Wox; the supervisor does not choose the rendering backend. Windows uses WARP; Linux requests Mesa software OpenGL (Mesa software drivers must be installed); macOS already rasterizes its IOSurfaces on the CPU, so both settings use that backend. This controls Wox UI drawing, not the desktop compositor or embedded web pages.
+On Windows, the main Wox process enables WARP software rendering at startup before opening any windows (`woxui.ConfigureSoftwareRendering(util.IsWindows())`). Hardware D3D11 rendering remains compiled in and stays the default for short-lived helper subprocesses such as screenshot capture, which dispatch via `apphelpers.Dispatch` before reaching main UI startup. Linux keeps hardware OpenGL by default, and macOS rasterizes its IOSurfaces on the CPU.
 
-In earlier measurements, using WARP was 10 MB lower when hidden and about 40 MB lower while visible because the hardware user-mode driver keeps heap and anonymous allocations the trim cannot reach; it is not used by default because it moves rendering to the CPU.
+In earlier measurements, using WARP was 10 MB lower when hidden and about 40 MB lower while visible because the hardware user-mode driver keeps heap and anonymous allocations that trimming cannot reach.
 
 On Windows, a final hidden check at 35 seconds requests `HeapOptimizeResources`
 after the independently scheduled renderer teardown. This asks the heap manager

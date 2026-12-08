@@ -38,7 +38,6 @@ type PreservedSettings struct {
 	RefinementHotkey          string             `json:"refinement_hotkey,omitempty"`
 	ActionPanelHotkey         string             `json:"action_panel_hotkey,omitempty"`
 	UiDensity                 string             `json:"ui_density"`
-	UseSoftwareRendering      bool               `json:"use_software_rendering"`
 	EnableOfflineMode         bool               `json:"enable_offline_mode"`
 	EnableAnonymousUsageStats bool               `json:"enable_anonymous_usage_stats"`
 	EnableGlance              *bool              `json:"enable_glance,omitempty"`
@@ -149,7 +148,6 @@ func ApplyPreservedSettings(woxSetting *setting.WoxSetting) error {
 	preserved := profile.PreservedSettings
 	var applyErrors []error
 	applyErrors = appendIfError(applyErrors, woxSetting.EnableOfflineMode.SetLocal(preserved.EnableOfflineMode))
-	applyErrors = appendIfError(applyErrors, woxSetting.UseSoftwareRendering.SetLocal(preserved.UseSoftwareRendering))
 	if preserved.LangCode != "" {
 		applyErrors = appendIfError(applyErrors, woxSetting.LangCode.SetFromString(preserved.LangCode))
 	}
@@ -258,7 +256,6 @@ func captureSettings(woxSetting *setting.WoxSetting) PreservedSettings {
 		ActionPanelHotkey:         woxSetting.ActionPanelHotkey.Get(),
 		UiDensity:                 string(woxSetting.UiDensity.Get()),
 		EnableAnonymousUsageStats: woxSetting.EnableAnonymousUsageStats.Get(),
-		UseSoftwareRendering:      woxSetting.UseSoftwareRendering.Get(),
 		EnableOfflineMode:         woxSetting.EnableOfflineMode.Get(),
 		EnableGlance:              &enableGlance,
 		PrimaryGlance:             &primaryGlance,

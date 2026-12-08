@@ -20,13 +20,12 @@ const (
 var softwareRenderingEnabled atomic.Bool
 
 // ConfigureSoftwareRendering selects the platform rendering backend before opening any windows.
-// Callers apply persisted preferences once at startup; settings edits take effect after restart.
 func ConfigureSoftwareRendering(enabled bool) {
 	softwareRenderingEnabled.Store(enabled)
 	platformConfigureSoftwareRendering(enabled)
 }
 
-// SoftwareRenderingEnabled reports the preference applied at process startup.
+// SoftwareRenderingEnabled reports whether software rendering was enabled for this process.
 func SoftwareRenderingEnabled() bool { return softwareRenderingEnabled.Load() }
 
 var errWindowClosed = errors.New("woxui: window is closed")

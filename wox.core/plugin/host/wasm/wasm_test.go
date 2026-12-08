@@ -6,13 +6,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"wox/plugin"
 	"wox/plugin/plugintest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tetratelabs/wazero"
 )
 
 func TestResolveSafeEntryPath(t *testing.T) {
@@ -205,4 +208,105 @@ func TestExclusiveAllocWindowDetectsConcurrentOverlap(t *testing.T) {
 	endSoloAfter := beginExclusiveAllocWindow()
 	_, exclusiveAfter := endSoloAfter()
 	assert.True(t, exclusiveAfter)
+}
+
+type spyCompiledModule struct {
+	wazero.CompiledModule
+	closed atomic.Int32
+}
+
+func (s *spyCompiledModule) Close(ctx context.Context) error {
+	s.closed.Add(1)
+	return s.CompiledModule.Close(ctx)
+}
+
+// TestWasmHostClosesCompiledModuleAndCoalescesReclaim verifies that stopping a WASM plugin
+// releases its compiled module from the shared compilation cache and coalesces consecutive
+// small-plugin exits into one debounced memory reclaim.
+func TestWasmHostClosesCompiledModuleAndCoalescesReclaim(t *testing.T) {
+	initTestWoxDirs(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ok.wasm"), buildMinimalWasm(1, false), 0o600))
+
+	cache, err := wazero.NewCompilationCacheWithDir(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cache.Close(context.Background()) })
+
+	var reclaimCount atomic.Int32
+	reclaimed := make(chan struct{}, 4)
+
+	wasmReclaimMu.Lock()
+	origFunc := wasmReclaimFunc
+	origDelay := wasmReclaimDelay
+	if wasmReclaimTimer != nil {
+		wasmReclaimTimer.Stop()
+		wasmReclaimTimer = nil
+	}
+	wasmReclaimFunc = func() {
+		reclaimCount.Add(1)
+		select {
+		case reclaimed <- struct{}{}:
+		default:
+		}
+	}
+	wasmReclaimDelay = 30 * time.Millisecond
+	wasmReclaimMu.Unlock()
+	t.Cleanup(func() {
+		wasmReclaimMu.Lock()
+		if wasmReclaimTimer != nil {
+			wasmReclaimTimer.Stop()
+			wasmReclaimTimer = nil
+		}
+		wasmReclaimFunc = origFunc
+		wasmReclaimDelay = origDelay
+		wasmReclaimMu.Unlock()
+	})
+
+	loadAndWrap := func(id string) (*WasmHost, *WasmPlugin, *spyCompiledModule) {
+		host := &WasmHost{maxMemoryPages: defaultMaxMemoryPages, compileCache: cache}
+		require.NoError(t, host.Start(ctx))
+		loaded, loadErr := host.LoadPlugin(ctx, plugin.Metadata{Id: id, Runtime: "WASM", Entry: "ok.wasm"}, dir)
+		require.NoError(t, loadErr)
+		wp := loaded.(*WasmPlugin)
+		spy := &spyCompiledModule{CompiledModule: wp.compiled}
+		wp.compiled = spy
+		return host, wp, spy
+	}
+
+	host1, wp1, spy1 := loadAndWrap("p-sched-1")
+	host2, wp2, spy2 := loadAndWrap("p-sched-2")
+
+	host1.Stop(ctx)
+	host2.Stop(ctx)
+
+	assert.Equal(t, int32(1), spy1.closed.Load())
+	assert.Equal(t, int32(1), spy2.closed.Load())
+	assert.Nil(t, wp1.compiled)
+	assert.Nil(t, wp1.runtime)
+	assert.Nil(t, wp2.compiled)
+	assert.Nil(t, wp2.runtime)
+
+	select {
+	case <-reclaimed:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for debounced WASM memory reclaim")
+	}
+	time.Sleep(60 * time.Millisecond)
+	assert.Equal(t, int32(1), reclaimCount.Load(), "consecutive exits should coalesce into one reclaim")
+
+	// Reloading through the default per-plugin disk-backed cache creates an owned cache
+	// and closes it on Stop so the wazevo engine does not retain dead compiled modules.
+	host3 := newWasmHost().(*WasmHost)
+	require.NoError(t, host3.Start(ctx))
+	loaded3, err := host3.LoadPlugin(ctx, plugin.Metadata{Id: "p-sched-3", Runtime: "WASM", Entry: "ok.wasm"}, dir)
+	require.NoError(t, err)
+	wp3 := loaded3.(*WasmPlugin)
+	require.NotNil(t, wp3.ownedCompileCache)
+	spy3 := &spyCompiledModule{CompiledModule: wp3.compiled}
+	wp3.compiled = spy3
+	host3.Stop(ctx)
+	assert.Equal(t, int32(1), spy3.closed.Load())
+	assert.Nil(t, wp3.compiled)
+	assert.Nil(t, wp3.ownedCompileCache)
 }

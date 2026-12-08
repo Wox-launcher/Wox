@@ -22,13 +22,14 @@ import (
 
 // WasmPlugin adapts a single wazero module instance to Wox's Plugin and host proxy interfaces.
 type WasmPlugin struct {
-	metadata        plugin.Metadata
-	pluginDirectory string
-	host            *WasmHost
-	hostCtx         context.Context
-	runtime         wazero.Runtime
-	compiled        wazero.CompiledModule
-	stderr          *stderrRing
+	metadata          plugin.Metadata
+	pluginDirectory   string
+	host              *WasmHost
+	hostCtx           context.Context
+	runtime           wazero.Runtime
+	compiled          wazero.CompiledModule
+	ownedCompileCache wazero.CompilationCache
+	stderr            *stderrRing
 
 	apiMu          sync.RWMutex
 	api            plugin.API

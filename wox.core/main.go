@@ -360,8 +360,10 @@ func run() {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restore private mode settings: %s", err.Error()))
 		return
 	}
-	// Apply the persisted backend before the first native renderer is created.
-	woxui.ConfigureSoftwareRendering(woxSetting.UseSoftwareRendering.Get())
+	// Default the main Windows UI to WARP to avoid hardware GPU driver memory overhead.
+	// Short-lived helper subprocesses (such as screenshot capture via apphelpers.Dispatch)
+	// exit before reaching run() and keep the default hardware GPU backend.
+	woxui.ConfigureSoftwareRendering(util.IsWindows())
 	if !supervisor.DebugModeEnabled() {
 		util.GetLogger().SetLevel(woxSetting.LogLevel.Get())
 	}

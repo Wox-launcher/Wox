@@ -5,10 +5,10 @@ import (
 )
 
 // ConfigureSoftwareRendering selects the platform software backend before any windows open.
-// Changes require restarting the application. macOS already uses CPU rasterization.
+// macOS already uses CPU rasterization.
 func ConfigureSoftwareRendering(enabled bool) { window.ConfigureSoftwareRendering(enabled) }
 
-// SoftwareRenderingEnabled reports the preference applied at process startup.
+// SoftwareRenderingEnabled reports whether software rendering was enabled for this process.
 func SoftwareRenderingEnabled() bool { return window.SoftwareRenderingEnabled() }
 
 // ReleaseIdleTextMetricsCache drops all cached MeasureText results while every

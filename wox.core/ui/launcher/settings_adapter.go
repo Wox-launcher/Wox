@@ -473,8 +473,6 @@ func (a *App) settingsSectionLabel(tab, key string) string {
 	}
 	if tab == "appearance" {
 		switch key {
-		case "UseSoftwareRendering":
-			return a.language.translate("i18n:ui_rendering")
 		case "LangCode":
 			return a.language.translate("i18n:ui_general_section_language")
 		case "MaxResultCount":
@@ -493,9 +491,8 @@ func (a *App) settingsSectionLabel(tab, key string) string {
 
 func (c *generalSettingsController) localizedSettingItem(item settingItem) settingItem {
 	keys := map[string][2]string{
-		"HolidayDecorations":   {"ui_holiday_decorations", "ui_holiday_decorations_tips"},
-		"UseSoftwareRendering": {"ui_software_rendering", "ui_software_rendering_tips"},
-		"EnableAutostart":      {"ui_autostart", "ui_autostart_tips"}, "HideOnStart": {"ui_hide_on_start", "ui_hide_on_start_tips"},
+		"HolidayDecorations": {"ui_holiday_decorations", "ui_holiday_decorations_tips"},
+		"EnableAutostart":    {"ui_autostart", "ui_autostart_tips"}, "HideOnStart": {"ui_hide_on_start", "ui_hide_on_start_tips"},
 		"LaunchMode": {"ui_launch_mode", "ui_launch_mode_tips"}, "StartPage": {"ui_start_page", "ui_start_page_tips"},
 		"IgnoreHotkeysOnFullscreen": {"ui_hotkey_ignore_fullscreen", "ui_hotkey_ignore_fullscreen_tips"},
 		"NavigationBindings":        {"ui_navigation_bindings", "ui_navigation_bindings_tips"},
@@ -594,20 +591,8 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 			valueLeading = c.imageForTint(source, &snapshot.palette.Text, physicalImageSize(18, imageScale))
 		}
 	}
-	var controlAction woxwidget.Widget
-	if item.key == "UseSoftwareRendering" && snapshot.general.Data.SoftwareRenderingRestartRequired {
-		controlAction = woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: "settings-restart-wox", Label: c.language.translate("i18n:ui_restart_wox"),
-			Variant: woxcomponent.ButtonSecondary, Disabled: snapshot.saving || snapshot.restarting,
-			OnTap: c.restartFromSettings, Theme: snapshot.palette,
-		})
-		if snapshot.restartError != "" {
-			item.description += "\n" + snapshot.restartError
-		}
-		item.disabled = item.disabled || snapshot.saving || snapshot.restarting
-	}
 	return launcherview.SettingRow(launcherview.SettingRowProps{
-		ID: item.key, Title: item.title, Description: item.description, Value: value, ControlAction: controlAction, ValueTrailing: item.trailers[item.value], ValueLeading: valueLeading,
+		ID: item.key, Title: item.title, Description: item.description, Value: value, ValueTrailing: item.trailers[item.value], ValueLeading: valueLeading,
 		Width: width, Background: background, Disabled: item.disabled, PreserveLabelColor: offlinePaused,
 		Kind: kind, ControlWidth: item.controlWidth, BrowseFile: item.browseFile, Editing: state, Focused: focused, Window: c.settings.settingsNativeWindow(), Theme: snapshot.palette,
 		OnTap:       func() { c.selectSettingRow(index); c.openOrActivateSetting() },

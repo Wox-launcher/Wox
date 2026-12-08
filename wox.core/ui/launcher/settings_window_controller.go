@@ -10,7 +10,7 @@ import (
 )
 
 // settingsWindowController owns the Settings window and the session state shared by
-// every Settings page: the active route, saving and restart status, hover overlays and
+// every Settings page: the active route, saving status, hover overlays and
 // the search highlight. Page content lives in the settings domain controllers.
 type settingsWindowController struct {
 	windows                           *woxui.WindowManager
@@ -37,8 +37,6 @@ type settingsWindowController struct {
 	tab             string
 	row             int
 	saving          bool
-	restarting      bool
-	restartError    string
 	// pendingBuiltInText is a text value whose field already lost focus. It is held
 	// until the pointer click that caused the blur either saves another setting or releases.
 	pendingBuiltInText *pendingBuiltInText

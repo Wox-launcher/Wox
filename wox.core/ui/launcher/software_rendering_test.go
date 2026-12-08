@@ -5,34 +5,17 @@ import (
 	"wox/ui/contract"
 )
 
-// TestSoftwareRenderingSettingVisibility verifies the persisted value reaches the control at the end of Interface settings.
-func TestSoftwareRenderingSettingVisibility(t *testing.T) {
-	data, err := settingsDataFromContract(contract.GeneralSettings{UseSoftwareRendering: true, SoftwareRenderingRestartRequired: true})
+// TestSoftwareRenderingSettingNotExposed verifies the removed CPU rendering toggle no longer appears in Settings.
+func TestSoftwareRenderingSettingNotExposed(t *testing.T) {
+	data, err := settingsDataFromContract(contract.GeneralSettings{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !data.SoftwareRenderingRestartRequired {
-		t.Fatal("restart requirement was lost in the settings snapshot")
-	}
-	found := false
-	for _, item := range settingItems("appearance", data) {
-		if item.key == "UseSoftwareRendering" {
-			found = true
-			if item.value != "true" || len(item.choices) != 2 {
-				t.Fatalf("unexpected control: %+v", item)
+	for _, tab := range []string{"appearance", "general"} {
+		for _, item := range settingItems(tab, data) {
+			if item.key == "UseSoftwareRendering" {
+				t.Fatalf("rendering setting must not appear on %s", tab)
 			}
-		}
-	}
-	if !found {
-		t.Fatal("software rendering control is missing")
-	}
-	items := settingItems("appearance", data)
-	if items[len(items)-1].key != "UseSoftwareRendering" {
-		t.Fatal("rendering setting must be last")
-	}
-	for _, item := range settingItems("general", data) {
-		if item.key == "UseSoftwareRendering" {
-			t.Fatal("rendering setting must not appear on General")
 		}
 	}
 }

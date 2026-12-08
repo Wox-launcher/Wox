@@ -61,8 +61,6 @@ type settingsData struct {
 	IsLinuxWaylandSession              bool
 	SelectionQuerySupported            bool
 	TrayQuerySupported                 bool
-	UseSoftwareRendering               bool
-	SoftwareRenderingRestartRequired   bool
 	UsePinYin                          bool
 	SwitchInputMethodABC               bool
 	HideOnStart                        bool
@@ -162,31 +160,29 @@ type settingItem struct {
 }
 
 type settingsSnapshot struct {
-	isDev        bool
-	tab          string
-	row          int
-	saving       bool
-	restarting   bool
-	restartError string
-	highlight    string
-	tooltip      *settingsInlineTooltipSnapshot
-	search       settingsSearchSnapshot
-	update       updateSettingsSnapshot
-	palette      woxcomponent.ControlTheme
-	plugins      pluginSettingsSnapshot
-	hotkey       hotkeySettingsSnapshot
-	appearance   appearanceSettingsSnapshot
-	theme        themeSettingsSnapshot
-	ai           aiSettingsSnapshot
-	tableEditor  *formTableEditorSnapshot
-	usage        usageSettingsSnapshot
-	about        aboutSettingsSnapshot
-	privacy      privacySettingsSnapshot
-	dataState    dataSettingsSnapshot
-	network      networkSettingsSnapshot
-	runtime      runtimeSettingsSnapshot
-	cloud        cloudSettingsSnapshot
-	general      generalSettingsSnapshot
+	isDev       bool
+	tab         string
+	row         int
+	saving      bool
+	highlight   string
+	tooltip     *settingsInlineTooltipSnapshot
+	search      settingsSearchSnapshot
+	update      updateSettingsSnapshot
+	palette     woxcomponent.ControlTheme
+	plugins     pluginSettingsSnapshot
+	hotkey      hotkeySettingsSnapshot
+	appearance  appearanceSettingsSnapshot
+	theme       themeSettingsSnapshot
+	ai          aiSettingsSnapshot
+	tableEditor *formTableEditorSnapshot
+	usage       usageSettingsSnapshot
+	about       aboutSettingsSnapshot
+	privacy     privacySettingsSnapshot
+	dataState   dataSettingsSnapshot
+	network     networkSettingsSnapshot
+	runtime     runtimeSettingsSnapshot
+	cloud       cloudSettingsSnapshot
+	general     generalSettingsSnapshot
 }
 
 type settingTab struct {
@@ -684,8 +680,6 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		IsLinuxWaylandSession:              loaded.IsLinuxWaylandSession,
 		SelectionQuerySupported:            loaded.SelectionQuerySupported,
 		TrayQuerySupported:                 loaded.TrayQuerySupported,
-		UseSoftwareRendering:               loaded.UseSoftwareRendering,
-		SoftwareRenderingRestartRequired:   loaded.SoftwareRenderingRestartRequired,
 		UsePinYin:                          loaded.UsePinYin,
 		SwitchInputMethodABC:               loaded.SwitchInputMethodABC,
 		HideOnStart:                        loaded.HideOnStart,
@@ -867,31 +861,29 @@ func (a *App) settingsSnapshot() settingsSnapshot {
 		tableEditor = snapshotFormTableEditorLocked(a.formTables.settingsEditor)
 	}
 	return settingsSnapshot{
-		isDev:        a.isDev,
-		tab:          a.settingsWindow.tab,
-		row:          a.settingsWindow.row,
-		saving:       a.settingsWindow.saving,
-		restarting:   a.settingsWindow.restarting,
-		restartError: a.settingsWindow.restartError,
-		highlight:    a.settingsWindow.flash,
-		tooltip:      tooltip,
-		search:       search,
-		update:       update,
-		palette:      settingsPalette(),
-		plugins:      plugins,
-		hotkey:       hotkey,
-		appearance:   appearance,
-		theme:        theme,
-		ai:           ai,
-		tableEditor:  tableEditor,
-		usage:        usage,
-		about:        about,
-		privacy:      privacy,
-		dataState:    dataState,
-		network:      network,
-		runtime:      runtime,
-		cloud:        cloud,
-		general:      general,
+		isDev:       a.isDev,
+		tab:         a.settingsWindow.tab,
+		row:         a.settingsWindow.row,
+		saving:      a.settingsWindow.saving,
+		highlight:   a.settingsWindow.flash,
+		tooltip:     tooltip,
+		search:      search,
+		update:      update,
+		palette:     settingsPalette(),
+		plugins:     plugins,
+		hotkey:      hotkey,
+		appearance:  appearance,
+		theme:       theme,
+		ai:          ai,
+		tableEditor: tableEditor,
+		usage:       usage,
+		about:       about,
+		privacy:     privacy,
+		dataState:   dataState,
+		network:     network,
+		runtime:     runtime,
+		cloud:       cloud,
+		general:     general,
 	}
 }
 
@@ -1665,7 +1657,6 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "MaxResultCount", title: "Maximum results", description: "Number of result rows visible before scrolling", value: fmt.Sprintf("%d", data.MaxResultCount), choices: resultChoices},
 			{key: "EnableGlance", title: "Glance", description: "Show glance content beside the query", value: boolValue(data.EnableGlance), choices: boolChoices},
 			{key: "HideGlanceIcon", title: "Hide glance icon", description: "Keep the query box visually minimal", value: boolValue(data.HideGlanceIcon), choices: boolChoices},
-			{key: "UseSoftwareRendering", title: "i18n:ui_software_rendering", description: "i18n:ui_software_rendering_tips", value: boolValue(data.UseSoftwareRendering), choices: boolChoices},
 		}
 	case "hotkey":
 		modifier := "Alt"
@@ -1774,27 +1765,4 @@ func settingValueLabel(item settingItem) string {
 		}
 	}
 	return item.value
-}
-
-// restartFromSettings keeps repeated clicks from launching multiple replacement processes.
-func (a *App) restartFromSettings() {
-	if a.settingsWindow.restarting || a.settingsWindow.saving {
-		return
-	}
-	a.settingsWindow.restarting = true
-	a.settingsWindow.restartError = ""
-	a.settingsWindow.invalidateSettingsWindow()
-	util.Go(a.lifecycleCtx, "restart Wox from settings", func() {
-		err := a.services.RestartWox(context.Background(), a.sessionID)
-		if err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("restart Wox from settings: %v", err))
-		}
-		_ = a.runOnUI("restart Wox result", func() {
-			a.settingsWindow.restarting = false
-			if err != nil {
-				a.settingsWindow.restartError = fmt.Sprintf(a.language.translate("i18n:ui_restart_wox_failed"), err.Error())
-			}
-			a.settingsWindow.invalidateSettingsWindow()
-		})
-	})
 }
