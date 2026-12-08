@@ -16,6 +16,7 @@ import (
 	"wox/plugin"
 	"wox/setting/definition"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"gopkg.in/yaml.v3"
 )
@@ -179,13 +180,13 @@ func LoadDirectory(ctx context.Context, root string) ([]Descriptor, error) {
 		if parseErr != nil {
 			var unsupported *unsupportedLanguageError
 			if errors.As(parseErr, &unsupported) {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("skip flow plugin %s: %s", directory, parseErr.Error()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("skip flow plugin %s: %s", diagnostic.PathKind(directory), diagnostic.ErrorKind(parseErr)))
 				continue
 			}
-			util.GetLogger().Error(ctx, fmt.Sprintf("skip flow plugin %s: %s", directory, parseErr.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("skip flow plugin %s: %s", diagnostic.PathKind(directory), diagnostic.ErrorKind(parseErr)))
 			continue
 		}
-		util.GetLogger().Info(ctx, fmt.Sprintf("found flow plugin %s (%s)", descriptor.Metadata.GetName(ctx), descriptor.Language))
+		util.GetLogger().Info(ctx, fmt.Sprintf("found flow plugin (%s)", descriptor.Language))
 		descriptors = append(descriptors, descriptor)
 	}
 	return descriptors, nil

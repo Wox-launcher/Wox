@@ -7,7 +7,7 @@ description: "Capture text, tables, and images in Wox Notes. Search, pin, and re
 
 <ReleaseStamp />
 
-Wox includes floating Notes so you can capture something without switching to a separate notes app.
+Install the standalone Note plugin alongside Wox so you can capture something without switching to a separate notes app.
 
 ![A Wox Note with a checklist, table, and quote](/images/guide/plugin_notes.png)
 
@@ -33,4 +33,4 @@ Clipboard, File Search, Screenshot, Selection, Quick Jump, and Shell can save th
 2. Write in the note window. The launcher can hide; the note stays open.
 3. Later, type `note` and pick the note to bring it back.
 
-Deleted notes are retained for 60 days before automatic cleanup. There is currently no launcher command or Notes view for browsing or restoring deleted notes.
+Deleting a note asks for confirmation and removes the record from synced settings.

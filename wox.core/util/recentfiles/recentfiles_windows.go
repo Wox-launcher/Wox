@@ -13,6 +13,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"golang.org/x/sys/windows"
 )
@@ -89,10 +90,7 @@ func listRecentFromFolder(ctx context.Context, folder string, option ListOption)
 		results = append(results, candidate)
 	}
 	if !util.IsTestMode() {
-		util.GetLogger().Info(ctx, fmt.Sprintf(
-			"windows recent files: folder=%s lnks=%d jumplists=%d parsed=%d candidates=%d kept=%d",
-			folder, lnkCount, jumpListFiles, parsedEntries, len(candidates), len(results),
-		))
+		util.GetLogger().Info(ctx, fmt.Sprintf("windows recent files: folderKind=%s lnks=%d jumplists=%d parsed=%d candidates=%d kept=%d", diagnostic.PathKind(folder), lnkCount, jumpListFiles, parsedEntries, len(candidates), len(results)))
 	}
 	return results, nil
 }

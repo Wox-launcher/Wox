@@ -11,6 +11,7 @@ import (
 	"time"
 	woxui "wox/ui/runtime"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/windowhook"
 )
 
@@ -30,7 +31,7 @@ func navigateFileDialogWithHook(ctx context.Context, windowID string, pid int, t
 			err = woxui.NavigateNativeFileDialog(uintptr(hwnd), targetPath)
 		}
 		if err != nil {
-			util.GetLogger().Error(ctx, "navigate own file dialog: "+err.Error())
+			util.GetLogger().Error(ctx, "navigate own file dialog: "+diagnostic.ErrorKind(err))
 		}
 		return err == nil
 	}

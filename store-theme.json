@@ -420,5 +420,264 @@
         "theme_description": "Tokyo Night Light 配色的 Wox 移植：浅灰底、深蓝灰文字，浅灰选中配紫色指示条。非官方移植，与原作者无关。"
       }
     }
+  },
+  {
+    "Id": "d31033d8-a15d-4974-a47d-b7c7b958e0b1",
+    "Name": "Joy-Con",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#3E3F43",
+      "Query": "#3E3F43",
+      "Selected": "#DAF061"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.SwitchJoyCon",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.SwitchJoyCon/releases/latest/download/switch-joy-con.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.SwitchJoyCon/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-11-30 14:12:50",
+    "DateUpdated": "2026-11-30 14:12:50",
+    "I18n": {
+      "en_US": {
+        "theme_description": "Charcoal tablet frame with neon blue on the left and neon red on the right: white text, yellow-green links and selection."
+      },
+      "zh_CN": {
+        "theme_description": "炭黑平板框架，左侧为霓虹蓝色，右侧为霓虹红色：白色文本、黄绿色链接与选中状态。"
+      }
+    }
+  },
+  {
+    "Id": "5da04821-84a1-494c-8391-c31c92eee1e5",
+    "Name": "DualSense",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#FFFFFF",
+      "Query": "#FFFFFF",
+      "Selected": "#0B0B10",
+      "Indicator": "#FF3F6E"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.DualSense",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.DualSense/releases/latest/download/dual-sense.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.DualSense/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-12-01 13:29:10",
+    "DateUpdated": "2026-12-01 13:29:10",
+    "I18n": {
+      "en_US": {
+        "theme_description": "DualSense in white: the four coloured face symbols inside the thin blue line, white shell, black selected row."
+      },
+      "zh_CN": {
+        "theme_description": "DualSense 白底：四个彩色按键符号落在蓝线内侧的四个角，细蓝线点缀，选中行黑底白字。"
+      }
+    }
+  },
+  {
+    "Id": "44ab0514-b088-450e-b4af-5fdd5d62eeb0",
+    "Name": "Xbox",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#000000",
+      "Query": "#000000",
+      "Selected": "#107C10",
+      "Indicator": "#9BF00B"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.Xbox",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.Xbox/releases/latest/download/xbox.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.Xbox/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-12-02 22:50:33",
+    "DateUpdated": "2026-12-02 22:50:33",
+    "I18n": {
+      "en_US": {
+        "theme_description": "Xbox Series style: black background, white text, Xbox green accents, and a near-square frame with a green top bar."
+      },
+      "zh_CN": {
+        "theme_description": "Xbox Series 风格：黑底、白色正文、Xbox 绿点缀，接近直角的外框配一条绿色顶边。"
+      }
+    }
+  },
+  {
+    "Id": "61628fbc-8ae7-43cf-8184-56b51d2d79bd",
+    "Name": "i18n:theme_name",
+    "Author": "dragonish",
+    "Version": "1.1.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#0B1226",
+      "Query": "#0B1226",
+      "Selected": "#FFD76A",
+      "Indicator": "#0B1026"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.BrightestStar",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.BrightestStar/releases/latest/download/brightest-star.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.BrightestStar/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-12-03 20:44:05",
+    "DateUpdated": "2026-12-07 03:03:59",
+    "I18n": {
+      "en_US": {
+        "theme_name": "Brightest Star in the Night Sky",
+        "theme_description": "Deep-blue night, a star-shaped tab at the top left, sky above and sea below, with the action menu as a golden door."
+      },
+      "zh_CN": {
+        "theme_name": "夜空中最亮的星",
+        "theme_description": "深蓝夜色，左上角一颗星形的凸出边框，顶部是天空、底部是大海，操作菜单是一扇金色的门。"
+      }
+    }
+  },
+  {
+    "Id": "744b34b1-d922-4fef-b473-f831f2c1fe43",
+    "Name": "i18n:theme_name",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#16222E",
+      "Query": "#16222E",
+      "Selected": "#FFC85E",
+      "Indicator": "#8FBEDD"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.RainyDay",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.RainyDay/releases/latest/download/rainy-day.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.RainyDay/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-12-04 20:58:38",
+    "DateUpdated": "2026-12-04 20:58:38",
+    "I18n": {
+      "en_US": {
+        "theme_name": "Rainy Day",
+        "theme_description": "Overcast sky, a raindrop tab at the top left, rain streaks and puddle ripples, with a yellow umbrella as the selected row and a rainy window as the action menu."
+      },
+      "zh_CN": {
+        "theme_name": "小雨天气",
+        "theme_description": "阴雨天空，左上角一颗雨滴状的凸出边框，雨丝与水洼涟漪，选中行是一把暖黄的伞，操作菜单是一扇沾着雨滴的窗。"
+      }
+    }
+  },
+  {
+    "Id": "a4e6af6c-df08-5981-ada5-83a61cc9f6f0",
+    "Name": "Gruvbox Dark",
+    "Author": "aroum",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "Warm charcoal, cream text, and golden selection accents. An unofficial port of morhetz's Gruvbox.",
+    "ImageTheme": false,
+    "IconColors": {
+      "Background": "#282828",
+      "Query": "#32302F",
+      "Selected": "#504945"
+    },
+    "Website": "https://github.com/aroum/wox-theme-gruvbox",
+    "DownloadUrl": "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-dark.json",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-dark.png"
+    ],
+    "DateCreated": "2026-12-05 12:39:18",
+    "DateUpdated": "2026-12-05 12:39:18"
+  },
+  {
+    "Id": "6918ad4f-eb88-5cdf-850f-8ccbee1e6751",
+    "Name": "Gruvbox Light",
+    "Author": "aroum",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "Warm parchment, charcoal text, and burnt-orange selection accents. An unofficial port of morhetz's Gruvbox.",
+    "ImageTheme": false,
+    "IconColors": {
+      "Background": "#FBF1C7",
+      "Query": "#F9F5D7",
+      "Selected": "#EBDBB2"
+    },
+    "Website": "https://github.com/aroum/wox-theme-gruvbox",
+    "DownloadUrl": "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-light.json",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-light.png"
+    ],
+    "DateCreated": "2026-12-05 12:39:18",
+    "DateUpdated": "2026-12-05 12:39:18"
+  },
+  {
+    "Id": "339257da-2756-4ba2-89c7-e3840479fd99",
+    "Name": "i18n:theme_name",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#0D1526",
+      "Query": "#0D1526",
+      "Selected": "#BAE6FD",
+      "Indicator": "#BAE6FD"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.3DBox",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.3DBox/releases/latest/download/3d-box.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.3DBox/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-12-06 22:08:41",
+    "DateUpdated": "2026-12-06 22:08:41",
+    "I18n": {
+      "en_US": {
+        "theme_name": "3D Box",
+        "theme_description": "The whole Wox window is one isometric box standing on the desktop: a dark front face holding all content, a pale top face above it and a dark-blue side face on its right, with a soft shadow underneath."
+      },
+      "zh_CN": {
+        "theme_name": "立体盒子",
+        "theme_description": "整个 Wox 窗口就是一只立在桌面上的等距盒子：深色正面板装全部内容，上面是一块浅色顶面，右边是一块深蓝侧面，下面有一道软阴影。"
+      }
+    }
+  },
+  {
+    "Id": "ebdcd554-a3ef-42a7-9892-0bd1c396d212",
+    "Name": "i18n:theme_name",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Description": "i18n:theme_description",
+    "ImageTheme": true,
+    "IconColors": {
+      "Background": "#150A26",
+      "Query": "#150A26",
+      "Selected": "#C77DFF",
+      "Indicator": "#C77DFF"
+    },
+    "Website": "https://github.com/dragonish/Wox.Theme.AlienSpaceship",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Theme.AlienSpaceship/releases/latest/download/alien-spaceship.wox-theme",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Theme.AlienSpaceship/main/screenshot.jpg"
+    ],
+    "DateCreated": "2026-12-07 20:52:05",
+    "DateUpdated": "2026-12-07 20:52:05",
+    "I18n": {
+      "en_US": {
+        "theme_name": "Alien Spaceship",
+        "theme_description": "Deep-space night in cosmic violet: a UFO hovers over the top-left corner, its glow pooled on the frame below; a little alien stands in the action menu's bottom-right corner."
+      },
+      "zh_CN": {
+        "theme_name": "外星飞船",
+        "theme_description": "深空之夜，星紫：左上角一艘飞碟悬停在窗口上方，下方框沿上落着一团光晕；操作菜单右下角站着一只小外星人。"
+      }
+    }
   }
 ]

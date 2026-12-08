@@ -3,9 +3,9 @@ package launcher
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/setting"
 	"wox/ui/contract"
@@ -272,7 +272,7 @@ func (c *themeSettingsController) switchThemeSettingsMode(mode string) {
 	if mode != "editor" {
 		util.Go(c.lifecycleCtx, "load theme catalog", func() {
 			if err := c.reloadThemes(mode, ""); err != nil {
-				log.Printf("load %s themes: %v", mode, err)
+				util.GetLogger().Warn(c.lifecycleCtx, fmt.Sprintf("load %s themes failed: %s", mode, diagnostic.ErrorKind(err)))
 			}
 		})
 	}
@@ -377,7 +377,7 @@ func (c *themeSettingsController) runThemeOperation(kind string) {
 			c.settings.invalidateSettingsWindow()
 		})
 		if err != nil {
-			log.Printf("%s theme %s: %v", kind, theme.ID, err)
+			util.GetLogger().Warn(c.lifecycleCtx, fmt.Sprintf("%s theme %s failed: %s", kind, theme.ID, diagnostic.ErrorKind(err)))
 		}
 	})
 }
@@ -732,7 +732,7 @@ func (c *themeSettingsController) saveAutoThemeEditor() {
 			c.settings.invalidateSettingsWindow()
 		})
 		if err != nil {
-			log.Printf("save auto theme: %v", err)
+			util.GetLogger().Warn(c.lifecycleCtx, "save auto theme failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

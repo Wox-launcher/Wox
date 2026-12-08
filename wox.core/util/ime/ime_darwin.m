@@ -14,7 +14,7 @@ char* getCurrentInputMethod() {
         [pool release];
     }
     @catch (NSException *exception) {
-        NSLog(@"Exception occurred: %@, %@", exception, [exception userInfo]);
+        NSLog(@"Exception occurred in getCurrentInputMethod: %@", [exception name]);
     }
     @finally {
         return result;
@@ -41,6 +41,6 @@ void switchInputMethod(const char *inputMethodID) {
         CFRelease(inputMethodIDString);
     }
     @catch (NSException *exception) {
-        NSLog(@"Exception occurred: %@, %@", exception, [exception userInfo]);
+        NSLog(@"Exception occurred in switchInputMethod: %@", [exception name]);
     }
 }

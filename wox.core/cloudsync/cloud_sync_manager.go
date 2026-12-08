@@ -13,6 +13,7 @@ import (
 	"wox/database"
 	"wox/network"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/google/uuid"
 )
@@ -359,7 +360,7 @@ func (m *CloudSyncManager) pushPendingLocked(ctx context.Context, reason string)
 		eligible, dropped := m.filterOplogsByDisabledPlugins(ctx, pending)
 		if len(dropped) > 0 {
 			if err := m.oplogStore.MarkSynced(ctx, dropped); err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to drop disabled plugin oplogs: %v", err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to drop disabled plugin oplogs: %s", diagnostic.ErrorKind(err)))
 			}
 			processed += len(dropped)
 		}
@@ -643,7 +644,7 @@ func (m *CloudSyncManager) RestoreSnapshot(ctx context.Context) error {
 			}, true)
 			for _, detail := range result.Details {
 				if detail.Status == CloudSyncHistoryStatusFailed {
-					util.GetLogger().Warn(ctx, fmt.Sprintf("cloud sync restore failed for %s/%s: %s", detail.EntityType, detail.Key, detail.Error))
+					util.GetLogger().Warn(ctx, fmt.Sprintf("cloud sync restore failed: entity=%s", diagnosticEntityType(detail.EntityType)))
 				}
 			}
 			if result.restoreErr != nil {
@@ -969,7 +970,7 @@ records:
 			}
 			appliedInstalledTheme = true
 		default:
-			util.GetLogger().Warn(ctx, fmt.Sprintf("unknown cloud sync entity type: %s", record.EntityType))
+			util.GetLogger().Warn(ctx, "unknown cloud sync entity type")
 			result.addSucceeded(record)
 		}
 	}
@@ -1316,7 +1317,7 @@ func (m *CloudSyncManager) countPendingOplogs(ctx context.Context) int {
 
 	total, err := counter.CountPending(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count pending cloud sync oplogs: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count pending cloud sync oplogs: %s", diagnostic.ErrorKind(err)))
 		return 0
 	}
 	return total
@@ -1400,7 +1401,7 @@ func (m *CloudSyncManager) ensureConfigured() error {
 func (m *CloudSyncManager) isBackoffActive(ctx context.Context) bool {
 	state, err := LoadCloudSyncState(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to load cloud sync state: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to load cloud sync state: %s", diagnostic.ErrorKind(err)))
 		return false
 	}
 
@@ -1481,7 +1482,7 @@ func (m *CloudSyncManager) recordOperationHistory(ctx context.Context, operation
 	}
 
 	if recordErr := m.historyStore.Record(ctx, record); recordErr != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to record cloud sync history: %v", recordErr))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to record cloud sync history: %s", diagnostic.ErrorKind(recordErr)))
 	}
 }
 

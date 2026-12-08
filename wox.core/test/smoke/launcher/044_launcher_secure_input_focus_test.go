@@ -11,7 +11,6 @@ import (
 
 	"wox/test/automationdriver"
 	"wox/test/smoke"
-	woxwidget "wox/ui/widget"
 )
 
 // Test044LauncherSecureInputFocus checks that the query gains native keyboard
@@ -46,11 +45,6 @@ func Test044LauncherSecureInputFocus(t *testing.T) {
 		}
 
 		smoke.ShowLauncher(t, ctx, client)
-		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			query, found := automationdriver.Find(snapshot, "launcher.query.input")
-			return snapshot.Tree.WindowFocused && found && query.Focused
-		}); err != nil {
-			t.Fatalf("launcher query did not gain keyboard focus: %v", err)
-		}
+		smoke.WaitForLauncherInputFocus(t, ctx, client)
 	})
 }

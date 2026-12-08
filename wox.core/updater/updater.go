@@ -14,6 +14,7 @@ import (
 	"time"
 	"wox/network"
 	"wox/setting"
+	"wox/util/diagnostic"
 
 	"wox/util"
 
@@ -215,11 +216,11 @@ func CleanupStaleBackup(ctx context.Context) {
 	}
 	executablePath, err := os.Executable()
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to resolve executable while cleaning update backup: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to resolve executable while cleaning update backup: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	if err := removeBackupFile(executablePath + ".old"); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to clean update backup: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to clean update backup: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -338,7 +339,7 @@ func parseLatestVersion(ctx context.Context, releaseChannel setting.ReleaseChann
 	util.GetLogger().Info(ctx, "start parsing lastest version")
 	latestVersion, err := getLatestVersion(ctx, releaseChannel)
 	if err != nil {
-		util.GetLogger().Error(ctx, err.Error())
+		util.GetLogger().Error(ctx, "failed to parse latest update version: "+diagnostic.ErrorKind(err))
 		return UpdateInfo{
 			ReleaseChannel: string(setting.NormalizeReleaseChannel(string(releaseChannel))),
 			Status:         UpdateStatusError,
@@ -355,7 +356,7 @@ func buildUpdateInfoFromManifest(ctx context.Context, currentVersion string, rel
 	// compare with current version
 	existingVersion, existingErr := semver.NewVersion(currentVersion)
 	if existingErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to parse current version: %s", existingErr.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to parse current version: %s", diagnostic.ErrorKind(existingErr)))
 		return UpdateInfo{
 			ReleaseChannel: string(normalizedChannel),
 			Status:         UpdateStatusError,
@@ -364,7 +365,7 @@ func buildUpdateInfoFromManifest(ctx context.Context, currentVersion string, rel
 	}
 	newVersion, newErr := semver.NewVersion(latestVersion.Version)
 	if newErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to parse latest version: %s", newErr.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to parse latest version: %s", diagnostic.ErrorKind(newErr)))
 		return UpdateInfo{
 			ReleaseChannel: string(normalizedChannel),
 			Status:         UpdateStatusError,
@@ -564,12 +565,12 @@ func downloadUpdate(ctx context.Context, callback UpdateInfoCallback) {
 	}
 
 	util.Go(ctx, "download-update", func() {
-		util.GetLogger().Info(ctx, fmt.Sprintf("downloading update from %s to %s", currentUpdateInfo.DownloadUrl, downloadPath))
+		util.GetLogger().Info(ctx, fmt.Sprintf("downloading update to %s", diagnostic.PathKind(downloadPath)))
 		err := util.HttpDownload(ctx, currentUpdateInfo.DownloadUrl, downloadPath)
 		if err != nil {
 			currentUpdateInfo.Status = UpdateStatusError
 			currentUpdateInfo.UpdateError = fmt.Errorf("failed to download update: %w", err)
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to download update: %s", err.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to download update: %s", diagnostic.ErrorKind(err)))
 			if callback != nil {
 				callback(currentUpdateInfo)
 			}
@@ -629,10 +630,10 @@ func ApplyUpdate(ctx context.Context, progress ApplyUpdateProgressCallback) erro
 		return fmt.Errorf("failed to get current executable path: %w", err)
 	}
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("applying update from %s to %s", oldPath, newPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("applying update from %s to %s", diagnostic.PathKind(oldPath), diagnostic.PathKind(newPath)))
 	apllyErr := applyUpdaterInstance.ApplyUpdate(ctx, os.Getpid(), oldPath, newPath, progress)
 	if apllyErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to apply update: %s", apllyErr.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to apply update: %s", diagnostic.ErrorKind(apllyErr)))
 		return apllyErr
 	}
 

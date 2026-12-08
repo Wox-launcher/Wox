@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"wox/util/diagnostic"
 
 	"github.com/fsnotify/fsnotify"
 )
@@ -128,7 +129,7 @@ func (w *DirectoryWatch) run() {
 func (w *DirectoryWatch) deliver(message directoryWatchMessage) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			GetLogger().Error(context.Background(), fmt.Sprintf("directory watch callback for %s panicked: %v", w.directory, recovered))
+			GetLogger().Error(context.Background(), fmt.Sprintf("directory watch callback (%s) panicked: %T", diagnostic.PathKind(w.directory), recovered))
 		}
 	}()
 	if message.err != nil {
@@ -275,10 +276,10 @@ func (w *DirectoryWatch) offer(message directoryWatchMessage) {
 // WatchDirectoryChanges subscribes callback to directory on the shared watcher until ctx ends.
 func WatchDirectoryChanges(ctx context.Context, directory string, callback func(event fsnotify.Event)) (*DirectoryWatch, error) {
 	watch, err := WatchDirectory(directory, callback, func(watchErr error) {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to watch %s: %s", directory, watchErr.Error()))
+		GetLogger().Error(ctx, fmt.Sprintf("failed to watch %s: %s", diagnostic.PathKind(directory), diagnostic.ErrorKind(watchErr)))
 	})
 	if err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to watch directory %s: %s", directory, err.Error()))
+		GetLogger().Error(ctx, fmt.Sprintf("failed to watch directory %s: %s", diagnostic.PathKind(directory), diagnostic.ErrorKind(err)))
 		return nil, err
 	}
 	// Contexts without cancellation (trace contexts) never end, so skip the waiter for them.

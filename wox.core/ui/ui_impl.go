@@ -12,6 +12,7 @@ import (
 	"wox/setting"
 	"wox/ui/contract"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/timetracking"
 )
 
@@ -73,7 +74,7 @@ func (u *uiImpl) GetServerPort(ctx context.Context) int {
 }
 
 func (u *uiImpl) ChangeTheme(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("change theme: %s", theme.ThemeName))
+	logger.Info(ctx, "change theme")
 
 	// If it's an auto appearance theme, delegate to manager for proper handling
 	if theme.IsAutoAppearance {
@@ -94,18 +95,18 @@ func (u *uiImpl) ChangeTheme(ctx context.Context, theme common.Theme) {
 // ChangeThemeWithoutSave applies the theme without saving to settings
 // This is used for auto appearance theme switching
 func (u *uiImpl) ChangeThemeWithoutSave(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("change theme (without save): %s", theme.ThemeName))
+	logger.Info(ctx, "change theme (without save)")
 	effectiveTheme := GetUIManager().resolvePlatformTheme(ctx, theme)
 	u.applyView(ctx, "change theme without save", func(view contract.View) error { return view.ChangeTheme(ctx, effectiveTheme) })
 }
 
 func (u *uiImpl) InstallTheme(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("install theme: %s", theme.ThemeName))
+	logger.Info(ctx, "install theme")
 	GetStoreManager().Install(ctx, theme)
 }
 
 func (u *uiImpl) UninstallTheme(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("uninstall theme: %s", theme.ThemeName))
+	logger.Info(ctx, "uninstall theme")
 	GetStoreManager().Uninstall(ctx, theme)
 	GetUIManager().ChangeToDefaultTheme(ctx)
 }
@@ -123,14 +124,6 @@ func (u *uiImpl) OpenOnboardingWindow(ctx context.Context) {
 	// settings window. Keeping it here avoids a second desktop window lifecycle
 	// while still letting UI choose the dedicated onboarding view.
 	u.applyView(ctx, "open onboarding", func(view contract.View) error { return view.OpenOnboarding(ctx) })
-}
-
-func (u *uiImpl) OpenNotesWindow(ctx context.Context, request common.NotesWindowRequest) {
-	u.applyView(ctx, "open Notes", func(view contract.View) error { return view.OpenNotes(ctx, request) })
-}
-
-func (u *uiImpl) RefreshNotesWindow(ctx context.Context, noteID string) {
-	u.applyView(ctx, "refresh Notes", func(view contract.View) error { return view.RefreshNotes(ctx, noteID) })
 }
 
 // OpenMacOSPermissionFlow asks the UI host to present the native permission guide for one permission.
@@ -243,12 +236,12 @@ func (u *uiImpl) UpdateResult(ctx context.Context, result interface{}) bool {
 	}
 	view, err := u.getView(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("UpdateResult error: %s", err.Error()))
+		logger.Error(ctx, "UpdateResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	success, err := view.UpdateResult(ctx, typedResult)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("UpdateResult error: %s", err.Error()))
+		logger.Error(ctx, "UpdateResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return success
@@ -296,12 +289,12 @@ func (u *uiImpl) RemoveResult(ctx context.Context, option interface{}) bool {
 	}
 	view, err := u.getView(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("RemoveResult error: %s", err.Error()))
+		logger.Error(ctx, "RemoveResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	success, err := view.RemoveResult(ctx, typed)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("RemoveResult error: %s", err.Error()))
+		logger.Error(ctx, "RemoveResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return success
@@ -315,12 +308,12 @@ func (u *uiImpl) PushResults(ctx context.Context, payload interface{}) bool {
 	}
 	view, err := u.getView(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("PushResults error: %s", err.Error()))
+		logger.Error(ctx, "PushResults error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	success, err := view.PushResults(ctx, typedPayload)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("PushResults error: %s", err.Error()))
+		logger.Error(ctx, "PushResults error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return success
@@ -385,7 +378,7 @@ func (u *uiImpl) PickFiles(ctx context.Context, params common.PickFilesParams) [
 	}
 	result, err := view.PickFiles(ctx, params)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("pick files failed: %v", err))
+		logger.Error(ctx, "pick files failed: "+diagnostic.ErrorKind(err))
 		return nil
 	}
 	return result
@@ -431,7 +424,7 @@ func (u *uiImpl) applyView(ctx context.Context, operation string, apply func(vie
 		err = apply(view)
 	}
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("%s failed: %v", operation, err))
+		logger.Error(ctx, fmt.Sprintf("%s failed: %s", operation, diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -541,7 +534,7 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 	sessionId := request.SessionID
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionId), queryId)
 
-	logger.Info(ctx, fmt.Sprintf("start to handle query changed: %s, queryId: %s", changedQuery.String(), queryId))
+	logger.Info(ctx, fmt.Sprintf("query changed: type=%s id=%s", changedQuery.QueryType, queryId))
 
 	if changedQuery.QueryType == plugin.QueryTypeInput && changedQuery.QueryText == "" && changedQuery.QueryScope.IsEmpty() {
 		emptyInputQuery := plugin.Query{
@@ -582,13 +575,12 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 			view.ApplyQueryResponse(ctx, contract.QueryResponse{QueryID: queryId, Response: plugin.GetPluginManager().BuildTriggerKeywordConflictResponse(ctx, query, conflictErr.Conflict), IsFinal: true})
 			return
 		}
-		logger.Error(ctx, queryErr.Error())
+		logger.Error(ctx, "query execution failed: "+diagnostic.ErrorKind(queryErr))
 		view.ApplyQueryError(ctx, queryId, queryErr)
 		return
 	}
 	if tracker := timetracking.New("handle_query_new_query"); tracker.Enabled() {
 		tracker.SetRawString("queryId", queryId)
-		tracker.SetRawString("query", query.String())
 		tracker.SetRawString("ownerPlugin", queryPipelinePluginLabel(ctx, ownerPlugin))
 		tracker.SetInt64("costMs", util.GetSystemTimestamp()-newQueryStart)
 		tracker.SetInt64("elapsedMs", util.GetSystemTimestamp()-handlerStart)

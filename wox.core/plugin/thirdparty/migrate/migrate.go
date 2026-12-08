@@ -12,6 +12,8 @@ import (
 
 	"wox/common"
 	"wox/util"
+	"wox/util/diagnostic"
+	"wox/util/markdowndoc"
 )
 
 const (
@@ -245,7 +247,7 @@ type NoteWrite struct {
 	Fingerprint string
 	Title       string
 	Body        string
-	Document    common.NoteDocument
+	Document    markdowndoc.Document
 }
 
 // SnippetWrite preserves the source keyword and template separately.
@@ -308,7 +310,7 @@ func Detect(ctx context.Context) ([]Installation, error) {
 	for _, source := range sources {
 		installation, err := source.Detect(ctx)
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("migration source %s: %s", source.ID(), err.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("migration source probe failed: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
 		if installation == nil {

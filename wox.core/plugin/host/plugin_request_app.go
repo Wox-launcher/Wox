@@ -8,6 +8,7 @@ import (
 	"wox/common"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // handleHideApp adapts the HideApp wire call to the plugin API.
@@ -43,7 +44,7 @@ func (w *WebsocketHost) handleCopy(ctx context.Context, pluginInstance *plugin.I
 
 		var woxImage common.WoxImage
 		if err := json.Unmarshal([]byte(woxImageStr), &woxImage); err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("[%s] failed to unmarshal woxImage: %s", request.PluginName, err))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to unmarshal woxImage: %s", diagnostic.ErrorKind(err)))
 		} else {
 			params.WoxImage = &woxImage
 		}
@@ -51,6 +52,15 @@ func (w *WebsocketHost) handleCopy(ctx context.Context, pluginInstance *plugin.I
 
 	pluginInstance.API.Copy(ctx, params)
 	return "", nil
+}
+
+// handlePaste decodes text or image content sent by the plugin.
+func (w *WebsocketHost) handlePaste(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.PasteOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("invalid paste option: %w", err)
+	}
+	return pluginInstance.API.Paste(ctx, option), nil
 }
 
 // handleScreenshot adapts the Screenshot wire call to the plugin API.

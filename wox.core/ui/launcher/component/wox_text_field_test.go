@@ -2,6 +2,7 @@ package component
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,40 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
+
+// A tall editor lives inside an outer viewport. Only its visible lines should submit paint.
+func TestTextFieldScrollPaintsPartiallyVisibleEdgeLines(t *testing.T) {
+	var painted []int
+	state := woxui.TextEditingState{Text: "a\nb\nc\nd\ne"}
+	var runs []TextFieldRichRun
+	for i := range 5 {
+		runs = append(runs, TextFieldRichRun{Start: 2 * i, End: 2*i + 1, Advance: 10, Paint: func(*woxui.DisplayList, woxui.Rect) {
+			painted = append(painted, i)
+		}})
+	}
+	list := &woxui.DisplayList{}
+	list.PushClipRect(woxui.Rect{Width: 100, Height: 28})
+	drawTextField(list, woxui.Rect{Y: -35, Width: 100, Height: 100}, state, woxui.TextStyle{Size: 14}, runs, woxui.Color{}, ControlTheme{}, false, false, false, 5, 20, 0, 0, true, nil, textFieldWrap{})
+	if !slices.Equal(painted, []int{1, 2, 3}) {
+		t.Fatalf("painted lines = %v, want both partial edges and the visible line between them", painted)
+	}
+}
+
+// A field shares one wrap until the painter gets a different width or the IME replaces backing text.
+func TestTextFieldWrapMatchesPaintGeometry(t *testing.T) {
+	style := woxui.TextStyle{Size: 14}
+	measurer := &fakeTextMeasurer{charWidth: 10}
+	base := textFieldWrap{width: 40, lines: textFieldRichLines("abcd", measurer, style, 40, true, nil)}
+	lines := base.displayLines([]rune("abcd"), "", measurer, style, 40, true, nil)
+	if &lines[0] != &base.lines[0] {
+		t.Fatal("unchanged paint geometry reshaped the backing text")
+	}
+	narrow := base.displayLines([]rune("abcd"), "", measurer, style, 20, true, nil)
+	composed := base.displayLines([]rune("ab中文cd"), "中文", measurer, style, 40, true, nil)
+	if len(narrow) != 2 || narrow[0].text != "ab" || len(composed) != 2 || composed[0].text != "ab中文" {
+		t.Fatalf("narrow = %+v, composed = %+v", narrow, composed)
+	}
+}
 
 // TestTextFieldSelectionClipsOriginalLine prevents selected text from being
 // independently laid out and painted over the unselected glyphs.
@@ -30,7 +65,7 @@ func TestTextFieldSelectionClipsOriginalLine(t *testing.T) {
 	list := &woxui.DisplayList{}
 	drawTextField(list, woxui.Rect{Width: 30, Height: 40},
 		woxui.TextEditingState{Text: "中A文", Selection: woxui.TextSelection{Anchor: 1, Focus: 2}},
-		woxui.TextStyle{Size: 14}, runs, woxui.Color{}, ControlTheme{}, true, false, false, 2, 20, 0, 0, false, nil)
+		woxui.TextStyle{Size: 14}, runs, woxui.Color{}, ControlTheme{}, true, false, false, 2, 20, 0, 0, false, nil, textFieldWrap{})
 	if len(clips) != 9 {
 		t.Fatalf("paint calls = %d, want the same three segments in each color region", len(clips))
 	}
@@ -337,7 +372,7 @@ func TestTextFieldGlyphHitIgnoresEmptySpaceAroundText(t *testing.T) {
 	style := woxui.TextStyle{Size: 14}
 	const lineHeight = float32(24)
 	hit := func(x, y float32) (int, bool) {
-		return textFieldGlyphHitAt(state, measurer, style, nil, 100, lineHeight, 0, 400, true, true, woxui.Point{X: x, Y: y})
+		return textFieldGlyphHitAt(state, measurer, style, nil, 100, lineHeight, 0, 400, textFieldRichLines(state.Text, measurer, style, 400, true, nil), true, woxui.Point{X: x, Y: y})
 	}
 	if _, ok := hit(15, 10); !ok {
 		t.Fatal("pointer over the first-line glyphs must hit")
@@ -515,7 +550,7 @@ func TestTextFieldTrailingHandleSitsInLeadingGutter(t *testing.T) {
 	measurer := &fakeTextMeasurer{charWidth: 10}
 	style := woxui.TextStyle{Size: 14}
 	single := woxui.TextEditingState{Text: "☐ task"}
-	bounds, ok := textFieldTrailingHandleBounds(single, measurer, style, nil, 8, 24, 0, 200, 80, 16, 0, 6, 16, true)
+	bounds, ok := textFieldTrailingHandleBounds(textFieldRichLines(single.Text, measurer, style, 200, true, nil), 24, 0, 80, 16, 0, 6, 16)
 	if !ok || bounds.Width != 16 || bounds.Height != 16 {
 		t.Fatalf("handle bounds = %#v ok=%t", bounds, ok)
 	}
@@ -528,7 +563,7 @@ func TestTextFieldTrailingHandleSitsInLeadingGutter(t *testing.T) {
 	if len(lines) < 2 {
 		t.Fatalf("wrapped lines = %d, want at least two visual lines", len(lines))
 	}
-	bounds, ok = textFieldTrailingHandleBounds(wrapped, measurer, style, nil, 8, 24, 0, 80, 200, 16, 0, end, 16, true)
+	bounds, ok = textFieldTrailingHandleBounds(lines, 24, 0, 200, 16, 0, end, 16)
 	if !ok {
 		t.Fatal("wrapped handle bounds missing")
 	}

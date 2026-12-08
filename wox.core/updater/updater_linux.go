@@ -41,8 +41,6 @@ log() {
 }
 
 log "Update process started"
-log "Old path: $OLD_PATH"
-log "New path: $NEW_PATH"
 
 WAIT_COUNT=0
 while ps -p "$PID" > /dev/null 2>&1; do
@@ -56,9 +54,8 @@ done
 log "Application exited, replacing executable"
 # Remove the old file first to avoid ETXTBSY error (AppImage FUSE mount may still hold the file open)
 rm -f "$OLD_PATH"
-CP_OUTPUT=$(cp "$NEW_PATH" "$OLD_PATH" 2>&1)
+cp "$NEW_PATH" "$OLD_PATH" >/dev/null 2>&1
 if [ $? -ne 0 ]; then
-  log "Failed to copy executable: $CP_OUTPUT"
   log "ERROR: Failed to copy executable"
   exit 1
 fi
@@ -66,7 +63,7 @@ fi
 chmod +x "$OLD_PATH"
 
 log "Launching updated application"
-"$OLD_PATH" --updated >> "$LOG_FILE" 2>&1 &
+"$OLD_PATH" --updated >/dev/null 2>&1 &
 log "Update process completed"
 `
 

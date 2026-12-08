@@ -7,6 +7,7 @@ import (
 
 	"wox/network"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -214,7 +215,7 @@ func (l *pluginLifecycle) restartHostForWatchdog(ctx context.Context, pluginHost
 	restartErr := l.restartHostInternal(ctx, pluginHost, nil, nil)
 	state.consecutiveRestarts++
 	if restartErr != nil {
-		logger.Error(ctx, fmt.Sprintf("<%s HOST> watchdog restart failed: %s", runtimeName, restartErr.Error()))
+		logger.Error(ctx, fmt.Sprintf("<%s HOST> watchdog restart failed: %s", runtimeName, diagnostic.ErrorKind(restartErr)))
 	} else {
 		logger.Info(ctx, fmt.Sprintf("<%s HOST> watchdog restart finished", runtimeName))
 	}

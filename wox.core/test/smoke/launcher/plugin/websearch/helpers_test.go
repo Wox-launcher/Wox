@@ -20,6 +20,7 @@ import (
 	"wox/test/smoke"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
 )
 
 const (
@@ -667,13 +668,17 @@ func setWebSearchKeepInBackground(t *testing.T, ctx context.Context, client *aut
 	}
 }
 
-// startCountingWebSearchPreviewServer counts document loads so retention can be distinguished from a reload.
-func startCountingWebSearchPreviewServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+// Count each document separately because showing the launcher can also restore the previous query.
+func startCountingWebSearchPreviewServer(t *testing.T) (*httptest.Server, func(string) *atomic.Int32) {
 	t.Helper()
-	var requests atomic.Int32
+	counts := util.NewHashMap[string, *atomic.Int32]()
+	requestsFor := func(term string) *atomic.Int32 {
+		requests, _ := counts.LoadOrStore(term, new(atomic.Int32))
+		return requests
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/search" {
-			requests.Add(1)
+			requestsFor(r.URL.Query().Get("q")).Add(1)
 		}
 		// A recreated page must reach the server instead of an HTTP cache.
 		w.Header().Set("Cache-Control", "no-store")
@@ -681,16 +686,16 @@ func startCountingWebSearchPreviewServer(t *testing.T) (*httptest.Server, *atomi
 		fmt.Fprintf(w, "<!doctype html><html><body><h1>wox-websearch-preview</h1><p>%s</p></body></html>", html.EscapeString(r.URL.Query().Get("q")))
 	}))
 	t.Cleanup(server.Close)
-	return server, &requests
+	return server, requestsFor
 }
 
 // queryWebSearchAutomaticPreview starts a fresh parameterized query without invoking a preview action.
 func queryWebSearchAutomaticPreview(t *testing.T, ctx context.Context, client *automationdriver.Client, keyword, query, previewURL string, requests *atomic.Int32) {
 	t.Helper()
-	before := requests.Load()
 	typeWebSearchQuery(t, ctx, client, keyword)
 	waitForWebSearchHint(t, ctx, client, keyword+" ", "query")
-	if err := client.EnterText(ctx, "hello"); err != nil {
+	before := requests.Load()
+	if err := client.EnterText(ctx, strings.TrimPrefix(query, keyword+" ")); err != nil {
 		t.Fatal(err)
 	}
 	waitForWebSearchAutomaticPreview(t, ctx, client, query, previewURL, requests, before+1)

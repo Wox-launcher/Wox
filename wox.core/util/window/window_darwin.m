@@ -857,10 +857,8 @@ int listManagedWindowsForIdentityForManagement(const char *identity, WoxManagedW
             AXError axError = kAXErrorSuccess;
             int axWindowCount = 0;
             int appendResult = appendManagedWindowsForPid([app processIdentifier], &windows, &count, &capacity, seenWindowIds, &axError, &axWindowCount);
-            [diagnostics addObject:[NSString stringWithFormat:@"pid=%d bundle=%@ name=%@ axError=%d axWindows=%d managed=%d",
+            [diagnostics addObject:[NSString stringWithFormat:@"pid=%d axError=%d axWindows=%d managed=%d",
                                                               [app processIdentifier],
-                                                              identifier ?: @"",
-                                                              name ?: @"",
                                                               axError,
                                                               axWindowCount,
                                                               count - countBefore]];

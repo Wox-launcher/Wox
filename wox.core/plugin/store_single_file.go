@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"wox/util/diagnostic"
 
 	"wox/util"
 	"wox/util/trash"
@@ -23,7 +24,7 @@ func (s *Store) uninstallSingleFilePlugin(ctx context.Context, plugin *Instance)
 	GetPluginManager().UnloadPlugin(ctx, plugin)
 	if util.IsFileExists(filePath) {
 		if removeErr := trash.MoveToTrash(filePath); removeErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to remove single-file plugin %s: %s", filePath, removeErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to remove single-file plugin %s: %s", diagnostic.PathKind(filePath), diagnostic.ErrorKind(removeErr)))
 			return removeErr
 		}
 	}

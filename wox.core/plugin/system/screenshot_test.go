@@ -74,7 +74,21 @@ func TestScreenshotCompletionNotifications(t *testing.T) {
 		{
 			name:   "capture failed",
 			result: common.CaptureScreenshotResult{Status: common.CaptureScreenshotStatusFailed, ErrorMessage: "capture failed"},
+			want:   []string{"capture failed"},
+		},
+		{
+			name: "capture request failed", err: errors.New("capture unavailable"),
+			want: []string{"capture unavailable"},
+		},
+		{
+			name:   "capture failed without details",
+			result: common.CaptureScreenshotResult{Status: common.CaptureScreenshotStatusFailed},
 			want:   []string{"i18n:plugin_screenshot_capture_failed"},
+		},
+		{
+			name:   "capture permission denied",
+			result: common.CaptureScreenshotResult{Status: common.CaptureScreenshotStatusFailed, ErrorCode: "permission_denied", ErrorMessage: "native error"},
+			want:   []string{"i18n:plugin_screenshot_permission_denied"},
 		},
 		{
 			name:   "file output",
@@ -246,23 +260,11 @@ func TestScreenshotHistoryImageExtensions(t *testing.T) {
 	}
 }
 
-func TestScreenshotHistoryResultIncludesNotesAction(t *testing.T) {
-	result := (&ScreenshotPlugin{}).screenshotHistoryResult(screenshotHistoryItem{
-		path:      "/tmp/capture.png",
-		fileName:  "capture.png",
-		size:      128,
-		timestamp: 1,
-		ocrText:   "hello",
-	})
-	found := false
-	for _, action := range result.Actions {
-		if action.Name == "i18n:plugin_notes_action_save" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("screenshot history actions = %#v", result.Actions)
+func TestScreenshotHistoryResultDeclaresImage(t *testing.T) {
+	item := screenshotHistoryItem{path: "/tmp/capture.png", fileName: "capture.png"}
+	result := (&ScreenshotPlugin{}).screenshotHistoryResult(item)
+	if len(result.Payloads) != 1 || result.Payloads[0].Type != plugin.ResultPayloadImage || result.Payloads[0].Path != item.path {
+		t.Fatalf("unexpected payloads: %#v", result.Payloads)
 	}
 }
 

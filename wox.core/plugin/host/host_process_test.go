@@ -89,7 +89,7 @@ func TestHostStartupEarlyExit(t *testing.T) {
 			if time.Since(start) > 10*time.Second {
 				t.Fatal("startup waited for retries after process exit")
 			}
-			if host.GetLastStartError() != err.Error() || host.IsHostStarted(context.Background()) {
+			if detail, stage := host.lastStartFailure(); detail != err.Error() || stage != plugin.RuntimeHostStartEarlyExit || host.IsHostStarted(context.Background()) {
 				t.Fatal("runtime status does not reflect startup failure")
 			}
 		})
@@ -128,7 +128,7 @@ func TestNodeHostIgnoresAncestorModuleType(t *testing.T) {
 	if err := host.StartHost(ctx, node, entry, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !host.IsHostStarted(ctx) || host.GetLastStartError() != "" {
+	if detail, stage := host.lastStartFailure(); !host.IsHostStarted(ctx) || detail != "" || stage != "" {
 		t.Fatal("host did not reach a healthy runtime status")
 	}
 }

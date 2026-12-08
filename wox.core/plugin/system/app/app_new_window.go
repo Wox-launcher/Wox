@@ -9,6 +9,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 var errNewWindowUnsupported = errors.New("application does not expose a supported new-window command")
@@ -21,23 +22,23 @@ func (a *ApplicationPlugin) buildNewWindowAction(info appInfo, displayName strin
 		ContextData: contextData,
 		Hotkey:      util.PrimaryHotkey("enter"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("app_new_window stage=start path=%q", info.Path))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("app_new_window stage=start pathKind=%s", diagnostic.PathKind(info.Path)))
 			// Keep the action discoverable for every app; resolve support only when invoked.
 			if err := openAppNewWindow(info); err != nil {
 				if errors.Is(err, errNewWindowUnsupported) {
-					util.GetLogger().Debug(ctx, fmt.Sprintf("app_new_window stage=fallback path=%q reason=%s", info.Path, err))
+					util.GetLogger().Debug(ctx, fmt.Sprintf("app_new_window stage=fallback pathKind=%s reason=%s", diagnostic.PathKind(info.Path), diagnostic.ErrorKind(err)))
 					// Reuse Open itself so activation, platform routing and error handling remain identical.
 					if openFn != nil {
 						openFn(ctx, actionContext)
 					}
 					return
 				}
-				util.GetLogger().Error(ctx, fmt.Sprintf("error opening new app window %q: %s", info.Path, err))
+				util.GetLogger().Error(ctx, fmt.Sprintf("error opening new app window %s: %s", diagnostic.PathKind(info.Path), diagnostic.ErrorKind(err)))
 				a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(a.api.GetTranslation(ctx, "plugin_app_open_failed_description"), err.Error())})
 				return
 			}
 			// Dispatch success does not guarantee that the application created a visible window.
-			util.GetLogger().Debug(ctx, fmt.Sprintf("app_new_window stage=dispatched path=%q", info.Path))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("app_new_window stage=dispatched pathKind=%s", diagnostic.PathKind(info.Path)))
 			analytics.TrackAppLaunched(ctx, fmt.Sprintf("%s:%s", info.Type, info.Name), displayName)
 		},
 	}

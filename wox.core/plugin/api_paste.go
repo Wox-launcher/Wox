@@ -1,0 +1,83 @@
+package plugin
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"wox/common"
+	"wox/i18n"
+	"wox/util"
+	"wox/util/diagnostic"
+	"wox/util/paste"
+)
+
+// PasteOption accepts the same text and image content as Copy.
+type PasteOption struct {
+	Type     CopyType
+	Text     string
+	WoxImage *common.WoxImage
+
+	prepareClipboard func(context.Context) error
+}
+
+// WithClipboardPreparation lets built-in actions publish formats such as files and cached images.
+func (option PasteOption) WithClipboardPreparation(prepareClipboard func(context.Context) error) PasteOption {
+	option.prepareClipboard = prepareClipboard
+	return option
+}
+
+// PasteResult reports whether Core sent the shortcut after verifying focus.
+type PasteResult struct {
+	Success bool
+	ErrMsg  string
+}
+
+var pasteMu sync.Mutex
+
+// Paste publishes the requested content and restores Wox's latest recorded window.
+func (a *APIImpl) Paste(ctx context.Context, option PasteOption) PasteResult {
+	// Serialize publication and shortcut delivery so concurrent Paste calls cannot exchange clipboard contents.
+	pasteMu.Lock()
+	defer pasteMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return PasteResult{ErrMsg: err.Error()}
+	}
+	ui := GetPluginManager().GetUI()
+	if ui == nil {
+		return PasteResult{ErrMsg: "the launcher is unavailable"}
+	}
+	target := ui.GetActiveWindowSnapshot(ctx)
+	// History actions can still publish their content for manual paste when no window was recorded.
+	if target.WindowId == "" && option.prepareClipboard == nil {
+		return PasteResult{ErrMsg: "there is no recorded window to paste into"}
+	}
+	if option.Type == CopyTypePlainText && option.Text == "" {
+		return PasteResult{ErrMsg: "paste text is empty"}
+	}
+	var err error
+	if option.prepareClipboard != nil {
+		err = option.prepareClipboard(ctx)
+	} else {
+		err = writeClipboardContent(ctx, CopyParams{Type: option.Type, Text: option.Text, WoxImage: option.WoxImage})
+	}
+	// Some clipboard providers need launcher focus during publication. Built-in actions hide even if their writer fails.
+	if err == nil || option.prepareClipboard != nil {
+		ui.HideApp(ctx)
+	}
+	if err != nil {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("clipboard preparation for paste failed: %s", diagnostic.ErrorKind(err)))
+		return PasteResult{ErrMsg: err.Error()}
+	}
+	if target.WindowId == "" && target.Pid <= 0 {
+		return PasteResult{ErrMsg: i18n.GetI18nManager().TranslateWox(ctx, "plugin_paste_manually")}
+	}
+	if err := paste.ToWindow(ctx, target.WindowId, target.Pid, ui.IsVisible); err != nil {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("automatic paste failed: %s", diagnostic.ErrorKind(err)))
+		if option.prepareClipboard != nil {
+			return PasteResult{ErrMsg: i18n.GetI18nManager().TranslateWox(ctx, "plugin_paste_manually")}
+		}
+		return PasteResult{ErrMsg: fmt.Sprintf("automatic paste failed: %v", err)}
+	}
+	util.GetLogger().Info(ctx, "simulate paste clipboard success")
+	return PasteResult{Success: true}
+}

@@ -7,6 +7,7 @@ import (
 	"wox/network"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // handleRequestFromPlugin resolves the caller before entering the shared response boundary.
@@ -32,7 +33,7 @@ func (w *WebsocketHost) respondToPluginRequest(ctx context.Context, request Json
 		ctx = util.WithQueryIdContext(ctx, request.QueryId)
 	}
 	if request.Method != "Log" {
-		util.GetLogger().Info(ctx, fmt.Sprintf("got request from plugin <%s>, method: %s", request.PluginName, request.Method))
+		util.GetLogger().Info(ctx, fmt.Sprintf("got request from plugin, method: %s", request.Method))
 	}
 	result, err := w.dispatchPluginRequest(ctx, request, caller)
 	w.sendPluginResponse(ctx, request, result, err)
@@ -84,14 +85,14 @@ func (w *WebsocketHost) sendPluginResponse(ctx context.Context, request JsonRpcR
 		data, _ = json.Marshal(response)
 	}
 	if response.Error != "" {
-		util.GetLogger().Error(ctx, fmt.Sprintf("[%s] %s: %s", request.PluginName, request.Method, response.Error))
+		util.GetLogger().Error(ctx, fmt.Sprintf("plugin RPC failed: method=%s", request.Method))
 	}
 	client := w.websocketClient()
 	if client == nil {
 		return
 	}
 	if err := client.Send(ctx, data); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("[%s] failed to send %s response: %s", request.PluginName, request.Method, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to send %s response: %s", request.Method, diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -103,6 +104,8 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"WindowShow":           (*WebsocketHost).handleWindowOperation,
 	"WindowHide":           (*WebsocketHost).handleWindowOperation,
 	"WindowClose":          (*WebsocketHost).handleWindowOperation,
+	"WindowGetBounds":      (*WebsocketHost).handleWindowOperation,
+	"WindowSaveFile":       (*WebsocketHost).handleWindowOperation,
 	"WindowSetOptions":     (*WebsocketHost).handleWindowOperation,
 	"WindowContentSet":     (*WebsocketHost).handleWindowOperation,
 	"WindowContentUpdate":  (*WebsocketHost).handleWindowOperation,
@@ -114,6 +117,7 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"ChangeQuery":              (*WebsocketHost).handleChangeQuery,
 	"RefreshQuery":             (*WebsocketHost).handleRefreshQuery,
 	"Copy":                     (*WebsocketHost).handleCopy,
+	"Paste":                    (*WebsocketHost).handlePaste,
 	"Screenshot":               (*WebsocketHost).handleScreenshot,
 	"GetCacheFolder":           (*WebsocketHost).handleGetCacheFolder,
 	"GetThemeColors":           (*WebsocketHost).handleGetThemeColors,
@@ -128,6 +132,10 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"GetTranslation":           (*WebsocketHost).handleGetTranslation,
 	"GetSetting":               (*WebsocketHost).handleGetSetting,
 	"SaveSetting":              (*WebsocketHost).handleSaveSetting,
+	"ListSettings":             (*WebsocketHost).handleListSettings,
+	"SetSettings":              (*WebsocketHost).handleSetSettings,
+	"MatchStrings":             (*WebsocketHost).handleMatchStrings,
+	"GetDataFolder":            (*WebsocketHost).handleGetDataFolder,
 	"SetSetting":               (*WebsocketHost).handleSetSetting,
 	"OnHotkey":                 (*WebsocketHost).handleOnHotkey,
 	"OnPluginSettingChanged":   (*WebsocketHost).handleOnPluginSettingChanged,
@@ -143,6 +151,8 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"GetTriggerKeywords":       (*WebsocketHost).handleGetTriggerKeywords,
 	"GetPluginInfo":            (*WebsocketHost).handleGetPluginInfo,
 	"UnregisterTriggerKeyword": (*WebsocketHost).handleUnregisterTriggerKeyword,
+	"RegisterResultAction":     (*WebsocketHost).handleRegisterResultAction,
+	"UnregisterResultAction":   (*WebsocketHost).handleUnregisterResultAction,
 	"RegisterPluginTool":       (*WebsocketHost).handleRegisterPluginTool,
 	"UnregisterPluginTool":     (*WebsocketHost).handleUnregisterPluginTool,
 	"ListPluginTools":          (*WebsocketHost).handleListPluginTools,
@@ -155,4 +165,12 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"PushResults":              (*WebsocketHost).handlePushResults,
 	"ExecuteToolbarMsgAction":  (*WebsocketHost).handleExecuteToolbarMsgAction,
 	"AIChatStream":             (*WebsocketHost).handleAIChatStream,
+}
+
+func (w *WebsocketHost) handleMatchStrings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.MatchStringsOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, err
+	}
+	return instance.API.MatchStrings(ctx, option), nil
 }

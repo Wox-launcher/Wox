@@ -22,6 +22,7 @@ import (
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/selection"
 
 	"github.com/google/uuid"
@@ -229,7 +230,7 @@ func (r *AIChatPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	r.store = setting.NewPluginSettingStore(database.GetDB(), common.AIChatPluginID)
 	chats, err := r.loadChatSummaries(ctx)
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load chats: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load chats: %s", diagnostic.ErrorKind(err)))
 	}
 	r.replaceChatSummaries(chats)
 	// Local writes go through the store directly, so this only fires for Cloud Sync applies
@@ -250,7 +251,7 @@ func (r *AIChatPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 		// Skill discovery can touch remote cache paths. Keep it off the startup path so UI readiness
 		// is not blocked by stale or relocated skill directories.
 		if err := r.reloadSkills(util.NewTraceContext(), true); err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load skills: %s", err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load skills: %s", diagnostic.ErrorKind(err)))
 		}
 	})
 
@@ -318,7 +319,7 @@ func (r *AIChatPlugin) GetDefaultModel(ctx context.Context) common.Model {
 		var m common.Model
 		err := json.Unmarshal([]byte(model), &m)
 		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to unmarshal default model: %s", err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to unmarshal default model: %s", diagnostic.ErrorKind(err)))
 		} else if isAIModelProviderConfigured(ctx, m) {
 			return m
 		}
@@ -357,7 +358,7 @@ func (r *AIChatPlugin) writeDefaultModel(ctx context.Context, model common.Model
 	if model.Name != "" {
 		encoded, err := json.Marshal(model)
 		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to marshal default model: %s", err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to marshal default model: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		value = string(encoded)
@@ -390,7 +391,7 @@ func (r *AIChatPlugin) ReloadMCPServers(ctx context.Context, notifyUI bool) {
 
 	mcpServers, err := r.loadMCPServers(ctx)
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load mcp servers: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load mcp servers: %s", diagnostic.ErrorKind(err)))
 	} else {
 		r.mcpServers = mcpServers
 		r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Loaded %d mcp servers", len(r.mcpServers)))
@@ -400,22 +401,19 @@ func (r *AIChatPlugin) ReloadMCPServers(ctx context.Context, notifyUI bool) {
 	for _, mcpServer := range r.mcpServers {
 		tools, err := ai.MCPListTools(ctx, mcpServer)
 		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to list tool: %s", err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to list tool: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
-		r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Found %d tools for MCP server %s", len(tools), mcpServer.Name))
+		r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: discovered MCP tools: count=%d", len(tools)))
 		if notifyUI {
 			plugin.GetPluginManager().GetUI().ReloadChatResources(ctx, "tools")
 		}
 		if mcpServer.Disabled {
 			// Still list tools so the settings table can show them; do not expose to the model.
-			r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: MCP server %s is disabled", mcpServer.Name))
+			r.api.Log(ctx, plugin.LogLevelInfo, "AI: MCP server disabled")
 			continue
 		}
-		for _, tool := range tools {
-			r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: %s tool %s", mcpServer.Name, tool.Name))
-			mcpTools = append(mcpTools, tool)
-		}
+		mcpTools = append(mcpTools, tools...)
 	}
 
 	tools := lo.Map(mcpTools, func(mcpTool common.MCPTool, _ int) common.Tool {
@@ -470,10 +468,10 @@ func (r *AIChatPlugin) loadChatSummaries(ctx context.Context) ([]common.AIChatDa
 		return nil, err
 	}
 	chats := make([]common.AIChatData, 0, len(values))
-	for key, raw := range values {
+	for _, raw := range values {
 		var summary aiChatSummary
 		if err := json.Unmarshal([]byte(raw), &summary); err != nil || summary.Id == "" {
-			r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skip invalid chat record %s", key))
+			r.api.Log(ctx, plugin.LogLevelWarning, "AI: skipped invalid chat record")
 			continue
 		}
 		chats = append(chats, summary.toChatData())
@@ -496,7 +494,7 @@ func (r *AIChatPlugin) loadChat(ctx context.Context, chatID string) (common.AICh
 	var chat common.AIChatData
 	if err := r.store.Get(chatSettingKey(chatID), &chat); err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load chat %s: %s", chatID, err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load chat %s: %s", chatID, diagnostic.ErrorKind(err)))
 		}
 		return common.AIChatData{}, false
 	}
@@ -535,7 +533,7 @@ func (r *AIChatPlugin) saveChatLocked(ctx context.Context, chat common.AIChatDat
 		return []setting.PluginSettingChange{{Key: chatSettingKey(chat.Id), Value: persisted, Syncable: true}}, nil
 	})
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to save chat %s: %s", chat.Id, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to save chat %s: %s", chat.Id, diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -644,7 +642,7 @@ func (r *AIChatPlugin) reloadSkills(ctx context.Context, notifyUI bool) error {
 	ai.GetSkillRegistry().ReplaceAll(skills)
 	r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Loaded %d skills", len(skills)))
 	if discoverErr != nil {
-		r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skill discovery completed with warnings: %s", discoverErr.Error()))
+		r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skill discovery completed with warnings: %s", diagnostic.ErrorKind(discoverErr)))
 	}
 	if notifyUI {
 		plugin.GetPluginManager().GetUI().ReloadChatResources(ctx, "skills")
@@ -670,7 +668,7 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 		plugin.GetPluginManager().GetUI().SendChatResponse(ctx, aiChatData)
 		return
 	}
-	r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Starting chat with ID: %s, loop: %d, title: %s, model: %s, conversations: %d", aiChatData.Id, chatLoopCount, aiChatData.Title, aiChatData.Model.Name, len(aiChatData.Conversations)))
+	r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: starting chat: loop=%d conversations=%d", chatLoopCount, len(aiChatData.Conversations)))
 
 	// Remember the model used for this send so the next new chat opens with it.
 	r.SetDefaultModel(ctx, aiChatData.Model)
@@ -874,13 +872,13 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 				r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: message})
 				return
 			}
-			util.GetLogger().Error(ctx, fmt.Sprintf("AI: chat stream ended with error, saving chat data: %.512s", streamResult.Data))
+			util.GetLogger().Error(ctx, "AI: chat stream ended with error, saving chat data")
 		}
 	})
 
 	if chatErr != nil {
 		cleanupActiveCancel()
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to chat: %s", chatErr.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to chat: %T", chatErr))
 		r.appendOrUpdateConversation(&aiChatData, common.Conversation{
 			Id:        uuid.NewString(),
 			Role:      common.ConversationRoleAssistant,
@@ -1044,7 +1042,7 @@ func (r *AIChatPlugin) maybeAppendCompactionEntry(ctx context.Context, aiChatDat
 	section := cloneAIConversations(aiChatData.Conversations[firstNewCompactedIndex:keepStart])
 	summaryText, summarizeErr := r.summarizeConversationsSection(ctx, aiChatData.Model, previousSummary, section)
 	if summarizeErr != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: failed to compact conversations: %s", summarizeErr.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: failed to compact conversations: %T", summarizeErr))
 		return
 	}
 	if strings.TrimSpace(summaryText) == "" {
@@ -1078,7 +1076,7 @@ func (r *AIChatPlugin) withMessageSkillReferences(ctx context.Context, conversat
 	for _, ref := range conversation.SkillRefs {
 		skill, ok := ai.ResolveSkillRefForContext(ctx, ref)
 		if !ok {
-			r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skill reference not found: id=%s name=%s path=%s", ref.Id, ref.Name, ref.Path))
+			r.api.Log(ctx, plugin.LogLevelWarning, "AI: skill reference not found")
 			continue
 		}
 		if !skill.Enabled || strings.TrimSpace(skill.ManifestPath) == "" || seenSkills[skill.Id] {
@@ -1088,7 +1086,7 @@ func (r *AIChatPlugin) withMessageSkillReferences(ctx context.Context, conversat
 
 		skillPrompt, err := ai.FormatSkillInvocation(skill)
 		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: failed to load referenced skill %s: %s", skill.Id, err.Error()))
+			r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skill load failed: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
 		if builder.Len() > 0 {
@@ -1389,7 +1387,7 @@ func (r *AIChatPlugin) DeleteChat(ctx context.Context, chatId string) bool {
 		return false
 	}
 	if err := r.store.DeleteWithSync(chatSettingKey(chatId), true); err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to delete chat %s: %s", chatId, err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to delete chat %s: %s", chatId, diagnostic.ErrorKind(err)))
 	}
 	return true
 }
@@ -1456,7 +1454,7 @@ func (r *AIChatPlugin) getChatPreviewData(ctx context.Context, activeChatId stri
 		InitialAttachments: attachments,
 	})
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to marshal chat preview data: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to marshal chat preview data: %s", diagnostic.ErrorKind(err)))
 		return plugin.QueryResult{}
 	}
 
@@ -1505,7 +1503,7 @@ func (r *AIChatPlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 		activeChatId = query.ContextData["ai_chat_active_id"]
 		if raw := query.ContextData[aiChatAttachmentsContextKey]; raw != "" {
 			if err := json.Unmarshal([]byte(raw), &attachments); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("AI: invalid initial attachments: %v", err))
+				util.GetLogger().Error(ctx, fmt.Sprintf("AI: invalid initial attachments: %s", diagnostic.ErrorKind(err)))
 				return plugin.QueryResponse{}
 			}
 		}
@@ -1609,7 +1607,7 @@ func (r *AIChatPlugin) querySelection(ctx context.Context, query plugin.Query) p
 						if key := common.ChatAttachmentFailureReasonKey(err); key != "" {
 							reason = r.api.GetTranslation(ctx, key)
 						}
-						util.GetLogger().Error(ctx, fmt.Sprintf("AI: import attachment %s failed", name))
+						util.GetLogger().Error(ctx, fmt.Sprintf("AI: attachment import failed: %s", diagnostic.ErrorKind(err)))
 						r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(r.api.GetTranslation(ctx, "plugin_ai_chat_attachment_failed"), name, reason)})
 						return
 					}
@@ -1669,7 +1667,7 @@ func (r *AIChatPlugin) summarizeChat(ctx context.Context, chat common.AIChatData
 				return
 			}
 
-			r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Summarized chat title: %s", title))
+			r.api.Log(ctx, plugin.LogLevelInfo, "AI: Summarized chat title")
 			if onTitle != nil {
 				onTitle(title)
 				return

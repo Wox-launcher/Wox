@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"unsafe"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // evdev event type for key events (EV_KEY from <linux/input-event-codes.h>).
@@ -304,15 +305,17 @@ func (s *evdevRawSubscription) Close() error {
 // modifier-key double-press detection and similar patterns that consume
 // RawKeyEvent sequences.
 func addRawKeyListenerLinuxEvdev(handler RawKeyHandler) (RawKeySubscription, error) {
-	if handler == nil {
-		return nil, fmt.Errorf("raw key handler is required")
-	}
-
 	devices, err := discoverKeyboardDevices()
 	if err != nil {
 		return nil, err
 	}
+	return addRawKeyListenerLinuxEvdevDevices(devices, handler)
+}
 
+func addRawKeyListenerLinuxEvdevDevices(devices []string, handler RawKeyHandler) (RawKeySubscription, error) {
+	if handler == nil {
+		return nil, fmt.Errorf("raw key handler is required")
+	}
 	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf(
 		"[hotkey] evdev: discovered %d keyboard devices: %v", len(devices), devices))
 
@@ -323,8 +326,7 @@ func addRawKeyListenerLinuxEvdev(handler RawKeyHandler) (RawKeySubscription, err
 	for _, path := range devices {
 		fd, err := syscall.Open(path, syscall.O_RDONLY, 0)
 		if err != nil {
-			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf(
-				"[hotkey] evdev: cannot open %s: %v", path, err))
+			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[hotkey] evdev: cannot open %s: %s", diagnostic.PathKind(path), diagnostic.ErrorKind(err)))
 			continue
 		}
 		sub.fds = append(sub.fds, fd)

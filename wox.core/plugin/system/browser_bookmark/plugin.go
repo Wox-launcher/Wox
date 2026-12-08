@@ -14,6 +14,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/plugin/system"
+	"wox/plugin/system/browser_bookmark/indexstats"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/browser"
@@ -31,9 +32,9 @@ const (
 	browserBookmarkIndexBrowsersSettingKey = "indexBrowsers"
 )
 
-var browserBookmarkLoaders = map[string]func(*BrowserBookmarkPlugin, context.Context) []Bookmark{}
+var browserBookmarkLoaders = map[string]func(*bookmarkScan, context.Context) []Bookmark{}
 
-func registerBrowserBookmarkLoader(browserID string, loader func(*BrowserBookmarkPlugin, context.Context) []Bookmark) {
+func registerBrowserBookmarkLoader(browserID string, loader func(*bookmarkScan, context.Context) []Bookmark) {
 	if browserID == "" || loader == nil {
 		return
 	}
@@ -46,10 +47,17 @@ type Bookmark struct {
 	Icon common.WoxImage
 }
 
+// Each reload gathers its diagnostics alongside the bookmarks it will publish.
+type bookmarkScan struct {
+	api   plugin.API
+	stats indexstats.Summary
+}
+
 type BrowserBookmarkPlugin struct {
-	api         plugin.API
-	bookmarks   []Bookmark
-	bookmarksMu sync.RWMutex
+	indexSummary *indexstats.Summary
+	api          plugin.API
+	bookmarks    []Bookmark
+	bookmarksMu  sync.RWMutex
 }
 
 func (c *BrowserBookmarkPlugin) GetMetadata() plugin.Metadata {
@@ -114,6 +122,7 @@ func (c *BrowserBookmarkPlugin) Query(ctx context.Context, query plugin.Query) p
 			results = append(results, plugin.QueryResult{
 				Title:       bookmark.Name,
 				SubTitle:    bookmark.Url,
+				Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: bookmark.Url, Title: bookmark.Name}},
 				IdentityKey: bookmark.Url,
 				Score:       matchScore,
 				Icon:        icon,
@@ -178,12 +187,7 @@ func matchBookmark(ctx context.Context, bookmark Bookmark, search string, loose 
 }
 
 func (c *BrowserBookmarkPlugin) reloadBookmarks(ctx context.Context) {
-	bookmarks := c.loadBookmarks(ctx)
-	bookmarks = c.removeDuplicateBookmarks(bookmarks)
-
-	c.bookmarksMu.Lock()
-	c.bookmarks = bookmarks
-	c.bookmarksMu.Unlock()
+	bookmarks := c.indexBookmarks(ctx, c.getSelectedBookmarkBrowsers(ctx))
 
 	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("loaded %d bookmarks", len(bookmarks)))
 
@@ -268,8 +272,9 @@ func (c *BrowserBookmarkPlugin) getBookmarksSnapshot() []Bookmark {
 	return append([]Bookmark(nil), c.bookmarks...)
 }
 
-func (c *BrowserBookmarkPlugin) loadBookmarks(ctx context.Context) []Bookmark {
-	selectedBrowsers := c.getSelectedBookmarkBrowsers(ctx)
+// Index and publish one completed scan so feedback always describes the searchable snapshot.
+func (c *BrowserBookmarkPlugin) indexBookmarks(ctx context.Context, selectedBrowsers []string) []Bookmark {
+	scan := bookmarkScan{api: c.api}
 	var bookmarks []Bookmark
 
 	for _, browserID := range selectedBrowsers {
@@ -277,10 +282,27 @@ func (c *BrowserBookmarkPlugin) loadBookmarks(ctx context.Context) []Bookmark {
 		if !ok {
 			continue
 		}
-		bookmarks = append(bookmarks, loader(c, ctx)...)
+		bookmarks = append(bookmarks, loader(&scan, ctx)...)
 	}
 
+	bookmarks = c.removeDuplicateBookmarks(bookmarks)
+	c.bookmarksMu.Lock()
+	c.bookmarks = bookmarks
+	summary := scan.stats
+	c.indexSummary = &summary
+	c.bookmarksMu.Unlock()
 	return bookmarks
+}
+
+// BookmarkIndexSummary returns a detached copy; nil means no scan has completed.
+func (c *BrowserBookmarkPlugin) BookmarkIndexSummary() *indexstats.Summary {
+	c.bookmarksMu.RLock()
+	defer c.bookmarksMu.RUnlock()
+	if c.indexSummary == nil {
+		return nil
+	}
+	summary := *c.indexSummary
+	return &summary
 }
 
 func (c *BrowserBookmarkPlugin) getSelectedBookmarkBrowsers(ctx context.Context) []string {
@@ -459,6 +481,7 @@ func (c *BrowserBookmarkPlugin) handleMRURestore(ctx context.Context, mruData pl
 	result := &plugin.QueryResult{
 		Title:       name,
 		SubTitle:    url,
+		Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: url, Title: name}},
 		IdentityKey: url,
 		Icon:        mruData.Icon,
 		Actions: []plugin.QueryResultAction{

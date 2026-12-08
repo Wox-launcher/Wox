@@ -31,6 +31,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/fileicon"
 	"wox/util/imagecache"
 	"wox/util/shell"
@@ -140,9 +141,9 @@ func (a *MacRetriever) ParseAppInfo(ctx context.Context, path string) (appInfo, 
 	if err != nil || appName == "(null)" || strings.TrimSpace(appName) == "" {
 		// Spotlight/mdls unavailable or returned invalid value, fallback to localized bundle name, Info.plist, then filename.
 		if err != nil {
-			a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to get app name from mdls(%s): %s, falling back to localized bundle name/Info.plist/filename", path, err.Error()))
+			a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to get app name from mdls(%s): %s, falling back to localized bundle name/Info.plist/filename", diagnostic.PathKind(path), diagnostic.ErrorKind(err)))
 		} else {
-			a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("mdls returned empty/(null) for %s, falling back to localized bundle name/Info.plist/filename", path))
+			a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("mdls returned empty/(null) for %s, falling back to localized bundle name/Info.plist/filename", diagnostic.PathKind(path)))
 		}
 
 		nameFromPlist, plistErr := a.getAppNameFromPlist(ctx, path)
@@ -153,7 +154,7 @@ func (a *MacRetriever) ParseAppInfo(ctx context.Context, path string) (appInfo, 
 		} else {
 			base := filepath.Base(path)
 			appName = base
-			a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("using filename as app name for %s (plistErr=%v)", path, plistErr))
+			a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("using filename as app name for %s (plistErr=%s)", diagnostic.PathKind(path), diagnostic.ErrorKind(plistErr)))
 		}
 	}
 
@@ -169,14 +170,14 @@ func (a *MacRetriever) ParseAppInfo(ctx context.Context, path string) (appInfo, 
 	}
 	icon, iconErr := a.getMacAppIcon(ctx, path)
 	if iconErr != nil {
-		a.api.Log(ctx, plugin.LogLevelError, iconErr.Error())
+		a.api.Log(ctx, plugin.LogLevelError, "read application icon failed: "+diagnostic.ErrorKind(iconErr))
 	}
 	info.Icon = icon
 	if iconSourcePath, iconSourceErr := fileicon.ResolveMacAppBundleIconPath(path); iconSourceErr == nil {
 		info.IconSourcePath = iconSourcePath
 	} else {
 		info.IsDefaultIcon = true
-		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s has no dedicated bundle icon: %s", path, iconSourceErr.Error()))
+		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s has no dedicated bundle icon: %s", diagnostic.PathKind(path), diagnostic.ErrorKind(iconSourceErr)))
 	}
 	if info.Icon.ImageData == defaultAppIcon {
 		info.IsDefaultIcon = true

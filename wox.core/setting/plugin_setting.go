@@ -13,6 +13,7 @@ const (
 )
 
 type PluginSetting struct {
+	AllowActionInjection *PluginSettingValue[bool]
 	// Is this plugin disabled by user
 	Disabled *PluginSettingValue[bool]
 
@@ -29,6 +30,7 @@ func NewPluginSetting(store *PluginSettingStore, defaultSettingsInMetadata map[s
 	return &PluginSetting{
 		store:                     store,
 		defaultSettingsInMetadata: defaultSettingsInMetadata,
+		AllowActionInjection:      NewPluginSettingValue(store, "AllowActionInjection", true),
 		Disabled:                  NewPluginSettingValue(store, pluginDisabledKey, false),
 		TriggerKeywords:           NewPluginSettingValue(store, pluginTriggerKeywordsKey, []string{}),
 	}

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"log"
 	"regexp"
 	"slices"
 	"sort"
@@ -19,6 +18,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const enterChatModeActionID = "__wox_internal_enter_chat_mode__"
@@ -896,10 +896,10 @@ func (a *chatController) loadChatPreview(key, chatID string, revision uint64) {
 		}
 		a.invalidateChatSurfaces()
 	}); dispatchErr != nil {
-		log.Printf("dispatch chat preview result: %v", dispatchErr)
+		util.GetLogger().Warn(a.lifecycleCtx, "dispatch chat preview result failed: "+diagnostic.ErrorKind(dispatchErr))
 	}
 	if err != nil {
-		log.Printf("load chat preview: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "load chat preview failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -1098,7 +1098,7 @@ func (a *chatController) reloadChatResourceName(resource string) {
 func (a *chatController) loadAISkills() {
 	a.aiSettings().LoadAISkills(context.Background(), a.services, a.sessionID, func(skills []chatSkill) {
 		if skills == nil {
-			log.Printf("load AI skills: see controller error")
+			util.GetLogger().Warn(a.lifecycleCtx, "load AI skills failed")
 			a.invalidateChatSurfaces()
 			return
 		}
@@ -1198,10 +1198,10 @@ func (a *chatController) loadDefaultChatModel(key string, revision uint64) {
 		}
 		a.invalidateChatSurfaces()
 	}); dispatchErr != nil {
-		log.Printf("dispatch default chat model: %v", dispatchErr)
+		util.GetLogger().Warn(a.lifecycleCtx, "dispatch default chat model failed: "+diagnostic.ErrorKind(dispatchErr))
 	}
 	if err != nil {
-		log.Printf("load default chat model: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "load default chat model failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -1318,10 +1318,10 @@ func (a *chatController) deleteChatHistory(chatID string) {
 			}
 			a.applyDeletedChat(chatID)
 		}); dispatchErr != nil {
-			log.Printf("dispatch deleted chat history: %v", dispatchErr)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch deleted chat history failed: "+diagnostic.ErrorKind(dispatchErr))
 		}
 		if err != nil {
-			log.Printf("delete chat history: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "delete chat history failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -1371,7 +1371,7 @@ func (a *chatController) selectChatModel(index int) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := a.services.SetDefaultChatModel(ctx, a.sessionID, persisted); err != nil {
-			log.Printf("persist selected chat model: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "persist selected chat model failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -1837,7 +1837,7 @@ func (a *chatController) answerAIQuestion(questionID, answer string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.services.AnswerAIQuestion(ctx, a.sessionID, questionID, answer); err != nil {
-		log.Printf("answer AI question: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "answer AI question failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -1935,10 +1935,10 @@ func (a *chatController) postChatRequest(key string, revision uint64, chat chatD
 			}
 			a.invalidateChatSurfaces()
 		}); dispatchErr != nil {
-			log.Printf("dispatch chat request result: %v", dispatchErr)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch chat request result failed: "+diagnostic.ErrorKind(dispatchErr))
 		}
 		if err != nil {
-			log.Printf("send chat message: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "send chat message failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -2063,10 +2063,10 @@ func (a *chatController) stopChatMessage() {
 			}
 			a.invalidateChatSurfaces()
 		}); dispatchErr != nil {
-			log.Printf("dispatch stopped chat: %v", dispatchErr)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch stopped chat failed: "+diagnostic.ErrorKind(dispatchErr))
 		}
 		if err != nil {
-			log.Printf("stop chat message: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "stop chat message failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

@@ -141,7 +141,6 @@ jobs:
             libkeybinder-3.0-dev \
             libgtk-layer-shell0 \
             patchelf \
-            libfuse2 \
             xvfb
       - uses: actions/setup-python@v6
         with:
@@ -616,7 +615,6 @@ jobs:
             libxtst-dev \
             libkeybinder-3.0-dev \
             libgtk-layer-shell0 \
-            libfuse2 \
             rpm \
             xvfb
       - name: Setup Go
@@ -640,14 +638,22 @@ jobs:
         uses: astral-sh/setup-uv@v10.0.1
         with:
           enable-cache: false
-      - name: Download appimagetool
+      - name: Download appimagetool and static Type 2 runtime
         run: |
-          curl -L -o appimagetool.AppImage https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl -fLsS --retry 3 -o appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fLsS --retry 3 -o runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum --check <<'SHA256'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool.AppImage
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64
+          SHA256
           chmod +x appimagetool.AppImage
       - name: Build
         run: xvfb-run -a make build
         env:
+          # The packager itself can run on CI workers without a FUSE mount.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
           APPIMAGE_TOOL: ./appimagetool.AppImage
+          APPIMAGE_RUNTIME: ./runtime-x86_64
       - name: Attest build provenance
         uses: actions/attest@v4
         with:

@@ -19,7 +19,7 @@ func TestBrowserBookmarkPlugin_LoadFirefoxBookmarksFromLocalProfile(t *testing.T
 	if os.Getenv("WOX_LIVE_BROWSER_BOOKMARKS") != "1" {
 		t.Skip("set WOX_LIVE_BROWSER_BOOKMARKS=1 to read local browser data")
 	}
-	plugin := &BrowserBookmarkPlugin{api: &mockAPI{}}
+	plugin := &bookmarkScan{api: &mockAPI{}}
 	rootDirs := getFirefoxBookmarkRootDirs()
 	if len(rootDirs) == 0 {
 		t.Skip("no local Firefox root directories for current OS")
@@ -49,7 +49,7 @@ func TestFirefoxBookmarksFromProfilesIni(t *testing.T) {
 	}
 	ini := "[Profile0]\nIsRelative=1\nPath=release\n[Profile1]\nIsRelative=0\nPath=" + external + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(root, "profiles.ini"), []byte(ini), 0o600))
-	p := &BrowserBookmarkPlugin{api: &mockAPI{}}
+	p := &bookmarkScan{api: &mockAPI{}}
 	assert.ElementsMatch(t, []string{filepath.Join(root, "release"), filepath.Join(root, "Profiles", "dev"), external},
 		p.resolveFirefoxProfileDirs(context.Background(), []string{root, root}, "Firefox"))
 	bookmarks := p.loadFirefoxBookmarksFromRootDirs(context.Background(), []string{root}, "Firefox")
@@ -74,9 +74,11 @@ func TestFirefoxBookmarksFromLockedWAL(t *testing.T) {
 	require.ErrorContains(t, err, "database is locked")
 	require.NoError(t, reader.Close())
 
-	p := &BrowserBookmarkPlugin{api: &mockAPI{}}
+	p := &bookmarkScan{api: &mockAPI{}}
 	bookmarks := p.loadFirefoxBookmarkFromPlacesFile(context.Background(), places)
 	require.Len(t, bookmarks, 1)
+	assert.Equal(t, 1, p.stats.Places.Entries)
+	assert.Equal(t, 1, p.stats.Places.FilesIndexed)
 	assert.Equal(t, "Fixture Bookmark", bookmarks[0].Name)
 	assert.Equal(t, "https://example.com/bookmark", bookmarks[0].Url)
 	for suffix, digest := range before {

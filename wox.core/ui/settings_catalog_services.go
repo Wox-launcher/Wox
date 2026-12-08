@@ -16,6 +16,7 @@ import (
 	"wox/setting"
 	"wox/ui/contract"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/keyboard"
 )
 
@@ -223,12 +224,12 @@ func getAIModels(ctx context.Context) []common.Model {
 	for _, providerSetting := range woxSetting.AIProviders.Get() {
 		provider, err := ai.NewProvider(ctx, providerSetting)
 		if err != nil {
-			logger.Error(ctx, "failed to create AI provider "+string(providerSetting.Name)+": "+err.Error())
+			logger.Error(ctx, "failed to create AI provider: "+diagnostic.ErrorKind(err))
 			continue
 		}
 		models, err := provider.Models(ctx)
 		if err != nil {
-			logger.Error(ctx, "failed to get models for provider "+string(providerSetting.Name)+": "+err.Error())
+			logger.Error(ctx, "failed to get models for AI provider: "+diagnostic.ErrorKind(err))
 			continue
 		}
 		results = append(results, models...)

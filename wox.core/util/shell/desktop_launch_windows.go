@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // DesktopLaunch retains shortcut arguments, working directory, elevation and show mode.
@@ -28,7 +29,7 @@ func ResolveDesktopLaunch(path string) (DesktopLaunch, bool) {
 		req, err = readShortcutLaunchRequest(path, "open", shortcutExplicitExecutable)
 		if err != nil {
 			// Log only explicit launch attempts; indexing and deduplication also inspect links.
-			util.GetLogger().Debug(context.Background(), fmt.Sprintf("shortcut requires Shell activation %q: %s", path, err))
+			util.GetLogger().Debug(context.Background(), fmt.Sprintf("shortcut requires Shell activation %s: %s", diagnostic.PathKind(path), diagnostic.ErrorKind(err)))
 			return DesktopLaunch{}, false
 		}
 	} else if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".exe") {

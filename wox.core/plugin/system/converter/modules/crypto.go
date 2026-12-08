@@ -11,6 +11,7 @@ import (
 	"time"
 	"wox/network"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type CryptoModule struct {
@@ -68,7 +69,7 @@ func (m *CryptoModule) StartPriceSyncSchedule(ctx context.Context, onInitialSync
 		if err == nil {
 			m.applyPrices(prices)
 		} else if syncCtx.Err() == nil && !network.IsOffline() {
-			util.GetLogger().Error(syncCtx, fmt.Sprintf("Failed to fetch initial crypto prices: %s", err.Error()))
+			util.GetLogger().Error(syncCtx, fmt.Sprintf("Failed to fetch initial crypto prices: %s", diagnostic.ErrorKind(err)))
 		}
 		if syncCtx.Err() == nil && onInitialSyncFinished != nil {
 			onInitialSyncFinished()
@@ -88,7 +89,7 @@ func (m *CryptoModule) StartPriceSyncSchedule(ctx context.Context, onInitialSync
 				if err == nil {
 					m.applyPrices(prices)
 				} else if syncCtx.Err() == nil && !network.IsOffline() {
-					util.GetLogger().Error(syncCtx, fmt.Sprintf("Failed to fetch crypto prices: %s", err.Error()))
+					util.GetLogger().Error(syncCtx, fmt.Sprintf("Failed to fetch crypto prices: %s", diagnostic.ErrorKind(err)))
 				}
 			}
 		}

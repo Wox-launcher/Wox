@@ -28,6 +28,7 @@ import (
 	"time"
 	"unsafe"
 	"wox/util"
+	"wox/util/diagnostic"
 	utilscreen "wox/util/screen"
 
 	"github.com/godbus/dbus/v5"
@@ -239,7 +240,7 @@ func startLinuxPortalCaptureSession(conn *dbus.Conn, config linuxPortalCaptureCo
 		var loadErr error
 		restoreStore, loadErr = loadLinuxScreenshotPortalRestoreStore(restoreTokenPath)
 		if loadErr != nil {
-			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to load portal restore token: %v", loadErr))
+			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to load portal restore token: %s", diagnostic.ErrorKind(loadErr)))
 			_ = removeLinuxScreenshotPortalRestoreToken(restoreTokenPath)
 		}
 	}
@@ -251,7 +252,7 @@ func startLinuxPortalCaptureSession(conn *dbus.Conn, config linuxPortalCaptureCo
 		if len(cleanedStore.Entries) != len(restoreStore.Entries) {
 			restoreStore = cleanedStore
 			if saveErr := saveLinuxScreenshotPortalRestoreStore(restoreTokenPath, restoreStore); saveErr != nil {
-				util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to clean legacy portal restore tokens: %v", saveErr))
+				util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to clean legacy portal restore tokens: %s", diagnostic.ErrorKind(saveErr)))
 			}
 		}
 	}
@@ -319,7 +320,7 @@ func startLinuxPortalCaptureSession(conn *dbus.Conn, config linuxPortalCaptureCo
 	if restoreEntryIndex >= 0 {
 		restoreStore.Entries = append(restoreStore.Entries[:restoreEntryIndex], restoreStore.Entries[restoreEntryIndex+1:]...)
 		if saveErr := saveLinuxScreenshotPortalRestoreStore(restoreTokenPath, restoreStore); saveErr != nil {
-			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to remove consumed portal restore token: %v", saveErr))
+			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to remove consumed portal restore token: %s", diagnostic.ErrorKind(saveErr)))
 		}
 	}
 
@@ -342,7 +343,7 @@ func startLinuxPortalCaptureSession(conn *dbus.Conn, config linuxPortalCaptureCo
 	if nextRestoreToken := linuxScreenshotPortalRestoreToken(results); !config.disableRestore && nextRestoreToken != "" {
 		restoreStore = linuxScreenshotPortalUpsertRestoreEntry(restoreStore, linuxPortalRestoreEntry{Token: nextRestoreToken, Monitors: monitors})
 		if saveErr := saveLinuxScreenshotPortalRestoreStore(restoreTokenPath, restoreStore); saveErr != nil {
-			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to save portal restore token: %v", saveErr))
+			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to save portal restore token: %s", diagnostic.ErrorKind(saveErr)))
 		} else {
 			util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf(
 				"[screenshot] saved ScreenCast portal restore token monitors=%s",

@@ -3,7 +3,6 @@ package launcher
 import (
 	"context"
 	"fmt"
-	"log"
 	"runtime"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"wox/setting"
 	woxui "wox/ui/runtime"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 func primaryHotkey(key string) string {
@@ -337,7 +337,7 @@ func (a *toolbarController) activatePluginToolbarAction(messageID string, action
 	err := a.services.ExecuteToolbarMessageAction(ctx, a.sessionID, messageID, action.ID)
 	cancel()
 	if err != nil {
-		log.Printf("execute toolbar message action: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "execute toolbar message action failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	a.actions.hideActionPanel()
@@ -345,10 +345,10 @@ func (a *toolbarController) activatePluginToolbarAction(messageID string, action
 		util.Go(a.lifecycleCtx, "hide launcher after toolbar action", func() {
 			if err := a.runOnUI("hide launcher after toolbar action", func() {
 				if err := a.hideWindow(true); err != nil {
-					log.Printf("hide launcher after toolbar action: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "hide launcher after toolbar action failed: "+diagnostic.ErrorKind(err))
 				}
 			}); err != nil {
-				log.Printf("dispatch launcher hide after toolbar action: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "dispatch launcher hide after toolbar action failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 	}

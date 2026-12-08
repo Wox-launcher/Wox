@@ -8,6 +8,11 @@ import (
 	"wox/util/keyboard"
 )
 
+var (
+	supportsStandaloneHold       = keyboard.SupportsStandaloneHold
+	tryAddStandaloneHoldListener = keyboard.TryAddStandaloneHoldListener
+)
+
 // standaloneHold buffers a key until it is known to be a tap or a hold.
 type standaloneHold struct {
 	mu           sync.Mutex
@@ -30,12 +35,12 @@ type standaloneHold struct {
 
 // startStandaloneHold installs an intercepting listener only where taps can be replayed.
 func startStandaloneHold(key keyboard.Key, onPress, onRelease func(), transition func(HoldTransition)) (*standaloneHold, error) {
-	if !keyboard.SupportsStandaloneHold(key) {
+	if !supportsStandaloneHold(key) {
 		return nil, fmt.Errorf("standalone hold hotkey is unavailable for %s on this platform", normalKeyString(key))
 	}
 	h := &standaloneHold{key: key, onPress: onPress, onRelease: onRelease, onTransition: transition, replay: keyboard.ReplayStandaloneTap, inputTarget: keyboard.ForegroundInputTarget}
 	ready := make(chan struct{})
-	if listener, handled, err := keyboard.TryAddStandaloneHoldListener(key, func(event keyboard.RawKeyEvent) bool {
+	if listener, handled, err := tryAddStandaloneHoldListener(key, func(event keyboard.RawKeyEvent) bool {
 		<-ready
 		return h.handle(event)
 	}); handled {
@@ -45,7 +50,7 @@ func startStandaloneHold(key keyboard.Key, onPress, onRelease func(), transition
 		}
 		h.listener = listener
 		h.replay = listener.ReplayTap
-		h.inputTarget = nil // The compositor verifies the target before replaying.
+		h.inputTarget = nil // The platform subscription verifies the replay target.
 		close(ready)
 		return h, nil
 	}

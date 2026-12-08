@@ -15,6 +15,7 @@ import (
 	"wox/plugin"
 	"wox/setting/definition"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/window"
 )
 
@@ -415,7 +416,7 @@ func targetWindowIconTail(icon common.WoxImage) []plugin.QueryResultTail {
 
 // applyCommand hides Wox before moving the captured window so the launcher never becomes the target.
 func (p *WindowManagerPlugin) applyCommand(ctx context.Context, command windowManagerCommand, env plugin.QueryEnv) {
-	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager apply command: command=%s op=%s activeWindowId=%s activeWindowPid=%d activeWindowTitle=%q", command.Command, command.Op, env.ActiveWindowId, env.ActiveWindowPid, env.ActiveWindowTitle))
+	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager apply command: command=%s op=%s activeWindowId=%s activeWindowPid=%d", command.Command, command.Op, env.ActiveWindowId, env.ActiveWindowPid))
 
 	p.api.HideApp(ctx)
 	time.Sleep(120 * time.Millisecond)
@@ -431,7 +432,7 @@ func (p *WindowManagerPlugin) applyCommand(ctx context.Context, command windowMa
 		p.notifyFailure(ctx, err)
 		return
 	}
-	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager resolved target: id=%s pid=%d title=%q bounds=%+v displayId=%s workArea=%+v", managedWindow.Id, managedWindow.Pid, managedWindow.Title, managedWindow.Bounds, managedWindow.Display.Id, managedWindow.Display.WorkArea))
+	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager resolved target: id=%s pid=%d bounds=%+v displayId=%s workArea=%+v", managedWindow.Id, managedWindow.Pid, managedWindow.Bounds, managedWindow.Display.Id, managedWindow.Display.WorkArea))
 
 	if command.Op == operationRestore {
 		p.restoreWindow(ctx, managedWindow)
@@ -471,7 +472,7 @@ func (p *WindowManagerPlugin) applyCommand(ctx context.Context, command windowMa
 
 	updatedWindow, err := window.GetManagedWindow(managedWindow.Id, managedWindow.Pid, managedWindow.Title)
 	if err != nil {
-		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to verify moved window: id=%s pid=%d err=%s", managedWindow.Id, managedWindow.Pid, err.Error()))
+		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to verify moved window: id=%s pid=%d err=%s", managedWindow.Id, managedWindow.Pid, diagnostic.ErrorKind(err)))
 		return
 	}
 	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager applied rect: command=%s before=%+v target=%+v after=%+v", command.Command, managedWindow.Bounds, targetRect, updatedWindow.Bounds))
@@ -518,7 +519,7 @@ func (p *WindowManagerPlugin) notifyFailure(ctx context.Context, err error) {
 	default:
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_window_manager_action_failed"), err.Error())})
 	}
-	p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("window manager command failed: %s", err.Error()))
+	p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("window manager command failed: %s", diagnostic.ErrorKind(err)))
 }
 
 // targetRect converts a semantic command into a concrete desktop rectangle.

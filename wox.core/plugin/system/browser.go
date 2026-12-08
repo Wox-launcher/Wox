@@ -18,6 +18,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/browser"
+	"wox/util/diagnostic"
 
 	"github.com/gorilla/websocket"
 	"github.com/samber/lo"
@@ -277,7 +278,7 @@ func (c *BrowserPlugin) newWebsocketServer(ctx context.Context) error {
 	if existingServer != nil {
 		c.api.Log(ctx, plugin.LogLevelInfo, "closing existing server")
 		if closeErr := existingServer.Shutdown(ctx); closeErr != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to close server: %s", closeErr.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to close server: %s", diagnostic.ErrorKind(closeErr)))
 			return fmt.Errorf("failed to close server: %s", closeErr.Error())
 		}
 	}
@@ -294,7 +295,7 @@ func (c *BrowserPlugin) newWebsocketServer(ctx context.Context) error {
 
 	err := server.ListenAndServe()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to start server: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to start server: %s", diagnostic.ErrorKind(err)))
 		return fmt.Errorf("failed to start server: %s", err.Error())
 	}
 
@@ -316,12 +317,11 @@ func (c *BrowserPlugin) newWebsocketMux() *http.ServeMux {
 		ctxNew := util.NewTraceContext()
 		origin := r.Header.Get("Origin")
 		ua := r.UserAgent()
-		remote := r.RemoteAddr
-		c.api.Log(ctxNew, plugin.LogLevelInfo, fmt.Sprintf("ws handshake origin=%s remote=%s ua=%s", origin, remote, ua))
+		c.api.Log(ctxNew, plugin.LogLevelInfo, "browser extension websocket handshake")
 
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
-			c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("ws handshake failed: %s", err.Error()))
+			c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("ws handshake failed: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		conn.SetReadLimit(1024 * 1024 * 10) // 10MB
@@ -333,7 +333,8 @@ func (c *BrowserPlugin) newWebsocketMux() *http.ServeMux {
 			browserID: browserID,
 		}
 		c.sessionMap().Store(session, struct{}{})
-		c.api.Log(ctxNew, plugin.LogLevelInfo, fmt.Sprintf("browser extension connected browser=%s origin=%s remote=%s ua=%s", browserID, origin, remote, ua))
+		c.api.Log(ctxNew, plugin.LogLevelDebug, fmt.Sprintf("browser extension connected browser=%s", browserID))
+		c.api.Log(ctxNew, plugin.LogLevelInfo, "browser extension connected")
 
 		defer func() {
 			c.sessionMap().Delete(session)
@@ -347,7 +348,7 @@ func (c *BrowserPlugin) newWebsocketMux() *http.ServeMux {
 			msgType, msg, readErr := conn.ReadMessage()
 			if readErr != nil {
 				if !websocket.IsCloseError(readErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-					c.api.Log(util.NewTraceContext(), plugin.LogLevelError, fmt.Sprintf("browser extension websocket error: %s", readErr.Error()))
+					c.api.Log(util.NewTraceContext(), plugin.LogLevelError, fmt.Sprintf("browser extension websocket error: %T", readErr))
 				}
 				return
 			}
@@ -364,7 +365,7 @@ func (c *BrowserPlugin) handleWebsocketMessage(session *browserWSSession, msg []
 	ctxNew := util.NewTraceContext()
 	var request websocketMsg
 	if unmarshalErr := json.Unmarshal(msg, &request); unmarshalErr != nil {
-		c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal websocket request: %s", unmarshalErr.Error()))
+		c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal websocket request: %s", diagnostic.ErrorKind(unmarshalErr)))
 		return
 	}
 
@@ -372,13 +373,13 @@ func (c *BrowserPlugin) handleWebsocketMessage(session *browserWSSession, msg []
 		switch request.Method {
 		case "ping":
 			if err := c.broadcastWS([]byte(`{"method":"pong"}`)); err != nil {
-				c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("failed to broadcast pong: %s", err.Error()))
+				c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("failed to broadcast pong: %s", diagnostic.ErrorKind(err)))
 				return
 			}
 		case "tabs":
 			c.onUpdateTabs(ctxNew, session, request.Data)
 		default:
-			c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("unknown websocket method: %s", request.Method))
+			c.api.Log(ctxNew, plugin.LogLevelError, "unknown websocket method")
 		}
 	})
 }
@@ -398,7 +399,7 @@ func (c *BrowserPlugin) closeAllSessions(ctx context.Context) {
 	for _, s := range toClose {
 		s.setTabs(nil)
 		if closeErr := s.close(); closeErr != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to close websocket session: %s", closeErr.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to close websocket session: %s", diagnostic.ErrorKind(closeErr)))
 		}
 	}
 	c.refreshOpenedTabs()
@@ -419,7 +420,7 @@ func (c *BrowserPlugin) onUpdateTabs(ctx context.Context, s *browserWSSession, d
 	var tabs []browserTab
 	err := json.Unmarshal([]byte(data), &tabs)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal tabs: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal tabs: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -622,7 +623,7 @@ func (c *BrowserPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRU
 				ContextData: common.ContextData{"url": url, "title": title},
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					if err := browser.OpenURL(url, ""); err != nil {
-						c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open browser url: %s", err.Error()))
+						c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open browser url: %T", err))
 					}
 				},
 			},

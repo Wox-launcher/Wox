@@ -289,9 +289,27 @@ func decodeThemeV2(data []byte, t *Theme) error {
 }
 
 // resolveThemeV2 merges authored platform overrides before deriving any default colors or geometry.
+func hasThemePlatformOverride(t Theme, platform string) bool {
+	switch platform {
+	case "windows":
+		return t.Windows != nil
+	case "macos":
+		return t.MacOS != nil
+	case "linux":
+		return t.Linux != nil
+	default:
+		return false
+	}
+}
+
 func resolveThemeV2(t Theme, platform, variant string, capabilities ...string) (Theme, error) {
 	if platform == "darwin" {
 		platform = "macos"
+	}
+	// When no override exists for the target platform, decodeThemeV2 has already
+	// resolved base defaults and appWindowChrome, so re-marshaling is redundant.
+	if source, ok := t.source.(*themeV2Source); ok && source != nil && !hasThemePlatformOverride(t, platform) {
+		return t, nil
 	}
 	encoded, err := json.Marshal(t)
 	if err != nil {

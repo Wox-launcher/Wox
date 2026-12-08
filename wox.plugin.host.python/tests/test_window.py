@@ -18,6 +18,9 @@ from wox_plugin import (  # noqa: E402
     Context,
     CreateWindowOption,
     WindowCloseOption,
+    WindowBounds,
+    WindowGetBoundsOption,
+    WindowSaveFileOption,
     WindowContent,
     WindowContentType,
     WindowContentSetOption,
@@ -63,6 +66,10 @@ class WindowHostTest(unittest.IsolatedAsyncioTestCase):
                 callback_id = params["option"]["CallbackID"]
                 await event({"Event": json.dumps({"Type": "ready", "WindowID": "native-1", "DocumentID": "doc-1"})})
                 return {"Success": True, "WindowID": "native-1"}
+            if method == "WindowGetBounds":
+                return {"Success": True, "RestoreBounds": {"X": 3, "Y": 4, "Width": 200, "Height": 150}, "Bounds": {"X": -25, "Y": 10, "Width": 480, "Height": 400, "DisplayID": "left"}}
+            if method == "WindowSaveFile":
+                return {"Success": True, "Cancelled": True, "Path": ""}
             return {"Success": True}
 
         api.invoke_method = invoke
@@ -88,7 +95,16 @@ class WindowHostTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("OnEvent", calls[0][1]["option"])
         await created.window.show(ctx, WindowShowOption())
         await created.window.hide(ctx, WindowHideOption())
-        await created.window.set_options(ctx, WindowSetOptionsOption(offset_y=0, topmost=False))
+        geometry = await created.window.get_bounds(ctx, WindowGetBoundsOption())
+        self.assertEqual(geometry.restore_bounds, WindowBounds(3, 4, 200, 150))
+        frame = geometry.bounds
+        self.assertEqual(frame, WindowBounds(-25, 10, 480, 400, "left"))
+        await created.window.set_options(ctx, WindowSetOptionsOption(offset_y=0, topmost=False, bounds=frame))
+        self.assertEqual(calls[-1][1]["option"]["Bounds"], {"X": -25, "Y": 10, "Width": 480, "Height": 400, "DisplayID": "left"})
+        picker = await created.window.save_file(ctx, WindowSaveFileOption(default_file_name="Résumé.md", extension="md"))
+        self.assertEqual(calls[-1][1]["option"]["DefaultFileName"], "Résumé.md")
+        self.assertTrue(picker.success and picker.cancelled)
+        self.assertEqual(picker.path, "")
         await created.window.content.set(ctx, WindowContentSetOption(WindowContent(WindowContentType.WOXVIEW, tree)))
         self.assertEqual(calls[-1][1]["option"]["Content"], {"Type": "woxview", "Data": tree})
         updated = await created.window.content.update(ctx, WindowContentUpdateOption(tree, "doc-1", 7))

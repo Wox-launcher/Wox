@@ -379,3 +379,42 @@ it is set before `on_hide`. Disposal runs `on_hide` first if still visible, then
 their own tasks; Wox cannot stop arbitrary plugin work. A delayed async hook
 should check the event before starting work and after awaiting. Results removed,
 query caches released, and plugin unloads dispose the session.
+
+## Durable plugin records and files
+
+`get_setting(ctx, key)` and `set_setting(ctx, option)` handle single keys.
+Use `list_settings(ctx, ListSettingsOption(prefix=..., cursor=..., limit=...))`
+to enumerate this plugin's persisted records in key order. The default page size
+is 100, with a maximum of 1000. Continue with `result.next_cursor` until empty.
+Pages reflect concurrent writes and exclude metadata defaults.
+
+Pass a list of `PluginSettingEdit` objects in `SetSettingsOption(items=...)` to
+`set_settings`. An edit supports `value`, `delete`, `is_local`, `platform_specific`
+and an optional `expected_value` or `expect_missing` condition. On any failed
+condition `result.conflict_key` identifies the key and the entire local transaction
+rolls back. Cloud Sync still resolves changes independently by key.
+
+`get_data_folder(ctx, GetDataFolderOption())` returns the durable directory in
+`result.path` on success. The location is `<active Wox user data>/plugin-data/<plugin ID>/`.
+It survives plugin upgrades. Files in this directory are local to the device.
+
+`match_strings(ctx, MatchStringsOption(query, candidates))` scores candidates in input order using the launcher fuzzy matcher and the user’s pinyin setting. Each result contains a match flag and a numeric score.
+
+## Cross-plugin result actions
+
+Publish typed subjects with `Result(title=title, icon=icon, payloads=[QueryResultPayload(type=ResultPayloadType.URL, url=url)])`. A consumer can register an action during initialization.
+
+```python
+async def save_link(ctx, subject):
+    await store_link(ctx, subject.payload.url, subject.source.title)
+
+await api.register_result_action(ctx, RegisterResultActionOption(
+    action=ResultActionDescriptor(
+        id="save_link", name="Save link",
+        matcher=ResultActionMatcher(types=[ResultPayloadType.URL], url_schemes=["https"]),
+    ),
+    handler=save_link,
+))
+```
+
+For a form, supply `type="form"`, `form` fields and `on_submit`. The callback receives the selected payload, its source and the submitted values. See the [matching and lifecycle guide](../wox.core/plugin/README.md#cross-plugin-result-actions).

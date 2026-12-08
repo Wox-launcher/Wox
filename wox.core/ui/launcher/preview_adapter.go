@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"log"
 	"math"
 	"net/url"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	woxwidget "wox/ui/widget"
 	"wox/ui/woxview"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // buildPreview resolves controller-owned preview state into a pure preview view.
@@ -207,7 +207,7 @@ func (a *App) buildWoxViewPreview(result queryResult, key string, preview queryP
 		OnOpenLink: func(target string) {
 			if a.window != nil {
 				if err := a.window.OpenExternalURL(target); err != nil {
-					util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open WoxView preview link: %v", err))
+					util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open WoxView preview link failed: %s", diagnostic.ErrorKind(err)))
 				}
 			}
 		},
@@ -335,7 +335,7 @@ func (a *previewController) markdownPropsWithDocument(id string, document woxcom
 		},
 		OnOpenLink: func(target string) {
 			if err := a.window().OpenExternalURL(target); err != nil {
-				log.Printf("open Markdown preview link: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "open Markdown preview link failed: "+diagnostic.ErrorKind(err))
 			}
 		},
 	}
@@ -453,15 +453,33 @@ func (a *previewController) folderPreviewTags(folder folderPreviewContent) []pre
 	}
 }
 
+// filePreviewPathTag builds the trailing compact path tag with a full-path tooltip for file and folder previews.
+func filePreviewPathTag(previewData string, file filePreviewContent) (previewTag, bool) {
+	path := strings.TrimSpace(file.Path)
+	if path == "" {
+		path = strings.TrimSpace(previewData)
+	}
+	if path == "" {
+		return previewTag{}, false
+	}
+	return previewTag{Label: path, Tooltip: path, MiddleEllipsis: true}, true
+}
+
 // previewBodyTags resolves metadata before the body is built at its final tagged height.
 func (a *previewController) previewBodyTags(preview queryPreview) []previewTag {
 	switch preview.PreviewType {
 	case "file":
 		file := a.filePreview.filePreviewFor(preview.PreviewData)
+		var tags []previewTag
 		if file.Kind == "folder" {
-			return a.folderPreviewTags(file.Folder)
+			tags = a.folderPreviewTags(file.Folder)
+		} else {
+			tags = append([]previewTag(nil), file.Tags...)
 		}
-		return file.Tags
+		if pathTag, ok := filePreviewPathTag(preview.PreviewData, file); ok {
+			tags = append(tags, pathTag)
+		}
+		return tags
 	case "ai_stream":
 		data, err := decodeStructuredPreview[aiStreamPreviewData](preview.PreviewData)
 		if err == nil {
@@ -613,7 +631,7 @@ func (a *previewController) openPreviewImageOverlay(image woxImage) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := a.services.ShowPreviewImage(ctx, a.sessionID, common.WoxImage{ImageType: image.ImageType, ImageData: image.ImageData}); err != nil {
-			log.Printf("open preview image overlay: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "open preview image overlay failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -651,7 +669,7 @@ func previewTagsWith(tags []previewTag, translate func(string) string) []preview
 			label = tooltip
 		}
 		if label != "" {
-			resolved = append(resolved, previewview.PreviewTag{Label: label, Tooltip: tooltip})
+			resolved = append(resolved, previewview.PreviewTag{Label: label, Tooltip: tooltip, MiddleEllipsis: tag.MiddleEllipsis})
 		}
 	}
 	return resolved

@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/plugin"
 	"wox/ui/contract"
@@ -463,7 +463,7 @@ func (c *pluginSettingsController) switchPluginList(store bool) {
 	}
 	util.Go(c.lifecycleCtx, "switch plugin list", func() {
 		if err := c.reloadPlugins(store, ""); err != nil {
-			log.Printf("switch plugin list: %v", err)
+			util.GetLogger().Warn(c.lifecycleCtx, "switch plugin list failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -538,7 +538,7 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 			})
 			util.Go(c.lifecycleCtx, "refresh related plugin catalog", func() {
 				if preloadErr := c.PreloadPlugins(c.lifecycleCtx, c.services, c.sessionID, !store); preloadErr != nil {
-					log.Printf("refresh related plugin catalog: %v", preloadErr)
+					util.GetLogger().Warn(c.lifecycleCtx, "refresh related plugin catalog failed: "+diagnostic.ErrorKind(preloadErr))
 					return
 				}
 				if store {
@@ -561,7 +561,7 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 			c.settings.invalidateSettingsWindow()
 		})
 		if err != nil {
-			log.Printf("%s plugin %s: %v", kind, plugin.ID, err)
+			util.GetLogger().Warn(c.lifecycleCtx, fmt.Sprintf("%s plugin failed: %s", kind, diagnostic.ErrorKind(err)))
 		}
 	})
 }
@@ -740,8 +740,11 @@ func pluginSettingsFormDefinitions(plugin pluginSettingsPlugin) []formDefinition
 	// preserves its save flow without duplicating either control in the Settings tab.
 	definitions := []formDefinition{pluginTriggerKeywordDefinition()}
 	definitions = append(definitions, plugin.SettingDefinitions...)
-	allSettingsAreTables := len(plugin.SettingDefinitions) > 0
-	for _, definition := range plugin.SettingDefinitions {
+	if _, ok := plugin.Setting.Settings["AllowActionInjection"]; ok {
+		definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "AllowActionInjection", Label: "i18n:ui_plugin_allow_action_injection_label", Tooltip: "i18n:ui_plugin_allow_action_injection_tooltip", DefaultValue: "true"}})
+	}
+	allSettingsAreTables := len(definitions) > 1
+	for _, definition := range definitions[1:] {
 		if definition.Type != "table" {
 			allSettingsAreTables = false
 			break
@@ -2035,7 +2038,7 @@ func (c *pluginSettingsController) submitPluginSettings() {
 			c.settings.invalidateSettingsWindow()
 		})
 		if saveErr != nil {
-			log.Printf("save plugin settings: %v", saveErr)
+			util.GetLogger().Warn(c.lifecycleCtx, "save plugin settings failed: "+diagnostic.ErrorKind(saveErr))
 			return
 		}
 		// Dynamic settings may depend on any saved value, so always resolve them again.
@@ -2101,7 +2104,7 @@ func (c *pluginSettingsController) reconcilePluginSettingSave(submitted *pluginS
 func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string, saveRevision uint64) {
 	plugins, err := loadPluginSettingsPlugins(c.lifecycleCtx, c.services, c.sessionID, false)
 	if err != nil {
-		log.Printf("refresh plugin form definitions: %v", err)
+		util.GetLogger().Warn(c.lifecycleCtx, "refresh plugin form definitions failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	requestModels := false

@@ -3,7 +3,6 @@ package component
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"image"
 	"image/draw"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // ThemeSurfaceSet is prepared once when the palette changes, never inside a Boundary build.
@@ -46,7 +46,7 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 		}
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("decode theme image %s: %v", source, err))
+			util.GetLogger().Warn(context.Background(), "decode theme image failed: "+diagnostic.ErrorKind(err))
 			decoded[source] = nil
 			return nil
 		}
@@ -85,7 +85,7 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 			s := def.Slice
 			w, h := img.Bounds().Dx(), img.Bounds().Dy()
 			if s.Left+s.Right >= w || s.Top+s.Bottom >= h {
-				util.GetLogger().Warn(context.Background(), "theme nineSlice exceeds source image: "+def.Source)
+				util.GetLogger().Warn(context.Background(), "theme nineSlice exceeds source image")
 				return nil
 			}
 			// Surfaces sharing a source keep one decoded raster; display-density slices are

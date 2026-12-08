@@ -13,10 +13,35 @@ export interface WindowContent {
   Type: WindowContentType
   Data: string
 }
+export interface WindowBounds {
+  X: number
+  Y: number
+  Width: number
+  Height: number
+  DisplayID?: string
+}
+export interface WindowGetBoundsOption {}
+export interface WindowGetBoundsResult extends WindowResult {
+  RestoreBounds?: WindowBounds
+  Bounds?: WindowBounds
+}
+export interface WindowSaveFileOption {
+  Title?: string
+  DefaultFileName?: string
+  Extension?: string
+}
+export interface WindowSaveFileResult extends WindowResult {
+  Path?: string
+  Cancelled?: boolean
+}
 /** Dimensions and offsets are logical units. Omitted options retain defaults. */
 export interface WindowOptions {
+  Maximized?: boolean
+  Bounds?: WindowBounds
   Title?: string
   Presentation?: WindowPresentation
+  MinWidth?: number
+  MinHeight?: number
   Width?: number
   Height?: number
   Anchor?: WindowAnchor
@@ -40,7 +65,7 @@ export interface WindowEvent {
   Type: WindowEventType
   WindowID: string
   DocumentID?: string
-  /** woxview_event: Handler, Args and Key. theme_changed: WindowThemeChangedData. */
+  /** woxview_event: Handler, Args and Key. theme_changed: WindowThemeChangedData. closed: optional Bounds and Editors array of final {Key, Markdown, Document} snapshots. */
   Data?: unknown
   ErrMsg?: string
 }
@@ -63,6 +88,9 @@ export interface WindowShowOption {
 export interface WindowHideOption {}
 export interface WindowCloseOption {}
 export interface WindowSetOptionsOption {
+  Bounds?: WindowBounds
+  MinWidth?: number
+  MinHeight?: number
   Width?: number
   Height?: number
   Anchor?: WindowAnchor
@@ -105,5 +133,7 @@ export interface PluginWindow {
   Show(ctx: Context, option: WindowShowOption): Promise<WindowShowResult>
   Hide(ctx: Context, option: WindowHideOption): Promise<WindowHideResult>
   Close(ctx: Context, option: WindowCloseOption): Promise<WindowCloseResult>
+  GetBounds(ctx: Context, option: WindowGetBoundsOption): Promise<WindowGetBoundsResult>
+  SaveFile(ctx: Context, option: WindowSaveFileOption): Promise<WindowSaveFileResult>
   SetOptions(ctx: Context, option: WindowSetOptionsOption): Promise<WindowSetOptionsResult>
 }

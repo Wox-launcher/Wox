@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type triggerConflictPreviewPlugin struct {
@@ -353,23 +353,23 @@ func (a *triggerConflictController) submitTriggerConflictPreview() {
 				query.QueryID = newID()
 				a.setQuery(query)
 				if err := a.applyWindowBounds(); err != nil {
-					log.Printf("resize launcher after trigger keyword conflict: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "resize launcher after trigger keyword conflict failed: "+diagnostic.ErrorKind(err))
 				}
 				refreshQuery = true
 				return
 			}
 			_ = a.window().Invalidate()
 		}); dispatchErr != nil {
-			log.Printf("dispatch trigger keyword conflict: %v", dispatchErr)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch trigger keyword conflict failed: "+diagnostic.ErrorKind(dispatchErr))
 			return
 		}
 		if saveErr != nil {
-			log.Printf("save trigger keyword conflict: %v", saveErr)
+			util.GetLogger().Warn(a.lifecycleCtx, "save trigger keyword conflict failed: "+diagnostic.ErrorKind(saveErr))
 			return
 		}
 		if refreshQuery {
 			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("refresh query after trigger keyword conflict: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "refresh query after trigger keyword conflict failed: "+diagnostic.ErrorKind(err))
 			}
 		}
 	})

@@ -8,7 +8,7 @@
 <a href="https://github.com/Wox-launcher/Wox/releases"><img src="https://img.shields.io/github/downloads/Wox-launcher/Wox/total.svg" alt="Downloads"></a>
 </p>
 
-<p align="center"><strong>Latest: v2.5.0 · Nov 2026</strong> · Windows, macOS, and Linux.</p>
+<p align="center"><strong>Latest: v2.5.1 · Dec 2026</strong> · Windows, macOS, and Linux.</p>
 
 ![Confetti](./screenshots/confetti.png)
 
@@ -79,6 +79,11 @@ Contributions are welcome through issues, discussions, and pull requests.
 - [Discussions](https://github.com/Wox-launcher/Wox/discussions)
 - [Issues](https://github.com/Wox-launcher/Wox/issues)
 - [Pull requests](https://github.com/Wox-launcher/Wox/pulls)
+
+## Security & Privacy
+
+- Please report security vulnerabilities privately via [Security Policy](./SECURITY.md) rather than opening a public issue.
+- See [Data and Privacy](./DATA_AND_PRIVACY.md) for what Wox records locally in logs, diagnostic summaries, crash archives, and anonymous usage statistics.
 
 ## Sponsors
 

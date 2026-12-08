@@ -13,6 +13,7 @@ import (
 
 	"wox/i18n"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const artifactStagingPrefix = ".wox-plugin-staging-"
@@ -249,7 +250,7 @@ func (s *Store) promoteStagedArtifact(ctx context.Context, manager *Manager, tx 
 	}
 	if err == nil {
 		if cleanErr := os.RemoveAll(dir); cleanErr != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to remove committed plugin upgrade: %v", cleanErr))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to remove committed plugin upgrade: %s", diagnostic.ErrorKind(cleanErr)))
 		}
 		return nil
 	}

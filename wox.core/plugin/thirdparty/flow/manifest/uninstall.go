@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/database"
 	"wox/i18n"
@@ -35,7 +36,7 @@ func Uninstall(ctx context.Context, instance *plugin.Instance, skipCleanSetting 
 
 	reportFlowProgress(ctx, progress, "plugin_uninstall_progress_removing")
 	if err := removeFlowPluginDirectory(ctx, instance.PluginDirectory); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to remove flow plugin directory %s: %s", instance.PluginDirectory, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to remove flow plugin directory %s: %s", diagnostic.PathKind(instance.PluginDirectory), diagnostic.ErrorKind(err)))
 		reportFlowProgress(ctx, progress, "plugin_uninstall_progress_restoring_plugin", instance.Metadata.GetName(ctx))
 		restoreFlowPlugin(ctx, instance.PluginDirectory)
 		return true, err
@@ -45,14 +46,14 @@ func Uninstall(ctx context.Context, instance *plugin.Instance, skipCleanSetting 
 		reportFlowProgress(ctx, progress, "plugin_uninstall_progress_cleaning_settings")
 		if db := database.GetDB(); db != nil {
 			if err := setting.NewPluginSettingStore(db, instance.Metadata.Id).DeleteAll(); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("failed to delete flow plugin settings %s: %s", instance.Metadata.Id, err.Error()))
+				util.GetLogger().Error(ctx, fmt.Sprintf("failed to delete flow plugin settings: %s", diagnostic.ErrorKind(err)))
 			}
 		}
 	}
 	if !preserveCache {
 		reportFlowProgress(ctx, progress, "plugin_uninstall_progress_cleaning_cache")
 		if err := util.GetLocation().RemovePluginCacheDirectory(instance.Metadata.Id); err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to delete flow plugin cache %s: %s", instance.Metadata.Id, err.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to delete flow plugin cache: %s", diagnostic.ErrorKind(err)))
 		}
 	}
 	reportFlowProgress(ctx, progress, "plugin_uninstall_progress_complete")
@@ -90,7 +91,7 @@ func flowPluginDirectoryIsChild(root, directory string) bool {
 func removeFlowPluginDirectory(ctx context.Context, directory string) error {
 	if err := trash.MoveToTrash(directory); err != nil {
 		// In-place deletion covers a trash backend that cannot see this directory.
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to move flow plugin directory %s to trash: %s", directory, err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to move flow plugin directory %s to trash: %s", diagnostic.PathKind(directory), diagnostic.ErrorKind(err)))
 	} else {
 		return nil
 	}
@@ -111,7 +112,7 @@ func removeFlowPluginDirectory(ctx context.Context, directory string) error {
 		if removeErr == nil || os.IsNotExist(removeErr) {
 			return nil
 		}
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to remove flow plugin directory %s on attempt %d: %s", directory, attempt+1, removeErr.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to remove flow plugin directory %s on attempt %d: %s", diagnostic.PathKind(directory), attempt+1, diagnostic.ErrorKind(removeErr)))
 	}
 	return removeErr
 }
@@ -126,7 +127,7 @@ func restoreFlowPlugin(ctx context.Context, directory string) {
 		return
 	}
 	if err := plugin.GetPluginManager().LoadRuntimePlugin(ctx, descriptor.Metadata); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restore flow plugin %s: %s", directory, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restore flow plugin %s: %s", diagnostic.PathKind(directory), diagnostic.ErrorKind(err)))
 	}
 }
 

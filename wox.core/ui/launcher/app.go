@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"math"
 	"runtime"
@@ -12,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/network"
@@ -25,6 +25,7 @@ import (
 	"wox/util"
 	"wox/util/clipboard"
 	"wox/util/screen"
+	"wox/util/shell"
 )
 
 const (
@@ -252,6 +253,7 @@ func appendUIReceivedTails(results []queryResult, elapsed int64) {
 type queryPreview struct {
 	// woxViewTree carries validation work across the UI handoff; it is never wire data.
 	woxViewTree        *woxview.Tree
+	FallbackText       string            `json:"FallbackText,omitempty"`
 	DefaultHidden      bool              `json:"DefaultHidden"`
 	PreviewType        string            `json:"PreviewType"`
 	PreviewData        string            `json:"PreviewData"`
@@ -263,8 +265,9 @@ type queryPreview struct {
 }
 
 type previewTag struct {
-	Label   string `json:"Label"`
-	Tooltip string `json:"Tooltip"`
+	Label          string `json:"Label"`
+	Tooltip        string `json:"Tooltip"`
+	MiddleEllipsis bool   `json:"-"`
 }
 
 type resultAction struct {
@@ -278,6 +281,7 @@ type resultAction struct {
 	ShowInToolbar          bool              `json:"ShowInToolbar"`
 	Hotkey                 string            `json:"Hotkey"`
 	Form                   []formDefinition  `json:"Form"`
+	IsInjectedAction       bool              `json:"IsInjectedAction"`
 	IsSystemAction         bool              `json:"IsSystemAction"`
 	Tail                   string            `json:"Tail"`
 	TailIcon               woxImage          `json:"TailIcon"`
@@ -448,7 +452,6 @@ type App struct {
 	conflicts    triggerConflictController
 	quickSelect  quickSelectController
 	previews     previewController
-	notes        notesController
 	forms        formActionController
 	formTables   formTableController
 	// hotkeyRecording is shared by Settings, onboarding and launcher forms; only one field records at a time.
@@ -609,7 +612,6 @@ func newApp(isDev bool, services contract.Services, windows *woxui.WindowManager
 			mdDocs:         map[string]woxcomponent.MarkdownDocument{},
 			previewLayouts: map[string]*textLayoutCache{},
 		},
-		notes: notesController{noteWindows: map[string]*notesWindowController{}},
 		show: showAppParams{
 			WindowWidth:    defaultWidth,
 			MaxResultCount: defaultMaxResult,
@@ -677,19 +679,26 @@ func (a *App) start() error {
 		return errors.New("core lifecycle services are required")
 	}
 	if err := a.appearance.reloadTheme(); err != nil {
-		log.Printf("load Wox theme, using fallback palette: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "load Wox theme, using fallback palette: "+diagnostic.ErrorKind(err))
 	}
 	if err := a.reloadSettings(); err != nil {
-		log.Printf("load Wox settings, using fallback launcher behavior: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "load Wox settings, using fallback launcher behavior: "+diagnostic.ErrorKind(err))
 	}
 	if err := a.reloadTranslations(); err != nil {
-		log.Printf("load Wox translations, using source labels: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "load Wox translations, using source labels: "+diagnostic.ErrorKind(err))
 	}
 
 	host := woxwidget.NewHost(a.buildLauncher)
 	var onPresented func(uint64, time.Time)
+	var onEnvironmentChanged func()
 	if a.isPrimary {
 		onPresented = a.wakeMetrics.presented
+		// Every top-level window receives the broadcast. Refresh once on the primary launcher.
+		onEnvironmentChanged = func() {
+			if err := shell.RefreshSearchPath(); err != nil {
+				util.GetLogger().Warn(a.lifecycleCtx, "refresh process PATH failed: "+err.Error())
+			}
+		}
 	}
 	launcher, _, err := a.windows.Open(a.windowID, woxui.WindowOptions{
 		Title:                     "Wox",
@@ -699,9 +708,10 @@ func (a *App) start() error {
 		// Windows uses HWND_TOPMOST so the query window stays above other apps.
 		// macOS floating level and Linux layer-shell TOP already do that without
 		// occupying the overlay band, so timer/tooltip HUDs can sit above Wox.
-		Topmost:          launcherQueryWindowTopmost(runtime.GOOS),
-		OnFrame:          host.Frame,
-		OnFramePresented: onPresented,
+		Topmost:              launcherQueryWindowTopmost(runtime.GOOS),
+		OnFrame:              host.Frame,
+		OnFramePresented:     onPresented,
+		OnEnvironmentChanged: onEnvironmentChanged,
 		OnPointer: func(event woxui.PointerEvent) {
 			if event.Kind == woxui.PointerDown {
 				a.resultDrag.releaseResultFileDragHold()
@@ -748,7 +758,7 @@ func (a *App) start() error {
 		OnWebViewHideRequested: func() {
 			util.Go(a.lifecycleCtx, "hide launcher from webview toolbar", func() {
 				if err := a.hideWindow(true); err != nil {
-					log.Printf("hide launcher from webview toolbar: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "hide launcher from webview toolbar failed: "+diagnostic.ErrorKind(err))
 				}
 			})
 		},
@@ -1060,7 +1070,7 @@ func (a *App) hasCacheableWebViewPreviewLocked() bool {
 func (a *App) closePreviewWindow() {
 	util.Go(a.lifecycleCtx, "close launcher from preview close", func() {
 		if err := a.hideWindow(true); err != nil {
-			log.Printf("close launcher from preview close: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "close launcher from preview close failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -1145,7 +1155,7 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 		if !retainSecondary {
 			util.Go(a.lifecycleCtx, "close secondary launcher after blur", func() {
 				if err := a.Close(); err != nil {
-					log.Printf("close secondary launcher after blur: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "close secondary launcher after blur failed: "+diagnostic.ErrorKind(err))
 				}
 			})
 			return
@@ -1161,18 +1171,18 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 	}
 	if saveLast {
 		if err := saveLastWindowOrigin(lastPosition); err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("save last window location after blur: %v", err))
+			util.GetLogger().Warn(context.Background(), "save last window location after blur failed: "+diagnostic.ErrorKind(err))
 		}
 	}
 	util.Go(a.lifecycleCtx, "notify launcher focus change", func() {
 		if hideOnBlur {
 			if err := a.notifyHidden(); err != nil {
-				log.Printf("notify Wox core after blur hide: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after blur hide failed: "+diagnostic.ErrorKind(err))
 			}
 			return
 		}
 		if err := a.notifyFocusLost(); err != nil {
-			log.Printf("notify Wox core after focus loss: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after focus loss failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -1472,7 +1482,7 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 	// synchronous target-size frame instead of rendering the same state twice.
 	_ = a.window.Invalidate()
 	if err := a.applyWindowBounds(); err != nil {
-		log.Printf("resize launcher for query results: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher for query results failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -1777,10 +1787,10 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		unclampedY, unclampedHeight := y, targetHeight
 		y, targetHeight, nextAnchor = constrainLauncherHeightToWorkArea(params.QueryBoxAtBottom, params.RememberPosition, x, y, float32(width), targetHeight, float32(minimumHeight), nextAnchor, layoutDisplays)
 		if useShowPosition || y != unclampedY || targetHeight != unclampedHeight {
-			util.GetLogger().Info(context.Background(), fmt.Sprintf("launcher-display showPos=%t useNativeCurrent=%t requestedLogical=%+v minimumHeight=%.1f selected=%+v displays=%+v", useShowPosition, !useShowPosition, requested, float32(minimumHeight), targetDisplay, displays))
+			util.GetLogger().Debug(context.Background(), fmt.Sprintf("launcher-display showPos=%t useNativeCurrent=%t requestedLogical=%+v minimumHeight=%.1f selected=%+v displays=%+v", useShowPosition, !useShowPosition, requested, float32(minimumHeight), targetDisplay, displays))
 		}
 	} else {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("launcher-display enumeration failed: %v", listErr))
+		util.GetLogger().Warn(context.Background(), "launcher-display enumeration failed: "+diagnostic.ErrorKind(listErr))
 	}
 	target := woxui.Rect{
 		X:      x,
@@ -1791,7 +1801,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	// TEMPORARY launcher-bounds diagnostic (remove once the Ctrl+G expand-direction
 	// flicker is pinned down): records every layout pass so the visible one can be told
 	// apart from the hidden pre-Show passes.
-	util.GetLogger().Info(context.Background(), fmt.Sprintf("launcher-bounds showPos=%t atBottom=%t visible=%t results=%d posY=%d posH=%d anchorIn=%.1f anchorOut=%.1f current=(%.1f,%.1f %.1fx%.1f) target=(%.1f,%.1f %.1fx%.1f)",
+	util.GetLogger().Debug(context.Background(), fmt.Sprintf("launcher-bounds showPos=%t atBottom=%t visible=%t results=%d posY=%d posH=%d anchorIn=%.1f anchorOut=%.1f current=(%.1f,%.1f %.1fx%.1f) target=(%.1f,%.1f %.1fx%.1f)",
 		useShowPosition, params.QueryBoxAtBottom, a.visible, resultCount, params.Position.Y, params.PositionHeight,
 		bottomAnchor, nextAnchor,
 		current.X, current.Y, current.Width, current.Height,
@@ -1818,12 +1828,12 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	a.requestedWindowBounds = target
 	if err := a.window.SetBoundsOnDisplay(target, targetDisplay); err != nil {
 		a.requestedWindowBounds = woxui.Rect{}
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("launcher-bounds apply failed: target=%+v display=%q error=%v", target, targetDisplay.ID, err))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("launcher-bounds apply failed: error=%s", diagnostic.ErrorKind(err)))
 		return err
 	}
 	actual, boundsErr := a.window.Bounds()
 	actualDisplay, displayErr := a.window.BoundsDisplay(actual, true, displays)
-	util.GetLogger().Info(context.Background(), fmt.Sprintf("launcher-bounds applied: display=%q scale=%.2f requestedLogical=%+v targetLogical=%+v actualLogical=%+v actualDisplay=%q actualScale=%.2f boundsError=%v displayError=%v", targetDisplay.ID, targetDisplay.Scale, requested, target, actual, actualDisplay.ID, actualDisplay.Scale, boundsErr, displayErr))
+	util.GetLogger().Debug(context.Background(), fmt.Sprintf("launcher-bounds applied: display=%q scale=%.2f requestedLogical=%+v targetLogical=%+v actualLogical=%+v actualDisplay=%q actualScale=%.2f boundsError=%s displayError=%s", targetDisplay.ID, targetDisplay.Scale, requested, target, actual, actualDisplay.ID, actualDisplay.Scale, diagnostic.ErrorKind(boundsErr), diagnostic.ErrorKind(displayErr)))
 	return nil
 }
 
@@ -2101,7 +2111,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 			_ = a.window.Invalidate()
 			a.previews.reconcileSelectedPreview()
 			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("send query after cut: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "send query after cut failed: "+diagnostic.ErrorKind(err))
 			}
 			a.resizeLauncherForQueryLineChange(previousText)
 			return true
@@ -2130,7 +2140,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		_ = a.window.Invalidate()
 		a.previews.reconcileSelectedPreview()
 		if err := a.sendCurrentQuery(); err != nil {
-			log.Printf("send query after clearing scope: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "send query after clearing scope failed: "+diagnostic.ErrorKind(err))
 		}
 		return true
 	}
@@ -2143,7 +2153,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		if textChanged {
 			a.previews.reconcileSelectedPreview()
 			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("send query after editing command: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "send query after editing command failed: "+diagnostic.ErrorKind(err))
 			}
 			a.resizeLauncherForQueryLineChange(previousText)
 		}
@@ -2158,7 +2168,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 					a.setQuery(*query)
 					a.querySession.selectEntireQuery()
 					if err := a.sendCurrentQuery(); err != nil {
-						log.Printf("send recalled query history: %v", err)
+						util.GetLogger().Warn(a.lifecycleCtx, "send recalled query history failed: "+diagnostic.ErrorKind(err))
 					}
 				}
 				return true
@@ -2182,7 +2192,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		}
 		util.Go(a.lifecycleCtx, "hide launcher from escape", func() {
 			if err := a.hideWindow(true); err != nil {
-				log.Printf("hide launcher: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "hide launcher failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 		return true
@@ -2215,7 +2225,7 @@ func (a *App) resizeLauncherForQueryLineChange(previousText string) {
 		return
 	}
 	if err := a.applyWindowBounds(); err != nil {
-		log.Printf("resize launcher after query line change: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher after query line change failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -2261,7 +2271,7 @@ func (a *App) onTextInput(event woxui.TextInputEvent) {
 	if committed {
 		a.previews.reconcileSelectedPreview()
 		if err := a.sendCurrentQuery(); err != nil {
-			log.Printf("send committed query: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "send committed query failed: "+diagnostic.ErrorKind(err))
 		}
 		a.resizeLauncherForQueryLineChange(previousText)
 	}
@@ -2388,7 +2398,7 @@ func (a *App) activateResult(index int) {
 	var entry actionPanelEntry
 	found := false
 	for _, candidate := range entries {
-		if candidate.Source == actionPanelSourceLocal {
+		if candidate.Source == actionPanelSourceLocal || candidate.IsInjectedAction {
 			continue
 		}
 		if !found {

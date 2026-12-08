@@ -72,7 +72,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	if converted, found := resultIconCache[sourceIcon]; found {
 		result.Icon = converted
 	} else {
-		result.Icon = m.convertResultIconWithRecorder(ctx, pluginInstance, query, layout, result.Id, result.Title, sourceIcon, iconRecorder)
+		result.Icon = m.convertResultIconWithRecorder(ctx, pluginInstance, query, layout, result.Id, sourceIcon, iconRecorder)
 		// This batch has one plugin/layout/size. Share ordinary conversions only:
 		// lazy icons carry per-result tokens and must retain distinct ownership.
 		if resultIconCache != nil && len(resultIconCache) < 128 && result.Icon.ImageType != common.WoxImageTypeLazyLoad {
@@ -198,15 +198,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	var originalPreview = result.Preview
 	previewWrapStart := util.GetSystemTimestamp()
 	previewWrapTimingStart := time.Now()
-	// Core-owned interactive previews intentionally bypass remote wrapping so the UI
-	// can detect the type before deciding whether grid previews are allowed.
-	if shouldWrapRemotePreview(result.Preview) {
-		result.Preview = WoxPreview{
-			PreviewType:   WoxPreviewTypeRemote,
-			PreviewData:   fmt.Sprintf("/preview?sessionId=%s&queryId=%s&id=%s", query.SessionId, query.Id, result.Id),
-			DefaultHidden: originalPreview.DefaultHidden,
-		}
-	}
+	result.Preview = previewForUI(result.Preview, query.SessionId, query.Id, result.Id)
 	PreviewWrapCost := util.GetSystemTimestamp() - previewWrapStart
 	PreviewWrapCostUs := time.Since(previewWrapTimingStart).Microseconds()
 	PreviewRemoteCost := util.GetSystemTimestamp() - previewRemoteStart
@@ -264,6 +256,8 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 
 	cacheStart := util.GetSystemTimestamp()
 	cacheTimingStart := time.Now()
+	result.Payloads = cloneResultPayloads(result.Payloads)
+	result.Actions = m.appendInjectedActions(ctx, pluginInstance, query, result)
 	// Create cache at the end
 	resultCopy := result
 	// Because we may have replaced preview with remote preview
@@ -365,7 +359,6 @@ func (m *Manager) logPolishResultTiming(ctx context.Context, query Query, plugin
 	tracker.SetRawString("queryId", query.Id)
 	tracker.SetRawString("plugin", pluginLabel)
 	tracker.SetRawString("resultId", result.Id)
-	tracker.SetString("title", result.Title)
 	tracker.SetInt64("totalMs", timing.TotalCost)
 	tracker.SetInt64("totalUs", timing.TotalCostUs)
 	tracker.SetInt64("actionSetupMs", timing.ActionSetupCost)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"wox/util/diagnostic"
 
 	"wox/ai"
 	"wox/common"
@@ -26,7 +27,7 @@ func (r *AIChatPlugin) prepareProjectResources(ctx context.Context) context.Cont
 	directories := projectSkillDirectories(project)
 	skills, err := ai.DiscoverProjectSkills(directories)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "AI: discover project skills: "+err.Error())
+		util.GetLogger().Warn(ctx, "AI: discover project skills: "+diagnostic.ErrorKind(err))
 	}
 	ctx = ai.WithProjectSkills(ctx, skills)
 	var instructions strings.Builder
@@ -44,13 +45,13 @@ func (r *AIChatPlugin) prepareProjectResources(ctx context.Context) context.Cont
 			continue
 		}
 		if err != nil {
-			util.GetLogger().Warn(ctx, "AI: open project instructions: "+err.Error())
+			util.GetLogger().Warn(ctx, "AI: open project instructions: "+diagnostic.ErrorKind(err))
 			continue
 		}
 		data, readErr := io.ReadAll(io.LimitReader(file, projectInstructionsMaxBytes+1))
 		_ = file.Close()
 		if readErr != nil {
-			util.GetLogger().Warn(ctx, "AI: read project instructions: "+readErr.Error())
+			util.GetLogger().Warn(ctx, "AI: read project instructions: "+diagnostic.ErrorKind(readErr))
 			continue
 		}
 		truncated := len(data) > projectInstructionsMaxBytes

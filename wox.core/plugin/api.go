@@ -14,6 +14,7 @@ import (
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/notifier"
 	"wox/util/overlay"
 
@@ -219,6 +220,16 @@ type API interface {
 	// since Wox v2.4.0.
 	SetSetting(ctx context.Context, option SetSettingOption) SetSettingResult
 
+	// ListSettings enumerates stored keys owned by this plugin, in key order.
+	ListSettings(ctx context.Context, option ListSettingsOption) ListSettingsResult
+	// SetSettings applies a conditional batch of local writes and their sync logs atomically.
+	SetSettings(ctx context.Context, option SetSettingsOption) SetSettingsResult
+	// MatchStrings scores candidates using the launcher search preferences.
+	MatchStrings(ctx context.Context, option MatchStringsOption) MatchStringsResult
+
+	// GetDataFolder creates the plugin's persistent directory under the active user-data root.
+	GetDataFolder(ctx context.Context, option GetDataFolderOption) GetDataFolderResult
+
 	// OnSettingChanged registers a callback for plugin setting changes.
 	OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string))
 
@@ -235,6 +246,11 @@ type API interface {
 
 	// OnUnload registers a callback invoked when the plugin is unloaded.
 	OnUnload(ctx context.Context, callback func(ctx context.Context))
+
+	// RegisterResultAction publishes or replaces an action on matching results from other plugins.
+	RegisterResultAction(ctx context.Context, option RegisterResultActionOption) RegisterResultActionResult
+	// UnregisterResultAction withdraws this plugin's action and invalidates its cached callbacks.
+	UnregisterResultAction(ctx context.Context, option UnregisterResultActionOption) UnregisterResultActionResult
 
 	// Plugin tools and AI.
 
@@ -275,6 +291,9 @@ type API interface {
 
 	// Copy copies text or an image to the system clipboard according to params.Type.
 	Copy(ctx context.Context, params CopyParams)
+
+	// Paste sends text or an image to the last active window recorded by Wox.
+	Paste(ctx context.Context, option PasteOption) PasteResult
 
 	// Screenshot captures a user-selected screen area and returns the saved image path.
 	Screenshot(ctx context.Context, option ScreenshotOption) ScreenshotResult
@@ -390,7 +409,7 @@ func (a *APIImpl) ShowToastMsg(ctx context.Context, option ShowToastMsgOption) S
 		converted := a.pluginInstance.ConvertIcon(ctx, parsed)
 		decoded, decodeErr := converted.ToImageWithOptions(ctx, common.WoxImageRenderOptions{LocalOnly: true, Dark: !overlay.CurrentThemeChrome().Light})
 		if decodeErr != nil {
-			util.GetLogger().Warn(ctx, "failed to load plugin toast icon: "+decodeErr.Error())
+			util.GetLogger().Warn(ctx, "failed to load plugin toast icon: "+diagnostic.ErrorKind(decodeErr))
 		} else {
 			imageIcon = decoded
 		}
@@ -436,7 +455,7 @@ func (a *APIImpl) PushAttention(ctx context.Context, request PushAttentionReques
 		DefaultIcon:     defaultIcon,
 	}, request)
 	if err != nil {
-		a.Log(ctx, LogLevelWarning, fmt.Sprintf("failed to push attention item: %v", err))
+		a.Log(ctx, LogLevelWarning, fmt.Sprintf("failed to push attention item: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -449,7 +468,7 @@ func PublishAttentionUnreadCount(ctx context.Context) {
 	if !IsAttentionPluginDisabled() {
 		unread, err := GetAttentionManager().UnreadCount(ctx)
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count unread attention items: %v", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count unread attention items: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		count = int(unread)
@@ -466,7 +485,18 @@ func PublishAttentionUnreadCount(ctx context.Context) {
 // Plugins used to get a private logger and log file each; that duplicated every
 // line already written here and cost a goroutine, a pipe, and an open file per plugin.
 func (a *APIImpl) Log(ctx context.Context, level LogLevel, msg string) {
-	logCtx := util.WithComponentContext(ctx, a.pluginInstance.GetName(ctx))
+	logCtx := util.WithComponentContext(ctx, queryDiagnosticPluginLabel(a.pluginInstance))
+	// Third-party messages are arbitrary text; retain the severity for support in normal sessions.
+	if !a.pluginInstance.IsSystemPlugin {
+		switch level {
+		case LogLevelError:
+			logger.Error(logCtx, "plugin reported an error")
+		case LogLevelWarning:
+			logger.Warn(logCtx, "plugin reported a warning")
+		}
+		logger.Debug(logCtx, msg)
+		return
+	}
 	switch level {
 	case LogLevelError:
 		logger.Error(logCtx, msg)
@@ -516,7 +546,7 @@ func (a *APIImpl) SaveSetting(ctx context.Context, key string, value string, isP
 		PlatformSpecific: isPlatformSpecific,
 	})
 	if !result.Success {
-		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to save setting %q: %s", key, result.ErrMsg))
+		a.Log(ctx, LogLevelError, "failed to save plugin setting")
 	}
 }
 
@@ -722,7 +752,7 @@ func (a *APIImpl) runChatLoop(ctx context.Context, model common.Model, conversat
 				state := common.ChatStreamData{ToolCalls: []common.ToolCallInfo{option.Call}}
 				defer func() {
 					if recovered := recover(); recovered != nil {
-						util.GetLogger().Error(toolCtx, fmt.Sprintf("AI: installed tool execution panicked: %v", recovered))
+						util.GetLogger().Error(toolCtx, fmt.Sprintf("AI: installed tool execution panicked: %T", recovered))
 						state.ToolCalls[0].Status = common.ToolCallStatusFailed
 						state.ToolCalls[0].Response = "tool execution failed"
 						option.OnUpdate(state.ToolCalls[0])
@@ -914,7 +944,8 @@ func (a *APIImpl) executeToolCalls(ctx context.Context, streamedResult *common.C
 				Status:       string(toolCall.Status),
 				ToolCallInfo: &toolCall,
 			})
-			util.GetLogger().Error(ctx, fmt.Sprintf("AI: tool not available in this chat step: %s", toolCall.Name))
+			util.GetLogger().Error(ctx, "AI: requested tool is not available in this chat step")
+			util.GetLogger().Debug(ctx, fmt.Sprintf("AI: tool not available in this chat step: %s", toolCall.Name))
 			streamedResult.ToolCalls[toolCallIndex].Status = common.ToolCallStatusSucceeded
 			streamedResult.ToolCalls[toolCallIndex].Response = fmt.Sprintf("tool %q is not loaded; call load_tools first", toolCall.Name)
 			streamedResult.ToolCalls[toolCallIndex].EndTimestamp = util.GetSystemTimestamp()
@@ -937,7 +968,7 @@ func (a *APIImpl) executeToolCalls(ctx context.Context, streamedResult *common.C
 			a.runSingleToolCall(ctx, tool, streamedResult, toolCallIndex, options, callback, retryCounts, iteration, parentCallId)
 		}, func() {
 			defer sw.Done()
-			util.GetLogger().Error(ctx, fmt.Sprintf("AI: tool execution panicked, name: %s", tool.Name))
+			util.GetLogger().Error(ctx, fmt.Sprintf("AI: tool execution panicked: source=%s", tool.Source))
 			streamedResult.ToolCalls[toolCallIndex].Status = common.ToolCallStatusFailed
 			streamedResult.ToolCalls[toolCallIndex].Response = "tool execution failed with panic"
 			streamedResult.ToolCalls[toolCallIndex].EndTimestamp = util.GetSystemTimestamp()
@@ -978,7 +1009,7 @@ func findVisibleTool(tools []common.Tool, name string) (common.Tool, bool) {
 func (a *APIImpl) runSingleToolCall(ctx context.Context, tool common.Tool, streamedResult *common.ChatStreamData, toolCallIndex int, options common.ChatOptions, callback common.ChatStreamFunc, retryCounts map[string]int, iteration int, parentCallId string) common.ToolResult {
 	ai.ApplyToolOrigin(&streamedResult.ToolCalls[toolCallIndex], tool)
 	toolCall := streamedResult.ToolCalls[toolCallIndex]
-	util.GetLogger().Info(ctx, fmt.Sprintf("AI: Executing tool: %s with args: %v, toolcall id: %s", tool.Name, toolCall.Arguments, toolCall.Id))
+	util.GetLogger().Info(ctx, fmt.Sprintf("AI: executing tool: source=%s argumentCount=%d", tool.Source, len(toolCall.Arguments)))
 
 	streamedResult.ToolCalls[toolCallIndex].Status = common.ToolCallStatusRunning
 	runningToolCall := streamedResult.ToolCalls[toolCallIndex]
@@ -995,7 +1026,7 @@ func (a *APIImpl) runSingleToolCall(ctx context.Context, tool common.Tool, strea
 
 	toolResponse, toolErr := tool.Callback(ctx, toolCall.Arguments)
 	if toolErr != nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("AI: tool returned error (still counts as a result): %s", toolErr.Error()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("AI: tool returned error (still counts as a result): %T", toolErr))
 		// Allow a few retries for transient failures within the same iteration.
 		retryCounts[tool.Name]++
 		if retryCounts[tool.Name] < options.LoopPolicy.MaxRetries {
@@ -1136,41 +1167,25 @@ func (a *APIImpl) OnMRURestore(ctx context.Context, callback func(ctx context.Co
 }
 
 func (a *APIImpl) UpdateResult(ctx context.Context, result UpdatableResult) bool {
-	// Preserve an explicit query scope: stable result ids can occur in several
-	// cached queries, and id-only lookup can select an obsolete action snapshot.
-	if util.GetContextSessionId(ctx) == "" || util.GetContextQueryId(ctx) == "" {
-		if sessionId, queryId := GetPluginManager().GetQueryInfoByResultId(result.Id); sessionId != "" {
-			ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionId), queryId)
-		}
+	// Resolve the producer and query together. Stable result IDs can occur in different windows.
+	manager := GetPluginManager()
+	cache, found := manager.resultStore.findWithContext(ctx, result.Id)
+	if !found || cache.PluginInstance != a.pluginInstance {
+		return false
 	}
-	if util.GetContextSessionId(ctx) != "" && util.GetContextQueryId(ctx) != "" {
-		if _, found := GetPluginManager().resultStore.findWithContext(ctx, result.Id); !found {
-			return false
-		}
-	}
-	if _, command, err := WebViewScriptUpdate(result.Preview); command {
-		cache, found := GetPluginManager().resultStore.findWithContext(ctx, result.Id)
-		if err != nil || !found || cache.PluginInstance != a.pluginInstance || !IsInlineWebViewPreview(cache.Result.Preview) {
-			return false
-		}
+	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, cache.Query.SessionId), cache.Query.Id)
+	if _, command, err := WebViewScriptUpdate(result.Preview); command && (err != nil || !IsInlineWebViewPreview(cache.Result.Preview)) {
+		return false
 	}
 	var previousPreview *WoxPreview
-	var previewCache *QueryResultCache
 	if result.Preview != nil && result.Preview.PreviewType == WoxPreviewTypeWoxView {
-		if cache, found := GetPluginManager().resultStore.findWithContext(ctx, result.Id); found {
-			if cache.PluginInstance != a.pluginInstance {
-				return false
-			}
-			previousPreview, previewCache = cache.previewSnapshot.Load(), cache
-		} else {
-			return false
-		}
+		previousPreview = cache.previewSnapshot.Load()
 	}
-	polishedResult := GetPluginManager().PolishUpdatableResult(ctx, a.pluginInstance, result)
+	polishedResult := manager.polishCachedResultUpdate(ctx, cache, result)
 	success := GetPluginManager().GetUI().UpdateResult(ctx, polishedResult)
-	if !success && previousPreview != nil && polishedResult.Preview != nil && previewCache.previewSnapshot.CompareAndSwap(polishedResult.Preview, previousPreview) {
+	if !success && previousPreview != nil && polishedResult.Preview != nil && cache.previewSnapshot.CompareAndSwap(polishedResult.Preview, previousPreview) {
 		// A rejected tree must not become the callback owner in Core's result cache.
-		previewCache.Result.Preview = *previousPreview
+		cache.Result.Preview = *previousPreview
 	}
 	return success
 }
@@ -1278,7 +1293,12 @@ func (a *APIImpl) PushResults(ctx context.Context, query Query, results []QueryR
 }
 
 func (a *APIImpl) GetUpdatableResult(ctx context.Context, resultId string) *UpdatableResult {
-	return GetPluginManager().GetUpdatableResult(ctx, resultId)
+	m := GetPluginManager()
+	cache, found := m.resultStore.findWithContext(ctx, resultId)
+	if !found || cache.PluginInstance != a.pluginInstance {
+		return nil
+	}
+	return updatableResultFromCache(cache)
 }
 
 func (a *APIImpl) IsVisible(ctx context.Context) bool {
@@ -1300,40 +1320,38 @@ func (a *APIImpl) RefreshGlance(ctx context.Context, ids []string) {
 }
 
 func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
-	if params.Type == CopyTypePlainText {
-		err := clipboard.WriteText(params.Text)
-		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy text to clipboard: %v", err))
-		}
+	if params.Type != CopyTypePlainText && params.Type != CopyTypeImage {
 		return
 	}
+	if err := writeClipboardContent(ctx, params); err != nil {
+		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to write clipboard: %s", diagnostic.ErrorKind(err)))
+	}
+}
 
-	if params.Type == CopyTypeImage {
+// writeClipboardContent shares the clipboard formats and image handling between Copy and Paste.
+func writeClipboardContent(ctx context.Context, params CopyParams) error {
+	switch params.Type {
+	case CopyTypePlainText:
+		return clipboard.WriteText(params.Text)
+	case CopyTypeImage:
+		if params.WoxImage == nil {
+			return fmt.Errorf("clipboard image is required")
+		}
 		if params.WoxImage.IsAnimatedGif() {
 			path, cleanup, err := params.WoxImage.ResolveAnimatedGIFPath(ctx)
 			if err != nil {
-				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to resolve animated gif for clipboard: %v", err))
-				return
+				return fmt.Errorf("resolve animated GIF: %w", err)
 			}
 			defer cleanup()
-			if err := clipboard.WriteAnimatedGIF(path); err != nil {
-				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy animated gif to clipboard: %v", err))
-			}
-			return
+			return clipboard.WriteAnimatedGIF(path)
 		}
-
 		img, err := params.WoxImage.ToImage()
 		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to convert woximage to image: %v", err))
-			return
+			return fmt.Errorf("decode clipboard image: %w", err)
 		}
-		err = clipboard.Write(&clipboard.ImageData{
-			Image: img,
-		})
-		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy image to clipboard: %v", err))
-		}
-		return
+		return clipboard.Write(&clipboard.ImageData{Image: img})
+	default:
+		return fmt.Errorf("unsupported clipboard content type %q", params.Type)
 	}
 }
 
@@ -1430,7 +1448,7 @@ func (a *APIImpl) GetCacheFolder(ctx context.Context) string {
 
 	folder, err := util.GetLocation().EnsurePluginCacheDirectory(a.pluginInstance.Metadata.Id)
 	if err != nil {
-		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to create plugin cache folder: %v", err))
+		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to create plugin cache folder: %s", diagnostic.ErrorKind(err)))
 		return ""
 	}
 	return folder

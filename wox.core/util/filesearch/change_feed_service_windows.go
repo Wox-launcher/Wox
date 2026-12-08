@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/util"
 )
@@ -69,7 +70,7 @@ func (f *serviceChangeFeed) refreshLocked(ctx context.Context) error {
 			f.sub.queue.offer(ChangeSignal{Kind: ChangeSignalKindHistoryLost, RootID: root.ID, Path: root.Path, PathIsDir: true, PathTypeKnown: true, FeedType: RootFeedTypeUSN, Reason: "change source switched", At: time.Now()})
 		}
 		if !known || previous != covered {
-			util.GetLogger().Info(ctx, fmt.Sprintf("filesearch consumer source changed: root=%s path=%s service=%t", root.ID, root.Path, covered))
+			util.GetLogger().Info(ctx, fmt.Sprintf("filesearch consumer source changed: root=%s pathKind=%s service=%t", root.ID, diagnostic.PathKind(root.Path), covered))
 		}
 		coverage[root.ID] = covered
 	}

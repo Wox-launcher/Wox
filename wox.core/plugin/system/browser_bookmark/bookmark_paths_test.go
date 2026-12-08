@@ -60,8 +60,9 @@ func TestLinuxBookmarksWithoutBrowserCommands(t *testing.T) {
 	assert.Contains(t, selected, browser.BrowserIDChrome)
 	assert.Contains(t, selected, browser.BrowserIDFirefox)
 	// Read only fixtures in the regular suite; live profile loading is opt-in.
-	bookmarks := p.loadChromiumBookmarkFiles(context.Background(), chromeProfile, "/", "Chrome")
-	bookmarks = append(bookmarks, p.loadFirefoxBookmarksFromRootDirs(context.Background(), []string{firefoxRoot}, "Firefox")...)
+	scan := &bookmarkScan{api: p.api}
+	bookmarks := scan.loadChromiumBookmarkFiles(context.Background(), chromeProfile, "/")
+	bookmarks = append(bookmarks, scan.loadFirefoxBookmarksFromRootDirs(context.Background(), []string{firefoxRoot}, "Firefox")...)
 	names := bookmarkNames(bookmarks)
 	assert.Contains(t, names, "Chrome Fixture")
 	assert.Contains(t, names, "Fixture Bookmark")
@@ -76,7 +77,7 @@ func TestBrowserBookmarkPlugin_LoadChromeBookmarksFromLocalProfile(t *testing.T)
 	if !assert.Contains(t, p.getSelectedBookmarkBrowsers(context.Background()), browser.BrowserIDChrome) {
 		return
 	}
-	bookmarks := browserBookmarkLoaders[browser.BrowserIDChrome](p, context.Background())
+	bookmarks := browserBookmarkLoaders[browser.BrowserIDChrome](&bookmarkScan{api: p.api}, context.Background())
 	t.Logf("Loaded %d Chrome bookmarks", len(bookmarks))
 	assert.NotEmpty(t, bookmarks)
 }

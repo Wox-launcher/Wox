@@ -7,6 +7,7 @@ import (
 	"strings"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/selection"
 )
 
@@ -14,6 +15,7 @@ import (
 type QueryVariable = string
 
 const (
+	QueryVariableQuery            QueryVariable = "{wox:query}"
 	QueryVariableSelectedText     QueryVariable = "{wox:selected_text}"
 	QueryVariableClipboardText    QueryVariable = "{wox:clipboard_text}"
 	QueryVariableSelectedFile     QueryVariable = "{wox:selected_file}"
@@ -21,59 +23,79 @@ const (
 	QueryVariableFileExplorerPath QueryVariable = "{wox:file_explorer_path}"
 )
 
-// ResolveTextQueryVariables reads only referenced variables while the source application still owns focus.
-// Clipboard must be read first because selection retrieval can simulate Copy.
-func ResolveTextQueryVariables(ctx context.Context, template string) map[string]string {
-	return resolveTextQueryVariables(ctx, template, clipboard.ReadText, selection.GetSelected)
-}
-
-// resolveTextQueryVariables keeps capture order explicit and lets tests model Copy changing the clipboard.
-func resolveTextQueryVariables(ctx context.Context, template string, readClipboard func() (string, error), readSelection func(context.Context) (selection.Selection, error)) map[string]string {
+// captureQueryInputs reads the clipboard before selection because selection retrieval may simulate Copy.
+func captureQueryInputs(ctx context.Context, template string, readClipboard func() (string, error), readSelection func(context.Context) (selection.Selection, error)) (map[string]string, selection.Selection) {
+	var selected selection.Selection
 	values := make(map[string]string)
 	if strings.Contains(template, QueryVariableClipboardText) {
 		value, err := readClipboard()
 		if err == nil {
 			values[QueryVariableClipboardText] = value
 		} else {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read clipboard query variable: %v", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read clipboard query variable: %s", diagnostic.ErrorKind(err)))
 		}
 	}
-	if strings.Contains(template, QueryVariableSelectedText) {
+	if strings.Contains(template, QueryVariableSelectedText) || strings.Contains(template, QueryVariableSelectedFile) {
 		value, err := readSelection(ctx)
-		if err == nil && value.Type == selection.SelectionTypeText {
-			values[QueryVariableSelectedText] = value.Text
-		} else if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read selected text query variable: %v", err))
+		if err == nil {
+			selected = value
+			if value.Type == selection.SelectionTypeText && strings.Contains(template, QueryVariableSelectedText) {
+				values[QueryVariableSelectedText] = value.Text
+			}
+		} else {
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read selection query variable: %s", diagnostic.ErrorKind(err)))
 		}
 	}
-	return values
+	return values, selected
 }
 
-// CaptureQueryVariables captures only context requested by enabled runtime triggers before launcher activation.
+// captureQueryVariables is shared by explicit hotkeys and the pre-activation snapshot.
+func (m *Manager) captureQueryVariables(ctx context.Context, template string) (map[string]string, selection.Selection) {
+	values, selected := captureQueryInputs(ctx, template, clipboard.ReadText, selection.GetSelected)
+	if strings.Contains(template, QueryVariableActiveBrowserUrl) {
+		values[QueryVariableActiveBrowserUrl] = m.lastBrowserURL()
+	}
+	if strings.Contains(template, QueryVariableFileExplorerPath) {
+		values[QueryVariableFileExplorerPath] = m.getActiveFileExplorerPath(ctx)
+	}
+	return values, selected
+}
+
+// CaptureQueryVariables gathers only non-selection context referenced by enabled plugins before Wox takes focus.
+// Selection variables are excluded because reading OS selection can simulate Copy and stall up to 500ms when nothing
+// is selected; selection context belongs to selection queries and explicit query hotkeys.
 func (m *Manager) CaptureQueryVariables(ctx context.Context) map[string]string {
 	variables := m.requestedQueryVariables()
 	if len(variables) == 0 {
 		return nil
 	}
-	return ResolveTextQueryVariables(ctx, strings.Join(variables, ""))
+	values, _ := m.captureQueryVariables(ctx, strings.Join(variables, ""))
+	return values
 }
 
-// QueryVariablesRequireSelection includes implicit selection reads requested by runtime triggers.
-func (m *Manager) QueryVariablesRequireSelection() bool {
-	return slices.Contains(m.requestedQueryVariables(), QueryVariableSelectedText)
+func isSelectionQueryVariable(variable QueryVariable) bool {
+	return variable == QueryVariableSelectedText || variable == QueryVariableSelectedFile
 }
 
-// requestedQueryVariables shares the enabled-trigger snapshot between capture and its release guard.
+// requestedQueryVariables shares the enabled-trigger snapshot for pre-activation capture,
+// excluding selection variables that must only be read by selection queries or explicit query hotkeys.
 func (m *Manager) requestedQueryVariables() []string {
 	var variables []string
 	for _, instance := range m.pluginInstancesSnapshot() {
-		if instance == nil || (instance.Setting != nil && instance.Setting.Disabled.Get()) {
+		if instance == nil || pluginInstanceDisabled(instance) {
 			continue
+		}
+		if provider, ok := instance.Plugin.(interface{ RequestedQueryVariables() []QueryVariable }); ok {
+			for _, variable := range provider.RequestedQueryVariables() {
+				if !isSelectionQueryVariable(variable) && !slices.Contains(variables, variable) {
+					variables = append(variables, variable)
+				}
+			}
 		}
 		instance.runtimeTriggerKeywordsMu.RLock()
 		for _, option := range instance.runtimeTriggerOptions {
 			for _, variable := range option.QueryVariables {
-				if !slices.Contains(variables, variable) {
+				if !isSelectionQueryVariable(variable) && !slices.Contains(variables, variable) {
 					variables = append(variables, variable)
 				}
 			}

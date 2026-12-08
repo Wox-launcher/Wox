@@ -7,11 +7,13 @@ import (
 	"reflect"
 	"strings"
 	"wox/cloudsync"
+	"wox/common"
 	"wox/database"
 	"wox/plugin"
 	"wox/setting"
 	"wox/ui"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type LocalSettingApplier struct {
@@ -154,7 +156,7 @@ func (a *LocalSettingApplier) ApplyInstalledPlugin(ctx context.Context, pluginID
 			return nil
 		}
 		if !plugin.IsAnySupportedInCurrentOS(manifest.SupportedOS) {
-			util.GetLogger().Info(ctx, fmt.Sprintf("skip installed plugin sync for %s: unsupported on current OS", manifest.Id))
+			util.GetLogger().Info(ctx, "skipped plugin sync: unsupported OS")
 			return cloudsync.ErrSkippedUnsupportedOS
 		}
 		if shouldSkipPluginInstall(ctx, manifest) {
@@ -186,7 +188,7 @@ func (a *LocalSettingApplier) ApplyInstalledTheme(ctx context.Context, themeID s
 			return fmt.Errorf("resolve synced theme %s: %w", id, err)
 		}
 		if !ok {
-			util.GetLogger().Info(ctx, fmt.Sprintf("skip installed theme sync for %s: not in the theme store", id))
+			util.GetLogger().Info(ctx, "skipped theme sync: manifest missing")
 			return nil
 		}
 		if installed := ui.GetUIManager().GetThemeById(id); installed.ThemeId != "" && !ui.GetUIManager().IsThemeUpgradable(id, manifest.Version) {
@@ -273,7 +275,7 @@ func decodeInstalledPluginManifest(ctx context.Context, pluginID string, rawValu
 	if manifest, err := plugin.GetStoreManager().GetStorePluginManifestById(ctx, pluginID); err == nil {
 		return manifest, true, nil
 	}
-	util.GetLogger().Warn(ctx, fmt.Sprintf("skip installed plugin sync for %s: store manifest not found", pluginID))
+	util.GetLogger().Warn(ctx, "skipped plugin sync: manifest missing")
 	return plugin.StorePluginManifest{}, false, nil
 }
 
@@ -349,9 +351,17 @@ func notifyPluginSettingChanged(ctx context.Context, pluginID string, key string
 		if instance.Metadata.Id != pluginID {
 			continue
 		}
+		if instance.Setting != nil {
+			if allow := instance.Setting.AllowActionInjection; allow != nil && key == allow.Key() {
+				allow.Invalidate()
+				if launcher := plugin.GetPluginManager().GetUI(); launcher != nil {
+					launcher.RefreshQuery(ctx, common.RefreshQueryOptions{PreserveSelectedIndex: true})
+				}
+			}
+		}
 		if refresher, ok := instance.API.(interface{ RefreshHotkeys(context.Context) error }); ok {
 			if err := refresher.RefreshHotkeys(ctx); err != nil {
-				util.GetLogger().Error(ctx, "synced plugin hotkeys unavailable: "+err.Error())
+				util.GetLogger().Error(ctx, "synced plugin hotkeys unavailable: "+diagnostic.ErrorKind(err))
 			}
 		}
 		for _, callback := range instance.SettingChangeCallbacks {

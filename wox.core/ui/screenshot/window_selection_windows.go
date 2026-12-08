@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"syscall"
 	"unsafe"
+	"wox/util/diagnostic"
 
 	"github.com/lxn/win"
 	woxui "wox/ui/runtime"
@@ -24,7 +25,7 @@ var screenshotGetShellWindow = syscall.NewLazyDLL("user32.dll").NewProc("GetShel
 func captureWindowsWindowCandidates() []window.ManagedWindow {
 	windows, err := window.ListManagedWindows()
 	if err != nil {
-		util.GetLogger().Debug(context.Background(), "screenshot window detection: "+err.Error())
+		util.GetLogger().Debug(context.Background(), "screenshot window detection: "+diagnostic.ErrorKind(err))
 		return nil
 	}
 	candidates := windows[:0]
@@ -59,6 +60,11 @@ func captureWindowsSelectedWindow(windows []window.ManagedWindow, desktop image.
 		hwnd, err := strconv.ParseUint(candidate.Id, 10, 64)
 		if err != nil {
 			return nil, err
+		}
+		// Recheck the frozen DWM frame before calling WGC; a window that closed, moved, or resized
+		// after the screenshot overlay opened should fall back cleanly to the frozen desktop image.
+		if !windowsScreenshotFrameMatches(uintptr(hwnd), bounds) {
+			return nil, fmt.Errorf("selected window is no longer available")
 		}
 		pixels, err := woxui.CaptureWindowsWindow(uintptr(hwnd), frame)
 		if err != nil {

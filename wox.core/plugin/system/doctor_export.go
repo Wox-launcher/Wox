@@ -17,6 +17,7 @@ import (
 	"wox/updater"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/processmemory"
 	"wox/util/shell"
 )
@@ -28,8 +29,9 @@ type doctorCheckHealth struct {
 }
 
 type doctorHostHealth struct {
-	Runtime plugin.Runtime               `json:"runtime"`
-	Status  plugin.RuntimeHostStatusCode `json:"status"`
+	Runtime      plugin.Runtime                 `json:"runtime"`
+	Status       plugin.RuntimeHostStatusCode   `json:"status"`
+	StartFailure plugin.RuntimeHostStartFailure `json:"startFailure,omitempty"`
 }
 
 type doctorPluginRuntime string
@@ -100,7 +102,7 @@ func (r *DoctorPlugin) diagnosticExportResult(ctx context.Context, report Doctor
 						return
 					}
 					if err := shell.OpenFileInFolder(path); err != nil {
-						util.GetLogger().Warn(ctx, fmt.Sprintf("reveal Doctor diagnostic report: %v", err))
+						util.GetLogger().Warn(ctx, fmt.Sprintf("reveal Doctor diagnostic report: %s", diagnostic.ErrorKind(err)))
 					}
 					r.finishDoctorExport(ctx, nil, "i18n:plugin_doctor_saved")
 				},
@@ -111,7 +113,7 @@ func (r *DoctorPlugin) diagnosticExportResult(ctx context.Context, report Doctor
 
 func (r *DoctorPlugin) finishDoctorExport(ctx context.Context, err error, message string) {
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("export Doctor diagnostics: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("export Doctor diagnostics: %s", diagnostic.ErrorKind(err)))
 		message = "i18n:plugin_doctor_export_failed"
 	}
 	r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: message})
@@ -138,7 +140,7 @@ func collectDoctorDiagnosticReport(ctx context.Context) DoctorDiagnosticReport {
 func buildDoctorDiagnosticReport(ctx context.Context, checks []plugin.DoctorCheckResult, hosts []doctorRuntimeStatus, metrics []plugin.PluginQueryMetrics, lookupPlugin func(string) *plugin.Instance) DoctorDiagnosticReport {
 	report := DoctorDiagnosticReport{
 		SchemaVersion: 1, WoxVersion: updater.CURRENT_VERSION, OS: runtime.GOOS, Arch: runtime.GOARCH,
-		Checks: make([]doctorCheckHealth, 0, len(checks)), Hosts: make([]doctorHostHealth, 0, len(hosts)),
+		Checks:        make([]doctorCheckHealth, 0, len(checks)),
 		PluginQueries: make([]doctorQueryTiming, 0, len(metrics)),
 	}
 	for _, check := range checks {
@@ -149,16 +151,7 @@ func buildDoctorDiagnosticReport(ctx context.Context, checks []plugin.DoctorChec
 			report.Checks = append(report.Checks, doctorCheckHealth{check.Type, check.Passed, check.Ignored})
 		}
 	}
-	for _, host := range hosts {
-		switch host.runtime {
-		case plugin.PLUGIN_RUNTIME_NODEJS, plugin.PLUGIN_RUNTIME_PYTHON, plugin.PLUGIN_RUNTIME_SCRIPT:
-			switch host.status.StatusCode {
-			case plugin.RuntimeHostStatusRunning, plugin.RuntimeHostStatusStopped, plugin.RuntimeHostStatusExecutableMissing,
-				plugin.RuntimeHostStatusUnsupportedVersion, plugin.RuntimeHostStatusStartFailed:
-				report.Hosts = append(report.Hosts, doctorHostHealth{host.runtime, host.status.StatusCode})
-			}
-		}
-	}
+	report.Hosts = diagnosticHostHealth(hosts)
 	for i, metric := range metrics {
 		timing := doctorQueryTiming{
 			TimeoutCount: metric.TimeoutCount, HealthState: metric.HealthState,
@@ -178,6 +171,29 @@ func buildDoctorDiagnosticReport(ctx context.Context, checks []plugin.DoctorChec
 		report.PluginQueries = append(report.PluginQueries, timing)
 	}
 	return report
+}
+
+// diagnosticHostHealth includes runtime status codes that can be shared publicly.
+func diagnosticHostHealth(hosts []doctorRuntimeStatus) []doctorHostHealth {
+	result := make([]doctorHostHealth, 0, len(hosts))
+	for _, host := range hosts {
+		switch host.runtime {
+		case plugin.PLUGIN_RUNTIME_NODEJS, plugin.PLUGIN_RUNTIME_PYTHON, plugin.PLUGIN_RUNTIME_SCRIPT:
+			switch host.status.StatusCode {
+			case plugin.RuntimeHostStatusRunning, plugin.RuntimeHostStatusStopped, plugin.RuntimeHostStatusExecutableMissing,
+				plugin.RuntimeHostStatusUnsupportedVersion, plugin.RuntimeHostStatusStartFailed:
+				health := doctorHostHealth{Runtime: host.runtime, Status: host.status.StatusCode}
+				if health.Status == plugin.RuntimeHostStatusStartFailed {
+					switch host.status.StartFailure {
+					case plugin.RuntimeHostStartPrepare, plugin.RuntimeHostStartSpawn, plugin.RuntimeHostStartEarlyExit, plugin.RuntimeHostStartConnect:
+						health.StartFailure = host.status.StartFailure
+					}
+				}
+				result = append(result, health)
+			}
+		}
+	}
+	return result
 }
 
 // doctorExportRuntime projects plugin-supplied metadata onto a finite set.
@@ -296,5 +312,6 @@ func (r DoctorDiagnosticReport) writeJSON(dir string) (string, error) {
 		}
 		return "", closeErr
 	}
+	pruneOldDiagnosticExports(dir, "wox-doctor-", ".json", retainedDiagnosticExports)
 	return file.Name(), nil
 }

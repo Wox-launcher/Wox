@@ -1,13 +1,13 @@
 package launcher
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"image"
 	"image/png"
 	"io"
-	"log"
 	"math"
 	"os"
 	"os/exec"
@@ -18,6 +18,7 @@ import (
 	"time"
 	"wox/common"
 	"wox/common/icons"
+	"wox/util/diagnostic"
 
 	"github.com/disintegration/imaging"
 	woxcomponent "wox/ui/launcher/component"
@@ -227,7 +228,7 @@ func (c *themeSettingsController) loadDemoWallpaper(loadID uint64, path string, 
 		}
 	})
 	if err != nil {
-		util.GetLogger().Error(c.lifecycleCtx, "load theme editor wallpaper: "+err.Error())
+		util.GetLogger().Error(c.lifecycleCtx, "load theme editor wallpaper failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 }
@@ -389,11 +390,11 @@ func decodeDemoWallpaperCacheFile(path string) (*woxui.Image, error) {
 // persistDemoWallpaperCache keeps disk failures from hiding the already-generated in-memory preview.
 func persistDemoWallpaperCache(cacheDirectory, path string, source image.Image) {
 	if err := os.MkdirAll(cacheDirectory, 0755); err != nil {
-		log.Printf("create demo wallpaper cache directory: %v", err)
+		util.GetLogger().Warn(context.Background(), "create demo wallpaper cache directory failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	if err := writeDemoWallpaperCache(path, source); err != nil {
-		log.Printf("write demo wallpaper cache: %v", err)
+		util.GetLogger().Warn(context.Background(), "write demo wallpaper cache failed: "+diagnostic.ErrorKind(err))
 	}
 }
 

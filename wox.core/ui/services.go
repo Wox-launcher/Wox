@@ -13,6 +13,7 @@ import (
 	"wox/ui/contract"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/window"
 
 	"github.com/google/uuid"
@@ -269,7 +270,7 @@ func (s *CoreServices) ExecuteAction(ctx context.Context, sessionID string, quer
 	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
 	util.Go(ctx, "execute typed UI action", func() {
 		if err := plugin.GetPluginManager().ExecuteAction(ctx, sessionID, queryID, resultID, actionID); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to execute UI action: %v", err))
+			logger.Error(ctx, "failed to execute UI action: "+diagnostic.ErrorKind(err))
 		}
 	})
 	return nil
@@ -280,7 +281,7 @@ func (s *CoreServices) SubmitFormAction(ctx context.Context, sessionID string, q
 	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
 	util.Go(ctx, "submit typed UI form action", func() {
 		if err := plugin.GetPluginManager().SubmitFormAction(ctx, sessionID, queryID, resultID, actionID, values); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to submit UI form action: %v", err))
+			logger.Error(ctx, "failed to submit UI form action: "+diagnostic.ErrorKind(err))
 		}
 	})
 	return nil
@@ -290,7 +291,7 @@ func (s *CoreServices) SubmitFormAction(ctx context.Context, sessionID string, q
 func (s *CoreServices) AcceptQueryCompletionHint(ctx context.Context, sessionID string, inputPrefix string, completionText string, source string) error {
 	ctx = uiServiceContext(ctx, sessionID)
 	if !setting.GetSettingManager().RecordQueryCompletionFeedback(ctx, inputPrefix, completionText, source) {
-		logger.Debug(ctx, fmt.Sprintf("ignore invalid query completion feedback: inputPrefix=%q, completionText=%q, source=%q", inputPrefix, completionText, source))
+		logger.Debug(ctx, "ignore invalid query completion feedback")
 	}
 	return nil
 }

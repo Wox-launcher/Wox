@@ -51,19 +51,25 @@ func (i *Instance) beginPluginToolCall(ctx context.Context, name string) (contex
 	if registration == nil {
 		return ctx, nil, nil, newPluginToolError(PluginToolErrorNotFound, "tool not found: "+name)
 	}
+	ctx, done := i.trackPluginCallLocked(ctx)
+	return ctx, registration, done, nil
+}
+
+// trackPluginCallLocked lets unload cancel and drain callbacks before releasing plugin resources.
+func (i *Instance) trackPluginCallLocked(ctx context.Context) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	call := &pluginToolActiveCall{cancel: cancel, done: make(chan struct{})}
 	if i.pluginToolCalls == nil {
 		i.pluginToolCalls = make(map[*pluginToolActiveCall]struct{})
 	}
 	i.pluginToolCalls[call] = struct{}{}
-	return ctx, registration, func() {
+	return ctx, func() {
 		cancel()
 		i.pluginToolsMu.Lock()
 		delete(i.pluginToolCalls, call)
 		close(call.done)
 		i.pluginToolsMu.Unlock()
-	}, nil
+	}
 }
 
 // stopPluginTools waits for handlers to exit before unload callbacks release resources.
@@ -200,7 +206,8 @@ func (m *Manager) RegisterPluginTool(ctx context.Context, owner *Instance, optio
 	if err := owner.storePluginTool(registration); err != nil {
 		return RegisterPluginToolResult{Error: err}
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("registered plugin tool: plugin=%s name=%s", owner.Metadata.Id, option.Tool.Name))
+	util.GetLogger().Info(ctx, fmt.Sprintf("registered plugin tool: owner=%s", queryDiagnosticPluginLabel(owner)))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("registered plugin tool detail: owner=%s name=%s", queryDiagnosticPluginLabel(owner), option.Tool.Name))
 	return RegisterPluginToolResult{}
 }
 
@@ -213,7 +220,8 @@ func (m *Manager) UnregisterPluginTool(ctx context.Context, owner *Instance, opt
 		return UnregisterPluginToolResult{Error: newPluginToolError(PluginToolErrorInvalidRegistration, "tool name is required")}
 	}
 	owner.deletePluginTool(name)
-	util.GetLogger().Info(ctx, fmt.Sprintf("unregistered plugin tool: plugin=%s name=%s", owner.Metadata.Id, name))
+	util.GetLogger().Info(ctx, fmt.Sprintf("unregistered plugin tool: owner=%s", queryDiagnosticPluginLabel(owner)))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("unregistered plugin tool detail: owner=%s name=%s", queryDiagnosticPluginLabel(owner), name))
 	return UnregisterPluginToolResult{}
 }
 
@@ -315,7 +323,7 @@ func invokePluginToolHandler(ctx context.Context, handler PluginToolHandler, arg
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("plugin tool panicked: %v\n%s", recovered, debug.Stack()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("plugin tool panicked: %T\n%s", recovered, debug.Stack()))
 			result = InvokePluginToolHandlerResult{Error: newPluginToolError(PluginToolErrorExecutionFailed, "plugin tool panicked")}
 		}
 	}()
@@ -396,16 +404,15 @@ func PluginToolErrorFromHost(err error) *PluginToolError {
 }
 
 func (m *Manager) finishPluginToolInvoke(ctx context.Context, caller *Instance, pluginID string, name string, startedAt time.Time, result InvokePluginToolResult) InvokePluginToolResult {
-	callerID := ""
-	if caller != nil {
-		callerID = caller.Metadata.Id
-	}
+	callerLabel := queryDiagnosticPluginLabel(caller)
+	targetLabel := queryDiagnosticPluginLabel(m.GetPluginInstanceById(pluginID))
 	callID, _ := ctx.Value(pluginToolCallIDLogKey).(string)
 	elapsed := time.Since(startedAt)
 	if result.Error != nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("plugin tool failed: callId=%s caller=%s target=%s/%s code=%s elapsed=%s", callID, callerID, pluginID, name, result.Error.Code, elapsed))
+		util.GetLogger().Info(ctx, fmt.Sprintf("plugin tool failed: callId=%s caller=%s target=%s code=%s elapsed=%s", callID, callerLabel, targetLabel, result.Error.Code, elapsed))
 	} else {
-		util.GetLogger().Info(ctx, fmt.Sprintf("plugin tool succeeded: callId=%s caller=%s target=%s/%s elapsed=%s", callID, callerID, pluginID, name, elapsed))
+		util.GetLogger().Info(ctx, fmt.Sprintf("plugin tool succeeded: callId=%s caller=%s target=%s elapsed=%s", callID, callerLabel, targetLabel, elapsed))
 	}
+	util.GetLogger().Debug(ctx, fmt.Sprintf("plugin tool detail: callId=%s target=%s name=%s", callID, targetLabel, name))
 	return result
 }

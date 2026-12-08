@@ -18,7 +18,6 @@ import (
 	"wox/test/automationdriver"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
-	"wox/util/clipboard"
 )
 
 func emojiResults(snapshot woxwidget.AutomationSnapshot) []woxui.AccessibilityNode {
@@ -61,27 +60,6 @@ func emojiActionByLabel(snapshot woxwidget.AutomationSnapshot, labels ...string)
 		}
 	}
 	return woxui.AccessibilityNode{}, false
-}
-
-func waitForClipboardText(t *testing.T, ctx context.Context, expected string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(ctx, automationdriver.ActionTimeout)
-	defer cancel()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	var lastText string
-	var lastErr error
-	for {
-		lastText, lastErr = clipboard.ReadText()
-		if lastErr == nil && lastText == expected {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("wait for clipboard text %q: %v (last read error=%v, last text length=%d)", expected, ctx.Err(), lastErr, len(lastText))
-		case <-ticker.C:
-		}
-	}
 }
 
 // waitForEmojiUsagePersisted polls the committed usage record independently of UI generations.

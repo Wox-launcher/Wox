@@ -23,7 +23,7 @@ func (m *Manager) uiHeartbeatPath(pid int) string {
 // StartUIHeartbeat publishes progress only when the UI thread dispatches a posted callback.
 func (m *Manager) StartUIHeartbeat(ctx context.Context, post func(func()) error) {
 	if err := m.EnsureDirectories(); err != nil {
-		m.logf("prepare UI watchdog directories: %v", err)
+		m.logf("prepare UI watchdog directories: %T", err)
 		return
 	}
 	pid := os.Getpid()
@@ -50,14 +50,14 @@ func (m *Manager) StartUIHeartbeat(ctx context.Context, post func(func()) error)
 			case at := <-beats:
 				if !initialized {
 					if err := os.WriteFile(path, nil, 0600); err != nil {
-						m.logf("create UI heartbeat: %v", err)
+						m.logf("create UI heartbeat: %T", err)
 						continue
 					}
 					initialized = true
 					continue
 				}
 				if err := os.Chtimes(path, at, at); err != nil {
-					m.logf("update UI heartbeat: %v", err)
+					m.logf("update UI heartbeat: %T", err)
 					initialized = false
 				}
 			case <-ticker.C:
@@ -112,7 +112,7 @@ func (m *Manager) watchUI(ctx context.Context, pid int) func() {
 				heartbeat := info.ModTime()
 				if observation.observe(now, heartbeat.Equal(previous) && now.Sub(heartbeat) >= interval, debug) && ctx.Err() == nil {
 					if err := syscall.Kill(pid, syscall.SIGUSR1); err != nil {
-						m.logf("request UI hang stacks: pid=%d error=%v", pid, err)
+						m.logf("request UI hang stacks: pid=%d error=%T", pid, err)
 					} else {
 						m.logf("requested UI hang stacks: pid=%d", pid)
 					}
@@ -142,9 +142,9 @@ func (m *Manager) captureGoroutineStacks(pid int) {
 		}
 	}
 	if err != nil {
-		m.logf("capture UI hang stacks: pid=%d error=%v", pid, err)
+		m.logf("capture UI hang stacks: pid=%d error=%T", pid, err)
 		return
 	}
 	m.retainNewestCrashFiles(m.CrashDumpsDirectory(), ".txt", retainedCrashArtifacts)
-	m.logf("captured UI hang stacks: pid=%d path=%s", pid, path)
+	m.logf("captured UI hang stacks: pid=%d", pid)
 }

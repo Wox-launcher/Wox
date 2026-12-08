@@ -56,7 +56,7 @@ function parseContextData(raw?: string): MapString {
 
 function normalizeQueryResponse(ctx: Context, pluginName: string, rawResponse: QueryReturn | undefined | null): QueryResponse {
   if (!rawResponse) {
-    logger.info(ctx, `plugin query didn't return results: ${pluginName}`)
+    logger.info(ctx, `plugin query didn't return results`)
     return { Results: [], Refinements: [], Layout: {} }
   }
 
@@ -66,7 +66,7 @@ function normalizeQueryResponse(ctx: Context, pluginName: string, rawResponse: Q
   if (Array.isArray(rawResponse)) {
     if (!legacyQueryReturnWarnings.has(pluginName)) {
       legacyQueryReturnWarnings.add(pluginName)
-      logger.info(ctx, `<${pluginName}> returned deprecated Result[] from query(); return QueryResponse instead`)
+      logger.info(ctx, `returned deprecated Result[] from query(); return QueryResponse instead`)
     }
     return { Results: rawResponse, Refinements: [], Layout: {} }
   }
@@ -100,7 +100,7 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
     pluginInstances.get(request.PluginId)?.ToolbarMsgActions.delete(request.Params.HostSnapshotId)
     return
   }
-  logger.info(ctx, `invoke <${request.PluginName}> method: ${request.Method}`)
+  logger.info(ctx, `invoke method: ${request.Method}`)
 
   switch (request.Method) {
     case "loadPlugin":
@@ -119,9 +119,9 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
       const callback = pluginInstances.get(request.PluginId)?.API?.hotkeyCallbacks.get(request.Params.CallbackID)
       if (callback) {
         try {
-          void Promise.resolve(callback(ctx, JSON.parse(request.Params.Event))).catch(error => logger.error(ctx, `hotkey callback failed: ${String(error)}`))
+          void Promise.resolve(callback(ctx, JSON.parse(request.Params.Event))).catch(error => logger.error(ctx, `hotkey callback failed`))
         } catch (error) {
-          logger.error(ctx, `hotkey callback failed: ${String(error)}`)
+          logger.error(ctx, `hotkey callback failed`)
         }
       }
       return
@@ -175,6 +175,9 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
       return onLLMStream(ctx, request)
     case "onMRURestore":
       return onMRURestore(ctx, request)
+    case "onExecuteResultAction":
+    case "onSubmitResultActionForm":
+      return onRegisteredResultAction(ctx, request)
     case "onInvokePluginTool":
       return onInvokePluginTool(ctx, request)
     default:
@@ -190,7 +193,7 @@ async function loadPlugin(ctx: Context, request: PluginJsonRpcRequest) {
   const modulePath = path.join(pluginDirectory, entry)
   const pluginExport = await loadPluginExport(ctx, request, modulePath, entryMode)
 
-  logger.info(ctx, `<${request.PluginName}> load plugin successfully`)
+  logger.info(ctx, `load plugin successfully`)
   pluginInstances.set(request.PluginId, {
     Plugin: pluginExport as Plugin,
     API: {} as PluginAPI,
@@ -210,7 +213,7 @@ async function loadPluginExport(ctx: Context, request: PluginJsonRpcRequest, mod
   try {
     return getPluginExport(module)
   } catch (error) {
-    logger.error(ctx, `<${request.PluginName}> plugin doesn't export plugin object`)
+    logger.error(ctx, `plugin doesn't export plugin object`)
     throw error
   }
 }
@@ -218,7 +221,7 @@ async function loadPluginExport(ctx: Context, request: PluginJsonRpcRequest, mod
 async function unloadPlugin(ctx: Context, request: PluginJsonRpcRequest) {
   const pluginInstance = pluginInstances.get(request.PluginId)
   if (pluginInstance === undefined || pluginInstance === null) {
-    logger.error(ctx, `<${request.PluginName}> plugin instance not found: ${request.PluginName}`)
+    logger.error(ctx, `plugin instance not found`)
     throw new Error(`plugin instance not found: ${request.PluginName}`)
   }
 
@@ -227,24 +230,25 @@ async function unloadPlugin(ctx: Context, request: PluginJsonRpcRequest) {
   pluginInstance.API?.toastCallbacks.clear()
   pluginInstance.API?.releaseHotkeys()
   pluginInstance.API?.releaseWindows()
+  pluginInstance.API?.releaseResultActions?.()
   pluginInstance.API?.pluginToolCallbacks?.clear()
   pluginInstance.API?.pluginToolCallbackIds?.clear()
   evictCommonJSModule(pluginInstance.ModulePath)
   pluginInstances.delete(request.PluginId)
 
-  logger.info(ctx, `<${request.PluginName}> unload plugin successfully`)
+  logger.info(ctx, `unload plugin successfully`)
 }
 
 function getMethod<M extends keyof Plugin>(ctx: Context, request: PluginJsonRpcRequest, methodName: M): Plugin[M] {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
   const method = plugin.Plugin[methodName]
   if (method === undefined) {
-    logger.info(ctx, `plugin method not found: ${request.PluginName}`)
+    logger.info(ctx, `plugin method not found`)
     throw new Error(`plugin method not found: ${request.PluginName}`)
   }
 
@@ -254,7 +258,7 @@ function getMethod<M extends keyof Plugin>(ctx: Context, request: PluginJsonRpcR
 async function initPlugin(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -268,7 +272,7 @@ async function initPlugin(ctx: Context, request: PluginJsonRpcRequest, ws: WebSo
 async function onPluginSettingChange(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -281,7 +285,7 @@ async function onPluginSettingChange(ctx: Context, request: PluginJsonRpcRequest
 async function onGetDynamicSetting(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -289,7 +293,7 @@ async function onGetDynamicSetting(ctx: Context, request: PluginJsonRpcRequest) 
   const callbackId = request.Params.CallbackId
   const setting = plugin.API.getDynamicSettingCallbacks.get(callbackId)?.(ctx, settingKey)
   if (setting === undefined || setting === null) {
-    logger.error(ctx, `dynamic setting not found: ${settingKey}`)
+    logger.error(ctx, `dynamic setting not found`)
     throw new Error(`dynamic setting not found: ${settingKey}`)
   }
 
@@ -299,7 +303,7 @@ async function onGetDynamicSetting(ctx: Context, request: PluginJsonRpcRequest) 
 async function onDeepLink(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -311,7 +315,7 @@ async function onDeepLink(ctx: Context, request: PluginJsonRpcRequest) {
 async function onUnload(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -326,7 +330,7 @@ async function onUnload(ctx: Context, request: PluginJsonRpcRequest) {
 async function onEnterPluginQuery(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -337,7 +341,7 @@ async function onEnterPluginQuery(ctx: Context, request: PluginJsonRpcRequest) {
 async function onLeavePluginQuery(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -348,7 +352,7 @@ async function onLeavePluginQuery(ctx: Context, request: PluginJsonRpcRequest) {
 async function onDragOut(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -359,7 +363,7 @@ async function onDragOut(ctx: Context, request: PluginJsonRpcRequest) {
     try {
       event = parseDragOutEvent(JSON.parse(rawEvent))
     } catch {
-      logger.error(ctx, `failed to parse drag out event: ${rawEvent}`)
+      logger.error(ctx, `failed to parse drag out event`)
     }
   }
   await plugin.API.dragOutCallbacks.get(callbackId)?.(ctx, event)
@@ -385,7 +389,7 @@ function parseDragOutStatus(status: unknown): DragOutStatus {
 async function onLLMStream(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -438,7 +442,7 @@ async function runQuery(ctx: Context, request: PluginJsonRpcRequest) {
 async function query(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -481,14 +485,14 @@ async function query(ctx: Context, request: PluginJsonRpcRequest) {
 async function action(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
   const cached = plugin.ResultActions.forContext(ctx, request.Params.ResultId)?.results.get(request.Params.ResultId)?.get(request.Params.ActionId)
   const pluginAction = cached?.Type !== "form" ? cached?.Action : undefined
   if (pluginAction === undefined || pluginAction === null) {
-    logger.error(ctx, `<${request.PluginName}> plugin action not found: ${request.Params.ActionId}`)
+    logger.error(ctx, `plugin action not found`)
     return
   }
 
@@ -499,7 +503,7 @@ async function action(ctx: Context, request: PluginJsonRpcRequest) {
   }
 
   pluginAction(ctx, actionContext).catch(err => {
-    logger.error(ctx, `<${request.PluginName}> plugin action failed: ${String(err)}`)
+    logger.error(ctx, `plugin action failed`)
   })
 
   return
@@ -508,7 +512,7 @@ async function action(ctx: Context, request: PluginJsonRpcRequest) {
 async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
@@ -518,7 +522,7 @@ async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest) {
     ? snapshots.get(snapshotId)?.get(request.Params.ActionId)
     : Array.from(snapshots.values()).reverse().map(actions => actions.get(request.Params.ActionId)).find(Boolean)
   if (pluginAction === undefined || pluginAction === null) {
-    logger.error(ctx, `<${request.PluginName}> toolbar msg action not found: ${request.Params.ActionId}`)
+    logger.error(ctx, `toolbar msg action not found`)
     return
   }
 
@@ -529,21 +533,21 @@ async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest) {
   }
 
   Promise.resolve(pluginAction(ctx, actionContext)).catch(err => {
-    logger.error(ctx, `<${request.PluginName}> toolbar msg action failed: ${String(err)}`)
+    logger.error(ctx, `toolbar msg action failed`)
   })
 }
 
 async function formAction(ctx: Context, request: PluginJsonRpcRequest) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
-    logger.error(ctx, `plugin not found: ${request.PluginName}, forget to load plugin?`)
+    logger.error(ctx, `plugin not found, forget to load plugin?`)
     throw new Error(`plugin not found: ${request.PluginName}, forget to load plugin?`)
   }
 
   const cached = plugin.ResultActions.forContext(ctx, request.Params.ResultId)?.results.get(request.Params.ResultId)?.get(request.Params.ActionId)
   const pluginAction = cached?.Type === "form" ? cached.OnSubmit : undefined
   if (pluginAction === undefined || pluginAction === null) {
-    logger.error(ctx, `<${request.PluginName}> plugin form action not found: ${request.Params.ActionId}`)
+    logger.error(ctx, `plugin form action not found`)
     return
   }
 
@@ -556,7 +560,7 @@ async function formAction(ctx: Context, request: PluginJsonRpcRequest) {
   }
 
   pluginAction(ctx, actionContext).catch(err => {
-    logger.error(ctx, `<${request.PluginName}> plugin form action failed: ${String(err)}`)
+    logger.error(ctx, `plugin form action failed`)
   })
 
   return
@@ -595,8 +599,25 @@ async function onMRURestore(ctx: Context, request: PluginJsonRpcRequest): Promis
     }
     return result
   } catch (error) {
-    logger.error(ctx, `MRU restore callback error: ${error}`)
+    logger.error(ctx, `MRU restore callback error`)
     throw error
+  }
+}
+
+// The callback token belongs to one plugin instance and one descriptor revision.
+async function onRegisteredResultAction(ctx: Context, request: PluginJsonRpcRequest) {
+  const api = pluginInstances.get(request.PluginId)?.API
+  const option = api?.registeredResultActions.get(request.Params.CallbackId)
+  const callback = request.Method === "onSubmitResultActionForm" ? option?.OnSubmit : option?.Handler
+  if (!api || api.pluginToolsStopping || !callback) throw new Error("Result action is unavailable")
+  const subject = JSON.parse(request.Params.ActionContext)
+  const pending = Promise.resolve().then(() => callback(ctx, subject))
+  api.pluginToolCalls.add(pending)
+  try {
+    await pending
+    return true
+  } finally {
+    api.pluginToolCalls.delete(pending)
   }
 }
 
@@ -632,7 +653,7 @@ async function onInvokePluginTool(ctx: Context, request: PluginJsonRpcRequest) {
     }
     return { Output: result?.Output ?? {}, Error: null }
   } catch (error) {
-    logger.error(ctx, `<${request.PluginName}> plugin tool failed: ${String(error)}`)
+    logger.error(ctx, `plugin tool failed`)
     return { Output: undefined, Error: { Code: "EXECUTION_FAILED", Message: String(error) } }
   } finally {
     plugin.API.pluginToolCalls.delete(execution)

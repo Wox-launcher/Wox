@@ -22,7 +22,7 @@ Wox's **Privacy** settings give you separate controls for these situations: clea
 
 Open Wox Settings with `Ctrl`+`,` (or `Cmd`+`,` on macOS), go to **Privacy**, and turn on **Clear local data on exit**.
 
-When you are finished, search for `exit wox` and select **Exit Wox**. Closing the launcher window alone does not quit the application. Wox clears local data after it exits. When it starts again, cleared data such as the previous search history, clipboard history, and notes is no longer available. A small set of settings, including language and hotkeys, is retained. The switch stays on, so later exits clear data too, until you turn it off. If cleanup cannot finish on exit, Wox tries again before opening its window on the next launch.
+When you are finished, search for `exit wox` and select **Exit Wox**. Closing the launcher window alone does not quit the application. Wox clears local data after it exits. When it starts again, cleared data such as the previous search history, clipboard history, and notes is no longer available. A small set of settings (including language and hotkeys) and local device/installation identifiers used for preferences and telemetry deduplication are retained in `privacy.json`. The switch stays on, so later exits clear data too, until you turn it off. If cleanup cannot finish on exit, Wox tries again before opening its window on the next launch.
 
 **First check whether the existing Wox data on the computer can be deleted.** Cleanup includes existing notes, plugins, and backups in the local directory, not just data from your session. If a colleague also uses that Wox installation under the same system account, their data is affected too.
 

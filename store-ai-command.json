@@ -24,6 +24,9 @@
         },
         "es_ES": {
           "category_reading": "Lectura"
+        },
+        "ar_SA": {
+          "category_reading": "القراءة"
         }
       }
     },
@@ -51,6 +54,9 @@
         },
         "es_ES": {
           "category_writing": "Escritura"
+        },
+        "ar_SA": {
+          "category_writing": "الكتابة"
         }
       }
     },
@@ -78,6 +84,9 @@
         },
         "es_ES": {
           "category_productivity": "Productividad"
+        },
+        "ar_SA": {
+          "category_productivity": "الإنتاجية"
         }
       }
     }
@@ -136,6 +145,11 @@
           "name_translate_chinese_english": "Traducir entre chino e inglés",
           "desc_translate_chinese_english": "Traduce el texto seleccionado entre chino e inglés.",
           "prompt_translate_chinese_english": "Traduce el siguiente texto entre chino e inglés. Si está en chino, tradúcelo al inglés. En caso contrario, tradúcelo al chino. Devuelve solo la traducción:\n{wox:input_text}"
+        },
+        "ar_SA": {
+          "name_translate_chinese_english": "ترجمة بين الصينية والإنجليزية",
+          "desc_translate_chinese_english": "ترجم النص المحدد بين الصينية والإنجليزية.",
+          "prompt_translate_chinese_english": "ترجم النص التالي بين الصينية والإنجليزية. إذا كان النص بالصينية فترجمه إلى الإنجليزية، وإلا فترجمه إلى الصينية. أرجع الترجمة فقط:\n{wox:input_text}"
         }
       }
     },
@@ -192,6 +206,11 @@
           "name_summarize_selection": "Resumir la selección",
           "desc_summarize_selection": "Resume el texto seleccionado en una lista breve.",
           "prompt_summarize_selection": "Extrae los datos importantes del siguiente texto. Devuelve hasta siete viñetas y un resumen de una línea:\n{wox:input_text}"
+        },
+        "ar_SA": {
+          "name_summarize_selection": "تلخيص التحديد",
+          "desc_summarize_selection": "لخّص النص المحدد في قائمة نقطية موجزة.",
+          "prompt_summarize_selection": "استخرج الحقائق المهمة من النص التالي. أرجع حتى سبع نقاط ونصًا تلخيصيًا من سطر واحد:\n{wox:input_text}"
         }
       }
     },
@@ -248,6 +267,11 @@
           "name_rewrite_selection": "Reescribir la selección",
           "desc_rewrite_selection": "Reescribe el texto seleccionado para que sea más claro y natural.",
           "prompt_rewrite_selection": "Reescribe el siguiente texto para que sea más claro, natural y fácil de leer. Conserva el significado original. Devuelve solo el texto reescrito:\n{wox:input_text}"
+        },
+        "ar_SA": {
+          "name_rewrite_selection": "إعادة كتابة التحديد",
+          "desc_rewrite_selection": "أعد كتابة النص المحدد ليكون أوضح وأكثر طبيعية.",
+          "prompt_rewrite_selection": "أعد كتابة النص التالي ليكون أوضح وأكثر طبيعية وسهولة في القراءة. حافظ على المعنى الأصلي. أرجع النص المعاد كتابته فقط:\n{wox:input_text}"
         }
       }
     },
@@ -297,6 +321,11 @@
           "name_fix_writing": "Corregir el texto",
           "desc_fix_writing": "Corrige la gramática, la ortografía, la puntuación y la redacción del texto seleccionado.",
           "prompt_fix_writing": "Corrige la gramática, la ortografía, la puntuación y la redacción del siguiente texto. Conserva su significado y su tono originales. Devuelve solo el texto corregido:\n{wox:input_text}"
+        },
+        "ar_SA": {
+          "name_fix_writing": "تصحيح الكتابة",
+          "desc_fix_writing": "صحّح القواعد والإملاء وعلامات الترقيم والصياغة في النص المحدد.",
+          "prompt_fix_writing": "صحّح القواعد والإملاء وعلامات الترقيم والصياغة في النص التالي. حافظ على معناه ونبرته الأصلية. أرجع النص المصحح فقط:\n{wox:input_text}"
         }
       }
     },
@@ -346,6 +375,11 @@
           "name_make_professional": "Dar un tono profesional",
           "desc_make_professional": "Reescribe el texto seleccionado con un tono profesional.",
           "prompt_make_professional": "Reescribe el siguiente texto con un tono profesional, cortés y conciso, adecuado para el trabajo. Conserva el significado original. Devuelve solo el texto reescrito:\n{wox:input_text}"
+        },
+        "ar_SA": {
+          "name_make_professional": "صياغة بأسلوب مهني",
+          "desc_make_professional": "أعد صياغة النص المحدد بنبرة مهنية.",
+          "prompt_make_professional": "أعد صياغة النص التالي بنبرة مهنية ومهذبة وموجزة تناسب بيئة العمل. حافظ على المعنى الأصلي. أرجع النص المعاد صياغته فقط:\n{wox:input_text}"
         }
       }
     },
@@ -395,6 +429,11 @@
           "name_extract_action_items": "Extraer tareas",
           "desc_extract_action_items": "Extrae tareas, responsables y plazos del texto seleccionado.",
           "prompt_extract_action_items": "Extrae las tareas del siguiente texto. Incluye la tarea, la persona responsable y el plazo cuando estén disponibles. Si falta algún dato, escribe \"Sin especificar\". Devuelve una lista breve con viñetas:\n{wox:input_text}"
+        },
+        "ar_SA": {
+          "name_extract_action_items": "استخراج المهام",
+          "desc_extract_action_items": "استخرج المهام والمسؤولين والمواعيد النهائية من النص المحدد.",
+          "prompt_extract_action_items": "استخرج المهام من النص التالي. أدرج المهمة والمسؤول عنها والموعد النهائي عند توفرها. إذا كانت معلومة ناقصة فاكتب \"غير محدد\". أرجع قائمة نقطية موجزة:\n{wox:input_text}"
         }
       }
     }

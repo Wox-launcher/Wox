@@ -91,6 +91,13 @@ func (e StubAPI) AIChatStream(ctx context.Context, model common.Model, conversat
 func (e StubAPI) OnMRURestore(ctx context.Context, callback func(context.Context, plugin.MRUData) (*plugin.QueryResult, error)) {
 }
 
+func (StubAPI) RegisterResultAction(context.Context, plugin.RegisterResultActionOption) plugin.RegisterResultActionResult {
+	return plugin.RegisterResultActionResult{}
+}
+func (StubAPI) UnregisterResultAction(context.Context, plugin.UnregisterResultActionOption) plugin.UnregisterResultActionResult {
+	return plugin.UnregisterResultActionResult{}
+}
+
 func (e StubAPI) RegisterPluginTool(context.Context, plugin.RegisterPluginToolOption) plugin.RegisterPluginToolResult {
 	return plugin.RegisterPluginToolResult{}
 }
@@ -141,6 +148,10 @@ func (e StubAPI) RefreshGlance(ctx context.Context, ids []string) {
 func (e StubAPI) Copy(ctx context.Context, params plugin.CopyParams) {
 }
 
+func (e StubAPI) Paste(context.Context, plugin.PasteOption) plugin.PasteResult {
+	return plugin.PasteResult{}
+}
+
 func (e StubAPI) Screenshot(ctx context.Context, option plugin.ScreenshotOption) plugin.ScreenshotResult {
 	return plugin.ScreenshotResult{}
 }
@@ -178,4 +189,20 @@ func (api StubAPI) CreateWindow(ctx context.Context, option plugin.CreateWindowO
 
 func (e StubAPI) OnHotkey(ctx context.Context, option plugin.OnHotkeyOption) plugin.OnHotkeyResult {
 	return plugin.OnHotkeyResult{Success: true}
+}
+
+func (e StubAPI) ListSettings(ctx context.Context, option plugin.ListSettingsOption) plugin.ListSettingsResult {
+	return plugin.ListSettingsResult{Success: true}
+}
+
+func (e StubAPI) SetSettings(ctx context.Context, option plugin.SetSettingsOption) plugin.SetSettingsResult {
+	return plugin.SetSettingsResult{Success: true}
+}
+
+func (e StubAPI) GetDataFolder(ctx context.Context, option plugin.GetDataFolderOption) plugin.GetDataFolderResult {
+	return plugin.GetDataFolderResult{Success: true}
+}
+
+func (e StubAPI) MatchStrings(ctx context.Context, option plugin.MatchStringsOption) plugin.MatchStringsResult {
+	return plugin.MatchStringsResult{}
 }

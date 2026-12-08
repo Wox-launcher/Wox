@@ -13,6 +13,7 @@ import (
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/samber/lo"
 )
@@ -83,7 +84,7 @@ func (m *Manager) buildQueryRequirementSettingsResult(ctx context.Context, plugi
 		Values:             values,
 	})
 	if marshalErr != nil {
-		logger.Error(ctx, fmt.Sprintf("<%s> failed to marshal query requirement settings preview: %s", pluginName, marshalErr.Error()))
+		logger.Error(ctx, fmt.Sprintf("<%s> failed to marshal query requirement settings preview: %s", queryDiagnosticPluginLabel(pluginInstance), diagnostic.ErrorKind(marshalErr)))
 		return QueryResult{}, false
 	}
 
@@ -117,7 +118,7 @@ func (m *Manager) validateQueryRequirements(ctx context.Context, pluginInstance 
 	for _, requirement := range requirements {
 		settingDefinition, found := m.resolveQueryRequirementSettingDefinition(ctx, pluginInstance, requirement.SettingKey)
 		if !found {
-			logger.Error(ctx, fmt.Sprintf("<%s> query requirement setting not found: %s", pluginInstance.GetName(ctx), requirement.SettingKey))
+			logger.Error(ctx, fmt.Sprintf("<%s> query requirement setting not found", queryDiagnosticPluginLabel(pluginInstance)))
 			continue
 		}
 

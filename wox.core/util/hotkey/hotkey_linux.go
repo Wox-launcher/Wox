@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/keyboard"
 )
 
@@ -60,14 +61,14 @@ func init() {
 		if util.IsCosmicDesktopSession() && !spec.isDoubleModifier() && !spec.isCapsLockKey() && !spec.isModifierChord() {
 			available, err := keyboard.IsCosmicGlobalHotkeyAvailable(spec.modifiers, spec.key)
 			if err != nil {
-				util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("failed to check COSMIC hotkey availability: hotkey=%s err=%s", hotkeyStr, err.Error()))
+				util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("failed to check COSMIC hotkey availability: err=%s", diagnostic.ErrorKind(err)))
 			}
 			return available, true, err
 		}
 		if util.IsHyprlandSession() && !spec.isDoubleModifier() && !spec.isCapsLockKey() && !spec.isModifierChord() {
 			available, err := keyboard.IsHyprlandGlobalHotkeyAvailable(spec.modifiers, spec.key)
 			if err != nil {
-				util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("failed to check Hyprland hotkey availability: hotkey=%s err=%s", hotkeyStr, err.Error()))
+				util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("failed to check Hyprland hotkey availability: err=%s", diagnostic.ErrorKind(err)))
 				return false, true, nil
 			}
 			return available, true, nil

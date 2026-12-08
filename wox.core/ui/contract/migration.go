@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"wox/common"
+	"wox/util/markdowndoc"
 )
 
 // MigratedQuicklink is one web search row produced by launcher migration.
@@ -32,7 +32,7 @@ type MigratedNote struct {
 	Fingerprint string
 	Title       string
 	Body        string
-	Document    common.NoteDocument
+	Document    markdowndoc.Document
 }
 
 // MigratedSnippet is one text-expansion record produced by launcher migration.

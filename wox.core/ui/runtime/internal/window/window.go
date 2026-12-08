@@ -139,6 +139,8 @@ type WindowOptions struct {
 	OnWebViewHideRequested     func()
 	OnWebViewTooltip           func(event WebViewTooltipEvent)
 	OnWebViewNavigationChanged func(state WebViewNavigationState)
+	// OnEnvironmentChanged receives Windows broadcasts about user or system environment changes.
+	OnEnvironmentChanged func()
 	// OnStickyWindowChanged receives the Windows hook notification used by overlays
 	// that follow a foreign native window. Other platforms ignore it.
 	OnStickyWindowChanged func(target uintptr)
@@ -645,7 +647,10 @@ func (w *Window) SaveFile(options SaveFileOptions) (string, error) {
 		return "", errors.New("window is not initialized")
 	}
 	options.Title = strings.TrimSpace(options.Title)
-	options.DefaultFileName = filepath.Base(strings.TrimSpace(options.DefaultFileName))
+	options.DefaultFileName = strings.TrimSpace(options.DefaultFileName)
+	if options.DefaultFileName != "" {
+		options.DefaultFileName = filepath.Base(options.DefaultFileName)
+	}
 	options.Extension = strings.TrimPrefix(strings.TrimSpace(options.Extension), ".")
 	return w.native.saveFile(options)
 }

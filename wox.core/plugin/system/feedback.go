@@ -15,6 +15,7 @@ import (
 	"wox/ui"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -161,11 +162,11 @@ func feedbackRestartArgs(debugMode, disablePlugins bool) []string {
 func (p *FeedbackPlugin) restart(ctx context.Context, debugMode, disablePlugins bool) {
 	util.GetLogger().Info(ctx, fmt.Sprintf("restarting diagnostic session: debugMode=%t thirdPartyPluginsDisabled=%t", debugMode, disablePlugins))
 	if err := supervisor.GetManager().StartSupervisorDetached(ctx, true, feedbackRestartArgs(debugMode, disablePlugins)...); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restart Wox: %s", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restart Wox: %s", diagnostic.ErrorKind(err)))
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_restart_failed"), err.Error())})
 		return
 	}
-	ui.GetUIManager().ExitApp(ctx)
+	ui.GetUIManager().ExitAppForRestart(ctx)
 }
 
 // buildCrashResults lists retained crash events under the explicit crash command.
@@ -197,7 +198,7 @@ func (p *FeedbackPlugin) buildBugResult() plugin.QueryResult {
 				Icon:      icons.Get(icons.ActionOpen),
 				IsDefault: true,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					p.exportDiagnostics(ctx)
+					p.exportDiagnostics(ctx, nil)
 				},
 			},
 		},
@@ -312,7 +313,7 @@ func (p *FeedbackPlugin) buildCrashIncidentActions(incident supervisor.CrashInci
 			IsDefault:              true,
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				p.openCrashIssue(ctx, incident)
+				p.exportDiagnostics(ctx, &incident)
 			},
 		},
 		{
@@ -320,56 +321,26 @@ func (p *FeedbackPlugin) buildCrashIncidentActions(incident supervisor.CrashInci
 			Icon:                   icons.Get(icons.ActionOpenContainingFolder),
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				reportPath, _, err := p.ensureCrashReport(ctx, incident)
-				if err != nil {
+				if _, err := os.Stat(incident.ReportPath); err != nil {
 					p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_notify_export_failed"), err.Error())})
 					return
 				}
-				if err := shell.OpenFileInFolder(reportPath); err != nil {
-					util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open crash report package: %s", err.Error()))
+				if err := shell.OpenFileInFolder(incident.ReportPath); err != nil {
+					util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open crash report package: %s", diagnostic.ErrorKind(err)))
 				}
 			},
 		},
 	}
 }
 
-// openCrashIssue prepares the selected package and opens its GitHub issue form.
-func (p *FeedbackPlugin) openCrashIssue(ctx context.Context, incident supervisor.CrashIncident) {
-	reportPath, created, err := p.ensureCrashReport(ctx, incident)
-	if err != nil {
-		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_notify_export_failed"), err.Error())})
-		return
-	}
-	p.openGitHubThenRevealFile(ctx, crashIssueURL(incident), reportPath)
-	if created {
-		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_notify_exported"), reportPath)})
-	}
-}
-
-// ensureCrashReport reuses an automatic package or creates one if it was removed.
-func (p *FeedbackPlugin) ensureCrashReport(ctx context.Context, incident supervisor.CrashIncident) (string, bool, error) {
-	if info, err := os.Stat(incident.ReportPath); err == nil && !info.IsDir() {
-		return incident.ReportPath, false, nil
-	}
-	reportPath, err := supervisor.GetManager().ExportCrash(ctx)
-	if err != nil {
-		return "", false, err
-	}
-	incident.ReportPath = reportPath
-	if err := supervisor.GetManager().SaveCrashIncident(incident); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to update crash incident package path: %s", err.Error()))
-	}
-	return reportPath, true, nil
-}
-
 // githubIssueURL opens a GitHub issue form and prefills text fields that the form supports.
-func githubIssueURL(template, title string) string {
+func githubIssueURL(template, title, version string) string {
 	query := url.Values{}
 	query.Set("template", template)
 	if title != "" {
 		query.Set("title", title)
 	}
-	query.Set("wox_version", updater.CURRENT_VERSION)
+	query.Set("wox_version", version)
 	if template == feedbackBugTemplate {
 		platform := "Linux"
 		if util.IsWindows() {
@@ -397,7 +368,11 @@ func githubIssueURL(template, title string) string {
 
 // crashIssueURL pre-fills the GitHub issue title with the selected event time.
 func crashIssueURL(incident supervisor.CrashIncident) string {
-	return githubIssueURL(feedbackBugTemplate, fmt.Sprintf("[Crash] %s", util.FormatTimestampWithMs(incident.DetectedAt)))
+	version := ""
+	if feedbackReleaseVersion.MatchString(incident.Version) {
+		version = incident.Version
+	}
+	return githubIssueURL(feedbackBugTemplate, fmt.Sprintf("[Crash] %s", util.FormatTimestampWithMs(incident.DetectedAt)), version)
 }
 
 // formatCrashDuration keeps short startup crashes readable in result subtitles.
@@ -408,40 +383,45 @@ func formatCrashDuration(durationMs int64) string {
 	return (time.Duration(durationMs) * time.Millisecond).Round(time.Millisecond).String()
 }
 
-func (p *FeedbackPlugin) exportDiagnostics(ctx context.Context) {
-	exportPath, err := supervisor.GetManager().Export(ctx)
+// exportDiagnostics reveals only the newly generated public attachment beside the issue form.
+func (p *FeedbackPlugin) exportDiagnostics(ctx context.Context, incident *supervisor.CrashIncident) {
+	exportPath, err := buildFeedbackReport(ctx, incident, snapshotFeedbackSession).writePackage(feedbackReportDirectory())
 	if err != nil {
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_notify_export_failed"), err.Error())})
 		return
 	}
-	p.openGitHubThenRevealFile(ctx, githubIssueURL(feedbackBugTemplate, feedbackBugTitlePrefix), exportPath)
+	issueURL := githubIssueURL(feedbackBugTemplate, feedbackBugTitlePrefix, updater.CURRENT_VERSION)
+	if incident != nil {
+		issueURL = crashIssueURL(*incident)
+	}
+	p.openGitHubThenRevealFile(ctx, issueURL, exportPath)
 	p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_notify_exported"), exportPath)})
 }
 
 // openGitHubThenRevealFile opens the issue page first so Explorer is not covered by the browser.
 func (p *FeedbackPlugin) openGitHubThenRevealFile(ctx context.Context, issueURL, filePath string) {
 	if err := shell.Open(issueURL); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open GitHub issue page: %s", err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open GitHub issue page: %s", diagnostic.ErrorKind(err)))
 	} else {
 		time.Sleep(500 * time.Millisecond)
 	}
 	if err := shell.OpenFileInFolder(filePath); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to reveal exported file: %s", err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to reveal exported file: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
 func (p *FeedbackPlugin) openFeatureRequest(ctx context.Context) {
-	if err := shell.Open(githubIssueURL(feedbackFeatureTemplate, feedbackFeatureTitlePrefix)); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open GitHub feature request page: %s", err.Error()))
+	if err := shell.Open(githubIssueURL(feedbackFeatureTemplate, feedbackFeatureTitlePrefix, updater.CURRENT_VERSION)); err != nil {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to open GitHub feature request page: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
 func (p *FeedbackPlugin) clearLogs(ctx context.Context) {
-	// The supervisor retains this handle for child output; deleting it also
-	// disconnects that output from diagnostic exports on platforms that allow unlink.
+	// The supervisor retains this handle for child output; ClearHistory truncates it in place.
 	if err := util.GetLogger().ClearHistory(filepath.Base(supervisor.GetManager().SupervisorLogPath())); err != nil {
 		p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_notify_clear_failed"), err.Error())})
 		return
 	}
+	supervisor.GetManager().ClearBreadcrumbs()
 	p.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: p.api.GetTranslation(ctx, "plugin_feedback_notify_logs_cleared")})
 }

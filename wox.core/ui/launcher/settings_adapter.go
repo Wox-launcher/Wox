@@ -2,9 +2,9 @@ package launcher
 
 import (
 	"fmt"
-	"log"
 	"runtime"
 	"strings"
+	"wox/util/diagnostic"
 
 	"wox/common/icons"
 	"wox/network"
@@ -148,7 +148,7 @@ func (a *App) buildSettingsTitleBar(snapshot settingsSnapshot, width, railWidth 
 		OnClose: func() {
 			util.Go(a.lifecycleCtx, "close settings window", func() {
 				if err := a.closeSettings(); err != nil {
-					log.Printf("close settings window: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "close settings window failed: "+diagnostic.ErrorKind(err))
 				}
 			})
 		},

@@ -18,6 +18,7 @@ import (
 	"wox/plugin/thirdparty/flow/brand"
 	"wox/plugin/thirdparty/flow/manifest"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -77,7 +78,7 @@ func (h *Host) Start(ctx context.Context) error {
 		h.clientDir = filepath.Join(util.GetLocation().GetHostDirectory(), "flow-jsonrpc-client")
 	}
 	if err := materializeFlowClient(h.clientDir); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("flow script client was not written: %s", err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("flow script client was not written: %s", diagnostic.ErrorKind(err)))
 	}
 	if h.plugins == nil {
 		h.plugins = map[string]*scriptPlugin{}
@@ -212,7 +213,7 @@ func resolveInterpreter(ctx context.Context, resolve func(context.Context) (stri
 	}
 	path, err := resolve(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("flow script host: %s: %s", name, err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("flow script host: %s: %s", name, diagnostic.ErrorKind(err)))
 		return "", err.Error()
 	}
 	return path, ""
@@ -232,7 +233,7 @@ type scriptPlugin struct {
 
 func (p *scriptPlugin) Init(ctx context.Context, params plugin.InitParams) {
 	if err := p.InitWithError(ctx, params); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("[flow-jsonrpc:%s] init: %s", p.metadata.Id, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("[flow-jsonrpc] init failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -273,7 +274,7 @@ func (p *scriptPlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 func (p *scriptPlugin) run(ctx context.Context, method string, params []any) {
 	reply, err := p.session.Invoke(ctx, method, params, p.snapshotSettings(ctx))
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("[flow-jsonrpc:%s] %s: %s", p.metadata.Id, method, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("[flow-jsonrpc] %s failed: %s", method, diagnostic.ErrorKind(err)))
 		return
 	}
 	p.mergeSettings(ctx, reply)
@@ -334,7 +335,7 @@ func (p *scriptPlugin) mergeSettings(ctx context.Context, reply flowReply) {
 	for _, update := range updates {
 		result := api.SetSetting(ctx, update)
 		if !result.Success && result.ErrMsg != "" {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("[flow-jsonrpc:%s] setting %s: %s", p.metadata.Id, update.Key, result.ErrMsg))
+			util.GetLogger().Warn(ctx, "Flow plugin setting update failed")
 		}
 	}
 }
@@ -464,7 +465,7 @@ func (b pluginBridge) Log(ctx context.Context, message string) {
 		api.Log(ctx, plugin.LogLevelInfo, message)
 		return
 	}
-	util.GetLogger().Info(ctx, message)
+	util.GetLogger().Debug(ctx, message)
 }
 
 func (b pluginBridge) api() plugin.API {

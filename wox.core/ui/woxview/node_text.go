@@ -82,7 +82,7 @@ func buildMarkdown(b *builder, node *Node, id string) widget.Widget {
 	theme := b.theme()
 	openLink := b.props.OnOpenLink
 	if props.OnLinkPress != nil {
-		emit := b.emit(props.OnLinkPress)
+		emit := b.emitAction(props.OnLinkPress)
 		openLink = func(url string) {
 			if emit != nil {
 				emit(url)

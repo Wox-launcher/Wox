@@ -16,6 +16,7 @@ import (
 	"wox/common"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 
 	"github.com/google/uuid"
@@ -37,6 +38,7 @@ type CLIBaseProvider struct {
 	config   setting.AIProvider
 	provider cliProvider
 	npmEntry string
+	binary   string
 }
 
 // GetIcon uses the command's brand mark so installed CLIs match their API providers in settings.
@@ -45,6 +47,9 @@ func (p *CLIBaseProvider) GetIcon() common.WoxImage {
 }
 func (p *CLIBaseProvider) GetDefaultHost() string { return "" }
 func (p *CLIBaseProvider) command() string {
+	if p.binary != "" {
+		return p.binary
+	}
 	return strings.TrimSuffix(string(p.config.Name), "-cli")
 }
 
@@ -169,7 +174,7 @@ func (p *CLIBaseProvider) removeSession(ctx context.Context, workspace string, a
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := p.runCommand(cleanupCtx, workspace, args, env, nil, func([]byte) error { return nil }); err != nil {
-		util.GetLogger().Warn(cleanupCtx, "AI: could not remove temporary CLI session: "+err.Error())
+		util.GetLogger().Warn(cleanupCtx, "AI: could not remove temporary CLI session: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -275,7 +280,11 @@ func (p *CLIBaseProvider) executable() (string, []string, error) {
 		path, _ = exec.LookPath(name)
 		if path == "" {
 			home, _ := os.UserHomeDir()
-			for _, directory := range []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".opencode", "bin"), filepath.Join(home, ".grok", "bin"), filepath.Join(home, ".claude", "local"), "/opt/homebrew/bin", "/usr/local/bin", filepath.Join(os.Getenv("APPDATA"), "npm")} {
+			directories := []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".opencode", "bin"), filepath.Join(home, ".grok", "bin"), filepath.Join(home, ".claude", "local"), "/opt/homebrew/bin", "/usr/local/bin", filepath.Join(os.Getenv("APPDATA"), "npm")}
+			if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+				directories = append(directories, filepath.Join(localAppData, "agy", "bin"))
+			}
+			for _, directory := range directories {
 				candidate := filepath.Join(directory, name)
 				if runtime.GOOS == "windows" {
 					candidate += ".exe"

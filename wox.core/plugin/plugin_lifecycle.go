@@ -19,7 +19,8 @@ import (
 // Query scheduling and UI routing remain outside this owner. Locks stay with the
 // operations they protect; releasePresentation clears plugin-owned UI messages and callbacks.
 type pluginLifecycle struct {
-	instances []*Instance
+	resultActions *util.HashMap[*Instance, []*registeredResultAction]
+	instances     []*Instance
 	// Offline transitions wait for in-flight loads before suspending instances.
 	offlineLifecycle       sync.RWMutex
 	instancesMu            sync.RWMutex
@@ -45,6 +46,7 @@ type pluginLifecycle struct {
 // newPluginLifecycle creates runtime state before any asynchronous load or watcher starts.
 func newPluginLifecycle() pluginLifecycle {
 	return pluginLifecycle{
+		resultActions:          util.NewHashMap[*Instance, []*registeredResultAction](),
 		systemPluginsReady:     make(chan struct{}),
 		scriptReloadTimers:     util.NewHashMap[string, *time.Timer](),
 		artifactWatchIgnored:   util.NewHashMap[string, int64](),
@@ -142,7 +144,7 @@ func (l *pluginLifecycle) ReloadPlugin(ctx context.Context, metadata Metadata) e
 	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
 		return err
 	}
-	logger.Info(ctx, fmt.Sprintf("start reloading dev plugin: %s", metadata.GetName(ctx)))
+	logger.Info(ctx, "reloading development plugin")
 	unlock := l.lockPluginLoad(metadata.Id)
 	defer unlock()
 
@@ -170,10 +172,10 @@ func (l *pluginLifecycle) ReloadPlugin(ctx context.Context, metadata Metadata) e
 		return strings.EqualFold(item.Metadata.Id, metadata.Id)
 	})
 	if pluginInstanceExist {
-		logger.Info(ctx, fmt.Sprintf("plugin(%s) is loaded, unload first", metadata.GetName(ctx)))
+		logger.Info(ctx, "unloading plugin before reload")
 		l.UnloadPlugin(ctx, pluginInstance)
 	} else {
-		logger.Info(ctx, fmt.Sprintf("plugin(%s) is not loaded, skip unload", metadata.GetName(ctx)))
+		logger.Info(ctx, "skipped unload of inactive plugin")
 	}
 
 	return l.loadHostPluginLocked(ctx, pluginHost, metadata)
@@ -377,6 +379,9 @@ func (l *pluginLifecycle) clearRuntimeCallbacks(pluginInstance *Instance) {
 	pluginInstance.DeepLinkCallbacks = nil
 	pluginInstance.UnloadCallbacks = nil
 	pluginInstance.MRURestoreCallbacks = nil
+	if l.resultActions != nil {
+		l.resultActions.Delete(pluginInstance)
+	}
 	pluginInstance.clearPluginTools()
 	pluginInstance.EnterPluginQueryCallbacks = nil
 	pluginInstance.LeavePluginQueryCallbacks = nil

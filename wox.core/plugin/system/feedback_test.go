@@ -22,7 +22,7 @@ func TestGitHubIssueURLPrefills(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("DISPLAY", ":0")
 	for _, template := range []string{feedbackBugTemplate, feedbackFeatureTemplate} {
-		issueURL, err := url.Parse(githubIssueURL(template, "Test & details"))
+		issueURL, err := url.Parse(githubIssueURL(template, "Test & details", updater.CURRENT_VERSION))
 		if err != nil {
 			t.Fatal(err)
 		}

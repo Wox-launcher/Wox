@@ -3,9 +3,9 @@ package launcher
 import (
 	"context"
 	"errors"
-	"log"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
@@ -174,13 +174,13 @@ func (a *App) destroySecondary() {
 			cancel()
 		}
 		if err := a.runOnUI("dispose secondary controllers", a.disposeControllers); err != nil {
-			util.GetLogger().Warn(a.lifecycleCtx, "dispose secondary controllers: "+err.Error())
+			util.GetLogger().Warn(a.lifecycleCtx, "dispose secondary controllers: "+diagnostic.ErrorKind(err))
 		}
 		a.terminal.releaseTerminalSubscription()
 		a.unsubscribeAll()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		if err := a.services.DestroyInstance(ctx, a.sessionID); err != nil {
-			log.Printf("destroy secondary Wox instance %s: %v", a.sessionID, err)
+			util.GetLogger().Warn(a.lifecycleCtx, "destroy secondary Wox instance failed: "+diagnostic.ErrorKind(err))
 		}
 		cancel()
 		if a.instances != nil {
@@ -204,13 +204,13 @@ func (a *App) unsubscribeAll() {
 func (a *App) onSharedSettingsChanged(message woxui.WindowMessage) {
 	util.Go(a.lifecycleCtx, "reload shared settings", func() {
 		if err := a.reloadSettings(); err != nil {
-			log.Printf("reload shared settings for %s: %v", a.sessionID, err)
+			util.GetLogger().Warn(a.lifecycleCtx, "reload shared settings failed: "+diagnostic.ErrorKind(err))
 		}
 		if err := a.reloadTranslations(); err != nil {
-			log.Printf("reload shared translations for %s: %v", a.sessionID, err)
+			util.GetLogger().Warn(a.lifecycleCtx, "reload shared translations failed: "+diagnostic.ErrorKind(err))
 		}
 		if err := a.appearance.reloadTheme(); err != nil {
-			log.Printf("reload shared theme for %s: %v", a.sessionID, err)
+			util.GetLogger().Warn(a.lifecycleCtx, "reload shared theme failed: "+diagnostic.ErrorKind(err))
 		}
 		if kind, ok := message.Payload.(string); ok && kind == "plugins" {
 			a.reloadGlanceCatalogFromCore()
@@ -220,13 +220,13 @@ func (a *App) onSharedSettingsChanged(message woxui.WindowMessage) {
 			fontFamily := a.generalSettings.Data().AppFontFamily
 			if window != nil {
 				if err := window.SetFontFamily(fontFamily); err != nil {
-					log.Printf("apply shared font for %s: %v", a.sessionID, err)
+					util.GetLogger().Warn(a.lifecycleCtx, "apply shared font failed: "+diagnostic.ErrorKind(err))
 				}
 				_ = window.Invalidate()
 			}
 			a.settingsWindow.invalidateSettingsWindow()
 		}); err != nil {
-			log.Printf("dispatch shared window settings for %s: %v", a.sessionID, err)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch shared window settings failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

@@ -33,6 +33,7 @@ import (
 	"unsafe"
 	"wox/util"
 	"wox/util/appearance"
+	"wox/util/diagnostic"
 )
 
 //export trayMenuIsDark
@@ -96,7 +97,7 @@ func reportQueryClick(iconId C.UINT_PTR, x C.int, y C.int, width C.int, height C
 func CreateTray(appIcon []byte, onClick func(), items ...MenuItem) {
 	iconPath, err := writeTrayIcon(appIcon, "wox-tray-*.ico")
 	if err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("create tray icon: %v", err))
+		util.GetLogger().Error(context.Background(), fmt.Sprintf("create tray icon failed: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	trayMu.Lock()
@@ -200,7 +201,7 @@ func SetQueryIcons(items []QueryIconItem) {
 
 		iconPath, err := writeTrayIcon(item.Icon, "wox-query-tray-*.ico")
 		if err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("create query tray icon: %v", err))
+			util.GetLogger().Error(context.Background(), fmt.Sprintf("create query tray icon failed: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
 

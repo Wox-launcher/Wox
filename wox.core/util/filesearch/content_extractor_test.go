@@ -12,7 +12,7 @@ import (
 	"wox/util"
 )
 
-// TestExtractPDFText covers extraction, output limits, and path-bearing diagnostics.
+// TestExtractPDFText covers extraction, output limits, and content-free diagnostics.
 func TestExtractPDFText(t *testing.T) {
 	path := writeContentTestPDF(t, "BT (hello world) Tj ET")
 	for _, limit := range []int64{0, 5, 256 * 1024} {
@@ -42,10 +42,13 @@ func TestExtractPDFText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(string(logData), path) || strings.Contains(string(logData), brokenPath) {
+		t.Fatal("PDF diagnostic exposed a source path")
+	}
 	for _, message := range []string{
-		fmt.Sprintf("PDF content extraction started: path=%q", path),
-		fmt.Sprintf("PDF content extraction finished: path=%q", path),
-		fmt.Sprintf("PDF content extraction failed: path=%q page=1", brokenPath),
+		"PDF content extraction started: pathKind=absolute",
+		"PDF content extraction finished: pathKind=absolute",
+		"PDF content extraction failed: pathKind=absolute page=1",
 	} {
 		if !strings.Contains(string(logData), message) {
 			t.Errorf("missing diagnostic %q", message)

@@ -227,7 +227,7 @@ func fetchRemoteIcon(ctx context.Context, image WoxImage) (WoxImage, error) {
 		return WoxImage{}, err
 	}
 	fetched, err, _ := remoteIconFetches.Do(image.ImageData, func() (any, error) {
-		return image.materializeURLImage(ctx)
+		return image.MaterializeURLImage(ctx)
 	})
 	if err != nil {
 		return WoxImage{}, err

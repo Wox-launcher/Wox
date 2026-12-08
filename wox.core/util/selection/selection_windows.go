@@ -27,8 +27,6 @@ const (
 	oleSFalse       = 0x00000001
 	rpcEChangedMode = 0x80010106
 
-	uiaNameLogMaxRunes = 80
-
 	uiaControlTypeEdit     int32 = 50004
 	uiaControlTypeText     int32 = 50020
 	uiaControlTypeCustom   int32 = 50025
@@ -278,19 +276,6 @@ func (v *IUIAutomationElement) GetCurrentPattern(patternId int32, pattern **IUnk
 	return nil
 }
 
-func (v *IUIAutomationElement) getCurrentBSTR(method uintptr) string {
-	if v == nil || method == 0 {
-		return ""
-	}
-	var bstr *uint16
-	hr, _, _ := syscall.SyscallN(method, uintptr(unsafe.Pointer(v)), uintptr(unsafe.Pointer(&bstr)))
-	if hr != 0 || !isPlausibleBSTR(bstr) {
-		return ""
-	}
-	defer ole.SysFreeString((*int16)(unsafe.Pointer(bstr)))
-	return ole.BstrToString(bstr)
-}
-
 // isPlausibleBSTR rejects values that COM property getters can write when the
 // vtable slot is an integer out-param (for example a control type id) rather
 // than a BSTR. SysStringLen reads four bytes before the pointer, so treating
@@ -411,7 +396,7 @@ func (v *IUIAutomationTextRange) GetText(maxLength int32, text *string) error {
 	if hr != 0 {
 		return ole.NewError(hr)
 	}
-	if bstr != nil {
+	if isPlausibleBSTR(bstr) {
 		defer ole.SysFreeString((*int16)(unsafe.Pointer(bstr)))
 		*text = ole.BstrToString(bstr)
 	}
@@ -423,7 +408,7 @@ func (v *IUIAutomationTextRange) GetText(maxLength int32, text *string) error {
 func getSelectedFromOS(ctx context.Context) (Selection, error) {
 	text, err := getSelectedByUIA(ctx)
 	if err == nil && text != "" {
-		util.GetLogger().Info(ctx, fmt.Sprintf("UIA Success: %s", text))
+		util.GetLogger().Info(ctx, "UIA selection succeeded")
 		return Selection{
 			Type: SelectionTypeText,
 			Text: text,
@@ -552,23 +537,7 @@ func describeUIAElement(element *IUIAutomationElement) (desc string) {
 		return "nil"
 	}
 	controlType := element.currentControlType()
-	return fmt.Sprintf("name=%q class=%q type=%s(%d) localized=%q automationId=%q framework=%q",
-		truncateUIALog(element.getCurrentBSTR(element.VTable().Get_CurrentName)),
-		truncateUIALog(element.getCurrentBSTR(element.VTable().Get_CurrentClassName)),
-		uiaControlTypeLabel(controlType),
-		controlType,
-		truncateUIALog(element.getCurrentBSTR(element.VTable().Get_CurrentLocalizedControlType)),
-		truncateUIALog(element.getCurrentBSTR(element.VTable().Get_CurrentAutomationId)),
-		truncateUIALog(element.getCurrentBSTR(element.VTable().Get_CurrentFrameworkId)),
-	)
-}
-
-func truncateUIALog(value string) string {
-	runes := []rune(value)
-	if len(runes) <= uiaNameLogMaxRunes {
-		return value
-	}
-	return string(runes[:uiaNameLogMaxRunes]) + "..."
+	return fmt.Sprintf("type=%s(%d)", uiaControlTypeLabel(controlType), controlType)
 }
 
 func uiaControlTypeLabel(id int32) string {

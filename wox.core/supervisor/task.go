@@ -141,7 +141,7 @@ func (m *Manager) runPendingTask(ctx context.Context) bool {
 	if result.OK {
 		m.logf("task %s completed", task.Type)
 	} else {
-		m.logf("task %s failed: %s", task.Type, result.Error)
+		m.logf("task %s failed", task.Type)
 	}
 	taskMu.Lock()
 	lastResult = &result

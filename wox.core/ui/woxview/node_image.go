@@ -20,6 +20,7 @@ import (
 	woxui "wox/ui/runtime"
 	widget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 	woxsvg "wox/util/svg"
 )
 
@@ -245,7 +246,7 @@ func (c *imageCache) get(props *ImageProps, lightTheme bool, width, height float
 		return nil
 	}
 	if err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("woxview: failed to decode %s image: %v", source.ImageType, err))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("woxview: failed to decode %s image: %s", source.ImageType, diagnostic.ErrorKind(err)))
 	}
 	if !vector {
 		key.rasterSize = 0

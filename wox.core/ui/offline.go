@@ -10,6 +10,7 @@ import (
 	"wox/privacy"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 var offlineTransition sync.Mutex
@@ -39,7 +40,7 @@ func setOfflineMode(ctx context.Context, settings *setting.WoxSetting, enabled b
 		manager.SuspendOfflinePlugins(ctx)
 	} else if err := manager.ResumeOfflinePlugins(ctx); err != nil {
 		// Plugin failures are isolated just as at startup; they must not lock the user offline.
-		util.GetLogger().Error(ctx, "failed to restore some plugins after leaving offline mode: "+err.Error())
+		util.GetLogger().Error(ctx, "failed to restore some plugins after leaving offline mode: "+diagnostic.ErrorKind(err))
 	}
 	return nil
 }

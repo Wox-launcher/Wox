@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"wox/util/diagnostic"
 
 	"wox/ai"
 	"wox/common"
@@ -17,7 +18,7 @@ import (
 func (r *AIChatPlugin) ListMentionablePlugins(ctx context.Context) []common.AIPluginMention {
 	listed := r.api.ListPluginTools(ctx, plugin.ListPluginToolsOption{})
 	if listed.Error != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: failed to list plugin tools for mentions: %s", listed.Error.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: failed to list plugin tools for mentions: %s", diagnostic.ErrorKind(listed.Error)))
 		return nil
 	}
 
@@ -85,7 +86,7 @@ func (r *AIChatPlugin) pluginToolsForMentions(ctx context.Context, pluginIDs []s
 	}
 	listed := r.api.ListPluginTools(ctx, plugin.ListPluginToolsOption{})
 	if listed.Error != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: failed to list mentioned plugin tools: %s", listed.Error.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: failed to list mentioned plugin tools: %s", diagnostic.ErrorKind(listed.Error)))
 		return nil
 	}
 

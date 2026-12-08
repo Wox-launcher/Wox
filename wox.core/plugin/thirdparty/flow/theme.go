@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"wox/util/diagnostic"
 
 	"github.com/google/uuid"
 
@@ -59,19 +60,19 @@ func (f flowInstallation) mappedTheme(ctx context.Context) (common.Theme, bool) 
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("flow theme %s: %s", path, err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("flow theme %s: %s", diagnostic.PathKind(path), diagnostic.ErrorKind(err)))
 		return common.Theme{}, false
 	}
 	document, err := parseFlowTheme(raw)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("flow theme %s: %s", path, err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("flow theme %s: %s", diagnostic.PathKind(path), diagnostic.ErrorKind(err)))
 		return common.Theme{}, false
 	}
 	// The list row is the user's item height, not the theme's ResultItemHeight resource.
 	document.itemHeight = f.settings.ItemHeightSize
 	theme, err := document.woxTheme(strings.TrimSpace(f.settings.Theme), themeDisplayName(path, document.name), f.flowDarkAppearance(document))
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("flow theme %s: %s", path, err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("flow theme %s: %s", diagnostic.PathKind(path), diagnostic.ErrorKind(err)))
 		return common.Theme{}, false
 	}
 	return theme, true

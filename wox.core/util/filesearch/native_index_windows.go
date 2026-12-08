@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/util"
 	"wox/util/filesearch/column"
@@ -114,7 +115,7 @@ func newNTFSNameIndex(ctx context.Context, dir string, roots []string, stream fa
 		if callbacks.loadElapsed != nil {
 			elapsed, err := callbacks.loadElapsed(ctx, id)
 			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch failed to restore NTFS build duration for %s: %v", root, err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch failed to restore NTFS build duration for %s: %s", diagnostic.PathKind(root), diagnostic.ErrorKind(err)))
 			} else {
 				state.elapsed = max(0, elapsed)
 			}
@@ -261,7 +262,7 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 			needsBuild = true
 		}
 		i.setState(ctx, id, false, err)
-		util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch NTFS source %s retrying: %v", source.root, err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch NTFS source %s retrying: %s", diagnostic.PathKind(source.root), diagnostic.ErrorKind(err)))
 		timer := time.NewTimer(5 * time.Second)
 		select {
 		case <-ctx.Done():
@@ -349,7 +350,7 @@ func (i *ntfsNameIndex) setState(ctx context.Context, id string, building bool, 
 		// may race shutdown, so give this small write a bounded uncancelled budget.
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		if err := i.callbacks.saveElapsed(persistCtx, id, state.elapsed); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch failed to persist NTFS build duration for %s: %v", id, err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch failed to persist NTFS build duration for %s: %s", id, diagnostic.ErrorKind(err)))
 		}
 		cancel()
 	}

@@ -543,12 +543,6 @@ func (a *App) applyTheme(theme themeData) {
 		_ = chatWindow.SetAppearance(isDark)
 		_ = chatWindow.Invalidate()
 	}
-	for _, controller := range a.notes.noteWindows {
-		if controller.managed != nil {
-			_ = controller.managed.Window().SetAppearance(isDark)
-			_ = controller.managed.Window().Invalidate()
-		}
-	}
 	a.settingsWindow.invalidateSettingsWindow()
 	a.onboarding.invalidateOnboardingWindow()
 	overlay.NotifyThemeChanged(isDark)

@@ -6,10 +6,10 @@ import (
 	"sort"
 	"strings"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
-	maxLoggedPaths                                = 8
 	maxLoggedRoots                                = 5
 	slowFilesearchRunPreparationThresholdMs int64 = 250
 	slowFilesearchRunExecutionThresholdMs   int64 = 500
@@ -29,36 +29,6 @@ func shouldCollectFileSearchDiagnosticSnapshot() bool {
 	// Dev mode still gets the detailed traces needed for local tuning, while
 	// production avoids paying for logging-only snapshot work.
 	return fileSearchDiagnosticLoggingEnabled
-}
-
-func summarizeLogPath(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "<empty>"
-	}
-	return path
-}
-
-func summarizeLogPaths(paths []string) string {
-	if len(paths) == 0 {
-		return "[]"
-	}
-
-	limit := len(paths)
-	if limit > maxLoggedPaths {
-		limit = maxLoggedPaths
-	}
-
-	visible := make([]string, 0, limit)
-	for _, path := range paths[:limit] {
-		visible = append(visible, summarizeLogPath(path))
-	}
-
-	if len(paths) <= limit {
-		return "[" + strings.Join(visible, ", ") + "]"
-	}
-
-	return fmt.Sprintf("[%s, ... +%d more]", strings.Join(visible, ", "), len(paths)-limit)
 }
 
 func contextWithTraceID(ctx context.Context, traceID string) context.Context {
@@ -106,16 +76,14 @@ func logFilesearchRunStage(ctx context.Context, kind RunKind, stage RunStage, ro
 	}
 
 	msg := fmt.Sprintf(
-		"filesearch run stage: kind=%s stage=%s root=%s root_path=%s root_index=%d/%d job=%s job_kind=%s scope=%s progress=%d/%d",
+		"filesearch run stage: kind=%s stage=%s rootKind=%s root_index=%d/%d job_kind=%s scope=%s progress=%d/%d",
 		kind,
 		stage,
-		root.ID,
-		summarizeLogPath(root.Path),
+		diagnostic.PathKind(root.Path),
 		rootIndex,
 		rootTotal,
-		strings.TrimSpace(job.JobID),
 		job.Kind,
-		summarizeLogPath(job.ScopePath),
+		diagnostic.PathKind(job.ScopePath),
 		current,
 		total,
 	)
@@ -192,14 +160,12 @@ func logFilesearchJobPhase(ctx context.Context, root RootRecord, job Job, phase 
 	}
 
 	msg := fmt.Sprintf(
-		"filesearch job phase: phase=%s elapsed=%dms root=%s root_path=%s job=%s job_kind=%s scope=%s units=%d",
+		"filesearch job phase: phase=%s elapsed=%dms rootKind=%s job_kind=%s scope=%s units=%d",
 		strings.TrimSpace(phase),
 		elapsedMs,
-		root.ID,
-		summarizeLogPath(root.Path),
-		strings.TrimSpace(job.JobID),
+		diagnostic.PathKind(root.Path),
 		job.Kind,
-		summarizeLogPath(job.ScopePath),
+		diagnostic.PathKind(job.ScopePath),
 		job.PlannedTotalUnits,
 	)
 	if elapsedMs >= slowFilesearchJobPhaseThresholdMs {
@@ -218,7 +184,7 @@ func logFilesearchIndexPhase(ctx context.Context, operation string, detail strin
 	parts := []string{
 		"filesearch index phase:",
 		fmt.Sprintf("operation=%s", strings.TrimSpace(operation)),
-		fmt.Sprintf("detail=%s", summarizeLogPath(detail)),
+		fmt.Sprintf("detail=%s", detail),
 		fmt.Sprintf("elapsed=%dms", elapsedMs),
 	}
 	keys := make([]string, 0, len(fields))
@@ -240,7 +206,7 @@ func logFilesearchScanDiagnostic(ctx context.Context, operation string, scope st
 	msg := fmt.Sprintf(
 		"filesearch scan diagnostic: operation=%s scope=%s elapsed=%dms work_count=%d",
 		strings.TrimSpace(operation),
-		summarizeLogPath(scope),
+		diagnostic.PathKind(scope),
 		elapsedMs,
 		workCount,
 	)
@@ -265,7 +231,7 @@ func logFilesearchUnreadableSummary(ctx context.Context, scope string, count int
 	// repeated permission-denied warnings for every protected child directory.
 	msg := fmt.Sprintf(
 		"filesearch unreadable traversal summary: scope=%s count=%d examples=%s",
-		summarizeLogPath(scope),
+		diagnostic.PathKind(scope),
 		count,
 		strings.Join(examples, " || "),
 	)
@@ -282,7 +248,7 @@ func formatColumnIndexTopRoots(stage string, snapshot columnIndexSnapshot) strin
 	}
 	visible := make([]string, 0, min(len(snapshot.TopRoots), maxLoggedRoots))
 	for _, root := range snapshot.TopRoots[:min(len(snapshot.TopRoots), maxLoggedRoots)] {
-		visible = append(visible, fmt.Sprintf("%s(docs=%d,disk_bytes=%d)", summarizeLogPath(root.Path), root.Docs, root.DiskBytes))
+		visible = append(visible, fmt.Sprintf("%s(docs=%d,disk_bytes=%d)", diagnostic.PathKind(root.Path), root.Docs, root.DiskBytes))
 	}
 	return fmt.Sprintf("filesearch column snapshot roots: stage=%s top_roots=[%s]", strings.TrimSpace(stage), strings.Join(visible, ", "))
 }

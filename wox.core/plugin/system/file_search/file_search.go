@@ -18,13 +18,12 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/plugin/system/file_search/indexpolicy"
-	notesplugin "wox/plugin/system/notes"
-	shellplugin "wox/plugin/system/shell"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/filesearch"
 	"wox/util/filesearchservice"
 	filesearchservicemgr "wox/util/filesearchservice/manager"
@@ -167,7 +166,7 @@ func (c *FileSearchPlugin) CheckAfterWake(ctx context.Context) {
 func (c *FileSearchPlugin) ReleasePreparedSearchText() {
 	if c.engine != nil {
 		if err := c.engine.ReleaseIdleMemory(); err != nil {
-			util.GetLogger().Warn(context.Background(), "filesearch idle memory release: "+err.Error())
+			util.GetLogger().Warn(context.Background(), "filesearch idle memory release: "+diagnostic.ErrorKind(err))
 		}
 	}
 }
@@ -387,7 +386,7 @@ func (c *FileSearchPlugin) Init(ctx context.Context, initParams plugin.InitParam
 		SkipNameIndex: serviceRunning && !c.isContentSearchEnabled(ctx),
 	})
 	if initErr != nil {
-		c.api.Log(ctx, plugin.LogLevelError, initErr.Error())
+		c.api.Log(ctx, plugin.LogLevelError, "file search initialization failed: "+diagnostic.ErrorKind(initErr))
 		return
 	}
 	c.engine = engine
@@ -491,7 +490,7 @@ func (c *FileSearchPlugin) Init(ctx context.Context, initParams plugin.InitParam
 			}
 			util.GetLogger().Info(ctx, fmt.Sprintf("updating file index service from %s to %s", status.InstalledVersion, status.EmbeddedVersion))
 			if err := filesearchservicemgr.Execute(ctx, "update"); err != nil {
-				util.GetLogger().Warn(ctx, "failed to update file index service automatically: "+err.Error())
+				util.GetLogger().Warn(ctx, "failed to update file index service automatically: "+diagnostic.ErrorKind(err))
 				return
 			}
 			c.serviceSyncMu.Lock()
@@ -500,7 +499,7 @@ func (c *FileSearchPlugin) Init(ctx context.Context, initParams plugin.InitParam
 			c.stopContentCrawlWork()
 			defer c.requestContentCrawl(ctx, generation)
 			if err := c.engine.RefreshNativeNameIndex(ctx); err != nil {
-				util.GetLogger().Warn(ctx, "updated file index service could not start its source: "+err.Error())
+				util.GetLogger().Warn(ctx, "updated file index service could not start its source: "+diagnostic.ErrorKind(err))
 				return
 			}
 			if !c.isContentSearchEnabled(ctx) {
@@ -520,7 +519,7 @@ func (c *FileSearchPlugin) Init(ctx context.Context, initParams plugin.InitParam
 		generation := c.nextContentSearchGeneration()
 		c.requestContentCrawl(ctx, generation)
 	} else if err := c.engine.ResetContentIndex(ctx); err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove disabled content search database: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove disabled content search database: %s", diagnostic.ErrorKind(err)))
 	}
 
 	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, value string) {
@@ -559,7 +558,7 @@ func (c *FileSearchPlugin) Init(ctx context.Context, initParams plugin.InitParam
 				c.nextContentSearchGeneration()
 				c.stopContentCrawlWork()
 				if err := c.engine.ResetContentIndex(callbackCtx); err != nil {
-					c.api.Log(callbackCtx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove content search database: %s", err.Error()))
+					c.api.Log(callbackCtx, plugin.LogLevelWarning, fmt.Sprintf("failed to remove content search database: %s", diagnostic.ErrorKind(err)))
 				}
 				c.clearContentToolbarMsg(callbackCtx, 0)
 				c.syncUserRoots(callbackCtx)
@@ -618,7 +617,7 @@ func (c *FileSearchPlugin) HandleSettingAction(ctx context.Context, actionID str
 		defer c.requestContentCrawl(backgroundCtx, generation)
 		// Reconcile current state instead of replaying a stale start/uninstall action.
 		if err := c.engine.RefreshNativeNameIndex(backgroundCtx); err != nil {
-			util.GetLogger().Warn(backgroundCtx, "file search native source refresh failed: "+err.Error())
+			util.GetLogger().Warn(backgroundCtx, "file search native source refresh failed: "+diagnostic.ErrorKind(err))
 			c.engine.EnableLocalNameIndex(backgroundCtx)
 			c.syncUserRoots(backgroundCtx)
 			return
@@ -830,7 +829,7 @@ func (c *FileSearchPlugin) startPendingContentCrawl(ctx context.Context) {
 	util.Go(runningCtx, "content crawl completion", func() {
 		err := <-done
 		if err != nil && !errors.Is(err, context.Canceled) && c.isContentSearchCurrent(runningCtx, generation) {
-			c.api.Log(runningCtx, plugin.LogLevelError, "Content index failed: "+err.Error())
+			c.api.Log(runningCtx, plugin.LogLevelError, "Content index failed: "+diagnostic.ErrorKind(err))
 			status := filesearch.StatusSnapshot{ErrorRootCount: 1, LastError: err.Error()}
 			c.showContentToolbarMsg(runningCtx, plugin.ToolbarMsg{
 				Id: contentSearchToolbarMsgID, Title: c.api.GetTranslation(runningCtx, "plugin_file_content_index_failed"), Icon: icons.Get(icons.ActionError),
@@ -955,7 +954,7 @@ func (c *FileSearchPlugin) onFileSearchPolicyChanged(ctx context.Context) {
 	generation := c.nextContentSearchGeneration()
 	c.stopContentCrawlWork()
 	if err := c.engine.ResetContentIndex(ctx); err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to reset content search database after file search policy change: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to reset content search database after file search policy change: %s", diagnostic.ErrorKind(err)))
 	}
 	c.requestContentCrawl(ctx, generation)
 }
@@ -969,7 +968,7 @@ func (c *FileSearchPlugin) onContentPolicyChanged(ctx context.Context) {
 	generation := c.nextContentSearchGeneration()
 	c.stopContentCrawlWork()
 	if err := c.engine.ResetContentIndex(ctx); err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to reset content search database after content policy change: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to reset content search database after content policy change: %s", diagnostic.ErrorKind(err)))
 	}
 	c.requestContentCrawl(ctx, generation)
 }
@@ -1076,8 +1075,8 @@ func (c *FileSearchPlugin) Query(ctx context.Context, query plugin.Query) plugin
 	}
 	diagnostics.searchElapsedMs = util.GetSystemTimestamp() - searchStartedAt
 	if err != nil {
-		c.logQueryDiagnostics(ctx, query.Search, diagnostics, 0, util.GetSystemTimestamp()-queryStartedAt)
-		c.api.Log(ctx, plugin.LogLevelError, err.Error())
+		c.logQueryDiagnostics(ctx, query.Id, diagnostics, 0, util.GetSystemTimestamp()-queryStartedAt)
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("file search failed: %T", err))
 		c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 		return plugin.QueryResponse{}
 	}
@@ -1087,7 +1086,7 @@ func (c *FileSearchPlugin) Query(ctx context.Context, query plugin.Query) plugin
 	}
 	results = refineFileSearchResults(results, selectedType, resultLimit)
 	queryResults := c.materializeFileSearchResults(ctx, query, results, false, &diagnostics)
-	c.logQueryDiagnostics(ctx, query.Search, diagnostics, len(queryResults), util.GetSystemTimestamp()-queryStartedAt)
+	c.logQueryDiagnostics(ctx, query.Id, diagnostics, len(queryResults), util.GetSystemTimestamp()-queryStartedAt)
 
 	response := plugin.NewQueryResponse(queryResults)
 	response.Refinements = c.buildFileSearchRefinements(ctx)
@@ -1117,7 +1116,7 @@ func (c *FileSearchPlugin) queryRecentFiles(ctx context.Context, query plugin.Qu
 	if !cacheHit {
 		items, err := listRecentFilesFn(ctx, recentfiles.ListOption{Limit: fileSearchRecentCandidateLimit})
 		if err != nil {
-			c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("recent files lookup failed: %s", err.Error()))
+			c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("recent files lookup failed: %s", diagnostic.ErrorKind(err)))
 			items = nil
 		}
 		osCount = len(items)
@@ -1137,7 +1136,7 @@ func (c *FileSearchPlugin) queryRecentFiles(ctx context.Context, query plugin.Qu
 				return statErr == nil
 			})
 			if err != nil {
-				c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("recent modified fallback failed: %s", err.Error()))
+				c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("recent modified fallback failed: %s", diagnostic.ErrorKind(err)))
 			}
 		} else if !fallback && err == nil && len(items) > 0 {
 			c.recentCacheMu.Lock()
@@ -1156,7 +1155,7 @@ func (c *FileSearchPlugin) queryRecentFiles(ctx context.Context, query plugin.Qu
 		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("recent files: source=index_modified visible=%d", len(queryResults)))
 	}
 	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("recent files: os=%d visible=%d", osCount, len(queryResults)))
-	c.logQueryDiagnostics(ctx, "recent", diagnostics, len(queryResults), util.GetSystemTimestamp()-queryStartedAt)
+	c.logQueryDiagnostics(ctx, query.Id, diagnostics, len(queryResults), util.GetSystemTimestamp()-queryStartedAt)
 
 	response := plugin.NewQueryResponse(queryResults)
 	response.Refinements = c.buildFileSearchRefinements(ctx)
@@ -1225,6 +1224,7 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 
 		group, groupScore := fileSearchResultGroup(query)
 		queryResult := plugin.QueryResult{
+			Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(item.Path, item.Name, item.IsDir)},
 			Title:       item.Name,
 			SubTitle:    item.Path,
 			Icon:        icon,
@@ -1357,7 +1357,7 @@ func (c *FileSearchPlugin) getConfiguredGlobalResultLimit(ctx context.Context) i
 	}
 	limit, err := strconv.Atoi(raw)
 	if err != nil || limit <= 0 {
-		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search global result limit, using default: "+raw)
+		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search global result limit, using default")
 		return fileSearchGlobalResultLimit
 	}
 	if limit > fileSearchResultLimit {
@@ -1374,7 +1374,7 @@ func (c *FileSearchPlugin) queryContentSearchResults(ctx context.Context, queryT
 
 	contentHits, err := c.engine.SearchContent(ctx, queryText, limit)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("content search failed for query %q: %s", queryText, err.Error()))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("content search failed: %T", err))
 		return nil
 	}
 
@@ -1455,12 +1455,12 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 			Icon: icons.Get(icons.ActionPreview),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := shell.Open(item.Path); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open file search result: path=%s err=%s", item.Path, err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open file search result: pathKind=%s err=%s", diagnostic.PathKind(item.Path), diagnostic.ErrorKind(err)))
 					c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(c.api.GetTranslation(ctx, "plugin_app_open_failed_description"), err.Error())})
 					return
 				}
 				if recordErr := recentfiles.RecordAccess(ctx, item.Path); recordErr != nil {
-					c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("failed to record recent file access: path=%s err=%s", item.Path, recordErr.Error()))
+					c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("failed to record recent file access: pathKind=%s err=%s", diagnostic.PathKind(item.Path), diagnostic.ErrorKind(recordErr)))
 				} else {
 					c.invalidateRecentFilesCache()
 				}
@@ -1489,7 +1489,7 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 			Icon: icons.Get(icons.ActionOpenContainingFolder),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := shell.OpenFileInFolder(item.Path); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to reveal file search result: path=%s err=%s", item.Path, err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to reveal file search result: pathKind=%s err=%s", diagnostic.PathKind(item.Path), diagnostic.ErrorKind(err)))
 					c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(c.api.GetTranslation(ctx, "plugin_app_open_failed_description"), err.Error())})
 				}
 			},
@@ -1497,8 +1497,6 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 		})
 	}
 	actions = append(actions, c.buildCopyPathAction(item.Path), c.buildCopyNameAction(item))
-	actions = append(actions, c.buildExecuteCommandAtLocationAction(item))
-	actions = append(actions, notesplugin.CreateNoteAction(c.api, "", "", item.Path))
 
 	actions = append(actions, plugin.QueryResultAction{
 		Name: "i18n:plugin_clipboard_delete",
@@ -1506,7 +1504,7 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			err := trash.MoveToTrash(item.Path)
 			if err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, err.Error())
+				c.api.Log(ctx, plugin.LogLevelError, "move file to trash failed: "+diagnostic.ErrorKind(err))
 				c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 				return
 			}
@@ -1521,10 +1519,10 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 			Name: "i18n:plugin_file_show_context_menu",
 			Icon: icons.Get(icons.ActionContextMenu),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				c.api.Log(ctx, plugin.LogLevelInfo, "Showing context menu for: "+item.Path)
+				c.api.Log(ctx, plugin.LogLevelInfo, "showing file context menu")
 				err := nativecontextmenu.ShowContextMenu(item.Path)
 				if err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, err.Error())
+					c.api.Log(ctx, plugin.LogLevelError, "open file context menu failed: "+diagnostic.ErrorKind(err))
 					c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 				}
 			},
@@ -1626,11 +1624,6 @@ func fileSearchCopyName(item filesearch.SearchResult) string {
 	return name
 }
 
-// buildExecuteCommandAtLocationAction hands the selected filesystem location to Shell without exposing it in the visible query.
-func (c *FileSearchPlugin) buildExecuteCommandAtLocationAction(item filesearch.SearchResult) plugin.QueryResultAction {
-	return shellplugin.OpenAtDirectoryAction(c.api, item.Path, item.IsDir)
-}
-
 func (c *FileSearchPlugin) buildIndexFilesAction() plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Name:                   "i18n:plugin_file_index_files",
@@ -1668,7 +1661,7 @@ func (c *FileSearchPlugin) rebuildContentIndex(ctx context.Context) {
 			return
 		}
 		if err := c.engine.ResetContentIndex(rebuildCtx); err != nil {
-			c.api.Log(rebuildCtx, plugin.LogLevelError, "Failed to reset content search index: "+err.Error())
+			c.api.Log(rebuildCtx, plugin.LogLevelError, "Failed to reset content search index: "+diagnostic.ErrorKind(err))
 			c.api.ShowToastMsg(rebuildCtx, plugin.ShowToastMsgOption{Message: "i18n:plugin_file_rebuild_content_index_failed"})
 			return
 		}
@@ -1701,7 +1694,7 @@ func (c *FileSearchPlugin) indexFilesFromScratch(ctx context.Context) {
 		// a fresh filesearch.db. contentsearch.db is recreated lazily only if the
 		// content crawl restarts below.
 		if err := c.engine.RebuildIndex(rebuildCtx); err != nil {
-			c.api.Log(rebuildCtx, plugin.LogLevelError, "Failed to reset file search index: "+err.Error())
+			c.api.Log(rebuildCtx, plugin.LogLevelError, "Failed to reset file search index: "+diagnostic.ErrorKind(err))
 			c.api.ShowToastMsg(rebuildCtx, plugin.ShowToastMsgOption{Message: "i18n:plugin_file_index_files_failed"})
 			c.syncToolbarMsgWithStatus(rebuildCtx, filesearch.StatusSnapshot{ErrorRootCount: 1, LastError: err.Error()}, false)
 			return
@@ -1866,7 +1859,7 @@ func (c *FileSearchPlugin) syncUserRoots(ctx context.Context) {
 	effectiveRoots := c.getEngineRootPaths(ctx)
 	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Syncing file search roots: %d roots", len(effectiveRoots)))
 	if err := c.engine.SyncUserRoots(ctx, effectiveRoots); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, "Failed to sync file search roots: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelError, "Failed to sync file search roots: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -1922,7 +1915,7 @@ func (c *FileSearchPlugin) parseConfiguredRootPaths(ctx context.Context, key str
 
 	paths, err := parseFileSearchRootSettingJSON(raw)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Failed to parse %s setting: %s", key, err.Error()))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Failed to parse %s setting: %s", key, diagnostic.ErrorKind(err)))
 		if fallbackToFilenameRoots {
 			return c.getConfiguredRootPaths(ctx)
 		}
@@ -1988,7 +1981,7 @@ func (c *FileSearchPlugin) getConfiguredIgnorePatternValues(ctx context.Context)
 
 	var patterns []fileIgnorePatternSetting
 	if err := json.Unmarshal([]byte(raw), &patterns); err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search ignore patterns setting: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search ignore patterns setting: "+diagnostic.ErrorKind(err))
 		return appendRequiredFileSearchIgnorePatterns(defaultFileSearchIgnorePatterns)
 	}
 
@@ -2033,7 +2026,7 @@ func (c *FileSearchPlugin) getConfiguredSkipHiddenFiles(ctx context.Context) boo
 
 	enabled, err := strconv.ParseBool(raw)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search skip hidden files setting: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search skip hidden files setting: "+diagnostic.ErrorKind(err))
 		return true
 	}
 	return enabled
@@ -2047,7 +2040,7 @@ func (c *FileSearchPlugin) getConfiguredShowPreview(ctx context.Context) bool {
 
 	enabled, err := strconv.ParseBool(raw)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search show preview setting: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to parse file search show preview setting: "+diagnostic.ErrorKind(err))
 		return true
 	}
 	return enabled
@@ -2144,7 +2137,7 @@ func (c *FileSearchPlugin) syncToolbarMsg(ctx context.Context, includeReady bool
 
 	status, err := c.engine.GetStatus(ctx)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to load file search status: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelWarning, "Failed to load file search status: "+diagnostic.ErrorKind(err))
 		return
 	}
 
@@ -2582,10 +2575,10 @@ func buildToolbarMsgSignature(msg plugin.ToolbarMsg) string {
 	}, ":::")
 }
 
-func (c *FileSearchPlugin) logQueryDiagnostics(ctx context.Context, rawQuery string, diagnostics fileSearchQueryDiagnostics, resultCount int, totalElapsedMs int64) {
+func (c *FileSearchPlugin) logQueryDiagnostics(ctx context.Context, queryID string, diagnostics fileSearchQueryDiagnostics, resultCount int, totalElapsedMs int64) {
 	msg := fmt.Sprintf(
-		"file_search query diagnostics: query=%q total=%dms toolbar=%dms search=%dms build=%dms stat=%dms stat_calls=%d stat_miss=%d results=%d dirs=%d thumbnails=%d",
-		rawQuery,
+		"file_search query diagnostics: id=%s total=%dms toolbar=%dms search=%dms build=%dms stat=%dms stat_calls=%d stat_miss=%d results=%d dirs=%d thumbnails=%d",
+		queryID,
 		totalElapsedMs,
 		diagnostics.toolbarElapsedMs,
 		diagnostics.searchElapsedMs,
@@ -2866,7 +2859,7 @@ func (c *FileSearchPlugin) toolbarMsgActions(ctx context.Context, status filesea
 			ContextData: common.ContextData{"details": details},
 			Action: func(ctx context.Context, actionContext plugin.ToolbarMsgActionContext) {
 				if err := clipboard.WriteText(actionContext.ContextData["details"]); err != nil {
-					util.GetLogger().Error(ctx, "copy file index error: "+err.Error())
+					util.GetLogger().Error(ctx, "copy file index error: "+diagnostic.ErrorKind(err))
 					c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:ui_toolbar_copy_failed"})
 				}
 			},

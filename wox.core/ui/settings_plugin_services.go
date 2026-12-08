@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"wox/common"
@@ -149,6 +150,17 @@ func (s *CoreServices) UpdatePluginSettings(ctx context.Context, sessionID strin
 			}
 			if err != nil {
 				return &contract.PluginSettingUpdateError{Key: key, Err: err}
+			}
+		case "AllowActionInjection":
+			allow, err := strconv.ParseBool(value)
+			if err == nil {
+				err = instance.Setting.AllowActionInjection.Set(allow)
+			}
+			if err != nil {
+				return &contract.PluginSettingUpdateError{Key: key, Err: err}
+			}
+			if launcher := plugin.GetPluginManager().GetUI(); launcher != nil {
+				launcher.RefreshQuery(ctx, common.RefreshQueryOptions{PreserveSelectedIndex: true})
 			}
 		case "TriggerKeywords":
 			keywords := strings.Split(value, ",")

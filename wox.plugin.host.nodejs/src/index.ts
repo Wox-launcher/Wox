@@ -18,11 +18,11 @@ const port = process.argv[2]
 const woxPid = process.argv[4]
 const hostId = `node-${crypto.randomUUID()}`
 
-process.on("uncaughtException", function (error) {
-  logger.error(NewTraceContext(), `nodejs uncaughtException: ${error.message}, stack: ${error.stack}`)
+process.on("uncaughtException", function () {
+  logger.error(NewTraceContext(), "nodejs uncaughtException")
 })
-process.on("unhandledRejection", function (reason, error) {
-  logger.error(NewTraceContext(), `nodejs unhandledRejection: ${reason}, error: ${error}`)
+process.on("unhandledRejection", function () {
+  logger.error(NewTraceContext(), "nodejs unhandledRejection")
 })
 
 const startupContext = NewTraceContext()
@@ -69,14 +69,14 @@ wss.on("connection", function connection(ws) {
     if (closeCurrentConnection(ws)) {
       logger.updateWebSocket(undefined)
     }
-    logger.error(NewTraceContext(), `[${hostId}] connection error: ${error.message}`)
+    logger.error(NewTraceContext(), `[${hostId}] connection error`)
   })
 
-  ws.on("close", function close(code, reason) {
+  ws.on("close", function close(code) {
     if (closeCurrentConnection(ws)) {
       logger.updateWebSocket(undefined)
     }
-    logger.info(NewTraceContext(), `[${hostId}] connection closed, code: ${code}, reason: ${reason}`)
+    logger.info(NewTraceContext(), `[${hostId}] connection closed, code: ${code}`)
   })
 
   ws.on("ping", function ping() {
@@ -90,7 +90,7 @@ wss.on("connection", function connection(ws) {
       try {
         envelope = JSON.parse(msg)
       } catch (e) {
-        logger.error(NewTraceContext(), `error parsing json: ${e}, data: ${msg}`)
+        logger.error(NewTraceContext(), "invalid JSON in host message")
         return
       }
 
@@ -100,17 +100,17 @@ wss.on("connection", function connection(ws) {
       } else if (envelope?.Type === PluginJsonRpcTypeRequest) {
         handleRequest(envelope as PluginJsonRpcRequest)
       } else {
-        logger.error(NewTraceContext(), `unknown message type: ${msg}`)
+        logger.error(NewTraceContext(), "unknown host message type")
       }
     } catch (e) {
-      logger.error(NewTraceContext(), `receive and handle msg error: ${msg}, err: ${e}`)
+      logger.error(NewTraceContext(), "host message handling failed")
     }
   })
 
   function handleRequest(jsonRpcRequest: PluginJsonRpcRequest) {
     const ctx = NewContextWithValue(TraceIdKey, jsonRpcRequest.TraceId)
 
-    logger.debug(ctx, `receive request from wox, plugin:${jsonRpcRequest.PluginName}, method: ${jsonRpcRequest.Method}`)
+    logger.debug(ctx, `receive request from wox, method: ${jsonRpcRequest.Method}`)
 
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore
@@ -123,10 +123,10 @@ wss.on("connection", function connection(ws) {
           Type: PluginJsonRpcTypeResponse,
           Result: result
         }
-        //logger.info(`[${jsonRpcRequest.PluginName}] handle request successfully: ${JSON.stringify(response)}, ${ws.readyState}`)
+        //logger.info(`handle request successfully: ${JSON.stringify(response)}, ${ws.readyState}`)
         ws.send(JSON.stringify(response), (error?: Error) => {
           if (error) {
-            logger.error(ctx, `[${jsonRpcRequest.PluginName}] send response failed: ${error.message}`)
+            logger.error(ctx, `send response failed`)
           }
         })
       })
@@ -138,10 +138,10 @@ wss.on("connection", function connection(ws) {
           Type: PluginJsonRpcTypeResponse,
           Error: error.message
         }
-        logger.error(ctx, `[${jsonRpcRequest.PluginName}] handle request failed: ${error.message}, stack: ${error.stack}`)
+        logger.error(ctx, `handle request failed`)
         ws.send(JSON.stringify(response), (error?: Error) => {
           if (error) {
-            logger.error(ctx, `[${jsonRpcRequest.PluginName}] send response failed: ${error.message}, stack: ${error.stack}`)
+            logger.error(ctx, `send response failed`)
           }
         })
       })

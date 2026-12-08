@@ -406,7 +406,7 @@ func themeDetail(props ThemeSettingsProps, width, height float32) woxwidget.Widg
 		woxwidget.Container{Width: innerWidth, Height: 40, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			woxwidget.Expanded{Child: woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
 				return woxwidget.Clip{Width: size.Width, Height: 40, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-					woxwidget.Text{Value: theme.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(20)}, Color: props.Theme.InputText},
+					woxwidget.Flexible{Child: woxwidget.TextBlock{Value: theme.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(20)}, Color: props.Theme.InputText, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true}},
 					woxwidget.Text{Value: theme.Version, Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary},
 				}}}
 			}}},

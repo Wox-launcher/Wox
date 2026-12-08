@@ -23,8 +23,8 @@ func Run(name string, arg ...string) (*exec.Cmd, error) {
 
 func RunWithEnv(name string, envs []string, arg ...string) (*exec.Cmd, error) {
 	cmd := BuildCommand(name, envs, arg...)
-	cmd.Stdout = util.GetLogger().GetWriter()
-	cmd.Stderr = util.GetLogger().GetWriter()
+	cmd.Stdout = util.GetLogger().ExternalOutputWriter()
+	cmd.Stderr = util.GetLogger().ExternalOutputWriter()
 	cmd.Dir = getWorkingDirectory(name)
 	cmdErr := cmd.Start()
 	if cmdErr != nil {

@@ -12,6 +12,7 @@ import (
 	"wox/plugin"
 	"wox/plugin/system/file_search/indexpolicy"
 	"wox/plugin/thirdparty/migrate"
+	"wox/util/markdowndoc"
 )
 
 func TestMapGlobalHotkey(t *testing.T) {
@@ -137,12 +138,7 @@ func TestMapSnippetBodies(t *testing.T) {
 	if edited.snippets[0].status != statusConflict {
 		t.Fatalf("edited = %+v", edited.snippets[0])
 	}
-	legacy := buildMapped(payload, woxSnapshot{Notes: []noteRow{{
-		Title: "Address", Body: snippetBody("hello", "addr", true), Fingerprint: first,
-	}}})
-	if !legacy.snippets[0].selectable {
-		t.Fatal("a previously imported note must not block a new snippet")
-	}
+
 }
 
 func TestConvertSnippetVariables(t *testing.T) {
@@ -219,26 +215,20 @@ func TestMapNotesKeepsStructureAndSkipsEmpty(t *testing.T) {
 		t.Fatalf("rich = %+v", rich)
 	}
 	blocks := rich.document.Blocks
-	if len(blocks) != 7 || blocks[0].Type != common.NoteBlockHeading1 || blocks[0].Text != "Plan" {
+	if len(blocks) != 7 || blocks[0].Type != markdowndoc.BlockHeading1 || blocks[0].Text != "Plan" {
 		t.Fatalf("blocks = %+v", blocks)
 	}
 	if blocks[1].Text != "See docs" || len(blocks[1].Spans) != 1 || !blocks[1].Spans[0].Bold || blocks[1].Spans[0].Link != "https://example.com" || blocks[1].Spans[0].Start != 4 {
 		t.Fatalf("inline = %+v", blocks[1])
 	}
-	if blocks[2].Type != common.NoteBlockBullet || blocks[3].Type != common.NoteBlockTask || !blocks[3].Checked || blocks[4].Type != common.NoteBlockQuote || blocks[5].Type != common.NoteBlockDivider || blocks[6].Type != common.NoteBlockHeading2 {
+	if blocks[2].Type != markdowndoc.BlockBullet || blocks[3].Type != markdowndoc.BlockTask || !blocks[3].Checked || blocks[4].Type != markdowndoc.BlockQuote || blocks[5].Type != markdowndoc.BlockDivider || blocks[6].Type != markdowndoc.BlockHeading2 {
 		t.Fatalf("structure = %+v", blocks)
 	}
 	if rich.body != "See docs\n• one\n☑ done\n> quoted\n────────\nNext" {
 		t.Fatalf("body = %q", rich.body)
 	}
-	if mapped.notes[1].title != "only a preview" || mapped.notes[1].document.Blocks[0].Type != common.NoteBlockParagraph {
+	if mapped.notes[1].title != "only a preview" || mapped.notes[1].document.Blocks[0].Type != markdowndoc.BlockParagraph {
 		t.Fatalf("preview = %+v", mapped.notes[1])
-	}
-	again := buildMapped(payload, woxSnapshot{Notes: []noteRow{{
-		Fingerprint: noteFingerprint(rich.sourceID, rich.title, rich.body), Body: rich.body,
-	}}})
-	if again.notes[0].selectable || again.notes[0].status != statusExists {
-		t.Fatalf("repeat = %+v", again.notes[0])
 	}
 	imported := importSelected(mapped, []string{rich.id})
 	if len(imported.Notes) != 1 || imported.Notes[0].Document.Blocks[2].Text != "one" {

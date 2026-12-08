@@ -15,6 +15,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // buildPluginSettingsPage maps plugin state into the shared catalog and detail views.
@@ -330,7 +331,7 @@ func (c *pluginSettingsController) openPluginSettingLink(target string) {
 		return
 	}
 	if err := window.OpenExternalURL(target); err != nil {
-		util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("open plugin setting link: %v", err))
+		util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("open plugin setting link failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 

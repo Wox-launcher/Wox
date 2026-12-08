@@ -18,7 +18,10 @@ import (
 // BuildProps carries everything a View needs from the embedding feature. woxview never reads
 // global theme or window state, so the same tree can render in windows, settings, or previews.
 type BuildProps struct {
-	Width float32
+	Caption *WindowCaption
+	// DataFolder is supplied by plugin windows for explicitly enabled editor attachments.
+	DataFolder string
+	Width      float32
 	// Height <= 0 lets the content choose its natural height (for example inside an outer scroll).
 	Height float32
 	Theme  component.ControlTheme
@@ -60,6 +63,8 @@ func (e Event) CoalescingKey() string {
 // View retains one woxview surface: the current tree and decoded images. Widget-local state such
 // as text-field editing survives tree updates through node keys. It is confined to the UI thread.
 type View struct {
+	dragScope      widget.DragScope
+	editors        map[string]*markdownEditorState
 	tree           *Tree
 	theme          component.ControlTheme
 	images         imageCache
@@ -69,6 +74,7 @@ type View struct {
 	commands       []*pendingCommand
 	changes        map[string]*pendingTextChange
 	scheduleChange func(time.Duration, func()) func()
+	postUI         func(func())
 	frameContext   widget.StateContext
 	prefix         string
 	nodes          map[string]*nodeLifetime
@@ -87,8 +93,10 @@ func NewView() *View {
 		images:      imageCache{entries: map[imageCacheKey]*imageCacheEntry{}},
 		fieldValues: map[string]any{}, fieldStates: map[string]retainedField{},
 		scrolls: map[string]*widget.ScrollController{}, changes: map[string]*pendingTextChange{},
-		scheduleChange: scheduleTextChange, prefix: "woxview",
-		nodes: map[string]*nodeLifetime{}, captures: map[string]*exitCapture{}, exits: map[string]*exitingNode{},
+		scheduleChange: scheduleTextChange,
+		postUI:         func(fn func()) { _ = woxui.Post(fn) },
+		prefix:         "woxview",
+		nodes:          map[string]*nodeLifetime{}, captures: map[string]*exitCapture{}, exits: map[string]*exitingNode{},
 	}
 }
 
@@ -263,6 +271,9 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 func (b *builder) decorateNode(node *Node, id string, content widget.Widget) widget.Widget {
 	if p, ok := node.Props.(interface{ commonProps() CommonProps }); ok {
 		common := p.commonProps()
+		if common.DragType != "" || common.DropTarget != nil {
+			content = b.dragRegion(node, common, content)
+		}
 		if common.InputRegion {
 			content = widget.PaintOverlay{Child: content, Paint: func(list *woxui.DisplayList, bounds woxui.Rect) { list.AddInputRegion(bounds) }}
 		}
@@ -270,11 +281,12 @@ func (b *builder) decorateNode(node *Node, id string, content widget.Widget) wid
 			content = b.shortcuts(id, common.Shortcuts, b.isRoot, content)
 		}
 		content = b.interactions(id, common, content)
-		if len(common.ContextMenu) > 0 {
+		button, _ := node.Props.(*IconButtonProps)
+		if len(common.ContextMenu) > 0 && (button == nil || !button.MenuOnPress) {
 			content = b.contextMenu(id, common.ContextMenu, content)
 		}
 		if common.Tooltip != "" {
-			content = component.WoxTooltip(component.TooltipProps{Key: widget.Key(id + "/tooltip"), Message: b.translate(common.Tooltip), Theme: b.theme(), Child: content})
+			content = component.WoxTooltip(component.TooltipProps{Key: widget.Key(id + "/tooltip"), Message: b.translate(common.Tooltip), OnlyWhenTruncated: common.TooltipOnlyWhenTruncated, Theme: b.theme(), Child: content})
 		}
 	}
 	if node.Key != "" {
@@ -297,16 +309,21 @@ func nodeID(parent string, node *Node, index int) string {
 
 // emit returns a callback for handler, or nil when the producer did not register one.
 func (b *builder) emit(handler *Handler) func(args ...any) {
-	return b.eventEmitter(handler, false)
+	return b.eventEmitter(handler, false, false)
 }
 
 // emitChange marks value changes as replaceable while preserving discrete event ordering.
 func (b *builder) emitChange(handler *Handler) func(args ...any) {
-	return b.eventEmitter(handler, true)
+	return b.eventEmitter(handler, true, false)
+}
+
+// emitAction flushes pending debounced editor edits before dispatching a discrete user action.
+func (b *builder) emitAction(handler *Handler) func(args ...any) {
+	return b.eventEmitter(handler, false, true)
 }
 
 // eventEmitter binds the immutable handler and node metadata for one tree build.
-func (b *builder) eventEmitter(handler *Handler, coalescible bool) func(args ...any) {
+func (b *builder) eventEmitter(handler *Handler, coalescible, flushEditors bool) func(args ...any) {
 	if handler == nil || (b.props.OnEvent == nil && b.props.OnNodeEvent == nil) {
 		return nil
 	}
@@ -318,6 +335,9 @@ func (b *builder) eventEmitter(handler *Handler, coalescible bool) func(args ...
 		// reject its old callbacks even when another node still owns that ID.
 		if source == nil || owner == nil || !source.live || !owner.live || epoch != view.eventEpoch || !owner.handlers[id] {
 			return
+		}
+		if flushEditors {
+			view.FlushPendingEditorChanges()
 		}
 		if args == nil {
 			args = []any{}
@@ -335,8 +355,17 @@ func (b *builder) eventEmitter(handler *Handler, coalescible bool) func(args ...
 	}
 }
 
-// tap adapts emit to a no-argument tap callback.
+// tap adapts emitAction to a no-argument discrete user action callback.
 func (b *builder) tap(handler *Handler) func() {
+	emit := b.emitAction(handler)
+	if emit == nil {
+		return nil
+	}
+	return func() { emit() }
+}
+
+// notify adapts emit to a no-argument passive callback without flushing editors.
+func (b *builder) notify(handler *Handler) func() {
 	emit := b.emit(handler)
 	if emit == nil {
 		return nil

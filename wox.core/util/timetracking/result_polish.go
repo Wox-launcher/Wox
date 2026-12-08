@@ -6,7 +6,6 @@ import "context"
 type ResultIdentity struct {
 	Index int
 	Id    string
-	Title string
 }
 
 // MaxTiming keeps the slowest result for one timing dimension.
@@ -315,5 +314,4 @@ func addMaxFields(tracker *TimeTracker, prefix string, max MaxTiming, includeId 
 	if includeId {
 		tracker.SetRawString(prefix+"Id", max.Result.Id)
 	}
-	tracker.SetString(prefix+"Title", max.Result.Title)
 }

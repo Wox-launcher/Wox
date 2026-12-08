@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/util"
 )
@@ -112,7 +113,7 @@ func (c *ContentCrawler) Run(ctx context.Context) error {
 			})
 
 			if err := c.crawlRoot(ctx, root, rootIdx, rootTotal, existing, seenPaths, &counters, &lastReport); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("content crawl root %s failed: %v", root.Path, err))
+				util.GetLogger().Error(ctx, fmt.Sprintf("content crawl root %s failed: %s", diagnostic.PathKind(root.Path), diagnostic.ErrorKind(err)))
 				if firstErr == nil {
 					firstErr = err
 				}

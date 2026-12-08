@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
 	"wox/common"
+	"wox/util/diagnostic"
 
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
@@ -206,14 +206,14 @@ func (c *aiSettingsController) openAISkillPath(path string) {
 		err := c.services.OpenPath(ctx, c.sessionID, path)
 		cancel()
 		if err != nil {
-			log.Printf("open AI skill path: %v", err)
+			util.GetLogger().Warn(c.lifecycleCtx, "open AI skill path failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
 
 // newAISettingsForm maps the core settings arrays onto the shared portable table editor.
 func newAISettingsForm(data settingsData) formFieldsState {
-	installed := formTableColumnVisibleWhen{Key: "Name", Values: []string{"claude-cli", "codex-cli", "opencode-cli", "grok-cli"}}
+	installed := formTableColumnVisibleWhen{Key: "Name", Values: []string{"antigravity-cli", "claude-cli", "codex-cli", "opencode-cli", "grok-cli"}}
 	api := installed
 	api.Not = true
 	efforts := []formOption{{Label: "i18n:ui_ai_cli_effort_default", Value: ""}}

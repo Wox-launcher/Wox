@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"wox/util/ocr"
 	"wox/util/permission"
 )
 
@@ -18,6 +19,9 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+	if ocr.IsMacOSVisionOCRHelperProcess() {
+		os.Exit(ocr.RunMacOSVisionOCRHelper(os.Stdin, os.Stdout))
 	}
 	os.Exit(m.Run())
 }

@@ -73,7 +73,7 @@ func RelaunchLinuxFromDesktopEntry(ctx context.Context) error {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 		if err := cmd.Run(); err == nil {
-			GetLogger().Info(ctx, fmt.Sprintf("launched Linux desktop entry via: %s", strings.Join(command, " ")))
+			GetLogger().Info(ctx, fmt.Sprintf("launched Linux desktop entry via: %s", filepath.Base(command[0])))
 			return nil
 		} else {
 			launchErrors = append(launchErrors, fmt.Sprintf("%s: %s", strings.Join(command, " "), err.Error()))

@@ -7,6 +7,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/menus"
 
 	"github.com/samber/lo"
@@ -79,7 +80,7 @@ func (i *MenusPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		var err error
 		menuNames, err = menus.GetAppMenuTitles(query.Env.ActiveWindowPid)
 		if err != nil {
-			i.api.Log(ctx, plugin.LogLevelError, err.Error())
+			i.api.Log(ctx, plugin.LogLevelError, diagnostic.ErrorKind(err))
 			return plugin.QueryResponse{}
 		}
 		storeMenusCache(query.Env.ActiveWindowPid, menuNames)

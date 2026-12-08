@@ -113,7 +113,7 @@ func buildNumberField(b *builder, node *Node, id string) widget.Widget {
 	p.Disabled = p.Disabled || b.fieldsDisabled()
 	p.Label, p.Error, p.Placeholder = b.translate(p.Label), b.translate(p.Error), b.translate(p.Placeholder)
 	c := numberFieldConfig{props: p, id: id, theme: b.theme(), window: b.props.Window, view: b.view,
-		onChange: b.emitChange(p.OnChange), onSubmit: b.emit(p.OnSubmit), submitForm: b.formSubmit()}
+		onChange: b.emitChange(p.OnChange), onSubmit: b.emitAction(p.OnSubmit), submitForm: b.formSubmit()}
 	return p.Style.wrapControl(b.theme(), p.decorateField(p.Label, id, b.theme(), widget.Stateful{Key: widget.Key(id), Type: (*numberFieldState)(nil), Widget: c, CreateState: func() widget.State { return &numberFieldState{} }}))
 }
 

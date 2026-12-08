@@ -6,6 +6,7 @@ import (
 	"time"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/filesearch"
 )
 
@@ -58,7 +59,7 @@ func (c *FileSearchPlugin) syncIndexedFileCount(ctx context.Context, index fileS
 		available = err == nil && stats.Error == "" && stats.FileCount >= 0
 	}
 	if err != nil {
-		util.GetLogger().Warn(ctx, "Failed to load file search toolbar count: "+err.Error())
+		util.GetLogger().Warn(ctx, "Failed to load file search toolbar count: "+diagnostic.ErrorKind(err))
 	}
 	msg := plugin.ToolbarMsg{
 		Id: fileSearchToolbarMsgID, HideIcon: true, IsPersist: true,

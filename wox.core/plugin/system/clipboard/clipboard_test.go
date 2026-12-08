@@ -18,6 +18,7 @@ import (
 	"wox/common/icons"
 	"wox/database"
 	"wox/plugin"
+	"wox/plugin/plugintest"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/clipboard"
@@ -121,7 +122,7 @@ func TestBulkFilePreviewIsBounded(t *testing.T) {
 }
 
 type imagePasteFailureAPI struct {
-	plugin.API
+	plugintest.StubAPI
 	notification string
 	logs         []string
 }
@@ -209,6 +210,18 @@ func (a *imagePasteFailureAPI) GetSetting(context.Context, string) string { retu
 
 func (a *imagePasteFailureAPI) HideApp(context.Context) {}
 
+func (a *imagePasteFailureAPI) Paste(ctx context.Context, option plugin.PasteOption) plugin.PasteResult {
+	return (&plugin.APIImpl{}).Paste(ctx, option)
+}
+
+type imagePasteFailureUI struct{ common.UI }
+
+func (imagePasteFailureUI) GetActiveWindowSnapshot(context.Context) common.ActiveWindowSnapshot {
+	return common.ActiveWindowSnapshot{}
+}
+
+func (imagePasteFailureUI) HideApp(context.Context) {}
+
 func (a *imagePasteFailureAPI) GetTranslation(_ context.Context, key string) string {
 	return "translated:" + key
 }
@@ -223,10 +236,14 @@ func (a *imagePasteFailureAPI) Notify(_ context.Context, message string) {
 
 // TestImagePasteFailureUsesTranslatedNotification exercises the shared paste action's error display.
 func TestImagePasteFailureUsesTranslatedNotification(t *testing.T) {
+	manager := plugin.GetPluginManager()
+	previous := manager.GetUI()
+	manager.AttachUI(imagePasteFailureUI{})
+	t.Cleanup(func() { manager.AttachUI(previous) })
 	api := &imagePasteFailureAPI{}
 	c := &ClipboardPlugin{api: api, imageCache: util.NewHashMap[string, *ImageCacheEntry]()}
 	c.imageCache.Store("missing-image", &ImageCacheEntry{})
-	result := c.convertImageRecord(context.Background(), ClipboardRecord{ID: "missing-image"}, plugin.Query{
+	result := c.convertImageRecord(context.Background(), ClipboardRecord{ID: "missing-image", Type: string(clipboard.ClipboardTypeImage)}, plugin.Query{
 		Env: plugin.QueryEnv{ActiveWindowTitle: "Test window", ActiveWindowPid: 1234},
 	})
 	for _, action := range result.Actions {
@@ -1190,4 +1207,35 @@ func TestScheduleImagePostProcessCancelsCleanly(t *testing.T) {
 	c.scheduleImagePostProcess(ctx, clipboardImagePostProcess{releaseMemory: true})
 	cancel()
 	c.backgroundTasks.Wait()
+}
+
+// The history row keeps the fingerprint for deduplication; diagnostics retain only dimensions.
+func TestRepeatedClipboardImageLogsDimensions(t *testing.T) {
+	ctx := context.Background()
+	data := &clipboard.ImageData{Image: image.NewRGBA(image.Rect(0, 0, 31, 17))}
+	hash := clipboard.ImageHash(data.Image)
+	api := &clipboardFavoritesTestAPI{settings: map[string]string{isKeepImageHistorySettingKey: "true"}}
+	db := &trackingDB{recent: []ClipboardRecord{{ID: "previous", Type: string(clipboard.ClipboardTypeImage), ImageHash: &hash}}}
+	c := &ClipboardPlugin{api: api, db: db}
+	c.processClipboardData(ctx, data)
+	logged := strings.Join(api.logs, "\n")
+	if !strings.Contains(logged, "width=31 height=17") || !strings.Contains(logged, "duplicate clipboard content") || strings.Contains(logged, hash[:12]) || len(db.inserted) != 0 {
+		t.Fatal("expected dimensions and a duplicate event with no content fingerprint or additional row")
+	}
+}
+
+func TestClipboardTextRecordURLPayloads(t *testing.T) {
+	c := &ClipboardPlugin{api: &clipboardFavoritesTestAPI{}}
+	ctx := context.Background()
+	query := plugin.Query{}
+
+	urlResult := c.convertTextRecord(ctx, ClipboardRecord{ID: "u1", Type: string(clipboard.ClipboardTypeText), Content: "  https://example.com/path?a=1  "}, query)
+	if len(urlResult.Payloads) != 2 || urlResult.Payloads[0].Type != plugin.ResultPayloadURL || urlResult.Payloads[0].URL != "https://example.com/path?a=1" || urlResult.Payloads[1].Type != plugin.ResultPayloadText {
+		t.Fatalf("url record payloads = %#v, want [url, text]", urlResult.Payloads)
+	}
+
+	sentenceResult := c.convertTextRecord(ctx, ClipboardRecord{ID: "s1", Type: string(clipboard.ClipboardTypeText), Content: "https://example.com hello world"}, query)
+	if len(sentenceResult.Payloads) != 1 || sentenceResult.Payloads[0].Type != plugin.ResultPayloadText {
+		t.Fatalf("multi-word sentence payloads = %#v, want only [text]", sentenceResult.Payloads)
+	}
 }

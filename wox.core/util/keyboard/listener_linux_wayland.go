@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -175,9 +176,7 @@ func registerGlobalHotkeysLinuxWayland(specs []GlobalHotkeySpec) (HotkeyRegistra
 		shortcutIDs = append(shortcutIDs, shortcutID)
 		triggerDescription, _ := portalResponseShortcutTriggerDescription(bindResults, shortcutID)
 		preferredTrigger := preferredTriggers[shortcutID]
-		util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf(
-			"[hotkey] wayland portal registered: session=%s shortcut=%s trigger=%s trigger_description=%s",
-			sessionPath, shortcutID, preferredTrigger, triggerDescription))
+		util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("[hotkey] wayland portal registered: session=%s shortcut=%s trigger=%s trigger_description=%s", diagnostic.PathKind(string(sessionPath)), shortcutID, preferredTrigger, triggerDescription))
 	}
 
 	return &waylandHotkeySessionRegistration{
@@ -336,14 +335,11 @@ func processWaylandPortalSignals(signals <-chan *dbus.Signal) {
 		registration := sessionRegistrations[shortcutID]
 		waylandPortalMu.Unlock()
 		if registration == nil || registration.callback == nil {
-			util.GetLogger().Debug(util.NewTraceContext(), fmt.Sprintf(
-				"[hotkey] wayland portal activation ignored: session=%s shortcut=%s registered=%t",
-				sessionPath, shortcutID, registration != nil))
+			util.GetLogger().Debug(util.NewTraceContext(), fmt.Sprintf("[hotkey] wayland portal activation ignored: session=%s shortcut=%s registered=%t", diagnostic.PathKind(string(sessionPath)), shortcutID, registration != nil))
 			continue
 		}
 
-		util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf(
-			"[hotkey] wayland portal activated: session=%s shortcut=%s", sessionPath, shortcutID))
+		util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("[hotkey] wayland portal activated: session=%s shortcut=%s", diagnostic.PathKind(string(sessionPath)), shortcutID))
 		util.Go(util.NewTraceContext(), "wayland global hotkey callback", func() {
 			registration.callback()
 		})

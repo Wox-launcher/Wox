@@ -45,11 +45,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        ### Logs
-        Please upload the Wox log to help identify your bug.
-        Attach the log file in the **Description** editor area where GitHub shows:
-        `Paste, drop, or click to add files`
+        > **Security vulnerabilities:** Do not report security issues here. Use [GitHub Private Vulnerability Reporting](https://github.com/Wox-launcher/Wox/security/advisories/new) as described in [SECURITY.md](https://github.com/Wox-launcher/Wox/blob/master/SECURITY.md).
 
-        In Wox, type `feedback` to export diagnostics or open the current log.
-        For a clean reproduction, choose **Clear logs** first, reproduce the issue, then **Export diagnostics**.
-        Crash reports are listed under `feedback crash`.
+        ### Optional diagnostic summary
+        GitHub issues and attachments are public. Include the steps to reproduce the problem.
+        To add a summary, run `feedback` in Wox (or `feedback crash` for a specific crash) and choose the GitHub issue action.
+        Review the generated `wox-feedback-*.zip` and [DATA_AND_PRIVACY.md](https://github.com/Wox-launcher/Wox/blob/master/DATA_AND_PRIVACY.md) before attaching it. You can run `feedback` -> `Clear logs` to clear older local logs. Never attach raw logs or private `wox-crash-*.zip` packages (they can contain searches, file paths, plugin output, or process memory).

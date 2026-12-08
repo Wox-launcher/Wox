@@ -72,6 +72,66 @@
         }
       ]
     },
+    "DropRule": {
+      "additionalProperties": false,
+      "properties": {
+        "positions": {
+          "items": {
+            "enum": [
+              "before",
+              "inside",
+              "after"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "type": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "DropTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "accept": {
+          "items": {
+            "$ref": "#/$defs/DropRule"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "type": "array"
+        },
+        "horizontal": {
+          "type": "boolean"
+        },
+        "onDrop": {
+          "$ref": "#/$defs/Handler"
+        },
+        "onHoverInside": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "accept",
+        "onDrop"
+      ],
+      "type": "object"
+    },
     "Edges": {
       "anyOf": [
         {
@@ -813,6 +873,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -834,6 +904,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -972,6 +1055,9 @@
         },
         "tooltip": {
           "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
         },
         "transition": {
           "anyOf": [
@@ -1177,6 +1263,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -1198,6 +1294,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -1345,6 +1454,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -1393,6 +1505,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -1417,6 +1539,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -1577,6 +1712,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -1624,6 +1762,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -1648,6 +1796,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -1811,6 +1972,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -1853,6 +2017,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -1874,6 +2048,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -2013,6 +2200,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -2049,6 +2239,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -2070,6 +2270,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -2219,6 +2432,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -2230,6 +2446,256 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "confirm-dialogProps": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Animation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelLabel": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "confirmLabel": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "contextMenu": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "disabled": {
+                "type": "boolean"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "label": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "label",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "destructive": {
+          "type": "boolean"
+        },
+        "disabledStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "focusStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hoverStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputRegion": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "onCancel": {
+          "$ref": "#/$defs/Handler"
+        },
+        "onConfirm": {
+          "$ref": "#/$defs/Handler"
+        },
+        "onContextMenu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onDoubleTap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onFocusChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onHoverChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pressedStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shortcuts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "key",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "style": {
+          "$ref": "#/$defs/Style"
+        },
+        "timeline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timeline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "cancelLabel",
+        "confirmLabel",
+        "onCancel",
+        "onConfirm"
+      ],
       "type": "object"
     },
     "dividerProps": {
@@ -2255,6 +2721,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -2276,6 +2752,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -2412,6 +2901,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -2451,6 +2943,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -2475,6 +2977,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -2624,6 +3139,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -2665,6 +3183,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -2686,6 +3214,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -2838,6 +3379,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -2877,6 +3421,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -2901,6 +3455,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -3067,6 +3634,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -3106,6 +3676,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -3130,6 +3710,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -3193,6 +3786,9 @@
         },
         "label": {
           "type": "string"
+        },
+        "menuOnPress": {
+          "type": "boolean"
         },
         "onContextMenu": {
           "anyOf": [
@@ -3291,6 +3887,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -3362,6 +3961,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -3383,6 +3992,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -3567,6 +4189,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -3603,6 +4228,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -3624,6 +4259,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -3800,6 +4448,9 @@
         },
         "tooltip": {
           "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
         },
         "transition": {
           "anyOf": [
@@ -4010,6 +4661,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -4031,6 +4692,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -4178,6 +4852,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -4226,6 +4903,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -4250,6 +4937,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -4399,6 +5099,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -4442,6 +5145,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -4466,6 +5179,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -4652,6 +5378,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -4691,6 +5420,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -4712,6 +5451,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -4848,10 +5600,515 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
               "$ref": "#/$defs/Transition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "markdown-editorProps": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Animation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attachmentDirectory": {
+          "type": "string"
+        },
+        "autofocus": {
+          "type": "boolean"
+        },
+        "changeDebounce": {
+          "maximum": 60000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "contentPadding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Edges"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contextMenu": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "disabled": {
+                "type": "boolean"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "label": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "label",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "disabledStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "document": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "blocks": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "checked": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "image": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "fileName": {
+                                "type": "string"
+                              },
+                              "height": {
+                                "type": "integer"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "scale": {
+                                "type": "integer"
+                              },
+                              "url": {
+                                "type": "string"
+                              },
+                              "width": {
+                                "type": "integer"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "indent": {
+                        "type": "integer"
+                      },
+                      "spans": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "bold": {
+                              "type": "boolean"
+                            },
+                            "code": {
+                              "type": "boolean"
+                            },
+                            "end": {
+                              "type": "integer"
+                            },
+                            "italic": {
+                              "type": "boolean"
+                            },
+                            "link": {
+                              "type": "string"
+                            },
+                            "start": {
+                              "type": "integer"
+                            },
+                            "strike": {
+                              "type": "boolean"
+                            },
+                            "underline": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "table": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "headerRows": {
+                                "type": "integer"
+                              },
+                              "rows": {
+                                "items": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "spans": {
+                                        "items": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "bold": {
+                                              "type": "boolean"
+                                            },
+                                            "code": {
+                                              "type": "boolean"
+                                            },
+                                            "end": {
+                                              "type": "integer"
+                                            },
+                                            "italic": {
+                                              "type": "boolean"
+                                            },
+                                            "link": {
+                                              "type": "string"
+                                            },
+                                            "start": {
+                                              "type": "integer"
+                                            },
+                                            "strike": {
+                                              "type": "boolean"
+                                            },
+                                            "underline": {
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "type": "object"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "text": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "version": {
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "edgeFade": {
+          "$ref": "#/$defs/Size"
+        },
+        "enter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "focusStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hoverStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputRegion": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "onChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onContextMenu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onDoubleTap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onFocusChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onHoverChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onLinkPress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onZoomChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pressedStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shortcuts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "key",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "showCharacterCount": {
+          "type": "boolean"
+        },
+        "showSourceToggle": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "showToolbar": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sourceMode": {
+          "type": "boolean"
+        },
+        "style": {
+          "$ref": "#/$defs/Style"
+        },
+        "timeline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timeline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "toolbarAlign": {
+          "enum": [
+            "",
+            "start",
+            "center",
+            "end"
+          ],
+          "type": "string"
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "type": "string"
+        },
+        "zoom": {
+          "anyOf": [
+            {
+              "maximum": 2,
+              "minimum": 0.75,
+              "type": "number"
             },
             {
               "type": "null"
@@ -4887,6 +6144,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -4908,6 +6175,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -5054,6 +6334,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -5090,6 +6373,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -5120,6 +6413,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -5324,6 +6630,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -5363,6 +6672,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -5387,6 +6706,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -5572,6 +6904,9 @@
         },
         "tooltip": {
           "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
         },
         "transition": {
           "anyOf": [
@@ -5785,6 +7120,33 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "key": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "props": {
+              "$ref": "#/$defs/confirm-dialogProps"
+            },
+            "type": {
+              "const": "confirm-dialog"
+            }
+          },
+          "required": [
+            "type",
+            "props"
           ],
           "type": "object"
         },
@@ -6153,6 +7515,39 @@
             },
             "type": {
               "const": "markdown"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "key": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "props": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/markdown-editorProps"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "const": "markdown-editor"
             }
           },
           "required": [
@@ -6916,6 +8311,39 @@
             "type"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "maxItems": 2,
+              "type": "array"
+            },
+            "key": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "props": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/window-titlebarProps"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "const": "window-titlebar"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -6945,6 +8373,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -6969,6 +8407,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -7169,6 +8620,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -7298,6 +8752,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -7319,6 +8783,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -7466,6 +8943,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -7514,6 +8994,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -7535,6 +9025,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -7674,6 +9177,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -7713,6 +9219,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -7737,6 +9253,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -7923,6 +9452,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -7962,6 +9494,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -7983,6 +9525,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -8131,6 +9686,9 @@
         },
         "tooltip": {
           "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
         },
         "transition": {
           "anyOf": [
@@ -8359,6 +9917,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -8380,6 +9948,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -8556,6 +10137,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -8595,6 +10179,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -8616,6 +10210,22 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragAutoScroll": {
+          "type": "boolean"
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -8668,6 +10278,10 @@
             }
           ]
         },
+        "initialOffset": {
+          "minimum": 0,
+          "type": "number"
+        },
         "inputRegion": {
           "type": "boolean"
         },
@@ -8715,6 +10329,16 @@
           ]
         },
         "onHoverChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onOffsetChange": {
           "anyOf": [
             {
               "$ref": "#/$defs/Handler"
@@ -8784,6 +10408,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -8820,6 +10447,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -8844,6 +10481,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -9030,6 +10680,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -9069,6 +10722,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -9093,6 +10756,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -9266,6 +10942,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -9305,6 +10984,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -9326,6 +11015,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -9465,6 +11167,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -9534,6 +11239,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -9555,6 +11270,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -9740,6 +11468,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -9838,6 +11569,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -9859,6 +11600,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -10041,6 +11795,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -10082,6 +11839,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -10103,6 +11870,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -10252,6 +12032,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -10288,6 +12071,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -10312,6 +12105,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -10462,6 +12268,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -10509,6 +12318,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -10533,6 +12352,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -10696,6 +12528,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -10760,6 +12595,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -10784,6 +12629,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -10982,6 +12840,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -11021,6 +12882,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -11045,6 +12916,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -11231,6 +13115,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -11270,6 +13157,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -11291,6 +13188,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -11430,6 +13340,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -11466,6 +13379,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -11490,6 +13413,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -11676,6 +13612,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -11729,6 +13668,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -11753,6 +13702,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -11937,6 +13899,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -11976,6 +13941,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -11997,6 +13972,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -12139,6 +14127,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -12202,6 +14193,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -12231,6 +14232,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -12419,6 +14433,9 @@
         "tooltip": {
           "type": "string"
         },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
         "transition": {
           "anyOf": [
             {
@@ -12465,6 +14482,16 @@
               "icon": {
                 "type": "string"
               },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "label": {
                 "minLength": 1,
                 "type": "string"
@@ -12486,6 +14513,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
             },
             {
               "type": "null"
@@ -12634,6 +14674,231 @@
         },
         "tooltip": {
           "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "window-titlebarProps": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Animation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contextMenu": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "disabled": {
+                "type": "boolean"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "label": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "label",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "disabledStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "focusStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hoverStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputRegion": {
+          "type": "boolean"
+        },
+        "onContextMenu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onDoubleTap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onFocusChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onHoverChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pressedStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shortcuts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "key",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "style": {
+          "$ref": "#/$defs/Style"
+        },
+        "timeline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timeline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
         },
         "transition": {
           "anyOf": [

@@ -46,7 +46,7 @@ func doRequest(req *http.Request) ([]byte, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("http %s %s failed, status code: %d", req.Method, req.URL, resp.StatusCode)
+		return nil, &HTTPStatusError{Method: req.Method, URL: req.URL.String(), StatusCode: resp.StatusCode}
 	}
 
 	return io.ReadAll(resp.Body)
@@ -57,7 +57,7 @@ func doRequestWithClient(req *http.Request, client *http.Client, allowFallback b
 	if err != nil && allowFallback && shouldRetryWithFallback(err) {
 		fallbackClient := getFallbackHTTPClient(req.Context())
 		if fallbackClient != nil {
-			GetLogger().Warn(req.Context(), fmt.Sprintf("dns resolution failed, retrying with fallback resolver: %v", err))
+			GetLogger().Warn(req.Context(), "dns resolution failed, retrying with fallback resolver")
 			return doRequestWithClient(req.Clone(req.Context()), fallbackClient, false)
 		}
 	}
@@ -79,18 +79,10 @@ type HTTPStatusError struct {
 	StatusCode int
 }
 
-func (e *HTTPStatusError) Error() string {
-	return fmt.Sprintf("http %s %s failed, status code: %d", e.Method, redactURLQuery(e.URL), e.StatusCode)
-}
+func (e *HTTPStatusError) HTTPStatusCode() int { return e.StatusCode }
 
-func redactURLQuery(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	parsed.RawQuery = ""
-	parsed.Fragment = ""
-	return parsed.String()
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("http %s failed, status code: %d", e.Method, e.StatusCode)
 }
 
 // HttpOpen performs a GET and returns the response so callers can sniff before reading the body.
@@ -241,11 +233,11 @@ func UpdateHTTPProxy(ctx context.Context, proxyUrl string) {
 
 	proxyURL, err := url.Parse(proxyUrl)
 	if err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to parse proxy url: %s", err.Error()))
+		GetLogger().Error(ctx, "failed to parse HTTP proxy URL")
 		return
 	}
 
-	GetLogger().Info(ctx, fmt.Sprintf("updating HTTP proxy, url: %s", proxyUrl))
+	GetLogger().Info(ctx, "enabled HTTP proxy")
 	httpClient = &http.Client{
 		Transport: network.Wrap(&http.Transport{Proxy: http.ProxyURL(proxyURL)}),
 	}
@@ -341,7 +333,7 @@ func httpDownloadWithClient(ctx context.Context, req *http.Request, dest string,
 		if allowFallback && shouldRetryWithFallback(err) {
 			fallbackClient := getFallbackHTTPClient(ctx)
 			if fallbackClient != nil {
-				GetLogger().Warn(ctx, fmt.Sprintf("dns resolution failed, retrying download with fallback resolver: %v", err))
+				GetLogger().Warn(ctx, "dns resolution failed, retrying download with fallback resolver")
 				return httpDownloadWithClient(ctx, req.Clone(ctx), dest, progressCallback, fallbackClient, false)
 			}
 		}
@@ -350,7 +342,7 @@ func httpDownloadWithClient(ctx context.Context, req *http.Request, dest string,
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("http download %s failed, status code: %d", req.URL, resp.StatusCode)
+		return &HTTPStatusError{Method: req.Method, URL: req.URL.String(), StatusCode: resp.StatusCode}
 	}
 
 	out, err := os.CreateTemp(filepath.Dir(dest), ".wox-download-*")

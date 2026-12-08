@@ -626,29 +626,21 @@ int clipboardGetDiagnosticInfo(char *buf, int bufLen) {
     // Get clipboard owner info
     HWND hOwner = GetClipboardOwner();
     DWORD ownerPid = 0;
-    char ownerClass[128] = {0};
-    char ownerTitle[256] = {0};
     if (hOwner != NULL) {
         GetWindowThreadProcessId(hOwner, &ownerPid);
-        GetClassNameA(hOwner, ownerClass, sizeof(ownerClass));
-        GetWindowTextA(hOwner, ownerTitle, sizeof(ownerTitle));
     }
 
     // Get open clipboard window info
     HWND hOpen = GetOpenClipboardWindow();
     DWORD openPid = 0;
-    char openClass[128] = {0};
-    char openTitle[256] = {0};
     if (hOpen != NULL) {
         GetWindowThreadProcessId(hOpen, &openPid);
-        GetClassNameA(hOpen, openClass, sizeof(openClass));
-        GetWindowTextA(hOpen, openTitle, sizeof(openTitle));
     }
 
     int n = _snprintf_s(buf, bufLen, _TRUNCATE,
         "snapshot{seq=%u formats{text=%d dib=%d dibv5=%d hdrop=%d bitmap=%d png=%d png_id=%u} "
-        "data_owner{hwnd=0x%p pid=%u class=\"%s\" title=\"%s\"} "
-        "open_owner{hwnd=0x%p pid=%u class=\"%s\" title=\"%s\"}}",
+        "data_owner{hwnd=0x%p pid=%u} "
+        "open_owner{hwnd=0x%p pid=%u}}",
         GetClipboardSequenceNumber(),
         IsClipboardFormatAvailable(CF_UNICODETEXT) ? 1 : 0,
         IsClipboardFormatAvailable(CF_DIB) ? 1 : 0,
@@ -657,8 +649,8 @@ int clipboardGetDiagnosticInfo(char *buf, int bufLen) {
         IsClipboardFormatAvailable(CF_BITMAP) ? 1 : 0,
         hasPNG ? 1 : 0,
         pngFmt,
-        (void *)hOwner, ownerPid, ownerClass, ownerTitle,
-        (void *)hOpen, openPid, openClass, openTitle);
+        (void *)hOwner, ownerPid,
+        (void *)hOpen, openPid);
 
     return (n >= 0) ? n : 0;
 }

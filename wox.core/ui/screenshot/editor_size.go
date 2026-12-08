@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"wox/util/diagnostic"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -172,7 +173,7 @@ func (state *screenshotEditorOverlayState) openSizeDialog() bool {
 		return true
 	}
 	if err := dialog.open(); err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to open screenshot size dialog: %s", err.Error()))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to open screenshot size dialog: %s", diagnostic.ErrorKind(err)))
 		state.closeSizeDialog(true)
 	}
 	return true
@@ -260,7 +261,7 @@ func (dialog *screenshotSizeDialog) setInvalid(invalid bool) {
 		err = window.SetBounds(bounds)
 	}
 	if err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to resize screenshot size dialog: %s", err.Error()))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to resize screenshot size dialog: %s", diagnostic.ErrorKind(err)))
 	}
 	_ = window.Invalidate()
 }

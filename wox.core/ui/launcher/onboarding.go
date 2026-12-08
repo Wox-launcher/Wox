@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"runtime"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/keyboard"
 	"wox/util/overlay/confettioverlay"
 	macospermission "wox/util/overlay/macos_permission"
@@ -160,16 +160,16 @@ func (c *onboardingController) finishOnboarding() {
 			onboardingView = c.view
 		})
 		if err := c.notifyOnboardingViewChanged(false); err != nil {
-			log.Printf("notify Wox core after onboarding: %v", err)
+			util.GetLogger().Warn(context.Background(), "notify Wox core after onboarding failed: "+diagnostic.ErrorKind(err))
 		}
 		if onboardingView != nil {
 			_ = onboardingView.Hide()
 		}
 		if err := c.showLauncher(show); err != nil {
-			log.Printf("show launcher after onboarding: %v", err)
+			util.GetLogger().Warn(context.Background(), "show launcher after onboarding failed: "+diagnostic.ErrorKind(err))
 		}
 		if err := confettioverlay.Show(); err != nil {
-			util.GetLogger().Warn(context.Background(), "show onboarding confetti: "+err.Error())
+			util.GetLogger().Warn(context.Background(), "show onboarding confetti failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

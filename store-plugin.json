@@ -71,28 +71,6 @@
     "DownloadCount": 2659
   },
   {
-    "Id": "84cb8c8f-1156-489d-a490-6d04fbc85d52",
-    "Name": "Arc",
-    "Author": "Wox-launcher",
-    "Version": "0.0.3",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
-    "Description": "Search arc tabs",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Arc/main/images/app.png",
-    "Website": "https://github.com/Wox-launcher/Wox.Plugin.Arc",
-    "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Arc/releases/latest/download/wox.plugin.arc.wox",
-    "ScreenshotUrls": [
-      "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Arc/main/assets/snapshot.png"
-    ],
-    "SupportedOS": [
-      "Darwin"
-    ],
-    "DateCreated": "2024-05-07 13:02:00",
-    "DateUpdated": "2024-05-21 14:04:57",
-    "StarCount": 4,
-    "DownloadCount": 1037
-  },
-  {
     "Id": "09ea2847-929c-440a-aa2c-9b74bcaae88f",
     "Name": "OSX Volume Control",
     "Author": "lyl",
@@ -580,7 +558,7 @@
     "Id": "2f326a0c-cd9f-4ddf-9b45-f8abf082283f",
     "Name": "i18n:plugin_name",
     "Author": "Wox-launcher",
-    "Version": "0.7.0",
+    "Version": "0.8.0",
     "MinWoxVersion": "2.4.4",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_desc",
@@ -596,7 +574,7 @@
       "Linux"
     ],
     "DateCreated": "2026-03-08 15:56:00",
-    "DateUpdated": "2026-11-25 07:23:01",
+    "DateUpdated": "2026-11-29 14:08:26",
     "I18n": {
       "en_US": {
         "plugin_name": "AI Quota",
@@ -648,7 +626,7 @@
     "Id": "6dd42f91-009d-4d14-909c-97f25454eea7",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "0.1.0",
+    "Version": "0.1.1",
     "MinWoxVersion": "2.0.0",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
@@ -664,7 +642,7 @@
       "Linux"
     ],
     "DateCreated": "2026-03-18 11:14:02",
-    "DateUpdated": "2026-10-31 14:20:18",
+    "DateUpdated": "2026-12-02 07:18:46",
     "I18n": {
       "en_US": {
         "plugin_name": "Awake",
@@ -2302,7 +2280,7 @@
       }
     }
   },
-    {
+  {
     "Id": "31ea5f56-fd15-40ca-bb98-e4ae369ee8e8",
     "Name": "i18n:plugin_name",
     "Author": "nanhaiya",
@@ -2471,5 +2449,270 @@
     ],
     "DateCreated": "2026-11-27 21:41:23",
     "DateUpdated": "2026-11-27 20:41:23"
+  },
+  {
+    "Id": "7f3c9a2e-4b81-4e6a-9d54-c21f8e704b93",
+    "Name": "i18n:plugin_name",
+    "Author": "Autumn-Whisper",
+    "Version": "0.1.1",
+    "MinWoxVersion": "2.4.8",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/images/app.png",
+    "Website": "https://github.com/Autumn-Whisper/Wox.Plugin.Zen",
+    "DownloadUrl": "https://github.com/Autumn-Whisper/Wox.Plugin.Zen/releases/latest/download/wox.plugin.zen.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/overview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/spaces.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/pinned.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/tabs.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Zen/main/screenshots/search.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-02 17:23:47",
+    "DateUpdated": "2026-12-02 20:32:03",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Search Zen Browser Spaces, Essentials, Pinned Tabs, Folders, Open Tabs, Bookmarks, and History"
+      },
+      "zh_CN": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "搜索 Zen 浏览器的 Spaces、Essentials、固定标签、文件夹、打开的标签页、书签与历史记录"
+      },
+      "ja_JP": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Zen Browser のスペース、エッセンシャル、ピン留めタブ、フォルダ、開いているタブ、ブックマーク、履歴を検索"
+      },
+      "ko_KR": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Zen Browser의 스페이스, 에센셜, 고정 탭, 폴더, 열린 탭, 북마크 및 방문 기록 검색"
+      },
+      "ru_RU": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Поиск по пространствам, избранным, закреплённым вкладкам, папкам, открытым вкладкам, закладкам и истории Zen Browser"
+      },
+      "pt_BR": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Pesquise Spaces, Essentials, abas fixadas, pastas, abas abertas, favoritos e histórico do Zen Browser"
+      },
+      "es_ES": {
+        "plugin_name": "Zen Browser",
+        "plugin_description": "Busca Spaces, Essentials, pestañas fijadas, carpetas, pestañas abiertas, marcadores e historial de Zen Browser"
+      }
+    }
+  },
+  {
+    "Id": "188c431f-2778-446a-a101-961524cb355f",
+    "Name": "Desearch",
+    "Author": "Desearch",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.5.1",
+    "Runtime": "nodejs",
+    "Description": "Search the web and open ranked sources with matching passages.",
+    "IconUrl": "https://raw.githubusercontent.com/Desearch-ai/desearch-wox/v0.1.0/images/desearch.png",
+    "Website": "https://github.com/Desearch-ai/desearch-wox",
+    "DownloadUrl": "https://github.com/Desearch-ai/desearch-wox/releases/latest/download/wox.plugin.desearch.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Desearch-ai/desearch-wox/v0.1.0/screenshots/desearch-wox.png"
+    ],
+    "SupportedOS": [
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-04 11:34:59",
+    "DateUpdated": "2026-12-04 07:32:28"
+  },
+  {
+    "Id": "c9a4e17b-5d23-4f88-a612-8b3f19e4d20c",
+    "Name": "i18n:plugin_name",
+    "Author": "Autumn-Whisper",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.4.8",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/images/app.png",
+    "Website": "https://github.com/Autumn-Whisper/Wox.Plugin.1Password",
+    "DownloadUrl": "https://github.com/Autumn-Whisper/Wox.Plugin.1Password/releases/latest/download/wox.plugin.1password.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/overview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/preview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/otp.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/ssh.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.1Password/main/screenshots/generator.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-05 20:07:15",
+    "DateUpdated": "2026-12-05 20:07:15",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "1Password",
+        "plugin_description": "Search 1Password vaults and securely copy passwords, usernames, and 2FA codes via 1Password CLI"
+      },
+      "zh_CN": {
+        "plugin_name": "1Password",
+        "plugin_description": "搜索 1Password 保险库，通过官方 CLI 安全复制密码、用户名与 2FA 验证码"
+      },
+      "ja_JP": {
+        "plugin_name": "1Password",
+        "plugin_description": "1Password の保管庫を検索し、公式 CLI 経由でパスワード・ユーザー名・2FA コードを安全にコピー"
+      },
+      "ko_KR": {
+        "plugin_name": "1Password",
+        "plugin_description": "1Password 보관함을 검색하고 공식 CLI로 비밀번호, 사용자 이름 및 2FA 코드를 안전하게 복사"
+      },
+      "ru_RU": {
+        "plugin_name": "1Password",
+        "plugin_description": "Поиск по сейфам 1Password и безопасное копирование паролей, логинов и 2FA-кодов через 1Password CLI"
+      },
+      "pt_BR": {
+        "plugin_name": "1Password",
+        "plugin_description": "Pesquise cofres do 1Password e copie senhas, usuários e códigos 2FA com segurança via 1Password CLI"
+      },
+      "es_ES": {
+        "plugin_name": "1Password",
+        "plugin_description": "Busca en bóvedas de 1Password y copia contraseñas, usuarios y códigos 2FA de forma segura con 1Password CLI"
+      }
+    }
+  },
+  {
+    "Id": "ba3b1e91-003c-446d-ac50-38c48b307cc2",
+    "Name": "i18n:plugin_name",
+    "Author": "Autumn-Whisper",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.4.8",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Antigravity/main/images/app.png",
+    "Website": "https://github.com/Autumn-Whisper/Wox.Plugin.Antigravity",
+    "DownloadUrl": "https://github.com/Autumn-Whisper/Wox.Plugin.Antigravity/releases/latest/download/wox.plugin.antigravity.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Antigravity/main/screenshots/overview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Antigravity/main/screenshots/fts.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Antigravity/main/screenshots/active.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Antigravity/main/screenshots/project.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.Antigravity/main/screenshots/skill.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-05 20:32:10",
+    "DateUpdated": "2026-12-05 20:32:10",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Antigravity",
+        "plugin_description": "Full-text search Antigravity App conversations (FTS5), monitor active agents, open workspaces, artifacts, skills & plugins"
+      },
+      "zh_CN": {
+        "plugin_name": "Antigravity",
+        "plugin_description": "FTS5 全文检索 Antigravity 桌面应用对话、监控运行中任务、速开工作区、Artifacts 产物、Skills 与插件"
+      },
+      "ja_JP": {
+        "plugin_name": "Antigravity",
+        "plugin_description": "Antigravity アプリの会話を FTS5 全文検索し、実行中エージェント監視、ワークスペース・Artifacts・スキルをすばやく開く"
+      },
+      "ko_KR": {
+        "plugin_name": "Antigravity",
+        "plugin_description": "Antigravity 앱 대화 FTS5 전문 검색, 실행 중인 에이전트 모니터링, 워크스페이스·아티팩트·스킬 바로 열기"
+      },
+      "ru_RU": {
+        "plugin_name": "Antigravity",
+        "plugin_description": "Полнотекстовый FTS5-поиск бесед Antigravity App, мониторинг активных агентов, открытие проектов, артефактов и навыков"
+      },
+      "pt_BR": {
+        "plugin_name": "Antigravity",
+        "plugin_description": "Pesquisa FTS5 nas conversas do Antigravity App, monitore agentes ativos e abra projetos, artefatos e skills"
+      },
+      "es_ES": {
+        "plugin_name": "Antigravity",
+        "plugin_description": "Búsqueda FTS5 en conversaciones de Antigravity App, monitorea agentes activos y abre proyectos, artefactos y skills"
+      }
+    }
+  },
+  {
+    "Id": "e00fb8cf-f6d1-4359-93a6-ae49aaa613e7",
+    "Name": "Giky Quote Planner",
+    "Author": "Giky API",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.5.1",
+    "Runtime": "script",
+    "Description": "Estimate complete media outputs from a recorded USD quote and a budget reserve.",
+    "IconUrl": "https://raw.githubusercontent.com/shisan12323/giky-quote-planner-wox/6c3250ba56b35d8742a4960f1f265de27cbe1560/Images/quote.png",
+    "Website": "https://github.com/shisan12323/giky-quote-planner-wox",
+    "DownloadUrl": "https://raw.githubusercontent.com/shisan12323/giky-quote-planner-wox/main/Wox.Plugin.Script.GikyQuotePlanner.py",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/shisan12323/giky-quote-planner-wox/6c3250ba56b35d8742a4960f1f265de27cbe1560/docs/wox-giky-quote.png"
+    ],
+    "SupportedOS": [
+      "Linux"
+    ],
+    "DateCreated": "2026-12-06 19:11:12",
+    "DateUpdated": "2026-12-06 11:11:12"
+  },
+  {
+    "Id": "79145573-be34-485c-ac34-991123b3b4a5",
+    "Name": "i18n:plugin_name",
+    "Author": "Autumn-Whisper",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.5.0",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/images/app.png",
+    "Website": "https://github.com/Autumn-Whisper/Wox.Plugin.ZCode",
+    "DownloadUrl": "https://github.com/Autumn-Whisper/Wox.Plugin.ZCode/releases/latest/download/wox.plugin.zcode.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/overview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/preview.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/unread.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/auto.png",
+      "https://raw.githubusercontent.com/Autumn-Whisper/Wox.Plugin.ZCode/main/screenshots/host.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-06 11:45:04",
+    "DateUpdated": "2026-12-06 11:45:04",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "ZCode",
+        "plugin_description": "Search ZCode Desktop App projects, tasks, unread/handoff inbox, scheduled automations & remote hosts"
+      },
+      "zh_CN": {
+        "plugin_name": "ZCode",
+        "plugin_description": "搜索 ZCode 桌面应用的项目、任务、未读与待接管收件箱、定时自动化任务与远程主机状态"
+      },
+      "ja_JP": {
+        "plugin_name": "ZCode",
+        "plugin_description": "ZCode デスクトップアプリのプロジェクト・タスク・未読/ハンドオフ受信箱・定期自動化・リモートホストを検索"
+      },
+      "ko_KR": {
+        "plugin_name": "ZCode",
+        "plugin_description": "ZCode 데스크톱 앱의 프로젝트, 작업, 읽지 않음/핸드오프 받은편지함, 예약 자동화 및 원격 호스트 검색"
+      },
+      "ru_RU": {
+        "plugin_name": "ZCode",
+        "plugin_description": "Поиск проектов, задач, непрочитанных/ожидающих передачи задач, расписаний автоматизации и удалённых хостов ZCode App"
+      },
+      "pt_BR": {
+        "plugin_name": "ZCode",
+        "plugin_description": "Pesquise projetos, tarefas, caixa de não lidas/handoff, automações agendadas e hosts remotos do ZCode App"
+      },
+      "es_ES": {
+        "plugin_name": "ZCode",
+        "plugin_description": "Busca proyectos, tareas, bandeja de no leídas/handoff, automatizaciones programadas y hosts remotos de ZCode App"
+      }
+    }
   }
 ]

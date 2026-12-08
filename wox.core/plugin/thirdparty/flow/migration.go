@@ -19,6 +19,7 @@ import (
 	"wox/plugin/thirdparty/migrate"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -263,14 +264,14 @@ func copyFlowPlugin(ctx context.Context, source, id string, override flowPluginO
 		return err
 	}
 	if err := applyFlowPluginSettings(id, descriptor, override); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("flow migration settings %s: %s", id, err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("flow migration settings failed: %s", diagnostic.ErrorKind(err)))
 	}
 	if database.GetDB() == nil {
 		return nil
 	}
 	// A copied plugin is still imported when the host cannot start it in this session.
 	if err := plugin.GetPluginManager().LoadRuntimePlugin(ctx, descriptor.Metadata); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("flow migration load %s: %s", id, err.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("flow migration load failed: %s", diagnostic.ErrorKind(err)))
 	}
 	return nil
 }

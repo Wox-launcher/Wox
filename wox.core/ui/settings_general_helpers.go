@@ -13,6 +13,7 @@ import (
 	"wox/setting"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // parseQueryHotkeysSettingValue normalizes query hotkeys before registration and persistence.
@@ -136,7 +137,7 @@ func applyCloudSyncServerURL(ctx context.Context, url string) error {
 
 	if cloudService := cloudsync.GetService(); cloudService != nil {
 		if err := cloudService.ResetLocalState(ctx); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to reset cloud sync state after server change: %v", err))
+			util.GetLogger().Warn(ctx, "failed to reset cloud sync state after server change: "+diagnostic.ErrorKind(err))
 		}
 		if cloudService.Client != nil {
 			cloudService.Client.SetBaseURL(baseURL)

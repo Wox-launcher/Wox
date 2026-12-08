@@ -9,6 +9,7 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // visibleProcessLaunch is one detached process used to hand a command to an external terminal.
@@ -38,9 +39,9 @@ func (s *ShellPlugin) buildOpenInSystemTerminalAction(data shellContextData) plu
 // openCommandInExternalTerminal hides Wox only after the external terminal starts.
 func (s *ShellPlugin) openCommandInExternalTerminal(ctx context.Context, data shellContextData) {
 	data.WorkingDirectory = s.resolveExecutionWorkingDirectory(ctx, data.WorkingDirectory, true)
-	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Opening shell command in external terminal: %s with interpreter: %s", data.Command, data.Interpreter))
+	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Opening shell command in external terminal with interpreter: %s", diagnosticInterpreterLabel(data.Interpreter)))
 	if err := openExternalTerminal(data.Interpreter, data.Command, data.WorkingDirectory); err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to open external terminal: %s", err.Error()))
+		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to open external terminal: %s", diagnostic.ErrorKind(err)))
 		s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_open_in_system_terminal_failed"), err.Error())})
 		return
 	}

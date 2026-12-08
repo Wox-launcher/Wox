@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/util"
@@ -33,10 +34,10 @@ func (m *Manager) startUserThemeMonitoring(ctx context.Context, directory string
 			return
 		}
 		watch, err := util.WatchDirectory(name, handleEvent, func(watchErr error) {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("theme watch: %v", watchErr))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("theme watch: %s", diagnostic.ErrorKind(watchErr)))
 		})
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("watch theme directory %s: %v", name, err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("theme watcher failed: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		watches[name] = watch
@@ -133,13 +134,13 @@ func (m *Manager) pauseThemePackageWatch(directory string) func() {
 
 func (m *Manager) startEmbedThemeMonitoring(ctx context.Context, directory string) {
 	if _, err := os.Stat(directory); err != nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("skip embed theme watch, directory missing: %s", directory))
+		util.GetLogger().Info(ctx, fmt.Sprintf("skip embed theme watch, directory missing: %s", diagnostic.PathKind(directory)))
 		return
 	}
 	if _, err := util.WatchDirectoryChanges(ctx, directory, func(event fsnotify.Event) {
 		m.handleEmbedThemeFileEvent(ctx, event)
 	}); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to watch embed themes directory: %s", err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to watch embed themes directory: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -179,7 +180,7 @@ func (m *Manager) syncUserThemeFile(ctx context.Context, themePath string) {
 		currentID := m.currentThemeID(ctx)
 		removedID, ok := m.removeUserThemeByPath(themePath)
 		if ok && currentID != "" && currentID == removedID {
-			util.GetLogger().Info(ctx, fmt.Sprintf("active user theme removed, restoring default: %s", removedID))
+			util.GetLogger().Info(ctx, "removed active user theme")
 			m.ChangeToDefaultTheme(ctx)
 		}
 		return
@@ -187,11 +188,11 @@ func (m *Manager) syncUserThemeFile(ctx context.Context, themePath string) {
 
 	theme, err := m.upsertUserThemeFromFile(ctx, themePath)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to load user theme %s: %s", themePath, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to load user theme %s: %s", diagnostic.PathKind(themePath), diagnostic.ErrorKind(err)))
 		return
 	}
 	if m.currentThemeID(ctx) == theme.ThemeId {
-		util.GetLogger().Info(ctx, fmt.Sprintf("active user theme changed, applying: %s", theme.ThemeName))
+		util.GetLogger().Info(ctx, "applying changed user theme")
 		m.ChangeTheme(ctx, theme)
 	}
 }
@@ -199,12 +200,12 @@ func (m *Manager) syncUserThemeFile(ctx context.Context, themePath string) {
 func (m *Manager) reloadEmbedThemeFile(ctx context.Context, themePath string) {
 	data, err := readThemeFileWithRetry(themePath, themeReadRetryWindow)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to read embed theme: %s, %s", themePath, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to read embed theme: %s, %s", diagnostic.PathKind(themePath), diagnostic.ErrorKind(err)))
 		return
 	}
 	theme, err := m.parseTheme(string(data))
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to parse embed theme: %s, %s", themePath, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to parse embed theme: %s, %s", diagnostic.PathKind(themePath), diagnostic.ErrorKind(err)))
 		return
 	}
 	existing, ok := m.themes.Load(theme.ThemeId)
@@ -214,7 +215,8 @@ func (m *Manager) reloadEmbedThemeFile(ctx context.Context, themePath string) {
 	theme.IsInstalled = true
 	theme.IsSystem = existing.IsSystem
 	m.themes.Store(theme.ThemeId, theme)
-	util.GetLogger().Info(ctx, fmt.Sprintf("embed theme updated: %s", theme.ThemeName))
+	m.invalidateResolvedTheme(theme.ThemeId)
+	util.GetLogger().Info(ctx, "updated embedded theme")
 	if m.currentThemeID(ctx) == theme.ThemeId {
 		m.ChangeTheme(ctx, theme)
 	}
@@ -243,11 +245,13 @@ func (m *Manager) upsertUserThemeFromFile(ctx context.Context, themePath string)
 	key := themeWatchKey(themePath)
 	if oldID, ok := m.themeFileIDs.Load(key); ok && oldID != theme.ThemeId {
 		m.themes.Delete(oldID)
+		m.invalidateResolvedTheme(oldID)
 		m.themePackageDirs.Delete(oldID)
 	}
 	m.rememberUserThemeFile(themePath, theme.ThemeId)
 	m.themes.Store(theme.ThemeId, stripThemeAssets(theme))
-	util.GetLogger().Info(ctx, fmt.Sprintf("user theme loaded: %s (%s)", theme.ThemeName, theme.ThemeId))
+	m.invalidateResolvedTheme(theme.ThemeId)
+	util.GetLogger().Info(ctx, "loaded user theme")
 	return theme, nil
 }
 
@@ -267,7 +271,8 @@ func (m *Manager) removeUserThemeByPath(themePath string) (string, bool) {
 		return "", false
 	}
 	m.themes.Delete(themeID)
-	util.GetLogger().Info(context.Background(), fmt.Sprintf("user theme unloaded: %s", themeID))
+	m.invalidateResolvedTheme(themeID)
+	util.GetLogger().Info(context.Background(), "unloaded user theme")
 	return themeID, true
 }
 
@@ -304,6 +309,9 @@ func (m *Manager) currentThemeID(ctx context.Context) string {
 func (m *Manager) ensureThemeWatchMaps() {
 	if m.themes == nil {
 		m.themes = util.NewHashMap[string, common.Theme]()
+	}
+	if m.resolvedThemes == nil {
+		m.resolvedThemes = util.NewHashMap[string, resolvedThemeCacheEntry]()
 	}
 	if m.themeFileIDs == nil {
 		m.themeFileIDs = util.NewHashMap[string, string]()

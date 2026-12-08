@@ -34,7 +34,7 @@ func (m *Manager) registerTriggerKeyword(instance *Instance, option RegisterTrig
 		}
 	}
 	for _, variable := range option.QueryVariables {
-		if variable != QueryVariableSelectedText && variable != QueryVariableClipboardText {
+		if variable != QueryVariableClipboardText {
 			return false
 		}
 	}
@@ -280,6 +280,6 @@ func (m *Manager) newTriggerKeywordConflictErrorIfNeeded(ctx context.Context, qu
 	// Trigger-keyword conflicts are parse-time errors. Returning a typed error from
 	// NewQuery keeps lifecycle and dispatch from temporarily selecting the first
 	// matching plugin as the owner of an ambiguous query.
-	logger.Warn(ctx, fmt.Sprintf("trigger keyword conflict detected during query parse: keyword=%s plugins=%s", conflict.Keyword, formatTriggerKeywordConflictDetails(ctx, []TriggerKeywordConflict{conflict})))
+	logger.Warn(ctx, fmt.Sprintf("trigger keyword conflict detected during query parse: pluginCount=%d", len(conflict.PluginInstances)))
 	return &TriggerKeywordConflictError{Conflict: conflict}
 }

@@ -176,6 +176,39 @@ func TestRemotePreviewKeepsDefaultHidden(t *testing.T) {
 	assert.True(t, result.Preview.DefaultHidden)
 }
 
+// The launcher gets fallback text immediately. Only resolving its own row runs the loader.
+func TestDeferredPreviewLoadsWithinResultScope(t *testing.T) {
+	ctx := context.Background()
+	query := Query{Id: "query", SessionId: "session"}
+	var calls int
+	result := QueryResult{Id: "link", Preview: WoxPreview{
+		PreviewType: WoxPreviewTypeText, PreviewData: "original URL",
+		Load: func(ctx context.Context, preview *WoxPreview) {
+			calls++
+			assert.Equal(t, query.Id, util.GetContextQueryId(ctx))
+			assert.Equal(t, query.SessionId, util.GetContextSessionId(ctx))
+			preview.PreviewType, preview.PreviewData = WoxPreviewTypeMarkdown, "page title"
+		},
+	}}
+	manager, instance := newTestManagerWithCachedResult(query, result)
+	manager.resultStore.storeResult(ctx, instance, query, QueryLayout{}, result, "", aliasMatchNone)
+	cache, _ := manager.resultStore.findInSession(query.SessionId, query.Id, result.Id)
+	remote := manager.buildResultUI(cache, query.Id).Preview
+	assert.Equal(t, WoxPreviewTypeRemote, remote.PreviewType)
+	assert.Equal(t, result.Preview.PreviewData, remote.FallbackText)
+	assert.False(t, remote.DefaultHidden)
+	assert.Nil(t, remote.Load)
+	_, err := manager.GetResultPreview(ctx, "other", query.Id, result.Id)
+	require.Error(t, err)
+	require.Zero(t, calls)
+	loaded, err := manager.GetResultPreview(ctx, query.SessionId, query.Id, result.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, WoxPreviewTypeMarkdown, loaded.PreviewType)
+	assert.Equal(t, "page title", loaded.PreviewData)
+	assert.Nil(t, loaded.Load)
+}
+
 func TestLargeChatAndTerminalPreviewsBypassRemoteWrapping(t *testing.T) {
 	previewData := strings.Repeat("x", previewDataMaxSize+1)
 	for _, previewType := range []string{WoxPreviewTypeChat, WoxPreviewTypeTerminal} {
@@ -492,7 +525,7 @@ func TestConvertResultIconDefersRemoteURLWithoutRequest(t *testing.T) {
 	manager := &Manager{resultStore: newQueryResultStore()}
 	query := Query{Id: "query-remote-icon", SessionId: "session-remote-icon"}
 
-	converted := manager.convertResultIcon(context.Background(), nil, query, QueryLayout{}, "result-remote-icon", "Remote", common.NewWoxImageUrl(server.URL+"/icon.png"))
+	converted := manager.convertResultIcon(context.Background(), nil, query, QueryLayout{}, "result-remote-icon", common.NewWoxImageUrl(server.URL+"/icon.png"))
 
 	if requestCount != 0 {
 		t.Fatalf("result polish made %d synchronous remote icon requests", requestCount)
@@ -630,7 +663,7 @@ func TestRemoteResultIconUsesPluginIconAsFallback(t *testing.T) {
 	instance.PluginDirectory = t.TempDir()
 	instance.Metadata.Icon = "relative:images/radio.png"
 
-	icon := manager.convertResultIcon(ctx, instance, query, QueryLayout{}, result.Id, result.Title, result.Icon)
+	icon := manager.convertResultIcon(ctx, instance, query, QueryLayout{}, result.Id, result.Icon)
 	payload, err := common.ParseWoxLazyLoadImagePayload(icon)
 	require.NoError(t, err)
 	require.Equal(t, common.WoxImageTypeAbsolutePath, payload.Placeholder.ImageType)
@@ -936,4 +969,23 @@ func TestNewResultHashFromPartsPrefersIdentityKey(t *testing.T) {
 
 	byTitle := setting.NewResultHashFromParts("plugin-id", "title", "subtitle", "")
 	assert.Equal(t, setting.NewResultHash("plugin-id", "title", "subtitle"), byTitle)
+}
+
+// Query IDs correlate plugin dispatches without retaining input text or the current selection.
+func TestPluginDispatchLogsExcludeQueryContent(t *testing.T) {
+	previous := logger
+	logger = util.CreateLogger(t.TempDir())
+	t.Cleanup(func() { _ = logger.CloseFile(); logger = previous })
+	instance := &Instance{Plugin: &fakeLifecyclePlugin{}, Metadata: Metadata{Name: "test-plugin"}}
+	const marker = "synthetic-private-query"
+	query := Query{Id: "query-trace-test", RawQuery: marker, Search: marker, Selection: selection.Selection{Type: selection.SelectionTypeText, Text: marker}}
+	manager := &Manager{}
+	_, _, recovered := manager.executePluginQuery(context.Background(), instance, query, QueryLayout{}, QueryContext{})
+	require.False(t, recovered)
+	data, err := os.ReadFile(logger.CurrentLogPath())
+	require.NoError(t, err)
+	require.Contains(t, string(data), query.Id)
+	require.NotContains(t, string(data), marker)
+	require.NotContains(t, string(data), "test-plugin")
+	require.Contains(t, string(data), "third-party")
 }

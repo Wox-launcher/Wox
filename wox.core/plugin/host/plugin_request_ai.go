@@ -7,6 +7,7 @@ import (
 	"wox/common"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // handleAIChatStream adapts the AIChatStream wire call to the plugin API.
@@ -65,7 +66,7 @@ func (w *WebsocketHost) handleAIChatStream(ctx context.Context, pluginInstance *
 // or the plugin callback never runs.
 // Keep the empty acknowledgement: stream errors belong to the callback contract.
 func (w *WebsocketHost) failAIChatStream(ctx context.Context, request JsonRpcRequest, pluginInstance *plugin.Instance, callbackId string, startErr error) (any, error) {
-	util.GetLogger().Error(ctx, fmt.Sprintf("[%s] %s", request.PluginName, startErr))
+	util.GetLogger().Error(ctx, fmt.Sprintf("AI stream startup failed: %T", startErr))
 	if callbackId != "" && pluginInstance != nil {
 		errText := startErr.Error()
 		util.Go(ctx, "ai chat stream start error", func() {
@@ -77,7 +78,7 @@ func (w *WebsocketHost) failAIChatStream(ctx context.Context, request JsonRpcReq
 				"ToolCalls":  "",
 			})
 			if invokeErr != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("[%s] failed to report AIChatStream error: %s", request.PluginName, invokeErr))
+				util.GetLogger().Error(ctx, fmt.Sprintf("failed to report AIChatStream error: %s", diagnostic.ErrorKind(invokeErr)))
 			}
 		})
 	}

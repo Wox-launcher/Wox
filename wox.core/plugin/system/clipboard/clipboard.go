@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -25,12 +26,11 @@ import (
 	"wox/plugin"
 	"wox/plugin/system"
 	"wox/plugin/system/migrateapply"
-	notesplugin "wox/plugin/system/notes"
-	shellplugin "wox/plugin/system/shell"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/ocr"
 	"wox/util/processmemory"
 	"wox/util/shell"
@@ -167,14 +167,8 @@ type ClipboardPlugin struct {
 	// faviconFetchAttempted remembers hosts already requested this session so a
 	// missing or failed favicon is not retried until Wox restarts.
 	faviconFetchAttempted *util.HashMap[string, bool]
-	// linkPreviewAttempted remembers URLs already requested this session.
-	linkPreviewAttempted sync.Map
-	// linkResults maps the result ids from the latest clipboard query to their URLs.
-	linkResultsMu sync.Mutex
-	linkResults   map[string]clipboardVisibleLink
-	// Query identity is protected by linkResultsMu so a late response cannot repopulate old rows.
-	linkQueryID   string
-	linkSessionID string
+	// Each channel closes when the first preview request for that URL finishes.
+	linkPreviewAttempts *util.HashMap[string, chan struct{}]
 
 	pasteMu sync.Mutex
 	// pasteCursorID is the history record shown by `cb paste`. Empty means newest.
@@ -189,6 +183,7 @@ type ClipboardPlugin struct {
 }
 
 const (
+	clipboardLinkPreviewSettingKey         = "link_preview_enabled"
 	clipboardLargeImageReleasePixels int64 = 1_000_000
 	clipboardPostProcessSettleDelay        = 50 * time.Millisecond
 )
@@ -271,6 +266,34 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 		},
 		SettingDefinitions: []definition.PluginSettingDefinitionItem{
 			{
+				Type: definition.PluginSettingDefinitionTypeSelect,
+				Value: &definition.PluginSettingValueSelect{
+					Key:          primaryActionSettingKey,
+					Label:        "i18n:plugin_clipboard_primary_action",
+					Tooltip:      "i18n:plugin_clipboard_primary_action_tooltip",
+					DefaultValue: primaryActionValuePaste,
+					Options: []definition.PluginSettingValueSelectOption{
+						{Label: "i18n:plugin_clipboard_primary_action_copy_to_clipboard", Value: primaryActionValueCopy},
+						{Label: "i18n:plugin_clipboard_primary_action_paste_to_active_app", Value: primaryActionValuePaste},
+					},
+				},
+			},
+			{
+				Type: definition.PluginSettingDefinitionTypeCheckBox,
+				Value: &definition.PluginSettingValueCheckBox{
+					Key:          showFavoritesByDefaultSettingKey,
+					Label:        "i18n:plugin_clipboard_show_favorites_by_default",
+					Tooltip:      "i18n:plugin_clipboard_show_favorites_by_default_tooltip",
+					DefaultValue: "false",
+				},
+			},
+			{
+				Type: definition.PluginSettingDefinitionTypeHead,
+				Value: &definition.PluginSettingValueHead{
+					Content: "i18n:plugin_clipboard_history_settings",
+				},
+			},
+			{
 				Type: definition.PluginSettingDefinitionTypeCheckBox,
 				Value: &definition.PluginSettingValueCheckBox{
 					Key:          isKeepTextHistorySettingKey,
@@ -305,6 +328,21 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 				},
 			},
 			{
+				Type: definition.PluginSettingDefinitionTypeHead,
+				Value: &definition.PluginSettingValueHead{
+					Content: "i18n:plugin_clipboard_preview_and_recognition",
+				},
+			},
+			{
+				Type: definition.PluginSettingDefinitionTypeCheckBox,
+				Value: &definition.PluginSettingValueCheckBox{
+					Key:          clipboardLinkPreviewSettingKey,
+					Label:        "i18n:plugin_clipboard_link_preview",
+					Tooltip:      "i18n:plugin_clipboard_link_preview_tooltip",
+					DefaultValue: "true",
+				},
+			},
+			{
 				Type: definition.PluginSettingDefinitionTypeCheckBox,
 				Value: &definition.PluginSettingValueCheckBox{
 					Key:          clipboardImageTextRecognitionSettingKey,
@@ -317,28 +355,6 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 				Type: definition.PluginSettingDefinitionTypeDynamic,
 				Value: &definition.PluginSettingValueDynamic{
 					Key: clipboardOCRModelSettingKey,
-				},
-			},
-			{
-				Type: definition.PluginSettingDefinitionTypeSelect,
-				Value: &definition.PluginSettingValueSelect{
-					Key:          primaryActionSettingKey,
-					Label:        "i18n:plugin_clipboard_primary_action",
-					Tooltip:      "i18n:plugin_clipboard_primary_action_tooltip",
-					DefaultValue: primaryActionValuePaste,
-					Options: []definition.PluginSettingValueSelectOption{
-						{Label: "i18n:plugin_clipboard_primary_action_copy_to_clipboard", Value: primaryActionValueCopy},
-						{Label: "i18n:plugin_clipboard_primary_action_paste_to_active_app", Value: primaryActionValuePaste},
-					},
-				},
-			},
-			{
-				Type: definition.PluginSettingDefinitionTypeCheckBox,
-				Value: &definition.PluginSettingValueCheckBox{
-					Key:          showFavoritesByDefaultSettingKey,
-					Label:        "i18n:plugin_clipboard_show_favorites_by_default",
-					Tooltip:      "i18n:plugin_clipboard_show_favorites_by_default_tooltip",
-					DefaultValue: "false",
 				},
 			},
 			{
@@ -381,6 +397,9 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	c.api = initParams.API
 	c.backgroundTasks = sync.WaitGroup{}
+	if c.linkPreviewAttempts == nil {
+		c.linkPreviewAttempts = util.NewHashMap[string, chan struct{}]()
+	}
 	if c.imageCache == nil {
 		c.imageCache = util.NewHashMap[string, *ImageCacheEntry]()
 	}
@@ -396,13 +415,16 @@ func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams
 	// Initialize database
 	db, err := NewClipboardDB(ctx, c.GetMetadata().Id)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to initialize clipboard database: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to initialize clipboard database: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	c.db = db
 	c.api.OnMRURestore(ctx, c.handleMRURestore)
 	c.syncPaddleWorkflowConsumer(ctx)
 	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, _ string) {
+		if key == clipboardLinkPreviewSettingKey {
+			c.api.RefreshQuery(callbackCtx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
+		}
 		if key == clipboardImageTextRecognitionSettingKey || key == clipboardOCRModelSettingKey {
 			c.syncPaddleWorkflowConsumer(callbackCtx)
 		}
@@ -472,7 +494,7 @@ func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams
 		c.backgroundTasks.Wait()
 		if c.db != nil {
 			if err := c.db.Close(); err != nil {
-				c.api.Log(callbackCtx, plugin.LogLevelError, fmt.Sprintf("failed to close clipboard database: %s", err.Error()))
+				c.api.Log(callbackCtx, plugin.LogLevelError, fmt.Sprintf("failed to close clipboard database: %s", diagnostic.ErrorKind(err)))
 			}
 			c.db = nil
 		}
@@ -489,7 +511,7 @@ func (c *ClipboardPlugin) syncPaddleWorkflowConsumer(ctx context.Context) {
 func (c *ClipboardPlugin) shouldIgnoreClipboardChange(ctx context.Context) bool {
 	rows, err := parseIgnoredClipboardApplications(c.api.GetSetting(ctx, ignoredApplicationsSettingKey))
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("clipboard: failed to parse ignored applications: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("clipboard: failed to parse ignored applications: %s", diagnostic.ErrorKind(err)))
 		// A corrupted privacy rule must not silently allow clipboard capture.
 		return true
 	}
@@ -503,7 +525,7 @@ func (c *ClipboardPlugin) shouldIgnoreClipboardChange(ctx context.Context) bool 
 		return false
 	}
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("clipboard: ignored change from app identity=%s name=%s pid=%d", identity, window.GetActiveWindowName(), activeWindowPid))
+	util.GetLogger().Info(ctx, "clipboard change excluded by application rule")
 	return true
 }
 
@@ -559,12 +581,7 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 		c.api.Log(
 			ctx,
 			plugin.LogLevelInfo,
-			fmt.Sprintf(
-				"clipboard image captured: width=%d height=%d hash=%s",
-				bounds.Dx(),
-				bounds.Dy(),
-				c.shortHashString(imageHash),
-			),
+			fmt.Sprintf("clipboard image captured: width=%d height=%d", bounds.Dx(), bounds.Dy()),
 		)
 	}
 	if data.GetType() == clipboard.ClipboardTypeFile {
@@ -587,14 +604,6 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 	if c.isDuplicateContent(ctx, data, imageHash, fileSignature) {
 		c.api.Log(ctx, plugin.LogLevelInfo, "duplicate clipboard content, skipping")
 		c.resetPasteCursor()
-		// Repeated copies may predate this session's preview fetch, even though
-		// they do not insert another history row.
-		if data.GetType() == clipboard.ClipboardTypeText {
-			textData := data.(*clipboard.TextData)
-			if util.IsUrl(textData.Text) {
-				c.scheduleLinkPreviewFetch(ctx, util.NormalizeUrl(textData.Text))
-			}
-		}
 		return clipboardImagePostProcess{releaseMemory: isLargeImage}
 	}
 
@@ -623,7 +632,7 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 		imageFilePath := path.Join(util.GetLocation().GetImageCacheDirectory(), fmt.Sprintf("clipboard_%s.png", record.ID))
 
 		if saveErr := imaging.Save(imageData.Image, imageFilePath); saveErr != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save image to disk: %s", saveErr.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save image to disk: %s", diagnostic.ErrorKind(saveErr)))
 			return clipboardImagePostProcess{releaseMemory: isLargeImage}
 		}
 
@@ -643,7 +652,7 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 		record.Height = &height
 		record.FileSize = &fileSize
 		record.Content = fmt.Sprintf("Image (%d×%d) (%s)", width, height, c.formatFileSize(fileSize))
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("saved clipboard image to disk: %s", imageFilePath))
+		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("saved clipboard image to disk: %s", diagnostic.PathKind(imageFilePath)))
 
 		c.saveDibCache(ctx, imageData.Image, record.ID)
 
@@ -658,10 +667,10 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 		}
 		iconImg := common.NewImageThumbnail(iconSource)
 		if err := imaging.Save(previewImg, imagePreviewFile); err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save clipboard image preview cache: %s", err.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save clipboard image preview cache: %s", diagnostic.ErrorKind(err)))
 		}
 		if err := imaging.Save(iconImg, imageIconFile); err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save clipboard image icon cache: %s", err.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save clipboard image icon cache: %s", diagnostic.ErrorKind(err)))
 		}
 		// Pre-warm memory cache so first query is instant
 		if util.IsFileExists(imagePreviewFile) && util.IsFileExists(imageIconFile) {
@@ -678,25 +687,19 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 
 	// Insert into database (non-favorite items only)
 	if err := c.db.Insert(ctx, record); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to insert clipboard record: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to insert clipboard record: %s", diagnostic.ErrorKind(err)))
 		return clipboardImagePostProcess{releaseMemory: isLargeImage}
 	}
 	c.resetPasteCursor()
 
 	// Enforce max count limit
 	if deletedCount, err := c.db.EnforceMaxCount(ctx, c.maxHistoryCount); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to enforce max count: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to enforce max count: %s", diagnostic.ErrorKind(err)))
 	} else if deletedCount > 0 {
 		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("enforced max count, deleted %d old records", deletedCount))
 	}
 
 	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("saved clipboard %s to database", data.GetType()))
-	// Page metadata is fetched after the record is stored so a slow or failed
-	// request cannot delay clipboard history. Queries only read the cache.
-	if link := clipboardRecordLink(record); link != "" {
-		c.scheduleLinkPreviewFetch(ctx, link)
-	}
-	c.scheduleLinkFaviconPrefetch(ctx, []ClipboardRecord{record})
 
 	if data.GetType() == clipboard.ClipboardTypeImage {
 		return clipboardImagePostProcess{
@@ -870,17 +873,12 @@ func clipboardSearchCandidateMatches(ctx context.Context, candidate string, sear
 }
 
 func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
-	c.beginClipboardLinkQuery(query)
 	var results []plugin.QueryResult
-	var iconRecords []ClipboardRecord
 	var favoriteScores map[string]int64
 	selectedType := c.getSelectedClipboardType(query)
 	showFavorites := c.api.GetSetting(ctx, showFavoritesByDefaultSettingKey) == "true"
-	localSend := sync.OnceValue(func() localSendTarget { return getLocalSendTarget(ctx) })
 	addResult := func(record ClipboardRecord) *plugin.QueryResult {
-		iconRecords = append(iconRecords, record)
 		result := c.convertRecordToResult(ctx, record, query)
-		c.appendLocalSendAction(&result, record, localSend)
 		if record.IsFavorite && !query.IsGlobalQuery() {
 			result.Score = favoriteScores[record.ID]
 		}
@@ -901,7 +899,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		// Get favorite records from settings
 		favorites, err := c.getFavoriteItems(ctx)
 		if err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get favorites: %s", err.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get favorites: %s", diagnostic.ErrorKind(err)))
 			return c.newClipboardQueryResponse(results)
 		}
 		favoriteScores = favoriteDisplayScores(favorites)
@@ -917,7 +915,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 				c.appendFavoriteMoveActions(result, record.ID, i, len(favorites))
 			}
 		}
-		return c.clipboardQueryResponse(ctx, query, results, iconRecords)
+		return c.newClipboardQueryResponse(results)
 	}
 
 	if query.Search == "" {
@@ -927,7 +925,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			// high-score Favorites group; users can still use "cb fav" for that.
 			favorites, err := c.getFavoriteItems(ctx)
 			if err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get favorites: %s", err.Error()))
+				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get favorites: %s", diagnostic.ErrorKind(err)))
 			} else {
 				favoriteScores = favoriteDisplayScores(favorites)
 				sortFavoritesByRank(favorites)
@@ -955,7 +953,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			recent, recentErr = c.db.GetRecentByType(ctx, selectedType, 50, 0)
 		}
 		if recentErr != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get recent records: %s", recentErr.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get recent records: %s", diagnostic.ErrorKind(recentErr)))
 		} else {
 			for _, record := range recent {
 				if !clipboardRecordMatchesType(record.Type, record.Content, selectedType) {
@@ -966,7 +964,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			}
 		}
 
-		return c.clipboardQueryResponse(ctx, query, results, iconRecords)
+		return c.newClipboardQueryResponse(results)
 	}
 
 	// Search historical content. All matches text records and image OCR text.
@@ -991,7 +989,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 	// plugin matcher used elsewhere so pinyin queries reach Chinese OCR text.
 	searchResults, err := c.searchClipboardRecords(ctx, query.Search, selectedType, 100)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to search clipboard records: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to search clipboard records: %s", diagnostic.ErrorKind(err)))
 	} else {
 		allResults = append(allResults, searchResults...)
 	}
@@ -1003,7 +1001,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		addResult(record)
 	}
 
-	return c.clipboardQueryResponse(ctx, query, results, iconRecords)
+	return c.newClipboardQueryResponse(results)
 }
 
 func (c *ClipboardPlugin) searchClipboardRecords(ctx context.Context, search string, selectedType string, limit int) ([]ClipboardRecord, error) {
@@ -1115,18 +1113,6 @@ func (c *ClipboardPlugin) calculateImageHash(img image.Image) string {
 	return clipboard.ImageHash(img)
 }
 
-func (c *ClipboardPlugin) shortHashString(hash string) string {
-	if len(hash) <= 12 {
-		return hash
-	}
-	return hash[:12]
-}
-
-func (c *ClipboardPlugin) shortHashBytes(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:6])
-}
-
 func (c *ClipboardPlugin) calculateFileListHash(filePaths []string) string {
 	if len(filePaths) == 0 {
 		return ""
@@ -1225,15 +1211,6 @@ func resolveClipboardFilesystemPath(content string) (string, bool) {
 	return path, info.IsDir()
 }
 
-// locationLinkActions hands a clipboard filesystem location to Shell, Folder, and Notes.
-func (c *ClipboardPlugin) locationLinkActions(path string, isDir bool) []plugin.QueryResultAction {
-	return []plugin.QueryResultAction{
-		shellplugin.OpenAtDirectoryAction(c.api, path, isDir),
-		system.BrowsePathAction(c.api, path),
-		notesplugin.CreateNoteAction(c.api, "", "", path),
-	}
-}
-
 // openContainingFolderAction reveals a clipboard-backed file in the system file manager.
 func (c *ClipboardPlugin) openContainingFolderAction(record ClipboardRecord, filePath string) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
@@ -1241,7 +1218,7 @@ func (c *ClipboardPlugin) openContainingFolderAction(record ClipboardRecord, fil
 		Icon: icons.Get(icons.ActionOpenContainingFolder),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := shell.OpenFileInFolder(filePath); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open clipboard file in folder: id=%s path=%s err=%s", record.ID, filePath, err.Error()))
+				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open clipboard file in folder: id=%s pathKind=%s err=%s", record.ID, diagnostic.PathKind(filePath), diagnostic.ErrorKind(err)))
 				return
 			}
 			c.recordUsed(ctx, record)
@@ -1282,7 +1259,7 @@ func (c *ClipboardPlugin) editTitleAction(record ClipboardRecord) plugin.QueryRe
 			isUpdateSuccess := false
 			if record.IsFavorite {
 				if err := c.updateFavoriteAlias(ctx, record.ID, aliasPtr); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update favorite title: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update favorite title: %s", diagnostic.ErrorKind(err)))
 					c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "Failed to update favorite title: " + err.Error()})
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("updated favorite record title: %s", record.ID))
@@ -1290,7 +1267,7 @@ func (c *ClipboardPlugin) editTitleAction(record ClipboardRecord) plugin.QueryRe
 				}
 			} else {
 				if err := c.db.UpdateAlias(ctx, record.ID, aliasPtr); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update title: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update title: %s", diagnostic.ErrorKind(err)))
 					c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "Failed to update clipboard title: " + err.Error()})
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("updated clipboard record title: %s", record.ID))
@@ -1380,7 +1357,6 @@ func (c *ClipboardPlugin) handleMRURestore(ctx context.Context, mruData plugin.M
 		return nil, err
 	}
 	result := c.convertRecordToResult(ctx, *record, plugin.Query{Env: mruData.Env})
-	c.appendLocalSendAction(&result, *record, func() localSendTarget { return getLocalSendTarget(ctx) })
 	return &result, nil
 }
 
@@ -1395,7 +1371,7 @@ func (c *ClipboardPlugin) findClipboardRecord(ctx context.Context, id string) (*
 
 	favorites, err := c.getFavoriteItems(ctx)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get favorites for record lookup: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get favorites for record lookup: %s", diagnostic.ErrorKind(err)))
 	} else {
 		for _, favoriteItem := range favorites {
 			if favoriteItem.ID == id {
@@ -1461,7 +1437,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 			Icon: icons.Get(icons.ActionCopy),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := clipboard.Write(&clipboard.FilePathData{FilePaths: append([]string(nil), filePaths...)}); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to restore file clipboard record: id=%s err=%s", record.ID, err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to restore file clipboard record: id=%s err=%s", record.ID, diagnostic.ErrorKind(err)))
 					return
 				}
 				c.recordUsed(ctx, record)
@@ -1469,43 +1445,32 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 		},
 	}
 
-	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("active window info: name=%s, pid=%d", query.Env.ActiveWindowTitle, query.Env.ActiveWindowPid))
-	pasteToActiveWindowAction, pasteToActiveWindowErr := system.GetPasteToActiveWindowAction(ctx, c.api, query.Env, func(actionCtx context.Context) error {
-		if err := clipboard.Write(&clipboard.FilePathData{FilePaths: append([]string(nil), filePaths...)}); err != nil {
-			return fmt.Errorf("failed to restore file clipboard record before paste: %w", err)
-		}
-		c.recordUsed(actionCtx, record)
-		return nil
-	})
-	if pasteToActiveWindowErr == nil {
-		applyCopyPastePrimaryAction(&actions[0], &pasteToActiveWindowAction, primaryActionCode)
-		actions = append(actions, pasteToActiveWindowAction)
-	} else {
-		applyCopyPastePrimaryAction(&actions[0], nil, primaryActionCode)
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", pasteToActiveWindowErr.Error()))
-	}
+	actions = c.withHistoryPasteAction(ctx, actions, query.Env, record, primaryActionCode)
 
+	var payloads []plugin.QueryResultPayload
 	if len(filePaths) == 1 {
 		singlePath := filePaths[0]
+		isDir := util.IsDirExists(singlePath)
+		payloads = []plugin.QueryResultPayload{plugin.PathResultPayload(singlePath, filepath.Base(singlePath), isDir)}
 		actions = append(actions, plugin.QueryResultAction{
 			Name: "i18n:plugin_clipboard_open_path",
 			Icon: icons.Get(icons.ActionOpen),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := shell.Open(singlePath); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open clipboard file path: id=%s path=%s err=%s", record.ID, singlePath, err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open clipboard file path: id=%s pathKind=%s err=%s", record.ID, diagnostic.PathKind(singlePath), diagnostic.ErrorKind(err)))
 					return
 				}
 				c.recordUsed(ctx, record)
 			},
 		})
 
-		if !util.IsDirExists(singlePath) {
+		if !isDir {
 			actions = append(actions, c.openContainingFolderAction(record, singlePath))
 		}
-		actions = append(actions, c.locationLinkActions(singlePath, util.IsDirExists(singlePath))...)
+		actions = append(actions, system.BrowsePathAction(c.api, singlePath))
 	} else if len(filePaths) > 0 {
+		payloads = []plugin.QueryResultPayload{{Type: plugin.ResultPayloadFiles, Paths: filePaths}}
 		actions = append(actions, c.openContainingFolderAction(record, filePaths[0]))
-		actions = append(actions, notesplugin.CreateNoteAction(c.api, "", strings.Join(filePaths, "\n"), ""))
 	}
 
 	if !record.IsFavorite {
@@ -1515,7 +1480,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := c.markAsFavorite(ctx, record); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to set favorite: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to set favorite: %s", diagnostic.ErrorKind(err)))
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("marked record as favorite: %s", record.ID))
 					c.api.ChangeQuery(ctx, common.PlainQuery{QueryType: plugin.QueryTypeInput, QueryText: "cb fav "})
@@ -1529,7 +1494,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := c.cancelFavorite(ctx, record.ID); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to cancel favorite: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to cancel favorite: %s", diagnostic.ErrorKind(err)))
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("cancelled record favorite: %s", record.ID))
 					c.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
@@ -1546,7 +1511,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 		Hotkey:                 util.PrimaryHotkey("d"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := c.deleteRecord(ctx, record); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", err.Error()))
+				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", diagnostic.ErrorKind(err)))
 				return
 			}
 			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("deleted clipboard record: %s", record.ID))
@@ -1555,6 +1520,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 	})
 
 	return plugin.QueryResult{
+		Payloads:   payloads,
 		Title:      title,
 		Icon:       icon,
 		Group:      group,
@@ -1637,7 +1603,7 @@ func (c *ClipboardPlugin) buildClipboardFilePreview(ctx context.Context, filePat
 
 	previewJSON, err := json.Marshal(plugin.WoxPreviewListData{Items: items})
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to marshal clipboard file preview: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to marshal clipboard file preview: %s", diagnostic.ErrorKind(err)))
 		fallback := strings.Join(shown, "\n")
 		if len(filePaths) > len(shown) {
 			fallback += "\n" + previewTags[len(previewTags)-1].Label
@@ -1661,6 +1627,15 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	primaryActionCode := c.primaryActionCode(ctx)
 	openDirectoryPath := resolveClipboardDirectoryPath(record.Content)
 	filesystemPath, filesystemIsDir := resolveClipboardFilesystemPath(record.Content)
+	payloads := []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: record.Content}}
+	if raw := strings.TrimSpace(record.Content); raw != "" && !strings.ContainsAny(raw, " \t\r\n") {
+		if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" {
+			payloads = append([]plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: raw}}, payloads...)
+		}
+	}
+	if filesystemPath != "" {
+		payloads = append([]plugin.QueryResultPayload{plugin.PathResultPayload(filesystemPath, filepath.Base(filesystemPath), filesystemIsDir)}, payloads...)
+	}
 	normalizedLink := ""
 	if util.IsUrl(record.Content) {
 		normalizedLink = util.NormalizeUrl(record.Content)
@@ -1672,7 +1647,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 			Icon: icons.Get(icons.ActionCopy),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := clipboard.WriteText(record.Content); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy text record to clipboard: id=%s err=%s", record.ID, err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy text record to clipboard: id=%s err=%s", record.ID, diagnostic.ErrorKind(err)))
 					return
 				}
 				c.recordUsed(ctx, record)
@@ -1680,34 +1655,22 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 		},
 	}
 
-	// paste to active window
-	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("active window info: name=%s, pid=%d", query.Env.ActiveWindowTitle, query.Env.ActiveWindowPid))
-	pasteToActiveWindowAction, pasteToActiveWindowErr := system.GetPasteToActiveWindowAction(ctx, c.api, query.Env, func(actionCtx context.Context) error {
-		if err := clipboard.WriteText(record.Content); err != nil {
-			return fmt.Errorf("failed to copy text record before paste action: %w", err)
-		}
-		c.recordUsed(actionCtx, record)
-		return nil
-	})
-	if pasteToActiveWindowErr == nil {
-		applyCopyPastePrimaryAction(&actions[0], &pasteToActiveWindowAction, primaryActionCode)
-		actions = append(actions, pasteToActiveWindowAction)
-	} else {
-		applyCopyPastePrimaryAction(&actions[0], nil, primaryActionCode)
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", pasteToActiveWindowErr.Error()))
-	}
+	actions = c.withHistoryPasteAction(ctx, actions, query.Env, record, primaryActionCode)
 
 	var linkPreview clipboardLinkPreview
 	var linkPreviewOK bool
-	if normalizedLink != "" {
+	linkPreviewEnabled := normalizedLink != "" && c.isLinkPreviewEnabled(ctx)
+	if linkPreviewEnabled {
 		linkPreview, linkPreviewOK = loadClipboardLinkPreview(ctx, normalizedLink)
+	}
+	if normalizedLink != "" {
 		actions = append(actions, plugin.QueryResultAction{
 			Id:   clipboardOpenLinkActionID,
 			Name: "i18n:plugin_clipboard_open_link",
 			Icon: icons.Get(icons.ActionOpen),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := shell.Open(normalizedLink); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open clipboard link: id=%s url=%s err=%s", record.ID, normalizedLink, err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open clipboard link: error=%s", diagnostic.ErrorKind(err)))
 					return
 				}
 				c.recordUsed(ctx, record)
@@ -1727,7 +1690,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 			Icon: icons.Get(icons.ActionOpenContainingFolder),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := shell.Open(openDirectoryPath); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open clipboard directory path: id=%s path=%s err=%s", record.ID, openDirectoryPath, err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open clipboard directory path: id=%s pathKind=%s err=%s", record.ID, diagnostic.PathKind(openDirectoryPath), diagnostic.ErrorKind(err)))
 					return
 				}
 				c.recordUsed(ctx, record)
@@ -1740,9 +1703,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	}
 
 	if filesystemPath != "" {
-		actions = append(actions, c.locationLinkActions(filesystemPath, filesystemIsDir)...)
-	} else {
-		actions = append(actions, notesplugin.CreateNoteAction(c.api, "", record.Content, ""))
+		actions = append(actions, system.BrowsePathAction(c.api, filesystemPath))
 	}
 
 	if !record.IsFavorite {
@@ -1752,7 +1713,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := c.markAsFavorite(ctx, record); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to set favorite: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to set favorite: %s", diagnostic.ErrorKind(err)))
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("marked record as favorite: %s", record.ID))
 					c.api.ChangeQuery(ctx, common.PlainQuery{QueryType: plugin.QueryTypeInput, QueryText: "cb fav "})
@@ -1766,7 +1727,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := c.cancelFavorite(ctx, record.ID); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to cancel favorite: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to cancel favorite: %s", diagnostic.ErrorKind(err)))
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("cancelled record favorite: %s", record.ID))
 					c.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
@@ -1804,7 +1765,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 			// if record is favorite, update in settings, else update in database
 			if record.IsFavorite {
 				if err := c.updateFavoriteContent(ctx, record.ID, raw); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update favorite content: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update favorite content: %s", diagnostic.ErrorKind(err)))
 					c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "Failed to update favorite content: " + err.Error()})
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("updated favorite record content: %s", record.ID))
@@ -1812,7 +1773,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 				}
 			} else {
 				if err := c.db.UpdateContent(ctx, record.ID, raw); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update content: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update content: %s", diagnostic.ErrorKind(err)))
 					c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "Failed to update clipboard content: " + err.Error()})
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("updated clipboard record content: %s", record.ID))
@@ -1835,7 +1796,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 		Hotkey:                 util.PrimaryHotkey("d"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := c.deleteRecord(ctx, record); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", err.Error()))
+				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", diagnostic.ErrorKind(err)))
 				return
 			}
 			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("deleted clipboard record: %s", record.ID))
@@ -1858,7 +1819,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	previewData := record.Content
 	previewOverlay := ""
 	subtitle := ""
-	if normalizedLink != "" {
+	if linkPreviewOK {
 		// Link rows stay on the shared Markdown preview. A cached page image is a
 		// standalone Markdown image, and a direct image URL uses the image preview.
 		linkResult := buildClipboardLinkResultPreview(record.Content, normalizedLink, linkPreview, linkPreviewOK)
@@ -1868,7 +1829,8 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 		subtitle = linkResult.SubTitle
 	}
 
-	return plugin.QueryResult{
+	result := plugin.QueryResult{
+		Payloads:   payloads,
 		Title:      title,
 		SubTitle:   subtitle,
 		Icon:       icon,
@@ -1890,6 +1852,12 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 		Score:   record.Timestamp,
 		Actions: actions,
 	}
+	if linkPreviewEnabled && !linkPreviewOK {
+		result.Preview.Load = func(ctx context.Context, preview *plugin.WoxPreview) {
+			c.resolveLinkPreview(ctx, record.ID, record.Content, normalizedLink, preview)
+		}
+	}
+	return result
 }
 
 func formatClipboardLinkMarkdown(rawContent string, normalizedLink string) string {
@@ -1981,23 +1949,7 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 		},
 	}
 
-	primaryActionCode := c.primaryActionCode(ctx)
-	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("active window info: name=%s, pid=%d", query.Env.ActiveWindowTitle, query.Env.ActiveWindowPid))
-	pasteToActiveWindowAction, pasteToActiveWindowErr := system.GetPasteToActiveWindowAction(ctx, c.api, query.Env, func(actionCtx context.Context) error {
-		if err := c.restoreImageRecordToClipboard(actionCtx, record); err != nil {
-			c.api.Log(actionCtx, plugin.LogLevelError, err.Error())
-			return errors.New(c.api.GetTranslation(actionCtx, "plugin_clipboard_image_restore_failed"))
-		}
-		c.recordUsed(actionCtx, record)
-		return nil
-	})
-	if pasteToActiveWindowErr == nil {
-		applyCopyPastePrimaryAction(&result.Actions[0], &pasteToActiveWindowAction, primaryActionCode)
-		result.Actions = append(result.Actions, pasteToActiveWindowAction)
-	} else {
-		applyCopyPastePrimaryAction(&result.Actions[0], nil, primaryActionCode)
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", pasteToActiveWindowErr.Error()))
-	}
+	result.Actions = c.withHistoryPasteAction(ctx, result.Actions, query.Env, record, c.primaryActionCode(ctx))
 
 	if strings.TrimSpace(record.FilePath) != "" {
 		result.Actions = append(result.Actions, c.openContainingFolderAction(record, record.FilePath))
@@ -2010,7 +1962,7 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := c.markAsFavorite(ctx, record); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to set favorite: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to set favorite: %s", diagnostic.ErrorKind(err)))
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("marked record as favorite: %s", record.ID))
 					c.api.ChangeQuery(ctx, common.PlainQuery{QueryType: plugin.QueryTypeInput, QueryText: "cb fav "})
@@ -2024,7 +1976,7 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := c.cancelFavorite(ctx, record.ID); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to cancel favorite: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to cancel favorite: %s", diagnostic.ErrorKind(err)))
 				} else {
 					c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("cancelled record favorite: %s", record.ID))
 					c.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
@@ -2033,6 +1985,9 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 		})
 	}
 
+	if record.FilePath != "" && util.IsFileExists(record.FilePath) {
+		result.Payloads = []plugin.QueryResultPayload{{Type: plugin.ResultPayloadImage, Path: record.FilePath}}
+	}
 	if record.ImageHash != nil {
 		if action, ok := system.ScreenshotEditActionForImage(*record.ImageHash); ok {
 			result.Actions = append(result.Actions, action)
@@ -2046,7 +2001,7 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 		Hotkey:                 util.PrimaryHotkey("d"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := c.deleteRecord(ctx, record); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", err.Error()))
+				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", diagnostic.ErrorKind(err)))
 				return
 			}
 			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("deleted clipboard record: %s", record.ID))
@@ -2059,14 +2014,13 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 			result.Actions = append(actions, result.Actions[1:]...)
 		}
 	}
-	result.Actions = append(result.Actions, notesplugin.CreateNoteAction(c.api, "", "", record.FilePath))
 	return result
 }
 
 // restoreImageRecordToClipboard writes a cached image record back to the system clipboard.
 func (c *ClipboardPlugin) restoreImageRecordToClipboard(ctx context.Context, record ClipboardRecord) error {
 	if record.FilePath == "" || !util.IsFileExists(record.FilePath) {
-		return fmt.Errorf("clipboard restore skipped, file missing: id=%s path=%s", record.ID, record.FilePath)
+		return fmt.Errorf("clipboard restore skipped, file missing: id=%s", record.ID)
 	}
 
 	// On Windows, also load DIB data from cache for better performance in pasting to apps
@@ -2075,35 +2029,28 @@ func (c *ClipboardPlugin) restoreImageRecordToClipboard(ctx context.Context, rec
 		if util.IsFileExists(dibPath) {
 			pngData, pngErr := os.ReadFile(record.FilePath)
 			if pngErr != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read PNG cache: id=%s path=%s err=%s", record.ID, record.FilePath, pngErr.Error()))
+				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read PNG cache: id=%s pathKind=%s err=%s", record.ID, diagnostic.PathKind(record.FilePath), diagnostic.ErrorKind(pngErr)))
 			} else {
 				dibData, readErr := os.ReadFile(dibPath)
 				if readErr != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read DIB cache: id=%s path=%s err=%s", record.ID, dibPath, readErr.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read DIB cache: id=%s pathKind=%s err=%s", record.ID, diagnostic.PathKind(dibPath), diagnostic.ErrorKind(readErr)))
 				} else {
 					c.api.Log(
 						ctx,
 						plugin.LogLevelInfo,
-						fmt.Sprintf(
-							"restoring image from cache: id=%s png={len=%d sha256=%s} dib={len=%d sha256=%s}",
-							record.ID,
-							len(pngData),
-							c.shortHashBytes(pngData),
-							len(dibData),
-							c.shortHashBytes(dibData),
-						),
+						fmt.Sprintf("restoring image from cache: pngBytes=%d dibBytes=%d", len(pngData), len(dibData)),
 					)
 
 					if writeErr := clipboard.WriteImageBytes(pngData, dibData); writeErr == nil {
 						c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("restored image from cache to clipboard: id=%s", record.ID))
 						return nil
 					} else {
-						c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to restore image from PNG+DIB cache: id=%s err=%s", record.ID, writeErr.Error()))
+						c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to restore image from PNG+DIB cache: id=%s err=%s", record.ID, diagnostic.ErrorKind(writeErr)))
 					}
 				}
 			}
 		} else {
-			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("DIB cache not found, fallback to image decode: id=%s path=%s", record.ID, dibPath))
+			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("DIB cache not found, fallback to image decode: id=%s pathKind=%s", record.ID, diagnostic.PathKind(dibPath)))
 		}
 	}
 
@@ -2111,21 +2058,15 @@ func (c *ClipboardPlugin) restoreImageRecordToClipboard(ctx context.Context, rec
 		c.api.Log(
 			ctx,
 			plugin.LogLevelInfo,
-			fmt.Sprintf(
-				"restoring image from file decode: id=%s path=%s width=%d height=%d",
-				record.ID,
-				record.FilePath,
-				img.Bounds().Dx(),
-				img.Bounds().Dy(),
-			),
+			fmt.Sprintf("restoring image from file decode: id=%s pathKind=%s width=%d height=%d", record.ID, diagnostic.PathKind(record.FilePath), img.Bounds().Dx(), img.Bounds().Dy()),
 		)
 		if err := clipboard.Write(&clipboard.ImageData{Image: img}); err != nil {
-			return fmt.Errorf("failed to restore image from file: id=%s path=%s err=%s", record.ID, record.FilePath, err.Error())
+			return fmt.Errorf("failed to restore image from file: id=%s error=%s", record.ID, diagnostic.ErrorKind(err))
 		}
 		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("restored image from file decode to clipboard: id=%s", record.ID))
 		return nil
 	}
-	return fmt.Errorf("failed to decode image file for clipboard restore: id=%s path=%s", record.ID, record.FilePath)
+	return fmt.Errorf("failed to decode image file for clipboard restore: id=%s", record.ID)
 }
 
 // deleteRecord removes a clipboard record from its storage (DB or favorites) and cleans up related assets
@@ -2155,7 +2096,7 @@ func (c *ClipboardPlugin) deleteRecordAssets(ctx context.Context, record Clipboa
 	// Remove original image file if any
 	if record.FilePath != "" && util.IsFileExists(record.FilePath) {
 		if err := os.Remove(record.FilePath); err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to remove image file: %s", err.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to remove image file: %s", diagnostic.ErrorKind(err)))
 		}
 	}
 
@@ -2181,14 +2122,14 @@ func (c *ClipboardPlugin) recordUsed(ctx context.Context, record ClipboardRecord
 		defer c.favoritesMu.Unlock()
 		favorites, err := c.getFavoriteItems(ctx)
 		if err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to count favorite use: %s", err.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to count favorite use: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		for i := range favorites {
 			if favorites[i].ID == record.ID {
 				favorites[i].UseCount++
 				if err := c.saveFavoriteRankStats(ctx, favorites); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save favorite use: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save favorite use: %s", diagnostic.ErrorKind(err)))
 				}
 				return
 			}
@@ -2196,7 +2137,7 @@ func (c *ClipboardPlugin) recordUsed(ctx context.Context, record ClipboardRecord
 		return
 	}
 	if err := c.db.UpdateTimestamp(ctx, record.ID, util.GetSystemTimestamp()); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to move record to top: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to move record to top: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -2283,14 +2224,14 @@ func (c *ClipboardPlugin) loadImageFromFile(ctx context.Context, filePath string
 
 	file, err := os.Open(filePath)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open image file: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open image file: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 	defer file.Close()
 
 	img, _, err := image.Decode(file)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to decode image: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to decode image: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 
@@ -2307,7 +2248,7 @@ func (c *ClipboardPlugin) saveDibCache(ctx context.Context, img image.Image, rec
 	}
 
 	if err := writeDIBCache(c.getDibCachePath(recordID), img); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save dib cache: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save dib cache: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -2457,10 +2398,10 @@ func (c *ClipboardPlugin) recognizeClipboardImageText(ctx context.Context, recor
 	result, err := ocr.Recognize(ctx, ocr.Request{ImagePath: imagePath, ModelID: c.ocrModel(ctx)})
 	if err != nil {
 		if errors.Is(err, ocr.ErrUnsupported) || errors.Is(err, ocr.ErrUnavailable) {
-			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("clipboard image text recognition skipped: id=%s err=%s", recordID, err.Error()))
+			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("clipboard image text recognition skipped: id=%s err=%s", recordID, diagnostic.ErrorKind(err)))
 			return
 		}
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("clipboard image text recognition failed: id=%s path=%s err=%s", recordID, imagePath, err.Error()))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("clipboard image text recognition failed: id=%s pathKind=%s err=%s", recordID, diagnostic.PathKind(imagePath), diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -2474,7 +2415,7 @@ func (c *ClipboardPlugin) recognizeClipboardImageText(ctx context.Context, recor
 	// capture stays fast and image persistence succeeds even when system OCR
 	// is slow, missing, or returns no text.
 	if err := c.db.UpdateOCRText(ctx, recordID, &text); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save clipboard image OCR text: id=%s err=%s", recordID, err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save clipboard image OCR text: id=%s err=%s", recordID, diagnostic.ErrorKind(err)))
 		return
 	}
 	c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("clipboard image text recognition saved: id=%s engine=%s", recordID, result.Engine))
@@ -2540,7 +2481,7 @@ func (c *ClipboardPlugin) performCleanup(ctx context.Context) {
 
 	deletedCount, err := c.db.DeleteExpired(ctx, textDays, imageDays)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete expired records: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete expired records: %s", diagnostic.ErrorKind(err)))
 	} else if deletedCount > 0 {
 		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("deleted %d expired records", deletedCount))
 	}
@@ -2567,7 +2508,7 @@ func (c *ClipboardPlugin) cleanupOrphanedCacheFiles(ctx context.Context) {
 	// Get all current record IDs from database
 	recent, err := c.db.GetRecent(ctx, 10000, 0) // Get a large number to cover all records
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get records for cleanup: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get records for cleanup: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -2579,7 +2520,7 @@ func (c *ClipboardPlugin) cleanupOrphanedCacheFiles(ctx context.Context) {
 	// Scan cache directory for clipboard files
 	files, err := os.ReadDir(cacheDir)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read cache directory: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read cache directory: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -2654,7 +2595,7 @@ func (c *ClipboardPlugin) logDatabaseStats(ctx context.Context) {
 
 	stats, err := c.db.GetStats(ctx)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get database stats: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get database stats: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -2686,12 +2627,12 @@ func (c *ClipboardPlugin) getFavoriteItems(ctx context.Context) ([]FavoriteClipb
 
 	var favorites []FavoriteClipboardItem
 	if err := json.Unmarshal([]byte(favoritesJson), &favorites); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal favorites: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal favorites: %s", diagnostic.ErrorKind(err)))
 		return []FavoriteClipboardItem{}, nil
 	}
 	stats, err := c.getFavoriteRankStats(ctx)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read favorite ranking: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read favorite ranking: %s", diagnostic.ErrorKind(err)))
 		return favorites, nil
 	}
 	for i := range favorites {
@@ -2818,7 +2759,7 @@ func (c *ClipboardPlugin) moveFavoriteAndRefresh(ctx context.Context, id string,
 	}
 	c.favoritesMu.Unlock()
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to move favorite: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to move favorite: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	// SelectedResultId follows the moved favorite. PreserveSelectedIndex would
@@ -2899,7 +2840,7 @@ func (c *ClipboardPlugin) removeFromFavorites(ctx context.Context, id string) er
 		return err
 	}
 	if err := c.saveFavoriteRankStats(ctx, favorites); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to prune favorite ranking: %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to prune favorite ranking: %s", diagnostic.ErrorKind(err)))
 	}
 	return nil
 }
@@ -2934,7 +2875,7 @@ func (c *ClipboardPlugin) markAsFavorite(ctx context.Context, record ClipboardRe
 
 	// Remove from database if it exists there
 	if err := c.db.Delete(ctx, record.ID); err != nil {
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("failed to remove from database (may not exist): %s", err.Error()))
+		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("failed to remove from database (may not exist): %s", diagnostic.ErrorKind(err)))
 	}
 
 	return nil
@@ -3019,7 +2960,7 @@ func (c *ClipboardPlugin) updateRecordTimestamp(ctx context.Context, record *Cli
 		defer c.favoritesMu.Unlock()
 		favorites, err := c.getFavoriteItems(ctx)
 		if err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get favorites for timestamp update: %s", err.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get favorites for timestamp update: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 
@@ -3027,7 +2968,7 @@ func (c *ClipboardPlugin) updateRecordTimestamp(ctx context.Context, record *Cli
 			if favorites[i].ID == record.ID {
 				favorites[i].Timestamp = timestamp
 				if err := c.saveFavoriteItems(ctx, favorites); err != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save favorites after timestamp update: %s", err.Error()))
+					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save favorites after timestamp update: %s", diagnostic.ErrorKind(err)))
 				}
 				return
 			}
@@ -3035,7 +2976,7 @@ func (c *ClipboardPlugin) updateRecordTimestamp(ctx context.Context, record *Cli
 	} else {
 		// Update in database
 		if err := c.db.UpdateTimestamp(ctx, record.ID, timestamp); err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update timestamp in database: %s", err.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to update timestamp in database: %s", diagnostic.ErrorKind(err)))
 		}
 	}
 }

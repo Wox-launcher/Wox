@@ -167,7 +167,6 @@ contract merely to reach another feature.
 | `hotkeySettingsController` | The Hotkey page and the general tab's query hotkey fields: the hotkey form, focus movement, ignored-app candidates, and opening its tables. Field recording goes through `hotkeyRecordingController` |
 | `dataSettingsController`, `runtimeSettingsController` | The Data page (backups, storage location, logs) and the Runtime page (host statuses, restarts, executable paths), with their view props. Text and choice fields reuse the shared built-in setting editor and choice picker through callbacks |
 | `onboardingController` | The first-run guide: its window, pages, setup actions and launcher migration. Settings-domain controllers are read through getters. `App` keeps the cross-window transitions: switching between the guide and Settings, hotkey-recorder routing and the macOS permission flow |
-| `notesController` | Note-window registry and the capabilities used by individual note editors |
 | Glance, Attention, toolbar, quick-select and result-drag controllers | Accessory refresh and inbox visibility, message expiry, modifier-hold selection and drag lifecycle |
 | `imageStore`, `languageCatalog`, `formTableEmojiCatalog`, `tooltipController`, `appearanceController` | Decoded-image budget and request deduplication, published translations, table-editor emoji search/recent choices, tooltip lifecycle and launcher appearance |
 
@@ -185,40 +184,18 @@ callbacks only. Action-panel invalidation compares the result and toolbar
 revisions directly instead of advancing a revision during snapshot creation.
 
 `launcher/component/wox_sidebar.go` owns the shared sidebar panel, split layout,
-toggle control and minimum-width calculation used by Chat and Notes. Their window
-controllers use `sidebar_window.go` for native minimum-size and resize handling;
+toggle control and minimum-width calculation used by Chat. Its window
+controller uses `sidebar_window.go` for native minimum-size and resize handling;
 feature controllers retain their own open state, persistence and content actions.
 
-Notes uses a document-local `notesEditingSession` for text and structural edits,
-selection, Markdown projection, and bounded undo/redo history. It has no native
-window, persistence service, or timer dependency; change notifications schedule
-autosave through its host. `notesAutosave` owns debounce generations and rejects
-queued callbacks after cancellation, record switches, or shutdown. The window
-controller coordinates save results, conflict-copy registry changes, search,
-clipboard and native actions. `notes_window_geometry.go` owns logical bounds and
-frame transitions. Geometry acknowledgement and one-shot focus requests happen
-at the frame entry point, outside widget composition. `notes_presentation.go`
-prepares display data and callbacks; `view/notes_chrome_view.go` owns toolbar,
-format bar, search, menus, link editor, status and overlay layout. Editor-session
-tests run without constructing an App, native window, or persistence service.
-
-Notes organization is separate from document revisions. The Notes repository stores
-`group:<id>` and `placement:<note-id>` records through atomic settings/oplog batches.
-Deleted groups retain their parent so late remote children resolve to a surviving
-ancestor; missing parents and cycles are displayed at the root without read-time
-writes. Existing notes without placement records stay at the root until organized.
-`notes_sidebar.go` owns each window's tree interaction, menus, drag lifecycle and
-local presentation preferences; `view/notes_sidebar_view.go` owns its responsive
-layout. The tree stays beside the editor; opening it raises the native minimum width
-and expands an undersized window to preserve the editor's minimum width. Note switching still flushes the document
-first and reuses an existing window for the target note.
-
+Plugin-owned note windows use the WoxView `markdown-editor` control.
+`ui/markdowneditor` owns rich-text editing, source projection, selections and undo history.
+The plugin owns queries, organization and saving. Window close events can include the
+final editor content so plugins can flush pending changes.
 
 Final destruction cancels the instance context, stops query/Glance/quick-select,
 file-preview (including native occlusion) and settings-highlight timers, cancels
-attachment imports, and releases terminal subscriptions. Notes get
-a final save attempt on the UI thread; stopping autosave also invalidates already
-queued timer callbacks. Native tooltips are dismissed on that same UI thread.
+attachment imports, and releases terminal subscriptions. Native tooltips are dismissed on that same UI thread.
 Image and remote preview service calls inherit the instance context. Image/file/remote
 loaders reject new work and late completions after destruction, and disposal clears
 their request records without changing normal cache or retry behavior. In-progress
@@ -345,7 +322,7 @@ Rules that follow from it:
 - Plugins log through the shared Wox logger with their name as the component. Do not create a `util.Log` per plugin: each one cost a goroutine, an `io.Pipe`, an open file, and a zap/Lumberjack pair, and `CreateLogger` used to redirect the standard library `log` output every time it ran.
 - Watch directories through [`util.WatchDirectory`](../util/file_watcher.go). Every `fsnotify.NewWatcher` owns a completion port and a goroutine blocked in a native wait, which pins an OS thread; the shared watcher multiplexes all directories onto one and uses a 16 KB per-directory buffer instead of the 64 KB default.
 - `Metadata.translate` memoizes only strings it actually translated. Glance values and notification titles pass through it too, and caching every distinct untranslated string made the per-plugin map grow without bound.
-- Decode rasters at the size they are drawn and when they are first needed. Title bars draw the app icon at 20 logical px, so `newApp` decodes it at 64 px; the notes and chat taskbar glyphs are decoded on first window open.
+- Decode rasters at the size they are drawn and when they are first needed. Title bars draw the app icon at 20 logical px, so `newApp` decodes it at 64 px; the chat taskbar glyphs are decoded on first window open.
 - `Manager.themes` stores themes without `AssetFiles`. Packages are still validated on load, but wallpaper bytes are reloaded through `Manager.ThemeWithAssets` only for the theme being applied, previewed in the installed catalog, or saved.
 - Settings-only state is built while a settings or onboarding window is open. `reloadSettings` skips the AI, hotkey, and query forms otherwise; a background cloud sync that finishes with the window closed marks the cloud snapshot stale instead of reloading the installed plugin catalog, and the catalog is released on close.
 - The launcher shares the i18n manager's language table through `LanguageBundle` instead of parsing a second copy, and `translationSnapshot` returns the published map rather than copying it per action-panel keystroke.

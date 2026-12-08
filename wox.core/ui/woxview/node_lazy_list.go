@@ -45,7 +45,7 @@ func buildLazyList(b *builder, node *Node, id string) widget.Widget {
 		},
 	}
 	scroll := &ScrollProps{BoxProps: p.BoxProps, StickToEnd: p.StickToEnd, OnEndReached: p.OnEndReached}
-	config := scrollConfig{view: b.view, props: scroll, id: id, content: content, items: len(node.Children), theme: b.theme(), nested: b.inScroll, onEnd: b.tap(p.OnEndReached)}
+	config := scrollConfig{view: b.view, props: scroll, id: id, content: content, items: len(node.Children), theme: b.theme(), nested: b.inScroll, onEnd: b.notify(p.OnEndReached)}
 	style := p.Style.resolve(b.theme())
 	if style.AspectRatio == nil {
 		style.Width, style.Height = 0, 0

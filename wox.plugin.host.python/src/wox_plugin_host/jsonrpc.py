@@ -2,7 +2,6 @@ import asyncio
 import inspect
 import json
 import sys
-import traceback
 from os import path
 from typing import Any, Dict, Optional, Union
 
@@ -60,7 +59,6 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
             ctx.values[key] = request[key]
 
     method = request.get("Method")
-    plugin_name = request.get("PluginName")
 
     if method == "ping":
         return True
@@ -90,7 +88,7 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
         return await action(ctx, request)
     if method == "formAction":
         return await form_action(ctx, request)
-    await logger.info(ctx.get_trace_id(), f"invoke <{plugin_name}> method: {method}")
+    await logger.info(ctx.get_trace_id(), f"invoke method: {method}")
 
     if method == "loadPlugin":
         return await load_plugin(ctx, request)
@@ -170,6 +168,8 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
         return await on_deep_link(ctx, request)
     elif method == "onLLMStream":
         return await on_llm_stream(ctx, request)
+    elif method in ("onExecuteResultAction", "onSubmitResultActionForm"):
+        return await on_registered_result_action(ctx, request)
     elif method == "onInvokePluginTool":
         return await on_invoke_plugin_tool(ctx, request)
     else:
@@ -184,11 +184,10 @@ async def load_plugin(ctx: Context, request: Dict[str, Any]) -> None:
     entry: str = params.get("Entry", "")
     entry_mode: str = params.get("EntryMode", "package")
     plugin_id: str = request.get("PluginId", "")
-    plugin_name: str = request.get("PluginName", "")
 
     await logger.info(
         ctx.get_trace_id(),
-        f"<{plugin_name}> load plugin, directory: {plugin_directory}, entry: {entry}, mode: {entry_mode}",
+        "loading plugin entry",
     )
 
     try:
@@ -205,7 +204,7 @@ async def load_plugin(ctx: Context, request: Dict[str, Any]) -> None:
                 toolbar_msg_actions={},
                 sys_paths=[],
             )
-            await logger.info(ctx.get_trace_id(), f"<{plugin_name}> load plugin successfully")
+            await logger.info(ctx.get_trace_id(), "load plugin successfully")
             return
 
         added_paths: list[str] = []
@@ -214,13 +213,13 @@ async def load_plugin(ctx: Context, request: Dict[str, Any]) -> None:
         # package satisfy every later plugin's imports.
         deps_dir = path.join(plugin_directory, "dependencies")
         if path.exists(deps_dir) and deps_dir not in sys.path:
-            await logger.info(ctx.get_trace_id(), f"add: {deps_dir} to sys.path")
+            await logger.info(ctx.get_trace_id(), "added plugin dependency directory to module search path")
             sys.path.append(deps_dir)
             added_paths.append(deps_dir)
 
         try:
             module, module_name = load_package_module(plugin_id, plugin_directory, entry)
-            await logger.info(ctx.get_trace_id(), f"module_path: {module_name}")
+            await logger.info(ctx.get_trace_id(), "resolved plugin entry module")
             plugin_instances[plugin_id] = PluginInstance(
                 plugin=module.plugin,
                 api=None,
@@ -229,7 +228,7 @@ async def load_plugin(ctx: Context, request: Dict[str, Any]) -> None:
                 toolbar_msg_actions={},
                 sys_paths=added_paths,
             )
-            await logger.info(ctx.get_trace_id(), f"<{plugin_name}> load plugin successfully")
+            await logger.info(ctx.get_trace_id(), "load plugin successfully")
         except Exception:
             for added_path in added_paths:
                 if added_path in sys.path:
@@ -237,10 +236,9 @@ async def load_plugin(ctx: Context, request: Dict[str, Any]) -> None:
             raise
 
     except Exception as e:
-        error_stack = traceback.format_exc()
         await logger.error(
             ctx.get_trace_id(),
-            f"<{plugin_name}> load plugin failed: {str(e)}\nStack trace:\n{error_stack}",
+            f"load plugin failed: {type(e).__name__}",
         )
         raise e
 
@@ -264,12 +262,11 @@ async def init_plugin(ctx: Context, request: Dict[str, Any], ws: ServerConnectio
         init_params = PluginInitParams(api=api, plugin_directory=plugin_directory)
         await plugin_instance.plugin.init(ctx, init_params)
 
-        await logger.info(ctx.get_trace_id(), f"<{plugin_name}> init plugin successfully")
+        await logger.info(ctx.get_trace_id(), "init plugin successfully")
     except Exception as e:
-        error_stack = traceback.format_exc()
         await logger.error(
             ctx.get_trace_id(),
-            f"<{plugin_name}> init plugin failed: {str(e)}\nStack trace:\n{error_stack}",
+            f"init plugin failed: {type(e).__name__}",
         )
         raise e
 
@@ -307,7 +304,7 @@ async def _normalize_query_response(ctx: Context, plugin_name: str, raw_response
             await logger.log(
                 ctx.get_trace_id(),
                 "warning",
-                f"<{plugin_name}> returned deprecated List[Result] from query(); return QueryResponse instead",
+                "returned deprecated List[Result] from query(); return QueryResponse instead",
             )
         return {
             "Results": [_serialize_result(result) for result in raw_response],
@@ -383,7 +380,7 @@ async def query(ctx: Context, request: Dict[str, Any], track_cancellation: bool 
         if not query_id:
             plugin_instance.result_actions.release(session_id, query_id)
         callbacks = plugin_instance.result_actions.begin(session_id, query_id, request.get("ManagedQuery", False))
-        await logger.info(ctx.get_trace_id(), f"invoke <{plugin_name}> method: query")
+        await logger.info(ctx.get_trace_id(), "invoke method: query")
         raw_response = await plugin_instance.plugin.query(ctx, Query.from_json(json.dumps(params)))
         preview_source = (
             raw_response.plugin_preview if isinstance(raw_response, QueryResponse) else getattr(raw_response, "plugin_preview", None)
@@ -415,10 +412,9 @@ async def query(ctx: Context, request: Dict[str, Any], track_cancellation: bool 
         response["Results"] = [_serialize_result(result) for result in results_source]
         return response
     except Exception as e:
-        error_stack = traceback.format_exc()
         await logger.error(
             ctx.get_trace_id(),
-            f"<{plugin_name}> query failed: {str(e)}\nStack trace:\n{error_stack}",
+            f"query failed: {type(e).__name__}",
         )
         raise e
 
@@ -454,14 +450,13 @@ async def action(ctx: Context, request: Dict[str, Any]) -> None:
         else:
             await logger.error(
                 ctx.get_trace_id(),
-                f"<{plugin_name}> plugin action not found: {action_id}",
+                "plugin action not found",
             )
 
     except Exception as e:
-        error_stack = traceback.format_exc()
         await logger.error(
             ctx.get_trace_id(),
-            f"<{plugin_name}> action failed: {str(e)}\nStack trace:\n{error_stack}",
+            f"action failed: {type(e).__name__}",
         )
         raise e
 
@@ -502,14 +497,13 @@ async def toolbar_msg_action(ctx: Context, request: Dict[str, Any]) -> None:
         else:
             await logger.error(
                 ctx.get_trace_id(),
-                f"<{plugin_name}> toolbar msg action not found: {action_id}",
+                "toolbar msg action not found",
             )
 
     except Exception as e:
-        error_stack = traceback.format_exc()
         await logger.error(
             ctx.get_trace_id(),
-            f"<{plugin_name}> toolbar msg action failed: {str(e)}\nStack trace:\n{error_stack}",
+            f"toolbar msg action failed: {type(e).__name__}",
         )
         raise e
 
@@ -549,14 +543,13 @@ async def form_action(ctx: Context, request: Dict[str, Any]) -> None:
         else:
             await logger.error(
                 ctx.get_trace_id(),
-                f"<{plugin_name}> plugin form action not found: {action_id}",
+                "plugin form action not found",
             )
 
     except Exception as e:
-        error_stack = traceback.format_exc()
         await logger.error(
             ctx.get_trace_id(),
-            f"<{plugin_name}> form action failed: {str(e)}\nStack trace:\n{error_stack}",
+            f"form action failed: {type(e).__name__}",
         )
         raise e
 
@@ -599,15 +592,16 @@ async def unload_plugin(ctx: Context, request: Dict[str, Any]) -> None:
         plugin_instance.result_actions.close()
         plugin_instance.toolbar_msg_actions.clear()
         if isinstance(plugin_instance.api, PluginAPI):
+            plugin_instance.api.registered_result_actions.clear()
+            plugin_instance.api.result_action_ids.clear()
             plugin_instance.api.plugin_tool_callbacks.clear()
             plugin_instance.api.plugin_tool_callback_ids.clear()
 
-        await logger.info(ctx.get_trace_id(), f"<{plugin_name}> unload plugin successfully")
+        await logger.info(ctx.get_trace_id(), "unload plugin successfully")
     except Exception as e:
-        error_stack = traceback.format_exc()
         await logger.error(
             ctx.get_trace_id(),
-            f"<{plugin_name}> unload plugin failed: {str(e)}\nStack trace:\n{error_stack}",
+            f"unload plugin failed: {type(e).__name__}",
         )
         raise e
 
@@ -644,7 +638,7 @@ async def on_mru_restore(ctx: Context, request: Dict[str, Any]) -> Any:
         request.get("SessionId", ""), request.get("QueryId", ""), request.get("ManagedQuery", False)
     )
     try:
-        await logger.info(ctx.get_trace_id(), f"invoke <{plugin_id}> method: onMRURestore")
+        await logger.info(ctx.get_trace_id(), "invoke method: onMRURestore")
         # Convert dict to MRUData object for type safety
         mru_data = MRUData.from_dict(mru_data_dict)
 
@@ -661,7 +655,7 @@ async def on_mru_restore(ctx: Context, request: Dict[str, Any]) -> Any:
             return _serialize_result(result)
         return None
     except Exception as e:
-        await logger.error(ctx.get_trace_id(), f"MRU restore callback error: {str(e)}")
+        await logger.error(ctx.get_trace_id(), f"MRU restore callback error: {type(e).__name__}")
         raise e
 
 
@@ -701,7 +695,7 @@ async def on_deep_link(ctx: Context, request: Dict[str, Any]) -> None:
         if inspect.isawaitable(result):
             await result
     except Exception as e:
-        await logger.error(ctx.get_trace_id(), f"deep link callback error: {str(e)}")
+        await logger.error(ctx.get_trace_id(), f"deep link callback error: {type(e).__name__}")
         raise e
 
 
@@ -741,7 +735,7 @@ async def on_plugin_setting_change(ctx: Context, request: Dict[str, Any]) -> Non
         if inspect.isawaitable(result):
             await result
     except Exception as e:
-        await logger.error(ctx.get_trace_id(), f"setting change callback error: {str(e)}")
+        await logger.error(ctx.get_trace_id(), f"setting change callback error: {type(e).__name__}")
         raise e
 
 
@@ -790,7 +784,7 @@ async def on_get_dynamic_setting(ctx: Context, request: Dict[str, Any]) -> str:
             return json.dumps(result)
         return json.dumps(result.__dict__)
     except Exception as e:
-        await logger.error(ctx.get_trace_id(), f"dynamic setting callback error: {str(e)}")
+        await logger.error(ctx.get_trace_id(), f"dynamic setting callback error: {type(e).__name__}")
         raise e
 
 
@@ -832,7 +826,7 @@ async def on_unload(ctx: Context, request: Dict[str, Any]) -> None:
         if inspect.isawaitable(result):
             await result
     except Exception as e:
-        await logger.error(ctx.get_trace_id(), f"unload callback error: {str(e)}")
+        await logger.error(ctx.get_trace_id(), f"unload callback error: {type(e).__name__}")
         raise e
 
 
@@ -974,6 +968,37 @@ async def on_llm_stream(ctx: Context, request: Dict[str, Any]) -> None:
     callback(stream_data)
 
 
+async def on_registered_result_action(ctx: Context, request: Dict[str, Any]) -> bool:
+    """Deliver one user-selected payload to its registered callback."""
+    from wox_plugin import ResultActionContext, ResultFormActionContext
+
+    instance = plugin_instances.get(request["PluginId"])
+    if not instance or not isinstance(instance.api, PluginAPI) or instance.api.plugin_tools_stopping:
+        raise ValueError("Result action is unavailable")
+    api = instance.api
+    params = request["Params"]
+    option = api.registered_result_actions.get(params.get("CallbackId", ""))
+    if not option:
+        raise ValueError("Result action is unavailable")
+    subject = json.loads(params["ActionContext"])
+    task = asyncio.current_task()
+    if task:
+        api.plugin_tool_calls.add(task)
+    try:
+        if request["Method"] == "onSubmitResultActionForm" and option.on_submit:
+            pending = option.on_submit(ctx, ResultFormActionContext.from_dict(subject))
+        elif request["Method"] == "onExecuteResultAction" and option.handler:
+            pending = option.handler(ctx, ResultActionContext.from_dict(subject))
+        else:
+            raise ValueError("Result action callback is unavailable")
+        if inspect.isawaitable(pending):
+            await pending
+        return True
+    finally:
+        if task:
+            api.plugin_tool_calls.discard(task)
+
+
 async def on_invoke_plugin_tool(ctx: Context, request: Dict[str, Any]) -> Any:
     """Execute a plugin tool handler registered by this plugin."""
     plugin_id = request.get("PluginId")
@@ -1023,7 +1048,7 @@ async def on_invoke_plugin_tool(ctx: Context, request: Dict[str, Any]) -> Any:
             raise Exception("plugin tool handler must return InvokePluginToolHandlerResult")
         return result.to_dict()
     except Exception as e:
-        await logger.error(ctx.get_trace_id(), f"plugin tool callback error: {str(e)}")
+        await logger.error(ctx.get_trace_id(), f"plugin tool callback error: {type(e).__name__}")
         return InvokePluginToolHandlerResult(error=PluginToolError(code="EXECUTION_FAILED", message=str(e))).to_dict()
     finally:
         if task is not None:

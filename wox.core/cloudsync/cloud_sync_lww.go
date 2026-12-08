@@ -272,5 +272,15 @@ func syncRecordEntityID(record CloudSyncRecord) string {
 }
 
 func logSkippedOlderRemoteChange(ctx context.Context, record CloudSyncRecord, localTs int64) {
-	util.GetLogger().Info(ctx, fmt.Sprintf("skip cloud sync %s/%s: remote client_ts %d is older than local %d", record.EntityType, record.Key, record.ClientTs, localTs))
+	util.GetLogger().Info(ctx, fmt.Sprintf("skipped older remote cloud sync record: entity=%s remoteTs=%d localTs=%d", diagnosticEntityType(record.EntityType), record.ClientTs, localTs))
+}
+
+// Peer-supplied entity types may come from newer clients or malformed records.
+func diagnosticEntityType(entity string) string {
+	switch entity {
+	case EntityWoxSetting, EntityPluginSetting, EntityInstalledTheme, EntityInstalledPlugin:
+		return entity
+	default:
+		return "unknown"
+	}
 }

@@ -18,6 +18,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/browser"
+	"wox/util/diagnostic"
 	"wox/util/selection"
 	"wox/util/websiteicon"
 )
@@ -378,17 +379,17 @@ func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
 		if !search.Disabled {
 			names, err := search.parameters()
 			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search %q: %v", search.Keyword, err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search configuration: %s", diagnostic.ErrorKind(err)))
 				continue
 			}
 			// A keyword has one hint. Entries sharing it must agree on input names and order.
 			if previous, exists := parameterSets[search.Keyword]; exists && !slices.Equal(previous, names) {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("web searches sharing keyword %q have different parameters", search.Keyword))
+				util.GetLogger().Warn(ctx, "web searches sharing a trigger keyword have different parameters")
 				continue
 			}
 			parameterSets[search.Keyword] = names
 			for _, variable := range search.queryVariables() {
-				if !slices.Contains(variableSets[search.Keyword], variable) {
+				if variable == plugin.QueryVariableClipboardText && !slices.Contains(variableSets[search.Keyword], variable) {
 					variableSets[search.Keyword] = append(variableSets[search.Keyword], variable)
 				}
 			}
@@ -403,7 +404,7 @@ func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
 			if search.triggerRegistered {
 				keywords = append(keywords, search.Keyword)
 			} else {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to register web search trigger keyword %q: invalid or already occupied", search.Keyword))
+				util.GetLogger().Warn(ctx, "failed to register web search trigger keyword: invalid or already occupied")
 			}
 		}
 	}
@@ -472,7 +473,7 @@ func (r *WebSearchPlugin) indexWebSearchIcon(ctx context.Context, search webSear
 	img, err := fetchEmbeddedWebsiteIcon(fetchCtx, urls[0])
 	if err != nil || img.IsEmpty() {
 		if r.api != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get icon for %s: %v", search.Urls[0], err))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get web search icon: %T", err))
 		}
 		return webSearchIcon
 	}
@@ -726,7 +727,7 @@ func (r *WebSearchPlugin) openSearchUrls(ctx context.Context, search webSearch, 
 	for _, template := range search.Urls {
 		resolvedURL := renderWebSearchTemplate(template, values, true)
 		if err := r.openURLInWebSearchBrowser(resolvedURL, browser, search.OpenInPrivate); err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to open web search URL: %v", err))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to open web search URL: %T", err))
 		}
 		time.Sleep(time.Millisecond * 100)
 	}

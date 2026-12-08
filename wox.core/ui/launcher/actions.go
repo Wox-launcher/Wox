@@ -3,7 +3,6 @@ package launcher
 import (
 	"context"
 	"fmt"
-	"log"
 	"runtime"
 	"slices"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -66,6 +66,7 @@ type actionPanelEntry struct {
 	ActionIndex          int
 	ToolbarMessageID     string
 	ToolbarMessageAction toolbarMessageAction
+	IsInjectedAction     bool
 	IsSystemAction       bool
 	IsGroupHeader        bool
 }
@@ -256,10 +257,12 @@ func unifiedActionPanelEntriesWithHide(results []queryResult, selected int, mess
 		return entries
 	}
 	result := results[selected]
-	var pluginActions, systemActions []int
+	var pluginActions, injectedActions, systemActions []int
 	for index, action := range result.Actions {
 		if action.IsSystemAction {
 			systemActions = append(systemActions, index)
+		} else if action.IsInjectedAction {
+			injectedActions = append(injectedActions, index)
 		} else {
 			pluginActions = append(pluginActions, index)
 		}
@@ -273,10 +276,13 @@ func unifiedActionPanelEntriesWithHide(results []queryResult, selected int, mess
 		entries = append(entries, actionPanelEntry{
 			Key: fmt.Sprintf("result:%s:%s:%d", result.ID, action.ID, index), ID: fmt.Sprintf("result-%s-%d", action.ID, index),
 			Name: action.Name, SearchAliases: action.SearchAliases, Icon: action.Icon, Tail: action.Tail, TailIcon: action.TailIcon, Hotkey: hotkey, IsDefault: action.IsDefault, Source: actionPanelSourceResult,
-			ResultIndex: selected, ActionIndex: index, IsSystemAction: action.IsSystemAction, ShowInToolbar: action.ShowInToolbar,
+			ResultIndex: selected, ActionIndex: index, IsInjectedAction: action.IsInjectedAction, IsSystemAction: action.IsSystemAction, ShowInToolbar: action.ShowInToolbar,
 		})
 	}
 	for _, index := range pluginActions {
+		appendResultAction(index)
+	}
+	for _, index := range injectedActions {
 		appendResultAction(index)
 	}
 	for _, index := range systemActions {
@@ -304,6 +310,7 @@ func actionPanelDisplayItems(entries []actionPanelEntry, indices []int, searchin
 		}
 	}
 	items := make([]launcherview.ActionItem, 0, len(indices)+2)
+	insertedPluginHeader := false
 	insertedDivider := false
 	lastHeader := -1
 	for _, index := range indices {
@@ -317,6 +324,11 @@ func actionPanelDisplayItems(entries []actionPanelEntry, indices []int, searchin
 		if headerIndex := groups[index]; headerIndex >= 0 && headerIndex != lastHeader {
 			items = append(items, actionPanelGroupHeaderItem(entries[headerIndex], headerIndex, makeItem))
 			lastHeader = headerIndex
+		}
+		if !searching && entry.IsInjectedAction && !insertedPluginHeader {
+			header := actionPanelEntry{ID: "injected-plugin-actions", Name: "i18n:ui_action_panel_group_plugin_actions", IsGroupHeader: true}
+			items = append(items, actionPanelGroupHeaderItem(header, index, makeItem))
+			insertedPluginHeader = true
 		}
 		if !searching && hasPrimary && hasSystem && entry.IsSystemAction && !insertedDivider {
 			items = append(items, launcherview.ActionItem{Kind: launcherview.ActionItemKindSeparator})
@@ -397,11 +409,11 @@ func actionPanelUnfilteredIndices(entries []actionPanelEntry) []int {
 // filtered list, or a group divider appearing, cannot move the filter field.
 func actionPanelFloatingPlacement(left, windowHeight, queryHeight, toolbarHeight, panelWidth, panelHeight, bottomOffset float32) (launcherview.LauncherFloatingView, woxui.Rect) {
 	return launcherview.LauncherFloatingView{
-		Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
-	}, woxui.Rect{
-		X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
-		Width: panelWidth, Height: panelHeight,
-	}
+			Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
+		}, woxui.Rect{
+			X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
+			Width: panelWidth, Height: panelHeight,
+		}
 }
 
 // buildActionPanel resolves action labels and icons before delegating to the pure panel view.
@@ -946,23 +958,23 @@ func (a *App) activateAction(resultIndex, actionIndex int) {
 		return
 	}
 	if action.Type == "local" {
-		log.Printf("Go UI local action %q is not implemented yet", action.ID)
+		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("Go UI local action %q is not implemented yet", action.ID))
 		return
 	}
 	util.Go(a.lifecycleCtx, "execute result action", func() {
 		if err := a.services.ExecuteAction(context.Background(), a.sessionID, result.QueryID, result.ID, action.ID); err != nil {
-			log.Printf("execute result action: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "execute result action failed: "+diagnostic.ErrorKind(err))
 			return
 		}
 		if err := a.runOnUI("finish result action", func() {
 			a.actions.hideActionPanel()
 			if !action.PreventHideAfterAction {
 				if err := a.hideWindow(true); err != nil {
-					log.Printf("hide launcher after action: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "hide launcher after action failed: "+diagnostic.ErrorKind(err))
 				}
 			}
 		}); err != nil {
-			log.Printf("dispatch result action completion: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch result action completion failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -999,7 +1011,7 @@ func (a *App) notifyQueryBoxFocus() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := a.services.QueryBoxFocused(ctx, a.sessionID); err != nil {
-			log.Printf("notify query box focus: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "notify query box focus failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

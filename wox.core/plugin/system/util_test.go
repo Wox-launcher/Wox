@@ -6,8 +6,41 @@ import (
 	"testing"
 	"wox/i18n"
 	"wox/plugin"
+	"wox/plugin/plugintest"
 	"wox/util/window"
 )
+
+type pasteActionAPI struct {
+	plugintest.StubAPI
+	ctx          context.Context
+	notification string
+}
+
+func (api *pasteActionAPI) Paste(ctx context.Context, _ plugin.PasteOption) plugin.PasteResult {
+	api.ctx = ctx
+	return plugin.PasteResult{ErrMsg: "manual paste available"}
+}
+
+func (api *pasteActionAPI) ShowToastMsg(_ context.Context, option plugin.ShowToastMsgOption) plugin.ShowToastMsgResult {
+	api.notification = option.Message
+	return plugin.ShowToastMsgResult{Success: true}
+}
+
+func TestPasteToActiveWindowActionDelegatesToAPI(t *testing.T) {
+	ctx := t.Context()
+	api := &pasteActionAPI{}
+	action, err := GetPasteToActiveWindowAction(ctx, api, plugin.QueryEnv{ActiveWindowPid: 41}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !action.PreventHideAfterAction {
+		t.Fatal("launcher must leave hiding to Paste")
+	}
+	action.Action(ctx, plugin.ActionContext{})
+	if api.ctx != ctx || api.notification != "manual paste available" {
+		t.Fatalf("paste action did not forward context or show the API error: %+v", api)
+	}
+}
 
 func TestGetPasteToActiveWindowActionRequiresWindowIdentity(t *testing.T) {
 	ctx := context.Background()

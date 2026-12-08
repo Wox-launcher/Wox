@@ -253,13 +253,79 @@ static char* woxOCRRecognizeVisionText(const char *path, const char *languages, 
 import "C"
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
+	"testing"
 	"unsafe"
 )
 
+var macOSVisionOCRHelperCommand func(ctx context.Context, executable string) *exec.Cmd
+
 func recognizePlatform(ctx context.Context, request Request) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+
+	// Run Vision in-process inside the short-lived helper (and default unit tests),
+	// while the long-lived launcher spawns an isolated helper so CoreML/Vision
+	// memory is reclaimed by the OS as soon as OCR completes.
+	if IsMacOSVisionOCRHelperProcess() || (testing.Testing() && macOSVisionOCRHelperCommand == nil) {
+		return recognizeMacOSVisionDirect(ctx, request)
+	}
+
+	return recognizeMacOSVisionViaHelper(ctx, request)
+}
+
+func recognizeMacOSVisionViaHelper(ctx context.Context, request Request) (Result, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return Result{}, fmt.Errorf("%w: resolve Wox executable for Vision OCR helper: %v", ErrUnavailable, err)
+	}
+
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return Result{}, fmt.Errorf("marshal Vision OCR request: %w", err)
+	}
+
+	var cmd *exec.Cmd
+	if macOSVisionOCRHelperCommand != nil {
+		cmd = macOSVisionOCRHelperCommand(ctx, executable)
+	} else {
+		cmd = exec.CommandContext(ctx, executable)
+		cmd.Env = append(os.Environ(), macOSVisionOCRHelperEnv+"=1")
+	}
+	cmd.Stdin = bytes.NewReader(payload)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if detail != "" {
+			return Result{}, fmt.Errorf("%w: run Vision OCR helper: %v (%s)", ErrUnavailable, err, detail)
+		}
+		return Result{}, fmt.Errorf("%w: run Vision OCR helper: %v", ErrUnavailable, err)
+	}
+
+	var response macOSVisionOCRHelperResponse
+	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
+		return Result{}, fmt.Errorf("%w: decode Vision OCR helper response: %v", ErrUnavailable, err)
+	}
+	if response.Error != "" {
+		if response.Unavailable {
+			return Result{}, fmt.Errorf("%w: %s", ErrUnavailable, response.Error)
+		}
+		return Result{}, fmt.Errorf("%s", response.Error)
+	}
+	return response.Result, nil
+}
+
+func recognizeMacOSVisionDirect(ctx context.Context, request Request) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}

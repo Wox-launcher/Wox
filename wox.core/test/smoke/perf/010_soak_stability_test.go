@@ -94,7 +94,7 @@ func Test010SoakStability(t *testing.T) {
 		if report.Samples[len(report.Samples)-1].Frames <= report.Samples[0].Frames {
 			t.Error("frame metrics did not record the visible workload")
 		}
-		report.Drift = checkSoakDrift(t, report.Samples)
+		report.Drift = checkSoakDrift(t, report.Samples, report.Settled)
 	})
 }
 
@@ -132,10 +132,20 @@ func checkSoakQuiet(t *testing.T, ctx context.Context, client *automationdriver.
 	return period
 }
 
-// checkSoakDrift compares peak growth and the fitted growth over the complete post-warmup interval.
-func checkSoakDrift(t *testing.T, samples []soakSample) map[string]soakDrift {
+// checkSoakDrift checks post-warmup resource growth and Windows handle retention after idle cleanup.
+func checkSoakDrift(t *testing.T, samples []soakSample, settled automation.SoakStats) map[string]soakDrift {
 	t.Helper()
 	const mib = 1024 * 1024
+	handlePeakBudget := 40.0
+	if runtime.GOOS == "windows" {
+		// Windows can hold extra handles across launcher cycles until idle cleanup runs.
+		handlePeakBudget = 64
+		const settledHandleBudget = 20
+		baseline := samples[0].HandlesOrFDs
+		if growth := settled.HandlesOrFDs - baseline; growth > settledHandleBudget {
+			t.Errorf("Windows handles grew by %d after idle cleanup (warmup %d, settled %d, budget %d)", growth, baseline, settled.HandlesOrFDs, settledHandleBudget)
+		}
+	}
 	metrics := []struct {
 		name        string
 		peak, trend float64
@@ -145,7 +155,7 @@ func checkSoakDrift(t *testing.T, samples []soakSample) map[string]soakDrift {
 		{"go_retained_bytes", 64 * mib, 32 * mib, func(s automation.SoakStats) float64 { return float64(s.GoRetainedBytes) }},
 		{"gpu_bytes", 64 * mib, 32 * mib, func(s automation.SoakStats) float64 { return float64(s.GPU.SystemBytes + s.GPU.DedicatedBytes) }},
 		{"goroutines", 20, 10, func(s automation.SoakStats) float64 { return float64(s.Goroutines) }},
-		{"handles_or_fds", 40, 20, func(s automation.SoakStats) float64 { return float64(s.HandlesOrFDs) }},
+		{"handles_or_fds", handlePeakBudget, 20, func(s automation.SoakStats) float64 { return float64(s.HandlesOrFDs) }},
 	}
 	result := make(map[string]soakDrift, len(metrics))
 	span := float64(samples[len(samples)-1].Cycle - samples[0].Cycle)

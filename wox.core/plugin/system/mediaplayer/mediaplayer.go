@@ -16,6 +16,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	_ "image/jpeg"
 
@@ -225,7 +226,7 @@ func (m *MediaPlayerPlugin) Query(ctx context.Context, query plugin.Query) plugi
 	// Get current media information
 	mediaInfo, err := m.retriever.GetCurrentMedia(ctx)
 	if err != nil {
-		m.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to get media info: %s", err.Error()))
+		m.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to get media info: %s", diagnostic.ErrorKind(err)))
 		return plugin.NewQueryResponse(results)
 	}
 
@@ -442,7 +443,7 @@ func (m *MediaPlayerPlugin) buildMediaCommandAction(command string, name string,
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := m.retriever.ControlMedia(ctx, command); err != nil && m.api != nil {
-				m.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to run media control %s: %s", command, err.Error()))
+				m.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to run media control %s: %s", command, diagnostic.ErrorKind(err)))
 			}
 		},
 	}

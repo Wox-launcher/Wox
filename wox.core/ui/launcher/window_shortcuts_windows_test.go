@@ -112,13 +112,6 @@ func TestSettingsShortcutKeepsExistingDraft(t *testing.T) {
 	})
 }
 
-type shortcutNotesServices struct {
-	*notesWindowTestServices
-	saveAttempt chan struct{}
-}
-
-func (s *shortcutNotesServices) HideTooltip(context.Context, string, string) error { return nil }
-
 type shortcutWindowServices struct {
 	contract.Services
 	hidden chan struct{}
@@ -166,16 +159,10 @@ func (s *shortcutPluginSettingsServices) Plugins(context.Context, string, contra
 	}, nil
 }
 
-// TestPluginWindowSettingsShortcutRoutesAndKeepsDraft covers a new open, cross-window routing, and a repeated open of the same plugin.
+// TestPluginWindowSettingsShortcutRoutesAndKeepsDraft covers a new open and a repeated open of the same plugin.
 func TestPluginWindowSettingsShortcutRoutesAndKeepsDraft(t *testing.T) {
-	services := &shortcutPluginSettingsServices{shortcutWindowServices: &shortcutWindowServices{Services: &notesWindowTestServices{}}}
+	services := &shortcutPluginSettingsServices{shortcutWindowServices: &shortcutWindowServices{}}
 	runNativeShortcutFlow(t, services, func(app *App) (func() error, error) {
-		note := newNotesWindowController(&app.notes, common.NoteRecord{ID: "note", Document: common.NoteDocument{Version: 1, Blocks: []common.NoteBlock{{ID: "p", Type: common.NoteBlockParagraph, Text: "note draft"}}}})
-		app.notes.noteWindows["note"] = note
-		noteWindow, err := note.ensure()
-		if err != nil {
-			return nil, err
-		}
 		chatWindow, err := app.chatWindow.ensureChatWindow()
 		if err != nil {
 			return nil, err
@@ -189,7 +176,7 @@ func TestPluginWindowSettingsShortcutRoutesAndKeepsDraft(t *testing.T) {
 		return func() error {
 			var settings *woxui.ManagedWindow
 			var draft *pluginSettingsFormState
-			for index, source := range []*woxui.ManagedWindow{noteWindow, chatWindow, chatWindow} {
+			for index, source := range []*woxui.ManagedWindow{chatWindow, chatWindow} {
 				if handled, err := source.Window().DispatchKey(woxui.KeyEvent{Key: ",", Modifiers: woxui.KeyModifierControl, Down: true}); err != nil || !handled {
 					return fmt.Errorf("plugin settings shortcut %d: handled=%t err=%v", index, handled, err)
 				}
@@ -203,9 +190,6 @@ func TestPluginWindowSettingsShortcutRoutesAndKeepsDraft(t *testing.T) {
 					time.Sleep(time.Millisecond)
 				}
 				want := common.AIChatPluginID
-				if index == 0 {
-					want = common.NotesPluginID
-				}
 				var stateErr error
 				if err := woxui.Call(func() {
 					form := app.pluginSettings.Form()
@@ -218,18 +202,18 @@ func TestPluginWindowSettingsShortcutRoutesAndKeepsDraft(t *testing.T) {
 					} else if app.settingsWindow.view != settings {
 						stateErr = errors.New("plugin navigation replaced the Settings window")
 					}
-					if index == 1 {
+					if index == 0 {
 						draft = form
 						form.values["TriggerKeywords"] = `[{"keyword":"unsaved-chat"}]`
 						app.pluginSettings.SetDetailTab("description")
-					} else if index == 2 && (form != draft || form.values["TriggerKeywords"] != `[{"keyword":"unsaved-chat"}]`) {
+					} else if index == 1 && (form != draft || form.values["TriggerKeywords"] != `[{"keyword":"unsaved-chat"}]`) {
 						stateErr = errors.New("reopening the same plugin reset its draft")
 					}
 				}); err != nil || stateErr != nil {
 					return errors.Join(err, stateErr)
 				}
 			}
-			if noteWindow.Lifecycle() == woxui.WindowLifecycleClosed || chatWindow.Lifecycle() == woxui.WindowLifecycleClosed {
+			if chatWindow.Lifecycle() == woxui.WindowLifecycleClosed {
 				return errors.New("opening plugin settings closed the originating utility window")
 			}
 			return nil
@@ -339,78 +323,6 @@ func TestChatCloseShortcutClosesOnlyDedicatedWindow(t *testing.T) {
 			}
 			if launcher.Lifecycle() == woxui.WindowLifecycleClosed {
 				return errors.New("closing Chat also destroyed the launcher")
-			}
-			return nil
-		}, nil
-	})
-}
-
-// NotesSave signals failed attempts as well as successful writes for close-flow assertions.
-func (s *shortcutNotesServices) NotesSave(ctx context.Context, id, revision string, document common.NoteDocument) (common.NoteSaveResult, error) {
-	result, err := s.notesWindowTestServices.NotesSave(ctx, id, revision, document)
-	s.saveAttempt <- struct{}{}
-	return result, err
-}
-
-// TestNoteCloseShortcutPreservesFailedSaveAndOtherWindows covers the real controller and native close path.
-func TestNoteCloseShortcutPreservesFailedSaveAndOtherWindows(t *testing.T) {
-	services := &shortcutNotesServices{notesWindowTestServices: &notesWindowTestServices{saveErr: errors.New("disk full")}, saveAttempt: make(chan struct{}, 2)}
-	runNativeShortcutFlow(t, services, func(app *App) (func() error, error) {
-		first := newNotesWindowController(&app.notes, common.NoteRecord{ID: "first", Revision: "initial", Document: common.NoteDocument{Version: 1, Blocks: []common.NoteBlock{{ID: "p", Type: common.NoteBlockParagraph, Text: "unsaved note"}}}})
-		second := newNotesWindowController(&app.notes, common.NoteRecord{ID: "second", Document: common.NoteDocument{Version: 1, Blocks: []common.NoteBlock{{ID: "p", Type: common.NoteBlockParagraph, Text: "other note"}}}})
-		app.notes.noteWindows["first"], app.notes.noteWindows["second"] = first, second
-		first.dirty = true
-		firstWindow, err := first.ensure()
-		if err != nil {
-			return nil, err
-		}
-		secondWindow, err := second.ensure()
-		if err != nil {
-			return nil, err
-		}
-		closed := make(chan struct{}, 1)
-		app.windows.SubscribeLifecycle(func(event woxui.WindowLifecycleEvent) {
-			if event.ID == first.windowID && event.Current == woxui.WindowLifecycleClosed {
-				closed <- struct{}{}
-			}
-		})
-		return func() error {
-			pressClose := func() error {
-				handled, err := firstWindow.Window().DispatchKey(woxui.KeyEvent{Key: "w", Modifiers: woxui.KeyModifierControl, Down: true})
-				if err == nil && !handled {
-					err = errors.New("Note did not handle close shortcut")
-				}
-				return err
-			}
-			if err := pressClose(); err != nil {
-				return err
-			}
-			select {
-			case <-services.saveAttempt:
-			case <-time.After(5 * time.Second):
-				return errors.New("Note close did not attempt to save")
-			}
-			var stateErr error
-			if err := woxui.Call(func() {
-				if !first.dirty || first.errorText == "" || firstWindow.Lifecycle() == woxui.WindowLifecycleClosed || secondWindow.Lifecycle() == woxui.WindowLifecycleClosed {
-					stateErr = errors.New("failed save lost the note or closed another window")
-				}
-			}); err != nil || stateErr != nil {
-				return errors.Join(err, stateErr)
-			}
-			services.mu.Lock()
-			services.saveErr = nil
-			services.mu.Unlock()
-			if err := pressClose(); err != nil {
-				return err
-			}
-			select {
-			case <-closed:
-			case <-time.After(5 * time.Second):
-				return errors.New("Note remained open after save succeeded")
-			}
-			if secondWindow.Lifecycle() == woxui.WindowLifecycleClosed || services.record.Document.Blocks[0].Text != "unsaved note" {
-				return errors.New("close lost saved content or affected the other Note")
 			}
 			return nil
 		}, nil

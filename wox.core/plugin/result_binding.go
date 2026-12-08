@@ -15,6 +15,7 @@ import (
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/util"
+	"wox/util/diagnostic"
 	utilhotkey "wox/util/hotkey"
 	"wox/util/notifier"
 
@@ -96,7 +97,7 @@ func resolveResultSourceHash(pluginInstance *Instance, query Query, result Query
 // defaultPluginAction follows default-action selection without choosing core maintenance actions.
 func defaultPluginAction(result QueryResult) *QueryResultAction {
 	for i := range result.Actions {
-		if result.Actions[i].IsSystemAction {
+		if result.Actions[i].IsSystemAction || result.Actions[i].IsInjectedAction {
 			continue
 		}
 		if result.Actions[i].IsDefault {
@@ -104,7 +105,7 @@ func defaultPluginAction(result QueryResult) *QueryResultAction {
 		}
 	}
 	for i := range result.Actions {
-		if !result.Actions[i].IsSystemAction {
+		if !result.Actions[i].IsSystemAction && !result.Actions[i].IsInjectedAction {
 			return &result.Actions[i]
 		}
 	}
@@ -533,7 +534,7 @@ func (m *Manager) submitResultBindingField(ctx context.Context, pluginInstance *
 		return
 	}
 	if err := m.applyResultBindings(ctx, bindings); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("save result binding: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("save result binding: %s", diagnostic.ErrorKind(err)))
 		message := err.Error()
 		if !strings.HasPrefix(message, "i18n:") {
 			message = "i18n:plugin_manager_result_binding_save_failed"
@@ -817,7 +818,7 @@ func (m *Manager) restoreResultBinding(ctx context.Context, pluginInstance *Inst
 	})
 	select {
 	case <-restoreCtx.Done():
-		util.GetLogger().Debug(ctx, fmt.Sprintf("result binding restore canceled: hash=%s: %v", binding.Hash, restoreCtx.Err()))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("result binding restore canceled: %v", restoreCtx.Err()))
 		return nil
 	case restored := <-resultCh:
 		if restoreCtx.Err() != nil || restored == nil {
@@ -855,7 +856,7 @@ func (m *Manager) restoreResultAliases(ctx context.Context, query Query) QueryRe
 		}
 
 		if restored == nil {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("result alias restore skipped: hash=%s plugin=%s", binding.Hash, binding.PluginID))
+			util.GetLogger().Debug(ctx, "result alias restore skipped")
 			continue
 		}
 		if restored.Id == "" {
@@ -868,7 +869,7 @@ func (m *Manager) restoreResultAliases(ctx context.Context, query Query) QueryRe
 	if len(results) == 0 || ctx.Err() != nil {
 		return QueryResponse{}
 	}
-	util.GetLogger().Debug(ctx, fmt.Sprintf("result alias restore injected %d results for %q", len(results), query.Search))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("result alias restore injected %d results", len(results)))
 	return QueryResponse{Results: results}
 }
 

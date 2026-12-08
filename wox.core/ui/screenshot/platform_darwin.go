@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+	"wox/util/diagnostic"
 
 	"wox/util"
 	"wox/util/clipboard"
@@ -42,7 +43,7 @@ func captureScreenshotPlatform(options ScreenshotOptions) (ScreenshotResult, err
 	}
 	if copiedColor != "" {
 		if err := clipboard.WriteText(copiedColor); err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to copy screenshot color: %s", err.Error()))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to copy screenshot color: %s", diagnostic.ErrorKind(err)))
 		}
 		return ScreenshotResult{CopiedColor: copiedColor}, nil
 	}

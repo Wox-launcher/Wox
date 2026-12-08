@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -155,4 +157,54 @@ func TestDebugReportMetadataAndRetention(t *testing.T) {
 		return
 	}
 	t.Fatal("missing metadata entry")
+}
+
+func TestExportCrashExcludesHistoricalLogsAndDirectoryPaths(t *testing.T) {
+	root := setupSupervisorTest(t)
+	m := GetManager()
+	if err := m.EnsureDirectories(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"wox.log", "crash.log", "supervisor.log", "wox.20261126.log", "wox.20261127.log.gz"} {
+		if err := os.WriteFile(filepath.Join(m.LogDirectory(), name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zipPath, err := m.ExportCrash(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	names := make(map[string]bool)
+	for _, f := range archive.File {
+		names[filepath.ToSlash(f.Name)] = true
+		if f.Name == "diagnostics/state.json" || f.Name == "diagnostics/breadcrumbs.jsonl" {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(body), root) {
+				t.Fatalf("%s leaked local root directory %q", f.Name, root)
+			}
+		}
+	}
+	for _, want := range []string{"log/wox.log", "log/crash.log", "log/supervisor.log"} {
+		if !names[want] {
+			t.Fatalf("missing active log %s in crash archive: %v", want, names)
+		}
+	}
+	for _, unwanted := range []string{"log/wox.20261126.log", "log/wox.20261127.log.gz"} {
+		if names[unwanted] {
+			t.Fatalf("historical log %s must not be included in crash archive", unwanted)
+		}
+	}
 }

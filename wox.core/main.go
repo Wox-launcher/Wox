@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
+	"time"
 	"wox/ai"
 	"wox/analytics"
 	"wox/appcontrol"
@@ -18,6 +21,7 @@ import (
 	"wox/privacy"
 	"wox/supervisor"
 	"wox/telemetry"
+	"wox/util/diagnostic"
 
 	"runtime"
 	"strings"
@@ -34,6 +38,7 @@ import (
 	"wox/util/clipboard"
 	"wox/util/imagecache"
 	"wox/util/mainthread"
+	"wox/util/ocr"
 	"wox/util/overlay"
 	"wox/util/overlay/imageoverlay"
 	"wox/util/permission"
@@ -66,7 +71,6 @@ import (
 
 	_ "wox/plugin/system/mediaplayer"
 
-	_ "wox/plugin/system/notes"
 	_ "wox/plugin/system/snippets"
 
 	_ "wox/plugin/system/shell"
@@ -142,6 +146,9 @@ func main() {
 		}
 		return
 	}
+	if ocr.IsMacOSVisionOCRHelperProcess() {
+		os.Exit(ocr.RunMacOSVisionOCRHelper(os.Stdin, os.Stdout))
+	}
 	if supervisor.GetManager().IsSupervisorArg(os.Args) {
 		ctx := util.NewTraceContext()
 		if locationErr := util.GetLocation().Init(); locationErr != nil {
@@ -204,8 +211,11 @@ func main() {
 }
 
 func run() {
-	// Private mode cleanup must run before location initialization creates files or the logger opens them.
-	if err := privacy.PrepareAtStartup(); err != nil {
+	ctx := util.NewTraceContext()
+	// Check for an existing instance before private-mode cleanup so a second launch
+	// cannot wipe files owned by a running session; cleanup also precedes location init.
+	existingPort, err := prepareStartupSession(ctx, supervisor.GetManager().IsChildArg(os.Args))
+	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "failed to prepare private Wox session: %v\n", err)
 		os.Exit(1)
 	}
@@ -221,7 +231,6 @@ func run() {
 		util.GetLogger().Error(context.Background(), fmt.Sprintf("main panic: %s\n%s", err.Error(), debug.Stack()))
 	})
 
-	ctx := util.NewTraceContext()
 	if supervisor.DebugModeEnabled() {
 		util.GetLogger().SetLevel("debug")
 	}
@@ -229,17 +238,13 @@ func run() {
 	util.GetLogger().Info(ctx, fmt.Sprintf("Wox starting: %s", updater.CURRENT_VERSION))
 	util.GetLogger().Info(ctx, fmt.Sprintf("diagnostic debug mode: enabled=%t", supervisor.DebugModeEnabled()))
 	util.GetLogger().Info(ctx, fmt.Sprintf("golang version: %s", strings.ReplaceAll(runtime.Version(), "go", "")))
-	util.GetLogger().Info(ctx, fmt.Sprintf("wox data location: %s", util.GetLocation().GetWoxDataDirectory()))
-	util.GetLogger().Info(ctx, fmt.Sprintf("user data location: %s", util.GetLocation().GetUserDataDirectory()))
+	util.GetLogger().Info(ctx, fmt.Sprintf("wox data location: %s", diagnostic.PathKind(util.GetLocation().GetWoxDataDirectory())))
+	util.GetLogger().Info(ctx, fmt.Sprintf("user data location: %s", diagnostic.PathKind(util.GetLocation().GetUserDataDirectory())))
 	if util.GetLocation().IsPortableUserData() {
 		util.GetLogger().Info(ctx, "portable user data: using the wox-user directory beside the executable")
 	}
 	updater.CleanupStaleBackup(ctx)
-	if execPath, execErr := os.Executable(); execErr == nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d, executable: %s, args: %v", os.Getpid(), execPath, os.Args))
-	} else {
-		util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d, executable: <error>, args: %v", os.Getpid(), os.Args))
-	}
+	util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d", os.Getpid()))
 	// Keep cold-start protocol URLs and .wox file opens until the embedded UI is
 	// ready. A second process already forwards these to the running instance.
 	startupDeepLinks := util.CollectStartupDeepLinks(os.Args[1:])
@@ -250,7 +255,7 @@ func run() {
 	// Running the full startup sequence in that case wastes time and leaves an orphan process,
 	// because the native UI event loop keeps the main goroutine alive even after run()
 	// returns. Using os.Exit(0) is the only reliable way to terminate cleanly here.
-	if existingPort := getExistingInstancePort(ctx); existingPort > 0 {
+	if existingPort > 0 {
 		util.GetLogger().Info(ctx, fmt.Sprintf("there is existing instance running, port: %d", existingPort))
 
 		// if args has deeplink, post it to the existing instance and exit immediately
@@ -400,7 +405,7 @@ func run() {
 				ui.GetUIManager().GetUI(actionCtx).ChangeQuery(actionCtx, common.PlainQuery{QueryType: plugin.QueryTypeInput, QueryText: "feedback crash "})
 			}},
 		})
-		util.GetLogger().Info(ctx, fmt.Sprintf("pending crash report is ready for a GitHub issue: %s", incident.ReportPath))
+		util.GetLogger().Info(ctx, fmt.Sprintf("pending crash report is ready for a GitHub issue: %s", diagnostic.PathKind(incident.ReportPath)))
 	}
 	if result, ok := supervisor.TakeTaskResult(); ok && result.Type == supervisor.TaskRestore {
 		if result.OK {
@@ -566,11 +571,21 @@ func resolveServerPort(ctx context.Context) (int, error) {
 	return util.DefaultDevServerPort, nil
 }
 
-// retrieves the instance port from the existing instance lock file.
-// It returns 0 if the lock file doesn't exist or fails to read the file.
+func prepareStartupSession(ctx context.Context, supervisedChild bool) (int, error) {
+	if existingPort := getExistingInstancePort(ctx); existingPort > 0 {
+		return existingPort, nil
+	}
+	if supervisedChild {
+		return 0, privacy.PrepareAtStartupForSupervisedChild()
+	}
+	return 0, privacy.PrepareAtStartup()
+}
+
+// getExistingInstancePort retrieves the instance port from the existing instance lock file
+// without initializing Location or Logger, returning 0 if no live instance responds.
 func getExistingInstancePort(ctx context.Context) int {
-	filePath := util.GetLocation().GetAppLockPath()
-	if !util.IsFileExists(filePath) {
+	filePath, err := util.ResolveAppLockPath()
+	if err != nil {
 		return 0
 	}
 
@@ -579,18 +594,35 @@ func getExistingInstancePort(ctx context.Context) int {
 		return 0
 	}
 
-	port, err := strconv.Atoi(string(file))
+	port, err := strconv.Atoi(strings.TrimSpace(string(file)))
+	if err != nil || port <= 0 {
+		return 0
+	}
+
+	transport := &http.Transport{Proxy: nil}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: transport,
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/ping", port), nil)
+	if err != nil {
+		return 0
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0
+	}
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return 0
 	}
 
-	//check if the port is valid
-	response, err := util.HttpGet(ctx, fmt.Sprintf("http://127.0.0.1:%d/ping", port))
-	if err != nil {
-		return 0
-	}
-
-	if !strings.Contains(string(response), "pong") {
+	if !strings.Contains(string(body), "pong") {
 		return 0
 	}
 
