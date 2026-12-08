@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"strings"
+	"time"
 	"wox/common"
 	"wox/setting"
 	"wox/setting/definition"
@@ -299,9 +300,10 @@ type QueryResultDragData struct {
 
 // Query result return from plugin
 type QueryResult struct {
-	producer    *Plugin
-	restoreItem *setting.MRUItem
-	Payloads    []QueryResultPayload `json:",omitempty"`
+	producer           *Plugin
+	restoreItem        *setting.MRUItem
+	mruRestoreTimedOut bool
+	Payloads           []QueryResultPayload `json:",omitempty"`
 	// Result id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you
 	Id string
 	// Title support i18n
@@ -338,15 +340,18 @@ type QueryResult struct {
 }
 
 const (
-	QueryResultTitleTagKindAlias  = "alias"
-	QueryResultTitleTagKindHotkey = "hotkey"
+	QueryResultTitleTagKindAlias    = "alias"
+	QueryResultTitleTagKindHotkey   = "hotkey"
+	QueryResultTitleTagKindMRUCache = "mru-cache"
 )
 
 // QueryResultTitleTag is one compact chip rendered after a result title.
 type QueryResultTitleTag struct {
-	Text    string
-	Kind    string
-	Tooltip string
+	Text             string
+	Kind             string
+	Tooltip          string
+	TooltipAgeFormat string    `json:"-"`
+	TooltipSavedAt   time.Time `json:"-"`
 }
 
 type QueryResultTail struct {

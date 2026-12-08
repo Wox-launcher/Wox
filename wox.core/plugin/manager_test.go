@@ -918,37 +918,52 @@ func TestBuildQueryResultsSnapshotPrefersShorterTitleAndSubtitleOnEqualScore(t *
 	}
 }
 
-func TestRestoreMRUItemSkipsSlowPluginAndKeepsFastOne(t *testing.T) {
+func TestRestoreMRUItemUsesSnapshotOnTimeout(t *testing.T) {
 	manager := &Manager{}
 	pluginInstance := &Instance{Metadata: Metadata{Id: "stock", Name: "Stock"}}
 	var block atomic.Bool
 	block.Store(true)
 	pluginInstance.MRURestoreCallbacks = []func(context.Context, MRUData) (*QueryResult, error){
-		func(context.Context, MRUData) (*QueryResult, error) {
+		func(ctx context.Context, _ MRUData) (*QueryResult, error) {
 			if block.Load() {
-				time.Sleep(2 * time.Second)
+				<-ctx.Done()
 				return &QueryResult{Title: "late"}, nil
 			}
 			return &QueryResult{Title: "next"}, nil
 		},
 	}
-	item := setting.MRUItem{PluginID: "stock", Title: "Advanced Micro Devices, Inc."}
+	item := setting.MRUItem{
+		PluginID:    "stock",
+		Title:       "Apple Inc.",
+		SubTitle:    "AAPL",
+		Icon:        common.NewWoxImageEmoji("🍎"),
+		TailsJSON:   encodeMRUTails(t.Context(), NewQueryResultTailTexts("347.00")),
+		ContextData: common.ContextData{"code": "AAPL"},
+	}
 
 	start := time.Now()
-	restored := manager.restoreMRUItem(context.Background(), pluginInstance, item, QueryEnv{})
+	restored := manager.restoreMRUItem(t.Context(), pluginInstance, item, QueryEnv{})
 	elapsed := time.Since(start)
-	if restored != nil {
-		t.Fatalf("slow MRU restore was kept: %+v", restored)
-	}
+	require.NotNil(t, restored)
+	require.True(t, restored.mruRestoreTimedOut)
+	require.NotNil(t, restored.restoreItem)
+	cacheTag := mruCacheTitleTag(t.Context(), *restored.restoreItem, restored.mruRestoreTimedOut)
+	require.Contains(t, cacheTag.Tooltip, "didn’t respond in time")
+	require.Equal(t, item.Title, restored.Title)
+	require.Equal(t, item.SubTitle, restored.SubTitle)
+	require.Equal(t, item.Icon, restored.Icon)
+	require.Equal(t, NewQueryResultTailTexts("347.00"), restored.Tails)
+	require.True(t, isDeferredMRUPlaceholder(*restored))
+	require.Equal(t, &item, restored.restoreItem)
 	if elapsed < 200*time.Millisecond || elapsed > 800*time.Millisecond {
 		t.Fatalf("slow MRU restore returned in %s, want about %s", elapsed, mruRestoreTimeout)
 	}
 
 	block.Store(false)
-	next := manager.restoreMRUItem(context.Background(), pluginInstance, item, QueryEnv{})
-	if next == nil || next.Title != "next" {
-		t.Fatalf("next MRU item = %+v", next)
-	}
+	next := manager.restoreMRUItem(t.Context(), pluginInstance, item, QueryEnv{})
+	require.NotNil(t, next)
+	require.False(t, next.mruRestoreTimedOut)
+	require.Equal(t, "next", next.Title)
 }
 
 func TestResultIdentityHashIgnoresTranslatedTitleWhenIdentityKeyIsSet(t *testing.T) {

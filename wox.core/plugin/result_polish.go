@@ -255,7 +255,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	}
 	result.Tails = m.appendDevScoreTail(ctx, result.Tails, result.Score)
 	sourceHash = resolveResultSourceHash(pluginInstance, query, result, sourceHash)
-	m.applyResultBindingTitleTags(ctx, pluginInstance, query, &result, sourceHash)
+	m.applyResultTitleTags(ctx, pluginInstance, query, &result, sourceHash)
 	DevScoreTailCost := util.GetSystemTimestamp() - devScoreTailStart
 	DevScoreTailCostUs := time.Since(devScoreTailTimingStart).Microseconds()
 	ScoreCost := util.GetSystemTimestamp() - scoreStart

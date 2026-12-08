@@ -164,6 +164,10 @@ type API interface {
 
 	// OnMRURestore registers a callback that reconstructs a result from its MRU data. The plugin must
 	// declare the MRU feature.
+	//
+	// Deprecated: External plugins should declare Features[{Name: "mru", Params: {Handler: "..."}}]
+	// in plugin.json instead of registering OnMRURestore during init(). Built-in Go plugins continue
+	// using OnMRURestore.
 	OnMRURestore(ctx context.Context, callback func(ctx context.Context, mruData MRUData) (*QueryResult, error))
 
 	// OnDragOut registers a post-drag notification for draggable results. It cannot cancel a drag;

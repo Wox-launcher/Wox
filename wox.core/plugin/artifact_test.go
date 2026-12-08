@@ -3,9 +3,11 @@ package plugin
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"wox/common"
 	"wox/common/icons"
 	"wox/database"
@@ -144,13 +146,18 @@ func TestSandboxArtifactPermissionsAndUpgradeDecisions(t *testing.T) {
 	SetProcessReviewPresenter(nil)
 	defer SetProcessReviewPresenter(nil)
 	pluginIcon := common.NewWoxImageBase64("data:image/png;base64,iVBORw0KGgo=")
-	check := func() error { return confirmInstallPermissions(t.Context(), manifest, pluginIcon, []string{"audio"}) }
+	groups := []PermissionReviewGroup{{Kind: PermissionGroupCapabilities, Title: "Capabilities", Entries: []string{"audio"}}}
+	check := func() error {
+		_, err := confirmInstallPermissions(t.Context(), manifest, pluginIcon, groups, nil)
+		return err
+	}
 	require.Error(t, check())
 	for _, allow := range []bool{false, true} {
 		SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
 			require.Len(t, items, 1)
 			require.Equal(t, ProcessReviewInstall, items[0].Kind)
 			require.Equal(t, pluginIcon, items[0].Icon)
+			require.Equal(t, groups, items[0].Groups)
 			require.Contains(t, items[0].Reason, "audio")
 			return []bool{allow}, nil
 		})
@@ -160,6 +167,190 @@ func TestSandboxArtifactPermissionsAndUpgradeDecisions(t *testing.T) {
 			require.Error(t, check())
 		}
 	}
+}
+
+func TestMetadataPermissionsReviewGroups(t *testing.T) {
+	perms := MetadataPermissions{
+		Capabilities: []PluginCapability{
+			PluginCapabilityClipboardWrite,
+			PluginCapabilityOpenURL,
+			PluginCapabilityFilesystemRead,
+			PluginCapabilityOpenFolder,
+		},
+		Network:               []string{"api.example.com", "cdn.example.com"},
+		AllowCustomNetwork:    true,
+		AllowCustomFilesystem: true,
+		URLSchemes:            []string{"obsidian"},
+	}
+
+	groups := perms.reviewGroups(t.Context())
+	require.Len(t, groups, 4)
+	require.Equal(t, PermissionGroupCapabilities, groups[0].Kind)
+	require.Len(t, groups[0].Entries, 2)
+	require.Equal(t, PermissionGroupNetwork, groups[1].Kind)
+	require.Equal(t, []string{"api.example.com", "cdn.example.com"}, groups[1].Entries)
+	require.NotEmpty(t, groups[1].Note)
+	require.Equal(t, PermissionGroupFilesystem, groups[2].Kind)
+	require.Len(t, groups[2].Entries, 3)
+	require.Equal(t, PermissionGroupURLSchemes, groups[3].Kind)
+	require.Equal(t, []string{"obsidian"}, groups[3].Entries)
+
+	customNetworkOnly := MetadataPermissions{AllowCustomNetwork: true}.reviewGroups(t.Context())
+	require.Len(t, customNetworkOnly, 1)
+	require.Equal(t, PermissionGroupNetwork, customNetworkOnly[0].Kind)
+	require.Empty(t, customNetworkOnly[0].Entries)
+	require.NotEmpty(t, customNetworkOnly[0].Note)
+}
+
+func TestUnifiedInstallReviewCombinesRequiredAndProcessPermissions(t *testing.T) {
+	initPluginManagerLoadTest(t)
+	previousManager := GetPluginManager()
+	managerInstance = newManager()
+	t.Cleanup(func() { managerInstance = previousManager })
+
+	manifest := StorePluginManifest{
+		Id:            "stock-plugin",
+		Name:          "Stock",
+		Version:       "1.2.0",
+		MinWoxVersion: WasmPluginMinWoxVersion,
+		Runtime:       PLUGIN_RUNTIME_WASM,
+	}
+	metadata := Metadata{
+		Id:              manifest.Id,
+		Name:            "Stock",
+		Version:         manifest.Version,
+		Runtime:         string(PLUGIN_RUNTIME_WASM),
+		TriggerKeywords: []string{"stock"},
+		Lifecycle: &LifecycleDeclaration{
+			Mode:            LifecycleScheduled,
+			IntervalSeconds: 60,
+			Reason:          "Refresh watchlist stock quotes every minute.",
+			Handler:         "refresh",
+		},
+		Permissions: &MetadataPermissions{
+			Capabilities: []PluginCapability{PluginCapabilityClipboardWrite, PluginCapabilityOpenURL},
+			Network:      []string{"query1.finance.yahoo.com", "qt.gtimg.cn"},
+		},
+	}
+
+	var prompts int
+	SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
+		prompts++
+		require.Len(t, items, 2)
+		require.Equal(t, ProcessReviewInstall, items[0].Kind)
+		require.Len(t, items[0].Groups, 2)
+		require.Equal(t, PermissionGroupCapabilities, items[0].Groups[0].Kind)
+		require.Equal(t, PermissionGroupNetwork, items[0].Groups[1].Kind)
+
+		require.Equal(t, ProcessReviewPermission, items[1].Kind)
+		require.Equal(t, PermissionScheduled, items[1].Permission)
+		require.Equal(t, 60, items[1].IntervalSeconds)
+		require.Equal(t, "Refresh watchlist stock quotes every minute.", items[1].Reason)
+		require.False(t, items[1].Allowed)
+		return []bool{true, true}, nil
+	})
+	t.Cleanup(func() { SetProcessReviewPresenter(nil) })
+
+	store := &Store{}
+	choices, reviewed, err := store.lockReviewedInstallWithMetadata(t.Context(), manifest, &metadata, common.WoxImage{}, true)
+	require.NoError(t, err)
+	store.installMu.Unlock()
+	require.Equal(t, 1, prompts)
+	require.True(t, reviewed)
+	require.Equal(t, []installProcessChoice{{Permission: PermissionScheduled, Allow: true}}, choices)
+
+	// Cancel aborts installation even when optional checkboxes are absent/unchecked.
+	SetProcessReviewPresenter(func(_ context.Context, _ []ProcessReviewItem) ([]bool, error) {
+		return nil, nil
+	})
+	_, reviewed, err = store.lockReviewedInstallWithMetadata(t.Context(), manifest, &metadata, common.WoxImage{}, true)
+	require.ErrorContains(t, err, "not approved")
+	require.False(t, reviewed)
+
+	// Already-granted process permissions are not prompted again.
+	old := sandboxedInstance(manifest.Id, []string{"query1.finance.yahoo.com"})
+	old.process = newProcessLifecycle(manifest.Id)
+	require.NoError(t, old.process.scheduledPermission.SetLocal(true))
+	require.True(t, managerInstance.lifecycle.appendPluginInstance(old))
+	SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
+		require.Len(t, items, 1)
+		require.Equal(t, ProcessReviewInstall, items[0].Kind)
+		return []bool{true}, nil
+	})
+	choices, reviewed, err = store.lockReviewedInstallWithMetadata(t.Context(), manifest, &metadata, common.WoxImage{}, true)
+	require.NoError(t, err)
+	store.installMu.Unlock()
+	require.True(t, reviewed)
+	require.Empty(t, choices)
+}
+
+func TestInstallFromLocalWithProgressPromptsOnceForCombinedPermissions(t *testing.T) {
+	initPluginManagerLoadTest(t)
+	previousManager := GetPluginManager()
+	previousHosts := AllHosts
+	managerInstance = newManager()
+	pool := NewProcessPoolWithoutStandby(func() Host {
+		return &migrationTestHost{runtime: PLUGIN_RUNTIME_WASM, fakeHost: fakeHost{started: true}}
+	})
+	t.Cleanup(func() {
+		pool.Stop(context.Background())
+		managerInstance = previousManager
+		AllHosts = previousHosts
+	})
+	AllHosts = []Host{pool}
+
+	pkgPath := filepath.Join(t.TempDir(), "stock.wox")
+	f, err := os.Create(pkgPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	entry, err := zw.Create("plugin.json")
+	require.NoError(t, err)
+	metaJSON, err := json.Marshal(map[string]any{
+		"Id":              "local-combined-wasm",
+		"Name":            "Stock",
+		"Version":         "1.0.0",
+		"MinWoxVersion":   WasmPluginMinWoxVersion,
+		"Runtime":         "WASM",
+		"Entry":           "plugin.wasm",
+		"TriggerKeywords": []string{"stock"},
+		"SupportedOS":     []string{"windows", "darwin", "linux"},
+		"Lifecycle": map[string]any{
+			"Mode":            "scheduled",
+			"IntervalSeconds": 60,
+			"Reason":          "Refresh watchlist stock quotes every minute.",
+			"Handler":         "refresh",
+		},
+		"Permissions": map[string]any{
+			"Capabilities": []string{"clipboard_write"},
+			"Network":      []string{"api.example.com"},
+		},
+	})
+	require.NoError(t, err)
+	_, err = entry.Write(metaJSON)
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	var prompts int
+	SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
+		prompts++
+		require.Len(t, items, 2)
+		require.Equal(t, ProcessReviewInstall, items[0].Kind)
+		require.Equal(t, ProcessReviewPermission, items[1].Kind)
+		require.Equal(t, PermissionScheduled, items[1].Permission)
+		return []bool{true, true}, nil
+	})
+	t.Cleanup(func() { SetProcessReviewPresenter(nil) })
+
+	require.NoError(t, (&Store{}).InstallFromLocalWithProgress(t.Context(), pkgPath, nil))
+	// Give any stray background review goroutine a moment to surface if one were spawned.
+	time.Sleep(50 * time.Millisecond)
+	require.Equal(t, 1, prompts)
+
+	installed := managerInstance.GetPluginInstanceById("local-combined-wasm")
+	require.NotNil(t, installed)
+	require.NotNil(t, installed.process)
+	require.True(t, processPermissionAllowed(installed.process.scheduledPermission))
 }
 
 func TestResolvePackageIconExtractsRelativeImages(t *testing.T) {

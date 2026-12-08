@@ -13,6 +13,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/util"
 )
 
 // effectivePermissions includes the two legacy features that also authorize privileged WASM APIs.
@@ -88,37 +89,102 @@ func (p MetadataPermissions) empty() bool {
 	return len(p.Capabilities) == 0 && len(p.Network) == 0 && !p.AllowCustomNetwork && !p.AllowCustomFilesystem && len(p.URLSchemes) == 0
 }
 
-// Describe the actual changes with the same labels used by the plugin privacy panel.
-func (p MetadataPermissions) reviewLabels(ctx context.Context) []string {
+func capabilityReviewLabel(ctx context.Context, cap PluginCapability) string {
 	tr := func(key string) string { return i18n.GetI18nManager().TranslateWox(ctx, key) }
-	var labels []string
+	key := "ui_plugin_privacy_capability_" + string(cap)
+	if cap == PluginCapabilityAI {
+		key = "ui_plugin_privacy_llm"
+	}
+	if cap == PluginCapabilityQueryEnv {
+		key = "ui_plugin_install_query_environment"
+	}
+	label := tr(key)
+	if label == key || label == "" {
+		return string(cap)
+	}
+	return label
+}
+
+// reviewGroups organizes declared permission changes by category with the same labels used by the plugin privacy panel.
+func (p MetadataPermissions) reviewGroups(ctx context.Context) []PermissionReviewGroup {
+	tr := func(key string) string { return i18n.GetI18nManager().TranslateWox(ctx, key) }
+	var capabilityEntries []string
+	var filesystemEntries []string
 	for _, cap := range p.Capabilities {
-		key := "ui_plugin_privacy_capability_" + string(cap)
-		if cap == PluginCapabilityAI {
-			key = "ui_plugin_privacy_llm"
+		label := capabilityReviewLabel(ctx, cap)
+		switch cap {
+		case PluginCapabilityFilesystemRead, PluginCapabilityOpenFolder:
+			filesystemEntries = append(filesystemEntries, label)
+		default:
+			capabilityEntries = append(capabilityEntries, label)
 		}
-		if cap == PluginCapabilityQueryEnv {
-			key = "ui_plugin_install_query_environment"
-		}
-		label := tr(key)
-		if label == key || label == "" {
-			label = string(cap)
-		}
-		labels = append(labels, label)
-	}
-	if len(p.Network) > 0 {
-		labels = append(labels, tr("ui_plugin_privacy_network")+" · "+strings.Join(p.Network, ", "))
-	}
-	if p.AllowCustomNetwork {
-		labels = append(labels, tr("ui_plugin_privacy_custom_network"))
 	}
 	if p.AllowCustomFilesystem {
-		labels = append(labels, tr("ui_plugin_privacy_custom_filesystem"))
+		filesystemEntries = append(filesystemEntries, tr("ui_plugin_privacy_custom_filesystem"))
+	}
+
+	var groups []PermissionReviewGroup
+	if len(capabilityEntries) > 0 {
+		groups = append(groups, PermissionReviewGroup{
+			Kind:    PermissionGroupCapabilities,
+			Title:   tr("ui_plugin_install_group_capabilities"),
+			Entries: capabilityEntries,
+		})
+	}
+	if len(p.Network) > 0 || p.AllowCustomNetwork {
+		note := tr("ui_plugin_install_custom_network_only_note")
+		if !p.AllowCustomNetwork {
+			note = ""
+		} else if len(p.Network) > 0 {
+			note = tr("ui_plugin_install_custom_network_note")
+		}
+		groups = append(groups, PermissionReviewGroup{
+			Kind:    PermissionGroupNetwork,
+			Title:   tr("ui_plugin_privacy_network"),
+			Entries: slices.Clone(p.Network),
+			Note:    note,
+		})
+	}
+	if len(filesystemEntries) > 0 {
+		groups = append(groups, PermissionReviewGroup{
+			Kind:    PermissionGroupFilesystem,
+			Title:   tr("ui_plugin_install_group_filesystem"),
+			Entries: filesystemEntries,
+		})
 	}
 	if len(p.URLSchemes) > 0 {
-		labels = append(labels, tr("ui_plugin_privacy_url_schemes")+" · "+strings.Join(p.URLSchemes, ", "))
+		groups = append(groups, PermissionReviewGroup{
+			Kind:    PermissionGroupURLSchemes,
+			Title:   tr("ui_plugin_privacy_url_schemes"),
+			Entries: slices.Clone(p.URLSchemes),
+		})
 	}
-	return labels
+	return groups
+}
+
+// summarizePermissionGroups builds a compact text fallback for callers and logs that inspect Reason directly.
+func summarizePermissionGroups(groups []PermissionReviewGroup) string {
+	var parts []string
+	for _, group := range groups {
+		var details []string
+		details = append(details, group.Entries...)
+		if group.Note != "" {
+			details = append(details, group.Note)
+		}
+		if len(details) == 0 {
+			if group.Title != "" {
+				parts = append(parts, group.Title)
+			}
+			continue
+		}
+		detailText := strings.Join(details, ", ")
+		if group.Title != "" {
+			parts = append(parts, group.Title+": "+detailText)
+		} else {
+			parts = append(parts, detailText)
+		}
+	}
+	return strings.Join(parts, " · ")
 }
 
 const maxPackageIconBytes = 2 << 20 // 2 MiB
@@ -191,37 +257,118 @@ func requiresAutoUpgradePermissionReview(old *Instance, manifest StorePluginMani
 	return !addedPermissions(previous, next).empty()
 }
 
+type installProcessChoice struct {
+	Permission ProcessPermission
+	Allow      bool
+}
+
+// pendingInstallProcessItems collects unapproved background or scheduled process permissions
+// from staged plugin metadata so installation can review all permissions in a single prompt.
+func pendingInstallProcessItems(ctx context.Context, manifest StorePluginManifest, metadata *Metadata, old *Instance, icon common.WoxImage) []ProcessReviewItem {
+	if metadata == nil {
+		return nil
+	}
+	backgroundAllowed := old != nil && old.backgroundAllowed()
+	scheduledAllowed := old != nil && old.process != nil && processPermissionAllowed(old.process.scheduledPermission)
+	pluginName := metadata.GetName(ctx)
+	if pluginName == "" {
+		pluginName = manifest.GetName(ctx)
+	}
+
+	var items []ProcessReviewItem
+	d := metadata.Lifecycle
+	if !backgroundAllowed && (slices.Contains(metadata.TriggerKeywords, "*") || (d != nil && d.Mode == LifecycleBackground)) {
+		keywords := metadata.TriggerKeywords
+		if old != nil {
+			keywords = old.ConfiguredTriggerKeywords()
+		}
+		reason := wildcardPermissionReasonForKeywords(ctx, keywords)
+		if d != nil && d.Mode == LifecycleBackground && strings.TrimSpace(d.Reason) != "" {
+			reason = metadata.translate(ctx, common.I18nString(d.Reason))
+		}
+		items = append(items, ProcessReviewItem{
+			PluginID:   manifest.Id,
+			Name:       pluginName,
+			Icon:       icon,
+			Permission: PermissionBackground,
+			Kind:       ProcessReviewPermission,
+			Reason:     reason,
+			Allowed:    false,
+		})
+	}
+	if d != nil && d.Mode == LifecycleScheduled && !scheduledAllowed {
+		items = append(items, ProcessReviewItem{
+			PluginID:        manifest.Id,
+			Name:            pluginName,
+			Icon:            icon,
+			Permission:      PermissionScheduled,
+			Kind:            ProcessReviewPermission,
+			Reason:          metadata.translate(ctx, common.I18nString(d.Reason)),
+			IntervalSeconds: d.IntervalSeconds,
+			Allowed:         false,
+		})
+	}
+	return items
+}
+
 // lockReviewedInstall leaves the installed version live during user review, then verifies its identity
 // under the transaction lock so approval cannot accidentally apply to a different upgrade.
 func (s *Store) lockReviewedInstall(ctx context.Context, manifest StorePluginManifest, icon common.WoxImage, requireReview bool) error {
+	_, _, err := s.lockReviewedInstallWithMetadata(ctx, manifest, nil, icon, requireReview)
+	return err
+}
+
+// lockReviewedInstallWithMetadata reviews required install permissions together with any pending
+// process permissions from metadata, then acquires installMu once the installed plugin identity is verified.
+func (s *Store) lockReviewedInstallWithMetadata(ctx context.Context, manifest StorePluginManifest, metadata *Metadata, icon common.WoxImage, requireReview bool) ([]installProcessChoice, bool, error) {
 	manager := GetPluginManager()
 	old := manager.GetPluginInstanceById(manifest.Id)
 	sandboxed := ConvertToRuntime(string(manifest.Runtime)) == PLUGIN_RUNTIME_WASM
+	var processChoices []installProcessChoice
+	processReviewed := false
+
 	if (requireReview || old != nil) && (sandboxed || (old != nil && old.IsSandboxed())) {
 		var previous, next MetadataPermissions
 		if old != nil && old.IsSandboxed() {
 			previous = old.Metadata.effectivePermissions()
 		}
-		if manifest.Permissions != nil {
+		if metadata != nil {
+			next = metadata.effectivePermissions()
+		} else if manifest.Permissions != nil {
 			next = *manifest.Permissions
 		}
-		added := addedPermissions(previous, next).reviewLabels(ctx)
+		var groups []PermissionReviewGroup
 		if !sandboxed {
-			added = []string{fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_install_external_runtime"), manifest.Runtime)}
+			tr := func(key string) string { return i18n.GetI18nManager().TranslateWox(ctx, key) }
+			groups = []PermissionReviewGroup{{
+				Kind:  PermissionGroupRuntime,
+				Title: tr("ui_plugin_install_group_runtime"),
+				Note:  fmt.Sprintf(tr("ui_plugin_install_external_runtime"), manifest.Runtime),
+			}}
+		} else {
+			groups = addedPermissions(previous, next).reviewGroups(ctx)
 		}
-		if len(added) > 0 {
+		if len(groups) > 0 {
 			resolvedIcon := resolveInstallReviewIcon(ctx, manifest, old, icon)
-			if err := confirmInstallPermissions(ctx, manifest, resolvedIcon, added); err != nil {
-				return err
+			var processItems []ProcessReviewItem
+			if requireReview {
+				processItems = pendingInstallProcessItems(ctx, manifest, metadata, old, resolvedIcon)
 			}
+			var err error
+			processChoices, err = confirmInstallPermissions(ctx, manifest, resolvedIcon, groups, processItems)
+			if err != nil {
+				return nil, false, err
+			}
+			// Only suppress post-install process review when metadata was actually inspected in this prompt.
+			processReviewed = requireReview && metadata != nil
 		}
 	}
 	s.installMu.Lock()
 	if manager.GetPluginInstanceById(manifest.Id) != old {
 		s.installMu.Unlock()
-		return fmt.Errorf("installed plugin changed during permission review; retry installation")
+		return nil, false, fmt.Errorf("installed plugin changed during permission review; retry installation")
 	}
-	return nil
+	return processChoices, processReviewed, nil
 }
 
 func resolveInstallReviewIcon(ctx context.Context, manifest StorePluginManifest, old *Instance, icon common.WoxImage) common.WoxImage {
@@ -245,25 +392,51 @@ func resolveInstallReviewIcon(ctx context.Context, manifest StorePluginManifest,
 }
 
 // confirmInstallPermissions requires an explicit approval before promoting a staged plugin.
-func confirmInstallPermissions(ctx context.Context, manifest StorePluginManifest, icon common.WoxImage, added []string) error {
+func confirmInstallPermissions(ctx context.Context, manifest StorePluginManifest, icon common.WoxImage, groups []PermissionReviewGroup, processItems []ProcessReviewItem) ([]installProcessChoice, error) {
 	processReview.serial.Lock()
 	defer processReview.serial.Unlock()
 	processReview.RLock()
 	present := processReview.present
 	processReview.RUnlock()
 	if present == nil {
-		return fmt.Errorf("plugin permission review unavailable")
+		return nil, fmt.Errorf("plugin permission review unavailable")
 	}
 	if icon.ImageData == "" {
 		icon = icons.Get(icons.SettingsPlugins)
 	}
-	items := []ProcessReviewItem{{PluginID: manifest.Id, Name: manifest.GetName(ctx), Icon: icon, Kind: ProcessReviewInstall, Reason: strings.Join(added, " · ")}}
+	items := make([]ProcessReviewItem, 0, 1+len(processItems))
+	items = append(items, ProcessReviewItem{
+		PluginID: manifest.Id,
+		Name:     manifest.GetName(ctx),
+		Icon:     icon,
+		Kind:     ProcessReviewInstall,
+		Reason:   summarizePermissionGroups(groups),
+		Groups:   groups,
+	})
+	items = append(items, processItems...)
 	choices, err := present(ctx, items)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(choices) != 1 || !choices[0] {
-		return fmt.Errorf("plugin permissions were not approved")
+	if len(choices) != len(items) || !choices[0] {
+		return nil, fmt.Errorf("plugin permissions were not approved")
 	}
-	return ctx.Err()
+	results := make([]installProcessChoice, len(processItems))
+	for n, item := range processItems {
+		results[n] = installProcessChoice{Permission: item.Permission, Allow: choices[n+1]}
+	}
+	return results, ctx.Err()
+}
+
+// applyInstallProcessChoices persists optional process permissions chosen in the install review dialog.
+func applyInstallProcessChoices(ctx context.Context, pluginID string, choices []installProcessChoice) {
+	if len(choices) == 0 {
+		return
+	}
+	manager := GetPluginManager()
+	for _, choice := range choices {
+		if err := manager.SetProcessPermission(ctx, pluginID, choice.Permission, choice.Allow); err != nil {
+			util.GetLogger().Warn(ctx, err.Error())
+		}
+	}
 }

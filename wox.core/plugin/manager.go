@@ -2281,6 +2281,7 @@ func (m *Manager) postExecuteAction(ctx context.Context, resultCache *QueryResul
 			Title:       resultCache.Result.Title,
 			SubTitle:    resultCache.Result.SubTitle,
 			Icon:        resultCache.Result.Icon,
+			TailsJSON:   encodeMRUTails(ctx, resultCache.Result.Tails),
 			ContextData: contextData,
 		}
 		mruItem.Hash = resolveResultSourceHash(resultCache.PluginInstance, resultCache.Query, resultCache.Result, resultCache.SourceMRUHash)
@@ -2447,9 +2448,8 @@ func (m *Manager) ExecutePluginDeeplink(ctx context.Context, pluginId string, ar
 	})
 }
 
-// mruRestoreTimeout bounds one start-page MRU restore. The list is not drawn
-// until the current restore returns, so a plugin that fetches or otherwise
-// waits is skipped and the next item is used.
+// mruRestoreTimeout bounds how long the start page waits for a live MRU row
+// before showing its saved snapshot.
 const mruRestoreTimeout = 300 * time.Millisecond
 
 func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string) []QueryResultUI {
@@ -2537,24 +2537,23 @@ func (m *Manager) QueryMRU(ctx context.Context, sessionId string, queryId string
 			restored.Actions = append(restored.Actions, removeMRUAction)
 			restored.Score = item.Score
 
+			deferred := isDeferredMRUPlaceholder(*restored)
+			if !deferred && pluginInstance.process != nil {
+				m.recordMRURefreshed(item.Hash, time.Now())
+				saveMRUSnapshot(ctx, item, *restored)
+			}
 			polishedResult := m.polishResultWithSource(ctx, pluginInstance, query, QueryLayout{}, *restored, item.Hash, aliasMatchNone)
 			results = append(results, polishedResult.ToUI())
 
-			if isDeferredMRUPlaceholder(*restored) {
-				if m.canScheduleDynamicMRURefresh(pluginInstance, item.Hash) {
-					pendingRefreshes = append(pendingRefreshes, pendingMRURefresh{
-						resultID:       polishedResult.Id,
-						pluginInstance: pluginInstance,
-						item:           item,
-						query:          query,
-						env:            pluginQuery.Env,
-					})
-				}
-			} else if pluginInstance.process != nil {
-				m.recordMRURefreshed(item.Hash, time.Now())
-				if restored.Title != item.Title || restored.SubTitle != item.SubTitle || restored.Icon != item.Icon {
-					_ = setting.GetSettingManager().UpdateMRUSnapshot(ctx, item.Hash, restored.Title, restored.SubTitle, restored.Icon)
-				}
+			// A live restore already timed out. Keep its snapshot for this visit.
+			if deferred && !restored.mruRestoreTimedOut && m.canScheduleDynamicMRURefresh(pluginInstance, item.Hash) {
+				pendingRefreshes = append(pendingRefreshes, pendingMRURefresh{
+					resultID:       polishedResult.Id,
+					pluginInstance: pluginInstance,
+					item:           item,
+					query:          query,
+					env:            pluginQuery.Env,
+				})
 			}
 		}
 	}
@@ -2667,7 +2666,7 @@ func (m *Manager) refreshDynamicMRUItem(ctx context.Context, pending pendingMRUR
 		return
 	}
 
-	_ = setting.GetSettingManager().UpdateMRUSnapshot(refreshCtx, pending.item.Hash, fresh.Title, fresh.SubTitle, fresh.Icon)
+	saveMRUSnapshot(refreshCtx, pending.item, *fresh)
 
 	cache, ok := m.resultStore.findInSession(pending.query.SessionId, pending.query.Id, pending.resultID)
 	if !ok {
@@ -2786,8 +2785,7 @@ func (m *Manager) getPluginInstance(pluginID string) *Instance {
 	return nil
 }
 
-// restoreMRUItem waits at most mruRestoreTimeout. A restore that is still
-// running is cancelled and logged, and the caller continues with the next item.
+// restoreMRUItem falls back to the saved snapshot when a live restore times out.
 func (m *Manager) restoreMRUItem(ctx context.Context, pluginInstance *Instance, item setting.MRUItem, env QueryEnv) *QueryResult {
 	if ctx.Err() != nil || pluginInstance == nil {
 		return nil
@@ -2805,8 +2803,13 @@ func (m *Manager) restoreMRUItem(ctx context.Context, pluginInstance *Instance, 
 		return nil
 	case <-timer.C:
 		cancel()
-		util.GetLogger().Warn(ctx, fmt.Sprintf("MRU restore exceeded %s, skip to next item: plugin=%s", mruRestoreTimeout, queryDiagnosticPluginLabel(pluginInstance)))
-		return nil
+		if ctx.Err() != nil || pluginInstanceDisabled(pluginInstance) {
+			return nil
+		}
+		util.GetLogger().Warn(ctx, fmt.Sprintf("MRU restore exceeded %s, using saved snapshot: plugin=%s", mruRestoreTimeout, queryDiagnosticPluginLabel(pluginInstance)))
+		restored := staticMRUPlaceholder(ctx, item)
+		restored.mruRestoreTimedOut = true
+		return restored
 	case restored := <-done:
 		return restored
 	}
@@ -2819,7 +2822,7 @@ func (m *Manager) restoreFromMRU(ctx context.Context, pluginInstance *Instance, 
 	}
 	if pluginInstance.process != nil {
 		if pluginInstance.process.manualStop.Load() {
-			return staticMRUPlaceholder(item)
+			return staticMRUPlaceholder(ctx, item)
 		}
 		if !pluginInstance.backgroundAllowed() {
 			// Reuse an already-running on-demand instance for fresh MRU without cold-starting sleeping plugins.
@@ -2829,15 +2832,28 @@ func (m *Manager) restoreFromMRU(ctx context.Context, pluginInstance *Instance, 
 					return m.restoreLiveMRU(ctx, pluginInstance, item, env)
 				}
 			}
-			return staticMRUPlaceholder(item)
+			return staticMRUPlaceholder(ctx, item)
 		}
 	}
 	return m.restoreLiveMRU(ctx, pluginInstance, item, env)
 }
 
-func staticMRUPlaceholder(item setting.MRUItem) *QueryResult {
-	return &QueryResult{Title: item.Title, SubTitle: item.SubTitle, Icon: item.Icon, restoreItem: &item,
-		Actions: []QueryResultAction{{Id: RestoreDefaultActionID, restoreDefault: true, Name: "i18n:ui_plugin_process_execute", IsDefault: true, ContextData: item.ContextData}},
+// staticMRUPlaceholder restores the saved row and lets the launcher resolve its action on demand.
+func staticMRUPlaceholder(ctx context.Context, item setting.MRUItem) *QueryResult {
+	var tails []QueryResultTail
+	if item.TailsJSON != "" {
+		if err := json.Unmarshal([]byte(item.TailsJSON), &tails); err != nil {
+			util.GetLogger().Warn(ctx, "decode MRU tails: "+diagnostic.ErrorKind(err))
+			tails = nil
+		}
+	}
+	return &QueryResult{
+		Title:       item.Title,
+		SubTitle:    item.SubTitle,
+		Icon:        item.Icon,
+		Tails:       tails,
+		restoreItem: &item,
+		Actions:     []QueryResultAction{{Id: RestoreDefaultActionID, restoreDefault: true, Name: "i18n:ui_plugin_process_execute", IsDefault: true, ContextData: item.ContextData}},
 	}
 }
 

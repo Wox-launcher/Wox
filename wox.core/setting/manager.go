@@ -331,14 +331,14 @@ func (m *Manager) RemoveMRUItem(ctx context.Context, hash string) error {
 }
 
 // UpdateMRUSnapshot refreshes stored MRU display fields without affecting usage counts.
-func (m *Manager) UpdateMRUSnapshot(ctx context.Context, hash string, title string, subTitle string, icon common.WoxImage) error {
+func (m *Manager) UpdateMRUSnapshot(ctx context.Context, item MRUItem) error {
 	if m.mruManager == nil {
 		if db := database.GetDB(); db != nil {
-			return NewMRUManager(db).UpdateMRUSnapshot(ctx, hash, title, subTitle, icon)
+			return NewMRUManager(db).UpdateMRUSnapshot(ctx, item)
 		}
 		return nil
 	}
-	return m.mruManager.UpdateMRUSnapshot(ctx, hash, title, subTitle, icon)
+	return m.mruManager.UpdateMRUSnapshot(ctx, item)
 }
 
 func (m *Manager) CleanupOldMRUItems(ctx context.Context, keepCount int) error {

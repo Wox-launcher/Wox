@@ -53,8 +53,127 @@ func validateArtifactPath(path string) error {
 	return fmt.Errorf("invalid plugin artifact path %q", path)
 }
 
-// installStagedArtifact validates the complete replacement before unloading the live instance.
-func (s *Store) installStagedArtifact(ctx context.Context, old *Instance, manifest StorePluginManifest, kind PluginArtifactKind, localArchive string, progress InstallProgressCallback, resetBackground bool) error {
+type stagedPluginArtifact struct {
+	stagingDir string
+	stagedPath string
+	metadata   Metadata
+}
+
+func (a *stagedPluginArtifact) cleanup() {
+	if a != nil && a.stagingDir != "" {
+		_ = os.RemoveAll(a.stagingDir)
+		a.stagingDir = ""
+	}
+}
+
+func artifactTargetName(manifest StorePluginManifest, kind PluginArtifactKind) (string, error) {
+	name := artifactFileName(manifest.DownloadUrl)
+	if kind == PluginArtifactPackage {
+		name = manifest.Id + "@" + manifest.Version
+	}
+	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, "/\\:") {
+		return "", fmt.Errorf("invalid plugin artifact name %q", name)
+	}
+	return name, nil
+}
+
+// stagePluginArtifact downloads (when localArchive is empty), unpacks, and validates plugin metadata
+// before interactive permission approval or installMu locking.
+func (s *Store) stagePluginArtifact(ctx context.Context, manifest StorePluginManifest, kind PluginArtifactKind, localArchive string, progress InstallProgressCallback) (*stagedPluginArtifact, error) {
+	manager := GetPluginManager()
+	name, err := artifactTargetName(manifest, kind)
+	if err != nil {
+		return nil, err
+	}
+	root := filepath.Dir(util.GetLocation().GetPluginDirectory())
+	staging, err := os.MkdirTemp(root, artifactStagingPrefix)
+	if err != nil {
+		return nil, err
+	}
+	prepared := &stagedPluginArtifact{stagingDir: staging}
+	cleanupOnErr := true
+	defer func() {
+		if cleanupOnErr {
+			prepared.cleanup()
+		}
+	}()
+
+	report := func(key string) {
+		if progress != nil {
+			progress(i18n.GetI18nManager().TranslateWox(ctx, "i18n:"+key))
+		}
+	}
+	download := filepath.Join(staging, name)
+	if kind == PluginArtifactPackage {
+		download = filepath.Join(staging, "package.zip")
+	}
+	if localArchive == "" {
+		report("plugin_install_progress_starting_download")
+		if err := downloadPluginFile(ctx, manifest.DownloadUrl, download, pluginDownloadTimeout, func(downloaded, total int64) {
+			if progress == nil {
+				return
+			}
+			if total > 0 {
+				progress(fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_install_progress_downloading"), float64(downloaded)/float64(total)*100))
+			} else {
+				progress(fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_install_progress_downloaded_bytes"), downloaded))
+			}
+		}); err != nil {
+			return nil, fmt.Errorf("failed to download plugin: %w", err)
+		}
+		report("plugin_install_progress_download_complete")
+	} else {
+		download = localArchive
+	}
+	staged := download
+	var metadata Metadata
+	switch kind {
+	case PluginArtifactPackage:
+		report("plugin_install_progress_extracting")
+		staged = filepath.Join(staging, "artifact")
+		if err := util.Unzip(download, staged); err != nil {
+			return nil, fmt.Errorf("failed to extract plugin: %w", err)
+		}
+		report("plugin_install_progress_extraction_complete")
+		metadata, err = manager.ParseMetadata(ctx, staged)
+	case PluginArtifactScript:
+		report("plugin_install_progress_parsing")
+		if err := os.Chmod(staged, 0755); err != nil {
+			return nil, err
+		}
+		metadata, err = manager.ParseScriptMetadata(ctx, staged)
+	case PluginArtifactSingleFile:
+		report("plugin_install_progress_parsing")
+		metadata, err = manager.ParseSingleFilePluginMetadata(ctx, staged)
+	default:
+		return nil, fmt.Errorf("unsupported plugin artifact %s", kind)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse staged plugin metadata: %w", err)
+	}
+	if err := validateArtifactMetadataMatchesManifest(metadata, manifest); err != nil {
+		return nil, err
+	}
+	if !IsAllSupportedOS(metadata.SupportedOS) || !supportsPluginPlatform(metadata) {
+		return nil, fmt.Errorf("plugin %s is unsupported on this OS", metadata.Id)
+	}
+	if err := ensureWoxVersionSupported(metadata.GetName(ctx), metadata.MinWoxVersion); err != nil {
+		return nil, err
+	}
+	if err := metadata.ValidateGlances(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	prepared.stagedPath = staged
+	prepared.metadata = metadata
+	cleanupOnErr = false
+	return prepared, nil
+}
+
+// promotePreparedArtifact atomically swaps a previously staged artifact into the active plugin directory.
+func (s *Store) promotePreparedArtifact(ctx context.Context, old *Instance, manifest StorePluginManifest, kind PluginArtifactKind, prepared *stagedPluginArtifact, progress InstallProgressCallback, resetBackground bool) error {
 	manager := GetPluginManager()
 	tx := artifactUpgrade{PluginID: manifest.Id}
 	if old != nil {
@@ -82,12 +201,9 @@ func (s *Store) installStagedArtifact(ctx context.Context, old *Instance, manife
 		}
 		tx.OldPath = existing
 	}
-	name := artifactFileName(manifest.DownloadUrl)
-	if kind == PluginArtifactPackage {
-		name = manifest.Id + "@" + manifest.Version
-	}
-	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, "/\\:") {
-		return fmt.Errorf("invalid plugin artifact name %q", name)
+	name, err := artifactTargetName(manifest, kind)
+	if err != nil {
+		return err
 	}
 	tx.TargetPath = filepath.Join(parent, name)
 	if err := validateArtifactPath(tx.TargetPath); err != nil {
@@ -104,87 +220,21 @@ func (s *Store) installStagedArtifact(ctx context.Context, old *Instance, manife
 	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err
 	}
-	root := filepath.Dir(util.GetLocation().GetPluginDirectory())
-	staging, err := os.MkdirTemp(root, artifactStagingPrefix)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if staging != "" {
-			_ = os.RemoveAll(staging)
-		}
-	}()
 	report := func(key string) {
 		if progress != nil {
 			progress(i18n.GetI18nManager().TranslateWox(ctx, "i18n:"+key))
 		}
 	}
-	download := filepath.Join(staging, name)
-	if kind == PluginArtifactPackage {
-		download = filepath.Join(staging, "package.zip")
-	}
-	if localArchive == "" {
-		report("plugin_install_progress_starting_download")
-		if err := downloadPluginFile(ctx, manifest.DownloadUrl, download, pluginDownloadTimeout, func(downloaded, total int64) {
-			if progress == nil {
-				return
-			}
-			if total > 0 {
-				progress(fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_install_progress_downloading"), float64(downloaded)/float64(total)*100))
-			} else {
-				progress(fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_install_progress_downloaded_bytes"), downloaded))
-			}
-		}); err != nil {
-			return fmt.Errorf("failed to download plugin: %w", err)
-		}
-		report("plugin_install_progress_download_complete")
-	} else {
-		download = localArchive
-	}
-	staged := download
-	var metadata Metadata
-	switch kind {
-	case PluginArtifactPackage:
-		report("plugin_install_progress_extracting")
-		staged = filepath.Join(staging, "artifact")
-		if err := util.Unzip(download, staged); err != nil {
-			return fmt.Errorf("failed to extract plugin: %w", err)
-		}
-		report("plugin_install_progress_extraction_complete")
-		metadata, err = manager.ParseMetadata(ctx, staged)
-	case PluginArtifactScript:
-		report("plugin_install_progress_parsing")
-		if err := os.Chmod(staged, 0755); err != nil {
-			return err
-		}
-		metadata, err = manager.ParseScriptMetadata(ctx, staged)
-	case PluginArtifactSingleFile:
-		report("plugin_install_progress_parsing")
-		metadata, err = manager.ParseSingleFilePluginMetadata(ctx, staged)
-	default:
-		return fmt.Errorf("unsupported plugin artifact %s", kind)
-	}
-	if err != nil {
-		return fmt.Errorf("failed to parse staged plugin metadata: %w", err)
-	}
-	if err := validateArtifactMetadataMatchesManifest(metadata, manifest); err != nil {
-		return err
-	}
-	if !IsAllSupportedOS(metadata.SupportedOS) || !supportsPluginPlatform(metadata) {
-		return fmt.Errorf("plugin %s is unsupported on this OS", metadata.Id)
-	}
-	if err := ensureWoxVersionSupported(metadata.GetName(ctx), metadata.MinWoxVersion); err != nil {
-		return err
-	}
-	if err := metadata.ValidateGlances(); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	report("plugin_install_progress_loading")
-	staging = ""
-	err = s.promoteStagedArtifact(ctx, manager, tx, old, staged, kind)
+	if prepared.stagingDir != "" {
+		if pluginPathsEqual(filepath.Dir(prepared.stagedPath), prepared.stagingDir) {
+			// Transfer staging ownership to promoteStagedArtifact; startup recovery may need it on rename failure.
+			prepared.stagingDir = ""
+		} else {
+			prepared.cleanup()
+		}
+	}
+	err = s.promoteStagedArtifact(ctx, manager, tx, old, prepared.stagedPath, kind)
 	if err != nil {
 		return err
 	}
@@ -195,6 +245,16 @@ func (s *Store) installStagedArtifact(ctx context.Context, old *Instance, manife
 	report("plugin_install_progress_loaded")
 	report("plugin_install_progress_complete")
 	return nil
+}
+
+// installStagedArtifact validates the complete replacement before unloading the live instance.
+func (s *Store) installStagedArtifact(ctx context.Context, old *Instance, manifest StorePluginManifest, kind PluginArtifactKind, localArchive string, progress InstallProgressCallback, resetBackground bool) error {
+	prepared, err := s.stagePluginArtifact(ctx, manifest, kind, localArchive, progress)
+	if err != nil {
+		return err
+	}
+	defer prepared.cleanup()
+	return s.promotePreparedArtifact(ctx, old, manifest, kind, prepared, progress, resetBackground)
 }
 
 // resetLegacyBackgroundAfterWasmMigration clears a prior external-runtime Background: true grant

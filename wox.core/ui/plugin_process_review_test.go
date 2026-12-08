@@ -182,15 +182,159 @@ func TestProcessReviewMigrationDocument(t *testing.T) {
 	}
 }
 
-// The reviewed permission changes must be visible before the checkbox can approve installation.
+// The reviewed permission changes must be rendered as categorized sections before approval.
 func TestInstallPermissionReviewDocument(t *testing.T) {
-	dialog := processReviewDialog{items: []plugin.ProcessReviewItem{{Kind: plugin.ProcessReviewInstall, Name: "Feed reader", Reason: "Network · feed.example"}}, tr: func(k string) string { return k }}
+	items := []plugin.ProcessReviewItem{{
+		Kind: plugin.ProcessReviewInstall,
+		Name: "Feed reader",
+		Groups: []plugin.PermissionReviewGroup{
+			{Kind: plugin.PermissionGroupCapabilities, Title: "Capabilities", Entries: []string{"Write to clipboard", "Open URLs"}},
+			{Kind: plugin.PermissionGroupNetwork, Title: "Network access", Entries: []string{"feed.example"}, Note: "Custom note"},
+			{Kind: plugin.PermissionGroupRuntime, Title: "Runtime", Note: "Outside sandbox"},
+		},
+	}}
+	dialog := processReviewDialog{items: items, tr: func(k string) string { return k }}
 	require.Equal(t, "ui_plugin_install_permissions_title", dialog.title())
 	doc := dialog.document()
 	_, err := woxview.Parse([]byte(doc))
 	require.NoError(t, err)
 	require.Contains(t, doc, "ui_plugin_install_permissions_intro")
-	require.Contains(t, doc, "Network · feed.example")
-	require.NotContains(t, doc, "allow_background")
-	require.Contains(t, doc, `"value":false`)
+	require.Contains(t, doc, "ui_plugin_install_permissions_approve")
+	require.Contains(t, doc, "Write to clipboard")
+	require.Contains(t, doc, "feed.example")
+	require.Contains(t, doc, "Outside sandbox")
+	require.NotContains(t, doc, "ui_plugin_install_optional_section")
+
+	fallbackDialog := processReviewDialog{items: []plugin.ProcessReviewItem{{Kind: plugin.ProcessReviewInstall, Name: "Legacy", Reason: "Network · feed.example"}}, tr: func(k string) string { return k }}
+	fallbackDoc := fallbackDialog.document()
+	_, err = woxview.Parse([]byte(fallbackDoc))
+	require.NoError(t, err)
+	require.Contains(t, fallbackDoc, "Network · feed.example")
+}
+
+// Combined install and process permissions render in one dialog, submit optional choices together, and support cancel.
+func TestCombinedInstallPermissionReviewDocument(t *testing.T) {
+	items := []plugin.ProcessReviewItem{
+		{
+			Kind: plugin.ProcessReviewInstall,
+			Name: "Stock",
+			Icon: common.NewWoxImageEmoji("📈"),
+			Groups: []plugin.PermissionReviewGroup{
+				{Kind: plugin.PermissionGroupCapabilities, Title: "Capabilities", Entries: []string{"Write to clipboard", "Open URLs"}},
+				{Kind: plugin.PermissionGroupNetwork, Title: "Network access", Entries: []string{"query1.finance.yahoo.com", "qt.gtimg.cn"}},
+			},
+		},
+		{
+			Kind:            plugin.ProcessReviewPermission,
+			Name:            "Stock",
+			Permission:      plugin.PermissionScheduled,
+			IntervalSeconds: 60,
+			Reason:          "Refresh watchlist stock quotes every minute.",
+		},
+		{
+			Kind:       plugin.ProcessReviewPermission,
+			Name:       "Stock",
+			Permission: plugin.PermissionBackground,
+			Reason:     "Stay running in background.",
+		},
+	}
+	tr := func(key string) string { return strings.TrimPrefix(key, "ui_") }
+	dialog := processReviewDialog{items: items, tr: tr, finished: make(chan reviewOutcome, 1)}
+	options := dialog.options()
+	require.Equal(t, plugin.WindowPresentationOverlay, options.Window.Presentation)
+	require.GreaterOrEqual(t, *options.Window.Width, float64(540))
+	require.GreaterOrEqual(t, *options.Window.Height, float64(300))
+
+	doc := options.Content.Data
+	tree, err := woxview.Parse([]byte(doc))
+	require.NoError(t, err)
+	require.Contains(t, doc, "plugin_install_permissions_combined_intro")
+	require.Contains(t, doc, "plugin_install_required_section")
+	require.Contains(t, doc, "plugin_install_optional_section")
+	require.Contains(t, doc, "plugin_process_allow_scheduled · Every 1 min")
+	require.Contains(t, doc, "Refresh watchlist stock quotes every minute.")
+
+	view := woxview.NewView()
+	view.SetTree(tree)
+	dialog.window = reviewTestWindow{view: view}
+	host := widget.NewHost(func(info ui.FrameInfo) widget.Widget {
+		return view.Build(woxview.BuildProps{Width: info.Size.Width, Height: info.Size.Height, Theme: component.ControlTheme{DensityScale: 1.0}, OnNodeEvent: func(event woxview.Event) {
+			data, marshalErr := json.Marshal(event)
+			require.NoError(t, marshalErr)
+			dialog.handleEvent(plugin.WindowEvent{Type: plugin.WindowEventWoxView, Data: data})
+		}})
+	})
+	host.AttachServices(reviewTestSurface{})
+	defer host.Dispose()
+
+	for _, size := range []ui.Size{{Width: 540, Height: 560}, {Width: 380, Height: 420}} {
+		frame := ui.FrameInfo{Size: size, PixelSize: ui.PixelSize{Width: int(size.Width * 2), Height: int(size.Height * 2)}, Scale: 2}
+		host.Frame(&ui.DisplayList{}, frame)
+		bounds := map[string]ui.Rect{}
+		for _, node := range host.Snapshot().Tree.Nodes {
+			bounds[node.Label] = node.Bounds
+		}
+		approve := bounds["plugin_install_permissions_approve"]
+		cancel := bounds["cancel"]
+		require.Positive(t, approve.Width)
+		require.Positive(t, cancel.Width)
+		require.Equal(t, cancel.Y, approve.Y)
+		require.Less(t, cancel.X+cancel.Width, approve.X)
+		require.InDelta(t, size.Width, approve.X+approve.Width, 24)
+		require.InDelta(t, size.Height, approve.Y+approve.Height, 24)
+	}
+
+	frame := ui.FrameInfo{Size: ui.Size{Width: 540, Height: 560}, PixelSize: ui.PixelSize{Width: 1080, Height: 1120}, Scale: 2}
+	host.Frame(&ui.DisplayList{}, frame)
+	bounds := map[string]ui.Rect{}
+	for _, node := range host.Snapshot().Tree.Nodes {
+		bounds[node.Label] = node.Bounds
+	}
+	tap := func(label string) {
+		r := bounds[label]
+		require.Positive(t, r.Height, label)
+		point := ui.Point{X: r.X + r.Width/2, Y: r.Y + r.Height/2}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: point})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: point})
+	}
+
+	tap("plugin_process_allow_scheduled · Every 1 min")
+	tap("plugin_install_permissions_approve")
+	outcome := <-dialog.finished
+	require.NoError(t, outcome.err)
+	require.Equal(t, []bool{true, true, false}, outcome.choices)
+
+	tap("cancel")
+	cancelOutcome := <-dialog.finished
+	require.NoError(t, cancelOutcome.err)
+	require.Nil(t, cancelOutcome.choices)
+
+	// Required-only install dialog (0 optional checkboxes) approves with []bool{true}.
+	requiredOnly := processReviewDialog{items: items[:1], tr: tr, finished: make(chan reviewOutcome, 1)}
+	reqTree, err := woxview.Parse([]byte(requiredOnly.document()))
+	require.NoError(t, err)
+	reqView := woxview.NewView()
+	reqView.SetTree(reqTree)
+	reqHost := widget.NewHost(func(info ui.FrameInfo) widget.Widget {
+		return reqView.Build(woxview.BuildProps{Width: info.Size.Width, Height: info.Size.Height, Theme: component.ControlTheme{DensityScale: 1.0}, OnNodeEvent: func(event woxview.Event) {
+			data, marshalErr := json.Marshal(event)
+			require.NoError(t, marshalErr)
+			requiredOnly.handleEvent(plugin.WindowEvent{Type: plugin.WindowEventWoxView, Data: data})
+		}})
+	})
+	reqHost.AttachServices(reviewTestSurface{})
+	defer reqHost.Dispose()
+	reqHost.Frame(&ui.DisplayList{}, frame)
+	reqBounds := map[string]ui.Rect{}
+	for _, node := range reqHost.Snapshot().Tree.Nodes {
+		reqBounds[node.Label] = node.Bounds
+	}
+	approveRect := reqBounds["plugin_install_permissions_approve"]
+	require.Positive(t, approveRect.Height)
+	point := ui.Point{X: approveRect.X + approveRect.Width/2, Y: approveRect.Y + approveRect.Height/2}
+	reqHost.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: point})
+	reqHost.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: point})
+	reqOutcome := <-requiredOnly.finished
+	require.NoError(t, reqOutcome.err)
+	require.Equal(t, []bool{true}, reqOutcome.choices)
 }

@@ -216,10 +216,12 @@ func (d *queryResultDragData) isFiles() bool {
 }
 
 type resultTitleTag struct {
-	Text    string   `json:"Text"`
-	Kind    string   `json:"Kind"`
-	Labels  []string `json:"Labels"`
-	Tooltip string   `json:"Tooltip"`
+	Text             string    `json:"Text"`
+	Kind             string    `json:"Kind"`
+	Labels           []string  `json:"Labels"`
+	Tooltip          string    `json:"Tooltip"`
+	TooltipAgeFormat string    `json:"-"`
+	TooltipSavedAt   time.Time `json:"-"`
 }
 
 type resultTail struct {

@@ -130,6 +130,7 @@ type MRURecord struct {
 	Title       string `gorm:"not null"`
 	SubTitle    string
 	Icon        string // JSON serialized WoxImage
+	TailsJSON   string // Cached presentation for the right side of the row
 	ContextData string // Plugin context data for restoration
 	LastUsed    int64  `gorm:"not null"`
 	UseCount    int    `gorm:"default:1"`

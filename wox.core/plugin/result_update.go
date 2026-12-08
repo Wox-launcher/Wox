@@ -167,7 +167,7 @@ func (m *Manager) polishCachedResultUpdate(ctx context.Context, resultCache *Que
 		resultCache.Result.DragData = dragData
 	}
 
-	m.applyResultBindingTitleTags(ctx, pluginInstance, resultCache.Query, &resultCache.Result, resultCache.SourceMRUHash)
+	m.applyResultTitleTags(ctx, pluginInstance, resultCache.Query, &resultCache.Result, resultCache.SourceMRUHash)
 	titleTags := append([]QueryResultTitleTag(nil), resultCache.Result.TitleTags...)
 	result.TitleTags = &titleTags
 

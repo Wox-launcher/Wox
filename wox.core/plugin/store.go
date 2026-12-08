@@ -479,6 +479,24 @@ func (s *Store) InstallWithProgress(ctx context.Context, manifest StorePluginMan
 	return s.installWithProgress(ctx, manifest, progressCallback, true)
 }
 
+func checkNewerVersionInstalled(ctx context.Context, manifest StorePluginManifest) (*Instance, error) {
+	installedPlugin, exist := lo.Find(GetPluginManager().GetPluginInstances(), func(item *Instance) bool {
+		return item.Metadata.Id == manifest.Id
+	})
+	if exist {
+		logger.Info(ctx, "found installed plugin")
+		installedVersion, installedErr := semver.NewVersion(installedPlugin.Metadata.Version)
+		currentVersion, currentErr := semver.NewVersion(manifest.Version)
+		if installedErr == nil && currentErr == nil {
+			if installedVersion.GreaterThan(currentVersion) {
+				logger.Info(ctx, "skipped already installed version")
+				return nil, fmt.Errorf("skip %s(%s) from %s store, because it's already installed(%s)", manifest.GetName(ctx), manifest.Version, manifest.GetName(ctx), installedPlugin.Metadata.Version)
+			}
+		}
+	}
+	return installedPlugin, nil
+}
+
 // installWithProgress keeps local restore and user-triggered installs on the
 // same file/runtime path while controlling whether the result is synced.
 func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginManifest, progressCallback InstallProgressCallback, syncInstall bool) error {
@@ -514,7 +532,43 @@ func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginMan
 		return classifyErr
 	}
 
-	if err := s.lockReviewedInstall(ctx, manifest, common.WoxImage{}, syncInstall); err != nil {
+	if !syncInstall {
+		if err := s.lockReviewedInstall(ctx, manifest, common.WoxImage{}, false); err != nil {
+			return err
+		}
+		defer s.installMu.Unlock()
+		if err := ensureStorePluginRuntimeReady(ctx, manifest); err != nil {
+			logger.Error(ctx, fmt.Sprintf("plugin runtime preparation failed: %s", diagnostic.ErrorKind(err)))
+			return fmt.Errorf("failed to prepare %s runtime for plugin %s(%s): %w", manifest.Runtime, manifest.GetName(ctx), manifest.Version, err)
+		}
+		installedPlugin, err := checkNewerVersionInstalled(ctx, manifest)
+		if err != nil {
+			return err
+		}
+		if err := s.installStagedArtifact(ctx, installedPlugin, manifest, kind, "", progressCallback, false); err != nil {
+			return err
+		}
+		reloadSettingPlugins(ctx)
+		return nil
+	}
+
+	if _, err := checkNewerVersionInstalled(ctx, manifest); err != nil {
+		return err
+	}
+	prepared, err := s.stagePluginArtifact(ctx, manifest, kind, "", progressCallback)
+	if err != nil {
+		return err
+	}
+	defer prepared.cleanup()
+
+	var stagedIcon common.WoxImage
+	if strings.TrimSpace(manifest.IconUrl) == "" && kind == PluginArtifactPackage {
+		if candidate := prepared.metadata.GetIconOrDefault(prepared.stagedPath, common.WoxImage{}); candidate.ImageData != "" {
+			stagedIcon = candidate
+		}
+	}
+	processChoices, processReviewed, err := s.lockReviewedInstallWithMetadata(ctx, manifest, &prepared.metadata, stagedIcon, true)
+	if err != nil {
 		return err
 	}
 	defer s.installMu.Unlock()
@@ -522,30 +576,19 @@ func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginMan
 		logger.Error(ctx, fmt.Sprintf("plugin runtime preparation failed: %s", diagnostic.ErrorKind(err)))
 		return fmt.Errorf("failed to prepare %s runtime for plugin %s(%s): %w", manifest.Runtime, manifest.GetName(ctx), manifest.Version, err)
 	}
-
-	// check if installed newer version
-	installedPlugin, exist := lo.Find(GetPluginManager().GetPluginInstances(), func(item *Instance) bool {
-		return item.Metadata.Id == manifest.Id
-	})
-	if exist {
-		logger.Info(ctx, "found installed plugin")
-		installedVersion, installedErr := semver.NewVersion(installedPlugin.Metadata.Version)
-		currentVersion, currentErr := semver.NewVersion(manifest.Version)
-		if installedErr == nil && currentErr == nil {
-			if installedVersion.GreaterThan(currentVersion) {
-				logger.Info(ctx, "skipped already installed version")
-				return fmt.Errorf("skip %s(%s) from %s store, because it's already installed(%s)", manifest.GetName(ctx), manifest.Version, manifest.GetName(ctx), installedPlugin.Metadata.Version)
-			}
-		}
-	}
-
-	if err := s.installStagedArtifact(ctx, installedPlugin, manifest, kind, "", progressCallback, syncInstall); err != nil {
+	installedPlugin, err := checkNewerVersionInstalled(ctx, manifest)
+	if err != nil {
 		return err
 	}
-
+	if err := s.promotePreparedArtifact(ctx, installedPlugin, manifest, kind, prepared, progressCallback, true); err != nil {
+		return err
+	}
+	if processReviewed {
+		applyInstallProcessChoices(ctx, manifest.Id, processChoices)
+	}
 	reloadSettingPlugins(ctx)
-	if syncInstall {
-		s.logInstalledPluginUpsert(ctx, manifest)
+	s.logInstalledPluginUpsert(ctx, manifest)
+	if !processReviewed {
 		util.Go(ctx, "review installed plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
 	}
 	return nil
@@ -689,7 +732,17 @@ func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath strin
 	effective := pluginMetadata.effectivePermissions()
 	manifest := StorePluginManifest{Id: pluginMetadata.Id, Name: pluginMetadata.GetName(ctx), Version: pluginMetadata.Version, Runtime: ConvertToRuntime(pluginMetadata.Runtime), Permissions: &effective}
 	icon := ResolvePackageIcon(filePath, pluginMetadata.Icon, common.WoxImage{})
-	if err := s.lockReviewedInstall(ctx, manifest, icon, true); err != nil {
+	prepared, err := s.stagePluginArtifact(ctx, manifest, PluginArtifactPackage, filePath, progressCallback)
+	if err != nil {
+		return err
+	}
+	defer prepared.cleanup()
+	if resolvedName := prepared.metadata.GetName(ctx); resolvedName != "" {
+		manifest.Name = resolvedName
+	}
+
+	processChoices, processReviewed, err := s.lockReviewedInstallWithMetadata(ctx, manifest, &prepared.metadata, icon, true)
+	if err != nil {
 		return err
 	}
 	defer s.installMu.Unlock()
@@ -699,11 +752,16 @@ func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath strin
 	}
 
 	old := GetPluginManager().GetPluginInstanceById(pluginMetadata.Id)
-	if err := s.installStagedArtifact(ctx, old, manifest, PluginArtifactPackage, filePath, progressCallback, true); err != nil {
+	if err := s.promotePreparedArtifact(ctx, old, manifest, PluginArtifactPackage, prepared, progressCallback, true); err != nil {
 		return err
 	}
+	if processReviewed {
+		applyInstallProcessChoices(ctx, manifest.Id, processChoices)
+	}
 	reloadSettingPlugins(ctx)
-	util.Go(ctx, "review local plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
+	if !processReviewed {
+		util.Go(ctx, "review local plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
+	}
 	return nil
 }
 

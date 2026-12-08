@@ -1,9 +1,12 @@
 package view
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
+	"wox/i18n"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -37,16 +40,19 @@ func LauncherResultTailsBoundaryKey(id string) woxwidget.Key {
 }
 
 const (
-	LauncherResultTitleTagKindAlias  = "alias"
-	LauncherResultTitleTagKindHotkey = "hotkey"
+	LauncherResultTitleTagKindAlias    = "alias"
+	LauncherResultTitleTagKindHotkey   = "hotkey"
+	LauncherResultTitleTagKindMRUCache = "mru-cache"
 )
 
 // LauncherResultTitleTag is one chip rendered immediately after the result title.
 type LauncherResultTitleTag struct {
-	Text    string
-	Kind    string
-	Labels  []string
-	Tooltip string
+	Text             string
+	Kind             string
+	Labels           []string
+	Tooltip          string
+	TooltipAgeFormat string
+	TooltipSavedAt   time.Time
 }
 
 // LauncherResultTail contains one resolved result-tail visual and its measured width.
@@ -630,7 +636,7 @@ func launcherResultSemanticsDescription(subtitle string, tags []LauncherResultTi
 	return strings.Join(parts, " ")
 }
 
-// launcherResultTitleTag draws alias and hotkey chips with the shared keycap chrome.
+// launcherResultTitleTag draws result metadata chips with the shared keycap chrome.
 func launcherResultTitleTag(item LauncherResultItem, tag LauncherResultTitleTag, foreground woxui.Color, theme woxcomponent.Theme, window *woxui.Window, densityScale float32) woxwidget.Widget {
 	labels := tag.Labels
 	if len(labels) == 0 {
@@ -640,7 +646,7 @@ func launcherResultTitleTag(item LauncherResultItem, tag LauncherResultTitleTag,
 	}
 	// Hotkey keys are already title-cased / uppercased. Keep alias on that
 	// same glyph size so "sz" does not sit next to "S" at a smaller x-height.
-	if tag.Kind != LauncherResultTitleTagKindHotkey {
+	if tag.Kind == LauncherResultTitleTagKindAlias {
 		for index, label := range labels {
 			labels[index] = strings.ToUpper(label)
 		}
@@ -659,11 +665,18 @@ func launcherResultTitleTag(item LauncherResultItem, tag LauncherResultTitleTag,
 // nested hover target would otherwise swallow select, actions, and drag.
 func launcherResultTitleTagHover(item LauncherResultItem, tag LauncherResultTitleTag, tooltip string, content woxwidget.Widget) woxwidget.Widget {
 	id := fmt.Sprintf("result-title-tag-%s-%s", item.ID, tag.Text)
+	if tag.Kind == LauncherResultTitleTagKindMRUCache {
+		id = "result-mru-cache-" + item.ID
+	}
 	return woxwidget.Semantics{
 		Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleText, Label: tag.Text, Description: tooltip,
 		Child: woxwidget.Gesture{
 			ID: id, OnHoverAt: func(inside bool, bounds woxui.Rect) {
-				item.OnTooltip(inside, tooltip, bounds)
+				text := tooltip
+				if inside && tag.TooltipAgeFormat != "" && !tag.TooltipSavedAt.IsZero() {
+					text = fmt.Sprintf(tag.TooltipAgeFormat, mruCacheAgeText(time.Since(tag.TooltipSavedAt)))
+				}
+				item.OnTooltip(inside, text, bounds)
 			}, OnTap: item.OnSelect, OnSecondaryTapDown: func(woxui.Point) {
 				if item.OnSecondaryTapDown != nil {
 					item.OnSecondaryTapDown()
@@ -677,6 +690,25 @@ func launcherResultTitleTagHover(item LauncherResultItem, tag LauncherResultTitl
 				}
 			}, Child: content,
 		},
+	}
+}
+
+// mruCacheAgeText uses the largest applicable unit to keep the tooltip short.
+func mruCacheAgeText(age time.Duration) string {
+	const day = 24 * time.Hour
+	translations := i18n.GetI18nManager()
+	ctx := context.Background()
+	switch {
+	case age < time.Second:
+		return translations.TranslateWox(ctx, "i18n:mru_cached_age_now")
+	case age < time.Minute:
+		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:mru_cached_age_seconds"), age/time.Second)
+	case age < time.Hour:
+		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:mru_cached_age_minutes"), age/time.Minute)
+	case age < day:
+		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:mru_cached_age_hours"), age/time.Hour)
+	default:
+		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:mru_cached_age_days"), age/day)
 	}
 }
 

@@ -1247,7 +1247,10 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 func fromCoreResultTitleTags(tags []resultTitleTag) []launcherview.LauncherResultTitleTag {
 	converted := make([]launcherview.LauncherResultTitleTag, len(tags))
 	for index, tag := range tags {
-		converted[index] = launcherview.LauncherResultTitleTag{Text: tag.Text, Kind: tag.Kind, Labels: append([]string(nil), tag.Labels...), Tooltip: tag.Tooltip}
+		converted[index] = launcherview.LauncherResultTitleTag{
+			Text: tag.Text, Kind: tag.Kind, Labels: append([]string(nil), tag.Labels...), Tooltip: tag.Tooltip,
+			TooltipAgeFormat: tag.TooltipAgeFormat, TooltipSavedAt: tag.TooltipSavedAt,
+		}
 	}
 	return converted
 }

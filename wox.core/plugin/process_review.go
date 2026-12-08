@@ -21,6 +21,25 @@ const (
 	ProcessReviewMigration  ProcessReviewKind = "migration"
 )
 
+// PermissionGroupKind categorizes permissions shown together during installation review.
+type PermissionGroupKind string
+
+const (
+	PermissionGroupRuntime      PermissionGroupKind = "runtime"
+	PermissionGroupCapabilities PermissionGroupKind = "capabilities"
+	PermissionGroupNetwork      PermissionGroupKind = "network"
+	PermissionGroupFilesystem   PermissionGroupKind = "filesystem"
+	PermissionGroupURLSchemes   PermissionGroupKind = "url_schemes"
+)
+
+// PermissionReviewGroup represents one labeled permission category in an install review prompt.
+type PermissionReviewGroup struct {
+	Kind    PermissionGroupKind
+	Title   string
+	Entries []string
+	Note    string
+}
+
 // ProcessReviewItem is a Core-owned permission choice. Plugin code supplies only descriptive text.
 type ProcessReviewItem struct {
 	PluginID, Name, Reason string
@@ -29,6 +48,7 @@ type ProcessReviewItem struct {
 	Kind                   ProcessReviewKind
 	Allowed                bool
 	IntervalSeconds        int
+	Groups                 []PermissionReviewGroup
 }
 
 type ProcessReviewPresenter func(context.Context, []ProcessReviewItem) ([]bool, error)
@@ -88,8 +108,13 @@ func (m *Manager) ReviewWildcard(ctx context.Context, i *Instance) error {
 // wildcardPermissionReason explains why the global trigger needs background running and, when the
 // plugin also has explicit keywords, tells the user those keep working if the permission is declined.
 func wildcardPermissionReason(ctx context.Context, i *Instance) string {
+	return wildcardPermissionReasonForKeywords(ctx, i.ConfiguredTriggerKeywords())
+}
+
+// wildcardPermissionReasonForKeywords formats the global-trigger background rationale from trigger keywords.
+func wildcardPermissionReasonForKeywords(ctx context.Context, rawKeywords []string) string {
 	var keywords []string
-	for _, keyword := range i.ConfiguredTriggerKeywords() {
+	for _, keyword := range rawKeywords {
 		keyword = strings.TrimSpace(keyword)
 		if keyword != "" && keyword != "*" && !slices.Contains(keywords, keyword) {
 			keywords = append(keywords, keyword)

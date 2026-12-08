@@ -164,18 +164,21 @@ func (m *Manager) hasResultAliases() bool {
 	return false
 }
 
-// applyResultBindingTitleTags places alias and hotkey chips after the result title.
-func (m *Manager) applyResultBindingTitleTags(ctx context.Context, pluginInstance *Instance, query Query, result *QueryResult, sourceHash string) {
+// applyResultTitleTags generates the Core-owned status and binding chips for the current row.
+func (m *Manager) applyResultTitleTags(ctx context.Context, pluginInstance *Instance, query Query, result *QueryResult, sourceHash string) {
 	if result == nil {
 		return
+	}
+	var tags []QueryResultTitleTag
+	if query.Env.IsMRU && result.restoreItem != nil && isDeferredMRUPlaceholder(*result) {
+		tags = append(tags, mruCacheTitleTag(ctx, *result.restoreItem, result.mruRestoreTimedOut))
 	}
 	hash := resolveResultSourceHash(pluginInstance, query, *result, sourceHash)
 	binding, found := setting.FindResultBinding(currentResultBindings(), hash)
 	if !found {
-		result.TitleTags = nil
+		result.TitleTags = tags
 		return
 	}
-	var tags []QueryResultTitleTag
 	if alias := strings.TrimSpace(binding.Alias); alias != "" {
 		tags = append(tags, QueryResultTitleTag{
 			Text:    alias,

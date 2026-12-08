@@ -16,15 +16,17 @@ import (
 
 // MRUItem represents a Most Recently Used item
 type MRUItem struct {
-	Hash        string
-	PluginID    string
-	Title       string
-	SubTitle    string
-	Icon        common.WoxImage
-	ContextData common.ContextData
-	LastUsed    int64
-	UseCount    int
-	Score       int64
+	Hash            string
+	PluginID        string
+	Title           string
+	SubTitle        string
+	Icon            common.WoxImage
+	TailsJSON       string
+	ContextData     common.ContextData
+	SnapshotSavedAt time.Time
+	LastUsed        int64
+	UseCount        int
+	Score           int64
 }
 
 // MRUManager manages Most Recently Used items
@@ -61,6 +63,7 @@ func (m *MRUManager) AddMRUItem(ctx context.Context, item MRUItem) error {
 			Title:       item.Title,
 			SubTitle:    item.SubTitle,
 			Icon:        string(iconData),
+			TailsJSON:   item.TailsJSON,
 			ContextData: contextDataStr,
 			LastUsed:    timestamp,
 			UseCount:    1,
@@ -77,6 +80,7 @@ func (m *MRUManager) AddMRUItem(ctx context.Context, item MRUItem) error {
 			"use_count":    existingRecord.UseCount + 1,
 			"context_data": contextDataStr,   // Update context data in case it changed
 			"icon":         string(iconData), // Update icon in case it changed
+			"tails_json":   item.TailsJSON,
 			"updated_at":   now,
 		}
 		return m.db.Model(&existingRecord).Updates(updates).Error
@@ -131,15 +135,17 @@ func (m *MRUManager) GetMRUItems(ctx context.Context, limit int) ([]MRUItem, err
 		}
 
 		items = append(items, MRUItem{
-			Hash:        record.Hash,
-			PluginID:    record.PluginID,
-			Title:       record.Title,
-			SubTitle:    record.SubTitle,
-			Icon:        icon,
-			ContextData: common.UnmarshalContextData(record.ContextData),
-			LastUsed:    record.LastUsed,
-			UseCount:    record.UseCount,
-			Score:       sr.score,
+			Hash:            record.Hash,
+			PluginID:        record.PluginID,
+			Title:           record.Title,
+			SubTitle:        record.SubTitle,
+			Icon:            icon,
+			TailsJSON:       record.TailsJSON,
+			ContextData:     common.UnmarshalContextData(record.ContextData),
+			SnapshotSavedAt: record.UpdatedAt,
+			LastUsed:        record.LastUsed,
+			UseCount:        record.UseCount,
+			Score:           sr.score,
 		})
 	}
 
@@ -147,18 +153,19 @@ func (m *MRUManager) GetMRUItems(ctx context.Context, limit int) ([]MRUItem, err
 }
 
 // UpdateMRUSnapshot updates the cached presentation fields for an MRU entry without altering usage stats.
-func (m *MRUManager) UpdateMRUSnapshot(ctx context.Context, hash string, title string, subTitle string, icon common.WoxImage) error {
-	if hash == "" {
+func (m *MRUManager) UpdateMRUSnapshot(ctx context.Context, item MRUItem) error {
+	if item.Hash == "" {
 		return nil
 	}
-	iconData, err := json.Marshal(icon)
+	iconData, err := json.Marshal(item.Icon)
 	if err != nil {
 		return fmt.Errorf("failed to serialize icon: %w", err)
 	}
-	return m.db.Model(&database.MRURecord{}).Where("hash = ?", hash).Updates(map[string]interface{}{
-		"title":      title,
-		"sub_title":  subTitle,
+	return m.db.WithContext(ctx).Model(&database.MRURecord{}).Where("hash = ?", item.Hash).Updates(map[string]interface{}{
+		"title":      item.Title,
+		"sub_title":  item.SubTitle,
 		"icon":       string(iconData),
+		"tails_json": item.TailsJSON,
 		"updated_at": time.Now(),
 	}).Error
 }

@@ -1025,7 +1025,10 @@ func fromCorePreview(preview plugin.WoxPreview) queryPreview {
 }
 
 func fromCoreTitleTag(tag plugin.QueryResultTitleTag) resultTitleTag {
-	converted := resultTitleTag{Text: tag.Text, Kind: tag.Kind, Tooltip: tag.Tooltip}
+	converted := resultTitleTag{
+		Text: tag.Text, Kind: tag.Kind, Tooltip: tag.Tooltip,
+		TooltipAgeFormat: tag.TooltipAgeFormat, TooltipSavedAt: tag.TooltipSavedAt,
+	}
 	if tag.Kind == plugin.QueryResultTitleTagKindHotkey {
 		converted.Labels = formatHotkeyLabels(tag.Text)
 	}

@@ -3,6 +3,7 @@ package view
 import (
 	"strings"
 	"testing"
+	"time"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -848,7 +849,10 @@ func TestLauncherResultFilePathSubtitleMiddleEllipsisAndTooltipAndRowActions(t *
 func TestLauncherResultEndEllipsisAndTooltipForNonPathLabelsAndTitleTags(t *testing.T) {
 	longTitle := `__wox_selected_file_0='/Users/qianlifeng/Desktop/SilverRaster-vkdt-Phase3-Phase4-Plan.md' echo '${_}'`
 	longSub := `Execute with zsh: __wox_selected_file_0='/Users/qianlifeng/Desktop/SilverRaster-vkdt-Phase3-Phase4-Plan.md' echo "${_}"`
-	taggedTitle := "Open a very long settings result title beside alias chip"
+	taggedTitle := "A long cached result title that leaves room for its status and price"
+	cacheTooltip := "The plugin isn’t running. Showing the last cached result."
+	cacheSavedAt := time.Now().Add(-2*time.Minute - 5*time.Second)
+	var hoveredCacheTooltip string
 
 	var hovered bool
 	var selected, activated, secondary int
@@ -874,8 +878,20 @@ func TestLauncherResultEndEllipsisAndTooltipForNonPathLabelsAndTitleTags(t *test
 				},
 				{
 					ID: "tagged", Title: taggedTitle,
-					TitleTags: []LauncherResultTitleTag{{Text: "sz", Kind: LauncherResultTitleTagKindAlias, Tooltip: "Result alias"}},
-					OnTooltip: func(bool, string, woxui.Rect) {},
+					TitleTags: []LauncherResultTitleTag{
+						{
+							Text: "Cached", Kind: LauncherResultTitleTagKindMRUCache, Tooltip: cacheTooltip,
+							TooltipAgeFormat: "The plugin isn’t running. Showing the result cached %s.", TooltipSavedAt: cacheSavedAt,
+						},
+						{Text: "Cached", Kind: LauncherResultTitleTagKindAlias, Tooltip: "Result alias"},
+					},
+					TailWidth: 56,
+					Tails:     []LauncherResultTail{{Text: "347.00", Width: 56, Height: 22}},
+					OnTooltip: func(inside bool, text string, _ woxui.Rect) {
+						if inside {
+							hoveredCacheTooltip = text
+						}
+					},
 				},
 				{
 					ID: "short", Title: "Open Wox Settings", Subtitle: "System Settings",
@@ -914,15 +930,23 @@ func TestLauncherResultEndEllipsisAndTooltipForNonPathLabelsAndTitleTags(t *test
 	if !ok {
 		t.Fatal("missing result-title-tagged semantics node for truncated title beside TitleTags")
 	}
-	aliasTag, ok := nodes["result-title-tag-tagged-sz"]
-	if !ok {
-		t.Fatal("missing alias tag semantics node")
+	cacheTag, ok := nodes["result-mru-cache-tagged"]
+	if !ok || cacheTag.Description != cacheTooltip {
+		t.Fatalf("cache tag = %#v, want its accessible description to explain the cached result", cacheTag)
+	}
+	if aliasTag := nodes["result-title-tag-tagged-Cached"]; aliasTag.Description != "Result alias" {
+		t.Fatalf("alias tag = %#v, want a separate title tag for the result alias", aliasTag)
 	}
 	if taggedTitleNode.Description != taggedTitle || !strings.HasSuffix(taggedTitleNode.Label, "…") {
 		t.Fatalf("tagged title node = label %q description %q", taggedTitleNode.Label, taggedTitleNode.Description)
 	}
-	if taggedTitleNode.Bounds.X+taggedTitleNode.Bounds.Width > aliasTag.Bounds.X {
-		t.Fatalf("truncated title %#v overlaps alias tag %#v", taggedTitleNode.Bounds, aliasTag.Bounds)
+	if taggedTitleNode.Bounds.X+taggedTitleNode.Bounds.Width > cacheTag.Bounds.X {
+		t.Fatalf("truncated title %#v overlaps cache tag %#v", taggedTitleNode.Bounds, cacheTag.Bounds)
+	}
+	cachePoint := woxui.Point{X: cacheTag.Bounds.X + cacheTag.Bounds.Width/2, Y: cacheTag.Bounds.Y + cacheTag.Bounds.Height/2}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: cachePoint})
+	if hoveredCacheTooltip != "The plugin isn’t running. Showing the result cached 2 min ago." {
+		t.Fatalf("hovered cache tooltip = %q, want the relative cache age", hoveredCacheTooltip)
 	}
 
 	if _, exists := nodes["result-title-short"]; exists {

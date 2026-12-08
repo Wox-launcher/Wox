@@ -318,6 +318,8 @@ type MetadataFeatureParamsMRU struct {
 	// RefreshIntervalSeconds is the minimum interval between cold-wake MRU refreshes.
 	// Core clamps this to a runtime-specific floor (3s for WASM, 30s for Node.js/Python).
 	RefreshIntervalSeconds int
+	// Handler names the exported manifest method invoked to rebuild an MRU result.
+	Handler string
 }
 
 // EffectiveRefreshInterval returns the clamped cold-wake refresh interval for dynamic MRU plugins.
@@ -356,6 +358,10 @@ func (m *Metadata) GetFeatureParamsForMRU() (MetadataFeatureParamsMRU, error) {
 				case "refreshintervalseconds":
 					if n, ok := parseFeatureInt(v); ok {
 						params.RefreshIntervalSeconds = n
+					}
+				case "handler":
+					if handler, ok := v.(string); ok {
+						params.Handler = strings.TrimSpace(handler)
 					}
 				}
 			}
