@@ -586,7 +586,7 @@ func TestNTFSDeferredCompactionWaitsForCooldownAndQuietWindow(t *testing.T) {
 	if err := store2.Publish(base2, string(cursor), "ntfs-v3", 0); err != nil {
 		t.Fatal(err)
 	}
-	for offset := 0; offset < 200000; offset += 10000 {
+	for offset := 0; offset < 50000; offset += 10000 {
 		chunk := make([]column.Change, 10000)
 		for i := range chunk {
 			chunk[i] = column.Change{Record: column.Record{ID: uint64(100 + offset + i), ParentID: 5, Name: "u.txt"}}
@@ -706,7 +706,7 @@ func TestNTFSStartupCompactionDelay(t *testing.T) {
 	if err := store2.Publish(base2, string(cursor), "ntfs-v3", 0); err != nil {
 		t.Fatal(err)
 	}
-	for offset := 0; offset < 200000; offset += 10000 {
+	for offset := 0; offset < 50000; offset += 10000 {
 		chunk := make([]column.Change, 10000)
 		for i := range chunk {
 			chunk[i] = column.Change{Record: column.Record{ID: uint64(100 + offset + i), ParentID: 5, Name: "u.txt"}}
@@ -839,5 +839,75 @@ func TestNTFSScopedNotificationFiltering(t *testing.T) {
 		if !wantBatch2[n] {
 			t.Fatalf("unexpected batch 2 notification %+v in %+v", n, received)
 		}
+	}
+}
+
+func TestNTFSCompactionMaxDeferBreaksQuietWindowStarvation(t *testing.T) {
+	store, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	builder := column.NewBuilder(`C:\`, 5)
+	if err := builder.Add(column.Record{ID: 10, ParentID: 5, Name: "seed.txt", Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	base, err := builder.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, _ := json.Marshal(protocol.Boundary{Volume: `C:\`, RootID: 5, JournalID: 10, NextUSN: 100})
+	if err := store.Publish(base, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+	preload := make([]column.Change, 10000)
+	for i := range preload {
+		preload[i] = column.Change{Record: column.Record{ID: uint64(1000 + i), ParentID: 5, Name: fmt.Sprintf("pre-%d.txt", i), Version: 2}}
+	}
+	if err := store.Apply(preload, string(cursor)); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+
+	source := ntfsSource{
+		root:                   `C:\`,
+		store:                  store,
+		startedAt:              now,
+		compactionMinInterval:  20 * time.Millisecond,
+		compactionQuietWindow:  50 * time.Millisecond,
+		compactionMaxDefer:     100 * time.Millisecond,
+		compactionStartupDelay: 20 * time.Millisecond,
+		now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+	}
+
+	// Simulate continuous writes every 20ms (always inside the 50ms quiet window).
+	for step := 0; step < 5; step++ {
+		source.markWritten()
+		if source.shouldCompactNow() {
+			t.Fatalf("compaction fired early at step %d before maxDefer elapsed", step)
+		}
+		advance(20 * time.Millisecond)
+	}
+	// At t=100ms, deferOrigin=t=20ms + maxDefer=100ms = t=120ms; still one step away.
+	source.markWritten()
+	if source.shouldCompactNow() {
+		t.Fatal("compaction fired before deferOrigin+maxDefer")
+	}
+	advance(20 * time.Millisecond)
+	source.markWritten()
+	if !source.shouldCompactNow() {
+		t.Fatal("continuous writes starved compaction past compactionMaxDefer")
 	}
 }

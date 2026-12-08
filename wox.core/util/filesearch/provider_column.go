@@ -184,8 +184,8 @@ func searchColumnViewWithFloor(ctx context.Context, view column.View, input Sear
 				continue
 			}
 		}
-		change := view.Delta[live.ID]
-		if !columnExtensionEligible(query, change.Record) {
+		record := view.DeltaRecord(live.ID)
+		if !columnExtensionEligible(query, record) {
 			continue
 		}
 		minimum := int64(0)
@@ -195,11 +195,11 @@ func searchColumnViewWithFloor(ctx context.Context, view column.View, input Sear
 				minimum -= 1000000
 			}
 		}
-		if matched, score := scoreColumnName(query, change.Name, !live.NonASCII, minimum, nil); matched {
+		if matched, score := scoreColumnName(query, record.Name, !live.NonASCII, minimum, nil); matched {
 			if query.wildcard == nil {
 				score = 1000000 + min(max(score, 0), 999999)
 			}
-			add(change.Record, score, "", column.NoRow)
+			add(record, score, "", column.NoRow)
 		}
 	}
 

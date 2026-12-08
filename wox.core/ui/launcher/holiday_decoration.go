@@ -12,6 +12,8 @@ import (
 	"wox/util/screen"
 )
 
+const holidayDecorationShowDelay = 50 * time.Millisecond
+
 // holidayDecorationWindow owns a passive surface above one launcher. All state and
 // frame callbacks live on the UI thread, independently of launcher repainting.
 type holidayDecorationWindow struct {
@@ -29,19 +31,67 @@ type holidayDecorationWindow struct {
 	effect                   decoration.Effect
 	edge                     decoration.LauncherEdge
 	invalidateEdge           func(ui.Rect) error
+	showTimer                *time.Timer
+	showGeneration           uint64
+}
+
+func (s *holidayDecorationWindow) cancelPendingShow() {
+	if s.showTimer != nil {
+		s.showTimer.Stop()
+		s.showTimer = nil
+	}
+	s.showGeneration++
+}
+
+// scheduleHolidayDecorationOnShow defers decoration attachment and GPU work past the
+// launcher wake critical path so focus, IME switching, input, and initial results land first.
+func (a *App) scheduleHolidayDecorationOnShow() {
+	a.scheduleHolidayDecorationOnShowAt(time.Now(), holidayDecorationShowDelay)
+}
+
+func (a *App) scheduleHolidayDecorationOnShowAt(now time.Time, delay time.Duration) {
+	s := &a.decoration
+	activeDecoration, _ := decoration.Active(now)
+	if !a.holidayDecorationsEnabled() || s.active || activeDecoration == nil {
+		a.syncHolidayDecoration()
+		return
+	}
+	if a.isDestroyed() {
+		return
+	}
+	s.cancelPendingShow()
+	generation := s.showGeneration
+	post := a.uiPost
+	if post == nil {
+		post = ui.Post
+	}
+	s.showTimer = time.AfterFunc(delay, func() {
+		_ = post(func() {
+			if a.isDestroyed() || a.decoration.showGeneration != generation {
+				return
+			}
+			a.decoration.showTimer = nil
+			a.syncHolidayDecoration()
+		})
+	})
 }
 
 // scheduleDecorationPlacement defers until native move/resize finishes. Several
 // notifications can describe a single drag or DPI transition.
 func (a *App) scheduleDecorationPlacement() {
 	s := &a.decoration
-	if s.window == nil || !a.visible || s.placementPending {
+	launcherVisible := a.visible && a.launcher != nil && a.launcher.Lifecycle() == ui.WindowLifecycleVisible
+	if s.window == nil || !launcherVisible || s.placementPending || s.showTimer != nil {
 		return
 	}
 	s.placementPending = true
-	if err := ui.Post(func() {
+	post := a.uiPost
+	if post == nil {
+		post = ui.Post
+	}
+	if err := post(func() {
 		s.placementPending = false
-		if s.window != nil && a.visible {
+		if s.window != nil && a.visible && s.showTimer == nil && a.launcher != nil && a.launcher.Lifecycle() == ui.WindowLifecycleVisible {
 			a.syncHolidayDecoration()
 		}
 	}); err != nil {
@@ -70,6 +120,7 @@ func (a *App) holidayDecorationDescription(now time.Time) string {
 // rollover between the accessory and its status in Settings.
 func (a *App) syncHolidayDecoration() {
 	s := &a.decoration
+	s.cancelPendingShow()
 	if !a.holidayDecorationsEnabled() {
 		a.stopDecorationTimer()
 		s.close()
@@ -142,8 +193,10 @@ func (a *App) placeHolidayDecoration() error {
 			Title: "Wox Holiday Decorations", Size: ui.Size{Width: owner.Width, Height: height},
 			Transparent: true, Nonactivating: true, Topmost: true, OnFrame: s.draw,
 			OnClosed: func() {
+				s.cancelPendingShow()
+				generation := s.showGeneration
 				s.setLauncherEdge(decoration.LauncherEdge{})
-				*s = holidayDecorationWindow{}
+				*s = holidayDecorationWindow{showGeneration: generation}
 			},
 		})
 		if err != nil {
@@ -245,6 +298,7 @@ func decorationBounds(owner ui.Rect, workArea screen.Rect, height, overlap float
 }
 
 func (s *holidayDecorationWindow) hide() {
+	s.cancelPendingShow()
 	if !s.active {
 		return
 	}
@@ -267,6 +321,7 @@ func (s *holidayDecorationWindow) hide() {
 }
 
 func (s *holidayDecorationWindow) close() {
+	s.cancelPendingShow()
 	if s.window == nil {
 		return
 	}

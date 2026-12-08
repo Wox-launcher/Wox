@@ -25,6 +25,7 @@ var errStopForCompaction = errors.New("stop NTFS subscription for compaction")
 const (
 	defaultNTFSCompactionMinInterval  = 5 * time.Minute
 	defaultNTFSCompactionQuietWindow  = 15 * time.Second
+	defaultNTFSCompactionMaxDefer     = 60 * time.Second
 	defaultNTFSCompactionStartupDelay = 2 * time.Minute
 )
 
@@ -50,10 +51,12 @@ type ntfsSource struct {
 	onCheckpoint           func()
 	lastCompacted          time.Time
 	lastWriteAt            time.Time
+	compactionNeededSince  time.Time
 	startedAt              time.Time
 	compactionMu           sync.Mutex
 	compactionMinInterval  time.Duration
 	compactionQuietWindow  time.Duration
+	compactionMaxDefer     time.Duration
 	compactionStartupDelay time.Duration
 	now                    func() time.Time
 }
@@ -65,7 +68,7 @@ func (s *ntfsSource) currentTime() time.Time {
 	return time.Now()
 }
 
-func (s *ntfsSource) compactionPolicy() (minInterval, quietWindow, startupDelay time.Duration) {
+func (s *ntfsSource) compactionPolicy() (minInterval, quietWindow, maxDefer, startupDelay time.Duration) {
 	minInterval = defaultNTFSCompactionMinInterval
 	if s.compactionMinInterval > 0 {
 		minInterval = s.compactionMinInterval
@@ -74,11 +77,15 @@ func (s *ntfsSource) compactionPolicy() (minInterval, quietWindow, startupDelay 
 	if s.compactionQuietWindow > 0 {
 		quietWindow = s.compactionQuietWindow
 	}
+	maxDefer = defaultNTFSCompactionMaxDefer
+	if s.compactionMaxDefer > 0 {
+		maxDefer = s.compactionMaxDefer
+	}
 	startupDelay = defaultNTFSCompactionStartupDelay
 	if s.compactionStartupDelay > 0 {
 		startupDelay = s.compactionStartupDelay
 	}
-	return minInterval, quietWindow, startupDelay
+	return minInterval, quietWindow, maxDefer, startupDelay
 }
 
 // markCompacted records the latest full-volume generation publication so
@@ -87,6 +94,7 @@ func (s *ntfsSource) markCompacted() {
 	now := s.currentTime()
 	s.compactionMu.Lock()
 	s.lastCompacted = now
+	s.compactionNeededSince = time.Time{}
 	s.compactionMu.Unlock()
 }
 
@@ -99,32 +107,50 @@ func (s *ntfsSource) markWritten() {
 	s.compactionMu.Unlock()
 }
 
-// compactionDelay defers routine whole-volume compactions until both the cooldown
-// and write-quiet window elapse, while never deferring past the urgent ceiling.
+// compactionDelay defers routine whole-volume compactions until cooldown and
+// write-quiet windows elapse, while capping quiet-window deferral so continuous
+// volume writes (including Wox's own logs) cannot starve compaction indefinitely.
 func (s *ntfsSource) compactionDelay(now time.Time) (time.Duration, bool) {
 	if !s.store.NeedsCompaction() {
+		s.compactionMu.Lock()
+		s.compactionNeededSince = time.Time{}
+		s.compactionMu.Unlock()
 		return 0, false
 	}
 	if s.store.NeedsUrgentCompaction() {
 		return 0, true
 	}
-	minInterval, quietWindow, startupDelay := s.compactionPolicy()
+	minInterval, quietWindow, maxDefer, startupDelay := s.compactionPolicy()
 	s.compactionMu.Lock()
 	lastCompacted, lastWriteAt := s.lastCompacted, s.lastWriteAt
+	if s.compactionNeededSince.IsZero() {
+		s.compactionNeededSince = now
+	}
+	neededSince := s.compactionNeededSince
 	s.compactionMu.Unlock()
-	readyAt := now
+
+	deferOrigin := neededSince
 	if !s.startedAt.IsZero() {
-		if startupAt := s.startedAt.Add(startupDelay); startupAt.After(readyAt) {
-			readyAt = startupAt
+		if startupAt := s.startedAt.Add(startupDelay); startupAt.After(deferOrigin) {
+			deferOrigin = startupAt
 		}
 	}
 	if !lastCompacted.IsZero() {
-		if cooldownAt := lastCompacted.Add(minInterval); cooldownAt.After(readyAt) {
-			readyAt = cooldownAt
+		if cooldownAt := lastCompacted.Add(minInterval); cooldownAt.After(deferOrigin) {
+			deferOrigin = cooldownAt
 		}
 	}
+
+	readyAt := now
+	if deferOrigin.After(readyAt) {
+		readyAt = deferOrigin
+	}
 	if !lastWriteAt.IsZero() {
-		if quietAt := lastWriteAt.Add(quietWindow); quietAt.After(readyAt) {
+		quietAt := lastWriteAt.Add(quietWindow)
+		if deadline := deferOrigin.Add(maxDefer); quietAt.After(deadline) {
+			quietAt = deadline
+		}
+		if quietAt.After(readyAt) {
 			readyAt = quietAt
 		}
 	}

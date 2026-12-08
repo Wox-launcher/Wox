@@ -18,6 +18,7 @@ import (
 
 var ErrStaleBuild = errors.New("column state changed during build")
 var ErrNotReady = errors.New("column snapshot is not ready")
+var ErrDeferredJournalPending = errors.New("column store has deferred startup journal")
 
 type manifest struct {
 	Version    int    `json:"version"`
@@ -29,28 +30,29 @@ type manifest struct {
 // Store serializes durable mutations and lends read leases across base/delta traversal.
 // Its directory belongs to exactly one live engine instance.
 type Store struct {
-	writeMu         sync.Mutex // serializes journal/publication disk I/O ahead of countsMu -> mu
-	mu              sync.RWMutex
-	dir             string
-	manifest        manifest
-	base            *Snapshot
-	delta           map[uint64]Change
-	cursor          string
-	log             *os.File
-	revision        uint64
-	closed          bool
-	writeErr        error
-	unsynced        bool // log holds ApplyUnsynced frames not yet fsynced
-	query           *QueryOverlay
-	queryPending    []uint64
-	projectQuery    QueryProjection
-	projected       View
-	queryMu         sync.Mutex // serializes lazy preparation within concurrent read leases
-	prepareSnapshot func(*Snapshot) error
-	countsMu        sync.Mutex
-	countsValid     bool
-	countsRevision  uint64
-	countRevision   uint64 // changes only when visible counts may change; protected by mu
+	writeMu          sync.Mutex // serializes journal/publication disk I/O ahead of countsMu -> mu
+	mu               sync.RWMutex
+	dir              string
+	manifest         manifest
+	base             *Snapshot
+	delta            map[uint64]Change
+	cursor           string
+	log              *os.File
+	revision         uint64
+	closed           bool
+	writeErr         error
+	unsynced         bool  // log holds ApplyUnsynced frames not yet fsynced
+	deferredLogBytes int64 // >0 when startup skipped in-process replay of a large journal for out-of-process compaction
+	query            *QueryOverlay
+	queryPending     []uint64
+	projectQuery     QueryProjection
+	projected        View
+	queryMu          sync.Mutex // serializes lazy preparation within concurrent read leases
+	prepareSnapshot  func(*Snapshot) error
+	countsMu         sync.Mutex
+	countsValid      bool
+	countsRevision   uint64
+	countRevision    uint64 // changes only when visible counts may change; protected by mu
 	// Exact counts apply only to countsRevision; estimates are updated between reconciliations.
 	exactFiles, exactEntries int64
 	estimateValid            bool
@@ -197,8 +199,10 @@ func countVisibleEntries(ctx context.Context, view View) (files, entries int64, 
 }
 
 const (
-	urgentCompactionDeltaThreshold = 200000
-	urgentCompactionLogBytes       = 128 << 20
+	routineCompactionLogBytes      = 16 << 20
+	urgentCompactionDeltaThreshold = 50000
+	urgentCompactionLogBytes       = 32 << 20
+	reclaimDroppedDeltaThreshold   = 4096
 )
 
 // NeedsCompaction bounds both live overlay growth and repeated writes to the
@@ -209,12 +213,15 @@ func (s *Store) NeedsCompaction() bool {
 	if s.base == nil || s.closed {
 		return false
 	}
+	if s.deferredLogBytes > 0 {
+		return true
+	}
 	threshold := min(20000, max(10000, s.base.Len()/100))
 	if len(s.delta) >= threshold {
 		return true
 	}
 	info, err := s.log.Stat()
-	return err == nil && info.Size() >= 64<<20
+	return err == nil && info.Size() >= routineCompactionLogBytes
 }
 
 // NeedsUrgentCompaction enforces a hard upper bound so deferred background
@@ -224,6 +231,9 @@ func (s *Store) NeedsUrgentCompaction() bool {
 	defer s.mu.RUnlock()
 	if s.base == nil || s.closed {
 		return false
+	}
+	if s.deferredLogBytes > 0 {
+		return true
 	}
 	if len(s.delta) >= urgentCompactionDeltaThreshold {
 		return true
@@ -253,14 +263,40 @@ type View struct {
 	VisibleNames               []uint64                // Optional base-name eligibility bitmap for this query view.
 	Base                       *Snapshot
 	Delta                      map[uint64]Change
+	HiddenDelta                map[uint64]struct{} // Optional projected visibility mask over Delta, avoiding cloning Delta.
 	Cursor                     string
 	Revision                   uint64
 	Policy                     string
 	Query                      *QueryOverlay
 }
 
+// IsDeltaHidden reports whether the query projection hides a delta entry.
+func (v View) IsDeltaHidden(id uint64) bool {
+	if len(v.HiddenDelta) == 0 {
+		return false
+	}
+	_, hidden := v.HiddenDelta[id]
+	return hidden
+}
+
+// DeltaRecord returns a delta entry's record with any projected visibility mask applied.
+func (v View) DeltaRecord(id uint64) Record {
+	record := v.Delta[id].Record
+	if v.IsDeltaHidden(id) {
+		record.Flags |= Structural
+	}
+	return record
+}
+
 // OpenStore restores the last published generation and only complete journal batches.
 func OpenStore(dir string, preparers ...func(*Snapshot) error) (*Store, error) {
+	return OpenStoreWithDeferredLogThreshold(dir, 0, preparers...)
+}
+
+// OpenStoreWithDeferredLogThreshold opens the mapped base snapshot and defers replaying
+// journals at or above deferLogBytes so an out-of-process compaction helper can absorb
+// them without expanding the main process Go heap at startup.
+func OpenStoreWithDeferredLogThreshold(dir string, deferLogBytes int64, preparers ...func(*Snapshot) error) (*Store, error) {
 	if len(preparers) > 1 {
 		return nil, errors.New("only one snapshot preparer is allowed")
 	}
@@ -295,6 +331,30 @@ func OpenStore(dir string, preparers ...func(*Snapshot) error) (*Store, error) {
 		return nil, err
 	}
 	s.cursor = s.manifest.Cursor
+	if deferLogBytes > 0 {
+		if info, statErr := s.log.Stat(); statErr == nil && info.Size() >= deferLogBytes {
+			s.deferredLogBytes = info.Size()
+			return s, nil
+		}
+	}
+	if err := s.replayLogLocked(); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// HasDeferredJournal reports whether a large startup journal is waiting for compaction.
+func (s *Store) HasDeferredJournal() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return !s.closed && s.deferredLogBytes > 0
+}
+
+func (s *Store) replayLogLocked() error {
+	if _, err := s.log.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
 	var validBytes int64
 	for {
 		// The first frame that does not decode ends the committed log. Besides a
@@ -305,21 +365,40 @@ func OpenStore(dir string, preparers ...func(*Snapshot) error) (*Store, error) {
 			break
 		}
 		if err := s.validateChanges(changes); err != nil {
-			s.Close()
-			return nil, err
+			return err
 		}
 		s.applyMemory(changes, cursor)
 		validBytes += size
 	}
 	if err := s.log.Truncate(validBytes); err != nil {
-		s.Close()
-		return nil, err
+		return err
 	}
 	if _, err := s.log.Seek(validBytes, io.SeekStart); err != nil {
-		s.Close()
-		return nil, err
+		return err
 	}
-	return s, nil
+	s.deferredLogBytes = 0
+	return nil
+}
+
+// replayDeferredJournal loads a deferred startup journal in-process as a fallback when
+// out-of-process compaction cannot run.
+func (s *Store) replayDeferredJournal() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.countsMu.Lock()
+	defer s.countsMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return os.ErrClosed
+	}
+	if s.deferredLogBytes == 0 {
+		return nil
+	}
+	if s.base == nil || s.log == nil {
+		return ErrNotReady
+	}
+	return s.replayLogLocked()
 }
 
 // Read pins the current mapping and delta until the callback returns.
@@ -398,13 +477,21 @@ func (s *Store) ReleaseIdleMemory() error {
 // CompactionPlan captures one durable generation and committed journal prefix
 // so an external helper process can build the replacement snapshot safely.
 type CompactionPlan struct {
-	Dir            string `json:"dir"`
-	BaseGeneration string `json:"baseGeneration"`
-	LogBytes       int64  `json:"logBytes"`
-	Revision       uint64 `json:"revision"`
-	Cursor         string `json:"cursor"`
-	Policy         string `json:"policy"`
-	NextGeneration string `json:"nextGeneration"`
+	Dir             string `json:"dir"`
+	BaseGeneration  string `json:"baseGeneration"`
+	LogBytes        int64  `json:"logBytes"`
+	Revision        uint64 `json:"revision"`
+	Cursor          string `json:"cursor"`
+	Policy          string `json:"policy"`
+	NextGeneration  string `json:"nextGeneration"`
+	DeferredJournal bool   `json:"deferredJournal,omitempty"`
+}
+
+// CompactionResult carries the validated snapshot header and effective cursor
+// produced by an out-of-process compaction helper.
+type CompactionResult struct {
+	Header []byte `json:"header,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
 }
 
 func isValidGenerationHex(generation string) bool {
@@ -474,18 +561,24 @@ func (s *Store) PrepareCompaction() (CompactionPlan, error) {
 	if s.writeErr != nil {
 		return CompactionPlan{}, s.writeErr
 	}
-	info, err := s.log.Stat()
-	if err != nil {
-		return CompactionPlan{}, err
+	logBytes := s.deferredLogBytes
+	deferred := logBytes > 0
+	if !deferred {
+		info, err := s.log.Stat()
+		if err != nil {
+			return CompactionPlan{}, err
+		}
+		logBytes = info.Size()
 	}
 	return CompactionPlan{
-		Dir:            s.dir,
-		BaseGeneration: s.manifest.Generation,
-		LogBytes:       info.Size(),
-		Revision:       s.revision,
-		Cursor:         s.cursor,
-		Policy:         s.manifest.Policy,
-		NextGeneration: nextGeneration,
+		Dir:             s.dir,
+		BaseGeneration:  s.manifest.Generation,
+		LogBytes:        logBytes,
+		Revision:        s.revision,
+		Cursor:          s.cursor,
+		Policy:          s.manifest.Policy,
+		NextGeneration:  nextGeneration,
+		DeferredJournal: deferred,
 	}, nil
 }
 
@@ -522,7 +615,13 @@ func (s *Store) Publish(base *Snapshot, cursor, policy string, expectedRevision 
 
 // AdoptCompaction validates and atomically publishes a snapshot built out-of-process.
 func (s *Store) AdoptCompaction(plan CompactionPlan, writtenHeader []byte) error {
-	if !isValidGenerationHex(plan.NextGeneration) || len(writtenHeader) != headerSize {
+	return s.AdoptCompactionResult(plan, CompactionResult{Header: writtenHeader, Cursor: plan.Cursor})
+}
+
+// AdoptCompactionResult validates and atomically publishes a snapshot built out-of-process,
+// adopting the helper-resolved cursor when compacting a deferred startup journal.
+func (s *Store) AdoptCompactionResult(plan CompactionPlan, result CompactionResult) error {
+	if !isValidGenerationHex(plan.NextGeneration) || len(result.Header) != headerSize {
 		return fmt.Errorf("invalid compaction result")
 	}
 	columnPath := filepath.Join(s.dir, plan.NextGeneration+".columns")
@@ -546,7 +645,7 @@ func (s *Store) AdoptCompaction(plan CompactionPlan, writtenHeader []byte) error
 		return stateErr
 	}
 
-	mapped, err := openSnapshot(columnPath, writtenHeader)
+	mapped, err := openSnapshot(columnPath, result.Header)
 	if err != nil {
 		return err
 	}
@@ -560,20 +659,31 @@ func (s *Store) AdoptCompaction(plan CompactionPlan, writtenHeader []byte) error
 		_ = mapped.releaseIdlePages()
 	}
 
+	cursor := plan.Cursor
+	if plan.DeferredJournal && result.Cursor != "" {
+		cursor = result.Cursor
+	}
 	removeStaged = false
-	return s.commitMappedGeneration(mapped, plan.NextGeneration, columnPath, plan.Cursor, plan.Policy, plan.Revision)
+	return s.commitMappedGeneration(mapped, plan.NextGeneration, columnPath, cursor, plan.Policy, plan.Revision)
 }
 
 func (s *Store) commitMappedGeneration(mapped *Snapshot, generation, columnPath, cursor, policy string, expectedRevision uint64) error {
 	logPath := filepath.Join(s.dir, generation+".log")
 	manifestPath := filepath.Join(s.dir, generation+".json")
 	committed := false
+	droppedDelta := 0
 	defer func() {
 		if !committed {
 			_ = mapped.Close()
 			_ = os.Remove(columnPath)
 			_ = os.Remove(logPath)
 			_ = os.Remove(manifestPath)
+			return
+		}
+		// Return freed delta/overlay arenas after releasing all store locks so
+		// post-compaction memory drops immediately even while the launcher stays visible.
+		if droppedDelta >= reclaimDroppedDeltaThreshold {
+			debug.FreeOSMemory()
 		}
 	}()
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -631,10 +741,16 @@ func (s *Store) commitMappedGeneration(mapped *Snapshot, generation, columnPath,
 	if s.log != nil {
 		_ = s.log.Close()
 	}
+	droppedDelta = len(s.delta)
 	s.base, s.log, s.manifest, s.cursor = mapped, logFile, next, cursor
 	s.delta = make(map[uint64]Change)
 	s.query = nil
 	s.queryPending = nil
+	s.projected = View{}
+	if resetter, ok := s.projectQuery.(interface{ Reset() }); ok {
+		resetter.Reset()
+	}
+	s.deferredLogBytes = 0
 	s.unsynced = false
 	s.revision++
 	s.countRevision++
@@ -695,6 +811,8 @@ func (s *Store) applyJournal(changes []Change, cursor string, sync bool) error {
 		validateErr = os.ErrClosed
 	case s.base == nil:
 		validateErr = ErrNotReady
+	case s.deferredLogBytes > 0:
+		validateErr = ErrDeferredJournalPending
 	case s.writeErr != nil:
 		validateErr = s.writeErr
 	default:
@@ -858,7 +976,11 @@ func visibleCountRecord(view View, record Record) bool {
 // Lookup overlays mutations by stable entry identity, including directory renames.
 func (v View) Lookup(id uint64) (Record, bool) {
 	if change, ok := v.Delta[id]; ok {
-		return change.Record, !change.Deleted
+		record := change.Record
+		if v.IsDeltaHidden(id) {
+			record.Flags |= Structural
+		}
+		return record, !change.Deleted
 	}
 	row, ok := v.Base.Row(id)
 	if !ok {
@@ -953,39 +1075,54 @@ func buildCompactedBuilder(ctx context.Context, v View) (*Builder, error) {
 // CompactFiles replays a prepared base generation and journal prefix in an isolated
 // process, writing the replacement snapshot to disk without mutating current.json.
 func CompactFiles(ctx context.Context, plan CompactionPlan, prepareSnapshot func(*Snapshot) error) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
+	result, err := CompactFilesWithResult(ctx, plan, prepareSnapshot)
+	if err != nil {
 		return nil, err
 	}
+	return result.Header, nil
+}
+
+// CompactFilesWithResult replays a prepared base generation and journal prefix in an
+// isolated process, returning both the snapshot header and the final valid cursor.
+func CompactFilesWithResult(ctx context.Context, plan CompactionPlan, prepareSnapshot func(*Snapshot) error) (CompactionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return CompactionResult{}, err
+	}
 	if plan.Dir == "" || plan.LogBytes < 0 || !isValidGenerationHex(plan.BaseGeneration) || !isValidGenerationHex(plan.NextGeneration) || plan.BaseGeneration == plan.NextGeneration {
-		return nil, fmt.Errorf("invalid compaction plan")
+		return CompactionResult{}, fmt.Errorf("invalid compaction plan")
 	}
 	base, err := Open(filepath.Join(plan.Dir, plan.BaseGeneration+".columns"))
 	if err != nil {
-		return nil, err
+		return CompactionResult{}, err
 	}
 	defer base.Close()
 
 	logFile, err := os.Open(filepath.Join(plan.Dir, plan.BaseGeneration+".log"))
 	if err != nil {
-		return nil, err
+		return CompactionResult{}, err
 	}
 	defer logFile.Close()
 
 	delta := make(map[uint64]Change)
+	cursor := plan.Cursor
 	limited := &io.LimitedReader{R: logFile, N: plan.LogBytes}
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return CompactionResult{}, err
 		}
-		changes, _, _, readErr := readBatch(limited)
+		changes, batchCursor, _, readErr := readBatch(limited)
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
 		if readErr != nil {
-			return nil, readErr
+			if plan.DeferredJournal {
+				// Mirror OpenStore: stop cleanly at any partial or zeroed uncommitted tail frame.
+				break
+			}
+			return CompactionResult{}, readErr
 		}
 		if err := validateViewChanges(base, delta, changes); err != nil {
-			return nil, err
+			return CompactionResult{}, err
 		}
 		for _, change := range changes {
 			if old, ok := delta[change.ID]; ok {
@@ -998,39 +1135,49 @@ func CompactFiles(ctx context.Context, plan CompactionPlan, prepareSnapshot func
 			change.Name = strings.Clone(change.Name)
 			delta[change.ID] = change
 		}
+		cursor = batchCursor
 	}
-	if limited.N != 0 {
-		return nil, fmt.Errorf("incomplete column journal replay")
+	if !plan.DeferredJournal && limited.N != 0 {
+		return CompactionResult{}, fmt.Errorf("incomplete column journal replay")
 	}
 
 	builder, err := buildCompactedBuilder(ctx, View{Base: base, Delta: delta})
 	if err != nil {
-		return nil, err
+		return CompactionResult{}, err
 	}
 	compacted, err := builder.Finish()
 	if err != nil {
-		return nil, err
+		return CompactionResult{}, err
 	}
 	delta = nil
 	_ = logFile.Close()
 	_ = base.Close()
 
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return CompactionResult{}, err
 	}
 	if err := compacted.Validate(); err != nil {
-		return nil, err
+		return CompactionResult{}, err
 	}
 	if prepareSnapshot != nil {
 		if err := prepareSnapshot(compacted); err != nil {
-			return nil, err
+			return CompactionResult{}, err
 		}
 	}
-	return writeSnapshot(filepath.Join(plan.Dir, plan.NextGeneration+".columns"), compacted)
+	header, err := writeSnapshot(filepath.Join(plan.Dir, plan.NextGeneration+".columns"), compacted)
+	if err != nil {
+		return CompactionResult{}, err
+	}
+	return CompactionResult{Header: header, Cursor: cursor}, nil
 }
 
 // compact builds from one coherent read view; publication retries belong to the scheduler.
 func (s *Store) compact(ctx context.Context) error {
+	if s.HasDeferredJournal() {
+		if err := s.replayDeferredJournal(); err != nil {
+			return err
+		}
+	}
 	var builder *Builder
 	var cursor, policy string
 	var revision uint64
@@ -1057,6 +1204,9 @@ func (s *Store) compact(ctx context.Context) error {
 // publishes the result. Rows made unreachable by deleted directories are
 // dropped exactly as ordinary compaction drops them.
 func (s *Store) publishWithChanges(ctx context.Context, changes []Change, cursor string) error {
+	if s.HasDeferredJournal() {
+		return ErrDeferredJournalPending
+	}
 	var builder *Builder
 	var policy string
 	var revision uint64

@@ -17,6 +17,11 @@ import (
 	"wox/util/filesearchservice"
 )
 
+// defaultStartupDeferredLogBytes avoids replaying large accumulated NTFS journals into
+// the main Wox Go heap on startup; the volume worker hands them directly to the isolated
+// compaction helper before resuming USN replay.
+const defaultStartupDeferredLogBytes int64 = 2 << 20
+
 type nativeVolumeState struct {
 	building bool
 	pending  bool // Includes volumes queued for the shared slot and failed builds awaiting retry.
@@ -118,7 +123,7 @@ func newNTFSNameIndex(ctx context.Context, dir string, roots []string, stream fa
 		if _, exists := index.states[id]; exists {
 			continue
 		}
-		if err := index.directory.attach(RootRecord{ID: id, Path: root}); err != nil {
+		if err := index.directory.attachWithDeferredLog(RootRecord{ID: id, Path: root}, defaultStartupDeferredLogBytes); err != nil {
 			_ = index.Close()
 			return nil, err
 		}
@@ -222,7 +227,7 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 		i.clearError(id)
 	}
 	needsBuild := errors.Is(source.store.Read(func(column.View) error { return nil }), column.ErrNotReady)
-	if !needsBuild && i.callbacks.ignore != nil {
+	if !needsBuild && !source.store.HasDeferredJournal() && i.callbacks.ignore != nil {
 		// Warm the generation's visibility cache on the volume worker, ahead of typing.
 		_ = source.store.ReadQuery(func(column.View) error { return nil })
 	}
@@ -230,7 +235,7 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 	for ctx.Err() == nil {
 		var err error
 		subscribed := false
-		if needsBuild || source.shouldCompactNow() {
+		if needsBuild || source.store.HasDeferredJournal() || source.shouldCompactNow() {
 			if needsBuild {
 				setAvailable(false)
 				caughtUp = false
@@ -250,9 +255,13 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 					}
 				}
 			} else {
+				hadDeferredJournal := source.store.HasDeferredJournal()
 				err = compactStore(ctx, source.store)
 				if err == nil {
 					source.markCompacted()
+					if hadDeferredJournal && i.callbacks.ignore != nil {
+						_ = source.store.ReadQuery(func(column.View) error { return nil })
+					}
 				}
 			}
 			<-i.work
@@ -285,7 +294,7 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 		}
 		caughtUp = false
 		setAvailable(false)
-		if errors.Is(err, filesearchservice.ErrFactsReset) || errors.Is(err, column.ErrNotReady) {
+		if errors.Is(err, filesearchservice.ErrFactsReset) || errors.Is(err, column.ErrNotReady) || (source.store.HasDeferredJournal() && errors.Is(err, errColumnCompactHelperLogic)) {
 			needsBuild = true
 		}
 		i.setState(ctx, id, false, err)

@@ -942,9 +942,9 @@ func (a *App) showWindow(params showAppParams) error {
 			a.wakeMetrics.cancel(started)
 			return
 		}
-		a.syncHolidayDecoration()
 		// Native input can run as soon as this UI turn returns.
 		a.restoreQueryFocusAfterShow()
+		a.scheduleHolidayDecorationOnShow()
 	}); err != nil {
 		return err
 	}

@@ -107,3 +107,140 @@ func TestHolidayDecorationBounds(t *testing.T) {
 		}
 	}
 }
+
+// TestScheduleHolidayDecorationOnShowDefersAndCancels verifies that launcher wake
+// defers decoration work off the show turn and drops stale callbacks after hide or close.
+func TestScheduleHolidayDecorationOnShowDefersAndCancels(t *testing.T) {
+	december := time.Date(2026, time.December, 8, 12, 0, 0, 0, time.Local)
+	january := time.Date(2026, time.January, 8, 12, 0, 0, 0, time.Local)
+
+	t.Run("defers in-season show until timer posts to UI", func(t *testing.T) {
+		posted := make(chan func(), 1)
+		app := bindTestApp(&App{
+			visible: true,
+			uiPost: func(fn func()) error {
+				posted <- fn
+				return nil
+			},
+		})
+		t.Cleanup(func() {
+			app.stopDecorationTimer()
+			app.decoration.close()
+		})
+		app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
+		// Settings open lets syncHolidayDecoration arm decorationTimer without needing native windows.
+		app.settingsWindow.open = true
+
+		app.scheduleHolidayDecorationOnShowAt(december, 5*time.Millisecond)
+		if app.decoration.showTimer == nil {
+			t.Fatal("expected deferred show timer during active holiday period")
+		}
+		if app.decorationTimer != nil {
+			t.Fatal("syncHolidayDecoration ran synchronously during launcher show")
+		}
+
+		select {
+		case fn := <-posted:
+			fn()
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for deferred holiday decoration post")
+		}
+		if app.decoration.showTimer != nil {
+			t.Fatal("showTimer remained set after deferred callback ran")
+		}
+		if app.decorationTimer == nil {
+			t.Fatal("deferred callback did not invoke syncHolidayDecoration")
+		}
+	})
+
+	t.Run("hide cancels pending show and ignores stale posted callback", func(t *testing.T) {
+		posted := make(chan func(), 1)
+		app := bindTestApp(&App{
+			visible: true,
+			uiPost: func(fn func()) error {
+				posted <- fn
+				return nil
+			},
+		})
+		t.Cleanup(func() {
+			app.stopDecorationTimer()
+			app.decoration.close()
+		})
+		app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
+		app.settingsWindow.open = true
+
+		app.scheduleHolidayDecorationOnShowAt(december, 5*time.Millisecond)
+		var stale func()
+		select {
+		case stale = <-posted:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for deferred holiday decoration post")
+		}
+
+		// Simulate launcher hiding before the UI thread drains the posted callback.
+		app.settingsWindow.open = false
+		app.setLauncherVisible(false)
+		app.settingsWindow.open = true
+		stale()
+
+		if app.decorationTimer != nil {
+			t.Fatal("stale deferred show callback ran syncHolidayDecoration after hide")
+		}
+	})
+
+	t.Run("skips deferral when disabled, out of season, or already active", func(t *testing.T) {
+		app := bindTestApp(&App{visible: true})
+		t.Cleanup(func() {
+			app.stopDecorationTimer()
+			app.decoration.close()
+		})
+
+		app.generalSettings.ApplyData(settingsData{HolidayDecorations: false})
+		app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
+		if app.decoration.showTimer != nil {
+			t.Fatal("disabled holiday decorations should not arm a deferred show timer")
+		}
+
+		app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
+		app.scheduleHolidayDecorationOnShowAt(january, time.Hour)
+		if app.decoration.showTimer != nil {
+			t.Fatal("out-of-season show should not arm a deferred show timer")
+		}
+
+		app.decoration.active = true
+		app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
+		if app.decoration.showTimer != nil {
+			t.Fatal("already-active holiday decoration should sync directly without arming a timer")
+		}
+	})
+
+	t.Run("bounds placement and close respect pending deferred show", func(t *testing.T) {
+		postedCount := 0
+		app := bindTestApp(&App{
+			visible: true,
+			uiPost: func(fn func()) error {
+				postedCount++
+				return nil
+			},
+		})
+		app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
+		app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
+		if app.decoration.showTimer == nil {
+			t.Fatal("expected deferred show timer")
+		}
+
+		// Bounds updates before the deferred show runs must not wake syncHolidayDecoration early.
+		app.decoration.window = &ui.ManagedWindow{}
+		app.scheduleDecorationPlacement()
+		if app.decoration.placementPending || postedCount != 0 {
+			t.Fatalf("placement bypassed deferred show: placementPending=%t postedCount=%d", app.decoration.placementPending, postedCount)
+		}
+
+		// Close must stop the timer even if the accessory window was never opened.
+		app.decoration.window = nil
+		app.decoration.close()
+		if app.decoration.showTimer != nil {
+			t.Fatal("close did not cancel pending show timer when window was nil")
+		}
+	})
+}

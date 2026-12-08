@@ -27,6 +27,7 @@ type columnCompactRequest struct {
 
 type columnCompactResponse struct {
 	Header []byte `json:"header,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
 
@@ -39,8 +40,8 @@ func RunColumnCompactHelper(in io.Reader, out io.Writer) int {
 		debug.SetGCPercent(50)
 	}
 	return selfexec.ServeJSON(in, out, func(req columnCompactRequest) columnCompactResponse {
-		header, err := column.CompactFiles(context.Background(), req.Plan, prepareColumnNames)
-		resp := columnCompactResponse{Header: header}
+		result, err := column.CompactFilesWithResult(context.Background(), req.Plan, prepareColumnNames)
+		resp := columnCompactResponse{Header: result.Header, Cursor: result.Cursor}
 		if err != nil {
 			resp.Error = err.Error()
 		}
@@ -48,18 +49,18 @@ func RunColumnCompactHelper(in io.Reader, out io.Writer) int {
 	})
 }
 
-func compactColumnFilesViaHelper(ctx context.Context, plan column.CompactionPlan) ([]byte, error) {
+func compactColumnFilesViaHelper(ctx context.Context, plan column.CompactionPlan) (column.CompactionResult, error) {
 	helperCtx, cancel := context.WithTimeout(ctx, columnCompactHelperTimeout)
 	defer cancel()
 
 	var resp columnCompactResponse
 	if err := selfexec.CallJSON(helperCtx, ColumnCompactHelperTask, columnCompactRequest{Plan: plan}, &resp); err != nil {
-		return nil, err
+		return column.CompactionResult{}, err
 	}
 	if resp.Error != "" {
-		return nil, fmt.Errorf("%w: %s", errColumnCompactHelperLogic, resp.Error)
+		return column.CompactionResult{}, fmt.Errorf("%w: %s", errColumnCompactHelperLogic, resp.Error)
 	}
-	return resp.Header, nil
+	return column.CompactionResult{Header: resp.Header, Cursor: resp.Cursor}, nil
 }
 
 // compactStore runs compaction out-of-process and atomically adopts the result,
@@ -69,7 +70,7 @@ func compactStore(ctx context.Context, store *column.Store) error {
 	if err != nil {
 		return err
 	}
-	header, err := compactColumnFilesViaHelper(ctx, plan)
+	result, err := compactColumnFilesViaHelper(ctx, plan)
 	if err != nil {
 		_ = os.Remove(filepath.Join(plan.Dir, plan.NextGeneration+".columns"))
 		if ctx.Err() != nil {
@@ -81,5 +82,5 @@ func compactStore(ctx context.Context, store *column.Store) error {
 		util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch out-of-process compaction failed, falling back to in-process: %v", err))
 		return store.Compact(ctx)
 	}
-	return store.AdoptCompaction(plan, header)
+	return store.AdoptCompactionResult(plan, result)
 }

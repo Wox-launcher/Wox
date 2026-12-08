@@ -109,7 +109,7 @@ func searchColumnPaths(ctx context.Context, view column.View, query SearchQuery,
 			}
 			record = base.Record(row)
 		} else if len(frame.changes) > 0 {
-			record = view.Delta[frame.changes[0]].Record
+			record = view.DeltaRecord(frame.changes[0])
 			frame.changes = frame.changes[1:]
 			if found, ok := base.Row(record.ID); ok {
 				row = found

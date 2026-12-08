@@ -46,6 +46,12 @@ func newDirectoryIndex(dir string) *directoryIndex {
 
 // attach restores a configured shard without constructing a second filename map.
 func (d *directoryIndex) attach(root RootRecord) error {
+	return d.attachWithDeferredLog(root, 0)
+}
+
+// attachWithDeferredLog restores a shard and skips in-process replay of startup
+// journals at or above deferLogBytes so a worker can compact them out-of-process.
+func (d *directoryIndex) attachWithDeferredLog(root RootRecord, deferLogBytes int64) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -58,7 +64,7 @@ func (d *directoryIndex) attach(root RootRecord) error {
 		shard.root = root
 		return nil
 	}
-	store, err := column.OpenStore(d.shardDirectory(root.ID), prepareColumnNames)
+	store, err := column.OpenStoreWithDeferredLogThreshold(d.shardDirectory(root.ID), deferLogBytes, prepareColumnNames)
 	if err != nil {
 		return err
 	}

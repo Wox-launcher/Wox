@@ -277,3 +277,210 @@ func TestStagedOutOfProcessCompactionLifecycle(t *testing.T) {
 		t.Fatal("expected error for truncated log beyond EOF")
 	}
 }
+
+type resettingProjection struct {
+	preparedGen string
+	resets      int
+	projects    int
+}
+
+func (p *resettingProjection) PreparePublication(_ *Snapshot, generation string) {
+	p.preparedGen = generation
+}
+
+func (p *resettingProjection) Project(v View, _ []uint64, _ bool) View {
+	p.projects++
+	return v
+}
+
+func (p *resettingProjection) Reset() {
+	p.resets++
+}
+
+func TestDeferredStartupJournalCompactsOutOfProcess(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := NewBuilder(`C:\`, 5)
+	for _, rec := range []Record{
+		{ID: 10, ParentID: 5, Name: "Docs", Flags: Directory, Version: 1},
+		{ID: 11, ParentID: 10, Name: "base.txt", Version: 1},
+	} {
+		if err := b.Add(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Publish(base, "c:1", "ntfs-v3", store.Revision()); err != nil {
+		t.Fatal(err)
+	}
+	oldGen := store.manifest.Generation
+	if err := store.Apply([]Change{
+		{Record: Record{ID: 12, ParentID: 10, Name: "delta-1.txt", Version: 2}},
+	}, "c:2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Apply([]Change{
+		{Record: Record{ID: 13, ParentID: 10, Name: "delta-2.txt", Version: 3}},
+	}, "c:3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an uncommitted partial frame left at the tail of the journal after a crash.
+	logPath := filepath.Join(dir, oldGen+".log")
+	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte{0x99, 0x00, 0x00, 0x00, 0x11, 0x22}); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := OpenStoreWithDeferredLogThreshold(dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+
+	if !reopened.HasDeferredJournal() {
+		t.Fatal("expected deferred journal on reopen")
+	}
+	if !reopened.NeedsCompaction() || !reopened.NeedsUrgentCompaction() {
+		t.Fatalf("expected deferred journal to request immediate compaction: needs=%t urgent=%t", reopened.NeedsCompaction(), reopened.NeedsUrgentCompaction())
+	}
+	if err := reopened.Apply([]Change{{Record: Record{ID: 14, ParentID: 10, Name: "blocked.txt", Version: 4}}}, "c:4"); !errors.Is(err, ErrDeferredJournalPending) {
+		t.Fatalf("Apply while deferred err=%v, want ErrDeferredJournalPending", err)
+	}
+	if err := reopened.Read(func(v View) error {
+		if len(v.Delta) != 0 {
+			t.Fatalf("deferred open should not load delta in-process, got %d entries", len(v.Delta))
+		}
+		if _, ok := v.Lookup(11); !ok {
+			t.Fatal("base record missing while journal is deferred")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := reopened.PrepareCompaction()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.DeferredJournal {
+		t.Fatal("expected DeferredJournal=true on compaction plan")
+	}
+	result, err := CompactFilesWithResult(context.Background(), plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Cursor != "c:3" {
+		t.Fatalf("helper cursor = %q, want c:3", result.Cursor)
+	}
+	if err := reopened.AdoptCompactionResult(plan, result); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.HasDeferredJournal() {
+		t.Fatal("deferred journal flag survived compaction adoption")
+	}
+	if err := reopened.Read(func(v View) error {
+		if v.Cursor != "c:3" {
+			t.Fatalf("adopted cursor = %q, want c:3", v.Cursor)
+		}
+		for _, id := range []uint64{11, 12, 13} {
+			if _, ok := v.Lookup(id); !ok {
+				t.Fatalf("record %d missing after deferred compaction", id)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Apply([]Change{{Record: Record{ID: 14, ParentID: 10, Name: "after.txt", Version: 4}}}, "c:4"); err != nil {
+		t.Fatalf("Apply after deferred compaction failed: %v", err)
+	}
+}
+
+func TestDeferredStartupJournalInProcessFallback(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := NewBuilder(`C:\`, 5)
+	if err := b.Add(Record{ID: 10, ParentID: 5, Name: "base.txt", Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	base, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Publish(base, "c:1", "ntfs-v3", store.Revision()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Apply([]Change{{Record: Record{ID: 11, ParentID: 5, Name: "delta.txt", Version: 2}}}, "c:2"); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
+
+	reopened, err := OpenStoreWithDeferredLogThreshold(dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+
+	if err := reopened.Compact(context.Background()); err != nil {
+		t.Fatalf("in-process fallback Compact failed: %v", err)
+	}
+	if reopened.HasDeferredJournal() {
+		t.Fatal("deferred journal flag survived fallback Compact")
+	}
+	if err := reopened.Read(func(v View) error {
+		if v.Cursor != "c:2" {
+			t.Fatalf("cursor = %q, want c:2", v.Cursor)
+		}
+		if _, ok := v.Lookup(11); !ok {
+			t.Fatal("delta record lost during fallback Compact")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommitMappedGenerationResetsProjection(t *testing.T) {
+	store, _ := fixtureStore(t)
+	proj := &resettingProjection{}
+	store.SetQueryProjection(proj)
+
+	if err := store.Apply([]Change{{Record: Record{ID: 99, ParentID: 5, Name: "live.txt", Version: 2}}}, "c:2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReadQuery(func(View) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if store.projected.Base == nil {
+		t.Fatal("expected projected view to be populated after ReadQuery")
+	}
+	if err := store.Compact(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if proj.resets != 1 {
+		t.Fatalf("projection resets = %d, want 1", proj.resets)
+	}
+	if store.projected.Base != nil || store.projected.Delta != nil {
+		t.Fatal("compact did not clear cached projected view")
+	}
+}

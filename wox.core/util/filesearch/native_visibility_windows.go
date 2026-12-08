@@ -26,7 +26,7 @@ type nativeQueryVisibility struct {
 	prefixCounts      map[string]column.PrefixCounts
 	frequentByInitial [128][]uint32
 	frequentMatches   map[string][]column.ScoredName
-	delta             map[uint64]column.Change
+	hiddenDelta       map[uint64]struct{}
 	overridden        []uint32
 	movedPaths        []column.LiveDirectory
 	pathsKnown        bool
@@ -185,6 +185,22 @@ func (f *nativeQueryVisibility) refreshMovedRows(v column.View) {
 	}
 }
 
+// Reset releases cached state from the previous generation while keeping any
+// newly staged publication mask in prepared.
+func (f *nativeQueryVisibility) Reset() {
+	f.source = nil
+	f.base = column.Snapshot{}
+	f.baseFlags = nil
+	f.visibleNames = nil
+	f.prefixCounts = nil
+	f.frequentByInitial = [128][]uint32{}
+	f.frequentMatches = nil
+	f.hiddenDelta = nil
+	f.overridden = nil
+	f.movedPaths = nil
+	f.pathsKnown = false
+}
+
 // Project patches ordinary file changes by ID. Directory moves invalidate
 // only old subtree paths, including descendants with no USN event of their own.
 func (f *nativeQueryVisibility) Project(v column.View, pending []uint64, reset bool) column.View {
@@ -194,36 +210,43 @@ func (f *nativeQueryVisibility) Project(v column.View, pending []uint64, reset b
 	}
 	if reset {
 		f.refreshMovedRows(v)
-		f.delta = make(map[uint64]column.Change, len(v.Delta))
+		f.hiddenDelta = nil
 	}
-	apply := func(change column.Change) {
-		if !change.Deleted {
-			parent, ok := v.Base.Row(change.ParentID)
-			var path string
-			hidden := false
-			if ok && v.DirectoryUnchanged(parent) {
-				path = v.Base.DirectoryPath(v.Base.RowDirectory[parent])
-				hidden = parent != 0 && f.baseFlags[parent]&column.Structural != 0
-			} else {
-				path, _ = v.Path(change.ParentID)
-				hidden = f.ignoredDirectory(v.Base.Root, path)
-			}
-			if hidden || f.ignoresChild(v.Base.Root, path, change.Name) {
-				change.Flags |= column.Structural
-			}
+	apply := func(id uint64, change column.Change, exists bool) {
+		if !exists || change.Deleted {
+			delete(f.hiddenDelta, id)
+			return
 		}
-		f.delta[change.ID] = change
+		parent, ok := v.Base.Row(change.ParentID)
+		var path string
+		hidden := false
+		if ok && v.DirectoryUnchanged(parent) {
+			path = v.Base.DirectoryPath(v.Base.RowDirectory[parent])
+			hidden = parent != 0 && f.baseFlags[parent]&column.Structural != 0
+		} else {
+			path, _ = v.Path(change.ParentID)
+			hidden = f.ignoredDirectory(v.Base.Root, path)
+		}
+		if hidden || f.ignoresChild(v.Base.Root, path, change.Name) {
+			if f.hiddenDelta == nil {
+				f.hiddenDelta = make(map[uint64]struct{})
+			}
+			f.hiddenDelta[id] = struct{}{}
+		} else {
+			delete(f.hiddenDelta, id)
+		}
 	}
 	if reset {
-		for _, change := range v.Delta {
-			apply(change)
+		for id, change := range v.Delta {
+			apply(id, change, true)
 		}
 	} else {
 		for _, id := range pending {
-			apply(v.Delta[id])
+			change, ok := v.Delta[id]
+			apply(id, change, ok)
 		}
 	}
-	v.Base, v.Delta = &f.base, f.delta
+	v.Base, v.HiddenDelta = &f.base, f.hiddenDelta
 	v.PruneStructuralDirectories = true
 	if len(v.Delta) == 0 {
 		v.PrefixCounts = f.prefixCounts
