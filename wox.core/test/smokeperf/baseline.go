@@ -113,7 +113,7 @@ func LoadPerformanceArtifacts(dir, platform string) ([]PerformanceArtifact, erro
 }
 
 // WriteBaselineSummary compares P95 per OS and scenario, returning the number of regressions.
-func WriteBaselineSummary(w io.Writer, platform string, baselines Baselines, artifacts []PerformanceArtifact) (int, error) {
+func WriteBaselineSummary(w io.Writer, platform, runnerInfo string, baselines Baselines, artifacts []PerformanceArtifact) (int, error) {
 	current := make(map[Scenario]float64, len(artifacts))
 	references := baselines[platform]
 	scenarios := make([]Scenario, 0, len(references)+len(artifacts))
@@ -133,6 +133,9 @@ func WriteBaselineSummary(w io.Writer, platform string, baselines Baselines, art
 
 	var summary strings.Builder
 	fmt.Fprintf(&summary, "## UI performance baseline (%s)\n\n", platform)
+	if runnerInfo != "" {
+		fmt.Fprintf(&summary, "**CI runner** %s\n\n", runnerInfo)
+	}
 	summary.WriteString("| Scenario | Baseline P95 | Current P95 | Delta | Change | Status |\n| --- | ---: | ---: | ---: | ---: | --- |\n")
 	regressions := 0
 	for _, scenario := range scenarios {

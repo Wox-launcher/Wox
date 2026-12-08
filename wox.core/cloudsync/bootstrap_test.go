@@ -269,22 +269,24 @@ func TestCloudSyncStartUpdatesCurrentDeviceMetadata(t *testing.T) {
 		manager.Start(ctx)
 		close(startReturned)
 	}()
-	defer manager.Stop(ctx)
+	defer func() {
+		close(deviceUpdateRelease)
+		// Even on a startup timeout, let Start register the worker before teardown.
+		<-startReturned
+		stopTestSyncLoop(ctx, manager)
+	}()
 
 	select {
 	case <-startReturned:
 	case <-time.After(time.Second):
-		close(deviceUpdateRelease)
 		t.Fatal("Start blocked on device metadata update")
 	}
 	var got CloudSyncDeviceUpdateRequest
 	select {
 	case got = <-deviceUpdateStarted:
 	case <-time.After(time.Second):
-		close(deviceUpdateRelease)
 		t.Fatal("device metadata update did not start")
 	}
-	close(deviceUpdateRelease)
 	if got.DeviceID != "device-a" {
 		t.Fatalf("device update id = %q, want device-a", got.DeviceID)
 	}
@@ -318,7 +320,7 @@ func TestCloudSyncStartRunsSingleOrderedSyncLoop(t *testing.T) {
 
 	manager.Start(ctx)
 	manager.Start(ctx)
-	defer manager.Stop(ctx)
+	defer stopTestSyncLoop(ctx, manager)
 
 	records := history.waitForRecords(t, 4, time.Second)
 	expected := []loopCloudSyncHistoryEntry{
@@ -335,7 +337,7 @@ func TestCloudSyncStartRunsSingleOrderedSyncLoop(t *testing.T) {
 
 	manager.Stop(ctx)
 	recordCountAfterStop := history.count()
-	time.Sleep(120 * time.Millisecond)
+	manager.loopWG.Wait()
 	if got := history.count(); got != recordCountAfterStop {
 		t.Fatalf("history count after Stop = %d, want %d", got, recordCountAfterStop)
 	}
@@ -355,7 +357,7 @@ func TestCloudSyncManagerStopsWhenDeviceRevoked(t *testing.T) {
 	})
 
 	manager.Start(ctx)
-	defer manager.Stop(ctx)
+	defer stopTestSyncLoop(ctx, manager)
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -418,6 +420,13 @@ func TestApplyRecordsSkipsSettingsForOtherPlatforms(t *testing.T) {
 	if _, exists := applier.plugins["browser:defaultBrowser@"+otherPlatform]; exists {
 		t.Fatalf("other platform plugin setting was applied: %#v", applier.plugins)
 	}
+}
+
+// Stop only requests cancellation because a revoked device can stop its own loop.
+// Tests must also join the worker before they release the shared database and data directory.
+func stopTestSyncLoop(ctx context.Context, manager *CloudSyncManager) {
+	manager.Stop(ctx)
+	manager.loopWG.Wait()
 }
 
 func initCloudSyncTestDatabase(t *testing.T) {
