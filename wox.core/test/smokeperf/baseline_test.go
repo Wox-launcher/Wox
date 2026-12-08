@@ -22,11 +22,11 @@ func TestBaselineRequiresBothThresholdsAndKeepsPlatformsSeparate(t *testing.T) {
 		{OS: "windows", Scenario: ScenarioList, P95Ms: 200},
 	}
 	var summary bytes.Buffer
-	got, err := WriteBaselineSummary(&summary, "linux", baselines, artifacts)
+	got, err := WriteBaselineSummary(&summary, "linux", "ubuntu-latest · Ubuntu 26.04 · X64", baselines, artifacts)
 	if err != nil || got != 1 {
 		t.Fatalf("expected one Linux regression, got %d, %v:\n%s", got, err, summary.String())
 	}
-	for _, expected := range []string{"| 65.00 ms | +15.00 ms | +30.0% | OK", "🔴 **Regression**", "Awaiting calibration", "No artifact"} {
+	for _, expected := range []string{"**CI runner** ubuntu-latest · Ubuntu 26.04 · X64\n\n| Scenario", "| 65.00 ms | +15.00 ms | +30.0% | OK", "🔴 **Regression**", "Awaiting calibration", "No artifact"} {
 		if !strings.Contains(summary.String(), expected) {
 			t.Errorf("summary missing %q:\n%s", expected, summary.String())
 		}

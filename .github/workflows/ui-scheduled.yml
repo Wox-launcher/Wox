@@ -155,9 +155,13 @@ jobs:
         run: make smoke-soak
       - name: Compare performance baselines
         if: always()
-        shell: bash
+        shell: pwsh
         working-directory: wox.core
-        run: go run ./test/smokeperf/cmd/checkbaseline -fail-on-regression=false
+        env:
+          PERF_RUNNER_LABEL: ${{ matrix.os }}
+        run: |
+          $runnerInfo = ./test/smokeperf/cmd/checkbaseline/runner-info.ps1 -RunnerLabel $env:PERF_RUNNER_LABEL
+          go run ./test/smokeperf/cmd/checkbaseline "-runner-info=$runnerInfo" -fail-on-regression=false
       - name: Upload perf artifacts
         if: always()
         uses: actions/upload-artifact@v7
