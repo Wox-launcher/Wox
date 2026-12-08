@@ -36,13 +36,17 @@ curl -q -fsSL --proto-redir '=https' https://raw.githubusercontent.com/Wox-launc
 
 | 平台 | 方式 | 命令 |
 | --- | --- | --- |
-| macOS | Homebrew | `brew install --cask wox` |
+| macOS、Linux x64 | Homebrew | `brew install --cask wox` |
 | Windows | Winget | `winget install -e --id Wox.Wox` |
 | Windows | Scoop | `scoop install extras/wox` |
 | Arch Linux | AUR | `yay -S wox-bin` |
 | Debian / Ubuntu | `.deb` | 从 [Releases](https://github.com/Wox-launcher/Wox/releases) 下载 `wox-linux-amd64.deb`，然后执行 `sudo apt install ./wox-linux-amd64.deb` |
 | Fedora / RHEL | `.rpm` | 从 [Releases](https://github.com/Wox-launcher/Wox/releases) 下载 `wox-linux-amd64.rpm`，然后执行 `sudo dnf install ./wox-linux-amd64.rpm` |
 | openSUSE | `.rpm` | 从 [Releases](https://github.com/Wox-launcher/Wox/releases) 下载 `wox-linux-amd64.rpm`，然后执行 `sudo zypper install ./wox-linux-amd64.rpm` |
+
+在 Linux x64 上，Homebrew 默认将 AppImage 安装到 `~/Applications/Wox.AppImage`。Homebrew 7.0.12 或更高版本还会将 Wox 添加到应用菜单。[Homebrew 7.0.12 发布说明](https://github.com/Homebrew/brew/releases/tag/7.0.12)
+
+通过 Homebrew 安装 Wox 后，运行 `brew upgrade --cask wox` 即可更新。
 
 安装完成后，从应用启动器打开 Wox，或运行一次已安装的可执行文件。首次启动时 Wox 会创建用户数据目录。
 
@@ -130,6 +134,7 @@ chmod +x ./wox-linux-amd64.AppImage
 ### Linux
 
 - 如果通过脚本安装，请从 `$XDG_DATA_HOME`（默认 `~/.local/share`）删除 `wox/wox`、`applications/io.github.WoxLauncher.Wox.desktop` 和 `icons/hicolor/256x256/apps/io.github.WoxLauncher.Wox.png`。重新安装前请移除空的 `wox` 目录。
+- Homebrew：`brew uninstall --cask wox`
 - AUR：用你的 AUR helper 或包管理器移除 `wox-bin`
 - Debian / Ubuntu：`sudo apt remove wox`
 - Fedora / RHEL：`sudo dnf remove wox`

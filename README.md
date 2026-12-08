@@ -57,7 +57,7 @@ See the [installation guide](https://www.woxlauncher.com/guide/installation.html
 
 | Platform | Method | Command or instructions |
 | --- | --- | --- |
-| MacOS | Homebrew | `brew install --cask wox` |
+| macOS, Linux x64 | Homebrew | `brew install --cask wox` |
 | Windows | Winget | `winget install -e --id Wox.Wox` |
 | Windows | Scoop | `scoop install extras/wox` |
 | Windows | Chocolatey | `choco install wox` |

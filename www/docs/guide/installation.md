@@ -36,13 +36,17 @@ To upgrade a script installation, open Wox and run `update`.
 
 | Platform | Method | Command |
 | --- | --- | --- |
-| macOS | Homebrew | `brew install --cask wox` |
+| macOS, Linux x64 | Homebrew | `brew install --cask wox` |
 | Windows | Winget | `winget install -e --id Wox.Wox` |
 | Windows | Scoop | `scoop install extras/wox` |
 | Arch Linux | AUR | `yay -S wox-bin` |
 | Debian / Ubuntu | `.deb` | Download `wox-linux-amd64.deb` from [Releases](https://github.com/Wox-launcher/Wox/releases), then `sudo apt install ./wox-linux-amd64.deb` |
 | Fedora / RHEL | `.rpm` | Download `wox-linux-amd64.rpm` from [Releases](https://github.com/Wox-launcher/Wox/releases), then `sudo dnf install ./wox-linux-amd64.rpm` |
 | openSUSE | `.rpm` | Download `wox-linux-amd64.rpm` from [Releases](https://github.com/Wox-launcher/Wox/releases), then `sudo zypper install ./wox-linux-amd64.rpm` |
+
+On Linux x64, Homebrew installs the AppImage at `~/Applications/Wox.AppImage` by default. Homebrew 7.0.12 or later also adds Wox to your application menu. [Homebrew 7.0.12 release notes](https://github.com/Homebrew/brew/releases/tag/7.0.12)
+
+Run `brew upgrade --cask wox` to update a Homebrew installation.
 
 After installation, start Wox from your app launcher or run the installed executable once. Wox creates its data directory on first launch.
 
@@ -130,6 +134,7 @@ Remove the application first, then decide whether to keep user data. For a full 
 ### Linux
 
 - If you installed with the script, remove `wox/wox`, `applications/io.github.WoxLauncher.Wox.desktop`, and `icons/hicolor/256x256/apps/io.github.WoxLauncher.Wox.png` from `$XDG_DATA_HOME` (default `~/.local/share`). Remove the empty `wox` directory to reinstall with the script.
+- Homebrew: `brew uninstall --cask wox`
 - AUR: remove `wox-bin` with your AUR helper or package manager
 - Debian / Ubuntu: `sudo apt remove wox`
 - Fedora / RHEL: `sudo dnf remove wox`
