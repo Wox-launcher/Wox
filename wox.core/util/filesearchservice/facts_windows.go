@@ -25,6 +25,15 @@ const (
 	usnSilentCheckpointStep      = int64(1 << 20)
 )
 
+// usnBoundaryUnreadable reports whether the native read rejected the stored
+// USN cursor itself. Windows can return ERROR_INVALID_PARAMETER instead of
+// ERROR_JOURNAL_ENTRY_DELETED when StartUSN is inside the journal's advertised
+// range but no longer resolves to a record. Retrying such a cursor can never
+// succeed, so the caller must rebuild from a fresh snapshot instead.
+func usnBoundaryUnreadable(err error) bool {
+	return errors.Is(err, windows.ERROR_INVALID_PARAMETER)
+}
+
 // shouldEmitLiveUSNReason keeps structural file events immediate while deferring
 // pure content writes until the handle closes to avoid wakeups on open log streams.
 func shouldEmitLiveUSNReason(reason uint32) bool {
@@ -142,6 +151,9 @@ func ReadFacts(ctx context.Context, boundary protocol.Boundary, wait bool, emit 
 	if errors.Is(err, windows.ERROR_JOURNAL_DELETE_IN_PROGRESS) || errors.Is(err, windows.ERROR_JOURNAL_NOT_ACTIVE) || errors.Is(err, windows.ERROR_JOURNAL_ENTRY_DELETED) {
 		return emit(protocol.ResetRequired, []byte("USN history changed during replay"))
 	}
+	if usnBoundaryUnreadable(err) {
+		return emit(protocol.ResetRequired, []byte("USN cursor is no longer readable"))
+	}
 	if err != nil {
 		return err
 	}
@@ -202,6 +214,9 @@ func SubscribeFacts(ctx context.Context, boundary protocol.Boundary, emit FactSi
 		returned, err := factControl(ctx, handle, fsctlReadUSNJournal, unsafe.Pointer(&input), uint32(unsafe.Sizeof(input)), buffer)
 		if errors.Is(err, windows.ERROR_JOURNAL_DELETE_IN_PROGRESS) || errors.Is(err, windows.ERROR_JOURNAL_NOT_ACTIVE) || errors.Is(err, windows.ERROR_JOURNAL_ENTRY_DELETED) {
 			return emit(protocol.ResetRequired, []byte("USN history changed during subscribe"))
+		}
+		if usnBoundaryUnreadable(err) {
+			return emit(protocol.ResetRequired, []byte("USN cursor is no longer readable"))
 		}
 		if err != nil {
 			return err
