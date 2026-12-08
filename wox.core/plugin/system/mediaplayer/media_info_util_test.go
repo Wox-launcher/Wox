@@ -15,7 +15,7 @@ func TestPlayPauseQueryStaysAvailableWithoutMedia(t *testing.T) {
 	if len(results) != 1 || results[0].IdentityKey != common.MediaPlayerToggleIdentity {
 		t.Fatalf("results = %+v", results)
 	}
-	restored, err := player.handleMRURestore(context.Background(), plugin.MRUData{ContextData: map[string]string{"command": "toggle"}})
+	restored, err := player.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{Data: map[string]string{"command": "toggle"}})
 	if err != nil || restored == nil || restored.IdentityKey != common.MediaPlayerToggleIdentity {
 		t.Fatalf("restore = %+v %v", restored, err)
 	}

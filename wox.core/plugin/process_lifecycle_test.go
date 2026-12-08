@@ -155,6 +155,13 @@ func (f lifecycleManifestFixture) InvokeManifestAction(context.Context, string, 
 func (f lifecycleManifestFixture) InvokeManifestTool(_ context.Context, handler string, _ InvokePluginToolHandlerOption) InvokePluginToolHandlerResult {
 	return InvokePluginToolHandlerResult{Output: map[string]any{"handler": handler}}
 }
+func (f lifecycleManifestFixture) RestoreQueryResult(_ context.Context, req RestoreQueryResultRequest) (*QueryResult, error) {
+	return &QueryResult{
+		Title:   "restored:" + req.Title,
+		Restore: &QueryResultRestore{Data: req.Data},
+		Actions: []QueryResultAction{{Id: "restored", Name: "Restored", IsDefault: true}},
+	}, nil
+}
 
 // Catalog reads stay local, one invocation wakes the target, and scheduler deadlines override leases.
 func TestManifestDiscoveryAndScheduledLifetime(t *testing.T) {

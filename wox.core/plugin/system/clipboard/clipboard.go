@@ -238,12 +238,6 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 					"requireActiveWindowIcon": true,
 				},
 			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
 		},
 		Commands: []plugin.MetadataCommand{
 			{
@@ -418,7 +412,6 @@ func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams
 		return
 	}
 	c.db = db
-	c.api.OnMRURestore(ctx, c.handleMRURestore)
 	c.syncPaddleWorkflowConsumer(ctx)
 	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, _ string) {
 		if key == clipboardLinkPreviewSettingKey {
@@ -1240,9 +1233,9 @@ func (c *ClipboardPlugin) convertRecordToResult(ctx context.Context, record Clip
 	// Id stays on the record so a refresh can reselect this item after it moves.
 	if record.ID != "" {
 		result.Id = record.ID
+		result.Restore = &plugin.QueryResultRestore{Data: common.ContextData{"recordId": record.ID}}
 	}
 	result.IdentityKey = record.ID
-	result.Actions = attachClipboardMRUContext(result.Actions, record.ID)
 	return result
 }
 
@@ -1257,7 +1250,6 @@ func (c *ClipboardPlugin) favoriteMoveAction(id string, up bool) plugin.QueryRes
 	return plugin.QueryResultAction{
 		Name:                   name,
 		Icon:                   icons.Get(icon),
-		ContextData:            clipboardMRUContext(id),
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, _ plugin.ActionContext) {
 			c.moveFavoriteAndRefresh(ctx, id, up)
@@ -1276,28 +1268,17 @@ func (c *ClipboardPlugin) appendFavoriteMoveActions(result *plugin.QueryResult, 
 	}
 }
 
-func clipboardMRUContext(recordID string) common.ContextData {
-	return common.ContextData{"recordId": recordID}
-}
-
-func attachClipboardMRUContext(actions []plugin.QueryResultAction, recordID string) []plugin.QueryResultAction {
-	for i := range actions {
-		if actions[i].ContextData == nil {
-			actions[i].ContextData = clipboardMRUContext(recordID)
-			continue
-		}
-		actions[i].ContextData["recordId"] = recordID
+// RestoreQueryResult rebuilds a clipboard result when the stored record still exists.
+func (c *ClipboardPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	recordID := strings.TrimSpace(request.Data["recordId"])
+	if recordID == "" {
+		recordID = strings.TrimSpace(request.IdentityKey)
 	}
-	return actions
-}
-
-// handleMRURestore rebuilds a clipboard result when the stored record still exists.
-func (c *ClipboardPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	record, err := c.findClipboardRecord(ctx, mruData.ContextData["recordId"])
+	record, err := c.findClipboardRecord(ctx, recordID)
 	if err != nil {
 		return nil, err
 	}
-	result := c.convertRecordToResult(ctx, *record, plugin.Query{Env: mruData.Env})
+	result := c.convertRecordToResult(ctx, *record, plugin.Query{Env: request.Env})
 	return &result, nil
 }
 

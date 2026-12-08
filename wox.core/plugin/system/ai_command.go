@@ -264,12 +264,6 @@ func (c *Plugin) GetMetadata() plugin.Metadata {
 					"requireActiveWindowIcon": true,
 				},
 			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
 		},
 	}
 }
@@ -281,7 +275,6 @@ func (c *Plugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	// search text after restart, so queries like "ai translate hello" never reached
 	// queryCommand and could not start the preview stream.
 	c.registerQueryCommands(ctx, c.api.GetSetting(ctx, "commands"))
-	c.api.OnMRURestore(ctx, c.handleMRURestore)
 	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, value string) {
 		if key == "commands" {
 			c.api.Log(callbackCtx, plugin.LogLevelInfo, "AI command settings changed")
@@ -828,7 +821,8 @@ func (c *Plugin) querySelection(ctx context.Context, query plugin.Query) []plugi
 			Icon:        aiCommandIcon,
 			IdentityKey: command.Command,
 			Preview:     c.buildSelectionPreview(ctx, command, query),
-			Actions:     attachAICommandMRUContext(c.buildAICommandActions(command, conversations, modelLabel), command.Command, query.Search),
+			Actions:     c.buildAICommandActions(command, conversations, modelLabel),
+			Restore:     aiCommandRestore(command.Command, ""),
 		}
 		results = append(results, result)
 	}
@@ -863,7 +857,8 @@ func (c *Plugin) listAllCommands(ctx context.Context, query plugin.Query) []plug
 			SubTitle:    command.Name,
 			Icon:        aiCommandIcon,
 			IdentityKey: command.Command,
-			Actions: attachAICommandMRUContext([]plugin.QueryResultAction{
+			Restore:     aiCommandRestore(command.Command, ""),
+			Actions: []plugin.QueryResultAction{
 				{
 					Name:                   "i18n:plugin_ai_command_run",
 					Icon:                   icons.Get(icons.ActionOpen),
@@ -875,7 +870,7 @@ func (c *Plugin) listAllCommands(ctx context.Context, query plugin.Query) []plug
 						})
 					},
 				},
-			}, command.Command, ""),
+			},
 		})
 	}
 	return results
@@ -958,30 +953,24 @@ func (c *Plugin) queryCommand(ctx context.Context, query plugin.Query) []plugin.
 			PreviewTags: []plugin.WoxPreviewTag{{Label: chatModelLabel, Tooltip: "i18n:plugin_ai_command_model"}},
 		},
 		Icon:    aiCommandIcon,
-		Actions: attachAICommandMRUContext(c.buildAICommandActions(aiCommandSetting, conversations, chatModelLabel), aiCommandSetting.Command, query.Search),
+		Actions: c.buildAICommandActions(aiCommandSetting, conversations, chatModelLabel),
+		Restore: aiCommandRestore(aiCommandSetting.Command, query.Search),
 	}
 
 	return []plugin.QueryResult{result}
 }
 
-func attachAICommandMRUContext(actions []plugin.QueryResultAction, command string, search string) []plugin.QueryResultAction {
-	data := common.ContextData{"command": command, "search": search}
-	for i := range actions {
-		if actions[i].ContextData == nil {
-			actions[i].ContextData = data
-			continue
-		}
-		actions[i].ContextData["command"] = command
-		actions[i].ContextData["search"] = search
+func aiCommandRestore(command string, search string) *plugin.QueryResultRestore {
+	return &plugin.QueryResultRestore{
+		Data: common.ContextData{"command": command, "search": search},
 	}
-	return actions
 }
 
-// handleMRURestore rebuilds an AI command result when the configured command still exists.
-func (c *Plugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	commandName := strings.TrimSpace(mruData.ContextData["command"])
+// RestoreQueryResult rebuilds an AI command result when the configured command still exists.
+func (c *Plugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	commandName := strings.TrimSpace(request.Data["command"])
 	if commandName == "" {
-		return nil, fmt.Errorf("empty ai command in context data")
+		return nil, fmt.Errorf("empty ai command in restore data")
 	}
 	commands, err := c.getAllCommands(ctx)
 	if err != nil {
@@ -993,14 +982,15 @@ func (c *Plugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (
 	if !found {
 		return nil, fmt.Errorf("ai command no longer exists: %s", commandName)
 	}
-	search := strings.TrimSpace(mruData.ContextData["search"])
+	search := strings.TrimSpace(request.Data["search"])
 	if search == "" {
 		result := plugin.QueryResult{
 			Title:       command.Command,
 			SubTitle:    command.Name,
 			Icon:        aiCommandIcon,
 			IdentityKey: command.Command,
-			Actions: attachAICommandMRUContext([]plugin.QueryResultAction{
+			Restore:     aiCommandRestore(command.Command, ""),
+			Actions: []plugin.QueryResultAction{
 				{
 					Name:                   "i18n:plugin_ai_command_run",
 					Icon:                   icons.Get(icons.ActionOpen),
@@ -1012,7 +1002,7 @@ func (c *Plugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (
 						})
 					},
 				},
-			}, command.Command, ""),
+			},
 		}
 		return &result, nil
 	}

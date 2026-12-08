@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"wox/plugin"
+	"wox/setting"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -227,7 +228,7 @@ func (a *queryController) beginQueryTransitionLocked(preservePluginLayout bool) 
 	a.releaseRefreshResultHoldLocked()
 	a.resetQueryTransitionLocked()
 	a.resetQueryLoadingLocked()
-	if a.visible() && len(a.resultList.results) > 0 && (a.query.QueryText != "" || len(a.query.QueryScope.Plugins) > 0 || a.startPage() == "mru") {
+	if a.visible() && len(a.resultList.results) > 0 && (a.query.QueryText != "" || len(a.query.QueryScope.Plugins) > 0 || setting.NormalizeStartPage(a.startPage()) == setting.StartPageHomepage) {
 		queryID := a.query.QueryID
 		a.queryTransitionTimer = time.AfterFunc(staleQueryResultsDuration, func() {
 			if err := a.runOnUI("show pending query results", func() {

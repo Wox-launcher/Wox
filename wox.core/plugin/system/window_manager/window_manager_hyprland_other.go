@@ -16,7 +16,7 @@ func applyHyprlandWindowCommand(context.Context, windowManagerCommand, plugin.Qu
 	return nil
 }
 
-func (p *WindowManagerPlugin) restoreHyprlandWindowMRU(context.Context, plugin.MRUData) (*plugin.QueryResult, error) {
+func (p *WindowManagerPlugin) restoreHyprlandWindow(context.Context, map[string]string) (*plugin.QueryResult, error) {
 	return nil, nil
 }
 

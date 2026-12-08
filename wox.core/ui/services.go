@@ -216,15 +216,15 @@ func (s *CoreServices) StartQuery(ctx context.Context, request contract.QueryReq
 	return nil
 }
 
-// QueryMRU restores typed results for the current launcher session.
-func (s *CoreServices) QueryMRU(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error) {
+// QueryHomepage restores homepage results for the current launcher session.
+func (s *CoreServices) QueryHomepage(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error) {
 	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	GetUIManager().refreshDoctorToolbar(ctx)
-	results := plugin.GetPluginManager().QueryMRU(ctx, sessionID, queryID)
-	logger.Info(ctx, fmt.Sprintf("found %d MRU results from UI", len(results)))
+	results := plugin.GetPluginManager().QueryHomepage(ctx, sessionID, queryID)
+	logger.Info(ctx, fmt.Sprintf("found %d homepage results from UI", len(results)))
 	return results, nil
 }
 

@@ -96,7 +96,7 @@ func TestInjectedActionsLifecycleAndUpdates(t *testing.T) {
 	option := RegisterResultActionOption{Action: d, Handler: handler}
 	require.True(t, api.RegisterResultAction(ctx, option).Success)
 	t.Cleanup(func() { m.lifecycle.clearRuntimeCallbacks(owner) })
-	query := Query{Id: "result-actions-query", SessionId: "result-actions-session", Env: QueryEnv{IsMRU: true}}
+	query := Query{Id: "result-actions-query", SessionId: "result-actions-session", Env: QueryEnv{IsHomepage: true}}
 	m.resultStore.startQuery(ctx, query)
 	t.Cleanup(func() { m.resultStore.clearSession(query.SessionId) })
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)

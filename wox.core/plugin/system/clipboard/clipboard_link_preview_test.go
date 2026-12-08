@@ -230,7 +230,7 @@ func TestClipboardLinkFetchesOnlyWhenPreviewIsShown(t *testing.T) {
 	}
 	actions := *api.updates[0].Actions
 	index := clipboardResultActionIndex(plugin.QueryResult{Actions: actions}, "i18n:plugin_clipboard_copy_link_title")
-	if index < 1 || actions[index-1].Id != clipboardOpenLinkActionID || actions[index].ContextData["recordId"] != row.Id {
+	if index < 1 || actions[index-1].Id != clipboardOpenLinkActionID || actions[index].Id != clipboardCopyLinkTitleActionID || row.Restore == nil || row.Restore.Data["recordId"] != row.Id {
 		t.Fatalf("metadata action order or identity lost: %+v", actions)
 	}
 	if util.GetContextQueryId(api.updateCtx) != query.Id || util.GetContextSessionId(api.updateCtx) != query.SessionId {

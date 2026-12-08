@@ -623,7 +623,7 @@ func newApp(isDev bool, services contract.Services, windows *woxui.WindowManager
 		show: showAppParams{
 			WindowWidth:    defaultWidth,
 			MaxResultCount: defaultMaxResult,
-			StartPage:      "mru",
+			StartPage:      setting.StartPageHomepage,
 		},
 	}
 	// Settings controllers exist before binding so feature bindings can wire them.
@@ -929,9 +929,9 @@ func (a *App) showWindow(params showAppParams) error {
 		if showErr != nil {
 			return
 		}
-		// Bind the startup MRU generation before native input can replace it.
-		if params.StartPage == setting.StartPageMRU && !preserveQuery && a.querySession.query.QueryText == "" {
-			if showErr = a.requestMRU(); showErr != nil {
+		// Bind the startup homepage generation before native input can replace it.
+		if setting.NormalizeStartPage(params.StartPage) == setting.StartPageHomepage && !preserveQuery && a.querySession.query.QueryText == "" {
+			if showErr = a.requestHomepage(); showErr != nil {
 				return
 			}
 		}
@@ -1381,12 +1381,12 @@ func (a *App) sendCurrentQueryForGeneration(queryID string, contextData common.C
 		return nil
 	}
 	// A selection query keeps its payload in QuerySelection, so an empty QueryText
-	// is not an empty query box; replacing it with MRU reassigns QueryID and the
+	// is not an empty query box; replacing it with homepage reassigns QueryID and the
 	// in-flight selection results are discarded by applyResults.
 	// Show-source preservation only applies when opening the launcher; clearing
-	// an input query must return to MRU even after a query hotkey or deeplink.
-	if query.QueryType != "selection" && query.QueryText == "" && len(query.QueryScope.Plugins) == 0 && startPage == "mru" {
-		return a.requestMRU()
+	// an input query must return to homepage even after a query hotkey or deeplink.
+	if query.QueryType != "selection" && query.QueryText == "" && len(query.QueryScope.Plugins) == 0 && setting.NormalizeStartPage(startPage) == setting.StartPageHomepage {
+		return a.requestHomepage()
 	}
 	if err := a.startTypedQuery(query, skipCompletionHint, refinementScope); err != nil {
 		_ = a.runOnUI("stop query loading after start failure", a.querySession.resetQueryLoadingLocked)
@@ -1428,19 +1428,19 @@ func (a *App) usePinYin() bool {
 	return a.generalSettings.Data().UsePinYin
 }
 
-func (a *App) requestMRU() error {
+func (a *App) requestHomepage() error {
 	queryID := ""
-	if err := a.runOnUI("prepare MRU query", func() {
+	if err := a.runOnUI("prepare homepage query", func() {
 		previousQueryID := a.querySession.query.QueryID
 		a.querySession.queryComplete = false
 		a.querySession.resetToGlobalInputLocked()
 		a.previews.clearPluginPreviewContext()
 		queryID = a.querySession.query.QueryID
-		// MRU replaces the refresh generation; carry its selection into the actual response.
+		// Homepage replaces the refresh generation; carry its selection into the actual response.
 		if a.resultList.pendingSelection != nil && a.resultList.pendingSelection.queryID == previousQueryID {
 			a.resultList.pendingSelection.queryID = queryID
 		}
-		// MRU only replaces query results; the window-shown path owns the Glance refresh.
+		// Homepage only replaces query results; the window-shown path owns the Glance refresh.
 		a.glance.stopGlanceLocked(false)
 		a.clearQueryAccessoriesLocked()
 	}); err != nil {
@@ -1450,8 +1450,8 @@ func (a *App) requestMRU() error {
 	if services, ok := a.services.(contract.QuerySelectionServices); ok {
 		ctx = services.BeginSessionQuery(ctx, a.sessionID, queryID)
 	}
-	util.Go(ctx, "load MRU results", func() {
-		a.loadTypedMRU(ctx, queryID)
+	util.Go(ctx, "load homepage results", func() {
+		a.loadTypedHomepage(ctx, queryID)
 	})
 	return nil
 }

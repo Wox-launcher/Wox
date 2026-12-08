@@ -460,38 +460,18 @@ Delays query execution until the user stops typing for `IntervalMs`.
 }
 ```
 
-### 5. MRU (Most Recently Used)
+### 5. Result Restoration (No `plugin.json` Feature Required)
 
-SDK and single-file SDK plugins should enable MRU by default. Wox records a result after the user executes an action, then asks the plugin to rebuild it on the launcher start page.
+New plugins should **not** declare the `"mru"` feature in `plugin.json` or call `OnMRURestore` / `on_mru_restore`.
 
-Skip MRU only when the plugin is clearly unsuitable: results depend on the current selection, foreground app, or Open/Save dialog; the plugin is a one-shot action; it is diagnostic or maintenance-only; or it already is a history/inbox surface. If you skip it, document why.
+Instead, restorability is declared **per result**:
+- Every result should set `IdentityKey` + `Restore` (`{ "Data": { ... }, "Dynamic": false, "ExcludeFromHomepage": false }`) unless it is a genuinely non-restorable prompt, error, loading state, or ephemeral one-shot item.
+- Implement the optional plugin method `restoreQueryResult(ctx, request)` (Node.js), `restore_query_result(self, ctx, request)` (Python), or `WoxPlugin::restore_query_result` (Rust WASM).
+- Wox caches the result's offline snapshot (`Title`, `SubTitle`, `Icon`, `Tails`, `Actions`, and `Restore.Data`) for Homepage, Result Hotkeys, and Result Aliases without waking sleeping processes or pinning plugins. Setting `Restore.Dynamic: true` refreshes the snapshot asynchronously when Homepage or a matching Alias opens, showing an `Expired` badge only if refresh fails, times out, Wox is offline, or the plugin is stopped/suspended.
 
-Declare the feature and implement `OnMRURestore` / `on_mru_restore`. Put restore identity on the executed action's `ContextData`. Return `null` / an error when the item is gone.
+#### Legacy `mru` Feature (Deprecated)
 
-The restore callback must return immediately from memory or local cache. Wox waits 300ms for each start-page MRU restore. If the callback has not returned, Wox discards that item, logs the timeout, and shows the next MRU item. Do not fetch, scan disk, or call host APIs inside the callback.
-
-`HashBy` options:
-
-- `identityKey`: result `IdentityKey`. Use this for a durable result. Its `IdentityKey` / `identity_key` identifies that result alone and stays the same when its title changes. Omit it on a temporary prompt, empty or error state, or one-time status. `scoreKey` is the older name and is still accepted.
-- `title` (default when `HashBy` is omitted): `Title` + `SubTitle`
-- `rawQuery`: original `Query.RawQuery`
-- `search`: `Query.Search`
-
-```json
-{
-  "Name": "mru",
-  "Params": {
-    "HashBy": "identityKey",
-    "Dynamic": true,
-    "RefreshIntervalSeconds": 30
-  }
-}
-```
-
-Optional dynamic refresh parameters for `on_demand` plugins whose MRU display changes over time (for example weather, stock quotes, or container status):
-
-- `Dynamic` (`bool`, default `false`): When `true`, Core renders the cached snapshot immediately on the start page and wakes the sleeping plugin asynchronously to refresh the row in place and persist the updated snapshot. Already-running plugins always restore live without throttling.
-- `RefreshIntervalSeconds` (`number`): Minimum interval between cold-wake refreshes. Core enforces a runtime floor of `3` seconds for `WASM` and `30` seconds for `Node.js` / `Python`.
+Kept only for backward compatibility with older published plugins that declare `Features: [{ "Name": "mru" }]` and register `OnMRURestore` / `on_mru_restore`. Do not use `Features: "mru"` in new plugins.
 
 ### 6. Grid Layout (Deprecated)
 

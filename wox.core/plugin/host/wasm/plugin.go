@@ -410,6 +410,37 @@ func (p *WasmPlugin) InvokeManifestAction(ctx context.Context, handler string, s
 	return err
 }
 
+// RestoreQueryResult invokes the plugin's optional restoreQueryResult method inside the WASM guest.
+func (p *WasmPlugin) RestoreQueryResult(ctx context.Context, req plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	sessionID := util.GetContextSessionId(ctx)
+	queryID := util.GetContextQueryId(ctx)
+	raw, err := p.withCallGate(ctx, func(runCtx context.Context) (json.RawMessage, error) {
+		if err := p.ensureLiveModule(runCtx, "restoreQueryResult", nil); err != nil {
+			return nil, err
+		}
+		if register, managed := plugin.QueryResultLifetime(ctx); managed {
+			release := p.bindQueryRelease(sessionID, queryID)
+			defer register(p.host, func() {
+				util.Go(util.NewTraceContext(), "release wasm restored result callbacks", func() {
+					_ = release(context.Background())
+				})
+			})
+		}
+		return p.invokeGuestLocked(runCtx, runCtx, "restoreQueryResult", map[string]any{
+			"Request":  req,
+			"ResultId": req.RestoredResultID,
+		})
+	})
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return nil, err
+	}
+	var qr plugin.QueryResult
+	if jsonErr := json.Unmarshal(raw, &qr); jsonErr != nil {
+		return nil, jsonErr
+	}
+	return &qr, nil
+}
+
 func (p *WasmPlugin) RunScheduled(ctx context.Context, handler string) error {
 	_, err := p.callGuest(ctx, "scheduled", map[string]any{"Handler": handler})
 	return err

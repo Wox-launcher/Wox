@@ -10,22 +10,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type mruLifecycleTestUI struct {
+type homepageLifecycleTestUI struct {
 	presentationTestUI
 	beforeRestore func()
 }
 
-func (ui *mruLifecycleTestUI) GetActiveWindowSnapshot(context.Context) common.ActiveWindowSnapshot {
+func (ui *homepageLifecycleTestUI) GetActiveWindowSnapshot(context.Context) common.ActiveWindowSnapshot {
 	ui.beforeRestore()
 	return common.ActiveWindowSnapshot{}
 }
 
-// TestQueryMRULeavesPluginContext exercises the actual homepage entry point:
-// restoring recent results must release the previous plugin before any restore work.
-func TestQueryMRULeavesPluginContext(t *testing.T) {
+// TestQueryHomepageLeavesPluginContext exercises the actual homepage entry point:
+// restoring homepage results must release the previous plugin before any restore work.
+func TestQueryHomepageLeavesPluginContext(t *testing.T) {
 	initPluginManagerLoadTest(t)
 	manager := newPresentationTestManager()
-	ui := &mruLifecycleTestUI{}
+	ui := &homepageLifecycleTestUI{}
 	manager.AttachUI(ui)
 	ctx := util.WithSessionContext(context.Background(), "launcher")
 	instance := newInitTestInstance(&fakeLifecyclePlugin{})
@@ -45,7 +45,7 @@ func TestQueryMRULeavesPluginContext(t *testing.T) {
 		require.Equal(t, []string{count.Id}, ui.cleared)
 	}
 	manager.BeginSessionQuery("launcher", "home-query")
-	manager.QueryMRU(ctx, "launcher", "home-query")
+	manager.QueryHomepage(ctx, "launcher", "home-query")
 	select {
 	case <-left:
 	case <-time.After(time.Second):
@@ -55,7 +55,7 @@ func TestQueryMRULeavesPluginContext(t *testing.T) {
 	manager.ShowToolbarMsg(ctx, instance, count)
 	require.Len(t, ui.shown, 1)
 	manager.BeginSessionQuery("launcher", "home-refresh")
-	manager.QueryMRU(ctx, "launcher", "home-refresh")
+	manager.QueryHomepage(ctx, "launcher", "home-refresh")
 	require.Equal(t, []string{count.Id}, ui.cleared)
 
 	fileQuery.Id = "file-query-again"

@@ -115,7 +115,8 @@ Prefer these APIs for user settings. A normal write syncs across machines throug
 - `save_setting(ctx, key, value, is_platform_specific)`: Save setting. Normal plugin settings are eligible for cloud sync, so pass `True` for platform-only values such as local paths, executable paths, shell commands, hotkeys, browser profiles, application paths, and system integrations.
 - `on_setting_changed(ctx, callback)`: Listen for changes.
 - `on_get_dynamic_setting(ctx, callback)`: Provide runtime-generated setting definitions for `dynamic` settings.
-- `on_mru_restore(ctx, callback)`: Rebuild a start-page result from stored `MRUData`. Declare the `mru` feature first. Return `None` when the item is stale. Put restore identity on action `ContextData` when building results. Return immediately from memory or local cache. Wox waits 300ms, then discards that start-page restore and shows the next MRU item. Do not fetch or call host APIs inside the callback.
+- `restore_query_result(self, ctx, request)` *(optional method on `Plugin`)*: Reconstruct a restorable result outside its original query (`request` is `RestoreQueryResultRequest` with `identity_key`, `data`, `title`, `sub_title`, `icon`, `env`). Return `None` when the item permanently no longer exists so Wox removes it from Homepage, or raise an exception for transient failures so Wox keeps the offline snapshot.
+- `on_mru_restore(ctx, callback)` *(deprecated)*: Legacy init callback kept only for older plugins. New plugins set `Result.restore = QueryResultRestore(...)` and implement `restore_query_result`.
 
 ### UI Updates
 
@@ -126,7 +127,7 @@ Prefer these APIs for user settings. A normal write syncs across machines throug
 
 ### Cross-plugin result actions
 
-A producer can return this text row from `query` and MRU restore. Use the original text as the payload when the visible title is abbreviated.
+A producer can return this text row from `query` and `restore_query_result`. Use the original text as the payload when the visible title is abbreviated.
 
 ```python
 from wox_plugin import QueryResultPayload, Result, ResultPayloadType, WoxImage
@@ -275,18 +276,23 @@ async def _on_get_dynamic_setting(ctx, key):
 ## Usage Example
 
 ```python
-from wox_plugin import Plugin, Query, Result, WoxImage
+from wox_plugin import Plugin, Query, QueryResultRestore, Result, RestoreQueryResultRequest, WoxImage
 
 class HelloPlugin(Plugin):
     async def init(self, ctx, params):
         self.api = params.api
-        await self.api.on_mru_restore(ctx, self._on_mru_restore)
 
-    async def _on_mru_restore(self, ctx, mru_data):
-        item_id = (mru_data.context_data or {}).get("id")
+    async def restore_query_result(self, ctx, request: RestoreQueryResultRequest):
+        item_id = (request.data or {}).get("id") or request.identity_key
         if not item_id:
             return None
-        return Result(title=item_id, identity_key=item_id, actions=[])
+        return Result(
+            title=item_id,
+            identity_key=item_id,
+            icon=WoxImage.new_emoji("👋"),
+            restore=QueryResultRestore(data={"id": item_id}),
+            actions=[],
+        )
 
     async def query(self, ctx, query):
         # I18n with formatting
@@ -295,7 +301,9 @@ class HelloPlugin(Plugin):
 
         return [Result(
             title=title,
+            identity_key=f"hello:{query.search}",
             icon=WoxImage.new_emoji("👋"),
+            restore=QueryResultRestore(data={"id": query.search}),
             actions=[]
         )]
 

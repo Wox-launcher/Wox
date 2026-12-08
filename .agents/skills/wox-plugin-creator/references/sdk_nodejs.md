@@ -147,7 +147,8 @@ Prefer these APIs for user settings. A normal write syncs across machines throug
 - `SaveSetting(ctx, key, value, isPlatformSpecific)`: Save a setting. Normal plugin settings are eligible for cloud sync, so pass `true` for platform-only values such as local paths, executable paths, shell commands, hotkeys, browser profiles, application paths, and system integrations.
 - `OnSettingChanged(ctx, callback)`: Subscribe to setting changes.
 - `OnGetDynamicSetting(ctx, callback)`: Provide runtime-generated setting definitions for `dynamic` settings.
-- `OnMRURestore(ctx, callback)`: Rebuild a start-page result from stored `MRUData`. Declare the `mru` feature first. Return `null` when the item is stale. Put restore identity on action `ContextData` when building results. Return immediately from memory or local cache. Wox waits 300ms, then discards that start-page restore and shows the next MRU item. Do not fetch or call host APIs inside the callback.
+- `restoreQueryResult(ctx, request)` *(optional method on `Plugin`)*: Reconstruct a restorable result outside its original query (`request` contains `IdentityKey`, `Data`, `Title`, `SubTitle`, `Icon`, `Env`). Return `null` when the item permanently no longer exists so Wox removes it from Homepage, or throw an error on transient failure so Wox preserves the offline snapshot.
+- `OnMRURestore(ctx, callback)` *(deprecated)*: Legacy init callback kept only for older plugins. New plugins set `Result.Restore` and implement `restoreQueryResult`.
 
 ### UI Updates
 
@@ -158,7 +159,7 @@ Prefer these APIs for user settings. A normal write syncs across machines throug
 
 ### Cross-plugin result actions
 
-A producer can return this bookmark from `query` and MRU restore. The same row can carry native `Actions` alongside its public payloads.
+A producer can return this bookmark from `query` and `restoreQueryResult`. The same row can carry native `Actions` alongside its public payloads.
 
 ```typescript
 import type { Result } from "@wox-launcher/wox-plugin"
@@ -281,11 +282,17 @@ class MyPlugin implements Plugin {
 
   async init(ctx, params) {
     this.api = params.API;
-    await this.api.OnMRURestore(ctx, async (_ctx, mruData) => {
-      const id = mruData.ContextData?.id;
-      if (!id) return null;
-      return { Title: id, IdentityKey: id, Actions: [{ Name: "Open", ContextData: { id }, Action: async () => {} }] };
-    });
+  }
+
+  async restoreQueryResult(ctx, request) {
+    const id = request.Data?.id || request.IdentityKey;
+    if (!id) return null;
+    return {
+      Title: id,
+      IdentityKey: id,
+      Restore: { Data: { id } },
+      Actions: [{ Name: "Open", Action: async () => {} }],
+    };
   }
 
   async query(ctx, query) {
@@ -296,7 +303,9 @@ class MyPlugin implements Plugin {
     return [
       {
         Title: greeting,
+        IdentityKey: `greet:${query.Search}`,
         Icon: { ImageType: "emoji", ImageData: "👋" },
+        Restore: { Data: { id: query.Search } },
         Actions: [{ Name: "Copy", Action: async () => {} }],
       },
     ];

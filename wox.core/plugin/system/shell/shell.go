@@ -177,12 +177,6 @@ func (s *ShellPlugin) GetMetadata() plugin.Metadata {
 			{
 				Name: plugin.MetadataFeatureIgnoreAutoScore,
 			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
 		},
 		SettingDefinitions: definition.PluginSettingDefinitions{
 			{
@@ -661,7 +655,6 @@ func (s *ShellPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 		},
 		Handler: s.openAtDirectoryTool,
 	})
-	s.api.OnMRURestore(ctx, s.handleMRURestore)
 	s.api.OnGetDynamicSetting(ctx, func(ctx context.Context, key string) definition.PluginSettingDefinitionItem {
 		if key != shellDefaultWorkingDirectoryDetailSettingKey {
 			return definition.PluginSettingDefinitionItem{}
@@ -1412,6 +1405,7 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 				PreviewTags: s.buildShellPreviewTags(ctx, historyContextData),
 			},
 			Actions: actions,
+			Restore: shellCommandRestore(history.Command, history.WorkingDirectory),
 		})
 	}
 
@@ -1594,6 +1588,7 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 				ScrollPosition: plugin.WoxPreviewScrollPositionBottom,
 			},
 			Actions: actions,
+			Restore: shellCommandRestore(command, workingDirectory),
 		},
 	})
 }
@@ -1751,6 +1746,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 				ScrollPosition: plugin.WoxPreviewScrollPositionBottom,
 			},
 			Actions: actions,
+			Restore: shellCommandRestore(finalCommand, workingDirectory),
 		}
 		if includeAll {
 			result.Group = "i18n:plugin_shell_commands"
@@ -2389,11 +2385,19 @@ func (s *ShellPlugin) buildSessionTitle(ctx context.Context, command string, sta
 	return command
 }
 
-// handleMRURestore rebuilds an executable shell command from the stored action context.
-func (s *ShellPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	command := strings.TrimSpace(mruData.ContextData[shellActionCommandKey])
+func shellCommandRestore(command string, workingDirectory string) *plugin.QueryResultRestore {
+	data := common.ContextData{shellActionCommandKey: strings.TrimSpace(command)}
+	if cwd := strings.TrimSpace(workingDirectory); cwd != "" {
+		data[shellActionWorkingDirKey] = cwd
+	}
+	return &plugin.QueryResultRestore{Data: data}
+}
+
+// RestoreQueryResult rebuilds an executable shell command from the stored restore data.
+func (s *ShellPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	command := strings.TrimSpace(request.Data[shellActionCommandKey])
 	if command == "" {
-		return nil, fmt.Errorf("empty shell command in context data")
+		return nil, fmt.Errorf("empty shell command in restore data")
 	}
 	query := plugin.Query{
 		Type:           plugin.QueryTypeInput,
@@ -2402,7 +2406,7 @@ func (s *ShellPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUDa
 		RawQuery:       "> " + command,
 		ContextData:    common.ContextData{},
 	}
-	if cwd := strings.TrimSpace(mruData.ContextData[shellActionWorkingDirKey]); cwd != "" {
+	if cwd := strings.TrimSpace(request.Data[shellActionWorkingDirKey]); cwd != "" {
 		query.ContextData[QueryContextWorkingDirectoryKey] = cwd
 	}
 	response := s.Query(ctx, query)

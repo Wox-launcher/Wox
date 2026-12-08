@@ -18,6 +18,7 @@ func Dispatch(args []string) (int, bool) {
 		clipboardhistory.HistoryImageHelperTask: func() int { return clipboardhistory.RunHistoryImageHelper(os.Stdin, os.Stdout) },
 		ocr.PaddleHelperTask:                    func() int { return ocr.RunPaddleHelper(os.Stdin, os.Stdout) },
 		filesearch.PDFExtractHelperTask:         func() int { return filesearch.RunPDFExtractHelper(os.Stdin, os.Stdout) },
+		filesearch.ColumnCompactHelperTask:      func() int { return filesearch.RunColumnCompactHelper(os.Stdin, os.Stdout) },
 	}
 	registerPlatform(handlers)
 	return selfexec.Dispatch(args, handlers)

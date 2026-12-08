@@ -85,17 +85,11 @@ func (i *IndicatorPlugin) GetMetadata() plugin.Metadata {
 			"Macos",
 			"Linux",
 		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-			},
-		},
 	}
 }
 
 func (i *IndicatorPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	i.api = initParams.API
-	i.api.OnMRURestore(ctx, i.handleMRURestore)
 }
 
 func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -176,10 +170,6 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 				Name:                   "i18n:plugin_indicator_activate",
 				Icon:                   icons.Get(icons.ActionOpen),
 				PreventHideAfterAction: true,
-				ContextData: common.ContextData{
-					"triggerKeyword": triggerKeywordToUse,
-					"pluginId":       pluginInstance.Metadata.Id,
-				},
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					i.api.ChangeQuery(ctx, common.PlainQuery{
 						QueryType: plugin.QueryTypeInput,
@@ -202,6 +192,12 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			Icon:        resultIcon,
 			Tails:       upgradeTails,
 			Actions:     actions,
+			Restore: &plugin.QueryResultRestore{
+				Data: common.ContextData{
+					"triggerKeyword": triggerKeywordToUse,
+					"pluginId":       pluginInstance.Metadata.Id,
+				},
+			},
 		})
 
 		var commandsToShow []indicatorMatchedCommand
@@ -255,6 +251,13 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 				Icon:        resultIcon,
 				Tails:       upgradeTails,
 				Actions:     commandActions,
+				Restore: &plugin.QueryResultRestore{
+					Data: common.ContextData{
+						"triggerKeyword": triggerKeywordToUse,
+						"pluginId":       pluginInstance.Metadata.Id,
+						"command":        metadataCommand.Command,
+					},
+				},
 			})
 		}
 	}
@@ -458,9 +461,11 @@ func (i *IndicatorPlugin) createOpenPluginSettingsAction(ctx context.Context, pl
 	}
 }
 
-func (i *IndicatorPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	triggerKeyword := mruData.ContextData["triggerKeyword"]
-	pluginId := mruData.ContextData["pluginId"]
+// RestoreQueryResult rebuilds a plugin trigger or command indicator row when the plugin and keyword still exist.
+func (i *IndicatorPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	triggerKeyword := request.Data["triggerKeyword"]
+	pluginId := request.Data["pluginId"]
+	commandName := strings.TrimSpace(request.Data["command"])
 
 	// Find the plugin instance by ID
 	var pluginInstance *plugin.Instance
@@ -492,18 +497,44 @@ func (i *IndicatorPlugin) handleMRURestore(ctx context.Context, mruData plugin.M
 		return nil, fmt.Errorf("trigger keyword no longer exists: %s", triggerKeyword)
 	}
 
+	title := triggerKeyword
 	translatedName := pluginInstance.GetName(ctx)
+	subtitle := fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_indicator_activate_plugin"), translatedName)
+	queryText := fmt.Sprintf("%s ", triggerKeyword)
+	identityKey := pluginInstance.Metadata.Id + ":" + triggerKeyword
+	restoreData := common.ContextData{
+		"triggerKeyword": triggerKeyword,
+		"pluginId":       pluginInstance.Metadata.Id,
+	}
+	if commandName != "" {
+		var matchedCommand *plugin.MetadataCommand
+		for _, cmd := range pluginInstance.GetQueryCommands() {
+			if cmd.Command == commandName {
+				cmdCopy := cmd
+				matchedCommand = &cmdCopy
+				break
+			}
+		}
+		if matchedCommand == nil {
+			return nil, fmt.Errorf("plugin command no longer exists: %s", commandName)
+		}
+		title = fmt.Sprintf("%s %s ", triggerKeyword, matchedCommand.Command)
+		subtitle = string(matchedCommand.Description)
+		queryText = title
+		identityKey += ":" + matchedCommand.Command
+		restoreData["command"] = matchedCommand.Command
+	}
+
 	upgradeTails := []plugin.QueryResultTail(nil)
 	actions := []plugin.QueryResultAction{
 		{
 			Name:                   "i18n:plugin_indicator_activate",
 			Icon:                   icons.Get(icons.ActionOpen),
 			PreventHideAfterAction: true,
-			ContextData:            mruData.ContextData,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				i.api.ChangeQuery(ctx, common.PlainQuery{
 					QueryType: plugin.QueryTypeInput,
-					QueryText: fmt.Sprintf("%s ", triggerKeyword),
+					QueryText: queryText,
 				})
 			},
 		},
@@ -518,12 +549,14 @@ func (i *IndicatorPlugin) handleMRURestore(ctx context.Context, mruData plugin.M
 	}
 
 	result := &plugin.QueryResult{
-		Id:       uuid.NewString(),
-		Title:    triggerKeyword,
-		SubTitle: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_indicator_activate_plugin"), translatedName),
-		Icon:     pluginInstance.Metadata.GetIconOrDefault(pluginInstance.PluginDirectory, indicatorIcon),
-		Tails:    upgradeTails,
-		Actions:  actions,
+		Id:          uuid.NewString(),
+		IdentityKey: identityKey,
+		Title:       title,
+		SubTitle:    subtitle,
+		Icon:        pluginInstance.Metadata.GetIconOrDefault(pluginInstance.PluginDirectory, indicatorIcon),
+		Tails:       upgradeTails,
+		Actions:     actions,
+		Restore:     &plugin.QueryResultRestore{Data: restoreData},
 	}
 
 	return result, nil

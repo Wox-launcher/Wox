@@ -197,9 +197,21 @@ const (
 )
 
 const (
-	StartPageBlank StartPage = "blank" // show blank page
-	StartPageMRU   StartPage = "mru"   // show MRU (Most Recently Used) list
+	StartPageBlank    StartPage = "blank"    // show blank page
+	StartPageHomepage StartPage = "homepage" // show homepage with frequent and saved restorable items
 )
+
+// NormalizeStartPage maps legacy StartPage="mru" values to StartPageHomepage at runtime.
+func NormalizeStartPage(value StartPage) StartPage {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || strings.EqualFold(trimmed, "mru") || strings.EqualFold(trimmed, StartPageHomepage) {
+		return StartPageHomepage
+	}
+	if strings.EqualFold(trimmed, StartPageBlank) {
+		return StartPageBlank
+	}
+	return trimmed
+}
 
 const (
 	UiDensityCompact     UiDensity = "compact"
@@ -520,7 +532,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 			return i18n.IsSupportedLangCode(string(code))
 		}),
 		LaunchMode:                         NewWoxSettingValue(store, "LaunchMode", LaunchModeContinue),
-		StartPage:                          NewWoxSettingValue(store, "StartPage", StartPageMRU),
+		StartPage:                          NewWoxSettingValue(store, "StartPage", StartPageHomepage),
 		ShowPosition:                       NewWoxSettingValue(store, "ShowPosition", PositionTypeMouseScreen),
 		ShowDisplay:                        NewLocalWoxSettingValue(store, "ShowDisplay", ShowDisplayTarget{}),
 		AppWidth:                           NewWoxSettingValue(store, "AppWidth", 750),

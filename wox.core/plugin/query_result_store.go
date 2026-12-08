@@ -67,9 +67,9 @@ type QueryResultCache struct {
 	// PluginQueryElapsed is only the raw Plugin.Query duration, excluding manager polish and UI conversion.
 	PluginQueryElapsed    int64
 	PluginQueryElapsedSet bool
-	// SourceMRUHash is the MRU identity fixed when the result is cached.
+	// SourceResultHash is the durable identity fixed when the result is cached.
 	// Restored rows retain their saved identity instead of hashing the alias query.
-	SourceMRUHash string
+	SourceResultHash string
 	// AliasMatchKind ranks alias-restored rows above ordinary plugin results.
 	AliasMatchKind aliasMatchKind
 }
@@ -213,7 +213,7 @@ func (s *queryResultStore) storeResult(ctx context.Context, pluginInstance *Inst
 	}
 	preview := resultOriginal.Preview
 	cache.previewSnapshot.Store(&preview)
-	cache.SourceMRUHash = sourceHash
+	cache.SourceResultHash = sourceHash
 	cache.AliasMatchKind = match
 	set.Results.Store(resultOriginal.Id, cache)
 

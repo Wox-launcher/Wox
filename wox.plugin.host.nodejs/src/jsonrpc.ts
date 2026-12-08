@@ -16,6 +16,7 @@ import {
   Result,
   Selection,
   MRUData,
+  RestoreQueryResultRequest,
   DragOutEvent,
   DragOutStatus
 } from "@wox-launcher/wox-plugin"
@@ -186,6 +187,8 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
       return onDragOut(ctx, request)
     case "onLLMStream":
       return onLLMStream(ctx, request)
+    case "restoreQueryResult":
+      return onRestoreQueryResult(ctx, request)
     case "onMRURestore":
       return onMRURestore(ctx, request)
     case "onExecuteResultAction":
@@ -602,6 +605,42 @@ async function formAction(ctx: Context, request: PluginJsonRpcRequest, ws: WebSo
   userTask(ctx, request, ws, () => pluginAction(ctx, actionContext))
 
   return
+}
+
+async function onRestoreQueryResult(ctx: Context, request: PluginJsonRpcRequest): Promise<Result | null> {
+  const pluginInstance = pluginInstances.get(request.PluginId)
+  if (!pluginInstance) {
+    throw new Error(`plugin instance not found: ${request.PluginId}`)
+  }
+
+  const restoreFn = pluginInstance.Plugin.restoreQueryResult
+  if (typeof restoreFn !== "function") {
+    throw new Error(`plugin ${request.PluginId} does not implement restoreQueryResult`)
+  }
+
+  const rawRequest = request.Params.Request ?? "{}"
+  const parsed = typeof rawRequest === "string" ? JSON.parse(rawRequest) : rawRequest
+  const req: RestoreQueryResultRequest = {
+    IdentityKey: parsed.IdentityKey ?? "",
+    Data: typeof parsed.Data === "string" ? parseContextData(parsed.Data) : parsed.Data ?? {},
+    Title: parsed.Title ?? "",
+    SubTitle: parsed.SubTitle ?? "",
+    Icon: parsed.Icon ?? { ImageType: "absolute", ImageData: "" },
+    Env: parsed.Env ?? { ActiveWindowTitle: "", ActiveWindowPid: 0, ActiveWindowIcon: { ImageType: "absolute", ImageData: "" }, ActiveBrowserUrl: "" }
+  }
+
+  const callbacks = pluginInstance.ResultActions.begin(request.SessionId ?? "", request.QueryId ?? "", request.ManagedQuery === true)
+  try {
+    const result = await restoreFn.call(pluginInstance.Plugin, ctx, req)
+    if (result) {
+      if (request.Params.ResultId) result.Id = request.Params.ResultId
+      callbacks.cache(result, false, ctx, pluginInstance.API)
+    }
+    return result
+  } catch (error) {
+    logger.error(ctx, `restoreQueryResult error`)
+    throw error
+  }
 }
 
 async function onMRURestore(ctx: Context, request: PluginJsonRpcRequest): Promise<Result | null> {

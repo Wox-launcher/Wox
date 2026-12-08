@@ -32,7 +32,7 @@ This document defines the target architecture for Node.js and Python plugin isol
 - The idle timer is paused while any of the following is active for that plugin:
   - In-flight `query`, `action`, `formAction`, `pluginTool`, or `resultAction` execution
   - In `continue` launch mode, live results in the latest retained query of a hidden launcher session, except a primary launcher's selection query, which the main hotkey resets
-  - Visible query results or active `WoxView` plugin/result preview
+  - Visible ordinary query results (excluding start-page MRU / snapshot-restored rows) or active `WoxView` plugin/result preview
   - Open custom `PluginWindow`
   - Active `AIChatStream`
   - Active `keep_alive` lease
@@ -70,7 +70,7 @@ Three capabilities require explicit `background` permission from the user:
 
 1. **Persistent background services**: Listeners, multicast/LAN servers (e.g., LocalSend), or continuous background workers declared with `background` and a human-readable `Reason`.
 2. **Wildcard global trigger (`TriggerKeywords: ["*"]`)**: Because `*` invokes the plugin on every ordinary launcher query, plugins declaring `*` (or users adding `*` to a plugin's triggers) must prompt for `background` permission. If the user denies `background`, `*` is disabled and only named trigger keywords remain active.
-3. **Live dynamic MRU (`OnMRURestore`)**: Opening an empty launcher never blocks on sleeping `on_demand` plugins. Background-allowed plugins and already-running `on_demand` plugins receive live `OnMRURestore` callbacks directly (unthrottled). Sleeping `on_demand` plugins immediately show the saved title, subtitle, icon, and display tails, and wake on demand when executed or when opening their Action Panel. A live restore that times out also shows the snapshot. Plugins that declare `"mru"` with `Params: { "Dynamic": true, "RefreshIntervalSeconds": N }` receive throttled background refreshes when sleeping (clamped to `>= 3s` for WASM and `>= 30s` for Node.js/Python) that update the visible row in place and write back the snapshot.
+3. **On-open async refresh for `Restore.Dynamic` results (zero background polling when hidden)**: Opening Homepage or matching Result Aliases never blocks on external plugins and never pins their processes. All external plugins render their durable offline snapshot (title, subtitle, icon, display tails, and serialized action metadata) immediately without waking any process, and wake on demand only when a deferred snapshot action is executed. When a snapshot has `Restore.Dynamic == true`, Core wakes each affected plugin once on open (subject to a short cooldown), calls `RestoreQueryResult` (`restore_query_result` / `restoreQueryResult`), updates the saved snapshot and visible row in place, and retires idle `on_demand` processes immediately. When Wox is hidden, zero background refreshes run. An `Expired` badge with an explanatory tooltip appears only if live restore times out, the refresh fails, Wox is offline, or the plugin is stopped/suspended.
 
 ### Dynamic Settings (`OnGetDynamicSetting`)
 
@@ -81,8 +81,7 @@ Three capabilities require explicit `background` permission from the user:
 
 To ensure sleeping plugins remain discoverable and routable with zero process wake-ups, **Phase 1 moves `PluginTools` and `ResultActions` into static manifest declarations** (`plugin.json` and single-file plugin headers), alongside existing static declarations (`TriggerKeywords`, `Commands`, `DeepLink`, `Hotkeys`, `SettingDefinitions`):
 
-- **AI Plugin Tools (`PluginTools`)**: Declared statically with name, description, parameters JSON schema, and handler identifier. Core indexes and exposes tools to AI Chat without starting the plugin process; invoking the tool wakes the plugin on demand and routes to the handler.
-- **Cross-Plugin Result Actions (`ResultActions`)**: Declared statically with action ID, display metadata, matchers/payload types, optional form schema, and handler identifier. Core matches and renders injected actions on results from other plugins without waking the consumer plugin; executing or submitting the form wakes the consumer plugin on demand.
+- **AI Plugin Tools (`PluginTools`)** and **Cross-Plugin Result Actions (`ResultActions`)**: Declared statically with a handler identifier (`Handler`). Core indexes and renders tool and action declarations without waking sleeping plugins. **Result Restoration (`QueryResult.Restore`)** needs zero `plugin.json` declaration: every restorable result carries its own `Restore` metadata, Core caches offline snapshots (`ActionsJSON` + `TailsJSON` + `Restore.Data`), and routes deferred execution or `Dynamic` on-open refreshes to `RestoreQueryResult` / `restore_query_result` / `restoreQueryResult`.
 - Because static declaration lands together with one-plugin-per-process in Phase 1, there is no fragile interim `init()`-snapshot guessing layer for tools or cross-plugin actions.
 
 ## Official Plugin Updates and Default Behavior
@@ -132,7 +131,7 @@ To ensure sleeping plugins remain discoverable and routable with zero process wa
 2. **Manifest, SDKs & Hosts (`wox.core/plugin/metadata.go`, `wox.plugin.*`, `wox.plugin.host.*`)**:
    - Add lifecycle/permission schema (`Background`, `Scheduled`, static `PluginTools`, static `ResultActions`) to `plugin.json` and single-file metadata parsers.
    - Expose `AcquireKeepAlive` / `ReleaseKeepAlive`, scheduled callback entrypoint, and static tool/result-action dispatch in Node.js and Python SDKs and hosts.
-   - Gate `*` triggers and live `OnMRURestore` behind `background` permission; serve cached static MRU snapshots for `on_demand` plugins.
+   - Gate `*` triggers behind `background` permission; serve offline snapshots for external restorable results without pinning or background polling.
 3. **Resource Attribution & Watchdog (`wox.core/util/processmemory`, `wox.core/plugin/system/doctor_memory.go`)**:
    - Implement macOS `listDescendantProcesses` and per-plugin CPU/memory sampler.
    - Add warn-only threshold monitor and update `doctor memory` to report per-plugin + child-process footprints.

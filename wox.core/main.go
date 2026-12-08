@@ -444,8 +444,8 @@ func run() {
 	// Daily automatic backup. The loop itself checks the setting and whether today already has one.
 	setting.GetSettingManager().StartAutoBackup(ctx)
 
-	// Start MRU cleanup
-	setting.GetSettingManager().StartMRUCleanup(ctx)
+	// Start homepage record cleanup
+	setting.GetSettingManager().StartHomepageCleanup(ctx)
 
 	// Start image cache cleanup
 	imagecache.StartCleanupRoutine(ctx)

@@ -262,10 +262,8 @@ func TestConverterRoutingAndCopyActions(t *testing.T) {
 		if len(r.Results) != 1 || len(r.Results[0].Actions) != 3 {
 			t.Fatalf("missing result/actions for %s: %+v", input, r)
 		}
-		for _, a := range r.Results[0].Actions {
-			if a.ContextData["query"] != input {
-				t.Fatal("MRU lost original query")
-			}
+		if r.Results[0].Restore == nil || r.Results[0].Restore.Data["query"] != input {
+			t.Fatal("Restore lost original query")
 		}
 	}
 }

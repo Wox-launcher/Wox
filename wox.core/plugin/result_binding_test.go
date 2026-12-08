@@ -75,15 +75,15 @@ func TestResultBindingRestoreFiltersEnv(t *testing.T) {
 func TestDropResultCachesDuplicateOfAlias(t *testing.T) {
 	pluginInstance := &Instance{Metadata: Metadata{Id: "sys"}}
 	alias := &QueryResultCache{
-		PluginInstance: pluginInstance,
-		Result:         QueryResult{Id: "alias", Title: "Open Wox Settings"},
-		SourceMRUHash:  "settings-hash",
-		AliasMatchKind: aliasMatchExact,
+		PluginInstance:   pluginInstance,
+		Result:           QueryResult{Id: "alias", Title: "Open Wox Settings"},
+		SourceResultHash: "settings-hash",
+		AliasMatchKind:   aliasMatchExact,
 	}
 	pluginRow := &QueryResultCache{
-		PluginInstance: pluginInstance,
-		Result:         QueryResult{Id: "plugin", Title: "Open Wox Settings"},
-		SourceMRUHash:  "settings-hash",
+		PluginInstance:   pluginInstance,
+		Result:           QueryResult{Id: "plugin", Title: "Open Wox Settings"},
+		SourceResultHash: "settings-hash",
 	}
 	other := &QueryResultCache{
 		PluginInstance: pluginInstance,
@@ -94,10 +94,10 @@ func TestDropResultCachesDuplicateOfAlias(t *testing.T) {
 		t.Fatalf("ordinary results = %+v, want only the unrelated row", got)
 	}
 	deduped := dedupeResultBindingCaches([]*QueryResultCache{alias, {
-		PluginInstance: pluginInstance,
-		Result:         QueryResult{Id: "alias-2", Title: "Open Wox Settings"},
-		SourceMRUHash:  "settings-hash",
-		AliasMatchKind: aliasMatchFuzzy,
+		PluginInstance:   pluginInstance,
+		Result:           QueryResult{Id: "alias-2", Title: "Open Wox Settings"},
+		SourceResultHash: "settings-hash",
+		AliasMatchKind:   aliasMatchFuzzy,
 	}})
 	if len(deduped) != 1 || deduped[0].Result.Id != "alias" {
 		t.Fatalf("alias results = %+v, want the first identity", deduped)
@@ -120,8 +120,9 @@ func TestAliasMatchForQuery(t *testing.T) {
 func TestIsResultBindingMaintenanceAction(t *testing.T) {
 	if !isResultBindingMaintenanceAction(systemActionSetResultHotkeyID) ||
 		!isResultBindingMaintenanceAction(systemActionSetResultAliasID) ||
-		!isResultBindingMaintenanceAction(systemActionRemoveFromMRUID) {
-		t.Fatal("binding and remove-from-MRU actions must skip ranking bookkeeping")
+		!isResultBindingMaintenanceAction(systemActionAddToHomepageID) ||
+		!isResultBindingMaintenanceAction(systemActionRemoveFromHomepageID) {
+		t.Fatal("binding and homepage management actions must skip ranking bookkeeping")
 	}
 	if isResultBindingMaintenanceAction(systemActionPinInQueryID) {
 		t.Fatal("pin must keep existing ranking bookkeeping")
@@ -214,12 +215,12 @@ func TestResultBindingHashMatchesTranslatedMRU(t *testing.T) {
 	}
 	manager.resultStore.storeResult(ctx, instance, query, QueryLayout{}, translated, hash, aliasMatchExact)
 	cache, _ := manager.resultStore.findInSession(query.SessionId, query.Id, original.Id)
-	if cache.SourceMRUHash != hash || cache.AliasMatchKind != aliasMatchExact {
+	if cache.SourceResultHash != hash || cache.AliasMatchKind != aliasMatchExact {
 		t.Fatal("source identity was not published with the cache")
 	}
 	manager.resultStore.storeResult(ctx, instance, query, QueryLayout{}, translated, "ordinary", aliasMatchNone)
 	cache, _ = manager.resultStore.findInSession(query.SessionId, query.Id, original.Id)
-	if cache.SourceMRUHash != hash || cache.AliasMatchKind != aliasMatchExact {
+	if cache.SourceResultHash != hash || cache.AliasMatchKind != aliasMatchExact {
 		t.Fatal("late ordinary row erased alias priority")
 	}
 }

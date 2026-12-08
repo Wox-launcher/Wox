@@ -124,14 +124,17 @@ type AccountState struct {
 	UpdatedAt       int64
 }
 
-type MRURecord struct {
-	Hash        string `gorm:"primaryKey"` // MD5 hash of pluginId+title+subTitle
+type HomepageRecord struct {
+	Hash        string `gorm:"primaryKey"` // Hash of pluginId + identityKey (or title + subTitle)
 	PluginID    string `gorm:"not null"`
+	IdentityKey string
 	Title       string `gorm:"not null"`
 	SubTitle    string
 	Icon        string // JSON serialized WoxImage
 	TailsJSON   string // Cached presentation for the right side of the row
-	ContextData string // Plugin context data for restoration
+	ActionsJSON string // Cached plugin-owned action metadata for offline reconstruction
+	ContextData string // Plugin restore payload (JSON)
+	IsDynamic   bool   `gorm:"default:false"`
 	LastUsed    int64  `gorm:"not null"`
 	UseCount    int    `gorm:"default:1"`
 	CreatedAt   time.Time
@@ -253,6 +256,6 @@ func databaseModels() []any {
 	return []any{
 		&analytics.Event{}, &WoxSetting{}, &PluginSetting{}, &Oplog{}, &CloudSyncState{},
 		&CloudSyncRecordVersion{}, &DeviceIdentity{}, &TelemetryState{}, &CloudSyncHistory{},
-		&AccountState{}, &MRURecord{}, &AttentionItem{}, &MigrationRecord{}, &PluginAlarm{},
+		&AccountState{}, &HomepageRecord{}, &AttentionItem{}, &MigrationRecord{}, &PluginAlarm{},
 	}
 }

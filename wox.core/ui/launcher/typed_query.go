@@ -181,13 +181,13 @@ func (a *App) ApplyQueryError(ctx context.Context, queryID string, err error) {
 	}
 }
 
-func (a *App) loadTypedMRU(ctx context.Context, queryID string) {
-	results, err := a.services.QueryMRU(ctx, a.sessionID, queryID)
+func (a *App) loadTypedHomepage(ctx context.Context, queryID string) {
+	results, err := a.services.QueryHomepage(ctx, a.sessionID, queryID)
 	if ctx.Err() != nil {
 		return
 	}
 	if err != nil {
-		util.GetLogger().Warn(ctx, "load MRU results failed: "+diagnostic.ErrorKind(err))
+		util.GetLogger().Warn(ctx, "load homepage results failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	converted := make([]queryResult, len(results))
@@ -196,12 +196,12 @@ func (a *App) loadTypedMRU(ctx context.Context, queryID string) {
 		converted[index] = fromCoreQueryResultWithCache(results[index], &formCache)
 		converted[index].QueryID = queryID
 	}
-	if err := a.runOnUI("apply MRU results", func() {
+	if err := a.runOnUI("apply homepage results", func() {
 		if ctx.Err() == nil {
 			a.applyResults(queryID, converted, &queryLayout{}, nil, &queryContext{IsGlobalQuery: true}, 0, true)
 		}
 	}); err != nil {
-		util.GetLogger().Warn(ctx, "dispatch MRU results failed: "+diagnostic.ErrorKind(err))
+		util.GetLogger().Warn(ctx, "dispatch homepage results failed: "+diagnostic.ErrorKind(err))
 	}
 }
 

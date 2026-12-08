@@ -13,7 +13,7 @@ import (
 // conversion while grid file icons still receive a token owned by each result.
 func TestResultIconBatchCacheKeepsLazyOwnership(t *testing.T) {
 	initPluginManagerLoadTest(t)
-	query := Query{Id: "icons", SessionId: "session", Type: QueryTypeInput, TriggerKeyword: "f", Env: QueryEnv{IsMRU: true}}
+	query := Query{Id: "icons", SessionId: "session", Type: QueryTypeInput, TriggerKeyword: "f", Env: QueryEnv{IsHomepage: true}}
 	manager, instance := newTestManagerWithCachedResult(query, QueryResult{Id: "initial"})
 	manager.resultStore.lazyResultIcons = util.NewHashMap[string, *lazyResultIconEntry]()
 	cache := make(map[common.WoxImage]common.WoxImage)

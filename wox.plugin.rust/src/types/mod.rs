@@ -583,6 +583,43 @@ impl QueryLayout {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryResultRestore {
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub data: ContextData,
+    #[serde(skip_serializing_if = "is_false")]
+    pub dynamic: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub exclude_from_homepage: bool,
+}
+
+impl QueryResultRestore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_data(mut self, data: ContextData) -> Self {
+        self.data = data;
+        self
+    }
+
+    pub fn with_dynamic(mut self, dynamic: bool) -> Self {
+        self.dynamic = dynamic;
+        self
+    }
+
+    pub fn with_exclude_from_homepage(mut self, exclude: bool) -> Self {
+        self.exclude_from_homepage = exclude;
+        self
+    }
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
@@ -603,6 +640,8 @@ pub struct QueryResult {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[serde(deserialize_with = "deserialize_null_default")]
     pub actions: Vec<QueryResultAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore: Option<QueryResultRestore>,
 }
 
 impl QueryResult {
@@ -656,6 +695,11 @@ impl QueryResult {
 
     pub fn with_actions(mut self, actions: Vec<QueryResultAction>) -> Self {
         self.actions = actions;
+        self
+    }
+
+    pub fn with_restore(mut self, restore: QueryResultRestore) -> Self {
+        self.restore = Some(restore);
         self
     }
 }
@@ -1316,6 +1360,18 @@ pub struct GetThemeColorsResult {
     pub accent_text: String,
     pub selection: String,
     pub dark: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RestoreQueryResultRequest {
+    pub identity_key: String,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub data: ContextData,
+    pub title: String,
+    pub sub_title: String,
+    pub icon: WoxImage,
+    pub env: QueryEnv,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

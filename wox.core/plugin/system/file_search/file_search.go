@@ -206,7 +206,6 @@ func (c *FileSearchPlugin) GetMetadata() plugin.Metadata {
 		},
 		Features: []plugin.MetadataFeature{
 			{Name: plugin.MetadataFeatureDisableAutoCommandHint},
-			{Name: plugin.MetadataFeatureMRU, Params: map[string]any{"HashBy": "identityKey"}},
 		},
 		SettingDefinitions: definition.PluginSettingDefinitions{
 			{
@@ -372,7 +371,6 @@ func (c *FileSearchPlugin) GetMetadata() plugin.Metadata {
 
 func (c *FileSearchPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	c.api = initParams.API
-	c.api.OnMRURestore(ctx, c.handleMRURestore)
 	c.api.OnGetDynamicSetting(ctx, c.dynamicIndexStatsSetting)
 	c.indexPolicy = newFileSearchIndexPolicy()
 	c.indexPolicy.SetIgnorePatterns(c.getConfiguredIgnorePatternValues(ctx))
@@ -1236,7 +1234,8 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 			Group:       group,
 			GroupScore:  groupScore,
 			Tails:       fileSearchResultTails(item, recent),
-			Actions:     attachFileSearchMRUContext(actions, item.Path),
+			Actions:     actions,
+			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"path": item.Path}},
 			DragData: &plugin.QueryResultDragData{
 				Type:  plugin.QueryResultDragDataTypeFiles,
 				Files: []string{item.Path},
@@ -1548,29 +1547,14 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 	return actions
 }
 
-func fileSearchMRUContext(path string) common.ContextData {
-	return common.ContextData{"path": path}
-}
-
-func attachFileSearchMRUContext(actions []plugin.QueryResultAction, path string) []plugin.QueryResultAction {
-	for i := range actions {
-		if actions[i].Name == "i18n:plugin_file_index_files" || actions[i].Name == "i18n:plugin_file_rebuild_content_index" {
-			continue
-		}
-		if actions[i].ContextData == nil {
-			actions[i].ContextData = fileSearchMRUContext(path)
-			continue
-		}
-		actions[i].ContextData["path"] = path
-	}
-	return actions
-}
-
-// handleMRURestore rebuilds a file or folder result when the stored path still exists.
-func (c *FileSearchPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	path := strings.TrimSpace(mruData.ContextData["path"])
+// RestoreQueryResult rebuilds a file or folder result when the stored path still exists.
+func (c *FileSearchPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	path := strings.TrimSpace(request.Data["path"])
 	if path == "" {
-		return nil, fmt.Errorf("empty file path in context data")
+		path = strings.TrimSpace(request.IdentityKey)
+	}
+	if path == "" {
+		return nil, fmt.Errorf("empty file path in restore data")
 	}
 	info, err := os.Lstat(path)
 	if err != nil {

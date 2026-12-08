@@ -176,11 +176,18 @@ func (m *Manager) pinnedProcessReasons(ctx context.Context, mode setting.LaunchM
 		}
 		if sets, ok := m.resultStore.sessions.Load(session); ok {
 			if set, ok := sets.Load(query); ok {
+				// Homepage rows are re-restorable from durable snapshots and never pin plugin processes.
+				if set.Query.Env.IsHomepage {
+					continue
+				}
 				// The main hotkey resets the primary launcher's selection before showing it.
 				if !visible && set.Query.Type == QueryTypeSelection && ui.IsPrimarySession(session) {
 					continue
 				}
 				set.Results.Range(func(_ string, c *QueryResultCache) bool {
+					if c.Result.restoreItem != nil {
+						return true
+					}
 					if c.Result.producer != nil && c.PluginInstance.process != nil && c.Result.producer == c.PluginInstance.implementationSlot() {
 						add(c.PluginInstance.Metadata.Id, reason)
 					}

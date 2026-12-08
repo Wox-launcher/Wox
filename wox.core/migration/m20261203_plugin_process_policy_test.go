@@ -15,7 +15,7 @@ import (
 // or belong to the audited store background/long-running set; existing policies remain untouched.
 func TestPluginProcessPolicyMigrationTargetsBackgroundPlugins(t *testing.T) {
 	db := openQuickJumpMigrationDB(t)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}, &database.PluginSetting{}, &database.MRURecord{}))
+	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}, &database.PluginSetting{}, &database.HomepageRecord{}))
 	pluginDir, singleFileDir := t.TempDir(), t.TempDir()
 	writePlugin := func(dir, body string) {
 		require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, dir), 0o755))
@@ -45,9 +45,9 @@ func TestPluginProcessPolicyMigrationTargetsBackgroundPlugins(t *testing.T) {
 	require.NoError(t, db.Create(&database.PluginSetting{PluginID: "user-wildcard", Key: "TriggerKeywords", Value: `["uw","*"]`}).Error)
 	prefix := cloudsync.PluginBackgroundSettingPrefix
 	require.NoError(t, db.Create(&database.WoxSetting{Key: prefix + "kept", Value: "false"}).Error)
-	require.NoError(t, db.Create(&database.MRURecord{Hash: "h1", PluginID: "mru-active", Title: "Active", UseCount: 3, LastUsed: 100}).Error)
-	require.NoError(t, db.Create(&database.MRURecord{Hash: "h2", PluginID: "mru-low-count", Title: "Low", UseCount: 2, LastUsed: 100}).Error)
-	require.NoError(t, db.Create(&database.MRURecord{Hash: "h3", PluginID: "mru-wasm", Title: "Wasm", UseCount: 5, LastUsed: 100}).Error)
+	require.NoError(t, db.Create(&database.HomepageRecord{Hash: "h1", PluginID: "mru-active", Title: "Active", UseCount: 3, LastUsed: 100}).Error)
+	require.NoError(t, db.Create(&database.HomepageRecord{Hash: "h2", PluginID: "mru-low-count", Title: "Low", UseCount: 2, LastUsed: 100}).Error)
+	require.NoError(t, db.Create(&database.HomepageRecord{Hash: "h3", PluginID: "mru-wasm", Title: "Wasm", UseCount: 5, LastUsed: 100}).Error)
 
 	for range 2 {
 		require.NoError(t, migrateLegacyBackgroundPlugins(context.Background(), db, pluginDir, singleFileDir))

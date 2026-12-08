@@ -7,15 +7,19 @@ import (
 	"wox/common"
 )
 
-// ResultBinding is a user-defined hotkey or alias for one restorable MRU result.
-// Hash is assigned at create time with the plugin's MRU HashBy rules and is the
-// durable identity for later restore, edit, and MRU updates.
+// ResultBinding is a user-defined hotkey or alias for one restorable query result.
+// Hash is derived from pluginId + identityKey (or title + subTitle) and serves as the
+// durable identity for offline snapshot reconstruction, restore, and edits.
 type ResultBinding struct {
 	Hash        string
 	PluginID    string
+	IdentityKey string `json:",omitempty"`
 	Title       string
 	SubTitle    string
 	Icon        common.WoxImage
+	TailsJSON   string `json:",omitempty"`
+	ActionsJSON string `json:",omitempty"`
+	IsDynamic   bool   `json:",omitempty"`
 	ContextData common.ContextData
 	Hotkey      string
 	Alias       string

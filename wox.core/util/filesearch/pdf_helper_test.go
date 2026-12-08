@@ -11,7 +11,8 @@ import (
 
 func TestMain(m *testing.M) {
 	if code, handled := selfexec.Dispatch(os.Args[1:], map[selfexec.Task]func() int{
-		PDFExtractHelperTask: func() int { return RunPDFExtractHelper(os.Stdin, os.Stdout) },
+		PDFExtractHelperTask:    func() int { return RunPDFExtractHelper(os.Stdin, os.Stdout) },
+		ColumnCompactHelperTask: func() int { return RunColumnCompactHelper(os.Stdin, os.Stdout) },
 	}); handled {
 		os.Exit(code)
 	}

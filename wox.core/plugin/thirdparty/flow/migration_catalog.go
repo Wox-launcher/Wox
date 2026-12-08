@@ -336,7 +336,7 @@ func flowLaunchMode(value string) (string, string, bool) {
 
 func flowStartPage(showHistory bool) string {
 	if showHistory {
-		return string(setting.StartPageMRU)
+		return string(setting.StartPageHomepage)
 	}
 	return string(setting.StartPageBlank)
 }

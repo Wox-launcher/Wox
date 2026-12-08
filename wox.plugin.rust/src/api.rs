@@ -725,6 +725,8 @@ impl WoxApi {
         WoxPreview::wox_view(doc_id, data)
     }
 
+    /// Deprecated: Set `QueryResult.restore` on restorable results and implement
+    /// `WoxPlugin::restore_query_result` instead of registering `on_mru_restore` during `init`.
     pub fn on_mru_restore<F>(&self, _ctx: &Context, handler: F)
     where
         F: Fn(&Context, &WoxApi, MRUData) -> Option<QueryResult> + Send + Sync + 'static,

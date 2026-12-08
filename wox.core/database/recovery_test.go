@@ -66,7 +66,7 @@ func TestStartupSalvagesReadableTablesAfterPageCorruption(t *testing.T) {
 	conn, err := openDatabaseFile(path, "rw")
 	require.NoError(t, err)
 	var page, size int64
-	require.NoError(t, conn.QueryRow("SELECT rootpage FROM sqlite_schema WHERE name='mru_records'").Scan(&page))
+	require.NoError(t, conn.QueryRow("SELECT rootpage FROM sqlite_schema WHERE name='homepage_records'").Scan(&page))
 	require.NoError(t, conn.QueryRow("PRAGMA page_size").Scan(&size))
 	require.NoError(t, conn.Close())
 	file, err := os.OpenFile(path, os.O_WRONLY, 0)

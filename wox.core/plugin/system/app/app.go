@@ -337,11 +337,6 @@ func (a *ApplicationPlugin) GetMetadata() plugin.Metadata {
 			"Macos",
 			"Linux",
 		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-			},
-		},
 		Commands: []plugin.MetadataCommand{
 			{
 				Command:     appCommandLaunchpad,
@@ -468,7 +463,6 @@ func (a *ApplicationPlugin) Init(ctx context.Context, initParams plugin.InitPara
 		}
 	})
 
-	a.api.OnMRURestore(ctx, a.handleMRURestore)
 	a.api.OnUnload(ctx, func(ctx context.Context) {
 		cancelRuntime()
 		a.stopAppChangeWatcher()
@@ -755,6 +749,7 @@ func (a *ApplicationPlugin) Query(ctx context.Context, query plugin.Query) plugi
 			Icon:        icon,
 			Score:       match.score,
 			Actions:     actions,
+			Restore:     &plugin.QueryResultRestore{Data: contextData},
 		}
 
 		// Launchpad mode is a static app grid that replaces macOS Launchpad's removed entry point.
@@ -2700,14 +2695,15 @@ func (a *ApplicationPlugin) removeDuplicateApps(ctx context.Context, apps []appI
 	return result
 }
 
-func (a *ApplicationPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
+// RestoreQueryResult rebuilds an installed application result from its saved identity data.
+func (a *ApplicationPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
 	contextData := appContextData{
-		Name: mruData.ContextData["name"],
-		Path: mruData.ContextData["path"],
-		Type: mruData.ContextData["type"],
+		Name: request.Data["name"],
+		Path: request.Data["path"],
+		Type: request.Data["type"],
 	}
 	if contextData.Path == "" && contextData.Name == "" {
-		return nil, fmt.Errorf("empty app context data")
+		return nil, fmt.Errorf("empty app restore data")
 	}
 
 	var appInfo *appInfo
@@ -2736,8 +2732,9 @@ func (a *ApplicationPlugin) handleMRURestore(ctx context.Context, mruData plugin
 		Title:       displayName,
 		SubTitle:    displayPath,
 		IdentityKey: appResultIdentityKey(*appInfo),
-		Icon:        appInfo.Icon, // Use current icon instead of cached MRU icon to handle cache invalidation
-		Actions:     a.buildAppActions(*appInfo, displayName, mruData.ContextData),
+		Icon:        appInfo.Icon, // Use current icon instead of cached snapshot icon to handle cache invalidation
+		Actions:     a.buildAppActions(*appInfo, displayName, nil),
+		Restore:     &plugin.QueryResultRestore{Data: request.Data},
 	}
 
 	// Track this result for periodic refresh (refreshRunningApps will handle running state)

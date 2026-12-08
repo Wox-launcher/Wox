@@ -35,33 +35,52 @@ strip = "symbols"
 
 ```rust
 use wox_plugin_rust::{
-    export_wox_plugin, Context, HttpFetchOption, InitParams, Query, QueryResponse, QueryResult,
-    WoxApi, WoxImage, WoxPlugin,
+    export_wox_plugin, Context, HttpFetchOption, InitParams, PluginResult, Query, QueryResponse,
+    QueryResult, QueryResultRestore, RestoreQueryResultRequest, WoxApi, WoxImage, WoxPlugin,
 };
 
 #[derive(Default)]
 pub struct MyPlugin;
 
 impl WoxPlugin for MyPlugin {
-    fn init(&mut self, ctx: &Context, api: &WoxApi, _params: InitParams) -> Result<(), String> {
-        api.on_mru_restore(ctx, |_ctx, _api, mru| {
-            let id = mru.context_data.get("id")?.clone();
-            Some(QueryResult::new(id.clone(), id, "").identity_key(id))
-        });
+    fn init(&mut self, _ctx: &Context, _api: &WoxApi, _params: InitParams) -> PluginResult<()> {
         Ok(())
     }
 
-    fn query(&mut self, ctx: &Context, api: &WoxApi, query: Query) -> Result<QueryResponse, String> {
+    fn query(&mut self, ctx: &Context, api: &WoxApi, _query: Query) -> PluginResult<QueryResponse> {
         let res = api.http_fetch(ctx, HttpFetchOption::new("https://api.example.com/data"));
         let title = if res.success { res.body } else { res.err_msg };
         let action = api.action(ctx, "Copy", move |ctx, api, _| {
             api.copy(ctx, wox_plugin_rust::CopyParams::text(&title));
         });
-        let result = QueryResult::new("item-1", "Result", "Fetched via sandboxed HttpFetch")
-            .icon(WoxImage::emoji("🛡️"))
-            .identity_key("item-1")
-            .action(action);
+        let result = QueryResult::new("Result")
+            .with_subtitle("Fetched via sandboxed HttpFetch")
+            .with_icon(WoxImage::emoji("🛡️"))
+            .with_identity_key("item-1")
+            .with_restore(QueryResultRestore::new().with_data([("id".into(), "item-1".into())].into()))
+            .with_actions(vec![action]);
         Ok(QueryResponse::from_results(vec![result]))
+    }
+
+    fn restore_query_result(
+        &mut self,
+        ctx: &Context,
+        api: &WoxApi,
+        request: RestoreQueryResultRequest,
+    ) -> PluginResult<Option<QueryResult>> {
+        let id = request.data.get("id").cloned().unwrap_or(request.identity_key);
+        if id.is_empty() {
+            return Ok(None);
+        }
+        let action = api.action(ctx, "Copy", move |ctx, api, _| {
+            api.copy(ctx, wox_plugin_rust::CopyParams::text("restored"));
+        });
+        Ok(Some(
+            QueryResult::new("Result")
+                .with_identity_key(id.clone())
+                .with_restore(QueryResultRestore::new().with_data([("id".into(), id)].into()))
+                .with_actions(vec![action]),
+        ))
     }
 
     fn on_scheduled(&mut self, _ctx: &Context, _api: &WoxApi, handler: &str) -> Result<(), String> {
@@ -108,7 +127,7 @@ Choose a batch size that takes comfortably less than the grace period on a slowe
 - **Plugin SQLite (cache-backed, no capability needed, isolated per plugin)**: `db_exec` (single statement or `DbExecOption::batch` in one transaction; use `DbStatement::with_rows` for prepared bulk inserts), `db_query`, `db_delete`, `db_rename` (atomic swap, e.g. build `index_building` then rename to `index`). `ATTACH`, `DETACH`, `load_extension` and `VACUUM INTO` are rejected.
 - **Large downloads and archives (URLs must match `Permissions.Network`)**: `start_download` (background, resumable, retries and `FallbackURLs`, optional SRI `Integrity`; the closure receives every `DownloadStatus` and, after `Completed`, is called again while it returns `true` so heavy post-processing can run in short steps without blocking queries), `get_download_status`, `cancel_download`, `delete_download_cache`, `open_archive` / `read_next_archive_entry` / `close_archive` (sequential `.tar.gz` / `.zip` reader over a downloaded file).
 - **State & System**: `get_setting`, `set_setting`, `read_cache`, `write_cache`, `delete_cache` (machine-local rebuildable cache persisted across cold starts/scheduled runs), `get_translation`, `copy`, `open_url`, `log`
-- **Lifecycle**: `on_mru_restore`, `on_setting_changed`, `on_enter_plugin_query`, `on_leave_plugin_query`, `on_unload`
+- **Lifecycle & Restoration**: `WoxPlugin::restore_query_result` (recommended), `on_setting_changed`, `on_enter_plugin_query`, `on_leave_plugin_query`, `on_unload` (`on_mru_restore` is deprecated)
 
 > **Storage vs. Settings**: Plugin SQLite (`db_*`), `read_cache`/`write_cache`, and `start_download` files all live under the plugin's machine-local cache directory. They are **not cloud-synced**, stay on the local machine only, and **may be deleted** (cache cleanup, privacy clear, or uninstall). Only store rebuildable data (indexes, offline catalogs, downloaded assets) there. Always use `get_setting` / `set_setting` (and `SettingDefinitions` in `plugin.json`) for user configuration and persistent preferences.
 

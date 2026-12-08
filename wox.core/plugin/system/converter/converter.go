@@ -69,14 +69,6 @@ func (c *Converter) GetMetadata() plugin.Metadata {
 			"Macos",
 			"Linux",
 		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "rawQuery",
-				},
-			},
-		},
 		SettingDefinitions: definition.PluginSettingDefinitions{
 			{
 				Type: definition.PluginSettingDefinitionTypeSelect,
@@ -109,7 +101,6 @@ func (c *Converter) Init(ctx context.Context, initParams plugin.InitParams) {
 	c.api.OnUnload(ctx, func(ctx context.Context) {
 		cryptoModule.StopPriceSyncSchedule()
 	})
-	c.api.OnMRURestore(ctx, c.handleMRURestore)
 }
 
 // Match the existing OS locale cache lifetime and validate the catalog only once.
@@ -217,9 +208,17 @@ func (c *Converter) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	actions := []plugin.QueryResultAction{}
 	for _, item := range []struct{ key, text string }{{"plugin_converter_copy_result", presentation.Formatted}, {"plugin_converter_copy_raw", presentation.Raw}, {"plugin_converter_copy_question_answer", presentation.Expression + " = " + presentation.Formatted}} {
 		text := item.text
-		actions = append(actions, plugin.QueryResultAction{Name: "i18n:" + item.key, Icon: icons.Get(icons.ActionCopy), ContextData: common.ContextData{"query": query.Search}, Action: func(context.Context, plugin.ActionContext) { clipboard.WriteText(text) }})
+		actions = append(actions, plugin.QueryResultAction{Name: "i18n:" + item.key, Icon: icons.Get(icons.ActionCopy), Action: func(context.Context, plugin.ActionContext) { clipboard.WriteText(text) }})
 	}
-	return plugin.QueryResponse{AutoRecordQueryHistory: true, Results: []plugin.QueryResult{{Title: presentation.Formatted, SubTitle: presentation.SubTitle, Icon: icons.Get(icons.PluginConverter), Tails: c.buildResultTails(ctx, presentation), Actions: actions}}}
+	return plugin.QueryResponse{AutoRecordQueryHistory: true, Results: []plugin.QueryResult{{
+		Title:       presentation.Formatted,
+		SubTitle:    presentation.SubTitle,
+		IdentityKey: query.Search,
+		Icon:        icons.Get(icons.PluginConverter),
+		Tails:       c.buildResultTails(ctx, presentation),
+		Actions:     actions,
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"query": query.Search}},
+	}}}
 }
 
 // buildCryptoConsentResult gates the first network access behind an explicit action.
@@ -316,16 +315,20 @@ func (c *Converter) formatCurrencyRateUpdatedAgo(ctx context.Context, updatedAt 
 	return fmt.Sprintf(c.api.GetTranslation(ctx, "plugin_converter_rates_updated_hours_ago"), elapsedHours)
 }
 
-func (c *Converter) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	query := mruData.ContextData["query"]
+// RestoreQueryResult re-evaluates the stored conversion expression.
+func (c *Converter) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	query := strings.TrimSpace(request.Data["query"])
 	if query == "" {
-		return nil, fmt.Errorf("empty converter query in context data")
+		query = strings.TrimSpace(request.IdentityKey)
+	}
+	if query == "" {
+		return nil, fmt.Errorf("empty converter query in restore data")
 	}
 
 	// Query now returns a QueryResponse so query-scoped metadata can travel with
-	// results. MRU restore only needs the first restored row, so unwrap Results
+	// results. Restore only needs the first restored row, so unwrap Results
 	// here instead of treating the response object like the old result slice.
-	response := c.Query(context.Background(), plugin.Query{
+	response := c.Query(ctx, plugin.Query{
 		Type:     plugin.QueryTypeInput,
 		RawQuery: query,
 		Search:   query,

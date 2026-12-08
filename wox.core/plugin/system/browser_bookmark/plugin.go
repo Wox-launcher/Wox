@@ -82,11 +82,6 @@ func (c *BrowserBookmarkPlugin) GetMetadata() plugin.Metadata {
 			"Macos",
 			"Linux",
 		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-			},
-		},
 		SettingDefinitions: c.getBrowserBookmarkSettingDefinitions(),
 	}
 }
@@ -101,8 +96,6 @@ func (c *BrowserBookmarkPlugin) Init(ctx context.Context, initParams plugin.Init
 			c.reloadBookmarks(callbackCtx)
 		}
 	})
-
-	c.api.OnMRURestore(ctx, c.handleMRURestore)
 }
 
 func (c *BrowserBookmarkPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -126,14 +119,16 @@ func (c *BrowserBookmarkPlugin) Query(ctx context.Context, query plugin.Query) p
 				IdentityKey: bookmark.Url,
 				Score:       matchScore,
 				Icon:        icon,
+				Restore: &plugin.QueryResultRestore{
+					Data: common.ContextData{
+						"name": bookmark.Name,
+						"url":  bookmark.Url,
+					},
+				},
 				Actions: []plugin.QueryResultAction{
 					{
 						Name: "i18n:plugin_browser_bookmark_open_in_browser",
 						Icon: icons.Get(icons.ActionOpen),
-						ContextData: common.ContextData{
-							"name": bookmark.Name,
-							"url":  bookmark.Url,
-						},
 						Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 							shell.Open(bookmark.Url)
 						},
@@ -449,17 +444,22 @@ func (c *BrowserBookmarkPlugin) removeDuplicateBookmarks(bookmarks []Bookmark) [
 	return result
 }
 
-func (c *BrowserBookmarkPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	name := mruData.ContextData["name"]
-	url := mruData.ContextData["url"]
+// RestoreQueryResult rebuilds a bookmark result when the bookmark still exists.
+func (c *BrowserBookmarkPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	name := request.Data["name"]
+	url := request.Data["url"]
 	if url == "" {
-		return nil, fmt.Errorf("empty url in context data")
+		url = request.IdentityKey
+	}
+	if url == "" {
+		return nil, fmt.Errorf("empty url in restore data")
 	}
 
 	// Check if bookmark still exists in current bookmarks
 	found := false
 	for _, bookmark := range c.getBookmarksSnapshot() {
-		if bookmark.Name == name && bookmark.Url == url {
+		if bookmark.Url == url && (name == "" || bookmark.Name == name) {
+			name = bookmark.Name
 			found = true
 			break
 		}
@@ -469,13 +469,13 @@ func (c *BrowserBookmarkPlugin) handleMRURestore(ctx context.Context, mruData pl
 		return nil, fmt.Errorf("bookmark no longer exists: %s", name)
 	}
 
-	if !mruData.Icon.IsValid() {
+	icon := request.Icon
+	if !icon.IsValid() {
 		// default icon, use cached favicon if exists (no network)
-		icon := browserBookmarkIcon
+		icon = browserBookmarkIcon
 		if cachedIcon, ok := system.GetWebsiteIconFromCacheOnly(context.Background(), url); ok {
 			icon = cachedIcon
 		}
-		mruData.Icon = icon
 	}
 
 	result := &plugin.QueryResult{
@@ -483,12 +483,12 @@ func (c *BrowserBookmarkPlugin) handleMRURestore(ctx context.Context, mruData pl
 		SubTitle:    url,
 		Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: url, Title: name}},
 		IdentityKey: url,
-		Icon:        mruData.Icon,
+		Icon:        icon,
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"name": name, "url": url}},
 		Actions: []plugin.QueryResultAction{
 			{
-				Name:        "i18n:plugin_browser_bookmark_open_in_browser",
-				Icon:        icons.Get(icons.ActionOpen),
-				ContextData: mruData.ContextData,
+				Name: "i18n:plugin_browser_bookmark_open_in_browser",
+				Icon: icons.Get(icons.ActionOpen),
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					shell.Open(url)
 				},

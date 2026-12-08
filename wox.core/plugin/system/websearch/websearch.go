@@ -133,12 +133,6 @@ func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
 			{
 				Name: plugin.MetadataFeatureQuerySelection,
 			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "rawQuery",
-				},
-			},
 		},
 		SettingDefinitions: []definition.PluginSettingDefinitionItem{
 			{
@@ -319,7 +313,6 @@ func (r *WebSearchPlugin) Init(ctx context.Context, initParams plugin.InitParams
 	util.Go(ctx, "parse websearch icons", func() {
 		r.indexIcons(ctx)
 	})
-	r.api.OnMRURestore(ctx, r.handleMRURestore)
 }
 
 // reloadWebSearches loads stored rows and registers their keywords before a query can see them.
@@ -622,16 +615,12 @@ func (r *WebSearchPlugin) searchResult(ctx context.Context, search webSearch, va
 	var preview plugin.WoxPreview
 	actions := []plugin.QueryResultAction{{
 		Name: "i18n:plugin_websearch_search", Icon: icons.Get(icons.ActionSearch), IsDefault: true,
-		ContextData: mruContext,
 		Action: func(ctx context.Context, _ plugin.ActionContext) {
 			util.Go(ctx, "open web search urls", func() { r.openSearchUrls(ctx, search, values) })
 		},
 	}}
 	if previewURL := firstWebViewSearchURL(search, values); previewURL != "" {
 		previewContext := webViewPreviewContextData(search, previewURL)
-		for key, value := range mruContext {
-			previewContext[key] = value
-		}
 		actions = append(actions, plugin.QueryResultAction{
 			Id: webSearchOpenWebViewActionID, Name: "i18n:plugin_websearch_open_in_webview",
 			Icon: icons.Get(icons.ActionPreview), Hotkey: util.PrimaryHotkey("enter"),
@@ -654,6 +643,7 @@ func (r *WebSearchPlugin) searchResult(ctx context.Context, search webSearch, va
 	}
 	return plugin.QueryResult{
 		Title: renderWebSearchTemplate(search.Title, values, false), IdentityKey: webSearchIdentityKey(search.Keyword, values), Score: 100, Icon: search.Icon, Actions: actions, Preview: preview,
+		Restore: &plugin.QueryResultRestore{Data: mruContext},
 	}
 }
 
@@ -787,16 +777,16 @@ func webSearchMRUContext(search webSearch, values map[string]string) common.Cont
 	return data
 }
 
-// handleMRURestore rebuilds a search result from the engine keyword and stored parameter values.
-func (r *WebSearchPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	keyword := strings.TrimSpace(mruData.ContextData[webSearchMRUKeywordKey])
+// RestoreQueryResult rebuilds a search result from the engine keyword and stored parameter values.
+func (r *WebSearchPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	keyword := strings.TrimSpace(request.Data[webSearchMRUKeywordKey])
 	if keyword == "" {
-		return nil, fmt.Errorf("empty web search keyword in context data")
+		return nil, fmt.Errorf("empty web search keyword in restore data")
 	}
 	var values map[string]string
-	if raw := strings.TrimSpace(mruData.ContextData[webSearchMRUValuesKey]); raw != "" {
+	if raw := strings.TrimSpace(request.Data[webSearchMRUValuesKey]); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &values); err != nil {
-			return nil, fmt.Errorf("invalid web search values in context data: %w", err)
+			return nil, fmt.Errorf("invalid web search values in restore data: %w", err)
 		}
 	}
 

@@ -154,8 +154,9 @@ func newNTFSNameIndex(ctx context.Context, dir string, roots []string, stream fa
 		}
 		go index.runVolume(workerCtx, id, &ntfsSource{
 			root: shard.root.Path, store: shard.store, stream: stream, notify: callbacks.content, wantsNotifications: callbacks.wantsContent, notificationScopes: scopeFn,
-			progress: func(progress nativeBuildProgress) { index.updateProgress(id, progress) },
-			changed:  index.queueStatusChange,
+			startedAt: time.Now(),
+			progress:  func(progress nativeBuildProgress) { index.updateProgress(id, progress) },
+			changed:   index.queueStatusChange,
 		})
 	}
 	return index, nil
@@ -249,7 +250,7 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 					}
 				}
 			} else {
-				err = source.store.Compact(ctx)
+				err = compactStore(ctx, source.store)
 				if err == nil {
 					source.markCompacted()
 				}

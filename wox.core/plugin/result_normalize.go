@@ -75,6 +75,9 @@ func (m *Manager) attachExternalActionCallbacks(owner *Plugin, actions []QueryRe
 	implementation := *owner
 	if proxyCreator, ok := implementation.(ActionProxyCreator); ok {
 		for actionIndex := range actions {
+			if actions[actionIndex].deferredRestore || actions[actionIndex].restoreDefault {
+				continue
+			}
 			if actions[actionIndex].Type == QueryResultActionTypeExecute && actions[actionIndex].Action == nil {
 				actions[actionIndex].callbackOwner = owner
 				actions[actionIndex].Action = proxyCreator.CreateActionProxy(actions[actionIndex].Id)
@@ -84,6 +87,9 @@ func (m *Manager) attachExternalActionCallbacks(owner *Plugin, actions []QueryRe
 
 	if proxyCreator, ok := implementation.(FormActionProxyCreator); ok {
 		for actionIndex := range actions {
+			if actions[actionIndex].deferredRestore || actions[actionIndex].restoreDefault {
+				continue
+			}
 			if actions[actionIndex].Type == QueryResultActionTypeForm && actions[actionIndex].OnSubmit == nil {
 				actions[actionIndex].callbackOwner = owner
 				actions[actionIndex].OnSubmit = proxyCreator.CreateFormActionProxy(actions[actionIndex].Id)
@@ -281,9 +287,9 @@ func convertResultTailImages(ctx context.Context, pluginInstance *Instance, tail
 	return count
 }
 
-// appendPinnedResultTail uses query-specific pins; MRU ranking never inherits them.
+// appendPinnedResultTail uses query-specific pins; homepage ranking never inherits them.
 func (m *Manager) appendPinnedResultTail(ctx context.Context, pluginInstance *Instance, query Query, result QueryResult, tails []QueryResultTail) []QueryResultTail {
-	if query.Env.IsMRU || !setting.GetSettingManager().IsPinedResult(ctx, resultIdentityHash(pluginInstance.Metadata.Id, result), query.RawQuery) {
+	if query.Env.IsHomepage || !setting.GetSettingManager().IsPinedResult(ctx, resultIdentityHash(pluginInstance.Metadata.Id, result), query.RawQuery) {
 		return tails
 	}
 	for _, tail := range tails {

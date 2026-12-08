@@ -536,24 +536,25 @@ func TestRestoreFromMRURunningOnDemandPlugin(t *testing.T) {
 		return inst, &calls
 	}
 
-	item := setting.MRUItem{Title: "Cached", SubTitle: "Sub"}
+	item := setting.HomepageItem{Title: "Cached", SubTitle: "Sub"}
 
 	sleeping, sleepingCalls := makeInst("mru-sleeping", false, false)
-	res := manager.restoreFromMRU(t.Context(), sleeping, item, QueryEnv{})
+	res := manager.restoreHomepageOrAliasItem(t.Context(), sleeping, item, QueryEnv{})
 	require.NotNil(t, res)
 	require.Equal(t, 0, *sleepingCalls)
 	require.Len(t, res.Actions, 1)
 	require.Equal(t, RestoreDefaultActionID, res.Actions[0].Id)
 
+	// External plugins always render their durable snapshot first on the start page even when running.
 	running, runningCalls := makeInst("mru-running", true, false)
-	res = manager.restoreFromMRU(t.Context(), running, item, QueryEnv{})
+	res = manager.restoreHomepageOrAliasItem(t.Context(), running, item, QueryEnv{})
 	require.NotNil(t, res)
-	require.Equal(t, 1, *runningCalls)
-	require.Equal(t, "live:Cached", res.Title)
-	require.Equal(t, "real", res.Actions[0].Id)
+	require.Equal(t, 0, *runningCalls)
+	require.Len(t, res.Actions, 1)
+	require.Equal(t, RestoreDefaultActionID, res.Actions[0].Id)
 
 	stopped, stoppedCalls := makeInst("mru-stopped", true, true)
-	res = manager.restoreFromMRU(t.Context(), stopped, item, QueryEnv{})
+	res = manager.restoreHomepageOrAliasItem(t.Context(), stopped, item, QueryEnv{})
 	require.NotNil(t, res)
 	require.Equal(t, 0, *stoppedCalls)
 	require.Equal(t, RestoreDefaultActionID, res.Actions[0].Id)

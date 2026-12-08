@@ -302,11 +302,6 @@ func (m *Metadata) ValidateLifecycle() error {
 			return e
 		}
 	}
-	if params, err := m.GetFeatureParamsForMRU(); err == nil && params.Handler != "" {
-		if !manifestHandlerName.MatchString(params.Handler) {
-			return fmt.Errorf("invalid manifest MRU handler %q", params.Handler)
-		}
-	}
 	if m.Lifecycle == nil {
 		return nil
 	}

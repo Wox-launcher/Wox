@@ -139,14 +139,6 @@ func (m *MediaPlayerPlugin) GetMetadata() plugin.Metadata {
 				Label: "i18n:plugin_media_player_show_playback_indicator",
 			},
 		}},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
-		},
 	}
 }
 
@@ -171,7 +163,6 @@ func (m *MediaPlayerPlugin) Init(ctx context.Context, initParams plugin.InitPara
 	})
 	refreshIndicatorSetting(ctx)
 	m.trackedResults = util.NewHashMap[string, mediaTrackedResult]()
-	m.api.OnMRURestore(ctx, m.handleMRURestore)
 
 	// First SMTC/MediaRemote lookup is the expensive one; warm it so entering
 	// the plugin does not pay that cost on the query path.
@@ -328,12 +319,12 @@ func exactMediaToggle(search string) bool {
 // when the current track changes, and restore does not require media to be active.
 func (m *MediaPlayerPlugin) buildToggleCommandResult() plugin.QueryResult {
 	action := m.buildMediaCommandAction(mediaControlToggle, "i18n:plugin_mediaplayer_toggle", true)
-	action.ContextData = common.ContextData{"command": mediaControlToggle}
 	return plugin.QueryResult{
 		Title:       "i18n:plugin_mediaplayer_toggle",
 		Icon:        mediaIcon,
 		IdentityKey: common.MediaPlayerToggleIdentity,
 		Actions:     []plugin.QueryResultAction{action},
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"command": mediaControlToggle}},
 	}
 }
 
@@ -404,7 +395,14 @@ func (m *MediaPlayerPlugin) buildMediaResult(mediaInfo *MediaInfo, showOpenMedia
 		IdentityKey: mediaMRUIdentityKey(mediaInfo),
 		Preview:     m.formatPreview(mediaInfo),
 		Tails:       plugin.NewQueryResultTailTexts(m.formatProgress(mediaInfo)),
-		Actions:     attachMediaMRUContext(actions, mediaInfo),
+		Actions:     actions,
+		Restore: &plugin.QueryResultRestore{
+			Data: common.ContextData{
+				"title":  mediaInfo.Title,
+				"artist": mediaInfo.Artist,
+				"app":    mediaInfo.AppName,
+			},
+		},
 	}
 	m.trackMediaResult(result.Id, mediaTrackedResult{
 		playbackState:          mediaInfo.State,
@@ -767,33 +765,15 @@ func mediaMRUIdentityKey(mediaInfo *MediaInfo) string {
 	return strings.Join([]string{mediaInfo.AppName, mediaInfo.Title, mediaInfo.Artist}, "\x1f")
 }
 
-func attachMediaMRUContext(actions []plugin.QueryResultAction, mediaInfo *MediaInfo) []plugin.QueryResultAction {
-	data := common.ContextData{
-		"title":  mediaInfo.Title,
-		"artist": mediaInfo.Artist,
-		"app":    mediaInfo.AppName,
-	}
-	for i := range actions {
-		if actions[i].ContextData == nil {
-			actions[i].ContextData = data
-			continue
-		}
-		actions[i].ContextData["title"] = mediaInfo.Title
-		actions[i].ContextData["artist"] = mediaInfo.Artist
-		actions[i].ContextData["app"] = mediaInfo.AppName
-	}
-	return actions
-}
-
-// handleMRURestore rebuilds the now-playing result only when the same track is still active.
-func (m *MediaPlayerPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	if strings.TrimSpace(mruData.ContextData["command"]) == mediaControlToggle {
+// RestoreQueryResult rebuilds the toggle command or the now-playing result when the same track is still active.
+func (m *MediaPlayerPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	if strings.TrimSpace(request.Data["command"]) == mediaControlToggle || request.IdentityKey == common.MediaPlayerToggleIdentity {
 		result := m.buildToggleCommandResult()
 		return &result, nil
 	}
-	title := strings.TrimSpace(mruData.ContextData["title"])
+	title := strings.TrimSpace(request.Data["title"])
 	if title == "" {
-		return nil, fmt.Errorf("empty media title in context data")
+		return nil, fmt.Errorf("empty media title in restore data")
 	}
 	mediaInfo, err := m.retriever.GetCurrentMedia(ctx)
 	if err != nil || mediaInfo == nil {
@@ -802,7 +782,7 @@ func (m *MediaPlayerPlugin) handleMRURestore(ctx context.Context, mruData plugin
 	if mediaInfo.Title != title {
 		return nil, fmt.Errorf("media is no longer playing: %s", title)
 	}
-	if artist := strings.TrimSpace(mruData.ContextData["artist"]); artist != "" && mediaInfo.Artist != artist {
+	if artist := strings.TrimSpace(request.Data["artist"]); artist != "" && mediaInfo.Artist != artist {
 		return nil, fmt.Errorf("media is no longer playing: %s", title)
 	}
 	result := m.buildMediaResult(mediaInfo, false, "")

@@ -90,14 +90,6 @@ func (p *FolderPlugin) GetMetadata() plugin.Metadata {
 			"Macos",
 			"Linux",
 		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
-		},
 		SettingDefinitions: definition.PluginSettingDefinitions{
 			{
 				Type:               definition.PluginSettingDefinitionTypeTable,
@@ -158,7 +150,6 @@ func (p *FolderPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 		},
 		Handler: p.browsePathTool,
 	})
-	p.api.OnMRURestore(ctx, p.handleMRURestore)
 }
 
 // browsePathTool opens Folder browsing at a path provided by another plugin.
@@ -382,7 +373,8 @@ func (p *FolderPlugin) buildParentDirectoryResult(parentPath string, favoriteMat
 		IdentityKey:    parentPath,
 		Preview:        folderPathPreview(parentPath),
 		Tails:          buildFolderFavoriteTails(favoriteMatch),
-		Actions:        attachFolderMRUContext(p.buildParentDirectoryActions(parentPath, favoriteMatch), parentPath),
+		Actions:        p.buildParentDirectoryActions(parentPath, favoriteMatch),
+		Restore:        &plugin.QueryResultRestore{Data: common.ContextData{folderMRUPathKey: parentPath}},
 		DragData: &plugin.QueryResultDragData{
 			Type:  plugin.QueryResultDragDataTypeFiles,
 			Files: []string{parentPath},
@@ -440,7 +432,8 @@ func (p *FolderPlugin) buildPathResult(path string, title string, isDir bool, sc
 		IdentityKey: path,
 		Preview:     folderPathPreview(path),
 		Tails:       buildFolderFavoriteTails(favoriteMatch),
-		Actions:     attachFolderMRUContext(p.buildPathActions(path, isDir, favoriteMatch), path),
+		Actions:     p.buildPathActions(path, isDir, favoriteMatch),
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{folderMRUPathKey: path}},
 		DragData: &plugin.QueryResultDragData{
 			Type:  plugin.QueryResultDragDataTypeFiles,
 			Files: []string{path},
@@ -459,7 +452,8 @@ func (p *FolderPlugin) buildFavoriteResult(name string, path string, isDir bool,
 		IdentityKey: path,
 		Group:       "i18n:plugin_folder_favorites",
 		Preview:     folderPathPreview(path),
-		Actions:     attachFolderMRUContext(p.buildFavoriteActions(name, path, isDir, favoriteIndex), path),
+		Actions:     p.buildFavoriteActions(name, path, isDir, favoriteIndex),
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{folderMRUPathKey: path, folderFavoriteContextNameKey: strings.TrimSpace(name)}},
 		DragData: &plugin.QueryResultDragData{
 			Type:  plugin.QueryResultDragDataTypeFiles,
 			Files: []string{path},
@@ -938,39 +932,27 @@ func (p *FolderPlugin) buildFavoriteActionContextData(name string, path string, 
 		folderFavoriteContextNameKey:  strings.TrimSpace(name),
 		folderFavoriteContextPathKey:  strings.TrimSpace(path),
 		folderFavoriteContextIndexKey: strconv.Itoa(favoriteIndex),
-		folderMRUPathKey:              strings.TrimSpace(path),
 	}
 	return contextData
 }
 
-func attachFolderMRUContext(actions []plugin.QueryResultAction, path string) []plugin.QueryResultAction {
-	for i := range actions {
-		if actions[i].Id == folderToggleHiddenFilesActionID {
-			continue
-		}
-		if actions[i].ContextData == nil {
-			actions[i].ContextData = common.ContextData{folderMRUPathKey: path}
-			continue
-		}
-		actions[i].ContextData[folderMRUPathKey] = path
-	}
-	return actions
-}
-
-// handleMRURestore rebuilds a folder or file result from the stored path.
-func (p *FolderPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	path := strings.TrimSpace(mruData.ContextData[folderMRUPathKey])
+// RestoreQueryResult rebuilds a folder or file result from the stored path.
+func (p *FolderPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	path := strings.TrimSpace(request.Data[folderMRUPathKey])
 	if path == "" {
-		path = strings.TrimSpace(mruData.ContextData[folderFavoriteContextPathKey])
+		path = strings.TrimSpace(request.Data[folderFavoriteContextPathKey])
 	}
 	if path == "" {
-		return nil, fmt.Errorf("empty folder path in context data")
+		path = strings.TrimSpace(request.IdentityKey)
+	}
+	if path == "" {
+		return nil, fmt.Errorf("empty folder path in restore data")
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("path no longer exists: %s", path)
 	}
-	name := strings.TrimSpace(mruData.ContextData[folderFavoriteContextNameKey])
+	name := strings.TrimSpace(request.Data[folderFavoriteContextNameKey])
 	if name != "" {
 		result := p.buildFavoriteResult(name, path, info.IsDir(), -1, 0)
 		return &result, nil

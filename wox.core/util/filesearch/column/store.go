@@ -395,6 +395,100 @@ func (s *Store) ReleaseIdleMemory() error {
 	return s.base.releaseIdlePages()
 }
 
+// CompactionPlan captures one durable generation and committed journal prefix
+// so an external helper process can build the replacement snapshot safely.
+type CompactionPlan struct {
+	Dir            string `json:"dir"`
+	BaseGeneration string `json:"baseGeneration"`
+	LogBytes       int64  `json:"logBytes"`
+	Revision       uint64 `json:"revision"`
+	Cursor         string `json:"cursor"`
+	Policy         string `json:"policy"`
+	NextGeneration string `json:"nextGeneration"`
+}
+
+func isValidGenerationHex(generation string) bool {
+	decoded, err := hex.DecodeString(generation)
+	return err == nil && len(decoded) == 16
+}
+
+func newGenerationToken() (string, error) {
+	var token [16]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(token[:]), nil
+}
+
+// PrepareCompaction flushes any unsynced journal frames and snapshots the
+// committed base generation and log prefix for out-of-process compaction.
+func (s *Store) PrepareCompaction() (CompactionPlan, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	s.mu.RLock()
+	var prepErr error
+	var logFile *os.File
+	unsynced := false
+	switch {
+	case s.closed:
+		prepErr = os.ErrClosed
+	case s.base == nil:
+		prepErr = ErrNotReady
+	case s.writeErr != nil:
+		prepErr = s.writeErr
+	default:
+		unsynced = s.unsynced
+		logFile = s.log
+	}
+	s.mu.RUnlock()
+	if prepErr != nil {
+		return CompactionPlan{}, prepErr
+	}
+
+	if unsynced && logFile != nil {
+		syncErr := logFile.Sync()
+		s.mu.Lock()
+		if syncErr != nil {
+			s.writeErr = syncErr
+			s.mu.Unlock()
+			return CompactionPlan{}, syncErr
+		}
+		s.unsynced = false
+		s.mu.Unlock()
+	}
+
+	nextGeneration, err := newGenerationToken()
+	if err != nil {
+		return CompactionPlan{}, err
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return CompactionPlan{}, os.ErrClosed
+	}
+	if s.base == nil {
+		return CompactionPlan{}, ErrNotReady
+	}
+	if s.writeErr != nil {
+		return CompactionPlan{}, s.writeErr
+	}
+	info, err := s.log.Stat()
+	if err != nil {
+		return CompactionPlan{}, err
+	}
+	return CompactionPlan{
+		Dir:            s.dir,
+		BaseGeneration: s.manifest.Generation,
+		LogBytes:       info.Size(),
+		Revision:       s.revision,
+		Cursor:         s.cursor,
+		Policy:         s.manifest.Policy,
+		NextGeneration: nextGeneration,
+	}, nil
+}
+
 // Publish writes and validates off the query lock, then rejects a stale build before switching.
 // Source coordinators replay events through their captured boundary before calling it.
 func (s *Store) Publish(base *Snapshot, cursor, policy string, expectedRevision uint64) (err error) {
@@ -408,11 +502,10 @@ func (s *Store) Publish(base *Snapshot, cursor, policy string, expectedRevision 
 			return err
 		}
 	}
-	var token [16]byte
-	if _, err := rand.Read(token[:]); err != nil {
+	generation, err := newGenerationToken()
+	if err != nil {
 		return err
 	}
-	generation := hex.EncodeToString(token[:])
 	s.mu.RLock()
 	projection := s.projectQuery
 	s.mu.RUnlock()
@@ -420,23 +513,67 @@ func (s *Store) Publish(base *Snapshot, cursor, policy string, expectedRevision 
 		projection.PreparePublication(base, generation)
 	}
 	columnPath := filepath.Join(s.dir, generation+".columns")
+	mapped, err := writeAndOpen(columnPath, base)
+	if err != nil {
+		return err
+	}
+	return s.commitMappedGeneration(mapped, generation, columnPath, cursor, policy, expectedRevision)
+}
+
+// AdoptCompaction validates and atomically publishes a snapshot built out-of-process.
+func (s *Store) AdoptCompaction(plan CompactionPlan, writtenHeader []byte) error {
+	if !isValidGenerationHex(plan.NextGeneration) || len(writtenHeader) != headerSize {
+		return fmt.Errorf("invalid compaction result")
+	}
+	columnPath := filepath.Join(s.dir, plan.NextGeneration+".columns")
+	removeStaged := true
+	defer func() {
+		if removeStaged {
+			_ = os.Remove(columnPath)
+		}
+	}()
+
+	s.mu.RLock()
+	var stateErr error
+	switch {
+	case s.closed:
+		stateErr = os.ErrClosed
+	case s.revision != plan.Revision:
+		stateErr = ErrStaleBuild
+	}
+	s.mu.RUnlock()
+	if stateErr != nil {
+		return stateErr
+	}
+
+	mapped, err := openSnapshot(columnPath, writtenHeader)
+	if err != nil {
+		return err
+	}
+
+	s.mu.RLock()
+	projection := s.projectQuery
+	s.mu.RUnlock()
+	if projection != nil {
+		projection.PreparePublication(mapped, plan.NextGeneration)
+		// Release cold directory/child pages faulted while building visibility.cache.
+		_ = mapped.releaseIdlePages()
+	}
+
+	removeStaged = false
+	return s.commitMappedGeneration(mapped, plan.NextGeneration, columnPath, plan.Cursor, plan.Policy, plan.Revision)
+}
+
+func (s *Store) commitMappedGeneration(mapped *Snapshot, generation, columnPath, cursor, policy string, expectedRevision uint64) error {
 	logPath := filepath.Join(s.dir, generation+".log")
 	manifestPath := filepath.Join(s.dir, generation+".json")
 	committed := false
 	defer func() {
 		if !committed {
+			_ = mapped.Close()
 			_ = os.Remove(columnPath)
 			_ = os.Remove(logPath)
 			_ = os.Remove(manifestPath)
-		}
-	}()
-	mapped, err := writeAndOpen(columnPath, base)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if !committed {
-			mapped.Close()
 		}
 	}()
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -594,9 +731,13 @@ func (s *Store) applyJournal(changes []Change, cursor string, sync bool) error {
 
 // validateChanges keeps malformed identities and names out of the durable overlay.
 func (s *Store) validateChanges(changes []Change) error {
+	return validateViewChanges(s.base, s.delta, changes)
+}
+
+func validateViewChanges(base *Snapshot, delta map[uint64]Change, changes []Change) error {
 	proposed := make(map[uint64]Change, len(changes))
 	for _, change := range changes {
-		if change.ID == s.base.IDs[0] || change.ID == change.ParentID {
+		if change.ID == base.IDs[0] || change.ID == change.ParentID {
 			return fmt.Errorf("invalid delta identity")
 		}
 		name := change.Name
@@ -606,22 +747,22 @@ func (s *Store) validateChanges(changes []Change) error {
 		if current, ok := proposed[change.ID]; ok && change.Version != 0 && current.Version > change.Version {
 			continue
 		}
-		if current, ok := s.delta[change.ID]; ok && change.Version != 0 && current.Version > change.Version {
+		if current, ok := delta[change.ID]; ok && change.Version != 0 && current.Version > change.Version {
 			continue
 		}
-		if row, ok := s.base.Row(change.ID); ok && len(s.base.Versions) != 0 && change.Version != 0 && s.base.Versions[row] > change.Version {
+		if row, ok := base.Row(change.ID); ok && len(base.Versions) != 0 && change.Version != 0 && base.Versions[row] > change.Version {
 			continue
 		}
 		proposed[change.ID] = change
 	}
-	view := View{Base: s.base, Delta: s.delta}
+	view := View{Base: base, Delta: delta}
 	for id, change := range proposed {
 		if change.Deleted {
 			continue
 		}
 		seen := map[uint64]bool{id: true}
 		parent := change.ParentID
-		for parent != s.base.IDs[0] {
+		for parent != base.IDs[0] {
 			if seen[parent] {
 				return fmt.Errorf("delta parent cycle")
 			}
@@ -780,6 +921,114 @@ func (s *Store) Compact(ctx context.Context) error {
 	return err
 }
 
+func buildCompactedBuilder(ctx context.Context, v View) (*Builder, error) {
+	builder := NewBuilderWithCapacity(v.Base.Root, v.Base.IDs[0], v.Base.Len()+len(v.Delta), v.Base.Names())
+	for row := 0; row < v.Base.Len(); row++ {
+		if row%4096 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		record := v.Base.Record(uint32(row))
+		if _, changed := v.Delta[record.ID]; changed {
+			continue
+		}
+		if !v.Reachable(record.ID) {
+			continue
+		}
+		if err := builder.Add(record); err != nil {
+			return nil, err
+		}
+	}
+	for _, change := range v.Delta {
+		if !change.Deleted && v.Reachable(change.ID) {
+			if err := builder.Add(change.Record); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return builder, nil
+}
+
+// CompactFiles replays a prepared base generation and journal prefix in an isolated
+// process, writing the replacement snapshot to disk without mutating current.json.
+func CompactFiles(ctx context.Context, plan CompactionPlan, prepareSnapshot func(*Snapshot) error) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if plan.Dir == "" || plan.LogBytes < 0 || !isValidGenerationHex(plan.BaseGeneration) || !isValidGenerationHex(plan.NextGeneration) || plan.BaseGeneration == plan.NextGeneration {
+		return nil, fmt.Errorf("invalid compaction plan")
+	}
+	base, err := Open(filepath.Join(plan.Dir, plan.BaseGeneration+".columns"))
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+
+	logFile, err := os.Open(filepath.Join(plan.Dir, plan.BaseGeneration+".log"))
+	if err != nil {
+		return nil, err
+	}
+	defer logFile.Close()
+
+	delta := make(map[uint64]Change)
+	limited := &io.LimitedReader{R: logFile, N: plan.LogBytes}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		changes, _, _, readErr := readBatch(limited)
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+		if err := validateViewChanges(base, delta, changes); err != nil {
+			return nil, err
+		}
+		for _, change := range changes {
+			if old, ok := delta[change.ID]; ok {
+				if change.Version != 0 && old.Version > change.Version || old == change {
+					continue
+				}
+			} else if row, ok := base.Row(change.ID); ok && len(base.Versions) != 0 && change.Version != 0 && base.Versions[row] > change.Version {
+				continue
+			}
+			change.Name = strings.Clone(change.Name)
+			delta[change.ID] = change
+		}
+	}
+	if limited.N != 0 {
+		return nil, fmt.Errorf("incomplete column journal replay")
+	}
+
+	builder, err := buildCompactedBuilder(ctx, View{Base: base, Delta: delta})
+	if err != nil {
+		return nil, err
+	}
+	compacted, err := builder.Finish()
+	if err != nil {
+		return nil, err
+	}
+	delta = nil
+	_ = logFile.Close()
+	_ = base.Close()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := compacted.Validate(); err != nil {
+		return nil, err
+	}
+	if prepareSnapshot != nil {
+		if err := prepareSnapshot(compacted); err != nil {
+			return nil, err
+		}
+	}
+	return writeSnapshot(filepath.Join(plan.Dir, plan.NextGeneration+".columns"), compacted)
+}
+
 // compact builds from one coherent read view; publication retries belong to the scheduler.
 func (s *Store) compact(ctx context.Context) error {
 	var builder *Builder
@@ -787,32 +1036,9 @@ func (s *Store) compact(ctx context.Context) error {
 	var revision uint64
 	err := s.Read(func(v View) error {
 		cursor, policy, revision = v.Cursor, v.Policy, v.Revision
-		builder = NewBuilder(v.Base.Root, v.Base.IDs[0])
-		for row := 0; row < v.Base.Len(); row++ {
-			if row%4096 == 0 {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-			}
-			record := v.Base.Record(uint32(row))
-			if _, changed := v.Delta[record.ID]; changed {
-				continue
-			}
-			if !v.Reachable(record.ID) {
-				continue
-			}
-			if err := builder.Add(record); err != nil {
-				return err
-			}
-		}
-		for _, change := range v.Delta {
-			if !change.Deleted && v.Reachable(change.ID) {
-				if err := builder.Add(change.Record); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		var buildErr error
+		builder, buildErr = buildCompactedBuilder(ctx, v)
+		return buildErr
 	})
 	if err != nil {
 		return err
@@ -874,7 +1100,7 @@ func (s *Store) publishWithChanges(ctx context.Context, changes []Change, cursor
 			}
 			return true
 		}
-		builder = NewBuilder(v.Base.Root, v.Base.IDs[0])
+		builder = NewBuilderWithCapacity(v.Base.Root, v.Base.IDs[0], v.Base.Len()+len(v.Delta)+len(pending), v.Base.Names())
 		add := func(record Record) error {
 			if !reachable(record.ID) {
 				return nil

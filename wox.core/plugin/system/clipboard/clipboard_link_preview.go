@@ -202,9 +202,6 @@ func (c *ClipboardPlugin) insertClipboardLinkCopyActions(actions []plugin.QueryR
 	if len(extra) == 0 {
 		return actions
 	}
-	// Existing action contexts belong to the core cache. Attach MRU data only
-	// to new actions so the shared contexts are never mutated during an update.
-	extra = attachClipboardMRUContext(extra, recordID)
 	insertAt := len(actions)
 	for index, action := range actions {
 		if action.Id == clipboardOpenLinkActionID {

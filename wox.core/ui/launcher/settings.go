@@ -552,9 +552,7 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 	if data.LaunchMode == "" {
 		data.LaunchMode = "continue"
 	}
-	if data.StartPage == "" {
-		data.StartPage = "mru"
-	}
+	data.StartPage = string(setting.NormalizeStartPage(data.StartPage))
 	if data.ShowPosition == "" {
 		data.ShowPosition = "mouse_screen"
 	}
@@ -1731,7 +1729,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "EnableAutostart", title: "Start at login", description: "Launch Wox when the desktop session starts", value: boolValue(data.EnableAutostart), choices: boolChoices},
 			{key: "HideOnStart", title: "Start hidden", description: "Keep Wox hidden after startup", value: boolValue(data.HideOnStart), choices: boolChoices},
 			{key: "LaunchMode", title: "Launch mode", description: "Start fresh or continue the previous query", value: data.LaunchMode, choices: []settingChoice{{"fresh", "Fresh"}, {"continue", "Continue"}}},
-			{key: "StartPage", title: "Start page", description: "Content shown for an empty query", value: data.StartPage, choices: []settingChoice{{"blank", "Blank"}, {"mru", "Recent"}}},
+			{key: "StartPage", title: "Start page", description: "Content shown for an empty query", value: data.StartPage, choices: []settingChoice{{"blank", "Blank"}, {"homepage", "Homepage"}}},
 			{key: "HideOnLostFocus", title: "Hide on focus loss", description: "Dismiss the launcher when focus moves away", value: boolValue(data.HideOnLostFocus), choices: boolChoices},
 			{key: "UsePinYin", title: "Pinyin search", description: "Match Chinese text with Pinyin", value: boolValue(data.UsePinYin), choices: boolChoices},
 			{key: "SwitchInputMethodABC", title: "Switch input method", description: "Use the Latin input source when Wox opens", value: boolValue(data.SwitchInputMethodABC), choices: boolChoices},

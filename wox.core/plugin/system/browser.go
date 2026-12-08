@@ -148,12 +148,6 @@ func (c *BrowserPlugin) GetMetadata() plugin.Metadata {
 					"requireActiveBrowserUrl": "true",
 				},
 			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
 		},
 		SettingDefinitions: []definition.PluginSettingDefinitionItem{
 			{
@@ -194,7 +188,6 @@ func (c *BrowserPlugin) Init(ctx context.Context, initParams plugin.InitParams) 
 		}
 	})
 
-	c.api.OnMRURestore(ctx, c.handleMRURestore)
 	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, value string) {
 		if key == browserWebsocketPortSettingKey {
 			util.Go(callbackCtx, "newWebsocketServer on port changed", func() {
@@ -238,11 +231,11 @@ func (c *BrowserPlugin) Query(ctx context.Context, query plugin.Query) plugin.Qu
 			Score:       util.MaxInt64(titleScore, urlScore),
 			IdentityKey: tab.Url,
 			Icon:        icon,
+			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"url": tab.Url, "title": tab.Title}},
 			Actions: []plugin.QueryResultAction{
 				{
-					Name:        "i18n:plugin_browser_open_tab",
-					Icon:        icons.Get(icons.ActionOpen),
-					ContextData: common.ContextData{"url": tab.Url, "title": tab.Title},
+					Name: "i18n:plugin_browser_open_tab",
+					Icon: icons.Get(icons.ActionOpen),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						msg := []byte(fmt.Sprintf(`{"method":"highlightTab","data":"{\"tabId\":%d,\"windowId\":%d,\"tabIndex\": %d}"}`, tab.TabId, tab.WindowId, tab.TabIndex))
 						if tab.session != nil {
@@ -565,13 +558,16 @@ func mustJSONString(s string) string {
 	return string(b)
 }
 
-// handleMRURestore highlights a still-open tab or opens the stored URL.
-func (c *BrowserPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	url := strings.TrimSpace(mruData.ContextData["url"])
+// RestoreQueryResult highlights a still-open tab or opens the stored URL.
+func (c *BrowserPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	url := strings.TrimSpace(request.Data["url"])
 	if url == "" {
-		return nil, fmt.Errorf("empty browser url in context data")
+		url = strings.TrimSpace(request.IdentityKey)
 	}
-	title := strings.TrimSpace(mruData.ContextData["title"])
+	if url == "" {
+		return nil, fmt.Errorf("empty browser url in restore data")
+	}
+	title := strings.TrimSpace(request.Data["title"])
 	c.tabsMu.RLock()
 	tabs := append([]browserTab(nil), c.openedTabs...)
 	c.tabsMu.RUnlock()
@@ -590,11 +586,11 @@ func (c *BrowserPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRU
 			SubTitle:    current.Url,
 			IdentityKey: current.Url,
 			Icon:        icon,
+			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"url": current.Url, "title": current.Title}},
 			Actions: []plugin.QueryResultAction{
 				{
-					Name:        "i18n:plugin_browser_open_tab",
-					Icon:        icons.Get(icons.ActionOpen),
-					ContextData: common.ContextData{"url": current.Url, "title": current.Title},
+					Name: "i18n:plugin_browser_open_tab",
+					Icon: icons.Get(icons.ActionOpen),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						msg := []byte(fmt.Sprintf(`{"method":"highlightTab","data":"{\"tabId\":%d,\"windowId\":%d,\"tabIndex\": %d}"}`, current.TabId, current.WindowId, current.TabIndex))
 						if current.session != nil {
@@ -616,11 +612,11 @@ func (c *BrowserPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRU
 		SubTitle:    url,
 		IdentityKey: url,
 		Icon:        browserIcon,
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"url": url, "title": title}},
 		Actions: []plugin.QueryResultAction{
 			{
-				Name:        "i18n:plugin_url_open",
-				Icon:        icons.Get(icons.ActionOpen),
-				ContextData: common.ContextData{"url": url, "title": title},
+				Name: "i18n:plugin_url_open",
+				Icon: icons.Get(icons.ActionOpen),
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					if err := browser.OpenURL(url, ""); err != nil {
 						c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open browser url: %T", err))

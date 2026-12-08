@@ -608,6 +608,124 @@ func TestNTFSDeferredCompactionWaitsForCooldownAndQuietWindow(t *testing.T) {
 	}
 }
 
+func TestNTFSStartupCompactionDelay(t *testing.T) {
+	store, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	builder := column.NewBuilder(`C:\`, 5)
+	if err := builder.Add(column.Record{ID: 10, ParentID: 5, Name: "seed.txt", Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	base, err := builder.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, _ := json.Marshal(protocol.Boundary{Volume: `C:\`, RootID: 5, JournalID: 10, NextUSN: 100})
+	if err := store.Publish(base, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	preload := make([]column.Change, 10000)
+	for i := range preload {
+		preload[i] = column.Change{Record: column.Record{ID: uint64(1000 + i), ParentID: 5, Name: fmt.Sprintf("pre-%d.txt", i), Version: 2}}
+	}
+	if err := store.Apply(preload, string(cursor)); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+
+	source := ntfsSource{
+		root:                   `C:\`,
+		store:                  store,
+		startedAt:              now,
+		compactionMinInterval:  10 * time.Millisecond,
+		compactionQuietWindow:  10 * time.Millisecond,
+		compactionStartupDelay: 60 * time.Millisecond,
+		now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+	}
+
+	if source.shouldCompactNow() {
+		t.Fatal("compaction triggered immediately after startup")
+	}
+
+	ready := make(chan struct{})
+	source.stream = func(ctx context.Context, kind protocol.Kind, boundary protocol.Boundary, emit filesearchservice.FactSink) error {
+		if err := emitFactTestBoundary(emit, protocol.Checkpoint, 100); err != nil {
+			return err
+		}
+		advance(80 * time.Millisecond)
+		close(ready)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- source.replay(ctx, true)
+	}()
+
+	<-ready
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("replay failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("replay did not wake up after startup delay elapsed")
+	}
+	if !source.shouldCompactNow() {
+		t.Fatal("expected shouldCompactNow() == true after startup delay elapsed")
+	}
+
+	// Verify urgent compaction bypasses startup delay as well.
+	store2, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store2.Close()
+	base2, err := column.NewBuilder(`C:\`, 5).Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store2.Publish(base2, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+	for offset := 0; offset < 200000; offset += 10000 {
+		chunk := make([]column.Change, 10000)
+		for i := range chunk {
+			chunk[i] = column.Change{Record: column.Record{ID: uint64(100 + offset + i), ParentID: 5, Name: "u.txt"}}
+		}
+		if err := store2.Apply(chunk, string(cursor)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	urgentSource := ntfsSource{
+		root:                   `C:\`,
+		store:                  store2,
+		startedAt:              time.Now(),
+		compactionStartupDelay: time.Hour,
+	}
+	if !urgentSource.shouldCompactNow() {
+		t.Fatal("urgent compaction ceiling did not bypass startup delay")
+	}
+}
+
 func TestNTFSScopedNotificationFiltering(t *testing.T) {
 	store, err := column.OpenStore(t.TempDir())
 	if err != nil {

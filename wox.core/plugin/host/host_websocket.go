@@ -362,7 +362,7 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 		Type:       JsonRpcTypeRequest,
 		Params:     params,
 	}
-	if method == "query" || method == "onMRURestore" {
+	if method == "query" || method == "onMRURestore" || method == "restoreQueryResult" {
 		if register, managed := plugin.QueryResultLifetime(ctx); managed {
 			request.ManagedQuery = true
 			sessionID, queryID := request.SessionId, request.QueryId

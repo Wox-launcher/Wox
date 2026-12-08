@@ -278,6 +278,7 @@ from .models.toast_msg import ShowToastMsgOption, ShowToastMsgResult, ToastMsgAc
 from .models.image import WoxImage, WoxImageType
 from .models.log import LogLevel
 from .models.mru import MRUData, MRURestoreCallback
+from .models.result import QueryResultRestore, RestoreQueryResultRequest
 from .models.preview import WoxPreview, WoxPreviewListData, WoxPreviewListItem, WoxPreviewScrollPosition, WoxPreviewTag, WoxPreviewType
 from .models.query import (
     ChangeQueryParam,
@@ -592,6 +593,8 @@ __all__: List[str] = [
     # Result
     "ResultTailTextCategory",
     "ResultTailType",
+    "QueryResultRestore",
+    "RestoreQueryResultRequest",
     # MRU
     "MRUData",
     "MRURestoreCallback",

@@ -154,6 +154,7 @@ type resultSessionUI struct {
 }
 
 func (ui resultSessionUI) IsVisible(context.Context) bool    { return ui.visible }
+func (ui resultSessionUI) HasAnyVisibleSession() bool        { return ui.visible }
 func (resultSessionUI) IsPrimarySession(session string) bool { return session == "primary" }
 
 // Continue pins only interpreters owning callbacks in the retained query, including pushed rows.
@@ -168,7 +169,7 @@ func TestHiddenContinuePinsLatestLiveResults(t *testing.T) {
 	m.resultStore.startQuery(ctx, q)
 	m.resultStore.storeResult(ctx, i, q, QueryLayout{}, QueryResult{Id: "pushed", producer: i.implementationSlot()}, "", aliasMatchNone)
 	static := &Instance{Metadata: Metadata{Id: "static"}, process: &processLifecycle{}}
-	m.resultStore.storeResult(ctx, static, q, QueryLayout{}, QueryResult{Id: "mru", restoreItem: &setting.MRUItem{}}, "", aliasMatchNone)
+	m.resultStore.storeResult(ctx, static, q, QueryLayout{}, QueryResult{Id: "mru", restoreItem: &setting.HomepageItem{}}, "", aliasMatchNone)
 	// A late older pipeline can start after the launcher has already selected its latest query.
 	old := Query{Id: "late-old", SessionId: q.SessionId}
 	m.resultStore.startQuery(ctx, old)
@@ -198,4 +199,39 @@ func TestContinueSelectionProcessOwners(t *testing.T) {
 	require.Equal(t, map[string]bool{"primary": true, "secondary": true}, m.pinnedProcessOwners(ctx, setting.LaunchModeContinue))
 	m.AttachUI(resultSessionUI{})
 	require.Equal(t, map[string]bool{"secondary": true}, m.pinnedProcessOwners(ctx, setting.LaunchModeContinue))
+}
+
+func TestMRUQueriesAndRestoredRowsNeverPinProcesses(t *testing.T) {
+	ctx := context.Background()
+	m := newManager()
+	m.AttachUI(resultSessionUI{visible: true})
+
+	inst := &Instance{Metadata: Metadata{Id: "stock"}, process: &processLifecycle{}}
+	inst.setImplementation(lifecycleTestPlugin{})
+
+	homeQuery := Query{Id: "home", SessionId: "primary", Type: QueryTypeInput}
+	homeQuery.Env.IsHomepage = true
+	m.BeginSessionQuery("primary", homeQuery.Id)
+	m.resultStore.startQuery(ctx, homeQuery)
+	m.resultStore.storeResult(ctx, inst, homeQuery, QueryLayout{}, QueryResult{
+		Id:          "aapl",
+		producer:    inst.implementationSlot(),
+		restoreItem: &setting.HomepageItem{Hash: "aapl", PluginID: "stock"},
+	}, "", aliasMatchNone)
+
+	require.Empty(t, m.pinnedProcessOwners(ctx, setting.LaunchModeFresh))
+	require.Empty(t, m.pinnedProcessOwners(ctx, setting.LaunchModeContinue))
+	require.Empty(t, m.pinnedProcessReasons(ctx, setting.LaunchModeContinue))
+
+	// Restored alias rows inside a normal global query must also not pin processes.
+	globalQuery := Query{Id: "global", SessionId: "primary", Type: QueryTypeInput}
+	m.BeginSessionQuery("primary", globalQuery.Id)
+	m.resultStore.startQuery(ctx, globalQuery)
+	m.resultStore.storeResult(ctx, inst, globalQuery, QueryLayout{}, QueryResult{
+		Id:          "alias-aapl",
+		producer:    inst.implementationSlot(),
+		restoreItem: &setting.HomepageItem{Hash: "aapl", PluginID: "stock"},
+	}, "", aliasMatchExact)
+
+	require.Empty(t, m.pinnedProcessOwners(ctx, setting.LaunchModeContinue))
 }

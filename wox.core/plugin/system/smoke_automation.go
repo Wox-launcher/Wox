@@ -70,7 +70,6 @@ func (*smokeAutomationPlugin) GetMetadata() plugin.Metadata {
 		TriggerKeywords: []string{smokeAutomationTrigger, "*"},
 		Features: []plugin.MetadataFeature{
 			{Name: plugin.MetadataFeatureQuerySelection},
-			{Name: plugin.MetadataFeatureMRU},
 		},
 		Commands: []plugin.MetadataCommand{
 			{Command: "preview-scope", Description: "Global and plugin preview boundary fixture"},
@@ -104,7 +103,6 @@ func (*smokeAutomationPlugin) GetMetadata() plugin.Metadata {
 
 func (p *smokeAutomationPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	p.api = initParams.API
-	p.api.OnMRURestore(ctx, p.restoreResultBindingFixture)
 }
 
 // Query dispatches the deterministic native smoke behaviors by metadata command.
@@ -235,10 +233,10 @@ func (p *smokeAutomationPlugin) queryResultBinding() plugin.QueryResponse {
 	return plugin.NewQueryResponse([]plugin.QueryResult{p.resultBindingFixture()})
 }
 
-// restoreResultBindingFixture rebuilds only the result-binding fixture from saved MRU identity.
-func (p *smokeAutomationPlugin) restoreResultBindingFixture(_ context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	if mruData.Title != smokeAutomationResultBindingTitle || mruData.ContextData[smokeAutomationResultBindingContextKey] != smokeAutomationResultBindingMarker {
-		return nil, fmt.Errorf("unsupported smoke MRU restore")
+// RestoreQueryResult rebuilds only the result-binding fixture from saved restore data.
+func (p *smokeAutomationPlugin) RestoreQueryResult(_ context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	if request.Title != smokeAutomationResultBindingTitle || request.Data[smokeAutomationResultBindingContextKey] != smokeAutomationResultBindingMarker {
+		return nil, fmt.Errorf("unsupported smoke result restore")
 	}
 	result := p.resultBindingFixture()
 	return &result, nil
@@ -250,6 +248,11 @@ func (p *smokeAutomationPlugin) resultBindingFixture() plugin.QueryResult {
 		Id:    smokeAutomationResultBindingID,
 		Title: smokeAutomationResultBindingTitle,
 		Icon:  icons.Get(icons.PluginApp),
+		Restore: &plugin.QueryResultRestore{
+			Data: common.ContextData{
+				smokeAutomationResultBindingContextKey: smokeAutomationResultBindingMarker,
+			},
+		},
 		Actions: []plugin.QueryResultAction{{
 			Id:        smokeAutomationResultBindingAction,
 			Name:      "Run binding fixture",

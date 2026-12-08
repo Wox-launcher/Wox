@@ -281,14 +281,20 @@ func (p *WindowManagerPlugin) windowGroupResult(ctx context.Context, group windo
 		Icon:        icons.Get(icons.WindowGroup),
 		Score:       score,
 		IdentityKey: "window-group:" + group.Id,
+		Restore: &plugin.QueryResultRestore{
+			Data: map[string]string{
+				windowManagerRestoreTypeKey:    windowManagerRestoreTypeGroup,
+				windowManagerRestoreGroupIDKey: group.Id,
+			},
+		},
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:      "i18n:plugin_window_manager_group_action_apply",
 				Icon:      icons.Get(icons.ActionExecute),
 				IsDefault: true,
 				ContextData: map[string]string{
-					windowManagerMRUTypeKey:    windowManagerMRUTypeGroup,
-					windowManagerMRUGroupIDKey: group.Id,
+					windowManagerRestoreTypeKey:    windowManagerRestoreTypeGroup,
+					windowManagerRestoreGroupIDKey: group.Id,
 				},
 				Action: func(actionCtx context.Context, actionContext plugin.ActionContext) {
 					p.applyWindowGroup(actionCtx, capturedGroup)

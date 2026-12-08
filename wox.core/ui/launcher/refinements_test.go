@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"wox/plugin"
+	"wox/setting"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 )
@@ -274,10 +275,10 @@ func TestBeginQueryTransitionKeepsVisibleResultsDuringGracePeriod(t *testing.T) 
 	}
 }
 
-func TestBeginQueryTransitionKeepsVisibleResultsForMRU(t *testing.T) {
+func TestBeginQueryTransitionKeepsVisibleResultsForHomepage(t *testing.T) {
 	app := bindTestApp(&App{
-		querySession: queryController{query: plainQuery{QueryID: "mru-query"}},
-		show:         showAppParams{StartPage: "mru"},
+		querySession: queryController{query: plainQuery{QueryID: "homepage-query"}},
+		show:         showAppParams{StartPage: setting.StartPageHomepage},
 		visible:      true,
 		resultList: resultController{
 			results:        []queryResult{{ID: "old-result", QueryID: "old-query"}},

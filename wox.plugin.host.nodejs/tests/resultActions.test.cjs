@@ -448,3 +448,23 @@ test("removeResult releases callbacks only after an accepted removal", async () 
   assert.equal(callbacks.find("a", "current", "row").results.has("row"), false)
   assert.ok(callbacks.find("a", "old", "row").results.has("row"))
 })
+
+test("restoreQueryResult invokes Plugin.restoreQueryResult and caches result actions", async () => {
+  const calls = []
+  const { callbacks } = fixture(async () => ({ Results: [] }))
+  const instance = rpc.pluginInstances.get("owner")
+  instance.Plugin.restoreQueryResult = async (_ctx, request) => ({
+    Title: `Restored:${request.IdentityKey}:${request.Title}`,
+    Actions: [{ Id: "open", Action: async () => calls.push(`exec:${request.Data.code}`) }]
+  })
+
+  const restored = await call("restoreQueryResult", "a", "home", {
+    ResultId: "mru-row",
+    Request: JSON.stringify({ IdentityKey: "stock:aapl", Title: "Apple", Data: { code: "AAPL" } })
+  })
+  assert.equal(restored.Id, "mru-row")
+  assert.equal(restored.Title, "Restored:stock:aapl:Apple")
+  assert.ok(callbacks.find("a", "home", "mru-row")?.results.has("mru-row"))
+  await call("action", "a", "home", { ResultId: "mru-row", ActionId: "open" })
+  assert.deepEqual(calls, ["exec:AAPL"])
+})

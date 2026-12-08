@@ -845,6 +845,10 @@ class PublicAPI(Protocol):
         """
         Register MRU (Most Recently Used) restore callback.
 
+        Deprecated: Set ``Result.restore`` on restorable results and implement
+        ``async def restore_query_result(self, ctx, request)`` on your plugin class
+        instead of registering during ``init()``.
+
         The callback reconstructs a result from its stored MRU data. The plugin
         must declare the MRU feature. Return a Result, or None if the item is
         no longer valid. Return promptly; start-page restoration has a timeout.

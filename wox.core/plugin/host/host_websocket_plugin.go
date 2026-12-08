@@ -244,6 +244,26 @@ func (w *WebsocketPlugin) InvokeManifestAction(ctx context.Context, handler stri
 	return err
 }
 
+// RestoreQueryResult invokes the plugin's optional restoreQueryResult method over WebSocket.
+func (w *WebsocketPlugin) RestoreQueryResult(ctx context.Context, req plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	reqJson, marshalErr := json.Marshal(req)
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
+	result, invokeErr := w.websocketHost.invokeMethod(ctx, w.metadata, "restoreQueryResult", map[string]string{
+		"Request":  string(reqJson),
+		"ResultId": req.RestoredResultID,
+	})
+	if invokeErr != nil || result == nil {
+		return nil, invokeErr
+	}
+	var queryResult plugin.QueryResult
+	if decodeErr := w.websocketHost.decodeHostResult(result, &queryResult); decodeErr != nil {
+		return nil, decodeErr
+	}
+	return &queryResult, nil
+}
+
 func (w *WebsocketPlugin) RunScheduled(ctx context.Context, handler string) error {
 	_, err := w.websocketHost.invokeMethod(ctx, w.metadata, "scheduled", map[string]string{"Handler": handler})
 	return err

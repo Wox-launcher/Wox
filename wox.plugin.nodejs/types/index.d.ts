@@ -356,6 +356,15 @@ export interface Plugin {
    * ```
    */
   query: (ctx: Context, query: Query) => Promise<QueryReturn>
+
+  /**
+   * Reconstruct a restorable result outside its original query (Homepage refresh, deferred action execution,
+   * result hotkeys, or result aliases).
+   *
+   * Return `null` when the item no longer exists so Wox removes it from Homepage; throw an error for
+   * transient failures so Wox keeps the saved snapshot.
+   */
+  restoreQueryResult?: (ctx: Context, request: RestoreQueryResultRequest) => Promise<Result | null>
 }
 
 /**
@@ -846,6 +855,35 @@ export interface Result {
    * paths so the desktop shell can transfer them to another app.
    */
   DragData?: ResultDragData
+
+  /**
+   * Marks this result as restorable outside its original query for Homepage, Result Hotkeys, and Result Aliases.
+   * Omit or leave undefined for placeholders, prompts, errors, and other transient states.
+   */
+  Restore?: QueryResultRestore
+}
+
+export interface QueryResultRestore {
+  /** Optional plugin-defined payload needed to reconstruct this result later. */
+  Data?: MapString
+  /**
+   * Set true when display content changes over time (e.g. stock price, weather).
+   * Wox renders the saved snapshot immediately on Homepage/Alias open and refreshes asynchronously via restoreQueryResult.
+   */
+  Dynamic?: boolean
+  /**
+   * Set true to keep this result restorable for Result Hotkeys and Aliases without adding it to Homepage.
+   */
+  ExcludeFromHomepage?: boolean
+}
+
+export interface RestoreQueryResultRequest {
+  IdentityKey: string
+  Data: MapString
+  Title: string
+  SubTitle: string
+  Icon: WoxImage
+  Env: QueryEnv
 }
 
 export interface ResultDragData {
@@ -1955,11 +1993,10 @@ export interface PublicAPI {
   AIChatStream: (ctx: Context, model: AI.AIModel, conversations: AI.Conversation[], options: AI.ChatOptions, callback: AI.ChatStreamFunc) => Promise<void>
 
   /**
-   * Register an MRU restore callback. The plugin must declare the MRU feature.
-   * Return promptly; start-page restoration has a timeout.
+   * Register an MRU restore callback.
+   * @deprecated Set `Result.Restore` on restorable results and implement `Plugin.restoreQueryResult` instead of registering in `init()`.
    * @param ctx Context
    * @param callback Callback function that takes MRUData and returns Result or null
-   *                 Return null if the MRU data is no longer valid
    */
   OnMRURestore: (ctx: Context, callback: (ctx: Context, mruData: MRUData) => Promise<Result | null>) => Promise<void>
 

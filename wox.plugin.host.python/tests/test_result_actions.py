@@ -418,3 +418,23 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.api.remove_result(ctx, option)).success)
         self.assertNotIn("row", self.callbacks.find("a", "current", "row").results)
         self.assertIn("row", self.callbacks.find("a", "old", "row").results)
+
+    async def test_restore_query_result_dispatches_plugin_method_and_caches_actions(self):
+        async def restore_query_result(_ctx, req):
+            code = req.data.get("code")
+            res = result("mru-row", lambda _c, _a: self.calls.append(f"exec:{code}"))
+            res.title = f"Restored:{req.identity_key}:{req.title}"
+            return res
+
+        self.plugin.restore_query_result = restore_query_result
+        restored = await self.call(
+            "restoreQueryResult",
+            "a",
+            "home",
+            ResultId="mru-row",
+            Request=json.dumps({"IdentityKey": "stock:aapl", "Title": "Apple", "Data": {"code": "AAPL"}}),
+        )
+        self.assertEqual(restored["Id"], "mru-row")
+        self.assertEqual(restored["Title"], "Restored:stock:aapl:Apple")
+        await self.call("action", "a", "home", ResultId="mru-row", ActionId="open")
+        self.assertEqual(self.calls, ["exec:AAPL"])

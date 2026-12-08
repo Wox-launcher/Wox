@@ -23,8 +23,9 @@ type factStream func(context.Context, protocol.Kind, protocol.Boundary, filesear
 var errStopForCompaction = errors.New("stop NTFS subscription for compaction")
 
 const (
-	defaultNTFSCompactionMinInterval = 5 * time.Minute
-	defaultNTFSCompactionQuietWindow = 15 * time.Second
+	defaultNTFSCompactionMinInterval  = 5 * time.Minute
+	defaultNTFSCompactionQuietWindow  = 15 * time.Second
+	defaultNTFSCompactionStartupDelay = 2 * time.Minute
 )
 
 type nativeBuildProgress struct {
@@ -40,19 +41,21 @@ type ntfsSource struct {
 	stream factStream
 	// Idle metadata events advance only this volatile cursor. Persisting a
 	// checkpoint for our own journal write would create another USN event.
-	readCursor            protocol.Boundary
-	notify                func(context.Context, []ContentHookNotification)
-	wantsNotifications    func() bool
-	notificationScopes    func() ([]string, bool)
-	progress              func(nativeBuildProgress)
-	changed               func()
-	onCheckpoint          func()
-	lastCompacted         time.Time
-	lastWriteAt           time.Time
-	compactionMu          sync.Mutex
-	compactionMinInterval time.Duration
-	compactionQuietWindow time.Duration
-	now                   func() time.Time
+	readCursor             protocol.Boundary
+	notify                 func(context.Context, []ContentHookNotification)
+	wantsNotifications     func() bool
+	notificationScopes     func() ([]string, bool)
+	progress               func(nativeBuildProgress)
+	changed                func()
+	onCheckpoint           func()
+	lastCompacted          time.Time
+	lastWriteAt            time.Time
+	startedAt              time.Time
+	compactionMu           sync.Mutex
+	compactionMinInterval  time.Duration
+	compactionQuietWindow  time.Duration
+	compactionStartupDelay time.Duration
+	now                    func() time.Time
 }
 
 func (s *ntfsSource) currentTime() time.Time {
@@ -62,7 +65,7 @@ func (s *ntfsSource) currentTime() time.Time {
 	return time.Now()
 }
 
-func (s *ntfsSource) compactionPolicy() (minInterval, quietWindow time.Duration) {
+func (s *ntfsSource) compactionPolicy() (minInterval, quietWindow, startupDelay time.Duration) {
 	minInterval = defaultNTFSCompactionMinInterval
 	if s.compactionMinInterval > 0 {
 		minInterval = s.compactionMinInterval
@@ -71,7 +74,11 @@ func (s *ntfsSource) compactionPolicy() (minInterval, quietWindow time.Duration)
 	if s.compactionQuietWindow > 0 {
 		quietWindow = s.compactionQuietWindow
 	}
-	return minInterval, quietWindow
+	startupDelay = defaultNTFSCompactionStartupDelay
+	if s.compactionStartupDelay > 0 {
+		startupDelay = s.compactionStartupDelay
+	}
+	return minInterval, quietWindow, startupDelay
 }
 
 // markCompacted records the latest full-volume generation publication so
@@ -101,11 +108,16 @@ func (s *ntfsSource) compactionDelay(now time.Time) (time.Duration, bool) {
 	if s.store.NeedsUrgentCompaction() {
 		return 0, true
 	}
-	minInterval, quietWindow := s.compactionPolicy()
+	minInterval, quietWindow, startupDelay := s.compactionPolicy()
 	s.compactionMu.Lock()
 	lastCompacted, lastWriteAt := s.lastCompacted, s.lastWriteAt
 	s.compactionMu.Unlock()
 	readyAt := now
+	if !s.startedAt.IsZero() {
+		if startupAt := s.startedAt.Add(startupDelay); startupAt.After(readyAt) {
+			readyAt = startupAt
+		}
+	}
 	if !lastCompacted.IsZero() {
 		if cooldownAt := lastCompacted.Add(minInterval); cooldownAt.After(readyAt) {
 			readyAt = cooldownAt

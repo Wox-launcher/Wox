@@ -76,19 +76,12 @@ func (c *ColorPlugin) GetMetadata() plugin.Metadata {
 			{
 				Name: plugin.MetadataFeatureIgnoreAutoScore,
 			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
 		},
 	}
 }
 
 func (c *ColorPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	c.api = initParams.API
-	c.api.OnMRURestore(ctx, c.handleMRURestore)
 }
 
 func (c *ColorPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -200,35 +193,23 @@ func (c *ColorPlugin) buildColorResult(ctx context.Context, color parsedColor, i
 		GroupScore:  groupScore,
 		IdentityKey: color.Hex,
 		Tails:       c.buildColorTails(ctx, complement, analogousLeft, analogousRight),
-		Actions:     attachColorMRUContext(c.buildColorActions(ctx, color, item, complement, analogousLeft, analogousRight, rgb, hsl), color.Hex),
+		Actions:     c.buildColorActions(ctx, color, item, complement, analogousLeft, analogousRight, rgb, hsl),
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"hex": color.Hex}},
 	}
 }
 
-func colorMRUContext(hex string) common.ContextData {
-	return common.ContextData{"hex": hex}
-}
-
-func attachColorMRUContext(actions []plugin.QueryResultAction, hex string) []plugin.QueryResultAction {
-	data := colorMRUContext(hex)
-	for i := range actions {
-		if actions[i].ContextData == nil {
-			actions[i].ContextData = data
-			continue
-		}
-		actions[i].ContextData["hex"] = hex
-	}
-	return actions
-}
-
-// handleMRURestore rebuilds a color result from the stored HEX value.
-func (c *ColorPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	hex := strings.TrimSpace(mruData.ContextData["hex"])
+// RestoreQueryResult rebuilds a color result from the stored HEX value.
+func (c *ColorPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	hex := strings.TrimSpace(request.Data["hex"])
 	if hex == "" {
-		return nil, fmt.Errorf("empty color hex in context data")
+		hex = strings.TrimSpace(request.IdentityKey)
+	}
+	if hex == "" {
+		return nil, fmt.Errorf("empty color hex in restore data")
 	}
 	parsed, ok := parseHexColor(hex)
 	if !ok {
-		return nil, fmt.Errorf("invalid color hex in context data: %s", hex)
+		return nil, fmt.Errorf("invalid color hex in restore data: %s", hex)
 	}
 	item := ColorHistoryItem{Hex: parsed.Hex}
 	for _, historyItem := range c.loadHistory(ctx) {

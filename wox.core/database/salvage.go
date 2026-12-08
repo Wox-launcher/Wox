@@ -81,7 +81,7 @@ func recoverWithCLI(ctx context.Context, sqlite, src, dst string) (int, error) {
 		return 0, err
 	}
 	var rows int
-	if err := conn.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM wox_settings) + (SELECT count(*) FROM plugin_settings) + (SELECT count(*) FROM mru_records) + (SELECT count(*) FROM oplogs)").Scan(&rows); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM wox_settings) + (SELECT count(*) FROM plugin_settings) + (SELECT count(*) FROM homepage_records) + (SELECT count(*) FROM oplogs)").Scan(&rows); err != nil {
 		return 0, err
 	}
 	if rows == 0 {
@@ -142,7 +142,7 @@ func salvageDatabase(ctx context.Context, src, dst string) (int, error) {
 		}
 		count += copied
 		switch stmt.Schema.Table {
-		case "wox_settings", "plugin_settings", "mru_records", "oplogs":
+		case "wox_settings", "plugin_settings", "homepage_records", "oplogs":
 			userRows += copied
 		}
 	}

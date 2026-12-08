@@ -41,18 +41,18 @@ func (m *Manager) polishCachedResultUpdate(ctx context.Context, resultCache *Que
 
 		bindingResult := resultCache.Result
 		bindingResult.Actions = actions
-		if resultCache.Query.Env.IsMRU {
-			// MRU restore owns its system actions, including the removal callback's
-			// captured item hash. Reuse them after GetUpdatableResult filters them out.
+		if resultCache.Query.Env.IsHomepage {
+			// Homepage rows preserve their core actions across in-place snapshot updates
+			// because updatableResultFromCache strips system actions from result.Actions.
 			for _, action := range resultCache.Result.Actions {
 				if action.IsSystemAction && action.Id != systemActionSetResultHotkeyID && action.Id != systemActionSetResultAliasID {
 					actions = append(actions, action)
 				}
 			}
-			actions = append(actions, m.newResultBindingActions(ctx, pluginInstance, resultCache.Query, bindingResult, resultCache.SourceMRUHash)...)
+			actions = append(actions, m.newResultBindingActions(ctx, pluginInstance, resultCache.Query, bindingResult, resultCache.SourceResultHash)...)
 		} else {
-			// Regular queries regenerate system actions to reflect pin/unpin changes.
-			actions = append(actions, m.getDefaultActions(ctx, pluginInstance, resultCache.Query, bindingResult, resultCache.SourceMRUHash)...)
+			// Regular queries regenerate system actions to reflect pin/unpin and homepage membership changes.
+			actions = append(actions, m.getDefaultActions(ctx, pluginInstance, resultCache.Query, bindingResult, resultCache.SourceResultHash)...)
 		}
 
 		m.translateResultActions(ctx, pluginInstance, actions)
@@ -167,7 +167,7 @@ func (m *Manager) polishCachedResultUpdate(ctx context.Context, resultCache *Que
 		resultCache.Result.DragData = dragData
 	}
 
-	m.applyResultTitleTags(ctx, pluginInstance, resultCache.Query, &resultCache.Result, resultCache.SourceMRUHash)
+	m.applyResultTitleTags(ctx, pluginInstance, resultCache.Query, &resultCache.Result, resultCache.SourceResultHash)
 	titleTags := append([]QueryResultTitleTag(nil), resultCache.Result.TitleTags...)
 	result.TitleTags = &titleTags
 

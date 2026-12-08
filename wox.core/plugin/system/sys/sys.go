@@ -98,11 +98,6 @@ func (r *SysPlugin) GetMetadata() plugin.Metadata {
 			"Macos",
 			"Linux",
 		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-			},
-		},
 	}
 }
 
@@ -136,8 +131,6 @@ func (r *SysPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	r.commandsMu.RLock()
 	r.getCommandSearchIndex(ctx)
 	r.commandsMu.RUnlock()
-
-	r.api.OnMRURestore(ctx, r.handleMRURestore)
 }
 
 func (r *SysPlugin) buildCommands() []SysCommand {
@@ -764,6 +757,7 @@ func (r *SysPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 				IdentityKey: "plugin-settings:" + instance.Metadata.Id,
 				Score:       matchScore,
 				Icon:        pluginIcon,
+				Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginSettingsId": instance.Metadata.Id}},
 				Actions: []plugin.QueryResultAction{
 					{
 						Name: "i18n:plugin_sys_execute",
@@ -935,6 +929,7 @@ func (r *SysPlugin) buildCommandResult(ctx context.Context, query plugin.Query, 
 		Score:       score,
 		Icon:        command.Icon,
 		Actions:     []plugin.QueryResultAction{r.buildCommandAction(command, contextData)},
+		Restore:     &plugin.QueryResultRestore{Data: contextData},
 	}
 }
 
@@ -953,12 +948,45 @@ func sysCommandIdentityKey(command SysCommand, contextData common.ContextData) s
 	return id
 }
 
-func (r *SysPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
+// RestoreQueryResult rebuilds a system command or plugin-settings shortcut from saved restore data.
+func (r *SysPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	if pluginSettingsID := strings.TrimSpace(request.Data["pluginSettingsId"]); pluginSettingsID != "" {
+		for _, instance := range plugin.GetPluginManager().GetPluginInstances() {
+			if instance.Metadata.Id == pluginSettingsID {
+				pluginIcon := icons.Get(icons.ActionSettings)
+				if iconImg, parseErr := common.ParseWoxImage(instance.Metadata.Icon); parseErr == nil {
+					pluginIcon = common.ConvertRelativePathToAbsolutePath(ctx, iconImg, instance.PluginDirectory)
+				}
+				title := fmt.Sprintf(r.api.GetTranslation(ctx, "plugin_sys_open_plugin_settings"), instance.GetName(ctx))
+				return &plugin.QueryResult{
+					Title:       title,
+					IdentityKey: "plugin-settings:" + instance.Metadata.Id,
+					Icon:        pluginIcon,
+					Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginSettingsId": instance.Metadata.Id}},
+					Actions: []plugin.QueryResultAction{
+						{
+							Name: "i18n:plugin_sys_execute",
+							Icon: icons.Get(icons.ActionExecute),
+							Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+								plugin.GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{
+									Path:  "/plugin/setting",
+									Param: instance.Metadata.Id,
+								})
+							},
+							PreventHideAfterAction: true,
+						},
+					},
+				}, nil
+			}
+		}
+		return nil, fmt.Errorf("plugin settings target no longer exists: %s", pluginSettingsID)
+	}
+
 	r.commandsMu.RLock()
 	defer r.commandsMu.RUnlock()
-	commandID := mruData.ContextData["commandId"]
+	commandID := request.Data["commandId"]
 	if commandID == "" {
-		return nil, fmt.Errorf("empty commandId in context data")
+		return nil, fmt.Errorf("empty commandId in restore data")
 	}
 
 	// Find the command by ID
@@ -980,9 +1008,10 @@ func (r *SysPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData
 	result := &plugin.QueryResult{
 		Title:       foundCommand.Title,
 		SubTitle:    foundCommand.SubTitle,
-		IdentityKey: sysCommandIdentityKey(*foundCommand, mruData.ContextData),
+		IdentityKey: sysCommandIdentityKey(*foundCommand, request.Data),
 		Icon:        foundCommand.Icon,
-		Actions:     []plugin.QueryResultAction{r.buildCommandAction(*foundCommand, mruData.ContextData)},
+		Actions:     []plugin.QueryResultAction{r.buildCommandAction(*foundCommand, request.Data)},
+		Restore:     &plugin.QueryResultRestore{Data: request.Data},
 	}
 
 	return result, nil

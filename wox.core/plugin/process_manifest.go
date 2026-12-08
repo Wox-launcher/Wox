@@ -21,7 +21,6 @@ var manifestHandlerName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 type manifestDispatcher interface {
 	InvokeManifestTool(context.Context, string, InvokePluginToolHandlerOption) InvokePluginToolHandlerResult
 	InvokeManifestAction(context.Context, string, any) error
-	InvokeManifestMRURestore(context.Context, string, MRUData) (*QueryResult, error)
 	RunScheduled(context.Context, string) error
 }
 

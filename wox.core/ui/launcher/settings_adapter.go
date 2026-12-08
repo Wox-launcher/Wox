@@ -535,7 +535,7 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 func (c *generalSettingsController) localizedSettingChoiceLabel(key string, choice settingChoice) string {
 	choiceKeys := map[string]map[string]string{
 		"LaunchMode":         {"fresh": "ui_launch_mode_fresh", "continue": "ui_launch_mode_continue"},
-		"StartPage":          {"blank": "ui_start_page_blank", "mru": "ui_start_page_mru"},
+		"StartPage":          {"blank": "ui_start_page_blank", "homepage": "ui_start_page_homepage"},
 		"ShowPosition":       {"mouse_screen": "ui_show_position_mouse_screen", "active_screen": "ui_show_position_active_screen", "last_location": "ui_show_position_last_location", "specific_screen": "ui_show_position_specific_screen"},
 		"UiDensity":          {"compact": "ui_interface_size_compact", "normal": "ui_interface_size_normal", "comfortable": "ui_interface_size_comfortable", "large": "ui_interface_size_large"},
 		"AppFontFamily":      {"": "ui_app_font_family_system_default"},
@@ -554,7 +554,7 @@ func (c *generalSettingsController) localizedSettingChoiceLabel(key string, choi
 func (c *generalSettingsController) localizedSettingChoiceTooltip(key string, choice settingChoice) string {
 	tooltipKeys := map[string]map[string]string{
 		"LaunchMode":     {"fresh": "ui_launch_mode_fresh_tips", "continue": "ui_launch_mode_continue_tips"},
-		"StartPage":      {"blank": "ui_start_page_blank_tips", "mru": "ui_start_page_mru_tips"},
+		"StartPage":      {"blank": "ui_start_page_blank_tips", "homepage": "ui_start_page_homepage_tips"},
 		"ReleaseChannel": {"stable": "ui_release_channel_stable_tips", "beta": "ui_release_channel_beta_tips"},
 	}
 	if valueKeys := tooltipKeys[key]; valueKeys != nil {

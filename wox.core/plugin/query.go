@@ -166,7 +166,7 @@ type QueryEnv struct {
 	ActiveWindowId                           string `json:"-"` // exact top-level window ID, including KWin UUIDs
 	ActiveWindowIsOpenSaveDialog             bool   `json:"-"` // active window is open/save dialog when user query
 	ActiveWindowIsOpenSaveDialogSelectFolder bool   `json:"-"` // open/save dialog is folder-only; implies ActiveWindowIsOpenSaveDialog
-	IsMRU                                    bool   `json:"-"` // query is restoring MRU results
+	IsHomepage                               bool   `json:"-"` // query is restoring homepage results
 }
 
 // QueryResponse is the complete plugin answer for one query execution.
@@ -298,12 +298,25 @@ type QueryResultDragData struct {
 	PreventHideAfterDrag bool
 }
 
+// QueryResultRestore marks a QueryResult as restorable outside its original query.
+// Restorable results support Result Hotkeys/Aliases and, unless ExcludeFromHomepage is true, Homepage.
+type QueryResultRestore struct {
+	// Data carries optional plugin-defined payload needed to reconstruct this result later.
+	Data map[string]string `json:",omitempty"`
+	// Dynamic indicates display content changes over time (e.g. stock price, weather).
+	// On Homepage/Alias open, Wox renders the saved snapshot immediately and refreshes asynchronously.
+	Dynamic bool `json:",omitempty"`
+	// ExcludeFromHomepage keeps the result restorable for hotkeys and aliases without showing it on Homepage.
+	ExcludeFromHomepage bool `json:",omitempty"`
+}
+
 // Query result return from plugin
 type QueryResult struct {
-	producer           *Plugin
-	restoreItem        *setting.MRUItem
-	mruRestoreTimedOut bool
-	Payloads           []QueryResultPayload `json:",omitempty"`
+	producer              *Plugin
+	restoreItem           *setting.HomepageItem
+	isSnapshotPlaceholder bool
+	restoreTimedOut       bool
+	Payloads              []QueryResultPayload `json:",omitempty"`
 	// Result id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you
 	Id string
 	// Title support i18n
@@ -323,7 +336,7 @@ type QueryResult struct {
 	RankAboveUsage bool `json:"-"`
 	// IdentityKey optionally identifies one durable item or command, independent of its displayed text.
 	// Omit it for placeholders, prompts, and transient states without a durable identity.
-	// Usage history, MRU restore, and query pins use it; MRU HashBy also accepts the older "scoreKey".
+	// Usage history, result restoration, Homepage, Result Bindings, and query pins use it.
 	IdentityKey string
 	// Group results, Wox will group results by group name
 	Group string
@@ -337,12 +350,15 @@ type QueryResult struct {
 	Actions []QueryResultAction
 	// DragData declares what can be dragged out of Wox for this result.
 	DragData *QueryResultDragData
+	// Restore declares whether this result can be reconstructed offline/later for Homepage and Result Bindings.
+	// Leave nil for non-restorable placeholders, prompts, errors, and transient states.
+	Restore *QueryResultRestore `json:",omitempty"`
 }
 
 const (
 	QueryResultTitleTagKindAlias    = "alias"
 	QueryResultTitleTagKindHotkey   = "hotkey"
-	QueryResultTitleTagKindMRUCache = "mru-cache"
+	QueryResultTitleTagKindSnapshot = "snapshot"
 )
 
 // QueryResultTitleTag is one compact chip rendered after a result title.
@@ -396,8 +412,9 @@ func NewQueryResultTailTexts(texts ...string) []QueryResultTail {
 }
 
 type QueryResultAction struct {
-	restoreDefault bool
-	callbackOwner  *Plugin
+	restoreDefault  bool
+	deferredRestore bool
+	callbackOwner   *Plugin
 	// HostCallbackId identifies the closure for this row when a runtime reuses public action IDs.
 	HostCallbackId string `json:",omitempty"`
 	// Action id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you

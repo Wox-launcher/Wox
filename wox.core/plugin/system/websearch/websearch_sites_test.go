@@ -37,7 +37,10 @@ func TestWebSearchSitePreviewPreservesBrowserOptions(t *testing.T) {
 		if len(headless.Results) != 1 || headless.Results[0].Preview.PreviewData != result.Preview.PreviewData {
 			t.Fatal("headless site lost browser options")
 		}
-		restored, err := p.handleMRURestore(context.Background(), plugin.MRUData{ContextData: action.ContextData})
+		if result.Restore == nil {
+			t.Fatalf("expected Restore metadata on site result: %+v", result)
+		}
+		restored, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{Data: result.Restore.Data})
 		if err != nil || restored.Preview.PreviewData != result.Preview.PreviewData {
 			t.Fatalf("fixed-site history failed: %+v %v", restored, err)
 		}
@@ -48,13 +51,13 @@ func TestWebSearchSitePreviewPreservesBrowserOptions(t *testing.T) {
 func TestWebSearchMRURestoreRequiresParameters(t *testing.T) {
 	search := webSearch{Keyword: "s", Urls: []string{"https://example.com/?q={wox:parameter?name=query}"}}
 	p := &WebSearchPlugin{webSearches: []webSearch{search}}
-	if _, err := p.handleMRURestore(context.Background(), plugin.MRUData{ContextData: webSearchMRUContext(search, nil)}); err == nil {
+	if _, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{Data: webSearchMRUContext(search, nil)}); err == nil {
 		t.Fatal("parameterized search accepted empty history")
 	}
 	search = webSearch{Keyword: "clip", Urls: []string{"https://example.com/?q={wox:clipboard_text}"}, OpenInWebView: true}
 	p.webSearches = []webSearch{search}
 	data := webSearchMRUContext(search, map[string]string{plugin.QueryVariableClipboardText: "captured"})
-	if result, err := p.handleMRURestore(context.Background(), plugin.MRUData{ContextData: data}); err != nil || result.Preview.IsEmpty() {
+	if result, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{Data: data}); err != nil || result.Preview.IsEmpty() {
 		t.Fatalf("captured history context was lost: %+v %v", result, err)
 	}
 }

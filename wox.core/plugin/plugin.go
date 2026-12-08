@@ -36,6 +36,12 @@ type GlanceProvider interface {
 	Glance(ctx context.Context, request GlanceRequest) GlanceResponse
 }
 
+// QueryResultRestorer is implemented by built-in Go plugins and external host adapters
+// that reconstruct a QueryResult from persisted restore data.
+type QueryResultRestorer interface {
+	RestoreQueryResult(ctx context.Context, request RestoreQueryResultRequest) (*QueryResult, error)
+}
+
 // PreparedSearchReleaser drops precomputed fuzzy-match text kept for the query hot path.
 // The next query rebuilds it.
 type PreparedSearchReleaser interface {

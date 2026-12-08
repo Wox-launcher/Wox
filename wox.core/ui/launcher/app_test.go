@@ -11,6 +11,7 @@ import (
 
 	"wox/common"
 	"wox/plugin"
+	"wox/setting"
 	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	previewview "wox/ui/launcher/view/preview"
@@ -20,20 +21,20 @@ import (
 	utilselection "wox/util/selection"
 )
 
-type requestMRUTestServices struct {
+type requestHomepageTestServices struct {
 	contract.Services
 }
 
-func (requestMRUTestServices) QueryMRU(context.Context, string, string) ([]plugin.QueryResultUI, error) {
+func (requestHomepageTestServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
 	return nil, errors.New("stop after request")
 }
 
-type mruResultsTestServices struct {
+type homepageResultsTestServices struct {
 	contract.Services
 }
 
-func (mruResultsTestServices) QueryMRU(context.Context, string, string) ([]plugin.QueryResultUI, error) {
-	return []plugin.QueryResultUI{{Id: "mru"}}, nil
+func (homepageResultsTestServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
+	return []plugin.QueryResultUI{{Id: "homepage"}}, nil
 }
 
 type remotePreviewTestServices struct {
@@ -266,16 +267,16 @@ func TestLauncherGridHidesRegularPreview(t *testing.T) {
 	}
 }
 
-func TestMRUResultsResetGridLayout(t *testing.T) {
-	app := New(false, mruResultsTestServices{})
+func TestHomepageResultsResetGridLayout(t *testing.T) {
+	app := New(false, homepageResultsTestServices{})
 	app.uiCall = nil
 	app.resultList.layout = queryLayout{GridLayout: &gridLayout{Columns: 4}}
 	defer app.cancel()
 
-	app.loadTypedMRU(context.Background(), app.querySession.query.QueryID)
+	app.loadTypedHomepage(context.Background(), app.querySession.query.QueryID)
 
 	if app.resultList.layout.GridLayout != nil {
-		t.Fatal("MRU results retained the previous query's grid layout")
+		t.Fatal("homepage results retained the previous query's grid layout")
 	}
 }
 
@@ -954,10 +955,10 @@ func TestSelectableIndexFromPreservesExplicitRefreshIndex(t *testing.T) {
 	}
 }
 
-// TestRefreshMRUPreservesSelection covers the extra query generation used by the homepage.
-func TestRefreshMRUPreservesSelection(t *testing.T) {
+// TestRefreshHomepagePreservesSelection covers the extra query generation used by the homepage.
+func TestRefreshHomepagePreservesSelection(t *testing.T) {
 	services := &sendQueryRecorderServices{}
-	app := newSendQueryTestApp(services, newInputQuery(""), showAppParams{StartPage: "mru"})
+	app := newSendQueryTestApp(services, newInputQuery(""), showAppParams{StartPage: setting.StartPageHomepage})
 	app.resultList.selected = 2
 	if err := app.RefreshQuery(context.Background(), common.RefreshQueryOptions{PreserveSelectedIndex: true}); err != nil {
 		t.Fatalf("refresh homepage: %v", err)
@@ -1278,11 +1279,11 @@ func TestQueryTextChangeDisablesHistoryRecall(t *testing.T) {
 	}
 }
 
-func TestRequestMRUPreservesGlance(t *testing.T) {
+func TestRequestHomepagePreservesGlance(t *testing.T) {
 	item := &glanceItem{Text: "100 MB"}
 	uiDepth := 0
 	app := bindTestApp(&App{
-		services:      requestMRUTestServices{},
+		services:      requestHomepageTestServices{},
 		lifecycleCtx:  context.Background(),
 		querySession:  queryController{editor: woxui.NewTextEditor("query")},
 		glance:        glanceController{glanceItem: item},
@@ -1298,23 +1299,23 @@ func TestRequestMRUPreservesGlance(t *testing.T) {
 		},
 	})
 
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
 	if app.glance.glanceItem != item {
-		t.Fatal("MRU request cleared the visible Glance item")
+		t.Fatal("homepage request cleared the visible Glance item")
 	}
 }
 
-func TestRequestMRUPreservesVisibleResultsDuringTransition(t *testing.T) {
+func TestRequestHomepagePreservesVisibleResultsDuringTransition(t *testing.T) {
 	app := bindTestApp(&App{
-		services:     requestMRUTestServices{},
+		services:     requestHomepageTestServices{},
 		lifecycleCtx: context.Background(),
 		querySession: queryController{
 			editor: woxui.NewTextEditor("query"),
 			query:  newInputQuery("old"),
 		},
-		show:    showAppParams{StartPage: "mru"},
+		show:    showAppParams{StartPage: setting.StartPageHomepage},
 		visible: true,
 		resultList: resultController{
 			results:        []queryResult{{ID: "old-result", QueryID: "old-query"}},
@@ -1325,32 +1326,32 @@ func TestRequestMRUPreservesVisibleResultsDuringTransition(t *testing.T) {
 	})
 
 	oldQueryID := app.querySession.query.QueryID
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
 	if app.querySession.queryTransitionTimer == nil {
-		t.Fatal("MRU request did not start result transition timer")
+		t.Fatal("homepage request did not start result transition timer")
 	}
 	app.querySession.queryTransitionTimer.Stop()
 	app.querySession.queryTransitionTimer = nil
 
 	if app.querySession.query.QueryID == oldQueryID {
-		t.Fatal("MRU request reused the previous query ID")
+		t.Fatal("homepage request reused the previous query ID")
 	}
 	if len(app.resultList.results) != 1 || app.resultList.results[0].ID != "old-result" || app.resultList.selected != 0 {
-		t.Fatalf("MRU transition state = results %#v selected %d, want previous result selected", app.resultList.results, app.resultList.selected)
+		t.Fatalf("homepage transition state = results %#v selected %d, want previous result selected", app.resultList.results, app.resultList.selected)
 	}
 }
 
-// newRetainedMRUTestApp reproduces the launcher state the smoke suite hits when it
-// clears a query that produced results: the default StartPage is "mru", so the
+// newRetainedHomepageTestApp reproduces the launcher state the smoke suite hits when it
+// clears a query that produced results: the default StartPage is "homepage", so the
 // transition keeps the previous results visible instead of blanking the list.
-func newRetainedMRUTestApp(t *testing.T) *App {
+func newRetainedHomepageTestApp(t *testing.T) *App {
 	t.Helper()
-	app := New(false, requestMRUTestServices{})
+	app := New(false, requestHomepageTestServices{})
 	app.uiCall = nil
 	t.Cleanup(app.cancel)
-	app.show = showAppParams{StartPage: "mru"}
+	app.show = showAppParams{StartPage: setting.StartPageHomepage}
 	app.visible = true
 	app.querySession.query = newInputQuery("1+1")
 	app.querySession.editor = woxui.NewTextEditor("1+1")
@@ -1371,7 +1372,7 @@ func TestInPlaceQueryGenerationsClearPreviousCompletion(t *testing.T) {
 	}
 	for name, start := range starts {
 		t.Run(name, func(t *testing.T) {
-			app := newRetainedMRUTestApp(t)
+			app := newRetainedHomepageTestApp(t)
 			app.querySession.queryComplete = true
 			previousQueryID := app.querySession.query.QueryID
 
@@ -1393,61 +1394,61 @@ func TestInPlaceQueryGenerationsClearPreviousCompletion(t *testing.T) {
 	}
 }
 
-func TestEmptyMRUResponseDropsRetainedResults(t *testing.T) {
-	app := newRetainedMRUTestApp(t)
+func TestEmptyHomepageResponseDropsRetainedResults(t *testing.T) {
+	app := newRetainedHomepageTestApp(t)
 
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
-	mruQueryID := app.querySession.query.QueryID
+	homeQueryID := app.querySession.query.QueryID
 	if app.querySession.queryTransitionTimer == nil {
-		t.Fatal("MRU request did not retain the previous results behind a transition timer")
+		t.Fatal("homepage request did not retain the previous results behind a transition timer")
 	}
 	app.querySession.queryTransitionTimer.Stop()
 	app.querySession.queryTransitionTimer = nil
 
-	app.applyResults(mruQueryID, nil, &queryLayout{}, nil, nil, 0, true)
+	app.applyResults(homeQueryID, nil, &queryLayout{}, nil, nil, 0, true)
 
-	if len(app.resultList.results) != 0 || app.resultList.resultsQueryID != mruQueryID || app.resultList.selected != -1 {
-		t.Fatalf("state after an empty MRU response = results %#v query %q selected %d, want cleared", app.resultList.results, app.resultList.resultsQueryID, app.resultList.selected)
+	if len(app.resultList.results) != 0 || app.resultList.resultsQueryID != homeQueryID || app.resultList.selected != -1 {
+		t.Fatalf("state after an empty homepage response = results %#v query %q selected %d, want cleared", app.resultList.results, app.resultList.resultsQueryID, app.resultList.selected)
 	}
 }
 
-func TestQueryTransitionTimerDropsRetainedResultsWhenMRUNeverApplies(t *testing.T) {
-	app := newRetainedMRUTestApp(t)
+func TestQueryTransitionTimerDropsRetainedResultsWhenHomepageNeverApplies(t *testing.T) {
+	app := newRetainedHomepageTestApp(t)
 
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
-	mruQueryID := app.querySession.query.QueryID
+	homeQueryID := app.querySession.query.QueryID
 
-	app.querySession.showPendingQueryResults(mruQueryID, false)
+	app.querySession.showPendingQueryResults(homeQueryID, false)
 
 	if len(app.resultList.results) != 0 || app.resultList.resultsQueryID != "" || app.resultList.selected != -1 {
 		t.Fatalf("state after the transition timer = results %#v query %q selected %d, want cleared", app.resultList.results, app.resultList.resultsQueryID, app.resultList.selected)
 	}
 }
 
-// TestStaleMRUResponseStillDropsRetainedResults covers the interleaving the smoke
+// TestStaleHomepageResponseStillDropsRetainedResults covers the interleaving the smoke
 // suite produces by clearing and retyping a query faster than the transition
-// window: a newer query replaces the MRU generation before its empty response
+// window: a newer query replaces the homepage generation before its empty response
 // arrives, so the stale response is discarded and only the newer transition can
 // still drop the retained results.
-func TestStaleMRUResponseStillDropsRetainedResults(t *testing.T) {
-	app := newRetainedMRUTestApp(t)
+func TestStaleHomepageResponseStillDropsRetainedResults(t *testing.T) {
+	app := newRetainedHomepageTestApp(t)
 
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
 	staleQueryID := app.querySession.query.QueryID
 
 	app.applyQueryTextChangeLocked("h 1+1")
 	if app.querySession.query.QueryID == staleQueryID {
-		t.Fatal("query text change reused the MRU generation")
+		t.Fatal("query text change reused the homepage generation")
 	}
 	app.applyResults(staleQueryID, nil, &queryLayout{}, nil, nil, 0, true)
 	if len(app.resultList.results) == 0 {
-		t.Fatal("stale MRU response cleared results for a newer query generation")
+		t.Fatal("stale homepage response cleared results for a newer query generation")
 	}
 
 	if app.querySession.queryTransitionTimer == nil {
@@ -1464,8 +1465,8 @@ func TestStaleMRUResponseStillDropsRetainedResults(t *testing.T) {
 
 type sendQueryRecorderServices struct {
 	contract.Services
-	startedQuery common.PlainQuery
-	mruCalled    bool
+	startedQuery   common.PlainQuery
+	homepageCalled bool
 }
 
 func (s *sendQueryRecorderServices) StartQuery(_ context.Context, request contract.QueryRequest, _ contract.QueryView) error {
@@ -1473,8 +1474,8 @@ func (s *sendQueryRecorderServices) StartQuery(_ context.Context, request contra
 	return nil
 }
 
-func (s *sendQueryRecorderServices) QueryMRU(context.Context, string, string) ([]plugin.QueryResultUI, error) {
-	s.mruCalled = true
+func (s *sendQueryRecorderServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
+	s.homepageCalled = true
 	return nil, errors.New("stop after request")
 }
 
@@ -1492,13 +1493,13 @@ func newSendQueryTestApp(services *sendQueryRecorderServices, query plainQuery, 
 	})
 }
 
-func waitForMRUCalled(t *testing.T, services *sendQueryRecorderServices) bool {
+func waitForHomepageCalled(t *testing.T, services *sendQueryRecorderServices) bool {
 	t.Helper()
 	deadline := time.Now().Add(200 * time.Millisecond)
-	for !services.mruCalled && time.Now().Before(deadline) {
+	for !services.homepageCalled && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	return services.mruCalled
+	return services.homepageCalled
 }
 
 func TestSendCurrentQueryPreservesSelectionQuery(t *testing.T) {
@@ -1507,7 +1508,7 @@ func TestSendCurrentQueryPreservesSelectionQuery(t *testing.T) {
 		QueryID:        "sel",
 		QueryType:      "selection",
 		QuerySelection: selection{Type: "text", Text: "selected text"},
-	}, showAppParams{StartPage: "mru", ShowSource: "selection", LaunchMode: "continue"})
+	}, showAppParams{StartPage: setting.StartPageHomepage, ShowSource: "selection", LaunchMode: "continue"})
 
 	if err := app.sendCurrentQuery(); err != nil {
 		t.Fatalf("send current query: %v", err)
@@ -1518,22 +1519,22 @@ func TestSendCurrentQueryPreservesSelectionQuery(t *testing.T) {
 	if app.querySession.query.QueryType != "selection" || app.querySession.query.QuerySelection.Text != "selected text" {
 		t.Fatalf("selection query was not preserved: %+v", app.querySession.query)
 	}
-	if waitForMRUCalled(t, services) {
-		t.Fatal("selection query was replaced by MRU results")
+	if waitForHomepageCalled(t, services) {
+		t.Fatal("selection query was replaced by homepage results")
 	}
 }
 
-func TestSendCurrentQueryLoadsMRUForEmptyInput(t *testing.T) {
+func TestSendCurrentQueryLoadsHomepageForEmptyInput(t *testing.T) {
 	for _, source := range []string{"default", "query_hotkey", "selection", "tray_query", "quickjump", "deeplink"} {
 		t.Run(source, func(t *testing.T) {
 			services := &sendQueryRecorderServices{}
-			app := newSendQueryTestApp(services, newInputQuery(""), showAppParams{StartPage: "mru", ShowSource: source, LaunchMode: "continue"})
+			app := newSendQueryTestApp(services, newInputQuery(""), showAppParams{StartPage: setting.StartPageHomepage, ShowSource: source, LaunchMode: "continue"})
 
 			if err := app.sendCurrentQuery(); err != nil {
 				t.Fatalf("send current query: %v", err)
 			}
-			if !waitForMRUCalled(t, services) {
-				t.Fatal("empty input with mru start page should request MRU")
+			if !waitForHomepageCalled(t, services) {
+				t.Fatal("empty input with homepage start page should request homepage")
 			}
 		})
 	}

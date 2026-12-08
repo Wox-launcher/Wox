@@ -42,7 +42,7 @@ func LauncherResultTailsBoundaryKey(id string) woxwidget.Key {
 const (
 	LauncherResultTitleTagKindAlias    = "alias"
 	LauncherResultTitleTagKindHotkey   = "hotkey"
-	LauncherResultTitleTagKindMRUCache = "mru-cache"
+	LauncherResultTitleTagKindSnapshot = "snapshot"
 )
 
 // LauncherResultTitleTag is one chip rendered immediately after the result title.
@@ -665,8 +665,8 @@ func launcherResultTitleTag(item LauncherResultItem, tag LauncherResultTitleTag,
 // nested hover target would otherwise swallow select, actions, and drag.
 func launcherResultTitleTagHover(item LauncherResultItem, tag LauncherResultTitleTag, tooltip string, content woxwidget.Widget) woxwidget.Widget {
 	id := fmt.Sprintf("result-title-tag-%s-%s", item.ID, tag.Text)
-	if tag.Kind == LauncherResultTitleTagKindMRUCache {
-		id = "result-mru-cache-" + item.ID
+	if tag.Kind == LauncherResultTitleTagKindSnapshot {
+		id = "result-snapshot-" + item.ID
 	}
 	return woxwidget.Semantics{
 		Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleText, Label: tag.Text, Description: tooltip,
@@ -674,7 +674,7 @@ func launcherResultTitleTagHover(item LauncherResultItem, tag LauncherResultTitl
 			ID: id, OnHoverAt: func(inside bool, bounds woxui.Rect) {
 				text := tooltip
 				if inside && tag.TooltipAgeFormat != "" && !tag.TooltipSavedAt.IsZero() {
-					text = fmt.Sprintf(tag.TooltipAgeFormat, mruCacheAgeText(time.Since(tag.TooltipSavedAt)))
+					text = fmt.Sprintf(tag.TooltipAgeFormat, snapshotAgeText(time.Since(tag.TooltipSavedAt)))
 				}
 				item.OnTooltip(inside, text, bounds)
 			}, OnTap: item.OnSelect, OnSecondaryTapDown: func(woxui.Point) {
@@ -693,22 +693,22 @@ func launcherResultTitleTagHover(item LauncherResultItem, tag LauncherResultTitl
 	}
 }
 
-// mruCacheAgeText uses the largest applicable unit to keep the tooltip short.
-func mruCacheAgeText(age time.Duration) string {
+// snapshotAgeText uses the largest applicable unit to keep the tooltip short.
+func snapshotAgeText(age time.Duration) string {
 	const day = 24 * time.Hour
 	translations := i18n.GetI18nManager()
 	ctx := context.Background()
 	switch {
 	case age < time.Second:
-		return translations.TranslateWox(ctx, "i18n:mru_cached_age_now")
+		return translations.TranslateWox(ctx, "i18n:snapshot_age_now")
 	case age < time.Minute:
-		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:mru_cached_age_seconds"), age/time.Second)
+		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:snapshot_age_seconds"), age/time.Second)
 	case age < time.Hour:
-		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:mru_cached_age_minutes"), age/time.Minute)
+		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:snapshot_age_minutes"), age/time.Minute)
 	case age < day:
-		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:mru_cached_age_hours"), age/time.Hour)
+		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:snapshot_age_hours"), age/time.Hour)
 	default:
-		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:mru_cached_age_days"), age/day)
+		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:snapshot_age_days"), age/day)
 	}
 }
 

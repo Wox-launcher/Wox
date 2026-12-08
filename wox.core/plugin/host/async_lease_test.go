@@ -30,6 +30,10 @@ func (leaseFixtureUI) GetActiveWindowSnapshot(context.Context) common.ActiveWind
 	return common.ActiveWindowSnapshot{}
 }
 
+func (leaseFixtureUI) UpdateResult(context.Context, interface{}) bool {
+	return true
+}
+
 // TestAsyncActionLease starts the staged hosts with isolated Wox data. The fixture cannot ask
 // for a lease until the dispatch RPC has returned to Go.
 func TestAsyncActionLease(t *testing.T) {
@@ -81,7 +85,7 @@ func runAsyncLeaseFixture(t *testing.T, runtime string) {
 	dir := util.GetLocation().GetWoxDataDirectory()
 	t.Cleanup(func() {
 		if t.Failed() {
-			items, err := setting.GetSettingManager().GetMRUItems(context.Background(), 5)
+			items, err := setting.GetSettingManager().GetHomepageItems(context.Background(), 5)
 			t.Logf("MRU records=%+v err=%v", items, err)
 			log, _ := os.ReadFile(filepath.Join(util.GetLocation().GetLogDirectory(), "wox.log"))
 			for _, line := range strings.Split(string(log), "\n") {
@@ -194,36 +198,36 @@ plugin=Fixture()
 			require.NoError(t, manager.ExecuteAction(ctx, query.SessionId, query.Id, row.Id, actionID))
 		}
 		require.Eventually(t, func() bool {
-			var record database.MRURecord
+			var record database.HomepageRecord
 			return database.GetDB().Where("plugin_id = ?", metadata.Id).Find(&record).Error == nil && record.UseCount == count
 		}, 2*time.Second, 10*time.Millisecond)
 	}
 	require.NoError(t, manager.ControlProcess(ctx, metadata.Id, false))
 	require.Error(t, manager.ExecuteAction(ctx, query.SessionId, query.Id, row.Id, actionID))
 	require.Zero(t, i.ProcessStatus().PID)
-	rows := manager.QueryMRU(ctx, "mru-window", "mru-query")
+	rows := manager.QueryHomepage(ctx, "homepage-window", "homepage-query")
 	require.Len(t, rows, 1)
 	require.Zero(t, i.ProcessStatus().PID)
-	restored, id, err := manager.ResolveDefaultAction(ctx, "mru-window", "mru-query", rows[0].Id)
+	restored, id, err := manager.ResolveDefaultAction(ctx, "homepage-window", "homepage-query", rows[0].Id)
 	require.NoError(t, err)
 	require.Equal(t, rows[0].Id, restored.Id)
-	require.Len(t, manager.BuildQueryResultsSnapshot("mru-window", "mru-query"), 1)
-	require.True(t, slices.ContainsFunc(restored.Actions, func(a plugin.QueryResultActionUI) bool { return a.Id == "__system_remove_from_mru__" }))
-	again, sameID, err := manager.ResolveDefaultAction(ctx, "mru-window", "mru-query", rows[0].Id)
+	require.Len(t, manager.BuildQueryResultsSnapshot("homepage-window", "homepage-query"), 1)
+	require.True(t, slices.ContainsFunc(restored.Actions, func(a plugin.QueryResultActionUI) bool { return a.Id == "__system_remove_from_homepage__" }))
+	again, sameID, err := manager.ResolveDefaultAction(ctx, "homepage-window", "homepage-query", rows[0].Id)
 	require.NoError(t, err)
 	require.Equal(t, id, sameID)
 	require.Equal(t, restored.Id, again.Id)
 	require.True(t, slices.ContainsFunc(restored.Actions, func(a plugin.QueryResultActionUI) bool {
 		return a.Id == id && a.Type == plugin.QueryResultActionTypeForm
 	}))
-	items, err := setting.GetSettingManager().GetMRUItems(ctx, 5)
+	items, err := setting.GetSettingManager().GetHomepageItems(ctx, 5)
 	require.NoError(t, err)
 	require.Equal(t, 3, items[0].UseCount)
-	require.NoError(t, manager.SubmitFormAction(ctx, "mru-window", "mru-query", restored.Id, id, map[string]string{"name": "hello"}))
+	require.NoError(t, manager.SubmitFormAction(ctx, "homepage-window", "homepage-query", restored.Id, id, map[string]string{"name": "hello"}))
 	require.Eventually(t, func() bool {
 		contents, _ := os.ReadFile(filepath.Join(dir, "submitted"))
-		items, err := setting.GetSettingManager().GetMRUItems(ctx, 5)
-		return string(contents) == "mru-window hello" && err == nil && len(items) == 1 && items[0].UseCount == 4
+		items, err := setting.GetSettingManager().GetHomepageItems(ctx, 5)
+		return string(contents) == "homepage-window hello" && err == nil && len(items) == 1 && items[0].UseCount == 4
 	}, 3*time.Second, 10*time.Millisecond)
 
 }

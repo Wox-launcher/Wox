@@ -26,11 +26,11 @@ const (
 )
 
 const (
-	windowManagerMRUTypeKey     = "type"
-	windowManagerMRUCommandKey  = "command"
-	windowManagerMRUGroupIDKey  = "groupId"
-	windowManagerMRUTypeCommand = "command"
-	windowManagerMRUTypeGroup   = "group"
+	windowManagerRestoreTypeKey     = "type"
+	windowManagerRestoreCommandKey  = "command"
+	windowManagerRestoreGroupIDKey  = "groupId"
+	windowManagerRestoreTypeCommand = "command"
+	windowManagerRestoreTypeGroup   = "group"
 )
 
 type windowOperation string
@@ -167,12 +167,6 @@ func (p *WindowManagerPlugin) GetMetadata() plugin.Metadata {
 		},
 		Features: []plugin.MetadataFeature{
 			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
-			{
 				Name: plugin.MetadataFeatureQueryEnv,
 				Params: map[string]any{
 					"requireActiveWindowName": true,
@@ -196,7 +190,6 @@ func (p *WindowManagerPlugin) Init(ctx context.Context, initParams plugin.InitPa
 	if util.IsHyprlandSession() {
 		hyprlandWorkspaceIDs(ctx)
 	}
-	p.api.OnMRURestore(ctx, p.handleMRURestore)
 }
 
 // Query lists available window layout commands or returns the explicitly parsed command.
@@ -286,6 +279,12 @@ func (p *WindowManagerPlugin) commandResult(ctx context.Context, query plugin.Qu
 		Score:       score,
 		IdentityKey: "window-command:" + command.Command,
 		Tails:       targetWindowIconTail(query.Env.ActiveWindowIcon),
+		Restore: &plugin.QueryResultRestore{
+			Data: map[string]string{
+				windowManagerRestoreTypeKey:    windowManagerRestoreTypeCommand,
+				windowManagerRestoreCommandKey: command.Command,
+			},
+		},
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:                   "i18n:plugin_window_manager_action_apply",
@@ -293,8 +292,8 @@ func (p *WindowManagerPlugin) commandResult(ctx context.Context, query plugin.Qu
 				IsDefault:              true,
 				PreventHideAfterAction: true,
 				ContextData: map[string]string{
-					windowManagerMRUTypeKey:    windowManagerMRUTypeCommand,
-					windowManagerMRUCommandKey: command.Command,
+					windowManagerRestoreTypeKey:    windowManagerRestoreTypeCommand,
+					windowManagerRestoreCommandKey: command.Command,
 				},
 				Action: func(actionCtx context.Context, actionContext plugin.ActionContext) {
 					p.applyCommand(actionCtx, capturedCommand, capturedEnv)

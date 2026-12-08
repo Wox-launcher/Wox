@@ -465,11 +465,9 @@ func TestImportFavoritesAppendsFilesAndFolders(t *testing.T) {
 	}
 }
 
-func TestFolderMetadataEnablesMRU(t *testing.T) {
+func TestFolderImplementsQueryResultRestorerAndTriggers(t *testing.T) {
+	var _ plugin.QueryResultRestorer = (*FolderPlugin)(nil)
 	metadata := (&FolderPlugin{}).GetMetadata()
-	if !metadata.IsSupportFeature(plugin.MetadataFeatureMRU) {
-		t.Fatal("folder plugin must declare the MRU feature")
-	}
 	if len(metadata.TriggerKeywords) != 2 || metadata.TriggerKeywords[0] != "*" || metadata.TriggerKeywords[1] != "cd" {
 		t.Fatalf("trigger keywords = %#v, want * and cd", metadata.TriggerKeywords)
 	}
@@ -478,8 +476,8 @@ func TestFolderMetadataEnablesMRU(t *testing.T) {
 func TestFolderMRURestoreRebuildsExistingPath(t *testing.T) {
 	dir := t.TempDir()
 	p := &FolderPlugin{}
-	restored, err := p.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: common.ContextData{folderMRUPathKey: dir},
+	restored, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: common.ContextData{folderMRUPathKey: dir},
 	})
 	if err != nil {
 		t.Fatalf("restore folder: %v", err)
@@ -487,14 +485,14 @@ func TestFolderMRURestoreRebuildsExistingPath(t *testing.T) {
 	if restored.SubTitle != dir || restored.IdentityKey != dir {
 		t.Fatalf("restored folder = %#v", restored)
 	}
-	if restored.Actions[0].ContextData[folderMRUPathKey] != dir {
-		t.Fatalf("restored context = %#v", restored.Actions[0].ContextData)
+	if restored.Restore == nil || restored.Restore.Data[folderMRUPathKey] != dir {
+		t.Fatalf("restored data = %#v", restored.Restore)
 	}
-	if _, err := p.handleMRURestore(context.Background(), plugin.MRUData{}); err == nil {
+	if _, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{}); err == nil {
 		t.Fatal("empty context should fail restore")
 	}
-	if _, err := p.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: common.ContextData{folderMRUPathKey: filepath.Join(dir, "missing")},
+	if _, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: common.ContextData{folderMRUPathKey: filepath.Join(dir, "missing")},
 	}); err == nil {
 		t.Fatal("missing path should fail restore")
 	}

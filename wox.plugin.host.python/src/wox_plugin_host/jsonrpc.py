@@ -19,6 +19,7 @@ from wox_plugin import (
     MRUData,
     PluginInitParams,
     PluginToolError,
+    RestoreQueryResultRequest,
     ToolbarMsgActionContext,
     Query,
     QueryResponse,
@@ -120,6 +121,8 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
         return None
     if method == "query":
         return await _run_query(ctx, request)
+    if method == "restoreQueryResult":
+        return await restore_query_result(ctx, request)
     if method == "onMRURestore":
         return await on_mru_restore(ctx, request)
     if method == "action":
@@ -688,6 +691,47 @@ async def unload_plugin(ctx: Context, request: Dict[str, Any]) -> None:
             ctx.get_trace_id(),
             f"unload plugin failed: {type(e).__name__}",
         )
+        raise e
+
+
+async def restore_query_result(ctx: Context, request: Dict[str, Any]) -> Any:
+    """Invoke optional Plugin.restore_query_result method to reconstruct a result."""
+    plugin_id = request.get("PluginId")
+    if not plugin_id:
+        raise Exception("PluginId is required")
+
+    plugin_instance = plugin_instances.get(plugin_id)
+    if not plugin_instance or not plugin_instance.plugin:
+        raise Exception(f"plugin instance not found: {plugin_id}")
+    if not plugin_instance.api:
+        raise Exception(f"plugin API not found: {plugin_id}")
+
+    restore_fn = getattr(plugin_instance.plugin, "restore_query_result", None)
+    if not callable(restore_fn):
+        raise Exception(f"plugin {plugin_id} does not implement restore_query_result")
+
+    params = request.get("Params", {})
+    raw_req = params.get("Request", "{}")
+    req_dict = json.loads(raw_req) if isinstance(raw_req, str) else (raw_req or {})
+
+    callbacks = plugin_instance.result_actions.begin(
+        request.get("SessionId", ""), request.get("QueryId", ""), request.get("ManagedQuery", False)
+    )
+    try:
+        await logger.info(ctx.get_trace_id(), "invoke method: restoreQueryResult")
+        req = RestoreQueryResultRequest.from_dict(req_dict)
+        result = restore_fn(ctx, req)
+        if isinstance(result, Awaitable):
+            result = await result
+
+        if result is not None:
+            if result_id := params.get("ResultId"):
+                result.id = result_id
+            callbacks.cache(result, ctx=ctx, api=plugin_instance.api)
+            return _serialize_result(result)
+        return None
+    except Exception as e:
+        await logger.error(ctx.get_trace_id(), f"restoreQueryResult error: {type(e).__name__}")
         raise e
 
 

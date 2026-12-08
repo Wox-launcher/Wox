@@ -162,12 +162,10 @@ type API interface {
 	// selects another visible result; otherwise the current selection or nearest row is retained.
 	RemoveResult(ctx context.Context, option RemoveResultOption) RemoveResultResult
 
-	// OnMRURestore registers a callback that reconstructs a result from its MRU data. The plugin must
-	// declare the MRU feature.
+	// OnMRURestore registers a callback that reconstructs a result from its MRU data.
 	//
-	// Deprecated: External plugins should declare Features[{Name: "mru", Params: {Handler: "..."}}]
-	// in plugin.json instead of registering OnMRURestore during init(). Built-in Go plugins continue
-	// using OnMRURestore.
+	// Deprecated: Return QueryResult.Restore on restorable results and implement QueryResultRestorer
+	// (RestoreQueryResult / restore_query_result / restoreQueryResult) instead.
 	OnMRURestore(ctx context.Context, callback func(ctx context.Context, mruData MRUData) (*QueryResult, error))
 
 	// OnDragOut registers a post-drag notification for draggable results. It cannot cancel a drag;

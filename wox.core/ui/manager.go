@@ -1409,19 +1409,15 @@ func (m *Manager) PostOnSetting(ctx context.Context, isInSettingView bool) {
 		impl.isInSettingView = isInSettingView
 		if !isInSettingView {
 			impl.isRecordingHotkey = false
+			impl.sessionMu.RLock()
+			impl.isVisible = impl.sessionVisible[impl.primarySessionID] || impl.isInOnboardingView
+			impl.sessionMu.RUnlock()
 		}
 		if isInSettingView {
-			// Settings can be opened while the launcher is hidden. Marking the
-			// application visible here keeps backend notification routing in
-			// sync without waiting for launcher-specific onShow.
+			// Settings runs in an independent window while the launcher may be hidden.
+			// Keep app-level visibility true without marking the launcher session visible.
 			impl.isVisible = true
 			impl.isInOnboardingView = false
-			impl.sessionMu.Lock()
-			if impl.sessionVisible == nil {
-				impl.sessionVisible = map[string]bool{}
-			}
-			impl.sessionVisible[util.GetContextSessionId(ctx)] = true
-			impl.sessionMu.Unlock()
 		}
 	}
 }

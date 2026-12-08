@@ -73,3 +73,32 @@ func TestHiddenSessionKeepsQueryUntilReplacementOrClose(t *testing.T) {
 		t.Fatal("closing the session must cancel its current query")
 	}
 }
+
+func TestSettingsWindowDoesNotMarkLauncherSessionVisible(t *testing.T) {
+	impl := &uiImpl{
+		primarySessionID: "primary",
+		sessionVisible:   map[string]bool{"primary": true},
+		isVisible:        true,
+	}
+	manager := &Manager{ui: impl}
+	primaryCtx := util.WithSessionContext(context.Background(), "primary")
+
+	manager.PostOnHide(primaryCtx)
+	t.Cleanup(manager.cancelHiddenTrim)
+	if impl.IsVisible(primaryCtx) {
+		t.Fatal("expected primary launcher session to be hidden after PostOnHide")
+	}
+
+	manager.PostOnSetting(primaryCtx, true)
+	if impl.IsVisible(primaryCtx) {
+		t.Fatal("opening settings must not mark the hidden primary launcher session visible")
+	}
+	if !impl.IsVisible(context.Background()) || !impl.HasAnyVisibleSession() {
+		t.Fatal("expected app-level visibility to stay true while settings is open")
+	}
+
+	manager.PostOnSetting(primaryCtx, false)
+	if impl.IsVisible(primaryCtx) || impl.IsVisible(context.Background()) {
+		t.Fatal("closing settings must leave hidden launcher hidden")
+	}
+}

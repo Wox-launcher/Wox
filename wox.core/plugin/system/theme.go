@@ -54,20 +54,11 @@ func (c *ThemePlugin) GetMetadata() plugin.Metadata {
 			"Macos",
 			"Linux",
 		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
-		},
 	}
 }
 
 func (c *ThemePlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	c.api = initParams.API
-	c.api.OnMRURestore(ctx, c.handleMRURestore)
 }
 
 func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -113,12 +104,12 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 				SubTitle:    themeStoreSubtitle(theme.GetDescription(ctx), imageThemeIDs[theme.ThemeId], imageThemeHint),
 				Icon:        themeResultIcon(theme, iconCatalog),
 				IdentityKey: theme.ThemeId,
+				Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"themeId": theme.ThemeId}},
 				Actions: []plugin.QueryResultAction{
 					{
 						Name:                   changeThemeText,
 						Icon:                   icons.Get(icons.ActionRun),
 						PreventHideAfterAction: true,
-						ContextData:            themeMRUContext(theme.ThemeId),
 						Action:                 changeThemeByID(uiManager, theme.ThemeId),
 					},
 				},
@@ -213,15 +204,14 @@ func themeStoreSubtitle(description string, imageTheme bool, hint string) string
 	return description + " · " + hint
 }
 
-func themeMRUContext(themeID string) common.ContextData {
-	return common.ContextData{"themeId": themeID}
-}
-
-// handleMRURestore rebuilds an installed theme result; uninstalled themes are skipped.
-func (c *ThemePlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	themeID := strings.TrimSpace(mruData.ContextData["themeId"])
+// RestoreQueryResult rebuilds an installed theme result; uninstalled themes are skipped.
+func (c *ThemePlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	themeID := strings.TrimSpace(request.Data["themeId"])
 	if themeID == "" {
-		return nil, fmt.Errorf("empty theme id in context data")
+		themeID = strings.TrimSpace(request.IdentityKey)
+	}
+	if themeID == "" {
+		return nil, fmt.Errorf("empty theme id in restore data")
 	}
 
 	uiManager := plugin.GetPluginManager().GetUI()
@@ -237,12 +227,12 @@ func (c *ThemePlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUDa
 		SubTitle:    found.GetDescription(ctx),
 		Icon:        themeResultIcon(found, installedThemes),
 		IdentityKey: found.ThemeId,
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"themeId": found.ThemeId}},
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:                   changeThemeText,
 				Icon:                   icons.Get(icons.ActionRun),
 				PreventHideAfterAction: true,
-				ContextData:            themeMRUContext(found.ThemeId),
 				Action:                 changeThemeByID(uiManager, themeID),
 			},
 		},

@@ -13,6 +13,7 @@ type Builder struct {
 	rows     []uint32 // Open-addressed row+1 slots; keys remain in base.IDs.
 	names    map[string]uint32
 	deleted  map[uint64]uint64
+	rowCap   int
 	metadata bool
 	versions bool
 	files    int64
@@ -20,11 +21,45 @@ type Builder struct {
 }
 
 func NewBuilder(root string, rootID uint64) *Builder {
+	return NewBuilderWithCapacity(root, rootID, 0, 0)
+}
+
+// NewBuilderWithCapacity pre-allocates row and dictionary backing arrays when the
+// caller knows the expected snapshot size, avoiding repeated doubling during compaction.
+func NewBuilderWithCapacity(root string, rootID uint64, rowHint, nameHint int) *Builder {
+	rowCap := max(1, rowHint)
+	nameCap := max(1, nameHint)
+
+	ids := make([]uint64, 1, rowCap)
+	ids[0] = rootID
+	nameIDs := make([]uint32, 1, rowCap)
+	flags := make([]byte, 1, rowCap)
+	flags[0] = Directory | Structural
+	parents := make([]uint64, 1, rowCap)
+	parents[0] = rootID
+
+	nameOffsets := make([]uint32, 2, nameCap+1)
+	nameMasks := make([]uint64, 1, nameCap)
+	nameFlags := make([]byte, 1, nameCap)
+	names := make(map[string]uint32, nameCap)
+	names[""] = 0
+
 	b := &Builder{
-		base:    Snapshot{Root: root, IDs: []uint64{rootID}, NameIDs: []uint32{0}, Flags: []byte{Directory | Structural}, NameOffsets: []uint32{0, 0}, NameMasks: []uint64{0}, NameFlags: []byte{0}},
-		parents: []uint64{rootID}, names: map[string]uint32{"": 0},
+		base: Snapshot{
+			Root:        root,
+			IDs:         ids,
+			NameIDs:     nameIDs,
+			Flags:       flags,
+			NameOffsets: nameOffsets,
+			NameMasks:   nameMasks,
+			NameFlags:   nameFlags,
+		},
+		parents: parents,
+		rows:    make([]uint32, rowTableSize(rowCap)),
+		names:   names,
+		rowCap:  rowCap,
 	}
-	b.addRow(0)
+	b.placeRow(0)
 	return b
 }
 
@@ -92,12 +127,13 @@ func (b *Builder) Add(record Record) error {
 	}
 	if record.Flags&(SizeKnown|ModifiedKnown) != 0 && !b.metadata {
 		b.metadata = true
-		b.base.Sizes = make([]int64, b.base.Len())
-		b.base.Modified = make([]int64, b.base.Len())
+		capHint := max(b.base.Len(), b.rowCap)
+		b.base.Sizes = make([]int64, b.base.Len(), capHint)
+		b.base.Modified = make([]int64, b.base.Len(), capHint)
 	}
 	if record.Version != 0 && !b.versions {
 		b.versions = true
-		b.base.Versions = make([]uint64, b.base.Len())
+		b.base.Versions = make([]uint64, b.base.Len(), max(b.base.Len(), b.rowCap))
 	}
 	if !exists {
 		if b.base.Len() >= math.MaxUint32 {

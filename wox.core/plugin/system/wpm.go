@@ -110,12 +110,6 @@ func (w *WPMPlugin) GetMetadata() plugin.Metadata {
 					"WidthRatio": 0.35,
 				},
 			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
 		},
 		Commands: []plugin.MetadataCommand{
 			{
@@ -194,7 +188,6 @@ func (w *WPMPlugin) GetMetadata() plugin.Metadata {
 
 func (w *WPMPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	w.api = initParams.API
-	w.api.OnMRURestore(ctx, w.handleMRURestore)
 	if util.IsThirdPartyPluginsDisabled() {
 		return
 	}
@@ -494,7 +487,8 @@ func (w *WPMPlugin) buildGlobalStorePluginResult(ctx context.Context, pluginMani
 		IdentityKey: pluginManifest.Id,
 		Tails:       []plugin.QueryResultTail{plugin.NewQueryResultTailText(i18n.GetI18nManager().TranslateWox(ctx, "plugin_wpm_plugin_store"))},
 		Preview:     w.buildPluginDetailPreview(ctx, pluginManifest, false, false),
-		Actions: attachWPMMRUContext([]plugin.QueryResultAction{
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginId": pluginManifest.Id}},
+		Actions: []plugin.QueryResultAction{
 			{
 				Name:                   "i18n:plugin_wpm_view_install",
 				Icon:                   icons.Get(icons.ActionOpen),
@@ -507,7 +501,7 @@ func (w *WPMPlugin) buildGlobalStorePluginResult(ctx context.Context, pluginMani
 					})
 				},
 			},
-		}, pluginManifest.Id),
+		},
 	}
 }
 
@@ -655,7 +649,8 @@ func (w *WPMPlugin) uninstallCommand(ctx context.Context, query plugin.Query) []
 			SubTitle:    pluginInstance.GetDescription(ctx),
 			Icon:        icon,
 			IdentityKey: pluginInstance.Metadata.Id,
-			Actions: attachWPMMRUContext([]plugin.QueryResultAction{
+			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginId": pluginInstance.Metadata.Id}},
+			Actions: []plugin.QueryResultAction{
 				{
 					Name:                   "i18n:plugin_wpm_uninstall",
 					Icon:                   icons.Get(icons.ActionDelete),
@@ -685,7 +680,7 @@ func (w *WPMPlugin) uninstallCommand(ctx context.Context, query plugin.Query) []
 						}
 					},
 				},
-			}, pluginInstance.Metadata.Id),
+			},
 		}
 	})
 	return results
@@ -1046,7 +1041,8 @@ func (w *WPMPlugin) buildStorePluginResults(ctx context.Context, query plugin.Qu
 			IdentityKey: pluginManifest.Id,
 			Tails:       tails,
 			Preview:     w.buildPluginDetailPreview(ctx, pluginManifest, installedFlag, false),
-			Actions:     attachWPMMRUContext(actions, pluginManifest.Id),
+			Actions:     actions,
+			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginId": pluginManifest.Id}},
 			Score:       int64(len(pluginManifests) - index),
 		}
 		if query.Command == "install" {
@@ -1089,7 +1085,7 @@ func (w *WPMPlugin) updateCommand(ctx context.Context, query plugin.Query) []plu
 			if results[i].IdentityKey == manifest.Id {
 				results[i].Preview = plugin.WoxPreview{}
 				results[i].Tails = []plugin.QueryResultTail{plugin.NewQueryResultTailText(fmt.Sprintf("%s → %s", installed[manifest.Id].Metadata.Version, manifest.Version))}
-				results[i].Actions = attachWPMMRUContext([]plugin.QueryResultAction{w.createUpgradeAction(manifest, false)}, manifest.Id)
+				results[i].Actions = []plugin.QueryResultAction{w.createUpgradeAction(manifest, false)}
 				break
 			}
 		}
@@ -1390,22 +1386,14 @@ func (w *WPMPlugin) reloadLocalDistPlugin(ctx context.Context, localPlugin plugi
 	return nil
 }
 
-func attachWPMMRUContext(actions []plugin.QueryResultAction, pluginID string) []plugin.QueryResultAction {
-	for i := range actions {
-		if actions[i].ContextData == nil {
-			actions[i].ContextData = common.ContextData{"pluginId": pluginID}
-			continue
-		}
-		actions[i].ContextData["pluginId"] = pluginID
-	}
-	return actions
-}
-
-// handleMRURestore opens a still-available store or installed plugin from its id.
-func (w *WPMPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	pluginID := strings.TrimSpace(mruData.ContextData["pluginId"])
+// RestoreQueryResult opens a still-available store or installed plugin from its id.
+func (w *WPMPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	pluginID := strings.TrimSpace(request.Data["pluginId"])
 	if pluginID == "" {
-		return nil, fmt.Errorf("empty plugin id in context data")
+		pluginID = strings.TrimSpace(request.IdentityKey)
+	}
+	if pluginID == "" {
+		return nil, fmt.Errorf("empty plugin id in restore data")
 	}
 	if inst, ok := lo.Find(plugin.GetPluginManager().GetPluginInstances(), func(item *plugin.Instance) bool {
 		return item.Metadata.Id == pluginID
@@ -1417,7 +1405,8 @@ func (w *WPMPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData
 			SubTitle:    inst.GetDescription(ctx),
 			Icon:        icon,
 			IdentityKey: inst.Metadata.Id,
-			Actions: attachWPMMRUContext([]plugin.QueryResultAction{
+			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginId": inst.Metadata.Id}},
+			Actions: []plugin.QueryResultAction{
 				{
 					Name:                   "i18n:plugin_wpm_start_using",
 					Icon:                   icons.Get(icons.ActionOpen),
@@ -1428,7 +1417,7 @@ func (w *WPMPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData
 						}
 					},
 				},
-			}, inst.Metadata.Id),
+			},
 		}
 		return &result, nil
 	}

@@ -1,8 +1,8 @@
 use crate::api::{Context, WoxApi};
 use crate::callback;
 use crate::types::{
-    ActionContext, FormActionContext, InitParams, MRUData, PluginAlarm, Query, WindowEvent,
-    WoxViewPreviewEvent,
+    ActionContext, FormActionContext, InitParams, MRUData, PluginAlarm, Query,
+    RestoreQueryResultRequest, WindowEvent, WoxViewPreviewEvent,
 };
 use crate::WoxPlugin;
 use serde::de::DeserializeOwned;
@@ -185,6 +185,37 @@ fn dispatch_result_action<A: DeserializeOwned>(
         result: error.is_empty().then_some(""),
         error,
     })
+}
+
+pub(crate) fn dispatch_restore_query_result<P: WoxPlugin>(
+    plugin: &mut P,
+    ctx: &Context,
+    api: &WoxApi,
+    params: &serde_json::Value,
+) -> crate::PluginResult<Option<crate::types::QueryResult>> {
+    let request: RestoreQueryResultRequest = params
+        .get("Request")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    plugin.restore_query_result(ctx, api, request)
+}
+
+pub(crate) fn dispatch_mru_restore(
+    ctx: &Context,
+    api: &WoxApi,
+    params: &serde_json::Value,
+) -> Option<crate::types::QueryResult> {
+    let data: MRUData = params
+        .get("MRUData")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let cb_id = params
+        .get("CallbackId")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    callback::invoke_mru_restore(ctx, api, cb_id, data)
 }
 
 pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32) -> u64 {
@@ -547,19 +578,18 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 error: String::new(),
             })
         }
+        "restoreQueryResult" => match dispatch_restore_query_result(plugin, &ctx, &api, &env.params) {
+            Ok(res) => write_response(GuestResponse {
+                result: Some(res),
+                error: String::new(),
+            }),
+            Err(error) => write_response(GuestResponse::<Option<crate::types::QueryResult>> {
+                result: None,
+                error,
+            }),
+        },
         "onMRURestore" => {
-            let cb_id = env
-                .params
-                .get("CallbackId")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
-            let data: MRUData = env
-                .params
-                .get("MRUData")
-                .cloned()
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default();
-            let res = callback::invoke_mru_restore(&ctx, &api, cb_id, data);
+            let res = dispatch_mru_restore(&ctx, &api, &env.params);
             write_response(GuestResponse {
                 result: Some(res),
                 error: String::new(),

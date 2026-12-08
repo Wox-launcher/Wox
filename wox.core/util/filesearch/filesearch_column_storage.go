@@ -174,7 +174,7 @@ func (d *FileSearchDB) compactColumns(ctx context.Context) error {
 			return err
 		}
 		shard.mu.Lock()
-		err := shard.store.Compact(ctx)
+		err := compactStore(ctx, shard.store)
 		shard.mu.Unlock()
 		if err != nil && !errors.Is(err, column.ErrNotReady) {
 			return err

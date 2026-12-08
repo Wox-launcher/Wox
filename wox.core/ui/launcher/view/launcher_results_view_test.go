@@ -880,7 +880,7 @@ func TestLauncherResultEndEllipsisAndTooltipForNonPathLabelsAndTitleTags(t *test
 					ID: "tagged", Title: taggedTitle,
 					TitleTags: []LauncherResultTitleTag{
 						{
-							Text: "Cached", Kind: LauncherResultTitleTagKindMRUCache, Tooltip: cacheTooltip,
+							Text: "Cached", Kind: LauncherResultTitleTagKindSnapshot, Tooltip: cacheTooltip,
 							TooltipAgeFormat: "The plugin isn’t running. Showing the result cached %s.", TooltipSavedAt: cacheSavedAt,
 						},
 						{Text: "Cached", Kind: LauncherResultTitleTagKindAlias, Tooltip: "Result alias"},
@@ -930,7 +930,7 @@ func TestLauncherResultEndEllipsisAndTooltipForNonPathLabelsAndTitleTags(t *test
 	if !ok {
 		t.Fatal("missing result-title-tagged semantics node for truncated title beside TitleTags")
 	}
-	cacheTag, ok := nodes["result-mru-cache-tagged"]
+	cacheTag, ok := nodes["result-snapshot-tagged"]
 	if !ok || cacheTag.Description != cacheTooltip {
 		t.Fatalf("cache tag = %#v, want its accessible description to explain the cached result", cacheTag)
 	}

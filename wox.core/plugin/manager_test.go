@@ -345,7 +345,7 @@ func TestMRUResultUpdatesPreserveSystemActions(t *testing.T) {
 	ctx := context.Background()
 	removed := 0
 	manager, pluginInstance := newTestManagerWithCachedResult(Query{
-		Id: "query-mru", SessionId: "session", Type: QueryTypeInput, Env: QueryEnv{IsMRU: true},
+		Id: "query-homepage", SessionId: "session", Type: QueryTypeInput, Env: QueryEnv{IsHomepage: true},
 	}, QueryResult{
 		Id: "result-mru", Title: "Original",
 		Actions: []QueryResultAction{
@@ -918,7 +918,7 @@ func TestBuildQueryResultsSnapshotPrefersShorterTitleAndSubtitleOnEqualScore(t *
 	}
 }
 
-func TestRestoreMRUItemUsesSnapshotOnTimeout(t *testing.T) {
+func TestRestoreHomepageItemUsesSnapshotOnTimeout(t *testing.T) {
 	manager := &Manager{}
 	pluginInstance := &Instance{Metadata: Metadata{Id: "stock", Name: "Stock"}}
 	var block atomic.Bool
@@ -932,37 +932,38 @@ func TestRestoreMRUItemUsesSnapshotOnTimeout(t *testing.T) {
 			return &QueryResult{Title: "next"}, nil
 		},
 	}
-	item := setting.MRUItem{
+	item := setting.HomepageItem{
 		PluginID:    "stock",
 		Title:       "Apple Inc.",
 		SubTitle:    "AAPL",
 		Icon:        common.NewWoxImageEmoji("🍎"),
-		TailsJSON:   encodeMRUTails(t.Context(), NewQueryResultTailTexts("347.00")),
+		TailsJSON:   encodeSnapshotTails(t.Context(), NewQueryResultTailTexts("347.00")),
 		ContextData: common.ContextData{"code": "AAPL"},
 	}
 
 	start := time.Now()
-	restored := manager.restoreMRUItem(t.Context(), pluginInstance, item, QueryEnv{})
+	restored := manager.restoreHomepageItem(t.Context(), pluginInstance, item, QueryEnv{})
 	elapsed := time.Since(start)
 	require.NotNil(t, restored)
-	require.True(t, restored.mruRestoreTimedOut)
+	require.True(t, restored.restoreTimedOut)
 	require.NotNil(t, restored.restoreItem)
-	cacheTag := mruCacheTitleTag(t.Context(), *restored.restoreItem, restored.mruRestoreTimedOut)
-	require.Contains(t, cacheTag.Tooltip, "didn’t respond in time")
+	expiredTag := snapshotExpiredTitleTag(t.Context(), *restored.restoreItem, snapshotExpiredReasonTimeout)
+	require.Equal(t, "Expired", expiredTag.Text)
+	require.Contains(t, expiredTag.Tooltip, "didn’t respond in time")
 	require.Equal(t, item.Title, restored.Title)
 	require.Equal(t, item.SubTitle, restored.SubTitle)
 	require.Equal(t, item.Icon, restored.Icon)
 	require.Equal(t, NewQueryResultTailTexts("347.00"), restored.Tails)
-	require.True(t, isDeferredMRUPlaceholder(*restored))
+	require.True(t, isDeferredSnapshotPlaceholder(*restored))
 	require.Equal(t, &item, restored.restoreItem)
 	if elapsed < 200*time.Millisecond || elapsed > 800*time.Millisecond {
-		t.Fatalf("slow MRU restore returned in %s, want about %s", elapsed, mruRestoreTimeout)
+		t.Fatalf("slow restore returned in %s, want about %s", elapsed, resultRestoreTimeout)
 	}
 
 	block.Store(false)
-	next := manager.restoreMRUItem(t.Context(), pluginInstance, item, QueryEnv{})
+	next := manager.restoreHomepageItem(t.Context(), pluginInstance, item, QueryEnv{})
 	require.NotNil(t, next)
-	require.False(t, next.mruRestoreTimedOut)
+	require.False(t, next.restoreTimedOut)
 	require.Equal(t, "next", next.Title)
 }
 

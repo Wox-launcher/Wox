@@ -63,7 +63,7 @@ type QueryView interface {
 // QueryServices exposes high-frequency query and action behavior without transport encoding.
 type QueryServices interface {
 	StartQuery(ctx context.Context, request QueryRequest, view QueryView) error
-	QueryMRU(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error)
+	QueryHomepage(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error)
 	PrepareResultDrag(ctx context.Context, sessionID string, queryID string, resultID string) func(plugin.DragOutEvent)
 	ResolveDefaultAction(ctx context.Context, sessionID, queryID, resultID string) (plugin.QueryResultUI, string, error)
 	ExecuteAction(ctx context.Context, sessionID string, queryID string, resultID string, actionID string) error

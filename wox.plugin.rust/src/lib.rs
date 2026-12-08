@@ -53,6 +53,15 @@ pub trait WoxPlugin: Default + 'static {
         _subject: ResultFormActionContext,
     ) {
     }
+
+    fn restore_query_result(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        _request: RestoreQueryResultRequest,
+    ) -> PluginResult<Option<QueryResult>> {
+        Ok(None)
+    }
 }
 
 #[macro_export]
@@ -538,5 +547,50 @@ mod tests {
         assert_eq!(decoded.kind, AudioKind::Ambient);
         assert!(decoded.loop_playback);
         assert_eq!(decoded.volume, Some(80));
+    }
+
+    #[derive(Default)]
+    struct RestorablePlugin;
+
+    impl WoxPlugin for RestorablePlugin {
+        fn query(&mut self, _ctx: &Context, _api: &WoxApi, _query: Query) -> PluginResult<QueryResponse> {
+            Ok(QueryResponse::default())
+        }
+
+        fn restore_query_result(
+            &mut self,
+            _ctx: &Context,
+            _api: &WoxApi,
+            request: RestoreQueryResultRequest,
+        ) -> PluginResult<Option<QueryResult>> {
+            Ok(Some(QueryResult::new(format!("restored:{}:{}", request.identity_key, request.title))))
+        }
+    }
+
+    #[test]
+    fn restore_query_result_and_legacy_mru_dispatch() {
+        let ctx = Context::new("sess-mru", "query-mru");
+        let api = WoxApi;
+        let mut plugin = RestorablePlugin;
+
+        let restore_params = serde_json::json!({
+            "Request": { "IdentityKey": "stock:aapl", "Title": "AAPL" }
+        });
+        let restored = abi::dispatch_restore_query_result(&mut plugin, &ctx, &api, &restore_params)
+            .expect("restore_query_result should succeed")
+            .expect("restore_query_result should return QueryResult");
+        assert_eq!(restored.title, "restored:stock:aapl:AAPL");
+
+        callback::register_mru_restore(
+            "mru-cb-1".to_string(),
+            Box::new(|_, _, data| Some(QueryResult::new(format!("cb:{}", data.title)))),
+        );
+        let cb_params = serde_json::json!({
+            "CallbackId": "mru-cb-1",
+            "MRUData": { "Title": "MSFT" }
+        });
+        let cb_res = abi::dispatch_mru_restore(&ctx, &api, &cb_params)
+            .expect("callback id should invoke registered closure");
+        assert_eq!(cb_res.title, "cb:MSFT");
     }
 }

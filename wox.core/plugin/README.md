@@ -70,16 +70,22 @@ usual handler option. A result action receives its action or form context.
 ```
 
 The default mode is `on_demand`. Core retires an idle process after five minutes.
-In `continue` mode the latest hidden query retains its result providers. A stopped
-interpreter invalidates its ordinary callbacks. Only static MRU and alias rows
-can restore their actions from persisted MRU data.
+In `continue` mode the latest hidden non-MRU query retains its result providers; MRU
+start-page and snapshot-restored rows never pin plugin processes, and if a process exits
+before a snapshot action runs, Core wakes it and re-restores the action transparently.
+A stopped interpreter invalidates its ordinary callbacks. Only restorable results
+(`QueryResult.Restore != nil`) and result bindings retain offline snapshots (presentation
+plus serialized `Actions` metadata) that rebuild without waking the plugin.
 Scheduled execution requires user approval, a minimum interval of 1 second
 and completion within 60 seconds. Store refresh results in the plugin cache
 or local settings so the next process can read them. Persistent services declare
 `background` and a user-facing reason. Check `BackgroundAllowed` (Python
-`background_allowed`) in the initialization parameters before starting a listener. Wildcard triggers and live MRU restoration
-also require background permission. Core retains static MRU results while the
-plugin sleeps.
+`background_allowed`) in the initialization parameters before starting a listener. Wildcard triggers
+require background permission. Core renders saved offline snapshots (title, subtitle,
+icon, display tails, and plugin actions) on Homepage and Result Aliases with zero process
+wakeups or pinning; when `Restore.Dynamic` is true, Core wakes each due plugin once on
+open to refresh live rows and retires idle `on_demand` processes immediately, surfacing
+an `Expired` badge only on refresh failure, timeout, offline state, or stopped/suspended plugin.
 
 Plugin minimum Wox versions are validated on install and load. Development
 builds allow a future minimum version, while release builds enforce it.

@@ -1001,8 +1001,8 @@ func TestHandleMRURestoreRestoresFavoriteWhenHistoryRowIsGone(t *testing.T) {
 	api := &clipboardFavoritesTestAPI{settings: map[string]string{favoritesSettingKey: string(favorites)}}
 	c := &ClipboardPlugin{api: api, db: clipboardQueryTestDB{}, imageCache: util.NewHashMap[string, *ImageCacheEntry]()}
 
-	restored, err := c.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: common.ContextData{"recordId": "fav-1"},
+	restored, err := c.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: common.ContextData{"recordId": "fav-1"},
 	})
 	if err != nil {
 		t.Fatalf("restore favorite: %v", err)
@@ -1023,8 +1023,8 @@ func TestHandleMRURestoreRestoresHistoryRecord(t *testing.T) {
 		imageCache: util.NewHashMap[string, *ImageCacheEntry](),
 	}
 
-	restored, err := c.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: common.ContextData{"recordId": "hist-1"},
+	restored, err := c.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: common.ContextData{"recordId": "hist-1"},
 	})
 	if err != nil {
 		t.Fatalf("restore history: %v", err)
@@ -1038,11 +1038,11 @@ func TestHandleMRURestoreMissingRecord(t *testing.T) {
 	api := &clipboardFavoritesTestAPI{settings: map[string]string{}}
 	c := &ClipboardPlugin{api: api, db: clipboardQueryTestDB{}, imageCache: util.NewHashMap[string, *ImageCacheEntry]()}
 
-	if _, err := c.handleMRURestore(context.Background(), plugin.MRUData{}); err == nil {
+	if _, err := c.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{}); err == nil {
 		t.Fatal("empty context should fail restore")
 	}
-	if _, err := c.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: common.ContextData{"recordId": "missing"},
+	if _, err := c.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: common.ContextData{"recordId": "missing"},
 	}); err == nil {
 		t.Fatal("missing record should fail restore")
 	}

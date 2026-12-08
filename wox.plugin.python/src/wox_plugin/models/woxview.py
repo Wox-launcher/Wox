@@ -6,28 +6,35 @@ from typing import Any, Literal, NoReturn, TypeAlias, TypedDict
 
 
 class WoxViewAnimationRequired(TypedDict):
-    type: Literal['pulse', 'spin', 'shimmer']
+    type: Literal["pulse", "spin", "shimmer"]
+
 
 class WoxViewAnimation(WoxViewAnimationRequired, total=False):
     duration: int | None
+
 
 class WoxViewColorVariant3(TypedDict):
     dark: str
     light: str
 
+
 class WoxViewDropRuleRequired(TypedDict):
     type: str
 
+
 class WoxViewDropRule(WoxViewDropRuleRequired, total=False):
-    positions: list[Literal['before', 'inside', 'after']]
+    positions: list[Literal["before", "inside", "after"]]
+
 
 class WoxViewDropTargetRequired(TypedDict):
     accept: list[WoxViewDropRule]
     onDrop: WoxViewHandler
 
+
 class WoxViewDropTarget(WoxViewDropTargetRequired, total=False):
     horizontal: bool
     onHoverInside: WoxViewHandler | None
+
 
 class WoxViewEdgesVariant2(TypedDict, total=False):
     bottom: WoxViewSize
@@ -37,18 +44,23 @@ class WoxViewEdgesVariant2(TypedDict, total=False):
     top: WoxViewSize
     vertical: WoxViewSize
 
+
 class WoxViewEventData(TypedDict):
     Args: list[Any]
     Handler: str
     Key: str
 
-WoxViewHandler = TypedDict("WoxViewHandler", {'$handler': str})
+
+WoxViewHandler = TypedDict("WoxViewHandler", {"$handler": str})
+
 
 class WoxViewPresenceAnimationVariant2Required(TypedDict):
-    type: Literal['fade', 'slideUp', 'scale']
+    type: Literal["fade", "slideUp", "scale"]
+
 
 class WoxViewPresenceAnimationVariant2(WoxViewPresenceAnimationVariant2Required, total=False):
     duration: int | None
+
 
 class WoxViewStateStyle(TypedDict, total=False):
     backgroundColor: WoxViewColor | None
@@ -62,9 +74,10 @@ class WoxViewStateStyle(TypedDict, total=False):
     color: WoxViewColor | None
     opacity: float | None
 
+
 class WoxViewStyle(TypedDict, total=False):
-    alignItems: Literal['', 'start', 'center', 'end', 'stretch']
-    alignSelf: Literal['', 'start', 'center', 'end', 'stretch']
+    alignItems: Literal["", "start", "center", "end", "stretch"]
+    alignSelf: Literal["", "start", "center", "end", "stretch"]
     aspectRatio: float | None
     backgroundColor: WoxViewColor
     borderBottomWidth: WoxViewSize | None
@@ -78,13 +91,13 @@ class WoxViewStyle(TypedDict, total=False):
     color: WoxViewColor
     flex: float
     floating: bool
-    fontFamily: Literal['', 'ui', 'monospace']
+    fontFamily: Literal["", "ui", "monospace"]
     fontSize: WoxViewSize
-    fontWeight: Literal['', 'regular', 'semibold', 'bold']
+    fontWeight: Literal["", "regular", "semibold", "bold"]
     gap: WoxViewSize
     height: WoxViewSize
     italic: bool
-    justifyContent: Literal['', 'start', 'center', 'end', 'space-between']
+    justifyContent: Literal["", "start", "center", "end", "space-between"]
     left: WoxViewSize | None
     lineHeight: WoxViewSize
     margin: WoxViewEdges
@@ -94,21 +107,23 @@ class WoxViewStyle(TypedDict, total=False):
     minHeight: WoxViewSize
     minWidth: WoxViewSize
     opacity: float | None
-    overflow: Literal['', 'visible', 'hidden']
+    overflow: Literal["", "visible", "hidden"]
     padding: WoxViewEdges
     right: WoxViewSize | None
     rotate: float | None
     scale: float | None
-    shadow: Literal['', 'sm', 'md', 'lg']
-    textAlign: Literal['', 'start', 'center']
+    shadow: Literal["", "sm", "md", "lg"]
+    textAlign: Literal["", "start", "center"]
     top: WoxViewSize | None
     translateX: WoxViewOffset
     translateY: WoxViewOffset
     width: WoxViewSize
 
+
 class WoxViewTimelineRequired(TypedDict):
     duration: int
     keyframes: list[WoxViewTimelineKeyframesItem]
+
 
 class WoxViewTimeline(WoxViewTimelineRequired, total=False):
     elapsed: int
@@ -116,12 +131,15 @@ class WoxViewTimeline(WoxViewTimelineRequired, total=False):
     paused: bool
     playbackId: str
 
+
 class WoxViewTransitionRequired(TypedDict):
-    properties: list[Literal['opacity', 'backgroundColor', 'width', 'height', 'translateX', 'translateY', 'scale']]
+    properties: list[Literal["opacity", "backgroundColor", "width", "height", "translateX", "translateY", "scale"]]
+
 
 class WoxViewTransition(WoxViewTransitionRequired, total=False):
-    curve: Literal['', 'linear', 'easeOutBack', 'easeInOut']
+    curve: Literal["", "linear", "easeOutBack", "easeInOut"]
     duration: int | None
+
 
 class WoxViewBadgeProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -147,8 +165,10 @@ class WoxViewBadgeProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewBarChartPropsRequired(TypedDict):
     values: list[float]
+
 
 class WoxViewBarChartProps(WoxViewBarChartPropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -176,6 +196,7 @@ class WoxViewBarChartProps(WoxViewBarChartPropsRequired, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewButtonProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewButtonPropsContextMenuItem]
@@ -188,7 +209,7 @@ class WoxViewButtonProps(TypedDict, total=False):
     focusStyle: WoxViewStateStyle | None
     hoverStyle: WoxViewStateStyle | None
     icon: str
-    iconColorMode: Literal['', 'tint', 'original']
+    iconColorMode: Literal["", "tint", "original"]
     inputRegion: bool
     label: str
     onContextMenu: WoxViewHandler | None
@@ -203,7 +224,8 @@ class WoxViewButtonProps(TypedDict, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
-    variant: Literal['', 'secondary', 'primary', 'outline', 'text', 'surface']
+    variant: Literal["", "secondary", "primary", "outline", "text", "surface"]
+
 
 class WoxViewCheckboxProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -236,6 +258,7 @@ class WoxViewCheckboxProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: bool
 
+
 class WoxViewCodeProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     code: str
@@ -260,6 +283,7 @@ class WoxViewCodeProps(TypedDict, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+
 
 class WoxViewColumnProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -286,12 +310,14 @@ class WoxViewColumnProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewConfirmDialogPropsRequired(TypedDict):
     cancelLabel: str
     confirmLabel: str
     onCancel: WoxViewHandler
     onConfirm: WoxViewHandler
     title: str
+
 
 class WoxViewConfirmDialogProps(WoxViewConfirmDialogPropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -318,6 +344,7 @@ class WoxViewConfirmDialogProps(WoxViewConfirmDialogPropsRequired, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewDividerProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewDividerPropsContextMenuItem]
@@ -341,6 +368,7 @@ class WoxViewDividerProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
     vertical: bool
+
 
 class WoxViewFormProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -368,8 +396,10 @@ class WoxViewFormProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewGridPropsRequired(TypedDict):
     columns: int
+
 
 class WoxViewGridProps(WoxViewGridPropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -396,6 +426,7 @@ class WoxViewGridProps(WoxViewGridPropsRequired, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+
 
 class WoxViewHotkeyProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -429,8 +460,10 @@ class WoxViewHotkeyProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: str
 
+
 class WoxViewIconButtonPropsRequired(TypedDict):
     icon: str
+
 
 class WoxViewIconButtonProps(WoxViewIconButtonPropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -443,7 +476,7 @@ class WoxViewIconButtonProps(WoxViewIconButtonPropsRequired, total=False):
     exit: WoxViewPresenceAnimation | None
     focusStyle: WoxViewStateStyle | None
     hoverStyle: WoxViewStateStyle | None
-    iconColorMode: Literal['', 'tint', 'original']
+    iconColorMode: Literal["", "tint", "original"]
     inputRegion: bool
     label: str
     menuOnPress: bool
@@ -460,8 +493,10 @@ class WoxViewIconButtonProps(WoxViewIconButtonPropsRequired, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewImagePropsVariant1Required(TypedDict):
     icon: str
+
 
 class WoxViewImagePropsVariant1(WoxViewImagePropsVariant1Required, total=False):
     animation: WoxViewAnimation | None
@@ -471,10 +506,10 @@ class WoxViewImagePropsVariant1(WoxViewImagePropsVariant1Required, total=False):
     dropTarget: WoxViewDropTarget | None
     enter: WoxViewPresenceAnimation | None
     exit: WoxViewPresenceAnimation | None
-    fit: Literal['', 'contain', 'cover', 'fill']
+    fit: Literal["", "contain", "cover", "fill"]
     focusStyle: WoxViewStateStyle | None
     hoverStyle: WoxViewStateStyle | None
-    iconColorMode: Literal['', 'tint', 'original']
+    iconColorMode: Literal["", "tint", "original"]
     inputRegion: bool
     onContextMenu: WoxViewHandler | None
     onDoubleTap: WoxViewHandler | None
@@ -489,8 +524,10 @@ class WoxViewImagePropsVariant1(WoxViewImagePropsVariant1Required, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewImagePropsVariant2Required(TypedDict):
     source: WoxViewImagePropsVariant2SourceVariant1 | None
+
 
 class WoxViewImagePropsVariant2(WoxViewImagePropsVariant2Required, total=False):
     animation: WoxViewAnimation | None
@@ -500,11 +537,11 @@ class WoxViewImagePropsVariant2(WoxViewImagePropsVariant2Required, total=False):
     dropTarget: WoxViewDropTarget | None
     enter: WoxViewPresenceAnimation | None
     exit: WoxViewPresenceAnimation | None
-    fit: Literal['', 'contain', 'cover', 'fill']
+    fit: Literal["", "contain", "cover", "fill"]
     focusStyle: WoxViewStateStyle | None
     hoverStyle: WoxViewStateStyle | None
-    icon: Literal['']
-    iconColorMode: Literal['']
+    icon: Literal[""]
+    iconColorMode: Literal[""]
     inputRegion: bool
     onContextMenu: WoxViewHandler | None
     onDoubleTap: WoxViewHandler | None
@@ -518,8 +555,10 @@ class WoxViewImagePropsVariant2(WoxViewImagePropsVariant2Required, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewLazyListPropsRequired(TypedDict):
     itemHeight: WoxViewSize
+
 
 class WoxViewLazyListProps(WoxViewLazyListPropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -548,8 +587,10 @@ class WoxViewLazyListProps(WoxViewLazyListPropsRequired, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewLineChartPropsRequired(TypedDict):
     values: list[float]
+
 
 class WoxViewLineChartProps(WoxViewLineChartPropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -577,8 +618,10 @@ class WoxViewLineChartProps(WoxViewLineChartPropsRequired, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewLinkPropsRequired(TypedDict):
     url: str
+
 
 class WoxViewLinkProps(WoxViewLinkPropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -605,6 +648,7 @@ class WoxViewLinkProps(WoxViewLinkPropsRequired, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+
 
 class WoxViewListProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -638,6 +682,7 @@ class WoxViewListProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: str
 
+
 class WoxViewLoadingProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewLoadingPropsContextMenuItem]
@@ -660,6 +705,7 @@ class WoxViewLoadingProps(TypedDict, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+
 
 class WoxViewMarkdownEditorProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -696,12 +742,13 @@ class WoxViewMarkdownEditorProps(TypedDict, total=False):
     sourceMode: bool
     style: WoxViewStyle
     timeline: WoxViewTimeline | None
-    toolbarAlign: Literal['', 'start', 'center', 'end']
+    toolbarAlign: Literal["", "start", "center", "end"]
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
     value: str
     zoom: float | None
+
 
 class WoxViewMarkdownProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -728,13 +775,15 @@ class WoxViewMarkdownProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewMorphPathPropsRequired(TypedDict):
     keyframes: list[WoxViewMorphPathPropsKeyframesItem]
+
 
 class WoxViewMorphPathProps(WoxViewMorphPathPropsRequired, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewMorphPathPropsContextMenuItem]
-    curve: Literal['', 'linear', 'easeOutBack', 'easeInOut']
+    curve: Literal["", "linear", "easeOutBack", "easeInOut"]
     disabledStyle: WoxViewStateStyle | None
     dragType: str
     dropTarget: WoxViewDropTarget | None
@@ -756,6 +805,7 @@ class WoxViewMorphPathProps(WoxViewMorphPathPropsRequired, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+
 
 class WoxViewMultiSelectProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -789,365 +839,456 @@ class WoxViewMultiSelectProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: list[str]
 
+
 class WoxViewBadgeNodeRequired(TypedDict):
-    type: Literal['badge']
+    type: Literal["badge"]
+
 
 class WoxViewBadgeNode(WoxViewBadgeNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewBadgeProps | None
 
+
 class WoxViewBarChartNodeRequired(TypedDict):
     props: WoxViewBarChartProps
-    type: Literal['bar-chart']
+    type: Literal["bar-chart"]
+
 
 class WoxViewBarChartNode(WoxViewBarChartNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewButtonNodeRequired(TypedDict):
-    type: Literal['button']
+    type: Literal["button"]
+
 
 class WoxViewButtonNode(WoxViewButtonNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewButtonProps | None
 
+
 class WoxViewCheckboxNodeRequired(TypedDict):
-    type: Literal['checkbox']
+    type: Literal["checkbox"]
+
 
 class WoxViewCheckboxNode(WoxViewCheckboxNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewCheckboxProps | None
 
+
 class WoxViewCodeNodeRequired(TypedDict):
-    type: Literal['code']
+    type: Literal["code"]
+
 
 class WoxViewCodeNode(WoxViewCodeNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewCodeProps | None
 
+
 class WoxViewColumnNodeRequired(TypedDict):
-    type: Literal['column']
+    type: Literal["column"]
+
 
 class WoxViewColumnNode(WoxViewColumnNodeRequired, total=False):
     children: list[WoxViewNode]
     key: str
     props: WoxViewColumnProps | None
 
+
 class WoxViewConfirmDialogNodeRequired(TypedDict):
     props: WoxViewConfirmDialogProps
-    type: Literal['confirm-dialog']
+    type: Literal["confirm-dialog"]
+
 
 class WoxViewConfirmDialogNode(WoxViewConfirmDialogNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewDividerNodeRequired(TypedDict):
-    type: Literal['divider']
+    type: Literal["divider"]
+
 
 class WoxViewDividerNode(WoxViewDividerNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewDividerProps | None
 
+
 class WoxViewFormNodeRequired(TypedDict):
-    type: Literal['form']
+    type: Literal["form"]
+
 
 class WoxViewFormNode(WoxViewFormNodeRequired, total=False):
     children: list[WoxViewNode]
     key: str
     props: WoxViewFormProps | None
 
+
 class WoxViewGridNodeRequired(TypedDict):
     props: WoxViewGridProps
-    type: Literal['grid']
+    type: Literal["grid"]
+
 
 class WoxViewGridNode(WoxViewGridNodeRequired, total=False):
     children: list[WoxViewNode]
     key: str
 
+
 class WoxViewHotkeyNodeRequired(TypedDict):
-    type: Literal['hotkey']
+    type: Literal["hotkey"]
+
 
 class WoxViewHotkeyNode(WoxViewHotkeyNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewHotkeyProps | None
 
+
 class WoxViewIconButtonNodeRequired(TypedDict):
     props: WoxViewIconButtonProps
-    type: Literal['icon-button']
+    type: Literal["icon-button"]
+
 
 class WoxViewIconButtonNode(WoxViewIconButtonNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewImageNodeRequired(TypedDict):
     props: WoxViewImageProps
-    type: Literal['image']
+    type: Literal["image"]
+
 
 class WoxViewImageNode(WoxViewImageNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewLazyListNodeRequired(TypedDict):
     props: WoxViewLazyListProps
-    type: Literal['lazy-list']
+    type: Literal["lazy-list"]
+
 
 class WoxViewLazyListNode(WoxViewLazyListNodeRequired, total=False):
     children: list[WoxViewNode]
     key: str
 
+
 class WoxViewLineChartNodeRequired(TypedDict):
     props: WoxViewLineChartProps
-    type: Literal['line-chart']
+    type: Literal["line-chart"]
+
 
 class WoxViewLineChartNode(WoxViewLineChartNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewLinkNodeRequired(TypedDict):
     props: WoxViewLinkProps
-    type: Literal['link']
+    type: Literal["link"]
+
 
 class WoxViewLinkNode(WoxViewLinkNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewListNodeRequired(TypedDict):
-    type: Literal['list']
+    type: Literal["list"]
+
 
 class WoxViewListNode(WoxViewListNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewListProps | None
 
+
 class WoxViewLoadingNodeRequired(TypedDict):
-    type: Literal['loading']
+    type: Literal["loading"]
+
 
 class WoxViewLoadingNode(WoxViewLoadingNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewLoadingProps | None
 
+
 class WoxViewMarkdownNodeRequired(TypedDict):
-    type: Literal['markdown']
+    type: Literal["markdown"]
+
 
 class WoxViewMarkdownNode(WoxViewMarkdownNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewMarkdownProps | None
 
+
 class WoxViewMarkdownEditorNodeRequired(TypedDict):
-    type: Literal['markdown-editor']
+    type: Literal["markdown-editor"]
+
 
 class WoxViewMarkdownEditorNode(WoxViewMarkdownEditorNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewMarkdownEditorProps | None
 
+
 class WoxViewMorphPathNodeRequired(TypedDict):
     props: WoxViewMorphPathProps
-    type: Literal['morph-path']
+    type: Literal["morph-path"]
+
 
 class WoxViewMorphPathNode(WoxViewMorphPathNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewMultiSelectNodeRequired(TypedDict):
-    type: Literal['multi-select']
+    type: Literal["multi-select"]
+
 
 class WoxViewMultiSelectNode(WoxViewMultiSelectNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewMultiSelectProps | None
 
+
 class WoxViewNumberFieldNodeRequired(TypedDict):
-    type: Literal['number-field']
+    type: Literal["number-field"]
+
 
 class WoxViewNumberFieldNode(WoxViewNumberFieldNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewNumberFieldProps | None
 
+
 class WoxViewPieChartNodeRequired(TypedDict):
     props: WoxViewPieChartProps
-    type: Literal['pie-chart']
+    type: Literal["pie-chart"]
+
 
 class WoxViewPieChartNode(WoxViewPieChartNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewProgressNodeRequired(TypedDict):
-    type: Literal['progress']
+    type: Literal["progress"]
+
 
 class WoxViewProgressNode(WoxViewProgressNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewProgressProps | None
 
+
 class WoxViewRadioGroupNodeRequired(TypedDict):
-    type: Literal['radio-group']
+    type: Literal["radio-group"]
+
 
 class WoxViewRadioGroupNode(WoxViewRadioGroupNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewRadioGroupProps | None
 
+
 class WoxViewRowNodeRequired(TypedDict):
-    type: Literal['row']
+    type: Literal["row"]
+
 
 class WoxViewRowNode(WoxViewRowNodeRequired, total=False):
     children: list[WoxViewNode]
     key: str
     props: WoxViewRowProps | None
 
+
 class WoxViewScatterChartNodeRequired(TypedDict):
     props: WoxViewScatterChartProps
-    type: Literal['scatter-chart']
+    type: Literal["scatter-chart"]
+
 
 class WoxViewScatterChartNode(WoxViewScatterChartNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewScrollNodeRequired(TypedDict):
-    type: Literal['scroll']
+    type: Literal["scroll"]
+
 
 class WoxViewScrollNode(WoxViewScrollNodeRequired, total=False):
     children: list[WoxViewNode]
     key: str
     props: WoxViewScrollProps | None
 
+
 class WoxViewSelectNodeRequired(TypedDict):
-    type: Literal['select']
+    type: Literal["select"]
+
 
 class WoxViewSelectNode(WoxViewSelectNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewSelectProps | None
 
+
 class WoxViewSliderNodeRequired(TypedDict):
-    type: Literal['slider']
+    type: Literal["slider"]
+
 
 class WoxViewSliderNode(WoxViewSliderNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewSliderProps | None
 
+
 class WoxViewSpacerNodeRequired(TypedDict):
-    type: Literal['spacer']
+    type: Literal["spacer"]
+
 
 class WoxViewSpacerNode(WoxViewSpacerNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewSpacerProps | None
 
+
 class WoxViewSpriteNodeRequired(TypedDict):
     props: WoxViewSpriteProps
-    type: Literal['sprite']
+    type: Literal["sprite"]
+
 
 class WoxViewSpriteNode(WoxViewSpriteNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewStackNodeRequired(TypedDict):
-    type: Literal['stack']
+    type: Literal["stack"]
+
 
 class WoxViewStackNode(WoxViewStackNodeRequired, total=False):
     children: list[WoxViewNode]
     key: str
     props: WoxViewStackProps | None
 
+
 class WoxViewSubmitNodeRequired(TypedDict):
-    type: Literal['submit']
+    type: Literal["submit"]
+
 
 class WoxViewSubmitNode(WoxViewSubmitNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewSubmitProps | None
 
+
 class WoxViewSwitchNodeRequired(TypedDict):
-    type: Literal['switch']
+    type: Literal["switch"]
+
 
 class WoxViewSwitchNode(WoxViewSwitchNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewSwitchProps | None
 
+
 class WoxViewTableNodeRequired(TypedDict):
     props: WoxViewTableProps
-    type: Literal['table']
+    type: Literal["table"]
+
 
 class WoxViewTableNode(WoxViewTableNodeRequired, total=False):
     children: list[NoReturn]
     key: str
 
+
 class WoxViewTabsNodeRequired(TypedDict):
-    type: Literal['tabs']
+    type: Literal["tabs"]
+
 
 class WoxViewTabsNode(WoxViewTabsNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewTabsProps | None
 
+
 class WoxViewTagNodeRequired(TypedDict):
-    type: Literal['tag']
+    type: Literal["tag"]
+
 
 class WoxViewTagNode(WoxViewTagNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewTagProps | None
 
+
 class WoxViewTagsNodeRequired(TypedDict):
-    type: Literal['tags']
+    type: Literal["tags"]
+
 
 class WoxViewTagsNode(WoxViewTagsNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewTagsProps | None
 
+
 class WoxViewTextNodeRequired(TypedDict):
-    type: Literal['text']
+    type: Literal["text"]
+
 
 class WoxViewTextNode(WoxViewTextNodeRequired, total=False):
     children: list[WoxViewSpanNode]
     key: str
     props: WoxViewTextProps | None
 
+
 class WoxViewTextFieldNodeRequired(TypedDict):
-    type: Literal['text-field']
+    type: Literal["text-field"]
+
 
 class WoxViewTextFieldNode(WoxViewTextFieldNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewTextFieldProps | None
 
+
 class WoxViewTimerNodeRequired(TypedDict):
-    type: Literal['timer']
+    type: Literal["timer"]
+
 
 class WoxViewTimerNode(WoxViewTimerNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewTimerProps | None
 
+
 class WoxViewViewNodeRequired(TypedDict):
-    type: Literal['view']
+    type: Literal["view"]
+
 
 class WoxViewViewNode(WoxViewViewNodeRequired, total=False):
     children: list[WoxViewNode]
     key: str
     props: WoxViewViewProps | None
 
+
 class WoxViewWindowTitlebarNodeRequired(TypedDict):
-    type: Literal['window-titlebar']
+    type: Literal["window-titlebar"]
+
 
 class WoxViewWindowTitlebarNode(WoxViewWindowTitlebarNodeRequired, total=False):
     children: list[WoxViewNode]
     key: str
     props: WoxViewWindowTitlebarProps | None
+
 
 class WoxViewNumberFieldProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1186,8 +1327,10 @@ class WoxViewNumberFieldProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: float
 
+
 class WoxViewPieChartPropsRequired(TypedDict):
     values: list[float]
+
 
 class WoxViewPieChartProps(WoxViewPieChartPropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -1215,6 +1358,7 @@ class WoxViewPieChartProps(WoxViewPieChartPropsRequired, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewProgressProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewProgressPropsContextMenuItem]
@@ -1239,6 +1383,7 @@ class WoxViewProgressProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
     value: float
+
 
 class WoxViewRadioGroupProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1272,6 +1417,7 @@ class WoxViewRadioGroupProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: str
 
+
 class WoxViewRowProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewRowPropsContextMenuItem]
@@ -1298,8 +1444,10 @@ class WoxViewRowProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     wrap: bool
 
+
 class WoxViewScatterChartPropsRequired(TypedDict):
     points: list[WoxViewScatterChartPropsPointsItem]
+
 
 class WoxViewScatterChartProps(WoxViewScatterChartPropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -1326,6 +1474,7 @@ class WoxViewScatterChartProps(WoxViewScatterChartPropsRequired, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+
 
 class WoxViewScrollProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1359,6 +1508,7 @@ class WoxViewScrollProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewSelectProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewSelectPropsContextMenuItem]
@@ -1390,6 +1540,7 @@ class WoxViewSelectProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
     value: str
+
 
 class WoxViewSliderProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1425,6 +1576,7 @@ class WoxViewSliderProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: float
 
+
 class WoxViewSpacerProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewSpacerPropsContextMenuItem]
@@ -1449,13 +1601,16 @@ class WoxViewSpacerProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewSpanNodeRequired(TypedDict):
-    type: Literal['span']
+    type: Literal["span"]
+
 
 class WoxViewSpanNode(WoxViewSpanNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewSpanProps | None
+
 
 class WoxViewSpanProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1482,10 +1637,12 @@ class WoxViewSpanProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: None | WoxViewTransition
 
+
 class WoxViewSpritePropsRequired(TypedDict):
     columns: int
     rows: int
     source: WoxViewSpritePropsSource
+
 
 class WoxViewSpriteProps(WoxViewSpritePropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -1517,6 +1674,7 @@ class WoxViewSpriteProps(WoxViewSpritePropsRequired, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewStackProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewStackPropsContextMenuItem]
@@ -1542,6 +1700,7 @@ class WoxViewStackProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewSubmitProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewSubmitPropsContextMenuItem]
@@ -1554,7 +1713,7 @@ class WoxViewSubmitProps(TypedDict, total=False):
     focusStyle: WoxViewStateStyle | None
     hoverStyle: WoxViewStateStyle | None
     icon: str
-    iconColorMode: Literal['', 'tint', 'original']
+    iconColorMode: Literal["", "tint", "original"]
     inputRegion: bool
     label: str
     onContextMenu: WoxViewHandler | None
@@ -1568,7 +1727,8 @@ class WoxViewSubmitProps(TypedDict, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
-    variant: Literal['', 'secondary', 'primary', 'outline', 'text', 'surface']
+    variant: Literal["", "secondary", "primary", "outline", "text", "surface"]
+
 
 class WoxViewSwitchProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1601,8 +1761,10 @@ class WoxViewSwitchProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: bool
 
+
 class WoxViewTablePropsRequired(TypedDict):
     columns: list[WoxViewTablePropsColumnsItem]
+
 
 class WoxViewTableProps(WoxViewTablePropsRequired, total=False):
     animation: WoxViewAnimation | None
@@ -1629,6 +1791,7 @@ class WoxViewTableProps(WoxViewTablePropsRequired, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+
 
 class WoxViewTabsProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1662,6 +1825,7 @@ class WoxViewTabsProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: str
 
+
 class WoxViewTagProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewTagPropsContextMenuItem]
@@ -1685,6 +1849,7 @@ class WoxViewTagProps(TypedDict, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+
 
 class WoxViewTagsProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1717,6 +1882,7 @@ class WoxViewTagsProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
     value: list[str]
+
 
 class WoxViewTextFieldProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1755,6 +1921,7 @@ class WoxViewTextFieldProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     value: str
 
+
 class WoxViewTextProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewTextPropsContextMenuItem]
@@ -1780,11 +1947,12 @@ class WoxViewTextProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewTimerProps(TypedDict, total=False):
     animate: bool
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewTimerPropsContextMenuItem]
-    direction: Literal['', 'up', 'down']
+    direction: Literal["", "up", "down"]
     disabledStyle: WoxViewStateStyle | None
     dragType: str
     dropTarget: WoxViewDropTarget | None
@@ -1793,7 +1961,7 @@ class WoxViewTimerProps(TypedDict, total=False):
     enter: WoxViewPresenceAnimation | None
     exit: WoxViewPresenceAnimation | None
     focusStyle: WoxViewStateStyle | None
-    format: Literal['', 'HH', 'MM', 'SS', 'HH:MM', 'MM:SS', 'HH:MM:SS', 'SS.SSS', 'MM:SS.SSS', 'HH:MM:SS.SSS']
+    format: Literal["", "HH", "MM", "SS", "HH:MM", "MM:SS", "HH:MM:SS", "SS.SSS", "MM:SS.SSS", "HH:MM:SS.SSS"]
     hoverStyle: WoxViewStateStyle | None
     inputRegion: bool
     onComplete: WoxViewHandler | None
@@ -1811,6 +1979,7 @@ class WoxViewTimerProps(TypedDict, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+
 
 class WoxViewViewProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
@@ -1837,6 +2006,7 @@ class WoxViewViewProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewWindowTitlebarProps(TypedDict, total=False):
     animation: WoxViewAnimation | None
     contextMenu: list[WoxViewWindowTitlebarPropsContextMenuItem]
@@ -1861,12 +2031,15 @@ class WoxViewWindowTitlebarProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
 
+
 class WoxViewTree(TypedDict):
     root: WoxViewNode
     version: Literal[1]
 
+
 class WoxViewTimelineKeyframesItemRequired(TypedDict):
     at: int
+
 
 class WoxViewTimelineKeyframesItem(WoxViewTimelineKeyframesItemRequired, total=False):
     opacity: float | None
@@ -1875,18 +2048,22 @@ class WoxViewTimelineKeyframesItem(WoxViewTimelineKeyframesItemRequired, total=F
     translateX: float | None
     translateY: float | None
 
+
 class WoxViewBadgePropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewBadgePropsContextMenuItem(WoxViewBadgePropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewBadgePropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
+
 
 class WoxViewBarChartPropsChartVariant1(TypedDict, total=False):
     barWidth: float | None
@@ -1900,199 +2077,243 @@ class WoxViewBarChartPropsChartVariant1(TypedDict, total=False):
     showGrid: bool
     showXAxis: bool
     tooltip: bool | None
-    tooltipPosition: Literal['', 'top', 'floating']
+    tooltipPosition: Literal["", "top", "floating"]
     valueDecimals: int | None
     valuePrefix: str
     valueSuffix: str
     xTicks: Literal[0] | int
-    yAxis: Literal['', 'none', 'left', 'right']
+    yAxis: Literal["", "none", "left", "right"]
     yAxisWidth: float | None
+
 
 class WoxViewBarChartPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewBarChartPropsContextMenuItem(WoxViewBarChartPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewBarChartPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewButtonPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewButtonPropsContextMenuItem(WoxViewButtonPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewButtonPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewCheckboxPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewCheckboxPropsContextMenuItem(WoxViewCheckboxPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewCheckboxPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewCodePropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewCodePropsContextMenuItem(WoxViewCodePropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewCodePropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewColumnPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewColumnPropsContextMenuItem(WoxViewColumnPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewColumnPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewConfirmDialogPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewConfirmDialogPropsContextMenuItem(WoxViewConfirmDialogPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewConfirmDialogPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewDividerPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewDividerPropsContextMenuItem(WoxViewDividerPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewDividerPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewFormPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewFormPropsContextMenuItem(WoxViewFormPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewFormPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewGridPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewGridPropsContextMenuItem(WoxViewGridPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewGridPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewHotkeyPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewHotkeyPropsContextMenuItem(WoxViewHotkeyPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewHotkeyPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewIconButtonPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewIconButtonPropsContextMenuItem(WoxViewIconButtonPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewIconButtonPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewImagePropsVariant1ContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewImagePropsVariant1ContextMenuItem(WoxViewImagePropsVariant1ContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewImagePropsVariant1ShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewImagePropsVariant2ContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewImagePropsVariant2ContextMenuItem(WoxViewImagePropsVariant2ContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewImagePropsVariant2ShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewImagePropsVariant2SourceVariant1(TypedDict):
     imageData: str
-    imageType: Literal['base64', 'svg', 'absolute']
+    imageType: Literal["base64", "svg", "absolute"]
+
 
 class WoxViewLazyListPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewLazyListPropsContextMenuItem(WoxViewLazyListPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewLazyListPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
+
 
 class WoxViewLineChartPropsChartVariant1(TypedDict, total=False):
     crosshair: bool | None
@@ -2108,152 +2329,186 @@ class WoxViewLineChartPropsChartVariant1(TypedDict, total=False):
     showPoints: bool
     showXAxis: bool
     tooltip: bool | None
-    tooltipPosition: Literal['', 'top', 'floating']
+    tooltipPosition: Literal["", "top", "floating"]
     valueDecimals: int | None
     valuePrefix: str
     valueSuffix: str
     xTicks: Literal[0] | int
-    yAxis: Literal['', 'none', 'left', 'right']
+    yAxis: Literal["", "none", "left", "right"]
     yAxisWidth: float | None
+
 
 class WoxViewLineChartPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewLineChartPropsContextMenuItem(WoxViewLineChartPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewLineChartPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewLinkPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewLinkPropsContextMenuItem(WoxViewLinkPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewLinkPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewListPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewListPropsContextMenuItem(WoxViewListPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewListPropsOptionsItemRequired(TypedDict):
     value: str
+
 
 class WoxViewListPropsOptionsItem(WoxViewListPropsOptionsItemRequired, total=False):
     disabled: bool
     label: str
 
+
 class WoxViewListPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewLoadingPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewLoadingPropsContextMenuItem(WoxViewLoadingPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewLoadingPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewMarkdownEditorPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewMarkdownEditorPropsContextMenuItem(WoxViewMarkdownEditorPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewMarkdownEditorPropsDocumentVariant1(TypedDict, total=False):
     blocks: list[WoxViewMarkdownEditorPropsDocumentVariant1BlocksItem]
     version: int
+
 
 class WoxViewMarkdownEditorPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewMarkdownPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewMarkdownPropsContextMenuItem(WoxViewMarkdownPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewMarkdownPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewMorphPathPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewMorphPathPropsContextMenuItem(WoxViewMorphPathPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewMorphPathPropsKeyframesItem(TypedDict):
     at: float
     path: list[WoxViewMorphPathPropsKeyframesItemPathItem]
+
 
 class WoxViewMorphPathPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewMultiSelectPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewMultiSelectPropsContextMenuItem(WoxViewMultiSelectPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewMultiSelectPropsOptionsItemRequired(TypedDict):
     value: str
+
 
 class WoxViewMultiSelectPropsOptionsItem(WoxViewMultiSelectPropsOptionsItemRequired, total=False):
     disabled: bool
     label: str
 
+
 class WoxViewMultiSelectPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewNumberFieldPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewNumberFieldPropsContextMenuItem(WoxViewNumberFieldPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewNumberFieldPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
+
 
 class WoxViewPieChartPropsChartVariant1(TypedDict, total=False):
     colors: list[WoxViewColor]
@@ -2261,69 +2516,84 @@ class WoxViewPieChartPropsChartVariant1(TypedDict, total=False):
     hover: bool | None
     innerRadius: float | None
     tooltip: bool | None
-    tooltipPosition: Literal['', 'top', 'floating']
+    tooltipPosition: Literal["", "top", "floating"]
     valueDecimals: int | None
     valuePrefix: str
     valueSuffix: str
 
+
 class WoxViewPieChartPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewPieChartPropsContextMenuItem(WoxViewPieChartPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewPieChartPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewProgressPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewProgressPropsContextMenuItem(WoxViewProgressPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewProgressPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewRadioGroupPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewRadioGroupPropsContextMenuItem(WoxViewRadioGroupPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewRadioGroupPropsOptionsItemRequired(TypedDict):
     value: str
+
 
 class WoxViewRadioGroupPropsOptionsItem(WoxViewRadioGroupPropsOptionsItemRequired, total=False):
     disabled: bool
     label: str
 
+
 class WoxViewRadioGroupPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewRowPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewRowPropsContextMenuItem(WoxViewRowPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewRowPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
+
 
 class WoxViewScatterChartPropsChartVariant1(TypedDict, total=False):
     colors: list[WoxViewColor]
@@ -2337,7 +2607,7 @@ class WoxViewScatterChartPropsChartVariant1(TypedDict, total=False):
     showGrid: bool
     showXAxis: bool
     tooltip: bool | None
-    tooltipPosition: Literal['', 'top', 'floating']
+    tooltipPosition: Literal["", "top", "floating"]
     valueDecimals: int | None
     valuePrefix: str
     valueSuffix: str
@@ -2345,316 +2615,390 @@ class WoxViewScatterChartPropsChartVariant1(TypedDict, total=False):
     xValueDecimals: int | None
     xValuePrefix: str
     xValueSuffix: str
-    yAxis: Literal['', 'none', 'left', 'right']
+    yAxis: Literal["", "none", "left", "right"]
     yAxisWidth: float | None
+
 
 class WoxViewScatterChartPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewScatterChartPropsContextMenuItem(WoxViewScatterChartPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewScatterChartPropsPointsItemRequired(TypedDict):
     x: float
     y: float
 
+
 class WoxViewScatterChartPropsPointsItem(WoxViewScatterChartPropsPointsItemRequired, total=False):
     label: str
+
 
 class WoxViewScatterChartPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewScrollPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewScrollPropsContextMenuItem(WoxViewScrollPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewScrollPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewSelectPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewSelectPropsContextMenuItem(WoxViewSelectPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewSelectPropsOptionsItemRequired(TypedDict):
     value: str
+
 
 class WoxViewSelectPropsOptionsItem(WoxViewSelectPropsOptionsItemRequired, total=False):
     disabled: bool
     label: str
 
+
 class WoxViewSelectPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewSliderPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewSliderPropsContextMenuItem(WoxViewSliderPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewSliderPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewSpacerPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewSpacerPropsContextMenuItem(WoxViewSpacerPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewSpacerPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewSpanPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewSpanPropsContextMenuItem(WoxViewSpanPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewSpanPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewSpanPropsStyle(TypedDict, total=False):
     color: WoxViewColor
-    fontFamily: Literal['', 'ui', 'monospace']
-    fontWeight: Literal['', 'regular', 'semibold', 'bold']
+    fontFamily: Literal["", "ui", "monospace"]
+    fontWeight: Literal["", "regular", "semibold", "bold"]
     italic: bool | None
     underline: bool | None
+
 
 class WoxViewSpritePropsClipsItemRequired(TypedDict):
     fps: float
     frames: list[int]
     name: str
 
+
 class WoxViewSpritePropsClipsItem(WoxViewSpritePropsClipsItemRequired, total=False):
     loop: bool
+
 
 class WoxViewSpritePropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewSpritePropsContextMenuItem(WoxViewSpritePropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewSpritePropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewSpritePropsSource(TypedDict):
     imageData: str
-    imageType: Literal['base64', 'svg', 'absolute']
+    imageType: Literal["base64", "svg", "absolute"]
+
 
 class WoxViewStackPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewStackPropsContextMenuItem(WoxViewStackPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewStackPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewSubmitPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewSubmitPropsContextMenuItem(WoxViewSubmitPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewSubmitPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewSwitchPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewSwitchPropsContextMenuItem(WoxViewSwitchPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewSwitchPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewTablePropsColumnsItemRequired(TypedDict):
     key: str
+
 
 class WoxViewTablePropsColumnsItem(WoxViewTablePropsColumnsItemRequired, total=False):
     label: str
     width: WoxViewSize
 
+
 class WoxViewTablePropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewTablePropsContextMenuItem(WoxViewTablePropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewTablePropsRowsItemRequired(TypedDict):
     cells: list[str]
     key: str
 
+
 class WoxViewTablePropsRowsItem(WoxViewTablePropsRowsItemRequired, total=False):
     actions: list[WoxViewTablePropsRowsItemActionsItem]
+
 
 class WoxViewTablePropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewTabsPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewTabsPropsContextMenuItem(WoxViewTabsPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewTabsPropsItemsItemRequired(TypedDict):
     value: str
+
 
 class WoxViewTabsPropsItemsItem(WoxViewTabsPropsItemsItemRequired, total=False):
     disabled: bool
     label: str
 
+
 class WoxViewTabsPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewTagPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewTagPropsContextMenuItem(WoxViewTagPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewTagPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewTagsPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewTagsPropsContextMenuItem(WoxViewTagsPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewTagsPropsOptionsItemRequired(TypedDict):
     value: str
+
 
 class WoxViewTagsPropsOptionsItem(WoxViewTagsPropsOptionsItemRequired, total=False):
     disabled: bool
     label: str
 
+
 class WoxViewTagsPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewTextFieldPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewTextFieldPropsContextMenuItem(WoxViewTextFieldPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewTextFieldPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewTextPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewTextPropsContextMenuItem(WoxViewTextPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewTextPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewTimerPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewTimerPropsContextMenuItem(WoxViewTimerPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewTimerPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewViewPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewViewPropsContextMenuItem(WoxViewViewPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewViewPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
+
 class WoxViewWindowTitlebarPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
+
 
 class WoxViewWindowTitlebarPropsContextMenuItem(WoxViewWindowTitlebarPropsContextMenuItemRequired, total=False):
     disabled: bool
     icon: str
     iconColor: WoxViewColor | None
 
+
 class WoxViewWindowTitlebarPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
+
 
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItem(TypedDict, total=False):
     checked: bool
@@ -2666,20 +3010,25 @@ class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItem(TypedDict, total=Fals
     text: str
     type: str
 
+
 class WoxViewMorphPathPropsKeyframesItemPathItemRequired(TypedDict):
-    op: Literal['M', 'L', 'Q', 'C', 'Z']
+    op: Literal["M", "L", "Q", "C", "Z"]
+
 
 class WoxViewMorphPathPropsKeyframesItemPathItem(WoxViewMorphPathPropsKeyframesItemPathItemRequired, total=False):
     values: list[float]
+
 
 class WoxViewTablePropsRowsItemActionsItemRequired(TypedDict):
     key: str
     label: str
     onPress: WoxViewHandler
 
+
 class WoxViewTablePropsRowsItemActionsItem(WoxViewTablePropsRowsItemActionsItemRequired, total=False):
     disabled: bool
     icon: str
+
 
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemImageVariant1(TypedDict, total=False):
     fileName: str
@@ -2688,6 +3037,7 @@ class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemImageVariant1(TypedDic
     scale: int
     url: str
     width: int
+
 
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemSpansItem(TypedDict, total=False):
     bold: bool
@@ -2699,13 +3049,16 @@ class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemSpansItem(TypedDict, t
     strike: bool
     underline: bool
 
+
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemTableVariant1(TypedDict, total=False):
     headerRows: int
     rows: list[list[WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemTableVariant1RowsItemItem]]
 
+
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemTableVariant1RowsItemItem(TypedDict, total=False):
     spans: list[WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemTableVariant1RowsItemItemSpansItem]
     text: str
+
 
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemTableVariant1RowsItemItemSpansItem(TypedDict, total=False):
     bold: bool
@@ -2717,10 +3070,65 @@ class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemTableVariant1RowsItemI
     strike: bool
     underline: bool
 
+
 WoxViewColor: TypeAlias = str | None | WoxViewColorVariant3
-WoxViewOffset: TypeAlias = float | Literal['$radiusSm', '$radiusMd', '$space1', '$space2', '$space3', '$space4', '$fontSm', '$fontMd', '$fontLg', '$fontTitle'] | None
-WoxViewPresenceAnimation: TypeAlias = Literal['fade', 'slideUp', 'scale'] | WoxViewPresenceAnimationVariant2
-WoxViewSize: TypeAlias = float | Literal['$radiusSm', '$radiusMd', '$space1', '$space2', '$space3', '$space4', '$fontSm', '$fontMd', '$fontLg', '$fontTitle'] | None
+WoxViewOffset: TypeAlias = (
+    float
+    | Literal["$radiusSm", "$radiusMd", "$space1", "$space2", "$space3", "$space4", "$fontSm", "$fontMd", "$fontLg", "$fontTitle"]
+    | None
+)
+WoxViewPresenceAnimation: TypeAlias = Literal["fade", "slideUp", "scale"] | WoxViewPresenceAnimationVariant2
+WoxViewSize: TypeAlias = (
+    float
+    | Literal["$radiusSm", "$radiusMd", "$space1", "$space2", "$space3", "$space4", "$fontSm", "$fontMd", "$fontLg", "$fontTitle"]
+    | None
+)
 WoxViewImageProps: TypeAlias = WoxViewImagePropsVariant1 | WoxViewImagePropsVariant2
-WoxViewNode: TypeAlias = WoxViewBadgeNode | WoxViewBarChartNode | WoxViewButtonNode | WoxViewCheckboxNode | WoxViewCodeNode | WoxViewColumnNode | WoxViewConfirmDialogNode | WoxViewDividerNode | WoxViewFormNode | WoxViewGridNode | WoxViewHotkeyNode | WoxViewIconButtonNode | WoxViewImageNode | WoxViewLazyListNode | WoxViewLineChartNode | WoxViewLinkNode | WoxViewListNode | WoxViewLoadingNode | WoxViewMarkdownNode | WoxViewMarkdownEditorNode | WoxViewMorphPathNode | WoxViewMultiSelectNode | WoxViewNumberFieldNode | WoxViewPieChartNode | WoxViewProgressNode | WoxViewRadioGroupNode | WoxViewRowNode | WoxViewScatterChartNode | WoxViewScrollNode | WoxViewSelectNode | WoxViewSliderNode | WoxViewSpacerNode | WoxViewSpriteNode | WoxViewStackNode | WoxViewSubmitNode | WoxViewSwitchNode | WoxViewTableNode | WoxViewTabsNode | WoxViewTagNode | WoxViewTagsNode | WoxViewTextNode | WoxViewTextFieldNode | WoxViewTimerNode | WoxViewViewNode | WoxViewWindowTitlebarNode
+WoxViewNode: TypeAlias = (
+    WoxViewBadgeNode
+    | WoxViewBarChartNode
+    | WoxViewButtonNode
+    | WoxViewCheckboxNode
+    | WoxViewCodeNode
+    | WoxViewColumnNode
+    | WoxViewConfirmDialogNode
+    | WoxViewDividerNode
+    | WoxViewFormNode
+    | WoxViewGridNode
+    | WoxViewHotkeyNode
+    | WoxViewIconButtonNode
+    | WoxViewImageNode
+    | WoxViewLazyListNode
+    | WoxViewLineChartNode
+    | WoxViewLinkNode
+    | WoxViewListNode
+    | WoxViewLoadingNode
+    | WoxViewMarkdownNode
+    | WoxViewMarkdownEditorNode
+    | WoxViewMorphPathNode
+    | WoxViewMultiSelectNode
+    | WoxViewNumberFieldNode
+    | WoxViewPieChartNode
+    | WoxViewProgressNode
+    | WoxViewRadioGroupNode
+    | WoxViewRowNode
+    | WoxViewScatterChartNode
+    | WoxViewScrollNode
+    | WoxViewSelectNode
+    | WoxViewSliderNode
+    | WoxViewSpacerNode
+    | WoxViewSpriteNode
+    | WoxViewStackNode
+    | WoxViewSubmitNode
+    | WoxViewSwitchNode
+    | WoxViewTableNode
+    | WoxViewTabsNode
+    | WoxViewTagNode
+    | WoxViewTagsNode
+    | WoxViewTextNode
+    | WoxViewTextFieldNode
+    | WoxViewTimerNode
+    | WoxViewViewNode
+    | WoxViewWindowTitlebarNode
+)
 WoxViewEdges: TypeAlias = WoxViewSize | WoxViewEdgesVariant2

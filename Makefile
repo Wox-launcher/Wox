@@ -43,10 +43,13 @@ REPO_ROOT := $(abspath $(dir $(firstword $(MAKEFILE_LIST))))
 
 CURRENT_NODEJS_SDK_VERSION := $(shell node -p "require('$(REPO_ROOT)/wox.plugin.nodejs/package.json').version")
 CURRENT_PYTHON_SDK_VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(REPO_ROOT)/wox.plugin.python/pyproject.toml)
+CURRENT_RUST_SDK_VERSION := $(shell sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' $(REPO_ROOT)/wox.plugin.rust/Cargo.toml)
 NEXT_NODEJS_SDK_VERSION := $(shell node -e "const parts='$(CURRENT_NODEJS_SDK_VERSION)'.split('.').map(Number); if (parts.length !== 3 || parts.some(Number.isNaN)) process.exit(1); parts[2] += 1; console.log(parts.join('.'))")
 NEXT_PYTHON_SDK_VERSION := $(shell node -e "const parts='$(CURRENT_PYTHON_SDK_VERSION)'.split('.').map(Number); if (parts.length !== 3 || parts.some(Number.isNaN)) process.exit(1); parts[2] += 1; console.log(parts.join('.'))")
+NEXT_RUST_SDK_VERSION := $(shell node -e "const parts='$(CURRENT_RUST_SDK_VERSION)'.split('.').map(Number); if (parts.length !== 3 || parts.some(Number.isNaN)) process.exit(1); parts[2] += 1; console.log(parts.join('.'))")
 SYNC_NODEJS_SDK_VERSION ?= $(NEXT_NODEJS_SDK_VERSION)
 SYNC_PYTHON_SDK_VERSION ?= $(NEXT_PYTHON_SDK_VERSION)
+SYNC_RUST_SDK_VERSION ?= $(NEXT_RUST_SDK_VERSION)
 
 # Determine the current platform
 ifeq ($(OS),Windows_NT)
@@ -126,7 +129,7 @@ help:
 	@echo "             Add slow to pause 500ms after visible steps; override with SMOKE_STEP_DELAY=1s"
 	@echo "  smoke-perf-baseline  Run the perf package 10 times and write JSON artifacts"
 	@echo "  build      Build all components"
-	@echo "  sdk        Bump SDK patch versions, publish SDKs, sync hosts, then run dev"
+	@echo "  sdk        Bump Node.js, Python, and Rust SDK patch versions, publish SDKs, and sync hosts"
 	@echo "  appimage   Build Linux AppImage"
 	@echo "  deb        Build Linux .deb package"
 	@echo "  rpm        Build Linux .rpm package"
@@ -197,14 +200,15 @@ ifeq ($(PLATFORM),windows)
 	$(MAKE) -C wox.core/plugin/thirdparty/flow/dotnet/hostapp build
 endif
 
-# SDK releases bump both SDK patch versions before publish because both npm and
-# PyPI reject already-published versions. The host dependency update still waits
-# until both publishes succeed so bundled hosts never point at an SDK release
-# that failed partway through the workflow.
+# SDK releases bump all SDK patch versions before publish because npm, PyPI,
+# and crates.io reject already-published versions. The host dependency update
+# still waits until all publishes succeed so bundled hosts never point at an
+# SDK release that failed partway through the workflow.
 sdk: _update_sdk_versions
 	$(MAKE) -C wox.plugin.nodejs publish
 	$(MAKE) -C wox.plugin.python publish
-	$(MAKE) _sync_sdk_versions SYNC_NODEJS_SDK_VERSION=$(NEXT_NODEJS_SDK_VERSION) SYNC_PYTHON_SDK_VERSION=$(NEXT_PYTHON_SDK_VERSION)
+	$(MAKE) -C wox.plugin.rust publish
+	$(MAKE) _sync_sdk_versions SYNC_NODEJS_SDK_VERSION=$(NEXT_NODEJS_SDK_VERSION) SYNC_PYTHON_SDK_VERSION=$(NEXT_PYTHON_SDK_VERSION) SYNC_RUST_SDK_VERSION=$(NEXT_RUST_SDK_VERSION)
 
 _update_sdk_versions:
 	@echo "Updating Node.js SDK version from $(CURRENT_NODEJS_SDK_VERSION) to $(NEXT_NODEJS_SDK_VERSION)"
@@ -212,6 +216,8 @@ _update_sdk_versions:
 	cd wox.plugin.nodejs && node -e "const fs=require('fs'); const p='package.json'; const data=JSON.parse(fs.readFileSync(p,'utf8')); data.version='$(NEXT_NODEJS_SDK_VERSION)'; fs.writeFileSync(p, JSON.stringify(data, null, 2) + '\n');"
 	@echo "Updating Python SDK version from $(CURRENT_PYTHON_SDK_VERSION) to $(NEXT_PYTHON_SDK_VERSION)"
 	cd wox.plugin.python && perl -0pi -e 's/^version = "[^"]+"/version = "$(NEXT_PYTHON_SDK_VERSION)"/m' pyproject.toml
+	@echo "Updating Rust SDK version from $(CURRENT_RUST_SDK_VERSION) to $(NEXT_RUST_SDK_VERSION)"
+	cd wox.plugin.rust && perl -0pi -e 's/^version = "[^"]+"/version = "$(NEXT_RUST_SDK_VERSION)"/m' Cargo.toml
 
 _sync_sdk_versions:
 	@echo "Hosts use local SDK sources; skip syncing published SDK versions into host dependencies."

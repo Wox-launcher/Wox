@@ -412,11 +412,11 @@ func actionPanelUnfilteredIndices(entries []actionPanelEntry) []int {
 // filtered list, or a group divider appearing, cannot move the filter field.
 func actionPanelFloatingPlacement(left, windowHeight, queryHeight, toolbarHeight, panelWidth, panelHeight, bottomOffset float32) (launcherview.LauncherFloatingView, woxui.Rect) {
 	return launcherview.LauncherFloatingView{
-			Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
-		}, woxui.Rect{
-			X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
-			Width: panelWidth, Height: panelHeight,
-		}
+		Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
+	}, woxui.Rect{
+		X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
+		Width: panelWidth, Height: panelHeight,
+	}
 }
 
 // buildActionPanel resolves action labels and icons before delegating to the pure panel view.

@@ -218,9 +218,9 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	scoreFeatureTimingStart := time.Now()
 	// ignoreAutoScore is a plugin-context control; global search still needs actioned-result ranking across providers.
 	ignoreAutoScore := !query.IsGlobalQuery() && pluginInstance.Metadata.IsSupportFeature(MetadataFeatureIgnoreAutoScore)
-	isMRUQuery := query.Env.IsMRU
-	if isMRUQuery {
-		// MRU restore owns ranking; plugin/action/favorite scores would leak normal query ranking into the MRU page.
+	isHomepageQuery := query.Env.IsHomepage
+	if isHomepageQuery {
+		// Homepage owns its own usage/recency ranking; normal query usage scores must not leak here.
 		ignoreAutoScore = true
 	}
 	ScoreFeatureCost := util.GetSystemTimestamp() - scoreFeatureStart
@@ -235,7 +235,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 		}
 	}
 	// System plugins use this to keep a navigation row, such as "..", first in global search.
-	if result.RankAboveUsage && !isMRUQuery {
+	if result.RankAboveUsage && !isHomepageQuery {
 		result.Score += rankAboveUsageScore
 	}
 	AutoScoreCost := util.GetSystemTimestamp() - autoScoreStart

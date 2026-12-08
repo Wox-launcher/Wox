@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"wox/common"
+	"wox/setting"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 )
@@ -120,7 +121,7 @@ func TestMediaIndicatorDropsLookupFromPreviousVisibility(t *testing.T) {
 func TestMediaIndicatorOpensConfiguredPlayer(t *testing.T) {
 	for _, keyword := range []string{"media", "now", ""} {
 		recorder := &sendQueryRecorderServices{}
-		app := newSendQueryTestApp(recorder, newInputQuery("asdfdflkjasdfi"), showAppParams{StartPage: "mru"})
+		app := newSendQueryTestApp(recorder, newInputQuery("asdfdflkjasdfi"), showAppParams{StartPage: setting.StartPageHomepage})
 		app.setLauncherVisible(true)
 		app.querySession.queryContextKnown = true
 		app.querySession.queryContext = queryContext{IsGlobalQuery: true}

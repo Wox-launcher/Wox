@@ -85,15 +85,27 @@ func migrateLegacyBackgroundPlugins(ctx context.Context, tx *gorm.DB, pluginDire
 
 func loadActiveMRUPluginIDs(ctx context.Context, tx *gorm.DB) (map[string]bool, error) {
 	result := map[string]bool{}
-	if !tx.Migrator().HasTable(&database.MRURecord{}) {
+	if tx.Migrator().HasTable(&database.HomepageRecord{}) {
+		items, err := setting.NewHomepageManager(tx).GetHomepageItems(ctx, 10)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if id := strings.ToLower(strings.TrimSpace(item.PluginID)); id != "" {
+				result[id] = true
+			}
+		}
 		return result, nil
 	}
-	items, err := setting.NewMRUManager(tx).GetMRUItems(ctx, 10)
-	if err != nil {
+	if !tx.Migrator().HasTable("mru_records") {
+		return result, nil
+	}
+	var pluginIDs []string
+	if err := tx.WithContext(ctx).Table("mru_records").Where("use_count >= ?", setting.HomepageMinUseCount).Order("last_used DESC, use_count DESC").Limit(10).Pluck("plugin_id", &pluginIDs).Error; err != nil {
 		return nil, err
 	}
-	for _, item := range items {
-		if id := strings.ToLower(strings.TrimSpace(item.PluginID)); id != "" {
+	for _, pluginID := range pluginIDs {
+		if id := strings.ToLower(strings.TrimSpace(pluginID)); id != "" {
 			result[id] = true
 		}
 	}
