@@ -24,7 +24,6 @@ import (
 	"wox/util"
 	"wox/util/clipboard"
 	"wox/util/diagnostic"
-	"wox/util/fileicon"
 	"wox/util/filesearch"
 	"wox/util/filesearchservice"
 	filesearchservicemgr "wox/util/filesearchservice/manager"
@@ -1213,10 +1212,8 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 			results = results[:limit]
 		}
 	}
-	// Cache file-type icons per extension inside one query because the previous
-	// per-result file-icon conversion retried embedded-icon extraction for every
-	// source file path, which turned an 8ms indexed search into a much slower
-	// end-to-end query even though most files only need their shared type icon.
+	// Reuse lazy type markers within a query. Native extraction and image I/O
+	// are deferred until a visible result requests hydration.
 	fileTypeIcons := map[string]common.WoxImage{}
 	showPreview := c.getConfiguredShowPreview(ctx)
 	contentSearchEnabled := c.isContentSearchEnabled(ctx)
@@ -1797,62 +1794,34 @@ func resolveFileSearchResultIcon(ctx context.Context, result filesearch.SearchRe
 		// old directory-first branch always returned the generic folder icon and
 		// bypassed the same bundle icon resolver used by the App plugin. Keep this
 		// narrow to .app packages so ordinary folders do not pay per-path icon cost.
-		if icon := resolveFileSearchMacAppBundleIcon(ctx, result.Path); !icon.IsEmpty() {
-			return icon
+		if shouldResolveFileSearchMacAppBundleIcon(result.Path) {
+			return common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileIcon(result.Path), common.ResultListIconSize)
 		}
 		return icons.Get(icons.PluginFolder)
 	}
 
-	if shouldUseFileSearchImageThumbnail(result.Path) {
-		diagnostics.thumbnailCount++
-		// Trust indexed metadata for regular files because the old per-result os.Stat
-		// spent several milliseconds confirming directory state that the scanner had
-		// already stored. Keep a thumbnail existence check only for image paths so UI
-		// does not try to render a deleted file after the index falls briefly behind.
-		statStartedAt := util.GetSystemTimestamp()
-		_, statErr := os.Stat(result.Path)
-		diagnostics.statElapsedMs += util.GetSystemTimestamp() - statStartedAt
-		diagnostics.statCount++
-		if statErr == nil {
-			return common.NewWoxImageAbsolutePath(result.Path)
-		}
-		diagnostics.statMissCount++
-	}
-
-	// Resolve ordinary files to a cached type icon here because letting manager-side
-	// icon conversion inspect every file path forces repeated embedded-icon probes.
-	// That fallback work was the main reason logs showed 30ms+ end-to-end latency
-	// even when file search itself had already finished within the single-digit budget.
 	extension := strings.ToLower(strings.TrimSpace(filepath.Ext(result.Path)))
-	if util.IsWindows() && extension == ".exe" {
-		// Executables have individual embedded icons; resolve them lazily so
-		// extracting artwork does not delay the search results.
+	if util.IsWindows() && (extension == ".exe" || extension == ".dll" || extension == ".ico") {
+		// Icon containers need per-file artwork. Handle ICO before image thumbnails
+		// so native extraction stays lazy and never delays the search results.
 		return common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileIcon(result.Path), common.ResultListIconSize)
 	}
+
+	if shouldUseFileSearchImageThumbnail(result.Path) {
+		diagnostics.thumbnailCount++
+		// Existence checks and image decoding belong to visible-icon hydration.
+		// Even a missing image must not add per-result filesystem work to a query.
+		return common.NewWoxImageLazyLoadCandidate(common.NewWoxImageAbsolutePath(result.Path), common.ResultListIconSize)
+	}
+
 	if cachedIcon, ok := fileTypeIcons[extension]; ok {
 		return cachedIcon
 	}
-
-	iconPath, err := fileicon.GetFileTypeIcon(ctx, extension)
-	if err == nil && strings.TrimSpace(iconPath) != "" {
-		icon := common.NewWoxImageAbsolutePath(iconPath)
-		fileTypeIcons[extension] = icon
-		return icon
-	}
-
-	return common.NewWoxImageFileIcon(result.Path)
-}
-
-func resolveFileSearchMacAppBundleIcon(ctx context.Context, directoryPath string) common.WoxImage {
-	if !shouldResolveFileSearchMacAppBundleIcon(directoryPath) {
-		return common.WoxImage{}
-	}
-
-	iconPath, err := fileicon.GetFileIconByPath(ctx, directoryPath)
-	if err != nil || strings.TrimSpace(iconPath) == "" {
-		return common.WoxImage{}
-	}
-	return common.NewWoxImageAbsolutePath(iconPath)
+	// Keep type identity rather than a file path: lazy hydration can then share
+	// one OS icon and never retry embedded-icon extraction for ordinary documents.
+	icon := common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileTypeIcon(extension), common.ResultListIconSize)
+	fileTypeIcons[extension] = icon
+	return icon
 }
 
 func shouldResolveFileSearchMacAppBundleIcon(directoryPath string) bool {
