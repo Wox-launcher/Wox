@@ -150,7 +150,7 @@ _check_deps:
 	@command -v uv >/dev/null 2>&1 || { echo "uv is required but not installed. Visit https://github.com/astral-sh/uv" >&2; exit 1; }
 ifeq ($(PLATFORM),linux)
 	@if ! command -v $(APPIMAGE_TOOL) >/dev/null 2>&1 && [ ! -x "$(APPIMAGE_TOOL)" ]; then \
-		echo "appimagetool is required but not installed. Install from https://github.com/AppImage/AppImageKit/releases or set APPIMAGE_TOOL to its path." >&2; \
+		echo "appimagetool is required but not installed. Install from https://github.com/AppImage/appimagetool/releases or set APPIMAGE_TOOL to its path." >&2; \
 		exit 1; \
 	fi
 	@command -v dpkg-deb >/dev/null 2>&1 || { echo "dpkg-deb is required on Linux to build .deb packages. Install dpkg-dev." >&2; exit 1; }
@@ -267,7 +267,10 @@ ifeq ($(PLATFORM),linux)
 	cp $(LINUX_ICON_STAGING)/64x64/$(APPIMAGE_ICON_FILE) $(APPIMAGE_DIR)/usr/share/icons/hicolor/64x64/apps/$(APPIMAGE_ICON_FILE)
 	cp $(LINUX_ICON_STAGING)/128x128/$(APPIMAGE_ICON_FILE) $(APPIMAGE_DIR)/usr/share/icons/hicolor/128x128/apps/$(APPIMAGE_ICON_FILE)
 	cp $(LINUX_ICON_STAGING)/256x256/$(APPIMAGE_ICON_FILE) $(APPIMAGE_DIR)/usr/share/icons/hicolor/256x256/apps/$(APPIMAGE_ICON_FILE)
-	ARCH=$(APPIMAGE_ARCH) $(APPIMAGE_TOOL) $(APPIMAGE_DIR) $(RELEASE_DIR)/$(APPIMAGE_NAME)
+	ARCH=$(APPIMAGE_ARCH) "$(APPIMAGE_TOOL)" $(if $(APPIMAGE_RUNTIME),--runtime-file "$(APPIMAGE_RUNTIME)") $(APPIMAGE_DIR) $(RELEASE_DIR)/$(APPIMAGE_NAME)
+	@LC_ALL=C file -b "$(RELEASE_DIR)/$(APPIMAGE_NAME)" | grep -Eq 'statically linked|static-pie linked' || { \
+		echo "The AppImage needs a static Type 2 runtime so it can launch without system libfuse2." >&2; exit 1; \
+	}
 else
 	@echo "appimage target is only supported on Linux"
 endif
