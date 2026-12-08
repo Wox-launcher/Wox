@@ -28,13 +28,13 @@ func TestOrdinaryFileResultsDeferTypeIcons(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "missing"+extension)
 		diagnostics := &fileSearchQueryDiagnostics{}
 		icon := resolveFileSearchResultIcon(t.Context(), filesearch.SearchResult{Path: path}, cache, diagnostics)
-		payload, err := common.ParseWoxLazyLoadImagePayload(icon)
-		want := common.NewWoxImageFileTypeIcon(extension)
 		if extension == ".png" || extension == ".svg" {
-			want = common.NewWoxImageAbsolutePath(path)
-		}
-		if err != nil || payload.Source == nil || *payload.Source != want {
-			t.Fatalf("unexpected source: %+v (%v)", payload, err)
+			payload, err := common.ParseWoxLazyLoadImagePayload(icon)
+			if err != nil || payload.Source == nil || *payload.Source != common.NewWoxImageAbsolutePath(path) {
+				t.Fatalf("unexpected thumbnail: %+v (%v)", payload, err)
+			}
+		} else if want := common.NewWoxImageFileTypeIcon(extension); icon != want {
+			t.Fatalf("expected the shared type source before result conversion, got %+v", icon)
 		}
 		if diagnostics.statCount != 0 {
 			t.Fatal("query probed the file")

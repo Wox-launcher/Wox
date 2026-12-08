@@ -1212,7 +1212,7 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 			results = results[:limit]
 		}
 	}
-	// Reuse lazy type markers within a query. Native extraction and image I/O
+	// Reuse type icon sources within a query. Native extraction and image I/O
 	// are deferred until a visible result requests hydration.
 	fileTypeIcons := map[string]common.WoxImage{}
 	showPreview := c.getConfiguredShowPreview(ctx)
@@ -1817,9 +1817,9 @@ func resolveFileSearchResultIcon(ctx context.Context, result filesearch.SearchRe
 	if cachedIcon, ok := fileTypeIcons[extension]; ok {
 		return cachedIcon
 	}
-	// Keep type identity rather than a file path: lazy hydration can then share
-	// one OS icon and never retry embedded-icon extraction for ordinary documents.
-	icon := common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileTypeIcon(extension), common.ResultListIconSize)
+	// The converter defers a type source before probing raster caches and
+	// supplies the target size when it creates the lazy marker.
+	icon := common.NewWoxImageFileTypeIcon(extension)
 	fileTypeIcons[extension] = icon
 	return icon
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -118,14 +119,7 @@ func getFileIconImpl(ctx context.Context, filePath string, size int) (string, er
 		return GetFileTypeIconWithSize(ctx, filepath.Ext(filePath), size)
 	}
 
-	if mkdirErr := os.MkdirAll(filepath.Dir(cachePath), 0o755); mkdirErr != nil {
-		return "", errors.New("failed to create cache dir: " + mkdirErr.Error())
-	}
-	if saveErr := imaging.Save(img, cachePath); saveErr != nil {
-		return "", errors.New("failed to save icon to cache for " + filePath + ": " + saveErr.Error())
-	}
-
-	return cachePath, nil
+	return publishIconPNG(ctx, cachePath, img)
 }
 
 // isOfflineIconSource prevents native extraction from hydrating cloud placeholders.
@@ -278,30 +272,7 @@ func getOrCreateDefaultFileTypeIcon(ctx context.Context, size int) (string, erro
 		return "", err
 	}
 
-	cacheDir := filepath.Dir(fallbackPath)
-	if mkdirErr := os.MkdirAll(cacheDir, 0o755); mkdirErr != nil {
-		return "", errors.New("failed to create cache dir: " + mkdirErr.Error())
-	}
-
-	// Write via a .png temp file so imaging.Save detects the PNG encoder and
-	// readers never observe a partially written default icon file.
-	tmpFile, tmpErr := os.CreateTemp(cacheDir, "filetype_default_*.png")
-	if tmpErr != nil {
-		return "", errors.New("failed to create temp default icon: " + tmpErr.Error())
-	}
-	tmpPath := tmpFile.Name()
-	_ = tmpFile.Close()
-
-	if saveErr := imaging.Save(img, tmpPath); saveErr != nil {
-		_ = os.Remove(tmpPath)
-		return "", errors.New("failed to save default icon to cache: " + saveErr.Error())
-	}
-	if renameErr := os.Rename(tmpPath, fallbackPath); renameErr != nil {
-		_ = os.Remove(tmpPath)
-		return "", errors.New("failed to finalize default icon cache: " + renameErr.Error())
-	}
-
-	return fallbackPath, nil
+	return publishIconPNG(ctx, fallbackPath, img)
 }
 
 func getFileTypeIconImpl(ctx context.Context, ext string, size int) (string, error) {
@@ -355,25 +326,29 @@ func getFileTypeIconImpl(ctx context.Context, ext string, size int) (string, err
 		return fallbackPath, nil
 	}
 
-	// Ensure cache dir exists and save
-	cacheDir := filepath.Dir(cachePath)
-	if mkdirErr := os.MkdirAll(cacheDir, 0o755); mkdirErr != nil {
-		return "", errors.New("failed to create cache dir: " + mkdirErr.Error())
-	}
+	return publishIconPNG(ctx, cachePath, img)
+}
 
-	// Concurrent type requests may finish together. Publish a complete PNG
-	// atomically so another caller never decodes a truncated cache file.
-	tmpFile, err := os.CreateTemp(cacheDir, "filetype_shell_*.png")
+// Publish only a fully encoded PNG. Readers may open the final path as soon
+// as it exists, including while another request is extracting the same icon.
+func publishIconPNG(ctx context.Context, cachePath string, img image.Image) (string, error) {
+	cacheDir := filepath.Dir(cachePath)
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(cacheDir, "fileicon_*.tmp")
 	if err != nil {
 		return "", err
 	}
-	tmpPath := tmpFile.Name()
+	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
-	if err := tmpFile.Close(); err != nil {
-		return "", err
+	encodeErr := png.Encode(tmp, img)
+	closeErr := tmp.Close()
+	if encodeErr != nil {
+		return "", encodeErr
 	}
-	if saveErr := imaging.Save(img, tmpPath); saveErr != nil {
-		return "", errors.New("failed to save icon to cache for " + ext + ": " + saveErr.Error())
+	if closeErr != nil {
+		return "", closeErr
 	}
 	sourcePath, err := windows.UTF16PtrFromString(tmpPath)
 	if err != nil {
@@ -386,7 +361,7 @@ func getFileTypeIconImpl(ctx context.Context, ext string, size int) (string, err
 	// First publisher wins. Replacing an existing PNG can briefly prevent
 	// concurrent Windows readers from opening it, even with atomic rename.
 	if err := windows.MoveFile(sourcePath, targetPath); err != nil {
-		if info, statErr := os.Stat(cachePath); statErr == nil && info.Size() > 0 {
+		if info, statErr := os.Stat(cachePath); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
 			imagecache.Touch(ctx, cachePath, info)
 			return cachePath, nil
 		}

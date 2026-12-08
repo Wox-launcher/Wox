@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -161,6 +162,41 @@ func TestConcurrentShellTypeIconCache(t *testing.T) {
 	if err := util.GetLocation().Init(); err != nil {
 		t.Fatal(err)
 	}
+	checkConcurrentIconReads(t, func(ctx context.Context) (string, error) {
+		return GetFileTypeIcon(ctx, ".wox-concurrent-shell")
+	})
+}
+
+// A same-path cache hit must be decodable while other callers finish extracting that file.
+func TestConcurrentPerFileIconCache(t *testing.T) {
+	util.GetLogger()
+	root := t.TempDir()
+	t.Setenv(util.TestWoxDataDirEnv, root)
+	t.Setenv(util.TestUserDataDirEnv, filepath.Join(root, "user"))
+	if err := util.GetLocation().Init(); err != nil {
+		t.Fatal(err)
+	}
+	source, err := filepath.Abs(filepath.Join("..", "..", "resource", "app.ico"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := buildPathCachePath(source, util.ResultListIconSize, info.ModTime().UnixNano())
+	checkConcurrentIconReads(t, func(ctx context.Context) (string, error) {
+		path, err := GetFileIconByPath(ctx, source)
+		if err == nil && path != want {
+			return "", fmt.Errorf("expected per-file artwork, got %q", path)
+		}
+		return path, err
+	})
+}
+
+// Start cold readers together and decode each result before waiting for other writers.
+func checkConcurrentIconReads(t *testing.T, load func(context.Context) (string, error)) {
+	t.Helper()
 	start := make(chan struct{})
 	var callers sync.WaitGroup
 	for i := 0; i < 16; i++ {
@@ -168,7 +204,7 @@ func TestConcurrentShellTypeIconCache(t *testing.T) {
 			<-start
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			path, err := GetFileTypeIcon(ctx, ".wox-concurrent-shell")
+			path, err := load(ctx)
 			if err != nil {
 				t.Error(err)
 				return

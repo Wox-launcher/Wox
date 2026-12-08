@@ -27,7 +27,7 @@ func TestFileSearchIconPerformance(t *testing.T) {
 			items[i] = filesearch.SearchResult{Path: path, Name: filepath.Base(path)}
 		}
 		resolved := util.NewHashMap[string, struct{}]()
-		candidates := util.NewHashMap[common.WoxImage, struct{}]()
+		sources := util.NewHashMap[common.WoxImage, struct{}]()
 		t.Cleanup(func() {
 			resolved.Range(func(path string, _ struct{}) bool {
 				if _, err := imaging.Open(path); err != nil {
@@ -45,19 +45,14 @@ func TestFileSearchIconPerformance(t *testing.T) {
 				if icon.IsEmpty() {
 					return fmt.Errorf("empty icon for %s", item.Path)
 				}
-				candidates.Store(icon, struct{}{})
+				sources.Store(icon, struct{}{})
 			}
 			return nil
 		}
 		hydrate := func(ctx context.Context) error {
 			// Shared source identities model the UI's cache-key reuse. Each caller
 			// requests all unique types, not just the first screen of visible rows.
-			for _, candidate := range candidates.Keys() {
-				payload, err := common.ParseWoxLazyLoadImagePayload(candidate)
-				if err != nil || payload.Source == nil {
-					return fmt.Errorf("expected lazy source: %+v (%v)", candidate, err)
-				}
-				source := *payload.Source
+			for _, source := range sources.Keys() {
 				icon, err := common.ConvertPluginIcon(ctx, source, PluginID, "", common.IconConversion{Size: common.ResultListIconSize})
 				if err != nil {
 					return err
@@ -86,9 +81,8 @@ func TestFileSearchIconProbeDeduplicates(t *testing.T) {
 				cache := map[string]common.WoxImage{}
 				for _, path := range paths {
 					icon := resolveFileSearchResultIcon(t.Context(), filesearch.SearchResult{Path: path}, cache, &fileSearchQueryDiagnostics{})
-					payload, err := common.ParseWoxLazyLoadImagePayload(icon)
-					if err != nil || payload.Source == nil || *payload.Source != common.NewWoxImageFileTypeIcon(filepath.Ext(path)) {
-						t.Fatalf("unexpected lazy icon: %+v (%v)", payload, err)
+					if icon != common.NewWoxImageFileTypeIcon(filepath.Ext(path)) {
+						t.Fatalf("unexpected type source: %+v", icon)
 					}
 					if len(cache) > types {
 						t.Fatal("type markers were not shared")
@@ -117,7 +111,12 @@ func TestFileSearchIconProbeAllLazy(t *testing.T) {
 		cache := map[string]common.WoxImage{}
 		for _, ext := range []string{".exe", ".dll", ".ico", ".pdf", ".txt", ".png", ".svg", ""} {
 			icon := resolveFileSearchResultIcon(t.Context(), filesearch.SearchResult{Path: "fixture" + ext}, cache, &fileSearchQueryDiagnostics{})
-			payload, err := common.ParseWoxLazyLoadImagePayload(icon)
+			polished, err := common.ConvertPluginIcon(t.Context(), icon, PluginID, "", common.IconConversion{AllowLazy: true})
+			if err != nil {
+				done <- err
+				return
+			}
+			payload, err := common.ParseWoxLazyLoadImagePayload(polished)
 			expected := common.NewWoxImageFileIcon("fixture" + ext)
 			if ext == ".pdf" || ext == ".txt" || ext == "" {
 				expected = common.NewWoxImageFileTypeIcon(ext)
@@ -168,9 +167,8 @@ func TestFileSearchIconProbeDuringHydration(t *testing.T) {
 		}
 	}()
 	source := common.NewWoxImageFileTypeIcon(".pdf")
-	marker := common.NewWoxImageLazyLoadCandidate(source, common.ResultListIconSize)
 	// Pin hydration to the same scope used by real lazy tokens.
-	polished, err := common.ConvertPluginIcon(ctx, marker, PluginID, "", common.IconConversion{AllowLazy: true})
+	polished, err := common.ConvertPluginIcon(ctx, source, PluginID, "", common.IconConversion{AllowLazy: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +191,7 @@ func TestFileSearchIconProbeDuringHydration(t *testing.T) {
 	}
 	queryStarted = true
 	go func() {
-		_, err := common.ConvertPluginIcon(ctx, marker, PluginID, "", common.IconConversion{AllowLazy: true})
+		_, err := common.ConvertPluginIcon(ctx, source, PluginID, "", common.IconConversion{AllowLazy: true})
 		queryDone <- err
 	}()
 	select {
