@@ -179,6 +179,17 @@ func captureScreenshotPlatform(options ScreenshotOptions) (ScreenshotResult, err
 			}
 			return capturer.CaptureInto, func() { _ = capturer.Close() }, nil
 		},
+		waitRecordingOverlayHidden: func(ctx context.Context) error {
+			// ShowWindow(SW_HIDE) is asynchronous with DWM. Wait across two composition
+			// refreshes so a frame already in flight cannot keep the countdown digit in capture.
+			for range 2 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				woxui.FlushWindowsDesktopComposition()
+			}
+			return ctx.Err()
+		},
 		setScrollBounds: func(window *Window, controls Rect, _ Size) error {
 			return window.SetPhysicalBounds(Rect{
 				X:      float32(virtualBounds.Min.X) + controls.X,

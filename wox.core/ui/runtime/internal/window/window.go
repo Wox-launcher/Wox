@@ -123,9 +123,12 @@ type WindowOptions struct {
 	PassThroughTransparent bool
 	// Topmost raises a utility window above the launcher so preview overlays
 	// cannot open behind Wox when both share the floating window band.
-	Topmost    bool
-	HideOnBlur bool
-	OnFrame    func(displayList *DisplayList, frame FrameInfo)
+	Topmost bool
+	// ExcludeFromCapture keeps transient overlays such as the recording countdown
+	// out of desktop captures on platforms that support capture exclusion.
+	ExcludeFromCapture bool
+	HideOnBlur         bool
+	OnFrame            func(displayList *DisplayList, frame FrameInfo)
 	// OnFramePresented observes successful native presentation on the rendering thread.
 	OnFramePresented func(frameID uint64, presentedAt time.Time)
 	// OnBeforeFocus runs on the UI thread after app activation and before the native window

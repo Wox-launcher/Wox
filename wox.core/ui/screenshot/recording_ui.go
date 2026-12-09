@@ -36,6 +36,8 @@ const (
 	recordingToolbarSelectionGap = float32(16) // Same selection-to-toolbar gap as the screenshot toolbar.
 	recordingBorderMargin        = float32(40)
 	recordingKeycapLifetime      = 1500 * time.Millisecond
+	// Fallback settle delay after hiding the countdown overlay when the platform has no explicit compositor flush.
+	recordingOverlayHideSettle = 50 * time.Millisecond
 	// Windows often key-ups V then immediately synthesizes Ctrl+V after Ctrl+Shift+V.
 	recordingChordMergeWindow = 500 * time.Millisecond
 )
@@ -182,7 +184,8 @@ func runScreenshotRecording(options ScreenshotOptions, editor *screenshotEditorO
 		var created bool
 		overlayManaged, created, openErr = manager.Open(recordingOverlayWindowID, WindowOptions{
 			Title: "Wox Recording Overlay", Size: Size{Width: 100, Height: 100}, Role: WindowRoleScreenshot,
-			Nonactivating: true, HideOnBlur: false, OnFrame: state.drawOverlay, OnPointer: state.overlayPointer, OnClosed: state.closed,
+			Nonactivating: true, HideOnBlur: false, ExcludeFromCapture: true,
+			OnFrame: state.drawOverlay, OnPointer: state.overlayPointer, OnClosed: state.closed,
 		})
 		if openErr != nil {
 			return
@@ -295,7 +298,7 @@ func (state *recordingToolbarState) startDurationTicker() {
 				window := state.window
 				session := state.session
 				state.mu.Unlock()
-				if status == recordingStateCountdown && overlay != nil {
+				if session != nil && session.showingCountdown() && overlay != nil {
 					_ = overlay.Invalidate()
 					continue
 				}
@@ -638,16 +641,20 @@ func (state *recordingToolbarState) recordingStatus() recordingState {
 func (state *recordingToolbarState) syncRecordingSurfaces() {
 	state.mu.Lock()
 	exporting := state.exporting
+	session := state.session
 	state.mu.Unlock()
 	if exporting {
 		return
 	}
-	status := state.recordingStatus()
+	status := recordingStateReady
+	if session != nil {
+		status = session.currentState()
+	}
 	ready := status == recordingStateReady
 	if ready || status == recordingStateError {
 		_ = state.positionToolbar()
 	}
-	coverSelection := status == recordingStateCountdown || status == recordingStateSave
+	coverSelection := (session != nil && session.showingCountdown()) || status == recordingStateSave
 	if ready {
 		state.closeScrollBorder()
 		_ = state.positionBorder()
@@ -1112,14 +1119,11 @@ func (state *recordingToolbarState) drawOverlay(displayList *DisplayList, frame 
 	if state.platform.retainRecordingBorder {
 		displayList.StrokeRoundedRect(local, 0, 2*uiScale, Color{R: 47, G: 128, B: 237, A: 255})
 	}
-	if session != nil && session.currentState() == recordingStateCountdown {
+	if session != nil && session.showingCountdown() {
 		drawRecordingCountdown(displayList, state.overlay, local, session.CountdownRemaining(), uiScale)
-		if state.overlay != nil {
-			_ = state.overlay.Invalidate()
+		if len(visibleKeycaps) > 0 {
+			state.drawKeycaps(displayList, local, visibleKeycaps, now, uiScale)
 		}
-	}
-	if len(visibleKeycaps) > 0 && session != nil && session.currentState() == recordingStateCountdown {
-		state.drawKeycaps(displayList, local, visibleKeycaps, now, uiScale)
 		if state.overlay != nil {
 			_ = state.overlay.Invalidate()
 		}
@@ -1184,7 +1188,7 @@ func (state *recordingToolbarState) drawBorder(displayList *DisplayList, frame F
 	if session != nil {
 		status = session.currentState()
 	}
-	coverSelection := status == recordingStateCountdown || status == recordingStateSave
+	coverSelection := (session != nil && session.showingCountdown()) || status == recordingStateSave
 	if !coverSelection {
 		border := localSelection
 		if status != recordingStateReady && state.platform.retainRecordingBorder && source != nil {
@@ -1751,7 +1755,22 @@ func (state *recordingToolbarState) newSession() (*recordingSession, error) {
 			}
 			return frame, nil
 		},
-		Encoder: &ffmpegRecordingEncoder{}, Release: releaseCapture, Diagnostics: true, OnChanged: func() {
+		Encoder: &ffmpegRecordingEncoder{}, Release: releaseCapture, Diagnostics: true,
+		BeforeCapture: func(ctx context.Context) error {
+			// Hide the countdown overlay and wait for the compositor to present the
+			// clean desktop before captureLoop samples frame 0.
+			if state.overlayManaged != nil {
+				_ = Call(state.syncRecordingSurfaces)
+			}
+			if state.platform.waitRecordingOverlayHidden != nil {
+				return state.platform.waitRecordingOverlayHidden(ctx)
+			}
+			if state.overlayManaged == nil {
+				return ctx.Err()
+			}
+			return sleepRecordingContext(ctx, recordingOverlayHideSettle)
+		},
+		OnChanged: func() {
 			_ = Call(func() {
 				state.syncRecordingSurfaces()
 				if state.window != nil {

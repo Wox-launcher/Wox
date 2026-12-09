@@ -81,21 +81,22 @@ type recordingEncoder interface {
 }
 
 type recordingSessionConfig struct {
-	FPS          int
-	ShowPointer  bool
-	ShowKeypress bool
-	PixelBounds  image.Rectangle
-	Capture      func() (image.Image, error)
-	CaptureInto  func(*image.RGBA) error
-	Compose      func(image.Image) (*image.RGBA, error)
-	Encoder      recordingEncoder
-	Release      func()
-	TempRoot     string
-	Countdown    time.Duration
-	Now          func() time.Time
-	Sleep        func(context.Context, time.Duration) error
-	OnChanged    func()
-	Diagnostics  bool
+	FPS           int
+	ShowPointer   bool
+	ShowKeypress  bool
+	PixelBounds   image.Rectangle
+	Capture       func() (image.Image, error)
+	CaptureInto   func(*image.RGBA) error
+	Compose       func(image.Image) (*image.RGBA, error)
+	Encoder       recordingEncoder
+	Release       func()
+	TempRoot      string
+	Countdown     time.Duration
+	Now           func() time.Time
+	Sleep         func(context.Context, time.Duration) error
+	BeforeCapture func(context.Context) error
+	OnChanged     func()
+	Diagnostics   bool
 }
 
 // recordingSession owns one take from countdown through finalization and cleanup.
@@ -351,17 +352,38 @@ func (session *recordingSession) Start(ctx context.Context) error {
 func (session *recordingSession) CountdownRemaining() time.Duration {
 	session.mu.Lock()
 	defer session.mu.Unlock()
-	if session.state != recordingStateCountdown {
+	if session.state != recordingStateCountdown || session.countdownEndsAt.IsZero() {
 		return 0
 	}
 	return max(time.Duration(0), session.countdownEndsAt.Sub(session.config.Now()))
 }
 
-// countdown opens the frame and encoder workers only after the pre-roll finishes.
+// showingCountdown reports whether the countdown overlay should still cover the selection.
+func (session *recordingSession) showingCountdown() bool {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	return session.state == recordingStateCountdown && !session.countdownEndsAt.IsZero()
+}
+
+// countdown opens the frame and encoder workers only after the pre-roll finishes
+// and any countdown overlay has been hidden and flushed from the compositor.
 func (session *recordingSession) countdown(parent context.Context) {
 	if err := session.config.Sleep(parent, session.config.Countdown); err != nil {
 		_ = session.Cancel()
 		return
+	}
+	session.mu.Lock()
+	if session.state != recordingStateCountdown || parent.Err() != nil {
+		session.mu.Unlock()
+		return
+	}
+	session.countdownEndsAt = time.Time{}
+	session.mu.Unlock()
+	if session.config.BeforeCapture != nil {
+		if err := session.config.BeforeCapture(parent); err != nil {
+			_ = session.Cancel()
+			return
+		}
 	}
 	session.mu.Lock()
 	if session.state != recordingStateCountdown || parent.Err() != nil {

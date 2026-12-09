@@ -1,8 +1,11 @@
 package screenshot
 
 import (
+	"context"
 	"fmt"
+	"image"
 	"math"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,5 +88,134 @@ func TestRecordingCountdownUsesOverlayCoordinates(t *testing.T) {
 		if err := actual.Compare(expected); err != nil {
 			t.Errorf("desktop origin %+v changed countdown layout: %v", origin, err)
 		}
+	}
+}
+
+// TestRecordingSessionHidesCountdownAndFlushesBeforeCapture ensures the countdown overlay
+// is hidden and flushed from the compositor before captureLoop samples frame 0.
+func TestRecordingSessionHidesCountdownAndFlushesBeforeCapture(t *testing.T) {
+	now := time.Unix(200, 0)
+	beforeStarted := make(chan struct{})
+	releaseBefore := make(chan struct{})
+	firstCapture := make(chan struct{}, 1)
+	var captures atomic.Int32
+
+	var session *recordingSession
+	var err error
+	session, err = newRecordingSession(recordingSessionConfig{
+		FPS:         60,
+		PixelBounds: image.Rect(0, 0, 8, 6),
+		Encoder:     &recordingTestEncoder{},
+		TempRoot:    t.TempDir(),
+		Now:         func() time.Time { return now },
+		Sleep:       func(context.Context, time.Duration) error { return nil },
+		BeforeCapture: func(ctx context.Context) error {
+			if session.showingCountdown() {
+				t.Errorf("countdown overlay still marked visible during BeforeCapture")
+			}
+			if got := session.CountdownRemaining(); got != 0 {
+				t.Errorf("countdown remaining during BeforeCapture = %s, want 0", got)
+			}
+			if got := session.currentState(); got != recordingStateCountdown {
+				t.Errorf("state during BeforeCapture = %s, want countdown", got)
+			}
+			close(beforeStarted)
+			<-releaseBefore
+			// Advance clock across compositor flush so startedAt reflects post-flush time.
+			now = now.Add(33 * time.Millisecond)
+			return nil
+		},
+		Capture: func() (image.Image, error) {
+			if captures.Add(1) == 1 {
+				firstCapture <- struct{}{}
+			}
+			return image.NewRGBA(image.Rect(0, 0, 8, 6)), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("create recording session: %v", err)
+	}
+	if err := session.Start(context.Background()); err != nil {
+		t.Fatalf("start recording: %v", err)
+	}
+	defer session.Cancel()
+
+	select {
+	case <-beforeStarted:
+	case <-time.After(time.Second):
+		t.Fatal("BeforeCapture did not run after countdown")
+	}
+
+	// Overlay redraw during the flush window must not draw a countdown digit.
+	overlayState := &recordingToolbarState{session: session, selection: Rect{Width: 400, Height: 300}}
+	actual := &DisplayList{}
+	overlayState.drawOverlay(actual, FrameInfo{Size: Size{Width: 400, Height: 300}, Scale: 1})
+	expected := &DisplayList{}
+	expected.Clear(Color{})
+	if err := actual.Compare(expected); err != nil {
+		t.Fatalf("overlay still drew countdown during flush: %v", err)
+	}
+
+	// Verify captureLoop has not sampled any frames while BeforeCapture is waiting.
+	time.Sleep(30 * time.Millisecond)
+	if got := captures.Load(); got != 0 {
+		t.Fatalf("captured %d frame(s) before BeforeCapture completed", got)
+	}
+
+	close(releaseBefore)
+	waitForRecordingState(t, session, recordingStateRecording)
+	if got := session.EffectiveDuration(); got != 0 {
+		t.Fatalf("effective duration immediately after flush = %s, want 0", got)
+	}
+	select {
+	case <-firstCapture:
+	case <-time.After(time.Second):
+		t.Fatal("captureLoop did not sample frames after BeforeCapture completed")
+	}
+}
+
+// TestRecordingSessionCancelDuringBeforeCaptureNeverCaptures verifies cancelling while
+// waiting for the compositor flush aborts cleanly without starting captureLoop.
+func TestRecordingSessionCancelDuringBeforeCaptureNeverCaptures(t *testing.T) {
+	beforeStarted := make(chan struct{})
+	beforeStopped := make(chan struct{})
+	var captures atomic.Int32
+	session, err := newRecordingSession(recordingSessionConfig{
+		FPS:         60,
+		PixelBounds: image.Rect(0, 0, 8, 6),
+		Encoder:     &recordingTestEncoder{},
+		TempRoot:    t.TempDir(),
+		Sleep:       func(context.Context, time.Duration) error { return nil },
+		BeforeCapture: func(ctx context.Context) error {
+			close(beforeStarted)
+			<-ctx.Done()
+			close(beforeStopped)
+			return ctx.Err()
+		},
+		Capture: func() (image.Image, error) {
+			captures.Add(1)
+			return image.NewRGBA(image.Rect(0, 0, 8, 6)), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("create recording session: %v", err)
+	}
+	if err := session.Start(context.Background()); err != nil {
+		t.Fatalf("start recording: %v", err)
+	}
+	<-beforeStarted
+	if err := session.Cancel(); err != nil {
+		t.Fatalf("cancel during BeforeCapture: %v", err)
+	}
+	select {
+	case <-beforeStopped:
+	case <-time.After(time.Second):
+		t.Fatal("BeforeCapture did not stop on cancel")
+	}
+	if got := captures.Load(); got != 0 {
+		t.Fatalf("captured %d frame(s) after cancel during BeforeCapture", got)
+	}
+	if got := session.currentState(); got != recordingStateClosed {
+		t.Fatalf("state after cancel = %s, want closed", got)
 	}
 }

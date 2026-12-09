@@ -60,6 +60,7 @@ const (
 	wmMouseHorizontalWheel           = 0x020E
 	pointerScrollLine                = 40
 	windowsMouseActivateNoActivate   = 3
+	wdaExcludeFromCapture            = uintptr(0x00000011)
 	dwmwaUseImmersiveDark            = 20
 	dwmwaWindowCorner                = 33
 	dwmwaVisibleFrameBorderThickness = 37
@@ -111,6 +112,7 @@ var (
 	registerWindowMessageW               = syscall.NewLazyDLL("user32.dll").NewProc("RegisterWindowMessageW")
 	isWindowProc                         = syscall.NewLazyDLL("user32.dll").NewProc("IsWindow")
 	allowSetForegroundWindow             = syscall.NewLazyDLL("user32.dll").NewProc("AllowSetForegroundWindow")
+	setWindowDisplayAffinity             = syscall.NewLazyDLL("user32.dll").NewProc("SetWindowDisplayAffinity")
 	dpiAwarenessContextPerMonitorAwareV2 = ^uintptr(3)
 	platformRuntime                      struct {
 		sync.Mutex
@@ -1032,6 +1034,9 @@ func (w *platformWindow) createNativeWindow() error {
 	if w.options.Transparent {
 		w.setCornerAttributes(true)
 	}
+	if w.options.ExcludeFromCapture {
+		applyWindowsExcludeFromCapture(hwnd)
+	}
 	nativeWindows.Store(uintptr(hwnd), w)
 	platformRuntime.Lock()
 	platformRuntime.windowCount++
@@ -1046,6 +1051,16 @@ func (w *platformWindow) createNativeWindow() error {
 
 func windowsRendererNeedsEmbeddedSurfaceOverlay(role WindowRole) bool {
 	return role != WindowRoleScreenshot
+}
+
+// applyWindowsExcludeFromCapture keeps transient overlays out of DXGI and GDI captures
+// without falling back to WDA_MONITOR, which would render a black rectangle.
+func applyWindowsExcludeFromCapture(hwnd win.HWND) bool {
+	if hwnd == 0 || setWindowDisplayAffinity.Find() != nil {
+		return false
+	}
+	result, _, _ := setWindowDisplayAffinity.Call(uintptr(hwnd), wdaExcludeFromCapture)
+	return result != 0
 }
 
 // Screenshot and explicitly transparent windows do not need a system backdrop.
