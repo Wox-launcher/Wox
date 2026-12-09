@@ -2,6 +2,14 @@ import { onMounted, shallowRef } from "vue";
 import { fetchRemotePluginCatalog } from "./remotePluginCatalog.mjs";
 import storePluginData from "../../../../../store-plugin.json";
 
+export type StorePluginPermissions = {
+  Network?: string[];
+  AllowCustomNetwork?: boolean;
+  AllowCustomFilesystem?: boolean;
+  URLSchemes?: string[];
+  Capabilities?: string[];
+};
+
 export type StorePluginManifest = {
   Id: string;
   Name: string;
@@ -20,6 +28,7 @@ export type StorePluginManifest = {
   DateUpdated?: string;
   StarCount?: number;
   DownloadCount?: number;
+  Permissions?: StorePluginPermissions;
   I18n?: Record<string, Record<string, string>>;
 };
 

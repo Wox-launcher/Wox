@@ -100,7 +100,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Ambient sounds for focus and calm. Inspired by https://github.com/remvze/moodist",
-    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Moodist/main/images/app.png",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Moodist/main/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Moodist",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Moodist/releases/latest/download/Wox.Plugin.Moodist.wox",
     "ScreenshotUrls": [
