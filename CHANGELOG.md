@@ -1,5 +1,53 @@
 # Changelog
 
+## v2.5.2-beta.1 - 2026-12-09
+
+Wox now supports sandboxed plugins, so you can review what a plugin needs to access before you install it. You can also save useful results to the launcher homepage and see which plugins are using memory or CPU.
+
+![Wox v2.5.2-beta.1 Sandboxed Plugins cover with an illustrated permission prompt](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.2-beta.1-sandboxed-plugins.png)
+
+- Add
+  - [`Sandboxed Plugins`] Install WebAssembly plugins that start with no direct access to your files or network. Review required permissions, choose which optional permissions to grant, and manage file and website access in Settings.
+  - [`Plugin Processes`] Existing Node.js and Python plugins can now start on demand and stop when idle. Turn on **Background running** in a plugin’s settings to keep it running. In **Plugin Processes**, see which plugins are running, check their memory and CPU use, and stop or restart them individually.
+  - [`Homepage`] Use **Add to homepage** to keep supported results alongside frequently used items. Open them from the empty search box, and see updated information for results that support live refresh.
+  - [`Action Panel`] Use actions from installed plugins directly on matching results from other plugins. For example, run a saved Shell command from a file result.
+
+- Improve
+  - [`Launcher`] Choose your own keys for navigating results and actions, and customize or clear the shortcut that shows and hides the preview pane. [#4804](https://github.com/Wox-launcher/Wox/issues/4804)
+  - [`Plugin`] Turn on automatic updates for sandboxed plugins when an update needs no new permissions. Search stays more responsive when you type quickly, and plugin-defined trigger keywords keep working after a plugin goes idle.
+  - [`Language`] Support Arabic as a downloadable language in Settings. [#4783](https://github.com/Wox-launcher/Wox/pull/4783) [@moamen-ui](https://github.com/moamen-ui)
+  - [`AI`] Use the Antigravity CLI (`agy`) as an AI provider in Wox. [#4789](https://github.com/Wox-launcher/Wox/pull/4789) [@Autumn-Whisper](https://github.com/Autumn-Whisper)
+  - [`Clipboard`] Fetch website details only when a copied link is visible in the preview pane. Turn off **Website previews** to see only the copied text.
+  - [`Converter`] Use common currency names in conversions, such as `10k yen to eur` and `10 cad to yuan`. [#4805](https://github.com/Wox-launcher/Wox/issues/4805)
+  - [`Media Player`] Control audio from supported plugins through Media Player, and choose whether the now-playing icon appears in global search.
+  - [`Notes`] Notes moves to a separate plugin. Wox carries over existing note attachments for use with it.
+  - [`Performance`] Reduce memory use during screenshot capture, clipboard image handling, and text recognition on macOS.
+  - [`Hotkey`] Use a standalone Delete hold shortcut on KDE Wayland while keeping a normal tap for Delete.
+  - [`Appearance`] Turn seasonal launcher decorations on or off in Settings. The winter decoration now includes falling snow and growing icicles.
+
+- Fix
+  - [`File Search`] Show the correct Windows icons for common file types, preserve icons embedded in individual files, and rebuild the Windows fast index if it can no longer read file changes. [#4766](https://github.com/Wox-launcher/Wox/pull/4766) [#4803](https://github.com/Wox-launcher/Wox/pull/4803) [#4802](https://github.com/Wox-launcher/Wox/pull/4802) [@THUzxj](https://github.com/THUzxj) [@qianlifeng](https://github.com/qianlifeng) [@yiumanlenong](https://github.com/yiumanlenong)
+  - [`Paste`] Deliver pasted text to the previously active window more reliably from Clipboard and AI commands.
+  - [`Screenshot`] Show the reason a screenshot failed when the system provides an error.
+  - [`Privacy`] Keep the running Wox session working when you open Wox again in Privacy Mode.
+  - [`macOS`] Open `wox://` links in the running app when launched from macOS.
+  - [`Linux`] Run the AppImage on distributions without `libfuse2` installed. [#4735](https://github.com/Wox-launcher/Wox/issues/4735)
+
+- Store
+  - Plugin
+    - [Desearch](https://github.com/Desearch-ai/desearch-wox) Search the web and open ranked sources with matching passages. [#4786](https://github.com/Wox-launcher/Wox/pull/4786) [@Desearch-ai](https://github.com/Desearch-ai) [@Chkhikvadze](https://github.com/Chkhikvadze)
+    - [1Password](https://github.com/Autumn-Whisper/Wox.Plugin.1Password) Search 1Password vaults and securely copy passwords, usernames, and 2FA codes via 1Password CLI. [#4791](https://github.com/Wox-launcher/Wox/pull/4791) [@Autumn-Whisper](https://github.com/Autumn-Whisper)
+    - [Antigravity](https://github.com/Autumn-Whisper/Wox.Plugin.Antigravity) Search Antigravity conversations, monitor active agents, and open workspaces, artifacts, skills, and plugins. [#4792](https://github.com/Wox-launcher/Wox/pull/4792) [@Autumn-Whisper](https://github.com/Autumn-Whisper)
+    - [Giky Quote Planner](https://github.com/shisan12323/giky-quote-planner-wox) Estimate complete media outputs from a recorded USD quote and a budget reserve. [#4795](https://github.com/Wox-launcher/Wox/pull/4795) [@shisan12323](https://github.com/shisan12323)
+    - [ZCode](https://github.com/Autumn-Whisper/Wox.Plugin.ZCode) Search ZCode projects, tasks, unread and handoff items, scheduled automations, and remote hosts. [#4796](https://github.com/Wox-launcher/Wox/pull/4796) [@Autumn-Whisper](https://github.com/Autumn-Whisper)
+  - Theme
+    - [Brightest Star in the Night Sky](https://github.com/dragonish/Wox.Theme.BrightestStar) Deep-blue night with a star-shaped tab, sea below, and a golden door for the action menu. [#4782](https://github.com/Wox-launcher/Wox/pull/4782) [@dragonish](https://github.com/dragonish)
+    - [Rainy Day](https://github.com/dragonish/Wox.Theme.RainyDay) A gray sky with raindrops and puddle ripples, a yellow umbrella for the selected row, and a rainy window for the action menu. [#4784](https://github.com/Wox-launcher/Wox/pull/4784) [@dragonish](https://github.com/dragonish)
+    - [Gruvbox Dark](https://github.com/aroum/wox-theme-gruvbox) Warm charcoal, cream text, and gold selection accents. An unofficial Gruvbox port. [#4788](https://github.com/Wox-launcher/Wox/pull/4788) [@aroum](https://github.com/aroum)
+    - [Gruvbox Light](https://github.com/aroum/wox-theme-gruvbox) Warm parchment, charcoal text, and burnt-orange selection accents. An unofficial Gruvbox port. [#4788](https://github.com/Wox-launcher/Wox/pull/4788) [@aroum](https://github.com/aroum)
+    - [3D Box](https://github.com/dragonish/Wox.Theme.3DBox) The launcher sits on the desktop as a 3D box with a dark front, a pale top, and a deep-blue side. [#4797](https://github.com/Wox-launcher/Wox/pull/4797) [@dragonish](https://github.com/dragonish)
+    - [Alien Spaceship](https://github.com/dragonish/Wox.Theme.AlienSpaceship) A deep-violet space scene with a UFO above the launcher and a small alien in the action menu. [#4800](https://github.com/Wox-launcher/Wox/pull/4800) [@dragonish](https://github.com/dragonish)
+
 ## v2.5.1 - 2026-12-03
 
 Wox feels faster, uses less memory, and comes as a smaller download. You can also paste images right into the search box, download languages including Spanish on demand, run saved Shell commands on selected files, and check live speed and health in Wox Doctor.
