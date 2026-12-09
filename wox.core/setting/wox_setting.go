@@ -19,7 +19,12 @@ type WoxSetting struct {
 	SelectionHotkey           *PlatformValue[string]
 	RefinementHotkey          *PlatformValue[string]
 	ActionPanelHotkey         *PlatformValue[string] // Action Hotkey; new default primary+K, existing users keep J via migration.
+	PreviewToggleHotkey       *PlatformValue[string]
 	NavigationBindings        *WoxSettingValue[NavigationBindingMode]
+	NavigationUpHotkey        *PlatformValue[string]
+	NavigationDownHotkey      *PlatformValue[string]
+	NavigationLeftHotkey      *PlatformValue[string]
+	NavigationRightHotkey     *PlatformValue[string]
 	IgnoreHotkeysOnFullscreen *PlatformValue[bool]
 	IgnoredHotkeyApps         *PlatformValue[[]IgnoredHotkeyApp]
 	LogLevel                  *WoxSettingValue[string]
@@ -141,9 +146,10 @@ const (
 type NavigationBindingMode string
 
 const (
-	NavigationBindingModeOff   NavigationBindingMode = "off"
-	NavigationBindingModeEmacs NavigationBindingMode = "emacs"
-	NavigationBindingModeVim   NavigationBindingMode = "vim"
+	NavigationBindingModeOff    NavigationBindingMode = "off"
+	NavigationBindingModeEmacs  NavigationBindingMode = "emacs"
+	NavigationBindingModeVim    NavigationBindingMode = "vim"
+	NavigationBindingModeCustom NavigationBindingMode = "custom"
 )
 
 // ShowDisplayTarget is the monitor the user picked for a specific-screen position.
@@ -486,7 +492,12 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		SelectionHotkey:           NewPlatformValue(store, "SelectionHotkey", "win+alt+space", "command+option+space", "ctrl+shift+j"),
 		RefinementHotkey:          NewPlatformValue(store, "RefinementHotkey", "ctrl+f", "command+f", "ctrl+f"),
 		ActionPanelHotkey:         NewPlatformValue(store, "ActionPanelHotkey", DefaultActionPanelHotkeyWindows, DefaultActionPanelHotkeyMac, DefaultActionPanelHotkeyLinux),
+		PreviewToggleHotkey:       NewPlatformValue(store, "PreviewToggleHotkey", "ctrl+p", "command+p", "ctrl+p"),
 		NavigationBindings:        NewWoxSettingValue(store, "NavigationBindings", NavigationBindingModeOff),
+		NavigationUpHotkey:        NewPlatformValue(store, "NavigationUpHotkey", "", "", ""),
+		NavigationDownHotkey:      NewPlatformValue(store, "NavigationDownHotkey", "", "", ""),
+		NavigationLeftHotkey:      NewPlatformValue(store, "NavigationLeftHotkey", "", "", ""),
+		NavigationRightHotkey:     NewPlatformValue(store, "NavigationRightHotkey", "", "", ""),
 		IgnoreHotkeysOnFullscreen: NewPlatformValue(store, "IgnoreHotkeysOnFullscreen", false, false, false),
 		IgnoredHotkeyApps:         NewPlatformValue(store, "IgnoredHotkeyApps", []IgnoredHotkeyApp{}, []IgnoredHotkeyApp{}, []IgnoredHotkeyApp{}),
 		LogLevel: NewWoxSettingValueWithValidator(store, "LogLevel", LogLevelInfo, func(level string) bool {

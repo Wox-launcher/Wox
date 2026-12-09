@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"encoding/json"
+	"runtime"
 	"strings"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -192,6 +193,18 @@ func (a *App) buildHotkeyOverviewPreview(data hotkeyOverviewPreviewData, palette
 	settingSource := a.language.translate("i18n:ui_hotkey_overview_source_setting")
 	builtinSource := a.language.translate("i18n:ui_hotkey_overview_source_builtin")
 	userSource := a.language.translate("i18n:ui_hotkey_overview_source_user")
+	launcherEntries := make([]previewview.HotkeyOverviewPreviewEntry, 0, 8)
+	if hotkey := a.previewToggleHotkey(); hotkey != "" {
+		launcherEntries = append(launcherEntries, entry(hotkey, a.language.translate("i18n:ui_hotkey_overview_preview_toggle"), launcherScope, settingSource, "", true))
+	}
+	launcherEntries = append(launcherEntries,
+		entry(a.actionPanelHotkey(), a.language.translate("i18n:ui_hotkey_overview_more_actions"), launcherScope, settingSource, "", true),
+		entry(a.refinementHotkey(), a.language.translate("i18n:ui_hotkey_overview_filters"), launcherScope, settingSource, "", true),
+		entry(primaryHotkey("u"), a.language.translate("i18n:ui_hotkey_overview_attention"), launcherScope, builtinSource, "", true),
+	)
+	for _, nav := range activeNavigationBindings(navigationBindingConfigFromSettings(settings), runtime.GOOS) {
+		launcherEntries = append(launcherEntries, entry(nav.hotkey, a.language.translate(nav.labelKey), launcherScope, settingSource, "", true))
+	}
 	sections := []previewview.HotkeyOverviewPreviewSection{
 		{Title: globalScope, Entries: []previewview.HotkeyOverviewPreviewEntry{
 			entry(settings.MainHotkey, a.language.translate("i18n:ui_hotkey_overview_open_wox"), globalScope, settingSource, "", true),
@@ -201,12 +214,7 @@ func (a *App) buildHotkeyOverviewPreview(data hotkeyOverviewPreviewData, palette
 			entry(primaryHotkey(","), a.language.translate("i18n:ui_hotkey_overview_open_settings"), windowScope, builtinSource, "", true),
 			entry(primaryHotkey("w"), a.language.translate("i18n:ui_hotkey_overview_close_window"), windowScope, builtinSource, a.language.translate("i18n:ui_hotkey_overview_close_window_detail"), true),
 		}},
-		{Title: launcherScope, Entries: []previewview.HotkeyOverviewPreviewEntry{
-			entry(primaryHotkey("p"), a.language.translate("i18n:ui_hotkey_overview_preview_toggle"), launcherScope, builtinSource, "", true),
-			entry(a.actionPanelHotkey(), a.language.translate("i18n:ui_hotkey_overview_more_actions"), launcherScope, settingSource, "", true),
-			entry(a.refinementHotkey(), a.language.translate("i18n:ui_hotkey_overview_filters"), launcherScope, settingSource, "", true),
-			entry(primaryHotkey("u"), a.language.translate("i18n:ui_hotkey_overview_attention"), launcherScope, builtinSource, "", true),
-		}},
+		{Title: launcherScope, Entries: launcherEntries},
 		{Title: previewScope, Entries: []previewview.HotkeyOverviewPreviewEntry{
 			entry(primaryHotkey("b"), a.language.translate("i18n:ui_hotkey_overview_preview_fullscreen"), previewScope, builtinSource, "", true),
 			entry(primaryHotkey("shift+f"), a.language.translate("i18n:ui_hotkey_overview_preview_search"), previewScope, builtinSource, "", true),

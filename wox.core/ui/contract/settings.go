@@ -150,7 +150,12 @@ type GeneralSettings struct {
 	SelectionHotkey                    string
 	RefinementHotkey                   string
 	ActionPanelHotkey                  string
+	PreviewToggleHotkey                string
 	NavigationBindings                 setting.NavigationBindingMode
+	NavigationUpHotkey                 string
+	NavigationDownHotkey               string
+	NavigationLeftHotkey               string
+	NavigationRightHotkey              string
 	IgnoreHotkeysOnFullscreen          bool
 	FullscreenDetectionSupported       bool
 	IgnoredHotkeyApps                  []setting.IgnoredHotkeyApp

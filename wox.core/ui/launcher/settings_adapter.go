@@ -377,7 +377,16 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			if hotkeyForm.active && index == hotkeyForm.focused {
 				keepVisibleKey = formFieldRowKey("settings-hotkey", index)
 			}
-			field := a.buildFormField(hotkeyForm, callbacks, snapshot.palette, index, definition, contentWidth, 0)
+			fieldWidth := contentWidth
+			nestedNavigation := isCustomNavigationHotkeyKey(definition.Value.Key)
+			if nestedNavigation {
+				fieldWidth = max(float32(0), contentWidth-16)
+			}
+			field := a.buildFormField(hotkeyForm, callbacks, snapshot.palette, index, definition, fieldWidth, 0)
+			if nestedNavigation {
+				// Indent custom direction rows under Navigation bindings while keeping right-aligned recorders on the same edge.
+				field = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: 16}, Child: field}
+			}
 			if definition.Type == "table" {
 				// Flutter wraps built-in setting tables in a 24px outer bottom gap so
 				// adjacent tables keep the same breathing room as the settings form.
@@ -525,12 +534,15 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 
 func (c *generalSettingsController) localizedSettingChoiceLabel(key string, choice settingChoice) string {
 	choiceKeys := map[string]map[string]string{
-		"LaunchMode":         {"fresh": "ui_launch_mode_fresh", "continue": "ui_launch_mode_continue"},
-		"StartPage":          {"blank": "ui_start_page_blank", "mru": "ui_start_page_mru"},
-		"ShowPosition":       {"mouse_screen": "ui_show_position_mouse_screen", "active_screen": "ui_show_position_active_screen", "last_location": "ui_show_position_last_location", "specific_screen": "ui_show_position_specific_screen"},
-		"UiDensity":          {"compact": "ui_interface_size_compact", "normal": "ui_interface_size_normal", "comfortable": "ui_interface_size_comfortable", "large": "ui_interface_size_large"},
-		"AppFontFamily":      {"": "ui_app_font_family_system_default"},
-		"NavigationBindings": {string(setting.NavigationBindingModeOff): "ui_disabled"},
+		"LaunchMode":    {"fresh": "ui_launch_mode_fresh", "continue": "ui_launch_mode_continue"},
+		"StartPage":     {"blank": "ui_start_page_blank", "mru": "ui_start_page_mru"},
+		"ShowPosition":  {"mouse_screen": "ui_show_position_mouse_screen", "active_screen": "ui_show_position_active_screen", "last_location": "ui_show_position_last_location", "specific_screen": "ui_show_position_specific_screen"},
+		"UiDensity":     {"compact": "ui_interface_size_compact", "normal": "ui_interface_size_normal", "comfortable": "ui_interface_size_comfortable", "large": "ui_interface_size_large"},
+		"AppFontFamily": {"": "ui_app_font_family_system_default"},
+		"NavigationBindings": {
+			string(setting.NavigationBindingModeOff):    "ui_disabled",
+			string(setting.NavigationBindingModeCustom): "ui_navigation_bindings_custom",
+		},
 		"CloudSyncServerUrl": {"https://sync.woxlauncher.com": "ui_cloud_sync_server_url_production", "http://127.0.0.1:8787": "ui_cloud_sync_server_url_local"},
 		"ReleaseChannel":     {"stable": "ui_release_channel_stable", "beta": "ui_release_channel_beta"},
 	}

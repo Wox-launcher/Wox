@@ -41,6 +41,14 @@ func (a *App) refinementHotkey() string {
 	return primaryHotkey("f")
 }
 
+// previewToggleHotkey returns the configured preview toggle shortcut, or empty when cleared.
+func (a *App) previewToggleHotkey() string {
+	if a != nil && a.generalSettings != nil {
+		return strings.TrimSpace(a.generalSettings.Data().PreviewToggleHotkey)
+	}
+	return primaryHotkey("p")
+}
+
 func normalizeToolbarHotkey(hotkey string) string {
 	return strings.ToLower(strings.ReplaceAll(hotkey, " ", ""))
 }

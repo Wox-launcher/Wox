@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"wox/setting"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 )
@@ -526,14 +527,19 @@ func TestInAppHotkeyConflicts(t *testing.T) {
 	app := bindTestApp(&App{language: languageCatalog{translations: map[string]string{
 		"ui_in_app_hotkey_conflict":     "Already used by {action}",
 		"ui_refinement_hotkey":          "Filters",
+		"ui_preview_toggle_hotkey":      "Toggle Preview",
 		"ui_action_panel_hotkey":        "Actions",
 		"ui_navigation_bindings":        "Navigation",
+		"ui_navigation_up_hotkey":       "Navigate up",
+		"ui_navigation_down_hotkey":     "Navigate down",
+		"ui_navigation_left_hotkey":     "Navigate left",
+		"ui_navigation_right_hotkey":    "Navigate right",
 		"ui_hotkey":                     "Main",
 		"ui_query_hotkeys":              "Query",
 		"ui_in_app_hotkey_text_editing": "Editing",
 	}}})
 	app.generalSettings.ApplyData(settingsData{
-		MainHotkey: "alt+space", ActionPanelHotkey: "alt+k", RefinementHotkey: "alt+g",
+		MainHotkey: "alt+space", ActionPanelHotkey: "alt+k", RefinementHotkey: "alt+g", PreviewToggleHotkey: primaryHotkey("p"),
 		NavigationBindings: "emacs", QueryHotkeys: []queryHotkeySetting{{Hotkey: "alt+q"}, {Hotkey: "alt+d", Disabled: true}},
 	})
 	modifier := "alt+"
@@ -543,6 +549,8 @@ func TestInAppHotkeyConflicts(t *testing.T) {
 	for _, tc := range []struct{ key, hotkey, want string }{
 		{"RefinementHotkey", "alt+k", "Already used by Actions"},
 		{"ActionPanelHotkey", "alt+g", "Already used by Filters"},
+		{"RefinementHotkey", primaryHotkey("p"), "Already used by Toggle Preview"},
+		{"PreviewToggleHotkey", primaryHotkey("p"), ""},
 		{"RefinementHotkey", modifier + "n", "Already used by Navigation"},
 		{"RefinementHotkey", modifier + "f", "Already used by Navigation"},
 		{"RefinementHotkey", "alt+space", "Already used by Main"},
@@ -554,6 +562,25 @@ func TestInAppHotkeyConflicts(t *testing.T) {
 		if got := app.hotkeyRecording.inAppHotkeyConflict(tc.key, tc.hotkey); got != tc.want {
 			t.Errorf("%s %s: got %q, want %q", tc.key, tc.hotkey, got, tc.want)
 		}
+	}
+
+	// Custom navigation checks sibling directions and allows primary+p once PreviewToggleHotkey is rebound or cleared.
+	app.generalSettings.ApplyData(settingsData{
+		MainHotkey: "alt+space", ActionPanelHotkey: "alt+k", RefinementHotkey: "ctrl+f", PreviewToggleHotkey: primaryHotkey("p"),
+		NavigationBindings: setting.NavigationBindingModeCustom, NavigationUpHotkey: "alt+i", NavigationDownHotkey: "ctrl+n",
+	})
+	if got := app.hotkeyRecording.inAppHotkeyConflict("NavigationUpHotkey", primaryHotkey("p")); got != "Already used by Toggle Preview" {
+		t.Fatalf("custom up vs default preview toggle = %q", got)
+	}
+	if got := app.hotkeyRecording.inAppHotkeyConflict("NavigationDownHotkey", "alt+i"); got != "Already used by Navigate up" {
+		t.Fatalf("custom down vs custom up = %q", got)
+	}
+	if got := app.hotkeyRecording.inAppHotkeyConflict("NavigationUpHotkey", "alt+i"); got != "" {
+		t.Fatalf("re-recording custom up = %q, want empty", got)
+	}
+	app.generalSettings.Update(func(d *settingsData) { d.PreviewToggleHotkey = "" })
+	if got := app.hotkeyRecording.inAppHotkeyConflict("NavigationUpHotkey", primaryHotkey("p")); got != "" {
+		t.Fatalf("custom up after clearing preview toggle = %q, want empty", got)
 	}
 }
 
