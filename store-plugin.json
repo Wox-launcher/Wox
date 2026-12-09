@@ -26,9 +26,9 @@
     "Id": "bf145a9f-4976-4486-a671-d44eb64c7cd0",
     "Name": "Sum Selection Numbers",
     "Author": "Wox-launcher",
-    "Version": "0.0.2",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Sum Selection Numbers",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Selection.Sum/main/images/app.png",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Selection.Sum",
@@ -42,17 +42,17 @@
       "Linux"
     ],
     "DateCreated": "2024-02-03 15:49:00",
-    "DateUpdated": "2024-03-02 01:53:37",
+    "DateUpdated": "2026-12-09 13:24:20",
     "StarCount": 1,
     "DownloadCount": 1426
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write"]}},
   {
     "Id": "09ea2847-929c-440a-aa2c-9b74bcaae69f",
     "Name": "DeepL translator",
     "Author": "Wox-launcher",
-    "Version": "0.1.0",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "DeepL translation plugin for Wox",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.DeepL/main/images/app.png",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.DeepL",
@@ -66,10 +66,10 @@
       "Linux"
     ],
     "DateCreated": "2024-02-23 19:09:00",
-    "DateUpdated": "2026-03-15 14:17:07",
+    "DateUpdated": "2026-12-09 13:23:40",
     "StarCount": 1,
     "DownloadCount": 2659
-  },
+  ,"Permissions":{"Network":["api-free.deepl.com","api.deepl.com"],"Capabilities":["clipboard_write"]}},
   {
     "Id": "09ea2847-929c-440a-aa2c-9b74bcaae88f",
     "Name": "OSX Volume Control",
@@ -119,9 +119,9 @@
     "Id": "aeb94d3d-9c39-4917-9cd0-a4cde95433a2",
     "Name": "Spotify",
     "Author": "Wox-launcher",
-    "Version": "0.0.4",
+    "Version": "1.0.0",
     "MinWoxVersion": "2.5.2",
-    "Runtime": "nodejs",
+    "Runtime": "WASM",
     "Description": "Spotify integration",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Spotify/main/images/app.png",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Spotify",
@@ -135,10 +135,10 @@
       "Linux"
     ],
     "DateCreated": "2024-07-05 15:00:00",
-    "DateUpdated": "2026-12-09 10:10:10",
+    "DateUpdated": "2026-12-09 13:24:59",
     "StarCount": 4,
     "DownloadCount": 1932
-  },
+  ,"Permissions":{"Network":["accounts.spotify.com","api.spotify.com"],"Capabilities":["open_url"]}},
   {
     "Id": "9575a1fc-d81b-4947-bcce-bd075f118f3e",
     "Name": "RSS Reader",
@@ -337,9 +337,9 @@
     "Id": "c6f8712d-18a5-46f2-92e1-603964f4dd00",
     "Name": "Strava",
     "Author": "Wox-launcher",
-    "Version": "0.0.1",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "python",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Strava/refs/heads/main/image/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Strava",
@@ -353,7 +353,7 @@
       "linux"
     ],
     "DateCreated": "2025-12-26 14:47:00",
-    "DateUpdated": "2025-12-26 06:54:49",
+    "DateUpdated": "2026-12-09 13:24:40",
     "I18n": {
       "en_US": {
         "plugin_description": "A plugin to interact with Strava workouts"
@@ -364,7 +364,7 @@
     },
     "StarCount": 0,
     "DownloadCount": 1222
-  },
+  ,"Permissions":{"Network":["www.strava.com","strava.qlf.workers.dev"],"Capabilities":["open_url"]}},
   {
     "Id": "cb491ba6-e73f-4434-922e-738a55f87558",
     "Name": "i18n:plugin_name",
@@ -435,9 +435,9 @@
     "Id": "66c21ce1-f296-49dd-b75b-f05e76743c93",
     "Name": "Memos",
     "Author": "qianlifeng",
-    "Version": "0.0.1",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Memos/refs/heads/main/images/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Memos",
@@ -451,7 +451,7 @@
       "linux"
     ],
     "DateCreated": "2026-01-05 15:40:00",
-    "DateUpdated": "2026-01-05 07:46:28",
+    "DateUpdated": "2026-12-09 13:24:48",
     "I18n": {
       "en_US": {
         "plugin_description": "Memos - View list, search, and create memos"
@@ -462,14 +462,14 @@
     },
     "StarCount": 0,
     "DownloadCount": 1440
-  },
+  ,"Permissions":{"Network":["demo.usememos.com"],"Capabilities":["open_url","clipboard_write"],"AllowCustomNetwork":true}},
   {
     "Id": "e201dc19-34fb-4ad8-8829-bfb2b2eb25d0",
     "Name": "Crypto Portfolio",
     "Author": "qianlifeng",
-    "Version": "0.0.8",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.CryptoPortfolio/refs/heads/main/images/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.CryptoPortfolio",
@@ -483,7 +483,7 @@
       "linux"
     ],
     "DateCreated": "2026-01-09 16:40:00",
-    "DateUpdated": "2026-08-30 08:19:19",
+    "DateUpdated": "2026-12-09 13:23:50",
     "I18n": {
       "en_US": {
         "plugin_description": "Track your crypto portfolio"
@@ -494,7 +494,7 @@
     },
     "StarCount": 0,
     "DownloadCount": 1280
-  },
+  ,"Permissions":{"Network":["api.g.alchemy.com","eth-mainnet.g.alchemy.com","blockchain.info","api.blockcypher.com","bsc-dataseed.bnbchain.org"],"Capabilities":["clipboard_write","open_url"]}},
   {
     "Id": "4da3959b-cb61-43a7-865c-7fde658340fa",
     "Name": "Currency Converter",
@@ -592,9 +592,9 @@
     "Id": "a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "0.0.5",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Projects/main/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Projects",
@@ -608,7 +608,7 @@
       "Linux"
     ],
     "DateCreated": "2026-03-17 21:20:46",
-    "DateUpdated": "2026-06-18 07:37:56",
+    "DateUpdated": "2026-12-09 13:23:59",
     "I18n": {
       "en_US": {
         "plugin_name": "Git Projects",
@@ -621,7 +621,7 @@
     },
     "StarCount": 0,
     "DownloadCount": 1491
-  },
+  ,"Permissions":{"Network":["github.com"],"Capabilities":["filesystem_read","open_folder","clipboard_write","open_url"]}},
   {
     "Id": "6dd42f91-009d-4d14-909c-97f25454eea7",
     "Name": "i18n:plugin_name",
@@ -901,9 +901,9 @@
     "Id": "2662238b-f605-4f99-a90e-e08e1dec2772",
     "Name": "i18n:plugin_name",
     "Author": "Wox-Launcher",
-    "Version": "0.0.1",
-    "MinWoxVersion": "2.1.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.WorldCup/main/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.WorldCup",
@@ -917,7 +917,7 @@
       "Linux"
     ],
     "DateCreated": "2026-06-12 20:40:00",
-    "DateUpdated": "2026-06-12 12:38:24",
+    "DateUpdated": "2026-12-09 13:24:29",
     "I18n": {
       "en_US": {
         "plugin_name": "World Cup",
@@ -930,7 +930,7 @@
     },
     "StarCount": 0,
     "DownloadCount": 1240
-  },
+  ,"Permissions":{"Network":["api.fifa.com"],"Capabilities":["open_url","clipboard_write"]}},
   {
     "Id": "c1d2e3f4-a5b6-7c8d-9e0f-1a2b3c4d5e6f",
     "Name": "VSCode Projects",
