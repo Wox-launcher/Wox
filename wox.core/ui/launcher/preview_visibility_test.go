@@ -159,3 +159,35 @@ func TestPreviewVisibilityLayoutOverride(t *testing.T) {
 		t.Fatal("manual opening did not use a temporary split layout")
 	}
 }
+
+func TestPreviewToggleUsesConfiguredOrClearedHotkey(t *testing.T) {
+	app := bindTestApp(&App{
+		hotkeySettings: newHotkeySettingsController(CommonDeps{}),
+		querySession:   queryController{query: plainQuery{QueryID: "q"}},
+		resultList: resultController{
+			resultsQueryID: "q",
+			selected:       0,
+			results:        []queryResult{{ID: "hidden", Preview: fromCorePreview(plugin.WoxPreview{PreviewType: "text", PreviewData: "body", DefaultHidden: true})}},
+		},
+	})
+	visible := func() bool {
+		return launcherPreviewVisible(app.previews.selectedPreviewLayout(), app.resultList.results[0].Preview)
+	}
+	defaultMod := woxui.KeyModifierControl
+	if primaryHotkey("p") == "command+p" {
+		defaultMod = woxui.KeyModifierMeta
+	}
+
+	app.generalSettings.ApplyData(settingsData{PreviewToggleHotkey: "alt+p"})
+	if app.onKey(woxui.KeyEvent{Key: "p", Down: true, Modifiers: defaultMod}) || visible() {
+		t.Fatal("old default preview hotkey should not toggle after rebinding")
+	}
+	if !app.onKey(woxui.KeyEvent{Key: "p", Down: true, Modifiers: woxui.KeyModifierAlt}) || !visible() {
+		t.Fatal("rebound preview hotkey did not open preview")
+	}
+
+	app.generalSettings.ApplyData(settingsData{PreviewToggleHotkey: ""})
+	if app.onKey(woxui.KeyEvent{Key: "p", Down: true, Modifiers: defaultMod}) || !visible() {
+		t.Fatal("cleared preview hotkey should not toggle preview")
+	}
+}

@@ -43,8 +43,7 @@ func (s *WoxSettingStore) enqueueCurrentHotkeys() error {
 
 // SharedHotkeyOplogs describes the current shortcuts for an explicit cloud snapshot.
 func (s *WoxSetting) SharedHotkeyOplogs(timestamp int64) ([]database.Oplog, error) {
-	oplogs := make([]database.Oplog, 0, 6)
-	for _, item := range []struct {
+	items := []struct {
 		base  string
 		value any
 	}{
@@ -52,9 +51,16 @@ func (s *WoxSetting) SharedHotkeyOplogs(timestamp int64) ([]database.Oplog, erro
 		{"SelectionHotkey", s.SelectionHotkey.Get()},
 		{"ActionPanelHotkey", s.ActionPanelHotkey.Get()},
 		{"RefinementHotkey", s.RefinementHotkey.Get()},
+		{"PreviewToggleHotkey", s.PreviewToggleHotkey.Get()},
+		{"NavigationUpHotkey", s.NavigationUpHotkey.Get()},
+		{"NavigationDownHotkey", s.NavigationDownHotkey.Get()},
+		{"NavigationLeftHotkey", s.NavigationLeftHotkey.Get()},
+		{"NavigationRightHotkey", s.NavigationRightHotkey.Get()},
 		{"QueryHotkeys", s.QueryHotkeys.Get()},
 		{"ResultBindings", s.ResultBindings.Get()},
-	} {
+	}
+	oplogs := make([]database.Oplog, 0, len(items))
+	for _, item := range items {
 		oplog, err := sharedHotkeyOplog(item.base, item.value)
 		if err != nil {
 			return nil, err

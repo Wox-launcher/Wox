@@ -37,6 +37,12 @@ type PreservedSettings struct {
 	SelectionHotkey           string             `json:"selection_hotkey"`
 	RefinementHotkey          string             `json:"refinement_hotkey,omitempty"`
 	ActionPanelHotkey         string             `json:"action_panel_hotkey,omitempty"`
+	PreviewToggleHotkey       *string            `json:"preview_toggle_hotkey,omitempty"`
+	NavigationBindings        string             `json:"navigation_bindings,omitempty"`
+	NavigationUpHotkey        string             `json:"navigation_up_hotkey,omitempty"`
+	NavigationDownHotkey      string             `json:"navigation_down_hotkey,omitempty"`
+	NavigationLeftHotkey      string             `json:"navigation_left_hotkey,omitempty"`
+	NavigationRightHotkey     string             `json:"navigation_right_hotkey,omitempty"`
 	UiDensity                 string             `json:"ui_density"`
 	EnableOfflineMode         bool               `json:"enable_offline_mode"`
 	EnableAnonymousUsageStats bool               `json:"enable_anonymous_usage_stats"`
@@ -163,6 +169,24 @@ func ApplyPreservedSettings(woxSetting *setting.WoxSetting) error {
 	if preserved.ActionPanelHotkey != "" {
 		applyErrors = appendIfError(applyErrors, woxSetting.ActionPanelHotkey.SetFromString(preserved.ActionPanelHotkey))
 	}
+	if preserved.PreviewToggleHotkey != nil {
+		applyErrors = appendIfError(applyErrors, woxSetting.PreviewToggleHotkey.SetLocal(*preserved.PreviewToggleHotkey))
+	}
+	if preserved.NavigationBindings != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationBindings.SetFromString(preserved.NavigationBindings))
+	}
+	if preserved.NavigationUpHotkey != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationUpHotkey.SetLocal(preserved.NavigationUpHotkey))
+	}
+	if preserved.NavigationDownHotkey != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationDownHotkey.SetLocal(preserved.NavigationDownHotkey))
+	}
+	if preserved.NavigationLeftHotkey != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationLeftHotkey.SetLocal(preserved.NavigationLeftHotkey))
+	}
+	if preserved.NavigationRightHotkey != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationRightHotkey.SetLocal(preserved.NavigationRightHotkey))
+	}
 	if preserved.UiDensity != "" {
 		applyErrors = appendIfError(applyErrors, woxSetting.UiDensity.SetFromString(preserved.UiDensity))
 	}
@@ -248,12 +272,19 @@ func captureSettings(woxSetting *setting.WoxSetting) PreservedSettings {
 	enableGlance := woxSetting.EnableGlance.Get()
 	primaryGlance := woxSetting.PrimaryGlance.Get()
 	hideGlanceIcon := woxSetting.HideGlanceIcon.Get()
+	previewToggleHotkey := woxSetting.PreviewToggleHotkey.Get()
 	return PreservedSettings{
 		LangCode:                  string(woxSetting.LangCode.Get()),
 		MainHotkey:                woxSetting.MainHotkey.Get(),
 		SelectionHotkey:           woxSetting.SelectionHotkey.Get(),
 		RefinementHotkey:          woxSetting.RefinementHotkey.Get(),
 		ActionPanelHotkey:         woxSetting.ActionPanelHotkey.Get(),
+		PreviewToggleHotkey:       &previewToggleHotkey,
+		NavigationBindings:        string(woxSetting.NavigationBindings.Get()),
+		NavigationUpHotkey:        woxSetting.NavigationUpHotkey.Get(),
+		NavigationDownHotkey:      woxSetting.NavigationDownHotkey.Get(),
+		NavigationLeftHotkey:      woxSetting.NavigationLeftHotkey.Get(),
+		NavigationRightHotkey:     woxSetting.NavigationRightHotkey.Get(),
 		UiDensity:                 string(woxSetting.UiDensity.Get()),
 		EnableAnonymousUsageStats: woxSetting.EnableAnonymousUsageStats.Get(),
 		EnableOfflineMode:         woxSetting.EnableOfflineMode.Get(),

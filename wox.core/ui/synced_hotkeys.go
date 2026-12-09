@@ -37,6 +37,16 @@ func updateLocalHotkeySetting(ctx context.Context, settings *setting.WoxSetting,
 		saveErr = settings.RefinementHotkey.Set(value)
 	case "ActionPanelHotkey":
 		saveErr = settings.ActionPanelHotkey.Set(value)
+	case "PreviewToggleHotkey":
+		saveErr = settings.PreviewToggleHotkey.Set(value)
+	case "NavigationUpHotkey":
+		saveErr = settings.NavigationUpHotkey.Set(value)
+	case "NavigationDownHotkey":
+		saveErr = settings.NavigationDownHotkey.Set(value)
+	case "NavigationLeftHotkey":
+		saveErr = settings.NavigationLeftHotkey.Set(value)
+	case "NavigationRightHotkey":
+		saveErr = settings.NavigationRightHotkey.Set(value)
 	case "QueryHotkeys":
 		queryHotkeys, err := parseQueryHotkeysSettingValue(value)
 		if err != nil {
@@ -90,6 +100,16 @@ func (m *Manager) ApplySyncedHotkeySetting(ctx context.Context, key string, valu
 		return settings.ActionPanelHotkey.SetLocal(value.(string))
 	case "RefinementHotkey":
 		return settings.RefinementHotkey.SetLocal(value.(string))
+	case "PreviewToggleHotkey":
+		return settings.PreviewToggleHotkey.SetLocal(value.(string))
+	case "NavigationUpHotkey":
+		return settings.NavigationUpHotkey.SetLocal(value.(string))
+	case "NavigationDownHotkey":
+		return settings.NavigationDownHotkey.SetLocal(value.(string))
+	case "NavigationLeftHotkey":
+		return settings.NavigationLeftHotkey.SetLocal(value.(string))
+	case "NavigationRightHotkey":
+		return settings.NavigationRightHotkey.SetLocal(value.(string))
 	default:
 		return fmt.Errorf("unsupported synced shortcut setting %q", key)
 	}

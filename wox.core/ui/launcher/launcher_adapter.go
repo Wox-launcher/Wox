@@ -1224,7 +1224,11 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 		if index == snapshot.selected && result.Preview.PreviewData != "" && !launcherPreviewVisible(snapshot.layout, result.Preview) {
 			color := snapshot.palette.selectedTail
 			previewIcon = a.imageForTint(fromCoreImage(icons.Get(icons.ControlPreviewOpen)), &color, physicalImageSize(int(densityMetrics.scaled(20)), imageScale))
-			previewTooltip = strings.ReplaceAll(a.language.translate("i18n:ui_preview_open_tooltip"), "{hotkey}", strings.Join(formatHotkeyLabels(primaryHotkey("p")), "+"))
+			if hotkey := a.previewToggleHotkey(); hotkey != "" {
+				previewTooltip = strings.ReplaceAll(a.language.translate("i18n:ui_preview_open_tooltip"), "{hotkey}", strings.Join(formatHotkeyLabels(hotkey), "+"))
+			} else {
+				previewTooltip = a.language.translate("i18n:ui_hotkey_overview_preview_toggle")
+			}
 		}
 		items = append(items, launcherview.LauncherResultItem{
 			ID: result.ID, Title: result.Title, Subtitle: result.SubTitle, Selected: index == snapshot.selected, Hovered: index == snapshot.hoveredResult,

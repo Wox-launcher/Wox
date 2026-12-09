@@ -50,7 +50,12 @@ type settingsData struct {
 	SelectionHotkey                    string
 	RefinementHotkey                   string
 	ActionPanelHotkey                  string
+	PreviewToggleHotkey                string
 	NavigationBindings                 setting.NavigationBindingMode
+	NavigationUpHotkey                 string
+	NavigationDownHotkey               string
+	NavigationLeftHotkey               string
+	NavigationRightHotkey              string
 	IgnoreHotkeysOnFullscreen          bool
 	FullscreenDetectionSupported       bool
 	IgnoredHotkeyApps                  json.RawMessage
@@ -567,6 +572,7 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 		// A reload still returns the shortcut that was registered before import.
 		data = a.onboarding.applyStagedHotkey(data)
 		if forceForms || a.settingsWindow.open || a.onboarding.isOpen() {
+			previousHotkeyForm := a.hotkeySettings.Form()
 			aiForm := newAISettingsForm(data)
 			hotkeyForm := newHotkeySettingsForm(data)
 			generalForm := newGeneralQuerySettingsForm(data)
@@ -576,6 +582,7 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 			generalForm.active = a.settingsWindow.open && a.settingsWindow.tab == "general"
 			a.aiSettings.SetForm(&aiForm)
 			a.hotkeySettings.SetForm(&hotkeyForm)
+			a.hotkeyRecording.retargetHotkeyRecording(previousHotkeyForm, &hotkeyForm)
 			a.generalSettings.SetForm(&generalForm)
 		}
 
@@ -669,7 +676,12 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		SelectionHotkey:                    loaded.SelectionHotkey,
 		RefinementHotkey:                   loaded.RefinementHotkey,
 		ActionPanelHotkey:                  loaded.ActionPanelHotkey,
+		PreviewToggleHotkey:                loaded.PreviewToggleHotkey,
 		NavigationBindings:                 loaded.NavigationBindings,
+		NavigationUpHotkey:                 loaded.NavigationUpHotkey,
+		NavigationDownHotkey:               loaded.NavigationDownHotkey,
+		NavigationLeftHotkey:               loaded.NavigationLeftHotkey,
+		NavigationRightHotkey:              loaded.NavigationRightHotkey,
 		IgnoreHotkeysOnFullscreen:          loaded.IgnoreHotkeysOnFullscreen,
 		FullscreenDetectionSupported:       loaded.FullscreenDetectionSupported,
 		IgnoredHotkeyApps:                  ignoredHotkeyApps,
@@ -1667,6 +1679,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{string(setting.NavigationBindingModeOff), "Disabled"},
 			{string(setting.NavigationBindingModeEmacs), "Emacs"},
 			{string(setting.NavigationBindingModeVim), "Vim"},
+			{string(setting.NavigationBindingModeCustom), "Custom"},
 		}, choiceDescriptions: map[string]string{
 			string(setting.NavigationBindingModeEmacs): fmt.Sprintf("%s + B/F/P/N", modifier),
 			string(setting.NavigationBindingModeVim):   fmt.Sprintf("%s + H/J/K/L", modifier),

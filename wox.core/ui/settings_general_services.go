@@ -45,7 +45,12 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		SelectionHotkey:                    woxSetting.SelectionHotkey.Get(),
 		RefinementHotkey:                   woxSetting.RefinementHotkey.Get(),
 		ActionPanelHotkey:                  woxSetting.ActionPanelHotkey.Get(),
+		PreviewToggleHotkey:                woxSetting.PreviewToggleHotkey.Get(),
 		NavigationBindings:                 woxSetting.NavigationBindings.Get(),
+		NavigationUpHotkey:                 woxSetting.NavigationUpHotkey.Get(),
+		NavigationDownHotkey:               woxSetting.NavigationDownHotkey.Get(),
+		NavigationLeftHotkey:               woxSetting.NavigationLeftHotkey.Get(),
+		NavigationRightHotkey:              woxSetting.NavigationRightHotkey.Get(),
 		IgnoreHotkeysOnFullscreen:          woxSetting.IgnoreHotkeysOnFullscreen.Get(),
 		FullscreenDetectionSupported:       window.SupportsActiveWindowFullscreen(),
 		IgnoredHotkeyApps:                  append([]setting.IgnoredHotkeyApp(nil), woxSetting.IgnoredHotkeyApps.Get()...),
@@ -193,7 +198,7 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 	switch key {
 	case "NavigationBindings":
 		mode := setting.NavigationBindingMode(value)
-		if mode != setting.NavigationBindingModeOff && mode != setting.NavigationBindingModeEmacs && mode != setting.NavigationBindingModeVim {
+		if mode != setting.NavigationBindingModeOff && mode != setting.NavigationBindingModeEmacs && mode != setting.NavigationBindingModeVim && mode != setting.NavigationBindingModeCustom {
 			return fmt.Errorf("invalid navigation bindings: %q", value)
 		}
 		if err := woxSetting.NavigationBindings.Set(mode); err != nil {

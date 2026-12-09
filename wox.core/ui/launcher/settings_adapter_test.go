@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"wox/setting"
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -229,6 +230,14 @@ func TestHotkeyNavigationSettingFollowsActionHotkey(t *testing.T) {
 	if positions[keys["RefinementHotkey"]] <= navigation {
 		t.Fatalf("refinement row = %d, want after navigation row %d", positions[keys["RefinementHotkey"]], navigation)
 	}
+	if positions[keys["PreviewToggleHotkey"]] <= positions[keys["RefinementHotkey"]] {
+		t.Fatalf("preview toggle row = %d, want after refinement row %d", positions[keys["PreviewToggleHotkey"]], positions[keys["RefinementHotkey"]])
+	}
+	for _, key := range []string{"NavigationUpHotkey", "NavigationDownHotkey", "NavigationLeftHotkey", "NavigationRightHotkey"} {
+		if _, found := keys[key]; found {
+			t.Fatalf("custom navigation row %s should stay hidden when mode is off", key)
+		}
+	}
 	for _, key := range []string{"MainHotkey", "SelectionHotkey", "QueryHotkeys", "ResultBindings"} {
 		if position, found := positions[keys[key]]; !found || position >= action {
 			t.Fatalf("global row %s at %d (found %v), want before in-app rows", key, position, found)
@@ -236,6 +245,47 @@ func TestHotkeyNavigationSettingFollowsActionHotkey(t *testing.T) {
 	}
 	if fullscreen, found := positions["setting-row-IgnoreHotkeysOnFullscreen"]; found && fullscreen >= action {
 		t.Fatalf("fullscreen row = %d, want in global hotkeys before action row %d", fullscreen, action)
+	}
+}
+
+func TestHotkeyCustomNavigationRowsAppearIndentedUnderNavigation(t *testing.T) {
+	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer app.cancel()
+	data := settingsData{NavigationBindings: setting.NavigationBindingModeCustom}
+	form := newHotkeySettingsForm(data)
+	app.hotkeySettings.SetForm(&form)
+	items := settingItems("hotkey", data)
+	page := app.buildSettingsPage(settingsSnapshot{tab: "hotkey", hotkey: app.hotkeySettings.Snapshot(), palette: settingsPalette()}, items, 800, 600, 1)
+	scroll := page.(woxwidget.Container).Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
+	rows := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex).Children
+	keys := map[string]woxwidget.Key{}
+	for index, definition := range form.definitions {
+		keys[definition.Value.Key] = formFieldRowKey("settings-hotkey", index)
+	}
+	positions := map[woxwidget.Key]int{}
+	byKey := map[woxwidget.Key]woxwidget.Keyed{}
+	for index, row := range rows {
+		if keyed, ok := row.(woxwidget.Keyed); ok {
+			positions[keyed.Key] = index
+			byKey[keyed.Key] = keyed
+		}
+	}
+	navigation := positions["setting-row-NavigationBindings"]
+	refinement := positions[keys["RefinementHotkey"]]
+	for offset, key := range []string{"NavigationUpHotkey", "NavigationDownHotkey", "NavigationLeftHotkey", "NavigationRightHotkey"} {
+		rowKey, found := keys[key]
+		if !found {
+			t.Fatalf("missing custom navigation row %s", key)
+		}
+		pos := positions[rowKey]
+		if pos != navigation+1+offset || pos >= refinement {
+			t.Fatalf("%s position = %d, want %d before refinement %d", key, pos, navigation+1+offset, refinement)
+		}
+		target := byKey[rowKey].Child.(woxwidget.Container)
+		nested := target.Child.(woxwidget.Container)
+		if nested.Padding.Left != 16 {
+			t.Fatalf("%s left indent = %v, want 16", key, nested.Padding.Left)
+		}
 	}
 }
 
@@ -248,9 +298,10 @@ func TestNavigationChoiceDescriptionsAppearOnlyInMenu(t *testing.T) {
 	}
 	widget := app.generalSettings.buildSettingChoicePickerOverlay(&settingChoicePickerSnapshot{item: item}, settingsPalette(), 800, 600, 1)
 	props := widget.(woxwidget.Stateful).Widget.(launcherview.SettingsChoiceProps)
-	for _, choice := range props.Choices[1:] {
-		if choice.Trailing == "" || choice.Trailing != item.choiceDescriptions[choice.Value] {
-			t.Fatalf("menu choice %q description = %q", choice.Label, choice.Trailing)
+	for _, choice := range props.Choices {
+		want := item.choiceDescriptions[choice.Value]
+		if choice.Trailing != want {
+			t.Fatalf("menu choice %q description = %q, want %q", choice.Label, choice.Trailing, want)
 		}
 	}
 }

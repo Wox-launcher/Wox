@@ -2046,7 +2046,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if hotkeyMatches(primaryHotkey("p"), event) && a.chat.onChatPreviewKey(event) {
 		return true
 	}
-	if hotkeyMatches(primaryHotkey("p"), event) && !event.Repeat && a.toggleSelectedPreview() {
+	if hotkeyMatches(a.previewToggleHotkey(), event) && !event.Repeat && a.toggleSelectedPreview() {
 		return true
 	}
 	if a.conflicts.onTriggerConflictPreviewKey(event) {
@@ -2066,7 +2066,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	}
 	if !a.actions.actionPanel {
 		// Navigation bindings select results directly, so Up cannot recall query history.
-		switch navigationDirection(a.generalSettings.Data().NavigationBindings, event) {
+		switch navigationDirection(navigationBindingConfigFromSettings(a.generalSettings.Data()), event) {
 		case woxui.KeyArrowUp:
 			a.moveSelection(-a.resultList.resultNavigationColumns())
 			return true
