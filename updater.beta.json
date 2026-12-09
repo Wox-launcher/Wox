@@ -1,10 +1,13 @@
 {
   "Version": "2.5.2-beta.2",
   "MacArm64DownloadUrl": "https://github.com/Wox-launcher/Wox/releases/download/v2.5.2-beta.2/wox-mac-arm64.dmg",
-  "MacArm64Checksum": "",
+  "MacArm64Checksum": "64338937dc800d76f31c401bd7819b09",
   "WindowsDownloadUrl": "https://github.com/Wox-launcher/Wox/releases/download/v2.5.2-beta.2/wox-windows-amd64.exe",
-  "WindowsChecksum": "",
+  "WindowsChecksum": "2672d466dd538aacba114d896829d397",
   "LinuxDownloadUrl": "https://github.com/Wox-launcher/Wox/releases/download/v2.5.2-beta.2/wox-linux-amd64",
-  "LinuxChecksum": "",
-  "ReleaseNotes": ""
+  "LinuxChecksum": "4128bd6d06fa1f4b2c74b864bbe1a2d3",
+  "ReleaseNotes": "\nThis beta fixes a crash on macOS when running sandboxed plugins.\n\n![Wox v2.5.2-beta.2 macOS Stability cover](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.2-beta.2-macos-fix.png)\n\n- Fix\n  - [`macOS`] Fix Wox crashing when running sandboxed plugins on macOS.",
+  "MacAmd64DownloadUrl": "https://github.com/Wox-launcher/Wox/releases/download/v2.5.2-beta.2/wox-mac-amd64.dmg",
+  "MacAmd64Checksum": "14e0fee04f7af0445dce1402b4b5b442",
+  "ReleaseNotes.zh_CN": "\n此测试版修复了在 macOS 上运行沙盒插件时导致应用崩溃的问题。\n\n![Wox v2.5.2-beta.2 macOS Stability cover](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.2-beta.2-macos-fix.png)\n\n- Fix\n  - [`macOS`] 修复在 macOS 上运行沙盒插件时 Wox 崩溃的问题。"
 }
