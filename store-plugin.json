@@ -2714,5 +2714,44 @@
         "plugin_description": "Busca proyectos, tareas, bandeja de no leídas/handoff, automatizaciones programadas y hosts remotos de ZCode App"
       }
     }
+  },
+  {
+    "Id": "4d8b0a4e-1fd5-4d96-9c51-6d64793683fa",
+    "Name": "i18n:plugin_notes_plugin_name",
+    "Author": "Wox Launcher",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "wasm",
+    "Description": "i18n:plugin_notes_plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Note/main/images/app.svg",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.Note",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Note/releases/latest/download/wox.plugin.note.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Note/main/images/screenshot.jpg"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-09 18:13:15",
+    "DateUpdated": "2026-12-09 10:09:28",
+    "Permissions": {
+      "Capabilities": [
+        "window",
+        "clipboard_write",
+        "open_url"
+      ]
+    },
+    "I18n": {
+      "en_US": {
+        "plugin_notes_plugin_name": "Notes",
+        "plugin_notes_plugin_description": "Fast floating notes with rich text and Cloud Sync"
+      },
+      "zh_CN": {
+        "plugin_notes_plugin_name": "笔记",
+        "plugin_notes_plugin_description": "支持富文本和云同步的轻量浮动笔记"
+      }
+    }
   }
 ]
