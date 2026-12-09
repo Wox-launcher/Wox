@@ -460,6 +460,12 @@ jobs:
           path: ./wox.core/resource/others/file_index_service/wox-file-index-service.exe
           retention-days: 1
 
+      - name: Wait for unsigned file index service artifact
+        if: ${{ inputs.require_windows_signpath }}
+        uses: ./.github/actions/wait-for-artifact
+        with:
+          artifact-id: ${{ steps.upload-unsigned-file-index-service.outputs.artifact-id }}
+
       - name: Sign file index service with SignPath
         if: ${{ inputs.require_windows_signpath }}
         uses: signpath/github-action-submit-signing-request@v2
@@ -487,6 +493,12 @@ jobs:
           name: unsigned-wox-window-hook-helper32.exe
           path: ./wox.core/resource/others/window_hook/wox-window-hook-helper32.exe
           retention-days: 1
+
+      - name: Wait for unsigned window hook helper artifact
+        if: ${{ inputs.require_windows_signpath }}
+        uses: ./.github/actions/wait-for-artifact
+        with:
+          artifact-id: ${{ steps.upload-unsigned-window-hook-helper.outputs.artifact-id }}
 
       - name: Sign window hook helper with SignPath
         if: ${{ inputs.require_windows_signpath }}
@@ -517,6 +529,12 @@ jobs:
           name: unsigned-wox-windows-amd64.exe
           path: ./release/wox-windows-amd64.exe
           retention-days: 1
+
+      - name: Wait for unsigned artifact (Windows)
+        if: ${{ inputs.require_windows_signpath }}
+        uses: ./.github/actions/wait-for-artifact
+        with:
+          artifact-id: ${{ steps.upload-unsigned-artifact.outputs.artifact-id }}
 
       - name: Sign with SignPath (Windows)
         if: ${{ inputs.require_windows_signpath }}
