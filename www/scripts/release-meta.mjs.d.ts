@@ -13,6 +13,7 @@ export interface WoxRelease {
   dateMonthZh: string;
   highlight: string;
   body?: string;
+  rawBody?: string;
   githubReleaseUrl?: string;
   changelogUrl?: string;
 }
@@ -32,9 +33,9 @@ export function formatDateParts(isoDate: string): Pick<
   | "dateMonthZh"
 >;
 export function publicReleaseMeta(release: WoxRelease): WoxRelease;
-export function parseChangelog(markdown?: string): WoxRelease[];
+export function parseChangelog(markdown?: string, options?: { includePrereleases?: boolean }): WoxRelease[];
 export function getStableReleases(): WoxRelease[];
-export function getChineseReleases(): WoxRelease[];
+export function getChineseReleases(options?: { includePrereleases?: boolean }): WoxRelease[];
 export function getLatestRelease(): WoxRelease;
 export function assertReadmeLatest(latest?: WoxRelease): void;
 export function generateChangelogPages(): void;
