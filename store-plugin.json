@@ -191,13 +191,13 @@
     "Id": "6f920562-1570-4e63-991b-0b39e7d4a2e9",
     "Name": "每日60秒新闻",
     "Author": "qianlifeng",
-    "Version": "1.0.2",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "script",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "基于 https://60s.viki.moe/v2/60s 的每日新闻展示",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.60s/refs/heads/main/icon.jpeg",
-    "Website": "https://gist.github.com/qianlifeng/419f2198519caeb8fd0b06b76c6bbc9c",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/419f2198519caeb8fd0b06b76c6bbc9c/raw/Wox.Plugin.Script.60s.py",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.60s",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.60s/releases/latest/download/wox.plugin.60s.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/26f4c4de-f8fa-49af-8a3e-75ca99ef9a6d"
     ],
@@ -207,20 +207,20 @@
       "Linux"
     ],
     "DateCreated": "2025-08-25 21:15:00",
-    "DateUpdated": "2026-08-27 15:39:10",
+    "DateUpdated": "2026-12-09 13:51:08",
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["60s.viki.moe"],"Capabilities":["open_url","clipboard_write"]}},
   {
     "Id": "25cb95b8-af4c-4ccb-82d6-38843a9999c1",
     "Name": "UUID Generator",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "script",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Generate various types of UUIDs",
     "IconEmoji": "🆔",
-    "Website": "https://gist.githubusercontent.com/qianlifeng/82a2f748177ce47a900b4c4da3abfd28",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/82a2f748177ce47a900b4c4da3abfd28/raw/Wox.Plugin.Script.UUID",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.UUID",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.UUID/releases/latest/download/wox.plugin.uuid.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/4a93ab0f-9496-4b5d-94a8-d8c2b6fb129a"
     ],
@@ -230,9 +230,9 @@
       "Linux"
     ],
     "DateCreated": "2025-11-15 23:15:00",
-    "DateUpdated": "2025-11-15 23:15:00",
+    "DateUpdated": "2026-12-09 13:49:34",
     "StarCount": 0
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write"]}},
   {
     "Id": "36fa2371-144c-4f53-98bb-874f77b21849",
     "Name": "Mole",
@@ -1038,13 +1038,13 @@
     "Id": "c3e8a1d4-7b2f-4f19-9e6a-2d5c8b1a4f70",
     "Name": "Timestamp",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "script",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Convert between Unix timestamps and datetime strings",
     "IconEmoji": "🕗",
-    "Website": "https://gist.github.com/qianlifeng/31363d95905325e9969d93d999e94b07",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/31363d95905325e9969d93d999e94b07/raw/Wox.Plugin.Script.Timestamp.py",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.Timestamp",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Timestamp/releases/latest/download/wox.plugin.timestamp.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/9fa4ac8e-271b-4893-b213-79e88a66fe02",
       "https://gist.github.com/user-attachments/assets/a3a38b13-95d5-474a-8068-b90903c910b6"
@@ -1055,9 +1055,9 @@
       "Linux"
     ],
     "DateCreated": "2026-08-31 18:54:00",
-    "DateUpdated": "2026-08-31 18:54:00",
+    "DateUpdated": "2026-12-09 13:49:43",
     "StarCount": 0
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write"]}},
   {
     "Id": "c3e8a7d2-4b1f-4e6a-9d2c-8f5a1b0e7c34",
     "Name": "i18n:plugin_name",
@@ -1127,13 +1127,13 @@
     "Id": "a7c3e9f2-4b81-4d6e-9f1a-2c8d5e0b7a13",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "script",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://news.ycombinator.com/y18.svg",
-    "Website": "https://gist.github.com/qianlifeng/5505503cf2ab741e2073e8bc120fba77",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/5505503cf2ab741e2073e8bc120fba77/raw/Wox.Plugin.Script.HackerNews.py",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.HackerNews",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.HackerNews/releases/latest/download/wox.plugin.hackernews.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/6c4743e5-de71-42aa-9ff8-2916de349a03"
     ],
@@ -1143,7 +1143,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-01 23:37:00",
-    "DateUpdated": "2026-09-01 23:37:00",
+    "DateUpdated": "2026-12-09 13:50:12",
     "I18n": {
       "en_US": {
         "plugin_name": "Hacker News",
@@ -1155,7 +1155,7 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["hnrss.org","hn.algolia.com"],"Capabilities":["open_url","clipboard_write"]}},
   {
     "Id": "e6c4a8b1-2f7d-4c19-9a5e-8d3b1f0e6a24",
     "Name": "i18n:plugin_name",
@@ -1226,13 +1226,13 @@
     "Id": "a8c4e2b1-6d3f-4a19-9e7c-2b5f0d8a1c63",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "2.2.0",
-    "MinWoxVersion": "2.4.2",
-    "Runtime": "python",
+    "Version": "3.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/ef2e0790-64cc-4d99-9717-3c9e2caace09",
-    "Website": "https://gist.github.com/qianlifeng/ab5524eecdf36a9484265cd94b22f359",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/ab5524eecdf36a9484265cd94b22f359/raw/Wox.Plugin.GifSearch.py",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.GifSearch",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.GifSearch/releases/latest/download/wox.plugin.gifsearch.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/6e87dcdd-2a92-4337-9175-61836741dd8b"
     ],
@@ -1242,7 +1242,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-02 23:40:00",
-    "DateUpdated": "2026-09-02 23:40:00",
+    "DateUpdated": "2026-12-09 13:50:50",
     "I18n": {
       "en_US": {
         "plugin_name": "Gif Search",
@@ -1254,7 +1254,7 @@
       }
     },
     "StarCount": 1
-  },
+  ,"Permissions":{"Network":["api.giphy.com","*.giphy.com","api.thefinergifs.club","media.thefinergifs.club"],"Capabilities":["clipboard_write"]}},
   {
     "Id": "9d7b4e96-a81d-44a3-a75a-bc828cf5668e",
     "Name": "i18n:plugin_name",
@@ -1475,13 +1475,13 @@
     "Id": "cd22fbe8-af21-47c9-8ead-9484ad5abc2b",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.4.2",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/49bfac6b-183c-41b3-8ecc-9b2fee7fd733",
-    "Website": "https://gist.github.com/qianlifeng/8299ba9cd0478ef75a22537b9ffd5353",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/8299ba9cd0478ef75a22537b9ffd5353/raw/Wox.Plugin.RandomDataGenerator.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.RandomDataGenerator",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.RandomDataGenerator/releases/latest/download/wox.plugin.randomdatagenerator.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/aa754948-0830-49ce-bb93-e14912ca70e4"
     ],
@@ -1491,7 +1491,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-20 22:27:17",
-    "DateUpdated": "2026-09-20 22:27:17",
+    "DateUpdated": "2026-12-09 13:50:04",
     "I18n": {
       "en_US": {
         "plugin_name": "Random Data Generator",
@@ -1503,18 +1503,18 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write","plugin_tools"]}},
   {
     "Id": "a0d52aa9-0401-492a-aeda-7a64e16ac2e9",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.1.0",
-    "MinWoxVersion": "2.4.2",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/1cf1ba98-0092-4f20-8b40-2e10296060ab",
-    "Website": "https://gist.github.com/qianlifeng/04a9609de66eaa582a473f5852450ede",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/04a9609de66eaa582a473f5852450ede/raw/Wox.Plugin.YouTube.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.YouTube",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.YouTube/releases/latest/download/wox.plugin.youtube.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/7502acdc-1ea5-4ef6-a3fb-31875353dabe"
     ],
@@ -1524,7 +1524,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-21 10:44:52",
-    "DateUpdated": "2026-09-21 10:44:52",
+    "DateUpdated": "2026-12-09 13:50:22",
     "I18n": {
       "en_US": {
         "plugin_name": "YouTube",
@@ -1536,7 +1536,7 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["www.googleapis.com"],"Capabilities":["open_url","clipboard_write","plugin_tools"]}},
   {
     "Id": "074ff6c9-50d1-4c26-9583-c6e48b3c48f2",
     "Name": "i18n:plugin_name",
@@ -1601,13 +1601,13 @@
     "Id": "7c1a0e4e-6b2d-4f5a-9c31-2a8e5d0b7f14",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.4.2",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/e60a71a3-cf9b-4683-94fd-e22d52258711",
-    "Website": "https://gist.github.com/qianlifeng/25d66a91de168cb7e210f2cf756960c2",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/25d66a91de168cb7e210f2cf756960c2/raw/Wox.Plugin.Weather.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.Weather",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Weather/releases/latest/download/wox.plugin.weather.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/b6fe32c4-3000-4398-89c2-8b2264445bda"
     ],
@@ -1617,7 +1617,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-24 09:59:55",
-    "DateUpdated": "2026-09-24 09:59:55",
+    "DateUpdated": "2026-12-09 13:50:31",
     "I18n": {
       "en_US": {
         "plugin_name": "Weather",
@@ -1629,18 +1629,18 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["wttr.in"],"Capabilities":["open_url","clipboard_write","plugin_tools"]}},
   {
     "Id": "32457cd4-8e0d-4826-a9f6-1656d7197202",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.4.5",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/25301f4a-e242-42e0-9dc0-67db5ba42844",
-    "Website": "https://gist.github.com/qianlifeng/bf1b14e74b6cbecd6fcc8fc6ede94f7f",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/bf1b14e74b6cbecd6fcc8fc6ede94f7f/raw/Wox.Plugin.WordCount.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.WordCount",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.WordCount/releases/latest/download/wox.plugin.wordcount.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/ab077fd2-f412-43ec-bbbe-8e85d701750b"
     ],
@@ -1650,7 +1650,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-24 11:12:59",
-    "DateUpdated": "2026-09-24 11:12:59",
+    "DateUpdated": "2026-12-09 13:49:52",
     "I18n": {
       "en_US": {
         "plugin_name": "Word Count",
@@ -1662,7 +1662,7 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write","plugin_tools"]}},
   {
     "Id": "c3a91e47-8d2b-4f65-a1c0-6e9b4d7f2a18",
     "Name": "i18n:plugin_name",
@@ -1699,13 +1699,13 @@
     "Id": "9d778a44-0185-4cd5-81eb-b7b019fd7c3f",
     "Name": "IMDB",
     "Author": "qianlifeng",
-    "Version": "1.2.0",
-    "MinWoxVersion": "2.4.5",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Search TMDB movies and TV, with posters and ratings",
     "IconUrl": "https://gist.github.com/user-attachments/assets/f8f74160-0bcf-4e73-9615-221bbb0dd861",
-    "Website": "https://gist.github.com/qianlifeng/dc6511115bdde92b3976369c4b675ebe",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/dc6511115bdde92b3976369c4b675ebe/raw/Wox.Plugin.IMDB.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.IMDB",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.IMDB/releases/latest/download/wox.plugin.imdb.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/7ff063ae-da80-4c8d-8c45-5e48305fe2d1"
     ],
@@ -1715,9 +1715,9 @@
       "Linux"
     ],
     "DateCreated": "2026-09-30 20:31:39",
-    "DateUpdated": "2026-09-30 20:31:39",
+    "DateUpdated": "2026-12-09 13:50:41",
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["api.themoviedb.org","image.tmdb.org"],"Capabilities":["open_url","clipboard_write","plugin_tools"]}},
   {
     "Id": "c4a8e2b7-1d63-4f90-8a55-6e0b9d3c7f21",
     "Name": "i18n:plugin_name",
