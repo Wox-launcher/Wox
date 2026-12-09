@@ -34,7 +34,6 @@ Common built-in keywords:
 | --- | --- |
 | `f` | File search |
 | `cb` | Clipboard history |
-| `note` | Notes |
 | `screenshot` | Screenshot |
 | `jump` | Quick Jump |
 | `emoji` | Emoji search |
