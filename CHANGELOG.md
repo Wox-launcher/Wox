@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.5.2-beta.2 - 2026-12-09
+
+This beta fixes a crash on macOS when running sandboxed plugins.
+
+![Wox v2.5.2-beta.2 macOS Stability cover](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.2-beta.2-macos-fix.png)
+
+- Fix
+  - [`macOS`] Fix Wox crashing when running sandboxed plugins on macOS.
+
 ## v2.5.2-beta.1 - 2026-12-09
 
 Wox now supports sandboxed plugins, so you can review what a plugin needs to access before you install it. You can also save useful results to the launcher homepage and see which plugins are using memory or CPU.

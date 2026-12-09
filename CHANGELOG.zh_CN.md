@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.5.2-beta.2 - 2026-12-09
+
+此测试版修复了在 macOS 上运行沙盒插件时导致应用崩溃的问题。
+
+![Wox v2.5.2-beta.2 macOS Stability cover](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.2-beta.2-macos-fix.png)
+
+- Fix
+  - [`macOS`] 修复在 macOS 上运行沙盒插件时 Wox 崩溃的问题。
+
 ## v2.5.2-beta.1 - 2026-12-09
 
 Wox 现在支持沙盒插件，安装前可以查看插件需要访问哪些内容。你还可以把常用结果保存到启动器首页，并查看各个插件占用的内存和 CPU。
