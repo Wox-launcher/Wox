@@ -11,6 +11,7 @@ Wox 现在支持沙盒插件，安装前可以查看插件需要访问哪些内�
   - [`Plugin Processes`] 现有的 Node.js 和 Python 插件现在支持按需启动，空闲一段时间后会自动退出。在单个插件的设置中开启 **后台运行**，即可让它持续运行。在 **插件进程** 中可以查看正在运行的插件及其内存和 CPU 占用，并单独停止或重启插件。
   - [`Homepage`] 通过 **添加到首页** 保存支持的结果，与常用项目一起显示。清空搜索框即可打开这些项目，支持实时刷新的结果会自动更新。
   - [`Action Panel`] 可以直接在其他插件的相关结果上使用已安装插件提供的操作。例如，在文件结果上运行已保存的 Shell 命令。
+  - [`Holiday Decorations`] 节日期间在启动器窗口上沿显示对应的节日装饰，冬季提供包含飘雪与冰柱的「冬日飘雪」效果。该功能默认开启，可在 **设置 > 界面 > 节日装饰** 中关闭。
 
 - Improve
   - [`Launcher`] 自定义结果和操作的导航键，也可以更改或清除显示和隐藏预览面板的快捷键。 [#4804](https://github.com/Wox-launcher/Wox/issues/4804)
@@ -23,7 +24,6 @@ Wox 现在支持沙盒插件，安装前可以查看插件需要访问哪些内�
   - [`Notes`] 笔记改为独立插件。Wox 会保留已有的笔记附件，供独立插件继续使用。
   - [`Performance`] 降低 macOS 上截图、处理剪贴板图片和识别文字时的内存占用。
   - [`Hotkey`] 在 KDE Wayland 上可单独长按 Delete 触发快捷键，短按仍可正常删除。
-  - [`Appearance`] 可在设置中开启或关闭启动器的节日装饰。冬季装饰包含飘雪和逐渐生长的冰柱。
 
 - Fix
   - [`File Search`] 在 Windows 上正确显示常见文件类型的图标，保留文件自带的图标，并在快速索引无法读取文件变更时自动重建。 [#4766](https://github.com/Wox-launcher/Wox/pull/4766) [#4803](https://github.com/Wox-launcher/Wox/pull/4803) [#4802](https://github.com/Wox-launcher/Wox/pull/4802) [@THUzxj](https://github.com/THUzxj) [@qianlifeng](https://github.com/qianlifeng) [@yiumanlenong](https://github.com/yiumanlenong)

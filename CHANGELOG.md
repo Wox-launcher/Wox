@@ -11,6 +11,7 @@ Wox now supports sandboxed plugins, so you can review what a plugin needs to acc
   - [`Plugin Processes`] Existing Node.js and Python plugins can now start on demand and stop when idle. Turn on **Background running** in a plugin’s settings to keep it running. In **Plugin Processes**, see which plugins are running, check their memory and CPU use, and stop or restart them individually.
   - [`Homepage`] Use **Add to homepage** to keep supported results alongside frequently used items. Open them from the empty search box, and see updated information for results that support live refresh.
   - [`Action Panel`] Use actions from installed plugins directly on matching results from other plugins. For example, run a saved Shell command from a file result.
+  - [`Holiday Decorations`] Show seasonal decorations along the top of the launcher during holidays, starting with Winter Snowfall featuring falling snow and growing icicles. Enabled by default; you can turn it off in **Settings > UI > Holiday decorations**.
 
 - Improve
   - [`Launcher`] Choose your own keys for navigating results and actions, and customize or clear the shortcut that shows and hides the preview pane. [#4804](https://github.com/Wox-launcher/Wox/issues/4804)
@@ -23,7 +24,6 @@ Wox now supports sandboxed plugins, so you can review what a plugin needs to acc
   - [`Notes`] Notes moves to a separate plugin. Wox carries over existing note attachments for use with it.
   - [`Performance`] Reduce memory use during screenshot capture, clipboard image handling, and text recognition on macOS.
   - [`Hotkey`] Use a standalone Delete hold shortcut on KDE Wayland while keeping a normal tap for Delete.
-  - [`Appearance`] Turn seasonal launcher decorations on or off in Settings. The winter decoration now includes falling snow and growing icicles.
 
 - Fix
   - [`File Search`] Show the correct Windows icons for common file types, preserve icons embedded in individual files, and rebuild the Windows fast index if it can no longer read file changes. [#4766](https://github.com/Wox-launcher/Wox/pull/4766) [#4803](https://github.com/Wox-launcher/Wox/pull/4803) [#4802](https://github.com/Wox-launcher/Wox/pull/4802) [@THUzxj](https://github.com/THUzxj) [@qianlifeng](https://github.com/qianlifeng) [@yiumanlenong](https://github.com/yiumanlenong)
