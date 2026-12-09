@@ -191,7 +191,7 @@
     "Id": "6f920562-1570-4e63-991b-0b39e7d4a2e9",
     "Name": "每日60秒新闻",
     "Author": "qianlifeng",
-    "Version": "2.0.0",
+    "Version": "2.0.1",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "基于 https://60s.viki.moe/v2/60s 的每日新闻展示",
@@ -207,9 +207,9 @@
       "Linux"
     ],
     "DateCreated": "2025-08-25 21:15:00",
-    "DateUpdated": "2026-12-09 13:51:08",
+    "DateUpdated": "2026-12-09 14:48:48",
     "StarCount": 0
-  ,"Permissions":{"Network":["60s.viki.moe"],"Capabilities":["open_url","clipboard_write"]}},
+  ,"Permissions":{"Network":["60s.viki.moe","60s.b23.run"],"Capabilities":["open_url","clipboard_write"]}},
   {
     "Id": "25cb95b8-af4c-4ccb-82d6-38843a9999c1",
     "Name": "UUID Generator",
