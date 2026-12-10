@@ -49,6 +49,15 @@ func (a *App) previewToggleHotkey() string {
 	return primaryHotkey("p")
 }
 
+// clearQueryHotkey returns the configured clear-query shortcut, or empty when unset or cleared.
+// Unlike the other in-app shortcuts it has no default chord, so empty always means disabled.
+func (a *App) clearQueryHotkey() string {
+	if a != nil && a.generalSettings != nil {
+		return strings.TrimSpace(a.generalSettings.Data().ClearQueryHotkey)
+	}
+	return ""
+}
+
 func normalizeToolbarHotkey(hotkey string) string {
 	return strings.ToLower(strings.ReplaceAll(hotkey, " ", ""))
 }

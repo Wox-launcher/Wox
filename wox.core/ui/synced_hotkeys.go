@@ -39,6 +39,8 @@ func updateLocalHotkeySetting(ctx context.Context, settings *setting.WoxSetting,
 		saveErr = settings.ActionPanelHotkey.Set(value)
 	case "PreviewToggleHotkey":
 		saveErr = settings.PreviewToggleHotkey.Set(value)
+	case "ClearQueryHotkey":
+		saveErr = settings.ClearQueryHotkey.Set(value)
 	case "NavigationUpHotkey":
 		saveErr = settings.NavigationUpHotkey.Set(value)
 	case "NavigationDownHotkey":
@@ -102,6 +104,8 @@ func (m *Manager) ApplySyncedHotkeySetting(ctx context.Context, key string, valu
 		return settings.RefinementHotkey.SetLocal(value.(string))
 	case "PreviewToggleHotkey":
 		return settings.PreviewToggleHotkey.SetLocal(value.(string))
+	case "ClearQueryHotkey":
+		return settings.ClearQueryHotkey.SetLocal(value.(string))
 	case "NavigationUpHotkey":
 		return settings.NavigationUpHotkey.SetLocal(value.(string))
 	case "NavigationDownHotkey":

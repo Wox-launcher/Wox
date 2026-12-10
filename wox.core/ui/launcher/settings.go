@@ -51,6 +51,7 @@ type settingsData struct {
 	RefinementHotkey                   string
 	ActionPanelHotkey                  string
 	PreviewToggleHotkey                string
+	ClearQueryHotkey                   string
 	NavigationBindings                 setting.NavigationBindingMode
 	NavigationUpHotkey                 string
 	NavigationDownHotkey               string
@@ -677,6 +678,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		RefinementHotkey:                   loaded.RefinementHotkey,
 		ActionPanelHotkey:                  loaded.ActionPanelHotkey,
 		PreviewToggleHotkey:                loaded.PreviewToggleHotkey,
+		ClearQueryHotkey:                   loaded.ClearQueryHotkey,
 		NavigationBindings:                 loaded.NavigationBindings,
 		NavigationUpHotkey:                 loaded.NavigationUpHotkey,
 		NavigationDownHotkey:               loaded.NavigationDownHotkey,

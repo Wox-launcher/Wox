@@ -2119,6 +2119,18 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if a.actions.onResultActionHotkey(event) {
 		return true
 	}
+	if hotkeyMatches(a.clearQueryHotkey(), event) && a.isPrimary && !a.show.HideQueryBox {
+		if !event.Repeat {
+			previousText := a.querySession.editor.State().Text
+			if a.clearQuery() {
+				if err := a.sendCurrentQuery(); err != nil {
+					util.GetLogger().Warn(a.lifecycleCtx, "send query after clearing query failed: "+diagnostic.ErrorKind(err))
+				}
+				a.resizeLauncherForQueryLineChange(previousText)
+			}
+		}
+		return true
+	}
 	if a.resultList.layout.GridLayout != nil {
 		switch event.Key {
 		case woxui.KeyArrowLeft:
@@ -2247,6 +2259,19 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	default:
 		return false
 	}
+}
+
+// clearQuery empties the whole query (text, hint, scope, refinements and context) as one
+// undoable step, returning the launcher to its empty-query start page. It reports whether
+// anything was cleared so an already-empty query is not resent on every key repeat.
+func (a *App) clearQuery() bool {
+	query := a.querySession.query
+	editorEmpty := a.querySession.editor == nil || a.querySession.editor.State().Text == ""
+	if editorEmpty && query.QueryText == "" && query.QueryHint == nil && len(query.QueryScope.Plugins) == 0 && len(query.QueryRefinements) == 0 {
+		return false
+	}
+	a.setQuery(newInputQuery(""))
+	return true
 }
 
 // clearQueryScopeLocked exits plugin-scoped query mode on the primary launcher.

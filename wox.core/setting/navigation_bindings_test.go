@@ -37,6 +37,34 @@ func TestNavigationBindingsDefaultAndSync(t *testing.T) {
 	}
 }
 
+func TestClearQueryHotkeyDefaultsEmptyAndSyncs(t *testing.T) {
+	db := openSettingSyncDB(t)
+	settings := NewWoxSetting(NewWoxSettingStore(db))
+	if got := settings.ClearQueryHotkey.Get(); got != "" {
+		t.Fatalf("clear query default = %q, want empty (opt-in)", got)
+	}
+	if err := settings.ClearQueryHotkey.Set("ctrl+shift+l"); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewWoxSetting(NewWoxSettingStore(db)).ClearQueryHotkey.Get(); got != "ctrl+shift+l" {
+		t.Fatalf("reloaded clear query hotkey = %q, want ctrl+shift+l", got)
+	}
+	if cloudsync.SharedHotkeyKey("ClearQueryHotkey") == "" {
+		t.Fatal("clear query hotkey should have a shared sync key")
+	}
+	oplogs, err := settings.SharedHotkeyOplogs(123)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, oplog := range oplogs {
+		found = found || oplog.Key == cloudsync.SharedHotkeyKey("ClearQueryHotkey")
+	}
+	if !found {
+		t.Fatal("SharedHotkeyOplogs missing ClearQueryHotkey")
+	}
+}
+
 func TestPreviewToggleAndCustomNavigationHotkeys(t *testing.T) {
 	db := openSettingSyncDB(t)
 	settings := NewWoxSetting(NewWoxSettingStore(db))

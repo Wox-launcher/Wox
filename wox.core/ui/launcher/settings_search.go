@@ -41,6 +41,7 @@ var builtInSettingSearchAliases = map[string][]string{
 	"MainHotkey":                {"shortcut", "main hotkey"},
 	"RefinementHotkey":          {"filter", "refinement", "shortcut"},
 	"PreviewToggleHotkey":       {"preview", "toggle preview", "shortcut"},
+	"ClearQueryHotkey":          {"clear", "clear query", "prompt", "shortcut"},
 	"ActionPanelHotkey":         {"action hotkey", "more actions", "action panel"},
 	"NavigationBindings":        {"navigation", "emacs", "vim", "custom"},
 	"NavigationUpHotkey":        {"navigation", "up", "previous", "shortcut"},

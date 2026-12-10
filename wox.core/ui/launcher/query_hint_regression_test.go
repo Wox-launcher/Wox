@@ -6,6 +6,7 @@ import (
 	"testing"
 	"wox/common"
 	"wox/plugin"
+	"wox/setting"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -188,6 +189,54 @@ func TestClearQueryScopeIsUndoable(t *testing.T) {
 	}
 	if len(a.querySession.query.QueryScope.Plugins) != 1 || a.querySession.query.QueryScope.Plugins[0].PluginID != "explorer" {
 		t.Fatalf("undone scope = %+v", a.querySession.query.QueryScope)
+	}
+}
+
+// The configured clear-query shortcut empties text, hint, scope and refinements as one
+// undoable step; with no shortcut recorded the same key leaves the query untouched.
+func TestClearQueryHotkeyClearsFullQueryUndoably(t *testing.T) {
+	services := &sendQueryRecorderServices{}
+	app := newSendQueryTestApp(services, newInputQuery("files"), showAppParams{StartPage: setting.StartPageHomepage})
+	app.isPrimary = true
+	app.querySession.query.QueryScope = queryScope{Plugins: []queryScopePlugin{{PluginID: "explorer"}}}
+	app.querySession.query.QueryRefinements = map[string]string{"sort": "name"}
+	app.querySession.query.QueryHint = &common.QueryHint{Elements: []common.QueryElement{{Kind: common.QueryElementText, Text: "files"}}}
+	clearEvent := woxui.KeyEvent{Key: "l", Modifiers: woxui.KeyModifierControl | woxui.KeyModifierShift, Down: true}
+
+	app.generalSettings.ApplyData(settingsData{})
+	if got := app.clearQueryHotkey(); got != "" {
+		t.Fatalf("unset clear query hotkey = %q, want empty (disabled)", got)
+	}
+	_ = app.onKey(clearEvent)
+	if app.querySession.query.QueryText != "files" || app.querySession.editor.State().Text != "files" {
+		t.Fatalf("unconfigured clear hotkey changed the query: %+v", app.querySession.query)
+	}
+
+	app.generalSettings.ApplyData(settingsData{ClearQueryHotkey: "ctrl+shift+l"})
+	if !app.onKey(clearEvent) {
+		t.Fatal("configured clear hotkey was not handled")
+	}
+	if app.querySession.query.QueryText != "" || app.querySession.editor.State().Text != "" ||
+		app.querySession.query.QueryHint != nil || len(app.querySession.query.QueryScope.Plugins) != 0 ||
+		len(app.querySession.query.QueryRefinements) != 0 {
+		t.Fatalf("clear hotkey left query state behind: %+v", app.querySession.query)
+	}
+	if !waitForHomepageCalled(t, services) {
+		t.Fatal("clearing the query did not request the empty-query homepage")
+	}
+
+	// A second press on the already-empty query is consumed but does not start a new generation.
+	clearedQueryID := app.querySession.query.QueryID
+	if !app.onKey(clearEvent) || app.querySession.query.QueryID != clearedQueryID {
+		t.Fatalf("second clear press regenerated the empty query: %q != %q", app.querySession.query.QueryID, clearedQueryID)
+	}
+
+	if !app.querySession.onQueryHintKey(woxui.KeyEvent{Key: woxui.Key("z"), Modifiers: queryPrimaryModifier(), Down: true}) {
+		t.Fatal("undo did not handle the cleared query")
+	}
+	if app.querySession.query.QueryText != "files" || app.querySession.editor.State().Text != "files" ||
+		len(app.querySession.query.QueryScope.Plugins) != 1 || app.querySession.query.QueryRefinements["sort"] != "name" {
+		t.Fatalf("undo lost the cleared query: %+v", app.querySession.query)
 	}
 }
 

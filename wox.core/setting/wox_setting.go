@@ -27,12 +27,15 @@ func NormalizePluginIdleExitSeconds(seconds int) int {
 }
 
 type WoxSetting struct {
-	EnableAutostart           *PlatformValue[bool]
-	MainHotkey                *PlatformValue[string]
-	SelectionHotkey           *PlatformValue[string]
-	RefinementHotkey          *PlatformValue[string]
-	ActionPanelHotkey         *PlatformValue[string] // Action Hotkey; new default primary+K, existing users keep J via migration.
-	PreviewToggleHotkey       *PlatformValue[string]
+	EnableAutostart     *PlatformValue[bool]
+	MainHotkey          *PlatformValue[string]
+	SelectionHotkey     *PlatformValue[string]
+	RefinementHotkey    *PlatformValue[string]
+	ActionPanelHotkey   *PlatformValue[string] // Action Hotkey; new default primary+K, existing users keep J via migration.
+	PreviewToggleHotkey *PlatformValue[string]
+	// ClearQueryHotkey defaults to empty: every Ctrl/Cmd+letter is already taken
+	// conditionally in the launcher, so clearing stays opt-in until the user records a chord.
+	ClearQueryHotkey          *PlatformValue[string]
 	NavigationBindings        *WoxSettingValue[NavigationBindingMode]
 	NavigationUpHotkey        *PlatformValue[string]
 	NavigationDownHotkey      *PlatformValue[string]
@@ -520,6 +523,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		RefinementHotkey:          NewPlatformValue(store, "RefinementHotkey", "ctrl+f", "command+f", "ctrl+f"),
 		ActionPanelHotkey:         NewPlatformValue(store, "ActionPanelHotkey", DefaultActionPanelHotkeyWindows, DefaultActionPanelHotkeyMac, DefaultActionPanelHotkeyLinux),
 		PreviewToggleHotkey:       NewPlatformValue(store, "PreviewToggleHotkey", "ctrl+p", "command+p", "ctrl+p"),
+		ClearQueryHotkey:          NewPlatformValue(store, "ClearQueryHotkey", "", "", ""),
 		NavigationBindings:        NewWoxSettingValue(store, "NavigationBindings", NavigationBindingModeOff),
 		NavigationUpHotkey:        NewPlatformValue(store, "NavigationUpHotkey", "", "", ""),
 		NavigationDownHotkey:      NewPlatformValue(store, "NavigationDownHotkey", "", "", ""),
