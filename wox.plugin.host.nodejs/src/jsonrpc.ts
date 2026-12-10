@@ -297,7 +297,7 @@ async function initPlugin(ctx: Context, request: PluginJsonRpcRequest, ws: WebSo
   const pluginApi = new PluginAPI(ws, request.PluginId, request.PluginName, plugin.ResultActions)
   plugin.API = pluginApi
   const initParams: PluginInitParams = { API: pluginApi, PluginDirectory: request.Params.PluginDirectory, BackgroundAllowed: request.Params.BackgroundAllowed === "true" }
-  return init(ctx, initParams)
+  return init.call(plugin.Plugin, ctx, initParams)
 }
 
 async function onPluginSettingChange(ctx: Context, request: PluginJsonRpcRequest) {
@@ -496,7 +496,7 @@ async function query(ctx: Context, request: PluginJsonRpcRequest) {
   if (!queryId) plugin.ResultActions.release(sessionId, queryId)
   const callbacks = plugin.ResultActions.begin(sessionId, queryId, request.ManagedQuery === true)
 
-  const rawResponse = await query(ctx, {
+  const rawResponse = await query.call(plugin.Plugin, ctx, {
     Id: queryId,
     SessionId: sessionId,
     Type: request.Params.Type,
