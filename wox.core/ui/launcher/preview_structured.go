@@ -202,6 +202,9 @@ func (a *App) buildHotkeyOverviewPreview(data hotkeyOverviewPreviewData, palette
 		entry(a.refinementHotkey(), a.language.translate("i18n:ui_hotkey_overview_filters"), launcherScope, settingSource, "", true),
 		entry(primaryHotkey("u"), a.language.translate("i18n:ui_hotkey_overview_attention"), launcherScope, builtinSource, "", true),
 	)
+	if hotkey := a.clearQueryHotkey(); hotkey != "" {
+		launcherEntries = append(launcherEntries, entry(hotkey, a.language.translate("i18n:ui_hotkey_overview_clear_query"), launcherScope, settingSource, "", true))
+	}
 	for _, nav := range activeNavigationBindings(navigationBindingConfigFromSettings(settings), runtime.GOOS) {
 		launcherEntries = append(launcherEntries, entry(nav.hotkey, a.language.translate(nav.labelKey), launcherScope, settingSource, "", true))
 	}

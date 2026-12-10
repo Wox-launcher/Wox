@@ -528,6 +528,7 @@ func TestInAppHotkeyConflicts(t *testing.T) {
 		"ui_in_app_hotkey_conflict":     "Already used by {action}",
 		"ui_refinement_hotkey":          "Filters",
 		"ui_preview_toggle_hotkey":      "Toggle Preview",
+		"ui_clear_query_hotkey":         "Clear Query",
 		"ui_action_panel_hotkey":        "Actions",
 		"ui_navigation_bindings":        "Navigation",
 		"ui_navigation_up_hotkey":       "Navigate up",
@@ -539,7 +540,7 @@ func TestInAppHotkeyConflicts(t *testing.T) {
 		"ui_in_app_hotkey_text_editing": "Editing",
 	}}})
 	app.generalSettings.ApplyData(settingsData{
-		MainHotkey: "alt+space", ActionPanelHotkey: "alt+k", RefinementHotkey: "alt+g", PreviewToggleHotkey: primaryHotkey("p"),
+		MainHotkey: "alt+space", ActionPanelHotkey: "alt+k", RefinementHotkey: "alt+g", PreviewToggleHotkey: primaryHotkey("p"), ClearQueryHotkey: "alt+c",
 		NavigationBindings: "emacs", QueryHotkeys: []queryHotkeySetting{{Hotkey: "alt+q"}, {Hotkey: "alt+d", Disabled: true}},
 	})
 	modifier := "alt+"
@@ -558,6 +559,9 @@ func TestInAppHotkeyConflicts(t *testing.T) {
 		{"RefinementHotkey", primaryHotkey("c"), "Already used by Editing"},
 		{"RefinementHotkey", "alt+d", ""},
 		{"RefinementHotkey", "alt+g", ""},
+		{"ClearQueryHotkey", "alt+k", "Already used by Actions"},
+		{"ClearQueryHotkey", "alt+c", ""},
+		{"RefinementHotkey", "alt+c", "Already used by Clear Query"},
 	} {
 		if got := app.hotkeyRecording.inAppHotkeyConflict(tc.key, tc.hotkey); got != tc.want {
 			t.Errorf("%s %s: got %q, want %q", tc.key, tc.hotkey, got, tc.want)

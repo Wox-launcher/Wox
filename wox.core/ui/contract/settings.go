@@ -151,6 +151,7 @@ type GeneralSettings struct {
 	RefinementHotkey                   string
 	ActionPanelHotkey                  string
 	PreviewToggleHotkey                string
+	ClearQueryHotkey                   string
 	NavigationBindings                 setting.NavigationBindingMode
 	NavigationUpHotkey                 string
 	NavigationDownHotkey               string

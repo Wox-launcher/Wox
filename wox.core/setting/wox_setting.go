@@ -33,6 +33,7 @@ type WoxSetting struct {
 	RefinementHotkey          *PlatformValue[string]
 	ActionPanelHotkey         *PlatformValue[string] // Action Hotkey; new default primary+K, existing users keep J via migration.
 	PreviewToggleHotkey       *PlatformValue[string]
+	ClearQueryHotkey          *PlatformValue[string] // Clear Query Hotkey; empty by default (opt-in).
 	NavigationBindings        *WoxSettingValue[NavigationBindingMode]
 	NavigationUpHotkey        *PlatformValue[string]
 	NavigationDownHotkey      *PlatformValue[string]
@@ -520,6 +521,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		RefinementHotkey:          NewPlatformValue(store, "RefinementHotkey", "ctrl+f", "command+f", "ctrl+f"),
 		ActionPanelHotkey:         NewPlatformValue(store, "ActionPanelHotkey", DefaultActionPanelHotkeyWindows, DefaultActionPanelHotkeyMac, DefaultActionPanelHotkeyLinux),
 		PreviewToggleHotkey:       NewPlatformValue(store, "PreviewToggleHotkey", "ctrl+p", "command+p", "ctrl+p"),
+		ClearQueryHotkey:          NewPlatformValue(store, "ClearQueryHotkey", "", "", ""),
 		NavigationBindings:        NewWoxSettingValue(store, "NavigationBindings", NavigationBindingModeOff),
 		NavigationUpHotkey:        NewPlatformValue(store, "NavigationUpHotkey", "", "", ""),
 		NavigationDownHotkey:      NewPlatformValue(store, "NavigationDownHotkey", "", "", ""),
