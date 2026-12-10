@@ -27,15 +27,13 @@ func NormalizePluginIdleExitSeconds(seconds int) int {
 }
 
 type WoxSetting struct {
-	EnableAutostart     *PlatformValue[bool]
-	MainHotkey          *PlatformValue[string]
-	SelectionHotkey     *PlatformValue[string]
-	RefinementHotkey    *PlatformValue[string]
-	ActionPanelHotkey   *PlatformValue[string] // Action Hotkey; new default primary+K, existing users keep J via migration.
-	PreviewToggleHotkey *PlatformValue[string]
-	// ClearQueryHotkey defaults to empty: every Ctrl/Cmd+letter is already taken
-	// conditionally in the launcher, so clearing stays opt-in until the user records a chord.
-	ClearQueryHotkey          *PlatformValue[string]
+	EnableAutostart           *PlatformValue[bool]
+	MainHotkey                *PlatformValue[string]
+	SelectionHotkey           *PlatformValue[string]
+	RefinementHotkey          *PlatformValue[string]
+	ActionPanelHotkey         *PlatformValue[string] // Action Hotkey; new default primary+K, existing users keep J via migration.
+	PreviewToggleHotkey       *PlatformValue[string]
+	ClearQueryHotkey          *PlatformValue[string] // Clear Query Hotkey; empty by default (opt-in).
 	NavigationBindings        *WoxSettingValue[NavigationBindingMode]
 	NavigationUpHotkey        *PlatformValue[string]
 	NavigationDownHotkey      *PlatformValue[string]
