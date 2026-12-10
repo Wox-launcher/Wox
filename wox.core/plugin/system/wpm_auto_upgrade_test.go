@@ -46,7 +46,7 @@ func TestWPMAutoUpgradeCandidatesFilterToEnabledWasm(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
-	mkInst := func(id, version string, runtime plugin.Runtime, disabled, sys, dev bool) *plugin.Instance {
+	mkInst := func(id, version string, runtime plugin.Runtime, disabled, sys bool) *plugin.Instance {
 		return &plugin.Instance{
 			Metadata: plugin.Metadata{
 				Id:      id,
@@ -54,7 +54,6 @@ func TestWPMAutoUpgradeCandidatesFilterToEnabledWasm(t *testing.T) {
 				Runtime: string(runtime),
 			},
 			IsSystemPlugin: sys,
-			IsDevPlugin:    dev,
 			Setting: &setting.PluginSetting{
 				Disabled: setting.NewPluginSettingValue(setting.NewPluginSettingStore(database.GetDB(), id), "disabled", disabled),
 			},
@@ -62,21 +61,19 @@ func TestWPMAutoUpgradeCandidatesFilterToEnabledWasm(t *testing.T) {
 	}
 
 	installed := map[string]*plugin.Instance{
-		"wasm-ok":       mkInst("wasm-ok", "1.0.0", plugin.PLUGIN_RUNTIME_WASM, false, false, false),
-		"wasm-disabled": mkInst("wasm-disabled", "1.0.0", plugin.PLUGIN_RUNTIME_WASM, true, false, false),
-		"wasm-system":   mkInst("wasm-system", "1.0.0", plugin.PLUGIN_RUNTIME_WASM, false, true, false),
-		"wasm-dev":      mkInst("wasm-dev", "1.0.0", plugin.PLUGIN_RUNTIME_WASM, false, false, true),
-		"wasm-current":  mkInst("wasm-current", "2.0.0", plugin.PLUGIN_RUNTIME_WASM, false, false, false),
-		"wasm-to-node":  mkInst("wasm-to-node", "1.0.0", plugin.PLUGIN_RUNTIME_WASM, false, false, false),
-		"py-plugin":     mkInst("py-plugin", "1.0.0", plugin.PLUGIN_RUNTIME_PYTHON, false, false, false),
-		"node-to-wasm":  mkInst("node-to-wasm", "1.0.0", plugin.PLUGIN_RUNTIME_NODEJS, false, false, false),
+		"wasm-ok":       mkInst("wasm-ok", "1.0.0", plugin.PLUGIN_RUNTIME_WASM, false, false),
+		"wasm-disabled": mkInst("wasm-disabled", "1.0.0", plugin.PLUGIN_RUNTIME_WASM, true, false),
+		"wasm-system":   mkInst("wasm-system", "1.0.0", plugin.PLUGIN_RUNTIME_WASM, false, true),
+		"wasm-current":  mkInst("wasm-current", "2.0.0", plugin.PLUGIN_RUNTIME_WASM, false, false),
+		"wasm-to-node":  mkInst("wasm-to-node", "1.0.0", plugin.PLUGIN_RUNTIME_WASM, false, false),
+		"py-plugin":     mkInst("py-plugin", "1.0.0", plugin.PLUGIN_RUNTIME_PYTHON, false, false),
+		"node-to-wasm":  mkInst("node-to-wasm", "1.0.0", plugin.PLUGIN_RUNTIME_NODEJS, false, false),
 	}
 
 	manifests := []plugin.StorePluginManifest{
 		{Id: "wasm-ok", Version: "1.1.0", Runtime: plugin.PLUGIN_RUNTIME_WASM},
 		{Id: "wasm-disabled", Version: "1.1.0", Runtime: plugin.PLUGIN_RUNTIME_WASM},
 		{Id: "wasm-system", Version: "1.1.0", Runtime: plugin.PLUGIN_RUNTIME_WASM},
-		{Id: "wasm-dev", Version: "1.1.0", Runtime: plugin.PLUGIN_RUNTIME_WASM},
 		{Id: "wasm-current", Version: "2.0.0", Runtime: plugin.PLUGIN_RUNTIME_WASM},
 		{Id: "wasm-to-node", Version: "1.1.0", Runtime: plugin.PLUGIN_RUNTIME_NODEJS},
 		{Id: "py-plugin", Version: "1.1.0", Runtime: plugin.PLUGIN_RUNTIME_PYTHON},

@@ -91,13 +91,23 @@ const (
 // API exposes the runtime services available to a plugin instance.
 // Published plugin and SDK entry points must remain backward compatible.
 type API interface {
-	AcquireKeepAlive(ctx context.Context, option AcquireKeepAliveOption) AcquireKeepAliveResult
-	ReleaseKeepAlive(ctx context.Context, option ReleaseKeepAliveOption) ReleaseKeepAliveResult
-	// Launcher and query lifecycle.
+	QueryAPI
+	ResultAPI
+	PresentationAPI
+	SettingAPI
+	RuntimeAPI
+	StorageAPI
+	FilesystemAPI
+	NetworkAPI
+	SystemAPI
+	AlarmAPI
+	AudioAPI
+	PluginToolAPI
+	AIAPI
+}
 
-	// ChangeQuery changes the launcher query. Only input and selection query types are accepted.
-	ChangeQuery(ctx context.Context, query common.PlainQuery)
-
+// QueryAPI controls launcher visibility, query navigation, triggers, commands, and launcher-consistent string matching.
+type QueryAPI interface {
 	// ShowApp shows the launcher and selects its query text.
 	ShowApp(ctx context.Context)
 
@@ -108,6 +118,13 @@ type API interface {
 	// primary launcher, without counting secondary panels.
 	IsVisible(ctx context.Context) bool
 
+	// ChangeQuery changes the launcher query. Only input and selection query types are accepted.
+	ChangeQuery(ctx context.Context, query common.PlainQuery)
+
+	// RefreshQuery re-executes the current query. Selection behavior is controlled by param;
+	// SelectedResultId requires the rebuilt result to retain its ID.
+	RefreshQuery(ctx context.Context, param RefreshQueryParam)
+
 	// OnEnterPluginQuery fires when a session enters this plugin's query context,
 	// including selection of its first result in a multi-plugin query.
 	OnEnterPluginQuery(ctx context.Context, callback func(ctx context.Context))
@@ -115,18 +132,9 @@ type API interface {
 	// OnLeavePluginQuery registers a callback that fires once when a session leaves this plugin's query context.
 	OnLeavePluginQuery(ctx context.Context, callback func(ctx context.Context))
 
-	// RegisterQueryCommands replaces runtime query commands. Invalid debounce values leave the
-	// previous commands intact; metadata commands take precedence over duplicates.
-	//
-	// Deprecated: Declare static Commands in plugin.json instead.
-	RegisterQueryCommands(ctx context.Context, commands []MetadataCommand)
-
 	// GetTriggerKeywords returns a snapshot of this plugin's effective triggers in configured order,
 	// including user overrides, runtime registrations, and "*" when global search is enabled.
 	GetTriggerKeywords(ctx context.Context, option GetTriggerKeywordsOption) GetTriggerKeywordsResult
-
-	// GetPluginInfo looks up a locally installed plugin by ID without starting it.
-	GetPluginInfo(ctx context.Context, option GetPluginInfoOption) GetPluginInfoResult
 
 	// RegisterTriggerKeyword registers a runtime trigger. It fails for invalid keywords or keywords
 	// owned by another enabled plugin; re-registering this plugin's keyword succeeds.
@@ -136,10 +144,18 @@ type API interface {
 	// registration also succeeds.
 	UnregisterTriggerKeyword(ctx context.Context, option UnregisterTriggerKeywordOption) UnregisterTriggerKeywordResult
 
-	// RefreshQuery re-executes the current query. Selection behavior is controlled by param;
-	// SelectedResultId requires the rebuilt result to retain its ID.
-	RefreshQuery(ctx context.Context, param RefreshQueryParam)
+	// RegisterQueryCommands replaces runtime query commands. Invalid debounce values leave the
+	// previous commands intact; metadata commands take precedence over duplicates.
+	//
+	// Deprecated: Declare static Commands in plugin.json instead.
+	RegisterQueryCommands(ctx context.Context, commands []MetadataCommand)
 
+	// MatchStrings scores candidates using the launcher search preferences.
+	MatchStrings(ctx context.Context, option MatchStringsOption) MatchStringsResult
+}
+
+// ResultAPI manages query results, previews, drag-out events, MRU restoration, and cross-plugin result actions.
+type ResultAPI interface {
 	// PushResults adds results for the supplied query. The query must include its ID and session ID;
 	// false means the UI did not accept the update.
 	PushResults(ctx context.Context, query Query, results []QueryResult) bool
@@ -153,14 +169,19 @@ type API interface {
 	// updates when it returns false; use PreventHideAfterAction if an action needs the result to stay visible.
 	UpdateResult(ctx context.Context, result UpdatableResult) bool
 
-	// UpdatePluginPreview updates the current session's plugin-owned WoxView document.
-	UpdatePluginPreview(ctx context.Context, option UpdatePluginPreviewOption) UpdatePluginPreviewResult
-	// UpdatePluginPreviewData updates a keyed chart without replacing its WoxView document.
-	UpdatePluginPreviewData(ctx context.Context, option UpdatePluginPreviewDataOption) UpdatePluginPreviewDataResult
-
 	// RemoveResult removes a visible result owned by this plugin. SelectedResultId, when present,
 	// selects another visible result; otherwise the current selection or nearest row is retained.
 	RemoveResult(ctx context.Context, option RemoveResultOption) RemoveResultResult
+
+	// UpdatePluginPreview updates the current session's plugin-owned WoxView document.
+	UpdatePluginPreview(ctx context.Context, option UpdatePluginPreviewOption) UpdatePluginPreviewResult
+
+	// UpdatePluginPreviewData updates a keyed chart without replacing its WoxView document.
+	UpdatePluginPreviewData(ctx context.Context, option UpdatePluginPreviewDataOption) UpdatePluginPreviewDataResult
+
+	// OnDragOut registers a post-drag notification for draggable results. It cannot cancel a drag;
+	// native drags are copy-only, so remove source files after a successful drag if needed.
+	OnDragOut(ctx context.Context, option DragOutListenOption) DragOutListenResult
 
 	// OnMRURestore registers a callback that reconstructs a result from its MRU data.
 	//
@@ -168,12 +189,19 @@ type API interface {
 	// (RestoreQueryResult / restore_query_result / restoreQueryResult) instead.
 	OnMRURestore(ctx context.Context, callback func(ctx context.Context, mruData MRUData) (*QueryResult, error))
 
-	// OnDragOut registers a post-drag notification for draggable results. It cannot cancel a drag;
-	// native drags are copy-only, so remove source files after a successful drag if needed.
-	OnDragOut(ctx context.Context, option DragOutListenOption) DragOutListenResult
+	// RegisterResultAction publishes or replaces an action on matching results from other plugins.
+	//
+	// Deprecated: Declare static ResultActions in plugin.json instead.
+	RegisterResultAction(ctx context.Context, option RegisterResultActionOption) RegisterResultActionResult
 
-	// Presentation and notifications.
+	// UnregisterResultAction withdraws this plugin's action and invalidates its cached callbacks.
+	//
+	// Deprecated: Declare static ResultActions in plugin.json instead.
+	UnregisterResultAction(ctx context.Context, option UnregisterResultActionOption) UnregisterResultActionResult
+}
 
+// PresentationAPI manages plugin-owned UI surfaces outside query rows, such as windows, toasts, attention, toolbar messages, glance, and theme colors.
+type PresentationAPI interface {
 	// CreateWindow creates a hidden WoxView window and installs its event callback before the ready event.
 	CreateWindow(ctx context.Context, option CreateWindowOption) CreateWindowResult
 
@@ -204,35 +232,70 @@ type API interface {
 	// GetThemeColors returns the current launcher palette as opaque #RRGGBB colors for plugin HTML and
 	// webviews. Requires Wox >= 2.4.5.
 	GetThemeColors(ctx context.Context, option GetThemeColorsOption) GetThemeColorsResult
+}
 
-	// GetOSPermissionStatus checks Wox's permission without showing a prompt.
-	GetOSPermissionStatus(ctx context.Context, option OSPermissionOption) OSPermissionResult
-
-	// RequestOSPermission may prompt the user and should follow an explicit user action.
-	RequestOSPermission(ctx context.Context, option OSPermissionOption) OSPermissionResult
-
-	// Settings and lifecycle.
-
+// SettingAPI reads, persists, batches, and observes plugin settings.
+type SettingAPI interface {
 	// GetSetting returns a plugin setting, preferring the current platform's value. Returns an empty
 	// string if absent.
 	GetSetting(ctx context.Context, key string) string
+
+	// SetSetting persists a plugin setting with explicit platform and device-local behavior. Available
+	// since Wox v2.4.0.
+	SetSetting(ctx context.Context, option SetSettingOption) SetSettingResult
 
 	// SaveSetting persists a synchronized plugin setting.
 	//
 	// Deprecated: use SetSetting.
 	SaveSetting(ctx context.Context, key string, value string, isPlatformSpecific bool)
 
-	// SetSetting persists a plugin setting with explicit platform and device-local behavior. Available
-	// since Wox v2.4.0.
-	SetSetting(ctx context.Context, option SetSettingOption) SetSettingResult
-
 	// ListSettings enumerates stored keys owned by this plugin, in key order.
 	ListSettings(ctx context.Context, option ListSettingsOption) ListSettingsResult
+
 	// SetSettings applies a conditional batch of local writes and their sync logs atomically.
 	SetSettings(ctx context.Context, option SetSettingsOption) SetSettingsResult
-	// MatchStrings scores candidates using the launcher search preferences.
-	MatchStrings(ctx context.Context, option MatchStringsOption) MatchStringsResult
 
+	// OnSettingChanged registers a callback for plugin setting changes.
+	OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string))
+
+	// OnGetDynamicSetting registers a callback that supplies a dynamic setting definition for a key.
+	OnGetDynamicSetting(ctx context.Context, callback func(ctx context.Context, key string) definition.PluginSettingDefinitionItem)
+}
+
+// RuntimeAPI provides plugin logging, translations, metadata lookup, process keep-alive, and runtime event subscriptions.
+type RuntimeAPI interface {
+	// Log writes a message to the Wox log under this plugin name.
+	Log(ctx context.Context, level LogLevel, msg string)
+
+	// GetTranslation resolves a translation using the plugin and Wox translations for the current
+	// language.
+	GetTranslation(ctx context.Context, key string) string
+
+	// GetPluginInfo looks up a locally installed plugin by ID without starting it.
+	GetPluginInfo(ctx context.Context, option GetPluginInfoOption) GetPluginInfoResult
+
+	// AcquireKeepAlive acquires an idempotent process lease during an active user task to prevent
+	// Core from retiring an idle external plugin process while long-running work continues.
+	AcquireKeepAlive(ctx context.Context, option AcquireKeepAliveOption) AcquireKeepAliveResult
+
+	// ReleaseKeepAlive releases a previously acquired process lease by ID and restarts the plugin's
+	// idle retirement countdown once no leases remain.
+	ReleaseKeepAlive(ctx context.Context, option ReleaseKeepAliveOption) ReleaseKeepAliveResult
+
+	// OnHotkey subscribes to plugin hotkey events once per initialization cycle. Bindings become
+	// active after successful initialization.
+	OnHotkey(ctx context.Context, option OnHotkeyOption) OnHotkeyResult
+
+	// OnDeepLink registers a callback for deep link arguments. The plugin must declare the deep link
+	// feature.
+	OnDeepLink(ctx context.Context, callback func(ctx context.Context, arguments map[string]string))
+
+	// OnUnload registers a callback invoked when the plugin is unloaded.
+	OnUnload(ctx context.Context, callback func(ctx context.Context))
+}
+
+// StorageAPI provides plugin-scoped persistent data files, machine-local cache, and machine-local SQLite databases.
+type StorageAPI interface {
 	// GetDataFolder creates the plugin's persistent directory under the active user-data root.
 	GetDataFolder(ctx context.Context, option GetDataFolderOption) GetDataFolderResult
 
@@ -251,61 +314,64 @@ type API interface {
 	// CopyFileToData copies an authorized host file into the plugin's persistent DataFolder.
 	CopyFileToData(ctx context.Context, option CopyFileToDataOption) CopyFileToDataResult
 
-	// OnSettingChanged registers a callback for plugin setting changes.
-	OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string))
+	// GetCacheFolder returns this plugin's machine-local cache directory, creating it if needed, or an
+	// empty string on failure. Wox deletes it on uninstall; store settings through GetSetting and
+	// SetSetting instead.
+	GetCacheFolder(ctx context.Context) string
 
-	// OnGetDynamicSetting registers a callback that supplies a dynamic setting definition for a key.
-	OnGetDynamicSetting(ctx context.Context, callback func(ctx context.Context, key string) definition.PluginSettingDefinitionItem)
+	// ReadCache reads a machine-local cache entry scoped to this plugin.
+	ReadCache(ctx context.Context, option ReadCacheOption) ReadCacheResult
 
-	// OnHotkey subscribes to plugin hotkey events once per initialization cycle. Bindings become
-	// active after successful initialization.
-	OnHotkey(ctx context.Context, option OnHotkeyOption) OnHotkeyResult
+	// WriteCache writes a machine-local cache entry scoped to this plugin.
+	WriteCache(ctx context.Context, option WriteCacheOption) WriteCacheResult
 
-	// OnDeepLink registers a callback for deep link arguments. The plugin must declare the deep link
-	// feature.
-	OnDeepLink(ctx context.Context, callback func(ctx context.Context, arguments map[string]string))
+	// DeleteCache deletes a machine-local cache entry scoped to this plugin.
+	DeleteCache(ctx context.Context, option DeleteCacheOption) DeleteCacheResult
 
-	// OnUnload registers a callback invoked when the plugin is unloaded.
-	OnUnload(ctx context.Context, callback func(ctx context.Context))
+	// Plugin SQLite databases live under the plugin's machine-local cache directory (<plugin-cache-dir>/db/).
+	// They are NOT cloud-synced, stay on this machine only, and MAY BE DELETED (cache cleanup, privacy
+	// clear, uninstall). Store only rebuildable data such as indexes or cached catalogs; use GetSetting /
+	// SaveSetting / SetSetting (and SettingDefinitions) for configuration and persistent preferences.
 
-	// RegisterResultAction publishes or replaces an action on matching results from other plugins.
-	//
-	// Deprecated: Declare static ResultActions in plugin.json instead.
-	RegisterResultAction(ctx context.Context, option RegisterResultActionOption) RegisterResultActionResult
-	// UnregisterResultAction withdraws this plugin's action and invalidates its cached callbacks.
-	//
-	// Deprecated: Declare static ResultActions in plugin.json instead.
-	UnregisterResultAction(ctx context.Context, option UnregisterResultActionOption) UnregisterResultActionResult
+	// DBExec runs a write statement, or a batch in one transaction, on a plugin-scoped SQLite database.
+	DBExec(ctx context.Context, option DBExecOption) DBExecResult
 
-	// Plugin tools and AI.
+	// DBQuery runs a read statement on a plugin-scoped SQLite database and returns bounded rows.
+	DBQuery(ctx context.Context, option DBQueryOption) DBQueryResult
 
-	// RegisterPluginTool publishes a callable tool owned by this plugin.
-	// Requires Wox >= 2.4.5.
-	//
-	// Deprecated: Declare static PluginTools in plugin.json instead.
-	RegisterPluginTool(ctx context.Context, option RegisterPluginToolOption) RegisterPluginToolResult
+	// DBDelete removes a plugin-scoped SQLite database.
+	DBDelete(ctx context.Context, option DBDeleteOption) DBDeleteResult
 
-	// UnregisterPluginTool removes a tool registered by this plugin. Repeating the operation succeeds.
-	// Requires Wox >= 2.4.5.
-	//
-	// Deprecated: Declare static PluginTools in plugin.json instead.
-	UnregisterPluginTool(ctx context.Context, option UnregisterPluginToolOption) UnregisterPluginToolResult
+	// DBRename atomically replaces one plugin database with another.
+	DBRename(ctx context.Context, option DBRenameOption) DBRenameResult
+}
 
-	// ListPluginTools returns callable tools from initialized, enabled plugins.
-	// Requires Wox >= 2.4.5.
-	ListPluginTools(ctx context.Context, option ListPluginToolsOption) ListPluginToolsResult
+// FilesystemAPI provides authorized host filesystem access and filesystem permission management.
+type FilesystemAPI interface {
+	// ListDir lists entries of a directory authorized in this plugin's settings.
+	ListDir(ctx context.Context, option ListDirOption) ListDirResult
 
-	// InvokePluginTool invokes another plugin's registered tool after schema validation. Requires Wox
-	// Requires Wox >= 2.4.5.
-	InvokePluginTool(ctx context.Context, option InvokePluginToolOption) InvokePluginToolResult
+	// StatPath returns metadata for a path inside a directory authorized in this plugin's settings.
+	StatPath(ctx context.Context, option StatPathOption) StatPathResult
 
-	// AIChatStream starts an asynchronous AI chat stream and delivers updates to a non-nil callback.
-	// The plugin must declare the AI feature; setup errors are returned immediately. A nil callback
-	// does not start a stream.
-	AIChatStream(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions, callback common.ChatStreamFunc) error
+	// ReadFile reads a file inside a directory authorized in this plugin's settings.
+	ReadFile(ctx context.Context, option ReadFileOption) ReadFileResult
 
-	// Utilities.
+	// OpenFolder opens an authorized directory in the file manager or an allowlisted editor.
+	OpenFolder(ctx context.Context, option OpenFolderOption) OpenFolderResult
 
+	// RequestFilesystemPermission asks the user to approve custom host files or directories during an interactive flow.
+	RequestFilesystemPermission(ctx context.Context, option FilesystemPermissionRequestOption) FilesystemPermissionRequestResult
+
+	// ListFilesystemPermissions lists setting-configured directories and user-approved custom filesystem paths.
+	ListFilesystemPermissions(ctx context.Context, option ListFilesystemPermissionsOption) ListFilesystemPermissionsResult
+
+	// RevokeFilesystemPermission removes user-approved custom filesystem paths from Core's permission ledger.
+	RevokeFilesystemPermission(ctx context.Context, option RevokeFilesystemPermissionOption) RevokeFilesystemPermissionResult
+}
+
+// NetworkAPI handles HTTP requests, network permissions, background downloads, and archive reading.
+type NetworkAPI interface {
 	// HttpFetch performs an HTTP request through Core, using Wox's proxy and enforcing
 	// Permissions.Network. Sandboxed plugins have no other network access.
 	HttpFetch(ctx context.Context, option HttpFetchOption) HttpFetchResult
@@ -322,30 +388,31 @@ type API interface {
 	// RevokeNetworkPermission removes user-approved custom network hosts from Core's permission ledger.
 	RevokeNetworkPermission(ctx context.Context, option RevokeNetworkPermissionOption) RevokeNetworkPermissionResult
 
-	// OpenURL opens an http/https URL in the user's default browser.
-	OpenURL(ctx context.Context, option OpenURLOption) OpenURLResult
+	// StartDownload downloads an allowlisted URL into the plugin's download cache in the background.
+	// Downloaded files are machine-local cache: not synced and may be deleted at any time.
+	StartDownload(ctx context.Context, option StartDownloadOption) StartDownloadResult
 
-	// Log writes a message to the Wox log under this plugin name.
-	Log(ctx context.Context, level LogLevel, msg string)
+	// GetDownloadStatus returns the latest snapshot of a download job.
+	GetDownloadStatus(ctx context.Context, option GetDownloadStatusOption) GetDownloadStatusResult
 
-	// GetTranslation resolves a translation using the plugin and Wox translations for the current
-	// language.
-	GetTranslation(ctx context.Context, key string) string
+	// CancelDownload stops a running download job.
+	CancelDownload(ctx context.Context, option CancelDownloadOption) CancelDownloadResult
 
-	// GetCacheFolder returns this plugin's machine-local cache directory, creating it if needed, or an
-	// empty string on failure. Wox deletes it on uninstall; store settings through GetSetting and
-	// SetSetting instead.
-	GetCacheFolder(ctx context.Context) string
+	// DeleteDownloadCache removes a downloaded file.
+	DeleteDownloadCache(ctx context.Context, option DeleteDownloadCacheOption) DeleteDownloadCacheResult
 
-	// ReadCache reads a machine-local cache entry scoped to this plugin.
-	ReadCache(ctx context.Context, option ReadCacheOption) ReadCacheResult
+	// OpenArchive opens a downloaded .tar.gz or .zip for sequential reading.
+	OpenArchive(ctx context.Context, option OpenArchiveOption) OpenArchiveResult
 
-	// WriteCache writes a machine-local cache entry scoped to this plugin.
-	WriteCache(ctx context.Context, option WriteCacheOption) WriteCacheResult
+	// ReadNextArchiveEntry reads the next matching entry of an open archive.
+	ReadNextArchiveEntry(ctx context.Context, option ReadNextArchiveEntryOption) ReadNextArchiveEntryResult
 
-	// DeleteCache deletes a machine-local cache entry scoped to this plugin.
-	DeleteCache(ctx context.Context, option DeleteCacheOption) DeleteCacheResult
+	// CloseArchive releases an open archive.
+	CloseArchive(ctx context.Context, option CloseArchiveOption) CloseArchiveResult
+}
 
+// SystemAPI provides desktop and OS integrations such as clipboard, screenshot, URL opening, and OS permissions.
+type SystemAPI interface {
 	// Copy copies text or an image to the system clipboard according to params.Type.
 	Copy(ctx context.Context, params CopyParams)
 
@@ -355,70 +422,78 @@ type API interface {
 	// Screenshot captures a user-selected screen area and returns the saved image path.
 	Screenshot(ctx context.Context, option ScreenshotOption) ScreenshotResult
 
-	// CreateAlarm schedules a one-shot or repeating alarm managed by Core.
+	// OpenURL opens an http/https URL in the user's default browser.
+	OpenURL(ctx context.Context, option OpenURLOption) OpenURLResult
+
+	// GetOSPermissionStatus checks Wox's permission without showing a prompt.
+	GetOSPermissionStatus(ctx context.Context, option OSPermissionOption) OSPermissionResult
+
+	// RequestOSPermission may prompt the user and should follow an explicit user action.
+	RequestOSPermission(ctx context.Context, option OSPermissionOption) OSPermissionResult
+}
+
+// AlarmAPI schedules Core-managed one-shot or periodic wake-ups that invoke the plugin's alarm handler.
+// By default, alarms persist across restarts and wake idle on-demand or sandboxed plugins when due;
+// set PersistAcrossSessions to false for ephemeral in-memory timers that run only while the plugin is loaded.
+type AlarmAPI interface {
+	// CreateAlarm schedules (or replaces by name) a one-shot or repeating Core-managed wake-up for the plugin,
+	// waking an idle on-demand plugin when due unless PersistAcrossSessions is false.
 	CreateAlarm(ctx context.Context, option CreateAlarmOption) CreateAlarmResult
+
 	// ClearAlarm cancels a scheduled alarm by name.
 	ClearAlarm(ctx context.Context, option ClearAlarmOption) ClearAlarmResult
+
 	// ClearAllAlarms cancels all alarms owned by this plugin.
 	ClearAllAlarms(ctx context.Context, option ClearAllAlarmsOption) ClearAllAlarmsResult
+
 	// GetAlarm returns a scheduled alarm by name.
 	GetAlarm(ctx context.Context, option GetAlarmOption) GetAlarmResult
+
 	// ListAlarms returns all scheduled alarms owned by this plugin.
 	ListAlarms(ctx context.Context, option ListAlarmsOption) ListAlarmsResult
+}
 
+// AudioAPI controls plugin-owned audio playback sessions.
+type AudioAPI interface {
 	// PlayAudio plays a packaged/data audio file or streams an audio URL.
 	PlayAudio(ctx context.Context, option PlayAudioOption) PlayAudioResult
+
 	// ControlAudio pauses, resumes, toggles, stops, adjusts volume, or updates metadata for an active audio session.
 	ControlAudio(ctx context.Context, option ControlAudioOption) ControlAudioResult
+
 	// GetAudioState returns the current state of an audio session owned by this plugin.
 	GetAudioState(ctx context.Context, option GetAudioStateOption) GetAudioStateResult
+}
 
-	// ListDir lists entries of a directory authorized in this plugin's settings.
-	ListDir(ctx context.Context, option ListDirOption) ListDirResult
-	// StatPath returns metadata for a path inside a directory authorized in this plugin's settings.
-	StatPath(ctx context.Context, option StatPathOption) StatPathResult
-	// ReadFile reads a file inside a directory authorized in this plugin's settings.
-	ReadFile(ctx context.Context, option ReadFileOption) ReadFileResult
-	// OpenFolder opens an authorized directory in the file manager or an allowlisted editor.
-	OpenFolder(ctx context.Context, option OpenFolderOption) OpenFolderResult
+// PluginToolAPI registers, discovers, and invokes callable plugin tools.
+type PluginToolAPI interface {
+	// RegisterPluginTool publishes a callable tool owned by this plugin.
+	// Requires Wox >= 2.4.5.
+	//
+	// Deprecated: Declare static PluginTools in plugin.json instead.
+	RegisterPluginTool(ctx context.Context, option RegisterPluginToolOption) RegisterPluginToolResult
 
-	// RequestFilesystemPermission asks the user to approve custom host files or directories during an interactive flow.
-	RequestFilesystemPermission(ctx context.Context, option FilesystemPermissionRequestOption) FilesystemPermissionRequestResult
-	// ListFilesystemPermissions lists setting-configured directories and user-approved custom filesystem paths.
-	ListFilesystemPermissions(ctx context.Context, option ListFilesystemPermissionsOption) ListFilesystemPermissionsResult
-	// RevokeFilesystemPermission removes user-approved custom filesystem paths from Core's permission ledger.
-	RevokeFilesystemPermission(ctx context.Context, option RevokeFilesystemPermissionOption) RevokeFilesystemPermissionResult
+	// UnregisterPluginTool removes a tool registered by this plugin. Repeating the operation succeeds.
+	// Requires Wox >= 2.4.5.
+	//
+	// Deprecated: Declare static PluginTools in plugin.json instead.
+	UnregisterPluginTool(ctx context.Context, option UnregisterPluginToolOption) UnregisterPluginToolResult
 
-	// Plugin SQLite databases live under the plugin's machine-local cache directory (<plugin-cache-dir>/db/).
-	// They are NOT cloud-synced, stay on this machine only, and MAY BE DELETED (cache cleanup, privacy
-	// clear, uninstall). Store only rebuildable data such as indexes or cached catalogs; use GetSetting /
-	// SaveSetting / SetSetting (and SettingDefinitions) for configuration and persistent preferences.
+	// ListPluginTools returns callable tools from initialized, enabled plugins.
+	// Requires Wox >= 2.4.5.
+	ListPluginTools(ctx context.Context, option ListPluginToolsOption) ListPluginToolsResult
 
-	// DBExec runs a write statement, or a batch in one transaction, on a plugin-scoped SQLite database.
-	DBExec(ctx context.Context, option DBExecOption) DBExecResult
-	// DBQuery runs a read statement on a plugin-scoped SQLite database and returns bounded rows.
-	DBQuery(ctx context.Context, option DBQueryOption) DBQueryResult
-	// DBDelete removes a plugin-scoped SQLite database.
-	DBDelete(ctx context.Context, option DBDeleteOption) DBDeleteResult
-	// DBRename atomically replaces one plugin database with another.
-	DBRename(ctx context.Context, option DBRenameOption) DBRenameResult
+	// InvokePluginTool invokes another plugin's registered tool after schema validation.
+	// Requires Wox >= 2.4.5.
+	InvokePluginTool(ctx context.Context, option InvokePluginToolOption) InvokePluginToolResult
+}
 
-	// StartDownload downloads an allowlisted URL into the plugin's download cache in the background.
-	// Downloaded files are machine-local cache: not synced and may be deleted at any time.
-	StartDownload(ctx context.Context, option StartDownloadOption) StartDownloadResult
-	// GetDownloadStatus returns the latest snapshot of a download job.
-	GetDownloadStatus(ctx context.Context, option GetDownloadStatusOption) GetDownloadStatusResult
-	// CancelDownload stops a running download job.
-	CancelDownload(ctx context.Context, option CancelDownloadOption) CancelDownloadResult
-	// DeleteDownloadCache removes a downloaded file.
-	DeleteDownloadCache(ctx context.Context, option DeleteDownloadCacheOption) DeleteDownloadCacheResult
-
-	// OpenArchive opens a downloaded .tar.gz or .zip for sequential reading.
-	OpenArchive(ctx context.Context, option OpenArchiveOption) OpenArchiveResult
-	// ReadNextArchiveEntry reads the next matching entry of an open archive.
-	ReadNextArchiveEntry(ctx context.Context, option ReadNextArchiveEntryOption) ReadNextArchiveEntryResult
-	// CloseArchive releases an open archive.
-	CloseArchive(ctx context.Context, option CloseArchiveOption) CloseArchiveResult
+// AIAPI provides AI chat streaming services for plugins.
+type AIAPI interface {
+	// AIChatStream starts an asynchronous AI chat stream and delivers updates to a non-nil callback.
+	// The plugin must declare the AI feature; setup errors are returned immediately. A nil callback
+	// does not start a stream.
+	AIChatStream(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions, callback common.ChatStreamFunc) error
 }
 
 type CopyParams struct {

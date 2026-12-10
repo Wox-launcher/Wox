@@ -60,7 +60,7 @@ func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 			GrantedFilesystemPaths: append([]string(nil), item.GrantedFilesystemPaths...),
 			AuthorizedDirectories:  append([]string(nil), item.AuthorizedDirectories...),
 			Glances:                append([]plugin.MetadataGlance(nil), item.Glances...),
-			IsSystem:               item.IsSystem, IsDev: item.IsDev, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
+			IsSystem:               item.IsSystem, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			Store:     item.Store,
 			StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,
 			SettingDefinitions: item.SettingDefinitions,

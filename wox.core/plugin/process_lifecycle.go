@@ -474,7 +474,7 @@ func (l *pluginLifecycle) registerProcessPlugin(ctx context.Context, pool *Proce
 	if err != nil {
 		return err
 	}
-	i := &Instance{Metadata: m, PluginDirectory: m.Directory, IsDevPlugin: m.IsDev, DevPluginDirectory: m.DevPluginDirectory, Setting: settings, process: newProcessLifecycle(m.Id), Host: &dedicatedHost{ProcessPool: pool, id: m.Id}}
+	i := &Instance{Metadata: m, PluginDirectory: m.Directory, Setting: settings, process: newProcessLifecycle(m.Id), Host: &dedicatedHost{ProcessPool: pool, id: m.Id}}
 	i.API = NewAPI(i)
 	i.process.transition.Lock()
 	defer i.process.transition.Unlock()

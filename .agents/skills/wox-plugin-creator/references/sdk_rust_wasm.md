@@ -175,13 +175,23 @@ Choose a batch size that takes comfortably less than the grace period on a slowe
 
 ---
 
-## 4. Build and Package (`.wox`)
+## 4. Build, Package (`.wox`), and Install Locally
 
 ```bash
 rustup target add wasm32-wasip1
 cargo build --release --target wasm32-wasip1
+# Stage dist/ with plugin.wasm, plugin.json, and any images/ or lang/
+mkdir -p dist
 cp target/wasm32-wasip1/release/wox_plugin_example.wasm dist/plugin.wasm
 cp plugin.json dist/
-# Copy images/ or lang/ if used, then zip dist contents into my-plugin.wox
-cd dist && zip -r ../my-plugin.wox .
+# Package into .wox and install/reload into a running Wox (cross-platform; no zip needed on Windows):
+python3 scripts/install_wox_plugin.py --dir dist --output my-plugin.wox
 ```
+
+If you already built a `.wox` archive (for example via `make package`), install and reload it live with:
+
+```bash
+python3 scripts/install_wox_plugin.py ./my-plugin.wox
+```
+
+Do **not** manually overwrite `~/.wox/wox-user/plugins/<id>@<version>/`—Wox does not hot-reload direct file copies there.

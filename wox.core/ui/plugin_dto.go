@@ -27,7 +27,6 @@ func pluginMetadataDTO(metadata *plugin.Metadata) dto.PluginDto {
 		SupportedOS: metadata.SupportedOS, Features: metadata.Features,
 		Permissions: metadata.Permissions,
 		Glances:     metadata.Glances, SettingDefinitions: metadata.SettingDefinitions,
-		IsDev: metadata.IsDev,
 	}
 }
 
@@ -54,7 +53,6 @@ func convertPluginInstanceToDto(ctx context.Context, pluginInstance *plugin.Inst
 	installedPlugin.Description = pluginInstance.GetDescription(ctx)
 	installedPlugin.DescriptionEn = pluginInstance.Metadata.GetDescriptionEn(ctx)
 	installedPlugin.IsSystem = pluginInstance.IsSystemPlugin
-	installedPlugin.IsDev = pluginInstance.IsDevPlugin
 	installedPlugin.IsInstalled = true
 	installedPlugin.IsDisable = pluginInstance.Setting.Disabled.Get()
 	installedPlugin.TriggerKeywords = pluginInstance.ConfiguredTriggerKeywords()

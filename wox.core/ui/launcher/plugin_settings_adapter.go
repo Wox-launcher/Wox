@@ -120,8 +120,6 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 		badge := ""
 		if plugin.IsSystem {
 			badge = c.language.translate("i18n:ui_setting_plugin_system_tag")
-		} else if plugin.IsDev {
-			badge = c.language.translate("i18n:ui_plugin_dev_tag")
 		}
 		if network.IsOffline() && !plugin.IsSystem {
 			offlineBadge := c.language.translate("i18n:ui_plugin_offline_paused")

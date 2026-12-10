@@ -63,6 +63,9 @@ One `.py` or CommonJS `.js` file that loads into the existing Python or Node.js 
    - Cache is anything the plugin can rebuild: downloads, thumbnails, fetched JSON, and entity snapshots. Put those files under `get_cache_folder` / `GetCacheFolder` (`~/.wox/cache/plugins/<plugin-id>/`). Do not write them with `SaveSetting` / `SetSetting` / `save_setting` / `set_setting`. A setting write is cloud-synced even when the key is hidden, so cache stored that way fills sync history. Do not create a sibling `cache/` directory. Wox deletes the cache folder on uninstall.
    - Read `references/plugin_json_schema.md` before authoring `SettingDefinitions`.
    - For validator syntax and advanced controls, read `references/settings_patterns.md`.
+6. **Package & Test Locally**:
+   - **Packaged `.wox` plugins (WASM / Node.js / Python)**: Run `python3 scripts/install_wox_plugin.py ./my-plugin.wox` (or `--dir ./dist --output ./my-plugin.wox` to package and install in one cross-platform step) to atomically install and hot-reload into a running Wox instance. Do not manually copy files into `~/.wox/wox-user/plugins/<id>@<version>/`.
+   - **Single-file SDK plugins**: Saving the file in `~/.wox/wox-user/plugins/single-file/` reloads it automatically.
 
 ## Minimal Single-file SDK Plugin (Quick Start)
 

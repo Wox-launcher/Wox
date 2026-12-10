@@ -12,38 +12,49 @@ import (
 // from a second window while the launcher is painting.
 func TestSnowflakeSpriteFrames(t *testing.T) {
 	const width, height = 64, 90
-	effect := newSnowfall()
-	effect.flakes = []winterFlake{{x: 0.5, phase: 0.5, period: 4, radius: 4, alpha: 0.5}}
-	frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1}, Density: 1}
-	renderer, err := ui.NewSoftwareRenderer(width, height)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, elapsed := range []time.Duration{0, time.Second} {
-		frame.Elapsed = elapsed
-		var list ui.DisplayList
-		effect.Draw(&list, frame)
-		if list.ImageDrawCount() == 0 || list.ImageDrawCount() != list.CommandCount() {
-			t.Fatal("snow frames must draw cached images only")
-		}
-		if err := renderer.Render(&list); err != nil {
+	for _, kind := range []flakeSpriteKind{flakeSpriteSoft, flakeSpriteBokeh} {
+		effect := newSnowfall()
+		effect.flakes = []winterFlake{{x: 0.5, phase: 0.5, period: 4, radius: 5, alpha: 0.5, sprite: kind}}
+		frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1}, Density: 1}
+		renderer, err := ui.NewSoftwareRenderer(width, height)
+		if err != nil {
 			t.Fatal(err)
 		}
-		y := 41
-		if elapsed == time.Second {
-			y = 63
-		}
-		pixels := renderer.RGBA()
-		if a := pixels.RGBAAt(width/2, y).A; a < 125 || a > 131 {
-			t.Fatalf("flake at %v has center alpha %d, want half opacity", elapsed, a)
-		}
-		if a := pixels.RGBAAt(width/2-4, y-4).A; a != 0 {
-			t.Fatalf("flake at %v has a visible rectangular corner", elapsed)
+		for _, elapsed := range []time.Duration{0, time.Second} {
+			frame.Elapsed = elapsed
+			var list ui.DisplayList
+			effect.Draw(&list, frame)
+			if list.ImageDrawCount() == 0 || list.ImageDrawCount() != list.CommandCount() {
+				t.Fatal("snow frames must draw cached images only")
+			}
+			if err := renderer.Render(&list); err != nil {
+				t.Fatal(err)
+			}
+			y := 40
+			if elapsed == time.Second {
+				y = 62
+			}
+			pixels := renderer.RGBA()
+			centerA := pixels.RGBAAt(width/2, y).A
+			if kind == flakeSpriteSoft && (centerA < 123 || centerA > 132) {
+				t.Fatalf("soft flake at %v has center alpha %d, want half opacity", elapsed, centerA)
+			}
+			if kind == flakeSpriteBokeh && centerA < 110 {
+				t.Fatalf("bokeh flake at %v has unexpectedly dim center alpha %d", elapsed, centerA)
+			}
+			edgeA := pixels.RGBAAt(width/2+3, y).A
+			if edgeA == 0 || edgeA >= centerA {
+				t.Fatalf("flake kind %d at %v lacks soft radial falloff (center=%d, edge=%d)", kind, elapsed, centerA, edgeA)
+			}
+			if a := pixels.RGBAAt(width/2-5, y-5).A; a != 0 {
+				t.Fatalf("flake kind %d at %v has a visible rectangular corner (alpha=%d)", kind, elapsed, a)
+			}
 		}
 	}
 }
 
-// Measure the painted tips in backing pixels, including fractional display and UI scales.
+// Measure the overhang lip, contact shadow, and crystal icicles in backing pixels,
+// including fractional display and UI scales.
 func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
 	const width = 750
 	for _, scale := range []float32{1, 1.25, 2} {
@@ -54,18 +65,19 @@ func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
 			t.Fatal("icicles visible before snow started accumulating")
 		}
 		var full LauncherEdge
-		for _, minutes := range []int{5, 10, 20} {
-			frame.Elapsed = time.Duration(minutes) * time.Minute
+		for _, elapsed := range []time.Duration{snowFillTime / 2, snowFillTime, 2 * snowFillTime} {
+			frame.Elapsed = elapsed
 			sky = ui.DisplayList{}
 			edge := effect.Draw(&sky, frame).Edge
 			if edge.Image == nil || (full.Image != nil && edge.Image != full.Image) {
 				t.Fatal("expected a single cached icicle texture")
 			}
-			if minutes == 20 && edge != full {
-				t.Fatal("ice continued changing after ten minutes")
+			if elapsed > snowFillTime && edge != full {
+				t.Fatal("ice continued changing after snow fill time")
 			}
 			full = edge
-			want := maxIcicleLength * frame.Density * scale * float32(min(minutes, 10)) / 10
+			growth := float32(min(1, elapsed.Seconds()/snowFillTime.Seconds()))
+			want := maxIcicleLength * frame.Density * scale * growth
 			w, h := edge.Image.Width, edge.Image.Height+1
 			renderer, err := ui.NewSoftwareRenderer(w, h)
 			if err != nil {
@@ -77,31 +89,41 @@ func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
 				t.Fatal(err)
 			}
 			pixels := renderer.RGBA()
-			var longest, roots int
+			var longest, overhangRuns, tipRuns int
+			probeY := min(h-1, int(math.Ceil(float64((maxOverhangDepth+5.6)*frame.Density*scale*growth))))
 			for x := 0; x < w; x++ {
 				root := pixels.RGBAAt(x, 0).A
-				if root > 0 && pixels.RGBAAt(x-1, 0).A == 0 {
-					roots++
+				if root > 0 && (x == 0 || pixels.RGBAAt(x-1, 0).A == 0) {
+					overhangRuns++
+				}
+				if pixels.RGBAAt(x, probeY).A > 10 && (x == 0 || pixels.RGBAAt(x-1, probeY).A <= 10) {
+					tipRuns++
 				}
 				for y := 0; y < h; y++ {
 					if pixels.RGBAAt(x, y).A <= 1 {
 						continue
 					}
 					if root == 0 || x < int(frame.CornerRadius*scale) || x >= w-int(frame.CornerRadius*scale) {
-						t.Fatalf("detached tip or ice over rounded corner at x=%d", x)
+						t.Fatalf("detached tip or ice over rounded corner at x=%d (scale=%g)", x, scale)
 					}
 					longest = max(longest, y+1)
 				}
 			}
-			if roots != 13 || math.Abs(float64(longest)-float64(want)) > 2 {
-				t.Fatalf("at %d minutes and scale %g found %d roots, longest %d px, want 13 roots and %.1f px", minutes, scale, roots, longest, want)
+			if overhangRuns != 1 {
+				t.Fatalf("at %v and scale %g expected 1 continuous snow overhang, got %d", elapsed, scale, overhangRuns)
+			}
+			if tipRuns < 4 {
+				t.Fatalf("at %v and scale %g expected at least 4 icicle tips below overhang (y=%d), got %d", elapsed, scale, probeY, tipRuns)
+			}
+			if math.Abs(float64(longest)-float64(want)) > 2.5 {
+				t.Fatalf("at %v and scale %g longest tip %d px, want %.1f px", elapsed, scale, longest, want)
 			}
 		}
 	}
 }
 
 // TestWinterSnowBankScale checks that the desktop scale changes the texture
-// resolution while the ridge stays attached inside the same logical corners.
+// resolution while the sculpted ridge stays inside rounded corners and has volumetric shading.
 func TestWinterSnowBankScale(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 2} {
 		key := winterBankKey{width: 750, density: 1, scale: scale, radius: 14}
@@ -110,14 +132,56 @@ func TestWinterSnowBankScale(t *testing.T) {
 			t.Fatalf("incorrect snow texture size for scale %v", scale)
 		}
 		pixels := bank.NativePixels()
-		alpha := func(x, y int) byte { return pixels[4*(y*bank.Width+x)+3] }
+		rgba := func(x, y int) (r, g, b, a byte) {
+			off := 4 * (y*bank.Width + x)
+			return pixels[off], pixels[off+1], pixels[off+2], pixels[off+3]
+		}
 		for _, x := range []int{0, int(12 * scale), bank.Width - 1 - int(12*scale), bank.Width - 1} {
-			if alpha(x, bank.Height-1) != 0 {
+			if _, _, _, a := rgba(x, bank.Height-1); a != 0 {
 				t.Fatalf("snow over corner at scale %v", scale)
 			}
 		}
-		if alpha(bank.Width/2, bank.Height-1) == 0 || alpha(bank.Width/2, 0) != 0 {
-			t.Errorf("ridge must meet the window and leave clear sky above it at scale %v", scale)
+		_, _, _, baseA := rgba(bank.Width/2, bank.Height-1)
+		_, _, _, skyA := rgba(bank.Width/2, 0)
+		if baseA == 0 || skyA != 0 {
+			t.Errorf("ridge must meet the window and leave clear sky above it at scale %v (baseA=%d, skyA=%d)", scale, baseA, skyA)
+		}
+		// Verify volumetric shading: sunlit upper snow is brighter than base AO shadow.
+		topRow := bank.Height - 1
+		for y := 0; y < bank.Height; y++ {
+			if _, _, _, a := rgba(bank.Width/2, y); a > 200 {
+				topRow = y
+				break
+			}
+		}
+		topR, _, _, _ := rgba(bank.Width/2, topRow+1)
+		baseR, _, _, _ := rgba(bank.Width/2, bank.Height-1)
+		if topR <= baseR {
+			t.Errorf("expected sunlit snow ridge (R=%d) brighter than base shadow (R=%d) at scale %v", topR, baseR, scale)
+		}
+		// Verify organic uneven relief across the interior (distinct depth variation and multiple peaks).
+		minDepth, maxDepth, peaks := bank.Height, 0, 0
+		prevDepth, rising := 0, false
+		for x := bank.Width / 4; x <= bank.Width*3/4; x++ {
+			colDepth := 0
+			for y := 0; y < bank.Height; y++ {
+				if _, _, _, a := rgba(x, y); a > 0 {
+					colDepth = bank.Height - y
+					break
+				}
+			}
+			minDepth = min(minDepth, colDepth)
+			maxDepth = max(maxDepth, colDepth)
+			if colDepth > prevDepth {
+				rising = true
+			} else if rising && colDepth < prevDepth {
+				peaks++
+				rising = false
+			}
+			prevDepth = colDepth
+		}
+		if minDepth == 0 || maxDepth-minDepth < int(5*scale) || peaks < 4 {
+			t.Errorf("expected uneven multi-peak snowdrift relief (max=%d, min=%d, peaks=%d) at scale %v", maxDepth, minDepth, peaks, scale)
 		}
 	}
 }
@@ -130,7 +194,7 @@ func TestSnowBankAccumulation(t *testing.T) {
 	effect := snowfall{flakes: []winterFlake{{period: 4}}}
 	var texture *ui.Image
 	var depths []int
-	for _, elapsed := range []time.Duration{0, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 24 * time.Hour} {
+	for _, elapsed := range []time.Duration{0, snowFillTime / 5, snowFillTime / 2, snowFillTime, 24 * time.Hour} {
 		frame.Elapsed = elapsed
 		var list ui.DisplayList
 		effect.Draw(&list, frame)

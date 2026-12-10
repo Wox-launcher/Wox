@@ -284,8 +284,6 @@ func (l *pluginLifecycle) loadHostPluginLocked(ctx context.Context, host Host, m
 		RuntimeLoaded:         true,
 		LoadStartTimestamp:    loadStartTimestamp,
 		LoadFinishedTimestamp: loadFinishTimestamp,
-		IsDevPlugin:           metadata.IsDev,
-		DevPluginDirectory:    metadata.DevPluginDirectory,
 	}
 	instance.beginInitCycle()
 	instance.API = NewAPI(instance)

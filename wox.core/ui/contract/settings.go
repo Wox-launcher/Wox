@@ -478,7 +478,6 @@ type PluginCatalogItem struct {
 	AuthorizedDirectories  []string
 	Glances                []plugin.MetadataGlance
 	IsSystem               bool
-	IsDev                  bool
 	IsInstalled            bool
 	IsDisable              bool
 	IsUpgradable           bool

@@ -37,8 +37,6 @@ type Instance struct {
 	IsSystemPlugin         bool                   // is system plugin, see `plugin.md` for more detail
 	RuntimeLoaded          bool                   // host runtime has loaded this plugin
 	Initialized            bool                   // plugin Init has run and runtime callbacks may be registered
-	IsDevPlugin            bool                   // plugins loaded from `local plugin directories` which defined in wpm settings
-	DevPluginDirectory     string                 // absolute path to dev plugin directory defined in wpm settings
 	PluginDirectory        string                 // absolute path to plugin directory
 	Host                   Host                   // plugin host to run this plugin
 	Setting                *setting.PluginSetting // setting for this plugin

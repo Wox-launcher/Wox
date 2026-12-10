@@ -334,7 +334,7 @@ func uninstallPluginLocal(ctx context.Context, pluginID string) error {
 		if instance.Metadata.Id != pluginID {
 			continue
 		}
-		if instance.IsSystemPlugin || instance.IsDevPlugin {
+		if instance.IsSystemPlugin {
 			return nil
 		}
 		return plugin.GetStoreManager().UninstallLocal(ctx, instance, true)

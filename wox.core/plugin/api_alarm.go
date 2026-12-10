@@ -26,14 +26,17 @@ type PluginAlarm struct {
 	Missed      bool   `json:"Missed,omitempty"`
 }
 
-// CreateAlarmOption configures a one-shot or repeating plugin alarm.
+// CreateAlarmOption configures a one-shot or repeating Core-managed plugin wake-up.
 type CreateAlarmOption struct {
-	Name                  string `json:"Name"`
-	WhenUnixMs            int64  `json:"WhenUnixMs,omitempty"`
-	DelayMs               int64  `json:"DelayMs,omitempty"`
-	PeriodMs              int64  `json:"PeriodMs,omitempty"`
-	Data                  string `json:"Data,omitempty"`
-	PersistAcrossSessions *bool  `json:"PersistAcrossSessions,omitempty"`
+	Name       string `json:"Name"`
+	WhenUnixMs int64  `json:"WhenUnixMs,omitempty"`
+	DelayMs    int64  `json:"DelayMs,omitempty"`
+	PeriodMs   int64  `json:"PeriodMs,omitempty"`
+	Data       string `json:"Data,omitempty"`
+	// PersistAcrossSessions defaults to true: nil/true persists in SQLite across restarts and wakes
+	// idle on-demand plugins when due (min period 30s); false keeps an in-memory timer active only
+	// while the plugin is running (min period 1s).
+	PersistAcrossSessions *bool `json:"PersistAcrossSessions,omitempty"`
 }
 
 // CreateAlarmResult reports whether the alarm was scheduled.
@@ -149,7 +152,7 @@ func (a *APIImpl) alarmScheduler() (*pluginAlarmScheduler, string, error) {
 	return GetPluginManager().lifecycle.alarms, a.pluginInstance.Metadata.Id, nil
 }
 
-// CreateAlarm schedules a one-shot or repeating alarm managed by Core.
+// CreateAlarm schedules (or replaces by name) a one-shot or repeating Core-managed wake-up for the plugin.
 func (a *APIImpl) CreateAlarm(_ context.Context, option CreateAlarmOption) CreateAlarmResult {
 	scheduler, pluginID, err := a.alarmScheduler()
 	if err != nil {

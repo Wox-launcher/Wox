@@ -25,7 +25,6 @@ type holidayDecorationWindow struct {
 	nativeAccessory          bool
 	ownerHeight              float32
 	started                  time.Time
-	visibleElapsed           time.Duration
 	density, radius          float32
 	definition               *decoration.Definition
 	effect                   decoration.Effect
@@ -220,7 +219,10 @@ func (a *App) placeHolidayDecoration() error {
 	}
 	if s.nativeAccessory {
 		if !s.active {
-			s.active, s.started = true, time.Now()
+			s.active = true
+			if s.started.IsZero() {
+				s.started = time.Now()
+			}
 			_, err = s.window.ShowInactive()
 		}
 		return err
@@ -250,7 +252,10 @@ func (a *App) placeHolidayDecoration() error {
 	}
 	s.bounds, s.display, s.ownerHeight = target, display, owner.Height
 	if !s.active {
-		s.active, s.started = true, time.Now()
+		s.active = true
+		if s.started.IsZero() {
+			s.started = time.Now()
+		}
 		if _, err := s.window.ShowInactive(); err != nil {
 			return err
 		}
@@ -302,9 +307,8 @@ func (s *holidayDecorationWindow) hide() {
 	if !s.active {
 		return
 	}
-	// A launcher may open for only a few seconds at a time. Keep the effect's
-	// visible age across summons without counting time spent hidden.
-	s.visibleElapsed += time.Since(s.started)
+	// Keep s.started across hide/show cycles so snow continues accumulating while
+	// hidden without running animation frames in the background.
 	s.active = false
 	if s.followsParent {
 		_ = s.window.Window().SetMoveParent(nil)
@@ -322,6 +326,7 @@ func (s *holidayDecorationWindow) hide() {
 
 func (s *holidayDecorationWindow) close() {
 	s.cancelPendingShow()
+	s.started = time.Time{}
 	if s.window == nil {
 		return
 	}
@@ -343,7 +348,11 @@ func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo)
 	if !s.active || s.effect == nil || s.window == nil {
 		return
 	}
-	result := s.effect.Draw(list, decoration.Frame{FrameInfo: frame, Elapsed: s.visibleElapsed + time.Since(s.started), Density: s.density, CornerRadius: s.radius})
+	elapsed := time.Duration(0)
+	if !s.started.IsZero() {
+		elapsed = time.Since(s.started)
+	}
+	result := s.effect.Draw(list, decoration.Frame{FrameInfo: frame, Elapsed: elapsed, Density: s.density, CornerRadius: s.radius})
 	s.setLauncherEdge(result.Edge)
 	if result.Animate {
 		_ = s.window.Window().RequestAnimationFrame()

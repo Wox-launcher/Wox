@@ -112,7 +112,6 @@ func TestPluginListEntriesOmitScriptBadge(t *testing.T) {
 			translations: map[string]string{
 				"ui_setting_plugin_script_tag": "Script",
 				"ui_setting_plugin_system_tag": "System",
-				"ui_plugin_dev_tag":            "Dev",
 			},
 		},
 	})
@@ -120,7 +119,6 @@ func TestPluginListEntriesOmitScriptBadge(t *testing.T) {
 		entries := app.pluginSettings.pluginListEntries(settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: store}}, []filteredPlugin{
 			{plugin: pluginSettingsPlugin{ID: "script", Runtime: "Script"}},
 			{plugin: pluginSettingsPlugin{ID: "system", IsSystem: true}},
-			{plugin: pluginSettingsPlugin{ID: "dev", Runtime: "Script", IsDev: true}},
 		}, 1)
 		badges := map[string]string{}
 		for _, entry := range entries {
@@ -128,7 +126,7 @@ func TestPluginListEntriesOmitScriptBadge(t *testing.T) {
 				badges[entry.ID] = entry.Item.Badge
 			}
 		}
-		assert.Equal(t, map[string]string{"script": "", "system": "System", "dev": "Dev"}, badges)
+		assert.Equal(t, map[string]string{"script": "", "system": "System"}, badges)
 	}
 }
 

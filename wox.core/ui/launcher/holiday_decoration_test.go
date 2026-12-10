@@ -244,3 +244,19 @@ func TestScheduleHolidayDecorationOnShowDefersAndCancels(t *testing.T) {
 		}
 	})
 }
+
+func TestHolidayDecorationElapsedContinuesWhileHidden(t *testing.T) {
+	started := time.Now().Add(-90 * time.Second)
+	s := holidayDecorationWindow{active: true, started: started}
+	s.hide()
+	if s.active {
+		t.Fatal("expected hide to mark decoration inactive")
+	}
+	if !s.started.Equal(started) {
+		t.Fatalf("expected started timestamp to remain %v across hide, got %v", started, s.started)
+	}
+	s.close()
+	if !s.started.IsZero() {
+		t.Fatalf("expected close to reset started timestamp, got %v", s.started)
+	}
+}

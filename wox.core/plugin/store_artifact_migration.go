@@ -177,8 +177,8 @@ func (s *Store) promotePreparedArtifact(ctx context.Context, old *Instance, mani
 	manager := GetPluginManager()
 	tx := artifactUpgrade{PluginID: manifest.Id}
 	if old != nil {
-		if old.IsSystemPlugin || old.IsDevPlugin {
-			return errors.New("cannot replace a development or system plugin")
+		if old.IsSystemPlugin {
+			return errors.New("cannot replace a system plugin")
 		}
 		oldKind := InstalledPluginArtifactKind(old)
 		tx.OldPath = old.PluginDirectory

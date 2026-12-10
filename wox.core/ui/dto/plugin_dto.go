@@ -36,7 +36,6 @@ type PluginDto struct {
 	AuthorizedDirectories  []string                            `json:",omitempty"`
 	Glances                []plugin.MetadataGlance
 	IsSystem               bool
-	IsDev                  bool
 	IsInstalled            bool
 	IsDisable              bool // only available when plugin is installed
 	IsUpgradable           bool
