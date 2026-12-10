@@ -25,7 +25,7 @@ func Test032LauncherPluginSettingRequiredSwitch(t *testing.T) {
 		setPluginSettingText(t, ctx, client, pluginSettingAccessKeyFieldID, pluginSettingValidationSavedKey)
 		selectInstalledPlugin(t, ctx, client, pluginSettingValidationOtherPluginID)
 		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			_, fieldFound := automationdriver.Find(snapshot, pluginSettingAccessKeyFieldID)
+			_, fieldFound := findPluginSettingAccessKeyField(snapshot)
 			return !fieldFound
 		}); err != nil {
 			current, snapErr := client.Snapshot(ctx)
@@ -42,7 +42,7 @@ func Test032LauncherPluginSettingRequiredSwitch(t *testing.T) {
 		setPluginSettingText(t, ctx, client, pluginSettingAccessKeyFieldID, "")
 		selectInstalledPlugin(t, ctx, client, pluginSettingValidationOtherPluginID)
 		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			_, fieldFound := automationdriver.Find(snapshot, pluginSettingAccessKeyFieldID)
+			_, fieldFound := findPluginSettingAccessKeyField(snapshot)
 			item, selected := automationdriver.Find(snapshot, pluginListAutomationID(pluginSettingValidationOtherPluginID))
 			return !fieldFound && selected && item.Selected
 		}); err != nil {
@@ -55,7 +55,7 @@ func Test032LauncherPluginSettingRequiredSwitch(t *testing.T) {
 
 		selectInstalledPlugin(t, ctx, client, pluginSettingValidationPluginID)
 		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			field, found := automationdriver.Find(snapshot, pluginSettingAccessKeyFieldID)
+			field, found := findPluginSettingAccessKeyField(snapshot)
 			return found && field.Value == pluginSettingValidationSavedKey && !pluginSettingFieldErrorVisible(snapshot)
 		}); err != nil {
 			current, snapErr := client.Snapshot(ctx)

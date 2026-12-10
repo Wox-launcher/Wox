@@ -37,13 +37,22 @@ func (h *lifecycleTestHost) LoadPlugin(context.Context, Metadata, string) (Plugi
 }
 func (h *lifecycleTestHost) Stop(context.Context) { h.started = false }
 
+func openProcessPolicyTestDB(t *testing.T, filename string, models ...any) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), filename)), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(models...))
+	return db
+}
+
 // Two simultaneous cold triggers must never see the same interpreter or a shared idle deadline.
 func TestProcessPoolIsolatesConcurrentTriggersAndIdleLeases(t *testing.T) {
 	logger = util.GetLogger()
 	ctx := util.NewTraceContext()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	m := newManager()
 	pool := NewProcessPool(func() Host { return &lifecycleTestHost{} })
 	defer pool.Stop(ctx)
@@ -167,9 +176,7 @@ func (f lifecycleManifestFixture) RestoreQueryResult(_ context.Context, req Rest
 func TestManifestDiscoveryAndScheduledLifetime(t *testing.T) {
 	logger = util.GetLogger()
 	ctx := util.NewTraceContext()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	m := newManager()
 	block := false
 	fixture := lifecycleManifestFixture{scheduled: func(ctx context.Context) error {
@@ -213,7 +220,7 @@ func TestManifestDiscoveryAndScheduledLifetime(t *testing.T) {
 	require.Nil(t, i.Implementation())
 	require.Len(t, m.ListPluginTools(ctx, nil, ListPluginToolsOption{}).Tools, 1)
 	require.Len(t, m.appendInjectedActions(ctx, source, Query{}, QueryResult{Title: "item"}), 1)
-	_, err = m.lifecycle.admitProcess(ctx, i, false)
+	_, err := m.lifecycle.admitProcess(ctx, i, false)
 	require.Error(t, err)
 	require.Nil(t, i.Implementation())
 	done, err := m.lifecycle.useProcess(ctx, i)
@@ -231,9 +238,7 @@ func TestManifestDiscoveryAndScheduledLifetime(t *testing.T) {
 // TestReplacedProcessCannotRestart covers a watchdog snapshot taken before reload.
 func TestReplacedProcessCannotRestart(t *testing.T) {
 	ctx := context.Background()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	m := newManager()
 	pool := NewProcessPool(func() Host { return &lifecycleTestHost{} })
 	defer pool.Stop(ctx)
@@ -270,9 +275,7 @@ func (h *blockedLoadHost) LoadPlugin(ctx context.Context, meta Metadata, dir str
 // TestQueryCancellationDoesNotRestartImport verifies that the second keypress reuses the completed load.
 func TestQueryCancellationDoesNotRestartImport(t *testing.T) {
 	ctx := context.Background()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	m := newManager()
 	ready, proceed := make(chan struct{}), make(chan struct{})
 	pool := NewProcessPool(func() Host { return &blockedLoadHost{startedLoad: ready, proceed: proceed} })
@@ -443,9 +446,7 @@ func TestProcessPermissionsSyncIndependently(t *testing.T) {
 
 func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
 	ctx := context.Background()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	m := newManager()
 	ran := make(chan struct{}, 2)
 	pool := NewProcessPool(func() Host {
@@ -508,9 +509,7 @@ func TestWildcardPermissionReasonMentionsExplicitKeywords(t *testing.T) {
 }
 
 func TestProcessStatusIntervalSeconds(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	scheduled := &Instance{
 		Metadata: Metadata{Id: "sched", Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 60, Reason: "Sync"}},
 		process:  newProcessLifecycleWithDB("sched", db),
@@ -556,9 +555,7 @@ func TestFormatScheduleInterval(t *testing.T) {
 }
 
 func TestTrackProcessActivityWithReasonPinReasons(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 
 	inst := &Instance{
 		Metadata: Metadata{Id: "radio"},

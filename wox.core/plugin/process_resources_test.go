@@ -1,15 +1,12 @@
 package plugin
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
 	"wox/database"
 
 	"github.com/stretchr/testify/require"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 // step feeds one sample into the warning evaluator and returns the alert key plus the stored sample.
@@ -101,9 +98,7 @@ func TestProcessResourceWarningEscalatesWithoutRepeatingOnDeescalation(t *testin
 }
 
 func TestHostActivityAttributionSurvivesIdleExit(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	lifecycle := newProcessLifecycleWithDB("wasm-attr-test", db)
 	i := &Instance{
 		Metadata: Metadata{Id: "wasm-attr-test"},

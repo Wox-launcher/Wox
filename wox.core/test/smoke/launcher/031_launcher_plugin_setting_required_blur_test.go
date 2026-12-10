@@ -24,7 +24,7 @@ func Test031LauncherPluginSettingRequiredBlur(t *testing.T) {
 		setPluginSettingText(t, ctx, client, pluginSettingAccessKeyFieldID, "temporary-key")
 		focusAutomationNode(t, ctx, client, "plugin-search")
 		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			field, found := automationdriver.Find(snapshot, pluginSettingAccessKeyFieldID)
+			field, found := findPluginSettingAccessKeyField(snapshot)
 			return found && field.Value == "temporary-key" && !pluginSettingFieldErrorVisible(snapshot)
 		}); err != nil {
 			current, snapErr := client.Snapshot(ctx)
@@ -38,7 +38,7 @@ func Test031LauncherPluginSettingRequiredBlur(t *testing.T) {
 		setPluginSettingText(t, ctx, client, pluginSettingAccessKeyFieldID, "")
 		focusAutomationNode(t, ctx, client, "plugin-search")
 		snapshot, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			field, found := automationdriver.Find(snapshot, pluginSettingAccessKeyFieldID)
+			field, found := findPluginSettingAccessKeyField(snapshot)
 			item, selected := automationdriver.Find(snapshot, pluginListAutomationID(pluginSettingBlurPluginID))
 			return found && field.Value == "" && pluginSettingFieldErrorVisible(snapshot) && selected && item.Selected
 		})

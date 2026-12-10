@@ -21,6 +21,9 @@ func openNetworkPermissionTestStore(t *testing.T) *setting.WoxSettingStore {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "grants.db")), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
 	return setting.NewWoxSettingStore(db)
 }
