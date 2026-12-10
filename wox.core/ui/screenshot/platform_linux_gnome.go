@@ -8,6 +8,7 @@ import (
 )
 
 const linuxGnomePortalChooserCloseDelay = 500 * time.Millisecond
+const linuxGnomePortalRestoreTokenFile = "screenshot-portal-restore-token-gnome"
 
 func init() {
 	registerLinuxWaylandCaptureBackend(linuxWaylandCaptureBackend{
@@ -18,9 +19,8 @@ func init() {
 	})
 }
 
-// newLinuxGnomeDesktopCapture always asks GNOME for one monitor. GNOME Wayland does not expose
-// global pointer coordinates, and its chooser can outlive the Start response briefly, so this
-// backend avoids silent restore and lets the chooser disappear before accepting the first frame.
+// newLinuxGnomeDesktopCapture uses the monitor the user chose in the Portal.
+// The chooser can outlive the Start response, so allow it to disappear before accepting a frame.
 func newLinuxGnomeDesktopCapture() (linuxDesktopCapture, error) {
 	return newLinuxPortalDesktopCapture(linuxGnomePortalCaptureConfig())
 }
@@ -31,6 +31,6 @@ func linuxGnomePortalCaptureConfig() linuxPortalCaptureConfig {
 		multiple:              false,
 		cursorMode:            1,
 		initialLatestFrameFor: linuxGnomePortalChooserCloseDelay,
-		disableRestore:        true,
+		restoreTokenFile:      linuxGnomePortalRestoreTokenFile,
 	}
 }

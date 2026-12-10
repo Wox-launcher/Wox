@@ -19,6 +19,9 @@ GdkDisplay; macOS uses the system pasteboard. Prepared formats and provider
 lifecycle state belong to this package. `Close` is idempotent and serialized
 against publication so interrupted window teardown cannot free in-flight data.
 Borrowed input pixels and PNG bytes remain immutable until publication returns.
+On GNOME Wayland, screenshot PNGs prefer the approved clipboard portal from the
+worker, because confirmation happens in a separate process and the launcher
+can be unfocused. The portal write uses the same history notification as `Write`.
 
 `Flush` accepts a generic UI-dispatch callback to materialize promised formats
 before normal process exit. Windows eager formats need no dispatcher. The

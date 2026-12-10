@@ -84,6 +84,20 @@ func prepareImagePayload(payload *clipboardImage) (*PreparedImage, error) {
 
 func (prepared *PreparedImage) Size() image.Point { return prepared.size }
 
+// PublishOnWorker tries a clipboard transport on the calling worker.
+// A false result with a nil error delegates publication to the native owner through Publish.
+func (prepared *PreparedImage) PublishOnWorker() (bool, error) {
+	if prepared == nil {
+		return false, errors.New("clipboard image is empty")
+	}
+	prepared.mu.Lock()
+	defer prepared.mu.Unlock()
+	if prepared.payload == nil {
+		return false, errors.New("clipboard image is closed")
+	}
+	return tryPublishPNGOnWorker(prepared.payload.png)
+}
+
 // Publish transfers formats on the owner's UI thread: HWND on Windows, GdkDisplay on Linux, system pasteboard on macOS.
 // High-level Write reaches clipboard history after its settle window. This entry does not open that window.
 func (prepared *PreparedImage) Publish(owner uintptr) error {

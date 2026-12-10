@@ -114,21 +114,24 @@ func TestPortalOwnerChangeDisablesLocalReads(t *testing.T) {
 		mimeTypes []string
 		wantOwn   bool
 		wantType  Type
+		changed   bool
 	}{
-		{"same offer", "/test/clipboard", []string{portalMimePNG}, false, ClipboardTypeImage},
-		{"empty selection", "/test/clipboard", nil, false, ""},
-		{"another session", "/test/other", nil, true, ClipboardTypeImage},
+		{"same formats", "/test/clipboard", []string{portalMimePNG}, false, ClipboardTypeImage, true},
+		{"empty selection", "/test/clipboard", nil, false, "", false},
+		{"another session", "/test/other", nil, true, ClipboardTypeImage, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			installOwnedPortalSelection(t, ClipboardTypeImage, portalMimePNG, []byte("owned payload"))
-			linuxClipboardPortal.latest.fingerprint = portalMimePNG
 			signal := &dbus.Signal{Body: []interface{}{test.session, map[string]dbus.Variant{
 				"session_is_owner": dbus.MakeVariant(false),
 				"mime_types":       dbus.MakeVariant(test.mimeTypes),
 			}}}
 			linuxPortalMu.Lock()
-			handleLinuxPortalSelectionOwnerChangedLocked(signal)
+			changed := handleLinuxPortalSelectionOwnerChangedLocked(signal)
 			linuxPortalMu.Unlock()
+			if changed != test.changed {
+				t.Fatalf("changed = %v, want %v", changed, test.changed)
+			}
 			if linuxClipboardPortal.ownsSelection != test.wantOwn {
 				t.Fatalf("owns selection = %v, want %v", linuxClipboardPortal.ownsSelection, test.wantOwn)
 			}
@@ -136,6 +139,24 @@ func TestPortalOwnerChangeDisablesLocalReads(t *testing.T) {
 				t.Fatalf("content type = %q, want %q", got, test.wantType)
 			}
 		})
+	}
+}
+
+// TestPortalSuccessiveImageOffers covers external copies that advertise identical formats.
+func TestPortalSuccessiveImageOffers(t *testing.T) {
+	installOwnedPortalSelection(t, ClipboardTypeImage, portalMimePNG, []byte("owned payload"))
+	signal := &dbus.Signal{
+		Name: portalSelectionOwnerChangedSignal,
+		Body: []any{linuxClipboardPortal.sessionPath, map[string]dbus.Variant{
+			"session_is_owner": dbus.MakeVariant(false),
+			"mime_types":       dbus.MakeVariant([]string{portalMimePNG}),
+		}},
+	}
+	for i := range 2 {
+		linuxClipboardPortal.signals <- signal
+		if !portalIsChanged() {
+			t.Fatalf("image offer %d was dropped", i+1)
+		}
 	}
 }
 
