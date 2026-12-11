@@ -36,14 +36,32 @@ type FrameResult struct {
 }
 
 type LauncherEdge struct {
-	Image *ui.Image
-	Size  ui.Size // Destination in logical units, anchored at the launcher's top left.
+	Image  *ui.Image
+	Size   ui.Size // Destination in logical units, anchored at the launcher's top left.
+	Detail LauncherDetail
+}
+
+// LauncherDetail is an immutable, comparable paint value. Its bounds let a
+// moving detail repaint independently of the full-width edge.
+type LauncherDetail interface {
+	Draw(*ui.DisplayList)
+	Bounds() ui.Rect
+}
+
+func (e LauncherEdge) Draw(list *ui.DisplayList) {
+	list.DrawImage(e.Image, ui.Rect{Width: e.Size.Width, Height: e.Size.Height})
+	if e.Detail != nil {
+		e.Detail.Draw(list)
+	}
 }
 
 type Frame struct {
 	ui.FrameInfo
 	Elapsed               time.Duration
 	Density, CornerRadius float32
+	LauncherHeight        float32       // Logical height of the owner, not the sky strip.
+	VisibleDelta          time.Duration // Zero on the first frame after the accessory was hidden.
+	JustOpened            bool          // Only the first decoration frame of a launcher opening.
 }
 
 var calendar []*Definition

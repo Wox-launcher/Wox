@@ -47,9 +47,9 @@ func snowOverhangProfile(x, width, radius, density float32) float32 {
 
 // Rasterize the launcher-side edge once at full size: a soft downward contact shadow,
 // translucent crystal icicles with rounded water-drop tips, and a fluffy snow overhang lip.
-func winterIcicles(key winterBankKey) *ui.Image {
+func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 	if key.width <= 0 || key.scale <= 0 || key.density <= 0 {
-		return nil
+		return nil, nil
 	}
 	scale := float64(key.scale * key.density)
 	width := int(math.Ceil(float64(key.width * key.scale)))
@@ -58,7 +58,7 @@ func winterIcicles(key winterBankKey) *ui.Image {
 	cornerMargin := int(math.Ceil(float64(key.radius * key.scale)))
 	if 2*cornerMargin >= width {
 		layer, _ := ui.NewImage(pixels)
-		return layer
+		return layer, nil
 	}
 
 	lipDepths := make([]float64, width)
@@ -86,6 +86,7 @@ func winterIcicles(key winterBankKey) *ui.Image {
 	// Pass 2: translucent crystal icicles emerging from beneath the snow overhang.
 	margin := float64(key.radius*key.scale) + 6*scale
 	lastRight := margin
+	var loose *iceTip
 	for _, cluster := range icicleClusters {
 		for _, tip := range cluster.tips {
 			center := float64(width)*cluster.anchor + tip.offset*scale
@@ -103,6 +104,13 @@ func winterIcicles(key winterBankKey) *ui.Image {
 			}
 			yStart := max(0, int(math.Floor(rootY)))
 			yEnd := min(height, int(math.Ceil(tipBottom)))
+			// Give the longest tip its own texture below a jagged fracture line.
+			// The overhang and its contact shadow stay on the launcher when it falls.
+			var piece *image.NRGBA
+			if tip.length == maxIcicleLength {
+				reach := rad*1.4 + 4*scale
+				piece = image.NewNRGBA(image.Rect(int(math.Floor(center-reach)), int(math.Floor(6*scale)), int(math.Ceil(center+reach)), yEnd))
+			}
 			for y := yStart; y < yEnd; y++ {
 				v := min(1, max(0, (float64(y)+0.5-rootY)/span))
 				flare := 1 + 0.30*smoothstep(0.22, 0, v)
@@ -120,7 +128,15 @@ func winterIcicles(key winterBankKey) *ui.Image {
 				xStart := max(cornerMargin, int(math.Floor(axis-half-1.5*scale)))
 				xEnd := min(width-cornerMargin, int(math.Ceil(axis+half+2.5*scale)))
 				for px := xStart; px < xEnd; px++ {
-					dst := pixels.NRGBAAt(px, y)
+					target := pixels
+					if piece != nil {
+						u := (float64(px) + 0.5 - center) / scale
+						fracture := (8 + 0.24*u + 0.9*math.Abs(u+0.7)) * scale
+						if float64(y)+0.5 >= fracture {
+							target = piece
+						}
+					}
+					dst := target.NRGBAAt(px, y)
 					left, right := max(float64(px), axis-half), min(float64(px+1), axis+half)
 					cov := max(0, right-left)
 
@@ -131,7 +147,7 @@ func winterIcicles(key winterBankKey) *ui.Image {
 					}
 					if cov <= 0 {
 						if dst.A > 0 {
-							pixels.SetNRGBA(px, y, dst)
+							target.SetNRGBA(px, y, dst)
 						}
 						continue
 					}
@@ -148,8 +164,15 @@ func winterIcicles(key winterBankKey) *ui.Image {
 					cb := 240 + 15*fresnel + 15*spec + 15*rimR + 15*collar + 15*tipGlint
 					ca := min(0.96, cov*(0.36+0.34*fresnel+0.55*spec+0.20*rimR+0.52*collar+0.35*tipGlint))
 
-					pixels.SetNRGBA(px, y, blendNRGBA(dst, cr, cg, cb, ca))
+					target.SetNRGBA(px, y, blendNRGBA(dst, cr, cg, cb, ca))
 				}
+			}
+			if piece != nil {
+				loose = &iceTip{}
+				loose.image, _ = ui.NewImage(piece)
+				sx, sy := key.width/float32(width), maxIcicleLength*key.density/float32(height)
+				loose.rect = ui.Rect{X: float32(piece.Rect.Min.X) * sx, Y: float32(piece.Rect.Min.Y) * sy,
+					Width: float32(piece.Rect.Dx()) * sx, Height: float32(piece.Rect.Dy()) * sy}
 			}
 		}
 	}
@@ -172,5 +195,5 @@ func winterIcicles(key winterBankKey) *ui.Image {
 	}
 
 	layer, _ := ui.NewImage(pixels)
-	return layer
+	return layer, loose
 }

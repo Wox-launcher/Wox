@@ -84,7 +84,8 @@ func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
 				t.Fatal(err)
 			}
 			var inside ui.DisplayList
-			inside.DrawImage(edge.Image, ui.Rect{Width: edge.Size.Width * scale, Height: edge.Size.Height * scale})
+			edge.Draw(&inside)
+			inside.TransformScene(scale, ui.Point{})
 			if err := renderer.Render(&inside); err != nil {
 				t.Fatal(err)
 			}

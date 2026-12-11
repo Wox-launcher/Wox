@@ -721,8 +721,7 @@ func (a *App) start() error {
 		Topmost: launcherQueryWindowTopmost(runtime.GOOS),
 		OnFrame: func(list *woxui.DisplayList, frame woxui.FrameInfo) {
 			host.Frame(list, frame)
-			edge := a.decoration.edge
-			list.DrawImage(edge.Image, woxui.Rect{Width: edge.Size.Width, Height: edge.Size.Height})
+			a.decoration.edge.Draw(list)
 		},
 		OnFramePresented:     onPresented,
 		OnBoundsChanged:      a.scheduleDecorationPlacement,
@@ -861,6 +860,9 @@ func (a *App) Close() error {
 
 // Hiding a native window can stop frames without rebuilding the launcher header.
 func (a *App) setLauncherVisible(visible bool) {
+	if visible && !a.visible {
+		a.decoration.opening = true
+	}
 	a.visible = visible
 	a.syncHomepageWidgetRow()
 	if !visible {
