@@ -21,6 +21,7 @@ const settingsTitleBarHeight = launcherview.SettingsTitleBarHeight
 
 func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 	snapshot := a.settingsSnapshot()
+	a.syncWidgetPreview(a.settingsWindow.open && a.widgets.managerVisible(snapshot.tab))
 	snapshot.general.Data.EnableOfflineMode = network.IsOffline()
 	snapshot.palette.DensityScale = a.appearance.densityMetrics.normalized().scale
 	items := settingItemsForSnapshot(snapshot)
@@ -305,6 +306,9 @@ func (a *App) settingsSearchResultTypeLabel(kind settingsSearchResultKind) strin
 }
 
 func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, width, height, imageScale float32) woxwidget.Widget {
+	if a.widgets.managerVisible(snapshot.tab) {
+		return a.widgetManagerPage(snapshot, width, height, imageScale)
+	}
 	contentWidth := launcherview.SettingsPageContentWidth(width)
 	children := make([]woxwidget.Widget, 0, len(items)+9)
 	description := a.settingsPageDescription(snapshot.tab)
@@ -429,6 +433,9 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			})
 			children = append(children, woxwidget.Keyed{Key: formFieldRowKey("settings-general", index), Child: target})
 		}
+	}
+	if snapshot.tab == "appearance" {
+		children = append(children, a.widgetSettings(snapshot, contentWidth)...)
 	}
 	if len(networkRows) > 0 {
 		children = append(children, a.buildSettingsSectionHeader(a.language.translate("i18n:ui_network"), contentWidth, snapshot.palette))

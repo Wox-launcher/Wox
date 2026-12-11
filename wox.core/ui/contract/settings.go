@@ -152,6 +152,7 @@ type GeneralSettings struct {
 	ActionPanelHotkey                  string
 	PreviewToggleHotkey                string
 	ClearQueryHotkey                   string
+	RecallQueryHotkey                  string
 	NavigationBindings                 setting.NavigationBindingMode
 	NavigationUpHotkey                 string
 	NavigationDownHotkey               string
@@ -451,6 +452,12 @@ type PluginSetting struct {
 	Settings        map[string]string
 }
 
+// PluginContribution describes a tool or widget listed in plugin settings.
+type PluginContribution struct {
+	Name        string
+	Description string
+}
+
 // PluginCatalogItem contains the plugin metadata consumed across settings surfaces.
 type PluginCatalogItem struct {
 	Process                *plugin.ProcessSnapshot
@@ -478,6 +485,7 @@ type PluginCatalogItem struct {
 	GrantedFilesystemPaths []string
 	AuthorizedDirectories  []string
 	Glances                []plugin.MetadataGlance
+	Widgets                []PluginContribution
 	IsSystem               bool
 	IsInstalled            bool
 	IsDisable              bool

@@ -4,7 +4,38 @@ import (
 	"encoding/json"
 	"testing"
 	"wox/common"
+	ui "wox/ui/runtime"
 )
+
+// Widget defaults follow the resolved platform colors, while an authored alpha stays exact.
+func TestWidgetThemeColors(t *testing.T) {
+	const legacy = `{"ActionContainerBackgroundColor":"#F0F2FE80","PreviewSplitLineColor":"#13204580"}`
+	const modern = `{"SchemaVersion":2,"ThemeId":"cards","ThemeName":"Cards","BaseBackgroundColor":"#111111","BaseTextColor":"#dddddd","BaseAccentColor":"#4477ee","WidgetBackgroundColor":"transparent","WidgetBorderColor":"#12345680","windows":{"WidgetBackgroundColor":null,"WidgetBorderColor":null,"ActionContainerBackgroundColor":"#F0F2FE80","PreviewSplitLineColor":"#13204580"}}`
+	inheritedFill, inheritedBorder := ui.Color{R: 240, G: 242, B: 254, A: 128}, ui.Color{R: 19, G: 32, B: 69, A: 51}
+	for _, tc := range []struct {
+		name, document, platform string
+		fill, border             ui.Color
+	}{
+		{"legacy", legacy, "macos", inheritedFill, inheritedBorder},
+		{"explicit", modern, "macos", ui.Color{}, ui.Color{R: 18, G: 52, B: 86, A: 128}},
+		{"inherited platform overrides", modern, "windows", inheritedFill, inheritedBorder},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var theme common.Theme
+			if err := json.Unmarshal([]byte(tc.document), &theme); err != nil {
+				t.Fatal(err)
+			}
+			resolved, err := theme.ResolveForTarget(tc.platform, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := paletteForTheme(fromCoreTheme(resolved)).componentTheme()
+			if got.WidgetBackground != tc.fill || got.WidgetBorder != tc.border {
+				t.Fatalf("widget fill/border = %v/%v, want %v/%v", got.WidgetBackground, got.WidgetBorder, tc.fill, tc.border)
+			}
+		})
+	}
+}
 
 // TestV2ContentPanelReachesRenderer covers both core delivery and editor preview parsing.
 func TestV2ContentPanelReachesRenderer(t *testing.T) {

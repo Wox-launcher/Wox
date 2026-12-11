@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"wox/common"
@@ -82,6 +83,7 @@ type viewSnapshot struct {
 	queryComplete         bool
 	queryLoading          bool
 	selected              int
+	focusedWidget         *widgetCard
 	hoveredResult         int
 	resultScroll          scrollController
 	resultScrollDetached  bool
@@ -170,6 +172,11 @@ func (a *App) snapshot() viewSnapshot {
 	if a.generalSettings != nil {
 		appFontFamily = a.generalSettings.Data().AppFontFamily
 	}
+	selected := a.resultList.selected
+	card := a.focusedWidgetCard()
+	if card != nil {
+		selected = -1
+	}
 	return viewSnapshot{
 		queryTabFeedback:      a.querySession.queryTabFeedback,
 		hint:                  a.querySession.query.QueryHint.Clone(),
@@ -180,7 +187,8 @@ func (a *App) snapshot() viewSnapshot {
 		resultsQueryID:        a.resultList.resultsQueryID,
 		queryComplete:         a.querySession.queryComplete,
 		queryLoading:          a.querySession.queryLoading,
-		selected:              a.resultList.selected,
+		selected:              selected,
+		focusedWidget:         card,
 		hoveredResult:         a.resultList.hoveredResult,
 		resultScroll:          a.resultList.resultScroll,
 		resultScrollDetached:  a.resultList.resultScrollDetached,
@@ -255,7 +263,8 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	}
 	toolbarHeight := float32(0)
 	aboutMenuOpen := snapshot.actionPanel && snapshot.actionPanelPurpose == actionPanelPurposeAbout
-	if !snapshot.show.HideToolbar && !chromeFullscreen && launcherToolbarHasContent(len(snapshot.results), snapshot.toolbarMsg != nil, aboutMenuOpen || snapshot.form != nil) {
+	widgetHeight := a.widgetRowHeight()
+	if !snapshot.show.HideToolbar && !chromeFullscreen && launcherToolbarHasContent(len(snapshot.results) > 0 || widgetHeight > 0, snapshot.toolbarMsg != nil, aboutMenuOpen || snapshot.form != nil) {
 		toolbarHeight = snapshot.densityMetrics.toolbarHeight
 	}
 	refinementHeight := float32(0)
@@ -283,7 +292,11 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	if footerOverlay {
 		underlayHeight = toolbarHeight
 	}
-	content := a.buildContent(snapshot, width, contentHeight, frame.Scale, underlayHeight)
+	rowHeight := min(contentHeight, widgetHeight)
+	content := a.buildContent(snapshot, width, contentHeight-rowHeight, frame.Scale, underlayHeight)
+	if rowHeight > 0 {
+		content = woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{a.widgetRow(snapshot, width, rowHeight, frame.Scale), content}}
+	}
 	var header woxwidget.Widget
 	if queryHeight > 0 {
 		header = a.buildHeader(snapshot, width, queryHeight, queryLineHeight, frame.Scale)
@@ -1496,6 +1509,11 @@ func (a *App) buildFooter(snapshot viewSnapshot, width, height, imageScale float
 	}
 	actions := make([]launcherview.LauncherToolbarAction, 0)
 	entries := unifiedActionPanelEntriesWithHide(snapshot.results, snapshot.selected, snapshot.toolbarMsg, a.webView.canHideWebViewPage())
+	selectionPurpose := actionPanelPurposeResult
+	if snapshot.focusedWidget != nil {
+		entries = append(entries, snapshot.focusedWidget.actionPanelEntries()...)
+		selectionPurpose = actionPanelPurposeWidget
+	}
 	for _, entry := range toolbarActionEntries(entries, snapshot.toolbarMsg != nil) {
 		if a.resultList.refinementPicker.id != "" && toolbarPinnedAction(entry) {
 			continue
@@ -1509,10 +1527,10 @@ func (a *App) buildFooter(snapshot viewSnapshot, width, height, imageScale float
 			Pinned: toolbarPinnedAction(entry), OnTap: func() { a.activateActionPanelEntry(entry) },
 		})
 	}
-	if len(unifiedActionPanelEntriesWithHide(snapshot.results, snapshot.selected, nil, a.webView.canHideWebViewPage())) > 0 {
+	if slices.ContainsFunc(entries, func(entry actionPanelEntry) bool { return entry.Source != actionPanelSourceToolbar }) {
 		actions = append(actions, launcherview.LauncherToolbarAction{
 			ID: "result-toolbar-more", Label: a.language.translate("i18n:toolbar_more_actions"), HotkeyLabels: formatHotkeyLabels(a.actionPanelHotkey()),
-			Active: snapshot.actionPanel && snapshot.actionPanelPurpose == actionPanelPurposeResult, OnTap: a.actions.toggleActionPanel,
+			Active: snapshot.actionPanel && snapshot.actionPanelPurpose == selectionPurpose, OnTap: a.actions.toggleActionPanel,
 		})
 	}
 	var menuIcon *woxui.Image

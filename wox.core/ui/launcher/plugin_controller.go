@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -515,6 +516,7 @@ func pluginSettingsPluginsFromContract(items []contract.PluginCatalogItem) ([]pl
 			GrantedFilesystemPaths: append([]string(nil), item.GrantedFilesystemPaths...),
 			AuthorizedDirectories:  append([]string(nil), item.AuthorizedDirectories...),
 			Glances:                glances,
+			Widgets:                slices.Clone(item.Widgets),
 			IsSystem:               item.IsSystem, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			SettingDefinitions: definitions,
 			Process:            item.Process, HasDynamicSettings: item.HasDynamicSettings,

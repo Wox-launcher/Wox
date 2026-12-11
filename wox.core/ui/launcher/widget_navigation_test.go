@@ -1,0 +1,378 @@
+package launcher
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"wox/common/icons"
+	widgetmodel "wox/common/widget"
+	"wox/i18n"
+	"wox/plugin"
+	"wox/setting"
+	"wox/ui/contract"
+	"wox/ui/launcher/view"
+	ui "wox/ui/runtime"
+	"wox/ui/widget"
+	"wox/ui/widgetview"
+
+	"github.com/stretchr/testify/require"
+)
+
+type paginatedWidgetFixture struct {
+	contract.Widgets
+	layout                 widgetmodel.Layout
+	refreshIntervalSeconds int
+}
+
+func (f *paginatedWidgetFixture) Layout() widgetmodel.Layout { return f.layout }
+func (f *paginatedWidgetFixture) Failed(string) bool         { return false }
+func (f *paginatedWidgetFixture) Catalog(context.Context) []plugin.WidgetCandidate {
+	return []plugin.WidgetCandidate{{PluginId: "usage", Declaration: widgetmodel.Declaration{Id: "metrics", Template: widgetmodel.Gauges, RefreshIntervalSeconds: f.refreshIntervalSeconds}}}
+}
+
+func (f *paginatedWidgetFixture) Edit(edit func(*widgetmodel.Layout) error) error {
+	return edit(&f.layout)
+}
+
+type widgetPreviewTestServices struct {
+	contract.Services
+	widgets contract.Widgets
+}
+
+func (s widgetPreviewTestServices) Widgets() contract.Widgets { return s.widgets }
+
+// Library entries identify the provider even when its widgets declare different card artwork.
+func TestWidgetLibraryUsesPluginIcon(t *testing.T) {
+	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
+	app.uiCall = nil
+	t.Cleanup(app.cancel)
+	provider := icons.Get(icons.PluginConverter)
+	app.widgets.managerData = &widgetManagerData{catalog: []plugin.WidgetCandidate{
+		{PluginId: "converter", PluginIcon: provider, Declaration: widgetmodel.Declaration{Id: "clock", Icon: icons.Get(icons.ControlClock).String()}},
+		{PluginId: "converter", PluginIcon: provider, Declaration: widgetmodel.Declaration{Id: "rates"}},
+	}}
+	settings := settingsSnapshot{palette: settingsPalette()}
+	key, _, _ := imageAppearanceCacheKey(fromCoreImage(provider), nil, 64, 64, themeColorIsDark(settings.palette.Background), nil)
+	logo := &ui.Image{Width: 64, Height: 64}
+	app.imageStore.images[key] = logo
+	page := app.widgetManagerPage(settings, 800, 600, 2).(widget.Stateful).Widget.(view.WidgetManagerProps)
+	require.Len(t, page.Available, 2)
+	for _, item := range page.Available {
+		require.Same(t, logo, item.Icon)
+	}
+}
+
+// Adding and removing the last widget must update both headings and the library action together.
+func TestWidgetManagerCapacity(t *testing.T) {
+	chinese, err := i18n.GetI18nManager().GetLangMap(t.Context(), i18n.LangCodeZhCn)
+	require.NoError(t, err)
+	fixture := &paginatedWidgetFixture{}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	app.uiCall = nil
+	app.language.translations = chinese
+	t.Cleanup(app.cancel)
+	frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 600}, PixelSize: ui.PixelSize{Width: 1200, Height: 900}, Scale: 1.5}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
+		return app.widgetManagerPage(settingsSnapshot{palette: settingsPalette()}, frame.Size.Width, frame.Size.Height, frame.Scale)
+	})
+	host.AttachServices(&chatEditorHostServices{})
+	defer host.Dispose()
+	const add widget.Key = "widget-settings-add-usage-metrics"
+	for _, count := range []int{0, 1, 2, 3, 4, 3} {
+		if count != len(fixture.layout.Instances) {
+			action := add
+			if count < len(fixture.layout.Instances) {
+				action = "widget-settings-remove"
+			}
+			require.True(t, host.RequestFocus(action))
+			require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEnter, Down: true}))
+		}
+		host.Frame(&ui.DisplayList{}, frame)
+		full := count == widgetmodel.MaxCards
+		want := map[string]string{"首页布局": fmt.Sprintf("已添加 %d 个，最多 4 个", count)}
+		if full {
+			want["首页布局"] = "已添加 4 个，已满"
+			want["可添加的小组件"] = "移除一个后即可添加"
+		}
+		descriptions := map[string]string{}
+		for _, n := range host.Snapshot().Tree.Nodes {
+			if n.Role == ui.AccessibilityRoleHeading && n.Description != "" {
+				descriptions[n.Label] = n.Description
+			}
+		}
+		require.Equal(t, want, descriptions)
+		require.Equal(t, !full, host.RequestFocus(add))
+	}
+}
+
+// New instances follow the declaration; moving an existing instance keeps its saved choice.
+func TestWidgetManagerBackgroundRefreshDefault(t *testing.T) {
+	for _, interval := range []int{0, 60} {
+		fixture := &paginatedWidgetFixture{refreshIntervalSeconds: interval, layout: widgetmodel.Layout{Enabled: true}}
+		app := New(false, widgetPreviewTestServices{widgets: fixture})
+		app.uiCall = nil
+		t.Cleanup(app.cancel)
+		page := func() view.WidgetManagerProps {
+			return app.widgetManagerPage(settingsSnapshot{palette: settingsPalette()}, 800, 600, 1).(widget.Stateful).Widget.(view.WidgetManagerProps)
+		}
+		page().Available[0].Activate()
+		first := fixture.layout.Instances[0].Id
+		require.Equal(t, interval > 0, fixture.layout.Instances[0].Background)
+		fixture.layout.Instances[0].Background = false
+		page().Available[0].Place(first, false)
+		require.Equal(t, interval > 0, fixture.layout.Instances[0].Background)
+		page().Pinned[1].Place(fixture.layout.Instances[0].Id, false)
+		require.Equal(t, first, fixture.layout.Instances[0].Id)
+		require.False(t, fixture.layout.Instances[0].Background)
+	}
+}
+
+func TestWidgetManagerPreviewKeepsGlassWhenLauncherThemeChanges(t *testing.T) {
+	fraction := 0.42
+	snapshot := &widgetmodel.Snapshot{Gauges: []widgetmodel.Metric{{Value: "42%", Fraction: &fraction}}}
+	fixture := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true, Instances: []widgetmodel.Instance{
+		{Id: "meter", PluginId: "usage", WidgetId: "metrics", Width: widgetmodel.RowColumns, Snapshot: snapshot},
+	}}}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	app.uiCall = nil
+	t.Cleanup(app.cancel)
+	settings := settingsSnapshot{palette: settingsPalette()}
+	settings.palette.DensityScale = 1.2
+	want := glassPreviewTheme
+	want.Controls.DensityScale = settings.palette.DensityScale
+
+	for _, background := range []string{"#fafafa", "#302040"} {
+		app.appearance.palette = paletteForTheme(themeData{WidgetBackgroundColor: background})
+		page := app.widgetManagerPage(settings, 800, 600, 1).(widget.Stateful).Widget.(view.WidgetManagerProps)
+		require.Equal(t, want, page.PreviewTheme)
+		require.Len(t, page.Pinned, 1)
+		card := page.Pinned[0].Card
+		require.Equal(t, want.WidgetBackground, card.Background)
+		require.Equal(t, want.WidgetBorder, card.Border)
+		require.Equal(t, want.Controls, card.Theme)
+		require.Same(t, snapshot, card.Instance.Snapshot)
+	}
+}
+
+// Page selection follows each instance through normal snapshot deliveries and resize.
+func TestWidgetPagesFollowInstance(t *testing.T) {
+	app := bindTestApp(&App{isPrimary: true, visible: true, show: showAppParams{StartPage: setting.StartPageHomepage}})
+	snapshot := &widgetmodel.Snapshot{Gauges: make([]widgetmodel.Metric, 10)}
+	f := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true, Instances: []widgetmodel.Instance{
+		{Id: "east", PluginId: "usage", WidgetId: "metrics", Width: 3, Snapshot: snapshot},
+		{Id: "west", PluginId: "usage", WidgetId: "metrics", Width: 9, Snapshot: snapshot},
+	}}}
+	app.readWidgetCards(f)
+	app.selectWidgetCardPage("east", 3)
+	app.selectWidgetCardPage("west", 2)
+	app.readWidgetCards(f)
+	require.Equal(t, 3, app.widgets.cards[0].pages.Index)
+	require.Equal(t, 2, app.widgets.cards[1].pages.Index)
+	// The east card's old fourth item now belongs to page two.
+	f.layout.Instances[0].Width, f.layout.Instances[1].Width = 6, 6
+	f.layout.Instances[0], f.layout.Instances[1] = f.layout.Instances[1], f.layout.Instances[0]
+	app.readWidgetCards(f)
+	require.Equal(t, "east", app.widgets.cards[1].Id)
+	require.Equal(t, 1, app.widgets.cards[1].pages.Index)
+	require.Equal(t, "west", app.widgets.focused)
+	f.layout.Instances[1].Snapshot = &widgetmodel.Snapshot{Gauges: make([]widgetmodel.Metric, 2)}
+	app.readWidgetCards(f)
+	require.Zero(t, app.widgets.cards[1].pages.Index)
+	require.Equal(t, 1, app.widgets.cards[1].pages.Count())
+	require.Equal(t, 2, app.widgets.cards[0].pages.Index)
+}
+
+func TestWidgetCardsWrapBetweenSelectableRows(t *testing.T) {
+	app := bindTestApp(&App{
+		isPrimary: true, visible: true,
+		show: showAppParams{StartPage: setting.StartPageHomepage},
+		resultList: resultController{
+			selected: 1,
+			results: []queryResult{{IsGroup: true}, {ID: "first", Actions: []resultAction{{ID: "open", Name: "Open first"}}},
+				{ID: "last", Actions: []resultAction{{ID: "open", Name: "Open last"}}}, {IsGroup: true}},
+		},
+		widgets: widgetState{cards: []widgetCard{
+			{Instance: widgetmodel.Instance{Id: "a"}},
+			{Instance: widgetmodel.Instance{Id: "b"}},
+		}},
+	})
+	for _, step := range []struct {
+		key   ui.Key
+		focus string
+		row   int
+	}{
+		{ui.KeyArrowUp, "a", 1},
+		{ui.KeyArrowRight, "b", 1},
+		{ui.KeyArrowUp, "", 2},
+		{ui.KeyArrowDown, "a", 2},
+		{ui.KeyArrowDown, "", 1},
+	} {
+		require.True(t, app.navigateWidgetCards(step.key))
+		require.Equal(t, step.focus, app.widgets.focused)
+		require.Equal(t, step.row, app.resultList.selected)
+		entries := app.actions.currentActionPanelEntries()
+		if step.focus == "" {
+			require.Len(t, entries, 1)
+			require.Equal(t, actionPanelSourceResult, entries[0].Source)
+			require.Equal(t, step.row, entries[0].ResultIndex)
+		} else {
+			require.Equal(t, actionPanelSourceWidget, entries[0].Source)
+			require.Equal(t, step.focus, entries[0].WidgetInstanceID)
+		}
+	}
+	app.querySession.query.QueryText = "search"
+	require.False(t, app.navigateWidgetCards(ui.KeyArrowUp))
+}
+
+func TestPaginatedWidgetEnterUsesVisibleItem(t *testing.T) {
+	s := &widgetmodel.Snapshot{
+		Items:      []widgetmodel.Item{{Id: "a", ActionId: "open-a"}, {Id: "b", ActionId: "open-b"}, {Id: "c"}},
+		Actions:    []widgetmodel.Action{{Id: "open-all", Title: "Open all"}, {Id: "open-a", Title: "Open A"}, {Id: "open-b", Title: "Open B", ToolbarTitle: "Open"}},
+		ListLayout: widgetmodel.ListTiles,
+	}
+	c := widgetCard{Instance: widgetmodel.Instance{Snapshot: s}, declaration: widgetmodel.Declaration{Template: widgetmodel.List}}
+	c.pages = widgetview.Paginate(widgetmodel.List, s, 3, 1)
+	require.Equal(t, "open-b", c.primaryAction())
+	panel := c.actionPanelEntries()
+	defaults := toolbarActionEntries(panel, false)
+	require.Len(t, defaults, 1)
+	require.Equal(t, "open-b", defaults[0].WidgetActionID)
+	require.Equal(t, "Open", defaults[0].Name)
+	require.Equal(t, "Open B", panel[2].Name)
+	c.pages.Select(2)
+	require.Equal(t, "open-all", c.primaryAction())
+	require.Equal(t, "Open all", toolbarActionEntries(c.actionPanelEntries(), false)[0].Name)
+	c.pages = widgetview.Paginate(widgetmodel.List, s, 6, 0)
+	require.Equal(t, "open-all", c.primaryAction())
+}
+
+func TestFullWidthChartPagesUseVisibleAction(t *testing.T) {
+	s := &widgetmodel.Snapshot{
+		InstanceId: "regions",
+		ChartPages: []widgetmodel.ChartPage{{ActionId: "east"}, {ActionId: "west"}},
+		Actions:    []widgetmodel.Action{{Id: "east", Title: "Open East"}, {Id: "west", Title: "Open West"}},
+	}
+	c := widgetCard{Instance: widgetmodel.Instance{Snapshot: s}, declaration: widgetmodel.Declaration{Template: widgetmodel.Charts}}
+	for _, width := range []int{3, 6, 12} {
+		c.pages = widgetview.Paginate(widgetmodel.Charts, s, width, 0)
+		require.Equal(t, 2, c.pages.Count())
+		require.Equal(t, "east", c.primaryAction())
+		c.pages.Select(1)
+		require.Equal(t, "west", c.primaryAction())
+		require.Equal(t, "Open West", toolbarActionEntries(c.actionPanelEntries(), false)[0].Name)
+	}
+}
+
+// A widget may name one of its plugin actions "refresh" alongside Wox's manual refresh.
+func TestWidgetCardPanelKeepsInstanceAndActionIdentity(t *testing.T) {
+	app := bindTestApp(&App{isPrimary: true, visible: true, show: showAppParams{StartPage: setting.StartPageHomepage},
+		resultList: resultController{results: []queryResult{{Actions: []resultAction{{ID: "other", Name: "Result action"}}}}},
+	})
+	settingsAction := &plugin.QueryResultAction{
+		Name: "打开媒体播放器设置", SearchAliases: []string{"Open Media Player settings"},
+		Icon: icons.Get(icons.ActionSettings), TailIcon: icons.Get(icons.PluginMediaPlayer), IsSystemAction: true,
+	}
+	card := widgetCard{layoutCount: 1, pluginSettings: settingsAction, Instance: widgetmodel.Instance{Id: "player", Width: 12, Snapshot: &widgetmodel.Snapshot{
+		Actions: []widgetmodel.Action{{Id: "play", Title: "Play"}, {Id: "refresh", Title: "Reload media library"}},
+	}}}
+	app.widgets.cards = []widgetCard{card}
+	app.widgets.focused = card.Id
+	app.actions.toggleActionPanel()
+	require.Equal(t, actionPanelPurposeWidget, app.actions.actionPanelPurpose)
+	entries := app.actions.currentActionPanelEntries()
+	require.Len(t, entries, 6)
+	settingsEntry := entries[4]
+	require.Equal(t, widgetConfigurePlugin, settingsEntry.WidgetCommand)
+	require.Equal(t, settingsAction.Name, settingsEntry.Name)
+	require.Equal(t, settingsAction.SearchAliases, settingsEntry.SearchAliases)
+	require.Equal(t, fromCoreImage(settingsAction.Icon), settingsEntry.Icon)
+	require.Equal(t, fromCoreImage(settingsAction.TailIcon), settingsEntry.TailIcon)
+	require.NotEqual(t, entries[1].Key, entries[2].Key)
+	require.Equal(t, "play", entries[0].WidgetActionID)
+	require.Equal(t, "enter", entries[0].Hotkey)
+	app.actions.selectAction(1)
+	app.widgets.cards[0].Snapshot = &widgetmodel.Snapshot{Actions: []widgetmodel.Action{{Id: "refresh", Title: "Reload media library"}}}
+	app.reconcileWidgetCardActionPanel()
+	require.Equal(t, 0, app.actions.actionSelected)
+	require.Equal(t, entries[1].Key, app.actions.actionSelectionKey)
+	app.widgets.cards = nil
+	app.reconcileWidgetCardActionPanel()
+	require.False(t, app.actions.actionPanel)
+	require.Equal(t, "Result action", app.actions.currentActionPanelEntries()[0].Name)
+}
+
+// Typing either language in the widget panel must select the same visible command.
+func TestWidgetActionFilterInChinese(t *testing.T) {
+	chinese, err := i18n.GetI18nManager().GetLangMap(t.Context(), i18n.LangCodeZhCn)
+	require.NoError(t, err)
+	app := bindTestApp(&App{isPrimary: true, visible: true, show: showAppParams{StartPage: setting.StartPageHomepage},
+		language: languageCatalog{translations: chinese}})
+	card := widgetCard{Instance: widgetmodel.Instance{Id: "load", Width: 6}, layoutCount: 2, rightID: "next"}
+	app.widgets.cards, app.widgets.focused = []widgetCard{card}, card.Id
+	app.actions.toggleActionPanel()
+	require.Equal(t, actionPanelPurposeWidget, app.actions.actionPanelPurpose)
+	for _, tc := range []struct {
+		query, label string
+		command      widgetCommand
+	}{
+		{"remove", "从首页移除小组件", widgetRemove},
+		{"移除", "从首页移除小组件", widgetRemove},
+		{"refresh", "刷新", widgetRefresh},
+		{"smaller", "调窄小组件", widgetShrink},
+	} {
+		app.actions.setActionFilterValue(tc.query)
+		entries := app.actions.currentActionPanelEntries()
+		require.NotEqual(t, -1, app.actions.actionSelected, tc.query)
+		selected := entries[app.actions.actionSelected]
+		require.Equal(t, tc.command, selected.WidgetCommand, tc.query)
+		require.Equal(t, tc.label, app.language.translate(selected.Name))
+	}
+}
+
+// Filtering a localized transport action follows the current snapshot's playback state.
+func TestWidgetPlaybackActionFilterInChinese(t *testing.T) {
+	card := widgetCard{Instance: widgetmodel.Instance{Id: "player", Snapshot: &widgetmodel.Snapshot{}}}
+	for _, tc := range []struct{ label, alias, query, unavailable string }{
+		{"播放", "Play", "play", "pause"},
+		{"暂停", "Pause", "pause", "play"},
+	} {
+		card.Snapshot.Actions = []widgetmodel.Action{{Id: "transport", Title: tc.label, SearchAliases: []string{tc.alias}}}
+		entries := card.actionPanelEntries()
+		for _, query := range []string{tc.query, tc.label} {
+			matches := filteredActionIndices(entries, query, nil, false)
+			require.NotEmpty(t, matches, query)
+			selected := entries[matches[0]]
+			require.Equal(t, "transport", selected.WidgetActionID)
+			require.Equal(t, tc.label, selected.Name)
+		}
+		for _, index := range filteredActionIndices(entries, tc.unavailable, nil, false) {
+			require.NotEqual(t, "transport", entries[index].WidgetActionID)
+		}
+	}
+}
+
+// Offer only edits that can change the configured position or width of the selected instance.
+func TestWidgetCardAvailableLayoutActions(t *testing.T) {
+	for _, tc := range []struct {
+		count, width  int
+		left, right   string
+		layoutActions []widgetCommand
+	}{
+		{1, 12, "", "", nil},
+		{2, 6, "", "", nil}, // Only one provider is available.
+		{2, 6, "a", "", []widgetCommand{widgetMoveLeft, widgetShrink, widgetGrow}},
+		{3, 6, "", "b", []widgetCommand{widgetMoveRight, widgetShrink}},
+		{4, 3, "a", "b", []widgetCommand{widgetMoveLeft, widgetMoveRight}},
+	} {
+		card := widgetCard{Instance: widgetmodel.Instance{Id: "card", Width: tc.width}, leftID: tc.left, rightID: tc.right, layoutCount: tc.count, pluginSettings: &plugin.QueryResultAction{IsSystemAction: true}}
+		var commands []widgetCommand
+		for _, entry := range card.actionPanelEntries() {
+			require.True(t, entry.IsSystemAction)
+			require.Equal(t, entry.WidgetCommand == widgetRefresh, entry.IsDefault)
+			commands = append(commands, entry.WidgetCommand)
+		}
+		want := append([]widgetCommand{widgetRefresh}, tc.layoutActions...)
+		require.Equal(t, append(want, widgetManage, widgetConfigurePlugin, widgetRemove), commands)
+	}
+}

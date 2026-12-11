@@ -4,6 +4,8 @@
   "BaseBackgroundColor": "#232933BF",
   "BaseTextColor": "#E2E8F0FF",
   "BaseAccentColor": "#00A88EFF",
+  "WidgetBackgroundColor": "#2D344099",
+  "WidgetBorderColor": "#4A556866",
   "ThemeId": "532238bc-6eda-4011-a080-c365b67486fc",
   "ThemeName": "Wox Auto",
   "Description": "Auto switch between light and dark theme based on system appearance",

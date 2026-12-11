@@ -225,6 +225,9 @@ func validateSingleFilePluginMetadata(_ context.Context, filePath string, parsed
 	if err := metadata.ValidateLifecycle(); err != nil {
 		return Metadata{}, err
 	}
+	if err := metadata.ValidateWidgets(); err != nil {
+		return Metadata{}, err
+	}
 	if err := metadata.ValidateGlances(); err != nil {
 		return Metadata{}, fmt.Errorf("invalid glances: %w", err)
 	}

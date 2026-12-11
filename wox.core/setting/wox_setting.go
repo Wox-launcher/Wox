@@ -8,6 +8,7 @@ import (
 	"strings"
 	"wox/cloudsync"
 	"wox/common"
+	"wox/common/widget"
 	"wox/i18n"
 	"wox/util"
 	"wox/util/locale"
@@ -33,7 +34,9 @@ type WoxSetting struct {
 	RefinementHotkey          *PlatformValue[string]
 	ActionPanelHotkey         *PlatformValue[string] // Action Hotkey; new default primary+K, existing users keep J via migration.
 	PreviewToggleHotkey       *PlatformValue[string]
+	HomepageWidgetLayout      *WoxSettingValue[widget.Layout]
 	ClearQueryHotkey          *PlatformValue[string] // Clear Query Hotkey; empty by default (opt-in).
+	RecallQueryHotkey         *PlatformValue[string]
 	NavigationBindings        *WoxSettingValue[NavigationBindingMode]
 	NavigationUpHotkey        *PlatformValue[string]
 	NavigationDownHotkey      *PlatformValue[string]
@@ -521,7 +524,9 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		RefinementHotkey:          NewPlatformValue(store, "RefinementHotkey", "ctrl+f", "command+f", "ctrl+f"),
 		ActionPanelHotkey:         NewPlatformValue(store, "ActionPanelHotkey", DefaultActionPanelHotkeyWindows, DefaultActionPanelHotkeyMac, DefaultActionPanelHotkeyLinux),
 		PreviewToggleHotkey:       NewPlatformValue(store, "PreviewToggleHotkey", "ctrl+p", "command+p", "ctrl+p"),
+		HomepageWidgetLayout:      NewLocalWoxSettingValue(store, "HomepageWidgetLayout", widget.Layout{Enabled: true}),
 		ClearQueryHotkey:          NewPlatformValue(store, "ClearQueryHotkey", "", "", ""),
+		RecallQueryHotkey:         NewPlatformValue(store, "RecallQueryHotkey", "ctrl+shift+h", "command+shift+h", "ctrl+shift+h"),
 		NavigationBindings:        NewWoxSettingValue(store, "NavigationBindings", NavigationBindingModeOff),
 		NavigationUpHotkey:        NewPlatformValue(store, "NavigationUpHotkey", "", "", ""),
 		NavigationDownHotkey:      NewPlatformValue(store, "NavigationDownHotkey", "", "", ""),

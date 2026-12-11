@@ -81,6 +81,7 @@
   "linux": {
     "AppBorderRadius": 8,
     "ActionContainerBackgroundColor": "#131518B2",
+    "WidgetBackgroundColor": "#131518B2",
     "ToolbarBackgroundColor": "#0D0D0DA5",
     "variants": {
       "hyprland": {
@@ -100,6 +101,7 @@
         "backgroundBlur": {
           "AppBackgroundColor": "#050505BC",
           "ActionContainerBackgroundColor": "#0A0A0A98",
+          "WidgetBackgroundColor": "#0A0A0A98",
           "ToolbarBackgroundColor": "#16161600",
           "ToolbarBlurBrightness": 0.3
         }
@@ -108,6 +110,8 @@
   },
   "ActionContainerDividerColor": "#FFFFFF28",
   "ResultItemHoverBackgroundColor": "#FFFFFF06",
+  "WidgetBackgroundColor": "#1A1A1A3E",
+  "WidgetBorderColor": "#FFFFFF10",
   "PreviewBackgroundColor": "#EDEDF209",
   "PreviewBorderColor": "#FFFFFF28",
   "PreviewTagFontColor": "#E0E0E6CC",

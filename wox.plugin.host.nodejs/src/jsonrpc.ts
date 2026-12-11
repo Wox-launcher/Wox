@@ -187,6 +187,16 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
       return onDragOut(ctx, request)
     case "onLLMStream":
       return onLLMStream(ctx, request)
+    case "getWidgetSnapshots": {
+      const instance = pluginInstances.get(request.PluginId)?.Plugin
+      if (!instance?.getWidgetSnapshots) throw new Error("Widget handler getWidgetSnapshots is unavailable")
+      return instance.getWidgetSnapshots(ctx, JSON.parse(request.Params.Option))
+    }
+    case "runWidgetAction": {
+      const instance = pluginInstances.get(request.PluginId)?.Plugin
+      if (!instance?.runWidgetAction) throw new Error("Widget handler runWidgetAction is unavailable")
+      return instance.runWidgetAction(ctx, JSON.parse(request.Params.Option))
+    }
     case "restoreQueryResult":
       return onRestoreQueryResult(ctx, request)
     case "onMRURestore":

@@ -169,7 +169,8 @@ const char *wox_mr_get_now_playing_json(void) {
             [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
         }
         if (!(doneInfo && donePlay && donePID)) return NULL;
-        if (!np || np.count == 0) return NULL;
+        // A successful empty reading must clear the previous track in cached views.
+        if (!np || np.count == 0) return strdup("null");
 
         NSMutableDictionary *out = [NSMutableDictionary dictionary];
         NSString *title = np[@"kMRMediaRemoteNowPlayingInfoTitle"]; if (title) out[@"title"] = title;

@@ -52,6 +52,7 @@ type settingsData struct {
 	ActionPanelHotkey                  string
 	PreviewToggleHotkey                string
 	ClearQueryHotkey                   string
+	RecallQueryHotkey                  string
 	NavigationBindings                 setting.NavigationBindingMode
 	NavigationUpHotkey                 string
 	NavigationDownHotkey               string
@@ -229,14 +230,15 @@ func settingTabs(isDev bool) []settingTab {
 var boolChoices = []settingChoice{{value: "false", label: "Off"}, {value: "true", label: "On"}}
 
 type settingNavSpec struct {
-	id       string
-	tab      string
-	labelKey string
-	fallback string
-	icon     string
-	mode     string
-	depth    int
-	parent   bool
+	id            string
+	tab           string
+	labelKey      string
+	fallback      string
+	icon          string
+	mode          string
+	depth         int
+	parent        bool
+	searchAliases []string
 }
 
 func settingNavSpecs(isDev bool) []settingNavSpec {
@@ -350,6 +352,12 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if err := a.runOnUI("open settings state", func() {
 		a.settingsWindow.beginSessionLocked(tab)
+		if windowContext.Path == widgetSettingsPath {
+			a.widgets.editing = windowContext.Param
+			a.widgets.openManager()
+		} else {
+			a.widgets.managing = false
+		}
 		a.syncHolidayDecoration()
 		if tab == "processes" {
 			a.runtimeSettings.pollPluginProcesses()
@@ -679,6 +687,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		ActionPanelHotkey:                  loaded.ActionPanelHotkey,
 		PreviewToggleHotkey:                loaded.PreviewToggleHotkey,
 		ClearQueryHotkey:                   loaded.ClearQueryHotkey,
+		RecallQueryHotkey:                  loaded.RecallQueryHotkey,
 		NavigationBindings:                 loaded.NavigationBindings,
 		NavigationUpHotkey:                 loaded.NavigationUpHotkey,
 		NavigationDownHotkey:               loaded.NavigationDownHotkey,
@@ -806,6 +815,11 @@ func (a *App) onSettingsKey(event woxui.KeyEvent) bool {
 	if a.settingsSearch.Focused() {
 		return false
 	}
+	if a.widgets.managerVisible(a.settingsWindow.tab) {
+		// The focused widget control already handled its keys. Text edits save on change;
+		// an unclaimed Return must not activate the selected row of the hidden Appearance page.
+		return event.Key == woxui.KeyEnter && event.Modifiers == 0
+	}
 	if a.pluginSettings.onPluginSettingsKey(event) {
 		return true
 	}
@@ -905,6 +919,7 @@ func (a *App) selectSettingTab(tab string) {
 	if tab == "debug" && !a.isDev {
 		return
 	}
+	a.widgets.managing = false
 	a.settingsSearch.blurSettingsSearch()
 	a.hotkeyRecording.stopHotkeyRecording()
 	loadPlugins := false
@@ -1109,6 +1124,9 @@ func (a *App) selectSettingsNavItem(item settingNavSpec) {
 		return
 	}
 	a.selectSettingTab(item.tab)
+	if item.mode == widgetSettingsPath {
+		a.widgets.openManager()
+	}
 }
 
 func (a *App) moveSettingTab(delta int) {
@@ -1515,7 +1533,7 @@ func settingTabForPath(path string) string {
 	switch strings.TrimSpace(path) {
 	case "", "/", "/general":
 		return "general"
-	case "/ui", "/appearance":
+	case "/ui", "/appearance", widgetSettingsPath:
 		return "appearance"
 	case "/hotkeys", "hotkeys", "/query/hotkeys", "/hotkey":
 		return "hotkey"

@@ -39,7 +39,6 @@ type pluginSettingsPlugin struct {
 	TriggerKeywords        []string                    `json:"TriggerKeywords"`
 	RuntimeTriggerKeywords []string                    `json:"RuntimeTriggerKeywords,omitempty"`
 	Commands               []pluginCommand             `json:"Commands"`
-	Tools                  []pluginTool                `json:"Tools"`
 	SupportedOS            []string                    `json:"SupportedOS"`
 	Features               []pluginFeature             `json:"Features"`
 	Permissions            *plugin.MetadataPermissions `json:"Permissions,omitempty"`
@@ -58,16 +57,14 @@ type pluginSettingsPlugin struct {
 	SettingDefinitions     []formDefinition            `json:"SettingDefinitions"`
 	Setting                pluginSettingsData          `json:"Setting"`
 	HasNativeSettings      bool                        `json:"HasNativeSettings"`
+
+	Tools   []contract.PluginContribution `json:"Tools"`
+	Widgets []contract.PluginContribution `json:"Widgets"`
 }
 
 type pluginCommand struct {
 	Command     string `json:"Command"`
 	Description string `json:"Description"`
-}
-
-type pluginTool struct {
-	Name        string
-	Description string
 }
 
 type pluginFeature struct {

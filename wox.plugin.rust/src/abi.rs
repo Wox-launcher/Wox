@@ -578,6 +578,36 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 error: String::new(),
             })
         }
+        "getWidgetSnapshots" => {
+            let result = serde_json::from_value(env.params["Option"].clone())
+                .map_err(|error| error.to_string())
+                .and_then(|option| plugin.get_widget_snapshots(&ctx, &api, option));
+            match result {
+                Ok(value) => write_response(GuestResponse {
+                    result: Some(value),
+                    error: String::new(),
+                }),
+                Err(error) => write_response(GuestResponse::<()> {
+                    result: None,
+                    error,
+                }),
+            }
+        }
+        "runWidgetAction" => {
+            let result = serde_json::from_value(env.params["Option"].clone())
+                .map_err(|error| error.to_string())
+                .and_then(|option| plugin.run_widget_action(&ctx, &api, option));
+            match result {
+                Ok(value) => write_response(GuestResponse {
+                    result: Some(value),
+                    error: String::new(),
+                }),
+                Err(error) => write_response(GuestResponse::<()> {
+                    result: None,
+                    error,
+                }),
+            }
+        }
         "restoreQueryResult" => match dispatch_restore_query_result(plugin, &ctx, &api, &env.params) {
             Ok(res) => write_response(GuestResponse {
                 result: Some(res),

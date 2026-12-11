@@ -188,22 +188,27 @@ func (n *node) place(x, y float32) {
 }
 
 func (n *node) hitTest(point woxui.Point) *node {
-	return n.hitTestAt(point, woxui.Point{})
+	return n.hitTestAt(point, woxui.Point{}, false)
 }
 
-// hitTestAt hit-tests against window-space bounds accumulated from origin.
-func (n *node) hitTestAt(point woxui.Point, origin woxui.Point) *node {
+func (n *node) hitTestDrop(point woxui.Point) *node {
+	return n.hitTestAt(point, woxui.Point{}, true)
+}
+
+// Drop-only regions participate during a drag. Ordinary presses on their empty
+// space must still reach controls behind them, including the window title bar.
+func (n *node) hitTestAt(point woxui.Point, origin woxui.Point, includeDropRegions bool) *node {
 	bounds := offsetRect(n.bounds, origin)
 	if !containsPoint(bounds, point) {
 		return nil
 	}
 	childOrigin := woxui.Point{X: bounds.X, Y: bounds.Y}
 	for index := len(n.children) - 1; index >= 0; index-- {
-		if hit := n.children[index].hitTestAt(point, childOrigin); hit != nil {
+		if hit := n.children[index].hitTestAt(point, childOrigin, includeDropRegions); hit != nil {
 			return hit
 		}
 	}
-	if n.gesture != nil || n.dragRegion != nil {
+	if n.gesture != nil || (n.dragRegion != nil && (includeDropRegions || n.dragRegion.SourceType != "")) {
 		return n
 	}
 	// Modal scopes are opaque pointer surfaces. Returning the scope for an otherwise
@@ -1653,6 +1658,7 @@ type gesture struct {
 	onHover            func(bool)
 	onHoverAt          func(bool, woxui.Rect)
 	coverHover         bool
+	deferPressToParent bool
 	observeDescendants bool
 	onPressChange      func(bool)
 	onTap              func()
@@ -1671,7 +1677,7 @@ type gesture struct {
 	onPointerObserve   func(woxui.PointerEvent)
 	// onScrollHandled reports whether this gesture consumed the delta so an
 	// ancestor scroll view can continue at nested-scroll boundaries.
-	onScrollHandled func(woxui.Point) bool
+	onScrollHandled func(woxui.PointerEvent) bool
 	// onSelectionStart begins a drag-based text selection anchored at the given local point.
 	onSelectionStart func(position woxui.Point, modifiers woxui.KeyModifiers)
 	// onSelectionExtend updates the selection focus to the given local point while dragging.
@@ -1695,6 +1701,9 @@ type Gesture struct {
 	// surface can reveal its thumb after motion instead of appearing under a
 	// popup that just opened beneath the cursor.
 	CoverHover bool
+	// DeferPressToParent lets a hover-sensitive region use its enclosing gesture
+	// for button presses and releases after OnPointer declines the event.
+	DeferPressToParent bool
 	// HoverOnlyWhenTextTruncated gates hover callbacks on the ellipsis decision of a laid-out descendant.
 	HoverOnlyWhenTextTruncated bool
 	// ObserveDescendants also receives primary press state, double and secondary taps
@@ -1726,6 +1735,9 @@ type Gesture struct {
 	// OnScrollHandled returns false to pass an unconsumed delta to the nearest
 	// ancestor scroll gesture.
 	OnScrollHandled func(delta woxui.Point) bool
+	// OnScrollEvent takes precedence over OnScrollHandled when a gesture also
+	// needs the device's scroll phase. Its position is local to this gesture.
+	OnScrollEvent func(event woxui.PointerEvent) bool
 	// OnSelectionStart begins a drag-based selection (e.g. text drag-select) anchored at the local point.
 	// When set, pointer-down on this gesture starts a selection drag instead of a tap, so OnTap/OnTapAt
 	// are skipped until the pointer is released without significant movement.
@@ -1766,12 +1778,17 @@ func (w Gesture) layout(ctx context, available constraints) *node {
 		target.key = Key(w.ID)
 	}
 	target.kind = "gesture"
+	scroll := w.OnScrollEvent
+	if handled := w.OnScrollHandled; scroll == nil && handled != nil {
+		scroll = func(event woxui.PointerEvent) bool { return handled(event.Scroll) }
+	}
 	target.gesture = &gesture{
+		deferPressToParent: w.DeferPressToParent,
 		observeDescendants: w.ObserveDescendants,
 		id:                 w.ID, cursor: w.Cursor, cursorAt: w.CursorAt, onHover: w.OnHover, onHoverAt: w.OnHoverAt, coverHover: w.CoverHover, onPressChange: w.OnPressChange, onTap: w.OnTap, onSecondaryTapDown: w.OnSecondaryTapDown, onDoubleTap: w.OnDoubleTap,
 		onDoubleTapAt: w.OnDoubleTapAt, onTripleTapAt: w.OnTripleTapAt, onTapAt: w.OnTapAt,
 		onTapBounds: w.OnTapBounds, onDragStart: w.OnDragStart, onPanStart: w.OnPanStart, onPanUpdate: w.OnPanUpdate, onPanEnd: w.OnPanEnd,
-		onScroll: w.OnScroll, onScrollHandled: w.OnScrollHandled, onPointer: w.OnPointer, onPointerObserve: w.OnPointerObserve,
+		onScroll: w.OnScroll, onScrollHandled: scroll, onPointer: w.OnPointer, onPointerObserve: w.OnPointerObserve,
 		onSelectionStart: w.OnSelectionStart, onSelectionExtend: w.OnSelectionExtend, onSelectionEnd: w.OnSelectionEnd,
 	}
 	return target

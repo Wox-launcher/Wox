@@ -99,11 +99,13 @@ func newHotkeySettingsForm(data settingsData) formFieldsState {
 		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "RefinementHotkey", Label: "i18n:ui_refinement_hotkey", Tooltip: "i18n:ui_refinement_hotkey_tips"}},
 		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "PreviewToggleHotkey", Label: "i18n:ui_preview_toggle_hotkey", Tooltip: "i18n:ui_preview_toggle_hotkey_tips"}},
 		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "ClearQueryHotkey", Label: "i18n:ui_clear_query_hotkey", Tooltip: "i18n:ui_clear_query_hotkey_tips"}},
+		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "RecallQueryHotkey", Label: "i18n:ui_recall_query_hotkey", Tooltip: "i18n:ui_recall_query_hotkey_tips"}},
 	)
 	values := map[string]string{
 		"RefinementHotkey":      data.RefinementHotkey,
 		"PreviewToggleHotkey":   data.PreviewToggleHotkey,
 		"ClearQueryHotkey":      data.ClearQueryHotkey,
+		"RecallQueryHotkey":     data.RecallQueryHotkey,
 		"MainHotkey":            data.MainHotkey,
 		"SelectionHotkey":       data.SelectionHotkey,
 		"ActionPanelHotkey":     data.ActionPanelHotkey,

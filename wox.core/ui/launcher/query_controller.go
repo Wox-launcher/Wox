@@ -127,7 +127,7 @@ func (a *queryController) resetToGlobalInputLocked() {
 	a.beginQueryTransitionLocked(false)
 }
 
-// armHistoryRecall installs the show-time history snapshot. Up recalls history only when the
+// armHistoryRecall installs the show-time history snapshot. Recall is available when the
 // shown query is an input query; continued shows skip the newest entry, which is the current query.
 func (a *queryController) armHistoryRecall(histories []plainQuery, continued bool) {
 	a.queryHistories = append(a.queryHistories[:0], histories...)

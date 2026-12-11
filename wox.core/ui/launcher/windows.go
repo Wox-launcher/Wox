@@ -384,6 +384,7 @@ func (a *App) onLauncherWindowClosed() {
 func (a *App) onSettingsWindowClosed() {
 	wasRecording := a.hotkeyRecordingUsesSettingsWindow()
 	wasOpen := a.settingsWindow.endSessionLocked()
+	a.syncWidgetPreview(false)
 	if !a.visible {
 		a.stopDecorationTimer()
 	}
@@ -462,6 +463,7 @@ func (a *App) openOnboarding() error {
 	if err := a.runOnUI("prepare onboarding", func() {
 		wasSettings = a.settingsWindow.open
 		a.settingsWindow.open = false
+		a.syncWidgetPreview(false)
 		a.onboarding.beginSessionLocked(installations)
 		a.hotkeyRecording.stopHotkeyRecording()
 		settingsView = a.settingsWindow.view

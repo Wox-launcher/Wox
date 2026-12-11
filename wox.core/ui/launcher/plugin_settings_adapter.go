@@ -11,6 +11,7 @@ import (
 	"wox/network"
 
 	woxplugin "wox/plugin"
+	"wox/ui/contract"
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -233,9 +234,10 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 			settingDefinitions = append(settingDefinitions, definition)
 		}
 	}
-	labelWidth := c.pluginFormLabelWidth(settingDefinitions)
+	innerWidth := max(float32(0), width-32)
+	labelWidth := c.pluginFormLabelWidth(settingDefinitions, innerWidth)
 	if plugin.HasNativeSettings {
-		labelWidth = max(labelWidth, c.pluginFormLabelWidth([]formDefinition{{Value: formDefinitionValue{Label: "i18n:ui_plugin_native_settings_title"}}}))
+		labelWidth = max(labelWidth, c.pluginFormLabelWidth([]formDefinition{{Value: formDefinitionValue{Label: "i18n:ui_plugin_native_settings_title"}}}, innerWidth))
 	}
 	callbacks := formFieldCallbacks{
 		idPrefix:          "plugin-settings",
@@ -267,7 +269,6 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	metadata := c.pluginMetadataProps(plugin, "privacy")
 	editor.Metadata = &metadata
 	keywordDefinition := form.definitions[0]
-	innerWidth := max(float32(0), width-32)
 	keywordTable := c.formTables.formTableFieldProps(form.formFieldsSnapshot, callbacks, snapshot.palette, 0, keywordDefinition, innerWidth, 0)
 	keywordTable.Title = ""
 	keywordTable.Description = c.language.translate("i18n:ui_plugin_trigger_keywords_tip")
@@ -334,7 +335,8 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	editor.Keywords = c.pluginDetailIntroFormProps(snapshot, imageScale, "", keywordRows, accent)
 	editor.Keywords.SectionLabel = c.language.translate("i18n:ui_plugin_tab_trigger_keywords")
 	editor.Commands = c.pluginCommandsFormProps(snapshot, plugin, innerWidth, imageScale, true, true, pluginFormTriggerKeywords(plugin, form.values))
-	editor.Tools = c.pluginToolsFormProps(snapshot, plugin, innerWidth, imageScale)
+	editor.Tools = c.pluginContributionTable(c.pluginToolsForSettings(plugin), "plugin-tools", "ui_plugin_tab_tools", "ui_plugin_tools_tip", innerWidth, snapshot.palette)
+	editor.Widgets = c.pluginContributionTable(plugin.Widgets, "plugin-widgets", "ui_widget_title", "ui_plugin_widgets_tip", innerWidth, snapshot.palette)
 
 	keepVisibleKey := pluginSettingKeepVisibleKey(form.formFieldsSnapshot, 0)
 	// buildRows keeps the shared form index so focus, saving, and search highlighting work in either section.
@@ -367,7 +369,7 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	}
 	rows := buildRows(settingDefinitions, 1, callbacks)
 	processCallbacks := callbacks
-	processCallbacks.labelWidth = c.pluginFormLabelWidth(processDefinitions)
+	processCallbacks.labelWidth = c.pluginFormLabelWidth(processDefinitions, innerWidth)
 	if len(processDefinitions) > 0 {
 		rawProcessRows := buildRows(processDefinitions, 1+len(settingDefinitions), processCallbacks)
 		processRows := make([]woxwidget.Widget, 0, len(rawProcessRows)+2)
@@ -471,13 +473,13 @@ func (c *pluginSettingsController) openPluginSettingLink(target string) {
 	}
 }
 
-// pluginFormLabelWidth mirrors Flutter's shared measured label column for each plugin.
-func (c *pluginSettingsController) pluginFormLabelWidth(definitions []formDefinition) float32 {
+// Reserve half the detail pane for controls when translated labels are long.
+func (c *pluginSettingsController) pluginFormLabelWidth(definitions []formDefinition, width float32) float32 {
 	window := c.settings.settingsNativeWindow()
 	if window == nil {
-		return 120
+		return min(120, width/2)
 	}
-	return c.measureFormLabelWidth(definitions, window, 0, 200)
+	return c.measureFormLabelWidth(definitions, window, 0, width/2)
 }
 
 func pluginSettingRowKey(index int) woxwidget.Key {
@@ -606,41 +608,45 @@ func (c *pluginSettingsController) pluginCommandsFormProps(snapshot settingsSnap
 	return form
 }
 
-func (c *pluginSettingsController) pluginToolsFormProps(snapshot settingsSnapshot, plugin pluginSettingsPlugin, width, imageScale float32) *launcherview.PluginFormProps {
-	tools := c.pluginToolsForSettings(plugin)
-	if len(tools) == 0 {
+// pluginContributionTable lists the selected plugin's tools or widgets.
+func (c *pluginSettingsController) pluginContributionTable(items []contract.PluginContribution, id, titleKey, helpKey string, width float32, theme woxcomponent.ControlTheme) *launcherview.PluginFormProps {
+	if len(items) == 0 {
 		return nil
 	}
-	sort.SliceStable(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
-	rows := make([]launcherview.FormTableRow, 0, len(tools))
-	for index, tool := range tools {
-		rows = append(rows, launcherview.FormTableRow{Index: index, Cells: []launcherview.FormTableCell{{Text: tool.Name}, {Text: tool.Description}}})
+	items = slices.Clone(items)
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	hasDescriptions := slices.ContainsFunc(items, func(item contract.PluginContribution) bool { return item.Description != "" })
+	columns := []launcherview.FormTableColumn{{Label: c.language.translate("i18n:ui_plugin_tool_name_column")}}
+	if hasDescriptions {
+		columns[0].Width = 160
+		columns = append(columns, launcherview.FormTableColumn{Label: c.language.translate("i18n:ui_plugin_tool_desc_column")})
+	}
+	rows := make([]launcherview.FormTableRow, 0, len(items))
+	for index, item := range items {
+		cells := []launcherview.FormTableCell{{Text: item.Name}}
+		if hasDescriptions {
+			cells = append(cells, launcherview.FormTableCell{Text: item.Description})
+		}
+		rows = append(rows, launcherview.FormTableRow{Index: index, Cells: cells})
 	}
 	table := launcherview.FormTableFieldProps{
-		ID: "plugin-tools", Width: width, MaxHeight: 300, InlineTitle: true, ReadOnly: true,
-		Description: c.language.translate("i18n:ui_plugin_tools_tip"),
-		Columns: []launcherview.FormTableColumn{
-			{Label: c.language.translate("i18n:ui_plugin_tool_name_column"), Width: 160},
-			{Label: c.language.translate("i18n:ui_plugin_tool_desc_column")},
-		},
-		Rows: rows, EmptyLabel: c.language.translate("i18n:ui_plugin_tab_tools"), Theme: snapshot.palette,
+		ID: id, Width: width, MaxHeight: 300, InlineTitle: true, ReadOnly: true,
+		Description: c.language.translate("i18n:" + helpKey), Columns: columns, Rows: rows, Theme: theme,
 	}
-	accent := snapshot.palette.Info
-	form := c.pluginDetailIntroFormProps(snapshot, imageScale, "", []woxwidget.Widget{
-		woxwidget.Keyed{Key: "plugin-tool-table", Child: launcherview.FormTableField(table)},
-	}, accent)
-	form.SectionLabel = c.language.translate("i18n:ui_plugin_tab_tools")
-	return form
+	return &launcherview.PluginFormProps{
+		SectionLabel: c.language.translate("i18n:" + titleKey),
+		Rows:         []woxwidget.Widget{woxwidget.Keyed{Key: woxwidget.Key(id + "-table"), Child: launcherview.FormTableField(table)}},
+	}
 }
 
-func (c *pluginSettingsController) pluginToolsForSettings(plugin pluginSettingsPlugin) []pluginTool {
+func (c *pluginSettingsController) pluginToolsForSettings(plugin pluginSettingsPlugin) []contract.PluginContribution {
 	if listed := c.listInstalledPluginTools(plugin.ID); len(listed) > 0 {
 		return listed
 	}
-	return append([]pluginTool(nil), plugin.Tools...)
+	return plugin.Tools
 }
 
-func (c *pluginSettingsController) listInstalledPluginTools(pluginID string) []pluginTool {
+func (c *pluginSettingsController) listInstalledPluginTools(pluginID string) []contract.PluginContribution {
 	if strings.TrimSpace(pluginID) == "" {
 		return nil
 	}
@@ -653,9 +659,9 @@ func (c *pluginSettingsController) listInstalledPluginTools(pluginID string) []p
 		ctx = context.Background()
 	}
 	listed := manager.ListPluginTools(ctx, nil, woxplugin.ListPluginToolsOption{PluginId: pluginID})
-	tools := make([]pluginTool, 0, len(listed.Tools))
+	tools := make([]contract.PluginContribution, 0, len(listed.Tools))
 	for _, item := range listed.Tools {
-		tools = append(tools, pluginTool{Name: item.Tool.Name, Description: item.Tool.Description})
+		tools = append(tools, contract.PluginContribution{Name: item.Tool.Name, Description: item.Tool.Description})
 	}
 	return tools
 }

@@ -10,6 +10,43 @@ struct TestFixturePlugin {
 }
 
 impl WoxPlugin for TestFixturePlugin {
+    fn get_widget_snapshots(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        option: GetWidgetSnapshotsOption,
+    ) -> PluginResult<GetWidgetSnapshotsResult> {
+        let snapshots = option
+            .instances
+            .into_iter()
+            .map(|item| WidgetSnapshot {
+                instance_id: item.instance_id,
+                status: Some(WidgetStatus {
+                    title: item.settings.get("region").cloned().unwrap_or_default(),
+                    ..Default::default()
+                }),
+                actions: Some(vec![WidgetAction {
+                    id: "open".into(),
+                    title: "Open".into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            })
+            .collect();
+        Ok(GetWidgetSnapshotsResult { snapshots })
+    }
+
+    fn run_widget_action(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        option: RunWidgetActionOption,
+    ) -> PluginResult<RunWidgetActionResult> {
+        Ok(RunWidgetActionResult {
+            success: option.action_id == "open" && option.widget_id == "region",
+        })
+    }
+
     fn init(&mut self, ctx: &Context, api: &WoxApi, params: InitParams) -> PluginResult<()> {
         // The background-enabled benchmark fixture rebuilds an in-memory search index on Init.
         if params.background_allowed {

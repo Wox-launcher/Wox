@@ -95,13 +95,13 @@ func TestLauncherToolbarHeightIncludedInChatFullscreen(t *testing.T) {
 }
 
 func TestLauncherToolbarHidesAboutMenuWhenIdle(t *testing.T) {
-	if launcherToolbarHasContent(0, false, false) {
+	if launcherToolbarHasContent(false, false, false) {
 		t.Fatal("a query with no results should hide the about-menu-only toolbar")
 	}
-	if !launcherToolbarHasContent(1, false, false) {
+	if !launcherToolbarHasContent(true, false, false) {
 		t.Fatal("results should keep the toolbar")
 	}
-	if !launcherToolbarHasContent(0, true, false) || !launcherToolbarHasContent(0, false, true) {
+	if !launcherToolbarHasContent(false, true, false) || !launcherToolbarHasContent(false, false, true) {
 		t.Fatal("a status message or open about menu should keep the toolbar")
 	}
 	if launcherToolbarHeightIncluded(false, false, false, false) {

@@ -20,13 +20,16 @@ const (
 
 // DragRegion retains normal child clicks until the primary pointer crosses the drag threshold.
 type DragRegion struct {
-	Key                    Key
-	Scope                  *DragScope
-	SourceKey, SourceType  string
-	Horizontal             bool
-	Positions              func(sourceType string) []DropPosition
-	OnDrop                 func(source string, position DropPosition)
-	OnHoverInside          func(source string)
+	Key                   Key
+	Scope                 *DragScope
+	SourceKey, SourceType string
+	Horizontal            bool
+	Positions             func(sourceType string) []DropPosition
+	OnDrop                func(source string, position DropPosition)
+	OnHoverInside         func(source string)
+	// OnDragFeedback receives window-local logical positions during a drag and one inactive
+	// notification on release or cancellation, so sources can draw an inert pointer preview.
+	OnDragFeedback         func(position ui.Point, active bool)
 	ScrollController       *ScrollController
 	ScrollEdge, ScrollStep float32
 	Indicator              ui.Color
@@ -41,6 +44,7 @@ type regionDrag struct {
 	active               bool
 	position             DropPosition
 	pointer              ui.Point
+	feedback             func(ui.Point, bool)
 	hoverSince           time.Time
 	hoverSent            bool
 	timer                *time.Timer
@@ -80,7 +84,7 @@ func (w DragRegion) layout(ctx context, available constraints) *node {
 	return region
 }
 
-// dropHit uses the same clipped, front-to-back hit path as ordinary input, including modal overlays.
+// dropHit resolves an allowed insertion position along the frontmost hit path for this drag.
 func (h *Host) dropHit(source, hit *node, at ui.Point) (*node, DropPosition) {
 	for n := hit; n != nil; n = n.parent {
 		w := n.dragRegion
@@ -165,9 +169,10 @@ func (h *Host) handleRegionDrag(e ui.PointerEvent) bool {
 			pressed.gesture.onPressChange(false)
 		}
 		d.active = true
+		d.feedback = source.dragRegion.OnDragFeedback
 		h.pressed = 0
 	}
-	hit := h.root.hitTest(e.Position)
+	hit := h.root.hitTestDrop(e.Position)
 	target, pos := h.dropHit(source, hit, e.Position)
 	if e.Kind == ui.PointerUp {
 		h.cancelRegionDrag()
@@ -177,6 +182,9 @@ func (h *Host) handleRegionDrag(e ui.PointerEvent) bool {
 		}
 	} else {
 		d.pointer = e.Position
+		if d.feedback != nil {
+			d.feedback(e.Position, true)
+		}
 		h.updateDragFeedback(source, hit, target, pos, time.Now(), false)
 	}
 	return true
@@ -186,7 +194,11 @@ func (h *Host) cancelRegionDrag() {
 	if timer := h.regionDrag.timer; timer != nil {
 		timer.Stop()
 	}
+	d := h.regionDrag
 	h.regionDrag = regionDrag{}
+	if d.feedback != nil {
+		d.feedback(d.pointer, false)
+	}
 }
 
 // updateDragFeedback rechecks the live hit path while the pointer is stationary:
@@ -293,7 +305,7 @@ func (h *Host) tickRegionDrag(now time.Time) {
 		h.invalidate()
 		return
 	}
-	hit := h.root.hitTest(d.pointer)
+	hit := h.root.hitTestDrop(d.pointer)
 	target, pos := h.dropHit(source, hit, d.pointer)
 	h.updateDragFeedback(source, hit, target, pos, now, true)
 }

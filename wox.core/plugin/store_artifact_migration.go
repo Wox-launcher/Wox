@@ -160,6 +160,9 @@ func (s *Store) stagePluginArtifact(ctx context.Context, manifest StorePluginMan
 	if err := ensureWoxVersionSupported(metadata.GetName(ctx), metadata.MinWoxVersion); err != nil {
 		return nil, err
 	}
+	if err := metadata.ValidateWidgets(); err != nil {
+		return nil, err
+	}
 	if err := metadata.ValidateGlances(); err != nil {
 		return nil, err
 	}

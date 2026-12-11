@@ -14,6 +14,7 @@ import (
 	"sync"
 	"unicode"
 	"wox/common"
+	"wox/common/widget"
 	"wox/i18n"
 	"wox/setting/definition"
 	"wox/setting/validator"
@@ -96,6 +97,7 @@ type Metadata struct {
 	Commands           []MetadataCommand
 	SupportedOS        []string
 	Features           []MetadataFeature
+	Widgets            []widget.Declaration `json:",omitempty"`
 	Glances            []MetadataGlance
 	SettingDefinitions definition.PluginSettingDefinitions
 	QueryRequirements  MetadataQueryRequirements

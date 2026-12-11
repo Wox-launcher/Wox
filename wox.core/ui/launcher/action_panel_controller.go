@@ -13,7 +13,7 @@ type actionPanelController struct {
 	window                        func() *woxui.Window
 	host                          func() *woxwidget.Host
 	language                      *languageCatalog
-	resultActionPanelEntries      func() []actionPanelEntry
+	selectionActionPanelEntries   func() (actionPanelPurpose, []actionPanelEntry)
 	toolbarActionPanelEntries     func() []actionPanelEntry
 	toggleToolbarPanel            func()
 	toolbarPanelAvailable         func() bool
@@ -43,7 +43,12 @@ func (a *App) bindActions() {
 	a.actions.window = func() *woxui.Window { return a.window }
 	a.actions.host = func() *woxwidget.Host { return a.host }
 	a.actions.language = &a.language
-	a.actions.resultActionPanelEntries = a.resultActionPanelEntries
+	a.actions.selectionActionPanelEntries = func() (actionPanelPurpose, []actionPanelEntry) {
+		if card := a.focusedWidgetCard(); card != nil {
+			return actionPanelPurposeWidget, card.actionPanelEntries()
+		}
+		return actionPanelPurposeResult, a.resultActionPanelEntries()
+	}
 	a.actions.toolbarActionPanelEntries = a.toolbarActionPanelEntries
 	a.actions.toggleToolbarPanel = a.toggleToolbarPanel
 	a.actions.toolbarPanelAvailable = func() bool {

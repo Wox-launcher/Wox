@@ -138,6 +138,40 @@ func TestSettingsSearchMatchesThemeEditor(t *testing.T) {
 	}
 }
 
+// The manager must be discoverable before the user enables or pins any widgets.
+func TestSettingsSearchOpensWidgets(t *testing.T) {
+	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
+	t.Cleanup(app.cancel)
+	app.appearanceSettings.fontsLoaded = true
+	app.appearanceSettings.glanceCatalogLoaded = true
+	app.settingsWindow.tab = "general"
+	search := app.settingsSearch
+	for _, locale := range []struct {
+		title, manage, parent string
+	}{
+		{"Widgets", "Manage widgets", "UI"},
+		{"小组件", "管理小组件", "界面"},
+	} {
+		app.language.translations = map[string]string{"ui_widget_title": locale.title, "ui_widget_manage": locale.manage, "ui_ui": locale.parent}
+		for _, query := range []string{"widget", "widgets", "小组件", "Homepage widgets", "首页小组件", "首页卡片", locale.manage} {
+			search.SetEditor(woxwidget.NewTextEditingController(query))
+			results := search.settingsSearchResults(app.settingsSnapshot())
+			if len(results) == 0 || results[0].title != locale.title || results[0].subtitle != locale.parent {
+				t.Fatalf("search %q: want %q under %q, got %#v", query, locale.title, locale.parent, results)
+			}
+		}
+		search.SetFocused(true)
+		search.SetPanel(true)
+		if !app.onSettingsKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || !app.widgets.managerVisible(app.settingsWindow.tab) || search.Panel() {
+			t.Fatal("Enter did not open the widget manager and dismiss search")
+		}
+		app.selectSettingsNavItem(settingNavSpec{id: "ui", tab: "appearance"})
+		if app.widgets.managerVisible(app.settingsWindow.tab) {
+			t.Fatal("selecting the parent UI page left the widget manager visible")
+		}
+	}
+}
+
 func TestSettingsSearchMatchesLocalizedBuiltInSetting(t *testing.T) {
 	app := bindTestApp(&App{
 		language: languageCatalog{

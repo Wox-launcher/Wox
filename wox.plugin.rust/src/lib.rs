@@ -54,6 +54,24 @@ pub trait WoxPlugin: Default + 'static {
     ) {
     }
 
+    fn get_widget_snapshots(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        _option: GetWidgetSnapshotsOption,
+    ) -> PluginResult<GetWidgetSnapshotsResult> {
+        Err("Widget handler get_widget_snapshots is unavailable".into())
+    }
+
+    fn run_widget_action(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        _option: RunWidgetActionOption,
+    ) -> PluginResult<RunWidgetActionResult> {
+        Err("Widget handler run_widget_action is unavailable".into())
+    }
+
     fn restore_query_result(
         &mut self,
         _ctx: &Context,

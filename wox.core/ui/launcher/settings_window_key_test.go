@@ -15,6 +15,29 @@ func newSettingsWindowKeyTestApp() *App {
 	})
 }
 
+// The manager replaces the Appearance rows, including their fallback keyboard navigation.
+func TestWidgetManagerKeysDoNotActivateAppearanceSettings(t *testing.T) {
+	app := newSettingsWindowKeyTestApp()
+	app.settingsWindow.tab = "appearance"
+	app.generalSettings.settingsSnapshot = func() settingsSnapshot {
+		return settingsSnapshot{tab: app.settingsWindow.tab, row: app.settingsWindow.row}
+	}
+	app.widgets.managing = true
+	for _, key := range []woxui.Key{woxui.KeyEnter, woxui.KeyArrowDown, woxui.KeySpace} {
+		handled := app.settingsWindow.onKey(woxui.KeyEvent{Key: key, Down: true})
+		if handled != (key == woxui.KeyEnter) || app.settingsWindow.row != 0 || app.generalSettings.ChoicePicker() != nil {
+			t.Fatalf("manager key %v: handled=%t, settings row=%d, picker=%v", key, handled, app.settingsWindow.row, app.generalSettings.ChoicePicker() != nil)
+		}
+	}
+	if app.settingsWindow.onKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true, Composing: true}) {
+		t.Fatal("composing Return must reach the input method")
+	}
+	app.widgets.managing = false
+	if !app.settingsWindow.onKey(woxui.KeyEvent{Key: woxui.KeyArrowDown, Down: true}) || app.settingsWindow.row != 1 {
+		t.Fatal("Appearance row navigation did not resume after leaving the manager")
+	}
+}
+
 // TestSettingsEscapeClosesWindow covers Escape while an ordinary text field owns focus.
 func TestSettingsEscapeClosesWindow(t *testing.T) {
 	app := newSettingsWindowKeyTestApp()

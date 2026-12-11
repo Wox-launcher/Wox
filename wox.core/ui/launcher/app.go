@@ -449,6 +449,7 @@ type formValidatorValue struct {
 // App composes one launcher instance and coordinates cross-feature transitions.
 // Feature controllers own their state and receive only the capabilities they need.
 type App struct {
+	widgets         widgetState
 	wakeMetrics     launcherWakeMetrics
 	attention       attentionController
 	resultDrag      resultDragController
@@ -861,6 +862,7 @@ func (a *App) Close() error {
 // Hiding a native window can stop frames without rebuilding the launcher header.
 func (a *App) setLauncherVisible(visible bool) {
 	a.visible = visible
+	a.syncHomepageWidgetRow()
 	if !visible {
 		a.syncHolidayDecoration()
 		a.stopMediaIndicator()
@@ -1321,6 +1323,7 @@ func (a *App) replaceQuery(query plainQuery, rememberPrevious bool) {
 	query.QueryHint = query.QueryHint.Clone()
 	query.QueryHint = query.QueryHint.NormalizeForQuery(query.QueryType, query.QueryText)
 	a.querySession.query = query
+	a.syncHomepageWidgetRow()
 	a.resultList.pendingSelection = nil
 	a.querySession.previousQueryWasGlobal = false
 	a.querySession.queryContext = queryContext{}
@@ -1680,9 +1683,10 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		resultBottomInset = int(palette.appPadding.Bottom)
 	}
 	aboutMenuOpen := actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeAbout
-	toolbarHasContent := launcherToolbarHasContent(resultCount, toolbarMessageVisible, aboutMenuOpen || a.forms.form != nil)
+	widgetHeight := int(a.widgetRowHeight())
+	toolbarHasContent := launcherToolbarHasContent(resultCount > 0 || widgetHeight > 0, toolbarMessageVisible, aboutMenuOpen || a.forms.form != nil)
 	toolbarHeightIncluded := launcherToolbarHeightIncluded(params.HideToolbar, toolbarHasContent, previewFullscreen, chatFullscreen || a.webView.webViewFullscreen)
-	height := 0
+	height := widgetHeight
 	minimumPickerWindowHeight := 0
 	if !params.HideQueryBox {
 		height += queryAreaHeight
@@ -1704,7 +1708,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		height += int(densityMetrics.toolbarHeight)
 	}
 	height = max(height, minimumPickerWindowHeight)
-	maximumResultWindowHeight := resultPaddingTop + resultPaddingBottom + maxResults*resultRowHeight + max(0, maxResults-1)*resultRowGap
+	maximumResultWindowHeight := widgetHeight + resultPaddingTop + resultPaddingBottom + maxResults*resultRowHeight + max(0, maxResults-1)*resultRowGap
 	if !params.HideQueryBox {
 		maximumResultWindowHeight += queryAreaHeight
 	} else {
@@ -1747,8 +1751,13 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		if toolbarHeightIncluded {
 			actionHeight += int(densityMetrics.toolbarHeight)
 		}
-		// Keep the full result area while actions are open, including when filtering leaves fewer rows.
-		height = max(height, maximumResultWindowHeight, actionHeight)
+		if a.actions.actionPanelPurpose == actionPanelPurposeWidget {
+			// Keep the card visible above its actions even on a homepage with no result rows.
+			height = max(height, widgetHeight+actionHeight)
+		} else {
+			// Keep the full result area while actions are open, including when filtering leaves fewer rows.
+			height = max(height, maximumResultWindowHeight, actionHeight)
+		}
 	}
 	if formHeight > 0 {
 		formWindowHeight := formHeight + 20
@@ -1890,11 +1899,9 @@ func launcherReservesFullPreviewHeight(params showAppParams, previewVisible bool
 	return previewVisible || params.ShowPreviewTitleBar && params.HideQueryBox && params.HideToolbar
 }
 
-// launcherToolbarHasContent keeps the footer for result actions, status, or an open about menu.
-// A query with no results would only show the about-menu button, so that strip stays hidden
-// until the window grows with the results.
-func launcherToolbarHasContent(resultCount int, messageVisible, overlayOpen bool) bool {
-	return resultCount > 0 || messageVisible || overlayOpen
+// Reserve the footer for selectable content, including a homepage containing only cards.
+func launcherToolbarHasContent(hasItems, messageVisible, overlayOpen bool) bool {
+	return hasItems || messageVisible || overlayOpen
 }
 
 // launcherToolbarHeightIncluded preserves the hidden toolbar's space only in Flutter's chat mode.
@@ -2043,6 +2050,12 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if a.requirements.onRequirementFormKey(event) {
 		return true
 	}
+	if !a.actions.actionPanel && (a.host == nil || !a.host.HasOverlay()) && a.onWidgetCardPageKey(event) {
+		return true
+	}
+	if event.Modifiers == 0 && !a.actions.actionPanel && a.navigateWidgetCards(event.Key) {
+		return true
+	}
 	if a.actions.onActionKey(event) {
 		return true
 	}
@@ -2069,7 +2082,11 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	}
 	if !a.actions.actionPanel {
 		// Navigation bindings select results directly, so Up cannot recall query history.
-		switch navigationDirection(navigationBindingConfigFromSettings(a.generalSettings.Data()), event) {
+		direction := navigationDirection(navigationBindingConfigFromSettings(a.generalSettings.Data()), event)
+		if a.navigateWidgetCards(direction) {
+			return true
+		}
+		switch direction {
 		case woxui.KeyArrowUp:
 			a.moveSelection(-a.resultList.resultNavigationColumns())
 			return true
@@ -2091,6 +2108,23 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	}
 	// Plugin actions and refinements can bind the same chord (e.g. Clipboard's
 	// Delete). An empty query or a held key must still consume the shortcut.
+	recallHotkey := primaryHotkey("shift+h")
+	if a.generalSettings != nil {
+		recallHotkey = a.generalSettings.Data().RecallQueryHotkey
+	}
+	if hotkeyMatches(recallHotkey, event) && a.queryCanFocus() {
+		if !event.Repeat {
+			query, _ := a.querySession.previousQueryHistory()
+			if query != nil {
+				a.setQuery(*query)
+				a.querySession.selectEntireQuery()
+				if err := a.sendCurrentQuery(); err != nil {
+					util.GetLogger().Warn(a.lifecycleCtx, "send recalled query failed: "+diagnostic.ErrorKind(err))
+				}
+			}
+		}
+		return true
+	}
 	if hotkeyMatches(a.clearQueryHotkey(), event) && a.queryCanFocus() {
 		if !event.Repeat {
 			a.clearQuery()
@@ -2220,19 +2254,6 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	}
 	switch event.Key {
 	case woxui.KeyArrowUp:
-		if event.Modifiers == 0 {
-			query, handled := a.querySession.previousQueryHistory()
-			if handled {
-				if query != nil {
-					a.setQuery(*query)
-					a.querySession.selectEntireQuery()
-					if err := a.sendCurrentQuery(); err != nil {
-						util.GetLogger().Warn(a.lifecycleCtx, "send recalled query history failed: "+diagnostic.ErrorKind(err))
-					}
-				}
-				return true
-			}
-		}
 		a.moveSelection(-a.resultList.resultNavigationColumns())
 		return true
 	case woxui.KeyArrowDown:
@@ -2433,6 +2454,7 @@ func (a *App) moveSelectionByGroup(direction int) {
 }
 
 func (a *App) selectResult(index int) {
+	a.widgets.focused = ""
 	closedPanel := false
 	closedForm := false
 	valid := false

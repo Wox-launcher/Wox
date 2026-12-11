@@ -47,7 +47,7 @@ extern void woxGoDarwinFocus(uintptr_t context, uint64_t epoch, int32_t active);
 extern int32_t woxGoDarwinKey(uintptr_t context, const char *key, uint8_t modifiers, int32_t down, int32_t repeat, int32_t composing);
 extern void woxGoDarwinWebViewEscapeDiagnostic(uintptr_t context, const char *detail);
 extern void woxGoDarwinTextInput(uintptr_t context, uint8_t kind, const char *text);
-extern void woxGoDarwinPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, uint8_t modifiers);
+extern void woxGoDarwinPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, uint8_t phase, uint8_t modifiers);
 extern void woxGoDarwinFileDrop(uintptr_t context, const char *paths);
 extern void woxGoDarwinFileDragEnded(uintptr_t context, int32_t status);
 extern int32_t woxGoDarwinAccessibilityAction(uintptr_t context, uint64_t node_id, const char *action, const char *value);
@@ -65,6 +65,10 @@ enum {
   WOX_POINTER_DOWN = 3,
   WOX_POINTER_UP = 4,
   WOX_POINTER_SCROLL = 5,
+  WOX_SCROLL_UNSPECIFIED = 0,
+  WOX_SCROLL_BEGAN = 1,
+  WOX_SCROLL_DIRECT = 2,
+  WOX_SCROLL_MOMENTUM = 3,
   WOX_ACCESSIBILITY_STATE_ENABLED = 1 << 0,
   WOX_ACCESSIBILITY_STATE_FOCUSABLE = 1 << 1,
   WOX_ACCESSIBILITY_STATE_FOCUSED = 1 << 2,
@@ -2353,7 +2357,13 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   // Tracking callbacks can carry a synthesized event distinct from currentEvent.
   NSEvent *previous = owner->dispatching_pointer_event;
   owner->dispatching_pointer_event = event;
-  woxGoDarwinPointer(owner->context, kind, (float)position.x, (float)position.y, button, scroll_x, scroll_y, portable_modifiers(event.modifierFlags));
+  uint8_t phase = WOX_SCROLL_UNSPECIFIED;
+  if (kind == WOX_POINTER_SCROLL) {
+    if (event.momentumPhase != NSEventPhaseNone) phase = WOX_SCROLL_MOMENTUM;
+    else if (event.phase & NSEventPhaseBegan) phase = WOX_SCROLL_BEGAN;
+    else if (event.phase != NSEventPhaseNone) phase = WOX_SCROLL_DIRECT;
+  }
+  woxGoDarwinPointer(owner->context, kind, (float)position.x, (float)position.y, button, scroll_x, scroll_y, phase, portable_modifiers(event.modifierFlags));
   owner->dispatching_pointer_event = previous;
 }
 

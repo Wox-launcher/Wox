@@ -2,6 +2,7 @@ package dto
 
 import (
 	"wox/common"
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/setting/definition"
 )
@@ -35,6 +36,7 @@ type PluginDto struct {
 	GrantedFilesystemPaths []string                            `json:",omitempty"`
 	AuthorizedDirectories  []string                            `json:",omitempty"`
 	Glances                []plugin.MetadataGlance
+	Widgets                []widget.Declaration
 	IsSystem               bool
 	IsInstalled            bool
 	IsDisable              bool // only available when plugin is installed

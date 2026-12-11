@@ -21,7 +21,7 @@ type SharedHotkey struct {
 // SharedHotkeyKey returns the common cloud identity for a supported shortcut setting.
 func SharedHotkeyKey(base string) string {
 	switch base {
-	case "MainHotkey", "SelectionHotkey", "ActionPanelHotkey", "RefinementHotkey", "PreviewToggleHotkey", "ClearQueryHotkey",
+	case "MainHotkey", "SelectionHotkey", "ActionPanelHotkey", "RefinementHotkey", "PreviewToggleHotkey", "ClearQueryHotkey", "RecallQueryHotkey",
 		"NavigationUpHotkey", "NavigationDownHotkey", "NavigationLeftHotkey", "NavigationRightHotkey",
 		"QueryHotkeys", "ResultBindings":
 		return sharedHotkeyPrefix + base

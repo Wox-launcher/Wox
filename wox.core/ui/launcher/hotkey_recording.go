@@ -62,7 +62,7 @@ func isCustomNavigationHotkeyKey(key string) bool {
 }
 
 func isInAppHotkeySettingKey(key string) bool {
-	return key == "ActionPanelHotkey" || key == "RefinementHotkey" || key == "PreviewToggleHotkey" || key == "ClearQueryHotkey" || isCustomNavigationHotkeyKey(key)
+	return key == "ActionPanelHotkey" || key == "RefinementHotkey" || key == "PreviewToggleHotkey" || key == "RecallQueryHotkey" || key == "ClearQueryHotkey" || isCustomNavigationHotkeyKey(key)
 }
 
 // startHotkeyRecording asks core for the strongest recorder available on the current platform.
@@ -509,6 +509,8 @@ func (c *hotkeyRecordingController) saveRecordedHotkeySetting(state *hotkeyRecor
 				c.generalSettings().Update(func(d *settingsData) { d.PreviewToggleHotkey = value })
 			case "ClearQueryHotkey":
 				c.generalSettings().Update(func(d *settingsData) { d.ClearQueryHotkey = value })
+			case "RecallQueryHotkey":
+				c.generalSettings().Update(func(d *settingsData) { d.RecallQueryHotkey = value })
 			case "NavigationUpHotkey":
 				c.generalSettings().Update(func(d *settingsData) { d.NavigationUpHotkey = value })
 			case "NavigationDownHotkey":
@@ -716,6 +718,9 @@ func (c *hotkeyRecordingController) inAppHotkeyConflict(key, hotkey string) stri
 	}
 	if key != "PreviewToggleHotkey" && hotkeyMatches(data.PreviewToggleHotkey, event) {
 		return conflict("i18n:ui_preview_toggle_hotkey")
+	}
+	if key != "RecallQueryHotkey" && hotkeyMatches(data.RecallQueryHotkey, event) {
+		return conflict("i18n:ui_recall_query_hotkey")
 	}
 	if key != "ClearQueryHotkey" && hotkeyMatches(data.ClearQueryHotkey, event) {
 		return conflict("i18n:ui_clear_query_hotkey")

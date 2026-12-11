@@ -1478,7 +1478,9 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 				continue
 			}
 			if current.gesture.onScrollHandled != nil {
-				if !current.gesture.onScrollHandled(event.Scroll) {
+				local := event
+				local.Position = current.localPoint(event.Position)
+				if !current.gesture.onScrollHandled(local) {
 					continue
 				}
 				// Scroll callbacks repaint their viewport; independent changes made by
@@ -1495,6 +1497,17 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 		return
 	}
 	target := h.root.hitTest(event.Position)
+	if (event.Kind == woxui.PointerDown || event.Kind == woxui.PointerUp) && target != nil && target.gesture != nil && target.gesture.deferPressToParent {
+		// Keep the original hit branch for hover and raw input. The same enclosing
+		// gesture owns both button edges even when they land on different children.
+		for current := target; current.parent != nil && (current.scope == nil || !current.scope.modal); {
+			current = current.parent
+			if current.gesture != nil && !current.gesture.deferPressToParent {
+				target = current
+				break
+			}
+		}
+	}
 	if event.Kind == woxui.PointerMove || event.Kind == woxui.PointerEnter || event.Kind == woxui.PointerLeave {
 		if event.Kind == woxui.PointerLeave {
 			target = nil

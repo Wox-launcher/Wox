@@ -39,6 +39,7 @@ type PreservedSettings struct {
 	ActionPanelHotkey         string             `json:"action_panel_hotkey,omitempty"`
 	PreviewToggleHotkey       *string            `json:"preview_toggle_hotkey,omitempty"`
 	ClearQueryHotkey          *string            `json:"clear_query_hotkey,omitempty"`
+	RecallQueryHotkey         *string            `json:"recall_query_hotkey,omitempty"`
 	NavigationBindings        string             `json:"navigation_bindings,omitempty"`
 	NavigationUpHotkey        string             `json:"navigation_up_hotkey,omitempty"`
 	NavigationDownHotkey      string             `json:"navigation_down_hotkey,omitempty"`
@@ -176,6 +177,9 @@ func ApplyPreservedSettings(woxSetting *setting.WoxSetting) error {
 	if preserved.ClearQueryHotkey != nil {
 		applyErrors = appendIfError(applyErrors, woxSetting.ClearQueryHotkey.SetLocal(*preserved.ClearQueryHotkey))
 	}
+	if preserved.RecallQueryHotkey != nil {
+		applyErrors = appendIfError(applyErrors, woxSetting.RecallQueryHotkey.SetLocal(*preserved.RecallQueryHotkey))
+	}
 	if preserved.NavigationBindings != "" {
 		applyErrors = appendIfError(applyErrors, woxSetting.NavigationBindings.SetFromString(preserved.NavigationBindings))
 	}
@@ -278,6 +282,7 @@ func captureSettings(woxSetting *setting.WoxSetting) PreservedSettings {
 	hideGlanceIcon := woxSetting.HideGlanceIcon.Get()
 	previewToggleHotkey := woxSetting.PreviewToggleHotkey.Get()
 	clearQueryHotkey := woxSetting.ClearQueryHotkey.Get()
+	recallQueryHotkey := woxSetting.RecallQueryHotkey.Get()
 	return PreservedSettings{
 		LangCode:                  string(woxSetting.LangCode.Get()),
 		MainHotkey:                woxSetting.MainHotkey.Get(),
@@ -286,6 +291,7 @@ func captureSettings(woxSetting *setting.WoxSetting) PreservedSettings {
 		ActionPanelHotkey:         woxSetting.ActionPanelHotkey.Get(),
 		PreviewToggleHotkey:       &previewToggleHotkey,
 		ClearQueryHotkey:          &clearQueryHotkey,
+		RecallQueryHotkey:         &recallQueryHotkey,
 		NavigationBindings:        string(woxSetting.NavigationBindings.Get()),
 		NavigationUpHotkey:        woxSetting.NavigationUpHotkey.Get(),
 		NavigationDownHotkey:      woxSetting.NavigationDownHotkey.Get(),

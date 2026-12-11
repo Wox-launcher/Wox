@@ -11,9 +11,7 @@ import (
 
 	"wox/i18n"
 	"wox/plugin/thirdparty/migrate"
-	"wox/resource"
 	"wox/ui/contract"
-	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	"wox/ui/omarchytheme"
 	woxui "wox/ui/runtime"
@@ -34,19 +32,6 @@ const (
 
 // Progress and illustrations use a brighter accent; management controls use Settings colors.
 var onboardingAccentColor = woxui.Color{R: 20, G: 184, B: 166, A: 255}
-
-// Only illustrative launcher windows use Glass; management chrome never reads this theme.
-var onboardingPreviewTheme = func() woxcomponent.Theme {
-	data, err := resource.ThemeFS.ReadFile("themes/glass.json")
-	if err != nil {
-		return defaultPalette().componentTheme()
-	}
-	var theme themeData
-	if json.Unmarshal(data, &theme) != nil {
-		return defaultPalette().componentTheme()
-	}
-	return paletteForTheme(theme).componentTheme()
-}()
 
 type onboardingStepSpec struct {
 	id     string
@@ -367,7 +352,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		ThemePreviewSubs: previewSubtitles, ThemePreviewOpen: c.language.translate("i18n:ui_theme_preview_open"),
 		Permissions: permissions, PermissionLoading: c.permissionLoading,
 		ChoiceKind: c.choice, ChoiceValue: choiceValue, ChoiceAnchor: c.choiceAnchor, Choices: choices,
-		Window: c.onboardingNativeWindow(), Theme: snapshot.palette, PreviewTheme: onboardingPreviewTheme,
+		Window: c.onboardingNativeWindow(), Theme: snapshot.palette, PreviewTheme: glassPreviewTheme,
 		OnDrag: func() {
 			if window := c.onboardingNativeWindow(); window != nil {
 				_ = window.StartDragging()

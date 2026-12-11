@@ -121,6 +121,15 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Ser
         return None
     if method == "query":
         return await _run_query(ctx, request)
+    if method in ("getWidgetSnapshots", "runWidgetAction"):
+        instance = plugin_instances.get(request["PluginId"])
+        name = "get_widget_snapshots" if method == "getWidgetSnapshots" else "run_widget_action"
+        handler = getattr(instance.plugin, name, None) if instance else None
+        if not callable(handler):
+            raise ValueError(f"Widget handler {name} is unavailable")
+        option = request["Params"]["Option"]
+        result = handler(ctx, json.loads(option) if isinstance(option, str) else option)
+        return await result if isinstance(result, Awaitable) else result
     if method == "restoreQueryResult":
         return await restore_query_result(ctx, request)
     if method == "onMRURestore":

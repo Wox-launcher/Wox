@@ -7,10 +7,12 @@ import (
 	"wox/network"
 
 	"wox/common"
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/plugin/system/shell/terminal"
 	"wox/setting"
 	"wox/ui/contract"
+	"wox/ui/widgetview"
 	"wox/updater"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -28,7 +30,12 @@ var updateChannelVersionsProvider = updater.GetUpdateChannelVersions
 
 // NewCoreServices creates the process-local UI service facade.
 func NewCoreServices() *CoreServices {
+	plugin.GetPluginManager().Widgets.SetChartValidator(func(c *widget.Chart) error { _, err := widgetview.ParseChart(c); return err })
 	return &CoreServices{}
+}
+
+func (*CoreServices) Widgets() contract.Widgets {
+	return plugin.GetPluginManager().Widgets
 }
 
 // Version returns the running core version without crossing the HTTP compatibility layer.

@@ -105,6 +105,15 @@ const (
 // PointerEvent uses logical client coordinates; positive scroll Y means upward motion.
 type PointerEvent = input.PointerEvent
 
+type ScrollPhase = input.ScrollPhase
+
+const (
+	ScrollPhaseUnspecified = input.ScrollPhaseUnspecified
+	ScrollPhaseBegan       = input.ScrollPhaseBegan
+	ScrollPhaseDirect      = input.ScrollPhaseDirect
+	ScrollPhaseMomentum    = input.ScrollPhaseMomentum
+)
+
 // TextSelection stores anchor and focus as rune offsets so UTF-8 editing stays deterministic.
 // Movement and deletion snap those offsets onto Unicode grapheme boundaries.
 type TextSelection = input.TextSelection

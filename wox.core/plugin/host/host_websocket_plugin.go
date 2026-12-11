@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 	"wox/common"
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/util"
 )
@@ -276,4 +277,30 @@ func (w *WebsocketPlugin) RunAlarm(ctx context.Context, alarm plugin.PluginAlarm
 	}
 	_, err = w.websocketHost.invokeMethod(ctx, w.metadata, "alarm", map[string]string{"Alarm": string(data)})
 	return err
+}
+
+// GetWidgetSnapshots forwards the instance-scoped request to the plugin.
+func (w *WebsocketPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (result widget.GetWidgetSnapshotsResult, err error) {
+	payload, err := json.Marshal(option)
+	if err != nil {
+		return result, err
+	}
+	raw, err := w.websocketHost.invokeMethod(ctx, w.metadata, "getWidgetSnapshots", map[string]string{"Option": string(payload)})
+	if err == nil {
+		err = w.websocketHost.decodeHostResult(raw, &result)
+	}
+	return result, err
+}
+
+// RunWidgetAction forwards the instance-scoped request to the plugin.
+func (w *WebsocketPlugin) RunWidgetAction(ctx context.Context, option widget.RunWidgetActionOption) (result widget.RunWidgetActionResult, err error) {
+	payload, err := json.Marshal(option)
+	if err != nil {
+		return result, err
+	}
+	raw, err := w.websocketHost.invokeMethod(ctx, w.metadata, "runWidgetAction", map[string]string{"Option": string(payload)})
+	if err == nil {
+		err = w.websocketHost.decodeHostResult(raw, &result)
+	}
+	return result, err
 }

@@ -23,7 +23,21 @@ func WoxProgressIndicator(size float32, progress int, indeterminate bool, color 
 }
 
 func toolbarProgressSVG(progress int) string {
-	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.43"><circle cx="12" cy="12" r="9" opacity=".2"/><circle cx="12" cy="12" r="9" pathLength="100" stroke-dasharray="%d 100" transform="matrix(0 -1 -1 0 24 24)"/></svg>`, progress)
+	// Some native SVG renderers ignore pathLength on circles. Draw the actual
+	// clockwise arc so the painted fraction always agrees with the numeric value.
+	const circle = `<circle cx="12" cy="12" r="9"/>`
+	var arc string
+	if progress >= 100 {
+		arc = circle
+	} else if progress > 0 {
+		angle := float64(progress) * 2 * math.Pi / 100
+		largeArc := 0
+		if progress > 50 {
+			largeArc = 1
+		}
+		arc = fmt.Sprintf(`<path d="M12 3 A9 9 0 %d 1 %.5f %.5f"/>`, largeArc, 12+9*math.Sin(angle), 12-9*math.Cos(angle))
+	}
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.43"><circle cx="12" cy="12" r="9" opacity=".2"/>` + arc + `</svg>`
 }
 
 // WoxLoadingIndicator renders Flutter's rotating query loading ring.

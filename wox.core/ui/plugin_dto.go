@@ -26,7 +26,7 @@ func pluginMetadataDTO(metadata *plugin.Metadata) dto.PluginDto {
 		TriggerKeywords: metadata.TriggerKeywords, Commands: metadata.Commands,
 		SupportedOS: metadata.SupportedOS, Features: metadata.Features,
 		Permissions: metadata.Permissions,
-		Glances:     metadata.Glances, SettingDefinitions: metadata.SettingDefinitions,
+		Glances:     metadata.Glances, Widgets: metadata.Widgets, SettingDefinitions: metadata.SettingDefinitions,
 	}
 }
 
@@ -59,6 +59,7 @@ func convertPluginInstanceToDto(ctx context.Context, pluginInstance *plugin.Inst
 	installedPlugin.RuntimeTriggerKeywords = pluginInstance.RuntimeOnlyTriggerKeywords()
 	installedPlugin.Commands = pluginInstance.GetQueryCommands()
 	installedPlugin.Glances = translatePluginGlances(ctx, pluginInstance)
+	installedPlugin.Widgets = pluginInstance.WidgetDeclarations(ctx)
 
 	storePlugin, storeErr := plugin.GetStoreManager().GetStorePluginManifestById(ctx, pluginInstance.Metadata.Id)
 	if storeErr == nil {

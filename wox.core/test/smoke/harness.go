@@ -184,3 +184,35 @@ func WaitForLauncherHidden(t *testing.T, ctx context.Context, client *automation
 		t.Fatalf("wait for hidden launcher: %v", err)
 	}
 }
+
+// WaitForPresentation lets the native compositor catch up with the accessibility tree before capturing pixels.
+func WaitForPresentation(t *testing.T, ctx context.Context, client *automationdriver.Client) {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(ctx, automationdriver.ActionTimeout)
+	defer cancel()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for range 2 {
+		before, err := client.FrameMetrics(waitCtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.RequestFrame(waitCtx); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			select {
+			case <-waitCtx.Done():
+				t.Fatal("window did not present before the frame deadline")
+			case <-ticker.C:
+			}
+			after, err := client.FrameMetrics(waitCtx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.PresentedFrameCount > before.PresentedFrameCount {
+				break
+			}
+		}
+	}
+}

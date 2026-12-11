@@ -1,0 +1,182 @@
+package plugin
+
+import (
+	"context"
+	"testing"
+	"time"
+	"wox/common/widget"
+	"wox/database"
+	"wox/i18n"
+	"wox/setting"
+
+	"github.com/stretchr/testify/require"
+)
+
+type widgetFixture struct {
+	lifecycleTestPlugin
+	requests chan widget.GetWidgetSnapshotsOption
+	replies  chan widget.GetWidgetSnapshotsResult
+}
+
+func (p *widgetFixture) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (widget.GetWidgetSnapshotsResult, error) {
+	p.requests <- option
+	select {
+	case result := <-p.replies:
+		return result, nil
+	case <-ctx.Done():
+		return widget.GetWidgetSnapshotsResult{}, ctx.Err()
+	}
+}
+
+// The catalog keeps the manifest's English names even when it displays translated labels.
+func TestWidgetCatalogEnglishNames(t *testing.T) {
+	ctx := context.Background()
+	langs := i18n.GetI18nManager()
+	previous := langs.GetCurrentLangCode()
+	require.NoError(t, langs.UpdateLang(ctx, i18n.LangCodeZhCn))
+	t.Cleanup(func() { require.NoError(t, langs.UpdateLang(ctx, previous)) })
+	manager := newManager()
+	manager.lifecycle.appendPluginInstance(&Instance{PluginDirectory: "/plugins/stock", Metadata: Metadata{
+		Id: "stock", Name: "i18n:plugin_name", Icon: "relative:images/stock.png",
+		I18n: map[string]map[string]string{
+			"en_US": {"plugin_name": "Stock", "watchlist": "Watchlist"},
+			"zh_CN": {"plugin_name": "股票", "watchlist": "自选股"},
+		},
+		Widgets: []widget.Declaration{{Id: "watch", Name: "i18n:watchlist", Template: widget.List,
+			Icon: "relative:images/watchlist.png", Title: "i18n:watchlist", TitleIcon: "relative:images/star.png"}},
+	}})
+	catalog := manager.Widgets.Catalog(ctx)
+	require.Len(t, catalog, 1)
+	require.Equal(t, "股票", catalog[0].PluginName)
+	require.Equal(t, "Stock", catalog[0].PluginNameEn)
+	require.Equal(t, "自选股", string(catalog[0].Name))
+	require.Equal(t, "Watchlist", catalog[0].NameEn)
+	require.Equal(t, "absolute:/plugins/stock/images/stock.png", catalog[0].PluginIcon.String())
+	require.Equal(t, "absolute:/plugins/stock/images/watchlist.png", catalog[0].Icon)
+	require.Equal(t, "自选股", string(catalog[0].Title))
+	require.Equal(t, "absolute:/plugins/stock/images/star.png", catalog[0].TitleIcon)
+}
+
+// Widget actions support the plugin's own catalog, Wox translations and dynamic labels.
+func TestWidgetActionTranslations(t *testing.T) {
+	ctx := t.Context()
+	langs := i18n.GetI18nManager()
+	previous := langs.GetCurrentLangCode()
+	require.NoError(t, langs.UpdateLang(ctx, i18n.LangCodeZhCn))
+	t.Cleanup(func() { require.NoError(t, langs.UpdateLang(context.Background(), previous)) })
+	inst := &Instance{Metadata: Metadata{I18n: map[string]map[string]string{
+		"en_US": {"resume_session": "Resume session", "resume": "Resume"},
+		"zh_CN": {"resume_session": "继续会话", "resume": "继续"},
+	}}}
+	aliases := []string{"Continue", "reserved"}
+	actions := []widget.Action{
+		{Id: "a", Title: "i18n:resume_session", ToolbarTitle: "i18n:resume", SearchAliases: aliases[:1]},
+		{Id: "b", Title: "i18n:plugin_mediaplayer_pause"},
+		{Id: "c", Title: "播放第一首", SearchAliases: []string{"Play first track"}},
+		{Id: "d", Title: "Open"},
+	}
+	require.Equal(t, []widget.Action{
+		{Id: "a", Title: "继续会话", ToolbarTitle: "继续", SearchAliases: []string{"Continue", "Resume session"}},
+		{Id: "b", Title: "暂停", SearchAliases: []string{"Pause"}},
+		actions[2], actions[3],
+	}, newManager().translateWidgetActions(ctx, inst, actions))
+	require.Equal(t, "i18n:resume_session", actions[0].Title)
+	require.Equal(t, "reserved", aliases[1])
+}
+
+// TestWidgetsRefreshAndPersist exercises the provider through real local-only setting storage.
+func TestWidgetsRefreshAndPersist(t *testing.T) {
+	db := openProcessPolicyTestDB(t, "layout.db", &database.WoxSetting{}, &database.Oplog{})
+	store := setting.NewWoxSettingStore(db)
+	manager := newManager()
+	service := manager.Widgets
+	layout := setting.NewWoxSetting(store).HomepageWidgetLayout
+	require.Equal(t, "HomepageWidgetLayout", layout.Key())
+	service.store = func() widgetLayoutStore { return layout }
+	p := &widgetFixture{requests: make(chan widget.GetWidgetSnapshotsOption, 8), replies: make(chan widget.GetWidgetSnapshotsResult, 8)}
+	inst := &Instance{Plugin: p, IsSystemPlugin: true, Metadata: Metadata{Id: "metrics", Name: "Metrics", Widgets: []widget.Declaration{{Id: "memory", Name: "Usage", Template: widget.Stats, RefreshIntervalSeconds: 10}}}}
+	inst.beginInitCycle()
+	inst.finishInit(true, nil)
+	manager.lifecycle.appendPluginInstance(inst)
+	require.Len(t, service.Catalog(context.Background()), 1)
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		for _, id := range []string{"one", "two"} {
+			l.Instances = append(l.Instances, widget.Instance{Id: id, PluginId: "metrics", WidgetId: "memory", Width: 6, Settings: map[string]string{"sensor": id}})
+		}
+		return nil
+	}))
+	require.Empty(t, p.requests)
+	receive := func() widget.GetWidgetSnapshotsOption {
+		t.Helper()
+		select {
+		case o := <-p.requests:
+			return o
+		case <-time.After(2 * time.Second):
+			t.Fatal("no widget request")
+			return widget.GetWidgetSnapshotsOption{}
+		}
+	}
+	service.Observe(true, nil)
+	o := receive()
+	require.Equal(t, widget.Open, o.Reason)
+	require.Len(t, o.Instances, 2)
+	require.Equal(t, "two", o.Instances[1].Settings["sensor"])
+	// A preview or divider edit during a request must keep the same provider batch alive.
+	previewChanged := make(chan struct{}, 8)
+	service.ObservePreview(func() { previewChanged <- struct{}{} })
+	require.NoError(t, service.Edit(func(l *widget.Layout) error { l.MoveDivider(0, 1); return nil }))
+	require.Equal(t, 7, service.Layout().Instances[0].Width)
+	service.ObservePreview(nil)
+	result := widget.GetWidgetSnapshotsResult{}
+	for _, r := range o.Instances {
+		result.Snapshots = append(result.Snapshots, widget.Snapshot{InstanceId: r.InstanceId, Stats: []widget.Metric{{Value: r.InstanceId}}})
+	}
+	// A manual update arriving during the first batch must run after that batch.
+	service.Refresh(widget.Manual, "one")
+	p.replies <- result
+	next := receive()
+	require.Equal(t, "one", next.Instances[0].InstanceId)
+	require.Equal(t, widget.Manual, next.Reason)
+	p.replies <- result
+	require.Eventually(t, func() bool { return layout.Get().Instances[0].Snapshot != nil }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return layout.Get().Instances[1].Snapshot != nil }, 2*time.Second, time.Millisecond)
+	service.Refresh(widget.Interval, "")
+	require.Empty(t, p.requests)
+	require.Equal(t, "two", setting.NewWoxSetting(store).HomepageWidgetLayout.Get().Instances[1].Snapshot.Stats[0].Value)
+	var count int64
+	require.NoError(t, db.Model(&database.Oplog{}).Where("key = ?", layout.Key()).Count(&count).Error)
+	require.Zero(t, count)
+	service.Observe(false, nil)
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.Instances[0].Background = true
+		l.Instances[0].UpdatedAt = time.Time{}
+		return nil
+	}))
+	o = receive()
+	require.Equal(t, widget.Background, o.Reason)
+	require.Len(t, o.Instances, 1)
+	require.Equal(t, "one", o.Instances[0].InstanceId)
+	p.replies <- widget.GetWidgetSnapshotsResult{}
+	require.Eventually(t, func() bool { return service.Failed("one") }, 2*time.Second, time.Millisecond)
+	require.Equal(t, "one", service.Layout().Instances[0].Snapshot.Stats[0].Value)
+	service.Refresh(widget.Manual, "one")
+	receive()
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.Enabled = false
+		l.Instances[0].Settings["sensor"] = "changed"
+		return nil
+	}))
+	p.replies <- result
+	service.Refresh(widget.Manual, "one")
+	require.Empty(t, p.requests)
+	require.Nil(t, service.Layout().Instances[0].Snapshot)
+	require.Equal(t, "two", service.Layout().Instances[1].Snapshot.Stats[0].Value)
+	// Previewing a disabled strip fetches actual data without turning it back on.
+	service.ObservePreview(func() {})
+	o = receive()
+	require.Equal(t, widget.Open, o.Reason)
+	require.False(t, service.Layout().Enabled)
+	service.ObservePreview(nil)
+	service.Refresh(widget.Interval, "")
+	require.Empty(t, p.requests)
+}

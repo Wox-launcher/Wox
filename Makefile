@@ -442,6 +442,14 @@ GO_UI_SMOKE_BINARY_NAME := wox-go-ui-smoke$(if $(filter windows,$(PLATFORM)),.ex
 GO_UI_SMOKE_BINARY := $(CURDIR)/wox.core/.tmp/$(GO_UI_SMOKE_BINARY_NAME)
 GO_UI_SMOKE_RUNNER ?=
 
+ifeq ($(PLATFORM),macos)
+# The Now Playing smoke case reads the embedded native adapter on a fresh checkout.
+GO_UI_SMOKE_MEDIA_BUNDLE := wox.core/resource/others/woxmr/woxmr.bundle
+$(GO_UI_SMOKE_MEDIA_BUNDLE): $(wildcard wox.core/plugin/system/mediaplayer/woxmr/*.[mh] wox.core/plugin/system/mediaplayer/woxmr/*.xs wox.core/plugin/system/mediaplayer/woxmr/*.pm wox.core/plugin/system/mediaplayer/woxmr/*.pl) wox.core/plugin/system/mediaplayer/woxmr/Makefile.PL
+	$(MAKE) -C wox.core woxmr-build
+build-go-ui-smoke: $(GO_UI_SMOKE_MEDIA_BUNDLE)
+endif
+
 # Keep the smoke binary build reusable by CI, make, and editor launch configurations.
 build-go-ui-smoke: ensure-resources
 	@mkdir -p wox.core/.tmp

@@ -193,6 +193,7 @@ func (a *App) applyQueryTextChangeLocked(text string) {
 		a.querySession.previousQueryWasGlobal = true
 	}
 	a.querySession.query.QueryText = text
+	a.syncHomepageWidgetRow()
 	a.beginQueryGenerationLocked()
 	a.resultList.resultScrollDetached = false
 	a.querySession.beginQueryTransitionLocked(preservePluginLayout)

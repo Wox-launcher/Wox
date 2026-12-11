@@ -36,6 +36,35 @@ const context = () => ({
   }
 })
 
+test("widgets route batched instances and stable actions through the plugin host", async () => {
+  const id = "widget-owner"
+  const option = { Reason: "open", Instances: [
+    { InstanceId: "first", WidgetId: "region", Settings: { region: "east" } },
+    { InstanceId: "second", WidgetId: "region", Settings: { region: "west" } }
+  ] }
+  const action = { ...option.Instances[1], ActionId: "open" }
+  const invoke = (Method, value) => rpc.handleRequestFromWox(context(), {
+    PluginId: id, Method, Params: { Option: JSON.stringify(value) }
+  })
+  rpc.pluginInstances.set(id, { Plugin: {
+    getWidgetSnapshots(_ctx, request) {
+      assert.deepEqual(request, option)
+      return { Snapshots: request.Instances.map(i => ({ InstanceId: i.InstanceId, Status: { Title: i.Settings.region } })) }
+    },
+    async runWidgetAction(_ctx, request) {
+      assert.deepEqual(request, action)
+      return { Success: true }
+    }
+  } })
+  try {
+    const result = await invoke("getWidgetSnapshots", option)
+    assert.deepEqual(result.Snapshots.map(s => s.Status.Title), ["east", "west"])
+    assert.deepEqual(await invoke("runWidgetAction", action), { Success: true })
+  } finally {
+    rpc.pluginInstances.delete(id)
+  }
+})
+
 test("toast callbacks are one-shot and dismissal does not invoke them", async () => {
   const api = new PluginAPI({}, "toast-owner", "Owner")
   const calls = []

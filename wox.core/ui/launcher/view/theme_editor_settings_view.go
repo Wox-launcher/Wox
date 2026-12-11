@@ -11,10 +11,12 @@ import (
 	"time"
 	"unicode"
 
+	widgetmodel "wox/common/widget"
 	woxcomponent "wox/ui/launcher/component"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/ui/widgetview"
 )
 
 const themeEditorColorWheelSize = float32(220)
@@ -606,7 +608,7 @@ func themeEditorLivePreview(props ThemeEditorSettingsProps, width, height float3
 	stageHeight := min(float32(420), max(float32(0), height-20))
 	windowWidth := min(float32(780), max(float32(0), stageWidth-24))
 	overlaySpace := float32(0)
-	if themeEditorOverlayFocused(props) {
+	if themeEditorGroupFocused(props, "Overlay") {
 		overlaySpace = 78
 	}
 	windowHeight := min(float32(360), max(float32(0), stageHeight-24-overlaySpace))
@@ -631,26 +633,21 @@ func themeEditorLivePreview(props ThemeEditorSettingsProps, width, height float3
 	return woxwidget.Align{Width: width, Height: height, Horizontal: 0.5, Vertical: 0.5, Child: stage}
 }
 
-// themeEditorOverlayFocused is true while the Overlay group is open, or one of its colors is located.
-func themeEditorOverlayFocused(props ThemeEditorSettingsProps) bool {
+// Show the matching preview scene while its group, locator or picker is active.
+func themeEditorGroupFocused(props ThemeEditorSettingsProps, prefix string) bool {
 	if props.ActiveGroup >= 0 && props.ActiveGroup < len(props.Groups) {
 		for _, token := range props.Groups[props.ActiveGroup].Tokens {
-			if token.Key == "OverlayBackgroundColor" || token.Key == "OverlayFontColor" {
+			if strings.HasPrefix(token.Key, prefix) {
 				return true
 			}
 		}
 	}
-	for _, token := range []string{props.FlashToken, props.DialogToken} {
-		if token == "OverlayBackgroundColor" || token == "OverlayFontColor" {
-			return true
-		}
-	}
-	return false
+	return strings.HasPrefix(props.FlashToken, prefix) || strings.HasPrefix(props.DialogToken, prefix)
 }
 
 // themeEditorOverlaySample shows the desktop overlay under the launcher. It is not part of the launcher frame.
 func themeEditorOverlaySample(props ThemeEditorSettingsProps, width float32) (woxwidget.Widget, bool) {
-	if !themeEditorOverlayFocused(props) {
+	if !themeEditorGroupFocused(props, "Overlay") {
 		return nil, false
 	}
 	backgroundToken := props.FlashToken == "OverlayBackgroundColor" || props.DialogToken == "OverlayBackgroundColor"
@@ -706,7 +703,7 @@ func themeEditorPreviewWindow(props ThemeEditorSettingsProps, width, height floa
 	if props.DraftTheme.AppWindowChrome {
 		backdrop = props.Wallpaper
 	}
-	return woxcomponent.WoxLauncherDemo(woxcomponent.LauncherDemoProps{
+	demo := woxcomponent.LauncherDemoProps{
 		Width: width, Height: height, Backdrop: backdrop, Background: props.DraftTheme.Background, Theme: props.DraftTheme, Opacity: 1,
 		Geometry: props.Geometry, Window: props.Window,
 		Query: "wox search", QueryParts: []woxcomponent.LauncherDemoQueryPart{
@@ -718,7 +715,23 @@ func themeEditorPreviewWindow(props ThemeEditorSettingsProps, width, height floa
 		ActionProgress: themeBoolFloat(props.ActiveGroup == 4), HighlightColor: themeEditorFlashColor(),
 		HighlightTarget:  themeEditorDemoHighlightTarget(props.FlashToken),
 		HighlightCorners: strings.HasSuffix(props.FlashToken, "Radius"),
-	})
+	}
+	if themeEditorGroupFocused(props, "Widget") {
+		theme := props.DraftTheme
+		demo.Query, demo.QueryParts = "", nil
+		declaration := widgetmodel.Declaration{Template: widgetmodel.Gauges}
+		cardHeight := theme.Controls.Scaled(WidgetCardHeight(declaration))
+		demo.HomepageRowHeight = cardHeight
+		demo.HomepageRow = func(width float32) woxwidget.Widget {
+			fraction := .42
+			sample := &widgetmodel.Snapshot{Title: "CPU", Gauges: []widgetmodel.Metric{{Fraction: &fraction}}}
+			card := WidgetCard(WidgetCardProps{Instance: widgetmodel.Instance{Id: "theme-sample", Snapshot: sample}, Declaration: declaration,
+				Pages: widgetview.Paginate(widgetmodel.Gauges, sample, widgetmodel.RowColumns, 0), Preview: true, Width: width, Height: cardHeight,
+				Theme: theme.Controls, Background: theme.WidgetBackground, Border: theme.WidgetBorder})
+			return themeEditorFlashOverlay(card, width, cardHeight, theme.Controls.Scaled(8), strings.HasPrefix(props.FlashToken, "Widget"))
+		}
+	}
+	return woxcomponent.WoxLauncherDemo(demo)
 }
 
 func themeEditorDemoHighlightTarget(token string) woxcomponent.LauncherDemoHighlightTarget {

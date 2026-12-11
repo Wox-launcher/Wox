@@ -35,11 +35,13 @@ type RichTextProps struct {
 	Style      ui.TextStyle
 	Color      ui.Color
 	LineHeight float32
-	MaxLines   int
-	Centered   bool
-	Selectable bool
-	Window     *ui.Window
-	Theme      ControlTheme
+	// TextAlignmentY places each measured run within its line without moving its hit area.
+	TextAlignmentY float32
+	MaxLines       int
+	Centered       bool
+	Selectable     bool
+	Window         *ui.Window
+	Theme          ControlTheme
 }
 
 type richTextFragment struct {
@@ -144,7 +146,7 @@ func WoxRichText(p RichTextProps) widget.Widget {
 			children = append(children, widget.StackChild{Child: WoxTextField(TextFieldProps{
 				ID: p.ID + "/selectable", Label: layout.value, Width: layout.width, Height: layout.height + 1,
 				Padding: widget.Insets{Bottom: 1}, Transparent: true, DisableHover: true, Style: p.Style,
-				RichRuns: layout.runs, LineHeight: layout.lineHeight, TextColor: p.Color, Value: layout.value,
+				RichRuns: layout.runs, LineHeight: layout.lineHeight, TextAlignmentY: p.TextAlignmentY, TextColor: p.Color, Value: layout.value,
 				ReadOnly: true, FixedViewport: true, MaxLines: max(8, len(layout.lines)+4), Window: p.Window, Measurer: measure, Theme: p.Theme,
 			})})
 		}
@@ -164,7 +166,7 @@ func WoxRichText(p RichTextProps) widget.Widget {
 				var piece widget.Widget = widget.Container{Width: f.bounds.Width, Height: f.bounds.Height}
 				if !p.Selectable {
 					piece = widget.Painter{Width: f.bounds.Width, Height: f.bounds.Height, Paint: func(list *ui.DisplayList, rect ui.Rect) {
-						drawTextFieldRichRange(list, measure, layout.runes, f.start, f.end, rect.X, rect.X+rect.Width, rect.Y, layout.lineHeight, p.Style, layout.runs, p.Color, true, 0)
+						drawTextFieldRichRange(list, measure, layout.runes, f.start, f.end, rect.X, rect.X+rect.Width, rect.Y, layout.lineHeight, p.Style, layout.runs, p.Color, true, p.TextAlignmentY)
 					}}
 				}
 				if run.OnPress != nil {

@@ -19,6 +19,27 @@ import (
 // QueryHotkeyTableID identifies the query shortcut table in Windows Hotkey settings.
 const QueryHotkeyTableID = "hotkey-settings-field-4"
 
+// OpenWidgetManager also handles returning to Settings with the manager already open.
+func OpenWidgetManager(t *testing.T, ctx context.Context, client *automationdriver.Client) {
+	t.Helper()
+	if err := client.OpenSettings(ctx, "/appearance"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := client.WaitFor(ctx, func(s woxwidget.AutomationSnapshot) bool {
+		_, managing := automationdriver.Find(s, "widget-settings-back")
+		_, overview := automationdriver.Find(s, "widget-settings-manage")
+		return managing || overview
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, managing := automationdriver.Find(s, "widget-settings-back"); !managing {
+		if err := client.Perform(ctx, "widget-settings-manage", woxui.AccessibilityActionActivate, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // OpenGeneralSettingsAndReadChoice opens General settings and returns one persisted choice label.
 func OpenGeneralSettingsAndReadChoice(t *testing.T, ctx context.Context, client *automationdriver.Client, settingKey string) string {
 	t.Helper()

@@ -674,6 +674,8 @@ func fromCoreTheme(theme common.Theme) themeData {
 		ActionContainerDividerColor:                colors["ActionContainerDividerColor"],
 		PreviewBackgroundColor:                     colors["PreviewBackgroundColor"],
 		PreviewBorderColor:                         colors["PreviewBorderColor"],
+		WidgetBackgroundColor:                      colors["WidgetBackgroundColor"],
+		WidgetBorderColor:                          colors["WidgetBorderColor"],
 		PreviewBorderRadius:                        theme.PreviewBorderRadius,
 		ResultItemActiveIndicatorWidth:             theme.ResultItemActiveIndicatorWidth,
 		ResultItemActiveIndicatorInsetLeft:         theme.ResultItemActiveIndicatorInsetLeft,

@@ -64,6 +64,7 @@ func (c *Converter) GetMetadata() plugin.Metadata {
 			"*",
 		},
 		Commands: []plugin.MetadataCommand{},
+		Widgets:  converterWidgets(),
 		SupportedOS: []string{
 			"Windows",
 			"Macos",

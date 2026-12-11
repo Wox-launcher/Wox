@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wox/common/icons"
+	"wox/i18n"
 
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -28,6 +29,7 @@ const (
 	actionPanelSourceResult actionPanelSource = iota
 	actionPanelSourceToolbar
 	actionPanelSourceLocal
+	actionPanelSourceWidget
 )
 
 // actionPanelPurpose is which list the shared panel is showing. It is not the
@@ -38,6 +40,7 @@ const (
 	actionPanelPurposeResult actionPanelPurpose = iota
 	actionPanelPurposeAbout
 	actionPanelPurposeToolbar
+	actionPanelPurposeWidget
 )
 
 const (
@@ -55,6 +58,7 @@ type actionPanelEntry struct {
 	Key                  string
 	ID                   string
 	Name                 string
+	ToolbarTitle         string
 	SearchAliases        []string
 	Icon                 woxImage
 	Hotkey               string
@@ -65,6 +69,9 @@ type actionPanelEntry struct {
 	Source               actionPanelSource
 	ResultIndex          int
 	ActionIndex          int
+	WidgetInstanceID     string
+	WidgetActionID       string
+	WidgetCommand        widgetCommand
 	ToolbarMessageID     string
 	ToolbarMessageAction toolbarMessageAction
 	IsInjectedAction     bool
@@ -119,9 +126,9 @@ func webViewLocalActionPanelEntries(results []queryResult, selected int, goos st
 
 // toolbarActionEntries selects the shortcut chips shown on the launcher footer.
 func toolbarActionEntries(entries []actionPanelEntry, toolbarMessageVisible bool) []actionPanelEntry {
-	sources := []actionPanelSource{actionPanelSourceLocal, actionPanelSourceResult}
+	sources := []actionPanelSource{actionPanelSourceLocal, actionPanelSourceResult, actionPanelSourceWidget}
 	if toolbarMessageVisible {
-		sources = []actionPanelSource{actionPanelSourceResult, actionPanelSourceLocal, actionPanelSourceToolbar}
+		sources = []actionPanelSource{actionPanelSourceResult, actionPanelSourceWidget, actionPanelSourceLocal, actionPanelSourceToolbar}
 	}
 	return toolbarActionEntriesBySources(entries, sources)
 }
@@ -132,6 +139,9 @@ func toolbarActionEntriesBySources(entries []actionPanelEntry, sources []actionP
 	for _, source := range sources {
 		for _, entry := range entries {
 			if entry.Source == source && (entry.ShowInToolbar || toolbarPinnedAction(entry)) {
+				if title := strings.TrimSpace(entry.ToolbarTitle); title != "" {
+					entry.Name = title
+				}
 				ordered = append(ordered, entry)
 			}
 		}
@@ -149,7 +159,7 @@ func isBareEnterHotkey(hotkey string) bool {
 	return key == "enter" || key == "return"
 }
 
-// currentActionPanelEntries includes Hide Webpage only for cacheable full-preview windows.
+// The footer shortcut and the panel both resolve actions against the current selection.
 func (a *actionPanelController) currentActionPanelEntries() []actionPanelEntry {
 	if a.actionPanelPurpose == actionPanelPurposeAbout {
 		return aboutMenuEntries(a.runningVersion())
@@ -157,7 +167,8 @@ func (a *actionPanelController) currentActionPanelEntries() []actionPanelEntry {
 	if a.actionPanelPurpose == actionPanelPurposeToolbar {
 		return a.toolbarActionPanelEntries()
 	}
-	return a.resultActionPanelEntries()
+	_, entries := a.selectionActionPanelEntries()
+	return entries
 }
 
 // resultActionPanelEntries is the right-hand Action Panel list, independent of About Menu.
@@ -412,11 +423,11 @@ func actionPanelUnfilteredIndices(entries []actionPanelEntry) []int {
 // filtered list, or a group divider appearing, cannot move the filter field.
 func actionPanelFloatingPlacement(left, windowHeight, queryHeight, toolbarHeight, panelWidth, panelHeight, bottomOffset float32) (launcherview.LauncherFloatingView, woxui.Rect) {
 	return launcherview.LauncherFloatingView{
-		Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
-	}, woxui.Rect{
-		X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
-		Width: panelWidth, Height: panelHeight,
-	}
+			Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
+		}, woxui.Rect{
+			X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
+			Width: panelWidth, Height: panelHeight,
+		}
 }
 
 // buildActionPanel resolves action labels and icons before delegating to the pure panel view.
@@ -590,21 +601,14 @@ func actionPanelEntryForHotkey(entries []actionPanelEntry, event woxui.KeyEvent)
 }
 
 func (a *actionPanelController) toggleActionPanel() {
-	if a.actionPanel && a.actionPanelPurpose != actionPanelPurposeResult {
-		if len(a.resultActionPanelEntries()) == 0 {
-			return
-		}
-		a.openActionPanel(actionPanelPurposeResult)
-		return
-	}
-	if a.actionPanel {
+	purpose, entries := a.selectionActionPanelEntries()
+	if a.actionPanel && a.actionPanelPurpose == purpose {
 		a.hideActionPanel()
 		return
 	}
-	if len(a.resultActionPanelEntries()) == 0 {
-		return
+	if len(entries) > 0 {
+		a.openActionPanel(purpose)
 	}
-	a.openActionPanel(actionPanelPurposeResult)
 }
 
 // openActionPanel switches the shared panel to one purpose and clears retained filter state.
@@ -812,7 +816,7 @@ func filteredActionIndices(actions []actionPanelEntry, query string, translation
 	return indices
 }
 
-// actionFilterMatchScore returns the best fuzzy score across the localized label and search aliases.
+// Plugin results can supply English aliases; built-in panel entries still carry their translation keys.
 func actionFilterMatchScore(action actionPanelEntry, query string, translations map[string]string, usePinYin bool) (int64, bool) {
 	best := int64(0)
 	matched := false
@@ -826,22 +830,18 @@ func actionFilterMatchScore(action actionPanelEntry, query string, translations 
 			best = score
 		}
 	}
-	consider(translatedActionLabel(action.Name, translations))
+	label := translateFrom(translations, action.Name)
+	consider(label)
+	if strings.HasPrefix(action.Name, "i18n:") {
+		english := i18n.GetI18nManager().TranslateWoxEnUs(context.Background(), action.Name)
+		if english != label && english != action.Name {
+			consider(english)
+		}
+	}
 	for _, alias := range action.SearchAliases {
 		consider(alias)
 	}
 	return best, matched
-}
-
-func translatedActionLabel(value string, translations map[string]string) string {
-	if !strings.HasPrefix(value, "i18n:") {
-		return value
-	}
-	key := strings.TrimPrefix(value, "i18n:")
-	if translated := translations[key]; translated != "" {
-		return translated
-	}
-	return strings.ReplaceAll(key, "_", " ")
 }
 
 func (a *actionPanelController) selectAction(index int) {
@@ -864,6 +864,10 @@ func (a *actionPanelController) activateSelectedAction() {
 }
 
 func (a *App) activateActionPanelEntry(entry actionPanelEntry) {
+	if entry.Source == actionPanelSourceWidget {
+		a.activateWidgetCardAction(entry)
+		return
+	}
 	if entry.Source == actionPanelSourceLocal {
 		a.activateLocalActionPanelEntry(entry)
 		return

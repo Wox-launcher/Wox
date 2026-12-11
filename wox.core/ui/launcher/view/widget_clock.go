@@ -1,0 +1,131 @@
+package view
+
+import (
+	"fmt"
+	"time"
+
+	widgetmodel "wox/common/widget"
+	"wox/ui/launcher/component"
+	ui "wox/ui/runtime"
+	"wox/ui/widget"
+)
+
+type widgetClockFormat uint8
+
+const (
+	widgetClockDuration widgetClockFormat = iota
+	widgetClockMedia
+	widgetClockAge
+)
+
+type widgetClockProps struct {
+	clock       widgetmodel.Clock
+	size, width float32
+	color       ui.Color
+	format      widgetClockFormat
+	theme       component.ControlTheme
+}
+type widgetClockState struct{ timer *time.Timer }
+
+func widgetClock(id string, props widgetClockProps) widget.Widget {
+	return widget.Stateful{Key: widget.Key("widget-clock-" + id), Type: (*widgetClockState)(nil), Widget: props, CreateState: func() widget.State { return &widgetClockState{} }}
+}
+func (*widgetClockState) InitState(widget.StateContext, any) {}
+func (s *widgetClockState) DidUpdateWidget(_ widget.StateContext, old, new any) {
+	previous, next := old.(widgetClockProps), new.(widgetClockProps)
+	if previous.clock != next.clock || previous.format != next.format {
+		s.Dispose()
+	}
+}
+func (s *widgetClockState) Dispose() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+}
+
+// Build schedules the next label change independently of the plugin's refresh interval.
+func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widget {
+	p := value.(widgetClockProps)
+	c := p.clock
+	elapsed := c.Elapsed(time.Now())
+	if p.format == widgetClockAge {
+		age := time.Duration(elapsed) * time.Millisecond
+		label := snapshotAgeText(age.Truncate(time.Minute))
+		s.wakeAfter(ctx, nextWidgetAgeChange(age))
+		return widget.Semantics{Role: ui.AccessibilityRoleText, Label: label, Child: widget.TextBlock{
+			Value: label, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true, Color: p.color, Style: ui.TextStyle{Size: p.size},
+		}}
+	}
+	ms := elapsed
+	if c.Countdown {
+		ms = max(int64(0), c.DurationMs-elapsed)
+	}
+	seconds := ms / 1000
+	if c.Countdown && ms%1000 != 0 {
+		seconds++
+	}
+	if c.Running && (c.DurationMs == 0 || elapsed < c.DurationMs) {
+		delay := 1000 - elapsed%1000
+		if c.Countdown && ms%1000 != 0 {
+			delay = ms % 1000
+		}
+		s.wakeAfter(ctx, time.Duration(delay)*time.Millisecond)
+	}
+	label := fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+	if p.format == widgetClockMedia {
+		if c.DurationMs == 0 {
+			return cardText(mediaTime(seconds), p.width, p.size, p.color)
+		}
+		t := p.theme
+		timeLabel := func(s int64) widget.Widget {
+			return widget.Text{Value: mediaTime(s), Style: ui.TextStyle{Size: p.size}, Color: p.color}
+		}
+		bar := widget.Expanded{Child: widget.LayoutBuilder{Build: func(available ui.Size) widget.Widget {
+			h := t.Scaled(3)
+			w := available.Width * float32(elapsed) / float32(c.DurationMs)
+			var fill widget.Widget
+			if w > 0 {
+				fill = widget.Container{Width: w, Height: h, Radius: h / 2, Color: t.TextSecondary}
+			}
+			return widget.Container{Width: available.Width, Height: h, Radius: h / 2, Color: t.Border, Child: fill}
+		}}}
+		return widget.Container{Width: p.width, Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(8), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{timeLabel(seconds), bar, timeLabel(c.DurationMs / 1000)}}}
+	}
+	return cardText(label, p.width, p.size, p.color)
+}
+
+// Relative labels change at whole minutes, then at whole hours or days as the data ages.
+func nextWidgetAgeChange(age time.Duration) time.Duration {
+	unit := time.Minute
+	if age >= 24*time.Hour {
+		unit = 24 * time.Hour
+	} else if age >= time.Hour {
+		unit = time.Hour
+	}
+	return unit - age%unit
+}
+
+// Keep one wakeup per mounted clock and discard callbacks from a replaced snapshot.
+func (s *widgetClockState) wakeAfter(ctx widget.StateContext, delay time.Duration) {
+	if s.timer != nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		_ = ui.Post(func() {
+			if ctx.Mounted() && s.timer == timer {
+				s.timer = nil
+				ctx.Invalidate()
+			}
+		})
+	})
+	s.timer = timer
+}
+
+func mediaTime(seconds int64) string {
+	if seconds >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+	}
+	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
+}

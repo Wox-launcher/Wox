@@ -10,10 +10,10 @@ import (
 func TestWoxSettingSyncClassification(t *testing.T) {
 	expected := map[string]string{}
 	for scope, fields := range map[string]string{
-		"platform": `EnableAutostart MainHotkey SelectionHotkey RefinementHotkey ActionPanelHotkey PreviewToggleHotkey ClearQueryHotkey
+		"platform": `EnableAutostart MainHotkey SelectionHotkey RefinementHotkey ActionPanelHotkey PreviewToggleHotkey ClearQueryHotkey RecallQueryHotkey
 			NavigationUpHotkey NavigationDownHotkey NavigationLeftHotkey NavigationRightHotkey IgnoreHotkeysOnFullscreen
 			IgnoredHotkeyApps QueryHotkeys ResultBindings CustomPythonPath CustomNodejsPath HttpProxyEnabled HttpProxyUrl AppFontFamily`,
-		"local": `ShowDisplay CloudSyncServerUrl LastWindowPosition LastWindowX LastWindowY EnableOfflineMode InjectedActionUsages
+		"local": `HomepageWidgetLayout ShowDisplay CloudSyncServerUrl LastWindowPosition LastWindowX LastWindowY EnableOfflineMode InjectedActionUsages
 			EnablePluginStandby`,
 		"global": `NavigationBindings LogLevel UsePinYin SwitchInputMethodABC HideOnStart OnboardingFinished HideOnLostFocus ShowTray
 			LangCode QueryAliases TrayQueries LaunchMode StartPage ShowPosition AIProviders AIMCPServers AISkills AIDisabledBuiltinTools

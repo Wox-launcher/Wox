@@ -6,6 +6,8 @@
 
 Shared controls consume `component.ControlTheme` directly; launcher-only appearance stays in `component.Theme`. Settings defines the control colors directly without an adapter to launcher tokens.
 
+Plugin widgets use the declarations and snapshots in `wox/common/widget`. The `ui/widgetview` package prepares charts and pagination for the widget cards shared by the launcher and Settings. The launcher owns their placement and visibility on the homepage.
+
 Reusable hotkey label formatting and local key-combination serialization live in
 `launcher/component` alongside the recorder and keycaps. Global recording sessions,
 availability checks, and persistence remain with the launcher recording controller.

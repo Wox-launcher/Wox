@@ -27,6 +27,7 @@ func (m *Manager) LoadRuntimePlugin(ctx context.Context, metadata Metadata) erro
 
 func (m *Manager) UnloadPlugin(ctx context.Context, pluginInstance *Instance) {
 	m.lifecycle.UnloadPlugin(ctx, pluginInstance)
+	m.widgetCatalogChanged(pluginInstance.Metadata.Id)
 }
 
 // DisablePlugin releases the runtime before refreshing plugin-dependent UI.
@@ -34,6 +35,7 @@ func (m *Manager) DisablePlugin(ctx context.Context, pluginId string) error {
 	if err := m.lifecycle.DisablePlugin(ctx, pluginId); err != nil {
 		return err
 	}
+	m.widgetCatalogChanged(pluginId)
 	if m.ui != nil {
 		m.ui.ReloadChatResources(ctx, "mentions")
 	}
@@ -49,6 +51,7 @@ func (m *Manager) EnablePlugin(ctx context.Context, pluginId string) error {
 	if err := m.lifecycle.EnablePlugin(ctx, pluginId); err != nil {
 		return err
 	}
+	m.widgetCatalogChanged(pluginId)
 	if m.ui != nil {
 		m.ui.ReloadChatResources(ctx, "mentions")
 	}

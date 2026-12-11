@@ -7,6 +7,8 @@ export * from "./woxviewSession.js"
 import { MetadataCommand, PluginSettingDefinitionItem } from "./setting.js"
 import { AI } from "./ai.js"
 
+import type { GetWidgetSnapshotsOption, GetWidgetSnapshotsResult, RunWidgetActionOption, RunWidgetActionResult } from "./widget.js"
+export * from "./widget.js"
 export * from "./setting.js"
 export * from "./ai.js"
 
@@ -356,6 +358,11 @@ export interface Plugin {
    * ```
    */
   query: (ctx: Context, query: Query) => Promise<QueryReturn>
+
+  /** Returns the display snapshots of all due instances in this batch. */
+  getWidgetSnapshots?: (ctx: Context, option: GetWidgetSnapshotsOption) => Promise<GetWidgetSnapshotsResult>
+  /** Executes an action by its stable ID, including after a plugin restart. */
+  runWidgetAction?: (ctx: Context, option: RunWidgetActionOption) => Promise<RunWidgetActionResult>
 
   /**
    * Reconstruct a restorable result outside its original query (Homepage refresh, deferred action execution,

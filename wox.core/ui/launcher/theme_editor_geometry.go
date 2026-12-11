@@ -9,7 +9,7 @@ import (
 
 // themeEditorTokenSection groups properties by the visible element they style.
 func themeEditorTokenSection(key string) string {
-	if strings.HasPrefix(key, "Overlay") {
+	if strings.HasPrefix(key, "Overlay") || strings.HasPrefix(key, "Widget") {
 		return ""
 	}
 	section := "appearance"

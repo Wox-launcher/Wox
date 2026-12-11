@@ -32,6 +32,7 @@ The `plugin.json` file must be a valid JSON object located in the root of your p
 | Field                | Type                   | Description                                                                                    |
 | -------------------- | ---------------------- | ---------------------------------------------------------------------------------------------- |
 | `I18n`               | `map[lang][key]string` | Inline translations (Recommended). e.g., `{"en_US": {"key": "val"}}`                           |
+| `Widgets`            | `WidgetDeclaration[]`  | Homepage cards provided by the plugin. See [Homepage widgets](homepage_widgets.md) for declarations and snapshot handlers. |
 | `Commands`           | `Command[]`            | List of specific commands provided by the plugin.                                              |
 | `Features`           | `Feature[]`            | List of advanced features enabled for the plugin.                                              |
 | `SettingDefinitions` | `Setting[]`            | Definition of user-configurable settings. See [SettingDefinitions](#settingdefinitions) below. |

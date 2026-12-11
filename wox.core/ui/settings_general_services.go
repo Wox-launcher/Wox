@@ -47,6 +47,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		ActionPanelHotkey:                  woxSetting.ActionPanelHotkey.Get(),
 		PreviewToggleHotkey:                woxSetting.PreviewToggleHotkey.Get(),
 		ClearQueryHotkey:                   woxSetting.ClearQueryHotkey.Get(),
+		RecallQueryHotkey:                  woxSetting.RecallQueryHotkey.Get(),
 		NavigationBindings:                 woxSetting.NavigationBindings.Get(),
 		NavigationUpHotkey:                 woxSetting.NavigationUpHotkey.Get(),
 		NavigationDownHotkey:               woxSetting.NavigationDownHotkey.Get(),

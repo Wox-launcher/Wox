@@ -455,21 +455,25 @@ func TestPluginDetailOmitsEmptySettingsAndCommands(t *testing.T) {
 	}
 }
 
-func TestPluginEditorPlacesToolsAfterCommands(t *testing.T) {
+func TestPluginEditorOrdersCommandsToolsAndWidgets(t *testing.T) {
 	page := pluginEditor(PluginEditorProps{
 		Commands:          &PluginFormProps{SectionLabel: "Commands", Rows: []woxwidget.Widget{woxwidget.Text{Value: "cmd"}}},
 		Tools:             &PluginFormProps{SectionLabel: "Tools", Rows: []woxwidget.Widget{woxwidget.Text{Value: "tool"}}},
+		Widgets:           &PluginFormProps{SectionLabel: "Widgets", Rows: []woxwidget.Widget{woxwidget.Text{Value: "Now playing"}}},
 		DescriptionDetail: &PluginStoreDetailProps{Description: "Description"},
 	}, 600, 500, woxcomponent.ControlTheme{}).(woxwidget.Container)
 	content := page.Child.(woxwidget.Flex).Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container).Child.(woxwidget.Flex).Children
-	if len(content) != 5 {
-		t.Fatalf("content items = %d, want description plus command and tool groups", len(content))
+	if len(content) != 7 {
+		t.Fatalf("content items = %d, want description plus command, tool and widget groups", len(content))
 	}
 	if pluginSectionHeaderLabel(t, content[1]) != "COMMANDS" {
 		t.Fatal("commands must appear before tools")
 	}
 	if pluginSectionHeaderLabel(t, content[3]) != "TOOLS" {
 		t.Fatal("tools must follow commands")
+	}
+	if pluginSectionHeaderLabel(t, content[5]) != "WIDGETS" {
+		t.Fatal("widgets must follow tools")
 	}
 }
 

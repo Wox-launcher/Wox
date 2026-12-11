@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"wox/test/automationdriver"
 	"wox/test/smoke"
@@ -95,7 +94,7 @@ func waitUndoFixtureSelection(t *testing.T, ctx context.Context, client *automat
 		t.Fatalf("restore selection for %q: %v", query, err)
 	}
 	smoke.AssertNoDiagnostics(t, snapshot)
-	waitUndoFixturePresentation(t, ctx, client)
+	smoke.WaitForPresentation(t, ctx, client)
 	if directory := os.Getenv("WOX_SMOKE_ARTIFACT_DIR"); directory != "" {
 		name := "result-selection-redo-grid.png"
 		if preview {
@@ -103,38 +102,6 @@ func waitUndoFixtureSelection(t *testing.T, ctx context.Context, client *automat
 		}
 		if err := client.Capture(ctx, filepath.Join(directory, name)); err != nil {
 			t.Fatal(err)
-		}
-	}
-}
-
-// waitUndoFixturePresentation waits for native presentation after semantics publish the restored result tree.
-func waitUndoFixturePresentation(t *testing.T, ctx context.Context, client *automationdriver.Client) {
-	t.Helper()
-	waitCtx, cancel := context.WithTimeout(ctx, automationdriver.ActionTimeout)
-	defer cancel()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	for range 2 {
-		before, err := client.FrameMetrics(waitCtx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := client.RequestFrame(waitCtx); err != nil {
-			t.Fatal(err)
-		}
-		for {
-			select {
-			case <-waitCtx.Done():
-				t.Fatal("restored results were not presented before the frame deadline")
-			case <-ticker.C:
-			}
-			after, err := client.FrameMetrics(waitCtx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if after.PresentedFrameCount > before.PresentedFrameCount {
-				break
-			}
 		}
 	}
 }

@@ -197,7 +197,7 @@ func (s *pieChartState) Build(ctx widget.StateContext, value any) widget.Widget 
 			}
 			drawChartTooltip(list, bounds, anchor, pointLabel, label, options.TooltipPosition, theme)
 		}}
-		return widget.Gesture{ID: config.id + "/chart", Child: painter, OnPointer: func(event ui.PointerEvent) bool {
+		return widget.Gesture{ID: config.id + "/chart", Child: painter, DeferPressToParent: true, OnPointer: func(event ui.PointerEvent) bool {
 			next := -1
 			if chartOption(options.Hover) && event.Kind != ui.PointerLeave && s.radius > 0 {
 				dx, dy := event.Position.X-s.center.X, event.Position.Y-s.center.Y

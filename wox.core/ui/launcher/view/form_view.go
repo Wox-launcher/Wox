@@ -834,12 +834,12 @@ func formFieldLayout(id, label, description string, width, height, labelWidth fl
 	if height <= 0 {
 		padding.Bottom = 10
 	}
-	// Align against the first control line, including for multiline inputs.
+	// Center the first label line on the control and let wrapped lines grow the row.
 	labelHeight := theme.Scaled(min(controlHeight, woxcomponent.SettingsControlHeight))
 	return woxwidget.Container{Width: width, Height: height, Padding: padding, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: labelWidth, Height: labelHeight, Child: woxwidget.Align{Width: labelWidth, Height: labelHeight, Vertical: 0.5, Child: woxwidget.Text{
+		woxwidget.TextBlock{Width: labelWidth, MinLineHeight: labelHeight, AlignmentY: 0.5,
 			Value: label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.Text,
-		}}},
+		},
 		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: rightChildren}},
 	}}}
 }

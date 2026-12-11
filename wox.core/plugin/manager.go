@@ -20,6 +20,7 @@ import (
 	"wox/analytics"
 	"wox/common"
 	"wox/common/icons"
+	"wox/common/widget"
 	"wox/database"
 	"wox/i18n"
 	"wox/network"
@@ -83,6 +84,7 @@ type pendingSnapshotRefresh struct {
 }
 
 type Manager struct {
+	Widgets                    *Widgets
 	resultBindingRestores      sync.Map
 	applyResultBindings        ResultBindingApplier
 	lifecycle                  pluginLifecycle
@@ -150,6 +152,10 @@ func newManager() *Manager {
 		}),
 	}
 	m.lifecycle = newPluginLifecycle()
+	m.Widgets = &Widgets{manager: m, store: func() widgetLayoutStore {
+		return setting.GetSettingManager().GetWoxSetting(context.Background()).HomepageWidgetLayout
+	}, attempts: util.NewHashMap[string, widgetAttempt]()}
+	m.lifecycle.refreshWidgets = func() { m.Widgets.Refresh(widget.Interval, "") }
 	m.presentation = newPluginPresentation(m.lifecycle.GetPluginInstanceById, func() common.UI { return m.ui })
 	m.presentation.wake = m.lifecycle.useProcess
 	m.lifecycle.anySessionVisible = func() bool { ui := m.GetUI(); return ui != nil && ui.HasAnyVisibleSession() }

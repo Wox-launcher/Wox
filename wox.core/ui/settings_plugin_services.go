@@ -48,6 +48,10 @@ func (s *CoreServices) Plugins(ctx context.Context, sessionID string, catalog co
 func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 	result := make([]contract.PluginCatalogItem, len(plugins))
 	for index, item := range plugins {
+		var widgets []contract.PluginContribution
+		for _, d := range item.Widgets {
+			widgets = append(widgets, contract.PluginContribution{Name: string(d.Name), Description: string(d.Description)})
+		}
 		result[index] = contract.PluginCatalogItem{
 			Process: item.Process, HasDynamicSettings: item.HasDynamicSettings,
 			ID: item.Id, Name: item.Name, NameEn: item.NameEn, Description: item.Description, DescriptionEn: item.DescriptionEn,
@@ -60,6 +64,7 @@ func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 			GrantedFilesystemPaths: append([]string(nil), item.GrantedFilesystemPaths...),
 			AuthorizedDirectories:  append([]string(nil), item.AuthorizedDirectories...),
 			Glances:                append([]plugin.MetadataGlance(nil), item.Glances...),
+			Widgets:                widgets,
 			IsSystem:               item.IsSystem, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			Store:     item.Store,
 			StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,

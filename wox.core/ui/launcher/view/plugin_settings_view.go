@@ -506,6 +506,7 @@ type PluginEditorProps struct {
 	Keywords          *PluginFormProps
 	Commands          *PluginFormProps
 	Tools             *PluginFormProps
+	Widgets           *PluginFormProps
 }
 
 // PluginStoreDetailProps contains the store-only plugin detail page.
@@ -587,7 +588,7 @@ func pluginEditor(props PluginEditorProps, width, height float32, theme woxcompo
 		}
 		content = append(content, pluginStoreDescriptionContent(description, innerWidth, theme))
 	}
-	for _, form := range []*PluginFormProps{props.Form, props.Process, props.Keywords, props.Commands, props.Tools} {
+	for _, form := range []*PluginFormProps{props.Form, props.Process, props.Keywords, props.Commands, props.Tools, props.Widgets} {
 		if form == nil || len(form.Rows) == 0 {
 			continue
 		}

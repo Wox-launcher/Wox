@@ -11,6 +11,8 @@ AI Chat owns conversation lifecycle, project storage, runtime context, and
 plugin mentions in [`system/chat`](system/chat/README.md); the manager accesses
 it through the shared capability contracts rather than its concrete type.
 
+The [widget guide](widgets.md) covers manifest declarations, template payloads, refresh and actions.
+
 ## Cross-plugin result actions
 
 Producers publish optional typed subjects in `QueryResult.Payloads`. External plugins declare execute or form actions in the manifest. In-process consumers and legacy plugins can register at initialization with `RegisterResultAction`. Core matches the declared types and filters in memory for ordinary results, partial updates and MRU restores. Selection queries use the plugin's `querySelection` feature.

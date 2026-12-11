@@ -1,6 +1,6 @@
 ---
 name: wox-plugin-creator
-description: Create, scaffold, implement, design logos for, and package Wox plugins (wasm [Rust, default recommended], nodejs, python, singlefile-python, singlefile-nodejs). Use for plugin metadata, settings, i18n, APIs, refinements, hotkeys, structured queries, cross-plugin result actions, Plugin Tools, permissions, lifecycle, and local packaging. For official store submission or listing checks, prefer wox-plugin-submit2store.
+description: Create, scaffold, implement, design logos for, and package Wox plugins (wasm [Rust, default recommended], nodejs, python, singlefile-python, singlefile-nodejs). Use for plugin metadata, settings, i18n, APIs, refinements, hotkeys, structured queries, cross-plugin result actions, homepage widgets, Plugin Tools, permissions, lifecycle, and local packaging. For official store submission or listing checks, prefer wox-plugin-submit2store.
 ---
 
 # Wox Plugin Creator
@@ -89,6 +89,8 @@ When using Node.js or Python and the user does not specify which one, detect thi
 4. Map the choice to `--type`: `singlefile-nodejs` / `singlefile-python`, or `nodejs` / `python`. `--type singlefile` applies the same detection inside the scaffold.
 
 ## Workflow
+
+When designing a new plugin, ask what the user would want to see on the homepage before typing a query. If the plugin already provides useful current state, favorites, or controls for an ongoing activity, implement a homepage widget alongside its query flow. Weather for a saved city and the currently playing track are good fits. A one-shot text formatter that needs fresh input can stay query-only. Follow the user's explicit scope. [Homepage widget guide](references/homepage_widgets.md)
 
 ### 1) Scaffold plugin files
 

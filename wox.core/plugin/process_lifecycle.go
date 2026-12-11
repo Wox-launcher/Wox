@@ -221,6 +221,27 @@ func (l *pluginLifecycle) useProcess(ctx context.Context, i *Instance) (func(), 
 
 // admitProcess rechecks permission under the transition lock for queued wildcard queries.
 func (l *pluginLifecycle) admitProcess(ctx context.Context, i *Instance, explicit bool) (func(), error) {
+	if explicit {
+		return l.acquireProcess(ctx, i, processExplicit)
+	}
+	return l.acquireProcess(ctx, i, processWildcard)
+}
+
+// Widget approval is instance-scoped. Check manual stop inside the same transition lock as activation.
+func (l *pluginLifecycle) useWidgetProcess(ctx context.Context, i *Instance) (func(), error) {
+	return l.acquireProcess(ctx, i, processWidget)
+}
+
+type processAdmission uint8
+
+const (
+	processExplicit processAdmission = iota
+	processWildcard
+	processWidget
+)
+
+// acquireProcess validates the caller's admission policy while holding the transition lock.
+func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admission processAdmission) (func(), error) {
 	if i.process == nil {
 		return func() {}, nil
 	}
@@ -235,7 +256,10 @@ func (l *pluginLifecycle) admitProcess(ctx context.Context, i *Instance, explici
 	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
 		return nil, err
 	}
-	if !explicit && (p.manualStop.Load() || !i.backgroundAllowed()) {
+	if admission == processWidget && (p.manualStop.Load() || p.suspended.Load() || network.IsOffline()) {
+		return nil, fmt.Errorf("plugin is suspended")
+	}
+	if admission == processWildcard && (p.manualStop.Load() || !i.backgroundAllowed()) {
 		return nil, errWildcardDisabled
 	}
 	if err := ctx.Err(); err != nil {
@@ -250,7 +274,11 @@ func (l *pluginLifecycle) admitProcess(ctx context.Context, i *Instance, explici
 	p.manualStop.Store(false)
 	p.suspended.Store(false)
 	// A new keystroke may cancel this query while the next one needs the same interpreter.
-	startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	parent := context.WithoutCancel(ctx)
+	if admission == processWidget {
+		parent = ctx
+	}
+	startCtx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
 	if l.stopCtx != nil {
 		detach := context.AfterFunc(l.stopCtx, cancel)

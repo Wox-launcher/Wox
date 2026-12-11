@@ -53,6 +53,7 @@ func (s *WoxSetting) SharedHotkeyOplogs(timestamp int64) ([]database.Oplog, erro
 		{"RefinementHotkey", s.RefinementHotkey.Get()},
 		{"PreviewToggleHotkey", s.PreviewToggleHotkey.Get()},
 		{"ClearQueryHotkey", s.ClearQueryHotkey.Get()},
+		{"RecallQueryHotkey", s.RecallQueryHotkey.Get()},
 		{"NavigationUpHotkey", s.NavigationUpHotkey.Get()},
 		{"NavigationDownHotkey", s.NavigationDownHotkey.Get()},
 		{"NavigationLeftHotkey", s.NavigationLeftHotkey.Get()},

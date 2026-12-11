@@ -14,6 +14,7 @@ const SectionHeaderLead = float32(20)
 // SectionHeaderProps describes a divider and label between settings groups.
 type SectionHeaderProps struct {
 	Label       string
+	Description string
 	Width       float32
 	Action      woxwidget.Widget
 	ActionWidth float32
@@ -42,9 +43,24 @@ func settingsChromeLabelHasCase(label string) bool {
 // WoxSectionHeader builds the shared settings section divider.
 func WoxSectionHeader(props SectionHeaderProps) woxwidget.Widget {
 	label, size := SettingsChromeLabel(props.Label)
-	title := woxwidget.Align{Height: 42, Vertical: 0.5, Child: woxwidget.Text{
-		Value: label, Style: woxui.TextStyle{Size: props.Theme.Scaled(size), Weight: woxui.FontWeightSemibold}, Color: props.Theme.TextSecondary,
+	t := props.Theme
+	titleStyle := woxui.TextStyle{Size: t.Scaled(size), Weight: woxui.FontWeightSemibold}
+	var title woxwidget.Widget = woxwidget.Align{Height: 42, Vertical: 0.5, Child: woxwidget.Text{
+		Value: label, Style: titleStyle, Color: t.TextSecondary,
 	}}
+	height := float32(43)
+	if props.Description != "" {
+		// Let longer translations flow below the title within the space left by the actions.
+		height = 0
+		lineHeight := t.Scaled(18)
+		title = woxwidget.Semantics{Role: woxui.AccessibilityRoleHeading, Label: props.Label, Description: props.Description, Child: woxwidget.Container{
+			Padding: woxwidget.Insets{Top: t.Scaled(12), Bottom: t.Scaled(12)},
+			Child: woxwidget.Wrap{Gap: t.Scaled(12), RunGap: t.Scaled(4), Children: []woxwidget.Widget{
+				woxwidget.TextBlock{Value: label, Style: titleStyle, Color: t.Text, ShrinkWrap: true, MinLineHeight: lineHeight, AlignmentY: 0.5},
+				woxwidget.TextBlock{Value: props.Description, Style: woxui.TextStyle{Size: t.Scaled(SettingsSectionMetadataFontSize), Weight: woxui.FontWeightRegular}, Color: t.TextSecondary, ShrinkWrap: true, MinLineHeight: lineHeight, AlignmentY: 0.5},
+			}},
+		}}
+	}
 	children := []woxwidget.Widget{woxwidget.Expanded{Child: title}}
 	if props.Action != nil {
 		action := props.Action
@@ -53,8 +69,8 @@ func WoxSectionHeader(props SectionHeaderProps) woxwidget.Widget {
 		}
 		children = append(children, action)
 	}
-	return woxwidget.Container{Width: props.Width, Height: 43, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
+	return woxwidget.Container{Width: props.Width, Height: height, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
 		woxwidget.Container{Width: props.Width, Height: 1, Color: withAlpha(props.Theme.ChromeText, 26)},
-		woxwidget.Container{Width: props.Width, Height: 42, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}},
+		woxwidget.Container{Width: props.Width, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}},
 	}}}
 }

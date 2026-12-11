@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/util"
 
@@ -89,6 +90,23 @@ func serverHostPort(t *testing.T, srv *httptest.Server) string {
 	u, err := url.Parse(srv.URL)
 	require.NoError(t, err)
 	return u.Host
+}
+
+func TestWasmWidgets(t *testing.T) {
+	_, wp, _ := loadFixturePlugin(t, 1024, nil)
+	ctx := context.Background()
+	request := widget.Request{InstanceId: "local-id", WidgetId: "region", Settings: map[string]string{"region": "west"}}
+	result, err := wp.GetWidgetSnapshots(ctx, widget.GetWidgetSnapshotsOption{Reason: widget.Open, Instances: []widget.Request{request}})
+	require.NoError(t, err)
+	require.Len(t, result.Snapshots, 1)
+	snapshot := result.Snapshots[0]
+	require.NoError(t, snapshot.Validate(widget.Status))
+	require.Equal(t, request.InstanceId, snapshot.InstanceId)
+	require.Equal(t, "west", snapshot.Status.Title)
+	require.Len(t, snapshot.Actions, 1)
+	action, err := wp.RunWidgetAction(ctx, widget.RunWidgetActionOption{Request: request, ActionId: snapshot.Actions[0].Id})
+	require.NoError(t, err)
+	require.True(t, action.Success)
 }
 
 type recordingAPI struct {

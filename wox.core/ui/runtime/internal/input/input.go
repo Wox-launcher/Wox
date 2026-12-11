@@ -134,11 +134,22 @@ const (
 	PointerCursorGrab
 )
 
+// ScrollPhase distinguishes finger movement from momentum when the device reports it.
+type ScrollPhase uint8
+
+const (
+	ScrollPhaseUnspecified ScrollPhase = iota
+	ScrollPhaseBegan
+	ScrollPhaseDirect
+	ScrollPhaseMomentum
+)
+
 // PointerEvent uses logical client coordinates; positive scroll Y means upward motion.
 type PointerEvent struct {
-	Kind      PointerEventKind
-	Position  Point
-	Button    PointerButton
-	Scroll    Point
-	Modifiers KeyModifiers
+	Kind        PointerEventKind
+	Position    Point
+	Button      PointerButton
+	Scroll      Point
+	ScrollPhase ScrollPhase
+	Modifiers   KeyModifiers
 }

@@ -257,7 +257,7 @@ These are theme-authoring defaults, not changes to schema parsing. Apply them wh
 
 ## Design the surfaces together
 
-Start with background, text, and accent roles. Optional colors derive independently from these roles; changing one optional token does not change another. Base alpha also affects derived colors. Consult the resolver for exact defaults instead of duplicating its entire catalog here.
+Start with background, text, and accent roles. Most optional colors derive from these roles. Some inherit another surface color, as described below. Base alpha also affects derived colors. Consult the resolver for exact defaults.
 
 - For translucent themes, consider app, query, Action Panel, action query, preview, and toolbar backgrounds together. An opaque surface can hide translucency beneath it; layered alpha and native materials affect the final appearance.
 - V2 `AppContentInset` reserves a uniform logical inset around the entire launcher content, including the toolbar, previews, and floating panels. `AppContentBackgroundColor` paints the inner panel and `AppContentBorderRadius` rounds its background. Defaults are 0, transparent, and 0, preserving existing themes. These fields do not select custom window chrome: use a translucent `AppBackgroundColor` and omit `AppBorder*` to expose a native-material rim. Existing `AppPadding*` remains spacing inside the content panel. Child surfaces retain their own corner styles; the toolbar follows the panel's bottom corners.
@@ -275,6 +275,21 @@ Start with background, text, and accent roles. Optional colors derive independen
 - Shared scrollbars expose `ScrollbarThumbColor`, `ScrollbarThumbHoverColor`, `ScrollbarThumbActiveColor`, `ScrollbarWidth`, `ScrollbarHoverWidth`, and `ScrollbarBorderRadius`. Widths default to 3/7 logical units; omitted radius follows half the animated thickness. Zero width/radius and transparent colors are explicit. Horizontal bars use width as thickness. Native/web-owned scrollbars remain outside this contract.
 - Filters use `RefinementButton{Font,Icon,Background,Border,HoverBackground}Color` and their `RefinementButtonActive...Color` counterparts. Active means expanded or a non-default filter is applied. The expanded strip uses `Refinement{Background,Border,Title,Divider,Hotkey}Color`; options use `RefinementItem{Font,Background,HoverBackground}Color` and `RefinementItemActive...Color`. These are JSON overrides; preserve explicit alpha for every state, including selected-hovered options. Control dimensions remain launcher-density geometry.
 - `AppBorderColor`, `AppBorderWidth`, and `AppBorderRadius` control launcher outer chrome. Width and radius use logical units. Zero width disables the outline. Zero radius is an explicit square corner for the painted outline. Omitted fields keep the previous platform behavior. Set width explicitly when designing an outline. If any one of these three fields is authored, every platform disables system window material (Windows Acrylic, macOS Liquid Glass/vibrancy, Linux compositor blur) so Go UI can paint the outline. Windows applies a DPI-scaled region plus DirectComposition clip only when a radius is authored, including 0; color or width alone leaves DWM's default corners. macOS detaches the glass/vibrancy wrapper and clips the renderer layer to the authored radius, but the launcher stays a titled window, so AppKit still masks the window and its shadow to the system corner radius. `AppBorderRadius: 0` therefore cannot produce fully square corners on macOS. Linux turns compositor blur off and paints the authored radius, including 0. Result, query, preview, and Action Panel radii are in-app geometry and can be square. Theme-color alpha still controls ordinary window transparency. Verify shadow and transparency on each target OS before promising identical results.
+
+### Widget cards
+
+Set `WidgetBackgroundColor` for the idle card fill and `WidgetBorderColor` for its outline. Built-in themes declare both explicitly. Choose a fill that keeps titles and values readable over the launcher background and a subtle border that separates adjacent cards. For example, Wox Glass uses a translucent charcoal fill and a white outline at about 6% opacity.
+
+```json
+{
+  "WidgetBackgroundColor": "#1A1A1A3E",
+  "WidgetBorderColor": "#FFFFFF10"
+}
+```
+
+Both fields are optional in schema v2. An omitted fill inherits the effective `ActionContainerBackgroundColor`. An omitted border uses the RGB of `PreviewSplitLineColor` at 40% of its effective alpha. An explicit border uses its authored alpha directly. Use `transparent` to clear either paint. Platform and variant overrides can adjust the fill for different window materials.
+
+Inspect the draft in the theme editor’s widget preview, then check idle, hovered, and selected cards on the launcher homepage. Hover and selection use the corresponding result-row backgrounds. The layout preview in Settings → UI → Widgets → Manage widgets always uses the bundled Wox Glass palette.
 
 ## Explain the custom-chrome tradeoff
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 	"wox/setting/definition"
@@ -527,7 +528,7 @@ func TestPluginInstalledToolsUseReadonlyTable(t *testing.T) {
 	plugins := newPluginSettingsController(CommonDeps{})
 	plugins.SetPlugins([]pluginSettingsPlugin{{
 		ID: "notes", Name: "Notes",
-		Tools: []pluginTool{
+		Tools: []contract.PluginContribution{
 			{Name: "open_note", Description: "Open a note"},
 			{Name: "create_note", Description: "Create a note"},
 		},
@@ -580,7 +581,7 @@ func TestPluginInstalledToolsUseReadonlyTable(t *testing.T) {
 	}
 }
 
-func TestPluginOmitsToolsSectionWhenEmpty(t *testing.T) {
+func TestPluginOmitsEmptyToolAndWidgetSections(t *testing.T) {
 	plugins := newPluginSettingsController(CommonDeps{})
 	plugins.SetPlugins([]pluginSettingsPlugin{{ID: "empty", Name: "Empty"}})
 	plugins.SetSelected(0)
@@ -599,8 +600,43 @@ func TestPluginOmitsToolsSectionWhenEmpty(t *testing.T) {
 		"ui_plugin_tab_privacy":          "Privacy",
 	}
 	props := a.pluginSettings.pluginDetailProps(settingsSnapshot{plugins: plugins.Snapshot()}, 800, 600, 1)
-	if props.Editor == nil || props.Editor.Tools != nil {
-		t.Fatalf("empty tools must omit the section, got %#v", props.Editor.Tools)
+	if props.Editor == nil || props.Editor.Tools != nil || props.Editor.Widgets != nil {
+		t.Fatalf("empty tools and widgets must omit their sections, got %#v", props.Editor)
+	}
+}
+
+// TestPluginWidgetSectionUsesInstalledDeclarations renders a disabled provider with no active cards.
+func TestPluginWidgetSectionUsesInstalledDeclarations(t *testing.T) {
+	items, err := pluginSettingsPluginsFromContract([]contract.PluginCatalogItem{{
+		ID: "media", IsDisable: true, IsInstalled: true, Widgets: []contract.PluginContribution{{Name: "Now playing"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.language.translations = map[string]string{"ui_widget_title": "Widgets"}
+	c := a.pluginSettings
+	c.SetPlugins(items)
+	c.SetSelected(0)
+	c.SetForm(&pluginSettingsFormState{formFieldsState: formFieldsState{definitions: []formDefinition{pluginTriggerKeywordDefinition()}}})
+	props := c.pluginDetailProps(settingsSnapshot{plugins: c.Snapshot()}, 600, 480, 1)
+	section := props.Editor.Widgets
+	if section == nil || section.SectionLabel != "Widgets" || len(section.Rows) != 1 {
+		t.Fatalf("widget section = %+v", section)
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return section.Rows[0] })
+	defer host.Dispose()
+	host.AttachServices(formTableHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 600, Height: 300}, PixelSize: woxui.PixelSize{Width: 600, Height: 300}, Scale: 1})
+	var cells []string
+	for _, node := range host.Snapshot().Tree.Nodes {
+		if strings.HasPrefix(node.AutomationID, "plugin-widgets-row-0-cell-") {
+			cells = append(cells, node.Value)
+		}
+	}
+	if !reflect.DeepEqual(cells, []string{"Now playing"}) {
+		t.Fatalf("widget cells = %v, want the name alone for a widget without a description", cells)
 	}
 }
 

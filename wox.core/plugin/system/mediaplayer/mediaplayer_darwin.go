@@ -50,6 +50,9 @@ func (d *DarwinRetriever) GetCurrentMedia(ctx context.Context) (*MediaInfo, erro
 	if err := json.Unmarshal(output, &rawInfo); err != nil {
 		return nil, fmt.Errorf("failed to parse MediaRemote response: %w", err)
 	}
+	if len(rawInfo) == 0 {
+		return nil, nil
+	}
 
 	isPlaying := false
 	if v, ok := rawInfo["playing"]; ok {

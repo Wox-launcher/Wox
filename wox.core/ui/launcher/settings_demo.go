@@ -93,7 +93,7 @@ func (a *App) buildSettingsDemoOverlay(snapshot settingsSnapshot, width, height 
 	}
 	props := launcherview.OnboardingProps{
 		Wallpaper: snapshot.theme.ThemeWallpaperImage, WallpaperBlurred: snapshot.theme.ThemeWallpaperBlurred,
-		Labels: a.onboarding.onboardingLabels(), Theme: snapshot.palette, PreviewTheme: onboardingPreviewTheme,
+		Labels: a.onboarding.onboardingLabels(), Theme: snapshot.palette, PreviewTheme: glassPreviewTheme,
 	}
 	kind := a.settingsWindow.demo.kind
 	return launcherview.SettingsDemoOverlay(props, step, a.settingsWindow.demo.anchor, width, height, snapshot.palette, func(inside bool) {

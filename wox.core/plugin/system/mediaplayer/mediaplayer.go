@@ -16,6 +16,7 @@ import (
 	"time"
 	"wox/common"
 	"wox/common/icons"
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/setting/definition"
 	"wox/util"
@@ -122,6 +123,7 @@ func (m *MediaPlayerPlugin) GetMetadata() plugin.Metadata {
 		Runtime:       "Go",
 		Description:   "i18n:plugin_media_player_plugin_description",
 		Icon:          mediaIcon.String(),
+		Widgets:       []widget.Declaration{{Id: nowPlayingWidget, Name: "i18n:plugin_media_player_widget_now_playing", Icon: mediaIcon.String(), Template: widget.Media, RefreshIntervalSeconds: 10}},
 		Entry:         "",
 		TriggerKeywords: []string{
 			"*",
@@ -540,6 +542,14 @@ func (m *MediaPlayerPlugin) formatIcon(mediaInfo *MediaInfo) common.WoxImage {
 
 // formatRecordArtworkDataURI keeps the result icon small and gives its artwork a clean circular edge.
 func formatRecordArtworkDataURI(artwork []byte) (string, bool) {
+	return artworkThumbnail(artwork, recordArtworkSize, true)
+}
+
+// artworkThumbnail bounds cached covers and applies the record mask only for search results.
+func artworkThumbnail(artwork []byte, size int, record bool) (string, bool) {
+	if len(artwork) == 0 {
+		return "", false
+	}
 	decodedArtwork, err := decodeArtworkImageData(artwork)
 	if err != nil {
 		return "", false
@@ -549,9 +559,11 @@ func formatRecordArtworkDataURI(artwork []byte) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	scaled := image.NewNRGBA(image.Rect(0, 0, recordArtworkSize, recordArtworkSize))
+	scaled := image.NewNRGBA(image.Rect(0, 0, size, size))
 	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), source, centerSquare(source.Bounds()), xdraw.Src, nil)
-	applyCircleAlpha(scaled)
+	if record {
+		applyCircleAlpha(scaled)
+	}
 
 	var output bytes.Buffer
 	if err := png.Encode(&output, scaled); err != nil {
@@ -596,10 +608,11 @@ func centerSquare(bounds image.Rectangle) image.Rectangle {
 
 // applyCircleAlpha masks the thumbnail because the artwork sits inside a round record label.
 func applyCircleAlpha(img *image.NRGBA) {
-	center := (float64(recordArtworkSize) - 1) / 2
-	radius := float64(recordArtworkSize) / 2
-	for y := 0; y < recordArtworkSize; y++ {
-		for x := 0; x < recordArtworkSize; x++ {
+	size := img.Bounds().Dx()
+	center := (float64(size) - 1) / 2
+	radius := float64(size) / 2
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
 			dx := float64(x) - center
 			dy := float64(y) - center
 			distance := math.Sqrt(dx*dx + dy*dy)

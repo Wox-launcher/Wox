@@ -905,7 +905,7 @@ func TestOnboardingThemeSelectionFollowsCurrentSetting(t *testing.T) {
 	}
 }
 
-func TestOnboardingUsesBundledGlassPalette(t *testing.T) {
+func TestGlassPreviewThemeUsesBundledPalette(t *testing.T) {
 	data, err := resource.ThemeFS.ReadFile("themes/glass.json")
 	if err != nil {
 		t.Fatal(err)
@@ -915,8 +915,8 @@ func TestOnboardingUsesBundledGlassPalette(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The bundled theme has platform overrides; compare the resolved palette.
-	if !reflect.DeepEqual(onboardingPreviewTheme, paletteForTheme(theme).componentTheme()) {
-		t.Fatalf("onboarding theme = %#v, want bundled Wox Glass palette", onboardingPreviewTheme)
+	if !reflect.DeepEqual(glassPreviewTheme, paletteForTheme(theme).componentTheme()) {
+		t.Fatalf("preview theme = %#v, want bundled Wox Glass palette", glassPreviewTheme)
 	}
 }
 

@@ -111,6 +111,9 @@ type ThemeSchemaV2 struct {
 	GlanceBackgroundColor      *string `json:",omitempty"`
 	GlanceHoverBackgroundColor *string `json:",omitempty"`
 
+	WidgetBackgroundColor *string `json:",omitempty"`
+	WidgetBorderColor     *string `json:",omitempty"`
+
 	AttentionFontColor            *string `json:",omitempty"`
 	AttentionIconColor            *string `json:",omitempty"`
 	AttentionBackgroundColor      *string `json:",omitempty"`
@@ -599,7 +602,7 @@ func (d ThemeSchemaV2) resolve() ([]byte, error) {
 			values[key] = number
 		}
 	}
-	// Unauthored emphasis follows the effective toolbar palette, including platform overrides.
+	// Derive surface defaults after overrides so they follow the active platform's palette.
 	for primary, normal := range map[string]string{
 		"ToolbarPrimaryFontColor":             "ToolbarFontColor",
 		"ToolbarPrimaryHotkeyFontColor":       "ToolbarHotkeyFontColor",
@@ -609,10 +612,16 @@ func (d ThemeSchemaV2) resolve() ([]byte, error) {
 		// previous app-background wash and action-item text.
 		"OverlayBackgroundColor": "AppBackgroundColor",
 		"OverlayFontColor":       "ActionItemFontColor",
+		"WidgetBackgroundColor":  "ActionContainerBackgroundColor",
 	} {
 		if _, authored := values[primary]; !authored {
 			values[primary] = values[normal]
 		}
+	}
+	if _, authored := values["WidgetBorderColor"]; !authored {
+		divider, _ := ParseThemeColor(values["PreviewSplitLineColor"].(string))
+		divider.A = DefaultWidgetBorderAlpha(divider.A)
+		values["WidgetBorderColor"] = themeColorOpacity(divider, 1)
 	}
 	// Base values also pass through normalization (notably the CSS transparent keyword).
 	for key, value := range values {
@@ -622,6 +631,11 @@ func (d ThemeSchemaV2) resolve() ([]byte, error) {
 		}
 	}
 	return json.Marshal(values)
+}
+
+// DefaultWidgetBorderAlpha softens the preview divider when used around a whole card.
+func DefaultWidgetBorderAlpha(dividerAlpha uint8) uint8 {
+	return uint8(uint16(dividerAlpha) * 2 / 5)
 }
 
 func themeColorOpacity(c color.NRGBA, opacity float64) string {

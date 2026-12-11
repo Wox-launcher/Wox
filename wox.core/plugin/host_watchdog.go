@@ -87,6 +87,9 @@ func (l *pluginLifecycle) startHostWatchdog(ctx context.Context) {
 				logger.Info(ctx, "host watchdog stopped")
 				return
 			case <-ticker.C:
+				if l.refreshWidgets != nil {
+					l.refreshWidgets()
+				}
 				l.checkHostsHealth(util.NewTraceContext())
 				resetFastTimer()
 			case <-l.hostWatchdogWake:

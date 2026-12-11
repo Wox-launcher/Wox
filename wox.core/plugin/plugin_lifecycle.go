@@ -21,11 +21,12 @@ import (
 // Query scheduling and UI routing remain outside this owner. Locks stay with the
 // operations they protect; releasePresentation clears plugin-owned UI messages and callbacks.
 type pluginLifecycle struct {
-	stopCtx       context.Context
-	cancelStop    context.CancelFunc
-	stopping      atomic.Bool
-	resultActions *util.HashMap[*Instance, []*registeredResultAction]
-	instances     []*Instance
+	refreshWidgets func()
+	stopCtx        context.Context
+	cancelStop     context.CancelFunc
+	stopping       atomic.Bool
+	resultActions  *util.HashMap[*Instance, []*registeredResultAction]
+	instances      []*Instance
 	// Offline transitions wait for in-flight loads before suspending instances.
 	offlineLifecycle       sync.RWMutex
 	instancesMu            sync.RWMutex

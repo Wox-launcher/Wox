@@ -1,3 +1,5 @@
+pub mod widget;
+pub use widget::*;
 pub mod alarm;
 pub mod audio;
 pub mod fs;

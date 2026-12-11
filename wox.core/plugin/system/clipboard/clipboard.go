@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 	"wox/common"
 	"wox/common/icons"
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/plugin/system"
 	"wox/plugin/system/migrateapply"
@@ -220,7 +221,9 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 		Runtime:       "Go",
 		Description:   "i18n:plugin_clipboard_plugin_description",
 		Icon:          clipboardIcon.String(),
-		Entry:         "",
+		Widgets: []widget.Declaration{{Id: favoritesWidget, Name: "i18n:plugin_clipboard_widget_favorites", Icon: clipboardIcon.String(), Template: widget.List,
+			Title: "i18n:plugin_clipboard_widget_favorites", TitleIcon: clipboardIcon.String(), RefreshIntervalSeconds: 30}},
+		Entry: "",
 		TriggerKeywords: []string{
 			"cb", "clipboard",
 		},

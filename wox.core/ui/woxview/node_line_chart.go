@@ -495,7 +495,7 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 			drawChartTooltip(list, bounds, point, pointLabel, label, options.TooltipPosition, theme)
 
 		}}
-		return widget.Gesture{ID: config.id + "/chart", Child: painter, OnPointer: func(event ui.PointerEvent) bool {
+		return widget.Gesture{ID: config.id + "/chart", Child: painter, DeferPressToParent: true, OnPointer: func(event ui.PointerEvent) bool {
 			next := -1
 			if chartOption(options.Hover) && event.Kind != ui.PointerLeave && len(p.Values) > 0 && s.plotWidth > 0 {
 				ratio := min(max((event.Position.X-s.plotLeft)/s.plotWidth, 0), 1)

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/util"
 	"wox/util/selection"
@@ -471,4 +472,22 @@ func (p *WasmPlugin) recordPeakMemory() uint64 {
 		inst.RecordPeakMemory(mem)
 	}
 	return mem
+}
+
+// GetWidgetSnapshots forwards the instance-scoped request to the plugin.
+func (p *WasmPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (result widget.GetWidgetSnapshotsResult, err error) {
+	raw, err := p.callGuest(ctx, "getWidgetSnapshots", map[string]any{"Option": option})
+	if err == nil {
+		err = json.Unmarshal(raw, &result)
+	}
+	return result, err
+}
+
+// RunWidgetAction forwards the instance-scoped request to the plugin.
+func (p *WasmPlugin) RunWidgetAction(ctx context.Context, option widget.RunWidgetActionOption) (result widget.RunWidgetActionResult, err error) {
+	raw, err := p.callGuest(ctx, "runWidgetAction", map[string]any{"Option": option})
+	if err == nil {
+		err = json.Unmarshal(raw, &result)
+	}
+	return result, err
 }
