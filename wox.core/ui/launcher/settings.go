@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"wox/network"
@@ -99,6 +100,8 @@ type settingsData struct {
 	ThemeID                            string `json:"ThemeId"`
 	AppFontFamily                      string
 	HolidayDecorations                 bool
+	ShowHomepageResults                bool
+	HomepageMaxResultCount             int
 	EnableQueryCompletionHint          bool
 	EnableGlance                       bool
 	PrimaryGlance                      glanceRef
@@ -577,6 +580,7 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 	}
 	var applyErr error
 	densityChanged := false
+	refreshHomepage := false
 	if err := a.runOnUI("apply general settings snapshot", func() {
 		// A reload still returns the shortcut that was registered before import.
 		data = a.onboarding.applyStagedHotkey(data)
@@ -599,6 +603,9 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 		densityChanged = a.appearance.densityMetrics != nextDensityMetrics
 		a.appearance.densityMetrics = nextDensityMetrics
 		// Domain controllers receive the same authoritative payload in one UI transaction.
+		previous := a.generalSettings.Data()
+		refreshHomepage = a.showsHomepageWidgetRow() && (previous.ShowHomepageResults != data.ShowHomepageResults ||
+			data.ShowHomepageResults && previous.HomepageMaxResultCount != data.HomepageMaxResultCount)
 		a.generalSettings.ApplyData(data)
 		a.syncHolidayDecoration()
 		a.generalSettings.SetLanguages(languageChoices)
@@ -634,6 +641,11 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 	}
 	if applyErr != nil {
 		return applyErr
+	}
+	if refreshHomepage {
+		if err := a.loadHomepage(true); err != nil {
+			return err
+		}
 	}
 	if densityChanged && a.window != nil {
 		return a.applyWindowBounds()
@@ -734,6 +746,8 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		ThemeID:                            loaded.ThemeID,
 		AppFontFamily:                      loaded.AppFontFamily,
 		HolidayDecorations:                 loaded.HolidayDecorations,
+		ShowHomepageResults:                loaded.ShowHomepageResults,
+		HomepageMaxResultCount:             loaded.HomepageMaxResultCount,
 		EnableQueryCompletionHint:          loaded.EnableQueryCompletionHint,
 		EnableGlance:                       loaded.EnableGlance,
 		PrimaryGlance:                      glanceRef{PluginID: loaded.PrimaryGlance.PluginId, GlanceID: loaded.PrimaryGlance.GlanceId},
@@ -1605,6 +1619,10 @@ func settingItemsForSnapshot(snapshot settingsSnapshot) []settingItem {
 		// Keep the compatibility option last, after the dynamic Glance control.
 		insertAt = len(items) - 1
 		items = append(items[:insertAt], append([]settingItem{primaryGlanceSettingItem(snapshot)}, items[insertAt:]...)...)
+		items = append(items, settingItem{key: "ShowHomepageResults", title: "Show frequent results", description: "Show frequently used and manually added results on the homepage.", value: strconv.FormatBool(snapshot.general.Data.ShowHomepageResults), choices: boolChoices})
+		if snapshot.general.Data.ShowHomepageResults {
+			items = append(items, settingItem{key: "HomepageMaxResultCount", value: strconv.Itoa(snapshot.general.Data.HomepageMaxResultCount), choices: resultCountChoices(setting.MinHomepageResultCount, setting.MaxHomepageResultCount)})
+		}
 	}
 	return items
 }
@@ -1661,6 +1679,16 @@ func glanceRefJSON(ref glanceRef) string {
 	return string(encoded)
 }
 
+// resultCountChoices includes both endpoints of the setting's range.
+func resultCountChoices(minCount, maxCount int) []settingChoice {
+	choices := make([]settingChoice, 0, maxCount-minCount+1)
+	for count := minCount; count <= maxCount; count++ {
+		label := strconv.Itoa(count)
+		choices = append(choices, settingChoice{value: label, label: label})
+	}
+	return choices
+}
+
 func settingItems(tab string, data settingsData) []settingItem {
 	boolValue := func(value bool) string {
 		if value {
@@ -1674,10 +1702,6 @@ func settingItems(tab string, data settingsData) []settingItem {
 		for width := 600; width <= 1600; width += 50 {
 			widthChoices = append(widthChoices, settingChoice{value: fmt.Sprintf("%d", width), label: fmt.Sprintf("%d", width)})
 		}
-		resultChoices := make([]settingChoice, 0, 11)
-		for count := 5; count <= 15; count++ {
-			resultChoices = append(resultChoices, settingChoice{value: fmt.Sprintf("%d", count), label: fmt.Sprintf("%d", count)})
-		}
 		return []settingItem{
 			{key: "LangCode", title: "Language", description: "Language used by Wox", value: data.LangCode, choices: []settingChoice{{data.LangCode, data.LangCode}}},
 			{key: "ShowPosition", title: "Window position", description: "Display used when Wox opens", value: data.ShowPosition, choices: []settingChoice{{"mouse_screen", "Mouse display"}, {"active_screen", "Active display"}, {"last_location", "Last location"}, {"specific_screen", "Specific screen"}}},
@@ -1686,7 +1710,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "UiDensity", title: "UI density", description: "Spacing and row size across the launcher", value: data.UIDensity, choices: []settingChoice{{"compact", "Compact"}, {"normal", "Normal"}, {"comfortable", "Comfortable"}, {"large", "Large"}}},
 			{key: "EnableQueryCompletionHint", title: "Query completion hints", description: "Show completion text while typing", value: boolValue(data.EnableQueryCompletionHint), choices: boolChoices},
 			{key: "HolidayDecorations", title: "i18n:ui_holiday_decorations", description: "i18n:ui_holiday_decorations_tips", value: boolValue(data.HolidayDecorations), choices: boolChoices},
-			{key: "MaxResultCount", title: "Maximum results", description: "Number of result rows visible before scrolling", value: fmt.Sprintf("%d", data.MaxResultCount), choices: resultChoices},
+			{key: "MaxResultCount", title: "Maximum results", description: "Number of result rows visible before scrolling", value: fmt.Sprintf("%d", data.MaxResultCount), choices: resultCountChoices(setting.MinDisplayResultCount, setting.MaxDisplayResultCount)},
 			{key: "EnableGlance", title: "Glance", description: "Show glance content beside the query", value: boolValue(data.EnableGlance), choices: boolChoices},
 			{key: "HideGlanceIcon", title: "Hide glance icon", description: "Keep the query box visually minimal", value: boolValue(data.HideGlanceIcon), choices: boolChoices},
 		}

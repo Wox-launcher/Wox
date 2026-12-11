@@ -325,6 +325,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 	var navigationHotkeyRow woxwidget.Widget
 	var fullscreenHotkeyRow woxwidget.Widget
 	var networkRows []woxwidget.Widget
+	var homepageResultRows []woxwidget.Widget
 	currentSection := ""
 	for index, item := range items {
 		item = a.generalSettings.localizedSettingItem(item)
@@ -353,6 +354,10 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 		// until those tables have been appended.
 		if snapshot.tab == "general" && (item.key == "HttpProxyEnabled" || item.key == "HttpProxyUrl") {
 			networkRows = append(networkRows, target)
+			continue
+		}
+		if item.key == "ShowHomepageResults" || item.key == "HomepageMaxResultCount" {
+			homepageResultRows = append(homepageResultRows, target)
 			continue
 		}
 		section := a.settingsSectionLabel(snapshot.tab, item.key)
@@ -435,7 +440,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 		}
 	}
 	if snapshot.tab == "appearance" {
-		children = append(children, a.widgetSettings(snapshot, contentWidth)...)
+		children = append(children, a.homepageSettings(snapshot, contentWidth, homepageResultRows)...)
 	}
 	if len(networkRows) > 0 {
 		children = append(children, a.buildSettingsSectionHeader(a.language.translate("i18n:ui_network"), contentWidth, snapshot.palette))
@@ -517,7 +522,9 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"ShowPosition": {"ui_show_position", "ui_show_position_tips"}, "ShowTray": {"ui_show_tray", "ui_show_tray_tips"},
 		"AppWidth": {"ui_app_width", "ui_app_width_tips"}, "UiDensity": {"ui_interface_size", "ui_interface_size_tips"},
 		"AppFontFamily": {"ui_app_font_family", "ui_app_font_family_tips"}, "EnableQueryCompletionHint": {"ui_query_completion_hint", "ui_query_completion_hint_tips"},
-		"MaxResultCount": {"ui_max_result_count", "ui_max_result_count_tips"}, "EnableGlance": {"ui_glance_enable", "ui_glance_enable_tips"},
+		"ShowHomepageResults":    {"ui_homepage_results", "ui_homepage_results_tips"},
+		"HomepageMaxResultCount": {"ui_homepage_max_result_count", "ui_homepage_max_result_count_tips"},
+		"MaxResultCount":         {"ui_max_result_count", "ui_max_result_count_tips"}, "EnableGlance": {"ui_glance_enable", "ui_glance_enable_tips"},
 		"HideGlanceIcon": {"ui_glance_hide_icon", "ui_glance_hide_icon_tips"}, "PrimaryGlance": {"ui_glance_primary", "ui_glance_primary_tips"},
 		"HttpProxyEnabled": {"ui_proxy_enabled", ""}, "HttpProxyUrl": {"ui_proxy_url", "ui_proxy_url_tips"},
 		"CustomPythonPath": {"ui_runtime_python_path", "ui_runtime_python_path_tips"}, "CustomNodejsPath": {"ui_runtime_nodejs_path", "ui_runtime_nodejs_path_tips"},

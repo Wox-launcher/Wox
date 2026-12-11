@@ -62,6 +62,8 @@ type WoxSettingDto struct {
 	ThemeId                   string
 	AppFontFamily             string
 	HolidayDecorations        bool
+	ShowHomepageResults       bool
+	HomepageMaxResultCount    int
 	EnableQueryCompletionHint bool
 	EnableGlance              bool
 	PrimaryGlance             setting.GlanceRef

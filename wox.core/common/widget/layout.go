@@ -6,27 +6,65 @@ const (
 	RowColumns  = 12
 	MinWidth    = 3
 	CardsPerRow = RowColumns / MinWidth
-	MaxCards    = 2 * CardsPerRow
+	MaxRows     = 4
+	MaxCards    = MaxRows * CardsPerRow
 )
 
-// RowBounds returns the half-open range of the row containing index.
-func (l Layout) RowBounds(index int) (int, int) {
-	end := l.RowBreak
-	if end <= 0 || end >= len(l.Instances) || end > CardsPerRow {
-		end = min(CardsPerRow, len(l.Instances))
+// RowAt returns the row number and half-open bounds of a saved slot.
+func (l Layout) RowAt(index int) (row, start, end int) {
+	for _, boundary := range l.RowBreaks {
+		if boundary <= start || boundary >= len(l.Instances) {
+			break
+		}
+		if index < boundary {
+			return row, start, boundary
+		}
+		row++
+		start = boundary
 	}
-	if index < end {
-		return 0, end
-	}
-	return end, len(l.Instances)
+	// Older automatic layouts have no explicit row boundaries.
+	packedRows := max(0, index-start) / CardsPerRow
+	start += packedRows * CardsPerRow
+	return row + packedRows, start, min(start+CardsPerRow, len(l.Instances))
 }
 
-// Remember only non-default breaks and collapse a row once its last card leaves.
-func (l *Layout) setRowBreak(first int) {
-	l.RowBreak = 0
-	if first > 0 && first < len(l.Instances) && first < CardsPerRow {
-		l.RowBreak = first
+func (l Layout) RowBounds(index int) (int, int) {
+	_, start, end := l.RowAt(index)
+	return start, end
+}
+
+// rowSizes records membership before editing the flat list of instances.
+func (l Layout) rowSizes() []int {
+	var sizes []int
+	for start := 0; start < len(l.Instances); {
+		_, end := l.RowBounds(start)
+		sizes = append(sizes, end-start)
+		start = end
 	}
+	return sizes
+}
+
+// setRowSizes creates a fresh set of boundaries so a drag preview never mutates its source.
+func (l *Layout) setRowSizes(sizes []int) {
+	l.RowBreaks = nil
+	start := 0
+	for _, size := range sizes {
+		if size > 0 {
+			if start > 0 {
+				l.RowBreaks = append(l.RowBreaks, start)
+			}
+			start += size
+		}
+	}
+}
+
+// RowCount includes occupied rows even when a provider is temporarily unavailable.
+func (l Layout) RowCount() int {
+	if len(l.Instances) == 0 {
+		return 0
+	}
+	last, _, _ := l.RowAt(len(l.Instances) - 1)
+	return last + 1
 }
 
 // MaxWidth reserves the minimum width for every other card, including unavailable plugins.
@@ -71,55 +109,104 @@ func (l *Layout) Move(index, target int) {
 	}
 }
 
-// Insert places a new library card and keeps the other row intact whenever the target has room.
+// Insert preserves the targeted position. A full row spills its boundary card
+// toward a row with room before growing the wall.
 func (l *Layout) Insert(card Instance, target string, after bool) bool {
-	count := len(l.Instances)
-	if count >= MaxCards {
+	if len(l.Instances) >= MaxCards {
 		return false
 	}
-	_, first := l.RowBounds(0)
-	at := count
-	second := count - first
-	inFirst := second == 0 || second == CardsPerRow
+	sizes := l.rowSizes()
+	if len(sizes) == 0 {
+		if target != "" {
+			return false
+		}
+		return l.InsertNewRow(card)
+	}
+	row := len(sizes) - 1
+	at := len(l.Instances)
 	if target != "" {
 		at = l.Index(target)
 		if at < 0 {
 			return false
 		}
-		inFirst = at < first
+		row, _, _ = l.RowAt(at)
 		if after {
 			at++
 		}
-	} else if inFirst {
-		at = first
 	}
+	room := row
+	for room < len(sizes) && sizes[room] == CardsPerRow {
+		room++
+	}
+	if room == len(sizes) && (target != "" || len(sizes) == MaxRows) {
+		for i := row - 1; i >= 0; i-- {
+			if sizes[i] < CardsPerRow {
+				room = i
+				break
+			}
+		}
+	}
+	if room == len(sizes) {
+		sizes = append(sizes, 0)
+	}
+	// With no drop target, append directly to the available row.
+	if target == "" && room < row {
+		row = room
+		at = 0
+		for _, size := range sizes[:row+1] {
+			at += size
+		}
+	}
+	sizes[room]++
 	l.Instances = slices.Insert(l.Instances, at, card)
-	oldFirst := first
-	if (inFirst && first < CardsPerRow) || (!inFirst && second == CardsPerRow) {
-		first++
-	}
-	l.setRowBreak(first)
-	if inFirst || first != oldFirst {
-		balanceWidgetRow(l.Instances[:first])
-	}
-	if !inFirst || len(l.Instances)-first != second {
-		balanceWidgetRow(l.Instances[first:])
+	l.setRowSizes(sizes)
+	start := 0
+	for i, size := range sizes {
+		if i >= min(room, row) && i <= max(room, row) {
+			balanceWidgetRow(l.Instances[start : start+size])
+		}
+		start += size
 	}
 	return true
 }
 
-// Remove reclaims the space in the affected row and preserves the other row's widths.
+// InsertNewRow appends a full-width card in the editor's explicit new-row target.
+func (l *Layout) InsertNewRow(card Instance) bool {
+	sizes := l.rowSizes()
+	if len(sizes) >= MaxRows {
+		return false
+	}
+	card.Width = RowColumns
+	l.Instances = append(l.Instances, card)
+	l.setRowSizes(append(sizes, 1))
+	return true
+}
+
+// MoveToNewRow splits a card from its siblings without disturbing the intervening rows.
+func (l *Layout) MoveToNewRow(id string) bool {
+	index := l.Index(id)
+	if index < 0 || l.RowCount() >= MaxRows {
+		return false
+	}
+	start, end := l.RowBounds(index)
+	if end-start == 1 && end == len(l.Instances) {
+		return false
+	}
+	card := l.Instances[index]
+	l.Remove(index)
+	return l.InsertNewRow(card)
+}
+
+// Remove reclaims the space in the affected row and collapses empty rows.
 func (l *Layout) Remove(index int) {
 	if index < 0 || index >= len(l.Instances) {
 		return
 	}
-	start, end := l.RowBounds(index)
-	_, first := l.RowBounds(0)
+	row, start, end := l.RowAt(index)
+	sizes := l.rowSizes()
+	sizes[row]--
 	l.Instances = slices.Delete(l.Instances, index, index+1)
-	if start == 0 {
-		first--
-	}
-	l.setRowBreak(first)
+	l.setRowSizes(sizes)
 	balanceWidgetRow(l.Instances[start : end-1])
 }
 
@@ -133,9 +220,11 @@ func balanceWidgetRow(row []Instance) {
 
 // BalanceWidths gives every occupied row its own twelve-column budget.
 func (l *Layout) BalanceWidths() {
-	_, first := l.RowBounds(0)
-	balanceWidgetRow(l.Instances[:first])
-	balanceWidgetRow(l.Instances[first:])
+	for start := 0; start < len(l.Instances); {
+		_, end := l.RowBounds(start)
+		balanceWidgetRow(l.Instances[start:end])
+		start = end
+	}
 }
 
 // Place reorders within a row, inserts into a row with room, or exchanges the two pointed cards when full.
@@ -145,10 +234,14 @@ func (l *Layout) Place(id, target string, after bool) bool {
 		return false
 	}
 	start, end := l.RowBounds(to)
-	crossRow := from < start || from >= end
-	if crossRow && end-start == CardsPerRow {
-		l.Move(from, to)
-		return true
+	if from < start || from >= end {
+		if end-start == CardsPerRow {
+			l.Move(from, to)
+			return true
+		}
+		card := l.Instances[from]
+		l.Remove(from)
+		return l.Insert(card, target, after)
 	}
 	if after {
 		to++
@@ -156,29 +249,17 @@ func (l *Layout) Place(id, target string, after bool) bool {
 	if from < to {
 		to--
 	}
-	if to == from && !crossRow {
+	if to == from {
 		return false
 	}
-	_, first := l.RowBounds(0)
 	card := l.Instances[from]
 	l.Instances = slices.Insert(slices.Delete(l.Instances, from, from+1), to, card)
-	if crossRow {
-		if from < first {
-			first--
-		} else {
-			first++
-		}
-		l.setRowBreak(first)
-		l.BalanceWidths()
-	}
 	return true
 }
 
 // SameCardWidths compares the geometry captured at drag start, ignoring fresh widget data.
 func (l Layout) SameCardWidths(other Layout) bool {
-	_, first := l.RowBounds(0)
-	_, otherFirst := other.RowBounds(0)
-	return first == otherFirst && slices.EqualFunc(l.Instances, other.Instances, func(a, b Instance) bool {
+	return slices.Equal(l.rowSizes(), other.rowSizes()) && slices.EqualFunc(l.Instances, other.Instances, func(a, b Instance) bool {
 		return a.Id == b.Id && a.Width == b.Width
 	})
 }

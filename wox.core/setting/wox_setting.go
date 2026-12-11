@@ -17,6 +17,11 @@ import (
 const (
 	DefaultPluginIdleExitSeconds = 60
 	MinPluginIdleExitSeconds     = 30
+	MinDisplayResultCount        = 5
+	DefaultDisplayResultCount    = 8
+	MaxDisplayResultCount        = 15
+	MinHomepageResultCount       = 1
+	MaxHomepageResultCount       = 10
 )
 
 // NormalizePluginIdleExitSeconds keeps the idle-exit timeout at or above the supported minimum.
@@ -25,6 +30,11 @@ func NormalizePluginIdleExitSeconds(seconds int) int {
 		return MinPluginIdleExitSeconds
 	}
 	return seconds
+}
+
+// Older clients can sync a limit above ten. Apply the current bounds when displaying results or settings.
+func (s *WoxSetting) HomepageResultLimit() int {
+	return min(MaxHomepageResultCount, max(MinHomepageResultCount, s.HomepageMaxResultCount.Get()))
 }
 
 type WoxSetting struct {
@@ -106,6 +116,8 @@ type WoxSetting struct {
 	ThemeId                   *WoxSettingValue[string]
 	AppFontFamily             *PlatformValue[string]
 	HolidayDecorations        *WoxSettingValue[bool]
+	ShowHomepageResults       *WoxSettingValue[bool]
+	HomepageMaxResultCount    *WoxSettingValue[int]
 	EnableQueryCompletionHint *WoxSettingValue[bool]
 	EnableGlance              *WoxSettingValue[bool]
 	PrimaryGlance             *WoxSettingValue[GlanceRef]
@@ -551,13 +563,15 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		ShowPosition:                       NewWoxSettingValue(store, "ShowPosition", PositionTypeMouseScreen),
 		ShowDisplay:                        NewLocalWoxSettingValue(store, "ShowDisplay", ShowDisplayTarget{}),
 		AppWidth:                           NewWoxSettingValue(store, "AppWidth", 750),
-		MaxResultCount:                     NewWoxSettingValue(store, "MaxResultCount", 8),
+		MaxResultCount:                     NewWoxSettingValue(store, "MaxResultCount", DefaultDisplayResultCount),
 		PluginIdleExitSeconds:              NewWoxSettingValue(store, "PluginIdleExitSeconds", DefaultPluginIdleExitSeconds),
 		EnablePluginStandby:                NewLocalWoxSettingValue(store, "EnablePluginStandby", true),
 		UiDensity:                          NewWoxSettingValueWithValidator(store, "UiDensity", UiDensityNormal, IsValidUiDensity),
 		ThemeId:                            NewWoxSettingValue(store, "ThemeId", DefaultThemeId),
 		AppFontFamily:                      NewPlatformValue(store, "AppFontFamily", "", "", ""),
 		HolidayDecorations:                 NewWoxSettingValue(store, "HolidayDecorations", true),
+		ShowHomepageResults:                NewWoxSettingValue(store, "ShowHomepageResults", true),
+		HomepageMaxResultCount:             NewWoxSettingValue(store, "HomepageMaxResultCount", DefaultDisplayResultCount),
 		EnableQueryCompletionHint:          NewWoxSettingValue(store, "EnableQueryCompletionHint", false),
 		EnableGlance:                       NewWoxSettingValue(store, "EnableGlance", true),
 		PrimaryGlance:                      NewWoxSettingValue(store, "PrimaryGlance", GlanceRef{PluginId: common.GlancePluginID /* system glance plugin id*/, GlanceId: "time"}),

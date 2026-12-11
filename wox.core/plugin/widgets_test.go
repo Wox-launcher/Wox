@@ -49,6 +49,10 @@ func (p *widgetFixture) GetWidgetSnapshots(ctx context.Context, option widget.Ge
 	}
 }
 
+func (*widgetFixture) RunWidgetAction(context.Context, widget.RunWidgetActionOption) (widget.RunWidgetActionResult, error) {
+	return widget.RunWidgetActionResult{Success: false}, nil
+}
+
 // The catalog keeps the manifest's English names even when it displays translated labels.
 func TestWidgetCatalogEnglishNames(t *testing.T) {
 	ctx := context.Background()
@@ -205,7 +209,9 @@ func TestWidgetAutoRowsPersistence(t *testing.T) {
 	full := service.Layout()
 	require.Len(t, full.Instances, 8)
 	require.Error(t, service.Edit(func(l *widget.Layout) error {
-		l.Instances = append(l.Instances, widget.Instance{Id: "ninth"})
+		for _, id := range []string{"i", "j", "k", "l", "m", "n", "o", "p", "q"} {
+			l.Instances = append(l.Instances, widget.Instance{Id: id})
+		}
 		l.BalanceWidths()
 		return nil
 	}))
@@ -216,7 +222,7 @@ func TestWidgetAutoRowsPersistence(t *testing.T) {
 		return nil
 	}))
 	reopened := setting.NewWoxSetting(store).HomepageWidgetLayout.Get()
-	require.Equal(t, 3, reopened.RowBreak)
+	require.Equal(t, []int{3}, reopened.RowBreaks)
 	var ids []string
 	for _, c := range reopened.Instances {
 		ids = append(ids, c.Id)
@@ -328,6 +334,13 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	require.Eventually(t, func() bool { return service.Failed("one") }, 2*time.Second, time.Millisecond)
 	require.Equal(t, "Sensor unavailable", service.LastError("one"))
 	require.Equal(t, "connect", service.Layout().Instances[0].Snapshot.Actions[0].Id)
+	// A rejected cached action should replace the obsolete control before the next interval.
+	service.Observe(true, nil)
+	require.Error(t, service.RunAction(t.Context(), "one", "connect"))
+	require.Equal(t, widget.Manual, receive().Reason)
+	p.replies <- result
+	require.Eventually(t, func() bool { return len(service.Layout().Instances[0].Snapshot.Actions) == 0 }, time.Second, time.Millisecond)
+	service.Observe(false, nil)
 	service.Refresh(widget.Manual, "one")
 	receive()
 	require.NoError(t, service.Edit(func(l *widget.Layout) error {

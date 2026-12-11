@@ -219,7 +219,7 @@ func TestWidgetManagerCapacity(t *testing.T) {
 	host.AttachServices(&chatEditorHostServices{})
 	defer host.Dispose()
 	const add widget.Key = "widget-settings-add-usage-metrics"
-	for _, count := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 7} {
+	for _, count := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 15} {
 		if count != len(fixture.layout.Instances) {
 			action := add
 			if count < len(fixture.layout.Instances) {
@@ -229,10 +229,10 @@ func TestWidgetManagerCapacity(t *testing.T) {
 			require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEnter, Down: true}))
 		}
 		host.Frame(&ui.DisplayList{}, frame)
-		full := count == 8
-		want := map[string]string{"首页布局": fmt.Sprintf("已添加 %d 个，最多 8 个", count)}
+		full := count == 16
+		want := map[string]string{"首页布局": fmt.Sprintf("已添加 %d 个，最多 16 个", count)}
 		if full {
-			want["首页布局"] = "已添加 8 个，已满"
+			want["首页布局"] = "已添加 16 个，已满"
 			want["可添加的小组件"] = chinese["ui_widget_library_full_hint"]
 		}
 		descriptions := map[string]string{}
@@ -257,6 +257,8 @@ func TestWidgetAutomaticRows(t *testing.T) {
 	app.uiCall = nil
 	app.visible = true
 	app.mediaIndicator.cancel = func() {}
+	app.appearance.palette.resultContainerPadding.Top = 9
+	app.appearance.palette.resultContainerPadding.Bottom = 13
 	frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 640}, PixelSize: ui.PixelSize{Width: 1200, Height: 960}, Scale: 1.5}
 	settings := settingsSnapshot{tab: "appearance", palette: settingsPalette()}
 	editor := widget.NewHost(func(ui.FrameInfo) widget.Widget {
@@ -297,7 +299,7 @@ func TestWidgetAutomaticRows(t *testing.T) {
 		activate(editor, add)
 	}
 	editor.Frame(&ui.DisplayList{}, frame)
-	require.False(t, editor.RequestFocus(add))
+	require.True(t, editor.RequestFocus(add))
 	ids := fixture.layout.Instances
 	require.Len(t, ids, 8)
 	first, fifth := ids[0].Id, ids[4].Id
@@ -314,6 +316,14 @@ func TestWidgetAutomaticRows(t *testing.T) {
 		require.Greater(t, fifthBounds.Y, firstBounds.Y+firstBounds.Height)
 		require.InDelta(t, firstBounds.X, fifthBounds.X, .01)
 		require.InDelta(t, firstBounds.Width, fifthBounds.Width, .01)
+		if tc.host == home {
+			second, ok := home.BoundsForKey(widget.Key(tc.prefix + ids[1].Id))
+			require.True(t, ok)
+			require.InDelta(t, 6, second.X-(firstBounds.X+firstBounds.Width), .01)
+			require.InDelta(t, 6, fifthBounds.Y-(firstBounds.Y+firstBounds.Height), .01)
+			require.InDelta(t, 9+firstBounds.Height+13, oneRowHeight, .01)
+			require.InDelta(t, oneRowHeight+6+fifthBounds.Height, twoRowHeight, .01)
+		}
 	}
 	app.widgets.focused = first
 	require.True(t, app.navigateWidgetCards(ui.KeyArrowDown))
@@ -457,7 +467,8 @@ func TestWidgetCrossRowDragPreview(t *testing.T) {
 					advance(time.Second)
 					require.Less(t, bounds("b").X, bounds("e").X)
 				}
-				require.Zero(t, fixture.layout.RowBreak)
+				_, firstEnd := fixture.layout.RowBounds(0)
+				require.Equal(t, 4, firstEnd)
 				require.Equal(t, 1, fixture.layout.Index("b"))
 				preview := map[string]ui.Rect{}
 				for _, id := range ids {
@@ -474,7 +485,7 @@ func TestWidgetCrossRowDragPreview(t *testing.T) {
 					require.Equal(t, 1, fixture.layout.Index("e"))
 					require.Equal(t, 4, fixture.layout.Index("b"))
 				} else {
-					require.Equal(t, 3, fixture.layout.RowBreak)
+					require.Equal(t, []int{3}, fixture.layout.RowBreaks)
 					require.Equal(t, 3, fixture.layout.Index("b"))
 				}
 			})
@@ -806,4 +817,111 @@ func TestWidgetMetricActionPositions(t *testing.T) {
 	require.Equal(t, "open", entries[0].WidgetActionID)
 	require.Equal(t, "copy", entries[1].WidgetActionID)
 	require.Equal(t, "all", entries[2].WidgetActionID)
+}
+
+// The wheel, page gestures and keyboard share the same logical bounds after a display or density change.
+func TestHomepageWallScrollAndSelection(t *testing.T) {
+	fixture := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true}}
+	for _, id := range []string{"a", "b", "c", "d"} {
+		snapshot := &widgetmodel.Snapshot{InstanceId: id, Gauges: make([]widgetmodel.Metric, 12)}
+		require.True(t, fixture.layout.InsertNewRow(widgetmodel.Instance{Id: id, PluginId: "usage", WidgetId: "metrics", Snapshot: snapshot}))
+	}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	t.Cleanup(app.cancel)
+	app.uiCall = nil
+	app.visible = true
+	app.appearance.palette.resultContainerPadding.Top = 7
+	app.appearance.palette.resultContainerPadding.Bottom = 13
+	app.mediaIndicator.cancel = func() {}
+	app.readWidgetCards(fixture)
+	app.resultList.publishRows(app.querySession.query.QueryID, []queryResult{{ID: "first", Title: "First"}, {ID: "last", Title: "Last"}})
+	app.resultList.selected = 0
+	host := widget.NewHost(app.buildLauncher)
+	now := time.Unix(1, 0)
+	host.SetAnimationClock(func() time.Time { return now })
+	host.AttachServices(&chatEditorHostServices{})
+	t.Cleanup(host.Dispose)
+	for _, tc := range []struct {
+		density                    string
+		scale, listLeft, listRight float32
+	}{{"compact", 1.25, 0, 0}, {"large", 2, 3, 7}} {
+		app.appearance.densityMetrics = launcherDensityMetricsFor(tc.density)
+		app.appearance.palette.resultContainerPadding.Left = tc.listLeft
+		app.appearance.palette.resultContainerPadding.Right = tc.listRight
+		frame := ui.FrameInfo{Size: ui.Size{Width: 760, Height: 240}, PixelSize: ui.PixelSize{Width: int(760 * tc.scale), Height: int(240 * tc.scale)}, Scale: tc.scale}
+		draw := func() { host.Frame(&ui.DisplayList{}, frame); host.Frame(&ui.DisplayList{}, frame) }
+		bounds := func(key widget.Key) ui.Rect { r, ok := host.BoundsForKey(key); require.True(t, ok, key); return r }
+		app.widgets.homeReveal = ""
+		app.widgets.focused = ""
+		draw()
+		// Measure the settled card slots after the interface density changes.
+		now = now.Add(time.Second)
+		app.widgets.homeScroll.JumpTo(0)
+		draw()
+		viewport := bounds("homepage-scroll-viewport")
+		card := bounds("widget-card-a")
+		pos := ui.Point{X: card.X + 12, Y: card.Y + 12}
+		require.Greater(t, app.widgets.cards[0].pages.Count(), 1)
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerScroll, Position: pos, Scroll: ui.Point{X: -42}})
+		draw()
+		require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+		require.Zero(t, app.widgets.homeScroll.Offset())
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerScroll, Position: pos, Scroll: ui.Point{Y: -80}, WheelTicks: -2})
+		draw()
+		require.Positive(t, app.widgets.homeScroll.Offset())
+		require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+		app.resultList.selected = 0
+		require.True(t, app.navigateWidgetCards(ui.KeyArrowUp))
+		draw()
+		require.Equal(t, "d", app.widgets.focused)
+		lastCard := bounds("widget-card-d")
+		firstResult := bounds("launcher-result-key-first")
+		require.InDelta(t, 7, firstResult.Y-(lastCard.Y+lastCard.Height), .01)
+		require.GreaterOrEqual(t, lastCard.Y, viewport.Y-1)
+		require.LessOrEqual(t, lastCard.Y+lastCard.Height, viewport.Y+viewport.Height+1)
+		require.True(t, app.navigateWidgetCards(ui.KeyArrowDown))
+		app.moveSelection(1)
+		draw()
+		last := bounds("launcher-result-key-last")
+		require.InDelta(t, last.X, card.X, .01, "left edge of the widget wall and list")
+		require.InDelta(t, last.X+last.Width, card.X+card.Width, .01, "right edge of the widget wall and list")
+		require.LessOrEqual(t, last.Y+last.Height, viewport.Y+viewport.Height+1)
+		require.GreaterOrEqual(t, last.Y, viewport.Y-1)
+		app.widgets.cards[0].pages.Select(0)
+	}
+}
+
+// Dragging two half-width cards into separate rows uses the editor's real drop target.
+func TestWidgetEditorDropInNewRow(t *testing.T) {
+	fixture := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true}}
+	for _, id := range []string{"a", "b"} {
+		fixture.layout.Insert(widgetmodel.Instance{Id: id, PluginId: "usage", WidgetId: "metrics"}, "", false)
+	}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	t.Cleanup(app.cancel)
+	app.uiCall = nil
+	frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 640}, PixelSize: ui.PixelSize{Width: 1200, Height: 960}, Scale: 1.5}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
+		return app.widgetManagerPage(settingsSnapshot{palette: settingsPalette()}, 800, 640, 1.5)
+	})
+	host.AttachServices(&chatEditorHostServices{})
+	t.Cleanup(host.Dispose)
+	draw := func() { host.Frame(&ui.DisplayList{}, frame) }
+	draw()
+	source, ok := host.BoundsForKey("preview-widget-card-b")
+	require.True(t, ok)
+	at := ui.Point{X: source.X + 20, Y: source.Y + 20}
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: at})
+	at.X += 20
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: at})
+	draw()
+	row, ok := host.BoundsForKey("widget-drop-new-row")
+	require.True(t, ok)
+	at = ui.Point{X: row.X + row.Width/2, Y: row.Y + row.Height/2}
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: at})
+	draw()
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: at})
+	require.Equal(t, []int{1}, fixture.layout.RowBreaks)
+	require.Len(t, fixture.layout.Instances, 2)
+	require.Equal(t, 12, fixture.layout.Instances[1].Width)
 }

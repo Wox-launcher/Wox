@@ -323,7 +323,8 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 	var releaseTask func()
 	if owner := w.owner.Load(); owner != nil {
 		detached := method == "action" || method == "formAction" || method == "hotkeyEvent" || method == "toolbarMsgAction" || method == "onDeepLink"
-		interactive := detached || method == "query" || method == "onInvokePluginTool" || method == "onExecuteResultAction" || method == "onSubmitResultActionForm" ||
+		// Widget actions can start a task that outlives the card's refresh. Snapshot reads stay passive.
+		interactive := detached || method == "query" || method == "runWidgetAction" || method == "onInvokePluginTool" || method == "onExecuteResultAction" || method == "onSubmitResultActionForm" ||
 			(method == "windowEvent" && params["Release"] != "true") || (method == "toastMsgAction" && params["Invoke"] == "true") || (method == "woxviewPreviewEvent" && params["Lifecycle"] != "true")
 		if interactive {
 			releaseTask = owner.TrackUserTask()

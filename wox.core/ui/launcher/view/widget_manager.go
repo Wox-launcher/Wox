@@ -17,6 +17,7 @@ type WidgetManagerEntry struct {
 	NameEn, ProviderEn             string
 	Card                           WidgetCardProps
 	Place                          func(target string, after bool)
+	NewRow                         func()
 	Remove                         func()
 	Icon                           *ui.Image
 	Activate                       func()
@@ -44,6 +45,7 @@ type WidgetManagerProps struct {
 	Layout, SettingsLabel, Library  string
 	LayoutSummary, LibraryHint      string
 	Empty, Add, Left, Right, Remove string
+	NewRow                          string
 	WidthLabel, DropRemove, Message string
 	WindowInactive                  bool
 	Pinned, Available               []WidgetManagerEntry

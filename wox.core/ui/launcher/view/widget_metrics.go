@@ -111,13 +111,15 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 			if len(page.metrics) == 1 {
 				size = t.Scaled(20)
 			}
-			line = append(line, widget.Flexible{Child: widget.TextBlock{Value: value, MaxLines: 1, ShrinkWrap: true, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: size}}})
+			// A compact metric has 38 logical units beneath its heading. Use
+			// explicit single-line boxes so native font leading cannot push its label out.
+			line = append(line, widget.Flexible{Child: widget.TextBlock{Value: value, MaxLines: 1, LineHeight: size + t.Scaled(4), AlignmentY: .5, ShrinkWrap: true, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: size}}})
 			if m.IsStale {
 				line = append(line, component.IconGlyph(icons.ControlClock, t.Scaled(12), t.TextSecondary))
 			}
 			lines := []widget.Widget{widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: line}}
 			if m.Label != "" {
-				lines = append(lines, cardText(m.Label, cellWidth, t.Scaled(component.ResultSubtitleFontSize), t.TextSecondary))
+				lines = append(lines, widget.TextBlock{Value: m.Label, Width: cellWidth, MaxLines: 1, LineHeight: t.Scaled(14), AlignmentY: .5, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.ResultSubtitleFontSize)}})
 			}
 			body = widget.Flex{Axis: widget.Vertical, Children: lines}
 		}

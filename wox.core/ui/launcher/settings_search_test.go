@@ -138,6 +138,29 @@ func TestSettingsSearchMatchesThemeEditor(t *testing.T) {
 	}
 }
 
+// Searching for frequent results opens the homepage section even from the widget manager.
+func TestSettingsSearchHomepageResults(t *testing.T) {
+	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
+	t.Cleanup(app.cancel)
+	app.appearanceSettings.fontsLoaded = true
+	app.appearanceSettings.glanceCatalogLoaded = true
+	app.settingsWindow.tab = "appearance"
+	app.widgets.openManager()
+	app.language.translations = map[string]string{"ui_homepage_results": "显示常用结果"}
+	for _, query := range []string{"frequent results", "显示常用结果"} {
+		app.settingsSearch.SetEditor(woxwidget.NewTextEditingController(query))
+		results := app.settingsSearch.settingsSearchResults(app.settingsSnapshot())
+		if len(results) == 0 || results[0].settingKey != "ShowHomepageResults" {
+			t.Fatalf("search %q: got %v", query, results)
+		}
+		app.settingsSearch.activateSettingsSearchResult(results[0])
+		items := settingItemsForSnapshot(app.settingsSnapshot())
+		if app.widgets.managerVisible(app.settingsWindow.tab) || items[app.settingsWindow.row].key != "ShowHomepageResults" {
+			t.Fatal("search did not select the homepage results switch")
+		}
+	}
+}
+
 // The manager must be discoverable before the user enables or pins any widgets.
 func TestSettingsSearchOpensWidgets(t *testing.T) {
 	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})

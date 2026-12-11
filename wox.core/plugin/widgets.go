@@ -228,6 +228,7 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 	h.mu.Lock()
 	oldLayout := h.Layout()
 	l := oldLayout
+	l.RowBreaks = slices.Clone(oldLayout.RowBreaks)
 	l.Instances = slices.Clone(l.Instances)
 	for n := range l.Instances {
 		l.Instances[n].Settings = maps.Clone(l.Instances[n].Settings)
@@ -239,14 +240,22 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 		if len(l.Instances) > widget.MaxCards {
 			err = errors.New("widget layout is full")
 		}
-		_, first := l.RowBounds(0)
-		if (l.RowBreak != 0 && l.RowBreak != first) || len(l.Instances)-first > widget.CardsPerRow {
-			err = errors.New("invalid widget row break")
+		start := 0
+		for _, end := range l.RowBreaks {
+			if end <= start || end >= len(l.Instances) || end-start > widget.CardsPerRow {
+				err = errors.New("invalid widget row breaks")
+				break
+			}
+			start = end
+		}
+		if l.RowCount() > widget.MaxRows || len(l.RowBreaks) > 0 && len(l.Instances)-start > widget.CardsPerRow {
+			err = errors.New("invalid widget row breaks")
 		}
 		columns := 0
 		for n, c := range l.Instances {
 			columns += c.Width
-			if n+1 == first || n == len(l.Instances)-1 {
+			_, end := l.RowBounds(n)
+			if n+1 == end {
 				if columns != widget.RowColumns {
 					err = errors.New("widget widths in each row must add up to 12")
 					break
@@ -788,10 +797,11 @@ func (h *Widgets) RunAction(ctx context.Context, id, action string) error {
 		if err != nil {
 			return err
 		}
+		// A provider can reject a cached action when the session it referred to has already ended.
+		h.Refresh(widget.Manual, id)
 		if !result.Success {
 			break
 		}
-		h.Refresh(widget.Manual, id)
 		return nil
 	}
 	return errors.New("widget action is unavailable")

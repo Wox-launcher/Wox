@@ -87,6 +87,8 @@ type viewSnapshot struct {
 	hoveredResult         int
 	resultScroll          scrollController
 	resultScrollDetached  bool
+	homepageViewport      *quickSelectViewport
+	homepageOverflows     bool
 	layout                queryLayout
 	refinements           []queryRefinement
 	refinementsRevision   uint64
@@ -287,15 +289,21 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	contentHeight := max(0, height-queryHeight-refinementHeight-toolbarHeight-titleBarHeight)
 	// Only results extend behind the footer; previews and bottom query chrome
 	// retain their usable height so native children never cover the toolbar.
-	footerOverlay := toolbarHeight > 0 && !queryAtBottom && len(snapshot.results) > 0 && !previewFullscreen
+	hasWall := widgetHeight > 0 && snapshot.layout.GridLayout == nil && !previewFullscreen
+	footerOverlay := !hasWall && toolbarHeight > 0 && !queryAtBottom && len(snapshot.results) > 0 && !previewFullscreen
 	underlayHeight := float32(0)
 	if footerOverlay {
 		underlayHeight = toolbarHeight
 	}
-	rowHeight := min(contentHeight, widgetHeight)
-	content := a.buildContent(snapshot, width, contentHeight-rowHeight, frame.Scale, underlayHeight)
-	if rowHeight > 0 {
-		content = woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{a.widgetRow(snapshot, width, rowHeight, frame.Scale), content}}
+	var content woxwidget.Widget
+	if hasWall {
+		content = a.buildHomepageWall(snapshot, width, contentHeight, widgetHeight, frame.Scale)
+	} else {
+		rowHeight := min(contentHeight, widgetHeight)
+		content = a.buildContent(snapshot, width, contentHeight-rowHeight, frame.Scale, underlayHeight)
+		if rowHeight > 0 {
+			content = woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{a.widgetRow(snapshot, width, rowHeight, frame.Scale), content}}
+		}
 	}
 	var header woxwidget.Widget
 	if queryHeight > 0 {
@@ -1217,9 +1225,11 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 	contentHeight := listResultsContentHeight(snapshot.results, 0, 0, rowHeight, groupHeight, resultRowGap)
 	scroll := resolveResultScroll(snapshot.results, nil, snapshot.selected, width, height, contentHeight, snapshot.resultScroll, snapshot.resultScrollDetached, snapshot.palette, snapshot.densityMetrics)
 	a.resultList.rememberResolvedResultScroll(snapshot, scroll)
-	a.quickSelect.rememberQuickSelectViewport(quickSelectViewport{
-		offset: scroll.offset, height: height, topPadding: 0, rowHeight: rowHeight, groupHeight: groupHeight, gap: resultRowGap,
-	})
+	viewport := quickSelectViewport{offset: scroll.offset, height: height, rowHeight: rowHeight, groupHeight: groupHeight, gap: resultRowGap}
+	if snapshot.homepageViewport != nil {
+		viewport = *snapshot.homepageViewport
+	}
+	a.quickSelect.rememberQuickSelectViewport(viewport)
 	offset := scroll.offset
 	paintHeight := height + underlayHeight + containerPadding.Bottom
 	start, end := visibleListResultRange(snapshot.results, offset, paintHeight, 0, rowHeight, groupHeight, resultRowGap)
@@ -1264,7 +1274,7 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 		})
 	}
 	return launcherview.LauncherResultsView(launcherview.LauncherResultsProps{
-		Width: width, Height: height, UnderlayHeight: underlayHeight, ContentHeight: contentHeight, Offset: offset, StartIndex: start, StartOffset: startOffset, RowHeight: rowHeight, GroupRowHeight: groupHeight, RowGap: resultRowGap,
+		Inline: snapshot.homepageViewport != nil, Width: width, Height: height, UnderlayHeight: underlayHeight, ContentHeight: contentHeight, Offset: offset, StartIndex: start, StartOffset: startOffset, RowHeight: rowHeight, GroupRowHeight: groupHeight, RowGap: resultRowGap,
 		ContainerPadding: containerPadding, ItemPadding: rowPadding, ItemRadius: snapshot.palette.resultItemRadius,
 		TailColor: snapshot.palette.resultTail, SelectedTailColor: snapshot.palette.selectedTail, Theme: snapshot.palette.componentTheme(), DensityScale: densityMetrics.scale, Window: a.window, Items: items,
 		Complete: snapshot.queryComplete, ScrollDetached: snapshot.resultScrollDetached,

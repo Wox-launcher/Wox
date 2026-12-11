@@ -167,6 +167,10 @@ func WidgetCardGrid(p WidgetCardGridProps) widget.Widget {
 		}
 		slide := widget.AnimatedRect{Key: widget.Key("widget-slide/" + slot.id), Target: slot.bounds, Duration: duration, Curve: widget.AnimationEaseInOutCubic,
 			Builder: func(b ui.Rect) widget.Widget {
+				// A shorter row or a smaller window can take effect before the
+				// animation finishes. Give the card the same bounds the stack will lay out.
+				b.Width, b.Height = min(b.Width, p.Width), min(b.Height, height)
+				b.X, b.Y = min(b.X, p.Width-b.Width), min(b.Y, height-b.Height)
 				child := card.Build(b.Width, b.Height, slot.columns)
 				if p.Scope != nil {
 					child = widget.DragRegion{Key: widget.Key(slot.id + "-drag"), SourceKey: slot.id, SourceType: string(widgetPinnedSource),

@@ -105,6 +105,8 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		ThemeID:                            woxSetting.ThemeId.Get(),
 		AppFontFamily:                      woxSetting.AppFontFamily.Get(),
 		HolidayDecorations:                 woxSetting.HolidayDecorations.Get(),
+		ShowHomepageResults:                woxSetting.ShowHomepageResults.Get(),
+		HomepageMaxResultCount:             woxSetting.HomepageResultLimit(),
 		EnableQueryCompletionHint:          woxSetting.EnableQueryCompletionHint.Get(),
 		EnableGlance:                       woxSetting.EnableGlance.Get(),
 		PrimaryGlance:                      woxSetting.PrimaryGlance.Get(),
@@ -375,6 +377,18 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 			return err
 		}
 		if err := woxSetting.HolidayDecorations.Set(enabled); err != nil {
+			return err
+		}
+	case "ShowHomepageResults":
+		if err := woxSetting.ShowHomepageResults.Set(boolValue); err != nil {
+			return err
+		}
+	case "HomepageMaxResultCount":
+		count, err := strconv.Atoi(value)
+		if err != nil || count < setting.MinHomepageResultCount || count > setting.MaxHomepageResultCount {
+			return fmt.Errorf("homepage result count must be between %d and %d", setting.MinHomepageResultCount, setting.MaxHomepageResultCount)
+		}
+		if err := woxSetting.HomepageMaxResultCount.Set(count); err != nil {
 			return err
 		}
 	case "EnableQueryCompletionHint":

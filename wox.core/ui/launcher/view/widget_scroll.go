@@ -9,9 +9,10 @@ import (
 )
 
 type cardPagerProps struct {
-	pages, index int
-	step         func(int)
-	child        widget.Widget
+	horizontalOnly bool
+	pages, index   int
+	step           func(int)
+	child          widget.Widget
 }
 
 type cardPagerState struct {
@@ -27,7 +28,7 @@ func widgetScrollPager(p WidgetCardProps, child widget.Widget) widget.Widget {
 	if p.Pages.Count() <= 1 || p.OnScrollPage == nil {
 		return child
 	}
-	return widget.Stateful{Key: widget.Key("widget-scroll-pages-" + p.Instance.Id), Widget: cardPagerProps{p.Pages.Count(), p.Pages.Index, p.OnScrollPage, child},
+	return widget.Stateful{Key: widget.Key("widget-scroll-pages-" + p.Instance.Id), Widget: cardPagerProps{pages: p.Pages.Count(), index: p.Pages.Index, step: p.OnScrollPage, child: child, horizontalOnly: p.HorizontalPagingOnly},
 		Type: (*cardPagerState)(nil), CreateState: func() widget.State { return &cardPagerState{} }}
 }
 
@@ -45,6 +46,10 @@ func (s *cardPagerState) Build(_ widget.StateContext, raw any) widget.Widget {
 func (s *cardPagerState) scroll(p cardPagerProps, event ui.PointerEvent, now time.Time) bool {
 	const pageDistance = 40 // logical scroll units per wheel notch
 	const swipePause = 80 * time.Millisecond
+	if p.horizontalOnly && math.Abs(float64(event.Scroll.X)) <= math.Abs(float64(event.Scroll.Y)) {
+		*s = cardPagerState{}
+		return false
+	}
 	if ticks := event.WheelTicks; ticks != 0 {
 		remainder := s.wheelRemainder
 		*s = cardPagerState{}

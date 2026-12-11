@@ -57,6 +57,7 @@ var builtInSettingSearchAliases = map[string][]string{
 	"AppWidth":                  {"width"},
 	"AppFontFamily":             {"font"},
 	"EnableGlance":              {"glance"},
+	"ShowHomepageResults":       {"homepage", "frequent results", "首页", "常用结果"},
 	"AIProviders":               {"ai provider", "api key", "model"},
 	"AIBuiltinTools":            {"builtin", "tool", "enable", "disable"},
 	"AIDisabledBuiltinTools":    {"builtin", "tool", "enable", "disable"},

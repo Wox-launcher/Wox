@@ -50,7 +50,8 @@ func Test009SettingUIBuiltinWidgets(t *testing.T) {
 				require.NoError(t, c.Pointer(ctx, ui.PointerEvent{Kind: kind, Button: ui.PointerButtonPrimary, Position: at}))
 			}
 			require.NoError(t, c.Perform(ctx, id, ui.AccessibilityActionSelectAll, ""))
-			require.NoError(t, c.EnterText(ctx, value))
+			require.NoError(t, c.EnterText(ctx, value+"x"))
+			require.NoError(t, c.PressKey(ctx, ui.KeyBackspace, 0))
 			require.NoError(t, c.PressKey(ctx, ui.KeyEnter, 0))
 			s, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
 				n, ok := automationdriver.Find(s, id)

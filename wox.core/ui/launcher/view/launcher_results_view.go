@@ -99,6 +99,7 @@ type LauncherResultItem struct {
 // Height and ContentHeight exclude the fixed vertical ContainerPadding; the view
 // adds that padding outside the scroll surface. All dimensions are logical units.
 type LauncherResultsProps struct {
+	Inline            bool // The homepage owns scrolling when widgets precede the result list.
 	Width             float32
 	Height            float32
 	UnderlayHeight    float32
@@ -365,6 +366,11 @@ func LauncherResultsView(props LauncherResultsProps) woxwidget.Widget {
 	content := woxwidget.Container{
 		Width: props.Width, Height: props.ContentHeight, Padding: visiblePadding,
 		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: props.RowGap, Children: rows},
+	}
+	if props.Inline {
+		return WrapLauncherResultsStatus(props.Complete, woxwidget.Semantics{AutomationID: "launcher.results.viewport", Role: woxui.AccessibilityRoleList, Label: "Visible results",
+			Child: woxwidget.Container{Width: props.Width, Height: props.Height + props.ContainerPadding.Top + props.ContainerPadding.Bottom,
+				Padding: woxwidget.Insets{Top: props.ContainerPadding.Top, Bottom: props.ContainerPadding.Bottom}, Child: content}})
 	}
 	// Bottom padding reserves layout space while letting rows paint through for footer sampling.
 	// The parent must allow the extended paint height; otherwise layout clamps the

@@ -2562,6 +2562,12 @@ func (m *Manager) QueryHomepage(ctx context.Context, sessionId string, queryId s
 	// The homepage bypasses runUIQuery, but still leaves the previous plugin
 	// context. Clear its toolbar before potentially slow restores.
 	m.HandleQueryLifecycle(ctx, query, nil)
+	query.Env.IsHomepage = true
+	settings := setting.GetSettingManager().GetWoxSetting(ctx)
+	if !settings.ShowHomepageResults.Get() {
+		m.resultStore.startQuery(ctx, query)
+		return nil
+	}
 	activeWindowSnapshot := m.GetUI().GetActiveWindowSnapshot(ctx)
 	query.Env.ActiveWindowTitle = activeWindowSnapshot.Name
 	query.Env.ActiveWindowPid = activeWindowSnapshot.Pid
@@ -2570,11 +2576,10 @@ func (m *Manager) QueryHomepage(ctx context.Context, sessionId string, queryId s
 	query.Env.ActiveWindowIsOpenSaveDialog = activeWindowSnapshot.IsOpenSaveDialog
 	query.Env.ActiveWindowIsOpenSaveDialogSelectFolder = activeWindowSnapshot.IsOpenSaveDialogSelectFolder
 	query.Env.ActiveBrowserUrl = m.getActiveBrowserUrl(ctx)
-	query.Env.IsHomepage = true
 	m.resultStore.startQuery(ctx, query)
 	ctx = m.resultStore.withQueryResultLifetime(ctx, query.SessionId, query.Id)
 
-	homepageItems, err := setting.GetSettingManager().GetHomepageItems(ctx, 10)
+	homepageItems, err := setting.GetSettingManager().GetHomepageItems(ctx, settings.HomepageResultLimit())
 	if err != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to get homepage items: %s", diagnostic.ErrorKind(err)))
 		return []QueryResultUI{}

@@ -146,6 +146,39 @@ func TestUISettingsStartWithLanguage(t *testing.T) {
 	}
 }
 
+// The homepage switch controls its own picker while the search results picker stays available.
+func TestHomepageResultCountPicker(t *testing.T) {
+	app := New(false, nil)
+	t.Cleanup(app.cancel)
+	snapshot := settingsSnapshot{tab: "appearance", palette: settingsPalette()}
+	snapshot.general.Data.MaxResultCount = 15
+	snapshot.general.Data.HomepageMaxResultCount = 1
+	for _, show := range []bool{true, false} {
+		snapshot.general.Data.ShowHomepageResults = show
+		items := settingItemsForSnapshot(snapshot)
+		for _, item := range items {
+			if item.key == "HomepageMaxResultCount" {
+				var values []string
+				for _, choice := range item.choices {
+					values = append(values, choice.value)
+				}
+				if got := strings.Join(values, ","); got != "1,2,3,4,5,6,7,8,9,10" {
+					t.Fatalf("homepage result count choices = %s", got)
+				}
+			}
+		}
+		page := app.buildSettingsPage(snapshot, items, 800, 600, 1)
+		home, visible := findSemantics(page, "setting-choice-HomepageMaxResultCount")
+		if visible != show || (visible && home.Value != "1") {
+			t.Fatalf("show=%v: homepage picker visible=%v value=%q", show, visible, home.Value)
+		}
+		global, visible := findSemantics(page, "setting-choice-MaxResultCount")
+		if !visible || global.Value != "15" {
+			t.Fatalf("show=%v: global picker visible=%v value=%q", show, visible, global.Value)
+		}
+	}
+}
+
 func TestSettingsSectionLabelMatchesFlutterGrouping(t *testing.T) {
 	app := bindTestApp(&App{language: languageCatalog{translations: map[string]string{"ui_update_section_updates": "Updates"}}})
 

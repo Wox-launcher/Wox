@@ -18,7 +18,7 @@ func TestWoxSettingSyncClassification(t *testing.T) {
 		"global": `NavigationBindings LogLevel UsePinYin SwitchInputMethodABC HideOnStart OnboardingFinished HideOnLostFocus ShowTray
 			LangCode QueryAliases TrayQueries LaunchMode StartPage ShowPosition AIProviders AIMCPServers AISkills AIDisabledBuiltinTools
 			EnableAutoBackup EnableAutoUpdate ReleaseChannel CloudSyncDisabledPlugins CloudSyncCrossPlatformHotkeys HiddenPluginStores
-			HolidayDecorations AppWidth MaxResultCount UiDensity ThemeId EnableQueryCompletionHint EnableGlance PrimaryGlance HideGlanceIcon
+			HolidayDecorations AppWidth MaxResultCount UiDensity ThemeId ShowHomepageResults HomepageMaxResultCount EnableQueryCompletionHint EnableGlance PrimaryGlance HideGlanceIcon
 			ShowScoreTail ShowPerformanceTail ShowPerformanceTailBatch ShowPerformanceTailPluginQuery ShowPerformanceTailBackendPrepared
 			ShowPerformanceTailUiReceived QueryHistories QueryCompletionFeedbacks PinedResults ActionedResults EnableAnonymousUsageStats
 			IgnoredDoctorChecks PluginIdleExitSeconds`,

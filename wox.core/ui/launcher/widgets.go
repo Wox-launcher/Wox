@@ -137,6 +137,8 @@ func (a *App) reconcileWidgetCardActionPanel() {
 
 type widgetState struct {
 	layout      widgetmodel.Layout
+	homeScroll  *widget.ScrollController
+	homeReveal  widget.Key
 	dragScope   widget.DragScope
 	drag        widget.DragFeedback
 	observing   bool
@@ -173,6 +175,8 @@ func (a *App) syncHomepageWidgetRow() {
 		return
 	}
 	a.widgets.observing = visible
+	a.widgets.homeScroll = nil
+	a.widgets.homeReveal = ""
 	a.widgets.focused = ""
 	a.widgets.hovered = ""
 	if !visible {
@@ -215,11 +219,7 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 		if i < 0 {
 			continue
 		}
-		start, end := l.RowBounds(index)
-		row := 0
-		if start > 0 {
-			row = 1
-		}
+		row, start, end := l.RowAt(index)
 		card := widgetCard{failed: s.Failed(c.Id), Instance: c, declaration: catalog[i].Declaration, pluginSettings: catalog[i].PluginSettingsAction,
 			row: row, rowCardCount: end - start}
 		card.prepareCharts()
@@ -312,7 +312,17 @@ func (a *App) onWidgetCardPageKey(event ui.KeyEvent) bool {
 	return false
 }
 
-const widgetCardRowInset = 6
+const widgetCardGap = 6
+
+// The list supplies the gap above its first row. A standalone wall keeps the
+// theme's bottom gutter between its last card and the toolbar.
+func homepageWidgetPadding(palette uiPalette, show showAppParams, layout queryLayout, resultCount int) widget.Insets {
+	padding := launcherListPadding(palette, show)
+	if resultCount > 0 && !show.HideResults && layout.GridLayout == nil && launcherPreviewRatio(layout, false) > 0 {
+		padding.Bottom = 0
+	}
+	return padding
+}
 
 // Group the available cards by their saved row even when a provider is missing.
 func (w *widgetState) rows() iter.Seq[[]widgetCard] {
@@ -332,7 +342,7 @@ func (w *widgetState) rows() iter.Seq[[]widgetCard] {
 
 // grid uses saved slots for hit testing, including unavailable instances when checking row capacity.
 func (w *widgetState) grid(scale float32) view.WidgetCardGridProps {
-	gap := float32(widgetCardRowInset) * scale
+	gap := widgetCardGap * scale
 	grid := view.WidgetCardGridProps{Layout: w.layout, Drag: w.drag, Gap: gap, RowGap: gap, Cards: make(map[string]view.WidgetGridCard, len(w.cards))}
 	for _, card := range w.cards {
 		grid.Cards[card.Id] = view.WidgetGridCard{Height: view.WidgetCardHeight(card.declaration) * scale}
@@ -346,27 +356,33 @@ func (a *App) widgetRowHeight() float32 {
 		return 0
 	}
 	scale := a.appearance.densityMetrics.normalized().scale
+	padding := homepageWidgetPadding(a.appearance.palette, a.show, a.previews.selectedPreviewLayout(), len(a.resultList.results))
 	if a.widgets.drag.SourceKey != "" {
 		grid := a.widgets.grid(scale)
-		return grid.Height() + 2*grid.Gap
+		return padding.Top + grid.Height() + padding.Bottom
 	}
-	height := float32(widgetCardRowInset)
+	var height float32
 	for row := range a.widgets.rows() {
+		if height > 0 {
+			height += widgetCardGap * scale
+		}
 		var rowHeight float32
 		for _, card := range row {
 			rowHeight = max(rowHeight, view.WidgetCardHeight(card.declaration))
 		}
-		height += rowHeight + widgetCardRowInset
+		height += rowHeight * scale
 	}
-	return height * scale
+	return padding.Top + height + padding.Bottom
 }
 
 // Match the horizontal center of the focused card to the card covering it in the next row.
 func (w *widgetState) verticalNeighbor(card widgetCard, delta int) string {
 	center := (card.rowLeft + card.rowRight) / 2
-	for _, c := range w.cards {
-		if c.row == card.row+delta && c.rowRight > center {
-			return c.Id
+	for row := card.row + delta; row >= 0 && row < widgetmodel.MaxRows; row += delta {
+		for _, c := range w.cards {
+			if c.row == row && c.rowRight > center {
+				return c.Id
+			}
 		}
 	}
 	return ""
@@ -430,6 +446,9 @@ func (a *App) navigateWidgetCards(key ui.Key) bool {
 			return false
 		}
 	}
+	if a.widgets.focused != "" {
+		a.widgets.homeReveal = widget.Key("widget-card-" + a.widgets.focused)
+	}
 	if a.window != nil {
 		_ = a.window.Invalidate()
 	}
@@ -452,7 +471,8 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 	launcherTheme := snapshot.palette.componentTheme()
 	launcherTheme.Controls.DensityScale = snapshot.densityMetrics.normalized().scale
 	grid := a.widgets.grid(launcherTheme.Controls.DensityScale)
-	grid.Width = width - 2*grid.Gap
+	padding := homepageWidgetPadding(snapshot.palette, snapshot.show, snapshot.layout, len(snapshot.results))
+	grid.Width = max(0, width-padding.Left-padding.Right)
 	if len(a.widgets.cards) > 1 {
 		grid.Scope = &a.widgets.dragScope
 	}
@@ -494,6 +514,7 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 				_ = a.window.Invalidate()
 			}
 		}
+		props.HorizontalPagingOnly = snapshot.homepageViewport != nil && snapshot.homepageOverflows
 		props.OnPage = func(index int) { a.selectWidgetCardPage(c.Id, index) }
 		props.OnScrollPage = func(step int) {
 			// Wheel paging belongs to the card under the pointer; the keyboard selection stays put.
@@ -553,7 +574,7 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 		}
 		grid.Cards[c.Id] = card
 	}
-	return widget.Container{Width: width, Height: height, Padding: widget.UniformInsets(grid.Gap), Child: view.WidgetCardGrid(grid)}
+	return widget.Container{Width: width, Height: height, Padding: padding, Child: view.WidgetCardGrid(grid)}
 }
 
 // widgetCardProps shares the actual snapshot, artwork, charts and page geometry between windows.

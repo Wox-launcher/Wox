@@ -1434,9 +1434,15 @@ func (a *App) usePinYin() bool {
 	return a.generalSettings.Data().UsePinYin
 }
 
-func (a *App) requestHomepage() error {
+func (a *App) requestHomepage() error { return a.loadHomepage(false) }
+
+// Recheck visibility on the UI thread so saving a preference cannot replace newly typed text.
+func (a *App) loadHomepage(onlyIfVisible bool) error {
 	queryID := ""
 	if err := a.runOnUI("prepare homepage query", func() {
+		if onlyIfVisible && !a.showsHomepageWidgetRow() {
+			return
+		}
 		previousQueryID := a.querySession.query.QueryID
 		a.querySession.queryComplete = false
 		a.querySession.resetToGlobalInputLocked()
@@ -1451,6 +1457,9 @@ func (a *App) requestHomepage() error {
 		a.clearQueryAccessoriesLocked()
 	}); err != nil {
 		return err
+	}
+	if queryID == "" {
+		return nil
 	}
 	ctx := a.lifecycleCtx
 	if services, ok := a.services.(contract.QuerySelectionServices); ok {
@@ -1638,11 +1647,6 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	toolbarMessageVisible := a.toolbar.effectiveToolbarMessage() != nil
 	chatFullscreen := a.chat.chatFullscreen
 	previewFullscreen := a.isPreviewFullscreen()
-	actionListHeight := 0
-	if actionPanel {
-		entries := a.actions.currentActionPanelEntries()
-		actionListHeight = int(actionPanelVisibleListHeight(entries, actionPanelUnfilteredIndices(entries)))
-	}
 	guidanceFormPreview, previewVisible := false, false
 	if result, ok := a.previews.pluginPreview.result(); ok {
 		previewVisible = launcherPreviewVisible(layout, result.Preview)
@@ -1673,9 +1677,11 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	queryBoxHeight := densityMetrics.queryBoxHeightForText(queryText, a.queryLineHeight(densityMetrics))
 	queryAreaHeight := int(queryBoxHeight + palette.appPadding.Top + palette.appPadding.Bottom)
 	resultBottomInset := 0
-	if layout.GridLayout == nil && resultCount > 0 {
-		// Use the same fixed list gutters and query chrome as the rendered tree.
-		// The toolbar owns its edge, so app padding must not enlarge the row viewport.
+	// Round up so a fractional-density wall that fits does not start scrolling.
+	widgetHeight := int(math.Ceil(float64(a.widgetRowHeight())))
+	if layout.GridLayout == nil && (resultCount > 0 || widgetHeight > 0) {
+		// Results and widgets supply their own gutters. Count only the outer
+		// query padding, just as the rendered header does.
 		padding := launcherListPadding(palette, params)
 		resultPaddingTop, resultPaddingBottom = int(padding.Top), int(padding.Bottom)
 		queryHeight, _ := launcherQueryChromeMetrics(queryBoxHeight, palette.appPadding, params.QueryBoxAtBottom)
@@ -1685,7 +1691,6 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		resultBottomInset = int(palette.appPadding.Bottom)
 	}
 	aboutMenuOpen := actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeAbout
-	widgetHeight := int(a.widgetRowHeight())
 	toolbarHasContent := launcherToolbarHasContent(resultCount > 0 || widgetHeight > 0, toolbarMessageVisible, aboutMenuOpen || a.forms.form != nil)
 	toolbarHeightIncluded := launcherToolbarHeightIncluded(params.HideToolbar, toolbarHasContent, previewFullscreen, chatFullscreen || a.webView.webViewFullscreen)
 	height := widgetHeight
@@ -1710,7 +1715,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		height += int(densityMetrics.toolbarHeight)
 	}
 	height = max(height, minimumPickerWindowHeight)
-	maximumResultWindowHeight := widgetHeight + resultPaddingTop + resultPaddingBottom + maxResults*resultRowHeight + max(0, maxResults-1)*resultRowGap
+	maximumResultWindowHeight := resultPaddingTop + resultPaddingBottom + maxResults*resultRowHeight + max(0, maxResults-1)*resultRowGap
 	if !params.HideQueryBox {
 		maximumResultWindowHeight += queryAreaHeight
 	} else {
@@ -1723,7 +1728,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		maximumResultWindowHeight += int(densityMetrics.toolbarHeight)
 	}
 	if launcherReservesFullPreviewHeight(params, previewVisible) {
-		height = max(height, maximumResultWindowHeight)
+		height = max(height, widgetHeight+maximumResultWindowHeight)
 	}
 	if guidanceFormPreview {
 		minimumHeight := 360
@@ -1741,7 +1746,9 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		height = max(height, minimumHeight)
 	}
 	if actionPanel {
-		actionHeight := int(actionPanelBaseHeightForPalette(palette)+launcherview.ActionPanelBottomOffset(palette.appPadding.Bottom)+launcherview.ActionPanelTopGap) + max(actionRowHeight, actionListHeight)
+		entries := a.actions.currentActionPanelEntries()
+		listHeight := max(actionRowHeight, int(actionPanelVisibleListHeight(entries, actionPanelUnfilteredIndices(entries))))
+		actionHeight := int(actionPanelBaseHeightForPalette(palette)+launcherview.ActionPanelBottomOffset(palette.appPadding.Bottom)+launcherview.ActionPanelTopGap) + listHeight
 		if !params.HideQueryBox {
 			actionHeight += queryAreaHeight
 		} else {
@@ -1753,13 +1760,9 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		if toolbarHeightIncluded {
 			actionHeight += int(densityMetrics.toolbarHeight)
 		}
-		if a.actions.actionPanelPurpose == actionPanelPurposeWidget {
-			// Keep the card visible above its actions even on a homepage with no result rows.
-			height = max(height, widgetHeight+actionHeight)
-		} else {
-			// Keep the full result area while actions are open, including when filtering leaves fewer rows.
-			height = max(height, maximumResultWindowHeight, actionHeight)
-		}
+		// The panel overlays widgets and results. Both share the expanded result
+		// area, and filtering the panel keeps that window height stable.
+		height = max(height, maximumResultWindowHeight, actionHeight)
 	}
 	if formHeight > 0 {
 		formWindowHeight := formHeight + 20
@@ -2703,6 +2706,9 @@ func restoreQueryResultSelection(results []queryResult, snapshot queryResultSele
 
 // retainManualResultSelection lets the user's choice override an automatic selection while results arrive.
 func (a *App) retainManualResultSelection(index int) {
+	if a.widgets.homeScroll != nil {
+		a.widgets.homeReveal = woxwidget.Key("launcher-result-key-" + a.resultList.results[index].ID)
+	}
 	queryID := a.querySession.query.QueryID
 	pending := a.resultList.pendingSelection
 	if a.querySession.queryComplete || (a.resultList.resultsQueryID != queryID && (pending == nil || pending.queryID != queryID)) {

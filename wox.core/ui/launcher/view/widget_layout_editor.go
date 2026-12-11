@@ -176,6 +176,31 @@ func (s *widgetLayoutEditor) previewLayout(ctx widget.StateContext, p WidgetMana
 			Child: widget.Align{Width: width, Height: height, Horizontal: .5, Vertical: .5, Child: widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(6), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
 				component.IconGlyph(icons.ControlAdd, t.Scaled(18), t.TextSecondary), widget.Text{Value: p.Empty, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}}}}}}
 	}
+	// Keep the target in a fixed position during the drag so releasing over it
+	// cannot accidentally hit the editor's background removal action.
+	if item, ok := p.dragEntry(s.drag.SourceKey); ok && item.NewRow != nil && len(p.Pinned) > 0 && row.RowCount() < widgetmodel.MaxRows {
+		start, end := row.RowBounds(max(0, row.Index(item.InstanceID)))
+		if item.InstanceID == "" || end-start > 1 || end < len(row.Instances) {
+			const key = "widget-drop-new-row"
+			border := t.Border
+			if s.drag.TargetKey == key {
+				border = t.Focus
+			}
+			h := t.Scaled(component.SettingsControlHeight)
+			target := widget.DragRegion{Key: key, Scope: &s.scope, Positions: func(kind string) []widget.DropPosition {
+				if kind == string(widgetPinnedSource) || kind == string(widgetLibrarySource) {
+					return []widget.DropPosition{widget.DropInside}
+				}
+				return nil
+			}, OnDrop: func(id string, _ widget.DropPosition) {
+				if entry, ok := p.dragEntry(id); ok && entry.NewRow != nil {
+					entry.NewRow()
+				}
+			}, Child: widget.Container{Width: width, Height: h, Radius: t.Scaled(8), BorderWidth: 1, BorderColor: border,
+				Child: widget.Align{Width: width, Height: h, Horizontal: .5, Vertical: .5, Child: widget.Text{Value: p.NewRow, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}}}}}
+			content = widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(8), Children: []widget.Widget{content, target}}
+		}
+	}
 	return widget.Semantics{Key: widgetPreviewRow, AutomationID: widgetPreviewRow, Role: ui.AccessibilityRoleGroup, Label: p.Layout,
 		Child: widget.DragRegion{Key: widgetPreviewRow, Scope: &s.scope, Child: content, Positions: func(kind string) []widget.DropPosition {
 			if kind == string(widgetLibrarySource) && len(p.Pinned) == 0 {
@@ -202,7 +227,19 @@ func (s *widgetLayoutEditor) previewSlot(ctx widget.StateContext, p WidgetManage
 	if selected {
 		border = t.Focus
 	}
-	selector := component.WoxListItem(component.ListItemProps{ID: item.ID, Label: item.Name, Theme: t, Width: width, Height: height, Selected: selected, BorderWidth: 1, BorderColor: border, Background: &transparent, HoverBackground: &transparent, OnTap: item.Activate})
+	selector := component.WoxListItem(component.ListItemProps{
+		ID: item.ID, Label: item.Name, Theme: t, Width: width, Height: height, Selected: selected,
+		BorderWidth: 1, BorderColor: border, Background: &transparent, HoverBackground: &transparent, OnTap: item.Activate,
+		OnKey: func(e ui.KeyEvent) bool {
+			if !selected || item.Remove == nil || e.Key != ui.KeyBackspace || e.Modifiers != 0 || e.Composing {
+				return false
+			}
+			if e.Down && !e.Repeat {
+				item.Remove()
+			}
+			return true
+		},
+	})
 	children := []widget.StackChild{{Child: WidgetCard(card)}, {Child: selector}}
 	if card.Pages.Count() > 1 {
 		// Keep page buttons above the layout selector; previewing another page only changes this editor.

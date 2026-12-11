@@ -219,7 +219,27 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 			t.Fatal(err)
 		}
 		click("widget-settings-manage")
-		for range 3 {
+		const search = "widget-library-search"
+		require.NoError(t, c.Perform(ctx, search, ui.AccessibilityActionFocus, ""))
+		require.NoError(t, c.EnterText(ctx, "ab"))
+		require.NoError(t, c.PressKey(ctx, ui.KeyBackspace, 0))
+		_, err = c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
+			n, ok := automationdriver.Find(s, search)
+			return ok && n.Value == "a"
+		})
+		require.NoError(t, err, "Backspace edits the widget search")
+
+		at := point(node(first), .5)
+		for _, kind := range []ui.PointerEventKind{ui.PointerDown, ui.PointerUp} {
+			require.NoError(t, c.Pointer(ctx, ui.PointerEvent{Kind: kind, Button: ui.PointerButtonPrimary, Position: at}))
+		}
+		require.NoError(t, c.PressKey(ctx, ui.KeyBackspace, 0))
+		_, err = c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
+			_, present := automationdriver.Find(s, first)
+			return !present
+		})
+		require.NoError(t, err, "Backspace removes the clicked card")
+		for range 2 {
 			click("widget-settings-remove")
 		}
 	})

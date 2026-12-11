@@ -25,13 +25,9 @@ func (w *widgetState) openManager() {
 	w.message = ""
 }
 
-// widgetSettings links the appearance preferences to the widget manager.
-func (a *App) widgetSettings(snapshot settingsSnapshot, width float32) []widget.Widget {
+// homepageSettings groups the local widget layout with the synced result preferences.
+func (a *App) homepageSettings(snapshot settingsSnapshot, width float32, resultRows []widget.Widget) []widget.Widget {
 	service := a.widgetService()
-	if service == nil {
-		return nil
-	}
-	l := service.Layout()
 	t := snapshot.palette
 	tr := func(key string) string { return a.language.translate("i18n:" + key) }
 	invalidate := a.settingsWindow.invalidateSettingsWindow
@@ -41,24 +37,27 @@ func (a *App) widgetSettings(snapshot settingsSnapshot, width float32) []widget.
 	btn := func(id, label string, disabled bool, tap func()) widget.Widget {
 		return component.WoxButton(component.ButtonProps{ID: "widget-settings-" + id, Label: label, Disabled: disabled, OnTap: tap, Theme: t})
 	}
-	edit := func(fn func(*widgetmodel.Layout) error) {
-		if err := service.Edit(fn); err != nil {
-			a.widgets.message = tr("ui_widget_save_failed")
-		} else {
-			a.widgets.message = ""
+	rows := []widget.Widget{a.buildSettingsSectionHeader(tr("ui_start_page_homepage"), width, t)}
+	if service != nil {
+		l := service.Layout()
+		edit := func(fn func(*widgetmodel.Layout) error) {
+			if err := service.Edit(fn); err != nil {
+				a.widgets.message = tr("ui_widget_save_failed")
+			} else {
+				a.widgets.message = ""
+			}
+			invalidate()
 		}
-		invalidate()
+		manage := btn("manage", tr("ui_widget_manage"), false, func() {
+			a.widgets.openManager()
+			invalidate()
+		})
+		enable := component.WoxSwitch(component.SwitchProps{ID: "widget-enable", Label: tr("ui_widget_enable"), Value: l.Enabled, Theme: t, OnChange: func(v bool) {
+			edit(func(l *widgetmodel.Layout) error { l.Enabled = v; return nil })
+		}})
+		rows = append(rows, field(tr("ui_widget_enable"), "", widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: t.Scaled(12), Children: []widget.Widget{manage, enable}}))
 	}
-	manage := btn("manage", tr("ui_widget_manage"), false, func() {
-		a.widgets.openManager()
-		invalidate()
-	})
-	enable := component.WoxSwitch(component.SwitchProps{ID: "widget-enable", Label: tr("ui_widget_enable"), Value: l.Enabled, Theme: t, OnChange: func(v bool) {
-		edit(func(l *widgetmodel.Layout) error { l.Enabled = v; return nil })
-	}})
-	var rows []widget.Widget
-	rows = append(rows, a.buildSettingsSectionHeader(tr("ui_widget_title"), width, t))
-	rows = append(rows, field(tr("ui_widget_enable"), "", widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: t.Scaled(12), Children: []widget.Widget{manage, enable}}))
+	rows = append(rows, resultRows...)
 	if setting.NormalizeStartPage(snapshot.general.Data.StartPage) == setting.StartPageBlank {
 		rows = append(rows, field(tr("ui_widget_blank"), "", btn("start", tr("ui_start_page"), false, func() { a.selectSettingTab("general") })))
 	}
@@ -163,7 +162,7 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 				}
 			})
 		},
-		WidthLabel: tr("ui_widget_width"), DropRemove: tr("ui_widget_drop_remove"), Left: tr("ui_widget_left"), Right: tr("ui_widget_right"), Remove: tr("ui_widget_remove"), Message: a.widgets.message,
+		WidthLabel: tr("ui_widget_width"), DropRemove: tr("ui_widget_drop_remove"), NewRow: tr("ui_widget_new_row"), Left: tr("ui_widget_left"), Right: tr("ui_widget_right"), Remove: tr("ui_widget_remove"), Message: a.widgets.message,
 		OnBack: func() { a.widgets.managing = false; a.widgets.message = ""; invalidate() }}
 	count := len(l.Instances)
 	if count >= widgetmodel.MaxCards {
@@ -175,21 +174,33 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 	for _, d := range catalog {
 		item := entry(d)
 		item.ID = "widget-settings-add-" + d.PluginId + "-" + d.Id
-		item.Place = func(target string, after bool) {
+		add := func(target string, after, newRow bool) {
 			id := newID()
 			edit(func(l *widgetmodel.Layout) {
 				values := map[string]string{}
 				for _, f := range d.SettingDefinitions {
 					values[f.Value.GetKey()] = f.Value.GetDefaultValue()
 				}
-				if l.SameCardWidths(data.layout) && l.Insert(widgetmodel.Instance{
+				if !l.SameCardWidths(data.layout) {
+					return
+				}
+				card := widgetmodel.Instance{
 					Id: id, PluginId: d.PluginId, WidgetId: d.Id, Settings: values,
 					Background: d.RefreshIntervalSeconds > 0,
-				}, target, after) {
+				}
+				var added bool
+				if newRow {
+					added = l.InsertNewRow(card)
+				} else {
+					added = l.Insert(card, target, after)
+				}
+				if added {
 					a.widgets.editing = id
 				}
 			})
 		}
+		item.Place = func(target string, after bool) { add(target, after, false) }
+		item.NewRow = func() { add("", false, true) }
 		item.Activate = func() { item.Place("", false) }
 		props.Available = append(props.Available, item)
 	}
@@ -221,6 +232,13 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		item.Place = func(target string, after bool) {
 			edit(func(l *widgetmodel.Layout) {
 				if l.SameCardWidths(data.layout) && l.Place(c.Id, target, after) {
+					a.widgets.editing = c.Id
+				}
+			})
+		}
+		item.NewRow = func() {
+			edit(func(l *widgetmodel.Layout) {
+				if l.SameCardWidths(data.layout) && l.MoveToNewRow(c.Id) {
 					a.widgets.editing = c.Id
 				}
 			})

@@ -2,9 +2,12 @@ package plugin
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 	"wox/common"
+	"wox/database"
+	"wox/setting"
 	"wox/util"
 
 	"github.com/stretchr/testify/require"
@@ -18,6 +21,35 @@ type homepageLifecycleTestUI struct {
 func (ui *homepageLifecycleTestUI) GetActiveWindowSnapshot(context.Context) common.ActiveWindowSnapshot {
 	ui.beforeRestore()
 	return common.ActiveWindowSnapshot{}
+}
+
+// Seed more saved results than the largest choice to exercise the limit on real homepage queries.
+func TestQueryHomepageMaxResultCount(t *testing.T) {
+	initPluginManagerLoadTest(t)
+	ctx := t.Context()
+	db := database.GetDB()
+	manager := newManager()
+	manager.AttachUI(&activeWindowSnapshotTestUI{})
+	inst := newInitTestInstance(&inProcessQueryResultRestorerPlugin{})
+	inst.Setting = setting.NewPluginSetting(setting.NewPluginSettingStore(db, inst.Metadata.Id), nil)
+	manager.lifecycle.appendPluginInstance(inst)
+
+	settingManager := setting.GetSettingManager()
+	settings := settingManager.GetWoxSetting(ctx)
+	previous := settings.HomepageMaxResultCount
+	settings.HomepageMaxResultCount = setting.NewWoxSetting(setting.NewWoxSettingStore(db)).HomepageMaxResultCount
+	t.Cleanup(func() { settings.HomepageMaxResultCount = previous })
+	for i := range 16 {
+		id := strconv.Itoa(i)
+		require.NoError(t, settingManager.AddHomepageItem(ctx, setting.HomepageItem{Hash: id, PluginID: inst.Metadata.Id, Title: id, IdentityKey: id}))
+	}
+
+	require.Len(t, manager.QueryHomepage(ctx, "main", "default"), 8)
+	for _, tc := range []struct{ saved, shown int }{{1, 1}, {10, 10}, {15, 10}} {
+		require.NoError(t, settings.HomepageMaxResultCount.Set(tc.saved))
+		settings.HomepageMaxResultCount.Invalidate()
+		require.Len(t, manager.QueryHomepage(ctx, "main", strconv.Itoa(tc.saved)), tc.shown)
+	}
 }
 
 // TestQueryHomepageLeavesPluginContext exercises the actual homepage entry point:
@@ -44,8 +76,20 @@ func TestQueryHomepageLeavesPluginContext(t *testing.T) {
 		require.Zero(t, manager.presentation.pluginToolbarMsgIds.Len())
 		require.Equal(t, []string{count.Id}, ui.cleared)
 	}
+	// A hidden list must still leave the previous plugin, without collecting
+	// restore context or waking a provider.
+	// This package opens a fresh database per fixture while the setting manager
+	// is process-wide. Bind this preference to the lifetime of this test's DB.
+	settings := setting.GetSettingManager().GetWoxSetting(ctx)
+	prev := settings.ShowHomepageResults
+	results := setting.NewWoxSetting(setting.NewWoxSettingStore(database.GetDB())).ShowHomepageResults
+	settings.ShowHomepageResults = results
+	t.Cleanup(func() { settings.ShowHomepageResults = prev })
+	require.NoError(t, results.Set(false))
+	checkContext := ui.beforeRestore
+	ui.beforeRestore = func() { t.Fatal("hidden homepage results requested restore context") }
 	manager.BeginSessionQuery("launcher", "home-query")
-	manager.QueryHomepage(ctx, "launcher", "home-query")
+	require.Empty(t, manager.QueryHomepage(ctx, "launcher", "home-query"))
 	select {
 	case <-left:
 	case <-time.After(time.Second):
@@ -54,6 +98,8 @@ func TestQueryHomepageLeavesPluginContext(t *testing.T) {
 	// A background status update arriving after returning home must be ignored.
 	manager.ShowToolbarMsg(ctx, instance, count)
 	require.Len(t, ui.shown, 1)
+	require.NoError(t, results.Set(true))
+	ui.beforeRestore = checkContext
 	manager.BeginSessionQuery("launcher", "home-refresh")
 	manager.QueryHomepage(ctx, "launcher", "home-refresh")
 	require.Equal(t, []string{count.Id}, ui.cleared)

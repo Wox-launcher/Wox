@@ -429,11 +429,19 @@ func TestTextFormatGlyphLetterGap(t *testing.T) {
 	}
 }
 
-// TestFullscreenIconUsesThemeColor checks the glyph in both launcher appearances.
-func TestFullscreenIconUsesThemeColor(t *testing.T) {
-	source := Get(ControlFullscreen).ImageData
+func TestControlIconsUseThemeColor(t *testing.T) {
+	for _, name := range []string{ControlFullscreen, ControlClock} {
+		t.Run(name, func(t *testing.T) {
+			checkThemeIconStroke(t, Get(name).ImageData)
+		})
+	}
+}
+
+// Check rendered pixels so fixed paints on individual paths cannot mask the theme stroke.
+func checkThemeIconStroke(t *testing.T, source string) {
+	t.Helper()
 	if !strings.Contains(source, `stroke="var(--wox-theme-icon-color)"`) {
-		t.Fatal("fullscreen glyph does not opt into the theme icon color")
+		t.Fatal("glyph does not opt into the theme icon color")
 	}
 	for _, tc := range []struct {
 		color string

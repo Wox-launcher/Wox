@@ -25,17 +25,18 @@ func Test050LauncherWidgetProvider(t *testing.T) {
 #   "TriggerKeywords": ["widgetsmoke"],
 #   "SupportedOS": ["Windows", "Linux", "Macos"],
 #   "Widgets": [{
-#     "Id": "status", "Name": "Service status", "Template": "status",
+#     "Id": "status", "Name": "Service status", "Template": "status", "RefreshIntervalSeconds": 3600,
 #     "SettingDefinitions": [{"Type": "textbox", "Value": {"Key": "service", "Label": "Service", "DefaultValue": "Build"}}]
 #   }, {
 #     "Id": "meters", "Name": "Meters", "Template": "stats", "RefreshIntervalSeconds": 3600
 #   }]
 # }
-from wox_plugin import QueryResponse, Result, WoxImage
+from wox_plugin import AcquireKeepAliveOption, ReleaseKeepAliveOption, QueryResponse, Result, WoxImage
 
 class WidgetPlugin:
     async def init(self, ctx, params):
         self.api = params.api
+        self.lease_id = ""
 
     async def query(self, ctx, query):
         title = "Widget provider ready"
@@ -44,7 +45,8 @@ class WidgetPlugin:
         return QueryResponse(results=[Result(title=title, icon=WoxImage.new_emoji("🧪"))])
 
     async def get_widget_snapshots(self, ctx, option):
-        state = await self.api.get_setting(ctx, "state") or "idle"
+        state = "running" if self.lease_id else "idle"
+        action = {"Id": "stop", "Title": "Stop build"} if self.lease_id else {"Id": "start", "Title": "Start build"}
         snapshots = []
         for item in option["Instances"]:
             if item["WidgetId"] == "meters":
@@ -55,14 +57,20 @@ class WidgetPlugin:
             else:
                 snapshots.append({"InstanceId": item["InstanceId"],
                                   "Status": {"Title": item["Settings"]["service"] + " " + state},
-                                  "Actions": [{"Id": "start", "Title": "Start build"}]})
+                                  "Actions": [action]})
         return {"Snapshots": snapshots}
 
     async def run_widget_action(self, ctx, option):
-        if option["ActionId"] != "start" or option["WidgetId"] != "status":
-            return {"Success": False}
-        await self.api.save_setting(ctx, "state", "running", False)
-        return {"Success": True}
+        if option["WidgetId"] == "status":
+            if option["ActionId"] == "start" and not self.lease_id:
+                lease = await self.api.acquire_keep_alive(ctx, AcquireKeepAliveOption(reason="Build in progress"))
+                self.lease_id = lease.lease_id
+                return {"Success": lease.success}
+            if option["ActionId"] == "stop" and self.lease_id:
+                await self.api.release_keep_alive(ctx, ReleaseKeepAliveOption(lease_id=self.lease_id))
+                self.lease_id = ""
+                return {"Success": True}
+        return {"Success": False}
 
 plugin = WidgetPlugin()
 `
@@ -156,7 +164,8 @@ plugin = WidgetPlugin()
 		if err != nil {
 			t.Fatal(err)
 		}
-		start := strings.Replace(id, "widget-card-", "widget-", 1) + "-action-start"
+		actionPrefix := strings.Replace(id, "widget-card-", "widget-", 1) + "-action-"
+		start := actionPrefix + "start"
 		if _, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
 			card, _ := automationdriver.Find(s, id)
 			_, hasDefault := automationdriver.Find(s, "toolbar-action-"+start)
@@ -183,6 +192,8 @@ plugin = WidgetPlugin()
 		if next := waitCard("Build running"); id != next {
 			t.Fatalf("card identity changed from %s to %s", id, next)
 		}
+		activate("toolbar-action-" + actionPrefix + "stop")
+		waitCard("Build idle")
 		meters := waitCard("Meter 1, Meter 2")
 		if _, err := c.MovePointerTo(ctx, meters); err != nil {
 			t.Fatal(err)
