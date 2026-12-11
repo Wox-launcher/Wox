@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"context"
+	"iter"
 	"slices"
 	"strconv"
 	"time"
@@ -21,9 +22,10 @@ import (
 )
 
 type widgetCard struct {
-	layoutCount     int
-	leftID, rightID string
-	failed          bool
+	row, rowCardCount int
+	rowLeft, rowRight float32 // Fractions of the row after excluding unavailable cards.
+	leftID, rightID   string
+	failed            bool
 	widgetmodel.Instance
 	declaration    widgetmodel.Declaration
 	pluginSettings *plugin.QueryResultAction
@@ -134,6 +136,7 @@ func (a *App) reconcileWidgetCardActionPanel() {
 }
 
 type widgetState struct {
+	layout      widgetmodel.Layout
 	dragScope   widget.DragScope
 	drag        widget.DragFeedback
 	observing   bool
@@ -174,6 +177,7 @@ func (a *App) syncHomepageWidgetRow() {
 	a.widgets.hovered = ""
 	if !visible {
 		a.widgets.cards = nil
+		a.widgets.layout = widgetmodel.Layout{}
 		a.reconcileWidgetCardActionPanel()
 		s.Observe(false, nil)
 		return
@@ -197,6 +201,7 @@ func (a *App) syncHomepageWidgetRow() {
 func (a *App) readWidgetCards(s contract.Widgets) {
 	defer a.reconcileWidgetCardActionPanel()
 	l := s.Layout()
+	a.widgets.layout = l
 	previous := a.widgets.cards
 	a.widgets.cards = nil
 	if !l.Enabled || len(l.Instances) == 0 {
@@ -205,32 +210,46 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 		return
 	}
 	catalog := s.Catalog(a.lifecycleCtx)
-	totalWidth := 0
-	for _, c := range l.Instances {
+	for index, c := range l.Instances {
 		i := slices.IndexFunc(catalog, func(d plugin.WidgetCandidate) bool { return d.PluginId == c.PluginId && d.Id == c.WidgetId })
 		if i < 0 {
 			continue
 		}
-		card := widgetCard{failed: s.Failed(c.Id), Instance: c, declaration: catalog[i].Declaration, pluginSettings: catalog[i].PluginSettingsAction, layoutCount: len(l.Instances)}
+		start, end := l.RowBounds(index)
+		row := 0
+		if start > 0 {
+			row = 1
+		}
+		card := widgetCard{failed: s.Failed(c.Id), Instance: c, declaration: catalog[i].Declaration, pluginSettings: catalog[i].PluginSettingsAction,
+			row: row, rowCardCount: end - start}
 		card.prepareCharts()
-		totalWidth += c.Width
 		if last := len(a.widgets.cards) - 1; last >= 0 {
 			card.leftID = a.widgets.cards[last].Id
 			a.widgets.cards[last].rightID = card.Id
 		}
 		a.widgets.cards = append(a.widgets.cards, card)
 	}
-	// An unavailable plugin's card occupies no space in the visible row.
-	for i := range a.widgets.cards {
-		card := &a.widgets.cards[i]
-		first := 0
-		for _, old := range previous {
-			if old.Id == card.Id && old.declaration.Template == card.declaration.Template {
-				first, _ = old.pages.Range()
-				break
-			}
+	// Unavailable plugins only release space to other cards in their own row.
+	for row := range a.widgets.rows() {
+		totalWidth := 0
+		for _, card := range row {
+			totalWidth += card.Width
 		}
-		card.pages = widgetview.Paginate(card.declaration.Template, card.Snapshot, card.Width*widgetmodel.RowColumns/max(1, totalWidth), first)
+		columns := 0
+		for i := range row {
+			card := &row[i]
+			card.rowLeft = float32(columns) / float32(max(1, totalWidth))
+			columns += card.Width
+			card.rowRight = float32(columns) / float32(max(1, totalWidth))
+			first := 0
+			for _, old := range previous {
+				if old.Id == card.Id && old.declaration.Template == card.declaration.Template {
+					first, _ = old.pages.Range()
+					break
+				}
+			}
+			card.pages = widgetview.Paginate(card.declaration.Template, card.Snapshot, card.Width*widgetmodel.RowColumns/max(1, totalWidth), first)
+		}
 	}
 	if !slices.ContainsFunc(a.widgets.cards, func(c widgetCard) bool { return c.Id == a.widgets.focused }) {
 		a.widgets.focused = ""
@@ -295,15 +314,62 @@ func (a *App) onWidgetCardPageKey(event ui.KeyEvent) bool {
 
 const widgetCardRowInset = 6
 
+// Group the available cards by their saved row even when a provider is missing.
+func (w *widgetState) rows() iter.Seq[[]widgetCard] {
+	return func(yield func([]widgetCard) bool) {
+		for cards := w.cards; len(cards) > 0; {
+			end := 1
+			for end < len(cards) && cards[end].row == cards[0].row {
+				end++
+			}
+			if !yield(cards[:end]) {
+				return
+			}
+			cards = cards[end:]
+		}
+	}
+}
+
+// grid uses saved slots for hit testing, including unavailable instances when checking row capacity.
+func (w *widgetState) grid(scale float32) view.WidgetCardGridProps {
+	gap := float32(widgetCardRowInset) * scale
+	grid := view.WidgetCardGridProps{Layout: w.layout, Drag: w.drag, Gap: gap, RowGap: gap, Cards: make(map[string]view.WidgetGridCard, len(w.cards))}
+	for _, card := range w.cards {
+		grid.Cards[card.Id] = view.WidgetGridCard{Height: view.WidgetCardHeight(card.declaration) * scale}
+	}
+	return grid
+}
+
+// The window and its widget area use the same height while rows exchange cards.
 func (a *App) widgetRowHeight() float32 {
 	if !a.showsHomepageWidgetRow() || len(a.widgets.cards) == 0 {
 		return 0
 	}
-	var height float32
-	for _, card := range a.widgets.cards {
-		height = max(height, view.WidgetCardHeight(card.declaration))
+	scale := a.appearance.densityMetrics.normalized().scale
+	if a.widgets.drag.SourceKey != "" {
+		grid := a.widgets.grid(scale)
+		return grid.Height() + 2*grid.Gap
 	}
-	return a.appearance.densityMetrics.normalized().scaled(height + 2*widgetCardRowInset)
+	height := float32(widgetCardRowInset)
+	for row := range a.widgets.rows() {
+		var rowHeight float32
+		for _, card := range row {
+			rowHeight = max(rowHeight, view.WidgetCardHeight(card.declaration))
+		}
+		height += rowHeight + widgetCardRowInset
+	}
+	return height * scale
+}
+
+// Match the horizontal center of the focused card to the card covering it in the next row.
+func (w *widgetState) verticalNeighbor(card widgetCard, delta int) string {
+	center := (card.rowLeft + card.rowRight) / 2
+	for _, c := range w.cards {
+		if c.row == card.row+delta && c.rowRight > center {
+			return c.Id
+		}
+	}
+	return ""
 }
 
 // navigateWidgetCards inserts the card strip between the first and last selectable results.
@@ -327,6 +393,11 @@ func (a *App) navigateWidgetCards(key ui.Key) bool {
 			return false
 		}
 		a.widgets.focused = cards[0].Id
+		if key == ui.KeyArrowUp {
+			for row := range a.widgets.rows() {
+				a.widgets.focused = row[0].Id
+			}
+		}
 	} else {
 		switch key {
 		case ui.KeyArrowLeft:
@@ -334,7 +405,13 @@ func (a *App) navigateWidgetCards(key ui.Key) bool {
 		case ui.KeyArrowRight:
 			a.widgets.focused = cards[(focused+1)%len(cards)].Id
 		case ui.KeyArrowUp, ui.KeyArrowDown:
-			if first >= 0 {
+			delta := 1
+			if key == ui.KeyArrowUp {
+				delta = -1
+			}
+			if id := a.widgets.verticalNeighbor(cards[focused], delta); id != "" {
+				a.widgets.focused = id
+			} else if first >= 0 {
 				target := first
 				if key == ui.KeyArrowUp {
 					target = last
@@ -370,24 +447,42 @@ func (a *App) runWidgetAction(id, action string) {
 	})
 }
 
+// Keep the saved hit targets stable while the preview slides between rows.
 func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) widget.Widget {
 	launcherTheme := snapshot.palette.componentTheme()
 	launcherTheme.Controls.DensityScale = snapshot.densityMetrics.normalized().scale
-	cards := a.widgets.cards
-	gap := launcherTheme.Controls.Scaled(widgetCardRowInset)
-	total := 0
-	for _, c := range cards {
-		total += c.Width
+	grid := a.widgets.grid(launcherTheme.Controls.DensityScale)
+	grid.Width = width - 2*grid.Gap
+	if len(a.widgets.cards) > 1 {
+		grid.Scope = &a.widgets.dragScope
 	}
-	strip := view.WidgetCardStripProps{Width: width - 2*gap, Height: height - 2*gap, Gap: gap,
-		Scope: &a.widgets.dragScope, Drag: a.widgets.drag, OnDrag: func(drag widget.DragFeedback) {
+	grid.OnDrag = func(drag widget.DragFeedback) {
+		previous := a.widgets.drag
+		if a.window != nil && (previous.TargetKey != drag.TargetKey || previous.SourceKey != drag.SourceKey || previous.DropPosition != drag.DropPosition) {
+			oldHeight := a.widgetRowHeight()
 			a.widgets.drag = drag
-			_ = a.window.Invalidate()
-		}}
-	for _, c := range cards {
-		w := (width - gap*float32(len(cards)+1)) * float32(c.Width) / float32(max(1, total))
+			if oldHeight != a.widgetRowHeight() {
+				_ = a.applyWindowBounds()
+			}
+		} else {
+			a.widgets.drag = drag
+		}
+		_ = a.window.Invalidate()
+	}
+	saved := grid.Layout
+	grid.Place = func(source, target string, after bool) {
+		err := a.widgetService().Edit(func(layout *widgetmodel.Layout) error {
+			if layout.SameCardWidths(saved) {
+				layout.Place(source, target, after)
+			}
+			return nil
+		})
+		if err != nil {
+			a.reportWidgetActionError("reorder", "ui_widget_save_failed", err)
+		}
+	}
+	for _, c := range a.widgets.cards {
 		props := a.widgetCardProps(c, launcherTheme, a.window, scale)
-		props.Width, props.Height = w, height-gap*2
 		props.Selected, props.Hovered = a.widgets.focused == c.Id, a.widgets.hovered == c.Id
 		props.HoverBackground, props.SelectedSubtitle = launcherTheme.ResultHoverColor(), launcherTheme.SelectedSubtitle
 		props.OnHover = func(inside bool) {
@@ -448,23 +543,17 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 			a.widgets.focused = c.Id
 			a.actions.openActionPanel(actionPanelPurposeWidget)
 		}
-		strip.Cards = append(strip.Cards, view.WidgetStripCard{ID: c.Id, Width: w, Child: view.WidgetCard(props), Place: func(source string, after bool) {
-			err := a.widgetService().Edit(func(layout *widgetmodel.Layout) error {
-				layout.Place(source, c.Id, after)
-				return nil
-			})
-			if err != nil {
-				a.reportWidgetActionError("reorder", "ui_widget_save_failed", err)
-			}
-		}})
+		card := grid.Cards[c.Id]
+		card.Build = func(width, height float32, columns int) widget.Widget {
+			p := props
+			p.Width, p.Height = width, height
+			first, _ := c.pages.Range()
+			p.Pages = widgetview.Paginate(c.declaration.Template, c.Snapshot, columns, first)
+			return view.WidgetCard(p)
+		}
+		grid.Cards[c.Id] = card
 	}
-	var row widget.Widget
-	if len(strip.Cards) == 1 {
-		row = strip.Cards[0].Child
-	} else {
-		row = view.WidgetCardStrip(strip)
-	}
-	return widget.Container{Width: width, Height: height, Padding: widget.UniformInsets(gap), Child: row}
+	return widget.Container{Width: width, Height: height, Padding: widget.UniformInsets(grid.Gap), Child: view.WidgetCardGrid(grid)}
 }
 
 // widgetCardProps shares the actual snapshot, artwork, charts and page geometry between windows.

@@ -68,7 +68,15 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 	t := p.Theme
 	gap := t.Scaled(4)
 	diameter := min(t.Scaled(40), page.height, page.width/3)
-	cellWidth := page.width / float32(max(1, len(page.metrics)))
+	count := max(1, len(page.metrics))
+	cellWidth := page.width / float32(count)
+	if p.Declaration.Template == widgetmodel.Gauges && count > 1 {
+		gaps := float32(count - 1)
+		// Widen the gutters only when each reading can retain 128 logical units for its text and gauge.
+		sparePerGap := (page.width - float32(count)*t.Scaled(128)) / gaps
+		gap = min(t.Scaled(56), max(t.Scaled(16), sparePerGap))
+		cellWidth = max(1, (page.width-gap*gaps)/float32(count))
+	}
 	colors := []string{"#ed5252", "#46ac63", "#4489d8", "#a168c5"}
 	var cells []widget.Widget
 	rings := widget.Stack{Width: diameter, Height: diameter}
@@ -148,7 +156,11 @@ func (page metricPage) gauge(m widgetmodel.Metric, value string, width float32) 
 		arc := widget.Stack{Width: d, Height: arcHeight, Children: []widget.StackChild{{Child: widgetDial(d, m.Fraction, t)}, {Child: widget.Align{Width: d, Height: arcHeight, Horizontal: .5, Vertical: 1, Child: widget.TextBlock{Value: value, MaxLines: 1, ShrinkWrap: true, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(11)}}}}}}
 		body = widget.Flex{Axis: widget.Vertical, CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{arc, widget.TextBlock{Value: label, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(11)}}}}
 	} else {
+		grouped := len(page.metrics) > 1
 		d := min(t.Scaled(32), page.height, width/3)
+		if grouped {
+			d = min(d, t.Scaled(24))
+		}
 		ring := component.WoxProgressIndicator(d, int(fraction*100+.5), false, color)
 		if m.Icon != "" && p.Image != nil {
 			n := d / 2
@@ -162,9 +174,10 @@ func (page metricPage) gauge(m widgetmodel.Metric, value string, width float32) 
 			lines = append(lines, cardText(value, width, t.Scaled(16), t.Text))
 		}
 		if label != "" {
-			lines = append(lines, cardText(label, width, t.Scaled(11), t.TextSecondary))
+			lines = append(lines, widget.TextBlock{Value: label, HardEllipsis: grouped, MaxLines: 1, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(11)}})
 		}
-		body = widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Children: lines}}, ring}}
+		text := widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Children: lines}}
+		body = widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{text, ring}}
 	}
 	if m.IsStale {
 		body = widget.Opacity{Value: .55, Child: body}

@@ -40,6 +40,8 @@ type Declaration struct {
 	// Title and TitleIcon are the optional list header, independent of the catalog name and icon.
 	Title     common.I18nString `json:",omitempty"`
 	TitleIcon string            `json:",omitempty"`
+	// HideShortcutBadges hides the item numbers on selection while keeping keyboard shortcuts active.
+	HideShortcutBadges bool `json:",omitempty"`
 	// PreviewMetrics are static examples for the stats and gauges catalog thumbnails.
 	PreviewMetrics []Metric `json:",omitempty"`
 }
@@ -242,6 +244,8 @@ type Instance struct {
 	UpdatedAt              time.Time `json:",omitempty"`
 }
 type Layout struct {
+	// RowBreak is the first index in the second row. Zero fills the first row first, including in older layouts.
+	RowBreak  int `json:",omitempty"`
 	Enabled   bool
 	Instances []Instance
 }

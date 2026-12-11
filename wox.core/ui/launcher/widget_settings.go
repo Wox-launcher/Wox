@@ -178,29 +178,16 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		item.Place = func(target string, after bool) {
 			id := newID()
 			edit(func(l *widgetmodel.Layout) {
-				if len(l.Instances) >= widgetmodel.MaxCards {
-					return
-				}
-				at := len(l.Instances)
-				if target != "" {
-					at = l.Index(target)
-					if at < 0 {
-						return
-					}
-					if after {
-						at++
-					}
-				}
 				values := map[string]string{}
 				for _, f := range d.SettingDefinitions {
 					values[f.Value.GetKey()] = f.Value.GetDefaultValue()
 				}
-				l.Instances = slices.Insert(l.Instances, at, widgetmodel.Instance{
+				if l.SameCardWidths(data.layout) && l.Insert(widgetmodel.Instance{
 					Id: id, PluginId: d.PluginId, WidgetId: d.Id, Settings: values,
 					Background: d.RefreshIntervalSeconds > 0,
-				})
-				l.BalanceWidths()
-				a.widgets.editing = id
+				}, target, after) {
+					a.widgets.editing = id
+				}
 			})
 		}
 		item.Activate = func() { item.Place("", false) }
@@ -233,7 +220,7 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		item.Card.Preview = true
 		item.Place = func(target string, after bool) {
 			edit(func(l *widgetmodel.Layout) {
-				if l.Place(c.Id, target, after) {
+				if l.SameCardWidths(data.layout) && l.Place(c.Id, target, after) {
 					a.widgets.editing = c.Id
 				}
 			})

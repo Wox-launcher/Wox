@@ -12,6 +12,8 @@ export interface WidgetDeclaration {
   Title?: string
   /** Optional Wox image for the list header. Omit both header fields for a compact list. */
   TitleIcon?: string
+  /** Hide item numbers on the selected card while keeping the keyboard shortcuts active. */
+  HideShortcutBadges?: boolean
   /** Static examples for the stats and gauges catalog thumbnails. Wox displays up to two. */
   PreviewMetrics?: WidgetMetric[]
   RefreshIntervalSeconds?: number
@@ -97,8 +99,9 @@ export interface WidgetSnapshot {
   CardActionIds?: string[]
   GaugeStyle?: "ring" | "dial"
   Title?: string
-  /** Instance artwork and right-aligned readings for a charts header. */
+  /** Instance artwork for a stats, gauges or charts header. */
   TitleIcon?: string
+  /** Right-aligned readings for a charts header. */
   TitleAccessory?: WidgetTextSpan[]
   Stats?: WidgetMetric[]
   Gauges?: WidgetMetric[]

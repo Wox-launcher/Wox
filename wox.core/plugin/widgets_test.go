@@ -171,6 +171,60 @@ func TestWidgetActionTranslations(t *testing.T) {
 	require.Equal(t, "reserved", aliases[1])
 }
 
+// Layouts saved with a one-row preference can already contain cards in the second row.
+func TestWidgetAutoRowsPersistence(t *testing.T) {
+	db := openProcessPolicyTestDB(t, "rows.db", &database.WoxSetting{}, &database.Oplog{})
+	store := setting.NewWoxSettingStore(db)
+	saved := widget.Layout{Enabled: true}
+	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+		saved.Instances = append(saved.Instances, widget.Instance{Id: id, Settings: map[string]string{"sensor": id}})
+	}
+	saved.BalanceWidths()
+	saved.SetWidth(4, 8)
+	require.NoError(t, store.Set("HomepageWidgetLayout", struct {
+		widget.Layout
+		MaxRows int
+	}{saved, 1}))
+	layout := setting.NewWoxSetting(store).HomepageWidgetLayout
+	service := newManager().Widgets
+	service.store = func() widgetLayoutStore { return layout }
+	require.Equal(t, saved, service.Layout())
+
+	require.Error(t, service.Edit(func(l *widget.Layout) error {
+		// The total is still 24, but neither row has twelve columns.
+		l.Instances[0].Width++
+		l.Instances[4].Width--
+		return nil
+	}))
+	require.Equal(t, saved, service.Layout())
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.Instances = append(l.Instances, widget.Instance{Id: "g"}, widget.Instance{Id: "h"})
+		l.BalanceWidths()
+		return nil
+	}))
+	full := service.Layout()
+	require.Len(t, full.Instances, 8)
+	require.Error(t, service.Edit(func(l *widget.Layout) error {
+		l.Instances = append(l.Instances, widget.Instance{Id: "ninth"})
+		l.BalanceWidths()
+		return nil
+	}))
+	require.Equal(t, full, setting.NewWoxSetting(store).HomepageWidgetLayout.Get())
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.Remove(l.Index("h"))
+		l.Place("c", "f", false)
+		return nil
+	}))
+	reopened := setting.NewWoxSetting(store).HomepageWidgetLayout.Get()
+	require.Equal(t, 3, reopened.RowBreak)
+	var ids []string
+	for _, c := range reopened.Instances {
+		ids = append(ids, c.Id)
+	}
+	require.Equal(t, []string{"a", "b", "d", "e", "c", "f", "g"}, ids)
+	require.Equal(t, "c", reopened.Instances[4].Settings["sensor"])
+}
+
 // TestWidgetsRefreshAndPersist exercises the provider through real local-only setting storage.
 func TestWidgetsRefreshAndPersist(t *testing.T) {
 	db := openProcessPolicyTestDB(t, "layout.db", &database.WoxSetting{}, &database.Oplog{})

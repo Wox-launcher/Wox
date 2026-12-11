@@ -182,7 +182,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 					size: t.Scaled(component.TailFontSize), color: t.TextSecondary,
 				})}
 			}
-			children = append(children, p.heading(title, width, "", age), content)
+			children = append(children, p.heading(title, width, s.TitleIcon, age), content)
 			value = readings
 		case widgetmodel.Charts:
 			charts := s.ChartItems()
@@ -429,7 +429,7 @@ func widgetItemAction(p WidgetCardProps, itemID, title, action string, number in
 	if p.Preview || action == "" {
 		return content
 	}
-	if p.Selected && number <= 10 {
+	if p.Selected && !p.Declaration.HideShortcutBadges && number <= 10 {
 		badge := component.WoxCompactTag(strconv.Itoa(number%10), p.Theme.Text, p.Theme)
 		content = widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: p.Theme.Scaled(2), Children: []widget.Widget{widget.Expanded{Child: content}, badge}}
 	}

@@ -237,11 +237,22 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 	if err == nil {
 		ids := map[string]bool{}
 		if len(l.Instances) > widget.MaxCards {
-			err = errors.New("widget row is full")
+			err = errors.New("widget layout is full")
+		}
+		_, first := l.RowBounds(0)
+		if (l.RowBreak != 0 && l.RowBreak != first) || len(l.Instances)-first > widget.CardsPerRow {
+			err = errors.New("invalid widget row break")
 		}
 		columns := 0
 		for n, c := range l.Instances {
 			columns += c.Width
+			if n+1 == first || n == len(l.Instances)-1 {
+				if columns != widget.RowColumns {
+					err = errors.New("widget widths in each row must add up to 12")
+					break
+				}
+				columns = 0
+			}
 			if c.Id == "" || ids[c.Id] || c.Width < widget.MinWidth || c.Width > widget.RowColumns {
 				err = errors.New("invalid widget layout")
 				break
@@ -261,9 +272,6 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 			if old.Background != c.Background || old.Snapshot != c.Snapshot || !old.UpdatedAt.Equal(c.UpdatedAt) {
 				presentationOnly = false
 			}
-		}
-		if len(l.Instances) > 0 && columns != widget.RowColumns {
-			err = errors.New("widget widths must add up to 12")
 		}
 	}
 	if err == nil {

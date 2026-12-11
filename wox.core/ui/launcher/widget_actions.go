@@ -100,11 +100,11 @@ func (c widgetCard) actionPanelEntries() []actionPanelEntry {
 	if c.rightID != "" {
 		add(widgetMoveRight, "ui_widget_right", icons.ControlArrowRight, primaryHotkey("alt+right"))
 	}
-	if (c.leftID != "" || c.rightID != "") && c.layoutCount < widget.MaxCards {
+	if (c.leftID != "" || c.rightID != "") && c.rowRight-c.rowLeft < 1 && c.rowCardCount > 1 && c.rowCardCount < widget.CardsPerRow {
 		if c.Width > widget.MinWidth {
 			add(widgetShrink, "ui_widget_shrink", icons.ControlRemove, primaryHotkey("-"))
 		}
-		if c.Width < widget.MaxWidth(c.layoutCount) {
+		if c.Width < widget.MaxWidth(c.rowCardCount) {
 			add(widgetGrow, "ui_widget_grow", icons.ControlAdd, primaryHotkey("="))
 		}
 	}

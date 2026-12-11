@@ -61,6 +61,60 @@ func TestWidgetMetricUpdateAge(t *testing.T) {
 	}
 }
 
+// Each ring ends its column, with a wider gutter when neighboring readings have room.
+func TestWidgetGaugeGrouping(t *testing.T) {
+	metrics := []widgetmodel.Metric{{Label: "Week · Gemini", Value: "52.8%"}, {Label: "5H", Value: "75.3%"}, {Label: "Week · Claude", Value: "100%"}}
+	full := 1.0
+	for i := range metrics {
+		metrics[i].Fraction = &full
+		metrics[i].Color.Value = "#00ff00"
+	}
+	p := WidgetCardProps{Declaration: widgetmodel.Declaration{Template: widgetmodel.Gauges},
+		Theme: component.ControlTheme{Text: ui.Color{R: 255, A: 255}, TextSecondary: ui.Color{R: 255, A: 255}}}
+	const height = 38
+	for _, tc := range []struct{ width, count, gap int }{{360, 3, 16}, {480, 3, 48}, {362, 2, 56}, {190, 2, 16}, {160, 1, 0}} {
+		body, _ := widgetMetrics(p, metrics[:tc.count], float32(tc.width), height)
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return body })
+		host.AttachServices(actionSearchHostServices{})
+		dl := &ui.DisplayList{}
+		host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: float32(tc.width), Height: height}, PixelSize: ui.PixelSize{Width: tc.width, Height: height}, Scale: 1})
+		require.Empty(t, host.Snapshot().Diagnostics)
+		require.Equal(t, tc.count, dl.ImageDrawCount())
+		host.Dispose()
+		renderer, err := ui.NewSoftwareRenderer(tc.width, height)
+		require.NoError(t, err)
+		require.NoError(t, renderer.Render(dl))
+		pixels := renderer.RGBA()
+		cellWidth := float32(tc.width-(tc.count-1)*tc.gap) / float32(tc.count)
+		previousRingEnd := -1
+		for i := range tc.count {
+			start, end := i*tc.width/tc.count, (i+1)*tc.width/tc.count
+			textStart, textEnd, ringStart, ringEnd := end, -1, end, -1
+			for x := start; x < end; x++ {
+				for y := range height {
+					if pixels.RGBAAt(x, y).R > 128 {
+						textStart, textEnd = min(textStart, x), max(textEnd, x)
+						break
+					}
+				}
+				if pixels.RGBAAt(x, height/2).G > 128 {
+					ringStart, ringEnd = min(ringStart, x), max(ringEnd, x)
+				}
+			}
+			require.Less(t, textStart, textEnd)
+			require.Less(t, textEnd, ringStart)
+			require.Less(t, ringStart, ringEnd)
+			// The ring SVG leaves a small transparent inset inside its layout bounds.
+			cellRight := float32(i+1)*cellWidth + float32(i*tc.gap)
+			require.InDelta(t, cellRight, ringEnd+1, 3)
+			if i > 0 {
+				require.GreaterOrEqual(t, textStart-previousRingEnd-1, tc.gap)
+			}
+			previousRingEnd = ringEnd
+		}
+	}
+}
+
 // Both surfaces use card-specific chrome, while pointer and keyboard selection follow the results.
 func TestWidgetCardThemeStates(t *testing.T) {
 	props := WidgetCardProps{Width: 180, Height: 68,
@@ -483,6 +537,32 @@ func TestWidgetHeadingCentersMeasuredTextWithIcon(t *testing.T) {
 	require.NoError(t, actual.Compare(expected))
 }
 
+func TestMetricCardTitleIcon(t *testing.T) {
+	metrics := []widgetmodel.Metric{{Label: "Disk", Value: "50%"}}
+	for _, template := range []widgetmodel.Template{widgetmodel.Stats, widgetmodel.Gauges} {
+		snapshot := &widgetmodel.Snapshot{InstanceId: "disk", Title: "Disk", TitleIcon: "relative:disk.svg"}
+		if template == widgetmodel.Stats {
+			snapshot.Stats = metrics
+		} else {
+			snapshot.Gauges = metrics
+		}
+		p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "disk", Snapshot: snapshot},
+			Declaration: widgetmodel.Declaration{Template: template, Icon: "relative:app.svg"}, Width: 180, Height: 68,
+			Pages: widgetview.Paginate(template, snapshot, 3, 0)}
+		var requested []string
+		var artwork *ui.Image
+		p.Image = func(source string, _ float32) *ui.Image {
+			requested = append(requested, source)
+			return artwork
+		}
+		WidgetCard(p)
+		require.Equal(t, []string{snapshot.TitleIcon, p.Declaration.Icon}, requested)
+		requested, artwork = nil, &ui.Image{}
+		WidgetCard(p)
+		require.Equal(t, []string{snapshot.TitleIcon}, requested)
+	}
+}
+
 // Cards in a mixed row must paint the same leading header regardless of body height or page.
 func TestWidgetCardHeaderAlignment(t *testing.T) {
 	icon, err := ui.NewImage(&image.RGBA{Pix: []byte{255, 0, 0, 255}, Stride: 4, Rect: image.Rect(0, 0, 1, 1)})
@@ -680,6 +760,26 @@ func TestWidgetChartPageBuildsVisibleCharts(t *testing.T) {
 		shown = nil
 		WidgetCard(p)
 		require.Equal(t, want, shown)
+	}
+}
+
+// Omitting the number on a selected item must leave its entire row clickable.
+func TestWidgetItemShortcutBadge(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		var action string
+		p := WidgetCardProps{Selected: true, Declaration: widgetmodel.Declaration{HideShortcutBadges: hide}, OnAction: func(id string) { action = id }}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
+			return widgetItemAction(p, "mix", "Rain", "toggle", 1, widget.Container{Width: 150, Height: 24})
+		})
+		host.AttachServices(actionSearchHostServices{})
+		dl := &ui.DisplayList{}
+		host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: 150, Height: 24}, PixelSize: ui.PixelSize{Width: 150, Height: 24}, Scale: 1})
+		require.Equal(t, !hide, dl.TextDrawCount() > 0)
+		pos := ui.Point{X: 100, Y: 12}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, "toggle", action)
+		host.Dispose()
 	}
 }
 

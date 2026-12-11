@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	"testing"
 	"time"
 
@@ -218,7 +219,7 @@ func TestWidgetManagerCapacity(t *testing.T) {
 	host.AttachServices(&chatEditorHostServices{})
 	defer host.Dispose()
 	const add widget.Key = "widget-settings-add-usage-metrics"
-	for _, count := range []int{0, 1, 2, 3, 4, 3} {
+	for _, count := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 7} {
 		if count != len(fixture.layout.Instances) {
 			action := add
 			if count < len(fixture.layout.Instances) {
@@ -228,11 +229,11 @@ func TestWidgetManagerCapacity(t *testing.T) {
 			require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEnter, Down: true}))
 		}
 		host.Frame(&ui.DisplayList{}, frame)
-		full := count == widgetmodel.MaxCards
-		want := map[string]string{"首页布局": fmt.Sprintf("已添加 %d 个，最多 4 个", count)}
+		full := count == 8
+		want := map[string]string{"首页布局": fmt.Sprintf("已添加 %d 个，最多 8 个", count)}
 		if full {
-			want["首页布局"] = "已添加 4 个，已满"
-			want["可添加的小组件"] = "移除一个后即可添加"
+			want["首页布局"] = "已添加 8 个，已满"
+			want["可添加的小组件"] = chinese["ui_widget_library_full_hint"]
 		}
 		descriptions := map[string]string{}
 		for _, n := range host.Snapshot().Tree.Nodes {
@@ -245,6 +246,239 @@ func TestWidgetManagerCapacity(t *testing.T) {
 		require.True(t, host.RequestFocus(add+"/card"))
 		require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEnter, Down: true}))
 		require.Len(t, fixture.layout.Instances, count)
+	}
+}
+
+// Adding or removing the fifth card changes the height of both the homepage and the layout preview.
+func TestWidgetAutomaticRows(t *testing.T) {
+	fixture := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true}}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	t.Cleanup(app.cancel)
+	app.uiCall = nil
+	app.visible = true
+	app.mediaIndicator.cancel = func() {}
+	frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 640}, PixelSize: ui.PixelSize{Width: 1200, Height: 960}, Scale: 1.5}
+	settings := settingsSnapshot{tab: "appearance", palette: settingsPalette()}
+	editor := widget.NewHost(func(ui.FrameInfo) widget.Widget {
+		return app.buildSettingsPage(settings, nil, frame.Size.Width, frame.Size.Height, frame.Scale)
+	})
+	home := widget.NewHost(app.buildLauncher)
+	now := time.Unix(1, 0)
+	for _, host := range []*widget.Host{editor, home} {
+		host.SetAnimationClock(func() time.Time { return now })
+		host.AttachServices(&chatEditorHostServices{})
+		t.Cleanup(host.Dispose)
+	}
+	activate := func(host *widget.Host, key widget.Key) {
+		t.Helper()
+		host.Frame(&ui.DisplayList{}, frame)
+		require.True(t, host.RequestFocus(key), key)
+		require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEnter, Down: true}))
+	}
+	activate(editor, "widget-settings-manage")
+	const add = "widget-settings-add-usage-metrics"
+	for range 4 {
+		activate(editor, add)
+	}
+	heights := func() (float32, float32) {
+		t.Helper()
+		app.readWidgetCards(fixture)
+		editor.Frame(&ui.DisplayList{}, frame)
+		preview, ok := editor.BoundsForKey("widget-layout-preview")
+		require.True(t, ok)
+		return app.widgetRowHeight(), preview.Height
+	}
+	oneRowHeight, oneRowPreview := heights()
+	activate(editor, add)
+	twoRowHeight, twoRowPreview := heights()
+	require.Greater(t, twoRowHeight, oneRowHeight)
+	require.Greater(t, twoRowPreview, oneRowPreview)
+	for range 3 {
+		activate(editor, add)
+	}
+	editor.Frame(&ui.DisplayList{}, frame)
+	require.False(t, editor.RequestFocus(add))
+	ids := fixture.layout.Instances
+	require.Len(t, ids, 8)
+	first, fifth := ids[0].Id, ids[4].Id
+	app.readWidgetCards(fixture)
+	home.Frame(&ui.DisplayList{}, frame)
+	for _, tc := range []struct {
+		host   *widget.Host
+		prefix string
+	}{{home, "widget-card-"}, {editor, "preview-widget-card-"}} {
+		firstBounds, ok := tc.host.BoundsForKey(widget.Key(tc.prefix + first))
+		require.True(t, ok)
+		fifthBounds, ok := tc.host.BoundsForKey(widget.Key(tc.prefix + fifth))
+		require.True(t, ok)
+		require.Greater(t, fifthBounds.Y, firstBounds.Y+firstBounds.Height)
+		require.InDelta(t, firstBounds.X, fifthBounds.X, .01)
+		require.InDelta(t, firstBounds.Width, fifthBounds.Width, .01)
+	}
+	app.widgets.focused = first
+	require.True(t, app.navigateWidgetCards(ui.KeyArrowDown))
+	require.Equal(t, fifth, app.widgets.focused)
+
+	// Move the fifth card to the start in Settings, then put it back using the homepage.
+	drop := func(host *widget.Host, prefix, target string, after bool) {
+		t.Helper()
+		host.Frame(&ui.DisplayList{}, frame)
+		now = now.Add(time.Second)
+		host.Frame(&ui.DisplayList{}, frame)
+		src, ok := host.BoundsForKey(widget.Key(prefix + fifth))
+		require.True(t, ok)
+		dest, ok := host.BoundsForKey(widget.Key(prefix + target))
+		require.True(t, ok)
+		x := dest.X + 4
+		if after {
+			x = dest.X + dest.Width - 4
+		}
+		at := ui.Point{X: x, Y: dest.Y + dest.Height/2}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: ui.Point{X: src.X + 10, Y: src.Y + 12}})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Button: ui.PointerButtonPrimary, Position: at})
+		host.Frame(&ui.DisplayList{}, frame)
+		if host == home {
+			require.Equal(t, fifth, app.widgets.drag.SourceKey)
+			require.Equal(t, widget.Key("widget-drop/"+target), app.widgets.drag.TargetKey)
+		}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: at})
+	}
+	drop(editor, "preview-widget-card-", first, false)
+	require.Equal(t, 0, fixture.layout.Index(fifth))
+	app.readWidgetCards(fixture)
+	drop(home, "widget-card-", fixture.layout.Instances[4].Id, true)
+	require.Equal(t, 4, fixture.layout.Index(fifth))
+	for range 4 {
+		app.widgets.editing = fixture.layout.Instances[len(fixture.layout.Instances)-1].Id
+		activate(editor, "widget-settings-remove")
+	}
+	homeHeight, previewHeight := heights()
+	require.Len(t, app.widgets.cards, 4)
+	require.Equal(t, oneRowHeight, homeHeight)
+	require.Equal(t, oneRowPreview, previewHeight)
+}
+
+// Compare live card bounds before, during and after a cross-row drag on both surfaces.
+func TestWidgetCrossRowDragPreview(t *testing.T) {
+	for _, settings := range []bool{false, true} {
+		for _, full := range []bool{false, true} {
+			t.Run(fmt.Sprintf("settings=%t/full=%t", settings, full), func(t *testing.T) {
+				fixture := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true}}
+				ids := "abcdefg"
+				if full {
+					ids += "h"
+				}
+				for _, id := range ids {
+					fixture.layout.Instances = append(fixture.layout.Instances, widgetmodel.Instance{Id: string(id), PluginId: "usage", WidgetId: "metrics"})
+				}
+				fixture.layout.BalanceWidths()
+				app := New(false, widgetPreviewTestServices{widgets: fixture})
+				t.Cleanup(app.cancel)
+				app.visible = true
+				app.uiCall = nil
+				app.mediaIndicator.cancel = func() {}
+				app.readWidgetCards(fixture)
+				build, prefix := app.buildLauncher, "widget-card-"
+				if settings {
+					prefix = "preview-" + prefix
+					build = func(f ui.FrameInfo) widget.Widget {
+						return app.widgetManagerPage(settingsSnapshot{palette: settingsPalette()}, f.Size.Width, f.Size.Height, f.Scale)
+					}
+				}
+				host := widget.NewHost(build)
+				host.AttachServices(&chatEditorHostServices{})
+				t.Cleanup(host.Dispose)
+				now := time.Unix(1, 0)
+				host.SetAnimationClock(func() time.Time { return now })
+				frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 640}, PixelSize: ui.PixelSize{Width: 1200, Height: 960}, Scale: 1.5}
+				advance := func(dt time.Duration) { now = now.Add(dt); host.Frame(&ui.DisplayList{}, frame) }
+				bounds := func(id string) ui.Rect {
+					t.Helper()
+					b, ok := host.BoundsForKey(widget.Key(prefix + id))
+					require.True(t, ok, id)
+					return b
+				}
+				pointer := func(kind ui.PointerEventKind, at ui.Point) {
+					host.Pointer(ui.PointerEvent{Kind: kind, Button: ui.PointerButtonPrimary, Position: at})
+				}
+				advance(0)
+				src, dest, next := bounds("b"), bounds("e"), bounds("f")
+				press := ui.Point{X: src.X + 12, Y: src.Y + 12}
+				gap := ui.Point{X: dest.X + 10, Y: (src.Y + src.Height + dest.Y) / 2}
+				at := ui.Point{X: dest.X + dest.Width*.8, Y: dest.Y + dest.Height/2}
+				// Sample the far edge away from the lifted card to catch a whole-preview hover outline.
+				edgePixel := func() color.RGBA {
+					edge := bounds("d")
+					list := &ui.DisplayList{}
+					host.Frame(list, frame)
+					list.TransformScene(frame.Scale, ui.Point{})
+					renderer, err := ui.NewSoftwareRenderer(frame.PixelSize.Width, frame.PixelSize.Height)
+					require.NoError(t, err)
+					require.NoError(t, renderer.Render(list))
+					return renderer.RGBA().RGBAAt(int((edge.X+edge.Width-1)*frame.Scale), int((edge.Y+edge.Height/2)*frame.Scale))
+				}
+				var idleEdge color.RGBA
+				if settings {
+					idleEdge = edgePixel()
+				}
+				pointer(ui.PointerDown, press)
+				pointer(ui.PointerMove, gap)
+				advance(0)
+				if settings {
+					require.Equal(t, idleEdge, edgePixel())
+				}
+				pointer(ui.PointerUp, gap)
+				require.Len(t, fixture.layout.Instances, len(ids))
+				require.Equal(t, 1, fixture.layout.Index("b"))
+				advance(0)
+				pointer(ui.PointerDown, press)
+				pointer(ui.PointerMove, at)
+				advance(0)
+				advance(80 * time.Millisecond)
+				if full {
+					require.Less(t, bounds("e").Y, dest.Y)
+					require.Greater(t, bounds("e").Y, src.Y)
+				} else {
+					require.Greater(t, bounds("f").X, next.X)
+					require.Less(t, bounds("e").Width, dest.Width)
+				}
+				advance(time.Second)
+				if full {
+					require.Equal(t, src, bounds("e"))
+					require.Equal(t, dest, bounds("b"))
+				} else {
+					require.Equal(t, dest.Y, bounds("b").Y)
+					require.Less(t, bounds("e").X, bounds("b").X)
+					require.Less(t, bounds("b").X, bounds("f").X)
+					// Crossing the midpoint of the same saved target changes the insertion side.
+					at.X = dest.X + dest.Width*.2
+					pointer(ui.PointerMove, at)
+					advance(0)
+					advance(time.Second)
+					require.Less(t, bounds("b").X, bounds("e").X)
+				}
+				require.Zero(t, fixture.layout.RowBreak)
+				require.Equal(t, 1, fixture.layout.Index("b"))
+				preview := map[string]ui.Rect{}
+				for _, id := range ids {
+					preview[string(id)] = bounds(string(id))
+				}
+				pointer(ui.PointerUp, at)
+				app.readWidgetCards(fixture)
+				advance(0)
+				advance(time.Second)
+				for id, want := range preview {
+					require.Equal(t, want, bounds(id), id)
+				}
+				if full {
+					require.Equal(t, 1, fixture.layout.Index("e"))
+					require.Equal(t, 4, fixture.layout.Index("b"))
+				} else {
+					require.Equal(t, 3, fixture.layout.RowBreak)
+					require.Equal(t, 3, fixture.layout.Index("b"))
+				}
+			})
+		}
 	}
 }
 
@@ -318,11 +552,13 @@ func TestWidgetPagesFollowInstance(t *testing.T) {
 	require.Equal(t, "east", app.widgets.cards[1].Id)
 	require.Equal(t, 1, app.widgets.cards[1].pages.Index)
 	require.Equal(t, "west", app.widgets.focused)
+	// The west card keeps its seventh item visible when its page size drops from three to two.
+	require.Equal(t, 3, app.widgets.cards[0].pages.Index)
 	f.layout.Instances[1].Snapshot = &widgetmodel.Snapshot{Gauges: make([]widgetmodel.Metric, 2)}
 	app.readWidgetCards(f)
 	require.Zero(t, app.widgets.cards[1].pages.Index)
 	require.Equal(t, 1, app.widgets.cards[1].pages.Count())
-	require.Equal(t, 2, app.widgets.cards[0].pages.Index)
+	require.Equal(t, 3, app.widgets.cards[0].pages.Index)
 }
 
 func TestWidgetCardsWrapBetweenSelectableRows(t *testing.T) {
@@ -448,7 +684,7 @@ func TestWidgetCardPanelKeepsInstanceAndActionIdentity(t *testing.T) {
 		Name: "打开媒体播放器设置", SearchAliases: []string{"Open Media Player settings"},
 		Icon: icons.Get(icons.ActionSettings), TailIcon: icons.Get(icons.PluginMediaPlayer), IsSystemAction: true,
 	}
-	card := widgetCard{layoutCount: 1, pluginSettings: settingsAction, Instance: widgetmodel.Instance{Id: "player", Width: 12, Snapshot: &widgetmodel.Snapshot{
+	card := widgetCard{rowCardCount: 1, pluginSettings: settingsAction, Instance: widgetmodel.Instance{Id: "player", Width: 12, Snapshot: &widgetmodel.Snapshot{
 		Actions: []widgetmodel.Action{{Id: "play", Title: "Play"}, {Id: "refresh", Title: "Reload media library"}},
 	}}}
 	app.widgets.cards = []widgetCard{card}
@@ -483,7 +719,7 @@ func TestWidgetActionFilterInChinese(t *testing.T) {
 	require.NoError(t, err)
 	app := bindTestApp(&App{isPrimary: true, visible: true, show: showAppParams{StartPage: setting.StartPageHomepage},
 		language: languageCatalog{translations: chinese}})
-	card := widgetCard{Instance: widgetmodel.Instance{Id: "load", Width: 6}, layoutCount: 2, rightID: "next"}
+	card := widgetCard{Instance: widgetmodel.Instance{Id: "load", Width: 6}, rowCardCount: 2, rightID: "next"}
 	app.widgets.cards, app.widgets.focused = []widgetCard{card}, card.Id
 	app.actions.toggleActionPanel()
 	require.Equal(t, actionPanelPurposeWidget, app.actions.actionPanelPurpose)
@@ -540,7 +776,7 @@ func TestWidgetCardAvailableLayoutActions(t *testing.T) {
 		{3, 6, "", "b", []widgetCommand{widgetMoveRight, widgetShrink}},
 		{4, 3, "a", "b", []widgetCommand{widgetMoveLeft, widgetMoveRight}},
 	} {
-		card := widgetCard{Instance: widgetmodel.Instance{Id: "card", Width: tc.width}, leftID: tc.left, rightID: tc.right, layoutCount: tc.count, pluginSettings: &plugin.QueryResultAction{IsSystemAction: true}}
+		card := widgetCard{Instance: widgetmodel.Instance{Id: "card", Width: tc.width}, leftID: tc.left, rightID: tc.right, rowCardCount: tc.count, pluginSettings: &plugin.QueryResultAction{IsSystemAction: true}}
 		var commands []widgetCommand
 		for _, entry := range card.actionPanelEntries() {
 			require.True(t, entry.IsSystemAction)

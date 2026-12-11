@@ -17,11 +17,12 @@ func Paginate(kind widget.Template, s *widget.Snapshot, width, firstItem int) Pa
 		return p
 	}
 	switch kind {
-	case widget.Gauges:
-		p.items = len(s.Gauges)
-		p.Size = min(4, max(1, width/2))
-	case widget.Stats:
+	case widget.Stats, widget.Gauges:
 		p.items = len(s.Stats)
+		if kind == widget.Gauges {
+			p.items = len(s.Gauges)
+		}
+		// Reserve half a row for two labeled readings so adjacent values stay visually distinct.
 		switch {
 		case width >= 12:
 			p.Size = 4

@@ -41,6 +41,7 @@ type DragRegion struct {
 type DragFeedback struct {
 	SourceKey     string
 	TargetKey     Key
+	DropPosition  DropPosition
 	Position      ui.Point
 	PreviewBounds ui.Rect
 	Preview       *ui.PaintSnapshot
@@ -67,7 +68,7 @@ type regionDrag struct {
 func (w DragRegion) layout(ctx context, available constraints) *node {
 	region := &node{key: w.Key, kind: "drag-region", dragRegion: &w}
 	child := PaintOverlay{Child: w.Child, Paint: func(list *ui.DisplayList, b ui.Rect) {
-		if ctx.elements == nil || region.id == 0 {
+		if w.Indicator.A == 0 || ctx.elements == nil || region.id == 0 {
 			return
 		}
 		d := ctx.elements.host.regionDrag
@@ -249,7 +250,7 @@ func (h *Host) updateDragFeedback(source, hit, target *node, pos DropPosition, n
 	if d.feedback != nil && (!tick || changed) {
 		b := d.preview.Bounds()
 		b.X, b.Y = d.pointer.X-d.grab.X, d.pointer.Y-d.grab.Y
-		d.feedback(DragFeedback{SourceKey: source.dragRegion.SourceKey, TargetKey: key, Position: d.pointer, PreviewBounds: b, Preview: d.preview})
+		d.feedback(DragFeedback{SourceKey: source.dragRegion.SourceKey, TargetKey: key, DropPosition: pos, Position: d.pointer, PreviewBounds: b, Preview: d.preview})
 	}
 	hover := target != nil && pos == DropInside && target.dragRegion.OnHoverInside != nil && !d.hoverSent
 	scroll := false

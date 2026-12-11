@@ -2,6 +2,7 @@ package view
 
 import (
 	"strings"
+
 	"wox/common/icons"
 	widgetmodel "wox/common/widget"
 	"wox/ui/launcher/component"
@@ -84,7 +85,10 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		s.drag = drag
 		ctx.Invalidate()
 	}
-	layout := []widget.Widget{section(p.Layout, p.LayoutSummary, widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: tools}), s.previewRow(ctx, p, w, onDrag)}
+	layout := []widget.Widget{
+		section(p.Layout, p.LayoutSummary, widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: tools}),
+		s.previewLayout(ctx, p, w, onDrag),
+	}
 	updateSearch := func(query string) { ctx.SetState(func() { s.libraryQuery = query }) }
 	search := component.WoxSearchField(component.SearchFieldProps{
 		ID: "widget-library-search", Label: p.SearchLabel, Value: s.libraryQuery, Width: min(max(0, w-settingRowHorizontalInset), t.Scaled(component.SettingsChoiceControlWidth)),

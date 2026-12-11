@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"time"
 
 	"wox/common/icons"
 	widgetmodel "wox/common/widget"
@@ -59,7 +58,7 @@ func (*widgetLayoutEditor) Dispose() {}
 func (p WidgetManagerProps) dragEntry(id string) (WidgetManagerEntry, bool) {
 	for _, list := range [][]WidgetManagerEntry{p.Pinned, p.Available} {
 		for _, entry := range list {
-			if entry.ID == id {
+			if entry.ID == id || id != "" && entry.InstanceID == id {
 				return entry, true
 			}
 		}
@@ -127,60 +126,62 @@ func widgetDragHint(t component.ControlTheme, width, height float32, label, glyp
 	}
 }
 
-// previewRow adds resizing and library insertion to the launcher's reorderable strip.
-func (s *widgetLayoutEditor) previewRow(ctx widget.StateContext, p WidgetManagerProps, width float32, onDrag func(widget.DragFeedback)) widget.Widget {
-	t, count := p.Theme, len(p.Pinned)
-	height, gap := t.Scaled(WidgetCardHeight(widgetmodel.Declaration{})), t.Scaled(12)
-	for _, item := range p.Pinned {
-		height = max(height, t.Scaled(WidgetCardHeight(item.Card.Declaration)))
-	}
-	unit := max(1, (width-float32(max(0, count-1))*gap)/widgetmodel.RowColumns)
-	stack := widget.Stack{Width: width, Height: height}
-	if count > 0 {
-		// Paint the same preview theme beneath translucent cards.
-		theme := p.PreviewTheme
-		radius := t.Scaled(8)
-		stack.Children = append(stack.Children, widget.StackChild{Child: widget.Container{
-			Width: width, Height: height, Radius: radius, Color: theme.Background, Surface: theme.Surfaces.Get("App"),
-			Child: widget.Container{Width: width, Height: height, Radius: radius, Color: theme.AppContentBackground},
-		}})
-	}
-	strip := WidgetCardStripProps{Width: width, Height: height, Gap: gap, Scope: &s.scope, Drag: s.drag, OnDrag: onDrag,
-		AcceptLibrary: count < widgetmodel.MaxCards, LibraryIndicator: t.Focus}
+// Keep the gap between rows inside the preview so dropping there never removes a card.
+func (s *widgetLayoutEditor) previewLayout(ctx widget.StateContext, p WidgetManagerProps, width float32, onDrag func(widget.DragFeedback)) widget.Widget {
+	t := p.Theme
+	gap := t.Scaled(12)
 	row := p.Row
 	if s.resize != nil {
 		row = s.resize.preview
 	}
-	position := 0
-	for i, item := range p.Pinned {
-		columns := row.Instances[i].Width
-		position += columns
-		slotWidth := float32(columns) * unit
-		size := widget.AnimatedFloat{Key: widget.Key(item.ID + "-width"), Target: slotWidth, Duration: 135 * time.Millisecond, Curve: widget.AnimationEaseInOutCubic, Builder: func(w float32) widget.Widget {
-			return s.previewSlot(ctx, p, item, i == p.Selected, columns, w, height)
-		}}
-		slot := WidgetStripCard{ID: item.ID, Width: slotWidth, Child: size, Place: func(source string, after bool) {
+	grid := WidgetCardGridProps{Width: width, Gap: gap, RowGap: t.Scaled(8), Layout: row, Scope: &s.scope, Drag: s.drag, OnDrag: onDrag,
+		Cards: make(map[string]WidgetGridCard, len(p.Pinned)+1), AcceptLibrary: len(p.Pinned) < widgetmodel.MaxCards,
+		Place: func(source, target string, after bool) {
 			if entry, ok := p.dragEntry(source); ok && entry.Place != nil {
-				entry.Place(item.InstanceID, after)
+				entry.Place(target, after)
 			}
+		}, RowBackground: func(width, height float32) widget.Widget {
+			theme, radius := p.PreviewTheme, t.Scaled(8)
+			return widget.Container{Width: width, Height: height, Radius: radius, Color: theme.Background, Surface: theme.Surfaces.Get("App"),
+				Child: widget.Container{Width: width, Height: height, Radius: radius, Color: theme.AppContentBackground}}
+		}, Divider: func(index int, height float32) widget.Widget {
+			start, end := row.RowBounds(index)
+			count := end - start
+			if count == widgetmodel.CardsPerRow {
+				return widget.Container{Width: gap, Height: height}
+			}
+			position := 0
+			for _, c := range row.Instances[start : index+1] {
+				position += c.Width
+			}
+			unit := max(1, (width-float32(count-1)*gap)/widgetmodel.RowColumns)
+			return s.divider(ctx, p, index, position, unit, gap, height)
 		}}
-		if i+1 < count && count < widgetmodel.MaxCards {
-			slot.DividerAfter = s.divider(ctx, p, i, position, unit, gap, height)
-		}
-		strip.Cards = append(strip.Cards, slot)
+	for index, item := range p.Pinned {
+		grid.Cards[item.InstanceID] = WidgetGridCard{Height: t.Scaled(WidgetCardHeight(item.Card.Declaration)), Build: func(width, height float32, columns int) widget.Widget {
+			return s.previewSlot(ctx, p, item, index == p.Selected, columns, width, height)
+		}}
 	}
-	if count > 0 {
-		stack.Children = append(stack.Children, widget.StackChild{Child: WidgetCardStrip(strip)})
+	if s.drag.SourceKey != "" {
+		if item, ok := p.dragEntry(s.drag.SourceKey); ok && item.InstanceID == "" {
+			grid.Cards[item.ID] = WidgetGridCard{Height: t.Scaled(WidgetCardHeight(item.Card.Declaration))}
+		}
+	}
+	var content widget.Widget
+	if len(p.Pinned) > 0 {
+		content = WidgetCardGrid(grid)
 	} else {
-		stack.Children = append(stack.Children, widget.StackChild{Child: widget.Container{Width: width, Height: height, Radius: t.Scaled(8), Color: t.InputBackground, BorderColor: t.Border, BorderWidth: 1,
+		height := t.Scaled(WidgetCardHeight(widgetmodel.Declaration{}))
+		content = widget.Container{Width: width, Height: height, Radius: t.Scaled(8), Color: t.InputBackground, BorderColor: t.Border, BorderWidth: 1,
 			Child: widget.Align{Width: width, Height: height, Horizontal: .5, Vertical: .5, Child: widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(6), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
-				component.IconGlyph(icons.ControlAdd, t.Scaled(18), t.TextSecondary), widget.Text{Value: p.Empty, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}}}}}}})
+				component.IconGlyph(icons.ControlAdd, t.Scaled(18), t.TextSecondary), widget.Text{Value: p.Empty, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}}}}}}
 	}
 	return widget.Semantics{Key: widgetPreviewRow, AutomationID: widgetPreviewRow, Role: ui.AccessibilityRoleGroup, Label: p.Layout,
-		Child: widget.DragRegion{Key: widgetPreviewRow, Scope: &s.scope, Indicator: t.Focus, Child: stack, Positions: func(kind string) []widget.DropPosition {
-			if kind == string(widgetLibrarySource) && count < widgetmodel.MaxCards {
+		Child: widget.DragRegion{Key: widgetPreviewRow, Scope: &s.scope, Child: content, Positions: func(kind string) []widget.DropPosition {
+			if kind == string(widgetLibrarySource) && len(p.Pinned) == 0 {
 				return []widget.DropPosition{widget.DropInside}
 			}
+			// An unaccepted preview gap still stops hit testing before the outer removal target.
 			return nil
 		}, OnDrop: func(id string, _ widget.DropPosition) {
 			if item, ok := p.dragEntry(id); ok && item.Place != nil {
@@ -285,8 +286,10 @@ func (s *widgetLayoutEditor) divider(ctx widget.StateContext, p WidgetManagerPro
 	key := widget.Key(id)
 	grip := widget.Gesture{ID: id, Cursor: ui.PointerCursorResizeHorizontal, OnPointer: drag, Child: widget.Align{Width: width, Height: height, Horizontal: .5, Vertical: .5,
 		Child: widget.Container{Width: t.Scaled(4), Height: t.Scaled(28), Radius: t.Scaled(2), Color: color}}}
-	canDecrease := position > (index+1)*widgetmodel.MinWidth
-	canIncrease := position < widgetmodel.RowColumns-(len(p.Pinned)-1-index)*widgetmodel.MinWidth
+	start, end := p.Row.RowBounds(index)
+	preceding, following := index-start+1, end-index-1
+	canDecrease := position > preceding*widgetmodel.MinWidth
+	canIncrease := position < widgetmodel.RowColumns-following*widgetmodel.MinWidth
 	step := func(delta int) {
 		if (delta < 0 && canDecrease) || (delta > 0 && canIncrease) {
 			p.OnResize(index, delta)

@@ -1,8 +1,8 @@
 # Widgets
 
-A plugin can publish several widget definitions. Users can add widget instances to their homepage from **Settings → UI → Widgets → Manage widgets**. Wox stores the row, instance settings, background permissions and last successful snapshots on the current device. The row has twelve columns and holds up to four cards.
+A plugin can publish several widget definitions. Users can add widget instances to their homepage from **Settings → UI → Widgets → Manage widgets**. Wox stores the layout, instance settings, background permissions and last successful snapshots on the current device. Each row has twelve columns and holds up to four cards. Adding a fifth card starts a second row automatically. Both rows retain their membership after a drag. The homepage holds up to eight cards.
 
-The Settings editor previews pinned instances using their actual snapshots and refresh intervals. Drag a library item into the preview to add it, drag a pinned card beside another to reorder it, or drop it outside the row within the editor to remove it. Drag a divider to resize cards in whole columns. When the adjacent card is at its minimum width, the nearest card on that side with spare columns supplies the space. Reordering, resizing and paging reuse the existing snapshots. In the launcher and Settings preview, a wheel notch or touchpad swipe turns one page while preserving the current selection. To turn another page in the same direction, swipe again or briefly pause before continuing.
+The Settings editor previews pinned instances using their actual snapshots and refresh intervals. Drag a library item into the preview to add it, drag a pinned card to reorder it, or drop it outside the layout within the editor to remove it. When a card crosses into a row with space, the other cards slide aside to preview the insertion. Pointing at a card in a full row previews an exchange with that card. Release to keep the previewed layout or press Escape to cancel. Drag a divider to resize cards in whole columns. When the adjacent card is at its minimum width, the nearest card on that side with spare columns supplies the space. Reordering, resizing and paging reuse the existing snapshots. In the launcher and Settings preview, a wheel notch or touchpad swipe turns one page while preserving the current selection. To turn another page in the same direction, swipe again or briefly pause before continuing.
 
 The launcher uses the active theme for card colors. The Settings layout preview uses the bundled Wox Glass theme. In a schema v2 theme, `WidgetBackgroundColor` defaults to `ActionContainerBackgroundColor`, and `WidgetBorderColor` defaults to `PreviewSplitLineColor` at 40% of its opacity. Set either field to `"transparent"` for a clear fill or border. Hover and selection use the result list colors.
 
@@ -72,7 +72,7 @@ The declared template determines the snapshot field. `Title` overrides the card 
 | `timer` | `Timer` | `{"ElapsedMs":3000,"DurationMs":60000,"Countdown":true,"Running":false}` |
 | `media` | `Media` | `{"Title":"Track","Subtitle":"Artist","Position":{"ElapsedMs":3000,"DurationMs":90000},"PlayPauseActionId":"toggle"}` |
 
-Stats and gauges accept multiple metrics. A fraction ranges from zero to one. Gauges support `ring` (default) and `dial`. Charts accept the WoxView `line-chart`, `bar-chart`, `scatter-chart` and `pie-chart` data props and chart options. Set `props.style.color` to a WoxView color to choose the series color. When a line chart enables `fill`, its gradient inherits the line color unless `fillColor` is supplied. A positive pie `innerRadius` produces a donut. Wox owns card sizing, text, focus and spacing.
+Stats and gauges accept multiple metrics. Set snapshot `TitleIcon` to a Wox image string to show the instance’s icon next to its title. The header falls back to the declaration icon if the instance image is unavailable. A fraction ranges from zero to one. Gauges support `ring` (default) and `dial`. Charts accept the WoxView `line-chart`, `bar-chart`, `scatter-chart` and `pie-chart` data props and chart options. Set `props.style.color` to a WoxView color to choose the series color. When a line chart enables `fill`, its gradient inherits the line color unless `fillColor` is supplied. A positive pie `innerRadius` produces a donut. Wox owns card sizing, text, focus and spacing.
 
 For stats and gauges, set `UpdatedAtMs` to the time the source data last changed or refreshed, in Unix milliseconds. Wox shows its relative age in the header and updates the label between plugin refreshes. Omit it when the source timestamp is unknown.
 
@@ -158,8 +158,7 @@ For charts that each need a full page at every card width, send `ChartPages` in 
 | Template | ¼ | ⅓ | ½ | ⅔ | ¾ | Full |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Charts and list tiles | 1 | 1 | 2 | 2 | 3 | 4 |
-| Gauges | 1 | 2 | 3 | 4 | 4 | 4 |
-| Stats | 1 | 1 | 2 | 3 | 3 | 4 |
+| Stats and gauges | 1 | 1 | 2 | 3 | 3 | 4 |
 | List rows | 3 | 3 | 6 | 6 | 9 | 9 |
 
 List snapshots default to rows, with three rows per column. Set `"ListLayout": "tiles"` on the snapshot for side-by-side items. For chart collections, each entry in `Charts` is a complete chart. A nonempty `Charts` takes precedence over the single `Chart` field. Status, timer and media each show one view.
@@ -194,4 +193,6 @@ Register action descriptors in `Actions`. For `Stats`, `Gauges`, `Items` and cha
 
 Use `CardActionIds` to explicitly order the card's own commands separately from item and media commands. An empty array declares no card-specific commands. With an explicit card action, clicking the card body runs its primary action. Legacy cards retain click-to-select and double-click-to-run. A custom empty state with a primary action also supports single-click activation.
 
-With a card selected, ⌘/Ctrl plus a digit runs the visible item at that position. For a position across the whole row use ⌥⌘ plus the digit on macOS or Ctrl+Shift plus the digit on Windows and Linux. Zero addresses position ten. A selected media card uses Space or ⌘/Ctrl+P for play/pause, and Alt/Option+← or → for previous/next.
+With a card selected, ⌘/Ctrl plus a digit runs the visible item at that position. For a position across all visible cards use ⌥⌘ plus the digit on macOS or Ctrl+Shift plus the digit on Windows and Linux. Zero addresses position ten. A selected media card uses Space or ⌘/Ctrl+P for play/pause, and Alt/Option+← or → for previous/next.
+
+Set `HideShortcutBadges` to `true` in a widget declaration to hide the item numbers on the selected card. Its keyboard shortcuts still work.
