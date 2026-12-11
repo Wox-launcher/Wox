@@ -260,3 +260,36 @@ func TestHolidayDecorationElapsedContinuesWhileHidden(t *testing.T) {
 		t.Fatalf("expected close to reset started timestamp, got %v", s.started)
 	}
 }
+
+type holidayFrameRecorder struct{ frame decoration.Frame }
+
+func (r *holidayFrameRecorder) Draw(_ *ui.DisplayList, frame decoration.Frame) decoration.FrameResult {
+	r.frame = frame
+	return decoration.FrameResult{}
+}
+
+// Repositioning the accessory can pause its clock, but only opening the launcher can arm a fall.
+func TestHolidayDecorationVisibleFrameClock(t *testing.T) {
+	recorder := &holidayFrameRecorder{}
+	app := bindTestApp(&App{})
+	s := &app.decoration
+	s.window, s.effect, s.active = &ui.ManagedWindow{}, recorder, true
+	s.started, s.ownerHeight = time.Now().Add(-24*time.Hour), 240
+	app.setLauncherVisible(true)
+	draw := func() { s.draw(&ui.DisplayList{}, ui.FrameInfo{}) }
+	draw()
+	if !recorder.frame.JustOpened || recorder.frame.VisibleDelta != 0 || recorder.frame.Elapsed < 24*time.Hour || recorder.frame.LauncherHeight != 240 {
+		t.Fatalf("incorrect first visible frame: %+v", recorder.frame)
+	}
+	app.setLauncherVisible(true)
+	draw()
+	if recorder.frame.JustOpened {
+		t.Fatal("a repeated show while visible rearmed the decoration")
+	}
+	s.hide()
+	s.active = true
+	draw()
+	if recorder.frame.JustOpened || recorder.frame.VisibleDelta != 0 {
+		t.Fatal("restoring decoration placement must resume with no elapsed animation time")
+	}
+}

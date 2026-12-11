@@ -40,6 +40,8 @@ type snowfall struct {
 	sprites *ui.Image
 	bank    *ui.Image
 	icicles *ui.Image
+	tip     *iceTip
+	fall    icicleFall
 	bankKey winterBankKey
 }
 
@@ -151,7 +153,7 @@ func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) FrameResult {
 	key := winterBankKey{width: width, scale: frame.Scale, density: frame.Density, radius: frame.CornerRadius}
 	if s.bank == nil || key != s.bankKey {
 		s.bank = winterSnowBank(key)
-		s.icicles = winterIcicles(key)
+		s.icicles, s.tip = winterIcicles(key)
 		s.bankKey = key
 	}
 	if s.bank != nil {
@@ -170,6 +172,7 @@ func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) FrameResult {
 		}
 		if edgeHeight > 0 {
 			result.Edge = LauncherEdge{Image: s.icicles, Size: ui.Size{Width: width, Height: edgeHeight}}
+			result.Edge.Detail = s.icicleDetail(frame, edgeHeight/fullHeight)
 		}
 	}
 	return result

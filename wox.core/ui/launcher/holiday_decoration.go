@@ -21,10 +21,11 @@ type holidayDecorationWindow struct {
 	bounds                   ui.Rect
 	display                  screen.Display
 	active, placementPending bool
+	opening                  bool
 	followsParent            bool
 	nativeAccessory          bool
 	ownerHeight              float32
-	started                  time.Time
+	started, lastFrame       time.Time
 	density, radius          float32
 	definition               *decoration.Definition
 	effect                   decoration.Effect
@@ -218,6 +219,7 @@ func (a *App) placeHolidayDecoration() error {
 		s.nativeAccessory = err == nil
 	}
 	if s.nativeAccessory {
+		s.ownerHeight = owner.Height
 		if !s.active {
 			s.active = true
 			if s.started.IsZero() {
@@ -310,6 +312,7 @@ func (s *holidayDecorationWindow) hide() {
 	// Keep s.started across hide/show cycles so snow continues accumulating while
 	// hidden without running animation frames in the background.
 	s.active = false
+	s.lastFrame = time.Time{}
 	if s.followsParent {
 		_ = s.window.Window().SetMoveParent(nil)
 		s.followsParent = false
@@ -348,11 +351,17 @@ func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo)
 	if !s.active || s.effect == nil || s.window == nil {
 		return
 	}
-	elapsed := time.Duration(0)
+	now := time.Now()
+	var elapsed, delta time.Duration
 	if !s.started.IsZero() {
-		elapsed = time.Since(s.started)
+		elapsed = now.Sub(s.started)
 	}
-	result := s.effect.Draw(list, decoration.Frame{FrameInfo: frame, Elapsed: elapsed, Density: s.density, CornerRadius: s.radius})
+	if !s.lastFrame.IsZero() {
+		delta = now.Sub(s.lastFrame)
+	}
+	result := s.effect.Draw(list, decoration.Frame{FrameInfo: frame, Elapsed: elapsed, Density: s.density,
+		CornerRadius: s.radius, LauncherHeight: s.ownerHeight, VisibleDelta: delta, JustOpened: s.opening})
+	s.lastFrame, s.opening = now, false
 	s.setLauncherEdge(result.Edge)
 	if result.Animate {
 		_ = s.window.Window().RequestAnimationFrame()
@@ -364,9 +373,21 @@ func (s *holidayDecorationWindow) setLauncherEdge(edge decoration.LauncherEdge) 
 	if edge == s.edge {
 		return
 	}
-	previous := s.edge.Size
+	previous := s.edge
 	s.edge = edge
-	if s.invalidateEdge != nil {
-		_ = s.invalidateEdge(ui.Rect{Width: max(previous.Width, edge.Size.Width), Height: max(previous.Height, edge.Size.Height)})
+	if s.invalidateEdge == nil {
+		return
+	}
+	if previous.Image != edge.Image || previous.Size != edge.Size {
+		_ = s.invalidateEdge(ui.Rect{Width: max(previous.Size.Width, edge.Size.Width), Height: max(previous.Size.Height, edge.Size.Height)})
+	}
+	if previous.Detail != edge.Detail {
+		// The window coalesces old and new damage before the next presentation.
+		if previous.Detail != nil {
+			_ = s.invalidateEdge(previous.Detail.Bounds())
+		}
+		if edge.Detail != nil {
+			_ = s.invalidateEdge(edge.Detail.Bounds())
+		}
 	}
 }
