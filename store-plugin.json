@@ -464,38 +464,6 @@
     "DownloadCount": 1440
   ,"Permissions":{"Network":["demo.usememos.com"],"Capabilities":["open_url","clipboard_write"],"AllowCustomNetwork":true}},
   {
-    "Id": "e201dc19-34fb-4ad8-8829-bfb2b2eb25d0",
-    "Name": "Crypto Portfolio",
-    "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.5.2",
-    "Runtime": "WASM",
-    "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.CryptoPortfolio/refs/heads/main/images/app.png",
-    "Website": "https://github.com/qianlifeng/Wox.Plugin.CryptoPortfolio",
-    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.CryptoPortfolio/releases/latest/download/Wox.Plugin.CryptoPortfolio.wox",
-    "ScreenshotUrls": [
-      "https://github.com/qianlifeng/Wox.Plugin.CryptoPortfolio/raw/main/images/screenshot.png"
-    ],
-    "SupportedOS": [
-      "windows",
-      "darwin",
-      "linux"
-    ],
-    "DateCreated": "2026-01-09 16:40:00",
-    "DateUpdated": "2026-12-09 13:23:50",
-    "I18n": {
-      "en_US": {
-        "plugin_description": "Track your crypto portfolio"
-      },
-      "zh_CN": {
-        "plugin_description": "追踪你的加密货币投资组合"
-      }
-    },
-    "StarCount": 0,
-    "DownloadCount": 1280
-  ,"Permissions":{"Network":["api.g.alchemy.com","eth-mainnet.g.alchemy.com","blockchain.info","api.blockcypher.com","bsc-dataseed.bnbchain.org"],"Capabilities":["clipboard_write","open_url"]}},
-  {
     "Id": "4da3959b-cb61-43a7-865c-7fde658340fa",
     "Name": "Currency Converter",
     "Author": "sanioooook",
