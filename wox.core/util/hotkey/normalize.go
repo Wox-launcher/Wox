@@ -9,26 +9,13 @@ import (
 
 // MapHotkeyBetweenPlatforms translates the primary modifier while preserving binding intent.
 func MapHotkeyBetweenPlatforms(value, from, to string) (string, error) {
-	if !util.IsSupportedPlatform(from) || !util.IsSupportedPlatform(to) {
-		return "", fmt.Errorf("invalid shortcut platform")
-	}
 	binding, err := ParseBinding(value)
-	if err != nil || binding.CombineKey == "" {
+	if err != nil {
 		return "", err
 	}
-	if from != to && (from == util.PlatformMacOS || to == util.PlatformMacOS) {
-		tokens := strings.Split(binding.CombineKey, "+")
-		for i, token := range tokens {
-			_, key, ok := parseModifierToken(token)
-			if !ok {
-				continue
-			}
-			mapped := crossPlatformModifier(key, from == util.PlatformMacOS)
-			if mapped != "" {
-				tokens[i] = mapped
-			}
-		}
-		binding.CombineKey = strings.Join(tokens, "+")
+	binding.CombineKey, err = mapShortcutModifiers(binding.CombineKey, from, to)
+	if err != nil || binding.CombineKey == "" {
+		return "", err
 	}
 	if _, err := (&Hotkey{}).parseCombineKey(binding.CombineKey); err != nil {
 		return "", err
@@ -37,6 +24,39 @@ func MapHotkeyBetweenPlatforms(value, from, to string) (string, error) {
 		return holdBindingPrefix + binding.CombineKey, nil
 	}
 	return binding.CombineKey, nil
+}
+
+// MapComboBetweenPlatforms preserves keys that only a focused window can receive.
+func MapComboBetweenPlatforms(value, from, to string) (string, error) {
+	mapped, err := mapShortcutModifiers(strings.TrimSpace(value), from, to)
+	if err != nil || mapped == "" {
+		return "", err
+	}
+	if _, err := ParseCombo(mapped); err != nil {
+		return "", err
+	}
+	return mapped, nil
+}
+
+// mapShortcutModifiers translates modifier roles without imposing a registration backend.
+func mapShortcutModifiers(chord, from, to string) (string, error) {
+	if !util.IsSupportedPlatform(from) || !util.IsSupportedPlatform(to) {
+		return "", fmt.Errorf("invalid shortcut platform")
+	}
+	if from == to || (from != util.PlatformMacOS && to != util.PlatformMacOS) {
+		return chord, nil
+	}
+	tokens := strings.Split(chord, "+")
+	for i, token := range tokens {
+		_, key, ok := parseModifierToken(token)
+		if !ok {
+			continue
+		}
+		if mapped := crossPlatformModifier(key, from == util.PlatformMacOS); mapped != "" {
+			tokens[i] = mapped
+		}
+	}
+	return strings.Join(tokens, "+"), nil
 }
 
 // crossPlatformModifier swaps Ctrl and Super roles to preserve chords that use both modifiers.

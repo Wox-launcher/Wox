@@ -568,8 +568,15 @@ func (c *hotkeyRecordingController) onHotkeyRecordingKey(event woxui.KeyEvent) b
 			return true
 		}
 	}
-	hotkey := fallbackHotkeyString(event)
+	inApp := isInAppHotkeySettingKey(state.persistKey)
+	hotkey := fallbackHotkeyString(event, inApp)
 	if hotkey == "" {
+		return true
+	}
+	if inApp {
+		// The focused window can deliver keys such as Backspace that the global
+		// recorder cannot register. Use the same conflict and save path as raw input.
+		_ = c.applyRecordedHotkey(recordedHotkeyPayload{Hotkey: hotkey, Kind: "normalCombo"})
 		return true
 	}
 	util.Go(c.lifecycleCtx, "submit fallback hotkey candidate", func() {
@@ -600,9 +607,18 @@ func hotkeyRecordingStops(event woxui.KeyEvent) bool {
 	return event.Key == woxui.KeyEnter && event.Modifiers == 0
 }
 
-func fallbackHotkeyString(event woxui.KeyEvent) string {
-	if !event.Down || event.Repeat || event.Key == woxui.KeyUnknown || (event.Modifiers == 0 && event.Key != woxui.KeyInsert && event.Key != woxui.KeyDelete && !isFunctionKeyEvent(event.Key)) {
+func fallbackHotkeyString(event woxui.KeyEvent, inApp bool) string {
+	if !event.Down || event.Repeat || event.Key == woxui.KeyUnknown {
 		return ""
+	}
+	if event.Modifiers == 0 {
+		// The focused launcher can bind bare backquote without taking it from other apps.
+		if inApp && (event.Key == "`" || event.Key == "~") {
+			return "`"
+		}
+		if event.Key != woxui.KeyInsert && event.Key != woxui.KeyDelete && !isFunctionKeyEvent(event.Key) {
+			return ""
+		}
 	}
 	// Modifier presses belong to the raw global hotkey recorder.
 	// They carry their own modifier flag and would otherwise become cmd+meta.

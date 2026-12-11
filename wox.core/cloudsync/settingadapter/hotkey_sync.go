@@ -84,6 +84,9 @@ func mapSharedHotkey(base string, shared cloudsync.SharedHotkey, target string) 
 		if err := json.Unmarshal(shared.Value, &key); err != nil {
 			return nil, err
 		}
-		return mapKey(key)
+		if base == "MainHotkey" || base == "SelectionHotkey" {
+			return mapKey(key)
+		}
+		return hotkey.MapComboBetweenPlatforms(key, shared.Platform, target)
 	}
 }

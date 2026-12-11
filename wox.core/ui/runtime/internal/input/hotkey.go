@@ -54,5 +54,9 @@ func ParseHotkey(value string) (Hotkey, bool) {
 
 // Matches compares the key and the complete modifier set.
 func (h Hotkey) Matches(key Key, modifiers KeyModifiers) bool {
+	// Some window backends report the shifted character for the backquote key.
+	if key == "~" {
+		key = "`"
+	}
 	return h.Key != KeyUnknown && h.Key == key && h.Modifiers == modifiers
 }
