@@ -30,7 +30,13 @@ var updateChannelVersionsProvider = updater.GetUpdateChannelVersions
 
 // NewCoreServices creates the process-local UI service facade.
 func NewCoreServices() *CoreServices {
-	plugin.GetPluginManager().Widgets.SetChartValidator(func(c *widget.Chart) error { _, err := widgetview.ParseChart(c); return err })
+	plugin.GetPluginManager().Widgets.SetChartValidator(func(c *widget.Chart) error {
+		if c.Series != nil {
+			return c.ValidateSeries()
+		}
+		_, err := widgetview.ParseChart(c)
+		return err
+	})
 	return &CoreServices{}
 }
 

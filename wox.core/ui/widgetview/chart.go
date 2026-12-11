@@ -42,9 +42,9 @@ func ParseChart(chart *widget.Chart) (*woxview.Tree, error) {
 		}
 	}
 	data, err := json.Marshal(struct {
-		Version int           `json:"version"`
-		Root    *widget.Chart `json:"root"`
-	}{woxview.SchemaVersion, chart})
+		Version int            `json:"version"`
+		Root    map[string]any `json:"root"`
+	}{woxview.SchemaVersion, map[string]any{"type": chart.Type, "props": chart.Props}})
 	if err != nil {
 		return nil, err
 	}

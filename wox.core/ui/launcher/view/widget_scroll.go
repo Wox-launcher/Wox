@@ -15,11 +15,12 @@ type cardPagerProps struct {
 }
 
 type cardPagerState struct {
-	last     time.Time
-	travel   float64 // signed distance accumulated toward the next turn
-	lastTurn int
-	smooth   bool
-	consumed bool
+	last           time.Time
+	travel         float64 // signed distance accumulated toward the next turn
+	wheelRemainder float64
+	lastTurn       int
+	smooth         bool
+	consumed       bool
 }
 
 func widgetScrollPager(p WidgetCardProps, child widget.Widget) widget.Widget {
@@ -44,6 +45,24 @@ func (s *cardPagerState) Build(_ widget.StateContext, raw any) widget.Widget {
 func (s *cardPagerState) scroll(p cardPagerProps, event ui.PointerEvent, now time.Time) bool {
 	const pageDistance = 40 // logical scroll units per wheel notch
 	const swipePause = 80 * time.Millisecond
+	if ticks := event.WheelTicks; ticks != 0 {
+		remainder := s.wheelRemainder
+		*s = cardPagerState{}
+		if ticks > 0 && p.index == 0 || ticks < 0 && p.index == p.pages-1 {
+			return false
+		}
+		if remainder*ticks < 0 {
+			remainder = 0
+		}
+		total := ticks + remainder
+		steps := int(math.Copysign(math.Floor(math.Abs(total)+1e-9), total))
+		s.wheelRemainder = total - float64(steps)
+		if steps != 0 {
+			p.step(-steps)
+		}
+		return true
+	}
+	s.wheelRemainder = 0
 	if event.ScrollPhase == ui.ScrollPhaseMomentum {
 		return s.consumed
 	}

@@ -27,7 +27,7 @@ func Paginate(kind widget.Template, s *widget.Snapshot, width, firstItem int) Pa
 			p.Size = 4
 		case width >= 8:
 			p.Size = 3
-		case width >= 4:
+		case width >= 6:
 			p.Size = 2
 		}
 	case widget.Charts, widget.List:

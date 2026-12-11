@@ -97,15 +97,13 @@ func TestAlarmPersistenceRestartWakesOnDemandPlugin(t *testing.T) {
 	// Simulate Wox restart: new manager + new scheduler loads persisted alarm and wakes sleeping plugin.
 	m := newManager()
 	fired := make(chan PluginAlarm, 1)
-	host := &lifecycleTestHost{
-		implementation: alarmTestPlugin{
-			onAlarm: func(_ context.Context, alarm PluginAlarm) error {
-				fired <- alarm
-				return nil
-			},
+	implementation := alarmTestPlugin{
+		onAlarm: func(_ context.Context, alarm PluginAlarm) error {
+			fired <- alarm
+			return nil
 		},
 	}
-	pool := NewProcessPool(func() Host { return host })
+	pool := NewProcessPool(func() Host { return &lifecycleTestHost{implementation: implementation} })
 	defer pool.Stop(ctx)
 
 	inst := &Instance{
@@ -124,10 +122,21 @@ func TestAlarmPersistenceRestartWakesOnDemandPlugin(t *testing.T) {
 	m.lifecycle.appendPluginInstance(inst)
 
 	// Advance clock past missed threshold so the alarm is overdue on startup.
-	s2 := newPluginAlarmScheduler()
+	s2 := m.lifecycle.alarms
+	inst.process.manualStop.Store(true)
 	s2.now = func() time.Time { return now.Add(30 * time.Second) }
 	s2.Start(ctx, db, &m.lifecycle)
 	defer s2.Stop()
+
+	// The stopped owner keeps its overdue one-shot until admission resumes.
+	s2.fireDueAlarms(ctx)
+	_, runnable := s2.nextRunnableDeadline()
+	require.False(t, runnable)
+	_, pending, err := s2.Get("timer-plugin", "timer:1")
+	require.NoError(t, err)
+	require.True(t, pending)
+	require.NoError(t, db.Where("plugin_id = ? AND name = ?", "timer-plugin", "timer:1").First(&persisted).Error)
+	m.lifecycle.resumeProcessWakeups(inst.process)
 
 	select {
 	case got := <-fired:
@@ -142,6 +151,7 @@ func TestAlarmPersistenceRestartWakesOnDemandPlugin(t *testing.T) {
 	var count int64
 	require.NoError(t, db.Model(&database.PluginAlarm{}).Where("plugin_id = ?", "timer-plugin").Count(&count).Error)
 	assert.Equal(t, int64(0), count)
+	require.Eventually(t, func() bool { return s2.dispatching.Len() == 0 }, time.Second, time.Millisecond)
 }
 
 func TestRepeatingAlarmFiresOnceWhenMissedAndEphemeralClearsOnDeactivate(t *testing.T) {
@@ -152,17 +162,15 @@ func TestRepeatingAlarmFiresOnceWhenMissedAndEphemeralClearsOnDeactivate(t *test
 
 	var mu sync.Mutex
 	var received []PluginAlarm
-	host := &lifecycleTestHost{
-		implementation: alarmTestPlugin{
-			onAlarm: func(_ context.Context, alarm PluginAlarm) error {
-				mu.Lock()
-				received = append(received, alarm)
-				mu.Unlock()
-				return nil
-			},
+	implementation := alarmTestPlugin{
+		onAlarm: func(_ context.Context, alarm PluginAlarm) error {
+			mu.Lock()
+			received = append(received, alarm)
+			mu.Unlock()
+			return nil
 		},
 	}
-	pool := NewProcessPool(func() Host { return host })
+	pool := NewProcessPool(func() Host { return &lifecycleTestHost{implementation: implementation} })
 	defer pool.Stop(ctx)
 
 	inst := &Instance{
@@ -194,6 +202,7 @@ func TestRepeatingAlarmFiresOnceWhenMissedAndEphemeralClearsOnDeactivate(t *test
 		return len(received) == 1
 	}, 2*time.Second, 20*time.Millisecond)
 
+	require.Eventually(t, func() bool { return s.dispatching.Len() == 0 }, time.Second, time.Millisecond)
 	mu.Lock()
 	assert.True(t, received[0].Missed)
 	mu.Unlock()

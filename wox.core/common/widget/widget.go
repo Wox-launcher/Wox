@@ -4,6 +4,8 @@ package widget
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,6 +77,8 @@ type RunWidgetActionOption struct {
 	ActionId string
 }
 type RunWidgetActionResult struct{ Success bool }
+type Color = common.AppearanceColor[string]
+
 type GaugeStyle string
 
 const (
@@ -83,11 +87,30 @@ const (
 )
 
 type Metric struct {
+	Id                 string     `json:",omitempty"`
+	Subtitle           string     `json:",omitempty"`
+	Icon               string     `json:",omitempty"`
+	IconTint           Color      `json:",omitzero"`
+	Color              Color      `json:",omitzero"`
+	IsStale            bool       `json:",omitempty"`
+	Tooltip            string     `json:",omitempty"`
+	ActionIds          []string   `json:",omitempty"`
 	Style              GaugeStyle `json:",omitempty"`
 	Label, Value, Unit string
 	Fraction           *float64
 }
-type Item struct{ Id, Title, Subtitle, Accessory, Icon, ActionId string }
+type Item struct {
+	IconTint                                       Color `json:",omitzero"`
+	Id, Title, Subtitle, Accessory, Icon, ActionId string
+	SubtitleColor                                  Color      `json:",omitzero"`
+	IconTooltip                                    string     `json:",omitempty"`
+	Accessories                                    []TextSpan `json:",omitempty"`
+	ActionIds                                      []string   `json:",omitempty"`
+}
+type EmptyState struct {
+	Title    string
+	Subtitle string `json:",omitempty"`
+}
 type ListLayout string
 
 const (
@@ -97,10 +120,17 @@ const (
 
 type StatusData struct{ Title, Description string }
 type Clock struct {
+	Subtitle string `json:",omitempty"`
+	Color    Color  `json:",omitzero"`
+	// EndsAtMs and StartedAtMs let providers describe a timer without manufacturing an elapsed sample.
+	EndsAtMs                            int64 `json:",omitempty"`
+	StartedAtMs                         int64 `json:",omitempty"`
+	PausedAtMs                          int64 `json:",omitempty"`
 	ElapsedMs, DurationMs, ObservedAtMs int64
 	Running, Countdown                  bool
 }
 type MediaData struct {
+	AppIcon                                           string `json:",omitempty"`
 	Title, Subtitle, Cover                            string
 	Position                                          Clock
 	PlayPauseActionId, PreviousActionId, NextActionId string
@@ -114,9 +144,26 @@ const (
 	PieChart     ChartType = "pie-chart"
 )
 
+// LineSeries describes sampled or timestamped readings. A nil reading breaks the line.
+type LineSeries struct {
+	Values                  []*float64   `json:",omitempty"`
+	Points                  []TimedPoint `json:",omitempty"`
+	Min, Max, ReferenceLine *float64     `json:",omitempty"`
+	Start, End              *int64       `json:",omitempty"`
+	Color                   Color        `json:",omitzero"`
+}
+type TimedPoint struct {
+	Time  int64
+	Value *float64
+}
 type Chart struct {
-	Type  ChartType       `json:"type"`
-	Props json.RawMessage `json:"props"`
+	Id          string          `json:",omitempty"`
+	Title       string          `json:",omitempty"`
+	Accessories []TextSpan      `json:",omitempty"`
+	ActionIds   []string        `json:",omitempty"`
+	Series      *LineSeries     `json:",omitempty"`
+	Type        ChartType       `json:"type"`
+	Props       json.RawMessage `json:"props,omitempty"`
 }
 type TextTone string
 
@@ -126,10 +173,14 @@ const (
 	Negative TextTone = "negative"
 )
 
-// TextSpan is a single reading in a chart header's trailing accessory.
+// TextSpan describes an accessory beside a chart title or list item.
 type TextSpan struct {
-	Text string
-	Tone TextTone `json:",omitempty"`
+	IconTint Color  `json:",omitzero"`
+	Icon     string `json:",omitempty"`
+	Color    Color  `json:",omitzero"`
+	Tooltip  string `json:",omitempty"`
+	Text     string
+	Tone     TextTone `json:",omitempty"`
 }
 
 // ChartPage describes one full-width chart with its own heading and optional Enter target.
@@ -143,6 +194,10 @@ type ChartPage struct {
 
 type Snapshot struct {
 	InstanceId string
+	EmptyState *EmptyState `json:",omitempty"`
+	// CardActionIds optionally separates card commands from descriptors used only by items.
+	CardActionIds []string   `json:",omitzero"`
+	GaugeStyle    GaugeStyle `json:",omitempty"`
 	// Stats and gauges show the age of the source data when this Unix timestamp is provided.
 	UpdatedAtMs    int64       `json:",omitempty"`
 	Title          string      `json:",omitempty"`
@@ -199,6 +254,67 @@ func (t Template) Valid() bool {
 	return false
 }
 
+// Empty reports whether a successful snapshot has content for its declared template.
+func (s Snapshot) Empty(kind Template) bool {
+	switch kind {
+	case Stats:
+		return len(s.Stats) == 0
+	case Gauges:
+		return len(s.Gauges) == 0
+	case Charts:
+		return len(s.Charts) == 0 && s.Chart == nil && len(s.ChartPages) == 0
+	case List:
+		return len(s.Items) == 0
+	case Timer:
+		return s.Timer == nil
+	case Media:
+		return s.Media == nil || s.EmptyState != nil && s.Media.Title == ""
+	}
+	return false
+}
+
+// ItemActions returns ordered descriptor IDs for a visible item, including legacy single-action fields.
+func (s Snapshot) ItemActions(kind Template, index int) []string {
+	if index < 0 {
+		return nil
+	}
+	var legacy string
+	var actions []string
+	switch kind {
+	case Stats:
+		if index < len(s.Stats) {
+			actions = s.Stats[index].ActionIds
+		}
+	case Gauges:
+		if index < len(s.Gauges) {
+			actions = s.Gauges[index].ActionIds
+		}
+	case List:
+		if index < len(s.Items) {
+			actions, legacy = s.Items[index].ActionIds, s.Items[index].ActionId
+		}
+	case Charts:
+		if len(s.ChartPages) > 0 {
+			if index >= len(s.ChartPages) {
+				return nil
+			}
+			page := s.ChartPages[index]
+			legacy, actions = page.ActionId, page.Chart.ActionIds
+		} else if len(s.Charts) > 0 {
+			if index >= len(s.Charts) {
+				return nil
+			}
+			actions = s.Charts[index].ActionIds
+		} else if s.Chart != nil && index == 0 {
+			actions = s.Chart.ActionIds
+		}
+	}
+	if len(actions) == 0 && legacy != "" {
+		return []string{legacy}
+	}
+	return actions
+}
+
 // Validate rejects unusable or ambiguous snapshots before replacing a good cached value.
 func (s Snapshot) Validate(template Template) error {
 	valid := false
@@ -208,38 +324,57 @@ func (s Snapshot) Validate(template Template) error {
 		if template == Gauges {
 			values = s.Gauges
 		}
-		valid = len(values) > 0
+		valid = true
 		for _, v := range values {
-			if v.Style != "" && v.Style != Ring && v.Style != Dial || v.Fraction != nil && (*v.Fraction < 0 || *v.Fraction > 1) || template == Gauges && v.Fraction == nil {
+			if v.Style != "" && v.Style != Ring && v.Style != Dial || v.Fraction != nil && (math.IsInf(*v.Fraction, 0) || math.IsNaN(*v.Fraction)) {
 				valid = false
 			}
 		}
 	case Status:
 		valid = s.Status != nil
 	case Timer:
-		valid = s.Timer != nil && s.Timer.Valid()
+		valid = s.Timer == nil || s.Timer.Valid()
 	case Media:
-		valid = s.Media != nil && s.Media.Position.Valid()
+		valid = s.Media == nil || s.Media.Position.Valid()
 	case List:
-		valid = s.Items != nil && (s.ListLayout == "" || s.ListLayout == ListRows || s.ListLayout == ListTiles)
-		ids := map[string]bool{}
+		valid = (s.ListLayout == "" || s.ListLayout == ListRows || s.ListLayout == ListTiles)
 		for _, item := range s.Items {
-			if item.Id == "" || ids[item.Id] || item.Title == "" {
+			if item.Title == "" {
 				valid = false
 			}
-			ids[item.Id] = true
 		}
 	case Charts:
 		charts := s.ChartItems()
-		valid = len(charts) > 0
+		valid = true
 		for _, chart := range charts {
 			switch chart.Type {
 			case LineChart, BarChart, ScatterChart, PieChart:
-				valid = valid && json.Valid(chart.Props)
+				if chart.Series != nil {
+					valid = valid && chart.ValidateSeries() == nil
+				} else {
+					valid = valid && json.Valid(chart.Props)
+				}
 			default:
 				valid = false
 			}
 		}
+	}
+	// A payload for the wrong template must never erase a cached success as an empty result.
+	if s.Empty(template) {
+		wrongTemplate := (s.Stats != nil && template != Stats) ||
+			(s.Gauges != nil && template != Gauges) ||
+			(!s.Empty(Charts) && template != Charts) ||
+			(s.Items != nil && template != List) ||
+			s.Status != nil ||
+			(s.Media != nil && template != Media) ||
+			(s.Timer != nil && template != Timer)
+		valid = valid && !wrongTemplate
+	}
+	if s.EmptyState != nil && (template == Status || strings.TrimSpace(s.EmptyState.Title) == "") {
+		valid = false
+	}
+	if s.GaugeStyle != "" && s.GaugeStyle != Ring && s.GaugeStyle != Dial {
+		valid = false
 	}
 	if !valid || s.InstanceId == "" || s.Error != "" {
 		return fmt.Errorf("invalid %s widget snapshot", template)
@@ -251,8 +386,40 @@ func (s Snapshot) Validate(template Template) error {
 		}
 		ids[a.Id] = true
 	}
+	itemIds := map[string]bool{}
+	validateItem := func(id string, actions []string) bool {
+		if len(actions) > 0 && id == "" || id != "" && itemIds[id] {
+			return false
+		}
+		if id != "" {
+			itemIds[id] = true
+		}
+		for i, action := range actions {
+			if action == "" || !ids[action] || slices.Contains(actions[:i], action) {
+				return false
+			}
+		}
+		return true
+	}
+	for i, action := range s.CardActionIds {
+		if action == "" || !ids[action] || slices.Contains(s.CardActionIds[:i], action) {
+			return fmt.Errorf("unknown card action")
+		}
+	}
+	for _, metrics := range [][]Metric{s.Stats, s.Gauges} {
+		for _, m := range metrics {
+			if !validateItem(m.Id, m.ActionIds) {
+				return fmt.Errorf("invalid metric identity or actions")
+			}
+		}
+	}
+	for _, c := range s.ChartItems() {
+		if !validateItem(c.Id, c.ActionIds) {
+			return fmt.Errorf("invalid chart identity or actions")
+		}
+	}
 	for _, item := range s.Items {
-		if !ids[item.ActionId] {
+		if !validateItem(item.Id, item.ActionIds) || item.ActionId != "" && item.Id == "" || !ids[item.ActionId] {
 			return fmt.Errorf("unknown item action")
 		}
 	}
@@ -270,17 +437,51 @@ func (s Snapshot) Validate(template Template) error {
 const maxClockMs = int64((1<<63 - 1) / int64(time.Millisecond))
 
 func (c Clock) Valid() bool {
+	if c.EndsAtMs != 0 || c.StartedAtMs != 0 {
+		return c.EndsAtMs >= 0 && c.StartedAtMs >= 0 && c.PausedAtMs >= 0 && c.DurationMs >= 0 && c.DurationMs <= maxClockMs
+	}
 	return c.ElapsedMs >= 0 && c.ElapsedMs <= maxClockMs && c.DurationMs >= 0 && c.DurationMs <= maxClockMs && (!c.Running || c.ObservedAtMs > 0) && (!c.Countdown || c.DurationMs > 0)
 }
 
-// Elapsed advances using wall time even when Wox has slept since the snapshot.
-func (c Clock) Elapsed(now time.Time) int64 {
-	elapsed := c.ElapsedMs
+// Absolute timestamps describe playback independently of the legacy sampled Running flag.
+func (c Clock) IsRunning() bool {
+	if c.EndsAtMs > 0 || c.StartedAtMs > 0 {
+		return c.PausedAtMs == 0
+	}
+	return c.Running
+}
+
+// Reading resolves both the progress and the displayed time at the same instant.
+func (c Clock) Reading(now time.Time) (elapsed, display int64) {
+	instant := now.UnixMilli()
+	if c.EndsAtMs > 0 || c.StartedAtMs > 0 {
+		if c.PausedAtMs > 0 {
+			instant = c.PausedAtMs
+		}
+		if c.EndsAtMs > 0 {
+			remaining := max(int64(0), c.EndsAtMs-instant)
+			return max(0, c.DurationMs-remaining), remaining
+		}
+		elapsed = max(int64(0), instant-c.StartedAtMs)
+		if c.DurationMs > 0 {
+			elapsed = min(elapsed, c.DurationMs)
+		}
+		return elapsed, elapsed
+	}
+	elapsed = c.ElapsedMs
 	if c.Running {
 		elapsed += min(maxClockMs-elapsed, max(int64(0), now.UnixMilli()-c.ObservedAtMs))
 	}
 	if c.DurationMs > 0 {
 		elapsed = min(elapsed, c.DurationMs)
 	}
+	if c.Countdown {
+		return elapsed, max(0, c.DurationMs-elapsed)
+	}
+	return elapsed, elapsed
+}
+
+func (c Clock) Elapsed(now time.Time) int64 {
+	elapsed, _ := c.Reading(now)
 	return elapsed
 }

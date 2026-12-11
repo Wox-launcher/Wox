@@ -27,6 +27,9 @@ func (l *pluginLifecycle) SuspendOfflinePlugins(ctx context.Context) {
 
 // ResumeOfflinePlugins reactivates known instances and discovers plugins skipped at offline startup.
 func (l *pluginLifecycle) ResumeOfflinePlugins(ctx context.Context) error {
+	if l.alarms != nil {
+		defer l.alarms.Wake()
+	}
 	if util.IsThirdPartyPluginsDisabled() {
 		return nil
 	}

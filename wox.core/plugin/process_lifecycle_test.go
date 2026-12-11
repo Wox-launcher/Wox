@@ -445,6 +445,7 @@ func TestProcessPermissionsSyncIndependently(t *testing.T) {
 }
 
 func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
+	logger = util.GetLogger()
 	ctx := context.Background()
 	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	m := newManager()

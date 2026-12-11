@@ -17,6 +17,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"wox/ui/runtime/internal/input"
 	webviewruntime "wox/ui/runtime/internal/webview"
 	"wox/util"
 	"wox/util/browser"
@@ -99,6 +100,7 @@ var (
 	setProcessDPIAwarenessContext        = syscall.NewLazyDLL("user32.dll").NewProc("SetProcessDpiAwarenessContext")
 	setThreadDPIAwarenessContext         = syscall.NewLazyDLL("user32.dll").NewProc("SetThreadDpiAwarenessContext")
 	setProcessDPIAware                   = syscall.NewLazyDLL("user32.dll").NewProc("SetProcessDPIAware")
+	getCurrentInputMessageSource         = syscall.NewLazyDLL("user32.dll").NewProc("GetCurrentInputMessageSource")
 	getUpdateRect                        = syscall.NewLazyDLL("user32.dll").NewProc("GetUpdateRect")
 	getDPIForMonitor                     = syscall.NewLazyDLL("shcore.dll").NewProc("GetDpiForMonitor")
 	immGetContext                        = syscall.NewLazyDLL("imm32.dll").NewProc("ImmGetContext")
@@ -225,6 +227,8 @@ type focusRuntime struct {
 
 // platformWindow owns one Win32 window and its DirectComposition surface.
 type platformWindow struct {
+	// Only the owning message pump translates keys; native modal loops translate their own.
+	queuedKey           *win.MSG
 	accessoryParent     *platformWindow
 	topAccessory        *platformWindow
 	accessoryHeight     float32
@@ -483,9 +487,23 @@ func runWindows(start func() error, taskOwned bool) (runErr error) {
 		if result == -1 {
 			return errors.New("GetMessage failed")
 		}
-		win.TranslateMessage(message)
-		win.DispatchMessage(message)
+		dispatchWindowsMessage(message)
 	}
+}
+
+// Let Wox windows handle shortcuts before Windows turns queued key presses into text.
+func dispatchWindowsMessage(message *win.MSG) {
+	if message.Message == win.WM_KEYDOWN || message.Message == win.WM_SYSKEYDOWN {
+		if value, ok := nativeWindows.Load(uintptr(message.HWnd)); ok {
+			window := value.(*platformWindow)
+			window.queuedKey = message
+			win.DispatchMessage(message)
+			window.queuedKey = nil
+			return
+		}
+	}
+	win.TranslateMessage(message)
+	win.DispatchMessage(message)
 }
 
 func platformCall(fn func()) error {
@@ -1674,18 +1692,36 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		if message == wmMouseHorizontalWheel {
 			scroll = Point{X: delta}
 		}
-		window.emitPointer(PointerEvent{Kind: PointerScroll, Position: window.logicalPoint(position), Scroll: scroll, Modifiers: windowsKeyModifiers()})
+		event := PointerEvent{Kind: PointerScroll, Position: window.logicalPoint(position), Scroll: scroll, Modifiers: windowsKeyModifiers()}
+		if getCurrentInputMessageSource.Find() == nil {
+			var source struct{ deviceType, originID uint32 }
+			if ok, _, _ := getCurrentInputMessageSource.Call(uintptr(unsafe.Pointer(&source))); ok != 0 {
+				const imdtMouse, imdtTouchpad = 2, 16
+				switch source.deviceType {
+				case imdtMouse:
+					event.WheelTicks = float64(int16(win.HIWORD(uint32(wParam)))) / 120
+				case imdtTouchpad:
+					event.ScrollPhase = input.ScrollPhaseDirect
+				}
+			}
+		}
+		window.emitPointer(event)
 		return 0
 	case win.WM_KEYDOWN, win.WM_SYSKEYDOWN:
+		queued := window.queuedKey
+		window.queuedKey = nil
 		repeat := lParam&(1<<30) != 0
-		if wParam == win.VK_ESCAPE && window.imeEscape.consume(true, repeat, window.imeCompositionOpen, time.Now()) {
-			break // Let IMM handle the key without forwarding it to the launcher.
-		}
+		imeOwnsKey := wParam == win.VK_ESCAPE && window.imeEscape.consume(true, repeat, window.imeCompositionOpen, time.Now())
 		if wParam != win.VK_ESCAPE {
 			window.imeEscape.compositionEnded = time.Time{}
 		}
-		if window.emitKey(wParam, true, repeat) {
+		if !imeOwnsKey && window.emitKey(wParam, true, repeat) {
 			return 0
+		}
+		// Translate only unhandled queued keys. A consumed printable shortcut must
+		// never enqueue a second WM_CHAR for the focused text editor.
+		if queued != nil {
+			win.TranslateMessage(queued)
 		}
 	case win.WM_KEYUP, win.WM_SYSKEYUP:
 		if wParam == win.VK_ESCAPE && window.imeEscape.consume(false, false, false, time.Now()) {

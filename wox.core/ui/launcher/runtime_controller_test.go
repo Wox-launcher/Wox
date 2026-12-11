@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	woxplugin "wox/plugin"
@@ -609,11 +610,16 @@ func TestRuntimeProcessRowsShowScheduledNextRunCountdown(t *testing.T) {
 	deps := CommonDeps{Invalidate: func() {}, Translate: func(s string) string { return s }, RunOnUI: func(_ string, f func()) error { f(); return nil }}
 	c := newRuntimeSettingsController(deps)
 	c.language = &languageCatalog{translations: map[string]string{
-		"ui_plugin_process_next_run":  "Next run in %s",
-		"ui_plugin_process_sleeping":  "Sleeping",
-		"ui_plugin_process_scheduled": "Scheduled",
+		"ui_plugin_process_next_run":    "Next run in %s",
+		"ui_plugin_process_sleeping":    "Sleeping",
+		"ui_plugin_process_scheduled":   "Scheduled",
+		"ui_plugin_process_wake_widget": "Refresh widget “%s”",
+		"ui_plugin_process_wake_alarm":  "Alarm “%s”",
 	}}
-	sec42, sec90 := 42, 90
+	now := time.Now()
+	schedule := woxplugin.ProcessWakeup{Kind: woxplugin.ProcessWakeupScheduled, At: now.Add(42 * time.Second), Name: "Refresh watchlist"}
+	widget := woxplugin.ProcessWakeup{Kind: woxplugin.ProcessWakeupWidget, At: now.Add(90 * time.Second), Name: "Headlines"}
+	alarm := woxplugin.ProcessWakeup{Kind: woxplugin.ProcessWakeupAlarm, At: now.Add(2 * time.Minute), Name: "Daily reminder"}
 	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
 		ProcessFilter: runtimeProcessFilterAll, ProcessSort: runtimeProcessSortName,
 		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
@@ -622,31 +628,31 @@ func TestRuntimeProcessRowsShowScheduledNextRunCountdown(t *testing.T) {
 				Name:     "Stock",
 				Runtime:  "WASM",
 				Snapshot: woxplugin.ProcessSnapshot{
-					Mode:           woxplugin.LifecycleScheduled,
-					State:          woxplugin.ProcessSleeping,
-					Reason:         "Refresh watchlist",
-					NextRunSeconds: &sec42,
+					Mode:   woxplugin.LifecycleScheduled,
+					State:  woxplugin.ProcessSleeping,
+					Reason: "Refresh watchlist",
 				},
+				Wakeups: []woxplugin.ProcessWakeup{schedule},
 			},
 			{
 				PluginID: "feed",
 				Name:     "Feed",
 				Runtime:  "WASM",
 				Snapshot: woxplugin.ProcessSnapshot{
-					Mode:           woxplugin.LifecycleScheduled,
-					State:          woxplugin.ProcessSleeping,
-					NextRunSeconds: &sec90,
+					Mode:  woxplugin.LifecycleOnDemand,
+					State: woxplugin.ProcessSleeping,
 				},
+				Wakeups: []woxplugin.ProcessWakeup{widget, alarm},
 			},
 			{
 				PluginID: "active",
 				Name:     "Active",
 				Runtime:  "WASM",
 				Snapshot: woxplugin.ProcessSnapshot{
-					Mode:           woxplugin.LifecycleScheduled,
-					State:          woxplugin.ProcessScheduled,
-					NextRunSeconds: &sec42,
+					Mode:  woxplugin.LifecycleScheduled,
+					State: woxplugin.ProcessScheduled,
 				},
+				Wakeups: []woxplugin.ProcessWakeup{alarm},
 			},
 			{
 				PluginID: "disabled",
@@ -654,10 +660,10 @@ func TestRuntimeProcessRowsShowScheduledNextRunCountdown(t *testing.T) {
 				Runtime:  "WASM",
 				Disabled: true,
 				Snapshot: woxplugin.ProcessSnapshot{
-					Mode:           woxplugin.LifecycleScheduled,
-					State:          woxplugin.ProcessSleeping,
-					NextRunSeconds: &sec42,
+					Mode:  woxplugin.LifecycleScheduled,
+					State: woxplugin.ProcessSleeping,
 				},
+				Wakeups: []woxplugin.ProcessWakeup{schedule},
 			},
 		}},
 	}}
@@ -666,18 +672,66 @@ func TestRuntimeProcessRowsShowScheduledNextRunCountdown(t *testing.T) {
 		t.Fatalf("rows = %d, want 4", len(rows))
 	}
 	// Sorted by name: Active, Disabled, Feed, Stock
-	if len(rows[0].Tags) != 0 {
-		t.Fatalf("active ProcessScheduled row should omit next-run tag: %+v", rows[0].Tags)
+	if len(rows[0].Tags) != 1 || rows[0].Tags[0].Tooltip != "Alarm “Daily reminder”" {
+		t.Fatalf("active scheduled task should still show its independent alarm: %+v", rows[0].Tags)
 	}
 	if len(rows[1].Tags) != 0 {
 		t.Fatalf("disabled row should omit next-run tag: %+v", rows[1].Tags)
 	}
-	if len(rows[2].Tags) != 1 || rows[2].Tags[0].ID != "next-run" || rows[2].Tags[0].Label != "Next run in 1m 30s" {
+	if len(rows[2].Tags) != 1 || rows[2].Tags[0].ID != "next-run" || rows[2].Tags[0].Label != "Next run in 1m 30s" ||
+		rows[2].Tags[0].Tooltip != "1m 30s · Refresh widget “Headlines”\n2m · Alarm “Daily reminder”" {
 		t.Fatalf("feed tags = %+v", rows[2].Tags)
 	}
 	if len(rows[3].Tags) != 1 || rows[3].Tags[0].ID != "next-run" || rows[3].Tags[0].Label != "Next run in 42s" || rows[3].Tags[0].Tooltip != "Refresh watchlist" {
 		t.Fatalf("stock tags = %+v", rows[3].Tags)
 	}
+	if rows[2].Tags[0].WakeupCount != 2 || rows[3].Tags[0].WakeupCount != 1 {
+		t.Fatal("the countdown tag should carry the number of pending tasks")
+	}
+}
+
+// Countdown frames use the saved deadline between samples and stop when the process page closes.
+func TestRuntimeProcessCountdownTicksBetweenSamples(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		frames := 0
+		c := newRuntimeSettingsController(CommonDeps{Invalidate: func() { frames++ }})
+		c.settings = &settingsWindowController{open: true, tab: "processes"}
+		c.lifecycleCtx, c.processFilter = ctx, runtimeProcessFilterAll
+		c.language = &languageCatalog{translations: map[string]string{
+			"ui_plugin_process_next_run": "Next run in %s", "ui_plugin_process_due_now": "Due now",
+		}}
+		start := time.Now()
+		item := contract.PluginProcessItem{PluginID: "stock", Wakeups: []woxplugin.ProcessWakeup{
+			{Kind: woxplugin.ProcessWakeupScheduled, Name: "Quotes", At: start.Add(3 * time.Second)},
+			{Kind: woxplugin.ProcessWakeupScheduled, Name: "History", At: start.Add(time.Hour + 3*time.Second)},
+		}}
+		c.processes.Items = []contract.PluginProcessItem{item}
+		// The next resource sample reports that the one-shot task has finished.
+		item.Wakeups = item.Wakeups[1:]
+		c.processServices = &fakeRuntimeProcessService{summary: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{item}}}
+		c.pollPluginProcesses()
+		synctest.Wait()
+		for i, want := range []string{"Next run in 2s", "Next run in 1s", "Due now", "Due now", "Next run in 59m 58s"} {
+			time.Sleep(time.Second)
+			synctest.Wait()
+			tag := c.processWakeupTag(c.processes.Items[0].Wakeups, time.Now())
+			if frames < i+1 || tag.Label != want {
+				t.Fatalf("second %d: frames=%d label=%q, want %q", i+1, frames, tag.Label, want)
+			}
+			if i == 2 && tag.Tooltip != "Due now · Quotes\n1h 0m 0s · History" {
+				t.Fatalf("due task details = %q", tag.Tooltip)
+			}
+		}
+		c.settings.open = false
+		before := frames
+		time.Sleep(6 * time.Second)
+		synctest.Wait()
+		if c.pollingProcesses || frames != before {
+			t.Fatalf("closed page still ticking: polling=%v frames=%d", c.pollingProcesses, frames)
+		}
+	})
 }
 
 func TestRuntimeProcessRowsSetSandboxedShieldOnlyForWasm(t *testing.T) {

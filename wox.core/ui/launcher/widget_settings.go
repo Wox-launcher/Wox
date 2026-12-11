@@ -140,13 +140,16 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		invalidate()
 		return err == nil
 	}
+	catalogCard := a.widgetCardProps(widgetCard{}, component.Theme{Controls: t, Background: t.Background}, a.settingsWindow.settingsNativeWindow(), imageScale)
 	entry := func(d plugin.WidgetCandidate) view.WidgetManagerEntry {
+		card := catalogCard
+		card.Declaration = d.Declaration
 		source := appIconImageSource
 		if !d.PluginIcon.IsEmpty() {
 			source = fromCoreImage(d.PluginIcon)
 		}
 		return view.WidgetManagerEntry{Name: string(d.Name), Provider: d.PluginName, NameEn: d.NameEn, ProviderEn: d.PluginNameEn,
-			Card: view.WidgetCardProps{Declaration: d.Declaration},
+			Card: card,
 			Icon: a.imageForSurface(source, physicalImageSize(int(t.Scaled(32)), imageScale), t.Background)}
 	}
 	props := view.WidgetManagerProps{WindowInactive: a.settingsWindow.host != nil && !a.settingsWindow.host.WindowFocused(), Width: width, Height: height, Theme: t, Title: tr("ui_widget_title"), Back: tr("ui_back"),

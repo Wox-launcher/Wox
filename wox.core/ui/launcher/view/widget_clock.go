@@ -8,6 +8,7 @@ import (
 	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
+	"wox/ui/woxview"
 )
 
 type widgetClockFormat uint8
@@ -48,7 +49,16 @@ func (s *widgetClockState) Dispose() {
 func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widget {
 	p := value.(widgetClockProps)
 	c := p.clock
-	elapsed := c.Elapsed(time.Now())
+	absolute := c.EndsAtMs > 0 || c.StartedAtMs > 0
+	if absolute {
+		c.Countdown = c.EndsAtMs > 0
+		// A stopwatch is unbounded. Playback can have a known track duration.
+		if !c.Countdown && p.format == widgetClockDuration {
+			c.DurationMs = 0
+		}
+	}
+	now := time.Now()
+	elapsed, ms := c.Reading(now)
 	if p.format == widgetClockAge {
 		age := time.Duration(elapsed) * time.Millisecond
 		label := snapshotAgeText(age.Truncate(time.Minute))
@@ -57,22 +67,22 @@ func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widg
 			Value: label, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true, Color: p.color, Style: ui.TextStyle{Size: p.size},
 		}}
 	}
-	ms := elapsed
-	if c.Countdown {
-		ms = max(int64(0), c.DurationMs-elapsed)
-	}
 	seconds := ms / 1000
 	if c.Countdown && ms%1000 != 0 {
 		seconds++
 	}
-	if c.Running && (c.DurationMs == 0 || elapsed < c.DurationMs) {
+	if c.IsRunning() && (!c.Countdown || ms > 0) && (c.DurationMs == 0 || elapsed < c.DurationMs) {
 		delay := 1000 - elapsed%1000
-		if c.Countdown && ms%1000 != 0 {
-			delay = ms % 1000
+		if c.Countdown {
+			// Countdown labels round up. At an exact second the next change is a full second away.
+			delay = (ms-1)%1000 + 1
 		}
 		s.wakeAfter(ctx, time.Duration(delay)*time.Millisecond)
 	}
 	label := fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+	if absolute {
+		label = mediaTime(seconds)
+	}
 	if p.format == widgetClockMedia {
 		if c.DurationMs == 0 {
 			return cardText(mediaTime(seconds), p.width, p.size, p.color)
@@ -92,7 +102,16 @@ func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widg
 		}}}
 		return widget.Container{Width: p.width, Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(8), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{timeLabel(seconds), bar, timeLabel(c.DurationMs / 1000)}}}
 	}
-	return cardText(label, p.width, p.size, p.color)
+	color := woxview.ColorValue(c.Color.ForAppearance(p.theme.Dark)).Resolve(p.theme, p.color)
+	if c.Countdown && c.DurationMs > 0 {
+		height := p.theme.Scaled(3)
+		track := widget.Container{Width: p.width, Height: height, Color: p.theme.Border, Radius: height / 2}
+		if elapsed > 0 {
+			track.Child = widget.Container{Width: p.width * float32(min(elapsed, c.DurationMs)) / float32(c.DurationMs), Height: height, Radius: height / 2, Color: color}
+		}
+		return widget.Flex{Axis: widget.Vertical, Gap: p.theme.Scaled(2), Children: []widget.Widget{cardText(label, p.width, p.size, p.color), track}}
+	}
+	return cardText(label, p.width, p.size, color)
 }
 
 // Relative labels change at whole minutes, then at whole hours or days as the data ages.

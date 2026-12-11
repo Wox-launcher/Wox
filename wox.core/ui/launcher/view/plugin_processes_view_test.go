@@ -2,12 +2,66 @@ package view
 
 import (
 	"image"
+	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
+
+// A stationary hover follows new deadlines while the table keeps one row per plugin.
+func TestPluginProcessWakeupsUseLiveHoverTooltip(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tag := PluginProcessTag{ID: "next-run", Label: "Next run in 30s", Tooltip: "30s · Quotes\n1m · Widget", WakeupCount: 2}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			return pluginProcessTable(PluginProcessesProps{
+				Theme:     woxcomponent.ControlTheme{DensityScale: 1},
+				Processes: []PluginProcessRow{{ID: "stock", Name: "Stock", Tags: []PluginProcessTag{tag}}},
+			}, 900)
+		})
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		frame := func() {
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 400}, Scale: 1})
+		}
+		frame()
+		const id = "runtime-process-tag-stock-next-run"
+		bounds, ok := host.BoundsForKey(id + "/trigger")
+		if !ok {
+			t.Fatal("missing countdown hover target")
+		}
+		point := woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: point})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: point})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Position: point})
+		frame()
+		if host.HasOverlay() || host.FocusedKey() != "" {
+			t.Fatal("clicking activated or focused the countdown")
+		}
+		checkHint := func() {
+			t.Helper()
+			frame()
+			frame() // The post-frame hover update paints on the following frame.
+			if !slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n woxui.AccessibilityNode) bool {
+				return n.AutomationID == id+"/hint" && n.Label == tag.Tooltip
+			}) {
+				t.Fatalf("expected hover details %q", tag.Tooltip)
+			}
+		}
+		time.Sleep(woxcomponent.HoverTooltipDelay)
+		checkHint()
+		time.Sleep(time.Second)
+		tag.Label, tag.Tooltip = "Next run in 29s", "29s · Quotes\n59s · Widget"
+		checkHint()
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerLeave})
+		if host.HasOverlay() {
+			t.Fatal("leaving the tag kept its tooltip open")
+		}
+	})
+}
 
 func TestPluginProcessesViewAndTableActions(t *testing.T) {
 	stops, restarts, onDemands, opens := 0, 0, 0, 0

@@ -8,6 +8,7 @@ import (
 	"wox/database"
 	"wox/i18n"
 	"wox/setting"
+	"wox/util"
 
 	"github.com/stretchr/testify/require"
 )
@@ -16,6 +17,26 @@ type widgetFixture struct {
 	lifecycleTestPlugin
 	requests chan widget.GetWidgetSnapshotsOption
 	replies  chan widget.GetWidgetSnapshotsResult
+}
+
+// Error labels can be read while the launcher revokes requests for the hidden row.
+func TestWidgetLastErrorWhileVisibilityChanges(t *testing.T) {
+	db := openProcessPolicyTestDB(t, "visibility.db", &database.WoxSetting{}, &database.Oplog{})
+	layout := setting.NewWoxSetting(setting.NewWoxSettingStore(db)).HomepageWidgetLayout
+	service := newManager().Widgets
+	service.store = func() widgetLayoutStore { return layout }
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100 {
+			service.Observe(true, nil)
+			service.Observe(false, nil)
+		}
+	}()
+	for range 200 {
+		service.LastError("one")
+	}
+	<-done
 }
 
 func (p *widgetFixture) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (widget.GetWidgetSnapshotsResult, error) {
@@ -43,7 +64,8 @@ func TestWidgetCatalogEnglishNames(t *testing.T) {
 			"zh_CN": {"plugin_name": "股票", "watchlist": "自选股"},
 		},
 		Widgets: []widget.Declaration{{Id: "watch", Name: "i18n:watchlist", Template: widget.List,
-			Icon: "relative:images/watchlist.png", Title: "i18n:watchlist", TitleIcon: "relative:images/star.png"}},
+			Icon: "relative:images/watchlist.png", Title: "i18n:watchlist", TitleIcon: "relative:images/star.png",
+			PreviewMetrics: []widget.Metric{{Label: "i18n:plugin_name", Icon: "relative:images/stock.png"}}}},
 	}})
 	catalog := manager.Widgets.Catalog(ctx)
 	require.Len(t, catalog, 1)
@@ -55,6 +77,71 @@ func TestWidgetCatalogEnglishNames(t *testing.T) {
 	require.Equal(t, "absolute:/plugins/stock/images/watchlist.png", catalog[0].Icon)
 	require.Equal(t, "自选股", string(catalog[0].Title))
 	require.Equal(t, "absolute:/plugins/stock/images/star.png", catalog[0].TitleIcon)
+	require.Equal(t, "股票", catalog[0].PreviewMetrics[0].Label)
+	require.Equal(t, "absolute:/plugins/stock/images/stock.png", catalog[0].PreviewMetrics[0].Icon)
+	require.Equal(t, "i18n:plugin_name", manager.GetPluginInstanceById("stock").Metadata.Widgets[0].PreviewMetrics[0].Label)
+}
+
+type widgetActionFixture struct {
+	lifecycleTestPlugin
+	called bool
+}
+
+func (p *widgetActionFixture) RunWidgetAction(context.Context, widget.RunWidgetActionOption) (widget.RunWidgetActionResult, error) {
+	p.called = true
+	return widget.RunWidgetActionResult{Success: true}, nil
+}
+
+// A cold action survives a visibility change, while an instance edited during the same wait revokes it.
+func TestWidgetActionDuringColdLoad(t *testing.T) {
+	logger = util.GetLogger()
+	for _, edit := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		db := openProcessPolicyTestDB(t, "actions.db", &database.WoxSetting{}, &database.Oplog{})
+		m := newManager()
+		layout := setting.NewWoxSetting(setting.NewWoxSettingStore(db)).HomepageWidgetLayout
+		m.Widgets.store = func() widgetLayoutStore { return layout }
+		ready, proceed := make(chan struct{}), make(chan struct{})
+		provider := &widgetActionFixture{}
+		pool := NewProcessPool(func() Host {
+			return &blockedLoadHost{lifecycleTestHost: lifecycleTestHost{implementation: provider}, startedLoad: ready, proceed: proceed}
+		})
+		defer pool.Stop(ctx)
+		inst := &Instance{Metadata: Metadata{Id: "cold", Widgets: []widget.Declaration{{Id: "card", Template: widget.Stats, RefreshIntervalSeconds: 60}}},
+			Host: &dedicatedHost{ProcessPool: pool, id: "cold"}, process: newProcessLifecycleWithDB("cold", db)}
+		inst.API = NewAPI(inst)
+		m.lifecycle.appendPluginInstance(inst)
+		require.NoError(t, layout.Set(widget.Layout{Enabled: true, Instances: []widget.Instance{{
+			Id: "one", Width: widget.RowColumns, PluginId: "cold", WidgetId: "card", UpdatedAt: time.Now(),
+			Snapshot: &widget.Snapshot{InstanceId: "one", Actions: []widget.Action{{Id: "act", Title: "Act"}}},
+		}}}))
+		m.Widgets.Observe(true, nil)
+		done := make(chan error, 1)
+		go func() { done <- m.Widgets.RunAction(ctx, "one", "act") }()
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal("host never reached cold load")
+		}
+		m.Widgets.Observe(false, nil)
+		if edit {
+			require.NoError(t, m.Widgets.Edit(func(l *widget.Layout) error {
+				l.Instances[0].Settings = map[string]string{"sensor": "other"}
+				return nil
+			}))
+		}
+		close(proceed)
+		err := <-done
+		if edit {
+			require.Error(t, err)
+		} else {
+			require.NoError(t, err)
+			attempt, _ := m.Widgets.attempts.Load("one")
+			require.True(t, attempt.pendingManual)
+		}
+		require.Equal(t, !edit, provider.called)
+	}
 }
 
 // Widget actions support the plugin's own catalog, Wox translations and dynamic labels.
@@ -137,6 +224,7 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	next := receive()
 	require.Equal(t, "one", next.Instances[0].InstanceId)
 	require.Equal(t, widget.Manual, next.Reason)
+	require.Equal(t, "one", layout.Get().Instances[0].Snapshot.Stats[0].Value)
 	p.replies <- result
 	require.Eventually(t, func() bool { return layout.Get().Instances[0].Snapshot != nil }, 2*time.Second, time.Millisecond)
 	require.Eventually(t, func() bool { return layout.Get().Instances[1].Snapshot != nil }, 2*time.Second, time.Millisecond)
@@ -146,6 +234,20 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	var count int64
 	require.NoError(t, db.Model(&database.Oplog{}).Where("key = ?", layout.Key()).Count(&count).Error)
 	require.Zero(t, count)
+	service.Observe(false, nil)
+	service.Refresh(widget.Manual, "two")
+	require.Empty(t, p.requests)
+	service.Observe(true, nil)
+	o = receive()
+	require.Len(t, o.Instances, 1)
+	require.Equal(t, "two", o.Instances[0].InstanceId)
+	p.replies <- result
+	require.Eventually(t, func() bool {
+		service.mu.Lock()
+		defer service.mu.Unlock()
+		a, _ := service.attempts.Load("two")
+		return !a.running
+	}, time.Second, time.Millisecond)
 	service.Observe(false, nil)
 	require.NoError(t, service.Edit(func(l *widget.Layout) error {
 		l.Instances[0].Background = true
@@ -159,6 +261,19 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	p.replies <- widget.GetWidgetSnapshotsResult{}
 	require.Eventually(t, func() bool { return service.Failed("one") }, 2*time.Second, time.Millisecond)
 	require.Equal(t, "one", service.Layout().Instances[0].Snapshot.Stats[0].Value)
+	service.Refresh(widget.Manual, "one")
+	receive()
+	idle := widget.Snapshot{InstanceId: "one", EmptyState: &widget.EmptyState{Title: "No sensors"}, Actions: []widget.Action{{Id: "connect", Title: "Connect"}}}
+	p.replies <- widget.GetWidgetSnapshotsResult{Snapshots: []widget.Snapshot{idle}}
+	require.Eventually(t, func() bool { return !service.Failed("one") && service.Layout().Instances[0].Snapshot.EmptyState != nil }, 2*time.Second, time.Millisecond)
+	restored := setting.NewWoxSetting(store).HomepageWidgetLayout.Get().Instances[0].Snapshot
+	require.Equal(t, "No sensors", restored.EmptyState.Title)
+	service.Refresh(widget.Manual, "one")
+	receive()
+	p.replies <- widget.GetWidgetSnapshotsResult{Snapshots: []widget.Snapshot{{InstanceId: "one", Error: "Sensor unavailable"}}}
+	require.Eventually(t, func() bool { return service.Failed("one") }, 2*time.Second, time.Millisecond)
+	require.Equal(t, "Sensor unavailable", service.LastError("one"))
+	require.Equal(t, "connect", service.Layout().Instances[0].Snapshot.Actions[0].Id)
 	service.Refresh(widget.Manual, "one")
 	receive()
 	require.NoError(t, service.Edit(func(l *widget.Layout) error {

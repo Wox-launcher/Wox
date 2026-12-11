@@ -47,7 +47,7 @@ extern int32_t woxGoLinuxKey(uintptr_t context, const char *key, uint8_t modifie
 extern void woxGoLinuxWebViewMessage(uintptr_t context, const char *message);
 extern void woxGoLinuxWebViewEscapeDiagnostic(uintptr_t context, const char *detail);
 extern void woxGoLinuxTextInput(uintptr_t context, uint8_t kind, const char *text);
-extern void woxGoLinuxPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, uint8_t modifiers);
+extern void woxGoLinuxPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, double wheel_ticks, uint8_t smooth, uint8_t modifiers);
 extern void woxGoLinuxObservePointer(uintptr_t context, float desktop_x, float desktop_y, int32_t inside);
 extern void woxGoLinuxFileDrop(uintptr_t context, const char *paths);
 extern int32_t woxGoLinuxAccessibilityAction(uintptr_t context, uint64_t node_id, const char *action, const char *value);
@@ -2227,7 +2227,17 @@ static void emit_pointer(WoxLinuxWindow *window, GdkEvent *event, uint8_t kind, 
     pointer_client_position(window, event_window, x, y, &client_x, &client_y);
     observe_linux_pointer(window, client_x, client_y, kind != WOX_POINTER_LEAVE);
     window->dispatching_pointer_event = event;
-    woxGoLinuxPointer(window->context, kind, (float)client_x, (float)client_y, button, (float)scroll_x, (float)scroll_y, portable_modifiers(state));
+    double wheel_ticks = 0;
+    uint8_t smooth = 0;
+    if (kind == WOX_POINTER_SCROLL && event != NULL) {
+      GdkDevice *device = gdk_event_get_source_device(event);
+      if (event->scroll.direction != GDK_SCROLL_SMOOTH || (device != NULL && gdk_device_get_source(device) == GDK_SOURCE_MOUSE)) {
+        wheel_ticks = (fabs(scroll_x) > fabs(scroll_y) ? scroll_x : scroll_y) / 40.0;
+      } else {
+        smooth = 1;
+      }
+    }
+    woxGoLinuxPointer(window->context, kind, (float)client_x, (float)client_y, button, (float)scroll_x, (float)scroll_y, wheel_ticks, smooth, portable_modifiers(state));
     window->dispatching_pointer_event = NULL;
   }
 }

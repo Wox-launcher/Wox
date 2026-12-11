@@ -76,7 +76,62 @@ Stats and gauges accept multiple metrics. A fraction ranges from zero to one. Ga
 
 For stats and gauges, set `UpdatedAtMs` to the time the source data last changed or refreshed, in Unix milliseconds. Wox shows its relative age in the header and updates the label between plugin refreshes. Omit it when the source timestamp is unknown.
 
-A running timer or playback position includes `ObservedAtMs` as Unix milliseconds. Wox advances the display from that timestamp and clamps it to `DurationMs` when provided. Set `Running` to false to freeze at `ElapsedMs`. List items can include an `Icon`, and media can include a `Cover`, both in Wox image-string format.
+A sampled running timer or playback position includes `ObservedAtMs` as Unix milliseconds. Wox advances the display from that timestamp and clamps it to `DurationMs` when provided. Set `Running` to false to freeze at `ElapsedMs`. Media positions also accept the absolute start, end and pause timestamps described under Timer. List items can include an `Icon`, and media can include a `Cover`, both in Wox image-string format.
+
+### Empty, loading and failed states
+
+For `stats`, `gauges`, `charts`, `list`, `timer` and `media`, supply an optional `EmptyState` with a required `Title` and optional `Subtitle`. Wox displays it when the collection has no entries or the timer or media is absent. The declaration icon stays in the corner and the card keeps its actions. A populated snapshot can include the same empty state; its content takes precedence. Without a custom message Wox uses the widget name and a localized “No data” message. The `status` template already has a title and description of its own.
+
+For example, the following snapshot lets a user start a focus session from an idle timer.
+
+```json
+{
+  "InstanceId": "focus",
+  "EmptyState": {"Title": "Ready to focus?", "Subtitle": "Start a focus session"},
+  "CardActionIds": ["start"],
+  "Actions": [{"Id": "start", "Title": "Start session"}]
+}
+```
+
+After `start` succeeds, the handler can return the same instance with a `Timer` containing `EndsAtMs`, `DurationMs` and `Subtitle`. A completed countdown stays at zero. Return an empty snapshot to show the prompt again. For a signed-out account the same pattern can pair a sign-in action with an empty list, chart, or media card.
+
+Loading lasts until the asynchronous snapshot handler returns. Wox shows the cached content during refresh, or a loading indicator on first open. Return a successful empty snapshot for a known empty result. A failed request, a missing instance in a batch, or an explicit `Error` retains cached content. **Show widget error** opens the latest failure details.
+
+### Template capabilities
+
+The following mapping follows the [Raycast Widget API](https://developers.raycast.com/api-reference/widget). Names in the Wox column are snapshot fields. Wox owns layout, keyboard focus and painting in both the launcher and Settings preview.
+
+| Template | Wox plugin contract |
+| --- | --- |
+| Stats | Each metric has a `Label`, formatted `Value` and optional `Unit`. `Fraction` and `Color` draw progress rings. Multiple readings share concentric rings with matching dots and hover emphasis. `IsStale` adds a clock beside the value and `Tooltip` describes its age. |
+| Gauges | Use snapshot `GaugeStyle` for the whole card, or metric `Style` for individual rings or dials. An omitted `Fraction` leaves the gauge without a reading. A supplied `Value` overrides the rounded percentage. Metrics support `Color`, `Subtitle`, a ring `Icon` and `IconTint`, faded `IsStale` readings and a `Tooltip`. |
+| Charts | A chart can have its own `Title`, `Accessories` and actions even when several share a page. A `line-chart` can use `Series` for timed or evenly spaced readings, gaps, explicit bounds and a reference line. The existing WoxView `props` form also supports filled lines, bars, scatter plots and pies. |
+| List | Choose `ListLayout: "tiles"` or `"rows"`. Wox retains rows as its default for existing plugins. Each item supports `SubtitleColor`, `IconTint`, `IconTooltip` and ordered `Accessories` in addition to its existing fields. Items without actions can omit `Id`. |
+| Media | The sampled `Position` advances locally. Supply `AppIcon` for the current player's corner artwork, independently of the track `Cover`. Duration is optional for live streams. Playback controls use action IDs. To resume from an empty state, supply `EmptyState`, a media object with an empty title and a `PlayPauseActionId`, and its action descriptor. Wox also displays available progress on narrow cards. |
+| Status | `Status.Title` and optional `Status.Description` form the card content, with the declaration icon in the corner. |
+| Timer | Set `Timer.EndsAtMs` for a countdown or `StartedAtMs` for a stopwatch. These are Unix millisecond timestamps. `EndsAtMs` takes priority. `PausedAtMs` freezes the display at that instant. `DurationMs` adds a countdown progress bar. `Color` colors the bar or, without a bar, the time. `Subtitle` describes the session. The existing elapsed/observed sample format remains supported. |
+
+Colors use the WoxView format. Supply a hex literal, a semantic token such as `"$success"`, or a light/dark pair such as `{"light":"#166534","dark":"#86efac"}`. The theme selects the active color when drawing the card. An accessory supports `Text`, `Color`, `Icon`, `IconTint` and `Tooltip`. A text-and-icon pair is one hover target. Existing `Tone` values and the singular list `Accessory` remain supported. Fractional readings are clamped to 0–1.
+
+### Sampled lines
+
+Use `Series.Values` for evenly spaced numbers or `Series.Points` for timestamped readings. A null value breaks the line. Use `Min` and `Max` for vertical bounds and `Start` and `End` for a time window. Wox clips segments crossing the window and leaves trailing time empty if readings stop. A `ReferenceLine` extends an automatic range or is hidden outside an explicit bound. A series keeps the latest 120 evenly spaced readings or reduces timed readings across their time range while retaining extrema. A single sampled chart draws its line across the full card width. A chart with fewer than two readings keeps its heading.
+
+```json
+{
+  "InstanceId": "latency",
+  "Charts": [{
+    "type": "line-chart",
+    "Id": "api",
+    "Title": "API latency",
+    "Accessories": [{"Text": "48 ms", "Color": "$success"}],
+    "Series": {
+      "Min": 0, "Max": 100, "ReferenceLine": 75,
+      "Points": [{"Time": 1700000000000, "Value": 30}, {"Time": 1700000060000, "Value": null}, {"Time": 1700000120000, "Value": 48}]
+    }
+  }]
+}
+```
 
 ### Chart headers
 
@@ -104,7 +159,7 @@ For charts that each need a full page at every card width, send `ChartPages` in 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Charts and list tiles | 1 | 1 | 2 | 2 | 3 | 4 |
 | Gauges | 1 | 2 | 3 | 4 | 4 | 4 |
-| Stats | 1 | 2 | 2 | 3 | 3 | 4 |
+| Stats | 1 | 1 | 2 | 3 | 3 | 4 |
 | List rows | 3 | 3 | 6 | 6 | 9 | 9 |
 
 List snapshots default to rows, with three rows per column. Set `"ListLayout": "tiles"` on the snapshot for side-by-side items. For chart collections, each entry in `Charts` is a complete chart. A nonempty `Charts` takes precedence over the single `Chart` field. Status, timer and media each show one view.
@@ -117,7 +172,7 @@ List widgets can declare `Title` (localizable text) and `TitleIcon` (a Wox image
 { "Id": "favorites", "Name": "Clipboard favorites", "Template": "list", "Title": "Favorites", "TitleIcon": "relative:images/star.png" }
 ```
 
-When `Items` is empty, a snapshot can supply a short empty-state message in its own `Title` field.
+Existing list snapshots can still use `Title` for a short empty message. New widgets can declare a two-line `EmptyState` on every snapshot.
 
 Click a dot on the right of the card to select a page, or select the card and use ⌘⇧↑/↓ on macOS or Ctrl+Shift+↑/↓ on Windows and Linux. Page changes read the cached snapshot locally. Scheduled and manual refreshes continue on their own schedule. When the card changes width, Wox keeps the previously visible first item on screen when possible.
 
@@ -131,4 +186,12 @@ Use a translation key such as `"Title": "i18n:action_play"` to display the actio
 
 The footer uses `Title` by default. Set the optional `ToolbarTitle` when the action panel needs more context, for example `{"Id":"copy/link","Title":"Copy release link","ToolbarTitle":"Copy"}`. Both titles accept translation keys.
 
-Implement `runWidgetAction` (Node.js), `run_widget_action` (Python and Rust) or `RunWidgetAction` (Go). The option contains `InstanceId`, `WidgetId`, `Settings` and `ActionId`. Check that the action still applies to the underlying object, perform it and return `{ "Success": true }` to request an updated snapshot. The handler can run in a new plugin process, so its action IDs must remain meaningful across restarts. Python wire types are available in `wox_plugin.widget`, TypeScript types in `@wox-launcher/wox-plugin`, and Rust structs in `wox_plugin`.
+Implement `runWidgetAction` (Node.js), `run_widget_action` (Python and Rust) or `RunWidgetAction` (Go). The option contains `InstanceId`, `WidgetId`, `Settings` and `ActionId`. Check that the action still applies to the underlying object, perform it and return `{ "Success": true }` to request an updated snapshot. If the homepage closes during an action, Wox still dispatches it while the instance, settings and action ID remain valid. When background refresh is unavailable, Wox requests the updated snapshot the next time the homepage or its preview opens. The handler can run in a new plugin process, so its action IDs must remain meaningful across restarts. Python wire types are available in `wox_plugin.widget`, TypeScript types in `@wox-launcher/wox-plugin`, and Rust structs in `wox_plugin`. Rust providers can match `option.refresh_reason()` against `WidgetReason` and use `serde_json::to_value(WidgetChart { ... })` to populate the existing JSON chart fields.
+
+### Item and card actions
+
+Register action descriptors in `Actions`. For `Stats`, `Gauges`, `Items` and chart entries, supply a stable, unique item `Id` and an ordered `ActionIds` list. The first ID runs on an item click. A page with exactly one actionable item as its only entry gives that item's commands priority on Enter and in the Actions panel. Read-only entries still occupy their numeric positions.
+
+Use `CardActionIds` to explicitly order the card's own commands separately from item and media commands. An empty array declares no card-specific commands. With an explicit card action, clicking the card body runs its primary action. Legacy cards retain click-to-select and double-click-to-run. A custom empty state with a primary action also supports single-click activation.
+
+With a card selected, ⌘/Ctrl plus a digit runs the visible item at that position. For a position across the whole row use ⌥⌘ plus the digit on macOS or Ctrl+Shift plus the digit on Windows and Linux. Zero addresses position ten. A selected media card uses Space or ⌘/Ctrl+P for play/pause, and Alt/Option+← or → for previous/next.

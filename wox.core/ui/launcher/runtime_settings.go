@@ -3,9 +3,11 @@ package launcher
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"wox/common/icons"
 	"wox/network"
@@ -184,9 +186,8 @@ func (c *runtimeSettingsController) buildPluginProcessesPage(snapshot settingsSn
 
 func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot, imageScale float32) []launcherview.PluginProcessRow {
 	items := make([]contract.PluginProcessItem, 0, len(snapshot.runtime.Processes.Items))
-	all := snapshot.runtime.ProcessFilter == runtimeProcessFilterAll
 	for _, item := range snapshot.runtime.Processes.Items {
-		if all || item.Snapshot.IsRunning() || item.Snapshot.State == woxplugin.ProcessStarting || item.Snapshot.State == woxplugin.ProcessSuspended {
+		if snapshot.runtime.ProcessFilter.includes(item.Snapshot) {
 			items = append(items, item)
 		}
 	}
@@ -217,6 +218,7 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 	})
 	busy := snapshot.runtime.ProcessAction != "" || snapshot.runtime.Restarting != "" || snapshot.runtime.Refreshing != ""
 	offline := network.IsOffline()
+	now := time.Now()
 	rows := make([]launcherview.PluginProcessRow, 0, len(items))
 	for _, item := range items {
 		pluginID := item.PluginID
@@ -236,12 +238,8 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		} else if running && s.State == woxplugin.ProcessRunning {
 			tags = append(tags, launcherview.PluginProcessTag{ID: "idle", Label: fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_idle"), s.IdleSeconds)})
 		}
-		if !item.Disabled && s.State != woxplugin.ProcessScheduled && s.State != woxplugin.ProcessSuspended && s.NextRunSeconds != nil {
-			tags = append(tags, launcherview.PluginProcessTag{
-				ID:      "next-run",
-				Label:   fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_next_run"), formatProcessCountdown(*s.NextRunSeconds)),
-				Tooltip: s.Reason,
-			})
+		if !offline && !item.Disabled && s.State != woxplugin.ProcessSuspended && len(item.Wakeups) > 0 {
+			tags = append(tags, c.processWakeupTag(item.Wakeups, now))
 		}
 		details := []string{}
 		if len(s.Children) > 0 {
@@ -332,6 +330,42 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 	return rows
 }
 
+// The badge follows the earliest deadline. Hovering explains all pending wakes in deadline order.
+func (c *runtimeSettingsController) processWakeupTag(runs []woxplugin.ProcessWakeup, now time.Time) launcherview.PluginProcessTag {
+	tag := launcherview.PluginProcessTag{ID: "next-run", WakeupCount: len(runs)}
+	details := make([]string, 0, len(runs))
+	for index, run := range runs {
+		var remaining string
+		if run.At.After(now) {
+			remaining = formatProcessCountdown(int(math.Ceil(run.At.Sub(now).Seconds())))
+			if index == 0 {
+				tag.Label = fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_next_run"), remaining)
+			}
+		} else {
+			// The deadline can pass before the scheduler dispatches or the next sample arrives.
+			remaining = c.language.translate("i18n:ui_plugin_process_due_now")
+			if index == 0 {
+				tag.Label = remaining
+			}
+		}
+		name := run.Name
+		switch run.Kind {
+		case woxplugin.ProcessWakeupWidget:
+			name = fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_wake_widget"), name)
+		case woxplugin.ProcessWakeupAlarm:
+			name = fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_wake_alarm"), name)
+		case woxplugin.ProcessWakeupRestart:
+			name = c.language.translate("i18n:ui_plugin_process_wake_restart")
+		}
+		if len(runs) > 1 {
+			name = remaining + " · " + name
+		}
+		details = append(details, name)
+	}
+	tag.Tooltip = strings.Join(details, "\n")
+	return tag
+}
+
 func formatCompactBytes(bytes uint64) string {
 	switch {
 	case bytes >= 1<<30:
@@ -357,11 +391,7 @@ func formatProcessCountdown(seconds int) string {
 		}
 		return fmt.Sprintf("%dm %ds", m, s)
 	}
-	h, m := seconds/3600, (seconds%3600)/60
-	if m == 0 {
-		return fmt.Sprintf("%dh", h)
-	}
-	return fmt.Sprintf("%dh %dm", h, m)
+	return fmt.Sprintf("%dh %dm %ds", seconds/3600, (seconds%3600)/60, seconds%60)
 }
 
 func (c *runtimeSettingsController) pluginProcessesLabels() launcherview.PluginProcessesLabels {

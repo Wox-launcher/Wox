@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	woxplugin "wox/plugin"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	"wox/util"
@@ -18,6 +19,10 @@ const (
 	runtimeProcessFilterRunning runtimeProcessFilter = "running"
 	runtimeProcessFilterAll     runtimeProcessFilter = "all"
 )
+
+func (f runtimeProcessFilter) includes(s woxplugin.ProcessSnapshot) bool {
+	return f == runtimeProcessFilterAll || s.IsRunning() || s.State == woxplugin.ProcessStarting || s.State == woxplugin.ProcessSuspended
+}
 
 type runtimeProcessSort string
 
@@ -397,23 +402,43 @@ func (c *runtimeSettingsController) pollPluginProcesses() {
 	}
 	c.pollingProcesses = true
 	util.Go(c.lifecycleCtx, "poll runtime plugin processes", func() {
-		ticker := time.NewTicker(5 * time.Second)
+		const sampleInterval = 5 * time.Second
+		nextSample := time.Now().Add(sampleInterval)
+		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
+		var sampleDone <-chan struct{}
 		for {
 			select {
 			case <-c.lifecycleCtx.Done():
 				return
-			case <-ticker.C:
+			case <-sampleDone:
+				sampleDone = nil
+			case now := <-ticker.C:
 				visible := false
-				if !c.deps.OnUI("check runtime settings visibility", func() {
+				if !c.deps.OnUI("update plugin process countdowns", func() {
 					visible = c.settings.open && c.settings.tab == "processes"
 					if !visible {
 						c.pollingProcesses = false
+						return
+					}
+					if slices.ContainsFunc(c.processes.Items, func(item contract.PluginProcessItem) bool {
+						return len(item.Wakeups) > 0 && c.processFilter.includes(item.Snapshot)
+					}) {
+						c.deps.Invalidate()
 					}
 				}) || !visible {
 					return
 				}
-				c.reloadPluginProcesses()
+				// Resource samples may block. The countdown only needs cached deadlines and the local clock.
+				if sampleDone == nil && !now.Before(nextSample) {
+					nextSample = now.Add(sampleInterval)
+					done := make(chan struct{})
+					sampleDone = done
+					util.Go(c.lifecycleCtx, "sample plugin processes", func() {
+						defer close(done)
+						c.reloadPluginProcesses()
+					})
+				}
 			}
 		}
 	})
@@ -503,6 +528,7 @@ func cloneRuntimeProcessSummary(summary contract.RuntimeProcessSummary) contract
 		for i, item := range summary.Items {
 			item.Snapshot.Children = slices.Clone(item.Snapshot.Children)
 			item.Snapshot.Reasons = slices.Clone(item.Snapshot.Reasons)
+			item.Wakeups = slices.Clone(item.Wakeups)
 			cloned.Items[i] = item
 		}
 	}

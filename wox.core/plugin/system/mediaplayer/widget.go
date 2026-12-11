@@ -18,10 +18,11 @@ func (m *MediaPlayerPlugin) GetWidgetSnapshots(ctx context.Context, option widge
 	if err != nil {
 		return widget.GetWidgetSnapshotsResult{}, err
 	}
-	s := widget.Snapshot{Media: &widget.MediaData{}}
+	s := widget.Snapshot{}
 	if info == nil {
-		s.Media.Title = m.api.GetTranslation(ctx, "plugin_mediaplayer_no_media")
+		s.EmptyState = &widget.EmptyState{Title: "i18n:plugin_mediaplayer_no_media"}
 	} else {
+		s.Media = &widget.MediaData{}
 		playing := info.State == PlaybackStatePlaying
 		s.Media.Title, s.Media.Subtitle = info.Title, info.Artist
 		if s.Media.Title == "" {

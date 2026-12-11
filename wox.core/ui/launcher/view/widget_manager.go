@@ -80,10 +80,14 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 	if count > 0 {
 		tools = append(tools, widgetManagerIconButton(t, "widget-settings-remove", p.Remove, icons.ActionDelete, false, p.OnRemove))
 	}
-	layout := []widget.Widget{section(p.Layout, p.LayoutSummary, widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: tools}), s.previewRow(ctx, p, w)}
+	onDrag := func(drag widget.DragFeedback) {
+		s.drag = drag
+		ctx.Invalidate()
+	}
+	layout := []widget.Widget{section(p.Layout, p.LayoutSummary, widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: tools}), s.previewRow(ctx, p, w, onDrag)}
 	updateSearch := func(query string) { ctx.SetState(func() { s.libraryQuery = query }) }
 	search := component.WoxSearchField(component.SearchFieldProps{
-		ID: "widget-library-search", Label: p.SearchLabel, Value: s.libraryQuery, Width: component.SettingsChoiceControlWidth,
+		ID: "widget-library-search", Label: p.SearchLabel, Value: s.libraryQuery, Width: min(max(0, w-settingRowHorizontalInset), t.Scaled(component.SettingsChoiceControlWidth)),
 		Window: p.Window, SearchIcon: p.SearchIcon, Theme: t, OnChanged: updateSearch, OnClear: func() { updateSearch(""); ctx.RequestFocus("widget-library-search") },
 	})
 	searchRow := widget.Container{Width: w, Padding: widget.Insets{Right: settingRowHorizontalInset}, Child: widget.Flex{
@@ -107,18 +111,28 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		if count >= widgetmodel.MaxCards {
 			color = settingsColorAlpha(t.TextSecondary, 100)
 		}
-		plusSize := t.Scaled(26)
-		plus := widget.Container{Width: plusSize, Height: plusSize, Radius: plusSize / 2, Color: t.InputBackground, Child: widget.Align{Width: plusSize, Height: plusSize, Horizontal: .5, Vertical: .5, Child: component.IconGlyph(icons.ControlAdd, t.Scaled(14), color)}}
+		plusSize := t.Scaled(component.SettingsCompactControlHeight)
+		plus := component.WoxIconButton(component.IconButtonProps{
+			ID: item.ID, Label: p.Add + " · " + item.Name, Icon: component.IconGlyph(icons.ControlAdd, t.Scaled(14), color),
+			Width: plusSize, Height: plusSize, Radius: plusSize / 2, Background: t.InputBackground, HoverBackground: t.Hover,
+			FocusRingColor: t.Focus, Disabled: count >= widgetmodel.MaxCards, OnTap: item.Activate,
+		})
 		content := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap, Children: []widget.Widget{
 			widget.Expanded{Child: widgetManagerIdentity(t, item, t.Scaled(36), false)},
-			widget.Keyed{Key: widget.Key(item.ID + "-thumbnail"), Child: widgetCatalogThumbnail(t, item.Card.Declaration)},
+			widget.Keyed{Key: widget.Key(item.ID + "-thumbnail"), Child: widgetCatalogThumbnail(t, item.Card)},
 			plus,
 		}}
-		var tile widget.Widget = component.WoxListItem(component.ListItemProps{ID: item.ID, Label: p.Add + " · " + item.Name, Width: cellWidth, Height: cellHeight,
-			Padding: widget.Insets{Left: cellInset, Right: cellInset}, Theme: t, Disabled: count >= widgetmodel.MaxCards, OnTap: item.Activate,
+		selected := s.selectedLibraryID == item.ID
+		border := ui.Color{}
+		if selected {
+			border = t.Focus
+		}
+		var tile widget.Widget = component.WoxListItem(component.ListItemProps{ID: item.ID + "/card", Label: item.Name, Width: cellWidth, Height: cellHeight,
+			Padding: widget.Insets{Left: cellInset, Right: cellInset}, Theme: t, Selected: selected, BorderWidth: 1, BorderColor: border,
+			OnTap: func() { ctx.SetState(func() { s.selectedLibraryID = item.ID }) },
 			Child: widget.Align{Width: cellWidth - 2*cellInset, Height: cellHeight, Vertical: .5, Child: content}})
 		if count < widgetmodel.MaxCards {
-			tile = s.dragSource(ctx, item, widgetLibrarySource, tile)
+			tile = widget.DragRegion{Key: widget.Key(item.ID + "-drag"), Scope: &s.scope, SourceKey: item.ID, SourceType: string(widgetLibrarySource), OnDragFeedback: onDrag, Child: tile}
 		}
 		tiles = append(tiles, tile)
 	}
@@ -136,7 +150,8 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 	}
 	children = append(children, widget.Flex{Axis: widget.Vertical, Gap: gap, Children: library})
 	if p.Message != "" {
-		children = append(children, widget.Text{Value: p.Message, Color: t.Error})
+		children = append(children, widget.Semantics{Role: ui.AccessibilityRoleText, Label: p.Message, LiveRegion: ui.AccessibilityLiveRegionPolite,
+			Child: widget.TextBlock{Value: p.Message, Color: t.Error, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}}})
 	}
 	page := SettingsPage(SettingsPageProps{ID: "widget-manager", ScrollController: s.scroll, Width: p.Width, Height: p.Height, Theme: t, Gap: t.Scaled(24), Children: children})
 	return s.dragSurface(ctx, p, page)

@@ -64,9 +64,10 @@ type PluginProcessSortOption struct {
 
 // PluginProcessTag renders one inline metadata tag next to a plugin name.
 type PluginProcessTag struct {
-	ID      string
-	Label   string
-	Tooltip string
+	ID          string
+	Label       string
+	Tooltip     string
+	WakeupCount int
 	// Accent highlights tags that explain a special state, such as a pinned process.
 	Accent bool
 }
@@ -124,7 +125,7 @@ func buildPluginProcessesView(props PluginProcessesProps) woxwidget.Widget {
 		pluginProcessToolbar(props, contentWidth),
 	}
 	if props.Error != "" {
-		children = append(children, woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Bottom: 6}, Child: woxwidget.TextBlock{
+		children = append(children, woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Bottom: props.Theme.Scaled(6)}, Child: woxwidget.TextBlock{
 			Value: props.Error, MaxLines: 1, MinLineHeight: props.Theme.Scaled(18), Style: woxui.TextStyle{Size: props.Theme.Scaled(11)}, Color: props.Theme.Error,
 		}})
 	}
@@ -132,7 +133,7 @@ func buildPluginProcessesView(props PluginProcessesProps) woxwidget.Widget {
 	var keepVisible woxwidget.Key
 	if len(props.Settings) > 0 {
 		children = append(children,
-			woxwidget.Container{Width: contentWidth, Height: 16},
+			woxwidget.Container{Width: contentWidth, Height: props.Theme.Scaled(16)},
 			woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Labels.SettingsSection, Width: contentWidth, Theme: props.Theme}),
 		)
 		for _, row := range props.Settings {
@@ -143,7 +144,7 @@ func buildPluginProcessesView(props PluginProcessesProps) woxwidget.Widget {
 			}
 		}
 	}
-	children = append(children, woxwidget.Container{Width: contentWidth, Height: 16})
+	children = append(children, woxwidget.Container{Width: contentWidth, Height: props.Theme.Scaled(16)})
 	return SettingsPage(SettingsPageProps{
 		Theme: props.Theme, ID: "processes-page-scroll", Width: props.Width, Height: props.Height, Children: children, KeepVisibleKey: keepVisible,
 	})
@@ -169,8 +170,8 @@ func pluginProcessToolbar(props PluginProcessesProps, width float32) woxwidget.W
 			return woxwidget.Container{}
 		}
 		return woxwidget.Container{
-			Radius: 8, Color: props.Theme.InputBackground, BorderColor: runtimeOutlineColor(props.Theme), BorderWidth: 1,
-			Padding: woxwidget.UniformInsets(3), Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: buttons},
+			Radius: props.Theme.Scaled(8), Color: props.Theme.InputBackground, BorderColor: runtimeOutlineColor(props.Theme), BorderWidth: 1,
+			Padding: woxwidget.UniformInsets(props.Theme.Scaled(3)), Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: buttons},
 		}
 	}
 	controls := make([]woxwidget.Widget, 0, 3)
@@ -178,15 +179,15 @@ func pluginProcessToolbar(props PluginProcessesProps, width float32) woxwidget.W
 		controls = append(controls, wrapSelector(filterButtons))
 	}
 	if len(filterButtons) > 0 && len(sortButtons) > 0 {
-		controls = append(controls, woxwidget.Container{Width: 8})
+		controls = append(controls, woxwidget.Container{Width: props.Theme.Scaled(8)})
 	}
 	if len(sortButtons) > 0 {
 		controls = append(controls, wrapSelector(sortButtons))
 	}
 	return woxwidget.Container{
-		Width: width, Padding: woxwidget.Insets{Bottom: 12},
+		Width: width, Padding: woxwidget.Insets{Bottom: props.Theme.Scaled(12)},
 		Child: woxwidget.Flex{
-			Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: 12,
+			Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: props.Theme.Scaled(12),
 			Children: []woxwidget.Widget{
 				woxwidget.Expanded{Child: woxwidget.TextBlock{
 					Value: props.Summary, MaxLines: 1, MinLineHeight: props.Theme.Scaled(20),
@@ -327,11 +328,20 @@ func pluginProcessTableRow(props PluginProcessesProps, row PluginProcessRow, sty
 		if tag.Accent {
 			tagColor = theme.Info
 		}
-		var tagWidget woxwidget.Widget = woxcomponent.WoxTag(tag.Label, tagColor, theme)
-		if tag.Tooltip != "" && props.OnTooltip != nil {
-			tooltip := tag.Tooltip
-			tagWidget = woxwidget.Gesture{ID: "runtime-process-tag-" + row.ID + "-" + tag.ID, OnHoverAt: func(inside bool, bounds woxui.Rect) {
-				props.OnTooltip(inside, tooltip, bounds)
+		id := "runtime-process-tag-" + row.ID + "-" + tag.ID
+		var tagWidget woxwidget.Widget
+		if tag.WakeupCount > 1 {
+			chevron := woxcomponent.DisclosureChevronGlyph(theme.Scaled(12), tagColor, false)
+			tagWidget = woxcomponent.WoxTagWithLeading(tag.Label, tagColor, theme, chevron)
+		} else {
+			tagWidget = woxcomponent.WoxTag(tag.Label, tagColor, theme)
+		}
+		if tag.WakeupCount > 0 {
+			// A retained tooltip picks up each countdown tick while the pointer stays still.
+			tagWidget = woxcomponent.WoxTooltip(woxcomponent.TooltipProps{Key: woxwidget.Key(id), Message: tag.Tooltip, Theme: theme, Child: tagWidget})
+		} else if tag.Tooltip != "" && props.OnTooltip != nil {
+			tagWidget = woxwidget.Gesture{ID: id, OnHoverAt: func(inside bool, bounds woxui.Rect) {
+				props.OnTooltip(inside, tag.Tooltip, bounds)
 			}, Child: tagWidget}
 		}
 		nameChildren = append(nameChildren, tagWidget)
@@ -437,9 +447,9 @@ func pluginProcessActionButton(props PluginProcessesProps, id, label, iconName s
 func pluginProcessStatusColor(statusCode string, theme woxcomponent.ControlTheme) woxui.Color {
 	switch statusCode {
 	case "running", "background", "keep_alive", "scheduled":
-		return woxui.Color{R: 72, G: 190, B: 112, A: 255}
+		return theme.Success
 	case "starting":
-		return woxui.Color{R: 225, G: 166, B: 64, A: 255}
+		return theme.Warning
 	case "warning", "suspended":
 		return theme.Error
 	default:

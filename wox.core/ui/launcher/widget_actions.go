@@ -18,6 +18,7 @@ type widgetCommand string
 
 const (
 	widgetPluginAction    widgetCommand = ""
+	widgetShowError       widgetCommand = "error"
 	widgetRefresh         widgetCommand = "refresh"
 	widgetManage          widgetCommand = "manage"
 	widgetConfigurePlugin widgetCommand = "configure-plugin"
@@ -34,12 +35,48 @@ func (c widgetCard) actionPanelEntries() []actionPanelEntry {
 	primary := c.primaryAction()
 	var entries []actionPanelEntry
 	if c.Snapshot != nil {
+		order := slices.Clone(c.pageActions())
+		if c.Snapshot.CardActionIds == nil {
+			for _, action := range c.Snapshot.Actions {
+				order = append(order, action.Id)
+			}
+		} else {
+			order = append(order, c.Snapshot.CardActionIds...)
+			if m := c.Snapshot.Media; m != nil {
+				order = append(order, m.PlayPauseActionId, m.NextActionId, m.PreviousActionId)
+			}
+		}
+		if c.Snapshot.CardActionIds != nil {
+			first, end := c.pages.Range()
+			for i := first; i < end; i++ {
+				order = append(order, c.Snapshot.ItemActions(c.declaration.Template, i)...)
+			}
+		}
+		descriptors := make(map[string]widget.Action, len(c.Snapshot.Actions))
 		for _, action := range c.Snapshot.Actions {
+			descriptors[action.Id] = action
+		}
+		for _, actionID := range order {
+			action, exists := descriptors[actionID]
+			if !exists {
+				continue
+			}
+			delete(descriptors, actionID)
+
 			id := "widget-" + c.Id + "-action-" + action.Id
 			entry := actionPanelEntry{ID: id, Key: id, Name: action.Title, ToolbarTitle: action.ToolbarTitle, SearchAliases: action.SearchAliases, Icon: fromCoreImage(icons.Get(view.WidgetActionIcon(c.Snapshot.Media, action.Id))),
 				Source: actionPanelSourceWidget, WidgetInstanceID: c.Id, WidgetActionID: action.Id, IsDefault: action.Id == primary}
 			if entry.IsDefault {
 				entry.Hotkey = "enter"
+			} else if media := c.Snapshot.Media; media != nil {
+				switch action.Id {
+				case media.PlayPauseActionId:
+					entry.Hotkey = primaryHotkey("p")
+				case media.PreviousActionId:
+					entry.Hotkey = "alt+left"
+				case media.NextActionId:
+					entry.Hotkey = "alt+right"
+				}
 			}
 			entries = append(entries, entry)
 		}
@@ -54,6 +91,9 @@ func (c widgetCard) actionPanelEntries() []actionPanelEntry {
 		entries = append(entries, entry)
 	}
 	add(widgetRefresh, "ui_refresh", icons.ControlRefresh, "")
+	if c.failed {
+		add(widgetShowError, "ui_widget_show_error", icons.ActionError, "")
+	}
 	if c.leftID != "" {
 		add(widgetMoveLeft, "ui_widget_left", icons.ControlArrowLeft, primaryHotkey("alt+left"))
 	}
@@ -105,6 +145,11 @@ func (a *App) activateWidgetCardAction(entry actionPanelEntry) {
 	case widgetPluginAction:
 		a.actions.hideActionPanel()
 		a.runWidgetAction(card.Id, entry.WidgetActionID)
+	case widgetShowError:
+		a.actions.hideActionPanel()
+		if detail := a.widgetService().LastError(card.Id); detail != "" {
+			a.toolbar.applySystemToolbarMessage(toolbarMessage{ID: "widget-refresh-error", Title: a.language.translate(detail)}, common.SystemToolbarPriorityWarning, 10*time.Second)
+		}
 	case widgetRefresh:
 		a.actions.hideActionPanel()
 		a.widgetService().Refresh(widget.Manual, card.Id)
@@ -134,7 +179,11 @@ func (a *App) activateWidgetCardAction(entry actionPanelEntry) {
 		})
 	}
 	if err != nil {
-		util.GetLogger().Warn(a.lifecycleCtx, "widget action "+string(entry.WidgetCommand)+" failed: "+diagnostic.ErrorKind(err))
-		a.toolbar.applySystemToolbarMessage(toolbarMessage{ID: "widget-action-error", Title: a.language.translate("i18n:" + errorKey)}, common.SystemToolbarPriorityWarning, 4*time.Second)
+		a.reportWidgetActionError(string(entry.WidgetCommand), errorKey, err)
 	}
+}
+
+func (a *App) reportWidgetActionError(action, key string, err error) {
+	util.GetLogger().Warn(a.lifecycleCtx, "widget action "+action+" failed: "+diagnostic.ErrorKind(err))
+	a.toolbar.applySystemToolbarMessage(toolbarMessage{ID: "widget-action-error", Title: a.language.translate("i18n:" + key)}, common.SystemToolbarPriorityWarning, 4*time.Second)
 }

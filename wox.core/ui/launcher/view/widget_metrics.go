@@ -2,58 +2,172 @@ package view
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
+	"wox/common/icons"
 	widgetmodel "wox/common/widget"
 	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
+	"wox/ui/woxview"
 )
 
-// widgetMetrics centers the visible readings within the space below the card header.
+type metricPage struct {
+	card          WidgetCardProps
+	metrics       []widgetmodel.Metric
+	width, height float32
+}
+type metricHover struct{ index int }
+
+// widgetMetrics shares one ring chart between the stat values visible on a page.
 func widgetMetrics(p WidgetCardProps, metrics []widgetmodel.Metric, width, height float32) (widget.Widget, string) {
-	t := p.Theme
-	// A partial last page keeps the same reading size as the rest of the collection.
-	single := len(metrics) == 1 && p.Pages.Count() == 1
-	gap := t.Scaled(6)
-	cellWidth := (width - gap*float32(len(metrics)-1)) / float32(max(1, len(metrics)))
-	var row []widget.Widget
 	var readings []string
 	for _, m := range metrics {
-		value := m.Value
-		if value == "" && m.Fraction != nil {
-			value = fmt.Sprintf("%.0f%%", *m.Fraction*100)
-		}
-		value += m.Unit
-		readings = append(readings, strings.TrimSpace(m.Label+" "+value))
-		size := t.Scaled(18)
-		if single {
-			size = t.Scaled(20)
-		}
-		lines := []widget.Widget{widget.TextBlock{Value: value, Width: cellWidth, MaxLines: 1,
-			Style: ui.TextStyle{Size: size}, LineHeight: t.Scaled(22), Color: t.Text}}
-		if m.Label != "" {
-			lines = append(lines, widget.TextBlock{Value: m.Label, Width: cellWidth, MaxLines: 1,
-				Style: ui.TextStyle{Size: t.Scaled(11)}, LineHeight: t.Scaled(14), Color: t.TextSecondary})
-		}
-		cell := []widget.Widget{widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Children: lines}}}
-		if m.Fraction != nil {
-			diameter := t.Scaled(22)
-			if single {
-				diameter = min(t.Scaled(40), height)
-			} else if cellWidth < t.Scaled(86) {
-				diameter = t.Scaled(14)
-			}
-			var graphic widget.Widget
-			if p.Declaration.Template == widgetmodel.Gauges && m.Style == widgetmodel.Dial {
-				graphic = widgetDial(diameter, *m.Fraction, t)
-			} else {
-				graphic = component.WoxProgressIndicator(diameter, int(*m.Fraction*100+.5), false, t.Text)
-			}
-			cell = append(cell, graphic)
-		}
-		row = append(row, widget.Expanded{Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: cell}})
+		readings = append(readings, strings.TrimSpace(m.Label+" "+metricValue(m)))
 	}
-	content := widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: row}
-	return widget.Align{Width: width, Height: height, Vertical: .5, Child: content}, strings.Join(readings, ", ")
+	page := metricPage{p, metrics, width, height}
+	var body widget.Widget
+	if p.Declaration.Template == widgetmodel.Stats && len(metrics) > 1 && !p.Preview {
+		first, _ := p.Pages.Range()
+		body = widget.Stateful{Key: widget.Key(fmt.Sprintf("widget-stats-%s-%d", p.Instance.Id, first)), Type: (*metricHover)(nil), Widget: page, CreateState: func() widget.State { return &metricHover{index: -1} }}
+	} else {
+		body = page.build(-1, nil)
+	}
+	return body, strings.Join(readings, ", ")
+}
+
+func (*metricHover) InitState(widget.StateContext, any)            {}
+func (*metricHover) DidUpdateWidget(widget.StateContext, any, any) {}
+func (*metricHover) Dispose()                                      {}
+func (s *metricHover) Build(ctx widget.StateContext, v any) widget.Widget {
+	return v.(metricPage).build(s.index, func(index int, inside bool) {
+		if !inside && s.index != index {
+			return
+		}
+		if !inside {
+			index = -1
+		}
+		if index != s.index {
+			ctx.SetState(func() { s.index = index })
+		}
+	})
+}
+
+func metricValue(m widgetmodel.Metric) string {
+	value := m.Value
+	if value == "" && m.Fraction != nil {
+		value = fmt.Sprintf("%.0f%%", min(1, max(0, *m.Fraction))*100)
+	}
+	return value + m.Unit
+}
+
+// build keeps reading order and the concentric ring order stable as the pointer moves.
+func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
+	p := page.card
+	t := p.Theme
+	gap := t.Scaled(4)
+	diameter := min(t.Scaled(40), page.height, page.width/3)
+	cellWidth := page.width / float32(max(1, len(page.metrics)))
+	colors := []string{"#ed5252", "#46ac63", "#4489d8", "#a168c5"}
+	var cells []widget.Widget
+	rings := widget.Stack{Width: diameter, Height: diameter}
+	for i, m := range page.metrics {
+		key := "metric-" + strconv.Itoa(i)
+		value := metricValue(m)
+		tip := m.Tooltip
+		var body widget.Widget
+		if p.Declaration.Template == widgetmodel.Gauges {
+			body, tip = page.gauge(m, value, cellWidth)
+		} else {
+			var dot widget.Widget
+			if m.Fraction != nil {
+				ordinal := len(rings.Children)
+				color := woxview.ColorValue(colors[ordinal%len(colors)]).Resolve(t, t.Text)
+				color = woxview.ColorValue(m.Color.ForAppearance(t.Dark)).Resolve(t, color)
+				d := diameter * (1 - .21*float32(ordinal))
+				ring := component.WoxProgressIndicator(d, int(min(1, max(0, *m.Fraction))*100+.5), false, color)
+				if hover >= 0 && hover != i {
+					ring = widget.Opacity{Value: .35, Child: ring}
+				}
+				rings.Children = append(rings.Children, widget.StackChild{Child: widget.Align{Width: diameter, Height: diameter, Horizontal: .5, Vertical: .5, Child: ring}})
+				if len(page.metrics) > 1 {
+					dot = widget.Container{Width: t.Scaled(6), Height: t.Scaled(6), Radius: t.Scaled(3), Color: color}
+				}
+			}
+			var line []widget.Widget
+			if dot != nil {
+				line = append(line, dot)
+			}
+			size := t.Scaled(18)
+			if len(page.metrics) == 1 {
+				size = t.Scaled(20)
+			}
+			line = append(line, widget.Flexible{Child: widget.TextBlock{Value: value, MaxLines: 1, ShrinkWrap: true, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: size}}})
+			if m.IsStale {
+				line = append(line, component.IconGlyph(icons.ControlClock, t.Scaled(12), t.TextSecondary))
+			}
+			lines := []widget.Widget{widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: line}}
+			if m.Label != "" {
+				lines = append(lines, cardText(m.Label, cellWidth, t.Scaled(component.ResultSubtitleFontSize), t.TextSecondary))
+			}
+			body = widget.Flex{Axis: widget.Vertical, Children: lines}
+		}
+		if len(m.ActionIds) > 0 {
+			body = widgetItemAction(p, m.Id, m.Label, m.ActionIds[0], i+1, body)
+		}
+		if onHover != nil && m.Fraction != nil {
+			body = widget.Gesture{ID: "widget-" + p.Instance.Id + "-" + key, CoverHover: true, OnHover: func(inside bool) { onHover(i, inside) }, Child: body}
+		}
+		cells = append(cells, widget.Expanded{Child: widgetHint(p, key, tip, body)})
+	}
+	if len(rings.Children) > 0 {
+		cells = append(cells, rings)
+	}
+	return widget.Align{Width: page.width, Height: page.height, Vertical: .5, Child: widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: cells}}
+}
+
+// gauge keeps optional detail in the tooltip when the gauge shows its title on the card.
+func (page metricPage) gauge(m widgetmodel.Metric, value string, width float32) (widget.Widget, string) {
+	p, t := page.card, page.card.Theme
+	style := m.Style
+	if style == "" && p.Instance.Snapshot != nil {
+		style = p.Instance.Snapshot.GaugeStyle
+	}
+	color := woxview.ColorValue(m.Color.ForAppearance(t.Dark)).Resolve(t, t.Text)
+	fraction := float64(0)
+	if m.Fraction != nil {
+		fraction = min(1, max(0, *m.Fraction))
+	}
+	tip, label := m.Subtitle, m.Label
+	var body widget.Widget
+	if style == widgetmodel.Dial {
+		t.Accent = color
+		d := max(1, min(width, page.height*1.15, t.Scaled(64)))
+		arcHeight := d * .6
+		arc := widget.Stack{Width: d, Height: arcHeight, Children: []widget.StackChild{{Child: widgetDial(d, m.Fraction, t)}, {Child: widget.Align{Width: d, Height: arcHeight, Horizontal: .5, Vertical: 1, Child: widget.TextBlock{Value: value, MaxLines: 1, ShrinkWrap: true, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(11)}}}}}}
+		body = widget.Flex{Axis: widget.Vertical, CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{arc, widget.TextBlock{Value: label, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(11)}}}}
+	} else {
+		d := min(t.Scaled(32), page.height, width/3)
+		ring := component.WoxProgressIndicator(d, int(fraction*100+.5), false, color)
+		if m.Icon != "" && p.Image != nil {
+			n := d / 2
+			ring = widget.Stack{Width: d, Height: d, Children: []widget.StackChild{{Child: ring}, {Child: widget.Align{Width: d, Height: d, Horizontal: .5, Vertical: .5, Child: widget.Image{Source: p.itemImage(m.Icon, m.IconTint, n), Width: n, Height: n, Fit: widget.ImageFitContain}}}}}
+			if value != "" || m.Subtitle != "" {
+				label, tip = m.Subtitle, m.Label
+			}
+		}
+		var lines []widget.Widget
+		if value != "" {
+			lines = append(lines, cardText(value, width, t.Scaled(16), t.Text))
+		}
+		if label != "" {
+			lines = append(lines, cardText(label, width, t.Scaled(11), t.TextSecondary))
+		}
+		body = widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Children: lines}}, ring}}
+	}
+	if m.IsStale {
+		body = widget.Opacity{Value: .55, Child: body}
+	}
+	return body, strings.TrimSpace(tip + "\n" + m.Tooltip)
 }

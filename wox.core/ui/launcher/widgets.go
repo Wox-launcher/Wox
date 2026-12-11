@@ -31,23 +31,83 @@ type widgetCard struct {
 	pages          widgetview.Pages
 }
 
-// An explicit chart page or a single visible list item can supply the Enter target.
-func (c widgetCard) primaryAction() string {
-	if c.Snapshot == nil || len(c.Snapshot.Actions) == 0 {
-		return ""
+// pageActions resolves the selected item's commands before the card's own commands.
+func (c widgetCard) pageActions() []string {
+	if c.Snapshot == nil {
+		return nil
 	}
 	first, end := c.pages.Range()
-	if c.declaration.Template == widgetmodel.Charts && first < len(c.Snapshot.ChartPages) {
-		if action := c.Snapshot.ChartPages[first].ActionId; action != "" {
-			return action
+	if end-first == 1 {
+		return c.Snapshot.ItemActions(c.declaration.Template, first)
+	}
+	return nil
+}
+
+func (c widgetCard) primaryAction() string {
+	if ids := c.pageActions(); len(ids) > 0 {
+		return ids[0]
+	}
+	if c.Snapshot == nil {
+		return ""
+	}
+	if ids := c.Snapshot.CardActionIds; ids != nil {
+		if len(ids) > 0 {
+			return ids[0]
+		}
+		if media := c.Snapshot.Media; media != nil {
+			return media.PlayPauseActionId
+		}
+		return ""
+	}
+	if len(c.Snapshot.Actions) > 0 {
+		return c.Snapshot.Actions[0].Id
+	}
+	return ""
+}
+
+// widgetShortcutAction maps numbered positions, including read-only items, and media transport keys.
+func (a *App) widgetShortcutAction(event ui.KeyEvent) (string, string) {
+	if !a.showsHomepageWidgetRow() {
+		return "", ""
+	}
+	number, err := strconv.Atoi(string(event.Key))
+	if err == nil && len(event.Key) == 1 {
+		if number == 0 {
+			number = 10
+		}
+		across := queryPrimaryModifier() | ui.KeyModifierAlt
+		if queryPrimaryModifier() == ui.KeyModifierControl {
+			across = ui.KeyModifierControl | ui.KeyModifierShift
+		}
+		if event.Modifiers != queryPrimaryModifier() && event.Modifiers != across {
+			return "", ""
+		}
+		for _, card := range a.widgets.cards {
+			if card.Snapshot == nil || event.Modifiers != across && a.widgets.focused != card.Id {
+				continue
+			}
+			start, end := card.pages.Range()
+			if number <= end-start {
+				ids := card.Snapshot.ItemActions(card.declaration.Template, start+number-1)
+				if len(ids) > 0 {
+					return card.Id, ids[0]
+				}
+				return "", ""
+			}
+			number -= end - start
+		}
+	} else if card := a.focusedWidgetCard(); card != nil && card.Snapshot != nil && card.Snapshot.Media != nil {
+		m := card.Snapshot.Media
+		switch {
+		case event.Key == ui.KeySpace && event.Modifiers == 0, hotkeyMatches(primaryHotkey("p"), event):
+			return card.Id, m.PlayPauseActionId
+		case event.Key == ui.KeyArrowLeft && event.Modifiers == ui.KeyModifierAlt:
+			return card.Id, m.PreviousActionId
+		case event.Key == ui.KeyArrowRight && event.Modifiers == ui.KeyModifierAlt:
+			return card.Id, m.NextActionId
 		}
 	}
-	if c.declaration.Template == widgetmodel.List && c.pages.Count() > 1 && end-first == 1 {
-		if action := c.Snapshot.Items[first].ActionId; action != "" {
-			return action
-		}
-	}
-	return c.Snapshot.Actions[0].Id
+	return "", ""
 }
 
 // Look up the instance in the latest delivery, including after a reorder or removal.
@@ -74,6 +134,8 @@ func (a *App) reconcileWidgetCardActionPanel() {
 }
 
 type widgetState struct {
+	dragScope   widget.DragScope
+	drag        widget.DragFeedback
 	observing   bool
 	focused     string
 	hovered     string
@@ -184,9 +246,11 @@ func (card *widgetCard) prepareCharts() {
 		charts := card.Snapshot.ChartItems()
 		for _, chart := range charts[:min(len(charts), widgetmodel.MaxPageItems)] {
 			var chartView *woxview.View
-			if tree, err := widgetview.ParseChart(&chart); err == nil {
-				chartView = woxview.NewView()
-				chartView.SetTree(tree)
+			if chart.Series == nil {
+				if tree, err := widgetview.ParseChart(&chart); err == nil {
+					chartView = woxview.NewView()
+					chartView.SetTree(tree)
+				}
 			}
 			card.charts = append(card.charts, chartView)
 		}
@@ -315,7 +379,11 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 	for _, c := range cards {
 		total += c.Width
 	}
-	slots := make([]widget.Widget, 0, len(cards))
+	strip := view.WidgetCardStripProps{Width: width - 2*gap, Height: height - 2*gap, Gap: gap,
+		Scope: &a.widgets.dragScope, Drag: a.widgets.drag, OnDrag: func(drag widget.DragFeedback) {
+			a.widgets.drag = drag
+			_ = a.window.Invalidate()
+		}}
 	for _, c := range cards {
 		w := (width - gap*float32(len(cards)+1)) * float32(c.Width) / float32(max(1, total))
 		props := a.widgetCardProps(c, launcherTheme, a.window, scale)
@@ -345,6 +413,9 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 			}
 		}
 		props.OnAction = func(action string) {
+			if a.forms.form != nil {
+				return
+			}
 			a.widgets.focused = c.Id
 			_ = a.window.Invalidate()
 			a.runWidgetAction(c.Id, action)
@@ -360,6 +431,9 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 			}
 		}
 		props.OnActivate = func() {
+			if a.forms.form != nil {
+				return
+			}
 			a.widgets.focused = c.Id
 			// A rapid click back on a card can complete a double-click across a
 			// keyboard-opened panel. Dismiss that panel before running card actions.
@@ -368,19 +442,43 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 			}
 		}
 		props.OnMenu = func(ui.Point) {
+			if a.forms.form != nil {
+				return
+			}
 			a.widgets.focused = c.Id
 			a.actions.openActionPanel(actionPanelPurposeWidget)
 		}
-		slots = append(slots, view.WidgetCard(props))
+		strip.Cards = append(strip.Cards, view.WidgetStripCard{ID: c.Id, Width: w, Child: view.WidgetCard(props), Place: func(source string, after bool) {
+			err := a.widgetService().Edit(func(layout *widgetmodel.Layout) error {
+				layout.Place(source, c.Id, after)
+				return nil
+			})
+			if err != nil {
+				a.reportWidgetActionError("reorder", "ui_widget_save_failed", err)
+			}
+		}})
 	}
-	return widget.Container{Width: width, Height: height, Padding: widget.Insets{Left: gap, Right: gap, Top: gap, Bottom: gap}, Child: widget.Flex{Axis: widget.Horizontal, Gap: gap, Children: slots}}
+	var row widget.Widget
+	if len(strip.Cards) == 1 {
+		row = strip.Cards[0].Child
+	} else {
+		row = view.WidgetCardStrip(strip)
+	}
+	return widget.Container{Width: width, Height: height, Padding: widget.UniformInsets(gap), Child: row}
 }
 
 // widgetCardProps shares the actual snapshot, artwork, charts and page geometry between windows.
 func (a *App) widgetCardProps(c widgetCard, theme component.Theme, window *ui.Window, scale float32) view.WidgetCardProps {
 	iconSurface := themeColorOver(theme.WidgetBackground, themeColorOver(theme.AppContentBackground, theme.Background))
 	props := view.WidgetCardProps{Instance: c.Instance, Declaration: c.declaration, Theme: theme.Controls, Background: theme.WidgetBackground, Border: theme.WidgetBorder, Failed: c.failed,
-		Unavailable: a.language.translate("i18n:ui_widget_unavailable"), Pages: c.pages, PageLabel: a.language.translate("i18n:ui_widget_page"),
+		NoData: a.language.translate("i18n:ui_no_data"), Unavailable: a.language.translate("i18n:ui_widget_unavailable"), Pages: c.pages, PageLabel: a.language.translate("i18n:ui_widget_page"),
+		TintedImage: func(src string, size float32, tint ui.Color) *ui.Image {
+			source, ok := parsePreviewImage(src)
+			if !ok {
+				return nil
+			}
+			return a.imageForTint(source, &tint, physicalImageSize(int(size+.5), scale))
+		},
 		Image: func(src string, size float32) *ui.Image {
 			source, ok := parsePreviewImage(src)
 			if !ok {

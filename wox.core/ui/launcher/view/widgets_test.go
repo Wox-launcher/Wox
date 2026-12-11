@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"wox/common/icons"
 	widgetmodel "wox/common/widget"
 	"wox/i18n"
 	"wox/ui/launcher/component"
@@ -135,6 +136,47 @@ func TestMediaWidgetTrackHover(t *testing.T) {
 	}
 }
 
+// Check the painted icon and label against the hint's frame at different interface sizes.
+func TestWidgetDragHintCentersContent(t *testing.T) {
+	for _, tc := range []struct {
+		label, glyph string
+		density      float32
+	}{{"Release to remove", icons.ActionDelete, 1}, {"松开以移除小组件", icons.ActionDelete, 0.9}, {"Stock chart", icons.ControlAdd, 1.2}} {
+		t.Run(tc.label, func(t *testing.T) {
+			theme := component.ControlTheme{DensityScale: tc.density, Text: ui.Color{G: 255, A: 255}}
+			width, height := theme.Scaled(164), theme.Scaled(component.SettingsControlHeight)
+			host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
+				return widgetDragHint(theme, width, height, tc.label, tc.glyph, ui.Color{R: 255, A: 255})
+			})
+			defer host.Dispose()
+			host.AttachServices(actionSearchHostServices{})
+			frame := ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, PixelSize: ui.PixelSize{Width: int(width + .5), Height: int(height + .5)}, Scale: 1}
+			list := &ui.DisplayList{}
+			host.Frame(list, frame)
+			renderer, err := ui.NewSoftwareRenderer(frame.PixelSize.Width, frame.PixelSize.Height)
+			require.NoError(t, err)
+			require.NoError(t, renderer.Render(list))
+			pixels := renderer.RGBA()
+			var icon, label image.Rectangle
+			for y := 2; y < pixels.Bounds().Dy()-2; y++ {
+				for x := int(theme.Scaled(8)); x < int(width-theme.Scaled(8)); x++ {
+					pixel := pixels.RGBAAt(x, y)
+					if pixel.R > 128 {
+						icon = icon.Union(image.Rect(x, y, x+1, y+1))
+					}
+					if pixel.G > 128 {
+						label = label.Union(image.Rect(x, y, x+1, y+1))
+					}
+				}
+			}
+			for _, bounds := range []image.Rectangle{icon, label} {
+				require.False(t, bounds.Empty())
+				require.InDelta(t, height/2, float32(bounds.Min.Y+bounds.Max.Y)/2, 1)
+			}
+		})
+	}
+}
+
 // The catalog should reflow at the same logical width regardless of the display scale.
 func TestWidgetCatalogColumns(t *testing.T) {
 	for _, tc := range []struct {
@@ -149,18 +191,19 @@ func TestWidgetCatalogColumns(t *testing.T) {
 		}}
 		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(p) })
 		host.AttachServices(actionSearchHostServices{})
-		host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, Scale: tc.scale,
-			PixelSize: ui.PixelSize{Width: int(p.Width * tc.scale), Height: int(p.Height * tc.scale)}})
+		frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, Scale: tc.scale,
+			PixelSize: ui.PixelSize{Width: int(p.Width * tc.scale), Height: int(p.Height * tc.scale)}}
+		host.Frame(&ui.DisplayList{}, frame)
 		require.Empty(t, host.Snapshot().Diagnostics)
-		first, ok := host.BoundsForKey("first")
+		first, ok := host.BoundsForKey("first/card")
 		require.True(t, ok)
-		second, ok := host.BoundsForKey("second")
+		second, ok := host.BoundsForKey("second/card")
 		require.True(t, ok)
 		heading, ok := host.BoundsForKey("widget-library-heading")
 		require.True(t, ok)
 		search, ok := host.BoundsForKey("widget-library-search")
 		require.True(t, ok)
-		require.Equal(t, component.SettingsChoiceControlWidth, search.Width)
+		require.Equal(t, theme.Scaled(component.SettingsChoiceControlWidth), search.Width)
 		require.InDelta(t, heading.X+heading.Width-settingRowHorizontalInset, search.X+search.Width, 0.01)
 		require.InDelta(t, theme.Scaled(8), search.Y-(heading.Y+heading.Height), 0.01)
 		require.InDelta(t, theme.Scaled(8), first.Y-(search.Y+search.Height), 0.01)
@@ -172,17 +215,38 @@ func TestWidgetCatalogColumns(t *testing.T) {
 			require.Greater(t, second.Y, first.Y+first.Height)
 		}
 		for _, item := range p.Available {
-			tile, _ := host.BoundsForKey(widget.Key(item.ID))
+			tile, _ := host.BoundsForKey(widget.Key(item.ID + "/card"))
 			thumb, ok := host.BoundsForKey(widget.Key(item.ID + "-thumbnail"))
 			require.True(t, ok)
 			require.Equal(t, theme.Scaled(104), thumb.Width)
 			require.Equal(t, tile.Y+tile.Height/2, thumb.Y+thumb.Height/2)
-			require.Equal(t, tile.X+tile.Width-theme.Scaled(12)-theme.Scaled(26)-theme.Scaled(8), thumb.X+thumb.Width)
+			require.Equal(t, tile.X+tile.Width-theme.Scaled(12)-theme.Scaled(component.SettingsCompactControlHeight)-theme.Scaled(8), thumb.X+thumb.Width)
 		}
-		thumb, _ := host.BoundsForKey("first-thumbnail")
-		click := ui.Point{X: thumb.X + thumb.Width/2, Y: thumb.Y + thumb.Height/2}
-		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: click})
-		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: click})
+		click := func(key widget.Key) {
+			t.Helper()
+			b, ok := host.BoundsForKey(key)
+			require.True(t, ok)
+			at := ui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}
+			host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: at})
+			host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: at})
+			host.Frame(&ui.DisplayList{}, frame)
+		}
+		checkSelection := func(id string) {
+			t.Helper()
+			var selected []string
+			for _, n := range host.Snapshot().Tree.Nodes {
+				if n.Role == ui.AccessibilityRoleListItem && n.Selected {
+					selected = append(selected, n.AutomationID)
+				}
+			}
+			require.Equal(t, []string{id}, selected)
+		}
+		click("first-thumbnail")
+		checkSelection("first/card")
+		click("second/card")
+		checkSelection("second/card")
+		require.Zero(t, added)
+		click("first")
 		require.Equal(t, 1, added)
 		host.Dispose()
 	}
@@ -194,7 +258,9 @@ func TestWidgetCatalogThumbnailTemplates(t *testing.T) {
 	theme := component.ControlTheme{TextSecondary: ui.Color{R: 168, G: 168, B: 179, A: 255}, Border: ui.Color{A: 40}}
 	render := func(d widgetmodel.Declaration) [sha256.Size]byte {
 		t.Helper()
-		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return widgetCatalogThumbnail(theme, d) })
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
+			return widgetCatalogThumbnail(theme, WidgetCardProps{Declaration: d})
+		})
 		defer host.Dispose()
 		host.AttachServices(actionSearchHostServices{})
 		frame := ui.FrameInfo{Size: ui.Size{Width: 104, Height: 40}, PixelSize: ui.PixelSize{Width: 208, Height: 80}, Scale: 2}
@@ -257,14 +323,14 @@ func TestWidgetCatalogSearch(t *testing.T) {
 		require.True(t, host.TextInput(ui.TextInputEvent{Kind: ui.TextInputCommit, Text: test.query}))
 		frame()
 		for _, item := range p.Available {
-			_, visible := host.BoundsForKey(widget.Key(item.ID))
+			_, visible := host.BoundsForKey(widget.Key(item.ID + "/card"))
 			require.Equal(t, slices.Contains(test.visible, item.ID), visible, "%s, query %q, pinyin %t", item.ID, test.query, test.pinyin)
 		}
 		require.True(t, host.RequestFocus("widget-library-search-clear"))
 		require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEnter, Down: true}))
 		frame()
 		for _, item := range p.Available {
-			_, visible := host.BoundsForKey(widget.Key(item.ID))
+			_, visible := host.BoundsForKey(widget.Key(item.ID + "/card"))
 			require.True(t, visible, item.ID)
 		}
 	}
@@ -278,7 +344,7 @@ func TestWidgetCardTemplates(t *testing.T) {
 		widgetmodel.Charts: `{"Chart":{"type":"pie-chart","props":{"values":[3,7],"chart":{"innerRadius":0.5}}}}`,
 		widgetmodel.List:   `{"Items":[{"Id":"a","Title":"Review","Accessory":"Open"}]}`,
 		widgetmodel.Status: `{"Status":{"Title":"Ready","Description":"Build complete"}}`,
-		widgetmodel.Timer:  `{"Timer":{"ElapsedMs":3000,"Countdown":true,"DurationMs":90000}}`,
+		widgetmodel.Timer:  `{"Timer":{"EndsAtMs":90000,"PausedAtMs":3000,"DurationMs":90000,"Subtitle":"Writing","Color":"$accent"}}`,
 		widgetmodel.Media:  `{"Media":{"Title":"示例曲目","Subtitle":"演奏者","Cover":"cover","Position":{"ElapsedMs":3000,"DurationMs":70000},"PlayPauseActionId":"toggle","PreviousActionId":"prev","NextActionId":"next"},"Actions":[{"Id":"toggle","Title":"Wiedergabe fortsetzen"},{"Id":"prev","Title":"Vorheriger Titel"},{"Id":"next","Title":"Nächster Titel"}]}`,
 	}
 	for template, input := range cases {
@@ -365,7 +431,7 @@ func TestListHeading(t *testing.T) {
 			{`{"Title":"置顶"}`, items, "", "置顶", "", 2},
 			{`{"TitleIcon":"emoji:⭐"}`, items, "", "收藏夹", "emoji:⭐", 1},
 			{`{"Title":"置顶","TitleIcon":"emoji:⭐"}`, items, "", "置顶", "emoji:⭐", 2},
-			{`{}`, []widgetmodel.Item{}, "", "收藏夹", "", 0},
+			{`{}`, []widgetmodel.Item{}, "", "收藏夹", "emoji:📁", 1},
 			{`{}`, []widgetmodel.Item{}, "暂无收藏", "暂无收藏", "", 1},
 			{`{"Title":"置顶"}`, []widgetmodel.Item{}, "暂无收藏", "置顶", "", 2},
 		} {
@@ -438,7 +504,6 @@ func TestWidgetCardHeaderAlignment(t *testing.T) {
 				{widgetmodel.Gauges, widgetmodel.Snapshot{Gauges: metrics}, 0},
 				{widgetmodel.Gauges, widgetmodel.Snapshot{Gauges: append(slices.Clone(metrics), metrics[0])}, 3},
 				{widgetmodel.Gauges, widgetmodel.Snapshot{Gauges: metrics[:1]}, 0},
-				{widgetmodel.Status, widgetmodel.Snapshot{Status: &widgetmodel.StatusData{Title: "Ready"}}, 0},
 				{widgetmodel.Timer, widgetmodel.Snapshot{Timer: &widgetmodel.Clock{}}, 0},
 				{widgetmodel.List, widgetmodel.Snapshot{Items: []widgetmodel.Item{}}, 0},
 			} {
@@ -741,6 +806,28 @@ func TestCardWheelPaging(t *testing.T) {
 	require.Equal(t, 1, p.index)
 }
 
+func TestCardDiscreteWheelPaging(t *testing.T) {
+	p := cardPagerProps{pages: 6}
+	p.step = func(delta int) { p.index += delta }
+	var state cardPagerState
+	now := time.Now()
+	scroll := func(ticks float64, gap time.Duration) bool {
+		now = now.Add(gap)
+		return state.scroll(p, ui.PointerEvent{WheelTicks: ticks}, now)
+	}
+	require.False(t, scroll(.25, 0))
+	for range 4 {
+		require.True(t, scroll(-.25, time.Second))
+	}
+	require.Equal(t, 1, p.index)
+	require.True(t, scroll(-2, time.Millisecond))
+	require.Equal(t, 3, p.index)
+	require.True(t, scroll(-.75, time.Millisecond))
+	require.True(t, scroll(.5, time.Millisecond))
+	require.True(t, scroll(.5, time.Millisecond))
+	require.Equal(t, 2, p.index)
+}
+
 // A long stroke and its momentum turn once. Another stroke can begin at once,
 // or the fingers can briefly pause on the pad before continuing.
 func TestCardTouchpadPaging(t *testing.T) {
@@ -783,4 +870,117 @@ func TestCardTouchpadPaging(t *testing.T) {
 	require.Equal(t, 2, p.index)
 	require.True(t, scroll(ui.ScrollPhaseDirect, -30))
 	require.Equal(t, 3, p.index)
+}
+
+// Empty, loaded and failed must remain distinct in both the manager and the launcher, at the same card width.
+func TestWidgetEmptyStateTransitions(t *testing.T) {
+	for _, preview := range []bool{false, true} {
+		s := widgetmodel.Snapshot{InstanceId: "focus", EmptyState: &widgetmodel.EmptyState{Title: "Ready?", Subtitle: "Start session"}, Actions: []widgetmodel.Action{{Id: "start", Title: "Start"}}}
+		p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "focus", Snapshot: &s}, Declaration: widgetmodel.Declaration{Name: "Focus", Icon: "app", Template: widgetmodel.Timer}, Width: 160, Height: 68, Preview: preview, NoData: "No data", Unavailable: "Unavailable"}
+		calls := 0
+		p.OnActivate = func() { calls++ }
+		var icons []string
+		p.Image = func(src string, _ float32) *ui.Image { icons = append(icons, src); return nil }
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		host.AttachServices(actionSearchHostServices{})
+		frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 240, Height: 102}, Scale: 1.5}
+		host.Frame(&ui.DisplayList{}, frame)
+		require.Empty(t, host.Snapshot().Diagnostics)
+		require.Equal(t, []string{"app"}, icons)
+		require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool { return n.Value == "Ready? Start session" }))
+		pos := ui.Point{X: 45, Y: 35}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		if preview {
+			require.Zero(t, calls)
+		} else {
+			require.Equal(t, 1, calls)
+		}
+		s.Timer = &widgetmodel.Clock{EndsAtMs: 12000, PausedAtMs: 2000, DurationMs: 12000}
+		host.Frame(&ui.DisplayList{}, frame)
+		_, ok := host.BoundsForKey("widget-clock-focus")
+		require.True(t, ok)
+		s.Timer = nil
+		s.EmptyState = nil
+		host.Frame(&ui.DisplayList{}, frame)
+		require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool { return n.Value == "Focus No data" }))
+		host.Dispose()
+	}
+}
+
+// The corner artwork belongs to the host and does not depend on the text width or the template's list header.
+func TestWidgetMessageCorner(t *testing.T) {
+	icon, err := ui.NewImage(&image.RGBA{Pix: []byte{255, 0, 0, 255}, Stride: 4, Rect: image.Rect(0, 0, 1, 1)})
+	require.NoError(t, err)
+	for _, kind := range []widgetmodel.Template{widgetmodel.List, widgetmodel.Timer, widgetmodel.Status} {
+		s := &widgetmodel.Snapshot{InstanceId: "sample", EmptyState: &widgetmodel.EmptyState{Title: "Ready?", Subtitle: "Start session"}}
+		if kind == widgetmodel.Status {
+			s.EmptyState = nil
+			s.Status = &widgetmodel.StatusData{Title: "Ready", Description: "Operational"}
+		}
+		p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "sample", Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "Widget", Template: kind, Icon: "app"}, Width: 160, Height: 68, Preview: true, Image: func(string, float32) *ui.Image { return icon }}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		host.AttachServices(actionSearchHostServices{})
+		dl := &ui.DisplayList{}
+		host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: 160, Height: 68}, PixelSize: ui.PixelSize{Width: 240, Height: 102}, Scale: 1.5})
+		r, err := ui.NewSoftwareRenderer(160, 68)
+		require.NoError(t, err)
+		require.NoError(t, r.Render(dl))
+		require.Equal(t, uint8(255), r.RGBA().RGBAAt(141, 10).R, kind)
+		require.Zero(t, r.RGBA().RGBAAt(18, 10).R, kind)
+		host.Dispose()
+	}
+}
+
+// A null sample must leave the background untouched between the two visible line segments.
+func TestWidgetSeriesDrawsGaps(t *testing.T) {
+	v := float64(50)
+	low, high := float64(0), float64(100)
+	series := widgetmodel.LineSeries{Color: widgetmodel.Color{Light: "#ff0000", Dark: "#0000ff"}, Min: &low, Max: &high, Values: []*float64{&v, &v, nil, &v, &v}}
+	for _, dark := range []bool{false, true} {
+		dl := &ui.DisplayList{}
+		p := WidgetCardProps{Theme: component.ControlTheme{Dark: dark}}
+		widget.PaintStateless(nil, widgetSeries(p, &series, 100, 40), dl, ui.Rect{Width: 100, Height: 40})
+		r, err := ui.NewSoftwareRenderer(100, 40)
+		require.NoError(t, err)
+		require.NoError(t, r.Render(dl))
+		for _, x := range []int{10, 90} {
+			pixel := r.RGBA().RGBAAt(x, 20)
+			if dark {
+				require.Equal(t, uint8(255), pixel.B)
+			} else {
+				require.Equal(t, uint8(255), pixel.R)
+			}
+		}
+		require.Zero(t, r.RGBA().RGBAAt(50, 20).A)
+	}
+}
+
+// A single chart uses the card width while preserving space above the line for its heading.
+func TestWidgetSingleSeriesReachesCardEdges(t *testing.T) {
+	value := float64(3)
+	s := &widgetmodel.Snapshot{InstanceId: "series", Charts: []widgetmodel.Chart{{
+		Type: widgetmodel.LineChart, Title: "Latency",
+		Series: &widgetmodel.LineSeries{Color: widgetmodel.Color{Value: "#ff0000"}, Values: []*float64{&value, &value}},
+	}}}
+	p := WidgetCardProps{Width: 160, Height: 68, Preview: true, Declaration: widgetmodel.Declaration{Template: widgetmodel.Charts},
+		Instance: widgetmodel.Instance{Id: s.InstanceId, Snapshot: s}, Pages: widgetview.Paginate(widgetmodel.Charts, s, 12, 0)}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	dl := &ui.DisplayList{}
+	host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: 160, Height: 68}, PixelSize: ui.PixelSize{Width: 160, Height: 68}, Scale: 1})
+	r, err := ui.NewSoftwareRenderer(160, 68)
+	require.NoError(t, err)
+	require.NoError(t, r.Render(dl))
+	for _, x := range []int{1, 158} {
+		hasLine := false
+		for y := 20; y < 67; y++ {
+			if r.RGBA().RGBAAt(x, y).R == 255 {
+				hasLine = true
+				break
+			}
+		}
+		require.True(t, hasLine, "missing line at x=%d", x)
+	}
 }

@@ -14,25 +14,21 @@ import (
 	"wox/ui/widgetview"
 )
 
-type widgetDragSource string
-
 const (
-	widgetLibrarySource widgetDragSource = "library"
-	widgetPinnedSource  widgetDragSource = "pinned"
-	widgetPreviewRow                     = "widget-layout-preview"
-	widgetEditorSurface                  = "widget-layout-surface"
+	widgetPreviewRow    = "widget-layout-preview"
+	widgetEditorSurface = "widget-layout-surface"
 )
 
 // The draft exists only for the captured gesture. A provider delivery can repaint
 // the preview without overwriting a drag or persisting intermediate widths.
 type widgetLayoutEditor struct {
-	libraryQuery string
-	scope        widget.DragScope
-	firstItems   map[string]int
-	scroll       *widget.ScrollController
-	dragID       string
-	pointer      ui.Point
-	resize       *widgetDividerDraft
+	libraryQuery      string
+	selectedLibraryID string
+	scope             widget.DragScope
+	firstItems        map[string]int
+	scroll            *widget.ScrollController
+	drag              widget.DragFeedback
+	resize            *widgetDividerDraft
 }
 
 type widgetDividerDraft struct {
@@ -60,19 +56,6 @@ func (s *widgetLayoutEditor) DidUpdateWidget(_ widget.StateContext, _, next any)
 }
 func (*widgetLayoutEditor) Dispose() {}
 
-// dragSource lets normal clicks and keyboard activation keep their existing targets.
-func (s *widgetLayoutEditor) dragSource(ctx widget.StateContext, item WidgetManagerEntry, kind widgetDragSource, child widget.Widget) widget.DragRegion {
-	return widget.DragRegion{Key: widget.Key(item.ID + "-drag"), Scope: &s.scope, SourceKey: item.ID, SourceType: string(kind), Child: child,
-		OnDragFeedback: func(point ui.Point, active bool) {
-			if active {
-				s.dragID, s.pointer = item.ID, point
-			} else {
-				s.dragID = ""
-			}
-			ctx.Invalidate()
-		}}
-}
-
 func (p WidgetManagerProps) dragEntry(id string) (WidgetManagerEntry, bool) {
 	for _, list := range [][]WidgetManagerEntry{p.Pinned, p.Available} {
 		for _, entry := range list {
@@ -85,7 +68,7 @@ func (p WidgetManagerProps) dragEntry(id string) (WidgetManagerEntry, bool) {
 }
 
 // dragSurface accepts removals anywhere on the editor outside the preview. Its
-// floating label contains only paint so it never intercepts the underlying drop.
+// preview and drop hints contain only paint so the underlying targets remain reachable.
 func (s *widgetLayoutEditor) dragSurface(ctx widget.StateContext, p WidgetManagerProps, page widget.Widget) widget.Widget {
 	root := widget.DragRegion{Key: widgetEditorSurface, Scope: &s.scope, Child: page, ScrollController: s.scroll, ScrollEdge: p.Theme.Scaled(64), ScrollStep: p.Theme.Scaled(12),
 		Positions: func(kind string) []widget.DropPosition {
@@ -98,38 +81,54 @@ func (s *widgetLayoutEditor) dragSurface(ctx widget.StateContext, p WidgetManage
 				item.Remove()
 			}
 		}}
-	stack := widget.Stack{Width: p.Width, Height: p.Height, Children: []widget.StackChild{{Child: root}}}
-	item, ok := p.dragEntry(s.dragID)
+	stack := widget.Stack{Width: p.Width, Height: p.Height, Children: []widget.StackChild{{Child: WidgetCardDragOverlay(root, s.drag, p.PreviewTheme)}}}
+	item, ok := p.dragEntry(s.drag.SourceKey)
 	if !ok {
 		return stack
 	}
 	t := p.Theme
 	origin, _ := ctx.HostBoundsForKey(widgetEditorSurface)
-	row, _ := ctx.HostBoundsForKey(widgetPreviewRow)
-	at := s.pointer
+	at := s.drag.Position
 	if at.X < origin.X || at.X > origin.X+origin.Width || at.Y < origin.Y || at.Y > origin.Y+origin.Height {
 		return stack
 	}
 	label, glyph, border := item.Name, icons.ControlAdd, t.Focus
+	width, height := min(p.Width, t.Scaled(164)), t.Scaled(component.SettingsControlHeight)
+	x, y := at.X-origin.X+t.Scaled(12), at.Y-origin.Y+t.Scaled(12)
 	if item.Remove != nil {
-		glyph = icons.ControlArrowRight
-		if at.X < row.X || at.X > row.X+row.Width || at.Y < row.Y || at.Y > row.Y+row.Height {
-			label, glyph, border = p.DropRemove, icons.ActionDelete, t.Error
+		// Show removal only where releasing the pointer will actually remove the card.
+		if s.drag.TargetKey != widgetEditorSurface {
+			return stack
+		}
+		label, glyph, border = p.DropRemove, icons.ActionDelete, t.Error
+		// Put the removal hint beyond the lifted card so its contents stay visible.
+		b := s.drag.PreviewBounds
+		y = b.Y + b.Height - origin.Y + t.Scaled(4)
+		if y+height > p.Height {
+			y = b.Y - origin.Y - height - t.Scaled(4)
 		}
 	}
-	width, height := min(p.Width, t.Scaled(164)), t.Scaled(component.SettingsControlHeight)
-	x := max(0, min(p.Width-width, at.X-origin.X+t.Scaled(12)))
-	y := max(0, min(p.Height-height, at.Y-origin.Y+t.Scaled(12)))
-	badge := widget.Container{Width: width, Height: height, Radius: t.Scaled(8), Color: t.Surface, BorderColor: border, BorderWidth: 1, Padding: widget.Insets{Left: t.Scaled(8), Right: t.Scaled(8)},
-		Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(6), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{component.IconGlyph(glyph, t.Scaled(14), border),
-			widget.Expanded{Child: cardText(label, width, t.Scaled(component.SettingsHelpFontSize), t.Text)}}}}
+	x, y = max(0, min(p.Width-width, x)), max(0, min(p.Height-height, y))
+	badge := widgetDragHint(t, width, height, label, glyph, border)
 	stack.Children = append(stack.Children, widget.StackChild{Left: x, Top: y, Child: badge})
 	return stack
 }
 
-// previewRow lays out the same twelve columns as the launcher. Animation keys
-// belong to instances so their positions interpolate across inserts and reorders.
-func (s *widgetLayoutEditor) previewRow(ctx widget.StateContext, p WidgetManagerProps, width float32) widget.Widget {
+// The full-height line gives the measured text and the adjacent icon the same centerline.
+func widgetDragHint(t component.ControlTheme, width, height float32, label, glyph string, border ui.Color) widget.Widget {
+	return widget.Container{
+		Width: width, Height: height, Radius: t.Scaled(8), Color: t.Surface, BorderColor: border, BorderWidth: 1,
+		Padding: widget.Insets{Left: t.Scaled(8), Right: t.Scaled(8)},
+		Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(6), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
+			component.IconGlyph(glyph, t.Scaled(14), border),
+			widget.Expanded{Child: widget.TextBlock{Value: label, MaxLines: 1, LineHeight: height, AlignmentY: .5,
+				Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}, Color: t.Text}},
+		}},
+	}
+}
+
+// previewRow adds resizing and library insertion to the launcher's reorderable strip.
+func (s *widgetLayoutEditor) previewRow(ctx widget.StateContext, p WidgetManagerProps, width float32, onDrag func(widget.DragFeedback)) widget.Widget {
 	t, count := p.Theme, len(p.Pinned)
 	height, gap := t.Scaled(WidgetCardHeight(widgetmodel.Declaration{})), t.Scaled(12)
 	for _, item := range p.Pinned {
@@ -146,8 +145,8 @@ func (s *widgetLayoutEditor) previewRow(ctx widget.StateContext, p WidgetManager
 			Child: widget.Container{Width: width, Height: height, Radius: radius, Color: theme.AppContentBackground},
 		}})
 	}
-	var handles []widget.StackChild
-	var x float32
+	strip := WidgetCardStripProps{Width: width, Height: height, Gap: gap, Scope: &s.scope, Drag: s.drag, OnDrag: onDrag,
+		AcceptLibrary: count < widgetmodel.MaxCards, LibraryIndicator: t.Focus}
 	row := p.Row
 	if s.resize != nil {
 		row = s.resize.preview
@@ -157,21 +156,22 @@ func (s *widgetLayoutEditor) previewRow(ctx widget.StateContext, p WidgetManager
 		columns := row.Instances[i].Width
 		position += columns
 		slotWidth := float32(columns) * unit
-		slot := widget.AnimatedFloat{Key: widget.Key(item.ID + "-x"), Target: x, Duration: 160 * time.Millisecond, Curve: widget.AnimationEaseInOutCubic, Builder: func(left float32) widget.Widget {
-			size := widget.AnimatedFloat{Key: widget.Key(item.ID + "-width"), Target: slotWidth, Duration: 135 * time.Millisecond, Curve: widget.AnimationEaseInOutCubic, Builder: func(w float32) widget.Widget {
-				return s.previewSlot(ctx, p, item, i == p.Selected, columns, w, height)
-			}}
-			return widget.Stack{Width: width, Height: height, Children: []widget.StackChild{{Left: left, Child: size}}}
+		size := widget.AnimatedFloat{Key: widget.Key(item.ID + "-width"), Target: slotWidth, Duration: 135 * time.Millisecond, Curve: widget.AnimationEaseInOutCubic, Builder: func(w float32) widget.Widget {
+			return s.previewSlot(ctx, p, item, i == p.Selected, columns, w, height)
 		}}
-		stack.Children = append(stack.Children, widget.StackChild{Child: slot})
-		x += slotWidth
+		slot := WidgetStripCard{ID: item.ID, Width: slotWidth, Child: size, Place: func(source string, after bool) {
+			if entry, ok := p.dragEntry(source); ok && entry.Place != nil {
+				entry.Place(item.InstanceID, after)
+			}
+		}}
 		if i+1 < count && count < widgetmodel.MaxCards {
-			handles = append(handles, widget.StackChild{Left: x, Child: s.divider(ctx, p, i, position, unit, gap, height)})
+			slot.DividerAfter = s.divider(ctx, p, i, position, unit, gap, height)
 		}
-		x += gap
+		strip.Cards = append(strip.Cards, slot)
 	}
-	stack.Children = append(stack.Children, handles...)
-	if count == 0 {
+	if count > 0 {
+		stack.Children = append(stack.Children, widget.StackChild{Child: WidgetCardStrip(strip)})
+	} else {
 		stack.Children = append(stack.Children, widget.StackChild{Child: widget.Container{Width: width, Height: height, Radius: t.Scaled(8), Color: t.InputBackground, BorderColor: t.Border, BorderWidth: 1,
 			Child: widget.Align{Width: width, Height: height, Horizontal: .5, Vertical: .5, Child: widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(6), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
 				component.IconGlyph(icons.ControlAdd, t.Scaled(18), t.TextSecondary), widget.Text{Value: p.Empty, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}}}}}}})
@@ -223,27 +223,7 @@ func (s *widgetLayoutEditor) previewSlot(ctx widget.StateContext, p WidgetManage
 		children = append(children, widget.StackChild{AnchorRight: true, AnchorBottom: true, Right: t.Scaled(6), Bottom: t.Scaled(6),
 			Child: widget.Container{Padding: widget.Insets{Left: t.Scaled(6), Right: t.Scaled(6), Top: t.Scaled(2), Bottom: t.Scaled(2)}, Radius: t.Scaled(4), Color: t.SelectionBackground, Child: widget.Text{Value: label, Color: t.SelectionText, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}}}})
 	}
-	opacity := float32(1)
-	if s.dragID == item.ID {
-		opacity = .55
-	}
-	source := s.dragSource(ctx, item, widgetPinnedSource, widget.AnimatedFloat{Key: widget.Key(item.ID + "-opacity"), Target: opacity, Initial: new(float32), Duration: 150 * time.Millisecond,
-		Builder: func(v float32) widget.Widget {
-			return widget.Opacity{Value: v, Child: widgetScrollPager(card, widget.Stack{Width: width, Height: height, Children: children})}
-		}})
-	source.Horizontal, source.Indicator = true, t.Focus
-	source.Positions = func(kind string) []widget.DropPosition {
-		if kind == string(widgetPinnedSource) || kind == string(widgetLibrarySource) && len(p.Pinned) < widgetmodel.MaxCards {
-			return []widget.DropPosition{widget.DropBefore, widget.DropAfter}
-		}
-		return nil
-	}
-	source.OnDrop = func(id string, pos widget.DropPosition) {
-		if entry, ok := p.dragEntry(id); ok && entry.Place != nil {
-			entry.Place(item.InstanceID, pos == widget.DropAfter)
-		}
-	}
-	return source
+	return widgetScrollPager(card, widget.Stack{Width: width, Height: height, Children: children})
 }
 
 // divider converts the captured pointer to window-local logical units as the handle

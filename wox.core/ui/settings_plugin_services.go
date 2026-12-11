@@ -328,9 +328,11 @@ func (s *CoreServices) PluginSettingsDetail(ctx context.Context, sessionID, id s
 // RuntimePluginProcesses aggregates localized per-plugin process samples and warm standby footprints.
 func (s *CoreServices) RuntimePluginProcesses(ctx context.Context, sessionID string) (contract.RuntimeProcessSummary, error) {
 	ctx = uiServiceContext(ctx, sessionID)
-	instances := plugin.GetPluginManager().GetPluginInstances()
+	manager := plugin.GetPluginManager()
+	instances := manager.GetPluginInstances()
 	summary := contract.RuntimeProcessSummary{Items: make([]contract.PluginProcessItem, 0, len(instances))}
-	pinned := plugin.GetPluginManager().PinnedProcessReasons(ctx)
+	pinned := manager.PinnedProcessReasons(ctx)
+	wakeups := manager.ProcessWakeups(ctx, instances)
 	for _, i := range instances {
 		status := localizedProcessStatus(ctx, i)
 		if status == nil {
@@ -349,6 +351,7 @@ func (s *CoreServices) RuntimePluginProcesses(ctx context.Context, sessionID str
 			Icon:     resolvePluginInstanceIcon(ctx, i),
 			Disabled: i.Setting.Disabled.Get(),
 			Snapshot: *status,
+			Wakeups:  wakeups[i.Metadata.Id],
 		})
 	}
 	for _, host := range plugin.AllHosts {

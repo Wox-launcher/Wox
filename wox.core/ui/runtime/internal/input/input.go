@@ -146,10 +146,13 @@ const (
 
 // PointerEvent uses logical client coordinates; positive scroll Y means upward motion.
 type PointerEvent struct {
-	Kind        PointerEventKind
-	Position    Point
-	Button      PointerButton
-	Scroll      Point
+	Kind     PointerEventKind
+	Position Point
+	Button   PointerButton
+	Scroll   Point
+	// WheelTicks is the signed dominant-axis motion of a physical wheel, in notches.
+	// High-resolution wheels can deliver a single notch over several events.
+	WheelTicks  float64
 	ScrollPhase ScrollPhase
 	Modifiers   KeyModifiers
 }

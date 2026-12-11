@@ -3,7 +3,9 @@ package launcher
 import (
 	"context"
 	"fmt"
+	"image"
 	"testing"
+	"time"
 
 	"wox/common/icons"
 	widgetmodel "wox/common/widget"
@@ -41,6 +43,143 @@ type widgetPreviewTestServices struct {
 }
 
 func (s widgetPreviewTestServices) Widgets() contract.Widgets { return s.widgets }
+
+// Both surfaces must lift the actual rendered contents, preserve the grab point and edit the same layout on drop.
+func TestWidgetCardDragReorder(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		settings, gap bool
+		scale         float32
+	}{
+		{"homepage after card", false, false, 1.5}, {"homepage gap", false, true, 2},
+		{"settings after card", true, false, 1.5}, {"settings gap", true, true, 1.25},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true}}
+			for i, id := range []string{"east", "west", "north"} {
+				fixture.layout.Instances = append(fixture.layout.Instances, widgetmodel.Instance{
+					Id: id, PluginId: "usage", WidgetId: "metrics", Width: []int{6, 3, 3}[i],
+					Snapshot: &widgetmodel.Snapshot{InstanceId: id, Title: id, Gauges: []widgetmodel.Metric{{Value: "42%", Label: "Memory"}}},
+				})
+			}
+			app := New(false, widgetPreviewTestServices{widgets: fixture})
+			t.Cleanup(app.cancel)
+			app.uiCall = nil
+			app.visible = true
+			app.mediaIndicator.cancel = func() {}
+			app.readWidgetCards(fixture)
+			build := app.buildLauncher
+			cardKey := "widget-card-"
+			if tc.settings {
+				cardKey = "preview-" + cardKey
+				build = func(f ui.FrameInfo) widget.Widget {
+					return app.widgetManagerPage(settingsSnapshot{palette: settingsPalette()}, f.Size.Width, f.Size.Height, f.Scale)
+				}
+			}
+			host := widget.NewHost(build)
+			host.AttachServices(&chatEditorHostServices{})
+			t.Cleanup(host.Dispose)
+			now := time.Unix(1, 0)
+			host.SetAnimationClock(func() time.Time { return now })
+			frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 540}, PixelSize: ui.PixelSize{Width: int(800 * tc.scale), Height: int(540 * tc.scale)}, Scale: tc.scale}
+			advance := func(dt time.Duration) {
+				now = now.Add(dt)
+				host.Frame(&ui.DisplayList{}, frame)
+			}
+			render := func() *image.RGBA {
+				list := &ui.DisplayList{}
+				host.Frame(list, frame)
+				list.TransformScene(frame.Scale, ui.Point{})
+				renderer, err := ui.NewSoftwareRenderer(frame.PixelSize.Width, frame.PixelSize.Height)
+				require.NoError(t, err)
+				require.NoError(t, renderer.Render(list))
+				return renderer.RGBA()
+			}
+			before := render()
+			bounds := func(id string) ui.Rect {
+				t.Helper()
+				b, ok := host.BoundsForKey(widget.Key(cardKey + id))
+				require.True(t, ok)
+				return b
+			}
+			source, middle, target := bounds("east"), bounds("west"), bounds("north")
+			press := ui.Point{X: source.X + 23, Y: source.Y + 15}
+			pointer := func(kind ui.PointerEventKind, at ui.Point) {
+				host.Pointer(ui.PointerEvent{Kind: kind, Button: ui.PointerButtonPrimary, Position: at})
+			}
+			pointer(ui.PointerDown, press)
+			pointer(ui.PointerMove, ui.Point{X: press.X + 40, Y: press.Y + 120})
+			lifted := render()
+			// Match bright text pixels across the card interior, in physical pixels. The
+			// snapshot must escape the strip and leave the original slot empty.
+			matched := 0
+			for y := int((source.Y + 5) * frame.Scale); y < int((source.Y+source.Height-5)*frame.Scale); y++ {
+				for x := int((source.X + 5) * frame.Scale); x < int((source.X+source.Width-5)*frame.Scale); x++ {
+					if before.RGBAAt(x, y).R > 180 && lifted.RGBAAt(x, y).R < 100 && lifted.RGBAAt(x+int(40*tc.scale), y+int(120*tc.scale)).R > 180 {
+						matched++
+					}
+				}
+			}
+			require.Greater(t, matched, 50)
+			require.Equal(t, 0, fixture.layout.Index("east"))
+			require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEscape, Down: true}))
+			pointer(ui.PointerUp, press)
+			render()
+			require.Equal(t, 0, fixture.layout.Index("east"))
+			pointer(ui.PointerDown, press)
+			// Just inside the next card, it must already yield its place.
+			drop := ui.Point{X: target.X + 3, Y: target.Y + 20}
+			expectedIndex := 2
+			if tc.gap {
+				drop.X = target.X - 2
+				expectedIndex = 1
+			}
+			pointer(ui.PointerMove, drop)
+			advance(0)
+			advance(80 * time.Millisecond)
+			require.Greater(t, bounds("west").X, source.X)
+			require.Less(t, bounds("west").X, middle.X)
+			advance(160 * time.Millisecond)
+			require.InDelta(t, source.X, bounds("west").X, .01)
+			require.Equal(t, middle.Width, bounds("west").Width)
+			if tc.gap {
+				require.InDelta(t, target.X, bounds("north").X, .01)
+			} else {
+				require.InDelta(t, target.X-(middle.X-source.X), bounds("north").X, .01)
+			}
+			pointer(ui.PointerMove, drop)
+			advance(0)
+			require.Equal(t, 0, fixture.layout.Index("east"))
+			// Reversing direction closes the gap even before the pointer is released.
+			pointer(ui.PointerMove, press)
+			advance(0)
+			advance(200 * time.Millisecond)
+			require.InDelta(t, middle.X, bounds("west").X, .01)
+			pointer(ui.PointerMove, drop)
+			advance(0)
+			advance(200 * time.Millisecond)
+			pointer(ui.PointerUp, drop)
+			require.Equal(t, expectedIndex, fixture.layout.Index("east"))
+			require.Equal(t, 0, fixture.layout.Index("west"))
+			app.readWidgetCards(fixture)
+			advance(0)
+			require.InDelta(t, source.X, bounds("west").X, .01)
+
+			east := bounds("east")
+			pointer(ui.PointerDown, ui.Point{X: east.X + 12, Y: east.Y + 12})
+			pointer(ui.PointerMove, press)
+			advance(0)
+			advance(200 * time.Millisecond)
+			require.InDelta(t, middle.X, bounds("west").X, .01)
+			require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEscape, Down: true}))
+			pointer(ui.PointerUp, press)
+			advance(0)
+			advance(200 * time.Millisecond)
+			require.InDelta(t, source.X, bounds("west").X, .01)
+			require.Equal(t, expectedIndex, fixture.layout.Index("east"))
+		})
+	}
+}
 
 // Library entries identify the provider even when its widgets declare different card artwork.
 func TestWidgetLibraryUsesPluginIcon(t *testing.T) {
@@ -103,6 +242,9 @@ func TestWidgetManagerCapacity(t *testing.T) {
 		}
 		require.Equal(t, want, descriptions)
 		require.Equal(t, !full, host.RequestFocus(add))
+		require.True(t, host.RequestFocus(add+"/card"))
+		require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEnter, Down: true}))
+		require.Len(t, fixture.layout.Instances, count)
 	}
 }
 
@@ -225,6 +367,39 @@ func TestWidgetCardsWrapBetweenSelectableRows(t *testing.T) {
 	require.False(t, app.navigateWidgetCards(ui.KeyArrowUp))
 }
 
+func TestWidgetContextMenuPreservesOpenForm(t *testing.T) {
+	fixture := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true, Instances: []widgetmodel.Instance{{
+		Id: "usage", PluginId: "usage", WidgetId: "metrics", Width: 12,
+	}}}}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	defer app.cancel()
+	app.readWidgetCards(fixture)
+	host := widget.NewHost(func(frame ui.FrameInfo) widget.Widget {
+		return app.widgetRow(viewSnapshot{palette: defaultPalette()}, frame.Size.Width, 100, 1)
+	})
+	defer host.Dispose()
+	host.AttachServices(&chatEditorHostServices{})
+	host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: 400, Height: 100}, Scale: 1})
+	bounds, ok := host.BoundsForKey("widget-card-usage")
+	require.True(t, ok)
+	draft := &formState{}
+	app.forms.form = draft
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonSecondary, Position: ui.Point{X: bounds.X + 20, Y: bounds.Y + 20}})
+	require.Same(t, draft, app.forms.form)
+	require.Empty(t, app.widgets.focused)
+}
+
+func TestQueryClickClearsWidgetSelection(t *testing.T) {
+	app := New(false, widgetPreviewTestServices{})
+	defer app.cancel()
+	props := app.queryViewProps(viewSnapshot{palette: defaultPalette(), queryEnabled: true}, 400, 40, 34)
+	for _, click := range []func(ui.Point){props.OnTapAt, props.OnDoubleTapAt, props.OnTripleTapAt} {
+		app.widgets.focused = "media"
+		click(ui.Point{X: 8, Y: 8})
+		require.Empty(t, app.widgets.focused)
+	}
+}
+
 func TestPaginatedWidgetEnterUsesVisibleItem(t *testing.T) {
 	s := &widgetmodel.Snapshot{
 		Items:      []widgetmodel.Item{{Id: "a", ActionId: "open-a"}, {Id: "b", ActionId: "open-b"}, {Id: "c"}},
@@ -239,7 +414,7 @@ func TestPaginatedWidgetEnterUsesVisibleItem(t *testing.T) {
 	require.Len(t, defaults, 1)
 	require.Equal(t, "open-b", defaults[0].WidgetActionID)
 	require.Equal(t, "Open", defaults[0].Name)
-	require.Equal(t, "Open B", panel[2].Name)
+	require.Equal(t, "Open B", panel[0].Name)
 	c.pages.Select(2)
 	require.Equal(t, "open-all", c.primaryAction())
 	require.Equal(t, "Open all", toolbarActionEntries(c.actionPanelEntries(), false)[0].Name)
@@ -375,4 +550,24 @@ func TestWidgetCardAvailableLayoutActions(t *testing.T) {
 		want := append([]widgetCommand{widgetRefresh}, tc.layoutActions...)
 		require.Equal(t, append(want, widgetManage, widgetConfigurePlugin, widgetRemove), commands)
 	}
+}
+
+// A missing item action leaves its digit unused. On a one-item last page Enter and the panel use that item's ordered commands.
+func TestWidgetMetricActionPositions(t *testing.T) {
+	s := &widgetmodel.Snapshot{InstanceId: "cpu", CardActionIds: []string{"all"}, Actions: []widgetmodel.Action{{Id: "all", Title: "Overview"}, {Id: "open", Title: "Open"}, {Id: "copy", Title: "Copy"}}, Stats: []widgetmodel.Metric{{Label: "Read only"}, {Id: "two", Label: "Two", ActionIds: []string{"copy"}}, {Id: "three", Label: "Three", ActionIds: []string{"open", "copy"}}}}
+	app := bindTestApp(&App{isPrimary: true, visible: true, show: showAppParams{StartPage: setting.StartPageHomepage}})
+	c := widgetCard{Instance: widgetmodel.Instance{Id: "cpu", Width: 6, Snapshot: s}, declaration: widgetmodel.Declaration{Template: widgetmodel.Stats}, pages: widgetview.Paginate(widgetmodel.Stats, s, 6, 0)}
+	app.widgets.cards = []widgetCard{c}
+	app.widgets.focused = c.Id
+	_, id := app.widgetShortcutAction(ui.KeyEvent{Key: "1", Modifiers: queryPrimaryModifier()})
+	require.Empty(t, id)
+	_, id = app.widgetShortcutAction(ui.KeyEvent{Key: "2", Modifiers: queryPrimaryModifier()})
+	require.Equal(t, "copy", id)
+	require.Equal(t, "all", c.primaryAction())
+	c.pages.Select(1)
+	require.Equal(t, "open", c.primaryAction())
+	entries := c.actionPanelEntries()
+	require.Equal(t, "open", entries[0].WidgetActionID)
+	require.Equal(t, "copy", entries[1].WidgetActionID)
+	require.Equal(t, "all", entries[2].WidgetActionID)
 }

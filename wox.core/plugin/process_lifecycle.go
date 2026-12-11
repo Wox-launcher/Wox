@@ -271,8 +271,7 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 			i.armProcessHotkeys(ctx)
 		}
 	}
-	p.manualStop.Store(false)
-	p.suspended.Store(false)
+	l.resumeProcessWakeups(p)
 	// A new keystroke may cancel this query while the next one needs the same interpreter.
 	parent := context.WithoutCancel(ctx)
 	if admission == processWidget {
@@ -290,14 +289,31 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 		}
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	// Widget callers retire the newly activated process when they release this lease,
+	// including when cancellation raced with successful activation.
+	if admission != processWidget {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
-	return i.TrackProcessActivity(), nil
+	done := i.TrackProcessActivity()
+	if done == nil {
+		return nil, fmt.Errorf("plugin is stopping")
+	}
+	return done, nil
 }
 
 func (m *Manager) UsePluginProcess(ctx context.Context, i *Instance) (func(), error) {
 	return m.lifecycle.useProcess(ctx, i)
+}
+
+// A paused process has no runnable alarm deadline. Resuming must rearm the scheduler.
+func (l *pluginLifecycle) resumeProcessWakeups(p *processLifecycle) {
+	stopped := p.manualStop.Swap(false)
+	suspended := p.suspended.Swap(false)
+	if (stopped || suspended) && l.alarms != nil {
+		l.alarms.Wake()
+	}
 }
 
 func (m *Metadata) ValidateLifecycle() error {
@@ -408,13 +424,21 @@ func (i *Instance) recordBackgroundFailure(ctx context.Context, now time.Time) {
 	p := i.process
 	p.crashes = slices.DeleteFunc(p.crashes, func(t time.Time) bool { return now.Sub(t) > 5*time.Minute })
 	p.crashes = append(p.crashes, now)
+	p.mu.Lock()
 	p.retryAt = now.Add(time.Second << min(len(p.crashes), 6))
+	p.mu.Unlock()
 	if len(p.crashes) >= 3 {
 		p.manualStop.Store(true)
 		p.suspended.Store(true)
 		i.processAlert(ctx, "ui_plugin_process_crash_loop")
 		i.API.Log(ctx, LogLevelWarning, "plugin suspended after repeated crashes")
 	}
+}
+
+func (p *processLifecycle) backgroundRetryAt() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.retryAt
 }
 
 // maintainProcess reconciles a single plugin independently of other instances of its runtime.
@@ -471,7 +495,7 @@ func (l *pluginLifecycle) maintainProcess(ctx context.Context, i *Instance, visi
 		return
 	}
 	if i.backgroundAllowed() {
-		if !i.RuntimeLoaded && !now.Before(p.retryAt) {
+		if !i.RuntimeLoaded && !now.Before(p.backgroundRetryAt()) {
 			if err := l.activatePluginOnline(ctx, i); err != nil {
 				i.recordBackgroundFailure(ctx, now)
 			}

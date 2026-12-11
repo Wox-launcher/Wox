@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -59,10 +60,12 @@ func (m *Metadata) ValidateWidgets() error {
 }
 
 type widgetAttempt struct {
-	pendingManual bool
-	running       bool
-	next          time.Time
-	failures      int
+	lastError      string
+	pendingManual  bool
+	manualInFlight bool
+	running        bool
+	next           time.Time
+	failures       int
 }
 type widgetJob struct {
 	instance    widget.Instance
@@ -105,6 +108,14 @@ func (h *Widgets) Failed(id string) bool {
 	return attempt.failures > 0
 }
 
+// LastError is process-local diagnostic detail. It does not replace the last successful snapshot.
+func (h *Widgets) LastError(id string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	attempt, _ := h.attempts.Load(id)
+	return attempt.lastError
+}
+
 func (h *Widgets) Layout() widget.Layout { return h.store().Get() }
 
 // WidgetCandidate pairs a declaration with its installed provider's identity and settings action.
@@ -126,6 +137,14 @@ func (i *Instance) localizedWidget(ctx context.Context, d widget.Declaration) (w
 	d.Title = common.I18nString(strings.TrimSpace(i.TranslateMetadataText(ctx, d.Title)))
 	if d.TitleIcon = strings.TrimSpace(d.TitleIcon); d.TitleIcon != "" {
 		d.TitleIcon = widgetImage(ctx, d.TitleIcon, i.PluginDirectory)
+	}
+	d.PreviewMetrics = slices.Clone(d.PreviewMetrics)
+	for n := range d.PreviewMetrics {
+		metric := &d.PreviewMetrics[n]
+		metric.Label = i.TranslateMetadataText(ctx, common.I18nString(metric.Label))
+		metric.Subtitle = i.TranslateMetadataText(ctx, common.I18nString(metric.Subtitle))
+		metric.Tooltip = i.TranslateMetadataText(ctx, common.I18nString(metric.Tooltip))
+		metric.Icon = widgetImage(ctx, metric.Icon, i.PluginDirectory)
 	}
 	return d, true
 }
@@ -298,7 +317,9 @@ func (h *Widgets) invalidateRequestsLocked() {
 	for _, c := range h.Layout().Instances {
 		if a, ok := old.Load(c.Id); ok {
 			a.running = false
-			a.pendingManual = false
+			// A visibility transition can interrupt an explicitly requested refresh.
+			a.pendingManual = a.pendingManual || a.manualInFlight
+			a.manualInFlight = false
 			h.attempts.Store(c.Id, a)
 		}
 	}
@@ -346,6 +367,54 @@ func (h *Widgets) notifyObserversLocked() func() {
 	return func() { home(); preview() }
 }
 
+// Hidden widgets only run through the per-instance background grant.
+func (h *Widgets) refreshReasonLocked(reason widget.Reason) widget.Reason {
+	if !h.visible && h.previewChanged == nil {
+		return widget.Background
+	}
+	return reason
+}
+
+// Both dispatch and process inspection use the later of the refresh interval and failure backoff.
+func (a widgetAttempt) refreshDeadline(c widget.Instance, intervalSeconds int, reason widget.Reason) (time.Time, bool) {
+	if reason == widget.Background && !c.Background {
+		return time.Time{}, false
+	}
+	if intervalSeconds == 0 && (reason == widget.Interval || reason == widget.Background) {
+		return time.Time{}, false
+	}
+	at := a.next
+	if due := c.UpdatedAt.Add(time.Duration(intervalSeconds) * time.Second); intervalSeconds > 0 && due.After(at) {
+		at = due
+	}
+	return at, true
+}
+
+// appendProcessWakeups reports only pinned instances eligible for the next periodic refresh.
+func (h *Widgets) appendProcessWakeups(ctx context.Context, runs map[string][]ProcessWakeup) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	layout := h.Layout()
+	if !layout.Enabled && h.previewChanged == nil {
+		return
+	}
+	reason := h.refreshReasonLocked(widget.Interval)
+	for _, c := range layout.Instances {
+		i, d, ok := h.declaration(c)
+		if !ok {
+			continue
+		}
+		id := i.Metadata.Id
+		attempt, _ := h.attempts.Load(c.Id)
+		if _, eligible := runs[id]; !eligible || attempt.running {
+			continue
+		}
+		if at, ok := attempt.refreshDeadline(c, d.RefreshIntervalSeconds, reason); ok {
+			runs[id] = append(runs[id], ProcessWakeup{Kind: ProcessWakeupWidget, Name: i.TranslateMetadataText(ctx, d.Name), At: at})
+		}
+	}
+}
+
 // Refresh claims all currently due instances before launching one call per plugin.
 func (h *Widgets) Refresh(reason widget.Reason, id string) {
 	h.mu.Lock()
@@ -357,9 +426,7 @@ func (h *Widgets) Refresh(reason widget.Reason, id string) {
 	now := time.Now()
 	groups := map[*Instance][]widgetJob{}
 	manual := reason == widget.Manual
-	if !h.visible && h.previewChanged == nil {
-		reason = widget.Background
-	}
+	reason = h.refreshReasonLocked(reason)
 	for _, c := range l.Instances {
 		if id != "" && id != c.Id {
 			continue
@@ -368,14 +435,15 @@ func (h *Widgets) Refresh(reason widget.Reason, id string) {
 		if !ok || !widgetAvailable(inst) {
 			continue
 		}
-		interval := time.Duration(d.RefreshIntervalSeconds) * time.Second
-		if reason == widget.Background && (!c.Background || interval == 0) {
-			continue
-		}
-		if reason == widget.Interval && interval == 0 {
-			continue
-		}
 		attempt, _ := h.attempts.Load(c.Id)
+		deadline, eligible := attempt.refreshDeadline(c, d.RefreshIntervalSeconds, reason)
+		if !eligible {
+			if manual {
+				attempt.pendingManual = true
+				h.attempts.Store(c.Id, attempt)
+			}
+			continue
+		}
 		if attempt.running {
 			if manual {
 				attempt.pendingManual = true
@@ -383,9 +451,11 @@ func (h *Widgets) Refresh(reason widget.Reason, id string) {
 			}
 			continue
 		}
-		if !manual && (now.Before(attempt.next) || interval > 0 && now.Before(c.UpdatedAt.Add(interval))) {
+		if !manual && !attempt.pendingManual && now.Before(deadline) {
 			continue
 		}
+		attempt.manualInFlight = manual || attempt.pendingManual
+		attempt.pendingManual = false
 		attempt.running = true
 		h.attempts.Store(c.Id, attempt)
 		groups[inst] = append(groups[inst], widgetJob{c, d, h.revision})
@@ -427,6 +497,114 @@ func (m *Manager) translateWidgetActions(ctx context.Context, inst *Instance, ac
 	return translated
 }
 
+// prepareWidgetSnapshot resolves provider-relative assets and translations on private copies before caching.
+func (m *Manager) prepareWidgetSnapshot(ctx context.Context, inst *Instance, s widget.Snapshot) widget.Snapshot {
+	image := func(src string) string { return widgetImage(ctx, src, inst.PluginDirectory) }
+	tr := func(value string) string {
+		if !strings.HasPrefix(value, "i18n:") {
+			return value
+		}
+		return m.translatePlugin(ctx, inst, value)
+	}
+	spans := func(in []widget.TextSpan) []widget.TextSpan {
+		out := slices.Clone(in)
+		for i := range out {
+			v := &out[i]
+			v.Icon = image(v.Icon)
+			v.Text = tr(v.Text)
+			v.Tooltip = tr(v.Tooltip)
+		}
+		return out
+	}
+	chart := func(c widget.Chart) widget.Chart {
+		c.ActionIds = slices.Clone(c.ActionIds)
+		c.Props = slices.Clone(c.Props)
+		c.Title = tr(c.Title)
+		c.Accessories = spans(c.Accessories)
+		if c.Series != nil {
+			series := c.Series.Normalized()
+			c.Series = &series
+		}
+		return c
+	}
+	metrics := func(in []widget.Metric) []widget.Metric {
+		out := slices.Clone(in[:min(len(in), widget.MaxPageItems)])
+		for i := range out {
+			v := &out[i]
+			v.Icon = image(v.Icon)
+			v.ActionIds = slices.Clone(v.ActionIds)
+			v.Label = tr(v.Label)
+			v.Subtitle = tr(v.Subtitle)
+			v.Tooltip = tr(v.Tooltip)
+			if v.Fraction != nil {
+				n := min(1, max(0, *v.Fraction))
+				if math.IsNaN(n) {
+					v.Fraction = nil
+				} else {
+					v.Fraction = &n
+				}
+			}
+		}
+		return out
+	}
+	s.CardActionIds = slices.Clone(s.CardActionIds)
+	s.Title = tr(s.Title)
+	s.TitleIcon = image(s.TitleIcon)
+	s.TitleAccessory = spans(s.TitleAccessory)
+	if s.EmptyState != nil {
+		state := *s.EmptyState
+		state.Title = tr(state.Title)
+		state.Subtitle = tr(state.Subtitle)
+		s.EmptyState = &state
+	}
+	if s.Status != nil {
+		status := *s.Status
+		status.Title = tr(status.Title)
+		status.Description = tr(status.Description)
+		s.Status = &status
+	}
+	if s.Timer != nil {
+		clock := *s.Timer
+		clock.Subtitle = tr(clock.Subtitle)
+		s.Timer = &clock
+	}
+	s.Stats, s.Gauges = metrics(s.Stats), metrics(s.Gauges)
+	if s.Chart != nil {
+		c := chart(*s.Chart)
+		s.Chart = &c
+	}
+	s.Charts = slices.Clone(s.Charts[:min(len(s.Charts), widget.MaxPageItems)])
+	for i := range s.Charts {
+		s.Charts[i] = chart(s.Charts[i])
+	}
+	s.ChartPages = slices.Clone(s.ChartPages[:min(len(s.ChartPages), widget.MaxPageItems)])
+	for i := range s.ChartPages {
+		p := &s.ChartPages[i]
+		p.Chart = chart(p.Chart)
+		p.Title = tr(p.Title)
+		p.TitleIcon = image(p.TitleIcon)
+		p.TitleAccessory = spans(p.TitleAccessory)
+	}
+	s.Items = slices.Clone(s.Items[:min(len(s.Items), widget.MaxPageItems)])
+	for i := range s.Items {
+		v := &s.Items[i]
+		v.Icon = image(v.Icon)
+		v.Title = tr(v.Title)
+		v.Subtitle = tr(v.Subtitle)
+		v.ActionIds = slices.Clone(v.ActionIds)
+		v.IconTooltip = tr(v.IconTooltip)
+		v.Accessories = spans(v.Accessories)
+	}
+	s.Actions = m.translateWidgetActions(ctx, inst, s.Actions)
+	if s.Media != nil {
+		media := *s.Media
+		media.AppIcon = image(media.AppIcon)
+		media.Cover = image(media.Cover)
+		s.Media = &media
+	}
+	return s
+}
+
 // refreshGroup acquires one process lease for every due instance owned by this plugin.
 func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widgetJob, reason widget.Reason) {
 	ctx, cancel := context.WithTimeout(parent, h.manager.dynamicSnapshotRefreshTimeout(i))
@@ -462,35 +640,36 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 	validateChart := h.validateChart
 	h.mu.Unlock()
 	accepted := map[string]*widget.Snapshot{}
+	failures := map[string]string{}
 	if err == nil && ctx.Err() == nil {
 		for _, snapshot := range result.Snapshots {
 			n := slices.IndexFunc(jobs, func(j widgetJob) bool { return j.instance.Id == snapshot.InstanceId })
-			if n < 0 || snapshot.Validate(jobs[n].declaration.Template) != nil {
+			if n < 0 {
 				continue
 			}
-			if jobs[n].declaration.Template == widget.Charts && slices.ContainsFunc(snapshot.ChartItems(), func(chart widget.Chart) bool {
-				return validateChart == nil || validateChart(&chart) != nil
-			}) {
+			if snapshot.Error != "" {
+				failures[snapshot.InstanceId] = snapshot.Error
 				continue
 			}
-			// In-process providers can reuse their display data between calls.
-			snapshot.TitleAccessory = slices.Clone(snapshot.TitleAccessory)
-			snapshot.TitleIcon = widgetImage(ctx, snapshot.TitleIcon, i.PluginDirectory)
-			snapshot.ChartPages = slices.Clone(snapshot.ChartPages)
-			for idx := range snapshot.ChartPages {
-				page := &snapshot.ChartPages[idx]
-				page.TitleIcon = widgetImage(ctx, page.TitleIcon, i.PluginDirectory)
-				page.TitleAccessory = slices.Clone(page.TitleAccessory)
+			snapshot = h.manager.prepareWidgetSnapshot(ctx, i, snapshot)
+			if validationErr := snapshot.Validate(jobs[n].declaration.Template); validationErr != nil {
+				failures[snapshot.InstanceId] = validationErr.Error()
+				continue
 			}
-			snapshot.Items = slices.Clone(snapshot.Items)
-			for idx := range snapshot.Items {
-				snapshot.Items[idx].Icon = widgetImage(ctx, snapshot.Items[idx].Icon, i.PluginDirectory)
-			}
-			snapshot.Actions = h.manager.translateWidgetActions(ctx, i, snapshot.Actions)
-			if snapshot.Media != nil {
-				media := *snapshot.Media
-				media.Cover = widgetImage(ctx, media.Cover, i.PluginDirectory)
-				snapshot.Media = &media
+			if jobs[n].declaration.Template == widget.Charts {
+				for _, chart := range snapshot.ChartItems() {
+					if validateChart == nil {
+						failures[snapshot.InstanceId] = "i18n:ui_widget_unavailable"
+						break
+					}
+					if validationErr := validateChart(&chart); validationErr != nil {
+						failures[snapshot.InstanceId] = validationErr.Error()
+						break
+					}
+				}
+				if failures[snapshot.InstanceId] != "" {
+					continue
+				}
 			}
 			accepted[snapshot.InstanceId] = &snapshot
 		}
@@ -509,12 +688,18 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 	for _, j := range jobs {
 		attempt, _ := h.attempts.Load(j.instance.Id)
 		attempt.running = false
+		attempt.manualInFlight = false
 		if attempt.pendingManual {
 			repeat = append(repeat, j.instance.Id)
-			h.attempts.Store(j.instance.Id, widgetAttempt{})
-			continue
 		}
 		attempt.failures++
+		attempt.lastError = failures[j.instance.Id]
+		if err != nil {
+			attempt.lastError = err.Error()
+		}
+		if attempt.lastError == "" {
+			attempt.lastError = "i18n:ui_widget_unavailable"
+		}
 		attempt.next = now.Add(min(time.Minute*5, time.Second*10<<min(attempt.failures-1, 5)))
 		fresh := accepted[j.instance.Id]
 		if canCommit && fresh != nil {
@@ -548,7 +733,6 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 // RunAction resolves a stable action against the latest snapshot before waking its provider.
 func (h *Widgets) RunAction(ctx context.Context, id, action string) error {
 	h.mu.Lock()
-	revision := h.revision
 	l := h.Layout()
 	h.mu.Unlock()
 	if !l.Enabled {
@@ -571,8 +755,19 @@ func (h *Widgets) RunAction(ctx context.Context, id, action string) error {
 		if err = i.WaitInit(ctx); err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		h.mu.Lock()
-		current := h.revision == revision && h.manager.GetPluginInstanceById(c.PluginId) == i && widgetAvailable(i) && !pluginInstanceDisabled(i)
+		// Hiding the homepage revokes snapshot work, but the user's action still belongs to this instance.
+		latest := h.Layout()
+		index := latest.Index(id)
+		current := latest.Enabled && index >= 0 && h.manager.GetPluginInstanceById(c.PluginId) == i && widgetAvailable(i) && !pluginInstanceDisabled(i)
+		if current {
+			target := latest.Instances[index]
+			current = target.PluginId == c.PluginId && target.WidgetId == c.WidgetId && maps.Equal(target.Settings, c.Settings) &&
+				target.Snapshot != nil && slices.ContainsFunc(target.Snapshot.Actions, func(a widget.Action) bool { return a.Id == action })
+		}
 		h.mu.Unlock()
 		if !current {
 			break

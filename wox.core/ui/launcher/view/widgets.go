@@ -10,6 +10,7 @@ import (
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
 	"wox/ui/widgetview"
+	"wox/ui/woxview"
 )
 
 type WidgetCardProps struct {
@@ -22,7 +23,8 @@ type WidgetCardProps struct {
 	Preview                           bool
 	HoverBackground, SelectedSubtitle ui.Color
 	OnHover                           func(bool)
-	Unavailable                       string
+	Unavailable, NoData               string
+	TintedImage                       func(string, float32, ui.Color) *ui.Image
 	Image                             func(string, float32) *ui.Image
 	Chart                             func(int, float32, float32) widget.Widget
 	Pages                             widgetview.Pages
@@ -90,6 +92,29 @@ const (
 	widgetCardPagerWidth    = 18
 )
 
+// WidgetCardDragOverlay paints the lifted card above the window content. An opaque
+// backing keeps translucent themes readable when the card crosses text or charts.
+func WidgetCardDragOverlay(child widget.Widget, drag widget.DragFeedback, theme component.Theme) widget.Widget {
+	overlay := widget.PaintOverlay{Child: child}
+	if drag.Preview != nil {
+		overlay.Paint = func(list *ui.DisplayList, _ ui.Rect) {
+			b := drag.PreviewBounds
+			background := theme.Background
+			background.A = 255
+			radius := theme.Controls.Scaled(8)
+			widget.PaintStateless(nil, widget.BoxShadow{
+				Radius: radius, Sigma: theme.Controls.Scaled(5), Offset: ui.Point{Y: theme.Controls.Scaled(3)}, Color: ui.Color{A: 72},
+				Child: widget.Container{Width: b.Width, Height: b.Height, Radius: radius, Color: background},
+			}, list, b)
+			list.FillRoundedRect(b, radius, theme.AppContentBackground)
+			list.BeginSnapshotScope(ui.Point{X: b.X, Y: b.Y})
+			list.DrawSnapshot(drag.Preview)
+			list.EndSnapshotScope()
+		}
+	}
+	return overlay
+}
+
 // WidgetCard owns typography, spacing and interaction for every declared template.
 func WidgetCard(p WidgetCardProps) widget.Widget {
 	c, w, h, t := p.Instance, p.Width, p.Height, p.Theme
@@ -119,7 +144,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 	text := func(value string, size float32) widget.Widget { return cardText(value, width, t.Scaled(size), t.Text) }
 	var children []widget.Widget
 	value := ""
-	if p.Declaration.HasListHeader() {
+	if p.Declaration.HasListHeader() && (s == nil || !s.Empty(widgetmodel.List) || s.EmptyState == nil) {
 		headerTitle := string(p.Declaration.Title)
 		children = append(children, p.heading(headerTitle, width, "", nil))
 		if headerTitle != "" {
@@ -127,14 +152,21 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 		}
 	}
 	if s == nil || s.Validate(p.Declaration.Template) != nil {
-		if p.Declaration.Template != widgetmodel.List {
-			children = append(children, p.heading(title, width, "", nil))
-		}
 		if p.Failed {
-			children = append(children, text(p.Unavailable, 13))
+			children = []widget.Widget{widgetMessage(p, title, p.Unavailable, width, height, true)}
 		} else {
+			if p.Declaration.Template != widgetmodel.List || !p.Declaration.HasListHeader() {
+				children = append(children, p.heading(title, width, "", nil))
+			}
 			children = append(children, text("…", 20))
 		}
+	} else if s.Empty(p.Declaration.Template) && !(p.Declaration.Template == widgetmodel.List && s.EmptyState == nil && (s.Title != "" || p.Declaration.HasListHeader())) {
+		heading, detail := title, p.NoData
+		if s.EmptyState != nil {
+			heading, detail = s.EmptyState.Title, s.EmptyState.Subtitle
+		}
+		value = strings.TrimSpace(heading + " " + detail)
+		children = []widget.Widget{widgetMessage(p, heading, detail, width, height, true)}
 	} else {
 		switch p.Declaration.Template {
 		case widgetmodel.Stats, widgetmodel.Gauges:
@@ -153,34 +185,34 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 			children = append(children, p.heading(title, width, "", age), content)
 			value = readings
 		case widgetmodel.Charts:
-			icon, spans := s.TitleIcon, s.TitleAccessory
-			if len(s.ChartPages) > 0 {
-				page := s.ChartPages[first]
-				if page.Title != "" {
-					title = page.Title
-				}
-				icon, spans = page.TitleIcon, page.TitleAccessory
+			charts := s.ChartItems()
+			var headingInset float32
+			if len(charts) == 1 && charts[0].Series != nil {
+				// A lone sampled line reaches both card edges while its heading stays inset.
+				headingInset = pad
+				pad, rightPad, width = 0, 0, w
 			}
-			accessory, reading := chartTitleAccessory(p, spans, width)
-			value = reading
-			children = append(children, p.heading(title, width, icon, accessory))
-			if p.Chart != nil && end > first {
-				var charts []widget.Widget
-				gap := t.Scaled(4)
-				chartWidth := max(1, (width-gap*float32(end-first-1))/float32(end-first))
-				for i := first; i < end; i++ {
-					charts = append(charts, p.Chart(i, chartWidth, bodyHeight))
-				}
-				children = append(children, widget.Flex{Axis: widget.Horizontal, Gap: gap, Children: charts})
-			}
+			children, title, value = widgetChartPage(p, charts, title, width, bodyHeight, headingInset)
 		case widgetmodel.Status:
 			value = strings.TrimSpace(s.Status.Title + " " + s.Status.Description)
-			children = append(children, p.heading(title, width, "", nil), text(s.Status.Title, 19), widget.TextBlock{Value: s.Status.Description, Width: width, MaxLines: 2, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(12)}})
+			children = append(children, widgetMessage(p, s.Status.Title, s.Status.Description, width, height, false))
 		case widgetmodel.Timer:
-			children = append(children, p.heading(title, width, "", nil), widgetClock(c.Id, widgetClockProps{format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(24), width: width, color: t.Text}))
+			if s.Timer.Subtitle != "" {
+				value = s.Timer.Subtitle
+				textWidth := width * .5
+				caption := widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(2), Children: []widget.Widget{text(title, 15), cardText(value, textWidth, t.Scaled(component.ResultSubtitleFontSize), t.TextSecondary)}}
+				clock := widgetClock(c.Id, widgetClockProps{format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: max(1, width-textWidth-t.Scaled(4)), color: t.Text, theme: t})
+				children = append(children, widget.Align{Width: width, Height: height, Vertical: .5, Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{widget.Expanded{Child: caption}, clock}}})
+			} else {
+				children = append(children, p.heading(title, width, "", nil), widgetClock(c.Id, widgetClockProps{format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: width, color: t.Text, theme: t}))
+			}
 		case widgetmodel.List:
 			if len(s.Items) == 0 {
 				// A snapshot can explain an empty list independently of its declared header.
+				if s.Title == "" && p.NoData != "" {
+					children = append(children, cardText(p.NoData, width, t.Scaled(component.ResultSubtitleFontSize), t.TextSecondary))
+					value = p.NoData
+				}
 				if s.Title != "" && s.Title != string(p.Declaration.Title) {
 					children = append(children, cardText(s.Title, width, t.Scaled(component.ResultSubtitleFontSize), t.TextSecondary))
 					if s.Title != title {
@@ -219,12 +251,20 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 		return widget.Semantics{Key: widget.Key("preview-" + id), AutomationID: "preview-" + id, Role: ui.AccessibilityRoleText, Label: title, Value: value, Description: description, Child: body}
 	}
 	activate := p.OnActivate
+	tap, doubleTap := p.OnSelect, activate
+	if s != nil && len(s.Actions) > 0 {
+		emptyAction := s.EmptyState != nil && s.Empty(p.Declaration.Template) && s.CardActionIds == nil
+		explicitAction := len(s.CardActionIds) > 0 || s.CardActionIds != nil && s.Media != nil && s.Media.PlayPauseActionId != ""
+		if emptyAction || explicitAction {
+			tap, doubleTap = activate, nil
+		}
+	}
 	onPointer, onHover := hoverEnterOnPointerMove(p.OnHover)
 	card := widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Value: value, Description: description, Selected: p.Selected, Hovered: p.Hovered,
 		Actions: []ui.AccessibilityAction{ui.AccessibilityActionActivate}, OnAction: func(_ ui.AccessibilityAction, _ string) error { activate(); return nil },
 		Child: widget.Gesture{ID: id + "/body", OnSecondaryTapDown: p.OnMenu, CoverHover: p.Declaration.Template != widgetmodel.List,
 			OnPointer: onPointer, OnHover: onHover,
-			OnTap: p.OnSelect, OnDoubleTap: activate, Child: body},
+			OnTap: tap, OnDoubleTap: doubleTap, Child: body},
 	}
 	return widgetScrollPager(p, card)
 }
@@ -232,6 +272,11 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 // chartTitleAccessory keeps short readings at their intrinsic width and reserves room
 // for the title on narrow cards. Accessibility retains the full reading.
 func chartTitleAccessory(p WidgetCardProps, spans []widgetmodel.TextSpan, width float32) (widget.Widget, string) {
+	for _, span := range spans {
+		if span.Color != (widgetmodel.Color{}) || span.Icon != "" || span.Tooltip != "" {
+			return widgetAccessories(p, spans, "header", width)
+		}
+	}
 	var runs []component.RichTextRun
 	var labels []string
 	id := "widget-" + p.Instance.Id + "-title-accessory"
@@ -316,21 +361,37 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 	var columns []widget.Widget
 	for start := 0; start < len(items); start += rowsPerColumn {
 		var rows []widget.Widget
-		for _, item := range items[start:min(len(items), start+rowsPerColumn)] {
+		for offset, item := range items[start:min(len(items), start+rowsPerColumn)] {
+			key := "list-" + strconv.Itoa(start+offset)
 			var metadata []widget.Widget
-			if item.Icon != "" {
+			if item.Icon != "" && p.Image != nil {
 				size := t.Scaled(16)
-				metadata = append(metadata, widget.Image{Source: p.Image(item.Icon, size), Width: size, Height: size})
+				metadata = append(metadata, widgetHint(p, key+"-icon", item.IconTooltip, widget.Image{Source: p.itemImage(item.Icon, item.IconTint, size), Width: size, Height: size}))
 			}
 			title := item.Title
-			if !tiles && item.Subtitle != "" {
+			if !tiles && item.Subtitle != "" && item.SubtitleColor == (widgetmodel.Color{}) {
 				title += " · " + item.Subtitle
 			}
 			leading := title
 			if tiles {
 				leading = item.Subtitle
 			}
-			metadata = append(metadata, widget.Expanded{Child: cardText(leading, cellWidth, t.Scaled(12), t.Text)})
+			color := t.Text
+			if tiles && !p.Selected {
+				color = woxview.ColorValue(item.SubtitleColor.ForAppearance(t.Dark)).Resolve(t, color)
+			}
+			var label widget.Widget = cardText(leading, cellWidth, t.Scaled(12), color)
+			if !tiles && item.SubtitleColor != (widgetmodel.Color{}) && item.Subtitle != "" {
+				subColor := t.Text
+				if !p.Selected {
+					subColor = woxview.ColorValue(item.SubtitleColor.ForAppearance(t.Dark)).Resolve(t, subColor)
+				}
+				label = component.WoxRichText(component.RichTextProps{ID: key + "-" + p.Instance.Id, Runs: []component.RichTextRun{{Text: leading, Color: t.Text}, {Text: " · " + item.Subtitle, Color: subColor}}, Theme: t, Style: ui.TextStyle{Size: 12}, MaxLines: 1})
+			}
+			metadata = append(metadata, widget.Expanded{Child: label})
+			if acc, _ := widgetAccessories(p, item.Accessories, key, cellWidth); acc != nil {
+				metadata = append(metadata, acc)
+			}
 			if item.Accessory != "" {
 				metadata = append(metadata, widget.TextBlock{Value: item.Accessory, Width: cellWidth / 2, ShrinkWrap: true,
 					MaxLines: 1, Style: ui.TextStyle{Size: t.Scaled(11)}, Color: t.TextSecondary})
@@ -341,7 +402,7 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 					Value: title, Width: cellWidth, MaxLines: 2, Style: ui.TextStyle{Size: t.Scaled(14)}, Color: t.Text,
 				}}}
 			}
-			rows = append(rows, widget.Expanded{Child: widgetListCell(p, item, content)})
+			rows = append(rows, widget.Expanded{Child: widgetListCell(p, item, start+offset+1, content)})
 		}
 		// Keep a partial column aligned with the other columns and leave its empty slots on the card body.
 		if missing := rowsPerColumn - len(rows); missing > 0 {
@@ -353,14 +414,28 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 }
 
 // widgetListCell uses the entire row or tile as the pointer target for its own action.
-func widgetListCell(p WidgetCardProps, item widgetmodel.Item, content widget.Widget) widget.Widget {
+func widgetListCell(p WidgetCardProps, item widgetmodel.Item, number int, content widget.Widget) widget.Widget {
 	inset := p.Theme.Scaled(4)
 	cell := widget.Container{Radius: inset, Padding: widget.Insets{Left: inset, Right: inset}, Child: widget.Align{Vertical: .5, Child: content}}
-	if p.Preview || item.ActionId == "" {
-		return cell
+	action := item.ActionId
+	if len(item.ActionIds) > 0 {
+		action = item.ActionIds[0]
 	}
-	id := "widget-item-" + p.Instance.Id + "-" + item.Id
-	activate := func() { p.OnAction(item.ActionId) }
+	return widgetItemAction(p, item.Id, item.Title, action, number, cell)
+}
+
+// widgetItemAction gives each collection template the same focus, click and accessible activation behavior.
+func widgetItemAction(p WidgetCardProps, itemID, title, action string, number int, content widget.Widget) widget.Widget {
+	if p.Preview || action == "" {
+		return content
+	}
+	if p.Selected && number <= 10 {
+		badge := component.WoxCompactTag(strconv.Itoa(number%10), p.Theme.Text, p.Theme)
+		content = widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: p.Theme.Scaled(2), Children: []widget.Widget{widget.Expanded{Child: content}, badge}}
+	}
+	cell := widget.Container{Child: content}
+	id := "widget-item-" + p.Instance.Id + "-" + itemID
+	activate := func() { p.OnAction(action) }
 	return component.Hoverable(widget.Key(id+"/hover"), false, func(hovered bool, onHoverAt func(bool, ui.Rect)) widget.Widget {
 		body := cell
 		if hovered {
@@ -369,7 +444,7 @@ func widgetListCell(p WidgetCardProps, item widgetmodel.Item, content widget.Wid
 				body.Color = component.ControlHoverColor(ui.Color{}, p.Theme.Text)
 			}
 		}
-		return widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: item.Title, Hovered: hovered,
+		return widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Hovered: hovered,
 			Actions:  []ui.AccessibilityAction{ui.AccessibilityActionActivate},
 			OnAction: func(ui.AccessibilityAction, string) error { activate(); return nil },
 			Child: widget.Gesture{ID: id, OnTap: activate, OnSecondaryTapDown: p.OnMenu, OnHoverAt: onHoverAt,

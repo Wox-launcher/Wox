@@ -12,6 +12,15 @@ import (
 func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.Widget {
 	t := p.Theme
 	m := p.Instance.Snapshot.Media
+	var corner *widget.Image
+	if m.AppIcon != "" && p.Image != nil {
+		n := t.Scaled(14)
+		corner = &widget.Image{Source: p.Image(m.AppIcon, n), Width: n, Height: n, Fit: widget.ImageFitContain}
+	}
+	fullWidth := width
+	if corner != nil {
+		width = max(1, width-corner.Width-t.Scaled(4))
+	}
 	wide := width >= t.Scaled(280)
 	inlineControls := width >= t.Scaled(200)
 	coverSize, titleSize, buttonSize := t.Scaled(40), t.Scaled(16), t.Scaled(28)
@@ -93,7 +102,11 @@ func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.
 	if m.Position != (widgetmodel.Clock{}) {
 		rows = append(rows, widgetClock(p.Instance.Id, widgetClockProps{clock: m.Position, format: widgetClockMedia, theme: t, width: width, size: t.Scaled(10), color: t.TextSecondary}))
 	}
-	return widget.Align{Width: width, Height: height, Vertical: .5, Child: widget.Flex{Axis: widget.Vertical, Gap: gap, Children: rows}}
+	body := widget.Align{Width: width, Height: height, Vertical: .5, Child: widget.Flex{Axis: widget.Vertical, Gap: gap, Children: rows}}
+	if corner != nil {
+		return widget.Stack{Width: fullWidth, Height: height, Children: []widget.StackChild{{Child: body}, {AnchorRight: true, Child: *corner}}}
+	}
+	return body
 }
 
 // WidgetActionIcon keeps transport commands recognizable both on the card and in its Actions panel.
@@ -105,7 +118,7 @@ func WidgetActionIcon(media *widgetmodel.MediaData, id string) string {
 		case media.NextActionId:
 			return icons.ActionSkipNext
 		case media.PlayPauseActionId:
-			if media.Position.Running {
+			if media.Position.IsRunning() {
 				return icons.ControlPause
 			}
 			return icons.ControlPlayArrow

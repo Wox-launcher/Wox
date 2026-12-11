@@ -356,9 +356,10 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		nativePreviewOcclusion.Y += contentBounds.Y
 	}
 	a.nativeFile.requestNativeFilePreviewOcclusion(nativePreviewOcclusion)
+	launcherTheme := snapshot.palette.componentTheme()
 	launcher := launcherview.LauncherView(launcherview.LauncherViewProps{
 		Width: frame.Size.Width, Height: frame.Size.Height, TitleBar: titleBar, Header: header, Refinements: refinements, Content: content, Footer: footer, FooterOverlay: footerOverlay,
-		QueryAtBottom: snapshot.show.QueryBoxAtBottom, Floating: floating, Overlay: overlay, Theme: snapshot.palette.componentTheme(),
+		QueryAtBottom: snapshot.show.QueryBoxAtBottom, Floating: floating, Overlay: overlay, Theme: launcherTheme,
 		PreviewOnly: previewOnly, BorderWidth: snapshot.palette.appPadding.Top, OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {
 				util.GetLogger().Warn(a.lifecycleCtx, "start preview-only window drag failed: "+diagnostic.ErrorKind(err))
@@ -380,7 +381,8 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 			}
 		}
 	}
-	return launcherview.ObserveRefinementLayout(launcher, afterLayout)
+	launcherTheme.Controls.DensityScale = snapshot.densityMetrics.scale
+	return launcherview.ObserveRefinementLayout(launcherview.WidgetCardDragOverlay(launcher, a.widgets.drag, launcherTheme), afterLayout)
 }
 
 // buildPreviewTitleBar selects browser chrome for direct WebView previews and native title chrome for other full previews.
@@ -699,6 +701,10 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		completionSuffix = snapshot.completionHint.Suffix
 	}
 	focusQuery := func() {
+		if a.widgets.focused != "" {
+			a.widgets.focused = ""
+			_ = a.window.Invalidate()
+		}
 		if a.host != nil {
 			a.host.RequestFocus(launcherview.LauncherQueryInputKey)
 		}
@@ -707,6 +713,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		displayRunes, displayStart, displayEnd, displayFocus, compositionStart, len([]rune(state.Composition)), measure,
 	)
 	selectQueryAt := func(point woxui.Point, line bool) {
+		focusQuery()
 		a.querySession.queryHintEditorState.allSelected = false
 		a.actions.hideActionPanel()
 		a.requirements.deactivateRequirementForm()
@@ -726,7 +733,10 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		Width:       width, Height: height, LineHeight: lineHeight, Style: style, State: state, Lines: lines,
 		CompletionSuffix: completionSuffix, CaretWidth: caretWidth, CaretLine: caretLine,
 		CompositionWidth: compositionWidth, CompositionX: compositionX, CompositionLine: compositionLine, TextWidth: textWidth, CaretHeight: caretHeight, FontMetrics: fontMetrics,
-		Focused: queryFocused, Enabled: snapshot.queryEnabled, Theme: snapshot.palette.componentTheme(), OnTapAt: func(point woxui.Point) { a.placeQueryCaret(point, style, lineHeight) },
+		Focused: queryFocused, Enabled: snapshot.queryEnabled, Theme: snapshot.palette.componentTheme(), OnTapAt: func(point woxui.Point) {
+			focusQuery()
+			a.placeQueryCaret(point, style, lineHeight)
+		},
 		OnDoubleTapAt: func(point woxui.Point) { selectQueryAt(point, false) }, OnTripleTapAt: func(point woxui.Point) { selectQueryAt(point, true) },
 		OnTapEnd: focusQuery, OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {
@@ -735,6 +745,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 			focusQuery()
 		},
 		OnSelectionStart: func(point woxui.Point, modifiers woxui.KeyModifiers) {
+			focusQuery()
 			a.querySession.queryHintEditorState.allSelected = false
 			a.actions.hideActionPanel()
 			a.requirements.deactivateRequirementForm()

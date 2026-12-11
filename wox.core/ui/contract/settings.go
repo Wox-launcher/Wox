@@ -507,6 +507,7 @@ type PluginProcessItem struct {
 	Icon     common.WoxImage
 	Disabled bool
 	Snapshot plugin.ProcessSnapshot
+	Wakeups  []plugin.ProcessWakeup
 }
 
 // RuntimeProcessSummary aggregates active plugin processes and warm standby pools.

@@ -9,8 +9,9 @@ import (
 )
 
 // Catalog thumbnails illustrate the layout from metadata alone. Their controls
-// are decorative so the whole tile remains a single add and drag target.
-func widgetCatalogThumbnail(t component.ControlTheme, d widgetmodel.Declaration) widget.Widget {
+// are decorative so clicking the preview selects its catalog card.
+func widgetCatalogThumbnail(t component.ControlTheme, card WidgetCardProps) widget.Widget {
+	d := card.Declaration
 	width, height := t.Scaled(104), t.Scaled(40)
 	inset := t.Scaled(6)
 	innerWidth, innerHeight := width-2*inset, height-2*inset
@@ -43,7 +44,9 @@ func widgetCatalogThumbnail(t component.ControlTheme, d widgetmodel.Declaration)
 		}
 		mini.DensityScale *= 2.0 / 3
 		mini.Text, mini.TextSecondary, mini.Accent = ink, muted, ink
-		body, _ = widgetMetrics(WidgetCardProps{Theme: mini, Declaration: widgetmodel.Declaration{Template: d.Template}}, metrics, innerWidth, innerHeight)
+		card.Theme = mini
+		card.Preview = true
+		body, _ = widgetMetrics(card, metrics, innerWidth, innerHeight)
 	case widgetmodel.List:
 		var rows []widget.Widget
 		gap := float32(4)

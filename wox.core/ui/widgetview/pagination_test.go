@@ -15,7 +15,7 @@ func TestPaginationByWidth(t *testing.T) {
 		layout widget.ListLayout
 		sizes  []int
 	}{
-		{widget.Stats, "", []int{1, 2, 2, 3, 3, 4}},
+		{widget.Stats, "", []int{1, 1, 2, 3, 3, 4}},
 		{widget.Gauges, "", []int{1, 2, 3, 4, 4, 4}},
 		{widget.Charts, "", []int{1, 1, 2, 2, 3, 4}},
 		{widget.List, widget.ListTiles, []int{1, 1, 2, 2, 3, 4}},

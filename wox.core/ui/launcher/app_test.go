@@ -1151,6 +1151,7 @@ func TestQueryGroupJumpModifierAvoidsMacOSCommandArrows(t *testing.T) {
 
 func TestMoveSelectionByGroupJumpsAdjacentGroups(t *testing.T) {
 	app := bindTestApp(&App{
+		widgets: widgetState{focused: "media"},
 		resultList: resultController{
 			selected: 1,
 			results: []queryResult{
@@ -1169,6 +1170,9 @@ func TestMoveSelectionByGroupJumpsAdjacentGroups(t *testing.T) {
 	})
 
 	app.moveSelectionByGroup(1)
+	if app.widgets.focused != "" {
+		t.Fatal("group navigation left the widget action selected")
+	}
 	if app.resultList.selected != 4 {
 		t.Fatalf("down to next group selected = %d, want 4", app.resultList.selected)
 	}

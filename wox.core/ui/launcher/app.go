@@ -2040,6 +2040,15 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if !a.formTables.formTableUsesSettingsWindow() && a.formTables.launcherEditor != nil {
 		return a.formTables.onFormTableKey(event)
 	}
+	if !a.actions.actionPanel && a.forms.form == nil && a.requirements.requirementForm == nil && (a.host == nil || !a.host.HasOverlay()) {
+		if id, action := a.widgetShortcutAction(event); action != "" {
+			if !event.Repeat {
+				a.quickSelect.stopQuickSelectLocked()
+				a.runWidgetAction(id, action)
+			}
+			return true
+		}
+	}
 	// Handle the hold state before feature-local handlers can consume the key.
 	if a.quickSelect.onQuickSelectKey(event) {
 		return true
@@ -2413,6 +2422,7 @@ func (a *App) moveSelection(delta int) {
 		}
 	}
 	if target >= 0 && target < len(a.resultList.results) && !a.resultList.results[target].IsGroup {
+		a.widgets.focused = ""
 		a.retainManualResultSelection(target)
 	}
 	if target != a.resultList.selected {
@@ -2439,6 +2449,7 @@ func (a *App) moveSelectionByGroup(direction int) {
 	}
 	target := groupSelectionIndex(a.resultList.results, a.resultList.selected, direction)
 	if target >= 0 && target < len(a.resultList.results) && !a.resultList.results[target].IsGroup {
+		a.widgets.focused = ""
 		a.retainManualResultSelection(target)
 	}
 	if target != a.resultList.selected {

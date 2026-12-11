@@ -29,7 +29,7 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		add := "widget-settings-add-" + common.GlancePluginID + "-memory"
+		memoryCard := "widget-settings-add-" + common.GlancePluginID + "-memory/card"
 		node := func(id string) ui.AccessibilityNode {
 			t.Helper()
 			s, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool { _, ok := automationdriver.Find(s, id); return ok })
@@ -78,9 +78,9 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 			return rows
 		}
 		row := node("widget-layout-preview")
-		drag(point(node(add), .5), point(row, .5), true)
+		drag(point(node(memoryCard), .5), point(row, .5), true)
 		first := waitPreview(1)[0].AutomationID
-		drag(point(node(add), .5), point(node(first), .2), true)
+		drag(point(node(memoryCard), .5), point(node(first), .2), true)
 		ids := waitPreview(2)
 		second := ids[0].AutomationID
 		if second == first {
@@ -122,7 +122,7 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 			return one.Bounds.X == row.Bounds.X && two.Bounds.X > one.Bounds.X
 		})
 		require.NoError(t, err, "reorder by dragging")
-		out := point(node(add), .5)
+		out := point(node(memoryCard), .5)
 		drag(point(node(second), .5), out, false)
 		require.NoError(t, c.PressKey(ctx, ui.KeyEscape, 0))
 		require.NoError(t, c.Pointer(ctx, ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: out}))

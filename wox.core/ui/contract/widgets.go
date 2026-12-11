@@ -11,6 +11,7 @@ type Widgets interface {
 	Layout() widget.Layout
 	Catalog(context.Context) []plugin.WidgetCandidate
 	Failed(string) bool
+	LastError(string) string
 	Edit(func(*widget.Layout) error) error
 	Observe(bool, func())
 	ObservePreview(func())

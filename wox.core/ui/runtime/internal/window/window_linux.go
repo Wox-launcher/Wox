@@ -22,6 +22,7 @@ import (
 	"time"
 	"unsafe"
 
+	"wox/ui/runtime/internal/input"
 	webviewruntime "wox/ui/runtime/internal/webview"
 	"wox/util"
 	"wox/util/browser"
@@ -1288,14 +1289,19 @@ func woxGoLinuxObservePointer(context C.uintptr_t, desktopX C.float, desktopY C.
 // woxGoLinuxPointer forwards GDK mouse and trackpad events in logical coordinates.
 //
 //export woxGoLinuxPointer
-func woxGoLinuxPointer(context C.uintptr_t, kind C.uint8_t, x C.float, y C.float, button C.uint8_t, scrollX C.float, scrollY C.float, modifiers C.uint8_t) {
+func woxGoLinuxPointer(context C.uintptr_t, kind C.uint8_t, x C.float, y C.float, button C.uint8_t, scrollX C.float, scrollY C.float, wheelTicks C.double, smooth C.uint8_t, modifiers C.uint8_t) {
 	window := cgo.Handle(context).Value().(*platformWindow)
 	if window.options.OnPointer != nil {
+		var phase ScrollPhase
+		if smooth != 0 {
+			phase = input.ScrollPhaseDirect
+		}
 		window.options.OnPointer(PointerEvent{
-			Kind:      PointerEventKind(kind),
-			Position:  Point{X: float32(x), Y: float32(y)},
-			Button:    PointerButton(button),
-			Scroll:    Point{X: float32(scrollX), Y: float32(scrollY)},
+			Kind:       PointerEventKind(kind),
+			Position:   Point{X: float32(x), Y: float32(y)},
+			Button:     PointerButton(button),
+			Scroll:     Point{X: float32(scrollX), Y: float32(scrollY)},
+			WheelTicks: float64(wheelTicks), ScrollPhase: phase,
 			Modifiers: KeyModifiers(modifiers),
 		})
 	}

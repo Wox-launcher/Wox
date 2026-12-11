@@ -45,10 +45,10 @@ func WoxSectionHeader(props SectionHeaderProps) woxwidget.Widget {
 	label, size := SettingsChromeLabel(props.Label)
 	t := props.Theme
 	titleStyle := woxui.TextStyle{Size: t.Scaled(size), Weight: woxui.FontWeightSemibold}
-	var title woxwidget.Widget = woxwidget.Align{Height: 42, Vertical: 0.5, Child: woxwidget.Text{
+	var title woxwidget.Widget = woxwidget.Align{Height: t.Scaled(42), Vertical: 0.5, Child: woxwidget.Text{
 		Value: label, Style: titleStyle, Color: t.TextSecondary,
 	}}
-	height := float32(43)
+	height := t.Scaled(42) + 1
 	if props.Description != "" {
 		// Let longer translations flow below the title within the space left by the actions.
 		height = 0

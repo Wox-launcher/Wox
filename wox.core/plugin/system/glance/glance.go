@@ -75,7 +75,7 @@ func (p *GlancePlugin) GetMetadata() plugin.Metadata {
 			{Id: "memory", Name: "i18n:plugin_glance_memory_name", Description: "i18n:plugin_glance_memory_description", Icon: glanceSvgString(glanceMemorySvg), Template: widget.Stats, RefreshIntervalSeconds: 10,
 				PreviewMetrics: []widget.Metric{percentMetric("", 54)}},
 			{Id: "system-load", Name: "i18n:plugin_glance_widget_load", Icon: glanceSvgString(glanceCPUSvg), Template: widget.Gauges, RefreshIntervalSeconds: 10,
-				PreviewMetrics: []widget.Metric{percentMetric("CPU", 20), percentMetric("RAM", 54)}},
+				PreviewMetrics: []widget.Metric{percentMetric("i18n:plugin_glance_cpu_name", 20), percentMetric("i18n:plugin_glance_memory_name", 54)}},
 		},
 	}
 }
@@ -106,11 +106,15 @@ func (p *GlancePlugin) GetWidgetSnapshots(ctx context.Context, option widget.Get
 		s := widget.Snapshot{InstanceId: request.InstanceId}
 		switch request.WidgetId {
 		case "memory":
-			if memoryOK {
-				s.Stats = []widget.Metric{percentMetric("", memory)}
+			if !memoryOK {
+				continue
 			}
+			s.Stats = []widget.Metric{percentMetric("", memory)}
 		case "system-load":
 			s.Gauges = load()
+			if len(s.Gauges) == 0 {
+				continue
+			}
 		default:
 			continue
 		}

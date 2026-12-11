@@ -27,13 +27,23 @@ type DragRegion struct {
 	Positions             func(sourceType string) []DropPosition
 	OnDrop                func(source string, position DropPosition)
 	OnHoverInside         func(source string)
-	// OnDragFeedback receives window-local logical positions during a drag and one inactive
-	// notification on release or cancellation, so sources can draw an inert pointer preview.
-	OnDragFeedback         func(position ui.Point, active bool)
+	// CapturePreview records the source once when the drag threshold is crossed.
+	CapturePreview bool
+	// OnDragFeedback receives window-local logical geometry and a zero value on release or cancellation.
+	OnDragFeedback         func(DragFeedback)
 	ScrollController       *ScrollController
 	ScrollEdge, ScrollStep float32
 	Indicator              ui.Color
 	Child                  Widget
+}
+
+// DragFeedback carries paint only. PreviewBounds preserves the original grab point as the pointer moves.
+type DragFeedback struct {
+	SourceKey     string
+	TargetKey     Key
+	Position      ui.Point
+	PreviewBounds ui.Rect
+	Preview       *ui.PaintSnapshot
 }
 
 type regionDrag struct {
@@ -44,7 +54,9 @@ type regionDrag struct {
 	active               bool
 	position             DropPosition
 	pointer              ui.Point
-	feedback             func(ui.Point, bool)
+	grab                 ui.Point
+	preview              *ui.PaintSnapshot
+	feedback             func(DragFeedback)
 	hoverSince           time.Time
 	hoverSent            bool
 	timer                *time.Timer
@@ -133,11 +145,11 @@ func (h *Host) handleRegionDrag(e ui.PointerEvent) bool {
 	if e.Kind == ui.PointerDown && e.Button == ui.PointerButtonPrimary {
 		h.cancelRegionDrag()
 		for n := h.root.hitTest(e.Position); n != nil; n = n.parent {
-			if g := n.gesture; g != nil && (g.onSelectionStart != nil || g.onPanStart != nil || g.onPointer != nil) {
+			if g := n.gesture; g != nil && (g.onSelectionStart != nil || g.onPanStart != nil) {
 				break
 			}
 			if w := n.dragRegion; w != nil && w.SourceType != "" {
-				*d = regionDrag{source: n.id, sourceKey: w.Key, scope: w.Scope, start: e.Position}
+				*d = regionDrag{source: n.id, sourceKey: w.Key, scope: w.Scope, start: e.Position, grab: n.localPoint(e.Position)}
 				break
 			}
 		}
@@ -147,9 +159,17 @@ func (h *Host) handleRegionDrag(e ui.PointerEvent) bool {
 		return false
 	}
 	source := h.regionDragSource()
-	if e.Kind == ui.PointerLeave || source == nil || (h.activeModalScope() != 0 && !h.isDescendantOf(source, h.activeModalScope())) {
+	if source == nil || (h.activeModalScope() != 0 && !h.isDescendantOf(source, h.activeModalScope())) {
 		h.cancelRegionDrag()
 		h.invalidate()
+		return false
+	}
+	if e.Kind == ui.PointerLeave {
+		// A captured drag can return to the window. Drop the hover target and its timer.
+		if d.active {
+			d.pointer = e.Position
+			h.updateDragFeedback(source, nil, nil, "", time.Now(), false)
+		}
 		return false
 	}
 	if e.Kind != ui.PointerMove && !(e.Kind == ui.PointerUp && e.Button == ui.PointerButtonPrimary) {
@@ -170,6 +190,9 @@ func (h *Host) handleRegionDrag(e ui.PointerEvent) bool {
 		}
 		d.active = true
 		d.feedback = source.dragRegion.OnDragFeedback
+		if source.dragRegion.CapturePreview && d.feedback != nil {
+			d.preview = h.captureDragPreview(source)
+		}
 		h.pressed = 0
 	}
 	hit := h.root.hitTestDrop(e.Position)
@@ -182,12 +205,20 @@ func (h *Host) handleRegionDrag(e ui.PointerEvent) bool {
 		}
 	} else {
 		d.pointer = e.Position
-		if d.feedback != nil {
-			d.feedback(e.Position, true)
-		}
 		h.updateDragFeedback(source, hit, target, pos, time.Now(), false)
 	}
 	return true
+}
+
+// Record the mounted subtree outside its row's clip without mounting a second set of controls.
+func (h *Host) captureDragPreview(source *node) *ui.PaintSnapshot {
+	list := &ui.DisplayList{RasterScale: h.lastFrameScale}
+	list.BeginSnapshotScope(ui.Point{})
+	capture := list.BeginSnapshot(ui.Rect{Width: source.bounds.Width, Height: source.bounds.Height})
+	source.drawAt(list, ui.Point{X: -source.bounds.X, Y: -source.bounds.Y}, h.focused, 0, false, false, false, nil)
+	preview := list.EndSnapshot(capture)
+	list.EndSnapshotScope()
+	return preview
 }
 
 func (h *Host) cancelRegionDrag() {
@@ -197,7 +228,7 @@ func (h *Host) cancelRegionDrag() {
 	d := h.regionDrag
 	h.regionDrag = regionDrag{}
 	if d.feedback != nil {
-		d.feedback(d.pointer, false)
+		d.feedback(DragFeedback{})
 	}
 }
 
@@ -209,10 +240,16 @@ func (h *Host) updateDragFeedback(source, hit, target *node, pos DropPosition, n
 	if target != nil {
 		key = target.dragRegion.Key
 	}
-	if key != d.targetKey || d.position != pos {
+	changed := key != d.targetKey || d.position != pos
+	if changed {
 		d.targetKey, d.position = key, pos
 		d.hoverSince, d.hoverSent = now, false
 		h.invalidate()
+	}
+	if d.feedback != nil && (!tick || changed) {
+		b := d.preview.Bounds()
+		b.X, b.Y = d.pointer.X-d.grab.X, d.pointer.Y-d.grab.Y
+		d.feedback(DragFeedback{SourceKey: source.dragRegion.SourceKey, TargetKey: key, Position: d.pointer, PreviewBounds: b, Preview: d.preview})
 	}
 	hover := target != nil && pos == DropInside && target.dragRegion.OnHoverInside != nil && !d.hoverSent
 	scroll := false

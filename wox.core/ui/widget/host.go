@@ -100,10 +100,11 @@ type Host struct {
 	scopeRestore map[woxui.AccessibilityNodeID]focusRestoreTarget
 
 	// overlay is painted above the build result in window coordinates (context menus, etc.).
-	overlay       Widget
-	overlayOwner  Key
-	overlayToken  uint64
-	lastFrameSize woxui.Size
+	overlay        Widget
+	overlayOwner   Key
+	overlayToken   uint64
+	lastFrameSize  woxui.Size
+	lastFrameScale float32
 
 	generation uint64
 	snapshot   atomic.Value
@@ -290,6 +291,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	h.caretBlinkMu.Unlock()
 	base := h.build(frame)
 	h.lastFrameSize = frame.Size
+	h.lastFrameScale = frame.Scale
 	if base == nil {
 		h.elements.endFrame()
 		h.recordFramePhase(frameID, woxui.FrameMetricBuildLayout, time.Since(buildLayoutStart))
@@ -392,6 +394,9 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	h.assignIdentities(root, nil, 0, false, h.identities, h.nodes, &diagnostics, nil, work)
 	h.sweepIdentities()
 	h.root = root
+	if h.regionDrag.active && h.regionDragSource() == nil {
+		h.cancelRegionDrag()
+	}
 	h.reconcileHoverAnchors()
 	h.reconcileTransientState(oldHovered)
 	h.refreshHoverFromPointer()
@@ -1720,6 +1725,11 @@ func (h *Host) dispatchRawPointer(event woxui.PointerEvent) bool {
 		return false
 	}
 	if event.Kind == woxui.PointerDown {
+		// Hover-only raw handlers decline the press. Only a handler that actually
+		// captures the primary pointer takes precedence over an enclosing drag source.
+		if event.Button == woxui.PointerButtonPrimary {
+			h.cancelRegionDrag()
+		}
 		// Native surfaces take platform focus for every mouse-button press, so Host ownership must follow too.
 		h.updatePointerFocus(target)
 		h.rawPressed = target.id
@@ -1985,6 +1995,10 @@ func (h *Host) remapCoverHover() {
 
 // updatePointerCursor resolves position-sensitive cursors before static ancestor fallbacks.
 func (h *Host) updatePointerCursor(target *node, position woxui.Point) {
+	if h.regionDrag.preview != nil && h.window != nil {
+		_ = h.window.SetPointerCursor(woxui.PointerCursorGrab)
+		return
+	}
 	if panner := h.nodes[h.panning]; panner != nil && panner.gesture != nil && panner.gesture.cursor != woxui.PointerCursorDefault {
 		target = panner
 	}
