@@ -27,3 +27,23 @@ func TestMapSharedQueryHotkeysInBothDirections(t *testing.T) {
 	windows.Hotkey = "ctrl+shift+j"
 	require.Equal(t, []setting.QueryHotkey{windows}, back)
 }
+
+// In-app bindings must round-trip keys that native global registration cannot accept.
+func TestMapSharedClearQueryHotkeyWithBackspace(t *testing.T) {
+	shared := cloudsync.SharedHotkey{Platform: "windows", Value: json.RawMessage(`"ctrl+shift+backspace"`)}
+	key, err := mapSharedHotkey("ClearQueryHotkey", shared, "windows")
+	require.NoError(t, err)
+	require.Equal(t, "ctrl+shift+backspace", key)
+
+	key, err = mapSharedHotkey("ClearQueryHotkey", shared, "darwin")
+	require.NoError(t, err)
+	require.Equal(t, "cmd+shift+backspace", key)
+
+	_, err = mapSharedHotkey("MainHotkey", shared, "darwin")
+	require.Error(t, err)
+
+	shared.Value = json.RawMessage(`""`)
+	key, err = mapSharedHotkey("ClearQueryHotkey", shared, "darwin")
+	require.NoError(t, err)
+	require.Equal(t, "", key)
+}

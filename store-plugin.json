@@ -3,9 +3,9 @@
     "Id": "47b92e1d-fe3a-455f-a70f-c231a3e4c43e",
     "Name": "Obsidian",
     "Author": "qianlifeng",
-    "Version": "0.0.6",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Wox plugin to manage obsidian vault notes",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Obsidian/main/images/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Obsidian",
@@ -18,17 +18,17 @@
       "Darwin"
     ],
     "DateCreated": "2023-08-29 00:00:00",
-    "DateUpdated": "2026-09-01 14:00:38",
+    "DateUpdated": "2026-12-09 10:07:23",
     "StarCount": 5,
     "DownloadCount": 2238
-  },
+  ,"Permissions":{"Capabilities":["filesystem_read","open_folder","clipboard_write","open_url"],"AllowCustomFilesystem":true,"URLSchemes":["obsidian"]}},
   {
     "Id": "bf145a9f-4976-4486-a671-d44eb64c7cd0",
     "Name": "Sum Selection Numbers",
     "Author": "Wox-launcher",
-    "Version": "0.0.2",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Sum Selection Numbers",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Selection.Sum/main/images/app.png",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Selection.Sum",
@@ -42,17 +42,17 @@
       "Linux"
     ],
     "DateCreated": "2024-02-03 15:49:00",
-    "DateUpdated": "2024-03-02 01:53:37",
+    "DateUpdated": "2026-12-09 13:24:20",
     "StarCount": 1,
     "DownloadCount": 1426
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write"]}},
   {
     "Id": "09ea2847-929c-440a-aa2c-9b74bcaae69f",
     "Name": "DeepL translator",
     "Author": "Wox-launcher",
-    "Version": "0.1.0",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "DeepL translation plugin for Wox",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.DeepL/main/images/app.png",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.DeepL",
@@ -66,10 +66,10 @@
       "Linux"
     ],
     "DateCreated": "2024-02-23 19:09:00",
-    "DateUpdated": "2026-03-15 14:17:07",
+    "DateUpdated": "2026-12-09 13:23:40",
     "StarCount": 1,
     "DownloadCount": 2659
-  },
+  ,"Permissions":{"Network":["api-free.deepl.com","api.deepl.com"],"Capabilities":["clipboard_write"]}},
   {
     "Id": "09ea2847-929c-440a-aa2c-9b74bcaae88f",
     "Name": "OSX Volume Control",
@@ -96,11 +96,11 @@
     "Id": "b5f1cd20-c38f-4c5f-8450-fdd066928e98",
     "Name": "Moodist",
     "Author": "qianlifeng",
-    "Version": "0.0.1",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Ambient sounds for focus and calm. Inspired by https://github.com/remvze/moodist",
-    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Moodist/main/images/app.png",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Moodist/main/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Moodist",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Moodist/releases/latest/download/Wox.Plugin.Moodist.wox",
     "ScreenshotUrls": [
@@ -111,17 +111,17 @@
       "Darwin"
     ],
     "DateCreated": "2024-06-06 23:51:00",
-    "DateUpdated": "2024-06-06 15:46:47",
+    "DateUpdated": "2026-12-09 10:08:47",
     "StarCount": 0,
     "DownloadCount": 1470
-  },
+  ,"Permissions":{"Capabilities":["audio"]}},
   {
     "Id": "aeb94d3d-9c39-4917-9cd0-a4cde95433a2",
     "Name": "Spotify",
     "Author": "Wox-launcher",
-    "Version": "0.0.3",
-    "MinWoxVersion": "2.0.3",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Spotify integration",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Spotify/main/images/app.png",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Spotify",
@@ -135,17 +135,17 @@
       "Linux"
     ],
     "DateCreated": "2024-07-05 15:00:00",
-    "DateUpdated": "2026-09-06 02:13:29",
+    "DateUpdated": "2026-12-09 13:24:59",
     "StarCount": 4,
     "DownloadCount": 1932
-  },
+  ,"Permissions":{"Network":["accounts.spotify.com","api.spotify.com"],"Capabilities":["open_url"]}},
   {
     "Id": "9575a1fc-d81b-4947-bcce-bd075f118f3e",
     "Name": "RSS Reader",
     "Author": "qianlifeng",
-    "Version": "0.0.4",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Read RSS feeds",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.RSSReader/main/images/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.RSSReader",
@@ -159,10 +159,10 @@
       "Linux"
     ],
     "DateCreated": "2024-08-07 14:00:00",
-    "DateUpdated": "2026-08-24 13:37:04",
+    "DateUpdated": "2026-12-09 10:07:09",
     "StarCount": 1,
     "DownloadCount": 1442
-  },
+  ,"Permissions":{"Capabilities":["open_url"],"AllowCustomNetwork":true}},
   {
     "Id": "09785021-7f9e-4482-903a-51c90a585a7d",
     "Name": "Custom Commands",
@@ -191,13 +191,13 @@
     "Id": "6f920562-1570-4e63-991b-0b39e7d4a2e9",
     "Name": "每日60秒新闻",
     "Author": "qianlifeng",
-    "Version": "1.0.2",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "script",
+    "Version": "2.0.1",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "基于 https://60s.viki.moe/v2/60s 的每日新闻展示",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.60s/refs/heads/main/icon.jpeg",
-    "Website": "https://gist.github.com/qianlifeng/419f2198519caeb8fd0b06b76c6bbc9c",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/419f2198519caeb8fd0b06b76c6bbc9c/raw/Wox.Plugin.Script.60s.py",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.60s",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.60s/releases/latest/download/wox.plugin.60s.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/26f4c4de-f8fa-49af-8a3e-75ca99ef9a6d"
     ],
@@ -207,20 +207,20 @@
       "Linux"
     ],
     "DateCreated": "2025-08-25 21:15:00",
-    "DateUpdated": "2026-08-27 15:39:10",
+    "DateUpdated": "2026-12-09 14:48:48",
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["60s.viki.moe","60s.b23.run"],"Capabilities":["open_url","clipboard_write"]}},
   {
     "Id": "25cb95b8-af4c-4ccb-82d6-38843a9999c1",
     "Name": "UUID Generator",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "script",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Generate various types of UUIDs",
     "IconEmoji": "🆔",
-    "Website": "https://gist.githubusercontent.com/qianlifeng/82a2f748177ce47a900b4c4da3abfd28",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/82a2f748177ce47a900b4c4da3abfd28/raw/Wox.Plugin.Script.UUID",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.UUID",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.UUID/releases/latest/download/wox.plugin.uuid.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/4a93ab0f-9496-4b5d-94a8-d8c2b6fb129a"
     ],
@@ -230,15 +230,15 @@
       "Linux"
     ],
     "DateCreated": "2025-11-15 23:15:00",
-    "DateUpdated": "2025-11-15 23:15:00",
+    "DateUpdated": "2026-12-09 13:49:34",
     "StarCount": 0
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write"]}},
   {
     "Id": "36fa2371-144c-4f53-98bb-874f77b21849",
     "Name": "Mole",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.5.0",
+    "Version": "1.0.1",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "python",
     "Description": "Dig deep like a mole to optimize you Mac",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Mole/main/image/app.png",
@@ -251,7 +251,7 @@
       "Darwin"
     ],
     "DateCreated": "2025-11-26 22:15:00",
-    "DateUpdated": "2026-11-07 09:09:45",
+    "DateUpdated": "2026-12-09 10:09:42",
     "StarCount": 1,
     "DownloadCount": 754
   },
@@ -337,9 +337,9 @@
     "Id": "c6f8712d-18a5-46f2-92e1-603964f4dd00",
     "Name": "Strava",
     "Author": "Wox-launcher",
-    "Version": "0.0.1",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "python",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Strava/refs/heads/main/image/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Strava",
@@ -353,7 +353,7 @@
       "linux"
     ],
     "DateCreated": "2025-12-26 14:47:00",
-    "DateUpdated": "2025-12-26 06:54:49",
+    "DateUpdated": "2026-12-09 13:24:40",
     "I18n": {
       "en_US": {
         "plugin_description": "A plugin to interact with Strava workouts"
@@ -364,13 +364,13 @@
     },
     "StarCount": 0,
     "DownloadCount": 1222
-  },
+  ,"Permissions":{"Network":["www.strava.com","strava.qlf.workers.dev"],"Capabilities":["open_url"]}},
   {
     "Id": "cb491ba6-e73f-4434-922e-738a55f87558",
     "Name": "i18n:plugin_name",
     "Author": "Wox-launcher",
-    "Version": "0.0.4",
-    "MinWoxVersion": "2.0.0",
+    "Version": "0.0.5",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/Wox-Launcher/Wox.Plugin.KillProcess/refs/heads/main/image/app.png",
@@ -385,7 +385,7 @@
       "linux"
     ],
     "DateCreated": "2025-12-27 19:55:00",
-    "DateUpdated": "2026-09-16 04:57:30",
+    "DateUpdated": "2026-12-09 10:09:27",
     "I18n": {
       "en_US": {
         "plugin_name": "Kill Process",
@@ -403,8 +403,8 @@
     "Id": "407fdbba-bdab-4bc1-aa09-b46e811155a6",
     "Name": "LocalSend",
     "Author": "qianlifeng",
-    "Version": "0.1.5",
-    "MinWoxVersion": "2.5.0",
+    "Version": "0.1.6",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.LocalSend/refs/heads/main/images/app.png",
@@ -419,7 +419,7 @@
       "linux"
     ],
     "DateCreated": "2026-01-02 22:40:00",
-    "DateUpdated": "2026-11-28 11:42:47",
+    "DateUpdated": "2026-12-09 10:08:59",
     "I18n": {
       "en_US": {
         "plugin_description": "Share files via LocalSend protocol"
@@ -435,9 +435,9 @@
     "Id": "66c21ce1-f296-49dd-b75b-f05e76743c93",
     "Name": "Memos",
     "Author": "qianlifeng",
-    "Version": "0.0.1",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Memos/refs/heads/main/images/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Memos",
@@ -451,7 +451,7 @@
       "linux"
     ],
     "DateCreated": "2026-01-05 15:40:00",
-    "DateUpdated": "2026-01-05 07:46:28",
+    "DateUpdated": "2026-12-09 13:24:48",
     "I18n": {
       "en_US": {
         "plugin_description": "Memos - View list, search, and create memos"
@@ -462,14 +462,14 @@
     },
     "StarCount": 0,
     "DownloadCount": 1440
-  },
+  ,"Permissions":{"Network":["demo.usememos.com"],"Capabilities":["open_url","clipboard_write"],"AllowCustomNetwork":true}},
   {
     "Id": "e201dc19-34fb-4ad8-8829-bfb2b2eb25d0",
     "Name": "Crypto Portfolio",
     "Author": "qianlifeng",
-    "Version": "0.0.8",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.CryptoPortfolio/refs/heads/main/images/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.CryptoPortfolio",
@@ -483,7 +483,7 @@
       "linux"
     ],
     "DateCreated": "2026-01-09 16:40:00",
-    "DateUpdated": "2026-08-30 08:19:19",
+    "DateUpdated": "2026-12-09 13:23:50",
     "I18n": {
       "en_US": {
         "plugin_description": "Track your crypto portfolio"
@@ -494,7 +494,7 @@
     },
     "StarCount": 0,
     "DownloadCount": 1280
-  },
+  ,"Permissions":{"Network":["api.g.alchemy.com","eth-mainnet.g.alchemy.com","blockchain.info","api.blockcypher.com","bsc-dataseed.bnbchain.org"],"Capabilities":["clipboard_write","open_url"]}},
   {
     "Id": "4da3959b-cb61-43a7-865c-7fde658340fa",
     "Name": "Currency Converter",
@@ -526,9 +526,9 @@
     "Id": "8f8d2954-4ef6-4b0f-ba53-a816fe095acc",
     "Name": "Iconify",
     "Author": "Wox-launcher",
-    "Version": "0.1.1",
-    "MinWoxVersion": "2.4.5",
-    "Runtime": "python",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Iconify/master/image/app.png",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Iconify",
@@ -542,7 +542,7 @@
       "Linux"
     ],
     "DateCreated": "2026-03-08 15:56:00",
-    "DateUpdated": "2026-09-30 04:54:34",
+    "DateUpdated": "2026-12-09 10:09:16",
     "I18n": {
       "en_US": {
         "plugin_description": "Search Iconify icons - Home of open source icon sets"
@@ -553,13 +553,13 @@
     },
     "StarCount": 0,
     "DownloadCount": 1532
-  },
+  ,"Permissions":{"Network":["registry.npmjs.org","*.npmmirror.com"],"Capabilities":["clipboard_write"]}},
   {
     "Id": "2f326a0c-cd9f-4ddf-9b45-f8abf082283f",
     "Name": "i18n:plugin_name",
     "Author": "Wox-launcher",
-    "Version": "0.8.0",
-    "MinWoxVersion": "2.4.4",
+    "Version": "0.8.1",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_desc",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.AIQuota/master/images/app.svg",
@@ -574,7 +574,7 @@
       "Linux"
     ],
     "DateCreated": "2026-03-08 15:56:00",
-    "DateUpdated": "2026-11-29 14:08:26",
+    "DateUpdated": "2026-12-09 10:11:24",
     "I18n": {
       "en_US": {
         "plugin_name": "AI Quota",
@@ -592,9 +592,9 @@
     "Id": "a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "0.0.5",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Projects/main/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Projects",
@@ -608,7 +608,7 @@
       "Linux"
     ],
     "DateCreated": "2026-03-17 21:20:46",
-    "DateUpdated": "2026-06-18 07:37:56",
+    "DateUpdated": "2026-12-09 13:23:59",
     "I18n": {
       "en_US": {
         "plugin_name": "Git Projects",
@@ -621,13 +621,13 @@
     },
     "StarCount": 0,
     "DownloadCount": 1491
-  },
+  ,"Permissions":{"Network":["github.com"],"Capabilities":["filesystem_read","open_folder","clipboard_write","open_url"]}},
   {
     "Id": "6dd42f91-009d-4d14-909c-97f25454eea7",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "0.1.1",
-    "MinWoxVersion": "2.0.0",
+    "Version": "0.1.2",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Awake/main/images/app.svg",
@@ -642,7 +642,7 @@
       "Linux"
     ],
     "DateCreated": "2026-03-18 11:14:02",
-    "DateUpdated": "2026-12-02 07:18:46",
+    "DateUpdated": "2026-12-09 10:11:05",
     "I18n": {
       "en_US": {
         "plugin_name": "Awake",
@@ -706,8 +706,8 @@
     "Id": "6987b7b1-89da-41ef-bab3-d1ba2e3daba0",
     "Name": "Everything",
     "Author": "qianlifeng",
-    "Version": "0.1.4",
-    "MinWoxVersion": "2.4.9",
+    "Version": "0.1.5",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "Search files with Everything on Windows",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Everything/main/images/app.png",
@@ -720,7 +720,7 @@
       "Windows"
     ],
     "DateCreated": "2026-04-22 20:40:30",
-    "DateUpdated": "2026-11-04 03:16:51",
+    "DateUpdated": "2026-12-09 10:11:32",
     "StarCount": 1,
     "DownloadCount": 5841
   },
@@ -728,8 +728,8 @@
     "Id": "0057ebd4-1a85-4653-8bfa-d51557c0c7a1",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "0.0.2",
-    "MinWoxVersion": "2.4.5",
+    "Version": "0.0.3",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Unsplash/main/images/app.png",
@@ -744,7 +744,7 @@
       "Linux"
     ],
     "DateCreated": "2026-04-26 15:15:06",
-    "DateUpdated": "2026-09-30 07:18:46",
+    "DateUpdated": "2026-12-09 10:09:50",
     "I18n": {
       "en_US": {
         "plugin_name": "Unsplash",
@@ -834,8 +834,8 @@
     "Id": "ea521bb8-4414-44be-bf42-4b2851ae32ad",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "0.1.0",
-    "MinWoxVersion": "2.0.4",
+    "Version": "0.1.1",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Rimage/main/images/app.svg",
@@ -850,7 +850,7 @@
       "Linux"
     ],
     "DateCreated": "2026-05-06 19:48:30",
-    "DateUpdated": "2026-11-04 01:22:32",
+    "DateUpdated": "2026-12-09 10:09:51",
     "I18n": {
       "en_US": {
         "plugin_name": "RImage",
@@ -901,9 +901,9 @@
     "Id": "2662238b-f605-4f99-a90e-e08e1dec2772",
     "Name": "i18n:plugin_name",
     "Author": "Wox-Launcher",
-    "Version": "0.0.1",
-    "MinWoxVersion": "2.1.0",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.WorldCup/main/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.WorldCup",
@@ -917,7 +917,7 @@
       "Linux"
     ],
     "DateCreated": "2026-06-12 20:40:00",
-    "DateUpdated": "2026-06-12 12:38:24",
+    "DateUpdated": "2026-12-09 13:24:29",
     "I18n": {
       "en_US": {
         "plugin_name": "World Cup",
@@ -930,7 +930,7 @@
     },
     "StarCount": 0,
     "DownloadCount": 1240
-  },
+  ,"Permissions":{"Network":["api.fifa.com"],"Capabilities":["open_url","clipboard_write"]}},
   {
     "Id": "c1d2e3f4-a5b6-7c8d-9e0f-1a2b3c4d5e6f",
     "Name": "VSCode Projects",
@@ -1038,13 +1038,13 @@
     "Id": "c3e8a1d4-7b2f-4f19-9e6a-2d5c8b1a4f70",
     "Name": "Timestamp",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "script",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Convert between Unix timestamps and datetime strings",
     "IconEmoji": "🕗",
-    "Website": "https://gist.github.com/qianlifeng/31363d95905325e9969d93d999e94b07",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/31363d95905325e9969d93d999e94b07/raw/Wox.Plugin.Script.Timestamp.py",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.Timestamp",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Timestamp/releases/latest/download/wox.plugin.timestamp.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/9fa4ac8e-271b-4893-b213-79e88a66fe02",
       "https://gist.github.com/user-attachments/assets/a3a38b13-95d5-474a-8068-b90903c910b6"
@@ -1055,9 +1055,9 @@
       "Linux"
     ],
     "DateCreated": "2026-08-31 18:54:00",
-    "DateUpdated": "2026-08-31 18:54:00",
+    "DateUpdated": "2026-12-09 13:49:43",
     "StarCount": 0
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write"]}},
   {
     "Id": "c3e8a7d2-4b1f-4e6a-9d2c-8f5a1b0e7c34",
     "Name": "i18n:plugin_name",
@@ -1093,8 +1093,8 @@
     "Id": "b8e3d1a4-6c2f-4a9e-8d71-3f5c0a2e9b16",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.1.1",
-    "MinWoxVersion": "2.5.0",
+    "Version": "1.1.2",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.VideoDownloader/main/images/app.svg",
@@ -1109,7 +1109,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-01 23:00:00",
-    "DateUpdated": "2026-11-04 00:20:00",
+    "DateUpdated": "2026-12-09 10:10:24",
     "I18n": {
       "en_US": {
         "plugin_name": "Video Downloader",
@@ -1127,13 +1127,13 @@
     "Id": "a7c3e9f2-4b81-4d6e-9f1a-2c8d5e0b7a13",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.0.0",
-    "Runtime": "script",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://news.ycombinator.com/y18.svg",
-    "Website": "https://gist.github.com/qianlifeng/5505503cf2ab741e2073e8bc120fba77",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/5505503cf2ab741e2073e8bc120fba77/raw/Wox.Plugin.Script.HackerNews.py",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.HackerNews",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.HackerNews/releases/latest/download/wox.plugin.hackernews.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/6c4743e5-de71-42aa-9ff8-2916de349a03"
     ],
@@ -1143,7 +1143,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-01 23:37:00",
-    "DateUpdated": "2026-09-01 23:37:00",
+    "DateUpdated": "2026-12-09 13:50:12",
     "I18n": {
       "en_US": {
         "plugin_name": "Hacker News",
@@ -1155,7 +1155,7 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["hnrss.org","hn.algolia.com"],"Capabilities":["open_url","clipboard_write"]}},
   {
     "Id": "e6c4a8b1-2f7d-4c19-9a5e-8d3b1f0e6a24",
     "Name": "i18n:plugin_name",
@@ -1226,13 +1226,13 @@
     "Id": "a8c4e2b1-6d3f-4a19-9e7c-2b5f0d8a1c63",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "2.2.0",
-    "MinWoxVersion": "2.4.2",
-    "Runtime": "python",
+    "Version": "3.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/ef2e0790-64cc-4d99-9717-3c9e2caace09",
-    "Website": "https://gist.github.com/qianlifeng/ab5524eecdf36a9484265cd94b22f359",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/ab5524eecdf36a9484265cd94b22f359/raw/Wox.Plugin.GifSearch.py",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.GifSearch",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.GifSearch/releases/latest/download/wox.plugin.gifsearch.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/6e87dcdd-2a92-4337-9175-61836741dd8b"
     ],
@@ -1242,7 +1242,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-02 23:40:00",
-    "DateUpdated": "2026-09-02 23:40:00",
+    "DateUpdated": "2026-12-09 13:50:50",
     "I18n": {
       "en_US": {
         "plugin_name": "Gif Search",
@@ -1254,7 +1254,7 @@
       }
     },
     "StarCount": 1
-  },
+  ,"Permissions":{"Network":["api.giphy.com","*.giphy.com","api.thefinergifs.club","media.thefinergifs.club"],"Capabilities":["clipboard_write"]}},
   {
     "Id": "9d7b4e96-a81d-44a3-a75a-bc828cf5668e",
     "Name": "i18n:plugin_name",
@@ -1293,9 +1293,9 @@
     "Id": "35E4296B-89E2-492E-977B-0120ECCB5C95",
     "Name": "i18n:plugin_name",
     "Author": "Wox-Launcher",
-    "Version": "0.1.3",
-    "MinWoxVersion": "2.4.2",
-    "Runtime": "nodejs",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "wasm",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Github/main/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Github",
@@ -1309,7 +1309,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-06 18:03:00",
-    "DateUpdated": "2026-09-29 15:45:47",
+    "DateUpdated": "2026-12-09 10:06:59",
     "I18n": {
       "en_US": {
         "plugin_name": "GitHub",
@@ -1322,7 +1322,7 @@
     },
     "StarCount": 0,
     "DownloadCount": 1258
-  },
+  ,"Permissions":{"Network":["api.github.com"],"Capabilities":["open_url","clipboard_write"]}},
   {
     "Id": "73c73b8b-ef35-4d50-a2ca-e53484cd9561",
     "Name": "Notion",
@@ -1475,13 +1475,13 @@
     "Id": "cd22fbe8-af21-47c9-8ead-9484ad5abc2b",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.4.2",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/49bfac6b-183c-41b3-8ecc-9b2fee7fd733",
-    "Website": "https://gist.github.com/qianlifeng/8299ba9cd0478ef75a22537b9ffd5353",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/8299ba9cd0478ef75a22537b9ffd5353/raw/Wox.Plugin.RandomDataGenerator.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.RandomDataGenerator",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.RandomDataGenerator/releases/latest/download/wox.plugin.randomdatagenerator.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/aa754948-0830-49ce-bb93-e14912ca70e4"
     ],
@@ -1491,7 +1491,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-20 22:27:17",
-    "DateUpdated": "2026-09-20 22:27:17",
+    "DateUpdated": "2026-12-09 13:50:04",
     "I18n": {
       "en_US": {
         "plugin_name": "Random Data Generator",
@@ -1503,18 +1503,18 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write","plugin_tools"]}},
   {
     "Id": "a0d52aa9-0401-492a-aeda-7a64e16ac2e9",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.1.0",
-    "MinWoxVersion": "2.4.2",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/1cf1ba98-0092-4f20-8b40-2e10296060ab",
-    "Website": "https://gist.github.com/qianlifeng/04a9609de66eaa582a473f5852450ede",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/04a9609de66eaa582a473f5852450ede/raw/Wox.Plugin.YouTube.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.YouTube",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.YouTube/releases/latest/download/wox.plugin.youtube.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/7502acdc-1ea5-4ef6-a3fb-31875353dabe"
     ],
@@ -1524,7 +1524,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-21 10:44:52",
-    "DateUpdated": "2026-09-21 10:44:52",
+    "DateUpdated": "2026-12-09 13:50:22",
     "I18n": {
       "en_US": {
         "plugin_name": "YouTube",
@@ -1536,14 +1536,14 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["www.googleapis.com"],"Capabilities":["open_url","clipboard_write","plugin_tools"]}},
   {
     "Id": "074ff6c9-50d1-4c26-9583-c6e48b3c48f2",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.2.0",
-    "MinWoxVersion": "2.5.0",
-    "Runtime": "nodejs",
+    "Version": "1.3.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Stock/main/images/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Stock",
@@ -1558,7 +1558,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-23 22:07:37",
-    "DateUpdated": "2026-11-28 11:35:34",
+    "DateUpdated": "2026-12-09 10:07:09",
     "I18n": {
       "en_US": {
         "plugin_name": "Stock",
@@ -1570,7 +1570,7 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["searchadapter.eastmoney.com","push2delay.eastmoney.com","qt.gtimg.cn","query1.finance.yahoo.com","financialmodelingprep.com"],"Capabilities":["clipboard_write","open_url"]}},
   {
     "Id": "1a1827d1-63ef-463b-8741-1cb2bf0ad10e",
     "Name": "Stopwatch",
@@ -1601,13 +1601,13 @@
     "Id": "7c1a0e4e-6b2d-4f5a-9c31-2a8e5d0b7f14",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.4.2",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/e60a71a3-cf9b-4683-94fd-e22d52258711",
-    "Website": "https://gist.github.com/qianlifeng/25d66a91de168cb7e210f2cf756960c2",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/25d66a91de168cb7e210f2cf756960c2/raw/Wox.Plugin.Weather.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.Weather",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Weather/releases/latest/download/wox.plugin.weather.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/b6fe32c4-3000-4398-89c2-8b2264445bda"
     ],
@@ -1617,7 +1617,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-24 09:59:55",
-    "DateUpdated": "2026-09-24 09:59:55",
+    "DateUpdated": "2026-12-09 13:50:31",
     "I18n": {
       "en_US": {
         "plugin_name": "Weather",
@@ -1629,18 +1629,18 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["wttr.in"],"Capabilities":["open_url","clipboard_write","plugin_tools"]}},
   {
     "Id": "32457cd4-8e0d-4826-a9f6-1656d7197202",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
-    "MinWoxVersion": "2.4.5",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://gist.github.com/user-attachments/assets/25301f4a-e242-42e0-9dc0-67db5ba42844",
-    "Website": "https://gist.github.com/qianlifeng/bf1b14e74b6cbecd6fcc8fc6ede94f7f",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/bf1b14e74b6cbecd6fcc8fc6ede94f7f/raw/Wox.Plugin.WordCount.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.WordCount",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.WordCount/releases/latest/download/wox.plugin.wordcount.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/ab077fd2-f412-43ec-bbbe-8e85d701750b"
     ],
@@ -1650,7 +1650,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-24 11:12:59",
-    "DateUpdated": "2026-09-24 11:12:59",
+    "DateUpdated": "2026-12-09 13:49:52",
     "I18n": {
       "en_US": {
         "plugin_name": "Word Count",
@@ -1662,13 +1662,13 @@
       }
     },
     "StarCount": 0
-  },
+  ,"Permissions":{"Capabilities":["clipboard_write","plugin_tools"]}},
   {
     "Id": "c3a91e47-8d2b-4f65-a1c0-6e9b4d7f2a18",
     "Name": "i18n:plugin_name",
     "Author": "Wox-Launcher",
-    "Version": "1.1.2",
-    "MinWoxVersion": "2.4.5",
+    "Version": "1.1.3",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Games/refs/heads/main/images/app.svg",
@@ -1681,7 +1681,7 @@
       "Windows"
     ],
     "DateCreated": "2026-09-27 18:21:26",
-    "DateUpdated": "2026-10-04 06:56:06",
+    "DateUpdated": "2026-12-09 10:11:17",
     "I18n": {
       "en_US": {
         "plugin_name": "Games",
@@ -1699,13 +1699,13 @@
     "Id": "9d778a44-0185-4cd5-81eb-b7b019fd7c3f",
     "Name": "IMDB",
     "Author": "qianlifeng",
-    "Version": "1.2.0",
-    "MinWoxVersion": "2.4.5",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "Search TMDB movies and TV, with posters and ratings",
     "IconUrl": "https://gist.github.com/user-attachments/assets/f8f74160-0bcf-4e73-9615-221bbb0dd861",
-    "Website": "https://gist.github.com/qianlifeng/dc6511115bdde92b3976369c4b675ebe",
-    "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/dc6511115bdde92b3976369c4b675ebe/raw/Wox.Plugin.IMDB.js",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.IMDB",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.IMDB/releases/latest/download/wox.plugin.imdb.wox",
     "ScreenshotUrls": [
       "https://gist.github.com/user-attachments/assets/7ff063ae-da80-4c8d-8c45-5e48305fe2d1"
     ],
@@ -1715,9 +1715,9 @@
       "Linux"
     ],
     "DateCreated": "2026-09-30 20:31:39",
-    "DateUpdated": "2026-09-30 20:31:39",
+    "DateUpdated": "2026-12-09 13:50:41",
     "StarCount": 0
-  },
+  ,"Permissions":{"Network":["api.themoviedb.org","image.tmdb.org"],"Capabilities":["open_url","clipboard_write","plugin_tools"]}},
   {
     "Id": "c4a8e2b7-1d63-4f90-8a55-6e0b9d3c7f21",
     "Name": "i18n:plugin_name",
@@ -2058,9 +2058,9 @@
     "Id": "b18d674a-0ae0-4d20-bd11-c5268b069306",
     "Name": "i18n:plugin_timer_plugin_name",
     "Author": "Wox Launcher",
-    "Version": "1.3.0",
-    "MinWoxVersion": "2.5.0",
-    "Runtime": "nodejs",
+    "Version": "1.4.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
     "Description": "i18n:plugin_timer_plugin_description",
     "I18n": {
       "en_US": {
@@ -2100,16 +2100,16 @@
       "Darwin"
     ],
     "DateCreated": "2026-11-03 16:57:33",
-    "DateUpdated": "2026-11-29 05:28:38",
+    "DateUpdated": "2026-12-09 10:06:43",
     "StarCount": 0,
     "DownloadCount": 22
-  },
+  ,"Permissions":{"Capabilities":["window","alarm","audio"]}},
   {
     "Id": "eaadbcea-c907-4efe-b09b-dfc56e1dc758",
     "Name": "i18n:plugin_dictation_plugin_name",
     "Author": "Wox Launcher",
-    "Version": "1.1.1",
-    "MinWoxVersion": "2.5.0",
+    "Version": "1.1.5",
+    "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_dictation_plugin_description",
     "I18n": {
@@ -2150,7 +2150,7 @@
       "Darwin"
     ],
     "DateCreated": "2026-11-03 17:00:42",
-    "DateUpdated": "2026-11-09 05:30:18",
+    "DateUpdated": "2026-12-09 10:10:57",
     "StarCount": 0,
     "DownloadCount": 22
   },
@@ -2236,9 +2236,9 @@
     "Id": "2bc0acfb-88c9-49d1-9acf-7d93ab315a53",
     "Name": "i18n:radio_name",
     "Author": "qianlifeng",
-    "Version": "1.1.1",
-    "MinWoxVersion": "2.5.0",
-    "Runtime": "nodejs",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "wasm",
     "Description": "i18n:radio_description",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Radio/main/images/radio.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Radio",
@@ -2252,7 +2252,7 @@
       "Linux"
     ],
     "DateCreated": "2026-11-08 17:00:20",
-    "DateUpdated": "2026-11-08 10:06:59",
+    "DateUpdated": "2026-12-09 10:09:00",
     "I18n": {
       "en_US": {
         "radio_name": "Radio",
@@ -2279,7 +2279,7 @@
         "radio_description": "Wox でインターネットラジオを聴く"
       }
     }
-  },
+  ,"Permissions":{"Network":["de1.api.radio-browser.info"],"Capabilities":["audio","alarm"],"AllowCustomNetwork":true}},
   {
     "Id": "31ea5f56-fd15-40ca-bb98-e4ae369ee8e8",
     "Name": "i18n:plugin_name",
@@ -2714,5 +2714,324 @@
         "plugin_description": "Busca proyectos, tareas, bandeja de no leídas/handoff, automatizaciones programadas y hosts remotos de ZCode App"
       }
     }
+  },
+  {
+    "Id": "4d8b0a4e-1fd5-4d96-9c51-6d64793683fa",
+    "Name": "i18n:plugin_notes_plugin_name",
+    "Author": "Wox Launcher",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "wasm",
+    "Description": "i18n:plugin_notes_plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Note/main/images/app.svg",
+    "Website": "https://github.com/qianlifeng/Wox.Plugin.Note",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Note/releases/latest/download/wox.plugin.note.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Note/main/images/screenshot.jpg"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-09 18:13:15",
+    "DateUpdated": "2026-12-09 10:09:28",
+    "Permissions": {
+      "Capabilities": [
+        "window",
+        "clipboard_write",
+        "open_url"
+      ]
+    },
+    "I18n": {
+      "en_US": {
+        "plugin_notes_plugin_name": "Notes",
+        "plugin_notes_plugin_description": "Fast floating notes with rich text and Cloud Sync"
+      },
+      "zh_CN": {
+        "plugin_notes_plugin_name": "笔记",
+        "plugin_notes_plugin_description": "支持富文本和云同步的轻量浮动笔记"
+      }
+    }
+  },
+  {
+    "Id": "f4200bd2-291c-4214-a125-a1a6c26c5805",
+    "Name": "Obsidian Quick Capture",
+    "Author": "Archetype444",
+    "Version": "1.0.1",
+    "MinWoxVersion": "2.4.2",
+    "Runtime": "nodejs",
+    "Description": "Capture logs, text and tasks into daily notes; search note titles and contents. Optional TaskNotes integration adds native tasks and natural-language parsing.",
+    "IconUrl": "https://raw.githubusercontent.com/Archetype444/Obsidian-Quick-Capture/main/src/icon.svg",
+    "Website": "https://github.com/Archetype444/Obsidian-Quick-Capture",
+    "DownloadUrl": "https://github.com/Archetype444/Obsidian-Quick-Capture/releases/latest/download/ObsidianQuickCapture.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Archetype444/Obsidian-Quick-Capture/main/screenshots/log-capture.png",
+      "https://raw.githubusercontent.com/Archetype444/Obsidian-Quick-Capture/main/screenshots/append-capture.png"
+    ],
+    "SupportedOS": [
+      "Windows"
+    ],
+    "DateCreated": "2026-12-10 07:52:45",
+    "DateUpdated": "2026-12-09 21:08:37"
+  },
+  {
+    "Id": "2621ee18-6136-4c47-bb70-222f6a72574d",
+    "Name": "i18n:plugin_name",
+    "Author": "Tyarel8",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "wasm",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/Tyarel8/Wox.Plugin.Raindrop/main/images/app.png",
+    "Website": "https://github.com/Tyarel8/Wox.Plugin.Raindrop",
+    "DownloadUrl": "https://github.com/Tyarel8/Wox.Plugin.Raindrop/releases/latest/download/wox.plugin.raindrop.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Tyarel8/Wox.Plugin.Raindrop/main/screenshot.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-10 17:25:19",
+    "DateUpdated": "2026-12-10 17:25:19",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Raindrop.io",
+        "plugin_description": "Search, save and manage your Raindrop.io bookmarks",
+        "command_add_description": "Add a bookmark from a URL. Append text after the URL to use it as the title",
+        "command_tab_description": "Save the current browser tab to Raindrop",
+        "command_collections_description": "Browse your Raindrop collections",
+        "command_latest_description": "Show your most recently saved bookmarks",
+        "url_placeholder": "https://example.com  optional title",
+        "setting_token_label": "Access Token",
+        "setting_token_tooltip": "Your Raindrop.io test access token. Create an app at https://app.raindrop.io/settings/integrations and copy its Test token. Test tokens do not expire.",
+        "setting_number_of_results_label": "Number of Results",
+        "setting_number_of_results_tooltip": "How many bookmarks to fetch per search (1-50)",
+        "setting_sort_label": "Sort by",
+        "setting_sort_tooltip": "Default sort order for search results. The Sort refinement overrides it per query.",
+        "sort_recently_saved": "Recently Saved",
+        "sort_oldest": "Oldest First",
+        "sort_title_asc": "Title A-Z",
+        "sort_title_desc": "Title Z-A",
+        "sort_domain_asc": "Domain A-Z",
+        "sort_domain_desc": "Domain Z-A",
+        "sort_relevance": "Relevance",
+        "sort_manual": "Manual Order",
+        "setting_default_action_label": "Default Action",
+        "setting_default_action_tooltip": "Which action runs when you press Enter on a bookmark: open it, or copy its URL/title to the clipboard. All actions remain available in the action panel.",
+        "setting_title_only_label": "Search on title only",
+        "setting_title_only_tooltip": "Wrap plain search text in a title: operator, like the Raycast extension. Queries that already contain an operator are left unchanged.",
+        "setting_hotkey_open_label": "Open in Browser Hotkey",
+        "setting_hotkey_open_tooltip": "Hotkey for Open in Browser while the action panel is open — useful when Default Action is set to copy instead of open. Leave empty for no hotkey; Enter follows the Default Action setting.",
+        "setting_hotkey_copy_url_label": "Copy URL Hotkey",
+        "setting_hotkey_copy_url_tooltip": "Hotkey for the Copy URL action while the action panel is open. Leave empty for the built-in Ctrl+Shift+C (Cmd+Shift+C on macOS).",
+        "setting_hotkey_copy_title_label": "Copy Title Hotkey",
+        "setting_hotkey_copy_title_tooltip": "Hotkey for the Copy Title action while the action panel is open. Leave empty for no hotkey.",
+        "setting_hotkey_favorite_label": "Favorite Hotkey",
+        "setting_hotkey_favorite_tooltip": "Hotkey for the Add to Favorites / Remove from Favorites action while the action panel is open. Leave empty for no hotkey.",
+        "setting_hotkey_trash_label": "Move to Trash Hotkey",
+        "setting_hotkey_trash_tooltip": "Hotkey for the Move to Trash action while the action panel is open. Leave empty for the built-in Ctrl+Shift+D (Cmd+Shift+D on macOS).",
+        "setting_default_collection_label": "Default Collection",
+        "setting_default_collection_tooltip": "Collection id or name used for the initial search filter and for new bookmarks: 0 = All Bookmarks, -1 = Unsorted. Leave 0 for All.",
+        "setting_use_last_collection_label": "Use last used collection",
+        "setting_use_last_collection_tooltip": "Remember the collection chosen with the Collection refinement and use it as the initial filter next time.",
+        "setup_token_required_title": "Raindrop access token required",
+        "setup_token_required_subtitle": "Open the plugin settings and paste your Raindrop.io test access token.",
+        "setup_open_token_page": "Open Raindrop integrations page",
+        "token_page_url": "https://app.raindrop.io/settings/integrations",
+        "refinement_collection_label": "Collection",
+        "refinement_sort_label": "Sort",
+        "collection_all": "All Bookmarks",
+        "collection_unsorted": "Unsorted",
+        "collection_trash": "Trash",
+        "action_open": "Open in Browser",
+        "action_copy_url": "Copy URL",
+        "action_copy_title": "Copy Title",
+        "action_favorite": "Add to Favorites",
+        "action_unfavorite": "Remove from Favorites",
+        "action_edit": "Edit Bookmark…",
+        "action_delete": "Move to Trash",
+        "action_save": "Save Bookmark",
+        "action_save_with_details": "Save with Details…",
+        "action_open_collection_search": "Search in This Collection",
+        "action_copy_collection_id": "Copy Collection ID",
+        "form_title_label": "Title",
+        "form_link_label": "Link",
+        "form_tags_label": "Tags (comma-separated)",
+        "form_note_label": "Note",
+        "form_excerpt_label": "Excerpt",
+        "form_collection_label": "Collection (id or name)",
+        "notify_saved": "Bookmark saved",
+        "notify_save_failed": "Failed to save bookmark",
+        "notify_updated": "Bookmark updated",
+        "notify_update_failed": "Failed to update bookmark",
+        "notify_deleted": "Bookmark moved to trash",
+        "notify_delete_failed": "Failed to delete bookmark",
+        "notify_favorite_added": "Added to favorites",
+        "notify_favorite_removed": "Removed from favorites",
+        "notify_favorite_failed": "Failed to update favorite",
+        "notify_copied_url": "Copied URL",
+        "preview_url": "URL",
+        "preview_domain": "Domain",
+        "preview_collection": "Collection",
+        "preview_tags": "Tags",
+        "preview_created": "Created",
+        "preview_updated": "Last Updated",
+        "preview_type": "Type",
+        "preview_favorite": "Favorite",
+        "preview_broken": "Link broken",
+        "preview_note": "Note",
+        "preview_highlights": "Highlights",
+        "preview_yes": "Yes",
+        "preview_no_description": "No description provided.",
+        "error_request_failed_title": "Raindrop request failed",
+        "empty_no_bookmarks_title": "No bookmarks found",
+        "empty_no_bookmarks_with_search": "No bookmarks matched \"%s\"",
+        "empty_no_bookmarks_default": "This collection is empty",
+        "empty_add_title": "Type a URL to save",
+        "empty_add_subtitle": "raindrop add https://example.com — add text after the URL to set a title",
+        "empty_tab_title": "No active browser URL found",
+        "empty_tab_subtitle": "Open a page in your browser first, then run raindrop tab",
+        "add_title": "Save to Raindrop: %s",
+        "add_subtitle_unsorted": "Into Unsorted",
+        "add_subtitle_collection": "Into %s",
+        "tab_title": "Save current tab: %s",
+        "collections_group": "Collections",
+        "collections_empty_title": "No collections found",
+        "collection_count_subtitle": "%s bookmarks",
+        "tail_favorite": "★ Favorite",
+        "tail_broken": "Broken link",
+        "tool_list_collections_description": "List Raindrop collections with hierarchy paths and bookmark counts.",
+        "tool_search_bookmarks_description": "Search Raindrop bookmarks by text or search operators, collection, and tags.",
+        "tool_get_bookmark_details_description": "Get one bookmark with its note, excerpt, and highlights.",
+        "tool_save_bookmark_description": "Save a new bookmark to Raindrop from a URL, optionally into a collection with tags and a note."
+      },
+      "zh_CN": {
+        "plugin_name": "Raindrop.io",
+        "plugin_description": "搜索、保存和管理你的 Raindrop.io 书签",
+        "command_add_description": "通过 URL 添加书签，在 URL 后追加文本作为标题",
+        "command_tab_description": "将当前浏览器标签页保存到 Raindrop",
+        "command_collections_description": "浏览你的 Raindrop 收藏夹",
+        "command_latest_description": "显示你最近保存的书签",
+        "url_placeholder": "https://example.com 可选标题",
+        "setting_token_label": "访问令牌 (Access Token)",
+        "setting_token_tooltip": "你的 Raindrop.io 测试访问令牌。在 https://app.raindrop.io/settings/integrations 创建应用并复制其测试令牌 (Test token)，该令牌不会过期。",
+        "setting_number_of_results_label": "结果数量",
+        "setting_number_of_results_tooltip": "每次搜索最多获取多少个书签 (1-50)",
+        "setting_sort_label": "排序方式",
+        "setting_sort_tooltip": "搜索结果的默认排序。查询中的「排序」筛选会覆盖此设置。",
+        "sort_recently_saved": "最近保存",
+        "sort_oldest": "最早保存",
+        "sort_title_asc": "标题 A-Z",
+        "sort_title_desc": "标题 Z-A",
+        "sort_domain_asc": "域名 A-Z",
+        "sort_domain_desc": "域名 Z-A",
+        "sort_relevance": "相关度",
+        "sort_manual": "手动顺序",
+        "setting_default_action_label": "默认操作",
+        "setting_default_action_tooltip": "按 Enter 时对书签执行的操作：在浏览器中打开，或复制 URL/标题到剪贴板。所有操作仍可在操作面板中使用。",
+        "setting_title_only_label": "仅搜索标题",
+        "setting_title_only_tooltip": "将普通搜索文本包装为 title: 操作符（与 Raycast 扩展一致）。已包含操作符的查询保持不变。",
+        "setting_hotkey_open_label": "浏览器打开快捷键",
+        "setting_hotkey_open_tooltip": "操作面板打开时「在浏览器中打开」的快捷键 — 当默认操作设为复制而非打开时很有用。留空则无快捷键；Enter 执行默认操作设置。",
+        "setting_hotkey_copy_url_label": "复制 URL 快捷键",
+        "setting_hotkey_copy_url_tooltip": "操作面板打开时「复制 URL」操作的快捷键。留空则使用内置的 Ctrl+Shift+C（macOS 为 Cmd+Shift+C）。",
+        "setting_hotkey_copy_title_label": "复制标题快捷键",
+        "setting_hotkey_copy_title_tooltip": "操作面板打开时「复制标题」操作的快捷键。留空则无快捷键。",
+        "setting_hotkey_favorite_label": "收藏快捷键",
+        "setting_hotkey_favorite_tooltip": "操作面板打开时「加入收藏 / 取消收藏」操作的快捷键。留空则无快捷键。",
+        "setting_hotkey_trash_label": "移到垃圾箱快捷键",
+        "setting_hotkey_trash_tooltip": "操作面板打开时「移到垃圾箱」操作的快捷键。留空则使用内置的 Ctrl+Shift+D（macOS 为 Cmd+Shift+D）。",
+        "setting_default_collection_label": "默认收藏夹",
+        "setting_default_collection_tooltip": "初始搜索过滤和新建书签使用的收藏夹 id 或名称：0 = 全部书签，-1 = 未分类。填 0 表示全部。",
+        "setting_use_last_collection_label": "始终使用上次选择的收藏夹",
+        "setting_use_last_collection_tooltip": "记住通过「收藏夹」筛选选择的收藏夹，下次查询时作为初始过滤条件。",
+        "setup_token_required_title": "需要 Raindrop 访问令牌",
+        "setup_token_required_subtitle": "打开插件设置，粘贴你的 Raindrop.io 测试访问令牌。",
+        "setup_open_token_page": "打开 Raindrop 集成设置页",
+        "token_page_url": "https://app.raindrop.io/settings/integrations",
+        "refinement_collection_label": "收藏夹",
+        "refinement_sort_label": "排序",
+        "collection_all": "全部书签",
+        "collection_unsorted": "未分类",
+        "collection_trash": "垃圾箱",
+        "action_open": "在浏览器中打开",
+        "action_copy_url": "复制 URL",
+        "action_copy_title": "复制标题",
+        "action_favorite": "加入收藏",
+        "action_unfavorite": "取消收藏",
+        "action_edit": "编辑书签…",
+        "action_delete": "移到垃圾箱",
+        "action_save": "保存书签",
+        "action_save_with_details": "填写详情后保存…",
+        "action_open_collection_search": "在此收藏夹中搜索",
+        "action_copy_collection_id": "复制收藏夹 ID",
+        "form_title_label": "标题",
+        "form_link_label": "链接",
+        "form_tags_label": "标签（逗号分隔）",
+        "form_note_label": "备注",
+        "form_excerpt_label": "摘要",
+        "form_collection_label": "收藏夹（id 或名称）",
+        "notify_saved": "书签已保存",
+        "notify_save_failed": "保存书签失败",
+        "notify_updated": "书签已更新",
+        "notify_update_failed": "更新书签失败",
+        "notify_deleted": "书签已移到垃圾箱",
+        "notify_delete_failed": "删除书签失败",
+        "notify_favorite_added": "已加入收藏",
+        "notify_favorite_removed": "已取消收藏",
+        "notify_favorite_failed": "更新收藏状态失败",
+        "notify_copied_url": "已复制 URL",
+        "preview_url": "URL",
+        "preview_domain": "域名",
+        "preview_collection": "收藏夹",
+        "preview_tags": "标签",
+        "preview_created": "创建时间",
+        "preview_updated": "最后更新",
+        "preview_type": "类型",
+        "preview_favorite": "已收藏",
+        "preview_broken": "链接失效",
+        "preview_note": "备注",
+        "preview_highlights": "高亮",
+        "preview_yes": "是",
+        "preview_no_description": "暂无描述。",
+        "error_request_failed_title": "Raindrop 请求失败",
+        "empty_no_bookmarks_title": "没有找到书签",
+        "empty_no_bookmarks_with_search": "没有书签匹配「%s」",
+        "empty_no_bookmarks_default": "这个收藏夹是空的",
+        "empty_add_title": "输入要保存的 URL",
+        "empty_add_subtitle": "raindrop add https://example.com — 在 URL 后添加文本作为标题",
+        "empty_tab_title": "未找到当前浏览器 URL",
+        "empty_tab_subtitle": "先在浏览器打开页面，再运行 raindrop tab",
+        "add_title": "保存到 Raindrop：%s",
+        "add_subtitle_unsorted": "保存到「未分类」",
+        "add_subtitle_collection": "保存到「%s」",
+        "tab_title": "保存当前标签页：%s",
+        "collections_group": "收藏夹",
+        "collections_empty_title": "没有找到收藏夹",
+        "collection_count_subtitle": "%s 个书签",
+        "tail_favorite": "★ 已收藏",
+        "tail_broken": "失效链接",
+        "tool_list_collections_description": "列出 Raindrop 收藏夹，包含层级路径和书签数量。",
+        "tool_search_bookmarks_description": "按文本或搜索操作符、收藏夹和标签搜索 Raindrop 书签。",
+        "tool_get_bookmark_details_description": "获取单个书签的备注、摘要和高亮内容。",
+        "tool_save_bookmark_description": "通过 URL 保存新书签到 Raindrop，可指定收藏夹、标签和备注。"
+      }
+    },
+    "Permissions": {
+      "Network": [
+        "api.raindrop.io"
+      ],
+      "Capabilities": [
+        "open_url",
+        "clipboard_write",
+        "query_env",
+        "plugin_tools"
+      ]
+    },
+    "StarCount": 0,
+    "DownloadCount": 0
   }
 ]

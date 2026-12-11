@@ -34,7 +34,6 @@ wpm install everything
 | --- | --- |
 | `f` | 文件搜索 |
 | `cb` | 剪贴板历史 |
-| `note` | 笔记 |
 | `screenshot` | 截图 |
 | `jump` | 快速跳转 |
 | `emoji` | Emoji 搜索 |

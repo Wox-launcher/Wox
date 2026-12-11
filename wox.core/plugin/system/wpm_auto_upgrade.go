@@ -232,7 +232,7 @@ func wpmAutoUpgradeCandidates(manifests []plugin.StorePluginManifest, installed 
 		if !ok || inst == nil {
 			continue
 		}
-		if inst.IsSystemPlugin || inst.IsDevPlugin {
+		if inst.IsSystemPlugin {
 			continue
 		}
 		if inst.Setting != nil && inst.Setting.Disabled != nil && inst.Setting.Disabled.Get() {

@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/Masterminds/semver/v3"
 	"io"
 	"net/http"
 	"os"
@@ -338,6 +341,14 @@ func run() {
 	if writeErr != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to write lock file: %s", writeErr.Error()))
 	}
+	controlToken, tokenErr := generateControlToken()
+	if tokenErr != nil {
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to generate control token: %s", tokenErr.Error()))
+		controlToken = ""
+	} else if err := os.WriteFile(util.GetLocation().GetAppControlTokenPath(), []byte(controlToken), 0o600); err != nil {
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to write control token: %s", err.Error()))
+		controlToken = ""
+	}
 
 	skipOther, hookErr := windowhook.PrepareRuntime(resource.OthersFS)
 	if hookErr != nil {
@@ -546,6 +557,8 @@ func run() {
 				ui.GetUIManager().ProcessDeeplink(requestCtx, deepLink)
 				return nil
 			},
+			ControlToken:  controlToken,
+			InstallPlugin: installLocalPluginPackage,
 		})
 		if err != nil {
 			util.GetLogger().Error(ctx, fmt.Sprintf("primary instance control server stopped: %s", err.Error()))
@@ -622,4 +635,77 @@ func getExistingInstancePort(ctx context.Context) int {
 	}
 
 	return port
+}
+
+func generateControlToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+// installLocalPluginPackage validates and installs a local .wox package via the authenticated control server.
+func installLocalPluginPackage(ctx context.Context, rawPath string) (appcontrol.InstallPluginResult, error) {
+	ctx = util.WithCoreSessionContext(ctx)
+	filePath, ok := util.PluginPackagePathFromArg(rawPath)
+	if !ok || !util.IsPluginPackagePath(filePath) {
+		return appcontrol.InstallPluginResult{}, fmt.Errorf("invalid plugin package path: %s", rawPath)
+	}
+	info, statErr := os.Stat(filePath)
+	if statErr != nil {
+		return appcontrol.InstallPluginResult{}, statErr
+	}
+	if info.IsDir() {
+		return appcontrol.InstallPluginResult{}, fmt.Errorf("plugin package path is a directory: %s", filePath)
+	}
+
+	metadata, err := plugin.GetStoreManager().ParsePluginManifestFromLocal(ctx, filePath)
+	if err != nil {
+		return appcontrol.InstallPluginResult{}, err
+	}
+
+	verbKey := "plugin_installer_verb_install_past"
+	if existing := plugin.GetPluginManager().GetPluginInstanceById(metadata.Id); existing != nil {
+		verbKey = "plugin_installer_verb_reinstall_past"
+		installedVer, installedErr := semver.NewVersion(existing.Metadata.Version)
+		nextVer, nextErr := semver.NewVersion(metadata.Version)
+		if installedErr == nil && nextErr == nil {
+			if installedVer.LessThan(nextVer) {
+				verbKey = "plugin_installer_verb_upgrade_past"
+			} else if installedVer.GreaterThan(nextVer) {
+				verbKey = "plugin_installer_verb_downgrade_past"
+			}
+		}
+	}
+
+	if err := plugin.GetStoreManager().InstallFromLocalWithProgress(ctx, filePath, nil); err != nil {
+		return appcontrol.InstallPluginResult{}, err
+	}
+
+	result := appcontrol.InstallPluginResult{
+		PluginID:        metadata.Id,
+		Name:            metadata.GetName(ctx),
+		Version:         metadata.Version,
+		Runtime:         metadata.Runtime,
+		TriggerKeywords: slices.Clone(metadata.TriggerKeywords),
+	}
+	if installed := plugin.GetPluginManager().GetPluginInstanceById(metadata.Id); installed != nil {
+		result.Name = installed.GetName(ctx)
+		result.Version = installed.Metadata.Version
+		result.Runtime = installed.Metadata.Runtime
+		result.TriggerKeywords = slices.Clone(installed.ConfiguredTriggerKeywords())
+	}
+
+	if sharedUI := ui.GetUIManager().GetUI(ctx); sharedUI != nil {
+		actionVerb := i18n.GetI18nManager().TranslateWox(ctx, verbKey)
+		text := fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_installer_action_success"), result.Name, actionVerb)
+		sharedUI.ShowToast(ctx, common.ToastMsg{
+			Icon:           icons.Get(icons.StatusInstalled).String(),
+			Text:           text,
+			DisplaySeconds: 5,
+		})
+	}
+
+	return result, nil
 }

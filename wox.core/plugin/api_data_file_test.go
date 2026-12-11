@@ -115,6 +115,7 @@ func TestDBScopeCacheVsDataIsolation(t *testing.T) {
 	ctx := context.Background()
 	inst := sandboxedInstance("db-scope-test", nil)
 	api := NewAPI(inst)
+	t.Cleanup(func() { ClosePluginDBs("db-scope-test") })
 
 	// Create table with same DB name "notes" in both scopes
 	require.True(t, api.DBExec(ctx, DBExecOption{

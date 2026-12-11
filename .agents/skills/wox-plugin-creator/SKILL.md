@@ -151,9 +151,16 @@ Plugin settings are cloud-synced. Each settings write becomes a sync record and 
 - For a new action metaphor, fetch a monochrome Iconify outline with `scripts/search_iconify.py` (it rewrites `currentColor` to the theme variable by default). Use `--no-wox-theme` only for colorful **result** icons.
 - Single-file SDK plugins cannot use relative image paths. Inline action SVGs and prefer inline SVGs for results; emoji/URL/base64 are also available for result identity. Embed a generated plugin logo in metadata as described in `references/plugin_logo_design.md`.
 
-### 3) Package and submit plugin
+### 3) Package, install locally, and submit plugin
 
-- For SDK plugins cloned from templates, run `make package` inside the template repo.
+- **Local install & live reload (packaged `.wox` plugins — WASM, Node.js, Python)**:
+  - Use `scripts/install_wox_plugin.py` (cross-platform, requires no `zip` or `make` on Windows) to package and/or install into a running Wox instance:
+    - Install an existing `.wox` package: `python3 scripts/install_wox_plugin.py ./my-plugin.wox`
+    - Package a staged build directory (e.g. `dist/`) and install immediately: `python3 scripts/install_wox_plugin.py --dir ./dist --output ./my-plugin.wox`
+    - Package only (without installing): `python3 scripts/install_wox_plugin.py --dir ./dist --output ./my-plugin.wox --package-only`
+  - How it works: the script reads `~/.wox/wox.lock` and `~/.wox/wox.control.token` and calls Wox's authenticated local install endpoint to atomically replace and hot-reload the plugin (no Wox restart needed). Reinstalling an existing WASM plugin with unchanged permissions completes silently; first-time installs with permissions or newly added permissions open Wox's permission review dialog. On older Wox releases without the endpoint, it automatically falls back to opening Wox's local installer (`wox://install?path=...`), where pressing Enter completes installation.
+  - **Never** manually copy files into `~/.wox/wox-user/plugins/<id>@<version>/`. A running Wox instance does not watch or hot-reload that directory, and manual copies bypass manifest validation, atomic rollback, and permission review.
+- For SDK plugins cloned from templates, run `make package` inside the template repo (or use `scripts/install_wox_plugin.py --dir dist` on Windows).
 - Single-file SDK plugins embed JSON metadata in the file header. Keep `MinWoxVersion` as `"2.4.2"`.
 - **Publish a single-file SDK plugin** on a public GitHub gist. That is the simplest store host. Reference: https://gist.github.com/qianlifeng/04a9609de66eaa582a473f5852450ede
   1. Create one public gist file named `Wox.Plugin.<Name>.js` or `Wox.Plugin.<Name>.py`. The store `DownloadUrl` path must end with `.js` or `.py` (a gist URL without that suffix will not install). Example: `gh gist create --public --desc "Wox.Plugin.YouTube" Wox.Plugin.YouTube.js`
@@ -252,6 +259,6 @@ For Python and Node.js, Wox enforces the same interpreter floors for SDK plugins
 
 ## Resources
 
-- scripts: `scripts/scaffold_wox_plugin.py`, `scripts/detect_local_runtime.py`, `scripts/search_iconify.py`, `scripts/round_plugin_logo.py`
+- scripts: `scripts/scaffold_wox_plugin.py`, `scripts/install_wox_plugin.py`, `scripts/detect_local_runtime.py`, `scripts/search_iconify.py`, `scripts/round_plugin_logo.py`
 - references: `references/plugin_overview.md`, `references/sdk_rust_wasm.md`, `references/scaffold_nodejs.md`, `references/scaffold_python.md`, `references/sdk_nodejs.md`, `references/sdk_python.md`, `references/plugin_json_schema.md`, `references/settings_patterns.md`, `references/plugin_i18n.md`, `references/plugin_logo_design.md`, `references/icons.md`, `references/refinements.md`, `references/hotkeys.md`, `references/result_actions.md`, `references/plugin_tools.md`
 - assets: `assets/iconify/action/`

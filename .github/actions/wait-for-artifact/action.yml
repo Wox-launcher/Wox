@@ -1,0 +1,100 @@
+name: Wait for GitHub Artifact
+description: Wait until a newly uploaded GitHub Actions artifact is visible via the GitHub API before handing its ID to external services such as SignPath.
+
+inputs:
+  artifact-id:
+    description: Numeric GitHub Actions artifact ID returned by actions/upload-artifact
+    required: true
+  timeout-seconds:
+    description: Maximum seconds to wait for the artifact to appear in the GitHub API
+    required: false
+    default: "60"
+  interval-seconds:
+    description: Delay in seconds between poll attempts
+    required: false
+    default: "3"
+
+runs:
+  using: composite
+  steps:
+    - name: Poll GitHub API for artifact visibility
+      uses: actions/github-script@v8
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+        INTERVAL_SECONDS: ${{ inputs.interval-seconds }}
+      with:
+        github-token: ${{ github.token }}
+        script: |
+          const artifactId = Number(process.env.ARTIFACT_ID);
+          if (!Number.isSafeInteger(artifactId) || artifactId <= 0) {
+            core.setFailed(`Invalid artifact-id: "${process.env.ARTIFACT_ID}"`);
+            return;
+          }
+
+          const timeoutSeconds = Number(process.env.TIMEOUT_SECONDS) || 60;
+          const intervalSeconds = Number(process.env.INTERVAL_SECONDS) || 3;
+          const deadline = Date.now() + timeoutSeconds * 1000;
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+          // GitHub Actions artifacts can lag behind finalization across API read replicas.
+          // Require two consecutive visible checks before handing the ID to SignPath, which does not retry 404s.
+          let consecutiveHits = 0;
+          let attempt = 0;
+
+          while (true) {
+            attempt += 1;
+            let visible = false;
+
+            try {
+              const artifacts = await github.paginate(
+                github.rest.actions.listWorkflowRunArtifacts,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  run_id: context.runId,
+                  per_page: 100,
+                }
+              );
+              const listed = artifacts.some(
+                (artifact) => artifact.id === artifactId && !artifact.expired
+              );
+
+              if (listed) {
+                const { data: detail } = await github.rest.actions.getArtifact({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  artifact_id: artifactId,
+                });
+                visible = detail.id === artifactId && !detail.expired;
+              }
+            } catch (err) {
+              core.info(
+                `Attempt ${attempt}: artifact ${artifactId} check returned ${err.status ?? err.message}`
+              );
+            }
+
+            if (visible) {
+              consecutiveHits += 1;
+              core.info(
+                `Attempt ${attempt}: artifact ${artifactId} is visible (${consecutiveHits}/2)`
+              );
+              if (consecutiveHits >= 2) {
+                return;
+              }
+            } else {
+              consecutiveHits = 0;
+              core.info(
+                `Attempt ${attempt}: artifact ${artifactId} not yet published in run ${context.runId}`
+              );
+            }
+
+            if (Date.now() >= deadline) {
+              core.setFailed(
+                `Timed out after ${timeoutSeconds}s waiting for artifact ${artifactId} in run ${context.runId} to become visible in the GitHub API.`
+              );
+              return;
+            }
+
+            await sleep(intervalSeconds * 1000);
+          }

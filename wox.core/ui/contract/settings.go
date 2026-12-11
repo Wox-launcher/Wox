@@ -150,7 +150,13 @@ type GeneralSettings struct {
 	SelectionHotkey                    string
 	RefinementHotkey                   string
 	ActionPanelHotkey                  string
+	PreviewToggleHotkey                string
+	ClearQueryHotkey                   string
 	NavigationBindings                 setting.NavigationBindingMode
+	NavigationUpHotkey                 string
+	NavigationDownHotkey               string
+	NavigationLeftHotkey               string
+	NavigationRightHotkey              string
 	IgnoreHotkeysOnFullscreen          bool
 	FullscreenDetectionSupported       bool
 	IgnoredHotkeyApps                  []setting.IgnoredHotkeyApp
@@ -473,7 +479,6 @@ type PluginCatalogItem struct {
 	AuthorizedDirectories  []string
 	Glances                []plugin.MetadataGlance
 	IsSystem               bool
-	IsDev                  bool
 	IsInstalled            bool
 	IsDisable              bool
 	IsUpgradable           bool

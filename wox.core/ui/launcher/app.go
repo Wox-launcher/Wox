@@ -15,6 +15,7 @@ import (
 
 	"wox/common"
 	"wox/network"
+	"wox/plugin"
 	"wox/setting"
 	"wox/ui/contract"
 	woxcomponent "wox/ui/launcher/component"
@@ -2034,8 +2035,10 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if a.quickSelect.onQuickSelectKey(event) {
 		return true
 	}
-	if a.forms.onFormKey(event) {
-		return true
+	if a.forms.form != nil {
+		// An unhandled chord in a modal form belongs to its focused control.
+		// Falling through could execute a shortcut on the result behind the form.
+		return a.forms.onFormKey(event)
 	}
 	if a.requirements.onRequirementFormKey(event) {
 		return true
@@ -2046,7 +2049,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if hotkeyMatches(primaryHotkey("p"), event) && a.chat.onChatPreviewKey(event) {
 		return true
 	}
-	if hotkeyMatches(primaryHotkey("p"), event) && !event.Repeat && a.toggleSelectedPreview() {
+	if hotkeyMatches(a.previewToggleHotkey(), event) && !event.Repeat && a.toggleSelectedPreview() {
 		return true
 	}
 	if a.conflicts.onTriggerConflictPreviewKey(event) {
@@ -2066,7 +2069,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	}
 	if !a.actions.actionPanel {
 		// Navigation bindings select results directly, so Up cannot recall query history.
-		switch navigationDirection(a.generalSettings.Data().NavigationBindings, event) {
+		switch navigationDirection(navigationBindingConfigFromSettings(a.generalSettings.Data()), event) {
 		case woxui.KeyArrowUp:
 			a.moveSelection(-a.resultList.resultNavigationColumns())
 			return true
@@ -2085,6 +2088,14 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 				return true
 			}
 		}
+	}
+	// Plugin actions and refinements can bind the same chord (e.g. Clipboard's
+	// Delete). An empty query or a held key must still consume the shortcut.
+	if hotkeyMatches(a.clearQueryHotkey(), event) && a.queryCanFocus() {
+		if !event.Repeat {
+			a.clearQuery()
+		}
+		return true
 	}
 	if a.toolbar.onToolbarKey(event) {
 		return true
@@ -2247,6 +2258,28 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	default:
 		return false
 	}
+}
+
+// clearQuery replaces the query in one undo step. Scoped secondary windows
+// such as Quick Jump must still send the empty input to their owning plugin.
+func (a *App) clearQuery() {
+	query := a.querySession.query
+	previousText := a.querySession.editor.State().Text
+	hasSelection := query.QueryType == plugin.QueryTypeSelection || query.QuerySelection.Text != "" || len(query.QuerySelection.FilePaths) != 0
+	clearScope := a.isPrimary && len(query.QueryScope.Plugins) != 0
+	if previousText == "" && query.QueryText == "" && query.QueryHint == nil && !hasSelection && !clearScope &&
+		len(query.QueryRefinements) == 0 && len(query.ContextData) == 0 {
+		return
+	}
+	next := newInputQuery("")
+	if !a.isPrimary {
+		next.QueryScope = query.QueryScope
+	}
+	a.setQuery(next)
+	if err := a.sendCurrentQuery(); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "send query after clearing query failed: "+diagnostic.ErrorKind(err))
+	}
+	a.resizeLauncherForQueryLineChange(previousText)
 }
 
 // clearQueryScopeLocked exits plugin-scoped query mode on the primary launcher.

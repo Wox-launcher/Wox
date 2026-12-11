@@ -336,30 +336,33 @@ type screenshotEditorPlatform struct {
 	captureDesktop      func() (screenshotDesktopCapture, error)
 	captureDesktopRect  func(pixelBounds image.Rectangle) (*image.RGBA, error)
 	// openRecordingCapture keeps a reusable OS capture surface for one recording session.
-	openRecordingCapture    func(pixelBounds image.Rectangle) (func(*image.RGBA) error, func(), error)
-	setScrollBounds         func(window *Window, controls Rect, frameSize Size) error
-	showScrollBorder        func(selection Rect, frameSize Size) (func(), error)
-	showRecordingBorder     func(selection Rect, frameSize Size) (func(), error)
-	recordingWorkAreas      []Rect
-	frameSize               Size
-	initialSelection        *Rect
-	windowCandidates        []Rect
-	displayCandidates       []Rect
-	objectQuery             screenshotObjectQuery
-	objectQueryClose        func()
-	captureWindow           func(Rect) (*image.RGBA, error)
-	initialWindowSource     *image.RGBA
-	initialBackgroundSource *image.RGBA
-	preloadedWallpaper      *screenshotWallpaperLoad
-	cursorPixel             *Point
-	capturedCursor          *screenshotEditorCapturedCursor
-	afterShow               func()
-	chromeScale             func(selection Rect) float32
-	desktopPixelOrigin      Point
-	setPointerPosition      func(Point) error
-	cursorPosition          func() *Point
-	setRecordingBounds      func(*Window, Rect, Size, float32) error
-	prepareRecordingToolbar func(*Window) error
+	openRecordingCapture func(pixelBounds image.Rectangle) (func(*image.RGBA) error, func(), error)
+	// waitRecordingOverlayHidden waits for the compositor to present a frame
+	// without the countdown overlay before recording samples its first frame.
+	waitRecordingOverlayHidden func(context.Context) error
+	setScrollBounds            func(window *Window, controls Rect, frameSize Size) error
+	showScrollBorder           func(selection Rect, frameSize Size) (func(), error)
+	showRecordingBorder        func(selection Rect, frameSize Size) (func(), error)
+	recordingWorkAreas         []Rect
+	frameSize                  Size
+	initialSelection           *Rect
+	windowCandidates           []Rect
+	displayCandidates          []Rect
+	objectQuery                screenshotObjectQuery
+	objectQueryClose           func()
+	captureWindow              func(Rect) (*image.RGBA, error)
+	initialWindowSource        *image.RGBA
+	initialBackgroundSource    *image.RGBA
+	preloadedWallpaper         *screenshotWallpaperLoad
+	cursorPixel                *Point
+	capturedCursor             *screenshotEditorCapturedCursor
+	afterShow                  func()
+	chromeScale                func(selection Rect) float32
+	desktopPixelOrigin         Point
+	setPointerPosition         func(Point) error
+	cursorPosition             func() *Point
+	setRecordingBounds         func(*Window, Rect, Size, float32) error
+	prepareRecordingToolbar    func(*Window) error
 	// retainRecordingBorder keeps the Go-drawn selection stroke visible while
 	// recording. Linux has no native hollow strip windows like Windows.
 	retainRecordingBorder bool

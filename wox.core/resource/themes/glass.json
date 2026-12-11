@@ -91,6 +91,11 @@
           "BaseBackgroundColor": "#15151AB3"
         }
       },
+      "gnome": {
+        "backgroundBlur": {
+          "ToolbarBackgroundColor": "#16161A00"
+        }
+      },
       "kde": {
         "backgroundBlur": {
           "AppBackgroundColor": "#050505BC",

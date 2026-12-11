@@ -13,6 +13,9 @@ import (
 func TestNormalizeFilesystemGrantPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData", "Roaming"))
 	userCfgDir, err := os.UserConfigDir()
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(userCfgDir, "obsidian"), 0o755))

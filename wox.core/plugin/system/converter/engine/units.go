@@ -130,17 +130,30 @@ func (c *Catalog) AddCurrency(code string, crypto bool) {
 		c.Aliases[code] = code
 	}
 	c.Crypto[code] = crypto
-	for alias, currency := range map[string]string{
-		"$": "USD", "us$": "USD", "dollar": "USD", "dollars": "USD",
-		"€": "EUR", "euro": "EUR", "euros": "EUR",
-		"£": "GBP", "¥": "CNY",
-		"nz$": "NZD", "c$": "CAD", "ca$": "CAD",
-		"a$": "AUD", "au$": "AUD", "s$": "SGD",
-		"nt$": "TWD", "hk$": "HKD", "r$": "BRL",
-	} {
-		if currency == code {
-			c.Aliases[alias] = code
-		}
+	aliases := map[string][]string{
+		"AUD": {"a$", "au$", "澳元", "澳币", "澳幣"},
+		"BRL": {"r$"},
+		"CAD": {"c$", "ca$", "加元", "加币", "加幣"},
+		"CHF": {"瑞士法郎"},
+		"CNY": {"¥", "yuan", "rmb", "renminbi", "人民币", "人民幣"},
+		"EUR": {"€", "euro", "euros", "欧元", "歐元"},
+		"GBP": {"£", "sterling", "英镑", "英鎊"},
+		"HKD": {"hk$", "港元", "港币", "港幣"},
+		"IDR": {"rupiah", "印尼盾"},
+		"INR": {"印度卢比", "印度盧比"},
+		"JPY": {"yen", "円", "日元", "日圓"},
+		"KRW": {"won", "韩元", "韓元"},
+		"MYR": {"ringgit", "令吉", "林吉特"},
+		"NZD": {"nz$", "纽元", "紐元"},
+		"RUB": {"ruble", "rubles", "rouble", "roubles", "卢布", "盧布"},
+		"SGD": {"s$", "新加坡元"},
+		"THB": {"baht", "泰铢", "泰銖"},
+		"TWD": {"nt$", "台币", "台幣", "新台币", "新台幣", "新臺幣"},
+		"USD": {"$", "us$", "dollar", "dollars", "美元", "美金"},
+		"VND": {"dong", "đồng", "越南盾"},
+	}
+	for _, alias := range aliases[code] {
+		c.Aliases[alias] = code
 	}
 }
 

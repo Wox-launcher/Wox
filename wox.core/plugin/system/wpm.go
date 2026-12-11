@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -15,20 +12,16 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	"wox/setting/definition"
-	"wox/setting/validator"
 	"wox/util"
 	"wox/util/clipboard"
 	"wox/util/diagnostic"
 	"wox/util/shell"
-	"wox/util/trash"
 
-	"github.com/fsnotify/fsnotify"
 	"github.com/google/uuid"
 	"github.com/samber/lo"
 )
 
 var wpmIcon = icons.Get(icons.PluginWPM)
-var localPluginDirectoriesKey = "local_plugin_directories"
 var autoUpgradePluginsKey = "auto_upgrade_plugins"
 
 const (
@@ -43,42 +36,16 @@ const (
 	wpmInstallStatusRefinementUpgradable   = "upgradable"
 )
 
-// LocalPlugin is the persisted settings-table row for local plugin directories.
-// The JSON key must stay "path" so the table column can read it; encoding/json
-// would otherwise write "Path" and the plugin manager would show blank cells.
-type LocalPlugin struct {
-	Path string `json:"path"`
-}
-
 func init() {
-	plugin.AllSystemPlugin = append(plugin.AllSystemPlugin, &WPMPlugin{
-		reloadPluginTimers: util.NewHashMap[string, *time.Timer](),
-	})
+	plugin.AllSystemPlugin = append(plugin.AllSystemPlugin, &WPMPlugin{})
 }
 
 type WPMPlugin struct {
-	api                    plugin.API
-	localPluginDirectories []string
-	localPlugins           []localPlugin
-	reloadPluginTimers     *util.HashMap[string, *time.Timer]
-	autoUpgrader           *wpmAutoUpgrader
-}
-
-type localPlugin struct {
-	metadata plugin.Metadata
-	watcher  *util.DirectoryWatch
-}
-
-func (w *WPMPlugin) getLocalPluginName(ctx context.Context, metadata plugin.Metadata) string {
-	return metadata.GetName(ctx)
-}
-
-func (w *WPMPlugin) getLocalPluginDescription(ctx context.Context, metadata plugin.Metadata) string {
-	return metadata.GetDescription(ctx)
+	api          plugin.API
+	autoUpgrader *wpmAutoUpgrader
 }
 
 func (w *WPMPlugin) GetMetadata() plugin.Metadata {
-	// Keep developer commands callable without advertising them in the query hint.
 	commandHint := &common.QueryHint{CommandSuggestions: true, Elements: []common.QueryElement{
 		{Id: "operation", Kind: common.QueryElementArgument, Suggestions: []string{"create", "install", "uninstall", "update"}},
 	}}
@@ -128,22 +95,6 @@ func (w *WPMPlugin) GetMetadata() plugin.Metadata {
 				Command:     "create",
 				Description: "i18n:plugin_wpm_command_create",
 			},
-			{
-				Command:     "dev.list",
-				Description: "i18n:plugin_wpm_command_dev_list",
-			},
-			{
-				Command:     "dev.add",
-				Description: "i18n:plugin_wpm_command_dev_add",
-			},
-			{
-				Command:     "dev.remove",
-				Description: "i18n:plugin_wpm_command_dev_remove",
-			},
-			{
-				Command:     "dev.reload",
-				Description: "i18n:plugin_wpm_command_dev_reload",
-			},
 		},
 		SupportedOS: []string{
 			"Windows",
@@ -160,28 +111,6 @@ func (w *WPMPlugin) GetMetadata() plugin.Metadata {
 					DefaultValue: "false",
 				},
 			},
-			{
-				Type:               definition.PluginSettingDefinitionTypeTable,
-				IsPlatformSpecific: true,
-				Value: &definition.PluginSettingValueTable{
-					Key:     localPluginDirectoriesKey,
-					Title:   "i18n:plugin_wpm_local_plugin_directories",
-					Tooltip: "i18n:plugin_wpm_local_plugin_directories_tooltip",
-					Columns: []definition.PluginSettingValueTableColumn{
-						{
-							Key:   "path",
-							Label: "i18n:plugin_wpm_path",
-							Type:  definition.PluginSettingValueTableColumnTypeDirPath,
-							Validators: []validator.PluginSettingValidator{
-								{
-									Type:  validator.PluginSettingValidatorTypeNotEmpty,
-									Value: &validator.PluginSettingValidatorNotEmpty{},
-								},
-							},
-						},
-					},
-				},
-			},
 		},
 	}
 }
@@ -192,13 +121,9 @@ func (w *WPMPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 		return
 	}
 
-	w.reloadAllDevPlugins(ctx)
 	w.autoUpgrader = w.newAutoUpgrader()
 	w.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, value string) {
-		switch key {
-		case localPluginDirectoriesKey:
-			w.applyLocalPluginDirectories(callbackCtx, value)
-		case autoUpgradePluginsKey:
+		if key == autoUpgradePluginsKey {
 			if value == "true" {
 				w.autoUpgrader.ResetAttempted()
 				w.autoUpgrader.Trigger(callbackCtx, false)
@@ -217,159 +142,6 @@ func (w *WPMPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	if w.api.GetSetting(ctx, autoUpgradePluginsKey) == "true" && len(plugin.GetStoreManager().Search(ctx, "")) > 0 {
 		w.autoUpgrader.Trigger(ctx, true)
 	}
-
-	util.Go(ctx, "reload dev plugins in dist", func() {
-		// must delay reload, because host env is not ready when system plugin init
-		time.Sleep(time.Second * 5)
-
-		newCtx := util.NewTraceContext()
-		for _, lp := range w.localPlugins {
-			w.reloadLocalDistPlugin(newCtx, lp.metadata, "reload after startup")
-		}
-	})
-}
-
-func (w *WPMPlugin) reloadAllDevPlugins(ctx context.Context) {
-	w.applyLocalPluginDirectories(ctx, w.api.GetSetting(ctx, localPluginDirectoriesKey))
-}
-
-// applyLocalPluginDirectories keeps the in-memory local plugin list aligned with
-// the persisted settings table, including live edits that only write the setting.
-func (w *WPMPlugin) applyLocalPluginDirectories(ctx context.Context, raw string) {
-	localPluginDirs, err := parseLocalPluginDirectorySettings(raw)
-	if err != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to unmarshal local plugin directories: %s", diagnostic.ErrorKind(err)))
-		return
-	}
-
-	var pluginDirs []string
-	for _, pluginDir := range localPluginDirs {
-		directory := strings.TrimSpace(pluginDir.Path)
-		if directory == "" {
-			continue
-		}
-		if _, statErr := os.Stat(directory); statErr != nil {
-			w.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Failed to stat local plugin directory, remove it: %s", diagnostic.ErrorKind(statErr)))
-			os.RemoveAll(directory)
-			continue
-		}
-		if !containsLocalPluginDirectory(pluginDirs, directory) {
-			pluginDirs = append(pluginDirs, directory)
-		}
-	}
-
-	for _, lp := range append([]localPlugin(nil), w.localPlugins...) {
-		if !containsLocalPluginDirectory(pluginDirs, lp.metadata.Directory) {
-			w.unloadLocalPluginByDirectory(ctx, lp.metadata.Directory)
-		}
-	}
-
-	w.localPluginDirectories = pluginDirs
-	for _, directory := range pluginDirs {
-		if !w.hasLocalPluginDirectory(directory) {
-			w.loadDevPlugin(ctx, directory)
-		}
-	}
-}
-
-// parseLocalPluginDirectorySettings reads the settings-table JSON, including
-// legacy rows that used a capital Path key from Go's default field name.
-func parseLocalPluginDirectorySettings(raw string) ([]LocalPlugin, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "null" {
-		return nil, nil
-	}
-
-	var localPluginDirs []LocalPlugin
-	if err := json.Unmarshal([]byte(raw), &localPluginDirs); err != nil {
-		return nil, err
-	}
-	return localPluginDirs, nil
-}
-
-func containsLocalPluginDirectory(directories []string, candidate string) bool {
-	for _, directory := range directories {
-		if sameLocalPluginDirectory(directory, candidate) {
-			return true
-		}
-	}
-	return false
-}
-
-// sameLocalPluginDirectory compares local plugin directories after cleaning,
-// and ignores case on Windows so picker paths and saved rows stay aligned.
-func sameLocalPluginDirectory(left string, right string) bool {
-	left = filepath.Clean(strings.TrimSpace(left))
-	right = filepath.Clean(strings.TrimSpace(right))
-	if left == right {
-		return true
-	}
-	if util.IsWindows() {
-		return strings.EqualFold(left, right)
-	}
-	return false
-}
-
-func (w *WPMPlugin) loadDevPlugin(ctx context.Context, pluginDirectory string) {
-	if util.IsThirdPartyPluginsDisabled() {
-		return
-	}
-	w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("start to load dev plugin: %s", diagnostic.PathKind(pluginDirectory)))
-
-	metadata, err := w.parseMetadata(ctx, pluginDirectory)
-	if err != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to parse local plugin metadata: %s", diagnostic.ErrorKind(err)))
-		return
-	}
-
-	lp := localPlugin{
-		metadata: metadata,
-	}
-
-	// check if plugin is already loaded
-	existingLocalPlugin, exist := lo.Find(w.localPlugins, func(lp localPlugin) bool {
-		return lp.metadata.Id == metadata.Id
-	})
-	if exist {
-		w.api.Log(ctx, plugin.LogLevelInfo, "plugin already loaded, unload first")
-		w.closeLocalPluginResources(ctx, existingLocalPlugin)
-		w.localPlugins = lo.Filter(w.localPlugins, func(lp localPlugin, _ int) bool {
-			return lp.metadata.Id != metadata.Id
-		})
-	}
-
-	// watch dist directory changes and auto reload plugin
-	distDirectory := path.Join(pluginDirectory, "dist")
-	if _, statErr := os.Stat(distDirectory); statErr == nil {
-		watcher, watchErr := util.WatchDirectoryChanges(ctx, distDirectory, func(e fsnotify.Event) {
-			if e.Op != fsnotify.Chmod {
-				// debounce reload plugin to avoid reload multiple times in a short time
-				if t, ok := w.reloadPluginTimers.Load(metadata.Id); ok {
-					t.Stop()
-				}
-				w.reloadPluginTimers.Store(metadata.Id, time.AfterFunc(time.Second*2, func() {
-					w.reloadLocalDistPlugin(ctx, metadata, "dist directory changed")
-				}))
-			}
-		})
-		if watchErr != nil {
-			w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to watch dist directory: %s", diagnostic.ErrorKind(watchErr)))
-		} else {
-			w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Watching dist directoryKind: %s", diagnostic.PathKind(distDirectory)))
-			lp.watcher = watcher
-		}
-	}
-
-	w.localPlugins = append(w.localPlugins, lp)
-}
-
-func (w *WPMPlugin) parseMetadata(ctx context.Context, directory string) (plugin.Metadata, error) {
-	// parse plugin.json in directory
-	metadata, metadataErr := plugin.GetPluginManager().ParseMetadata(ctx, directory)
-	if metadataErr != nil {
-		return plugin.Metadata{}, fmt.Errorf("failed to parse plugin.json in %s: %s", directory, metadataErr.Error())
-	}
-	return metadata, nil
 }
 
 func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -382,8 +154,7 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 		var results []plugin.QueryResult
 		search := strings.ToLower(strings.TrimSpace(query.Search))
 		for _, command := range w.GetMetadata().Commands {
-			// Developer commands remain callable but are hidden from command discovery.
-			if strings.HasPrefix(command.Command, "dev.") || !strings.Contains(command.Command, search) {
+			if !strings.Contains(command.Command, search) {
 				continue
 			}
 			results = append(results, plugin.QueryResult{
@@ -431,22 +202,6 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 
 	if query.Command == "uninstall" {
 		return plugin.NewQueryResponse(w.uninstallCommand(ctx, query))
-	}
-
-	if query.Command == "dev.add" {
-		return plugin.NewQueryResponse(w.addDevCommand(ctx, query))
-	}
-
-	if query.Command == "dev.remove" {
-		return plugin.NewQueryResponse(w.removeDevCommand(ctx, query))
-	}
-
-	if query.Command == "dev.reload" {
-		return plugin.NewQueryResponse(w.reloadDevCommand(ctx))
-	}
-
-	if query.Command == "dev.list" {
-		return plugin.NewQueryResponse(w.listDevCommand(ctx))
 	}
 
 	return plugin.QueryResponse{}
@@ -1133,257 +888,6 @@ func (w *WPMPlugin) updateCommand(ctx context.Context, query plugin.Query) []plu
 		}},
 	}
 	return append([]plugin.QueryResult{all}, results...)
-}
-
-func (w *WPMPlugin) listDevCommand(ctx context.Context) []plugin.QueryResult {
-	//list all local plugins
-	return lo.Map(w.localPlugins, func(lp localPlugin, _ int) plugin.QueryResult {
-		pluginName := w.getLocalPluginName(ctx, lp.metadata)
-		pluginDescription := w.getLocalPluginDescription(ctx, lp.metadata)
-		iconImage := common.ParseWoxImageOrDefault(lp.metadata.Icon, wpmIcon)
-		iconImage, _ = common.ConvertPluginIcon(ctx, iconImage, lp.metadata.Id, lp.metadata.Directory, common.IconConversion{})
-
-		return plugin.QueryResult{
-			Id:       uuid.NewString(),
-			Title:    pluginName,
-			SubTitle: pluginDescription,
-			Icon:     iconImage,
-			Preview: plugin.WoxPreview{
-				PreviewType: plugin.WoxPreviewTypeMarkdown,
-				PreviewData: fmt.Sprintf(`
-- **Directory**: %s
-- **Name**: %s
-- **Description**: %s
-- **Author**: %s
-- **Website**: %s
-- **Version**: %s
-- **MinWoxVersion**: %s
-- **Runtime**: %s
-- **Entry**: %s
-- **TriggerKeywords**: %s
-- **Commands**: %v
-- **SupportedOS**: %s
-- **Features**: %v
-`, lp.metadata.Directory, pluginName, pluginDescription, lp.metadata.Author,
-					lp.metadata.Website, lp.metadata.Version, lp.metadata.MinWoxVersion,
-					lp.metadata.Runtime, lp.metadata.Entry, lp.metadata.TriggerKeywords,
-					lp.metadata.Commands, lp.metadata.SupportedOS, lp.metadata.Features),
-			},
-			Actions: []plugin.QueryResultAction{
-				{
-					Name:      "i18n:plugin_wpm_reload",
-					Icon:      icons.Get(icons.ActionUpdate),
-					IsDefault: true,
-					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						w.reloadLocalDistPlugin(ctx, lp.metadata, "reload by user")
-					},
-				},
-				{
-					Name: "i18n:plugin_wpm_open_directory",
-					Icon: icons.Get(icons.ActionOpenContainingFolder),
-					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						openErr := shell.Open(lp.metadata.Directory)
-						if openErr != nil {
-							w.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_wpm_open_directory_failed"), openErr.Error())})
-						}
-					},
-				},
-				{
-					Name: "i18n:plugin_wpm_remove",
-					Icon: icons.Get(icons.ActionHide),
-					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						w.removeLocalPluginDirectory(ctx, lp.metadata.Directory)
-					},
-				},
-				{
-					Name: "i18n:plugin_wpm_remove_and_delete",
-					Icon: icons.Get(icons.ActionDelete),
-					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						deleteErr := trash.MoveToTrash(lp.metadata.Directory)
-						if deleteErr != nil {
-							w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete plugin directory: %s", diagnostic.ErrorKind(deleteErr)))
-							return
-						}
-
-						w.removeLocalPluginDirectory(ctx, lp.metadata.Directory)
-					},
-				},
-			},
-		}
-	})
-}
-
-func (w *WPMPlugin) reloadDevCommand(ctx context.Context) []plugin.QueryResult {
-	return []plugin.QueryResult{
-		{
-			Title:       "i18n:plugin_wpm_reload_all_plugins",
-			IdentityKey: "wpm:reload-all",
-			Icon:        wpmIcon,
-			Actions: []plugin.QueryResultAction{
-				{
-					Name:                   "i18n:plugin_wpm_reload",
-					Icon:                   icons.Get(icons.ActionUpdate),
-					PreventHideAfterAction: true,
-					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						w.reloadAllDevPlugins(ctx)
-						util.Go(ctx, "reload dev plugins in dist", func() {
-							newCtx := util.NewTraceContext()
-							for _, lp := range w.localPlugins {
-								w.reloadLocalDistPlugin(newCtx, lp.metadata, "reload after user action")
-							}
-						})
-					},
-				},
-			},
-		},
-	}
-}
-
-func (w *WPMPlugin) addDevCommand(ctx context.Context, query plugin.Query) []plugin.QueryResult {
-	w.api.Log(ctx, plugin.LogLevelInfo, "Please choose a directory to add local plugin")
-	pluginDirectories := plugin.GetPluginManager().GetUI().PickFiles(ctx, common.PickFilesParams{IsDirectory: true})
-	if len(pluginDirectories) == 0 {
-		w.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_wpm_choose_directory"})
-		return []plugin.QueryResult{}
-	}
-
-	pluginDirectory := pluginDirectories[0]
-
-	if containsLocalPluginDirectory(w.localPluginDirectories, pluginDirectory) {
-		w.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_wpm_directory_already_added"})
-		return []plugin.QueryResult{}
-	}
-
-	w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Add local plugin: %s", diagnostic.PathKind(pluginDirectory)))
-	w.localPluginDirectories = append(w.localPluginDirectories, pluginDirectory)
-	w.saveLocalPluginDirectories(ctx)
-	w.loadDevPlugin(ctx, pluginDirectory)
-	return []plugin.QueryResult{}
-}
-
-func (w *WPMPlugin) removeDevCommand(ctx context.Context, query plugin.Query) []plugin.QueryResult {
-	if len(query.Search) == 0 {
-		w.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_wpm_input_directory"})
-		return []plugin.QueryResult{}
-	}
-
-	pluginDirectory := query.Search
-	if !containsLocalPluginDirectory(w.localPluginDirectories, pluginDirectory) {
-		w.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_wpm_directory_not_found"})
-		return []plugin.QueryResult{}
-	}
-
-	w.removeLocalPluginDirectory(ctx, pluginDirectory)
-	return []plugin.QueryResult{}
-}
-
-func (w *WPMPlugin) saveLocalPluginDirectories(ctx context.Context) {
-	var localPluginDirs []LocalPlugin
-	for _, directory := range w.localPluginDirectories {
-		localPluginDirs = append(localPluginDirs, LocalPlugin{Path: directory})
-	}
-
-	data, marshalErr := json.Marshal(localPluginDirs)
-	if marshalErr != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to marshal local plugin directories: %s", diagnostic.ErrorKind(marshalErr)))
-		return
-	}
-	w.api.SaveSetting(ctx, localPluginDirectoriesKey, string(data), true)
-}
-
-// removeLocalPluginDirectory persists the remaining directories and drops the
-// in-memory local plugin so wpm dev.list matches the settings table immediately.
-func (w *WPMPlugin) removeLocalPluginDirectory(ctx context.Context, pluginDirectory string) {
-	w.localPluginDirectories = lo.Filter(w.localPluginDirectories, func(directory string, _ int) bool {
-		return !sameLocalPluginDirectory(directory, pluginDirectory)
-	})
-	w.saveLocalPluginDirectories(ctx)
-	w.unloadLocalPluginByDirectory(ctx, pluginDirectory)
-}
-
-func (w *WPMPlugin) hasLocalPluginDirectory(directory string) bool {
-	for _, lp := range w.localPlugins {
-		if sameLocalPluginDirectory(lp.metadata.Directory, directory) {
-			return true
-		}
-	}
-	return false
-}
-
-// unloadLocalPluginByDirectory stops watching a removed local plugin directory
-// and unloads the matching dev plugin instance if it is currently running.
-func (w *WPMPlugin) unloadLocalPluginByDirectory(ctx context.Context, directory string) {
-	remaining := make([]localPlugin, 0, len(w.localPlugins))
-	for _, lp := range w.localPlugins {
-		if !sameLocalPluginDirectory(lp.metadata.Directory, directory) {
-			remaining = append(remaining, lp)
-			continue
-		}
-		w.closeLocalPluginResources(ctx, lp)
-		w.unloadLoadedDevPluginInstance(ctx, directory)
-	}
-	w.localPlugins = remaining
-}
-
-// closeLocalPluginResources releases the directory watcher and pending reload timer.
-func (w *WPMPlugin) closeLocalPluginResources(ctx context.Context, lp localPlugin) {
-	lp.watcher.Close()
-	if w.reloadPluginTimers == nil || lp.metadata.Id == "" {
-		return
-	}
-	if timer, ok := w.reloadPluginTimers.Load(lp.metadata.Id); ok && timer != nil {
-		timer.Stop()
-	}
-	w.reloadPluginTimers.Delete(lp.metadata.Id)
-}
-
-// unloadLoadedDevPluginInstance unloads a running plugin that was loaded from
-// this local development directory.
-func (w *WPMPlugin) unloadLoadedDevPluginInstance(ctx context.Context, directory string) {
-	manager := plugin.GetPluginManager()
-	if manager == nil {
-		return
-	}
-	for _, instance := range manager.GetPluginInstances() {
-		if instance == nil || !instance.IsDevPlugin {
-			continue
-		}
-		if sameLocalPluginDirectory(instance.DevPluginDirectory, directory) {
-			manager.UnloadPlugin(ctx, instance)
-		}
-	}
-}
-
-func (w *WPMPlugin) reloadLocalDistPlugin(ctx context.Context, localPlugin plugin.Metadata, reason string) error {
-	localPluginName := w.getLocalPluginName(ctx, localPlugin)
-	w.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Reloading local plugin, reason: %s", reason))
-
-	// find dist directory, if not exist, prompt user to build it
-	distDirectory := path.Join(localPlugin.Directory, "dist")
-	_, statErr := os.Stat(distDirectory)
-	if statErr != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to stat dist directory: %s", diagnostic.ErrorKind(statErr)))
-		return statErr
-	}
-
-	distPluginMetadata, err := w.parseMetadata(ctx, distDirectory)
-	if err != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to load local plugin: %s", diagnostic.ErrorKind(err)))
-		return err
-	}
-	distPluginMetadata.IsDev = true
-	distPluginMetadata.DevPluginDirectory = localPlugin.Directory
-
-	reloadErr := plugin.GetPluginManager().ReloadPlugin(ctx, distPluginMetadata)
-	if reloadErr != nil {
-		w.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to reload plugin: %s", diagnostic.ErrorKind(reloadErr)))
-		return reloadErr
-	} else {
-		w.api.Log(ctx, plugin.LogLevelInfo, "Reloaded local plugin")
-	}
-
-	w.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_wpm_reload_success"), localPluginName, reason)})
-	return nil
 }
 
 // RestoreQueryResult opens a still-available store or installed plugin from its id.

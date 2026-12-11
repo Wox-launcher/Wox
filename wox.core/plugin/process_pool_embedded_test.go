@@ -1,7 +1,6 @@
 package plugin
 
 import (
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,8 +10,6 @@ import (
 	"wox/util"
 
 	"github.com/stretchr/testify/require"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 // embeddedTestHost mimics an in-process runtime such as WASM that reports its own footprint.
@@ -30,9 +27,7 @@ func (h *embeddedTestHost) InProcessCPUTime() time.Duration {
 func TestProcessPoolWithoutStandbyAndInProcessResources(t *testing.T) {
 	logger = util.GetLogger()
 	ctx := util.NewTraceContext()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "policy.db")), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}))
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	m := newManager()
 
 	created := 0

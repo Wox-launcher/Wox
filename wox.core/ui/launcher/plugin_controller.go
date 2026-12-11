@@ -515,7 +515,7 @@ func pluginSettingsPluginsFromContract(items []contract.PluginCatalogItem) ([]pl
 			GrantedFilesystemPaths: append([]string(nil), item.GrantedFilesystemPaths...),
 			AuthorizedDirectories:  append([]string(nil), item.AuthorizedDirectories...),
 			Glances:                glances,
-			IsSystem:               item.IsSystem, IsDev: item.IsDev, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
+			IsSystem:               item.IsSystem, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			SettingDefinitions: definitions,
 			Process:            item.Process, HasDynamicSettings: item.HasDynamicSettings,
 			HasNativeSettings: item.HasNativeSettings,

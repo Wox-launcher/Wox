@@ -147,7 +147,7 @@ func createSnapshotOplogs(oplogs []database.Oplog) error {
 // appendInstalledPluginOplogs snapshots store-installed plugins that can be reproduced on another device.
 func appendInstalledPluginOplogs(ctx context.Context, disabledPlugins map[string]struct{}, timestamp int64, oplogs *[]database.Oplog) error {
 	for _, instance := range plugin.GetPluginManager().GetPluginInstances() {
-		if instance.IsSystemPlugin || instance.IsDevPlugin {
+		if instance.IsSystemPlugin {
 			continue
 		}
 		if _, blocked := disabledPlugins[strings.ToLower(instance.Metadata.Id)]; blocked {

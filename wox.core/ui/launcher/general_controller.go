@@ -79,6 +79,7 @@ func newGeneralSettingsController(deps CommonDeps, shared *sharedEditState) *gen
 	return &generalSettingsController{
 		deps:   deps,
 		shared: shared,
+		data:   settingsData{PreviewToggleHotkey: primaryHotkey("p")},
 	}
 }
 

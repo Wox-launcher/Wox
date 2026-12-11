@@ -1466,7 +1466,7 @@ func TestStaleHomepageResponseStillDropsRetainedResults(t *testing.T) {
 type sendQueryRecorderServices struct {
 	contract.Services
 	startedQuery   common.PlainQuery
-	homepageCalled bool
+	homepageCalled chan struct{}
 }
 
 func (s *sendQueryRecorderServices) StartQuery(_ context.Context, request contract.QueryRequest, _ contract.QueryView) error {
@@ -1475,11 +1475,15 @@ func (s *sendQueryRecorderServices) StartQuery(_ context.Context, request contra
 }
 
 func (s *sendQueryRecorderServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
-	s.homepageCalled = true
+	select {
+	case s.homepageCalled <- struct{}{}:
+	default:
+	}
 	return nil, errors.New("stop after request")
 }
 
 func newSendQueryTestApp(services *sendQueryRecorderServices, query plainQuery, show showAppParams) *App {
+	services.homepageCalled = make(chan struct{}, 1)
 	return bindTestApp(&App{
 		services:     services,
 		lifecycleCtx: context.Background(),
@@ -1495,11 +1499,12 @@ func newSendQueryTestApp(services *sendQueryRecorderServices, query plainQuery, 
 
 func waitForHomepageCalled(t *testing.T, services *sendQueryRecorderServices) bool {
 	t.Helper()
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for !services.homepageCalled && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-services.homepageCalled:
+		return true
+	case <-time.After(200 * time.Millisecond):
+		return false
 	}
-	return services.homepageCalled
 }
 
 func TestSendCurrentQueryPreservesSelectionQuery(t *testing.T) {

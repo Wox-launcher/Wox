@@ -4,8 +4,7 @@ package clipboard
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -44,32 +43,31 @@ type linuxPortalClipboard struct {
 	// ownsSelection gates local reads; payloads remain available for pending transfers after ownership changes.
 	ownsSelection bool
 	initialized   bool
-	unavailable   bool
-	unavailableE  error
+	openErr       error
 }
 
 type portalClipboardOffer struct {
 	contentType Type
 	mimeTypes   []string
-	fingerprint string
 }
 
 var (
-	linuxPortalMu        sync.Mutex
-	linuxClipboardPortal linuxPortalClipboard
-	linuxPortalCounter   uint64
+	errLinuxPortalClipboardInactive = errors.New("clipboard: portal session is inactive")
+	linuxPortalMu                   sync.Mutex
+	linuxClipboardPortal            linuxPortalClipboard
+	linuxPortalCounter              uint64
 )
 
-func portalReady() error {
+func portalReady() bool {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	return ensureLinuxPortalClipboardLocked()
+	return linuxClipboardPortal.initialized
 }
 
 func portalReadContentType() Type {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if err := ensureLinuxPortalClipboardLocked(); err != nil {
+	if !linuxClipboardPortal.initialized {
 		return ""
 	}
 	return linuxClipboardPortal.latest.contentType
@@ -78,8 +76,8 @@ func portalReadContentType() Type {
 func portalReadText() (string, error) {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if err := ensureLinuxPortalClipboardLocked(); err != nil {
-		return "", err
+	if !linuxClipboardPortal.initialized {
+		return "", errLinuxPortalClipboardInactive
 	}
 	mimeType := choosePortalMimeType(linuxClipboardPortal.latest.mimeTypes, portalMimeTextUTF8, portalMimeTextPlain)
 	if mimeType == "" {
@@ -99,8 +97,8 @@ func portalReadText() (string, error) {
 func portalReadFilePaths() ([]string, error) {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if err := ensureLinuxPortalClipboardLocked(); err != nil {
-		return nil, err
+	if !linuxClipboardPortal.initialized {
+		return nil, errLinuxPortalClipboardInactive
 	}
 	if !portalMimeTypesContain(linuxClipboardPortal.latest.mimeTypes, portalMimeURIList) {
 		return nil, noDataErr
@@ -119,8 +117,8 @@ func portalReadFilePaths() ([]string, error) {
 func portalReadImageSnapshot() (*ImageSnapshot, error) {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if err := ensureLinuxPortalClipboardLocked(); err != nil {
-		return nil, err
+	if !linuxClipboardPortal.initialized {
+		return nil, errLinuxPortalClipboardInactive
 	}
 	if !portalMimeTypesContain(linuxClipboardPortal.latest.mimeTypes, portalMimePNG) {
 		return nil, noDataErr
@@ -135,8 +133,8 @@ func portalReadImageSnapshot() (*ImageSnapshot, error) {
 func portalWriteText(text string) error {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if err := ensureLinuxPortalClipboardLocked(); err != nil {
-		return err
+	if !linuxClipboardPortal.initialized {
+		return errLinuxPortalClipboardInactive
 	}
 	payload := []byte(text)
 	return setLinuxPortalSelectionLocked(
@@ -156,8 +154,8 @@ func portalWriteFilePaths(filePaths []string) error {
 	}
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if err := ensureLinuxPortalClipboardLocked(); err != nil {
-		return err
+	if !linuxClipboardPortal.initialized {
+		return errLinuxPortalClipboardInactive
 	}
 	return setLinuxPortalSelectionLocked(
 		ClipboardTypeFile,
@@ -169,8 +167,8 @@ func portalWriteFilePaths(filePaths []string) error {
 func portalWriteImageBytes(pngData []byte) error {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if err := ensureLinuxPortalClipboardLocked(); err != nil {
-		return err
+	if !linuxClipboardPortal.initialized {
+		return errLinuxPortalClipboardInactive
 	}
 	return setLinuxPortalSelectionLocked(
 		ClipboardTypeImage,
@@ -182,7 +180,7 @@ func portalWriteImageBytes(pngData []byte) error {
 func portalIsChanged() bool {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if err := ensureLinuxPortalClipboardLocked(); err != nil {
+	if !linuxClipboardPortal.initialized {
 		return false
 	}
 	return drainLinuxPortalClipboardSignalsLocked()
@@ -191,98 +189,77 @@ func portalIsChanged() bool {
 func portalWatchSnapshot() string {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if err := ensureLinuxPortalClipboardLocked(); err != nil {
-		return fmt.Sprintf("backend=portal error=%s", err.Error())
+	if linuxClipboardPortal.openErr != nil {
+		return fmt.Sprintf("backend=portal error=%s", diagnostic.ErrorKind(linuxClipboardPortal.openErr))
+	}
+	if !linuxClipboardPortal.initialized {
+		return "backend=portal pending authorization"
 	}
 	return fmt.Sprintf("backend=portal type=%s mimes=%s", linuxClipboardPortal.latest.contentType, strings.Join(linuxClipboardPortal.latest.mimeTypes, ","))
 }
 
-func ensureLinuxPortalClipboardLocked() error {
-	if linuxClipboardPortal.initialized {
-		return nil
-	}
-	if linuxClipboardPortal.unavailable {
-		return linuxClipboardPortal.unavailableE
+// openLinuxPortalClipboard publishes the session only after the user has granted access.
+func openLinuxPortalClipboard() {
+	session, err := connectLinuxPortalClipboard()
+	if err != nil {
+		linuxPortalMu.Lock()
+		linuxClipboardPortal.openErr = err
+		linuxPortalMu.Unlock()
+		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("%s unavailable: %s", portalClipboardUnsupportedLogPrefix, err.Error()))
+		return
 	}
 
+	linuxPortalMu.Lock()
+	linuxClipboardPortal = session
+	linuxPortalMu.Unlock()
+	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal backend active session=%s", diagnostic.PathKind(string(session.sessionPath))))
+}
+
+// connectLinuxPortalClipboard opens a clipboard-only session and installs the signal
+// matches before Start, since the initial clipboard offer can arrive during Start.
+func connectLinuxPortalClipboard() (linuxPortalClipboard, error) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
-		return markLinuxPortalUnavailableLocked(fmt.Errorf("clipboard: failed to connect to session bus: %w", err))
+		return linuxPortalClipboard{}, fmt.Errorf("clipboard: failed to connect to session bus: %w", err)
 	}
+	var sessionPath dbus.ObjectPath
+	connected := false
+	defer func() {
+		if !connected {
+			closeLinuxPortalSession(conn, sessionPath)
+			_ = conn.Close()
+		}
+	}()
 	if !conn.SupportsUnixFDs() {
-		_ = conn.Close()
-		return markLinuxPortalUnavailableLocked(errors.New("clipboard: session bus does not support UnixFD transfer"))
+		return linuxPortalClipboard{}, errors.New("clipboard: session bus does not support UnixFD transfer")
 	}
-
 	if err := verifyLinuxPortalClipboardVersion(conn); err != nil {
-		_ = conn.Close()
-		return markLinuxPortalUnavailableLocked(err)
+		return linuxPortalClipboard{}, err
 	}
 
 	signals := make(chan *dbus.Signal, 32)
 	conn.Signal(signals)
+	if err := conn.AddMatchSignal(dbus.WithMatchInterface(portalClipboardIFace)); err != nil {
+		return linuxPortalClipboard{}, fmt.Errorf("clipboard: failed to subscribe to portal clipboard signals: %w", err)
+	}
 
-	sessionPath, err := createLinuxPortalClipboardSession(conn)
+	sessionPath, err = createLinuxPortalClipboardSession(conn)
 	if err != nil {
-		conn.RemoveSignal(signals)
-		_ = conn.Close()
-		return markLinuxPortalUnavailableLocked(err)
+		return linuxPortalClipboard{}, err
 	}
-
 	if err := requestLinuxPortalClipboard(conn, sessionPath); err != nil {
-		closeLinuxPortalSession(conn, sessionPath)
-		conn.RemoveSignal(signals)
-		_ = conn.Close()
-		return markLinuxPortalUnavailableLocked(err)
+		return linuxPortalClipboard{}, err
 	}
-
 	clipboardEnabled, err := startLinuxPortalClipboardSession(conn, sessionPath)
 	if err != nil {
-		closeLinuxPortalSession(conn, sessionPath)
-		conn.RemoveSignal(signals)
-		_ = conn.Close()
-		return markLinuxPortalUnavailableLocked(err)
+		return linuxPortalClipboard{}, err
 	}
 	if !clipboardEnabled {
-		closeLinuxPortalSession(conn, sessionPath)
-		conn.RemoveSignal(signals)
-		_ = conn.Close()
-		return markLinuxPortalUnavailableLocked(errors.New("clipboard: portal session did not enable clipboard access"))
+		return linuxPortalClipboard{}, errors.New("clipboard: portal session did not enable clipboard access")
 	}
 
-	if err := conn.AddMatchSignal(
-		dbus.WithMatchInterface(portalClipboardIFace),
-		dbus.WithMatchMember("SelectionOwnerChanged"),
-	); err != nil {
-		closeLinuxPortalSession(conn, sessionPath)
-		conn.RemoveSignal(signals)
-		_ = conn.Close()
-		return markLinuxPortalUnavailableLocked(fmt.Errorf("clipboard: failed to subscribe to portal clipboard owner changes: %w", err))
-	}
-	if err := conn.AddMatchSignal(
-		dbus.WithMatchInterface(portalClipboardIFace),
-		dbus.WithMatchMember("SelectionTransfer"),
-	); err != nil {
-		closeLinuxPortalSession(conn, sessionPath)
-		conn.RemoveSignal(signals)
-		_ = conn.Close()
-		return markLinuxPortalUnavailableLocked(fmt.Errorf("clipboard: failed to subscribe to portal clipboard transfers: %w", err))
-	}
-
-	linuxClipboardPortal.conn = conn
-	linuxClipboardPortal.sessionPath = sessionPath
-	linuxClipboardPortal.signals = signals
-	linuxClipboardPortal.initialized = true
-	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal backend active session=%s", diagnostic.PathKind(string(sessionPath))))
-	drainLinuxPortalClipboardSignalsLocked()
-	return nil
-}
-
-func markLinuxPortalUnavailableLocked(err error) error {
-	linuxClipboardPortal.unavailable = true
-	linuxClipboardPortal.unavailableE = err
-	util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("%s unavailable: %s", portalClipboardUnsupportedLogPrefix, err.Error()))
-	return err
+	connected = true
+	return linuxPortalClipboard{conn: conn, sessionPath: sessionPath, signals: signals, initialized: true}, nil
 }
 
 func verifyLinuxPortalClipboardVersion(conn *dbus.Conn) error {
@@ -306,7 +283,9 @@ func createLinuxPortalClipboardSession(conn *dbus.Conn) (dbus.ObjectPath, error)
 		"session_handle_token": dbus.MakeVariant(sessionToken),
 	}
 
-	responseCode, results, err := callLinuxPortalRequest(conn, handleToken, func() (dbus.ObjectPath, error) {
+	ctx, cancel := context.WithTimeout(conn.Context(), portalClipboardRequestTimeout)
+	defer cancel()
+	responseCode, results, err := callLinuxPortalRequest(ctx, conn, handleToken, func() (dbus.ObjectPath, error) {
 		var requestHandle dbus.ObjectPath
 		call := conn.Object(portalBusName, portalObjectPath).Call(
 			portalRemoteDesktopIFace+".CreateSession",
@@ -349,7 +328,8 @@ func startLinuxPortalClipboardSession(conn *dbus.Conn, sessionPath dbus.ObjectPa
 		"handle_token": dbus.MakeVariant(handleToken),
 	}
 
-	responseCode, results, err := callLinuxPortalRequest(conn, handleToken, func() (dbus.ObjectPath, error) {
+	// Start waits for a user decision; closing the connection cancels the request.
+	responseCode, results, err := callLinuxPortalRequest(conn.Context(), conn, handleToken, func() (dbus.ObjectPath, error) {
 		var requestHandle dbus.ObjectPath
 		call := conn.Object(portalBusName, portalObjectPath).Call(
 			portalRemoteDesktopIFace+".Start",
@@ -381,7 +361,7 @@ func startLinuxPortalClipboardSession(conn *dbus.Conn, sessionPath dbus.ObjectPa
 	return ok && clipboardEnabled, nil
 }
 
-func callLinuxPortalRequest(conn *dbus.Conn, handleToken string, invoke func() (dbus.ObjectPath, error)) (uint32, map[string]dbus.Variant, error) {
+func callLinuxPortalRequest(ctx context.Context, conn *dbus.Conn, handleToken string, invoke func() (dbus.ObjectPath, error)) (uint32, map[string]dbus.Variant, error) {
 	expectedHandle, err := linuxPortalExpectedRequestPath(conn, handleToken)
 	if err != nil {
 		return 0, nil, err
@@ -415,12 +395,12 @@ func callLinuxPortalRequest(conn *dbus.Conn, handleToken string, invoke func() (
 		))
 	}
 
-	timeout := time.NewTimer(portalClipboardRequestTimeout)
-	defer timeout.Stop()
-
 	for {
 		select {
-		case signal := <-signals:
+		case signal, open := <-signals:
+			if !open {
+				return 0, nil, dbus.ErrClosed
+			}
 			if signal == nil || signal.Name != portalRequestResponseSignal || len(signal.Body) != 2 {
 				continue
 			}
@@ -436,8 +416,8 @@ func callLinuxPortalRequest(conn *dbus.Conn, handleToken string, invoke func() (
 			}
 
 			return responseCode, results, nil
-		case <-timeout.C:
-			return 0, nil, errors.New("clipboard: timed out waiting for portal request response")
+		case <-ctx.Done():
+			return 0, nil, ctx.Err()
 		}
 	}
 }
@@ -479,7 +459,10 @@ func drainLinuxPortalClipboardSignalsLocked() bool {
 	changed := false
 	for {
 		select {
-		case signal := <-linuxClipboardPortal.signals:
+		case signal, open := <-linuxClipboardPortal.signals:
+			if !open {
+				return changed
+			}
 			if signal == nil {
 				continue
 			}
@@ -523,34 +506,15 @@ func handleLinuxPortalSelectionOwnerChangedLocked(signal *dbus.Signal) bool {
 			linuxClipboardPortal.latest = portalClipboardOffer{
 				contentType: contentType,
 				mimeTypes:   mimeTypes,
-				fingerprint: hashLinuxPortalSelectionPayload(contentType, mimeTypes, linuxClipboardPortal.writePayloads),
 			}
 			return false
 		}
 	}
-	// Clear ownership before fingerprinting, even when the new offer matches the previous one.
 	linuxClipboardPortal.ownsSelection = false
-
 	contentType := portalMimeTypesContentType(mimeTypes)
-	fingerprint := strings.Join(mimeTypes, "\x00")
-	if contentType == ClipboardTypeText {
-		if mimeType := choosePortalMimeType(mimeTypes, portalMimeTextUTF8, portalMimeTextPlain); mimeType != "" {
-			if data, err := readLinuxPortalSelectionLocked(mimeType); err == nil {
-				fingerprint = "text:" + hashLinuxClipboardBytes(data)
-			}
-		}
-	}
-
-	offer := portalClipboardOffer{
-		contentType: contentType,
-		mimeTypes:   mimeTypes,
-		fingerprint: fingerprint,
-	}
-	if offer.fingerprint == linuxClipboardPortal.latest.fingerprint {
-		return false
-	}
-
-	linuxClipboardPortal.latest = offer
+	// The owner change identifies the new offer. Successive images or file
+	// lists can advertise identical formats, and history deduplicates by content.
+	linuxClipboardPortal.latest = portalClipboardOffer{contentType: contentType, mimeTypes: mimeTypes}
 	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf(
 		"clipboard: Linux portal owner changed type=%s mimes=%s",
 		contentType,
@@ -642,7 +606,6 @@ func setLinuxPortalSelectionLocked(contentType Type, mimeTypes []string, mimePay
 	linuxClipboardPortal.latest = portalClipboardOffer{
 		contentType: contentType,
 		mimeTypes:   append([]string(nil), mimeTypes...),
-		fingerprint: hashLinuxPortalSelectionPayload(contentType, mimeTypes, payloads),
 	}
 	linuxClipboardPortal.ownsSelection = true
 	return nil
@@ -745,17 +708,4 @@ func portalVariantStringSlice(value dbus.Variant) []string {
 
 func nextLinuxPortalToken(prefix string) string {
 	return fmt.Sprintf("wox_%s_%d", prefix, atomic.AddUint64(&linuxPortalCounter, 1))
-}
-
-// hashLinuxPortalSelectionPayload fingerprints the owned selection across type, MIME order, and bytes.
-func hashLinuxPortalSelectionPayload(contentType Type, mimeTypes []string, payloads map[string][]byte) string {
-	hash := sha256.New()
-	_, _ = hash.Write([]byte(contentType))
-	for _, mimeType := range mimeTypes {
-		_, _ = hash.Write([]byte{0})
-		_, _ = hash.Write([]byte(mimeType))
-		_, _ = hash.Write([]byte{0})
-		_, _ = hash.Write(payloads[mimeType])
-	}
-	return hex.EncodeToString(hash.Sum(nil))
 }

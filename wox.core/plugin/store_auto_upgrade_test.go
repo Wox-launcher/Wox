@@ -109,7 +109,7 @@ func TestAutoUpgradeSkipsPermissionExpansionWithoutPrompting(t *testing.T) {
 	require.Equal(t, "1.0.0", old.Metadata.Version)
 }
 
-func TestAutoUpgradeSkipsDisabledDevSystemAndUpToDatePlugins(t *testing.T) {
+func TestAutoUpgradeSkipsDisabledSystemAndUpToDatePlugins(t *testing.T) {
 	initPluginManagerLoadTest(t)
 	previousManager := GetPluginManager()
 	managerInstance = newManager()
@@ -118,11 +118,6 @@ func TestAutoUpgradeSkipsDisabledDevSystemAndUpToDatePlugins(t *testing.T) {
 	disabled := sandboxedInstance("wasm-disabled", nil)
 	disabled.Metadata.Version = "1.0.0"
 	disabled.Setting = &setting.PluginSetting{Disabled: setting.NewPluginSettingValue(setting.NewPluginSettingStore(database.GetDB(), disabled.Metadata.Id), "disabled", true)}
-
-	dev := sandboxedInstance("wasm-dev", nil)
-	dev.Metadata.Version = "1.0.0"
-	dev.IsDevPlugin = true
-	dev.Setting = &setting.PluginSetting{Disabled: setting.NewPluginSettingValue(setting.NewPluginSettingStore(database.GetDB(), dev.Metadata.Id), "disabled", false)}
 
 	sys := sandboxedInstance("wasm-sys", nil)
 	sys.Metadata.Version = "1.0.0"
@@ -133,12 +128,12 @@ func TestAutoUpgradeSkipsDisabledDevSystemAndUpToDatePlugins(t *testing.T) {
 	upToDate.Metadata.Version = "2.0.0"
 	upToDate.Setting = &setting.PluginSetting{Disabled: setting.NewPluginSettingValue(setting.NewPluginSettingStore(database.GetDB(), upToDate.Metadata.Id), "disabled", false)}
 
-	for _, inst := range []*Instance{disabled, dev, sys, upToDate} {
+	for _, inst := range []*Instance{disabled, sys, upToDate} {
 		require.True(t, managerInstance.lifecycle.appendPluginInstance(inst))
 	}
 
 	store := &Store{}
-	for _, id := range []string{"wasm-missing", disabled.Metadata.Id, dev.Metadata.Id, sys.Metadata.Id, upToDate.Metadata.Id} {
+	for _, id := range []string{"wasm-missing", disabled.Metadata.Id, sys.Metadata.Id, upToDate.Metadata.Id} {
 		err := store.AutoUpgrade(t.Context(), StorePluginManifest{
 			Id:            id,
 			Name:          id,

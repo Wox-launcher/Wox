@@ -42,7 +42,7 @@ func TestKDEClipboardDoesNotRequestRemoteDesktopAccess(t *testing.T) {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
 	require.False(t, linuxClipboardPortal.initialized)
-	require.False(t, linuxClipboardPortal.unavailable, "KDE must not attempt RemoteDesktop even when data-control is unavailable")
+	require.NoError(t, linuxClipboardPortal.openErr, "KDE must not attempt RemoteDesktop even when data-control is unavailable")
 }
 
 // TestKDEClipboardLiveRoundTrip verifies background publication, format decoding, and source replacement on real KWin.

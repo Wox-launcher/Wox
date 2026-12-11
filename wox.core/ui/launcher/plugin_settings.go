@@ -48,7 +48,6 @@ type pluginSettingsPlugin struct {
 	AuthorizedDirectories  []string                    `json:"AuthorizedDirectories,omitempty"`
 	Glances                []pluginGlance              `json:"Glances"`
 	IsSystem               bool                        `json:"IsSystem"`
-	IsDev                  bool                        `json:"IsDev"`
 	IsInstalled            bool                        `json:"IsInstalled"`
 	IsDisable              bool                        `json:"IsDisable"`
 	IsUpgradable           bool                        `json:"IsUpgradable"`

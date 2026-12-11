@@ -355,7 +355,7 @@ func (s *Store) GetStorePluginManifestById(ctx context.Context, id string) (Stor
 // QueueInstalledPluginsForSync seeds current store-installed plugins into the oplog.
 func (s *Store) QueueInstalledPluginsForSync(ctx context.Context) {
 	for _, instance := range GetPluginManager().GetPluginInstances() {
-		if instance.IsSystemPlugin || instance.IsDevPlugin || s.isCloudSyncDisabled(ctx, instance.Metadata.Id) {
+		if instance.IsSystemPlugin || s.isCloudSyncDisabled(ctx, instance.Metadata.Id) {
 			continue
 		}
 		manifest, ok := s.findSyncableStoreManifest(ctx, instance.Metadata.Id)
@@ -622,7 +622,7 @@ func (s *Store) AutoUpgrade(ctx context.Context, manifest StorePluginManifest) e
 	defer s.installMu.Unlock()
 
 	installedPlugin := GetPluginManager().GetPluginInstanceById(manifest.Id)
-	if installedPlugin == nil || installedPlugin.IsSystemPlugin || installedPlugin.IsDevPlugin || pluginInstanceDisabled(installedPlugin) {
+	if installedPlugin == nil || installedPlugin.IsSystemPlugin || pluginInstanceDisabled(installedPlugin) {
 		return ErrAutoUpgradeSkipped
 	}
 	if !installedPlugin.IsSandboxed() {
@@ -793,7 +793,7 @@ func (s *Store) uninstallWithProgress(ctx context.Context, plugin *Instance, ski
 			return err
 		}
 	}
-	if syncInstall && !plugin.IsSystemPlugin && !plugin.IsDevPlugin {
+	if syncInstall && !plugin.IsSystemPlugin {
 		s.logInstalledPluginDelete(ctx, plugin.Metadata.Id)
 	}
 	return nil
@@ -839,71 +839,55 @@ func (s *Store) uninstallLocked(ctx context.Context, plugin *Instance, skipClean
 
 	reportProgress("plugin_uninstall_progress_preparing")
 
-	if plugin.IsDevPlugin {
+	if strings.EqualFold(plugin.Metadata.Runtime, string(PLUGIN_RUNTIME_SCRIPT)) {
 		reportProgress("plugin_uninstall_progress_removing")
-		var wpmPlugin *Instance
-		for _, instance := range GetPluginManager().GetPluginInstances() {
-			if instance.Metadata.Id == "e2c5f005-6c73-43c8-bc53-ab04def265b2" {
-				wpmPlugin = instance
-				break
+		// script plugin: delete the actual script file under user scripts directory
+		scriptPath := path.Join(util.GetLocation().GetUserScriptPluginsDirectory(), plugin.Metadata.Entry)
+		if util.IsFileExists(scriptPath) {
+			if removeErr := trash.MoveToTrash(scriptPath); removeErr != nil {
+				logger.Error(ctx, fmt.Sprintf("failed to remove script file %s: %s", diagnostic.PathKind(scriptPath), diagnostic.ErrorKind(removeErr)))
+				return removeErr
 			}
 		}
-		if wpmPlugin != nil {
-			query, _ := newQueryInputWithPlugins("wpm dev.remove "+plugin.DevPluginDirectory, GetPluginManager().GetPluginInstances())
-			wpmPlugin.Plugin.Query(ctx, query)
+	} else if IsSingleFilePlugin(plugin.Metadata) {
+		reportProgress("plugin_uninstall_progress_unloading")
+		if removeErr := s.uninstallSingleFilePlugin(ctx, plugin); removeErr != nil {
+			return removeErr
 		}
+		pluginAlreadyUnloaded = true
 	} else {
-		// uninstall for non-dev plugins
-		if strings.EqualFold(plugin.Metadata.Runtime, string(PLUGIN_RUNTIME_SCRIPT)) {
-			reportProgress("plugin_uninstall_progress_removing")
-			// script plugin: delete the actual script file under user scripts directory
-			scriptPath := path.Join(util.GetLocation().GetUserScriptPluginsDirectory(), plugin.Metadata.Entry)
-			if util.IsFileExists(scriptPath) {
-				if removeErr := trash.MoveToTrash(scriptPath); removeErr != nil {
-					logger.Error(ctx, fmt.Sprintf("failed to remove script file %s: %s", diagnostic.PathKind(scriptPath), diagnostic.ErrorKind(removeErr)))
-					return removeErr
-				}
-			}
-		} else if IsSingleFilePlugin(plugin.Metadata) {
-			reportProgress("plugin_uninstall_progress_unloading")
-			if removeErr := s.uninstallSingleFilePlugin(ctx, plugin); removeErr != nil {
-				return removeErr
-			}
-			pluginAlreadyUnloaded = true
-		} else {
-			reportProgress("plugin_uninstall_progress_unloading")
-			// Bug fix: native plugins can keep DLL/.node handles open until their unload callbacks run.
-			// Release the runtime first so Windows can move the plugin directory to trash successfully.
-			GetPluginManager().UnloadPlugin(ctx, plugin)
-			pluginAlreadyUnloaded = true
+		reportProgress("plugin_uninstall_progress_unloading")
+		// Bug fix: native plugins can keep DLL/.node handles open until their unload callbacks run.
+		// Release the runtime first so Windows can move the plugin directory to trash successfully.
+		GetPluginManager().UnloadPlugin(ctx, plugin)
+		pluginAlreadyUnloaded = true
 
-			reportProgress("plugin_uninstall_progress_removing")
-			removeErr := trash.MoveToTrash(plugin.PluginDirectory)
-			if removeErr != nil {
-				runtime := ConvertToRuntime(plugin.Metadata.Runtime)
-				// Bug fix: the shared runtime process may keep native files mapped even after the plugin
-				// unload callback runs. Retry deletion while the host is stopped, then always start it back.
-				reportProgress("plugin_uninstall_progress_stopping_host")
-				plugin.Host.Stop(ctx)
-				reportProgress("plugin_uninstall_progress_retrying_removal")
-				removeErr = moveToTrashWithRetry(ctx, plugin.PluginDirectory)
-				if plugin.process == nil {
-					restartErr := GetPluginManager().RestartHostForRuntime(ctx, runtime, []string{plugin.Metadata.Id}, progressCallback)
-					if restartErr != nil {
-						logger.Error(ctx, fmt.Sprintf("host restart during plugin uninstall failed: %s", diagnostic.ErrorKind(restartErr)))
-					}
+		reportProgress("plugin_uninstall_progress_removing")
+		removeErr := trash.MoveToTrash(plugin.PluginDirectory)
+		if removeErr != nil {
+			runtime := ConvertToRuntime(plugin.Metadata.Runtime)
+			// Bug fix: the shared runtime process may keep native files mapped even after the plugin
+			// unload callback runs. Retry deletion while the host is stopped, then always start it back.
+			reportProgress("plugin_uninstall_progress_stopping_host")
+			plugin.Host.Stop(ctx)
+			reportProgress("plugin_uninstall_progress_retrying_removal")
+			removeErr = moveToTrashWithRetry(ctx, plugin.PluginDirectory)
+			if plugin.process == nil {
+				restartErr := GetPluginManager().RestartHostForRuntime(ctx, runtime, []string{plugin.Metadata.Id}, progressCallback)
+				if restartErr != nil {
+					logger.Error(ctx, fmt.Sprintf("host restart during plugin uninstall failed: %s", diagnostic.ErrorKind(restartErr)))
 				}
 			}
-			if removeErr != nil {
-				logger.Error(ctx, fmt.Sprintf("failed to remove plugin directory %s: %s", diagnostic.PathKind(plugin.PluginDirectory), diagnostic.ErrorKind(removeErr)))
-				// If deletion still fails, reload the plugin so the current session does not stay half-uninstalled.
-				reportProgress("plugin_uninstall_progress_restoring_plugin", plugin.Metadata.GetName(ctx))
-				if restoreErr := GetPluginManager().LoadPlugin(ctx, plugin.PluginDirectory); restoreErr != nil {
-					logger.Error(ctx, fmt.Sprintf("plugin uninstall rollback failed: %s", diagnostic.ErrorKind(restoreErr)))
-				}
-				reloadSettingPlugins(ctx)
-				return removeErr
+		}
+		if removeErr != nil {
+			logger.Error(ctx, fmt.Sprintf("failed to remove plugin directory %s: %s", diagnostic.PathKind(plugin.PluginDirectory), diagnostic.ErrorKind(removeErr)))
+			// If deletion still fails, reload the plugin so the current session does not stay half-uninstalled.
+			reportProgress("plugin_uninstall_progress_restoring_plugin", plugin.Metadata.GetName(ctx))
+			if restoreErr := GetPluginManager().LoadPlugin(ctx, plugin.PluginDirectory); restoreErr != nil {
+				logger.Error(ctx, fmt.Sprintf("plugin uninstall rollback failed: %s", diagnostic.ErrorKind(restoreErr)))
 			}
+			reloadSettingPlugins(ctx)
+			return removeErr
 		}
 	}
 

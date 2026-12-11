@@ -20,12 +20,12 @@ func (w *Window) WriteClipboardText(text string) error {
 
 // WriteClipboardImageFile prepares formats outside the UI dispatcher.
 func (w *Window) WriteClipboardImageFile(path string) error {
-	return w.writeClipboardImage(func() (*clipboard.PreparedImage, error) { return clipboard.PrepareImageFile(path) })
+	return w.writeClipboardImage(func() (*clipboard.PreparedImage, error) { return clipboard.PrepareImageFile(path) }, false)
 }
 
 // WriteClipboardPNGFile publishes a PNG produced by a worker without rasterizing it again.
 func (w *Window) WriteClipboardPNGFile(path string) error {
-	return w.writeClipboardImage(func() (*clipboard.PreparedImage, error) { return clipboard.PrepareEncodedPNGFile(path) })
+	return w.writeClipboardImage(func() (*clipboard.PreparedImage, error) { return clipboard.PrepareEncodedPNGFile(path) }, true)
 }
 
 func (w *Window) WriteClipboardImage(source image.Image) error {
@@ -34,11 +34,11 @@ func (w *Window) WriteClipboardImage(source image.Image) error {
 
 // WriteClipboardImageWithPNG lets the clipboard package reuse the caller's encoded image.
 func (w *Window) WriteClipboardImageWithPNG(source image.Image, encodedPNG []byte) error {
-	return w.writeClipboardImage(func() (*clipboard.PreparedImage, error) { return clipboard.PrepareImage(source, encodedPNG) })
+	return w.writeClipboardImage(func() (*clipboard.PreparedImage, error) { return clipboard.PrepareImage(source, encodedPNG) }, false)
 }
 
 // writeClipboardImage holds prepared formats through synchronous dispatch and interrupted window teardown.
-func (w *Window) writeClipboardImage(prepare func() (*clipboard.PreparedImage, error)) error {
+func (w *Window) writeClipboardImage(prepare func() (*clipboard.PreparedImage, error), tryWorker bool) error {
 	if w == nil || w.native == nil {
 		return errors.New("window is not initialized")
 	}
@@ -49,7 +49,13 @@ func (w *Window) writeClipboardImage(prepare func() (*clipboard.PreparedImage, e
 	}
 	defer prepared.Close()
 	preparedAt := time.Now()
-	err = w.native.writeClipboardImage(prepared)
+	handled := false
+	if tryWorker {
+		handled, err = prepared.PublishOnWorker()
+	}
+	if !handled && err == nil {
+		err = w.native.writeClipboardImage(prepared)
+	}
 	size := prepared.Size()
 	util.GetLogger().Debug(context.Background(), fmt.Sprintf(
 		"clipboard_image prepareMs=%d commitMs=%d size=%dx%d success=%t",

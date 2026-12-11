@@ -111,10 +111,6 @@ type Metadata struct {
 	// It is populated during metadata initialization and not read from plugin.json.
 	Directory string `json:"-"`
 
-	//for dev plugin
-	IsDev              bool   `json:"-"` // plugins loaded from `local plugin directories` which defined in wpm settings
-	DevPluginDirectory string `json:"-"` // absolute path to dev plugin directory defined in wpm settings, only available when IsDev is true
-
 	// cache for translations
 	translateCache     *util.HashMap[string, metadataTranslation] `json:"-"`
 	translateCacheOnce sync.Once                                  `json:"-"`

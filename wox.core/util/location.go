@@ -57,6 +57,7 @@ type Location struct {
 const portableUserDataDirectoryName = "wox-user"
 
 const appLockFileName = "wox.lock"
+const appControlTokenFileName = "wox.control.token"
 
 // currentExecutablePath is replaced by tests that need a fake binary location.
 var currentExecutablePath = os.Executable
@@ -87,6 +88,15 @@ func ResolveAppLockPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(woxDataDirectory, appLockFileName), nil
+}
+
+// ResolveAppControlTokenPath returns the control token file path without initializing Location or creating directories.
+func ResolveAppControlTokenPath() (string, error) {
+	woxDataDirectory, err := ResolveWoxDataDirectory()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(woxDataDirectory, appControlTokenFileName), nil
 }
 
 func (l *Location) Init() error {
@@ -471,6 +481,10 @@ func (l *Location) GetLegacyScreenshotDirectory() string {
 
 func (l *Location) GetAppLockPath() string {
 	return filepath.Join(l.GetWoxDataDirectory(), appLockFileName)
+}
+
+func (l *Location) GetAppControlTokenPath() string {
+	return filepath.Join(l.GetWoxDataDirectory(), appControlTokenFileName)
 }
 
 func (l *Location) UpdateUserDataDirectory(newDirectory string) {

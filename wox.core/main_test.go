@@ -131,3 +131,40 @@ func TestPrepareStartupSessionSupervisedVsUnsupervised(t *testing.T) {
 		}
 	})
 }
+
+func TestGenerateControlToken(t *testing.T) {
+	first, err := generateControlToken()
+	if err != nil {
+		t.Fatalf("generateControlToken: %v", err)
+	}
+	second, err := generateControlToken()
+	if err != nil {
+		t.Fatalf("generateControlToken second: %v", err)
+	}
+	if len(first) != 64 || len(second) != 64 {
+		t.Fatalf("expected 64-char hex tokens, got %d and %d", len(first), len(second))
+	}
+	if first == second {
+		t.Fatal("expected distinct tokens")
+	}
+}
+
+func TestInstallLocalPluginPackageRejectsInvalidPath(t *testing.T) {
+	dir := t.TempDir()
+	txtFile := filepath.Join(dir, "not-a-plugin.txt")
+	writeMainTestFile(t, txtFile, "hello")
+	themeFile := filepath.Join(dir, "theme.wox-theme")
+	writeMainTestFile(t, themeFile, "{}")
+
+	for _, candidate := range []string{
+		"",
+		txtFile,
+		themeFile,
+		filepath.Join(dir, "missing.wox"),
+		dir,
+	} {
+		if _, err := installLocalPluginPackage(context.Background(), candidate); err == nil {
+			t.Fatalf("expected error for candidate %q, got nil", candidate)
+		}
+	}
+}

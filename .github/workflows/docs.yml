@@ -11,6 +11,10 @@ on:
       - README.md
       - store-plugin.json
       - store-theme.json
+  workflow_run:
+    workflows: ["Release"]
+    types:
+      - completed
   workflow_dispatch:
 
 permissions:
@@ -24,6 +28,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       # Keep GitHub-owned JavaScript actions on Node 24-compatible majors; this changes the action runtime, not the docs Node version.

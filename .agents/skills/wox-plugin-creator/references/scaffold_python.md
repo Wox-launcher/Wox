@@ -14,8 +14,11 @@ Then follow the template README, update `plugin.json` fields (ID, Name, Descript
 
 For an Action Panel integration, publish typed payloads in `query` or register a consumer in `init`. [SDK example](sdk_python.md#cross-plugin-result-actions)
 
-Build and publish:
+Build, install locally, and publish:
 
 ```bash
-make publish
+make package
+python3 scripts/install_wox_plugin.py ./my-plugin.wox
+# Or package a staged dist/ directory and install in one step (cross-platform):
+python3 scripts/install_wox_plugin.py --dir ./dist --output ./my-plugin.wox
 ```

@@ -93,14 +93,14 @@ func nodePluginSource(title string) string {
 // }
 
 class SmokePlugin {
-  async init(ctx, params) {
-    this.api = params.API
+  async init() {
+    this.title = "` + title + `"
   }
 
   async query(ctx, query) {
     return {
       Results: [{
-        Title: "` + title + `",
+        Title: this.title,
         Icon: { ImageType: "emoji", ImageData: "🧪" },
         Actions: []
       }]

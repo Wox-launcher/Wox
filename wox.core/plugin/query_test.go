@@ -71,16 +71,16 @@ func getFakePluginInstances() []*Instance {
 						Description: common.I18nString("Uninstall Wox plugins"),
 					},
 					{
-						Command:     "dev.list",
-						Description: common.I18nString("List dev plugins"),
+						Command:     "cache.list",
+						Description: common.I18nString("List cache entries"),
 					},
 					{
-						Command:     "dev.remove",
-						Description: common.I18nString("Remove dev plugin"),
+						Command:     "cache.remove",
+						Description: common.I18nString("Remove cache entry"),
 					},
 					{
-						Command:     "dev.reload",
-						Description: common.I18nString("Reload dev plugin"),
+						Command:     "cache.reload",
+						Description: common.I18nString("Reload cache"),
 					},
 				},
 			},
@@ -193,7 +193,7 @@ func Test_BuildQueryCompletionHint_NoHintForNonPrefixHistory(t *testing.T) {
 }
 
 func Test_BuildQueryCompletionHint_NoCommandHintForAmbiguousCommandPrefix(t *testing.T) {
-	q, pluginInstance := newQueryInputWithPlugins("wpm d", getFakePluginInstances())
+	q, pluginInstance := newQueryInputWithPlugins("wpm c", getFakePluginInstances())
 
 	hint := BuildQueryCompletionHint(q, pluginInstance, nil)
 
@@ -201,12 +201,12 @@ func Test_BuildQueryCompletionHint_NoCommandHintForAmbiguousCommandPrefix(t *tes
 }
 
 func Test_BuildQueryCompletionHint_CommandHintWhenPrefixBecomesUnique(t *testing.T) {
-	q, pluginInstance := newQueryInputWithPlugins("wpm dev.rel", getFakePluginInstances())
+	q, pluginInstance := newQueryInputWithPlugins("wpm cache.rel", getFakePluginInstances())
 
 	hint := BuildQueryCompletionHint(q, pluginInstance, nil)
 
 	assert.NotNil(t, hint)
-	assert.Equal(t, "wpm dev.reload ", hint.CompletionText)
+	assert.Equal(t, "wpm cache.reload ", hint.CompletionText)
 	assert.Equal(t, "oad ", hint.Suffix)
 	assert.Equal(t, QueryCompletionSourceCommand, hint.Source)
 }

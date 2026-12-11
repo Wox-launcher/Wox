@@ -58,7 +58,7 @@ func (l *pluginLifecycle) registerOfflinePlugin(ctx context.Context, host Host, 
 	if err != nil {
 		return err
 	}
-	instance := &Instance{Metadata: metadata, Host: host, PluginDirectory: metadata.Directory, Setting: settings, IsDevPlugin: metadata.IsDev, DevPluginDirectory: metadata.DevPluginDirectory}
+	instance := &Instance{Metadata: metadata, Host: host, PluginDirectory: metadata.Directory, Setting: settings}
 	instance.API = NewAPI(instance)
 	instance.beginInitCycle()
 	instance.finishInit(false, nil)
