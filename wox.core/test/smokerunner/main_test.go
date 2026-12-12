@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"wox/cloudsync"
 	"wox/setting"
+	"wox/test/smokefixture"
 	"wox/test/smokeperf"
 	"wox/test/smokereport"
 )
@@ -54,10 +56,10 @@ func TestCoreSmokeSuiteCompilesEachPackageOnce(t *testing.T) {
 	}
 }
 
-// TestSeedSmokeMainHotkey keeps smoke registration separate from a running user's default hotkey.
-func TestSeedSmokeMainHotkey(t *testing.T) {
+// TestSeedSmokeSettings checks fixture defaults and preserves settings changed by earlier cases.
+func TestSeedSmokeSettings(t *testing.T) {
 	directory := t.TempDir()
-	if err := seedSmokeMainHotkey(directory); err != nil {
+	if err := seedSmokeSettings(directory); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite3", filepath.Join(directory, "wox.db"))
@@ -78,11 +80,21 @@ func TestSeedSmokeMainHotkey(t *testing.T) {
 	if _, err := db.Exec("UPDATE wox_settings SET value = ? WHERE key = ?", "f12", "MainHotkey@"+runtime.GOOS); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedSmokeMainHotkey(directory); err != nil {
+	key := cloudsync.PluginBackgroundSettingPrefix + smokefixture.SlowNodePluginID
+	if err := db.QueryRow("SELECT value FROM wox_settings WHERE key = ?", key).Scan(&value); err != nil || value != "true" {
+		t.Fatalf("slow plugin background permission = %q, err=%v", value, err)
+	}
+	if _, err := db.Exec("UPDATE wox_settings SET value = 'false' WHERE key = ?", key); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedSmokeSettings(directory); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRow("SELECT value FROM wox_settings WHERE key = ?", "MainHotkey@"+runtime.GOOS).Scan(&value); err != nil || value != "f12" {
 		t.Fatalf("existing main hotkey = %q, err=%v", value, err)
+	}
+	if err := db.QueryRow("SELECT value FROM wox_settings WHERE key = ?", key).Scan(&value); err != nil || value != "false" {
+		t.Fatalf("saved background permission = %q, err=%v", value, err)
 	}
 }
 

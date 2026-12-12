@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"wox/cloudsync"
 	"wox/setting"
 	"wox/test/automationdriver"
 	"wox/test/smokefixture"
@@ -130,7 +131,7 @@ func run(caseSelector, suite string) (int, error) {
 	}
 	woxDataDirectory := filepath.Join(suiteDirectory, "wox-data")
 	userDataDirectory := filepath.Join(woxDataDirectory, "user-data")
-	if err := seedSmokeMainHotkey(userDataDirectory); err != nil {
+	if err := seedSmokeSettings(userDataDirectory); err != nil {
 		retainSuiteDirectory = true
 		return 1, err
 	}
@@ -524,8 +525,8 @@ func waitForPrivacyCleanup(ctx context.Context, root string) error {
 	}
 }
 
-// seedSmokeMainHotkey avoids competing with a user's running Wox for its default shortcut.
-func seedSmokeMainHotkey(userDataDirectory string) error {
+// seedSmokeSettings prepares the isolated suite database before Wox reads any settings.
+func seedSmokeSettings(userDataDirectory string) error {
 	if err := os.MkdirAll(userDataDirectory, 0o755); err != nil {
 		return fmt.Errorf("create smoke user data directory: %w", err)
 	}
@@ -537,6 +538,7 @@ func seedSmokeMainHotkey(userDataDirectory string) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS wox_settings (key TEXT PRIMARY KEY, value TEXT)`); err != nil {
 		return fmt.Errorf("create smoke settings table: %w", err)
 	}
+	// Avoid competing with a user's running Wox for its default shortcut.
 	if _, err := db.Exec(`INSERT OR IGNORE INTO wox_settings(key, value) VALUES (?, ?)`, "MainHotkey@"+runtime.GOOS, smokeMainHotkey); err != nil {
 		return fmt.Errorf("seed smoke main hotkey: %w", err)
 	}
@@ -544,6 +546,11 @@ func seedSmokeMainHotkey(userDataDirectory string) error {
 	// install; retain the fresh-install Action Panel default used by smoke cases.
 	if _, err := db.Exec(`INSERT OR IGNORE INTO wox_settings(key, value) VALUES (?, ?)`, "ActionPanelHotkey@"+runtime.GOOS, setting.DefaultActionPanelHotkey()); err != nil {
 		return fmt.Errorf("seed smoke action panel hotkey: %w", err)
+	}
+	// Without background permission Wox filters out "*" and only the explicit
+	// phase2slow query reaches the plugin, so the isolation case has no slow query.
+	if _, err := db.Exec(`INSERT OR IGNORE INTO wox_settings(key, value) VALUES (?, ?)`, cloudsync.PluginBackgroundSettingPrefix+smokefixture.SlowNodePluginID, "true"); err != nil {
+		return fmt.Errorf("seed slow plugin background permission: %w", err)
 	}
 	return nil
 }

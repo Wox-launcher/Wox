@@ -10,6 +10,7 @@ import (
 
 	"wox/test/automationdriver"
 	"wox/test/smoke"
+	"wox/test/smokefixture"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -72,7 +73,7 @@ func Test005LauncherQueryIsolation(t *testing.T) {
 }
 
 const slowNodePluginSource = `// {
-//   "Id": "com.wox.smoke.singlefile.slow",
+//   "Id": "` + smokefixture.SlowNodePluginID + `",
 //   "Name": "Single-file Slow Node Smoke",
 //   "Version": "1.0.0",
 //   "MinWoxVersion": "2.4.2",
