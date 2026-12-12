@@ -294,6 +294,8 @@ type resultAction struct {
 }
 
 type formDefinition struct {
+	// Dynamic row fields keep their indices while an asynchronous catalog changes visibility.
+	hidden        bool
 	Type          string              `json:"Type"`
 	Value         formDefinitionValue `json:"Value"`
 	SearchAliases []string            `json:"SearchAliases"`
@@ -365,6 +367,8 @@ type formVariableOption struct {
 }
 
 type formTableColumn struct {
+	// Transient fields are local to the editor, such as connection test inputs.
+	Transient     bool            `json:"-"`
 	Extensions    []string        `json:"Extensions"`
 	HotkeyScope   string          `json:"Scope"`
 	Key           string          `json:"Key"`

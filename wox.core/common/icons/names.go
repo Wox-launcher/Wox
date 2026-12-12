@@ -295,6 +295,8 @@ const (
 	ControlArrowLeft           = "control.arrow-left"
 	ControlArrowRight          = "control.arrow-right"
 	ControlArrowDown           = "control.arrow-down"
+	ControlBrain               = "control.brain"
+	ControlImage               = "control.image"
 	ControlModelTraining       = "control.model-training"
 	ControlMoreHorizontal      = "control.more-horizontal"
 	ControlToolbarToggle       = "control.toolbar-toggle"

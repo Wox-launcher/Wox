@@ -1604,6 +1604,7 @@ func (m *Manager) PostSettingUpdate(ctx context.Context, key string, value strin
 			updater.CheckForUpdatesWithCallback(ctx, nil)
 		})
 	case "AIProviders":
+		ai.SetModelProviders(setting.GetSettingManager().GetWoxSetting(ctx).AIProviders.Get())
 		plugin.GetPluginManager().GetUI().ReloadChatResources(ctx, "models")
 		if chater := plugin.GetPluginManager().GetAIChatPluginChater(ctx); chater != nil {
 			chater.EnsureDefaultModelValid(ctx)

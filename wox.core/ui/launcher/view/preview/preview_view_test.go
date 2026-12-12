@@ -351,10 +351,10 @@ func TestChatModelSelectorUsesFlutterIconsAndHoverSurface(t *testing.T) {
 	}
 	input := ChatInput(ChatInputProps{Width: 400, Height: ChatComposerHeight(0), Key: "test", Model: "deepseek-v4-pro", ModelWidth: 160, Theme: theme}).(woxwidget.Container)
 	card := input.Child.(woxwidget.Container)
-	toolbar := card.Child.(woxwidget.Flex).Children[2].(woxwidget.Stack)
-	modelAlign := toolbar.Children[0].Child.(woxwidget.Align)
-	if toolbar.Children[0].Top != 0 || modelAlign.Height != 42 || modelAlign.Vertical != 0.5 {
-		t.Fatalf("model toolbar alignment = top %.0f height %.0f vertical %.1f; want native vertical centering", toolbar.Children[0].Top, modelAlign.Height, modelAlign.Vertical)
+	toolbar := card.Child.(woxwidget.Flex).Children[2].(woxwidget.Container)
+	aligned := toolbar.Child.(woxwidget.Align)
+	if toolbar.Height != 42 || aligned.Vertical != 0.5 || aligned.Child.(woxwidget.Flex).CrossAxisAlignment != woxwidget.CrossAxisCenter {
+		t.Fatal("model toolbar must use native vertical centering")
 	}
 }
 
@@ -369,17 +369,13 @@ func TestChatComposerAttachButtonSitsBeforeModel(t *testing.T) {
 		AttachLabel: "Attach file", OnAttach: func() { tapped = true }, Theme: theme,
 	}).(woxwidget.Container)
 	card := input.Child.(woxwidget.Container)
-	toolbar := card.Child.(woxwidget.Flex).Children[2].(woxwidget.Stack)
-	leading := toolbar.Children[0].Child.(woxwidget.Align)
-	if leading.Width != 184 || leading.Height != 42 || leading.Vertical != 0.5 {
-		t.Fatalf("attach+model leading = width %.0f height %.0f vertical %.1f", leading.Width, leading.Height, leading.Vertical)
-	}
-	row := leading.Child.(woxwidget.Flex)
-	if row.Axis != woxwidget.Horizontal || row.Gap != 4 || len(row.Children) != 2 {
+	toolbar := card.Child.(woxwidget.Flex).Children[2].(woxwidget.Container)
+	row := toolbar.Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if row.Axis != woxwidget.Horizontal || row.Gap != 4 || row.Children[1].(woxwidget.Stateful).Key != "chat-models-test" {
 		t.Fatalf("attach+model row = %+v", row)
 	}
 	plus := row.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
-	if plus.ID != "chat-attach-test" || plus.Label != "Attach file" || plus.OnTap == nil || plus.Width != 20 || plus.Height != 20 || plus.Radius != 4 {
+	if plus.ID != "chat-attach-test" || plus.Label != "Attach file" || plus.OnTap == nil || plus.Width != 24 || plus.Height != 24 || plus.Radius != 4 {
 		t.Fatalf("attach button = %+v", plus)
 	}
 	plus.OnTap()

@@ -12,7 +12,7 @@ type installedLoopTestProvider struct{ calls int }
 
 func (p *installedLoopTestProvider) GetIcon() common.WoxImage                       { return common.WoxImage{} }
 func (p *installedLoopTestProvider) GetDefaultHost() string                         { return "" }
-func (p *installedLoopTestProvider) Models(context.Context) ([]common.Model, error) { return nil, nil }
+func (p *installedLoopTestProvider) Models(context.Context) ([]ai.ModelInfo, error) { return nil, nil }
 func (p *installedLoopTestProvider) Ping(context.Context) error                     { return nil }
 
 // ChatStream emulates an agent that has already executed a tool through the supplied Wox executor.

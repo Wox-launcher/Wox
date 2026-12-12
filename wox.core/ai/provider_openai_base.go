@@ -12,11 +12,13 @@ import (
 	"unicode"
 	"wox/common"
 	"wox/common/jsonschema"
+	"wox/i18n"
 	"wox/setting"
 	"wox/util"
 )
 
 type OpenAIBaseProviderOptions struct {
+	ModelReasoning       func(openAIModelObject) ([]string, string)
 	Headers              map[string]string
 	ModelsQueryParams    map[string]string
 	ChatRequestExtraBody func(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions) map[string]any
@@ -129,6 +131,9 @@ func (o *OpenAIBaseProvider) buildChatRequestBody(ctx context.Context, model com
 	for k, v := range o.getChatRequestExtraBody(ctx, model, conversations, options) {
 		body[k] = v
 	}
+	if err := mergeChatParameters(ctx, body, options.ExtraBody); err != nil {
+		return nil, err
+	}
 	return body, nil
 }
 
@@ -140,20 +145,79 @@ func (o *OpenAIBaseProvider) getChatRequestExtraBody(ctx context.Context, model 
 	return o.options.ChatRequestExtraBody(ctx, model, conversations, options)
 }
 
+// ValidateChatParameters checks the same provider-owned fields as the outgoing request.
+// Creating an adapter with just its name needs no credentials or network access.
+func ValidateChatParameters(ctx context.Context, model common.Model, options common.ChatOptions) error {
+	if strings.TrimSpace(options.ExtraBody) == "" || model.Provider.IsInstalledCLI() {
+		return nil
+	}
+	provider, err := NewProvider(ctx, liveModels.Load().modelConfiguration(model))
+	if err != nil {
+		return err
+	}
+	if p, ok := provider.(*OpenAIProvider); ok && openAIFormat(p.connectContext, model.Name) == common.AIProtocolResponses {
+		_, err := p.buildResponsesBody(ctx, model, nil, options)
+		return err
+	}
+	var fields map[string]any
+	if p, ok := provider.(interface {
+		getChatRequestExtraBody(context.Context, common.Model, []common.Conversation, common.ChatOptions) map[string]any
+	}); ok {
+		fields = p.getChatRequestExtraBody(ctx, model, nil, options)
+	}
+	if fields == nil {
+		fields = make(map[string]any)
+	}
+	return mergeChatParameters(ctx, fields, options.ExtraBody)
+}
+
+// mergeChatParameters preserves JSON numbers and nested values verbatim. Reserve tool
+// fields even on requests without tools so custom JSON cannot introduce new ones.
+func mergeChatParameters(ctx context.Context, body map[string]any, raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var params map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &params); err != nil || params == nil {
+		return errors.New(i18n.GetI18nManager().TranslateWox(ctx, "plugin_ai_command_invalid_extra_body"))
+	}
+	for key, value := range params {
+		_, protected := body[key]
+		switch strings.ToLower(key) {
+		case "model", "messages", "stream", "tools", "tool_choice", "functions", "function_call":
+			protected = true
+		}
+		if protected {
+			return fmt.Errorf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_ai_command_extra_body_conflict"), key)
+		}
+		body[key] = value
+	}
+	return nil
+}
+
 // Models returns the list of available models from the OpenAI compatible provider
-func (o *OpenAIBaseProvider) Models(ctx context.Context) ([]common.Model, error) {
+func (o *OpenAIBaseProvider) Models(ctx context.Context) ([]ModelInfo, error) {
+	live := liveModels.Load()
 	var listResp openAIModelsListResponse
 	if err := o.doJSONRequest(ctx, http.MethodGet, "models", o.options.ModelsQueryParams, nil, &listResp); err != nil {
 		return nil, err
 	}
 
-	openaiModels := make([]common.Model, 0, len(listResp.Data))
+	openaiModels := make([]ModelInfo, 0, len(listResp.Data))
 	for _, model := range listResp.Data {
-		openaiModels = append(openaiModels, common.Model{
+		info := ModelInfo{Model: common.Model{
 			Name:          model.ID,
 			Provider:      common.ProviderName(o.connectContext.Name),
 			ProviderAlias: o.connectContext.Alias,
-		})
+		}}
+		if o.options.ModelReasoning != nil {
+			info.ReasoningEfforts, info.DefaultReasoningEffort = o.options.ModelReasoning(model)
+		}
+		if o.connectContext.Name == "openrouter" {
+			info.ModelCapabilities = model.routerCapabilities()
+		}
+		live.models.Store(info.Model, info)
+		openaiModels = append(openaiModels, resolveModel(o.connectContext, info))
 	}
 
 	return openaiModels, nil
@@ -242,33 +306,6 @@ func (s *OpenAIBaseProviderStream) Receive(ctx context.Context) (common.ChatStre
 			return common.ChatStreamData{}, err
 		}
 
-		var toolCallInfos []common.ToolCallInfo
-		if len(s.toolCalls) > 0 {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("AI: Tool call streaming finished, tool calls count: %d", len(s.toolCalls)))
-
-			for _, toolCall := range s.toolCalls {
-				toolCallInfo := common.ToolCallInfo{
-					Id:    toolCall.ID,
-					Name:  toolCall.Name,
-					Delta: toolCall.Arguments,
-				}
-
-				// try to unmarshal tool call arguments if possible
-				var argsMap map[string]any
-				if err := json.Unmarshal([]byte(toolCall.Arguments), &argsMap); err == nil {
-					toolCallInfo.Arguments = s.normalizeArguments(ctx, toolCall.Name, argsMap)
-					toolCallInfo.Status = common.ToolCallStatusPending
-				} else {
-					util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to unmarshal tool call arguments: bytes=%d error=%T", len(toolCall.Arguments), err))
-					toolCallInfo.Arguments = map[string]any{}
-					toolCallInfo.Status = common.ToolCallStatusFailed
-					toolCallInfo.Response = err.Error()
-				}
-
-				toolCallInfos = append(toolCallInfos, toolCallInfo)
-			}
-		}
-
 		// Some OpenAI-compatible providers stream reasoning as tagged content
 		// instead of using delta.reasoning. Flush any incomplete marker text at
 		// stream end so normal answers are not lost, while completed tagged blocks
@@ -281,7 +318,7 @@ func (s *OpenAIBaseProviderStream) Receive(ctx context.Context) (common.ChatStre
 			Status:    common.ChatStreamStatusStreamed,
 			Data:      finalContent,
 			Reasoning: s.accumulatedReason,
-			ToolCalls: toolCallInfos,
+			ToolCalls: completedToolCalls(ctx, s.toolCalls),
 		}, nil
 	}
 
@@ -573,22 +610,37 @@ func (s *OpenAIBaseProviderStream) contentMarkerPrefixLength(content string, mar
 	return maxPrefixLength
 }
 
-// normalizeArguments normalizes the tool call arguments
-// Case 1:
-//
-//		because we unmarshal the tool call arguments as map[string]any, some types are not correct, E.g. int64 will be unmarshaled as float64
-//	 so we need to normalize the types base on the tool call definition
-//
-// Case 2:
-//
-//	the model does not always generate valid JSON, and may hallucinate parameters not defined by your function schema.
-//
-// E.g. {"sequenceNumber": 123} -> {"sequence_number": 123}
-//
-// Case 3:
-//
-//	sometimes required arguments are not provided, so we need to add them to the arguments
-func (s *OpenAIBaseProviderStream) normalizeArguments(ctx context.Context, toolName string, argsMap map[string]any) map[string]any {
+// Both OpenAI protocols must validate and normalize complete arguments before execution.
+func completedToolCalls(ctx context.Context, calls []openAIAccumulatedToolCall) []common.ToolCallInfo {
+	if len(calls) == 0 {
+		return nil
+	}
+	util.GetLogger().Debug(ctx, fmt.Sprintf("AI: Tool call streaming finished, tool calls count: %d", len(calls)))
+	infos := make([]common.ToolCallInfo, 0, len(calls))
+	for _, call := range calls {
+		info := common.ToolCallInfo{Id: call.ID, Name: call.Name, Delta: call.Arguments}
+		var args map[string]any
+		err := json.Unmarshal([]byte(call.Arguments), &args)
+		if err == nil && args == nil {
+			err = errors.New("expected tool arguments to be a JSON object")
+		}
+		if err != nil {
+			util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to unmarshal tool call arguments: bytes=%d error=%T", len(call.Arguments), err))
+			info.Arguments = map[string]any{}
+			info.Status = common.ToolCallStatusFailed
+			info.Response = err.Error()
+		} else {
+			info.Arguments = normalizeArguments(ctx, call.Name, args)
+			info.Status = common.ToolCallStatusPending
+		}
+		infos = append(infos, info)
+	}
+	return infos
+}
+
+// normalizeArguments applies the tool's declared types and defaults after JSON decoding.
+// Some models change parameter casing or omit required arguments.
+func normalizeArguments(ctx context.Context, toolName string, argsMap map[string]any) map[string]any {
 	util.GetLogger().Debug(ctx, fmt.Sprintf("AI: normalizing tool arguments: argumentCount=%d", len(argsMap)))
 
 	var tool common.Tool
@@ -607,7 +659,7 @@ func (s *OpenAIBaseProviderStream) normalizeArguments(ctx context.Context, toolN
 			// name sometimes is not the same as the tool call argument name, so we need to map the name to the tool call argument name
 			// E.g. sequenceNumber -> sequence_number
 			for aiReturnName, value := range argsMap {
-				if s.isToolCallArgumentNameSame(toolRequiredName, aiReturnName) {
+				if isToolCallArgumentNameSame(toolRequiredName, aiReturnName) {
 					if f, ok := value.(float64); ok {
 						argsMap[toolRequiredName] = int64(f)
 						util.GetLogger().Debug(ctx, fmt.Sprintf("AI: argument type fixed %s, from float to int", toolRequiredName))
@@ -648,7 +700,7 @@ func (s *OpenAIBaseProviderStream) normalizeArguments(ctx context.Context, toolN
 	return argsMap
 }
 
-func (s *OpenAIBaseProviderStream) isToolCallArgumentNameSame(toolRequiredName string, aiReturnName string) bool {
+func isToolCallArgumentNameSame(toolRequiredName string, aiReturnName string) bool {
 	if strings.EqualFold(toolRequiredName, aiReturnName) {
 		return true
 	}
@@ -708,16 +760,9 @@ func (o *OpenAIBaseProvider) convertConversations(conversations []common.Convers
 			})
 		}
 		if conversation.Role == common.ConversationRoleUser {
-			images := append([]common.WoxImage(nil), conversation.Images...)
-			for _, attachment := range conversation.Attachments {
-				if attachment.Kind != common.AIChatAttachmentImage {
-					continue
-				}
-				path := common.ChatAttachmentPath(attachment)
-				if path == "" {
-					return nil, fmt.Errorf("invalid image attachment: %s", attachment.Name)
-				}
-				images = append(images, common.NewWoxImageAbsolutePath(path))
+			images, err := conversationImages(conversation)
+			if err != nil {
+				return nil, err
 			}
 			if len(images) == 0 {
 				chatMessages = append(chatMessages, openAIChatMessage{
@@ -838,6 +883,22 @@ func (o *OpenAIBaseProvider) shouldReplayToolReasoningContent() bool {
 	providerName := strings.ToLower(string(o.connectContext.Name))
 	providerHost := strings.ToLower(o.connectContext.Host)
 	return providerName == "deepseek" || strings.Contains(providerHost, "deepseek.com")
+}
+
+// conversationImages handles both plugin-supplied images and local chat attachments.
+func conversationImages(conversation common.Conversation) ([]common.WoxImage, error) {
+	images := append([]common.WoxImage(nil), conversation.Images...)
+	for _, attachment := range conversation.Attachments {
+		if attachment.Kind != common.AIChatAttachmentImage {
+			continue
+		}
+		path := common.ChatAttachmentPath(attachment)
+		if path == "" {
+			return nil, fmt.Errorf("invalid image attachment: %s", attachment.Name)
+		}
+		images = append(images, common.NewWoxImageAbsolutePath(path))
+	}
+	return images, nil
 }
 
 // chatImageURL preserves supported encoded images and converts other local raster formats to PNG.

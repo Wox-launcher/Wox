@@ -2,6 +2,16 @@
 
 This document summarizes the local logs, diagnostic exports, and telemetry data Wox generates, how they are retained, and how to clear them.
 
+## AI model metadata
+
+For supported cloud providers using their official endpoints, Wox downloads public provider files from `https://models.dev/experimental/v2.0/providers/{provider-id}.json`. The site can see the provider ID, IP address and standard HTTP headers including the catalog ETag. Wox sends no account credentials, selected model IDs, configured aliases, prompts or attachments to Models.dev. Requests to your configured AI provider are separate.
+
+The application ships without a bundled model directory. Wox caches the parsed metadata and refresh time under `cache/models.dev/v2-protocols` in its local cache. It checks for changes after 24 hours and retains the last valid response on failure. Offline mode skips network refreshes. Removing these files while Wox is closed clears the cache.
+
+## AI connection tests
+
+When you enter an OpenAI test model and click **Test connection**, Wox sends the model ID and a short fixed prompt to the configured host. Auto checks both API formats. A pinned format checks only that endpoint. No conversation or attachments are included. The preferred format is cached in memory for up to 24 hours, keyed by a fingerprint of the connection and the model ID. Wox uses `store: false` for Responses and holds the provider’s encrypted reasoning items only for the active tool loop.
+
 ## 1. Local Log Files
 
 Logs are stored locally under `~/.wox/log/` (`%USERPROFILE%\.wox\log\` on Windows) with restricted file permissions where supported. Nothing in `~/.wox/log/` leaves your device automatically.

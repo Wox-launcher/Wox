@@ -22,21 +22,34 @@ func NewOpenCodeCLIClient(_ context.Context, config setting.AIProvider) Provider
 	return p
 }
 
-// modelNames reads the installed command's authenticated catalog.
-func (p *OpenCodeCLIProvider) modelNames(ctx context.Context, workspace string) ([]string, error) {
-	var names []string
+// modelCatalog reads the installed command's authenticated catalog.
+func (p *OpenCodeCLIProvider) modelCatalog(ctx context.Context, workspace string) ([]ModelInfo, error) {
+	var models []ModelInfo
 
 	output, err := p.output(ctx, workspace, []string{"models", "--pure", "--verbose"})
 	if err != nil {
 		return nil, err
 	}
-	for _, line := range strings.Split(output, "\n") {
+	// Verbose output pairs each model ID with JSON, which may span several lines.
+	// Custom variants may change arbitrary settings, so only expose explicit reasoning levels.
+	for output != "" {
+		line, rest, _ := strings.Cut(output, "\n")
+		output = rest
 		line = strings.TrimSuffix(line, "\r")
-		if strings.TrimSpace(line) == line && strings.Contains(line, "/") && !strings.ContainsAny(line, " {}\t\x1b") {
-			names = append(names, line)
+		if strings.TrimSpace(line) != line || !strings.Contains(line, "/") || strings.ContainsAny(line, " {}\t\x1b") {
+			continue
 		}
+		model := ModelInfo{Model: common.Model{Name: line}}
+		if strings.HasPrefix(strings.TrimSpace(rest), "{") {
+			for _, level := range gjson.Get(rest, "capabilities.reasoning.effort").Array() {
+				if level.Type == gjson.String && level.Str != "" && level.Str != "default" {
+					model.ReasoningEfforts = append(model.ReasoningEfforts, level.Str)
+				}
+			}
+		}
+		models = append(models, model)
 	}
-	return names, nil
+	return models, nil
 }
 
 // turnCommand configures only this invocation, preserving the user's CLI settings.

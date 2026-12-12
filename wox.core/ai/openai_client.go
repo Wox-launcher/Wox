@@ -100,7 +100,14 @@ type openAIModelsListResponse struct {
 }
 
 type openAIModelObject struct {
-	ID string `json:"id"`
+	// Compatible endpoints also use these keys for unrelated metadata. Decode them
+	// only for the provider that defines their shape.
+	Architecture        json.RawMessage `json:"architecture"`
+	ContextLength       json.RawMessage `json:"context_length"`
+	SupportedParameters json.RawMessage `json:"supported_parameters"`
+	Effort              json.RawMessage `json:"effort"`
+	Reasoning           json.RawMessage `json:"reasoning"`
+	ID                  string          `json:"id"`
 }
 
 type openAIChatCompletionChunk struct {
@@ -193,13 +200,17 @@ func (o *OpenAIBaseProvider) buildEndpointURL(endpoint string, queryParams map[s
 }
 
 func (o *OpenAIBaseProvider) doRequest(ctx context.Context, method string, endpoint string, queryParams map[string]string, bodyBytes []byte, accept string) (*http.Response, error) {
+	return o.requestWithRetries(ctx, method, endpoint, queryParams, bodyBytes, accept, openAIMaxRetries)
+}
+
+// Explicit connection probes have a fixed request budget even on transient errors.
+func (o *OpenAIBaseProvider) requestWithRetries(ctx context.Context, method, endpoint string, queryParams map[string]string, bodyBytes []byte, accept string, maxRetries int) (*http.Response, error) {
 	targetURL, err := o.buildEndpointURL(endpoint, queryParams)
 	if err != nil {
 		return nil, err
 	}
 
 	client := util.GetHTTPClient(ctx)
-	maxRetries := openAIMaxRetries
 	if network.IsOffline() {
 		maxRetries = 0
 	}

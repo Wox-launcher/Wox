@@ -75,7 +75,7 @@ func (a *App) buildChatPreviewFromSnapshot(snapshot *chatPreviewSnapshot, palett
 			return a.chatMessagesProps(window, snapshot, palette, width, height, imageScale)
 		},
 		PrepareCatalog: func(width, available float32) *previewview.ChatCatalogProps {
-			if panel != "models" && panel != "skills" && panel != chatCommandPanel && panel != chatMentionPanel && panel != chatProjectPanel {
+			if !chatOverlayPanel(panel) {
 				return nil
 			}
 			props := a.chatCatalogProps(snapshot, palette, width, available)
@@ -186,7 +186,7 @@ func chatCatalogPanelHeight(snapshot *chatPreviewSnapshot, available float32) fl
 		}
 		return previewview.ChatPickerHeight(contentHeight, 1, available)
 	}
-	if snapshot.panel == "models" || snapshot.panel == "skills" || snapshot.panel == chatCommandPanel {
+	if chatOptionsPanel(snapshot.panel) || snapshot.panel == "models" || snapshot.panel == "skills" || snapshot.panel == chatCommandPanel {
 		items := chatSnapshotCommandItems(snapshot)
 		filter := chatCommandFilter(snapshot.panel, snapshot.panelFilter)
 		loadingHeight := chatCommandPaletteLoadingHeight(items, filter, snapshot.modelsLoading, snapshot.skillsLoading)
@@ -196,11 +196,14 @@ func chatCatalogPanelHeight(snapshot *chatPreviewSnapshot, available float32) fl
 }
 
 func chatSnapshotCommandItems(snapshot *chatPreviewSnapshot) []chatCommandPaletteItem {
+	if chatOptionsPanel(snapshot.panel) {
+		return snapshot.optionItems
+	}
 	filter := chatCommandFilter(snapshot.panel, snapshot.panelFilter)
 	if snapshot.panel != chatCommandPanel {
-		return chatCommandPaletteItems(snapshot.models, snapshot.skills, snapshot.chat.Model, snapshot.panelQuery, filter, snapshot.usePinYin)
+		return chatCommandPaletteItems(snapshot.models, snapshot.skills, snapshot.chat.Model, snapshot.panelQuery, filter, snapshot.preferences)
 	}
-	return chatSlashPaletteItems(snapshot.models, snapshot.skills, snapshot.chat.Model, snapshot.projects, snapshot.chat.ProjectID, snapshot.projectNoneLabel, snapshot.panelQuery, filter, snapshot.usePinYin)
+	return chatSlashPaletteItems(snapshot.models, snapshot.skills, snapshot.chat.Model, snapshot.projects, snapshot.chat.ProjectID, snapshot.projectNoneLabel, snapshot.panelQuery, filter, snapshot.preferences)
 }
 
 // chatCatalogProps prepares history, model, and skill rows without constructing widgets.
@@ -224,7 +227,14 @@ func (a *App) chatCatalogProps(snapshot *chatPreviewSnapshot, palette uiPalette,
 	viewportHeight := max(float32(0), height-previewview.ChatPickerChromeHeight(scale))
 	count := len(commands)
 	label := ""
-	if snapshot.panel == "models" {
+	if snapshot.panel == chatReasoningPanel {
+		label = a.language.translate("i18n:plugin_ai_command_thinking_mode")
+		if !chatHasThinkingSwitch(snapshot.chat.Model, snapshot.modelDetails) {
+			label = a.language.translate("i18n:plugin_ai_command_reasoning_effort")
+		}
+	} else if snapshot.panel == chatContextPanel {
+		label = a.language.translate("i18n:plugin_ai_chat_context")
+	} else if snapshot.panel == "models" {
 		label = a.language.translate("i18n:ui_ai_chat_select_model_title")
 	} else if snapshot.panel == "skills" {
 		label = a.language.translate("i18n:ui_ai_skills")
@@ -273,8 +283,22 @@ func (a *App) chatCatalogProps(snapshot *chatPreviewSnapshot, palette uiPalette,
 		groupLabel := sectionLabel
 		var groupIcon *woxui.Image
 		var itemIcon *woxui.Image
-		if command.group == "models" {
-			sectionLabel = a.language.translate("i18n:ui_ai_chat_models")
+		var features previewview.ChatModelFeatures
+		if command.group == chatReasoningPanel {
+			sectionLabel = ""
+			if command.effortHeader {
+				sectionLabel = a.language.translate("i18n:plugin_ai_command_reasoning_effort")
+			}
+		} else if command.group == chatContextPanel {
+			used, limit := chatContextUsage(snapshot)
+			sectionLabel = fmt.Sprintf("≈ %d / %d tokens (%d%%)", used, limit, used*100/max(1, limit))
+		} else if command.group == "models" {
+			details := snapshot.preferences.models[snapshot.models[command.sourceIndex]]
+			features = chatModelFeatures(&a.language, details, snapshot.chat.ContextTokens)
+			sectionLabel = ""
+			if !command.providerOnly {
+				sectionLabel = a.language.translate("i18n:ui_ai_chat_models")
+			}
 			groupLabel = command.subtitle
 			if groupLabel == "" {
 				groupLabel = a.language.translate("i18n:ui_ai_chat_select_model_title")
@@ -294,10 +318,16 @@ func (a *App) chatCatalogProps(snapshot *chatPreviewSnapshot, palette uiPalette,
 		}
 		items = append(items, previewview.ChatCatalogItemProps{
 			SelectID: fmt.Sprintf("chat-%s-row-%s-%d", command.group, snapshot.key, index), GroupLabel: groupLabel, GroupIcon: groupIcon,
-			SectionLabel: sectionLabel,
-			Picker:       true, RowHeight: chatCommandItemHeight(command), Kind: command.group, Title: command.title, Subtitle: command.subtitle, Selected: index == snapshot.panelSelected, Current: command.current, Icon: itemIcon,
+			SectionLabel: sectionLabel, ModeChoice: command.modeChoice,
+			Features: features, OnTooltip: a.previews.setPreviewTooltip,
+			Picker: true, RowHeight: chatCommandItemHeight(command), Kind: command.group, Title: command.title, Subtitle: command.subtitle, Selected: index == snapshot.panelSelected, Current: command.current, Icon: itemIcon,
 			OnSelect: func() {
-				if command.group == "models" {
+				if chatOptionsPanel(command.group) {
+					a.chat.chooseChatOption(command)
+					if state := a.chat.chatPreview; state != nil && state.panel == chatReasoningPanel {
+						return
+					}
+				} else if command.group == "models" {
 					a.chat.selectChatModel(command.sourceIndex)
 				} else if command.group == chatProjectPanel {
 					id := ""
@@ -354,6 +384,10 @@ func (a *App) chatCatalogProps(snapshot *chatPreviewSnapshot, palette uiPalette,
 				props.Items[i].SectionLabel = a.language.translate("i18n:ui_ai_chat_models")
 			}
 		}
+	}
+	if chatOptionsPanel(snapshot.panel) {
+		props.OnOptionKey = a.chat.chatOptionKey
+		return props
 	}
 	if grouped {
 		props.Filters = a.chatCatalogFilters(snapshot)
@@ -1058,6 +1092,8 @@ func (a *App) chatInputProps(snapshot *chatPreviewSnapshot, palette uiPalette, w
 	if snapshot.error != "" {
 		status = snapshot.error
 		statusColor = palette.componentTheme().ErrorText
+	} else if snapshot.compacting {
+		status = a.language.translate("i18n:plugin_ai_chat_compacting")
 	} else if snapshot.importing {
 		status = a.language.translate("i18n:ui_ai_chat_importing_attachments")
 		if strings.TrimSpace(status) == "" || status == "i18n:ui_ai_chat_importing_attachments" {
@@ -1086,11 +1122,20 @@ func (a *App) chatInputProps(snapshot *chatPreviewSnapshot, palette uiPalette, w
 	if len(snapshot.projects.Projects) > 0 {
 		projectIcon = a.imageForSurface(fromCoreImage(icons.Get(icons.ControlFolderOpen)), 64, palette.background)
 	}
+	usageLabel := ""
+	progress := 0
+	if used, limit := chatContextUsage(snapshot); limit > 0 {
+		progress = int(float64(used) * 100 / float64(limit))
+		usageLabel = fmt.Sprintf("%s ≈ %d / %d tokens (%d%%)", a.language.translate("i18n:plugin_ai_chat_context"), used, limit, progress)
+	}
 	return previewview.ChatInputProps{
-		Width: width, Height: height, DensityScale: a.chatDensityScale(), Key: snapshot.key, Editing: snapshot.editing,
-		Focused: snapshot.active && snapshot.projects.Editor == nil && snapshot.projects.DeleteID == "" && snapshot.question == nil && snapshot.panel != "models" && snapshot.panel != "skills" && snapshot.panel != chatProjectPanel, Hint: hint, Window: window,
+		ReasoningLabel: chatReasoningLabel(&a.language, snapshot.chat, snapshot.modelDetails),
+		OnReasoning:    func() { a.chat.toggleChatPanel(chatReasoningPanel) },
+		ContextLabel:   usageLabel, ContextPercent: progress, OnTooltip: a.previews.setPreviewTooltip,
+		OnContext: func() { a.chat.toggleChatPanel(chatContextPanel) }, Width: width, Height: height, DensityScale: a.chatDensityScale(), Key: snapshot.key, Editing: snapshot.editing,
+		Focused: snapshot.active && snapshot.projects.Editor == nil && snapshot.projects.DeleteID == "" && snapshot.question == nil && snapshot.panel != "models" && snapshot.panel != "skills" && snapshot.panel != chatProjectPanel && !chatOptionsPanel(snapshot.panel), Hint: hint, Window: window,
 		ProjectVisible: len(snapshot.projects.Projects) > 0, ProjectLabel: a.chatProjectLabel(snapshot), ProjectIcon: projectIcon, OnProjects: a.chat.openChatProjects, ProjectBusy: snapshot.projects.Busy,
-		Model: model, Status: status, StatusColor: statusColor, SendLabel: a.language.translate("i18n:ui_ai_chat_send"), StopLabel: a.language.translate("i18n:ui_ai_chat_stop"), OnStop: a.chat.stopChatMessage, Sending: streaming, Importing: snapshot.importing, Theme: theme,
+		Model: model, Status: status, StatusColor: statusColor, SendLabel: a.language.translate("i18n:ui_ai_chat_send"), StopLabel: a.language.translate("i18n:ui_ai_chat_stop"), OnStop: a.chat.stopChatMessage, Sending: streaming, Importing: snapshot.importing || snapshot.compacting, Theme: theme,
 		Attachments: a.chatAttachmentProps(snapshot.attachments, quoteLabel), QuoteDismissLabel: quoteDismiss,
 		RichRuns: richRuns, AtomicTokens: atomicTokens,
 		OnFocus: a.chat.focusChatInput, OnChanged: a.chat.setChatText, OnKey: onKey, OnPaste: a.chat.pasteChatComposer,

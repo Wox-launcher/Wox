@@ -22,8 +22,8 @@ func NewClaudeCodeCLIClient(_ context.Context, config setting.AIProvider) Provid
 	return p
 }
 
-// modelNames reads the installed command's authenticated catalog.
-func (p *ClaudeCodeCLIProvider) modelNames(ctx context.Context, workspace string) ([]string, error) {
+// modelCatalog reads the installed command's authenticated catalog.
+func (p *ClaudeCodeCLIProvider) modelCatalog(ctx context.Context, workspace string) ([]ModelInfo, error) {
 	output, err := p.output(ctx, workspace, []string{"auth", "status", "--json"})
 	if err != nil {
 		return nil, err
@@ -31,7 +31,11 @@ func (p *ClaudeCodeCLIProvider) modelNames(ctx context.Context, workspace string
 	if !gjson.Get(output, "loggedIn").Bool() && !gjson.Get(output, "authenticated").Bool() {
 		return nil, fmt.Errorf("sign in with claude auth login")
 	}
-	return []string{"sonnet", "opus", "haiku"}, nil
+	return []ModelInfo{
+		{Model: common.Model{Name: "sonnet"}},
+		{Model: common.Model{Name: "opus"}},
+		{Model: common.Model{Name: "haiku"}},
+	}, nil
 }
 
 // turnCommand configures only this invocation, preserving the user's CLI settings.

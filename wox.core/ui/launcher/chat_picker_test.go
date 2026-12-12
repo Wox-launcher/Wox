@@ -358,7 +358,7 @@ func TestChatCatalogFuzzyMatchingAcrossGroups(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.query+tc.filter+fmt.Sprint(tc.pinyin), func(t *testing.T) {
-			items := chatSlashPaletteItems(models, skills, aiModel{}, projects, "", "No project", tc.query, tc.filter, tc.pinyin)
+			items := chatSlashPaletteItems(models, skills, aiModel{}, projects, "", "No project", tc.query, tc.filter, chatModelPreferences{pinyin: tc.pinyin})
 			if tc.want == "" && len(items) == 0 {
 				return
 			}

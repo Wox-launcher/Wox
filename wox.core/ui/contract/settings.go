@@ -316,6 +316,9 @@ type AIModel struct {
 	Name          string
 	Provider      string
 	ProviderAlias string
+	common.ModelCapabilities
+	ReasoningEfforts       []string
+	DefaultReasoningEffort string
 }
 
 // AICommandTemplate contains the editable command fields exposed by the shared template store.

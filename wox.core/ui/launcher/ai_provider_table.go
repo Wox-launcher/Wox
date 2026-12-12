@@ -99,7 +99,7 @@ func (c *aiSettingsController) testSavedAIProvider(index int, provider setting.A
 	c.refreshAIProviderTestTooltip(index, provider)
 	c.settings.invalidateSettingsWindow()
 	util.Go(c.lifecycleCtx, "test saved AI provider", func() {
-		key := probeAIProvider(c.lifecycleCtx, provider)
+		key, _ := probeAIProvider(c.lifecycleCtx, provider, "")
 		_ = c.runOnUI("apply saved AI provider test", func() {
 			current, ok := c.providerTests[index]
 			if c.form != form || !ok || current.id != id || !current.loading || current.provider != provider || !c.savedAIProviderMatches(index, provider) {

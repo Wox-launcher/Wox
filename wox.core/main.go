@@ -411,6 +411,8 @@ func run() {
 
 	// Start plugins before registering the collected hotkeys.
 	plugin.GetPluginManager().Start(ctx, shareUI)
+	ai.SetModelProviders(woxSetting.AIProviders.Get())
+	ai.StartModelCatalog(ctx, func() { shareUI.ReloadChatResources(ctx, "capabilities") })
 
 	selection.InitSelection()
 

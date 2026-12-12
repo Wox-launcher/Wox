@@ -1078,11 +1078,12 @@ func (a *APIImpl) runChatLoop(ctx context.Context, model common.Model, conversat
 		// in the next iteration. Without this the model may repeat itself
 		// because it has no memory of what it already said.
 		conversations = append(conversations, common.Conversation{
-			Id:        fmt.Sprintf("%s-assistant", modelCallId),
-			Role:      common.ConversationRoleAssistant,
-			Text:      streamedResult.Data,
-			Reasoning: streamedResult.Reasoning,
-			Timestamp: util.GetSystemTimestamp(),
+			Id:             fmt.Sprintf("%s-assistant", modelCallId),
+			ProviderOutput: streamedResult.ProviderOutput,
+			Role:           common.ConversationRoleAssistant,
+			Text:           streamedResult.Data,
+			Reasoning:      streamedResult.Reasoning,
+			Timestamp:      util.GetSystemTimestamp(),
 		})
 
 		// Append tool results as tool-role conversations so the next iteration

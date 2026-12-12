@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"wox/common"
+	"wox/ui/contract"
 	chatview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -31,7 +32,7 @@ const (
 
 // chatOverlayPanel reports floating catalogs that must not replace the history drawer.
 func chatOverlayPanel(panel string) bool {
-	return panel == "models" || panel == "skills" || panel == chatCommandPanel || panel == chatMentionPanel || panel == chatProjectPanel
+	return chatOptionsPanel(panel) || panel == "models" || panel == "skills" || panel == chatCommandPanel || panel == chatMentionPanel || panel == chatProjectPanel
 }
 
 // chatHistoryVisible reports whether the conversation sidebar should stay in layout.
@@ -77,6 +78,8 @@ type chatPreviewData struct {
 }
 
 type chatData struct {
+	common.ChatReasoning
+	ContextTokens     int                `json:",omitempty"`
 	ProjectID         string             `json:"ProjectId,omitempty"`
 	ID                string             `json:"Id"`
 	Title             string             `json:"Title"`
@@ -192,6 +195,8 @@ type chatPreviewState struct {
 	chat                   chatData
 	// nextModel survives snapshots from the current stream until the next request starts.
 	nextModel     *aiModel
+	nextReasoning common.ChatReasoning
+	compacting    bool
 	chats         []chatData
 	editor        *woxui.TextEditor
 	active        bool
@@ -230,6 +235,10 @@ type chatPreviewState struct {
 }
 
 type chatPreviewSnapshot struct {
+	preferences           chatModelPreferences
+	modelDetails          contract.AIModel
+	optionItems           []chatCommandPaletteItem
+	compacting            bool
 	projects              chatProjectUI
 	projectNoneLabel      string
 	key                   string
@@ -277,13 +286,18 @@ type chatPreviewSnapshot struct {
 }
 
 type chatCommandPaletteItem struct {
-	group       string
-	sourceIndex int
-	title       string
-	subtitle    string
-	searchText  string
-	score       int64
-	current     bool
+	reasoning    common.ChatReasoning
+	modeChoice   bool
+	effortHeader bool
+	providerOnly bool
+	compact      bool
+	group        string
+	sourceIndex  int
+	title        string
+	subtitle     string
+	searchText   string
+	score        int64
+	current      bool
 }
 
 type chatSlashToken struct {
@@ -382,9 +396,13 @@ func sortChatCatalogResults(items []chatCommandPaletteItem) {
 }
 
 // chatCommandPaletteItems filters the complete catalog and keeps provider instances together.
-func chatCommandPaletteItems(models []aiModel, skills []chatSkill, current aiModel, query, filterGroup string, pinyin ...bool) []chatCommandPaletteItem {
+func chatCommandPaletteItems(models []aiModel, skills []chatSkill, current aiModel, query, filterGroup string, preferences ...chatModelPreferences) []chatCommandPaletteItem {
 	query = strings.TrimSpace(query)
-	usePinYin := len(pinyin) > 0 && pinyin[0]
+	var pref chatModelPreferences
+	if len(preferences) > 0 {
+		pref = preferences[0]
+	}
+	usePinYin := pref.pinyin
 	items := make([]chatCommandPaletteItem, 0, len(models)+len(skills))
 	if filterGroup == "" || filterGroup == chatCommandPanel || filterGroup == "models" {
 		for index, model := range models {
@@ -392,9 +410,14 @@ func chatCommandPaletteItems(models []aiModel, skills []chatSkill, current aiMod
 			if model.ProviderAlias != "" {
 				subtitle += " (" + model.ProviderAlias + ")"
 			}
-			item := chatCommandPaletteItem{group: "models", sourceIndex: index, title: model.Name, subtitle: subtitle, current: model == current}
+			item := chatCommandPaletteItem{group: "models", providerOnly: filterGroup == "models", sourceIndex: index, title: model.Name, subtitle: subtitle, current: model == current}
+			info := pref.models[model]
+			var features chatview.ChatModelFeatures
+			if pref.language != nil && query != "" {
+				features = chatModelFeatures(pref.language, info, pref.tokens)
+			}
 			item.searchText = "model 模型 " + model.Name + " " + model.Provider + " " + model.ProviderAlias
-			if score, ok := chatCatalogMatchScore(query, usePinYin, model.Name, model.Provider, model.ProviderAlias, item.subtitle, "model", "模型"); ok {
+			if score, ok := chatCatalogMatchScore(query, usePinYin, model.Name, model.Provider, model.ProviderAlias, item.subtitle, "model", "模型", info.DisplayName, features.Description, features.Images, features.Tools); ok {
 				item.score = score
 				items = append(items, item)
 			}
@@ -407,6 +430,11 @@ func chatCommandPaletteItems(models []aiModel, skills []chatSkill, current aiMod
 			}
 		}
 		slices.SortStableFunc(items, func(a, b chatCommandPaletteItem) int {
+			if query == "" {
+				if diff := pref.score(pref.models[models[a.sourceIndex]]) - pref.score(pref.models[models[b.sourceIndex]]); diff != 0 {
+					return diff
+				}
+			}
 			return providers[a.subtitle] - providers[b.subtitle]
 		})
 	}
@@ -437,9 +465,13 @@ func chatCommandPaletteItems(models []aiModel, skills []chatSkill, current aiMod
 }
 
 // chatSlashPaletteItems puts projects between models and skills so loading rows keep their order.
-func chatSlashPaletteItems(models []aiModel, skills []chatSkill, current aiModel, projects chatProjectUI, projectID, noneLabel, query, filter string, pinyin ...bool) []chatCommandPaletteItem {
-	usePinYin := len(pinyin) > 0 && pinyin[0]
-	items := chatCommandPaletteItems(models, skills, current, query, filter, usePinYin)
+func chatSlashPaletteItems(models []aiModel, skills []chatSkill, current aiModel, projects chatProjectUI, projectID, noneLabel, query, filter string, preferences ...chatModelPreferences) []chatCommandPaletteItem {
+	var pref chatModelPreferences
+	if len(preferences) > 0 {
+		pref = preferences[0]
+	}
+	usePinYin := pref.pinyin
+	items := chatCommandPaletteItems(models, skills, current, query, filter, pref)
 	if !chatCommandPaletteShowsGroup(filter, chatProjectPanel) || !projects.Loaded && len(projects.Projects) == 0 {
 		return items
 	}
@@ -464,11 +496,19 @@ func chatSlashPaletteItems(models []aiModel, skills []chatSkill, current aiModel
 
 func (a *chatController) commandPaletteItems() []chatCommandPaletteItem {
 	state := a.chatPreview
-	filter := chatCommandFilter(state.panel, state.panelFilter)
-	if state.panel != chatCommandPanel {
-		return chatCommandPaletteItems(a.aiSettings().Models(), a.chatSkills(), state.chat.Model, state.panelQuery, filter, a.usePinYin())
+	if chatOptionsPanel(state.panel) {
+		return a.optionItems()
 	}
-	return chatSlashPaletteItems(a.aiSettings().Models(), a.chatSkills(), state.chat.Model, state.projects, state.chat.ProjectID, a.language.translate("i18n:plugin_ai_chat_project_none"), state.panelQuery, filter, a.usePinYin())
+	filter := chatCommandFilter(state.panel, state.panelFilter)
+	text := ""
+	if state.editor != nil {
+		text = state.editor.State().Text
+	}
+	pref := chatPreferences(a.language, a.aiSettings().modelInfo, state.chat, text, state.attachments, a.usePinYin())
+	if state.panel != chatCommandPanel {
+		return chatCommandPaletteItems(a.aiSettings().Models(), a.chatSkills(), state.chat.Model, state.panelQuery, filter, pref)
+	}
+	return chatSlashPaletteItems(a.aiSettings().Models(), a.chatSkills(), state.chat.Model, state.projects, state.chat.ProjectID, a.language.translate("i18n:plugin_ai_chat_project_none"), state.panelQuery, filter, pref)
 }
 
 // chatCommandItemOffset includes each visible group header before the target row.
@@ -478,27 +518,18 @@ func chatCommandItemOffset(items []chatCommandPaletteItem, target int, density .
 		scale = density[0]
 	}
 	offset := float32(0)
-	section, group := "", ""
-	groupSet := false
 	for index, item := range items {
-		if item.group != section {
-			if section != "" {
-				offset += chatview.ChatScaledSize(scale, chatview.ChatPickerSectionGap)
-			}
-			section, group, groupSet = item.group, "", false
-			offset += chatview.ChatScaledSize(scale, chatCatalogGroupHeaderHeight)
+		if index > 0 && (items[index-1].group != item.group || item.group == "models" && items[index-1].subtitle != item.subtitle) {
+			offset += chatview.ChatScaledSize(scale, chatview.ChatPickerSectionGap)
 		}
-		if item.group == "models" && (!groupSet || item.subtitle != group) {
-			if groupSet {
-				offset += chatview.ChatScaledSize(scale, chatview.ChatPickerSectionGap)
-			}
-			group, groupSet = item.subtitle, true
-			offset += chatview.ChatScaledSize(scale, chatCatalogGroupHeaderHeight)
-		}
+		offset += chatCommandHeadersHeight(items, index, scale)
 		if index == target {
 			return offset
 		}
-		offset += chatview.ChatScaledSize(scale, chatCommandItemHeight(item))
+		// All three thinking modes share a single horizontal row.
+		if !item.modeChoice || index+1 == len(items) || !items[index+1].modeChoice {
+			offset += chatview.ChatScaledSize(scale, chatCommandItemHeight(item))
+		}
 	}
 	return offset
 }
@@ -514,14 +545,26 @@ func chatCommandContentHeight(items []chatCommandPaletteItem, density ...float32
 	return chatCommandItemOffset(items, len(items)-1, scale) + chatview.ChatScaledSize(scale, chatCommandItemHeight(items[len(items)-1]))
 }
 
-func chatCommandItemGroup(item chatCommandPaletteItem) string {
-	if item.group == "models" {
-		return item.group + ":" + item.subtitle
+// Direct model selection needs only provider headings. The slash menu also
+// identifies content types, and the reasoning menu splits modes from efforts.
+func chatCommandHeadersHeight(items []chatCommandPaletteItem, index int, density float32) float32 {
+	item := items[index]
+	header := chatview.ChatScaledSize(density, chatCatalogGroupHeaderHeight)
+	height := float32(0)
+	newSection := index == 0 || items[index-1].group != item.group
+	if item.effortHeader || newSection && item.group != chatReasoningPanel && !item.providerOnly {
+		height += header
 	}
-	return item.group
+	if item.group == "models" && (newSection || items[index-1].subtitle != item.subtitle) {
+		height += header
+	}
+	return height
 }
 
 func chatCommandItemHeight(item chatCommandPaletteItem) float32 {
+	if item.group == chatReasoningPanel {
+		return 32
+	}
 	if item.group == "skills" {
 		return 50
 	}
@@ -737,6 +780,7 @@ func (a *chatController) activateChatPreview(result queryResult, preview queryPr
 				sortChatSummaries(state.chats)
 				if state.nextModel != nil {
 					state.chat.Model = *state.nextModel
+					state.chat.ChatReasoning = state.nextReasoning
 				}
 				state.loading = false
 			}
@@ -857,6 +901,16 @@ func (a *chatController) attachChatPreviewCatalogs(snapshot *chatPreviewSnapshot
 		return
 	}
 	snapshot.models = a.aiSettings().Models()
+	if snapshot.panel == "models" || snapshot.panel == chatCommandPanel {
+		snapshot.preferences = chatPreferences(a.language, a.aiSettings().modelInfo, snapshot.chat, snapshot.editing.Text, snapshot.attachments, a.usePinYin())
+	}
+	snapshot.modelDetails = a.chatModelInfo(snapshot.chat.Model)
+	if state := a.chatPreview; state != nil {
+		snapshot.compacting = state.compacting
+		if chatOptionsPanel(snapshot.panel) {
+			snapshot.optionItems = a.optionItems()
+		}
+	}
 	snapshot.modelsLoading = a.aiSettings().ModelsLoading()
 	snapshot.modelsError = a.aiSettings().ModelsError()
 	snapshot.skills = a.chatSkills()
@@ -889,6 +943,7 @@ func (a *chatController) loadChatPreview(key, chatID string, revision uint64) {
 					a.refreshChatProjectSkills()
 					if state.nextModel != nil {
 						state.chat.Model = *state.nextModel
+						state.chat.ChatReasoning = state.nextReasoning
 					}
 					state.error = ""
 				}
@@ -921,6 +976,7 @@ func (a *chatController) applyChatResponse(chat chatData) {
 		}
 		if state.nextModel != nil {
 			state.chat.Model = *state.nextModel
+			state.chat.ChatReasoning = state.nextReasoning
 		}
 		state.remoteVersion++
 		state.loading = false
@@ -1003,8 +1059,17 @@ func (a *chatController) toggleChatPanel(panel string) {
 				}
 			}
 		}
+		if chatOptionsPanel(panel) {
+			state.panelLeadingHeight, state.panelLoadingHeight = 0, 0
+			// Prefer the active effort for vertical navigation when both groups have a selection.
+			for i, item := range a.optionItems() {
+				if item.current {
+					state.panelSelected = i
+				}
+			}
+		}
 		if panel == "models" || panel == chatCommandPanel {
-			for index, item := range chatCommandPaletteItems(a.aiSettings().Models(), nil, state.chat.Model, "", "models") {
+			for index, item := range a.commandPaletteItems() {
 				if item.current {
 					state.panelSelected = index
 					break
@@ -1074,7 +1139,7 @@ func (a *chatController) reloadChatResourceName(resource string) {
 	requestSkills := false
 	if resource == "models" || resource == "all" {
 		a.aiSettings().ResetModels()
-		if state := a.chatPreview; state != nil && (state.panel == "models" || state.panel == chatCommandPanel) && !a.aiSettings().ModelsLoading() {
+		if state := a.chatPreview; state != nil && !a.aiSettings().ModelsLoading() {
 			a.aiSettings().SetModelsLoading(true)
 			requestModels = true
 		}
@@ -1146,6 +1211,7 @@ func (a *chatController) startNewChat() {
 	model := state.chat.Model
 	state.chat = chatData{ProjectID: state.chat.ProjectID, ID: newID(), Model: model, CreatedAt: now, UpdatedAt: now}
 	state.nextModel = nil
+	state.compacting = false
 	state.editor.SetText("", false)
 	state.attachments = nil
 	state.loading = false
@@ -1268,6 +1334,7 @@ func (a *chatController) selectChatHistory(chatID string) {
 	state.chat = *selected
 	a.refreshChatProjectSkills()
 	state.nextModel = nil
+	state.compacting = false
 	clear(state.expandedRounds)
 	state.editor.SetText("", false)
 	state.attachments = nil
@@ -1357,7 +1424,11 @@ func (a *chatController) selectChatModel(index int) {
 	if state.panel == chatCommandPanel {
 		replaceChatSlashToken(state.editor, "")
 	}
+	if model != state.chat.Model {
+		state.chat.ChatReasoning = common.ChatReasoning{}
+	}
 	state.chat.Model = model
+	state.nextReasoning = state.chat.ChatReasoning
 	state.nextModel = &model
 	state.panelSelected = index
 	restoreChatHistoryPanelLocked(state)
@@ -1621,7 +1692,9 @@ func (a *chatController) activateChatPanelSelection() {
 		if selected < 0 || selected >= len(items) {
 			return
 		}
-		if items[selected].group == chatProjectPanel {
+		if chatOptionsPanel(items[selected].group) {
+			a.chooseChatOption(items[selected])
+		} else if items[selected].group == chatProjectPanel {
 			id := ""
 			if items[selected].sourceIndex >= 0 {
 				id = state.projects.Projects[items[selected].sourceIndex].Id
@@ -1729,19 +1802,9 @@ func ensureChatCommandSelectionVisibleLocked(state *chatPreviewState, items []ch
 	state.panelSelected = min(max(0, state.panelSelected), len(items)-1)
 	rowTop := chatCommandItemOffset(items, state.panelSelected, state.panelDensityScale) + state.panelLeadingHeight
 	rowBottom := rowTop + chatview.ChatScaledSize(state.panelDensityScale, chatCommandItemHeight(items[state.panelSelected]))
-	revealTop := rowTop
-	item := items[state.panelSelected]
-	if item.group == "models" || item.group == "skills" || item.group == chatProjectPanel || state.panel == chatMentionPanel {
-		if state.panelSelected == 0 || chatCommandItemGroup(items[state.panelSelected-1]) != chatCommandItemGroup(item) {
-			// Reveal the first row's context too; row-only scrolling hides non-selectable headers.
-			revealTop -= chatview.ChatScaledSize(state.panelDensityScale, chatCatalogGroupHeaderHeight)
-			if item.group == "models" && (state.panelSelected == 0 || items[state.panelSelected-1].group != "models") {
-				revealTop -= chatview.ChatScaledSize(state.panelDensityScale, chatCatalogGroupHeaderHeight)
-			}
-			// Keep the selected row visible when the viewport cannot fit its headers as well.
-			revealTop = max(revealTop, rowBottom-state.panelViewport)
-		}
-	}
+	// Keep the selected row visible when the viewport cannot fit its headings too.
+	revealTop := rowTop - chatCommandHeadersHeight(items, state.panelSelected, state.panelDensityScale)
+	revealTop = max(revealTop, rowBottom-state.panelViewport)
 	if revealTop < state.panelScroll {
 		state.panelScroll = revealTop
 	} else if rowBottom > state.panelScroll+state.panelViewport {
@@ -1895,6 +1958,7 @@ func (a *chatController) selectAIQuestionOption(index int) {
 // beginChatRequestLocked moves a prepared chat into its shared UI-owned streaming state.
 func beginChatRequestLocked(state *chatPreviewState) (string, uint64, chatData) {
 	state.nextModel = nil
+	state.compacting = false
 	state.chat.IsStreaming = true
 	upsertChatSummaryLocked(state, state.chat)
 	state.sending = true
@@ -1961,7 +2025,7 @@ func (a *chatController) submitChatMessage(text string) bool {
 	if state == nil || state.editor == nil || state.loading || state.sending || state.importing || state.chat.IsStreaming || state.question != nil {
 		return false
 	}
-	if !a.validateChatProjectDraft() {
+	if state.compacting || !a.validateChatProjectDraft() {
 		return false
 	}
 	if text == "" {
@@ -2016,6 +2080,11 @@ func (a *chatController) submitChatMessage(text string) bool {
 	mentionRefs := chatMentionRefsFromText(text, mentions)
 	if unresolved := unresolvedChatMentionTag(text, mentions); unresolved != "" {
 		state.error = fmt.Sprintf(a.language.translate("i18n:ui_ai_chat_unknown_mention"), unresolved)
+		a.invalidateChatSurfaces()
+		return false
+	}
+	if problem := a.chatDraftProblem(mentionRefs); problem != "" {
+		state.error = a.language.translate("i18n:" + problem)
 		a.invalidateChatSurfaces()
 		return false
 	}
@@ -2112,6 +2181,7 @@ func (a *chatController) editChatConversation(messageID string) {
 	state.attachments = slices.Clone(state.chat.Conversations[messageIndex].Attachments)
 	state.chat.Conversations = slices.Clone(state.chat.Conversations[:messageIndex])
 	state.chat.CompactionEntries = nil
+	state.chat.ContextTokens = 0
 	state.chat.DebugTrace = nil
 	state.chat.UpdatedAt = time.Now().UnixMilli()
 	state.editor.SetText(text, false)
@@ -2155,6 +2225,7 @@ func (a *chatController) regenerateChatConversation(messageID string) {
 	}
 	state.chat.Conversations = slices.Clone(state.chat.Conversations[:userIndex+1])
 	state.chat.CompactionEntries = nil
+	state.chat.ContextTokens = 0
 	state.chat.DebugTrace = nil
 	state.chat.UpdatedAt = time.Now().UnixMilli()
 	key, revision, chat := beginChatRequestLocked(state)
@@ -2252,6 +2323,9 @@ func (a *chatController) handleChatKey(event woxui.KeyEvent, dedicated bool) boo
 	}
 	// A persistent history drawer does not own composer keys. Its rows and
 	// delete buttons handle activation through their own retained focus nodes.
+	if chatOptionsPanel(panel) {
+		return a.chatOptionKey(event)
+	}
 	if panel != "" && panel != "history" {
 		return chatview.ChatCatalogKey(event, a.moveChatPanelSelection, a.activateChatPanelSelection, a.closeChatPanel)
 	}

@@ -745,6 +745,7 @@ func (c *formTableController) beginFormTableRowEdit(index int, rowEditorOnly, cl
 		}
 	}
 	state.rowForm = &fields
+	c.refreshAICommandFields(state, "")
 	state.appPicker = nil
 	state.queryVariable = nil
 	state.rowIndex = index
@@ -875,7 +876,7 @@ func formTableRowFromFields(definition formDefinition, fields *formFieldsState, 
 		}
 	}
 	for _, column := range definition.Value.Columns {
-		if column.HideInUpdate {
+		if column.HideInUpdate || column.Transient {
 			continue
 		}
 		value, editable := fields.values[column.Key]
@@ -1090,6 +1091,12 @@ func (c *formTableController) saveFormTableRowEdit() {
 		return
 	}
 	if fieldErrors := validateAISettingsTableRow(state.definition, state.rowForm); len(fieldErrors) > 0 {
+		state.fieldErrors = fieldErrors
+		expandFormTableGroupsForErrors(state)
+		c.invalidateFormTableWindow()
+		return
+	}
+	if fieldErrors := c.validateAICommandRow(state); len(fieldErrors) > 0 {
 		state.fieldErrors = fieldErrors
 		expandFormTableGroupsForErrors(state)
 		c.invalidateFormTableWindow()
@@ -1380,6 +1387,7 @@ func (c *formTableController) changeFormTableRowChoice(index, delta int) {
 			if key == "Name" {
 				applyAIProviderDefaultHostLocked(state, true, c.aiSettings().ProviderCatalog())
 			}
+			c.refreshAICommandFields(state, key)
 			if formTableRowDependsOnField(state.definition, key) {
 				applyFormTableRowVisibleFieldsLocked(state)
 			}

@@ -79,6 +79,7 @@ type activeAIChatCancel struct {
 }
 
 type aiChatRuntimeContext struct {
+	Tools         []common.Tool
 	Conversations []common.Conversation
 	DebugTrace    *common.AIChatDebugTrace
 }
@@ -706,6 +707,7 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 	preparedContext := r.buildRuntimeRequestContext(chatCtx, &runtimeChat)
 	chatDataMu.Lock()
 	aiChatData.CompactionEntries = runtimeChat.CompactionEntries
+	aiChatData.ContextTokens = runtimeChat.ContextTokens
 	runtimeContext = preparedContext
 	chatDataMu.Unlock()
 	r.saveChat(ctx, runtimeChat)
@@ -766,10 +768,12 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 		maxRounds = aiChatDefaultMaxToolCallRounds
 	}
 	chatErr := r.api.AIChatStream(chatCtx, aiChatData.Model, runtimeContext.Conversations, common.ChatOptions{
-		Tools:          r.initialToolsForRuntime(ctx, mentionIDs(aiChatData.Conversations, common.AIMentionKindPlugin)),
-		LoopPolicy:     common.LoopPolicy{MaxIterations: maxRounds, RetryOnFailure: true, MaxRetries: 3},
-		DebugTrace:     runtimeContext.DebugTrace,
-		DebugTraceName: "chat",
+		Tools:           runtimeContext.Tools,
+		ThinkingMode:    aiChatData.ThinkingMode,
+		ReasoningEffort: aiChatData.ReasoningEffort,
+		LoopPolicy:      common.LoopPolicy{MaxIterations: maxRounds, RetryOnFailure: true, MaxRetries: 3},
+		DebugTrace:      runtimeContext.DebugTrace,
+		DebugTraceName:  "chat",
 	}, func(streamResult common.ChatStreamData) {
 		var snapshot common.AIChatData
 		var shouldSendSnapshot bool
@@ -826,6 +830,9 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 		}
 		updateMainChatDebugTrace(runtimeContext.DebugTrace, aiChatData)
 
+		if !streamResult.IsNotFinished() && len(aiChatData.Conversations) > len(runtimeChat.Conversations) {
+			aiChatData.ContextTokens = runtimeChat.ContextTokens + estimateConversationTokens(aiChatData.Conversations[len(runtimeChat.Conversations):])
+		}
 		forceSend := streamResult.Status != common.ChatStreamStatusStreaming
 		snapshot, shouldSendSnapshot = snapshotChatData(forceSend)
 
@@ -894,21 +901,30 @@ func isInternalChatToolCall(toolCall common.ToolCallInfo) bool {
 // mutating persisted conversations. Long chats use the latest compaction entry
 // as a runtime checkpoint, while the saved chat keeps the full history.
 func (r *AIChatPlugin) buildRuntimeRequestContext(ctx context.Context, aiChatData *common.AIChatData) aiChatRuntimeContext {
-	r.maybeAppendCompactionEntry(ctx, aiChatData)
+	info := ai.ModelDetails(aiChatData.Model).ModelCapabilities
+	tools := r.chatTools(ctx, *aiChatData, info)
+	toolTokens := estimateToolTokens(tools)
+	r.maybeAppendCompactionEntry(ctx, aiChatData, info, toolTokens, false)
 
-	runtimeConversations := r.composeRuntimeConversations(ctx, *aiChatData, latestCompactionEntry(aiChatData.CompactionEntries), true)
+	runtimeConversations := r.composeTurn(ctx, *aiChatData, latestCompactionEntry(aiChatData.CompactionEntries), true, info.Tools != common.Unsupported)
+	aiChatData.ContextTokens = estimateConversationTokens(runtimeConversations) + toolTokens
 	trace := (*common.AIChatDebugTrace)(nil)
 	if util.IsDev() {
 		trace = &common.AIChatDebugTrace{
 			EstimatedPersistedTokens: estimateConversationTokens(aiChatData.Conversations),
-			EstimatedRuntimeTokens:   estimateConversationTokens(runtimeConversations),
+			EstimatedRuntimeTokens:   aiChatData.ContextTokens,
 		}
 	}
 
-	return aiChatRuntimeContext{Conversations: runtimeConversations, DebugTrace: trace}
+	return aiChatRuntimeContext{Tools: tools, Conversations: runtimeConversations, DebugTrace: trace}
 }
 
 func (r *AIChatPlugin) composeRuntimeConversations(ctx context.Context, aiChatData common.AIChatData, compactionEntry *common.AIChatCompactionEntry, expandCurrentSkillRefs bool) []common.Conversation {
+	return r.composeTurn(ctx, aiChatData, compactionEntry, expandCurrentSkillRefs, ai.ModelDetails(aiChatData.Model).Tools != common.Unsupported)
+}
+
+// composeTurn uses the same tool decision as the request body and context budget.
+func (r *AIChatPlugin) composeTurn(ctx context.Context, aiChatData common.AIChatData, compactionEntry *common.AIChatCompactionEntry, expandCurrentSkillRefs, allowTools bool) []common.Conversation {
 	recentConversations := r.recentConversationsForRuntime(ctx, aiChatData.Conversations, compactionEntry)
 	runtimeConversations := make([]common.Conversation, 0, len(recentConversations)+4)
 	runtimeConversations = append(runtimeConversations, common.Conversation{
@@ -921,21 +937,25 @@ func (r *AIChatPlugin) composeRuntimeConversations(ctx context.Context, aiChatDa
 		runtimeConversations = append(runtimeConversations, common.Conversation{Role: common.ConversationRoleSystem, Text: prompt})
 	}
 
-	if availableSkillsPrompt := ai.FormatAvailableSkillsPrompt(ai.SkillsForContext(ctx)); availableSkillsPrompt != "" {
-		runtimeConversations = append(runtimeConversations, common.Conversation{
-			Id:        uuid.NewString(),
-			Role:      common.ConversationRoleSystem,
-			Text:      availableSkillsPrompt,
-			Timestamp: util.GetSystemTimestamp(),
-		})
-	}
-	if availableToolsPrompt := ai.FormatAvailableToolsPrompt(r.availableToolsForRuntime(ctx, mentionIDs(aiChatData.Conversations, common.AIMentionKindPlugin))); availableToolsPrompt != "" {
-		runtimeConversations = append(runtimeConversations, common.Conversation{
-			Id:        uuid.NewString(),
-			Role:      common.ConversationRoleSystem,
-			Text:      availableToolsPrompt,
-			Timestamp: util.GetSystemTimestamp(),
-		})
+	// Skill discovery requires the read_skill tool. Explicit skill references
+	// below are expanded locally and still work for text-only turns.
+	if allowTools {
+		if availableSkillsPrompt := ai.FormatAvailableSkillsPrompt(ai.SkillsForContext(ctx)); availableSkillsPrompt != "" {
+			runtimeConversations = append(runtimeConversations, common.Conversation{
+				Id:        uuid.NewString(),
+				Role:      common.ConversationRoleSystem,
+				Text:      availableSkillsPrompt,
+				Timestamp: util.GetSystemTimestamp(),
+			})
+		}
+		if availableToolsPrompt := ai.FormatAvailableToolsPrompt(r.availableToolsForRuntime(ctx, mentionIDs(aiChatData.Conversations, common.AIMentionKindPlugin))); availableToolsPrompt != "" {
+			runtimeConversations = append(runtimeConversations, common.Conversation{
+				Id:        uuid.NewString(),
+				Role:      common.ConversationRoleSystem,
+				Text:      availableToolsPrompt,
+				Timestamp: util.GetSystemTimestamp(),
+			})
+		}
 	}
 	if compactionEntry != nil && strings.TrimSpace(compactionEntry.Summary) != "" {
 		runtimeConversations = append(runtimeConversations, common.Conversation{
@@ -1003,15 +1023,24 @@ func (r *AIChatPlugin) recentConversationsForRuntime(ctx context.Context, conver
 	return cloneAIConversations(conversations)
 }
 
-func (r *AIChatPlugin) maybeAppendCompactionEntry(ctx context.Context, aiChatData *common.AIChatData) {
+// Keep whole turns and append a checkpoint only if the summary frees context.
+func (r *AIChatPlugin) maybeAppendCompactionEntry(ctx context.Context, aiChatData *common.AIChatData, info common.ModelCapabilities, toolTokens int, force bool) {
+	trigger, target := compactionBudget(info)
 	latestEntry := latestCompactionEntry(aiChatData.CompactionEntries)
-	beforeRuntime := r.composeRuntimeConversations(ctx, *aiChatData, latestEntry, true)
-	estimatedTokensBefore := estimateConversationTokens(beforeRuntime)
-	if estimatedTokensBefore <= aiChatCompactionTriggerEstimatedTokens {
+	beforeRuntime := r.composeTurn(ctx, *aiChatData, latestEntry, true, info.Tools != common.Unsupported)
+	estimatedTokensBefore := estimateConversationTokens(beforeRuntime) + toolTokens
+	if !force && estimatedTokensBefore <= trigger {
 		return
 	}
 
-	keepStart := findCompactionKeepStartIndex(aiChatData.Conversations)
+	minimum := aiChatCompactionMinRecentUserTurns
+	if force || info.ContextLimit > 0 || info.InputLimit > 0 {
+		minimum = 1
+	}
+	if force {
+		target = 0
+	}
+	keepStart := findCompactionKeepStartIndex(aiChatData.Conversations, max(0, target-toolTokens), minimum)
 	if keepStart <= 0 || keepStart >= len(aiChatData.Conversations) {
 		return
 	}
@@ -1053,7 +1082,10 @@ func (r *AIChatPlugin) maybeAppendCompactionEntry(ctx context.Context, aiChatDat
 		Model:                        aiChatData.Model,
 		CreatedAt:                    util.GetSystemTimestamp(),
 	}
-	entry.EstimatedTokensAfter = estimateConversationTokens(r.composeRuntimeConversations(ctx, *aiChatData, &entry, true))
+	entry.EstimatedTokensAfter = estimateConversationTokens(r.composeTurn(ctx, *aiChatData, &entry, true, info.Tools != common.Unsupported)) + toolTokens
+	if entry.EstimatedTokensAfter >= estimatedTokensBefore {
+		return
+	}
 	aiChatData.CompactionEntries = append(aiChatData.CompactionEntries, entry)
 	r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: created compaction entry, chat: %s, beforeTokens: %d, afterTokens: %d, firstKept: %s", aiChatData.Id, entry.EstimatedTokensBefore, entry.EstimatedTokensAfter, entry.FirstKeptConversationId))
 }
@@ -1131,9 +1163,9 @@ type aiChatConversationTurn struct {
 	end   int
 }
 
-func findCompactionKeepStartIndex(conversations []common.Conversation) int {
+func findCompactionKeepStartIndex(conversations []common.Conversation, target, minimum int) int {
 	turns := splitConversationTurns(conversations)
-	if len(turns) <= aiChatCompactionMinRecentUserTurns {
+	if len(turns) <= minimum {
 		return 0
 	}
 
@@ -1143,7 +1175,7 @@ func findCompactionKeepStartIndex(conversations []common.Conversation) int {
 	for i := len(turns) - 1; i >= 0; i-- {
 		turn := turns[i]
 		turnTokens := estimateConversationTokens(conversations[turn.start:turn.end])
-		if keptUserTurns >= aiChatCompactionMinRecentUserTurns && keptTokens+turnTokens > aiChatCompactionRecentTargetTokens {
+		if keptUserTurns >= minimum && keptTokens+turnTokens > target {
 			break
 		}
 		keptTokens += turnTokens
@@ -1246,8 +1278,8 @@ func estimateTextTokens(text string) int {
 	if text == "" {
 		return 0
 	}
-	runeCount := len([]rune(text))
-	return (runeCount + 3) / 4
+	// UTF-8 byte length avoids counting four CJK characters as a single token.
+	return (len(text) + 3) / 4
 }
 
 // cloneAIChatDataForUI copies mutable slices before delivery so concurrent
@@ -1711,31 +1743,32 @@ func (r *AIChatPlugin) summarizeConversationsSection(ctx context.Context, model 
 		},
 	}
 
-	var sb strings.Builder
-	var done = make(chan struct{})
+	// A provider error is never a summary. The buffered result also lets a
+	// late completion exit safely after the caller has cancelled.
+	done := make(chan common.ChatStreamData, 1)
 	if model.Name == "" {
 		model = r.GetDefaultModel(ctx)
 	}
-	streamErr := r.api.AIChatStream(ctx, model, promptConversations, common.EmptyChatOptions, func(streamResult common.ChatStreamData) {
-		if streamResult.Status == common.ChatStreamStatusFinished {
-			sb.WriteString(streamResult.Data)
-			close(done)
-		}
-		if streamResult.Status == common.ChatStreamStatusError {
-			sb.WriteString(streamResult.Data)
-			close(done)
+	err := r.api.AIChatStream(ctx, model, promptConversations, common.EmptyChatOptions, func(result common.ChatStreamData) {
+		if result.Status == common.ChatStreamStatusFinished || result.Status == common.ChatStreamStatusError {
+			select {
+			case done <- result:
+			default:
+			}
 		}
 	})
-	if streamErr != nil {
-		return "", streamErr
+	if err != nil {
+		return "", err
 	}
-
 	select {
-	case <-done:
+	case result := <-done:
+		if result.Status == common.ChatStreamStatusError {
+			return "", errors.New("context summary failed")
+		}
+		return result.Data, nil
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	return sb.String(), nil
 }
 
 // withMessageAttachments materializes references only after skill tags have been processed.

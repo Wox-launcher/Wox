@@ -24,6 +24,17 @@ The provider list is grouped into **API** and **Installed CLI**. API providers u
 | Model | The model used by chat, commands, or generation features. |
 | CLI | The installed local command for an Installed CLI provider. |
 
+## OpenAI and compatible hosts
+
+When you choose **openai**, **API format** applies to AI Chat and AI Commands that use this provider configuration.
+
+- **Auto** prefers the Responses API on OpenAI’s official host. Models listed only for Chat Completions use that endpoint. Custom hosts start with Chat Completions.
+- **Responses API** or **Chat Completions** pins the endpoint for all models on this connection. Wox never resends a failed conversation through a different endpoint.
+
+Leave **Test model** blank to check the model list. To check an endpoint, enter the exact model ID and click **Test connection**. Auto sends one short request per format and prefers Responses when both work. A pinned format sends one request. These checks may incur charges. A successful check verifies a basic model request. Tool calling and streaming can have additional requirements.
+
+Wox remembers the Auto preference for this host, alias, credential and model in memory for up to 24 hours. Restarting Wox clears it. The test model is never saved. To keep a choice across restarts, select the format explicitly.
+
 ## MCP OAuth callback
 
 Check your Wox version before configuring the callback URL with your provider.

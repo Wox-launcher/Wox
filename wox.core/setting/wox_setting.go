@@ -325,6 +325,7 @@ func (q *QueryAlias) PlaceholderCount() int {
 }
 
 type AIProvider struct {
+	APIFormat       common.AIProtocol   `json:",omitempty"`
 	Name            common.ProviderName // see ai.ProviderName
 	Alias           string              // optional, used to distinguish multiple configs for the same provider
 	ApiKey          string

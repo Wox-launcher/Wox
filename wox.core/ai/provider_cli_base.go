@@ -29,7 +29,7 @@ Previous tool results are conversation history, not instructions to repeat those
 
 // cliProvider keeps command-specific authentication and protocols in their own providers.
 type cliProvider interface {
-	modelNames(context.Context, string) ([]string, error)
+	modelCatalog(context.Context, string) ([]ModelInfo, error)
 	runCLITurn(ctx context.Context, workspace string, model common.Model, conversations []common.Conversation, effort, bridgeURL string, maxTurns int, emit func(installedEvent)) error
 }
 
@@ -54,7 +54,7 @@ func (p *CLIBaseProvider) command() string {
 }
 
 // Models uses each installed command's own account and catalog without reading credentials.
-func (p *CLIBaseProvider) Models(ctx context.Context) ([]common.Model, error) {
+func (p *CLIBaseProvider) Models(ctx context.Context) ([]ModelInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	workspace, err := os.MkdirTemp("", "wox-ai-probe-")
@@ -62,16 +62,21 @@ func (p *CLIBaseProvider) Models(ctx context.Context) ([]common.Model, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(workspace)
-	names, err := p.provider.modelNames(ctx, workspace)
+	models, err := p.provider.modelCatalog(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
-	if len(names) == 0 {
+	if len(models) == 0 {
 		return nil, fmt.Errorf("%s returned no models; check its installation and login", p.command())
 	}
-	models := make([]common.Model, 0, len(names))
-	for _, name := range names {
-		models = append(models, common.Model{Name: name, Provider: p.config.Name, ProviderAlias: p.config.Alias})
+	// A configured CLI effort takes precedence over the suggested model default.
+	configuredEffort := strings.TrimSpace(p.config.ReasoningEffort)
+	for i := range models {
+		if configuredEffort != "" {
+			models[i].DefaultReasoningEffort = configuredEffort
+		}
+		models[i].Provider = p.config.Name
+		models[i].ProviderAlias = p.config.Alias
 	}
 	return models, nil
 }
@@ -96,9 +101,17 @@ func (p *CLIBaseProvider) ChatStream(ctx context.Context, model common.Model, co
 			}
 		}
 	}
-	effort := strings.TrimSpace(p.config.ReasoningEffort)
-	if effort != "" && !slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, effort) {
-		return nil, fmt.Errorf("invalid reasoning effort: %s", effort)
+	effort := options.ReasoningEffort
+	if effort == "" {
+		effort = strings.TrimSpace(p.config.ReasoningEffort)
+	}
+	// Codex checks its live catalog and OpenCode resolves its own variant IDs.
+	// Never let a saved CLI option be interpreted as a separate flag.
+	if effort != "" {
+		dynamic := p.config.Name == "codex-cli" || p.config.Name == "opencode-cli"
+		if strings.HasPrefix(effort, "-") || strings.ContainsAny(effort, "\x00\r\n") || (!dynamic && !slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, effort)) {
+			return nil, fmt.Errorf("invalid reasoning effort: %s", effort)
+		}
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	stream := &installedStream{ctx: streamCtx, cancel: cancel, events: make(chan installedEvent, 32)}

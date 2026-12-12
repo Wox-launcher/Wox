@@ -29,14 +29,14 @@ func (p *MiniMaxProvider) GetDefaultHost() string {
 	return miniMaxDefaultHost
 }
 
-func (p *MiniMaxProvider) Models(ctx context.Context) ([]common.Model, error) {
-	models := make([]common.Model, 0, len(miniMaxModels))
+func (p *MiniMaxProvider) Models(ctx context.Context) ([]ModelInfo, error) {
+	models := make([]ModelInfo, 0, len(miniMaxModels))
 	for _, modelName := range miniMaxModels {
-		models = append(models, common.Model{
+		models = append(models, ModelInfo{Model: common.Model{
 			Name:          modelName,
 			Provider:      common.ProviderName(p.connectContext.Name),
 			ProviderAlias: p.connectContext.Alias,
-		})
+		}})
 	}
 
 	return models, nil

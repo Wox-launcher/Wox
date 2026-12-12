@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"wox/ai"
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
@@ -56,13 +57,15 @@ const (
 )
 
 type commandSetting struct {
-	Name          string `json:"name"`
-	Command       string `json:"command"`
-	Model         string `json:"model"`
-	ThinkingMode  string `json:"thinkingMode"`
-	Prompt        string `json:"prompt"`
-	DefaultAction string `json:"defaultAction"`
-	Vision        bool   `json:"vision"` // does the command interact with vision
+	Name            string `json:"name"`
+	Command         string `json:"command"`
+	Model           string `json:"model"`
+	ThinkingMode    string `json:"thinkingMode"`
+	ReasoningEffort string `json:"reasoningEffort"`
+	ExtraBody       string `json:"extraBody"`
+	Prompt          string `json:"prompt"`
+	DefaultAction   string `json:"defaultAction"`
+	Vision          bool   `json:"vision"` // does the command interact with vision
 }
 
 type aiStreamPreviewData struct {
@@ -156,6 +159,9 @@ func (c *Plugin) GetMetadata() plugin.Metadata {
 					Key:     "commands",
 					Title:   "i18n:plugin_ai_command_commands",
 					Tooltip: "i18n:plugin_ai_command_commands_tooltip",
+					Groups: []definition.PluginSettingValueTableGroup{
+						{Key: "advanced", Title: "i18n:plugin_ai_command_advanced", CollapsedByDefault: true},
+					},
 					Columns: []definition.PluginSettingValueTableColumn{
 						{
 							Key:     "name",
@@ -209,6 +215,15 @@ func (c *Plugin) GetMetadata() plugin.Metadata {
 							},
 						},
 						{
+							Key:         "reasoningEffort",
+							Label:       "i18n:plugin_ai_command_reasoning_effort",
+							Type:        definition.PluginSettingValueTableColumnTypeSelect,
+							HideInTable: true,
+							SelectOptions: []definition.PluginSettingValueSelectOption{
+								{Label: "i18n:plugin_ai_command_thinking_mode_provider_default", Value: ""},
+							},
+						},
+						{
 							Key:          "prompt",
 							Label:        "i18n:plugin_ai_command_prompt",
 							Type:         definition.PluginSettingValueTableColumnTypeAICommandPrompt,
@@ -239,6 +254,15 @@ func (c *Plugin) GetMetadata() plugin.Metadata {
 								{Label: "i18n:plugin_ai_command_default_action_run_and_show", Value: aiCommandDefaultActionRunAndShow},
 								{Label: "i18n:plugin_ai_command_default_action_run_and_paste", Value: aiCommandDefaultActionRunAndPaste},
 							},
+						},
+						{
+							Key:          "extraBody",
+							Label:        "i18n:plugin_ai_command_extra_body",
+							Tooltip:      "i18n:plugin_ai_command_extra_body_tooltip",
+							Group:        "advanced",
+							Type:         definition.PluginSettingValueTableColumnTypeText,
+							TextMaxLines: 6,
+							HideInTable:  true,
 						},
 					},
 				},
@@ -536,7 +560,12 @@ func (c *Plugin) startAICommandStream(ctx context.Context, command commandSettin
 			}
 		}
 
-		err := c.api.AIChatStream(ctx, command.AIModel(), conversations, common.ChatOptions{ThinkingMode: command.NormalizedThinkingMode()}, func(streamResult common.ChatStreamData) {
+		chatOptions := common.ChatOptions{
+			ThinkingMode:    command.NormalizedThinkingMode(),
+			ReasoningEffort: command.ReasoningEffort,
+			ExtraBody:       command.ExtraBody,
+		}
+		onResult := func(streamResult common.ChatStreamData) {
 			if options.onStreamResult != nil {
 				options.onStreamResult(ctx, streamResult)
 			}
@@ -577,7 +606,14 @@ func (c *Plugin) startAICommandStream(ctx context.Context, command commandSettin
 				}
 				sendFinal(aiCommandFinalResult{Err: fmt.Errorf("%s", streamResult.Data)})
 			}
-		})
+		}
+		model := command.AIModel()
+		var err error
+		if problem := ai.ChatCompatibility(common.AIChatData{Model: model, Conversations: conversations}); problem != "" {
+			err = errors.New(i18n.GetI18nManager().TranslateWox(ctx, problem))
+		} else {
+			err = c.api.AIChatStream(ctx, model, conversations, chatOptions, onResult)
+		}
 		if err != nil {
 			if options.onStreamResult != nil {
 				options.onStreamResult(ctx, common.ChatStreamData{Status: common.ChatStreamStatusError, Data: err.Error()})

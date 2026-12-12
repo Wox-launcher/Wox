@@ -25,9 +25,9 @@ func NewGrokCLIClient(_ context.Context, config setting.AIProvider) Provider {
 	return p
 }
 
-// modelNames reads the installed command's authenticated catalog.
-func (p *GrokCLIProvider) modelNames(ctx context.Context, workspace string) ([]string, error) {
-	var names []string
+// modelCatalog reads the installed command's authenticated catalog.
+func (p *GrokCLIProvider) modelCatalog(ctx context.Context, workspace string) ([]ModelInfo, error) {
+	var models []ModelInfo
 
 	output, err := p.output(ctx, workspace, []string{"--no-auto-update", "models"})
 	if err != nil {
@@ -39,10 +39,10 @@ func (p *GrokCLIProvider) modelNames(ctx context.Context, workspace string) ([]s
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && (fields[0] == "*" || fields[0] == "-") {
-			names = append(names, fields[1])
+			models = append(models, ModelInfo{Model: common.Model{Name: fields[1]}})
 		}
 	}
-	return names, nil
+	return models, nil
 }
 
 // turnCommand configures only this invocation, preserving the user's CLI settings.

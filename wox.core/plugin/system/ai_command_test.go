@@ -22,6 +22,7 @@ type aiCommandTestAPI struct {
 
 	mu           sync.Mutex
 	streamCalls  int
+	lastOptions  common.ChatOptions
 	streamDone   chan struct{}
 	streamEvents []common.ChatStreamData
 	notifyCh     chan string
@@ -73,6 +74,7 @@ func (a *aiCommandTestAPI) AIChatStream(ctx context.Context, model common.Model,
 
 	a.mu.Lock()
 	a.streamCalls++
+	a.lastOptions = options
 	a.mu.Unlock()
 
 	select {
@@ -146,7 +148,11 @@ func findAICommandAction(t *testing.T, actions []plugin.QueryResultAction, name 
 }
 
 func TestAICommandQueryCommandIsLazyAndDefaultsToRun(t *testing.T) {
-	api := newAICommandTestAPI(t, []map[string]any{aiCommandTestCommand("")})
+	command := aiCommandTestCommand("")
+	command["model"] = `{"Name":"ds","Provider":"deepseek"}`
+	command["reasoningEffort"] = "future"
+	command["extraBody"] = `{"temperature":0}`
+	api := newAICommandTestAPI(t, []map[string]any{command})
 	p := &Plugin{api: api}
 
 	results := p.queryCommand(context.Background(), plugin.Query{Command: "grammar", Search: "this are bad"})
@@ -170,6 +176,9 @@ func TestAICommandQueryCommandIsLazyAndDefaultsToRun(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Run action did not start the AI stream")
 	}
+	require.Equal(t, command["reasoningEffort"], api.lastOptions.ReasoningEffort)
+	require.Equal(t, command["extraBody"], api.lastOptions.ExtraBody)
+	require.Equal(t, common.ChatThinkingModeProviderDefault, api.lastOptions.ThinkingMode)
 }
 
 func TestAICommandDefaultActionCanRunAndPaste(t *testing.T) {

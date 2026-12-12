@@ -216,13 +216,17 @@ func (a *App) loadAIModels() {
 		for _, tableEditor := range []*formTableEditorState{a.formTables.launcherEditor, a.formTables.settingsEditor} {
 			if tableEditor != nil && tableEditor.rowForm != nil {
 				applyAIModelOptionsLocked(tableEditor.rowForm, models)
+				a.formTables.refreshAICommandFields(tableEditor, "")
 			}
+		}
+		if a.formTables.settingsEditor != nil {
+			a.settingsWindow.invalidateSettingsWindow()
 		}
 		if a.chat.chatPreview != nil && (a.chat.chatPreview.panel == "models" || a.chat.chatPreview.panel == chatCommandPanel) {
 			a.chat.chatPreview.panelSelected = 0
 			if a.chat.chatPreview.panel == "models" {
-				for index, model := range models {
-					if model == a.chat.chatPreview.chat.Model {
+				for index, item := range a.chat.commandPaletteItems() {
+					if item.current {
 						a.chat.chatPreview.panelSelected = index
 						break
 					}

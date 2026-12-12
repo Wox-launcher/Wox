@@ -534,6 +534,9 @@ func (c *formTableController) formTableRowLabelWidth(definitions []formDefinitio
 	}
 	style := woxui.TextStyle{Size: 14, Weight: woxui.FontWeightSemibold}
 	for _, definition := range definitions {
+		if definition.hidden {
+			continue
+		}
 		label := strings.TrimSpace(c.language.translate(definition.Value.Label))
 		if label == "" {
 			continue
@@ -708,7 +711,7 @@ func (c *formTableController) buildFormTableRowEditor(snapshot *formTableEditorS
 			disabled = snapshot.providerTest.loading
 		}
 		rows = append(rows, launcherview.FormButtonField(launcherview.FormButtonFieldProps{
-			ID: "ai-provider-test-field", ButtonID: "ai-provider-test", Label: label, ButtonLabel: label,
+			ID: "ai-provider-test-field", ButtonID: "ai-provider-test", ButtonLabel: label,
 			Description: description, Disabled: disabled, Width: fieldWidth, Height: fieldHeight, LabelWidth: labelWidth,
 			Theme: palette, OnTap: c.testAIProvider,
 		}))

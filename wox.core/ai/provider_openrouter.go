@@ -2,6 +2,8 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"wox/common"
 	"wox/setting"
 )
@@ -31,6 +33,33 @@ func NewOpenRouterProvider(ctx context.Context, connectContext setting.AIProvide
 
 	return &OpenRouterProvider{
 		OpenAIBaseProvider: NewOpenAIBaseProviderWithOptions(connectContext, OpenAIBaseProviderOptions{
+			ModelReasoning: func(model openAIModelObject) ([]string, string) {
+				var effort struct {
+					Levels    json.RawMessage `json:"supported_efforts"`
+					Default   string          `json:"default_effort"`
+					Mandatory bool            `json:"mandatory"`
+				}
+				if json.Unmarshal(model.Reasoning, &effort) != nil {
+					return []string{}, ""
+				}
+				// An omitted selector means no levels. Only explicit null accepts all gateway values.
+				levels := []string{}
+				if string(effort.Levels) == "null" {
+					levels = []string{"max", "xhigh", "high", "medium", "low", "minimal", "none"}
+				} else if len(effort.Levels) > 0 && json.Unmarshal(effort.Levels, &levels) != nil {
+					return []string{}, ""
+				}
+				if effort.Mandatory {
+					levels = slices.DeleteFunc(levels, func(v string) bool { return v == "none" })
+				}
+				return levels, effort.Default
+			},
+			ChatRequestExtraBody: func(_ context.Context, _ common.Model, _ []common.Conversation, options common.ChatOptions) map[string]any {
+				if options.ReasoningEffort == "" {
+					return nil
+				}
+				return map[string]any{"reasoning": map[string]string{"effort": options.ReasoningEffort}}
+			},
 			Headers: map[string]string{
 				"HTTP-Referer": "https://github.com/Wox-launcher/Wox",
 				"X-Title":      "Wox",

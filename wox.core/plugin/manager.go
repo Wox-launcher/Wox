@@ -94,7 +94,6 @@ type Manager struct {
 	pluginPreviews             *pluginPreviewRegistry
 	queryScheduler             *queryScheduler
 	autoQueryHistory           *autoQueryHistoryRecorder
-	aiProviders                *util.HashMap[string, ai.Provider]
 	snapshotRefreshStates      *util.HashMap[string, snapshotRefreshState]
 	externalSnapshotRefreshSem chan struct{}
 	activeBrowserUrl           atomic.Value // Active browser URL before Wox is activated.
@@ -144,7 +143,6 @@ func newManager() *Manager {
 		resultStore:                newQueryResultStore(),
 		pluginPreviews:             newPluginPreviewRegistry(),
 		queryScheduler:             newQueryScheduler(),
-		aiProviders:                util.NewHashMap[string, ai.Provider](),
 		snapshotRefreshStates:      util.NewHashMap[string, snapshotRefreshState](),
 		externalSnapshotRefreshSem: make(chan struct{}, 2),
 		autoQueryHistory: newAutoQueryHistoryRecorder(autoRecordQueryHistoryDelay, func(ctx context.Context, query common.PlainQuery) {
@@ -2513,14 +2511,6 @@ func (m *Manager) GetAIChatPluginChater(ctx context.Context) common.AIChater {
 }
 
 func (m *Manager) GetAIProvider(ctx context.Context, provider common.ProviderName, alias string) (ai.Provider, error) {
-	key := string(provider)
-	if alias != "" {
-		key = fmt.Sprintf("%s_%s", provider, alias)
-	}
-	if v, exist := m.aiProviders.Load(key); exist {
-		return v, nil
-	}
-
 	//check if provider has setting
 	aiProviderSettings := setting.GetSettingManager().GetWoxSetting(ctx).AIProviders.Get()
 	providerSetting, providerSettingExist := lo.Find(aiProviderSettings, func(item setting.AIProvider) bool {
@@ -2530,12 +2520,8 @@ func (m *Manager) GetAIProvider(ctx context.Context, provider common.ProviderNam
 		return nil, fmt.Errorf("ai provider setting not found: %s (alias=%s)", provider, alias)
 	}
 
-	newProvider, newProviderErr := ai.NewProvider(ctx, providerSetting)
-	if newProviderErr != nil {
-		return nil, newProviderErr
-	}
-	m.aiProviders.Store(key, newProvider)
-	return newProvider, nil
+	// Build from the same current configuration used for capability lookup.
+	return ai.NewProvider(ctx, providerSetting)
 }
 
 func (m *Manager) ExecutePluginDeeplink(ctx context.Context, pluginId string, arguments map[string]string) {

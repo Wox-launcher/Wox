@@ -130,7 +130,13 @@ func (s *CoreServices) AIModels(ctx context.Context, sessionID string) ([]contra
 	models := getAIModels(ctx)
 	converted := make([]contract.AIModel, len(models))
 	for index, model := range models {
-		converted[index] = contract.AIModel{Name: model.Name, Provider: string(model.Provider), ProviderAlias: model.ProviderAlias}
+		if model.Provider.IsInstalledCLI() {
+			model.Images = common.Unsupported
+		}
+		converted[index] = contract.AIModel{
+			Name: model.Name, Provider: string(model.Provider), ProviderAlias: model.ProviderAlias,
+			ModelCapabilities: model.ModelCapabilities, ReasoningEfforts: model.ReasoningEfforts, DefaultReasoningEffort: model.DefaultReasoningEffort,
+		}
 	}
 	return converted, nil
 }
@@ -218,8 +224,8 @@ func (s *CoreServices) CloneAISkills(ctx context.Context, sessionID string, sour
 }
 
 // getAIModels resolves configured providers while tolerating one provider failure.
-func getAIModels(ctx context.Context) []common.Model {
-	results := make([]common.Model, 0)
+func getAIModels(ctx context.Context) []ai.ModelInfo {
+	results := make([]ai.ModelInfo, 0)
 	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
 	for _, providerSetting := range woxSetting.AIProviders.Get() {
 		provider, err := ai.NewProvider(ctx, providerSetting)

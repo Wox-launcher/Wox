@@ -194,7 +194,14 @@ func TestAntigravityModelCatalogFoldsEffortTiers(t *testing.T) {
 		"claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)",
 		"custom-max\tCustom Max",
 	}, "\n")
-	got := parseAntigravityModelCatalog(raw)
+	catalog := parseAntigravityModelCatalog(raw)
+	var got []string
+	for _, model := range catalog {
+		got = append(got, model.Name)
+	}
+	if len(catalog) == 0 || !slices.Equal(catalog[0].ReasoningEfforts, []string{"high", "xhigh", "low"}) {
+		t.Fatalf("missing model effort tiers: %+v", catalog)
+	}
 	want := []string{
 		"gemini-4-neon",
 		"gemini-pro-orchestrator-neon",
@@ -338,10 +345,13 @@ func installedCLIHelper(mode string) error {
 			case "account/read":
 				result = map[string]any{"account": map[string]string{"type": "chatgpt"}}
 			case "model/list":
-				result = map[string]any{"data": []any{map[string]any{"model": "test-model", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "high"}}}}}
+				result = map[string]any{"data": []any{map[string]any{"model": "test-model", "defaultReasoningEffort": "high", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "high"}, map[string]string{"reasoningEffort": "future"}}}}}
 			case "thread/start":
 				result = map[string]any{"thread": map[string]string{"id": "thread-1"}}
 			case "turn/start":
+				if want := os.Getenv("WOX_TEST_CODEX_EFFORT"); want != "" && value.Get("params.effort").String() != want {
+					return fmt.Errorf("missing per-command effort %s", want)
+				}
 				for i, arg := range args {
 					if arg == "-c" && i+1 < len(args) && strings.HasPrefix(args[i+1], "mcp_servers={wox=") {
 						config := args[i+1]
@@ -409,7 +419,12 @@ func installedCLIHelper(mode string) error {
 		fmt.Println(`{"type":"result","is_error":false,"result":"hello"}`)
 	case "opencode-cli":
 		if len(args) > 0 && args[0] == "models" {
-			fmt.Println("test/model\n{\"variants\":{\"high\":{}}}")
+			fmt.Println(`test/model
+{
+  "capabilities": {"reasoning":{"effort":["default","future"]}}
+}
+test/custom
+{"variants":{"custom":{}}}`)
 			return nil
 		}
 		url := gjson.Get(os.Getenv("OPENCODE_CONFIG_CONTENT"), "mcp.wox.url").String()
@@ -506,7 +521,20 @@ func TestInstalledProvidersModelDiscoveryAndToolStreaming(t *testing.T) {
 				option.OnUpdate(option.Call)
 				return common.AgentToolExecutionResult{Result: result, Call: option.Call}
 			}}
-			stream, err := provider.ChatStream(ctx, models[0], []common.Conversation{{Role: common.ConversationRoleUser, Text: "hello"}}, options)
+			if name == "opencode-cli" {
+				if len(models) != 2 || !slices.Equal(models[0].ReasoningEfforts, []string{"future"}) || len(models[1].ReasoningEfforts) > 0 {
+					t.Fatalf("wrong OpenCode effort metadata: %+v", models)
+				}
+				options.ReasoningEffort = "future"
+			}
+			if name == "codex-cli" {
+				if models[0].DefaultReasoningEffort != "high" || !slices.Equal(models[0].ReasoningEfforts, []string{"high", "future"}) {
+					t.Fatalf("missing Codex effort metadata: %+v", models[0])
+				}
+				options.ReasoningEffort = "future"
+				t.Setenv("WOX_TEST_CODEX_EFFORT", "future")
+			}
+			stream, err := provider.ChatStream(ctx, models[0].Model, []common.Conversation{{Role: common.ConversationRoleUser, Text: "hello"}}, options)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -692,7 +720,7 @@ func TestInstalledRealToolRoundTrip(t *testing.T) {
 		option.OnUpdate(option.Call)
 		return common.AgentToolExecutionResult{Result: result, Call: option.Call}
 	}}
-	stream, err := p.ChatStream(ctx, models[0], []common.Conversation{{Role: common.ConversationRoleUser, Text: "Integration test: call the wox MCP list_tools tool, then its call_tool tool with name echo and arguments {\"text\":\"WOX_OK\"}. Do not use any other tools. Reply with only the tool result."}}, options)
+	stream, err := p.ChatStream(ctx, models[0].Model, []common.Conversation{{Role: common.ConversationRoleUser, Text: "Integration test: call the wox MCP list_tools tool, then its call_tool tool with name echo and arguments {\"text\":\"WOX_OK\"}. Do not use any other tools. Reply with only the tool result."}}, options)
 	if err != nil {
 		t.Fatal(err)
 	}

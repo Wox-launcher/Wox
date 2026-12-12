@@ -288,6 +288,22 @@ func (a *App) RemoveChat(_ context.Context, chatID string) error {
 // ReloadChatResources invalidates the requested AI catalogs.
 func (a *App) ReloadChatResources(_ context.Context, resourceName string) error {
 	return a.runOnUI("reload chat resources", func() {
+		if resourceName == "capabilities" {
+			// A public catalog update must not spawn CLI processes or refetch account model lists.
+			if a.aiSettings != nil {
+				a.aiSettings.refreshModelCapabilities()
+				for _, editor := range []*formTableEditorState{a.formTables.launcherEditor, a.formTables.settingsEditor} {
+					if editor != nil && editor.rowForm != nil {
+						a.formTables.refreshAICommandFields(editor, "")
+					}
+				}
+				if a.formTables.settingsEditor != nil {
+					a.settingsWindow.invalidateSettingsWindow()
+				}
+				a.invalidateChatSurfaces()
+			}
+			return
+		}
 		a.chat.reloadChatResourceName(resourceName)
 	})
 }
@@ -830,7 +846,7 @@ func fromCoreChatData(chat common.AIChatData) chatData {
 		debugTrace, _ = json.Marshal(snapshot)
 	}
 	return chatData{
-		ProjectID: chat.ProjectId, ID: chat.Id, Title: chat.Title, Conversations: conversations, CompactionEntries: compactions,
+		ProjectID: chat.ProjectId, ID: chat.Id, Title: chat.Title, Conversations: conversations, CompactionEntries: compactions, ChatReasoning: chat.ChatReasoning, ContextTokens: chat.ContextTokens,
 		Model: aiModel{Name: chat.Model.Name, Provider: string(chat.Model.Provider), ProviderAlias: chat.Model.ProviderAlias}, DebugTrace: debugTrace,
 		CreatedAt: chat.CreatedAt, UpdatedAt: chat.UpdatedAt, IsStreaming: chat.IsStreaming, IsSummary: chat.IsSummary,
 	}

@@ -30,9 +30,9 @@ var antigravityEffortTiers = []string{"xhigh", "medium", "high", "low", "max"}
 
 // parseAntigravityModelCatalog collapses per-effort variants (e.g. "gemini-4-neon-high\tGemini 4 Neon (High)")
 // into base model names so Wox's ReasoningEffort setting controls effort without duplicating entries.
-func parseAntigravityModelCatalog(output string) []string {
-	var names []string
-	seen := map[string]bool{}
+func parseAntigravityModelCatalog(output string) []ModelInfo {
+	var models []ModelInfo
+	indices := map[string]int{}
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 		if line == "" || strings.ContainsRune(line, '\x1b') {
@@ -48,23 +48,29 @@ func parseAntigravityModelCatalog(output string) []string {
 		}
 		label := strings.TrimSpace(strings.TrimPrefix(line, slug))
 		lowerLabel := strings.ToLower(label)
+		effort := ""
 		for _, tier := range antigravityEffortTiers {
 			if base, ok := strings.CutSuffix(slug, "-"+tier); ok && base != "" && strings.HasSuffix(lowerLabel, "("+tier+")") {
 				slug = base
+				effort = tier
 				break
 			}
 		}
-		if seen[slug] {
-			continue
+		index, found := indices[slug]
+		if !found {
+			index = len(models)
+			indices[slug] = index
+			models = append(models, ModelInfo{Model: common.Model{Name: slug}})
 		}
-		seen[slug] = true
-		names = append(names, slug)
+		if effort != "" && !slices.Contains(models[index].ReasoningEfforts, effort) {
+			models[index].ReasoningEfforts = append(models[index].ReasoningEfforts, effort)
+		}
 	}
-	return names
+	return models
 }
 
-// modelNames reads the installed command's authenticated catalog.
-func (p *AntigravityCLIProvider) modelNames(ctx context.Context, workspace string) ([]string, error) {
+// modelCatalog reads the installed command's authenticated catalog.
+func (p *AntigravityCLIProvider) modelCatalog(ctx context.Context, workspace string) ([]ModelInfo, error) {
 	output, err := p.output(ctx, workspace, []string{"models"})
 	if err != nil {
 		return nil, err

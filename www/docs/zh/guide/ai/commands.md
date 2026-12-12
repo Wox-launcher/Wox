@@ -15,6 +15,25 @@ AI 命令把一段保存好的 prompt 变成可重复使用的 Wox 命令。适�
 
 如果命令需要读取当前选区，可以在快捷键查询中使用 `ai translate {wox:selected_text}`；命令通过 `{wox:input_text}` 接收这段文本。
 
+## 模型参数
+
+同一个模型可以在不同命令中使用不同的参数。服务商提供独立思考开关时，命令中会显示「思考模式」。关闭思考会清除此命令的推理强度。
+
+如果服务商或[缓存的模型资料](../plugins/system/chat.md#模型资料)提供了当前接口可用的推理档位，Wox 会按原顺序显示「推理强度」选项。选择「Provider 默认」时，命令不指定推理强度，沿用服务商设置。如果模型列表没有提供档位，API 模型仍可通过「高级设置 → 附加请求参数（JSON）」指定参数。
+
+可以留空，也可以填写一个 JSON 对象。如果接口同时支持下面两个字段，可以这样填写。
+
+```json
+{
+  "reasoning_effort": "high",
+  "thinking": { "type": "enabled" }
+}
+```
+
+Wox 会保留各字段的 JSON 类型。使用 [Responses API](settings.md#openai-和兼容服务) 时，Wox 将 `reasoning_effort` 转为 `reasoning.effort`，将 `max_tokens` 或 `max_completion_tokens` 转为 `max_output_tokens`。同一参数只需写一种形式。`input`、`instructions`、`store` 和会话状态由 Wox 管理。更换模型后，请核对新接口支持的参数。本机 CLI 不使用此设置。
+
+附加参数不能覆盖 Wox 已设置的字段，包括手动选择的思考模式和推理强度。如果要在 JSON 中设置这些字段，先将对应选项改回「Provider 默认」。使用 Responses 时，可以在 `reasoning` 中填写所选强度以外的字段。Wox 始终保留 `model`、`messages`、`stream`、`tools`、`tool_choice`、`functions` 和 `function_call`。如果服务商拒绝某个参数，运行命令时会显示错误。
+
 ## 示例：根据 diff 写提交说明
 
 命令设置：
