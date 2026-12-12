@@ -76,9 +76,7 @@ jobs:
         shell: bash
         working-directory: wox.core
         run: >-
-          go test ./ui/runtime ./ui/runtime/internal/window ./ui/runtime/internal/graphics
-          ./ui/widget ./ui/launcher ./ui/launcher/component ./ui/woxview ./ui/pluginwindow
-          ./ui ./plugin ./plugin/host ./plugin/system -run '^$'
+          go test ./ui/... ./plugin ./plugin/host ./plugin/system -run '^$'
 
   unit-pr:
     name: UI contracts and core race tests

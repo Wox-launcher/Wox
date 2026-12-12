@@ -959,6 +959,13 @@ func TestSelectableIndexFromPreservesExplicitRefreshIndex(t *testing.T) {
 func TestRefreshHomepagePreservesSelection(t *testing.T) {
 	services := &sendQueryRecorderServices{}
 	app := newSendQueryTestApp(services, newInputQuery(""), showAppParams{StartPage: setting.StartPageHomepage})
+	app.uiCall = func(fn func()) error {
+		fn()
+		if services.registeredHomepage != app.querySession.query.QueryID {
+			t.Fatal("homepage yielded before registering its generation")
+		}
+		return nil
+	}
 	app.resultList.selected = 2
 	if err := app.RefreshQuery(context.Background(), common.RefreshQueryOptions{PreserveSelectedIndex: true}); err != nil {
 		t.Fatalf("refresh homepage: %v", err)
@@ -1465,14 +1472,22 @@ func TestStaleHomepageResponseStillDropsRetainedResults(t *testing.T) {
 
 type sendQueryRecorderServices struct {
 	contract.Services
-	startedQuery   common.PlainQuery
-	homepageCalled chan struct{}
+	registeredHomepage string
+	startedQuery       common.PlainQuery
+	homepageCalled     chan struct{}
 }
 
 func (s *sendQueryRecorderServices) StartQuery(_ context.Context, request contract.QueryRequest, _ contract.QueryView) error {
 	s.startedQuery = request.Query
 	return nil
 }
+
+func (s *sendQueryRecorderServices) BeginSessionQuery(ctx context.Context, _, id string) context.Context {
+	s.registeredHomepage = id
+	return ctx
+}
+
+func (*sendQueryRecorderServices) SelectedResultChanged(context.Context, string, string, string) {}
 
 func (s *sendQueryRecorderServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
 	select {
@@ -1641,15 +1656,18 @@ func TestInformationalGlanceCanBeTapped(t *testing.T) {
 func TestUpdatedResultBoundaryKeysFollowFieldUpdates(t *testing.T) {
 	title := "Title"
 	subtitle := "Subtitle"
-	icon := common.WoxImage{}
+	icon := common.WoxImage{ImageType: "svg", ImageData: "icon"}
 	tails := []plugin.QueryResultTail{}
-	update := plugin.UpdatableResult{Id: "live", Icon: &icon, Title: &title, SubTitle: &subtitle, Tails: &tails}
-	got := updatedResultBoundaryKeys(update, false)
+	tags := []plugin.QueryResultTitleTag{}
+	update := plugin.UpdatableResult{Id: "live", Icon: &icon, Title: &title, SubTitle: &subtitle, Tails: &tails, TitleTags: &tags}
+	var controller resultController
+	controller.publishRows("q", []queryResult{{ID: "live", SubTitle: "before"}})
+	changes := controller.applyUpdate(0, update, nil)
+	got := updatedResultBoundaryKeys("live", changes, false)
 	want := []woxwidget.Key{
 		launcherview.LauncherResultIconBoundaryKey("live"),
 		launcherview.LauncherResultTitleBoundaryKey("live"),
 		launcherview.LauncherResultSubtitleBoundaryKey("live"),
-		launcherview.LauncherResultTailsBoundaryKey("live"),
 	}
 	if len(got) != len(want) {
 		t.Fatalf("updated result boundary keys = %v, want %v", got, want)
@@ -1659,9 +1677,31 @@ func TestUpdatedResultBoundaryKeysFollowFieldUpdates(t *testing.T) {
 			t.Fatalf("updated result boundary keys = %v, want %v", got, want)
 		}
 	}
-	grid := updatedResultBoundaryKeys(update, true)
+	grid := updatedResultBoundaryKeys("live", changes, true)
 	if len(grid) != 2 || grid[0] != want[0] || grid[1] != want[1] {
 		t.Fatalf("grid updated result boundary keys = %v, want icon and title only", grid)
+	}
+	revision := controller.resultsSectionRevision
+	if controller.applyUpdate(0, update, nil) != (resultChanges{}) || controller.resultsSectionRevision != revision {
+		t.Fatal("unchanged snapshot advanced the row generation")
+	}
+	tags = []plugin.QueryResultTitleTag{{Text: "new"}}
+	for _, change := range []string{"tags", "whitespace subtitle", "subtitle restored", "subtitle removal", "tails"} {
+		switch change {
+		case "whitespace subtitle":
+			subtitle = "  \n\t "
+		case "subtitle restored":
+			subtitle = "restored"
+		case "subtitle removal":
+			subtitle = ""
+		case "tails":
+			tails = []plugin.QueryResultTail{{Text: "new tail"}}
+		}
+		changes := controller.applyUpdate(0, update, nil)
+		keys := updatedResultBoundaryKeys("live", changes, false)
+		if len(keys) != 1 || keys[0] != launcherview.LauncherResultBackgroundBoundaryKey("live") || len(updatedResultBoundaryKeys("live", changes, true)) != 0 {
+			t.Fatalf("%s must invalidate the list row only, got %+v", change, changes)
+		}
 	}
 }
 
@@ -1683,7 +1723,7 @@ func TestLivePreviewBypassesPreparedSectionBoundary(t *testing.T) {
 		app := bindTestApp(&App{})
 		result := queryResult{Preview: queryPreview{PreviewType: kind, PreviewData: `{"title":"Track"}`}}
 		widget := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette()}, 700, 400, 1)
-		if _, wrapped := widget.(woxwidget.Boundary[launcherPreparedSectionProps]); wrapped {
+		if _, wrapped := widget.(woxwidget.Boundary[previewSectionProps]); wrapped {
 			t.Fatalf("%s preview retained the full-section boundary", kind)
 		}
 	}
@@ -1816,15 +1856,15 @@ func TestFromCoreShowOptionsPreservesRestoreWindow(t *testing.T) {
 // TestTextPreviewSectionDefersBuildUntilBoundaryRebuilds keeps side-effect-free previews from
 // constructing a widget tree on a Boundary cache hit.
 func TestTextPreviewSectionDefersBuildUntilBoundaryRebuilds(t *testing.T) {
-	for _, kind := range []string{"text", "url"} {
+	for _, kind := range []string{"text", "url", "ai_stream"} {
 		app := bindTestApp(&App{})
 		result := queryResult{Preview: queryPreview{PreviewType: kind, PreviewData: "hello"}}
-		section, ok := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette()}, 700, 400, 1).(woxwidget.Boundary[launcherPreparedSectionProps])
+		section, ok := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette()}, 700, 400, 1).(woxwidget.Boundary[previewSectionProps])
 		if !ok {
 			t.Fatalf("%s preview was not wrapped in the prepared-section boundary", kind)
 		}
-		if section.Props.Build == nil || section.Props.Child != nil {
-			t.Fatalf("%s preview built eagerly: build=%t child=%t", kind, section.Props.Build != nil, section.Props.Child != nil)
+		if section.Build == nil || section.Props.Child != nil {
+			t.Fatalf("%s preview built eagerly: build=%t child=%t", kind, section.Build != nil, section.Props.Child != nil)
 		}
 	}
 }
@@ -1834,29 +1874,63 @@ func TestTextPreviewSectionDefersBuildUntilBoundaryRebuilds(t *testing.T) {
 func TestTextPreviewSectionSignatureCoversDensityAndFont(t *testing.T) {
 	app := bindTestApp(&App{})
 	result := queryResult{Preview: queryPreview{PreviewType: "text", PreviewData: "hello world"}}
-	signature := func(snapshot viewSnapshot) string {
-		section, ok := app.buildPreviewSection(result, snapshot, 700, 400, 1).(woxwidget.Boundary[launcherPreparedSectionProps])
-		if !ok || section.Props.Build == nil {
+	scale := float32(1)
+	signature := func(snapshot viewSnapshot) previewSectionProps {
+		section, ok := app.buildPreviewSection(result, snapshot, 700, 400, scale).(woxwidget.Boundary[previewSectionProps])
+		if !ok || section.Build == nil {
 			t.Fatal("text preview must be a deferred prepared-section boundary")
 		}
-		if section.Props.Build() == nil {
+		if section.Build(section.Props) == nil {
 			t.Fatal("deferred build returned no widget")
 		}
-		return section.Props.Signature
+		return section.Props
 	}
 	base := viewSnapshot{palette: defaultPalette(), densityMetrics: launcherDensityMetrics{scale: 1}}
 	baseline := signature(base)
-	if signature(base) != baseline {
+	if !signature(base).Equal(baseline) {
 		t.Fatal("identical inputs must keep the signature stable")
 	}
 	denser := base
 	denser.densityMetrics = launcherDensityMetrics{scale: 1.25}
-	if signature(denser) == baseline {
+	if signature(denser).Equal(baseline) {
 		t.Fatal("density change did not change the preview signature")
 	}
 	otherFont := base
 	otherFont.appFontFamily = "Consolas"
-	if signature(otherFont) == baseline {
+	if signature(otherFont).Equal(baseline) {
 		t.Fatal("font family change did not change the preview signature")
+	}
+	base.show.QueryHistories = []plainQuery{{QueryText: "unrelated"}}
+	result.Actions = []resultAction{{Name: "unrelated"}}
+	app.imageStore.imagesRevision.Add(1)
+	if !signature(base).Equal(baseline) {
+		t.Fatal("unrelated result, history or image changes invalidated the text preview")
+	}
+	scale = 2
+	if signature(base).Equal(baseline) {
+		t.Fatal("display scale must invalidate text layout")
+	}
+	scale = 1
+	result.Preview.ScrollPosition = "bottom"
+	if signature(base).Equal(baseline) {
+		t.Fatal("initial scroll anchor was ignored")
+	}
+	result.Preview = queryPreview{PreviewType: "remote", PreviewData: "/preview", FallbackText: "hello world"}
+	if !signature(base).Equal(baseline) {
+		t.Fatal("identical resolved fallback must be reusable")
+	}
+	app.remotePreview.remotePreviews = map[string]queryPreview{"/preview": {PreviewType: "text", PreviewData: "hello again"}}
+	loaded := signature(base)
+	if loaded.Equal(baseline) {
+		t.Fatal("remote content arrived without a row revision change")
+	}
+	app.remotePreview.remotePreviews["/preview"] = queryPreview{PreviewType: "text", PreviewData: "hello again", PreviewTags: []previewTag{{Label: "new"}}}
+	tagged := signature(base)
+	if tagged.Equal(loaded) {
+		t.Fatal("remote metadata must invalidate the preview")
+	}
+	app.language.translationsRevision.Add(1)
+	if signature(base).Equal(tagged) {
+		t.Fatal("new translations must invalidate preview labels")
 	}
 }

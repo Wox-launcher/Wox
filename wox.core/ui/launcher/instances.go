@@ -206,27 +206,20 @@ func (a *App) onSharedSettingsChanged(message woxui.WindowMessage) {
 		if err := a.reloadSettings(); err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, "reload shared settings failed: "+diagnostic.ErrorKind(err))
 		}
+		if a.isDestroyed() {
+			return
+		}
 		if err := a.reloadTranslations(); err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, "reload shared translations failed: "+diagnostic.ErrorKind(err))
+		}
+		if a.isDestroyed() {
+			return
 		}
 		if err := a.appearance.reloadTheme(); err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, "reload shared theme failed: "+diagnostic.ErrorKind(err))
 		}
 		if kind, ok := message.Payload.(string); ok && kind == "plugins" {
 			a.reloadGlanceCatalogFromCore()
-		}
-		if err := a.runOnUI("apply shared window settings", func() {
-			window := a.window
-			fontFamily := a.generalSettings.Data().AppFontFamily
-			if window != nil {
-				if err := window.SetFontFamily(fontFamily); err != nil {
-					util.GetLogger().Warn(a.lifecycleCtx, "apply shared font failed: "+diagnostic.ErrorKind(err))
-				}
-				_ = window.Invalidate()
-			}
-			a.settingsWindow.invalidateSettingsWindow()
-		}); err != nil {
-			util.GetLogger().Warn(a.lifecycleCtx, "dispatch shared window settings failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

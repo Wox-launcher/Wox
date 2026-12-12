@@ -62,6 +62,8 @@ type QueryView interface {
 
 // QueryServices exposes high-frequency query and action behavior without transport encoding.
 type QueryServices interface {
+	// StartQuery registers the generation synchronously in UI submission order.
+	// Core schedules plugin work asynchronously and never registers it a second time.
 	StartQuery(ctx context.Context, request QueryRequest, view QueryView) error
 	QueryHomepage(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error)
 	PrepareResultDrag(ctx context.Context, sessionID string, queryID string, resultID string) func(plugin.DragOutEvent)

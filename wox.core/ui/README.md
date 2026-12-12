@@ -177,6 +177,23 @@ query IDs, session keys or generation checks. Result refresh still holds shrinki
 partial snapshots for 1.2 seconds using actual list/grid geometry; typed-query grace
 and final-response handling remain separate policies.
 
+Query submission runs in one UI turn. `submitQueryOnUI` copies the current
+editor payload, merges one-shot refresh data into that copy and calls
+`StartQuery`. Core registers the generation before scheduling plugin work.
+Homepage loads register through `BeginSessionQuery` before their worker starts.
+Neither worker registers again. This ordering matters because registration
+cancels the previous request for the session.
+
+Core's `windowState` synchronizes launcher visibility by session, independent
+Settings and onboarding windows, and hotkey recording. A hidden primary launcher
+can coexist with a visible management window. Process cleanup also considers
+visible secondary launchers. General settings reads have per-instance request
+numbers. The UI thread ignores snapshots older than the last publication and
+builds forms from the published settings when a management window opens.
+After translation loading, only the still-current revision can reset Glance
+and notify other windows. Glance reserves its generation on the UI thread
+before starting the provider request.
+
 `snapshot()` only reads state. Its collection references are borrowed for the
 current synchronous launcher build, not retained for asynchronous use. Retained
 `widget.Boundary.Build` callbacks consume their supplied props and stable
@@ -216,11 +233,23 @@ The widget Host supports incremental retained `Stateful` elements alongside lega
 
 List result gutters are fixed outside the scrolling rows. Window sizing and list composition share the same resolved padding: `ResultContainerPaddingTop/Bottom` frame the viewport, and `AppPaddingBottom` is added below results only when neither a toolbar nor a bottom query box owns that edge. The result-count budget applies to row content; group headers add their own height without consuming a result slot. Selection following and quick selection use the inner viewport without padding. Lists with a bottom gutter stop painting at that viewport; edge-to-edge lists can extend behind the toolbar.
 
-Explicit query refreshes retain the visible result snapshot for up to 400 ms while buffering only the newest partial response. A final response or a partial response whose logical result-area height reaches the retained height commits immediately. The deadline commits the buffered response, including its layout, refinements, and context; if none arrived, it enters the normal waiting state. Refresh and window sizing share the same list/grid geometry calculation. New query generations cancel the refresh buffer; ordinary typed queries keep their existing short transition and display their first response immediately.
+Explicit query refreshes retain the visible result snapshot for up to 1.2 seconds while buffering only the newest partial response. A final response or a partial response whose logical result-area height reaches the retained height commits immediately. The deadline commits the buffered response, including its layout, refinements, and context; if none arrived, it enters the normal waiting state. Refresh and window sizing share the same list/grid geometry calculation. New query generations cancel the refresh buffer; ordinary typed queries keep their existing short transition and display their first response immediately.
 
 ## Incremental rendering scope
 
 Fine-grained layout invalidation, `Boundary` decomposition, and repaint-region tuning target the Launcher window. Launcher interactions are continuous and latency-sensitive, so query editing, list and grid result fields, Glance, previews, and action surfaces should invalidate the smallest stable visual owner that actually changed.
+
+The result controller reports actual changes when it patches a row. Title tags,
+tails and adding or removing a subtitle can change list layout, so they invalidate
+the row. Grid cells ignore those fields. Unchanged patches leave revisions intact.
+
+Preview boundaries compare resolved content, tags and layout inputs directly.
+Immutable text is reused across frames, including remote responses that arrive
+without a row update. A file cache publication gives new content its own revision.
+The shortcut overview also tracks the applied settings revision.
+Only the initial scroll anchor belongs to the preview inputs. The retained
+scroll view owns subsequent user scrolling. Text, URL and AI stream previews
+build on cache misses. Native and interactive children still prepare each frame.
 
 Settings and other secondary pages are low-frequency surfaces and do not require per-field incremental rendering. Full-page or full-window refreshes are acceptable there; do not add fine-grained boundaries solely for those pages unless profiling demonstrates a user-visible performance problem. Shared widgets must remain correct in every window, but Launcher is the optimization target.
 

@@ -26,10 +26,6 @@ type launcherPreparedSectionProps struct {
 	Width     float32
 	Height    float32
 	Child     woxwidget.Widget `boundary:"stable"`
-	// Build defers constructing the section until the Boundary actually rebuilds, so a cache hit
-	// skips the work of assembling a widget tree that would be discarded. Only side-effect-free
-	// sections may use it; Child remains the eager path.
-	Build func() woxwidget.Widget `boundary:"stable"`
 }
 
 // Equal compares the immutable signature and geometry of a prepared launcher section.
@@ -39,9 +35,6 @@ func (p launcherPreparedSectionProps) Equal(other launcherPreparedSectionProps) 
 
 func launcherPreparedSection(key woxwidget.Key, label string, props launcherPreparedSectionProps) woxwidget.Widget {
 	return woxwidget.Boundary[launcherPreparedSectionProps]{Key: key, Label: label, Props: props, Build: func(props launcherPreparedSectionProps) woxwidget.Widget {
-		if props.Build != nil {
-			return props.Build()
-		}
 		return props.Child
 	}}
 }
@@ -1070,64 +1063,6 @@ func wrapPreviewOnlyResults(snapshot viewSnapshot, preview woxwidget.Widget) wox
 		}
 	}
 	return launcherview.WrapLauncherResultsStatus(snapshot.queryComplete, preview)
-}
-
-func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, width, height, imageScale float32) woxwidget.Widget {
-	resolved := a.remotePreview.resolvePreview(result.Preview)
-	fullBleed := launcherPreviewTitleBarVisible(snapshot)
-	showChatHeader := resolved.PreviewType != "chat" || !fullBleed
-	build := func() woxwidget.Widget {
-		return a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, showChatHeader, fullBleed)
-	}
-	// Chat is already prepared above and owns retained scrolling/message state.
-	// Hashing its entire history to cache a trivial wrapper costs more than rebuilding it.
-	// Media likewise owns its smaller animation and live-data boundaries.
-	if resolved.PreviewType == "media" || resolved.PreviewType == "chat" {
-		return build()
-	}
-	// Density and font family are rendering inputs of text layout; they must be in the key because a
-	// font or density change can leave the preview bounds untouched.
-	density := snapshot.densityMetrics.normalized()
-	state := []any{result, resolved, snapshot.palette, snapshot.show, snapshot.chatFullscreen, snapshot.webViewFullscreen, snapshot.terminalFullscreen, fullBleed, width, height, imageScale, a.language.translationsRevision.Load(), a.imageStore.imagesRevision.Load(), density, snapshot.appFontFamily}
-	switch resolved.PreviewType {
-	case "query_requirement_settings":
-		if a.requirements.requirementForm != nil {
-			state = append(state, snapshotRequirementFormLocked(a.requirements.requirementForm, a.aiSettings.ModelsError()))
-		}
-	case "trigger_keyword_conflict":
-		if a.conflicts.triggerConflict != nil {
-			state = append(state, snapshotTriggerConflictPreviewLocked(a.conflicts.triggerConflict))
-		}
-	case "terminal":
-		state = append(state, snapshotTerminalPreview(a.terminal.terminalPreview))
-	case "file":
-		filePreview := a.filePreview.filePreviewFor(resolved.PreviewData)
-		state = append(state, filePreview)
-		// Native surfaces report initialization failures after paint; include their controller state so the retained section can replace its placeholder.
-		if filePreview.Kind == "native_file" {
-			state = append(state, a.nativeFile.nativeFilePreviewPath, a.nativeFile.nativeFilePreviewPendingPath, a.nativeFile.nativeFilePreviewManualPath, a.nativeFile.nativeFilePreviewError, a.nativeFile.nativeFilePreviewGeneration)
-		}
-		if filePreview.Kind == "webview" {
-			state = append(state, a.webView.webViewPreviewData, a.webView.webViewPreviewError)
-		}
-	case "webview":
-		state = append(state, a.webView.webViewPreviewData, a.webView.webViewPreviewError)
-	}
-	props := launcherPreparedSectionProps{Signature: launcherSectionSignature(state...), Width: width, Height: height}
-	switch resolved.PreviewType {
-	case "text", "ai_stream", "url":
-		// These builders only read the resolved preview payload. Their inputs are captured here so a
-		// Boundary rebuild never re-reads mutable launcher state outside the signature; a hit skips
-		// them entirely. Other types register images, native previews, or WoxView lifecycle while
-		// building and must keep running every frame.
-		translations := a.language.translationSnapshot()
-		props.Build = func() woxwidget.Widget {
-			return a.buildResolvedTextPreview(result, resolved, snapshot.palette, density, translations, width, height, fullBleed)
-		}
-	default:
-		props.Child = build()
-	}
-	return launcherPreparedSection("launcher-preview-section", "preview", props)
 }
 
 // launcherPreviewVisible mirrors Flutter's grid preview exceptions for system-owned guidance.

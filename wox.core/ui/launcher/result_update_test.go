@@ -2,9 +2,12 @@ package launcher
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"wox/plugin"
+	woxui "wox/ui/runtime"
+	woxwidget "wox/ui/widget"
 	"wox/util"
 )
 
@@ -86,5 +89,46 @@ func TestQueryPreviewRejectsScriptInstructions(t *testing.T) {
 		if _, err := decodeWebViewPreview(data); err == nil {
 			t.Fatal("query accepted script instruction")
 		}
+	}
+}
+
+// A tag-only patch must schedule a frame for the mounted row and update its
+// accessible description without waiting for an unrelated user interaction.
+func TestUpdateResultTitleTagsInvalidateMountedRow(t *testing.T) {
+	app := newQuerySelectionTestApp(t)
+	t.Cleanup(app.unsubscribeAll)
+	app.visible = true
+	app.resultList.publishRows(app.querySession.query.QueryID, []queryResult{{ID: "live", Title: "first"}})
+	surface := &actionDamageServices{}
+	app.host = woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return app.buildResults(app.snapshot(), 700, 80, 1, 0)
+	})
+	app.host.AttachServices(surface)
+	t.Cleanup(app.host.Dispose)
+	frame := func() string {
+		t.Helper()
+		app.host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 700, Height: 80}, Scale: 1})
+		surface.full, surface.damage = false, woxui.Rect{}
+		for _, node := range app.host.Snapshot().Tree.Nodes {
+			if node.AutomationID == "launcher.result.live" {
+				return node.Description
+			}
+		}
+		t.Fatal("result row is not mounted")
+		return ""
+	}
+	if strings.Contains(frame(), "changed") {
+		t.Fatal("unexpected initial label")
+	}
+	tags := []plugin.QueryResultTitleTag{{Text: "changed", Kind: "snapshot"}}
+	update := plugin.UpdatableResult{Id: "live", TitleTags: &tags}
+	if ok, err := app.UpdateResult(t.Context(), update); !ok || err != nil || surface.full || surface.damage.Width <= 0 || surface.damage.Height <= 0 {
+		t.Fatalf("tag update did not invalidate the mounted row: ok=%v err=%v full=%v damage=%v", ok, err, surface.full, surface.damage)
+	}
+	if got := frame(); !strings.Contains(got, "changed") {
+		t.Fatalf("stale accessible description %q", got)
+	}
+	if ok, err := app.UpdateResult(t.Context(), update); !ok || err != nil || surface.full || surface.damage != (woxui.Rect{}) {
+		t.Fatalf("unchanged patch: ok=%v err=%v full=%v damage=%v", ok, err, surface.full, surface.damage)
 	}
 }

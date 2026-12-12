@@ -13,6 +13,7 @@ func TestRefreshScopesTemporaryContextData(t *testing.T) {
 	services := &sendQueryRecorderServices{}
 	query := newInputQuery("wpm install")
 	query.ContextData = map[string]string{"existing": "value"}
+	query.QueryRefinements = map[string]string{"sort": "latest"}
 	app := newSendQueryTestApp(services, query, showAppParams{})
 	t.Cleanup(app.querySession.resetQueryLoadingLocked)
 	options := common.RefreshQueryOptions{
@@ -25,6 +26,14 @@ func TestRefreshScopesTemporaryContextData(t *testing.T) {
 		t.Fatal("stale refresh started a new query")
 	}
 	options.ExpectedQueryId = query.QueryID
+	// Once the UI yields, another keystroke may immediately register a query.
+	app.uiCall = func(f func()) error {
+		f()
+		if app.querySession.query.QueryID != query.QueryID && services.startedQuery.QueryId != app.querySession.query.QueryID {
+			t.Fatal("refresh yielded before registering its generation")
+		}
+		return nil
+	}
 	if err := app.RefreshQuery(context.Background(), options); err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +42,11 @@ func TestRefreshScopesTemporaryContextData(t *testing.T) {
 	}
 	if err := app.sendCurrentQuery(); err != nil {
 		t.Fatal(err)
+	}
+	app.querySession.query.ContextData["existing"] = "changed"
+	app.querySession.query.QueryRefinements["sort"] = "changed"
+	if services.startedQuery.QueryRefinements["sort"] != "latest" {
+		t.Fatal("submitted refinements still alias the editor")
 	}
 	if !maps.Equal(services.startedQuery.ContextData, common.ContextData{"existing": "value"}) {
 		t.Fatalf("normal query retained one-shot context: %v", services.startedQuery.ContextData)

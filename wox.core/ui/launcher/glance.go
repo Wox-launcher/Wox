@@ -91,18 +91,27 @@ func (a *glanceController) refreshGlance(reason, pluginID string, ids []string) 
 		if a.glanceLoading && pluginID == "" && reason != "settingsChanged" {
 			return
 		}
-		a.cancelGlanceTimerLocked()
-		a.glanceRevision++
-		a.glanceLoading = true
-		request = &glanceRefreshRequest{ref: ref, reason: reason, revision: a.glanceRevision, queryID: a.queryID()}
+		request = a.beginGlanceRefreshOnUI(ref, reason)
 	}); err != nil {
 		util.GetLogger().Warn(a.lifecycleCtx, "dispatch glance refresh preparation failed: "+diagnostic.ErrorKind(err))
 		return
 	}
-	if request == nil {
-		return
+	if request != nil {
+		a.loadGlance(request)
 	}
+}
 
+// beginGlanceRefreshOnUI reserves the generation before handing work to a
+// goroutine. A delayed worker must never supersede a later settings change.
+func (a *glanceController) beginGlanceRefreshOnUI(ref glanceRef, reason string) *glanceRefreshRequest {
+	a.cancelGlanceTimerLocked()
+	a.glanceRevision++
+	a.glanceLoading = true
+	return &glanceRefreshRequest{ref: ref, reason: reason, revision: a.glanceRevision, queryID: a.queryID()}
+}
+
+// loadGlance publishes provider output only while the request is current.
+func (a *glanceController) loadGlance(request *glanceRefreshRequest) {
 	util.Go(a.lifecycleCtx, "load glance catalog", a.loadGlanceCatalog)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	loaded, err := a.services.GlanceItems(ctx, a.sessionID, []plugin.GlanceKey{{PluginId: request.ref.PluginID, GlanceId: request.ref.GlanceID}}, plugin.GlanceRefreshReason(request.reason))

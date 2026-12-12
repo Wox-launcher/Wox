@@ -12,6 +12,12 @@ func bindTestApp(app *App) *App {
 	if app.appearanceSettings == nil {
 		app.appearanceSettings = newAppearanceSettingsController(CommonDeps{})
 	}
+	if app.networkSettings == nil {
+		app.networkSettings = newNetworkSettingsController(CommonDeps{})
+	}
+	if app.hotkeySettings == nil {
+		app.hotkeySettings = newHotkeySettingsController(CommonDeps{})
+	}
 	if app.pluginSettings == nil {
 		app.pluginSettings = newPluginSettingsController(CommonDeps{})
 	}
