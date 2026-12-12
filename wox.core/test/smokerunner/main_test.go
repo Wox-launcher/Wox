@@ -232,6 +232,33 @@ func TestSmokeTestArgs(t *testing.T) {
 	}
 }
 
+// TestRemainingCases uses this binary's own test list to check selection across consecutive failures.
+func TestRemainingCases(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := smokeTarget{dir: ".", runPattern: "^TestRemainingCases$|^TestSeedSmokeSettings$|^TestSmokeTestArgs$"}
+	results := []smokeCaseResult{
+		{name: "./TestSeedSmokeSettings", status: smokeStatusPass},
+		{name: "./TestRemainingCases", status: smokeStatusFail},
+	}
+	pattern, err := target.remainingCases(t.Context(), binary, results)
+	if err != nil || pattern != "^TestSmokeTestArgs$" {
+		t.Fatalf("remaining cases = %q, err=%v", pattern, err)
+	}
+	target.runPattern = pattern
+	last := []smokeCaseResult{{name: "./TestSmokeTestArgs", status: smokeStatusFail}}
+	if pattern, err = target.remainingCases(t.Context(), binary, last); err != nil || pattern != "" {
+		t.Fatalf("finished package was rescheduled with %q, err=%v", pattern, err)
+	}
+	target.runPattern = ""
+	packageFailure := []smokeCaseResult{{name: "./(package)", status: smokeStatusFail}}
+	if pattern, err = target.remainingCases(t.Context(), binary, packageFailure); err != nil || pattern != "" {
+		t.Fatalf("package with no completed cases was rescheduled with %q, err=%v", pattern, err)
+	}
+}
+
 func TestCollectSmokeResultsRecordsCaseDurationAndStatus(t *testing.T) {
 	output := strings.Join([]string{
 		"=== RUN   Test001One",
