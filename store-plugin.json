@@ -1227,7 +1227,7 @@
     "Id": "9d7b4e96-a81d-44a3-a75a-bc828cf5668e",
     "Name": "i18n:plugin_name",
     "Author": "Myraxion",
-    "Version": "1.2.0",
+    "Version": "1.3.0",
     "MinWoxVersion": "2.4.2",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
@@ -1243,7 +1243,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-05 22:20:00",
-    "DateUpdated": "2026-10-21 07:13:49",
+    "DateUpdated": "2026-12-12 13:30:00",
     "I18n": {
       "en_US": {
         "plugin_name": "Linkding",
