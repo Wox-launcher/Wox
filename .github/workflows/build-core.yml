@@ -23,6 +23,11 @@ on:
         type: boolean
         required: false
         default: true
+      build_windows_arm64:
+        description: "Build Windows ARM64"
+        type: boolean
+        required: false
+        default: true
       build_linux_amd64:
         description: "Build Linux AMD64"
         type: boolean
@@ -58,6 +63,10 @@ on:
         required: false
         default: true
       build_windows_amd64:
+        type: boolean
+        required: false
+        default: true
+      build_windows_arm64:
         type: boolean
         required: false
         default: true
@@ -599,6 +608,172 @@ jobs:
         with:
           name: wox-windows-amd64.exe
           path: ./release/wox-windows-amd64.exe
+          retention-days: ${{ inputs.artifact_retention_days }}
+
+  build_windows_arm64:
+    name: Build Windows ARM64
+    needs: test
+    if: ${{ always() && inputs.build_windows_arm64 && (!inputs.run_tests || needs.test.result == 'success') }}
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install make (Windows)
+        shell: pwsh
+        run: choco install -y make
+
+      # Install MSYS2 CLANGARM64 clang for CGO; ARM64 runners ship no gcc (the i686 window hook is skipped).
+      - name: Install MSYS2 CLANGARM64
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          update: false
+          install: mingw-w64-clang-aarch64-clang
+      - name: Put ARM64 clang on PATH for CGO
+        shell: pwsh
+        run: |
+          "${{ steps.msys2.outputs.msys2-location }}\clangarm64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "CC=aarch64-w64-mingw32-clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CXX=aarch64-w64-mingw32-clang++" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "NATIVE_CC=aarch64-w64-mingw32-clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Validate SignPath secrets
+        if: ${{ inputs.require_windows_signpath }}
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for v in SIGNPATH_API_TOKEN SIGNPATH_ORGANIZATION_ID; do
+            if [ -z "${!v:-}" ]; then
+              echo "Missing required secret: $v" >&2
+              exit 1
+            fi
+          done
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: wox.core/go.mod
+          cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.6.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.0.1
+        with:
+          enable-cache: false
+
+      - name: Build unsigned file index service
+        if: ${{ inputs.require_windows_signpath }}
+        shell: bash
+        run: make -C wox.core file-index-service-build
+
+      - name: Upload unsigned file index service
+        id: upload-unsigned-file-index-service
+        if: ${{ inputs.require_windows_signpath }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-wox-file-index-service-arm64.exe
+          path: ./wox.core/resource/others/file_index_service/wox-file-index-service.exe
+          retention-days: 1
+
+      - name: Sign file index service with SignPath
+        if: ${{ inputs.require_windows_signpath }}
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: Wox
+          signing-policy-slug: release-signing
+          # Default artifact config only matches Wox-windows-arm64.exe.
+          artifact-configuration-slug: file-index-service-arm64
+          github-artifact-id: ${{ steps.upload-unsigned-file-index-service.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ./wox.core/resource/others/file_index_service
+
+      - name: Build
+        shell: bash
+        run: make build FILE_INDEX_SERVICE_PREBUILT=${{ inputs.require_windows_signpath && '1' || '0' }} WINDOW_HOOK_PREBUILT=0
+
+      - name: Upload unsigned artifact (Windows)
+        id: upload-unsigned-artifact
+        if: ${{ inputs.require_windows_signpath }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-wox-windows-arm64.exe
+          path: ./release/wox-windows-arm64.exe
+          retention-days: 1
+
+      - name: Sign with SignPath (Windows)
+        if: ${{ inputs.require_windows_signpath }}
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: Wox
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.upload-unsigned-artifact.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ./release
+
+      - name: Delete unsigned artifact (Windows)
+        if: ${{ inputs.require_windows_signpath }}
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const runId = context.runId;
+            const name = 'unsigned-wox-windows-arm64.exe';
+            const artifacts = await github.paginate(
+              github.rest.actions.listWorkflowRunArtifacts,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: runId,
+                per_page: 100,
+              }
+            );
+            const target = artifacts.find(artifact => artifact.name === name);
+            if (target) {
+              await github.rest.actions.deleteArtifact({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                artifact_id: target.id,
+              });
+            }
+            const helper = artifacts.find(artifact => artifact.name === 'unsigned-wox-file-index-service-arm64.exe');
+            if (helper) {
+              await github.rest.actions.deleteArtifact({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                artifact_id: helper.id,
+              });
+            }
+
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: ./release/wox-windows-arm64.exe
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: wox-windows-arm64.exe
+          path: ./release/wox-windows-arm64.exe
           retention-days: ${{ inputs.artifact_retention_days }}
 
   build_linux_amd64:
