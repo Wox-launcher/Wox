@@ -730,6 +730,7 @@ func TestWidgetCardHeaderAlignment(t *testing.T) {
 				{widgetmodel.Timer, widgetmodel.Snapshot{Timer: &widgetmodel.Clock{}}, 0},
 				{widgetmodel.List, widgetmodel.Snapshot{Items: []widgetmodel.Item{}}, 0},
 				{widgetmodel.List, widgetmodel.Snapshot{EmptyState: &widgetmodel.EmptyState{Title: "No unread notifications"}}, 0},
+				{widgetmodel.List, widgetmodel.Snapshot{EmptyState: &widgetmodel.EmptyState{Title: "No unread notifications", Icon: "inbox"}}, 0},
 			} {
 				tc.snapshot.InstanceId = "sample"
 				require.NoError(t, tc.snapshot.Validate(tc.template))
@@ -1430,6 +1431,98 @@ func TestWidgetMessageCorner(t *testing.T) {
 	}
 }
 
+// EmptyState.Icon paints centered above the empty-state copy while keeping the card icon in the header.
+func TestWidgetEmptyStateIconCentered(t *testing.T) {
+	headerIcon, err := ui.NewImage(&image.RGBA{Pix: []byte{255, 0, 0, 255}, Stride: 4, Rect: image.Rect(0, 0, 1, 1)})
+	require.NoError(t, err)
+	emptyIcon, err := ui.NewImage(&image.RGBA{Pix: []byte{0, 0, 255, 255}, Stride: 4, Rect: image.Rect(0, 0, 1, 1)})
+	require.NoError(t, err)
+	secondary := ui.Color{R: 120, G: 130, B: 140, A: 255}
+	selectedSub := ui.Color{R: 210, G: 220, B: 230, A: 255}
+
+	for _, tc := range []struct {
+		name     string
+		decl     widgetmodel.Declaration
+		height   float32
+		selected bool
+		wantTint ui.Color
+	}{
+		{
+			name:     "headered-list-unselected",
+			decl:     widgetmodel.Declaration{Name: "Unread notifications", Title: "Unread notifications", TitleIcon: "app", Template: widgetmodel.List, Icon: "app"},
+			height:   90,
+			selected: false,
+			wantTint: secondary,
+		},
+		{
+			name:     "headered-list-selected",
+			decl:     widgetmodel.Declaration{Name: "Unread notifications", Title: "Unread notifications", TitleIcon: "app", Template: widgetmodel.List, Icon: "app"},
+			height:   90,
+			selected: true,
+			wantTint: selectedSub,
+		},
+		{
+			name:     "compact-timer",
+			decl:     widgetmodel.Declaration{Name: "Focus", Template: widgetmodel.Timer, Icon: "app"},
+			height:   68,
+			selected: false,
+			wantTint: secondary,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotTint ui.Color
+			snapshot := &widgetmodel.Snapshot{
+				InstanceId: "empty-icon",
+				EmptyState: &widgetmodel.EmptyState{
+					Title:    "No unread notifications",
+					Icon:     "inbox",
+					IconTint: widgetmodel.Color{Value: "$textSecondary"},
+				},
+			}
+			for _, density := range []float32{0.9, 1.0, 1.2} {
+				gotTint = ui.Color{}
+				p := WidgetCardProps{
+					Instance:         widgetmodel.Instance{Id: "empty-icon", Snapshot: snapshot},
+					Declaration:      tc.decl,
+					Width:            160,
+					Height:           tc.height * density,
+					Selected:         tc.selected,
+					SelectedSubtitle: selectedSub,
+					Theme:            component.ControlTheme{DensityScale: density, Text: ui.Color{R: 255, G: 255, B: 255, A: 255}, TextSecondary: secondary, SelectionText: ui.Color{R: 255, G: 255, B: 255, A: 255}},
+					Preview:          true,
+					Image: func(src string, _ float32) *ui.Image {
+						if src == "inbox" {
+							return emptyIcon
+						}
+						return headerIcon
+					},
+					TintedImage: func(src string, _ float32, tint ui.Color) *ui.Image {
+						require.Equal(t, "inbox", src)
+						gotTint = tint
+						return emptyIcon
+					},
+				}
+				host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+				host.AttachServices(actionSearchHostServices{})
+				dl := &ui.DisplayList{}
+				host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: 160, Height: p.Height}, PixelSize: ui.PixelSize{Width: 160, Height: int(p.Height)}, Scale: 1})
+				require.Empty(t, host.Snapshot().Diagnostics)
+				require.Equal(t, tc.wantTint, gotTint)
+				if density == 1.0 && tc.height == 90 {
+					r, err := ui.NewSoftwareRenderer(160, int(p.Height))
+					require.NoError(t, err)
+					require.NoError(t, r.Render(dl))
+					require.Equal(t, uint8(255), r.RGBA().RGBAAt(16, 12).R)
+					require.Equal(t, uint8(255), r.RGBA().RGBAAt(80, 44).B)
+					require.Zero(t, r.RGBA().RGBAAt(20, 44).B)
+					require.Zero(t, r.RGBA().RGBAAt(140, 44).B)
+				}
+				host.Dispose()
+			}
+		})
+	}
+}
+
 // A null sample must leave the background untouched between the two visible line segments.
 func TestWidgetSeriesDrawsGaps(t *testing.T) {
 	v := float64(50)
@@ -1797,4 +1890,98 @@ func TestWidgetMultiItemMetricsAndChartsSelection(t *testing.T) {
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
 		require.Equal(t, 1, activates)
 	})
+}
+
+// Hovering the library add button shows a high-contrast circle, and clicking it
+// launches a flying card overlay from the clicked card up to the newly added slot.
+func TestWidgetLibraryAddHoverAndFlyAnimation(t *testing.T) {
+	theme := component.ControlTheme{
+		Dark:                true,
+		Background:          ui.Color{R: 22, G: 22, B: 26, A: 255},
+		Surface:             ui.Color{R: 22, G: 22, B: 26, A: 88},
+		Text:                ui.Color{R: 245, G: 245, B: 247, A: 255},
+		TextSecondary:       ui.Color{R: 168, G: 168, B: 179, A: 255},
+		InputBackground:     ui.Color{R: 255, G: 255, B: 255, A: 10},
+		Hover:               ui.Color{R: 255, G: 255, B: 255, A: 20},
+		SelectionBackground: ui.Color{R: 255, G: 255, B: 255, A: 32},
+		Focus:               ui.Color{R: 245, G: 245, B: 247, A: 255},
+		Accent:              ui.Color{R: 245, G: 245, B: 247, A: 255},
+		AccentText:          ui.Color{R: 22, G: 22, B: 26, A: 255},
+		Border:              ui.Color{R: 255, G: 255, B: 255, A: 40},
+	}
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	var pinned []WidgetManagerEntry
+	var layout widgetmodel.Layout
+	buildProps := func() WidgetManagerProps {
+		var p WidgetManagerProps
+		p = WidgetManagerProps{
+			Width: 720, Height: 640, Theme: theme, Title: "Widgets", Back: "Back",
+			Layout: "Layout", Library: "Available Widgets", Add: "Add", SearchLabel: "Search",
+			Pinned: pinned, Row: layout, Selected: max(0, len(pinned)-1),
+			Available: []WidgetManagerEntry{{
+				ID: "add-shell", Name: "Shell Commands", Provider: "Shell",
+				Card: WidgetCardProps{Declaration: widgetmodel.Declaration{Name: "Shell Commands", Template: widgetmodel.List}},
+				Activate: func() {
+					inst := widgetmodel.Instance{Id: "inst-shell", PluginId: "shell", WidgetId: "commands"}
+					layout.Insert(inst, "", false)
+					pinned = append(pinned, WidgetManagerEntry{
+						ID: "widget-select-inst-shell", InstanceID: inst.Id, Name: "Shell Commands",
+						Card: WidgetCardProps{Instance: inst, Declaration: widgetmodel.Declaration{Name: "Shell Commands", Template: widgetmodel.List}, Theme: theme, Preview: true},
+					})
+				},
+			}},
+		}
+		return p
+	}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(buildProps()) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	host.SetAnimationClock(func() time.Time { return now })
+	frame := ui.FrameInfo{Size: ui.Size{Width: 720, Height: 640}, PixelSize: ui.PixelSize{Width: 720, Height: 640}, Scale: 1}
+	renderer, err := ui.NewSoftwareRenderer(720, 640)
+	require.NoError(t, err)
+	render := func() *image.RGBA {
+		dl := &ui.DisplayList{}
+		host.Frame(dl, frame)
+		require.NoError(t, renderer.Render(dl))
+		return renderer.RGBA()
+	}
+
+	idlePixels := render()
+	plusBounds, ok := host.BoundsForKey("add-shell")
+	require.True(t, ok)
+	cardBounds, ok := host.BoundsForKey("add-shell/card")
+	require.True(t, ok)
+
+	// Hovering the plus button fills it with the bright Accent circle.
+	center := ui.Point{X: plusBounds.X + plusBounds.Width/2, Y: plusBounds.Y + plusBounds.Height/2}
+	sampleX, sampleY := int(center.X), int(plusBounds.Y+3)
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: center})
+	hoverPixels := render()
+	require.Greater(t, int(hoverPixels.RGBAAt(sampleX, sampleY).R)-int(idlePixels.RGBAAt(sampleX, sampleY).R), 100)
+
+	// Clicking adds the widget and starts the fly-up overlay from the library card.
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: center})
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: center})
+	render()
+	require.Len(t, pinned, 1)
+	startFly, ok := host.BoundsForKey(widgetAddFlyCardKey)
+	require.True(t, ok)
+	require.InDelta(t, cardBounds.Y, startFly.Y, 2)
+
+	// Halfway through the animation, the flying card has moved clearly upward toward the new layout slot.
+	slotBounds, ok := host.BoundsForKey("widget-select-inst-shell")
+	require.True(t, ok)
+	require.Less(t, slotBounds.Y, cardBounds.Y)
+	now = now.Add(widgetAddFlyDuration / 2)
+	render()
+	midFly, ok := host.BoundsForKey(widgetAddFlyCardKey)
+	require.True(t, ok)
+	require.Less(t, midFly.Y, startFly.Y-20)
+
+	// Once the duration elapses, the overlay unmounts cleanly.
+	now = now.Add(widgetAddFlyDuration)
+	render()
+	_, stillFlying := host.BoundsForKey(widgetAddFlyCardKey)
+	require.False(t, stillFlying)
 }

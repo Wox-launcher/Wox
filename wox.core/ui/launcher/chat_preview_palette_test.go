@@ -632,6 +632,52 @@ func TestPrimaryChatEscapeReturnsToQuery(t *testing.T) {
 	}
 }
 
+func TestDirectChatLaunchEscapeClosesWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		show            showAppParams
+		editedSinceShow bool
+		wantClose       bool
+	}{
+		{name: "query hotkey direct", show: showAppParams{ShowSource: "query_hotkey"}, wantClose: true},
+		{name: "tray query direct", show: showAppParams{ShowSource: "tray_query"}, wantClose: true},
+		{name: "deeplink direct", show: showAppParams{ShowSource: "deeplink"}, wantClose: true},
+		{name: "chrome hidden", show: showAppParams{ShowSource: "default", HideQueryBox: true, HideToolbar: true}, wantClose: true},
+		{name: "query hotkey then user typed chat", show: showAppParams{ShowSource: "query_hotkey"}, editedSinceShow: true, wantClose: false},
+		{name: "default main hotkey", show: showAppParams{ShowSource: "default"}, wantClose: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			closed := 0
+			app := bindTestApp(&App{
+				isPrimary: true,
+				show:      tc.show,
+				chat: chatController{
+					chatFullscreen: true,
+					chatPreview:    &chatPreviewState{active: true, editor: woxui.NewTextEditor("draft")},
+				},
+				querySession: queryController{
+					editor:          woxui.NewTextEditor("chat"),
+					editedSinceShow: tc.editedSinceShow,
+				},
+			})
+			app.chat.closePreviewWindow = func() { closed++ }
+
+			if !app.chat.onChatPreviewKey(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true}) {
+				t.Fatal("Escape was not handled")
+			}
+			if tc.wantClose {
+				if closed != 1 || !app.chat.chatFullscreen {
+					t.Fatalf("closed=%d chatFullscreen=%t, want closed=1 and no querybox flash", closed, app.chat.chatFullscreen)
+				}
+			} else {
+				if closed != 0 || app.chat.chatFullscreen || app.chat.chatPreview.active {
+					t.Fatalf("closed=%d chatFullscreen=%t active=%t, want return to querybox", closed, app.chat.chatFullscreen, app.chat.chatPreview.active)
+				}
+			}
+		})
+	}
+}
+
 func TestPrimaryChatEscapeClosesOverlayBeforeExiting(t *testing.T) {
 	for _, sidebarOpen := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sidebarOpen=%t", sidebarOpen), func(t *testing.T) {

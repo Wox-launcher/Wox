@@ -93,7 +93,7 @@ func buildWoxDialog(props DialogProps) woxwidget.Widget {
 	}
 	key := woxwidget.Key(props.ID)
 	dialog := woxwidget.FocusScope{Key: key, Modal: true, OnKey: func(event woxui.KeyEvent) bool {
-		if !event.Down || event.Composing || event.Key != woxui.KeyEscape || props.OnEscape == nil {
+		if !event.Down || event.Composing || event.Modifiers != 0 || event.Key != woxui.KeyEscape || props.OnEscape == nil {
 			return false
 		}
 		props.OnEscape()

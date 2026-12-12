@@ -14,9 +14,8 @@ const (
 	WoxPreviewTypeText     = "text"
 	WoxPreviewTypeImage    = "image" // when type is image, data should be WoxImage.String()
 	WoxPreviewTypeUrl      = "url"
-	WoxPreviewTypeFile     = "file"   // when type is file(can be *.md, *.jpg, *.pdf and so on), data should be url/filepath
-	WoxPreviewTypeRemote   = "remote" // when type is remote, data should be url to load WoxPreview
-	WoxPreviewTypeTerminal = "terminal"
+	WoxPreviewTypeFile     = "file"    // when type is file(can be *.md, *.jpg, *.pdf and so on), data should be url/filepath
+	WoxPreviewTypeRemote   = "remote"  // when type is remote, data should be url to load WoxPreview
 	WoxPreviewTypeWebView  = "webview" // when type is webview, data should be JSON string of WoxPreviewWebviewData
 	WoxPreviewTypeWoxView  = "woxview" // PreviewData is a serialized WoxView tree.
 	// list is the generic structured preview used for status-oriented rows.

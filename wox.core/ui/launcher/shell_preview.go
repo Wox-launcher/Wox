@@ -9,7 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"wox/common"
 	"wox/plugin"
 	"wox/plugin/system/shell/interactive"
 	woxcomponent "wox/ui/launcher/component"
@@ -24,90 +23,201 @@ import (
 const shellPreviewFocusKey woxwidget.Key = "launcher-shell-preview-input"
 
 type shellPreviewServices interface {
-	StartInteractiveShell(context.Context, string, interactive.Options, interactive.Size) (*interactive.Session, error)
+	OpenShellPreview(context.Context, string, interactive.Options, interactive.Size) (*interactive.Session, bool, error)
 }
 
-// The plugin preview and each launch request have separate identities so stale work cannot reopen a shell.
+type shellMenuEnablement struct {
+	canCopy, canPaste, canSelectAll bool
+}
+
+// shellPreviewState owns the active Ghostty viewport binding, search bar, selection, and fullscreen state.
 type shellPreviewState struct {
 	queryID, resultID string
+	previewData       string
+	options           interactive.Options
+	sessionKey        string
 	run               *shellPreviewRun
+	lastFrame         *interactive.Frame
 	size              interactive.Size
 	focusPending      bool
 	markedText        string
 	pasteTooLarge     bool
 	selection         previewview.ShellSelection
+	fullscreen        bool
+	searchOpen        bool
+	searchEditor      *woxui.TextEditor
+	caseSensitive     bool
+	menuAnchor        woxui.Point
+	menuEnablement    shellMenuEnablement
 }
 
 type shellPreviewRun struct {
-	cancel           context.CancelFunc
-	session          *interactive.Session
-	frame            *interactive.Frame
-	err              error
-	historyPublished bool
+	cancel        context.CancelFunc
+	session       *interactive.Session
+	ownedByViewer bool
+	frame         *interactive.Frame
+	err           error
 }
 
-// displayedPluginPreview changes the content of the Shell pane without replacing its live session.
-func (a *previewController) displayedPluginPreview() (queryResult, bool) {
-	result, ok := a.pluginPreview.result()
-	if ok {
-		switch a.shellOutput.Preview.PreviewType {
-		case plugin.WoxPreviewTypeShell:
-			result.ID = a.shellOutput.ID
-			result.Preview = a.shellOutput.Preview
-		case plugin.WoxPreviewTypeTerminal:
-			result.Preview = a.shellOutput.Preview
-		}
-	}
-	return result, ok
-}
-
-// pinShellOutput remembers the activated row independently of the selected result.
-func (a *App) pinShellOutput(result queryResult) bool {
-	preview := &a.previews.pluginPreview
-	if preview.pluginID != common.ShellPluginID || preview.preview == nil || result.QueryID != a.querySession.query.QueryID {
-		return false
-	}
-	a.previews.shellOutput = queryResult{ID: result.ID, Preview: result.Preview}
-	return true
-}
-
-// showLiveShell closes the transcript and restores the live preview and query focus.
-func (a *App) showLiveShell() {
-	a.previews.shellOutput = queryResult{}
-	a.previews.reconcileSelectedPreview()
-	_ = a.applyWindowBounds()
-	a.returnShellFocus()
-}
-
-// reconcileShellPreview starts a newly visible shell while leaving the query available for typing a command.
-func (a *App) reconcileShellPreview(result queryResult) {
-	state := &a.shellPreview
-	if state.queryID == result.QueryID && state.resultID == result.ID {
+// detachShellRun stops watching the current session and frees it only when owned by the preview viewer.
+func (s *shellPreviewState) detachRun() {
+	if s.run == nil {
 		return
 	}
-	if state.run != nil {
-		state.run.cancel()
+	run := s.run
+	s.run = nil
+	if run.cancel != nil {
+		run.cancel()
 	}
-	*state = shellPreviewState{queryID: result.QueryID, resultID: result.ID, size: state.size}
-	if a.host.HasFocus(shellPreviewFocusKey) {
-		a.returnShellFocus()
-	}
-	if result.ID != "" {
-		a.startShellPreview(result, false)
+	if run.ownedByViewer && run.session != nil {
+		run.session.Close()
 	}
 }
 
-// openShellPreview focuses the plugin's shell or restarts it after exit.
+// reconcileShellPreview attaches the viewport to whichever Shell result is currently selected.
+func (a *App) reconcileShellPreview(result queryResult) {
+	state := &a.shellPreview
+	if result.ID == "" || result.Preview.PreviewType != plugin.WoxPreviewTypeShell {
+		if state.run == nil && state.resultID == "" && !state.fullscreen && !state.searchOpen {
+			return
+		}
+		wasFullscreen := state.fullscreen
+		searchWasOpen := state.searchOpen
+		a.closeShellContextMenu()
+		state.detachRun()
+		size := state.size
+		*state = shellPreviewState{size: size}
+		if a.host != nil && a.host.HasFocus(shellPreviewFocusKey) {
+			a.returnShellFocus()
+		} else if searchWasOpen {
+			a.restoreQueryTextInput()
+		}
+		if wasFullscreen {
+			_ = a.applyWindowBounds()
+		}
+		return
+	}
+
+	var options interactive.Options
+	_ = json.Unmarshal([]byte(result.Preview.PreviewData), &options)
+
+	// Keep the attached Core-owned session alive across 250ms UpdateResult metadata refreshes.
+	if state.run != nil && state.run.err == nil && state.run.session != nil && !state.run.ownedByViewer {
+		sameLiveSession := options.Mode == interactive.PreviewModeSession &&
+			options.SessionID != "" &&
+			state.options.SessionID == options.SessionID
+		sameInteractive := options.Mode == interactive.PreviewModeInteractive &&
+			state.options.Mode == interactive.PreviewModeInteractive &&
+			options.SessionID != "" &&
+			state.options.SessionID == options.SessionID &&
+			state.options.Directory == options.Directory &&
+			state.options.Interpreter == options.Interpreter &&
+			(state.run.frame == nil || !state.run.frame.Exited)
+		if sameLiveSession || sameInteractive {
+			state.queryID = result.QueryID
+			state.resultID = result.ID
+			state.previewData = result.Preview.PreviewData
+			state.options = options
+			return
+		}
+	}
+
+	if state.queryID == result.QueryID && state.resultID == result.ID && state.previewData == result.Preview.PreviewData {
+		return
+	}
+
+	sameRow := state.queryID == result.QueryID && state.resultID == result.ID
+	wasFullscreen := state.fullscreen
+	searchWasOpen := state.searchOpen
+	prevFrame := state.lastFrame
+	if state.run != nil && state.run.frame != nil {
+		prevFrame = state.run.frame
+	}
+	a.closeShellContextMenu()
+	state.detachRun()
+
+	nextFullscreen := false
+	if sameRow {
+		nextFullscreen = wasFullscreen
+	}
+	sessionKey := options.SessionID
+	if sessionKey == "" {
+		sessionKey = options.HistoryID
+	}
+	if sessionKey == "" {
+		sessionKey = result.ID
+	}
+	*state = shellPreviewState{
+		queryID:     result.QueryID,
+		resultID:    result.ID,
+		previewData: result.Preview.PreviewData,
+		options:     options,
+		sessionKey:  sessionKey,
+		lastFrame:   prevFrame,
+		size:        state.size,
+		fullscreen:  nextFullscreen,
+	}
+	if a.host != nil && a.host.HasFocus(shellPreviewFocusKey) {
+		a.returnShellFocus()
+	} else if searchWasOpen {
+		a.restoreQueryTextInput()
+	}
+	if wasFullscreen != nextFullscreen {
+		_ = a.applyWindowBounds()
+	}
+	a.attachShellSession(result, options, a.shouldAutoFocusShellPreview(options))
+}
+
+// shouldAutoFocusShellPreview reports whether a preview-only window should focus the terminal immediately.
+func (a *App) shouldAutoFocusShellPreview(options interactive.Options) bool {
+	return a.isPreviewOnlyWindow() && (options.Mode == interactive.PreviewModeInteractive || options.Mode == interactive.PreviewModeSession)
+}
+
+// shellPreviewHasLiveInput reports whether a live interactive shell session is attached or starting.
+func (a *App) shellPreviewHasLiveInput() bool {
+	state := &a.shellPreview
+	if state.run == nil || state.run.err != nil {
+		return false
+	}
+	if state.options.Mode != interactive.PreviewModeInteractive && state.options.Mode != interactive.PreviewModeSession {
+		return false
+	}
+	return state.run.frame == nil || (!state.run.frame.Exited && !state.run.frame.ReadOnly)
+}
+
+// openShellPreview focuses a live Ghostty session or restarts an exited interactive shell.
 func (a *App) openShellPreview(result queryResult) {
 	selected, preview, visible := a.previews.selectedPreviewForLifecycle()
 	if !visible || selected.QueryID != result.QueryID || selected.ID != result.ID || preview.PreviewType != plugin.WoxPreviewTypeShell {
 		return
 	}
-	a.startShellPreview(result, true)
+	var options interactive.Options
+	_ = json.Unmarshal([]byte(preview.PreviewData), &options)
+	a.attachShellSession(result, options, true)
 }
 
-// startShellPreview reuses a running session and serializes process replacements.
-func (a *App) startShellPreview(result queryResult, focus bool) {
+// focusLiveShellPreview moves focus into an active, non-exited Ghostty PTY (e.g. via Tab).
+func (a *App) focusLiveShellPreview() bool {
+	state := &a.shellPreview
+	if state.run == nil || state.run.session == nil || state.run.err != nil {
+		return false
+	}
+	if state.run.frame != nil && (state.run.frame.Exited || state.run.frame.ReadOnly) {
+		return false
+	}
+	if state.searchOpen {
+		a.closeShellSearch()
+	}
+	state.focusPending = true
+	if a.host != nil && a.host.RequestFocus(shellPreviewFocusKey) {
+		state.focusPending = false
+	}
+	a.invalidateShellPreview()
+	return true
+}
+
+// attachShellSession binds the viewport to a Core-owned live session or lightweight static replay.
+func (a *App) attachShellSession(result queryResult, options interactive.Options, focus bool) {
 	service, ok := a.services.(shellPreviewServices)
 	if !ok {
 		return
@@ -117,52 +227,71 @@ func (a *App) startShellPreview(result queryResult, focus bool) {
 		return
 	}
 	state.focusPending = focus
-	if run := state.run; run != nil && run.err == nil && (run.frame == nil || !run.frame.Exited) {
+	if run := state.run; run != nil && run.err == nil && run.session != nil && (run.frame == nil || !run.frame.Exited) {
+		if focus && a.host != nil && a.host.RequestFocus(shellPreviewFocusKey) {
+			state.focusPending = false
+		}
 		a.invalidateShellPreview()
 		return
 	}
-	if state.run != nil {
-		state.run.cancel()
-	}
+
+	state.detachRun()
 	ctx, cancel := context.WithCancel(a.lifecycleCtx)
 	request := &shellPreviewRun{cancel: cancel}
 	state.run = request
 	state.markedText = ""
 	state.pasteTooLarge = false
 	state.selection = previewview.ShellSelection{}
+
 	size := state.size
 	if size.Columns == 0 {
-		size = interactive.Size{Columns: 80, Rows: 24, CellWidthPixels: 8, CellHeightPixels: 18}
+		size = interactive.DefaultSize()
+	}
+
+	// Static previews (idle command / saved command script) need no I/O or process, so render synchronously
+	// on the UI thread to prevent a blank frame while typing continuously.
+	if options.Mode == interactive.PreviewModeStatic {
+		session, err := interactive.NewStatic(options.Text, options.Status, size)
+		request.session = session
+		request.ownedByViewer = true
+		request.err = err
+		if session != nil {
+			request.frame = session.Frame()
+			state.lastFrame = request.frame
+		}
+		state.focusPending = false
+		a.invalidateShellPreview()
+		return
 	}
 	a.invalidateShellPreview()
-	util.Go(ctx, "start interactive shell", func() {
-		// A replacement cannot start while the previous PTY is still tearing down.
-		a.shellRunMu.Lock()
-		defer a.shellRunMu.Unlock()
-		if ctx.Err() != nil {
-			return
-		}
-		var options interactive.Options
-		err := json.Unmarshal([]byte(result.Preview.PreviewData), &options)
-		var session *interactive.Session
-		if err == nil {
-			session, err = service.StartInteractiveShell(ctx, a.sessionID, options, size)
-		}
-		if session != nil {
-			defer func() {
-				session.Close()
-				<-session.Done()
-			}()
-		}
+
+	util.Go(ctx, "open shell preview", func() {
+		session, ownedByViewer, err := service.OpenShellPreview(ctx, a.sessionID, options, size)
 		if err != nil && ctx.Err() == nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("start interactive shell: %v", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("open shell preview: %v", err))
 		}
-		dispatchErr := a.runOnUI("attach interactive shell", func() {
+		var sub <-chan struct{}
+		var unsub func()
+		var initialFrame *interactive.Frame
+		if session != nil {
+			sub, unsub = session.Subscribe()
+			initialFrame = session.Frame()
+		}
+
+		attached := false
+		dispatchErr := a.runOnUI("attach shell preview", func() {
 			if state.run != request || ctx.Err() != nil {
 				return
 			}
-			request.session, request.err = session, err
-			if err != nil {
+			attached = true
+			request.session = session
+			request.ownedByViewer = ownedByViewer
+			request.err = err
+			request.frame = initialFrame
+			if initialFrame != nil {
+				state.lastFrame = initialFrame
+			}
+			if err != nil || (initialFrame != nil && (initialFrame.Exited || initialFrame.ReadOnly)) {
 				state.focusPending = false
 			}
 			if session != nil && state.size.Columns > 0 {
@@ -170,47 +299,61 @@ func (a *App) startShellPreview(result queryResult, focus bool) {
 			}
 			a.invalidateShellPreview()
 		})
-		if dispatchErr != nil || ctx.Err() != nil || session == nil {
+		if dispatchErr != nil || ctx.Err() != nil || !attached || session == nil {
+			if unsub != nil {
+				unsub()
+			}
+			if ownedByViewer && session != nil {
+				session.Close()
+			}
 			cancel()
 			return
 		}
-		a.watchShellPreview(ctx, request, session)
+		defer unsub()
+		a.watchShellPreview(ctx, request, session, sub)
 	})
 }
 
-// watchShellPreview consumes latest-frame notifications without blocking PTY reads or writes.
-func (a *App) watchShellPreview(ctx context.Context, request *shellPreviewRun, session *interactive.Session) {
+// watchShellPreview forwards latest Ghostty frames to the UI without owning Core session teardown.
+func (a *App) watchShellPreview(ctx context.Context, request *shellPreviewRun, session *interactive.Session, changes <-chan struct{}) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case _, ok := <-session.Changes():
+		case <-session.Done():
 			frame := session.Frame()
 			if frame != nil {
-				err := a.runOnUI("publish interactive shell frame", func() {
+				_ = a.runOnUI("publish final shell frame", func() {
 					state := &a.shellPreview
-					if state.run != request || ctx.Err() != nil || request.frame == frame {
+					if state.run != request || ctx.Err() != nil {
 						return
 					}
-					var previousHistory interactive.HistoryEntry
-					if request.frame != nil {
-						previousHistory = request.frame.History
-					}
-					state.selection = previewview.ShellSelection{}
 					request.frame = frame
-					if previousHistory != frame.History {
-						a.syncShellSessionHistory()
-					}
-					if a.previews.shellOutput.Preview.PreviewType != plugin.WoxPreviewTypeTerminal {
-						a.invalidateShellPreview()
-					}
+					state.lastFrame = frame
+					a.invalidateShellPreview()
 				})
-				if err != nil {
-					session.Close()
+			}
+			return
+		case <-changes:
+			frame := session.Frame()
+			if frame == nil {
+				continue
+			}
+			if err := a.runOnUI("publish shell frame", func() {
+				state := &a.shellPreview
+				if state.run != request || ctx.Err() != nil || request.frame == frame {
 					return
 				}
-			}
-			if !ok {
+				if request.frame == nil || request.frame.FullText != frame.FullText {
+					state.selection = previewview.ShellSelection{}
+				}
+				request.frame = frame
+				state.lastFrame = frame
+				if frame.Exited && a.host != nil && a.host.HasFocus(shellPreviewFocusKey) {
+					a.returnShellFocus()
+				}
+				a.invalidateShellPreview()
+			}); err != nil {
 				return
 			}
 		}
@@ -229,10 +372,10 @@ func (a *App) returnShellFocus() {
 	if a.host != nil {
 		a.host.RequestFocus(launcherview.LauncherQueryInputKey)
 	}
+	a.restoreQueryTextInput()
 	a.invalidateShellPreview()
 }
 
-// shellViewportProps shares logical drawing metrics and physical terminal dimensions.
 func (a *App) shellViewportProps(theme woxcomponent.Theme, width, height, scale, barHeight float32) (previewview.ShellPreviewProps, interactive.Size) {
 	style := woxui.TextStyle{Size: theme.Controls.Scaled(woxcomponent.PreviewCodeFontSize), Family: woxui.FontFamilyMonospace}
 	if strings.TrimSpace(a.generalSettings.Data().AppFontFamily) != "" {
@@ -244,14 +387,17 @@ func (a *App) shellViewportProps(theme woxcomponent.Theme, width, height, scale,
 	}
 	cellWidth, cellHeight := shellCellMetrics(style, measure)
 	padding := theme.Controls.Scaled(8)
-	size, cellWidth, cellHeight := shellGridMetrics(width-2*padding, height-barHeight-padding, cellWidth, cellHeight, scale)
+	bottomInset := barHeight
+	if bottomInset <= 0 {
+		bottomInset = padding
+	}
+	size, cellWidth, cellHeight := shellGridMetrics(width-2*padding, height-bottomInset-padding, cellWidth, cellHeight, scale)
 	return previewview.ShellPreviewProps{
 		Width: width, Height: height, Padding: padding, BarHeight: barHeight, Theme: theme,
 		CellWidth: cellWidth, CellHeight: cellHeight, Style: style, FocusKey: shellPreviewFocusKey,
 	}, size
 }
 
-// shellCellMetrics keeps terminal columns fixed even when the configured font is proportional.
 func shellCellMetrics(style woxui.TextStyle, measure func(string, woxui.TextStyle) (woxui.TextMetrics, error)) (width, height float32) {
 	width, height = style.Size*0.61, style.Size*1.35
 	if measure == nil {
@@ -277,16 +423,124 @@ func shellCellMetrics(style woxui.TextStyle, measure func(string, woxui.TextStyl
 	return width, height
 }
 
-// buildShellPreview paints the interactive shell and connects the viewport to its PTY.
-func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, width, height, scale float32) woxwidget.Widget {
+// buildShellPreview paints the unified Ghostty surface, status/help bar, Find bar, and Fullscreen toggle.
+func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, width, height, scale float32, fullBleed bool) woxwidget.Widget {
 	state := &a.shellPreview
-	props, size := a.shellViewportProps(theme, width, height, scale, theme.Controls.Scaled(34))
-	props.Open = a.language.translate("i18n:plugin_shell_interactive_open")
-	props.Reopen = a.language.translate("i18n:plugin_shell_interactive_reopen")
-	props.Help = a.language.translate("i18n:plugin_shell_interactive_keys")
-	props.OnOpen = func() { a.openShellPreview(result) }
+	searchHeight := float32(0)
+	if state.searchOpen {
+		searchHeight = 58
+	}
+	openLabel := a.language.translate("i18n:plugin_shell_interactive_open")
+	reopenText := a.language.translate("i18n:plugin_shell_interactive_reopen")
+	helpText := a.language.translate("i18n:plugin_shell_interactive_keys")
+	onOpen := func() { a.openShellPreview(result) }
+
+	isInteractiveMode := state.options.Mode == interactive.PreviewModeInteractive
 	if state.queryID != result.QueryID || state.resultID != result.ID {
+		rowHeight := float32(0)
+		if !fullBleed {
+			rowHeight = theme.Controls.Scaled(34)
+		}
+		barHeight := rowHeight + searchHeight
+		props, _ := a.shellViewportProps(theme, width, height, scale, barHeight)
+		props.SessionKey = state.sessionKey
+		props.Open, props.Reopen, props.Help, props.OnOpen = openLabel, reopenText, helpText, onOpen
+		if isInteractiveMode {
+			props.AutomationID, props.Label, props.Interactive = "shell-interactive-screen", openLabel, true
+		} else {
+			props.AutomationID, props.Label = "launcher.preview.terminal.output", state.options.Command
+			if props.Label == "" {
+				props.Label = result.Title
+			}
+			props.Interactive = state.options.Mode == interactive.PreviewModeSession
+		}
+		props.Frame = state.lastFrame
+		var fallbackOpts interactive.Options
+		_ = json.Unmarshal([]byte(result.Preview.PreviewData), &fallbackOpts)
+		fallbackStatus := fallbackOpts.Status
+		fallbackLabel := a.shellStatusLabel(fallbackStatus)
+		if fallbackOpts.Mode == interactive.PreviewModeInteractive {
+			fallbackLabel = props.Help
+		}
+		if barHeight > 0 {
+			props.Footer = previewview.ShellOutputToolbar(previewview.ShellOutputToolbarProps{
+				Width: max(float32(0), width-2*props.Padding), RowHeight: rowHeight, SearchHeight: searchHeight, Theme: theme, Window: a.window,
+				SessionID: state.sessionKey, Status: fallbackStatus, StatusLabel: fallbackLabel,
+				Fullscreen: state.fullscreen, HideActions: fullBleed,
+				SearchHotkey:     strings.Join(formatHotkeyLabels(primaryHotkey("shift+f")), "+"),
+				FullscreenHotkey: strings.Join(formatHotkeyLabels(primaryHotkey("b")), "+"),
+				OnOpenSearch:     a.openShellSearch, OnToggleFullscreen: a.toggleShellFullscreen,
+				OnTagHover: a.previews.setPreviewTooltip,
+			})
+		}
 		return previewview.ShellPreviewView(props)
+	}
+
+	status := state.options.Status
+	matchCount := 0
+	matchIndex := -1
+	var frame *interactive.Frame
+	errText := ""
+	if run := state.run; run != nil {
+		frame = run.frame
+		if frame == nil && run.err == nil {
+			frame = state.lastFrame
+		}
+		if run.frame != nil {
+			if run.frame.Status != "" {
+				status = run.frame.Status
+			}
+			matchCount = run.frame.SearchTotal
+			matchIndex = run.frame.SearchIndex
+		}
+		if run.err != nil {
+			errText = a.language.translate("i18n:plugin_shell_interactive_failed")
+		} else if isInteractiveMode && run.frame != nil && run.frame.Err != nil {
+			errText = a.language.translate("i18n:plugin_shell_interactive_exited")
+		}
+		if run.frame != nil && run.frame.PasteBlocked {
+			helpText = a.language.translate("i18n:plugin_shell_interactive_paste_blocked")
+		}
+	}
+	if state.pasteTooLarge {
+		helpText = a.language.translate("i18n:plugin_shell_interactive_paste_large")
+	}
+
+	statusLabel := helpText
+	reopenLabel := ""
+	if isInteractiveMode {
+		if frame != nil && frame.Exited {
+			reopenLabel = reopenText
+			if errText != "" {
+				statusLabel = errText
+			} else {
+				statusLabel = a.language.translate("i18n:plugin_shell_interactive_exited")
+			}
+		}
+	} else {
+		statusLabel = a.shellStatusLabel(status)
+	}
+
+	// Preview-only windows omit the idle hint and action strip; only search or
+	// exited/error states claim bottom chrome so the terminal fills the window.
+	showStatusRow := !fullBleed || reopenLabel != "" || errText != "" || state.pasteTooLarge || (frame != nil && frame.PasteBlocked)
+	rowHeight := float32(0)
+	if showStatusRow {
+		rowHeight = theme.Controls.Scaled(34)
+	}
+	barHeight := rowHeight + searchHeight
+	props, size := a.shellViewportProps(theme, width, height, scale, barHeight)
+	props.SessionKey = state.sessionKey
+	props.Open, props.Reopen, props.Help, props.OnOpen = openLabel, reopenText, helpText, onOpen
+	props.Frame, props.Error = frame, errText
+	if isInteractiveMode {
+		props.AutomationID, props.Label, props.Interactive = "shell-interactive-screen", openLabel, true
+	} else {
+		props.AutomationID, props.Label = "launcher.preview.terminal.output", state.options.Command
+		if props.Label == "" {
+			props.Label = result.Title
+		}
+		props.Interactive = state.options.Mode == interactive.PreviewModeSession
 	}
 	if state.size != size {
 		state.size = size
@@ -294,20 +548,29 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 			state.run.session.Resize(size)
 		}
 	}
-	if run := state.run; run != nil {
-		props.Frame = run.frame
-		if run.err != nil {
-			props.Error = a.language.translate("i18n:plugin_shell_interactive_failed")
-		} else if run.frame != nil && run.frame.Err != nil {
-			props.Error = a.language.translate("i18n:plugin_shell_interactive_exited")
+
+	if barHeight > 0 {
+		var searchEditing woxui.TextEditingState
+		if state.searchEditor != nil {
+			searchEditing = state.searchEditor.State()
 		}
-		if run.frame != nil && run.frame.PasteBlocked {
-			props.Help = a.language.translate("i18n:plugin_shell_interactive_paste_blocked")
-		}
+		toolbarWidth := max(float32(0), width-2*props.Padding)
+		props.Footer = previewview.ShellOutputToolbar(previewview.ShellOutputToolbarProps{
+			Width: toolbarWidth, RowHeight: rowHeight, SearchHeight: searchHeight, Theme: theme, Window: a.window,
+			SessionID: state.sessionKey, Status: status, StatusLabel: statusLabel,
+			ReopenLabel: reopenLabel, OnReopen: props.OnOpen,
+			SearchEditing: searchEditing, SearchOpen: state.searchOpen, CaseSensitive: state.caseSensitive,
+			Fullscreen: state.fullscreen, HideActions: fullBleed, MatchCount: matchCount, MatchIndex: matchIndex,
+			SearchHotkey:     strings.Join(formatHotkeyLabels(primaryHotkey("shift+f")), "+"),
+			FullscreenHotkey: strings.Join(formatHotkeyLabels(primaryHotkey("b")), "+"),
+			OnOpenSearch:     a.openShellSearch, OnCloseSearch: a.closeShellSearch,
+			OnSetSearch: a.setShellSearchQuery, OnSearchChanged: func(value string) { _ = a.setShellSearchQuery(value) },
+			OnSearchKey: a.onShellPreviewShortcutKey, OnMoveSearch: a.moveShellSearch,
+			OnToggleSearchCase: a.toggleShellSearchCase, OnToggleFullscreen: a.toggleShellFullscreen,
+			OnTagHover: a.previews.setPreviewTooltip,
+		})
 	}
-	if state.pasteTooLarge {
-		props.Help = a.language.translate("i18n:plugin_shell_interactive_paste_large")
-	}
+
 	props.MarkedText, props.Selection = state.markedText, state.selection
 	props.OnKey = a.onShellPreviewKey
 	props.OnText = a.onShellPreviewText
@@ -318,12 +581,35 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 	}
 	props.OnBlur = func() { state.markedText = ""; a.invalidateShellPreview() }
 	props.OnSelect = func(index int, extend bool) {
+		state.selection.All = false
 		if !extend {
 			state.selection.Anchor = index
 		}
 		state.selection.End = index
+		a.refreshShellContextMenuIfStale()
 		a.invalidateShellPreview()
 	}
+	props.OnSelectWord = func(index int) {
+		if props.Frame == nil {
+			return
+		}
+		state.selection.All = false
+		state.selection.Anchor, state.selection.End = previewview.ShellWordCellRange(props.Frame, index)
+		a.refreshShellContextMenuIfStale()
+		a.invalidateShellPreview()
+	}
+	props.OnSelectLine = func(index int) {
+		if props.Frame == nil {
+			return
+		}
+		state.selection.All = false
+		state.selection.Anchor, state.selection.End = previewview.ShellLineCellRange(props.Frame, index)
+		a.refreshShellContextMenuIfStale()
+		a.invalidateShellPreview()
+	}
+	props.OnCopy = a.copyShellPreviewOutput
+	props.OnSelectAll = a.selectAllShellPreview
+	props.OnContextMenu = a.openShellContextMenu
 	props.OnScroll = func(rows int) {
 		state.selection = previewview.ShellSelection{}
 		if state.run != nil && state.run.session != nil {
@@ -334,7 +620,23 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 	return previewview.ShellPreviewView(props)
 }
 
-// shellGridMetrics snaps cells to device pixels and converts the snapped dimensions back for layout.
+func (a *App) shellStatusLabel(status string) string {
+	switch status {
+	case "running":
+		return a.language.translate("i18n:plugin_shell_status_running")
+	case "completed":
+		return a.language.translate("i18n:plugin_shell_status_success")
+	case "failed":
+		return a.language.translate("i18n:plugin_shell_status_failed")
+	case "killed":
+		return a.language.translate("i18n:plugin_shell_status_killed")
+	case "idle":
+		return a.language.translate("i18n:plugin_shell_enter_to_execute")
+	default:
+		return ""
+	}
+}
+
 func shellGridMetrics(width, height, cellWidth, cellHeight, scale float32) (interactive.Size, float32, float32) {
 	if scale <= 0 {
 		scale = 1
@@ -350,7 +652,7 @@ func shellGridMetrics(width, height, cellWidth, cellHeight, scale float32) (inte
 	return size, cellWidth, cellHeight
 }
 
-// onShellPreviewKey lets the Launcher handle its action-panel shortcut before terminal input.
+// onShellPreviewKey handles keyboard input when focus is inside a live Ghostty terminal.
 func (a *App) onShellPreviewKey(event woxui.KeyEvent) bool {
 	state := &a.shellPreview
 	if !event.Down || event.Composing {
@@ -359,7 +661,19 @@ func (a *App) onShellPreviewKey(event woxui.KeyEvent) bool {
 	if hotkeyMatches(a.actionPanelHotkey(), event) {
 		return a.actions.onActionKey(event)
 	}
+	if hotkeyMatches(primaryHotkey("shift+f"), event) {
+		a.openShellSearch()
+		return true
+	}
+	if hotkeyMatches(primaryHotkey("b"), event) {
+		a.toggleShellFullscreen()
+		return true
+	}
 	if event.Key == woxui.KeyEscape && event.Modifiers == 0 {
+		if a.isPreviewOnlyWindow() {
+			a.closePreviewWindow()
+			return true
+		}
 		a.returnShellFocus()
 		return true
 	}
@@ -382,14 +696,7 @@ func (a *App) onShellPreviewKey(event woxui.KeyEvent) bool {
 		return false
 	}
 	if clipboardShortcut && event.Key == "v" {
-		if text, err := clipboard.ReadText(); err == nil && text != "" {
-			state.pasteTooLarge = len(text) > interactive.MaxPaste
-			a.invalidateShellPreview()
-			if state.pasteTooLarge {
-				return true
-			}
-			a.sendShellInput(run.session.Paste(text))
-		}
+		a.pasteIntoShellPreview()
 		return true
 	}
 	if event.Key == woxui.KeyEscape && event.Modifiers == woxui.KeyModifierShift {
@@ -402,6 +709,58 @@ func (a *App) onShellPreviewKey(event woxui.KeyEvent) bool {
 	}
 	a.sendShellInput(run.session.Key(interactive.Key{Name: name, Ctrl: ctrl, Alt: alt, Shift: shift, Repeat: event.Repeat}))
 	return true
+}
+
+// onShellPreviewShortcutKey handles Find, Fullscreen, Copy, and context-menu dismissal while focus is outside the PTY.
+func (a *App) onShellPreviewShortcutKey(event woxui.KeyEvent) bool {
+	if !event.Down || event.Composing {
+		return false
+	}
+	state := &a.shellPreview
+	if state.resultID == "" || state.run == nil {
+		return false
+	}
+	if event.Key == woxui.KeyEscape && a.host != nil && a.host.HasOverlay() && a.host.OverlayOwner() == previewview.TerminalOutputKey(state.sessionKey) {
+		a.closeShellContextMenu()
+		return true
+	}
+	if event.Modifiers.HasPrimary() && event.Key == woxui.Key("c") && !a.shellSearchFocused() && a.copyShellPreviewSelection() {
+		return true
+	}
+	if hotkeyMatches(primaryHotkey("shift+f"), event) {
+		a.openShellSearch()
+		return true
+	}
+	if hotkeyMatches(primaryHotkey("b"), event) {
+		a.toggleShellFullscreen()
+		return true
+	}
+	if !state.searchOpen || !a.shellSearchFocused() {
+		return false
+	}
+	if event.Key == woxui.KeyEscape {
+		a.closeShellSearch()
+		return true
+	}
+	if event.Key == woxui.KeyEnter {
+		delta := 1
+		if event.Modifiers&woxui.KeyModifierShift != 0 {
+			delta = -1
+		}
+		a.moveShellSearch(delta)
+		return true
+	}
+	return false
+}
+
+func (a *App) onShellPreviewTextInput(_ woxui.TextInputEvent) bool {
+	state := &a.shellPreview
+	return state.searchOpen && state.searchEditor != nil && a.shellSearchFocused()
+}
+
+func (a *App) shellSearchFocused() bool {
+	state := &a.shellPreview
+	return a.host != nil && state.searchOpen && a.host.HasFocus(previewview.TerminalSearchInputKey(state.sessionKey))
 }
 
 func (a *App) onShellPreviewText(event woxui.TextInputEvent) bool {
@@ -419,14 +778,229 @@ func (a *App) onShellPreviewText(event woxui.TextInputEvent) bool {
 	return true
 }
 
-// sendShellInput ends a saturated session instead of silently dropping part of a command.
 func (a *App) sendShellInput(accepted bool) {
 	if accepted {
 		return
 	}
 	if run := a.shellPreview.run; run != nil {
 		run.err = fmt.Errorf("shell input was not accepted")
-		run.cancel()
 		a.invalidateShellPreview()
 	}
+}
+
+func (a *App) pasteIntoShellPreview() {
+	state := &a.shellPreview
+	run := state.run
+	if run == nil || run.session == nil || (run.frame != nil && (run.frame.Exited || run.frame.ReadOnly)) {
+		return
+	}
+	text, err := clipboard.ReadText()
+	if err != nil || text == "" {
+		return
+	}
+	state.pasteTooLarge = len(text) > interactive.MaxPaste
+	a.invalidateShellPreview()
+	if state.pasteTooLarge {
+		return
+	}
+	a.sendShellInput(run.session.Paste(text))
+}
+
+func (a *App) openShellSearch() {
+	state := &a.shellPreview
+	if state.resultID == "" || state.run == nil {
+		return
+	}
+	state.searchOpen = true
+	if state.searchEditor == nil {
+		state.searchEditor = woxui.NewTextEditor("")
+	}
+	if state.run.session != nil {
+		state.run.session.Search(strings.TrimSpace(state.searchEditor.State().Text), state.caseSensitive)
+	}
+	if a.host != nil {
+		a.host.RequestFocus(previewview.TerminalSearchInputKey(state.sessionKey))
+	}
+	a.updateFormTextInput(true)
+	a.invalidateShellPreview()
+}
+
+func (a *App) closeShellSearch() {
+	state := &a.shellPreview
+	state.searchOpen = false
+	if state.run != nil && state.run.session != nil {
+		state.run.session.Search("", state.caseSensitive)
+	}
+	if a.isPreviewOnlyWindow() && a.shellPreviewHasLiveInput() {
+		a.focusLiveShellPreview()
+		return
+	}
+	a.restoreQueryTextInput()
+	a.invalidateShellPreview()
+}
+
+func (a *App) setShellSearchQuery(value string) error {
+	state := &a.shellPreview
+	if !state.searchOpen || state.searchEditor == nil {
+		return nil
+	}
+	state.searchEditor.SetText(value, false)
+	if state.run != nil && state.run.session != nil {
+		state.run.session.Search(strings.TrimSpace(value), state.caseSensitive)
+	}
+	a.invalidateShellPreview()
+	return nil
+}
+
+func (a *App) moveShellSearch(delta int) {
+	state := &a.shellPreview
+	if !state.searchOpen || state.run == nil || state.run.session == nil {
+		return
+	}
+	state.run.session.MoveSearch(delta)
+	a.invalidateShellPreview()
+}
+
+func (a *App) toggleShellSearchCase() {
+	state := &a.shellPreview
+	if !state.searchOpen {
+		return
+	}
+	state.caseSensitive = !state.caseSensitive
+	if state.run != nil && state.run.session != nil && state.searchEditor != nil {
+		state.run.session.Search(strings.TrimSpace(state.searchEditor.State().Text), state.caseSensitive)
+	}
+	a.invalidateShellPreview()
+}
+
+func (a *App) toggleShellFullscreen() {
+	state := &a.shellPreview
+	if state.resultID == "" || state.run == nil || a.isPreviewOnlyWindow() {
+		return
+	}
+	state.fullscreen = !state.fullscreen
+	_ = a.applyWindowBounds()
+	a.invalidateShellPreview()
+}
+
+func (a *App) selectAllShellPreview() {
+	state := &a.shellPreview
+	if state.run == nil || state.run.frame == nil {
+		return
+	}
+	state.selection = previewview.ShellSelection{All: true}
+	a.refreshShellContextMenuIfStale()
+	a.invalidateShellPreview()
+}
+
+func (a *App) copyShellPreviewOutput() {
+	state := &a.shellPreview
+	if state.run == nil || state.run.frame == nil {
+		return
+	}
+	text := previewview.ShellSelectedText(state.run.frame, state.selection)
+	if text == "" {
+		text = state.run.frame.FullText
+	}
+	if text != "" {
+		_ = clipboard.WriteText(text)
+	}
+}
+
+func (a *App) copyShellPreviewSelection() bool {
+	state := &a.shellPreview
+	if state.run == nil || state.run.frame == nil {
+		return false
+	}
+	text := previewview.ShellSelectedText(state.run.frame, state.selection)
+	if text == "" {
+		return false
+	}
+	_ = clipboard.WriteText(text)
+	return true
+}
+
+func (a *App) clearShellSelection() {
+	state := &a.shellPreview
+	if !state.selection.All && state.selection.Anchor == state.selection.End {
+		return
+	}
+	state.selection = previewview.ShellSelection{}
+	a.refreshShellContextMenuIfStale()
+	a.invalidateShellPreview()
+}
+
+func computeShellMenuEnablement(state *shellPreviewState) shellMenuEnablement {
+	if state == nil || state.run == nil || state.run.frame == nil {
+		return shellMenuEnablement{}
+	}
+	frame := state.run.frame
+	canPaste := !frame.Exited && !frame.ReadOnly
+	return shellMenuEnablement{
+		canCopy:      previewview.ShellSelectedText(frame, state.selection) != "",
+		canPaste:     canPaste,
+		canSelectAll: strings.TrimSpace(frame.FullText) != "",
+	}
+}
+
+func (a *App) openShellContextMenu(windowPos woxui.Point) {
+	state := &a.shellPreview
+	if a.host == nil || state.run == nil || state.run.frame == nil {
+		return
+	}
+	en := computeShellMenuEnablement(state)
+	if !en.canCopy && !en.canPaste && !en.canSelectAll {
+		return
+	}
+	theme := a.appearance.palette.componentTheme()
+	owner := previewview.TerminalOutputKey(state.sessionKey)
+	var token uint64
+	clear := func() {
+		a.host.ClearOverlay(owner, token)
+	}
+	menu := woxcomponent.BuildTextEditContextMenu(woxcomponent.TextEditContextMenuProps{
+		ID: "launcher.preview.terminal.menu", Theme: theme.Controls,
+		CanCopy: en.canCopy, CanPaste: en.canPaste, CanSelectAll: en.canSelectAll,
+		OnAction: func(action woxcomponent.TextEditContextAction) {
+			clear()
+			live := computeShellMenuEnablement(&a.shellPreview)
+			switch action {
+			case woxcomponent.TextEditContextCopy:
+				if live.canCopy {
+					a.copyShellPreviewOutput()
+				}
+			case woxcomponent.TextEditContextPaste:
+				if live.canPaste {
+					a.pasteIntoShellPreview()
+				}
+			case woxcomponent.TextEditContextSelectAll:
+				if live.canSelectAll {
+					a.selectAllShellPreview()
+				}
+			}
+		},
+	})
+	token = a.host.SetOverlay(owner, woxcomponent.PlaceTextEditContextMenu(a.host.FrameSize(), windowPos, string(owner), menu, clear))
+	state.menuAnchor = windowPos
+	state.menuEnablement = en
+}
+
+func (a *App) refreshShellContextMenuIfStale() {
+	state := &a.shellPreview
+	if a.host == nil || state.sessionKey == "" || a.host.OverlayOwner() != previewview.TerminalOutputKey(state.sessionKey) {
+		return
+	}
+	next := computeShellMenuEnablement(state)
+	if next == state.menuEnablement {
+		return
+	}
+	a.openShellContextMenu(state.menuAnchor)
+}
+
+func (a *App) closeShellContextMenu() {
+	state := &a.shellPreview
+	if a.host == nil || state.sessionKey == "" {
+		return
+	}
+	a.host.ClearOverlay(previewview.TerminalOutputKey(state.sessionKey), 0)
 }

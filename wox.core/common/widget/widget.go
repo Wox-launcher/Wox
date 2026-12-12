@@ -115,6 +115,8 @@ type Item struct {
 type EmptyState struct {
 	Title    string
 	Subtitle string `json:",omitempty"`
+	Icon     string `json:",omitempty"`
+	IconTint Color  `json:",omitzero"`
 }
 type ListLayout string
 

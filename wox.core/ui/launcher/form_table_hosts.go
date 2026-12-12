@@ -90,6 +90,8 @@ func (a *App) runLauncherQueryTest(query plainQuery) {
 	params.SelectAll = false
 	params.HideQueryBox = false
 	params.HideToolbar = false
+	params.HideResults = false
+	params.HidePreviewTags = false
 	params.ShowSource = string(common.ShowSourceDefault)
 	if params.Position.Type == "" && a.window != nil {
 		if bounds, err := a.window.Bounds(); err == nil {

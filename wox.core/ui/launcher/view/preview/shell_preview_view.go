@@ -2,6 +2,8 @@ package preview
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"wox/plugin/system/shell/interactive"
 	woxcomponent "wox/ui/launcher/component"
@@ -11,6 +13,7 @@ import (
 
 type ShellSelection struct {
 	Anchor, End int
+	All         bool
 }
 
 type ShellPreviewProps struct {
@@ -20,23 +23,35 @@ type ShellPreviewProps struct {
 	Theme                             woxcomponent.Theme
 	Frame                             *interactive.Frame
 	Selection                         ShellSelection
-	Output                            *ShellOutputProps
 	Footer                            woxwidget.Widget
 	FocusKey                          woxwidget.Key
+	SessionKey                        string
+	AutomationID                      string
+	Interactive                       bool
+	Label                             string
 	Open, Reopen, Help                string
 	Error, MarkedText                 string
 	OnOpen, OnFocus, OnBlur           func()
 	OnKey                             func(woxui.KeyEvent) bool
 	OnText                            func(woxui.TextInputEvent) bool
 	OnSelect                          func(index int, extend bool)
+	OnSelectWord, OnSelectLine        func(index int)
+	OnCopy, OnSelectAll               func()
+	OnContextMenu                     func(woxui.Point)
 	OnScroll                          func(rows int)
 }
 
-// ShellPreviewView renders the controls and a fixed-cell viewport from a single frame snapshot.
+// ShellPreviewView renders the unified Ghostty grid and toolbar from a single frame snapshot.
 func ShellPreviewView(p ShellPreviewProps) woxwidget.Widget {
 	if p.Frame == nil && p.Error == "" {
-		// Keep the pane in place while switching sessions without flashing a startup label.
-		return woxwidget.Container{Width: p.Width, Height: p.Height}
+		if p.Footer == nil || p.BarHeight <= 0 {
+			return woxwidget.Container{Width: p.Width, Height: p.Height}
+		}
+		gridWidth := max(0, p.Width-2*p.Padding)
+		gridHeight := max(0, p.Height-p.BarHeight-p.Padding)
+		return woxwidget.Stack{Width: p.Width, Height: p.Height, Children: []woxwidget.StackChild{
+			{Top: p.Padding + gridHeight, Left: p.Padding, Child: woxwidget.Align{Width: gridWidth, Height: p.BarHeight, Vertical: 0.5, Child: p.Footer}},
+		}}
 	}
 	button := woxcomponent.WoxButton(woxcomponent.ButtonProps{
 		ID: "shell-interactive-open", Label: p.Reopen, Variant: woxcomponent.ButtonOutlinedSurface,
@@ -53,23 +68,33 @@ func ShellPreviewView(p ShellPreviewProps) woxwidget.Widget {
 	}
 
 	gridWidth := max(0, p.Width-2*p.Padding)
-	gridHeight := max(0, p.Height-p.BarHeight-p.Padding)
-	footer := p.Footer
-	if footer == nil {
-		footer = status(p.Help)
-		if p.Frame.Exited || p.Error != "" {
-			footer = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: p.Padding, Children: []woxwidget.Widget{button, status(p.Error)}}
-		}
+	bottomInset := p.BarHeight
+	if bottomInset <= 0 {
+		bottomInset = p.Padding
 	}
-	return woxwidget.Stack{Width: p.Width, Height: p.Height, Children: []woxwidget.StackChild{
+	gridHeight := max(0, p.Height-bottomInset-p.Padding)
+	children := []woxwidget.StackChild{
 		{Top: p.Padding, Left: p.Padding, Child: shellGrid(p, gridWidth, gridHeight)},
-		{Top: p.Padding + gridHeight, Left: p.Padding, Child: woxwidget.Align{Width: gridWidth, Height: p.BarHeight, Vertical: 0.5, Child: footer}},
-	}}
+	}
+	if p.BarHeight > 0 {
+		footer := p.Footer
+		if footer == nil {
+			footer = status(p.Help)
+			if p.Interactive && (p.Frame.Exited || p.Error != "") {
+				footer = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: p.Padding, Children: []woxwidget.Widget{button, status(p.Error)}}
+			}
+		}
+		children = append(children, woxwidget.StackChild{Top: p.Padding + gridHeight, Left: p.Padding, Child: woxwidget.Align{Width: gridWidth, Height: p.BarHeight, Vertical: 0.5, Child: footer}})
+	}
+	return woxwidget.Stack{Width: p.Width, Height: p.Height, Children: children}
 }
 
 func shellGrid(p ShellPreviewProps, width, height float32) woxwidget.Widget {
 	frame := p.Frame
 	cellAt := func(point woxui.Point) int {
+		if frame.Size.Columns <= 0 || frame.Size.Rows <= 0 {
+			return 0
+		}
 		column := min(frame.Size.Columns-1, max(0, int(point.X/p.CellWidth)))
 		row := min(frame.Size.Rows-1, max(0, int(point.Y/p.CellHeight)))
 		index := row*frame.Size.Columns + column
@@ -78,50 +103,131 @@ func shellGrid(p ShellPreviewProps, width, height float32) woxwidget.Widget {
 		}
 		return index
 	}
+	liveInput := p.Interactive && !frame.Exited && !frame.ReadOnly && p.Error == ""
 	painter := woxwidget.CaretPainter{
-		Width: width, Height: height, Active: p.Output == nil && !frame.Exited,
+		Width: width, Height: height, Active: liveInput,
 		Paint: func(list *woxui.DisplayList, bounds woxui.Rect, focused, caretVisible bool) {
 			paintShellGrid(list, bounds, p, focused, caretVisible)
 		},
 	}
-	if p.Output != nil {
-		return shellOutputGrid(*p.Output, painter, cellAt)
+
+	scrollStep := func(delta woxui.Point) {
+		if p.OnScroll == nil {
+			return
+		}
+		if delta.Y > 0 {
+			p.OnScroll(-3)
+		} else if delta.Y < 0 {
+			p.OnScroll(3)
+		}
 	}
+
 	gesture := woxwidget.Gesture{
-		Child: painter, Cursor: woxui.PointerCursorText,
+		ID: string(TerminalOutputKey(p.SessionKey)), Child: painter, Cursor: woxui.PointerCursorText,
 		OnTapAt: func(point woxui.Point) {
-			p.OnFocus()
-			p.OnSelect(cellAt(point), false)
-		},
-		OnPanStart: func(point woxui.Point) {
-			p.OnFocus()
-			p.OnSelect(cellAt(point), false)
-		},
-		OnPanUpdate: func(point woxui.Point) { p.OnSelect(cellAt(point), true) },
-		OnScroll: func(delta woxui.Point) {
-			if delta.Y > 0 {
-				p.OnScroll(-3)
-			} else if delta.Y < 0 {
-				p.OnScroll(3)
+			if liveInput && p.OnFocus != nil {
+				p.OnFocus()
+			}
+			if p.OnSelect != nil {
+				p.OnSelect(cellAt(point), false)
 			}
 		},
+		OnSelectionStart: func(point woxui.Point, mods woxui.KeyModifiers) {
+			if liveInput && p.OnFocus != nil {
+				p.OnFocus()
+			}
+			if p.OnSelect != nil {
+				p.OnSelect(cellAt(point), mods&woxui.KeyModifierShift != 0)
+			}
+		},
+		OnSelectionExtend: func(point woxui.Point) {
+			if point.Y < 0 && p.OnScroll != nil {
+				p.OnScroll(-1)
+			} else if point.Y > height && p.OnScroll != nil {
+				p.OnScroll(1)
+			}
+			if p.OnSelect != nil {
+				p.OnSelect(cellAt(point), true)
+			}
+		},
+		OnDoubleTapAt: func(point woxui.Point) {
+			if p.OnSelectWord != nil {
+				p.OnSelectWord(cellAt(point))
+			}
+		},
+		OnTripleTapAt: func(point woxui.Point) {
+			if p.OnSelectLine != nil {
+				p.OnSelectLine(cellAt(point))
+			}
+		},
+		OnSecondaryTapDown: p.OnContextMenu,
+		OnScroll:           scrollStep,
+	}
+
+	fullText := frame.FullText
+	if fullText == "" {
+		fullText = shellTextRange(frame, 0, len(frame.Cells))
+	}
+	automationID := p.AutomationID
+	if automationID == "" {
+		automationID = "launcher.preview.terminal.output"
+	}
+	label := p.Label
+	if label == "" {
+		label = p.Open
+	}
+	role := woxui.AccessibilityRoleText
+	if liveInput && automationID == "shell-interactive-screen" {
+		role = woxui.AccessibilityRoleTextField
+	}
+	semantics := woxwidget.Semantics{
+		Key: TerminalOutputKey(p.SessionKey), AutomationID: automationID, Role: role,
+		Label: label, Value: fullText, ReadOnly: true,
+		Child: gesture,
+	}
+	if strings.TrimSpace(fullText) != "" {
+		semantics.HasTextSelection = true
+		if p.Selection.All {
+			semantics.SelectionStart, semantics.SelectionEnd = 0, utf8.RuneCountInString(fullText)
+		} else if selected := ShellSelectedText(frame, p.Selection); selected != "" {
+			if idx := strings.Index(fullText, selected); idx >= 0 {
+				semantics.SelectionStart = utf8.RuneCountInString(fullText[:idx])
+				semantics.SelectionEnd = semantics.SelectionStart + utf8.RuneCountInString(selected)
+			}
+		}
+		if p.OnSelectAll != nil || p.OnCopy != nil {
+			semantics.Actions = []woxui.AccessibilityAction{woxui.AccessibilityActionSelectAll, woxui.AccessibilityActionCopy}
+			semantics.OnAction = func(action woxui.AccessibilityAction, _ string) error {
+				switch action {
+				case woxui.AccessibilityActionSelectAll:
+					if p.OnSelectAll != nil {
+						p.OnSelectAll()
+					}
+				case woxui.AccessibilityActionCopy:
+					if p.OnCopy != nil {
+						p.OnCopy()
+					}
+				}
+				return nil
+			}
+		}
+	}
+
+	if !liveInput {
+		return semantics
 	}
 	return woxwidget.Focusable{
 		Key: p.FocusKey, SkipTraversal: true, UnfocusOnPointerOutside: true, FocusRingColor: p.Theme.Controls.Focus,
 		OnKey: p.OnKey, OnTextInput: p.OnText,
 		OnFocusChange: func(focused bool) {
-			if !focused {
+			if !focused && p.OnBlur != nil {
 				p.OnBlur()
 			}
 		},
 		TextInput: func(bounds woxui.Rect) woxui.TextInputState {
-			return woxui.TextInputState{Enabled: !frame.Exited && p.Error == "", CursorRect: shellCellRect(bounds, p, frame.CursorColumn, frame.CursorRow)}
+			return woxui.TextInputState{Enabled: liveInput, CursorRect: shellCellRect(bounds, p, frame.CursorColumn, frame.CursorRow)}
 		},
-		Child: woxwidget.Semantics{
-			AutomationID: "shell-interactive-screen", Role: woxui.AccessibilityRoleTextField,
-			Label: p.Open, Value: shellTextRange(frame, 0, len(frame.Cells)), ReadOnly: true,
-			Child: gesture,
-		},
+		Child: semantics,
 	}
 }
 
@@ -135,17 +241,30 @@ func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewPr
 		themeBG = *p.Theme.PreviewBackgroundColor
 	}
 	frame := p.Frame
-	first, last := shellSelectionRange(p.Selection)
+	if frame.Size.Columns <= 0 {
+		return
+	}
+	first, last := shellSelectionRange(frame, p.Selection)
 	selectedColor := p.Theme.Controls.TextSelectionBackground
+	activeMatchColor := p.Theme.Controls.Focus
 	for index, cell := range frame.Cells {
 		bg := shellRGBA(cell.Background, themeBG)
 		if cell.Inverse {
 			bg = shellRGBA(cell.Foreground, themeFG)
 		}
+		highlighted := false
+		if cell.SearchMatch == 2 {
+			bg = activeMatchColor
+			highlighted = true
+		} else if cell.SearchMatch == 1 {
+			bg = selectedColor
+			highlighted = true
+		}
 		if index >= first && index < last {
 			bg = selectedColor
+			highlighted = true
 		}
-		if bg != themeBG || index >= first && index < last {
+		if bg != themeBG || highlighted {
 			list.FillRect(shellCellRect(bounds, p, index%frame.Size.Columns, index/frame.Size.Columns), bg)
 		}
 	}
@@ -161,7 +280,7 @@ func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewPr
 		if cell.Inverse {
 			fg = shellRGBA(cell.Background, p.Theme.Controls.Surface)
 		}
-		if index >= first && index < last {
+		if cell.SearchMatch > 0 || (index >= first && index < last) {
 			fg = p.Theme.Controls.TextSelectionText
 		}
 		style := p.Style
@@ -174,7 +293,7 @@ func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewPr
 			list.FillRect(woxui.Rect{X: rect.X, Y: rect.Y + rect.Height - 2, Width: rect.Width, Height: 1}, fg)
 		}
 	}
-	if !frame.CursorVisible || frame.Exited || !focused {
+	if !frame.CursorVisible || frame.Exited || frame.ReadOnly || !focused {
 		return
 	}
 	cursor := shellCellRect(bounds, p, frame.CursorColumn, frame.CursorRow)
@@ -198,16 +317,73 @@ func shellRGBA(value uint32, fallback woxui.Color) woxui.Color {
 	return woxui.Color{R: uint8(value >> 24), G: uint8(value >> 16), B: uint8(value >> 8), A: uint8(value)}
 }
 
-func shellSelectionRange(selection ShellSelection) (first, end int) {
+func shellSelectionRange(frame *interactive.Frame, selection ShellSelection) (first, end int) {
+	if frame == nil {
+		return 0, 0
+	}
+	if selection.All {
+		return 0, len(frame.Cells)
+	}
 	if selection.Anchor == selection.End {
 		return 0, 0
 	}
 	return min(selection.Anchor, selection.End), max(selection.Anchor, selection.End) + 1
 }
 
+// ShellSelectedText returns the highlighted terminal text, or FullText when Select All is active.
 func ShellSelectedText(frame *interactive.Frame, selection ShellSelection) string {
-	first, end := shellSelectionRange(selection)
+	if frame == nil {
+		return ""
+	}
+	if selection.All {
+		if frame.FullText != "" {
+			return frame.FullText
+		}
+		return shellTextRange(frame, 0, len(frame.Cells))
+	}
+	first, end := shellSelectionRange(frame, selection)
 	return shellTextRange(frame, first, end)
+}
+
+// ShellWordCellRange expands a double-clicked cell index to the surrounding word on that row.
+func ShellWordCellRange(frame *interactive.Frame, index int) (int, int) {
+	if frame == nil || frame.Size.Columns <= 0 || index < 0 || index >= len(frame.Cells) {
+		return index, index
+	}
+	rowStart := (index / frame.Size.Columns) * frame.Size.Columns
+	rowEnd := min(len(frame.Cells)-1, rowStart+frame.Size.Columns-1)
+	isWordCell := func(i int) bool {
+		c := frame.Cells[i]
+		if c.Continuation {
+			return true
+		}
+		r, _ := utf8.DecodeRuneInString(c.Text)
+		return r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_')
+	}
+	if !isWordCell(index) {
+		return index, index
+	}
+	start, end := index, index
+	for start > rowStart && isWordCell(start-1) {
+		start--
+	}
+	for end < rowEnd && isWordCell(end+1) {
+		end++
+	}
+	return start, end
+}
+
+// ShellLineCellRange expands a triple-clicked cell index to its non-empty row span.
+func ShellLineCellRange(frame *interactive.Frame, index int) (int, int) {
+	if frame == nil || frame.Size.Columns <= 0 || index < 0 || index >= len(frame.Cells) {
+		return index, index
+	}
+	rowStart := (index / frame.Size.Columns) * frame.Size.Columns
+	rowEnd := min(len(frame.Cells)-1, rowStart+frame.Size.Columns-1)
+	for rowEnd > rowStart && frame.Cells[rowEnd].Text == "" && !frame.Cells[rowEnd].Continuation {
+		rowEnd--
+	}
+	return rowStart, rowEnd
 }
 
 // shellTextRange skips the second cell of wide glyphs and trims padding at each row boundary.

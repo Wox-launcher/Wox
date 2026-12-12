@@ -36,7 +36,10 @@ const (
 )
 
 func (f doctorProcessFilter) includes(s plugin.ProcessSnapshot) bool {
-	return f == doctorProcessFilterAll || s.IsRunning() || s.State == plugin.ProcessStarting || s.State == plugin.ProcessSuspended
+	// Omit transient starting states in the default widget filter: opening the homepage
+	// wakes other widget plugins alongside Doctor's 10s snapshot, which would otherwise
+	// freeze a momentary "Starting" row with no memory reading and disagree with runningCount.
+	return f == doctorProcessFilterAll || s.IsRunning() || s.State == plugin.ProcessSuspended
 }
 
 type doctorProcessSort string

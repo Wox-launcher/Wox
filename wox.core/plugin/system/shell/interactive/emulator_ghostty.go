@@ -26,6 +26,10 @@ import (
 
 const Available = true
 
+func newStaticEmulator(size Size) (emulator, error) {
+	return newEmulator(size)
+}
+
 type ghosttyEmulator struct {
 	model *C.WoxGhostty
 	cells []C.WoxGhosttyCell
@@ -53,7 +57,7 @@ func (e *ghosttyEmulator) scroll(rows int) { C.wox_ghostty_scroll(e.model, C.int
 func (e *ghosttyEmulator) scrollBottom()   { C.wox_ghostty_scroll_bottom(e.model) }
 func (e *ghosttyEmulator) beginCommand()   { C.wox_ghostty_begin_command(e.model) }
 
-// commandOutput copies a bounded, valid UTF-8 tail of the rendered command output.
+// commandOutput copies a bounded, valid UTF-8 tail of the styled VT command output.
 func (e *ghosttyEmulator) commandOutput() string {
 	var length C.size_t
 	output := C.wox_ghostty_command_output(e.model, &length)
@@ -61,12 +65,39 @@ func (e *ghosttyEmulator) commandOutput() string {
 		return ""
 	}
 	defer C.ghostty_free(nil, output, length)
-	data := unsafe.Slice((*byte)(output), int(length))
-	start := max(0, len(data)-64*1024)
+	return boundedUTF8Tail(unsafe.Slice((*byte)(output), int(length)), 64*1024)
+}
+
+// screenText formats the full scrollback and active screen as styled VT or plain text.
+func (e *ghosttyEmulator) screenText(vtFormat bool) string {
+	var length C.size_t
+	output := C.wox_ghostty_screen_text(e.model, C.bool(vtFormat), &length)
+	if output == nil {
+		return ""
+	}
+	defer C.ghostty_free(nil, output, length)
+	return boundedUTF8Tail(unsafe.Slice((*byte)(output), int(length)), 64*1024)
+}
+
+func boundedUTF8Tail(data []byte, maxBytes int) string {
+	start := max(0, len(data)-maxBytes)
 	for start < len(data) && !utf8.RuneStart(data[start]) {
 		start++
 	}
 	return string(data[start:])
+}
+
+func (e *ghosttyEmulator) search(needle string, caseSensitive bool) {
+	if needle == "" {
+		C.wox_ghostty_search_set(e.model, nil, 0, C.bool(caseSensitive))
+		return
+	}
+	data := []byte(needle)
+	C.wox_ghostty_search_set(e.model, (*C.char)(unsafe.Pointer(&data[0])), C.size_t(len(data)), C.bool(caseSensitive))
+}
+
+func (e *ghosttyEmulator) moveSearch(delta int) {
+	C.wox_ghostty_search_move(e.model, C.int(delta))
 }
 
 func (e *ghosttyEmulator) resize(size Size) error {
@@ -166,12 +197,15 @@ func (e *ghosttyEmulator) snapshot(size Size) Frame {
 	}
 	e.cells = e.cells[:count]
 	cursor := C.GhosttyRenderStateCursor{size: C.sizeof_GhosttyRenderStateCursor}
-	frame := Frame{Size: size}
-	if !bool(C.wox_ghostty_frame(e.model, &e.cells[0], C.uint16_t(size.Columns), C.uint16_t(size.Rows), &cursor)) {
+	var searchTotal, searchIndex C.int
+	frame := Frame{Size: size, SearchIndex: -1}
+	if !bool(C.wox_ghostty_frame(e.model, &e.cells[0], C.uint16_t(size.Columns), C.uint16_t(size.Rows), &cursor, &searchTotal, &searchIndex)) {
 		return frame
 	}
 	frame.CursorColumn, frame.CursorRow = int(cursor.viewport_x), int(cursor.viewport_y)
 	frame.CursorVisible = bool(cursor.visible) && bool(cursor.viewport_has_value)
+	frame.SearchTotal = int(searchTotal)
+	frame.SearchIndex = int(searchIndex)
 	frame.Cells = make([]Cell, count)
 	for i, cell := range e.cells {
 		frame.Cells[i] = Cell{
@@ -180,9 +214,11 @@ func (e *ghosttyEmulator) snapshot(size Size) Frame {
 			Wide:         cell.width == C.GHOSTTY_CELL_WIDE_WIDE,
 			Continuation: cell.width == C.GHOSTTY_CELL_WIDE_SPACER_TAIL || cell.width == C.GHOSTTY_CELL_WIDE_SPACER_HEAD,
 			Bold:         cell.style&C.GHOSTTY_STYLE_FLAG_BOLD != 0, Italic: cell.style&C.GHOSTTY_STYLE_FLAG_ITALIC != 0,
-			Inverse:   cell.style&C.GHOSTTY_STYLE_FLAG_INVERSE != 0,
-			Underline: cell.style&C.GHOSTTY_STYLE_UNDERLINE_MASK != 0,
+			Inverse:     cell.style&C.GHOSTTY_STYLE_FLAG_INVERSE != 0,
+			Underline:   cell.style&C.GHOSTTY_STYLE_UNDERLINE_MASK != 0,
+			SearchMatch: uint8(cell.search),
 		}
 	}
+	frame.FullText = e.screenText(false)
 	return frame
 }

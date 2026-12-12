@@ -85,6 +85,11 @@ func build() error {
 		return err
 	}
 	defer os.RemoveAll(work)
+	// Canonicalize temp paths so symlinks such as macOS /var -> /private/var do not skew
+	// Zig's relative paths between the source directory and --system dependencies.
+	if resolved, err := filepath.EvalSymlinks(work); err == nil {
+		work = resolved
+	}
 
 	zigFolder := "zig-" + platform + "-" + zigVersion
 	zigName, zigSuffix := "zig", ".tar.xz"
@@ -131,6 +136,9 @@ func build() error {
 		return err
 	}
 	defer os.RemoveAll(stage)
+	if resolved, err := filepath.EvalSymlinks(stage); err == nil {
+		stage = resolved
+	}
 	cmd := exec.Command(filepath.Join(work, zigFolder, zigName), "build", "--prefix", stage,
 		"--system", filepath.Join(work, source+"-deps"), "-Dtarget="+zigTarget, "-Dcpu=baseline", "-Doptimize=ReleaseFast")
 	cmd.Dir = filepath.Join(work, source)

@@ -601,7 +601,7 @@ func (c *hotkeyRecordingController) onHotkeyRecordingKey(event woxui.KeyEvent) b
 
 func hotkeyRecordingStops(event woxui.KeyEvent) bool {
 	if event.Key == woxui.KeyEscape {
-		return true
+		return event.Modifiers == 0
 	}
 	if event.Key == woxui.KeyTab {
 		return event.Modifiers & ^woxui.KeyModifierShift == 0

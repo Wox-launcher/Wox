@@ -54,7 +54,7 @@ export interface WidgetTimer extends Partial<WidgetClock> {
   Subtitle?: string
   Color?: WoxViewColor
 }
-export interface WidgetEmptyState { Title: string; Subtitle?: string }
+export interface WidgetEmptyState { Title: string; Subtitle?: string; Icon?: string; IconTint?: WoxViewColor }
 export interface WidgetAction { Id: string; Title: string; ToolbarTitle?: string; SearchAliases?: string[] }
 export interface WidgetItem {
   Id?: string

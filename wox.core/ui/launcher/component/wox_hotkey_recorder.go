@@ -143,7 +143,7 @@ func (s *hotkeyRecorderFocusState) Build(context woxwidget.StateContext, widget 
 			if config.Props.OnKey != nil && config.Props.OnKey(event) {
 				return true
 			}
-			if event.Down && !event.Composing && (event.Key == woxui.KeyEscape || (event.Key == woxui.KeyEnter && event.Modifiers == 0)) {
+			if event.Down && !event.Composing && event.Modifiers == 0 && (event.Key == woxui.KeyEscape || event.Key == woxui.KeyEnter) {
 				s.focusNode.Unfocus()
 				return true
 			}

@@ -12,7 +12,6 @@ import (
 	"wox/cloudsync"
 	"wox/common"
 	"wox/plugin"
-	"wox/plugin/system/shell/terminal"
 	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -72,7 +71,7 @@ func fromCoreShowOptions(options contract.ShowOptions) showAppParams {
 		PositionHeight: options.PositionHeight,
 		WindowWidth:    options.WindowWidth, MaxResultCount: options.MaxResultCount, QueryHistories: queryHistories,
 		LaunchMode: options.LaunchMode, StartPage: options.StartPage,
-		HideQueryBox: options.HideQueryBox, HideToolbar: options.HideToolbar, HideResults: options.HideResults, ShowPreviewTitleBar: options.ShowPreviewTitleBar,
+		HideQueryBox: options.HideQueryBox, HideToolbar: options.HideToolbar, HideResults: options.HideResults, HidePreviewTags: options.HidePreviewTags, ShowPreviewTitleBar: options.ShowPreviewTitleBar,
 		QueryBoxAtBottom: options.QueryBoxAtBottom, HideOnBlur: options.HideOnBlur,
 		RememberPosition: options.RememberPosition,
 		RestoreWindow:    options.RestoreWindow,
@@ -429,17 +428,6 @@ func (a *App) UpdateResult(ctx context.Context, result plugin.UpdatableResult) (
 		previousPreview := a.resultList.results[index].Preview
 		previewBecameVisible = index == a.resultList.selected && resultPreviewBecameVisible(previousPreview, result.Preview)
 		changes := a.resultList.applyUpdate(index, result, preparedPreview)
-		if preparedPreview != nil {
-			if a.previews.shellOutput.ID == result.Id {
-				a.previews.shellOutput.Preview = *preparedPreview
-				changes.preview = true
-			} else if a.previews.shellOutput.ID == "" && index == a.resultList.selected &&
-				preparedPreview.PreviewType == plugin.WoxPreviewTypeTerminal &&
-				decodeTerminalPreviewData(preparedPreview.PreviewData).SessionID != decodeTerminalPreviewData(previousPreview.PreviewData).SessionID {
-				a.pinShellOutput(a.resultList.results[index])
-				changes.preview = true
-			}
-		}
 		updated = true
 		if changes.preview {
 			a.previews.reconcileSelectedPreviewOnUI()
@@ -683,31 +671,6 @@ func (a *App) CaptureScreenshot(_ context.Context, request common.CaptureScreens
 // WriteClipboardImageFile gives native clipboard ownership to the embedded window.
 func (a *App) WriteClipboardImageFile(_ context.Context, filePath string) error {
 	return a.window.WriteClipboardImageFile(filePath)
-}
-
-// ApplyTerminalChunk merges one core ring-buffer update into the matching launcher session.
-func (a *App) ApplyTerminalChunk(_ context.Context, sessionID string, chunk terminal.TerminalChunk) error {
-	if sessionID != "" && sessionID != a.sessionID {
-		return nil
-	}
-	converted := terminalChunk{SessionID: chunk.SessionID, CursorStart: chunk.CursorStart, CursorEnd: chunk.CursorEnd, Content: chunk.Content, Truncated: chunk.Truncated}
-	return a.runOnUI("apply terminal chunk", func() {
-		a.terminal.applyTerminalChunk(converted)
-	})
-}
-
-// ApplyTerminalState updates one visible terminal preview state.
-func (a *App) ApplyTerminalState(_ context.Context, sessionID string, state terminal.SessionState) error {
-	if sessionID != "" && sessionID != a.sessionID {
-		return nil
-	}
-	converted := terminalSessionState{
-		SessionID: state.SessionID, Command: state.Command, Interpreter: state.Interpreter,
-		WorkingDirectory: state.WorkingDirectory, Status: string(state.Status), ExitCode: state.ExitCode, Error: state.Error,
-	}
-	return a.runOnUI("apply terminal state", func() {
-		a.terminal.applyTerminalState(converted)
-	})
 }
 
 func fromCoreTheme(theme common.Theme) themeData {

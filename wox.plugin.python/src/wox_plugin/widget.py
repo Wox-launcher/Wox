@@ -80,6 +80,8 @@ class _WidgetStatusRequired(TypedDict):
 
 class WidgetEmptyState(_WidgetStatusRequired, total=False):
     Subtitle: str
+    Icon: str
+    IconTint: WoxViewColor
 
 
 class WidgetStatus(_WidgetStatusRequired, total=False):

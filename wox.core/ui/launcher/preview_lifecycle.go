@@ -3,7 +3,6 @@ package launcher
 import (
 	"context"
 
-	"wox/common"
 	"wox/plugin"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -21,12 +20,8 @@ func (a *previewController) reconcileSelectedPreviewOnUI() {
 	a.reconcilePreviewVisibility()
 	result, preview, visible := a.selectedPreviewForLifecycle()
 	if a.reconcileShell != nil {
-		shell, ok := a.pluginPreview.result()
-		if visible && ok && a.pluginPreview.pluginID == common.ShellPluginID && shell.Preview.PreviewType == plugin.WoxPreviewTypeShell {
-			if preview.PreviewType == plugin.WoxPreviewTypeShell {
-				shell = result
-			}
-			a.reconcileShell(shell)
+		if visible && preview.PreviewType == plugin.WoxPreviewTypeShell {
+			a.reconcileShell(result)
 		} else {
 			a.reconcileShell(queryResult{})
 		}
@@ -110,8 +105,6 @@ func (a *previewController) reconcileSelectedPreviewOnUI() {
 		if a.chat.activateChatPreview(result, preview) != nil {
 			a.chat.deactivateChatPreview()
 		}
-	case "terminal":
-		a.terminal.activateTerminalPreview(preview)
 	case "webview":
 		webViewURLChanged = a.webView.activateWebViewPreview(preview.PreviewData)
 	}
@@ -135,7 +128,7 @@ func (a *previewController) selectedPreviewForLifecycle() (queryResult, queryPre
 	if a.isDestroyed() || !a.visible() {
 		return queryResult{}, queryPreview{}, false
 	}
-	if result, ok := a.displayedPluginPreview(); ok {
+	if result, ok := a.pluginPreview.result(); ok {
 		return result, result.Preview, launcherPreviewVisible(a.selectedPreviewLayout(), result.Preview)
 	}
 	if a.resultList.resultsQueryID == "" || a.resultList.selected < 0 || a.resultList.selected >= len(a.resultList.results) {
@@ -151,6 +144,9 @@ func (a *previewController) selectedPreviewForLifecycle() (queryResult, queryPre
 			return queryResult{}, queryPreview{}, false
 		}
 		retained := a.remotePreview.resolvePreview(preview)
+		if retained.PreviewType == plugin.WoxPreviewTypeShell {
+			return result, preview, true
+		}
 		if retained.PreviewType == "file" {
 			active := a.filePreview.media
 			return result, preview, active != nil && active.path == retained.PreviewData
@@ -178,9 +174,6 @@ func (a *previewController) deactivatePreviewTypes(keep string) bool {
 	}
 	if !a.keepChatPreview(keep) {
 		a.chat.deactivateChatPreview()
-	}
-	if keep != "terminal" {
-		a.terminal.deactivateTerminalPreview()
 	}
 	if keep != "local_media" {
 		a.filePreview.releaseMedia()

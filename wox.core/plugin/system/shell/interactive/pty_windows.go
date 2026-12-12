@@ -1,11 +1,12 @@
 package interactive
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,15 +15,18 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"wox/internal/assetfs"
 )
 
 //go:embed integration.ps1
-var powerShellIntegration string
+var rawPowerShellIntegrationFS embed.FS
+
+var powerShellIntegrationFS = assetfs.New(rawPowerShellIntegrationFS)
 
 var updatePTYAttribute = windows.NewLazySystemDLL("kernel32.dll").NewProc("UpdateProcThreadAttribute")
 var createPTYAvailable = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreatePseudoConsole")
 
-// openPTY starts the shell suspended so all descendants belong to the job before any code runs.
+// openPTY starts the shell or single command suspended so all descendants belong to the job before any code runs.
 func openPTY(options Options, size Size, token string) (result transport, err error) {
 	if err := createPTYAvailable.Find(); err != nil {
 		return transport{}, err
@@ -85,19 +89,19 @@ func openPTY(options Options, size Size, token string) (result transport, err er
 			}
 			return windows.ResizePseudoConsole(console, windowsPTYSize(size))
 		},
-		wait: func() error {
+		wait: func() (int, error) {
 			defer windows.CloseHandle(process)
 			if _, err := windows.WaitForSingleObject(process, windows.INFINITE); err != nil {
-				return err
+				return 1, err
 			}
 			var code uint32
 			if err := windows.GetExitCodeProcess(process, &code); err != nil {
-				return err
+				return 1, err
 			}
 			if code != 0 {
-				return fmt.Errorf("shell exit code %d", code)
+				return int(code), fmt.Errorf("shell exit code %d", code)
 			}
-			return nil
+			return 0, nil
 		},
 		stop: func(bool) {
 			_ = windows.CloseHandle(job)
@@ -115,21 +119,63 @@ func startConsoleProcess(options Options, console, job windows.Handle, token str
 	if err != nil {
 		return 0, err
 	}
-	path := filepath.Join(systemDirectory, "cmd.exe")
-	args := []string{}
-	if options.Interpreter == "powershell" {
-		path = filepath.Join(systemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")
-		script := strings.ReplaceAll(powerShellIntegration, "@WOX_TOKEN@", token)
-		if options.scrollbackFile != "" {
-			file := strings.ReplaceAll(options.scrollbackFile, "'", "''")
-			script = "[Console]::Write([IO.File]::ReadAllText('" + file + "'))\n" + script
+	var path string
+	var args []string
+	command := strings.TrimSpace(options.Command)
+	if command != "" {
+		switch options.Interpreter {
+		case "powershell":
+			path = filepath.Join(systemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")
+			args = []string{"-Command", command}
+		case "cmd":
+			path = filepath.Join(systemDirectory, "cmd.exe")
+			args = []string{"/C", command}
+		case "bash":
+			if resolved, lookErr := exec.LookPath("bash"); lookErr == nil {
+				path = resolved
+			} else {
+				path = "bash"
+			}
+			args = []string{"-ic", command}
+		case "python", "python3":
+			if resolved, lookErr := exec.LookPath(options.Interpreter); lookErr == nil {
+				path = resolved
+			} else {
+				path = options.Interpreter
+			}
+			args = []string{"-c", command}
+		case "node":
+			if resolved, lookErr := exec.LookPath("node"); lookErr == nil {
+				path = resolved
+			} else {
+				path = "node"
+			}
+			args = []string{"-e", command}
+		default:
+			if resolved, lookErr := exec.LookPath(options.Interpreter); lookErr == nil {
+				path = resolved
+			} else {
+				path = options.Interpreter
+			}
+			args = []string{"-c", command}
 		}
-		var source []byte
-		for _, unit := range utf16.Encode([]rune(script)) {
-			source = binary.LittleEndian.AppendUint16(source, unit)
+	} else {
+		path = filepath.Join(systemDirectory, "cmd.exe")
+		if options.Interpreter == "powershell" {
+			rawScript, err := powerShellIntegrationFS.ReadFile("integration.ps1")
+			if err != nil {
+				return 0, err
+			}
+			path = filepath.Join(systemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")
+			script := strings.ReplaceAll(string(rawScript), "@WOX_TOKEN@", token)
+			var source []byte
+			for _, unit := range utf16.Encode([]rune(script)) {
+				source = binary.LittleEndian.AppendUint16(source, unit)
+			}
+			args = append(args, "-NoExit", "-EncodedCommand", base64.StdEncoding.EncodeToString(source))
 		}
-		args = append(args, "-NoExit", "-EncodedCommand", base64.StdEncoding.EncodeToString(source))
 	}
+
 	path16, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return 0, err

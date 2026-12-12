@@ -25,11 +25,11 @@ import (
 
 // buildPreview resolves controller-owned preview state into a pure preview view.
 func (a *App) buildPreview(result queryResult, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
-	return a.buildPreviewWithChatHeader(result, palette, width, height, imageScale, true, false)
+	return a.buildPreviewWithChatHeader(result, palette, width, height, imageScale, true, false, false)
 }
 
 // buildPreviewWithChatHeader lets preview-only windows host chat navigation in their platform title bar.
-func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, width, height, imageScale float32, showChatHeader, fullBleed bool) woxwidget.Widget {
+func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, width, height, imageScale float32, showChatHeader, fullBleed, hidePreviewTags bool) woxwidget.Widget {
 	preview := a.remotePreview.resolvePreview(result.Preview)
 	if preview.PreviewType == "remote" {
 		return woxwidget.Container{Width: width, Height: height}
@@ -58,7 +58,10 @@ func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, 
 		}
 		return a.buildUpdatePreview(scrollKey, data, palette, width, height, imageScale)
 	}
-	tags := append(a.previews.previewTags(preview.PreviewTags), a.previews.previewTags(a.previews.previewBodyTags(preview))...)
+	var tags []previewview.PreviewTag
+	if !hidePreviewTags {
+		tags = append(a.previews.previewTags(preview.PreviewTags), a.previews.previewTags(a.previews.previewBodyTags(preview))...)
+	}
 	layout := previewview.ResolvePreviewLayout(width, height, len(tags) > 0, palette.componentTheme(), fullBleed)
 	body := a.buildPreviewBody(result, scrollKey, preview, palette, layout.BodyWidth, layout.BodyHeight, imageScale, fullBleed)
 	return previewview.PreviewView(previewview.PreviewProps{
@@ -76,9 +79,7 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 	errorText := palette.componentTheme().ErrorText
 	switch preview.PreviewType {
 	case plugin.WoxPreviewTypeShell:
-		return a.buildShellPreview(result, palette.componentTheme(), width, height, imageScale)
-	case plugin.WoxPreviewTypeTerminal:
-		return a.buildShellOutputPreview(a.terminal.terminalPreviewSnapshotFor(preview), palette.componentTheme(), width, height, imageScale)
+		return a.buildShellPreview(result, palette.componentTheme(), width, height, imageScale, fullBleed)
 	case "woxview":
 		return a.buildWoxViewPreview(result, scrollKey, preview, palette, width, height)
 	case "text":

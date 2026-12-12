@@ -769,17 +769,17 @@ func TestOnBeforeLauncherFocusSkipsDuplicateActivationQueryFocusNotification(t *
 	}
 }
 
-func TestQueryCanFocusWhileTerminalSearchIsOpen(t *testing.T) {
-	app := bindTestApp(&App{terminal: terminalController{terminalPreview: &terminalPreviewState{SearchOpen: true}}})
+func TestQueryCanFocusWhileShellSearchIsOpen(t *testing.T) {
+	app := bindTestApp(&App{shellPreview: shellPreviewState{searchOpen: true}})
 	if !app.queryCanFocus() {
-		t.Fatal("terminal search prevented pointer focus from returning to the query input")
+		t.Fatal("shell search prevented pointer focus from returning to the query input")
 	}
 }
 
-func TestTerminalSearchIgnoresKeyUp(t *testing.T) {
-	app := bindTestApp(&App{terminal: terminalController{terminalPreview: &terminalPreviewState{SearchOpen: true, Matches: []terminalMatch{{start: 0, end: 2}, {start: 3, end: 5}}, MatchIndex: 0}}})
-	if app.terminal.onTerminalPreviewKey(woxui.KeyEvent{Key: woxui.KeyEnter}) || app.terminal.terminalPreview.MatchIndex != 0 {
-		t.Fatal("terminal search advanced on Enter key-up")
+func TestShellSearchIgnoresKeyUp(t *testing.T) {
+	app := bindTestApp(&App{shellPreview: shellPreviewState{resultID: "r", searchOpen: true, run: &shellPreviewRun{}}})
+	if app.onShellPreviewShortcutKey(woxui.KeyEvent{Key: woxui.KeyEnter}) {
+		t.Fatal("shell search advanced on Enter key-up")
 	}
 }
 
@@ -1826,14 +1826,14 @@ func TestQueryDisplayProvidesAllLinesToSharedViewport(t *testing.T) {
 }
 
 func TestFromCoreShowOptionsPreservesQueryHistoryOrderAndPayload(t *testing.T) {
-	options := contract.ShowOptions{ShowPreviewTitleBar: true, HideResults: true, QueryHistories: []common.PlainQuery{
+	options := contract.ShowOptions{ShowPreviewTitleBar: true, HideResults: true, HidePreviewTags: true, QueryHistories: []common.PlainQuery{
 		{QueryId: "latest-id", QueryType: "input", QueryText: "latest", QueryRefinements: map[string]string{"scope": "recent"}, ContextData: common.ContextData{"token": "latest"}},
 		{QueryId: "older-id", QueryType: "selection", QueryText: "older", QuerySelection: utilselection.Selection{Text: "selected"}},
 	}}
 
 	params := fromCoreShowOptions(options)
-	if !params.ShowPreviewTitleBar || !params.HideResults {
-		t.Fatal("preview title-bar and result visibility controls were not preserved")
+	if !params.ShowPreviewTitleBar || !params.HideResults || !params.HidePreviewTags {
+		t.Fatal("preview title-bar, result visibility, and preview tag controls were not preserved")
 	}
 	if len(params.QueryHistories) != 2 {
 		t.Fatalf("query history count = %d, want 2", len(params.QueryHistories))

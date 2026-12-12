@@ -211,7 +211,7 @@ func TestDeferredPreviewLoadsWithinResultScope(t *testing.T) {
 
 func TestLargeBuiltInInteractivePreviewsBypassRemoteWrapping(t *testing.T) {
 	previewData := strings.Repeat("x", previewDataMaxSize+1)
-	for _, previewType := range []string{WoxPreviewTypeChat, WoxPreviewTypeTerminal, WoxPreviewTypeShell} {
+	for _, previewType := range []string{WoxPreviewTypeChat, WoxPreviewTypeShell} {
 		preview := WoxPreview{PreviewType: previewType, PreviewData: previewData}
 		assert.False(t, shouldWrapRemotePreview(preview), previewType)
 

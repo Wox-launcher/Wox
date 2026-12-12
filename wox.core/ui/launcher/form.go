@@ -376,7 +376,7 @@ func (a *formActionController) onFormKey(event woxui.KeyEvent) bool {
 	if !active {
 		return false
 	}
-	if event.Key == woxui.KeyEscape {
+	if event.Key == woxui.KeyEscape && event.Modifiers == 0 {
 		a.closeFormAction()
 		return true
 	}
@@ -594,6 +594,6 @@ func (a *App) restoreQueryTextInput() {
 // queryCanFocus keeps modal editors from accepting query input without disabling normal focus switching.
 func (a *App) queryCanFocus() bool {
 	formTableActive := a.formTables.launcherEditor != nil
-	return !a.show.HideQueryBox && !a.chat.chatFullscreen && !a.terminal.terminalFullscreen && a.forms.form == nil && !formTableActive && !a.actions.actionPanel &&
+	return !a.show.HideQueryBox && !a.chat.chatFullscreen && !a.shellPreview.fullscreen && a.forms.form == nil && !formTableActive && !a.actions.actionPanel &&
 		(a.requirements.requirementForm == nil || !a.requirements.requirementForm.active) && (a.conflicts.triggerConflict == nil || !a.conflicts.triggerConflict.active)
 }

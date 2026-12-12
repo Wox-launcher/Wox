@@ -70,7 +70,7 @@ func (*hotkeyState) Dispose() {}
 func (s *hotkeyState) Build(ctx widget.StateContext, value any) widget.Widget {
 	c := value.(hotkeyConfig)
 	onKey := func(e ui.KeyEvent) bool {
-		if c.props.Disabled || !e.Down || e.Composing || e.Key == ui.KeyEscape || (e.Key == ui.KeyTab && e.Modifiers & ^ui.KeyModifierShift == 0) || (e.Key == ui.KeyEnter && e.Modifiers == 0) {
+		if c.props.Disabled || !e.Down || e.Composing || ((e.Key == ui.KeyEscape || e.Key == ui.KeyEnter) && e.Modifiers == 0) || (e.Key == ui.KeyTab && e.Modifiers & ^ui.KeyModifierShift == 0) {
 			return false
 		}
 		candidate := e

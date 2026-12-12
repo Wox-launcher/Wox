@@ -128,6 +128,13 @@ func TestDoctorProcessWidgetsShareCollectionAndFormatSnapshots(t *testing.T) {
 					},
 				},
 				{
+					pluginID: "starting-plugin",
+					name:     "Starting Plugin",
+					nameEn:   "Starting Plugin",
+					icon:     icons.Get(icons.ActionCPUProfile),
+					snapshot: plugin.ProcessSnapshot{State: plugin.ProcessStarting},
+				},
+				{
 					pluginID: "sleeper",
 					name:     "Sleeper",
 					nameEn:   "Sleeper",
@@ -157,7 +164,7 @@ func TestDoctorProcessWidgetsShareCollectionAndFormatSnapshots(t *testing.T) {
 	require.Equal(t, "Running 2 · Standby 1 · Total 33.7 MB", listSnap.TitleAccessory[0].Text)
 	require.Equal(t, listSnap.TitleAccessory[0].Text, listSnap.TitleAccessory[0].Tooltip)
 
-	// Default filter hides sleeping plugins and sorts by memory descending.
+	// Default filter hides sleeping and transient starting plugins and sorts by memory descending.
 	require.Len(t, listSnap.Items, 2)
 	require.Equal(t, "localsend", listSnap.Items[0].Id)
 	require.Equal(t, "High CPU", listSnap.Items[0].Subtitle)
@@ -252,6 +259,11 @@ func TestDoctorPluginProcessesFilterSortLimitAndEmptyStates(t *testing.T) {
 	require.Equal(t, []string{"alpha", "beta", "gamma"}, []string{snap.Items[0].Id, snap.Items[1].Id, snap.Items[2].Id})
 	require.Equal(t, "Disabled", snap.Items[2].Subtitle)
 	require.Equal(t, []string{"open-plugin-setting/gamma"}, snap.Items[2].ActionIds)
+
+	// Default running filter keeps crash-suspended alerts visible while omitting transient starting rows.
+	require.False(t, doctorProcessFilterRunning.includes(plugin.ProcessSnapshot{State: plugin.ProcessStarting}))
+	require.True(t, doctorProcessFilterRunning.includes(plugin.ProcessSnapshot{State: plugin.ProcessSuspended}))
+	require.True(t, doctorProcessFilterAll.includes(plugin.ProcessSnapshot{State: plugin.ProcessStarting}))
 
 	// Empty running list preserves header summary and card open action.
 	backend.summary = doctorProcessSummary{standbyCount: 2, totalBytes: 2 << 30}

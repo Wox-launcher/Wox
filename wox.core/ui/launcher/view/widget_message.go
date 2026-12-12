@@ -17,8 +17,8 @@ const widgetHoverTooltipDelay = 800 * time.Millisecond
 
 // widgetMessage aligns the card icon in the top-left header slot via p.heading
 // so empty and status cards share the same header geometry as populated cards.
-// Empty-state copy is horizontally centered within the card body.
-func widgetMessage(p WidgetCardProps, title, subtitle string, w, h float32, empty bool) widget.Widget {
+// Empty-state copy and optional artwork are centered within the card body.
+func widgetMessage(p WidgetCardProps, title, subtitle, emptyIcon string, emptyIconTint widgetmodel.Color, w, h float32, empty bool) widget.Widget {
 	t := p.Theme
 	heading, detail := t.Text, t.TextSecondary
 	titleSize, subSize := t.Scaled(component.ResultTitleFontSize), t.Scaled(component.ResultSubtitleFontSize)
@@ -33,18 +33,52 @@ func widgetMessage(p WidgetCardProps, title, subtitle string, w, h float32, empt
 	hasIcon := p.Image != nil && icon != ""
 	gap := t.Scaled(widgetCardContentGap)
 	bodyHeight := max(1, h-t.Scaled(widgetCardHeaderHeight)-gap)
-	if hasIcon && empty && subtitle != "" {
-		body := widget.Align{
-			Width: w, Height: bodyHeight, Vertical: .5,
-			Child: widget.TextBlock{Value: subtitle, Width: w, MaxLines: 2, Centered: true, Style: ui.TextStyle{Size: subSize}, Color: detail},
+	contentHeight := h
+	if hasIcon {
+		contentHeight = bodyHeight
+	}
+	var emptyArtwork widget.Widget
+	emptyGap := t.Scaled(2)
+	if empty && emptyIcon != "" && p.Image != nil {
+		artworkSize := t.Scaled(22)
+		emptyGap = t.Scaled(4)
+		if contentHeight < t.Scaled(46) {
+			artworkSize = t.Scaled(16)
+			emptyGap = t.Scaled(2)
 		}
+		if img := p.itemImage(emptyIcon, emptyIconTint, artworkSize); img != nil {
+			emptyArtwork = widget.Image{Source: img, Width: artworkSize, Height: artworkSize, Fit: widget.ImageFitContain}
+		}
+	}
+	if hasIcon && empty && subtitle != "" {
+		var bodyChild widget.Widget
+		if emptyArtwork != nil {
+			maxLines := 2
+			if bodyHeight < t.Scaled(46) {
+				maxLines = 1
+			}
+			label := widget.TextBlock{Value: subtitle, Width: w, MaxLines: maxLines, Centered: true, Style: ui.TextStyle{Size: t.Scaled(component.ResultSubtitleFontSize)}, Color: t.TextSecondary}
+			bodyChild = widget.Flex{Axis: widget.Vertical, Gap: emptyGap, CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{emptyArtwork, label}}
+		} else {
+			bodyChild = widget.TextBlock{Value: subtitle, Width: w, MaxLines: 2, Centered: true, Style: ui.TextStyle{Size: subSize}, Color: detail}
+		}
+		body := widget.Align{Width: w, Height: bodyHeight, Horizontal: .5, Vertical: .5, Child: bodyChild}
 		return widget.Flex{Axis: widget.Vertical, Gap: gap, Children: []widget.Widget{p.heading(title, w, icon, nil), body}}
 	}
-	lines := []widget.Widget{widget.TextBlock{Value: title, Width: w, MaxLines: 1, Centered: empty, Style: ui.TextStyle{Size: titleSize}, Color: heading}}
+	var lines []widget.Widget
+	if emptyArtwork != nil {
+		lines = append(lines, emptyArtwork)
+		heading, titleSize = t.TextSecondary, t.Scaled(component.ResultSubtitleFontSize)
+	}
+	lines = append(lines, widget.TextBlock{Value: title, Width: w, MaxLines: 1, Centered: empty, Style: ui.TextStyle{Size: titleSize}, Color: heading})
 	if subtitle != "" {
 		lines = append(lines, widget.TextBlock{Value: subtitle, Width: w, MaxLines: 2, Centered: empty, Style: ui.TextStyle{Size: subSize}, Color: detail})
 	}
-	content := widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(2), Children: lines}
+	crossAxis := widget.CrossAxisStart
+	if empty {
+		crossAxis = widget.CrossAxisCenter
+	}
+	content := widget.Flex{Axis: widget.Vertical, Gap: emptyGap, CrossAxisAlignment: crossAxis, Children: lines}
 	if hasIcon {
 		body := widget.Align{Width: w, Height: bodyHeight, Vertical: .5, Child: content}
 		return widget.Flex{Axis: widget.Vertical, Gap: gap, Children: []widget.Widget{p.heading("", w, icon, nil), body}}

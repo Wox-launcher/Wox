@@ -5,43 +5,65 @@ import (
 	"testing"
 )
 
-// TestCommandTracker preserves reported command boundaries across output chunks.
+// TestCommandTracker emits one independent record per command along with reported cwd.
 func TestCommandTracker(t *testing.T) {
 	var written strings.Builder
-	var start, finish int
+	var starts []CommandRecord
+	var finishes []struct {
+		record   CommandRecord
+		exitCode int
+		output   string
+	}
+	var startOffset int
 	tracker := commandTracker{
-		prefix:  "\x1b]633;Wox;test;",
-		history: HistoryEntry{ID: "interactive:test"},
-		onStart: func() { start = written.Len() },
-		onFinish: func(_ HistoryEntry, _ string, exitCode int) bool {
-			finish = written.Len()
-			return exitCode == 1
+		prefix: "\x1b]633;Wox;test;",
+		cwd:    "/initial",
+		onBegin: func() {
+			startOffset = written.Len()
+		},
+		readOutput: func() string {
+			return written.String()[startOffset:]
+		},
+		hooks: InteractiveHooks{
+			OnCommandStart: func(rec CommandRecord) {
+				starts = append(starts, rec)
+			},
+			OnCommandFinish: func(rec CommandRecord, exitCode int, vtOutput string) {
+				finishes = append(finishes, struct {
+					record   CommandRecord
+					exitCode int
+					output   string
+				}{rec, exitCode, vtOutput})
+			},
 		},
 	}
 	write := func(segment []byte) bool {
 		written.Write(segment)
 		return true
 	}
+
 	tracker.observe([]byte("normal\x1b]633;Wox;other;start;ignore\a\x1b]633;Wo"), write)
-	tracker.observe([]byte("x;test;start;echo hello; sleep 2"), write)
-	if tracker.history.Title != "" {
+	tracker.observe([]byte("x;test;cwd;/work/proj\a\x1b]633;Wox;test;start;echo hello; sleep 2"), write)
+	if len(starts) != 0 {
 		t.Fatal("accepted an incomplete command marker")
 	}
 	tracker.observe([]byte("\aordinary output"), write)
-	running := tracker.history
-	if running.Title != "echo hello; sleep 2" || running.Status != CommandRunning {
-		t.Fatalf("running history = %+v", running)
+	if len(starts) != 1 || starts[0].Command != "echo hello; sleep 2" || starts[0].Directory != "/work/proj" {
+		t.Fatalf("starts = %+v", starts)
 	}
 	tracker.observe([]byte(tracker.prefix+"end;1\x1b\\next prompt"), write)
-	if tracker.history.Status != CommandFailed || !tracker.history.Saved {
-		t.Fatalf("finished history = %+v", tracker.history)
+	if len(finishes) != 1 || finishes[0].exitCode != 1 || finishes[0].output != "ordinary output" || finishes[0].record.ID != starts[0].ID {
+		t.Fatalf("finishes = %+v", finishes)
 	}
-	if captured := written.String()[start:finish]; captured != "ordinary output" {
-		t.Fatalf("output between markers = %q", captured)
+
+	tracker.observe([]byte(tracker.prefix+"cwd;/work/sub\a"+tracker.prefix+"start;echo second\asecond output"+tracker.prefix+"end;0\a"), write)
+	if len(starts) != 2 || len(finishes) != 2 {
+		t.Fatalf("expected 2 independent commands, got starts=%d finishes=%d", len(starts), len(finishes))
 	}
-	tracker.observe([]byte(tracker.prefix+"start;echo second\asecond output"+tracker.prefix+"end;0\a"), write)
-	if entry := tracker.history; entry.ID != running.ID || entry.Title != running.Title ||
-		entry.StartedAt != running.StartedAt || entry.Status != CommandCompleted || !entry.Saved {
-		t.Fatalf("second command changed the session identity: %+v", entry)
+	if starts[1].ID == starts[0].ID || starts[1].Command != "echo second" || starts[1].Directory != "/work/sub" {
+		t.Fatalf("second command = %+v", starts[1])
+	}
+	if finishes[1].exitCode != 0 || finishes[1].output != "second output" {
+		t.Fatalf("second finish = %+v", finishes[1])
 	}
 }

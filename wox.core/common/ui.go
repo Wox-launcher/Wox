@@ -178,10 +178,11 @@ type ActiveWindowSnapshot struct {
 }
 
 type ShowContext struct {
-	SelectAll    bool
-	HideQueryBox bool
-	HideToolbar  bool
-	HideResults  bool
+	SelectAll       bool
+	HideQueryBox    bool
+	HideToolbar     bool
+	HideResults     bool
+	HidePreviewTags bool
 	// ShowPreviewTitleBar is an internal launcher control for full preview windows.
 	ShowPreviewTitleBar bool
 	QueryBoxAtBottom    bool

@@ -1518,7 +1518,7 @@ func shouldWrapRemotePreview(preview WoxPreview) bool {
 		return false
 	}
 	switch preview.PreviewType {
-	case WoxPreviewTypeRemote, WoxPreviewTypeQueryRequirementSettings, WoxPreviewTypeTriggerKeywordConflict, WoxPreviewTypeMedia, WoxPreviewTypeChat, WoxPreviewTypeTerminal, WoxPreviewTypeShell:
+	case WoxPreviewTypeRemote, WoxPreviewTypeQueryRequirementSettings, WoxPreviewTypeTriggerKeywordConflict, WoxPreviewTypeMedia, WoxPreviewTypeChat, WoxPreviewTypeShell:
 		return false
 	default:
 		return true

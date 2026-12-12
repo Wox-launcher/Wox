@@ -89,6 +89,11 @@ func TestHotkeyRecordingFocusKeysMatchFlutter(t *testing.T) {
 	if !hotkeyRecordingStops(woxui.KeyEvent{Key: woxui.KeyEscape}) {
 		t.Fatal("Escape should stop the recorder")
 	}
+	for _, modifiers := range []woxui.KeyModifiers{woxui.KeyModifierControl, woxui.KeyModifierMeta} {
+		if hotkeyRecordingStops(woxui.KeyEvent{Key: woxui.KeyEscape, Modifiers: modifiers}) {
+			t.Fatalf("Escape with modifiers %v should remain available as a shortcut candidate", modifiers)
+		}
+	}
 	if !hotkeyRecordingStops(woxui.KeyEvent{Key: woxui.KeyTab}) {
 		t.Fatal("Tab should stop the recorder")
 	}
@@ -709,4 +714,95 @@ func TestFallbackHotkeyStringRecordsDelete(t *testing.T) {
 			t.Fatalf("Delete with modifiers %v = %q, want %q", tc.modifiers, got, tc.want)
 		}
 	}
+}
+
+func TestModifiedEscapeRecordsInsideFormTableAndActionForm(t *testing.T) {
+	t.Run("form table row editor", func(t *testing.T) {
+		services := &localHotkeyTestServices{candidates: make(chan string, 2)}
+		app := newActionFormHotkeyTestApp(services)
+		app.settingsWindow.open, app.settingsWindow.tab = true, "hotkey"
+		fields := newFormFieldsState([]formDefinition{{Type: "table", Value: formDefinitionValue{
+			Key:     "QueryHotkeys",
+			Columns: []formTableColumn{{Key: "Hotkey", Type: "hotkey"}},
+		}}}, nil, true)
+		app.hotkeySettings.SetForm(&fields)
+		rowForm := newFormFieldsState([]formDefinition{{Type: "hotkey", Value: formDefinitionValue{Key: "Hotkey"}}}, map[string]string{"Hotkey": ""}, true)
+		app.formTables.settingsEditor = &formTableEditorState{
+			target: &fields, definition: fields.definitions[0], rowForm: &rowForm, rowIndex: 0, deletePending: -1,
+		}
+		app.hotkeyRecording.SetRecording(&hotkeyRecordingState{
+			diagnosticCtx: context.Background(), target: &rowForm, fieldIndex: 0, idPrefix: "form-table-row",
+			allowed: map[string]bool{"normalCombo": true}, ready: true, raw: true, fallback: true,
+			onKey: app.formTables.onFormTableKey,
+		})
+
+		// Raw recorder candidates with modifiers must not cancel the row editor dialog.
+		for _, chord := range []string{"ctrl+escape", "cmd+escape"} {
+			if err := app.hotkeyRecording.applyRecordedHotkey(recordedHotkeyPayload{Hotkey: chord, Kind: "normalCombo"}); err != nil {
+				t.Fatal(err)
+			}
+			if app.formTables.settingsEditor.rowForm == nil {
+				t.Fatalf("%s closed the form-table row editor", chord)
+			}
+			if state := app.hotkeyRecording.Recording(); state == nil || state.display != chord {
+				t.Fatalf("%s display = %+v, want %q", chord, state, chord)
+			}
+			app.hotkeyRecording.Recording().checking = false
+		}
+
+		// Local fallback key events must submit ctrl+escape / cmd+escape instead of stopping capture.
+		for _, tc := range []struct {
+			modifiers woxui.KeyModifiers
+			want      string
+		}{
+			{woxui.KeyModifierControl, "ctrl+escape"},
+			{woxui.KeyModifierMeta, map[bool]string{true: "cmd+escape", false: "win+escape"}[runtime.GOOS == "darwin"]},
+		} {
+			if !app.onSettingsWindowKey(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true, Modifiers: tc.modifiers}) {
+				t.Fatalf("Settings did not consume modified Escape %v", tc.modifiers)
+			}
+			if app.formTables.settingsEditor.rowForm == nil || app.hotkeyRecording.Recording() == nil {
+				t.Fatalf("modified Escape %v closed the dialog or stopped recording", tc.modifiers)
+			}
+			select {
+			case got := <-services.candidates:
+				if got != tc.want {
+					t.Fatalf("submitted fallback candidate = %q, want %q", got, tc.want)
+				}
+			case <-time.After(time.Second):
+				t.Fatalf("modified Escape %v did not submit fallback candidate", tc.modifiers)
+			}
+		}
+
+		// Bare Escape still stops recording first without closing the dialog.
+		if !app.onSettingsWindowKey(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true}) {
+			t.Fatal("bare Escape was not consumed")
+		}
+		if app.hotkeyRecording.Recording() != nil || app.formTables.settingsEditor.rowForm == nil {
+			t.Fatal("bare Escape should stop recording before closing the dialog")
+		}
+	})
+
+	t.Run("action form", func(t *testing.T) {
+		services := &actionRecordingTestServices{kinds: make(chan []string, 1)}
+		app := newActionFormHotkeyTestApp(services)
+		app.forms.openFormAction(queryResult{ID: "settings", QueryID: "q"}, resultAction{
+			ID:   "__system_set_result_hotkey__",
+			Form: []formDefinition{{Type: "hotkey", Value: formDefinitionValue{Key: "hotkey"}}},
+		})
+		select {
+		case <-services.kinds:
+		case <-time.After(time.Second):
+			t.Fatal("opening a hotkey form did not start the recorder")
+		}
+		if err := app.hotkeyRecording.applyRecordedHotkey(recordedHotkeyPayload{Hotkey: "ctrl+escape", Kind: "normalCombo"}); err != nil {
+			t.Fatal(err)
+		}
+		if app.forms.form == nil {
+			t.Fatal("ctrl+escape closed the action form")
+		}
+		if state := app.hotkeyRecording.Recording(); state == nil || state.display != "ctrl+escape" {
+			t.Fatalf("action form recording display = %+v, want ctrl+escape", state)
+		}
+	})
 }

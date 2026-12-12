@@ -113,6 +113,7 @@ func (a *App) prepareInstanceShow(options contract.ShowOptions) {
 	}
 	_ = a.runOnUI("prepare launcher instance show", func() {
 		a.show = params
+		a.querySession.editedSinceShow = false
 		// Seed the bottom edge as well. Results can arrive before Show runs, and without
 		// this the first layout takes the nextAnchor == 0 branch and anchors the launcher
 		// to the bounds it happened to be created with rather than the caller's position.
@@ -176,7 +177,7 @@ func (a *App) destroySecondary() {
 		if err := a.runOnUI("dispose secondary controllers", a.disposeControllers); err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, "dispose secondary controllers: "+diagnostic.ErrorKind(err))
 		}
-		a.terminal.releaseTerminalSubscription()
+		a.shellPreview.detachRun()
 		a.unsubscribeAll()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		if err := a.services.DestroyInstance(ctx, a.sessionID); err != nil {

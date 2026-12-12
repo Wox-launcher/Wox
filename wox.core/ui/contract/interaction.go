@@ -5,7 +5,6 @@ import (
 
 	"wox/common"
 	"wox/plugin"
-	"wox/plugin/system/shell/terminal"
 )
 
 // TooltipOptions describes one native tooltip anchored in screen coordinates.
@@ -31,8 +30,6 @@ type TooltipOptions struct {
 type InteractionServices interface {
 	QueryBoxFocused(ctx context.Context, sessionID string) error
 	ExecuteToolbarMessageAction(ctx context.Context, sessionID string, toolbarMessageID string, actionID string) error
-	SubscribeTerminal(ctx context.Context, uiSessionID string, terminalSessionID string, cursor int64) (terminal.SessionState, error)
-	UnsubscribeTerminal(ctx context.Context, uiSessionID string, terminalSessionID string) error
 	ShowTooltip(ctx context.Context, sessionID string, options TooltipOptions) error
 	HideTooltip(ctx context.Context, sessionID string, name string) error
 	MediaPlaybackIndicator(ctx context.Context) (keyword string, playing bool)

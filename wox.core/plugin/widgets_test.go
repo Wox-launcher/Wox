@@ -85,6 +85,14 @@ func TestWidgetCatalogEnglishNames(t *testing.T) {
 	require.Equal(t, "股票", catalog[0].PreviewMetrics[0].Label)
 	require.Equal(t, "absolute:/plugins/stock/images/stock.png", catalog[0].PreviewMetrics[0].Icon)
 	require.Equal(t, "i18n:plugin_name", manager.GetPluginInstanceById("stock").Metadata.Widgets[0].PreviewMetrics[0].Label)
+	prepared := manager.prepareWidgetSnapshot(ctx, manager.GetPluginInstanceById("stock"), widget.Snapshot{
+		InstanceId: "watch-1",
+		EmptyState: &widget.EmptyState{Title: "i18n:watchlist", Icon: "relative:images/empty.svg", IconTint: widget.Color{Value: "$textSecondary"}},
+	})
+	require.NotNil(t, prepared.EmptyState)
+	require.Equal(t, "自选股", prepared.EmptyState.Title)
+	require.Equal(t, "absolute:/plugins/stock/images/empty.svg", prepared.EmptyState.Icon)
+	require.Equal(t, widget.Color{Value: "$textSecondary"}, prepared.EmptyState.IconTint)
 }
 
 type widgetActionFixture struct {
@@ -331,11 +339,13 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	require.Equal(t, "one", service.Layout().Instances[0].Snapshot.Stats[0].Value)
 	service.Refresh(widget.Manual, "one")
 	receive()
-	idle := widget.Snapshot{InstanceId: "one", EmptyState: &widget.EmptyState{Title: "No sensors"}, Actions: []widget.Action{{Id: "connect", Title: "Connect"}}}
+	idle := widget.Snapshot{InstanceId: "one", EmptyState: &widget.EmptyState{Title: "No sensors", Icon: "svg:<svg/>", IconTint: widget.Color{Value: "$textSecondary"}}, Actions: []widget.Action{{Id: "connect", Title: "Connect"}}}
 	p.replies <- widget.GetWidgetSnapshotsResult{Snapshots: []widget.Snapshot{idle}}
 	require.Eventually(t, func() bool { return !service.Failed("one") && service.Layout().Instances[0].Snapshot.EmptyState != nil }, 2*time.Second, time.Millisecond)
 	restored := setting.NewWoxSetting(store).HomepageWidgetLayout.Get().Instances[0].Snapshot
 	require.Equal(t, "No sensors", restored.EmptyState.Title)
+	require.Equal(t, "svg:<svg/>", restored.EmptyState.Icon)
+	require.Equal(t, widget.Color{Value: "$textSecondary"}, restored.EmptyState.IconTint)
 	service.Refresh(widget.Manual, "one")
 	receive()
 	p.replies <- widget.GetWidgetSnapshotsResult{Snapshots: []widget.Snapshot{{InstanceId: "one", Error: "Sensor unavailable"}}}

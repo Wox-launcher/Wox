@@ -2,77 +2,25 @@ package preview
 
 import (
 	"fmt"
-	"strings"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
 
-// ShellOutputProps maps the shared Shell grid back to the stored output for selection and copy.
-type ShellOutputProps struct {
-	SessionID, Label, Text          string
-	SelectionAnchor, SelectionFocus int
-	CellOffset                      func(int) int
-	OnSelectionStart                func(int, woxui.KeyModifiers)
-	OnSelectionExtend               func(int)
-	OnSelectWord, OnSelectLine      func(int)
-	OnCopy, OnSelectAll             func()
-	OnContextMenu                   func(woxui.Point)
-	OnScroll                        func(float32)
-}
-
-// shellOutputGrid provides read-only output gestures on the same grid used by a live shell.
-func shellOutputGrid(p ShellOutputProps, painter woxwidget.CaretPainter, cellAt func(woxui.Point) int) woxwidget.Widget {
-	gesture := woxwidget.Gesture{
-		ID: string(TerminalOutputKey(p.SessionID)), Child: painter, Cursor: woxui.PointerCursorText,
-		OnScroll: func(delta woxui.Point) { p.OnScroll(-delta.Y) },
-	}
-	output := woxwidget.Semantics{
-		Key: TerminalOutputKey(p.SessionID), AutomationID: "launcher.preview.terminal.output", Role: woxui.AccessibilityRoleText,
-		Label: p.Label, Value: p.Text, ReadOnly: true,
-	}
-	if strings.TrimSpace(p.Text) != "" {
-		offsetAt := func(point woxui.Point) int { return p.CellOffset(cellAt(point)) }
-		gesture.OnSelectionStart = func(point woxui.Point, mods woxui.KeyModifiers) { p.OnSelectionStart(offsetAt(point), mods) }
-		gesture.OnSelectionExtend = func(point woxui.Point) {
-			if point.Y < 0 {
-				p.OnScroll(point.Y)
-			} else if point.Y > painter.Height {
-				p.OnScroll(point.Y - painter.Height)
-			}
-			p.OnSelectionExtend(offsetAt(point))
-		}
-		gesture.OnDoubleTapAt = func(point woxui.Point) { p.OnSelectWord(offsetAt(point)) }
-		gesture.OnTripleTapAt = func(point woxui.Point) { p.OnSelectLine(offsetAt(point)) }
-		gesture.OnSecondaryTapDown = p.OnContextMenu
-		output.HasTextSelection = true
-		output.SelectionStart, output.SelectionEnd = terminalRuneSelection(p.Text, p.SelectionAnchor, p.SelectionFocus)
-		output.Actions = []woxui.AccessibilityAction{woxui.AccessibilityActionSelectAll, woxui.AccessibilityActionCopy}
-		output.OnAction = func(action woxui.AccessibilityAction, _ string) error {
-			switch action {
-			case woxui.AccessibilityActionSelectAll:
-				p.OnSelectAll()
-			case woxui.AccessibilityActionCopy:
-				p.OnCopy()
-			}
-			return nil
-		}
-	}
-	output.Child = gesture
-	return output
-}
-
-// ShellOutputToolbarProps supplies the output status and preview-local find controls.
+// ShellOutputToolbarProps supplies the status/help line, find bar, and fullscreen button below the Ghostty grid.
 type ShellOutputToolbarProps struct {
 	Width, RowHeight, SearchHeight         float32
 	Theme                                  woxcomponent.Theme
 	Window                                 *woxui.Window
 	SessionID, Status, StatusLabel         string
+	ReopenLabel                            string
 	SearchHotkey, FullscreenHotkey         string
 	SearchEditing                          woxui.TextEditingState
 	SearchOpen, CaseSensitive, Fullscreen  bool
+	HideActions                            bool
 	MatchCount, MatchIndex                 int
+	OnReopen                               func()
 	OnOpenSearch, OnCloseSearch            func()
 	OnToggleFullscreen, OnToggleSearchCase func()
 	OnSetSearch                            func(string) error
@@ -87,8 +35,14 @@ func TerminalSearchInputKey(sessionID string) woxwidget.Key {
 	return woxwidget.Key("terminal-search-input-" + sessionID)
 }
 
-// ShellOutputToolbar keeps status and actions below the terminal grid.
+// ShellOutputToolbar keeps status/help and Find/Fullscreen actions below the Ghostty grid.
 func ShellOutputToolbar(p ShellOutputToolbarProps) woxwidget.Widget {
+	if p.RowHeight <= 0 {
+		if p.SearchOpen {
+			return shellOutputSearchBar(p, p.SearchHeight)
+		}
+		return nil
+	}
 	size := p.Theme.Controls.Scaled(28)
 	button := func(id, label, hotkey string, icon woxwidget.Widget, action func()) woxwidget.Widget {
 		return woxwidget.Align{Width: size, Height: p.RowHeight, Vertical: 0.5, Child: woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
@@ -101,24 +55,38 @@ func ShellOutputToolbar(p ShellOutputToolbarProps) woxwidget.Widget {
 			},
 		})}
 	}
-	status := woxwidget.Semantics{
+	var left woxwidget.Widget = woxwidget.Semantics{
 		AutomationID: "launcher.preview.terminal.status", Role: woxui.AccessibilityRoleText, Label: p.StatusLabel,
 		Value: p.Status, LiveRegion: woxui.AccessibilityLiveRegionPolite,
 		Child: woxwidget.Align{Height: p.RowHeight, Vertical: 0.5, Child: woxwidget.Text{
 			Value: p.StatusLabel, Style: woxui.TextStyle{Size: p.Theme.Controls.Scaled(woxcomponent.ResultSubtitleFontSize)}, Color: p.Theme.Controls.TextSecondary,
 		}},
 	}
-	glyphSize := p.Theme.Controls.Scaled(18)
-	row := woxwidget.Stack{Width: p.Width, Height: p.RowHeight, Children: []woxwidget.StackChild{
-		{Right: 2 * size, StretchWidth: true, Child: status},
-		{Right: size, AnchorRight: true, Child: button("terminal-search-open-", "Find", p.SearchHotkey, woxcomponent.SearchGlyph(glyphSize, p.Theme.PreviewText), p.OnOpenSearch)},
-		{AnchorRight: true, Child: button("terminal-fullscreen-", "Toggle fullscreen", p.FullscreenHotkey, woxcomponent.FullscreenGlyph(glyphSize, p.Theme.PreviewText, p.Fullscreen), p.OnToggleFullscreen)},
-	}}
+	if p.ReopenLabel != "" && p.OnReopen != nil {
+		reopen := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "shell-interactive-open", Label: p.ReopenLabel, Variant: woxcomponent.ButtonOutlinedSurface,
+			Theme: p.Theme.Controls, OnTap: p.OnReopen,
+		})
+		left = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: []woxwidget.Widget{reopen, left}}
+	}
+	var rowChildren []woxwidget.StackChild
+	if p.HideActions {
+		rowChildren = []woxwidget.StackChild{{StretchWidth: true, Child: left}}
+	} else {
+		glyphSize := p.Theme.Controls.Scaled(18)
+		rowChildren = []woxwidget.StackChild{
+			{Right: 2 * size, StretchWidth: true, Child: left},
+			{Right: size, AnchorRight: true, Child: button("terminal-search-open-", "Find", p.SearchHotkey, woxcomponent.SearchGlyph(glyphSize, p.Theme.PreviewText), p.OnOpenSearch)},
+			{AnchorRight: true, Child: button("terminal-fullscreen-", "Toggle fullscreen", p.FullscreenHotkey, woxcomponent.FullscreenGlyph(glyphSize, p.Theme.PreviewText, p.Fullscreen), p.OnToggleFullscreen)},
+		}
+	}
+	row := woxwidget.Stack{Width: p.Width, Height: p.RowHeight, Children: rowChildren}
 	if !p.SearchOpen {
 		return row
 	}
 	return woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{shellOutputSearchBar(p, p.SearchHeight), row}}
 }
+
 func shellOutputSearchBar(props ShellOutputToolbarProps, height float32) woxwidget.Widget {
 	innerWidth := max(float32(0), props.Width-20)
 	actionWidth := float32(32)

@@ -2,7 +2,6 @@ package launcher
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +18,7 @@ type previewSectionKey struct {
 	QueryID, ResultID                              string
 	Kind, Data, Overlay, WoxViewID, ScrollPosition string
 	Width, Height, Scale                           float32
-	FullBleed                                      bool
+	FullBleed, HidePreviewTags                     bool
 	Palette                                        uiPalette
 	Density                                        launcherDensityMetrics
 	FontFamily                                     string
@@ -42,15 +41,13 @@ type previewSectionKey struct {
 type previewSectionProps struct {
 	Key          previewSectionKey
 	Tags         []previewTag
-	Terminal     *terminalPreviewSnapshot
 	Translations map[string]string              `boundary:"stable"`
 	OnTagHover   func(bool, string, woxui.Rect) `boundary:"stable"`
 	Child        woxwidget.Widget               `boundary:"stable"`
 }
 
 func (p previewSectionProps) Equal(other previewSectionProps) bool {
-	return p.Key == other.Key && slices.Equal(p.Tags, other.Tags) &&
-		(p.Terminal == other.Terminal || reflect.DeepEqual(p.Terminal, other.Terminal))
+	return p.Key == other.Key && slices.Equal(p.Tags, other.Tags)
 }
 
 // buildPreviewSection excludes unrelated result actions, tails and query history.
@@ -58,9 +55,10 @@ func (p previewSectionProps) Equal(other previewSectionProps) bool {
 func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, width, height, imageScale float32) woxwidget.Widget {
 	resolved := a.remotePreview.resolvePreview(result.Preview)
 	fullBleed := launcherPreviewTitleBarVisible(snapshot)
+	hidePreviewTags := snapshot.show.HidePreviewTags
 	if resolved.PreviewType == "media" || resolved.PreviewType == "chat" || resolved.PreviewType == "shell" {
 		// Live previews own finer-grained animation and scroll boundaries.
-		return a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, !fullBleed, fullBleed)
+		return a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, !fullBleed, fullBleed, hidePreviewTags)
 	}
 	translations, revision := a.language.translationSnapshotWithRevision()
 	props := previewSectionProps{
@@ -68,7 +66,7 @@ func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, wid
 			QueryID: result.QueryID, ResultID: result.ID,
 			Kind: resolved.PreviewType, Data: resolved.PreviewData, Overlay: resolved.PreviewOverlayData,
 			WoxViewID: resolved.WoxViewID, ScrollPosition: resolved.ScrollPosition,
-			Width: width, Height: height, Scale: imageScale, FullBleed: fullBleed,
+			Width: width, Height: height, Scale: imageScale, FullBleed: fullBleed, HidePreviewTags: hidePreviewTags,
 			Palette: snapshot.palette, Density: snapshot.densityMetrics.normalized(),
 			FontFamily: snapshot.appFontFamily, Window: a.window, LanguageRevision: revision,
 		},
@@ -83,7 +81,7 @@ func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, wid
 		props.Key.WebViewFullscreen = snapshot.webViewFullscreen
 		props.Key.TerminalFullscreen = snapshot.terminalFullscreen
 		a.preparePreviewState(&props)
-		props.Child = a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, true, fullBleed)
+		props.Child = a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, true, fullBleed, hidePreviewTags)
 	}
 	return woxwidget.Boundary[previewSectionProps]{Key: "launcher-preview-section", Label: "preview", Props: props, Build: buildPreviewSectionChild}
 }
@@ -102,9 +100,6 @@ func (a *App) preparePreviewState(props *previewSectionProps) {
 		if conflict := a.conflicts.triggerConflict; conflict != nil {
 			key.ControllerSignature = launcherSectionSignature(snapshotTriggerConflictPreviewLocked(conflict))
 		}
-	case "terminal":
-		state := snapshotTerminalPreview(a.terminal.terminalPreview)
-		props.Terminal = &state
 	case "file":
 		file := a.filePreview.filePreviewFor(key.Data)
 		key.FileKind, key.FileRevision = file.Kind, file.revision
@@ -132,7 +127,10 @@ func buildPreviewSectionChild(props previewSectionProps) woxwidget.Widget {
 	key := &props.Key
 	translate := func(value string) string { return translateFrom(props.Translations, value) }
 	scrollKey := key.QueryID + "\x00" + key.ResultID + "\x00" + key.Kind
-	tags := previewTagsWith(props.Tags, translate)
+	var tags []previewview.PreviewTag
+	if !key.HidePreviewTags {
+		tags = previewTagsWith(props.Tags, translate)
+	}
 	theme := key.Palette.componentTheme()
 	value, color := key.Data, key.Palette.previewText
 	switch key.Kind {
@@ -141,7 +139,9 @@ func buildPreviewSectionChild(props previewSectionProps) woxwidget.Widget {
 		if err != nil {
 			value, color = fmt.Sprintf("Invalid AI stream preview: %v", err), theme.ErrorText
 		} else {
-			tags = append(tags, previewTagsWith(previewTagsForValues(data.StatusLabel), translate)...)
+			if !key.HidePreviewTags {
+				tags = append(tags, previewTagsWith(previewTagsForValues(data.StatusLabel), translate)...)
+			}
 			value = formatAIStreamPreview(data)
 		}
 	case "url":

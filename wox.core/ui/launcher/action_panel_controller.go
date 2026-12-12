@@ -54,7 +54,7 @@ func (a *App) bindActions() {
 	a.actions.toggleToolbarPanel = a.toggleToolbarPanel
 	a.actions.toolbarPanelAvailable = func() bool {
 		message := a.toolbar.effectiveToolbarMessage()
-		return !a.show.HideToolbar && !a.chat.chatFullscreen && !a.terminal.terminalFullscreen && message != nil && (len(message.Actions) > 0 || a.toolbar.messageTruncated || (a.actions.actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeToolbar))
+		return !a.show.HideToolbar && !a.chat.chatFullscreen && !a.shellPreview.fullscreen && message != nil && (len(message.Actions) > 0 || a.toolbar.messageTruncated || (a.actions.actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeToolbar))
 	}
 	a.actions.runningVersion = a.runningVersion
 	a.actions.actionPanelHotkey = a.actionPanelHotkey

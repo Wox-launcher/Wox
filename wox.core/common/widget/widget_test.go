@@ -116,9 +116,20 @@ func TestWidgetSnapshotChartCollection(t *testing.T) {
 // Empty is a successful payload that may retain actions; invalid or unrelated data cannot masquerade as empty.
 func TestWidgetEmptyStatesAndScopedActions(t *testing.T) {
 	for _, kind := range []Template{Stats, Gauges, Charts, List, Timer, Media} {
-		s := Snapshot{InstanceId: "instance", EmptyState: &EmptyState{Title: "No sessions", Subtitle: "Start one"}, Actions: []Action{{Id: "start", Title: "Start"}}, CardActionIds: []string{"start"}}
+		s := Snapshot{InstanceId: "instance", EmptyState: &EmptyState{Title: "No sessions", Subtitle: "Start one", Icon: "relative:empty.svg", IconTint: Color{Value: "$textSecondary"}}, Actions: []Action{{Id: "start", Title: "Start"}}, CardActionIds: []string{"start"}}
 		if err := s.Validate(kind); err != nil || !s.Empty(kind) {
 			t.Fatalf("%s empty: %v", kind, err)
+		}
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatalf("%s marshal: %v", kind, err)
+		}
+		var roundTrip Snapshot
+		if err := json.Unmarshal(raw, &roundTrip); err != nil {
+			t.Fatalf("%s unmarshal: %v", kind, err)
+		}
+		if roundTrip.EmptyState == nil || roundTrip.EmptyState.Icon != "relative:empty.svg" || roundTrip.EmptyState.IconTint != (Color{Value: "$textSecondary"}) {
+			t.Fatalf("%s empty state icon round-trip: %+v", kind, roundTrip.EmptyState)
 		}
 		if s.Validate(Status) == nil {
 			t.Fatal("status accepted an empty state")

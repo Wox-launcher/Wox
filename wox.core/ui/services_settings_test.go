@@ -93,11 +93,11 @@ func TestDecodeTrayQueriesPreservesMissingQueryAsEmpty(t *testing.T) {
 }
 
 func TestParseQueryHotkeysPreservesHideResults(t *testing.T) {
-	queries, err := parseQueryHotkeysSettingValue(`[{"Query":"f main.go","HideQueryBox":true,"HideToolbar":true,"HideResults":true},{"HideResults":false},{}]`)
+	queries, err := parseQueryHotkeysSettingValue(`[{"Query":"f main.go","HideQueryBox":true,"HideToolbar":true,"HideResults":true,"HidePreviewTags":true},{"HideResults":false,"HidePreviewTags":false},{}]`)
 	if err != nil {
 		t.Fatalf("parseQueryHotkeysSettingValue returned error: %v", err)
 	}
-	if len(queries) != 3 || !queries[0].HideQueryBox || !queries[0].HideToolbar || !queries[0].HideResults || queries[1].HideResults || queries[2].HideResults {
+	if len(queries) != 3 || !queries[0].HideQueryBox || !queries[0].HideToolbar || !queries[0].HideResults || !queries[0].HidePreviewTags || queries[1].HideResults || queries[1].HidePreviewTags || queries[2].HideResults || queries[2].HidePreviewTags {
 		t.Fatalf("parsed query hotkeys = %+v", queries)
 	}
 }

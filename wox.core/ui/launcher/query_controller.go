@@ -39,6 +39,7 @@ type queryController struct {
 	queryContext                  queryContext
 	queryContextKnown             bool
 	previousQueryWasGlobal        bool
+	editedSinceShow               bool
 	queryHistories                []plainQuery
 	queryHistoryIndex             int
 	canRecallHistory              bool

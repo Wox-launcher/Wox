@@ -3,6 +3,9 @@ package launcher
 import (
 	"testing"
 	"wox/common"
+	"wox/plugin"
+	"wox/plugin/system/shell/interactive"
+	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
 
@@ -153,5 +156,128 @@ func TestHideResultsDoesNotShowListWithoutPreview(t *testing.T) {
 	blank, ok := view.Child.(woxwidget.Container)
 	if !ok || blank.Child != nil || blank.Width != 400 || blank.Height != 300 {
 		t.Fatalf("hidden results should render an empty content area, got %#v", view.Child)
+	}
+}
+
+// TestHidePreviewTagsOmitsTagStripAcrossPreviewPaths checks both deferred and eager preview builders.
+func TestHidePreviewTagsOmitsTagStripAcrossPreviewPaths(t *testing.T) {
+	app := New(false, nil)
+	defer app.cancel()
+
+	cases := []struct {
+		name    string
+		preview queryPreview
+	}{
+		{
+			name:    "text",
+			preview: queryPreview{PreviewType: "text", PreviewData: "hello", PreviewTags: []previewTag{{Label: "5 chars", Tooltip: "Length"}}},
+		},
+		{
+			name:    "ai_stream",
+			preview: queryPreview{PreviewType: "ai_stream", PreviewData: `{"content":"answer","statusLabel":"Streaming"}`, PreviewTags: []previewTag{{Label: "GPT"}}},
+		},
+		{
+			name:    "markdown",
+			preview: queryPreview{PreviewType: "markdown", PreviewData: "# Title", PreviewTags: []previewTag{{Label: "Markdown"}}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result := queryResult{QueryID: "q1", ID: "r1", Preview: tc.preview}
+			baseShow := showAppParams{HideQueryBox: true, HideToolbar: true, HideResults: true, ShowPreviewTitleBar: true}
+			shownSection := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette(), show: baseShow}, 500, 300, 1).(woxwidget.Boundary[previewSectionProps])
+			hiddenShow := baseShow
+			hiddenShow.HidePreviewTags = true
+			hiddenSection := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette(), show: hiddenShow}, 500, 300, 1).(woxwidget.Boundary[previewSectionProps])
+
+			if shownSection.Props.Equal(hiddenSection.Props) {
+				t.Fatal("preview boundary props must differ when HidePreviewTags changes")
+			}
+
+			shownStack := buildPreviewSectionChild(shownSection.Props).(woxwidget.Container).Child.(woxwidget.Stack)
+			if len(shownStack.Children) != 2 {
+				t.Fatalf("default preview should include tag strip, got %d stack children", len(shownStack.Children))
+			}
+
+			hiddenStack := buildPreviewSectionChild(hiddenSection.Props).(woxwidget.Container).Child.(woxwidget.Stack)
+			if len(hiddenStack.Children) != 1 {
+				t.Fatalf("HidePreviewTags preview should omit tag strip, got %d stack children", len(hiddenStack.Children))
+			}
+		})
+	}
+}
+
+// TestShellPreviewInPreviewQueryWindowHidesToolbarAndDismissesOnEscape covers preview-only shell chrome and Escape dismissal.
+func TestShellPreviewInPreviewQueryWindowHidesToolbarAndDismissesOnEscape(t *testing.T) {
+	app := New(false, nil)
+	defer app.cancel()
+
+	result := queryResult{
+		QueryID: "q1",
+		ID:      "shell-1",
+		Preview: queryPreview{
+			PreviewType: plugin.WoxPreviewTypeShell,
+			PreviewData: `{"mode":"interactive","sessionId":"s1"}`,
+		},
+	}
+	liveFrame := &interactive.Frame{Size: interactive.Size{Columns: 60, Rows: 20}, FullText: "$ "}
+	app.show = showAppParams{HideQueryBox: true, HideToolbar: true, HideResults: true, ShowPreviewTitleBar: true}
+	app.resultList.results = []queryResult{result}
+	app.resultList.selected = 0
+	app.shellPreview = shellPreviewState{
+		queryID:    result.QueryID,
+		resultID:   result.ID,
+		sessionKey: "s1",
+		options:    interactive.Options{Mode: interactive.PreviewModeInteractive, SessionID: "s1"},
+		run:        &shellPreviewRun{frame: liveFrame},
+	}
+
+	fullBleedView := app.buildShellPreview(result, defaultPalette().componentTheme(), 500, 320, 1, true).(woxwidget.Stack)
+	if len(fullBleedView.Children) != 1 {
+		t.Fatalf("running preview-only shell should hide footer row, got %d stack children", len(fullBleedView.Children))
+	}
+
+	normalView := app.buildShellPreview(result, defaultPalette().componentTheme(), 500, 320, 1, false).(woxwidget.Stack)
+	if len(normalView.Children) != 2 {
+		t.Fatalf("regular launcher shell should keep footer row, got %d stack children", len(normalView.Children))
+	}
+
+	app.shellPreview.searchOpen = true
+	searchView := app.buildShellPreview(result, defaultPalette().componentTheme(), 500, 320, 1, true).(woxwidget.Stack)
+	if len(searchView.Children) != 2 {
+		t.Fatalf("preview-only shell with Find open should show search bar, got %d stack children", len(searchView.Children))
+	}
+	if _, ok := searchView.Children[1].Child.(woxwidget.Align).Child.(woxwidget.Container); !ok {
+		t.Fatalf("preview-only Find footer should render only the search bar without hint/icon row, got %T", searchView.Children[1].Child.(woxwidget.Align).Child)
+	}
+	app.shellPreview.searchOpen = false
+
+	app.toggleShellFullscreen()
+	if app.shellPreview.fullscreen {
+		t.Fatal("toggleShellFullscreen must be a no-op inside a preview-only window")
+	}
+
+	// Plain Escape inside a live preview-only shell should dismiss the preview window directly.
+	app.shellPreview.focusPending = true
+	if !app.onShellPreviewKey(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true}) {
+		t.Fatal("onShellPreviewKey should handle Escape in a preview-only window")
+	}
+	if !app.shellPreview.focusPending {
+		t.Fatal("preview-only Escape should close the preview window instead of calling returnShellFocus")
+	}
+
+	// Interactive shell in a preview-only window should request automatic focus on attach,
+	// whereas split-view (HideResults=false) or normal launcher windows must not.
+	if !app.shouldAutoFocusShellPreview(interactive.Options{Mode: interactive.PreviewModeInteractive}) {
+		t.Fatal("interactive shell in preview-only window should auto-focus")
+	}
+	app.show.HideResults = false
+	if app.shouldAutoFocusShellPreview(interactive.Options{Mode: interactive.PreviewModeInteractive}) {
+		t.Fatal("interactive shell with visible result list must not auto-focus")
+	}
+	app.show.HideQueryBox = false
+	if app.shouldAutoFocusShellPreview(interactive.Options{Mode: interactive.PreviewModeInteractive}) {
+		t.Fatal("interactive shell in normal launcher with query box must not auto-focus")
 	}
 }

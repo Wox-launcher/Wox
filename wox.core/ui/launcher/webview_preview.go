@@ -253,7 +253,7 @@ func (a *webViewPreviewController) resetWebView() {
 }
 
 func (a *App) isPreviewFullscreen() bool {
-	return a.chat.chatFullscreen || a.webView.webViewFullscreen || a.terminal.terminalFullscreen
+	return a.chat.chatFullscreen || a.webView.webViewFullscreen || a.shellPreview.fullscreen
 }
 
 // onWebViewPreviewModeKey keeps result-list navigation from tearing down the

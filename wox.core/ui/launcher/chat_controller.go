@@ -48,6 +48,7 @@ type chatController struct {
 	focusQuery                        func()
 	openDedicatedChatWindow           func()
 	focusHistorySearch                func(bool)
+	closeOnEscape                     func() bool
 	closePreviewWindow                func()
 	restoreQueryTextInput             func()
 	chatPreview                       *chatPreviewState
@@ -114,6 +115,22 @@ func (a *App) bindChat() {
 		}
 		if host != nil {
 			host.RequestFocus("chat-history-search")
+		}
+	}
+	// closeOnEscape distinguishes direct chat launches (secondary previews, chrome-hidden
+	// windows, and injected query hotkeys/tray/deeplinks) from typing "chat" in the query box.
+	c.closeOnEscape = func() bool {
+		if !a.isPrimary {
+			return true
+		}
+		if a.show.HideQueryBox && a.show.HideToolbar {
+			return true
+		}
+		switch a.show.ShowSource {
+		case string(common.ShowSourceQueryHotkey), string(common.ShowSourceTrayQuery), string(common.ShowSourceDeeplink):
+			return !a.querySession.editedSinceShow
+		default:
+			return false
 		}
 	}
 	c.closePreviewWindow = a.closePreviewWindow

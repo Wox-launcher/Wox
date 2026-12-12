@@ -133,6 +133,7 @@ type queryHotkeySetting struct {
 	HideQueryBox      bool
 	HideToolbar       bool
 	HideResults       bool
+	HidePreviewTags   bool
 	Width             int
 	MaxResultCount    int
 	Position          string
@@ -413,7 +414,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		// Reset the shared built-in editor and any open choice picker on settings open.
 		a.generalSettings.EndEdit()
 		a.generalSettings.SetChoicePicker(nil)
-		a.terminal.deactivateTerminalPreview()
+		a.reconcileShellPreview(queryResult{})
 		a.chat.resetChatPreview()
 		a.webView.clearWebViewPreviewModeLocked()
 	}); err != nil {
@@ -683,7 +684,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 	for index, item := range loaded.QueryHotkeys {
 		queryHotkeys[index] = queryHotkeySetting{
 			Name: item.Name, Hotkey: item.Hotkey, Query: item.Query, IsSilentExecution: item.IsSilentExecution,
-			HideQueryBox: item.HideQueryBox, HideToolbar: item.HideToolbar, HideResults: item.HideResults, Width: item.Width,
+			HideQueryBox: item.HideQueryBox, HideToolbar: item.HideToolbar, HideResults: item.HideResults, HidePreviewTags: item.HidePreviewTags, Width: item.Width,
 			MaxResultCount: item.MaxResultCount, Position: string(item.Position), Disabled: item.Disabled,
 		}
 	}

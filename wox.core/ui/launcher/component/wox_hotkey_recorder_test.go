@@ -175,6 +175,15 @@ func TestWoxHotkeyRecorderHandlesSpecialFocusKeys(t *testing.T) {
 	displayList := woxui.DisplayList{}
 	host.Frame(&displayList, woxui.FrameInfo{Size: woxui.Size{Width: 200, Height: 80}, PixelSize: woxui.PixelSize{Width: 200, Height: 80}, Scale: 1})
 
+	for _, modifiers := range []woxui.KeyModifiers{woxui.KeyModifierControl, woxui.KeyModifierMeta} {
+		if host.Key(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true, Modifiers: modifiers}) {
+			t.Fatalf("Escape with modifiers %v should not unfocus the recorder", modifiers)
+		}
+		if !host.HasFocus("hotkey") {
+			t.Fatalf("Escape with modifiers %v released recorder focus", modifiers)
+		}
+	}
+
 	if !host.Key(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true}) {
 		t.Fatal("Escape should be consumed by the recorder")
 	}

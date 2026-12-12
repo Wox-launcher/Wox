@@ -14,7 +14,6 @@ func (app *App) bindControllers() {
 	app.bindFilePreview()
 	app.bindNativeFilePreview()
 	app.bindWebViewPreview()
-	app.bindTerminal()
 	app.bindActions()
 	app.bindQuery()
 	app.bindChat()

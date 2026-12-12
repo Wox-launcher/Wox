@@ -84,7 +84,7 @@ A sampled running timer or playback position includes `ObservedAtMs` as Unix mil
 
 ### Empty, loading and failed states
 
-For `stats`, `gauges`, `charts`, `list`, `timer` and `media`, supply an optional `EmptyState` with a required `Title` and optional `Subtitle`. Wox displays it when the collection has no entries or the timer or media is absent. The declaration icon stays in the corner and the card keeps its actions. A populated snapshot can include the same empty state; its content takes precedence. Without a custom message Wox uses the widget name and a localized “No data” message. The `status` template already has a title and description of its own.
+For `stats`, `gauges`, `charts`, `list`, `timer` and `media`, supply an optional `EmptyState` with a required `Title` and optional `Subtitle`, `Icon` and `IconTint`. Wox displays it when the collection has no entries or the timer or media is absent. The card icon stays in the top-left header, the empty-state copy (and optional `Icon`) is centered in the card body, and the card keeps its actions. A populated snapshot can include the same empty state; its content takes precedence. Without a custom message Wox uses the widget name and a localized “No data” message. The `status` template already has a title and description of its own.
 
 For example, the following snapshot lets a user start a focus session from an idle timer.
 

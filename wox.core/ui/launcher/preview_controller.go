@@ -41,7 +41,6 @@ type previewController struct {
 	filePreview                      *filePreviewController
 	nativeFile                       *nativeFilePreviewController
 	webView                          *webViewPreviewController
-	terminal                         *terminalController
 	reconcileShell                   func(queryResult)
 	chat                             *chatController
 	window                           func() *woxui.Window
@@ -59,7 +58,6 @@ type previewController struct {
 	pinnedPreview     viewportPreviewPin
 	previewVisibility queryPreviewVisibility
 	pluginPreview     pluginPreviewState
-	shellOutput       queryResult
 	mdDocs            map[string]woxcomponent.MarkdownDocument
 	previewLayouts    map[string]*textLayoutCache
 	woxView           *woxview.View
@@ -97,7 +95,6 @@ func (a *App) bindPreviews() {
 	c.filePreview = &a.filePreview
 	c.nativeFile = &a.nativeFile
 	c.webView = &a.webView
-	c.terminal = &a.terminal
 	c.reconcileShell = a.reconcileShellPreview
 	c.chat = &a.chat
 	c.window = func() *woxui.Window { return a.window }

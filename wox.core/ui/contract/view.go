@@ -6,7 +6,6 @@ import (
 	"wox/cloudsync"
 	"wox/common"
 	"wox/plugin"
-	"wox/plugin/system/shell/terminal"
 )
 
 // Position describes the launcher window origin chosen by core policy.
@@ -27,15 +26,16 @@ type ShowOptions struct {
 	RememberPosition bool
 	// PositionHeight is the height WindowPosition was computed for. When
 	// QueryBoxAtBottom is set, the launcher keeps that implied bottom edge fixed.
-	PositionHeight int
-	WindowWidth    int
-	MaxResultCount int
-	QueryHistories []common.PlainQuery
-	LaunchMode     string
-	StartPage      string
-	HideQueryBox   bool
-	HideToolbar    bool
-	HideResults    bool
+	PositionHeight  int
+	WindowWidth     int
+	MaxResultCount  int
+	QueryHistories  []common.PlainQuery
+	LaunchMode      string
+	StartPage       string
+	HideQueryBox    bool
+	HideToolbar     bool
+	HideResults     bool
+	HidePreviewTags bool
 	// ShowPreviewTitleBar is an internal launcher control and is not part of plugin query responses.
 	ShowPreviewTitleBar bool
 	QueryBoxAtBottom    bool
@@ -92,6 +92,4 @@ type View interface {
 	PickFiles(ctx context.Context, params common.PickFilesParams) ([]string, error)
 	CaptureScreenshot(ctx context.Context, request common.CaptureScreenshotRequest) (common.CaptureScreenshotResult, error)
 	WriteClipboardImageFile(ctx context.Context, filePath string) error
-	ApplyTerminalChunk(ctx context.Context, sessionID string, chunk terminal.TerminalChunk) error
-	ApplyTerminalState(ctx context.Context, sessionID string, state terminal.SessionState) error
 }

@@ -180,6 +180,7 @@ func (a *App) applyRefinementsLocked(refinements []queryRefinement) {
 
 // applyQueryTextChangeLocked starts a new query while retaining controls only inside their plugin scope.
 func (a *App) applyQueryTextChangeLocked(text string) {
+	a.querySession.editedSinceShow = true
 	text = a.querySession.updateQueryHintText(text)
 	a.querySession.canRecallHistory = false
 	a.querySession.reuseCompletionHintLocked(text)

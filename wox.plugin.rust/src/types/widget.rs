@@ -353,6 +353,10 @@ pub struct WidgetEmptyState {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_tint: Option<WidgetColor>,
 }
 
 #[cfg(test)]
@@ -384,7 +388,7 @@ mod tests {
 
     #[test]
     fn preserves_explicit_empty_action_scope_and_timer_deadlines() {
-        let idle = json!({"InstanceId":"focus","CardActionIds":[],"EmptyState":{"Title":"Ready?","Subtitle":"Start a session"}});
+        let idle = json!({"InstanceId":"focus","CardActionIds":[],"EmptyState":{"Title":"Ready?","Subtitle":"Start a session","Icon":"relative:inbox.svg","IconTint":"$textSecondary"}});
         let snapshot: WidgetSnapshot = serde_json::from_value(idle.clone()).unwrap();
         assert_eq!(serde_json::to_value(snapshot).unwrap(), idle);
 

@@ -157,7 +157,7 @@ func (a *App) snapshot() viewSnapshot {
 	}
 	selectedPreviewType := ""
 	var pluginPreview *queryResult
-	if result, ok := a.previews.displayedPluginPreview(); ok {
+	if result, ok := a.previews.pluginPreview.result(); ok {
 		pluginPreview = &result
 		selectedPreviewType = result.Preview.PreviewType
 	} else if a.resultList.selected >= 0 && a.resultList.selected < len(a.resultList.results) {
@@ -210,7 +210,7 @@ func (a *App) snapshot() viewSnapshot {
 		queryEnabled:          a.queryCanFocus(),
 		chatFullscreen:        a.chat.chatFullscreen,
 		webViewFullscreen:     a.webView.webViewFullscreen,
-		terminalFullscreen:    a.terminal.terminalFullscreen,
+		terminalFullscreen:    a.shellPreview.fullscreen,
 		actionPanel:           a.actions.actionPanel,
 		actionPanelPurpose:    a.actions.actionPanelPurpose,
 		aboutMenuError:        a.actions.aboutMenuError,
@@ -510,6 +510,19 @@ func launcherPreviewTitleBarVisible(snapshot viewSnapshot) bool {
 	return true
 }
 
+// isPreviewOnlyWindow reports whether the active launcher is showing a chrome-free preview-only window.
+func (a *App) isPreviewOnlyWindow() bool {
+	return launcherPreviewTitleBarVisible(viewSnapshot{
+		show:               a.show,
+		results:            a.resultList.results,
+		selected:           a.resultList.selected,
+		layout:             a.previews.selectedPreviewLayout(),
+		chatFullscreen:     a.chat.chatFullscreen,
+		webViewFullscreen:  a.webView.webViewFullscreen,
+		terminalFullscreen: a.shellPreview.fullscreen,
+	})
+}
+
 // queryLineHeight includes the configured font's native line box so glyphs are not clipped.
 func (a *App) queryLineHeight(densityMetrics launcherDensityMetrics) float32 {
 	style := woxui.TextStyle{Size: densityMetrics.scaled(woxcomponent.QueryFontSize)}
@@ -722,7 +735,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		a.querySession.queryHintEditorState.allSelected = false
 		a.actions.hideActionPanel()
 		a.requirements.deactivateRequirementForm()
-		a.terminal.clearTerminalSelection()
+		a.clearShellSelection()
 		offset := a.queryOffsetAt(a.querySession.editor.State().Text, point, style, lineHeight)
 		if line {
 			a.querySession.editor.SelectLineAt(offset)
@@ -754,7 +767,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 			a.querySession.queryHintEditorState.allSelected = false
 			a.actions.hideActionPanel()
 			a.requirements.deactivateRequirementForm()
-			a.terminal.clearTerminalSelection()
+			a.clearShellSelection()
 			text := a.querySession.editor.State().Text
 			focus := a.queryOffsetAt(text, point, style, lineHeight)
 			if modifiers&woxui.KeyModifierShift != 0 {
@@ -958,7 +971,7 @@ func (a *App) placeQueryCaret(point woxui.Point, style woxui.TextStyle, lineHeig
 	a.querySession.queryHintEditorState.allSelected = false
 	a.actions.hideActionPanel()
 	a.requirements.deactivateRequirementForm()
-	a.terminal.clearTerminalSelection()
+	a.clearShellSelection()
 	text := a.querySession.editor.State().Text
 	offset := a.queryOffsetAt(text, point, style, lineHeight)
 	a.querySession.editor.SetCaret(offset)

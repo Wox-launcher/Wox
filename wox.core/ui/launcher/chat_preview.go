@@ -2368,16 +2368,19 @@ func (a *chatController) handleChatKey(event woxui.KeyEvent, dedicated bool) boo
 		return false
 	}
 	if event.Key == woxui.KeyEscape {
+		if event.Modifiers != 0 {
+			return false
+		}
 		if dedicated {
 			// The dedicated window is the root surface. Escape may dismiss a
 			// floating overlay, but it must not climb into the persistent
 			// history sidebar or close the composer window.
 			return true
 		}
-		if a.isPrimary {
-			a.exitChatMode()
-		} else {
+		if a.shouldCloseOnEscape() {
 			a.closePreviewWindow()
+		} else {
+			a.exitChatMode()
 		}
 		return true
 	}
@@ -2385,6 +2388,13 @@ func (a *chatController) handleChatKey(event woxui.KeyEvent, dedicated bool) boo
 		state.scroll.ScrollPage(delta)
 		a.invalidateChatSurfaces()
 	})
+}
+
+func (a *chatController) shouldCloseOnEscape() bool {
+	if a.closeOnEscape != nil {
+		return a.closeOnEscape()
+	}
+	return !a.isPrimary
 }
 
 // onChatPreviewTextInput routes committed and composing text to the currently visible chat editor.

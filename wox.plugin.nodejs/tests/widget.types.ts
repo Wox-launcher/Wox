@@ -2,7 +2,7 @@ import type { WidgetSnapshot } from "../types/index.js"
 
 export const idle: WidgetSnapshot = {
   InstanceId: "focus",
-  EmptyState: { Title: "Ready?", Subtitle: "Start a session" },
+  EmptyState: { Title: "Ready?", Subtitle: "Start a session", Icon: "relative:inbox.svg", IconTint: "$textSecondary" },
   CardActionIds: ["start"],
   Actions: [{ Id: "start", Title: "Start" }]
 }

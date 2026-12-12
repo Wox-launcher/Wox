@@ -113,16 +113,28 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		if query != "" && !item.matchesQuery(query, p.UsePinYin) {
 			continue
 		}
-		color := t.TextSecondary
-		if count >= widgetmodel.MaxCards {
-			color = settingsColorAlpha(t.TextSecondary, 100)
+		disabled := count >= widgetmodel.MaxCards
+		plusIcon := component.IconGlyph(icons.ControlAdd, t.Scaled(14), t.Text)
+		plusIdleIcon := component.IconGlyph(icons.ControlAdd, t.Scaled(14), t.TextSecondary)
+		plusHoverIcon := component.IconGlyph(icons.ControlAdd, t.Scaled(14), t.AccentText)
+		if disabled {
+			plusIcon = component.IconGlyph(icons.ControlAdd, t.Scaled(14), settingsColorAlpha(t.TextSecondary, 100))
+			plusIdleIcon = nil
+			plusHoverIcon = nil
 		}
 		plusSize := t.Scaled(component.SettingsCompactControlHeight)
 		plus := component.WoxIconButton(component.IconButtonProps{
-			ID: item.ID, Label: p.Add + " · " + item.Name, Icon: component.IconGlyph(icons.ControlAdd, t.Scaled(14), color),
-			Width: plusSize, Height: plusSize, Radius: plusSize / 2, Background: t.InputBackground, HoverBackground: t.Hover,
-			FocusRingColor: t.Focus, Disabled: count >= widgetmodel.MaxCards, OnTap: item.Activate,
+			ID: item.ID, Label: p.Add + " · " + item.Name,
+			Icon: plusIcon, IdleIcon: plusIdleIcon, HoverIcon: plusHoverIcon,
+			Width: plusSize, Height: plusSize, Radius: plusSize / 2,
+			Background: t.InputBackground, HoverBackground: t.Accent,
+			PressedBackground: settingsColorAlpha(t.Accent, 200),
+			FocusRingColor:    t.Focus, Disabled: disabled,
+			OnTap: func() { s.addLibraryWidget(ctx, p, item) },
 		})
+		if !disabled {
+			plus = component.WoxTooltip(component.TooltipProps{Key: widget.Key(item.ID + "-hint"), Message: p.Add, Theme: t, Child: plus})
+		}
 		content := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap, Children: []widget.Widget{
 			widget.Expanded{Child: widgetManagerIdentity(t, item, t.Scaled(36), false)},
 			widget.Keyed{Key: widget.Key(item.ID + "-thumbnail"), Child: widgetCatalogThumbnail(t, item.Card)},

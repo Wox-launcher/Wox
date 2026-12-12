@@ -25,7 +25,6 @@ import (
 	corehotkey "wox/hotkey"
 	"wox/i18n"
 	"wox/plugin"
-	"wox/plugin/system/shell/terminal"
 	"wox/privacy"
 	"wox/resource"
 	"wox/setting"
@@ -135,14 +134,6 @@ func GetUIManager() *Manager {
 			QueryCanTriggerBeforeRelease: queryCanTriggerBeforeRelease,
 		})
 		managerInstance.ui = &uiImpl{}
-		terminal.GetSessionManager().SetEmitter(terminal.EventEmitter{
-			Chunk: func(ctx context.Context, uiSessionID string, chunk terminal.TerminalChunk) {
-				managerInstance.applyTerminalChunk(ctx, uiSessionID, chunk)
-			},
-			State: func(ctx context.Context, uiSessionID string, state terminal.SessionState) {
-				managerInstance.applyTerminalState(ctx, uiSessionID, state)
-			},
-		})
 		managerInstance.themes = util.NewHashMap[string, common.Theme]()
 		managerInstance.resolvedThemes = util.NewHashMap[string, resolvedThemeCacheEntry]()
 		managerInstance.themeFileIDs = util.NewHashMap[string, string]()
@@ -263,28 +254,6 @@ func (m *Manager) getViewForSession(sessionID string) contract.View {
 		return m.primaryView
 	}
 	return m.views[sessionID]
-}
-
-func (m *Manager) applyTerminalChunk(ctx context.Context, uiSessionID string, chunk terminal.TerminalChunk) {
-	view := m.getViewForSession(uiSessionID)
-	if view == nil {
-		logger.Warn(ctx, "UI view not ready, skipping terminal chunk")
-		return
-	}
-	if err := view.ApplyTerminalChunk(ctx, uiSessionID, chunk); err != nil {
-		logger.Error(ctx, fmt.Sprintf("apply terminal UI chunk failed: %v", err))
-	}
-}
-
-func (m *Manager) applyTerminalState(ctx context.Context, uiSessionID string, state terminal.SessionState) {
-	view := m.getViewForSession(uiSessionID)
-	if view == nil {
-		logger.Warn(ctx, "UI view not ready, skipping terminal state")
-		return
-	}
-	if err := view.ApplyTerminalState(ctx, uiSessionID, state); err != nil {
-		logger.Error(ctx, fmt.Sprintf("apply terminal UI state failed: %v", err))
-	}
 }
 
 // CollectWoxSettingHotkeys collects startup Wox-setting hotkeys before plugins load.
@@ -637,13 +606,14 @@ func (m *Manager) triggerQueryHotkey(ctx context.Context, queryHotkey setting.Qu
 	}
 
 	showContext := common.ShowContext{
-		SelectAll:      false,
-		HideQueryBox:   queryHotkey.HideQueryBox,
-		HideToolbar:    queryHotkey.HideToolbar,
-		HideResults:    queryHotkey.HideResults,
-		WindowWidth:    normalizedWindowWidth(queryHotkey.Width),
-		MaxResultCount: normalizedMaxResultCount(queryHotkey.MaxResultCount),
-		ShowSource:     common.ShowSourceQueryHotkey,
+		SelectAll:       false,
+		HideQueryBox:    queryHotkey.HideQueryBox,
+		HideToolbar:     queryHotkey.HideToolbar,
+		HideResults:     queryHotkey.HideResults,
+		HidePreviewTags: queryHotkey.HidePreviewTags,
+		WindowWidth:     normalizedWindowWidth(queryHotkey.Width),
+		MaxResultCount:  normalizedMaxResultCount(queryHotkey.MaxResultCount),
+		ShowSource:      common.ShowSourceQueryHotkey,
 	}
 	if position, ok := m.getQueryHotkeyWindowPosition(queryCtx, queryHotkey); ok {
 		showContext.WindowPosition = &position

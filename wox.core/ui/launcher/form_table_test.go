@@ -271,23 +271,23 @@ func TestQueryHotkeyPresetsMatchFlutterDefaults(t *testing.T) {
 	})
 
 	app.formTables.applyQueryHotkeyPreset(string(queryHotkeyPresetWebPanel))
-	if fields.values["Position"] != "center" || fields.values["Width"] != "500" || fields.values["MaxResultCount"] != "12" || fields.values["HideQueryBox"] != "true" || fields.values["HideToolbar"] != "true" || fields.values["HideResults"] != "true" {
+	if fields.values["Position"] != "center" || fields.values["Width"] != "500" || fields.values["MaxResultCount"] != "12" || fields.values["HideQueryBox"] != "true" || fields.values["HideToolbar"] != "true" || fields.values["HideResults"] != "true" || fields.values["HidePreviewTags"] != "false" {
 		t.Fatalf("web panel values = %#v", fields.values)
 	}
 	app.formTables.applyQueryHotkeyPreset(string(queryHotkeyPresetNormal))
-	if fields.values["Position"] != "system_default" || fields.values["Width"] != "" || fields.values["MaxResultCount"] != "" || fields.values["HideQueryBox"] != "false" || fields.values["HideToolbar"] != "false" || fields.values["HideResults"] != "false" {
+	if fields.values["Position"] != "system_default" || fields.values["Width"] != "" || fields.values["MaxResultCount"] != "" || fields.values["HideQueryBox"] != "false" || fields.values["HideToolbar"] != "false" || fields.values["HideResults"] != "false" || fields.values["HidePreviewTags"] != "false" {
 		t.Fatalf("normal values = %#v", fields.values)
 	}
 }
 
 func TestQueryHotkeyPresetVisibilityMatchesFlutter(t *testing.T) {
-	if !queryHotkeyFieldVisible(queryHotkeyPresetNormal, "Query", false) || queryHotkeyFieldVisible(queryHotkeyPresetNormal, "Width", false) {
+	if !queryHotkeyFieldVisible(queryHotkeyPresetNormal, "Query", false) || queryHotkeyFieldVisible(queryHotkeyPresetNormal, "Width", false) || queryHotkeyFieldVisible(queryHotkeyPresetNormal, "HidePreviewTags", false) {
 		t.Fatal("normal preset should show core fields only")
 	}
-	if !queryHotkeyFieldVisible(queryHotkeyPresetWebPanel, "Position", false) || queryHotkeyFieldVisible(queryHotkeyPresetWebPanel, "HideToolbar", false) {
-		t.Fatal("preview preset should show display sizing without custom chrome toggles")
+	if !queryHotkeyFieldVisible(queryHotkeyPresetWebPanel, "Position", false) || !queryHotkeyFieldVisible(queryHotkeyPresetWebPanel, "HidePreviewTags", false) || queryHotkeyFieldVisible(queryHotkeyPresetWebPanel, "HideToolbar", false) {
+		t.Fatal("preview preset should show display sizing and preview tag visibility without custom chrome toggles")
 	}
-	if !queryHotkeyFieldVisible(queryHotkeyPresetCustom, "HideResults", false) || !queryHotkeyFieldVisible(queryHotkeyPresetCustom, "HideToolbar", false) || queryHotkeyFieldVisible(queryHotkeyPresetCustom, "Disabled", false) || !queryHotkeyFieldVisible(queryHotkeyPresetCustom, "Disabled", true) {
+	if !queryHotkeyFieldVisible(queryHotkeyPresetCustom, "HideResults", false) || !queryHotkeyFieldVisible(queryHotkeyPresetCustom, "HidePreviewTags", false) || !queryHotkeyFieldVisible(queryHotkeyPresetCustom, "HideToolbar", false) || queryHotkeyFieldVisible(queryHotkeyPresetCustom, "Disabled", false) || !queryHotkeyFieldVisible(queryHotkeyPresetCustom, "Disabled", true) {
 		t.Fatal("custom preset should expose chrome fields and edit-only disabled state")
 	}
 }
@@ -1507,5 +1507,36 @@ func TestQueryHotkeyHideResultsPersistsAndDeterminesPreset(t *testing.T) {
 	fields.values["HideResults"] = "true"
 	if inferQueryHotkeyPreset(fields.values) != queryHotkeyPresetCustom {
 		t.Fatal("HideResults alone must remain customizable")
+	}
+}
+
+func TestQueryHotkeyHidePreviewTagsPersistsAndPreservesPreviewPreset(t *testing.T) {
+	form := newHotkeySettingsForm(settingsData{})
+	var definition formDefinition
+	for _, candidate := range form.definitions {
+		if candidate.Value.Key == "QueryHotkeys" {
+			definition = candidate
+			break
+		}
+	}
+	values := map[string]any{"HideQueryBox": true, "HideToolbar": true, "HideResults": true, "HidePreviewTags": true}
+	fields, _ := formTableRowFields(definition, values)
+	if inferQueryHotkeyPreset(fields.values) != queryHotkeyPresetWebPanel {
+		t.Fatal("preview preset with HidePreviewTags enabled must remain in preview query preset")
+	}
+	row := formTableRowFromFields(definition, &fields, nil)
+	if row["HidePreviewTags"] != true {
+		t.Fatalf("HidePreviewTags not saved: %#v", row)
+	}
+	fields.values["HideQueryBox"] = "false"
+	fields.values["HideToolbar"] = "false"
+	fields.values["HideResults"] = "false"
+	fields.values["HidePreviewTags"] = "true"
+	if inferQueryHotkeyPreset(fields.values) != queryHotkeyPresetCustom {
+		t.Fatal("HidePreviewTags alone must infer custom preset")
+	}
+	fields.values["IsSilentExecution"] = "true"
+	if inferQueryHotkeyPreset(fields.values) != queryHotkeyPresetCustom {
+		t.Fatal("silent execution combined with HidePreviewTags must infer custom preset")
 	}
 }

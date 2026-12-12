@@ -22,7 +22,7 @@ type mediaIndicatorState struct {
 const mediaIndicatorTooltip = "go-ui-media-indicator"
 
 func (a *App) mediaIndicatorEligible() bool {
-	return a.visible && !a.show.HideQueryBox && !a.chat.chatFullscreen && !a.terminal.terminalFullscreen &&
+	return a.visible && !a.show.HideQueryBox && !a.chat.chatFullscreen && !a.shellPreview.fullscreen &&
 		a.querySession.globalAccessoryEligible(a.querySession.previousQueryWasGlobal)
 }
 

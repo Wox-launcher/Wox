@@ -8,28 +8,18 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
-func TestTerminalWordAndLineByteRanges(t *testing.T) {
-	value := "hello 世界\nnext"
-	start, end := TerminalWordByteRange(value, 1)
-	if value[start:end] != "hello" {
-		t.Fatalf("word = %q, want hello", value[start:end])
-	}
-	start, end = TerminalWordByteRange(value, len("hello "))
-	if value[start:end] != "世界" {
-		t.Fatalf("cjk word = %q, want 世界", value[start:end])
-	}
-	start, end = TerminalLineByteRange(value, 1)
-	if value[start:end] != "hello 世界" {
-		t.Fatalf("line = %q, want hello 世界", value[start:end])
-	}
-}
-
 func TestTerminalOutputExposesCopyActions(t *testing.T) {
 	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
 		return ShellPreviewView(ShellPreviewProps{
 			Width: 240, Height: 180, CellWidth: 8, CellHeight: 16,
-			Frame:  &interactive.Frame{Size: interactive.Size{Columns: 30, Rows: 10}},
-			Output: &ShellOutputProps{SessionID: "s", Text: "hello output", OnCopy: func() {}, OnSelectAll: func() {}},
+			SessionKey: "s",
+			Frame: &interactive.Frame{
+				Size:     interactive.Size{Columns: 30, Rows: 10},
+				FullText: "hello output",
+				Exited:   true,
+				ReadOnly: true,
+			},
+			OnCopy: func() {}, OnSelectAll: func() {},
 		})
 	})
 	host.AttachServices(terminalPreviewHostServices{})
@@ -49,6 +39,31 @@ func TestTerminalOutputExposesCopyActions(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("terminal output semantics missing")
+	}
+}
+
+func TestShellPreviewViewOmitsFooterWhenBarHeightZero(t *testing.T) {
+	view := ShellPreviewView(ShellPreviewProps{
+		Width: 320, Height: 240, Padding: 8, BarHeight: 0, CellWidth: 8, CellHeight: 16,
+		SessionKey: "s", Help: "Esc to return",
+		Frame: &interactive.Frame{Size: interactive.Size{Columns: 38, Rows: 14}, FullText: "prompt"},
+	}).(woxwidget.Stack)
+	if len(view.Children) != 1 {
+		t.Fatalf("expected only terminal grid when BarHeight is 0, got %d stack children", len(view.Children))
+	}
+}
+
+func TestShellOutputToolbarRespectsZeroRowHeightAndHideActions(t *testing.T) {
+	if got := ShellOutputToolbar(ShellOutputToolbarProps{Width: 300, RowHeight: 0, SearchOpen: false}); got != nil {
+		t.Fatalf("expected nil toolbar when row hidden and search closed, got %#v", got)
+	}
+	searchOnly := ShellOutputToolbar(ShellOutputToolbarProps{Width: 300, RowHeight: 0, SearchHeight: 58, SearchOpen: true, SessionID: "s"})
+	if _, ok := searchOnly.(woxwidget.Container); !ok {
+		t.Fatalf("expected search bar container alone when RowHeight is 0, got %T", searchOnly)
+	}
+	statusOnly := ShellOutputToolbar(ShellOutputToolbarProps{Width: 300, RowHeight: 34, HideActions: true, SessionID: "s", StatusLabel: "Exited"}).(woxwidget.Stack)
+	if len(statusOnly.Children) != 1 {
+		t.Fatalf("expected only status child when HideActions is true, got %d children", len(statusOnly.Children))
 	}
 }
 

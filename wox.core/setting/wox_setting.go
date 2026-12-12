@@ -363,6 +363,7 @@ type QueryHotkey struct {
 	HideQueryBox      bool
 	HideToolbar       bool
 	HideResults       bool
+	HidePreviewTags   bool
 	Width             int
 	MaxResultCount    int
 	Position          QueryHotkeyPosition

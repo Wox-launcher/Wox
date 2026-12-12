@@ -8,11 +8,13 @@ class WidgetContractTest(unittest.TestCase):
     def test_empty_timer_and_collection_fields(self) -> None:
         idle: WidgetSnapshot = {
             "InstanceId": "focus",
-            "EmptyState": {"Title": "Ready?", "Subtitle": "Start a session"},
+            "EmptyState": {"Title": "Ready?", "Subtitle": "Start a session", "Icon": "relative:inbox.svg", "IconTint": "$textSecondary"},
             "CardActionIds": ["start"],
             "Actions": [{"Id": "start", "Title": "Start"}],
         }
         self.assertEqual(WidgetEmptyState.__required_keys__, {"Title"})
+        self.assertIn("Icon", WidgetEmptyState.__optional_keys__)
+        self.assertIn("IconTint", WidgetEmptyState.__optional_keys__)
         self.assertIs(get_type_hints(WidgetSnapshot)["EmptyState"], WidgetEmptyState)
         self.assertEqual(idle["EmptyState"]["Subtitle"], "Start a session")
         timer: WidgetTimer = {"EndsAtMs": 12000, "Color": {"light": "$accent", "dark": "#86efac"}}

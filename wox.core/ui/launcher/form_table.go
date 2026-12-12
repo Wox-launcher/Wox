@@ -778,7 +778,7 @@ func inferQueryHotkeyPreset(values map[string]string) queryHotkeyPreset {
 	width := strings.TrimSpace(values["Width"])
 	maxResults := strings.TrimSpace(values["MaxResultCount"])
 	hasDisplayOptions := values["Position"] != "" && values["Position"] != "system_default" ||
-		values["HideQueryBox"] == "true" || values["HideToolbar"] == "true" || values["HideResults"] == "true" ||
+		values["HideQueryBox"] == "true" || values["HideToolbar"] == "true" || values["HideResults"] == "true" || values["HidePreviewTags"] == "true" ||
 		width != "" && width != "0" || maxResults != "" && maxResults != "0"
 	if values["IsSilentExecution"] == "true" && !hasDisplayOptions {
 		return queryHotkeyPresetSilent
@@ -792,12 +792,12 @@ func inferQueryHotkeyPreset(values map[string]string) queryHotkeyPreset {
 	return queryHotkeyPresetNormal
 }
 
-// queryHotkeyFieldVisible keeps each preset limited to the fields shown by Flutter.
+// queryHotkeyFieldVisible keeps each preset limited to its exposed fields.
 func queryHotkeyFieldVisible(preset queryHotkeyPreset, key string, editing bool) bool {
 	switch key {
 	case "Name", "Hotkey", "Query":
 		return true
-	case "Position", "Width", "MaxResultCount":
+	case "Position", "HidePreviewTags", "Width", "MaxResultCount":
 		return preset == queryHotkeyPresetWebPanel || preset == queryHotkeyPresetCustom
 	case "IsSilentExecution", "HideQueryBox", "HideToolbar", "HideResults":
 		return preset == queryHotkeyPresetCustom
@@ -822,6 +822,7 @@ func (c *formTableController) applyQueryHotkeyPreset(preset string) {
 		state.rowForm.values["HideQueryBox"] = "false"
 		state.rowForm.values["HideToolbar"] = "false"
 		state.rowForm.values["HideResults"] = "false"
+		state.rowForm.values["HidePreviewTags"] = "false"
 		state.rowForm.values["Width"] = ""
 		state.rowForm.values["MaxResultCount"] = ""
 		state.rowForm.values["IsSilentExecution"] = fmt.Sprint(selected == queryHotkeyPresetSilent)
@@ -830,6 +831,7 @@ func (c *formTableController) applyQueryHotkeyPreset(preset string) {
 		state.rowForm.values["HideQueryBox"] = "true"
 		state.rowForm.values["HideToolbar"] = "true"
 		state.rowForm.values["HideResults"] = "true"
+		state.rowForm.values["HidePreviewTags"] = "false"
 		state.rowForm.values["Width"] = "500"
 		state.rowForm.values["MaxResultCount"] = "12"
 		state.rowForm.values["IsSilentExecution"] = "false"
@@ -2185,7 +2187,9 @@ func (c *formTableController) onFormTableKey(event woxui.KeyEvent) bool {
 		}
 		return false
 	}
-	if event.Key == woxui.KeyEscape {
+	// Only unmodified Escape cancels the row or table editor; modified chords like
+	// Cmd/Ctrl+Esc must fall through to the hotkey recorder while recording.
+	if event.Key == woxui.KeyEscape && event.Modifiers == 0 {
 		if rowForm != nil {
 			c.cancelFormTableRowEdit()
 		} else {

@@ -3,7 +3,8 @@
 package interactive
 
 import (
-	_ "embed"
+	"embed"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,19 +14,28 @@ import (
 
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
+	"wox/internal/assetfs"
 )
 
-//go:embed integration.bash
-var bashIntegration string
+//go:embed integration.bash integration.zsh
+var rawUnixShellIntegrationFS embed.FS
 
-//go:embed integration.zsh
-var zshIntegration string
+var unixShellIntegrationFS = assetfs.New(rawUnixShellIntegrationFS)
 
-// openPTY starts the shell as leader of its own session and assigns the slave as its controlling terminal.
+// openPTY starts either an interactive shell or a single command inside its own PTY session.
 func openPTY(options Options, size Size, token string) (result transport, err error) {
-	args, env, cleanup, err := unixShellIntegration(options.Interpreter, token)
-	if err != nil {
-		return transport{}, err
+	var args []string
+	var env []string
+	cleanup := func() {}
+	isSingleCommand := strings.TrimSpace(options.Command) != ""
+	if isSingleCommand {
+		args = unixSingleCommandArgs(options.Interpreter, options.Command)
+		env = os.Environ()
+	} else {
+		args, env, cleanup, err = unixShellIntegration(options.Interpreter, token)
+		if err != nil {
+			return transport{}, err
+		}
 	}
 	defer func() {
 		if err != nil {
@@ -34,7 +44,7 @@ func openPTY(options Options, size Size, token string) (result transport, err er
 	}()
 	cmd := exec.Command(options.Interpreter, args...)
 	cmd.Dir = options.Directory
-	cmd.Env = append(env, "TERM=xterm-256color", "COLORTERM=truecolor", "WOX_SHELL_SCROLLBACK="+options.scrollbackFile)
+	cmd.Env = append(env, "TERM=xterm-256color", "COLORTERM=truecolor")
 	original, slave, err := pty.Open()
 	if err != nil {
 		return transport{}, err
@@ -75,16 +85,30 @@ func openPTY(options Options, size Size, token string) (result transport, err er
 			}
 			return resizeErr
 		},
-		wait: func() error {
+		wait: func() (int, error) {
 			defer cleanup()
-			return cmd.Wait()
+			waitErr := cmd.Wait()
+			if waitErr == nil {
+				return 0, nil
+			}
+			var exitErr *exec.ExitError
+			if errors.As(waitErr, &exitErr) {
+				return exitErr.ExitCode(), waitErr
+			}
+			return 1, waitErr
 		},
 		stop: func(canceled bool) {
 			if canceled {
-				// Give the interactive shell time to forward hangup to its own jobs.
-				_ = cmd.Process.Signal(unix.SIGHUP)
-				time.Sleep(150 * time.Millisecond)
-				_ = cmd.Process.Kill()
+				if isSingleCommand {
+					// Kill the entire session process group immediately when stopping a command.
+					_ = unix.Kill(-cmd.Process.Pid, unix.SIGKILL)
+					_ = cmd.Process.Kill()
+				} else {
+					// Give the interactive shell time to forward hangup to its own jobs.
+					_ = cmd.Process.Signal(unix.SIGHUP)
+					time.Sleep(150 * time.Millisecond)
+					_ = cmd.Process.Kill()
+				}
 			}
 			for _, pid := range unixProcessIDs() {
 				if sid, err := unix.Getsid(pid); err == nil && sid == cmd.Process.Pid {
@@ -98,19 +122,39 @@ func openPTY(options Options, size Size, token string) (result transport, err er
 	}, nil
 }
 
+// unixSingleCommandArgs runs zsh/bash interactively (-ic) so user aliases and rc environment match New Shell.
+func unixSingleCommandArgs(interpreter, command string) []string {
+	switch interpreter {
+	case "zsh", "bash":
+		return []string{"-ic", command}
+	case "sh", "python", "python3":
+		return []string{"-c", command}
+	case "node":
+		return []string{"-e", command}
+	default:
+		return []string{"-c", command}
+	}
+}
+
 // unixShellIntegration stages startup hooks without editing the user's shell configuration.
 func unixShellIntegration(interpreter, token string) ([]string, []string, func(), error) {
 	env := os.Environ()
 	if interpreter != "bash" && interpreter != "zsh" {
 		return []string{"-i"}, env, func() {}, nil
 	}
+	file, asset := "bashrc", "integration.bash"
+	if interpreter == "zsh" {
+		file, asset = ".zshenv", "integration.zsh"
+	}
+	script, err := unixShellIntegrationFS.ReadFile(asset)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	dir, err := os.MkdirTemp("", "wox-shell-")
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	file, script := "bashrc", bashIntegration
 	if interpreter == "zsh" {
-		file, script = ".zshenv", zshIntegration
 		original, set := os.LookupEnv("ZDOTDIR")
 		flag := "0"
 		if set {
@@ -123,7 +167,7 @@ func unixShellIntegration(interpreter, token string) ([]string, []string, func()
 		_ = os.Remove(path)
 		_ = os.Remove(dir)
 	}
-	if err := os.WriteFile(path, []byte(strings.ReplaceAll(script, "@WOX_TOKEN@", token)), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(script), "@WOX_TOKEN@", token)), 0600); err != nil {
 		cleanup()
 		return nil, nil, nil, err
 	}

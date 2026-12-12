@@ -47,6 +47,9 @@ func parseQueryHotkeysSettingValue(value string) ([]setting.QueryHotkey, error) 
 		if rawHideResults, ok := rawQueryHotkey["HideResults"]; ok {
 			queryHotkey.HideResults = parseBool(rawHideResults)
 		}
+		if rawHidePreviewTags, ok := rawQueryHotkey["HidePreviewTags"]; ok {
+			queryHotkey.HidePreviewTags = parseBool(rawHidePreviewTags)
+		}
 		if rawDisabled, ok := rawQueryHotkey["Disabled"]; ok {
 			queryHotkey.Disabled = parseBool(rawDisabled)
 		}

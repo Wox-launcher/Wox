@@ -11,7 +11,12 @@ struct WoxGhostty {
     GhosttyRenderStateRowCells cells;
     GhosttyKeyEncoder encoder;
     GhosttyKeyEvent key;
+    GhosttySearch search;
     GhosttyTrackedGridRef command_start;
+    char *search_needle;
+    size_t search_needle_len;
+    bool search_case_sensitive;
+    int search_selected;
     uint8_t reply[65536];
     size_t reply_length;
 };
@@ -28,6 +33,7 @@ static void write_reply(GhosttyTerminal terminal, void *userdata, const uint8_t 
 WoxGhostty *wox_ghostty_new(uint16_t cols, uint16_t rows) {
     WoxGhostty *model = calloc(1, sizeof(*model));
     if (!model) return NULL;
+    model->search_selected = -1;
     size_t scrollback = 1024 * 1024;
     if (ghostty_terminal_new(NULL, &model->terminal, cols, rows) != GHOSTTY_SUCCESS ||
         ghostty_terminal_set(model->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &scrollback) != GHOSTTY_SUCCESS ||
@@ -37,7 +43,8 @@ WoxGhostty *wox_ghostty_new(uint16_t cols, uint16_t rows) {
         ghostty_render_state_row_iterator_new(NULL, &model->rows) != GHOSTTY_SUCCESS ||
         ghostty_render_state_row_cells_new(NULL, &model->cells) != GHOSTTY_SUCCESS ||
         ghostty_key_encoder_new(NULL, &model->encoder) != GHOSTTY_SUCCESS ||
-        ghostty_key_event_new(NULL, &model->key) != GHOSTTY_SUCCESS) {
+        ghostty_key_event_new(NULL, &model->key) != GHOSTTY_SUCCESS ||
+        ghostty_search_new(NULL, &model->search, model->terminal) != GHOSTTY_SUCCESS) {
         wox_ghostty_free(model);
         return NULL;
     }
@@ -45,6 +52,9 @@ WoxGhostty *wox_ghostty_new(uint16_t cols, uint16_t rows) {
 }
 
 void wox_ghostty_free(WoxGhostty *model) {
+    if (!model) return;
+    free(model->search_needle);
+    if (model->search) ghostty_search_free(model->search);
     if (model->command_start) ghostty_tracked_grid_ref_free(model->command_start);
     if (model->key) ghostty_key_event_free(model->key);
     if (model->encoder) ghostty_key_encoder_free(model->encoder);
@@ -109,7 +119,7 @@ void wox_ghostty_begin_command(WoxGhostty *model) {
     ghostty_terminal_grid_ref_track(model->terminal, cursor_point(model->terminal), &model->command_start);
 }
 
-// Format the cells written between the shell's markers, including scrolled rows.
+// Format the cells written between the shell's markers as styled VT sequences so history replays with color.
 uint8_t *wox_ghostty_command_output(WoxGhostty *model, size_t *length) {
     GhosttyTrackedGridRef tracked = model->command_start;
     model->command_start = NULL;
@@ -149,13 +159,200 @@ uint8_t *wox_ghostty_command_output(WoxGhostty *model, size_t *length) {
     GhosttyFormatter formatter;
     if (ghostty_formatter_terminal_new(NULL, &formatter, terminal) != GHOSTTY_SUCCESS) return NULL;
     uint8_t *output = NULL;
+    GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_VT;
+    GhosttyFormatterExtras extras = GHOSTTY_FORMATTER_EXTRAS_NONE;
     bool unwrap = true;
-    if (ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection) == GHOSTTY_SUCCESS &&
+    if (ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit) == GHOSTTY_SUCCESS &&
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras) == GHOSTTY_SUCCESS &&
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection) == GHOSTTY_SUCCESS &&
         ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap) == GHOSTTY_SUCCESS) {
         ghostty_formatter_format_alloc(formatter, NULL, &output, length);
     }
     ghostty_formatter_free(formatter);
     return output;
+}
+
+// Format the entire terminal buffer (scrollback + active screen) as styled VT or plain text.
+uint8_t *wox_ghostty_screen_text(WoxGhostty *model, bool vt_format, size_t *length) {
+    *length = 0;
+    GhosttyFormatter formatter;
+    if (ghostty_formatter_terminal_new(NULL, &formatter, model->terminal) != GHOSTTY_SUCCESS) return NULL;
+    uint8_t *output = NULL;
+    GhosttyFormatterFormat emit = vt_format ? GHOSTTY_FORMATTER_FORMAT_VT : GHOSTTY_FORMATTER_FORMAT_PLAIN;
+    GhosttyFormatterExtras extras = GHOSTTY_FORMATTER_EXTRAS_NONE;
+    bool unwrap = true;
+    bool trim = true;
+    if (ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit) == GHOSTTY_SUCCESS &&
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras) == GHOSTTY_SUCCESS &&
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap) == GHOSTTY_SUCCESS &&
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_TRIM, &trim) == GHOSTTY_SUCCESS) {
+        ghostty_formatter_format_alloc(formatter, NULL, &output, length);
+    }
+    ghostty_formatter_free(formatter);
+    return output;
+}
+
+// Collect search matches ordered top-to-bottom, optionally filtering for exact ASCII case.
+static GhosttySelection *collect_search_matches(WoxGhostty *model, size_t *out_count) {
+    *out_count = 0;
+    if (!model->search || !model->search_needle || model->search_needle_len == 0) return NULL;
+    if (ghostty_search_run(model->search) != GHOSTTY_SUCCESS) return NULL;
+
+    GhosttySelectionBuffer buf = {0};
+    GhosttyResult res = ghostty_search_get(model->search, GHOSTTY_SEARCH_DATA_MATCHES, &buf);
+    if (res != GHOSTTY_OUT_OF_SPACE && res != GHOSTTY_SUCCESS) return NULL;
+    if (buf.len == 0) return NULL;
+
+    size_t raw_cap = buf.len;
+    GhosttySelection *raw = calloc(raw_cap, sizeof(*raw));
+    if (!raw) return NULL;
+    buf.ptr = raw;
+    buf.cap = raw_cap;
+    if (ghostty_search_get(model->search, GHOSTTY_SEARCH_DATA_MATCHES, &buf) != GHOSTTY_SUCCESS || buf.len == 0) {
+        free(raw);
+        return NULL;
+    }
+
+    GhosttyFormatter formatter = NULL;
+    if (model->search_case_sensitive) {
+        if (ghostty_formatter_terminal_new(NULL, &formatter, model->terminal) == GHOSTTY_SUCCESS) {
+            bool unwrap = true;
+            bool trim = false;
+            ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
+            ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_TRIM, &trim);
+        }
+    }
+
+    // Reverse Ghostty's newest-to-oldest order so match 1/N is top-most on screen.
+    GhosttySelection *ordered = calloc(buf.len, sizeof(*ordered));
+    if (!ordered) {
+        if (formatter) ghostty_formatter_free(formatter);
+        free(raw);
+        return NULL;
+    }
+    size_t count = 0;
+    for (size_t i = buf.len; i > 0; i--) {
+        GhosttySelection sel = raw[i - 1];
+        if (formatter) {
+            if (ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &sel) != GHOSTTY_SUCCESS) continue;
+            uint8_t *text = NULL;
+            size_t len = 0;
+            bool exact = false;
+            if (ghostty_formatter_format_alloc(formatter, NULL, &text, &len) == GHOSTTY_SUCCESS && text) {
+                exact = (len == model->search_needle_len && memcmp(text, model->search_needle, len) == 0);
+                ghostty_free(NULL, text, len);
+            }
+            if (!exact) continue;
+        }
+        ordered[count++] = sel;
+    }
+    if (formatter) ghostty_formatter_free(formatter);
+    free(raw);
+    if (count == 0) {
+        free(ordered);
+        return NULL;
+    }
+    *out_count = count;
+    return ordered;
+}
+
+static void scroll_to_selection(WoxGhostty *model, const GhosttySelection *sel) {
+    GhosttyPointCoordinate vp = {0};
+    uint16_t rows = 0;
+    ghostty_terminal_get(model->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+    if (ghostty_terminal_point_from_grid_ref(model->terminal, &sel->start, GHOSTTY_POINT_TAG_VIEWPORT, &vp) == GHOSTTY_SUCCESS &&
+        vp.y < rows) {
+        return;
+    }
+    GhosttyPointCoordinate screen = {0};
+    if (ghostty_terminal_point_from_grid_ref(model->terminal, &sel->start, GHOSTTY_POINT_TAG_SCREEN, &screen) == GHOSTTY_SUCCESS) {
+        size_t target = screen.y > 2 ? (size_t)(screen.y - 2) : 0;
+        GhosttyTerminalScrollViewport action = {.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW, .value.row = target};
+        ghostty_terminal_scroll_viewport(model->terminal, action);
+    }
+}
+
+void wox_ghostty_search_set(WoxGhostty *model, const char *needle, size_t length, bool case_sensitive) {
+    free(model->search_needle);
+    model->search_needle = NULL;
+    model->search_needle_len = 0;
+    model->search_case_sensitive = case_sensitive;
+    model->search_selected = -1;
+
+    if (!needle || length == 0) {
+        ghostty_search_set(model->search, GHOSTTY_SEARCH_OPT_NEEDLE, NULL);
+        return;
+    }
+    model->search_needle = malloc(length + 1);
+    if (!model->search_needle) return;
+    memcpy(model->search_needle, needle, length);
+    model->search_needle[length] = '\0';
+    model->search_needle_len = length;
+
+    GhosttyString query = {.ptr = (const uint8_t *)model->search_needle, .len = length};
+    ghostty_search_set(model->search, GHOSTTY_SEARCH_OPT_NEEDLE, &query);
+
+    size_t count = 0;
+    GhosttySelection *matches = collect_search_matches(model, &count);
+    if (matches && count > 0) {
+        model->search_selected = 0;
+        scroll_to_selection(model, &matches[0]);
+    }
+    free(matches);
+}
+
+void wox_ghostty_search_move(WoxGhostty *model, int delta) {
+    size_t count = 0;
+    GhosttySelection *matches = collect_search_matches(model, &count);
+    if (!matches || count == 0) {
+        model->search_selected = -1;
+        free(matches);
+        return;
+    }
+    int total = (int)count;
+    if (model->search_selected < 0 || model->search_selected >= total) {
+        model->search_selected = 0;
+    } else {
+        model->search_selected = ((model->search_selected + delta) % total + total) % total;
+    }
+    scroll_to_selection(model, &matches[model->search_selected]);
+    free(matches);
+}
+
+static void mark_selection_in_viewport(GhosttyTerminal terminal, const GhosttySelection *sel, uint8_t flag, WoxGhosttyCell *grid, uint16_t cols, uint16_t rows) {
+    GhosttyPointCoordinate start_screen = {0}, end_screen = {0};
+    if (ghostty_terminal_point_from_grid_ref(terminal, &sel->start, GHOSTTY_POINT_TAG_SCREEN, &start_screen) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_point_from_grid_ref(terminal, &sel->end, GHOSTTY_POINT_TAG_SCREEN, &end_screen) != GHOSTTY_SUCCESS) {
+        return;
+    }
+    if (start_screen.y > end_screen.y || (start_screen.y == end_screen.y && start_screen.x > end_screen.x)) {
+        GhosttyPointCoordinate tmp = start_screen;
+        start_screen = end_screen;
+        end_screen = tmp;
+    }
+    GhosttyGridRef top_ref;
+    GhosttyPointCoordinate top_screen = {0};
+    GhosttyPoint vp_top = {.tag = GHOSTTY_POINT_TAG_VIEWPORT, .value.coordinate = {.x = 0, .y = 0}};
+    if (ghostty_terminal_grid_ref(terminal, vp_top, &top_ref) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_point_from_grid_ref(terminal, &top_ref, GHOSTTY_POINT_TAG_SCREEN, &top_screen) != GHOSTTY_SUCCESS) {
+        return;
+    }
+    uint32_t vp_start_y = top_screen.y;
+    uint32_t vp_end_y = vp_start_y + rows;
+    if (end_screen.y < vp_start_y || start_screen.y >= vp_end_y) return;
+
+    uint32_t y_from = start_screen.y > vp_start_y ? start_screen.y : vp_start_y;
+    uint32_t y_to = end_screen.y < vp_end_y ? end_screen.y : (vp_end_y - 1);
+    for (uint32_t y = y_from; y <= y_to; y++) {
+        uint16_t x_from = (y == start_screen.y) ? start_screen.x : 0;
+        uint16_t x_to = (y == end_screen.y) ? end_screen.x : (cols - 1);
+        if (x_to >= cols) x_to = cols - 1;
+        uint16_t row = (uint16_t)(y - vp_start_y);
+        for (uint16_t x = x_from; x <= x_to; x++) {
+            WoxGhosttyCell *cell = grid + (size_t)row * cols + x;
+            if (flag > cell->search) cell->search = flag;
+        }
+    }
 }
 
 static uint32_t color(GhosttyRenderStateRowCells cells, GhosttyRenderStateRowCellsData key) {
@@ -165,7 +362,9 @@ static uint32_t color(GhosttyRenderStateRowCells cells, GhosttyRenderStateRowCel
 }
 
 // Copy visible cells in one cgo call. Each cell owns its UTF-8 until the next frame.
-bool wox_ghostty_frame(WoxGhostty *model, WoxGhosttyCell *grid, uint16_t cols, uint16_t rows, GhosttyRenderStateCursor *cursor) {
+bool wox_ghostty_frame(WoxGhostty *model, WoxGhosttyCell *grid, uint16_t cols, uint16_t rows, GhosttyRenderStateCursor *cursor, int *search_total, int *search_index) {
+    *search_total = 0;
+    *search_index = -1;
     if (ghostty_render_state_update(model->render, model->terminal) != GHOSTTY_SUCCESS) return false;
     if (ghostty_render_state_get(model->render, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &model->rows) != GHOSTTY_SUCCESS) return false;
     ghostty_render_state_get(model->render, GHOSTTY_RENDER_STATE_DATA_CURSOR, cursor);
@@ -193,6 +392,26 @@ bool wox_ghostty_frame(WoxGhostty *model, WoxGhosttyCell *grid, uint16_t cols, u
             cell->fg = color(model->cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR);
             cell->bg = color(model->cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR);
         }
+    }
+
+    if (model->search_needle && model->search_needle_len > 0) {
+        size_t count = 0;
+        GhosttySelection *matches = collect_search_matches(model, &count);
+        if (matches && count > 0) {
+            int total = (int)count;
+            if (model->search_selected < 0 || model->search_selected >= total) {
+                model->search_selected = 0;
+            }
+            *search_total = total;
+            *search_index = model->search_selected;
+            for (size_t i = 0; i < count; i++) {
+                uint8_t flag = ((int)i == model->search_selected) ? 2 : 1;
+                mark_selection_in_viewport(model->terminal, &matches[i], flag, grid, cols, rows);
+            }
+        } else {
+            model->search_selected = -1;
+        }
+        free(matches);
     }
     return true;
 }

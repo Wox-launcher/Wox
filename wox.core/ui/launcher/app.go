@@ -107,6 +107,7 @@ type showAppParams struct {
 	HideQueryBox        bool                         `json:"HideQueryBox"`
 	HideToolbar         bool                         `json:"HideToolbar"`
 	HideResults         bool                         `json:"HideResults"`
+	HidePreviewTags     bool                         `json:"HidePreviewTags"`
 	QueryBoxAtBottom    bool                         `json:"QueryBoxAtBottom"`
 	HideOnBlur          bool                         `json:"HideOnBlur"`
 	RememberPosition    bool                         `json:"-"`
@@ -481,9 +482,7 @@ type App struct {
 	querySession    queryController
 	resultList      resultController
 	actions         actionPanelController
-	terminal        terminalController
 	shellPreview    shellPreviewState
-	shellRunMu      sync.Mutex
 	webView         webViewPreviewController
 	nativeFile      nativeFilePreviewController
 	remotePreview   remotePreviewController
@@ -660,7 +659,6 @@ func newApp(isDev bool, services contract.Services, windows *woxui.WindowManager
 	app.hotkeySettings = newHotkeySettingsController(deps)
 	app.settingsSearch = newSettingsSearchController(deps)
 	app.bindControllers()
-	app.terminal.terminalDesired.Store("")
 	app.unsubscribersMu.Lock()
 	app.unsubscribers = append(app.unsubscribers, app.windows.SubscribeMessages(app.windowID, settingsChangedTopic, app.onSharedSettingsChanged))
 	app.unsubscribers = append(app.unsubscribers, network.Subscribe(func(enabled bool) {
@@ -860,7 +858,7 @@ func (a *App) Close() error {
 		cancel()
 	}
 	cleanupErr := a.runOnUI("dispose launcher controllers", a.disposeControllers)
-	a.terminal.releaseTerminalSubscription()
+	a.shellPreview.detachRun()
 	var closeErr error
 	if a.windows != nil {
 		closeErr = a.windows.CloseAll()
@@ -912,6 +910,7 @@ func (a *App) showWindow(params showAppParams) error {
 			}
 		}()
 		a.show = params
+		a.querySession.editedSinceShow = false
 		// A selection query on the primary launcher is always transient (Space Quick
 		// Look preview or a selection-bearing query hotkey). Reopening through the
 		// main hotkey must start fresh; otherwise the stale selection context keeps
@@ -1028,6 +1027,10 @@ func (a *App) restoreQueryFocusAfterShow() bool {
 		a.webView.beginWebViewKeyboardFocus()
 		return false
 	}
+	if a.isPreviewOnlyWindow() && a.shellPreviewHasLiveInput() {
+		a.focusLiveShellPreview()
+		return false
+	}
 	// A restored WebView must not retry page focus after the query box is selected.
 	a.webView.webViewWantKeyboardFocus = false
 	if a.host == nil || !a.queryCanFocus() {
@@ -1083,7 +1086,6 @@ func (a *App) hideWindow(notify bool) error {
 		a.forms.form = nil
 		a.quickSelect.stopQuickSelectLocked()
 		a.setLauncherVisible(false)
-		a.previews.shellOutput = queryResult{}
 		a.wakeMetrics.cancel(time.Time{})
 		a.bottomAnchorY = 0
 		a.glance.stopGlanceLocked(false)
@@ -1443,7 +1445,7 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 		}
 		a.applyRefinementsLocked(*refinements)
 	}
-	a.resultList.publishRows(queryID, a.withShellSessionHistory(queryID, results))
+	a.resultList.publishRows(queryID, results)
 	a.querySession.queryComplete = complete
 	enterChatMode := layout != nil && layout.ChatMode
 	if layout != nil {
@@ -1564,7 +1566,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		controls := woxui.TitleBarControls{}
 		snapshot := viewSnapshot{
 			show: a.show, results: a.resultList.results, selected: a.resultList.selected, layout: a.previews.selectedPreviewLayout(),
-			chatFullscreen: a.chat.chatFullscreen, webViewFullscreen: a.webView.webViewFullscreen, terminalFullscreen: a.terminal.terminalFullscreen,
+			chatFullscreen: a.chat.chatFullscreen, webViewFullscreen: a.webView.webViewFullscreen, terminalFullscreen: a.shellPreview.fullscreen,
 		}
 		if launcherPreviewTitleBarVisible(snapshot) {
 			controls = woxui.TitleBarControls{Height: launcherview.SettingsTitleBarHeight, Close: true}
@@ -2034,7 +2036,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if a.webView.onWebViewPreviewModeKey(event) {
 		return true
 	}
-	if a.terminal.onTerminalPreviewKey(event) {
+	if a.onShellPreviewShortcutKey(event) {
 		return true
 	}
 	if a.onFilePreviewKey(event) {
@@ -2103,7 +2105,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 			return true
 		}
 		if event.Modifiers == 0 {
-			if !a.querySession.acceptQueryCompletionHint() {
+			if !a.querySession.acceptQueryCompletionHint() && !a.focusLiveShellPreview() {
 				a.querySession.rejectQueryTab()
 			}
 			return true
@@ -2226,12 +2228,15 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		a.activateSelected()
 		return true
 	case woxui.KeyEscape:
+		if event.Modifiers != 0 {
+			return false
+		}
 		if a.host != nil && a.host.HasOverlay() && a.host.OverlayOwner() == launcherview.LauncherQueryInputKey {
 			a.host.ClearOverlay(launcherview.LauncherQueryInputKey, 0)
 			return true
 		}
-		if a.previews.shellOutput.ID != "" {
-			a.showLiveShell()
+		if a.shellPreview.fullscreen {
+			a.toggleShellFullscreen()
 			return true
 		}
 		util.Go(a.lifecycleCtx, "hide launcher from escape", func() {
@@ -2322,7 +2327,7 @@ func (a *App) onTextInput(event woxui.TextInputEvent) {
 	if a.chat.onChatPreviewTextInput(event) {
 		return
 	}
-	if a.terminal.onTerminalPreviewTextInput(event) {
+	if a.onShellPreviewTextInput(event) {
 		return
 	}
 	previousText := a.querySession.editor.State().Text

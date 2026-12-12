@@ -623,6 +623,7 @@ func (m *Manager) prepareWidgetSnapshot(ctx context.Context, inst *Instance, s w
 		state := *s.EmptyState
 		state.Title = tr(state.Title)
 		state.Subtitle = tr(state.Subtitle)
+		state.Icon = image(state.Icon)
 		s.EmptyState = &state
 	}
 	if s.Status != nil {

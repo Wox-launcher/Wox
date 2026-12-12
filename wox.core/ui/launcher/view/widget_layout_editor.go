@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 
 	"wox/common/icons"
 	widgetmodel "wox/common/widget"
@@ -14,8 +15,10 @@ import (
 )
 
 const (
-	widgetPreviewRow    = "widget-layout-preview"
-	widgetEditorSurface = "widget-layout-surface"
+	widgetPreviewRow     = "widget-layout-preview"
+	widgetEditorSurface  = "widget-layout-surface"
+	widgetAddFlyCardKey  = "widget-add-fly-card"
+	widgetAddFlyDuration = 380 * time.Millisecond
 )
 
 // The draft exists only for the captured gesture. A provider delivery can repaint
@@ -28,6 +31,18 @@ type widgetLayoutEditor struct {
 	scroll            *widget.ScrollController
 	drag              widget.DragFeedback
 	resize            *widgetDividerDraft
+	flySeq            uint64
+	fly               *widgetFlyState
+}
+
+type widgetFlyState struct {
+	seq         uint64
+	item        WidgetManagerEntry
+	from        ui.Rect
+	fallbackTo  ui.Rect
+	knownPinned map[string]struct{}
+	targetKey   string
+	done        bool
 }
 
 type widgetDividerDraft struct {
@@ -51,6 +66,21 @@ func (s *widgetLayoutEditor) DidUpdateWidget(_ widget.StateContext, _, next any)
 	}
 	if d := s.resize; d != nil && (p.WindowInactive || !p.Row.SameCardWidths(d.original)) {
 		s.resize = nil
+	}
+	if f := s.fly; f != nil {
+		if p.WindowInactive || p.Message != "" {
+			s.fly = nil
+		} else if f.targetKey == "" && f.knownPinned != nil {
+			for _, pinned := range p.Pinned {
+				if pinned.InstanceID != "" {
+					if _, existed := f.knownPinned[pinned.InstanceID]; !existed {
+						f.targetKey = pinned.ID
+						f.knownPinned = nil
+						break
+					}
+				}
+			}
+		}
 	}
 }
 func (*widgetLayoutEditor) Dispose() {}
@@ -81,6 +111,11 @@ func (s *widgetLayoutEditor) dragSurface(ctx widget.StateContext, p WidgetManage
 			}
 		}}
 	stack := widget.Stack{Width: p.Width, Height: p.Height, Children: []widget.StackChild{{Child: WidgetCardDragOverlay(root, s.drag, p.PreviewTheme)}}}
+	if s.drag.SourceKey != "" {
+		s.fly = nil
+	} else if fly := s.flyOverlay(ctx, p); fly != nil {
+		stack.Children = append(stack.Children, widget.StackChild{Child: fly})
+	}
 	item, ok := p.dragEntry(s.drag.SourceKey)
 	if !ok {
 		return stack
@@ -123,6 +158,163 @@ func widgetDragHint(t component.ControlTheme, width, height float32, label, glyp
 			widget.Expanded{Child: widget.TextBlock{Value: label, MaxLines: 1, LineHeight: height, AlignmentY: .5,
 				Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}, Color: t.Text}},
 		}},
+	}
+}
+
+// addLibraryWidget captures the clicked library card bounds before activating the add
+// so the overlay can animate from the card up into its newly added layout slot.
+func (s *widgetLayoutEditor) addLibraryWidget(ctx widget.StateContext, p WidgetManagerProps, item WidgetManagerEntry) {
+	if item.Activate == nil {
+		return
+	}
+	if surface, ok := ctx.HostBoundsForKey(widgetEditorSurface); ok {
+		if card, ok := ctx.HostBoundsForKey(widget.Key(item.ID + "/card")); ok && card.Width > 0 && card.Height > 0 {
+			from := ui.Rect{X: card.X - surface.X, Y: card.Y - surface.Y, Width: card.Width, Height: card.Height}
+			fallback := ui.Rect{X: max(float32(0), (p.Width-card.Width)/2), Y: p.Theme.Scaled(16), Width: card.Width, Height: card.Height}
+			if preview, ok := ctx.HostBoundsForKey(widgetPreviewRow); ok && preview.Width > 0 && preview.Height > 0 {
+				localPreview := ui.Rect{X: preview.X - surface.X, Y: preview.Y - surface.Y, Width: preview.Width, Height: preview.Height}
+				targetW := min(card.Width, localPreview.Width)
+				targetH := min(card.Height, localPreview.Height)
+				fallback = ui.Rect{
+					X:     localPreview.X + (localPreview.Width-targetW)/2,
+					Y:     max(-targetH*0.15, localPreview.Y+localPreview.Height-targetH),
+					Width: targetW, Height: targetH,
+				}
+			}
+			known := make(map[string]struct{}, len(p.Pinned))
+			for _, pinned := range p.Pinned {
+				if pinned.InstanceID != "" {
+					known[pinned.InstanceID] = struct{}{}
+				}
+			}
+			s.flySeq++
+			s.fly = &widgetFlyState{
+				seq: s.flySeq, item: item, from: from, fallbackTo: fallback, knownPinned: known,
+			}
+			ctx.Invalidate()
+		}
+	}
+	item.Activate()
+}
+
+// flyTargetRect resolves the newly inserted preview slot relative to the editor surface,
+// falling back to the preview row or top edge when the slot is not laid out or scrolled off-screen.
+func (s *widgetLayoutEditor) flyTargetRect(ctx widget.StateContext, f *widgetFlyState) ui.Rect {
+	if f.targetKey != "" {
+		if surface, ok := ctx.HostBoundsForKey(widgetEditorSurface); ok {
+			if target, ok := ctx.HostBoundsForKey(widget.Key(f.targetKey)); ok && target.Width > 0 && target.Height > 0 {
+				local := ui.Rect{X: target.X - surface.X, Y: target.Y - surface.Y, Width: target.Width, Height: target.Height}
+				if local.Y+local.Height <= 0 {
+					local.Y = -f.from.Height * 0.15
+				}
+				return local
+			}
+		}
+	}
+	return f.fallbackTo
+}
+
+// flyOverlay animates a non-interactive card proxy from the clicked library item into the layout preview.
+func (s *widgetLayoutEditor) flyOverlay(ctx widget.StateContext, p WidgetManagerProps) widget.Widget {
+	f := s.fly
+	if f == nil || f.done {
+		return nil
+	}
+	zero := float32(0)
+	flySeq := f.seq
+	t := p.Theme
+	from := f.from
+	card := widgetFlyCard(t, f.item, from.Width, from.Height)
+	return widget.AnimatedFloat{
+		Key:      widget.Key(fmt.Sprintf("widget-add-fly-%d", flySeq)),
+		Initial:  &zero,
+		Target:   1,
+		Duration: widgetAddFlyDuration,
+		Curve:    widget.AnimationLinear,
+		Builder: func(progress float32) widget.Widget {
+			if progress >= 1 {
+				ctx.PostFrame(func() {
+					if s.fly != nil && s.fly.seq == flySeq {
+						s.fly.done = true
+						s.fly = nil
+					}
+				})
+				return widget.Container{}
+			}
+			dest := s.flyTargetRect(ctx, f)
+			ease := 1 - (1-progress)*(1-progress)*(1-progress)
+			fromCX, fromCY := from.X+from.Width/2, from.Y+from.Height/2
+			destCX, destCY := dest.X+dest.Width/2, dest.Y+dest.Height/2
+			dist := float32(math.Hypot(float64(destCX-fromCX), float64(destCY-fromCY)))
+			arcLift := min(t.Scaled(28), dist*0.08) * float32(math.Sin(math.Pi*float64(progress)))
+			cx := fromCX + (destCX-fromCX)*ease
+			cy := fromCY + (destCY-fromCY)*ease - arcLift
+
+			targetScale := float32(1)
+			if from.Width > 0 && dest.Width > 0 {
+				targetScale = min(float32(0.96), max(float32(0.68), dest.Width/from.Width))
+			}
+			lift := float32(0.03) * float32(math.Sin(math.Pi*float64(progress)))
+			scale := 1 + (targetScale-1)*ease + lift
+
+			alpha := float32(1)
+			const fadeStart = float32(0.72)
+			if progress > fadeStart {
+				u := (progress - fadeStart) / (1 - fadeStart)
+				alpha = (1 - u) * (1 - u)
+			}
+
+			maxLeft := max(float32(0), p.Width-from.Width)
+			maxTop := max(float32(0), p.Height-from.Height)
+			left := max(float32(0), min(maxLeft, cx-from.Width/2))
+			rawTop := cy - from.Height/2
+			top := max(float32(0), min(maxTop, rawTop))
+			matrix := ui.ScaleTransform(scale, scale)
+			if rawTop != top {
+				matrix = matrix.Then(ui.TranslationTransform(0, rawTop-top))
+			}
+			return widget.Stack{
+				Width: p.Width, Height: p.Height,
+				Children: []widget.StackChild{{
+					Left: left, Top: top,
+					Child: widget.Keyed{
+						Key: widgetAddFlyCardKey,
+						Child: widget.Opacity{
+							Value: alpha,
+							Child: widget.Transform{
+								OriginX: 0.5, OriginY: 0.5,
+								Matrix: matrix,
+								Child:  card,
+							},
+						},
+					},
+				}},
+			}
+		},
+	}
+}
+
+func widgetFlyCard(t component.ControlTheme, item WidgetManagerEntry, width, height float32) widget.Widget {
+	radius := t.Scaled(8)
+	inset := t.Scaled(12)
+	gap := t.Scaled(8)
+	backing := t.Background
+	backing.A = 255
+	content := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap, Children: []widget.Widget{
+		widget.Expanded{Child: widgetManagerIdentity(t, item, t.Scaled(36), false)},
+		widgetCatalogThumbnail(t, item.Card),
+	}}
+	card := widget.Container{
+		Width: width, Height: height, Radius: radius, Color: backing,
+		Child: widget.Container{
+			Width: width, Height: height, Radius: radius, Color: t.SelectionBackground, BorderColor: t.Focus, BorderWidth: 1,
+			Padding: widget.Insets{Left: inset, Right: inset},
+			Child:   widget.Align{Width: max(0, width-2*inset), Height: height, Vertical: 0.5, Child: content},
+		},
+	}
+	return widget.BoxShadow{
+		Radius: radius, Sigma: t.Scaled(8), Offset: ui.Point{Y: t.Scaled(4)}, Color: ui.Color{A: 96},
+		Child: card,
 	}
 }
 

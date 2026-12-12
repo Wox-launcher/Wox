@@ -143,6 +143,11 @@ func TestHotkeyFieldRecordingAndReset(t *testing.T) {
 	if v.fieldValues[id] != "" || events[len(events)-1].args != `[""]` {
 		t.Fatal("recorder clear failed")
 	}
+	host.Key(ui.KeyEvent{Key: ui.KeyEscape, Modifiers: ui.KeyModifierControl, Down: true})
+	frame(host)
+	if v.fieldValues[id] != "ctrl+escape" || host.FocusedKey() == "" {
+		t.Fatalf("modified Escape recording failed: value=%q focused=%q", v.fieldValues[id], host.FocusedKey())
+	}
 	host.Key(ui.KeyEvent{Key: "f6", Down: true})
 	frame(host)
 	host.Key(ui.KeyEvent{Key: ui.KeyEscape, Down: true})

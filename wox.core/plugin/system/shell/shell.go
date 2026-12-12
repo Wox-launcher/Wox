@@ -1,12 +1,10 @@
 package shell
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -18,11 +16,11 @@ import (
 	"time"
 	"wox/common"
 	"wox/common/icons"
+	"wox/common/widget"
 	"wox/i18n"
 	"wox/plugin"
 	shellhistory "wox/plugin/system/shell/history"
 	"wox/plugin/system/shell/interactive"
-	"wox/plugin/system/shell/terminal"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
@@ -34,9 +32,11 @@ import (
 )
 
 const (
-	PluginID                        = common.ShellPluginID
-	ToolOpenAtDirectory             = "open_at_directory"
-	QueryContextWorkingDirectoryKey = "wox:shell:working_directory"
+	PluginID                         = common.ShellPluginID
+	ToolOpenAtDirectory              = "open_at_directory"
+	QueryContextWorkingDirectoryKey  = "wox:shell:working_directory"
+	QueryContextFocusSavedCommandKey = "wox:shell:focus_saved_command"
+	QueryContextFocusSessionKey      = "wox:shell:focus_session"
 
 	shellInterpreterSettingKey                   = "shell_interpreter"
 	shellDefaultWorkingDirectoryModeSettingKey   = "default_working_directory_mode"
@@ -56,6 +56,7 @@ const (
 	shellActionWorkingDirKey                 = "working_directory"
 	shellActionCommandIndexKey               = "command_index"
 	shellActionTriggerKeywordKey             = "trigger_keyword"
+	shellRestoreSavedAliasKey                = "saved_alias"
 	shellOutputSummaryMaxBytes               = 64 * 1024
 
 	shellFormTitleKey           = "title"
@@ -77,14 +78,18 @@ type ShellPlugin struct {
 	requestedVariables atomic.Value // immutable []plugin.QueryVariable, derived from enabled presets
 	api                plugin.API
 	historyManager     *ShellHistoryManager
-	terminalManager    *terminal.Manager
 	// lastWorkingDirectory is the directory used by the most recent command in this Wox session.
 	lastWorkingDirectory   string
 	lastWorkingDirectoryMu sync.Mutex
-	// map[session_id]*shellExecutionState
-	executionStates sync.Map
-	// map[result_id]session_id
-	resultSessions sync.Map
+
+	sessionStoreOnce   sync.Once
+	commandSessions    *util.HashMap[string, *shellCommandSession]
+	historySessions    *util.HashMap[string, string]
+	resultSessions     *util.HashMap[string, string]
+	savedCmdSessions   *util.HashMap[string, string]
+	interactiveMu      sync.Mutex
+	interactiveSession *interactive.Session
+	interactiveID      string
 }
 
 type shellContextData struct {
@@ -97,6 +102,8 @@ type shellContextData struct {
 	Background        bool   `json:"-"`
 	IsSavedCommand    bool   `json:"-"`
 	SavedCommandIndex int    `json:"-"`
+	SavedCommandKey   string `json:"-"`
+	GlobalQuery       bool   `json:"-"`
 	ShowInSelection   bool   `json:"-"`
 }
 
@@ -130,20 +137,6 @@ func (c *shellCommand) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type shellExecutionState struct {
-	sessionID      string
-	summaryOutput  string
-	isRunning      bool
-	isFinished     bool
-	isKilledByUser bool // true if command was killed by user action
-	exitCode       int
-	errorMessage   string
-	startTime      time.Time
-	endTime        time.Time
-	cmd            *exec.Cmd
-	mutex          sync.RWMutex
-}
-
 func (s *ShellPlugin) GetMetadata() plugin.Metadata {
 	return plugin.Metadata{
 		Id:            PluginID,
@@ -155,7 +148,17 @@ func (s *ShellPlugin) GetMetadata() plugin.Metadata {
 		Runtime:       "Go",
 		Description:   "i18n:plugin_shell_plugin_description",
 		Icon:          shellIcon.String(),
-		Entry:         "",
+		Widgets: []widget.Declaration{{
+			Id:                     shellCommandsWidgetID,
+			Name:                   "i18n:plugin_shell_widget_commands",
+			Description:            "i18n:plugin_shell_widget_commands_description",
+			Icon:                   shellIcon.String(),
+			Template:               widget.List,
+			Title:                  "i18n:plugin_shell_widget_commands",
+			TitleIcon:              shellIcon.String(),
+			RefreshIntervalSeconds: 30,
+		}},
+		Entry: "",
 		TriggerKeywords: []string{
 			">",
 			"*", // Enable global query for commands
@@ -316,7 +319,6 @@ func validateShellCommandAliases(ctx context.Context, commands []shellCommand) e
 		}
 		seen[alias] = struct{}{}
 	}
-
 	return nil
 }
 
@@ -357,7 +359,6 @@ func getInterpreterOptions() []definition.PluginSettingValueSelectOption {
 	return []definition.PluginSettingValueSelectOption{}
 }
 
-// requiredTextValidator returns the shared non-empty validator for shell command forms.
 func requiredTextValidator() []validator.PluginSettingValidator {
 	return []validator.PluginSettingValidator{
 		{
@@ -385,7 +386,6 @@ func savedCommandIdentityKey(alias string, interpreter string, workingDirectory 
 	return strings.Join([]string{"shell", "saved", strings.ToLower(strings.TrimSpace(alias)), strings.TrimSpace(interpreter), strings.TrimSpace(workingDirectory)}, "\x1f")
 }
 
-// commandDisplayTitle derives a compact default title from a command.
 func commandDisplayTitle(command string) string {
 	command = strings.TrimSpace(command)
 	if command == "" {
@@ -397,7 +397,6 @@ func commandDisplayTitle(command string) string {
 	return string([]rune(command)[:48])
 }
 
-// middleEllipsis keeps both ends of long paths visible in compact result tails.
 func middleEllipsis(text string, maxRunes int) string {
 	text = strings.TrimSpace(text)
 	if maxRunes <= 0 || len([]rune(text)) <= maxRunes {
@@ -406,14 +405,12 @@ func middleEllipsis(text string, maxRunes int) string {
 	if maxRunes <= 3 {
 		return strings.Repeat(".", maxRunes)
 	}
-
 	runes := []rune(text)
 	leftCount := (maxRunes - 3 + 1) / 2
 	rightCount := maxRunes - 3 - leftCount
 	return string(runes[:leftCount]) + "..." + string(runes[len(runes)-rightCount:])
 }
 
-// displayTitleForCommand prefers the user-provided title when rendering command execution results.
 func displayTitleForCommand(data shellContextData) string {
 	title := strings.TrimSpace(data.Title)
 	if title != "" {
@@ -422,32 +419,16 @@ func displayTitleForCommand(data shellContextData) string {
 	return data.Command
 }
 
-// buildShellPluginPreview supplies launch options even when the result list is empty.
-func (s *ShellPlugin) buildShellPluginPreview(ctx context.Context, interpreter string, workingDirectory string) *plugin.WoxPreview {
-	data := shellContextData{Interpreter: interpreter, WorkingDirectory: workingDirectory}
-	if !interactive.Available {
-		return &plugin.WoxPreview{
-			PreviewType:    plugin.WoxPreviewTypeText,
-			PreviewData:    i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_enter_command_preview"),
-			PreviewTags:    s.buildShellPreviewTags(ctx, data),
-			ScrollPosition: plugin.WoxPreviewScrollPositionBottom,
-		}
-	}
-	switch {
-	case util.IsWindows() && (interpreter == "powershell" || interpreter == "cmd"):
-	case !util.IsWindows() && (interpreter == "bash" || interpreter == "zsh" || interpreter == "sh"):
-	default:
-		data.Interpreter = getDefaultInterpreter()
-	}
-	options, _ := json.Marshal(interactive.Options{Interpreter: data.Interpreter, Directory: workingDirectory})
-	return &plugin.WoxPreview{
+// buildShellPreview builds a unified WoxPreviewTypeShell payload for every Shell result.
+func (s *ShellPlugin) buildShellPreview(ctx context.Context, options interactive.Options, data shellContextData) plugin.WoxPreview {
+	payload, _ := json.Marshal(options)
+	return plugin.WoxPreview{
 		PreviewType: plugin.WoxPreviewTypeShell,
-		PreviewData: string(options),
+		PreviewData: string(payload),
 		PreviewTags: s.buildShellPreviewTags(ctx, data),
 	}
 }
 
-// userHomeDirectory is the fallback working directory when no command-specific path is set.
 func userHomeDirectory() string {
 	if homeDirectory, err := os.UserHomeDir(); err == nil {
 		return strings.TrimSpace(homeDirectory)
@@ -455,7 +436,6 @@ func userHomeDirectory() string {
 	return ""
 }
 
-// defaultWorkingDirectoryMode returns the selected default-directory mode, migrating path-only settings to custom.
 func (s *ShellPlugin) defaultWorkingDirectoryMode(ctx context.Context) string {
 	if s.api == nil {
 		return shellDefaultWorkingDirectoryModeHome
@@ -472,7 +452,6 @@ func (s *ShellPlugin) defaultWorkingDirectoryMode(ctx context.Context) string {
 	return shellDefaultWorkingDirectoryModeHome
 }
 
-// lastUsedWorkingDirectory returns the most recent valid execute directory from this session or a persisted local setting.
 func (s *ShellPlugin) lastUsedWorkingDirectory(ctx context.Context) string {
 	s.lastWorkingDirectoryMu.Lock()
 	remembered := s.lastWorkingDirectory
@@ -490,7 +469,6 @@ func (s *ShellPlugin) lastUsedWorkingDirectory(ctx context.Context) string {
 	return ""
 }
 
-// rememberWorkingDirectory stores the directory used by the latest executed command.
 func (s *ShellPlugin) rememberWorkingDirectory(ctx context.Context, workingDirectory string) {
 	workingDirectory = strings.TrimSpace(workingDirectory)
 	if workingDirectory == "" {
@@ -510,7 +488,6 @@ func (s *ShellPlugin) rememberWorkingDirectory(ctx context.Context, workingDirec
 	})
 }
 
-// configuredDefaultWorkingDirectory resolves the default directory from the selected mode.
 func (s *ShellPlugin) configuredDefaultWorkingDirectory(ctx context.Context) string {
 	switch s.defaultWorkingDirectoryMode(ctx) {
 	case shellDefaultWorkingDirectoryModeLastUsed:
@@ -528,7 +505,6 @@ func (s *ShellPlugin) configuredDefaultWorkingDirectory(ctx context.Context) str
 	return userHomeDirectory()
 }
 
-// buildDefaultWorkingDirectoryDetailSetting shows the custom path picker only for the custom mode.
 func (s *ShellPlugin) buildDefaultWorkingDirectoryDetailSetting(ctx context.Context) definition.PluginSettingDefinitionItem {
 	if s.defaultWorkingDirectoryMode(ctx) != shellDefaultWorkingDirectoryModeCustom {
 		return definition.PluginSettingDefinitionItem{}
@@ -545,7 +521,6 @@ func (s *ShellPlugin) buildDefaultWorkingDirectoryDetailSetting(ctx context.Cont
 	}
 }
 
-// effectiveWorkingDirectory prefers an explicit command path, then the configured default directory.
 func (s *ShellPlugin) effectiveWorkingDirectory(ctx context.Context, workingDirectory string) string {
 	workingDirectory = strings.TrimSpace(workingDirectory)
 	if workingDirectory != "" {
@@ -554,12 +529,10 @@ func (s *ShellPlugin) effectiveWorkingDirectory(ctx context.Context, workingDire
 	return s.configuredDefaultWorkingDirectory(ctx)
 }
 
-// displayWorkingDirectory returns the directory shown on empty-command metadata when none was supplied.
 func (s *ShellPlugin) displayWorkingDirectory(ctx context.Context, workingDirectory string) string {
 	return s.effectiveWorkingDirectory(ctx, workingDirectory)
 }
 
-// buildShellPreviewTags builds the metadata chips shown below shell previews.
 func (s *ShellPlugin) buildShellPreviewTags(ctx context.Context, data shellContextData) []plugin.WoxPreviewTag {
 	interpreter := effectiveInterpreter(data.Interpreter, "")
 	workingDirectory := s.displayWorkingDirectory(ctx, data.WorkingDirectory)
@@ -610,6 +583,7 @@ func shellContextDataFromActionContext(actionContext plugin.ActionContext, fallb
 }
 
 func (s *ShellPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
+	s.initSessionStores()
 	s.api = initParams.API
 	s.refreshRequestedVariables(ctx)
 	s.api.OnSettingChanged(ctx, func(ctx context.Context, key, _ string) {
@@ -618,7 +592,6 @@ func (s *ShellPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 		}
 	})
 	s.historyManager = NewShellHistoryManager()
-	s.terminalManager = terminal.GetSessionManager()
 	s.api.RegisterResultAction(ctx, plugin.RegisterResultActionOption{
 		Action: plugin.ResultActionDescriptor{
 			Id:                     "execute_command_here",
@@ -652,13 +625,11 @@ func (s *ShellPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 		return s.buildDefaultWorkingDirectoryDetailSetting(ctx)
 	})
 
-	// Initialize history table
 	err := s.historyManager.Init(ctx)
 	if err != nil {
 		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to initialize shell history: %s", diagnostic.ErrorKind(err)))
 	}
 
-	// Enforce max history count (keep last 1000 records)
 	deleted, err := s.historyManager.EnforceMaxCount(ctx, 1000)
 	if err != nil {
 		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to enforce max history count: %s", diagnostic.ErrorKind(err)))
@@ -674,7 +645,6 @@ func diagnosticInterpreterLabel(interpreter string) string {
 	return interpreter
 }
 
-// openAtDirectoryTool opens the Shell prompt at a working directory without executing a command.
 func (s *ShellPlugin) openAtDirectoryTool(ctx context.Context, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
 	workingDirectory, _ := option.Arguments["working_directory"].(string)
 	workingDirectory = strings.TrimSpace(workingDirectory)
@@ -696,7 +666,6 @@ func (s *ShellPlugin) openAtDirectoryTool(ctx context.Context, option plugin.Inv
 	return plugin.InvokePluginToolHandlerResult{Output: map[string]any{}}
 }
 
-// openPathPrompt keeps the working directory outside the visible command line.
 func (s *ShellPlugin) openPathPrompt(ctx context.Context, path string, isDir bool) {
 	if !isDir {
 		path = filepath.Dir(path)
@@ -706,7 +675,6 @@ func (s *ShellPlugin) openPathPrompt(ctx context.Context, path string, isDir boo
 	}
 }
 
-// resolveExecutionWorkingDirectory applies the default directory when none was provided, then validates it.
 func (s *ShellPlugin) resolveExecutionWorkingDirectory(ctx context.Context, workingDirectory string, notify bool) string {
 	if resolved, ok := s.resolveWorkingDirectory(ctx, s.effectiveWorkingDirectory(ctx, workingDirectory), notify); ok {
 		if resolved != "" {
@@ -717,7 +685,6 @@ func (s *ShellPlugin) resolveExecutionWorkingDirectory(ctx context.Context, work
 	return ""
 }
 
-// resolveWorkingDirectory validates a user/plugin-provided working directory before execution.
 func (s *ShellPlugin) resolveWorkingDirectory(ctx context.Context, workingDirectory string, notify bool) (string, bool) {
 	workingDirectory = strings.TrimSpace(workingDirectory)
 	if workingDirectory == "" {
@@ -734,9 +701,11 @@ func (s *ShellPlugin) resolveWorkingDirectory(ctx context.Context, workingDirect
 		if statErr != nil {
 			message = fmt.Sprintf("%s (%s)", message, statErr.Error())
 		}
-		s.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("invalid shell working directory: pathKind=%s err=%s", diagnostic.PathKind(workingDirectory), diagnostic.ErrorKind(statErr)))
-		if notify {
-			s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: message})
+		if s.api != nil {
+			s.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("invalid shell working directory: pathKind=%s err=%s", diagnostic.PathKind(workingDirectory), diagnostic.ErrorKind(statErr)))
+			if notify {
+				s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: message})
+			}
 		}
 		return "", false
 	}
@@ -744,7 +713,31 @@ func (s *ShellPlugin) resolveWorkingDirectory(ctx context.Context, workingDirect
 	return cleaned, true
 }
 
-// buildEditCommandAction updates a saved command or prepares a one-off edited run.
+// buildOpenInInteractiveShellAction switches/opens New Shell at the command's working directory.
+func (s *ShellPlugin) buildOpenInInteractiveShellAction(data shellContextData) plugin.QueryResultAction {
+	return plugin.QueryResultAction{
+		Id:                     "open_in_interactive_shell",
+		Name:                   "i18n:plugin_shell_open_in_interactive_shell",
+		Icon:                   shellIcon,
+		PreventHideAfterAction: true,
+		ContextData:            s.buildActionContextDataForCommand(data),
+		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+			currentData := shellContextDataFromActionContext(actionContext, data)
+			dir := s.resolveExecutionWorkingDirectory(ctx, currentData.WorkingDirectory, true)
+			s.restartInteractiveShell(dir)
+			contextData := common.ContextData{}
+			if dir != "" {
+				contextData[QueryContextWorkingDirectoryKey] = dir
+			}
+			s.api.ChangeQuery(ctx, common.PlainQuery{
+				QueryType:   plugin.QueryTypeInput,
+				QueryText:   "> ",
+				ContextData: contextData,
+			})
+		},
+	}
+}
+
 func (s *ShellPlugin) buildEditCommandAction(data shellContextData) plugin.QueryResultAction {
 	form := s.buildCommandEditForm(data.Title, data.Command, data.Interpreter, data.WorkingDirectory)
 	if data.IsSavedCommand {
@@ -793,7 +786,6 @@ func (s *ShellPlugin) buildEditCommandAction(data shellContextData) plugin.Query
 	}
 }
 
-// buildAddCommandAction persists the current command as a configured Shell command.
 func (s *ShellPlugin) buildAddCommandAction(data shellContextData) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Id:                     "add_as_command",
@@ -831,7 +823,6 @@ func (s *ShellPlugin) buildAddCommandAction(data shellContextData) plugin.QueryR
 	}
 }
 
-// buildRunWithInterpreterAction reruns the current command with a selected interpreter.
 func (s *ShellPlugin) buildRunWithInterpreterAction(data shellContextData, template *shellCommandTemplate) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Id:                     "run_with_interpreter",
@@ -869,7 +860,6 @@ func (s *ShellPlugin) buildRunWithInterpreterAction(data shellContextData, templ
 	}
 }
 
-// buildChangeWorkingDirectoryAction opens a directory picker and applies the path to the current query.
 func (s *ShellPlugin) buildChangeWorkingDirectoryAction(data shellContextData, triggerKeyword string) plugin.QueryResultAction {
 	contextData := s.buildActionContextDataForCommand(data)
 	if keyword := strings.TrimSpace(triggerKeyword); keyword != "" {
@@ -902,7 +892,6 @@ func (s *ShellPlugin) buildChangeWorkingDirectoryAction(data shellContextData, t
 	}
 }
 
-// buildChangeWorkingDirectoryForm is the single directory field shown by the change-cwd action.
 func (s *ShellPlugin) buildChangeWorkingDirectoryForm(workingDirectory string) definition.PluginSettingDefinitions {
 	return definition.PluginSettingDefinitions{
 		{
@@ -918,7 +907,6 @@ func (s *ShellPlugin) buildChangeWorkingDirectoryForm(workingDirectory string) d
 	}
 }
 
-// applyWorkingDirectoryToQuery keeps the current shell query and binds the selected directory to it.
 func (s *ShellPlugin) applyWorkingDirectoryToQuery(ctx context.Context, triggerKeyword string, command string, workingDirectory string) {
 	s.api.ChangeQuery(ctx, common.PlainQuery{
 		QueryType: plugin.QueryTypeInput,
@@ -929,7 +917,6 @@ func (s *ShellPlugin) applyWorkingDirectoryToQuery(ctx context.Context, triggerK
 	})
 }
 
-// shellQueryText rebuilds a plugin-scoped shell query so the selected directory stays attached.
 func shellQueryText(triggerKeyword string, command string) string {
 	keyword := strings.TrimSpace(triggerKeyword)
 	if keyword == "" {
@@ -942,7 +929,6 @@ func shellQueryText(triggerKeyword string, command string) string {
 	return keyword + " " + command
 }
 
-// buildDeleteConfiguredCommandAction removes a saved shell command from settings.
 func (s *ShellPlugin) buildDeleteConfiguredCommandAction(data shellContextData) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Id:                     "delete_command",
@@ -966,7 +952,6 @@ func (s *ShellPlugin) buildDeleteConfiguredCommandAction(data shellContextData) 
 	}
 }
 
-// buildRunWithInterpreterForm builds the interpreter selector used for one-off reruns.
 func (s *ShellPlugin) buildRunWithInterpreterForm(interpreter string) definition.PluginSettingDefinitions {
 	return definition.PluginSettingDefinitions{
 		{
@@ -981,7 +966,6 @@ func (s *ShellPlugin) buildRunWithInterpreterForm(interpreter string) definition
 	}
 }
 
-// buildCommandEditForm builds the form used for one-off command editing.
 func (s *ShellPlugin) buildCommandEditForm(title string, command string, interpreter string, workingDirectory string) definition.PluginSettingDefinitions {
 	defaultTitle := strings.TrimSpace(title)
 	if defaultTitle == "" {
@@ -1028,7 +1012,6 @@ func (s *ShellPlugin) buildCommandEditForm(title string, command string, interpr
 	}
 }
 
-// buildSavedCommandEditForm builds the form used to update a command already stored in settings.
 func (s *ShellPlugin) buildSavedCommandEditForm(data shellContextData) definition.PluginSettingDefinitions {
 	defaultTitle := strings.TrimSpace(data.Title)
 	if defaultTitle == "" {
@@ -1084,7 +1067,6 @@ func (s *ShellPlugin) buildSavedCommandEditForm(data shellContextData) definitio
 	}
 }
 
-// buildAddCommandForm builds the form used to save a command shortcut.
 func (s *ShellPlugin) buildAddCommandForm(title string, command string, interpreter string, workingDirectory string) definition.PluginSettingDefinitions {
 	fields := s.buildSavedCommandEditForm(shellContextData{Title: title, Command: command, Interpreter: interpreter, WorkingDirectory: workingDirectory})
 	return append(fields, definition.PluginSettingDefinitionItem{
@@ -1096,14 +1078,12 @@ func (s *ShellPlugin) buildAddCommandForm(title string, command string, interpre
 	})
 }
 
-// addConfiguredCommand appends a shell command to the plugin setting table.
 func (s *ShellPlugin) addConfiguredCommand(ctx context.Context, command shellCommand) error {
 	commands := s.loadCommands(ctx)
 	commands = append(commands, command)
 	return s.saveConfiguredCommands(ctx, commands)
 }
 
-// updateConfiguredCommand updates an existing saved command while preserving flags not exposed in the edit form.
 func (s *ShellPlugin) updateConfiguredCommand(ctx context.Context, commandIndex int, data shellContextData) error {
 	commands := s.loadCommands(ctx)
 	if commandIndex < 0 || commandIndex >= len(commands) {
@@ -1122,7 +1102,6 @@ func (s *ShellPlugin) updateConfiguredCommand(ctx context.Context, commandIndex 
 	return s.saveConfiguredCommands(ctx, commands)
 }
 
-// deleteConfiguredCommand removes an existing saved command from settings.
 func (s *ShellPlugin) deleteConfiguredCommand(ctx context.Context, commandIndex int) error {
 	commands := s.loadCommands(ctx)
 	if commandIndex < 0 || commandIndex >= len(commands) {
@@ -1133,7 +1112,6 @@ func (s *ShellPlugin) deleteConfiguredCommand(ctx context.Context, commandIndex 
 	return s.saveConfiguredCommands(ctx, commands)
 }
 
-// saveConfiguredCommands writes the Shell command setting table as JSON.
 func (s *ShellPlugin) saveConfiguredCommands(ctx context.Context, commands []shellCommand) error {
 	if err := validateShellCommandAliases(ctx, commands); err != nil {
 		return err
@@ -1147,7 +1125,6 @@ func (s *ShellPlugin) saveConfiguredCommands(ctx context.Context, commands []she
 	return nil
 }
 
-// refreshCommandActionForms keeps reused form actions in sync with the latest command context.
 func (s *ShellPlugin) refreshCommandActionForms(actions []plugin.QueryResultAction, data shellContextData) {
 	for i := range actions {
 		switch actions[i].Id {
@@ -1170,14 +1147,16 @@ func (s *ShellPlugin) refreshCommandActionForms(actions []plugin.QueryResultActi
 	}
 }
 
-// buildCommandLastRunSubtitle renders the saved command's latest execution time.
 func (s *ShellPlugin) buildCommandLastRunSubtitle(ctx context.Context, title string, interpreter string, workingDirectory string) string {
+	if s.historyManager == nil {
+		return i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_command_never_executed")
+	}
 	history, err := s.historyManager.GetLatestCommandRun(ctx, strings.TrimSpace(title), strings.TrimSpace(interpreter), strings.TrimSpace(workingDirectory))
 	if err != nil || history == nil || history.StartTime <= 0 {
 		return i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_command_never_executed")
 	}
 
-	if history.Status == "running" {
+	if history.Status == "running" && s.isHistorySessionRunning(history) {
 		return s.formatRunningElapsedSubtitle(ctx, time.Duration(util.GetSystemTimestamp()-history.StartTime)*time.Millisecond)
 	}
 
@@ -1185,7 +1164,6 @@ func (s *ShellPlugin) buildCommandLastRunSubtitle(ctx context.Context, title str
 	return fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_command_last_run"), lastRun)
 }
 
-// buildGlobalCommandTails exposes shell metadata for saved commands shown in global search.
 func (s *ShellPlugin) buildGlobalCommandTails(ctx context.Context, interpreter string, workingDirectory string, background bool) []plugin.QueryResultTail {
 	tails := []plugin.QueryResultTail{
 		{
@@ -1213,7 +1191,6 @@ func (s *ShellPlugin) buildGlobalCommandTails(ctx context.Context, interpreter s
 	return tails
 }
 
-// buildHistoryTails marks active commands without adding noise to completed history rows.
 func (s *ShellPlugin) buildHistoryTails(ctx context.Context, status string) []plugin.QueryResultTail {
 	if status != "running" {
 		return nil
@@ -1229,63 +1206,35 @@ func (s *ShellPlugin) buildHistoryTails(ctx context.Context, status string) []pl
 	}}
 }
 
-func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, triggerKeyword string) []plugin.QueryResult {
+// queryHistory returns unified per-command history rows (optionally filtered by search keyword).
+func (s *ShellPlugin) queryHistory(ctx context.Context, query plugin.Query, search string, interpreter string) []plugin.QueryResult {
+	s.initSessionStores()
 	if s.historyManager == nil {
 		return nil
 	}
 
-	// Get recent history from database
-	histories, err := s.historyManager.GetRecentHistory(ctx, 10)
+	histories, err := s.historyManager.SearchHistory(ctx, search, 10)
 	if err != nil {
 		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to get history: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
-
 	if len(histories) == 0 {
 		return nil
 	}
 
 	now := time.Now()
+	queryCtx := detachedQueryContext(ctx, query.SessionId, query.Id)
 	var results []plugin.QueryResult
 	for _, history := range histories {
-		runtimeSessionID := history.SessionID
-		hasRuntimeSession := runtimeSessionID != ""
-		if history.Status == "running" && hasRuntimeSession {
-			runtimeState, ok := s.terminalManager.GetState(runtimeSessionID)
-			if !ok || runtimeState.Status == "" {
-				history.Status = "failed"
-				history.ExitCode = -1
-				history.EndTime = util.GetSystemTimestamp()
-				history.Duration = history.EndTime - history.StartTime
-				err := s.historyManager.UpdateStatus(ctx, history.ID, "failed", -1, history.EndTime, history.Duration)
-				if err != nil {
-					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", diagnostic.ErrorKind(err)))
-				}
-			} else if runtimeState.Status != terminal.SessionStatusRunning {
-				history.Status = string(runtimeState.Status)
-				history.ExitCode = runtimeState.ExitCode
-				history.EndTime = runtimeState.EndTime
-				history.Duration = history.EndTime - history.StartTime
-				err := s.historyManager.UpdateStatus(ctx, history.ID, history.Status, history.ExitCode, history.EndTime, history.Duration)
-				if err != nil {
-					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", diagnostic.ErrorKind(err)))
-				}
-			}
-		}
-		if history.Status == "running" && !hasRuntimeSession {
-			// Running record without runtime means this command is stale.
-			history.Status = "failed"
-			history.ExitCode = -1
-			history.EndTime = util.GetSystemTimestamp()
-			history.Duration = history.EndTime - history.StartTime
-			err := s.historyManager.UpdateStatus(ctx, history.ID, "failed", -1, history.EndTime, history.Duration)
-			if err != nil {
-				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", diagnostic.ErrorKind(err)))
+		liveSessionID := ""
+		if sid, ok := s.historySessions.Load(history.ID); ok {
+			liveSessionID = sid
+		} else if history.SessionID != "" {
+			if _, ok := s.commandSessions.Load(history.SessionID); ok {
+				liveSessionID = history.SessionID
 			}
 		}
 
-		title := s.buildSessionTitle(ctx, displayTitleForCommand(shellContextData{Title: history.Title, Command: history.Command}), history.Status)
-		subTitle := time.Unix(history.StartTime/1000, 0).Format("2006-01-02 15:04:05")
 		historyInterpreter := effectiveInterpreter(history.Interpreter, interpreter)
 		historyContextData := shellContextData{
 			Title:            history.Title,
@@ -1297,97 +1246,148 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 			Background:       history.Background,
 		}
 
-		fromInteractive := strings.HasPrefix(history.ID, interactive.HistoryIDPrefix)
-		hasInteractivePreview := fromInteractive && interactive.Available
-		actionName := "i18n:plugin_shell_view_output"
-		if hasInteractivePreview {
-			actionName = "i18n:plugin_shell_interactive_open"
+		resultID := ""
+		// Reconcile stale "running" records left behind by a previous Wox process,
+		// and bind live running history rows so elapsed-time ticks and exit updates sync them.
+		if history.Status == "running" {
+			var liveRunning bool
+			if liveSessionID != "" {
+				if cs, ok := s.commandSessions.Load(liveSessionID); ok {
+					candidateID := uuid.NewString()
+					running, status, exitCode, _ := cs.snapshotAndBind(shellResultBinding{
+						ctx:        queryCtx,
+						resultID:   candidateID,
+						data:       historyContextData,
+						registered: now,
+					})
+					liveRunning = running
+					if running {
+						resultID = candidateID
+						s.resultSessions.Store(resultID, liveSessionID)
+						s.ensureSessionUpdater(cs)
+					} else if status != "" {
+						history.Status = status
+						history.ExitCode = exitCode
+					}
+				}
+			}
+			if !liveRunning && history.Status == "running" {
+				history.Status = "failed"
+				history.ExitCode = -1
+				history.EndTime = util.GetSystemTimestamp()
+				history.Duration = history.EndTime - history.StartTime
+				if err := s.historyManager.UpdateStatus(ctx, history.ID, "failed", -1, history.EndTime, history.Duration); err != nil {
+					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to update history status: %s", diagnostic.ErrorKind(err)))
+				}
+			}
 		}
-		actions := []plugin.QueryResultAction{{
-			Id:                     terminal.ShowHistoryActionID,
-			Name:                   actionName,
-			Icon:                   icons.Get(icons.ActionPreview),
-			IsDefault:              true,
-			PreventHideAfterAction: true,
-			Action:                 func(context.Context, plugin.ActionContext) {},
-		}}
 
-		// PTY history records display text, which can omit multiline syntax and shell state.
-		if !fromInteractive {
-			actions = append(actions, plugin.QueryResultAction{
-				Id:                     "reexecute",
-				Name:                   "i18n:plugin_shell_reexecute",
-				Icon:                   icons.Get(icons.ActionUpdate),
+		title := s.buildSessionTitle(ctx, displayTitleForCommand(shellContextData{Title: history.Title, Command: history.Command}), history.Status)
+		subTitle := time.Unix(history.StartTime/1000, 0).Format("2006-01-02 15:04:05")
+		if history.Status == "running" {
+			subTitle = s.formatRunningElapsedSubtitle(ctx, time.Duration(util.GetSystemTimestamp()-history.StartTime)*time.Millisecond)
+		}
+
+		actionCtxData := s.buildActionContextData(liveSessionID, history.ID, history.Command, historyInterpreter, history.Title, history.WorkingDirectory)
+
+		// Default Enter action: Stop when running, Re-execute otherwise.
+		var primaryAction plugin.QueryResultAction
+		if history.Status == "running" {
+			primaryAction = plugin.QueryResultAction{
+				Id:                     "stop",
+				Name:                   "i18n:plugin_shell_stop",
+				Icon:                   icons.Get(icons.ActionTerminate),
+				IsDefault:              true,
 				PreventHideAfterAction: true,
-				ContextData:            s.buildActionContextData(history.SessionID, history.ID, history.Command, historyInterpreter, history.Title, history.WorkingDirectory),
+				ContextData:            actionCtxData,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					currentData := shellContextDataFromActionContext(actionContext, historyContextData)
 					if s.stopSessionByHistoryID(ctx, currentData.HistoryID) {
 						return
 					}
-
 					util.Go(ctx, "re-execute shell command from history", func() {
 						s.executeCommandWithUpdateResult(ctx, actionContext.ResultId, currentData)
 					})
 				},
-			})
-			actions = s.appendExecuteAsAdministratorAction(actions, historyContextData)
-			actions = append(actions, s.buildOpenInSystemTerminalAction(historyContextData), s.buildEditCommandAction(historyContextData), s.buildAddCommandAction(historyContextData), s.buildRunWithInterpreterAction(historyContextData, nil), s.buildChangeWorkingDirectoryAction(historyContextData, triggerKeyword))
-
-			// Only add stop action if command is still running
-			if history.Status == "running" {
-				actions = append(actions, plugin.QueryResultAction{
-					Id:                     "stop",
-					Name:                   "i18n:plugin_shell_stop",
-					Icon:                   icons.Get(icons.ActionTerminate),
-					PreventHideAfterAction: true,
-					ContextData:            s.buildActionContextData(history.SessionID, history.ID, history.Command, historyInterpreter, history.Title, history.WorkingDirectory),
-					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						currentData := shellContextDataFromActionContext(actionContext, historyContextData)
-						s.stopSessionByHistoryID(ctx, currentData.HistoryID)
-					},
-				})
 			}
-		}
-
-		actions = append(actions, plugin.QueryResultAction{
-			Id:                     "delete",
-			Name:                   "i18n:plugin_shell_delete",
-			Icon:                   icons.Get(icons.ActionDelete),
-			PreventHideAfterAction: true,
-			ContextData:            s.buildActionContextData(history.SessionID, history.ID, history.Command, historyInterpreter, history.Title, history.WorkingDirectory),
-			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				util.Go(ctx, "delete shell session from history", func() {
-					if err := s.deleteSessionResources(ctx, history.ID, history.SessionID, actionContext.ResultId); err != nil {
-						s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell session(history=%s): %s", history.ID, diagnostic.ErrorKind(err)))
+		} else {
+			primaryAction = plugin.QueryResultAction{
+				Id:                     "reexecute",
+				Name:                   "i18n:plugin_shell_reexecute",
+				Icon:                   icons.Get(icons.ActionUpdate),
+				IsDefault:              true,
+				PreventHideAfterAction: true,
+				ContextData:            actionCtxData,
+				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+					currentData := shellContextDataFromActionContext(actionContext, historyContextData)
+					if s.stopSessionByHistoryID(ctx, currentData.HistoryID) {
 						return
 					}
-					s.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: false})
-				})
-			},
-		})
+					util.Go(ctx, "re-execute shell command from history", func() {
+						s.executeCommandWithUpdateResult(ctx, actionContext.ResultId, currentData)
+					})
+				},
+			}
+		}
 
-		output := terminal.PreviewData{Command: history.Command, Status: history.Status}
-		if hasRuntimeSession && !history.Background {
-			output.SessionID = runtimeSessionID
-		} else {
-			output.Output = history.OutputSummary
+		actions := []plugin.QueryResultAction{
+			primaryAction,
+			{
+				Id:                     "execute_background",
+				Name:                   "i18n:plugin_shell_execute_background",
+				Icon:                   icons.Get(icons.ActionOpen),
+				PreventHideAfterAction: false,
+				Hotkey:                 util.PrimaryHotkey("enter"),
+				ContextData:            actionCtxData,
+				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+					currentData := shellContextDataFromActionContext(actionContext, historyContextData)
+					util.Go(ctx, "execute shell command in background", func() {
+						s.executeCommandInBackground(ctx, currentData)
+					})
+				},
+			},
 		}
-		previewData, _ := json.Marshal(output)
-		previewType := plugin.WoxPreviewTypeTerminal
+		if interactive.Available {
+			actions = append(actions, s.buildOpenInInteractiveShellAction(historyContextData))
+		}
+		actions = s.appendExecuteAsAdministratorAction(actions, historyContextData)
+		actions = append(actions,
+			s.buildOpenInSystemTerminalAction(historyContextData),
+			s.buildEditCommandAction(historyContextData),
+			s.buildAddCommandAction(historyContextData),
+			s.buildRunWithInterpreterAction(historyContextData, nil),
+			s.buildChangeWorkingDirectoryAction(historyContextData, query.TriggerKeyword),
+			plugin.QueryResultAction{
+				Id:                     "delete",
+				Name:                   "i18n:plugin_shell_delete",
+				Icon:                   icons.Get(icons.ActionDelete),
+				PreventHideAfterAction: true,
+				ContextData:            actionCtxData,
+				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+					util.Go(ctx, "delete shell session from history", func() {
+						if err := s.deleteSessionResources(ctx, history.ID, liveSessionID, actionContext.ResultId); err != nil {
+							s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell session(history=%s): %s", history.ID, diagnostic.ErrorKind(err)))
+							return
+						}
+						s.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: false})
+					})
+				},
+			},
+		)
+
+		previewOpts := interactive.Options{
+			Mode:        interactive.PreviewModeHistory,
+			HistoryID:   history.ID,
+			SessionID:   liveSessionID,
+			Command:     history.Command,
+			Interpreter: historyInterpreter,
+			Directory:   history.WorkingDirectory,
+			Status:      history.Status,
+		}
+		if liveSessionID != "" {
+			previewOpts.Mode = interactive.PreviewModeSession
+		}
 		group, groupScore := shellhistory.Group(time.UnixMilli(history.StartTime), now)
-		tags := s.buildShellPreviewTags(ctx, historyContextData)
-		resultID := ""
-		if fromInteractive {
-			resultID = history.ID
-			if history.WorkingDirectory == "" {
-				tags = tags[:1]
-			}
-			if hasInteractivePreview {
-				previewType = plugin.WoxPreviewTypeShell
-				previewData, _ = json.Marshal(interactive.Options{HistoryID: history.ID})
-			}
-		}
 
 		results = append(results, plugin.QueryResult{
 			Id:          resultID,
@@ -1399,13 +1399,9 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 			Score:       max(0, history.StartTime),
 			Group:       group,
 			GroupScore:  groupScore,
-			Preview: plugin.WoxPreview{
-				PreviewType: previewType,
-				PreviewData: string(previewData),
-				PreviewTags: tags,
-			},
-			Actions: actions,
-			Restore: shellCommandRestore(history.Command, history.WorkingDirectory),
+			Preview:     s.buildShellPreview(ctx, previewOpts, historyContextData),
+			Actions:     actions,
+			Restore:     shellCommandRestore(history.Command, historyInterpreter, history.WorkingDirectory, history.Title, ""),
 		})
 	}
 
@@ -1413,8 +1409,11 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, interpreter string, trig
 }
 
 func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
-	// Get the configured interpreter
-	interpreter := s.api.GetSetting(ctx, shellInterpreterSettingKey)
+	s.initSessionStores()
+	interpreter := ""
+	if s.api != nil {
+		interpreter = s.api.GetSetting(ctx, shellInterpreterSettingKey)
+	}
 	if interpreter == "" {
 		interpreter = getDefaultInterpreter()
 	}
@@ -1436,7 +1435,6 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		default:
 			return plugin.QueryResponse{}
 		}
-		// The manager filters selection result titles using the original search text.
 		query.Search = ""
 		results := s.queryCommands(ctx, query, interpreter)
 		var path string
@@ -1466,53 +1464,82 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		return plugin.NewQueryResponse(results)
 	}
 
-	// Handle global query - check for shell commands
 	if query.IsGlobalQuery() {
 		return plugin.NewQueryResponse(s.queryCommands(ctx, query, interpreter))
 	}
 
-	// Get the command from the query
 	command := strings.TrimSpace(query.Search)
 	workingDirectory := s.effectiveWorkingDirectory(ctx, query.ContextData[QueryContextWorkingDirectoryKey])
 
-	preview := s.buildShellPluginPreview(ctx, interpreter, workingDirectory)
 	if command == "" {
 		var results []plugin.QueryResult
 		if interactive.Available {
-			data := shellContextData{Interpreter: interpreter, WorkingDirectory: workingDirectory}
+			shellInterp := interactiveShellInterpreter(interpreter)
+			data := shellContextData{Interpreter: shellInterp, WorkingDirectory: workingDirectory}
 			results = append(results, plugin.QueryResult{
-				Title: "i18n:plugin_shell_new_shell", Icon: shellIcon, Score: 2000, GroupScore: 200,
+				Title:      "i18n:plugin_shell_interactive_shell",
+				Icon:       shellIcon,
+				Score:      2000,
+				GroupScore: 200,
+				Preview: s.buildShellPreview(ctx, interactive.Options{
+					Mode:        interactive.PreviewModeInteractive,
+					SessionID:   s.currentInteractiveID(),
+					Interpreter: shellInterp,
+					Directory:   workingDirectory,
+				}, data),
 				Actions: []plugin.QueryResultAction{
-					{Id: interactive.FocusActionID, Name: "i18n:plugin_shell_interactive_open", Icon: icons.Get(icons.ActionEdit),
-						IsDefault: true, PreventHideAfterAction: true, Action: func(context.Context, plugin.ActionContext) {}},
+					{
+						Id:                     interactive.FocusActionID,
+						Name:                   "i18n:plugin_shell_interactive_open",
+						Icon:                   icons.Get(icons.ActionEdit),
+						IsDefault:              true,
+						PreventHideAfterAction: true,
+						Action:                 func(context.Context, plugin.ActionContext) {},
+					},
+					{
+						Id:                     "restart_interactive_shell",
+						Name:                   "i18n:plugin_shell_interactive_restart",
+						Icon:                   icons.Get(icons.ActionUpdate),
+						PreventHideAfterAction: true,
+						Action: func(ctx context.Context, _ plugin.ActionContext) {
+							s.restartInteractiveShell(workingDirectory)
+							s.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
+						},
+					},
 					s.buildOpenInSystemTerminalAction(data),
 					s.buildChangeWorkingDirectoryAction(data, query.TriggerKeyword),
 				},
 			})
 		}
 		results = append(results, s.queryCommands(ctx, query, interpreter)...)
-		results = append(results, s.queryHistory(ctx, interpreter, query.TriggerKeyword)...)
-		return plugin.QueryResponse{Results: results, PluginPreview: preview}
+		results = append(results, s.queryHistory(ctx, query, "", interpreter)...)
+		return plugin.NewQueryResponse(results)
 	}
 
-	// Create context data
+	results := []plugin.QueryResult{s.buildDirectExecuteResult(ctx, command, interpreter, workingDirectory, query.TriggerKeyword)}
+	results = append(results, s.queryCommands(ctx, query, interpreter)...)
+	results = append(results, s.queryHistory(ctx, query, command, interpreter)...)
+	return plugin.NewQueryResponse(results)
+}
+
+func (s *ShellPlugin) buildDirectExecuteResult(ctx context.Context, command string, interpreter string, workingDirectory string, triggerKeyword string) plugin.QueryResult {
 	contextData := shellContextData{
 		Command:          command,
 		Interpreter:      interpreter,
 		WorkingDirectory: workingDirectory,
 		FromHistory:      false,
 	}
-
-	// Build subtitle with interpreter info
 	subtitle := fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_execute_with"), interpreter, command)
+	actionCtxData := s.buildActionContextData("", "", command, interpreter, "", workingDirectory)
 
 	actions := []plugin.QueryResultAction{
 		{
 			Id:                     "execute",
 			Name:                   "i18n:plugin_shell_execute",
 			Icon:                   icons.Get(icons.ActionExecute),
+			IsDefault:              true,
 			PreventHideAfterAction: true,
-			ContextData:            s.buildActionContextData("", "", command, interpreter, "", workingDirectory),
+			ContextData:            actionCtxData,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if s.stopSessionByResultID(ctx, actionContext.ResultId) {
 					return
@@ -1529,7 +1556,7 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 			Icon:                   icons.Get(icons.ActionOpen),
 			PreventHideAfterAction: false,
 			Hotkey:                 util.PrimaryHotkey("enter"),
-			ContextData:            s.buildActionContextData("", "", command, interpreter, "", workingDirectory),
+			ContextData:            actionCtxData,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				currentData := shellContextDataFromActionContext(actionContext, contextData)
 				util.Go(ctx, "execute shell command in background", func() {
@@ -1538,6 +1565,9 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 			},
 		},
 	}
+	if interactive.Available {
+		actions = append(actions, s.buildOpenInInteractiveShellAction(contextData))
+	}
 	actions = s.appendExecuteAsAdministratorAction(actions, contextData)
 	actions = append(actions, s.buildOpenInSystemTerminalAction(contextData))
 	actions = append(actions, plugin.QueryResultAction{
@@ -1545,19 +1575,19 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		Name:                   "i18n:plugin_shell_stop",
 		Icon:                   icons.Get(icons.ActionTerminate),
 		PreventHideAfterAction: true,
-		ContextData:            s.buildActionContextData("", "", command, interpreter, "", workingDirectory),
+		ContextData:            actionCtxData,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			s.stopSessionByResultID(ctx, actionContext.ResultId)
 		},
 	})
-	actions = append(actions, s.buildEditCommandAction(contextData), s.buildAddCommandAction(contextData), s.buildRunWithInterpreterAction(contextData, nil), s.buildChangeWorkingDirectoryAction(contextData, query.TriggerKeyword))
+	actions = append(actions, s.buildEditCommandAction(contextData), s.buildAddCommandAction(contextData), s.buildRunWithInterpreterAction(contextData, nil), s.buildChangeWorkingDirectoryAction(contextData, triggerKeyword))
 	actions = append(actions,
 		plugin.QueryResultAction{
 			Id:                     "reexecute",
 			Name:                   "i18n:plugin_shell_reexecute",
 			Icon:                   icons.Get(icons.ActionUpdate),
 			PreventHideAfterAction: true,
-			ContextData:            s.buildActionContextData("", "", command, interpreter, "", workingDirectory),
+			ContextData:            actionCtxData,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if s.stopSessionByResultID(ctx, actionContext.ResultId) {
 					return
@@ -1573,7 +1603,7 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 			Name:                   "i18n:plugin_shell_delete",
 			Icon:                   icons.Get(icons.ActionDelete),
 			PreventHideAfterAction: true,
-			ContextData:            s.buildActionContextData("", "", command, interpreter, "", workingDirectory),
+			ContextData:            actionCtxData,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				util.Go(ctx, "delete shell session from current result", func() {
 					if err := s.deleteSessionByActionContext(ctx, actionContext); err != nil {
@@ -1586,27 +1616,30 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		},
 	)
 
-	return plugin.QueryResponse{PluginPreview: preview, Results: []plugin.QueryResult{
-		{
-			Title:       command,
-			SubTitle:    subtitle,
-			Icon:        shellIcon,
-			Score:       100,
-			IdentityKey: savedCommandIdentityKey(command, interpreter, workingDirectory),
-			Preview: plugin.WoxPreview{
-				PreviewType:    plugin.WoxPreviewTypeText,
-				PreviewData:    i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_enter_to_execute"),
-				PreviewTags:    s.buildShellPreviewTags(ctx, contextData),
-				ScrollPosition: plugin.WoxPreviewScrollPositionBottom,
-			},
-			Actions: actions,
-			Restore: shellCommandRestore(command, workingDirectory),
-		},
-	}}
+	return plugin.QueryResult{
+		Title:       command,
+		SubTitle:    subtitle,
+		Icon:        shellIcon,
+		Score:       10000,
+		GroupScore:  300,
+		IdentityKey: savedCommandIdentityKey(command, interpreter, workingDirectory),
+		Preview: s.buildShellPreview(ctx, interactive.Options{
+			Mode:        interactive.PreviewModeStatic,
+			Command:     command,
+			Interpreter: interpreter,
+			Directory:   workingDirectory,
+			Status:      "idle",
+			Text:        "$ " + command,
+		}, contextData),
+		Actions: actions,
+		Restore: shellCommandRestore(command, interpreter, workingDirectory, "", ""),
+	}
 }
 
-// loadCommands loads configured shell commands from settings
 func (s *ShellPlugin) loadCommands(ctx context.Context) []shellCommand {
+	if s.api == nil {
+		return nil
+	}
 	commandsJson := s.api.GetSetting(ctx, shellCommandsSettingKey)
 	if commandsJson == "" {
 		return nil
@@ -1624,6 +1657,7 @@ func (s *ShellPlugin) loadCommands(ctx context.Context) []shellCommand {
 
 // queryCommands returns saved commands available in the current query.
 func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, interpreter string) []plugin.QueryResult {
+	s.initSessionStores()
 	commands := s.loadCommands(ctx)
 	if len(commands) == 0 {
 		return nil
@@ -1635,9 +1669,9 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 		return nil
 	}
 
-	// Parse alias and query parameter
 	parts := strings.SplitN(search, " ", 2)
 	searchAlias := strings.ToLower(parts[0])
+	searchLower := strings.ToLower(search)
 	queryParam := ""
 	if len(parts) > 1 {
 		queryParam = parts[1]
@@ -1649,9 +1683,19 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 			continue
 		}
 
-		// Match alias (case-insensitive, prefix match for better UX)
-		if searchAlias != "" && !strings.HasPrefix(strings.ToLower(cmd.Alias), searchAlias) {
-			continue
+		aliasLower := strings.ToLower(cmd.Alias)
+		if search != "" {
+			if global {
+				if !strings.HasPrefix(aliasLower, searchAlias) {
+					continue
+				}
+			} else {
+				if !strings.HasPrefix(aliasLower, searchAlias) &&
+					!strings.Contains(aliasLower, searchLower) &&
+					!strings.Contains(strings.ToLower(cmd.Command), searchLower) {
+					continue
+				}
+			}
 		}
 
 		commandInterpreter := effectiveInterpreter(cmd.Interpreter, interpreter)
@@ -1676,30 +1720,99 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 			if query.Type == plugin.QueryTypeSelection {
 				continue
 			}
-			results = append(results, plugin.QueryResult{
-				Title: cmd.Alias, SubTitle: fmt.Sprintf(s.api.GetTranslation(ctx, "plugin_shell_variable_unavailable"), missing),
-				Icon: shellIcon, Actions: []plugin.QueryResultAction{s.buildEditCommandAction(savedCommandData), s.buildDeleteConfiguredCommandAction(savedCommandData)},
-			})
+			missingMsg := fmt.Sprintf(s.api.GetTranslation(ctx, "plugin_shell_variable_unavailable"), missing)
+			previewData := shellContextData{Title: cmd.Alias, Command: cmd.Command, Interpreter: commandInterpreter, WorkingDirectory: cmd.WorkingDirectory, Background: cmd.Silent}
+			result := plugin.QueryResult{
+				Title:    cmd.Alias,
+				SubTitle: missingMsg,
+				Icon:     shellIcon,
+				Score:    100 + int64(len(commands)-commandIndex),
+				Preview: s.buildShellPreview(ctx, interactive.Options{
+					Mode:        interactive.PreviewModeStatic,
+					Command:     cmd.Command,
+					Interpreter: commandInterpreter,
+					Directory:   cmd.WorkingDirectory,
+					Status:      "idle",
+					Text:        "$ " + cmd.Command + "\n\n" + missingMsg,
+				}, previewData),
+				Actions: []plugin.QueryResultAction{s.buildEditCommandAction(savedCommandData), s.buildDeleteConfiguredCommandAction(savedCommandData)},
+			}
+			if !global {
+				result.Group = "i18n:plugin_shell_commands"
+				result.GroupScore = 100
+			}
+			results = append(results, result)
 			continue
 		}
+
+		savedKey := savedCommandIdentityKey(cmd.Alias, commandInterpreter, savedCommandData.WorkingDirectory)
 		contextData := shellContextData{
-			Title: cmd.Alias, Command: finalCommand, Interpreter: commandInterpreter,
-			WorkingDirectory: workingDirectory, Background: cmd.Silent,
+			Title:            cmd.Alias,
+			Command:          finalCommand,
+			Interpreter:      commandInterpreter,
+			WorkingDirectory: workingDirectory,
+			Background:       cmd.Silent,
+			SavedCommandKey:  savedKey,
+			GlobalQuery:      global,
 		}
+
+		// Attach directly to an active Ghostty session (or a just-launched widget session) if present.
+		focusAlias := strings.TrimSpace(query.ContextData[QueryContextFocusSavedCommandKey])
+		isFocusedCommand := !global && query.Type != plugin.QueryTypeSelection && focusAlias != "" && strings.EqualFold(cmd.Alias, focusAlias)
+
+		activeSessionID := ""
+		activeResultID := ""
+		var activeSession *shellCommandSession
+		var activeStartTime time.Time
+		if sid, ok := s.savedCmdSessions.Load(savedKey); ok {
+			if cs, exists := s.commandSessions.Load(sid); exists {
+				candidateID := uuid.NewString()
+				running, _, _, started := cs.snapshotAndBind(shellResultBinding{
+					ctx:        detachedQueryContext(ctx, query.SessionId, query.Id),
+					resultID:   candidateID,
+					data:       contextData,
+					isGlobal:   global,
+					isSavedRow: true,
+					registered: time.Now(),
+				})
+				if running {
+					activeSessionID = sid
+					activeResultID = candidateID
+					activeSession = cs
+					activeStartTime = started
+					s.resultSessions.Store(activeResultID, sid)
+					s.ensureSessionUpdater(cs)
+				}
+			}
+		}
+		focusedSessionID := ""
+		focusedSessionStatus := ""
+		if isFocusedCommand && activeSessionID == "" {
+			if sid := strings.TrimSpace(query.ContextData[QueryContextFocusSessionKey]); sid != "" {
+				if cs, exists := s.commandSessions.Load(sid); exists {
+					_, status, _, _ := cs.snapshot()
+					focusedSessionID = sid
+					focusedSessionStatus = status
+				}
+			}
+		}
+
 		subtitle := s.buildCommandLastRunSubtitle(ctx, cmd.Alias, commandInterpreter, workingDirectory)
+		if activeSession != nil {
+			subtitle = s.formatRunningElapsedSubtitle(ctx, time.Since(activeStartTime))
+		}
 
-		// Build actions based on Silent option
+		actionCtxData := s.buildActionContextData(activeSessionID, "", finalCommand, commandInterpreter, cmd.Alias, workingDirectory)
 		var actions []plugin.QueryResultAction
-
 		if cmd.Silent {
-			// Silent mode: execute in background and hide Wox
 			actions = []plugin.QueryResultAction{
 				{
 					Id:                     "execute_background",
 					Name:                   "i18n:plugin_shell_execute_background",
 					Icon:                   icons.Get(icons.ActionOpen),
+					IsDefault:              true,
 					PreventHideAfterAction: false,
-					ContextData:            s.buildActionContextData("", "", finalCommand, commandInterpreter, cmd.Alias, workingDirectory),
+					ContextData:            actionCtxData,
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						currentData := shellContextDataFromActionContext(actionContext, contextData)
 						util.Go(ctx, "execute shell command in background", func() {
@@ -1709,15 +1822,24 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 				},
 			}
 		} else {
-			// Non-silent mode: execute in place so command-specific interpreters are preserved.
+			execName := "i18n:plugin_shell_execute"
+			execIcon := icons.Get(icons.ActionExecute)
+			if activeSession != nil {
+				execName = "i18n:plugin_shell_stop"
+				execIcon = icons.Get(icons.ActionTerminate)
+			}
 			actions = []plugin.QueryResultAction{
 				{
 					Id:                     "execute",
-					Name:                   "i18n:plugin_shell_execute",
-					Icon:                   icons.Get(icons.ActionExecute),
+					Name:                   execName,
+					Icon:                   execIcon,
+					IsDefault:              true,
 					PreventHideAfterAction: true,
-					ContextData:            s.buildActionContextData("", "", finalCommand, commandInterpreter, cmd.Alias, workingDirectory),
+					ContextData:            actionCtxData,
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+						if activeSessionID != "" && s.stopSessionByID(ctx, activeSessionID) {
+							return
+						}
 						if s.stopSessionByResultID(ctx, actionContext.ResultId) {
 							return
 						}
@@ -1733,7 +1855,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 					Icon:                   icons.Get(icons.ActionOpen),
 					PreventHideAfterAction: false,
 					Hotkey:                 util.PrimaryHotkey("enter"),
-					ContextData:            s.buildActionContextData("", "", finalCommand, commandInterpreter, cmd.Alias, workingDirectory),
+					ContextData:            actionCtxData,
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						currentData := shellContextDataFromActionContext(actionContext, contextData)
 						util.Go(ctx, "execute shell command in background", func() {
@@ -1743,31 +1865,58 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 				},
 			}
 		}
+		if interactive.Available {
+			actions = append(actions, s.buildOpenInInteractiveShellAction(contextData))
+		}
 		actions = s.appendExecuteAsAdministratorAction(actions, contextData)
 		actions = append(actions, s.buildOpenInSystemTerminalAction(contextData), s.buildEditCommandAction(savedCommandData), s.buildDeleteConfiguredCommandAction(savedCommandData), s.buildRunWithInterpreterAction(contextData, &template))
 
+		previewOpts := interactive.Options{
+			Mode:        interactive.PreviewModeStatic,
+			Command:     finalCommand,
+			Interpreter: commandInterpreter,
+			Directory:   workingDirectory,
+			Status:      "idle",
+			Text:        "$ " + finalCommand,
+		}
+		if activeSessionID != "" {
+			previewOpts.Mode = interactive.PreviewModeSession
+			previewOpts.SessionID = activeSessionID
+			previewOpts.Status = "running"
+			previewOpts.Text = ""
+		} else if focusedSessionID != "" {
+			previewOpts.Mode = interactive.PreviewModeSession
+			previewOpts.SessionID = focusedSessionID
+			previewOpts.Status = focusedSessionStatus
+			previewOpts.Text = ""
+		}
+
 		result := plugin.QueryResult{
+			Id:          activeResultID,
 			Title:       cmd.Alias,
 			SubTitle:    subtitle,
 			Icon:        shellIcon,
 			Score:       100 + int64(len(commands)-commandIndex),
-			IdentityKey: savedCommandIdentityKey(cmd.Alias, commandInterpreter, savedCommandData.WorkingDirectory),
-			Preview: plugin.WoxPreview{
-				PreviewType:    plugin.WoxPreviewTypeTerminal,
-				PreviewData:    s.buildTerminalPreviewData("", finalCommand, "idle"),
-				PreviewTags:    s.buildShellPreviewTags(ctx, contextData),
-				ScrollPosition: plugin.WoxPreviewScrollPositionBottom,
-			},
-			Actions: actions,
-			Restore: shellCommandRestore(finalCommand, workingDirectory),
+			IdentityKey: savedKey,
+			Preview:     s.buildShellPreview(ctx, previewOpts, contextData),
+			Actions:     actions,
+			Restore:     shellCommandRestore(finalCommand, commandInterpreter, workingDirectory, cmd.Alias, cmd.Alias),
+		}
+		if activeSession != nil {
+			result.Tails = s.buildHistoryTails(ctx, "running")
 		}
 		if global {
-			result.Tails = s.buildGlobalCommandTails(ctx, commandInterpreter, workingDirectory, cmd.Silent)
+			result.Tails = append(result.Tails, s.buildGlobalCommandTails(ctx, commandInterpreter, workingDirectory, cmd.Silent)...)
 		} else if query.Type != plugin.QueryTypeSelection {
-			// Only the Shell view needs a group above history. In selection queries
-			// its group score would outrank file-specific actions regardless of their scores.
-			result.Group = "i18n:plugin_shell_commands"
-			result.GroupScore = 100
+			if isFocusedCommand {
+				// Promote a widget-launched command to the top so its live Ghostty output is immediately visible.
+				result.Group = ""
+				result.GroupScore = 400
+				result.Score = 20000
+			} else {
+				result.Group = "i18n:plugin_shell_commands"
+				result.GroupScore = 100
+			}
 		}
 		results = append(results, result)
 	}
@@ -1775,260 +1924,204 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 	return results
 }
 
-// executeCommandWithUpdateResult executes a shell command and updates metadata via UpdateResult.
-// User-requested commands are independent of the offline policy for Wox-managed networking.
-func (s *ShellPlugin) executeCommandWithUpdateResult(ctx context.Context, resultId string, data shellContextData) {
-	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command with interpreter: %s", diagnosticInterpreterLabel(data.Interpreter)))
+// executeCommandWithUpdateResult executes a single command in an isolated Ghostty PTY and updates the result in place.
+func (s *ShellPlugin) executeCommandWithUpdateResult(ctx context.Context, resultId string, data shellContextData) string {
+	s.initSessionStores()
+	if s.api != nil {
+		s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Executing shell command with interpreter: %s", diagnosticInterpreterLabel(data.Interpreter)))
+	}
 	data.WorkingDirectory = s.resolveExecutionWorkingDirectory(ctx, data.WorkingDirectory, true)
 
-	session, err := s.terminalManager.CreateSession(ctx, terminal.CreateSessionParams{
-		Command:          data.Command,
-		Interpreter:      data.Interpreter,
-		WorkingDirectory: data.WorkingDirectory,
-	})
-	if err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create terminal session: %s", diagnostic.ErrorKind(err)))
-		return
-	}
+	sessionID := uuid.NewString()
+	startTime := time.Now()
+	startTs := startTime.UnixMilli()
 
-	startTs := util.GetSystemTimestamp()
 	historyID := data.HistoryID
-	if data.HistoryID != "" {
-		if resetErr := s.historyManager.ResetForReexecute(ctx, data.HistoryID, session.ID, data.Title, data.Command, data.Interpreter, data.WorkingDirectory, startTs, session.OutputPath); resetErr != nil {
-			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to reset shell history for re-execute (id=%s): %s", data.HistoryID, diagnostic.ErrorKind(resetErr)))
-			historyID = ""
+	if s.historyManager != nil {
+		if historyID != "" {
+			if resetErr := s.historyManager.ResetForReexecute(ctx, historyID, sessionID, data.Title, data.Command, data.Interpreter, data.WorkingDirectory, startTs, ""); resetErr != nil {
+				if s.api != nil {
+					s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to reset shell history for re-execute (id=%s): %s", historyID, diagnostic.ErrorKind(resetErr)))
+				}
+				historyID = ""
+			}
 		}
-	}
-	if historyID == "" {
-		historyID = uuid.NewString()
-		createErr := s.historyManager.Create(ctx, &ShellHistory{
-			ID:               historyID,
-			SessionID:        session.ID,
-			Title:            data.Title,
-			Command:          data.Command,
-			Interpreter:      data.Interpreter,
-			WorkingDirectory: data.WorkingDirectory,
-			Status:           "running",
-			StartTime:        startTs,
-			OutputSummary:    "",
-			OutputPath:       session.OutputPath,
-		})
-		if createErr != nil {
-			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create shell history: %s", diagnostic.ErrorKind(createErr)))
+		if historyID == "" {
+			historyID = uuid.NewString()
+			createErr := s.historyManager.Create(ctx, &ShellHistory{
+				ID:               historyID,
+				SessionID:        sessionID,
+				Title:            data.Title,
+				Command:          data.Command,
+				Interpreter:      data.Interpreter,
+				WorkingDirectory: data.WorkingDirectory,
+				Status:           "running",
+				StartTime:        startTs,
+			})
+			if createErr != nil && s.api != nil {
+				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create shell history: %s", diagnostic.ErrorKind(createErr)))
+			}
 		}
 	}
 
-	cmd := s.buildCommand(ctx, data.Interpreter, data.Command, data.WorkingDirectory)
-	setCommandProcessGroup(cmd)
-
-	state := &shellExecutionState{
-		sessionID: session.ID,
+	cs := &shellCommandSession{
+		id:        sessionID,
+		historyID: historyID,
+		savedKey:  data.SavedCommandKey,
+		command:   data.Command,
+		startTime: startTime,
+		status:    "running",
 		isRunning: true,
-		startTime: time.Now(),
-		cmd:       cmd,
+		stopCh:    make(chan struct{}),
 	}
-	s.executionStates.Store(session.ID, state)
-	s.resultSessions.Store(resultId, session.ID)
-	s.terminalManager.SetState(ctx, session.ID, terminal.SessionStatusRunning, 0, "")
 
-	updateUI := func() bool {
-		state.mutex.RLock()
-		isRunning := state.isRunning
-		startTime := state.startTime
-		exitCode := state.exitCode
-		state.mutex.RUnlock()
+	var initialBinding shellResultBinding
+	if resultId != "" {
+		initialBinding = shellResultBinding{
+			ctx:        detachedQueryContext(ctx, "", ""),
+			resultID:   resultId,
+			data:       data,
+			isGlobal:   data.GlobalQuery,
+			isSavedRow: data.SavedCommandKey != "",
+			delivered:  true,
+			registered: startTime,
+		}
+		cs.attachBinding(initialBinding)
+	}
 
-		var status string
-		if isRunning {
-			status = "running"
-		} else if exitCode == 0 {
-			status = "completed"
-		} else if exitCode == -1 {
+	onExit := func(exitCode int, killed bool, vtOutput string, _ string, err error) {
+		endedAt := time.Now()
+		status := "completed"
+		if killed {
 			status = "killed"
-		} else {
+			exitCode = -1
+		} else if err != nil || exitCode != 0 {
 			status = "failed"
-		}
-		title := s.buildSessionTitle(ctx, displayTitleForCommand(data), status)
-		subTitle := startTime.Format("2006-01-02 15:04:05")
-		if isRunning {
-			subTitle = s.formatRunningElapsedSubtitle(ctx, time.Since(startTime))
-		}
-
-		preview := plugin.WoxPreview{
-			PreviewType:    plugin.WoxPreviewTypeTerminal,
-			PreviewData:    s.buildTerminalPreviewData(session.ID, data.Command, status),
-			PreviewTags:    s.buildShellPreviewTags(ctx, data),
-			ScrollPosition: plugin.WoxPreviewScrollPositionBottom,
-		}
-		tails := s.buildHistoryTails(ctx, status)
-
-		updatable := plugin.UpdatableResult{
-			Id:       resultId,
-			Title:    &title,
-			SubTitle: &subTitle,
-			Preview:  &preview,
-			Tails:    &tails,
-		}
-
-		currentResult := s.api.GetUpdatableResult(ctx, resultId)
-		if currentResult != nil && currentResult.Actions != nil {
-			actions := *currentResult.Actions
-			for i := range actions {
-				if actions[i].ContextData == nil {
-					actions[i].ContextData = map[string]string{}
-				}
-				actions[i].ContextData[shellActionSessionIDKey] = session.ID
-				actions[i].ContextData[shellActionHistoryIDKey] = historyID
-				if _, isSavedCommandAction := actions[i].ContextData[shellActionCommandIndexKey]; isSavedCommandAction {
-					continue
-				}
-				actions[i].ContextData[shellActionCommandKey] = data.Command
-				actions[i].ContextData[shellActionInterpreterKey] = data.Interpreter
-				if strings.TrimSpace(data.WorkingDirectory) != "" {
-					actions[i].ContextData[shellActionWorkingDirKey] = data.WorkingDirectory
-				} else {
-					delete(actions[i].ContextData, shellActionWorkingDirKey)
-				}
-				if strings.TrimSpace(data.Title) != "" {
-					actions[i].ContextData[shellActionTitleKey] = data.Title
-				} else {
-					delete(actions[i].ContextData, shellActionTitleKey)
-				}
-			}
-			s.refreshCommandActionForms(actions, data)
-			executeIndex := 0
-			if len(actions) > 0 && actions[0].Id == terminal.ShowHistoryActionID {
-				executeIndex++
-			}
-			if executeIndex < len(actions) {
-				if isRunning {
-					actions[executeIndex].Name = i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_stop")
-					actions[executeIndex].Icon = icons.Get(icons.ActionTerminate)
-				} else {
-					actions[executeIndex].Name = i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_reexecute")
-					actions[executeIndex].Icon = icons.Get(icons.ActionUpdate)
-				}
-			}
-			updatable.Actions = &actions
-		}
-
-		return s.api.UpdateResult(ctx, updatable)
-	}
-
-	tracker := newShellHistoryTracker(s.historyManager, historyID, state, session.OutputPath)
-	tracker.start(ctx)
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		state.mutex.Lock()
-		state.errorMessage = fmt.Sprintf("Failed to create stdout pipe: %s", err.Error())
-		state.isRunning = false
-		state.isFinished = true
-		state.endTime = time.Now()
-		state.exitCode = 1
-		state.mutex.Unlock()
-		s.terminalManager.SetState(ctx, session.ID, terminal.SessionStatusFailed, 1, err.Error())
-		tracker.stop(ctx, "failed", 1)
-		_ = updateUI()
-		s.notifyCommandFinished(ctx, data, "failed", 1)
-		return
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		state.mutex.Lock()
-		state.errorMessage = fmt.Sprintf("Failed to create stderr pipe: %s", err.Error())
-		state.isRunning = false
-		state.isFinished = true
-		state.endTime = time.Now()
-		state.exitCode = 1
-		state.mutex.Unlock()
-		s.terminalManager.SetState(ctx, session.ID, terminal.SessionStatusFailed, 1, err.Error())
-		tracker.stop(ctx, "failed", 1)
-		_ = updateUI()
-		s.notifyCommandFinished(ctx, data, "failed", 1)
-		return
-	}
-
-	if err := cmd.Start(); err != nil {
-		state.mutex.Lock()
-		state.errorMessage = fmt.Sprintf("Failed to start command: %s", err.Error())
-		state.isRunning = false
-		state.isFinished = true
-		state.endTime = time.Now()
-		state.exitCode = 1
-		state.mutex.Unlock()
-		s.terminalManager.SetState(ctx, session.ID, terminal.SessionStatusFailed, 1, err.Error())
-		tracker.stop(ctx, "failed", 1)
-		_ = updateUI()
-		s.notifyCommandFinished(ctx, data, "failed", 1)
-		return
-	}
-	_ = updateUI()
-
-	stopUpdater := make(chan struct{})
-	util.Go(ctx, "shell command metadata updater", func() {
-		ticker := time.NewTicker(250 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stopUpdater:
-				return
-			case <-ticker.C:
-				if !updateUI() {
-					return
-				}
+			if exitCode == 0 {
+				exitCode = 1
 			}
 		}
+
+		bindings := cs.finish(status, exitCode, endedAt)
+
+		if data.SavedCommandKey != "" {
+			if cur, ok := s.savedCmdSessions.Load(data.SavedCommandKey); ok && cur == sessionID {
+				s.savedCmdSessions.Delete(data.SavedCommandKey)
+			}
+		}
+
+		summary := strings.ToValidUTF8(appendSummaryOutput("", vtOutput, shellOutputSummaryMaxBytes), "")
+		if s.historyManager != nil && historyID != "" {
+			saveCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := s.historyManager.CompleteCommand(saveCtx, historyID, status, exitCode, endedAt.UnixMilli(), endedAt.Sub(startTime).Milliseconds(), summary); err != nil && s.api != nil {
+				s.api.Log(saveCtx, plugin.LogLevelError, fmt.Sprintf("Failed to update shell history on exit: %s", diagnostic.ErrorKind(err)))
+			}
+		}
+		s.syncBindingsOnExit(cs, bindings)
+		s.evictOldCommandSessions()
+		s.notifyCommandFinished(ctx, data, status, exitCode)
+	}
+
+	if !interactive.Available {
+		s.executeCommandFallback(ctx, cs, data, sessionID, historyID, resultId, initialBinding, onExit)
+		return sessionID
+	}
+
+	session, err := interactive.StartCommand(context.Background(), interactive.Options{
+		Interpreter: data.Interpreter,
+		Directory:   data.WorkingDirectory,
+		Command:     prepareShellCommand(data.Interpreter, data.Command),
+	}, interactive.DefaultSize(), interactive.CommandHooks{
+		OnOutput: func(vtOutput string, _ string) {
+			if s.historyManager != nil && historyID != "" {
+				saveCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				summary := strings.ToValidUTF8(appendSummaryOutput("", vtOutput, shellOutputSummaryMaxBytes), "")
+				_ = s.historyManager.UpdateOutputSummary(saveCtx, historyID, summary, "")
+			}
+		},
+		OnExit: onExit,
 	})
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-
-	go func() {
-		defer wg.Done()
-		s.pipeOutputToSession(ctx, stdout, state)
-	}()
-	go func() {
-		defer wg.Done()
-		s.pipeOutputToSession(ctx, stderr, state)
-	}()
-
-	// Drain both pipes before Wait closes them so fast commands cannot lose their final output.
-	wg.Wait()
-	waitErr := cmd.Wait()
-	close(stopUpdater)
-
-	state.mutex.Lock()
-	state.isRunning = false
-	state.isFinished = true
-	state.endTime = time.Now()
-
-	historyStatus := "completed"
-	terminalStatus := terminal.SessionStatusCompleted
-	if state.isKilledByUser {
-		state.exitCode = -1
-		historyStatus = "killed"
-		terminalStatus = terminal.SessionStatusKilled
-	} else if waitErr != nil {
-		historyStatus = "failed"
-		terminalStatus = terminal.SessionStatusFailed
-		if exitErr, ok := waitErr.(*exec.ExitError); ok {
-			state.exitCode = exitErr.ExitCode()
-		} else {
-			state.exitCode = 1
-			state.errorMessage = waitErr.Error()
+	if err != nil {
+		if s.api != nil {
+			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to start shell PTY: %s", diagnostic.ErrorKind(err)))
 		}
-	} else {
-		state.exitCode = 0
+		staticErr, _ := interactive.NewStatic(err.Error(), "failed", interactive.DefaultSize())
+		cs.session = staticErr
+		s.commandSessions.Store(sessionID, cs)
+		if historyID != "" {
+			s.historySessions.Store(historyID, sessionID)
+		}
+		if resultId != "" {
+			s.resultSessions.Store(resultId, sessionID)
+		}
+		onExit(1, false, err.Error(), err.Error(), err)
+		return sessionID
 	}
-	exitCode := state.exitCode
-	errMsg := state.errorMessage
-	state.mutex.Unlock()
 
-	s.terminalManager.SetState(ctx, session.ID, terminalStatus, exitCode, errMsg)
-	tracker.stop(ctx, historyStatus, exitCode)
-	_ = updateUI()
-	s.notifyCommandFinished(ctx, data, historyStatus, exitCode)
+	cs.session = session
+	s.commandSessions.Store(sessionID, cs)
+	if historyID != "" {
+		s.historySessions.Store(historyID, sessionID)
+	}
+	if resultId != "" {
+		s.resultSessions.Store(resultId, sessionID)
+	}
+	if data.SavedCommandKey != "" && cs.isStillRunning() {
+		s.savedCmdSessions.Store(data.SavedCommandKey, sessionID)
+		if !cs.isStillRunning() {
+			if cur, ok := s.savedCmdSessions.Load(data.SavedCommandKey); ok && cur == sessionID {
+				s.savedCmdSessions.Delete(data.SavedCommandKey)
+			}
+		}
+	}
+	if resultId != "" {
+		_ = s.updateBoundResult(cs, initialBinding, true)
+		s.ensureSessionUpdater(cs)
+	}
+	return sessionID
+}
+
+// executeCommandFallback runs without libghostty (used by non-cgo unit test builds).
+func (s *ShellPlugin) executeCommandFallback(
+	ctx context.Context,
+	cs *shellCommandSession,
+	data shellContextData,
+	sessionID string,
+	historyID string,
+	resultID string,
+	initialBinding shellResultBinding,
+	onExit func(int, bool, string, string, error),
+) {
+	s.commandSessions.Store(sessionID, cs)
+	if historyID != "" {
+		s.historySessions.Store(historyID, sessionID)
+	}
+	if resultID != "" {
+		s.resultSessions.Store(resultID, sessionID)
+	}
+	if data.SavedCommandKey != "" {
+		s.savedCmdSessions.Store(data.SavedCommandKey, sessionID)
+	}
+	cmd := s.buildCommand(ctx, data.Interpreter, data.Command, data.WorkingDirectory)
+	out, err := cmd.CombinedOutput()
+	text := decodeShellOutputChunk(out)
+	exitCode := 0
+	status := "completed"
+	if err != nil {
+		status = "failed"
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			exitCode = exitErr.ExitCode()
+		} else {
+			exitCode = 1
+		}
+	}
+	cs.session, _ = interactive.NewStatic(text, status, interactive.DefaultSize())
+	if resultID != "" {
+		_ = s.updateBoundResult(cs, initialBinding, true)
+	}
+	onExit(exitCode, false, text, text, err)
 }
 
 func (s *ShellPlugin) executeCommandInBackground(ctx context.Context, data shellContextData) {
@@ -2039,7 +2132,6 @@ func (s *ShellPlugin) executeCommandInBackground(ctx context.Context, data shell
 	cmd := s.buildCommand(ctx, data.Interpreter, data.Command, data.WorkingDirectory)
 	setCommandProcessGroup(cmd)
 
-	// Start command in background without waiting
 	if err := cmd.Start(); err != nil {
 		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to start background command: %s", diagnostic.ErrorKind(err)))
 		s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_execute_failed"), err.Error())})
@@ -2051,23 +2143,25 @@ func (s *ShellPlugin) executeCommandInBackground(ctx context.Context, data shell
 
 	historyID := uuid.NewString()
 	startTime := time.Now()
-	historyCreated := true
-	if err := s.historyManager.Create(ctx, &ShellHistory{
-		ID:               historyID,
-		SessionID:        historyID,
-		Title:            data.Title,
-		Command:          data.Command,
-		Interpreter:      data.Interpreter,
-		WorkingDirectory: data.WorkingDirectory,
-		Background:       true,
-		Status:           "running",
-		StartTime:        startTime.UnixMilli(),
-	}); err != nil {
-		historyCreated = false
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create background shell history: %s", diagnostic.ErrorKind(err)))
+	historyCreated := false
+	if s.historyManager != nil {
+		if err := s.historyManager.Create(ctx, &ShellHistory{
+			ID:               historyID,
+			SessionID:        historyID,
+			Title:            data.Title,
+			Command:          data.Command,
+			Interpreter:      data.Interpreter,
+			WorkingDirectory: data.WorkingDirectory,
+			Background:       true,
+			Status:           "running",
+			StartTime:        startTime.UnixMilli(),
+		}); err != nil {
+			s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to create background shell history: %s", diagnostic.ErrorKind(err)))
+		} else {
+			historyCreated = true
+		}
 	}
 
-	// Optionally wait for completion in background and log result
 	util.Go(ctx, "wait for background command", func() {
 		err := cmd.Wait()
 		endTime := time.Now()
@@ -2103,9 +2197,9 @@ func (s *ShellPlugin) buildCommand(ctx context.Context, interpreter string, comm
 	case "cmd":
 		cmd = shellutil.BuildCommandContext(ctx, "cmd", nil, "/C", command)
 	case "bash":
-		cmd = shellutil.BuildCommandContext(ctx, "bash", nil, "-c", command)
+		cmd = shellutil.BuildCommandContext(ctx, "bash", nil, "-ic", command)
 	case "zsh":
-		cmd = shellutil.BuildCommandContext(ctx, "zsh", nil, "-c", command)
+		cmd = shellutil.BuildCommandContext(ctx, "zsh", nil, "-ic", command)
 	case "sh":
 		cmd = shellutil.BuildCommandContext(ctx, "sh", nil, "-c", command)
 	case "python", "python3":
@@ -2121,32 +2215,6 @@ func (s *ShellPlugin) buildCommand(ctx context.Context, interpreter string, comm
 	return cmd
 }
 
-func (s *ShellPlugin) pipeOutputToSession(ctx context.Context, reader io.Reader, state *shellExecutionState) {
-	bufReader := bufio.NewReader(reader)
-	for {
-		lineBytes, err := bufReader.ReadBytes('\n')
-		if len(lineBytes) > 0 {
-			// Bug fix: Windows console commands commonly emit bytes in the active
-			// OEM code page instead of UTF-8. Converting those bytes directly to a
-			// string left invalid UTF-8 in terminal state, and JSON serialization
-			// replaced Chinese text with U+FFFD. Decode at the shell boundary so
-			// history, the ring buffer, and live preview all store valid UTF-8.
-			line := decodeShellOutputChunk(lineBytes)
-			state.mutex.Lock()
-			state.summaryOutput = appendSummaryOutput(state.summaryOutput, line, shellOutputSummaryMaxBytes)
-			sessionID := state.sessionID
-			state.mutex.Unlock()
-			s.terminalManager.AppendChunk(ctx, sessionID, line)
-		}
-		if err != nil {
-			if err != io.EOF {
-				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to read command output: %s", diagnostic.ErrorKind(err)))
-			}
-			return
-		}
-	}
-}
-
 func appendSummaryOutput(existing string, chunk string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return existing + chunk
@@ -2159,14 +2227,24 @@ func appendSummaryOutput(existing string, chunk string, maxBytes int) string {
 }
 
 func (s *ShellPlugin) stopSessionByResultID(ctx context.Context, resultID string) bool {
+	s.initSessionStores()
 	sessionID, ok := s.resultSessions.Load(resultID)
 	if !ok {
 		return false
 	}
-	return s.stopSessionByID(ctx, sessionID.(string))
+	return s.stopSessionByID(ctx, sessionID)
 }
 
 func (s *ShellPlugin) stopSessionByHistoryID(ctx context.Context, historyID string) bool {
+	s.initSessionStores()
+	if sid, ok := s.historySessions.Load(historyID); ok {
+		if s.stopSessionByID(ctx, sid) {
+			return true
+		}
+	}
+	if s.historyManager == nil {
+		return false
+	}
 	history, err := s.historyManager.GetByID(ctx, historyID)
 	if err != nil || history == nil || history.SessionID == "" {
 		return false
@@ -2175,23 +2253,16 @@ func (s *ShellPlugin) stopSessionByHistoryID(ctx context.Context, historyID stri
 }
 
 func (s *ShellPlugin) stopSessionByID(ctx context.Context, sessionID string) bool {
-	stateVal, ok := s.executionStates.Load(sessionID)
-	if !ok {
+	s.initSessionStores()
+	cs, ok := s.commandSessions.Load(sessionID)
+	if !ok || cs.session == nil {
 		return false
 	}
-	state := stateVal.(*shellExecutionState)
-	state.mutex.Lock()
-	defer state.mutex.Unlock()
-	if !state.isRunning || state.cmd == nil || state.cmd.Process == nil {
-		return false
+	stopped := cs.session.Stop()
+	if stopped && s.api != nil {
+		s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Shell session stopped: %s", sessionID))
 	}
-	state.isKilledByUser = true
-	if err := killProcessGroup(state.cmd); err != nil {
-		s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to kill shell process group: %s", diagnostic.ErrorKind(err)))
-		return false
-	}
-	s.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Shell session stopped: %s", sessionID))
-	return true
+	return stopped
 }
 
 func (s *ShellPlugin) buildActionContextData(sessionID string, historyID string, command string, interpreter string, title string, workingDirectory string) map[string]string {
@@ -2217,7 +2288,6 @@ func (s *ShellPlugin) buildActionContextData(sessionID string, historyID string,
 	return contextData
 }
 
-// buildActionContextDataForCommand includes saved-command identity when the action mutates command settings.
 func (s *ShellPlugin) buildActionContextDataForCommand(data shellContextData) map[string]string {
 	contextData := s.buildActionContextData("", data.HistoryID, data.Command, data.Interpreter, data.Title, data.WorkingDirectory)
 	if data.IsSavedCommand {
@@ -2228,18 +2298,17 @@ func (s *ShellPlugin) buildActionContextDataForCommand(data shellContextData) ma
 }
 
 func (s *ShellPlugin) deleteSessionByActionContext(ctx context.Context, actionContext plugin.ActionContext) error {
+	s.initSessionStores()
 	historyID := actionContext.ContextData[shellActionHistoryIDKey]
 	sessionID := actionContext.ContextData[shellActionSessionIDKey]
 
 	if sessionID == "" {
 		if mappedSessionID, ok := s.resultSessions.Load(actionContext.ResultId); ok {
-			if value, valid := mappedSessionID.(string); valid {
-				sessionID = value
-			}
+			sessionID = mappedSessionID
 		}
 	}
 
-	if historyID == "" && sessionID != "" {
+	if historyID == "" && sessionID != "" && s.historyManager != nil {
 		history, err := s.historyManager.GetBySessionID(ctx, sessionID)
 		if err == nil && history != nil {
 			historyID = history.ID
@@ -2254,9 +2323,10 @@ func (s *ShellPlugin) deleteSessionByActionContext(ctx context.Context, actionCo
 }
 
 func (s *ShellPlugin) deleteSessionResources(ctx context.Context, historyID string, sessionID string, resultID string) error {
+	s.initSessionStores()
 	var history *ShellHistory
 
-	if historyID != "" {
+	if historyID != "" && s.historyManager != nil {
 		record, err := s.historyManager.GetByID(ctx, historyID)
 		if err != nil {
 			s.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Failed to load shell history by id before delete(id=%s): %s", historyID, diagnostic.ErrorKind(err)))
@@ -2265,7 +2335,7 @@ func (s *ShellPlugin) deleteSessionResources(ctx context.Context, historyID stri
 		}
 	}
 
-	if history == nil && sessionID != "" {
+	if history == nil && sessionID != "" && s.historyManager != nil {
 		record, err := s.historyManager.GetBySessionID(ctx, sessionID)
 		if err == nil {
 			history = record
@@ -2284,28 +2354,38 @@ func (s *ShellPlugin) deleteSessionResources(ctx context.Context, historyID stri
 	}
 
 	if sessionID != "" {
-		s.stopSessionByID(ctx, sessionID)
-	}
-
-	if sessionID != "" {
-		if err := s.terminalManager.DeleteSession(sessionID); err != nil {
-			return err
+		if cs, ok := s.commandSessions.Load(sessionID); ok {
+			cs.stopBindings()
+			s.commandSessions.Delete(sessionID)
+			if cs.savedKey != "" {
+				if cur, exists := s.savedCmdSessions.Load(cs.savedKey); exists && cur == sessionID {
+					s.savedCmdSessions.Delete(cs.savedKey)
+				}
+			}
+			if cs.session != nil {
+				cs.session.Close()
+			}
 		}
-		s.executionStates.Delete(sessionID)
-		s.resultSessions.Range(func(key any, value any) bool {
-			existingSessionID, ok := value.(string)
-			if ok && existingSessionID == sessionID {
-				s.resultSessions.Delete(key)
+		var resultKeys []string
+		s.resultSessions.Range(func(key string, value string) bool {
+			if value == sessionID {
+				resultKeys = append(resultKeys, key)
 			}
 			return true
 		})
+		for _, key := range resultKeys {
+			s.resultSessions.Delete(key)
+		}
 	}
 
 	if historyID != "" {
-		if err := s.historyManager.Delete(ctx, historyID); err != nil {
-			return err
+		s.historySessions.Delete(historyID)
+		if s.historyManager != nil {
+			if err := s.historyManager.Delete(ctx, historyID); err != nil {
+				return err
+			}
 		}
-	} else if sessionID != "" {
+	} else if sessionID != "" && s.historyManager != nil {
 		if err := s.historyManager.DeleteBySessionID(ctx, sessionID); err != nil {
 			return err
 		}
@@ -2324,11 +2404,6 @@ func (s *ShellPlugin) deleteSessionResources(ctx context.Context, historyID stri
 	return nil
 }
 
-func (s *ShellPlugin) buildTerminalPreviewData(sessionID string, command string, status string) string {
-	payload, _ := json.Marshal(terminal.PreviewData{SessionID: sessionID, Command: command, Status: status})
-	return string(payload)
-}
-
 func (s *ShellPlugin) statusText(ctx context.Context, status string) string {
 	switch status {
 	case "completed":
@@ -2342,12 +2417,10 @@ func (s *ShellPlugin) statusText(ctx context.Context, status string) string {
 	}
 }
 
-// formatRunningElapsedSubtitle renders the live subtitle for commands that are still running.
 func (s *ShellPlugin) formatRunningElapsedSubtitle(ctx context.Context, elapsed time.Duration) string {
 	return fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_running_elapsed"), s.formatElapsedDurationForSubtitle(ctx, elapsed))
 }
 
-// formatElapsedDurationForSubtitle rounds elapsed runtime into a stable user-facing unit.
 func (s *ShellPlugin) formatElapsedDurationForSubtitle(ctx context.Context, elapsed time.Duration) string {
 	if elapsed < 0 {
 		elapsed = 0
@@ -2374,7 +2447,6 @@ func (s *ShellPlugin) formatElapsedDurationForSubtitle(ctx context.Context, elap
 	return s.formatElapsedDurationUnit(ctx, "day", hours/24)
 }
 
-// formatElapsedDurationUnit applies singular/plural translation keys for elapsed runtime.
 func (s *ShellPlugin) formatElapsedDurationUnit(ctx context.Context, unit string, value int64) string {
 	key := fmt.Sprintf("plugin_shell_elapsed_%s", unit)
 	if value != 1 {
@@ -2383,8 +2455,10 @@ func (s *ShellPlugin) formatElapsedDurationUnit(ctx context.Context, unit string
 	return fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, key), value)
 }
 
-// notifyCommandFinished reports foreground and background shell command completion.
 func (s *ShellPlugin) notifyCommandFinished(ctx context.Context, data shellContextData, status string, exitCode int) {
+	if s.api == nil {
+		return
+	}
 	title := displayTitleForCommand(data)
 	switch status {
 	case "completed":
@@ -2400,48 +2474,57 @@ func (s *ShellPlugin) buildSessionTitle(ctx context.Context, command string, sta
 	return command
 }
 
-func shellCommandRestore(command string, workingDirectory string) *plugin.QueryResultRestore {
+func shellCommandRestore(command string, interpreter string, workingDirectory string, title string, savedAlias string) *plugin.QueryResultRestore {
 	data := common.ContextData{shellActionCommandKey: strings.TrimSpace(command)}
+	if interp := strings.TrimSpace(interpreter); interp != "" {
+		data[shellActionInterpreterKey] = interp
+	}
 	if cwd := strings.TrimSpace(workingDirectory); cwd != "" {
 		data[shellActionWorkingDirKey] = cwd
+	}
+	if t := strings.TrimSpace(title); t != "" {
+		data[shellActionTitleKey] = t
+	}
+	if alias := strings.TrimSpace(savedAlias); alias != "" {
+		data[shellRestoreSavedAliasKey] = alias
 	}
 	return &plugin.QueryResultRestore{Data: data}
 }
 
-// RestoreQueryResult rebuilds an executable shell command from the stored restore data.
+// RestoreQueryResult rebuilds a saved command or executable shell command with its original interpreter and directory.
 func (s *ShellPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	s.initSessionStores()
+	defaultInterpreter := ""
+	if s.api != nil {
+		defaultInterpreter = s.api.GetSetting(ctx, shellInterpreterSettingKey)
+	}
+	if defaultInterpreter == "" {
+		defaultInterpreter = getDefaultInterpreter()
+	}
+
+	if alias := strings.TrimSpace(request.Data[shellRestoreSavedAliasKey]); alias != "" {
+		results := s.queryCommands(ctx, plugin.Query{
+			Type:           plugin.QueryTypeInput,
+			TriggerKeyword: "*",
+			Search:         alias,
+			RawQuery:       alias,
+		}, defaultInterpreter)
+		for i := range results {
+			if strings.EqualFold(results[i].Title, alias) {
+				return &results[i], nil
+			}
+		}
+	}
+
 	command := strings.TrimSpace(request.Data[shellActionCommandKey])
 	if command == "" {
 		return nil, fmt.Errorf("empty shell command in restore data")
 	}
-	query := plugin.Query{
-		Type:           plugin.QueryTypeInput,
-		TriggerKeyword: ">",
-		Search:         command,
-		RawQuery:       "> " + command,
-		ContextData:    common.ContextData{},
+	interpreter := effectiveInterpreter(request.Data[shellActionInterpreterKey], defaultInterpreter)
+	workingDirectory := s.effectiveWorkingDirectory(ctx, request.Data[shellActionWorkingDirKey])
+	result := s.buildDirectExecuteResult(ctx, command, interpreter, workingDirectory, ">")
+	if title := strings.TrimSpace(request.Data[shellActionTitleKey]); title != "" {
+		result.Title = title
 	}
-	if cwd := strings.TrimSpace(request.Data[shellActionWorkingDirKey]); cwd != "" {
-		query.ContextData[QueryContextWorkingDirectoryKey] = cwd
-	}
-	response := s.Query(ctx, query)
-	if len(response.Results) == 0 {
-		return nil, fmt.Errorf("no result for shell command: %s", command)
-	}
-	return &response.Results[0], nil
-}
-
-// formatDuration formats duration in milliseconds to human-readable string
-func (s *ShellPlugin) formatDuration(durationMs int64) string {
-	duration := time.Duration(durationMs) * time.Millisecond
-
-	if duration < time.Second {
-		return fmt.Sprintf("%dms", durationMs)
-	} else if duration < time.Minute {
-		return fmt.Sprintf("%.1fs", duration.Seconds())
-	} else if duration < time.Hour {
-		return fmt.Sprintf("%.1fm", duration.Minutes())
-	} else {
-		return fmt.Sprintf("%.1fh", duration.Hours())
-	}
+	return &result, nil
 }

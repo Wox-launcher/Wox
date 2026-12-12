@@ -10,7 +10,6 @@ import (
 	"wox/common/widget"
 	"wox/plugin"
 	"wox/plugin/system/shell/interactive"
-	"wox/plugin/system/shell/terminal"
 	"wox/setting"
 	"wox/ui/contract"
 	"wox/ui/widgetview"
@@ -25,19 +24,19 @@ import (
 // CoreServices implements the typed services consumed by the embedded UI.
 type CoreServices struct{}
 
-// StartInteractiveShell starts the native preview only in a Shell-owned launcher context.
-func (s *CoreServices) StartInteractiveShell(ctx context.Context, sessionID string, options interactive.Options, size interactive.Size) (*interactive.Session, error) {
+// OpenShellPreview resolves a Shell preview request to either a Core-owned Ghostty session or a read-only replay.
+func (s *CoreServices) OpenShellPreview(ctx context.Context, sessionID string, options interactive.Options, size interactive.Size) (*interactive.Session, bool, error) {
 	manager := plugin.GetPluginManager()
-	if !manager.OwnsPluginQueryContext(sessionID, common.ShellPluginID) {
-		return nil, errors.New("interactive shell context is no longer available")
+	if options.Mode == interactive.PreviewModeInteractive && !manager.OwnsPluginQueryContext(sessionID, common.ShellPluginID) {
+		return nil, false, errors.New("interactive shell context is no longer available")
 	}
 	owner, ok := manager.GetSystemPlugin(common.ShellPluginID).(interface {
-		StartInteractiveShell(context.Context, interactive.Options, interactive.Size) (*interactive.Session, error)
+		OpenShellPreview(context.Context, interactive.Options, interactive.Size) (*interactive.Session, bool, error)
 	})
 	if !ok {
-		return nil, errors.New("interactive shell plugin is unavailable")
+		return nil, false, errors.New("shell plugin is unavailable")
 	}
-	return owner.StartInteractiveShell(ctx, options, size)
+	return owner.OpenShellPreview(ctx, options, size)
 }
 
 var _ contract.Services = (*CoreServices)(nil)
@@ -331,23 +330,6 @@ func (s *CoreServices) ExecuteToolbarMessageAction(ctx context.Context, sessionI
 		return errors.New("toolbar message and action ids are required")
 	}
 	return plugin.GetPluginManager().ExecuteToolbarMsgAction(uiServiceContext(ctx, sessionID), sessionID, toolbarMessageID, actionID)
-}
-
-// SubscribeTerminal starts or rewinds the output stream for one launcher session.
-func (s *CoreServices) SubscribeTerminal(ctx context.Context, uiSessionID string, terminalSessionID string, cursor int64) (terminal.SessionState, error) {
-	if uiSessionID == "" || terminalSessionID == "" {
-		return terminal.SessionState{}, errors.New("UI and terminal session ids are required")
-	}
-	return terminal.GetSessionManager().Subscribe(uiServiceContext(ctx, uiSessionID), uiSessionID, terminalSessionID, cursor)
-}
-
-// UnsubscribeTerminal releases one launcher session from terminal output updates.
-func (s *CoreServices) UnsubscribeTerminal(_ context.Context, uiSessionID string, terminalSessionID string) error {
-	if uiSessionID == "" || terminalSessionID == "" {
-		return errors.New("UI and terminal session ids are required")
-	}
-	terminal.GetSessionManager().Unsubscribe(uiSessionID, terminalSessionID)
-	return nil
 }
 
 func uiServiceContext(ctx context.Context, sessionID string) context.Context {

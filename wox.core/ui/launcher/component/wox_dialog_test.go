@@ -25,6 +25,11 @@ func TestWoxDialogBackdropDoesNotDismiss(t *testing.T) {
 	if cancelled != 0 {
 		t.Fatal("clicking the dialog surface dismissed through the backdrop")
 	}
+	for _, modifiers := range []woxui.KeyModifiers{woxui.KeyModifierControl, woxui.KeyModifierMeta} {
+		if host.Key(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true, Modifiers: modifiers}) || cancelled != 0 {
+			t.Fatalf("Escape with modifiers %v dismissed dialog: cancelled = %d", modifiers, cancelled)
+		}
+	}
 	if !host.Key(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true}) || cancelled != 1 {
 		t.Fatalf("Escape cancelled = %d, want 1", cancelled)
 	}

@@ -41,7 +41,7 @@ func TestGhosttyFrameAndKeyEncoding(t *testing.T) {
 	}
 }
 
-// TestGhosttyCommandOutput checks that capture starts after the echoed command and survives scrolling.
+// TestGhosttyCommandOutput checks that VT capture preserves ANSI styling and survives scrolling.
 func TestGhosttyCommandOutput(t *testing.T) {
 	model, err := newEmulator(testSize)
 	if err != nil {
@@ -52,8 +52,103 @@ func TestGhosttyCommandOutput(t *testing.T) {
 	model.beginCommand()
 	model.write([]byte("\x1b[32mfirst output\x1b[0m\r\n" + strings.Repeat("middle\r\n", testSize.Rows) + "last output"))
 	output := model.commandOutput()
-	if !strings.HasPrefix(output, "first output\n") || !strings.HasSuffix(output, "last output") {
-		t.Fatalf("command output = %q", output)
+	if !strings.Contains(output, "first output") || !strings.Contains(output, "last output") || !strings.Contains(output, "\x1b[") {
+		t.Fatalf("VT command output = %q", output)
+	}
+
+	// Replaying the captured VT into a static session preserves color and alignment.
+	replay, err := NewStatic(output, "completed", testSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replay.Close()
+	frame := replay.Frame()
+	if frame == nil || !strings.Contains(frame.FullText, "first output") || !strings.Contains(frame.FullText, "last output") {
+		t.Fatalf("replay frame text = %+v", frame)
+	}
+}
+
+// TestGhosttySearch verifies native Ghostty search, case sensitivity, and match navigation.
+func TestGhosttySearch(t *testing.T) {
+	replay, err := NewStatic("Alpha\nbeta\nalpha\nALPHA", "completed", testSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replay.Close()
+
+	replay.Search("alpha", false)
+	frame := replay.Frame()
+	if frame.SearchTotal != 3 || frame.SearchIndex != 0 {
+		t.Fatalf("case-insensitive search = total %d index %d", frame.SearchTotal, frame.SearchIndex)
+	}
+	replay.MoveSearch(1)
+	if frame := replay.Frame(); frame.SearchIndex != 1 {
+		t.Fatalf("next match index = %d, want 1", frame.SearchIndex)
+	}
+	replay.MoveSearch(-1)
+	if frame := replay.Frame(); frame.SearchIndex != 0 {
+		t.Fatalf("prev match index = %d, want 0", frame.SearchIndex)
+	}
+
+	replay.Search("alpha", true)
+	if frame := replay.Frame(); frame.SearchTotal != 1 || frame.SearchIndex != 0 {
+		t.Fatalf("case-sensitive search = total %d index %d, want 1/0", frame.SearchTotal, frame.SearchIndex)
+	}
+
+	replay.Search("", false)
+	if frame := replay.Frame(); frame.SearchTotal != 0 || frame.SearchIndex != -1 {
+		t.Fatalf("cleared search = total %d index %d", frame.SearchTotal, frame.SearchIndex)
+	}
+}
+
+// TestSingleCommandPTY verifies isolated single-command execution, exit code, and post-exit search.
+func TestSingleCommandPTY(t *testing.T) {
+	interpreter := "sh"
+	command := "printf 'woxfind\\nwoxfind\\n'"
+	if runtime.GOOS == "windows" {
+		interpreter = "cmd"
+		command = "echo woxfind & echo woxfind"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	exited := make(chan struct{})
+	var gotCode int
+	var gotPlain string
+	session, err := StartCommand(ctx, Options{Interpreter: interpreter, Directory: t.TempDir(), Command: command}, testSize, CommandHooks{
+		OnExit: func(exitCode int, _ bool, _ string, plainOutput string, _ error) {
+			gotCode = exitCode
+			gotPlain = plainOutput
+			close(exited)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	select {
+	case <-exited:
+	case <-ctx.Done():
+		t.Fatal("single command did not exit")
+	}
+	if gotCode != 0 || strings.Count(gotPlain, "woxfind") != 2 {
+		t.Fatalf("exitCode=%d plain=%q", gotCode, gotPlain)
+	}
+
+	// Post-exit search must continue working while the session remains open.
+	sub, unsub := session.Subscribe()
+	defer unsub()
+	session.Search("woxfind", false)
+	for {
+		if frame := session.Frame(); frame != nil && frame.SearchTotal == 2 {
+			break
+		}
+		select {
+		case <-sub:
+		case <-ctx.Done():
+			t.Fatalf("post-exit search did not update: %+v", session.Frame())
+		}
 	}
 }
 
@@ -67,37 +162,27 @@ func TestInteractivePTY(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	session, err := Start(ctx, Options{Interpreter: interpreter, Directory: t.TempDir()}, testSize, nil)
+	session, err := StartInteractive(ctx, Options{Interpreter: interpreter, Directory: t.TempDir()}, testSize, InteractiveHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	sub, unsub := session.Subscribe()
+	defer unsub()
 	if !session.Text(command) || !session.Key(Key{Name: "enter"}) {
 		t.Fatal("shell did not accept input")
 	}
-	var screen string
 	for {
+		if frame := session.Frame(); frame != nil && frame.Exited {
+			if frame.Err != nil || !strings.Contains(frame.FullText, "WOX_SHELL_READY") {
+				t.Fatalf("shell output = %q, exit error = %v", frame.FullText, frame.Err)
+			}
+			return
+		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("shell did not exit: %q", screen)
-		case _, ok := <-session.Changes():
-			frame := session.Frame()
-			if frame != nil {
-				var builder strings.Builder
-				for _, cell := range frame.Cells {
-					builder.WriteString(cell.Text)
-				}
-				screen = builder.String()
-				if frame.Exited {
-					if frame.Err != nil || !strings.Contains(screen, "WOX_SHELL_READY") {
-						t.Fatalf("shell output = %q, exit error = %v", screen, frame.Err)
-					}
-					return
-				}
-			}
-			if !ok {
-				t.Fatalf("session closed without an exit frame: %q", screen)
-			}
+			t.Fatalf("shell did not exit: %+v", session.Frame())
+		case <-sub:
 		}
 	}
 }
@@ -110,21 +195,20 @@ func TestInteractivePTYResizeAndClose(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	session, err := Start(ctx, Options{Interpreter: interpreter, Directory: t.TempDir()}, testSize, nil)
+	session, err := StartInteractive(ctx, Options{Interpreter: interpreter, Directory: t.TempDir()}, testSize, InteractiveHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	sub, unsub := session.Subscribe()
+	defer unsub()
 	size := Size{Columns: 51, Rows: 20, CellWidthPixels: 13, CellHeightPixels: 24}
 	session.Resize(size)
 	for session.Frame() == nil || session.Frame().Size != size {
 		select {
 		case <-ctx.Done():
 			t.Fatal("shell resize timed out")
-		case _, ok := <-session.Changes():
-			if !ok {
-				t.Fatalf("shell exited before resize: %+v", session.Frame())
-			}
+		case <-sub:
 		}
 	}
 	session.Close()

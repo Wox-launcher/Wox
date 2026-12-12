@@ -2,13 +2,12 @@ if [[ -r ~/.bashrc ]]; then
     builtin source ~/.bashrc
 fi
 
-if [[ -n ${WOX_SHELL_SCROLLBACK-} ]]; then
-    command cat -- "$WOX_SHELL_SCROLLBACK"
-fi
-unset WOX_SHELL_SCROLLBACK
-
 __wox_history_entry() {
     HISTTIMEFORMAT= builtin history 1
+}
+
+__wox_report_cwd() {
+    builtin printf '\033]633;Wox;@WOX_TOKEN@;cwd;%s\007' "${PWD//[[:cntrl:]]/ }" >/dev/tty
 }
 
 __wox_command_started() {
@@ -18,12 +17,14 @@ __wox_command_started() {
     entry=${entry#"${entry%%[![:space:]]*}"}
     number=${entry%%[[:space:]]*}
     title=${entry#"$number"}
+    __wox_report_cwd
     builtin printf '\033]633;Wox;@WOX_TOKEN@;start;%s\007' "${title//[[:cntrl:]]/ }" >/dev/tty
 }
 
 __wox_command_finished() {
     local status=$?
     builtin printf '\033]633;Wox;@WOX_TOKEN@;end;%s\007' "$status"
+    __wox_report_cwd
     return "$status"
 }
 

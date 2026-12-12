@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"io"
 	"os"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"wox/util"
 )
 
 const (
@@ -17,13 +20,16 @@ const (
 	MaxPaste   = 64 * 1024
 )
 
+// Options is serialized into WoxPreviewTypeShell PreviewData and used to open or start a Ghostty viewport.
 type Options struct {
-	Interpreter string
-	Directory   string
-	HistoryID   string `json:",omitempty"`
-	Scrollback  string `json:"-"`
-
-	scrollbackFile string
+	Mode        PreviewMode `json:"mode,omitempty"`
+	SessionID   string      `json:"session_id,omitempty"`
+	HistoryID   string      `json:"history_id,omitempty"`
+	Interpreter string      `json:"interpreter,omitempty"`
+	Directory   string      `json:"directory,omitempty"`
+	Command     string      `json:"command,omitempty"`
+	Status      string      `json:"status,omitempty"`
+	Text        string      `json:"text,omitempty"`
 }
 
 type Size struct {
@@ -37,6 +43,7 @@ type Cell struct {
 	Wide, Continuation     bool
 	Bold, Italic, Inverse  bool
 	Underline              bool
+	SearchMatch            uint8 // 0 = none, 1 = match, 2 = active selected match
 }
 
 // Frame is an immutable, row-major snapshot. It remains readable after the process exits.
@@ -47,8 +54,13 @@ type Frame struct {
 	CursorVisible           bool
 	PasteBlocked            bool
 	Exited                  bool
+	ReadOnly                bool
+	Status                  string
+	ExitCode                int
 	Err                     error
-	History                 HistoryEntry
+	FullText                string
+	SearchTotal             int
+	SearchIndex             int
 }
 
 type Key struct {
@@ -58,17 +70,22 @@ type Key struct {
 }
 
 type input struct {
-	text   string
-	key    Key
-	paste  bool
-	scroll int
+	text         string
+	key          Key
+	paste        bool
+	scroll       int
+	search       bool
+	searchNeedle string
+	searchCase   bool
+	searchDelta  int
+	searchMove   bool
 }
 
 type transport struct {
 	output *os.File
 	input  io.WriteCloser
 	resize func(Size) error
-	wait   func() error
+	wait   func() (int, error)
 	stop   func(canceled bool)
 }
 
@@ -83,84 +100,290 @@ type emulator interface {
 	snapshot(Size) Frame
 	beginCommand()
 	commandOutput() string
+	screenText(vtFormat bool) string
+	search(needle string, caseSensitive bool)
+	moveSearch(delta int)
 }
 
-// Session owns one PTY and emulator. The UI exchanges immutable frames and ordered input.
+// Session owns one Ghostty emulator and optional PTY. It supports live interactive shells,
+// isolated single-command runs, and lightweight read-only replay viewports.
 type Session struct {
-	cancel  context.CancelFunc
-	ctx     context.Context
+	mode        PreviewMode
+	interpreter string
+	directory   atomic.Value // string
+	hasRan      atomic.Bool
+
+	cancel   context.CancelFunc
+	ctx      context.Context
+	stopProc func()
+	killed   atomic.Bool
+	exited   atomic.Bool
+
 	input   chan input
 	sizes   atomic.Pointer[Size]
 	resized chan struct{}
 	frame   atomic.Pointer[Frame]
-	changes chan struct{}
 	done    chan struct{}
+
+	// staticModel is used by read-only replay sessions that do not own a PTY goroutine.
+	staticMu     sync.Mutex
+	staticModel  emulator
+	staticSize   Size
+	staticStatus string
+	staticClosed bool
+
+	listenerSeq atomic.Uint64
+	listeners   *util.HashMap[uint64, chan struct{}]
 }
 
-// Start creates a fresh shell after the first viewport size is known.
-func Start(ctx context.Context, options Options, size Size, save func(HistoryEntry, string, int, string) bool) (*Session, error) {
+// StartInteractive starts a persistent interactive shell PTY with per-command OSC 633 tracking.
+func StartInteractive(ctx context.Context, options Options, size Size, hooks InteractiveHooks) (*Session, error) {
+	options.Command = ""
+	return startPTY(ctx, PreviewModeInteractive, options, size, hooks, CommandHooks{})
+}
+
+// StartCommand starts a single command inside its own PTY so ANSI output and interactive stdin work natively.
+func StartCommand(ctx context.Context, options Options, size Size, hooks CommandHooks) (*Session, error) {
+	if strings.TrimSpace(options.Command) == "" {
+		return nil, errors.New("shell command is required")
+	}
+	return startPTY(ctx, PreviewModeSession, options, size, InteractiveHooks{}, hooks)
+}
+
+func startPTY(ctx context.Context, mode PreviewMode, options Options, size Size, interactiveHooks InteractiveHooks, commandHooks CommandHooks) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if !size.valid() {
-		return nil, errors.New("invalid shell viewport size")
+		size = DefaultSize()
 	}
 	model, err := newEmulator(size)
 	if err != nil {
-		return nil, err
-	}
-	options.scrollbackFile, err = stageScrollback(options.Scrollback)
-	if err != nil {
-		model.close()
 		return nil, err
 	}
 	token := rand.Text()
 	pty, err := openPTY(options, size, token)
 	if err != nil {
 		model.close()
-		if options.scrollbackFile != "" {
-			_ = os.Remove(options.scrollbackFile)
-		}
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &Session{ctx: ctx, cancel: cancel, input: make(chan input, 64), resized: make(chan struct{}, 1), changes: make(chan struct{}, 1), done: make(chan struct{})}
-	commands := commandTracker{prefix: "\x1b]633;Wox;" + token + ";"}
-	commands.history.ID = options.HistoryID
-	commands.history.Saved = options.HistoryID != ""
-	if commands.history.ID == "" {
-		commands.history.ID = HistoryIDPrefix + rand.Text()
+	procCtx, procCancel := context.WithCancel(ctx)
+	s := &Session{
+		mode:        mode,
+		interpreter: options.Interpreter,
+		cancel:      cancel,
+		ctx:         ctx,
+		stopProc:    procCancel,
+		input:       make(chan input, 64),
+		resized:     make(chan struct{}, 1),
+		done:        make(chan struct{}),
+		listeners:   util.NewHashMap[uint64, chan struct{}](),
 	}
-	if save != nil {
-		commands.onStart = model.beginCommand
-		commands.onFinish = func(entry HistoryEntry, command string, exitCode int) bool {
-			return save(entry, command, exitCode, model.commandOutput())
+	s.directory.Store(options.Directory)
+
+	var commands commandTracker
+	if mode == PreviewModeInteractive {
+		commands = commandTracker{
+			prefix:     "\x1b]633;Wox;" + token + ";",
+			cwd:        options.Directory,
+			onBegin:    model.beginCommand,
+			readOutput: model.commandOutput,
+			hooks: InteractiveHooks{
+				OnDirectory: func(dir string) {
+					s.directory.Store(dir)
+					if interactiveHooks.OnDirectory != nil {
+						interactiveHooks.OnDirectory(dir)
+					}
+				},
+				OnCommandStart: func(record CommandRecord) {
+					s.hasRan.Store(true)
+					if interactiveHooks.OnCommandStart != nil {
+						interactiveHooks.OnCommandStart(record)
+					}
+				},
+				OnCommandFinish: interactiveHooks.OnCommandFinish,
+			},
 		}
 	}
-	go func() {
-		if options.scrollbackFile != "" {
-			defer os.Remove(options.scrollbackFile)
-		}
-		s.run(pty, model, size, commands, options.HistoryID == "")
-	}()
+
+	go s.run(procCtx, pty, model, size, commands, commandHooks)
 	return s, nil
 }
 
-func (s *Session) Close()                   { s.cancel() }
+// NewStatic creates a read-only Ghostty replay session for history or idle command previews without spawning a process.
+func NewStatic(text string, status string, size Size) (*Session, error) {
+	if !size.valid() {
+		size = DefaultSize()
+	}
+	model, err := newStaticEmulator(size)
+	if err != nil {
+		return nil, err
+	}
+	if text != "" {
+		model.write([]byte(normalizeReplayNewlines(text)))
+	}
+	s := &Session{
+		mode:         PreviewModeStatic,
+		staticModel:  model,
+		staticSize:   size,
+		staticStatus: status,
+		done:         make(chan struct{}),
+		listeners:    util.NewHashMap[uint64, chan struct{}](),
+	}
+	s.exited.Store(true)
+	frame := model.snapshot(size)
+	frame.Exited = true
+	frame.ReadOnly = true
+	frame.Status = status
+	s.frame.Store(&frame)
+	return s, nil
+}
+
+// DefaultSize returns a sensible fallback grid when the UI has not measured the viewport yet.
+func DefaultSize() Size {
+	return Size{Columns: 80, Rows: 24, CellWidthPixels: 8, CellHeightPixels: 18}
+}
+
+func (s *Session) Mode() PreviewMode        { return s.mode }
+func (s *Session) Interpreter() string      { return s.interpreter }
+func (s *Session) HasExecutedCommand() bool { return s.hasRan.Load() }
+func (s *Session) Exited() bool             { return s.exited.Load() }
 func (s *Session) Frame() *Frame            { return s.frame.Load() }
-func (s *Session) Changes() <-chan struct{} { return s.changes }
 func (s *Session) Done() <-chan struct{}    { return s.done }
 
-func (s *Session) Text(text string) bool { return s.send(input{text: text}) }
-func (s *Session) Key(key Key) bool      { return s.send(input{key: key}) }
+func (s *Session) Directory() string {
+	dir, _ := s.directory.Load().(string)
+	return dir
+}
+
+// Subscribe registers a non-blocking update notification channel for one UI viewer.
+func (s *Session) Subscribe() (<-chan struct{}, func()) {
+	id := s.listenerSeq.Add(1)
+	ch := make(chan struct{}, 1)
+	s.listeners.Store(id, ch)
+	return ch, func() {
+		s.listeners.Delete(id)
+	}
+}
+
+func (s *Session) notifyListeners() {
+	s.listeners.Range(func(_ uint64, ch chan struct{}) bool {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+		return true
+	})
+}
+
+// Stop kills a running PTY process while keeping the session and its final frame readable.
+func (s *Session) Stop() bool {
+	if s.staticModel != nil || s.exited.Load() || s.stopProc == nil {
+		return false
+	}
+	s.killed.Store(true)
+	s.stopProc()
+	return true
+}
+
+// Close tears down the session, stops any running process, and releases emulator resources.
+func (s *Session) Close() {
+	if s.staticModel != nil {
+		s.staticMu.Lock()
+		if !s.staticClosed {
+			s.staticClosed = true
+			s.staticModel.close()
+			close(s.done)
+		}
+		s.staticMu.Unlock()
+		return
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
+}
+
+func (s *Session) Text(text string) bool {
+	if s.staticModel != nil || s.exited.Load() {
+		return false
+	}
+	return s.send(input{text: text})
+}
+
+func (s *Session) Key(key Key) bool {
+	if s.staticModel != nil || s.exited.Load() {
+		return false
+	}
+	return s.send(input{key: key})
+}
+
 func (s *Session) Paste(text string) bool {
+	if s.staticModel != nil || s.exited.Load() {
+		return false
+	}
 	return len(text) <= MaxPaste && s.send(input{text: text, paste: true})
 }
-func (s *Session) Scroll(rows int) bool { return s.send(input{scroll: rows}) }
+
+func (s *Session) Scroll(rows int) bool {
+	if s.staticModel != nil {
+		s.staticMu.Lock()
+		defer s.staticMu.Unlock()
+		if s.staticClosed {
+			return false
+		}
+		s.staticModel.scroll(rows)
+		s.publishStaticLocked()
+		return true
+	}
+	return s.send(input{scroll: rows})
+}
+
+// Search updates the Ghostty search needle and scrolls to the first match.
+func (s *Session) Search(needle string, caseSensitive bool) {
+	if s.staticModel != nil {
+		s.staticMu.Lock()
+		defer s.staticMu.Unlock()
+		if s.staticClosed {
+			return
+		}
+		s.staticModel.search(needle, caseSensitive)
+		s.publishStaticLocked()
+		return
+	}
+	_ = s.send(input{search: true, searchNeedle: needle, searchCase: caseSensitive})
+}
+
+// MoveSearch steps to the next (+1) or previous (-1) search match.
+func (s *Session) MoveSearch(delta int) {
+	if s.staticModel != nil {
+		s.staticMu.Lock()
+		defer s.staticMu.Unlock()
+		if s.staticClosed {
+			return
+		}
+		s.staticModel.moveSearch(delta)
+		s.publishStaticLocked()
+		return
+	}
+	_ = s.send(input{searchMove: true, searchDelta: delta})
+}
 
 // Resize replaces the pending size, keeping native layout changes off the UI event loop.
 func (s *Session) Resize(size Size) {
 	if !size.valid() {
+		return
+	}
+	if s.staticModel != nil {
+		s.staticMu.Lock()
+		defer s.staticMu.Unlock()
+		if s.staticClosed || s.staticSize == size {
+			return
+		}
+		if err := s.staticModel.resize(size); err == nil {
+			s.staticSize = size
+			s.publishStaticLocked()
+		}
 		return
 	}
 	s.sizes.Store(&size)
@@ -168,6 +391,15 @@ func (s *Session) Resize(size Size) {
 	case s.resized <- struct{}{}:
 	default:
 	}
+}
+
+func (s *Session) publishStaticLocked() {
+	frame := s.staticModel.snapshot(s.staticSize)
+	frame.Exited = true
+	frame.ReadOnly = true
+	frame.Status = s.staticStatus
+	s.frame.Store(&frame)
+	s.notifyListeners()
 }
 
 func (size Size) valid() bool {
@@ -192,20 +424,21 @@ func (s *Session) send(value input) bool {
 
 func (s *Session) publish(frame Frame) {
 	s.frame.Store(&frame)
-	select {
-	case s.changes <- struct{}{}:
-	default:
-	}
+	s.notifyListeners()
 }
 
-// run serializes libghostty calls. PTY reads and writes progress independently so a full pipe
-// cannot deadlock a child waiting for its input or a ConPTY waiting to flush its final frame.
-func (s *Session) run(pty transport, model emulator, size Size, commands commandTracker, showCommandRows bool) {
+type exitResult struct {
+	code int
+	err  error
+}
+
+// run serializes all libghostty calls on one goroutine. After the PTY exits, the emulator stays alive
+// so the user can keep scrolling, searching, resizing, and copying finished output until Close().
+func (s *Session) run(procCtx context.Context, pty transport, model emulator, size Size, commands commandTracker, commandHooks CommandHooks) {
 	defer close(s.done)
-	defer close(s.changes)
 	defer model.close()
 
-	output := make(chan []byte, 8)
+	output := make(chan []byte, 16)
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -232,7 +465,7 @@ func (s *Session) run(pty transport, model emulator, size Size, commands command
 		defer close(writeDone)
 		for {
 			select {
-			case <-s.ctx.Done():
+			case <-procCtx.Done():
 				return
 			case data := <-writes:
 				if _, err := pty.input.Write(data); err != nil {
@@ -242,128 +475,209 @@ func (s *Session) run(pty transport, model emulator, size Size, commands command
 		}
 	}()
 
-	exited := make(chan error, 1)
-	go func() { exited <- pty.wait() }()
-	result := make(chan error, 1)
+	exitedCh := make(chan exitResult, 1)
+	go func() {
+		code, err := pty.wait()
+		exitedCh <- exitResult{code: code, err: err}
+	}()
+	resultCh := make(chan exitResult, 1)
 	cleaned := make(chan struct{})
 	go func() {
 		defer close(cleaned)
-		var err error
+		var res exitResult
 		select {
-		case err = <-exited:
+		case res = <-exitedCh:
 			pty.stop(false)
-		case <-s.ctx.Done():
+		case <-procCtx.Done():
 			pty.stop(true)
-			err = <-exited
+			res = <-exitedCh
 		}
 		<-readDone
 		_ = pty.input.Close()
-		result <- err
+		resultCh <- res
 	}()
 	defer func() {
-		s.cancel()
+		s.stopProc()
 		<-cleaned
 		<-writeDone
 	}()
 
-	publish := func(frame Frame) {
-		if showCommandRows && commands.history.Title != "" {
-			frame.History = commands.history
-		}
+	status := "running"
+	exitCode := 0
+	var exitErr error
+	procExited := false
+
+	publishFrame := func(frame Frame) {
+		frame.Exited = procExited
+		frame.Status = status
+		frame.ExitCode = exitCode
+		frame.Err = exitErr
 		s.publish(frame)
 	}
-	write := func(data []byte) bool {
-		if len(data) == 0 {
+	writePTY := func(data []byte) bool {
+		if len(data) == 0 || procExited {
 			return true
 		}
 		select {
 		case writes <- data:
 			return true
 		default:
-			// Do not silently lose a control sequence or half of a user command.
-			s.cancel()
-			frame := model.snapshot(size)
-			frame.Exited, frame.Err = true, errors.New("shell input queue is full")
-			publish(frame)
+			s.stopProc()
 			return false
 		}
 	}
 
-	publish(model.snapshot(size))
+	publishFrame(model.snapshot(size))
 	ticker := time.NewTicker(time.Second / 60)
 	defer ticker.Stop()
+	outputFlushTicker := time.NewTicker(500 * time.Millisecond)
+	defer outputFlushTicker.Stop()
+
 	dirty := false
+	outputDirty := false
 	scrolled := false
+	activeOutput := output
+
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
 			if dirty {
-				publish(model.snapshot(size))
+				publishFrame(model.snapshot(size))
 				dirty = false
 			}
-		case bytes, ok := <-output:
+		case <-outputFlushTicker.C:
+			if outputDirty && !procExited && commandHooks.OnOutput != nil {
+				outputDirty = false
+				commandHooks.OnOutput(model.screenText(true), model.screenText(false))
+			}
+		case bytes, ok := <-activeOutput:
 			if !ok {
-				frame := model.snapshot(size)
-				frame.Exited = true
-				frame.Err = <-result
-				exitCode := -1
-				if frame.Err == nil {
+				activeOutput = nil
+				procExited = true
+				s.exited.Store(true)
+				res := <-resultCh
+				killed := s.killed.Load()
+				if killed {
+					status = "killed"
+					exitCode = -1
+				} else if res.err != nil {
+					status = "failed"
+					exitCode = res.code
+					if exitCode == 0 {
+						exitCode = 1
+					}
+					exitErr = res.err
+				} else {
+					status = "completed"
 					exitCode = 0
 				}
-				commands.finish(exitCode)
-				publish(frame)
-				return
+				if s.mode == PreviewModeInteractive {
+					commands.finish(exitCode)
+				}
+				frame := model.snapshot(size)
+				publishFrame(frame)
+				dirty = false
+				if commandHooks.OnExit != nil {
+					commandHooks.OnExit(exitCode, killed, model.screenText(true), frame.FullText, exitErr)
+				}
+				continue
 			}
-			if !commands.observe(bytes, func(segment []byte) bool { return write(model.write(segment)) }) {
-				return
+			if s.mode == PreviewModeInteractive {
+				if !commands.observe(bytes, func(segment []byte) bool { return writePTY(model.write(segment)) }) {
+					return
+				}
+			} else {
+				if !writePTY(model.write(bytes)) {
+					return
+				}
+				outputDirty = true
 			}
 			dirty = true
 		case <-s.resized:
 			next := *s.sizes.Load()
 			if next != size {
-				err := pty.resize(next)
-				if err == nil {
-					err = model.resize(next)
+				if !procExited {
+					_ = pty.resize(next)
 				}
-				if err != nil {
-					frame := model.snapshot(size)
-					frame.Exited, frame.Err = true, fmt.Errorf("resize shell viewport: %w", err)
-					publish(frame)
-					return
+				if err := model.resize(next); err == nil {
+					size = next
+					publishFrame(model.snapshot(size))
+					dirty = false
 				}
-				size, dirty = next, true
 			}
 		case value := <-s.input:
-			var data []byte
 			switch {
+			case value.search:
+				model.search(value.searchNeedle, value.searchCase)
+				publishFrame(model.snapshot(size))
+				dirty = false
+			case value.searchMove:
+				model.moveSearch(value.searchDelta)
+				publishFrame(model.snapshot(size))
+				dirty = false
 			case value.scroll != 0:
 				model.scroll(value.scroll)
-				dirty = true
 				scrolled = true
+				publishFrame(model.snapshot(size))
+				dirty = false
+			case procExited:
+				// Ignore PTY input after exit while still handling scroll/search/resize above.
 			case value.paste:
-				var safe bool
-				data, safe = model.paste(value.text)
+				data, safe := model.paste(value.text)
 				if !safe {
 					frame := model.snapshot(size)
 					frame.PasteBlocked = true
-					publish(frame)
+					publishFrame(frame)
 					dirty = false
+				} else {
+					if scrolled && len(data) != 0 {
+						model.scrollBottom()
+						scrolled = false
+						dirty = true
+					}
+					if !writePTY(data) {
+						return
+					}
 				}
 			case value.key.Name != "":
-				data = model.key(value.key)
+				data := model.key(value.key)
+				if scrolled && len(data) != 0 {
+					model.scrollBottom()
+					scrolled = false
+					dirty = true
+				}
+				if !writePTY(data) {
+					return
+				}
 			default:
-				data = []byte(value.text)
-			}
-			if scrolled && len(data) != 0 {
-				model.scrollBottom()
-				scrolled = false
-				dirty = true
-			}
-			if !write(data) {
-				return
+				data := []byte(value.text)
+				if scrolled && len(data) != 0 {
+					model.scrollBottom()
+					scrolled = false
+					dirty = true
+				}
+				if !writePTY(data) {
+					return
+				}
 			}
 		}
 	}
+}
+
+// normalizeReplayNewlines converts lone LF into CRLF so saved VT/plain output renders left-aligned in Ghostty.
+func normalizeReplayNewlines(text string) string {
+	if !strings.Contains(text, "\n") {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text) + strings.Count(text, "\n"))
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\n' && (i == 0 || text[i-1] != '\r') {
+			b.WriteByte('\r')
+		}
+		b.WriteByte(text[i])
+	}
+	return b.String()
 }

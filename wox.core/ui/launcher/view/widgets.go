@@ -198,7 +198,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 	}
 	if !valid {
 		if p.Failed {
-			children = []widget.Widget{widgetMessage(p, title, p.Unavailable, width, height, true)}
+			children = []widget.Widget{widgetMessage(p, title, p.Unavailable, "", widgetmodel.Color{}, width, height, true)}
 		} else {
 			if p.Declaration.Template != widgetmodel.List || !p.Declaration.HasListHeader() {
 				children = append(children, p.heading(title, width, "", nil))
@@ -207,8 +207,11 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 		}
 	} else if s.Empty(p.Declaration.Template) && !(p.Declaration.Template == widgetmodel.List && s.EmptyState == nil && (s.Title != "" || p.Declaration.HasListHeader())) {
 		heading, detail := title, p.NoData
+		var emptyIcon string
+		var emptyIconTint widgetmodel.Color
 		if s.EmptyState != nil {
 			heading, detail = s.EmptyState.Title, s.EmptyState.Subtitle
+			emptyIcon, emptyIconTint = s.EmptyState.Icon, s.EmptyState.IconTint
 		}
 		value = strings.TrimSpace(heading + " " + detail)
 		// When a card provides a single-line empty state (such as GitHub "No unread notifications"),
@@ -222,7 +225,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 				heading, detail = cardTitle, heading
 			}
 		}
-		children = []widget.Widget{widgetMessage(p, heading, detail, width, height, true)}
+		children = []widget.Widget{widgetMessage(p, heading, detail, emptyIcon, emptyIconTint, width, height, true)}
 	} else {
 		switch p.Declaration.Template {
 		case widgetmodel.Stats, widgetmodel.Gauges:
@@ -251,7 +254,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 			children, title, value = widgetChartPage(p, charts, title, width, bodyHeight, headingInset)
 		case widgetmodel.Status:
 			value = strings.TrimSpace(s.Status.Title + " " + s.Status.Description)
-			children = append(children, widgetMessage(p, s.Status.Title, s.Status.Description, width, height, false))
+			children = append(children, widgetMessage(p, s.Status.Title, s.Status.Description, "", widgetmodel.Color{}, width, height, false))
 		case widgetmodel.Timer:
 			if s.Timer.Subtitle != "" {
 				value = s.Timer.Subtitle
