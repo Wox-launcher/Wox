@@ -3001,5 +3001,62 @@
     },
     "StarCount": 0,
     "DownloadCount": 0
+  },
+  {
+    "Id": "2b73ed33-f6f0-4dfc-9e54-aaa2871ed261",
+    "Name": "WordReference",
+    "Author": "Thomas Queste",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
+    "Description": "i18n:plugin_description",
+    "I18n": {
+      "en_US": {
+        "plugin_description": "Translate words with the WordReference dictionaries"
+      },
+      "zh_CN": {
+        "plugin_description": "使用 WordReference 词典翻译单词"
+      },
+      "ar_SA": {
+        "plugin_description": "ترجمة الكلمات باستخدام قواميس WordReference"
+      },
+      "es_ES": {
+        "plugin_description": "Traduce palabras con los diccionarios de WordReference"
+      },
+      "ja_JP": {
+        "plugin_description": "WordReference の辞書で単語を翻訳します"
+      },
+      "ko_KR": {
+        "plugin_description": "WordReference 사전으로 단어를 번역합니다"
+      },
+      "pt_BR": {
+        "plugin_description": "Traduza palavras com os dicionários do WordReference"
+      },
+      "ru_RU": {
+        "plugin_description": "Перевод слов по словарям WordReference"
+      }
+    },
+    "IconUrl": "https://raw.githubusercontent.com/tomsquest/Wox.Plugin.WordReference/main/assets/logo.png",
+    "Website": "https://github.com/tomsquest/Wox.Plugin.WordReference",
+    "DownloadUrl": "https://github.com/tomsquest/Wox.Plugin.WordReference/releases/latest/download/wordreference.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/tomsquest/Wox.Plugin.WordReference/main/assets/screenshot.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-12 08:30:25",
+    "DateUpdated": "2026-12-12 07:27:10",
+    "Permissions": {
+      "Network": [
+        "www.wordreference.com"
+      ],
+      "Capabilities": [
+        "open_url",
+        "clipboard_write"
+      ]
+    }
   }
 ]

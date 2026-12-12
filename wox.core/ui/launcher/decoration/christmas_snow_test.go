@@ -57,6 +57,25 @@ func TestSnowflakeSpriteFrames(t *testing.T) {
 // including fractional display and UI scales.
 func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
 	const width = 750
+	if n := len(icicleClusters); n < 3 || n > 7 {
+		t.Fatalf("got %d icicle clusters, want 3 to 7", n)
+	}
+	var wantTips, falling int
+	for i, cluster := range icicleClusters {
+		if n := len(cluster.tips); n < 1 || n > 4 {
+			t.Fatalf("cluster %d has %d tips, want 1 to 4", i, n)
+		}
+		wantTips += len(cluster.tips)
+		for _, tip := range cluster.tips {
+			if tip.length == maxIcicleLength {
+				falling++
+			}
+		}
+	}
+	if falling != 1 {
+		t.Fatalf("got %d full-length tips, want one to fall", falling)
+	}
+	var rootX float32
 	for _, scale := range []float32{1, 1.25, 2} {
 		frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: 90}, Scale: scale}, Density: 1.2, CornerRadius: 14}
 		effect := newSnowfall()
@@ -113,13 +132,21 @@ func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
 			if overhangRuns != 1 {
 				t.Fatalf("at %v and scale %g expected 1 continuous snow overhang, got %d", elapsed, scale, overhangRuns)
 			}
-			if tipRuns < 4 {
-				t.Fatalf("at %v and scale %g expected at least 4 icicle tips below overhang (y=%d), got %d", elapsed, scale, probeY, tipRuns)
+			if tipRuns != wantTips {
+				t.Fatalf("at %v and scale %g expected %d icicle tips below overhang (y=%d), got %d", elapsed, scale, wantTips, probeY, tipRuns)
 			}
 			if math.Abs(float64(longest)-float64(want)) > 2.5 {
 				t.Fatalf("at %v and scale %g longest tip %d px, want %.1f px", elapsed, scale, longest, want)
 			}
 		}
+		if effect.tip == nil {
+			t.Fatal("missing detachable icicle")
+		}
+		x := effect.tip.rect.X + effect.tip.rect.Width/2
+		if rootX != 0 && math.Abs(float64(x-rootX)) > 1 {
+			t.Fatalf("rebuilding at scale %g moved the longest tip from %g to %g", scale, rootX, x)
+		}
+		rootX = x
 	}
 }
 

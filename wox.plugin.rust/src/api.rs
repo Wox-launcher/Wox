@@ -600,8 +600,14 @@ impl WoxApi {
         let _: Result<String, _> = self.invoke("ChangeQuery", &query);
     }
 
-    pub fn update_result(&self, _ctx: &Context, result: UpdatableResult) -> bool {
-        self.invoke("UpdateResult", &result).unwrap_or(false)
+    pub fn update_result(&self, ctx: &Context, result: UpdatableResult) -> bool {
+        let updated = self.invoke("UpdateResult", &result).unwrap_or(false);
+        if updated {
+            if let Some(preview) = &result.preview {
+                callback::bind_row_preview(ctx, &preview.wox_view_id);
+            }
+        }
+        updated
     }
 
     pub fn update_plugin_preview(

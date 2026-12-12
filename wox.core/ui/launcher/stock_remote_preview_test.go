@@ -31,6 +31,11 @@ func TestRemotePreviewShowsSelectedFallbackUntilReady(t *testing.T) {
 	if got := controller.resolvePreview(first); got.PreviewType != "text" || got.PreviewData != first.FallbackText || got.DefaultHidden {
 		t.Fatalf("pending preview = %+v", got)
 	}
+	// Launcher-created fallbacks may bypass the core adapter.
+	second.PreviewProperties = map[string]string{"Source": "web"}
+	if got := controller.resolvePreview(second); len(got.PreviewTags) != 1 || got.PreviewTags[0] != (previewTag{Label: "web", Tooltip: "Source"}) {
+		t.Fatalf("fallback lost preview metadata: %+v", got.PreviewTags)
+	}
 	controller.loadRemotePreview(first.PreviewData, first)
 	if got := controller.resolvePreview(second); got.PreviewType != "text" || got.PreviewData != second.FallbackText {
 		t.Fatalf("second row displayed another row's preview: %+v", got)

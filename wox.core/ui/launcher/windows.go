@@ -218,15 +218,16 @@ func (a *App) invalidateLauncherBoundary(key woxwidget.Key) {
 	}
 }
 
+// invalidateAllWindows reads the managed views only on the UI thread.
 func (a *App) invalidateAllWindows() {
 	if a.window != nil {
 		_ = a.window.Invalidate()
 	}
-	if settingsWindow := a.settingsWindow.settingsNativeWindow(); settingsWindow != nil && settingsWindow != a.window {
-		_ = settingsWindow.Invalidate()
+	if view := a.settingsWindow.view; view != nil {
+		_ = view.Window().Invalidate()
 	}
-	if onboardingWindow := a.onboarding.onboardingNativeWindow(); onboardingWindow != nil && onboardingWindow != a.window {
-		_ = onboardingWindow.Invalidate()
+	if view := a.onboarding.view; view != nil {
+		_ = view.Window().Invalidate()
 	}
 	a.chatWindow.invalidateChatWindow()
 }
@@ -459,7 +460,7 @@ func (a *App) onSettingsWindowClosed() {
 // openOnboarding replaces Settings with the first-run guide and hands the hotkey
 // recorder to the guide's hotkey page.
 func (a *App) openOnboarding() error {
-	if err := a.reloadSettingsForWindow(); err != nil {
+	if err := a.reloadSettings(); err != nil {
 		return err
 	}
 	wasSettings := false
@@ -472,10 +473,8 @@ func (a *App) openOnboarding() error {
 		a.onboarding.beginSessionLocked(installations)
 		a.hotkeyRecording.stopHotkeyRecording()
 		settingsView = a.settingsWindow.view
-		if form := a.hotkeySettings.Form(); form != nil {
-			form.active = true
-			setFormFieldsFocusLocked(form, 0)
-		}
+		a.rebuildSettingsFormsOnUI(a.generalSettings.Data())
+		setFormFieldsFocusLocked(a.hotkeySettings.Form(), 0)
 	}); err != nil {
 		return err
 	}

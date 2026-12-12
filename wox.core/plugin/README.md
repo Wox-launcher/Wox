@@ -52,6 +52,24 @@ preserves the public entry points and keeps UI refreshes in the coordinator.
   or job and exposes snapshots and manual controls to the Plugin Processes settings page (`Settings > Plugins > Plugin Processes`), while per-plugin permissions remain in `Installed Plugins`.
 - `offline.go` suspends external processes while preserving installed metadata and grants.
 
+### WASM upgrades and alarms
+
+Core loads persisted alarms before starting asynchronous discovery. Registering
+or resuming an owner wakes the scheduler. Only explicit uninstall clears all
+of its alarms. Failed startup or a failed database update defers the same
+deadline for one minute. A successful dispatch consumes the one-shot or advances
+the repeat **before** calling the handler, allowing the handler to reuse the name.
+Handler errors do not automatically replay an event. This also means a crash
+after consumption can lose that delivery. Queued and running alarms pin their
+host until the callbacks return.
+
+When replacing an enabled on-demand WASM plugin, Core starts it once within the
+upgrade transaction. Compilation, ABI validation or Init failure restores the
+old package. The rollback covers plugin files, so plugins should keep Init
+idempotent and avoid irreversible writes. After validation Core retires the
+instance if idle. Fresh installs retain lazy startup and disabled plugins stay
+disabled.
+
 ### External plugin declarations
 
 Use the same JSON in a package manifest or the opening comment block of a

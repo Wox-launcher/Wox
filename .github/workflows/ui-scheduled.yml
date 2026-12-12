@@ -141,6 +141,7 @@ jobs:
         env:
           GO_UI_SMOKE_RUNNER: ${{ matrix.runner }}
           WOX_NIGHTLY_PERF: "1"
+          WOX_SMOKE_CONTINUE_ON_FAILURE: "1"
           WOX_PERF_ARTIFACT_DIR: ${{ github.workspace }}/artifacts/perf
           WOX_SMOKE_ARTIFACT_DIR: ${{ github.workspace }}/artifacts/smoke
         run: make smoke

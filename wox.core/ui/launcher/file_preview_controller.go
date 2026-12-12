@@ -19,6 +19,7 @@ type filePreviewController struct {
 	isSelected                func(string) bool
 	invalidate                func()
 	onReady                   func()
+	contentRevision           uint64
 	filePreviews              map[string]filePreviewContent
 	fileRequests              map[string]bool
 	filePreviewManualPaths    map[string]bool

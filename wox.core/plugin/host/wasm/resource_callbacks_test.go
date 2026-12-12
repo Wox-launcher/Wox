@@ -1,11 +1,17 @@
 package wasm
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"wox/database"
 	"wox/plugin"
 	"wox/util"
 
@@ -53,7 +59,7 @@ func TestWasmReleasingQueryDoesNotRecoverClosedGuest(t *testing.T) {
 	_, wp, _ := loadFixturePlugin(t, 1024, nil)
 	ctx := t.Context()
 	generation := wp.moduleGeneration.Load()
-	releaseOld := wp.bindQueryRelease("old-session", "old-query")
+	releaseOld := (&wasmPreviewHost{plugin: wp, generation: generation, sessionID: "old-session", queryID: "old-query"}).releaseQuery
 	require.NoError(t, wp.mod.Close(ctx))
 	require.NoError(t, releaseOld(ctx))
 	require.Equal(t, generation, wp.moduleGeneration.Load())
@@ -74,7 +80,7 @@ func TestWasmReleasingQueryDoesNotRecoverClosedGuest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"first:open"}, rec.copiedTexts)
 
-	releaseCurrent := wp.bindQueryRelease(query.SessionId, query.Id)
+	releaseCurrent := (&wasmPreviewHost{plugin: wp, generation: wp.moduleGeneration.Load(), sessionID: query.SessionId, queryID: query.Id}).releaseQuery
 	require.NoError(t, releaseCurrent(ctx))
 	_, err = wp.callGuest(ctx, "action", params)
 	require.ErrorContains(t, err, "callback unavailable")
@@ -254,4 +260,113 @@ func TestWasmRecoveryIsolatesResourceCallbacksAndHotkeys(t *testing.T) {
 	require.True(t, rec.download.OnProgress(ctx, plugin.DownloadStatus{}))
 	rec.hotkey.Callback(ctx, event)
 	require.Equal(t, []string{"window event delivered", "audio event delivered", "download event delivered", "hotkey row press Started"}, rec.delivered)
+}
+
+// Re-entering the same document must preserve the new handler even if hide and release arrive late.
+func TestWasmPreviewLifetimesWithinOneModule(t *testing.T) {
+	_, wp, inst := loadFixturePlugin(t, 1024, nil)
+	rec := &callbackTestAPI{API: inst.API}
+	wp.setAPI(rec)
+	ctx := t.Context()
+	query := func(id, search string) *wasmPreviewHost {
+		response, err := wp.QueryWithError(ctx, plugin.Query{SessionId: "window", Id: id, Search: search})
+		require.NoError(t, err)
+		if response.PluginPreview != nil {
+			return response.PluginPreview.HostCallbacks.(*wasmPreviewHost)
+		}
+		return response.Results[0].Preview.HostCallbacks.(*wasmPreviewHost)
+	}
+	const resultID = "plugin-preview:wasm-fixture-test"
+	show := plugin.WoxViewPreviewEvent{Type: plugin.WoxViewPreviewEventShow}
+	old := query("same", "preview_and_toolbar")
+	current := query("same", "preview_and_toolbar")
+	require.True(t, current.RetainPluginPreview())
+	require.NoError(t, old.ReleasePluginPreview(ctx, resultID, "document"))
+	require.NoError(t, current.releaseQuery(ctx))
+	require.NoError(t, current.DispatchWoxViewPreviewEvent(ctx, resultID, "document", show))
+	require.Equal(t, []string{"preview event delivered"}, rec.delivered)
+	unused := query("unused", "preview_and_toolbar")
+	require.NoError(t, unused.releaseQuery(ctx))
+	require.False(t, unused.RetainPluginPreview())
+	require.NoError(t, unused.DispatchWoxViewPreviewEvent(ctx, resultID, "document", show))
+	row := query("row", "row_preview")
+	require.NoError(t, row.DispatchWoxViewPreviewEvent(ctx, "row", "document", show))
+	require.NoError(t, row.releaseQuery(ctx))
+	require.NoError(t, row.DispatchWoxViewPreviewEvent(ctx, "row", "document", show))
+	require.Equal(t, []string{"preview event delivered", "row event delivered"}, rec.delivered)
+	require.NoError(t, wp.mod.Close(ctx))
+	_ = query("row", "row_preview")
+	require.ErrorIs(t, row.DispatchWoxViewPreviewEvent(ctx, "row", "document", show), context.Canceled)
+}
+
+// Exercise the actual process pool, settings callbacks and module recovery with the in-tree Rust guest.
+func TestWasmPooledGuestLifetime(t *testing.T) {
+	// database.Init installs a process-wide store. Other fixture tests rely on an uninitialized store.
+	if os.Getenv("WOX_TEST_POOLED_GUEST") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWasmPooledGuestLifetime$")
+		cmd.Env = append(os.Environ(), "WOX_TEST_POOLED_GUEST=1")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+	initTestWoxDirs(t)
+	ctx := t.Context()
+	require.NoError(t, database.Init(ctx))
+	db, err := database.GetDB().DB()
+	require.NoError(t, err)
+	defer db.Close()
+	dir := stageWasmPluginDir(t, wasmFixturePath(t, "test_fixture_wasm.wasm"), "fixture.wasm")
+	meta := plugin.Metadata{
+		Id: "pooled-fixture", Name: "Pooled Fixture", Entry: "fixture.wasm", Directory: dir,
+		Runtime: string(plugin.PLUGIN_RUNTIME_WASM), MinWoxVersion: plugin.WasmPluginMinWoxVersion,
+		Version: "1.0.0", TriggerKeywords: []string{"fixture"}, SupportedOS: []string{"darwin", "linux", "windows"},
+		Permissions: &plugin.MetadataPermissions{Capabilities: []plugin.PluginCapability{plugin.PluginCapabilityAlarm}},
+	}
+	m := plugin.GetPluginManager()
+	require.NoError(t, m.LoadRuntimePlugin(ctx, meta))
+	inst := m.GetPluginInstanceById(meta.Id)
+	require.NotNil(t, inst)
+	defer m.UnloadPlugin(ctx, inst)
+	done, err := m.UsePluginProcess(ctx, inst)
+	require.NoError(t, err)
+	defer done()
+	wp := inst.Implementation().(*WasmPlugin)
+	read := func(search string) plugin.QueryResult {
+		t.Helper()
+		resp, err := wp.QueryWithError(ctx, plugin.Query{SessionId: "window", Id: search, Search: search})
+		require.NoError(t, err)
+		require.Len(t, resp.Results, 1)
+		return resp.Results[0]
+	}
+	require.NoError(t, wp.RunScheduled(ctx, "background"))
+	row := read("lease_and_settings")
+	require.Equal(t, "0", row.Title)
+	require.Len(t, row.Payloads, 1)
+	require.Equal(t, "index", row.Payloads[0].Text)
+	action := row.Actions[0]
+	actCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, "window"), "lease_and_settings")
+	wp.CreateActionProxy(action.Id)(actCtx, plugin.ActionContext{HostCallbackId: action.HostCallbackId, ResultId: row.Id, ResultActionId: action.Id})
+	require.Equal(t, []string{"Indexing"}, inst.ProcessStatus().Reasons)
+	// Both callbacks are registered in Init, with weights 1 and 10.
+	deadline := time.Now().Add(3 * time.Second)
+	for read("setting_changes").Title != "11" {
+		require.True(t, time.Now().Before(deadline), "setting change was not delivered exactly once")
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cache, err := util.GetLocation().EnsurePluginCacheDirectory(meta.Id)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(cache, "downloads"), 0755))
+	var data bytes.Buffer
+	archive := zip.NewWriter(&data)
+	_, err = archive.Create("item")
+	require.NoError(t, err)
+	require.NoError(t, archive.Close())
+	require.NoError(t, os.WriteFile(filepath.Join(cache, "downloads", "fixture.zip"), data.Bytes(), 0600))
+	handle := read("open_archive").Title
+	require.True(t, inst.API.ReadNextArchiveEntry(ctx, plugin.ReadNextArchiveEntryOption{Handle: handle}).Success)
+	require.NoError(t, wp.mod.Close(ctx))
+	require.Equal(t, "0", read("setting_changes").Title)
+	require.Empty(t, inst.ProcessStatus().Reasons)
+	require.False(t, inst.API.ReadNextArchiveEntry(ctx, plugin.ReadNextArchiveEntryOption{Handle: handle}).Success)
 }

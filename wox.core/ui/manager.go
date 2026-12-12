@@ -134,10 +134,7 @@ func GetUIManager() *Manager {
 			},
 			QueryCanTriggerBeforeRelease: queryCanTriggerBeforeRelease,
 		})
-		managerInstance.ui = &uiImpl{
-			isVisible:       false, // Initially hidden
-			isInSettingView: false,
-		}
+		managerInstance.ui = &uiImpl{}
 		terminal.GetSessionManager().SetEmitter(terminal.EventEmitter{
 			Chunk: func(ctx context.Context, uiSessionID string, chunk terminal.TerminalChunk) {
 				managerInstance.applyTerminalChunk(ctx, uiSessionID, chunk)
@@ -1216,14 +1213,7 @@ func (m *Manager) PostUIReady(ctx context.Context) {
 	}
 	m.isUIReadyHandled = true
 	if impl, ok := m.ui.(*uiImpl); ok {
-		sessionID := util.GetContextSessionId(ctx)
-		impl.sessionMu.Lock()
-		impl.primarySessionID = sessionID
-		if impl.sessionVisible == nil {
-			impl.sessionVisible = map[string]bool{}
-		}
-		impl.sessionVisible[sessionID] = false
-		impl.sessionMu.Unlock()
+		impl.registerPrimary(util.GetContextSessionId(ctx))
 	}
 
 	// Apply auto appearance theme on startup
@@ -1244,21 +1234,8 @@ func (m *Manager) PostUIReady(ctx context.Context) {
 
 func (m *Manager) PostOnShow(ctx context.Context) {
 	isPrimary := true
-	// Update cached visibility state
 	if impl, ok := m.ui.(*uiImpl); ok {
-		sessionID := util.GetContextSessionId(ctx)
-		impl.sessionMu.Lock()
-		if impl.sessionVisible == nil {
-			impl.sessionVisible = map[string]bool{}
-		}
-		impl.sessionVisible[sessionID] = true
-		isPrimary = sessionID == "" || sessionID == impl.primarySessionID
-		impl.sessionMu.Unlock()
-		if isPrimary {
-			impl.isVisible = true
-			impl.isInSettingView = false
-			impl.isRecordingHotkey = false
-		}
+		isPrimary = impl.setLauncherVisible(util.GetContextSessionId(ctx), true)
 	}
 	m.hiddenTrimMu.Lock()
 	if m.cancelHiddenTrim != nil {
@@ -1322,18 +1299,7 @@ func (m *Manager) PostOnHide(ctx context.Context) {
 	sessionID := util.GetContextSessionId(ctx)
 	// Keep the current query running so a continued session can show results received while hidden.
 	if impl, ok := m.ui.(*uiImpl); ok {
-		impl.sessionMu.Lock()
-		if impl.sessionVisible == nil {
-			impl.sessionVisible = map[string]bool{}
-		}
-		impl.sessionVisible[sessionID] = false
-		isPrimary := sessionID == "" || sessionID == impl.primarySessionID
-		impl.sessionMu.Unlock()
-		if isPrimary {
-			impl.isVisible = impl.isInOnboardingView
-			impl.isInSettingView = false
-			impl.isRecordingHotkey = false
-		}
+		impl.setLauncherVisible(sessionID, false)
 	}
 	plugin.GetPluginManager().TrimHiddenSessionQueryCache(ctx, sessionID)
 	m.releaseHiddenCoreMemory(ctx)
@@ -1405,19 +1371,7 @@ func (m *Manager) releaseHiddenCoreMemory(ctx context.Context) {
 
 func (m *Manager) PostOnSetting(ctx context.Context, isInSettingView bool) {
 	if impl, ok := m.ui.(*uiImpl); ok {
-		impl.isInSettingView = isInSettingView
-		if !isInSettingView {
-			impl.isRecordingHotkey = false
-			impl.sessionMu.RLock()
-			impl.isVisible = impl.sessionVisible[impl.primarySessionID] || impl.isInOnboardingView
-			impl.sessionMu.RUnlock()
-		}
-		if isInSettingView {
-			// Settings runs in an independent window while the launcher may be hidden.
-			// Keep app-level visibility true without marking the launcher session visible.
-			impl.isVisible = true
-			impl.isInOnboardingView = false
-		}
+		impl.setSettingsOpen(isInSettingView)
 	}
 }
 
@@ -1428,26 +1382,14 @@ func (m *Manager) PostOnInstanceDestroyed(ctx context.Context) {
 		return
 	}
 	if impl, ok := m.ui.(*uiImpl); ok {
-		impl.sessionMu.Lock()
-		delete(impl.sessionVisible, sessionID)
-		impl.sessionMu.Unlock()
+		impl.forgetSecondary(sessionID)
 	}
 	plugin.GetPluginManager().ClearSessionState(ctx, sessionID)
 }
 
 func (m *Manager) PostOnOnboarding(ctx context.Context, isInOnboardingView bool) {
 	if impl, ok := m.ui.(*uiImpl); ok {
-		impl.isInOnboardingView = isInOnboardingView
-		if !isInOnboardingView {
-			impl.isRecordingHotkey = false
-			impl.sessionMu.RLock()
-			impl.isVisible = impl.sessionVisible[impl.primarySessionID] || impl.isInSettingView
-			impl.sessionMu.RUnlock()
-		}
-		if isInOnboardingView {
-			impl.isVisible = true
-			impl.isInSettingView = false
-		}
+		impl.setOnboardingOpen(isInOnboardingView)
 	}
 }
 
@@ -1455,17 +1397,17 @@ func (m *Manager) PostOnOnboarding(ctx context.Context, isInOnboardingView bool)
 // recording session used by settings hotkey controls.
 func (m *Manager) PostOnHotkeyRecording(ctx context.Context, isRecording bool, purpose string, allowedKinds []string) (utilhotkey.RecordingCapability, error) {
 	if impl, ok := m.ui.(*uiImpl); ok {
-		impl.isRecordingHotkey = isRecording
+		impl.setRecording(isRecording)
 		if isRecording {
 			capability, err := utilhotkey.StartRecordingSession(allowedKinds, func(result utilhotkey.RecordingResult) {
 				m.ui.RecordHotkey(util.NewTraceContext(), result.Hotkey, result.Kind)
 			})
-			logger.Info(ctx, fmt.Sprintf("hotkey recording state changed: %t purpose=%s raw=%t fallback=%v", isRecording, purpose, capability.RawRecorderAvailable, capability.FallbackAllowedKinds))
+			util.GetLogger().Info(ctx, fmt.Sprintf("hotkey recording state changed: %t purpose=%s raw=%t fallback=%v", isRecording, purpose, capability.RawRecorderAvailable, capability.FallbackAllowedKinds))
 			return capability, err
 		} else {
 			utilhotkey.StopRecordingSession()
 		}
-		logger.Info(ctx, fmt.Sprintf("hotkey recording state changed: %t purpose=%s", isRecording, purpose))
+		util.GetLogger().Info(ctx, fmt.Sprintf("hotkey recording state changed: %t purpose=%s", isRecording, purpose))
 	}
 	return utilhotkey.RecordingCapability{}, nil
 }
@@ -2344,7 +2286,7 @@ func (m *Manager) recordHotkeyIfRecording(ctx context.Context, hotkeyStr string)
 // isHotkeyRecordingActive reports whether the shared UI is currently capturing a hotkey.
 func (m *Manager) isHotkeyRecordingActive() bool {
 	if impl, ok := m.ui.(*uiImpl); ok {
-		return impl.isRecordingHotkey && impl.isVisible
+		return impl.recordingActive()
 	}
 	return false
 }

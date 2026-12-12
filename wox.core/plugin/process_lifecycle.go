@@ -383,6 +383,24 @@ func (i *Instance) TrackUserTask() func() {
 	return i.trackActivity(true, ProcessPinActiveTask)
 }
 
+// TrackGuestUserTask gives an embedded runtime the same lease eligibility as an IPC callback.
+func (a *APIImpl) TrackGuestUserTask() func() {
+	return a.pluginInstance.TrackUserTask()
+}
+
+// ReleaseGuestResources runs under the host call gate, before a replacement module can acquire handles.
+func (a *APIImpl) ReleaseGuestResources() {
+	for _, key := range pluginArchives.Keys() {
+		detachArchive(key, a.pluginInstance)
+	}
+	if p := a.pluginInstance.process; p != nil {
+		p.mu.Lock()
+		p.leases.Clear()
+		p.idleSince = time.Now()
+		p.mu.Unlock()
+	}
+}
+
 // AcquireKeepAlive binds an idempotent task lease to the current plugin process.
 func (a *APIImpl) AcquireKeepAlive(ctx context.Context, option AcquireKeepAliveOption) AcquireKeepAliveResult {
 	p := a.pluginInstance.process
@@ -659,5 +677,49 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 	}
 	if err != nil {
 		util.GetLogger().Warn(ctx, fmt.Sprintf("scheduled plugin run failed: %v", err))
+	}
+}
+
+// validateReplacement respects the install deadline and never overrides a manual stop.
+func (l *pluginLifecycle) validateReplacement(ctx context.Context, inst *Instance) error {
+	l.offlineLifecycle.RLock()
+	defer l.offlineLifecycle.RUnlock()
+	p := inst.process
+	p.transition.Lock()
+	defer p.transition.Unlock()
+	if l.stopping.Load() || p.manualStop.Load() || p.suspended.Load() || pluginInstanceDisabled(inst) {
+		return fmt.Errorf("plugin %s is unavailable for upgrade validation", inst.Metadata.Id)
+	}
+	return l.activatePluginOnline(ctx, inst)
+}
+
+// retireIdleOnDemandPlugin stops an on-demand plugin immediately after temporary use unless pinned.
+func (m *Manager) retireIdleOnDemandPlugin(ctx context.Context, inst *Instance) {
+	if inst == nil || inst.process == nil || inst.backgroundAllowed() {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	l := &m.lifecycle
+	l.offlineLifecycle.RLock()
+	defer l.offlineLifecycle.RUnlock()
+	p := inst.process
+	p.transition.Lock()
+	defer p.transition.Unlock()
+	if l.stopping.Load() || l.GetPluginInstanceById(inst.Metadata.Id) != inst || !inst.RuntimeLoaded {
+		return
+	}
+	p.mu.Lock()
+	pinned := p.runningSchedule || p.active > 0 || p.leases.Len() > 0
+	retire := !pinned && !inst.backgroundAllowed() && (l.pinnedOwners == nil || !l.pinnedOwners(cleanupCtx)[inst.Metadata.Id])
+	if retire {
+		p.closing = true
+	}
+	p.mu.Unlock()
+	if retire {
+		l.deactivatePluginLocked(cleanupCtx, inst)
+		if !network.IsOffline() && !p.manualStop.Load() && !pluginInstanceDisabled(inst) && !l.stopping.Load() {
+			inst.armProcessHotkeys(cleanupCtx)
+		}
 	}
 }

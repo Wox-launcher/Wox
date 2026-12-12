@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +27,15 @@ type previewListItem struct {
 	Tails    []resultTail `json:"tails"`
 }
 
+// equalContent compares immutable payloads, ignoring the parsed tree derived from PreviewData.
+func (p queryPreview) equalContent(other queryPreview) bool {
+	return p.PreviewType == other.PreviewType && p.PreviewData == other.PreviewData &&
+		p.PreviewOverlayData == other.PreviewOverlayData && p.WoxViewID == other.WoxViewID &&
+		p.DefaultHidden == other.DefaultHidden && p.FallbackText == other.FallbackText &&
+		p.ScrollPosition == other.ScrollPosition && slices.Equal(p.PreviewTags, other.PreviewTags) &&
+		maps.Equal(p.PreviewProperties, other.PreviewProperties)
+}
+
 // resolvePreview keeps the local fallback visible until the selected remote preview is ready.
 func (a *remotePreviewController) resolvePreview(preview queryPreview) queryPreview {
 	if preview.PreviewType != "remote" {
@@ -40,7 +51,7 @@ func (a *remotePreviewController) resolvePreview(preview queryPreview) queryPrev
 	if preview.FallbackText != "" {
 		preview.PreviewType, preview.PreviewData = "text", preview.FallbackText
 	}
-	return preview
+	return normalizePreviewMetadata(preview)
 }
 
 // prepareRemotePreview starts one deferred preview request before the next render.

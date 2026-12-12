@@ -370,6 +370,7 @@ func (p *WasmPlugin) close(ctx context.Context) {
 	// module exports, including the final free, before clearing the handles.
 	p.callGate <- struct{}{}
 	defer func() { <-p.callGate }()
+	p.releaseGuestResources()
 	p.selectionPaths.Clear()
 	closeCtx := context.Background()
 	p.modMu.Lock()

@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	woxui "wox/ui/runtime"
 	"wox/util/clipboard"
@@ -42,11 +43,16 @@ type generalSettingsSnapshot struct {
 // editing, the shared choice picker, row rendering and starting a save. Persisting a
 // saved value and reacting to it across features stays with App's saveSetting callback.
 type generalSettingsController struct {
+	// Readers can start concurrently. Only the UI thread publishes snapshots.
+	reloadRevision  atomic.Uint64
+	appliedRevision uint64
+
 	developerTokenVisible         bool
 	developerTokenRotationPending bool
 	developerFeedback             string
-	deps                          CommonDeps
-	shared                        *sharedEditState
+
+	deps   CommonDeps
+	shared *sharedEditState
 
 	services       generalSettingWriter
 	sessionID      string

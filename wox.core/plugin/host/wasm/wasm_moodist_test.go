@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -195,13 +196,16 @@ func TestWasmMoodistPluginIntegration(t *testing.T) {
 	backend.mu.Unlock()
 	assert.Nil(t, plugin.GetActiveMediaAudio(ctx))
 
-	// 4. Subsequent empty query places both playing sounds under Playing group with images/play.svg and 2 tails (status + volume).
+	// 4. Subsequent empty query places both playing sounds under Playing group with their sound icons and 2 tails (status + volume).
 	topResp, err := wasmPlugin.QueryWithError(ctx, plugin.Query{Id: "q-top", SessionId: "s-1", Search: ""})
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(topResp.Results), 3)
 	playingKeys := []string{topResp.Results[0].IdentityKey, topResp.Results[1].IdentityKey}
 	assert.ElementsMatch(t, []string{"moodist:heavy-rain", "moodist:campfire"}, playingKeys)
-	assert.Equal(t, "relative:images/play.svg", topResp.Results[0].Icon.String())
+	for _, row := range topResp.Results[:3] {
+		assert.True(t, strings.HasPrefix(row.Icon.String(), "relative:images/sounds/"))
+		assert.True(t, strings.HasSuffix(row.Icon.String(), "/"+strings.TrimPrefix(row.IdentityKey, "moodist:")+".svg"))
+	}
 	assert.Equal(t, "i18n:group_playing", topResp.Results[0].Group)
 	assert.Equal(t, int64(1000), topResp.Results[0].GroupScore)
 	require.Len(t, topResp.Results[0].Tails, 2)
@@ -211,7 +215,6 @@ func TestWasmMoodistPluginIntegration(t *testing.T) {
 	// Non-playing sounds belong to their category group with a lower GroupScore.
 	assert.NotEqual(t, "i18n:group_playing", topResp.Results[2].Group)
 	assert.Less(t, topResp.Results[2].GroupScore, int64(1000))
-	assert.Equal(t, "relative:images/app.svg", topResp.Results[2].Icon.String())
 
 	// 5. Lower volume on heavy-rain -> uses UpdateResult in place without calling RefreshQuery.
 	var heavyPlaying plugin.QueryResult
@@ -224,10 +227,20 @@ func TestWasmMoodistPluginIntegration(t *testing.T) {
 	bridge.mu.Lock()
 	refreshedBeforeVol := bridge.refreshed
 	bridge.mu.Unlock()
-	require.Len(t, heavyPlaying.Actions, 3)
-	wasmPlugin.CreateActionProxy(heavyPlaying.Actions[1].Id)(ctx, plugin.ActionContext{
+	findAction := func(actions []plugin.QueryResultAction, name string) plugin.QueryResultAction {
+		t.Helper()
+		for _, action := range actions {
+			if action.Name == name {
+				return action
+			}
+		}
+		t.Fatalf("missing Moodist action %q", name)
+		return plugin.QueryResultAction{}
+	}
+	volumeDown := findAction(heavyPlaying.Actions, "i18n:action_volume_down")
+	wasmPlugin.CreateActionProxy(volumeDown.Id)(ctx, plugin.ActionContext{
 		ResultId:    heavyPlaying.Id,
-		ContextData: heavyPlaying.Actions[1].ContextData,
+		ContextData: volumeDown.ContextData,
 	})
 	backend.handles[0].mu.Lock()
 	vol0 := backend.handles[0].volume
@@ -239,18 +252,20 @@ func TestWasmMoodistPluginIntegration(t *testing.T) {
 	assert.InDelta(t, 1.0, vol1, 0.001)
 
 	bridge.mu.Lock()
-	assert.Equal(t, refreshedBeforeVol, bridge.refreshed)
-	require.Len(t, bridge.updated, 1)
-	assert.Equal(t, heavyPlaying.Id, bridge.updated[0].Id)
-	require.NotNil(t, bridge.updated[0].Tails)
-	require.Len(t, *bridge.updated[0].Tails, 2)
-	assert.Contains(t, (*bridge.updated[0].Tails)[1].Text, "80%")
-	require.NotNil(t, bridge.updated[0].Actions)
-	require.Len(t, *bridge.updated[0].Actions, 4) // Stop, Volume +20%, Volume -20%, Stop All
+	refreshed, updated := bridge.refreshed, bridge.updated
 	bridge.mu.Unlock()
+	assert.Equal(t, refreshedBeforeVol, refreshed)
+	require.Len(t, updated, 1)
+	assert.Equal(t, heavyPlaying.Id, updated[0].Id)
+	require.NotNil(t, updated[0].Tails)
+	require.Len(t, *updated[0].Tails, 2)
+	assert.Contains(t, (*updated[0].Tails)[1].Text, "80%")
+	require.NotNil(t, updated[0].Actions)
+	findAction(*updated[0].Actions, "i18n:action_volume_up")
+	findAction(*updated[0].Actions, "i18n:action_volume_down")
 
-	// 6. Execute Stop All (last action) -> stops both handles.
-	stopAllAction := heavyPlaying.Actions[len(heavyPlaying.Actions)-1]
+	// 6. Stop All must still work after the action list has been updated.
+	stopAllAction := findAction(*updated[0].Actions, "i18n:action_stop_all")
 	wasmPlugin.CreateActionProxy(stopAllAction.Id)(ctx, plugin.ActionContext{
 		ResultId:    heavyPlaying.Id,
 		ContextData: stopAllAction.ContextData,

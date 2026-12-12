@@ -71,17 +71,18 @@ type CloseArchiveResult struct {
 }
 
 type pluginArchiveHandle struct {
-	pluginID string
-	prefix   string
-	suffix   string
+	owner  *Instance
+	prefix string
+	suffix string
 
-	mu       sync.Mutex
-	file     *os.File
-	gzip     *gzip.Reader
-	tar      *tar.Reader
-	zip      *zip.ReadCloser
-	zipFiles []*zip.File
-	zipIndex int
+	mu        sync.Mutex
+	file      *os.File
+	gzip      *gzip.Reader
+	tarSource *archiveReader
+	tar       *tar.Reader
+	zip       *zip.ReadCloser
+	zipFiles  []*zip.File
+	zipIndex  int
 }
 
 // pluginArchives maps opaque handle IDs to open archives.
@@ -93,6 +94,8 @@ func (h *pluginArchiveHandle) close() {
 	if h.gzip != nil {
 		_ = h.gzip.Close()
 		h.gzip = nil
+		h.tar = nil
+		h.tarSource = nil
 	}
 	if h.zip != nil {
 		_ = h.zip.Close()
@@ -104,14 +107,41 @@ func (h *pluginArchiveHandle) close() {
 	}
 }
 
+// detachArchive checks ownership and removes the handle atomically. File I/O stays outside the map lock.
+func detachArchive(key string, owner *Instance) {
+	var removed *pluginArchiveHandle
+	pluginArchives.Compute(key, func(h *pluginArchiveHandle, exists bool) (*pluginArchiveHandle, bool) {
+		if exists && h.owner == owner {
+			removed = h
+			return nil, false
+		}
+		return h, exists
+	})
+	if removed != nil {
+		removed.close()
+	}
+}
+
 // ClosePluginArchives releases every archive owned by a plugin when it unloads.
 func ClosePluginArchives(pluginID string) {
 	for _, key := range pluginArchives.Keys() {
-		if handle, ok := pluginArchives.Load(key); ok && handle.pluginID == pluginID {
-			pluginArchives.Delete(key)
-			handle.close()
+		if h, ok := pluginArchives.Load(key); ok && h.owner.Metadata.Id == pluginID {
+			detachArchive(key, h.owner)
 		}
 	}
+}
+
+// archiveReader checks the current call even while tar.Next discards a large unmatched entry.
+type archiveReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r *archiveReader) Read(buf []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(buf[:min(len(buf), 64*1024)])
 }
 
 // archiveEntryMatches keeps traversal-style names out and applies the caller's filter.
@@ -128,21 +158,24 @@ func archiveEntryMatches(name, prefix, suffix string) bool {
 	return strings.HasPrefix(normalized, prefix) && strings.HasSuffix(normalized, suffix)
 }
 
-func openTarGzip(path string) (*os.File, *gzip.Reader, *tar.Reader, error) {
+func openTarGzip(path string) (*os.File, *gzip.Reader, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	gz, err := gzip.NewReader(bufio.NewReaderSize(file, 256*1024))
 	if err != nil {
 		_ = file.Close()
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
-	return file, gz, tar.NewReader(gz), nil
+	return file, gz, nil
 }
 
 // OpenArchive opens a downloaded .tar.gz or .zip for sequential reading of matching regular files.
-func (a *APIImpl) OpenArchive(_ context.Context, option OpenArchiveOption) OpenArchiveResult {
+func (a *APIImpl) OpenArchive(ctx context.Context, option OpenArchiveOption) OpenArchiveResult {
+	if err := ctx.Err(); err != nil {
+		return OpenArchiveResult{ErrMsg: err.Error()}
+	}
 	if err := validateCacheKey(option.CacheKey); err != nil {
 		return OpenArchiveResult{ErrMsg: err.Error()}
 	}
@@ -153,7 +186,7 @@ func (a *APIImpl) OpenArchive(_ context.Context, option OpenArchiveOption) OpenA
 	pluginID := a.pluginInstance.Metadata.Id
 	open := 0
 	pluginArchives.Range(func(_ string, h *pluginArchiveHandle) bool {
-		if h.pluginID == pluginID {
+		if h.owner.Metadata.Id == pluginID {
 			open++
 		}
 		return true
@@ -170,15 +203,16 @@ func (a *APIImpl) OpenArchive(_ context.Context, option OpenArchiveOption) OpenA
 	}
 	n, _ := io.ReadFull(probe, magic)
 	_ = probe.Close()
-	handle := &pluginArchiveHandle{pluginID: pluginID, prefix: option.Prefix, suffix: option.Suffix}
+	handle := &pluginArchiveHandle{owner: a.pluginInstance, prefix: option.Prefix, suffix: option.Suffix}
 	total := 0
 	switch {
 	case n >= 2 && magic[0] == 0x1f && magic[1] == 0x8b:
 		// Count in a separate pass so reading can stay strictly sequential afterwards.
-		countFile, countGzip, countTar, err := openTarGzip(path)
+		countFile, countGzip, err := openTarGzip(path)
 		if err != nil {
 			return OpenArchiveResult{ErrMsg: err.Error()}
 		}
+		countTar := tar.NewReader(&archiveReader{ctx: ctx, reader: countGzip})
 		for {
 			header, err := countTar.Next()
 			if err == io.EOF {
@@ -195,16 +229,21 @@ func (a *APIImpl) OpenArchive(_ context.Context, option OpenArchiveOption) OpenA
 		}
 		_ = countGzip.Close()
 		_ = countFile.Close()
-		handle.file, handle.gzip, handle.tar, err = openTarGzip(path)
+		handle.file, handle.gzip, err = openTarGzip(path)
 		if err != nil {
 			return OpenArchiveResult{ErrMsg: err.Error()}
 		}
+		handle.tarSource = &archiveReader{reader: handle.gzip}
+		handle.tar = tar.NewReader(handle.tarSource)
 	case n >= 4 && magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4:
 		reader, err := zip.OpenReader(path)
 		if err != nil {
 			return OpenArchiveResult{ErrMsg: err.Error()}
 		}
 		for _, file := range reader.File {
+			if ctx.Err() != nil {
+				break
+			}
 			if file.Mode().IsRegular() && archiveEntryMatches(file.Name, option.Prefix, option.Suffix) {
 				handle.zipFiles = append(handle.zipFiles, file)
 			}
@@ -215,6 +254,10 @@ func (a *APIImpl) OpenArchive(_ context.Context, option OpenArchiveOption) OpenA
 		return OpenArchiveResult{ErrMsg: "unsupported archive format (expected .tar.gz or .zip)"}
 	}
 
+	if err := ctx.Err(); err != nil {
+		handle.close()
+		return OpenArchiveResult{ErrMsg: err.Error()}
+	}
 	id := uuid.NewString()
 	pluginArchives.Store(id, handle)
 	return OpenArchiveResult{Success: true, Handle: id, TotalEntries: total}
@@ -260,9 +303,9 @@ func readBounded(r io.Reader, sizeHint int64, limit int) ([]byte, bool, error) {
 
 // ReadNextArchiveEntryRaw returns entry metadata plus the raw payload bytes without string or
 // base64 conversion, allowing in-process hosts like WASM to copy directly into guest memory.
-func (a *APIImpl) ReadNextArchiveEntryRaw(_ context.Context, option ReadNextArchiveEntryOption) (ReadNextArchiveEntryResult, []byte) {
+func (a *APIImpl) ReadNextArchiveEntryRaw(ctx context.Context, option ReadNextArchiveEntryOption) (ReadNextArchiveEntryResult, []byte) {
 	handle, ok := pluginArchives.Load(option.Handle)
-	if !ok || handle.pluginID != a.pluginInstance.Metadata.Id {
+	if !ok || handle.owner != a.pluginInstance {
 		return ReadNextArchiveEntryResult{ErrMsg: "unknown archive handle"}, nil
 	}
 	limit := option.MaxBytes
@@ -273,6 +316,9 @@ func (a *APIImpl) ReadNextArchiveEntryRaw(_ context.Context, option ReadNextArch
 
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return ReadNextArchiveEntryResult{ErrMsg: err.Error()}, nil
+	}
 	var (
 		name      string
 		size      int64
@@ -282,6 +328,9 @@ func (a *APIImpl) ReadNextArchiveEntryRaw(_ context.Context, option ReadNextArch
 	)
 	switch {
 	case handle.tar != nil:
+		// The open call and every subsequent read have independent cancellation scopes.
+		handle.tarSource.ctx = ctx
+		defer func() { handle.tarSource.ctx = nil }()
 		for {
 			header, nextErr := handle.tar.Next()
 			if errors.Is(nextErr, io.EOF) {
@@ -306,7 +355,7 @@ func (a *APIImpl) ReadNextArchiveEntryRaw(_ context.Context, option ReadNextArch
 		name, size = file.Name, int64(file.UncompressedSize64)
 		var reader io.ReadCloser
 		if reader, err = file.Open(); err == nil {
-			data, truncated, err = readBounded(reader, int64(file.UncompressedSize64), limit)
+			data, truncated, err = readBounded(&archiveReader{ctx: ctx, reader: reader}, int64(file.UncompressedSize64), limit)
 			_ = reader.Close()
 		}
 	default:
@@ -334,11 +383,6 @@ func (a *APIImpl) ReadNextArchiveEntry(ctx context.Context, option ReadNextArchi
 
 // CloseArchive releases an open archive handle.
 func (a *APIImpl) CloseArchive(_ context.Context, option CloseArchiveOption) CloseArchiveResult {
-	handle, ok := pluginArchives.Load(option.Handle)
-	if !ok || handle.pluginID != a.pluginInstance.Metadata.Id {
-		return CloseArchiveResult{Success: true}
-	}
-	pluginArchives.Delete(option.Handle)
-	handle.close()
+	detachArchive(option.Handle, a.pluginInstance)
 	return CloseArchiveResult{Success: true}
 }

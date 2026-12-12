@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"runtime"
 	"strings"
@@ -1293,7 +1292,7 @@ func (a *App) clearQueryAccessoriesLocked() {
 	a.querySession.completionHint = nil
 	a.actions.clearActionPanelStateLocked()
 	a.forms.form = nil
-	a.previews.reconcileSelectedPreview()
+	a.previews.reconcileSelectedPreviewOnUI()
 	a.requirements.requirementForm = nil
 	a.conflicts.triggerConflict = nil
 	a.chat.resetChatPreview()
@@ -1358,53 +1357,6 @@ func (a *App) replaceQuery(query plainQuery, rememberPrevious bool) {
 	_ = a.window.Invalidate()
 }
 
-func (a *App) sendCurrentQuery() error {
-	return a.sendCurrentQueryForGeneration("", nil)
-}
-
-// sendCurrentQueryForGeneration adds one-shot data to a specific refresh request.
-func (a *App) sendCurrentQueryForGeneration(queryID string, contextData common.ContextData) error {
-	var query plainQuery
-	var startPage string
-	var skipCompletionHint bool
-	var refinementScope contract.RefinementScope
-	if err := a.runOnUI("prepare current query", func() {
-		if queryID != "" && queryID != a.querySession.query.QueryID {
-			return
-		}
-		query = a.querySession.query
-		query.QueryHint = a.querySession.query.QueryHint.Clone()
-		if len(contextData) > 0 {
-			data := make(map[string]string, len(query.ContextData)+len(contextData))
-			maps.Copy(data, query.ContextData)
-			maps.Copy(data, contextData)
-			query.ContextData = data
-		}
-		refinementScope = a.resultList.refinementDefault.scope
-		startPage = a.show.StartPage
-		skipCompletionHint = a.querySession.query.QueryHint != nil || a.querySession.queryHintEditorState.candidate != nil || !a.generalSettings.Data().EnableQueryCompletionHint
-		a.querySession.startQueryLoadingLocked()
-	}); err != nil {
-		return err
-	}
-	if queryID != "" && query.QueryID != queryID {
-		return nil
-	}
-	// A selection query keeps its payload in QuerySelection, so an empty QueryText
-	// is not an empty query box; replacing it with homepage reassigns QueryID and the
-	// in-flight selection results are discarded by applyResults.
-	// Show-source preservation only applies when opening the launcher; clearing
-	// an input query must return to homepage even after a query hotkey or deeplink.
-	if query.QueryType != "selection" && query.QueryText == "" && len(query.QueryScope.Plugins) == 0 && setting.NormalizeStartPage(startPage) == setting.StartPageHomepage {
-		return a.requestHomepage()
-	}
-	if err := a.startTypedQuery(query, skipCompletionHint, refinementScope); err != nil {
-		_ = a.runOnUI("stop query loading after start failure", a.querySession.resetQueryLoadingLocked)
-		return err
-	}
-	return nil
-}
-
 // applyLaunchModeOnShowLocked resets stale launcher state unless this show action carries an explicit query.
 func (a *App) applyLaunchModeOnShowLocked() bool {
 	preserveQuery := a.shouldPreserveQueryOnShowLocked()
@@ -1436,43 +1388,6 @@ func (a *App) shouldPreserveQueryOnShowLocked() bool {
 // Query, action filter, settings search, plugin catalog search, and table search all use pinyin matching when this is on.
 func (a *App) usePinYin() bool {
 	return a.generalSettings.Data().UsePinYin
-}
-
-func (a *App) requestHomepage() error { return a.loadHomepage(false) }
-
-// Recheck visibility on the UI thread so saving a preference cannot replace newly typed text.
-func (a *App) loadHomepage(onlyIfVisible bool) error {
-	queryID := ""
-	if err := a.runOnUI("prepare homepage query", func() {
-		if onlyIfVisible && !a.showsHomepageWidgetRow() {
-			return
-		}
-		previousQueryID := a.querySession.query.QueryID
-		a.querySession.queryComplete = false
-		a.querySession.resetToGlobalInputLocked()
-		a.previews.clearPluginPreviewContext()
-		queryID = a.querySession.query.QueryID
-		// Homepage replaces the refresh generation; carry its selection into the actual response.
-		if a.resultList.pendingSelection != nil && a.resultList.pendingSelection.queryID == previousQueryID {
-			a.resultList.pendingSelection.queryID = queryID
-		}
-		// Homepage only replaces query results; the window-shown path owns the Glance refresh.
-		a.glance.stopGlanceLocked(false)
-		a.clearQueryAccessoriesLocked()
-	}); err != nil {
-		return err
-	}
-	if queryID == "" {
-		return nil
-	}
-	ctx := a.lifecycleCtx
-	if services, ok := a.services.(contract.QuerySelectionServices); ok {
-		ctx = services.BeginSessionQuery(ctx, a.sessionID, queryID)
-	}
-	util.Go(ctx, "load homepage results", func() {
-		a.loadTypedHomepage(ctx, queryID)
-	})
-	return nil
 }
 
 func (a *App) applyResults(queryID string, results []queryResult, layout *queryLayout, refinements *[]queryRefinement, context *queryContext, queryStartTimestamp int64, complete bool) {

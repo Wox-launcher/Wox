@@ -287,6 +287,41 @@ mod tests {
     }
 
     #[test]
+    fn alarm_lists_accept_legacy_null_and_preserve_errors() {
+        let empty: ListAlarmsResult =
+            serde_json::from_str(r#"{"Success":true,"Alarms":null}"#).unwrap();
+        assert!(empty.success && empty.alarms.is_empty());
+        let denied: ListAlarmsResult =
+            serde_json::from_str(r#"{"Alarms":null,"ErrMsg":"denied"}"#).unwrap();
+        assert!(!denied.success);
+        assert_eq!(denied.err_msg, "denied");
+        let listed: ListAlarmsResult =
+            serde_json::from_str(r#"{"Success":true,"Alarms":[{"Name":"tea"}]}"#).unwrap();
+        assert_eq!(listed.alarms[0].name, "tea");
+    }
+
+    #[test]
+    fn payload_updates_distinguish_omission_and_clear() {
+        let untouched = UpdatableResult::new("row");
+        assert!(serde_json::to_value(&untouched)
+            .unwrap()
+            .get("Payloads")
+            .is_none());
+        let cleared = untouched.with_payloads(Vec::new());
+        assert_eq!(
+            serde_json::to_value(cleared).unwrap()["Payloads"],
+            serde_json::json!([])
+        );
+        let old: QueryResult = serde_json::from_str(r#"{"Payloads":null}"#).unwrap();
+        assert!(old.payloads.is_empty());
+        let row = old.with_payloads(vec![QueryResultPayload::default()]);
+        assert_eq!(
+            serde_json::to_value(row).unwrap()["Payloads"][0]["Type"],
+            "text"
+        );
+    }
+
+    #[test]
     fn alarm_sound_and_window_types_round_trip_serde() {
         let alarm_opt = CreateAlarmOption::at("timer:1", 1_700_000_000_000)
             .with_data("tea")

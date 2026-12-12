@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 	"wox/common"
 	"wox/plugin"
 	"wox/setting/definition"
@@ -316,13 +317,17 @@ func handleIsVisible(_ *WasmPlugin, ctx context.Context, api plugin.API, _ json.
 	return api.IsVisible(ctx), nil
 }
 
-func handlePushResults(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+func handlePushResults(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
 	var params struct {
 		Query   plugin.Query         `json:"query"`
 		Results []plugin.QueryResult `json:"results"`
 	}
 	if err := unmarshalParams(raw, &params); err != nil {
 		return nil, err
+	}
+	host := &wasmPreviewHost{plugin: p, generation: p.moduleGeneration.Load()}
+	for i := range params.Results {
+		host.bindRow(&params.Results[i].Preview)
 	}
 	return api.PushResults(ctx, params.Query, params.Results), nil
 }
@@ -337,10 +342,14 @@ func handleGetUpdatableResult(_ *WasmPlugin, ctx context.Context, api plugin.API
 	return api.GetUpdatableResult(ctx, params.ResultId), nil
 }
 
-func handleUpdateResult(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+func handleUpdateResult(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
 	var result plugin.UpdatableResult
 	if err := unmarshalParams(raw, &result); err != nil {
 		return nil, err
+	}
+	if result.Preview != nil {
+		host := &wasmPreviewHost{plugin: p, generation: p.moduleGeneration.Load()}
+		host.bindRow(result.Preview)
 	}
 	return api.UpdateResult(ctx, result), nil
 }
@@ -866,7 +875,9 @@ func handleReadNextArchiveEntry(p *WasmPlugin, ctx context.Context, api plugin.A
 		return nil, err
 	}
 	if option.RawBuffer && !option.Binary {
-		if apiImpl, ok := api.(*plugin.APIImpl); ok {
+		if apiImpl, ok := api.(interface {
+			ReadNextArchiveEntryRaw(context.Context, plugin.ReadNextArchiveEntryOption) (plugin.ReadNextArchiveEntryResult, []byte)
+		}); ok {
 			meta, rawBytes := apiImpl.ReadNextArchiveEntryRaw(ctx, option.ReadNextArchiveEntryOption)
 			if !meta.Success || meta.EOF || len(rawBytes) == 0 {
 				return meta, nil
@@ -1118,7 +1129,10 @@ func handleOnSettingChanged(p *WasmPlugin, ctx context.Context, api plugin.API, 
 	}
 	call := p.bindSubscription()
 	api.OnSettingChanged(ctx, func(cbCtx context.Context, key, value string) {
-		_, _ = call(cbCtx, "onPluginSettingChange", map[string]string{
+		// A committed write outlives its caller. The subscription still checks the host and module generation.
+		eventCtx, cancel := context.WithTimeout(context.WithoutCancel(cbCtx), 30*time.Second)
+		defer cancel()
+		_, _ = call(eventCtx, "onPluginSettingChange", map[string]string{
 			"CallbackId": param.CallbackId,
 			"Key":        key,
 			"Value":      value,

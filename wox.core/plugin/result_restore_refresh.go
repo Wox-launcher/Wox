@@ -188,7 +188,7 @@ func (m *Manager) refreshDynamicSnapshotGroup(ctx context.Context, inst *Instanc
 	}
 
 	done()
-	m.retireIdleSnapshotPlugin(context.WithoutCancel(ctx), inst)
+	m.retireIdleOnDemandPlugin(context.WithoutCancel(ctx), inst)
 }
 
 func (m *Manager) refreshDynamicTitleTags(ctx context.Context, entry pendingSnapshotRefresh) {
@@ -266,37 +266,6 @@ func (m *Manager) applyRefreshedDynamicRow(ctx context.Context, inst *Instance, 
 		resultID: resultID,
 		query:    query,
 	}, updatable)
-}
-
-// retireIdleSnapshotPlugin stops an on-demand plugin immediately after a dynamic refresh unless pinned.
-func (m *Manager) retireIdleSnapshotPlugin(ctx context.Context, inst *Instance) {
-	if inst == nil || inst.process == nil || inst.backgroundAllowed() {
-		return
-	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	l := &m.lifecycle
-	l.offlineLifecycle.RLock()
-	defer l.offlineLifecycle.RUnlock()
-	p := inst.process
-	p.transition.Lock()
-	defer p.transition.Unlock()
-	if l.stopping.Load() || l.GetPluginInstanceById(inst.Metadata.Id) != inst || !inst.RuntimeLoaded {
-		return
-	}
-	p.mu.Lock()
-	pinned := p.active > 0 || p.leases.Len() > 0
-	retire := !pinned && !inst.backgroundAllowed() && (l.pinnedOwners == nil || !l.pinnedOwners(cleanupCtx)[inst.Metadata.Id])
-	if retire {
-		p.closing = true
-	}
-	p.mu.Unlock()
-	if retire {
-		l.deactivatePluginLocked(cleanupCtx, inst)
-		if !network.IsOffline() && !p.manualStop.Load() && !pluginInstanceDisabled(inst) && !l.stopping.Load() {
-			inst.armProcessHotkeys(cleanupCtx)
-		}
-	}
 }
 
 func (m *Manager) applyDynamicSnapshotUpdateWithRetry(ctx context.Context, pending pendingSnapshotRefresh, updatable UpdatableResult) {

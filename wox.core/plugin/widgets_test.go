@@ -285,9 +285,21 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	require.Equal(t, "one", next.Instances[0].InstanceId)
 	require.Equal(t, widget.Manual, next.Reason)
 	require.Equal(t, "one", layout.Get().Instances[0].Snapshot.Stats[0].Value)
+	// The first batch already populated both snapshots. Hiding before the manual
+	// refresh finishes would requeue it alongside the next manual request.
+	waitForRefresh := func(id string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			service.mu.Lock()
+			defer service.mu.Unlock()
+			a, ok := service.attempts.Load(id)
+			return ok && !a.running
+		}, time.Second, time.Millisecond)
+	}
 	p.replies <- result
-	require.Eventually(t, func() bool { return layout.Get().Instances[0].Snapshot != nil }, 2*time.Second, time.Millisecond)
-	require.Eventually(t, func() bool { return layout.Get().Instances[1].Snapshot != nil }, 2*time.Second, time.Millisecond)
+	waitForRefresh("one")
+	require.NotNil(t, layout.Get().Instances[0].Snapshot)
+	require.NotNil(t, layout.Get().Instances[1].Snapshot)
 	service.Refresh(widget.Interval, "")
 	require.Empty(t, p.requests)
 	require.Equal(t, "two", setting.NewWoxSetting(store).HomepageWidgetLayout.Get().Instances[1].Snapshot.Stats[0].Value)
@@ -302,12 +314,7 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	require.Len(t, o.Instances, 1)
 	require.Equal(t, "two", o.Instances[0].InstanceId)
 	p.replies <- result
-	require.Eventually(t, func() bool {
-		service.mu.Lock()
-		defer service.mu.Unlock()
-		a, _ := service.attempts.Load("two")
-		return !a.running
-	}, time.Second, time.Millisecond)
+	waitForRefresh("two")
 	service.Observe(false, nil)
 	require.NoError(t, service.Edit(func(l *widget.Layout) error {
 		l.Instances[0].Background = true

@@ -135,6 +135,41 @@ retirement all target the guest generation that published the resource. Queued
 cleanup may finish after recovery, even if the new guest reuses a document or
 snapshot ID. Only the original live guest receives the cleanup.
 
+Each query also carries a private `PreviewBindingId`. Core echoes it for events
+and release, so a late hide can target a previous installation even if the
+session, query and document IDs match. Query eviction releases row callbacks
+and unused preview candidates. An installed plugin preview stays live through
+its final hide and release. The SDK accepts older hosts that omit the binding.
+Plugins need to rebuild with the updated SDK for this isolation.
+
+Interactive tasks can acquire a keep-alive lease. Permission prompts have
+their own eligibility checks. Scheduled and alarm handlers cannot start a
+lease. A module replacement releases its leases and archive handles before
+replaying Init. Committed setting notifications can outlive the submitting
+call, with a 30-second delivery deadline and a generation check.
+
+Rust producers can attach `QueryResult::with_payloads`. Omitting payloads from
+`UpdatableResult` preserves them and `with_payloads(vec![])` clears them.
+
+### Rust SDK coverage
+
+`TestRustSDKMethodCoverage` checks the literal method names in both directions.
+The table lists every exception to the typed Rust SDK surface. It covers names
+only. The in-tree guest tests exercise serialization and callback lifetimes.
+
+| Direction | Status | Methods |
+| --- | --- | --- |
+| To Core | Compatibility entry, use the typed setting writer | `SaveSetting` |
+| To Core | Folder paths unavailable in the sandbox | `GetCacheFolder`, `GetDataFolder` |
+| To Core | No typed Rust query or metadata API yet | `GetPluginInfo`, `GetTriggerKeywords`, `GetUpdatableResult`, `PushResults`, `RegisterQueryCommands`, `RegisterTriggerKeyword`, `RemoveResult`, `UnregisterTriggerKeyword` |
+| To Core | No typed Rust consumer API yet | `InvokePluginTool`, `ListPluginTools` |
+| To Core | No typed Rust system API yet | `GetOSPermissionStatus`, `RequestOSPermission`, `Screenshot` |
+| To Core | No Rust subscription yet | `OnDragOut`, `OnGetDynamicSetting` |
+| To guest | No Rust callback yet | `onDragOut`, `onGetDynamicSetting` |
+| To guest | Rust supports toolbar display only | `retireToolbarSnapshot`, `toolbarMsgAction` |
+
+### Runtime contracts
+
 The WASM PR workflow builds the Rust fixture and runs `TestRustToastActionContract`
 against the Go host. `ShowToastMsgOption::with_action` registers one callback
 when the toast is shown. A click consumes it and delivers the action's context

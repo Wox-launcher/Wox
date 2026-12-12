@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"math/rand/v2"
 
 	ui "wox/ui/runtime"
 )
@@ -14,20 +15,43 @@ const (
 )
 
 type icicle struct {
-	offset, length, halfWidth, lean, seed float64
+	length, halfWidth, lean, seed float64
 }
 
-// Cluster anchors follow the window width, while the spacing within each cluster
-// follows UI density. The same tips stay attached to the snow overhang as it grows.
-var icicleClusters = [...]struct {
-	anchor float64
-	tips   []icicle
-}{
-	{0.11, []icicle{{-9, 15, 2.9, -0.4, 1.1}, {0, 26, 4.0, 0.5, 2.4}, {11, 13, 2.6, -0.3, 3.8}}},
-	{0.27, []icicle{{-4, 13, 2.6, -0.25, 4.5}, {5, 17, 3.2, 0.35, 5.2}}},
-	{0.46, []icicle{{-12, 16, 3.1, -0.45, 1.9}, {-1, maxIcicleLength, 4.2, 0.4, 3.1}, {10, 18, 3.1, -0.35, 4.7}}},
-	{0.65, []icicle{{-4, 13, 2.7, -0.35, 2.1}, {6, 18, 3.1, 0.45, 3.6}}},
-	{0.82, []icicle{{-10, 16, 2.9, 0.4, 2.6}, {0, 25, 3.9, -0.5, 3.9}, {10, 12, 2.5, 0.2, 5.6}}},
+type icicleCluster struct {
+	shift   float64 // Offset from the slot center as a fraction of its free width.
+	spacing float64 // Logical units at the default density.
+	tips    []icicle
+}
+
+// Keep the layout for the entire process, even when the effect or its textures are rebuilt.
+var icicleClusters = newIcicleClusters()
+
+// Give each cluster a dominant crystal, reserving exactly one full-length tip for the fall.
+func newIcicleClusters() []icicleCluster {
+	clusters := make([]icicleCluster, 3+rand.IntN(5))
+	falling := rand.IntN(len(clusters))
+	for i := range clusters {
+		tips := make([]icicle, 1+rand.IntN(4))
+		peak := rand.IntN(len(tips))
+		for j := range tips {
+			length := 14 + 6*rand.Float64()
+			switch {
+			case j == peak && i == falling:
+				length = maxIcicleLength
+			case j == peak:
+				length += 6
+			}
+			tips[j] = icicle{
+				length:    length,
+				halfWidth: 1.3 + 0.09*length + 0.3*rand.Float64(),
+				lean:      rand.Float64() - 0.5,
+				seed:      2 * math.Pi * rand.Float64(),
+			}
+		}
+		clusters[i] = icicleCluster{shift: rand.Float64() - 0.5, spacing: 9.5 + 2*rand.Float64(), tips: tips}
+	}
+	return clusters
 }
 
 // snowOverhangProfile shapes an organic, irregularly scalloped snow lip draping over the top border.
@@ -85,16 +109,21 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 
 	// Pass 2: translucent crystal icicles emerging from beneath the snow overhang.
 	margin := float64(key.radius*key.scale) + 6*scale
-	lastRight := margin
+	slotWidth := (float64(width) - 2*margin) / float64(len(icicleClusters))
 	var loose *iceTip
-	for _, cluster := range icicleClusters {
-		for _, tip := range cluster.tips {
-			center := float64(width)*cluster.anchor + tip.offset*scale
-			rad := tip.halfWidth * scale
-			if center-rad < lastRight || center+rad > float64(width)-margin {
-				continue
-			}
-			lastRight = center + rad*0.95
+	for i, cluster := range icicleClusters {
+		// Leave a gap between clusters. On narrow windows compress the spacing
+		// and roots together so the falling tip cannot be clipped by a neighbor.
+		spacing := min(cluster.spacing*scale, slotWidth/float64(len(cluster.tips)+1))
+		if spacing < 3*scale {
+			continue
+		}
+		clusterSpan := float64(len(cluster.tips)-1) * spacing
+		freeWidth := max(0, slotWidth-clusterSpan-32*scale)
+		anchor := margin + (float64(i)+0.5)*slotWidth + cluster.shift*freeWidth
+		for j, tip := range cluster.tips {
+			center := anchor - clusterSpan/2 + float64(j)*spacing
+			rad := min(tip.halfWidth*scale, 0.45*spacing)
 			centerPx := min(width-1, max(0, int(math.Round(center))))
 			rootY := lipDepths[centerPx] * 0.55
 			tipBottom := tip.length / maxIcicleLength * float64(height)

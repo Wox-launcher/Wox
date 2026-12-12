@@ -331,7 +331,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 			return err
 		}
 	}
-	if err := a.reloadSettingsForWindow(); err != nil {
+	if err := a.reloadSettings(); err != nil {
 		return err
 	}
 	if err := a.hideWindow(true); err != nil {
@@ -393,15 +393,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		if editor := a.themeSettings.ThemeEditor(); editor == nil || (!editor.saving && !themeEditorDirtyLocked(editor)) {
 			a.themeSettings.SetThemeEditor(nil)
 		}
-		if form := a.hotkeySettings.Form(); form != nil {
-			form.active = tab == "hotkey"
-		}
-		if form := a.generalSettings.Form(); form != nil {
-			form.active = tab == "general"
-		}
-		if form := a.aiSettings.Form(); form != nil {
-			form.active = tab == "ai"
-		}
+		a.rebuildSettingsFormsOnUI(a.generalSettings.Data())
 		if tab == "theme" {
 			a.themeSettings.SetThemesMode(themeMode)
 			a.themeSettings.SetThemes(nil)
@@ -532,30 +524,27 @@ func (a *App) focusHotkeySetting(key string) {
 	}
 }
 
-// reloadSettings refreshes the shared settings snapshot and language catalog. Settings
-// window forms are rebuilt only while a settings or onboarding window is open; the hidden
-// launcher previously kept three fully built editor forms (AI provider tables, hotkeys,
-// query shortcuts) resident from startup even though nothing could show them.
 func (a *App) reloadSettings() error {
-	return a.reloadSettingsWithForms(false)
+	_, err := a.reloadSettingsSnapshot()
+	return err
 }
 
-// reloadSettingsForWindow reloads settings and always builds the editor forms. It is used
-// right before a settings or onboarding window opens, when the open flags are not set yet.
-func (a *App) reloadSettingsForWindow() error {
-	return a.reloadSettingsWithForms(true)
-}
-
-func (a *App) reloadSettingsWithForms(forceForms bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+// reloadSettingsSnapshot returns the published revision, or zero when a newer
+// snapshot already won. Pending and failed reads do not supersede successful ones.
+func (a *App) reloadSettingsSnapshot() (uint64, error) {
+	if a.isDestroyed() {
+		return 0, context.Canceled
+	}
+	revision := a.generalSettings.reloadRevision.Add(1)
+	ctx, cancel := context.WithTimeout(a.lifecycleCtx, 5*time.Second)
 	defer cancel()
 	loaded, err := a.services.GeneralSettings(ctx, a.sessionID)
 	if err != nil {
-		return fmt.Errorf("load Wox settings: %w", err)
+		return 0, fmt.Errorf("load Wox settings: %w", err)
 	}
 	data, err := settingsDataFromContract(loaded)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	languages, _ := a.services.AvailableLanguages(ctx, a.sessionID)
 	languageChoices := make([]settingChoice, 0, len(languages))
@@ -581,34 +570,31 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 	if data.LogLevel == "" {
 		data.LogLevel = "INFO"
 	}
+	var applied uint64
 	var applyErr error
-	densityChanged := false
-	refreshHomepage := false
 	if err := a.runOnUI("apply general settings snapshot", func() {
+		if a.isDestroyed() {
+			applyErr = context.Canceled
+			return
+		}
+		if revision <= a.generalSettings.appliedRevision {
+			return
+		}
+		a.generalSettings.appliedRevision = revision
+		applied = revision
 		// A reload still returns the shortcut that was registered before import.
 		data = a.onboarding.applyStagedHotkey(data)
-		if forceForms || a.settingsWindow.open || a.onboarding.isOpen() {
-			previousHotkeyForm := a.hotkeySettings.Form()
-			aiForm := newAISettingsForm(data)
-			hotkeyForm := newHotkeySettingsForm(data)
-			generalForm := newGeneralQuerySettingsForm(data)
-			applyAIProviderCatalogLocked(&aiForm, a.aiSettings.ProviderCatalog())
-			aiForm.active = a.settingsWindow.open && a.settingsWindow.tab == "ai"
-			hotkeyForm.active = a.settingsWindow.open && a.settingsWindow.tab == "hotkey"
-			generalForm.active = a.settingsWindow.open && a.settingsWindow.tab == "general"
-			a.aiSettings.SetForm(&aiForm)
-			a.hotkeySettings.SetForm(&hotkeyForm)
-			a.hotkeyRecording.retargetHotkeyRecording(previousHotkeyForm, &hotkeyForm)
-			a.generalSettings.SetForm(&generalForm)
+		if a.settingsWindow.open || a.onboarding.isOpen() {
+			a.rebuildSettingsFormsOnUI(data)
 		}
 
 		nextDensityMetrics := launcherDensityMetricsFor(data.UIDensity)
-		densityChanged = a.appearance.densityMetrics != nextDensityMetrics
+		densityChanged := a.appearance.densityMetrics != nextDensityMetrics
 		a.appearance.densityMetrics = nextDensityMetrics
 		// Domain controllers receive the same authoritative payload in one UI transaction.
 		previous := a.generalSettings.Data()
-		refreshHomepage = a.showsHomepageWidgetRow() && (previous.ShowHomepageResults != data.ShowHomepageResults ||
-			data.ShowHomepageResults && previous.HomepageMaxResultCount != data.HomepageMaxResultCount)
+		homepageChanged := previous.ShowHomepageResults != data.ShowHomepageResults ||
+			data.ShowHomepageResults && previous.HomepageMaxResultCount != data.HomepageMaxResultCount
 		a.generalSettings.ApplyData(data)
 		a.syncHolidayDecoration()
 		a.generalSettings.SetLanguages(languageChoices)
@@ -639,21 +625,35 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 			}
 			_ = window.Invalidate()
 		}
-	}); err != nil {
-		return err
-	}
-	if applyErr != nil {
-		return applyErr
-	}
-	if refreshHomepage {
-		if err := a.loadHomepage(true); err != nil {
-			return err
+		// Check visibility and register the refresh in one UI turn so it cannot replace a newer edit.
+		if applyErr == nil && homepageChanged && a.showsHomepageWidgetRow() {
+			applyErr = a.requestHomepage()
 		}
+		if applyErr == nil && densityChanged && a.window != nil {
+			applyErr = a.applyWindowBoundsOnUI(false)
+		}
+	}); err != nil {
+		return 0, err
 	}
-	if densityChanged && a.window != nil {
-		return a.applyWindowBounds()
-	}
-	return nil
+	return applied, applyErr
+}
+
+// rebuildSettingsFormsOnUI runs when a window opens and on subsequent reloads.
+// Building from the published data at open time covers reloads that finished
+// while the window was still being prepared, without retaining hidden forms.
+func (a *App) rebuildSettingsFormsOnUI(data settingsData) {
+	previousHotkeyForm := a.hotkeySettings.Form()
+	aiForm := newAISettingsForm(data)
+	hotkeyForm := newHotkeySettingsForm(data)
+	generalForm := newGeneralQuerySettingsForm(data)
+	applyAIProviderCatalogLocked(&aiForm, a.aiSettings.ProviderCatalog())
+	aiForm.active = a.settingsWindow.open && a.settingsWindow.tab == "ai"
+	hotkeyForm.active = a.onboarding.isOpen() || (a.settingsWindow.open && a.settingsWindow.tab == "hotkey")
+	generalForm.active = a.settingsWindow.open && a.settingsWindow.tab == "general"
+	a.aiSettings.SetForm(&aiForm)
+	a.hotkeySettings.SetForm(&hotkeyForm)
+	a.hotkeyRecording.retargetHotkeyRecording(previousHotkeyForm, &hotkeyForm)
+	a.generalSettings.SetForm(&generalForm)
 }
 
 // settingsDataFromContract adapts core domain types to launcher-owned form state.

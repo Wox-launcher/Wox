@@ -803,6 +803,12 @@ func sortMemoryResultsBySize(results []plugin.QueryResult) []plugin.QueryResult 
 	return results
 }
 
+// Sleeping interpreters also have PID zero and retain their peak, but their memory was external.
+func includeEmbeddedPluginMemory(instance *plugin.Instance, stats *plugin.ProcessSnapshot) bool {
+	return instance.IsSandboxed() && (stats.IsRunning() || stats.PeakBytes > 0 ||
+		stats.HostActivity.HostAllocBytes > 0 || stats.HostActivity.SQLiteRowsWritten > 0)
+}
+
 // captureMemoryDiagnostics prefers measured page ownership over subtraction so the native bucket
 // is a real number that can be explained by the named owners collected alongside it.
 func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
@@ -859,7 +865,7 @@ func captureMemoryDiagnostics(ctx context.Context) memoryDiagnostics {
 			continue
 		}
 		if stats.PID == 0 {
-			if stats.IsRunning() || stats.PeakBytes > 0 || stats.HostActivity.HostAllocBytes > 0 || stats.HostActivity.SQLiteRowsWritten > 0 {
+			if includeEmbeddedPluginMemory(instance, stats) {
 				diagnostics.embeddedPlugins = append(diagnostics.embeddedPlugins, memoryEmbeddedPluginDiagnostics{
 					id:                instance.Metadata.Id,
 					name:              instance.GetName(ctx),

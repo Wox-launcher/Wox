@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"wox/cloudsync"
 	"wox/setting"
 	"wox/test/automationdriver"
 	"wox/test/smokefixture"
@@ -62,7 +63,17 @@ func main() {
 	os.Exit(code)
 }
 
-// run owns the single Wox process while the selected Go smoke packages execute.
+// smokeRun keeps the pending packages and report across isolated Wox sessions.
+type smokeRun struct {
+	remaining         []smokeTarget
+	results           []smokeCaseResult
+	performance       smokeperf.Reference
+	started           time.Time
+	fullSuite         bool
+	seedURLHistory    bool
+	continueOnFailure bool
+}
+
 // Every selected package is compiled by one go test invocation. Separate go test
 // processes repeat package loading and test-binary linking, which on a warm cache
 // still costs a few seconds per package before any case runs.
@@ -83,17 +94,20 @@ func run(caseSelector, suite string) (int, error) {
 	if err != nil {
 		return 2, fmt.Errorf("resolve Wox smoke binary: %w", err)
 	}
-	var results []smokeCaseResult
-	var performance smokeperf.Reference
-	var suiteStarted time.Time
+	s := smokeRun{
+		remaining:         targets,
+		fullSuite:         fullSuite,
+		seedURLHistory:    fullSuite || caseSelector == "launcher/plugin/url" || strings.HasPrefix(caseSelector, "launcher/plugin/url/"),
+		continueOnFailure: os.Getenv("WOX_SMOKE_CONTINUE_ON_FAILURE") == "1",
+	}
 	// Registered first so the table is the last thing printed, including after a failure.
 	defer func() {
-		if !suiteStarted.IsZero() && len(results) > 0 {
-			printSmokeSummary(os.Stdout, results, time.Since(suiteStarted), performance)
+		if !s.started.IsZero() && len(s.results) > 0 {
+			printSmokeSummary(os.Stdout, s.results, time.Since(s.started), s.performance)
 			return
 		}
-		if !performance.Empty() {
-			smokeperf.WriteSection(os.Stdout, performance)
+		if !s.performance.Empty() {
+			smokeperf.WriteSection(os.Stdout, s.performance)
 		}
 	}()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -111,6 +125,24 @@ func run(caseSelector, suite string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	exitCode := 0
+	for len(s.remaining) > 0 {
+		code, err := s.runSession(ctx, absoluteExecutable, binDir, artifactRoot)
+		if err != nil || !s.continueOnFailure {
+			return code, err
+		}
+		if ctx.Err() != nil {
+			return 1, ctx.Err()
+		}
+		if exitCode == 0 {
+			exitCode = code
+		}
+	}
+	return exitCode, nil
+}
+
+// runSession stops on the first failure so no later case inherits dirty process or disk state.
+func (s *smokeRun) runSession(ctx context.Context, absoluteExecutable, binDir, artifactRoot string) (int, error) {
 	suiteDirectory, err := os.MkdirTemp(artifactRoot, "wox-smoke-suite-")
 	if err != nil {
 		return 1, fmt.Errorf("create smoke suite directory: %w", err)
@@ -126,11 +158,11 @@ func run(caseSelector, suite string) (int, error) {
 
 	woxDataDirectory := filepath.Join(suiteDirectory, "wox-data")
 	userDataDirectory := filepath.Join(woxDataDirectory, "user-data")
-	if err := seedSmokeMainHotkey(userDataDirectory); err != nil {
+	if err := seedSmokeSettings(userDataDirectory); err != nil {
 		retainSuiteDirectory = true
 		return 1, err
 	}
-	if fullSuite || caseSelector == "launcher/plugin/url" || strings.HasPrefix(caseSelector, "launcher/plugin/url/") {
+	if s.seedURLHistory {
 		if err := seedMissingFaviconURLHistoryFixture(woxDataDirectory, userDataDirectory); err != nil {
 			retainSuiteDirectory = true
 			return 1, err
@@ -178,7 +210,7 @@ func run(caseSelector, suite string) (int, error) {
 	// The reference runs in its own process and data directory. Its 20 queries would
 	// otherwise persist history into the suite database, and the 46s hide tears down
 	// the renderer the later cases expect to find warm.
-	if fullSuite {
+	if s.fullSuite && s.started.IsZero() {
 		probeDataDirectory := filepath.Join(suiteDirectory, "perf-reference-data")
 		probeUserDirectory := filepath.Join(probeDataDirectory, "user-data")
 		if err := os.MkdirAll(probeUserDirectory, 0o755); err != nil {
@@ -195,9 +227,9 @@ func run(caseSelector, suite string) (int, error) {
 			return 1, fmt.Errorf("launch performance reference process: %w", probeErr)
 		}
 		collectCtx, collectCancel := context.WithTimeout(ctx, smokeperf.CollectionBudget)
-		performance = smokeperf.Collect(collectCtx, probe.Client, os.Stderr)
+		s.performance = smokeperf.Collect(collectCtx, probe.Client, os.Stderr)
 		collectCancel()
-		performance.When = "fresh process, before cases"
+		s.performance.When = "fresh process, before cases"
 		if err := probe.Close(); err != nil {
 			retainSuiteDirectory = true
 			return 1, fmt.Errorf("close performance reference process: %w", err)
@@ -216,12 +248,16 @@ func run(caseSelector, suite string) (int, error) {
 	testEnvironment = replaceEnvironment(testEnvironment, util.TestFlowUserDataEnv, flowUserDataDirectory)
 	testEnvironment = replaceEnvironment(testEnvironment, util.TestRaycastInstallEnv, raycastInstallDirectory)
 	testEnvironment = replaceEnvironment(testEnvironment, util.TestRaycastFileEnv, raycastExportFile)
-	if fullSuite {
+	if s.fullSuite {
 		testEnvironment = replaceEnvironment(testEnvironment, smokeperf.CollectedEnvironment, "1")
 	}
-	suiteStarted = time.Now()
+	if s.started.IsZero() {
+		s.started = time.Now()
+	}
 	supervisorOwned := false
-	for _, target := range targets {
+	for len(s.remaining) > 0 {
+		target := s.remaining[0]
+		s.remaining = s.remaining[1:]
 		if smokePackageUsesSupervisor(target.dir) != supervisorOwned {
 			if err := process.Close(); err != nil {
 				retainSuiteDirectory = true
@@ -333,7 +369,7 @@ func run(caseSelector, suite string) (int, error) {
 			}
 			started := time.Now()
 			caseResults, parsed, err := runSmokeTarget(ctx, binDir, target, commandEnv, phaseLabel)
-			performance = performance.Merge(parsed)
+			s.performance = s.performance.Merge(parsed)
 			elapsed := time.Since(started).Round(10 * time.Millisecond)
 			if err != nil && !smokeResultsHaveFailure(caseResults) {
 				result := smokeCaseResult{
@@ -344,7 +380,7 @@ func run(caseSelector, suite string) (int, error) {
 				fmt.Printf("smoke  %s  %s  %s\n", formatSmokeDuration(result.elapsed), result.status.label(), result.name)
 				caseResults = append(caseResults, result)
 			}
-			results = append(results, caseResults...)
+			s.results = append(s.results, caseResults...)
 			if err != nil {
 				retainSuiteDirectory = true
 				fmt.Printf("FAIL\t%s\t%s\n", target.importPath(), elapsed)
@@ -352,10 +388,21 @@ func run(caseSelector, suite string) (int, error) {
 					fmt.Fprintf(os.Stderr, "shared Wox process died during %s: %s\n", target.importPath(), state)
 				}
 				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) {
-					return exitErr.ExitCode(), nil
+				if !errors.As(err, &exitErr) {
+					return 1, fmt.Errorf("run smoke cases: %w", err)
 				}
-				return 1, fmt.Errorf("run smoke cases: %w", err)
+				// Later phases require the same database and cannot resume independently.
+				if s.continueOnFailure && phaseCount == 1 && ctx.Err() == nil {
+					pattern, listErr := target.remainingCases(ctx, filepath.Join(binDir, target.binaryName()), caseResults)
+					if listErr != nil {
+						return 1, listErr
+					}
+					if pattern != "" {
+						target.runPattern = pattern
+						s.remaining = append([]smokeTarget{target}, s.remaining...)
+					}
+				}
+				return exitErr.ExitCode(), nil
 			}
 			fmt.Printf("ok  \t%s\t%s\n", target.importPath(), elapsed)
 			if phase == phaseCount {
@@ -520,8 +567,8 @@ func waitForPrivacyCleanup(ctx context.Context, root string) error {
 	}
 }
 
-// seedSmokeMainHotkey avoids competing with a user's running Wox for its default shortcut.
-func seedSmokeMainHotkey(userDataDirectory string) error {
+// seedSmokeSettings prepares the isolated suite database before Wox reads any settings.
+func seedSmokeSettings(userDataDirectory string) error {
 	if err := os.MkdirAll(userDataDirectory, 0o755); err != nil {
 		return fmt.Errorf("create smoke user data directory: %w", err)
 	}
@@ -533,6 +580,7 @@ func seedSmokeMainHotkey(userDataDirectory string) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS wox_settings (key TEXT PRIMARY KEY, value TEXT)`); err != nil {
 		return fmt.Errorf("create smoke settings table: %w", err)
 	}
+	// Avoid competing with a user's running Wox for its default shortcut.
 	if _, err := db.Exec(`INSERT OR IGNORE INTO wox_settings(key, value) VALUES (?, ?)`, "MainHotkey@"+runtime.GOOS, smokeMainHotkey); err != nil {
 		return fmt.Errorf("seed smoke main hotkey: %w", err)
 	}
@@ -540,6 +588,11 @@ func seedSmokeMainHotkey(userDataDirectory string) error {
 	// install; retain the fresh-install Action Panel default used by smoke cases.
 	if _, err := db.Exec(`INSERT OR IGNORE INTO wox_settings(key, value) VALUES (?, ?)`, "ActionPanelHotkey@"+runtime.GOOS, setting.DefaultActionPanelHotkey()); err != nil {
 		return fmt.Errorf("seed smoke action panel hotkey: %w", err)
+	}
+	// Without background permission Wox filters out "*" and only the explicit
+	// phase2slow query reaches the plugin, so the isolation case has no slow query.
+	if _, err := db.Exec(`INSERT OR IGNORE INTO wox_settings(key, value) VALUES (?, ?)`, cloudsync.PluginBackgroundSettingPrefix+smokefixture.SlowNodePluginID, "true"); err != nil {
+		return fmt.Errorf("seed slow plugin background permission: %w", err)
 	}
 	return nil
 }
@@ -613,7 +666,7 @@ func seedMissingFaviconURLHistoryFixture(woxDataDirectory, userDataDirectory str
 type smokeTarget struct {
 	// dir is the package directory relative to the wox.core module, using forward slashes.
 	dir string
-	// runPattern limits execution to one numbered case. Empty runs the whole package.
+	// runPattern selects cases by function name. Empty runs the whole package.
 	runPattern string
 }
 
@@ -661,6 +714,42 @@ func smokeSuiteTargets(caseSelector, suite, goos string) ([]smokeTarget, error) 
 
 func (target smokeTarget) importPath() string {
 	return smokeModulePath + "/" + target.dir
+}
+
+// remainingCases asks the compiled binary which tests the current platform supports.
+// Match whole function names because multiple tests can share a case number.
+func (target smokeTarget) remainingCases(ctx context.Context, binary string, results []smokeCaseResult) (string, error) {
+	pattern := target.runPattern
+	if pattern == "" {
+		pattern = "^Test"
+	}
+	command := exec.CommandContext(ctx, binary, "-test.list", pattern)
+	command.Dir = filepath.FromSlash(target.dir)
+	output, err := command.Output()
+	if err != nil {
+		return "", fmt.Errorf("list remaining cases in %s: %w", target.dir, err)
+	}
+	finished := make(map[string]bool, len(results))
+	for _, result := range results {
+		finished[result.name] = true
+	}
+	var pending []string
+	matched := false
+	for _, name := range strings.Fields(string(output)) {
+		if !strings.HasPrefix(name, "Test") {
+			continue
+		}
+		if finished[qualifySmokeName(target.dir, name, "")] {
+			matched = true
+			continue
+		}
+		pending = append(pending, "^"+regexp.QuoteMeta(name)+"$")
+	}
+	// A package failure before the first test must not reschedule itself forever.
+	if !matched {
+		return "", nil
+	}
+	return strings.Join(pending, "|"), nil
 }
 
 // suiteControlAddress isolates launches and keeps Unix filenames short for macOS's socket path limit.

@@ -643,7 +643,6 @@ func (a *requirementController) submitRequirementForm() {
 	state.active = false
 	state.revision++
 	revision := state.revision
-	formKey := state.key
 	pluginID := state.pluginID
 	a.restoreQueryTextInput()
 	_ = a.window().Invalidate()
@@ -656,25 +655,17 @@ func (a *requirementController) submitRequirementForm() {
 			updates[key] = values[key]
 		}
 		saveErr := a.services.UpdatePluginSettings(ctx, a.sessionID, pluginID, updates)
-		refreshQuery := false
 		if dispatchErr := a.runOnUI("apply query requirement settings", func() {
-			current := a.requirementForm != nil && a.requirementForm.key == formKey && a.requirementForm.revision == revision
-			if current {
-				a.requirementForm.saving = false
-				if saveErr != nil {
-					a.requirementForm.error = saveErr.Error()
-				}
-			}
-			if saveErr == nil {
-				query := a.querySession.query
-				query.QueryID = newID()
-				a.setQuery(query)
-				if err := a.applyWindowBounds(); err != nil {
-					util.GetLogger().Warn(a.lifecycleCtx, "resize launcher after requirement settings failed: "+diagnostic.ErrorKind(err))
-				}
-				refreshQuery = true
+			// A different query may have replaced this form during the save.
+			if a.requirementForm != state || state.revision != revision {
 				return
 			}
+			state.saving = false
+			if saveErr == nil {
+				a.restartQueryOnUI()
+				return
+			}
+			state.error = saveErr.Error()
 			_ = a.window().Invalidate()
 		}); dispatchErr != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, "dispatch query requirement settings failed: "+diagnostic.ErrorKind(dispatchErr))
@@ -682,12 +673,6 @@ func (a *requirementController) submitRequirementForm() {
 		}
 		if saveErr != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, "save query requirement settings failed: "+diagnostic.ErrorKind(saveErr))
-			return
-		}
-		if refreshQuery {
-			if err := a.sendCurrentQuery(); err != nil {
-				util.GetLogger().Warn(a.lifecycleCtx, "refresh query after requirement settings failed: "+diagnostic.ErrorKind(err))
-			}
 		}
 	})
 }

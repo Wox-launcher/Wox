@@ -114,13 +114,14 @@ func TestPendingUpdateNoticeIsDeliveredOnce(t *testing.T) {
 
 // TestSecondaryShowDoesNotConsumeUpdateNotice keeps the confirmation for the primary launcher.
 func TestSecondaryShowDoesNotConsumeUpdateNotice(t *testing.T) {
-	impl := &uiImpl{primarySessionID: "primary"}
+	impl := &uiImpl{}
+	impl.registerPrimary("primary")
 	manager := &Manager{ui: impl, pendingStartupConfetti: true}
 	manager.PostOnShow(util.WithSessionContext(context.Background(), "secondary"))
 	if !manager.pendingStartupConfetti {
 		t.Fatal("secondary launcher consumed the update notice")
 	}
-	if impl.isVisible {
+	if impl.IsVisible(context.Background()) {
 		t.Fatal("secondary launcher was treated as primary")
 	}
 }

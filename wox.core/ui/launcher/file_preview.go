@@ -27,6 +27,8 @@ const (
 )
 
 type filePreviewContent struct {
+	// Assigned on publication, including a manual reload of the same path.
+	revision           uint64
 	Kind               string
 	Text               string
 	CodeTokens         []previewview.CodeToken
@@ -215,6 +217,8 @@ func (a *filePreviewController) loadFilePreview(path, extension string, forceLoa
 				a.filePreviewManualPaths = map[string]bool{}
 			}
 		}
+		a.contentRevision++
+		content.revision = a.contentRevision
 		a.filePreviews[path] = content
 		a.onReady()
 	}); err != nil {

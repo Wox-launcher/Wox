@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"wox/cloudsync"
 	"wox/common"
 	"wox/plugin"
@@ -17,13 +16,7 @@ import (
 )
 
 type uiImpl struct {
-	isVisible          bool // cached visibility state, updated by PostOnShow/PostOnHide
-	isInSettingView    bool // cached setting-view state, updated by PostOnSetting
-	isInOnboardingView bool // cached onboarding state, updated by PostOnOnboarding
-	isRecordingHotkey  bool // cached hotkey-recorder focus state, updated by PostOnHotkeyRecording
-	sessionMu          sync.RWMutex
-	primarySessionID   string
-	sessionVisible     map[string]bool
+	windowState
 }
 
 func (u *uiImpl) ChangeQuery(ctx context.Context, query common.PlainQuery) {
@@ -178,10 +171,6 @@ func (u *uiImpl) ClearSystemToolbarMsg(ctx context.Context, id string) {
 	u.applyView(ctx, "clear system toolbar message", func(view contract.View) error { return view.ClearSystemToolbarMessage(ctx, id) })
 }
 
-func (u *uiImpl) IsInSettingView() bool {
-	return u.isInSettingView
-}
-
 func (u *uiImpl) GetActiveWindowSnapshot(ctx context.Context) common.ActiveWindowSnapshot {
 	return GetUIManager().GetActiveWindowSnapshot(ctx)
 }
@@ -328,49 +317,6 @@ func (u *uiImpl) PushResults(ctx context.Context, payload interface{}) bool {
 		return false
 	}
 	return success
-}
-
-func (u *uiImpl) IsVisible(ctx context.Context) bool {
-	// Return cached visibility state instead of querying the UI.
-	// The state is updated by PostOnShow/PostOnHide callbacks.
-	// With a session id, report that session. Without one, report the primary
-	// launcher only — secondary panels (WebView preview, Space Quick Look, etc.)
-	// must not make plugins believe the main window is open.
-	sessionID := util.GetContextSessionId(ctx)
-	if util.IsHeadlessSession(sessionID) {
-		return false
-	}
-	u.sessionMu.RLock()
-	defer u.sessionMu.RUnlock()
-	if sessionID != "" {
-		if visible, ok := u.sessionVisible[sessionID]; ok {
-			return visible
-		}
-	}
-	return u.isVisible
-}
-
-func (u *uiImpl) IsPrimarySession(sessionID string) bool {
-	u.sessionMu.RLock()
-	defer u.sessionMu.RUnlock()
-	return sessionID == "" || sessionID == u.primarySessionID
-}
-
-// HasAnyVisibleSession reports whether any primary or secondary UI session is
-// currently marked visible. Used for process-wide cleanup that must wait until
-// every window is gone, not just the primary launcher.
-func (u *uiImpl) HasAnyVisibleSession() bool {
-	u.sessionMu.RLock()
-	defer u.sessionMu.RUnlock()
-	if u.isVisible {
-		return true
-	}
-	for _, visible := range u.sessionVisible {
-		if visible {
-			return true
-		}
-	}
-	return false
 }
 
 // ToggleRecordingMode asks the macOS UI to switch between launcher and capture-friendly window levels.

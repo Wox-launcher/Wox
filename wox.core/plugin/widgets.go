@@ -641,7 +641,7 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 	var result widget.GetWidgetSnapshotsResult
 	done, err := h.manager.lifecycle.useWidgetProcess(ctx, i)
 	if err == nil {
-		defer h.manager.retireIdleSnapshotPlugin(ctx, i)
+		defer h.manager.retireIdleOnDemandPlugin(ctx, i)
 		defer done()
 		if err = i.WaitInit(ctx); err == nil && ctx.Err() == nil {
 			if p, ok := i.Implementation().(WidgetProvider); ok {
@@ -767,7 +767,7 @@ func (h *Widgets) RunAction(ctx context.Context, id, action string) error {
 		if err != nil {
 			return err
 		}
-		defer h.manager.retireIdleSnapshotPlugin(ctx, i)
+		defer h.manager.retireIdleOnDemandPlugin(ctx, i)
 		defer done()
 		if err = i.WaitInit(ctx); err != nil {
 			return err

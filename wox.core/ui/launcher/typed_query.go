@@ -3,10 +3,12 @@ package launcher
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"wox/common"
 	"wox/plugin"
+	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/ui/contract"
@@ -15,19 +17,98 @@ import (
 	utilselection "wox/util/selection"
 )
 
-func (a *App) startTypedQuery(query plainQuery, skipCompletionHint bool, refinementScope contract.RefinementScope) error {
-	if a.destroyed.Load() {
+// sendCurrentQuery also accepts callers outside the native event loop.
+func (a *App) sendCurrentQuery() error {
+	var startErr error
+	if err := a.runOnUI("submit current query", func() {
+		startErr = a.submitQueryOnUI(nil)
+	}); err != nil {
+		return err
+	}
+	return startErr
+}
+
+// restartGuidanceQueryOnUI replaces a completed guidance form and registers its
+// new query before another edit can take over the session.
+func (a *App) restartGuidanceQueryOnUI() {
+	// A previous form can still be painted during the typed-query grace period.
+	if a.isDestroyed() || a.resultList.resultsQueryID != a.querySession.query.QueryID {
+		return
+	}
+	query := a.querySession.query
+	query.QueryID = newID()
+	a.setQuery(query)
+	if err := a.applyWindowBoundsOnUI(false); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher after guidance save: "+diagnostic.ErrorKind(err))
+	}
+	if err := a.submitQueryOnUI(nil); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "refresh query after guidance save: "+diagnostic.ErrorKind(err))
+	}
+}
+
+// submitQueryOnUI snapshots mutable editor data and registers the request in one
+// UI turn. Core cancels the previous generation in arrival order, so dispatching
+// StartQuery from a worker could let an older refresh cancel a newer keystroke.
+func (a *App) submitQueryOnUI(extra common.ContextData) error {
+	if a.isDestroyed() {
 		return context.Canceled
 	}
-	ctx := a.lifecycleCtx
-	return a.services.StartQuery(ctx, contract.QueryRequest{
+	c := &a.querySession
+	// A selection carries its payload outside QueryText. Only a blank global
+	// input goes to the homepage, even when opened through a query hotkey.
+	if c.query.QueryType != "selection" && c.query.QueryText == "" && len(c.query.QueryScope.Plugins) == 0 && setting.NormalizeStartPage(a.show.StartPage) == setting.StartPageHomepage {
+		return a.requestHomepage()
+	}
+
+	query := toCorePlainQuery(c.query)
+	if len(extra) > 0 {
+		if query.ContextData == nil {
+			query.ContextData = make(common.ContextData, len(extra))
+		}
+		maps.Copy(query.ContextData, extra)
+	}
+	// The view can receive a synchronous response. Install all state before
+	// calling the service and never clear a newer generation on failure.
+	c.startQueryLoadingLocked()
+	err := a.services.StartQuery(a.lifecycleCtx, contract.QueryRequest{
 		RequestID:          newID(),
 		SessionID:          a.sessionID,
-		Query:              toCorePlainQuery(query),
-		SkipCompletionHint: skipCompletionHint,
+		Query:              query,
+		SkipCompletionHint: query.QueryHint != nil || c.queryHintEditorState.candidate != nil || !a.generalSettings.Data().EnableQueryCompletionHint,
 		SentTimestamp:      time.Now().UnixMilli(),
-		RefinementScope:    refinementScope,
+		RefinementScope:    a.resultList.refinementDefault.scope,
 	}, a)
+	if err != nil && c.query.QueryID == query.QueryId {
+		c.resetQueryLoadingLocked()
+	}
+	return err
+}
+
+// requestHomepage runs on the UI thread, including during a fresh show. Register
+// the replacement query before returning to the event loop, then load asynchronously.
+func (a *App) requestHomepage() error {
+	if a.isDestroyed() {
+		return context.Canceled
+	}
+	previousQueryID := a.querySession.query.QueryID
+	a.querySession.queryComplete = false
+	a.querySession.resetToGlobalInputLocked()
+	a.previews.clearPluginPreviewContext()
+	queryID := a.querySession.query.QueryID
+	if pending := a.resultList.pendingSelection; pending != nil && pending.queryID == previousQueryID {
+		pending.queryID = queryID
+	}
+	// The window-shown path owns the Glance refresh.
+	a.glance.stopGlanceLocked(false)
+	a.clearQueryAccessoriesLocked()
+	ctx := a.lifecycleCtx
+	if services, ok := a.services.(contract.QuerySelectionServices); ok {
+		ctx = services.BeginSessionQuery(ctx, a.sessionID, queryID)
+	}
+	util.Go(ctx, "load homepage results", func() {
+		a.loadTypedHomepage(ctx, queryID)
+	})
+	return nil
 }
 
 func toCorePlainQuery(query plainQuery) common.PlainQuery {
@@ -248,36 +329,6 @@ func fromCoreQueryResult(result plugin.QueryResultUI) queryResult {
 }
 
 func fromCoreQueryResultWithCache(result plugin.QueryResultUI, formCache *formDefinitionCache) queryResult {
-	var actions []resultAction
-	if len(result.Actions) > 0 {
-		actions = make([]resultAction, len(result.Actions))
-		for index := range result.Actions {
-			actions[index] = fromCoreResultActionWithCache(result.Actions[index], formCache)
-		}
-	}
-	var tails []resultTail
-	if len(result.Tails) > 0 {
-		tails = make([]resultTail, len(result.Tails))
-		for index := range result.Tails {
-			tails[index] = resultTail{
-				Type:         result.Tails[index].Type,
-				Text:         result.Tails[index].Text,
-				TextCategory: result.Tails[index].TextCategory,
-				Image:        fromCoreImage(result.Tails[index].Image),
-				ImageWidth:   result.Tails[index].ImageWidth,
-				ImageHeight:  result.Tails[index].ImageHeight,
-				Tooltip:      result.Tails[index].Tooltip,
-				ContextData:  cloneStringMap(result.Tails[index].ContextData),
-			}
-		}
-	}
-	var titleTags []resultTitleTag
-	if len(result.TitleTags) > 0 {
-		titleTags = make([]resultTitleTag, len(result.TitleTags))
-		for index := range result.TitleTags {
-			titleTags[index] = fromCoreTitleTag(result.TitleTags[index])
-		}
-	}
 	return queryResult{
 		QueryID:           result.QueryId,
 		ID:                result.Id,
@@ -286,9 +337,9 @@ func fromCoreQueryResultWithCache(result plugin.QueryResultUI, formCache *formDe
 		Icon:              fromCoreImage(result.Icon),
 		IconShowContainer: result.IconShowContainer,
 		Preview:           fromCorePreview(result.Preview),
-		TitleTags:         titleTags,
-		Tails:             tails,
-		Actions:           actions,
+		TitleTags:         fromCoreTitleTags(result.TitleTags),
+		Tails:             fromCoreTails(result.Tails),
+		Actions:           fromCoreActions(result.Actions, formCache),
 		DragData: func() *queryResultDragData {
 			if result.DragData == nil {
 				return nil
@@ -297,6 +348,18 @@ func fromCoreQueryResultWithCache(result plugin.QueryResultUI, formCache *formDe
 		}(),
 		IsGroup: result.IsGroup,
 	}
+}
+
+// fromCoreActions shares form conversions across actions in one published batch.
+func fromCoreActions(actions []plugin.QueryResultActionUI, cache *formDefinitionCache) []resultAction {
+	if len(actions) == 0 {
+		return nil
+	}
+	converted := make([]resultAction, len(actions))
+	for i := range actions {
+		converted[i] = fromCoreResultActionWithCache(actions[i], cache)
+	}
+	return converted
 }
 
 func fromCoreResultAction(action plugin.QueryResultActionUI) resultAction {

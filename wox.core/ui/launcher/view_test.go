@@ -61,6 +61,7 @@ func TestBuildContentReportsCompletionWithoutResults(t *testing.T) {
 
 func TestLauncherPreparedSectionEqualCoversAllFields(t *testing.T) {
 	woxwidget.AssertEqualCoversAllFields(t, launcherPreparedSectionProps{})
+	woxwidget.AssertEqualCoversAllFields(t, previewSectionProps{})
 }
 
 func TestVisibleResultRangeAtTop(t *testing.T) {

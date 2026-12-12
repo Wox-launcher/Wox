@@ -458,9 +458,8 @@ build-go-ui-smoke: ensure-resources
 clean-go-ui-smoke:
 	@rm -f "$(GO_UI_SMOKE_BINARY)"
 
-# The suite runner compiles the selected smoke packages once, then owns one Wox
-# process shared by those packages. Packages still run one at a time so the first
-# failure stops the suite before a later case reuses a dirty process.
+# Packages run serially against a shared Wox process. Nightly runs resume in
+# a fresh process and data directory after a failure. Other runs stop there.
 .PHONY: smoke-soak
 smoke-soak: SMOKE_CASE := perf/010
 smoke-soak: export WOX_SOAK_TEST := 1

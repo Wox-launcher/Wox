@@ -225,6 +225,13 @@ func TestPluginDownloadAndArchive(t *testing.T) {
 	assert.Equal(t, 2, opened.TotalEntries)
 	other := NewAPI(sandboxedInstance("dl-other", nil))
 	assert.False(t, other.ReadNextArchiveEntry(ctx, ReadNextArchiveEntryOption{Handle: opened.Handle}).Success, "handles belong to one plugin")
+	replacement := NewAPI(sandboxedInstance("dl-test", nil))
+	require.False(t, replacement.ReadNextArchiveEntry(ctx, ReadNextArchiveEntryOption{Handle: opened.Handle}).Success)
+	require.True(t, replacement.CloseArchive(ctx, CloseArchiveOption{Handle: opened.Handle}).Success)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.Equal(t, context.Canceled.Error(), api.OpenArchive(canceled, OpenArchiveOption{CacheKey: "pkg.tgz"}).ErrMsg)
+	require.Equal(t, context.Canceled.Error(), api.ReadNextArchiveEntry(canceled, ReadNextArchiveEntryOption{Handle: opened.Handle}).ErrMsg)
 	names := map[string]string{}
 	for {
 		entry := api.ReadNextArchiveEntry(ctx, ReadNextArchiveEntryOption{Handle: opened.Handle})
@@ -402,6 +409,22 @@ func TestValidateDBStatementZeroAllocAndRules(t *testing.T) {
 	} {
 		assert.NoError(t, validateDBStatement(allowed), allowed)
 	}
+}
+
+// Cancellation must interrupt tar.Next even when it is skipping the previous entry.
+func TestArchiveCancellationWhileSkipping(t *testing.T) {
+	data := buildTestTarGz(t, map[string]string{"skip": strings.Repeat("x", 256*1024)})
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	require.NoError(t, err)
+	defer gz.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reader := tar.NewReader(&archiveReader{ctx: ctx, reader: gz})
+	_, err = reader.Next()
+	require.NoError(t, err)
+	cancel()
+	_, err = reader.Next()
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestReadBoundedArchiveEntry(t *testing.T) {

@@ -66,8 +66,8 @@ func (c *languageCatalog) reload(ctx context.Context, services languageServices,
 	c.translationsLanguage = string(langCode)
 	c.coreRevision = settings.LanguageRevision
 	c.translations = translations
-	c.translationsMu.Unlock()
 	c.translationsRevision.Add(1)
+	c.translationsMu.Unlock()
 	return languageChanged, nil
 }
 
