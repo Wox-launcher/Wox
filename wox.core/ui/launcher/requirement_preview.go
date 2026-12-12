@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
@@ -103,7 +103,7 @@ func (a *requirementController) openRequirementFormLink(target string) {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		util.GetLogger().Error(ctx, fmt.Sprintf("open query requirement link: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("open query requirement link failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -203,7 +203,7 @@ func hasFormDefinitionType(definitions []formDefinition, definitionType string) 
 func (a *App) loadAIModels() {
 	a.aiSettings.LoadAIModels(context.Background(), a.services, a.sessionID, func(models []aiModel) {
 		if models == nil {
-			log.Printf("load AI models for requirement form: see controller error")
+			util.GetLogger().Warn(a.lifecycleCtx, "load AI models for requirement form failed")
 			a.invalidateChatSurfaces()
 			return
 		}
@@ -216,13 +216,17 @@ func (a *App) loadAIModels() {
 		for _, tableEditor := range []*formTableEditorState{a.formTables.launcherEditor, a.formTables.settingsEditor} {
 			if tableEditor != nil && tableEditor.rowForm != nil {
 				applyAIModelOptionsLocked(tableEditor.rowForm, models)
+				a.formTables.refreshAICommandFields(tableEditor, "")
 			}
+		}
+		if a.formTables.settingsEditor != nil {
+			a.settingsWindow.invalidateSettingsWindow()
 		}
 		if a.chat.chatPreview != nil && (a.chat.chatPreview.panel == "models" || a.chat.chatPreview.panel == chatCommandPanel) {
 			a.chat.chatPreview.panelSelected = 0
 			if a.chat.chatPreview.panel == "models" {
-				for index, model := range models {
-					if model == a.chat.chatPreview.chat.Model {
+				for index, item := range a.chat.commandPaletteItems() {
+					if item.current {
 						a.chat.chatPreview.panelSelected = index
 						break
 					}
@@ -639,7 +643,6 @@ func (a *requirementController) submitRequirementForm() {
 	state.active = false
 	state.revision++
 	revision := state.revision
-	formKey := state.key
 	pluginID := state.pluginID
 	a.restoreQueryTextInput()
 	_ = a.window().Invalidate()
@@ -652,38 +655,24 @@ func (a *requirementController) submitRequirementForm() {
 			updates[key] = values[key]
 		}
 		saveErr := a.services.UpdatePluginSettings(ctx, a.sessionID, pluginID, updates)
-		refreshQuery := false
 		if dispatchErr := a.runOnUI("apply query requirement settings", func() {
-			current := a.requirementForm != nil && a.requirementForm.key == formKey && a.requirementForm.revision == revision
-			if current {
-				a.requirementForm.saving = false
-				if saveErr != nil {
-					a.requirementForm.error = saveErr.Error()
-				}
-			}
-			if saveErr == nil {
-				query := a.querySession.query
-				query.QueryID = newID()
-				a.setQuery(query)
-				if err := a.applyWindowBounds(); err != nil {
-					log.Printf("resize launcher after requirement settings: %v", err)
-				}
-				refreshQuery = true
+			// A different query may have replaced this form during the save.
+			if a.requirementForm != state || state.revision != revision {
 				return
 			}
+			state.saving = false
+			if saveErr == nil {
+				a.restartQueryOnUI()
+				return
+			}
+			state.error = saveErr.Error()
 			_ = a.window().Invalidate()
 		}); dispatchErr != nil {
-			log.Printf("dispatch query requirement settings: %v", dispatchErr)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch query requirement settings failed: "+diagnostic.ErrorKind(dispatchErr))
 			return
 		}
 		if saveErr != nil {
-			log.Printf("save query requirement settings: %v", saveErr)
-			return
-		}
-		if refreshQuery {
-			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("refresh query after requirement settings: %v", err)
-			}
+			util.GetLogger().Warn(a.lifecycleCtx, "save query requirement settings failed: "+diagnostic.ErrorKind(saveErr))
 		}
 	})
 }

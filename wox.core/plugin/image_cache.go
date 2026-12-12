@@ -6,6 +6,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // ConvertIcon resolves a list icon using this plugin's cache ownership.
@@ -26,7 +27,7 @@ func (i *Instance) convertIcon(ctx context.Context, image common.WoxImage, confi
 	}
 	converted, err := common.ConvertPluginIcon(ctx, image, i.Metadata.Id, i.PluginDirectory, config)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to convert plugin image: plugin=%s err=%v", i.Metadata.Id, err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to convert plugin image: plugin=%s err=%s", queryDiagnosticPluginLabel(i), diagnostic.ErrorKind(err)))
 	}
 	return converted
 }
@@ -40,6 +41,6 @@ func (i *Instance) closeImageCache(ctx context.Context) {
 	}
 	i.imageCacheClosed = true
 	if err := common.ClearPluginImageCache(i.Metadata.Id); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to clear plugin image cache: plugin=%s err=%v", i.Metadata.Id, err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to clear plugin image cache: plugin=%s err=%s", queryDiagnosticPluginLabel(i), diagnostic.ErrorKind(err)))
 	}
 }

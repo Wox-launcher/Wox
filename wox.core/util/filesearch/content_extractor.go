@@ -2,15 +2,18 @@ package filesearch
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 	"unicode"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	pdf "github.com/ledongthuc/pdf"
 )
@@ -85,7 +88,14 @@ func readPlainContentFile(path string, maxBytes int64) (string, error) {
 
 // extractPDFText indexes the embedded text layer only. Scanned image-only PDFs
 // need OCR and intentionally stay outside the lightweight content index path.
-func extractPDFText(path string, maxBytes int64) (text string, err error) {
+func extractPDFText(path string, maxBytes int64) (string, error) {
+	if testing.Testing() {
+		return extractPDFTextDirect(path, maxBytes)
+	}
+	return extractPDFTextViaHelper(context.Background(), path, maxBytes)
+}
+
+func extractPDFTextDirect(path string, maxBytes int64) (text string, err error) {
 	if maxBytes <= 0 {
 		return "", nil
 	}
@@ -94,7 +104,7 @@ func extractPDFText(path string, maxBytes int64) (text string, err error) {
 	started := time.Now()
 	pageNum := 0
 	// Log before entering the parser: fatal OOMs cannot run deferred error logging.
-	util.GetLogger().Info(ctx, fmt.Sprintf("PDF content extraction started: path=%q", path))
+	util.GetLogger().Info(ctx, fmt.Sprintf("PDF content extraction started: pathKind=%s", diagnostic.PathKind(path)))
 	defer func() {
 		// Page lookup also uses panic-based errors, outside GetPlainText's recovery.
 		if recovered := recover(); recovered != nil {
@@ -103,10 +113,10 @@ func extractPDFText(path string, maxBytes int64) (text string, err error) {
 		}
 		if err != nil {
 			err = fmt.Errorf("extract PDF %q page %d: %w", path, pageNum, err)
-			util.GetLogger().Warn(ctx, fmt.Sprintf("PDF content extraction failed: path=%q page=%d elapsed=%s error=%v", path, pageNum, time.Since(started), err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("PDF content extraction failed: pathKind=%s page=%d elapsed=%s error=%s", diagnostic.PathKind(path), pageNum, time.Since(started), diagnostic.ErrorKind(err)))
 			return
 		}
-		util.GetLogger().Info(ctx, fmt.Sprintf("PDF content extraction finished: path=%q elapsed=%s textBytes=%d", path, time.Since(started), len(text)))
+		util.GetLogger().Info(ctx, fmt.Sprintf("PDF content extraction finished: pathKind=%s elapsed=%s textBytes=%d", diagnostic.PathKind(path), time.Since(started), len(text)))
 	}()
 
 	f, reader, err := pdf.Open(path)

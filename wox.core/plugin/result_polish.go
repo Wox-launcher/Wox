@@ -54,7 +54,14 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	ActionIconCostUs := time.Since(actionIconTimingStart).Microseconds()
 	actionCallbackStart := util.GetSystemTimestamp()
 	actionCallbackTimingStart := time.Now()
-	m.attachExternalActionCallbacks(pluginInstance, result.Actions)
+	producer := result.producer
+	if producer == nil {
+		producer = pluginInstance.implementationSlot()
+		if pluginInstance.process != nil && result.restoreItem == nil {
+			result.producer = producer
+		}
+	}
+	m.attachExternalActionCallbacks(producer, result.Actions)
 	ActionCallbackCost := util.GetSystemTimestamp() - actionCallbackStart
 	ActionCallbackCostUs := time.Since(actionCallbackTimingStart).Microseconds()
 	ActionSetupCost := util.GetSystemTimestamp() - actionSetupStart
@@ -72,7 +79,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	if converted, found := resultIconCache[sourceIcon]; found {
 		result.Icon = converted
 	} else {
-		result.Icon = m.convertResultIconWithRecorder(ctx, pluginInstance, query, layout, result.Id, result.Title, sourceIcon, iconRecorder)
+		result.Icon = m.convertResultIconWithRecorder(ctx, pluginInstance, query, layout, result.Id, sourceIcon, iconRecorder)
 		// This batch has one plugin/layout/size. Share ordinary conversions only:
 		// lazy icons carry per-result tokens and must retain distinct ownership.
 		if resultIconCache != nil && len(resultIconCache) < 128 && result.Icon.ImageType != common.WoxImageTypeLazyLoad {
@@ -198,15 +205,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	var originalPreview = result.Preview
 	previewWrapStart := util.GetSystemTimestamp()
 	previewWrapTimingStart := time.Now()
-	// Core-owned interactive previews intentionally bypass remote wrapping so the UI
-	// can detect the type before deciding whether grid previews are allowed.
-	if shouldWrapRemotePreview(result.Preview) {
-		result.Preview = WoxPreview{
-			PreviewType:   WoxPreviewTypeRemote,
-			PreviewData:   fmt.Sprintf("/preview?sessionId=%s&queryId=%s&id=%s", query.SessionId, query.Id, result.Id),
-			DefaultHidden: originalPreview.DefaultHidden,
-		}
-	}
+	result.Preview = previewForUI(result.Preview, query.SessionId, query.Id, result.Id)
 	PreviewWrapCost := util.GetSystemTimestamp() - previewWrapStart
 	PreviewWrapCostUs := time.Since(previewWrapTimingStart).Microseconds()
 	PreviewRemoteCost := util.GetSystemTimestamp() - previewRemoteStart
@@ -219,9 +218,9 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	scoreFeatureTimingStart := time.Now()
 	// ignoreAutoScore is a plugin-context control; global search still needs actioned-result ranking across providers.
 	ignoreAutoScore := !query.IsGlobalQuery() && pluginInstance.Metadata.IsSupportFeature(MetadataFeatureIgnoreAutoScore)
-	isMRUQuery := query.Env.IsMRU
-	if isMRUQuery {
-		// MRU restore owns ranking; plugin/action/favorite scores would leak normal query ranking into the MRU page.
+	isHomepageQuery := query.Env.IsHomepage
+	if isHomepageQuery {
+		// Homepage owns its own usage/recency ranking; normal query usage scores must not leak here.
 		ignoreAutoScore = true
 	}
 	ScoreFeatureCost := util.GetSystemTimestamp() - scoreFeatureStart
@@ -236,7 +235,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 		}
 	}
 	// System plugins use this to keep a navigation row, such as "..", first in global search.
-	if result.RankAboveUsage && !isMRUQuery {
+	if result.RankAboveUsage && !isHomepageQuery {
 		result.Score += rankAboveUsageScore
 	}
 	AutoScoreCost := util.GetSystemTimestamp() - autoScoreStart
@@ -256,7 +255,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	}
 	result.Tails = m.appendDevScoreTail(ctx, result.Tails, result.Score)
 	sourceHash = resolveResultSourceHash(pluginInstance, query, result, sourceHash)
-	m.applyResultBindingTitleTags(ctx, pluginInstance, query, &result, sourceHash)
+	m.applyResultTitleTags(ctx, pluginInstance, query, &result, sourceHash)
 	DevScoreTailCost := util.GetSystemTimestamp() - devScoreTailStart
 	DevScoreTailCostUs := time.Since(devScoreTailTimingStart).Microseconds()
 	ScoreCost := util.GetSystemTimestamp() - scoreStart
@@ -264,6 +263,8 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 
 	cacheStart := util.GetSystemTimestamp()
 	cacheTimingStart := time.Now()
+	result.Payloads = cloneResultPayloads(result.Payloads)
+	result.Actions = m.appendInjectedActions(ctx, pluginInstance, query, result)
 	// Create cache at the end
 	resultCopy := result
 	// Because we may have replaced preview with remote preview
@@ -365,7 +366,6 @@ func (m *Manager) logPolishResultTiming(ctx context.Context, query Query, plugin
 	tracker.SetRawString("queryId", query.Id)
 	tracker.SetRawString("plugin", pluginLabel)
 	tracker.SetRawString("resultId", result.Id)
-	tracker.SetString("title", result.Title)
 	tracker.SetInt64("totalMs", timing.TotalCost)
 	tracker.SetInt64("totalUs", timing.TotalCostUs)
 	tracker.SetInt64("actionSetupMs", timing.ActionSetupCost)

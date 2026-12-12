@@ -2,6 +2,21 @@ import { onMounted, shallowRef } from "vue";
 import { fetchRemotePluginCatalog } from "./remotePluginCatalog.mjs";
 import storePluginData from "../../../../../store-plugin.json";
 
+export type StorePluginPermissions = {
+  Network?: string[];
+  AllowCustomNetwork?: boolean;
+  AllowCustomFilesystem?: boolean;
+  URLSchemes?: string[];
+  Capabilities?: string[];
+};
+
+export type StorePluginWidget = {
+  Id: string;
+  Name: string;
+  Description?: string;
+  SupportedOS?: string[];
+};
+
 export type StorePluginManifest = {
   Id: string;
   Name: string;
@@ -20,12 +35,22 @@ export type StorePluginManifest = {
   DateUpdated?: string;
   StarCount?: number;
   DownloadCount?: number;
+  Permissions?: StorePluginPermissions;
+  Widgets?: StorePluginWidget[];
   I18n?: Record<string, Record<string, string>>;
+};
+
+export type LocalizedStorePluginWidget = {
+  Id: string;
+  Name: string;
+  Description: string;
+  SupportedOS: string[];
 };
 
 export type LocalizedStorePluginManifest = StorePluginManifest & {
   LocalizedName: string;
   LocalizedDescription: string;
+  LocalizedWidgets: LocalizedStorePluginWidget[];
 };
 
 export function fetchStorePlugins() {
@@ -53,6 +78,8 @@ export function getCurrentLangCode(lang: string) {
   if (normalizedLang.startsWith("ru")) return "ru_RU";
   if (normalizedLang.startsWith("ko")) return "ko_KR";
   if (normalizedLang.startsWith("ja")) return "ja_JP";
+  if (normalizedLang.startsWith("es")) return "es_ES";
+  if (normalizedLang.startsWith("ar")) return "ar_SA";
 
   return "en_US";
 }
@@ -69,10 +96,19 @@ export function translatePluginValue(plugin: StorePluginManifest, value: string 
 }
 
 export function localizePlugin(plugin: StorePluginManifest, lang: string): LocalizedStorePluginManifest {
+  const localizedWidgets: LocalizedStorePluginWidget[] = (plugin.Widgets || [])
+    .filter((widget) => widget && widget.Id && widget.Name)
+    .map((widget) => ({
+      Id: widget.Id,
+      Name: translatePluginValue(plugin, widget.Name, lang),
+      Description: widget.Description ? translatePluginValue(plugin, widget.Description, lang) : "",
+      SupportedOS: Array.isArray(widget.SupportedOS) ? widget.SupportedOS.filter(Boolean) : [],
+    }));
   return {
     ...plugin,
     LocalizedName: translatePluginValue(plugin, plugin.Name, lang),
     LocalizedDescription: translatePluginValue(plugin, plugin.Description, lang),
+    LocalizedWidgets: localizedWidgets,
   };
 }
 

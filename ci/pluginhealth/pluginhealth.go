@@ -19,6 +19,7 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	_ "wox/plugin/host"
+	_ "wox/plugin/host/wasm"
 	"wox/resource"
 	"wox/setting"
 	"wox/util"
@@ -39,7 +40,7 @@ const (
 
 	defaultHealthTimeout = 3 * time.Minute
 	healthCleanupTimeout = time.Minute
-	// Matches the Node/Python host RPC wait in WebsocketHost.invokeMethod.
+	// Matches the Node/Python host RPC wait in IPCHost.invokeMethod.
 	// Script plugins default to a 10s interactive cap; health checks raise that
 	// via WOX_SCRIPT_EXECUTION_TIMEOUT so slow network fallbacks can finish.
 	healthQueryTimeout        = 30 * time.Second
@@ -253,7 +254,7 @@ func bootstrapPluginHealth(ctx context.Context, dataDir string) (string, error) 
 	if err := util.GetLocation().Init(); err != nil {
 		return "", fmt.Errorf("initialize location: %w", err)
 	}
-	if err := resource.Extract(ctx); err != nil {
+	if err := resource.Extract(ctx, nil); err != nil {
 		return "", fmt.Errorf("extract host resources: %w", err)
 	}
 	if err := database.Init(ctx); err != nil {
@@ -313,7 +314,13 @@ func checkStorePlugin(parent context.Context, timeout time.Duration, manifest pl
 		return result
 	}
 
-	if err := plugin.GetPluginManager().WaitPluginInit(ctx, manifest.Id); err != nil {
+	// Installation only indexes lazy plugins. This probe explicitly exercises initialization and query.
+	release, initErr := plugin.GetPluginManager().UsePluginProcess(ctx, instance)
+	if initErr == nil {
+		defer release()
+		initErr = plugin.GetPluginManager().WaitPluginInit(ctx, manifest.Id)
+	}
+	if err := initErr; err != nil {
 		recordInitDuration(&result, instance)
 		result.Status = healthStatusFailed
 		result.Stage = healthStageInit
@@ -407,7 +414,11 @@ func isTransientHealthQueryError(err error) bool {
 
 // probePluginQuery treats empty results as success and reports execution failures.
 func probePluginQuery(ctx context.Context, instance *plugin.Instance, query plugin.Query) (queryErr error) {
-	if instance == nil || instance.Plugin == nil {
+	if instance == nil {
+		return fmt.Errorf("plugin instance is missing")
+	}
+	impl := instance.Implementation()
+	if impl == nil {
 		return fmt.Errorf("plugin runtime is not loaded")
 	}
 	defer func() {
@@ -415,10 +426,10 @@ func probePluginQuery(ctx context.Context, instance *plugin.Instance, query plug
 			queryErr = fmt.Errorf("plugin query panic: %v", r)
 		}
 	}()
-	if fallible, ok := instance.Plugin.(fallibleQuery); ok {
+	if fallible, ok := impl.(fallibleQuery); ok {
 		_, queryErr = fallible.QueryWithError(ctx, query)
 	} else {
-		_ = instance.Plugin.Query(ctx, query)
+		_ = impl.Query(ctx, query)
 	}
 	if queryErr == nil && instance.Host != nil && !instance.Host.IsStarted(ctx) {
 		queryErr = fmt.Errorf("plugin host exited during query")
@@ -690,10 +701,6 @@ func (pluginHealthUI) OpenSettingWindow(context.Context, common.SettingWindowCon
 
 func (pluginHealthUI) OpenOnboardingWindow(context.Context) {}
 
-func (pluginHealthUI) OpenNotesWindow(context.Context, common.NotesWindowRequest) {}
-
-func (pluginHealthUI) RefreshNotesWindow(context.Context, string) {}
-
 func (pluginHealthUI) OpenMacOSPermissionFlow(context.Context, string) {}
 
 func (pluginHealthUI) PickFiles(context.Context, common.PickFilesParams) []string { return nil }
@@ -741,6 +748,8 @@ func (pluginHealthUI) RemoveResult(context.Context, interface{}) bool { return f
 func (pluginHealthUI) PushResults(context.Context, interface{}) bool { return false }
 
 func (pluginHealthUI) IsVisible(context.Context) bool { return false }
+func (pluginHealthUI) HasAnyVisibleSession() bool     { return false }
+func (pluginHealthUI) IsPrimarySession(string) bool   { return false }
 
 func (pluginHealthUI) SendChatResponse(context.Context, common.AIChatData) {}
 

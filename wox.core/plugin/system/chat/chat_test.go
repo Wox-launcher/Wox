@@ -286,7 +286,7 @@ func TestAIChatMRURestoreTargetsSavedChat(t *testing.T) {
 	api := &chatTestAPI{}
 	chatPlugin := &AIChatPlugin{api: api}
 	chatPlugin.replaceChatSummaries([]common.AIChatData{{Id: "saved-chat", Title: "Saved chat"}})
-	result, err := chatPlugin.handleMRURestore(context.Background(), plugin.MRUData{ContextData: common.ContextData{"ai_chat_active_id": "saved-chat"}})
+	result, err := chatPlugin.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{Data: common.ContextData{"ai_chat_active_id": "saved-chat"}})
 	if err != nil {
 		t.Fatal(err)
 	}

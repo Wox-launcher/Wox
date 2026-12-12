@@ -58,7 +58,7 @@ Use the same setup for other sites, replacing the query with your own keyword fo
 
 ## Add a tray entry if you prefer clicking
 
-To open the same panel with the mouse, add an entry in **Settings → General → Tray Queries**. Tray Queries are not available in Linux Wayland sessions.
+To open the same panel with the mouse, add an entry in **Settings → General → Tray Queries**. On Linux, [Tray Queries](/guide/usage/hotkeys#tray-queries) are available only on Hyprland under Omarchy.
 
 | Field | Example value |
 | --- | --- |

@@ -80,19 +80,3 @@ func TestUIAControlTypeLabel(t *testing.T) {
 		t.Fatalf("unknown id label = %q", got)
 	}
 }
-
-func TestTruncateUIALog(t *testing.T) {
-	if got := truncateUIALog("short"); got != "short" {
-		t.Fatalf("short = %q", got)
-	}
-
-	runes := make([]rune, uiaNameLogMaxRunes+5)
-	for i := range runes {
-		runes[i] = '选'
-	}
-	got := truncateUIALog(string(runes))
-	want := string(runes[:uiaNameLogMaxRunes]) + "..."
-	if got != want {
-		t.Fatalf("truncated = %q, want %q", got, want)
-	}
-}

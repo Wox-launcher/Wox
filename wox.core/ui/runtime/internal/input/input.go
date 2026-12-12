@@ -104,6 +104,7 @@ const (
 	PointerDown
 	PointerUp
 	PointerScroll
+	PointerMagnify
 )
 
 // PointerButton names the button involved in a pointer transition.
@@ -134,11 +135,27 @@ const (
 	PointerCursorGrab
 )
 
+// ScrollPhase distinguishes finger movement from momentum when the device reports it.
+type ScrollPhase uint8
+
+const (
+	ScrollPhaseUnspecified ScrollPhase = iota
+	ScrollPhaseBegan
+	ScrollPhaseDirect
+	ScrollPhaseMomentum
+)
+
 // PointerEvent uses logical client coordinates; positive scroll Y means upward motion.
 type PointerEvent struct {
-	Kind      PointerEventKind
-	Position  Point
-	Button    PointerButton
-	Scroll    Point
-	Modifiers KeyModifiers
+	Kind     PointerEventKind
+	Position Point
+	Button   PointerButton
+	Scroll   Point
+	// WheelTicks is the signed dominant-axis motion of a physical wheel, in notches.
+	// High-resolution wheels can deliver a single notch over several events.
+	WheelTicks  float64
+	ScrollPhase ScrollPhase
+	// Magnification is the fractional change since the previous pinch event (0.1 enlarges by 10%).
+	Magnification float32
+	Modifiers     KeyModifiers
 }

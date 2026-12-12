@@ -9,13 +9,24 @@ import (
 
 var ChatStreamNoContentErr = errors.New("chat stream no content")
 
+// ErrChatIterationLimit marks a provider's terminal turn limit.
+var ErrChatIterationLimit = errors.New("chat iteration limit reached")
+
 var providerFactories = map[common.ProviderName]func(ctx context.Context, providerSetting setting.AIProvider) Provider{}
+
+// ModelInfo carries live catalog metadata separately from the persisted model identity.
+type ModelInfo struct {
+	common.Model
+	common.ModelCapabilities
+	ReasoningEfforts       []string
+	DefaultReasoningEffort string
+}
 
 type Provider interface {
 	GetIcon() common.WoxImage
 	GetDefaultHost() string
 	ChatStream(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions) (ChatStream, error)
-	Models(ctx context.Context) ([]common.Model, error)
+	Models(ctx context.Context) ([]ModelInfo, error)
 	Ping(ctx context.Context) error
 }
 

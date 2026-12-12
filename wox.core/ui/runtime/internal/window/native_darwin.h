@@ -14,7 +14,8 @@ enum {
   WOX_DARWIN_FRAME_SURFACE_BUSY = 2,
 };
 
-int32_t wox_darwin_run(uintptr_t context);
+int32_t wox_darwin_run(uintptr_t context, int32_t task_owned);
+void wox_darwin_stop_run_loop(void);
 int32_t wox_darwin_call(uintptr_t context);
 int32_t wox_darwin_post(uintptr_t context);
 int32_t wox_darwin_acquire_overlay_cursor(void);
@@ -25,13 +26,14 @@ enum {
   WOX_TITLE_BAR_MAXIMIZE = 4,
 };
 
-WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t resizable, int32_t transparent, float aspect_ratio, uintptr_t context);
+WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t focus_without_activation, int32_t resizable, int32_t transparent, float aspect_ratio, uintptr_t context);
 int32_t wox_darwin_window_set_title_bar_controls(WoxDarwinWindow *window, float height, uint8_t controls);
 uint64_t wox_darwin_window_show(WoxDarwinWindow *window);
 int32_t wox_darwin_window_hide(WoxDarwinWindow *window);
 int32_t wox_darwin_window_is_focused(WoxDarwinWindow *window);
 int32_t wox_darwin_window_set_bounds(WoxDarwinWindow *window, float x, float y, float width, float height);
 int32_t wox_darwin_window_get_bounds(WoxDarwinWindow *window, float *x, float *y, float *width, float *height);
+int32_t wox_darwin_window_set_move_parent(WoxDarwinWindow *child, WoxDarwinWindow *parent);
 int32_t wox_darwin_window_capture_png(WoxDarwinWindow *window, const char *path);
 int32_t wox_darwin_capture_display_png(uint32_t display_id, const char *path);
 int32_t wox_darwin_capture_display_bgra(uint32_t display_id, int32_t x, int32_t y, int32_t width, int32_t height, void *pixels);
@@ -106,5 +108,6 @@ int32_t wox_darwin_window_end_edge_fade(WoxDarwinWindow *window, float x, float 
 
 int32_t wox_darwin_test_opacity(uint8_t *pixels, int32_t size, float scale, float opacity);
 int32_t wox_darwin_test_edge_fade(uint8_t *pixels, int32_t size, float scale, float top, float bottom);
+int32_t wox_darwin_test_render_layer_drops_transitions(void);
 
 #endif

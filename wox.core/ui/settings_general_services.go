@@ -9,8 +9,9 @@ import (
 	"strings"
 
 	"wox/ai"
+	"wox/cloudsync"
 	"wox/common"
-	corehotkey "wox/hotkey"
+	"wox/developerapi"
 	"wox/i18n"
 	"wox/plugin"
 	pluginhost "wox/plugin/host"
@@ -18,7 +19,7 @@ import (
 	"wox/setting"
 	"wox/telemetry"
 	"wox/ui/contract"
-	woxui "wox/ui/runtime"
+	"wox/updater"
 	"wox/util"
 	"wox/util/font"
 	"wox/util/keyboard"
@@ -36,6 +37,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 	if chater := plugin.GetPluginManager().GetAIChatPluginChater(ctx); chater != nil {
 		skills = chater.GetAllSkills(ctx)
 	}
+	language, languageRevision := i18n.GetI18nManager().ActiveLanguage()
 	return contract.GeneralSettings{
 		EnableAutostart:                    woxSetting.EnableAutostart.Get(),
 		MainHotkey:                         woxSetting.MainHotkey.Get(),
@@ -44,20 +46,26 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		SelectionHotkey:                    woxSetting.SelectionHotkey.Get(),
 		RefinementHotkey:                   woxSetting.RefinementHotkey.Get(),
 		ActionPanelHotkey:                  woxSetting.ActionPanelHotkey.Get(),
+		PreviewToggleHotkey:                woxSetting.PreviewToggleHotkey.Get(),
+		ClearQueryHotkey:                   woxSetting.ClearQueryHotkey.Get(),
+		RecallQueryHotkey:                  woxSetting.RecallQueryHotkey.Get(),
 		NavigationBindings:                 woxSetting.NavigationBindings.Get(),
+		NavigationUpHotkey:                 woxSetting.NavigationUpHotkey.Get(),
+		NavigationDownHotkey:               woxSetting.NavigationDownHotkey.Get(),
+		NavigationLeftHotkey:               woxSetting.NavigationLeftHotkey.Get(),
+		NavigationRightHotkey:              woxSetting.NavigationRightHotkey.Get(),
 		IgnoreHotkeysOnFullscreen:          woxSetting.IgnoreHotkeysOnFullscreen.Get(),
 		FullscreenDetectionSupported:       window.SupportsActiveWindowFullscreen(),
 		IgnoredHotkeyApps:                  append([]setting.IgnoredHotkeyApp(nil), woxSetting.IgnoredHotkeyApps.Get()...),
 		LogLevel:                           util.NormalizeLogLevel(woxSetting.LogLevel.Get()),
-		UseSoftwareRendering:               woxSetting.UseSoftwareRendering.Get(),
-		SoftwareRenderingRestartRequired:   woxSetting.UseSoftwareRendering.Get() != woxui.SoftwareRenderingEnabled(),
 		UsePinYin:                          woxSetting.UsePinYin.Get(),
 		SwitchInputMethodABC:               woxSetting.SwitchInputMethodABC.Get(),
 		HideOnStart:                        woxSetting.HideOnStart.Get(),
 		OnboardingFinished:                 woxSetting.OnboardingFinished.Get(),
 		HideOnLostFocus:                    woxSetting.HideOnLostFocus.Get(),
 		ShowTray:                           woxSetting.ShowTray.Get(),
-		LangCode:                           woxSetting.LangCode.Get(),
+		LangCode:                           language,
+		LanguageRevision:                   languageRevision,
 		QueryHotkeys:                       append([]setting.QueryHotkey(nil), woxSetting.QueryHotkeys.Get()...),
 		ResultBindings:                     resultBindingsFromWoxSetting(woxSetting),
 		QueryAliases:                       append([]setting.QueryAlias(nil), woxSetting.QueryAliases.Get()...),
@@ -79,20 +87,30 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		IsEvdevReadAvailable:               keyboard.IsEvdevReadAvailable(),
 		EnableAutoBackup:                   woxSetting.EnableAutoBackup.Get(),
 		EnableAutoUpdate:                   woxSetting.EnableAutoUpdate.Get(),
+		ManagedUpdateCommand:               updater.ManagedUpdateCommand(),
 		ReleaseChannel:                     woxSetting.ReleaseChannel.Get(),
 		EnableAnonymousUsageStats:          woxSetting.EnableAnonymousUsageStats.Get(),
+		DeveloperAPIEnabled:                woxSetting.DeveloperAPIEnabled.Get() && !privacy.IsEnabled(),
+		DeveloperAPIActive:                 developerapi.Default.Token() != "",
+		DeveloperAPIPort:                   woxSetting.DeveloperAPIPort.Get(),
 		EnablePrivacyMode:                  privacy.IsEnabled(),
 		EnableOfflineMode:                  woxSetting.EnableOfflineMode.Get(),
 		CustomPythonPath:                   woxSetting.CustomPythonPath.Get(),
 		CustomNodejsPath:                   woxSetting.CustomNodejsPath.Get(),
 		CloudSyncServerURL:                 woxSetting.CloudSyncServerUrl.Get(),
 		CloudSyncDisabledPlugins:           append([]string(nil), woxSetting.CloudSyncDisabledPlugins.Get()...),
+		CloudSyncCrossPlatformHotkeys:      woxSetting.CloudSyncCrossPlatformHotkeys.Get(),
 		HiddenPluginStores:                 append([]string(nil), woxSetting.HiddenPluginStores.Get()...),
 		AppWidth:                           woxSetting.AppWidth.Get(),
 		MaxResultCount:                     woxSetting.MaxResultCount.Get(),
+		PluginIdleExitSeconds:              setting.NormalizePluginIdleExitSeconds(woxSetting.PluginIdleExitSeconds.Get()),
+		EnablePluginStandby:                woxSetting.EnablePluginStandby.Get(),
 		UIDensity:                          woxSetting.UiDensity.Get(),
 		ThemeID:                            woxSetting.ThemeId.Get(),
 		AppFontFamily:                      woxSetting.AppFontFamily.Get(),
+		HolidayDecorations:                 woxSetting.HolidayDecorations.Get(),
+		ShowHomepageResults:                woxSetting.ShowHomepageResults.Get(),
+		HomepageMaxResultCount:             woxSetting.HomepageResultLimit(),
 		EnableQueryCompletionHint:          woxSetting.EnableQueryCompletionHint.Get(),
 		EnableGlance:                       woxSetting.EnableGlance.Get(),
 		PrimaryGlance:                      woxSetting.PrimaryGlance.Get(),
@@ -108,8 +126,16 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 
 // AvailableLanguages returns the supported UI language catalog.
 func (s *CoreServices) AvailableLanguages(ctx context.Context, sessionID string) ([]i18n.Lang, error) {
-	_ = uiServiceContext(ctx, sessionID)
-	return append([]i18n.Lang(nil), i18n.GetSupportedLanguages()...), nil
+	manager := i18n.GetI18nManager()
+	languages := i18n.GetSupportedLanguages()
+	for index := range languages {
+		code := languages[index].Code
+		languages[index].Installed = manager.PackInstalled(code)
+		if !languages[index].Installed {
+			languages[index].DownloadError, _ = languageAutomaticErrors.Load(code)
+		}
+	}
+	return languages, nil
 }
 
 // MacOSPermissionStatus checks current permission state without prompting.
@@ -159,59 +185,28 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 	floatValue, _ := strconv.ParseFloat(value, 64)
 	updatedValue := value
 
-	// Register hotkeys before persistence so a failed system bind cannot leave settings ahead of the OS state.
-	switch key {
-	case "MainHotkey":
-		if value != woxSetting.MainHotkey.Get() {
-			if err := GetUIManager().RegisterMainHotkey(ctx, value); err != nil {
-				return err
-			}
-		}
-		woxSetting.MainHotkey.Set(value)
-		return privacy.RefreshPreservedSettings(woxSetting)
-	case "SelectionHotkey":
-		if value != woxSetting.SelectionHotkey.Get() {
-			if err := GetUIManager().RegisterSelectionHotkey(ctx, value); err != nil {
-				return err
-			}
-		}
-		woxSetting.SelectionHotkey.Set(value)
-		return privacy.RefreshPreservedSettings(woxSetting)
-	case "RefinementHotkey":
-		if err := woxSetting.RefinementHotkey.Set(value); err != nil {
-			return err
-		}
-		return privacy.RefreshPreservedSettings(woxSetting)
-	case "ActionPanelHotkey":
-		woxSetting.ActionPanelHotkey.Set(value)
-		return privacy.RefreshPreservedSettings(woxSetting)
-	case "QueryHotkeys":
-		queryHotkeys, err := parseQueryHotkeysSettingValue(value)
+	if cloudsync.SharedHotkeyKey(key) != "" {
+		return cloudsync.WithLocalSyncMutation(func() error {
+			return updateLocalHotkeySetting(ctx, woxSetting, key, value)
+		})
+	}
+	if key == cloudsync.CrossPlatformHotkeysSetting {
+		enabled, err := strconv.ParseBool(value)
 		if err != nil {
 			return err
 		}
-		if err := plugin.ValidateQueryHotkeysAgainstBindings(queryHotkeys, resultBindingsFromWoxSetting(woxSetting)); err != nil {
-			return err
-		}
-		config := corehotkey.WoxConfigFromSetting(woxSetting)
-		config.QueryHotkeys = queryHotkeys
-		if err := GetUIManager().registerWoxHotkeys(ctx, config, true); err != nil {
-			return err
-		}
-		woxSetting.QueryHotkeys.Set(queryHotkeys)
-		return nil
-	case "ResultBindings":
-		bindings, err := parseResultBindingsSettingValue(value)
-		if err != nil {
-			return err
-		}
-		return GetUIManager().applyResultBindings(ctx, bindings)
+		return cloudsync.WithLocalSyncMutation(func() error {
+			if enabled == woxSetting.CloudSyncCrossPlatformHotkeys.Get() {
+				return nil
+			}
+			return woxSetting.CloudSyncCrossPlatformHotkeys.Set(enabled)
+		})
 	}
 
 	switch key {
 	case "NavigationBindings":
 		mode := setting.NavigationBindingMode(value)
-		if mode != setting.NavigationBindingModeOff && mode != setting.NavigationBindingModeEmacs && mode != setting.NavigationBindingModeVim {
+		if mode != setting.NavigationBindingModeOff && mode != setting.NavigationBindingModeEmacs && mode != setting.NavigationBindingModeVim && mode != setting.NavigationBindingModeCustom {
 			return fmt.Errorf("invalid navigation bindings: %q", value)
 		}
 		if err := woxSetting.NavigationBindings.Set(mode); err != nil {
@@ -238,10 +233,6 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		if err := woxSetting.LogLevel.Set(updatedValue); err != nil {
 			return err
 		}
-	case "UseSoftwareRendering":
-		if err := woxSetting.UseSoftwareRendering.Set(boolValue); err != nil {
-			return err
-		}
 	case "UsePinYin":
 		woxSetting.UsePinYin.Set(boolValue)
 	case "SwitchInputMethodABC":
@@ -255,7 +246,7 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 	case "ShowTray":
 		woxSetting.ShowTray.Set(boolValue)
 	case "LangCode":
-		woxSetting.LangCode.Set(i18n.LangCode(value))
+		return s.ChangeLanguage(ctx, sessionID, i18n.LangCode(value), nil)
 	case "QueryAliases":
 		var aliases []setting.QueryAlias
 		if err := json.Unmarshal([]byte(value), &aliases); err != nil {
@@ -345,6 +336,10 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 			}
 		}
 		woxSetting.CustomNodejsPath.Set(value)
+	case "DeveloperAPIEnabled", "DeveloperAPIPort", "DeveloperAPIRotate":
+		if err := developerapi.Default.Update(ctx, key, value); err != nil {
+			return err
+		}
 	case "HttpProxyEnabled":
 		woxSetting.HttpProxyEnabled.Set(boolValue)
 	case "HttpProxyUrl":
@@ -353,6 +348,26 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		woxSetting.AppWidth.Set(int(floatValue))
 	case "MaxResultCount":
 		woxSetting.MaxResultCount.Set(int(floatValue))
+	case "PluginIdleExitSeconds":
+		seconds, parseErr := strconv.Atoi(strings.TrimSpace(value))
+		if parseErr != nil || seconds < setting.MinPluginIdleExitSeconds {
+			return fmt.Errorf("%s", i18n.GetI18nManager().TranslateWox(ctx, "ui_runtime_processes_idle_exit_error"))
+		}
+		if err := woxSetting.PluginIdleExitSeconds.Set(seconds); err != nil {
+			return err
+		}
+		// Wake the watchdog so countdowns and idle exits follow the new timeout promptly.
+		plugin.GetPluginManager().CheckHostsAfterWake()
+	case "EnablePluginStandby":
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return err
+		}
+		if err := woxSetting.EnablePluginStandby.Set(enabled); err != nil {
+			return err
+		}
+		updatedValue = strconv.FormatBool(enabled)
+		plugin.GetPluginManager().CheckHostsAfterWake()
 	case "UiDensity":
 		density := setting.NormalizeUiDensity(value)
 		updatedValue = string(density)
@@ -364,6 +379,26 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 	case "AppFontFamily":
 		normalized := font.NormalizeConfiguredFontFamily(value, font.GetSystemFontFamilies(ctx))
 		woxSetting.AppFontFamily.Set(normalized)
+	case "HolidayDecorations":
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return err
+		}
+		if err := woxSetting.HolidayDecorations.Set(enabled); err != nil {
+			return err
+		}
+	case "ShowHomepageResults":
+		if err := woxSetting.ShowHomepageResults.Set(boolValue); err != nil {
+			return err
+		}
+	case "HomepageMaxResultCount":
+		count, err := strconv.Atoi(value)
+		if err != nil || count < setting.MinHomepageResultCount || count > setting.MaxHomepageResultCount {
+			return fmt.Errorf("homepage result count must be between %d and %d", setting.MinHomepageResultCount, setting.MaxHomepageResultCount)
+		}
+		if err := woxSetting.HomepageMaxResultCount.Set(count); err != nil {
+			return err
+		}
 	case "EnableQueryCompletionHint":
 		woxSetting.EnableQueryCompletionHint.Set(boolValue)
 	case "EnableGlance":
@@ -398,6 +433,11 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 			return err
 		}
 	case "EnablePrivacyMode":
+		if boolValue {
+			if err := developerapi.Default.Update(ctx, "DeveloperAPIEnabled", "false"); err != nil {
+				return err
+			}
+		}
 		if err := privacy.SetEnabled(boolValue, woxSetting); err != nil {
 			return err
 		}
@@ -465,7 +505,5 @@ func normalizeHiddenPluginStores(stores []string) []string {
 	return next
 }
 
-// RestartWox uses the same orderly handoff as the system command.
-func (s *CoreServices) RestartWox(ctx context.Context, sessionID string) error {
-	return GetUIManager().RestartApp(uiServiceContext(ctx, sessionID))
-}
+// DeveloperAPIToken keeps the secret out of general settings snapshots and search.
+func (s *CoreServices) DeveloperAPIToken() string { return developerapi.Default.Token() }

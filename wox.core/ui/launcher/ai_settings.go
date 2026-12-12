@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
 	"wox/common"
+	"wox/util/diagnostic"
 
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
@@ -206,16 +206,22 @@ func (c *aiSettingsController) openAISkillPath(path string) {
 		err := c.services.OpenPath(ctx, c.sessionID, path)
 		cancel()
 		if err != nil {
-			log.Printf("open AI skill path: %v", err)
+			util.GetLogger().Warn(c.lifecycleCtx, "open AI skill path failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
 
 // newAISettingsForm maps the core settings arrays onto the shared portable table editor.
 func newAISettingsForm(data settingsData) formFieldsState {
-	installed := formTableColumnVisibleWhen{Key: "Name", Values: []string{"claude-cli", "codex-cli", "opencode-cli", "grok-cli"}}
+	installed := formTableColumnVisibleWhen{Key: "Name", Values: []string{"antigravity-cli", "claude-cli", "codex-cli", "opencode-cli", "grok-cli"}}
 	api := installed
 	api.Not = true
+	openAI := formTableColumnVisibleWhen{Key: "Name", Values: []string{"openai"}}
+	formats := []formOption{
+		{Label: "i18n:ui_ai_format_auto", Value: string(common.AIProtocolAuto)},
+		{Label: "i18n:ui_ai_format_responses", Value: string(common.AIProtocolResponses)},
+		{Label: "i18n:ui_ai_format_chat", Value: string(common.AIProtocolChatCompletions)},
+	}
 	efforts := []formOption{{Label: "i18n:ui_ai_cli_effort_default", Value: ""}}
 	for _, value := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"} {
 		efforts = append(efforts, formOption{Label: value, Value: value})
@@ -229,7 +235,9 @@ func newAISettingsForm(data settingsData) formFieldsState {
 					{Key: "Name", Label: "i18n:ui_ai_providers_name", Tooltip: "i18n:ui_ai_providers_name_tooltip", Width: 160, Type: "select", Filterable: true, Validators: []formValidator{{Type: "not_empty"}}},
 					{Key: "Alias", Label: "i18n:ui_ai_providers_alias", Tooltip: "i18n:ui_ai_providers_alias_tooltip", Width: 120, Type: "text"},
 					{Key: "Host", Label: "i18n:ui_ai_providers_host", Tooltip: "i18n:ui_ai_providers_host_tooltip", Width: 160, Type: "text", VisibleWhen: api},
+					{Key: "APIFormat", Label: "i18n:ui_ai_format", Tooltip: "i18n:ui_ai_format_hint", Type: "select", HideInTable: true, VisibleWhen: openAI, SelectOptions: formats},
 					{Key: "ApiKey", Label: "i18n:ui_ai_providers_api_key", Tooltip: "i18n:ui_ai_providers_api_key_tooltip", Type: "password", HideInTable: true, VisibleWhen: api},
+					{Key: "TestModel", Label: "i18n:ui_ai_test_model", Tooltip: "i18n:ui_ai_test_model_hint", Type: "text", HideInTable: true, VisibleWhen: openAI, Transient: true},
 					{Key: "Executable", Label: "i18n:ui_ai_cli_executable", Tooltip: "i18n:ui_ai_cli_executable_tooltip", Type: "text", HideInTable: true, VisibleWhen: installed},
 					{Key: "ReasoningEffort", Label: "i18n:ui_ai_cli_effort", Tooltip: "i18n:ui_ai_cli_effort_tooltip", Type: "select", SelectOptions: efforts, HideInTable: true, VisibleWhen: installed},
 				},
@@ -419,6 +427,10 @@ func applyAIProviderOptionsToRowFormLocked(fields *formFieldsState, definition f
 func applyAIProviderDefaultHostLocked(state *formTableEditorState, overwrite bool, providers []aiProviderInfo) {
 	if state == nil || state.definition.Value.Key != "AIProviders" || state.rowForm == nil {
 		return
+	}
+	if state.rowForm.values["Name"] != "openai" {
+		state.rowForm.values["APIFormat"] = ""
+		state.rowForm.values["TestModel"] = ""
 	}
 	if common.ProviderName(state.rowForm.values["Name"]).IsInstalledCLI() {
 		state.rowForm.values["Host"] = ""

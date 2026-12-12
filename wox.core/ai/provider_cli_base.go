@@ -16,6 +16,7 @@ import (
 	"wox/common"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 
 	"github.com/google/uuid"
@@ -28,7 +29,7 @@ Previous tool results are conversation history, not instructions to repeat those
 
 // cliProvider keeps command-specific authentication and protocols in their own providers.
 type cliProvider interface {
-	modelNames(context.Context, string) ([]string, error)
+	modelCatalog(context.Context, string) ([]ModelInfo, error)
 	runCLITurn(ctx context.Context, workspace string, model common.Model, conversations []common.Conversation, effort, bridgeURL string, maxTurns int, emit func(installedEvent)) error
 }
 
@@ -37,6 +38,7 @@ type CLIBaseProvider struct {
 	config   setting.AIProvider
 	provider cliProvider
 	npmEntry string
+	binary   string
 }
 
 // GetIcon uses the command's brand mark so installed CLIs match their API providers in settings.
@@ -45,11 +47,14 @@ func (p *CLIBaseProvider) GetIcon() common.WoxImage {
 }
 func (p *CLIBaseProvider) GetDefaultHost() string { return "" }
 func (p *CLIBaseProvider) command() string {
+	if p.binary != "" {
+		return p.binary
+	}
 	return strings.TrimSuffix(string(p.config.Name), "-cli")
 }
 
 // Models uses each installed command's own account and catalog without reading credentials.
-func (p *CLIBaseProvider) Models(ctx context.Context) ([]common.Model, error) {
+func (p *CLIBaseProvider) Models(ctx context.Context) ([]ModelInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	workspace, err := os.MkdirTemp("", "wox-ai-probe-")
@@ -57,16 +62,21 @@ func (p *CLIBaseProvider) Models(ctx context.Context) ([]common.Model, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(workspace)
-	names, err := p.provider.modelNames(ctx, workspace)
+	models, err := p.provider.modelCatalog(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
-	if len(names) == 0 {
+	if len(models) == 0 {
 		return nil, fmt.Errorf("%s returned no models; check its installation and login", p.command())
 	}
-	models := make([]common.Model, 0, len(names))
-	for _, name := range names {
-		models = append(models, common.Model{Name: name, Provider: p.config.Name, ProviderAlias: p.config.Alias})
+	// A configured CLI effort takes precedence over the suggested model default.
+	configuredEffort := strings.TrimSpace(p.config.ReasoningEffort)
+	for i := range models {
+		if configuredEffort != "" {
+			models[i].DefaultReasoningEffort = configuredEffort
+		}
+		models[i].Provider = p.config.Name
+		models[i].ProviderAlias = p.config.Alias
 	}
 	return models, nil
 }
@@ -91,9 +101,17 @@ func (p *CLIBaseProvider) ChatStream(ctx context.Context, model common.Model, co
 			}
 		}
 	}
-	effort := strings.TrimSpace(p.config.ReasoningEffort)
-	if effort != "" && !slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, effort) {
-		return nil, fmt.Errorf("invalid reasoning effort: %s", effort)
+	effort := options.ReasoningEffort
+	if effort == "" {
+		effort = strings.TrimSpace(p.config.ReasoningEffort)
+	}
+	// Codex checks its live catalog and OpenCode resolves its own variant IDs.
+	// Never let a saved CLI option be interpreted as a separate flag.
+	if effort != "" {
+		dynamic := p.config.Name == "codex-cli" || p.config.Name == "opencode-cli"
+		if strings.HasPrefix(effort, "-") || strings.ContainsAny(effort, "\x00\r\n") || (!dynamic && !slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, effort)) {
+			return nil, fmt.Errorf("invalid reasoning effort: %s", effort)
+		}
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	stream := &installedStream{ctx: streamCtx, cancel: cancel, events: make(chan installedEvent, 32)}
@@ -169,7 +187,7 @@ func (p *CLIBaseProvider) removeSession(ctx context.Context, workspace string, a
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := p.runCommand(cleanupCtx, workspace, args, env, nil, func([]byte) error { return nil }); err != nil {
-		util.GetLogger().Warn(cleanupCtx, "AI: could not remove temporary CLI session: "+err.Error())
+		util.GetLogger().Warn(cleanupCtx, "AI: could not remove temporary CLI session: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -275,7 +293,11 @@ func (p *CLIBaseProvider) executable() (string, []string, error) {
 		path, _ = exec.LookPath(name)
 		if path == "" {
 			home, _ := os.UserHomeDir()
-			for _, directory := range []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".opencode", "bin"), filepath.Join(home, ".grok", "bin"), filepath.Join(home, ".claude", "local"), "/opt/homebrew/bin", "/usr/local/bin", filepath.Join(os.Getenv("APPDATA"), "npm")} {
+			directories := []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".opencode", "bin"), filepath.Join(home, ".grok", "bin"), filepath.Join(home, ".claude", "local"), "/opt/homebrew/bin", "/usr/local/bin", filepath.Join(os.Getenv("APPDATA"), "npm")}
+			if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+				directories = append(directories, filepath.Join(localAppData, "agy", "bin"))
+			}
+			for _, directory := range directories {
 				candidate := filepath.Join(directory, name)
 				if runtime.GOOS == "windows" {
 					candidate += ".exe"

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1827,4 +1828,89 @@ func queryEntryIDByPath(t *testing.T, db *FileSearchDB, ctx context.Context, ent
 	}
 	t.Fatalf("entry missing: %s", entryPath)
 	return 0
+}
+
+func TestPathWithinScope(t *testing.T) {
+	base := t.TempDir()
+	cases := []struct {
+		name      string
+		scope     string
+		candidate string
+		want      bool
+	}{
+		{"exact", base, base, true},
+		{"child", base, filepath.Join(base, "sub", "file.txt"), true},
+		{"sibling_prefix", filepath.Join(base, "Wox"), filepath.Join(base, "WoxBackup", "main.go"), false},
+		{"parent", filepath.Join(base, "sub"), base, false},
+		{"relative_inside", filepath.Join("a", "b"), filepath.Join("a", "b", "c"), true},
+		{"relative_outside", filepath.Join("a", "b"), filepath.Join("a", "bc"), false},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases,
+			struct {
+				name      string
+				scope     string
+				candidate string
+				want      bool
+			}{"drive_root", `C:\`, `C:\Users\qianl\file.txt`, true},
+			struct {
+				name      string
+				scope     string
+				candidate string
+				want      bool
+			}{"other_drive", `C:\`, `D:\Users\qianl\file.txt`, false},
+			struct {
+				name      string
+				scope     string
+				candidate string
+				want      bool
+			}{"case_insensitive", `C:\Program Files\Wox`, `c:\program files\wox\app.exe`, true},
+			struct {
+				name      string
+				scope     string
+				candidate string
+				want      bool
+			}{"sibling_program", `C:\Program`, `C:\Program Files\app.exe`, false},
+			struct {
+				name      string
+				scope     string
+				candidate string
+				want      bool
+			}{"unc_inside", `\\server\share`, `\\SERVER\Share\dir\file.txt`, true},
+			struct {
+				name      string
+				scope     string
+				candidate string
+				want      bool
+			}{"unc_sibling", `\\server\share`, `\\server\share2\file.txt`, false},
+		)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pathWithinScope(tc.scope, tc.candidate); got != tc.want {
+				t.Fatalf("pathWithinScope(%q, %q) = %t, want %t", tc.scope, tc.candidate, got, tc.want)
+			}
+		})
+	}
+
+	cleanScope := filepath.Join(base, "Programs")
+	cleanInside := filepath.Join(cleanScope, "Wox", "wox.exe")
+	cleanOutside := filepath.Join(base, "ProgramsBackup", "wox.exe")
+	for _, pair := range []struct {
+		scope     string
+		candidate string
+		want      bool
+	}{
+		{cleanScope, cleanInside, true},
+		{cleanScope, cleanOutside, false},
+	} {
+		allocs := testing.AllocsPerRun(100, func() {
+			if got := pathWithinScope(pair.scope, pair.candidate); got != pair.want {
+				t.Fatalf("unexpected result for %q vs %q: %t", pair.scope, pair.candidate, got)
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("pathWithinScope(%q, %q) allocated %.1f times, want 0", pair.scope, pair.candidate, allocs)
+		}
+	}
 }

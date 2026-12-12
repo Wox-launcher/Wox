@@ -5,11 +5,36 @@ processing. Internal owners manage plugin lifetimes, UI callbacks, query timing
 and result retention. These responsibilities remain in the plugin package.
 
 System plugin implementations with their own feature state live in dedicated
-packages under `system/`, such as `app`, `chat`, and `notes`, with their tests
-and documentation. `main.go` explicitly imports those packages for registration.
+packages under `system/`, such as `app`, `chat`, `doctor`, and `screenshot`,
+with their tests and documentation. `main.go` explicitly imports those packages
+for registration.
 AI Chat owns conversation lifecycle, project storage, runtime context, and
 plugin mentions in [`system/chat`](system/chat/README.md); the manager accesses
 it through the shared capability contracts rather than its concrete type.
+
+The [widget guide](widgets.md) covers manifest declarations, template payloads, refresh and actions.
+
+## Cross-plugin result actions
+
+Producers publish optional typed subjects in `QueryResult.Payloads`. External plugins declare execute or form actions in the manifest. In-process consumers and legacy plugins can register at initialization with `RegisterResultAction`. Core matches the declared types and filters in memory for ordinary results, partial updates and MRU restores. Selection queries use the plugin's `querySelection` feature.
+
+An exact match takes precedence over a projection. A local image can supply a file, a file can supply a one-element file list, and a URL can supply text. A matcher with only source plugin IDs receives the source title and an empty custom payload. Custom payloads match by their declared custom type.
+
+Only invoking or submitting a matching action delivers its selected payload and source to the consumer. Re-registering the same ID replaces the descriptor and callback together. Unregistering or unloading invalidates previously displayed callbacks. The Action Panel lists injected actions below native actions, and their ranking history stays on the device.
+
+## Pasting into the last recorded window
+
+`Paste` accepts the same text and image content as `Copy`. It uses the latest
+active window recorded by Wox when processing the call. Showing the launcher
+or triggering a plugin hotkey can update this window. The context follows the
+standard plugin API convention and is independent of the paste target.
+
+Core publishes the content to the clipboard, hides the launcher, and verifies
+focus before sending the shortcut. Clipboard History, Emoji, Snippets search
+results, and AI Command use this same operation. Built-in actions can supply a
+clipboard writer to retain formats such as file selections and cached images.
+If focus or shortcut delivery fails after the write, the content remains
+available for manual paste.
 
 ## Plugin and host lifecycle
 
@@ -20,18 +45,68 @@ preserves the public entry points and keeps UI refreshes in the coordinator.
 
 - `plugin_loader.go` discovers plugins and performs host loading and Init.
 - `plugin_lifecycle.go` owns registration, enable/disable, unload and shutdown.
-- `host_lifecycle.go` and `host_watchdog.go` share the same restart lock and
-  recovery state, including cooldowns and metadata restoration.
-- `script_plugin_watcher.go` and `single_file_watcher.go` own their distinct
-  watch policies and reload flows. `plugin_metadata.go`, `inline_metadata.go`
-  and `single_file.go` retain metadata validation and source identity rules.
-- `offline.go` suspends/resumes runtimes without changing saved enablement.
+- `process_pool.go` hands off a connected, empty Node.js or Python host to one
+  plugin. Each runtime has at most one standby. Hidden idle launchers release it.
+- `process_lifecycle.go` owns wake-up, task leases, idle expiry, scheduled runs
+  and per-plugin crash recovery. `process_manifest.go` indexes static handlers
+  before the first wake. `process_resources.go` samples the native process group
+  or job and exposes snapshots and manual controls to the Plugin Processes settings page (`Settings > Plugins > Plugin Processes`), while per-plugin permissions remain in `Installed Plugins`.
+- `offline.go` suspends external processes while preserving installed metadata and grants.
 
-Startup still initializes system plugins on the calling UI thread, starts
-third-party hosts asynchronously, and serializes loads by plugin ID. Shutdown
-stops the watchdog before closing watchers, cancelling pending reload timers
-and stopping hosts. This refactor does not add cancellation or waits for already
-executing reload/Init callbacks, or change plugin/SDK contracts.
+### WASM upgrades and alarms
+
+Core loads persisted alarms before starting asynchronous discovery. Registering
+or resuming an owner wakes the scheduler. Only explicit uninstall clears all
+of its alarms. Failed startup or a failed database update defers the same
+deadline for one minute. A successful dispatch consumes the one-shot or advances
+the repeat **before** calling the handler, allowing the handler to reuse the name.
+Handler errors do not automatically replay an event. This also means a crash
+after consumption can lose that delivery. Queued and running alarms pin their
+host until the callbacks return.
+
+When replacing an enabled on-demand WASM plugin, Core starts it once within the
+upgrade transaction. Compilation, ABI validation or Init failure restores the
+old package. The rollback covers plugin files, so plugins should keep Init
+idempotent and avoid irreversible writes. After validation Core retires the
+instance if idle. Fresh installs retain lazy startup and disabled plugins stay
+disabled.
+
+### External plugin declarations
+
+Use the same JSON in a package manifest or the opening comment block of a
+single-file plugin. Handler names identify public methods on the exported plugin
+object. A scheduled method receives the SDK context. A tool also receives the
+usual handler option. A result action receives its action or form context.
+
+```json
+{
+  "Lifecycle": { "Mode": "scheduled", "Reason": "Refresh saved feeds", "IntervalSeconds": 900, "Handler": "refresh" },
+  "PluginTools": [
+    { "Name": "list_feeds", "Description": "List saved feeds", "InputSchema": { "type": "object", "properties": {} }, "OutputSchema": { "type": "object" }, "Handler": "listFeeds" }
+  ],
+  "ResultActions": [
+    { "Id": "save_text", "Name": "Save text", "Matcher": { "Types": ["text"] }, "Handler": "saveText" }
+  ]
+}
+```
+
+The default mode is `on_demand`. Core retires an idle process after five minutes.
+In `continue` mode the latest hidden non-MRU query retains its result providers; MRU
+start-page and snapshot-restored rows never pin plugin processes, and if a process exits
+before a snapshot action runs, Core wakes it and re-restores the action transparently.
+A stopped interpreter invalidates its ordinary callbacks. Only restorable results
+(`QueryResult.Restore != nil`) and result bindings retain offline snapshots (presentation
+plus serialized `Actions` metadata) that rebuild without waking the plugin.
+Scheduled execution requires user approval, a minimum interval of 1 second
+and completion within 60 seconds. Store refresh results in the plugin cache
+or local settings so the next process can read them. Persistent services declare
+`background` and a user-facing reason. Check `BackgroundAllowed` (Python
+`background_allowed`) in the initialization parameters before starting a listener. Wildcard triggers
+require background permission. Core renders saved offline snapshots (title, subtitle,
+icon, display tails, and plugin actions) on Homepage and Result Aliases with zero process
+wakeups or pinning; when `Restore.Dynamic` is true, Core wakes each due plugin once on
+open to refresh live rows and retires idle `on_demand` processes immediately, surfacing
+an `Expired` badge only on refresh failure, timeout, offline state, or stopped/suspended plugin.
 
 Plugin minimum Wox versions are validated on install and load. Development
 builds allow a future minimum version, while release builds enforce it.
@@ -130,6 +205,14 @@ Runtime trigger omission or unregistration restores the static trigger policy.
 Negative scoped values reject metadata loading or registration; rejected command
 registration retains the previous command list and logs the error. Runtime commands
 and their debounce values are copied before publication and read under a shared lock.
+
+`API.GetTriggerKeywords(ctx, GetTriggerKeywordsOption{})` returns a copied list in
+`GetTriggerKeywordsResult.TriggerKeywords`. It contains the calling plugin's
+effective triggers in configured order: user overrides replace metadata defaults,
+and runtime registrations follow. The global trigger `*` is included. To continue
+a global search inside the plugin, choose the first non-empty trigger other than
+`*` and build `trigger + " " + command + " " + search`, omitting an empty command.
+When there is no concrete trigger, omit that navigation action.
 
 The existing alias-job deadline test lives in `query_scheduler_test.go`.
 Query planning, fallback, result binding and UI smoke coverage continue to

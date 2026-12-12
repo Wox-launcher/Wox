@@ -94,7 +94,11 @@ func themeEditorGroups(raw map[string]any) []themeColorGroup {
 		{key: "OverlayBackgroundColor", label: "i18n:ui_theme_editor_token_overlay_background"},
 		{key: "OverlayFontColor", label: "i18n:ui_theme_editor_token_overlay_text"},
 	}}
-	groups = append(groups[:len(themeEditorColorGroups)], append([]themeColorGroup{overlay}, groups[len(themeEditorColorGroups):]...)...)
+	widgets := themeColorGroup{label: "i18n:ui_widget_title", tokens: []themeColorToken{
+		{key: "WidgetBackgroundColor", label: "i18n:ui_theme_editor_token_widget_background"},
+		{key: "WidgetBorderColor", label: "i18n:ui_theme_editor_token_widget_border"},
+	}}
+	groups = append(groups[:len(themeEditorColorGroups)], append([]themeColorGroup{overlay, widgets}, groups[len(themeEditorColorGroups):]...)...)
 	return groups
 }
 

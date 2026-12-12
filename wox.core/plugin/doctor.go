@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"wox/common"
@@ -12,6 +13,8 @@ import (
 	"wox/setting"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
+	"wox/util/hotkey"
 	"wox/util/permission"
 	"wox/util/shell"
 )
@@ -64,10 +67,13 @@ func RunDoctorChecks(ctx context.Context) []DoctorCheckResult {
 	if util.IsMacOS() {
 		permissionStatus, err := permission.ProbeMacOSPermissionStatus(ctx)
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to run isolated macOS permission probe for Doctor: %s", err.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to run isolated macOS permission probe for Doctor: %s", diagnostic.ErrorKind(err)))
 			permissionStatus = permission.GetMacOSPermissionStatusDirect(ctx)
 		}
-		results = append(results, checkAccessibilityPermission(ctx, permissionStatus.Accessibility == permission.MacOSPermissionGranted))
+		hasAccessibility := permissionStatus.Accessibility == permission.MacOSPermissionGranted
+		results = append(results, checkAccessibilityPermission(
+			hasAccessibility, hotkey.HasRegisteredCapsLockCombos(), permission.MacOSUsesDeviceControlAndDataAccess(),
+		))
 	}
 	if result, ok := checkGnomeTrayIndicator(ctx); ok {
 		results = append(results, result)
@@ -149,9 +155,8 @@ func checkTriggerKeywordConflicts(ctx context.Context) DoctorCheckResult {
 }
 
 func translateDoctorCheckResult(ctx context.Context, result DoctorCheckResult) DoctorCheckResult {
-	// Bug fix: doctor checks are consumed by both plugin query results and the /doctor/check API.
-	// The query-result path can resolve i18n keys later, but the toolbar renders API descriptions
-	// directly, so normalize every user-visible doctor field before returning the shared result.
+	// The query can resolve i18n keys later, but the toolbar also reads these
+	// descriptions directly from the check results.
 	result.Name = translateDoctorCheckText(ctx, result.Name)
 	result.Description = translateDoctorCheckText(ctx, result.Description)
 	result.ActionName = translateDoctorCheckText(ctx, result.ActionName)
@@ -167,6 +172,14 @@ func translateDoctorCheckText(ctx context.Context, text string) string {
 }
 
 func checkWoxVersion(ctx context.Context) DoctorCheckResult {
+	if command := updater.ManagedUpdateCommand(); command != "" {
+		return DoctorCheckResult{
+			Name:        "i18n:plugin_doctor_version",
+			Type:        DoctorCheckUpdate,
+			Passed:      true,
+			Description: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_update_homebrew_instructions"), command),
+		}
+	}
 	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
 	if woxSetting != nil && !woxSetting.EnableAutoUpdate.Get() {
 		return DoctorCheckResult{
@@ -227,14 +240,30 @@ func checkWoxVersion(ctx context.Context) DoctorCheckResult {
 	}
 }
 
-func checkAccessibilityPermission(ctx context.Context, hasPermission bool) DoctorCheckResult {
+// checkAccessibilityPermission describes the shortcut failure when a Caps Lock binding depends on this permission.
+func checkAccessibilityPermission(hasPermission, hasCapsLockCombos, usesCombinedSetting bool) DoctorCheckResult {
+	name := "i18n:plugin_doctor_accessibility"
+	grantedDescription := "i18n:plugin_doctor_accessibility_granted"
+	if usesCombinedSetting {
+		name = "i18n:plugin_doctor_device_control_and_data_access"
+		grantedDescription = "i18n:plugin_doctor_device_control_and_data_access_granted"
+	}
+
 	if !hasPermission {
+		description := "i18n:plugin_doctor_accessibility_required"
+		if hasCapsLockCombos {
+			description = "i18n:ui_hotkey_caps_lock_permission_required"
+		}
+		actionName := "i18n:plugin_doctor_accessibility_open_settings"
+		if hasCapsLockCombos || usesCombinedSetting {
+			actionName = "i18n:plugin_sys_open_system_settings"
+		}
 		return DoctorCheckResult{
-			Name:        "i18n:plugin_doctor_accessibility",
+			Name:        name,
 			Type:        DoctorCheckAccessibility,
 			Passed:      false,
-			Description: "i18n:plugin_doctor_accessibility_required",
-			ActionName:  "i18n:plugin_doctor_accessibility_open_settings",
+			Description: description,
+			ActionName:  actionName,
 			Action: func(ctx context.Context, actionContext ActionContext) {
 				GetPluginManager().GetUI().OpenMacOSPermissionFlow(ctx, string(permission.MacOSPermissionAccessibility))
 			},
@@ -242,10 +271,10 @@ func checkAccessibilityPermission(ctx context.Context, hasPermission bool) Docto
 	}
 
 	return DoctorCheckResult{
-		Name:        "i18n:plugin_doctor_accessibility",
+		Name:        name,
 		Type:        DoctorCheckAccessibility,
 		Passed:      hasPermission,
-		Description: "i18n:plugin_doctor_accessibility_granted",
+		Description: grantedDescription,
 		ActionName:  "",
 		Action: func(ctx context.Context, actionContext ActionContext) {
 		},
@@ -276,6 +305,17 @@ func checkDatabaseHealth(ctx context.Context) DoctorCheckResult {
 
 	actionName := ""
 	action := func(ctx context.Context, actionContext ActionContext) {}
+	if event, _ := database.LatestRecovery(util.GetLocation().GetBackupDirectory()); passed && event.Timestamp > 0 {
+		desc = databaseRecoverySummary(ctx, event)
+		actionName = "i18n:ui_toolbar_show_recovered_file"
+		action = func(ctx context.Context, _ ActionContext) {
+			notice := DatabaseRecoveryToast(ctx, event)
+			notice.Action.Action(ctx)
+		}
+		if event.Mode == database.RecoveryEmpty {
+			actionName = "i18n:plugin_doctor_database_open_cloud"
+		}
+	}
 	if !passed {
 		actionName = "i18n:plugin_doctor_database_repair_action"
 		action = func(ctx context.Context, actionContext ActionContext) {
@@ -287,7 +327,7 @@ func checkDatabaseHealth(ctx context.Context) DoctorCheckResult {
 
 			result, err := database.RecoverDatabase(ctx)
 			if err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("database repair failed: %v", err))
+				util.GetLogger().Error(ctx, fmt.Sprintf("database repair failed: %s", diagnostic.ErrorKind(err)))
 				if result.RecoveredPath != "" && !result.Swapped {
 					msg := fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_doctor_database_repair_manual"), result.RecoveredPath)
 					GetPluginManager().GetUI().ShowToast(ctx, databaseRecoveryManualNotify(msg, result.RecoveredPath))
@@ -321,13 +361,37 @@ func checkDatabaseHealth(ctx context.Context) DoctorCheckResult {
 	}
 }
 
+// DatabaseRecoveryToast keeps paths local and offers the appropriate recovery entry point.
+func DatabaseRecoveryToast(ctx context.Context, event database.RecoveryEvent) common.ToastMsg {
+	notice := databaseRecoveryManualNotify(databaseRecoverySummary(ctx, event), filepath.Join(event.QuarantineDir, database.FileName))
+	notice.DisplaySeconds = 10
+	if event.Mode == database.RecoveryEmpty {
+		notice.Action = &common.ToastAction{Name: "i18n:plugin_doctor_database_open_cloud", Action: func(ctx context.Context) {
+			GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/cloud"})
+		}}
+	}
+	return notice
+}
+
+func databaseRecoverySummary(ctx context.Context, event database.RecoveryEvent) string {
+	translate := i18n.GetI18nManager().TranslateWox
+	switch event.Mode {
+	case database.RecoveryBackup:
+		return fmt.Sprintf(translate(ctx, "plugin_doctor_database_recovered_backup"), util.FormatTimestamp(event.BackupTime), event.QuarantineDir)
+	case database.RecoveryEmpty:
+		return fmt.Sprintf(translate(ctx, "plugin_doctor_database_recovered_empty"), event.QuarantineDir)
+	default:
+		return fmt.Sprintf(translate(ctx, "plugin_doctor_database_recovered_salvage"), event.SalvagedRows, event.QuarantineDir)
+	}
+}
+
 // databaseRecoveryManualNotify lets the user locate a recovered database without replacing it automatically.
 func databaseRecoveryManualNotify(message, path string) common.ToastMsg {
 	notice := common.ToastMsg{Text: message, Icon: icons.Get(icons.PluginDoctor).String(), DisplaySeconds: 6}
 	if strings.TrimSpace(path) != "" {
 		notice.Action = &common.ToastAction{Name: "i18n:ui_toolbar_show_recovered_file", Action: func(ctx context.Context) {
 			if err := shell.OpenFileInFolder(path); err != nil {
-				util.GetLogger().Error(ctx, "open recovered database folder: "+err.Error())
+				util.GetLogger().Error(ctx, "open recovered database folder: "+diagnostic.ErrorKind(err))
 			}
 		}}
 	}

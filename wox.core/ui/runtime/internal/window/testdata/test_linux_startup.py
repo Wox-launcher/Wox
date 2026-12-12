@@ -23,12 +23,14 @@ harness = r"""
 static GMainLoop *loop;
 static pthread_t wox_linux_main_thread, worker;
 static gint wox_linux_runtime_running, wox_linux_loop_active, wox_linux_window_count;
+static gboolean wox_linux_task_owned;
 static gint worker_started, callback_count;
 static int scenario, dispatch_result;
 static guint redraw_source, dispatch_deadline;
 static int redraw_count;
 #define gtk_main() g_main_loop_run(loop)
 #define gtk_main_quit() g_main_loop_quit(loop)
+#define gtk_main_level() (g_main_loop_is_running(loop) ? 1 : 0)
 #define gtk_init_check(a, b) true
 #define wox_linux_desktop_init_threads() true
 #define apply_linux_app_identity() ((void)0)
@@ -86,10 +88,20 @@ static gboolean continuous_redraw(gpointer unused) {
   return G_SOURCE_CONTINUE;
 }
 
+static gboolean finish_task_callback(gpointer unused) {
+  (void)unused;
+  assert(wox_linux_finish_task() == 1);
+  return G_SOURCE_REMOVE;
+}
+
 static int32_t woxGoLinuxStart(uintptr_t context) {
   assert(context == 1 && is_main_thread());
   if (scenario == 1) return -1;
   if (scenario == 2) return 0;
+  if (scenario == 6) {
+    g_idle_add(finish_task_callback, NULL);
+    return 0;
+  }
   if (scenario >= 4) {
     redraw_count = 0;
     // GDK_PRIORITY_REDRAW is HIGH_IDLE + 20; GTK is replaced by GLib in this fixture.
@@ -125,10 +137,10 @@ static int32_t woxGoLinuxStart(uintptr_t context) {
 }
 
 int main(void) {
-  for (scenario = 0; scenario < 6; scenario++) {
+  for (scenario = 0; scenario < 7; scenario++) {
     loop = g_main_loop_new(NULL, FALSE);
-    wox_linux_window_count = scenario == 2 ? 0 : 1;
-    assert(wox_linux_run(1) == (scenario == 1 ? -1 : 0));
+    wox_linux_window_count = (scenario == 2 || scenario == 6) ? 0 : 1;
+    assert(wox_linux_run(1, scenario == 6 ? 1 : 0) == (scenario == 1 ? -1 : 0));
     if (scenario == 0) {
       pthread_join(worker, NULL);
       assert(dispatch_result == 0 && callback_count == 1);
@@ -144,6 +156,7 @@ int main(void) {
       assert(dispatch_result == 0 && callback_count == 3);
     }
     if (scenario == 5) assert(callback_count == 4);
+    if (scenario == 6) assert(wox_linux_finish_task() == 0);
     assert(!wox_linux_runtime_running && !wox_linux_loop_active);
     assert(wox_linux_post(42) == -1);
     g_main_loop_unref(loop);

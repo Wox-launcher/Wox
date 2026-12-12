@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"wox/common"
 	"wox/setting"
 	"wox/util/shell"
@@ -144,8 +145,8 @@ func (r *codexRPC) request(method string, params any) (gjson.Result, error) {
 }
 
 // codexCatalog follows pagination so model selection is not tied to a fixed built-in list.
-func codexCatalog(rpc *codexRPC) ([]gjson.Result, error) {
-	var models []gjson.Result
+func codexCatalog(rpc *codexRPC) ([]ModelInfo, error) {
+	var models []ModelInfo
 	cursor := ""
 	for {
 		params := map[string]any{"includeHidden": false, "limit": 100}
@@ -156,7 +157,19 @@ func codexCatalog(rpc *codexRPC) ([]gjson.Result, error) {
 		if err != nil {
 			return nil, err
 		}
-		models = append(models, result.Get("data").Array()...)
+		for _, entry := range result.Get("data").Array() {
+			name := entry.Get("model").String()
+			if name == "" {
+				continue
+			}
+			model := ModelInfo{Model: common.Model{Name: name}, DefaultReasoningEffort: entry.Get("defaultReasoningEffort").String()}
+			for _, level := range entry.Get("supportedReasoningEfforts").Array() {
+				if effort := level.Get("reasoningEffort").String(); effort != "" {
+					model.ReasoningEfforts = append(model.ReasoningEfforts, effort)
+				}
+			}
+			models = append(models, model)
+		}
 		next := result.Get("nextCursor").String()
 		if next == "" {
 			return models, nil
@@ -168,27 +181,14 @@ func codexCatalog(rpc *codexRPC) ([]gjson.Result, error) {
 	}
 }
 
-// modelNames reads the authenticated app-server catalog.
-func (p *CodexCLIProvider) modelNames(ctx context.Context, workspace string) ([]string, error) {
+// modelCatalog reads the authenticated app-server catalog.
+func (p *CodexCLIProvider) modelCatalog(ctx context.Context, workspace string) ([]ModelInfo, error) {
 	rpc, err := p.startCodex(ctx, workspace, "")
 	if err != nil {
 		return nil, err
 	}
 	defer rpc.close()
-	catalog, err := codexCatalog(rpc)
-	if err != nil {
-		return nil, err
-	}
-	models := make([]string, 0, len(catalog))
-	for _, model := range catalog {
-		if name := model.Get("model").String(); name != "" {
-			models = append(models, name)
-		}
-	}
-	if len(models) == 0 {
-		return nil, fmt.Errorf("Codex returned no models")
-	}
-	return models, nil
+	return codexCatalog(rpc)
 }
 
 // runCLITurn scopes reasoning effort to the turn and tears down its ephemeral server after completion.
@@ -203,14 +203,9 @@ func (p *CodexCLIProvider) runCLITurn(ctx context.Context, workspace string, mod
 		if err != nil {
 			return err
 		}
-		supported := false
-		for _, entry := range catalog {
-			if entry.Get("model").String() == model.Name {
-				for _, level := range entry.Get("supportedReasoningEfforts").Array() {
-					supported = supported || level.Get("reasoningEffort").String() == effort
-				}
-			}
-		}
+		supported := slices.ContainsFunc(catalog, func(entry ModelInfo) bool {
+			return entry.Name == model.Name && slices.Contains(entry.ReasoningEfforts, effort)
+		})
 		if !supported {
 			return fmt.Errorf("Codex model %s does not support effort %s", model.Name, effort)
 		}

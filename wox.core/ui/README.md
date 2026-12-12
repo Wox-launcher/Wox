@@ -13,6 +13,8 @@ can display the previous command and transcript while retaining the live session
 
 Shared controls consume `component.ControlTheme` directly; launcher-only appearance stays in `component.Theme`. Settings defines the control colors directly without an adapter to launcher tokens.
 
+Plugin widgets use the declarations and snapshots in `wox/common/widget`. The `ui/widgetview` package prepares charts and pagination for the widget cards shared by the launcher and Settings. The launcher owns their placement and visibility on the homepage.
+
 Reusable hotkey label formatting and local key-combination serialization live in
 `launcher/component` alongside the recorder and keycaps. Global recording sessions,
 availability checks, and persistence remain with the launcher recording controller.
@@ -117,7 +119,7 @@ Settings uses the fixed Glass-derived dark palette in `launcher/settings_theme.g
 
 macOS caption controls use AppKit's standard window buttons through `WindowOptions.TitleBarControls` and `Window.SetTitleBarControls`. They retain the running OS's appearance, including macOS 27 glass, while Go title bars reserve their layout space. Close and maximize requests flow through the host callbacks; Settings keeps zoom disabled. Ordinary launcher, onboarding, and screenshot windows leave captions hidden. Caption coordinates are AppKit points and do not use the display's backing pixel scale.
 
-Core callers choose `ShowToast` for transient notifications or `ShowToolbarMsg` for toolbar state. Toasts do not inspect or replace toolbar messages; plugin Toasts use the `ShowToastMsg` API so their ownership and callbacks follow the plugin lifecycle. System ToolbarMsg calls are independent of plugin contexts and take priority over plugin status. System messages are retained by ID; higher priority wins, with the newest message breaking ties. Update confirmation outranks the persistent main-hotkey warning and expires after five seconds. Clearing or expiring a system message reveals the next system message, or the latest still-valid plugin status.
+Core callers choose `ShowToast` for transient notifications or `ShowToolbarMsg` for toolbar state. Toasts do not inspect or replace toolbar messages; plugin Toasts use the `ShowToastMsg` API so their ownership and callbacks follow the plugin lifecycle. System ToolbarMsg calls are independent of plugin contexts. They take priority over plugin status except for empty-query fallbacks, such as Doctor's warning, which appear only when the query is empty and no plugin status is active. System messages are retained by ID; higher priority wins, with the newest message breaking ties. Update confirmation outranks the persistent main-hotkey warning and expires after five seconds. Clearing or expiring a system message reveals the next system message, or the latest still-valid plugin status.
 
 ## Architecture contract
 
@@ -140,6 +142,8 @@ Display-list and widget changes must compile unchanged on all three platforms. A
 Screenshot-specific native sessions and object selection belong to [`screenshot`](screenshot/README.md), alongside the portable editor and capture workflow. That package owns AX/UIA/AT-SPI traversal, query scheduling, selection hierarchy, inspector chrome, and selection overlays. Its platform adapters depend on runtime's general window, capture, main-thread, and coordinate primitives. Runtime must not import the screenshot package or include its native headers; native feature state and tests stay with the feature.
 
 System WebView previews keep their public facade on `runtime.Window`, while `runtime/internal/webview` owns validation, visibility, navigation, pointer forwarding, and reset/close lifecycle. Platform host adapters only translate that driver contract to WebView2, WKWebView, or WebKitGTK and must not leak native engine types into launcher or widget packages.
+
+File previews have no WebView or HTTP transport. The launcher caches inspection metadata and owns one cancellable native media session per visible window. `launcher/internal/pdfpreview` renders one page at a time with Core Graphics, Windows.Data.Pdf, or the system Poppler utilities. `util/audio` provides paused preroll, seeking and synchronized video frames through AVFoundation, Media Foundation, or GStreamer. The preview view draws those frames in the ordinary launcher layer and reuses the image pan/zoom surface for PDF pages. A missing system codec or renderer leaves the default file opener available.
 
 Launcher presentation is split into three layers. `launcher/component/wox_*.go` owns theme-aware Wox controls and their shared interaction/accessibility behavior, with one component per file. `launcher/view/` owns pure page composition through immutable props and callbacks; cohesive domains such as preview rendering live in a dedicated subpackage (`launcher/view/preview`). The `launcher` package root retains controller state, core requests, native-window lifecycle, and adapters that prepare typed view props; adapters do not construct primitive widget trees. Widget slots are reserved for composing an already separate view or shared form control. View and component packages must not depend on `launcher.App`.
 
@@ -174,7 +178,6 @@ contract merely to reach another feature.
 | `hotkeySettingsController` | The Hotkey page and the general tab's query hotkey fields: the hotkey form, focus movement, ignored-app candidates, and opening its tables. Field recording goes through `hotkeyRecordingController` |
 | `dataSettingsController`, `runtimeSettingsController` | The Data page (backups, storage location, logs) and the Runtime page (host statuses, restarts, executable paths), with their view props. Text and choice fields reuse the shared built-in setting editor and choice picker through callbacks |
 | `onboardingController` | The first-run guide: its window, pages, setup actions and launcher migration. Settings-domain controllers are read through getters. `App` keeps the cross-window transitions: switching between the guide and Settings, hotkey-recorder routing and the macOS permission flow |
-| `notesController` | Note-window registry and the capabilities used by individual note editors |
 | Glance, Attention, toolbar, quick-select and result-drag controllers | Accessory refresh and inbox visibility, message expiry, modifier-hold selection and drag lifecycle |
 | `imageStore`, `languageCatalog`, `formTableEmojiCatalog`, `tooltipController`, `appearanceController` | Decoded-image budget and request deduplication, published translations, table-editor emoji search/recent choices, tooltip lifecycle and launcher appearance |
 
@@ -185,6 +188,23 @@ query IDs, session keys or generation checks. Result refresh still holds shrinki
 partial snapshots for 1.2 seconds using actual list/grid geometry; typed-query grace
 and final-response handling remain separate policies.
 
+Query submission runs in one UI turn. `submitQueryOnUI` copies the current
+editor payload, merges one-shot refresh data into that copy and calls
+`StartQuery`. Core registers the generation before scheduling plugin work.
+Homepage loads register through `BeginSessionQuery` before their worker starts.
+Neither worker registers again. This ordering matters because registration
+cancels the previous request for the session.
+
+Core's `windowState` synchronizes launcher visibility by session, independent
+Settings and onboarding windows, and hotkey recording. A hidden primary launcher
+can coexist with a visible management window. Process cleanup also considers
+visible secondary launchers. General settings reads have per-instance request
+numbers. The UI thread ignores snapshots older than the last publication and
+builds forms from the published settings when a management window opens.
+After translation loading, only the still-current revision can reset Glance
+and notify other windows. Glance reserves its generation on the UI thread
+before starting the provider request.
+
 `snapshot()` only reads state. Its collection references are borrowed for the
 current synchronous launcher build, not retained for asynchronous use. Retained
 `widget.Boundary.Build` callbacks consume their supplied props and stable
@@ -192,40 +212,18 @@ callbacks only. Action-panel invalidation compares the result and toolbar
 revisions directly instead of advancing a revision during snapshot creation.
 
 `launcher/component/wox_sidebar.go` owns the shared sidebar panel, split layout,
-toggle control and minimum-width calculation used by Chat and Notes. Their window
-controllers use `sidebar_window.go` for native minimum-size and resize handling;
+toggle control and minimum-width calculation used by Chat. Its window
+controller uses `sidebar_window.go` for native minimum-size and resize handling;
 feature controllers retain their own open state, persistence and content actions.
 
-Notes uses a document-local `notesEditingSession` for text and structural edits,
-selection, Markdown projection, and bounded undo/redo history. It has no native
-window, persistence service, or timer dependency; change notifications schedule
-autosave through its host. `notesAutosave` owns debounce generations and rejects
-queued callbacks after cancellation, record switches, or shutdown. The window
-controller coordinates save results, conflict-copy registry changes, search,
-clipboard and native actions. `notes_window_geometry.go` owns logical bounds and
-frame transitions. Geometry acknowledgement and one-shot focus requests happen
-at the frame entry point, outside widget composition. `notes_presentation.go`
-prepares display data and callbacks; `view/notes_chrome_view.go` owns toolbar,
-format bar, search, menus, link editor, status and overlay layout. Editor-session
-tests run without constructing an App, native window, or persistence service.
-
-Notes organization is separate from document revisions. The Notes repository stores
-`group:<id>` and `placement:<note-id>` records through atomic settings/oplog batches.
-Deleted groups retain their parent so late remote children resolve to a surviving
-ancestor; missing parents and cycles are displayed at the root without read-time
-writes. Existing notes without placement records stay at the root until organized.
-`notes_sidebar.go` owns each window's tree interaction, menus, drag lifecycle and
-local presentation preferences; `view/notes_sidebar_view.go` owns its responsive
-layout. The tree stays beside the editor; opening it raises the native minimum width
-and expands an undersized window to preserve the editor's minimum width. Note switching still flushes the document
-first and reuses an existing window for the target note.
-
+Plugin-owned note windows use the WoxView `markdown-editor` control.
+`ui/markdowneditor` owns rich-text editing, source projection, selections and undo history.
+The plugin owns queries, organization and saving. Window close events can include the
+final editor content so plugins can flush pending changes.
 
 Final destruction cancels the instance context, stops query/Glance/quick-select,
 file-preview (including native occlusion) and settings-highlight timers, cancels
-attachment imports, and releases terminal subscriptions. Notes get
-a final save attempt on the UI thread; stopping autosave also invalidates already
-queued timer callbacks. Native tooltips are dismissed on that same UI thread.
+attachment imports, and releases terminal subscriptions. Native tooltips are dismissed on that same UI thread.
 Image and remote preview service calls inherit the instance context. Image/file/remote
 loaders reject new work and late completions after destruction, and disposal clears
 their request records without changing normal cache or retry behavior. In-progress
@@ -246,17 +244,29 @@ The widget Host supports incremental retained `Stateful` elements alongside lega
 
 List result gutters are fixed outside the scrolling rows. Window sizing and list composition share the same resolved padding: `ResultContainerPaddingTop/Bottom` frame the viewport, and `AppPaddingBottom` is added below results only when neither a toolbar nor a bottom query box owns that edge. The result-count budget applies to row content; group headers add their own height without consuming a result slot. Selection following and quick selection use the inner viewport without padding. Lists with a bottom gutter stop painting at that viewport; edge-to-edge lists can extend behind the toolbar.
 
-Explicit query refreshes retain the visible result snapshot for up to 400 ms while buffering only the newest partial response. A final response or a partial response whose logical result-area height reaches the retained height commits immediately. The deadline commits the buffered response, including its layout, refinements, and context; if none arrived, it enters the normal waiting state. Refresh and window sizing share the same list/grid geometry calculation. New query generations cancel the refresh buffer; ordinary typed queries keep their existing short transition and display their first response immediately.
+Explicit query refreshes retain the visible result snapshot for up to 1.2 seconds while buffering only the newest partial response. A final response or a partial response whose logical result-area height reaches the retained height commits immediately. The deadline commits the buffered response, including its layout, refinements, and context; if none arrived, it enters the normal waiting state. Refresh and window sizing share the same list/grid geometry calculation. New query generations cancel the refresh buffer; ordinary typed queries keep their existing short transition and display their first response immediately.
 
 ## Incremental rendering scope
 
 Fine-grained layout invalidation, `Boundary` decomposition, and repaint-region tuning target the Launcher window. Launcher interactions are continuous and latency-sensitive, so query editing, list and grid result fields, Glance, previews, and action surfaces should invalidate the smallest stable visual owner that actually changed.
 
+The result controller reports actual changes when it patches a row. Title tags,
+tails and adding or removing a subtitle can change list layout, so they invalidate
+the row. Grid cells ignore those fields. Unchanged patches leave revisions intact.
+
+Preview boundaries compare resolved content, tags and layout inputs directly.
+Immutable text is reused across frames, including remote responses that arrive
+without a row update. A file cache publication gives new content its own revision.
+The shortcut overview also tracks the applied settings revision.
+Only the initial scroll anchor belongs to the preview inputs. The retained
+scroll view owns subsequent user scrolling. Text, URL and AI stream previews
+build on cache misses. Native and interactive children still prepare each frame.
+
 Settings and other secondary pages are low-frequency surfaces and do not require per-field incremental rendering. Full-page or full-window refreshes are acceptable there; do not add fine-grained boundaries solely for those pages unless profiling demonstrates a user-visible performance problem. Shared widgets must remain correct in every window, but Launcher is the optimization target.
 
 Plugin form save state protects only editable setting values. Setting actions keep their progress and errors in the plugin controller independently of the form, so a catalog refresh or form replacement cannot discard an operation. When edits or a value save retain the form, display-only definitions still refresh using the shared form editability classification; editable definitions and editor state remain stable until the save completes.
 
-Settings, account, theme, resource catalogs, and other UI domains use typed services directly. The only production loopback HTTP surface is `appcontrol`; automation has a separate authenticated endpoint that exists only in `wox_automation` builds. Production builds register no UI business routes.
+Settings, account, theme, resource catalogs, and other UI domains use typed services directly. Instance launches use current-user IPC. Builds with `wox_automation` expose authenticated JSON-RPC on a separate private socket or named pipe. Local PDF, audio and video previews use native renderers. See the [opt-in developer API](../../www/docs/guide/usage/local-api.md) for external clients.
 
 ## Current migration surface
 
@@ -314,9 +324,9 @@ Report the reduced private commit separately from file-page residency: dropping
 mapped pages can leave them in the OS file cache, and the next query pays for
 faulting them back. Include first-after-idle latency in comparisons.
 
-Settings > Interface offers **Use software rendering (CPU)** (`UseSoftwareRendering`), a local-only preference applied after settings/privacy restoration and before the first window opens. Changes take effect after restarting Wox; the supervisor does not choose the rendering backend. Windows uses WARP; Linux requests Mesa software OpenGL (Mesa software drivers must be installed); macOS already rasterizes its IOSurfaces on the CPU, so both settings use that backend. This controls Wox UI drawing, not the desktop compositor or embedded web pages.
+On Windows, the main Wox process enables WARP software rendering at startup before opening any windows (`woxui.ConfigureSoftwareRendering(util.IsWindows())`). Hardware D3D11 rendering remains compiled in and stays the default for short-lived helper subprocesses such as screenshot capture, which dispatch via `apphelpers.Dispatch` before reaching main UI startup. Linux keeps hardware OpenGL by default, and macOS rasterizes its IOSurfaces on the CPU.
 
-In earlier measurements, using WARP was 10 MB lower when hidden and about 40 MB lower while visible because the hardware user-mode driver keeps heap and anonymous allocations the trim cannot reach; it is not used by default because it moves rendering to the CPU.
+In earlier measurements, using WARP was 10 MB lower when hidden and about 40 MB lower while visible because the hardware user-mode driver keeps heap and anonymous allocations that trimming cannot reach.
 
 On Windows, a final hidden check at 35 seconds requests `HeapOptimizeResources`
 after the independently scheduled renderer teardown. This asks the heap manager
@@ -352,7 +362,7 @@ Rules that follow from it:
 - Plugins log through the shared Wox logger with their name as the component. Do not create a `util.Log` per plugin: each one cost a goroutine, an `io.Pipe`, an open file, and a zap/Lumberjack pair, and `CreateLogger` used to redirect the standard library `log` output every time it ran.
 - Watch directories through [`util.WatchDirectory`](../util/file_watcher.go). Every `fsnotify.NewWatcher` owns a completion port and a goroutine blocked in a native wait, which pins an OS thread; the shared watcher multiplexes all directories onto one and uses a 16 KB per-directory buffer instead of the 64 KB default.
 - `Metadata.translate` memoizes only strings it actually translated. Glance values and notification titles pass through it too, and caching every distinct untranslated string made the per-plugin map grow without bound.
-- Decode rasters at the size they are drawn and when they are first needed. Title bars draw the app icon at 20 logical px, so `newApp` decodes it at 64 px; the notes and chat taskbar glyphs are decoded on first window open.
+- Decode rasters at the size they are drawn and when they are first needed. Title bars draw the app icon at 20 logical px, so `newApp` decodes it at 64 px; the chat taskbar glyphs are decoded on first window open.
 - `Manager.themes` stores themes without `AssetFiles`. Packages are still validated on load, but wallpaper bytes are reloaded through `Manager.ThemeWithAssets` only for the theme being applied, previewed in the installed catalog, or saved.
 - Settings-only state is built while a settings or onboarding window is open. `reloadSettings` skips the AI, hotkey, and query forms otherwise; a background cloud sync that finishes with the window closed marks the cloud snapshot stale instead of reloading the installed plugin catalog, and the catalog is released on close.
 - The launcher shares the i18n manager's language table through `LanguageBundle` instead of parsing a second copy, and `translationSnapshot` returns the published map rather than copying it per action-panel keystroke.

@@ -1,9 +1,12 @@
 package system
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,13 +17,72 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/database"
+	"wox/internal/selfexec"
 	"wox/plugin"
+	"wox/plugin/plugintest"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/clipboard"
 
 	"github.com/google/uuid"
+	"golang.org/x/image/bmp"
 )
+
+// The large-image tests launch this executable through the production selfexec path.
+func TestMain(m *testing.M) {
+	if code, ok := selfexec.Dispatch(os.Args[1:], map[selfexec.Task]func() int{HistoryImageHelperTask: func() int { return RunHistoryImageHelper(os.Stdin, os.Stdout) }}); ok {
+		os.Exit(code)
+	}
+	os.Exit(m.Run())
+}
+
+// TestDIBCacheMatchesBMP checks row padding, alpha, and palette bytes used by Windows paste.
+func TestDIBCacheMatchesBMP(t *testing.T) {
+	bounds := image.Rect(0, 0, 3, 2)
+	opaque := image.NewRGBA(bounds)
+	for i := 3; i < len(opaque.Pix); i += 4 {
+		opaque.Pix[i] = 255
+	}
+	opaque.SetRGBA(0, 0, color.RGBA{R: 120, A: 255})
+	transparent := image.NewNRGBA(bounds)
+	transparent.SetNRGBA(1, 1, color.NRGBA{G: 218, A: 73})
+	paletted := image.NewPaletted(bounds, color.Palette{color.Black, color.White})
+	paletted.SetColorIndex(2, 0, 1)
+
+	for _, img := range []image.Image{opaque, transparent, paletted} {
+		var reference bytes.Buffer
+		if err := bmp.Encode(&reference, img); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "clipboard.dib")
+		if err := writeDIBCache(path, img); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, reference.Bytes()[14:]) {
+			t.Errorf("%T cache differs from the BMP payload", img)
+		}
+	}
+}
+
+// TestDIBCacheEncodeFailure verifies a failed encode publishes no cache or temporary file.
+func TestDIBCacheEncodeFailure(t *testing.T) {
+	dir := t.TempDir()
+	invalid := &image.RGBA{Rect: image.Rectangle{Max: image.Pt(-1, 1)}}
+	if err := writeDIBCache(filepath.Join(dir, "clipboard.dib"), invalid); err == nil {
+		t.Fatal("expected encoding to fail for negative bounds")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed encode left files: %v", entries)
+	}
+}
 
 type clipboardPreviewTestAPI struct{ imagePasteFailureAPI }
 
@@ -69,7 +131,7 @@ func TestBulkFilePreviewIsBounded(t *testing.T) {
 }
 
 type imagePasteFailureAPI struct {
-	plugin.API
+	plugintest.StubAPI
 	notification string
 	logs         []string
 }
@@ -155,6 +217,20 @@ func TestLongClipboardTextKeepsFullContent(t *testing.T) {
 
 func (a *imagePasteFailureAPI) GetSetting(context.Context, string) string { return "" }
 
+func (a *imagePasteFailureAPI) HideApp(context.Context) {}
+
+func (a *imagePasteFailureAPI) Paste(ctx context.Context, option plugin.PasteOption) plugin.PasteResult {
+	return (&plugin.APIImpl{}).Paste(ctx, option)
+}
+
+type imagePasteFailureUI struct{ common.UI }
+
+func (imagePasteFailureUI) GetActiveWindowSnapshot(context.Context) common.ActiveWindowSnapshot {
+	return common.ActiveWindowSnapshot{}
+}
+
+func (imagePasteFailureUI) HideApp(context.Context) {}
+
 func (a *imagePasteFailureAPI) GetTranslation(_ context.Context, key string) string {
 	return "translated:" + key
 }
@@ -169,10 +245,14 @@ func (a *imagePasteFailureAPI) Notify(_ context.Context, message string) {
 
 // TestImagePasteFailureUsesTranslatedNotification exercises the shared paste action's error display.
 func TestImagePasteFailureUsesTranslatedNotification(t *testing.T) {
+	manager := plugin.GetPluginManager()
+	previous := manager.GetUI()
+	manager.AttachUI(imagePasteFailureUI{})
+	t.Cleanup(func() { manager.AttachUI(previous) })
 	api := &imagePasteFailureAPI{}
 	c := &ClipboardPlugin{api: api, imageCache: util.NewHashMap[string, *ImageCacheEntry]()}
 	c.imageCache.Store("missing-image", &ImageCacheEntry{})
-	result := c.convertImageRecord(context.Background(), ClipboardRecord{ID: "missing-image"}, plugin.Query{
+	result := c.convertImageRecord(context.Background(), ClipboardRecord{ID: "missing-image", Type: string(clipboard.ClipboardTypeImage)}, plugin.Query{
 		Env: plugin.QueryEnv{ActiveWindowTitle: "Test window", ActiveWindowPid: 1234},
 	})
 	for _, action := range result.Actions {
@@ -921,8 +1001,8 @@ func TestHandleMRURestoreRestoresFavoriteWhenHistoryRowIsGone(t *testing.T) {
 	api := &clipboardFavoritesTestAPI{settings: map[string]string{favoritesSettingKey: string(favorites)}}
 	c := &ClipboardPlugin{api: api, db: clipboardQueryTestDB{}, imageCache: util.NewHashMap[string, *ImageCacheEntry]()}
 
-	restored, err := c.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: common.ContextData{"recordId": "fav-1"},
+	restored, err := c.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: common.ContextData{"recordId": "fav-1"},
 	})
 	if err != nil {
 		t.Fatalf("restore favorite: %v", err)
@@ -943,8 +1023,8 @@ func TestHandleMRURestoreRestoresHistoryRecord(t *testing.T) {
 		imageCache: util.NewHashMap[string, *ImageCacheEntry](),
 	}
 
-	restored, err := c.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: common.ContextData{"recordId": "hist-1"},
+	restored, err := c.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: common.ContextData{"recordId": "hist-1"},
 	})
 	if err != nil {
 		t.Fatalf("restore history: %v", err)
@@ -958,11 +1038,11 @@ func TestHandleMRURestoreMissingRecord(t *testing.T) {
 	api := &clipboardFavoritesTestAPI{settings: map[string]string{}}
 	c := &ClipboardPlugin{api: api, db: clipboardQueryTestDB{}, imageCache: util.NewHashMap[string, *ImageCacheEntry]()}
 
-	if _, err := c.handleMRURestore(context.Background(), plugin.MRUData{}); err == nil {
+	if _, err := c.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{}); err == nil {
 		t.Fatal("empty context should fail restore")
 	}
-	if _, err := c.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: common.ContextData{"recordId": "missing"},
+	if _, err := c.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: common.ContextData{"recordId": "missing"},
 	}); err == nil {
 		t.Fatal("missing record should fail restore")
 	}
@@ -1016,4 +1096,155 @@ func TestClipboardCompactMetadata(t *testing.T) {
 func (api *imagePasteFailureAPI) ShowToastMsg(ctx context.Context, option plugin.ShowToastMsgOption) plugin.ShowToastMsgResult {
 	api.Notify(ctx, option.Message)
 	return plugin.ShowToastMsgResult{Success: true}
+}
+
+type trackingDB struct {
+	clipboardQueryTestDB
+	inserted []ClipboardRecord
+	recent   []ClipboardRecord
+}
+
+func (d *trackingDB) Insert(_ context.Context, record ClipboardRecord) error {
+	d.inserted = append(d.inserted, record)
+	return nil
+}
+
+func (d *trackingDB) GetRecent(_ context.Context, limit, offset int) ([]ClipboardRecord, error) {
+	if offset >= len(d.recent) {
+		return nil, nil
+	}
+	end := min(len(d.recent), offset+limit)
+	return d.recent[offset:end], nil
+}
+
+func TestProcessClipboardDataSkipsImageHashWhenDisabledAndFlagsLargeRelease(t *testing.T) {
+	api := &clipboardFavoritesTestAPI{settings: map[string]string{
+		isKeepImageHistorySettingKey: "false",
+	}}
+	db := &trackingDB{}
+	c := &ClipboardPlugin{
+		api:                   api,
+		db:                    db,
+		imageCache:            util.NewHashMap[string, *ImageCacheEntry](),
+		faviconFetchAttempted: util.NewHashMap[string, bool](),
+	}
+
+	largeTask := c.processClipboardData(context.Background(), &clipboard.ImageData{
+		Image: image.NewRGBA(image.Rect(0, 0, 1200, 1000)),
+	})
+	if !largeTask.releaseMemory || largeTask.runOCR || len(db.inserted) != 0 {
+		t.Fatalf("large disabled task = %+v, inserted=%d", largeTask, len(db.inserted))
+	}
+	for _, entry := range api.logs {
+		if strings.Contains(entry, "clipboard image captured:") {
+			t.Fatalf("must not log/hash disabled image capture, got %q", entry)
+		}
+	}
+
+	smallTask := c.processClipboardData(context.Background(), &clipboard.ImageData{
+		Image: image.NewRGBA(image.Rect(0, 0, 200, 200)),
+	})
+	if smallTask.needed() {
+		t.Fatalf("small disabled task should not trigger post-process: %+v", smallTask)
+	}
+}
+
+func TestProcessClipboardDataBuildsPreviewAndIconForWideImages(t *testing.T) {
+	if os.Getenv("WOX_CLIPBOARD_WIDE_THUMB_TEST_CHILD") == "" {
+		t.Setenv(util.TestWoxDataDirEnv, t.TempDir())
+		t.Setenv(util.TestUserDataDirEnv, t.TempDir())
+		t.Setenv("WOX_CLIPBOARD_WIDE_THUMB_TEST_CHILD", "1")
+		command := exec.Command(os.Args[0], "-test.run=^TestProcessClipboardDataBuildsPreviewAndIconForWideImages$")
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("wide thumb check: %v\n%s", err, output)
+		}
+		return
+	}
+	if err := util.GetLocation().Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := util.GetLocation().EnsureDirectoryExist(util.GetLocation().GetImageCacheDirectory()); err != nil {
+		t.Fatal(err)
+	}
+
+	api := &clipboardFavoritesTestAPI{settings: map[string]string{
+		isKeepImageHistorySettingKey:            "true",
+		clipboardImageTextRecognitionSettingKey: "true",
+	}}
+	db := &trackingDB{}
+	c := &ClipboardPlugin{
+		api:                   api,
+		db:                    db,
+		imageCache:            util.NewHashMap[string, *ImageCacheEntry](),
+		faviconFetchAttempted: util.NewHashMap[string, bool](),
+	}
+
+	wide := image.NewRGBA(image.Rect(0, 0, 1600, 1000))
+	task := c.processClipboardData(context.Background(), &clipboard.ImageData{Image: wide})
+	if !task.releaseMemory || !task.runOCR || task.recordID == "" || task.imagePath == "" {
+		t.Fatalf("unexpected task = %+v", task)
+	}
+	if len(db.inserted) != 1 {
+		t.Fatalf("inserted = %d, want 1", len(db.inserted))
+	}
+
+	cacheDir := util.GetLocation().GetImageCacheDirectory()
+	previewFile, err := os.Open(filepath.Join(cacheDir, fmt.Sprintf("clipboard_%s_preview.png", task.recordID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer previewFile.Close()
+	previewCfg, _, err := image.DecodeConfig(previewFile)
+	if err != nil || previewCfg.Width != 400 || previewCfg.Height != 250 {
+		t.Fatalf("preview config = %+v, err=%v", previewCfg, err)
+	}
+
+	iconFile, err := os.Open(filepath.Join(cacheDir, fmt.Sprintf("clipboard_%s_icon_plain.png", task.recordID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer iconFile.Close()
+	iconCfg, _, err := image.DecodeConfig(iconFile)
+	if err != nil || iconCfg.Width != common.ImageThumbnailSize || iconCfg.Height != 60 {
+		t.Fatalf("icon config = %+v, err=%v", iconCfg, err)
+	}
+}
+
+func TestScheduleImagePostProcessCancelsCleanly(t *testing.T) {
+	c := &ClipboardPlugin{api: &imagePasteFailureAPI{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.scheduleImagePostProcess(ctx, clipboardImagePostProcess{releaseMemory: true})
+	cancel()
+	c.backgroundTasks.Wait()
+}
+
+// The history row keeps the fingerprint for deduplication; diagnostics retain only dimensions.
+func TestRepeatedClipboardImageLogsDimensions(t *testing.T) {
+	ctx := context.Background()
+	data := &clipboard.ImageData{Image: image.NewRGBA(image.Rect(0, 0, 31, 17))}
+	hash := clipboard.ImageHash(data.Image)
+	api := &clipboardFavoritesTestAPI{settings: map[string]string{isKeepImageHistorySettingKey: "true"}}
+	db := &trackingDB{recent: []ClipboardRecord{{ID: "previous", Type: string(clipboard.ClipboardTypeImage), ImageHash: &hash}}}
+	c := &ClipboardPlugin{api: api, db: db}
+	c.processClipboardData(ctx, data)
+	logged := strings.Join(api.logs, "\n")
+	if !strings.Contains(logged, "width=31 height=17") || !strings.Contains(logged, "duplicate clipboard content") || strings.Contains(logged, hash[:12]) || len(db.inserted) != 0 {
+		t.Fatal("expected dimensions and a duplicate event with no content fingerprint or additional row")
+	}
+}
+
+func TestClipboardTextRecordURLPayloads(t *testing.T) {
+	c := &ClipboardPlugin{api: &clipboardFavoritesTestAPI{}}
+	ctx := context.Background()
+	query := plugin.Query{}
+
+	urlResult := c.convertTextRecord(ctx, ClipboardRecord{ID: "u1", Type: string(clipboard.ClipboardTypeText), Content: "  https://example.com/path?a=1  "}, query)
+	if len(urlResult.Payloads) != 2 || urlResult.Payloads[0].Type != plugin.ResultPayloadURL || urlResult.Payloads[0].URL != "https://example.com/path?a=1" || urlResult.Payloads[1].Type != plugin.ResultPayloadText {
+		t.Fatalf("url record payloads = %#v, want [url, text]", urlResult.Payloads)
+	}
+
+	sentenceResult := c.convertTextRecord(ctx, ClipboardRecord{ID: "s1", Type: string(clipboard.ClipboardTypeText), Content: "https://example.com hello world"}, query)
+	if len(sentenceResult.Payloads) != 1 || sentenceResult.Payloads[0].Type != plugin.ResultPayloadText {
+		t.Fatalf("multi-word sentence payloads = %#v, want only [text]", sentenceResult.Payloads)
+	}
 }

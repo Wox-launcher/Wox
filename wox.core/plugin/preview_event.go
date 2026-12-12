@@ -11,7 +11,8 @@ import (
 // DispatchWoxViewPreviewEvent resolves the callback within its originating result and document.
 func (m *Manager) DispatchWoxViewPreviewEvent(ctx context.Context, sessionID, queryID, resultID, documentID string, event WoxViewPreviewEvent) error {
 	if owner, ok := strings.CutPrefix(resultID, "plugin-preview:"); ok && m.pluginPreviews != nil {
-		entry, found := m.pluginPreviews.find(sessionID, queryID, owner, documentID)
+		lifecycle := event.Type == WoxViewPreviewEventShow || event.Type == WoxViewPreviewEventHide
+		entry, found := m.pluginPreviews.find(sessionID, queryID, owner, documentID, lifecycle)
 		if !found {
 			return errors.New("plugin preview is no longer available")
 		}
@@ -20,7 +21,7 @@ func (m *Manager) DispatchWoxViewPreviewEvent(ctx context.Context, sessionID, qu
 			callback(ctx, event)
 			return nil
 		}
-		if proxy, ok := entry.owner.Plugin.(WoxViewPreviewEventProxy); ok {
+		if proxy := entry.preview.HostCallbacks; proxy != nil {
 			return proxy.DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
 		}
 		return errors.New("plugin preview callback unavailable")
@@ -38,7 +39,10 @@ func (m *Manager) DispatchWoxViewPreviewEvent(ctx context.Context, sessionID, qu
 		callback(ctx, event)
 		return nil
 	}
-	if proxy, ok := cache.PluginInstance.Plugin.(WoxViewPreviewEventProxy); ok {
+	if proxy := preview.HostCallbacks; proxy != nil {
+		return proxy.DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
+	}
+	if proxy, ok := cache.PluginInstance.Implementation().(WoxViewPreviewEventProxy); ok {
 		return proxy.DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
 	}
 	return errors.New("WoxView preview callback unavailable")
@@ -67,13 +71,11 @@ func (m *Manager) ReleasePluginPreview(sessionID, queryID, ownerID, documentID s
 	if m.pluginPreviews == nil {
 		return false
 	}
-	entry, found := m.pluginPreviews.find(sessionID, queryID, ownerID, documentID)
-	if !found || !m.pluginPreviews.release(sessionID, queryID, ownerID, documentID) {
+	entry := m.pluginPreviews.release(sessionID, queryID, ownerID, documentID)
+	if entry == nil {
 		return false
 	}
-	if proxy, ok := entry.owner.Plugin.(interface {
-		ReleasePluginPreview(context.Context, string, string) error
-	}); ok {
+	if proxy := entry.preview.HostCallbacks; proxy != nil {
 		ctx := util.WithQueryIdContext(util.WithSessionContext(context.Background(), sessionID), queryID)
 		_ = proxy.ReleasePluginPreview(ctx, "plugin-preview:"+ownerID, documentID)
 	}

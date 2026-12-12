@@ -27,13 +27,22 @@ func (w *platformWindow) setWindowChromeNative(custom bool, radius float32) erro
 			return err
 		}
 		w.applyBackdrop()
+		if w.topAccessory != nil {
+			w.positionTopAccessory()
+		}
 		return nil
 	}
 	if radius < 0 {
 		// Custom chrome disables DWM rounding, so the default painted outline also needs a native clip.
 		radius = DefaultWindowCornerRadius
 	}
-	return w.setCornerRadiusNative(radius)
+	if err := w.setCornerRadiusNative(radius); err != nil {
+		return err
+	}
+	if w.topAccessory != nil {
+		w.positionTopAccessory()
+	}
+	return nil
 }
 
 // setCornerRadiusNative restores the system region when leaving a custom theme.
@@ -53,13 +62,24 @@ func (w *platformWindow) setCornerRadiusNative(radius float32) error {
 		w.setCornerAttributes(false)
 		w.applyBackdrop()
 		if w.renderer != nil {
-			return w.renderer.setCornerRadius(nil)
+			if err := w.renderer.setCornerRadius(nil); err != nil {
+				return err
+			}
+		}
+		if w.topAccessory != nil {
+			w.positionTopAccessory()
 		}
 		return nil
 	}
 	w.customCornerRadius = &radius
 	w.applyBackdrop()
-	return w.applyCornerRadius()
+	if err := w.applyCornerRadius(); err != nil {
+		return err
+	}
+	if w.topAccessory != nil {
+		w.positionTopAccessory()
+	}
+	return nil
 }
 
 // applyBackdrop is shared by creation, theme changes, and re-show so native material follows the current shape.

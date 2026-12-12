@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -79,7 +81,6 @@ func readFilePaths() ([]string, error) {
 	var cPaths *C.wchar_t
 	var cLen C.int
 	ret := C.clipboardReadFilePaths(&cPaths, &cLen)
-	C.clipboardReleaseDataCache()
 	if ret != 0 {
 		if ret == -1 {
 			return nil, noDataErr
@@ -122,14 +123,13 @@ func readFilePaths() ([]string, error) {
 	return paths, nil
 }
 
-// readImageSnapshot copies native bytes while leaving pixel decoding to the caller.
-func readImageSnapshot() (*ImageSnapshot, error) {
+// readImage decodes directly from the native clipboard buffer to avoid an extra full-frame Go copy.
+func readImage() (image.Image, error) {
 	var cData *C.uchar
 	var cLen C.int
 	var cIsPNG C.int
 	var cInfo C.BitmapInfo
 	ret := C.clipboardReadImage(&cData, &cLen, &cIsPNG, &cInfo)
-	C.clipboardReleaseDataCache()
 	if ret != 0 {
 		if ret == -1 {
 			return nil, noDataErr
@@ -137,31 +137,132 @@ func readImageSnapshot() (*ImageSnapshot, error) {
 		return nil, fmt.Errorf("clipboard: readImage failed (code=%d)", int(ret))
 	}
 	defer C.free(unsafe.Pointer(cData))
+	if cLen <= 0 {
+		return nil, noDataErr
+	}
+
+	// raw stays valid until C.free runs on return; every decoder below produces an independent Go image.
+	raw := unsafe.Slice((*byte)(unsafe.Pointer(cData)), int(cLen))
+	if int(cIsPNG) != 0 {
+		img, _, err := image.Decode(bytes.NewReader(raw))
+		if err != nil {
+			return nil, fmt.Errorf("decode image: %w", err)
+		}
+		return img, nil
+	}
+	if int(cInfo.bitCount) == 32 {
+		return decode32bppDIB(raw, int(cInfo.headerSize), int(cInfo.width), int(cInfo.height), int(cInfo.compression))
+	}
+	return decodeNon32bppDIB(raw, int(cInfo.headerSize), int(cInfo.width), int(cInfo.height), int(cInfo.bitCount), int(cInfo.compression), int(cInfo.sizeImage), int(cInfo.clrUsed))
+}
+
+// readImageSnapshot copies native bytes while leaving pixel decoding to the caller.
+func readImageSnapshot() (*ImageSnapshot, error) {
+	var cData *C.uchar
+	var cLen C.int
+	var cIsPNG C.int
+	var cInfo C.BitmapInfo
+	ret := C.clipboardReadImage(&cData, &cLen, &cIsPNG, &cInfo)
+	if ret != 0 {
+		if ret == -1 {
+			return nil, noDataErr
+		}
+		return nil, fmt.Errorf("clipboard: readImage failed (code=%d)", int(ret))
+	}
 
 	data := C.GoBytes(unsafe.Pointer(cData), cLen)
+	C.free(unsafe.Pointer(cData))
 	if int(cIsPNG) != 0 {
 		return encodedImageSnapshot(data)
 	}
 
-	// DIB format: decode based on header info
-	headerSize := int(cInfo.headerSize)
-	width := int(cInfo.width)
 	height := int(cInfo.height)
-	bitCount := int(cInfo.bitCount)
-	compression := int(cInfo.compression)
-	clrUsed := int(cInfo.clrUsed)
-	sizeImage := int(cInfo.sizeImage)
+	if height < 0 {
+		height = -height
+	}
+	return &ImageSnapshot{bounds: image.Rect(0, 0, int(cInfo.width), height), data: data, native: true}, nil
+}
 
-	height = max(height, -height)
-	return &ImageSnapshot{
-		bounds: image.Rect(0, 0, width, height),
-		decode: func() (image.Image, error) {
-			if bitCount == 32 {
-				return decode32bppDIB(data, headerSize, width, int(cInfo.height), compression)
-			}
-			return decodeNon32bppDIB(data, headerSize, width, int(cInfo.height), bitCount, compression, sizeImage, clrUsed)
-		},
-	}, nil
+// readWatchImageSnapshot spills large clipboard images directly to disk without a Go heap copy.
+func readWatchImageSnapshot() (*ImageSnapshot, error) {
+	f, err := os.CreateTemp("", "wox-clip-stage-*")
+	if err != nil {
+		return readImageSnapshot()
+	}
+	stagePath := f.Name()
+	_ = f.Close()
+	stagePtr, err := syscall.UTF16PtrFromString(stagePath)
+	if err != nil {
+		_ = os.Remove(stagePath)
+		return readImageSnapshot()
+	}
+
+	var cData *C.uchar
+	var cLen, cIsPNG, cStaged C.int
+	var cInfo C.BitmapInfo
+	ret := C.clipboardReadImageSnapshot(
+		(*C.wchar_t)(unsafe.Pointer(stagePtr)),
+		C.int(directStageClipboardImageBytes),
+		&cData,
+		&cLen,
+		&cIsPNG,
+		&cStaged,
+		&cInfo,
+	)
+	if ret != 0 {
+		_ = os.Remove(stagePath)
+		if ret == -1 {
+			return nil, noDataErr
+		}
+		return nil, fmt.Errorf("clipboard: readWatchImageSnapshot failed (code=%d)", int(ret))
+	}
+
+	if int(cStaged) == 0 {
+		_ = os.Remove(stagePath)
+		data := C.GoBytes(unsafe.Pointer(cData), cLen)
+		C.free(unsafe.Pointer(cData))
+		if int(cIsPNG) != 0 {
+			return encodedImageSnapshot(data)
+		}
+		height := int(cInfo.height)
+		if height < 0 {
+			height = -height
+		}
+		return &ImageSnapshot{bounds: image.Rect(0, 0, int(cInfo.width), height), data: data, native: true}, nil
+	}
+
+	if int(cIsPNG) != 0 {
+		snap, err := encodedImageSnapshotFile(stagePath)
+		if err != nil {
+			_ = os.Remove(stagePath)
+			return nil, err
+		}
+		return snap, nil
+	}
+	height := int(cInfo.height)
+	if height < 0 {
+		height = -height
+	}
+	return &ImageSnapshot{bounds: image.Rect(0, 0, int(cInfo.width), height), stagedPath: stagePath, native: true}, nil
+}
+
+// The snapshot keeps the full DIB header, including palette and signed row order.
+func decodeNativeSnapshotWithPNG(data []byte) (image.Image, []byte, error) {
+	if len(data) < 40 {
+		return nil, nil, fmt.Errorf("clipboard: truncated DIB header")
+	}
+	u32 := binary.LittleEndian.Uint32
+	headerSize, width, height := int(u32(data)), int(int32(u32(data[4:]))), int(int32(u32(data[8:])))
+	bitCount, compression := int(binary.LittleEndian.Uint16(data[14:])), int(u32(data[16:]))
+	if headerSize < 40 || headerSize > len(data) {
+		return nil, nil, fmt.Errorf("clipboard: invalid DIB header")
+	}
+	if bitCount == 32 {
+		img, err := decode32bppDIB(data, headerSize, width, height, compression)
+		return img, nil, err
+	}
+	img, err := decodeNon32bppDIB(data, headerSize, width, height, bitCount, compression, int(u32(data[20:])), int(u32(data[32:])))
+	return img, nil, err
 }
 
 // decode32bppDIB manually decodes a 32-bit per pixel DIB from raw data.
@@ -259,21 +360,19 @@ func decodeNon32bppDIB(data []byte, headerSize, width, height, bitCount, compres
 
 	fileSize := offset + uint32(sizeImage)
 
-	// Construct BMP file
-	buf := new(bytes.Buffer)
-	binary.Write(buf, binary.LittleEndian, uint16('B')|(uint16('M')<<8)) // bfType
-	binary.Write(buf, binary.LittleEndian, uint32(fileSize))             // bfSize
-	binary.Write(buf, binary.LittleEndian, uint32(0))                    // bfReserved1, bfReserved2
-	binary.Write(buf, binary.LittleEndian, uint32(offset))               // bfOffBits
+	// Build the 14-byte BMP file header on the stack and stream DIB bytes without copying them.
+	var fileHeader [fileHeaderLen]byte
+	fileHeader[0] = 'B'
+	fileHeader[1] = 'M'
+	binary.LittleEndian.PutUint32(fileHeader[2:6], fileSize)
+	binary.LittleEndian.PutUint32(fileHeader[10:14], offset)
 
-	// Write DIB data from our copy
 	dibSize := fileSize - fileHeaderLen
 	if int(dibSize) > len(data) {
 		dibSize = uint32(len(data))
 	}
-	buf.Write(data[:dibSize])
 
-	decoded, decodeErr := bmp.Decode(buf)
+	decoded, decodeErr := bmp.Decode(io.MultiReader(bytes.NewReader(fileHeader[:]), bytes.NewReader(data[:dibSize])))
 	if decodeErr != nil {
 		return nil, fmt.Errorf("clipboard: failed to decode BMP (headerSize=%d bitCount=%d compression=%d): %w",
 			headerSize, bitCount, compression, decodeErr)

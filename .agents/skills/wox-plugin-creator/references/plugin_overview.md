@@ -17,8 +17,9 @@ A Wox plugin is an event-driven module that interacts with the main application 
 
 Designed for complex, production-grade extensions. Wox manages the lifecycle of these plugins.
 
-- **Node.js**: Written in TypeScript/JavaScript. Uses `@wox-launcher/wox-plugin`. Requires Node.js 20+.
-- **Python**: Written in Python 3.10+. Uses `wox-plugin`.
+- **WASM (Rust — Recommended Default)**: Written in Rust (`wox.plugin.rust`) and compiled to `wasm32-wasip1` (`Runtime: "WASM"`, `Entry: "plugin.wasm"`). Runs in Wox's built-in `wazero` sandbox with zero external runtime dependencies, ~1–3 MB memory, explicit `Permissions`, and the green **Sandboxed** shield badge in the Store. Prefer WASM unless the plugin needs host OS/filesystem/process capabilities outside the sandbox.
+- **Node.js**: Written in TypeScript/JavaScript. Uses `@wox-launcher/wox-plugin`. Requires Node.js 20+. Use when OS-specific / host-filesystem / local-process access or npm packages are needed.
+- **Python**: Written in Python 3.10+. Uses `wox-plugin`. Use when OS-specific / host-filesystem / local-process access or Python packages are needed.
 
 **Benefits**:
 
@@ -45,13 +46,14 @@ One `.py` or CommonJS `.js` file that loads into the existing Python or Node.js 
    - **Node.js/Python packages**: Clone the official template repos.
      - https://github.com/Wox-launcher/Wox.Plugin.Template.Nodejs
      - https://github.com/Wox-launcher/Wox.Plugin.Template.Python
-   - **Single-file SDK plugins**: Write one `.js` or `.py` file into `~/.wox/wox-user/plugins/single-file/` from `assets/single_file_plugin_templates/`, the scaffold (omit `--output-dir`), or `wpm create`. Do not also create a copy in the current repository.
+   - **Single-file SDK plugins**: Write one `.js` or `.py` file into `~/.wox/wox-user/plugins/single-file/` using the scaffold (omit `--output-dir`). Do not also create a copy in the current repository.
 2. **Configure**:
    - SDK plugins: edit `plugin.json` to define metadata, trigger keywords, supported OS, features, i18n, and `SettingDefinitions`.
    - Single-file SDK plugins: edit the JSON metadata block in the file header comments. Keep `MinWoxVersion` as `"2.4.2"`.
 3. **Implement**:
-   - `init()`: Initialize API clients and load settings. Called on every load/reload for SDK and single-file SDK plugins. Read and write user settings through the Public API setting methods so values can sync across machines. Resolve `get_cache_folder` / `GetCacheFolder` here when the plugin caches anything it can rebuild, and write those files under that path. Do not store cache with the settings API. Unless the plugin is clearly unsuitable for MRU, declare the `mru` feature and register `OnMRURestore` / `on_mru_restore` here. The restore callback must return immediately from memory or local cache; Wox waits 300ms, then discards that start-page item and shows the next one.
-   - `query()`: Handle user input and return `QueryResponse` (results plus optional refinements and layout). A durable result sets `IdentityKey` / `identity_key` to a value that is unique to that result and stable across title, language, and query changes. Omit it on a temporary result: a prompt, an empty or error state, a one-time status, or a row that exists only for the current selection or query. Give each refinement a non-empty hotkey and prefer `Primary+Shift+<key>`. Check Wox built-ins and duplicate bindings when assigning refinement and action shortcuts. [Refinements](refinements.md) · [Hotkeys](hotkeys.md)
+   - `init()`: Initialize API clients and load settings. Called on every load/reload for SDK and single-file SDK plugins. Read and write user settings through the Public API setting methods so values can sync across machines. Resolve `get_cache_folder` / `GetCacheFolder` here when the plugin caches anything it can rebuild, and write those files under that path. Do not store cache with the settings API.
+   - `query()` & `restore_query_result()` / `restoreQueryResult()`: Return `QueryResponse` with durable results that set `IdentityKey` / `identity_key` and `Restore` / `restore` (`Data`, optional `Dynamic`, optional `ExcludeFromHomepage`). Every result should be restorable unless it is genuinely non-restorable (temporary prompt, empty/error state, loading indicator, or ephemeral context-bound one-shot). Implement the optional `restore_query_result` / `restoreQueryResult` method to rebuild any restorable result (or return `None`/`null` if permanently deleted). Give each refinement a non-empty hotkey and prefer `Primary+Shift+<key>`. Check Wox built-ins and duplicate bindings when assigning refinement and action shortcuts. [Refinements](refinements.md) · [Hotkeys](hotkeys.md)
+   - Cross-plugin results: publish the row’s typed payloads in `query()` and `restore_query_result()` / `restoreQueryResult()`. Consumers register actions in `init()` and receive the matched payload only when the user executes or submits. [Cross-plugin result actions](result_actions.md)
    - Plugin Tools: register them in `init()` at the same time as query/action features so other plugins can call the same capabilities. See `references/plugin_tools.md`. Requires Wox 2.4.5+.
    - Result rows use title, subtitle, and at most three tails. A fourth tail tag can be clipped. Add a preview only for a large body. Refresh a visible row with `UpdateResult` / `update_result`. Current rounded-rectangle tail metrics are in `SKILL.md` (4-unit radius, no border).
    - Register unload callbacks if you create timers, watchers, or sockets.
@@ -61,6 +63,9 @@ One `.py` or CommonJS `.js` file that loads into the existing Python or Node.js 
    - Cache is anything the plugin can rebuild: downloads, thumbnails, fetched JSON, and entity snapshots. Put those files under `get_cache_folder` / `GetCacheFolder` (`~/.wox/cache/plugins/<plugin-id>/`). Do not write them with `SaveSetting` / `SetSetting` / `save_setting` / `set_setting`. A setting write is cloud-synced even when the key is hidden, so cache stored that way fills sync history. Do not create a sibling `cache/` directory. Wox deletes the cache folder on uninstall.
    - Read `references/plugin_json_schema.md` before authoring `SettingDefinitions`.
    - For validator syntax and advanced controls, read `references/settings_patterns.md`.
+6. **Package & Test Locally**:
+   - **Packaged `.wox` plugins (WASM / Node.js / Python)**: Run `python3 scripts/install_wox_plugin.py ./my-plugin.wox` (or `--dir ./dist --output ./my-plugin.wox` to package and install in one cross-platform step) to atomically install and hot-reload into a running Wox instance. Do not manually copy files into `~/.wox/wox-user/plugins/<id>@<version>/`.
+   - **Single-file SDK plugins**: Saving the file in `~/.wox/wox-user/plugins/single-file/` reloads it automatically.
 
 ## Minimal Single-file SDK Plugin (Quick Start)
 
@@ -68,7 +73,7 @@ Single-file SDK plugins are the fastest way to get a Python or Node.js plugin th
 
 When the user does not specify a language, detect this machine: only Node.js 20+ → Node.js, only Python 3.10+ → Python, both → Node.js.
 
-1. **Create**: Write `Wox.Plugin.<Name>.js` or `.py` into `~/.wox/wox-user/plugins/single-file/` (or `wpm create`). That is the only file to create; a running Wox instance loads it immediately.
+1. **Create**: Write `Wox.Plugin.<Name>.js` or `.py` into `~/.wox/wox-user/plugins/single-file/`. That is the only file to create; a running Wox instance loads it immediately.
 2. **Edit**: Update the JSON metadata block in that file. Keep `MinWoxVersion` as `"2.4.2"`.
 3. **Implement**: Modify `query` in the same live file. Saving reloads the plugin.
 4. **Run**: Trigger the plugin by typing its `TriggerKeywords` in Wox.

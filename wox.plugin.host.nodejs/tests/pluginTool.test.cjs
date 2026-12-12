@@ -36,6 +36,35 @@ const context = () => ({
   }
 })
 
+test("widgets route batched instances and stable actions through the plugin host", async () => {
+  const id = "widget-owner"
+  const option = { Reason: "open", Instances: [
+    { InstanceId: "first", WidgetId: "region", Settings: { region: "east" } },
+    { InstanceId: "second", WidgetId: "region", Settings: { region: "west" } }
+  ] }
+  const action = { ...option.Instances[1], ActionId: "open" }
+  const invoke = (Method, value) => rpc.handleRequestFromWox(context(), {
+    PluginId: id, Method, Params: { Option: JSON.stringify(value) }
+  })
+  rpc.pluginInstances.set(id, { Plugin: {
+    getWidgetSnapshots(_ctx, request) {
+      assert.deepEqual(request, option)
+      return { Snapshots: request.Instances.map(i => ({ InstanceId: i.InstanceId, Status: { Title: i.Settings.region } })) }
+    },
+    async runWidgetAction(_ctx, request) {
+      assert.deepEqual(request, action)
+      return { Success: true }
+    }
+  } })
+  try {
+    const result = await invoke("getWidgetSnapshots", option)
+    assert.deepEqual(result.Snapshots.map(s => s.Status.Title), ["east", "west"])
+    assert.deepEqual(await invoke("runWidgetAction", action), { Success: true })
+  } finally {
+    rpc.pluginInstances.delete(id)
+  }
+})
+
 test("toast callbacks are one-shot and dismissal does not invoke them", async () => {
   const api = new PluginAPI({}, "toast-owner", "Owner")
   const calls = []
@@ -89,6 +118,31 @@ test("unload drains work even after Core stops waiting", async () => {
   assert.equal(stopped, true)
 })
 
+test("GetTriggerKeywords forwards options and preserves the effective trigger order", async () => {
+  const api = new PluginAPI({}, "owner", "Owner")
+  const ctx = context()
+  api.invokeMethod = async (actualContext, method, params) => {
+    assert.equal(actualContext, ctx)
+    assert.equal(method, "GetTriggerKeywords")
+    assert.deepEqual(JSON.parse(params.option), {})
+    return { TriggerKeywords: ["*", "custom", "runtime"] }
+  }
+  assert.deepEqual(await api.GetTriggerKeywords(ctx, {}), { TriggerKeywords: ["*", "custom", "runtime"] })
+})
+
+test("GetPluginInfo forwards the target plugin ID", async () => {
+  const api = new PluginAPI({}, "owner", "Owner")
+  const ctx = context()
+  const info = { PluginId: "target", Installed: true, Enabled: true, Ready: false, Version: "1.0.0", TriggerKeywords: ["target"] }
+  api.invokeMethod = async (actualContext, method, params) => {
+    assert.equal(actualContext, ctx)
+    assert.equal(method, "GetPluginInfo")
+    assert.deepEqual(JSON.parse(params.option), { PluginId: "target" })
+    return info
+  }
+  assert.deepEqual(await api.GetPluginInfo(ctx, { PluginId: "target" }), info)
+})
+
 test("duplicate registration and failed unregister preserve the original handler", async () => {
   const api = new PluginAPI({}, "owner", "Owner")
   const results = [{ Error: null }, { Error: { Code: "TOOL_ALREADY_REGISTERED" } }, { Error: { Code: "EXECUTION_FAILED" } }, { Error: null }]
@@ -135,4 +189,57 @@ test("nested invocation forwards the parent token", async () => {
   })
   assert.equal(rejected.Error.Code, "PLUGIN_UNAVAILABLE")
   rpc.pluginInstances.delete("owner")
+})
+
+test("registered execute and form callbacks follow replacement and unregister", async () => {
+  const api = new PluginAPI({}, "action-owner", "Owner")
+  rpc.pluginInstances.set("action-owner", { API: api })
+  const received = []
+  let token
+  api.invokeMethod = async (_ctx, method, params) => {
+    const wire = JSON.parse(params.option)
+    if (method === "RegisterResultAction") {
+      assert.equal(wire.Action.Id, "capture")
+      assert.deepEqual(Object.keys(wire).sort(), ["Action", "CallbackId"])
+      token = wire.CallbackId
+    }
+    return { Success: true }
+  }
+  const Action = { Id: "capture", Name: "Capture", Matcher: { Types: ["text"] } }
+  const subject = { Payload: { Type: "text", Text: "selected" }, Source: { PluginId: "source", Title: "Title" } }
+  const invoke = (Method, CallbackId, data) => rpc.handleRequestFromWox(context(), {
+    PluginId: "action-owner", Method, Params: { CallbackId, ActionContext: JSON.stringify(data) }
+  })
+  try {
+    await api.RegisterResultAction(context(), { Action, Handler: (_ctx, data) => received.push(data) })
+    assert.deepEqual(received, [])
+    await invoke("onExecuteResultAction", token, subject)
+    const first = token
+    await api.RegisterResultAction(context(), { Action: { ...Action, Type: "form" }, OnSubmit: (_ctx, data) => received.push(data) })
+    await assert.rejects(invoke("onExecuteResultAction", first, subject))
+    const form = { ...subject, Values: { title: "edited" } }
+    await invoke("onSubmitResultActionForm", token, form)
+    assert.deepEqual(received, [subject, form])
+    await api.UnregisterResultAction(context(), { Id: Action.Id })
+    assert.equal(api.registeredResultActions.size, 0)
+    await assert.rejects(invoke("onSubmitResultActionForm", token, form))
+  } finally {
+    rpc.pluginInstances.delete("action-owner")
+  }
+})
+
+test("GetUpdatableResult preserves Payloads when present and omits it when absent", async () => {
+  const api = new PluginAPI({}, "producer", "Producer")
+  const payloads = [{ Type: "text", Text: "hello" }]
+  api.invokeMethod = async (_ctx, method, params) => {
+    assert.equal(method, "GetUpdatableResult")
+    if (params.resultId === "with-payloads") {
+      return { Id: "with-payloads", Title: "Title", Payloads: payloads }
+    }
+    return { Id: "without-payloads", Title: "Plain" }
+  }
+  const withPayloads = await api.GetUpdatableResult(context(), "with-payloads")
+  assert.deepEqual(withPayloads.Payloads, payloads)
+  const withoutPayloads = await api.GetUpdatableResult(context(), "without-payloads")
+  assert.equal("Payloads" in withoutPayloads, false)
 })

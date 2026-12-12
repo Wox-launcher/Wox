@@ -22,6 +22,7 @@ import (
 	"time"
 	"unsafe"
 
+	"wox/ui/runtime/internal/input"
 	webviewruntime "wox/ui/runtime/internal/webview"
 	"wox/util"
 	"wox/util/browser"
@@ -70,6 +71,7 @@ type platformWindow struct {
 	pendingDamage       Rect
 	damagePending       bool
 	fullDamage          bool
+	frameDisplayList    DisplayList
 	webView             *webviewruntime.Controller
 	webViewActionHotkey string
 }
@@ -79,7 +81,25 @@ func init() {
 	runtime.LockOSThread()
 }
 
-func platformRun(start func() error) error {
+func platformRun(start func() error) error { return runLinux(start, 0) }
+
+// RunTask owns the GTK loop until all work, including export after window close, completes.
+func RunTask(task func() error) error {
+	done := make(chan error, 1)
+	err := runLinux(func() error {
+		go func() {
+			done <- task()
+			_ = platformCall(func() { C.wox_linux_finish_task() })
+		}()
+		return nil
+	}, 1)
+	if err != nil {
+		return err
+	}
+	return <-done
+}
+
+func runLinux(start func() error, taskOwned C.int32_t) error {
 	state := &linuxRunState{start: start, accepting: true}
 	linuxRuntime.Lock()
 	if linuxRuntime.current != nil {
@@ -107,7 +127,7 @@ func platformRun(start func() error) error {
 	})
 	defer close(stopLinuxUIWatch)
 	handle := cgo.NewHandle(state)
-	result := C.wox_linux_run(C.uintptr_t(handle))
+	result := C.wox_linux_run(C.uintptr_t(handle), taskOwned)
 	handle.Delete()
 	if state.err != nil {
 		return state.err
@@ -282,6 +302,16 @@ func (w *platformWindow) hide() error {
 	return nil
 }
 
+// softwareRendering uses the preference until the GL rasterizer is initialized.
+func (w *platformWindow) softwareRendering() bool {
+	if native, err := w.openNative(); err == nil {
+		if software := C.wox_linux_window_software_rendering(native); software >= 0 {
+			return software != 0
+		}
+	}
+	return SoftwareRenderingEnabled()
+}
+
 func (w *platformWindow) setBounds(bounds Rect) error {
 	native, err := w.openNative()
 	if err != nil {
@@ -291,6 +321,31 @@ func (w *platformWindow) setBounds(bounds Rect) error {
 		return errors.New("woxui: failed to set Linux window bounds")
 	}
 	return nil
+}
+
+// Embedding before Show avoids mapping a second GTK toplevel or taking focus.
+func (w *platformWindow) setTopAccessory(parent *platformWindow, height float32) error {
+	var err error
+	if callErr := platformCall(func() {
+		child, openErr := w.openNative()
+		if openErr != nil {
+			err = openErr
+			return
+		}
+		var owner *C.WoxLinuxWindow
+		if parent != nil {
+			owner, err = parent.openNative()
+			if err != nil {
+				return
+			}
+		}
+		if C.wox_linux_window_set_top_accessory(child, owner, C.float(height)) != 0 {
+			err = errors.New("failed to attach Linux top accessory")
+		}
+	}); callErr != nil {
+		return callErr
+	}
+	return err
 }
 
 // setMinSize updates the native window's logical geometry hints.
@@ -710,6 +765,7 @@ func (w *platformWindow) markClosed() {
 	w.webView = nil
 	w.closing = false
 	w.closed = true
+	w.frameDisplayList.release()
 	handle := w.handle
 	w.handle = 0
 	onClosed := w.options.OnClosed
@@ -740,9 +796,10 @@ func (w *platformWindow) recordRenderError(operation string, result C.int32_t) {
 
 func (w *platformWindow) drawFrame(frame FrameInfo) {
 	frame.Damage = w.consumePendingDamage()
-	displayList := &DisplayList{}
+	displayList := &w.frameDisplayList
+	displayList.reset()
 	if w.options.frameMetrics != nil {
-		displayList.frameID = w.options.frameMetrics.beginFrame()
+		displayList.frameID = w.options.frameMetrics.beginFrame(frame.Size)
 	}
 	if w.options.OnFrame != nil {
 		w.options.OnFrame(displayList, frame)
@@ -1142,6 +1199,16 @@ func woxGoLinuxCall(context C.uintptr_t) {
 	cgo.Handle(context).Value().(func())()
 }
 
+//export woxGoLinuxBoundsChanged
+func woxGoLinuxBoundsChanged(context C.uintptr_t) {
+	// GTK can configure the surface before its Go handle is bound or during teardown.
+	if context == 0 {
+		return
+	}
+	window := cgo.Handle(context).Value().(*platformWindow)
+	window.options.notifyBoundsChanged()
+}
+
 //export woxGoLinuxFrame
 func woxGoLinuxFrame(context C.uintptr_t, width C.float, height C.float, pixelWidth C.int32_t, pixelHeight C.int32_t, scale C.float) {
 	window := cgo.Handle(context).Value().(*platformWindow)
@@ -1222,14 +1289,19 @@ func woxGoLinuxObservePointer(context C.uintptr_t, desktopX C.float, desktopY C.
 // woxGoLinuxPointer forwards GDK mouse and trackpad events in logical coordinates.
 //
 //export woxGoLinuxPointer
-func woxGoLinuxPointer(context C.uintptr_t, kind C.uint8_t, x C.float, y C.float, button C.uint8_t, scrollX C.float, scrollY C.float, modifiers C.uint8_t) {
+func woxGoLinuxPointer(context C.uintptr_t, kind C.uint8_t, x C.float, y C.float, button C.uint8_t, scrollX C.float, scrollY C.float, wheelTicks C.double, smooth C.uint8_t, modifiers C.uint8_t) {
 	window := cgo.Handle(context).Value().(*platformWindow)
 	if window.options.OnPointer != nil {
+		var phase ScrollPhase
+		if smooth != 0 {
+			phase = input.ScrollPhaseDirect
+		}
 		window.options.OnPointer(PointerEvent{
-			Kind:      PointerEventKind(kind),
-			Position:  Point{X: float32(x), Y: float32(y)},
-			Button:    PointerButton(button),
-			Scroll:    Point{X: float32(scrollX), Y: float32(scrollY)},
+			Kind:       PointerEventKind(kind),
+			Position:   Point{X: float32(x), Y: float32(y)},
+			Button:     PointerButton(button),
+			Scroll:     Point{X: float32(scrollX), Y: float32(scrollY)},
+			WheelTicks: float64(wheelTicks), ScrollPhase: phase,
 			Modifiers: KeyModifiers(modifiers),
 		})
 	}

@@ -10,16 +10,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 	"wox/common"
+	"wox/common/jsonschema"
 	"wox/setting"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tidwall/gjson"
-	"github.com/tmc/langchaingo/jsonschema"
 )
 
 // TestInstalledStreamConversationOrder covers multiple tool rounds within one CLI turn.
@@ -98,6 +99,171 @@ func TestGrokStopReason(t *testing.T) {
 		} else if err == nil || event.done {
 			t.Fatalf("interrupted turn accepted: %q", reason)
 		}
+		if errors.Is(err, ErrChatIterationLimit) != (reason == "max_turn_requests") {
+			t.Fatalf("wrong limit classification for %q: %v", reason, err)
+		}
+	}
+	_, err := decodeGrokLine([]byte(`{"type":"max_turns_reached"}`))
+	if !errors.Is(err, ErrChatIterationLimit) {
+		t.Fatalf("Grok turn limit error = %v", err)
+	}
+}
+
+// TestClaudeCodeTurnLimit distinguishes an exhausted turn budget from other CLI failures.
+func TestClaudeCodeTurnLimit(t *testing.T) {
+	_, err := decodeClaudeCodeLine([]byte(`{"type":"result","subtype":"error_max_turns","is_error":true}`))
+	if !errors.Is(err, ErrChatIterationLimit) {
+		t.Fatalf("Claude turn limit error = %v", err)
+	}
+	_, err = decodeClaudeCodeLine([]byte(`{"type":"result","subtype":"error_max_budget_usd","is_error":true}`))
+	if err == nil || errors.Is(err, ErrChatIterationLimit) {
+		t.Fatalf("Claude spending limit error = %v", err)
+	}
+}
+
+// TestAntigravityTurnCommandAndEffort checks binary mapping, per-turn permissions, eager Wox MCP setup, and effort normalization.
+func TestAntigravityTurnCommandAndEffort(t *testing.T) {
+	p := NewAntigravityCLIClient(context.Background(), setting.AIProvider{Name: "antigravity-cli"}).(*AntigravityCLIProvider)
+	if p.command() != "agy" {
+		t.Fatalf("command() = %q, want agy", p.command())
+	}
+
+	textDir := t.TempDir()
+	args, _, err := p.turnCommand(textDir, "gemini-4-hydrogen-medium", "", "", 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(textDir, ".agents", "mcp_config.json")); !os.IsNotExist(err) {
+		t.Fatalf("text-only request should not create workspace MCP config: %v", err)
+	}
+	settingsIdx := slices.Index(args, "--settings")
+	if settingsIdx < 0 || settingsIdx+1 >= len(args) {
+		t.Fatalf("missing --settings flag: %v", args)
+	}
+	textSettings := gjson.Parse(args[settingsIdx+1])
+	if !strings.Contains(textSettings.Get("permissions.deny").Raw, `"mcp(*)"`) {
+		t.Fatalf("text-only settings must deny mcp(*): %s", textSettings.Raw)
+	}
+	if len(textSettings.Get("permissions.allow").Array()) != 0 {
+		t.Fatalf("text-only settings must not allow tools: %s", textSettings.Raw)
+	}
+
+	bridgeDir := t.TempDir()
+	args, _, err = p.turnCommand(bridgeDir, "gemini-4-hydrogen-medium", "low", "http://127.0.0.1:12345/wox", 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelIdx := slices.Index(args, "--model")
+	if modelIdx < 0 || args[modelIdx+1] != "gemini-4-hydrogen" {
+		t.Fatalf("effort override should strip conflicting tier suffix: %v", args)
+	}
+	effortIdx := slices.Index(args, "--effort")
+	if effortIdx < 0 || args[effortIdx+1] != "low" {
+		t.Fatalf("missing --effort low: %v", args)
+	}
+	mcpBytes, err := os.ReadFile(filepath.Join(bridgeDir, ".agents", "mcp_config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpJSON := gjson.ParseBytes(mcpBytes)
+	if mcpJSON.Get("mcpServers.wox.serverUrl").String() != "http://127.0.0.1:12345/wox" ||
+		!mcpJSON.Get("mcpServers.wox.tools.list_tools.eager").Bool() ||
+		!mcpJSON.Get("mcpServers.wox.tools.call_tool.eager").Bool() {
+		t.Fatalf("unexpected workspace MCP config: %s", mcpJSON.Raw)
+	}
+	bridgeSettings := gjson.Parse(args[slices.Index(args, "--settings")+1])
+	if !strings.Contains(bridgeSettings.Get("permissions.allow").Raw, `"mcp(wox/*)"`) ||
+		strings.Contains(bridgeSettings.Get("permissions.deny").Raw, `"mcp(*)"`) {
+		t.Fatalf("bridge settings misconfigured: %s", bridgeSettings.Raw)
+	}
+
+	if _, _, err := p.turnCommand(t.TempDir(), "gemini-4-hydrogen-medium", "minimal", "", 25); err == nil {
+		t.Fatal("unsupported effort level minimal was accepted")
+	}
+}
+
+// TestAntigravityModelCatalogFoldsEffortTiers deduplicates effort-suffixed variants into base models.
+func TestAntigravityModelCatalogFoldsEffortTiers(t *testing.T) {
+	raw := strings.Join([]string{
+		"gemini-4-neon-high\tGemini 4 Neon (High)",
+		"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+		"gemini-4-neon-low\tGemini 4 Neon (Low)",
+		"gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+		"gemini-pro-orchestrator\tOrchestrator (Carbon)",
+		"claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)",
+		"claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)",
+		"custom-max\tCustom Max",
+	}, "\n")
+	catalog := parseAntigravityModelCatalog(raw)
+	var got []string
+	for _, model := range catalog {
+		got = append(got, model.Name)
+	}
+	if len(catalog) == 0 || !slices.Equal(catalog[0].ReasoningEfforts, []string{"high", "xhigh", "low"}) {
+		t.Fatalf("missing model effort tiers: %+v", catalog)
+	}
+	want := []string{
+		"gemini-4-neon",
+		"gemini-pro-orchestrator-neon",
+		"gemini-pro-orchestrator",
+		"claude-sonnet-5-5",
+		"custom-max",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("catalog = %v, want %v", got, want)
+	}
+}
+
+// TestAntigravityResultStatus rejects non-SUCCESS terminal statuses and ignores non-response step updates.
+func TestAntigravityResultStatus(t *testing.T) {
+	event, err := decodeAntigravityLine([]byte(`{"event":"step_update","step_update":{"step_type":"tool","text_delta":"ignored"}}`))
+	if err != nil || event.text != "" || event.done {
+		t.Fatalf("non-response step should be ignored: %+v %v", event, err)
+	}
+	event, err = decodeAntigravityLine([]byte(`{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"chunk"}}`))
+	if err != nil || event.text != "chunk" || event.done {
+		t.Fatalf("agent_response delta lost: %+v %v", event, err)
+	}
+	for _, status := range []string{"SUCCESS", "ERROR", "CANCELED", "INTERRUPTED", "WAITING", ""} {
+		event, err := decodeAntigravityLine([]byte(fmt.Sprintf(`{"event":"result","result":{"status":%q}}`, status)))
+		if status == "SUCCESS" {
+			if err != nil || !event.done {
+				t.Fatalf("completed turn rejected: %+v %v", event, err)
+			}
+		} else if err == nil || event.done {
+			t.Fatalf("non-success status accepted: %q", status)
+		}
+	}
+}
+
+// TestInstalledTurnLimitFlag checks that each CLI uses its default unlimited behavior on request.
+func TestInstalledTurnLimitFlag(t *testing.T) {
+	for _, name := range []common.ProviderName{"claude-cli", "grok-cli"} {
+		provider := providerFactories[name](context.Background(), setting.AIProvider{Name: name})
+		cli := provider.(interface {
+			turnCommand(string, string, string, string, int) ([]string, []string, error)
+		})
+		for _, tc := range []struct {
+			limit int
+			flag  string
+		}{
+			{limit: 0, flag: "25"},
+			{limit: 100, flag: "100"},
+			{limit: -1},
+		} {
+			args, _, err := cli.turnCommand(t.TempDir(), "test", "", "", tc.limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := slices.Index(args, "--max-turns")
+			if tc.flag == "" {
+				if index >= 0 {
+					t.Fatalf("%s: passed a turn limit for %d", name, tc.limit)
+				}
+			} else if index < 0 || index+1 >= len(args) || args[index+1] != tc.flag {
+				t.Fatalf("%s: want --max-turns %s for %d, got %v", name, tc.flag, tc.limit, args)
+			}
+		}
 	}
 }
 
@@ -165,7 +331,7 @@ func installedCLIHelper(mode string) error {
 		time.Sleep(time.Minute)
 		return nil
 	}
-	if strings.Contains(strings.Join(args, " "), "session delete") || strings.Contains(strings.Join(args, " "), "sessions delete") {
+	if strings.Contains(strings.Join(args, " "), "session delete") || strings.Contains(strings.Join(args, " "), "sessions delete") || strings.Contains(strings.Join(args, " "), "conversations clean") {
 		return nil
 	}
 	if mode == "codex-cli" {
@@ -179,10 +345,13 @@ func installedCLIHelper(mode string) error {
 			case "account/read":
 				result = map[string]any{"account": map[string]string{"type": "chatgpt"}}
 			case "model/list":
-				result = map[string]any{"data": []any{map[string]any{"model": "test-model", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "high"}}}}}
+				result = map[string]any{"data": []any{map[string]any{"model": "test-model", "defaultReasoningEffort": "high", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "high"}, map[string]string{"reasoningEffort": "future"}}}}}
 			case "thread/start":
 				result = map[string]any{"thread": map[string]string{"id": "thread-1"}}
 			case "turn/start":
+				if want := os.Getenv("WOX_TEST_CODEX_EFFORT"); want != "" && value.Get("params.effort").String() != want {
+					return fmt.Errorf("missing per-command effort %s", want)
+				}
 				for i, arg := range args {
 					if arg == "-c" && i+1 < len(args) && strings.HasPrefix(args[i+1], "mcp_servers={wox=") {
 						config := args[i+1]
@@ -203,6 +372,35 @@ func installedCLIHelper(mode string) error {
 		return scanner.Err()
 	}
 	switch mode {
+	case "antigravity-cli":
+		if len(args) > 0 && args[0] == "models" {
+			fmt.Println("gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)")
+			fmt.Println("gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)")
+			return nil
+		}
+		stdinBytes, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		if gjson.GetBytes(stdinBytes, "event").String() != "user" || gjson.GetBytes(stdinBytes, "message.content").String() == "" {
+			return fmt.Errorf("missing stream-json user prompt on stdin")
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		config, err := os.ReadFile(filepath.Join(cwd, ".agents", "mcp_config.json"))
+		if err == nil {
+			url := gjson.GetBytes(config, "mcpServers.wox.serverUrl").String()
+			if url != "" {
+				if err := installedHelperToolCall(url); err != nil {
+					return err
+				}
+			}
+		}
+		fmt.Println(`{"event":"init","conversation_id":"conv-test","init":{"model":"gemini-4-hydrogen-medium"}}`)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"conv-test","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"hello"}}`)
+		fmt.Println(`{"event":"result","result":{"conversation_id":"conv-test","status":"SUCCESS","response":"hello"}}`)
 	case "claude-cli":
 		if argument("auth") == "status" {
 			fmt.Println(`{"loggedIn":true}`)
@@ -221,7 +419,12 @@ func installedCLIHelper(mode string) error {
 		fmt.Println(`{"type":"result","is_error":false,"result":"hello"}`)
 	case "opencode-cli":
 		if len(args) > 0 && args[0] == "models" {
-			fmt.Println("test/model\n{\"variants\":{\"high\":{}}}")
+			fmt.Println(`test/model
+{
+  "capabilities": {"reasoning":{"effort":["default","future"]}}
+}
+test/custom
+{"variants":{"custom":{}}}`)
 			return nil
 		}
 		url := gjson.Get(os.Getenv("OPENCODE_CONFIG_CONTENT"), "mcp.wox.url").String()
@@ -282,9 +485,9 @@ func installedHelperToolCall(url string) error {
 	return nil
 }
 
-// TestInstalledProvidersModelDiscoveryAndToolStreaming exercises all four process transports.
+// TestInstalledProvidersModelDiscoveryAndToolStreaming exercises all installed process transports.
 func TestInstalledProvidersModelDiscoveryAndToolStreaming(t *testing.T) {
-	for _, name := range []common.ProviderName{"claude-cli", "codex-cli", "opencode-cli", "grok-cli"} {
+	for _, name := range []common.ProviderName{"antigravity-cli", "claude-cli", "codex-cli", "opencode-cli", "grok-cli"} {
 		t.Run(string(name), func(t *testing.T) {
 			t.Setenv("WOX_TEST_CLI_HELPER", string(name))
 			path, err := os.Executable()
@@ -318,7 +521,20 @@ func TestInstalledProvidersModelDiscoveryAndToolStreaming(t *testing.T) {
 				option.OnUpdate(option.Call)
 				return common.AgentToolExecutionResult{Result: result, Call: option.Call}
 			}}
-			stream, err := provider.ChatStream(ctx, models[0], []common.Conversation{{Role: common.ConversationRoleUser, Text: "hello"}}, options)
+			if name == "opencode-cli" {
+				if len(models) != 2 || !slices.Equal(models[0].ReasoningEfforts, []string{"future"}) || len(models[1].ReasoningEfforts) > 0 {
+					t.Fatalf("wrong OpenCode effort metadata: %+v", models)
+				}
+				options.ReasoningEffort = "future"
+			}
+			if name == "codex-cli" {
+				if models[0].DefaultReasoningEffort != "high" || !slices.Equal(models[0].ReasoningEfforts, []string{"high", "future"}) {
+					t.Fatalf("missing Codex effort metadata: %+v", models[0])
+				}
+				options.ReasoningEffort = "future"
+				t.Setenv("WOX_TEST_CODEX_EFFORT", "future")
+			}
+			stream, err := provider.ChatStream(ctx, models[0].Model, []common.Conversation{{Role: common.ConversationRoleUser, Text: "hello"}}, options)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -387,6 +603,9 @@ func TestInstalledStreamErrorsAndEffort(t *testing.T) {
 		decode func([]byte) (installedEvent, error)
 		line   string
 	}{
+		{decodeAntigravityLine, `{"event":"result","result":{"status":"ERROR","error":"authentication required"}}`},
+		{decodeAntigravityLine, `{"event":"result","result":{"status":"CANCELED"}}`},
+		{decodeAntigravityLine, `not json`},
 		{decodeClaudeCodeLine, `{"type":"result","is_error":true,"result":"login required"}`},
 		{decodeOpenCodeLine, `{"type":"error","error":{"message":"login required"}}`},
 		{decodeGrokLine, `{"type":"error","message":"login required"}`},
@@ -396,7 +615,7 @@ func TestInstalledStreamErrorsAndEffort(t *testing.T) {
 			t.Fatalf("accepted error: %s", test.line)
 		}
 	}
-	for _, name := range []common.ProviderName{"claude-cli", "opencode-cli", "grok-cli"} {
+	for _, name := range []common.ProviderName{"antigravity-cli", "claude-cli", "opencode-cli", "grok-cli"} {
 		p := providerFactories[name](context.Background(), setting.AIProvider{Name: name})
 		args, _, err := p.(interface {
 			turnCommand(string, string, string, string, int) ([]string, []string, error)
@@ -453,6 +672,10 @@ func TestInstalledBridgeDynamicTools(t *testing.T) {
 	if err := invoke(name, map[string]any{"text": "test"}); err == nil {
 		t.Fatal("tool budget ignored")
 	}
+	b.options.LoopPolicy.MaxIterations = -1
+	if err := invoke(name, map[string]any{"text": "test"}); err != nil {
+		t.Fatalf("unlimited tool budget rejected a call: %v", err)
+	}
 }
 
 // TestInstalledRealCatalog is opt-in and performs no model generation or credential-file reads.
@@ -497,7 +720,7 @@ func TestInstalledRealToolRoundTrip(t *testing.T) {
 		option.OnUpdate(option.Call)
 		return common.AgentToolExecutionResult{Result: result, Call: option.Call}
 	}}
-	stream, err := p.ChatStream(ctx, models[0], []common.Conversation{{Role: common.ConversationRoleUser, Text: "Integration test: call the wox MCP list_tools tool, then its call_tool tool with name echo and arguments {\"text\":\"WOX_OK\"}. Do not use any other tools. Reply with only the tool result."}}, options)
+	stream, err := p.ChatStream(ctx, models[0].Model, []common.Conversation{{Role: common.ConversationRoleUser, Text: "Integration test: call the wox MCP list_tools tool, then its call_tool tool with name echo and arguments {\"text\":\"WOX_OK\"}. Do not use any other tools. Reply with only the tool result."}}, options)
 	if err != nil {
 		t.Fatal(err)
 	}

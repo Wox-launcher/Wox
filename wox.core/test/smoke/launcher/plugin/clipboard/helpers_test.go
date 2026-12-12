@@ -6,13 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
-	"wox/test/automationdriver"
-	"wox/ui/automation"
+	"wox/test/smoke"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -23,7 +21,7 @@ func TestClipboardResultWaitsForCompletion(t *testing.T) {
 	var mu sync.Mutex
 	query, polls, queries := "", 0, 0
 	var generation uint64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := smoke.StubAutomationClient(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		var request struct {
@@ -59,12 +57,7 @@ func TestClipboardResultWaitsForCompletion(t *testing.T) {
 		if err := json.NewEncoder(w).Encode(map[string]any{"result": result}); err != nil {
 			t.Errorf("encode response: %v", err)
 		}
-	}))
-	defer server.Close()
-	client, err := automationdriver.NewClient(automation.Info{Address: server.URL, Token: "test-token"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	waitForClipboardResult(t, ctx, client, marker)

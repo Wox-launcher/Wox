@@ -1,6 +1,7 @@
 package icons
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +11,32 @@ import (
 	"wox/common"
 	woxsvg "wox/util/svg"
 )
+
+// Measure the visible strokes at idle and hover sizes, including fractional and Retina scales.
+func TestTrackIconsOpticallyCentered(t *testing.T) {
+	for _, name := range []string{ActionSkipPrevious, ActionSkipNext} {
+		source := strings.ReplaceAll(Get(name).ImageData, "var(--wox-theme-icon-color)", "#ffffff")
+		for _, size := range []int{14, 16, 21, 24, 28, 32} {
+			img, err := woxsvg.Render(source, size, size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			center := float64(size-1) / 2
+			var ink, dx, dy float64
+			for y := range size {
+				for x := range size {
+					alpha := float64(img.RGBAAt(x, y).A)
+					ink += alpha
+					dx += (float64(x) - center) * alpha
+					dy += (float64(y) - center) * alpha
+				}
+			}
+			if ink == 0 || math.Abs(dx/ink) > 0.5 || math.Abs(dy/ink) > 0.5 {
+				t.Errorf("%s at %d px: ink center offset (%.2f, %.2f), want within half a pixel", name, size, dx/ink, dy/ink)
+			}
+		}
+	}
+}
 
 // TestPluginIconsAreVectorOnly keeps built-in identities scalable without embedded raster images.
 func TestPluginIconsAreVectorOnly(t *testing.T) {
@@ -402,11 +429,19 @@ func TestTextFormatGlyphLetterGap(t *testing.T) {
 	}
 }
 
-// TestFullscreenIconUsesThemeColor checks the glyph in both launcher appearances.
-func TestFullscreenIconUsesThemeColor(t *testing.T) {
-	source := Get(ControlFullscreen).ImageData
+func TestControlIconsUseThemeColor(t *testing.T) {
+	for _, name := range []string{ControlFullscreen, ControlClock} {
+		t.Run(name, func(t *testing.T) {
+			checkThemeIconStroke(t, Get(name).ImageData)
+		})
+	}
+}
+
+// Check rendered pixels so fixed paints on individual paths cannot mask the theme stroke.
+func checkThemeIconStroke(t *testing.T, source string) {
+	t.Helper()
 	if !strings.Contains(source, `stroke="var(--wox-theme-icon-color)"`) {
-		t.Fatal("fullscreen glyph does not opt into the theme icon color")
+		t.Fatal("glyph does not opt into the theme icon color")
 	}
 	for _, tc := range []struct {
 		color string

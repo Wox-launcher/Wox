@@ -20,13 +20,12 @@ const (
 var softwareRenderingEnabled atomic.Bool
 
 // ConfigureSoftwareRendering selects the platform rendering backend before opening any windows.
-// Callers apply persisted preferences once at startup; settings edits take effect after restart.
 func ConfigureSoftwareRendering(enabled bool) {
 	softwareRenderingEnabled.Store(enabled)
 	platformConfigureSoftwareRendering(enabled)
 }
 
-// SoftwareRenderingEnabled reports the preference applied at process startup.
+// SoftwareRenderingEnabled reports whether software rendering was enabled for this process.
 func SoftwareRenderingEnabled() bool { return softwareRenderingEnabled.Load() }
 
 var errWindowClosed = errors.New("woxui: window is closed")
@@ -115,15 +114,27 @@ type WindowOptions struct {
 	// Nonactivating keeps tooltips and recording chrome visible without stealing
 	// focus. It is a focus policy only; native window materials still apply.
 	Nonactivating bool
+	// CanFocusWithoutActivation lets a macOS utility window take keyboard focus
+	// while Secure Input prevents app activation. Other platforms ignore it.
+	CanFocusWithoutActivation bool
 	// Transparent removes native backdrop materials so per-pixel alpha reaches the desktop.
 	Transparent bool
 	// PassThroughTransparent restricts native input to painted pixels on supported platforms.
 	PassThroughTransparent bool
 	// Topmost raises a utility window above the launcher so preview overlays
 	// cannot open behind Wox when both share the floating window band.
-	Topmost                    bool
-	HideOnBlur                 bool
-	OnFrame                    func(displayList *DisplayList, frame FrameInfo)
+	Topmost bool
+	// ExcludeFromCapture keeps transient overlays such as the recording countdown
+	// out of desktop captures on platforms that support capture exclusion.
+	ExcludeFromCapture bool
+	HideOnBlur         bool
+	OnFrame            func(displayList *DisplayList, frame FrameInfo)
+	// OnFramePresented observes successful native presentation on the rendering thread.
+	OnFramePresented func(frameID uint64, presentedAt time.Time)
+	// OnBeforeFocus runs on the UI thread after app activation and before the native window
+	// claims first-responder input focus (macOS uses this to prepare input state before AppKit
+	// binds an IMK session; other platforms may ignore it).
+	OnBeforeFocus              func()
 	OnFocus                    func(event FocusEvent)
 	OnKey                      func(event KeyEvent) bool
 	OnTextInput                func(event TextInputEvent)
@@ -134,6 +145,11 @@ type WindowOptions struct {
 	OnWebViewHideRequested     func()
 	OnWebViewTooltip           func(event WebViewTooltipEvent)
 	OnWebViewNavigationChanged func(state WebViewNavigationState)
+	// OnBoundsChanged signals native moves, resizes and display transitions on the UI thread.
+	// Defer dependent geometry updates until the native event has returned.
+	OnBoundsChanged func()
+	// OnEnvironmentChanged receives Windows broadcasts about user or system environment changes.
+	OnEnvironmentChanged func()
 	// OnStickyWindowChanged receives the Windows hook notification used by overlays
 	// that follow a foreign native window. Other platforms ignore it.
 	OnStickyWindowChanged func(target uintptr)
@@ -144,6 +160,12 @@ type WindowOptions struct {
 	TitleBarControls TitleBarControls
 	OnClosed         func()
 	frameMetrics     *frameMetricsRecorder
+}
+
+func (o *WindowOptions) notifyBoundsChanged() {
+	if o.OnBoundsChanged != nil {
+		o.OnBoundsChanged()
+	}
 }
 
 // TitleBarControls describes native caption visibility in logical units.
@@ -183,6 +205,7 @@ func Open(options WindowOptions) (*Window, error) {
 	}
 
 	window := &Window{userOnClosed: options.OnClosed, metrics: newFrameMetricsRecorder()}
+	window.metrics.onPresented = options.OnFramePresented
 	window.lifecycle.Store(uint32(windowLifecycleOpen))
 	options.frameMetrics = window.metrics
 	// Bind closed state to the real native teardown callback, including external destroys.
@@ -207,6 +230,26 @@ func (w *Window) FrameMetrics() FrameMetricsSnapshot {
 		return FrameMetricsSnapshot{}
 	}
 	return w.metrics.current()
+}
+
+// FrameSequence identifies the latest begun frame and does not reset with diagnostics.
+func (w *Window) FrameSequence() uint64 {
+	if w == nil || w.metrics == nil {
+		return 0
+	}
+	w.metrics.mu.Lock()
+	defer w.metrics.mu.Unlock()
+	return w.metrics.nextFrameID
+}
+
+// SoftwareRendering reports the window's raster backend. Call on the UI thread.
+func (w *Window) SoftwareRendering() bool {
+	if w != nil && w.native != nil {
+		if backend, ok := any(w.native).(interface{ softwareRendering() bool }); ok {
+			return backend.softwareRendering()
+		}
+	}
+	return SoftwareRenderingEnabled()
 }
 
 // ResetFrameMetrics starts a fresh measurement interval without disturbing in-flight rendering.
@@ -328,6 +371,48 @@ func (w *Window) Bounds() (Rect, error) {
 		return Rect{}, errors.New("window is not initialized")
 	}
 	return w.native.bounds()
+}
+
+// SetTopAccessory attaches a passive window above the parent's content. The
+// backend owns its width and position during moves. Height is in logical units.
+// Passing nil releases the attachment after hiding the accessory.
+func (w *Window) SetTopAccessory(parent *Window, height float32) error {
+	if w == nil || w.native == nil || (parent != nil && parent.native == nil) {
+		return errors.New("window is not initialized")
+	}
+	setter, ok := any(w.native).(interface {
+		setTopAccessory(*platformWindow, float32) error
+	})
+	if !ok {
+		return ErrPlatformUnsupported
+	}
+	if parent == nil {
+		return setter.setTopAccessory(nil, 0)
+	}
+	if parent == w || !(height > 0) {
+		return errors.New("invalid top accessory attachment")
+	}
+	return setter.setTopAccessory(parent.native, height)
+}
+
+// SetMoveParent lets the window server translate this window together with its
+// parent during an interactive drag. Nil detaches it at its current position.
+// Backends without native grouped movement return ErrPlatformUnsupported.
+func (w *Window) SetMoveParent(parent *Window) error {
+	if w == nil || w.native == nil || (parent != nil && parent.native == nil) {
+		return errors.New("window is not initialized")
+	}
+	if parent == w {
+		return errors.New("window cannot be its own move parent")
+	}
+	setter, ok := any(w.native).(interface{ setMoveParent(*platformWindow) error })
+	if !ok {
+		return ErrPlatformUnsupported
+	}
+	if parent == nil {
+		return setter.setMoveParent(nil)
+	}
+	return setter.setMoveParent(parent.native)
 }
 
 // CapturePNG writes the current native window pixels for visual automation.
@@ -619,7 +704,10 @@ func (w *Window) SaveFile(options SaveFileOptions) (string, error) {
 		return "", errors.New("window is not initialized")
 	}
 	options.Title = strings.TrimSpace(options.Title)
-	options.DefaultFileName = filepath.Base(strings.TrimSpace(options.DefaultFileName))
+	options.DefaultFileName = strings.TrimSpace(options.DefaultFileName)
+	if options.DefaultFileName != "" {
+		options.DefaultFileName = filepath.Base(options.DefaultFileName)
+	}
 	options.Extension = strings.TrimPrefix(strings.TrimSpace(options.Extension), ".")
 	return w.native.saveFile(options)
 }

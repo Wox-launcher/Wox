@@ -86,9 +86,6 @@ func configureMaximumResultsShellCommands(t *testing.T, ctx context.Context, cli
 		if err := client.Perform(ctx, "form-table-row-field-1", woxui.AccessibilityActionSetValue, "echo smoke maximum results"); err != nil {
 			t.Fatalf("set Shell command %d script: %v", index, err)
 		}
-		if err := client.Perform(ctx, "form-table-row-field-4", woxui.AccessibilityActionToggle, ""); err != nil {
-			t.Fatalf("enable Shell command %d: %v", index, err)
-		}
 		if err := client.Perform(ctx, "form-table-row-save", woxui.AccessibilityActionActivate, ""); err != nil {
 			t.Fatalf("save Shell command %d: %v", index, err)
 		}
@@ -111,9 +108,9 @@ func waitForMaximumResultsShellCommandEditor(t *testing.T, ctx context.Context, 
 	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
 		_, aliasFound := automationdriver.Find(snapshot, "form-table-row-field-0")
 		_, commandFound := automationdriver.Find(snapshot, "form-table-row-field-1")
-		enabled, enabledFound := automationdriver.Find(snapshot, "form-table-row-field-4")
+		disabled, disabledFound := automationdriver.Find(snapshot, "form-table-row-field-4")
 		_, saveFound := automationdriver.Find(snapshot, "form-table-row-save")
-		return aliasFound && commandFound && enabledFound && !enabled.Checked && saveFound
+		return aliasFound && commandFound && disabledFound && !disabled.Checked && saveFound
 	}); err != nil {
 		t.Fatalf("wait for Shell command row editor: %v", err)
 	}

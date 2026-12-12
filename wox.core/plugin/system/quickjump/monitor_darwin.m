@@ -1,7 +1,8 @@
 #import <Cocoa/Cocoa.h>
-#import <ApplicationServices/ApplicationServices.h>
+#import "../../../util/window/file_dialog_detect_darwin.h"
 #import <ctype.h>
 #include <stdint.h>
+#include <unistd.h>
 
 extern void fileExplorerActivatedCallbackCGO(int pid, int isFileDialog, uintptr_t windowId, int x, int y, int w, int h);
 extern void fileExplorerDeactivatedCallbackCGO(void);
@@ -485,58 +486,10 @@ static BOOL appHasFocusedTextInput(AXUIElementRef appElement) {
     return isTextInput;
 }
 
-static BOOL elementOrDescendantMatchesRole(AXUIElementRef element, CFStringRef expectedRole, int depth) {
-    if (!element || !expectedRole || depth > 8) {
-        return NO;
-    }
-
-    if (elementMatchesRole(element, expectedRole)) {
-        return YES;
-    }
-
-    CFArrayRef children = NULL;
-    AXError childrenErr = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute, (CFTypeRef *)&children);
-    if (childrenErr != kAXErrorSuccess || !children) {
-        if (children) {
-            CFRelease(children);
-        }
-        return NO;
-    }
-
-    BOOL found = NO;
-    CFIndex count = CFArrayGetCount(children);
-    for (CFIndex i = 0; i < count; i++) {
-        AXUIElementRef child = (AXUIElementRef)CFArrayGetValueAtIndex(children, i);
-        if (!child || CFGetTypeID(child) != AXUIElementGetTypeID()) {
-            continue;
-        }
-        if (elementOrDescendantMatchesRole(child, expectedRole, depth + 1)) {
-            found = YES;
-            break;
-        }
-    }
-
-    CFRelease(children);
-    return found;
-}
-
+// Keep generic sheets and IME candidate windows out of the Quick Jump monitor.
 static BOOL isLikelyOpenSaveDialogWindow(AXUIElementRef windowElement) {
-    if (!isOpenSaveDialogWindow(windowElement)) {
-        return NO;
-    }
-
-    // Narrow detection to file-picking dialogs to avoid false positives
-    // from IME candidate windows and generic dialogs.
-    BOOL hasFileList =
-        elementOrDescendantMatchesRole(windowElement, CFSTR("AXOutline"), 0) ||
-        elementOrDescendantMatchesRole(windowElement, CFSTR("AXBrowser"), 0) ||
-        elementOrDescendantMatchesRole(windowElement, CFSTR("AXTable"), 0);
-
-    BOOL hasFileNameInput =
-        elementOrDescendantMatchesRole(windowElement, CFSTR("AXTextField"), 0) ||
-        elementOrDescendantMatchesRole(windowElement, CFSTR("AXComboBox"), 0);
-
-    return hasFileList && hasFileNameInput;
+    return woxIsAppKitFilePanel(windowElement) ||
+           (isOpenSaveDialogWindow(windowElement) && woxHasFilePickerControls(windowElement, YES));
 }
 
 static BOOL getAXWindowRect(AXUIElementRef windowElement, int *x, int *y, int *w, int *h) {
@@ -714,6 +667,17 @@ static void activateIfNeeded(pid_t pid, MonitorContextState state, int x, int y,
     fileExplorerActivatedCallbackCGO((int)pid, state == MonitorContextStateDialog ? 1 : 0, 0, x, y, w, h);
 }
 
+static BOOL isOwnNonDialogWindowFocused(pid_t frontmostPid) {
+    if ([NSThread isMainThread] && NSApp != nil) {
+        NSWindow *keyWindow = [NSApp keyWindow];
+        if (keyWindow != nil) {
+            return !([keyWindow isKindOfClass:[NSOpenPanel class]] ||
+                     [keyWindow isKindOfClass:[NSSavePanel class]]);
+        }
+    }
+    return frontmostPid == getpid();
+}
+
 static void evaluateFrontmostApplicationState() {
     NSRunningApplication *activeApp = [[NSWorkspace sharedWorkspace] frontmostApplication];
     if (!activeApp) {
@@ -723,6 +687,10 @@ static void evaluateFrontmostApplicationState() {
 
     pid_t pid = [activeApp processIdentifier];
     if (pid <= 0) {
+        deactivateIfNeeded();
+        return;
+    }
+    if (isOwnNonDialogWindowFocused(pid)) {
         deactivateIfNeeded();
         return;
     }
@@ -832,6 +800,10 @@ static void syncFrontmostWindowObserver() {
     }
 
     pid_t pid = [activeApp processIdentifier];
+    if (isOwnNonDialogWindowFocused(pid)) {
+        stopFrontmostWindowObserver();
+        return;
+    }
     startFrontmostWindowObserver(pid);
 }
 

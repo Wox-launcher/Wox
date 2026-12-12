@@ -58,6 +58,8 @@ To recover something you copied earlier, open [clipboard history](/guide/plugins
 
 Wox also includes screenshot capture and annotation, short video recording, notes, and countdown timers. Dictation can run locally after downloading an offline model. For AI Chat and AI Commands, you configure your own model provider and API key. One use is to [translate selected text and replace it in place](/blog/did-you-know-ai-command-silent-translation-query-hotkey). Any model-service charges come from that provider.
 
+> Since v2.5.0, Timer and Dictation are separate downloads from the [plugin store](/store/plugins). [Notes](/features/notes) became a standalone plugin in v2.5.2-beta.1.
+
 I also often use a shortcut to open X in a small window, take a look, and close it again. That combines the [WebSearch WebView option](/guide/plugins/system/websearch) with a Query Hotkey, on Windows, macOS, and Linux (where WebKitGTK 4.1 or 4.0 is required). The WebView displays the website; the launcher interface itself remains native.
 
 If you repeatedly arrange an editor, browser, and terminal in the same positions, you can save a [workspace layout](/blog/did-you-know-wox-workspace-layouts) and restore it with a shortcut.

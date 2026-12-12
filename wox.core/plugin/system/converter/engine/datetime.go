@@ -390,6 +390,25 @@ func isDateText(s string) bool {
 	return err == nil
 }
 
+// TimeInZone converts an instant using the same city aliases and offsets as a time query.
+// Local and here refer to the supplied instant's location.
+func (c *Catalog) TimeInZone(instant time.Time, zone string) (time.Time, error) {
+	if strings.EqualFold(zone, "here") || strings.EqualFold(zone, "local") {
+		return instant, nil
+	}
+	location, err := c.location(zone)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return instant.In(location), nil
+}
+
+// CalendarDaysBetween counts signed calendar days using each date's local fields.
+// A change of date still counts as one day across a daylight-saving transition.
+func CalendarDaysBetween(from, to time.Time) int64 {
+	return (civilDay(to).Unix() - civilDay(from).Unix()) / 86400
+}
+
 // location resolves only registered aliases or canonical IANA names.
 func (c *Catalog) location(s string) (*time.Location, error) {
 	s = strings.TrimSpace(strings.Trim(s, ","))
@@ -845,9 +864,7 @@ func (c *Catalog) evaluateTemporal(query *Query, env Env) (Evaluation, error) {
 				return r, e
 			}
 		}
-		a := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
-		b := time.Date(target.Year(), target.Month(), target.Day(), 0, 0, 0, 0, time.UTC)
-		days := (b.Unix() - a.Unix()) / 86400
+		days := CalendarDaysBetween(today, target)
 		if q.kind == "since" {
 			days = -days
 		}

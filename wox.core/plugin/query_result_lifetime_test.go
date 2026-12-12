@@ -15,7 +15,7 @@ func TestQueryResultLifetime(t *testing.T) {
 	store := newQueryResultStore()
 	released := map[string]int{}
 	registerQuery := func(session, id string, age int64) func(any, func()) {
-		store.startQuery(Query{SessionId: session, Id: id})
+		store.startQuery(context.Background(), Query{SessionId: session, Id: id})
 		set, _ := store.getQuery(session, id)
 		set.StartedAt = age
 		register, managed := QueryResultLifetime(store.withQueryResultLifetime(context.Background(), session, id))
@@ -32,9 +32,9 @@ func TestQueryResultLifetime(t *testing.T) {
 	require.Zero(t, released["other"])
 	late("late-host", func() { released["late"]++ })
 	require.Equal(t, 1, released["late"])
-	keep, count := store.trimHidden("main")
-	require.Equal(t, "31", keep)
-	require.Equal(t, 31, count)
+	keep, count := store.trimHidden("main", "")
+	require.Equal(t, fmt.Sprint(maxCachedQueriesPerSession-1), keep)
+	require.Equal(t, maxCachedQueriesPerSession-1, count)
 	require.Zero(t, released[keep])
 	store.clearSession("main")
 	require.Equal(t, 1, released[keep])
@@ -47,7 +47,7 @@ func TestQueryResultLifetime(t *testing.T) {
 func TestQueryResultLateRegistration(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		store := newQueryResultStore()
-		store.startQuery(Query{SessionId: "s", Id: "q"})
+		store.startQuery(context.Background(), Query{SessionId: "s", Id: "q"})
 		register, _ := QueryResultLifetime(store.withQueryResultLifetime(context.Background(), "s", "q"))
 		var calls atomic.Int32
 		var work sync.WaitGroup

@@ -22,11 +22,14 @@ func TestNewAISettingsFormMatchesFlutterTableDefinitions(t *testing.T) {
 	if !providers.InlineTable || providers.SortColumnKey != "Name" {
 		t.Fatalf("provider table options = inline %v, sort %q; want inline and Name", providers.InlineTable, providers.SortColumnKey)
 	}
-	assertFormTableColumnWidths(t, providers.Columns[:4], []int{160, 120, 160, 0})
-	if providers.Columns[3].Key != "ApiKey" || providers.Columns[3].Type != "password" || !providers.Columns[3].HideInTable {
-		t.Fatalf("provider API key column should stay hidden in the table, got %+v", providers.Columns[3])
+	assertFormTableColumnWidths(t, providers.Columns[:5], []int{160, 120, 160, 0, 0})
+	if format := providers.Columns[3]; format.Key != "APIFormat" || !format.HideInTable || len(format.SelectOptions) != 3 {
+		t.Fatalf("unexpected API format field %+v", format)
 	}
-	if shown := bindTestApp(&App{}).formTables.formTableDisplayValue(providers.Columns[3], map[string]any{"ApiKey": "secret"}); shown != "••••••" {
+	if providers.Columns[4].Key != "ApiKey" || providers.Columns[4].Type != "password" || !providers.Columns[4].HideInTable {
+		t.Fatalf("provider API key column should stay hidden in the table, got %+v", providers.Columns[4])
+	}
+	if shown := bindTestApp(&App{}).formTables.formTableDisplayValue(providers.Columns[4], map[string]any{"ApiKey": "secret"}); shown != "••••••" {
 		t.Fatalf("provider API key display = %q, want masked text", shown)
 	}
 	if providers.Columns[0].Key != "Name" || !providers.Columns[0].Filterable {
@@ -70,7 +73,7 @@ func TestNewAISettingsFormMatchesFlutterTableDefinitions(t *testing.T) {
 // TestInstalledAIProviderFields checks transport switching, credential validation, and persistence.
 func TestInstalledAIProviderFields(t *testing.T) {
 	definition := newAISettingsForm(settingsData{}).definitions[0]
-	for _, name := range []string{"claude-cli", "codex-cli", "opencode-cli", "grok-cli"} {
+	for _, name := range []string{"antigravity-cli", "claude-cli", "codex-cli", "opencode-cli", "grok-cli"} {
 		fields, _ := formTableRowFields(definition, map[string]any{"Name": name, "Executable": "C:/tools/agent.exe", "ReasoningEffort": "high"})
 		assertFormFieldKeys(t, fields, []string{"Name", "Alias", "Executable", "ReasoningEffort"})
 		if errors := validateAISettingsTableRow(definition, &fields); len(errors) != 0 {
@@ -83,7 +86,16 @@ func TestInstalledAIProviderFields(t *testing.T) {
 		fields.values["Name"] = "openai"
 		state := &formTableEditorState{definition: definition, rowForm: &fields}
 		applyFormTableRowVisibleFieldsLocked(state)
-		assertFormFieldKeys(t, *state.rowForm, []string{"Name", "Alias", "Host", "ApiKey"})
+		assertFormFieldKeys(t, *state.rowForm, []string{"Name", "Alias", "Host", "APIFormat", "ApiKey", "TestModel"})
+		if state.rowForm.values["APIFormat"] != "" {
+			t.Fatal("old configurations must use Auto")
+		}
+		state.rowForm.values["APIFormat"] = "responses"
+		state.rowForm.values["TestModel"] = "test-only"
+		row = formTableRowFromFields(definition, state.rowForm, nil)
+		if _, leaked := row["TestModel"]; leaked || row["APIFormat"] != "responses" {
+			t.Fatalf("unexpected connection settings: %v", row)
+		}
 		if field := formFieldByKey(*state.rowForm, "ApiKey"); field.Type != "password" {
 			t.Fatalf("API key field type = %q, want password", field.Type)
 		}
@@ -324,6 +336,7 @@ func TestAIProviderIconsDeclareWoxThemeIconColor(t *testing.T) {
 		icon common.WoxImage
 	}{
 		{"openai", ai.NewOpenAIClient(ctx, setting.AIProvider{Name: "openai"}).GetIcon()},
+		{"antigravity-cli", ai.NewAntigravityCLIClient(ctx, setting.AIProvider{Name: "antigravity-cli"}).GetIcon()},
 		{"claude-cli", ai.NewClaudeCodeCLIClient(ctx, setting.AIProvider{Name: "claude-cli"}).GetIcon()},
 		{"codex-cli", ai.NewCodexCLIClient(ctx, setting.AIProvider{Name: "codex-cli"}).GetIcon()},
 		{"grok-cli", ai.NewGrokCLIClient(ctx, setting.AIProvider{Name: "grok-cli"}).GetIcon()},

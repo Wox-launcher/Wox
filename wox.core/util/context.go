@@ -2,6 +2,8 @@ package util
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -83,3 +85,8 @@ func GetContextComponentName(ctx context.Context) string {
 
 	return "Wox"
 }
+
+// Keep this namespace recognizable even after a host callback reconstructs its context.
+func IsHeadlessSession(id string) bool { return strings.HasPrefix(id, "api-") }
+
+var ErrRequiresInteraction = errors.New("requiresInteraction")

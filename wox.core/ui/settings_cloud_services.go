@@ -8,6 +8,7 @@ import (
 	"wox/account"
 	"wox/cloudsync"
 	"wox/ui/contract"
+	"wox/util/diagnostic"
 )
 
 // AccountStatus returns current local account state.
@@ -52,7 +53,7 @@ func (s *CoreServices) CloudDevices(ctx context.Context, sessionID string) (clou
 		return cloudsync.CloudSyncDeviceListResponse{}, errors.New("cloud sync is not configured")
 	}
 	if err := service.UpdateCurrentDevice(ctx); err != nil {
-		logger.Warn(ctx, fmt.Sprintf("failed to update current cloud sync device before listing devices: %v", err))
+		logger.Warn(ctx, "failed to update current cloud sync device before listing devices: "+diagnostic.ErrorKind(err))
 	}
 	response, err := deviceClient.ListDevices(ctx, cloudsync.CloudSyncDeviceListRequest{DeviceID: deviceID})
 	if err != nil {
@@ -112,7 +113,7 @@ func (s *CoreServices) LogoutAccount(ctx context.Context, sessionID string) erro
 	}
 	if cloudService := cloudsync.GetService(); cloudService != nil {
 		if err := cloudService.ResetLocalState(ctx); err != nil {
-			logger.Warn(ctx, fmt.Sprintf("failed to reset cloud sync state during logout: %v", err))
+			logger.Warn(ctx, "failed to reset cloud sync state during logout: "+diagnostic.ErrorKind(err))
 		}
 	}
 	return nil

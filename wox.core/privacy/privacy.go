@@ -37,8 +37,15 @@ type PreservedSettings struct {
 	SelectionHotkey           string             `json:"selection_hotkey"`
 	RefinementHotkey          string             `json:"refinement_hotkey,omitempty"`
 	ActionPanelHotkey         string             `json:"action_panel_hotkey,omitempty"`
+	PreviewToggleHotkey       *string            `json:"preview_toggle_hotkey,omitempty"`
+	ClearQueryHotkey          *string            `json:"clear_query_hotkey,omitempty"`
+	RecallQueryHotkey         *string            `json:"recall_query_hotkey,omitempty"`
+	NavigationBindings        string             `json:"navigation_bindings,omitempty"`
+	NavigationUpHotkey        string             `json:"navigation_up_hotkey,omitempty"`
+	NavigationDownHotkey      string             `json:"navigation_down_hotkey,omitempty"`
+	NavigationLeftHotkey      string             `json:"navigation_left_hotkey,omitempty"`
+	NavigationRightHotkey     string             `json:"navigation_right_hotkey,omitempty"`
 	UiDensity                 string             `json:"ui_density"`
-	UseSoftwareRendering      bool               `json:"use_software_rendering"`
 	EnableOfflineMode         bool               `json:"enable_offline_mode"`
 	EnableAnonymousUsageStats bool               `json:"enable_anonymous_usage_stats"`
 	EnableGlance              *bool              `json:"enable_glance,omitempty"`
@@ -62,6 +69,16 @@ func IsCleanupProcess(args []string) bool {
 
 // PrepareAtStartup removes data left by the previous private session before Wox opens logs or databases.
 func PrepareAtStartup() error {
+	return prepareAtStartup(false)
+}
+
+// PrepareAtStartupForSupervisedChild cleans private session data while preserving
+// log/supervisor.log, supervisor/, and diagnostics/ owned by the running supervisor.
+func PrepareAtStartupForSupervisedChild() error {
+	return prepareAtStartup(true)
+}
+
+func prepareAtStartup(preserveSupervisorRuntime bool) error {
 	root, err := dataDirectory()
 	if err != nil {
 		return err
@@ -69,7 +86,7 @@ func PrepareAtStartup() error {
 	if !profileExists(root) {
 		return nil
 	}
-	return cleanup(root)
+	return cleanup(root, preserveSupervisorRuntime)
 }
 
 func IsEnabled() bool {
@@ -139,7 +156,6 @@ func ApplyPreservedSettings(woxSetting *setting.WoxSetting) error {
 	preserved := profile.PreservedSettings
 	var applyErrors []error
 	applyErrors = appendIfError(applyErrors, woxSetting.EnableOfflineMode.SetLocal(preserved.EnableOfflineMode))
-	applyErrors = appendIfError(applyErrors, woxSetting.UseSoftwareRendering.SetLocal(preserved.UseSoftwareRendering))
 	if preserved.LangCode != "" {
 		applyErrors = appendIfError(applyErrors, woxSetting.LangCode.SetFromString(preserved.LangCode))
 	}
@@ -154,6 +170,30 @@ func ApplyPreservedSettings(woxSetting *setting.WoxSetting) error {
 	}
 	if preserved.ActionPanelHotkey != "" {
 		applyErrors = appendIfError(applyErrors, woxSetting.ActionPanelHotkey.SetFromString(preserved.ActionPanelHotkey))
+	}
+	if preserved.PreviewToggleHotkey != nil {
+		applyErrors = appendIfError(applyErrors, woxSetting.PreviewToggleHotkey.SetLocal(*preserved.PreviewToggleHotkey))
+	}
+	if preserved.ClearQueryHotkey != nil {
+		applyErrors = appendIfError(applyErrors, woxSetting.ClearQueryHotkey.SetLocal(*preserved.ClearQueryHotkey))
+	}
+	if preserved.RecallQueryHotkey != nil {
+		applyErrors = appendIfError(applyErrors, woxSetting.RecallQueryHotkey.SetLocal(*preserved.RecallQueryHotkey))
+	}
+	if preserved.NavigationBindings != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationBindings.SetFromString(preserved.NavigationBindings))
+	}
+	if preserved.NavigationUpHotkey != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationUpHotkey.SetLocal(preserved.NavigationUpHotkey))
+	}
+	if preserved.NavigationDownHotkey != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationDownHotkey.SetLocal(preserved.NavigationDownHotkey))
+	}
+	if preserved.NavigationLeftHotkey != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationLeftHotkey.SetLocal(preserved.NavigationLeftHotkey))
+	}
+	if preserved.NavigationRightHotkey != "" {
+		applyErrors = appendIfError(applyErrors, woxSetting.NavigationRightHotkey.SetLocal(preserved.NavigationRightHotkey))
 	}
 	if preserved.UiDensity != "" {
 		applyErrors = appendIfError(applyErrors, woxSetting.UiDensity.SetFromString(preserved.UiDensity))
@@ -228,7 +268,7 @@ func RunCleanupProcess(args []string) int {
 		if !profileExists(root) {
 			return 0
 		}
-		if err := cleanup(root); err == nil {
+		if err := cleanup(root, false); err == nil {
 			return 0
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -240,15 +280,25 @@ func captureSettings(woxSetting *setting.WoxSetting) PreservedSettings {
 	enableGlance := woxSetting.EnableGlance.Get()
 	primaryGlance := woxSetting.PrimaryGlance.Get()
 	hideGlanceIcon := woxSetting.HideGlanceIcon.Get()
+	previewToggleHotkey := woxSetting.PreviewToggleHotkey.Get()
+	clearQueryHotkey := woxSetting.ClearQueryHotkey.Get()
+	recallQueryHotkey := woxSetting.RecallQueryHotkey.Get()
 	return PreservedSettings{
 		LangCode:                  string(woxSetting.LangCode.Get()),
 		MainHotkey:                woxSetting.MainHotkey.Get(),
 		SelectionHotkey:           woxSetting.SelectionHotkey.Get(),
 		RefinementHotkey:          woxSetting.RefinementHotkey.Get(),
 		ActionPanelHotkey:         woxSetting.ActionPanelHotkey.Get(),
+		PreviewToggleHotkey:       &previewToggleHotkey,
+		ClearQueryHotkey:          &clearQueryHotkey,
+		RecallQueryHotkey:         &recallQueryHotkey,
+		NavigationBindings:        string(woxSetting.NavigationBindings.Get()),
+		NavigationUpHotkey:        woxSetting.NavigationUpHotkey.Get(),
+		NavigationDownHotkey:      woxSetting.NavigationDownHotkey.Get(),
+		NavigationLeftHotkey:      woxSetting.NavigationLeftHotkey.Get(),
+		NavigationRightHotkey:     woxSetting.NavigationRightHotkey.Get(),
 		UiDensity:                 string(woxSetting.UiDensity.Get()),
 		EnableAnonymousUsageStats: woxSetting.EnableAnonymousUsageStats.Get(),
-		UseSoftwareRendering:      woxSetting.UseSoftwareRendering.Get(),
 		EnableOfflineMode:         woxSetting.EnableOfflineMode.Get(),
 		EnableGlance:              &enableGlance,
 		PrimaryGlance:             &primaryGlance,
@@ -355,7 +405,7 @@ func saveProfile(profile Profile) error {
 	return os.WriteFile(filepath.Join(root, profileFileName), data, 0600)
 }
 
-func cleanup(root string) error {
+func cleanup(root string, preserveSupervisorRuntime bool) error {
 	info, err := os.Lstat(root)
 	if os.IsNotExist(err) {
 		return nil
@@ -371,12 +421,55 @@ func cleanup(root string) error {
 	if err != nil {
 		return err
 	}
+
+	sup := supervisor.GetManager()
+	diagnosticsDirName := filepath.Base(sup.DiagnosticsDirectory())
+	runtimeDirName := filepath.Base(sup.RuntimeDirectory())
+	logDirName := filepath.Base(sup.LogDirectory())
+	supervisorLogName := filepath.Base(sup.SupervisorLogPath())
+
 	var cleanupErrors []error
 	for _, entry := range entries {
-		if entry.Name() == profileFileName {
+		name := entry.Name()
+		if name == profileFileName {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
+		entryPath := filepath.Join(root, name)
+		if preserveSupervisorRuntime {
+			if name == diagnosticsDirName || name == runtimeDirName {
+				continue
+			}
+			if name == logDirName {
+				entryInfo, lstatErr := os.Lstat(entryPath)
+				if lstatErr == nil && entryInfo.Mode()&os.ModeSymlink == 0 && entryInfo.IsDir() {
+					if err := cleanupLogDirectory(entryPath, supervisorLogName); err != nil {
+						cleanupErrors = append(cleanupErrors, err)
+					}
+					continue
+				}
+			}
+		}
+		if err := os.RemoveAll(entryPath); err != nil {
+			cleanupErrors = append(cleanupErrors, err)
+		}
+	}
+	return errors.Join(cleanupErrors...)
+}
+
+func cleanupLogDirectory(logDir, preserveFileName string) error {
+	entries, err := os.ReadDir(logDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var cleanupErrors []error
+	for _, entry := range entries {
+		if entry.Name() == preserveFileName {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(logDir, entry.Name())); err != nil {
 			cleanupErrors = append(cleanupErrors, err)
 		}
 	}

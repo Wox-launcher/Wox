@@ -159,6 +159,42 @@ func TestCompactionThreshold(t *testing.T) {
 	}
 }
 
+func TestUrgentCompactionCeiling(t *testing.T) {
+	store, _ := fixtureStore(t)
+	if store.NeedsUrgentCompaction() {
+		t.Fatal("fresh store triggered urgent compaction")
+	}
+
+	// Simulate an active delta overlay exceeding the urgent ceiling without
+	// writing 200k journal records so the test stays fast and focused.
+	store.mu.Lock()
+	for i := range urgentCompactionDeltaThreshold {
+		store.delta[uint64(1000+i)] = Change{Record: Record{ID: uint64(1000 + i), ParentID: 5, Name: "e"}}
+	}
+	store.mu.Unlock()
+	if !store.NeedsUrgentCompaction() {
+		t.Fatal("delta ceiling did not trigger urgent compaction")
+	}
+
+	if err := store.Compact(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.NeedsUrgentCompaction() {
+		t.Fatal("compaction did not clear urgent compaction state")
+	}
+
+	// Verify the journal size ceiling triggers urgent compaction as well.
+	store.mu.Lock()
+	logFile := store.log
+	store.mu.Unlock()
+	if err := logFile.Truncate(urgentCompactionLogBytes); err != nil {
+		t.Fatal(err)
+	}
+	if !store.NeedsUrgentCompaction() {
+		t.Fatal("log size ceiling did not trigger urgent compaction")
+	}
+}
+
 // TestVisibleCountsMatchAncestry covers late parents, unreachable subtrees,
 // structural ancestors and overlay changes without relying on timing.
 func TestVisibleCountsMatchAncestry(t *testing.T) {

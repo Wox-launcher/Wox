@@ -11,6 +11,7 @@ import (
 
 	"wox/common"
 	"wox/plugin"
+	"wox/setting"
 	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	previewview "wox/ui/launcher/view/preview"
@@ -20,20 +21,20 @@ import (
 	utilselection "wox/util/selection"
 )
 
-type requestMRUTestServices struct {
+type requestHomepageTestServices struct {
 	contract.Services
 }
 
-func (requestMRUTestServices) QueryMRU(context.Context, string, string) ([]plugin.QueryResultUI, error) {
+func (requestHomepageTestServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
 	return nil, errors.New("stop after request")
 }
 
-type mruResultsTestServices struct {
+type homepageResultsTestServices struct {
 	contract.Services
 }
 
-func (mruResultsTestServices) QueryMRU(context.Context, string, string) ([]plugin.QueryResultUI, error) {
-	return []plugin.QueryResultUI{{Id: "mru"}}, nil
+func (homepageResultsTestServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
+	return []plugin.QueryResultUI{{Id: "homepage"}}, nil
 }
 
 type remotePreviewTestServices struct {
@@ -94,13 +95,13 @@ func TestLauncherToolbarHeightIncludedInChatFullscreen(t *testing.T) {
 }
 
 func TestLauncherToolbarHidesAboutMenuWhenIdle(t *testing.T) {
-	if launcherToolbarHasContent(0, false, false) {
+	if launcherToolbarHasContent(false, false, false) {
 		t.Fatal("a query with no results should hide the about-menu-only toolbar")
 	}
-	if !launcherToolbarHasContent(1, false, false) {
+	if !launcherToolbarHasContent(true, false, false) {
 		t.Fatal("results should keep the toolbar")
 	}
-	if !launcherToolbarHasContent(0, true, false) || !launcherToolbarHasContent(0, false, true) {
+	if !launcherToolbarHasContent(false, true, false) || !launcherToolbarHasContent(false, false, true) {
 		t.Fatal("a status message or open about menu should keep the toolbar")
 	}
 	if launcherToolbarHeightIncluded(false, false, false, false) {
@@ -266,16 +267,16 @@ func TestLauncherGridHidesRegularPreview(t *testing.T) {
 	}
 }
 
-func TestMRUResultsResetGridLayout(t *testing.T) {
-	app := New(false, mruResultsTestServices{})
+func TestHomepageResultsResetGridLayout(t *testing.T) {
+	app := New(false, homepageResultsTestServices{})
 	app.uiCall = nil
 	app.resultList.layout = queryLayout{GridLayout: &gridLayout{Columns: 4}}
 	defer app.cancel()
 
-	app.loadTypedMRU(app.querySession.query.QueryID)
+	app.loadTypedHomepage(context.Background(), app.querySession.query.QueryID)
 
 	if app.resultList.layout.GridLayout != nil {
-		t.Fatal("MRU results retained the previous query's grid layout")
+		t.Fatal("homepage results retained the previous query's grid layout")
 	}
 }
 
@@ -672,6 +673,102 @@ func TestQueryCanFocusWhileChatPreviewIsActive(t *testing.T) {
 	}
 }
 
+func TestShouldSwitchInputMethodBeforeFocus(t *testing.T) {
+	app := bindTestApp(&App{
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+	})
+	if app.shouldSwitchInputMethodBeforeFocus() {
+		t.Fatal("input method switch should stay disabled when SwitchInputMethodABC is false")
+	}
+
+	app.generalSettings.ApplyData(settingsData{SwitchInputMethodABC: true})
+	if !app.shouldSwitchInputMethodBeforeFocus() {
+		t.Fatal("input method switch should run when SwitchInputMethodABC is true and query can focus")
+	}
+
+	app.show.HideQueryBox = true
+	if app.shouldSwitchInputMethodBeforeFocus() {
+		t.Fatal("input method switch should be skipped when query box is hidden")
+	}
+	app.show.HideQueryBox = false
+
+	app.webView.webViewPreviewData = `{"Url":"https://example.com"}`
+	app.show = showAppParams{
+		ShowSource:          "query_hotkey",
+		ShowPreviewTitleBar: true,
+		HideQueryBox:        true,
+		HideToolbar:         true,
+	}
+	app.querySession.query = newInputQuery("test")
+	app.querySession.queryContext = queryContext{PluginID: common.WebSearchPluginID}
+	app.resultList.results = []queryResult{{
+		ID:      "preview",
+		Preview: queryPreview{PreviewType: "webview", PreviewData: `{"Url":"https://example.com"}`},
+	}}
+	app.resultList.selected = 0
+	if app.shouldSwitchInputMethodBeforeFocus() {
+		t.Fatal("input method switch should be skipped for global full WebView preview")
+	}
+}
+
+func TestOnBeforeLauncherFocusSkipsDuplicateActivationQueryFocusNotification(t *testing.T) {
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return woxwidget.EditableText{
+			Key:       launcherview.LauncherQueryInputKey,
+			Autofocus: true,
+			Child:     woxwidget.Container{Width: 100, Height: 30},
+		}
+	})
+	host.AttachServices(formTableHostServices{})
+	defer host.Dispose()
+	var displayList woxui.DisplayList
+	host.Frame(&displayList, woxui.FrameInfo{Size: woxui.Size{Width: 100, Height: 30}, PixelSize: woxui.PixelSize{Width: 100, Height: 30}, Scale: 1})
+
+	services := &queryFocusLifecycleTestServices{calls: make(chan struct{}, 2)}
+	beforeFocusCalls := 0
+	var switchErr error
+	app := bindTestApp(&App{
+		visible:         true,
+		host:            host,
+		services:        services,
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+		beforeFocusSwitchInputMethod: func() error {
+			beforeFocusCalls++
+			return switchErr
+		},
+	})
+	app.generalSettings.ApplyData(settingsData{SwitchInputMethodABC: true})
+
+	app.onBeforeLauncherFocus()
+	if beforeFocusCalls != 1 {
+		t.Fatalf("beforeFocusCalls = %d, want 1", beforeFocusCalls)
+	}
+	app.onFocus(woxui.FocusEvent{Active: true})
+	select {
+	case <-services.calls:
+		t.Fatal("activation duplicated QueryBoxFocused after before-focus switch")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	app.onFocus(woxui.FocusEvent{Active: false})
+	app.onFocus(woxui.FocusEvent{Active: true})
+	select {
+	case <-services.calls:
+	case <-time.After(time.Second):
+		t.Fatal("reactivation without before-focus switch did not notify QueryBoxFocused")
+	}
+
+	app.onFocus(woxui.FocusEvent{Active: false})
+	switchErr = errors.New("switch failed")
+	app.onBeforeLauncherFocus()
+	app.onFocus(woxui.FocusEvent{Active: true})
+	select {
+	case <-services.calls:
+	case <-time.After(time.Second):
+		t.Fatal("activation did not fall back to QueryBoxFocused after before-focus error")
+	}
+}
+
 func TestQueryCanFocusWhileTerminalSearchIsOpen(t *testing.T) {
 	app := bindTestApp(&App{terminal: terminalController{terminalPreview: &terminalPreviewState{SearchOpen: true}}})
 	if !app.queryCanFocus() {
@@ -858,10 +955,17 @@ func TestSelectableIndexFromPreservesExplicitRefreshIndex(t *testing.T) {
 	}
 }
 
-// TestRefreshMRUPreservesSelection covers the extra query generation used by the homepage.
-func TestRefreshMRUPreservesSelection(t *testing.T) {
+// TestRefreshHomepagePreservesSelection covers the extra query generation used by the homepage.
+func TestRefreshHomepagePreservesSelection(t *testing.T) {
 	services := &sendQueryRecorderServices{}
-	app := newSendQueryTestApp(services, newInputQuery(""), showAppParams{StartPage: "mru"})
+	app := newSendQueryTestApp(services, newInputQuery(""), showAppParams{StartPage: setting.StartPageHomepage})
+	app.uiCall = func(fn func()) error {
+		fn()
+		if services.registeredHomepage != app.querySession.query.QueryID {
+			t.Fatal("homepage yielded before registering its generation")
+		}
+		return nil
+	}
 	app.resultList.selected = 2
 	if err := app.RefreshQuery(context.Background(), common.RefreshQueryOptions{PreserveSelectedIndex: true}); err != nil {
 		t.Fatalf("refresh homepage: %v", err)
@@ -1054,6 +1158,7 @@ func TestQueryGroupJumpModifierAvoidsMacOSCommandArrows(t *testing.T) {
 
 func TestMoveSelectionByGroupJumpsAdjacentGroups(t *testing.T) {
 	app := bindTestApp(&App{
+		widgets: widgetState{focused: "media"},
 		resultList: resultController{
 			selected: 1,
 			results: []queryResult{
@@ -1072,6 +1177,9 @@ func TestMoveSelectionByGroupJumpsAdjacentGroups(t *testing.T) {
 	})
 
 	app.moveSelectionByGroup(1)
+	if app.widgets.focused != "" {
+		t.Fatal("group navigation left the widget action selected")
+	}
 	if app.resultList.selected != 4 {
 		t.Fatalf("down to next group selected = %d, want 4", app.resultList.selected)
 	}
@@ -1182,11 +1290,11 @@ func TestQueryTextChangeDisablesHistoryRecall(t *testing.T) {
 	}
 }
 
-func TestRequestMRUPreservesGlance(t *testing.T) {
+func TestRequestHomepagePreservesGlance(t *testing.T) {
 	item := &glanceItem{Text: "100 MB"}
 	uiDepth := 0
 	app := bindTestApp(&App{
-		services:      requestMRUTestServices{},
+		services:      requestHomepageTestServices{},
 		lifecycleCtx:  context.Background(),
 		querySession:  queryController{editor: woxui.NewTextEditor("query")},
 		glance:        glanceController{glanceItem: item},
@@ -1202,23 +1310,23 @@ func TestRequestMRUPreservesGlance(t *testing.T) {
 		},
 	})
 
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
 	if app.glance.glanceItem != item {
-		t.Fatal("MRU request cleared the visible Glance item")
+		t.Fatal("homepage request cleared the visible Glance item")
 	}
 }
 
-func TestRequestMRUPreservesVisibleResultsDuringTransition(t *testing.T) {
+func TestRequestHomepagePreservesVisibleResultsDuringTransition(t *testing.T) {
 	app := bindTestApp(&App{
-		services:     requestMRUTestServices{},
+		services:     requestHomepageTestServices{},
 		lifecycleCtx: context.Background(),
 		querySession: queryController{
 			editor: woxui.NewTextEditor("query"),
 			query:  newInputQuery("old"),
 		},
-		show:    showAppParams{StartPage: "mru"},
+		show:    showAppParams{StartPage: setting.StartPageHomepage},
 		visible: true,
 		resultList: resultController{
 			results:        []queryResult{{ID: "old-result", QueryID: "old-query"}},
@@ -1229,32 +1337,32 @@ func TestRequestMRUPreservesVisibleResultsDuringTransition(t *testing.T) {
 	})
 
 	oldQueryID := app.querySession.query.QueryID
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
 	if app.querySession.queryTransitionTimer == nil {
-		t.Fatal("MRU request did not start result transition timer")
+		t.Fatal("homepage request did not start result transition timer")
 	}
 	app.querySession.queryTransitionTimer.Stop()
 	app.querySession.queryTransitionTimer = nil
 
 	if app.querySession.query.QueryID == oldQueryID {
-		t.Fatal("MRU request reused the previous query ID")
+		t.Fatal("homepage request reused the previous query ID")
 	}
 	if len(app.resultList.results) != 1 || app.resultList.results[0].ID != "old-result" || app.resultList.selected != 0 {
-		t.Fatalf("MRU transition state = results %#v selected %d, want previous result selected", app.resultList.results, app.resultList.selected)
+		t.Fatalf("homepage transition state = results %#v selected %d, want previous result selected", app.resultList.results, app.resultList.selected)
 	}
 }
 
-// newRetainedMRUTestApp reproduces the launcher state the smoke suite hits when it
-// clears a query that produced results: the default StartPage is "mru", so the
+// newRetainedHomepageTestApp reproduces the launcher state the smoke suite hits when it
+// clears a query that produced results: the default StartPage is "homepage", so the
 // transition keeps the previous results visible instead of blanking the list.
-func newRetainedMRUTestApp(t *testing.T) *App {
+func newRetainedHomepageTestApp(t *testing.T) *App {
 	t.Helper()
-	app := New(false, requestMRUTestServices{})
+	app := New(false, requestHomepageTestServices{})
 	app.uiCall = nil
 	t.Cleanup(app.cancel)
-	app.show = showAppParams{StartPage: "mru"}
+	app.show = showAppParams{StartPage: setting.StartPageHomepage}
 	app.visible = true
 	app.querySession.query = newInputQuery("1+1")
 	app.querySession.editor = woxui.NewTextEditor("1+1")
@@ -1275,7 +1383,7 @@ func TestInPlaceQueryGenerationsClearPreviousCompletion(t *testing.T) {
 	}
 	for name, start := range starts {
 		t.Run(name, func(t *testing.T) {
-			app := newRetainedMRUTestApp(t)
+			app := newRetainedHomepageTestApp(t)
 			app.querySession.queryComplete = true
 			previousQueryID := app.querySession.query.QueryID
 
@@ -1297,61 +1405,61 @@ func TestInPlaceQueryGenerationsClearPreviousCompletion(t *testing.T) {
 	}
 }
 
-func TestEmptyMRUResponseDropsRetainedResults(t *testing.T) {
-	app := newRetainedMRUTestApp(t)
+func TestEmptyHomepageResponseDropsRetainedResults(t *testing.T) {
+	app := newRetainedHomepageTestApp(t)
 
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
-	mruQueryID := app.querySession.query.QueryID
+	homeQueryID := app.querySession.query.QueryID
 	if app.querySession.queryTransitionTimer == nil {
-		t.Fatal("MRU request did not retain the previous results behind a transition timer")
+		t.Fatal("homepage request did not retain the previous results behind a transition timer")
 	}
 	app.querySession.queryTransitionTimer.Stop()
 	app.querySession.queryTransitionTimer = nil
 
-	app.applyResults(mruQueryID, nil, &queryLayout{}, nil, nil, 0, true)
+	app.applyResults(homeQueryID, nil, &queryLayout{}, nil, nil, 0, true)
 
-	if len(app.resultList.results) != 0 || app.resultList.resultsQueryID != mruQueryID || app.resultList.selected != -1 {
-		t.Fatalf("state after an empty MRU response = results %#v query %q selected %d, want cleared", app.resultList.results, app.resultList.resultsQueryID, app.resultList.selected)
+	if len(app.resultList.results) != 0 || app.resultList.resultsQueryID != homeQueryID || app.resultList.selected != -1 {
+		t.Fatalf("state after an empty homepage response = results %#v query %q selected %d, want cleared", app.resultList.results, app.resultList.resultsQueryID, app.resultList.selected)
 	}
 }
 
-func TestQueryTransitionTimerDropsRetainedResultsWhenMRUNeverApplies(t *testing.T) {
-	app := newRetainedMRUTestApp(t)
+func TestQueryTransitionTimerDropsRetainedResultsWhenHomepageNeverApplies(t *testing.T) {
+	app := newRetainedHomepageTestApp(t)
 
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
-	mruQueryID := app.querySession.query.QueryID
+	homeQueryID := app.querySession.query.QueryID
 
-	app.querySession.showPendingQueryResults(mruQueryID, false)
+	app.querySession.showPendingQueryResults(homeQueryID, false)
 
 	if len(app.resultList.results) != 0 || app.resultList.resultsQueryID != "" || app.resultList.selected != -1 {
 		t.Fatalf("state after the transition timer = results %#v query %q selected %d, want cleared", app.resultList.results, app.resultList.resultsQueryID, app.resultList.selected)
 	}
 }
 
-// TestStaleMRUResponseStillDropsRetainedResults covers the interleaving the smoke
+// TestStaleHomepageResponseStillDropsRetainedResults covers the interleaving the smoke
 // suite produces by clearing and retyping a query faster than the transition
-// window: a newer query replaces the MRU generation before its empty response
+// window: a newer query replaces the homepage generation before its empty response
 // arrives, so the stale response is discarded and only the newer transition can
 // still drop the retained results.
-func TestStaleMRUResponseStillDropsRetainedResults(t *testing.T) {
-	app := newRetainedMRUTestApp(t)
+func TestStaleHomepageResponseStillDropsRetainedResults(t *testing.T) {
+	app := newRetainedHomepageTestApp(t)
 
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
 	staleQueryID := app.querySession.query.QueryID
 
 	app.applyQueryTextChangeLocked("h 1+1")
 	if app.querySession.query.QueryID == staleQueryID {
-		t.Fatal("query text change reused the MRU generation")
+		t.Fatal("query text change reused the homepage generation")
 	}
 	app.applyResults(staleQueryID, nil, &queryLayout{}, nil, nil, 0, true)
 	if len(app.resultList.results) == 0 {
-		t.Fatal("stale MRU response cleared results for a newer query generation")
+		t.Fatal("stale homepage response cleared results for a newer query generation")
 	}
 
 	if app.querySession.queryTransitionTimer == nil {
@@ -1368,8 +1476,9 @@ func TestStaleMRUResponseStillDropsRetainedResults(t *testing.T) {
 
 type sendQueryRecorderServices struct {
 	contract.Services
-	startedQuery common.PlainQuery
-	mruCalled    bool
+	registeredHomepage string
+	startedQuery       common.PlainQuery
+	homepageCalled     chan struct{}
 }
 
 func (s *sendQueryRecorderServices) StartQuery(_ context.Context, request contract.QueryRequest, _ contract.QueryView) error {
@@ -1377,12 +1486,23 @@ func (s *sendQueryRecorderServices) StartQuery(_ context.Context, request contra
 	return nil
 }
 
-func (s *sendQueryRecorderServices) QueryMRU(context.Context, string, string) ([]plugin.QueryResultUI, error) {
-	s.mruCalled = true
+func (s *sendQueryRecorderServices) BeginSessionQuery(ctx context.Context, _, id string) context.Context {
+	s.registeredHomepage = id
+	return ctx
+}
+
+func (*sendQueryRecorderServices) SelectedResultChanged(context.Context, string, string, string) {}
+
+func (s *sendQueryRecorderServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
+	select {
+	case s.homepageCalled <- struct{}{}:
+	default:
+	}
 	return nil, errors.New("stop after request")
 }
 
 func newSendQueryTestApp(services *sendQueryRecorderServices, query plainQuery, show showAppParams) *App {
+	services.homepageCalled = make(chan struct{}, 1)
 	return bindTestApp(&App{
 		services:     services,
 		lifecycleCtx: context.Background(),
@@ -1396,13 +1516,14 @@ func newSendQueryTestApp(services *sendQueryRecorderServices, query plainQuery, 
 	})
 }
 
-func waitForMRUCalled(t *testing.T, services *sendQueryRecorderServices) bool {
+func waitForHomepageCalled(t *testing.T, services *sendQueryRecorderServices) bool {
 	t.Helper()
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for !services.mruCalled && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-services.homepageCalled:
+		return true
+	case <-time.After(200 * time.Millisecond):
+		return false
 	}
-	return services.mruCalled
 }
 
 func TestSendCurrentQueryPreservesSelectionQuery(t *testing.T) {
@@ -1411,7 +1532,7 @@ func TestSendCurrentQueryPreservesSelectionQuery(t *testing.T) {
 		QueryID:        "sel",
 		QueryType:      "selection",
 		QuerySelection: selection{Type: "text", Text: "selected text"},
-	}, showAppParams{StartPage: "mru", ShowSource: "selection", LaunchMode: "continue"})
+	}, showAppParams{StartPage: setting.StartPageHomepage, ShowSource: "selection", LaunchMode: "continue"})
 
 	if err := app.sendCurrentQuery(); err != nil {
 		t.Fatalf("send current query: %v", err)
@@ -1422,22 +1543,22 @@ func TestSendCurrentQueryPreservesSelectionQuery(t *testing.T) {
 	if app.querySession.query.QueryType != "selection" || app.querySession.query.QuerySelection.Text != "selected text" {
 		t.Fatalf("selection query was not preserved: %+v", app.querySession.query)
 	}
-	if waitForMRUCalled(t, services) {
-		t.Fatal("selection query was replaced by MRU results")
+	if waitForHomepageCalled(t, services) {
+		t.Fatal("selection query was replaced by homepage results")
 	}
 }
 
-func TestSendCurrentQueryLoadsMRUForEmptyInput(t *testing.T) {
+func TestSendCurrentQueryLoadsHomepageForEmptyInput(t *testing.T) {
 	for _, source := range []string{"default", "query_hotkey", "selection", "tray_query", "quickjump", "deeplink"} {
 		t.Run(source, func(t *testing.T) {
 			services := &sendQueryRecorderServices{}
-			app := newSendQueryTestApp(services, newInputQuery(""), showAppParams{StartPage: "mru", ShowSource: source, LaunchMode: "continue"})
+			app := newSendQueryTestApp(services, newInputQuery(""), showAppParams{StartPage: setting.StartPageHomepage, ShowSource: source, LaunchMode: "continue"})
 
 			if err := app.sendCurrentQuery(); err != nil {
 				t.Fatalf("send current query: %v", err)
 			}
-			if !waitForMRUCalled(t, services) {
-				t.Fatal("empty input with mru start page should request MRU")
+			if !waitForHomepageCalled(t, services) {
+				t.Fatal("empty input with homepage start page should request homepage")
 			}
 		})
 	}
@@ -1500,17 +1621,21 @@ func TestApplyLaunchModeOnShowLocked(t *testing.T) {
 	}
 }
 
-// TestApplyLaunchModeOnShowLockedContinuesPreviousQuery verifies continue mode retains the complete visible query state.
+// Continue mode must retain a slow query's final response even if it arrived while hidden.
 func TestApplyLaunchModeOnShowLockedContinuesPreviousQuery(t *testing.T) {
-	query := newInputQuery("continued query")
-	query.QueryID = "continued-query-id"
+	query := newInputQuery("stock ")
 	app := newSendQueryTestApp(&sendQueryRecorderServices{}, query, showAppParams{LaunchMode: "continue", ShowSource: "default"})
-	app.resultList.results = []queryResult{{ID: "continued-result", QueryID: query.QueryID}}
-	app.resultList.resultsQueryID = query.QueryID
-	app.resultList.selected = 0
+	app.querySession.showQueryLoading(query.QueryID)
+	app.ApplyQueryResponse(context.Background(), contract.QueryResponse{
+		QueryID: query.QueryID, IsFinal: true,
+		Response: plugin.QueryResponseUI{Results: []plugin.QueryResultUI{{Id: "continued-result"}}},
+	})
 
 	if !app.applyLaunchModeOnShowLocked() {
 		t.Fatal("continue mode should preserve the previous query")
+	}
+	if app.querySession.queryLoading || !app.querySession.queryComplete {
+		t.Fatal("continued query still appears pending after receiving its final response")
 	}
 	if app.querySession.query.QueryID != query.QueryID || app.querySession.query.QueryText != query.QueryText || app.querySession.editor.State().Text != query.QueryText {
 		t.Fatalf("continued query state = id %q query %q editor %q, want id %q text %q", app.querySession.query.QueryID, app.querySession.query.QueryText, app.querySession.editor.State().Text, query.QueryID, query.QueryText)
@@ -1535,15 +1660,18 @@ func TestInformationalGlanceCanBeTapped(t *testing.T) {
 func TestUpdatedResultBoundaryKeysFollowFieldUpdates(t *testing.T) {
 	title := "Title"
 	subtitle := "Subtitle"
-	icon := common.WoxImage{}
+	icon := common.WoxImage{ImageType: "svg", ImageData: "icon"}
 	tails := []plugin.QueryResultTail{}
-	update := plugin.UpdatableResult{Id: "live", Icon: &icon, Title: &title, SubTitle: &subtitle, Tails: &tails}
-	got := updatedResultBoundaryKeys(update, false)
+	tags := []plugin.QueryResultTitleTag{}
+	update := plugin.UpdatableResult{Id: "live", Icon: &icon, Title: &title, SubTitle: &subtitle, Tails: &tails, TitleTags: &tags}
+	var controller resultController
+	controller.publishRows("q", []queryResult{{ID: "live", SubTitle: "before"}})
+	changes := controller.applyUpdate(0, update, nil)
+	got := updatedResultBoundaryKeys("live", changes, false)
 	want := []woxwidget.Key{
 		launcherview.LauncherResultIconBoundaryKey("live"),
 		launcherview.LauncherResultTitleBoundaryKey("live"),
 		launcherview.LauncherResultSubtitleBoundaryKey("live"),
-		launcherview.LauncherResultTailsBoundaryKey("live"),
 	}
 	if len(got) != len(want) {
 		t.Fatalf("updated result boundary keys = %v, want %v", got, want)
@@ -1553,9 +1681,31 @@ func TestUpdatedResultBoundaryKeysFollowFieldUpdates(t *testing.T) {
 			t.Fatalf("updated result boundary keys = %v, want %v", got, want)
 		}
 	}
-	grid := updatedResultBoundaryKeys(update, true)
+	grid := updatedResultBoundaryKeys("live", changes, true)
 	if len(grid) != 2 || grid[0] != want[0] || grid[1] != want[1] {
 		t.Fatalf("grid updated result boundary keys = %v, want icon and title only", grid)
+	}
+	revision := controller.resultsSectionRevision
+	if controller.applyUpdate(0, update, nil) != (resultChanges{}) || controller.resultsSectionRevision != revision {
+		t.Fatal("unchanged snapshot advanced the row generation")
+	}
+	tags = []plugin.QueryResultTitleTag{{Text: "new"}}
+	for _, change := range []string{"tags", "whitespace subtitle", "subtitle restored", "subtitle removal", "tails"} {
+		switch change {
+		case "whitespace subtitle":
+			subtitle = "  \n\t "
+		case "subtitle restored":
+			subtitle = "restored"
+		case "subtitle removal":
+			subtitle = ""
+		case "tails":
+			tails = []plugin.QueryResultTail{{Text: "new tail"}}
+		}
+		changes := controller.applyUpdate(0, update, nil)
+		keys := updatedResultBoundaryKeys("live", changes, false)
+		if len(keys) != 1 || keys[0] != launcherview.LauncherResultBackgroundBoundaryKey("live") || len(updatedResultBoundaryKeys("live", changes, true)) != 0 {
+			t.Fatalf("%s must invalidate the list row only, got %+v", change, changes)
+		}
 	}
 }
 
@@ -1577,7 +1727,7 @@ func TestLivePreviewBypassesPreparedSectionBoundary(t *testing.T) {
 		app := bindTestApp(&App{})
 		result := queryResult{Preview: queryPreview{PreviewType: kind, PreviewData: `{"title":"Track"}`}}
 		widget := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette()}, 700, 400, 1)
-		if _, wrapped := widget.(woxwidget.Boundary[launcherPreparedSectionProps]); wrapped {
+		if _, wrapped := widget.(woxwidget.Boundary[previewSectionProps]); wrapped {
 			t.Fatalf("%s preview retained the full-section boundary", kind)
 		}
 	}
@@ -1704,5 +1854,105 @@ func TestFromCoreShowOptionsPreservesRestoreWindow(t *testing.T) {
 	}
 	if params.RestoreWindow.Pid != source.Pid || params.RestoreWindow.WindowId != source.WindowId || params.RestoreWindow.Name != source.Name || !params.RestoreWindow.IsOpenSaveDialog {
 		t.Fatalf("restore window = %#v, want %#v", params.RestoreWindow, source)
+	}
+}
+
+// A media frame changes the retained preview without changing the file or result.
+func TestFilePreviewSectionFollowsMediaFrames(t *testing.T) {
+	app := bindTestApp(&App{})
+	app.filePreview.filePreviews = map[string]filePreviewContent{"clip.mp4": {Kind: "media", Path: "clip.mp4", MediaKind: fileVideo}}
+	result := queryResult{Preview: queryPreview{PreviewType: "file", PreviewData: "clip.mp4"}}
+	props := func() previewSectionProps {
+		return app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette()}, 700, 400, 1).(woxwidget.Boundary[previewSectionProps]).Props
+	}
+	before := props()
+	if !before.Equal(props()) {
+		t.Fatal("unchanged file preview should be reusable")
+	}
+	app.filePreview.mediaRevision++
+	if before.Equal(props()) {
+		t.Fatal("file preview reused an old media frame")
+	}
+}
+
+// TestTextPreviewSectionDefersBuildUntilBoundaryRebuilds keeps side-effect-free previews from
+// constructing a widget tree on a Boundary cache hit.
+func TestTextPreviewSectionDefersBuildUntilBoundaryRebuilds(t *testing.T) {
+	for _, kind := range []string{"text", "url", "ai_stream"} {
+		app := bindTestApp(&App{})
+		result := queryResult{Preview: queryPreview{PreviewType: kind, PreviewData: "hello"}}
+		section, ok := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette()}, 700, 400, 1).(woxwidget.Boundary[previewSectionProps])
+		if !ok {
+			t.Fatalf("%s preview was not wrapped in the prepared-section boundary", kind)
+		}
+		if section.Build == nil || section.Props.Child != nil {
+			t.Fatalf("%s preview built eagerly: build=%t child=%t", kind, section.Build != nil, section.Props.Child != nil)
+		}
+	}
+}
+
+// TestTextPreviewSectionSignatureCoversDensityAndFont keeps a Boundary from reusing a preview tree
+// laid out for another density or font when content and bounds are unchanged.
+func TestTextPreviewSectionSignatureCoversDensityAndFont(t *testing.T) {
+	app := bindTestApp(&App{})
+	result := queryResult{Preview: queryPreview{PreviewType: "text", PreviewData: "hello world"}}
+	scale := float32(1)
+	signature := func(snapshot viewSnapshot) previewSectionProps {
+		section, ok := app.buildPreviewSection(result, snapshot, 700, 400, scale).(woxwidget.Boundary[previewSectionProps])
+		if !ok || section.Build == nil {
+			t.Fatal("text preview must be a deferred prepared-section boundary")
+		}
+		if section.Build(section.Props) == nil {
+			t.Fatal("deferred build returned no widget")
+		}
+		return section.Props
+	}
+	base := viewSnapshot{palette: defaultPalette(), densityMetrics: launcherDensityMetrics{scale: 1}}
+	baseline := signature(base)
+	if !signature(base).Equal(baseline) {
+		t.Fatal("identical inputs must keep the signature stable")
+	}
+	denser := base
+	denser.densityMetrics = launcherDensityMetrics{scale: 1.25}
+	if signature(denser).Equal(baseline) {
+		t.Fatal("density change did not change the preview signature")
+	}
+	otherFont := base
+	otherFont.appFontFamily = "Consolas"
+	if signature(otherFont).Equal(baseline) {
+		t.Fatal("font family change did not change the preview signature")
+	}
+	base.show.QueryHistories = []plainQuery{{QueryText: "unrelated"}}
+	result.Actions = []resultAction{{Name: "unrelated"}}
+	app.imageStore.imagesRevision.Add(1)
+	if !signature(base).Equal(baseline) {
+		t.Fatal("unrelated result, history or image changes invalidated the text preview")
+	}
+	scale = 2
+	if signature(base).Equal(baseline) {
+		t.Fatal("display scale must invalidate text layout")
+	}
+	scale = 1
+	result.Preview.ScrollPosition = "bottom"
+	if signature(base).Equal(baseline) {
+		t.Fatal("initial scroll anchor was ignored")
+	}
+	result.Preview = queryPreview{PreviewType: "remote", PreviewData: "/preview", FallbackText: "hello world"}
+	if !signature(base).Equal(baseline) {
+		t.Fatal("identical resolved fallback must be reusable")
+	}
+	app.remotePreview.remotePreviews = map[string]queryPreview{"/preview": {PreviewType: "text", PreviewData: "hello again"}}
+	loaded := signature(base)
+	if loaded.Equal(baseline) {
+		t.Fatal("remote content arrived without a row revision change")
+	}
+	app.remotePreview.remotePreviews["/preview"] = queryPreview{PreviewType: "text", PreviewData: "hello again", PreviewTags: []previewTag{{Label: "new"}}}
+	tagged := signature(base)
+	if tagged.Equal(loaded) {
+		t.Fatal("remote metadata must invalidate the preview")
+	}
+	app.language.translationsRevision.Add(1)
+	if signature(base).Equal(tagged) {
+		t.Fatal("new translations must invalidate preview labels")
 	}
 }

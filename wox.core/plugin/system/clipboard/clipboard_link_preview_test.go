@@ -153,7 +153,7 @@ func TestClipboardLinkPreviewCacheAndResult(t *testing.T) {
 	normalized := "https://example.com/post"
 	raw := "https://example.com/post"
 	miss := buildClipboardLinkResultPreview(raw, normalized, clipboardLinkPreview{}, false)
-	if miss.Type != plugin.WoxPreviewTypeMarkdown || miss.Data != formatClipboardLinkMarkdown(raw, normalized) || miss.SubTitle != "" {
+	if miss.Type != plugin.WoxPreviewTypeText || miss.Data != raw || miss.SubTitle != "" {
 		t.Fatalf("cache miss = %+v", miss)
 	}
 
@@ -186,86 +186,109 @@ func TestClipboardLinkPreviewCacheAndResult(t *testing.T) {
 	}
 }
 
-func TestScheduleLinkPreviewFetchesVisibleLinkOnce(t *testing.T) {
-	dir := t.TempDir()
-	previousDir := clipboardLinkCacheDirectory
-	previousFetch := fetchClipboardLinkPreview
-	clipboardLinkCacheDirectory = func() string { return dir }
-	var fetches atomic.Int32
-	fetchClipboardLinkPreview = func(context.Context, string) (clipboardLinkPreview, error) {
-		fetches.Add(1)
-		return clipboardLinkPreview{Title: "Visible", imagePNG: testClipboardLinkPNG(t)}, nil
+// Exercise capture, query and the remote callback separately so listing a URL can never consume it.
+func TestClipboardLinkFetchesOnlyWhenPreviewIsShown(t *testing.T) {
+	initClipboardFaviconCache(t)
+	ctx := context.Background()
+	link := "https://example.com/new"
+	var requested []string
+	var iconLookups int
+	previousFetch, previousIcons := fetchClipboardLinkPreview, prefetchClipboardWebsiteIcons
+	t.Cleanup(func() { fetchClipboardLinkPreview, prefetchClipboardWebsiteIcons = previousFetch, previousIcons })
+	fetchClipboardLinkPreview = func(_ context.Context, url string) (clipboardLinkPreview, error) {
+		requested = append(requested, url)
+		return clipboardLinkPreview{Title: "Visible", Description: "Description"}, nil
 	}
-	t.Cleanup(func() {
-		clipboardLinkCacheDirectory = previousDir
-		fetchClipboardLinkPreview = previousFetch
-	})
-
-	actions := []plugin.QueryResultAction{{Id: clipboardOpenLinkActionID, Name: "Open link"}, {Name: "Delete"}}
-	initialPreview := plugin.WoxPreview{PreviewType: plugin.WoxPreviewTypeMarkdown, PreviewData: "old", DefaultHidden: true}
-	api := &clipboardFavoritesTestAPI{updatable: &plugin.UpdatableResult{Id: "row", Preview: &initialPreview, Actions: &actions}}
-	link := "https://example.com/visible"
-	c := &ClipboardPlugin{api: api}
-	query := plugin.Query{Id: "query", SessionId: "session"}
-	c.beginClipboardLinkQuery(query)
-	c.rememberClipboardLinks(query, []ClipboardRecord{{ID: "row", Type: "text", Content: link}})
-	c.scheduleLinkPreviewFetch(context.Background(), link)
+	prefetchClipboardWebsiteIcons = func(context.Context, []string) { iconLookups++ }
+	api := &clipboardFavoritesTestAPI{settings: map[string]string{isKeepTextHistorySettingKey: "true"}}
+	c := &ClipboardPlugin{
+		api: api, db: clipboardLinkRecentTestDB{},
+		linkPreviewAttempts: util.NewHashMap[string, chan struct{}](), faviconFetchAttempted: util.NewHashMap[string, bool](),
+	}
+	// Cover both a newly stored URL and repeating the most recent clipboard item.
+	c.processClipboardData(ctx, &clipboard.TextData{Text: "https://another.example/unused"})
+	c.processClipboardData(ctx, &clipboard.TextData{Text: link})
+	query := plugin.Query{Id: "query", SessionId: "session", TriggerKeyword: "cb"}
+	response := c.Query(ctx, query)
 	c.backgroundTasks.Wait()
-	if fetches.Load() != 1 || len(api.updates) != 1 || api.updates[0].Preview == nil || !strings.Contains(api.updates[0].Preview.PreviewData, "Visible") {
-		t.Fatalf("fetches=%d updates=%d", fetches.Load(), len(api.updates))
+	if len(response.Results) != 2 || len(requested) != 0 || iconLookups != 0 {
+		t.Fatalf("rows=%d page requests=%v icon lookups=%d", len(response.Results), requested, iconLookups)
 	}
-	if api.updates[0].SubTitle == nil || *api.updates[0].SubTitle != "Visible" {
-		t.Fatalf("subtitle = %#v", api.updates[0].SubTitle)
+	row := response.Results[0]
+	if row.Preview.Load == nil || row.Preview.DefaultHidden || row.Preview.PreviewType != plugin.WoxPreviewTypeText || row.Preview.PreviewData != link {
+		t.Fatalf("initial preview = %+v", row.Preview)
 	}
-	if api.updates[0].Actions == nil || !clipboardActionsContain(*api.updates[0].Actions, clipboardCopyLinkTitleActionID) {
-		t.Fatalf("actions = %#v", api.updates[0].Actions)
+	api.updatable = &plugin.UpdatableResult{Id: row.Id, SubTitle: &row.SubTitle, Actions: &row.Actions}
+	resolved := row.Preview
+	scoped := util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)
+	row.Preview.Load(scoped, &resolved)
+	if len(requested) != 1 || requested[0] != link || iconLookups != 1 || resolved.PreviewType != plugin.WoxPreviewTypeMarkdown || !strings.Contains(resolved.PreviewData, "Description") {
+		t.Fatalf("page requests=%v icon lookups=%d preview=%+v", requested, iconLookups, resolved)
 	}
-	if clipboardResultActionIndex(plugin.QueryResult{Actions: *api.updates[0].Actions}, "i18n:plugin_clipboard_copy_link_title") != 1 {
-		t.Fatalf("copy title was not placed after open link: %#v", api.updates[0].Actions)
+	if len(api.updates) != 1 || api.updates[0].SubTitle == nil || *api.updates[0].SubTitle != "Visible" || api.updates[0].Actions == nil {
+		t.Fatalf("updates = %+v", api.updates)
 	}
-	if !api.updates[0].Preview.DefaultHidden {
-		t.Fatal("preview lost its visibility default")
-	}
-	if (*api.updates[0].Actions)[1].ContextData["recordId"] != "row" {
-		t.Fatal("copy title action lost its MRU context")
+	actions := *api.updates[0].Actions
+	index := clipboardResultActionIndex(plugin.QueryResult{Actions: actions}, "i18n:plugin_clipboard_copy_link_title")
+	if index < 1 || actions[index-1].Id != clipboardOpenLinkActionID || actions[index].Id != clipboardCopyLinkTitleActionID || row.Restore == nil || row.Restore.Data["recordId"] != row.Id {
+		t.Fatalf("metadata action order or identity lost: %+v", actions)
 	}
 	if util.GetContextQueryId(api.updateCtx) != query.Id || util.GetContextSessionId(api.updateCtx) != query.SessionId {
 		t.Fatal("update lost its query scope")
 	}
-	if api.updates[0].Title != nil || api.updates[0].Icon != nil || api.updates[0].Tails != nil {
-		t.Fatal("preview update included unrelated row fields")
-	}
-	c.scheduleLinkPreviewFetch(context.Background(), link)
-	c.backgroundTasks.Wait()
-	if fetches.Load() != 1 {
-		t.Fatalf("fetches=%d, want 1", fetches.Load())
+	cached := c.Query(ctx, query).Results[0]
+	if cached.Preview.Load != nil || cached.SubTitle != "Visible" || !strings.Contains(cached.Preview.PreviewData, "Description") {
+		t.Fatalf("cached row = %+v", cached)
 	}
 
-	hiddenAPI := &clipboardFavoritesTestAPI{}
-	hidden := &ClipboardPlugin{api: hiddenAPI}
-	hiddenLink := "https://example.com/hidden"
+	api.settings[clipboardLinkPreviewSettingKey] = "false"
+	disabled := c.Query(ctx, query).Results[0]
+	if disabled.Preview.Load != nil || disabled.Preview.DefaultHidden || disabled.Preview.PreviewData != link || disabled.SubTitle != "" || clipboardActionsContain(disabled.Actions, clipboardCopyLinkTitleActionID) || !clipboardActionsContain(disabled.Actions, clipboardOpenLinkActionID) {
+		t.Fatalf("disabled row = %+v", disabled)
+	}
+	stale := row.Preview
+	row.Preview.Load(scoped, &stale)
+	if stale.PreviewType != plugin.WoxPreviewTypeText || stale.PreviewData != link || len(requested) != 1 || iconLookups != 1 || len(api.updates) != 1 {
+		t.Fatal("disabled setting allowed a pending callback to load cached content or start a request")
+	}
+}
+
+// A failed page cannot leave the pane blank or repeatedly consume a single-use URL.
+func TestClipboardLinkFailedPreviewKeepsCopiedText(t *testing.T) {
+	initClipboardFaviconCache(t)
+	ctx := context.Background()
+	link := "https://example.com/expired"
+	writeClipboardWebsiteIconCache(t, link)
+	c := &ClipboardPlugin{api: &clipboardFavoritesTestAPI{}, linkPreviewAttempts: util.NewHashMap[string, chan struct{}]()}
+	previousFetch := fetchClipboardLinkPreview
+	t.Cleanup(func() { fetchClipboardLinkPreview = previousFetch })
+	var requests int
 	fetchClipboardLinkPreview = func(context.Context, string) (clipboardLinkPreview, error) {
-		fetches.Add(1)
-		return clipboardLinkPreview{Title: "Hidden"}, nil
+		requests++
+		return clipboardLinkPreview{}, errors.New("page unavailable")
 	}
-	hidden.scheduleLinkPreviewFetch(context.Background(), hiddenLink)
-	hidden.backgroundTasks.Wait()
-	if len(hiddenAPI.updates) != 0 {
-		t.Fatalf("hidden updates = %d", len(hiddenAPI.updates))
+
+	row := c.convertTextRecord(ctx, ClipboardRecord{ID: "expired", Type: "text", Content: link}, plugin.Query{})
+	for i := 0; i < 2; i++ {
+		preview := row.Preview
+		preview.Load(ctx, &preview)
+		if preview.PreviewType != plugin.WoxPreviewTypeText || preview.PreviewData != link || preview.DefaultHidden {
+			t.Fatalf("failed preview = %+v", preview)
+		}
 	}
-	if _, ok := loadClipboardLinkPreview(context.Background(), hiddenLink); !ok {
-		t.Fatal("hidden preview was not cached")
+	if requests != 1 {
+		t.Fatalf("requests = %d, want 1", requests)
 	}
 }
 
 func TestClipboardLinkPreviewLogRedactsQuery(t *testing.T) {
 	raw := "https://example.com/reset?token=secret"
-	message := clipboardLinkPreviewLog("skipped", raw, &url.Error{Op: "Get", URL: raw, Err: errors.New("dial tcp: connection refused")})
-	if strings.Contains(message, "token=secret") || strings.Contains(message, "reset") {
+	message := clipboardLinkPreviewLog("skipped", &url.Error{Op: "Get", URL: raw, Err: errors.New("dial tcp: connection refused")})
+	if strings.Contains(message, "token=secret") || strings.Contains(message, "reset") || strings.Contains(message, "example.com") {
 		t.Fatalf("log leaked url: %s", message)
 	}
-	plain := clipboardLinkPreviewLog("skipped", raw, errors.New("Get \""+raw+"\": timeout"))
-	if strings.Contains(plain, "token=secret") {
+	plain := clipboardLinkPreviewLog("skipped", errors.New("Get \""+raw+"\": timeout"))
+	if strings.Contains(plain, "example.com") || strings.Contains(plain, "token=secret") {
 		t.Fatalf("log leaked url: %s", plain)
 	}
 }
@@ -318,7 +341,7 @@ func TestClipboardLinkCopyActionsKeepTranslatedOrderAndIdentity(t *testing.T) {
 	}
 }
 
-func TestScheduleLinkPreviewDeduplicatesConcurrentCaptures(t *testing.T) {
+func TestLinkPreviewDeduplicatesConcurrentOpens(t *testing.T) {
 	dir := t.TempDir()
 	previousDir, previousFetch := clipboardLinkCacheDirectory, fetchClipboardLinkPreview
 	clipboardLinkCacheDirectory = func() string { return dir }
@@ -330,7 +353,7 @@ func TestScheduleLinkPreviewDeduplicatesConcurrentCaptures(t *testing.T) {
 	t.Cleanup(func() {
 		clipboardLinkCacheDirectory, fetchClipboardLinkPreview = previousDir, previousFetch
 	})
-	c := &ClipboardPlugin{api: &clipboardFavoritesTestAPI{}}
+	c := &ClipboardPlugin{api: &clipboardFavoritesTestAPI{}, linkPreviewAttempts: util.NewHashMap[string, chan struct{}]()}
 	start := make(chan struct{})
 	var producers sync.WaitGroup
 	for i := 0; i < 20; i++ {
@@ -342,7 +365,9 @@ func TestScheduleLinkPreviewDeduplicatesConcurrentCaptures(t *testing.T) {
 			if index%2 != 0 {
 				link = "https://example.com/two"
 			}
-			c.scheduleLinkPreviewFetch(context.Background(), link)
+			if page, ok := c.loadOrFetchLinkPreview(context.Background(), link); !ok || page.Title != link {
+				t.Errorf("concurrent open got %+v, want %s", page, link)
+			}
 		}(i)
 	}
 	close(start)
@@ -360,53 +385,15 @@ type clipboardLinkRecentTestDB struct {
 func (clipboardLinkRecentTestDB) GetRecent(context.Context, int, int) ([]ClipboardRecord, error) {
 	return []ClipboardRecord{
 		{ID: "row", Type: "text", Content: "https://example.com/new", Timestamp: 2},
-		{ID: "older", Type: "text", Content: "Older", Timestamp: 1},
+		{ID: "older", Type: "text", Content: "https://unselected.example/older", Timestamp: 1},
 	}, nil
 }
 
-func TestClipboardLinkPreviewDoesNotPatchSequentialPaste(t *testing.T) {
-	dir := t.TempDir()
-	previousDir := clipboardLinkCacheDirectory
-	clipboardLinkCacheDirectory = func() string { return dir }
-	t.Cleanup(func() { clipboardLinkCacheDirectory = previousDir })
-	api := &clipboardFavoritesTestAPI{}
-	favicons := util.NewHashMap[string, bool]()
-	favicons.Store("example.com", true)
-	c := &ClipboardPlugin{api: api, db: clipboardLinkRecentTestDB{}, faviconFetchAttempted: favicons}
-	ctx := context.Background()
-	c.Query(ctx, plugin.Query{Id: "links", SessionId: "session"})
-	response := c.Query(ctx, plugin.Query{Id: "paste", SessionId: "session", Command: clipboardPasteCommand})
-	if len(response.Results) != 1 {
-		t.Fatalf("paste results = %d, want one", len(response.Results))
-	}
-	row := response.Results[0]
-	if row.Preview.PreviewData != "" {
-		t.Fatal("sequential paste exposed a preview")
-	}
-	api.updatable = &plugin.UpdatableResult{Id: row.Id, Preview: &row.Preview, SubTitle: &row.SubTitle, Actions: &row.Actions}
-	if err := saveClipboardLinkPreview("https://example.com/new", &clipboardLinkPreview{Title: "Page title"}); err != nil {
-		t.Fatal(err)
-	}
-	c.publishClipboardLinkPreview(ctx, "https://example.com/new")
-	if len(api.updates) != 0 {
-		t.Fatal("pending preview patched the sequential paste result")
-	}
-}
-
-func TestClipboardLinksIgnoreObsoleteQueryResponse(t *testing.T) {
-	c := &ClipboardPlugin{}
-	old := plugin.Query{Id: "old", SessionId: "session"}
-	current := plugin.Query{Id: "current", SessionId: "session"}
-	c.beginClipboardLinkQuery(old)
-	c.beginClipboardLinkQuery(current)
-	c.rememberClipboardLinks(old, []ClipboardRecord{{ID: "row", Type: "text", Content: "https://example.com/old"}})
-	if len(c.visibleClipboardLinks("https://example.com/old")) != 0 {
-		t.Fatal("obsolete response restored pending rows")
-	}
-	c.rememberClipboardLinks(current, []ClipboardRecord{{ID: "row", Type: "text", Content: "https://example.com/current"}})
-	rows := c.visibleClipboardLinks("https://example.com/current")
-	if len(rows) != 1 || rows[0].QueryID != current.Id || rows[0].SessionID != current.SessionId {
-		t.Fatalf("current rows = %+v", rows)
+func TestClipboardSequentialPasteHasNoPreviewLoader(t *testing.T) {
+	c := &ClipboardPlugin{api: &clipboardFavoritesTestAPI{}, db: clipboardLinkRecentTestDB{}}
+	response := c.Query(context.Background(), plugin.Query{Id: "paste", SessionId: "session", Command: clipboardPasteCommand})
+	if len(response.Results) != 1 || response.Results[0].Preview.Load != nil || !response.Results[0].Preview.IsEmpty() {
+		t.Fatalf("sequential paste exposed a preview: %+v", response.Results)
 	}
 }
 

@@ -8,14 +8,15 @@ import (
 
 // SettingsPageProps contains prepared settings rows and scroll geometry.
 type SettingsPageProps struct {
-	Theme          woxcomponent.ControlTheme
-	ID             string
-	Width          float32
-	Height         float32
-	Children       []woxwidget.Widget
-	Gap            float32
-	KeepVisible    *woxwidget.ScrollRange
-	KeepVisibleKey woxwidget.Key
+	Theme            woxcomponent.ControlTheme
+	ID               string
+	Width            float32
+	Height           float32
+	Children         []woxwidget.Widget
+	Gap              float32
+	ScrollController *woxwidget.ScrollController
+	KeepVisible      *woxwidget.ScrollRange
+	KeepVisibleKey   woxwidget.Key
 	// Wide keeps the full inset width for dashboards and other multi-column pages.
 	Wide bool
 }
@@ -49,7 +50,7 @@ func SettingsPage(props SettingsPageProps) woxwidget.Widget {
 	// Extend only the viewport into the right gutter so the scrollbar cannot cover controls.
 	const scrollbarEdgeInset = float32(8)
 	return woxwidget.Container{Width: props.Width, Height: props.Height, Padding: woxwidget.Insets{Left: inset, Top: 34, Right: scrollbarEdgeInset, Bottom: 24}, Child: woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-		Key: woxwidget.Key(id), AutomationID: id, Theme: props.Theme, ThumbColor: props.Theme.TextSecondary, KeepVisible: props.KeepVisible, KeepVisibleKey: props.KeepVisibleKey,
+		Key: woxwidget.Key(id), AutomationID: id, Theme: props.Theme, ThumbColor: props.Theme.TextSecondary, Controller: props.ScrollController, KeepVisible: props.KeepVisible, KeepVisibleKey: props.KeepVisibleKey,
 		Width: contentWidth + inset - scrollbarEdgeInset, Height: viewportHeight,
 		Content: woxwidget.Container{Width: contentWidth, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: props.Gap, Children: props.Children}},
 	})}
@@ -58,7 +59,7 @@ func SettingsPage(props SettingsPageProps) woxwidget.Widget {
 // SettingsMessage builds a neutral page-level loading or error message.
 func SettingsMessage(value string, width, height float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	return woxwidget.Container{Width: width, Height: height, Padding: woxwidget.Insets{Top: 24}, Child: woxwidget.TextBlock{
-		Value: value, Width: width, Height: 80, Style: woxui.TextStyle{Size: theme.Scaled(13)}, LineHeight: 19, Color: theme.TextSecondary,
+		Value: value, Width: width, Style: woxui.TextStyle{Size: theme.Scaled(13)}, MinLineHeight: theme.Scaled(19), Color: theme.TextSecondary,
 	}}
 }
 
@@ -98,6 +99,8 @@ func SettingChoiceAnchorKey(id string) woxwidget.Key {
 	return woxwidget.Key("setting-choice-anchor-" + id)
 }
 
+const settingRowHorizontalInset = 2
+
 // SettingRow builds a text, switch, or choice setting row.
 func SettingRow(props SettingRowProps) woxwidget.Widget {
 	fieldTheme := props.Theme
@@ -118,7 +121,8 @@ func SettingRow(props SettingRowProps) woxwidget.Widget {
 	if props.ControlAction != nil {
 		valueWidth = max(valueWidth, float32(280))
 	}
-	labelWidth := max(float32(180), props.Width-valueWidth-32)
+	const controlGap = 28
+	labelWidth := max(float32(180), props.Width-valueWidth-controlGap-2*settingRowHorizontalInset)
 	var valueField woxwidget.Widget
 	switch props.Kind {
 	case "text":
@@ -186,7 +190,7 @@ func SettingRow(props SettingRowProps) woxwidget.Widget {
 		})}
 	}
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
-		Label: props.Title, Description: props.Description, Width: props.Width, Height: woxcomponent.SettingsRowHeight, LabelWidth: labelWidth, Gap: 28,
-		Radius: 6, Background: props.Background, Padding: woxwidget.Insets{Left: 2, Right: 2, Bottom: 5}, Child: valueField, Theme: fieldTheme,
+		Label: props.Title, Description: props.Description, Width: props.Width, Height: woxcomponent.SettingsRowHeight, LabelWidth: labelWidth, Gap: controlGap,
+		Radius: 6, Background: props.Background, Padding: woxwidget.Insets{Left: settingRowHorizontalInset, Right: settingRowHorizontalInset, Bottom: 5}, Child: valueField, Theme: fieldTheme,
 	})
 }

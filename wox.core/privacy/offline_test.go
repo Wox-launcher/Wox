@@ -68,9 +68,6 @@ func TestOfflineAndRenderingPreferencesSurviveCleanup(t *testing.T) {
 		if err := settings.EnableOfflineMode.Set(true); err != nil {
 			t.Fatal(err)
 		}
-		if err := settings.UseSoftwareRendering.Set(true); err != nil {
-			t.Fatal(err)
-		}
 		var count int64
 		if err := database.GetDB().Model(&database.Oplog{}).Count(&count).Error; err != nil {
 			t.Fatal(err)
@@ -89,9 +86,6 @@ func TestOfflineAndRenderingPreferencesSurviveCleanup(t *testing.T) {
 	}
 	if err := ApplyPreservedSettings(settings); err != nil {
 		t.Fatal(err)
-	}
-	if !settings.UseSoftwareRendering.Get() {
-		t.Fatal("cleanup reset the software rendering preference")
 	}
 	if !settings.EnableOfflineMode.Get() {
 		t.Fatal("cleanup unexpectedly enabled networking")

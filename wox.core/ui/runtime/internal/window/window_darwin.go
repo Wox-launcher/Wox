@@ -4,7 +4,7 @@ package window
 
 /*
 #cgo CFLAGS: -fblocks -Wno-deprecated-declarations
-#cgo LDFLAGS: -framework Cocoa -framework QuartzCore -framework CoreText -framework CoreGraphics -framework CoreVideo -framework IOSurface -framework WebKit -framework Accelerate
+#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework QuartzCore -framework CoreText -framework CoreGraphics -framework CoreVideo -framework IOSurface -framework WebKit -framework Accelerate
 #include <stdlib.h>
 #include "native_darwin.h"
 */
@@ -28,6 +28,13 @@ import (
 	"wox/util/clipboard"
 )
 
+const (
+	darwinSurfaceBusyRetryBaseDelay    = 16 * time.Millisecond
+	darwinSurfaceBusyFastRetryMaxDelay = 64 * time.Millisecond
+	darwinSurfaceBusyFastRetryCount    = 4
+	darwinSurfaceBusySlowRetryDelay    = 250 * time.Millisecond
+)
+
 type darwinRunState struct {
 	start     func() error
 	err       error
@@ -42,26 +49,29 @@ var darwinRuntime struct {
 }
 
 type platformWindow struct {
-	mu                  sync.Mutex
-	renderMu            sync.Mutex
-	native              *C.WoxDarwinWindow
-	options             WindowOptions
-	handle              cgo.Handle
-	closing             bool
-	closed              bool
-	renderErr           error
-	fontFamily          string
-	renderWake          chan struct{}
-	renderStop          chan struct{}
-	renderDone          chan struct{}
-	renderStopped       bool
-	renderErrLogged     bool
-	pendingFrame        *darwinRenderFrame
-	pendingDamage       Rect
-	damagePending       bool
-	fullDamage          bool
-	webView             *webviewruntime.Controller
-	webViewActionHotkey string
+	mu                    sync.Mutex
+	renderMu              sync.Mutex
+	native                *C.WoxDarwinWindow
+	options               WindowOptions
+	handle                cgo.Handle
+	closing               bool
+	closed                bool
+	renderErr             error
+	fontFamily            string
+	renderWake            chan struct{}
+	renderStop            chan struct{}
+	renderDone            chan struct{}
+	renderStopped         bool
+	renderErrLogged       bool
+	pendingFrame          *darwinRenderFrame
+	pendingDamage         Rect
+	damagePending         bool
+	fullDamage            bool
+	surfaceBusyRetryTimer *time.Timer
+	surfaceBusyRetryCount int
+	surfaceBusyRetryFn    func()
+	webView               *webviewruntime.Controller
+	webViewActionHotkey   string
 }
 
 type darwinRenderFrame struct {
@@ -80,6 +90,27 @@ func init() {
 }
 
 func platformRun(start func() error) error {
+	return runDarwin(start, 0)
+}
+
+// RunTask services AppKit on the main thread while a worker owns the lifetime of the loop.
+func RunTask(task func() error) error {
+	done := make(chan error, 1)
+	err := runDarwin(func() error {
+		go func() {
+			done <- task()
+			C.wox_darwin_stop_run_loop()
+		}()
+		return nil
+	}, 1)
+	if err != nil {
+		return err
+	}
+	return <-done
+}
+
+// Both loop lifetimes use the same AppKit application and main-thread dispatcher.
+func runDarwin(start func() error, taskOwned C.int32_t) error {
 	state := &darwinRunState{start: start, accepting: true}
 	darwinRuntime.Lock()
 	if darwinRuntime.current != nil {
@@ -95,7 +126,7 @@ func platformRun(start func() error) error {
 	}()
 
 	handle := cgo.NewHandle(state)
-	result := C.wox_darwin_run(C.uintptr_t(handle))
+	result := C.wox_darwin_run(C.uintptr_t(handle), taskOwned)
 	handle.Delete()
 
 	if state.err != nil {
@@ -176,6 +207,10 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	if options.Nonactivating {
 		nonactivating = 1
 	}
+	focusWithoutActivation := C.int32_t(0)
+	if options.CanFocusWithoutActivation {
+		focusWithoutActivation = 1
+	}
 	resizable := C.int32_t(0)
 	if options.Resizable {
 		resizable = 1
@@ -191,6 +226,7 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 		hideOnBlur,
 		C.int32_t(options.Role),
 		nonactivating,
+		focusWithoutActivation,
 		resizable,
 		transparent,
 		C.float(options.AspectRatio),
@@ -283,6 +319,7 @@ func (w *platformWindow) hide() error {
 		w.mu.Lock()
 		dropped := w.pendingFrame
 		w.pendingFrame = nil
+		w.cancelSurfaceBusyRetryLocked(true)
 		w.mu.Unlock()
 		if dropped != nil {
 			w.logRenderDiagnostic(fmt.Sprintf("event=frame_dropped reason=window_hidden frameId=%d", dropped.displayList.frameID))
@@ -331,6 +368,32 @@ func (w *platformWindow) bounds() (Rect, error) {
 		return Rect{}, errors.New("woxui: failed to read macOS window bounds")
 	}
 	return Rect{X: float32(x), Y: float32(y), Width: float32(width), Height: float32(height)}, nil
+}
+
+// Resolve both native handles on the main thread so neither can close while
+// AppKit is changing the child relationship.
+func (w *platformWindow) setMoveParent(parent *platformWindow) error {
+	var err error
+	if callErr := platformCall(func() {
+		child, openErr := w.openNative()
+		if openErr != nil {
+			err = openErr
+			return
+		}
+		var owner *C.WoxDarwinWindow
+		if parent != nil {
+			owner, err = parent.openNative()
+			if err != nil {
+				return
+			}
+		}
+		if C.wox_darwin_window_set_move_parent(child, owner) != 0 {
+			err = errors.New("woxui: failed to set macOS window move parent")
+		}
+	}); callErr != nil {
+		return callErr
+	}
+	return err
 }
 
 func (w *platformWindow) capturePNG(path string) error {
@@ -819,6 +882,7 @@ func (w *platformWindow) startRenderWorker() {
 
 // stopRenderWorkerLocked discards queued ordinary frames before native renderer destruction.
 func (w *platformWindow) stopRenderWorkerLocked() {
+	w.cancelSurfaceBusyRetryLocked(true)
 	if w.renderStopped || w.renderStop == nil {
 		return
 	}
@@ -958,7 +1022,7 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 	frameStart := time.Now()
 	displayList := &DisplayList{}
 	if w.options.frameMetrics != nil {
-		displayList.frameID = w.options.frameMetrics.beginFrame()
+		displayList.frameID = w.options.frameMetrics.beginFrame(frame.Size)
 	}
 	if w.options.OnFrame != nil {
 		w.options.OnFrame(displayList, frame)
@@ -976,7 +1040,7 @@ func (w *platformWindow) drawFrameSync(frame FrameInfo, transactional bool) {
 	frameStart := time.Now()
 	displayList := &DisplayList{}
 	if w.options.frameMetrics != nil {
-		displayList.frameID = w.options.frameMetrics.beginFrame()
+		displayList.frameID = w.options.frameMetrics.beginFrame(frame.Size)
 	}
 	if w.options.OnFrame != nil {
 		w.options.OnFrame(displayList, frame)
@@ -1003,6 +1067,7 @@ func (w *platformWindow) drawFrameSync(frame FrameInfo, transactional bool) {
 func (w *platformWindow) consumePendingDamage() Rect {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.cancelSurfaceBusyRetryLocked(false)
 	if !w.damagePending || w.fullDamage {
 		w.pendingDamage = Rect{}
 		w.damagePending = false
@@ -1015,7 +1080,7 @@ func (w *platformWindow) consumePendingDamage() Rect {
 	return damage
 }
 
-// restoreFrameDamage keeps a skipped partial frame's cleanup region in the next frame.
+// restoreFrameDamage preserves the skipped region for the next draw, whether triggered by input or a retry.
 func (w *platformWindow) restoreFrameDamage(damage Rect) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1026,6 +1091,84 @@ func (w *platformWindow) restoreFrameDamage(damage Rect) {
 		w.pendingDamage = unionRects(w.pendingDamage, damage)
 	}
 	w.damagePending = true
+}
+
+func (w *platformWindow) cancelSurfaceBusyRetryLocked(resetCount bool) {
+	if w.surfaceBusyRetryTimer != nil {
+		w.surfaceBusyRetryTimer.Stop()
+		w.surfaceBusyRetryTimer = nil
+	}
+	if resetCount {
+		w.surfaceBusyRetryCount = 0
+	}
+}
+
+// scheduleSurfaceBusyRetry schedules one coalesced invalidation after WindowServer
+// holds all IOSurface buffers so restored partial damage is presented without waiting
+// for an unrelated timer (such as caret blink).
+func (w *platformWindow) scheduleSurfaceBusyRetry() {
+	w.mu.Lock()
+	if w.closed || w.closing || w.renderStopped || !w.damagePending || w.surfaceBusyRetryTimer != nil {
+		w.mu.Unlock()
+		return
+	}
+	// WindowServer can release a busy surface without a presentation recovery notification.
+	// Keep retrying outstanding damage at a low rate after the initial burst.
+	delay := darwinSurfaceBusySlowRetryDelay
+	if w.surfaceBusyRetryCount < darwinSurfaceBusyFastRetryCount {
+		delay = min(darwinSurfaceBusyRetryBaseDelay<<w.surfaceBusyRetryCount, darwinSurfaceBusyFastRetryMaxDelay)
+		w.surfaceBusyRetryCount++
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		w.mu.Lock()
+		if w.surfaceBusyRetryTimer != timer {
+			w.mu.Unlock()
+			return
+		}
+		w.surfaceBusyRetryTimer = nil
+		if w.closed || w.closing || w.renderStopped {
+			w.mu.Unlock()
+			return
+		}
+		retryFn := w.surfaceBusyRetryFn
+		w.mu.Unlock()
+		if retryFn != nil {
+			retryFn()
+			return
+		}
+		_ = platformPost(func() {
+			native, err := w.openNative()
+			if err == nil {
+				_ = C.wox_darwin_window_invalidate(native)
+			}
+		})
+	})
+	w.surfaceBusyRetryTimer = timer
+	w.mu.Unlock()
+}
+
+// onPresentationRecovered dispatches a single repaint when Core Animation unblocks after
+// a run of surface_busy drops, without waiting for a scheduled retry.
+func (w *platformWindow) onPresentationRecovered() {
+	w.mu.Lock()
+	if w.closed || w.closing || w.renderStopped || w.surfaceBusyRetryCount == 0 {
+		w.mu.Unlock()
+		return
+	}
+	w.cancelSurfaceBusyRetryLocked(true)
+	retryFn := w.surfaceBusyRetryFn
+	w.mu.Unlock()
+	if retryFn != nil {
+		retryFn()
+		return
+	}
+	_ = platformPost(func() {
+		native, err := w.openNative()
+		if err == nil {
+			_ = C.wox_darwin_window_invalidate(native)
+		}
+	})
 }
 
 func mergeFrameDamage(current, replaced Rect) Rect {
@@ -1239,11 +1382,10 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	)
 	beginCost := time.Since(beginStart)
 	if result > 0 {
-		// Preserve cleanup damage for the next naturally scheduled frame. Scheduling
-		// an immediate retry here can starve AppKit while every surface is still busy.
 		reason := darwinFrameStatusName(int32(result))
 		if result == C.WOX_DARWIN_FRAME_SURFACE_BUSY {
 			w.restoreFrameDamage(nativeDamage)
+			w.scheduleSurfaceBusyRetry()
 		}
 		w.logRenderDiagnostic(fmt.Sprintf(
 			"event=frame_dropped reason=%s frameId=%d status=%d damage=%.1f,%.1f %.1fx%.1f size=%.1fx%.1f scale=%.2f",
@@ -1300,6 +1442,7 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 		if result > 0 {
 			if result == C.WOX_DARWIN_FRAME_SURFACE_BUSY {
 				w.restoreFrameDamage(nativeDamage)
+				w.scheduleSurfaceBusyRetry()
 			}
 			w.logRenderDiagnostic(fmt.Sprintf("event=frame_dropped reason=%s stage=encode frameId=%d commandIndex=%d commandKind=%d status=%d", reason, displayList.frameID, commandIndex, failedCommandKind, int32(result)))
 			return
@@ -1312,11 +1455,16 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	if result > 0 {
 		if result == C.WOX_DARWIN_FRAME_SURFACE_BUSY {
 			w.restoreFrameDamage(nativeDamage)
+			w.scheduleSurfaceBusyRetry()
 		}
 		w.logRenderDiagnostic(fmt.Sprintf("event=frame_dropped reason=%s stage=end frameId=%d status=%d", darwinFrameStatusName(int32(result)), displayList.frameID, int32(result)))
 	} else if result < 0 {
 		w.logRenderDiagnostic(fmt.Sprintf("event=frame_end_failed reason=%s frameId=%d status=%d", darwinFrameStatusName(int32(result)), displayList.frameID, int32(result)))
 		w.recordRenderError("present macOS frame", result)
+	} else {
+		w.mu.Lock()
+		w.cancelSurfaceBusyRetryLocked(true)
+		w.mu.Unlock()
 	}
 	if w.options.frameMetrics != nil {
 		w.recordNativeResourceMetrics(native, displayList)
@@ -1366,6 +1514,11 @@ func testCachedCGImageOwnsNativePixels() int32 {
 // testLargeImageAdmission wraps the native large-image admission policy check for Go tests.
 func testLargeImageAdmission() int32 {
 	return int32(C.wox_darwin_test_large_image_admission())
+}
+
+// testDarwinRenderLayerDropsTransitions wraps the backing-layer transition guard check for Go tests.
+func testDarwinRenderLayerDropsTransitions() int32 {
+	return int32(C.wox_darwin_test_render_layer_drops_transitions())
 }
 
 // trimRenderSurfaces releases idle back buffers without changing active triple-buffer behavior.
@@ -1445,6 +1598,16 @@ func woxGoDarwinMaximizeRequested(context C.uintptr_t) {
 	}
 }
 
+//export woxGoDarwinBoundsChanged
+func woxGoDarwinBoundsChanged(context C.uintptr_t) {
+	// AppKit may deliver geometry events while the delegate is being attached.
+	if context == 0 {
+		return
+	}
+	window := cgo.Handle(context).Value().(*platformWindow)
+	window.options.notifyBoundsChanged()
+}
+
 //export woxGoDarwinFrame
 func woxGoDarwinFrame(context C.uintptr_t, width C.float, height C.float, pixelWidth C.int32_t, pixelHeight C.int32_t, scale C.float) {
 	window := cgo.Handle(context).Value().(*platformWindow)
@@ -1509,6 +1672,9 @@ func woxGoDarwinPresentationDiagnostic(context C.uintptr_t, frameID C.uint64_t, 
 		uint64(generation),
 		uint64(currentGeneration),
 	))
+	if uint8(event) == darwinRenderDiagnosticRecovered {
+		window.onPresentationRecovered()
+	}
 }
 
 // woxGoDarwinWindowDiagnostic routes native window and Space snapshots through Wox's logger.
@@ -1516,6 +1682,14 @@ func woxGoDarwinPresentationDiagnostic(context C.uintptr_t, frameID C.uint64_t, 
 //export woxGoDarwinWindowDiagnostic
 func woxGoDarwinWindowDiagnostic(detail *C.char) {
 	util.GetLogger().Debug(context.Background(), "darwin_window "+C.GoString(detail))
+}
+
+//export woxGoDarwinBeforeFocus
+func woxGoDarwinBeforeFocus(context C.uintptr_t) {
+	window := cgo.Handle(context).Value().(*platformWindow)
+	if window.options.OnBeforeFocus != nil {
+		window.options.OnBeforeFocus()
+	}
 }
 
 //export woxGoDarwinFocus
@@ -1560,15 +1734,18 @@ func woxGoDarwinTextInput(context C.uintptr_t, kind C.uint8_t, text *C.char) {
 // woxGoDarwinPointer forwards AppKit mouse and trackpad events in logical coordinates.
 //
 //export woxGoDarwinPointer
-func woxGoDarwinPointer(context C.uintptr_t, kind C.uint8_t, x C.float, y C.float, button C.uint8_t, scrollX C.float, scrollY C.float, modifiers C.uint8_t) {
+func woxGoDarwinPointer(context C.uintptr_t, kind C.uint8_t, x C.float, y C.float, button C.uint8_t, scrollX C.float, scrollY C.float, wheelTicks C.double, phase C.uint8_t, magnification C.float, modifiers C.uint8_t) {
 	window := cgo.Handle(context).Value().(*platformWindow)
 	if window.options.OnPointer != nil {
 		window.options.OnPointer(PointerEvent{
-			Kind:      PointerEventKind(kind),
-			Position:  Point{X: float32(x), Y: float32(y)},
-			Button:    PointerButton(button),
-			Scroll:    Point{X: float32(scrollX), Y: float32(scrollY)},
-			Modifiers: KeyModifiers(modifiers),
+			Kind:          PointerEventKind(kind),
+			Position:      Point{X: float32(x), Y: float32(y)},
+			Button:        PointerButton(button),
+			Scroll:        Point{X: float32(scrollX), Y: float32(scrollY)},
+			WheelTicks:    float64(wheelTicks),
+			ScrollPhase:   ScrollPhase(phase),
+			Magnification: float32(magnification),
+			Modifiers:     KeyModifiers(modifiers),
 		})
 	}
 }
@@ -1634,6 +1811,9 @@ func testDarwinEdgeFade(scale, top, bottom float32) ([]byte, int) {
 
 // macOS already rasterizes IOSurfaces through CPU bitmap contexts.
 func platformConfigureSoftwareRendering(bool) {}
+
+// softwareRendering reflects the CPU bitmap rasterizer used for launcher IOSurfaces.
+func (w *platformWindow) softwareRendering() bool { return true }
 
 // showInactive displays a focusable window without activating it.
 func (w *platformWindow) showInactive() (FocusEpoch, error) {

@@ -2,9 +2,12 @@ package screenshot
 
 import (
 	"errors"
+	runtimedebug "runtime/debug"
+	"sync/atomic"
 	"wox/common"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
+	"wox/util/processmemory"
 	"wox/util/screen"
 )
 
@@ -13,8 +16,14 @@ var ErrScreenshotDisplayLayoutChanged = errors.New("screenshot display layout is
 // ScreenshotOptions configures one interactive desktop-region capture.
 type ScreenshotOptions struct {
 	// OnClipboardReady runs on the capture worker before file writes and editable-scene preparation.
-	OnClipboardReady      func()
+	OnClipboardReady func() `json:"-"`
+	// Linux selection ownership outlives the capture process.
+	PublishClipboardPNG   func(string) error `json:"-"`
+	PublishClipboardText  func(string) error `json:"-"`
+	publishPNG            func([]byte) error
+	inHelper              bool
 	capturedDisplays      []screenshotDisplay
+	recordingDisplays     []screen.Display
 	SaveEditableScene     bool
 	EditScreenshotPath    string
 	ExportFilePath        string
@@ -25,7 +34,7 @@ type ScreenshotOptions struct {
 	AllowVideoRecording   bool
 	ExtraActions          []common.ScreenshotExtraAction
 	RecordingDefaults     RecordingDefaults
-	WindowManager         *woxui.WindowManager
+	WindowManager         *woxui.WindowManager `json:"-"`
 	AnnotationTooltips    ScreenshotAnnotationTooltips
 	ActionTooltips        ScreenshotActionTooltips
 	RecordingTooltips     RecordingTooltips
@@ -113,7 +122,7 @@ const ScreenshotWindowID WindowID = "wox.screenshot"
 
 // ScreenshotResult reports the exported image and its logical desktop selection.
 type ScreenshotResult struct {
-	SaveEditableScene    func() error
+	SaveEditableScene    func() error `json:"-"`
 	EditableSceneWarning string
 	Cancelled            bool
 	ArtifactKind         string
@@ -131,15 +140,59 @@ type ScreenshotResult struct {
 	ExtraActionID string
 }
 
+var screenshotMemoryReleasePending atomic.Bool
+
+// scheduleScreenshotMemoryRelease returns idle Go and native heap pages after a capture's
+// desktop-sized rasters are dropped instead of waiting for the launcher hide timer.
+func scheduleScreenshotMemoryRelease() {
+	if !screenshotMemoryReleasePending.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		screenshotMemoryReleasePending.Store(false)
+		runtimedebug.FreeOSMemory()
+		_ = processmemory.ReleaseIdleNativeHeap()
+	}()
+}
+
 // CaptureScreenshot runs the native desktop capture and Go-rendered selection surface.
 func CaptureScreenshot(options ScreenshotOptions) (ScreenshotResult, error) {
+	return captureSession(options)
+}
+
+// captureInProcess owns the native resources until the editor has detached any deferred scene.
+func captureInProcess(options ScreenshotOptions) (ScreenshotResult, error) {
+	var (
+		result ScreenshotResult
+		err    error
+	)
 	if options.EditScreenshotPath != "" {
-		return editSavedScreenshot(options)
+		result, err = editSavedScreenshot(options)
+	} else {
+		var handled bool
+		if options.AllowVideoRecording {
+			if recording, ok := activeScreenshotRecordings.Load(options.WindowManager); ok {
+				if callErr := Call(func() { handled = recording.stopFromCaptureCommand() }); callErr != nil {
+					return ScreenshotResult{}, callErr
+				}
+				if handled {
+					// The original request still owns the preview and eventual export.
+					return ScreenshotResult{Cancelled: true}, nil
+				}
+			}
+		}
+		// Freeze monitor geometry for both selection fallback and editable scenes before the capture overlays appear.
+		displays, listErr := screen.ListDisplays()
+		if listErr == nil {
+			options.capturedDisplays = screenshotDisplayLayout(displays)
+			if options.AllowVideoRecording {
+				options.recordingDisplays = displays
+			}
+		}
+		result, err = captureScreenshotPlatform(options)
 	}
-	// Freeze monitor geometry for both selection fallback and editable scenes before the capture overlays appear.
-	displays, err := screen.ListDisplays()
-	if err == nil {
-		options.capturedDisplays = screenshotDisplayLayout(displays)
+	if !options.inHelper && result.SaveEditableScene == nil {
+		scheduleScreenshotMemoryRelease()
 	}
-	return captureScreenshotPlatform(options)
+	return result, err
 }

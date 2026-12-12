@@ -15,13 +15,12 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	filesearchplugin "wox/plugin/system/file_search"
-	notesplugin "wox/plugin/system/notes"
-	shellplugin "wox/plugin/system/shell"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/ui"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/overlay"
 	"wox/util/overlay/textoverlay"
 	"wox/util/screen"
@@ -103,6 +102,7 @@ func (c *QuickJumpPlugin) GetMetadata() plugin.Metadata {
 		Id:            common.QuickJumpPluginID,
 		Name:          "i18n:plugin_quickjump_plugin_name",
 		Author:        "Wox Launcher",
+		Website:       plugin.SystemPluginGuideBaseURL + "/guide/plugins/system/explorer.html",
 		Version:       "1.0.0",
 		MinWoxVersion: "2.0.0",
 		Runtime:       "Go",
@@ -235,7 +235,7 @@ func (c *QuickJumpPlugin) shouldHandleQuery(ctx context.Context, query plugin.Qu
 
 	isFileExplorer, err := window.IsFileExplorer(query.Env.ActiveWindowPid)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, "Failed to check if active app is file explorer: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelError, "Failed to check if active app is file explorer: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return isFileExplorer
@@ -311,25 +311,25 @@ func (c *QuickJumpPlugin) queryFileSearchResults(ctx context.Context, query plug
 	if folderOnly {
 		arguments["entry_type"] = filesearchplugin.ToolSearchEntryTypeFolder
 	}
-	c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer global file search: search=%q isOpenSaveDialogSelectFolder=%v", search, folderOnly))
+	c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer global file search: isOpenSaveDialogSelectFolder=%v", folderOnly))
 	commandResult := c.api.InvokePluginTool(ctx, plugin.InvokePluginToolOption{
 		PluginId:  filesearchplugin.PluginID,
 		Name:      filesearchplugin.ToolSearch,
 		Arguments: arguments,
 	})
 	if commandResult.Error != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, "Explorer global file search failed: "+commandResult.Error.Error())
+		c.api.Log(ctx, plugin.LogLevelWarning, "Explorer global file search failed: "+diagnostic.ErrorKind(commandResult.Error))
 		return nil, false
 	}
 
 	payload, err := json.Marshal(commandResult.Output["results"])
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, "Explorer global file search result encode failed: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelWarning, "Explorer global file search result encode failed: "+diagnostic.ErrorKind(err))
 		return nil, false
 	}
 	var indexedResults []filesearchplugin.FileSearchToolResult
 	if err := json.Unmarshal(payload, &indexedResults); err != nil {
-		c.api.Log(ctx, plugin.LogLevelWarning, "Explorer global file search result decode failed: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelWarning, "Explorer global file search result decode failed: "+diagnostic.ErrorKind(err))
 		return nil, false
 	}
 
@@ -338,14 +338,7 @@ func (c *QuickJumpPlugin) queryFileSearchResults(ctx context.Context, query plug
 		if folderOnly && !item.IsDir {
 			continue
 		}
-		icon := common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileIcon(item.Path), common.ResultListIconSize)
-		if item.IsDir {
-			icon = icons.Get(icons.PluginFolder)
-			if util.IsMacOS() && strings.HasSuffix(strings.ToLower(item.Name), ".app") {
-				icon = common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileIcon(item.Path), common.ResultListIconSize)
-			}
-		}
-		results = append(results, c.buildDirectoryEntryResult(query, item.Name, item.Path, item.IsDir, icon, item.Score, true))
+		results = append(results, c.buildDirectoryEntryResult(ctx, query, item.Name, item.Path, item.IsDir, item.Score, true))
 	}
 	return results, true
 }
@@ -353,7 +346,7 @@ func (c *QuickJumpPlugin) queryFileSearchResults(ctx context.Context, query plug
 func (c *QuickJumpPlugin) queryAddQuickJumpPath(ctx context.Context, query plugin.Query) []plugin.QueryResult {
 	path := c.resolveAddPath(ctx, query)
 	if path == "" {
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Explorer add skipped: no resolvable path (pid=%d, title=%q, isOpenSaveDialog=%v, isOpenSaveDialogSelectFolder=%v)", query.Env.ActiveWindowPid, query.Env.ActiveWindowTitle, query.Env.ActiveWindowIsOpenSaveDialog, query.Env.ActiveWindowIsOpenSaveDialogSelectFolder))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Explorer add skipped: no resolvable path (pid=%d, isOpenSaveDialog=%v, isOpenSaveDialogSelectFolder=%v)", query.Env.ActiveWindowPid, query.Env.ActiveWindowIsOpenSaveDialog, query.Env.ActiveWindowIsOpenSaveDialogSelectFolder))
 		return []plugin.QueryResult{}
 	}
 
@@ -397,7 +390,7 @@ func (c *QuickJumpPlugin) resolveAddPath(ctx context.Context, query plugin.Query
 func (c *QuickJumpPlugin) queryCurrentDirectoryEntries(ctx context.Context, query plugin.Query) []plugin.QueryResult {
 	currentPath := c.getCurrentFileExplorerPath(ctx, query.Env)
 	if currentPath == "" {
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Explorer current directory query skipped: path not found (search=%q, pid=%d, title=%q, isOpenSaveDialog=%v, isOpenSaveDialogSelectFolder=%v)", query.Search, query.Env.ActiveWindowPid, query.Env.ActiveWindowTitle, query.Env.ActiveWindowIsOpenSaveDialog, query.Env.ActiveWindowIsOpenSaveDialogSelectFolder))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Explorer current directory query skipped: path not found (pid=%d, isOpenSaveDialog=%v, isOpenSaveDialogSelectFolder=%v)", query.Env.ActiveWindowPid, query.Env.ActiveWindowIsOpenSaveDialog, query.Env.ActiveWindowIsOpenSaveDialogSelectFolder))
 		return []plugin.QueryResult{}
 	}
 	return c.queryDirectoryEntriesAtPath(ctx, query, currentPath, strings.TrimSpace(query.Search))
@@ -406,7 +399,7 @@ func (c *QuickJumpPlugin) queryCurrentDirectoryEntries(ctx context.Context, quer
 func (c *QuickJumpPlugin) queryDirectoryEntriesAtPath(ctx context.Context, query plugin.Query, dirPath string, search string) []plugin.QueryResult {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to read directory: path=%q err=%s", dirPath, err.Error()))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to read directory: pathKind=%s err=%s", diagnostic.PathKind(dirPath), diagnostic.ErrorKind(err)))
 		return []plugin.QueryResult{}
 	}
 
@@ -431,25 +424,13 @@ func (c *QuickJumpPlugin) queryDirectoryEntriesAtPath(ctx context.Context, query
 		}
 
 		fullPath := filepath.Join(dirPath, entry.Name())
-		var icon common.WoxImage
-		if isDir {
-			icon = icons.Get(icons.PluginFolder)
-
-			// On macOS, use the .app icon for application bundles
-			if util.IsMacOS() && strings.HasSuffix(strings.ToLower(entry.Name()), ".app") {
-				icon = common.NewWoxImageFileIcon(fullPath)
-			}
-		} else {
-			icon = common.NewWoxImageFileIcon(fullPath)
-		}
-
-		results = append(results, c.buildDirectoryEntryResult(query, entry.Name(), fullPath, isDir, icon, matchScore, false))
+		results = append(results, c.buildDirectoryEntryResult(ctx, query, entry.Name(), fullPath, isDir, matchScore, false))
 	}
 
 	return results
 }
 
-func (c *QuickJumpPlugin) buildDirectoryEntryResult(query plugin.Query, title string, fullPath string, isDir bool, icon common.WoxImage, score int64, isGlobalResult bool) plugin.QueryResult {
+func (c *QuickJumpPlugin) buildDirectoryEntryResult(ctx context.Context, query plugin.Query, title string, fullPath string, isDir bool, score int64, isGlobalResult bool) plugin.QueryResult {
 	defaultAction := plugin.QueryResultAction{
 		Name:                   "i18n:plugin_quickjump_reveal_in_explorer",
 		Icon:                   icons.Get(icons.ActionOpenContainingFolder),
@@ -467,30 +448,35 @@ func (c *QuickJumpPlugin) buildDirectoryEntryResult(query plugin.Query, title st
 		}
 	}
 
+	// A directory query can return thousands of paths. Extract native icons only
+	// when their rows become visible, including custom icons on macOS app bundles.
+	var icon common.WoxImage
+	if isDir && !(util.IsMacOS() && strings.EqualFold(filepath.Ext(title), ".app")) {
+		icon = icons.Get(icons.PluginFolder)
+	} else {
+		icon = common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileIcon(fullPath), common.ResultListIconSize)
+	}
+
+	actions := []plugin.QueryResultAction{
+		{
+			Name: "i18n:plugin_quickjump_open",
+			Icon: icons.Get(icons.ActionOpen),
+			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				shell.Open(fullPath)
+			},
+		},
+	}
+	actions = append(actions, defaultAction)
+
 	return plugin.QueryResult{
 		Title:       title,
 		SubTitle:    fullPath,
+		Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(fullPath, title, isDir)},
 		IdentityKey: fullPath,
 		Icon:        icon,
 		Score:       score,
-		Actions: []plugin.QueryResultAction{
-			{
-				Name: "i18n:plugin_quickjump_open",
-				Icon: icons.Get(icons.ActionOpen),
-				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					shell.Open(fullPath)
-				},
-			},
-			c.buildExecuteCommandAtLocationAction(fullPath, isDir),
-			notesplugin.CreateNoteAction(c.api, "", "", fullPath),
-			defaultAction,
-		},
+		Actions:     actions,
 	}
-}
-
-// buildExecuteCommandAtLocationAction opens Shell with the selected location as its working directory.
-func (c *QuickJumpPlugin) buildExecuteCommandAtLocationAction(path string, isDir bool) plugin.QueryResultAction {
-	return shellplugin.OpenAtDirectoryAction(c.api, path, isDir)
 }
 
 func (c *QuickJumpPlugin) revealEntry(ctx context.Context, env plugin.QueryEnv, fullPath string, isDir bool, isGlobalResult bool) {
@@ -502,7 +488,7 @@ func (c *QuickJumpPlugin) revealEntry(ctx context.Context, env plugin.QueryEnv, 
 		}
 
 		if isGlobalResult && !isDir && !c.navigateFileDialog(ctx, env, filepath.Dir(entryPath)) {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Navigate open/save dialog to entry parent failed: pid=%d entry=%q", env.ActiveWindowPid, entryPath))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Navigate open/save dialog to entry parent failed: pid=%d entry=%s", env.ActiveWindowPid, diagnostic.PathKind(entryPath)))
 			return
 		}
 
@@ -519,7 +505,7 @@ func (c *QuickJumpPlugin) revealEntry(ctx context.Context, env plugin.QueryEnv, 
 			return
 		}
 
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Select entry in open/save failed: pid=%d entry=%q isDir=%v", env.ActiveWindowPid, entryPath, isDir))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Select entry in open/save failed: pid=%d entry=%s isDir=%v", env.ActiveWindowPid, diagnostic.PathKind(entryPath), isDir))
 		return
 	}
 
@@ -527,7 +513,7 @@ func (c *QuickJumpPlugin) revealEntry(ctx context.Context, env plugin.QueryEnv, 
 		// Go on a file path reads its parent folder and selects the file, so current-folder
 		// and global hits share one command.
 		if err := opusLister.goTo(ctx, fullPath); err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Reveal in Directory Opus failed: pid=%d windowId=%q path=%s err=%s", env.ActiveWindowPid, env.ActiveWindowId, fullPath, err.Error()))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Reveal in Directory Opus failed: pid=%d windowId=%q pathKind=%s err=%s", env.ActiveWindowPid, env.ActiveWindowId, diagnostic.PathKind(fullPath), diagnostic.ErrorKind(err)))
 			return
 		}
 		c.api.HideApp(ctx)
@@ -536,12 +522,12 @@ func (c *QuickJumpPlugin) revealEntry(ctx context.Context, env plugin.QueryEnv, 
 
 	if isGlobalResult && !isDir {
 		if !window.NavigateInFileExplorer(env.ActiveWindowPid, filepath.Dir(fullPath), env.ActiveWindowTitle, env.ActiveWindowId) {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Navigate explorer to entry parent failed: pid=%d path=%s", env.ActiveWindowPid, fullPath))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Navigate explorer to entry parent failed: pid=%d pathKind=%s", env.ActiveWindowPid, diagnostic.PathKind(fullPath)))
 			return
 		}
 	}
 
-	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Select in explorer by pid: pid=%d path=%s", env.ActiveWindowPid, fullPath))
+	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Select in explorer by pid: pid=%d pathKind=%s", env.ActiveWindowPid, diagnostic.PathKind(fullPath)))
 	selectionDeadline := time.Now()
 	if isGlobalResult && !isDir {
 		// ShellWindows updates the navigated tab asynchronously; select as soon as its new document is ready.
@@ -553,7 +539,7 @@ func (c *QuickJumpPlugin) revealEntry(ctx context.Context, env plugin.QueryEnv, 
 			return
 		}
 		if time.Now().After(selectionDeadline) {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Select in explorer by pid failed: pid=%d path=%s", env.ActiveWindowPid, fullPath))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Select in explorer by pid failed: pid=%d pathKind=%s", env.ActiveWindowPid, diagnostic.PathKind(fullPath)))
 			return
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -585,31 +571,31 @@ func (c *QuickJumpPlugin) queryJumpFolders(ctx context.Context, query plugin.Que
 		}
 
 		score := matchScore + folder.scoreBoost
-		results = append(results, c.buildJumpFolderResult(query, title, folder.path, score))
+		results = append(results, c.buildJumpFolderResult(ctx, query, title, folder.path, score))
 	}
 
 	return results
 }
 
-func (c *QuickJumpPlugin) buildJumpFolderResult(query plugin.Query, title string, folderPath string, score int64) plugin.QueryResult {
+func (c *QuickJumpPlugin) buildJumpFolderResult(ctx context.Context, query plugin.Query, title string, folderPath string, score int64) plugin.QueryResult {
+	actions := []plugin.QueryResultAction{
+		{
+			Name:                   "i18n:plugin_quickjump_jump_to",
+			Icon:                   icons.Get(icons.ActionOpen),
+			PreventHideAfterAction: true,
+			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				c.jumpToFolder(ctx, query.Env, folderPath)
+			},
+		},
+	}
 	return plugin.QueryResult{
 		Title:       title,
+		Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(folderPath, title, true)},
 		SubTitle:    folderPath,
 		IdentityKey: folderPath,
 		Icon:        icons.Get(icons.PluginQuickJump),
 		Score:       score,
-		Actions: []plugin.QueryResultAction{
-			{
-				Name:                   "i18n:plugin_quickjump_jump_to",
-				Icon:                   icons.Get(icons.ActionOpen),
-				PreventHideAfterAction: true,
-				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					c.jumpToFolder(ctx, query.Env, folderPath)
-				},
-			},
-			c.buildExecuteCommandAtLocationAction(folderPath, true),
-			notesplugin.CreateNoteAction(c.api, "", "", folderPath),
-		},
+		Actions:     actions,
 	}
 }
 
@@ -787,7 +773,7 @@ func (c *QuickJumpPlugin) getCurrentFileExplorerPath(ctx context.Context, env pl
 	isFileExplorerPid := false
 	if env.ActiveWindowPid > 0 {
 		if ok, err := window.IsFileExplorer(env.ActiveWindowPid); err != nil {
-			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer failed to detect file explorer pid=%d: %s", env.ActiveWindowPid, err.Error()))
+			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer failed to detect file explorer pid=%d: %s", env.ActiveWindowPid, diagnostic.ErrorKind(err)))
 		} else {
 			isFileExplorerPid = ok
 		}
@@ -801,7 +787,7 @@ func (c *QuickJumpPlugin) getCurrentFileExplorerPath(ctx context.Context, env pl
 
 	if shouldUseDialogPath {
 		if dialogPath := c.resolveOpenSaveDialogPath(ctx, env); dialogPath != "" {
-			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from file dialog by pid: pid=%d path=%q", env.ActiveWindowPid, dialogPath))
+			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from file dialog by pid: pid=%d pathKind=%s", env.ActiveWindowPid, diagnostic.PathKind(dialogPath)))
 			return dialogPath
 		}
 	}
@@ -811,11 +797,11 @@ func (c *QuickJumpPlugin) getCurrentFileExplorerPath(ctx context.Context, env pl
 		pidPathProbe := strings.TrimSpace(window.GetFileExplorerPathByPid(env.ActiveWindowPid))
 
 		if activePathProbe != "" {
-			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from active file explorer: path=%q", activePathProbe))
+			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from active file explorer: pathKind=%s", diagnostic.PathKind(activePathProbe)))
 			return activePathProbe
 		}
 		if pidPathProbe != "" {
-			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from file explorer by pid: pid=%d path=%q", env.ActiveWindowPid, pidPathProbe))
+			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from file explorer by pid: pid=%d pathKind=%s", env.ActiveWindowPid, diagnostic.PathKind(pidPathProbe)))
 			return pidPathProbe
 		}
 	}
@@ -824,7 +810,7 @@ func (c *QuickJumpPlugin) getCurrentFileExplorerPath(ctx context.Context, env pl
 		// Directory Opus listers are not Shell windows; read the source tab through dopusrt.
 		if opusLister, ok := findDirectoryOpusLister(env.ActiveWindowPid, env.ActiveWindowId); ok {
 			opusPath := opusLister.sourcePath(ctx)
-			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from Directory Opus lister: pid=%d windowId=%q path=%q", env.ActiveWindowPid, env.ActiveWindowId, opusPath))
+			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from Directory Opus lister: pid=%d windowId=%q pathKind=%s", env.ActiveWindowPid, env.ActiveWindowId, diagnostic.PathKind(opusPath)))
 			return opusPath
 		}
 
@@ -834,19 +820,19 @@ func (c *QuickJumpPlugin) getCurrentFileExplorerPath(ctx context.Context, env pl
 		// modal folder dialog.
 		if env.ActiveWindowPid > 0 && strings.TrimSpace(env.ActiveWindowId) != "" {
 			if capturedPath := strings.TrimSpace(window.GetFileExplorerPathByWindow(env.ActiveWindowPid, env.ActiveWindowId)); capturedPath != "" {
-				c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from captured window: pid=%d windowId=%q path=%q", env.ActiveWindowPid, env.ActiveWindowId, capturedPath))
+				c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from captured window: pid=%d windowId=%q pathKind=%s", env.ActiveWindowPid, env.ActiveWindowId, diagnostic.PathKind(capturedPath)))
 				return capturedPath
 			}
 		}
 
 		// Prefer the actual foreground tab path on Windows 11 (tabs may share the same HWND).
 		if activePath := strings.TrimSpace(window.GetActiveFileExplorerPath()); activePath != "" {
-			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from active file explorer: path=%q", activePath))
+			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from active file explorer: pathKind=%s", diagnostic.PathKind(activePath)))
 			return activePath
 		}
 
 		if pidPath := strings.TrimSpace(window.GetFileExplorerPathByPidAndWindowTitle(env.ActiveWindowPid, env.ActiveWindowTitle)); pidPath != "" {
-			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from file explorer by pid/title: pid=%d title=%q path=%q", env.ActiveWindowPid, env.ActiveWindowTitle, pidPath))
+			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from file explorer by pid/title: pid=%d pathKind=%s", env.ActiveWindowPid, diagnostic.PathKind(pidPath)))
 			return pidPath
 		}
 	}
@@ -855,12 +841,12 @@ func (c *QuickJumpPlugin) getCurrentFileExplorerPath(ctx context.Context, env pl
 	// but the active PID still owns an open/save dialog.
 	if util.IsWindows() && !shouldUseDialogPath {
 		if dialogPath := c.resolveOpenSaveDialogPath(ctx, env); dialogPath != "" {
-			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from file dialog compatibility fallback: pid=%d path=%q", env.ActiveWindowPid, dialogPath))
+			c.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("Explorer path resolved from file dialog compatibility fallback: pid=%d pathKind=%s", env.ActiveWindowPid, diagnostic.PathKind(dialogPath)))
 			return dialogPath
 		}
 	}
 
-	c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Explorer path resolve failed: pid=%d title=%q windowId=%q isOpenSaveDialog=%v", env.ActiveWindowPid, env.ActiveWindowTitle, env.ActiveWindowId, isOpenSaveDialog))
+	c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Explorer path resolve failed: pid=%d windowId=%q isOpenSaveDialog=%v", env.ActiveWindowPid, env.ActiveWindowId, isOpenSaveDialog))
 	return ""
 }
 
@@ -868,11 +854,11 @@ func (c *QuickJumpPlugin) jumpToFolder(ctx context.Context, env plugin.QueryEnv,
 	startedAt := time.Now()
 	if env.ActiveWindowIsOpenSaveDialog {
 		if !c.navigateFileDialog(ctx, env, folderPath) {
-			c.api.Log(ctx, plugin.LogLevelError, "Failed to navigate open/save dialog to path: "+folderPath)
+			c.api.Log(ctx, plugin.LogLevelError, "failed to navigate open/save dialog")
 			c.clearOpenSaveDialogPathCache(env.ActiveWindowPid)
 			return
 		}
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Navigate open/save dialog succeeded: pid=%d windowId=%q path=%s elapsedMs=%d", env.ActiveWindowPid, env.ActiveWindowId, folderPath, time.Since(startedAt).Milliseconds()))
+		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Navigate open/save dialog succeeded: pid=%d windowId=%q pathKind=%s elapsedMs=%d", env.ActiveWindowPid, env.ActiveWindowId, diagnostic.PathKind(folderPath), time.Since(startedAt).Milliseconds()))
 		c.setCachedOpenSaveDialogPath(env.ActiveWindowPid, env.ActiveWindowTitle, env.ActiveWindowId, folderPath)
 		c.api.HideApp(ctx)
 		return
@@ -881,16 +867,16 @@ func (c *QuickJumpPlugin) jumpToFolder(ctx context.Context, env plugin.QueryEnv,
 	if opusLister, ok := findDirectoryOpusLister(env.ActiveWindowPid, env.ActiveWindowId); ok {
 		err := opusLister.goTo(ctx, folderPath)
 		if err == nil {
-			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Navigate Directory Opus succeeded: pid=%d windowId=%q path=%s elapsedMs=%d", env.ActiveWindowPid, env.ActiveWindowId, folderPath, time.Since(startedAt).Milliseconds()))
+			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Navigate Directory Opus succeeded: pid=%d windowId=%q pathKind=%s elapsedMs=%d", env.ActiveWindowPid, env.ActiveWindowId, diagnostic.PathKind(folderPath), time.Since(startedAt).Milliseconds()))
 			c.api.HideApp(ctx)
 			return
 		}
 		// Fall through so the Shell open fallback below still takes the user to the folder.
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Navigate Directory Opus failed: pid=%d windowId=%q path=%s err=%s", env.ActiveWindowPid, env.ActiveWindowId, folderPath, err.Error()))
+		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Navigate Directory Opus failed: pid=%d windowId=%q pathKind=%s err=%s", env.ActiveWindowPid, env.ActiveWindowId, diagnostic.PathKind(folderPath), diagnostic.ErrorKind(err)))
 	}
 
 	if window.NavigateInFileExplorer(env.ActiveWindowPid, folderPath, env.ActiveWindowTitle, env.ActiveWindowId) {
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Navigate explorer succeeded: pid=%d windowId=%q path=%s elapsedMs=%d", env.ActiveWindowPid, env.ActiveWindowId, folderPath, time.Since(startedAt).Milliseconds()))
+		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Navigate explorer succeeded: pid=%d windowId=%q pathKind=%s elapsedMs=%d", env.ActiveWindowPid, env.ActiveWindowId, diagnostic.PathKind(folderPath), time.Since(startedAt).Milliseconds()))
 		c.api.HideApp(ctx)
 		return
 	}
@@ -900,7 +886,7 @@ func (c *QuickJumpPlugin) jumpToFolder(ctx context.Context, env plugin.QueryEnv,
 		return
 	}
 
-	c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Explorer navigation and selection failed; opening folder through Shell: pid=%d windowId=%q path=%s", env.ActiveWindowPid, env.ActiveWindowId, folderPath))
+	c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Explorer navigation and selection failed; opening folder through Shell: pid=%d windowId=%q pathKind=%s", env.ActiveWindowPid, env.ActiveWindowId, diagnostic.PathKind(folderPath)))
 	shell.Open(folderPath)
 	c.api.HideApp(ctx)
 }
@@ -941,7 +927,7 @@ func (c *QuickJumpPlugin) loadQuickJumpPaths(ctx context.Context) []string {
 
 	var entries []quickJumpPathEntry
 	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, "Failed to unmarshal quick jump paths: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelError, "Failed to unmarshal quick jump paths: "+diagnostic.ErrorKind(err))
 		return []string{}
 	}
 
@@ -978,7 +964,7 @@ func (c *QuickJumpPlugin) saveQuickJumpPaths(ctx context.Context, paths []string
 
 	payload, err := json.Marshal(entries)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, "Failed to marshal quick jump paths: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelError, "Failed to marshal quick jump paths: "+diagnostic.ErrorKind(err))
 		return false
 	}
 
@@ -1210,14 +1196,17 @@ func (c *QuickJumpPlugin) startIntegrationRuntime(ctx context.Context) {
 		traceCtx = util.WithCoreSessionContext(traceCtx)
 		pushEvent(overlayEvent{eventType: overlayEventKey, key: key, ctx: traceCtx})
 	}
-	onDialogKey := func(key string) {
-		if key != explorerOpenSearchEventKey {
-			onKey(key)
-			return
-		}
+	requestDialogSearch := func(hintPid int) {
 		traceCtx := context.WithValue(ctx, util.ContextKeyTraceId, uuid.NewString())
 		traceCtx = util.WithCoreSessionContext(traceCtx)
-		pushEvent(overlayEvent{eventType: overlayEventOpenDialogSearch, ctx: traceCtx})
+		pushEvent(overlayEvent{eventType: overlayEventOpenDialogSearch, ctx: traceCtx, pid: hintPid})
+	}
+	onDialogKey := func(key string) {
+		if key == explorerOpenSearchEventKey {
+			requestDialogSearch(0)
+			return
+		}
+		onKey(key)
 	}
 
 	go func() {
@@ -1329,7 +1318,7 @@ func (c *QuickJumpPlugin) startIntegrationRuntime(ctx context.Context) {
 			}
 
 			title := dialogWindowTitle(pid, dialogWindowId)
-			util.GetLogger().Info(localCtx, fmt.Sprintf("Explorer dialog hint: pid=%d title=%q dialogWindowId=%q", pid, title, dialogWindowId))
+			util.GetLogger().Info(localCtx, fmt.Sprintf("Explorer dialog hint: pid=%d dialogWindowId=%q", pid, dialogWindowId))
 			c.prefetchOpenSaveDialogPath(localCtx, pid, title, dialogWindowId)
 			textoverlay.Show(textoverlay.Options{
 				Window: overlay.WindowOptions{
@@ -1344,9 +1333,9 @@ func (c *QuickJumpPlugin) startIntegrationRuntime(ctx context.Context) {
 				Message:  c.api.GetTranslation(localCtx, messageKey),
 				FontSize: fontSize,
 				OnClick: func() bool {
-					clickCtx := context.WithValue(ctx, util.ContextKeyTraceId, uuid.NewString())
-					clickCtx = util.WithCoreSessionContext(clickCtx)
-					openDialogQuery(clickCtx, pid)
+					// Opening search closes this overlay. Let the monitor handle the
+					// handoff after the pointer callback releases the UI thread.
+					requestDialogSearch(pid)
 					return true
 				},
 			})
@@ -1465,7 +1454,7 @@ func (c *QuickJumpPlugin) startIntegrationRuntime(ctx context.Context) {
 					if ev.isDialog {
 						if c.isIgnoredApplicationPid(ev.pid) {
 							overlay.Close(quickJumpDialogHintOverlayName)
-							util.GetLogger().Info(ctx, fmt.Sprintf("Explorer ignored dialog from app pid=%d identity=%s", ev.pid, window.GetProcessIdentity(ev.pid)))
+							util.GetLogger().Info(ctx, fmt.Sprintf("Quick Jump monitor: application excluded pid=%d", ev.pid))
 						} else {
 							c.requestQuickSwitch(ctx, OpenSaveDialogActivatedEvent{
 								Pid:              ev.pid,
@@ -1503,7 +1492,7 @@ func (c *QuickJumpPlugin) startIntegrationRuntime(ctx context.Context) {
 					if localCtx == nil {
 						localCtx = ctx
 					}
-					if active && activePid > 0 && !c.isIgnoredApplicationPid(activePid) {
+					if active && activePid > 0 && (ev.pid == 0 || ev.pid == activePid) && !c.isIgnoredApplicationPid(activePid) {
 						openDialogQuery(localCtx, activePid)
 					}
 				case overlayEventKey:

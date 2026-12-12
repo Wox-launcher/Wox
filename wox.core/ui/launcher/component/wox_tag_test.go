@@ -45,3 +45,19 @@ func TestWoxWarningTagScalesAndKeepsOpaqueStatusColors(t *testing.T) {
 		}
 	}
 }
+
+// The chevron is the only visual difference between the two scheduled-task tags.
+func TestWoxTagWithLeadingMatchesOrdinaryTag(t *testing.T) {
+	for _, scale := range []float32{0.9, 1, 1.2} {
+		theme := ControlTheme{DensityScale: scale, Text: woxui.Color{A: 255}, TextSecondary: woxui.Color{R: 160, A: 255}}
+		label := "下次运行 45s 后"
+		plain := WoxTag(label, theme.TextSecondary, theme).(woxwidget.Container)
+		chevron := DisclosureChevronGlyph(theme.Scaled(12), theme.TextSecondary, false)
+		tag := WoxTagWithLeading(label, theme.TextSecondary, theme, chevron).(woxwidget.Container)
+		children := tag.Child.(woxwidget.Flex).Children
+		if tag.Height != plain.Height || tag.Padding != plain.Padding || tag.Color != plain.Color || tag.Radius != plain.Radius ||
+			len(children) != 2 || children[0] != chevron || children[1] != plain.Child {
+			t.Fatalf("scale %v: leading glyph changed the tag chrome or label", scale)
+		}
+	}
+}

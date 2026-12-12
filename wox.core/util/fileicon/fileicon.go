@@ -11,7 +11,7 @@ import (
 
 // All native icon caches share a version so conversion fixes also invalidate
 // file-type and Shell fallbacks, not just icons extracted from individual files.
-const fileIconCacheVersion = "v6"
+const fileIconCacheVersion = "v7"
 const fileIconPathCachePrefix = "fileicon_" + fileIconCacheVersion + "_"
 
 // GetFileIconByPath returns the default list-size cached OS icon path for the given path.
@@ -92,6 +92,15 @@ func GetFileTypeIconWithSize(ctx context.Context, ext string, size int) (string,
 		ext = "." + ext
 	}
 	return getFileTypeIconImpl(ctx, ext, size)
+}
+
+// FileTypeIconCachePath predicts the versioned PNG path without looking up an
+// icon. Native lookup may instead return a generic fallback or a theme asset.
+func FileTypeIconCachePath(ext string, size int) string {
+	if size <= 0 {
+		size = util.ResultListIconSize
+	}
+	return buildCachePath(ext, size)
 }
 
 // buildCachePath returns the cache file path for a given extension and size (in px).

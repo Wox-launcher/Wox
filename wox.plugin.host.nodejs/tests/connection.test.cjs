@@ -23,7 +23,6 @@ mocks["./connection"] = connection
 mocks["./resultActions"] = loadSource("resultActions.ts")
 mocks["./pluginWindow"] = loadSource("pluginWindow.ts")
 const { PluginAPI } = loadSource("pluginAPI.ts")
-const { WebSocket } = require("ws")
 
 function context() {
   return { Values: {}, Get() { return "" } }
@@ -33,7 +32,7 @@ function openSocket() {
   const sent = []
   return {
     sent,
-    readyState: WebSocket.OPEN,
+    connected: true,
     send(raw, callback) {
       sent.push(JSON.parse(raw))
       if (callback) callback()
@@ -65,9 +64,9 @@ test("closing the current connection fails a waiting call", async () => {
   const pending = api.invokeMethod(context(), "HideApp", {})
   await Promise.resolve()
   assert.equal(connection.closeCurrentConnection(ws), true)
-  await assert.rejects(pending, /host websocket disconnected/)
+  await assert.rejects(pending, /host IPC disconnected/)
   assert.equal(Object.keys(connection.waitingForResponse).length, 0)
-  await assert.rejects(api.invokeMethod(context(), "HideApp", {}), /host websocket is not connected/)
+  await assert.rejects(api.invokeMethod(context(), "HideApp", {}), /host IPC is not connected/)
 })
 
 test("an error response rejects the waiting call", async () => {

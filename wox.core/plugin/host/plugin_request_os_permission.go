@@ -24,7 +24,7 @@ func readOSPermissionOption(request JsonRpcRequest) (plugin.OSPermissionOption, 
 }
 
 // handleGetOSPermissionStatus routes a passive permission check.
-func (w *WebsocketHost) handleGetOSPermissionStatus(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleGetOSPermissionStatus(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	option, err := readOSPermissionOption(request)
 	if err != nil {
 		return nil, err
@@ -33,7 +33,7 @@ func (w *WebsocketHost) handleGetOSPermissionStatus(ctx context.Context, instanc
 }
 
 // handleRequestOSPermission routes an explicit permission request.
-func (w *WebsocketHost) handleRequestOSPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRequestOSPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	option, err := readOSPermissionOption(request)
 	if err != nil {
 		return nil, err

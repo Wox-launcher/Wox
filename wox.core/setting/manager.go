@@ -21,8 +21,8 @@ var managerOnce sync.Once
 var logger *util.Log
 
 type Manager struct {
-	woxSetting *WoxSetting
-	mruManager *MRUManager
+	woxSetting      *WoxSetting
+	homepageManager *HomepageManager
 	// autoBackupOnce keeps the daily backup loop from being scheduled twice.
 	autoBackupOnce sync.Once
 	// backupMu guards the single in-flight backup and its watchers.
@@ -46,7 +46,7 @@ func GetSettingManager() *Manager {
 		store := NewWoxSettingStore(db)
 		manager := &Manager{}
 		manager.woxSetting = NewWoxSetting(store)
-		manager.mruManager = NewMRUManager(db)
+		manager.homepageManager = NewHomepageManager(db)
 		managerInstance.Store(manager)
 	})
 	return managerInstance.Load()
@@ -177,7 +177,7 @@ func (m *Manager) ClearActionedResults(ctx context.Context, resultHash ResultHas
 	}
 	actionedResults.Delete(resultHash)
 	m.woxSetting.ActionedResults.Set(actionedResults)
-	util.GetLogger().Info(ctx, fmt.Sprintf("clear actioned results: %s", resultHash))
+	util.GetLogger().Info(ctx, "cleared actioned result")
 	return true
 }
 
@@ -189,7 +189,7 @@ func (m *Manager) PinResult(ctx context.Context, resultHash ResultHash, query st
 	if current.hasQuery(query) {
 		return
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("pin result: %s, query: %s", resultHash, query))
+	util.GetLogger().Info(ctx, "pin result")
 	results.Store(resultHash, current.withQuery(query))
 	m.woxSetting.PinedResults.Set(results)
 }
@@ -208,7 +208,7 @@ func (m *Manager) UnpinResult(ctx context.Context, resultHash ResultHash, query 
 	if !ok || !current.hasQuery(query) {
 		return
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("unpin result: %s, query: %s", resultHash, query))
+	util.GetLogger().Info(ctx, "unpin result")
 	updated, keep := current.withoutQuery(query)
 	if keep {
 		results.Store(resultHash, updated)
@@ -310,36 +310,86 @@ func (m *Manager) RecordQueryCompletionFeedback(ctx context.Context, inputPrefix
 	return true
 }
 
-// MRU related methods
+// Homepage related methods
 
-func (m *Manager) AddMRUItem(ctx context.Context, item MRUItem) error {
-	return m.mruManager.AddMRUItem(ctx, item)
+func (m *Manager) activeHomepageManager() *HomepageManager {
+	if db := database.GetDB(); db != nil {
+		if m.homepageManager == nil || m.homepageManager.db != db {
+			return NewHomepageManager(db)
+		}
+	}
+	return m.homepageManager
 }
 
-func (m *Manager) GetMRUItems(ctx context.Context, limit int) ([]MRUItem, error) {
-	return m.mruManager.GetMRUItems(ctx, limit)
+func (m *Manager) RecordHomepageItem(ctx context.Context, item HomepageItem) error {
+	homepage := m.activeHomepageManager()
+	if homepage == nil {
+		return nil
+	}
+	return homepage.RecordHomepageItem(ctx, item)
 }
 
-func (m *Manager) RemoveMRUItem(ctx context.Context, hash string) error {
-	return m.mruManager.RemoveMRUItem(ctx, hash)
+func (m *Manager) AddHomepageItem(ctx context.Context, item HomepageItem) error {
+	homepage := m.activeHomepageManager()
+	if homepage == nil {
+		return nil
+	}
+	return homepage.AddHomepageItem(ctx, item)
 }
 
-func (m *Manager) CleanupOldMRUItems(ctx context.Context, keepCount int) error {
-	return m.mruManager.CleanupOldMRUItems(ctx, keepCount)
+func (m *Manager) GetHomepageItems(ctx context.Context, limit int) ([]HomepageItem, error) {
+	homepage := m.activeHomepageManager()
+	if homepage == nil {
+		return nil, nil
+	}
+	return homepage.GetHomepageItems(ctx, limit)
 }
 
-// StartMRUCleanup starts a background goroutine to periodically clean up old MRU items
-func (m *Manager) StartMRUCleanup(ctx context.Context) {
-	util.Go(ctx, "MRU cleanup", func() {
+func (m *Manager) GetHomepageVisibleHashes(ctx context.Context) (map[string]struct{}, error) {
+	homepage := m.activeHomepageManager()
+	if homepage == nil {
+		return nil, nil
+	}
+	return homepage.GetHomepageVisibleHashes(ctx)
+}
+
+func (m *Manager) RemoveHomepageItem(ctx context.Context, hash string) error {
+	homepage := m.activeHomepageManager()
+	if homepage == nil {
+		return nil
+	}
+	return homepage.RemoveHomepageItem(ctx, hash)
+}
+
+// UpdateHomepageSnapshot refreshes stored homepage display fields without affecting usage counts.
+func (m *Manager) UpdateHomepageSnapshot(ctx context.Context, item HomepageItem) error {
+	homepage := m.activeHomepageManager()
+	if homepage == nil {
+		return nil
+	}
+	return homepage.UpdateHomepageSnapshot(ctx, item)
+}
+
+func (m *Manager) CleanupOldHomepageItems(ctx context.Context, keepCount int) error {
+	homepage := m.activeHomepageManager()
+	if homepage == nil {
+		return nil
+	}
+	return homepage.CleanupOldHomepageItems(ctx, keepCount)
+}
+
+// StartHomepageCleanup starts a background goroutine to periodically clean up old homepage records.
+func (m *Manager) StartHomepageCleanup(ctx context.Context) {
+	util.Go(ctx, "Homepage cleanup", func() {
 		ticker := time.NewTicker(24 * time.Hour) // Clean up once per day
 		defer ticker.Stop()
 
 		for {
 			select {
 			case <-ticker.C:
-				// Keep only the most recent 100 MRU items
-				if err := m.CleanupOldMRUItems(ctx, 100); err != nil {
-					util.GetLogger().Error(ctx, fmt.Sprintf("failed to cleanup old MRU items: %s", err.Error()))
+				// Keep only the most recent 100 homepage records
+				if err := m.CleanupOldHomepageItems(ctx, 100); err != nil {
+					util.GetLogger().Error(ctx, fmt.Sprintf("failed to cleanup old homepage items: %s", err.Error()))
 				}
 			case <-ctx.Done():
 				return

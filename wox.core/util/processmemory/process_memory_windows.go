@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sort"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -368,38 +369,30 @@ func classifyPrivateAllocation(handle, allocationBase, goHeapBlock uintptr, heap
 // component like WebView2 parents its renderer and GPU processes under its own browser process
 // rather than directly under Wox.
 func listDescendantProcesses(pid int) ([]DescendantProcess, error) {
+	processes, err := ListProcesses()
+	if err != nil {
+		return nil, err
+	}
+	return processDescendants(pid, processes), nil
+}
+
+// ListProcesses provides names and parents for Job Object members, including orphans.
+func ListProcesses() ([]DescendantProcess, error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to snapshot processes: %w", err)
 	}
 	defer windows.CloseHandle(snapshot)
 
-	children := map[uint32][]DescendantProcess{}
+	var processes []DescendantProcess
 	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
-		children[entry.ParentProcessID] = append(children[entry.ParentProcessID], DescendantProcess{
-			ProcessID:       int(entry.ProcessID),
-			ParentProcessID: int(entry.ParentProcessID),
-			Name:            windows.UTF16ToString(entry.ExeFile[:]),
-		})
+		processes = append(processes, DescendantProcess{int(entry.ProcessID), int(entry.ParentProcessID), windows.UTF16ToString(entry.ExeFile[:])})
 	}
-
-	var descendants []DescendantProcess
-	pending := []uint32{uint32(pid)}
-	for len(pending) > 0 {
-		parent := pending[0]
-		pending = pending[1:]
-		for _, child := range children[parent] {
-			// A recycled parent id can point back into the walked set, so never revisit an id.
-			if child.ProcessID == pid {
-				continue
-			}
-			descendants = append(descendants, child)
-			pending = append(pending, uint32(child.ProcessID))
-		}
-		delete(children, parent)
+	if err != windows.ERROR_NO_MORE_FILES {
+		return nil, err
 	}
-	return descendants, nil
+	return processes, nil
 }
 
 // getTaskManagerPrivateWorkingSetBytes uses the VM counter queried by Windows Task Manager.
@@ -416,4 +409,23 @@ func getTaskManagerPrivateWorkingSetBytes(handle uintptr) (uintptr, error) {
 		return 0, fmt.Errorf("NtQueryInformationProcess failed with status 0x%x", uint32(status))
 	}
 	return counters.privateWorkingSetSize, nil
+}
+
+// ProcessCPUTime converts the Win32 100-nanosecond user and kernel counters.
+func ProcessCPUTime(pid int) (time.Duration, error) {
+	if pid <= 0 {
+		return 0, fmt.Errorf("invalid pid: %d", pid)
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseHandle(h)
+	var c, e, k, u windows.Filetime
+	if err = windows.GetProcessTimes(h, &c, &e, &k, &u); err != nil {
+		return 0, err
+	}
+	ticks := uint64(k.HighDateTime)<<32 | uint64(k.LowDateTime)
+	ticks += uint64(u.HighDateTime)<<32 | uint64(u.LowDateTime)
+	return time.Duration(ticks) * 100, nil
 }

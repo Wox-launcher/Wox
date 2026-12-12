@@ -29,14 +29,18 @@ func TestWoxProgressIndicatorKeepsDeterminateAndIndeterminateStatesDistinct(t *t
 	}
 }
 
+// Sample the middle of each quadrant to avoid antialiasing at arc endpoints.
 func TestWoxProgressIndicatorGrowsClockwise(t *testing.T) {
-	image, err := woxsvg.Render(toolbarProgressSVG(25), 64, 64)
-	if err != nil {
-		t.Fatalf("render toolbar progress: %v", err)
-	}
-	rightAlpha := image.RGBAAt(56, 32).A
-	leftAlpha := image.RGBAAt(8, 32).A
-	if rightAlpha <= leftAlpha {
-		t.Fatalf("25%% progress alpha right=%d left=%d, want clockwise growth", rightAlpha, leftAlpha)
+	for _, progress := range []int{0, 25, 50, 75, 100} {
+		img, err := woxsvg.Render(toolbarProgressSVG(progress), 64, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, xy := range [][2]int{{49, 15}, {49, 49}, {15, 49}, {15, 15}} {
+			filled := img.RGBAAt(xy[0], xy[1]).A > 128
+			if filled != (i < progress/25) {
+				t.Fatalf("%d%% progress: quadrant %d filled=%v", progress, i, filled)
+			}
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,4 +214,135 @@ func pluginTestPackage(t *testing.T, name, content string) []byte {
 		t.Fatal(err)
 	}
 	return buffer.Bytes()
+}
+
+func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
+	const catalog = `[{"Id":"demo","Runtime":"WASM","Version":"1.0.0","MinWoxVersion":"2.5.2","Custom":true}]`
+	metadata := storePluginManifest{
+		Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2",
+		Permissions: &catalogPermissions{
+			Network:               []string{"radio.example"},
+			AllowCustomFilesystem: true,
+			URLSchemes:            []string{"obsidian"},
+		},
+	}
+	load := func(string) (storePluginManifest, error) { return metadata, nil }
+	updated, err := updatePluginStore([]byte(catalog), load, nil)
+	if err != nil ||
+		!strings.Contains(string(updated), `"radio.example"`) ||
+		!strings.Contains(string(updated), `"AllowCustomFilesystem":true`) ||
+		!strings.Contains(string(updated), `"obsidian"`) ||
+		!strings.Contains(string(updated), `"Custom":true`) {
+		t.Fatalf("permission update: %s %v", updated, err)
+	}
+	again, err := updatePluginStore(updated, load, nil)
+	if err != nil || !bytes.Equal(again, updated) {
+		t.Fatalf("repeated update: %s %v", again, err)
+	}
+}
+
+func TestUpdatePluginStoreSyncsRuntimeTransitions(t *testing.T) {
+	const catalog = `[{"Id":"demo","Runtime":"nodejs","Version":"1.0.0","MinWoxVersion":"2.0.0","DownloadUrl":"https://example.com/demo.wox","DateUpdated":"old"}]`
+	metadata := storePluginManifest{
+		Id: "demo", Runtime: "WASM", Version: "1.1.0", MinWoxVersion: "2.5.2",
+		Permissions: &catalogPermissions{Capabilities: []string{"audio"}},
+	}
+	release := func(string) (*pluginRelease, error) {
+		return &pluginRelease{DownloadURL: "pinned", PublishedAt: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)}, nil
+	}
+	load := func(string) (storePluginManifest, error) { return metadata, nil }
+	updated, err := updatePluginStore([]byte(catalog), load, release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plugins []storePluginManifest
+	if err := json.Unmarshal(updated, &plugins); err != nil {
+		t.Fatal(err)
+	}
+	if len(plugins) != 1 || plugins[0].Runtime != "WASM" || plugins[0].Permissions == nil || !slices.Equal(plugins[0].Permissions.Capabilities, []string{"audio"}) {
+		t.Fatalf("unexpected runtime transition result: %+v", plugins)
+	}
+}
+
+func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) {
+	const catalog = `[{"Id":"demo","Runtime":"WASM","Version":"1.0.0","MinWoxVersion":"2.5.2","I18n":{"en_US":{"plugin_name":"Demo"}},"Custom":true}]`
+	metadata := storePluginManifest{
+		Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2",
+		Widgets: []catalogWidget{
+			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc", SupportedOS: []string{"Macos", "windows"}},
+			{Id: "", Name: "Invalid"},
+		},
+		I18n: map[string]map[string]string{
+			"en_US": {"widget_clock": "Clock", "widget_clock_desc": "Show time", "unused": "Skip"},
+			"zh_CN": {"widget_clock": "时钟", "widget_clock_desc": "显示时间"},
+		},
+	}
+	load := func(string) (storePluginManifest, error) { return metadata, nil }
+	updated, err := updatePluginStore([]byte(catalog), load, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plugins []storePluginManifest
+	if err := json.Unmarshal(updated, &plugins); err != nil {
+		t.Fatal(err)
+	}
+	if len(plugins[0].Widgets) != 1 || plugins[0].Widgets[0].Id != "clock" || !slices.Equal(plugins[0].Widgets[0].SupportedOS, []string{"Darwin", "Windows"}) {
+		t.Fatalf("unexpected widgets: %+v", plugins[0].Widgets)
+	}
+	if plugins[0].I18n["en_US"]["plugin_name"] != "Demo" || plugins[0].I18n["en_US"]["widget_clock"] != "Clock" || plugins[0].I18n["zh_CN"]["widget_clock"] != "时钟" {
+		t.Fatalf("widget i18n was not merged cleanly: %+v", plugins[0].I18n)
+	}
+	if _, leaked := plugins[0].I18n["en_US"]["unused"]; leaked {
+		t.Fatalf("unrelated i18n key leaked into store entry: %+v", plugins[0].I18n)
+	}
+	if !strings.Contains(string(updated), `"Custom":true`) {
+		t.Fatalf("unrelated field was lost: %s", updated)
+	}
+	again, err := updatePluginStore(updated, load, nil)
+	if err != nil || !bytes.Equal(again, updated) {
+		t.Fatalf("repeated widget sync must be idempotent: %s %v", again, err)
+	}
+
+	// Removing widgets deletes the field cleanly at the same version.
+	noWidgets := storePluginManifest{Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2"}
+	removed, err := updatePluginStore(updated, func(string) (storePluginManifest, error) { return noWidgets, nil }, nil)
+	if err != nil || strings.Contains(string(removed), `"Widgets"`) {
+		t.Fatalf("removed widgets should delete field: %s %v", removed, err)
+	}
+}
+
+func TestGetLatestPluginMetadataExtractsPackageWidgetsAndLangFiles(t *testing.T) {
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	writeEntry := func(name, content string) {
+		file, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeEntry("plugin.json", `{"Id":"demo","Version":"1.0.0","MinWoxVersion":"2.5.2","Widgets":[{"Id":"now","Name":"i18n:widget.title","Description":"i18n:widget.desc","SupportedOS":["Macos"]}]}`)
+	writeEntry("lang/en_US.json", `{"widget":{"title":"Now Playing","desc":"Current track"}}`)
+	writeEntry("lang/zh_CN.json", `{"widget":{"title":"正在播放","desc":"当前曲目"}}`)
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(buffer.Bytes())
+	}))
+	defer server.Close()
+
+	metadata, err := getLatestPluginMetadata(server.URL + "/demo.wox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metadata.Widgets) != 1 || metadata.Widgets[0].Id != "now" || !slices.Equal(metadata.Widgets[0].SupportedOS, []string{"Darwin"}) {
+		t.Fatalf("unexpected widgets: %+v", metadata.Widgets)
+	}
+	if metadata.I18n["en_US"]["widget.title"] != "Now Playing" || metadata.I18n["zh_CN"]["widget.desc"] != "当前曲目" {
+		t.Fatalf("lang files were not merged into metadata.I18n: %+v", metadata.I18n)
+	}
 }

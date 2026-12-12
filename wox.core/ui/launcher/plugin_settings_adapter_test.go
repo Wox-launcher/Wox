@@ -5,6 +5,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	woxplugin "wox/plugin"
+	"wox/ui/contract"
+	launcherview "wox/ui/launcher/view"
+	woxui "wox/ui/runtime"
+	woxwidget "wox/ui/widget"
 )
 
 func TestPluginListEntriesGroupInstalledAndStoreCatalogs(t *testing.T) {
@@ -108,7 +113,6 @@ func TestPluginListEntriesOmitScriptBadge(t *testing.T) {
 			translations: map[string]string{
 				"ui_setting_plugin_script_tag": "Script",
 				"ui_setting_plugin_system_tag": "System",
-				"ui_plugin_dev_tag":            "Dev",
 			},
 		},
 	})
@@ -116,7 +120,6 @@ func TestPluginListEntriesOmitScriptBadge(t *testing.T) {
 		entries := app.pluginSettings.pluginListEntries(settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: store}}, []filteredPlugin{
 			{plugin: pluginSettingsPlugin{ID: "script", Runtime: "Script"}},
 			{plugin: pluginSettingsPlugin{ID: "system", IsSystem: true}},
-			{plugin: pluginSettingsPlugin{ID: "dev", Runtime: "Script", IsDev: true}},
 		}, 1)
 		badges := map[string]string{}
 		for _, entry := range entries {
@@ -124,8 +127,73 @@ func TestPluginListEntriesOmitScriptBadge(t *testing.T) {
 				badges[entry.ID] = entry.Item.Badge
 			}
 		}
-		assert.Equal(t, map[string]string{"script": "", "system": "System", "dev": "Dev"}, badges)
+		assert.Equal(t, map[string]string{"script": "", "system": "System"}, badges)
 	}
+}
+
+func TestInstalledPluginDetailsOmitProcessTelemetryAndKeepProcessControlsSeparate(t *testing.T) {
+	app := bindTestApp(&App{
+		language: languageCatalog{
+			translations: map[string]string{
+				"ui_plugin_uninstall": "Uninstall",
+				"ui_plugin_disable":   "Disable",
+			},
+		},
+	})
+	plugin := pluginSettingsPlugin{
+		ID:          "ai-quota",
+		Name:        "AI Quota",
+		Description: "Check quotas",
+		IsInstalled: true,
+		Process: &woxplugin.ProcessSnapshot{
+			State:       woxplugin.ProcessBackground,
+			PID:         90398,
+			MemoryBytes: 29 << 20,
+			PeakBytes:   33 << 20,
+			CPUPercent:  0.1,
+		},
+	}
+	entries := app.pluginSettings.pluginListEntries(settingsSnapshot{}, []filteredPlugin{{plugin: plugin}}, 1)
+	if len(entries) != 2 || entries[1].Item.Badge != "" {
+		t.Fatalf("installed list badge = %q, want empty", entries[1].Item.Badge)
+	}
+	for _, action := range app.pluginSettings.pluginManagementActions(settingsSnapshot{}, plugin) {
+		if action.ID == "plugin-process-stop" || action.ID == "plugin-process-restart" {
+			t.Fatalf("unexpected process control in detail header: %s", action.ID)
+		}
+	}
+	meta := app.pluginSettings.pluginMetadataProps(plugin, "description")
+	if meta.Description != "Check quotas" {
+		t.Fatalf("description = %q, want plain metadata description", meta.Description)
+	}
+	onDemandDefs := pluginSettingsFormDefinitions(plugin)
+	var keys []string
+	for _, d := range onDemandDefs {
+		keys = append(keys, d.Value.Key)
+	}
+	assert.Equal(t, []string{"TriggerKeywords", "wox.lifecycle.background"}, keys)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident", onDemandDefs[1].Value.Label)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident_tooltip", onDemandDefs[1].Value.Tooltip)
+
+	scheduled := plugin
+	scheduled.Process = &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleScheduled, Reason: "Refresh feeds"}
+	scheduledDefs := pluginSettingsFormDefinitions(scheduled)
+	keys = nil
+	for _, d := range scheduledDefs {
+		keys = append(keys, d.Value.Key)
+	}
+	assert.Equal(t, []string{"TriggerKeywords", "wox.lifecycle.scheduled", "wox.lifecycle.background"}, keys)
+	assert.Equal(t, "i18n:ui_plugin_process_allow_scheduled", scheduledDefs[1].Value.Label)
+	assert.Equal(t, "Refresh feeds", scheduledDefs[1].Value.Tooltip)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident", scheduledDefs[2].Value.Label)
+
+	bg := plugin
+	bg.Process = &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleBackground, Reason: "Listen for clipboard"}
+	bgDefs := pluginSettingsFormDefinitions(bg)
+	assert.Len(t, bgDefs, 2)
+	assert.Equal(t, "wox.lifecycle.background", bgDefs[1].Value.Key)
+	assert.Equal(t, "i18n:ui_plugin_process_allow_background", bgDefs[1].Value.Label)
+	assert.Equal(t, "Listen for clipboard", bgDefs[1].Value.Tooltip)
 }
 
 func TestPluginRuntimeLabelOmitsNativeGoHost(t *testing.T) {
@@ -164,4 +232,201 @@ func TestPluginPrivacyAccessesIncludesFolderOnlyDialogState(t *testing.T) {
 		"requireActiveWindowIsOpenSaveDialog",
 		"requireActiveWindowIsOpenSaveDialogSelectFolder",
 	}, pluginPrivacyAccesses(features))
+}
+
+// A global trigger that cannot run because background running is off must say so beside the table.
+func TestPluginGlobalTriggerInactiveNotice(t *testing.T) {
+	build := func(process *woxplugin.ProcessSnapshot, values map[string]string) *launcherview.PluginFormProps {
+		controller := newPluginSettingsController(CommonDeps{})
+		p := pluginSettingsPlugin{
+			ID: "projects", Name: "Projects", IsInstalled: true, TriggerKeywords: []string{"proj", "*"},
+			Setting: pluginSettingsData{TriggerKeywords: []string{"proj", "*"}}, Process: process,
+		}
+		controller.SetPlugins([]pluginSettingsPlugin{p})
+		controller.SetSelected(0)
+		formValues := map[string]string{"TriggerKeywords": encodePluginTriggerKeywordRows([]string{"proj", "*"})}
+		for key, value := range values {
+			formValues[key] = value
+		}
+		controller.SetForm(&pluginSettingsFormState{formFieldsState: newFormFieldsState(pluginSettingsFormDefinitions(p), formValues, true)})
+		a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+		t.Cleanup(a.cancel)
+		a.uiCall = func(callback func()) error { callback(); return nil }
+		a.pluginSettings = controller
+		a.bindPluginSettings()
+		a.language.translations = map[string]string{
+			"ui_plugin_trigger_keyword_global":                        "Global trigger",
+			"ui_plugin_trigger_keyword_global_inactive_keep_resident": "Needs keep running",
+			"ui_plugin_trigger_keyword_global_inactive_background":    "Needs background",
+		}
+		props := controller.pluginDetailProps(settingsSnapshot{plugins: controller.Snapshot()}, 800, 600, 1)
+		assert.NotNil(t, props.Editor)
+		assert.NotNil(t, props.Editor.Keywords)
+		return props.Editor.Keywords
+	}
+	hasNotice := func(form *launcherview.PluginFormProps) bool {
+		for _, row := range form.Rows {
+			if keyed, ok := row.(woxwidget.Keyed); ok && keyed.Key == "plugin-global-trigger-inactive-notice" {
+				return true
+			}
+		}
+		return false
+	}
+
+	assert.True(t, hasNotice(build(&woxplugin.ProcessSnapshot{}, nil)))
+	assert.True(t, hasNotice(build(&woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleBackground}, nil)))
+	assert.False(t, hasNotice(build(&woxplugin.ProcessSnapshot{}, map[string]string{"wox.lifecycle.background": "true"})))
+	assert.False(t, hasNotice(build(nil, nil)))
+}
+
+func TestPluginGlobalTriggerInactiveReasonText(t *testing.T) {
+	lang := &languageCatalog{translations: map[string]string{
+		"ui_plugin_trigger_keyword_global_inactive_keep_resident": "keep",
+		"ui_plugin_trigger_keyword_global_inactive_background":    "bg",
+	}}
+	assert.Equal(t, "keep", pluginGlobalTriggerInactiveReason(lang, pluginSettingsPlugin{Process: &woxplugin.ProcessSnapshot{}}, nil))
+	assert.Equal(t, "bg", pluginGlobalTriggerInactiveReason(lang, pluginSettingsPlugin{Process: &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleBackground}}, nil))
+	assert.Empty(t, pluginGlobalTriggerInactiveReason(lang, pluginSettingsPlugin{Process: &woxplugin.ProcessSnapshot{Policy: woxplugin.ProcessPolicy{Background: true}}}, nil))
+	assert.Empty(t, pluginGlobalTriggerInactiveReason(lang, pluginSettingsPlugin{}, nil))
+}
+
+func TestPluginKeepResidentTooltipMentionsGlobalTrigger(t *testing.T) {
+	p := pluginSettingsPlugin{ID: "a", Process: &woxplugin.ProcessSnapshot{}, TriggerKeywords: []string{"a", "*"}}
+	defs := pluginSettingsFormDefinitions(p)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident_global_tooltip", defs[len(defs)-1].Value.Tooltip)
+
+	p.TriggerKeywords = []string{"a"}
+	defs = pluginSettingsFormDefinitions(p)
+	assert.Equal(t, "i18n:ui_plugin_process_keep_resident_tooltip", defs[len(defs)-1].Value.Tooltip)
+}
+
+func TestPluginProcessSettingsShowsScheduleIntervalTag(t *testing.T) {
+	controller := newPluginSettingsController(CommonDeps{})
+	p := pluginSettingsPlugin{
+		ID:          "crypto",
+		Name:        "Crypto Portfolio",
+		IsInstalled: true,
+		Process: &woxplugin.ProcessSnapshot{
+			Mode:            woxplugin.LifecycleScheduled,
+			Reason:          "Sync balances",
+			IntervalSeconds: 60,
+		},
+	}
+	controller.SetPlugins([]pluginSettingsPlugin{p})
+	controller.SetSelected(0)
+	controller.SetForm(&pluginSettingsFormState{
+		formFieldsState: newFormFieldsState(pluginSettingsFormDefinitions(p), map[string]string{}, true),
+		pluginID:        p.ID,
+	})
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	t.Cleanup(a.cancel)
+	a.uiCall = func(callback func()) error { callback(); return nil }
+	a.pluginSettings = controller
+	a.bindPluginSettings()
+	a.language.translations = map[string]string{
+		"ui_plugin_tab_process":                    "Process",
+		"ui_plugin_process_group_requested":        "Requested by plugin",
+		"ui_plugin_process_group_user":             "User preference",
+		"ui_plugin_process_allow_scheduled":        "Allow scheduled runs",
+		"ui_plugin_process_schedule_every_minutes": "Every %d min",
+	}
+	props := controller.pluginDetailProps(settingsSnapshot{plugins: controller.Snapshot()}, 800, 600, 1)
+	assert.NotNil(t, props.Editor)
+	assert.NotNil(t, props.Editor.Process)
+
+	// Find the scheduled switch row and confirm its suffix tag displays "Every 1 min".
+	var foundTag string
+	for _, row := range props.Editor.Process.Rows {
+		keyed, ok := row.(woxwidget.Keyed)
+		if !ok {
+			continue
+		}
+		target, ok := keyed.Child.(woxwidget.Container)
+		if !ok {
+			continue
+		}
+		outerRow, ok := target.Child.(woxwidget.Container)
+		if !ok {
+			continue
+		}
+		flex, ok := outerRow.Child.(woxwidget.Flex)
+		if !ok || len(flex.Children) < 2 {
+			continue
+		}
+		exp, ok := flex.Children[1].(woxwidget.Expanded)
+		if !ok {
+			continue
+		}
+		col, ok := exp.Child.(woxwidget.Flex)
+		if !ok || len(col.Children) == 0 {
+			continue
+		}
+		switchRow, ok := col.Children[0].(woxwidget.Flex)
+		if !ok || len(switchRow.Children) != 2 {
+			continue
+		}
+		if tagContainer, ok := switchRow.Children[1].(woxwidget.Container); ok {
+			if tagText, ok := tagContainer.Child.(woxwidget.TextBlock); ok {
+				foundTag = tagText.Value
+				break
+			}
+		}
+	}
+	assert.Equal(t, "Every 1 min", foundTag)
+}
+
+func TestPluginSettingsExposesWidgetsFilterAndStorePreview(t *testing.T) {
+	app := bindTestApp(&App{
+		language: languageCatalog{
+			translations: map[string]string{
+				"ui_all":                       "All",
+				"ui_plugin_filter_widgets":     "Widgets",
+				"ui_plugin_filter_has_widgets": "Supported",
+				"ui_plugin_filter_no_widgets":  "Not Supported",
+				"ui_widget_title":              "Widgets",
+				"ui_plugin_widgets_tip":        "Add widgets from UI settings",
+				"ui_plugin_tool_name_column":   "Name",
+				"ui_plugin_tool_desc_column":   "Description",
+			},
+		},
+	})
+
+	for _, store := range []bool{false, true} {
+		fields := app.pluginSettings.pluginFilterFields(pluginFilterState{widgets: pluginFilterHasWidgets}, store)
+		last := fields[len(fields)-1]
+		assert.Equal(t, "widgets", last.ID)
+		assert.Equal(t, "Widgets", last.Label)
+		assert.Equal(t, "Supported", last.Value)
+	}
+	choices := app.pluginSettings.pluginFilterChoices("widgets")
+	assert.Equal(t, []settingChoice{
+		{value: pluginFilterAll, label: "All"},
+		{value: pluginFilterHasWidgets, label: "Supported"},
+		{value: pluginFilterNoWidgets, label: "Not Supported"},
+	}, choices)
+
+	withWidget := pluginSettingsPlugin{
+		ID:      "clock",
+		Name:    "Clock",
+		Runtime: "WASM",
+		Widgets: []contract.PluginContribution{{Name: "World Clock", Description: "Show time zones"}},
+	}
+	withoutWidget := pluginSettingsPlugin{ID: "plain", Name: "Plain", Runtime: "nodejs"}
+	entries := app.pluginSettings.pluginListEntries(settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: true}}, []filteredPlugin{
+		{index: 0, plugin: withWidget},
+		{index: 1, plugin: withoutWidget},
+	}, 1)
+	assert.Equal(t, true, entries[0].Item.ShowWidgetsIcon)
+	assert.Equal(t, false, entries[1].Item.ShowWidgetsIcon)
+
+	app.pluginSettings.imageForSurface = func(woxImage, int, woxui.Color) *woxui.Image { return &woxui.Image{Width: 16, Height: 16} }
+	detail := app.pluginSettings.pluginStoreDetailProps(settingsSnapshot{
+		plugins: pluginSettingsSnapshot{PluginsStore: true, PluginSelected: 0, Plugins: []pluginSettingsPlugin{withWidget}},
+	}, withWidget, 640, 1)
+	if detail.Widgets == nil || detail.Widgets.SectionLabel != "Widgets" || len(detail.Widgets.Rows) != 1 {
+		t.Fatalf("store detail widgets = %+v, want rendered Widgets section", detail.Widgets)
+	}
+	if detail.WidgetsIcon == nil || detail.OnWidgetsHover == nil {
+		t.Fatal("store detail must attach widget icon and tooltip hover handler when widgets exist")
+	}
 }

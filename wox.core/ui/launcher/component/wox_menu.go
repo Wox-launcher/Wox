@@ -1,6 +1,7 @@
 package component
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -11,9 +12,16 @@ import (
 // MenuItem supplies stable identity and a local action for a menu or selectable list.
 type MenuItem struct {
 	ID, Label, Icon    string
+	IconColor          *ui.Color
 	Disabled, Selected bool
 	OnSelect           func()
 }
+
+const (
+	menuItemInset = 8
+	menuIconSize  = 16
+	menuIconGap   = 8
+)
 
 // MenuListProps shares row appearance and navigation between inline lists and popups.
 type MenuListProps struct {
@@ -24,6 +32,16 @@ type MenuListProps struct {
 	Scrollable    bool
 	Autofocus     bool
 	Paint         *ControlPaint
+}
+
+// A mixed menu reserves one leading column, including on rows without an icon.
+func (p MenuListProps) iconColumnWidth() float32 {
+	for _, item := range p.Items {
+		if item.Icon != "" {
+			return p.Theme.Scaled(menuIconSize) + p.Theme.Scaled(menuIconGap)
+		}
+	}
+	return 0
 }
 
 // WoxMenuList keeps navigation within enabled rows and leaves value changes to activation.
@@ -129,6 +147,7 @@ func (s *menuListState) Build(ctx widget.StateContext, value any) widget.Widget 
 		}
 		width = min(width, available.Width)
 		rowHeight := p.Theme.Scaled(SettingsControlHeight)
+		inset, iconColumn := p.Theme.Scaled(menuItemInset), p.iconColumnWidth()
 		rows := make([]widget.Widget, 0, len(p.Items))
 		for _, item := range p.Items {
 			foreground := p.Theme.Text
@@ -141,11 +160,18 @@ func (s *menuListState) Build(ctx widget.StateContext, value any) widget.Widget 
 			foreground = p.Paint.foreground(foreground)
 			label := widget.TextBlock{Value: item.Label, MaxLines: 1, Style: ui.TextStyle{Size: p.Theme.Scaled(SettingsControlFontSize)}, Color: foreground, ShrinkWrap: true}
 			var content widget.Widget = label
+			left := inset
 			if item.Icon != "" {
-				content = widget.Flex{Axis: widget.Horizontal, Gap: p.Theme.Scaled(8), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{IconGlyph(item.Icon, p.Theme.Scaled(16), foreground), widget.Expanded{Child: label}}}
+				tint := foreground
+				if item.IconColor != nil && !item.Disabled {
+					tint = *item.IconColor
+				}
+				content = widget.Flex{Axis: widget.Horizontal, Gap: p.Theme.Scaled(menuIconGap), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{IconGlyph(item.Icon, p.Theme.Scaled(menuIconSize), tint), widget.Expanded{Child: label}}}
+			} else {
+				left += iconColumn
 			}
 			rows = append(rows, WoxListItem(ListItemProps{ID: item.ID, Label: item.Label, Width: width, Height: rowHeight, Selected: item.Selected, Disabled: item.Disabled,
-				Padding: widget.Insets{Left: p.Theme.Scaled(8), Right: p.Theme.Scaled(8)}, Theme: p.Theme, Child: widget.Align{Vertical: 0.5, Child: content}, OnTap: item.OnSelect, Paint: p.Paint.choicePaint(item.Selected),
+				Padding: widget.Insets{Left: left, Right: inset}, Theme: p.Theme, Child: widget.Align{Vertical: 0.5, Child: content}, OnTap: item.OnSelect, Paint: p.Paint.choicePaint(item.Selected),
 				OnKey: func(e ui.KeyEvent) bool {
 					next, handled := menuNavigation(p.Items, item.ID, e)
 					if next != "" {
@@ -178,8 +204,23 @@ type PopupMenuProps struct {
 // WoxPopupMenu supplies the floating surface, outside-click dismissal, and Escape handling.
 // Host restores the previous focus when this modal overlay is removed.
 func WoxPopupMenu(p PopupMenuProps) widget.Widget {
-	return widget.LayoutBuilder{Build: func(available ui.Size) widget.Widget {
+	width := p.Width
+	return widget.TextLayoutBuilder{Build: func(available ui.Size, measure widget.TextMeasurer) widget.Widget {
 		list := p.MenuListProps
+		// Popup props live for one opening or content update. Measure translated labels once,
+		// then let the anchored layout constrain the natural width at either window edge.
+		if width <= 0 && measure != nil {
+			chrome := 2*p.Theme.Scaled(menuItemInset) + p.iconColumnWidth()
+			width = p.Theme.Scaled(112)
+			style := ui.TextStyle{Size: p.Theme.Scaled(SettingsControlFontSize)}
+			for _, item := range p.Items {
+				metrics, err := measure.MeasureText(item.Label, style)
+				if err == nil {
+					width = max(width, chrome+float32(math.Ceil(float64(metrics.Size.Width))))
+				}
+			}
+		}
+		list.Width = width
 		list.Scrollable, list.Autofocus = true, true
 		if list.Height <= 0 {
 			list.Height = p.Theme.Scaled(320)

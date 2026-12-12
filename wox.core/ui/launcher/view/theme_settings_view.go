@@ -196,7 +196,7 @@ func themeList(props ThemeSettingsProps, width, height float32) woxwidget.Widget
 			color = props.Theme.Error
 		}
 		list = woxwidget.Container{Width: width, Height: viewportHeight, Padding: woxwidget.Insets{Top: 18}, Child: woxwidget.TextBlock{
-			Value: props.Message, Width: width, Height: min(float32(80), viewportHeight), MaxLines: 3, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, LineHeight: 18, Color: color,
+			Value: props.Message, Width: width, MaxLines: 3, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, MinLineHeight: props.Theme.Scaled(18), Color: color,
 		}}
 	} else if len(items) == 0 {
 		list = themeEmptyState(props, width, viewportHeight)
@@ -296,12 +296,11 @@ func themeListRow(props ThemeSettingsProps, item ThemeCatalogItem, width float32
 	swatch := themeListSwatch(props, item)
 	rowChildren := []woxwidget.Widget{
 		swatch,
-		woxwidget.Expanded{Child: woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
-			return woxwidget.Clip{Width: size.Width, Height: 44, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 3, Children: []woxwidget.Widget{
-				woxwidget.Text{Value: item.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(15)}, Color: titleColor},
-				woxwidget.Text{Value: status, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: subtitleColor},
-			}}}
-		}}},
+		// The clip follows the measured lines so enlarged metadata is not cut off at 44 units.
+		woxwidget.Expanded{Child: woxwidget.Clip{SizeToChild: true, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 3, Children: []woxwidget.Widget{
+			woxwidget.Text{Value: item.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(15)}, Color: titleColor},
+			woxwidget.Text{Value: status, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: subtitleColor},
+		}}}},
 	}
 	if item.ImageTheme && props.ImageLabel != "" {
 		rowChildren = append(rowChildren, woxcomponent.WoxTag(props.ImageLabel, props.Theme.TextSecondary, props.Theme))
@@ -407,7 +406,7 @@ func themeDetail(props ThemeSettingsProps, width, height float32) woxwidget.Widg
 		woxwidget.Container{Width: innerWidth, Height: 40, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			woxwidget.Expanded{Child: woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
 				return woxwidget.Clip{Width: size.Width, Height: 40, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-					woxwidget.Text{Value: theme.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(20)}, Color: props.Theme.InputText},
+					woxwidget.Flexible{Child: woxwidget.TextBlock{Value: theme.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(20)}, Color: props.Theme.InputText, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true}},
 					woxwidget.Text{Value: theme.Version, Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary},
 				}}}
 			}}},
@@ -427,13 +426,13 @@ func themeDetail(props ThemeSettingsProps, width, height float32) woxwidget.Widg
 	var details []woxwidget.Widget
 	if description != "" {
 		details = append(details, woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: 20, Right: 20, Bottom: 8}, Child: woxwidget.TextBlock{
-			Value: description, Width: innerWidth, LineHeight: 20,
+			Value: description, Width: innerWidth, MinLineHeight: props.Theme.Scaled(20),
 			Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary,
 		}})
 	}
 	if theme.ImageTheme && props.ImageMemoryLabel != "" {
 		details = append(details, woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: 20, Right: 20, Bottom: 8}, Child: woxwidget.TextBlock{
-			Value: props.ImageMemoryLabel, Width: innerWidth, LineHeight: 20,
+			Value: props.ImageMemoryLabel, Width: innerWidth, MinLineHeight: props.Theme.Scaled(20),
 			Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.Warning,
 		}})
 	}

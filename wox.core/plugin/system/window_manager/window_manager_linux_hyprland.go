@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/plugin"
@@ -128,7 +129,7 @@ func (p *WindowManagerPlugin) queryHyprlandWindows(ctx context.Context, query pl
 			}
 		}
 	} else {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Hyprland target workspace: %v", err))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("Hyprland target workspace: %s", diagnostic.ErrorKind(err)))
 	}
 	for _, command := range commands {
 		if isHyprlandSwapCommand(command.Op) && !hyprlandSwapAvailable(query.Env, command.Op) {
@@ -148,7 +149,7 @@ func (p *WindowManagerPlugin) queryHyprlandWindows(ctx context.Context, query pl
 func (p *WindowManagerPlugin) queryHyprlandFocusWindows(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	clients, err := readHyprlandClients(ctx)
 	if err != nil {
-		p.api.Log(ctx, plugin.LogLevelWarning, "list Hyprland windows: "+err.Error())
+		p.api.Log(ctx, plugin.LogLevelWarning, "list Hyprland windows: "+diagnostic.ErrorKind(err))
 		return plugin.QueryResponse{}
 	}
 	var results []plugin.QueryResult
@@ -173,7 +174,9 @@ func (p *WindowManagerPlugin) queryHyprlandFocusWindows(ctx context.Context, que
 		result.Title = title
 		result.SubTitle = client.Class
 		result.IdentityKey = "hyprland-window:" + client.Address
-		result.Actions[0].ContextData = map[string]string{windowManagerMRUTypeKey: "hyprland-window", "windowId": client.Address, "pid": strconv.Itoa(client.Pid)}
+		windowRestoreData := map[string]string{windowManagerRestoreTypeKey: "hyprland-window", "windowId": client.Address, "pid": strconv.Itoa(client.Pid)}
+		result.Restore = &plugin.QueryResultRestore{Data: windowRestoreData}
+		result.Actions[0].ContextData = windowRestoreData
 		results = append(results, result)
 	}
 	return plugin.NewQueryResponse(results)
@@ -297,9 +300,9 @@ func applyHyprlandWindowCommand(ctx context.Context, command windowManagerComman
 	return nil
 }
 
-// restoreHyprlandWindowMRU only restores a result while its original client still exists.
-func (p *WindowManagerPlugin) restoreHyprlandWindowMRU(ctx context.Context, data plugin.MRUData) (*plugin.QueryResult, error) {
-	pid, err := strconv.Atoi(data.ContextData["pid"])
+// restoreHyprlandWindow only restores a result while its original client still exists.
+func (p *WindowManagerPlugin) restoreHyprlandWindow(ctx context.Context, data map[string]string) (*plugin.QueryResult, error) {
+	pid, err := strconv.Atoi(data["pid"])
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +311,7 @@ func (p *WindowManagerPlugin) restoreHyprlandWindowMRU(ctx context.Context, data
 		return nil, err
 	}
 	for _, client := range clients {
-		if client.Address != data.ContextData["windowId"] || client.Pid != pid || !client.Mapped || client.Hidden {
+		if client.Address != data["windowId"] || client.Pid != pid || !client.Mapped || client.Hidden {
 			continue
 		}
 		title := strings.TrimSpace(client.Title)
@@ -322,7 +325,8 @@ func (p *WindowManagerPlugin) restoreHyprlandWindowMRU(ctx context.Context, data
 		command := windowManagerCommand{Command: hyprlandFocusCommand, TitleKey: "plugin_window_manager_command_focus_window", Op: "focus-window"}
 		result := p.commandResult(ctx, plugin.Query{Env: env}, command, 0)
 		result.Title, result.SubTitle, result.IdentityKey = title, client.Class, "hyprland-window:"+client.Address
-		result.Actions[0].ContextData = data.ContextData
+		result.Restore = &plugin.QueryResultRestore{Data: data}
+		result.Actions[0].ContextData = data
 		return &result, nil
 	}
 	return nil, fmt.Errorf("Hyprland window no longer exists")
@@ -396,7 +400,7 @@ func hyprlandWorkspaceIDs(ctx context.Context) []int {
 			hyprlandWorkspaceCache.running = false
 			hyprlandWorkspaceCache.Unlock()
 			if err != nil {
-				util.GetLogger().Debug(ctx, fmt.Sprintf("Hyprland workspace list: %v", err))
+				util.GetLogger().Debug(ctx, fmt.Sprintf("Hyprland workspace list: %s", diagnostic.ErrorKind(err)))
 			}
 		})
 	}

@@ -36,4 +36,24 @@ func TestWoxVersionCompatibilityInDevelopmentAndProduction(t *testing.T) {
 			}
 		})
 	}
+
+	util.ProdEnv = "true"
+	for _, tc := range []struct {
+		name    string
+		current string
+		minimum string
+		wantErr bool
+	}{
+		{name: "beta satisfies same base release min version", current: "2.5.2-beta.1", minimum: "2.5.2"},
+		{name: "beta satisfies older release min version", current: "2.5.2-beta.1", minimum: "2.5.1"},
+		{name: "beta rejects newer release min version", current: "2.5.2-beta.1", minimum: "2.5.3", wantErr: true},
+		{name: "beta rejects newer prerelease min version", current: "2.5.2-beta.1", minimum: "2.5.2-beta.2", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ensureWoxVersionSupportedForCurrent("test plugin", tc.minimum, tc.current)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr=%v", err, tc.wantErr)
+			}
+		})
+	}
 }

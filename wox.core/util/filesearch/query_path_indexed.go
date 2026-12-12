@@ -87,11 +87,16 @@ func searchIndexedColumnPaths(ctx context.Context, view column.View, query Searc
 						return
 					}
 				}
-				if row != column.NoRow {
+				if row == column.NoRow {
+					record = view.DeltaRecord(record.ID)
+				} else {
 					record = base.Record(row)
-					if change, exists := view.Delta[record.ID]; exists {
-						record = change.Record
+					if _, exists := view.Delta[record.ID]; exists {
+						record = view.DeltaRecord(record.ID)
 					}
+				}
+				if view.PruneStructuralDirectories && row != 0 && record.Flags&column.Structural != 0 {
+					return
 				}
 				directory.path, directory.key = path, key
 				directory.matches = directory.matches[:0]
@@ -140,7 +145,7 @@ func searchIndexedColumnPaths(ctx context.Context, view column.View, query Searc
 					}
 				}
 				for _, id := range view.Query.Children[record.ID] {
-					file(view.Delta[id].Record)
+					file(view.DeltaRecord(id))
 				}
 			}
 			for word := worker; word < words; word += workers {
@@ -201,7 +206,7 @@ func searchIndexedColumnPaths(ctx context.Context, view column.View, query Searc
 				}
 				if worker == 0 {
 					for _, change := range view.Delta {
-						if change.Deleted || change.Flags&column.Directory == 0 {
+						if change.Deleted || change.Flags&column.Directory == 0 || view.IsDeltaHidden(change.ID) {
 							continue
 						}
 						if row, exists := base.Row(change.ID); exists && base.Flags[row]&column.Directory != 0 {

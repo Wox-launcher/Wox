@@ -3,8 +3,26 @@ package cloudsync
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"wox/database"
 )
+
+// Core-owned plugin process preferences use distinct keys so each switch syncs independently.
+const (
+	PluginBackgroundSettingPrefix = "PluginBackgroundRunning."
+	PluginScheduledSettingPrefix  = "PluginScheduledRunning."
+)
+
+// PluginProcessSettingID returns the plugin ID carried by a process preference key.
+func PluginProcessSettingID(key string) string {
+	if id, ok := strings.CutPrefix(key, PluginBackgroundSettingPrefix); ok {
+		return id
+	}
+	if id, ok := strings.CutPrefix(key, PluginScheduledSettingPrefix); ok {
+		return id
+	}
+	return ""
+}
 
 const (
 	EntityWoxSetting      = "wox_setting"
@@ -21,9 +39,12 @@ const (
 	CloudSyncProgressOperationPull     = "pull"
 	CloudSyncProgressOperationRestore  = "restore"
 
-	CloudSyncHistoryStatusSucceeded        = "succeeded"
-	CloudSyncHistoryStatusPartialSucceeded = "partial_succeeded"
-	CloudSyncHistoryStatusFailed           = "failed"
+	CloudSyncHistoryStatusSucceeded             = "succeeded"
+	CloudSyncHistoryStatusPartialSucceeded      = "partial_succeeded"
+	CloudSyncHistoryStatusFailed                = "failed"
+	CloudSyncHistoryStatusSkippedUnsupportedOS  = "skipped_unsupported_os"
+	CloudSyncHistoryStatusSkippedHotkeyConflict = "skipped_hotkey_conflict"
+	CloudSyncHistoryStatusHotkeyUnavailable     = "hotkey_unavailable"
 )
 
 type CloudSyncProgress struct {
@@ -247,6 +268,11 @@ type CloudSyncApplier interface {
 // different record.
 type DeferredPluginSettingNotifier interface {
 	DeliverDeferredPluginSettingNotification(ctx context.Context, pluginID string, key string, value string)
+}
+
+// SyncedPluginProcessNotifier reconciles the plugin process after the sync mutation lock is released.
+type SyncedPluginProcessNotifier interface {
+	RefreshSyncedPluginProcess(ctx context.Context, pluginID string)
 }
 
 // CloudSyncSettingReloader lets the sync manager refresh UI-side cached settings

@@ -16,10 +16,10 @@ import (
 	"wox/network"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/trash"
 
 	"github.com/samber/lo"
-	"github.com/tidwall/pretty"
 )
 
 type storeManifest struct {
@@ -67,7 +67,7 @@ func (s *Store) GetStoreThemes(ctx context.Context) ([]common.StoreThemeManifest
 	for _, store := range s.getStoreManifests(ctx) {
 		themeManifest, manifestErr := s.GetStoreTheme(ctx, store)
 		if manifestErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to get theme manifest from %s store: %s", store.Name, manifestErr.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("theme manifest fetch failed: %s", diagnostic.ErrorKind(manifestErr)))
 			return nil, manifestErr
 		}
 
@@ -103,7 +103,7 @@ func (s *Store) RefreshThemeManifests(ctx context.Context) error {
 }
 
 func (s *Store) GetStoreTheme(ctx context.Context, store storeManifest) ([]common.StoreThemeManifest, error) {
-	util.GetLogger().Info(ctx, fmt.Sprintf("start to get theme manifest from %s(%s)", store.Name, store.Url))
+	util.GetLogger().Info(ctx, "fetching theme manifest")
 
 	response, getErr := util.HttpGet(ctx, store.Url)
 	if getErr != nil {
@@ -123,11 +123,11 @@ func parseStoreThemes(ctx context.Context, data []byte) ([]common.StoreThemeMani
 	for _, entry := range entries {
 		var manifest common.StoreThemeManifest
 		if err := json.Unmarshal(entry, &manifest); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("skip invalid store theme: %s", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("skip invalid store theme: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
 		if err := manifest.Validate(); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("skip invalid store theme: %s", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("skip invalid store theme: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
 		manifests = append(manifests, manifest)
@@ -162,18 +162,13 @@ func (s *Store) install(ctx context.Context, theme common.Theme, syncInstall boo
 	if err := theme.ValidateAssets(); err != nil {
 		return err
 	}
-	logger.Info(ctx, fmt.Sprintf("start to install theme %s(%s)", theme.ThemeId, theme.ThemeAuthor))
+	logger.Info(ctx, "installing theme")
 
 	themePath := path.Join(util.GetLocation().GetThemeDirectory(), fmt.Sprintf("%s.json", theme.ThemeId))
 	GetUIManager().IgnoreThemeWatch(themePath)
 	GetUIManager().IgnoreThemeWatch(filepath.Join(util.GetLocation().GetThemeDirectory(), theme.ThemeId, "theme.json"))
 	theme.IsInstalled = true
 	theme.IsSystem = false
-
-	themeJson, err := json.Marshal(theme)
-	if err != nil {
-		return err
-	}
 
 	var writeErr error
 	if len(theme.AssetFiles) > 0 {
@@ -185,11 +180,15 @@ func (s *Store) install(ctx context.Context, theme common.Theme, syncInstall boo
 			themePath = filepath.Join(util.GetLocation().GetThemeDirectory(), theme.ThemeId, "theme.json")
 		}
 	} else {
+		themeJson, err := json.MarshalIndent(theme, "", "  ")
+		if err != nil {
+			return err
+		}
 		packagePath := filepath.Join(util.GetLocation().GetThemeDirectory(), theme.ThemeId, "theme.json")
 		if util.IsFileExists(packagePath) {
 			themePath = packagePath
 		}
-		writeErr = os.WriteFile(themePath, pretty.Pretty(themeJson), os.ModePerm)
+		writeErr = os.WriteFile(themePath, append(themeJson, '\n'), os.ModePerm)
 	}
 	if writeErr != nil {
 		return writeErr
@@ -221,7 +220,7 @@ func (s *Store) UninstallLocal(ctx context.Context, theme common.Theme) error {
 // uninstall shares user and cloud removal paths while controlling whether the
 // removal is synced.
 func (s *Store) uninstall(ctx context.Context, theme common.Theme, syncInstall bool) error {
-	logger.Info(ctx, fmt.Sprintf("uninstalling theme: %s", theme.ThemeName))
+	logger.Info(ctx, "uninstalling theme")
 
 	if GetUIManager().IsSystemTheme(theme.ThemeId) {
 		return errors.New(i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_uninstall_system_forbidden"))
@@ -318,13 +317,13 @@ func (s *Store) logInstalledThemeUpsert(ctx context.Context, theme common.Theme)
 		return
 	}
 	if err := cloudsync.LogInstalledThemeUpsert(ctx, cloudsync.InstalledThemeValue{ID: theme.ThemeId}); err != nil {
-		logger.Warn(ctx, fmt.Sprintf("failed to log installed theme sync value for %s: %s", theme.ThemeId, err.Error()))
+		logger.Warn(ctx, fmt.Sprintf("failed to log installed theme sync value: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
 // logInstalledThemeDelete records successful user-triggered theme removals.
 func (s *Store) logInstalledThemeDelete(ctx context.Context, themeID string) {
 	if err := cloudsync.LogInstalledThemeDelete(ctx, themeID); err != nil {
-		logger.Warn(ctx, fmt.Sprintf("failed to log installed theme delete for %s: %s", themeID, err.Error()))
+		logger.Warn(ctx, fmt.Sprintf("failed to log installed theme delete: %s", diagnostic.ErrorKind(err)))
 	}
 }

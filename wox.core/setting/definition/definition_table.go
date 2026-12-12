@@ -41,6 +41,7 @@ const (
 	PluginSettingQueryVariableKindQueryHotkey = "queryHotkey"
 	PluginSettingQueryVariableKindAICommand   = "aiCommand"
 	PluginSettingQueryVariableKindDictation   = "dictation"
+	PluginSettingQueryVariableKindShell       = "shell"
 	PluginSettingQueryVariableKindWebSearch   = "webSearch"
 )
 

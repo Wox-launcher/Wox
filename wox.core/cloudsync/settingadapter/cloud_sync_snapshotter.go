@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"wox/cloudsync"
 	"wox/database"
 	"wox/plugin"
@@ -70,10 +71,13 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 	oplogs := make([]database.Oplog, 0, len(woxSettings)+len(pluginSettings))
 
 	for _, item := range woxSettings {
-		if !isCurrentPlatformSettingKey(item.Key) {
+		if strings.HasPrefix(item.Key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(item.Key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(item.Key, setting.PluginRuntimeTriggerKeywordsPrefix) || !isCurrentPlatformSettingKey(item.Key) || cloudsync.SharedHotkeyBase(item.Key) != "" {
 			continue
 		}
 		if syncable, ok := syncableWoxSettings[item.Key]; ok && !syncable {
+			continue
+		}
+		if _, blocked := disabledPlugins[cloudsync.PluginProcessSettingID(item.Key)]; blocked {
 			continue
 		}
 		oplogs = append(oplogs, database.Oplog{
@@ -85,6 +89,14 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 			Timestamp:  timestamp,
 		})
 	}
+	settings := setting.GetSettingManager().GetWoxSetting(ctx)
+	if settings != nil && settings.CloudSyncCrossPlatformHotkeys.Get() {
+		hotkeys, err := settings.SharedHotkeyOplogs(timestamp)
+		if err != nil {
+			return nil, err
+		}
+		oplogs = append(oplogs, hotkeys...)
+	}
 
 	for _, item := range pluginSettings {
 		if !isCurrentPlatformSettingKey(item.Key) {
@@ -93,7 +105,7 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 		if item.IsLocal {
 			continue
 		}
-		if _, blocked := disabledPlugins[item.PluginID]; blocked {
+		if _, blocked := disabledPlugins[strings.ToLower(item.PluginID)]; blocked {
 			continue
 		}
 		oplogs = append(oplogs, database.Oplog{
@@ -135,16 +147,16 @@ func createSnapshotOplogs(oplogs []database.Oplog) error {
 // appendInstalledPluginOplogs snapshots store-installed plugins that can be reproduced on another device.
 func appendInstalledPluginOplogs(ctx context.Context, disabledPlugins map[string]struct{}, timestamp int64, oplogs *[]database.Oplog) error {
 	for _, instance := range plugin.GetPluginManager().GetPluginInstances() {
-		if instance.IsSystemPlugin || instance.IsDevPlugin {
+		if instance.IsSystemPlugin {
 			continue
 		}
-		if _, blocked := disabledPlugins[instance.Metadata.Id]; blocked {
+		if _, blocked := disabledPlugins[strings.ToLower(instance.Metadata.Id)]; blocked {
 			continue
 		}
 
 		manifest, ok := resolveStorePluginManifest(ctx, instance.Metadata.Id)
 		if !ok {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("skip plugin install snapshot for %s: store manifest not found", instance.Metadata.Id))
+			util.GetLogger().Warn(ctx, "skipped plugin snapshot: manifest missing")
 			continue
 		}
 
@@ -297,7 +309,7 @@ func currentCloudSyncDisabledPlugins(ctx context.Context) map[string]struct{} {
 		if pluginId == "" {
 			continue
 		}
-		disabled[pluginId] = struct{}{}
+		disabled[strings.ToLower(pluginId)] = struct{}{}
 	}
 
 	return disabled

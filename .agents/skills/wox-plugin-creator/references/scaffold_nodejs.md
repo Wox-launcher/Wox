@@ -12,8 +12,13 @@ Before editing a new project, run `make init` in the project root when initializ
 
 Then follow the template README, update `plugin.json` fields (ID, Name, Description, TriggerKeywords), and implement your plugin logic.
 
-Build and publish:
+For an Action Panel integration, publish typed payloads in `query` or register a consumer in `init`. [SDK example](sdk_nodejs.md#cross-plugin-result-actions)
+
+Build, install locally, and publish:
 
 ```bash
-make publish
+make package
+python3 scripts/install_wox_plugin.py ./my-plugin.wox
+# Or package a staged dist/ directory and install in one step (cross-platform):
+python3 scripts/install_wox_plugin.py --dir ./dist --output ./my-plugin.wox
 ```

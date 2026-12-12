@@ -6,7 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"wox/util/filesearch/column"
 	"wox/util/filesearchservice"
@@ -345,5 +350,564 @@ func TestNTFSDirectoryRenameAndDeleteNotifyBothScopes(t *testing.T) {
 				t.Fatalf("notifications=%+v", received)
 			}
 		}
+	}
+}
+
+func TestNTFSPersistentSubscribeCommitsEachCheckpoint(t *testing.T) {
+	store, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	builder := column.NewBuilder(`C:\`, 5)
+	if err := builder.Add(column.Record{ID: 10, ParentID: 5, Name: "initial.txt", Version: 90}); err != nil {
+		t.Fatal(err)
+	}
+	base, err := builder.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, _ := json.Marshal(protocol.Boundary{Volume: `C:\`, RootID: 5, JournalID: 10, NextUSN: 100})
+	if err := store.Publish(base, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	var changed, checkpoints int
+	var cursors []int64
+	longSuffix := "-" + strings.Repeat("x", 900)
+	emitLongBatch := func(emit filesearchservice.FactSink, startID uint64, startUSN int64, count int) error {
+		var batch []byte
+		for i := range count {
+			var err error
+			batch, err = protocol.AppendEntry(batch, protocol.Entry{
+				ID:       startID + uint64(i),
+				ParentID: 5,
+				Name:     fmt.Sprintf("f-%d%s.txt", i, longSuffix),
+				USN:      startUSN + int64(i),
+			})
+			if err != nil {
+				return err
+			}
+			if len(batch) >= protocol.TargetBatchSize {
+				if err := emit(protocol.Records, batch); err != nil {
+					return err
+				}
+				batch = batch[:0]
+			}
+		}
+		if len(batch) != 0 {
+			return emit(protocol.Records, batch)
+		}
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	source := ntfsSource{
+		root:    `C:\`,
+		store:   store,
+		changed: func() { changed++ },
+		onCheckpoint: func() {
+			checkpoints++
+			_ = store.Read(func(view column.View) error {
+				var b protocol.Boundary
+				if err := json.Unmarshal([]byte(view.Cursor), &b); err != nil {
+					return err
+				}
+				cursors = append(cursors, b.NextUSN)
+				return nil
+			})
+			if checkpoints == 3 {
+				cancel()
+			}
+		},
+		stream: func(ctx context.Context, kind protocol.Kind, boundary protocol.Boundary, emit filesearchservice.FactSink) error {
+			if kind != protocol.Subscribe {
+				return fmt.Errorf("unexpected stream kind %v", kind)
+			}
+			// Cycle 1 (>2.2 MiB): real records -> durable cursor 110.
+			if err := emitLongBatch(emit, 100, 101, 2400); err != nil {
+				return err
+			}
+			if err := emitFactTestBoundary(emit, protocol.Checkpoint, 110); err != nil {
+				return err
+			}
+			// Cycle 2: no-op metadata event on initial.txt -> durable cursor stays 110.
+			noop, _ := protocol.AppendEntry(nil, protocol.Entry{ID: 10, ParentID: 5, Name: "initial.txt", USN: 111})
+			if err := emit(protocol.Records, noop); err != nil {
+				return err
+			}
+			if err := emitFactTestBoundary(emit, protocol.Checkpoint, 120); err != nil {
+				return err
+			}
+			// Cycle 3 (>2.2 MiB, cumulative >4.4 MiB across stream): per-checkpoint byte counter must reset -> cursor 130.
+			if err := emitLongBatch(emit, 3000, 121, 2400); err != nil {
+				return err
+			}
+			if err := emitFactTestBoundary(emit, protocol.Checkpoint, 130); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+
+	if err := source.replay(ctx, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("replay=%v, want context.Canceled", err)
+	}
+	if changed != 2 || checkpoints != 3 {
+		t.Fatalf("changed=%d checkpoints=%d, want 2/3", changed, checkpoints)
+	}
+	if len(cursors) != 3 || cursors[0] != 110 || cursors[1] != 110 || cursors[2] != 130 {
+		t.Fatalf("durable cursors=%v, want [110 110 130]", cursors)
+	}
+	if source.readCursor.NextUSN != 130 {
+		t.Fatalf("volatile readCursor=%d, want 130", source.readCursor.NextUSN)
+	}
+}
+
+func TestNTFSDeferredCompactionWaitsForCooldownAndQuietWindow(t *testing.T) {
+	store, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	builder := column.NewBuilder(`C:\`, 5)
+	if err := builder.Add(column.Record{ID: 10, ParentID: 5, Name: "seed.txt", Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	base, err := builder.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, _ := json.Marshal(protocol.Boundary{Volume: `C:\`, RootID: 5, JournalID: 10, NextUSN: 100})
+	if err := store.Publish(base, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-fill 10,000 changes so NeedsCompaction() is true without exceeding
+	// NeedsUrgentCompaction().
+	preload := make([]column.Change, 10000)
+	for i := range preload {
+		preload[i] = column.Change{Record: column.Record{ID: uint64(1000 + i), ParentID: 5, Name: fmt.Sprintf("pre-%d.txt", i), Version: 2}}
+	}
+	if err := store.Apply(preload, string(cursor)); err != nil {
+		t.Fatal(err)
+	}
+	if !store.NeedsCompaction() || store.NeedsUrgentCompaction() {
+		t.Fatalf("unexpected compaction state: needs=%t urgent=%t", store.NeedsCompaction(), store.NeedsUrgentCompaction())
+	}
+
+	var mu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+
+	source := ntfsSource{
+		root:                  `C:\`,
+		store:                 store,
+		compactionMinInterval: 60 * time.Millisecond,
+		compactionQuietWindow: 25 * time.Millisecond,
+		now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+	}
+	source.markCompacted()
+
+	// Within cooldown, compaction must defer even when NeedsCompaction() is true.
+	if source.shouldCompactNow() {
+		t.Fatal("compaction triggered inside cooldown")
+	}
+
+	var checkpoints atomic.Int32
+	burstSent := make(chan struct{})
+	source.stream = func(ctx context.Context, kind protocol.Kind, boundary protocol.Boundary, emit filesearchservice.FactSink) error {
+		if kind != protocol.Subscribe {
+			return fmt.Errorf("unexpected kind %v", kind)
+		}
+		batch, _ := protocol.AppendEntry(nil, protocol.Entry{ID: 500000, ParentID: 5, Name: "burst.txt", USN: 101})
+		if err := emit(protocol.Records, batch); err != nil {
+			return err
+		}
+		if err := emitFactTestBoundary(emit, protocol.Checkpoint, 110); err != nil {
+			return err
+		}
+		checkpoints.Add(1)
+		// Advance fake clock past cooldown and quiet window so the live timer can
+		// trigger cleanly without sleeping for minutes.
+		advance(80 * time.Millisecond)
+		close(burstSent)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- source.replay(ctx, true)
+	}()
+
+	<-burstSent
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("replay failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("replay did not wake up for deferred compaction")
+	}
+	if checkpoints.Load() != 1 {
+		t.Fatalf("checkpoints=%d, want 1", checkpoints.Load())
+	}
+	if !source.shouldCompactNow() {
+		t.Fatal("expected shouldCompactNow() == true after cooldown and quiet window elapsed")
+	}
+
+	// Verify urgent compaction bypasses cooldown and quiet window immediately.
+	// Apply in 10k chunks so each batch fits inside a single journal frame
+	// instead of triggering Store.Apply's single-batch auto-publication path.
+	source.store.Close()
+	store2, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store2.Close()
+	base2, err := column.NewBuilder(`C:\`, 5).Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store2.Publish(base2, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+	for offset := 0; offset < 50000; offset += 10000 {
+		chunk := make([]column.Change, 10000)
+		for i := range chunk {
+			chunk[i] = column.Change{Record: column.Record{ID: uint64(100 + offset + i), ParentID: 5, Name: "u.txt"}}
+		}
+		if err := store2.Apply(chunk, string(cursor)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	urgentSource := ntfsSource{
+		root:                  `C:\`,
+		store:                 store2,
+		compactionMinInterval: time.Hour,
+		compactionQuietWindow: time.Hour,
+		lastCompacted:         time.Now(),
+		lastWriteAt:           time.Now(),
+	}
+	if !urgentSource.shouldCompactNow() {
+		t.Fatal("urgent compaction ceiling did not bypass cooldown/quiet window")
+	}
+}
+
+func TestNTFSStartupCompactionDelay(t *testing.T) {
+	store, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	builder := column.NewBuilder(`C:\`, 5)
+	if err := builder.Add(column.Record{ID: 10, ParentID: 5, Name: "seed.txt", Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	base, err := builder.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, _ := json.Marshal(protocol.Boundary{Volume: `C:\`, RootID: 5, JournalID: 10, NextUSN: 100})
+	if err := store.Publish(base, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	preload := make([]column.Change, 10000)
+	for i := range preload {
+		preload[i] = column.Change{Record: column.Record{ID: uint64(1000 + i), ParentID: 5, Name: fmt.Sprintf("pre-%d.txt", i), Version: 2}}
+	}
+	if err := store.Apply(preload, string(cursor)); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+
+	source := ntfsSource{
+		root:                   `C:\`,
+		store:                  store,
+		startedAt:              now,
+		compactionMinInterval:  10 * time.Millisecond,
+		compactionQuietWindow:  10 * time.Millisecond,
+		compactionStartupDelay: 60 * time.Millisecond,
+		now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+	}
+
+	if source.shouldCompactNow() {
+		t.Fatal("compaction triggered immediately after startup")
+	}
+
+	ready := make(chan struct{})
+	source.stream = func(ctx context.Context, kind protocol.Kind, boundary protocol.Boundary, emit filesearchservice.FactSink) error {
+		if err := emitFactTestBoundary(emit, protocol.Checkpoint, 100); err != nil {
+			return err
+		}
+		advance(80 * time.Millisecond)
+		close(ready)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- source.replay(ctx, true)
+	}()
+
+	<-ready
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("replay failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("replay did not wake up after startup delay elapsed")
+	}
+	if !source.shouldCompactNow() {
+		t.Fatal("expected shouldCompactNow() == true after startup delay elapsed")
+	}
+
+	// Verify urgent compaction bypasses startup delay as well.
+	store2, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store2.Close()
+	base2, err := column.NewBuilder(`C:\`, 5).Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store2.Publish(base2, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+	for offset := 0; offset < 50000; offset += 10000 {
+		chunk := make([]column.Change, 10000)
+		for i := range chunk {
+			chunk[i] = column.Change{Record: column.Record{ID: uint64(100 + offset + i), ParentID: 5, Name: "u.txt"}}
+		}
+		if err := store2.Apply(chunk, string(cursor)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	urgentSource := ntfsSource{
+		root:                   `C:\`,
+		store:                  store2,
+		startedAt:              time.Now(),
+		compactionStartupDelay: time.Hour,
+	}
+	if !urgentSource.shouldCompactNow() {
+		t.Fatal("urgent compaction ceiling did not bypass startup delay")
+	}
+}
+
+func TestNTFSScopedNotificationFiltering(t *testing.T) {
+	store, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	builder := column.NewBuilder(`C:\`, 5)
+	for _, rec := range []column.Record{
+		{ID: 10, ParentID: 5, Name: "Apps", Flags: column.Directory, Version: 10},
+		{ID: 11, ParentID: 10, Name: "old.lnk", Version: 10},
+		{ID: 20, ParentID: 5, Name: "Other", Flags: column.Directory, Version: 10},
+		{ID: 21, ParentID: 20, Name: "noise.html", Version: 10},
+		{ID: 30, ParentID: 5, Name: "Parent", Flags: column.Directory, Version: 10},
+		{ID: 31, ParentID: 30, Name: "Target", Flags: column.Directory, Version: 10},
+		{ID: 32, ParentID: 31, Name: "target.txt", Version: 10},
+	} {
+		if err := builder.Add(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base, err := builder.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, _ := json.Marshal(protocol.Boundary{Volume: `C:\`, RootID: 5, JournalID: 10, NextUSN: 100})
+	if err := store.Publish(base, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	var received []ContentHookNotification
+	emitBatch := func(entries []protocol.Entry, nextUSN int64) factStream {
+		return func(ctx context.Context, kind protocol.Kind, boundary protocol.Boundary, emit filesearchservice.FactSink) error {
+			var batch []byte
+			for _, e := range entries {
+				batch, _ = protocol.AppendEntry(batch, e)
+			}
+			if err := emit(protocol.Records, batch); err != nil {
+				return err
+			}
+			return emitFactTestBoundary(emit, protocol.Checkpoint, nextUSN)
+		}
+	}
+
+	// 1. Empty scope skips notify completely while still applying index changes.
+	source := ntfsSource{
+		root:               `C:\`,
+		store:              store,
+		notificationScopes: func() ([]string, bool) { return nil, false },
+		notify: func(_ context.Context, n []ContentHookNotification) {
+			received = append(received, n...)
+		},
+		stream: emitBatch([]protocol.Entry{
+			{ID: 22, ParentID: 20, Name: "ignored.html", USN: 101},
+		}, 105),
+	}
+	if err := source.replay(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if len(received) != 0 {
+		t.Fatalf("empty scopes delivered notifications: %+v", received)
+	}
+
+	// 2. Narrow scopes ignore unrelated files/dirs and emit watched file/dir
+	// mutations inside scope.
+	source.notificationScopes = func() ([]string, bool) {
+		return []string{`C:\Apps`, `C:\Parent\Target`}, false
+	}
+	source.stream = emitBatch([]protocol.Entry{
+		{ID: 21, ParentID: 20, Name: "noise.html", Flags: protocol.Deleted, USN: 106},
+		{ID: 23, ParentID: 20, Name: "Sub", Flags: protocol.Directory, USN: 107},
+		{ID: 11, ParentID: 10, Name: "old.lnk", Flags: protocol.Deleted, USN: 108},
+		{ID: 12, ParentID: 10, Name: "new.lnk", USN: 109},
+		{ID: 13, ParentID: 10, Name: "NewDir", Flags: protocol.Directory, USN: 110},
+	}, 115)
+	if err := source.replay(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+
+	wantBatch1 := map[ContentHookNotification]bool{
+		{Kind: ContentHookKindDelete, Path: `C:\Apps\old.lnk`}:            true,
+		{Kind: ContentHookKindUpsert, Path: `C:\Apps\new.lnk`}:            true,
+		{Kind: ContentHookKindScopeReplaced, ScopePath: `C:\Apps\NewDir`}: true,
+	}
+	if len(received) != len(wantBatch1) {
+		t.Fatalf("batch 1 received %d notifications (%+v), want %d (%+v)", len(received), received, len(wantBatch1), wantBatch1)
+	}
+	for _, n := range received {
+		if !wantBatch1[n] {
+			t.Fatalf("unexpected batch 1 notification %+v in %+v", n, received)
+		}
+	}
+
+	// 3. Renaming or deleting an ancestor or root scope directory emits ScopeReplaced.
+	received = nil
+	source.stream = emitBatch([]protocol.Entry{
+		{ID: 30, ParentID: 5, Name: "ParentRenamed", Flags: protocol.Directory, USN: 116},
+		{ID: 10, ParentID: 5, Name: "Apps", Flags: protocol.Directory | protocol.Deleted, USN: 117},
+	}, 120)
+	if err := source.replay(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	wantBatch2 := map[ContentHookNotification]bool{
+		{Kind: ContentHookKindScopeReplaced, ScopePath: `C:\Parent`}: true,
+		{Kind: ContentHookKindScopeReplaced, ScopePath: `C:\Apps`}:   true,
+	}
+	if len(received) != len(wantBatch2) {
+		t.Fatalf("batch 2 received %d notifications (%+v), want %d (%+v)", len(received), received, len(wantBatch2), wantBatch2)
+	}
+	for _, n := range received {
+		if !wantBatch2[n] {
+			t.Fatalf("unexpected batch 2 notification %+v in %+v", n, received)
+		}
+	}
+}
+
+func TestNTFSCompactionMaxDeferBreaksQuietWindowStarvation(t *testing.T) {
+	store, err := column.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	builder := column.NewBuilder(`C:\`, 5)
+	if err := builder.Add(column.Record{ID: 10, ParentID: 5, Name: "seed.txt", Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	base, err := builder.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, _ := json.Marshal(protocol.Boundary{Volume: `C:\`, RootID: 5, JournalID: 10, NextUSN: 100})
+	if err := store.Publish(base, string(cursor), "ntfs-v3", 0); err != nil {
+		t.Fatal(err)
+	}
+	preload := make([]column.Change, 10000)
+	for i := range preload {
+		preload[i] = column.Change{Record: column.Record{ID: uint64(1000 + i), ParentID: 5, Name: fmt.Sprintf("pre-%d.txt", i), Version: 2}}
+	}
+	if err := store.Apply(preload, string(cursor)); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+
+	source := ntfsSource{
+		root:                   `C:\`,
+		store:                  store,
+		startedAt:              now,
+		compactionMinInterval:  20 * time.Millisecond,
+		compactionQuietWindow:  50 * time.Millisecond,
+		compactionMaxDefer:     100 * time.Millisecond,
+		compactionStartupDelay: 20 * time.Millisecond,
+		now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+	}
+
+	// Simulate continuous writes every 20ms (always inside the 50ms quiet window).
+	for step := 0; step < 5; step++ {
+		source.markWritten()
+		if source.shouldCompactNow() {
+			t.Fatalf("compaction fired early at step %d before maxDefer elapsed", step)
+		}
+		advance(20 * time.Millisecond)
+	}
+	// At t=100ms, deferOrigin=t=20ms + maxDefer=100ms = t=120ms; still one step away.
+	source.markWritten()
+	if source.shouldCompactNow() {
+		t.Fatal("compaction fired before deferOrigin+maxDefer")
+	}
+	advance(20 * time.Millisecond)
+	source.markWritten()
+	if !source.shouldCompactNow() {
+		t.Fatal("continuous writes starved compaction past compactionMaxDefer")
 	}
 }

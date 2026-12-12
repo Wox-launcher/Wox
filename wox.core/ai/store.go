@@ -10,6 +10,7 @@ import (
 	"wox/i18n"
 	"wox/network"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/samber/lo"
 )
@@ -103,7 +104,7 @@ func (s *Store) GetStoreAICommandManifests(ctx context.Context) []StoreAICommand
 	for _, store := range s.getStoreManifests(ctx) {
 		aiCommandCatalog, manifestErr := s.GetStoreAICommandCatalog(ctx, store)
 		if manifestErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to get ai command manifest from %s store: %s", store.Name, manifestErr.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to fetch AI command manifest: %s", diagnostic.ErrorKind(manifestErr)))
 			continue
 		}
 
@@ -134,7 +135,7 @@ func (s *Store) GetStoreAICommandManifests(ctx context.Context) []StoreAICommand
 }
 
 func (s *Store) GetStoreAICommandCatalog(ctx context.Context, store storeManifest) (StoreAICommandCatalog, error) {
-	util.GetLogger().Info(ctx, fmt.Sprintf("start to get ai command manifest from %s(%s)", store.Name, store.Url))
+	util.GetLogger().Info(ctx, "fetching AI command manifest")
 
 	response, getErr := util.HttpGet(ctx, store.Url)
 	if getErr != nil {

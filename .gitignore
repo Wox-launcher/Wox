@@ -67,3 +67,5 @@ wox.core/resource/licenses/catalog/*.json
 .issue*/
 wox.core/.build/diagnostics/
 .build
+.pnpm-store/
+target/

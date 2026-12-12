@@ -8,6 +8,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/filesearch"
 )
 
@@ -37,7 +38,7 @@ func (c *FileSearchPlugin) queryStatus(ctx context.Context) plugin.QueryResponse
 	defer cancel()
 	diagnostics, err := c.engine.GetDiagnostics(statusCtx)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, "Failed to get file search status: "+err.Error())
+		c.api.Log(ctx, plugin.LogLevelError, "Failed to get file search status: "+diagnostic.ErrorKind(err))
 		return plugin.QueryResponse{
 			Results: []plugin.QueryResult{
 				{

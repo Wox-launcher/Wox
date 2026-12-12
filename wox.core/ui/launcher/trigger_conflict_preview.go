@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type triggerConflictPreviewPlugin struct {
@@ -320,7 +320,6 @@ func (a *triggerConflictController) submitTriggerConflictPreview() {
 	state.error = ""
 	state.revision++
 	revision := state.revision
-	key := state.key
 	pluginIDs := append([]string(nil), state.pluginIDs...)
 	a.restoreQueryTextInput()
 	_ = a.window().Invalidate()
@@ -339,38 +338,24 @@ func (a *triggerConflictController) submitTriggerConflictPreview() {
 				break
 			}
 		}
-		refreshQuery := false
 		if dispatchErr := a.runOnUI("apply trigger keyword conflict", func() {
-			current := a.triggerConflict != nil && a.triggerConflict.key == key && a.triggerConflict.revision == revision
-			if current {
-				a.triggerConflict.saving = false
-				if saveErr != nil {
-					a.triggerConflict.error = saveErr.Error()
-				}
-			}
-			if saveErr == nil {
-				query := a.querySession.query
-				query.QueryID = newID()
-				a.setQuery(query)
-				if err := a.applyWindowBounds(); err != nil {
-					log.Printf("resize launcher after trigger keyword conflict: %v", err)
-				}
-				refreshQuery = true
+			// A different query may have replaced this form during the save.
+			if a.triggerConflict != state || state.revision != revision {
 				return
 			}
+			state.saving = false
+			if saveErr == nil {
+				a.restartQueryOnUI()
+				return
+			}
+			state.error = saveErr.Error()
 			_ = a.window().Invalidate()
 		}); dispatchErr != nil {
-			log.Printf("dispatch trigger keyword conflict: %v", dispatchErr)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch trigger keyword conflict failed: "+diagnostic.ErrorKind(dispatchErr))
 			return
 		}
 		if saveErr != nil {
-			log.Printf("save trigger keyword conflict: %v", saveErr)
-			return
-		}
-		if refreshQuery {
-			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("refresh query after trigger keyword conflict: %v", err)
-			}
+			util.GetLogger().Warn(a.lifecycleCtx, "save trigger keyword conflict failed: "+diagnostic.ErrorKind(saveErr))
 		}
 	})
 }

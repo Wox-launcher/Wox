@@ -19,6 +19,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 )
 
 func init() {
@@ -40,7 +41,8 @@ func (p *Plugin) GetMetadata() plugin.Metadata {
 	return plugin.Metadata{
 		Id: pluginID, Name: "i18n:plugin_snippets_plugin_name", Description: "i18n:plugin_snippets_plugin_description",
 		Author: "Wox Launcher", Version: "1.0.0", MinWoxVersion: "2.0.0", Runtime: "Go",
-		Icon: icons.Get(icons.PluginSnippets).String(), TriggerKeywords: []string{"snip"},
+		Website: plugin.SystemPluginGuideBaseURL + "/guide/plugins/system/snippets.html",
+		Icon:    icons.Get(icons.PluginSnippets).String(), TriggerKeywords: []string{"snip"},
 		SupportedOS: []string{"Windows", "Macos", "Linux"},
 		SettingDefinitions: definition.PluginSettingDefinitions{
 			{Type: definition.PluginSettingDefinitionTypeCheckBox, Value: &definition.PluginSettingValueCheckBox{
@@ -132,7 +134,7 @@ func (p *Plugin) result(ctx context.Context, query plugin.Query, record Record, 
 		},
 	}
 	actions := []plugin.QueryResultAction{copyAction}
-	paste, err := system.GetPasteToActiveWindowAction(ctx, p.api, query.Env.ActiveWindowTitle, query.Env.ActiveWindowPid, query.Env.ActiveWindowIcon, func(context.Context) error {
+	paste, err := system.GetPasteToActiveWindowAction(ctx, p.api, query.Env, func(context.Context) error {
 		text, err := prepare()
 		if err != nil {
 			return err
@@ -187,7 +189,7 @@ func (p *Plugin) reconcileExpansion(ctx context.Context) {
 	}
 	p.unavailable = classifyExpansionIssue(err)
 	if err != nil {
-		p.api.Log(ctx, plugin.LogLevelWarning, "snippet monitoring unavailable: "+err.Error())
+		p.api.Log(ctx, plugin.LogLevelWarning, "snippet monitoring unavailable: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -256,7 +258,7 @@ func (p *Plugin) expansionStatus(_ context.Context, key string) definition.Plugi
 }
 
 func (p *Plugin) reportError(ctx context.Context, err error) {
-	p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("snippets: %v", err))
+	p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("snippets: %s", diagnostic.ErrorKind(err)))
 	key := "plugin_snippets_error"
 	if errors.Is(err, ErrKeywordConflict) {
 		key = "plugin_snippets_keyword_conflict"

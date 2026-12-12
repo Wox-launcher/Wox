@@ -45,6 +45,7 @@ const context = (session = "", query = "") => ({
 })
 const call = (method, session, query, params = {}) =>
   rpc.handleRequestFromWox(context(), {
+    Id: `${session}:${query}:${method}`,
     PluginId: "owner",
     PluginName: "Owner",
     Method: method,
@@ -61,6 +62,67 @@ function fixture(query) {
   rpc.pluginInstances.set("owner", { Plugin: { query }, API: api, ResultActions: callbacks, ToolbarMsgActions: new Map(), ModulePath: "unused" })
   return { callbacks, api }
 }
+
+test("new queries complete while a superseded query ignores cancellation", async () => {
+  let finish, signal
+  const hold = new Promise(resolve => { finish = resolve })
+  const { callbacks, api } = fixture(async (ctx, query) => {
+    if (query.Id === "slow") {
+      signal = ctx.Signal
+      await api.PushResults(ctx, query, [{ Id: "early", Actions: [{ Id: "open", Action() {} }] }])
+      await hold
+    }
+    return { Results: [{ Id: "late", Actions: [{ Id: "open", Action() {} }] }] }
+  })
+  const slow = call("query", "a", "slow")
+  assert.ok(callbacks.find("a", "slow", "early")?.results.has("early"))
+  // Core sends cancelQuery independently, so the next query can arrive first.
+  assert.equal((await call("query", "a", "next")).Results.length, 1)
+  await call("cancelQuery", "a", "slow", { RequestId: "a:slow:query" })
+  assert.equal(signal.aborted, true)
+  assert.equal(callbacks.find("a", "slow", "early"), undefined)
+  assert.equal((await call("query", "a", "latest")).Results.length, 1)
+  assert.equal((await call("query", "other", "next")).Results.length, 1)
+  finish()
+  assert.deepEqual(await slow, { Results: [] })
+  assert.equal(callbacks.find("a", "slow", "late"), undefined)
+  assert.ok(callbacks.find("a", "latest", "late")?.results.has("late"))
+})
+
+test("concurrent uncooperative queries are capped per plugin session", async t => {
+  const releases = []
+  t.after(() => {
+    while (releases.length > 0) {
+      releases.pop()()
+    }
+  })
+  fixture(async () => {
+    await new Promise(resolve => {
+      releases.push(resolve)
+    })
+    return { Results: [{ Id: "ok", Actions: [{ Id: "open", Action() {} }] }] }
+  })
+  const pending = []
+  for (let i = 0; i < 4; i++) {
+    pending.push(call("query", "a", `q${i}`))
+  }
+  assert.equal(releases.length, 4)
+  assert.equal((await call("query", "a", "overflow")).QuerySkipped, true)
+
+  const otherSession = call("query", "other", "q0")
+  assert.equal(releases.length, 5)
+  releases.pop()()
+  assert.equal((await otherSession).Results.length, 1)
+
+  releases.shift()()
+  assert.equal((await pending[0]).Results.length, 1)
+  const recovered = call("query", "a", "recovered")
+  assert.equal(releases.length, 4)
+  while (releases.length > 0) {
+    releases.pop()()
+  }
+  await Promise.all([...pending.slice(1), recovered])
+})
 
 test("preview events stay scoped to their result and released document", async () => {
   const calls = [], released = []
@@ -208,9 +270,11 @@ test("a preview returned after query release is disposed", async () => {
   callbacks.release("a", "query")
   const preview = { PreviewType: "woxview", PreviewData: "{}", WoxViewID: "doc", OnWoxViewEvent() {} }
   preview[Symbol.for("wox.preview.binding")] = { bind() {}, release: () => disposed++ }
-  complete({ Results: [{ Id: "row", Preview: preview }] })
+  const row = { Preview: preview }
+  complete({ Results: [row] })
   await query
   assert.equal(disposed, 1)
+  assert.equal(row.Id, undefined)
 })
 
 test("toolbar callbacks with the same public ID stay isolated and retire by snapshot", async () => {
@@ -288,13 +352,13 @@ test("out-of-order responses retain their own closures; released late responses 
     return { Results: [{ Id: "row", Actions: [{ Id: "open", Action: async () => calls.push(query.Id) }] }] }
   })
   const old = call("query", "a", "old")
-  const current = call("query", "a", "current")
+  const current = call("query", "b", "current")
   pending.get("current")()
   await current
   pending.get("old")()
   await old
   await call("action", "a", "old", { ResultId: "row", ActionId: "open" })
-  await call("action", "a", "current", { ResultId: "row", ActionId: "open" })
+  await call("action", "b", "current", { ResultId: "row", ActionId: "open" })
   assert.deepEqual(calls, ["old", "current"])
   const late = call("query", "a", "late")
   await call("releaseQueryResults", "a", "late")
@@ -359,7 +423,8 @@ test("ambiguous updates warn without replacing either query's callbacks", async 
   }
   assert.equal(await api.UpdateResult(context(), { Id: "row", Actions: [{ Id: "open", Action: replacement }] }), true)
   assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /Owner.*row.*ambiguous.*SessionId\/QueryId/)
+  assert.match(warnings[0], /UpdateResult.*ambiguous.*SessionId\/QueryId/)
+  assert.doesNotMatch(warnings[0], /Owner|row/)
   for (const query of ["old", "new"]) {
     assert.equal(callbacks.find("a", query, "row").results.get("row").get("open").Action, original)
   }
@@ -382,4 +447,24 @@ test("removeResult releases callbacks only after an accepted removal", async () 
   assert.equal((await api.RemoveResult(ctx, { ResultId: "row" })).Success, true)
   assert.equal(callbacks.find("a", "current", "row").results.has("row"), false)
   assert.ok(callbacks.find("a", "old", "row").results.has("row"))
+})
+
+test("restoreQueryResult invokes Plugin.restoreQueryResult and caches result actions", async () => {
+  const calls = []
+  const { callbacks } = fixture(async () => ({ Results: [] }))
+  const instance = rpc.pluginInstances.get("owner")
+  instance.Plugin.restoreQueryResult = async (_ctx, request) => ({
+    Title: `Restored:${request.IdentityKey}:${request.Title}`,
+    Actions: [{ Id: "open", Action: async () => calls.push(`exec:${request.Data.code}`) }]
+  })
+
+  const restored = await call("restoreQueryResult", "a", "home", {
+    ResultId: "mru-row",
+    Request: JSON.stringify({ IdentityKey: "stock:aapl", Title: "Apple", Data: { code: "AAPL" } })
+  })
+  assert.equal(restored.Id, "mru-row")
+  assert.equal(restored.Title, "Restored:stock:aapl:Apple")
+  assert.ok(callbacks.find("a", "home", "mru-row")?.results.has("mru-row"))
+  await call("action", "a", "home", { ResultId: "mru-row", ActionId: "open" })
+  assert.deepEqual(calls, ["exec:AAPL"])
 })

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/filesearch/directoryread"
 )
 
@@ -223,7 +224,7 @@ func (p *RunPlanner) planRoots(ctx context.Context, roots []RootRecord) ([]*runP
 				// Bug fix: one unreadable macOS-owned dynamic root must not abort a
 				// user-requested full rebuild. Keep the failure attached to that root
 				// for diagnostics and continue planning the remaining configured roots.
-				util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch skipped unreadable root during full planning: root=%s path=%s err=%s", root.ID, filepath.Clean(root.Path), err.Error()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch skipped unreadable root during full planning: root=%s pathKind=%s err=%s", root.ID, diagnostic.PathKind(filepath.Clean(root.Path)), diagnostic.ErrorKind(err)))
 				p.skippedRoots = append(p.skippedRoots, runPlannerSkippedRoot{Root: root, Err: err})
 				continue
 			}
@@ -469,7 +470,7 @@ func (p *RunPlanner) planRootTopLevelScopes(ctx context.Context, root RootRecord
 				continue
 			}
 			if shouldSkipUnreadableTraversalError(infoErr) {
-				util.GetLogger().Warn(ctx, "filesearch skipped unreadable root child "+childPath+": "+infoErr.Error())
+				util.GetLogger().Warn(ctx, "filesearch skipped unreadable root child: location="+string(diagnostic.PathKind(childPath))+": "+diagnostic.ErrorKind(infoErr))
 				continue
 			}
 			return nil, infoErr

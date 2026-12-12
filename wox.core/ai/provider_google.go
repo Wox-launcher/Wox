@@ -30,6 +30,13 @@ func NewGoogleProvider(ctx context.Context, connectContext setting.AIProvider) P
 	}
 
 	return &GoogleProvider{
-		OpenAIBaseProvider: NewOpenAIBaseProvider(connectContext),
+		OpenAIBaseProvider: NewOpenAIBaseProviderWithOptions(connectContext, OpenAIBaseProviderOptions{
+			ChatRequestExtraBody: func(_ context.Context, _ common.Model, _ []common.Conversation, opts common.ChatOptions) map[string]any {
+				if opts.ReasoningEffort != "" && catalogID(connectContext) == "google" {
+					return map[string]any{"reasoning_effort": opts.ReasoningEffort}
+				}
+				return nil
+			},
+		}),
 	}
 }

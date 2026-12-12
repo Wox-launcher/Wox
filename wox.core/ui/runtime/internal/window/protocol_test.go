@@ -1,6 +1,32 @@
 package window
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestTakePendingProtocolURLsTransfersLaunchEventsOnce(t *testing.T) {
+	SetProtocolURLHandler(nil)
+	defer SetProtocolURLHandler(nil)
+
+	launchURLs := []string{"wox://query?q=wpm%20install%20Everything", "wox://install?path=%2Ftmp%2FExample.wox"}
+	for _, rawURL := range launchURLs {
+		dispatchProtocolURL(rawURL)
+	}
+	if got := TakePendingProtocolURLs(); !slices.Equal(got, launchURLs) {
+		t.Fatalf("launch URLs = %v, want %v", got, launchURLs)
+	}
+
+	laterURL := "wox://query?q=later"
+	dispatchProtocolURL(laterURL)
+	var received []string
+	SetProtocolURLHandler(func(rawURL string) {
+		received = append(received, rawURL)
+	})
+	if !slices.Equal(received, []string{laterURL}) {
+		t.Fatalf("URLs delivered to the handler = %v, want only %q", received, laterURL)
+	}
+}
 
 func TestProtocolURLHandlerDrainsURLsReceivedBeforeStartup(t *testing.T) {
 	SetProtocolURLHandler(nil)

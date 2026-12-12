@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/common/icons"
@@ -190,17 +191,19 @@ type screenshotEditorOverlayState struct {
 	pressedWindow     Rect
 	selectionDragged  bool
 	// Native window pixels are export-only; any selection change cancels their use.
-	originalSource      image.Image
-	windowSource        *image.RGBA
-	backgroundSource    *image.RGBA
-	backgroundPreview   *Image // Full editor raster, including the dimmed desktop behind the padded capture.
-	showBackground      bool
-	backgroundLoading   bool
-	backgroundFailed    bool
-	backgroundDone      chan struct{}
-	backgroundWallpaper *screenshotWallpaperLoad
-	backgroundClosed    bool
-	backgroundCancel    context.CancelFunc
+	originalSource        image.Image
+	windowSource          *screenshotWindowCaptureImage
+	backgroundSource      *image.RGBA
+	backgroundPreview     *Image // Cropped padded capture card drawn over the cached dimmed desktop.
+	showBackground        bool
+	backgroundLoading     bool
+	backgroundFailed      bool
+	backgroundDone        chan struct{}
+	backgroundWallpaper   *screenshotWallpaperLoad
+	preloadBackground     bool
+	backgroundPreviewOnly bool // Exclude unused preloads from editable history.
+	backgroundClosed      bool
+	backgroundCancel      context.CancelFunc
 	// Track abandoned selections too, so no preparation worker owns capture pixels after cleanup.
 	backgroundWorkers       sync.WaitGroup
 	backgroundRect          Rect
@@ -333,27 +336,33 @@ type screenshotEditorPlatform struct {
 	captureDesktop      func() (screenshotDesktopCapture, error)
 	captureDesktopRect  func(pixelBounds image.Rectangle) (*image.RGBA, error)
 	// openRecordingCapture keeps a reusable OS capture surface for one recording session.
-	openRecordingCapture    func(pixelBounds image.Rectangle) (func() (*image.RGBA, error), func(), error)
-	setScrollBounds         func(window *Window, controls Rect, frameSize Size) error
-	showScrollBorder        func(selection Rect, frameSize Size) (func(), error)
-	frameSize               Size
-	initialSelection        *Rect
-	windowCandidates        []Rect
-	displayCandidates       []Rect
-	objectQuery             screenshotObjectQuery
-	objectQueryClose        func()
-	captureWindow           func(Rect) (*image.RGBA, error)
-	initialWindowSource     *image.RGBA
-	initialBackgroundSource *image.RGBA
-	cursorPixel             *Point
-	capturedCursor          *screenshotEditorCapturedCursor
-	afterShow               func()
-	chromeScale             func(selection Rect) float32
-	desktopPixelOrigin      Point
-	setPointerPosition      func(Point) error
-	cursorPosition          func() *Point
-	setRecordingBounds      func(*Window, Rect, Size, float32) error
-	prepareRecordingToolbar func(*Window) error
+	openRecordingCapture func(pixelBounds image.Rectangle) (func(*image.RGBA) error, func(), error)
+	// waitRecordingOverlayHidden waits for the compositor to present a frame
+	// without the countdown overlay before recording samples its first frame.
+	waitRecordingOverlayHidden func(context.Context) error
+	setScrollBounds            func(window *Window, controls Rect, frameSize Size) error
+	showScrollBorder           func(selection Rect, frameSize Size) (func(), error)
+	showRecordingBorder        func(selection Rect, frameSize Size) (func(), error)
+	recordingWorkAreas         []Rect
+	frameSize                  Size
+	initialSelection           *Rect
+	windowCandidates           []Rect
+	displayCandidates          []Rect
+	objectQuery                screenshotObjectQuery
+	objectQueryClose           func()
+	captureWindow              func(Rect) (*image.RGBA, error)
+	initialWindowSource        *image.RGBA
+	initialBackgroundSource    *image.RGBA
+	preloadedWallpaper         *screenshotWallpaperLoad
+	cursorPixel                *Point
+	capturedCursor             *screenshotEditorCapturedCursor
+	afterShow                  func()
+	chromeScale                func(selection Rect) float32
+	desktopPixelOrigin         Point
+	setPointerPosition         func(Point) error
+	cursorPosition             func() *Point
+	setRecordingBounds         func(*Window, Rect, Size, float32) error
+	prepareRecordingToolbar    func(*Window) error
 	// retainRecordingBorder keeps the Go-drawn selection stroke visible while
 	// recording. Linux has no native hollow strip windows like Windows.
 	retainRecordingBorder bool
@@ -378,8 +387,11 @@ func (capture screenshotDesktopCapture) close() {
 // newScreenshotEditorOverlayState applies an optional native selection before the portable editor is shown.
 func newScreenshotEditorOverlayState(options ScreenshotOptions, uiImage *Image, platform screenshotEditorPlatform) *screenshotEditorOverlayState {
 	state := &screenshotEditorOverlayState{
+		writeClipboardText:  options.PublishClipboardText,
 		capturedDisplays:    options.capturedDisplays,
 		document:            platform.document,
+		backgroundWallpaper: platform.preloadedWallpaper,
+		preloadBackground:   platform.preloadedWallpaper != nil,
 		viewportScale:       1,
 		image:               uiImage,
 		captureWindow:       platform.captureWindow,
@@ -450,11 +462,6 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 	if source == nil || platform.setWindowBounds == nil || platform.logicalSelection == nil || (platform.document == nil && platform.captureDesktop == nil) {
 		return ScreenshotResult{}, errors.New("screenshot editor platform is incomplete")
 	}
-	var wallpaper *screenshotWallpaperLoad
-	if !options.AutoConfirm && !options.HideAnnotationToolbar && platform.initialBackgroundSource == nil {
-		wallpaper = preloadScreenshotWallpaper(loadScreenshotWallpaper)
-		defer wallpaper.close()
-	}
 	uiImage, err := newScreenshotEditorImage(source)
 	if err != nil {
 		return ScreenshotResult{}, fmt.Errorf("prepare screenshot overlay image: %w", err)
@@ -464,7 +471,6 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 	state.startObjectSelection()
 	defer state.stopObjectSelection()
 	state.originalSource = source
-	state.backgroundWallpaper = wallpaper
 	defer state.releaseWindowBackground()
 	if platform.initialWindowSource != nil && platform.initialSelection != nil {
 		if err := state.installWindowCapture(*platform.initialSelection, platform.initialWindowSource); err != nil {
@@ -472,16 +478,18 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 		}
 	}
 	if platform.initialBackgroundSource != nil && state.hasSelection {
-		clip, err := screenshotEditorPixelSelection(source.Bounds(), state.selection, state.frameSize)
-		if err != nil {
-			return ScreenshotResult{}, err
-		}
 		state.backgroundSource = platform.initialBackgroundSource
-		state.backgroundPreview, err = newScreenshotEditorImage(composeScreenshotWindowBackgroundPreview(state.backgroundCaptureSourceLocked(), clip, state.backgroundSource))
-		if err != nil {
-			return ScreenshotResult{}, err
-		}
 		state.showBackground = platform.document != nil && platform.document.ShowBackground
+		if state.showBackground {
+			clip, err := screenshotEditorPixelSelection(source.Bounds(), state.selection, state.frameSize)
+			if err != nil {
+				return ScreenshotResult{}, err
+			}
+			state.backgroundPreview, err = newScreenshotEditorImage(composeScreenshotWindowBackgroundPreview(state.backgroundCaptureSourceLocked(), clip, state.backgroundSource))
+			if err != nil {
+				return ScreenshotResult{}, err
+			}
+		}
 	}
 	if platform.document == nil {
 		state.startScrolling = func() { state.beginScrollingCapture(source, platform) }
@@ -515,7 +523,9 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 		overlay := managed.Window()
 		state.mu.Lock()
 		state.window = overlay
-		state.writeClipboardText = overlay.WriteClipboardText
+		if state.writeClipboardText == nil {
+			state.writeClipboardText = overlay.WriteClipboardText
+		}
 		state.mu.Unlock()
 		openErr = platform.setWindowBounds(overlay)
 		if openErr == nil && platform.document == nil && platform.cursorPosition != nil {
@@ -542,9 +552,6 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 	}
 	if openErr != nil {
 		return ScreenshotResult{}, openErr
-	}
-	if wallpaper != nil {
-		state.prepareWindowBackground()
 	}
 	state.startCaretBlink()
 	defer state.stopCaretBlink()
@@ -673,10 +680,10 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 	}
 	logicalSelection := platform.logicalSelection(logicalSelectionInput, frameSize)
 	pinOverlayShown := false
-	if outcome.pinned {
+	if outcome.pinned && !options.inHelper {
 		pinStartedAt := time.Now()
 		if pinErr := pinScreenshotOverlay(exportedImage, exportPath, logicalSelection); pinErr != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to pin screenshot overlay: path=%s err=%s", exportPath, pinErr.Error()))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to pin screenshot overlay: pathKind=%s err=%s", diagnostic.PathKind(exportPath), diagnostic.ErrorKind(pinErr)))
 		} else {
 			pinOverlayShown = true
 		}
@@ -709,7 +716,11 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 		))
 		// Publish before filesystem work; history reuses the exact bytes after the image becomes pasteable.
 		clipboardStartedAt := time.Now()
-		if err := publishScreenshotClipboard(overlay.WriteClipboardImageWithPNG, exportedImage, clipboardPNG.Bytes(), options.OnClipboardReady); err != nil {
+		write := overlay.WriteClipboardImageWithPNG
+		if options.publishPNG != nil {
+			write = func(_ image.Image, png []byte) error { return options.publishPNG(png) }
+		}
+		if err := publishScreenshotClipboard(write, exportedImage, clipboardPNG.Bytes(), options.OnClipboardReady); err != nil {
 			result.ClipboardWarningMessage = err.Error()
 		} else {
 			result.ClipboardWriteSucceeded = true
@@ -734,7 +745,7 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 	))
 	if savePath := screenshotSaveAsExportPath(outcome.saveAsPath); savePath != "" && !screenshotExportPathsEqual(savePath, exportPath) {
 		if err := writeScreenshotImage(savePath, exportedImage); err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to write screenshot download: path=%s err=%s", savePath, err.Error()))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to write screenshot download: pathKind=%s err=%s", diagnostic.PathKind(savePath), diagnostic.ErrorKind(err)))
 		}
 	}
 	if options.SaveEditableScene && !scrolling {
@@ -866,6 +877,10 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 	hasSelection := state.hasSelection || state.dragging
 	previewImage := state.image
 	backgroundAvailable := state.hasSelection && !state.dragging
+	if state.preloadBackground && backgroundAvailable && state.editMode == screenshotEditorEditNone && state.backgroundDone == nil && !state.backgroundClosed && !state.scrollingStarting {
+		// The first frame of each settled selection has its actual geometry and display scale.
+		defer state.prepareWindowBackground()
+	}
 	backgroundEnabled := state.showBackground && state.backgroundSource != nil
 	backgroundLoading := (state.showBackground && state.backgroundLoading) || (state.windowSelection != nil && state.windowSource == nil)
 	backgroundFailed := state.backgroundFailed
@@ -1047,11 +1062,7 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 	displayList.Clear(Color{A: 255})
 	frameRect := Rect{Width: frame.Size.Width, Height: frame.Size.Height}
 	hasBackgroundPreview := backgroundEnabled && backgroundImage != nil
-	if hasBackgroundPreview {
-		displayList.DrawImage(backgroundImage, frameRect)
-	} else {
-		displayList.DrawImage(previewImage, frameRect)
-	}
+	displayList.DrawImage(previewImage, frameRect)
 	dim := Color{A: screenshotEditorDimAlpha}
 	if !hasSelection || selection.Width <= 0 || selection.Height <= 0 {
 		state.publishSizeLabel(Rect{}, "")
@@ -1061,9 +1072,13 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 		}
 		return
 	}
-	if !hasBackgroundPreview {
-		// Adjacent translucent bands leave bright seams where their antialiased edges meet.
-		displayList.FillRect(frameRect, dim)
+	// Adjacent translucent bands leave bright seams where their antialiased edges meet.
+	displayList.FillRect(frameRect, dim)
+	if hasBackgroundPreview {
+		// Clip to the editor surface when off-screen wallpaper padding extends beyond the desktop.
+		displayList.PushClipRect(frameRect)
+		displayList.DrawImage(backgroundImage, backgroundBounds)
+		displayList.PopClipRect()
 	}
 	displayList.PushClipRect(selection)
 	if !hasBackgroundPreview {
@@ -2442,15 +2457,12 @@ func (state *screenshotEditorOverlayState) pointer(event PointerEvent) {
 				state.windowCaptureDone = captureDone
 				state.windowSelection = &selection
 			}
-			prepareBackground := state.hasSelection && !autoConfirm && state.backgroundWallpaper != nil
 			state.mu.Unlock()
 			state.invalidate()
 			if captureDone != nil {
 				go state.captureSelectedWindow(selection, generation, captureDone, autoConfirm)
 			} else if autoConfirm {
 				state.complete(false)
-			} else if prepareBackground {
-				state.prepareWindowBackground()
 			}
 			return
 		}
@@ -2625,7 +2637,7 @@ func (state *screenshotEditorOverlayState) key(event KeyEvent) bool {
 			}
 			if setPointerPosition != nil {
 				if err := setPointerPosition(point); err != nil {
-					util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to nudge screenshot color pointer: %s", err.Error()))
+					util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to nudge screenshot color pointer: %s", diagnostic.ErrorKind(err)))
 				}
 			}
 			state.invalidate()
@@ -2770,7 +2782,7 @@ func (state *screenshotEditorOverlayState) copyInspectedColor(format screenshotE
 	}
 	value := screenshotEditorColorText(pixel, format)
 	if err := writeClipboardText(value); err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to copy screenshot color: %s", err.Error()))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to copy screenshot color: %s", diagnostic.ErrorKind(err)))
 		return true
 	}
 	state.completeColorCopy(value)
@@ -3075,7 +3087,7 @@ func (state *screenshotEditorOverlayState) requestSave() {
 	state.saving = false
 	state.mu.Unlock()
 	if err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to choose screenshot save path: %s", err.Error()))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to choose screenshot save path: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	if path == "" {
@@ -3111,7 +3123,7 @@ func (state *screenshotEditorOverlayState) chooseScreenshotSavePath() (string, e
 	}
 	if path == "" || err != nil {
 		if _, showErr := window.Show(); showErr != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to restore screenshot overlay after save dialog: %s", showErr.Error()))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to restore screenshot overlay after save dialog: %s", diagnostic.ErrorKind(showErr)))
 		}
 		_ = window.Invalidate()
 	}

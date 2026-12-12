@@ -29,14 +29,20 @@ type AnimatedFloat struct {
 	Builder  func(float32) Widget
 }
 
-func (w AnimatedFloat) layout(ctx context, available constraints) *node {
-	value := w.Target
-	if w.Key != "" && w.Duration > 0 {
-		value = ctx.animation.valueFrom(w.Key, w.Target, w.Duration, w.Curve, w.Initial)
-		if ctx.dynamic != nil {
-			ctx.dynamic.animations = append(ctx.dynamic.animations, animationDependency{key: w.Key, kind: animationDependencyFloat, value: value})
-		}
+// sampleAnimatedFloat records the dependency so cached widget boundaries keep animating.
+func sampleAnimatedFloat(ctx context, key Key, target float32, duration time.Duration, curve AnimationCurve, initial *float32) float32 {
+	if key == "" || duration <= 0 {
+		return target
 	}
+	value := ctx.animation.valueFrom(key, target, duration, curve, initial)
+	if ctx.dynamic != nil {
+		ctx.dynamic.animations = append(ctx.dynamic.animations, animationDependency{key: key, kind: animationDependencyFloat, value: value})
+	}
+	return value
+}
+
+func (w AnimatedFloat) layout(ctx context, available constraints) *node {
+	value := sampleAnimatedFloat(ctx, w.Key, w.Target, w.Duration, w.Curve, w.Initial)
 	if w.Builder == nil {
 		return &node{}
 	}

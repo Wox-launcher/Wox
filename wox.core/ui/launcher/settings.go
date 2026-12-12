@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"strconv"
 	"strings"
 	"time"
 	"wox/network"
 	woxcomponent "wox/ui/launcher/component"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/setting"
@@ -50,7 +51,14 @@ type settingsData struct {
 	SelectionHotkey                    string
 	RefinementHotkey                   string
 	ActionPanelHotkey                  string
+	PreviewToggleHotkey                string
+	ClearQueryHotkey                   string
+	RecallQueryHotkey                  string
 	NavigationBindings                 setting.NavigationBindingMode
+	NavigationUpHotkey                 string
+	NavigationDownHotkey               string
+	NavigationLeftHotkey               string
+	NavigationRightHotkey              string
 	IgnoreHotkeysOnFullscreen          bool
 	FullscreenDetectionSupported       bool
 	IgnoredHotkeyApps                  json.RawMessage
@@ -61,8 +69,6 @@ type settingsData struct {
 	IsLinuxWaylandSession              bool
 	SelectionQuerySupported            bool
 	TrayQuerySupported                 bool
-	UseSoftwareRendering               bool
-	SoftwareRenderingRestartRequired   bool
 	UsePinYin                          bool
 	SwitchInputMethodABC               bool
 	HideOnStart                        bool
@@ -78,8 +84,12 @@ type settingsData struct {
 	ShowDisplay                        setting.ShowDisplayTarget
 	EnableAutoBackup                   bool
 	EnableAutoUpdate                   bool
+	ManagedUpdateCommand               string
 	ReleaseChannel                     string
 	EnableAnonymousUsageStats          bool
+	DeveloperAPIEnabled                bool
+	DeveloperAPIActive                 bool
+	DeveloperAPIPort                   int
 	EnablePrivacyMode                  bool
 	EnableOfflineMode                  bool
 	CustomPythonPath                   string
@@ -87,9 +97,14 @@ type settingsData struct {
 	CloudSyncServerURL                 string `json:"CloudSyncServerUrl"`
 	AppWidth                           int
 	MaxResultCount                     int
+	PluginIdleExitSeconds              int
+	EnablePluginStandby                bool
 	UIDensity                          string `json:"UiDensity"`
 	ThemeID                            string `json:"ThemeId"`
 	AppFontFamily                      string
+	HolidayDecorations                 bool
+	ShowHomepageResults                bool
+	HomepageMaxResultCount             int
 	EnableQueryCompletionHint          bool
 	EnableGlance                       bool
 	PrimaryGlance                      glanceRef
@@ -100,6 +115,7 @@ type settingsData struct {
 	AIDisabledBuiltinTools             []string
 	AIConfigurableBuiltinTools         []aiBuiltinToolInfo
 	CloudSyncDisabledPlugins           []string
+	CloudSyncCrossPlatformHotkeys      bool
 	HiddenPluginStores                 []string
 	ShowScoreTail                      bool
 	ShowPerformanceTail                bool
@@ -157,31 +173,29 @@ type settingItem struct {
 }
 
 type settingsSnapshot struct {
-	isDev        bool
-	tab          string
-	row          int
-	saving       bool
-	restarting   bool
-	restartError string
-	highlight    string
-	tooltip      *settingsInlineTooltipSnapshot
-	search       settingsSearchSnapshot
-	update       updateSettingsSnapshot
-	palette      woxcomponent.ControlTheme
-	plugins      pluginSettingsSnapshot
-	hotkey       hotkeySettingsSnapshot
-	appearance   appearanceSettingsSnapshot
-	theme        themeSettingsSnapshot
-	ai           aiSettingsSnapshot
-	tableEditor  *formTableEditorSnapshot
-	usage        usageSettingsSnapshot
-	about        aboutSettingsSnapshot
-	privacy      privacySettingsSnapshot
-	dataState    dataSettingsSnapshot
-	network      networkSettingsSnapshot
-	runtime      runtimeSettingsSnapshot
-	cloud        cloudSettingsSnapshot
-	general      generalSettingsSnapshot
+	isDev       bool
+	tab         string
+	row         int
+	saving      bool
+	highlight   string
+	tooltip     *settingsInlineTooltipSnapshot
+	search      settingsSearchSnapshot
+	update      updateSettingsSnapshot
+	palette     woxcomponent.ControlTheme
+	plugins     pluginSettingsSnapshot
+	hotkey      hotkeySettingsSnapshot
+	appearance  appearanceSettingsSnapshot
+	theme       themeSettingsSnapshot
+	ai          aiSettingsSnapshot
+	tableEditor *formTableEditorSnapshot
+	usage       usageSettingsSnapshot
+	about       aboutSettingsSnapshot
+	privacy     privacySettingsSnapshot
+	dataState   dataSettingsSnapshot
+	network     networkSettingsSnapshot
+	runtime     runtimeSettingsSnapshot
+	cloud       cloudSettingsSnapshot
+	general     generalSettingsSnapshot
 }
 
 type settingTab struct {
@@ -196,6 +210,7 @@ var baseSettingTabs = []settingTab{
 	{id: "data", label: "Data & backup"},
 	{id: "cloud", label: "Cloud Sync"},
 	{id: "runtime", label: "Runtime"},
+	{id: "processes", label: "Plugin Processes"},
 	{id: "theme", label: "Themes"},
 	{id: "plugins", label: "Plugins"},
 	{id: "ai", label: "AI"},
@@ -221,14 +236,15 @@ func settingTabs(isDev bool) []settingTab {
 var boolChoices = []settingChoice{{value: "false", label: "Off"}, {value: "true", label: "On"}}
 
 type settingNavSpec struct {
-	id       string
-	tab      string
-	labelKey string
-	fallback string
-	icon     string
-	mode     string
-	depth    int
-	parent   bool
+	id            string
+	tab           string
+	labelKey      string
+	fallback      string
+	icon          string
+	mode          string
+	depth         int
+	parent        bool
+	searchAliases []string
 }
 
 func settingNavSpecs(isDev bool) []settingNavSpec {
@@ -244,6 +260,7 @@ func settingNavSpecs(isDev bool) []settingNavSpec {
 		{id: "plugins.store", tab: "plugins", labelKey: "ui_store_plugins", fallback: "Plugin Store", icon: "▢", mode: "store", depth: 1},
 		{id: "plugins.installed", tab: "plugins", labelKey: "ui_installed_plugins", fallback: "Installed Plugins", icon: "▦", mode: "installed", depth: 1},
 		{id: "plugins.runtime", tab: "runtime", labelKey: "ui_runtime_settings", fallback: "Runtime Settings", icon: "▣", depth: 1},
+		{id: "plugins.processes", tab: "processes", labelKey: "ui_runtime_processes_section", fallback: "Plugin Processes", icon: "⚡", depth: 1},
 		{id: "themes", labelKey: "ui_themes", fallback: "Themes", icon: "◉", parent: true},
 		{id: "themes.store", tab: "theme", labelKey: "ui_store_themes", fallback: "Theme Store", icon: "▢", mode: "store", depth: 1},
 		{id: "themes.installed", tab: "theme", labelKey: "ui_installed_themes", fallback: "Installed Themes", icon: "⌁", mode: "installed", depth: 1},
@@ -275,6 +292,8 @@ func activeSettingNavID(tab string, pluginsStore bool, themesMode string) string
 		return "plugins.installed"
 	case "runtime":
 		return "plugins.runtime"
+	case "processes":
+		return "plugins.processes"
 	case "theme":
 		switch themesMode {
 		case "store":
@@ -312,7 +331,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 			return err
 		}
 	}
-	if err := a.reloadSettingsForWindow(); err != nil {
+	if err := a.reloadSettings(); err != nil {
 		return err
 	}
 	if err := a.hideWindow(true); err != nil {
@@ -334,11 +353,21 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 			return err
 		}
 		if err := a.pluginSettings.reloadPlugins(store, windowContext.Param); err != nil {
-			log.Printf("load settings plugins: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "load settings plugins failed: "+diagnostic.ErrorKind(err))
 		}
 	}
 	if err := a.runOnUI("open settings state", func() {
 		a.settingsWindow.beginSessionLocked(tab)
+		if isWidgetSettingsPath(windowContext.Path) {
+			a.widgets.editing = windowContext.Param
+			a.widgets.openManager()
+		} else {
+			a.widgets.managing = false
+		}
+		a.syncHolidayDecoration()
+		if tab == "processes" {
+			a.runtimeSettings.pollPluginProcesses()
+		}
 		a.settingsSearch.SetEditor(woxwidget.NewTextEditingController(""))
 		a.settingsSearch.SetFocused(tab != "plugins")
 		a.settingsSearch.SetPanel(false)
@@ -364,15 +393,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		if editor := a.themeSettings.ThemeEditor(); editor == nil || (!editor.saving && !themeEditorDirtyLocked(editor)) {
 			a.themeSettings.SetThemeEditor(nil)
 		}
-		if form := a.hotkeySettings.Form(); form != nil {
-			form.active = tab == "hotkey"
-		}
-		if form := a.generalSettings.Form(); form != nil {
-			form.active = tab == "general"
-		}
-		if form := a.aiSettings.Form(); form != nil {
-			form.active = tab == "ai"
-		}
+		a.rebuildSettingsFormsOnUI(a.generalSettings.Data())
 		if tab == "theme" {
 			a.themeSettings.SetThemesMode(themeMode)
 			a.themeSettings.SetThemes(nil)
@@ -434,6 +455,9 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if tab == "runtime" {
 		util.Go(a.lifecycleCtx, "reload runtime statuses", a.runtimeSettings.reloadRuntimeStatuses)
+	}
+	if tab == "processes" {
+		util.Go(a.lifecycleCtx, "reload runtime plugin processes", a.runtimeSettings.reloadPluginProcesses)
 	}
 	if tab == "about" {
 		util.Go(a.lifecycleCtx, "reload about version", a.reloadAboutVersion)
@@ -500,30 +524,27 @@ func (a *App) focusHotkeySetting(key string) {
 	}
 }
 
-// reloadSettings refreshes the shared settings snapshot and language catalog. Settings
-// window forms are rebuilt only while a settings or onboarding window is open; the hidden
-// launcher previously kept three fully built editor forms (AI provider tables, hotkeys,
-// query shortcuts) resident from startup even though nothing could show them.
 func (a *App) reloadSettings() error {
-	return a.reloadSettingsWithForms(false)
+	_, err := a.reloadSettingsSnapshot()
+	return err
 }
 
-// reloadSettingsForWindow reloads settings and always builds the editor forms. It is used
-// right before a settings or onboarding window opens, when the open flags are not set yet.
-func (a *App) reloadSettingsForWindow() error {
-	return a.reloadSettingsWithForms(true)
-}
-
-func (a *App) reloadSettingsWithForms(forceForms bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+// reloadSettingsSnapshot returns the published revision, or zero when a newer
+// snapshot already won. Pending and failed reads do not supersede successful ones.
+func (a *App) reloadSettingsSnapshot() (uint64, error) {
+	if a.isDestroyed() {
+		return 0, context.Canceled
+	}
+	revision := a.generalSettings.reloadRevision.Add(1)
+	ctx, cancel := context.WithTimeout(a.lifecycleCtx, 5*time.Second)
 	defer cancel()
 	loaded, err := a.services.GeneralSettings(ctx, a.sessionID)
 	if err != nil {
-		return fmt.Errorf("load Wox settings: %w", err)
+		return 0, fmt.Errorf("load Wox settings: %w", err)
 	}
 	data, err := settingsDataFromContract(loaded)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	languages, _ := a.services.AvailableLanguages(ctx, a.sessionID)
 	languageChoices := make([]settingChoice, 0, len(languages))
@@ -536,9 +557,7 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 	if data.LaunchMode == "" {
 		data.LaunchMode = "continue"
 	}
-	if data.StartPage == "" {
-		data.StartPage = "mru"
-	}
+	data.StartPage = string(setting.NormalizeStartPage(data.StartPage))
 	if data.ShowPosition == "" {
 		data.ShowPosition = "mouse_screen"
 	}
@@ -551,30 +570,35 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 	if data.LogLevel == "" {
 		data.LogLevel = "INFO"
 	}
+	var applied uint64
 	var applyErr error
-	densityChanged := false
 	if err := a.runOnUI("apply general settings snapshot", func() {
+		if a.isDestroyed() {
+			applyErr = context.Canceled
+			return
+		}
+		if revision <= a.generalSettings.appliedRevision {
+			return
+		}
+		a.generalSettings.appliedRevision = revision
+		applied = revision
 		// A reload still returns the shortcut that was registered before import.
 		data = a.onboarding.applyStagedHotkey(data)
-		if forceForms || a.settingsWindow.open || a.onboarding.isOpen() {
-			aiForm := newAISettingsForm(data)
-			hotkeyForm := newHotkeySettingsForm(data)
-			generalForm := newGeneralQuerySettingsForm(data)
-			applyAIProviderCatalogLocked(&aiForm, a.aiSettings.ProviderCatalog())
-			aiForm.active = a.settingsWindow.open && a.settingsWindow.tab == "ai"
-			hotkeyForm.active = a.settingsWindow.open && a.settingsWindow.tab == "hotkey"
-			generalForm.active = a.settingsWindow.open && a.settingsWindow.tab == "general"
-			a.aiSettings.SetForm(&aiForm)
-			a.hotkeySettings.SetForm(&hotkeyForm)
-			a.generalSettings.SetForm(&generalForm)
+		if a.settingsWindow.open || a.onboarding.isOpen() {
+			a.rebuildSettingsFormsOnUI(data)
 		}
 
 		nextDensityMetrics := launcherDensityMetricsFor(data.UIDensity)
-		densityChanged = a.appearance.densityMetrics != nextDensityMetrics
+		densityChanged := a.appearance.densityMetrics != nextDensityMetrics
 		a.appearance.densityMetrics = nextDensityMetrics
 		// Domain controllers receive the same authoritative payload in one UI transaction.
+		previous := a.generalSettings.Data()
+		homepageChanged := previous.ShowHomepageResults != data.ShowHomepageResults ||
+			data.ShowHomepageResults && previous.HomepageMaxResultCount != data.HomepageMaxResultCount
 		a.generalSettings.ApplyData(data)
+		a.syncHolidayDecoration()
 		a.generalSettings.SetLanguages(languageChoices)
+		a.generalSettings.languagePicker.setCatalog(languages)
 		a.networkSettings.ApplyData(data.HttpProxyEnabled, data.HttpProxyURL)
 		a.webView.syncWebViewActionHotkey()
 		if a.window != nil {
@@ -601,16 +625,35 @@ func (a *App) reloadSettingsWithForms(forceForms bool) error {
 			}
 			_ = window.Invalidate()
 		}
+		// Check visibility and register the refresh in one UI turn so it cannot replace a newer edit.
+		if applyErr == nil && homepageChanged && a.showsHomepageWidgetRow() {
+			applyErr = a.requestHomepage()
+		}
+		if applyErr == nil && densityChanged && a.window != nil {
+			applyErr = a.applyWindowBoundsOnUI(false)
+		}
 	}); err != nil {
-		return err
+		return 0, err
 	}
-	if applyErr != nil {
-		return applyErr
-	}
-	if densityChanged && a.window != nil {
-		return a.applyWindowBounds()
-	}
-	return nil
+	return applied, applyErr
+}
+
+// rebuildSettingsFormsOnUI runs when a window opens and on subsequent reloads.
+// Building from the published data at open time covers reloads that finished
+// while the window was still being prepared, without retaining hidden forms.
+func (a *App) rebuildSettingsFormsOnUI(data settingsData) {
+	previousHotkeyForm := a.hotkeySettings.Form()
+	aiForm := newAISettingsForm(data)
+	hotkeyForm := newHotkeySettingsForm(data)
+	generalForm := newGeneralQuerySettingsForm(data)
+	applyAIProviderCatalogLocked(&aiForm, a.aiSettings.ProviderCatalog())
+	aiForm.active = a.settingsWindow.open && a.settingsWindow.tab == "ai"
+	hotkeyForm.active = a.onboarding.isOpen() || (a.settingsWindow.open && a.settingsWindow.tab == "hotkey")
+	generalForm.active = a.settingsWindow.open && a.settingsWindow.tab == "general"
+	a.aiSettings.SetForm(&aiForm)
+	a.hotkeySettings.SetForm(&hotkeyForm)
+	a.hotkeyRecording.retargetHotkeyRecording(previousHotkeyForm, &hotkeyForm)
+	a.generalSettings.SetForm(&generalForm)
 }
 
 // settingsDataFromContract adapts core domain types to launcher-owned form state.
@@ -657,7 +700,14 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		SelectionHotkey:                    loaded.SelectionHotkey,
 		RefinementHotkey:                   loaded.RefinementHotkey,
 		ActionPanelHotkey:                  loaded.ActionPanelHotkey,
+		PreviewToggleHotkey:                loaded.PreviewToggleHotkey,
+		ClearQueryHotkey:                   loaded.ClearQueryHotkey,
+		RecallQueryHotkey:                  loaded.RecallQueryHotkey,
 		NavigationBindings:                 loaded.NavigationBindings,
+		NavigationUpHotkey:                 loaded.NavigationUpHotkey,
+		NavigationDownHotkey:               loaded.NavigationDownHotkey,
+		NavigationLeftHotkey:               loaded.NavigationLeftHotkey,
+		NavigationRightHotkey:              loaded.NavigationRightHotkey,
 		IgnoreHotkeysOnFullscreen:          loaded.IgnoreHotkeysOnFullscreen,
 		FullscreenDetectionSupported:       loaded.FullscreenDetectionSupported,
 		IgnoredHotkeyApps:                  ignoredHotkeyApps,
@@ -668,8 +718,6 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		IsLinuxWaylandSession:              loaded.IsLinuxWaylandSession,
 		SelectionQuerySupported:            loaded.SelectionQuerySupported,
 		TrayQuerySupported:                 loaded.TrayQuerySupported,
-		UseSoftwareRendering:               loaded.UseSoftwareRendering,
-		SoftwareRenderingRestartRequired:   loaded.SoftwareRenderingRestartRequired,
 		UsePinYin:                          loaded.UsePinYin,
 		SwitchInputMethodABC:               loaded.SwitchInputMethodABC,
 		HideOnStart:                        loaded.HideOnStart,
@@ -685,8 +733,12 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		ShowDisplay:                        loaded.ShowDisplay,
 		EnableAutoBackup:                   loaded.EnableAutoBackup,
 		EnableAutoUpdate:                   loaded.EnableAutoUpdate,
+		ManagedUpdateCommand:               loaded.ManagedUpdateCommand,
 		ReleaseChannel:                     string(loaded.ReleaseChannel),
 		EnableAnonymousUsageStats:          loaded.EnableAnonymousUsageStats,
+		DeveloperAPIEnabled:                loaded.DeveloperAPIEnabled,
+		DeveloperAPIActive:                 loaded.DeveloperAPIActive,
+		DeveloperAPIPort:                   loaded.DeveloperAPIPort,
 		EnablePrivacyMode:                  loaded.EnablePrivacyMode,
 		EnableOfflineMode:                  loaded.EnableOfflineMode,
 		CustomPythonPath:                   loaded.CustomPythonPath,
@@ -694,9 +746,14 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		CloudSyncServerURL:                 loaded.CloudSyncServerURL,
 		AppWidth:                           loaded.AppWidth,
 		MaxResultCount:                     loaded.MaxResultCount,
+		PluginIdleExitSeconds:              loaded.PluginIdleExitSeconds,
+		EnablePluginStandby:                loaded.EnablePluginStandby,
 		UIDensity:                          string(loaded.UIDensity),
 		ThemeID:                            loaded.ThemeID,
 		AppFontFamily:                      loaded.AppFontFamily,
+		HolidayDecorations:                 loaded.HolidayDecorations,
+		ShowHomepageResults:                loaded.ShowHomepageResults,
+		HomepageMaxResultCount:             loaded.HomepageMaxResultCount,
 		EnableQueryCompletionHint:          loaded.EnableQueryCompletionHint,
 		EnableGlance:                       loaded.EnableGlance,
 		PrimaryGlance:                      glanceRef{PluginID: loaded.PrimaryGlance.PluginId, GlanceID: loaded.PrimaryGlance.GlanceId},
@@ -707,6 +764,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		AIDisabledBuiltinTools:             append([]string(nil), loaded.AIDisabledBuiltinTools...),
 		AIConfigurableBuiltinTools:         aiBuiltinToolInfosFromContract(loaded.AIConfigurableBuiltinTools),
 		CloudSyncDisabledPlugins:           append([]string(nil), loaded.CloudSyncDisabledPlugins...),
+		CloudSyncCrossPlatformHotkeys:      loaded.CloudSyncCrossPlatformHotkeys,
 		HiddenPluginStores:                 append([]string(nil), loaded.HiddenPluginStores...),
 		ShowScoreTail:                      loaded.ShowScoreTail,
 		ShowPerformanceTail:                loaded.ShowPerformanceTail,
@@ -746,6 +804,12 @@ func (a *App) closeSettings() error {
 }
 
 func (a *App) onSettingsKey(event woxui.KeyEvent) bool {
+	if a.generalSettings.developerTokenRotationPending {
+		if event.Key == woxui.KeyEscape {
+			a.generalSettings.finishDeveloperTokenRotation(false)
+		}
+		return true
+	}
 	if a.onPrivacySettingsKey(event) {
 		return true
 	}
@@ -776,6 +840,11 @@ func (a *App) onSettingsKey(event woxui.KeyEvent) bool {
 	// A focused search field owns printable keys; stale page editors must not consume them.
 	if a.settingsSearch.Focused() {
 		return false
+	}
+	if a.widgets.managerVisible(a.settingsWindow.tab) {
+		// The focused widget control already handled its keys. Text edits save on change;
+		// an unclaimed Return must not activate the selected row of the hidden General page.
+		return event.Key == woxui.KeyEnter && event.Modifiers == 0
 	}
 	if a.pluginSettings.onPluginSettingsKey(event) {
 		return true
@@ -846,38 +915,38 @@ func (a *App) settingsSnapshot() settingsSnapshot {
 		tableEditor = snapshotFormTableEditorLocked(a.formTables.settingsEditor)
 	}
 	return settingsSnapshot{
-		isDev:        a.isDev,
-		tab:          a.settingsWindow.tab,
-		row:          a.settingsWindow.row,
-		saving:       a.settingsWindow.saving,
-		restarting:   a.settingsWindow.restarting,
-		restartError: a.settingsWindow.restartError,
-		highlight:    a.settingsWindow.flash,
-		tooltip:      tooltip,
-		search:       search,
-		update:       update,
-		palette:      settingsPalette(),
-		plugins:      plugins,
-		hotkey:       hotkey,
-		appearance:   appearance,
-		theme:        theme,
-		ai:           ai,
-		tableEditor:  tableEditor,
-		usage:        usage,
-		about:        about,
-		privacy:      privacy,
-		dataState:    dataState,
-		network:      network,
-		runtime:      runtime,
-		cloud:        cloud,
-		general:      general,
+		isDev:       a.isDev,
+		tab:         a.settingsWindow.tab,
+		row:         a.settingsWindow.row,
+		saving:      a.settingsWindow.saving,
+		highlight:   a.settingsWindow.flash,
+		tooltip:     tooltip,
+		search:      search,
+		update:      update,
+		palette:     settingsPalette(),
+		plugins:     plugins,
+		hotkey:      hotkey,
+		appearance:  appearance,
+		theme:       theme,
+		ai:          ai,
+		tableEditor: tableEditor,
+		usage:       usage,
+		about:       about,
+		privacy:     privacy,
+		dataState:   dataState,
+		network:     network,
+		runtime:     runtime,
+		cloud:       cloud,
+		general:     general,
 	}
 }
 
 func (a *App) selectSettingTab(tab string) {
+	a.generalSettings.resetDeveloperTokenState()
 	if tab == "debug" && !a.isDev {
 		return
 	}
+	a.widgets.managing = false
 	a.settingsSearch.blurSettingsSearch()
 	a.hotkeyRecording.stopHotkeyRecording()
 	loadPlugins := false
@@ -948,6 +1017,10 @@ func (a *App) selectSettingTab(tab string) {
 	if tab == "theme" && a.themeSettings.ThemesMode() == "" {
 		a.themeSettings.SetThemesMode("installed")
 	}
+	if tab == "processes" {
+		a.runtimeSettings.pollPluginProcesses()
+		util.Go(a.lifecycleCtx, "reload runtime plugin processes", a.runtimeSettings.reloadPluginProcesses)
+	}
 	pluginSnap := a.pluginSettings.Snapshot()
 	loadPlugins = tab == "plugins" && !pluginSnap.PluginsLoaded && !pluginSnap.PluginsLoading
 	themeEditor := a.themeSettings.ThemeEditor()
@@ -978,7 +1051,7 @@ func (a *App) selectSettingTab(tab string) {
 	if loadPlugins {
 		util.Go(a.lifecycleCtx, "reload settings plugins", func() {
 			if err := a.pluginSettings.reloadPlugins(pluginStore, ""); err != nil {
-				log.Printf("load plugins: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "load plugins failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 	}
@@ -996,7 +1069,7 @@ func (a *App) selectSettingTab(tab string) {
 		mode := a.themeSettings.ThemesMode()
 		util.Go(a.lifecycleCtx, "reload settings themes", func() {
 			if err := a.themeSettings.reloadThemes(mode, ""); err != nil {
-				log.Printf("load themes: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "load themes failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 	}
@@ -1078,6 +1151,9 @@ func (a *App) selectSettingsNavItem(item settingNavSpec) {
 		return
 	}
 	a.selectSettingTab(item.tab)
+	if item.mode == widgetSettingsPath {
+		a.widgets.openManager()
+	}
 }
 
 func (a *App) moveSettingTab(delta int) {
@@ -1137,6 +1213,10 @@ func (c *generalSettingsController) activateSetting(direction int) {
 		return
 	}
 	if item.disabled {
+		return
+	}
+	if item.key == "LangCode" {
+		c.openSettingChoicePicker(c.localizedSettingItem(item))
 		return
 	}
 	if item.key == "UsagePeriod" {
@@ -1293,7 +1373,7 @@ func (c *generalSettingsController) browseBuiltInSettingFile(item settingItem) {
 	}
 	path, err := settingsWindow.PickFile(woxui.FileDialogOptions{})
 	if err != nil {
-		log.Printf("select setting file %s: %v", item.key, err)
+		util.GetLogger().Warn(c.lifecycleCtx, "select setting file failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	if path == "" {
@@ -1348,7 +1428,10 @@ func (c *generalSettingsController) writeGeneralSetting(key, value string) error
 func (c *generalSettingsController) saveSettingFailed(key string, err error) {
 	_ = c.runOnUI("apply general setting save", func() {
 		c.settings.saving = false
-		log.Printf("save setting %s: %v", key, err)
+		if strings.HasPrefix(key, "DeveloperAPI") {
+			c.developerFeedback = "ui_dev_error"
+		}
+		util.GetLogger().Warn(c.lifecycleCtx, "save setting failed: "+diagnostic.ErrorKind(err))
 		c.settings.invalidateSettingsWindow()
 	})
 }
@@ -1369,7 +1452,7 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 		// must not turn a successful setting save into an unsaved edit.
 		restartCtx, restartCancel := context.WithTimeout(context.Background(), 20*time.Second)
 		if restartErr := a.services.RestartRuntime(restartCtx, a.sessionID, runtime); restartErr != nil {
-			util.GetLogger().Error(restartCtx, fmt.Sprintf("restart %s after saving executable path: %v", runtime, restartErr))
+			util.GetLogger().Error(restartCtx, fmt.Sprintf("restart %s after saving executable path: %s", runtime, diagnostic.ErrorKind(restartErr)))
 		}
 		restartCancel()
 	}
@@ -1384,6 +1467,12 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 	reloadGlanceCatalog := false
 	_ = a.runOnUI("apply general setting save", func() {
 		a.settingsWindow.saving = false
+		if strings.HasPrefix(item.key, "DeveloperAPI") || item.key == "EnablePrivacyMode" {
+			a.generalSettings.resetDeveloperTokenState()
+			if err != nil && item.key != "EnablePrivacyMode" {
+				a.generalSettings.developerFeedback = "ui_dev_error"
+			}
+		}
 		if a.generalSettings.EditKey() == item.key {
 			if err == nil {
 				a.generalSettings.EndEdit()
@@ -1400,7 +1489,7 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 			}
 		}
 		if err != nil {
-			log.Printf("save setting %s: %v", item.key, err)
+			util.GetLogger().Warn(a.lifecycleCtx, "save setting failed: "+diagnostic.ErrorKind(err))
 		}
 		if err == nil && (item.key == "EnableGlance" || item.key == "PrimaryGlance") {
 			a.glance.stopGlanceLocked(true)
@@ -1428,12 +1517,57 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 			util.Go(a.lifecycleCtx, "reload runtime statuses", a.runtimeSettings.reloadRuntimeStatuses)
 		}
 	}
+	switch item.key {
+	case "PluginIdleExitSeconds", "EnablePluginStandby":
+		if err != nil {
+			a.runtimeSettings.SetProcessSettingError(item.key, err.Error())
+		} else {
+			a.runtimeSettings.SetProcessSettingError(item.key, "")
+			util.Go(a.lifecycleCtx, "reload plugin processes after settings change", a.runtimeSettings.reloadPluginProcesses)
+		}
+	}
 	a.publishSettingsChanged(item.key)
+}
+
+// openInstalledPluginSettings jumps from another Settings page to one installed plugin's detail page.
+// It runs on the UI thread and mirrors the dirty-form guard used by settings search results.
+func (a *App) openInstalledPluginSettings(pluginID string) {
+	if pluginID == "" {
+		return
+	}
+	plugins := a.pluginSettings.Plugins()
+	if !a.pluginSettings.PluginsStore() && a.pluginSettings.PluginsLoaded() && !a.pluginSettings.PluginsLoading() {
+		for index, item := range plugins {
+			if item.ID == pluginID {
+				a.selectSettingTab("plugins")
+				a.pluginSettings.selectPlugin(index)
+				return
+			}
+		}
+	}
+	if form := a.pluginSettings.Form(); form != nil {
+		syncFormFieldsEditorLocked(&form.formFieldsState)
+		if pluginFormDirty(form.definitions, form.values, form.initial) {
+			a.pluginSettings.submitPluginSettings()
+		}
+	}
+	a.pluginSettings.SetPluginsStore(false)
+	a.pluginSettings.SetPluginsLoaded(false)
+	a.pluginSettings.SetPluginsLoading(true)
+	a.pluginSettings.SetPluginsError("")
+	a.pluginSettings.SetSelected(-1)
+	a.pluginSettings.SetForm(nil)
+	a.selectSettingTab("plugins")
+	util.Go(a.lifecycleCtx, "open plugin settings", func() {
+		if err := a.pluginSettings.reloadPlugins(false, pluginID); err != nil {
+			util.GetLogger().Warn(a.lifecycleCtx, "open plugin settings failed: "+diagnostic.ErrorKind(err))
+		}
+	})
 }
 
 func settingTabForPath(path string) string {
 	switch strings.TrimSpace(path) {
-	case "", "/", "/general":
+	case "", "/", "/general", widgetSettingsPath, legacyWidgetSettingsPath:
 		return "general"
 	case "/ui", "/appearance":
 		return "appearance"
@@ -1447,6 +1581,8 @@ func settingTabForPath(path string) string {
 		return "cloud"
 	case "/runtime", "/plugins/runtime", "plugins.runtime":
 		return "runtime"
+	case "/processes", "/plugins/processes", "plugins.processes":
+		return "processes"
 	case "/themes", "/themes/installed", "themes.installed", "/themes/store", "themes.store", "/themes/edit", "/themes.edit", "themes.edit":
 		return "theme"
 	case "/plugin", "/plugins", "/plugins/installed", "plugins.installed", "/plugin/setting":
@@ -1482,6 +1618,10 @@ func settingItemsForSnapshot(snapshot settingsSnapshot) []settingItem {
 		return nil
 	}
 	items := settingItems(snapshot.tab, snapshot.general.Data)
+	// A failed first bind leaves the switch off. Let the user fix the port before retrying.
+	if snapshot.tab == "general" && snapshot.general.DeveloperFeedback == "ui_dev_error" && !snapshot.general.Data.DeveloperAPIEnabled && !snapshot.general.Data.EnablePrivacyMode {
+		items = append(items, developerPortItem(snapshot.general.Data.DeveloperAPIPort))
+	}
 	if snapshot.tab == "updates" {
 		for index := range items {
 			if items[index].key == "ReleaseChannel" {
@@ -1561,6 +1701,20 @@ func glanceRefJSON(ref glanceRef) string {
 	return string(encoded)
 }
 
+// resultCountChoices includes both endpoints of the setting's range.
+func resultCountChoices(minCount, maxCount int) []settingChoice {
+	choices := make([]settingChoice, 0, maxCount-minCount+1)
+	for count := minCount; count <= maxCount; count++ {
+		label := strconv.Itoa(count)
+		choices = append(choices, settingChoice{value: label, label: label})
+	}
+	return choices
+}
+
+func developerPortItem(port int) settingItem {
+	return settingItem{key: "DeveloperAPIPort", title: "Port", value: strconv.Itoa(port), text: true, controlWidth: 140}
+}
+
 func settingItems(tab string, data settingsData) []settingItem {
 	boolValue := func(value bool) string {
 		if value {
@@ -1574,21 +1728,17 @@ func settingItems(tab string, data settingsData) []settingItem {
 		for width := 600; width <= 1600; width += 50 {
 			widthChoices = append(widthChoices, settingChoice{value: fmt.Sprintf("%d", width), label: fmt.Sprintf("%d", width)})
 		}
-		resultChoices := make([]settingChoice, 0, 11)
-		for count := 5; count <= 15; count++ {
-			resultChoices = append(resultChoices, settingChoice{value: fmt.Sprintf("%d", count), label: fmt.Sprintf("%d", count)})
-		}
 		return []settingItem{
 			{key: "LangCode", title: "Language", description: "Language used by Wox", value: data.LangCode, choices: []settingChoice{{data.LangCode, data.LangCode}}},
 			{key: "ShowPosition", title: "Window position", description: "Display used when Wox opens", value: data.ShowPosition, choices: []settingChoice{{"mouse_screen", "Mouse display"}, {"active_screen", "Active display"}, {"last_location", "Last location"}, {"specific_screen", "Specific screen"}}},
 			{key: "ShowTray", title: "Tray icon", description: "Show Wox in the system tray or menu bar", value: boolValue(data.ShowTray), choices: boolChoices},
 			{key: "AppWidth", title: "Launcher width", description: "Logical width of the query and result window", value: fmt.Sprintf("%d", data.AppWidth), choices: widthChoices},
-			{key: "UiDensity", title: "UI density", description: "Spacing and row size across the launcher", value: data.UIDensity, choices: []settingChoice{{"compact", "Compact"}, {"normal", "Normal"}, {"comfortable", "Comfortable"}}},
+			{key: "UiDensity", title: "UI density", description: "Spacing and row size across the launcher", value: data.UIDensity, choices: []settingChoice{{"compact", "Compact"}, {"normal", "Normal"}, {"comfortable", "Comfortable"}, {"large", "Large"}}},
 			{key: "EnableQueryCompletionHint", title: "Query completion hints", description: "Show completion text while typing", value: boolValue(data.EnableQueryCompletionHint), choices: boolChoices},
-			{key: "MaxResultCount", title: "Maximum results", description: "Number of result rows visible before scrolling", value: fmt.Sprintf("%d", data.MaxResultCount), choices: resultChoices},
+			{key: "HolidayDecorations", title: "i18n:ui_holiday_decorations", description: "i18n:ui_holiday_decorations_tips", value: boolValue(data.HolidayDecorations), choices: boolChoices},
+			{key: "MaxResultCount", title: "Maximum results", description: "Number of result rows visible before scrolling", value: fmt.Sprintf("%d", data.MaxResultCount), choices: resultCountChoices(setting.MinDisplayResultCount, setting.MaxDisplayResultCount)},
 			{key: "EnableGlance", title: "Glance", description: "Show glance content beside the query", value: boolValue(data.EnableGlance), choices: boolChoices},
 			{key: "HideGlanceIcon", title: "Hide glance icon", description: "Keep the query box visually minimal", value: boolValue(data.HideGlanceIcon), choices: boolChoices},
-			{key: "UseSoftwareRendering", title: "i18n:ui_software_rendering", description: "i18n:ui_software_rendering_tips", value: boolValue(data.UseSoftwareRendering), choices: boolChoices},
 		}
 	case "hotkey":
 		modifier := "Alt"
@@ -1599,6 +1749,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{string(setting.NavigationBindingModeOff), "Disabled"},
 			{string(setting.NavigationBindingModeEmacs), "Emacs"},
 			{string(setting.NavigationBindingModeVim), "Vim"},
+			{string(setting.NavigationBindingModeCustom), "Custom"},
 		}, choiceDescriptions: map[string]string{
 			string(setting.NavigationBindingModeEmacs): fmt.Sprintf("%s + B/F/P/N", modifier),
 			string(setting.NavigationBindingModeVim):   fmt.Sprintf("%s + H/J/K/L", modifier),
@@ -1613,6 +1764,15 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "CustomPythonPath", title: "Python executable", description: "Optional Python 3.10 or newer executable", value: data.CustomPythonPath, text: true, browseFile: true},
 			{key: "CustomNodejsPath", title: "Node.js executable", description: "Optional Node.js 20 or newer executable", value: data.CustomNodejsPath, text: true, browseFile: true},
 		}
+	case "processes":
+		idleSeconds := data.PluginIdleExitSeconds
+		if idleSeconds < setting.MinPluginIdleExitSeconds {
+			idleSeconds = setting.DefaultPluginIdleExitSeconds
+		}
+		return []settingItem{
+			{key: "PluginIdleExitSeconds", title: "Idle exit timeout", description: "Automatically stop idle on-demand plugins after this many seconds (minimum 30)", value: fmt.Sprintf("%d", idleSeconds), text: true},
+			{key: "EnablePluginStandby", value: boolValue(data.EnablePluginStandby), choices: boolChoices},
+		}
 	case "debug":
 		performanceDisabled := !data.ShowPerformanceTail
 		return []settingItem{
@@ -1625,6 +1785,9 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "ShowPerformanceTailUiReceived", title: "UI received timing", description: "Show time until the Go UI received the result", value: boolValue(data.ShowPerformanceTailUIReceived), choices: boolChoices, disabled: performanceDisabled},
 		}
 	case "updates":
+		if data.ManagedUpdateCommand != "" {
+			return nil
+		}
 		return []settingItem{
 			{key: "EnableAutoUpdate", title: "Enable auto update", description: "Download updates in the background and wait for confirmation before installing", value: boolValue(data.EnableAutoUpdate), choices: boolChoices},
 			{key: "ReleaseChannel", title: "Update channel", description: "Choose whether Wox checks the stable update channel or the beta update channel", value: data.ReleaseChannel, choices: []settingChoice{{"stable", "Stable channel"}, {"beta", "Beta channel"}}},
@@ -1640,14 +1803,29 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "EnableAutostart", title: "Start at login", description: "Launch Wox when the desktop session starts", value: boolValue(data.EnableAutostart), choices: boolChoices},
 			{key: "HideOnStart", title: "Start hidden", description: "Keep Wox hidden after startup", value: boolValue(data.HideOnStart), choices: boolChoices},
 			{key: "LaunchMode", title: "Launch mode", description: "Start fresh or continue the previous query", value: data.LaunchMode, choices: []settingChoice{{"fresh", "Fresh"}, {"continue", "Continue"}}},
-			{key: "StartPage", title: "Start page", description: "Content shown for an empty query", value: data.StartPage, choices: []settingChoice{{"blank", "Blank"}, {"mru", "Recent"}}},
-			{key: "HideOnLostFocus", title: "Hide on focus loss", description: "Dismiss the launcher when focus moves away", value: boolValue(data.HideOnLostFocus), choices: boolChoices},
-			{key: "UsePinYin", title: "Pinyin search", description: "Match Chinese text with Pinyin", value: boolValue(data.UsePinYin), choices: boolChoices},
-			{key: "SwitchInputMethodABC", title: "Switch input method", description: "Use the Latin input source when Wox opens", value: boolValue(data.SwitchInputMethodABC), choices: boolChoices},
-			{key: "HttpProxyEnabled", title: "HTTP proxy", value: boolValue(data.HttpProxyEnabled), choices: boolChoices},
-			{key: "HttpProxyUrl", title: "Proxy URL", value: data.HttpProxyURL, text: true, controlWidth: 300, disabled: !data.HttpProxyEnabled},
+			{key: "StartPage", title: "Start page", description: "Content shown for an empty query", value: data.StartPage, choices: []settingChoice{{"blank", "Blank"}, {"homepage", "Homepage"}}},
 		}
-
+		if setting.NormalizeStartPage(setting.StartPage(data.StartPage)) == setting.StartPageHomepage {
+			items = append(items, settingItem{key: "ShowHomepageResults", title: "Show frequent results", description: "Show frequently used and manually added results on the homepage", value: boolValue(data.ShowHomepageResults), choices: boolChoices})
+			if data.ShowHomepageResults {
+				items = append(items, settingItem{key: "HomepageMaxResultCount", value: strconv.Itoa(data.HomepageMaxResultCount), choices: resultCountChoices(setting.MinHomepageResultCount, setting.MaxHomepageResultCount)})
+			}
+		}
+		items = append(items,
+			settingItem{key: "HideOnLostFocus", title: "Hide on focus loss", description: "Dismiss the launcher when focus moves away", value: boolValue(data.HideOnLostFocus), choices: boolChoices},
+			settingItem{key: "UsePinYin", title: "Pinyin search", description: "Match Chinese text with Pinyin", value: boolValue(data.UsePinYin), choices: boolChoices},
+			settingItem{key: "SwitchInputMethodABC", title: "Switch input method", description: "Use the Latin input source when Wox opens", value: boolValue(data.SwitchInputMethodABC), choices: boolChoices},
+			settingItem{key: "HttpProxyEnabled", title: "HTTP proxy", value: boolValue(data.HttpProxyEnabled), choices: boolChoices},
+			settingItem{key: "HttpProxyUrl", title: "Proxy URL", value: data.HttpProxyURL, text: true, controlWidth: 300, disabled: !data.HttpProxyEnabled},
+			settingItem{key: "DeveloperAPIEnabled", title: "Local HTTP API", value: boolValue(data.DeveloperAPIEnabled), choices: boolChoices, disabled: data.EnablePrivacyMode},
+		)
+		if !data.DeveloperAPIEnabled || data.EnablePrivacyMode {
+			return items
+		}
+		items = append(items, developerPortItem(data.DeveloperAPIPort))
+		if data.DeveloperAPIActive {
+			items = append(items, settingItem{key: "DeveloperAPIToken", title: "Access token"})
+		}
 		return items
 	}
 }
@@ -1685,27 +1863,4 @@ func settingValueLabel(item settingItem) string {
 		}
 	}
 	return item.value
-}
-
-// restartFromSettings keeps repeated clicks from launching multiple replacement processes.
-func (a *App) restartFromSettings() {
-	if a.settingsWindow.restarting || a.settingsWindow.saving {
-		return
-	}
-	a.settingsWindow.restarting = true
-	a.settingsWindow.restartError = ""
-	a.settingsWindow.invalidateSettingsWindow()
-	util.Go(a.lifecycleCtx, "restart Wox from settings", func() {
-		err := a.services.RestartWox(context.Background(), a.sessionID)
-		if err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("restart Wox from settings: %v", err))
-		}
-		_ = a.runOnUI("restart Wox result", func() {
-			a.settingsWindow.restarting = false
-			if err != nil {
-				a.settingsWindow.restartError = fmt.Sprintf(a.language.translate("i18n:ui_restart_wox_failed"), err.Error())
-			}
-			a.settingsWindow.invalidateSettingsWindow()
-		})
-	})
 }

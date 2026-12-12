@@ -103,6 +103,8 @@
   "BaseAccentColor": "#70D6A6FF",
   "ActionContainerDividerColor": "#3B4944FF",
   "ResultItemHoverBackgroundColor": "#293C3640",
+  "WidgetBackgroundColor": "#222B2DE6",
+  "WidgetBorderColor": "#3B494466",
   "PreviewBackgroundColor": "#222B2DFF",
   "PreviewBorderColor": "#3B494473",
   "PreviewTagFontColor": "#E5ECE9CC",

@@ -40,6 +40,18 @@ immediately. For runtime registration, pass `debounce_ms` to
 Trigger/command overrides apply to input queries only.
 See the [metadata example and precedence rules](../wox.core/plugin/README.md#query-scheduling).
 
+`await api.get_plugin_info(ctx, GetPluginInfoOption(plugin_id=id))` looks up a local
+plugin without starting it. The result reports `installed`, `enabled`, and `ready`
+along with its name, version, effective triggers, and icon when available. Check
+`err_msg` for lookup errors.
+
+`await api.get_trigger_keywords(ctx, GetTriggerKeywordsOption())` returns a
+`GetTriggerKeywordsResult` whose `trigger_keywords` list contains this plugin's
+effective triggers in configured order, including user overrides, runtime
+registrations, and `*`. For a query that continues searching inside the plugin,
+use the first non-empty trigger other than `*`, followed by the command (when
+present) and search text. If there is no concrete trigger, omit the action.
+
 Use `WoxPreview(..., default_hidden=True)` to keep a result's preview collapsed initially.
 Users can open it with the row icon or toggle it with Ctrl/Cmd+P. The manual choice
 applies to all results in the current query, including live updates. A new query restores
@@ -367,3 +379,57 @@ it is set before `on_hide`. Disposal runs `on_hide` first if still visible, then
 their own tasks; Wox cannot stop arbitrary plugin work. A delayed async hook
 should check the event before starting work and after awaiting. Results removed,
 query caches released, and plugin unloads dispose the session.
+
+## Durable plugin records and files
+
+`get_setting(ctx, key)` and `set_setting(ctx, option)` handle single keys.
+Use `list_settings(ctx, ListSettingsOption(prefix=..., cursor=..., limit=...))`
+to enumerate this plugin's persisted records in key order. The default page size
+is 100, with a maximum of 1000. Continue with `result.next_cursor` until empty.
+Pages reflect concurrent writes and exclude metadata defaults.
+
+Pass a list of `PluginSettingEdit` objects in `SetSettingsOption(items=...)` to
+`set_settings`. An edit supports `value`, `delete`, `is_local`, `platform_specific`
+and an optional `expected_value` or `expect_missing` condition. On any failed
+condition `result.conflict_key` identifies the key and the entire local transaction
+rolls back. Cloud Sync still resolves changes independently by key.
+
+`get_data_folder(ctx, GetDataFolderOption())` returns the durable directory in
+`result.path` on success. The location is `<active Wox user data>/plugin-data/<plugin ID>/`.
+It survives plugin upgrades. Files in this directory are local to the device.
+
+`match_strings(ctx, MatchStringsOption(query, candidates))` scores candidates in input order using the launcher fuzzy matcher and the user’s pinyin setting. Each result contains a match flag and a numeric score.
+
+## Cross-plugin result actions
+
+Publish typed subjects with `Result(title=title, icon=icon, payloads=[QueryResultPayload(type=ResultPayloadType.URL, url=url)])`. A consumer can register an action during initialization.
+
+```python
+async def save_link(ctx, subject):
+    await store_link(ctx, subject.payload.url, subject.source.title)
+
+await api.register_result_action(ctx, RegisterResultActionOption(
+    action=ResultActionDescriptor(
+        id="save_link", name="Save link",
+        matcher=ResultActionMatcher(types=[ResultPayloadType.URL], url_schemes=["https"]),
+    ),
+    handler=save_link,
+))
+```
+
+For a form, supply `type="form"`, `form` fields and `on_submit`. The callback receives the selected payload, its source and the submitted values. See the [matching and lifecycle guide](../wox.core/plugin/README.md#cross-plugin-result-actions).
+
+## Process lifecycle
+
+Acquire a lease during the user action that starts a long-running task. Release it when the task finishes, fails, or is canceled. Core clears outstanding leases when the user stops the process.
+
+```python
+from wox_plugin import AcquireKeepAliveOption, ReleaseKeepAliveOption
+
+lease = await api.acquire_keep_alive(ctx, AcquireKeepAliveOption(reason="Playing radio", key="playback"))
+async def finish_playback():
+    if lease.success:
+        await api.release_keep_alive(ctx, ReleaseKeepAliveOption(lease_id=lease.lease_id))
+```
+
+Declare scheduled work, tools and result actions in the package manifest or single-file header. Core indexes their names while the plugin sleeps. [Manifest examples and handler signatures](../wox.core/plugin/README.md#external-plugin-declarations)

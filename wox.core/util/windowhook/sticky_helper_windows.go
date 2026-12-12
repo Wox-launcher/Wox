@@ -8,28 +8,27 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"golang.org/x/sys/windows"
 )
 
 // HelperDLLPath returns the hook DLL built for the given bitness.
 func HelperDLLPath(is32Bit bool) string {
-	name := "WoxWindowHook64.dll"
 	if is32Bit {
-		name = "WoxWindowHook32.dll"
+		return runtimeFilePath(hookDLL32)
 	}
-	return filepath.Join(util.GetLocation().GetOthersDirectory(), "window_hook", name)
+	return runtimeFilePath(hookDLL64)
 }
 
 // HelperPath returns the 32-bit helper that installs the hook in 32-bit targets.
 func HelperPath() string {
-	return filepath.Join(util.GetLocation().GetOthersDirectory(), "window_hook", "wox-window-hook-helper32.exe")
+	return runtimeFilePath(hookHelper32)
 }
 
 // helperAttachTimeout bounds the wait for the helper's first line. The attach itself
@@ -102,6 +101,9 @@ func RunDialogCommandViaHelper(ctx context.Context, command string, target uintp
 	defer cancel()
 
 	helper := HelperPath()
+	if helper == "" {
+		return false
+	}
 	cmd := exec.CommandContext(runCtx, helper,
 		fmt.Sprintf("-dll=%s", HelperDLLPath(true)),
 		fmt.Sprintf("-command=%s", command),
@@ -131,6 +133,9 @@ func AttachStickyViaHelper(target uintptr, pid int, overlayHWND uintptr) *Helper
 	}
 
 	helper := HelperPath()
+	if helper == "" {
+		return nil
+	}
 	dll := HelperDLLPath(true)
 	cmd := exec.Command(helper,
 		fmt.Sprintf("-dll=%s", dll),
@@ -143,16 +148,16 @@ func AttachStickyViaHelper(target uintptr, pid int, overlayHWND uintptr) *Helper
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper stdin failed: err=%v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper stdin failed: err=%s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper stdout failed: err=%v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper stdout failed: err=%s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 	if err := cmd.Start(); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper start failed: helper=%q err=%v", helper, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("sticky helper start failed: helper=%s err=%s", diagnostic.PathKind(helper), diagnostic.ErrorKind(err)))
 		return nil
 	}
 

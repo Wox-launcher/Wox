@@ -4,9 +4,32 @@ import (
 	"reflect"
 	"testing"
 
+	"wox/common/widget"
 	"wox/plugin"
+	"wox/ui/contract"
 	"wox/ui/dto"
 )
+
+// TestPluginWidgetCatalogMetadata covers localization and OS filtering with no running provider.
+func TestPluginWidgetCatalogMetadata(t *testing.T) {
+	otherOS := "Windows"
+	if plugin.IsAnySupportedInCurrentOS([]string{otherOS}) {
+		otherOS = "Linux"
+	}
+	instance := &plugin.Instance{Metadata: plugin.Metadata{
+		I18n: map[string]map[string]string{"en_US": {"playing": "Now playing", "summary": "Current track"}},
+		Widgets: []widget.Declaration{
+			{Id: "playing", Name: "i18n:playing", Description: "i18n:summary"},
+			{Id: "other", Name: "Other platform", SupportedOS: []string{otherOS}},
+		},
+	}}
+	item := dto.PluginDto{IsDisable: true, Widgets: instance.WidgetDeclarations(t.Context())}
+	got := pluginCatalogItems([]dto.PluginDto{item})[0]
+	want := []contract.PluginContribution{{Name: "Now playing", Description: "Current track"}}
+	if !got.IsDisable || !reflect.DeepEqual(got.Widgets, want) || instance.Metadata.Widgets[0].Name != "i18n:playing" {
+		t.Fatalf("disabled provider widget declarations = %+v, want %+v and unchanged manifest", got.Widgets, want)
+	}
+}
 
 // TestPluginDTOFieldParity guards against silently dropping shared metadata fields
 // when either source schema grows. Reflection stays confined to the test binary.
@@ -83,5 +106,33 @@ func TestStoreManifestDTOStatistics(t *testing.T) {
 	got := storeManifestDTOs([]plugin.StorePluginManifest{{StarCount: &stars, DownloadCount: &downloads}})[0]
 	if got.StarCount == nil || *got.StarCount != 0 || got.DownloadCount == nil || *got.DownloadCount != 42 {
 		t.Fatalf("statistics not preserved: %+v", got)
+	}
+}
+
+func TestStoreManifestWidgetCatalogMetadata(t *testing.T) {
+	otherOS := "Windows"
+	if plugin.IsAnySupportedInCurrentOS([]string{otherOS}) {
+		otherOS = "Linux"
+	}
+	manifest := plugin.StorePluginManifest{
+		Id:   "store-demo",
+		Name: "Store Demo",
+		Widgets: []plugin.StorePluginWidget{
+			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc"},
+			{Id: "other", Name: "Other OS", SupportedOS: []string{otherOS}},
+		},
+		I18n: map[string]map[string]string{
+			"en_US": {
+				"widget_clock":      "World Clock",
+				"widget_clock_desc": "Multiple time zones",
+			},
+		},
+	}
+	item := storeManifestDTOs([]plugin.StorePluginManifest{manifest})[0]
+	item.Widgets = manifest.WidgetDeclarations(t.Context())
+	got := pluginCatalogItems([]dto.PluginDto{item})[0]
+	want := []contract.PluginContribution{{Name: "World Clock", Description: "Multiple time zones"}}
+	if !reflect.DeepEqual(got.Widgets, want) {
+		t.Fatalf("store widget catalog items = %+v, want %+v", got.Widgets, want)
 	}
 }

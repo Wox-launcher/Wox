@@ -171,7 +171,7 @@ func (s *timerState) Build(ctx widget.StateContext, value any) widget.Widget {
 		complete := p.Duration != nil && elapsed >= time.Duration(*p.Duration)*time.Millisecond
 		if p.Running && !p.Paused && complete && !s.completed {
 			s.completed = true
-			if callback := c.builder.tap(p.OnComplete); callback != nil {
+			if callback := c.builder.notify(p.OnComplete); callback != nil {
 				playback := s.playback
 				ctx.PostFrame(func() {
 					// An earlier post-frame callback can replace this playback before
@@ -241,7 +241,11 @@ func (s *timerState) display(c timerConfig, elapsed time.Duration, complete bool
 		}
 		children = append(children, widget.Clip{Width: width, Height: textStyle.Size * 1.5, Child: widget.Align{Horizontal: .5, Vertical: .5, Child: glyph}})
 	}
-	return style.wrapOuter(theme, widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Children: children})
+	mainAxis := widget.MainAxisStart
+	if style.TextAlign == TextAlignCenter {
+		mainAxis = widget.MainAxisCenter
+	}
+	return style.wrapOuter(theme, widget.Flex{Axis: widget.Horizontal, MainAxisAlignment: mainAxis, CrossAxisAlignment: widget.CrossAxisCenter, Children: children})
 }
 
 func buildTimer(b *builder, node *Node, _ string) widget.Widget {

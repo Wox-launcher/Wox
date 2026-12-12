@@ -10,6 +10,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // ignoredApp is one exact-app IgnoreRules row. Paths differ across operating
@@ -115,7 +116,7 @@ func ignoreRuleHidesApp(info appInfo, displayName string, rules []appIgnoreRule)
 func (a *ApplicationPlugin) hideAppFromSearch(ctx context.Context, info appInfo, displayName string) {
 	current, err := parseIgnoreRules(a.api.GetSetting(ctx, ignoreRulesSettingKey))
 	if err != nil {
-		a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to parse %s: %s", ignoreRulesSettingKey, err.Error()))
+		a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to parse %s: %s", ignoreRulesSettingKey, diagnostic.ErrorKind(err)))
 		a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_app_hide_failed"})
 		return
 	}
@@ -129,7 +130,7 @@ func (a *ApplicationPlugin) hideAppFromSearch(ctx context.Context, info appInfo,
 	current = append(current, appIgnoreRule{Pattern: hidden.Name, IncludeFuture: false, Apps: []ignoredApp{hidden}})
 	payload, err := json.Marshal(current)
 	if err != nil {
-		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to encode %s: %s", ignoreRulesSettingKey, err.Error()))
+		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to encode %s: %s", ignoreRulesSettingKey, diagnostic.ErrorKind(err)))
 		a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_app_hide_failed"})
 		return
 	}
@@ -140,7 +141,7 @@ func (a *ApplicationPlugin) hideAppFromSearch(ctx context.Context, info appInfo,
 		PlatformSpecific: true,
 	})
 	if !result.Success {
-		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to save %s: %s", ignoreRulesSettingKey, result.ErrMsg))
+		a.api.Log(ctx, plugin.LogLevelError, "failed to save application exclusion rules")
 		a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_app_hide_failed"})
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"os"
 	"testing"
 
 	"golang.org/x/image/tiff"
@@ -47,5 +48,41 @@ func TestImageSnapshotSupportsMacTIFF(t *testing.T) {
 	}
 	if img, err := snapshot.Decode(6); err != nil || img.Bounds() != image.Rect(0, 0, 2, 3) {
 		t.Fatalf("decode TIFF = %v, %v", img, err)
+	}
+}
+
+func TestStagedFileImageSnapshotStageDecodeAndRelease(t *testing.T) {
+	stagedFile, err := os.CreateTemp(t.TempDir(), "staged-*.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(stagedFile, image.NewRGBA(image.Rect(0, 0, 5, 4))); err != nil {
+		_ = stagedFile.Close()
+		t.Fatal(err)
+	}
+	if err := stagedFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := encodedImageSnapshotFile(stagedFile.Name())
+	if err != nil {
+		t.Fatalf("encodedImageSnapshotFile: %v", err)
+	}
+	if snap.Bounds() != image.Rect(0, 0, 5, 4) {
+		t.Fatalf("bounds = %v, want 5x4", snap.Bounds())
+	}
+
+	workerStage, err := snap.Stage(t.TempDir())
+	if err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	img, err := DecodeImageFile(workerStage)
+	if err != nil || img.Bounds() != image.Rect(0, 0, 5, 4) {
+		t.Fatalf("DecodeImageFile = %v, %v", img, err)
+	}
+
+	snap.Release()
+	if _, err := os.Stat(stagedFile.Name()); !os.IsNotExist(err) {
+		t.Fatalf("expected staged file to be removed on Release, stat err = %v", err)
 	}
 }

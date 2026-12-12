@@ -89,7 +89,7 @@ type boundaryCache struct {
 	hit                 bool
 	node                *node
 	identityValid       bool
-	identityRootPath    string
+	identityRootKey     nodeIdentityKey
 	identityEntries     []boundaryIdentityEntry
 	identityDiagnostics []string
 	identityReuses      uint64
@@ -108,6 +108,19 @@ type boundaryCache struct {
 	identityOwner    identityOwner
 }
 
+type nodeIdentityKey struct {
+	parentID  woxui.AccessibilityNodeID
+	kind      string
+	key       Key
+	index     int
+	duplicate bool
+}
+
+type siblingIdentityKey struct {
+	key  Key
+	kind string
+}
+
 type identityOwner struct {
 	seen uint64
 }
@@ -119,7 +132,7 @@ type identityBinding struct {
 }
 
 type boundaryIdentityEntry struct {
-	path   string
+	key    nodeIdentityKey
 	node   *node
 	parent *node
 	id     woxui.AccessibilityNodeID
@@ -159,7 +172,7 @@ func (w boundaryLayout[T]) layout(ctx context, available constraints) *node {
 	if oldBounds == (woxui.Rect{}) && state.node != nil {
 		oldBounds = state.node.bounds
 	}
-	cacheHit := !incrementalDisabled() && state.hasCache && state.node != nil && !w.dirty && state.constraints == available && w.boundary.Props.Equal(state.props) && state.dynamic.matches(ctx)
+	cacheHit := !ctx.incrementalDisabledFor() && state.hasCache && state.node != nil && !w.dirty && state.constraints == available && w.boundary.Props.Equal(state.props) && state.dynamic.matches(ctx)
 	if cacheHit && ctx.elements != nil && state.reusedAt == ctx.elements.generation {
 		ctx.elements.diagnostics = append(ctx.elements.diagnostics, fmt.Sprintf("boundary %q reused the same cached subtree more than once in frame %d", boundaryLabel(w.boundary), ctx.elements.generation))
 		cacheHit = false

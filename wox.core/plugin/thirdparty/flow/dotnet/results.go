@@ -11,6 +11,7 @@ import (
 	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // dotnetResult is one row from the plugin process.
@@ -101,7 +102,7 @@ func dotnetQueryResults(directory string, fallbackIcon common.WoxImage, results 
 						return
 					}
 					if err := session.Action(ctx, actionID); err != nil {
-						util.GetLogger().Error(ctx, "[flow-dotnet:"+session.launch.Name+"] action: "+err.Error())
+						util.GetLogger().Error(ctx, "[flow-dotnet] action failed: "+diagnostic.ErrorKind(err))
 					}
 				},
 			})

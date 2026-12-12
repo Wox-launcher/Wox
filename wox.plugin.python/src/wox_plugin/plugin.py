@@ -84,6 +84,9 @@ class PluginInitParams:
         sys.path.insert(0, params.plugin_directory)
     """
 
+    background_allowed: bool = False
+    """Local permission for persistent listeners and background services."""
+
 
 class Plugin(Protocol):
     """

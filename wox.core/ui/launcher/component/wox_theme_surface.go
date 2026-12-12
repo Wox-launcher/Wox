@@ -3,7 +3,6 @@ package component
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"image"
 	"image/draw"
 	"strings"
@@ -11,13 +10,18 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // ThemeSurfaceSet is prepared once when the palette changes, never inside a Boundary build.
 type ThemeSurfaceSet struct {
 	Items         map[string]*woxwidget.ImageSurface
 	ContentInsets woxwidget.Insets
+	hasImages     bool
 }
+
+// UsesImages also recognizes packaged images from inactive platform variants.
+func (s *ThemeSurfaceSet) UsesImages() bool { return s != nil && s.hasImages }
 
 func (s *ThemeSurfaceSet) Get(name string) *woxwidget.ImageSurface {
 	if s == nil {
@@ -28,10 +32,10 @@ func (s *ThemeSurfaceSet) Get(name string) *woxwidget.ImageSurface {
 
 // LoadThemeSurfaces decodes shared resources once and keeps invalid assets on the color fallback.
 func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byte) *ThemeSurfaceSet {
-	if len(definitions) == 0 {
+	if len(definitions) == 0 && len(assets) == 0 {
 		return nil
 	}
-	set := &ThemeSurfaceSet{Items: map[string]*woxwidget.ImageSurface{}}
+	set := &ThemeSurfaceSet{Items: map[string]*woxwidget.ImageSurface{}, hasImages: len(assets) > 0}
 	decoded := map[string]*image.RGBA{}
 	images := map[string]*woxui.Image{}
 	load := func(source string) *image.RGBA {
@@ -46,7 +50,7 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 		}
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("decode theme image %s: %v", source, err))
+			util.GetLogger().Warn(context.Background(), "decode theme image failed: "+diagnostic.ErrorKind(err))
 			decoded[source] = nil
 			return nil
 		}
@@ -85,7 +89,7 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 			s := def.Slice
 			w, h := img.Bounds().Dx(), img.Bounds().Dy()
 			if s.Left+s.Right >= w || s.Top+s.Bottom >= h {
-				util.GetLogger().Warn(context.Background(), "theme nineSlice exceeds source image: "+def.Source)
+				util.GetLogger().Warn(context.Background(), "theme nineSlice exceeds source image")
 				return nil
 			}
 			// Surfaces sharing a source keep one decoded raster; display-density slices are
@@ -112,6 +116,9 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 	for name, def := range definitions {
 		if def == nil {
 			continue
+		}
+		if def.Background != nil || def.Frame != nil || len(def.Decorations) > 0 {
+			set.hasImages = true
 		}
 		surface := &woxwidget.ImageSurface{Background: layer(def.Background), Frame: layer(def.Frame)}
 		if shadow := def.InnerShadow; shadow != nil {

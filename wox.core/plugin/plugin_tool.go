@@ -151,7 +151,7 @@ func InvokePluginToolAndNotify(ctx context.Context, api API, option InvokePlugin
 	}
 	result := api.InvokePluginTool(ctx, option)
 	if result.Error != nil {
-		api.Log(ctx, LogLevelError, fmt.Sprintf("failed to invoke plugin tool %s/%s: %s", option.PluginId, option.Name, result.Error.Error()))
+		api.Log(ctx, LogLevelError, fmt.Sprintf("failed to invoke plugin tool: code=%s", result.Error.Code))
 		api.ShowToastMsg(ctx, ShowToastMsgOption{Message: result.Error.Message})
 	}
 	return result

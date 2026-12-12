@@ -3,9 +3,9 @@ package launcher
 import (
 	"crypto/sha256"
 	"fmt"
-	"log"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"wox/common"
@@ -19,6 +19,7 @@ import (
 	woxwidget "wox/ui/widget"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 )
 
 type launcherPreparedSectionProps struct {
@@ -34,7 +35,9 @@ func (p launcherPreparedSectionProps) Equal(other launcherPreparedSectionProps) 
 }
 
 func launcherPreparedSection(key woxwidget.Key, label string, props launcherPreparedSectionProps) woxwidget.Widget {
-	return woxwidget.Boundary[launcherPreparedSectionProps]{Key: key, Label: label, Props: props, Build: func(props launcherPreparedSectionProps) woxwidget.Widget { return props.Child }}
+	return woxwidget.Boundary[launcherPreparedSectionProps]{Key: key, Label: label, Props: props, Build: func(props launcherPreparedSectionProps) woxwidget.Widget {
+		return props.Child
+	}}
 }
 
 func launcherSectionSignature(values ...any) string {
@@ -73,9 +76,13 @@ type viewSnapshot struct {
 	queryComplete         bool
 	queryLoading          bool
 	selected              int
+	focusedWidget         *widgetCard
+	focusedWidgetItem     string
 	hoveredResult         int
 	resultScroll          scrollController
 	resultScrollDetached  bool
+	homepageViewport      *quickSelectViewport
+	homepageOverflows     bool
 	layout                queryLayout
 	refinements           []queryRefinement
 	refinementsRevision   uint64
@@ -87,6 +94,7 @@ type viewSnapshot struct {
 	hideGlanceIcon        bool
 	attentionUnreadCount  int
 	attentionVisible      bool
+	mediaIndicatorVisible bool
 	form                  *formSnapshot
 	tableEditor           *formTableEditorSnapshot
 	requirementFormActive bool
@@ -106,6 +114,7 @@ type viewSnapshot struct {
 	show                  showAppParams
 	palette               uiPalette
 	densityMetrics        launcherDensityMetrics
+	appFontFamily         string
 	selectedPreviewType   string
 	pluginPreview         *queryResult
 	webViewNavigation     woxui.WebViewNavigationState
@@ -155,6 +164,17 @@ func (a *App) snapshot() viewSnapshot {
 		preview := a.remotePreview.resolvePreview(a.resultList.results[a.resultList.selected].Preview)
 		selectedPreviewType = preview.PreviewType
 	}
+	appFontFamily := ""
+	if a.generalSettings != nil {
+		appFontFamily = a.generalSettings.Data().AppFontFamily
+	}
+	selected := a.resultList.selected
+	card := a.focusedWidgetCard()
+	focusedWidgetItem := ""
+	if card != nil {
+		selected = -1
+		focusedWidgetItem = a.widgets.focusedItem
+	}
 	return viewSnapshot{
 		queryTabFeedback:      a.querySession.queryTabFeedback,
 		hint:                  a.querySession.query.QueryHint.Clone(),
@@ -165,7 +185,9 @@ func (a *App) snapshot() viewSnapshot {
 		resultsQueryID:        a.resultList.resultsQueryID,
 		queryComplete:         a.querySession.queryComplete,
 		queryLoading:          a.querySession.queryLoading,
-		selected:              a.resultList.selected,
+		selected:              selected,
+		focusedWidget:         card,
+		focusedWidgetItem:     focusedWidgetItem,
 		hoveredResult:         a.resultList.hoveredResult,
 		resultScroll:          a.resultList.resultScroll,
 		resultScrollDetached:  a.resultList.resultScrollDetached,
@@ -179,6 +201,7 @@ func (a *App) snapshot() viewSnapshot {
 		glance:                glance,
 		hideGlanceIcon:        a.generalSettings.Data().HideGlanceIcon,
 		attentionUnreadCount:  a.attention.attentionUnreadCount,
+		mediaIndicatorVisible: a.mediaIndicator.playing && !a.querySession.queryLoading,
 		attentionVisible:      a.attention.attentionEligibleLocked(),
 		form:                  snapshotFormLocked(a.forms.form),
 		tableEditor:           tableEditor,
@@ -199,6 +222,7 @@ func (a *App) snapshot() viewSnapshot {
 		show:                  a.show,
 		palette:               a.appearance.palette,
 		densityMetrics:        a.appearance.densityMetrics.normalized(),
+		appFontFamily:         appFontFamily,
 		selectedPreviewType:   selectedPreviewType,
 		pluginPreview:         pluginPreview,
 		webViewNavigation:     a.webView.webViewNavigation,
@@ -207,6 +231,7 @@ func (a *App) snapshot() viewSnapshot {
 }
 
 func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
+	a.syncMediaIndicator()
 	snapshotStart := time.Now()
 	snapshot := a.snapshot()
 	if a.host != nil {
@@ -237,7 +262,8 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	}
 	toolbarHeight := float32(0)
 	aboutMenuOpen := snapshot.actionPanel && snapshot.actionPanelPurpose == actionPanelPurposeAbout
-	if !snapshot.show.HideToolbar && !chromeFullscreen && launcherToolbarHasContent(len(snapshot.results), snapshot.toolbarMsg != nil, aboutMenuOpen || snapshot.form != nil) {
+	widgetHeight := a.widgetRowHeight()
+	if !snapshot.show.HideToolbar && !chromeFullscreen && launcherToolbarHasContent(len(snapshot.results) > 0 || widgetHeight > 0, snapshot.toolbarMsg != nil, aboutMenuOpen || snapshot.form != nil) {
 		toolbarHeight = snapshot.densityMetrics.toolbarHeight
 	}
 	refinementHeight := float32(0)
@@ -260,12 +286,22 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	contentHeight := max(0, height-queryHeight-refinementHeight-toolbarHeight-titleBarHeight)
 	// Only results extend behind the footer; previews and bottom query chrome
 	// retain their usable height so native children never cover the toolbar.
-	footerOverlay := toolbarHeight > 0 && !queryAtBottom && len(snapshot.results) > 0 && !previewFullscreen
+	hasWall := widgetHeight > 0 && snapshot.layout.GridLayout == nil && !previewFullscreen
+	footerOverlay := !hasWall && toolbarHeight > 0 && !queryAtBottom && len(snapshot.results) > 0 && !previewFullscreen
 	underlayHeight := float32(0)
 	if footerOverlay {
 		underlayHeight = toolbarHeight
 	}
-	content := a.buildContent(snapshot, width, contentHeight, frame.Scale, underlayHeight)
+	var content woxwidget.Widget
+	if hasWall {
+		content = a.buildHomepageWall(snapshot, width, contentHeight, widgetHeight, frame.Scale)
+	} else {
+		rowHeight := min(contentHeight, widgetHeight)
+		content = a.buildContent(snapshot, width, contentHeight-rowHeight, frame.Scale, underlayHeight)
+		if rowHeight > 0 {
+			content = woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{a.widgetRow(snapshot, width, rowHeight, frame.Scale), content}}
+		}
+	}
 	var header woxwidget.Widget
 	if queryHeight > 0 {
 		header = a.buildHeader(snapshot, width, queryHeight, queryLineHeight, frame.Scale)
@@ -325,12 +361,13 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		nativePreviewOcclusion.Y += contentBounds.Y
 	}
 	a.nativeFile.requestNativeFilePreviewOcclusion(nativePreviewOcclusion)
+	launcherTheme := snapshot.palette.componentTheme()
 	launcher := launcherview.LauncherView(launcherview.LauncherViewProps{
 		Width: frame.Size.Width, Height: frame.Size.Height, TitleBar: titleBar, Header: header, Refinements: refinements, Content: content, Footer: footer, FooterOverlay: footerOverlay,
-		QueryAtBottom: snapshot.show.QueryBoxAtBottom, Floating: floating, Overlay: overlay, Theme: snapshot.palette.componentTheme(),
+		QueryAtBottom: snapshot.show.QueryBoxAtBottom, Floating: floating, Overlay: overlay, Theme: launcherTheme,
 		PreviewOnly: previewOnly, BorderWidth: snapshot.palette.appPadding.Top, OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {
-				log.Printf("start preview-only window drag: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "start preview-only window drag failed: "+diagnostic.ErrorKind(err))
 			}
 		},
 	})
@@ -349,7 +386,8 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 			}
 		}
 	}
-	return launcherview.ObserveRefinementLayout(launcher, afterLayout)
+	launcherTheme.Controls.DensityScale = snapshot.densityMetrics.scale
+	return launcherview.ObserveRefinementLayout(launcherview.WidgetCardDragOverlay(launcher, a.widgets.drag, launcherTheme), afterLayout)
 }
 
 // buildPreviewTitleBar selects browser chrome for direct WebView previews and native title chrome for other full previews.
@@ -498,6 +536,21 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		attentionWidth = launcherview.AttentionUnreadWidth(metrics.Size.Width, snapshot.densityMetrics.scale)
 		queryWidth -= attentionWidth + accessoryGap
 	}
+	var media woxwidget.Widget
+	if snapshot.mediaIndicatorVisible {
+		mediaWidth := snapshot.densityMetrics.scaled(launcherview.MediaIndicatorSize)
+		media = launcherview.MediaIndicatorView(snapshot.palette.componentTheme(), snapshot.densityMetrics.scale,
+			a.language.translate("i18n:plugin_mediaplayer_open"), a.openPlayingMedia, a.setMediaIndicatorHover)
+		if snapshot.attentionVisible {
+			queryWidth -= mediaWidth + snapshot.densityMetrics.scaled(4)
+		} else {
+			queryWidth -= mediaWidth + accessoryGap
+		}
+	}
+	glanceGap := accessoryGap
+	if snapshot.attentionVisible || media != nil {
+		glanceGap = snapshot.densityMetrics.scaled(4)
+	}
 	glanceWidth := float32(0)
 	if !snapshot.queryLoading && snapshot.glance != nil {
 		metrics, _ := a.window.MeasureText(strings.TrimSpace(snapshot.glance.Text), woxui.TextStyle{Size: snapshot.densityMetrics.scaled(woxcomponent.GlanceFontSize)})
@@ -506,10 +559,7 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 			glanceWidth += snapshot.densityMetrics.scaled(21)
 		}
 		glanceWidth = min(snapshot.densityMetrics.scaled(192), max(snapshot.densityMetrics.scaled(44), glanceWidth))
-		queryWidth -= glanceWidth + accessoryGap
-		if snapshot.attentionVisible {
-			queryWidth += accessoryGap - snapshot.densityMetrics.scaled(4)
-		}
+		queryWidth -= glanceWidth + glanceGap
 	}
 	refinementWidth := float32(0)
 	if !snapshot.queryLoading && len(snapshot.refinements) > 0 {
@@ -578,10 +628,7 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		// Session indicators take priority over optional glance content on narrow windows.
 		if glance != nil && queryWidth-statusWidth-gaps < snapshot.densityMetrics.scaled(140) {
 			glance = nil
-			queryWidth += glanceWidth + accessoryGap
-			if snapshot.attentionVisible {
-				queryWidth -= accessoryGap - snapshot.densityMetrics.scaled(4)
-			}
+			queryWidth += glanceWidth + glanceGap
 		}
 		available := max(0, queryWidth-snapshot.densityMetrics.scaled(140)-gaps)
 		for i := range statusTags {
@@ -605,12 +652,13 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		QueryWidth: queryWidth, QueryRadius: snapshot.palette.queryRadius, AppPadding: headerPadding, Theme: snapshot.palette.componentTheme(),
 		Query: a.queryViewProps(snapshot, queryWidth, queryEditorHeight, queryLineHeight), Refinement: refinement, RefinementWidth: refinementWidth,
 		Attention: attention, AttentionWidth: attentionWidth, Glance: glance, GlanceWidth: glanceWidth, Icon: queryIcon, Icons: queryIcons,
-		StatusTags: statusTags,
-		Loading:    loading, LoadingWidth: loadingWidth, LoadingSize: loadingSize, LoadingColor: snapshot.palette.cursor,
+		MediaIndicator: media,
+		StatusTags:     statusTags,
+		Loading:        loading, LoadingWidth: loadingWidth, LoadingSize: loadingSize, LoadingColor: snapshot.palette.cursor,
 		ShowQuerySeparator: len(snapshot.results) > 0,
 		OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {
-				log.Printf("start launcher window drag: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "start launcher window drag failed: "+diagnostic.ErrorKind(err))
 			}
 		},
 	})
@@ -658,6 +706,10 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		completionSuffix = snapshot.completionHint.Suffix
 	}
 	focusQuery := func() {
+		if a.widgets.focused != "" {
+			a.setFocusedWidget("")
+			_ = a.window.Invalidate()
+		}
 		if a.host != nil {
 			a.host.RequestFocus(launcherview.LauncherQueryInputKey)
 		}
@@ -666,6 +718,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		displayRunes, displayStart, displayEnd, displayFocus, compositionStart, len([]rune(state.Composition)), measure,
 	)
 	selectQueryAt := func(point woxui.Point, line bool) {
+		focusQuery()
 		a.querySession.queryHintEditorState.allSelected = false
 		a.actions.hideActionPanel()
 		a.requirements.deactivateRequirementForm()
@@ -678,24 +731,26 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		}
 		_ = a.window.Invalidate()
 	}
-	textBaseline := float32(0)
-	if metrics, err := a.window.MeasureText("Ag", style); err == nil {
-		textBaseline = metrics.Baseline
-	}
+	// Measure a fixed sample so typing different scripts cannot move the caret.
+	fontMetrics, _ := a.window.MeasureText("Ag", style)
 	props := launcherview.LauncherQueryProps{
 		TabFeedback: snapshot.queryTabFeedback,
 		Width:       width, Height: height, LineHeight: lineHeight, Style: style, State: state, Lines: lines,
 		CompletionSuffix: completionSuffix, CaretWidth: caretWidth, CaretLine: caretLine,
-		CompositionWidth: compositionWidth, CompositionX: compositionX, CompositionLine: compositionLine, TextWidth: textWidth, CaretHeight: caretHeight, TextBaseline: textBaseline,
-		Focused: queryFocused, Enabled: snapshot.queryEnabled, Theme: snapshot.palette.componentTheme(), OnTapAt: func(point woxui.Point) { a.placeQueryCaret(point, style, lineHeight) },
+		CompositionWidth: compositionWidth, CompositionX: compositionX, CompositionLine: compositionLine, TextWidth: textWidth, CaretHeight: caretHeight, FontMetrics: fontMetrics,
+		Focused: queryFocused, Enabled: snapshot.queryEnabled, Theme: snapshot.palette.componentTheme(), OnTapAt: func(point woxui.Point) {
+			focusQuery()
+			a.placeQueryCaret(point, style, lineHeight)
+		},
 		OnDoubleTapAt: func(point woxui.Point) { selectQueryAt(point, false) }, OnTripleTapAt: func(point woxui.Point) { selectQueryAt(point, true) },
 		OnTapEnd: focusQuery, OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {
-				log.Printf("start launcher window drag: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "start launcher window drag failed: "+diagnostic.ErrorKind(err))
 			}
 			focusQuery()
 		},
 		OnSelectionStart: func(point woxui.Point, modifiers woxui.KeyModifiers) {
+			focusQuery()
 			a.querySession.queryHintEditorState.allSelected = false
 			a.actions.hideActionPanel()
 			a.requirements.deactivateRequirementForm()
@@ -876,34 +931,7 @@ func (a *App) queryViewClipboardCut() error {
 	_ = a.window.Invalidate()
 	a.previews.reconcileSelectedPreview()
 	if err := a.sendCurrentQuery(); err != nil {
-		log.Printf("send query after cut: %v", err)
-	}
-	a.resizeLauncherForQueryLineChange(previousText)
-	return nil
-}
-
-func (a *App) queryViewClipboardPaste() error {
-	a.querySession.selectTouchedQueryBlocks()
-	if a == nil || !a.queryCanFocus() {
-		return nil
-	}
-	text, err := clipboard.ReadText()
-	text = normalizeQueryPaste(text)
-	if err != nil || text == "" {
-		return nil
-	}
-	if a.querySession.queryHintEditorState.allSelected {
-		a.querySession.replaceWholeQueryHint(text)
-		return nil
-	}
-	previousText := a.querySession.editor.State().Text
-	if a.querySession.editor.InsertTextSeparate(text) {
-		a.applyQueryTextChangeLocked(a.querySession.editor.State().Text)
-	}
-	_ = a.window.Invalidate()
-	a.previews.reconcileSelectedPreview()
-	if err := a.sendCurrentQuery(); err != nil {
-		log.Printf("send query after paste: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "send query after cut failed: "+diagnostic.ErrorKind(err))
 	}
 	a.resizeLauncherForQueryLineChange(previousText)
 	return nil
@@ -990,18 +1018,16 @@ func queryDisplayLines(runes []rune, selectionStart, selectionEnd, focus, compos
 	textWidth := float32(0)
 	for index, line := range runeLines {
 		lineEnd := line.start + len(line.runes)
+		displayLine := launcherview.LauncherQueryLine{Text: string(line.runes)}
 		selectedStart := max(line.start, selectionStart)
 		selectedEnd := min(lineEnd, selectionEnd)
-		selected := ""
-		prefixWidth, selectedWidth := float32(0), float32(0)
 		if selectedStart < selectedEnd {
-			prefixWidth = measure(string(runes[line.start:selectedStart]))
-			selected = string(runes[selectedStart:selectedEnd])
-			selectedWidth = measure(selected)
+			displayLine.PrefixWidth = measure(string(runes[line.start:selectedStart]))
+			displayLine.SelectedWidth = measure(string(runes[selectedStart:selectedEnd]))
 		}
-		width := measure(string(line.runes))
-		lines = append(lines, launcherview.LauncherQueryLine{Text: string(line.runes), Selected: selected, PrefixWidth: prefixWidth, SelectedWidth: selectedWidth, TextWidth: width})
-		textWidth = max(textWidth, width)
+		displayLine.TextWidth = measure(displayLine.Text)
+		lines = append(lines, displayLine)
+		textWidth = max(textWidth, displayLine.TextWidth)
 		if focus >= line.start && (focus <= lineEnd || index == len(runeLines)-1) {
 			caretLine = index
 			caretWidth = measure(string(runes[line.start:min(focus, lineEnd)]))
@@ -1075,45 +1101,6 @@ func wrapPreviewOnlyResults(snapshot viewSnapshot, preview woxwidget.Widget) wox
 	return launcherview.WrapLauncherResultsStatus(snapshot.queryComplete, preview)
 }
 
-func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, width, height, imageScale float32) woxwidget.Widget {
-	resolved := a.remotePreview.resolvePreview(result.Preview)
-	fullBleed := launcherPreviewTitleBarVisible(snapshot)
-	showChatHeader := resolved.PreviewType != "chat" || !fullBleed
-	child := a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, showChatHeader, fullBleed)
-	// Chat is already prepared above and owns retained scrolling/message state.
-	// Hashing its entire history to cache a trivial wrapper costs more than rebuilding it.
-	// Media likewise owns its smaller animation and live-data boundaries.
-	if resolved.PreviewType == "media" || resolved.PreviewType == "chat" || resolved.PreviewType == "shell" {
-		return child
-	}
-	state := []any{result, resolved, snapshot.palette, snapshot.show, snapshot.chatFullscreen, snapshot.webViewFullscreen, snapshot.terminalFullscreen, fullBleed, width, height, imageScale, a.language.translationsRevision.Load(), a.imageStore.imagesRevision.Load()}
-	switch resolved.PreviewType {
-	case "query_requirement_settings":
-		if a.requirements.requirementForm != nil {
-			state = append(state, snapshotRequirementFormLocked(a.requirements.requirementForm, a.aiSettings.ModelsError()))
-		}
-	case "trigger_keyword_conflict":
-		if a.conflicts.triggerConflict != nil {
-			state = append(state, snapshotTriggerConflictPreviewLocked(a.conflicts.triggerConflict))
-		}
-	case "terminal":
-		state = append(state, snapshotTerminalPreview(a.terminal.terminalPreview), a.generalSettings.Data().AppFontFamily)
-	case "file":
-		filePreview := a.filePreview.filePreviewFor(resolved.PreviewData)
-		state = append(state, filePreview)
-		// Native surfaces report initialization failures after paint; include their controller state so the retained section can replace its placeholder.
-		if filePreview.Kind == "native_file" {
-			state = append(state, a.nativeFile.nativeFilePreviewPath, a.nativeFile.nativeFilePreviewPendingPath, a.nativeFile.nativeFilePreviewManualPath, a.nativeFile.nativeFilePreviewError, a.nativeFile.nativeFilePreviewGeneration)
-		}
-		if filePreview.Kind == "webview" {
-			state = append(state, a.webView.webViewPreviewData, a.webView.webViewPreviewError)
-		}
-	case "webview":
-		state = append(state, a.webView.webViewPreviewData, a.webView.webViewPreviewError)
-	}
-	return launcherPreparedSection("launcher-preview-section", "preview", launcherPreparedSectionProps{Signature: launcherSectionSignature(state...), Width: width, Height: height, Child: child})
-}
-
 // launcherPreviewVisible mirrors Flutter's grid preview exceptions for system-owned guidance.
 func launcherPreviewVisible(layout queryLayout, preview queryPreview) bool {
 	if preview.PreviewData == "" || launcherPreviewRatio(layout, false) >= 1 {
@@ -1177,12 +1164,21 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 	contentHeight := listResultsContentHeight(snapshot.results, 0, 0, rowHeight, groupHeight, resultRowGap)
 	scroll := resolveResultScroll(snapshot.results, nil, snapshot.selected, width, height, contentHeight, snapshot.resultScroll, snapshot.resultScrollDetached, snapshot.palette, snapshot.densityMetrics)
 	a.resultList.rememberResolvedResultScroll(snapshot, scroll)
-	a.quickSelect.rememberQuickSelectViewport(quickSelectViewport{
-		offset: scroll.offset, height: height, topPadding: 0, rowHeight: rowHeight, groupHeight: groupHeight, gap: resultRowGap,
-	})
+	viewport := quickSelectViewport{offset: scroll.offset, height: height, rowHeight: rowHeight, groupHeight: groupHeight, gap: resultRowGap}
+	if snapshot.homepageViewport != nil {
+		viewport = *snapshot.homepageViewport
+	}
+	a.quickSelect.rememberQuickSelectViewport(viewport)
 	offset := scroll.offset
-	paintHeight := height + underlayHeight + containerPadding.Bottom
-	start, end := visibleListResultRange(snapshot.results, offset, paintHeight, 0, rowHeight, groupHeight, resultRowGap)
+	var start, end int
+	if hp := snapshot.homepageViewport; hp != nil {
+		// Inline homepage results share the outer homepage scroll viewport, so virtualize
+		// against that visible window rather than the expanded full-list height.
+		start, end = visibleListResultRange(snapshot.results, hp.offset, hp.height, hp.topPadding, rowHeight, groupHeight, resultRowGap)
+	} else {
+		paintHeight := height + underlayHeight + containerPadding.Bottom
+		start, end = visibleListResultRange(snapshot.results, offset, paintHeight, 0, rowHeight, groupHeight, resultRowGap)
+	}
 	startOffset := listResultsPrefixHeight(snapshot.results, start, rowHeight, groupHeight, resultRowGap)
 	quickSelectVisible := []bool(nil)
 	if snapshot.quickSelectMode {
@@ -1208,7 +1204,11 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 		if index == snapshot.selected && result.Preview.PreviewData != "" && !launcherPreviewVisible(snapshot.layout, result.Preview) {
 			color := snapshot.palette.selectedTail
 			previewIcon = a.imageForTint(fromCoreImage(icons.Get(icons.ControlPreviewOpen)), &color, physicalImageSize(int(densityMetrics.scaled(20)), imageScale))
-			previewTooltip = strings.ReplaceAll(a.language.translate("i18n:ui_preview_open_tooltip"), "{hotkey}", strings.Join(formatHotkeyLabels(primaryHotkey("p")), "+"))
+			if hotkey := a.previewToggleHotkey(); hotkey != "" {
+				previewTooltip = strings.ReplaceAll(a.language.translate("i18n:ui_preview_open_tooltip"), "{hotkey}", strings.Join(formatHotkeyLabels(hotkey), "+"))
+			} else {
+				previewTooltip = a.language.translate("i18n:ui_hotkey_overview_preview_toggle")
+			}
 		}
 		items = append(items, launcherview.LauncherResultItem{
 			ID: result.ID, Title: result.Title, Subtitle: result.SubTitle, Selected: index == snapshot.selected, Hovered: index == snapshot.hoveredResult,
@@ -1220,7 +1220,7 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 		})
 	}
 	return launcherview.LauncherResultsView(launcherview.LauncherResultsProps{
-		Width: width, Height: height, UnderlayHeight: underlayHeight, ContentHeight: contentHeight, Offset: offset, StartIndex: start, StartOffset: startOffset, RowHeight: rowHeight, GroupRowHeight: groupHeight, RowGap: resultRowGap,
+		Inline: snapshot.homepageViewport != nil, Width: width, Height: height, UnderlayHeight: underlayHeight, ContentHeight: contentHeight, Offset: offset, StartIndex: start, StartOffset: startOffset, RowHeight: rowHeight, GroupRowHeight: groupHeight, RowGap: resultRowGap,
 		ContainerPadding: containerPadding, ItemPadding: rowPadding, ItemRadius: snapshot.palette.resultItemRadius,
 		TailColor: snapshot.palette.resultTail, SelectedTailColor: snapshot.palette.selectedTail, Theme: snapshot.palette.componentTheme(), DensityScale: densityMetrics.scale, Window: a.window, Items: items,
 		Complete: snapshot.queryComplete, ScrollDetached: snapshot.resultScrollDetached,
@@ -1231,7 +1231,10 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 func fromCoreResultTitleTags(tags []resultTitleTag) []launcherview.LauncherResultTitleTag {
 	converted := make([]launcherview.LauncherResultTitleTag, len(tags))
 	for index, tag := range tags {
-		converted[index] = launcherview.LauncherResultTitleTag{Text: tag.Text, Kind: tag.Kind, Labels: append([]string(nil), tag.Labels...), Tooltip: tag.Tooltip}
+		converted[index] = launcherview.LauncherResultTitleTag{
+			Text: tag.Text, Kind: tag.Kind, Labels: append([]string(nil), tag.Labels...), Tooltip: tag.Tooltip,
+			TooltipAgeFormat: tag.TooltipAgeFormat, TooltipSavedAt: tag.TooltipSavedAt,
+		}
 	}
 	return converted
 }
@@ -1261,8 +1264,10 @@ func (a *App) resultTailViewProps(tails []resultTail, rowWidth float32, densityM
 			metrics, _ := a.window.MeasureText(tail.Text, style)
 			item.Width = min(maximumTextWidth, metrics.Size.Width+textPadding)
 			item.Height = textHeight
-			layout := woxwidget.LayoutTextBlock(a.window, tail.Text, style, max(float32(0), item.Width-textPadding), 1, 0)
-			if len(layout.Lines) > 0 {
+			// Text that fits on one line is already its own first line; wrapping is only needed to truncate.
+			if metrics.Size.Width+textPadding <= maximumTextWidth && !strings.ContainsAny(tail.Text, "\r\n") {
+				item.Text = tail.Text
+			} else if layout := woxwidget.LayoutTextBlock(a.window, tail.Text, style, max(float32(0), item.Width-textPadding), 1, 0); len(layout.Lines) > 0 {
 				item.Text = layout.Lines[0]
 			}
 		case "image":
@@ -1415,7 +1420,11 @@ func resolveResultScroll(results []queryResult, layout *gridLayout, selected int
 		for index := selected - 1; index >= 0; index-- {
 			if results[index].IsGroup {
 				if selected-index <= 2 {
-					top = listResultOffset(results, index, 0, rowHeight, groupHeight, resultRowGap)
+					groupTop := listResultOffset(results, index, 0, rowHeight, groupHeight, resultRowGap)
+					// Only reveal the group header when the selected row still fits.
+					if bottom-groupTop <= viewport {
+						top = groupTop
+					}
 				}
 				break
 			}
@@ -1467,6 +1476,11 @@ func (a *App) buildFooter(snapshot viewSnapshot, width, height, imageScale float
 	}
 	actions := make([]launcherview.LauncherToolbarAction, 0)
 	entries := unifiedActionPanelEntriesWithHide(snapshot.results, snapshot.selected, snapshot.toolbarMsg, a.webView.canHideWebViewPage())
+	selectionPurpose := actionPanelPurposeResult
+	if snapshot.focusedWidget != nil {
+		entries = append(entries, snapshot.focusedWidget.actionPanelEntries(snapshot.focusedWidgetItem)...)
+		selectionPurpose = actionPanelPurposeWidget
+	}
 	for _, entry := range toolbarActionEntries(entries, snapshot.toolbarMsg != nil) {
 		if a.resultList.refinementPicker.id != "" && toolbarPinnedAction(entry) {
 			continue
@@ -1480,10 +1494,10 @@ func (a *App) buildFooter(snapshot viewSnapshot, width, height, imageScale float
 			Pinned: toolbarPinnedAction(entry), OnTap: func() { a.activateActionPanelEntry(entry) },
 		})
 	}
-	if len(unifiedActionPanelEntriesWithHide(snapshot.results, snapshot.selected, nil, a.webView.canHideWebViewPage())) > 0 {
+	if slices.ContainsFunc(entries, func(entry actionPanelEntry) bool { return entry.Source != actionPanelSourceToolbar }) {
 		actions = append(actions, launcherview.LauncherToolbarAction{
 			ID: "result-toolbar-more", Label: a.language.translate("i18n:toolbar_more_actions"), HotkeyLabels: formatHotkeyLabels(a.actionPanelHotkey()),
-			Active: snapshot.actionPanel && snapshot.actionPanelPurpose == actionPanelPurposeResult, OnTap: a.actions.toggleActionPanel,
+			Active: snapshot.actionPanel && snapshot.actionPanelPurpose == selectionPurpose, OnTap: a.actions.toggleActionPanel,
 		})
 	}
 	var menuIcon *woxui.Image

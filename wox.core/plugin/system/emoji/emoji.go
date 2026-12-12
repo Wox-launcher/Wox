@@ -10,10 +10,10 @@ import (
 	"sync"
 	"wox/common"
 	"wox/common/icons"
+	"wox/i18n"
 	"wox/internal/assetfs"
 	"wox/plugin"
 	"wox/plugin/system"
-	"wox/setting"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/clipboard"
@@ -134,7 +134,7 @@ func (e *EmojiPlugin) GetMetadata() plugin.Metadata {
 		Id:            common.EmojiPluginID,
 		Name:          "i18n:plugin_emoji_plugin_name",
 		Author:        "Wox Launcher",
-		Website:       "https://github.com/Wox-launcher/Wox",
+		Website:       plugin.SystemPluginGuideBaseURL + "/guide/plugins/system/emoji.html",
 		Version:       "1.0.0",
 		MinWoxVersion: "2.0.0",
 		Runtime:       "Go",
@@ -191,13 +191,8 @@ func (e *EmojiPlugin) GetMetadata() plugin.Metadata {
 				Params: map[string]any{
 					"requireActiveWindowName": true,
 					"requireActiveWindowPid":  true,
+					"requireActiveWindowId":   true,
 					"requireActiveWindowIcon": true,
-				},
-			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
 				},
 			},
 		},
@@ -211,7 +206,6 @@ func (e *EmojiPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	e.emojiLoadErr = nil
 	e.customDescriptions = make(map[string][]string)
 	e.loadCustomDescriptions(ctx)
-	e.api.OnMRURestore(ctx, e.handleMRURestore)
 	// Emoji data is intentionally lazy-loaded on the first emoji query. The old
 	// startup path parsed the full embedded emoji catalog for every launch, which
 	// kept several megabytes of emoji search data live even when the user never
@@ -355,6 +349,7 @@ func (e *EmojiPlugin) maybeStartAIMatch(ctx context.Context, query plugin.Query,
 	aiGeneratingResult := e.createAIPlaceholderResult()
 	*results = append(*results, aiGeneratingResult)
 
+	ctx = plugin.QuerySessionContext(ctx)
 	util.Go(ctx, "emoji ai match", func() {
 		systemPrompt := "You are an emoji matcher. Return JSON only."
 		userPrompt := fmt.Sprintf("Query: %s\nReturn JSON: {\"emojis\": [\"😀\", \"😄\"]}. Return up to 12 emojis.", search)
@@ -527,31 +522,19 @@ func (e *EmojiPlugin) createEmojiResult(ctx context.Context, query plugin.Query,
 		SubTitle:    subTitle,
 		Icon:        common.NewWoxImageEmoji(emoji),
 		IdentityKey: emoji,
-		Actions:     attachEmojiMRUContext(e.buildEmojiActions(ctx, query, emoji, isFrequentlyUsed), emoji),
+		Actions:     e.buildEmojiActions(ctx, query, emoji, isFrequentlyUsed),
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"emoji": emoji}},
 	}
 }
 
-func emojiMRUContext(emoji string) common.ContextData {
-	return common.ContextData{"emoji": emoji}
-}
-
-func attachEmojiMRUContext(actions []plugin.QueryResultAction, emoji string) []plugin.QueryResultAction {
-	data := emojiMRUContext(emoji)
-	for i := range actions {
-		if actions[i].ContextData == nil {
-			actions[i].ContextData = data
-			continue
-		}
-		actions[i].ContextData["emoji"] = emoji
-	}
-	return actions
-}
-
-// handleMRURestore rebuilds an emoji result from the stored character.
-func (e *EmojiPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	emoji := strings.TrimSpace(mruData.ContextData["emoji"])
+// RestoreQueryResult rebuilds an emoji result from the stored character.
+func (e *EmojiPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	emoji := strings.TrimSpace(request.Data["emoji"])
 	if emoji == "" {
-		return nil, fmt.Errorf("empty emoji in context data")
+		emoji = strings.TrimSpace(request.IdentityKey)
+	}
+	if emoji == "" {
+		return nil, fmt.Errorf("empty emoji in restore data")
 	}
 	if !e.ensureEmojisLoaded(ctx) {
 		return nil, fmt.Errorf("emoji catalog is not available")
@@ -584,7 +567,7 @@ func (e *EmojiPlugin) buildEmojiActions(ctx context.Context, query plugin.Query,
 		},
 	}
 
-	pasteAction, pasteErr := system.GetPasteToActiveWindowAction(ctx, e.api, query.Env.ActiveWindowTitle, query.Env.ActiveWindowPid, query.Env.ActiveWindowIcon, func(actionCtx context.Context) error {
+	pasteAction, pasteErr := system.GetPasteToActiveWindowAction(ctx, e.api, query.Env, func(actionCtx context.Context) error {
 		if err := clipboard.WriteText(emoji); err != nil {
 			return fmt.Errorf("failed to copy emoji before paste: %w", err)
 		}
@@ -897,7 +880,7 @@ func pickLangValue(i18n map[string]string, fallback string) string {
 }
 
 func (e *EmojiPlugin) getDisplayName(ctx context.Context, entry EmojiData) string {
-	langCode := setting.GetSettingManager().GetWoxSetting(ctx).LangCode.Get()
+	langCode := i18n.GetI18nManager().GetCurrentLangCode()
 	preferred := e.getPreferredLangKeys(string(langCode))
 
 	for _, key := range preferred {
@@ -918,7 +901,7 @@ func (e *EmojiPlugin) getDisplayName(ctx context.Context, entry EmojiData) strin
 }
 
 func (e *EmojiPlugin) getCategoryName(ctx context.Context, entry EmojiData) string {
-	langCode := setting.GetSettingManager().GetWoxSetting(ctx).LangCode.Get()
+	langCode := i18n.GetI18nManager().GetCurrentLangCode()
 	preferred := e.getPreferredLangKeys(string(langCode))
 
 	for _, key := range preferred {

@@ -10,8 +10,9 @@ import (
 
 type webSearchTriggerTestAPI struct {
 	plugin.API
-	keywords []string
-	debounce map[string]int
+	keywords       []string
+	debounce       map[string]int
+	queryVariables map[string][]plugin.QueryVariable
 }
 
 func (a *webSearchTriggerTestAPI) RegisterTriggerKeyword(_ context.Context, option plugin.RegisterTriggerKeywordOption) plugin.RegisterTriggerKeywordResult {
@@ -28,6 +29,10 @@ func (a *webSearchTriggerTestAPI) RegisterTriggerKeyword(_ context.Context, opti
 		}
 		a.debounce[keyword] = *option.DebounceMs
 	}
+	if a.queryVariables == nil {
+		a.queryVariables = make(map[string][]plugin.QueryVariable)
+	}
+	a.queryVariables[keyword] = slices.Clone(option.QueryVariables)
 	return plugin.RegisterTriggerKeywordResult{Success: true}
 }
 
@@ -106,21 +111,21 @@ func TestWebSearchMRURestoreRebuildsResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored, err := p.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: map[string]string{webSearchMRUKeywordKey: "g", webSearchMRUValuesKey: string(encoded)},
+	restored, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: map[string]string{webSearchMRUKeywordKey: "g", webSearchMRUValuesKey: string(encoded)},
 	})
 	if err != nil {
 		t.Fatalf("restore web search: %v", err)
 	}
-	if restored.Actions[0].ContextData[webSearchMRUKeywordKey] != "g" {
-		t.Fatalf("restored context = %#v", restored.Actions[0].ContextData)
+	if restored.Restore == nil || restored.Restore.Data[webSearchMRUKeywordKey] != "g" {
+		t.Fatalf("restored data = %#v", restored.Restore)
 	}
-	if _, err := p.handleMRURestore(context.Background(), plugin.MRUData{}); err == nil {
+	if _, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{}); err == nil {
 		t.Fatal("empty context should fail restore")
 	}
 	p.webSearches[0].Disabled = true
-	if _, err := p.handleMRURestore(context.Background(), plugin.MRUData{
-		ContextData: map[string]string{webSearchMRUKeywordKey: "g", webSearchMRUValuesKey: string(encoded)},
+	if _, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{
+		Data: map[string]string{webSearchMRUKeywordKey: "g", webSearchMRUValuesKey: string(encoded)},
 	}); err == nil {
 		t.Fatal("disabled search should fail restore")
 	}

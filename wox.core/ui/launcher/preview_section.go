@@ -1,0 +1,163 @@
+package launcher
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	previewview "wox/ui/launcher/view/preview"
+	woxui "wox/ui/runtime"
+	woxwidget "wox/ui/widget"
+)
+
+// previewSectionKey keeps the resolved, immutable strings themselves. An unchanged
+// string shares its backing storage across frames. A remote response can replace
+// the fallback without advancing the result row revision.
+type previewSectionKey struct {
+	QueryID, ResultID                              string
+	Kind, Data, Overlay, WoxViewID, ScrollPosition string
+	Width, Height, Scale                           float32
+	FullBleed                                      bool
+	Palette                                        uiPalette
+	Density                                        launcherDensityMetrics
+	FontFamily                                     string
+	Window                                         *woxui.Window
+	LanguageRevision, ImageRevision                uint64
+
+	// Eager previews can change independently of the plugin payload.
+	SettingsRevision                      uint64
+	ControllerSignature                   string
+	FileKind                              string
+	FileRevision, MediaRevision           uint64
+	FileSize                              int64
+	FileModified                          time.Time
+	WebViewData, WebViewError             string
+	WebViewFullscreen, TerminalFullscreen bool
+}
+
+// previewSectionProps contains either a prepared native/interactive child or the
+// complete input to the deferred text builder. The language revision owns the table.
+type previewSectionProps struct {
+	Key          previewSectionKey
+	Tags         []previewTag
+	Terminal     *terminalPreviewSnapshot
+	Translations map[string]string              `boundary:"stable"`
+	OnTagHover   func(bool, string, woxui.Rect) `boundary:"stable"`
+	Child        woxwidget.Widget               `boundary:"stable"`
+}
+
+func (p previewSectionProps) Equal(other previewSectionProps) bool {
+	return p.Key == other.Key && slices.Equal(p.Tags, other.Tags) &&
+		(p.Terminal == other.Terminal || reflect.DeepEqual(p.Terminal, other.Terminal))
+}
+
+// buildPreviewSection excludes unrelated result actions, tails and query history.
+// Native and interactive previews still prepare their lifecycle on every frame.
+func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, width, height, imageScale float32) woxwidget.Widget {
+	resolved := a.remotePreview.resolvePreview(result.Preview)
+	fullBleed := launcherPreviewTitleBarVisible(snapshot)
+	if resolved.PreviewType == "media" || resolved.PreviewType == "chat" || resolved.PreviewType == "shell" {
+		// Live previews own finer-grained animation and scroll boundaries.
+		return a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, !fullBleed, fullBleed)
+	}
+	translations, revision := a.language.translationSnapshotWithRevision()
+	props := previewSectionProps{
+		Key: previewSectionKey{
+			QueryID: result.QueryID, ResultID: result.ID,
+			Kind: resolved.PreviewType, Data: resolved.PreviewData, Overlay: resolved.PreviewOverlayData,
+			WoxViewID: resolved.WoxViewID, ScrollPosition: resolved.ScrollPosition,
+			Width: width, Height: height, Scale: imageScale, FullBleed: fullBleed,
+			Palette: snapshot.palette, Density: snapshot.densityMetrics.normalized(),
+			FontFamily: snapshot.appFontFamily, Window: a.window, LanguageRevision: revision,
+		},
+		Tags: resolved.PreviewTags,
+	}
+	switch resolved.PreviewType {
+	case "text", "ai_stream", "url":
+		props.Translations = translations
+		props.OnTagHover = a.previews.setPreviewTooltip
+	default:
+		props.Key.ImageRevision = a.imageStore.imagesRevision.Load()
+		props.Key.WebViewFullscreen = snapshot.webViewFullscreen
+		props.Key.TerminalFullscreen = snapshot.terminalFullscreen
+		a.preparePreviewState(&props)
+		props.Child = a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, true, fullBleed)
+	}
+	return woxwidget.Boundary[previewSectionProps]{Key: "launcher-preview-section", Label: "preview", Props: props, Build: buildPreviewSectionChild}
+}
+
+// preparePreviewState records controller-owned inputs before the retained layout check.
+func (a *App) preparePreviewState(props *previewSectionProps) {
+	key := &props.Key
+	switch key.Kind {
+	case "hotkey_overview":
+		key.SettingsRevision = a.generalSettings.appliedRevision
+	case "query_requirement_settings":
+		if form := a.requirements.requirementForm; form != nil {
+			key.ControllerSignature = launcherSectionSignature(snapshotRequirementFormLocked(form, a.aiSettings.ModelsError()))
+		}
+	case "trigger_keyword_conflict":
+		if conflict := a.conflicts.triggerConflict; conflict != nil {
+			key.ControllerSignature = launcherSectionSignature(snapshotTriggerConflictPreviewLocked(conflict))
+		}
+	case "terminal":
+		state := snapshotTerminalPreview(a.terminal.terminalPreview)
+		props.Terminal = &state
+	case "file":
+		file := a.filePreview.filePreviewFor(key.Data)
+		key.FileKind, key.FileRevision = file.Kind, file.revision
+		// Images are inspected synchronously without a cache publication.
+		key.FileSize, key.FileModified = file.Size, file.Modified
+		switch file.Kind {
+		case "media":
+			// Playback frames and PDF pages change without republishing the file.
+			key.MediaRevision = a.filePreview.mediaRevision
+		case "native_file":
+			native := &a.nativeFile
+			key.ControllerSignature = launcherSectionSignature(native.nativeFilePreviewPath, native.nativeFilePreviewPendingPath, native.nativeFilePreviewManualPath, native.nativeFilePreviewError, native.nativeFilePreviewGeneration)
+		}
+	}
+	if key.Kind == "webview" {
+		key.WebViewData, key.WebViewError = a.webView.webViewPreviewData, a.webView.webViewPreviewError
+	}
+}
+
+// buildPreviewSectionChild never resolves live controller state inside the boundary.
+func buildPreviewSectionChild(props previewSectionProps) woxwidget.Widget {
+	if props.Child != nil {
+		return props.Child
+	}
+	key := &props.Key
+	translate := func(value string) string { return translateFrom(props.Translations, value) }
+	scrollKey := key.QueryID + "\x00" + key.ResultID + "\x00" + key.Kind
+	tags := previewTagsWith(props.Tags, translate)
+	theme := key.Palette.componentTheme()
+	value, color := key.Data, key.Palette.previewText
+	switch key.Kind {
+	case "ai_stream":
+		data, err := decodeStructuredPreview[aiStreamPreviewData](key.Data)
+		if err != nil {
+			value, color = fmt.Sprintf("Invalid AI stream preview: %v", err), theme.ErrorText
+		} else {
+			tags = append(tags, previewTagsWith(previewTagsForValues(data.StatusLabel), translate)...)
+			value = formatAIStreamPreview(data)
+		}
+	case "url":
+		value = "URL preview\n\n" + key.Data + "\n\nThe embedded browser surface will be attached through the platform preview host."
+	}
+	layout := previewview.ResolvePreviewLayout(key.Width, key.Height, len(tags) > 0, theme, key.FullBleed)
+	var body woxwidget.Widget
+	if key.Kind == "text" {
+		body = buildTextPreviewWithDensity(key.Window, scrollKey, value, key.ScrollPosition, key.Palette, layout.BodyWidth, layout.BodyHeight, key.Density)
+	} else {
+		if strings.TrimSpace(value) == "" {
+			value = "No preview available"
+		}
+		body = buildScrollablePreviewTextWithDensity(key.Window, scrollKey, value, color, key.ScrollPosition, layout.BodyWidth, layout.BodyHeight, theme, key.Density)
+	}
+	return previewview.PreviewView(previewview.PreviewProps{
+		Width: key.Width, Height: key.Height, Tags: tags, Body: body, Theme: theme, Window: key.Window, OnTagHover: props.OnTagHover, FullBleed: key.FullBleed,
+	})
+}

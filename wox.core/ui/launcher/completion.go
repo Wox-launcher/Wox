@@ -2,9 +2,11 @@ package launcher
 
 import (
 	"context"
-	"log"
 	"strings"
 	"unicode/utf8"
+
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type queryCompletionHint struct {
@@ -58,10 +60,10 @@ func (a *queryController) acceptQueryCompletionHint() bool {
 	a.completionHint = nil
 	a.reconcileSelectedPreview()
 	if err := a.services.AcceptQueryCompletionHint(context.Background(), a.sessionID, hint.InputPrefix, hint.CompletionText, hint.Source); err != nil {
-		log.Printf("record accepted query completion hint: %v", err)
+		util.GetLogger().Warn(context.Background(), "record accepted query completion hint failed: "+diagnostic.ErrorKind(err))
 	}
 	if err := a.sendCurrentQuery(); err != nil {
-		log.Printf("send accepted query completion: %v", err)
+		util.GetLogger().Warn(context.Background(), "send accepted query completion failed: "+diagnostic.ErrorKind(err))
 	}
 	_ = a.window().Invalidate()
 	return true
@@ -82,6 +84,6 @@ func (a *queryController) autoCompleteQueryFromSelectedResult() {
 	a.reconcileSelectedPreview()
 	_ = a.window().Invalidate()
 	if err := a.sendCurrentQuery(); err != nil {
-		log.Printf("send selected result completion: %v", err)
+		util.GetLogger().Warn(context.Background(), "send selected result completion failed: "+diagnostic.ErrorKind(err))
 	}
 }

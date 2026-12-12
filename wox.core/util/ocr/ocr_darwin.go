@@ -256,10 +256,39 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"testing"
 	"unsafe"
+	"wox/internal/selfexec"
 )
 
 func recognizePlatform(ctx context.Context, request Request) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+
+	// Test binaries outside the app may not register Wox's helper entry points.
+	if testing.Testing() {
+		return recognizeMacOSVisionDirect(ctx, request)
+	}
+
+	return recognizeMacOSVisionViaHelper(ctx, request)
+}
+
+func recognizeMacOSVisionViaHelper(ctx context.Context, request Request) (Result, error) {
+	var response macOSVisionOCRHelperResponse
+	if err := selfexec.CallJSON(ctx, VisionHelperTask, request, &response); err != nil {
+		return Result{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	if response.Error != "" {
+		if response.Unavailable {
+			return Result{}, fmt.Errorf("%w: %s", ErrUnavailable, response.Error)
+		}
+		return Result{}, fmt.Errorf("%s", response.Error)
+	}
+	return response.Result, nil
+}
+
+func recognizeMacOSVisionDirect(ctx context.Context, request Request) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}

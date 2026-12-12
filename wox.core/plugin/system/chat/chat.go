@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,10 +16,13 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/database"
+	"wox/i18n"
 	"wox/plugin"
 	"wox/setting"
 	"wox/setting/definition"
+	"wox/setting/validator"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/selection"
 
 	"github.com/google/uuid"
@@ -36,6 +40,8 @@ const aiChatSettingKeyPrefix = "chat:"
 
 const aiChatEnterChatModeActionId = "__wox_internal_enter_chat_mode__"
 const aiChatAttachmentsContextKey = "ai_chat_attachments"
+const aiChatMaxToolCallRoundsSettingKey = "max_tool_call_rounds"
+const aiChatDefaultMaxToolCallRounds = 100
 
 const ToolOpenChatWithAttachments = "open_chat_with_attachments"
 
@@ -73,6 +79,7 @@ type activeAIChatCancel struct {
 }
 
 type aiChatRuntimeContext struct {
+	Tools         []common.Tool
 	Conversations []common.Conversation
 	DebugTrace    *common.AIChatDebugTrace
 }
@@ -82,7 +89,7 @@ func (r *AIChatPlugin) GetMetadata() plugin.Metadata {
 		Id:              common.AIChatPluginID,
 		Name:            "i18n:plugin_ai_chat_plugin_name",
 		Author:          "Wox Launcher",
-		Website:         "https://github.com/Wox-launcher/Wox",
+		Website:         plugin.SystemPluginGuideBaseURL + "/guide/plugins/system/chat.html",
 		Version:         "1.0.0",
 		MinWoxVersion:   "2.0.0",
 		Runtime:         "Go",
@@ -111,6 +118,19 @@ func (r *AIChatPlugin) GetMetadata() plugin.Metadata {
 					},
 				},
 			},
+			{
+				Type: definition.PluginSettingDefinitionTypeTextBox,
+				Value: &definition.PluginSettingValueTextBox{
+					Key:          aiChatMaxToolCallRoundsSettingKey,
+					DefaultValue: strconv.Itoa(aiChatDefaultMaxToolCallRounds),
+					Label:        "i18n:plugin_ai_chat_max_tool_call_rounds",
+					Tooltip:      "i18n:plugin_ai_chat_max_tool_call_rounds_tooltip",
+					Validators: []validator.PluginSettingValidator{{
+						Type:  validator.PluginSettingValidatorTypeIsNumber,
+						Value: &validator.PluginSettingValidatorIsNumber{IsInteger: true},
+					}},
+				},
+			},
 		},
 		Features: []plugin.MetadataFeature{
 			{
@@ -128,14 +148,25 @@ func (r *AIChatPlugin) GetMetadata() plugin.Metadata {
 					"WidthRatio": 0.25,
 				},
 			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
 		},
 	}
+}
+
+// HandleSettingUpdate validates the round limit before the usual settings save.
+func (r *AIChatPlugin) HandleSettingUpdate(ctx context.Context, key, value string) (bool, error) {
+	if key == aiChatMaxToolCallRoundsSettingKey && parseChatRoundLimit(value) == 0 {
+		return true, errors.New(i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_ai_chat_max_tool_call_rounds_invalid"))
+	}
+	return false, nil
+}
+
+// parseChatRoundLimit accepts -1 for unlimited rounds and returns zero for invalid values.
+func parseChatRoundLimit(value string) int {
+	limit, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || limit < -1 {
+		return 0
+	}
+	return limit
 }
 
 // configurePluginBuiltinToolHooks wires builtin tools that need plugin manager access.
@@ -184,7 +215,6 @@ func (r *AIChatPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 		},
 		Handler: r.openChatWithAttachmentsTool,
 	})
-	r.api.OnMRURestore(ctx, r.handleMRURestore)
 	r.mcpServers = []common.AIChatMCPServerConfig{}
 
 	// Configure hooks that let builtin tools call back into the plugin manager.
@@ -194,7 +224,7 @@ func (r *AIChatPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	r.store = setting.NewPluginSettingStore(database.GetDB(), common.AIChatPluginID)
 	chats, err := r.loadChatSummaries(ctx)
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load chats: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load chats: %s", diagnostic.ErrorKind(err)))
 	}
 	r.replaceChatSummaries(chats)
 	// Local writes go through the store directly, so this only fires for Cloud Sync applies
@@ -215,7 +245,7 @@ func (r *AIChatPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 		// Skill discovery can touch remote cache paths. Keep it off the startup path so UI readiness
 		// is not blocked by stale or relocated skill directories.
 		if err := r.reloadSkills(util.NewTraceContext(), true); err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load skills: %s", err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load skills: %s", diagnostic.ErrorKind(err)))
 		}
 	})
 
@@ -239,12 +269,12 @@ func (r *AIChatPlugin) QueryFallback(ctx context.Context, query plugin.Query) []
 			Title:       fallbackSearchTitle,
 			Icon:        aiChatIcon,
 			IdentityKey: query.RawQuery,
+			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"query": query.RawQuery}},
 			Actions: []plugin.QueryResultAction{
 				{
 					Name:                   "i18n:plugin_ai_chat_start_chat",
 					Icon:                   icons.Get(icons.ActionAdd),
 					PreventHideAfterAction: true,
-					ContextData:            common.ContextData{"query": query.RawQuery},
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						// Generate the chat id up front so it can be shared with
 						// the subsequent chat-mode query via ContextData. Without
@@ -283,7 +313,7 @@ func (r *AIChatPlugin) GetDefaultModel(ctx context.Context) common.Model {
 		var m common.Model
 		err := json.Unmarshal([]byte(model), &m)
 		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to unmarshal default model: %s", err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to unmarshal default model: %s", diagnostic.ErrorKind(err)))
 		} else if isAIModelProviderConfigured(ctx, m) {
 			return m
 		}
@@ -322,7 +352,7 @@ func (r *AIChatPlugin) writeDefaultModel(ctx context.Context, model common.Model
 	if model.Name != "" {
 		encoded, err := json.Marshal(model)
 		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to marshal default model: %s", err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to marshal default model: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		value = string(encoded)
@@ -355,7 +385,7 @@ func (r *AIChatPlugin) ReloadMCPServers(ctx context.Context, notifyUI bool) {
 
 	mcpServers, err := r.loadMCPServers(ctx)
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load mcp servers: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load mcp servers: %s", diagnostic.ErrorKind(err)))
 	} else {
 		r.mcpServers = mcpServers
 		r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Loaded %d mcp servers", len(r.mcpServers)))
@@ -365,22 +395,19 @@ func (r *AIChatPlugin) ReloadMCPServers(ctx context.Context, notifyUI bool) {
 	for _, mcpServer := range r.mcpServers {
 		tools, err := ai.MCPListTools(ctx, mcpServer)
 		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to list tool: %s", err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to list tool: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
-		r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Found %d tools for MCP server %s", len(tools), mcpServer.Name))
+		r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: discovered MCP tools: count=%d", len(tools)))
 		if notifyUI {
 			plugin.GetPluginManager().GetUI().ReloadChatResources(ctx, "tools")
 		}
 		if mcpServer.Disabled {
 			// Still list tools so the settings table can show them; do not expose to the model.
-			r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: MCP server %s is disabled", mcpServer.Name))
+			r.api.Log(ctx, plugin.LogLevelInfo, "AI: MCP server disabled")
 			continue
 		}
-		for _, tool := range tools {
-			r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: %s tool %s", mcpServer.Name, tool.Name))
-			mcpTools = append(mcpTools, tool)
-		}
+		mcpTools = append(mcpTools, tools...)
 	}
 
 	tools := lo.Map(mcpTools, func(mcpTool common.MCPTool, _ int) common.Tool {
@@ -435,10 +462,10 @@ func (r *AIChatPlugin) loadChatSummaries(ctx context.Context) ([]common.AIChatDa
 		return nil, err
 	}
 	chats := make([]common.AIChatData, 0, len(values))
-	for key, raw := range values {
+	for _, raw := range values {
 		var summary aiChatSummary
 		if err := json.Unmarshal([]byte(raw), &summary); err != nil || summary.Id == "" {
-			r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skip invalid chat record %s", key))
+			r.api.Log(ctx, plugin.LogLevelWarning, "AI: skipped invalid chat record")
 			continue
 		}
 		chats = append(chats, summary.toChatData())
@@ -461,7 +488,7 @@ func (r *AIChatPlugin) loadChat(ctx context.Context, chatID string) (common.AICh
 	var chat common.AIChatData
 	if err := r.store.Get(chatSettingKey(chatID), &chat); err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load chat %s: %s", chatID, err.Error()))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to load chat %s: %s", chatID, diagnostic.ErrorKind(err)))
 		}
 		return common.AIChatData{}, false
 	}
@@ -500,7 +527,7 @@ func (r *AIChatPlugin) saveChatLocked(ctx context.Context, chat common.AIChatDat
 		return []setting.PluginSettingChange{{Key: chatSettingKey(chat.Id), Value: persisted, Syncable: true}}, nil
 	})
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to save chat %s: %s", chat.Id, err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("AI: Failed to save chat %s: %s", chat.Id, diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -609,7 +636,7 @@ func (r *AIChatPlugin) reloadSkills(ctx context.Context, notifyUI bool) error {
 	ai.GetSkillRegistry().ReplaceAll(skills)
 	r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Loaded %d skills", len(skills)))
 	if discoverErr != nil {
-		r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skill discovery completed with warnings: %s", discoverErr.Error()))
+		r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skill discovery completed with warnings: %s", diagnostic.ErrorKind(discoverErr)))
 	}
 	if notifyUI {
 		plugin.GetPluginManager().GetUI().ReloadChatResources(ctx, "skills")
@@ -635,7 +662,7 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 		plugin.GetPluginManager().GetUI().SendChatResponse(ctx, aiChatData)
 		return
 	}
-	r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Starting chat with ID: %s, loop: %d, title: %s, model: %s, conversations: %d", aiChatData.Id, chatLoopCount, aiChatData.Title, aiChatData.Model.Name, len(aiChatData.Conversations)))
+	r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: starting chat: loop=%d conversations=%d", chatLoopCount, len(aiChatData.Conversations)))
 
 	// Remember the model used for this send so the next new chat opens with it.
 	r.SetDefaultModel(ctx, aiChatData.Model)
@@ -680,6 +707,7 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 	preparedContext := r.buildRuntimeRequestContext(chatCtx, &runtimeChat)
 	chatDataMu.Lock()
 	aiChatData.CompactionEntries = runtimeChat.CompactionEntries
+	aiChatData.ContextTokens = runtimeChat.ContextTokens
 	runtimeContext = preparedContext
 	chatDataMu.Unlock()
 	r.saveChat(ctx, runtimeChat)
@@ -735,11 +763,17 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 			})
 		})
 	}
+	maxRounds := parseChatRoundLimit(r.api.GetSetting(ctx, aiChatMaxToolCallRoundsSettingKey))
+	if maxRounds == 0 {
+		maxRounds = aiChatDefaultMaxToolCallRounds
+	}
 	chatErr := r.api.AIChatStream(chatCtx, aiChatData.Model, runtimeContext.Conversations, common.ChatOptions{
-		Tools:          r.initialToolsForRuntime(ctx, mentionIDs(aiChatData.Conversations, common.AIMentionKindPlugin)),
-		LoopPolicy:     common.LoopPolicy{MaxIterations: 25, RetryOnFailure: true, MaxRetries: 3},
-		DebugTrace:     runtimeContext.DebugTrace,
-		DebugTraceName: "chat",
+		Tools:           runtimeContext.Tools,
+		ThinkingMode:    aiChatData.ThinkingMode,
+		ReasoningEffort: aiChatData.ReasoningEffort,
+		LoopPolicy:      common.LoopPolicy{MaxIterations: maxRounds, RetryOnFailure: true, MaxRetries: 3},
+		DebugTrace:      runtimeContext.DebugTrace,
+		DebugTraceName:  "chat",
 	}, func(streamResult common.ChatStreamData) {
 		var snapshot common.AIChatData
 		var shouldSendSnapshot bool
@@ -770,7 +804,7 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 				}
 				r.appendOrUpdateConversation(&aiChatData, conversation)
 			}
-		} else if streamResult.Data != "" || streamResult.Reasoning != "" {
+		} else if !streamResult.IterationLimitReached && (streamResult.Data != "" || streamResult.Reasoning != "") {
 			r.appendOrUpdateConversationAtEnd(&aiChatData, common.Conversation{
 				Id:        responseId,
 				Role:      common.ConversationRoleAssistant,
@@ -796,6 +830,9 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 		}
 		updateMainChatDebugTrace(runtimeContext.DebugTrace, aiChatData)
 
+		if !streamResult.IsNotFinished() && len(aiChatData.Conversations) > len(runtimeChat.Conversations) {
+			aiChatData.ContextTokens = runtimeChat.ContextTokens + estimateConversationTokens(aiChatData.Conversations[len(runtimeChat.Conversations):])
+		}
 		forceSend := streamResult.Status != common.ChatStreamStatusStreaming
 		snapshot, shouldSendSnapshot = snapshotChatData(forceSend)
 
@@ -827,13 +864,21 @@ func (r *AIChatPlugin) Chat(ctx context.Context, aiChatData common.AIChatData, c
 			// The loop now continues inside AIChatStream; Chat() is only invoked once.
 		} else if isTerminalError {
 			cleanupActiveCancel()
-			util.GetLogger().Error(ctx, fmt.Sprintf("AI: chat stream ended with error, saving chat data: %.512s", streamResult.Data))
+			if streamResult.IterationLimitReached {
+				message := r.api.GetTranslation(ctx, "i18n:plugin_ai_chat_provider_tool_call_limit_reached")
+				if maxRounds > 0 {
+					message = fmt.Sprintf(r.api.GetTranslation(ctx, "i18n:plugin_ai_chat_tool_call_limit_reached"), maxRounds)
+				}
+				r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: message})
+				return
+			}
+			util.GetLogger().Error(ctx, "AI: chat stream ended with error, saving chat data")
 		}
 	})
 
 	if chatErr != nil {
 		cleanupActiveCancel()
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to chat: %s", chatErr.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to chat: %T", chatErr))
 		r.appendOrUpdateConversation(&aiChatData, common.Conversation{
 			Id:        uuid.NewString(),
 			Role:      common.ConversationRoleAssistant,
@@ -856,21 +901,30 @@ func isInternalChatToolCall(toolCall common.ToolCallInfo) bool {
 // mutating persisted conversations. Long chats use the latest compaction entry
 // as a runtime checkpoint, while the saved chat keeps the full history.
 func (r *AIChatPlugin) buildRuntimeRequestContext(ctx context.Context, aiChatData *common.AIChatData) aiChatRuntimeContext {
-	r.maybeAppendCompactionEntry(ctx, aiChatData)
+	info := ai.ModelDetails(aiChatData.Model).ModelCapabilities
+	tools := r.chatTools(ctx, *aiChatData, info)
+	toolTokens := estimateToolTokens(tools)
+	r.maybeAppendCompactionEntry(ctx, aiChatData, info, toolTokens, false)
 
-	runtimeConversations := r.composeRuntimeConversations(ctx, *aiChatData, latestCompactionEntry(aiChatData.CompactionEntries), true)
+	runtimeConversations := r.composeTurn(ctx, *aiChatData, latestCompactionEntry(aiChatData.CompactionEntries), true, info.Tools != common.Unsupported)
+	aiChatData.ContextTokens = estimateConversationTokens(runtimeConversations) + toolTokens
 	trace := (*common.AIChatDebugTrace)(nil)
 	if util.IsDev() {
 		trace = &common.AIChatDebugTrace{
 			EstimatedPersistedTokens: estimateConversationTokens(aiChatData.Conversations),
-			EstimatedRuntimeTokens:   estimateConversationTokens(runtimeConversations),
+			EstimatedRuntimeTokens:   aiChatData.ContextTokens,
 		}
 	}
 
-	return aiChatRuntimeContext{Conversations: runtimeConversations, DebugTrace: trace}
+	return aiChatRuntimeContext{Tools: tools, Conversations: runtimeConversations, DebugTrace: trace}
 }
 
 func (r *AIChatPlugin) composeRuntimeConversations(ctx context.Context, aiChatData common.AIChatData, compactionEntry *common.AIChatCompactionEntry, expandCurrentSkillRefs bool) []common.Conversation {
+	return r.composeTurn(ctx, aiChatData, compactionEntry, expandCurrentSkillRefs, ai.ModelDetails(aiChatData.Model).Tools != common.Unsupported)
+}
+
+// composeTurn uses the same tool decision as the request body and context budget.
+func (r *AIChatPlugin) composeTurn(ctx context.Context, aiChatData common.AIChatData, compactionEntry *common.AIChatCompactionEntry, expandCurrentSkillRefs, allowTools bool) []common.Conversation {
 	recentConversations := r.recentConversationsForRuntime(ctx, aiChatData.Conversations, compactionEntry)
 	runtimeConversations := make([]common.Conversation, 0, len(recentConversations)+4)
 	runtimeConversations = append(runtimeConversations, common.Conversation{
@@ -883,21 +937,25 @@ func (r *AIChatPlugin) composeRuntimeConversations(ctx context.Context, aiChatDa
 		runtimeConversations = append(runtimeConversations, common.Conversation{Role: common.ConversationRoleSystem, Text: prompt})
 	}
 
-	if availableSkillsPrompt := ai.FormatAvailableSkillsPrompt(ai.SkillsForContext(ctx)); availableSkillsPrompt != "" {
-		runtimeConversations = append(runtimeConversations, common.Conversation{
-			Id:        uuid.NewString(),
-			Role:      common.ConversationRoleSystem,
-			Text:      availableSkillsPrompt,
-			Timestamp: util.GetSystemTimestamp(),
-		})
-	}
-	if availableToolsPrompt := ai.FormatAvailableToolsPrompt(r.availableToolsForRuntime(ctx, mentionIDs(aiChatData.Conversations, common.AIMentionKindPlugin))); availableToolsPrompt != "" {
-		runtimeConversations = append(runtimeConversations, common.Conversation{
-			Id:        uuid.NewString(),
-			Role:      common.ConversationRoleSystem,
-			Text:      availableToolsPrompt,
-			Timestamp: util.GetSystemTimestamp(),
-		})
+	// Skill discovery requires the read_skill tool. Explicit skill references
+	// below are expanded locally and still work for text-only turns.
+	if allowTools {
+		if availableSkillsPrompt := ai.FormatAvailableSkillsPrompt(ai.SkillsForContext(ctx)); availableSkillsPrompt != "" {
+			runtimeConversations = append(runtimeConversations, common.Conversation{
+				Id:        uuid.NewString(),
+				Role:      common.ConversationRoleSystem,
+				Text:      availableSkillsPrompt,
+				Timestamp: util.GetSystemTimestamp(),
+			})
+		}
+		if availableToolsPrompt := ai.FormatAvailableToolsPrompt(r.availableToolsForRuntime(ctx, mentionIDs(aiChatData.Conversations, common.AIMentionKindPlugin))); availableToolsPrompt != "" {
+			runtimeConversations = append(runtimeConversations, common.Conversation{
+				Id:        uuid.NewString(),
+				Role:      common.ConversationRoleSystem,
+				Text:      availableToolsPrompt,
+				Timestamp: util.GetSystemTimestamp(),
+			})
+		}
 	}
 	if compactionEntry != nil && strings.TrimSpace(compactionEntry.Summary) != "" {
 		runtimeConversations = append(runtimeConversations, common.Conversation{
@@ -965,15 +1023,24 @@ func (r *AIChatPlugin) recentConversationsForRuntime(ctx context.Context, conver
 	return cloneAIConversations(conversations)
 }
 
-func (r *AIChatPlugin) maybeAppendCompactionEntry(ctx context.Context, aiChatData *common.AIChatData) {
+// Keep whole turns and append a checkpoint only if the summary frees context.
+func (r *AIChatPlugin) maybeAppendCompactionEntry(ctx context.Context, aiChatData *common.AIChatData, info common.ModelCapabilities, toolTokens int, force bool) {
+	trigger, target := compactionBudget(info)
 	latestEntry := latestCompactionEntry(aiChatData.CompactionEntries)
-	beforeRuntime := r.composeRuntimeConversations(ctx, *aiChatData, latestEntry, true)
-	estimatedTokensBefore := estimateConversationTokens(beforeRuntime)
-	if estimatedTokensBefore <= aiChatCompactionTriggerEstimatedTokens {
+	beforeRuntime := r.composeTurn(ctx, *aiChatData, latestEntry, true, info.Tools != common.Unsupported)
+	estimatedTokensBefore := estimateConversationTokens(beforeRuntime) + toolTokens
+	if !force && estimatedTokensBefore <= trigger {
 		return
 	}
 
-	keepStart := findCompactionKeepStartIndex(aiChatData.Conversations)
+	minimum := aiChatCompactionMinRecentUserTurns
+	if force || info.ContextLimit > 0 || info.InputLimit > 0 {
+		minimum = 1
+	}
+	if force {
+		target = 0
+	}
+	keepStart := findCompactionKeepStartIndex(aiChatData.Conversations, max(0, target-toolTokens), minimum)
 	if keepStart <= 0 || keepStart >= len(aiChatData.Conversations) {
 		return
 	}
@@ -997,7 +1064,7 @@ func (r *AIChatPlugin) maybeAppendCompactionEntry(ctx context.Context, aiChatDat
 	section := cloneAIConversations(aiChatData.Conversations[firstNewCompactedIndex:keepStart])
 	summaryText, summarizeErr := r.summarizeConversationsSection(ctx, aiChatData.Model, previousSummary, section)
 	if summarizeErr != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: failed to compact conversations: %s", summarizeErr.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: failed to compact conversations: %T", summarizeErr))
 		return
 	}
 	if strings.TrimSpace(summaryText) == "" {
@@ -1015,7 +1082,10 @@ func (r *AIChatPlugin) maybeAppendCompactionEntry(ctx context.Context, aiChatDat
 		Model:                        aiChatData.Model,
 		CreatedAt:                    util.GetSystemTimestamp(),
 	}
-	entry.EstimatedTokensAfter = estimateConversationTokens(r.composeRuntimeConversations(ctx, *aiChatData, &entry, true))
+	entry.EstimatedTokensAfter = estimateConversationTokens(r.composeTurn(ctx, *aiChatData, &entry, true, info.Tools != common.Unsupported)) + toolTokens
+	if entry.EstimatedTokensAfter >= estimatedTokensBefore {
+		return
+	}
 	aiChatData.CompactionEntries = append(aiChatData.CompactionEntries, entry)
 	r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: created compaction entry, chat: %s, beforeTokens: %d, afterTokens: %d, firstKept: %s", aiChatData.Id, entry.EstimatedTokensBefore, entry.EstimatedTokensAfter, entry.FirstKeptConversationId))
 }
@@ -1031,7 +1101,7 @@ func (r *AIChatPlugin) withMessageSkillReferences(ctx context.Context, conversat
 	for _, ref := range conversation.SkillRefs {
 		skill, ok := ai.ResolveSkillRefForContext(ctx, ref)
 		if !ok {
-			r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skill reference not found: id=%s name=%s path=%s", ref.Id, ref.Name, ref.Path))
+			r.api.Log(ctx, plugin.LogLevelWarning, "AI: skill reference not found")
 			continue
 		}
 		if !skill.Enabled || strings.TrimSpace(skill.ManifestPath) == "" || seenSkills[skill.Id] {
@@ -1041,7 +1111,7 @@ func (r *AIChatPlugin) withMessageSkillReferences(ctx context.Context, conversat
 
 		skillPrompt, err := ai.FormatSkillInvocation(skill)
 		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: failed to load referenced skill %s: %s", skill.Id, err.Error()))
+			r.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("AI: skill load failed: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
 		if builder.Len() > 0 {
@@ -1093,9 +1163,9 @@ type aiChatConversationTurn struct {
 	end   int
 }
 
-func findCompactionKeepStartIndex(conversations []common.Conversation) int {
+func findCompactionKeepStartIndex(conversations []common.Conversation, target, minimum int) int {
 	turns := splitConversationTurns(conversations)
-	if len(turns) <= aiChatCompactionMinRecentUserTurns {
+	if len(turns) <= minimum {
 		return 0
 	}
 
@@ -1105,7 +1175,7 @@ func findCompactionKeepStartIndex(conversations []common.Conversation) int {
 	for i := len(turns) - 1; i >= 0; i-- {
 		turn := turns[i]
 		turnTokens := estimateConversationTokens(conversations[turn.start:turn.end])
-		if keptUserTurns >= aiChatCompactionMinRecentUserTurns && keptTokens+turnTokens > aiChatCompactionRecentTargetTokens {
+		if keptUserTurns >= minimum && keptTokens+turnTokens > target {
 			break
 		}
 		keptTokens += turnTokens
@@ -1208,8 +1278,8 @@ func estimateTextTokens(text string) int {
 	if text == "" {
 		return 0
 	}
-	runeCount := len([]rune(text))
-	return (runeCount + 3) / 4
+	// UTF-8 byte length avoids counting four CJK characters as a single token.
+	return (len(text) + 3) / 4
 }
 
 // cloneAIChatDataForUI copies mutable slices before delivery so concurrent
@@ -1342,7 +1412,7 @@ func (r *AIChatPlugin) DeleteChat(ctx context.Context, chatId string) bool {
 		return false
 	}
 	if err := r.store.DeleteWithSync(chatSettingKey(chatId), true); err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to delete chat %s: %s", chatId, err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to delete chat %s: %s", chatId, diagnostic.ErrorKind(err)))
 	}
 	return true
 }
@@ -1409,14 +1479,16 @@ func (r *AIChatPlugin) getChatPreviewData(ctx context.Context, activeChatId stri
 		InitialAttachments: attachments,
 	})
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to marshal chat preview data: %s", err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("AI: Failed to marshal chat preview data: %s", diagnostic.ErrorKind(err)))
 		return plugin.QueryResult{}
 	}
 
 	resultId := uuid.NewString()
 	chatContext := common.ContextData{}
+	var restore *plugin.QueryResultRestore
 	if activeChatId != "" {
 		chatContext["ai_chat_active_id"] = activeChatId
+		restore = &plugin.QueryResultRestore{Data: common.ContextData{"ai_chat_active_id": activeChatId}}
 	}
 	return plugin.QueryResult{
 		Id:          resultId,
@@ -1424,6 +1496,7 @@ func (r *AIChatPlugin) getChatPreviewData(ctx context.Context, activeChatId stri
 		SubTitle:    "i18n:ui_ai_chat_create_new_chat",
 		Icon:        aiChatIcon,
 		IdentityKey: activeChatId,
+		Restore:     restore,
 		Actions: []plugin.QueryResultAction{
 			{
 				Id:                     aiChatEnterChatModeActionId,
@@ -1458,7 +1531,7 @@ func (r *AIChatPlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 		activeChatId = query.ContextData["ai_chat_active_id"]
 		if raw := query.ContextData[aiChatAttachmentsContextKey]; raw != "" {
 			if err := json.Unmarshal([]byte(raw), &attachments); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("AI: invalid initial attachments: %v", err))
+				util.GetLogger().Error(ctx, fmt.Sprintf("AI: invalid initial attachments: %s", diagnostic.ErrorKind(err)))
 				return plugin.QueryResponse{}
 			}
 		}
@@ -1562,7 +1635,7 @@ func (r *AIChatPlugin) querySelection(ctx context.Context, query plugin.Query) p
 						if key := common.ChatAttachmentFailureReasonKey(err); key != "" {
 							reason = r.api.GetTranslation(ctx, key)
 						}
-						util.GetLogger().Error(ctx, fmt.Sprintf("AI: import attachment %s failed", name))
+						util.GetLogger().Error(ctx, fmt.Sprintf("AI: attachment import failed: %s", diagnostic.ErrorKind(err)))
 						r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(r.api.GetTranslation(ctx, "plugin_ai_chat_attachment_failed"), name, reason)})
 						return
 					}
@@ -1622,7 +1695,7 @@ func (r *AIChatPlugin) summarizeChat(ctx context.Context, chat common.AIChatData
 				return
 			}
 
-			r.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AI: Summarized chat title: %s", title))
+			r.api.Log(ctx, plugin.LogLevelInfo, "AI: Summarized chat title")
 			if onTitle != nil {
 				onTitle(title)
 				return
@@ -1670,31 +1743,32 @@ func (r *AIChatPlugin) summarizeConversationsSection(ctx context.Context, model 
 		},
 	}
 
-	var sb strings.Builder
-	var done = make(chan struct{})
+	// A provider error is never a summary. The buffered result also lets a
+	// late completion exit safely after the caller has cancelled.
+	done := make(chan common.ChatStreamData, 1)
 	if model.Name == "" {
 		model = r.GetDefaultModel(ctx)
 	}
-	streamErr := r.api.AIChatStream(ctx, model, promptConversations, common.EmptyChatOptions, func(streamResult common.ChatStreamData) {
-		if streamResult.Status == common.ChatStreamStatusFinished {
-			sb.WriteString(streamResult.Data)
-			close(done)
-		}
-		if streamResult.Status == common.ChatStreamStatusError {
-			sb.WriteString(streamResult.Data)
-			close(done)
+	err := r.api.AIChatStream(ctx, model, promptConversations, common.EmptyChatOptions, func(result common.ChatStreamData) {
+		if result.Status == common.ChatStreamStatusFinished || result.Status == common.ChatStreamStatusError {
+			select {
+			case done <- result:
+			default:
+			}
 		}
 	})
-	if streamErr != nil {
-		return "", streamErr
+	if err != nil {
+		return "", err
 	}
-
 	select {
-	case <-done:
+	case result := <-done:
+		if result.Status == common.ChatStreamStatusError {
+			return "", errors.New("context summary failed")
+		}
+		return result.Data, nil
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	return sb.String(), nil
 }
 
 // withMessageAttachments materializes references only after skill tags have been processed.
@@ -1760,10 +1834,13 @@ func (c *AIChatPlugin) getResultGroup(ctx context.Context, chat common.AIChatDat
 	return "i18n:ui_ai_chat_history_history", 10
 }
 
-// handleMRURestore reopens a stored chat when that conversation still exists.
-func (r *AIChatPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	chatID := strings.TrimSpace(mruData.ContextData["ai_chat_active_id"])
-	queryText := strings.TrimSpace(mruData.ContextData["query"])
+// RestoreQueryResult reopens a stored chat when that conversation still exists.
+func (r *AIChatPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	chatID := strings.TrimSpace(request.Data["ai_chat_active_id"])
+	if chatID == "" {
+		chatID = strings.TrimSpace(request.IdentityKey)
+	}
+	queryText := strings.TrimSpace(request.Data["query"])
 	var found common.AIChatData
 	exists := false
 	for _, chat := range r.chatSummaries() {
@@ -1781,12 +1858,12 @@ func (r *AIChatPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUD
 		SubTitle:    "i18n:plugin_ai_chat_start_chat",
 		Icon:        aiChatIcon,
 		IdentityKey: foundID,
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"ai_chat_active_id": foundID, "query": foundTitle}},
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:                   "i18n:plugin_ai_chat_start_chat",
 				Icon:                   icons.Get(icons.ActionOpen),
 				PreventHideAfterAction: true,
-				ContextData:            common.ContextData{"ai_chat_active_id": foundID, "query": foundTitle},
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					r.api.ChangeQuery(ctx, plugin.GetPluginManager().BuildAIChatQuery(ctx, "", common.ContextData{"ai_chat_active_id": foundID}))
 				},

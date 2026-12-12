@@ -1,5 +1,181 @@
 # Changelog
 
+## v2.5.2-beta.2 - 2026-12-09
+
+此测试版修复了在 macOS 上运行沙盒插件时导致应用崩溃的问题。
+
+![Wox v2.5.2-beta.2 macOS Stability cover](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.2-beta.2-macos-fix.png)
+
+- Fix
+  - [`macOS`] 修复在 macOS 上运行沙盒插件时 Wox 崩溃的问题。
+
+## v2.5.2-beta.1 - 2026-12-09
+
+Wox 现在支持沙盒插件，安装前可以查看插件需要访问哪些内容。你还可以把常用结果保存到启动器首页，并查看各个插件占用的内存和 CPU。
+
+![Wox v2.5.2-beta.1 Sandboxed Plugins cover with an illustrated permission prompt](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.2-beta.1-sandboxed-plugins.png)
+
+- Add
+  - [`Sandboxed Plugins`] 支持安装 WebAssembly 沙盒插件。此类插件默认无法直接访问文件或网络。安装时可以查看必需权限、选择授予哪些可选权限，也可以在设置中管理文件和网站访问权限。
+  - [`Plugin Processes`] 现有的 Node.js 和 Python 插件现在支持按需启动，空闲一段时间后会自动退出。在单个插件的设置中开启 **后台运行**，即可让它持续运行。在 **插件进程** 中可以查看正在运行的插件及其内存和 CPU 占用，并单独停止或重启插件。
+  - [`Homepage`] 通过 **添加到首页** 保存支持的结果，与常用项目一起显示。清空搜索框即可打开这些项目，支持实时刷新的结果会自动更新。
+  - [`Action Panel`] 可以直接在其他插件的相关结果上使用已安装插件提供的操作。例如，在文件结果上运行已保存的 Shell 命令。
+  - [`Holiday Decorations`] 节日期间在启动器窗口上沿显示对应的节日装饰，冬季提供包含飘雪与冰柱的「冬日飘雪」效果。该功能默认开启，可在 **设置 > 界面 > 节日装饰** 中关闭。
+
+- Improve
+  - [`Launcher`] 自定义结果和操作的导航键，也可以更改或清除显示和隐藏预览面板的快捷键。 [#4804](https://github.com/Wox-launcher/Wox/issues/4804)
+  - [`Plugin`] 可开启沙盒插件自动更新，无需新增权限的版本会在后台安装。快速输入时搜索响应更及时，插件闲置停止后，插件自定义的触发词仍然有效。
+  - [`Language`] 在设置中可按需下载阿拉伯语语言包。 [#4783](https://github.com/Wox-launcher/Wox/pull/4783) [@moamen-ui](https://github.com/moamen-ui)
+  - [`AI`] 支持在 Wox 中使用 Antigravity CLI（`agy`）作为 AI 提供方。 [#4789](https://github.com/Wox-launcher/Wox/pull/4789) [@Autumn-Whisper](https://github.com/Autumn-Whisper)
+  - [`Clipboard`] 仅在预览面板显示已复制的网址时获取网页信息。关闭 **网页预览** 后，只显示复制的文字。
+  - [`Converter`] 货币换算支持常见货币名称，例如 `10k yen to eur` 和 `10 cad to yuan`。 [#4805](https://github.com/Wox-launcher/Wox/issues/4805)
+  - [`Media Player`] 在媒体播放器中控制支持的插件播放的音频，并可选择是否在全局搜索中显示正在播放的图标。
+  - [`Notes`] 笔记改为独立插件。Wox 会保留已有的笔记附件，供独立插件继续使用。
+  - [`Performance`] 降低 macOS 上截图、处理剪贴板图片和识别文字时的内存占用。
+  - [`Hotkey`] 在 KDE Wayland 上可单独长按 Delete 触发快捷键，短按仍可正常删除。
+
+- Fix
+  - [`File Search`] 在 Windows 上正确显示常见文件类型的图标，保留文件自带的图标，并在快速索引无法读取文件变更时自动重建。 [#4766](https://github.com/Wox-launcher/Wox/pull/4766) [#4803](https://github.com/Wox-launcher/Wox/pull/4803) [#4802](https://github.com/Wox-launcher/Wox/pull/4802) [@THUzxj](https://github.com/THUzxj) [@qianlifeng](https://github.com/qianlifeng) [@yiumanlenong](https://github.com/yiumanlenong)
+  - [`Paste`] 使用剪贴板和 AI 命令粘贴文本时，更可靠地送达先前使用的窗口。
+  - [`Screenshot`] 截图失败且系统返回错误时，在提示中显示失败原因。
+  - [`Privacy`] 在隐私模式下再次打开 Wox 时，已运行的 Wox 可以继续正常使用。
+  - [`macOS`] 在 macOS 上点击 `wox://` 链接时，由已运行的 Wox 窗口处理。
+  - [`Linux`] 在未安装 `libfuse2` 的发行版上也能运行 AppImage。 [#4735](https://github.com/Wox-launcher/Wox/issues/4735)
+
+- Store
+  - Plugin
+    - [Desearch](https://github.com/Desearch-ai/desearch-wox) Search the web and open ranked sources with matching passages. [#4786](https://github.com/Wox-launcher/Wox/pull/4786) [@Desearch-ai](https://github.com/Desearch-ai) [@Chkhikvadze](https://github.com/Chkhikvadze)
+    - [1Password](https://github.com/Autumn-Whisper/Wox.Plugin.1Password) 搜索 1Password 保险库，通过官方 CLI 安全复制密码、用户名与 2FA 验证码。 [#4791](https://github.com/Wox-launcher/Wox/pull/4791) [@Autumn-Whisper](https://github.com/Autumn-Whisper)
+    - [Antigravity](https://github.com/Autumn-Whisper/Wox.Plugin.Antigravity) 全文搜索 Antigravity 对话，查看正在运行的任务，打开工作区、产物、技能和插件。 [#4792](https://github.com/Wox-launcher/Wox/pull/4792) [@Autumn-Whisper](https://github.com/Autumn-Whisper)
+    - [Giky Quote Planner](https://github.com/shisan12323/giky-quote-planner-wox) Estimate complete media outputs from a recorded USD quote and a budget reserve. [#4795](https://github.com/Wox-launcher/Wox/pull/4795) [@shisan12323](https://github.com/shisan12323)
+    - [ZCode](https://github.com/Autumn-Whisper/Wox.Plugin.ZCode) 搜索 ZCode 项目、任务、未读与待接管收件箱、定时自动化任务和远程主机。 [#4796](https://github.com/Wox-launcher/Wox/pull/4796) [@Autumn-Whisper](https://github.com/Autumn-Whisper)
+  - Theme
+    - [夜空中最亮的星](https://github.com/dragonish/Wox.Theme.BrightestStar) 深蓝夜空配星形边角，底部是大海，操作菜单是一扇金色的门。 [#4782](https://github.com/Wox-launcher/Wox/pull/4782) [@dragonish](https://github.com/dragonish)
+    - [小雨天气](https://github.com/dragonish/Wox.Theme.RainyDay) 阴天配雨滴与水洼涟漪，选中结果是一把黄伞，操作菜单是一扇沾着雨滴的窗。 [#4784](https://github.com/Wox-launcher/Wox/pull/4784) [@dragonish](https://github.com/dragonish)
+    - [Gruvbox Dark](https://github.com/aroum/wox-theme-gruvbox) 暖炭灰底色、奶油色文字与金色选中高亮。Gruvbox 的非官方移植。 [#4788](https://github.com/Wox-launcher/Wox/pull/4788) [@aroum](https://github.com/aroum)
+    - [Gruvbox Light](https://github.com/aroum/wox-theme-gruvbox) 暖纸色底色、炭灰色文字与焦橙色选中高亮。Gruvbox 的非官方移植。 [#4788](https://github.com/Wox-launcher/Wox/pull/4788) [@aroum](https://github.com/aroum)
+    - [立体盒子](https://github.com/dragonish/Wox.Theme.3DBox) 启动器像放在桌面上的立体盒子，正面深色、顶部浅色，右侧是深蓝色。 [#4797](https://github.com/Wox-launcher/Wox/pull/4797) [@dragonish](https://github.com/dragonish)
+    - [外星飞船](https://github.com/dragonish/Wox.Theme.AlienSpaceship) 深紫色太空风格，启动器上方悬着飞碟，操作菜单里有一个小外星人。 [#4800](https://github.com/Wox-launcher/Wox/pull/4800) [@dragonish](https://github.com/dragonish)
+
+## v2.5.1 - 2026-12-03
+
+Wox 启动和搜索更快、占用内存更低，安装包体积也明显减小。现在还可以直接把图片粘贴到搜索框、按需下载包括西班牙语在内的语言包、对选中的文件运行已保存的 Shell 命令，并在 Wox Doctor 中查看实时速度与运行状态。
+
+![Wox v2.5.1 Faster & Lighter cover with a Wox Doctor performance preview](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.1-performance.png)
+
+- Improve
+  - [`性能`] Windows 上唤起 Wox 更快，输入搜索、截图以及后台记录剪贴板图片时占用更少内存，安装包体积也明显减小。
+  - [`稳定性`] 当单个插件卡顿或响应过慢时保持全局搜索流畅，插件被暂停时会弹出提示并可直接跳转到 Wox Doctor 查看。备份、数据恢复、插件更新以及系统休眠唤醒后的恢复也更可靠。
+  - [`Wox Doctor`] 将内存监控整合进 Wox Doctor，支持通过 `doctor perf` 查看启动器和插件的实时耗时，在空闲工具栏提醒未解决的健康检查并支持按项关闭提醒，提供更清晰的 macOS 权限指引，并可导出便于分享的诊断报告。
+  - [`隐私`] 避免在日志和公开反馈包中记录搜索内容、文件路径和剪贴板等个人隐私，收紧本地日志权限与保留策略，并将原始崩溃数据与公开诊断报告分开保存。 [#4769](https://github.com/Wox-launcher/Wox/issues/4769)
+  - [`云同步`] 遇到同步冲突时保留双方内容而不再静默覆盖，并支持按需开启跨平台快捷键同步。
+  - [`语言`] 新增西班牙语支持；除英语和简体中文外，其余语言包改为按需下载并支持离线缓存，可在设置中查看进度或重新下载。 [#4720](https://github.com/Wox-launcher/Wox/issues/4720)
+  - [`启动器`] 支持直接将复制的图片或图片文件粘贴到搜索框中交给支持的插件处理；对过长的文件路径采用中间省略以保留末尾目录，在文件和文件夹预览中显示路径标签，并在悬停时显示被省略的完整标题或副标题。 [#4756](https://github.com/Wox-launcher/Wox/issues/4756) [#4775](https://github.com/Wox-launcher/Wox/issues/4775)
+  - [`搜索`] 一键清除当前所有筛选条件，并可更方便地更新或取消已保存的默认筛选。
+  - [`文件搜索`] 加快 Windows 上的索引搜索和最近文件加载速度，消除 Windows 文件索引服务的后台空闲 CPU 占用，并在全局搜索的文件结果达到上限时提供「搜索更多」选项。
+  - [`Shell`] 支持直接对选中的文件或文本以及当前文件管理器所在目录运行已保存的 Shell 命令，新增的预设命令默认启用。 [#4772](https://github.com/Wox-launcher/Wox/issues/4772)
+  - [`剪贴板`] 安装 LocalSend 插件后，可直接从剪贴板历史中通过 LocalSend 发送文本和图片。
+  - [`浏览器书签`] 在 macOS 上支持搜索 Safari 书签。
+  - [`设置`] 新增「大号（120%）」界面尺寸，在没有弹窗或输入框处于活动状态时按 Escape 可关闭设置窗口，并可在内置插件设置中直接打开对应语言的使用指南。 [#4715](https://github.com/Wox-launcher/Wox/issues/4715) [#4736](https://github.com/Wox-launcher/Wox/issues/4736) [#4737](https://github.com/Wox-launcher/Wox/issues/4737)
+  - [`AI Chat`] 支持设置单条消息的最大工具调用轮数，达到上限时会提醒并保留已有回复，方便继续对话。 [#4729](https://github.com/Wox-launcher/Wox/issues/4729)
+  - [`文件夹`] 支持使用 Ctrl+Enter（macOS 为 Cmd+Enter）直接打开文件所在目录。 [#4749](https://github.com/Wox-launcher/Wox/issues/4749)
+  - [`插件`] `wpm install` 和 `wpm update` 支持通过快捷键按下载数、星标数、名称或最近更新时间排序，安装或卸载插件后保留列表位置；`wpm create` 改为一键复制用于 AI 创建插件的提示词。
+  - [`快捷键`] 在 Windows、macOS 和 Linux 上支持将小键盘数字键作为独立快捷键使用，不再与主键盘数字键混淆。 [#4716](https://github.com/Wox-launcher/Wox/issues/4716)
+  - [`Linux`] 在 KDE Wayland 上支持选中文本查询，并识别通过 Homebrew 安装的 AppImage，让更新继续由 Homebrew 管理。 [#4735](https://github.com/Wox-launcher/Wox/issues/4735)
+  - [`安装`] 支持在 Windows、macOS 和 Linux 上使用单条命令快速安装 Wox。 [#4734](https://github.com/Wox-launcher/Wox/issues/4734)
+
+- Fix
+  - [`文件搜索`] 修复 Windows 快速索引未遵循忽略规则的问题，修改规则后无需重新扫描磁盘即可生效。 [#4759](https://github.com/Wox-launcher/Wox/issues/4759)
+  - [`Quick Jump`] 修复 macOS 文件对话框卡顿的问题，并在点击提示按钮时保持焦点正常。 [#4761](https://github.com/Wox-launcher/Wox/issues/4761)
+  - [`启动器`] 修复常规唤起 Wox 时误触发选中内容读取导致的延迟；修复 macOS 上光标位于密码输入框时 Wox 无法输入的问题，避免中文等输入法组合期间按 Escape 直接关闭 Wox，并修复搜索框选中高亮、光标位置偏移及多余滚动条与结果抖动。 [#4710](https://github.com/Wox-launcher/Wox/issues/4710) [#4743](https://github.com/Wox-launcher/Wox/issues/4743)
+  - [`快捷键`] 修复首次设置时解除快捷键冲突后重新录制主快捷键未能重新注册的问题，并优化冲突提示引导。 [#4764](https://github.com/Wox-launcher/Wox/issues/4764)
+  - [`剪贴板`] 修复 KDE Wayland 上反复弹出权限授权提示的问题，在目标窗口恢复焦点后再执行粘贴，并避免 Linux X11 上复制的图片被误识别为文本。 [#4714](https://github.com/Wox-launcher/Wox/issues/4714) [#4745](https://github.com/Wox-launcher/Wox/issues/4745)
+  - [`截图`] 修复在 Windows 上截取已关闭或受限窗口时导致崩溃的问题，减少 Windows 录屏掉帧，确保全屏录制时控制按钮始终可见，并取消多余的截图成功提示。 [#4771](https://github.com/Wox-launcher/Wox/issues/4771)
+  - [`OCR`] Windows 系统 OCR 不再调用 PowerShell，避免受限于安全策略时无法识别文字。 [#4721](https://github.com/Wox-launcher/Wox/issues/4721)
+  - [`浏览器书签`] 恢复 Linux 上 Flatpak 浏览器与 Firefox 书签索引，并修复 Chromium 书签标题被文件夹名称覆盖的问题。 [#4712](https://github.com/Wox-launcher/Wox/issues/4712) [#4754](https://github.com/Wox-launcher/Wox/issues/4754)
+  - [`应用`] 修复 Windows 设置项和 UWP 应用出现无关误匹配的问题。 [#4728](https://github.com/Wox-launcher/Wox/issues/4728)
+  - [`AI Chat`] 修复流式回复在保活连接下卡住的问题。 [#4709](https://github.com/Wox-launcher/Wox/pull/4709) [@dragonish](https://github.com/dragonish)
+  - [`Notes`] 修复 Windows 上最小化后无法继续输入的问题，并避免侧边栏按钮与 macOS 窗口控制按钮重叠。 [#4746](https://github.com/Wox-launcher/Wox/issues/4746)
+  - [`设置`] 修复设置页面、下拉框、插件/主题列表以及主题详情中过长名称被裁切的问题。 [#4715](https://github.com/Wox-launcher/Wox/issues/4715) [#4751](https://github.com/Wox-launcher/Wox/issues/4751)
+  - [`Linux`] 提升 Linux 文字渲染清晰度，修复 KDE 多显示器定位与截图问题，在窗口调整大小时保持工具栏高度，并修复更新后 Wayland 快捷键已生效时 Wox Doctor 仍误报警告的问题。 [#4711](https://github.com/Wox-launcher/Wox/issues/4711) [#4713](https://github.com/Wox-launcher/Wox/issues/4713)
+  - [`Windows`] 在 Windows 上更新 `PATH` 环境变量后无需重启 Wox 即可生效，并修复窗口挂钩文件被占用时阻塞启动的问题。 [#4741](https://github.com/Wox-launcher/Wox/issues/4741) [#4774](https://github.com/Wox-launcher/Wox/issues/4774)
+
+- Store
+  - Plugin
+    - [天气](https://gist.github.com/nanhaiya/7c624486991cdc91954c37e8af2c20d0) 使用 itab 天气接口查询中国城市当前天气和 7 天预报。 [#4708](https://github.com/Wox-launcher/Wox/pull/4708) [@nanhaiya](https://github.com/nanhaiya)
+    - [Dictionary](https://github.com/skulltrail/Wox.Plugin.Dictionary) Look up word definitions directly in Wox. [#4724](https://github.com/Wox-launcher/Wox/pull/4724) [@skulltrail](https://github.com/skulltrail)
+    - [Stickies](https://github.com/dragonish/Wox.Plugin.Stickies) 通过 Wox 创建、浏览、搜索和管理 Stickies 便签。 [#4730](https://github.com/Wox-launcher/Wox/pull/4730) [@dragonish](https://github.com/dragonish)
+    - [portkill](https://gist.github.com/raphaelabl/38f5c43e8ebb4ea108c3bac3b142f1eb) Find processes listening on TCP/UDP ports and kill them after confirmation [#4760](https://github.com/Wox-launcher/Wox/pull/4760) [@raphaelabl](https://github.com/raphaelabl)
+    - [Docker](https://gist.github.com/raphaelabl/37ee78251e9505523f1065235e2f0edd) Manage Docker containers, images, compose projects, volumes and networks, and start common dev services (Postgres, Keycloak, Redis, …) in one step [#4760](https://github.com/Wox-launcher/Wox/pull/4760) [@raphaelabl](https://github.com/raphaelabl)
+    - [Projects](https://gist.github.com/raphaelabl/95d1871d1f5a147f99ea9651ccbecb06) Keep code projects in one folder: open them in the right IDE, start/end work sessions, archive and restore them, or store them on GitHub and clone them back [#4760](https://github.com/Wox-launcher/Wox/pull/4760) [@raphaelabl](https://github.com/raphaelabl)
+    - [Docs](https://gist.github.com/raphaelabl/2327085e7fd421bbef328d1f34e35b55) Personal Markdown docs: create, search, quick-edit in Wox, open in Obsidian or VS Code, and hand them to Claude Code [#4760](https://github.com/Wox-launcher/Wox/pull/4760) [@raphaelabl](https://github.com/raphaelabl)
+    - [Zen Browser](https://github.com/Autumn-Whisper/Wox.Plugin.Zen) 搜索 Zen 浏览器的 Spaces、Essentials、固定标签、文件夹、打开的标签页、书签与历史记录 [#4780](https://github.com/Wox-launcher/Wox/pull/4780) [@Autumn-Whisper](https://github.com/Autumn-Whisper)
+  - Theme
+    - [像素夜航](https://github.com/Wox-launcher/Wox.Theme.8bit) 深蓝底色、阶梯形像素边框，点缀冰蓝、薄荷绿和金黄。 [@Wox-launcher](https://github.com/Wox-launcher)
+    - [粉色浪漫](https://github.com/dragonish/Wox.Theme.PinkRomance) 梦幻粉色浪漫，玫瑰花瓣与柔光环绕，配粉白内容区、玫瑰工具栏与深玫红选中。 [#4719](https://github.com/Wox-launcher/Wox/pull/4719) [@dragonish](https://github.com/dragonish)
+    - [复古终端](https://github.com/dragonish/Wox.Theme.RetroTerminal) 复古终端绿配黑：等宽字体、青色链接，阶梯像素边框配 >█ 标签。 [#4726](https://github.com/Wox-launcher/Wox/pull/4726) [@dragonish](https://github.com/dragonish)
+    - [东京之夜](https://gist.github.com/dragonish/f097c25e33c793b0fe10d923025436fb) Tokyo Night 配色的 Wox 移植：深蓝黑底、柔和蓝白文字，蓝灰选中配紫色指示条。非官方移植，与原作者无关。 [#4731](https://github.com/Wox-launcher/Wox/pull/4731) [@dragonish](https://github.com/dragonish)
+    - [东京之夜浅色](https://gist.github.com/dragonish/8724090b5bbbdad6383644afb8e44305) Tokyo Night Light 配色的 Wox 移植：浅灰底、深蓝灰文字，浅灰选中配紫色指示条。非官方移植，与原作者无关。 [#4731](https://github.com/Wox-launcher/Wox/pull/4731) [@dragonish](https://github.com/dragonish)
+    - [Joy-Con](https://github.com/dragonish/Wox.Theme.SwitchJoyCon) 炭黑平板框架，左侧为霓虹蓝色，右侧为霓虹红色：白色文本、黄绿色链接与选中状态。 [#4768](https://github.com/Wox-launcher/Wox/pull/4768) [@dragonish](https://github.com/dragonish)
+    - [DualSense](https://github.com/dragonish/Wox.Theme.DualSense) DualSense 白底：四个彩色按键符号落在蓝线内侧的四个角，细蓝线点缀，选中行黑底白字。 [#4773](https://github.com/Wox-launcher/Wox/pull/4773) [@dragonish](https://github.com/dragonish)
+    - [Xbox](https://github.com/dragonish/Wox.Theme.Xbox) Xbox Series 风格：黑底、白色正文、Xbox 绿点缀，接近直角的外框配一条绿色顶边。 [#4779](https://github.com/Wox-launcher/Wox/pull/4779) [@dragonish](https://github.com/dragonish)
+
+## v2.5.1-beta.1 - 2026-11-28
+
+Wox 启动和搜索更快、占用内存更低，安装包体积也明显减小。现在还可以直接把图片粘贴到搜索框、按需下载包括西班牙语在内的语言包，并在 Wox Doctor 中查看实时速度与运行状态。
+
+![Wox v2.5.1-beta.1 Faster & Lighter cover with a Wox Doctor performance preview](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.1-beta.1-performance.png)
+
+- Improve
+  - [`性能`] Windows 上唤起 Wox 更快，输入搜索和截图时占用更少内存，安装包体积也明显减小。
+  - [`稳定性`] 当单个插件卡顿或响应过慢时保持全局搜索流畅，插件被暂停时会弹出提示并可直接跳转到 Wox Doctor 查看。备份、数据恢复、插件更新以及系统休眠唤醒后的恢复也更可靠。
+  - [`Wox Doctor`] 将内存监控整合进 Wox Doctor，支持通过 `doctor perf` 查看启动器和插件的实时耗时，并可导出便于分享的诊断报告。
+  - [`云同步`] 遇到同步冲突时保留双方内容而不再静默覆盖，并支持按需开启跨平台快捷键同步。
+  - [`语言`] 新增西班牙语支持；除英语和简体中文外，其余语言包改为按需下载并支持离线缓存，可在设置中查看进度或重新下载。 [#4720](https://github.com/Wox-launcher/Wox/issues/4720)
+  - [`启动器`] 支持直接将复制的图片或图片文件粘贴到搜索框中，交给支持的插件处理。 [#4756](https://github.com/Wox-launcher/Wox/issues/4756)
+  - [`搜索`] 一键清除当前所有筛选条件，并可更方便地更新或取消已保存的默认筛选。
+  - [`文件搜索`] 加快 Windows 上的索引搜索和最近文件加载速度，消除 Windows 文件索引服务的后台空闲 CPU 占用，并在全局搜索的文件结果达到上限时提供「搜索更多」选项。
+  - [`剪贴板`] 安装 LocalSend 插件后，可直接从剪贴板历史中通过 LocalSend 发送文本和图片。
+  - [`浏览器书签`] 在 macOS 上支持搜索 Safari 书签。
+  - [`设置`] 新增「大号（120%）」界面尺寸，在没有弹窗或输入框处于活动状态时按 Escape 可关闭设置窗口，并可在内置插件设置中直接打开对应语言的使用指南。 [#4715](https://github.com/Wox-launcher/Wox/issues/4715) [#4736](https://github.com/Wox-launcher/Wox/issues/4736) [#4737](https://github.com/Wox-launcher/Wox/issues/4737)
+  - [`AI Chat`] 支持设置单条消息的最大工具调用轮数，达到上限时会提醒并保留已有回复，方便继续对话。 [#4729](https://github.com/Wox-launcher/Wox/issues/4729)
+  - [`文件夹`] 支持使用 Ctrl+Enter（macOS 为 Cmd+Enter）直接打开文件所在目录。 [#4749](https://github.com/Wox-launcher/Wox/issues/4749)
+  - [`插件`] `wpm install` 和 `wpm update` 支持通过快捷键按下载数、星标数、名称或最近更新时间排序，安装或卸载插件后保留列表位置；`wpm create` 改为一键复制用于 AI 创建插件的提示词。
+  - [`快捷键`] 在 Windows、macOS 和 Linux 上支持将小键盘数字键作为独立快捷键使用，不再与主键盘数字键混淆。 [#4716](https://github.com/Wox-launcher/Wox/issues/4716)
+  - [`Linux`] 在 KDE Wayland 上支持选中文本查询，并识别通过 Homebrew 安装的 AppImage，让更新继续由 Homebrew 管理。 [#4735](https://github.com/Wox-launcher/Wox/issues/4735)
+  - [`安装`] 支持在 Windows、macOS 和 Linux 上使用单条命令快速安装 Wox。 [#4734](https://github.com/Wox-launcher/Wox/issues/4734)
+
+- Fix
+  - [`文件搜索`] 修复 Windows 快速索引未遵循忽略规则的问题，修改规则后无需重新扫描磁盘即可生效。 [#4759](https://github.com/Wox-launcher/Wox/issues/4759)
+  - [`Quick Jump`] 修复 macOS 文件对话框卡顿的问题，并在点击提示按钮时保持焦点正常。 [#4761](https://github.com/Wox-launcher/Wox/issues/4761)
+  - [`启动器`] 修复 macOS 上光标位于密码输入框时 Wox 无法输入的问题，避免中文等输入法组合期间按 Escape 直接关闭 Wox，并修复搜索框选中高亮、光标位置偏移及多余滚动条与结果抖动。 [#4710](https://github.com/Wox-launcher/Wox/issues/4710) [#4743](https://github.com/Wox-launcher/Wox/issues/4743)
+  - [`剪贴板`] 修复 KDE Wayland 上反复弹出权限授权提示的问题，并在目标窗口恢复焦点后再执行粘贴。 [#4714](https://github.com/Wox-launcher/Wox/issues/4714) [#4745](https://github.com/Wox-launcher/Wox/issues/4745)
+  - [`截图`] 减少 Windows 录屏掉帧，确保全屏录制时控制按钮始终可见，并取消多余的截图成功提示。
+  - [`OCR`] Windows 系统 OCR 不再调用 PowerShell，避免受限于安全策略时无法识别文字。 [#4721](https://github.com/Wox-launcher/Wox/issues/4721)
+  - [`浏览器书签`] 恢复 Linux 上 Flatpak 浏览器与 Firefox 书签索引，并修复 Chromium 书签标题被文件夹名称覆盖的问题。 [#4712](https://github.com/Wox-launcher/Wox/issues/4712) [#4754](https://github.com/Wox-launcher/Wox/issues/4754)
+  - [`应用`] 修复 Windows 设置项和 UWP 应用出现无关误匹配的问题。 [#4728](https://github.com/Wox-launcher/Wox/issues/4728)
+  - [`AI Chat`] 修复流式回复在保活连接下卡住的问题。 [#4709](https://github.com/Wox-launcher/Wox/pull/4709) [@dragonish](https://github.com/dragonish)
+  - [`Notes`] 修复 Windows 上最小化后无法继续输入的问题，并避免侧边栏按钮与 macOS 窗口控制按钮重叠。 [#4746](https://github.com/Wox-launcher/Wox/issues/4746)
+  - [`设置`] 修复设置页面、下拉框及插件/主题列表中文字被裁切的问题。 [#4715](https://github.com/Wox-launcher/Wox/issues/4715) [#4751](https://github.com/Wox-launcher/Wox/issues/4751)
+  - [`Linux`] 提升 Linux 文字渲染清晰度，修复 KDE 多显示器定位与截图问题，并在窗口调整大小时保持工具栏高度。 [#4711](https://github.com/Wox-launcher/Wox/issues/4711) [#4713](https://github.com/Wox-launcher/Wox/issues/4713)
+  - [`Windows`] 修复窗口挂钩文件被占用时阻塞 Wox 启动的问题。 [#4741](https://github.com/Wox-launcher/Wox/issues/4741)
+
+- Store
+  - Plugin
+    - [天气](https://gist.github.com/nanhaiya/7c624486991cdc91954c37e8af2c20d0) 使用 itab 天气接口查询中国城市当前天气和 7 天预报。 [#4708](https://github.com/Wox-launcher/Wox/pull/4708) [@nanhaiya](https://github.com/nanhaiya)
+    - [Dictionary](https://github.com/skulltrail/Wox.Plugin.Dictionary) Look up word definitions directly in Wox. [#4724](https://github.com/Wox-launcher/Wox/pull/4724) [@skulltrail](https://github.com/skulltrail)
+    - [Stickies](https://github.com/dragonish/Wox.Plugin.Stickies) 通过 Wox 创建、浏览、搜索和管理 Stickies 便签。 [#4730](https://github.com/Wox-launcher/Wox/pull/4730) [@dragonish](https://github.com/dragonish)
+    - [portkill](https://gist.github.com/raphaelabl/38f5c43e8ebb4ea108c3bac3b142f1eb) Find processes listening on TCP/UDP ports and kill them after confirmation [#4760](https://github.com/Wox-launcher/Wox/pull/4760) [@raphaelabl](https://github.com/raphaelabl)
+    - [Docker](https://gist.github.com/raphaelabl/37ee78251e9505523f1065235e2f0edd) Manage Docker containers, images, compose projects, volumes and networks, and start common dev services (Postgres, Keycloak, Redis, …) in one step [#4760](https://github.com/Wox-launcher/Wox/pull/4760) [@raphaelabl](https://github.com/raphaelabl)
+    - [Projects](https://gist.github.com/raphaelabl/95d1871d1f5a147f99ea9651ccbecb06) Keep code projects in one folder: open them in the right IDE, start/end work sessions, archive and restore them, or store them on GitHub and clone them back [#4760](https://github.com/Wox-launcher/Wox/pull/4760) [@raphaelabl](https://github.com/raphaelabl)
+    - [Docs](https://gist.github.com/raphaelabl/2327085e7fd421bbef328d1f34e35b55) Personal Markdown docs: create, search, quick-edit in Wox, open in Obsidian or VS Code, and hand them to Claude Code [#4760](https://github.com/Wox-launcher/Wox/pull/4760) [@raphaelabl](https://github.com/raphaelabl)
+  - Theme
+    - [像素夜航](https://github.com/Wox-launcher/Wox.Theme.8bit) 深蓝底色、阶梯形像素边框，点缀冰蓝、薄荷绿和金黄。 [@Wox-launcher](https://github.com/Wox-launcher)
+    - [粉色浪漫](https://github.com/dragonish/Wox.Theme.PinkRomance) 梦幻粉色浪漫，玫瑰花瓣与柔光环绕，配粉白内容区、玫瑰工具栏与深玫红选中。 [#4719](https://github.com/Wox-launcher/Wox/pull/4719) [@dragonish](https://github.com/dragonish)
+    - [复古终端](https://github.com/dragonish/Wox.Theme.RetroTerminal) 复古终端绿配黑：等宽字体、青色链接，阶梯像素边框配 >█ 标签。 [#4726](https://github.com/Wox-launcher/Wox/pull/4726) [@dragonish](https://github.com/dragonish)
+    - [东京之夜](https://gist.github.com/dragonish/f097c25e33c793b0fe10d923025436fb) Tokyo Night 配色的 Wox 移植：深蓝黑底、柔和蓝白文字，蓝灰选中配紫色指示条。非官方移植，与原作者无关。 [#4731](https://github.com/Wox-launcher/Wox/pull/4731) [@dragonish](https://github.com/dragonish)
+    - [东京之夜浅色](https://gist.github.com/dragonish/8724090b5bbbdad6383644afb8e44305) Tokyo Night Light 配色的 Wox 移植：浅灰底、深蓝灰文字，浅灰选中配紫色指示条。非官方移植，与原作者无关。 [#4731](https://github.com/Wox-launcher/Wox/pull/4731) [@dragonish](https://github.com/dragonish)
+
 ## v2.5.0 - 2026-11-09
 
 插件现在可以打开原生窗口，也可以让你直接在搜索结果的预览中操作。计时器和听写改为独立插件，可在 Wox 商店按需安装，查看[此博客](https://www.woxlauncher.com/zh/blog/a-smaller-core-with-plugins.html)了解我们为什么这么做。

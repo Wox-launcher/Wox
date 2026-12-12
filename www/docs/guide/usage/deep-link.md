@@ -2,6 +2,8 @@
 
 Deep links let other apps and scripts call Wox through a `wox://` URL to prepare a query, open an installer, or invoke a plugin. Use them in terminal commands, automation tools, and app buttons.
 
+In development builds, scripts can use the [Local HTTP API](./local-api.md) to read results or run an action without opening the launcher.
+
 | Link | Purpose |
 | --- | --- |
 | `wox://query` | Fill in a query in the primary launcher |

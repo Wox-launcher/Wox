@@ -156,8 +156,8 @@ func TestChatCommandPaletteHeightIncludesModelLoadingRow(t *testing.T) {
 
 func TestChatModelPaletteHeightShrinksToContentAndCaps(t *testing.T) {
 	snapshot := &chatPreviewSnapshot{panel: "models", models: []aiModel{{Name: "flash"}, {Name: "pro"}}}
-	if height := chatCatalogPanelHeight(snapshot, 600); height != 190 {
-		t.Fatalf("two-model palette height = %.0f, want content height 190", height)
+	if height := chatCatalogPanelHeight(snapshot, 600); height != 162 {
+		t.Fatalf("two-model palette height = %.0f, want search, provider and rows totaling 162", height)
 	}
 
 	snapshot.models = make([]aiModel, 20)

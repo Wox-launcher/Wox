@@ -358,7 +358,8 @@ func mediaMetadata(props mediaMetadataBoundaryProps) woxwidget.Widget {
 		artistSize = 14
 		titleLines = 1
 	}
-	children := []woxwidget.Widget{woxwidget.TextBlock{Value: props.Title, Width: props.Width, MaxLines: titleLines, LineHeight: titleSize * 1.14, Style: woxui.TextStyle{Size: titleSize, Weight: woxui.FontWeightSemibold}, Color: props.Theme.PreviewText}}
+	// Use MinLineHeight so CJK fallback fonts taller than 1.14x size are not clipped at the bottom.
+	children := []woxwidget.Widget{woxwidget.TextBlock{Value: props.Title, Width: props.Width, MaxLines: titleLines, MinLineHeight: titleSize * 1.14, Style: woxui.TextStyle{Size: titleSize, Weight: woxui.FontWeightSemibold}, Color: props.Theme.PreviewText}}
 	if strings.TrimSpace(props.Artist) != "" {
 		children = append(children, woxwidget.Painter{Width: props.Width, Height: 9}, woxwidget.Text{Value: props.Artist, Style: woxui.TextStyle{Size: artistSize, Weight: woxui.FontWeightSemibold}, Color: mediaColorAlpha(props.Theme.PreviewText, 0.78)})
 	}

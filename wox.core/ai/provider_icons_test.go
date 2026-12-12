@@ -16,7 +16,7 @@ func TestInstalledCLIProvidersUseBrandIcons(t *testing.T) {
 	}
 
 	terminal := icons.Get("control.terminal")
-	for _, name := range []common.ProviderName{"claude-cli", "codex-cli", "opencode-cli", "grok-cli"} {
+	for _, name := range []common.ProviderName{"antigravity-cli", "claude-cli", "codex-cli", "opencode-cli", "grok-cli"} {
 		icon := providerFactories[name](context.Background(), setting.AIProvider{Name: name}).GetIcon()
 		if icon.ImageData == "" || icon.ImageData == terminal.ImageData {
 			t.Fatalf("%s still uses the generic terminal icon", name)

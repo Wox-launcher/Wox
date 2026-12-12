@@ -138,6 +138,63 @@ func TestSettingsSearchMatchesThemeEditor(t *testing.T) {
 	}
 }
 
+// Searching for frequent results opens the homepage section even from the widget manager.
+func TestSettingsSearchHomepageResults(t *testing.T) {
+	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
+	t.Cleanup(app.cancel)
+	app.appearanceSettings.fontsLoaded = true
+	app.appearanceSettings.glanceCatalogLoaded = true
+	app.settingsWindow.tab = "general"
+	app.widgets.openManager()
+	app.language.translations = map[string]string{"ui_homepage_results": "显示常用结果"}
+	for _, query := range []string{"frequent results", "显示常用结果"} {
+		app.settingsSearch.SetEditor(woxwidget.NewTextEditingController(query))
+		results := app.settingsSearch.settingsSearchResults(app.settingsSnapshot())
+		if len(results) == 0 || results[0].settingKey != "ShowHomepageResults" {
+			t.Fatalf("search %q: got %v", query, results)
+		}
+		app.settingsSearch.activateSettingsSearchResult(results[0])
+		items := settingItemsForSnapshot(app.settingsSnapshot())
+		if app.widgets.managerVisible(app.settingsWindow.tab) || items[app.settingsWindow.row].key != "ShowHomepageResults" {
+			t.Fatal("search did not select the homepage results switch")
+		}
+	}
+}
+
+// The manager must be discoverable before the user enables or pins any widgets.
+func TestSettingsSearchOpensWidgets(t *testing.T) {
+	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
+	t.Cleanup(app.cancel)
+	app.appearanceSettings.fontsLoaded = true
+	app.appearanceSettings.glanceCatalogLoaded = true
+	app.settingsWindow.tab = "general"
+	search := app.settingsSearch
+	for _, locale := range []struct {
+		title, manage, parent string
+	}{
+		{"Widgets", "Manage widgets", "General"},
+		{"小组件", "管理小组件", "常规"},
+	} {
+		app.language.translations = map[string]string{"ui_widget_title": locale.title, "ui_widget_manage": locale.manage, "ui_general": locale.parent}
+		for _, query := range []string{"widget", "widgets", "小组件", "Homepage widgets", "首页小组件", "首页卡片", locale.manage} {
+			search.SetEditor(woxwidget.NewTextEditingController(query))
+			results := search.settingsSearchResults(app.settingsSnapshot())
+			if len(results) == 0 || results[0].title != locale.title || results[0].subtitle != locale.parent {
+				t.Fatalf("search %q: want %q under %q, got %#v", query, locale.title, locale.parent, results)
+			}
+		}
+		search.SetFocused(true)
+		search.SetPanel(true)
+		if !app.onSettingsKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || !app.widgets.managerVisible(app.settingsWindow.tab) || search.Panel() {
+			t.Fatal("Enter did not open the widget manager and dismiss search")
+		}
+		app.selectSettingsNavItem(settingNavSpec{id: "general", tab: "general"})
+		if app.widgets.managerVisible(app.settingsWindow.tab) {
+			t.Fatal("selecting the parent General page left the widget manager visible")
+		}
+	}
+}
+
 func TestSettingsSearchMatchesLocalizedBuiltInSetting(t *testing.T) {
 	app := bindTestApp(&App{
 		language: languageCatalog{

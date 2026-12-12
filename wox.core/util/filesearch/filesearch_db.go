@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/sqlitememory"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -342,7 +345,7 @@ func (d *FileSearchDB) FinalizeRootRun(ctx context.Context, root RootRecord) err
 		return err
 	}
 	if err := d.compactColumns(ctx); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch deferred compaction: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch deferred compaction: "+diagnostic.ErrorKind(err))
 	}
 	return nil
 }
@@ -450,6 +453,29 @@ func (d *FileSearchDB) FindRootByID(ctx context.Context, rootID string) (*RootRe
 func pathWithinScope(scopePath, candidatePath string) bool {
 	cleanScope := filepath.Clean(scopePath)
 	cleanCandidate := filepath.Clean(candidatePath)
+
+	// Avoid filepath.Rel's relative-path string building on hot paths when both
+	// paths are already absolute (e.g. USN change routing across subscribed roots).
+	if filepath.IsAbs(cleanScope) && filepath.IsAbs(cleanCandidate) {
+		if len(cleanCandidate) < len(cleanScope) {
+			return false
+		}
+		prefix := cleanCandidate[:len(cleanScope)]
+		if runtime.GOOS == "windows" {
+			if !strings.EqualFold(prefix, cleanScope) {
+				return false
+			}
+		} else if prefix != cleanScope {
+			return false
+		}
+		if len(cleanCandidate) == len(cleanScope) {
+			return true
+		}
+		if cleanScope[len(cleanScope)-1] == filepath.Separator {
+			return true
+		}
+		return cleanCandidate[len(cleanScope)] == filepath.Separator
+	}
 
 	rel, err := filepath.Rel(cleanScope, cleanCandidate)
 	if err != nil {

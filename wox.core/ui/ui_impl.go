@@ -5,24 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"wox/cloudsync"
 	"wox/common"
 	"wox/plugin"
 	"wox/setting"
 	"wox/ui/contract"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/timetracking"
 )
 
 type uiImpl struct {
-	isVisible          bool // cached visibility state, updated by PostOnShow/PostOnHide
-	isInSettingView    bool // cached setting-view state, updated by PostOnSetting
-	isInOnboardingView bool // cached onboarding state, updated by PostOnOnboarding
-	isRecordingHotkey  bool // cached hotkey-recorder focus state, updated by PostOnHotkeyRecording
-	sessionMu          sync.RWMutex
-	primarySessionID   string
-	sessionVisible     map[string]bool
+	windowState
 }
 
 func (u *uiImpl) ChangeQuery(ctx context.Context, query common.PlainQuery) {
@@ -42,12 +36,18 @@ func (u *uiImpl) HideApp(ctx context.Context) {
 }
 
 func (u *uiImpl) ShowApp(ctx context.Context, showContext common.ShowContext) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	GetUIManager().RefreshActiveWindowSnapshot(ctx)
 	options := getShowOptions(ctx, showContext)
 	u.applyView(ctx, "show app", func(view contract.View) error { return view.Show(ctx, options) })
 }
 
 func (u *uiImpl) ToggleApp(ctx context.Context, showContext common.ShowContext) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	GetUIManager().RefreshActiveWindowSnapshot(ctx)
 	options := getShowOptions(ctx, showContext)
 	u.applyView(ctx, "toggle app", func(view contract.View) error { return view.Toggle(ctx, options) })
@@ -68,12 +68,11 @@ func (u *uiImpl) RecordHotkey(ctx context.Context, hotkey string, kind string) {
 	u.applyView(ctx, "record hotkey", func(view contract.View) error { return view.RecordHotkey(ctx, hotkey, kind) })
 }
 
-func (u *uiImpl) GetServerPort(ctx context.Context) int {
-	return GetUIManager().serverPort
-}
-
 func (u *uiImpl) ChangeTheme(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("change theme: %s", theme.ThemeName))
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
+	logger.Info(ctx, "change theme")
 
 	// If it's an auto appearance theme, delegate to manager for proper handling
 	if theme.IsAutoAppearance {
@@ -94,18 +93,18 @@ func (u *uiImpl) ChangeTheme(ctx context.Context, theme common.Theme) {
 // ChangeThemeWithoutSave applies the theme without saving to settings
 // This is used for auto appearance theme switching
 func (u *uiImpl) ChangeThemeWithoutSave(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("change theme (without save): %s", theme.ThemeName))
+	logger.Info(ctx, "change theme (without save)")
 	effectiveTheme := GetUIManager().resolvePlatformTheme(ctx, theme)
 	u.applyView(ctx, "change theme without save", func(view contract.View) error { return view.ChangeTheme(ctx, effectiveTheme) })
 }
 
 func (u *uiImpl) InstallTheme(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("install theme: %s", theme.ThemeName))
+	logger.Info(ctx, "install theme")
 	GetStoreManager().Install(ctx, theme)
 }
 
 func (u *uiImpl) UninstallTheme(ctx context.Context, theme common.Theme) {
-	logger.Info(ctx, fmt.Sprintf("uninstall theme: %s", theme.ThemeName))
+	logger.Info(ctx, "uninstall theme")
 	GetStoreManager().Uninstall(ctx, theme)
 	GetUIManager().ChangeToDefaultTheme(ctx)
 }
@@ -123,14 +122,6 @@ func (u *uiImpl) OpenOnboardingWindow(ctx context.Context) {
 	// settings window. Keeping it here avoids a second desktop window lifecycle
 	// while still letting UI choose the dedicated onboarding view.
 	u.applyView(ctx, "open onboarding", func(view contract.View) error { return view.OpenOnboarding(ctx) })
-}
-
-func (u *uiImpl) OpenNotesWindow(ctx context.Context, request common.NotesWindowRequest) {
-	u.applyView(ctx, "open Notes", func(view contract.View) error { return view.OpenNotes(ctx, request) })
-}
-
-func (u *uiImpl) RefreshNotesWindow(ctx context.Context, noteID string) {
-	u.applyView(ctx, "refresh Notes", func(view contract.View) error { return view.RefreshNotes(ctx, noteID) })
 }
 
 // OpenMacOSPermissionFlow asks the UI host to present the native permission guide for one permission.
@@ -152,6 +143,9 @@ func (u *uiImpl) RestoreTheme(ctx context.Context) {
 
 // ShowToast displays an independent notification, regardless of launcher state.
 func (u *uiImpl) ShowToast(ctx context.Context, msg common.ToastMsg) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	showToast(ctx, msg)
 }
 
@@ -177,16 +171,15 @@ func (u *uiImpl) ClearSystemToolbarMsg(ctx context.Context, id string) {
 	u.applyView(ctx, "clear system toolbar message", func(view contract.View) error { return view.ClearSystemToolbarMessage(ctx, id) })
 }
 
-func (u *uiImpl) IsInSettingView() bool {
-	return u.isInSettingView
-}
-
 func (u *uiImpl) GetActiveWindowSnapshot(ctx context.Context) common.ActiveWindowSnapshot {
 	return GetUIManager().GetActiveWindowSnapshot(ctx)
 }
 
 // RefreshActiveWindowSnapshot captures context for activations that do not show the launcher.
 func (u *uiImpl) RefreshActiveWindowSnapshot(ctx context.Context) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	GetUIManager().RefreshActiveWindowSnapshotBlocking(ctx)
 }
 
@@ -243,12 +236,12 @@ func (u *uiImpl) UpdateResult(ctx context.Context, result interface{}) bool {
 	}
 	view, err := u.getView(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("UpdateResult error: %s", err.Error()))
+		logger.Error(ctx, "UpdateResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	success, err := view.UpdateResult(ctx, typedResult)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("UpdateResult error: %s", err.Error()))
+		logger.Error(ctx, "UpdateResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return success
@@ -296,12 +289,12 @@ func (u *uiImpl) RemoveResult(ctx context.Context, option interface{}) bool {
 	}
 	view, err := u.getView(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("RemoveResult error: %s", err.Error()))
+		logger.Error(ctx, "RemoveResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	success, err := view.RemoveResult(ctx, typed)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("RemoveResult error: %s", err.Error()))
+		logger.Error(ctx, "RemoveResult error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return success
@@ -315,49 +308,15 @@ func (u *uiImpl) PushResults(ctx context.Context, payload interface{}) bool {
 	}
 	view, err := u.getView(ctx)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("PushResults error: %s", err.Error()))
+		logger.Error(ctx, "PushResults error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	success, err := view.PushResults(ctx, typedPayload)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("PushResults error: %s", err.Error()))
+		logger.Error(ctx, "PushResults error: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	return success
-}
-
-func (u *uiImpl) IsVisible(ctx context.Context) bool {
-	// Return cached visibility state instead of querying the UI.
-	// The state is updated by PostOnShow/PostOnHide callbacks.
-	// With a session id, report that session. Without one, report the primary
-	// launcher only — secondary panels (WebView preview, Space Quick Look, etc.)
-	// must not make plugins believe the main window is open.
-	sessionID := util.GetContextSessionId(ctx)
-	u.sessionMu.RLock()
-	defer u.sessionMu.RUnlock()
-	if sessionID != "" {
-		if visible, ok := u.sessionVisible[sessionID]; ok {
-			return visible
-		}
-	}
-	return u.isVisible
-}
-
-// hasAnyVisibleSession reports whether any primary or secondary UI session is
-// currently marked visible. Used for process-wide cleanup that must wait until
-// every window is gone, not just the primary launcher.
-func (u *uiImpl) hasAnyVisibleSession() bool {
-	u.sessionMu.RLock()
-	defer u.sessionMu.RUnlock()
-	if u.isVisible {
-		return true
-	}
-	for _, visible := range u.sessionVisible {
-		if visible {
-			return true
-		}
-	}
-	return false
 }
 
 // ToggleRecordingMode asks the macOS UI to switch between launcher and capture-friendly window levels.
@@ -385,7 +344,7 @@ func (u *uiImpl) PickFiles(ctx context.Context, params common.PickFilesParams) [
 	}
 	result, err := view.PickFiles(ctx, params)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("pick files failed: %v", err))
+		logger.Error(ctx, "pick files failed: "+diagnostic.ErrorKind(err))
 		return nil
 	}
 	return result
@@ -400,6 +359,16 @@ func (u *uiImpl) CaptureScreenshot(ctx context.Context, request common.CaptureSc
 	view, err := u.getView(ctx)
 	if err != nil {
 		return common.CaptureScreenshotResult{}, err
+	}
+	if request.HideLauncherBeforeCapture {
+		if err := view.Hide(ctx); err != nil {
+			return common.CaptureScreenshotResult{}, fmt.Errorf("hide launcher before screenshot: %w", err)
+		}
+		// Dismissing a secondary launcher can detach its view. Route the helper through the surviving host.
+		view, err = u.getView(ctx)
+		if err != nil {
+			return common.CaptureScreenshotResult{}, err
+		}
 	}
 	return view.CaptureScreenshot(ctx, request)
 }
@@ -426,12 +395,15 @@ func (u *uiImpl) getView(ctx context.Context) (contract.View, error) {
 }
 
 func (u *uiImpl) applyView(ctx context.Context, operation string, apply func(view contract.View) error) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	view, err := u.getView(ctx)
 	if err == nil {
 		err = apply(view)
 	}
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("%s failed: %v", operation, err))
+		logger.Error(ctx, fmt.Sprintf("%s failed: %s", operation, diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -503,15 +475,45 @@ func getShowOptions(ctx context.Context, showContext common.ShowContext) contrac
 	}
 }
 
+var errQuerySuperseded = fmt.Errorf("query superseded: %w", context.Canceled)
+
+// replaceSessionQuery registers the new generation before its worker can start.
+func (m *Manager) replaceSessionQuery(ctx context.Context, sessionID, queryID string) context.Context {
+	ctx, cancel := context.WithCancelCause(ctx)
+	m.activeQueries.Compute(sessionID, func(previous context.CancelCauseFunc, exists bool) (context.CancelCauseFunc, bool) {
+		if exists {
+			previous(errQuerySuperseded)
+		}
+		plugin.GetPluginManager().BeginSessionQuery(sessionID, queryID)
+		return cancel, true
+	})
+	return ctx
+}
+
+func (m *Manager) cancelSessionQuery(sessionID string) {
+	if m.activeQueries == nil {
+		return
+	}
+	m.activeQueries.Compute(sessionID, func(cancel context.CancelCauseFunc, exists bool) (context.CancelCauseFunc, bool) {
+		if exists {
+			cancel(errQuerySuperseded)
+		}
+		return nil, false
+	})
+}
+
 // runUIQuery executes one decoded query and reports snapshots through a typed view.
 func runUIQuery(ctx context.Context, request contract.QueryRequest, view contract.QueryView) {
+	if ctx.Err() != nil {
+		return
+	}
 	handlerStart := util.GetSystemTimestamp()
 	changedQuery := request.Query
 	queryId := changedQuery.QueryId
 	sessionId := request.SessionID
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionId), queryId)
 
-	logger.Info(ctx, fmt.Sprintf("start to handle query changed: %s, queryId: %s", changedQuery.String(), queryId))
+	logger.Info(ctx, fmt.Sprintf("query changed: type=%s id=%s", changedQuery.QueryType, queryId))
 
 	if changedQuery.QueryType == plugin.QueryTypeInput && changedQuery.QueryText == "" && changedQuery.QueryScope.IsEmpty() {
 		emptyInputQuery := plugin.Query{
@@ -543,19 +545,21 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 
 	newQueryStart := util.GetSystemTimestamp()
 	query, ownerPlugin, queryErr := plugin.GetPluginManager().NewQuery(ctx, changedQuery)
+	if ctx.Err() != nil {
+		return
+	}
 	if queryErr != nil {
 		if conflictErr, ok := plugin.AsTriggerKeywordConflictError(queryErr); ok {
 			plugin.GetPluginManager().HandleQueryLifecycle(ctx, query, nil)
 			view.ApplyQueryResponse(ctx, contract.QueryResponse{QueryID: queryId, Response: plugin.GetPluginManager().BuildTriggerKeywordConflictResponse(ctx, query, conflictErr.Conflict), IsFinal: true})
 			return
 		}
-		logger.Error(ctx, queryErr.Error())
+		logger.Error(ctx, "query execution failed: "+diagnostic.ErrorKind(queryErr))
 		view.ApplyQueryError(ctx, queryId, queryErr)
 		return
 	}
 	if tracker := timetracking.New("handle_query_new_query"); tracker.Enabled() {
 		tracker.SetRawString("queryId", queryId)
-		tracker.SetRawString("query", query.String())
 		tracker.SetRawString("ownerPlugin", queryPipelinePluginLabel(ctx, ownerPlugin))
 		tracker.SetInt64("costMs", util.GetSystemTimestamp()-newQueryStart)
 		tracker.SetInt64("elapsedMs", util.GetSystemTimestamp()-handlerStart)
@@ -567,6 +571,9 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
 	if !request.SkipCompletionHint && woxSetting.EnableQueryCompletionHint.Get() && changedQuery.QueryScope.IsEmpty() {
 		util.Go(ctx, "query completion hint", func() {
+			if ctx.Err() != nil {
+				return
+			}
 			view.ApplyQueryCompletionHint(
 				ctx,
 				queryId,
@@ -589,6 +596,9 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 	}
 
 	lifecycleStart := util.GetSystemTimestamp()
+	if ctx.Err() != nil {
+		return
+	}
 	plugin.GetPluginManager().HandleQueryLifecycle(ctx, query, ownerPlugin)
 	if tracker := timetracking.New("handle_query_lifecycle"); tracker.Enabled() {
 		tracker.SetRawString("queryId", queryId)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"wox/util/diagnostic"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -37,7 +38,7 @@ func (state *recordingToolbarState) openRuntimeDialog() {
 	state.runtimeDialog = dialog
 	state.mu.Unlock()
 	if err := dialog.open(); err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("open recording runtime dialog: %v", err))
+		util.GetLogger().Error(context.Background(), fmt.Sprintf("open recording runtime dialog: %s", diagnostic.ErrorKind(err)))
 		state.closeRuntimeDialog()
 		state.setFinishError(err)
 	}
@@ -134,7 +135,7 @@ func (dialog *recordingRuntimeDialog) confirm() {
 			})
 		})
 		if err != nil && ctx.Err() == nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("install recording runtime: %v", err))
+			util.GetLogger().Error(ctx, fmt.Sprintf("install recording runtime: %s", diagnostic.ErrorKind(err)))
 		}
 		_ = dialog.dispatch(func() {
 			if dialog.closed {

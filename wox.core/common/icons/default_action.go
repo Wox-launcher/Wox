@@ -77,8 +77,9 @@ var defaultActionIcons = map[string]common.WoxImage{
 	ActionVolumeDown:    newActionIcon(`<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 12h5"/>`),
 	ActionMute:          newActionIcon(`<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="m16 9 5 5M21 9l-5 5"/>`),
 	ActionPause:         newActionIcon(`<path d="M8 5v14M16 5v14"/>`),
-	ActionSkipNext:      newActionIcon(`<path d="M5 6v12l9-6zM18 6v12"/>`),
-	ActionSkipPrevious:  newActionIcon(`<path d="M19 6v12l-9-6zM6 6v12"/>`),
-	ActionPaste:         newActionIcon(`<rect x="6" y="7" width="12" height="14" rx="2"/><path d="M9 7V5h6v2M9 13h6M9 17h4"/>`),
-	ActionAdd:           newActionIcon(`<path d="M12 5v14M5 12h14"/>`),
+	// Equal side bearings and a slightly shorter triangle balance the ink inside circular controls.
+	ActionSkipNext:     newActionIcon(`<path d="M5 7v10l11-5zM19 6v12"/>`),
+	ActionSkipPrevious: newActionIcon(`<path d="M19 7v10l-11-5zM5 6v12"/>`),
+	ActionPaste:        newActionIcon(`<rect x="6" y="7" width="12" height="14" rx="2"/><path d="M9 7V5h6v2M9 13h6M9 17h4"/>`),
+	ActionAdd:          newActionIcon(`<path d="M12 5v14M5 12h14"/>`),
 }

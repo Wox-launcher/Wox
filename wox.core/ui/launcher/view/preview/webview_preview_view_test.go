@@ -23,9 +23,9 @@ func TestWebViewPreviewLoadingCentersSharedIndicator(t *testing.T) {
 	}
 }
 
-func TestWebViewPreviewCornerRadiusStaysConcentricWithPreviewShell(t *testing.T) {
-	if WebViewPreviewCornerRadius != previewSurfaceRadius-previewSurfaceBorderWidth {
-		t.Fatalf("WebView radius = %v, want preview shell %v minus %v border", WebViewPreviewCornerRadius, previewSurfaceRadius, previewSurfaceBorderWidth)
+func TestNativeSurfaceRadiusStaysConcentricWithPreviewShell(t *testing.T) {
+	if NativeSurfaceRadius != previewSurfaceRadius-previewSurfaceBorderWidth {
+		t.Fatalf("Native surface radius = %v, want preview shell %v minus %v border", NativeSurfaceRadius, previewSurfaceRadius, previewSurfaceBorderWidth)
 	}
 }
 

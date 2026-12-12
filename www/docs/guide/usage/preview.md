@@ -12,13 +12,23 @@ Typical preview sources:
 
 | Result | What you see |
 | --- | --- |
-| File | Theme-aware preview for supported text, images, PDF, and Office files |
+| File | Text, images, PDF, Office documents, audio and video |
 | Clipboard item | Text, image, or OCR text from a copied picture |
-| Screenshot | The captured image, with actions to copy, pin, or save to Notes |
+| Screenshot | Copy or pin the image, or save it to a note with the [Notes plugin](/features/notes) enabled |
 | WebView | An embedded site panel |
 | Media | Artwork, progress, and playback controls |
 
-Large text, Office, and PDF previews start with details first so rapidly moving through the list does not kick off heavy reads.
+Text previews show the beginning of a file, up to 16 KiB or 200 lines, whichever comes first. PDF and Office documents over 5 MiB require manual loading. Wox cannot preview these documents if they exceed 50 MiB.
+
+## Local files
+
+The local preview controls and requirements below apply to development builds. Wox v2.5.1 and v2.5.2-beta.2 still use WebView for PDFs, audio, and video.
+
+PDF, audio and video previews run locally without a web server or an embedded browser. Local Markdown previews show local images and skip remote images. Select a PDF and use the arrows to turn pages. Zoom with the mouse wheel and drag the page to pan. Audio and video start paused. Use the play button or `Ctrl+L` (`⌘L` on macOS) to play or pause, and drag the timeline to seek.
+
+Use `Ctrl+Alt+←` or `Ctrl+Alt+→` (`⌘⌥←` or `⌘⌥→` on macOS) to turn a page or skip five seconds. Selecting a different file or hiding Wox stops playback.
+
+Media support depends on system codecs. Linux uses the Poppler utilities (`pdfinfo` and `pdftoppm`) for PDF files and GStreamer for media. Windows uses the system PDF renderer and Media Foundation. If the preview is unavailable, choose **Open** to use your default application.
 
 ## Space Quick Look on Windows
 
@@ -26,12 +36,12 @@ On Windows, the Selection plugin can preview a file that is already selected in 
 
 ![Space Quick Look on Windows](/images/guide/plugin_selection_quicklook.jpg)
 
-1. Open **Settings -> Plugins -> Selection**.
-2. Enable **Space Quick Look**.
+1. Open **Settings → Plugins → Installed Plugins → Selection**.
+2. Check **Enable Space Quick Look**.
 3. Select one file in Explorer or a dialog.
 4. Press `Space`.
 
-Wox opens a preview-only panel for that file. macOS keeps this setting disabled because Finder already has Quick Look.
+Wox opens a preview-only panel for that file. This feature is available only on Windows.
 
 ## Preview Query Hotkeys
 

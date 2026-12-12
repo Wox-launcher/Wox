@@ -11,7 +11,7 @@ import (
 )
 
 // handleChangeQuery adapts the ChangeQuery wire call to the plugin API.
-func (w *WebsocketHost) handleChangeQuery(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleChangeQuery(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	queryType, exist := request.Params["queryType"]
 	if !exist || (queryType != plugin.QueryTypeInput && queryType != plugin.QueryTypeSelection) {
 		return nil, fmt.Errorf("ChangeQuery requires queryType input or selection")
@@ -60,7 +60,7 @@ func (w *WebsocketHost) handleChangeQuery(ctx context.Context, pluginInstance *p
 }
 
 // handleRefreshQuery adapts the RefreshQuery wire call to the plugin API.
-func (w *WebsocketHost) handleRefreshQuery(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRefreshQuery(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	// Parse PreserveSelectedIndex parameter (optional, defaults to false)
 	preserveSelectedIndex := false
 	if preserveSelectedIndexStr, exists := request.Params["preserveSelectedIndex"]; exists {
@@ -80,7 +80,7 @@ func (w *WebsocketHost) handleRefreshQuery(ctx context.Context, pluginInstance *
 }
 
 // handleRegisterQueryCommands adapts the RegisterQueryCommands wire call to the plugin API.
-func (w *WebsocketHost) handleRegisterQueryCommands(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRegisterQueryCommands(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var commands []plugin.MetadataCommand
 	unmarshalErr := json.Unmarshal([]byte(request.Params["commands"]), &commands)
 	if unmarshalErr != nil {
@@ -91,8 +91,26 @@ func (w *WebsocketHost) handleRegisterQueryCommands(ctx context.Context, pluginI
 	return "", nil
 }
 
+// handleGetTriggerKeywords returns only the calling plugin's effective triggers.
+func (w *IPCHost) handleGetTriggerKeywords(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.GetTriggerKeywordsOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal trigger keyword options: %w", err)
+	}
+	return pluginInstance.API.GetTriggerKeywords(ctx, option), nil
+}
+
+// handleGetPluginInfo adapts the plugin metadata lookup to the host transport.
+func (w *IPCHost) handleGetPluginInfo(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.GetPluginInfoOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return plugin.GetPluginInfoResult{TriggerKeywords: []string{}, ErrMsg: err.Error()}, nil
+	}
+	return pluginInstance.API.GetPluginInfo(ctx, option), nil
+}
+
 // handleRegisterTriggerKeyword adapts the RegisterTriggerKeyword wire call to the plugin API.
-func (w *WebsocketHost) handleRegisterTriggerKeyword(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRegisterTriggerKeyword(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.RegisterTriggerKeywordOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return plugin.RegisterTriggerKeywordResult{Success: false}, nil
@@ -101,7 +119,7 @@ func (w *WebsocketHost) handleRegisterTriggerKeyword(ctx context.Context, plugin
 }
 
 // handleUnregisterTriggerKeyword adapts the UnregisterTriggerKeyword wire call to the plugin API.
-func (w *WebsocketHost) handleUnregisterTriggerKeyword(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleUnregisterTriggerKeyword(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.UnregisterTriggerKeywordOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return plugin.UnregisterTriggerKeywordResult{Success: false}, nil
@@ -110,7 +128,7 @@ func (w *WebsocketHost) handleUnregisterTriggerKeyword(ctx context.Context, plug
 }
 
 // handleGetUpdatableResult adapts the GetUpdatableResult wire call to the plugin API.
-func (w *WebsocketHost) handleGetUpdatableResult(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleGetUpdatableResult(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	resultId, err := requirePluginParam(request.Params, "resultId")
 	if err != nil {
 		return nil, err
@@ -131,7 +149,7 @@ func (w *WebsocketHost) handleGetUpdatableResult(ctx context.Context, pluginInst
 }
 
 // handleUpdateResult adapts the UpdateResult wire call to the plugin API.
-func (w *WebsocketHost) handleUpdateResult(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleUpdateResult(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	resultStr, err := requirePluginParam(request.Params, "result")
 	if err != nil {
 		return nil, err
@@ -148,7 +166,7 @@ func (w *WebsocketHost) handleUpdateResult(ctx context.Context, pluginInstance *
 }
 
 // handleUpdatePluginPreview forwards a plugin-scoped preview update.
-func (w *WebsocketHost) handleUpdatePluginPreview(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleUpdatePluginPreview(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	value, err := requirePluginParam(request.Params, "option")
 	if err != nil {
 		return nil, err
@@ -161,7 +179,7 @@ func (w *WebsocketHost) handleUpdatePluginPreview(ctx context.Context, pluginIns
 }
 
 // handleUpdatePluginPreviewData forwards a chart snapshot to the owning launcher session.
-func (w *WebsocketHost) handleUpdatePluginPreviewData(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleUpdatePluginPreviewData(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	value, err := requirePluginParam(request.Params, "option")
 	if err != nil {
 		return nil, err
@@ -174,7 +192,7 @@ func (w *WebsocketHost) handleUpdatePluginPreviewData(ctx context.Context, plugi
 }
 
 // handleRemoveResult adapts the removal option to the plugin API.
-func (w *WebsocketHost) handleRemoveResult(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRemoveResult(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	optionStr, err := requirePluginParam(request.Params, "option")
 	if err != nil {
 		return nil, err
@@ -187,7 +205,7 @@ func (w *WebsocketHost) handleRemoveResult(ctx context.Context, pluginInstance *
 }
 
 // handlePushResults adapts the PushResults wire call to the plugin API.
-func (w *WebsocketHost) handlePushResults(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handlePushResults(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	queryStr, err := requirePluginParam(request.Params, "query")
 	if err != nil {
 		return nil, err

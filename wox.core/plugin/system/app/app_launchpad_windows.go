@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/fileicon"
 
 	"golang.org/x/sys/windows"
@@ -37,7 +38,7 @@ func populateLaunchpadIconMetadata(ctx context.Context, info *appInfo) {
 		dedicated, err := fileicon.HasDedicatedImageIcon(ctx, info.ResolvedIconPath)
 		info.HasDedicatedIcon = dedicated && err == nil
 		if err != nil {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("launchpad resolved icon classification failed: path=%s err=%v", info.Path, err))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("launchpad resolved icon classification failed: pathKind=%s err=%s", diagnostic.PathKind(info.Path), diagnostic.ErrorKind(err)))
 		}
 		return
 	}
@@ -51,7 +52,7 @@ func populateLaunchpadIconMetadata(ctx context.Context, info *appInfo) {
 		dedicated, err := fileicon.HasDedicatedFileIcon(ctx, source)
 		info.HasDedicatedIcon = dedicated && err == nil
 		if err != nil {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("launchpad icon classification failed: path=%s err=%v", source, err))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("launchpad icon classification failed: pathKind=%s err=%s", diagnostic.PathKind(source), diagnostic.ErrorKind(err)))
 		}
 	} else {
 		// Only shell-provided artwork without a file source bypasses extraction.

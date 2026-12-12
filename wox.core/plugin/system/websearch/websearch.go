@@ -18,6 +18,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/browser"
+	"wox/util/diagnostic"
 	"wox/util/selection"
 	"wox/util/websiteicon"
 )
@@ -112,7 +113,7 @@ func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
 		Id:            common.WebSearchPluginID,
 		Name:          "i18n:plugin_websearch_plugin_name",
 		Author:        "Wox Launcher",
-		Website:       "https://github.com/Wox-launcher/Wox",
+		Website:       plugin.SystemPluginGuideBaseURL + "/guide/plugins/system/websearch.html",
 		Version:       "1.0.0",
 		MinWoxVersion: "2.0.0",
 		Runtime:       "Go",
@@ -131,12 +132,6 @@ func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
 		Features: []plugin.MetadataFeature{
 			{
 				Name: plugin.MetadataFeatureQuerySelection,
-			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "rawQuery",
-				},
 			},
 		},
 		SettingDefinitions: []definition.PluginSettingDefinitionItem{
@@ -318,7 +313,6 @@ func (r *WebSearchPlugin) Init(ctx context.Context, initParams plugin.InitParams
 	util.Go(ctx, "parse websearch icons", func() {
 		r.indexIcons(ctx)
 	})
-	r.api.OnMRURestore(ctx, r.handleMRURestore)
 }
 
 // reloadWebSearches loads stored rows and registers their keywords before a query can see them.
@@ -378,17 +372,17 @@ func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
 		if !search.Disabled {
 			names, err := search.parameters()
 			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search %q: %v", search.Keyword, err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search configuration: %s", diagnostic.ErrorKind(err)))
 				continue
 			}
 			// A keyword has one hint. Entries sharing it must agree on input names and order.
 			if previous, exists := parameterSets[search.Keyword]; exists && !slices.Equal(previous, names) {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("web searches sharing keyword %q have different parameters", search.Keyword))
+				util.GetLogger().Warn(ctx, "web searches sharing a trigger keyword have different parameters")
 				continue
 			}
 			parameterSets[search.Keyword] = names
 			for _, variable := range search.queryVariables() {
-				if !slices.Contains(variableSets[search.Keyword], variable) {
+				if variable == plugin.QueryVariableClipboardText && !slices.Contains(variableSets[search.Keyword], variable) {
 					variableSets[search.Keyword] = append(variableSets[search.Keyword], variable)
 				}
 			}
@@ -403,7 +397,7 @@ func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
 			if search.triggerRegistered {
 				keywords = append(keywords, search.Keyword)
 			} else {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to register web search trigger keyword %q: invalid or already occupied", search.Keyword))
+				util.GetLogger().Warn(ctx, "failed to register web search trigger keyword: invalid or already occupied")
 			}
 		}
 	}
@@ -472,7 +466,7 @@ func (r *WebSearchPlugin) indexWebSearchIcon(ctx context.Context, search webSear
 	img, err := fetchEmbeddedWebsiteIcon(fetchCtx, urls[0])
 	if err != nil || img.IsEmpty() {
 		if r.api != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get icon for %s: %v", search.Urls[0], err))
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get web search icon: %T", err))
 		}
 		return webSearchIcon
 	}
@@ -621,16 +615,12 @@ func (r *WebSearchPlugin) searchResult(ctx context.Context, search webSearch, va
 	var preview plugin.WoxPreview
 	actions := []plugin.QueryResultAction{{
 		Name: "i18n:plugin_websearch_search", Icon: icons.Get(icons.ActionSearch), IsDefault: true,
-		ContextData: mruContext,
 		Action: func(ctx context.Context, _ plugin.ActionContext) {
 			util.Go(ctx, "open web search urls", func() { r.openSearchUrls(ctx, search, values) })
 		},
 	}}
 	if previewURL := firstWebViewSearchURL(search, values); previewURL != "" {
 		previewContext := webViewPreviewContextData(search, previewURL)
-		for key, value := range mruContext {
-			previewContext[key] = value
-		}
 		actions = append(actions, plugin.QueryResultAction{
 			Id: webSearchOpenWebViewActionID, Name: "i18n:plugin_websearch_open_in_webview",
 			Icon: icons.Get(icons.ActionPreview), Hotkey: util.PrimaryHotkey("enter"),
@@ -653,6 +643,7 @@ func (r *WebSearchPlugin) searchResult(ctx context.Context, search webSearch, va
 	}
 	return plugin.QueryResult{
 		Title: renderWebSearchTemplate(search.Title, values, false), IdentityKey: webSearchIdentityKey(search.Keyword, values), Score: 100, Icon: search.Icon, Actions: actions, Preview: preview,
+		Restore: &plugin.QueryResultRestore{Data: mruContext},
 	}
 }
 
@@ -726,7 +717,7 @@ func (r *WebSearchPlugin) openSearchUrls(ctx context.Context, search webSearch, 
 	for _, template := range search.Urls {
 		resolvedURL := renderWebSearchTemplate(template, values, true)
 		if err := r.openURLInWebSearchBrowser(resolvedURL, browser, search.OpenInPrivate); err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to open web search URL: %v", err))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to open web search URL: %T", err))
 		}
 		time.Sleep(time.Millisecond * 100)
 	}
@@ -786,16 +777,16 @@ func webSearchMRUContext(search webSearch, values map[string]string) common.Cont
 	return data
 }
 
-// handleMRURestore rebuilds a search result from the engine keyword and stored parameter values.
-func (r *WebSearchPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	keyword := strings.TrimSpace(mruData.ContextData[webSearchMRUKeywordKey])
+// RestoreQueryResult rebuilds a search result from the engine keyword and stored parameter values.
+func (r *WebSearchPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	keyword := strings.TrimSpace(request.Data[webSearchMRUKeywordKey])
 	if keyword == "" {
-		return nil, fmt.Errorf("empty web search keyword in context data")
+		return nil, fmt.Errorf("empty web search keyword in restore data")
 	}
 	var values map[string]string
-	if raw := strings.TrimSpace(mruData.ContextData[webSearchMRUValuesKey]); raw != "" {
+	if raw := strings.TrimSpace(request.Data[webSearchMRUValuesKey]); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &values); err != nil {
-			return nil, fmt.Errorf("invalid web search values in context data: %w", err)
+			return nil, fmt.Errorf("invalid web search values in restore data: %w", err)
 		}
 	}
 

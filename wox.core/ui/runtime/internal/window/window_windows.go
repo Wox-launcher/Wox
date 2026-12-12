@@ -9,6 +9,7 @@ import (
 	"image"
 	"math"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"wox/ui/runtime/internal/input"
 	webviewruntime "wox/ui/runtime/internal/webview"
 	"wox/util"
 	"wox/util/browser"
@@ -26,6 +28,7 @@ import (
 	utilwindow "wox/util/window"
 
 	"github.com/lxn/win"
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -34,30 +37,36 @@ const (
 	windowTextInputMessage = win.WM_APP + 2
 	runtimeCallMessage     = win.WM_APP + 3
 	// Fatal renderer failures destroy the HWND without invoking a user close policy.
-	windowForceCloseMessage = win.WM_APP + 4
-	windowBlurGuardDuration = 300 * time.Millisecond
+	windowForceCloseMessage     = win.WM_APP + 4
+	windowAnimationFrameMessage = win.WM_APP + 5
+	windowBlurGuardDuration     = 300 * time.Millisecond
 	// Keep the renderer warm for quick launcher toggles before accepting the measured cold-show penalty.
-	windowsRendererTrimDelay       = 30 * time.Second
-	windowsForegroundRestoreDelay1 = 30 * time.Millisecond
-	windowsForegroundRestoreDelay2 = 200 * time.Millisecond
-	wsExNoRedirectionBitmap        = 0x00200000
-	errorClassAlreadyExists        = syscall.Errno(1410)
-	wmIMEStartComposition          = 0x010D
-	wmIMEEndComposition            = 0x010E
-	wmIMEComposition               = 0x010F
-	wmIMEChar                      = 0x0286
-	wmGetObject                    = 0x003D
-	gcsCompositionString           = 0x0008
-	gcsResultString                = 0x0800
-	cfsCandidatePosition           = 0x0040
-	unicodeNoCharacter             = 0xFFFF
-	wmMouseHorizontalWheel         = 0x020E
-	pointerScrollLine              = 40
-	windowsMouseActivateNoActivate = 3
-	dwmwaUseImmersiveDark          = 20
-	dwmwaWindowCorner              = 33
-	dwmwaSystemBackdrop            = 38
-	dwmWindowCornerRound           = 2
+	windowsRendererTrimDelay = 30 * time.Second
+	// A quick hide/show toggle keeps icon textures, shaped text, and D2D's glyph caches warm. Matching the
+	// launcher's own 10s idle image trim keeps hidden memory unchanged once the window stays hidden.
+	windowsRendererCacheClearDelay   = 10 * time.Second
+	windowsForegroundRestoreDelay1   = 30 * time.Millisecond
+	windowsForegroundRestoreDelay2   = 200 * time.Millisecond
+	wsExNoRedirectionBitmap          = 0x00200000
+	errorClassAlreadyExists          = syscall.Errno(1410)
+	wmIMEStartComposition            = 0x010D
+	wmIMEEndComposition              = 0x010E
+	wmIMEComposition                 = 0x010F
+	wmIMEChar                        = 0x0286
+	wmGetObject                      = 0x003D
+	gcsCompositionString             = 0x0008
+	gcsResultString                  = 0x0800
+	cfsCandidatePosition             = 0x0040
+	unicodeNoCharacter               = 0xFFFF
+	wmMouseHorizontalWheel           = 0x020E
+	pointerScrollLine                = 40
+	windowsMouseActivateNoActivate   = 3
+	wdaExcludeFromCapture            = uintptr(0x00000011)
+	dwmwaUseImmersiveDark            = 20
+	dwmwaWindowCorner                = 33
+	dwmwaVisibleFrameBorderThickness = 37
+	dwmwaSystemBackdrop              = 38
+	dwmWindowCornerRound             = 2
 	// DWM_SYSTEMBACKDROP_TYPE starts with AUTO=0 and NONE=1; keep these material values aligned with the Windows SDK.
 	dwmSystemBackdropNone    = 1
 	dwmSystemBackdropMica    = 2
@@ -72,6 +81,7 @@ const (
 	windowsWSSizeBox         = uint32(0x00040000)
 	windowsWMSizing          = uint32(0x0214)
 	windowsWMNCActivate      = uint32(0x0086)
+	windowsSizeMinimized     = 1
 	windowsResizeGrip        = float32(10)
 )
 
@@ -90,6 +100,7 @@ var (
 	setProcessDPIAwarenessContext        = syscall.NewLazyDLL("user32.dll").NewProc("SetProcessDpiAwarenessContext")
 	setThreadDPIAwarenessContext         = syscall.NewLazyDLL("user32.dll").NewProc("SetThreadDpiAwarenessContext")
 	setProcessDPIAware                   = syscall.NewLazyDLL("user32.dll").NewProc("SetProcessDPIAware")
+	getCurrentInputMessageSource         = syscall.NewLazyDLL("user32.dll").NewProc("GetCurrentInputMessageSource")
 	getUpdateRect                        = syscall.NewLazyDLL("user32.dll").NewProc("GetUpdateRect")
 	getDPIForMonitor                     = syscall.NewLazyDLL("shcore.dll").NewProc("GetDpiForMonitor")
 	immGetContext                        = syscall.NewLazyDLL("imm32.dll").NewProc("ImmGetContext")
@@ -97,16 +108,19 @@ var (
 	immGetCompositionString              = syscall.NewLazyDLL("imm32.dll").NewProc("ImmGetCompositionStringW")
 	immSetCandidateWindow                = syscall.NewLazyDLL("imm32.dll").NewProc("ImmSetCandidateWindow")
 	dwmSetWindowAttribute                = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
+	dwmGetWindowAttribute                = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute")
 	dwmExtendFrameIntoClientArea         = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmExtendFrameIntoClientArea")
 	setWindowCompositionAttribute        = syscall.NewLazyDLL("user32.dll").NewProc("SetWindowCompositionAttribute")
 	registerWindowMessageW               = syscall.NewLazyDLL("user32.dll").NewProc("RegisterWindowMessageW")
 	isWindowProc                         = syscall.NewLazyDLL("user32.dll").NewProc("IsWindow")
 	allowSetForegroundWindow             = syscall.NewLazyDLL("user32.dll").NewProc("AllowSetForegroundWindow")
+	setWindowDisplayAffinity             = syscall.NewLazyDLL("user32.dll").NewProc("SetWindowDisplayAffinity")
 	dpiAwarenessContextPerMonitorAwareV2 = ^uintptr(3)
 	platformRuntime                      struct {
 		sync.Mutex
 		running           bool
 		messageLoopActive bool
+		taskOwned         bool
 		uiThreadID        uint32
 		callWindow        win.HWND
 		windowCount       int
@@ -157,6 +171,7 @@ const (
 	windowCommandHideNativeFilePreview
 	windowCommandSetNativeFilePreviewOcclusion
 	windowCommandTrimRenderer
+	windowCommandClearRendererCache
 	windowCommandRestoreForeground
 	windowCommandConfirmActivation
 	windowCommandClose
@@ -166,7 +181,9 @@ type windowCommand struct {
 	cornerRadius float32
 	customChrome bool
 
-	kind                        windowCommandKind
+	kind windowCommandKind
+	// epoch ties delayed hidden-window cleanup to the hide that scheduled it.
+	epoch                       FocusEpoch
 	bounds                      Rect
 	displayScale                float32
 	size                        Size
@@ -210,12 +227,18 @@ type focusRuntime struct {
 
 // platformWindow owns one Win32 window and its DirectComposition surface.
 type platformWindow struct {
-	customCornerRadius *float32
-	customWindowChrome bool
-	cornerRegion       [3]int32
-	inputMask          *SoftwareRenderer
-	inputRegionHash    [32]byte
-	inputRegionValid   bool
+	// Only the owning message pump translates keys; native modal loops translate their own.
+	queuedKey           *win.MSG
+	accessoryParent     *platformWindow
+	topAccessory        *platformWindow
+	accessoryHeight     float32
+	movingWithAccessory bool
+	customCornerRadius  *float32
+	customWindowChrome  bool
+	cornerRegion        [3]int32
+	inputMask           *SoftwareRenderer
+	inputRegionHash     [32]byte
+	inputRegionValid    bool
 
 	options WindowOptions
 
@@ -227,7 +250,19 @@ type platformWindow struct {
 	done       chan struct{}
 
 	renderer                *nativeRenderer
+	frameDisplayList        DisplayList
 	rendererTrimTimer       *time.Timer
+	rendererCacheClearTimer *time.Timer
+	// a11ySyncedHash is the content hash of the last tree pushed to the native UIA mirror. The
+	// mirror is only filled while a client is attached or has asked for the root. Content is
+	// compared instead of Generation because some publishers (the screenshot editor) reuse a
+	// fixed Generation while the tree changes.
+	a11ySyncedHash uint64
+	a11ySynced     bool
+	// a11yClosing is set (under mu) at the start of WM_DESTROY so UIA queries re-entering during
+	// provider teardown cannot republish the snapshot and recreate native state for the dying HWND.
+	a11yClosing             bool
+	a11yPayloadBuf          []byte
 	foregroundRestoreTimers [2]*time.Timer
 	activationConfirmTimers [2]*time.Timer
 	webView                 *webviewruntime.Controller
@@ -268,13 +303,17 @@ type platformWindow struct {
 	webViewActionHotkey   string
 	inputHighSurrogate    uint16
 	inputComposing        bool
+	imeCompositionOpen    bool
+	imeEscape             imeEscapeGuard
 	pointerInside         bool
 	pointerPosition       Point
 	pointerScreen         Point
 	pointerScreenKnown    bool
 	damageHistory         bufferDamageHistory
+	zeroSized             bool
 	animationFramePending bool
 	animationVsyncRunning bool
+	animationTickPosted   bool
 	// animationVsyncEpoch retires a wait loop that is still blocked inside DwmFlush when
 	// stopAnimationFrames runs, so a replacement goroutine cannot coexist with it.
 	animationVsyncEpoch uint64
@@ -317,6 +356,10 @@ func (w *platformWindow) capturePNG(path string) error {
 	if hwnd == 0 {
 		return errors.New("woxui: Windows window is not initialized")
 	}
+	// A desktop crop at a hidden window's coordinates would capture an unrelated application.
+	if !win.IsWindowVisible(hwnd) || win.IsIconic(hwnd) {
+		return errors.New("woxui: cannot capture a hidden or minimized Windows window")
+	}
 	var nativeBounds win.RECT
 	if !win.GetWindowRect(hwnd, &nativeBounds) {
 		return errors.New("woxui: failed to read Windows capture bounds")
@@ -334,7 +377,25 @@ func (w *platformWindow) capturePNG(path string) error {
 }
 
 // platformRun owns the Win32 message pump on the caller's OS main thread.
-func platformRun(start func() error) (runErr error) {
+func platformRun(start func() error) error { return runWindows(start, false) }
+
+// RunTask keeps the dispatcher alive between selector, editor, and export.
+func RunTask(task func() error) error {
+	done := make(chan error, 1)
+	err := runWindows(func() error {
+		go func() {
+			done <- task()
+			_ = platformCall(func() { win.PostQuitMessage(0) })
+		}()
+		return nil
+	}, true)
+	if err != nil {
+		return err
+	}
+	return <-done
+}
+
+func runWindows(start func() error, taskOwned bool) (runErr error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	enablePerMonitorDPIAwareness()
@@ -345,6 +406,7 @@ func platformRun(start func() error) (runErr error) {
 		return errors.New("window runtime is already running")
 	}
 	platformRuntime.running = true
+	platformRuntime.taskOwned = taskOwned
 	platformRuntime.messageLoopActive = false
 	platformRuntime.uiThreadID = win.GetCurrentThreadId()
 	platformRuntime.callWindow = 0
@@ -411,7 +473,7 @@ func platformRun(start func() error) (runErr error) {
 	}
 
 	platformRuntime.Lock()
-	if platformRuntime.windowCount == 0 {
+	if platformRuntime.windowCount == 0 && !taskOwned {
 		platformRuntime.Unlock()
 		return nil
 	}
@@ -425,9 +487,23 @@ func platformRun(start func() error) (runErr error) {
 		if result == -1 {
 			return errors.New("GetMessage failed")
 		}
-		win.TranslateMessage(message)
-		win.DispatchMessage(message)
+		dispatchWindowsMessage(message)
 	}
+}
+
+// Let Wox windows handle shortcuts before Windows turns queued key presses into text.
+func dispatchWindowsMessage(message *win.MSG) {
+	if message.Message == win.WM_KEYDOWN || message.Message == win.WM_SYSKEYDOWN {
+		if value, ok := nativeWindows.Load(uintptr(message.HWnd)); ok {
+			window := value.(*platformWindow)
+			window.queuedKey = message
+			win.DispatchMessage(message)
+			window.queuedKey = nil
+			return
+		}
+	}
+	win.TranslateMessage(message)
+	win.DispatchMessage(message)
 }
 
 func platformCall(fn func()) error {
@@ -734,6 +810,7 @@ func (w *platformWindow) stopAnimationFrames() error {
 	w.mu.Lock()
 	w.animationFramePending = false
 	w.animationVsyncRunning = false
+	w.animationTickPosted = false
 	w.animationVsyncEpoch++
 	w.mu.Unlock()
 	return nil
@@ -744,7 +821,10 @@ func (w *platformWindow) stopAnimationFrames() error {
 func (w *platformWindow) runWindowsAnimationVsync(hwnd win.HWND, epoch uint64) {
 	for {
 		if dwmFlush.Find() == nil {
-			_, _, _ = dwmFlush.Call()
+			result, _, _ := dwmFlush.Call()
+			if int32(result) < 0 {
+				time.Sleep(16 * time.Millisecond)
+			}
 		} else {
 			time.Sleep(16 * time.Millisecond)
 		}
@@ -758,16 +838,54 @@ func (w *platformWindow) runWindowsAnimationVsync(hwnd win.HWND, epoch uint64) {
 		if w.hwnd != hwnd {
 			w.animationFramePending = false
 			w.animationVsyncRunning = false
+			w.animationTickPosted = false
 			w.mu.Unlock()
 			return
 		}
-		pending := w.animationFramePending
-		w.animationFramePending = false
+		if !w.animationFramePending && !w.animationTickPosted {
+			w.animationVsyncRunning = false
+			w.mu.Unlock()
+			return
+		}
+		postTick := w.animationFramePending && !w.animationTickPosted
+		if postTick {
+			w.animationTickPosted = true
+		}
 		w.mu.Unlock()
-		if pending {
-			_ = w.invalidate()
+		if postTick {
+			if win.PostMessage(hwnd, windowAnimationFrameMessage, uintptr(epoch), 0) == 0 {
+				w.mu.Lock()
+				if w.animationVsyncEpoch == epoch {
+					w.animationTickPosted = false
+				}
+				w.mu.Unlock()
+			}
 		}
 	}
+}
+
+// Consuming animationFramePending on the UI thread after checking visibility and non-empty
+// client area prevents Win32 from silently dropping InvalidateRect during showNative (before
+// ShowWindow) or while clipped to zero height.
+func (w *platformWindow) handleAnimationFrameTick(hwnd win.HWND, epoch uint64) {
+	w.mu.Lock()
+	if w.animationVsyncEpoch != epoch {
+		w.mu.Unlock()
+		return
+	}
+	w.animationTickPosted = false
+	if !w.animationFramePending || !w.focus.visible || w.hwnd != hwnd {
+		w.mu.Unlock()
+		return
+	}
+	var client win.RECT
+	if !win.IsWindowVisible(hwnd) || win.IsIconic(hwnd) || !win.GetClientRect(hwnd, &client) || client.Right <= client.Left || client.Bottom <= client.Top {
+		w.mu.Unlock()
+		return
+	}
+	w.animationFramePending = false
+	w.mu.Unlock()
+	win.InvalidateRect(hwnd, nil, false)
 }
 
 // setTextInputState stores logical editor geometry for the next native IME interaction.
@@ -934,6 +1052,9 @@ func (w *platformWindow) createNativeWindow() error {
 	if w.options.Transparent {
 		w.setCornerAttributes(true)
 	}
+	if w.options.ExcludeFromCapture {
+		applyWindowsExcludeFromCapture(hwnd)
+	}
 	nativeWindows.Store(uintptr(hwnd), w)
 	platformRuntime.Lock()
 	platformRuntime.windowCount++
@@ -948,6 +1069,16 @@ func (w *platformWindow) createNativeWindow() error {
 
 func windowsRendererNeedsEmbeddedSurfaceOverlay(role WindowRole) bool {
 	return role != WindowRoleScreenshot
+}
+
+// applyWindowsExcludeFromCapture keeps transient overlays out of DXGI and GDI captures
+// without falling back to WDA_MONITOR, which would render a black rectangle.
+func applyWindowsExcludeFromCapture(hwnd win.HWND) bool {
+	if hwnd == 0 || setWindowDisplayAffinity.Find() != nil {
+		return false
+	}
+	result, _, _ := setWindowDisplayAffinity.Call(uintptr(hwnd), wdaExcludeFromCapture)
+	return result != 0
 }
 
 // Screenshot and explicitly transparent windows do not need a system backdrop.
@@ -1240,11 +1371,11 @@ func (w *platformWindow) prepareWindowForResize(width, height int) bool {
 		scale = 1
 	}
 	displayList := w.buildWindowsDisplayList(PixelSize{Width: width, Height: height}, scale, Rect{})
-	err := w.renderWindowsDisplayList(&displayList, scale)
+	err := w.renderWindowsDisplayList(displayList, scale)
 	if isRecoverableRendererError(err) {
 		if err = w.recoverWindowsRenderer(err); err == nil {
 			displayList = w.buildWindowsDisplayList(PixelSize{Width: width, Height: height}, scale, Rect{})
-			err = w.renderWindowsDisplayList(&displayList, scale)
+			err = w.renderWindowsDisplayList(displayList, scale)
 		}
 	}
 	if err != nil {
@@ -1330,12 +1461,41 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 	}
 
 	switch message {
+	case win.WM_WINDOWPOSCHANGING:
+		if window.topAccessory != nil && !window.movingWithAccessory && lParam != 0 {
+			// Let USER32 constrain the proposed rectangle before grouping it.
+			result := win.DefWindowProc(hwnd, message, wParam, lParam)
+			window.moveWithTopAccessory((*win.WINDOWPOS)(unsafe.Pointer(lParam)))
+			return result
+		}
+	case win.WM_WINDOWPOSCHANGED:
+		if window.topAccessory != nil && !window.movingWithAccessory {
+			window.positionTopAccessory()
+		}
+	case win.WM_SETTINGCHANGE:
+		if handler := window.options.OnEnvironmentChanged; handler != nil && lParam != 0 {
+			setting := windows.UTF16PtrToString((*uint16)(unsafe.Pointer(lParam)))
+			if strings.EqualFold(setting, "Environment") {
+				handler()
+				return 0
+			}
+		}
+	case 0x0218: // WM_POWERBROADCAST
+		const resumeSuspend, resumeAutomatic = 0x0007, 0x0012
+		if wParam == resumeSuspend || wParam == resumeAutomatic {
+			if handler := systemWakeHandler.Load(); handler != nil && *handler != nil {
+				(*handler)()
+			}
+		}
 	case wmGetObject:
 		if result := windowsAccessibilityObject(uintptr(hwnd), wParam, lParam); result != 0 {
 			return result
 		}
 	case windowCommandMessage:
 		window.drainCommands()
+		return 0
+	case windowAnimationFrameMessage:
+		window.handleAnimationFrameTick(hwnd, uint64(wParam))
 		return 0
 	case windowTextInputMessage:
 		if window.inputComposing {
@@ -1345,7 +1505,18 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 	case win.WM_DROPFILES:
 		window.handleFileDrop(win.HDROP(wParam))
 		return 0
+	case win.WM_MOVE:
+		window.options.notifyBoundsChanged()
 	case win.WM_SIZE:
+		window.options.notifyBoundsChanged()
+		if wParam == windowsSizeMinimized {
+			// Clear active state immediately on minimize even during the post-show blur guard
+			// so restoring later always emits a fresh OnFocus(Active: true) transition.
+			// Minimizing also reports Windows' tiny iconic bounds, so skip swap-chain resize
+			// and synchronous frame paint until the window restores.
+			window.setActive(false)
+			return 0
+		}
 		if err := window.applyCornerRadius(); err != nil {
 			window.setRunError(err)
 		}
@@ -1353,7 +1524,9 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 			window.damageHistory.reset()
 			width := int(win.LOWORD(uint32(lParam)))
 			height := int(win.HIWORD(uint32(lParam)))
-			prepared := window.renderer.width == width && window.renderer.height == height
+			wasZeroSized := window.zeroSized
+			window.zeroSized = width == 0 || height == 0
+			prepared := !wasZeroSized && window.renderer.width == width && window.renderer.height == height
 			err := window.renderer.resize(width, height)
 			if isRecoverableRendererError(err) {
 				err = window.recoverWindowsRenderer(err)
@@ -1372,6 +1545,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		}
 		return 0
 	case win.WM_DPICHANGED:
+		window.options.notifyBoundsChanged()
 		dpi := uint32(win.LOWORD(uint32(wParam)))
 		if dpi == 0 {
 			dpi = 96
@@ -1380,7 +1554,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		// it avoids deriving a second size from GetWindowRect while the drag is crossing monitors.
 		window.mu.Lock()
 		window.scale = windowsWindowScale(window.options.Role, dpi)
-		suppressDPIBounds := window.suppressDPIBounds || window.options.Role == WindowRoleScreenshot
+		suppressDPIBounds := window.suppressDPIBounds || window.accessoryParent != nil || window.options.Role == WindowRoleScreenshot
 		window.mu.Unlock()
 		if !suppressDPIBounds {
 			if bounds, ok := windowsSuggestedDPIBounds(lParam); ok {
@@ -1518,13 +1692,41 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		if message == wmMouseHorizontalWheel {
 			scroll = Point{X: delta}
 		}
-		window.emitPointer(PointerEvent{Kind: PointerScroll, Position: window.logicalPoint(position), Scroll: scroll, Modifiers: windowsKeyModifiers()})
+		event := PointerEvent{Kind: PointerScroll, Position: window.logicalPoint(position), Scroll: scroll, Modifiers: windowsKeyModifiers()}
+		if getCurrentInputMessageSource.Find() == nil {
+			var source struct{ deviceType, originID uint32 }
+			if ok, _, _ := getCurrentInputMessageSource.Call(uintptr(unsafe.Pointer(&source))); ok != 0 {
+				const imdtMouse, imdtTouchpad = 2, 16
+				switch source.deviceType {
+				case imdtMouse:
+					event.WheelTicks = float64(int16(win.HIWORD(uint32(wParam)))) / 120
+				case imdtTouchpad:
+					event.ScrollPhase = input.ScrollPhaseDirect
+				}
+			}
+		}
+		window.emitPointer(event)
 		return 0
 	case win.WM_KEYDOWN, win.WM_SYSKEYDOWN:
-		if window.emitKey(wParam, true, lParam&(1<<30) != 0) {
+		queued := window.queuedKey
+		window.queuedKey = nil
+		repeat := lParam&(1<<30) != 0
+		imeOwnsKey := wParam == win.VK_ESCAPE && window.imeEscape.consume(true, repeat, window.imeCompositionOpen, time.Now())
+		if wParam != win.VK_ESCAPE {
+			window.imeEscape.compositionEnded = time.Time{}
+		}
+		if !imeOwnsKey && window.emitKey(wParam, true, repeat) {
 			return 0
 		}
+		// Translate only unhandled queued keys. A consumed printable shortcut must
+		// never enqueue a second WM_CHAR for the focused text editor.
+		if queued != nil {
+			win.TranslateMessage(queued)
+		}
 	case win.WM_KEYUP, win.WM_SYSKEYUP:
+		if wParam == win.VK_ESCAPE && window.imeEscape.consume(false, false, false, time.Now()) {
+			break
+		}
 		if window.emitKey(wParam, false, false) {
 			return 0
 		}
@@ -1541,6 +1743,8 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		}
 	case wmIMEStartComposition:
 		if window.textInputEnabled() {
+			window.imeCompositionOpen = true
+			window.imeEscape.compositionEnded = time.Time{}
 			window.inputComposing = true
 			window.updateIMECandidatePosition(hwnd)
 			return 0
@@ -1552,6 +1756,10 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		}
 	case wmIMEEndComposition:
 		if window.textInputEnabled() {
+			if window.imeCompositionOpen && !window.imeEscape.held {
+				window.imeEscape.compositionEnded = time.Now()
+			}
+			window.imeCompositionOpen = false
 			window.endIMEComposition()
 			return 0
 		}
@@ -1564,9 +1772,17 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 			return win.DefWindowProc(hwnd, message, 1, lParam)
 		}
 	case win.WM_ACTIVATE:
-		if win.LOWORD(uint32(wParam)) == win.WA_INACTIVE {
+		lo := win.LOWORD(uint32(wParam))
+		hi := win.HIWORD(uint32(wParam))
+		if lo == win.WA_INACTIVE {
 			window.handleBlur(win.HWND(lParam))
-		} else {
+		} else if hi == 0 {
+			// Returning 0 skips DefWindowProc's SetFocus(hwnd), so OS-driven activations
+			// such as taskbar restore or Alt+Tab would leave Win32 keyboard focus empty
+			// while the window is foreground and painting a live caret.
+			if !window.options.Nonactivating && !window.isWithinFocusDomain(win.GetFocus()) {
+				win.SetFocus(hwnd)
+			}
 			window.confirmActivation()
 		}
 		return 0
@@ -1581,6 +1797,9 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		window.confirmActivation()
 		return 0
 	case win.WM_KILLFOCUS:
+		window.imeEscape = imeEscapeGuard{}
+		window.imeCompositionOpen = false
+		window.endIMEComposition()
 		window.handleBlur(win.HWND(wParam))
 		return 0
 	case win.WM_CLOSE:
@@ -1594,9 +1813,15 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		win.DestroyWindow(hwnd)
 		return 0
 	case win.WM_DESTROY:
+		window.releaseTopAccessory()
+		if window.accessoryParent != nil {
+			window.accessoryParent.releaseTopAccessory()
+		}
 		// UI Automation requires its provider map to be disconnected while the
 		// HWND is still in WM_DESTROY. Waiting until WM_NCDESTROY can block the
 		// only message-pump thread after native teardown has already started.
+		// Mark closing first: removal can re-enter WM_GETOBJECT while Go state still exists.
+		window.markAccessibilityClosing()
 		removeWindowsAccessibility(uintptr(hwnd))
 		return win.DefWindowProc(hwnd, message, wParam, lParam)
 	case win.WM_NCDESTROY:
@@ -1607,7 +1832,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		if platformRuntime.windowCount > 0 {
 			platformRuntime.windowCount--
 		}
-		shouldQuit := platformRuntime.windowCount == 0 && platformRuntime.messageLoopActive
+		shouldQuit := platformRuntime.windowCount == 0 && !platformRuntime.taskOwned && platformRuntime.messageLoopActive
 		platformRuntime.Unlock()
 		if shouldQuit {
 			win.PostQuitMessage(0)
@@ -1688,6 +1913,7 @@ func (w *platformWindow) emitCommittedText(text string) bool {
 		return false
 	}
 	w.inputComposing = false
+	w.imeCompositionOpen = false
 	return w.emitTextInput(TextInputCommit, text)
 }
 
@@ -1727,6 +1953,7 @@ func (w *platformWindow) handleIMEComposition(hwnd win.HWND, flags uintptr) bool
 	if flags&gcsCompositionString != 0 {
 		if text, ok := readIMEString(hwnd, gcsCompositionString); ok {
 			w.inputComposing = text != ""
+			w.imeCompositionOpen = w.imeCompositionOpen || w.inputComposing
 			handled = w.emitTextInput(TextInputCompose, text) || handled
 		}
 	}
@@ -1793,6 +2020,9 @@ func windowsKey(virtualKey uintptr) Key {
 	}
 	if virtualKey >= '0' && virtualKey <= '9' {
 		return Key(string(rune(virtualKey)))
+	}
+	if virtualKey >= win.VK_NUMPAD0 && virtualKey <= win.VK_NUMPAD9 {
+		return Key(fmt.Sprintf("numpad%d", virtualKey-win.VK_NUMPAD0))
 	}
 	if virtualKey >= 0x70 && virtualKey <= 0x87 {
 		return Key(fmt.Sprintf("f%d", virtualKey-0x70+1))
@@ -2104,7 +2334,15 @@ func (w *platformWindow) executeCommand(command windowCommand) windowCommandResu
 			w.webView.Close()
 			w.webView = nil
 		}
+		w.frameDisplayList.release()
 		return windowCommandResult{err: w.renderer.trim()}
+	case windowCommandClearRendererCache:
+		// Timer.Stop cannot revoke a callback that already fired, so a clear from an earlier hide
+		// may arrive after a show/hide cycle; only the hide that scheduled it may clear.
+		if w.focus.visible || w.focus.epoch != command.epoch || w.renderer == nil || w.renderer.handle == nil {
+			return windowCommandResult{}
+		}
+		return windowCommandResult{err: w.renderer.clearImageCache()}
 	case windowCommandRestoreForeground:
 		if w.focus.visible || !isRestorableForegroundWindow(command.restoreForeground) {
 			return windowCommandResult{}
@@ -2300,9 +2538,12 @@ func (w *platformWindow) showNative() (FocusEpoch, error) {
 		w.rendererTrimTimer.Stop()
 		w.rendererTrimTimer = nil
 	}
+	w.stopRendererCacheClearTimer()
 	if w.renderer == nil {
 		return w.focus.epoch, errors.New("window is closed")
 	}
+	warmUtilityShow := !w.focus.visible && w.focus.epoch != 0 && w.options.Role == WindowRoleUtility &&
+		!w.options.Nonactivating && w.renderer.handle != nil
 	if w.renderer.handle == nil {
 		if err := w.renderer.recreate(); err != nil {
 			return w.focus.epoch, fmt.Errorf("restore renderer: %w", err)
@@ -2313,7 +2554,9 @@ func (w *platformWindow) showNative() (FocusEpoch, error) {
 		w.focus.active = false
 	}
 	w.focus.epoch++
+	w.mu.Lock()
 	w.focus.visible = true
+	w.mu.Unlock()
 	w.focus.activationConfirmed = false
 	w.focus.blurGuardUntil = time.Now().Add(windowBlurGuardDuration)
 
@@ -2330,15 +2573,19 @@ func (w *platformWindow) showNative() (FocusEpoch, error) {
 	}
 	w.syncScaleFromNativeWindow()
 	var client win.RECT
+	var frameID uint64
 	if win.GetClientRect(w.hwnd, &client) {
 		// A monitor move can recreate the swap chain before this call. Render every
 		// window before DWM exposes it so the launcher does not reveal an empty frame.
-		w.drawFrame(w.hwnd, client)
+		frameID = w.drawFrame(w.hwnd, client)
 	}
-	if w.options.Role == WindowRoleScreenshot && dwmFlush.Find() == nil {
+	if (warmUtilityShow || w.options.Role == WindowRoleScreenshot) && dwmFlush.Find() == nil {
 		// Present1 only queues the first frame. Waiting for DWM prevents the hidden
 		// composition surface from becoming visible one refresh before its content.
-		_, _, _ = dwmFlush.Call()
+		result, _, _ := dwmFlush.Call()
+		if warmUtilityShow && int32(result) >= 0 {
+			w.options.frameMetrics.markPreparedWindowShow(frameID)
+		}
 	}
 	if w.options.Nonactivating {
 		win.ShowWindow(w.hwnd, win.SW_SHOWNOACTIVATE)
@@ -2352,6 +2599,9 @@ func (w *platformWindow) showNative() (FocusEpoch, error) {
 		win.SetWindowPos(w.hwnd, windowsHWNDTopmost, 0, 0, 0, 0, windowsTopmostShowFlags(w.options.Nonactivating))
 	}
 	if w.isWithinFocusDomain(win.GetForegroundWindow()) {
+		if !w.options.Nonactivating && !w.isWithinFocusDomain(win.GetFocus()) {
+			win.SetFocus(w.hwnd)
+		}
 		w.confirmActivation()
 	} else if !w.options.Nonactivating {
 		// Re-Show of an already visible launcher after Settings close often skips
@@ -2359,7 +2609,11 @@ func (w *platformWindow) showNative() (FocusEpoch, error) {
 		w.scheduleActivationConfirm()
 	}
 	w.synchronizeBackdropAfterShow()
-	win.InvalidateRect(w.hwnd, nil, false)
+	// The frame drawn before ShowWindow already presented this content; only a window that could
+	// not draw it (no renderer client area yet) still needs a paint request.
+	if frameID == 0 {
+		win.InvalidateRect(w.hwnd, nil, false)
+	}
 	return w.focus.epoch, nil
 }
 
@@ -2393,19 +2647,38 @@ func (w *platformWindow) hideNative() {
 	previous := w.focus.previousForeground
 	w.stopForegroundRestoreTimers()
 	w.stopActivationConfirmTimers()
+	w.mu.Lock()
 	w.focus.visible = false
+	w.mu.Unlock()
 	w.focus.activationConfirmed = false
 	w.focus.restorePreviousOnHide = false
 	w.focus.previousForeground = 0
 	w.setActive(false)
 	_ = w.stopAnimationFrames()
 	win.ShowWindow(w.hwnd, win.SW_HIDE)
-	_ = w.renderer.clearImageCache()
+	w.scheduleRendererCacheClear()
 	w.scheduleRendererTrim()
 
 	if shouldRestore && isRestorableForegroundWindow(previous) {
 		activateWindow(previous)
 		w.scheduleForegroundRestore(previous)
+	}
+}
+
+// scheduleRendererCacheClear releases transient GPU and text caches once the window stays hidden.
+// Clearing on every hide made the next show re-upload icons and re-shape every label.
+func (w *platformWindow) scheduleRendererCacheClear() {
+	w.stopRendererCacheClearTimer()
+	epoch := w.focus.epoch
+	w.rendererCacheClearTimer = time.AfterFunc(windowsRendererCacheClearDelay, func() {
+		_ = w.call(windowCommand{kind: windowCommandClearRendererCache, epoch: epoch})
+	})
+}
+
+func (w *platformWindow) stopRendererCacheClearTimer() {
+	if w.rendererCacheClearTimer != nil {
+		w.rendererCacheClearTimer.Stop()
+		w.rendererCacheClearTimer = nil
 	}
 }
 
@@ -2462,7 +2735,7 @@ func (w *platformWindow) scheduleForegroundRestore(hwnd win.HWND) {
 
 // confirmActivation only accepts focus after Windows reports this focus domain as foreground.
 func (w *platformWindow) confirmActivation() {
-	if !w.focus.visible || !w.isWithinFocusDomain(win.GetForegroundWindow()) {
+	if !w.focus.visible || (w.hwnd != 0 && win.IsIconic(w.hwnd)) || !w.isWithinFocusDomain(win.GetForegroundWindow()) {
 		return
 	}
 	w.focus.activationConfirmed = true
@@ -2480,6 +2753,18 @@ func (w *platformWindow) handleBlur(nextWindow win.HWND) {
 		return
 	}
 
+	if w.focus.active {
+		foreground := win.GetForegroundWindow()
+		var nextPID, foregroundPID uint32
+		if nextWindow != 0 {
+			win.GetWindowThreadProcessId(nextWindow, &nextPID)
+		}
+		if foreground != 0 {
+			win.GetWindowThreadProcessId(foreground, &foregroundPID)
+		}
+		util.GetLogger().Debug(context.Background(), fmt.Sprintf("windows focus lost: hwnd=%#x epoch=%d next=%#x nextPID=%d foreground=%#x foregroundPID=%d hideOnBlur=%t",
+			w.hwnd, w.focus.epoch, nextWindow, nextPID, foreground, foregroundPID, w.options.HideOnBlur))
+	}
 	w.focus.restorePreviousOnHide = false
 	w.focus.previousForeground = 0
 	w.setActive(false)
@@ -2623,14 +2908,14 @@ func activateWindow(hwnd win.HWND) bool {
 }
 
 // drawFrame rebuilds the minimal display list only when Windows requests a paint.
-func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) {
-	if w.renderer == nil || w.renderer.handle == nil {
-		return
+func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
+	if w.renderer == nil || w.renderer.handle == nil || win.IsIconic(hwnd) {
+		return 0
 	}
 
 	var client win.RECT
 	if !win.GetClientRect(hwnd, &client) {
-		return
+		return 0
 	}
 	pixelSize := PixelSize{
 		Width:  int(client.Right - client.Left),
@@ -2647,21 +2932,23 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) {
 		damage = Rect{}
 	}
 	displayList := w.buildWindowsDisplayList(pixelSize, scale, damage)
-	err := w.renderWindowsDisplayList(&displayList, scale)
+	err := w.renderWindowsDisplayList(displayList, scale)
 	if isRecoverableRendererError(err) {
 		if err = w.recoverWindowsRenderer(err); err == nil {
 			displayList = w.buildWindowsDisplayList(pixelSize, scale, Rect{})
-			err = w.renderWindowsDisplayList(&displayList, scale)
+			err = w.renderWindowsDisplayList(displayList, scale)
 		}
 	}
 	if err != nil {
 		w.setRunError(err)
 		win.PostMessage(hwnd, windowForceCloseMessage, 0, 0)
+		return 0
 	} else if w.options.PassThroughTransparent {
-		if err := w.updateTransparentInputRegion(&displayList, pixelSize, scale); err != nil {
+		if err := w.updateTransparentInputRegion(displayList, pixelSize, scale); err != nil {
 			util.GetLogger().Warn(context.Background(), fmt.Sprintf("update transparent input region: %v", err))
 		}
 	}
+	return displayList.frameID
 }
 
 // recoverWindowsRenderer replaces device-bound resources after a recoverable GPU failure.
@@ -2680,17 +2967,16 @@ func (w *platformWindow) recoverWindowsRenderer(cause error) error {
 }
 
 // buildWindowsDisplayList rebuilds a frame so device recovery can retry with full damage.
-func (w *platformWindow) buildWindowsDisplayList(pixelSize PixelSize, scale float32, damage Rect) DisplayList {
-	displayList := DisplayList{}
+func (w *platformWindow) buildWindowsDisplayList(pixelSize PixelSize, scale float32, damage Rect) *DisplayList {
+	displayList := &w.frameDisplayList
+	displayList.reset()
+	size := Size{Width: float32(pixelSize.Width) / scale, Height: float32(pixelSize.Height) / scale}
 	if w.options.frameMetrics != nil {
-		displayList.frameID = w.options.frameMetrics.beginFrame()
+		displayList.frameID = w.options.frameMetrics.beginFrame(size)
 	}
 	if w.options.OnFrame != nil {
-		w.options.OnFrame(&displayList, FrameInfo{
-			Size: Size{
-				Width:  float32(pixelSize.Width) / scale,
-				Height: float32(pixelSize.Height) / scale,
-			},
+		w.options.OnFrame(displayList, FrameInfo{
+			Size:      size,
 			PixelSize: pixelSize,
 			Scale:     scale,
 			Damage:    damage,
@@ -2702,10 +2988,15 @@ func (w *platformWindow) buildWindowsDisplayList(pixelSize PixelSize, scale floa
 func (w *platformWindow) renderWindowsDisplayList(displayList *DisplayList, scale float32) error {
 	nativeStart := time.Now()
 	err := w.renderer.render(displayList, scale)
+	presentCost := w.renderer.lastPresentCost
+	encodeCost := time.Since(nativeStart)
+	if presentCost >= 0 {
+		encodeCost = max(0, encodeCost-presentCost)
+	}
 	if w.options.frameMetrics != nil {
 		resources := w.renderer.resourceStats()
 		w.options.frameMetrics.recordRendererResources(displayList.frameID, resources)
-		w.options.frameMetrics.finishNativeFrame(displayList.frameID, time.Since(nativeStart), -1, err == nil)
+		w.options.frameMetrics.finishNativeFrame(displayList.frameID, encodeCost, presentCost, err == nil)
 	}
 	return err
 }
@@ -2727,6 +3018,10 @@ func windowsUpdateRect(hwnd win.HWND) (win.RECT, bool) {
 // destroyNativeResources releases GPU state before invalidating the HWND-backed command queue.
 func (w *platformWindow) destroyNativeResources() {
 	w.stopForegroundRestoreTimers()
+	w.stopRendererCacheClearTimer()
+	w.a11yPayloadBuf = nil
+	w.a11ySynced = false
+	w.frameDisplayList.release()
 	if w.rendererTrimTimer != nil {
 		w.rendererTrimTimer.Stop()
 		w.rendererTrimTimer = nil
@@ -2745,6 +3040,7 @@ func (w *platformWindow) destroyNativeResources() {
 		w.renderer = nil
 	}
 	w.destroyWindowIcons()
+	_ = w.stopAnimationFrames()
 
 	w.mu.Lock()
 	w.hwnd = 0

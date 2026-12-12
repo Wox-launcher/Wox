@@ -2,11 +2,12 @@ package launcher
 
 import (
 	"context"
-	"log"
 
 	"wox/resource/licenses"
 	launcherview "wox/ui/launcher/view"
 	woxwidget "wox/ui/widget"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // buildAboutSettingsPage maps core version state and external actions into the About view.
@@ -51,7 +52,7 @@ func (a *App) buildAboutSettingsPage(snapshot settingsSnapshot, width, height, i
 // openAboutOnboarding uses the same dedicated-window entry point as startup.
 func (a *App) openAboutOnboarding() {
 	if err := a.OpenOnboarding(context.Background()); err != nil {
-		log.Printf("open About onboarding: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "open About onboarding failed: "+diagnostic.ErrorKind(err))
 		a.aboutSettings.SetError(err.Error())
 	}
 }
@@ -59,7 +60,7 @@ func (a *App) openAboutOnboarding() {
 // openAboutLink records native browser failures in the existing About status state.
 func (a *App) openAboutLink(target string) {
 	if err := a.settingsWindow.settingsNativeWindow().OpenExternalURL(target); err != nil {
-		log.Printf("open About link: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "open About link failed: "+diagnostic.ErrorKind(err))
 		a.aboutSettings.SetError(err.Error())
 	}
 }

@@ -6,6 +6,8 @@ import {
   ChangeQueryParam,
   Context,
   CopyParams,
+  PasteOption,
+  PasteResult,
   MapString,
   PublicAPI,
   PushAttentionRequest,
@@ -19,13 +21,25 @@ import {
   GetThemeColorsResult,
   OSPermissionOption,
   OSPermissionResult,
+  AcquireKeepAliveOption,
+  AcquireKeepAliveResult,
+  ReleaseKeepAliveOption,
+  ReleaseKeepAliveResult,
   RegisterTriggerKeywordOption,
   RegisterTriggerKeywordResult,
+  GetTriggerKeywordsOption,
+  GetTriggerKeywordsResult,
+  GetPluginInfoOption,
+  GetPluginInfoResult,
   DragOutEvent,
   DragOutListenOption,
   DragOutListenResult,
   UnregisterTriggerKeywordOption,
   UnregisterTriggerKeywordResult,
+  RegisterResultActionOption,
+  RegisterResultActionResult,
+  UnregisterResultActionOption,
+  UnregisterResultActionResult,
   RegisterPluginToolOption,
   RegisterPluginToolResult,
   UnregisterPluginToolOption,
@@ -35,6 +49,14 @@ import {
   InvokePluginToolOption,
   InvokePluginToolResult,
   PluginToolHandler,
+  ListSettingsOption,
+  ListSettingsResult,
+  SetSettingsOption,
+  SetSettingsResult,
+  MatchStringsOption,
+  MatchStringsResult,
+  GetDataFolderOption,
+  GetDataFolderResult,
   SetSettingOption,
   SetSettingResult,
   ShowToastMsgOption,
@@ -44,7 +66,7 @@ import {
   RemoveResultOption,
   RemoveResultResult
 } from "@wox-launcher/wox-plugin"
-import { WebSocket } from "ws"
+import type { HostConnection } from "./ipc"
 import * as crypto from "crypto"
 import { currentConnection, waitingForResponse } from "./connection"
 import Deferred from "promise-deferred"
@@ -163,13 +185,16 @@ export class PluginAPI implements PublicAPI {
   dragOutCallbacks: Map<string, (ctx: Context, event: DragOutEvent) => Promise<void> | void>
   llmStreamCallbacks: Map<string, AI.ChatStreamFunc>
   mruRestoreCallbacks: Map<string, (ctx: Context, mruData: MRUData) => Promise<Result | null>>
+  registeredResultActions = new Map<string, Pick<RegisterResultActionOption, "Handler" | "OnSubmit">>()
+  private resultActionIds = new Map<string, string>()
+  private resultActionMutation = Promise.resolve()
   pluginToolCallbacks: Map<string, PluginToolHandler>
   pluginToolCallbackIds: Map<string, string>
   pluginToolCalls = new Set<Promise<unknown>>()
   pluginToolsStopping = false
 
   constructor(
-    _ws: WebSocket,
+    _ws: HostConnection,
     pluginId: string,
     pluginName: string,
     readonly resultActions = new ResultActions()
@@ -194,12 +219,12 @@ export class PluginAPI implements PublicAPI {
     const traceId = ctx.Get("traceId") || crypto.randomUUID()
 
     if (method !== "Log") {
-      logger.info(ctx, `<${this.pluginName}> start invoke method to Wox: ${method}, id: ${requestId}`)
+      logger.info(ctx, `start invoke method to Wox: ${method}, id: ${requestId}`)
     }
 
     const ws = currentConnection
-    if (ws === undefined || ws.readyState !== WebSocket.OPEN) {
-      throw new Error("host websocket is not connected")
+    if (ws === undefined || !ws.connected) {
+      throw new Error("host IPC is not connected")
     }
 
     const deferred = new Deferred<unknown>()
@@ -293,10 +318,7 @@ export class PluginAPI implements PublicAPI {
           action.Id = crypto.randomUUID()
         }
         if (typeof action.Action === "function") {
-          callbacks.set(
-            action.Id,
-            action.Action as (ctx: Context, actionContext: { ToolbarMsgId: string; ToolbarMsgActionId: string; ContextData: MapString }) => Promise<void> | void
-          )
+          callbacks.set(action.Id, action.Action as (ctx: Context, actionContext: { ToolbarMsgId: string; ToolbarMsgActionId: string; ContextData: MapString }) => Promise<void> | void)
         }
         return action
       })
@@ -328,6 +350,22 @@ export class PluginAPI implements PublicAPI {
 
   async SaveSetting(ctx: Context, key: string, value: string, isPlatformSpecific: boolean): Promise<void> {
     await this.invokeMethod(ctx, "SaveSetting", { key, value, isPlatformSpecific: isPlatformSpecific.toString() })
+  }
+
+  async ListSettings(ctx: Context, option: ListSettingsOption): Promise<ListSettingsResult> {
+    return (await this.invokeMethod(ctx, "ListSettings", { option: JSON.stringify(option) })) as ListSettingsResult
+  }
+
+  async SetSettings(ctx: Context, option: SetSettingsOption): Promise<SetSettingsResult> {
+    return (await this.invokeMethod(ctx, "SetSettings", { option: JSON.stringify(option) })) as SetSettingsResult
+  }
+
+  async MatchStrings(ctx: Context, option: MatchStringsOption): Promise<MatchStringsResult> {
+    return (await this.invokeMethod(ctx, "MatchStrings", { option: JSON.stringify(option) })) as MatchStringsResult
+  }
+
+  async GetDataFolder(ctx: Context, option: GetDataFolderOption): Promise<GetDataFolderResult> {
+    return (await this.invokeMethod(ctx, "GetDataFolder", { option: JSON.stringify(option) })) as GetDataFolderResult
   }
 
   async SetSetting(ctx: Context, option: SetSettingOption): Promise<SetSettingResult> {
@@ -383,12 +421,83 @@ export class PluginAPI implements PublicAPI {
     await this.invokeMethod(ctx, "RegisterQueryCommands", { commands: JSON.stringify(commands) })
   }
 
+  async GetTriggerKeywords(ctx: Context, option: GetTriggerKeywordsOption): Promise<GetTriggerKeywordsResult> {
+    return (await this.invokeMethod(ctx, "GetTriggerKeywords", { option: JSON.stringify(option) })) as GetTriggerKeywordsResult
+  }
+
+  async GetPluginInfo(ctx: Context, option: GetPluginInfoOption): Promise<GetPluginInfoResult> {
+    return (await this.invokeMethod(ctx, "GetPluginInfo", { option: JSON.stringify(option) })) as GetPluginInfoResult
+  }
+
+  async AcquireKeepAlive(ctx: Context, option: AcquireKeepAliveOption): Promise<AcquireKeepAliveResult> {
+    return (await this.invokeMethod(ctx, "AcquireKeepAlive", { option: JSON.stringify(option) })) as AcquireKeepAliveResult
+  }
+
+  async ReleaseKeepAlive(ctx: Context, option: ReleaseKeepAliveOption): Promise<ReleaseKeepAliveResult> {
+    return (await this.invokeMethod(ctx, "ReleaseKeepAlive", { option: JSON.stringify(option) })) as ReleaseKeepAliveResult
+  }
+
   async RegisterTriggerKeyword(ctx: Context, option: RegisterTriggerKeywordOption): Promise<RegisterTriggerKeywordResult> {
     return (await this.invokeMethod(ctx, "RegisterTriggerKeyword", { option: JSON.stringify(option) })) as RegisterTriggerKeywordResult
   }
 
   async UnregisterTriggerKeyword(ctx: Context, option: UnregisterTriggerKeywordOption): Promise<UnregisterTriggerKeywordResult> {
     return (await this.invokeMethod(ctx, "UnregisterTriggerKeyword", { option: JSON.stringify(option) })) as UnregisterTriggerKeywordResult
+  }
+
+  // Serialize registry changes so late acknowledgements cannot discard a newer callback.
+  private mutateResultActions<T>(change: () => Promise<T>): Promise<T> {
+    const pending = this.resultActionMutation.then(change)
+    this.resultActionMutation = pending.then(
+      () => {},
+      () => {}
+    )
+    return pending
+  }
+
+  RegisterResultAction(ctx: Context, option: RegisterResultActionOption): Promise<RegisterResultActionResult> {
+    return this.mutateResultActions(async () => {
+      const callback = option.Action.Type === "form" ? option.OnSubmit : option.Handler
+      if (typeof callback !== "function" || this.pluginToolsStopping) return { Success: false, ErrMsg: "Result action callback unavailable" }
+      const token = crypto.randomUUID()
+      const actionId = option.Action.Id
+      this.registeredResultActions.set(token, { Handler: option.Handler, OnSubmit: option.OnSubmit })
+      try {
+        const result = (await this.invokeMethod(ctx, "RegisterResultAction", {
+          option: JSON.stringify({ Action: option.Action, CallbackId: token })
+        })) as RegisterResultActionResult
+        if (result.Success && !this.pluginToolsStopping) {
+          this.removeResultAction(actionId)
+          this.resultActionIds.set(actionId, token)
+        } else {
+          this.registeredResultActions.delete(token)
+        }
+        return result
+      } catch (error) {
+        this.registeredResultActions.delete(token)
+        throw error
+      }
+    })
+  }
+
+  UnregisterResultAction(ctx: Context, option: UnregisterResultActionOption): Promise<UnregisterResultActionResult> {
+    return this.mutateResultActions(async () => {
+      const actionId = option.Id
+      const result = (await this.invokeMethod(ctx, "UnregisterResultAction", { option: JSON.stringify({ Id: actionId }) })) as UnregisterResultActionResult
+      if (result.Success) this.removeResultAction(actionId)
+      return result
+    })
+  }
+
+  private removeResultAction(id: string): void {
+    const token = this.resultActionIds.get(id)
+    if (token) this.registeredResultActions.delete(token)
+    this.resultActionIds.delete(id)
+  }
+
+  releaseResultActions(): void {
+    this.registeredResultActions.clear()
+    this.resultActionIds.clear()
   }
 
   async RegisterPluginTool(ctx: Context, option: RegisterPluginToolOption): Promise<RegisterPluginToolResult> {
@@ -499,6 +608,9 @@ export class PluginAPI implements PublicAPI {
     if (responseData.Tails !== undefined) {
       updatableResult.Tails = responseData.Tails
     }
+    if (responseData.Payloads !== undefined) {
+      updatableResult.Payloads = responseData.Payloads
+    }
     if (responseData.Preview !== undefined) {
       updatableResult.Preview = responseData.Preview
     }
@@ -520,10 +632,7 @@ export class PluginAPI implements PublicAPI {
     if (callbacks) {
       callbacks.cache(result, true, ctx, this, changingPreview)
     } else if (result.Actions?.length) {
-      logger.warn(
-        ctx,
-        `<${this.pluginName}> UpdateResult could not cache actions for result ${result.Id}: query scope is missing, ambiguous or released; preserve the original query Context (SessionId/QueryId)`
-      )
+      logger.warn(ctx, `UpdateResult could not cache actions: query scope is missing, ambiguous or released; preserve the original query Context (SessionId/QueryId)`)
     }
 
     const stagedPreview = callbacks?.previews.get(result.Id)
@@ -545,15 +654,15 @@ export class PluginAPI implements PublicAPI {
   }
 
   async UpdatePluginPreview(ctx: Context, option: { Preview: WoxPreview }): Promise<{ Success: boolean }> {
-    return (await this.invokeMethod(ctx, "UpdatePluginPreview", { option: JSON.stringify(option) })) as { Success: boolean } ?? { Success: false }
+    return ((await this.invokeMethod(ctx, "UpdatePluginPreview", { option: JSON.stringify(option) })) as { Success: boolean }) ?? { Success: false }
   }
 
   async UpdatePluginPreviewData(ctx: Context, option: UpdatePluginPreviewDataOption): Promise<UpdatePluginPreviewDataResult> {
-    return (await this.invokeMethod(ctx, "UpdatePluginPreviewData", { option: JSON.stringify(option) })) as UpdatePluginPreviewDataResult ?? { Success: false }
+    return ((await this.invokeMethod(ctx, "UpdatePluginPreviewData", { option: JSON.stringify(option) })) as UpdatePluginPreviewDataResult) ?? { Success: false }
   }
 
   async RemoveResult(ctx: Context, option: RemoveResultOption): Promise<RemoveResultResult> {
-    const response = await this.invokeMethod(ctx, "RemoveResult", { option: JSON.stringify(option) }) as RemoveResultResult | null
+    const response = (await this.invokeMethod(ctx, "RemoveResult", { option: JSON.stringify(option) })) as RemoveResultResult | null
     if (response?.Success) {
       const bucket = this.resultActions.forContext(ctx, option.ResultId)
       bucket?.previews.get(option.ResultId)?.binding?.release()
@@ -592,9 +701,13 @@ export class PluginAPI implements PublicAPI {
     })
   }
 
+  async Paste(ctx: Context, option: PasteOption): Promise<PasteResult> {
+    return (await this.invokeMethod(ctx, "Paste", { option: JSON.stringify(option) })) as PasteResult
+  }
+
   async Screenshot(ctx: Context, option: ScreenshotOption): Promise<ScreenshotResult> {
     // Keep screenshot options as one JSON payload so the host/core boundary can
-    // add fields later without changing the websocket method's parameter list.
+    // add fields later without changing the RPC method's parameter list.
     return (await this.invokeMethod(ctx, "Screenshot", {
       option: JSON.stringify(option)
     })) as ScreenshotResult

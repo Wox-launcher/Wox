@@ -4,10 +4,12 @@
 #import "floating_material_darwin.h"
 #import "native_darwin_platform.h"
 
+#import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurface.h>
+#import <QuartzCore/CAAnimation.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <QuartzCore/CATransaction.h>
@@ -35,15 +37,17 @@ extern void woxGoDarwinWebViewOpenInBrowser(uintptr_t context);
 extern void woxGoDarwinWebViewTooltip(uintptr_t context, int32_t visible, const char *text, float x, float y, float width, float height);
 extern void woxGoDarwinWebViewNavigationChanged(uintptr_t context, const char *url, int32_t can_go_back, int32_t can_go_forward);
 extern void woxGoDarwinCall(uintptr_t context);
+extern void woxGoDarwinBoundsChanged(uintptr_t context);
 extern void woxGoDarwinFrame(uintptr_t context, float width, float height, int32_t pixel_width, int32_t pixel_height, float scale);
 extern void woxGoDarwinFrameSync(uintptr_t context, float width, float height, int32_t pixel_width, int32_t pixel_height, float scale, int32_t transactional);
 extern void woxGoDarwinPresentationDiagnostic(uintptr_t context, uint64_t frame_id, uint8_t event, uint8_t renderer_kind, uint64_t sequence, uint64_t generation, uint64_t current_generation);
 extern void woxGoDarwinWindowDiagnostic(const char *detail);
+extern void woxGoDarwinBeforeFocus(uintptr_t context);
 extern void woxGoDarwinFocus(uintptr_t context, uint64_t epoch, int32_t active);
 extern int32_t woxGoDarwinKey(uintptr_t context, const char *key, uint8_t modifiers, int32_t down, int32_t repeat, int32_t composing);
 extern void woxGoDarwinWebViewEscapeDiagnostic(uintptr_t context, const char *detail);
 extern void woxGoDarwinTextInput(uintptr_t context, uint8_t kind, const char *text);
-extern void woxGoDarwinPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, uint8_t modifiers);
+extern void woxGoDarwinPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, double wheel_ticks, uint8_t phase, float magnification, uint8_t modifiers);
 extern void woxGoDarwinFileDrop(uintptr_t context, const char *paths);
 extern void woxGoDarwinFileDragEnded(uintptr_t context, int32_t status);
 extern int32_t woxGoDarwinAccessibilityAction(uintptr_t context, uint64_t node_id, const char *action, const char *value);
@@ -61,6 +65,11 @@ enum {
   WOX_POINTER_DOWN = 3,
   WOX_POINTER_UP = 4,
   WOX_POINTER_SCROLL = 5,
+  WOX_POINTER_MAGNIFY = 6,
+  WOX_SCROLL_UNSPECIFIED = 0,
+  WOX_SCROLL_BEGAN = 1,
+  WOX_SCROLL_DIRECT = 2,
+  WOX_SCROLL_MOMENTUM = 3,
   WOX_ACCESSIBILITY_STATE_ENABLED = 1 << 0,
   WOX_ACCESSIBILITY_STATE_FOCUSABLE = 1 << 1,
   WOX_ACCESSIBILITY_STATE_FOCUSED = 1 << 2,
@@ -136,11 +145,15 @@ struct WoxDarwinWindow {
   bool application_window;
   bool topmost;
   bool nonactivating;
+  bool focus_without_activation;
+  CGFloat title_bar_height;
+  uint8_t title_bar_controls;
   bool native_dialog_active;
   bool input_enabled;
   uint8_t pointer_cursor;
   NSCursor *web_view_cursor;
   bool pointer_over_web_view;
+  bool pointer_hover_active;
   NSEvent *dispatching_pointer_event;
   NSEvent *primary_mouse_down_event;
   bool closed;
@@ -280,10 +293,93 @@ static void unwind_darwin_drawing_state(WoxDarwinRenderer *renderer) {
 }
 
 static NSInteger wox_open_window_count = 0;
+// Short-lived UI tasks keep AppKit running across gaps between native windows.
+static BOOL wox_task_owned_loop;
+static BOOL wox_application_did_finish_launching;
 static NSInteger wox_unpinned_application_window_count = 0;
 static const CGFloat wox_window_corner_radius = 14.0;
 static CGFloat desktop_top(void);
 static void update_darwin_activation_policy(void);
+
+static uint64_t wox_darwin_main_turn_start_ns = 0;
+static uint64_t wox_darwin_last_show_ns = 0;
+static const char *wox_darwin_last_main_phase = "idle";
+static uint64_t wox_darwin_last_phase_ns = 0;
+
+static uint64_t wox_darwin_monotonic_ns(void) {
+  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
+static void wox_darwin_note_main_phase(const char *phase) {
+  if (![NSThread isMainThread]) {
+    return;
+  }
+  wox_darwin_last_main_phase = phase != NULL ? phase : "unknown";
+  wox_darwin_last_phase_ns = wox_darwin_monotonic_ns();
+}
+
+static void wox_darwin_log_main_stall(const char *kind, uint64_t cost_ms, uint64_t now_ns, NSString *extra) {
+  static bool logging = false;
+  if (logging) {
+    return;
+  }
+  logging = true;
+  uint64_t since_show_ms = wox_darwin_last_show_ns != 0 && now_ns >= wox_darwin_last_show_ns ? (now_ns - wox_darwin_last_show_ns) / 1000000ULL : 0;
+  uint64_t phase_age_ms = wox_darwin_last_phase_ns != 0 && now_ns >= wox_darwin_last_phase_ns ? (now_ns - wox_darwin_last_phase_ns) / 1000000ULL : 0;
+  NSMutableString *msg = [NSMutableString stringWithFormat:
+      @"stage=main_stall kind=%s costMs=%llu sinceShowMs=%llu lastPhase=%s phaseAgeMs=%llu appActive=%d keyWindow=%d",
+      kind != NULL ? kind : "unknown",
+      (unsigned long long)cost_ms,
+      (unsigned long long)since_show_ms,
+      wox_darwin_last_main_phase != NULL ? wox_darwin_last_main_phase : "unknown",
+      (unsigned long long)phase_age_ms,
+      NSApp.isActive ? 1 : 0,
+      NSApp.keyWindow != nil ? 1 : 0];
+  if (extra != nil && extra.length > 0) {
+    [msg appendFormat:@" %@", extra];
+  }
+  woxGoDarwinWindowDiagnostic(msg.UTF8String);
+  logging = false;
+}
+
+static void wox_darwin_main_runloop_observer(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info) {
+  (void)observer;
+  (void)info;
+  uint64_t now_ns = wox_darwin_monotonic_ns();
+  if (activity == kCFRunLoopAfterWaiting) {
+    wox_darwin_main_turn_start_ns = now_ns;
+    wox_darwin_last_main_phase = "after_waiting";
+    wox_darwin_last_phase_ns = now_ns;
+    return;
+  }
+  if (activity == kCFRunLoopBeforeTimers) {
+    if (wox_darwin_main_turn_start_ns != 0 && now_ns >= wox_darwin_main_turn_start_ns) {
+      uint64_t cost_ms = (now_ns - wox_darwin_main_turn_start_ns) / 1000000ULL;
+      bool near_show = wox_darwin_last_show_ns != 0 && now_ns >= wox_darwin_last_show_ns && (now_ns - wox_darwin_last_show_ns) < 5000000000ULL;
+      if (cost_ms >= 80 && (NSApp.isActive || near_show)) {
+        wox_darwin_log_main_stall("runloop_wakeup", cost_ms, now_ns, nil);
+      }
+    }
+    wox_darwin_main_turn_start_ns = now_ns;
+    return;
+  }
+  if (activity == kCFRunLoopBeforeWaiting) {
+    if (wox_darwin_main_turn_start_ns != 0 && now_ns >= wox_darwin_main_turn_start_ns) {
+      uint64_t cost_ms = (now_ns - wox_darwin_main_turn_start_ns) / 1000000ULL;
+      bool near_show = wox_darwin_last_show_ns != 0 && now_ns >= wox_darwin_last_show_ns && (now_ns - wox_darwin_last_show_ns) < 5000000000ULL;
+      if (cost_ms >= 80 && (NSApp.isActive || near_show)) {
+        wox_darwin_log_main_stall("runloop_sources", cost_ms, now_ns, nil);
+      }
+    }
+    wox_darwin_main_turn_start_ns = 0;
+  }
+}
+
+// is_current_darwin_application compares process identities rather than NSRunningApplication
+// instance pointers, which differ between currentApplication and frontmostApplication.
+static bool is_current_darwin_application(NSRunningApplication *app) {
+  return app != nil && app.processIdentifier == NSRunningApplication.currentApplication.processIdentifier;
+}
 
 // save_previous_active_app_if_needed keeps the app-level focus target used by the legacy Flutter launcher.
 static void save_previous_active_app_if_needed(WoxDarwinWindow *window) {
@@ -292,8 +388,7 @@ static void save_previous_active_app_if_needed(WoxDarwinWindow *window) {
   }
 
   NSRunningApplication *front_app = [[NSWorkspace sharedWorkspace] frontmostApplication];
-  NSRunningApplication *current_app = [NSRunningApplication currentApplication];
-  if (front_app == nil || front_app == current_app || front_app.isTerminated) {
+  if (front_app == nil || is_current_darwin_application(front_app) || front_app.isTerminated) {
     return;
   }
 
@@ -323,9 +418,9 @@ static void restore_previous_active_app(WoxDarwinWindow *window, BOOL was_wox_fr
     dispatch_async(dispatch_get_main_queue(), ^{
       // A new Wox window may become key in the same AppKit turn. Restoring
       // immediately would steal focus back and close that window on blur.
-      NSRunningApplication *current_app = [NSRunningApplication currentApplication];
-      if (NSApp.keyWindow == nil && previous_app != nil && previous_app != current_app && !previous_app.isTerminated) {
+      if (NSApp.keyWindow == nil && previous_app != nil && !is_current_darwin_application(previous_app) && !previous_app.isTerminated) {
         if (@available(macOS 14.0, *)) {
+          [NSApp yieldActivationToApplication:previous_app];
           [previous_app activateWithOptions:0];
         } else {
 #pragma clang diagnostic push
@@ -480,28 +575,28 @@ static void apply_window_chrome(WoxDarwinWindow *window) {
 }
 
 @interface WoxNativeWindow : NSWindow
-@property(nonatomic, assign) BOOL woxNonactivating;
-@property(nonatomic, assign) WoxDarwinWindow *woxOwner;
-@property(nonatomic, assign) CGFloat woxTitleBarHeight;
-@property(nonatomic, assign) uint8_t woxTitleBarControls;
 @end
 
 @implementation WoxNativeWindow
 - (BOOL)canBecomeKeyWindow {
-  return !self.woxNonactivating;
+  return YES;
 }
 
 - (BOOL)canBecomeMainWindow {
-  return !self.woxNonactivating;
+  return YES;
+}
+@end
+
+@interface WoxNonactivatingPanel : NSPanel
+@end
+
+@implementation WoxNonactivatingPanel
+- (BOOL)canBecomeKeyWindow {
+  return NO;
 }
 
-// Keep the native green button on the host's existing maximize/restore path.
-- (void)woxMaximize:(id)sender {
-  (void)sender;
-  WoxDarwinWindow *owner = self.woxOwner;
-  if (owner != NULL && !owner->closed) {
-    woxGoDarwinMaximizeRequested(owner->context);
-  }
+- (BOOL)canBecomeMainWindow {
+  return NO;
 }
 @end
 
@@ -509,8 +604,8 @@ static void apply_window_chrome(WoxDarwinWindow *window) {
 // title-bar hierarchy, hover tracking, accessibility, and OS-specific material.
 static void update_title_bar_controls(WoxDarwinWindow *window) {
   if (window == NULL || window->closed || window->window == nil || window->screenshot_window) return;
-  WoxNativeWindow *native = (WoxNativeWindow *)window->window;
-  uint8_t controls = native.woxTitleBarControls;
+  NSWindow *native = window->window;
+  uint8_t controls = window->title_bar_controls;
   NSWindowButton types[] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
   for (int index = 0; index < 3; index++) {
     NSButton *button = [native standardWindowButton:types[index]];
@@ -526,7 +621,7 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
     if (!visible || button.superview == nil) continue;
     if (index == 2) {
       button.enabled = (controls & WOX_TITLE_BAR_MAXIMIZE) != 0;
-      button.target = native;
+      button.target = window->delegate;
       button.action = @selector(woxMaximize:);
     }
   }
@@ -538,7 +633,7 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
     if (button.hidden || button.superview == nil) continue;
     NSView *content = native.contentView;
     // AppKit points are logical units; backingScaleFactor belongs only to rendering.
-    CGFloat center_y = content.isFlipped ? native.woxTitleBarHeight / 2.0 : NSHeight(content.bounds) - native.woxTitleBarHeight / 2.0;
+    CGFloat center_y = content.isFlipped ? window->title_bar_height / 2.0 : NSHeight(content.bounds) - window->title_bar_height / 2.0;
     int slot = index == 2 && (controls & WOX_TITLE_BAR_MINIMIZE) == 0 ? 1 : index;
     NSPoint center = [button.superview convertPoint:NSMakePoint(23.0 + 23.0 * slot, center_y) fromView:content];
     [button setFrameOrigin:NSMakePoint(center.x - NSWidth(button.frame) / 2.0, center.y - NSHeight(button.frame) / 2.0)];
@@ -547,8 +642,11 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
 
 @interface WoxApplicationDelegate : NSObject <NSApplicationDelegate> {
   uintptr_t _context;
+  int32_t _startup_status;
 }
 - (instancetype)initWithContext:(uintptr_t)context;
+- (BOOL)startRuntime;
+- (int32_t)startupStatus;
 @end
 
 @implementation WoxApplicationDelegate
@@ -558,6 +656,25 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
     _context = context;
   }
   return self;
+}
+
+- (BOOL)startRuntime {
+  _startup_status = woxGoDarwinStart(_context);
+  return _startup_status == 0 && (wox_open_window_count > 0 || wox_task_owned_loop);
+}
+
+- (int32_t)startupStatus {
+  return _startup_status;
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+  (void)notification;
+  wox_application_did_finish_launching = YES;
+  // AppKit delivers the initial openURLs event during launch. Go must see it
+  // before it can hand off to an existing instance or start a supervised child.
+  if (![self startRuntime]) {
+    wox_darwin_stop_run_loop();
+  }
 }
 
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
@@ -578,6 +695,16 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
       }
     }
   }
+}
+
+- (void)applicationWillBecomeActive:(NSNotification *)notification {
+  (void)notification;
+  wox_darwin_note_main_phase("app_will_become_active");
+}
+
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+  (void)notification;
+  wox_darwin_note_main_phase("app_did_become_active");
 }
 @end
 
@@ -714,6 +841,7 @@ void wox_darwin_log_window_state(const char *stage, const void *session, NSStrin
 @public
   WoxDarwinWindow *_owner;
   NSString *_marked_text;
+  BOOL _ime_escape_down;
   NSRange _marked_selection;
   NSTrackingArea *_tracking_area;
   NSArray *_accessibility_children;
@@ -1043,6 +1171,12 @@ static void draw_cached_cgimage(WoxDarwinRenderer *renderer, CGImageRef image, f
   CGContextRestoreGState(renderer->context);
 }
 
+CGFloat wox_darwin_conceal_window(NSWindow *window) {
+  CGFloat alpha = window.alphaValue;
+  window.alphaValue = 0.0;
+  return alpha;
+}
+
 // release_presented_surfaces drops WindowServer's mapping before the window leaves
 // the screen. orderOut or close while an IOSurface is still layer.contents pins
 // those display-sized buffers for the rest of the window's server lifetime, and
@@ -1068,13 +1202,14 @@ static void release_presented_surfaces(WoxDarwinWindow *window) {
 // display-sized backing allocation while idle. A later frame recreates the pool on demand.
 static void hide_window_and_release_surfaces(WoxDarwinWindow *window) {
   window->visible = false;
+  window->view->_ime_escape_down = NO;
   [window->primary_mouse_down_event release];
   window->primary_mouse_down_event = nil;
   atomic_fetch_add_explicit(&window->presentation_generation, 1, memory_order_relaxed);
-  // Flush the cleared contents before orderOut so both messages land in one
-  // compositor frame and the window does not flash empty.
+  CGFloat alpha = wox_darwin_conceal_window(window->window);
   release_presented_surfaces(window);
   [window->window orderOut:nil];
+  window->window.alphaValue = alpha;
 }
 
 // acquire_render_surface returns a retained backing store no longer owned by Core Animation.
@@ -1129,6 +1264,7 @@ static void report_presentation_diagnostic(WoxDarwinWindow *window, WoxDarwinRen
 
 // present_render_surface joins resize frames to the caller's transaction and owns ordinary frame transactions.
 static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *renderer, WoxDarwinSurface *surface, uint64_t frame_id, uint64_t sequence, uint64_t generation, bool transactional) {
+  wox_darwin_note_main_phase("present_surface");
   uint8_t rejected_event = 0;
   if (window->closed || !window->visible) {
     rejected_event = WOX_RENDER_DIAGNOSTIC_WINDOW_UNAVAILABLE;
@@ -1735,13 +1871,26 @@ static NSCursor *resolved_darwin_pointer_cursor(WoxDarwinWindow *window) {
              : darwin_host_pointer_cursor(window != NULL ? window->pointer_cursor : 0);
 }
 
+// darwin_window_is_topmost_at_pointer reports whether this window is the frontmost window under
+// the current global pointer. NSTrackingActiveAlways delivers mouseMoved to occluded windows, so
+// without this check a background window would overwrite the foreground window's cursor and hover.
+static BOOL darwin_window_is_topmost_at_pointer(WoxDarwinWindow *window) {
+  if (window == NULL || window->closed || window->window == nil || !window->window.isVisible) {
+    return NO;
+  }
+  NSInteger top_window_number = [NSWindow windowNumberAtPoint:[NSEvent mouseLocation] belowWindowWithWindowNumber:0];
+  return top_window_number == window->window.windowNumber;
+}
+
 // apply_darwin_pointer_cursor refreshes cursor rectangles before setting the immediate pointer image.
 static void apply_darwin_pointer_cursor(WoxDarwinWindow *window) {
   if (window == NULL || window->closed) {
     return;
   }
   [window->window invalidateCursorRectsForView:window->view];
-  [resolved_darwin_pointer_cursor(window) set];
+  if (darwin_window_is_topmost_at_pointer(window) || window->primary_mouse_down_event != nil) {
+    [resolved_darwin_pointer_cursor(window) set];
+  }
 }
 
 // web_view_cursor_script reports computed CSS cursors because WoxRenderView owns native hit testing above WKWebView.
@@ -1847,6 +1996,7 @@ static NSString *web_view_shortcut_script(void) {
   // Action Hotkey comes from window.__woxActionHotkey; r/o/[ /] stay preview navigation.
   return @"(()=>{if(window.__woxLauncherShortcutsInstalled__)return;window.__woxLauncherShortcutsInstalled__=true;"
           "const woxKey=e=>{if(e.key===' ')return'space';const k=e.key.length===1?e.key.toLowerCase():e.key.toLowerCase();"
+          "if(/^[0-9]$/.test(k)&&e.code==='Numpad'+k)return'numpad'+k;"
           "if(k==='arrowup')return'arrow-up';if(k==='arrowdown')return'arrow-down';if(k==='arrowleft')return'arrow-left';"
           "if(k==='arrowright')return'arrow-right';if(k==='pageup')return'page-up';if(k==='pagedown')return'page-down';"
           "if(k==='esc')return'escape';return k};"
@@ -1970,7 +2120,11 @@ static const char *portable_key(NSEvent *event) {
   if (characters.length == 0) {
     return "";
   }
-  switch ([characters characterAtIndex:0]) {
+  unichar character = [characters characterAtIndex:0];
+  if ((event.modifierFlags & NSEventModifierFlagNumericPad) != 0 && character >= '0' && character <= '9') {
+    return [[@"numpad" stringByAppendingString:characters] UTF8String];
+  }
+  switch (character) {
   case NSInsertFunctionKey:
   case NSHelpFunctionKey:
     return "insert";
@@ -2076,6 +2230,21 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   }
 }
 
+// NSGlassEffectView attaches an explicit 0.6s CATransition (with key nil) to its
+// contentView backing layer when effectiveAppearance changes. Wox renders complete
+// frames itself and switches themes immediately, so drop transitions on this layer.
+@interface WoxRenderBackingLayer : CALayer
+@end
+
+@implementation WoxRenderBackingLayer
+- (void)addAnimation:(CAAnimation *)animation forKey:(NSString *)key {
+  if ([animation isKindOfClass:[CATransition class]]) {
+    return;
+  }
+  [super addAnimation:animation forKey:key];
+}
+@end
+
 @implementation WoxRenderView
 - (NSView *)hitTest:(NSPoint)point {
   if (_owner != NULL && !_owner->closed && !_owner->forwarding_embedded_pointer && _owner->active_web_view != nil && !_owner->active_web_view.hidden && NSPointInRect(point, _owner->active_web_view.frame)) {
@@ -2114,7 +2283,7 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 }
 
 - (CALayer *)makeBackingLayer {
-  CALayer *layer = [CALayer layer];
+  CALayer *layer = [WoxRenderBackingLayer layer];
   layer.opaque = NO;
   layer.needsDisplayOnBoundsChange = NO;
   return layer;
@@ -2189,32 +2358,69 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   // Tracking callbacks can carry a synthesized event distinct from currentEvent.
   NSEvent *previous = owner->dispatching_pointer_event;
   owner->dispatching_pointer_event = event;
-  woxGoDarwinPointer(owner->context, kind, (float)position.x, (float)position.y, button, scroll_x, scroll_y, portable_modifiers(event.modifierFlags));
+  double wheel_ticks = 0;
+  uint8_t phase = WOX_SCROLL_UNSPECIFIED;
+  if (kind == WOX_POINTER_SCROLL) {
+    if (event.momentumPhase != NSEventPhaseNone) phase = WOX_SCROLL_MOMENTUM;
+    else if (event.phase & NSEventPhaseBegan) phase = WOX_SCROLL_BEGAN;
+    else if (event.phase != NSEventPhaseNone || event.hasPreciseScrollingDeltas) phase = WOX_SCROLL_DIRECT;
+    else {
+      double lines = fabs(event.scrollingDeltaX) > fabs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY;
+      // AppKit scales lines by mouse speed and system settings, even for a single notch.
+      if (lines != 0) wheel_ticks = copysign(1.0, lines);
+    }
+  }
+  // Magnification is a dimensionless delta and is only valid on magnify events.
+  float magnification = kind == WOX_POINTER_MAGNIFY ? (float)event.magnification : 0;
+  woxGoDarwinPointer(owner->context, kind, (float)position.x, (float)position.y, button, scroll_x, scroll_y, wheel_ticks, phase, magnification, portable_modifiers(event.modifierFlags));
   owner->dispatching_pointer_event = previous;
 }
 
 - (void)mouseEntered:(NSEvent *)event {
+  if (!darwin_window_is_topmost_at_pointer(_owner)) {
+    if (_owner != NULL && _owner->pointer_hover_active) {
+      _owner->pointer_hover_active = false;
+      [self emitPointer:event kind:WOX_POINTER_LEAVE button:0 scrollX:0.0f scrollY:0.0f];
+    }
+    return;
+  }
+  if (_owner != NULL) {
+    _owner->pointer_hover_active = true;
+  }
   [self emitPointer:event kind:WOX_POINTER_ENTER button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)mouseExited:(NSEvent *)event {
+  if (_owner != NULL) {
+    _owner->pointer_hover_active = false;
+  }
   [self emitPointer:event kind:WOX_POINTER_LEAVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)mouseMoved:(NSEvent *)event {
+  if (!darwin_window_is_topmost_at_pointer(_owner)) {
+    if (_owner != NULL && _owner->pointer_hover_active) {
+      _owner->pointer_hover_active = false;
+      [self emitPointer:event kind:WOX_POINTER_LEAVE button:0 scrollX:0.0f scrollY:0.0f];
+    }
+    return;
+  }
+  if (_owner != NULL) {
+    _owner->pointer_hover_active = true;
+  }
   [self emitPointer:event kind:WOX_POINTER_MOVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
-  [self mouseMoved:event];
+  [self emitPointer:event kind:WOX_POINTER_MOVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)rightMouseDragged:(NSEvent *)event {
-  [self mouseMoved:event];
+  [self emitPointer:event kind:WOX_POINTER_MOVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)otherMouseDragged:(NSEvent *)event {
-  [self mouseMoved:event];
+  [self emitPointer:event kind:WOX_POINTER_MOVE button:0 scrollX:0.0f scrollY:0.0f];
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -2256,18 +2462,39 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   [self emitPointer:event kind:WOX_POINTER_SCROLL button:0 scrollX:(float)(event.scrollingDeltaX * unit) scrollY:(float)(event.scrollingDeltaY * unit)];
 }
 
+- (void)magnifyWithEvent:(NSEvent *)event {
+  if (event.magnification != 0 && isfinite(event.magnification)) {
+    [self emitPointer:event kind:WOX_POINTER_MAGNIFY button:0 scrollX:0 scrollY:0];
+  }
+}
+
 - (void)keyDown:(NSEvent *)event {
   WoxDarwinWindow *owner = _owner;
   if (owner == NULL || owner->closed || owner->context == 0) {
     [super keyDown:event];
     return;
   }
-  int32_t handled = woxGoDarwinKey(owner->context, portable_key(event), portable_modifiers(event.modifierFlags), 1, event.isARepeat ? 1 : 0, _marked_text.length > 0 ? 1 : 0);
+  const char *key = portable_key(event);
+  if (strcmp(key, "escape") == 0 && owner->input_enabled && (self.hasMarkedText || (event.isARepeat && _ime_escape_down))) {
+    _ime_escape_down = YES;
+    if (self.hasMarkedText) {
+      [self interpretKeyEvents:@[ event ]];
+    }
+    return;
+  }
+  int32_t handled = woxGoDarwinKey(owner->context, key, portable_modifiers(event.modifierFlags), 1, event.isARepeat ? 1 : 0, self.hasMarkedText ? 1 : 0);
   if (handled != 0) {
     return;
   }
   if (owner->input_enabled) {
+    uint64_t interpret_start_ns = wox_darwin_monotonic_ns();
+    wox_darwin_note_main_phase("interpret_key_events");
     [self interpretKeyEvents:@[ event ]];
+    uint64_t interpret_end_ns = wox_darwin_monotonic_ns();
+    uint64_t interpret_ms = (interpret_end_ns - interpret_start_ns) / 1000000ULL;
+    if (interpret_ms >= 50) {
+      wox_darwin_log_main_stall("interpret_key_events", interpret_ms, interpret_end_ns, [NSString stringWithFormat:@"hasMarkedText=%d", self.hasMarkedText ? 1 : 0]);
+    }
   } else {
     [super keyDown:event];
   }
@@ -2276,7 +2503,12 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 - (void)keyUp:(NSEvent *)event {
   WoxDarwinWindow *owner = _owner;
   if (owner != NULL && !owner->closed && owner->context != 0) {
-    int32_t handled = woxGoDarwinKey(owner->context, portable_key(event), portable_modifiers(event.modifierFlags), 0, 0, _marked_text.length > 0 ? 1 : 0);
+    const char *key = portable_key(event);
+    if (strcmp(key, "escape") == 0 && _ime_escape_down) {
+      _ime_escape_down = NO;
+      return;
+    }
+    int32_t handled = woxGoDarwinKey(owner->context, key, portable_modifiers(event.modifierFlags), 0, 0, self.hasMarkedText ? 1 : 0);
     if (handled != 0) {
       return;
     }
@@ -2395,7 +2627,9 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 }
 
 - (void)doCommandBySelector:(SEL)selector {
-  (void)selector;
+  if (selector == @selector(cancelOperation:) && self.hasMarkedText) {
+    [self unmarkText];
+  }
 }
 
 - (void)updateBackingScale {
@@ -2466,6 +2700,18 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 @end
 
 @implementation WoxWindowDelegate
+// Keep the native green button on the host's existing maximize/restore path.
+- (void)woxMaximize:(id)sender {
+  (void)sender;
+  if (_owner != NULL && !_owner->closed) {
+    woxGoDarwinMaximizeRequested(_owner->context);
+  }
+}
+
+- (void)windowDidMove:(NSNotification *)notification {
+  if (_owner != NULL && !_owner->closed) woxGoDarwinBoundsChanged(_owner->context);
+}
+
 // Finish AppKit's title-bar layout before positioning captions in the same resize
 // transaction. Render callbacks can run before that layout and cause visible jumps.
 - (void)windowDidResize:(NSNotification *)notification {
@@ -2473,6 +2719,7 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   if (_owner == NULL || _owner->closed) return;
   [_owner->window.contentView.superview layoutSubtreeIfNeeded];
   update_title_bar_controls(_owner);
+  woxGoDarwinBoundsChanged(_owner->context);
 }
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
@@ -2488,6 +2735,7 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {
   (void)notification;
+  wox_darwin_note_main_phase("window_did_become_key");
   if (_owner != NULL && !_owner->closed && _owner->visible) {
     emit_focus(_owner, true);
   }
@@ -2497,6 +2745,7 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   (void)notification;
   if (_owner != NULL && !_owner->closed) {
     bind_darwin_display_link(_owner);
+    woxGoDarwinBoundsChanged(_owner->context);
   }
 }
 
@@ -2508,6 +2757,7 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   }
   // The key window may not receive modifier releases after focus moves elsewhere.
   owner->view->_modifier_flags = 0;
+  owner->view->_ime_escape_down = NO;
   if (owner->native_dialog_active || owner->result_drag_source != NULL) {
     return;
   }
@@ -2518,34 +2768,65 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 }
 @end
 
-int32_t wox_darwin_run(uintptr_t context) {
+static void stop_darwin_application(void) {
+  [NSApp stop:nil];
+  NSEvent *wake_event = [NSEvent otherEventWithType:NSApplicationDefined
+                                           location:NSZeroPoint
+                                      modifierFlags:0
+                                          timestamp:0
+                                       windowNumber:0
+                                            context:nil
+                                            subtype:0
+                                              data1:0
+                                              data2:0];
+  [NSApp postEvent:wake_event atStart:NO];
+}
+
+void wox_darwin_stop_run_loop(void) {
+  dispatch_async(dispatch_get_main_queue(), ^{ stop_darwin_application(); });
+}
+
+int32_t wox_darwin_run(uintptr_t context, int32_t task_owned) {
   if (![NSThread isMainThread]) {
     return -2;
   }
   @autoreleasepool {
+    // Suppress macOS's floating input-source cursor capsule (TUINSWindow / CursorUIViewService)
+    // for Wox so rapid typing after an automatic IME switch does not hit AppKit's 500ms
+    // deferral timeout while dismissing the indicator window.
+    [[NSUserDefaults standardUserDefaults] registerDefaults:@{@"TSMLanguageIndicatorEnabled": @NO}];
+    wox_task_owned_loop = task_owned != 0;
     NSApplication *application = [NSApplication sharedApplication];
     [application setActivationPolicy:NSApplicationActivationPolicyAccessory];
     WoxApplicationDelegate *application_delegate = [[WoxApplicationDelegate alloc] initWithContext:context];
     [application setDelegate:application_delegate];
-    [application finishLaunching];
-    if (woxGoDarwinStart(context) != 0) {
-      [application setDelegate:nil];
-      [application_delegate release];
-      return -1;
+    // AppKit only posts its launch notification once, even if a later task restarts the loop.
+    if (!wox_application_did_finish_launching || [application_delegate startRuntime]) {
+      CFRunLoopObserverRef main_observer = CFRunLoopObserverCreate(
+          kCFAllocatorDefault,
+          kCFRunLoopAfterWaiting | kCFRunLoopBeforeTimers | kCFRunLoopBeforeWaiting,
+          true,
+          0,
+          wox_darwin_main_runloop_observer,
+          NULL);
+      if (main_observer != NULL) {
+        CFRunLoopAddObserver(CFRunLoopGetMain(), main_observer, kCFRunLoopCommonModes);
+      }
+      [application run];
+      if (main_observer != NULL) {
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), main_observer, kCFRunLoopCommonModes);
+        CFRelease(main_observer);
+      }
     }
-    if (wox_open_window_count == 0) {
-      [application setDelegate:nil];
-      [application_delegate release];
-      return 0;
-    }
-    [application run];
+    wox_task_owned_loop = NO;
     [application setDelegate:nil];
+    int32_t startup_status = [application_delegate startupStatus];
     [application_delegate release];
+    return startup_status;
   }
-  return 0;
 }
 
-WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t resizable, int32_t transparent, float aspect_ratio, uintptr_t context) {
+WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t focus_without_activation, int32_t resizable, int32_t transparent, float aspect_ratio, uintptr_t context) {
   if (![NSThread isMainThread] || width <= 0.0f || height <= 0.0f || context == 0) {
     return NULL;
   }
@@ -2556,6 +2837,7 @@ WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float 
     bool is_screenshot_window = window_role == 2;
     bool is_nonactivating = nonactivating != 0;
     bool is_overlay_style = is_screenshot_window || is_nonactivating;
+    bool is_focus_panel = focus_without_activation != 0 && !is_application_window && !is_overlay_style;
     // Transparent borderless windows make AppKit derive shadows from the
     // asynchronously presented IOSurface, which produces rectangular flashes
     // and streaks. A hidden full-size title bar keeps nonactivating overlays
@@ -2570,7 +2852,15 @@ WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float 
     if (resizable != 0) {
       style_mask |= NSWindowStyleMaskResizable;
     }
-    Class window_class = is_screenshot_window ? [WoxOverlayPanel class] : [WoxNativeWindow class];
+    Class window_class = [WoxNativeWindow class];
+    if (is_screenshot_window) {
+      window_class = [WoxOverlayPanel class];
+    } else if (is_nonactivating || is_focus_panel) {
+      // Only a panel created with this style can receive a click without
+      // activating Wox and taking focus away from another app's file dialog.
+      window_class = is_nonactivating ? [WoxNonactivatingPanel class] : [NSPanel class];
+      style_mask |= NSWindowStyleMaskNonactivatingPanel;
+    }
     NSWindow *native_window = [[window_class alloc]
         initWithContentRect:frame
                   styleMask:style_mask
@@ -2579,8 +2869,10 @@ WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float 
     native_window.releasedWhenClosed = NO;
     if (is_screenshot_window) {
       ((WoxOverlayPanel *)native_window).woxNonactivating = is_nonactivating;
-    } else {
-      ((WoxNativeWindow *)native_window).woxNonactivating = is_nonactivating;
+    } else if (is_nonactivating || is_focus_panel) {
+      ((NSPanel *)native_window).hidesOnDeactivate = NO;
+      // AppKit infers a zoom animation for panels shown by the launcher hotkey.
+      native_window.animationBehavior = NSWindowAnimationBehaviorNone;
     }
     native_window.opaque = NO;
     native_window.backgroundColor = [NSColor clearColor];
@@ -2667,13 +2959,11 @@ WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float 
     window->web_view_signatures = [[NSMutableDictionary alloc] init];
     window->web_view_content_keys = [[NSMutableDictionary alloc] init];
     window->context = context;
-    if (!is_screenshot_window) {
-      ((WoxNativeWindow *)native_window).woxOwner = window;
-    }
     window->hide_on_blur = hide_on_blur != 0;
     window->screenshot_window = is_screenshot_window;
     window->transparent = transparent != 0;
     window->application_window = is_application_window;
+    window->focus_without_activation = is_focus_panel;
     if (is_screenshot_window || transparent) {
       // A visual-effect container would turn transparent pixels into a blur.
       native_window.contentView = view;
@@ -2705,24 +2995,39 @@ int32_t wox_darwin_window_set_title_bar_controls(WoxDarwinWindow *window, float 
       result = -1;
       return;
     }
-    WoxNativeWindow *native = (WoxNativeWindow *)window->window;
-    if (native.woxTitleBarControls == controls && native.woxTitleBarHeight == height) return;
+    NSWindow *native = window->window;
+    if (window->title_bar_controls == controls && window->title_bar_height == height) return;
     NSWindowStyleMask mask = native.styleMask;
     if ((controls & WOX_TITLE_BAR_CLOSE) != 0) mask |= NSWindowStyleMaskClosable;
     if ((controls & WOX_TITLE_BAR_MINIMIZE) != 0) mask |= NSWindowStyleMaskMiniaturizable;
     if (native.styleMask != mask) native.styleMask = mask;
-    native.woxTitleBarHeight = height;
-    native.woxTitleBarControls = controls;
+    window->title_bar_height = height;
+    window->title_bar_controls = controls;
     update_title_bar_controls(window);
   });
   return result;
 }
 
-// Nonactivating screenshot panels can own keyboard focus while another app remains active.
+// Nonactivating panels can own keyboard focus while another app remains frontmost.
 // Ordinary windows still need app activation to reject stale retained key-window state.
 int32_t wox_darwin_window_is_focused(WoxDarwinWindow *window) {
   return window != NULL && !window->closed && window->window.isVisible &&
-         !window->window.isMiniaturized && (NSApp.isActive || window->screenshot_window) && window->window.isKeyWindow;
+         !window->window.isMiniaturized && (NSApp.isActive || window->screenshot_window || window->focus_without_activation) && window->window.isKeyWindow;
+}
+
+static void focus_darwin_window(WoxDarwinWindow *window, bool activate_app) {
+  // A foreground password field can block app activation. A nonactivating
+  // panel can receive keyboard input through AppKit while Secure Input stays on.
+  if (activate_app && !(window->focus_without_activation && IsSecureEventInputEnabled())) {
+    [NSApp activateIgnoringOtherApps:YES];
+  }
+  if (activate_app && !window->closed && window->context != 0 && !IsSecureEventInputEnabled()) {
+    wox_darwin_note_main_phase("before_focus");
+    woxGoDarwinBeforeFocus(window->context);
+    wox_darwin_note_main_phase("after_before_focus");
+  }
+  [window->window makeKeyAndOrderFront:nil];
+  [window->window makeFirstResponder:window->view];
 }
 
 uint64_t wox_darwin_window_show(WoxDarwinWindow *window) {
@@ -2731,6 +3036,8 @@ uint64_t wox_darwin_window_show(WoxDarwinWindow *window) {
   }
   __block uint64_t epoch = 0;
   run_on_main_sync(^{
+    wox_darwin_last_show_ns = wox_darwin_monotonic_ns();
+    wox_darwin_note_main_phase("show_start");
     if (window->closed) {
       return;
     }
@@ -2738,6 +3045,8 @@ uint64_t wox_darwin_window_show(WoxDarwinWindow *window) {
       // Starting a new focus epoch is not a real focus loss.
       window->active = false;
     }
+    bool prepare_before_ordering = !window->visible && !window->application_window &&
+                                   !window->screenshot_window && !window->nonactivating;
     if (!window->nonactivating && !window->screenshot_window) {
       save_previous_active_app_if_needed(window);
     }
@@ -2749,14 +3058,16 @@ uint64_t wox_darwin_window_show(WoxDarwinWindow *window) {
     if (window->window.isMiniaturized) {
       [window->window deminiaturize:nil];
     }
+    if (prepare_before_ordering) {
+      // Commit the new IOSurface in the same transaction that orders the panel front.
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      [window->view renderFrameSynchronously:YES];
+    }
     if (window->nonactivating) {
       [window->window orderFrontRegardless];
     } else {
-      if (!window->screenshot_window) {
-        [NSApp activateIgnoringOtherApps:YES];
-      }
-      [window->window makeKeyAndOrderFront:nil];
-      [window->window makeFirstResponder:window->view];
+      focus_darwin_window(window, !window->screenshot_window);
     }
     // Ordering a fixed-size window front can restore AppKit's disabled zoom-button frame.
     // Reapply the shared centerline after that first native layout, even without a resize.
@@ -2769,10 +3080,14 @@ uint64_t wox_darwin_window_show(WoxDarwinWindow *window) {
       // is ready, avoiding a transparent gap between the native selector and portable editor.
       [window->view renderFrameSynchronously:YES];
       wox_darwin_log_window_state("editor_shown", window, nil);
-    } else if (!window->closed) {
+    } else if (!window->closed && !prepare_before_ordering) {
       // Rendering is explicit; AppKit does not reliably deliver updateLayer for the first frame.
       [window->view renderFrame];
     }
+    if (prepare_before_ordering) {
+      [CATransaction commit];
+    }
+    wox_darwin_note_main_phase("show_end");
   });
   return epoch;
 }
@@ -2787,7 +3102,9 @@ int32_t wox_darwin_window_hide(WoxDarwinWindow *window) {
       result = -1;
       return;
     }
-    BOOL was_wox_frontmost = [NSApp isActive] || [[NSWorkspace sharedWorkspace] frontmostApplication] == [NSRunningApplication currentApplication];
+    // AppKit may report a key panel as active even while another app is frontmost.
+    BOOL was_wox_frontmost = (!window->focus_without_activation && NSApp.isActive) ||
+                             is_current_darwin_application(NSWorkspace.sharedWorkspace.frontmostApplication);
     emit_focus(window, false);
     if (!window->closed) {
       stop_darwin_display_link(window);
@@ -2818,6 +3135,22 @@ int32_t wox_darwin_window_set_bounds(WoxDarwinWindow *window, float x, float y, 
     [CATransaction commit];
   });
   return result;
+}
+
+// WindowServer moves a child in the parent's drag transaction, even when the
+// AppKit tracking loop has not dispatched the next Go UI callback yet.
+int32_t wox_darwin_window_set_move_parent(WoxDarwinWindow *child, WoxDarwinWindow *parent) {
+  if (child == NULL || child->closed || (parent != NULL && parent->closed)) return -1;
+  NSWindow *target = parent != NULL ? parent->window : nil;
+  for (NSWindow *ancestor = target; ancestor != nil; ancestor = ancestor.parentWindow) {
+    if (ancestor == child->window) return -1;
+  }
+  NSWindow *previous = child->window.parentWindow;
+  if (previous != target) {
+    [previous removeChildWindow:child->window];
+    [target addChildWindow:child->window ordered:NSWindowAbove];
+  }
+  return 0;
 }
 
 int32_t wox_darwin_window_get_bounds(WoxDarwinWindow *window, float *x, float *y, float *width, float *height) {
@@ -3083,7 +3416,8 @@ static void apply_darwin_window_topmost(WoxDarwinWindow *window, bool topmost) {
   }
 
   if (topmost) {
-    window->window.level = NSModalPanelWindowLevel;
+    // A pinned document floats above ordinary apps while the query panel and HUDs retain priority.
+    window->window.level = window->application_window ? NSFloatingWindowLevel - 1 : NSModalPanelWindowLevel;
     window->window.collectionBehavior = darwin_pinned_collection_behavior();
   } else {
     window->window.level = NSNormalWindowLevel;
@@ -3209,9 +3543,7 @@ int32_t wox_darwin_window_pick_file(WoxDarwinWindow *window, int32_t directory, 
     }
 
     if (!window->closed && window->visible) {
-      [NSApp activateIgnoringOtherApps:YES];
-      [window->window makeKeyAndOrderFront:nil];
-      [window->window makeFirstResponder:window->view];
+      focus_darwin_window(window, true);
     }
   });
   return result;
@@ -3240,6 +3572,11 @@ int32_t wox_darwin_window_save_file(WoxDarwinWindow *window, const char *title, 
       panel.allowsOtherFileTypes = NO;
     }
     window->native_dialog_active = true;
+    // Screenshot panels take keyboard focus without activating their process. The
+    // standalone save panel needs that activation for Finder sidebar mouse events.
+    if (window->screenshot_window && !is_current_darwin_application(NSWorkspace.sharedWorkspace.frontmostApplication)) {
+      [NSApp activateIgnoringOtherApps:YES];
+    }
     NSInteger response = [panel runModal];
     window->native_dialog_active = false;
     if (response == NSModalResponseOK) {
@@ -3813,18 +4150,29 @@ int32_t wox_darwin_window_set_text_input_state(WoxDarwinWindow *window, int32_t 
   }
   __block int32_t result = 0;
   run_on_main_sync(^{
+    wox_darwin_note_main_phase("set_text_input_state");
     if (window->closed) {
       result = -1;
       return;
     }
-    window->input_enabled = enabled != 0;
-    window->input_cursor_rect = NSMakeRect(x, y, fmaxf(width, 1.0f), fmaxf(height, 1.0f));
+    bool next_enabled = enabled != 0;
+    NSRect next_rect = NSMakeRect(x, y, fmaxf(width, 1.0f), fmaxf(height, 1.0f));
+    bool enabled_changed = window->input_enabled != next_enabled;
+    bool rect_changed = !NSEqualRects(window->input_cursor_rect, next_rect);
+    window->input_enabled = next_enabled;
+    window->input_cursor_rect = next_rect;
+
+    BOOL has_marked_text = [window->view hasMarkedText];
     if (!window->input_enabled) {
-      [window->view unmarkText];
-    } else if (window->window.isKeyWindow) {
+      if (enabled_changed || has_marked_text) {
+        [window->view unmarkText];
+      }
+    } else if (window->window.isKeyWindow && window->window.firstResponder != window->view) {
       [window->window makeFirstResponder:window->view];
     }
-    [[window->view inputContext] invalidateCharacterCoordinates];
+    if (enabled_changed || (rect_changed && has_marked_text)) {
+      [[window->view inputContext] invalidateCharacterCoordinates];
+    }
   });
   return result;
 }
@@ -3842,7 +4190,7 @@ int32_t wox_darwin_window_set_pointer_cursor(WoxDarwinWindow *window, uint8_t cu
     if (window->pointer_cursor != cursor) {
       window->pointer_cursor = cursor;
       apply_darwin_pointer_cursor(window);
-    } else {
+    } else if (darwin_window_is_topmost_at_pointer(window) || window->primary_mouse_down_event != nil) {
       // Restore a cursor overridden by native mouse handling without rebuilding unchanged cursor rectangles.
       [resolved_darwin_pointer_cursor(window) set];
     }
@@ -4142,6 +4490,8 @@ int32_t wox_darwin_window_close(WoxDarwinWindow *window) {
     window->closed = true;
     window->visible = false;
     window->active = false;
+    // Focus callbacks and WebView teardown can change visible content before close.
+    wox_darwin_conceal_window(window->window);
     stop_darwin_display_link(window);
     window->context = 0;
     clear_previous_active_app(window);
@@ -4151,9 +4501,6 @@ int32_t wox_darwin_window_close(WoxDarwinWindow *window) {
 
     window->view->_owner = NULL;
     window->delegate->_owner = NULL;
-    if (!window->screenshot_window) {
-      ((WoxNativeWindow *)window->window).woxOwner = NULL;
-    }
     clear_active_web_view(window, true);
     [window->primary_mouse_down_event release];
     window->primary_mouse_down_event = nil;
@@ -4206,18 +4553,8 @@ int32_t wox_darwin_window_close(WoxDarwinWindow *window) {
       }
       update_darwin_activation_policy();
     }
-    if (wox_open_window_count == 0) {
-      [NSApp stop:nil];
-      NSEvent *wake_event = [NSEvent otherEventWithType:NSApplicationDefined
-                                               location:NSZeroPoint
-                                          modifierFlags:0
-                                              timestamp:0
-                                           windowNumber:0
-                                                context:nil
-                                                subtype:0
-                                                  data1:0
-                                                  data2:0];
-      [NSApp postEvent:wake_event atStart:NO];
+    if (wox_open_window_count == 0 && !wox_task_owned_loop) {
+      stop_darwin_application();
     }
     // ponytail: retain the small closed handle as a tombstone; add reference-counted destruction only if windows are created repeatedly.
   });
@@ -4429,10 +4766,12 @@ int32_t wox_darwin_call(uintptr_t context) {
     return -1;
   }
   if ([NSThread isMainThread]) {
+    wox_darwin_note_main_phase("main_call");
     woxGoDarwinCall(context);
     return 0;
   }
   dispatch_sync(dispatch_get_main_queue(), ^{
+    wox_darwin_note_main_phase("main_call");
     woxGoDarwinCall(context);
   });
   return 0;
@@ -4444,6 +4783,7 @@ int32_t wox_darwin_post(uintptr_t context) {
     return -1;
   }
   dispatch_async(dispatch_get_main_queue(), ^{
+    wox_darwin_note_main_phase("post_callback");
     woxGoDarwinCall(context);
   });
   return 0;
@@ -5178,6 +5518,26 @@ int32_t wox_darwin_test_edge_fade(uint8_t *pixels, int32_t size, float scale, fl
 
 int32_t wox_darwin_test_opacity(uint8_t *pixels, int32_t size, float scale, float opacity) {
   return test_darwin_composite(pixels, size, scale, 0, 0, opacity);
+}
+
+int32_t wox_darwin_test_render_layer_drops_transitions(void) {
+  @autoreleasepool {
+    WoxRenderBackingLayer *layer = [WoxRenderBackingLayer layer];
+    [layer addAnimation:[CATransition animation] forKey:nil];
+    if ([layer animationKeys].count != 0) {
+      return 1;
+    }
+    [layer addAnimation:[CATransition animation] forKey:kCATransition];
+    if ([layer animationKeys].count != 0) {
+      return 2;
+    }
+    [layer addAnimation:[CABasicAnimation animationWithKeyPath:@"opacity"] forKey:@"opacity"];
+    if ([layer animationForKey:@"opacity"] == nil) {
+      return 3;
+    }
+    [layer removeAllAnimations];
+    return 0;
+  }
 }
 
 void wox_darwin_dispatch_sync(dispatch_block_t block) {

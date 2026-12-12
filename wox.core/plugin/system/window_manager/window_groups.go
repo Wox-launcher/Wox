@@ -15,6 +15,7 @@ import (
 	"wox/setting"
 	"wox/util"
 	"wox/util/browser"
+	"wox/util/diagnostic"
 	"wox/util/overlay"
 	"wox/util/overlay/textoverlay"
 	"wox/util/shell"
@@ -80,14 +81,14 @@ type windowGroupLayoutSlot struct {
 }
 
 type windowGroupPlacement struct {
-	GroupName string
-	Identity  string
-	AppName   string
-	AppPath   string
-	Urls      []string
-	Window    window.ManagedWindow
-	Rect      window.WindowRect
-	Maximize  bool
+	GroupId  string
+	Identity string
+	AppName  string
+	AppPath  string
+	Urls     []string
+	Window   window.ManagedWindow
+	Rect     window.WindowRect
+	Maximize bool
 }
 
 type windowGroupApplySummary struct {
@@ -248,7 +249,7 @@ func (p *WindowManagerPlugin) loadWindowGroups(ctx context.Context) []windowMana
 
 	var groups []windowManagerWindowGroup
 	if err := json.Unmarshal([]byte(raw), &groups); err != nil {
-		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal window groups: %s", err.Error()))
+		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal window groups: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 
@@ -280,14 +281,20 @@ func (p *WindowManagerPlugin) windowGroupResult(ctx context.Context, group windo
 		Icon:        icons.Get(icons.WindowGroup),
 		Score:       score,
 		IdentityKey: "window-group:" + group.Id,
+		Restore: &plugin.QueryResultRestore{
+			Data: map[string]string{
+				windowManagerRestoreTypeKey:    windowManagerRestoreTypeGroup,
+				windowManagerRestoreGroupIDKey: group.Id,
+			},
+		},
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:      "i18n:plugin_window_manager_group_action_apply",
 				Icon:      icons.Get(icons.ActionExecute),
 				IsDefault: true,
 				ContextData: map[string]string{
-					windowManagerMRUTypeKey:    windowManagerMRUTypeGroup,
-					windowManagerMRUGroupIDKey: group.Id,
+					windowManagerRestoreTypeKey:    windowManagerRestoreTypeGroup,
+					windowManagerRestoreGroupIDKey: group.Id,
 				},
 				Action: func(actionCtx context.Context, actionContext plugin.ActionContext) {
 					p.applyWindowGroup(actionCtx, capturedGroup)
@@ -299,7 +306,7 @@ func (p *WindowManagerPlugin) windowGroupResult(ctx context.Context, group windo
 
 // applyWindowGroup launches missing apps when possible, then moves matching windows into configured slots.
 func (p *WindowManagerPlugin) applyWindowGroup(ctx context.Context, group windowManagerWindowGroup) {
-	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager apply group: id=%s name=%q screens=%d", group.Id, group.Name, len(group.Screens)))
+	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager apply group: id=%s screens=%d", group.Id, len(group.Screens)))
 
 	summary, err := p.arrangeWindowGroup(ctx, group)
 	if err != nil {
@@ -322,7 +329,7 @@ func (p *WindowManagerPlugin) arrangeWindowGroup(ctx context.Context, group wind
 	if err != nil {
 		return summary, err
 	}
-	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager group placements built: group=%s placements=%d displays=%d", group.Id, len(placements), len(displays)))
+	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager group placements built: placements=%d displays=%d", len(placements), len(displays)))
 	if len(placements) == 0 {
 		return summary, nil
 	}
@@ -335,7 +342,7 @@ func (p *WindowManagerPlugin) arrangeWindowGroup(ctx context.Context, group wind
 	if err != nil {
 		return summary, err
 	}
-	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager listed group windows: group=%s windows=%d placements=%d costMs=%d", group.Id, len(windows), len(placements), time.Since(listStart).Milliseconds()))
+	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager listed group windows: windows=%d placements=%d costMs=%d", len(windows), len(placements), time.Since(listStart).Milliseconds()))
 
 	windowsByIdentity := indexManagedWindowsByIdentity(windows)
 	missingBeforeLaunch := missingPlacementIdentities(placements, windowsByIdentity)
@@ -367,9 +374,9 @@ func (p *WindowManagerPlugin) arrangeWindowGroup(ctx context.Context, group wind
 			isRunningWithoutWindow := window.IsProcessIdentityRunning(placement.Identity)
 			if isRunningWithoutWindow {
 				messageKey = "plugin_window_manager_group_showing_app"
-				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager group app already running without manageable window, requesting activation: group=%s app=%s identity=%s path=%s", group.Id, placement.AppName, placement.Identity, placement.AppPath))
+				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager group app already running without manageable window, requesting activation: pathKind=%s", diagnostic.PathKind(placement.AppPath)))
 			} else {
-				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager launching missing group app: group=%s app=%s identity=%s path=%s browser=%s urls=%d", group.Id, placement.AppName, placement.Identity, placement.AppPath, browserID, len(urlsToOpen)))
+				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager launching missing group app: pathKind=%s browser=%s urls=%d", diagnostic.PathKind(placement.AppPath), browserID, len(urlsToOpen)))
 			}
 
 			launchStart := time.Now()
@@ -387,7 +394,7 @@ func (p *WindowManagerPlugin) arrangeWindowGroup(ctx context.Context, group wind
 				if err := shell.Open(placement.AppPath); err != nil {
 					p.closeWindowGroupLaunchPlaceholder(ctx, group, launchPlaceholders, placement.Identity)
 					summary.LaunchFailures = appendUniqueString(summary.LaunchFailures, placement.AppName)
-					p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to launch browser for group: group=%s app=%s identity=%s path=%s err=%s", group.Id, placement.AppName, placement.Identity, placement.AppPath, err.Error()))
+					p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to launch browser for group: pathKind=%s err=%s", diagnostic.PathKind(placement.AppPath), diagnostic.ErrorKind(err)))
 					continue
 				}
 				launched = true
@@ -395,7 +402,7 @@ func (p *WindowManagerPlugin) arrangeWindowGroup(ctx context.Context, group wind
 				if err := shell.Open(placement.AppPath); err != nil {
 					p.closeWindowGroupLaunchPlaceholder(ctx, group, launchPlaceholders, placement.Identity)
 					summary.LaunchFailures = appendUniqueString(summary.LaunchFailures, placement.AppName)
-					p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to launch app for group: group=%s app=%s identity=%s path=%s err=%s", group.Id, placement.AppName, placement.Identity, placement.AppPath, err.Error()))
+					p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to launch app for group: pathKind=%s err=%s", diagnostic.PathKind(placement.AppPath), diagnostic.ErrorKind(err)))
 					continue
 				}
 				launched = true
@@ -405,7 +412,7 @@ func (p *WindowManagerPlugin) arrangeWindowGroup(ctx context.Context, group wind
 				if placeholderName != "" {
 					launchPlaceholders[placement.Identity] = placeholderName
 				}
-				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager requested group app open: group=%s app=%s identity=%s alreadyRunning=%t costMs=%d", group.Id, placement.AppName, placement.Identity, isRunningWithoutWindow, time.Since(launchStart).Milliseconds()))
+				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager requested group app open: alreadyRunning=%t costMs=%d", isRunningWithoutWindow, time.Since(launchStart).Milliseconds()))
 				if !isRunningWithoutWindow {
 					summary.Launched++
 				}
@@ -474,7 +481,7 @@ func (p *WindowManagerPlugin) showWindowGroupLaunchPlaceholder(ctx context.Conte
 		Loading:       true,
 		CenterContent: true,
 	})
-	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager showed launch placeholder: group=%s app=%s identity=%s overlay=%s rect=%+v", group.Id, placement.AppName, placement.Identity, name, placement.Rect))
+	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager showed launch placeholder: rect=%+v", placement.Rect))
 	return name
 }
 
@@ -486,7 +493,7 @@ func (p *WindowManagerPlugin) closeWindowGroupLaunchPlaceholder(ctx context.Cont
 
 	overlay.Close(name)
 	delete(launchPlaceholders, identity)
-	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager closed launch placeholder: group=%s identity=%s overlay=%s", group.Id, identity, name))
+	p.api.Log(ctx, plugin.LogLevelInfo, "window manager closed launch placeholder:")
 }
 
 func (p *WindowManagerPlugin) closeWindowGroupLaunchPlaceholders(ctx context.Context, group windowManagerWindowGroup, launchPlaceholders map[string]string) {
@@ -538,7 +545,7 @@ func (p *WindowManagerPlugin) waitAndApplyLaunchedWindowGroupPlacements(ctx cont
 			nextGlobalFallback = time.Now().Add(windowGroupGlobalFallbackInterval)
 			candidateSummary, candidateCount := windowGroupCandidatePidSummary(placements, pending, windowsByIdentity)
 			if globalFallbackCount == 1 || candidateCount > 0 {
-				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager global fallback scan: group=%s fallback=%d windows=%d pending=%d candidateWindows=%d candidates=%s targetedDiagnostics=%s costMs=%d", group.Id, globalFallbackCount, len(windows), len(pending), candidateCount, candidateSummary, windowGroupTargetedDiagnosticSummary(placements, pending, lastTargetedDiagnostics), time.Since(fallbackStart).Milliseconds()))
+				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager global fallback scan: fallback=%d windows=%d pending=%d candidateWindows=%d candidates=%s targetedDiagnostics=%s costMs=%d", globalFallbackCount, len(windows), len(pending), candidateCount, candidateSummary, windowGroupTargetedDiagnosticSummary(placements, pending, lastTargetedDiagnostics), time.Since(fallbackStart).Milliseconds()))
 			}
 		} else if targetedPolling {
 			for _, placement := range placements {
@@ -602,7 +609,7 @@ func (p *WindowManagerPlugin) waitAndApplyLaunchedWindowGroupPlacements(ctx cont
 		}
 	}
 
-	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager waited for launched group windows: group=%s launched=%d windows=%d missing=%d polls=%d targeted=%t globalFallbacks=%d targetedDiagnostics=%s costMs=%d", group.Id, len(placements), len(lastWindows), missingCount, pollCount, targetedPolling, globalFallbackCount, finalTargetedDiagnostics, time.Since(waitStart).Milliseconds()))
+	p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager waited for launched group windows: launched=%d windows=%d missing=%d polls=%d targeted=%t globalFallbacks=%d targetedDiagnostics=%s costMs=%d", len(placements), len(lastWindows), missingCount, pollCount, targetedPolling, globalFallbackCount, finalTargetedDiagnostics, time.Since(waitStart).Milliseconds()))
 	return nil
 }
 
@@ -610,7 +617,7 @@ func (p *WindowManagerPlugin) waitAndApplyLaunchedWindowGroupPlacements(ctx cont
 func windowGroupCandidatePidSummary(placements []windowGroupPlacement, pending map[string]windowGroupPlacement, windowsByIdentity map[string][]window.ManagedWindow) (string, int) {
 	details := make([]string, 0, len(pending))
 	candidateCount := 0
-	for _, placement := range placements {
+	for index, placement := range placements {
 		if _, ok := pending[placement.Identity]; !ok {
 			continue
 		}
@@ -620,7 +627,7 @@ func windowGroupCandidatePidSummary(placements []windowGroupPlacement, pending m
 			pids = append(pids, fmt.Sprintf("%d", candidate.Pid))
 			candidateCount++
 		}
-		details = append(details, fmt.Sprintf("%s=[%s]", placement.Identity, strings.Join(pids, ",")))
+		details = append(details, fmt.Sprintf("app%d=[%s]", index+1, strings.Join(pids, ",")))
 	}
 	return strings.Join(details, ";"), candidateCount
 }
@@ -628,11 +635,11 @@ func windowGroupCandidatePidSummary(placements []windowGroupPlacement, pending m
 // windowGroupTargetedDiagnosticSummary keeps the latest native AX result for each pending app.
 func windowGroupTargetedDiagnosticSummary(placements []windowGroupPlacement, pending map[string]windowGroupPlacement, diagnosticsByIdentity map[string]string) string {
 	details := make([]string, 0, len(pending))
-	for _, placement := range placements {
+	for index, placement := range placements {
 		if _, ok := pending[placement.Identity]; !ok {
 			continue
 		}
-		details = append(details, fmt.Sprintf("%s={%s}", placement.Identity, diagnosticsByIdentity[placement.Identity]))
+		details = append(details, fmt.Sprintf("app%d={%s}", index+1, diagnosticsByIdentity[placement.Identity]))
 	}
 	return strings.Join(details, ";")
 }
@@ -643,10 +650,10 @@ func (p *WindowManagerPlugin) applyWindowGroupPlacement(ctx context.Context, gro
 	if len(candidates) == 0 {
 		if window.IsProcessIdentityRunning(placement.Identity) {
 			summary.Unmanageable = appendUniqueString(summary.Unmanageable, placement.AppName)
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group app has no manageable window: group=%s app=%s identity=%s", group.Id, placement.AppName, placement.Identity))
+			p.api.Log(ctx, plugin.LogLevelWarning, "window manager group app has no manageable window:")
 		} else {
 			summary.MissingApps = appendUniqueString(summary.MissingApps, placement.AppName)
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group app missing from managed windows: group=%s app=%s identity=%s", group.Id, placement.AppName, placement.Identity))
+			p.api.Log(ctx, plugin.LogLevelWarning, "window manager group app missing from managed windows:")
 		}
 		return
 	}
@@ -666,9 +673,9 @@ func (p *WindowManagerPlugin) applyWindowGroupPlacement(ctx context.Context, gro
 	candidates = append(candidates[:largestIndex], candidates[largestIndex+1:]...)
 	windowsByIdentity[placement.Identity] = candidates
 	if !placement.Window.IsMinimized && !placement.Maximize && windowRectApproximatelyEqual(placement.Window.Bounds, placement.Rect) {
-		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager skipped unchanged group rect: group=%s app=%s identity=%s rect=%+v", group.Id, placement.AppName, placement.Identity, placement.Rect))
+		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager skipped unchanged group rect: rect=%+v", placement.Rect))
 		if !window.ActivateWindow(placement.Window) {
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to activate unchanged group window: group=%s app=%s identity=%s targetWindowId=%s targetPid=%d actualForegroundWindowId=%s", group.Id, placement.AppName, placement.Identity, placement.Window.Id, placement.Window.Pid, window.GetActiveWindowId()))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to activate unchanged group window: targetWindowId=%s targetPid=%d actualForegroundWindowId=%s", placement.Window.Id, placement.Window.Pid, window.GetActiveWindowId()))
 		}
 		summary.Moved++
 		return
@@ -681,35 +688,35 @@ func (p *WindowManagerPlugin) applyWindowGroupPlacement(ctx context.Context, gro
 		} else {
 			summary.FailedApps = appendUniqueString(summary.FailedApps, placement.AppName)
 		}
-		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to move group window: group=%s app=%s identity=%s windowId=%s err=%s", group.Id, placement.AppName, placement.Identity, placement.Window.Id, err.Error()))
+		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to move group window: windowId=%s err=%s", placement.Window.Id, diagnostic.ErrorKind(err)))
 		return
 	}
 	updatedWindow, err := window.GetManagedWindow(movedWindow.Id, movedWindow.Pid, movedWindow.Title)
 	if err != nil {
-		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to verify moved group window: group=%s app=%s identity=%s windowId=%s pid=%d err=%s", group.Id, placement.AppName, placement.Identity, movedWindow.Id, movedWindow.Pid, err.Error()))
+		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to verify moved group window: windowId=%s pid=%d err=%s", movedWindow.Id, movedWindow.Pid, diagnostic.ErrorKind(err)))
 	} else {
-		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager applied group rect: group=%s app=%s identity=%s before=%+v target=%+v after=%+v", group.Id, placement.AppName, placement.Identity, placement.Window.Bounds, placement.Rect, updatedWindow.Bounds))
+		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager applied group rect: before=%+v target=%+v after=%+v", placement.Window.Bounds, placement.Rect, updatedWindow.Bounds))
 		if !windowRectApproximatelyEqual(updatedWindow.Bounds, placement.Rect) {
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group target mismatch after move: group=%s app=%s identity=%s target=%+v after=%+v", group.Id, placement.AppName, placement.Identity, placement.Rect, updatedWindow.Bounds))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group target mismatch after move: target=%+v after=%+v", placement.Rect, updatedWindow.Bounds))
 			// Windows can scale the first cross-DPI move before the window updates its target monitor DPI.
 			retryPlacement := placement
 			retryPlacement.Window = updatedWindow
 			retriedWindow, retryErr := p.moveResizeWindowGroupPlacement(ctx, group, retryPlacement)
 			if retryErr != nil {
-				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to retry group window move: group=%s app=%s identity=%s windowId=%s err=%s", group.Id, placement.AppName, placement.Identity, placement.Window.Id, retryErr.Error()))
+				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to retry group window move: windowId=%s err=%s", placement.Window.Id, diagnostic.ErrorKind(retryErr)))
 			} else if verifiedWindow, retryVerifyErr := window.GetManagedWindow(retriedWindow.Id, retriedWindow.Pid, retriedWindow.Title); retryVerifyErr != nil {
-				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to verify retried group window move: group=%s app=%s identity=%s windowId=%s pid=%d err=%s", group.Id, placement.AppName, placement.Identity, placement.Window.Id, placement.Window.Pid, retryVerifyErr.Error()))
+				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to verify retried group window move: windowId=%s pid=%d err=%s", placement.Window.Id, placement.Window.Pid, diagnostic.ErrorKind(retryVerifyErr)))
 			} else {
-				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager retried group rect: group=%s app=%s identity=%s target=%+v after=%+v", group.Id, placement.AppName, placement.Identity, placement.Rect, verifiedWindow.Bounds))
+				p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager retried group rect: target=%+v after=%+v", placement.Rect, verifiedWindow.Bounds))
 				if !windowRectApproximatelyEqual(verifiedWindow.Bounds, placement.Rect) {
-					p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group target mismatch after retry: group=%s app=%s identity=%s target=%+v after=%+v", group.Id, placement.AppName, placement.Identity, placement.Rect, verifiedWindow.Bounds))
+					p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group target mismatch after retry: target=%+v after=%+v", placement.Rect, verifiedWindow.Bounds))
 				}
 			}
 		}
 	}
 	// macOS MoveResizeWindow already activates the owning application before applying the AX frame.
 	if !util.IsMacOS() && !window.ActivateWindow(movedWindow) {
-		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to activate group window: group=%s app=%s identity=%s targetWindowId=%s targetPid=%d actualForegroundWindowId=%s", group.Id, placement.AppName, placement.Identity, movedWindow.Id, movedWindow.Pid, window.GetActiveWindowId()))
+		p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager failed to activate group window: targetWindowId=%s targetPid=%d actualForegroundWindowId=%s", movedWindow.Id, movedWindow.Pid, window.GetActiveWindowId()))
 	}
 	summary.Moved++
 }
@@ -725,10 +732,10 @@ func (p *WindowManagerPlugin) moveResizeWindowGroupPlacement(ctx context.Context
 		fallbackWindow := placement.Window
 		fallbackWindow.Id = ""
 		if fallbackErr := window.MoveResizeWindow(fallbackWindow, placement.Rect); fallbackErr == nil {
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager moved group window with pid fallback: group=%s app=%s identity=%s pid=%d originalWindowId=%s originalErr=%s", group.Id, placement.AppName, placement.Identity, placement.Window.Pid, placement.Window.Id, err.Error()))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager moved group window with pid fallback: pid=%d originalWindowId=%s originalErr=%s", placement.Window.Pid, placement.Window.Id, diagnostic.ErrorKind(err)))
 			movedWindow = fallbackWindow
 		} else {
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager pid fallback failed for group window: group=%s app=%s identity=%s pid=%d originalWindowId=%s originalErr=%s fallbackErr=%s", group.Id, placement.AppName, placement.Identity, placement.Window.Pid, placement.Window.Id, err.Error(), fallbackErr.Error()))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager pid fallback failed for group window: pid=%d originalWindowId=%s originalErr=%s fallbackErr=%s", placement.Window.Pid, placement.Window.Id, diagnostic.ErrorKind(err), diagnostic.ErrorKind(fallbackErr)))
 			return placement.Window, err
 		}
 	}
@@ -750,7 +757,7 @@ func (p *WindowManagerPlugin) buildWindowGroupPlacements(ctx context.Context, gr
 	for screenIndex, screen := range group.Screens {
 		display, ok := resolvedDisplays[screenIndex]
 		if !ok {
-			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group screen skipped, display not found: group=%s displayId=%s displayIndex=%d", group.Id, screen.DisplayId, screen.DisplayIndex))
+			p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group screen skipped, display not found: displayId=%s displayIndex=%d", screen.DisplayId, screen.DisplayIndex))
 			continue
 		}
 
@@ -767,25 +774,25 @@ func (p *WindowManagerPlugin) buildWindowGroupPlacements(ctx context.Context, gr
 				continue
 			}
 			if seenIdentities[identity] {
-				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group duplicate app skipped: group=%s identity=%s", group.Id, identity))
+				p.api.Log(ctx, plugin.LogLevelWarning, "window manager group duplicate app skipped:")
 				continue
 			}
 
 			rect, ok := windowGroupSlotRect(layoutId, assignment.Slot, display.WorkArea)
 			if !ok {
-				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group slot skipped, layout not found: group=%s layout=%s slot=%s", group.Id, layoutId, assignment.Slot))
+				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager group slot skipped, layout not found: layout=%s slot=%s", layoutId, assignment.Slot))
 				continue
 			}
 
 			seenIdentities[identity] = true
 			placements = append(placements, windowGroupPlacement{
-				GroupName: group.Name,
-				Identity:  identity,
-				AppName:   windowGroupAppName(assignment.App),
-				AppPath:   strings.TrimSpace(assignment.App.Path),
-				Urls:      assignment.Urls,
-				Rect:      rect,
-				Maximize:  maximize,
+				GroupId:  group.Id,
+				Identity: identity,
+				AppName:  windowGroupAppName(assignment.App),
+				AppPath:  strings.TrimSpace(assignment.App.Path),
+				Urls:     assignment.Urls,
+				Rect:     rect,
+				Maximize: maximize,
 			})
 		}
 	}
@@ -1033,33 +1040,33 @@ func (p *WindowManagerPlugin) openBrowserUrlsWithDedup(ctx context.Context, brow
 			if tab, found := existingByKey[key]; found {
 				if !firstActivated {
 					if err := provider.HighlightTab(tab.TabId, tab.WindowId, tab.TabIndex); err != nil {
-						p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager highlight tab failed, falling back to open: group=%s app=%s url=%s err=%s", placement.GroupName, placement.AppName, urlToOpen, err.Error()))
+						p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager highlight tab failed, falling back to open: err=%T", err))
 						_ = browser.OpenURL(urlToOpen, browserID)
 						opened++
 					} else {
-						p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager activated existing tab: group=%s app=%s url=%s tabId=%d", placement.GroupName, placement.AppName, urlToOpen, tab.TabId))
+						p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager activated existing tab: tabId=%d", tab.TabId))
 						activated++
 						firstActivated = true
 					}
 				} else {
-					p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager skipping already-open url (first tab already activated): group=%s app=%s url=%s", placement.GroupName, placement.AppName, urlToOpen))
+					p.api.Log(ctx, plugin.LogLevelInfo, "window manager skipping already-open url (first tab already activated):")
 				}
 				continue
 			}
 			if err := provider.OpenUrlViaExtension(urlToOpen); err != nil {
-				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager extension open url failed, falling back: group=%s app=%s url=%s err=%s", placement.GroupName, placement.AppName, urlToOpen, err.Error()))
+				p.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("window manager extension open url failed, falling back: err=%T", err))
 				_ = browser.OpenURL(urlToOpen, browserID)
 			}
 			opened++
 		}
-		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager urls processed via extension: group=%s app=%s opened=%d activated=%d skipped=%d", placement.GroupName, placement.AppName, opened, activated, len(urlsToOpen)-opened-activated))
+		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager urls processed via extension: opened=%d activated=%d skipped=%d", opened, activated, len(urlsToOpen)-opened-activated))
 	} else {
 		providerConnected := provider != nil
-		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager dedup skipped (provider=%t connected=%t): group=%s app=%s urls=%d", providerConnected, providerConnected && provider.IsExtensionConnected(), placement.GroupName, placement.AppName, len(urlsToOpen)))
+		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager dedup skipped (provider=%t connected=%t): urls=%d", providerConnected, providerConnected && provider.IsExtensionConnected(), len(urlsToOpen)))
 		for _, urlToOpen := range urlsToOpen {
 			_ = browser.OpenURL(urlToOpen, browserID)
 		}
-		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager opened urls (no extension connected): group=%s app=%s urls=%d", placement.GroupName, placement.AppName, len(urlsToOpen)))
+		p.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("window manager opened urls (no extension connected): urls=%d", len(urlsToOpen)))
 	}
 }
 

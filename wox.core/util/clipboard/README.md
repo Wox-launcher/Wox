@@ -19,10 +19,21 @@ GdkDisplay; macOS uses the system pasteboard. Prepared formats and provider
 lifecycle state belong to this package. `Close` is idempotent and serialized
 against publication so interrupted window teardown cannot free in-flight data.
 Borrowed input pixels and PNG bytes remain immutable until publication returns.
+On GNOME Wayland, screenshot PNGs prefer the approved clipboard portal from the
+worker, because confirmation happens in a separate process and the launcher
+can be unfocused. The portal write uses the same history notification as `Write`.
 
 `Flush` accepts a generic UI-dispatch callback to materialize promised formats
 before normal process exit. Windows eager formats need no dispatcher. The
 clipboard package never calls a UI-specific native symbol or stores a UI window type.
+
+The history watcher captures one immutable image payload per clipboard change.
+Images of at least one million pixels go through `--internal-helper clipboard-history-image`
+on macOS, Windows and Linux. The helper decodes a staged file, hashes the pixels,
+and writes the full PNG, preview, icon and Windows DIB cache. The launcher owns
+duplicate detection, history insertion, failed-job cleanup and subsequent OCR.
+Text, file lists and smaller images keep their existing in-process handling.
+A single copied image file follows the same size policy.
 
 High-level `Write`, `WriteImageBytes`, and `WriteAnimatedGIF` open a short
 settle window so the watcher does not read a half-published clipboard. The copy
@@ -36,6 +47,12 @@ Ownership changes disable these local reads, even when the offered formats match
 Linux desktop selection remains in `clipboard_linux.go` with each environment's
 implementation in its own file. `clipboard_image_linux_gtk.*` is the UI-thread transport;
 it does not select or alter GNOME, KDE, Hyprland, or X11 policies.
+
+KDE Wayland reads and watches through `ext-data-control-v1`; text and file writes
+use a native data-control source that serves immutable payloads until ownership
+changes. This avoids creating a RemoteDesktop session, whose startup authorization
+dialog appears on every launch. No `wl-copy` executable is required. Image writes
+retain the focused GTK adapter. GNOME continues to use its portal backend.
 
 On Windows, independently build this package and run image/lifetime/watcher
 tests with CGO enabled. Native image-format fixtures inspect prepared handles

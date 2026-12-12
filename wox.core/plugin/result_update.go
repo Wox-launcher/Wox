@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"slices"
 	"sort"
 )
 
@@ -11,10 +12,16 @@ import (
 func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Instance, result UpdatableResult) UpdatableResult {
 	// Get result cache to update it
 	resultCache, found := m.resultStore.findWithContext(ctx, result.Id)
-	if !found {
-		return result // Result not in cache, just return as-is
+	if !found || resultCache.PluginInstance != pluginInstance {
+		return result
 	}
 
+	return m.polishCachedResultUpdate(ctx, resultCache, result)
+}
+
+// polishCachedResultUpdate patches the same snapshot whose ownership the API verified.
+func (m *Manager) polishCachedResultUpdate(ctx context.Context, resultCache *QueryResultCache, result UpdatableResult) UpdatableResult {
+	pluginInstance := resultCache.PluginInstance
 	// Polish actions if they are being updated
 	if result.Actions != nil {
 		actions := *result.Actions
@@ -22,7 +29,7 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 		normalizeResultActionDefaults(actions)
 		// Updates must convert both action images, just like initial results.
 		convertActionIcons(ctx, actions, pluginInstance, nil)
-		m.attachExternalActionCallbacks(pluginInstance, actions)
+		m.attachExternalActionCallbacks(pluginInstance.implementationSlot(), actions)
 
 		ensureDefaultResultAction(actions)
 		normalizeResultActionHotkeys(actions)
@@ -34,18 +41,18 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 
 		bindingResult := resultCache.Result
 		bindingResult.Actions = actions
-		if resultCache.Query.Env.IsMRU {
-			// MRU restore owns its system actions, including the removal callback's
-			// captured item hash. Reuse them after GetUpdatableResult filters them out.
+		if resultCache.Query.Env.IsHomepage {
+			// Homepage rows preserve their core actions across in-place snapshot updates
+			// because updatableResultFromCache strips system actions from result.Actions.
 			for _, action := range resultCache.Result.Actions {
 				if action.IsSystemAction && action.Id != systemActionSetResultHotkeyID && action.Id != systemActionSetResultAliasID {
 					actions = append(actions, action)
 				}
 			}
-			actions = append(actions, m.newResultBindingActions(ctx, pluginInstance, resultCache.Query, bindingResult, resultCache.SourceMRUHash)...)
+			actions = append(actions, m.newResultBindingActions(ctx, pluginInstance, resultCache.Query, bindingResult, resultCache.SourceResultHash)...)
 		} else {
-			// Regular queries regenerate system actions to reflect pin/unpin changes.
-			actions = append(actions, m.getDefaultActions(ctx, pluginInstance, resultCache.Query, bindingResult, resultCache.SourceMRUHash)...)
+			// Regular queries regenerate system actions to reflect pin/unpin and homepage membership changes.
+			actions = append(actions, m.getDefaultActions(ctx, pluginInstance, resultCache.Query, bindingResult, resultCache.SourceResultHash)...)
 		}
 
 		m.translateResultActions(ctx, pluginInstance, actions)
@@ -57,7 +64,7 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 			// Find matching action in cache by ID
 			var cachedAction *QueryResultAction
 			for j := range resultCache.Result.Actions {
-				if resultCache.Result.Actions[j].Id == actions[i].Id {
+				if !resultCache.Result.Actions[j].IsInjectedAction && resultCache.Result.Actions[j].Id == actions[i].Id {
 					cachedAction = &resultCache.Result.Actions[j]
 					break
 				}
@@ -65,6 +72,9 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 
 			// Preserve callbacks when a host returns only UI-safe fields.
 			if cachedAction != nil {
+				if actions[i].Type == cachedAction.Type && actions[i].HostCallbackId == "" {
+					actions[i].HostCallbackId = cachedAction.HostCallbackId
+				}
 				if actions[i].Action == nil && cachedAction.Action != nil {
 					actions[i].Action = cachedAction.Action
 				}
@@ -83,6 +93,22 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 		translated := m.translatePlugin(ctx, pluginInstance, *result.Title)
 		result.Title = &translated
 		resultCache.Result.Title = translated
+	}
+
+	if result.Payloads != nil {
+		resultCache.Result.Payloads = cloneResultPayloads(*result.Payloads)
+	}
+	if result.Title != nil || result.Payloads != nil || result.Actions != nil {
+		// A partial update can change both the matched subject and the source title.
+		current := resultCache.Result
+		native := slices.DeleteFunc(slices.Clone(current.Actions), func(a QueryResultAction) bool { return a.IsInjectedAction })
+		hadInjected := len(native) != len(current.Actions)
+		current.Actions = native
+		actions := m.appendInjectedActions(ctx, pluginInstance, resultCache.Query, current)
+		if result.Actions != nil || hadInjected || len(actions) != len(native) {
+			resultCache.Result.Actions = actions
+			result.Actions = &actions
+		}
 	}
 
 	// Translate subtitle if present
@@ -127,6 +153,10 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 		result.Preview = &preview
 		resultCache.Result.Preview = preview
 		resultCache.previewSnapshot.Store(&preview)
+		if preview.Load != nil {
+			remote := previewForUI(preview, resultCache.Query.SessionId, resultCache.Query.Id, result.Id)
+			result.Preview = &remote
+		}
 	}
 
 	// Update drag data in cache if present. An empty or invalid payload clears the
@@ -137,7 +167,7 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 		resultCache.Result.DragData = dragData
 	}
 
-	m.applyResultBindingTitleTags(ctx, pluginInstance, resultCache.Query, &resultCache.Result, resultCache.SourceMRUHash)
+	m.applyResultTitleTags(ctx, pluginInstance, resultCache.Query, &resultCache.Result, resultCache.SourceResultHash)
 	titleTags := append([]QueryResultTitleTag(nil), resultCache.Result.TitleTags...)
 	result.TitleTags = &titleTags
 
@@ -154,7 +184,7 @@ func (m *Manager) PolishUpdatableResult(ctx context.Context, pluginInstance *Ins
 
 		// Updated result icons must keep the same surface-aware size as initial results;
 		// otherwise a grid plugin can become blurry after sending an icon update.
-		convertedIcon := m.convertResultIcon(ctx, pluginInstance, resultCache.Query, resultCache.Layout, result.Id, resultCache.Result.Title, *result.Icon)
+		convertedIcon := m.convertResultIcon(ctx, pluginInstance, resultCache.Query, resultCache.Layout, result.Id, *result.Icon)
 		result.Icon = &convertedIcon
 		resultCache.Result.Icon = *result.Icon
 	}
@@ -169,7 +199,12 @@ func (m *Manager) GetUpdatableResult(ctx context.Context, resultId string) *Upda
 		return nil // Result not found (no longer visible)
 	}
 
-	// Construct UpdatableResult from cache
+	return updatableResultFromCache(resultCache)
+}
+
+// updatableResultFromCache exposes only fields owned by the result producer.
+func updatableResultFromCache(resultCache *QueryResultCache) *UpdatableResult {
+	payloads := cloneResultPayloads(resultCache.Result.Payloads)
 	title := resultCache.Result.Title
 	subTitle := resultCache.Result.SubTitle
 	icon := resultCache.Result.Icon
@@ -194,14 +229,15 @@ func (m *Manager) GetUpdatableResult(ctx context.Context, resultId string) *Upda
 	// Filter out system actions (they will be added back in polish)
 	actions := []QueryResultAction{}
 	for _, action := range resultCache.Result.Actions {
-		if !action.IsSystemAction {
+		if !action.IsSystemAction && !action.IsInjectedAction {
 			actions = append(actions, action)
 		}
 	}
 
 	titleTags := append([]QueryResultTitleTag(nil), resultCache.Result.TitleTags...)
 	return &UpdatableResult{
-		Id:        resultId,
+		Id:        resultCache.Result.Id,
+		Payloads:  &payloads,
 		Title:     &title,
 		SubTitle:  &subTitle,
 		Icon:      &icon,

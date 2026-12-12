@@ -26,6 +26,8 @@ type themeData struct {
 	Surfaces                                   *woxcomponent.ThemeSurfaceSet `json:"-"`
 	PreviewBackgroundColor                     string
 	PreviewBorderColor                         string
+	WidgetBackgroundColor                      string
+	WidgetBorderColor                          string
 	PreviewBorderRadius                        *int
 	ResultItemActiveIndicatorWidth             *int
 	ResultItemActiveIndicatorInsetLeft         *int
@@ -173,6 +175,8 @@ type uiPalette struct {
 	Surfaces                                   *woxcomponent.ThemeSurfaceSet
 	PreviewBackgroundColor                     *woxui.Color
 	PreviewBorderColor                         *woxui.Color
+	WidgetBackgroundColor                      *woxui.Color
+	WidgetBorderColor                          *woxui.Color
 	PreviewBorderRadius                        *int
 	ResultItemActiveIndicatorWidth             *int
 	ResultItemActiveIndicatorInsetLeft         *int
@@ -308,8 +312,18 @@ func (palette uiPalette) componentTheme() woxcomponent.Theme {
 	if palette.OverlayBackground != nil {
 		overlayColor = *palette.OverlayBackground
 	}
+	widgetBackground, widgetBorder := palette.actionBackground, palette.previewSplit
+	widgetBorder.A = common.DefaultWidgetBorderAlpha(widgetBorder.A)
+	if palette.WidgetBackgroundColor != nil {
+		widgetBackground = *palette.WidgetBackgroundColor
+	}
+	if palette.WidgetBorderColor != nil {
+		widgetBorder = *palette.WidgetBorderColor
+	}
 	return woxcomponent.Theme{
-		Surfaces: palette.Surfaces,
+		WidgetBackground: widgetBackground,
+		WidgetBorder:     widgetBorder,
+		Surfaces:         palette.Surfaces,
 		Controls: woxcomponent.ControlTheme{
 			Dark: palette.isDark(), Hover: hover, Disabled: palette.resultSubtitle, Link: palette.actionSelected, Overlay: overlayColor,
 			Success: woxui.Color(status.Success), Warning: woxui.Color(status.Warning), WarningText: woxui.Color(status.WarningText),
@@ -531,6 +545,7 @@ func (a *App) applyTheme(theme themeData) {
 			util.GetLogger().Error(context.Background(), fmt.Sprintf("apply theme window chrome: %v", err))
 		}
 		_ = a.applyWindowBounds()
+		a.syncHolidayDecoration()
 		_ = a.window.Invalidate()
 	}
 	if settingsView != nil {
@@ -543,12 +558,6 @@ func (a *App) applyTheme(theme themeData) {
 		_ = chatWindow.SetAppearance(isDark)
 		_ = chatWindow.Invalidate()
 	}
-	for _, controller := range a.notes.noteWindows {
-		if controller.managed != nil {
-			_ = controller.managed.Window().SetAppearance(isDark)
-			_ = controller.managed.Window().Invalidate()
-		}
-	}
 	a.settingsWindow.invalidateSettingsWindow()
 	a.onboarding.invalidateOnboardingWindow()
 	overlay.NotifyThemeChanged(isDark)
@@ -556,20 +565,27 @@ func (a *App) applyTheme(theme themeData) {
 
 // isDark uses the visible content fill, not the transparent frame of image themes.
 func (palette uiPalette) isDark() bool {
-	content := palette.AppContentBackground
-	background := palette.background
+	visible := themeColorOver(palette.AppContentBackground, palette.background)
+	if visible.A == 0 {
+		return !themeColorIsDark(palette.resultTitle)
+	}
+	return themeColorIsDark(visible)
+}
+
+// themeColorOver resolves the visible fill for appearance-dependent icons on translucent surfaces.
+func themeColorOver(content, background woxui.Color) woxui.Color {
 	contentAlpha := float32(content.A) / 255
 	backgroundAlpha := float32(background.A) / 255 * (1 - contentAlpha)
 	alpha := contentAlpha + backgroundAlpha
 	if alpha == 0 {
-		return !themeColorIsDark(palette.resultTitle)
+		return woxui.Color{}
 	}
-	return themeColorIsDark(woxui.Color{
+	return woxui.Color{
 		R: uint8((float32(content.R)*contentAlpha + float32(background.R)*backgroundAlpha) / alpha),
 		G: uint8((float32(content.G)*contentAlpha + float32(background.G)*backgroundAlpha) / alpha),
 		B: uint8((float32(content.B)*contentAlpha + float32(background.B)*backgroundAlpha) / alpha),
-		A: 255,
-	})
+		A: uint8(alpha*255 + .5),
+	}
 }
 
 func themeColorIsDark(color woxui.Color) bool {
@@ -618,6 +634,8 @@ func paletteForTheme(theme themeData) uiPalette {
 		ActionContainerDividerColor:                optionalThemeColor(theme.ActionContainerDividerColor),
 		PreviewBackgroundColor:                     optionalThemeColor(theme.PreviewBackgroundColor),
 		PreviewBorderColor:                         optionalThemeColor(theme.PreviewBorderColor),
+		WidgetBackgroundColor:                      optionalThemeColor(theme.WidgetBackgroundColor),
+		WidgetBorderColor:                          optionalThemeColor(theme.WidgetBorderColor),
 		PreviewBorderRadius:                        theme.PreviewBorderRadius,
 		ResultItemActiveIndicatorWidth:             theme.ResultItemActiveIndicatorWidth,
 		ResultItemActiveIndicatorInsetLeft:         theme.ResultItemActiveIndicatorInsetLeft,

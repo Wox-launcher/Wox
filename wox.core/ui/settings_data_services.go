@@ -99,7 +99,7 @@ func RequestUserDataRestore(ctx context.Context, backupID string) error {
 	}); err != nil {
 		return err
 	}
-	GetUIManager().ExitApp(ctx)
+	GetUIManager().ExitAppForRestart(ctx)
 	return nil
 }
 
@@ -119,6 +119,7 @@ func (s *CoreServices) ClearLogs(ctx context.Context, sessionID string) error {
 		})
 		return err
 	}
+	supervisor.GetManager().ClearBreadcrumbs()
 	GetUIManager().GetUI(ctx).ShowToast(ctx, common.ToastMsg{
 		Icon:           icons.Get(icons.BrandWox).String(),
 		Text:           i18n.GetI18nManager().TranslateWox(ctx, "ui_data_log_clear_notify_success"),
@@ -144,7 +145,7 @@ func (s *CoreServices) BackupFolder(_ context.Context, _ string) (string, error)
 // OpenLog creates and reveals the current log file.
 func (s *CoreServices) OpenLog(_ context.Context, _ string) error {
 	logFile := util.GetLogger().CurrentLogPath()
-	file, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY, 0644)
+	file, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}

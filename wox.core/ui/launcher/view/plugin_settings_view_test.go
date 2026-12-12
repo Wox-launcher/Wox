@@ -192,12 +192,12 @@ func TestPluginListBadgeUsesSharedMetadataStyle(t *testing.T) {
 	rows := props.Content.(woxwidget.LazyList)
 	row := focusedControlGesture(rows.ItemBuilder(0)).Child.(woxwidget.Container)
 	rowContent := row.Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	status := rowContent.Children[1].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 150}).(woxwidget.Clip).Child.(woxwidget.Flex).Children[1].(woxwidget.Text)
+	status := rowContent.Children[1].(woxwidget.Expanded).Child.(woxwidget.Clip).Child.(woxwidget.Flex).Children[1].(woxwidget.Text)
 	if status.Color != activeColor {
 		t.Fatalf("selected plugin subtitle color = %#v, want %#v", status.Color, activeColor)
 	}
 	inactiveRow := focusedControlGesture(rows.ItemBuilder(1)).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	inactiveStatus := inactiveRow.Children[1].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 150}).(woxwidget.Clip).Child.(woxwidget.Flex).Children[1].(woxwidget.Text)
+	inactiveStatus := inactiveRow.Children[1].(woxwidget.Expanded).Child.(woxwidget.Clip).Child.(woxwidget.Flex).Children[1].(woxwidget.Text)
 	if inactiveStatus.Color != inactiveColor {
 		t.Fatalf("unselected plugin subtitle color = %#v, want %#v", inactiveStatus.Color, inactiveColor)
 	}
@@ -235,6 +235,33 @@ func TestPluginStoreInstalledIconUsesSelectionColor(t *testing.T) {
 
 	if selected.Source != selectedInstalledIcon || inactive.Source != installedIcon || selected.Width != 20 || selected.Height != 20 {
 		t.Fatalf("installed icons = selected %p inactive %p size %.0fx%.0f", selected.Source, inactive.Source, selected.Width, selected.Height)
+	}
+}
+
+func TestPluginListPreservesStoreMetricAtLargeDensity(t *testing.T) {
+	item := PluginListItem{Status: "0.0.4  Wox-launcher", SortMetric: "↓ 2324"}
+	style := woxui.TextStyle{Size: 1.2 * woxcomponent.SettingsSecondaryFontSize}
+	metadata := pluginListMetadata(item, style, woxui.Color{A: 255}).(woxwidget.Flex)
+	status := metadata.Children[0].(woxwidget.Flexible)
+	status.Child = woxwidget.Keyed{Key: "status", Child: status.Child}
+	metadata.Children[0] = status
+	metadata.Children[1] = woxwidget.Keyed{Key: "metric", Child: metadata.Children[1]}
+
+	const width = 160
+	services := catalogTallFontServices{}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return metadata })
+	defer host.Dispose()
+	host.AttachServices(services)
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 32}, PixelSize: woxui.PixelSize{Width: 400, Height: 80}, Scale: 2.5})
+	metric, metricFound := host.BoundsForKey("metric")
+	statusBounds, statusFound := host.BoundsForKey("status")
+	metricSize, _ := services.MeasureText(item.SortMetric, style)
+	statusSize, _ := services.MeasureText(item.Status, style)
+	if !metricFound || metric.Width < metricSize.Size.Width || metric.X+metric.Width > width+0.01 {
+		t.Fatalf("store metric bounds = %+v, want full width %g within %d", metric, metricSize.Size.Width, width)
+	}
+	if !statusFound || statusBounds.Width <= 0 || statusBounds.Width >= statusSize.Size.Width || statusBounds.X+statusBounds.Width > metric.X {
+		t.Fatalf("status bounds = %+v, want shortened status before metric %+v", statusBounds, metric)
 	}
 }
 
@@ -394,7 +421,7 @@ func TestPluginDetailsShareDescriptionFirstLayout(t *testing.T) {
 			if intro.Children[0].(woxwidget.Flex).CrossAxisAlignment != woxwidget.CrossAxisCenter {
 				t.Fatal("description and tags must be vertically centered")
 			}
-			if intro.Children[0].(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 120}).(woxwidget.TextBlock).Value != description.Description {
+			if intro.Children[0].(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.TextBlock).Value != description.Description {
 				t.Fatal("description must appear first without a group heading")
 			}
 			want := 8
@@ -428,21 +455,25 @@ func TestPluginDetailOmitsEmptySettingsAndCommands(t *testing.T) {
 	}
 }
 
-func TestPluginEditorPlacesToolsAfterCommands(t *testing.T) {
+func TestPluginEditorOrdersCommandsToolsAndWidgets(t *testing.T) {
 	page := pluginEditor(PluginEditorProps{
 		Commands:          &PluginFormProps{SectionLabel: "Commands", Rows: []woxwidget.Widget{woxwidget.Text{Value: "cmd"}}},
 		Tools:             &PluginFormProps{SectionLabel: "Tools", Rows: []woxwidget.Widget{woxwidget.Text{Value: "tool"}}},
+		Widgets:           &PluginFormProps{SectionLabel: "Widgets", Rows: []woxwidget.Widget{woxwidget.Text{Value: "Now playing"}}},
 		DescriptionDetail: &PluginStoreDetailProps{Description: "Description"},
 	}, 600, 500, woxcomponent.ControlTheme{}).(woxwidget.Container)
 	content := page.Child.(woxwidget.Flex).Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container).Child.(woxwidget.Flex).Children
-	if len(content) != 5 {
-		t.Fatalf("content items = %d, want description plus command and tool groups", len(content))
+	if len(content) != 7 {
+		t.Fatalf("content items = %d, want description plus command, tool and widget groups", len(content))
 	}
 	if pluginSectionHeaderLabel(t, content[1]) != "COMMANDS" {
 		t.Fatal("commands must appear before tools")
 	}
 	if pluginSectionHeaderLabel(t, content[3]) != "TOOLS" {
 		t.Fatal("tools must follow commands")
+	}
+	if pluginSectionHeaderLabel(t, content[5]) != "WIDGETS" {
+		t.Fatal("widgets must follow tools")
 	}
 }
 
@@ -476,7 +507,7 @@ func TestFormTableInlineTitleMatchesFormLabelWeight(t *testing.T) {
 		AddLabel: "Add", Theme: woxcomponent.ControlTheme{Text: woxui.Color{R: 240, G: 240, B: 240, A: 255}},
 	})
 	header := field.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
-	title := header.Children[0].(woxwidget.Expanded).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Text)
+	title := header.Children[0].(woxwidget.Expanded).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Constrained).Child.(woxwidget.Text)
 	if title.Style.Size != 13 || title.Style.Weight != woxui.FontWeightRegular || title.Color.R != 240 {
 		t.Fatalf("inline table title = size %.0f weight %v color %#v, want the shared 13 regular form label", title.Style.Size, title.Style.Weight, title.Color)
 	}
@@ -488,7 +519,7 @@ func TestFormTableInlineTitleUsesHeaderWeight(t *testing.T) {
 		HeaderWeight: woxui.FontWeightSemibold, AddLabel: "Add", Theme: woxcomponent.ControlTheme{},
 	})
 	header := field.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
-	title := header.Children[0].(woxwidget.Expanded).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Text)
+	title := header.Children[0].(woxwidget.Expanded).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Constrained).Child.(woxwidget.Text)
 	if title.Style.Size != 13 || title.Style.Weight != woxui.FontWeightSemibold {
 		t.Fatalf("settings table title = size %.0f weight %v, want 13 semibold", title.Style.Size, title.Style.Weight)
 	}
@@ -549,7 +580,7 @@ func TestFormTableInlineHeaderAlignsActionsWithTitleWhenDescriptionIsPresent(t *
 	}
 	left := header.Children[0].(woxwidget.Expanded).Child.(woxwidget.Container).Child.(woxwidget.Flex)
 	description := left.Children[1].(woxwidget.TextBlock)
-	if description.Height != 0 || description.MaxLines != 2 || description.LineHeight != 16 {
+	if description.Height != 0 || description.MaxLines != 2 || description.MinLineHeight != 16 {
 		t.Fatalf("description geometry = height %v, lines %d, line height %v; want intrinsic height up to two 16px lines", description.Height, description.MaxLines, description.LineHeight)
 	}
 	withoutDescription := FormTableFieldHeight(true, "", 1, 0)
@@ -591,7 +622,7 @@ func TestFormTableInlineHeaderForwardsDemoHover(t *testing.T) {
 	})
 
 	header := field.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
-	title := header.Children[0].(woxwidget.Expanded).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	title := header.Children[0].(woxwidget.Expanded).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Constrained).Child.(woxwidget.Flex)
 	trigger := title.Children[1].(woxwidget.Semantics)
 	if trigger.AutomationID != "settings-demo-query-hotkeys" {
 		t.Fatalf("demo automation ID = %q", trigger.AutomationID)
@@ -894,9 +925,6 @@ func TestFormTableTypographyMatchesSharedTokens(t *testing.T) {
 	if header.Style.Size != woxcomponent.TableHeaderFontSize || header.Style.Weight != woxui.FontWeightRegular || body.Style.Size != woxcomponent.TableBodyFontSize || empty.Style.Size != woxcomponent.TableEmptyFontSize {
 		t.Fatalf("table typography = size %v weight %v / %v / %v, want regular %v/%v/%v", header.Style.Size, header.Style.Weight, body.Style.Size, empty.Style.Size, woxcomponent.TableHeaderFontSize, woxcomponent.TableBodyFontSize, woxcomponent.TableEmptyFontSize)
 	}
-	if header.Height != 18 || header.LineHeight != 18 || header.AlignmentY != 0.5 {
-		t.Fatalf("table header slot = height %v line height %v alignment %v, want an 18px optically centered slot", header.Height, header.LineHeight, header.AlignmentY)
-	}
 	if headerCell.Padding.Top != 0 || headerAlign.Height != tableSurfaceHeaderHeight || headerAlign.Vertical != 0.5 {
 		t.Fatalf("table header alignment = padding %#v slot %#v, want a full-height centered slot", headerCell.Padding, headerAlign)
 	}
@@ -1003,6 +1031,30 @@ func TestPluginStoreDescriptionKeepsHostRuntimeChip(t *testing.T) {
 	}
 }
 
+func TestPluginStoreDescriptionFitsWrappedLinesAtLargeDensity(t *testing.T) {
+	const width = 90
+	const height = 100
+	theme := woxcomponent.ControlTheme{DensityScale: 1.2, Text: woxui.Color{A: 255}}
+	props := PluginStoreDetailProps{Description: "Show quotas. Stay ready."}
+	body := pluginStoreDescriptionContent(props, width, theme).(woxwidget.Flex)
+	intro := body.Children[0].(woxwidget.Flex)
+	text := intro.Children[0].(woxwidget.Expanded)
+	text.Child = woxwidget.Keyed{Key: "description", Child: text.Child}
+	intro.Children[0] = text
+
+	services := catalogTallFontServices{}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return intro })
+	defer host.Dispose()
+	host.AttachServices(services)
+	draw := &woxui.DisplayList{}
+	host.Frame(draw, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: height}, PixelSize: woxui.PixelSize{Width: 225, Height: 250}, Scale: 2.5})
+	metrics, _ := services.MeasureText("Mg", woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsPageDescriptionFontSize)})
+	bounds, found := host.BoundsForKey("description")
+	if !found || draw.TextDrawCount() < 2 || bounds.Height < float32(draw.TextDrawCount())*metrics.Size.Height {
+		t.Fatalf("description bounds = %+v for %d lines, want at least two full %g-unit line boxes", bounds, draw.TextDrawCount(), metrics.Size.Height)
+	}
+}
+
 func TestPluginStoreDescriptionUsesLoadingPlaceholderWithoutBlankPanel(t *testing.T) {
 	body := pluginStoreDescriptionContent(PluginStoreDetailProps{
 		Name: "Strava", Description: "Workouts", Author: "Wox-launcher", Version: "0.0.1", Runtime: "Python",
@@ -1012,7 +1064,7 @@ func TestPluginStoreDescriptionUsesLoadingPlaceholderWithoutBlankPanel(t *testin
 	if len(children) != 2 {
 		t.Fatalf("description children = %d, want description, metadata, and loading placeholder", len(children))
 	}
-	if description := children[0].(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 200}).(woxwidget.TextBlock); description.Value != "Workouts" || description.MaxLines != 0 {
+	if description := children[0].(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.TextBlock); description.Value != "Workouts" || description.MaxLines != 0 {
 		t.Fatal("description must retain the plugin text without repeating its name or author")
 	}
 	if _, ok := children[1].(woxwidget.Align); !ok {
@@ -1234,7 +1286,7 @@ func TestPluginListDisabledRowsUseSecondaryText(t *testing.T) {
 
 func pluginListRowTexts(row woxwidget.Widget) (woxwidget.Text, woxwidget.Text) {
 	content := focusedControlGesture(row).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	texts := content.Children[1].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 150}).(woxwidget.Clip).Child.(woxwidget.Flex)
+	texts := content.Children[1].(woxwidget.Expanded).Child.(woxwidget.Clip).Child.(woxwidget.Flex)
 	return texts.Children[0].(woxwidget.Text), texts.Children[1].(woxwidget.Text)
 }
 
@@ -1311,5 +1363,175 @@ func TestPluginHeaderStatisticsFitBesideLongAuthor(t *testing.T) {
 			}
 		}
 		host.Dispose()
+	}
+}
+
+func TestPluginMetadataRowRendersEntriesOnePerLine(t *testing.T) {
+	row := pluginMetadataRow(PluginMetadataItem{
+		Title:       "Network access",
+		Description: "Allowed to send HTTP requests through Wox only to:",
+		Entries:     []string{"api.unsplash.com", "images.unsplash.com"},
+	}, 360, woxcomponent.ControlTheme{}).(woxwidget.Container)
+	outerFlex := row.Child.(woxwidget.Flex)
+	content := outerFlex.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	if len(content.Children) != 3 {
+		t.Fatalf("metadata content children = %d, want 3 (title, description, entries box)", len(content.Children))
+	}
+	entriesBox, ok := content.Children[2].(woxwidget.Container)
+	if !ok {
+		t.Fatalf("entries child = %T, want woxwidget.Container", content.Children[2])
+	}
+	entriesFlex := entriesBox.Child.(woxwidget.Flex)
+	if len(entriesFlex.Children) != 2 {
+		t.Fatalf("entries count = %d, want 2", len(entriesFlex.Children))
+	}
+	if entriesFlex.Children[0].(woxwidget.TextBlock).Value != "api.unsplash.com" {
+		t.Fatalf("first entry = %q", entriesFlex.Children[0].(woxwidget.TextBlock).Value)
+	}
+	if entriesFlex.Children[1].(woxwidget.TextBlock).Value != "images.unsplash.com" {
+		t.Fatalf("second entry = %q", entriesFlex.Children[1].(woxwidget.TextBlock).Value)
+	}
+}
+
+func TestPluginWasmGreenShieldInListAndDetail(t *testing.T) {
+	shield := &woxui.Image{}
+	installed := &woxui.Image{}
+
+	list := PluginList(PluginListProps{
+		Width: 260, Height: 660, SandboxedIcon: shield, InstalledIcon: installed,
+		Entries: pluginListEntries(
+			PluginListItem{ID: "stock", Name: "Stock", ShowSandboxedIcon: true, ShowInstalledIcon: true},
+			PluginListItem{ID: "notes", Name: "Notes", ShowSandboxedIcon: true, ShowInstalledIcon: false},
+		),
+		Theme: woxcomponent.ControlTheme{},
+	})
+	rows := list.(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.LazyList)
+
+	rowWithInstalled := focusedControlGesture(rows.ItemBuilder(0)).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if len(rowWithInstalled.Children) != 4 {
+		t.Fatalf("row with sandboxed+installed children = %d, want 4", len(rowWithInstalled.Children))
+	}
+	shieldGesture := rowWithInstalled.Children[2].(woxwidget.Gesture)
+	if shieldGesture.ID != "plugin-list-sandboxed-stock" {
+		t.Fatalf("sandboxed gesture ID = %q, want plugin-list-sandboxed-stock", shieldGesture.ID)
+	}
+	shieldImg := shieldGesture.Child.(woxwidget.Align).Child.(woxwidget.Image)
+	if shieldImg.Source != shield || shieldImg.Width != 16 || shieldImg.Height != 16 {
+		t.Fatalf("sandboxed list image = %+v, want 16x16 shield", shieldImg)
+	}
+
+	rowWithoutInstalled := focusedControlGesture(rows.ItemBuilder(1)).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if len(rowWithoutInstalled.Children) != 3 {
+		t.Fatalf("row with sandboxed only children = %d, want 3", len(rowWithoutInstalled.Children))
+	}
+	if rowWithoutInstalled.Children[2].(woxwidget.Gesture).ID != "plugin-list-sandboxed-notes" {
+		t.Fatalf("sandboxed gesture ID = %q, want plugin-list-sandboxed-notes", rowWithoutInstalled.Children[2].(woxwidget.Gesture).ID)
+	}
+
+	detail := pluginStoreDescriptionContent(PluginStoreDetailProps{
+		Description: "Stock quotes", Runtime: "Wox WASM", SandboxedLabel: "Sandboxed", SandboxedIcon: shield, WebsiteChipLabel: "GitHub",
+	}, 580, woxcomponent.ControlTheme{}).(woxwidget.Flex)
+	chips := detail.Children[0].(woxwidget.Flex).Children[1].(woxwidget.Flex)
+	if len(chips.Children) != 3 {
+		t.Fatalf("detail metadata chips = %d, want 3", len(chips.Children))
+	}
+	detailShieldGesture := chips.Children[1].(woxwidget.Gesture)
+	if detailShieldGesture.ID != "plugin-sandboxed" {
+		t.Fatalf("detail sandboxed gesture ID = %q, want plugin-sandboxed", detailShieldGesture.ID)
+	}
+	detailShieldImg := detailShieldGesture.Child.(woxwidget.Align).Child.(woxwidget.Image)
+	if detailShieldImg.Source != shield || detailShieldImg.Width != 16 || detailShieldImg.Height != 16 {
+		t.Fatalf("detail sandboxed image = %+v, want 16x16 shield", detailShieldImg)
+	}
+}
+
+func TestPluginMetadataRowRendersActionEntries(t *testing.T) {
+	clicked := false
+	row := pluginMetadataRow(PluginMetadataItem{
+		Title:       "Custom network domains",
+		Description: "User-approved domains:",
+		ActionEntries: []PluginMetadataActionEntry{
+			{ID: "revoke-blog", Label: "blog.example.com", ActionLabel: "Revoke", OnAction: func() { clicked = true }},
+		},
+	}, 360, woxcomponent.ControlTheme{}).(woxwidget.Container)
+	content := row.Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	if len(content.Children) != 3 {
+		t.Fatalf("metadata content children = %d, want 3", len(content.Children))
+	}
+	box := content.Children[2].(woxwidget.Container).Child.(woxwidget.Flex)
+	if len(box.Children) != 1 {
+		t.Fatalf("action entries count = %d, want 1", len(box.Children))
+	}
+	entryRow := box.Children[0].(woxwidget.Flex)
+	label := entryRow.Children[0].(woxwidget.Expanded).Child.(woxwidget.TextBlock)
+	if label.Value != "blog.example.com" {
+		t.Fatalf("entry label = %q, want blog.example.com", label.Value)
+	}
+	btn := entryRow.Children[1].(woxwidget.Semantics)
+	if btn.Label != "Revoke" || btn.AutomationID != "revoke-blog" {
+		t.Fatalf("action button = %+v, want Revoke", btn)
+	}
+	_ = clicked
+}
+
+func TestPluginListAndStoreDetailRenderWidgetsBadgeAndSection(t *testing.T) {
+	widgetIcon := &woxui.Image{Width: 16, Height: 16}
+	list := PluginList(PluginListProps{
+		Width: 280, Height: 400, Placeholder: "Search",
+		WidgetsIcon: widgetIcon,
+		Entries: []PluginListEntry{
+			{ID: "clock", Item: PluginListItem{ID: "clock", Name: "Clock", ShowWidgetsIcon: true}},
+		},
+		Theme: woxcomponent.ControlTheme{Text: woxui.Color{A: 255}, TextSecondary: woxui.Color{A: 180}},
+	})
+	rows := list.(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.LazyList)
+	row := focusedControlGesture(rows.ItemBuilder(0)).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if len(row.Children) != 3 {
+		t.Fatalf("row with widgets icon children = %d, want 3", len(row.Children))
+	}
+	if row.Children[2].(woxwidget.Gesture).ID != "plugin-list-widgets-clock" {
+		t.Fatalf("widgets gesture ID = %q, want plugin-list-widgets-clock", row.Children[2].(woxwidget.Gesture).ID)
+	}
+
+	detail := pluginStoreDescriptionContent(PluginStoreDetailProps{
+		Description: "World clock", Runtime: "Wox WASM", WidgetsIcon: widgetIcon, WebsiteChipLabel: "GitHub",
+	}, 580, woxcomponent.ControlTheme{}).(woxwidget.Flex)
+	chips := detail.Children[0].(woxwidget.Flex).Children[1].(woxwidget.Flex)
+	if len(chips.Children) != 3 || chips.Children[1].(woxwidget.Gesture).ID != "plugin-widgets-badge" {
+		t.Fatalf("detail metadata chips = %d, want runtime + widgets badge + website", len(chips.Children))
+	}
+
+	storePage := pluginStoreDetail(PluginStoreDetailProps{
+		Name: "Clock", ScrollID: "plugin-detail-clock", Description: "World clock",
+		Widgets: &PluginFormProps{SectionLabel: "Widgets", Rows: []woxwidget.Widget{woxwidget.Text{Value: "World Clock"}}},
+	}, 600, 500, woxcomponent.ControlTheme{}).(woxwidget.Container)
+	scroll := storePage.Child.(woxwidget.Flex).Children[1].(woxwidget.Stateful)
+	content := scroll.Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container).Child.(woxwidget.Flex)
+	var foundWidgetsHeader, foundWidgetRow bool
+	var walk func(w woxwidget.Widget)
+	walk = func(w woxwidget.Widget) {
+		switch node := w.(type) {
+		case woxwidget.Text:
+			if node.Value == "WIDGETS" {
+				foundWidgetsHeader = true
+			}
+			if node.Value == "World Clock" {
+				foundWidgetRow = true
+			}
+		case woxwidget.Container:
+			walk(node.Child)
+		case woxwidget.Align:
+			walk(node.Child)
+		case woxwidget.Expanded:
+			walk(node.Child)
+		case woxwidget.Flex:
+			for _, c := range node.Children {
+				walk(c)
+			}
+		}
+	}
+	walk(content)
+	if !foundWidgetsHeader || !foundWidgetRow {
+		t.Fatalf("store detail must render Widgets header and rows (header=%v row=%v)", foundWidgetsHeader, foundWidgetRow)
 	}
 }

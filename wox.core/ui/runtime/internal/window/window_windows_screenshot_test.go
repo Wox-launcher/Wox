@@ -3,7 +3,10 @@
 package window
 
 import (
+	"runtime"
+	"syscall"
 	"testing"
+	"unsafe"
 
 	"github.com/lxn/win"
 )
@@ -105,5 +108,45 @@ func TestWindowsScreenshotWindowSkipsSystemBackdrop(t *testing.T) {
 		if !windowsWindowUsesSystemBackdrop(WindowOptions{Role: role}) {
 			t.Fatalf("window role %d still requires its system backdrop", role)
 		}
+	}
+}
+
+func TestWindowsExcludeFromCaptureSetsDisplayAffinity(t *testing.T) {
+	if applyWindowsExcludeFromCapture(0) {
+		t.Fatal("zero HWND must not succeed")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	className, err := syscall.UTF16PtrFromString("STATIC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hwnd := win.CreateWindowEx(
+		win.WS_EX_TOOLWINDOW|win.WS_EX_NOACTIVATE,
+		className,
+		nil,
+		win.WS_POPUP,
+		0, 0, 16, 16,
+		0, 0,
+		win.GetModuleHandle(nil),
+		nil,
+	)
+	if hwnd == 0 {
+		t.Fatalf("create hidden test window: %v", syscall.GetLastError())
+	}
+	defer win.DestroyWindow(hwnd)
+
+	if !applyWindowsExcludeFromCapture(hwnd) {
+		t.Skip("WDA_EXCLUDEFROMCAPTURE is unsupported in this Windows session")
+	}
+	getAffinity := syscall.NewLazyDLL("user32.dll").NewProc("GetWindowDisplayAffinity")
+	var affinity uint32
+	ok, _, callErr := getAffinity.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&affinity)))
+	if ok == 0 {
+		t.Fatalf("GetWindowDisplayAffinity failed: %v", callErr)
+	}
+	if uintptr(affinity) != wdaExcludeFromCapture {
+		t.Fatalf("display affinity = %#x, want WDA_EXCLUDEFROMCAPTURE (%#x)", affinity, wdaExcludeFromCapture)
 	}
 }

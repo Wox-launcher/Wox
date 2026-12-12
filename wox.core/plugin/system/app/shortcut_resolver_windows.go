@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"wox/util/diagnostic"
 
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
@@ -170,9 +171,6 @@ func recordShortcutResolution(ctx context.Context, mode string, shortcutPath str
 
 	// Always log fallbacks. For native successes, sample the log to avoid noise.
 	if mode == "fallback" || total <= 10 || native%100 == 0 {
-		util.GetLogger().Debug(ctx, fmt.Sprintf(
-			"shortcut resolution stats: total=%d native=%d fallback=%d mode=%s path=%s",
-			total, native, fallback, mode, shortcutPath,
-		))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("shortcut resolution stats: total=%d native=%d fallback=%d mode=%s pathKind=%s", total, native, fallback, mode, diagnostic.PathKind(shortcutPath)))
 	}
 }

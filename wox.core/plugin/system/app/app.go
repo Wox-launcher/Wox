@@ -23,6 +23,7 @@ import (
 	"wox/setting/validator"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/filesearch"
 	"wox/util/fuzzymatch"
 	"wox/util/nativecontextmenu"
@@ -204,13 +205,23 @@ func (a *appInfo) GetDisplayPath() string {
 }
 
 func (a *appInfo) GetSearchCandidates(displayName string) []string {
-	candidates := []string{displayName, a.Name}
-	candidates = append(candidates, a.SearchableNames...)
+	// Windows Settings URIs and UWP package IDs can produce unrelated fuzzy matches.
+	return a.buildSearchCandidates(displayName, a.Type != AppTypeWindowsSetting && a.Type != AppTypeUWP)
+}
 
-	baseName := filepath.Base(a.Path)
-	candidates = append(candidates, baseName)
-	if ext := filepath.Ext(baseName); ext != "" {
-		candidates = append(candidates, strings.TrimSuffix(baseName, ext))
+// buildSearchCandidates normalizes the fields shared by launcher search and ignore rules.
+func (a *appInfo) buildSearchCandidates(displayName string, includeRawNameAndFilename bool) []string {
+	candidates := []string{displayName}
+	if includeRawNameAndFilename {
+		candidates = append(candidates, a.Name)
+	}
+	candidates = append(candidates, a.SearchableNames...)
+	if includeRawNameAndFilename {
+		baseName := filepath.Base(a.Path)
+		candidates = append(candidates, baseName)
+		if ext := filepath.Ext(baseName); ext != "" {
+			candidates = append(candidates, strings.TrimSuffix(baseName, ext))
+		}
 	}
 
 	var filtered []string
@@ -252,6 +263,12 @@ type appDirectory struct {
 	trackChanges      bool     // internal: true for roots whose precise file changes should update the app cache
 }
 
+type trackedAppResult struct {
+	sessionID string
+	queryID   string
+	info      appInfo
+}
+
 func init() {
 	plugin.AllSystemPlugin = append(plugin.AllSystemPlugin, &ApplicationPlugin{})
 }
@@ -288,7 +305,8 @@ type ApplicationPlugin struct {
 	ignoredApps            []ignoredApp
 
 	// Track results that need periodic refresh (running apps with CPU/memory stats)
-	trackedResults *util.HashMap[string, appInfo] // resultId -> appInfo
+	trackedResults     *util.HashMap[string, trackedAppResult] // resultId -> trackedAppResult
+	latestTrackedQuery *util.HashMap[string, string]           // sessionID -> latest queryID
 
 	// unparsableApps remembers paths whose ParseAppInfo failed, keyed by path cache key
 	// with the file mtime seen at failure. Shell-namespace shortcuts such as "Run.lnk"
@@ -303,7 +321,7 @@ func (a *ApplicationPlugin) GetMetadata() plugin.Metadata {
 		Id:            common.AppPluginID,
 		Name:          "i18n:plugin_app_plugin_name",
 		Author:        "Wox Launcher",
-		Website:       "https://github.com/Wox-launcher/Wox",
+		Website:       plugin.SystemPluginGuideBaseURL + "/guide/plugins/system/application.html",
 		Version:       "1.0.0",
 		MinWoxVersion: "2.0.0",
 		Runtime:       "Go",
@@ -318,11 +336,6 @@ func (a *ApplicationPlugin) GetMetadata() plugin.Metadata {
 			"Windows",
 			"Macos",
 			"Linux",
-		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-			},
 		},
 		Commands: []plugin.MetadataCommand{
 			{
@@ -406,7 +419,8 @@ func (a *ApplicationPlugin) Init(ctx context.Context, initParams plugin.InitPara
 	a.runtimeCtx = runtimeCtx
 	a.retriever = a.getRetriever(ctx)
 	a.retriever.UpdateAPI(a.api)
-	a.trackedResults = util.NewHashMap[string, appInfo]()
+	a.trackedResults = util.NewHashMap[string, trackedAppResult]()
+	a.latestTrackedQuery = util.NewHashMap[string, string]()
 	a.querySessionCache = util.NewHashMap[string, appQuerySessionCache]()
 	a.unparsableApps = util.NewHashMap[string, int64]()
 	a.rebuildIgnoreRuleMatchers(ctx)
@@ -449,7 +463,6 @@ func (a *ApplicationPlugin) Init(ctx context.Context, initParams plugin.InitPara
 		}
 	})
 
-	a.api.OnMRURestore(ctx, a.handleMRURestore)
 	a.api.OnUnload(ctx, func(ctx context.Context) {
 		cancelRuntime()
 		a.stopAppChangeWatcher()
@@ -510,7 +523,7 @@ func (a *ApplicationPlugin) populateIconSourceMetadata(ctx context.Context, info
 		// Record the missing source with a zero mtime. The cache stays reusable while
 		// the source is still missing, and is reparsed once installers finish moving
 		// files into place because the real mtime then differs from zero.
-		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app icon source stat failed: path=%s err=%s", iconSourcePath, statErr.Error()))
+		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app icon source stat failed: pathKind=%s err=%s", diagnostic.PathKind(iconSourcePath), diagnostic.ErrorKind(statErr)))
 		info.IconSourcePath = iconSourcePath
 		info.IconSourceModifiedUnix = 0
 		return
@@ -546,7 +559,7 @@ func (a *ApplicationPlugin) reuseAppFromCache(ctx context.Context, appPath strin
 
 	if cached.Icon.ImageType == common.WoxImageTypeAbsolutePath && cached.Icon.ImageData != "" {
 		if _, err := os.Stat(cached.Icon.ImageData); err != nil {
-			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("cached icon missing for %s, rebuilding index entry", appPath))
+			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("cached icon missing for %s, rebuilding index entry", diagnostic.PathKind(appPath)))
 			return appInfo{}, false
 		}
 	}
@@ -578,7 +591,7 @@ func (a *ApplicationPlugin) isCachedIconSourceFresh(ctx context.Context, cached 
 		if cached.IconSourceModifiedUnix == 0 {
 			return true
 		}
-		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("cached icon source missing for %s, rebuilding index entry: %s", cached.Path, statErr.Error()))
+		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("cached icon source missing for %s, rebuilding index entry: %s", diagnostic.PathKind(cached.Path), diagnostic.ErrorKind(statErr)))
 		return false
 	}
 
@@ -586,7 +599,7 @@ func (a *ApplicationPlugin) isCachedIconSourceFresh(ctx context.Context, cached 
 		// Bug fix: shortcut entries can keep the same .lnk mtime after the target
 		// app updates. Treat the icon source mtime as part of app cache freshness
 		// so stale appInfo records are reparsed and the new fileicon cache key is used.
-		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("cached icon source changed for %s, rebuilding index entry", cached.Path))
+		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("cached icon source changed for %s, rebuilding index entry", diagnostic.PathKind(cached.Path)))
 		return false
 	}
 
@@ -703,10 +716,12 @@ func (a *ApplicationPlugin) Query(ctx context.Context, query plugin.Query) plugi
 	var iconSelectUs int64
 	var trackedStoreUs int64
 	var maxBuildResultUs int64
-	var maxBuildResultTitle string
 	var maxBuildActionUs int64
 	var maxBuildIconUs int64
 	var maxBuildTrackUs int64
+	if !isLaunchpadQuery {
+		a.advanceTrackedQuery(query.SessionId, query.Id)
+	}
 	results := make([]plugin.QueryResult, 0, len(selectedMatches))
 	for _, match := range selectedMatches {
 		resultBuildStart := time.Now()
@@ -734,6 +749,7 @@ func (a *ApplicationPlugin) Query(ctx context.Context, query plugin.Query) plugi
 			Icon:        icon,
 			Score:       match.score,
 			Actions:     actions,
+			Restore:     &plugin.QueryResultRestore{Data: contextData},
 		}
 
 		// Launchpad mode is a static app grid that replaces macOS Launchpad's removed entry point.
@@ -741,7 +757,7 @@ func (a *ApplicationPlugin) Query(ctx context.Context, query plugin.Query) plugi
 		// but those running-state updates make a Launchpad-style grid noisy and can resize cells while browsing.
 		if !isLaunchpadQuery {
 			trackedStoreStart := time.Now()
-			a.trackedResults.Store(result.Id, entry.info)
+			a.trackResult(query.SessionId, query.Id, result.Id, entry.info)
 			resultTrackStoreUs = time.Since(trackedStoreStart).Microseconds()
 			trackedStoreUs += resultTrackStoreUs
 		}
@@ -750,7 +766,6 @@ func (a *ApplicationPlugin) Query(ctx context.Context, query plugin.Query) plugi
 		resultBuildUs := time.Since(resultBuildStart).Microseconds()
 		if resultBuildUs > maxBuildResultUs {
 			maxBuildResultUs = resultBuildUs
-			maxBuildResultTitle = match.displayName
 			maxBuildActionUs = resultActionBuildUs
 			maxBuildIconUs = resultIconSelectUs
 			maxBuildTrackUs = resultTrackStoreUs
@@ -782,7 +797,6 @@ func (a *ApplicationPlugin) Query(ctx context.Context, query plugin.Query) plugi
 	queryTracker := timetracking.New("app_query_done")
 	if queryTracker.Enabled() {
 		queryTracker.SetRawString("queryId", query.Id)
-		queryTracker.SetString("search", query.Search)
 		queryTracker.SetInt("entries", len(entries))
 		queryTracker.SetInt("scanned", scannedEntries)
 		queryTracker.SetBool("reused", canReuseCachedMatches)
@@ -804,7 +818,6 @@ func (a *ApplicationPlugin) Query(ctx context.Context, query plugin.Query) plugi
 		queryTracker.SetInt64("storeCacheUs", storeCacheUs)
 		queryTracker.SetInt64("layoutUs", layoutUs)
 		queryTracker.SetInt64("maxBuildResultUs", maxBuildResultUs)
-		queryTracker.SetString("maxBuildResultTitle", maxBuildResultTitle)
 		queryTracker.SetInt64("maxBuildActionUs", maxBuildActionUs)
 		queryTracker.SetInt64("maxBuildIconUs", maxBuildIconUs)
 		queryTracker.SetInt64("maxBuildTrackUs", maxBuildTrackUs)
@@ -866,40 +879,40 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 			ContextData: contextData,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				launchStart := time.Now()
-				util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=start app=%q path=%q", info.Name, info.Path))
+				util.GetLogger().Info(ctx, "app_launch_timing stage=start")
 				defer func() {
-					util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=done path=%q totalMs=%d", info.Path, time.Since(launchStart).Milliseconds()))
+					util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=done totalMs=%d", time.Since(launchStart).Milliseconds()))
 				}()
 				analytics.TrackAppLaunched(ctx, fmt.Sprintf("%s:%s", info.Type, info.Name), displayName)
 
 				// macOS activates the running app when its bundle is opened.
 				// Windows and Linux raise an existing window before starting another process.
 				if util.IsWindows() {
-					util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=get_pid_start path=%q elapsedMs=%d", info.Path, time.Since(launchStart).Milliseconds()))
+					util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=get_pid_start elapsedMs=%d", time.Since(launchStart).Milliseconds()))
 					pidStart := time.Now()
 					currentPid := a.retriever.GetPid(ctx, info)
-					util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=get_pid_done path=%q pid=%d costMs=%d", info.Path, currentPid, time.Since(pidStart).Milliseconds()))
+					util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=get_pid_done pid=%d costMs=%d", currentPid, time.Since(pidStart).Milliseconds()))
 					if currentPid > 0 {
 						// App is running, try to activate its window
-						util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=activate_start path=%q pid=%d", info.Path, currentPid))
+						util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=activate_start pid=%d", currentPid))
 						activateStart := time.Now()
 						activated := window.ActivateWindowByPid(currentPid)
-						util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=activate_done path=%q pid=%d activated=%t costMs=%d", info.Path, currentPid, activated, time.Since(activateStart).Milliseconds()))
+						util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=activate_done pid=%d activated=%t costMs=%d", currentPid, activated, time.Since(activateStart).Milliseconds()))
 						if activated {
-							a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Activated existing window for %s (PID: %d)", info.Name, currentPid))
+							a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("activated existing application window: pid=%d", currentPid))
 							return
 						}
 						// If activation failed, fall through to launch new instance
-						a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Could not activate window for %s, launching new instance", info.Name))
+						a.api.Log(ctx, plugin.LogLevelInfo, "window activation failed, launching new instance")
 					}
 				}
 				if util.IsLinux() {
-					util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=activate_start path=%q", info.Path))
+					util.GetLogger().Info(ctx, "app_launch_timing stage=activate_start")
 					activateStart := time.Now()
 					activated := tryActivateExistingLinuxApp(ctx, a.api, info)
-					util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=activate_done path=%q activated=%t costMs=%d", info.Path, activated, time.Since(activateStart).Milliseconds()))
+					util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=activate_done activated=%t costMs=%d", activated, time.Since(activateStart).Milliseconds()))
 					if activated {
-						a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Activated existing window for %s", info.Name))
+						a.api.Log(ctx, plugin.LogLevelInfo, "activated existing application window")
 						return
 					}
 				}
@@ -908,28 +921,28 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 				// executables. Launching them through gio preserves the desktop entry's Exec
 				// handling and environment wrappers; xdg-open remains the compatibility fallback.
 				var runErr error
-				util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=shell_open_start path=%q", info.Path))
+				util.GetLogger().Info(ctx, "app_launch_timing stage=shell_open_start")
 				shellStart := time.Now()
 				if util.IsLinux() && strings.HasSuffix(strings.ToLower(info.Path), ".desktop") {
 					_, runErr = shell.Run("gio", "launch", info.Path)
 					if runErr != nil {
-						a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("gio launch failed for %s: %s", info.Path, runErr.Error()))
+						a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("gio launch failed for %s: %s", diagnostic.PathKind(info.Path), diagnostic.ErrorKind(runErr)))
 						runErr = shell.Open(info.Path)
 					}
 				} else {
 					runErr = shell.Open(info.Path)
 				}
 				// Shell return time does not include asynchronous work or the application's window startup.
-				util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=shell_open_done path=%q costMs=%d error=%v", info.Path, time.Since(shellStart).Milliseconds(), runErr))
+				util.GetLogger().Info(ctx, fmt.Sprintf("app_launch_timing stage=shell_open_done costMs=%d error=%T", time.Since(shellStart).Milliseconds(), runErr))
 				if runErr != nil {
-					a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening app %s: %s", info.Path, runErr.Error()))
+					a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening app %s: %s", diagnostic.PathKind(info.Path), diagnostic.ErrorKind(runErr)))
 					a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(a.api.GetTranslation(ctx, "plugin_app_open_failed_description"), runErr.Error())})
 				}
 			},
 		},
 	}
 
-	actions = append(actions, a.buildNewWindowAction(info, displayName, contextData, actions[0]))
+	actions = append(actions, a.buildNewWindowAction(info, displayName, contextData, actions[0].Action))
 
 	if util.IsWindows() {
 		extension := strings.ToLower(filepath.Ext(info.Path))
@@ -944,7 +957,7 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 					analytics.TrackAppLaunched(ctx, fmt.Sprintf("%s:%s", info.Type, info.Name), displayName)
 
 					if err := openAppAsAdministrator(info.Path); err != nil {
-						a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening app as administrator %s: %s", info.Path, err.Error()))
+						a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening app as administrator %s: %s", diagnostic.PathKind(info.Path), diagnostic.ErrorKind(err)))
 						a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(a.api.GetTranslation(ctx, "plugin_app_open_failed_description"), err.Error())})
 					}
 				},
@@ -959,7 +972,7 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 			ContextData: contextData,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := a.retriever.OpenAppFolder(ctx, info); err != nil {
-					a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening folder: %s", err.Error()))
+					a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening folder: %s", diagnostic.ErrorKind(err)))
 					a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(a.api.GetTranslation(ctx, "plugin_app_open_failed_description"), err.Error())})
 				}
 			},
@@ -972,7 +985,7 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 		ContextData: contextData,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := clipboard.WriteText(info.Path); err != nil {
-				a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error copying app path: %s", err.Error()))
+				a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error copying app path: %s", diagnostic.ErrorKind(err)))
 				a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 			}
 		},
@@ -984,7 +997,7 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 		ContextData: contextData,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := clipboard.WriteText(appCopyName(displayName, info)); err != nil {
-				a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error copying app name: %s", err.Error()))
+				a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error copying app name: %s", diagnostic.ErrorKind(err)))
 				a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 			}
 		},
@@ -1012,10 +1025,10 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 			Icon:        icons.Get(icons.ActionContextMenu),
 			ContextData: contextData,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				a.api.Log(ctx, plugin.LogLevelInfo, "Showing context menu for: "+info.Path)
+				a.api.Log(ctx, plugin.LogLevelInfo, "showing app context menu")
 				err := nativecontextmenu.ShowContextMenu(info.Path)
 				if err != nil {
-					a.api.Log(ctx, plugin.LogLevelError, err.Error())
+					a.api.Log(ctx, plugin.LogLevelError, "open application context menu failed: "+diagnostic.ErrorKind(err))
 					a.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 				}
 			},
@@ -1148,7 +1161,7 @@ func (a *ApplicationPlugin) getRunningProcessResult(app appInfo) (tails []plugin
 	ctx := context.Background()
 	stat, err := a.retriever.GetProcessStat(ctx, app)
 	if err != nil {
-		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("error getting process stat for %s: %s", app.Name, err.Error()))
+		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("failed to read application process status: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -1240,7 +1253,7 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 		})
 	}
 	if refreshErr := feed.Refresh(ctx, roots); refreshErr != nil {
-		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to start app change feed: %s", refreshErr.Error()))
+		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to start app change feed: %s", diagnostic.ErrorKind(refreshErr)))
 		return
 	}
 	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app change feed started: roots=%d mode=%s", len(roots), feed.Mode()))
@@ -1329,7 +1342,6 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 			if !inScope {
 				continue
 			}
-			a.logAppChangeFeedSignal(ctx, signal, rootPaths)
 			change, ok := a.getActionableAppChange(signal, appExtensions, rootPaths)
 			if !ok {
 				continue
@@ -1350,7 +1362,7 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 				continue
 			}
 			pending[a.appChangeTaskKey(change)] = change
-			a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app change feed accepted: path=%s semantic=%s isDir=%t pending=%d", change.Path, change.SemanticKind, change.PathIsDir, len(pending)))
+			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app change feed accepted: pathKind=%s semantic=%s isDir=%t pending=%d", diagnostic.PathKind(change.Path), change.SemanticKind, change.PathIsDir, len(pending)))
 			scheduleFlush(time.Now())
 		}
 	}
@@ -1375,7 +1387,7 @@ func (a *ApplicationPlugin) getFallbackReconcileDirectories(ctx context.Context,
 				continue
 			}
 			if snapshotErr != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to inspect app change feed for %s, enabling fallback reconciliation: %s", root.Path, snapshotErr.Error()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to inspect app change feed for %s, enabling fallback reconciliation: %s", diagnostic.PathKind(root.Path), diagnostic.ErrorKind(snapshotErr)))
 			}
 		}
 
@@ -1388,34 +1400,6 @@ func (a *ApplicationPlugin) getFallbackReconcileDirectories(ctx context.Context,
 		selected = append(selected, directory)
 	}
 	return selected
-}
-
-func (a *ApplicationPlugin) logAppChangeFeedSignal(ctx context.Context, signal filesearch.ChangeSignal, rootPaths map[string]string) {
-	rootPath := rootPaths[signal.RootID]
-	if rootPath == "" {
-		rootPath = "<unknown>"
-	}
-	at := ""
-	if !signal.At.IsZero() {
-		at = signal.At.Format(time.RFC3339Nano)
-	}
-	// Diagnostic logging only: the app change feed crosses from filesearch into
-	// the app plugin here, so log the raw signal before filtering to verify
-	// installer/uninstaller flows without changing indexing behavior.
-	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf(
-		"app change feed signal: kind=%s semantic=%s feed=%s root=%s rootPath=%s path=%s isDir=%t pathTypeKnown=%t reason=%s cursor=%s at=%s",
-		signal.Kind,
-		signal.SemanticKind,
-		signal.FeedType,
-		signal.RootID,
-		rootPath,
-		signal.Path,
-		signal.PathIsDir,
-		signal.PathTypeKnown,
-		signal.Reason,
-		signal.Cursor,
-		at,
-	))
 }
 
 func (a *ApplicationPlugin) watchRootOnlyAppChanges(ctx context.Context, appDirectories []appDirectory, appExtensions []string) {
@@ -1431,7 +1415,7 @@ func (a *ApplicationPlugin) watchRootOnlyAppChanges(ctx context.Context, appDire
 				return
 			}
 
-			a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app %s changed (%s)", appPath, e.Op))
+			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s changed (%s)", diagnostic.PathKind(appPath), e.Op))
 			changed := false
 			if e.Op&fsnotify.Remove == fsnotify.Remove || e.Op&fsnotify.Rename == fsnotify.Rename {
 				changed = a.removeIndexedAppByPath(ctx, appPath)
@@ -1469,7 +1453,7 @@ func (a *ApplicationPlugin) getAppChangeRoots(ctx context.Context) []filesearch.
 		seen[key] = true
 		info, statErr := os.Stat(cleanPath)
 		if statErr != nil {
-			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("skip app change root %s: %s", cleanPath, statErr.Error()))
+			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("skip app change root %s: %s", diagnostic.PathKind(cleanPath), diagnostic.ErrorKind(statErr)))
 			continue
 		}
 		if !info.IsDir() {
@@ -1508,7 +1492,7 @@ func (a *ApplicationPlugin) getActionableAppChange(signal filesearch.ChangeSigna
 		return appPendingChange{}, false
 	}
 	if signal.Path == "" {
-		a.api.Log(context.Background(), plugin.LogLevelInfo, fmt.Sprintf("app change feed skipped: empty path semantic=%s reason=%s", signal.SemanticKind, signal.Reason))
+		a.api.Log(context.Background(), plugin.LogLevelDebug, fmt.Sprintf("app change feed skipped: empty path semantic=%s", signal.SemanticKind))
 		return appPendingChange{}, false
 	}
 	changePath := filepath.Clean(signal.Path)
@@ -1516,7 +1500,7 @@ func (a *ApplicationPlugin) getActionableAppChange(signal filesearch.ChangeSigna
 		if rootPath := rootPaths[signal.RootID]; rootPath != "" && a.pathCacheKey(filepath.Clean(rootPath)) == a.pathCacheKey(changePath) {
 			// Updating every cached app under a removed root would be a hidden full
 			// reconcile, so only removals below the root are handled here.
-			a.api.Log(context.Background(), plugin.LogLevelInfo, fmt.Sprintf("app change feed skipped: removed path is the root path=%s", changePath))
+			a.api.Log(context.Background(), plugin.LogLevelDebug, fmt.Sprintf("app change feed skipped: removed path is the root pathKind=%s", diagnostic.PathKind(changePath)))
 			return appPendingChange{}, false
 		}
 
@@ -1530,7 +1514,7 @@ func (a *ApplicationPlugin) getActionableAppChange(signal filesearch.ChangeSigna
 		if a.hasIndexedAppsUnderDirectory(changePath) {
 			return appPendingChange{Path: changePath, SemanticKind: filesearch.ChangeSemanticKindRemove, PathIsDir: true}, true
 		}
-		a.api.Log(context.Background(), plugin.LogLevelInfo, fmt.Sprintf("app change feed skipped: removed path did not match cached app path=%s", changePath))
+		a.api.Log(context.Background(), plugin.LogLevelDebug, fmt.Sprintf("app change feed skipped: removed path did not match cached app pathKind=%s", diagnostic.PathKind(changePath)))
 		return appPendingChange{}, false
 	}
 	if signal.PathIsDir {
@@ -1544,12 +1528,12 @@ func (a *ApplicationPlugin) getActionableAppChange(signal filesearch.ChangeSigna
 			// just this directory so nested shortcuts update without a full app scan.
 			return appPendingChange{Path: changePath, SemanticKind: signal.SemanticKind, PathIsDir: true}, true
 		default:
-			a.api.Log(context.Background(), plugin.LogLevelInfo, fmt.Sprintf("app change feed skipped: directory path=%s semantic=%s reason=%s", signal.Path, signal.SemanticKind, signal.Reason))
+			a.api.Log(context.Background(), plugin.LogLevelDebug, fmt.Sprintf("app change feed skipped: directory pathKind=%s semantic=%s", diagnostic.PathKind(signal.Path), signal.SemanticKind))
 			return appPendingChange{}, false
 		}
 	}
 	if !a.isAppPathExtensionMatch(changePath, appExtensions) {
-		a.api.Log(context.Background(), plugin.LogLevelInfo, fmt.Sprintf("app change feed skipped: extension mismatch path=%s semantic=%s reason=%s", signal.Path, signal.SemanticKind, signal.Reason))
+		a.api.Log(context.Background(), plugin.LogLevelDebug, fmt.Sprintf("app change feed skipped: extension mismatch pathKind=%s semantic=%s", diagnostic.PathKind(signal.Path), signal.SemanticKind))
 		return appPendingChange{}, false
 	}
 
@@ -1560,7 +1544,7 @@ func (a *ApplicationPlugin) getActionableAppChange(signal filesearch.ChangeSigna
 		filesearch.ChangeSemanticKindModify:
 		return appPendingChange{Path: changePath, SemanticKind: signal.SemanticKind}, true
 	default:
-		a.api.Log(context.Background(), plugin.LogLevelInfo, fmt.Sprintf("app change feed skipped: semantic=%s path=%s reason=%s", signal.SemanticKind, signal.Path, signal.Reason))
+		a.api.Log(context.Background(), plugin.LogLevelDebug, fmt.Sprintf("app change feed skipped: semantic=%s pathKind=%s", signal.SemanticKind, diagnostic.PathKind(signal.Path)))
 		return appPendingChange{}, false
 	}
 }
@@ -1588,7 +1572,7 @@ func (a *ApplicationPlugin) applyPendingAppChanges(ctx context.Context, pending 
 			changed = a.removeIndexedAppByPath(ctx, change.Path) || changed
 		case filesearch.ChangeSemanticKindCreate, filesearch.ChangeSemanticKindModify, filesearch.ChangeSemanticKindRename:
 			if _, statErr := os.Stat(change.Path); statErr != nil {
-				a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app change feed stat failed, removing cached entry if present: path=%s err=%s", change.Path, statErr.Error()))
+				a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app change feed stat failed, removing cached entry if present: pathKind=%s err=%s", diagnostic.PathKind(change.Path), diagnostic.ErrorKind(statErr)))
 				changed = a.removeIndexedAppByPath(ctx, change.Path) || changed
 				continue
 			}
@@ -1614,10 +1598,10 @@ func (a *ApplicationPlugin) removeIndexedAppByPath(ctx context.Context, appPath 
 			continue
 		}
 		a.apps = append(a.apps[:i], a.apps[i+1:]...)
-		a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app %s removed by change feed", appPath))
+		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s removed by change feed", diagnostic.PathKind(appPath)))
 		return true
 	}
-	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app %s remove requested by change feed but no cached entry matched", appPath))
+	a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s remove requested by change feed but no cached entry matched", diagnostic.PathKind(appPath)))
 	return false
 }
 
@@ -1641,12 +1625,12 @@ func (a *ApplicationPlugin) removeIndexedAppsUnderDirectory(ctx context.Context,
 		kept = append(kept, app)
 	}
 	if removed == 0 {
-		a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app directory %s remove requested by change feed but no cached entries matched", directoryPath))
+		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app directory %s remove requested by change feed but no cached entries matched", diagnostic.PathKind(directoryPath)))
 		return false
 	}
 
 	a.apps = kept
-	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app directory %s removed %d cached apps by change feed", directoryPath, removed))
+	a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app directory %s removed %d cached apps by change feed", diagnostic.PathKind(directoryPath), removed))
 	return true
 }
 
@@ -1662,7 +1646,7 @@ func (a *ApplicationPlugin) reconcileIndexedAppsInDirectory(ctx context.Context,
 func (a *ApplicationPlugin) reconcileIndexedAppsInAppDirectory(ctx context.Context, directory appDirectory) bool {
 	info, statErr := os.Stat(directory.Path)
 	if statErr != nil {
-		a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app change feed directory stat failed, removing cached entries if present: path=%s err=%s", directory.Path, statErr.Error()))
+		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app change feed directory stat failed, removing cached entries if present: pathKind=%s err=%s", diagnostic.PathKind(directory.Path), diagnostic.ErrorKind(statErr)))
 		return a.removeIndexedAppsUnderDirectory(ctx, directory.Path)
 	}
 	if !info.IsDir() {
@@ -1700,7 +1684,7 @@ func (a *ApplicationPlugin) reconcileIndexedAppsInAppDirectory(ctx context.Conte
 		changed = a.removeIndexedAppByPath(ctx, app.Path) || changed
 	}
 
-	message := fmt.Sprintf("app directory %s reconciled by change feed: paths=%d changed=%t", directory.Path, len(paths), changed)
+	message := fmt.Sprintf("app directory reconciled by change feed: paths=%d changed=%t", len(paths), changed)
 	if changed {
 		a.api.Log(ctx, plugin.LogLevelInfo, message)
 	} else {
@@ -1782,7 +1766,7 @@ func (a *ApplicationPlugin) upsertIndexedAppByPath(ctx context.Context, appPath 
 	}
 	if getErr != nil {
 		if !errors.Is(getErr, errSkipAppIndexing) {
-			a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error getting app info for %s: %s", appPath, getErr.Error()))
+			a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read application metadata: %T", getErr))
 		}
 		if modifiedUnix != 0 {
 			a.unparsableApps.Store(key, modifiedUnix)
@@ -1804,16 +1788,16 @@ func (a *ApplicationPlugin) upsertIndexedAppByPath(ctx context.Context, appPath 
 		// freshness check failed. Reporting that as a change would rebuild the query
 		// index and rewrite the cache file for nothing.
 		if app.equals(info) {
-			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s reparsed by change feed without changes", appPath))
+			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s reparsed by change feed without changes", diagnostic.PathKind(appPath)))
 			return false
 		}
 		a.apps[i] = info
-		a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app %s updated by change feed", appPath))
+		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s updated by change feed", diagnostic.PathKind(appPath)))
 		return true
 	}
 
 	a.apps = append(a.apps, info)
-	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app %s added by change feed", appPath))
+	a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s added by change feed", diagnostic.PathKind(appPath)))
 	return true
 }
 
@@ -1868,7 +1852,7 @@ func (a *ApplicationPlugin) indexApps(ctx context.Context) {
 	if retriever, ok := a.retriever.(extraAppPathRetriever); ok {
 		paths, err := retriever.GetExtraAppPaths(ctx)
 		if err != nil {
-			a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error getting extra app paths: %s", err.Error()))
+			a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error getting extra app paths: %s", diagnostic.ErrorKind(err)))
 		} else {
 			extraAppPaths = paths
 		}
@@ -1884,7 +1868,7 @@ func (a *ApplicationPlugin) indexApps(ctx context.Context) {
 	phaseStarted = time.Now()
 	extraApps, err := a.retriever.GetExtraApps(ctx)
 	if err != nil {
-		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error getting extra apps: %s", err.Error()))
+		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error getting extra apps: %s", diagnostic.ErrorKind(err)))
 	}
 	tracker.SetElapsedMs("extraDiscoveryMs", phaseStarted.UnixMilli())
 	tracker.SetInt("extraApps", len(extraApps))
@@ -2090,7 +2074,7 @@ func (a *ApplicationPlugin) indexAppsByPaths(ctx context.Context, appPaths []str
 					started := time.Now()
 					defer func() {
 						if elapsed := time.Since(started); elapsed >= 250*time.Millisecond {
-							util.GetLogger().Info(ctx, fmt.Sprintf("app_index_slow_path path=%q costMs=%d", appPath, elapsed.Milliseconds()))
+							util.GetLogger().Info(ctx, fmt.Sprintf("app_index_slow_path costMs=%d", elapsed.Milliseconds()))
 						}
 					}()
 					if progress != nil {
@@ -2099,7 +2083,7 @@ func (a *ApplicationPlugin) indexAppsByPaths(ctx context.Context, appPaths []str
 
 					fileInfo, statErr := os.Stat(appPath)
 					if statErr != nil {
-						a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error stating %s: %s", appPath, statErr.Error()))
+						a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to stat application: %T", statErr))
 						return
 					}
 
@@ -2114,10 +2098,10 @@ func (a *ApplicationPlugin) indexAppsByPaths(ctx context.Context, appPaths []str
 					info, getErr := a.retriever.ParseAppInfo(ctx, appPath)
 					if getErr != nil {
 						if errors.Is(getErr, errSkipAppIndexing) {
-							a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("skip indexing app %s: %s", appPath, getErr.Error()))
+							a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("skip indexing app %s: %s", diagnostic.PathKind(appPath), diagnostic.ErrorKind(getErr)))
 							return
 						}
-						a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error getting app info for %s: %s", appPath, getErr.Error()))
+						a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read application metadata: %T", getErr))
 						return
 					}
 
@@ -2183,7 +2167,7 @@ func (a *ApplicationPlugin) reconcileExtraApps(ctx context.Context) bool {
 
 	desired, err := lister.ListExtraApps(ctx, existingByPath)
 	if err != nil {
-		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error listing extra apps: %s", err.Error()))
+		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error listing extra apps: %s", diagnostic.ErrorKind(err)))
 		return false
 	}
 	if len(desired) == 0 && len(existingByPath) > 0 {
@@ -2196,13 +2180,8 @@ func (a *ApplicationPlugin) reconcileExtraApps(ctx context.Context) bool {
 		return false
 	}
 	added = a.indexExtraApps(ctx, added, nil)
-	for _, addedApp := range added {
-		kept = append(kept, addedApp)
-		a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("extra app added by AppsFolder reconcile: %s", addedApp.Name))
-	}
-	for _, name := range removed {
-		a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("extra app removed by AppsFolder reconcile: %s", name))
-	}
+	kept = append(kept, added...)
+	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("AppsFolder reconciled: added=%d removed=%d", len(added), len(removed)))
 
 	a.apps = kept
 	a.rebuildHotkeyAppCandidates(ctx)
@@ -2545,7 +2524,7 @@ func (a *ApplicationPlugin) scanAppPaths(ctx context.Context, appDirectories []a
 
 		appPath, readErr := os.ReadDir(dir.Path)
 		if readErr != nil {
-			a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error reading directory %s: %s", dir.Path, readErr.Error()))
+			a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read application directory: %T", readErr))
 			continue
 		}
 		ignoreMatchers := a.getIgnoreRuleMatchersSnapshot()
@@ -2599,7 +2578,7 @@ func (a *ApplicationPlugin) scanAppPaths(ctx context.Context, appDirectories []a
 					return a.isPathAtOrUnderDirectory(cleanSubDir, excludePath)
 				})
 				if isExcluded {
-					a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("skipping excluded directory: %s", subDir))
+					a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("skipping excluded directoryKind: %s", diagnostic.PathKind(subDir)))
 					continue
 				}
 			}
@@ -2630,15 +2609,15 @@ func (a *ApplicationPlugin) saveAppToCache(ctx context.Context) {
 		Apps:    a.apps,
 	})
 	if marshalErr != nil {
-		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error marshalling app cache: %s", marshalErr.Error()))
+		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error marshalling app cache: %s", diagnostic.ErrorKind(marshalErr)))
 		return
 	}
 	writeErr := os.WriteFile(cachePath, cacheContent, 0644)
 	if writeErr != nil {
-		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error writing app cache: %s", writeErr.Error()))
+		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error writing app cache: %s", diagnostic.ErrorKind(writeErr)))
 		return
 	}
-	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("wrote app cache to %s", cachePath))
+	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("wrote app cache to %s", diagnostic.PathKind(cachePath)))
 }
 
 func (a *ApplicationPlugin) getAppCachePath() string {
@@ -2669,13 +2648,13 @@ func (a *ApplicationPlugin) loadAppCache(ctx context.Context) ([]appInfo, error)
 
 	cacheContent, readErr := os.ReadFile(cachePath)
 	if readErr != nil {
-		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error reading app cache file: %s", readErr.Error()))
+		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error reading app cache file: %s", diagnostic.ErrorKind(readErr)))
 		return nil, readErr
 	}
 
 	apps, err := parseAppCacheContent(cacheContent)
 	if err != nil {
-		a.api.Log(ctx, plugin.LogLevelWarning, err.Error())
+		a.api.Log(ctx, plugin.LogLevelWarning, "parse application cache failed: "+diagnostic.ErrorKind(err))
 		return nil, err
 	}
 
@@ -2708,7 +2687,7 @@ func (a *ApplicationPlugin) removeDuplicateApps(ctx context.Context, apps []appI
 			seen[key] = true
 			result = append(result, app)
 		} else {
-			a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("removed duplicate app: %s (%s)", app.Name, app.Path))
+			a.api.Log(ctx, plugin.LogLevelDebug, "removed duplicate application entry")
 		}
 	}
 
@@ -2716,14 +2695,15 @@ func (a *ApplicationPlugin) removeDuplicateApps(ctx context.Context, apps []appI
 	return result
 }
 
-func (a *ApplicationPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
+// RestoreQueryResult rebuilds an installed application result from its saved identity data.
+func (a *ApplicationPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
 	contextData := appContextData{
-		Name: mruData.ContextData["name"],
-		Path: mruData.ContextData["path"],
-		Type: mruData.ContextData["type"],
+		Name: request.Data["name"],
+		Path: request.Data["path"],
+		Type: request.Data["type"],
 	}
 	if contextData.Path == "" && contextData.Name == "" {
-		return nil, fmt.Errorf("empty app context data")
+		return nil, fmt.Errorf("empty app restore data")
 	}
 
 	var appInfo *appInfo
@@ -2752,19 +2732,72 @@ func (a *ApplicationPlugin) handleMRURestore(ctx context.Context, mruData plugin
 		Title:       displayName,
 		SubTitle:    displayPath,
 		IdentityKey: appResultIdentityKey(*appInfo),
-		Icon:        appInfo.Icon, // Use current icon instead of cached MRU icon to handle cache invalidation
-		Actions:     a.buildAppActions(*appInfo, displayName, mruData.ContextData),
+		Icon:        appInfo.Icon, // Use current icon instead of cached snapshot icon to handle cache invalidation
+		Actions:     a.buildAppActions(*appInfo, displayName, nil),
+		Restore:     &plugin.QueryResultRestore{Data: request.Data},
 	}
 
 	// Track this result for periodic refresh (refreshRunningApps will handle running state)
-	a.trackedResults.Store(result.Id, *appInfo)
+	a.trackResult(util.GetContextSessionId(ctx), util.GetContextQueryId(ctx), result.Id, *appInfo)
 
 	return result, nil
+}
+
+func (a *ApplicationPlugin) ensureTrackedMaps() {
+	if a.trackedResults == nil {
+		a.trackedResults = util.NewHashMap[string, trackedAppResult]()
+	}
+	if a.latestTrackedQuery == nil {
+		a.latestTrackedQuery = util.NewHashMap[string, string]()
+	}
+}
+
+// advanceTrackedQuery drops tracked results from superseded queries in the same session
+// so refreshRunningApps never polls rows from stale keystrokes.
+func (a *ApplicationPlugin) advanceTrackedQuery(sessionID, queryID string) {
+	if sessionID == "" || queryID == "" {
+		return
+	}
+	a.ensureTrackedMaps()
+	var changed bool
+	a.latestTrackedQuery.Compute(sessionID, func(previous string, exists bool) (string, bool) {
+		changed = !exists || previous != queryID
+		return queryID, true
+	})
+	if !changed {
+		return
+	}
+	var stale []string
+	a.trackedResults.Range(func(resultID string, item trackedAppResult) bool {
+		if item.sessionID == sessionID && item.queryID != queryID {
+			stale = append(stale, resultID)
+		}
+		return true
+	})
+	for _, resultID := range stale {
+		a.trackedResults.Delete(resultID)
+	}
+}
+
+func (a *ApplicationPlugin) trackResult(sessionID, queryID, resultID string, info appInfo) {
+	if resultID == "" {
+		return
+	}
+	a.advanceTrackedQuery(sessionID, queryID)
+	a.ensureTrackedMaps()
+	a.trackedResults.Store(resultID, trackedAppResult{
+		sessionID: sessionID,
+		queryID:   queryID,
+		info:      info,
+	})
 }
 
 func (a *ApplicationPlugin) refreshRunningApps(ctx context.Context) {
 	// Skip refresh unless the primary launcher is visible.
 	if !a.api.IsVisible(context.Background()) {
+		return
+	}
+	if a.trackedResults == nil {
 		return
 	}
 
@@ -2776,21 +2809,34 @@ func (a *ApplicationPlugin) refreshRunningApps(ctx context.Context) {
 
 	type updateItem struct {
 		resultId string
-		app      appInfo
+		tracked  trackedAppResult
 	}
 
 	var toRemove []string
 	var toUpdate []updateItem
 
-	for resultId, appInfo := range trackedResultsSnapshot {
+	for resultId, tracked := range trackedResultsSnapshot {
+		if tracked.sessionID != "" && tracked.queryID != "" && a.latestTrackedQuery != nil {
+			if latest, ok := a.latestTrackedQuery.Load(tracked.sessionID); ok && latest != tracked.queryID {
+				toRemove = append(toRemove, resultId)
+				continue
+			}
+		}
+
+		resultCtx := ctx
+		if tracked.sessionID != "" && tracked.queryID != "" {
+			resultCtx = util.WithQueryIdContext(util.WithSessionContext(ctx, tracked.sessionID), tracked.queryID)
+		}
+
 		// Try to get the result, if it returns nil, the result is no longer visible
-		updatableResult := a.api.GetUpdatableResult(ctx, resultId)
+		updatableResult := a.api.GetUpdatableResult(resultCtx, resultId)
 		if updatableResult == nil {
 			// Mark for removal from tracking queue
 			toRemove = append(toRemove, resultId)
 			continue
 		}
 
+		appInfo := tracked.info
 		// Update Pid first (app may have been restarted with a new Pid, or started for the first time)
 		currentPid := a.retriever.GetPid(ctx, appInfo)
 		pidChanged := currentPid != appInfo.Pid
@@ -2798,7 +2844,14 @@ func (a *ApplicationPlugin) refreshRunningApps(ctx context.Context) {
 
 		if pidChanged {
 			// Don't call Store here (would cause deadlock), collect for later update
-			toUpdate = append(toUpdate, updateItem{resultId, appInfo})
+			toUpdate = append(toUpdate, updateItem{
+				resultId: resultId,
+				tracked: trackedAppResult{
+					sessionID: tracked.sessionID,
+					queryID:   tracked.queryID,
+					info:      appInfo,
+				},
+			})
 		}
 
 		// Only populate fields changed by this refresh tick. GetUpdatableResult
@@ -2847,13 +2900,13 @@ func (a *ApplicationPlugin) refreshRunningApps(ctx context.Context) {
 						// peacefully kill the process
 						p, getErr := os.FindProcess(currentAppPid)
 						if getErr != nil {
-							a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error finding process %d: %s", currentAppPid, getErr.Error()))
+							a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error finding process %d: %s", currentAppPid, diagnostic.ErrorKind(getErr)))
 							return
 						}
 
 						killErr := p.Kill()
 						if killErr != nil {
-							a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error killing process %d: %s", currentAppPid, killErr.Error()))
+							a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error killing process %d: %s", currentAppPid, diagnostic.ErrorKind(killErr)))
 						}
 					},
 				})
@@ -2882,7 +2935,7 @@ func (a *ApplicationPlugin) refreshRunningApps(ctx context.Context) {
 		// Only push update to UI if something actually changed
 		if needsUpdate {
 			// If UpdateResult returns false, the result is no longer visible in UI
-			if !a.api.UpdateResult(ctx, update) {
+			if !a.api.UpdateResult(resultCtx, update) {
 				toRemove = append(toRemove, resultId)
 			}
 		}
@@ -2891,7 +2944,7 @@ func (a *ApplicationPlugin) refreshRunningApps(ctx context.Context) {
 	// Write back after the snapshot walk so query-time stores are not blocked by
 	// refresh work.
 	for _, item := range toUpdate {
-		a.trackedResults.Store(item.resultId, item.app)
+		a.trackedResults.Store(item.resultId, item.tracked)
 	}
 
 	// Clean up results that are no longer visible

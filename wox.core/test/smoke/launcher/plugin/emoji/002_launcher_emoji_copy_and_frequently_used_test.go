@@ -25,23 +25,7 @@ func Test002LauncherEmojiCopyAndFrequentlyUsed(t *testing.T) {
 		if len(results) != 1 {
 			t.Fatalf("robot results = %+v, want one result", results)
 		}
-		// The default action is Paste, whose delayed keystroke can land in the
-		// reopened launcher. This case needs Copy without an external paste.
-		snapshot = smoke.OpenResultActionPanel(t, ctx, client)
-		copyAction, found := emojiActionByLabel(snapshot, "Copy emoji", "复制表情", "Copiar emoji", "Копировать эмодзи")
-		if !found {
-			t.Fatalf("Copy emoji action was not exposed: %+v", emojiActions(snapshot))
-		}
-		if err := client.Perform(ctx, copyAction.AutomationID, woxui.AccessibilityActionActivate, ""); err != nil {
-			t.Fatalf("copy robot emoji: %v", err)
-		}
-		waitForClipboardText(t, ctx, "🤖")
-		// The UI hides after scheduling Copy, before its usage write necessarily finishes.
-		if _, err := client.WaitForWindowState(ctx, "primary", func(state automationdriver.WindowState) bool {
-			return state.Exists && !state.Visible && state.Lifecycle == "hidden"
-		}); err != nil {
-			t.Fatalf("wait for launcher to hide after copying: %v", err)
-		}
+		smoke.CopySelectedResultText(t, ctx, client, "plugin_emoji_copy", "🤖")
 		waitForEmojiUsagePersisted(t, ctx, "🤖")
 
 		smoke.ShowLauncher(t, ctx, client)

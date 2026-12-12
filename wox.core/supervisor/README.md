@@ -37,7 +37,7 @@ After an abnormal exit the supervisor waits up to 10 seconds for a dump and
 explicitly logs when none was collected. A late WER dump remains in the dump
 directory but is not retroactively added to an already exported report.
 
-## Windows UI hangs
+## UI hangs
 
 While a child is alive, the supervisor probes its top-level windows (including
 hidden windows) every 5 seconds with a bounded `WM_NULL` request. At least 30
@@ -49,8 +49,13 @@ change rendering, free memory, terminate the child, or request a restart.
 
 This detects blocked window message loops, not every application-level hang:
 a thread that continues dispatching messages may still have a stalled workflow.
-No window means there is nothing to probe yet. Non-Windows platforms retain
-their existing crash handling without this native window watchdog.
+No window means there is nothing to probe yet.
+
+On Linux and macOS, Wox posts periodic heartbeats to the UI loop. The child
+publishes timestamps under the supervisor runtime directory. After sustained
+unresponsiveness the supervisor requests a goroutine stack snapshot using
+`SIGUSR1`. Snapshots stay in the local crash dump directory. The 30-second
+normal and 5-second debug thresholds share the sleep-gap handling on Windows.
 
 ## Debug sessions
 
@@ -86,7 +91,7 @@ enabling debug mode at runtime cannot restore symbols stripped during linking.
 
 Dump/report retention remains bounded to the latest five artifacts per kind.
 Full dumps can be large and contain private application data. They stay local;
-the feedback action prepares a package for manual upload. Full memory improves
+the GitHub feedback action builds a separate summary from the selected incident. The private package is available through a separate local action. Full memory improves
 postmortem inspection but does not record execution history or guarantee capture
 after forced termination, system failure, or before the first window exists.
 

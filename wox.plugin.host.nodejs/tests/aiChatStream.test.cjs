@@ -125,7 +125,7 @@ for (const terminalStatus of ["finished", "error"]) {
 
 test("AIChatStream releases callbacks when the request fails", async () => {
   const api = new PluginAPI({}, "plugin", "Plugin")
-  const failure = new Error("host websocket disconnected")
+  const failure = new Error("host IPC disconnected")
   api.invokeMethod = async () => {
     throw failure
   }

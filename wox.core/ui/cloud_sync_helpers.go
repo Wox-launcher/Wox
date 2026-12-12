@@ -9,6 +9,7 @@ import (
 	"wox/cloudsync"
 	"wox/ui/contract"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 func resolveSyncBootstrapStatus(ctx context.Context) (contract.CloudBootstrapStatus, error) {
@@ -86,7 +87,7 @@ func scheduleCloudSyncBootstrapRestore(ctx context.Context, service *cloudsync.S
 		}
 		if err := service.Manager.RestoreSnapshot(ctx); err != nil {
 			cloudsync.RecordCloudSyncBootstrapFailure(ctx, err)
-			util.GetLogger().Error(ctx, fmt.Sprintf("cloud sync bootstrap restore failed: %v", err))
+			util.GetLogger().Error(ctx, "cloud sync bootstrap restore failed: "+diagnostic.ErrorKind(err))
 			return
 		}
 		startCloudSyncManagerIfSyncEnabled(ctx, service)
@@ -103,7 +104,7 @@ func scheduleCloudSyncBootstrapInitialPush(ctx context.Context, service *cloudsy
 		state, err := cloudsync.LoadCloudSyncState(ctx)
 		if err != nil {
 			cloudsync.RecordCloudSyncBootstrapFailure(ctx, err)
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to load cloud sync bootstrap state: %v", err))
+			util.GetLogger().Error(ctx, "failed to load cloud sync bootstrap state: "+diagnostic.ErrorKind(err))
 			return
 		}
 		if state.LastError != "" {
@@ -152,7 +153,7 @@ func startCloudSyncManagerIfSyncEnabled(ctx context.Context, service *cloudsync.
 	}
 	state, err := cloudsync.LoadCloudSyncState(ctx)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to load cloud sync state before starting scheduler: %v", err))
+		util.GetLogger().Error(ctx, "failed to load cloud sync state before starting scheduler: "+diagnostic.ErrorKind(err))
 		return
 	}
 	if !state.Bootstrapped {

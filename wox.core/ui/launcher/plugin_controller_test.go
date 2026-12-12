@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	woxplugin "wox/plugin"
 	"wox/setting/definition"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
@@ -124,6 +125,20 @@ func TestPluginSettingsFormDefinitionsUseInlineLayoutForTableOnlyPlugins(t *test
 		if !definition.Value.InlineTable {
 			t.Fatalf("plugin table definition %d should use the full-width inline layout", index)
 		}
+	}
+}
+
+func TestPluginSettingsFormDefinitionsKeepInlineTablesWithProcessControls(t *testing.T) {
+	definitions := pluginSettingsFormDefinitions(pluginSettingsPlugin{
+		SettingDefinitions: []formDefinition{{Type: "table", Value: formDefinitionValue{Key: "stocks"}}},
+		Process:            &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleOnDemand},
+	})
+
+	if len(definitions) != 3 || definitions[2].Value.Key != "wox.lifecycle.background" {
+		t.Fatalf("definitions = %+v, want keywords, table, process control", definitions)
+	}
+	if !definitions[1].Value.InlineTable {
+		t.Fatalf("process controls must not disable the inline layout of a table-only plugin")
 	}
 }
 

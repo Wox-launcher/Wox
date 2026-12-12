@@ -127,7 +127,7 @@ func TestFormatMCPServersJSONRoundTrip(t *testing.T) {
 	original := []common.AIChatMCPServerConfig{
 		{
 			Name: "docs", Type: common.AIChatMCPServerTypeStreamableHTTP, Url: "https://example.com/mcp",
-			Headers: map[string]string{"Authorization": "Bearer tok"}, EnabledTools: []string{"read"},
+			Auth: &common.AIChatMCPServerAuth{ClientID: "test"}, Headers: map[string]string{"Authorization": "Bearer tok"}, EnabledTools: []string{"read"},
 		},
 		{
 			Name: "local", Type: common.AIChatMCPServerTypeSTDIO, Command: "npx",
@@ -145,7 +145,7 @@ func TestFormatMCPServersJSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(parsed) != 2 || parsed[0].Name != "docs" || parsed[1].Args[1] != "pkg" || parsed[0].Headers["Authorization"] != "Bearer tok" {
+	if len(parsed) != 2 || parsed[0].Name != "docs" || parsed[1].Args[1] != "pkg" || parsed[0].Auth == nil || parsed[0].Auth.ClientID != "test" || parsed[0].Headers["Authorization"] != "Bearer tok" {
 		t.Fatalf("round trip = %#v", parsed)
 	}
 }

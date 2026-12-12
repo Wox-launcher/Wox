@@ -13,7 +13,6 @@ type Services interface {
 	QueryServices
 	InteractionServices
 	SettingsServices
-	NotesServices
 }
 
 // QueryRequest contains one already-decoded query from the launcher.
@@ -63,9 +62,12 @@ type QueryView interface {
 
 // QueryServices exposes high-frequency query and action behavior without transport encoding.
 type QueryServices interface {
+	// StartQuery registers the generation synchronously in UI submission order.
+	// Core schedules plugin work asynchronously and never registers it a second time.
 	StartQuery(ctx context.Context, request QueryRequest, view QueryView) error
-	QueryMRU(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error)
+	QueryHomepage(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error)
 	PrepareResultDrag(ctx context.Context, sessionID string, queryID string, resultID string) func(plugin.DragOutEvent)
+	ResolveDefaultAction(ctx context.Context, sessionID, queryID, resultID string) (plugin.QueryResultUI, string, error)
 	ExecuteAction(ctx context.Context, sessionID string, queryID string, resultID string, actionID string) error
 	SubmitFormAction(ctx context.Context, sessionID string, queryID string, resultID string, actionID string, values map[string]string) error
 	AcceptQueryCompletionHint(ctx context.Context, sessionID string, inputPrefix string, completionText string, source string) error
@@ -73,6 +75,6 @@ type QueryServices interface {
 
 // QuerySelectionServices synchronizes selected-result context with core.
 type QuerySelectionServices interface {
-	BeginSessionQuery(ctx context.Context, sessionID, queryID string)
+	BeginSessionQuery(ctx context.Context, sessionID, queryID string) context.Context
 	SelectedResultChanged(ctx context.Context, sessionID, queryID, resultID string)
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 func init() {
@@ -42,9 +43,7 @@ log() {
   echo "$now $1" >> "$LOG_FILE"
 }
 
-log "Update process started for version $VERSION"
-log "Args: log=$LOG_FILE app=$APP_PATH pid=$PID old=$OLD_PATH"
-log "Extracted app path: $APP_PATH"
+log "Update process started for version $VERSION (pid=$PID)"
 
 log "Waiting for application with PID $PID to exit..."
 WAIT_COUNT=0
@@ -93,12 +92,11 @@ if [ -z "$TARGET_DIR" ]; then
 fi
 
 TARGET_APP_PATH="$TARGET_DIR/$TARGET_APP_NAME"
-log "Target app path: $TARGET_APP_PATH"
 
-log "Copying $APP_NAME to $TARGET_DIR/"
+log "Copying $APP_NAME to target folder"
 
 if [ -d "$TARGET_APP_PATH" ]; then
-  log "Removing existing app: $TARGET_APP_PATH"
+  log "Removing existing app bundle"
   rm -rf "$TARGET_APP_PATH"
   if [ $? -ne 0 ]; then
     log "Failed to remove existing app, trying with sudo"
@@ -136,7 +134,7 @@ log "App copied successfully to target folder"
 log "Cleaning up temporary directory"
 rm -rf "$(dirname "$APP_PATH")"
 
-log "Opening new application: $TARGET_APP_PATH"
+log "Opening new application"
 open "$TARGET_APP_PATH" --args --updated
 
 log "Update process completed successfully"
@@ -149,7 +147,7 @@ func getExecutablePath() (string, error) {
 // extractAppFromDMG extracts the app from a DMG file to a temporary directory
 // Returns the path to the extracted app
 func extractAppFromDMG(ctx context.Context, dmgPath string) (string, error) {
-	util.GetLogger().Info(ctx, fmt.Sprintf("Extracting app from DMG file: %s", dmgPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("Extracting app from DMG file: %s", diagnostic.PathKind(dmgPath)))
 
 	// Check if DMG file exists
 	if _, err := os.Stat(dmgPath); err != nil {
@@ -199,7 +197,7 @@ func extractAppFromDMG(ctx context.Context, dmgPath string) (string, error) {
 		return "", errors.New("no .app found in DMG")
 	}
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("Found app at: %s", appPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("Found app at: %s", diagnostic.PathKind(appPath)))
 
 	// Create a new temporary directory for the extracted app
 	extractDir, err := os.MkdirTemp("", "wox_app_*")
@@ -213,7 +211,7 @@ func extractAppFromDMG(ctx context.Context, dmgPath string) (string, error) {
 	appName := filepath.Base(appPath)
 	extractedAppPath := filepath.Join(extractDir, appName)
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("Copying app to temporary directory: %s", extractedAppPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("Copying app to temporary directoryKind: %s", diagnostic.PathKind(extractedAppPath)))
 	cmd = exec.Command("cp", "-R", appPath, extractDir)
 	cmd.Stderr = &stderr
 
@@ -226,13 +224,13 @@ func extractAppFromDMG(ctx context.Context, dmgPath string) (string, error) {
 
 	// Unmount the DMG
 	if err := exec.Command("hdiutil", "detach", tempDir, "-force").Run(); err != nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("Warning: failed to unmount DMG: %s", err))
+		util.GetLogger().Info(ctx, fmt.Sprintf("Warning: failed to unmount DMG: %s", diagnostic.ErrorKind(err)))
 	}
 
 	// Clean up the mount point
 	os.RemoveAll(tempDir)
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("App extracted successfully to: %s", extractedAppPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("App extracted successfully to: %s", diagnostic.PathKind(extractedAppPath)))
 	return extractedAppPath, nil
 }
 
@@ -240,12 +238,12 @@ func (u *MacOSUpdater) ApplyUpdate(ctx context.Context, pid int, oldPath, newPat
 	updateLogFile := filepath.Join(util.GetLocation().GetLogDirectory(), "update.log")
 
 	reportApplyProgress(progress, ApplyUpdateStageExtracting)
-	util.GetLogger().Info(ctx, fmt.Sprintf("Processing DMG file: %s", newPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("Processing DMG file: %s", diagnostic.PathKind(newPath)))
 	extractedAppPath, err := extractAppFromDMG(ctx, newPath)
 	if err != nil {
 		return fmt.Errorf("failed to extract app from DMG: %w", err)
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("App extracted to: %s", extractedAppPath))
+	util.GetLogger().Info(ctx, fmt.Sprintf("App extracted to: %s", diagnostic.PathKind(extractedAppPath)))
 
 	// Execute the shell script
 	reportApplyProgress(progress, ApplyUpdateStageReplacing)

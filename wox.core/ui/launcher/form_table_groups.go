@@ -61,6 +61,9 @@ func formTableFieldGroupKey(definition formDefinition, field formDefinition) str
 }
 
 func formTableRowFieldCollapsed(definition formDefinition, field formDefinition, collapsed map[string]bool) bool {
+	if field.hidden {
+		return true
+	}
 	key := formTableFieldGroupKey(definition, field)
 	return key != "" && collapsed[key]
 }
@@ -86,7 +89,7 @@ func formTableRowEditorSections(definition formDefinition, fields []formDefiniti
 		grouped = append(grouped, formTableRowEditorSection{Group: group, Collapsed: collapsed[group.Key]})
 	}
 	for index, field := range fields {
-		if !visible(field) {
+		if field.hidden || !visible(field) {
 			continue
 		}
 		item := formTableRowEditorField{Index: index, Definition: field}

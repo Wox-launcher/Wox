@@ -16,8 +16,15 @@ sys.modules.setdefault("wox_plugin_host", package)
 
 from wox_plugin import (  # noqa: E402
     Context,
+    GetPluginInfoOption,
+    GetTriggerKeywordsOption,
     InvokePluginToolHandlerResult,
     PluginToolDescriptor,
+    ResultActionDescriptor,
+    ResultActionMatcher,
+    RegisterResultActionOption,
+    UnregisterResultActionOption,
+    ResultPayloadType,
     RegisterPluginToolOption,
     UnregisterPluginToolOption,
     InvokePluginToolOption,
@@ -30,6 +37,36 @@ from wox_plugin_host.plugin_manager import PluginInstance, plugin_instances, wai
 
 
 class PluginToolHostTest(unittest.IsolatedAsyncioTestCase):
+    async def test_get_trigger_keywords_uses_core_effective_triggers(self):
+        api = PluginAPI(AsyncMock(), "owner", "Owner")
+        ctx = Context.new()
+        api.invoke_method = AsyncMock(return_value={"TriggerKeywords": ["*", "custom", "runtime"]})
+        result = await api.get_trigger_keywords(ctx, GetTriggerKeywordsOption())
+        self.assertEqual(result.trigger_keywords, ["*", "custom", "runtime"])
+        api.invoke_method.assert_awaited_once_with(ctx, "GetTriggerKeywords", {"option": "{}"})
+
+    async def test_get_plugin_info_parses_the_target_snapshot(self):
+        api = PluginAPI(AsyncMock(), "owner", "Owner")
+        ctx = Context.new()
+        api.invoke_method = AsyncMock(
+            return_value={
+                "PluginId": "target",
+                "Installed": True,
+                "Enabled": True,
+                "Ready": False,
+                "Version": "1.0.0",
+                "Icon": {"ImageType": "absolute", "ImageData": "/plugin/icon.png"},
+                "TriggerKeywords": ["target"],
+            }
+        )
+        result = await api.get_plugin_info(ctx, GetPluginInfoOption(plugin_id="target"))
+        api.invoke_method.assert_awaited_once_with(ctx, "GetPluginInfo", {"option": '{"PluginId": "target"}'})
+        self.assertTrue(result.installed and result.enabled)
+        self.assertFalse(result.ready)
+        self.assertEqual(result.version, "1.0.0")
+        self.assertEqual(result.trigger_keywords, ["target"])
+        self.assertEqual(result.icon.image_data, "/plugin/icon.png")
+
     async def test_toast_callback_is_one_shot_and_can_be_released(self):
         api = PluginAPI(AsyncMock(), "toast", "Toast")
         plugin_instances["toast"] = PluginInstance(plugin=object(), api=api, plugin_dir="", module_name="toast", toolbar_msg_actions={}, sys_paths=[])
@@ -74,6 +111,42 @@ class PluginToolHostTest(unittest.IsolatedAsyncioTestCase):
         release.set()
         await asyncio.wait_for(asyncio.gather(invocation, stopping), timeout=1)
         self.assertFalse(api.plugin_tool_calls)
+
+    async def test_execute_and_submit_deliver_only_registered_subject(self):
+        api = PluginAPI(AsyncMock(), "action-owner", "Owner")
+        plugin_instances["action-owner"] = PluginInstance(
+            plugin=object(), api=api, plugin_dir="", module_name="owner", toolbar_msg_actions={}, sys_paths=[]
+        )
+        self.addCleanup(plugin_instances.pop, "action-owner", None)
+        ctx = Context.new()
+        api.invoke_method = AsyncMock(return_value={"Success": True})
+        action = ResultActionDescriptor("save", "Save", ResultActionMatcher(types=[ResultPayloadType.TEXT]))
+        seen = []
+        for kind, method in [("execute", "onExecuteResultAction"), ("form", "onSubmitResultActionForm")]:
+            action.type = kind
+            option = RegisterResultActionOption(action, handler=lambda _, s: seen.append(s), on_submit=lambda _, s: seen.append(s))
+            self.assertTrue((await api.register_result_action(ctx, option)).success)
+            wire = json.loads(api.invoke_method.await_args.args[2]["option"])
+            self.assertEqual(set(wire), {"Action", "CallbackId"})
+            self.assertEqual(len(api.registered_result_actions), 1)
+            subject = {"Source": {"PluginId": "producer", "Title": "Row"}, "Payload": {"Type": "text", "Text": "selected"}}
+            if kind == "form":
+                subject["Values"] = {"title": "edited"}
+            request = {
+                "PluginId": "action-owner",
+                "Method": method,
+                "Params": {"CallbackId": wire["CallbackId"], "ActionContext": json.dumps(subject)},
+            }
+            await jsonrpc.handle_request_from_wox(ctx, request, AsyncMock())
+        self.assertEqual([s.payload.text for s in seen], ["selected", "selected"])
+        self.assertEqual(seen[1].values, {"title": "edited"})
+        self.assertEqual(seen[0].source.plugin_id, "producer")
+        await api.unregister_result_action(ctx, UnregisterResultActionOption("save"))
+        self.assertFalse(api.registered_result_actions)
+        with self.assertRaises(ValueError):
+            await jsonrpc.handle_request_from_wox(ctx, request, AsyncMock())
+        with self.assertRaises(ValueError):
+            await jsonrpc.handle_request_from_wox(ctx, {"PluginId": "action-owner", "Method": "onExecuteResultAction", "Params": {}}, AsyncMock())
 
     async def test_duplicate_failure_preserves_original_callback_until_unregister(self):
         api = PluginAPI(AsyncMock(), "notes", "Notes")

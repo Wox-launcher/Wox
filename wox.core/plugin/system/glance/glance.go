@@ -8,10 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"wox/common"
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/util"
 )
@@ -69,7 +71,61 @@ func (p *GlancePlugin) GetMetadata() plugin.Metadata {
 		TriggerKeywords: []string{"glance"},
 		SupportedOS:     []string{"Windows", "Macos", "Linux"},
 		Glances:         glances,
+		Widgets: []widget.Declaration{
+			{Id: "memory", Name: "i18n:plugin_glance_memory_name", Description: "i18n:plugin_glance_memory_description", Icon: glanceSvgString(glanceMemorySvg), Template: widget.Stats, RefreshIntervalSeconds: 10,
+				PreviewMetrics: []widget.Metric{percentMetric("", 54)}},
+			{Id: "system-load", Name: "i18n:plugin_glance_widget_load", Icon: glanceSvgString(glanceCPUSvg), Template: widget.Gauges, RefreshIntervalSeconds: 10,
+				PreviewMetrics: []widget.Metric{percentMetric("i18n:plugin_glance_cpu_name", 20), percentMetric("i18n:plugin_glance_memory_name", 54)}},
+		},
 	}
+}
+
+// GetWidgetSnapshots shares a sample across cards. Memory-only requests avoid the CPU and battery probes.
+func (p *GlancePlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (widget.GetWidgetSnapshotsResult, error) {
+	result := widget.GetWidgetSnapshotsResult{}
+	memory, memoryOK := readMemoryPercent(ctx)
+	load := sync.OnceValue(func() []widget.Metric {
+		var gauges []widget.Metric
+		if cpu, ok := p.cpuPercent(ctx); ok {
+			gauges = append(gauges, percentMetric(p.api.GetTranslation(ctx, "plugin_glance_cpu_name"), cpu))
+		}
+		if memoryOK {
+			gauges = append(gauges, percentMetric(p.api.GetTranslation(ctx, "plugin_glance_memory_name"), memory))
+		}
+		if battery, ok := p.batteryGlance(ctx); ok {
+			// The power-source glance can also say AC or BAT, with no measured charge.
+			if raw, hasPercent := strings.CutSuffix(battery.Text, "%"); hasPercent {
+				if charge, err := strconv.Atoi(raw); err == nil && charge >= 0 && charge <= 100 {
+					gauges = append(gauges, percentMetric(p.api.GetTranslation(ctx, "plugin_glance_battery_name"), float64(charge)))
+				}
+			}
+		}
+		return gauges
+	})
+	for _, request := range option.Instances {
+		s := widget.Snapshot{InstanceId: request.InstanceId}
+		switch request.WidgetId {
+		case "memory":
+			if !memoryOK {
+				continue
+			}
+			s.Stats = []widget.Metric{percentMetric("", memory)}
+		case "system-load":
+			s.Gauges = load()
+			if len(s.Gauges) == 0 {
+				continue
+			}
+		default:
+			continue
+		}
+		result.Snapshots = append(result.Snapshots, s)
+	}
+	return result, nil
+}
+
+func percentMetric(label string, percent float64) widget.Metric {
+	fraction := clampPercent(percent) / 100
+	return widget.Metric{Label: label, Value: formatGlancePercent(percent), Fraction: &fraction}
 }
 
 func glanceSvgString(svg string) string {

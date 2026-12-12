@@ -18,7 +18,10 @@ type queryResultStore struct {
 	lazyResultIcons *util.HashMap[string, *lazyResultIconEntry]
 }
 
-const maxCachedQueriesPerSession = 32
+// Keep 4 queries per session: the active query, the previous query during the
+// 400ms refresh/transition window, and concurrent in-flight queries without
+// pinning dozens of full result snapshots during active typing.
+const maxCachedQueriesPerSession = 4
 
 // newQueryResultStore initializes both maps before any query or image work starts.
 func newQueryResultStore() *queryResultStore {
@@ -64,9 +67,9 @@ type QueryResultCache struct {
 	// PluginQueryElapsed is only the raw Plugin.Query duration, excluding manager polish and UI conversion.
 	PluginQueryElapsed    int64
 	PluginQueryElapsedSet bool
-	// SourceMRUHash is the MRU identity fixed when the result is cached.
+	// SourceResultHash is the durable identity fixed when the result is cached.
 	// Restored rows retain their saved identity instead of hashing the alias query.
-	SourceMRUHash string
+	SourceResultHash string
 	// AliasMatchKind ranks alias-restored rows above ordinary plugin results.
 	AliasMatchKind aliasMatchKind
 }
@@ -75,25 +78,28 @@ type QueryResultCache struct {
 type QueryResultSet struct {
 	lifetime *queryResultLifetime
 	// storeMu makes alias precedence atomic when plugin responses arrive concurrently.
-	storeMu   sync.Mutex
-	Query     Query
-	StartedAt int64
-	Results   *util.HashMap[string, *QueryResultCache]
+	storeMu         sync.Mutex
+	Query           Query
+	StartedAt       int64
+	Results         *util.HashMap[string, *QueryResultCache]
+	timedOutPlugins *util.HashMap[string, bool]
+	queryDone       <-chan struct{}
 }
 
 // newQueryResultSet creates the per-query result map and records its retention age.
 func newQueryResultSet(query Query) *QueryResultSet {
 	set := &QueryResultSet{
-		lifetime:  &queryResultLifetime{},
-		Query:     query,
-		StartedAt: util.GetSystemTimestamp(),
-		Results:   util.NewHashMap[string, *QueryResultCache](),
+		lifetime:        &queryResultLifetime{},
+		Query:           query,
+		StartedAt:       util.GetSystemTimestamp(),
+		Results:         util.NewHashMap[string, *QueryResultCache](),
+		timedOutPlugins: util.NewHashMap[string, bool](),
 	}
 	return set
 }
 
 // startQuery publishes a separate result set before expiring older image tokens.
-func (s *queryResultStore) startQuery(query Query) {
+func (s *queryResultStore) startQuery(ctx context.Context, query Query) {
 	if query.Id == "" {
 		return
 	}
@@ -106,6 +112,9 @@ func (s *queryResultStore) startQuery(query Query) {
 			set.lifetime.release()
 		}
 	}()
+	if ctx.Err() != nil {
+		return
+	}
 	sessionQueries, _ := s.sessions.LoadOrStore(query.SessionId, util.NewHashMap[string, *QueryResultSet]())
 	if previous, ok := sessionQueries.Load(query.Id); ok {
 		released = append(released, previous)
@@ -115,7 +124,9 @@ func (s *queryResultStore) startQuery(query Query) {
 	// requests and plugin responses are handled concurrently.
 	// Store every query under its own query id so a late old query cannot erase
 	// the result cache required to send the newer query's final response.
-	sessionQueries.Store(query.Id, newQueryResultSet(query))
+	set := newQueryResultSet(query)
+	set.queryDone = ctx.Done()
+	sessionQueries.Store(query.Id, set)
 	s.clearLazyIconsExcept(query.SessionId, query.Id)
 	released = append(released, s.pruneQueries(sessionQueries, query.Id)...)
 }
@@ -202,7 +213,7 @@ func (s *queryResultStore) storeResult(ctx context.Context, pluginInstance *Inst
 	}
 	preview := resultOriginal.Preview
 	cache.previewSnapshot.Store(&preview)
-	cache.SourceMRUHash = sourceHash
+	cache.SourceResultHash = sourceHash
 	cache.AliasMatchKind = match
 	set.Results.Store(resultOriginal.Id, cache)
 
@@ -416,7 +427,7 @@ func newestCachedQueryID(sessionQueries *util.HashMap[string, *QueryResultSet]) 
 // Each typed character starts a new query id, so a 32-entry cap would otherwise
 // retain many complete result snapshots (including action closures and icon
 // strings) until the next query starts.
-func (s *queryResultStore) trimHidden(sessionId string) (string, int) {
+func (s *queryResultStore) trimHidden(sessionId, latest string) (string, int) {
 	s.lifecycleMu.Lock()
 	var released []*QueryResultSet
 	defer func() {
@@ -430,7 +441,10 @@ func (s *queryResultStore) trimHidden(sessionId string) (string, int) {
 		return "", 0
 	}
 
-	keepQueryId := newestCachedQueryID(sessionQueries)
+	keepQueryId := latest
+	if _, found := sessionQueries.Load(keepQueryId); !found {
+		keepQueryId = newestCachedQueryID(sessionQueries)
+	}
 	if keepQueryId == "" {
 		return "", 0
 	}

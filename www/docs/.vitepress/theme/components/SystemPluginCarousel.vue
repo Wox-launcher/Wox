@@ -65,12 +65,6 @@ const plugins: SystemPlugin[] = [
     description: { en: "Open typed URLs immediately.", zh: "直接打开输入的网址。" },
   },
   {
-    key: "notes",
-    href: "/features/notes.html",
-    title: { en: "Notes", zh: "笔记" },
-    description: { en: "Floating notes with lists and images.", zh: "带清单和图片的浮动笔记。" },
-  },
-  {
     key: "screenshot",
     href: "/features/screenshot.html",
     title: { en: "Screenshot", zh: "截图" },
@@ -210,7 +204,7 @@ function localize(value: { en: string; zh: string }) {
   <section class="wox-section system-plugins">
     <div class="system-plugin-heading">
       <h2>{{ isZh ? "常用工具，开箱即用。" : "The essentials, built in." }}</h2>
-      <p>{{ isZh ? "从打开应用到截图、笔记和 AI，都在 Wox 里完成。" : "Apps, files, notes, screenshots, AI, and more. All inside Wox." }}</p>
+      <p>{{ isZh ? "从打开应用到截图、剪贴板和 AI，都在 Wox 里完成。" : "Apps, files, screenshots, AI, and more. All inside Wox." }}</p>
     </div>
     <div class="system-plugin-list">
       <a v-for="plugin in plugins" :key="plugin.key" :href="withBase(isZh ? `/zh${plugin.href}` : plugin.href)" class="system-plugin-item">

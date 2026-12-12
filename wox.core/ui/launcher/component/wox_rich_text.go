@@ -35,11 +35,13 @@ type RichTextProps struct {
 	Style      ui.TextStyle
 	Color      ui.Color
 	LineHeight float32
-	MaxLines   int
-	Centered   bool
-	Selectable bool
-	Window     *ui.Window
-	Theme      ControlTheme
+	// TextAlignmentY places each measured run within its line without moving its hit area.
+	TextAlignmentY float32
+	MaxLines       int
+	Centered       bool
+	Selectable     bool
+	Window         *ui.Window
+	Theme          ControlTheme
 }
 
 type richTextFragment struct {
@@ -58,6 +60,7 @@ type richTextLayout struct {
 	width      float32
 	height     float32
 	lineHeight float32
+	truncated  bool
 }
 
 // layoutRichText computes wrapping once for painting, links, and selection.
@@ -95,10 +98,12 @@ func layoutRichText(p RichTextProps, available ui.Size, measure widget.TextMeasu
 	if available.Height < math.MaxFloat32 {
 		limit = min(limit, max(1, int(available.Height/layout.lineHeight)))
 	}
+	layout.truncated = limit < len(layout.lines)
 	layout.lines = layout.lines[:limit]
 	for _, line := range layout.lines {
 		layout.width = max(layout.width, textFieldMeasureRange(measure, layout.runes, line.start, line.end, base, layout.runs))
 	}
+	layout.truncated = layout.truncated || layout.width > available.Width
 	layout.width = min(layout.width, available.Width)
 	if p.Centered || p.Selectable {
 		layout.width = min(available.Width, max(layout.width, float32(1)))
@@ -144,7 +149,7 @@ func WoxRichText(p RichTextProps) widget.Widget {
 			children = append(children, widget.StackChild{Child: WoxTextField(TextFieldProps{
 				ID: p.ID + "/selectable", Label: layout.value, Width: layout.width, Height: layout.height + 1,
 				Padding: widget.Insets{Bottom: 1}, Transparent: true, DisableHover: true, Style: p.Style,
-				RichRuns: layout.runs, LineHeight: layout.lineHeight, TextColor: p.Color, Value: layout.value,
+				RichRuns: layout.runs, LineHeight: layout.lineHeight, TextAlignmentY: p.TextAlignmentY, TextColor: p.Color, Value: layout.value,
 				ReadOnly: true, FixedViewport: true, MaxLines: max(8, len(layout.lines)+4), Window: p.Window, Measurer: measure, Theme: p.Theme,
 			})})
 		}
@@ -164,7 +169,7 @@ func WoxRichText(p RichTextProps) widget.Widget {
 				var piece widget.Widget = widget.Container{Width: f.bounds.Width, Height: f.bounds.Height}
 				if !p.Selectable {
 					piece = widget.Painter{Width: f.bounds.Width, Height: f.bounds.Height, Paint: func(list *ui.DisplayList, rect ui.Rect) {
-						drawTextFieldRichRange(list, measure, layout.runes, f.start, f.end, rect.X, rect.X+rect.Width, rect.Y, layout.lineHeight, p.Style, layout.runs, p.Color, true, 0)
+						drawTextFieldRichRange(list, measure, layout.runes, f.start, f.end, rect.X, rect.X+rect.Width, rect.Y, layout.lineHeight, p.Style, layout.runs, p.Color, true, p.TextAlignmentY)
 					}}
 				}
 				if run.OnPress != nil {
@@ -205,6 +210,9 @@ func WoxRichText(p RichTextProps) widget.Widget {
 				paragraph = observeRichText(p, layout, paragraph)
 				break
 			}
+		}
+		if layout.truncated {
+			return widget.TruncatedText{Child: paragraph}
 		}
 		return paragraph
 	}}

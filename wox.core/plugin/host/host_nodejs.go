@@ -13,30 +13,39 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
+	"wox/util/processmemory"
 	"wox/util/shell"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/mitchellh/go-homedir"
 )
 
 const nodejsInstallUrl = "https://nodejs.org/"
 
 func init() {
+	plugin.AllHosts = append(plugin.AllHosts, plugin.NewProcessPool(newNodejsHost))
+	plugin.ResolveNodePath = (&NodejsHost{}).resolveNodejsPath
+}
+
+func newNodejsHost() plugin.Host {
 	host := &NodejsHost{}
-	host.websocketHost = &WebsocketHost{
+	host.ipcHost = &IPCHost{
 		host:       host,
 		requestMap: util.NewHashMap[string, chan JsonRpcResponse](),
 	}
-	plugin.AllHosts = append(plugin.AllHosts, host)
-	plugin.ResolveNodePath = host.resolveNodejsPath
+	return host
 }
+
+var nodejsPaths = interpreterPathCache{gate: make(chan struct{}, 1)}
 
 type NodejsHost struct {
-	websocketHost *WebsocketHost
+	ipcHost *IPCHost
 }
 
+func (n *NodejsHost) Ping(ctx context.Context) error { return n.ipcHost.ping(ctx) }
+
 func (n *NodejsHost) ProcessID() int {
-	return n.websocketHost.ProcessID()
+	return n.ipcHost.ProcessID()
 }
 
 func (n *NodejsHost) GetRuntime(ctx context.Context) plugin.Runtime {
@@ -44,12 +53,12 @@ func (n *NodejsHost) GetRuntime(ctx context.Context) plugin.Runtime {
 }
 
 func (n *NodejsHost) Start(ctx context.Context) error {
-	nodePath, nodeErr := n.resolveNodejsPath(ctx)
+	nodePath, nodeErr := nodejsPaths.resolve(ctx, setting.GetSettingManager().GetWoxSetting(ctx).CustomNodejsPath.Get(), n.resolveNodejsPath)
 	if nodeErr != nil {
 		return nodeErr
 	}
 
-	return n.websocketHost.StartHost(ctx, nodePath, path.Join(util.GetLocation().GetHostDirectory(), "node-host.cjs"), nil)
+	return n.ipcHost.StartHost(ctx, nodePath, path.Join(util.GetLocation().GetHostDirectory(), "node-host.cjs"), nil)
 }
 
 // FindNodejsPath finds the best available Node.js interpreter path
@@ -81,7 +90,7 @@ func ValidateNodejsExecutable(ctx context.Context, nodePath string) (*semver.Ver
 	// discover the version mismatch only after the host tried to start.
 	if !util.IsFileExists(normalizedPath) {
 		message := fmt.Sprintf("custom Node.js path does not exist: %s", normalizedPath)
-		util.GetLogger().Warn(ctx, message)
+		util.GetLogger().Warn(ctx, "custom nodejs executable missing")
 		return nil, &runtimeExecutableError{statusCode: plugin.RuntimeHostStatusExecutableMissing, message: message, path: normalizedPath}
 	}
 
@@ -91,7 +100,7 @@ func ValidateNodejsExecutable(ctx context.Context, nodePath string) (*semver.Ver
 	}
 	if installedVersion.LessThan(minimumNodejsVersion) {
 		message := fmt.Sprintf("Node.js %s at %s is below the minimum required version %s.", installedVersion.String(), normalizedPath, minimumNodejsVersion.String())
-		util.GetLogger().Warn(ctx, message)
+		util.GetLogger().Warn(ctx, fmt.Sprintf("unsupported runtime version: installed=%s minimum=%s", installedVersion.String(), minimumNodejsVersion.String()))
 		return nil, &runtimeExecutableError{statusCode: plugin.RuntimeHostStatusUnsupportedVersion, message: message, path: normalizedPath}
 	}
 
@@ -110,7 +119,7 @@ func (n *NodejsHost) resolveNodejsPath(ctx context.Context) (string, error) {
 			return "", validateErr
 		}
 
-		util.GetLogger().Info(ctx, fmt.Sprintf("using custom nodejs path: %s, version: %s", customPath, installedVersion.String()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("using custom nodejs pathKind: %s, version: %s", diagnostic.PathKind(customPath), installedVersion.String()))
 		return customPath, nil
 	}
 
@@ -124,16 +133,16 @@ func (n *NodejsHost) resolveNodejsPath(ctx context.Context) (string, error) {
 		if util.IsFileExists(p) {
 			installedVersion, versionErr := getNodejsExecutableVersion(ctx, p)
 			if versionErr != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("failed to get nodejs version: %s, path=%s", versionErr, p))
+				util.GetLogger().Error(ctx, fmt.Sprintf("failed to get nodejs version: %s, pathKind=%s", diagnostic.ErrorKind(versionErr), diagnostic.PathKind(p)))
 				continue
 			}
-			util.GetLogger().Debug(ctx, fmt.Sprintf("found nodejs path: %s, version: %s", p, installedVersion.String()))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("found nodejs pathKind: %s, version: %s", diagnostic.PathKind(p), installedVersion.String()))
 
 			// Feature: keep the best unsupported Node.js candidate so runtime
 			// status can tell users to upgrade instead of reporting a missing
 			// executable when only old installations are present.
 			if installedVersion.LessThan(minimumNodejsVersion) {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("skipping nodejs %s at %s: version is below minimum required %s, please upgrade your Node.js installation", installedVersion.String(), p, minimumNodejsVersion.String()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("skipping nodejs %s at %s: version is below minimum required %s, please upgrade your Node.js installation", installedVersion.String(), diagnostic.PathKind(p), minimumNodejsVersion.String()))
 				if unsupportedVersion == nil || installedVersion.GreaterThan(unsupportedVersion) {
 					unsupportedPath = p
 					unsupportedVersion = installedVersion
@@ -149,7 +158,7 @@ func (n *NodejsHost) resolveNodejsPath(ctx context.Context) (string, error) {
 	}
 
 	if foundPath != "" {
-		util.GetLogger().Info(ctx, fmt.Sprintf("finally use nodejs path: %s, version: %s", foundPath, foundVersion.String()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("finally use nodejs pathKind: %s, version: %s", diagnostic.PathKind(foundPath), foundVersion.String()))
 		return foundPath, nil
 	}
 
@@ -158,21 +167,21 @@ func (n *NodejsHost) resolveNodejsPath(ctx context.Context) (string, error) {
 	if envPath, lookErr := exec.LookPath("node"); lookErr == nil {
 		installedVersion, versionErr := getNodejsExecutableVersion(ctx, envPath)
 		if versionErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to get nodejs version from env path: %s, path=%s", versionErr, envPath))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to get nodejs version from env path: %s, pathKind=%s", diagnostic.ErrorKind(versionErr), diagnostic.PathKind(envPath)))
 		} else if installedVersion.LessThan(minimumNodejsVersion) {
 			if unsupportedVersion == nil || installedVersion.GreaterThan(unsupportedVersion) {
 				unsupportedPath = envPath
 				unsupportedVersion = installedVersion
 			}
 		} else {
-			util.GetLogger().Info(ctx, fmt.Sprintf("finally use nodejs path from env: %s, version: %s", envPath, installedVersion.String()))
+			util.GetLogger().Info(ctx, fmt.Sprintf("finally use nodejs path from env: %s, version: %s", diagnostic.PathKind(envPath), installedVersion.String()))
 			return envPath, nil
 		}
 	}
 
 	if unsupportedVersion != nil {
 		message := fmt.Sprintf("Node.js %s at %s is below the minimum required version %s.", unsupportedVersion.String(), unsupportedPath, minimumNodejsVersion.String())
-		util.GetLogger().Warn(ctx, message)
+		util.GetLogger().Warn(ctx, fmt.Sprintf("unsupported runtime version: installed=%s minimum=%s", unsupportedVersion.String(), minimumNodejsVersion.String()))
 		return "", &runtimeExecutableError{statusCode: plugin.RuntimeHostStatusUnsupportedVersion, message: message, path: unsupportedPath}
 	}
 
@@ -182,7 +191,7 @@ func (n *NodejsHost) resolveNodejsPath(ctx context.Context) (string, error) {
 }
 
 func (n *NodejsHost) IsStarted(ctx context.Context) bool {
-	return n.websocketHost.IsHostStarted(ctx)
+	return n.ipcHost.IsHostStarted(ctx)
 }
 
 func (n *NodejsHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus {
@@ -190,7 +199,7 @@ func (n *NodejsHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 		return plugin.RuntimeHostStatus{
 			StatusCode:     plugin.RuntimeHostStatusRunning,
 			StatusMessage:  "Node.js host is running.",
-			ExecutablePath: n.websocketHost.GetExecutablePath(),
+			ExecutablePath: n.ipcHost.GetExecutablePath(),
 			CanRestart:     true,
 			InstallUrl:     nodejsInstallUrl,
 		}
@@ -218,12 +227,13 @@ func (n *NodejsHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 		}
 	}
 
-	if lastStartError := n.websocketHost.GetLastStartError(); lastStartError != "" {
+	if lastStartError, stage := n.ipcHost.lastStartFailure(); lastStartError != "" {
 		return plugin.RuntimeHostStatus{
 			StatusCode:     plugin.RuntimeHostStatusStartFailed,
 			StatusMessage:  "Node.js host failed to start.",
 			ExecutablePath: nodePath,
 			LastStartError: lastStartError,
+			StartFailure:   stage,
 			CanRestart:     true,
 			InstallUrl:     nodejsInstallUrl,
 		}
@@ -239,15 +249,15 @@ func (n *NodejsHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 }
 
 func (n *NodejsHost) Stop(ctx context.Context) {
-	n.websocketHost.StopHost(ctx)
+	n.ipcHost.StopHost(ctx)
 }
 
 func (n *NodejsHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, pluginDirectory string) (plugin.Plugin, error) {
-	return n.websocketHost.LoadPlugin(ctx, metadata, pluginDirectory)
+	return n.ipcHost.LoadPlugin(ctx, metadata, pluginDirectory)
 }
 
 func (n *NodejsHost) UnloadPlugin(ctx context.Context, metadata plugin.Metadata) {
-	n.websocketHost.UnloadPlugin(ctx, metadata)
+	n.ipcHost.UnloadPlugin(ctx, metadata)
 }
 
 func collectNodejsPaths() []string {
@@ -262,7 +272,7 @@ func collectNodejsPaths() []string {
 }
 
 func getNodejsExecutableVersion(ctx context.Context, nodePath string) (*semver.Version, error) {
-	versionOriginal, versionErr := shell.RunOutput(nodePath, "-v")
+	versionOriginal, versionErr := shell.BuildCommandContext(ctx, nodePath, nil, "-v").CombinedOutput()
 	if versionErr != nil {
 		return nil, versionErr
 	}
@@ -273,7 +283,7 @@ func getNodejsExecutableVersion(ctx context.Context, nodePath string) (*semver.V
 		return nil, err
 	}
 
-	util.GetLogger().Debug(ctx, fmt.Sprintf("resolved nodejs version: %s, path=%s", installedVersion.String(), nodePath))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("resolved nodejs version: %s, pathKind=%s", installedVersion.String(), diagnostic.PathKind(nodePath)))
 	return installedVersion, nil
 }
 
@@ -328,7 +338,7 @@ func collectNodejsPathsForWindows() []string {
 		}
 	}
 
-	if homeDir, err := homedir.Dir(); err == nil {
+	if homeDir, err := os.UserHomeDir(); err == nil {
 		for _, scoopPackage := range []string{"nodejs", "nodejs-lts"} {
 			candidates = append(candidates, util.CollectExecutables(filepath.Join(homeDir, "scoop", "apps", scoopPackage), binaries, nil)...)
 		}
@@ -343,7 +353,7 @@ func collectNodejsPathsFromNvmUnix() []string {
 	nvmDir := os.Getenv("NVM_DIR")
 	if nvmDir == "" {
 		var err error
-		nvmDir, err = homedir.Expand("~/.nvm")
+		nvmDir, err = util.ExpandHomeDir("~/.nvm")
 		if err != nil {
 			return nil
 		}
@@ -370,7 +380,7 @@ func collectNodejsPathsFromNvmUnix() []string {
 func collectVoltaNodePaths() []string {
 	voltaHome := os.Getenv("VOLTA_HOME")
 	if voltaHome == "" {
-		if homeDir, err := homedir.Dir(); err == nil {
+		if homeDir, err := os.UserHomeDir(); err == nil {
 			voltaHome = filepath.Join(homeDir, ".volta")
 		}
 	}
@@ -397,7 +407,7 @@ func collectMisePaths(tool string) []string {
 			if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
 				dataDir = filepath.Join(localAppData, "mise")
 			}
-		} else if home, err := homedir.Dir(); err == nil {
+		} else if home, err := os.UserHomeDir(); err == nil {
 			dataDir = filepath.Join(home, ".local", "share", "mise")
 		}
 	}
@@ -416,4 +426,8 @@ func collectMisePaths(tool string) []string {
 	}
 	// Keep alias paths intact so mise link entries continue to follow package-manager upgrades.
 	return util.CollectExecutables(filepath.Join(dataDir, "installs", tool), binaries, nil)
+}
+
+func (n *NodejsHost) ProcessMembers() ([]processmemory.DescendantProcess, error) {
+	return n.ipcHost.ProcessMembers()
 }

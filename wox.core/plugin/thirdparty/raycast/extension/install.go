@@ -16,6 +16,7 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type Layer struct{}
@@ -113,7 +114,9 @@ func Import(ctx context.Context, source string, preferences map[string]json.RawM
 			return plugin.GetPluginManager().LoadRuntimePlugin(ctx, existing.Metadata)
 		}
 		return nil
-	}, func(err error) { util.GetLogger().Warn(ctx, fmt.Sprintf("Raycast previous import cleanup: %v", err)) })
+	}, func(err error) {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("Raycast previous import cleanup: %s", diagnostic.ErrorKind(err)))
+	})
 	if err != nil {
 		return err
 	}

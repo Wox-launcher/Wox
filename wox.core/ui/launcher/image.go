@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -27,6 +26,7 @@ import (
 	"wox/resource"
 	woxui "wox/ui/runtime"
 	"wox/util"
+	"wox/util/diagnostic"
 	woxsvg "wox/util/svg"
 
 	"github.com/disintegration/imaging"
@@ -401,7 +401,7 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 	if source.ImageType == "lazyloadimage" {
 		var payload lazyImagePayload
 		if err := json.Unmarshal([]byte(source.ImageData), &payload); err != nil {
-			log.Printf("decode lazy result image payload: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("decode lazy result image payload failed: %s", diagnostic.ErrorKind(err)))
 			a.storeImageError(key, err)
 			return
 		}
@@ -415,14 +415,14 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 		loaded, err := a.services.LoadLazyResultImage(ctx, a.sessionID, payload.Token)
 		cancel()
 		if err != nil {
-			log.Printf("load lazy result image: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("load lazy result image failed: %s", diagnostic.ErrorKind(err)))
 			a.storeImageError(key, err)
 			return
 		}
 		resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData}
 		image, err := decodeWoxImageWithTintDimensions(resolved, tint, svgWidth, svgHeight, dark, themeIconColor)
 		if err != nil {
-			log.Printf("decode resolved lazy result image: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("decode resolved lazy result image failed: %s", diagnostic.ErrorKind(err)))
 			a.storeImageError(key, err)
 			return
 		}
@@ -435,7 +435,7 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 		cancel()
 		if err != nil {
 			if !errors.Is(err, network.ErrOffline) {
-				util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("resolve %s result image %q: %v", source.ImageType, source.ImageData, err))
+				util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("resolve %s result image failed: %s", source.ImageType, diagnostic.ErrorKind(err)))
 			}
 			a.storeImageError(key, err)
 			return
@@ -443,7 +443,7 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 		resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData}
 		image, err := decodeWoxImageWithTintDimensions(resolved, tint, svgWidth, svgHeight, dark, themeIconColor)
 		if err != nil {
-			log.Printf("decode resolved %s result image: %v", source.ImageType, err)
+			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("decode resolved %s result image failed: %s", source.ImageType, diagnostic.ErrorKind(err)))
 			a.storeImageError(key, err)
 			return
 		}
@@ -453,7 +453,7 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 
 	image, err := decodeWoxImageWithTintDimensions(source, tint, svgWidth, svgHeight, dark, themeIconColor)
 	if err != nil {
-		log.Printf("decode %s result image: %v", source.ImageType, err)
+		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("decode %s result image failed: %s", source.ImageType, diagnostic.ErrorKind(err)))
 		a.storeImageError(key, err)
 		return
 	}
@@ -481,7 +481,7 @@ func (a *imageStore) storeImage(key string, image *woxui.Image) {
 		a.imageMu.Unlock()
 		a.invalidateAllWindows()
 	}); err != nil {
-		log.Printf("dispatch launcher image: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("dispatch launcher image failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -497,7 +497,7 @@ func (a *imageStore) storeImageError(key string, err error) {
 		a.imageMu.Unlock()
 		a.invalidateAllWindows()
 	}); dispatchErr != nil {
-		log.Printf("dispatch launcher image error: %v", dispatchErr)
+		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("dispatch launcher image error failed: %s", diagnostic.ErrorKind(dispatchErr)))
 	}
 }
 
@@ -522,6 +522,37 @@ func (a *imageStore) insertImageLocked(key string, image *woxui.Image) {
 	}
 	a.images[key] = image
 	a.imageCacheSize += incoming
+}
+
+// scheduleIdleImageTrim measures continuous hidden time and keeps one pending trim.
+func (a *App) scheduleIdleImageTrim() {
+	a.stopIdleImageTrim()
+	ctx, cancel := context.WithCancel(a.lifecycleCtx)
+	a.cancelIdleImageTrim = cancel
+	util.Go(ctx, "trim hidden launcher images", func() {
+		defer cancel()
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if err := a.runOnUI("trim hidden launcher image cache", func() {
+			if ctx.Err() == nil && !a.visible && !a.isDestroyed() {
+				a.trimIdleImageCache()
+			}
+		}); err != nil {
+			util.GetLogger().Warn(ctx, fmt.Sprintf("trim hidden launcher image cache: %v", err))
+		}
+	})
+}
+
+func (a *App) stopIdleImageTrim() {
+	if a.cancelIdleImageTrim != nil {
+		a.cancelIdleImageTrim()
+		a.cancelIdleImageTrim = nil
+	}
 }
 
 // trimIdleImageCache evicts cold decoded images while the launcher stays hidden.

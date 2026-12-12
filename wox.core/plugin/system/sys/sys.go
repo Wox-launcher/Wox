@@ -22,6 +22,7 @@ import (
 	"wox/updater"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/fuzzymatch"
 	"wox/util/notifier"
 	"wox/util/overlay/confettioverlay"
@@ -81,7 +82,7 @@ func (r *SysPlugin) GetMetadata() plugin.Metadata {
 		Id:            common.SysPluginID,
 		Name:          "i18n:plugin_sys_plugin_name",
 		Author:        "Wox Launcher",
-		Website:       "https://github.com/Wox-launcher/Wox",
+		Website:       plugin.SystemPluginGuideBaseURL + "/guide/plugins/system/sys.html",
 		Version:       "1.0.0",
 		MinWoxVersion: "2.0.0",
 		Runtime:       "Go",
@@ -96,11 +97,6 @@ func (r *SysPlugin) GetMetadata() plugin.Metadata {
 			"Windows",
 			"Macos",
 			"Linux",
-		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-			},
 		},
 	}
 }
@@ -135,8 +131,6 @@ func (r *SysPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	r.commandsMu.RLock()
 	r.getCommandSearchIndex(ctx)
 	r.commandsMu.RUnlock()
-
-	r.api.OnMRURestore(ctx, r.handleMRURestore)
 }
 
 func (r *SysPlugin) buildCommands() []SysCommand {
@@ -148,7 +142,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			Aliases: []string{"confetti", "celebrate", "party", "撒花", "庆祝"},
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := confettioverlay.Show(); err != nil {
-					r.api.Log(ctx, plugin.LogLevelError, "failed to show confetti: "+err.Error())
+					r.api.Log(ctx, plugin.LogLevelError, "failed to show confetti: "+diagnostic.ErrorKind(err))
 				}
 			},
 		},
@@ -180,7 +174,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := ui.GetUIManager().RestartApp(ctx); err != nil {
-					util.GetLogger().Error(ctx, fmt.Sprintf("failed to restart Wox: %s", err))
+					util.GetLogger().Error(ctx, fmt.Sprintf("failed to restart Wox: %s", diagnostic.ErrorKind(err)))
 					r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(r.api.GetTranslation(ctx, "plugin_sys_restart_wox_failed"), err.Error())})
 					return
 				}
@@ -226,6 +220,16 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			},
 		},
 		{
+			ID:                     "open_widget_settings",
+			Title:                  "i18n:plugin_sys_open_widget_settings",
+			PreventHideAfterAction: true,
+			Icon:                   icons.Get(icons.SysWidgets),
+			Aliases:                []string{"widgets", "widget settings", "manage widgets", "homepage widgets", "小组件", "小组件设置", "管理小组件", "首页小组件"},
+			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				plugin.GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/general/widgets"})
+			},
+		},
+		{
 			ID:         "copy_wox_version",
 			Title:      "i18n:plugin_sys_copy_wox_version",
 			SubTitle:   updater.CURRENT_VERSION,
@@ -235,7 +239,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			ActionIcon: icons.Get(icons.ActionCopy),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := clipboard.WriteText(updater.CURRENT_VERSION); err != nil {
-					r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy Wox version: %s", err.Error()))
+					r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to copy Wox version: %s", diagnostic.ErrorKind(err)))
 				}
 			},
 		},
@@ -461,7 +465,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 				if _, err := os.Stat(cacheDirectory); err == nil {
 					removeErr := os.RemoveAll(cacheDirectory)
 					if removeErr != nil {
-						r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to remove cache directory: %s", removeErr.Error()))
+						r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to remove cache directory: %s", diagnostic.ErrorKind(removeErr)))
 						r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_sys_clear_cache_failed"})
 						return
 					}
@@ -654,20 +658,20 @@ func (r *SysPlugin) buildDevCommands() []SysCommand {
 				cpuProfPath := path.Join(util.GetLocation().GetWoxDataDirectory(), "cpu.prof")
 				f, err := os.Create(cpuProfPath)
 				if err != nil {
-					util.GetLogger().Info(ctx, "failed to create cpu profile file: "+err.Error())
+					util.GetLogger().Info(ctx, "failed to create cpu profile file: "+diagnostic.ErrorKind(err))
 					return
 				}
 
 				util.GetLogger().Info(ctx, "start cpu profile")
 				profileErr := pprof.StartCPUProfile(f)
 				if profileErr != nil {
-					util.GetLogger().Info(ctx, "failed to start cpu profile: "+profileErr.Error())
+					util.GetLogger().Info(ctx, "failed to start cpu profile: "+diagnostic.ErrorKind(profileErr))
 					return
 				}
 
 				time.AfterFunc(30*time.Second, func() {
 					pprof.StopCPUProfile()
-					util.GetLogger().Info(ctx, "cpu profile saved to "+cpuProfPath)
+					util.GetLogger().Info(ctx, "cpu profile saved")
 				})
 			},
 		},
@@ -763,6 +767,7 @@ func (r *SysPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 				IdentityKey: "plugin-settings:" + instance.Metadata.Id,
 				Score:       matchScore,
 				Icon:        pluginIcon,
+				Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginSettingsId": instance.Metadata.Id}},
 				Actions: []plugin.QueryResultAction{
 					{
 						Name: "i18n:plugin_sys_execute",
@@ -782,7 +787,6 @@ func (r *SysPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	pluginSettingMatchUs := time.Since(pluginSettingMatchStart).Microseconds()
 	if tracker := timetracking.New("sys_query"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
-		tracker.SetString("search", query.Search)
 		tracker.SetBool("usePinyin", usePinyin)
 		tracker.SetInt("commandCount", len(r.commands))
 		tracker.SetInt("pluginCount", len(pluginInstances))
@@ -935,6 +939,7 @@ func (r *SysPlugin) buildCommandResult(ctx context.Context, query plugin.Query, 
 		Score:       score,
 		Icon:        command.Icon,
 		Actions:     []plugin.QueryResultAction{r.buildCommandAction(command, contextData)},
+		Restore:     &plugin.QueryResultRestore{Data: contextData},
 	}
 }
 
@@ -953,12 +958,45 @@ func sysCommandIdentityKey(command SysCommand, contextData common.ContextData) s
 	return id
 }
 
-func (r *SysPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
+// RestoreQueryResult rebuilds a system command or plugin-settings shortcut from saved restore data.
+func (r *SysPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	if pluginSettingsID := strings.TrimSpace(request.Data["pluginSettingsId"]); pluginSettingsID != "" {
+		for _, instance := range plugin.GetPluginManager().GetPluginInstances() {
+			if instance.Metadata.Id == pluginSettingsID {
+				pluginIcon := icons.Get(icons.ActionSettings)
+				if iconImg, parseErr := common.ParseWoxImage(instance.Metadata.Icon); parseErr == nil {
+					pluginIcon = common.ConvertRelativePathToAbsolutePath(ctx, iconImg, instance.PluginDirectory)
+				}
+				title := fmt.Sprintf(r.api.GetTranslation(ctx, "plugin_sys_open_plugin_settings"), instance.GetName(ctx))
+				return &plugin.QueryResult{
+					Title:       title,
+					IdentityKey: "plugin-settings:" + instance.Metadata.Id,
+					Icon:        pluginIcon,
+					Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginSettingsId": instance.Metadata.Id}},
+					Actions: []plugin.QueryResultAction{
+						{
+							Name: "i18n:plugin_sys_execute",
+							Icon: icons.Get(icons.ActionExecute),
+							Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+								plugin.GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{
+									Path:  "/plugin/setting",
+									Param: instance.Metadata.Id,
+								})
+							},
+							PreventHideAfterAction: true,
+						},
+					},
+				}, nil
+			}
+		}
+		return nil, fmt.Errorf("plugin settings target no longer exists: %s", pluginSettingsID)
+	}
+
 	r.commandsMu.RLock()
 	defer r.commandsMu.RUnlock()
-	commandID := mruData.ContextData["commandId"]
+	commandID := request.Data["commandId"]
 	if commandID == "" {
-		return nil, fmt.Errorf("empty commandId in context data")
+		return nil, fmt.Errorf("empty commandId in restore data")
 	}
 
 	// Find the command by ID
@@ -980,9 +1018,10 @@ func (r *SysPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData
 	result := &plugin.QueryResult{
 		Title:       foundCommand.Title,
 		SubTitle:    foundCommand.SubTitle,
-		IdentityKey: sysCommandIdentityKey(*foundCommand, mruData.ContextData),
+		IdentityKey: sysCommandIdentityKey(*foundCommand, request.Data),
 		Icon:        foundCommand.Icon,
-		Actions:     []plugin.QueryResultAction{r.buildCommandAction(*foundCommand, mruData.ContextData)},
+		Actions:     []plugin.QueryResultAction{r.buildCommandAction(*foundCommand, request.Data)},
+		Restore:     &plugin.QueryResultRestore{Data: request.Data},
 	}
 
 	return result, nil
@@ -1087,7 +1126,7 @@ func (r *SysPlugin) executeConfirmedSystemCommand(ctx context.Context, commandID
 	}
 
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, diagnostic.ErrorKind(err)))
 		r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 		return
 	}
@@ -1096,7 +1135,7 @@ func (r *SysPlugin) executeConfirmedSystemCommand(ctx context.Context, commandID
 func (r *SysPlugin) runSystemAction(ctx context.Context, commandID string, action func() (*exec.Cmd, error)) {
 	_, err := action()
 	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, err.Error()))
+		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, diagnostic.ErrorKind(err)))
 		r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 	}
 }

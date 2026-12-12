@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	"wox/util/filesearch/column"
 )
@@ -45,6 +46,12 @@ func newDirectoryIndex(dir string) *directoryIndex {
 
 // attach restores a configured shard without constructing a second filename map.
 func (d *directoryIndex) attach(root RootRecord) error {
+	return d.attachWithDeferredLog(root, 0)
+}
+
+// attachWithDeferredLog restores a shard and skips in-process replay of startup
+// journals at or above deferLogBytes so a worker can compact them out-of-process.
+func (d *directoryIndex) attachWithDeferredLog(root RootRecord, deferLogBytes int64) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -57,7 +64,7 @@ func (d *directoryIndex) attach(root RootRecord) error {
 		shard.root = root
 		return nil
 	}
-	store, err := column.OpenStore(d.shardDirectory(root.ID), prepareColumnNames)
+	store, err := column.OpenStoreWithDeferredLogThreshold(d.shardDirectory(root.ID), deferLogBytes, prepareColumnNames)
 	if err != nil {
 		return err
 	}
@@ -77,6 +84,14 @@ func (d *directoryIndex) attach(root RootRecord) error {
 
 // search merges bounded per-shard results while suppressing overlapping-root paths.
 func (d *directoryIndex) search(ctx context.Context, query SearchQuery, limit int) ([]SearchResult, error) {
+	query = normalizeSearchQuery(query)
+	if query.plan == nil {
+		return nil, nil
+	}
+	var sharedMinimum atomic.Int64
+	if query.wildcard != nil {
+		sharedMinimum.Store(-1 << 60)
+	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if d.closed {
@@ -88,6 +103,36 @@ func (d *directoryIndex) search(ctx context.Context, query SearchQuery, limit in
 	}
 	matches := make([][]SearchResult, len(shards))
 	errs := make([]error, len(shards))
+	readShard := func(i int) {
+		if err := ctx.Err(); err != nil {
+			errs[i] = err
+			return
+		}
+		errs[i] = shards[i].store.ReadQuery(func(view column.View) error {
+			var err error
+			matches[i], err = searchColumnViewWithFloor(ctx, view, query, limit, &sharedMinimum)
+			return err
+		})
+	}
+	// A single volume already returns a ranked top K. Preserve path de-duplication
+	// without scheduling another worker or rebuilding the result heap.
+	if len(shards) == 1 {
+		readShard(0)
+		if err := errs[0]; err != nil && !errors.Is(err, column.ErrNotReady) {
+			return nil, err
+		}
+		batch := matches[0]
+		seen := make(map[string]bool, len(batch))
+		unique := batch[:0]
+		for _, match := range batch {
+			key := normalizePath(match.Path)
+			if !seen[key] {
+				seen[key] = true
+				unique = append(unique, match)
+			}
+		}
+		return unique, nil
+	}
 	jobs := make(chan int, len(shards))
 	for i := range shards {
 		jobs <- i
@@ -99,15 +144,7 @@ func (d *directoryIndex) search(ctx context.Context, query SearchQuery, limit in
 		go func() {
 			defer wait.Done()
 			for i := range jobs {
-				if err := ctx.Err(); err != nil {
-					errs[i] = err
-					continue
-				}
-				errs[i] = shards[i].store.ReadQuery(func(view column.View) error {
-					var err error
-					matches[i], err = searchColumnView(ctx, view, query, limit)
-					return err
-				})
+				readShard(i)
 			}
 		}()
 	}

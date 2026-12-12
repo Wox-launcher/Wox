@@ -48,7 +48,7 @@ func TestWebSearchDefaultWebView(t *testing.T) {
 				case "fallback":
 					result = p.QueryFallback(context.Background(), plugin.Query{RawQuery: "a & b"})[0]
 				case "mru":
-					restored, err := p.handleMRURestore(context.Background(), plugin.MRUData{ContextData: webSearchMRUContext(search, map[string]string{plugin.ParameterQueryVariable("query"): "a & b"})})
+					restored, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{Data: webSearchMRUContext(search, map[string]string{plugin.ParameterQueryVariable("query"): "a & b"})})
 					if err != nil {
 						t.Fatal(err)
 					}

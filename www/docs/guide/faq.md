@@ -14,6 +14,8 @@ Open the core log:
 
 Start with the newest entries in `wox.log`. Plugin API logs are written to this same file with plugin identifiers. For runtime startup or plugin-host failures, also inspect the `log/hosts` directory.
 
+> **Privacy note:** Do not attach raw `wox.log` or `log/hosts` files directly to public GitHub issues — especially if `DEBUG` logging or Debug Mode was enabled, as they can contain third-party plugin output or local paths. Use `feedback` to generate a shareable `summary.json` package, and run `feedback` -> `Clear logs` whenever you want to remove older local logs. See [DATA_AND_PRIVACY.md](https://github.com/Wox-launcher/Wox/blob/master/DATA_AND_PRIVACY.md).
+
 ### How do I reset Wox?
 
 First create a [backup](./plugins/system/backup.md) and copy it outside the directories you will remove. Before quitting Wox, identify the active user-data location as well as the per-machine directory below:
@@ -45,7 +47,7 @@ Use an explicit keyword when you want one plugin. For example, `f report` search
 
 ### How do I install a downloaded `.wox` plugin?
 
-Double-click the `.wox` file. Wox opens the plugin installer so you can confirm Install, Upgrade, Reinstall, or Downgrade. You can also select the file and invoke Wox, which uses the same installer.
+Double-click the `.wox` file. Wox opens the plugin installer so you can confirm Install, Upgrade, Reinstall, or Downgrade. You can also select the file and press the **Selection Hotkey**, which uses the same installer.
 
 On Windows and Linux, start Wox once after installing or updating so it can register the `.wox` file association.
 
@@ -80,7 +82,7 @@ Run `theme` in Wox or open **Settings -> Theme**.
 
 ### How do I change the hotkey?
 
-Open **Settings -> Hotkey** to edit the main, selection, and query hotkeys. Tray queries are under **Settings -> General**. See [Hotkeys](./usage/hotkeys.md).
+Open **Settings -> Hotkey** to edit the main, selection, and query hotkeys. On supported desktops, configure Tray Queries under **Settings → General**. See [Hotkeys](./usage/hotkeys.md).
 
 ### Where did Explorer go?
 
@@ -88,7 +90,9 @@ File Explorer Search was renamed to **Quick Jump**. The trigger is now `jump`. O
 
 ### How do I report a problem?
 
-Query `feedback` to export diagnostics, review crash reports, clear logs, or open a GitHub issue. You can also query `doctor` for common setup checks.
+Query `feedback` to export a shareable diagnostic summary, review crash reports, clear logs, or open a GitHub issue. You can also query `doctor` for common setup checks.
+
+If you discovered a security or privacy vulnerability, please report it privately via [SECURITY.md](https://github.com/Wox-launcher/Wox/blob/master/SECURITY.md) instead of opening a public issue.
 
 ## Wayland
 

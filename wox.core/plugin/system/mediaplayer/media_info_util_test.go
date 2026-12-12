@@ -15,7 +15,7 @@ func TestPlayPauseQueryStaysAvailableWithoutMedia(t *testing.T) {
 	if len(results) != 1 || results[0].IdentityKey != common.MediaPlayerToggleIdentity {
 		t.Fatalf("results = %+v", results)
 	}
-	restored, err := player.handleMRURestore(context.Background(), plugin.MRUData{ContextData: map[string]string{"command": "toggle"}})
+	restored, err := player.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{Data: map[string]string{"command": "toggle"}})
 	if err != nil || restored == nil || restored.IdentityKey != common.MediaPlayerToggleIdentity {
 		t.Fatalf("restore = %+v %v", restored, err)
 	}
@@ -63,5 +63,24 @@ func TestAdvancePlaybackPosition(t *testing.T) {
 	advancePlaybackPosition(info, time.Second)
 	if info.Position != 4 {
 		t.Fatalf("position=%d, want 4", info.Position)
+	}
+}
+
+func TestPlaybackIndicatorFollowsSettingAndPlayerState(t *testing.T) {
+	player := &MediaPlayerPlugin{}
+	if player.GetMetadata().SettingDefinitions.ToMap()[showPlaybackIndicatorSetting] != "true" {
+		t.Fatal("playback indicator setting must default to enabled")
+	}
+	if player.PlaybackIndicatorVisible(t.Context()) {
+		t.Fatal("disabled indicator must skip the retriever")
+	}
+	retriever := &stubSystemMediaRetriever{}
+	player.retriever = retriever
+	player.playbackIndicatorEnabled.Store(true)
+	for _, info := range []*MediaInfo{nil, {State: PlaybackStateStopped}, {State: PlaybackStatePaused}, {State: PlaybackStateUnknown}, {State: PlaybackStatePlaying}} {
+		retriever.info = info
+		if got := player.PlaybackIndicatorVisible(t.Context()); got != (info != nil && info.State == PlaybackStatePlaying) {
+			t.Fatalf("indicator = %t for %+v", got, info)
+		}
 	}
 }

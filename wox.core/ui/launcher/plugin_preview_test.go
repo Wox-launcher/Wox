@@ -75,9 +75,9 @@ func TestPluginPreviewTakesPrecedenceOverSelectedResult(t *testing.T) {
 	}
 }
 
-// TestRequestMRUClearsRadioPluginPreview checks teardown before and after the MRU rows arrive.
-func TestRequestMRUClearsRadioPluginPreview(t *testing.T) {
-	app := newRetainedMRUTestApp(t)
+// TestRequestHomepageClearsRadioPluginPreview checks teardown before and after homepage rows arrive.
+func TestRequestHomepageClearsRadioPluginPreview(t *testing.T) {
+	app := newRetainedHomepageTestApp(t)
 	app.querySession.query = newInputQuery("radio ")
 	app.querySession.editor.SetText("radio ", false)
 	app.ApplyQueryResponse(context.Background(), contract.QueryResponse{
@@ -103,19 +103,19 @@ func TestRequestMRUClearsRadioPluginPreview(t *testing.T) {
 	}
 	t.Cleanup(app.previews.clearWoxViewPreview)
 
-	if err := app.requestMRU(); err != nil {
-		t.Fatalf("request MRU: %v", err)
+	if err := app.requestHomepage(); err != nil {
+		t.Fatalf("request homepage: %v", err)
 	}
 	app.querySession.resetQueryTransitionLocked()
 	if app.snapshot().pluginPreview != nil || app.previews.woxView != nil {
-		t.Fatal("switching to MRU kept the Radio preview mounted while waiting for results")
+		t.Fatal("switching to homepage kept the Radio preview mounted while waiting for results")
 	}
 
-	mruQueryID := app.querySession.query.QueryID
-	app.applyResults(mruQueryID, []queryResult{{ID: "settings", Title: "Open Wox Settings"}}, &queryLayout{}, nil, &queryContext{IsGlobalQuery: true}, 0, true)
+	homeQueryID := app.querySession.query.QueryID
+	app.applyResults(homeQueryID, []queryResult{{ID: "settings", Title: "Open Wox Settings"}}, &queryLayout{}, nil, &queryContext{IsGlobalQuery: true}, 0, true)
 	snapshot := app.snapshot()
 	if len(snapshot.results) != 1 || snapshot.results[0].ID != "settings" || snapshot.pluginPreview != nil {
-		t.Fatal("MRU did not replace the Radio results with a preview-free settings row")
+		t.Fatal("homepage did not replace the Radio results with a preview-free settings row")
 	}
 }
 

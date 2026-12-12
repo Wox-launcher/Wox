@@ -1,7 +1,9 @@
 package view
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -730,4 +732,248 @@ func TestResultBottomGutterTransparency(t *testing.T) {
 
 	}
 
+}
+
+func TestLauncherResultLooksLikeFilePath(t *testing.T) {
+	for _, path := range []string{
+		"/Users/qianlifeng/Projects/Wox/ci/main.go",
+		"/tmp/a.go",
+		`C:\Users\Alex\OneDrive\proposal.docx`,
+		"D:/Workspace/Wox/main.go",
+		`\\server\share\folder\file.txt`,
+		"~/Projects/Wox/main.go",
+		`~\Documents\notes.md`,
+	} {
+		if !launcherResultLooksLikeFilePath(path) {
+			t.Fatalf("expected %q to be recognized as a file path", path)
+		}
+	}
+	for _, nonPath := range []string{
+		"",
+		"Version: 1.0 Description: details",
+		"https://github.com/Wox-launcher/Wox/issues/4775",
+		"/help",
+		"/",
+		"C:relative",
+	} {
+		if launcherResultLooksLikeFilePath(nonPath) {
+			t.Fatalf("expected %q NOT to be recognized as a file path", nonPath)
+		}
+	}
+}
+
+func TestLauncherResultFilePathSubtitleMiddleEllipsisAndTooltipAndRowActions(t *testing.T) {
+	longUnix := "/Users/qianlifeng/Projects/VeryLongOrganizationWorkspace/Wox/ci/main.go"
+	longWin := `C:\Users\Alex\OneDrive - Very Long Organization Name\Projects\Client A\Contracts\proposal.docx`
+	shortPath := "/tmp/a.go"
+
+	var hovered bool
+	var selected, activated, secondary int
+	var tooltipInside bool
+	var tooltipText string
+	var tooltipAnchor woxui.Rect
+
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return LauncherResultsView(LauncherResultsProps{
+			Width: 320, Height: 170, ContentHeight: 162, RowHeight: 50, RowGap: 4,
+			ItemPadding: woxwidget.Insets{Left: 8, Right: 8},
+			Theme:       woxcomponent.Theme{ResultTitle: woxui.Color{A: 255}, ResultSubtitle: woxui.Color{R: 120, G: 120, B: 120, A: 255}},
+			Items: []LauncherResultItem{
+				{
+					ID: "unix", Title: "main.go", Subtitle: longUnix,
+					OnHover:            func(inside bool) { hovered = inside },
+					OnSelect:           func() { selected++ },
+					OnActivate:         func() { activated++ },
+					OnSecondaryTapDown: func() { secondary++ },
+					OnTooltip: func(inside bool, text string, bounds woxui.Rect) {
+						tooltipInside, tooltipText, tooltipAnchor = inside, text, bounds
+					},
+				},
+				{
+					ID: "win", Title: "proposal.docx", Subtitle: longWin,
+					OnTooltip: func(bool, string, woxui.Rect) {},
+				},
+				{
+					ID: "short", Title: "a.go", Subtitle: shortPath,
+					OnTooltip: func(bool, string, woxui.Rect) {},
+				},
+			},
+		})
+	})
+	host.AttachServices(actionSearchHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 320, Height: 170}, PixelSize: woxui.PixelSize{Width: 320, Height: 170}, Scale: 1})
+
+	nodes := map[string]woxui.AccessibilityNode{}
+	for _, node := range host.Snapshot().Tree.Nodes {
+		if node.AutomationID != "" {
+			nodes[node.AutomationID] = node
+		}
+	}
+
+	unixSub, ok := nodes["result-subtitle-unix"]
+	if !ok {
+		t.Fatal("missing result-subtitle-unix semantics node for truncated Unix path")
+	}
+	if unixSub.Description != longUnix || !strings.Contains(unixSub.Label, "…") || !strings.HasSuffix(unixSub.Label, "/Wox/ci/main.go") {
+		t.Fatalf("unix subtitle node = label %q description %q, want middle-ellipsized suffix and full path description", unixSub.Label, unixSub.Description)
+	}
+
+	winSub, ok := nodes["result-subtitle-win"]
+	if !ok {
+		t.Fatal("missing result-subtitle-win semantics node for truncated Windows path")
+	}
+	if winSub.Description != longWin || !strings.Contains(winSub.Label, "…") || !strings.HasSuffix(winSub.Label, `\Contracts\proposal.docx`) {
+		t.Fatalf("windows subtitle node = label %q description %q, want middle-ellipsized suffix and full path description", winSub.Label, winSub.Description)
+	}
+
+	if _, exists := nodes["result-subtitle-short"]; exists {
+		t.Fatal("short path subtitle that fits without truncation must not attach a tooltip target")
+	}
+
+	point := woxui.Point{X: unixSub.Bounds.X + unixSub.Bounds.Width/2, Y: unixSub.Bounds.Y + unixSub.Bounds.Height/2}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: point})
+	if !hovered || !tooltipInside || tooltipText != longUnix || tooltipAnchor != unixSub.Bounds {
+		t.Fatalf("subtitle hover = hovered:%v tooltip:(%v, %q, %#v), want hovered row and full path tooltip at %#v", hovered, tooltipInside, tooltipText, tooltipAnchor, unixSub.Bounds)
+	}
+
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: point, Button: woxui.PointerButtonPrimary})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Position: point, Button: woxui.PointerButtonPrimary})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: point, Button: woxui.PointerButtonPrimary})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Position: point, Button: woxui.PointerButtonPrimary})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: point, Button: woxui.PointerButtonSecondary})
+	if selected < 1 || activated != 1 || secondary != 1 {
+		t.Fatalf("subtitle actions = selected:%d activated:%d secondary:%d, want >=1, 1, 1", selected, activated, secondary)
+	}
+}
+
+func TestLauncherResultEndEllipsisAndTooltipForNonPathLabelsAndTitleTags(t *testing.T) {
+	longTitle := `__wox_selected_file_0='/Users/qianlifeng/Desktop/SilverRaster-vkdt-Phase3-Phase4-Plan.md' echo '${_}'`
+	longSub := `Execute with zsh: __wox_selected_file_0='/Users/qianlifeng/Desktop/SilverRaster-vkdt-Phase3-Phase4-Plan.md' echo "${_}"`
+	taggedTitle := "A long cached result title that leaves room for its status and price"
+	cacheTooltip := "The plugin isn’t running. Showing the last cached result."
+	cacheSavedAt := time.Now().Add(-2*time.Minute - 5*time.Second)
+	var hoveredCacheTooltip string
+
+	var hovered bool
+	var selected, activated, secondary int
+	var tooltipInside bool
+	var tooltipText string
+	var tooltipAnchor woxui.Rect
+
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return LauncherResultsView(LauncherResultsProps{
+			Width: 320, Height: 170, ContentHeight: 162, RowHeight: 50, RowGap: 4,
+			ItemPadding: woxwidget.Insets{Left: 8, Right: 8},
+			Theme:       woxcomponent.Theme{ResultTitle: woxui.Color{A: 255}, ResultSubtitle: woxui.Color{R: 120, G: 120, B: 120, A: 255}},
+			Items: []LauncherResultItem{
+				{
+					ID: "shell", Title: longTitle, Subtitle: longSub,
+					OnHover:            func(inside bool) { hovered = inside },
+					OnSelect:           func() { selected++ },
+					OnActivate:         func() { activated++ },
+					OnSecondaryTapDown: func() { secondary++ },
+					OnTooltip: func(inside bool, text string, bounds woxui.Rect) {
+						tooltipInside, tooltipText, tooltipAnchor = inside, text, bounds
+					},
+				},
+				{
+					ID: "tagged", Title: taggedTitle,
+					TitleTags: []LauncherResultTitleTag{
+						{
+							Text: "Cached", Kind: LauncherResultTitleTagKindSnapshot, Tooltip: cacheTooltip,
+							TooltipAgeFormat: "The plugin isn’t running. Showing the result cached %s.", TooltipSavedAt: cacheSavedAt,
+						},
+						{Text: "Cached", Kind: LauncherResultTitleTagKindAlias, Tooltip: "Result alias"},
+					},
+					TailWidth: 56,
+					Tails:     []LauncherResultTail{{Text: "347.00", Width: 56, Height: 22}},
+					OnTooltip: func(inside bool, text string, _ woxui.Rect) {
+						if inside {
+							hoveredCacheTooltip = text
+						}
+					},
+				},
+				{
+					ID: "short", Title: "Open Wox Settings", Subtitle: "System Settings",
+					OnTooltip: func(bool, string, woxui.Rect) {},
+				},
+			},
+		})
+	})
+	host.AttachServices(actionSearchHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 320, Height: 170}, PixelSize: woxui.PixelSize{Width: 320, Height: 170}, Scale: 1})
+
+	nodes := map[string]woxui.AccessibilityNode{}
+	for _, node := range host.Snapshot().Tree.Nodes {
+		if node.AutomationID != "" {
+			nodes[node.AutomationID] = node
+		}
+	}
+
+	shellTitle, ok := nodes["result-title-shell"]
+	if !ok {
+		t.Fatal("missing result-title-shell semantics node for truncated title")
+	}
+	if shellTitle.Description != longTitle || !strings.HasSuffix(shellTitle.Label, "…") {
+		t.Fatalf("shell title node = label %q description %q, want trailing ellipsis and full description", shellTitle.Label, shellTitle.Description)
+	}
+
+	shellSub, ok := nodes["result-subtitle-shell"]
+	if !ok {
+		t.Fatal("missing result-subtitle-shell semantics node for truncated non-path subtitle")
+	}
+	if shellSub.Description != longSub || !strings.HasPrefix(shellSub.Label, "Execute with zsh:") || !strings.HasSuffix(shellSub.Label, "…") {
+		t.Fatalf("shell subtitle node = label %q description %q, want end-ellipsized text and full description", shellSub.Label, shellSub.Description)
+	}
+
+	taggedTitleNode, ok := nodes["result-title-tagged"]
+	if !ok {
+		t.Fatal("missing result-title-tagged semantics node for truncated title beside TitleTags")
+	}
+	cacheTag, ok := nodes["result-snapshot-tagged"]
+	if !ok || cacheTag.Description != cacheTooltip {
+		t.Fatalf("cache tag = %#v, want its accessible description to explain the cached result", cacheTag)
+	}
+	if aliasTag := nodes["result-title-tag-tagged-Cached"]; aliasTag.Description != "Result alias" {
+		t.Fatalf("alias tag = %#v, want a separate title tag for the result alias", aliasTag)
+	}
+	if taggedTitleNode.Description != taggedTitle || !strings.HasSuffix(taggedTitleNode.Label, "…") {
+		t.Fatalf("tagged title node = label %q description %q", taggedTitleNode.Label, taggedTitleNode.Description)
+	}
+	if taggedTitleNode.Bounds.X+taggedTitleNode.Bounds.Width > cacheTag.Bounds.X {
+		t.Fatalf("truncated title %#v overlaps cache tag %#v", taggedTitleNode.Bounds, cacheTag.Bounds)
+	}
+	cachePoint := woxui.Point{X: cacheTag.Bounds.X + cacheTag.Bounds.Width/2, Y: cacheTag.Bounds.Y + cacheTag.Bounds.Height/2}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: cachePoint})
+	if hoveredCacheTooltip != "The plugin isn’t running. Showing the result cached 2 min ago." {
+		t.Fatalf("hovered cache tooltip = %q, want the relative cache age", hoveredCacheTooltip)
+	}
+
+	if _, exists := nodes["result-title-short"]; exists {
+		t.Fatal("short title that fits without truncation must not attach a tooltip target")
+	}
+	if _, exists := nodes["result-subtitle-short"]; exists {
+		t.Fatal("short subtitle that fits without truncation must not attach a tooltip target")
+	}
+
+	titlePoint := woxui.Point{X: shellTitle.Bounds.X + shellTitle.Bounds.Width/2, Y: shellTitle.Bounds.Y + shellTitle.Bounds.Height/2}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: titlePoint})
+	if !hovered || !tooltipInside || tooltipText != longTitle || tooltipAnchor != shellTitle.Bounds {
+		t.Fatalf("title hover = hovered:%v tooltip:(%v, %q, %#v), want hovered row and full title tooltip at %#v", hovered, tooltipInside, tooltipText, tooltipAnchor, shellTitle.Bounds)
+	}
+
+	subPoint := woxui.Point{X: shellSub.Bounds.X + shellSub.Bounds.Width/2, Y: shellSub.Bounds.Y + shellSub.Bounds.Height/2}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: subPoint})
+	if !hovered || !tooltipInside || tooltipText != longSub || tooltipAnchor != shellSub.Bounds {
+		t.Fatalf("subtitle hover = hovered:%v tooltip:(%v, %q, %#v), want hovered row and full subtitle tooltip at %#v", hovered, tooltipInside, tooltipText, tooltipAnchor, shellSub.Bounds)
+	}
+
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: subPoint, Button: woxui.PointerButtonPrimary})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Position: subPoint, Button: woxui.PointerButtonPrimary})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: subPoint, Button: woxui.PointerButtonPrimary})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Position: subPoint, Button: woxui.PointerButtonPrimary})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: subPoint, Button: woxui.PointerButtonSecondary})
+	if selected < 1 || activated != 1 || secondary != 1 {
+		t.Fatalf("truncated subtitle actions = selected:%d activated:%d secondary:%d, want >=1, 1, 1", selected, activated, secondary)
+	}
 }

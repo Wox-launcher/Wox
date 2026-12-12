@@ -10,9 +10,6 @@ import (
 // WebViewPreviewFocusKey identifies the native browser as a Host focus owner.
 const WebViewPreviewFocusKey woxwidget.Key = "webview-preview-focus"
 
-// WebViewPreviewCornerRadius keeps the inset native surface concentric with the preview shell.
-const WebViewPreviewCornerRadius = previewSurfaceRadius - previewSurfaceBorderWidth
-
 // WebViewPreviewProps contains the native surface placement callback.
 type WebViewPreviewProps struct {
 	Width        float32

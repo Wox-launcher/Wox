@@ -7,10 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"wox/common"
+	"wox/util/markdowndoc"
 )
-
-const rayNoteDocumentVersion = 1
 
 type rayNoteNode struct {
 	Type    string        `json:"type"`
@@ -34,7 +32,7 @@ type rayNoteMark struct {
 }
 
 // mapNoteRows keeps notes whose document has visible text. The text field is only a preview.
-func mapNoteRows(payload Payload, current woxSnapshot) []mappedNote {
+func mapNoteRows(payload Payload) []mappedNote {
 	var rows []mappedNote
 	for index, note := range payload.Notes.Notes {
 		document, ok := rayNoteDocument(note)
@@ -46,29 +44,9 @@ func mapNoteRows(payload Payload, current woxSnapshot) []mappedNote {
 			id: "note:" + strconv.Itoa(index), sourceID: strings.TrimSpace(note.ID),
 			title: title, body: body, detail: trimPreview(body), document: document, selectable: true,
 		}
-		applyNoteState(&row, current)
 		rows = append(rows, row)
 	}
 	return rows
-}
-
-func applyNoteState(row *mappedNote, current woxSnapshot) {
-	fingerprint := noteFingerprint(row.sourceID, row.title, row.body)
-	for _, note := range current.Notes {
-		if note.Deleted {
-			continue
-		}
-		if note.Fingerprint != fingerprint && (row.sourceID == "" || note.SourceID != row.sourceID) {
-			continue
-		}
-		row.selectable = false
-		if note.Body == row.body {
-			row.status = statusExists
-		} else {
-			row.status = statusConflict
-		}
-		return
-	}
 }
 
 func noteFingerprint(sourceID, title, body string) string {
@@ -76,22 +54,22 @@ func noteFingerprint(sourceID, title, body string) string {
 }
 
 // rayNoteDocument maps one Raycast note onto the Wox note block model.
-func rayNoteDocument(note Note) (common.NoteDocument, bool) {
+func rayNoteDocument(note Note) (markdowndoc.Document, bool) {
 	blocks := rayNoteBlocksFromRaw(note.RawContent)
 	if len(blocks) == 0 && strings.TrimSpace(note.Text) != "" {
-		blocks = []common.NoteBlock{{
-			Type: common.NoteBlockParagraph, Text: strings.ReplaceAll(note.Text, "\r\n", "\n"),
+		blocks = []markdowndoc.Block{{
+			Type: markdowndoc.BlockParagraph, Text: strings.ReplaceAll(note.Text, "\r\n", "\n"),
 		}}
 	}
 	blocks = ensureRayNoteTitle(blocks, note.Title)
-	document := common.NoteDocument{Version: rayNoteDocumentVersion, Blocks: blocks}
+	document := markdowndoc.Document{Version: markdowndoc.Version, Blocks: blocks}
 	if rayNoteTitle(document) == "" {
-		return common.NoteDocument{}, false
+		return markdowndoc.Document{}, false
 	}
 	return document, true
 }
 
-func rayNoteBlocksFromRaw(raw json.RawMessage) []common.NoteBlock {
+func rayNoteBlocksFromRaw(raw json.RawMessage) []markdowndoc.Block {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
@@ -102,73 +80,73 @@ func rayNoteBlocksFromRaw(raw json.RawMessage) []common.NoteBlock {
 	return rayNoteBlocks(node, 0)
 }
 
-func ensureRayNoteTitle(blocks []common.NoteBlock, title string) []common.NoteBlock {
+func ensureRayNoteTitle(blocks []markdowndoc.Block, title string) []markdowndoc.Block {
 	title = strings.TrimSpace(title)
 	if title == "" || len(blocks) == 0 {
 		return blocks
 	}
-	if rayNoteTitle(common.NoteDocument{Blocks: blocks}) == title {
+	if rayNoteTitle(markdowndoc.Document{Blocks: blocks}) == title {
 		return blocks
 	}
-	return append([]common.NoteBlock{{Type: common.NoteBlockParagraph, Text: title}}, blocks...)
+	return append([]markdowndoc.Block{{Type: markdowndoc.BlockParagraph, Text: title}}, blocks...)
 }
 
-func rayNoteBlocks(node rayNoteNode, indent int) []common.NoteBlock {
+func rayNoteBlocks(node rayNoteNode, indent int) []markdowndoc.Block {
 	switch node.Type {
 	case "", "doc":
 		return rayNoteChildren(node, indent)
 	case "paragraph":
-		return rayVisibleBlocks(rayInlineBlock(node, common.NoteBlockParagraph))
+		return rayVisibleBlocks(rayInlineBlock(node, markdowndoc.BlockParagraph))
 	case "heading":
 		return rayVisibleBlocks(rayInlineBlock(node, rayHeadingType(node.Attrs.Level)))
 	case "blockquote":
-		var blocks []common.NoteBlock
+		var blocks []markdowndoc.Block
 		for _, child := range node.Content {
 			for _, block := range rayNoteBlocks(child, indent) {
-				if block.Type == common.NoteBlockParagraph {
-					block.Type = common.NoteBlockQuote
+				if block.Type == markdowndoc.BlockParagraph {
+					block.Type = markdowndoc.BlockQuote
 				}
 				blocks = append(blocks, block)
 			}
 		}
 		return blocks
 	case "horizontalRule":
-		return []common.NoteBlock{{Type: common.NoteBlockDivider}}
+		return []markdowndoc.Block{{Type: markdowndoc.BlockDivider}}
 	case "list":
 		return rayListBlocks(node, indent)
 	case "codeBlock":
-		return rayVisibleBlocks(rayInlineBlock(node, common.NoteBlockCode))
+		return rayVisibleBlocks(rayInlineBlock(node, markdowndoc.BlockCode))
 	default:
 		return rayNoteChildren(node, indent)
 	}
 }
 
-func rayNoteChildren(node rayNoteNode, indent int) []common.NoteBlock {
-	var blocks []common.NoteBlock
+func rayNoteChildren(node rayNoteNode, indent int) []markdowndoc.Block {
+	var blocks []markdowndoc.Block
 	for _, child := range node.Content {
 		blocks = append(blocks, rayNoteBlocks(child, indent)...)
 	}
 	return blocks
 }
 
-func rayListBlocks(node rayNoteNode, indent int) []common.NoteBlock {
+func rayListBlocks(node rayNoteNode, indent int) []markdowndoc.Block {
 	if indent < 0 {
 		indent = 0
 	}
-	if indent > common.NoteMaximumIndent {
-		indent = common.NoteMaximumIndent
+	if indent > markdowndoc.MaximumIndent {
+		indent = markdowndoc.MaximumIndent
 	}
-	listType := common.NoteBlockBullet
+	listType := markdowndoc.BlockBullet
 	switch node.Attrs.Kind {
 	case "ordered":
-		listType = common.NoteBlockOrdered
+		listType = markdowndoc.BlockOrdered
 	case "task":
-		listType = common.NoteBlockTask
+		listType = markdowndoc.BlockTask
 	}
-	if node.Attrs.Checked && listType == common.NoteBlockBullet {
-		listType = common.NoteBlockTask
+	if node.Attrs.Checked && listType == markdowndoc.BlockBullet {
+		listType = markdowndoc.BlockTask
 	}
-	var blocks []common.NoteBlock
+	var blocks []markdowndoc.Block
 	claimed := false
 	for _, child := range node.Content {
 		if child.Type == "list" {
@@ -176,10 +154,10 @@ func rayListBlocks(node rayNoteNode, indent int) []common.NoteBlock {
 			continue
 		}
 		for _, block := range rayNoteBlocks(child, indent) {
-			if !claimed && block.Type == common.NoteBlockParagraph && strings.TrimSpace(block.Text) != "" {
+			if !claimed && block.Type == markdowndoc.BlockParagraph && strings.TrimSpace(block.Text) != "" {
 				block.Type = listType
 				block.Indent = indent
-				block.Checked = listType == common.NoteBlockTask && node.Attrs.Checked
+				block.Checked = listType == markdowndoc.BlockTask && node.Attrs.Checked
 				claimed = true
 			}
 			blocks = append(blocks, block)
@@ -188,28 +166,28 @@ func rayListBlocks(node rayNoteNode, indent int) []common.NoteBlock {
 	return blocks
 }
 
-func rayVisibleBlocks(block common.NoteBlock) []common.NoteBlock {
-	if block.Type != common.NoteBlockDivider && strings.TrimSpace(block.Text) == "" {
+func rayVisibleBlocks(block markdowndoc.Block) []markdowndoc.Block {
+	if block.Type != markdowndoc.BlockDivider && strings.TrimSpace(block.Text) == "" {
 		return nil
 	}
-	return []common.NoteBlock{block}
+	return []markdowndoc.Block{block}
 }
 
-func rayHeadingType(level float64) common.NoteBlockType {
+func rayHeadingType(level float64) markdowndoc.BlockType {
 	switch int(level) {
 	case 1:
-		return common.NoteBlockHeading1
+		return markdowndoc.BlockHeading1
 	case 2:
-		return common.NoteBlockHeading2
+		return markdowndoc.BlockHeading2
 	case 0:
-		return common.NoteBlockHeading1
+		return markdowndoc.BlockHeading1
 	default:
-		return common.NoteBlockHeading3
+		return markdowndoc.BlockHeading3
 	}
 }
 
-func rayInlineBlock(node rayNoteNode, kind common.NoteBlockType) common.NoteBlock {
-	block := common.NoteBlock{Type: kind}
+func rayInlineBlock(node rayNoteNode, kind markdowndoc.BlockType) markdowndoc.Block {
+	block := markdowndoc.Block{Type: kind}
 	var walk func(rayNoteNode)
 	walk = func(node rayNoteNode) {
 		switch node.Type {
@@ -229,14 +207,14 @@ func rayInlineBlock(node rayNoteNode, kind common.NoteBlockType) common.NoteBloc
 	return block
 }
 
-func rayAppendText(block *common.NoteBlock, text string, marks []rayNoteMark) {
+func rayAppendText(block *markdowndoc.Block, text string, marks []rayNoteMark) {
 	if text == "" {
 		return
 	}
 	start := utf8.RuneCountInString(block.Text)
 	block.Text += text
 	end := start + utf8.RuneCountInString(text)
-	span := common.NoteSpan{Start: start, End: end}
+	span := markdowndoc.Span{Start: start, End: end}
 	styled := false
 	for _, mark := range marks {
 		switch mark.Type {
@@ -281,13 +259,13 @@ func rayNoteLink(href string) string {
 }
 
 // noteSnapshotText matches the plain text a stored note reports back on the next import.
-func noteSnapshotText(document common.NoteDocument) (title, body string) {
+func noteSnapshotText(document markdowndoc.Document) (title, body string) {
 	title = rayNoteTitle(document)
 	body = strings.Trim(strings.TrimPrefix(rayNotePlain(document), title), "\n")
 	return title, body
 }
 
-func rayNoteTitle(document common.NoteDocument) string {
+func rayNoteTitle(document markdowndoc.Document) string {
 	for _, block := range document.Blocks {
 		line := strings.TrimSpace(strings.SplitN(block.Text, "\n", 2)[0])
 		if line != "" {
@@ -297,32 +275,32 @@ func rayNoteTitle(document common.NoteDocument) string {
 	return ""
 }
 
-func rayNotePlain(document common.NoteDocument) string {
+func rayNotePlain(document markdowndoc.Document) string {
 	lines := make([]string, 0, len(document.Blocks))
 	ordered := 1
 	for _, block := range document.Blocks {
 		prefix := ""
 		switch block.Type {
-		case common.NoteBlockBullet:
+		case markdowndoc.BlockBullet:
 			prefix = "• "
-		case common.NoteBlockOrdered:
+		case markdowndoc.BlockOrdered:
 			prefix = strconv.Itoa(ordered) + ". "
 			ordered++
-		case common.NoteBlockTask:
+		case markdowndoc.BlockTask:
 			if block.Checked {
 				prefix = "☑ "
 			} else {
 				prefix = "☐ "
 			}
-		case common.NoteBlockQuote:
+		case markdowndoc.BlockQuote:
 			prefix = "> "
-		case common.NoteBlockDivider:
+		case markdowndoc.BlockDivider:
 			lines = append(lines, "────────")
 			continue
 		default:
 			ordered = 1
 		}
-		if block.Type == common.NoteBlockBullet || block.Type == common.NoteBlockOrdered || block.Type == common.NoteBlockTask {
+		if block.Type == markdowndoc.BlockBullet || block.Type == markdowndoc.BlockOrdered || block.Type == markdowndoc.BlockTask {
 			prefix = strings.Repeat("    ", block.Indent) + prefix
 		}
 		if prefix == "" && strings.TrimSpace(block.Text) == "" {

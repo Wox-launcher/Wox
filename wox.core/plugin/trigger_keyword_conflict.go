@@ -16,54 +16,103 @@ import (
 
 // registerTriggerKeyword serializes ownership checks and registration so concurrent plugins cannot both claim a keyword.
 func (m *Manager) registerTriggerKeyword(instance *Instance, option RegisterTriggerKeywordOption) bool {
+	ok, _ := m.lifecycle.registerTriggerKeyword(context.Background(), instance, option, true)
+	return ok
+}
+
+// registerTriggerKeyword validates ownership, registers the runtime trigger, and optionally persists it.
+func (l *pluginLifecycle) registerTriggerKeyword(ctx context.Context, instance *Instance, option RegisterTriggerKeywordOption, persist bool) (bool, bool) {
 	keyword := option.Keyword
 	if option.DebounceMs != nil && *option.DebounceMs < 0 {
-		return false
+		return false, false
 	}
 	if keyword == "" || keyword == "*" || strings.ContainsFunc(keyword, unicode.IsSpace) {
-		return false
+		return false, false
 	}
 	if option.QueryHint != nil {
 		if option.QueryHint.Validate() != nil {
-			return false
+			return false, false
 		}
 		hint := option.QueryHint.Clone()
 		hint.Elements = append([]common.QueryElement{{Id: "command", Kind: common.QueryElementText, Text: keyword + " "}}, hint.Elements...)
 		if hint.Validate() != nil {
-			return false
+			return false, false
 		}
 	}
 	for _, variable := range option.QueryVariables {
-		if variable != QueryVariableSelectedText && variable != QueryVariableClipboardText {
-			return false
+		if variable != QueryVariableClipboardText {
+			return false, false
 		}
 	}
-	m.runtimeTriggerRegistrationMu.Lock()
-	defer m.runtimeTriggerRegistrationMu.Unlock()
-	for _, other := range m.pluginInstancesSnapshot() {
+	l.runtimeTriggerRegistrationMu.Lock()
+	for _, other := range l.pluginInstancesSnapshot() {
 		if other == nil || other == instance || (other.Setting != nil && other.Setting.Disabled.Get()) {
 			continue
 		}
 		if slices.Contains(other.GetTriggerKeywords(), keyword) {
-			return false
+			l.runtimeTriggerRegistrationMu.Unlock()
+			return false, false
 		}
 	}
 	instance.runtimeTriggerKeywordsMu.Lock()
-	defer instance.runtimeTriggerKeywordsMu.Unlock()
-	if !slices.Contains(instance.runtimeTriggerKeywords, keyword) {
+	changed := !slices.Contains(instance.runtimeTriggerKeywords, keyword)
+	if changed {
 		instance.runtimeTriggerKeywords = append(instance.runtimeTriggerKeywords, keyword)
 	}
 	if instance.runtimeTriggerOptions == nil {
 		instance.runtimeTriggerOptions = make(map[string]RegisterTriggerKeywordOption)
 	}
-	option.QueryHint = option.QueryHint.Clone()
-	option.QueryVariables = slices.Clone(option.QueryVariables)
-	if option.DebounceMs != nil {
-		interval := *option.DebounceMs
-		option.DebounceMs = &interval
+	instance.runtimeTriggerOptions[keyword] = cloneRegisterTriggerKeywordOption(option)
+	var snapshot []RegisterTriggerKeywordOption
+	if persist && instance.process != nil {
+		snapshot = instance.runtimeTriggerOptionSnapshotLocked()
 	}
-	instance.runtimeTriggerOptions[keyword] = option
+	instance.runtimeTriggerKeywordsMu.Unlock()
+	if persist && instance.process != nil {
+		instance.persistRuntimeTriggerKeywords(ctx, snapshot)
+	}
+	l.runtimeTriggerRegistrationMu.Unlock()
+	if persist && changed {
+		reloadSettingPlugins(ctx)
+	}
+	return true, changed
+}
+
+// unregisterTriggerKeyword removes a runtime registration and updates persisted state for managed plugins.
+func (l *pluginLifecycle) unregisterTriggerKeyword(ctx context.Context, instance *Instance, keyword string) bool {
+	if instance == nil {
+		return false
+	}
+	l.runtimeTriggerRegistrationMu.Lock()
+	instance.runtimeTriggerKeywordsMu.Lock()
+	changed := slices.Contains(instance.runtimeTriggerKeywords, keyword)
+	if changed {
+		instance.runtimeTriggerKeywords = slices.DeleteFunc(instance.runtimeTriggerKeywords, func(value string) bool { return value == keyword })
+	}
+	delete(instance.runtimeTriggerOptions, keyword)
+	var snapshot []RegisterTriggerKeywordOption
+	if changed && instance.process != nil {
+		snapshot = instance.runtimeTriggerOptionSnapshotLocked()
+	}
+	instance.runtimeTriggerKeywordsMu.Unlock()
+	if changed && instance.process != nil {
+		instance.persistRuntimeTriggerKeywords(ctx, snapshot)
+	}
+	l.runtimeTriggerRegistrationMu.Unlock()
+	if changed {
+		reloadSettingPlugins(ctx)
+	}
 	return true
+}
+
+// restoreRuntimeTriggerKeywords re-registers persisted runtime triggers for a sleeping or newly enabled plugin.
+func (l *pluginLifecycle) restoreRuntimeTriggerKeywords(ctx context.Context, instance *Instance) {
+	if instance == nil || instance.process == nil || instance.process.runtimeTriggers == nil {
+		return
+	}
+	for _, option := range instance.process.runtimeTriggers.Get() {
+		l.registerTriggerKeyword(ctx, instance, option, false)
+	}
 }
 
 // TriggerKeywordConflict describes one non-global trigger keyword used by more than one enabled plugin.
@@ -245,7 +294,7 @@ func (m *Manager) BuildTriggerKeywordConflictResponse(ctx context.Context, query
 	// Error callers bypass the normal query pipeline, so create the result cache
 	// here before polishing. That keeps result actions executable while still
 	// avoiding plugin dispatch for the ambiguous trigger.
-	m.resultStore.startQuery(query)
+	m.resultStore.startQuery(ctx, query)
 	return m.buildTriggerKeywordConflictResponse(ctx, query, conflict)
 }
 
@@ -280,6 +329,6 @@ func (m *Manager) newTriggerKeywordConflictErrorIfNeeded(ctx context.Context, qu
 	// Trigger-keyword conflicts are parse-time errors. Returning a typed error from
 	// NewQuery keeps lifecycle and dispatch from temporarily selecting the first
 	// matching plugin as the owner of an ambiguous query.
-	logger.Warn(ctx, fmt.Sprintf("trigger keyword conflict detected during query parse: keyword=%s plugins=%s", conflict.Keyword, formatTriggerKeywordConflictDetails(ctx, []TriggerKeywordConflict{conflict})))
+	logger.Warn(ctx, fmt.Sprintf("trigger keyword conflict detected during query parse: pluginCount=%d", len(conflict.PluginInstances)))
 	return &TriggerKeywordConflictError{Conflict: conflict}
 }

@@ -8,47 +8,39 @@ import (
 	woxui "wox/ui/runtime"
 )
 
-// TestCloseWebViewPreviewKeepsOwningQuery covers direct plugin HTML and file previews using the same native surface.
+// TestCloseWebViewPreviewKeepsOwningQuery covers closing and reopening a plugin HTML preview.
 func TestCloseWebViewPreviewKeepsOwningQuery(t *testing.T) {
 	const data = `{"html":"<p>preview</p>"}`
-	for _, kind := range []string{"webview", "file"} {
-		t.Run(kind, func(t *testing.T) {
-			preview := queryPreview{PreviewType: kind, PreviewData: data}
-			if kind == "file" {
-				preview.PreviewData = "example.html"
-			}
-			app := bindTestApp(&App{
-				visible: true,
-				querySession: queryController{
-					query:        newInputQuery("files example"),
-					queryContext: queryContext{PluginID: common.FileSearchPluginID},
-					editor:       woxui.NewTextEditor("files example"),
-				},
-				resultList: resultController{
-					selected: 0,
-					results:  []queryResult{{ID: "example", Preview: preview}},
-				},
-				filePreview: filePreviewController{filePreviews: map[string]filePreviewContent{"example.html": {Kind: "webview", WebViewData: data}}},
-			})
-			app.resultList.resultsQueryID = app.querySession.query.QueryID
-			app.previews.reconcileSelectedPreview()
-			if app.webView.webViewPreviewData != data {
-				t.Fatal("fixture did not activate its native browser preview")
-			}
-			query := app.querySession.query
-			editing := app.querySession.editor.State()
-			app.requestLauncherShortcutClose()
-			app.previews.reconcileSelectedPreview()
-			if app.webView.webViewPreviewData != "" || !app.visible || !reflect.DeepEqual(app.querySession.query, query) || !reflect.DeepEqual(app.querySession.editor.State(), editing) {
-				t.Fatal("closing a preview changed its query/editor or reconciliation reopened it")
-			}
-			if !reflect.DeepEqual(app.resultList.results[0].Preview, preview) || launcherPreviewVisible(app.previews.selectedPreviewLayout(), preview) {
-				t.Fatal("close must hide the pane without changing the result payload")
-			}
-			if !app.toggleSelectedPreview() || app.webView.webViewPreviewData != data {
-				t.Fatal("closed preview could not be reopened manually")
-			}
-		})
+	preview := queryPreview{PreviewType: "webview", PreviewData: data}
+	app := bindTestApp(&App{
+		visible: true,
+		querySession: queryController{
+			query:        newInputQuery("files example"),
+			queryContext: queryContext{PluginID: common.FileSearchPluginID},
+			editor:       woxui.NewTextEditor("files example"),
+		},
+		resultList: resultController{
+			selected: 0,
+			results:  []queryResult{{ID: "example", Preview: preview}},
+		},
+	})
+	app.resultList.resultsQueryID = app.querySession.query.QueryID
+	app.previews.reconcileSelectedPreview()
+	if app.webView.webViewPreviewData != data {
+		t.Fatal("fixture did not activate its native browser preview")
+	}
+	query := app.querySession.query
+	editing := app.querySession.editor.State()
+	app.requestLauncherShortcutClose()
+	app.previews.reconcileSelectedPreview()
+	if app.webView.webViewPreviewData != "" || !app.visible || !reflect.DeepEqual(app.querySession.query, query) || !reflect.DeepEqual(app.querySession.editor.State(), editing) {
+		t.Fatal("closing a preview changed its query/editor or reconciliation reopened it")
+	}
+	if !reflect.DeepEqual(app.resultList.results[0].Preview, preview) || launcherPreviewVisible(app.previews.selectedPreviewLayout(), preview) {
+		t.Fatal("close must hide the pane without changing the result payload")
+	}
+	if !app.toggleSelectedPreview() || app.webView.webViewPreviewData != data {
+		t.Fatal("closed preview could not be reopened manually")
 	}
 }
 

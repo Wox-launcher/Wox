@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 	"wox/setting/definition"
@@ -140,6 +141,7 @@ func TestPluginMatchesFiltersExclusiveDropdowns(t *testing.T) {
 	system := pluginSettingsPlugin{ID: "d", Runtime: "go", IsSystem: true}
 	script := pluginSettingsPlugin{ID: "e", Runtime: "script", Entry: "main.js"}
 	storeInstalled := pluginSettingsPlugin{ID: "f", Runtime: "python", IsInstalled: true}
+	withWidgets := pluginSettingsPlugin{ID: "g", Runtime: "wasm", Widgets: []contract.PluginContribution{{Name: "World Clock", Description: "Time zones"}}}
 
 	if got := pluginMatchesFilters(disabled, pluginFilterState{enabledStatus: pluginFilterEnabled}, false); got {
 		t.Fatal("disabled plugin must not match enabled status")
@@ -171,6 +173,24 @@ func TestPluginMatchesFiltersExclusiveDropdowns(t *testing.T) {
 	}
 	if got := pluginMatchesFilters(storeInstalled, pluginFilterState{installStatus: pluginFilterUninstalled}, true); got {
 		t.Fatal("installed store plugin must not match uninstalled status")
+	}
+	if got := pluginMatchesFilters(withWidgets, pluginFilterState{widgets: pluginFilterHasWidgets}, true); !got {
+		t.Fatal("plugin with widgets must match has-widgets filter in store")
+	}
+	if got := pluginMatchesFilters(enabled, pluginFilterState{widgets: pluginFilterHasWidgets}, true); got {
+		t.Fatal("plugin without widgets must not match has-widgets filter in store")
+	}
+	if got := pluginMatchesFilters(withWidgets, pluginFilterState{widgets: pluginFilterNoWidgets}, false); got {
+		t.Fatal("plugin with widgets must not match no-widgets filter")
+	}
+	if got := pluginMatchesFilters(enabled, pluginFilterState{widgets: pluginFilterNoWidgets}, false); !got {
+		t.Fatal("plugin without widgets must match no-widgets filter")
+	}
+	if !(pluginFilterState{widgets: pluginFilterHasWidgets}).applied(true) || !(pluginFilterState{widgets: pluginFilterHasWidgets}).applied(false) {
+		t.Fatal("widgets filter must mark filter state as applied in both store and installed catalogs")
+	}
+	if got := pluginMatchesQuery(withWidgets, "World Clock", false); !got {
+		t.Fatal("searching by widget name must match the plugin")
 	}
 	if got := pluginMatchesFilters(enabled, pluginFilterState{}, false); !got {
 		t.Fatal("empty filters must keep every plugin visible")
@@ -229,6 +249,7 @@ func TestResetPluginFiltersClearsExclusiveDropdowns(t *testing.T) {
 		enabledStatus: pluginFilterDisabled,
 		pluginType:    pluginFilterThirdParty,
 		runtime:       pluginFilterRuntimePython,
+		widgets:       pluginFilterHasWidgets,
 		storeSort:     plugin.StorePluginSortStars,
 	})
 	app.pluginSettings.resetPluginFilters()
@@ -527,7 +548,7 @@ func TestPluginInstalledToolsUseReadonlyTable(t *testing.T) {
 	plugins := newPluginSettingsController(CommonDeps{})
 	plugins.SetPlugins([]pluginSettingsPlugin{{
 		ID: "notes", Name: "Notes",
-		Tools: []pluginTool{
+		Tools: []contract.PluginContribution{
 			{Name: "open_note", Description: "Open a note"},
 			{Name: "create_note", Description: "Create a note"},
 		},
@@ -580,7 +601,7 @@ func TestPluginInstalledToolsUseReadonlyTable(t *testing.T) {
 	}
 }
 
-func TestPluginOmitsToolsSectionWhenEmpty(t *testing.T) {
+func TestPluginOmitsEmptyToolAndWidgetSections(t *testing.T) {
 	plugins := newPluginSettingsController(CommonDeps{})
 	plugins.SetPlugins([]pluginSettingsPlugin{{ID: "empty", Name: "Empty"}})
 	plugins.SetSelected(0)
@@ -599,8 +620,43 @@ func TestPluginOmitsToolsSectionWhenEmpty(t *testing.T) {
 		"ui_plugin_tab_privacy":          "Privacy",
 	}
 	props := a.pluginSettings.pluginDetailProps(settingsSnapshot{plugins: plugins.Snapshot()}, 800, 600, 1)
-	if props.Editor == nil || props.Editor.Tools != nil {
-		t.Fatalf("empty tools must omit the section, got %#v", props.Editor.Tools)
+	if props.Editor == nil || props.Editor.Tools != nil || props.Editor.Widgets != nil {
+		t.Fatalf("empty tools and widgets must omit their sections, got %#v", props.Editor)
+	}
+}
+
+// TestPluginWidgetSectionUsesInstalledDeclarations renders a disabled provider with no active cards.
+func TestPluginWidgetSectionUsesInstalledDeclarations(t *testing.T) {
+	items, err := pluginSettingsPluginsFromContract([]contract.PluginCatalogItem{{
+		ID: "media", IsDisable: true, IsInstalled: true, Widgets: []contract.PluginContribution{{Name: "Now playing"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.language.translations = map[string]string{"ui_widget_title": "Widgets"}
+	c := a.pluginSettings
+	c.SetPlugins(items)
+	c.SetSelected(0)
+	c.SetForm(&pluginSettingsFormState{formFieldsState: formFieldsState{definitions: []formDefinition{pluginTriggerKeywordDefinition()}}})
+	props := c.pluginDetailProps(settingsSnapshot{plugins: c.Snapshot()}, 600, 480, 1)
+	section := props.Editor.Widgets
+	if section == nil || section.SectionLabel != "Widgets" || len(section.Rows) != 1 {
+		t.Fatalf("widget section = %+v", section)
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return section.Rows[0] })
+	defer host.Dispose()
+	host.AttachServices(formTableHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 600, Height: 300}, PixelSize: woxui.PixelSize{Width: 600, Height: 300}, Scale: 1})
+	var cells []string
+	for _, node := range host.Snapshot().Tree.Nodes {
+		if strings.HasPrefix(node.AutomationID, "plugin-widgets-row-0-cell-") {
+			cells = append(cells, node.Value)
+		}
+	}
+	if !reflect.DeepEqual(cells, []string{"Now playing"}) {
+		t.Fatalf("widget cells = %v, want the name alone for a widget without a description", cells)
 	}
 }
 
@@ -765,6 +821,20 @@ func TestPluginStoreTablesOmitQueryTest(t *testing.T) {
 }
 
 func pluginTableOperationButtons(t *testing.T, tableWidget woxwidget.Widget) []woxcomponent.IconButtonProps {
+	return pluginTableOperationButtonsAt(t, tableWidget, 0)
+}
+
+func pluginTableOperationButtonsAt(t *testing.T, tableWidget woxwidget.Widget, rowIndex int) []woxcomponent.IconButtonProps {
+	t.Helper()
+	actions := pluginTableOperationActionWidgetsAt(t, tableWidget, rowIndex)
+	buttons := make([]woxcomponent.IconButtonProps, 0, len(actions))
+	for _, action := range actions {
+		buttons = append(buttons, pluginTableOperationIconButton(t, action))
+	}
+	return buttons
+}
+
+func pluginTableOperationActionWidgetsAt(t *testing.T, tableWidget woxwidget.Widget, rowIndex int) []woxwidget.Widget {
 	t.Helper()
 	table := tableWidget.(woxwidget.Keyed).Child.(woxwidget.Container)
 	children := table.Child.(woxwidget.Flex).Children
@@ -784,15 +854,10 @@ func pluginTableOperationButtons(t *testing.T, tableWidget woxwidget.Widget) []w
 		return nil
 	}
 	operationRows, ok := body.Children[1].(woxwidget.Flex)
-	if !ok || len(operationRows.Children) == 0 {
+	if !ok || rowIndex < 0 || rowIndex >= len(operationRows.Children) {
 		return nil
 	}
-	actions := operationRows.Children[0].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	buttons := make([]woxcomponent.IconButtonProps, 0, len(actions.Children))
-	for _, action := range actions.Children {
-		buttons = append(buttons, pluginTableOperationIconButton(t, action))
-	}
-	return buttons
+	return operationRows.Children[rowIndex].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
 }
 
 func pluginTableScrollContent(t *testing.T, body woxwidget.Widget) woxwidget.Widget {
@@ -1457,23 +1522,60 @@ func TestOpenPluginAIModelChoiceUsesCachedCatalogAndEmptyState(t *testing.T) {
 	}
 }
 
-func TestPluginWebsiteButtonsCoverGitHubGistAndOtherSites(t *testing.T) {
+func TestPluginWebsiteButtonsCoverSystemGuidesAndOtherSites(t *testing.T) {
 	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
 	defer a.cancel()
-	a.language.translations = map[string]string{"ui_plugin_website": "Website"}
-	for _, test := range []struct{ website, label string }{
-		{"https://github.com/example/plugin", "GitHub"},
-		{"https://gist.github.com/example/123", "GitHub"},
-		{"https://example.com/plugin", "Website"},
-		{"https://example.com/github.com", "Website"},
-		{"", ""},
+	a.language.translations = map[string]string{"ui_plugin_website": "Website", "ui_about_docs": "Docs"}
+	const guide = "https://www.woxlauncher.com/guide/plugins/system/application.html"
+	for _, test := range []struct {
+		website, chipLabel, actionLabel string
+		isSystem                        bool
+	}{
+		{guide, "Docs", "Docs", true},
+		{guide, "Website", "Website", false},
+		{"https://github.com/Wox-launcher/Wox", "GitHub", "Website", true},
+		{"https://github.com/example/plugin", "GitHub", "Website", false},
+		{"https://gist.github.com/example/123", "GitHub", "Website", false},
+		{"https://example.com/plugin", "Website", "Website", false},
+		{"https://example.com/github.com", "Website", "Website", false},
+		{"", "", "", false},
 	} {
-		props := a.pluginSettings.pluginStoreDetailProps(settingsSnapshot{}, pluginSettingsPlugin{Website: test.website}, 600, 1)
-		if props.WebsiteChipLabel != test.label {
-			t.Fatalf("website %q label = %q, want %q", test.website, props.WebsiteChipLabel, test.label)
+		item := pluginSettingsPlugin{Website: test.website, IsSystem: test.isSystem}
+		props := a.pluginSettings.pluginStoreDetailProps(settingsSnapshot{}, item, 600, 1)
+		if props.WebsiteChipLabel != test.chipLabel {
+			t.Fatalf("website %q (system: %v) label = %q, want %q", test.website, test.isSystem, props.WebsiteChipLabel, test.chipLabel)
 		}
 		if (props.OnWebsite != nil) != (test.website != "") {
 			t.Fatalf("website %q has incorrect button availability", test.website)
+		}
+		actions := a.pluginSettings.pluginMetadataActions(settingsSnapshot{}, item, 1)
+		if test.actionLabel == "" {
+			if len(actions) != 0 {
+				t.Fatalf("website %q has unexpected metadata actions: %v", test.website, actions)
+			}
+		} else if len(actions) != 1 || actions[0].Label != test.actionLabel || actions[0].OnTap == nil {
+			t.Fatalf("website %q (system: %v) metadata actions = %v, want %q", test.website, test.isSystem, actions, test.actionLabel)
+		}
+	}
+}
+
+func TestSystemPluginGuideFollowsWoxLanguage(t *testing.T) {
+	const english = "https://www.woxlauncher.com/guide/plugins/system/application.html"
+	const chinese = "https://www.woxlauncher.com/zh/guide/plugins/system/application.html"
+	const github = "https://github.com/Wox-launcher/Wox"
+	for _, test := range []struct {
+		website, language, want string
+		isSystem                bool
+	}{
+		{english, "en_US", english, true},
+		{english, "zh_CN", chinese, true},
+		{english, "ja_JP", english, true},
+		{english, "zh_CN", english, false},
+		{github, "zh_CN", github, true},
+	} {
+		item := pluginSettingsPlugin{Website: test.website, IsSystem: test.isSystem}
+		if got := item.websiteURL(test.language); got != test.want {
+			t.Errorf("website %q (system: %v) in %s = %q, want %q", test.website, test.isSystem, test.language, got, test.want)
 		}
 	}
 }
@@ -1521,16 +1623,16 @@ func TestStorePluginStatisticsFollowSortAndAppearInDetails(t *testing.T) {
 		order plugin.StorePluginSort
 		want  string
 	}{
-		{plugin.StorePluginSortDefault, "1.0  Author  ↓ 1234"},
-		{plugin.StorePluginSortStars, "1.0  Author  ★ 0"},
-		{plugin.StorePluginSortDownloads, "1.0  Author  ↓ 1234"},
-		{plugin.StorePluginSortUpdated, "1.0  Author  2026-01-02"},
-		{plugin.StorePluginSortName, "1.0  Author"},
+		{plugin.StorePluginSortDefault, "↓ 1234"},
+		{plugin.StorePluginSortStars, "★ 0"},
+		{plugin.StorePluginSortDownloads, "↓ 1234"},
+		{plugin.StorePluginSortUpdated, "2026-01-02"},
+		{plugin.StorePluginSortName, ""},
 	} {
 		snapshot := settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: true, PluginFilters: pluginFilterState{storeSort: test.order}}}
 		entries := app.pluginSettings.pluginListEntries(snapshot, []filteredPlugin{{plugin: item}}, 1)
-		if got := entries[0].Item.Status; got != test.want {
-			t.Errorf("sort %q status = %q, want %q", test.order, got, test.want)
+		if row := entries[0].Item; row.SortMetric != test.want || row.Status != "1.0  Author" {
+			t.Errorf("sort %q status = %q and metric = %q, want %q and %q", test.order, row.Status, row.SortMetric, "1.0  Author", test.want)
 		}
 	}
 
@@ -1544,5 +1646,102 @@ func TestStorePluginStatisticsFollowSortAndAppearInDetails(t *testing.T) {
 	}
 	if got := app.pluginSettings.pluginStoreDetailProps(settingsSnapshot{}, pluginSettingsPlugin{}, 600, 1).Statistics; len(got) != 0 {
 		t.Fatalf("unknown statistics = %#v", got)
+	}
+}
+
+func TestPluginSettingsRendersDynamicRuntimeTriggerKeywordsSeparately(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.uiCall = func(callback func()) error {
+		callback()
+		return nil
+	}
+	a.bindPluginSettings()
+	a.language.translations = map[string]string{
+		"ui_plugin_tab_trigger_keywords":                "Keywords",
+		"ui_plugin_tab_settings":                        "Settings",
+		"ui_plugin_tab_description":                     "Description",
+		"ui_plugin_tab_privacy":                         "Privacy",
+		"ui_plugin_tab_commands":                        "Commands",
+		"ui_plugin_trigger_keywords_tip":                "Keyword help",
+		"ui_plugin_trigger_keyword_column":              "Keyword",
+		"ui_plugin_trigger_keyword_global":              "Global trigger",
+		"ui_plugin_trigger_keyword_dynamic":             "Dynamic",
+		"ui_plugin_trigger_keyword_dynamic_tooltip":     "Registered dynamically",
+		"ui_plugin_trigger_keyword_duplicate_in_plugin": "Duplicate keyword",
+		"ui_plugin_test_keyword":                        "Test this keyword",
+		"ui_operation":                                  "Operation",
+		"ui_add":                                        "Add",
+		"ui_setting_theme_edit":                         "Edit",
+		"ui_clone_row":                                  "Clone",
+		"ui_delete":                                     "Delete",
+	}
+
+	plugins := a.pluginSettings
+	plugin := pluginSettingsPlugin{
+		ID:                     "websearch",
+		Name:                   "Web Search",
+		TriggerKeywords:        []string{"*", "g", "x"},
+		RuntimeTriggerKeywords: []string{"g", "x"},
+		Setting:                pluginSettingsData{TriggerKeywords: []string{"*"}},
+	}
+	plugins.SetPlugins([]pluginSettingsPlugin{plugin})
+	plugins.setPluginSelectionLocked(0)
+
+	form := plugins.Form()
+	staticRows, err := decodePluginTriggerKeywordRows(form.values["TriggerKeywords"])
+	if err != nil || !reflect.DeepEqual(staticRows, []string{"*"}) {
+		t.Fatalf("editable static keywords = %v (err %v), want [*]", staticRows, err)
+	}
+	_, persisted, err := preparePluginSettingSaveValues(&pluginSettingsFormState{
+		formFieldsState: formFieldsState{definitions: form.definitions, values: form.values},
+		initial:         map[string]string{"TriggerKeywords": "[]"},
+	})
+	if err != nil || persisted["TriggerKeywords"] != "*" {
+		t.Fatalf("persisted trigger keywords = %q (err %v), want *", persisted["TriggerKeywords"], err)
+	}
+
+	// Duplicate validation must reject a keyword already registered dynamically by the same plugin.
+	dupState := &formTableEditorState{
+		definition: pluginTriggerKeywordDefinition(),
+		rowForm:    &formFieldsState{values: map[string]string{"keyword": "g"}},
+		rowIndex:   -1,
+	}
+	if got := a.pluginSettings.validatePluginTriggerKeywordTableRow(dupState); got != "Duplicate keyword" {
+		t.Fatalf("duplicate validation against runtime keyword = %q, want Duplicate keyword", got)
+	}
+
+	props := a.pluginSettings.pluginDetailProps(settingsSnapshot{plugins: plugins.Snapshot()}, 800, 600, 1)
+	if props.Editor == nil || props.Editor.Keywords == nil || len(props.Editor.Keywords.Rows) == 0 {
+		t.Fatal("missing keywords section")
+	}
+	row0Ops := pluginTableOperationButtonsAt(t, props.Editor.Keywords.Rows[0], 0)
+	if len(row0Ops) != 3 {
+		t.Fatalf("global row operations count = %d, want 3: %+v", len(row0Ops), row0Ops)
+	}
+	row1Widgets := pluginTableOperationActionWidgetsAt(t, props.Editor.Keywords.Rows[0], 1)
+	if len(row1Widgets) != 4 {
+		t.Fatalf("first dynamic row operations count = %d, want 4", len(row1Widgets))
+	}
+	row1Test := pluginTableOperationIconButton(t, row1Widgets[0])
+	if row1Test.ID != "plugin-settings-field-0-row--1-test-query" || row1Test.Disabled || row1Test.OnTap == nil {
+		t.Fatalf("first dynamic row test action = %+v, want enabled test-query", row1Test)
+	}
+	if !pluginTableOperationIconButton(t, row1Widgets[1]).Disabled || !pluginTableOperationIconButton(t, row1Widgets[2]).Disabled {
+		t.Fatal("first dynamic row edit/clone buttons should be disabled")
+	}
+	row2Widgets := pluginTableOperationActionWidgetsAt(t, props.Editor.Keywords.Rows[0], 2)
+	if len(row2Widgets) != 4 {
+		t.Fatalf("second dynamic row operations count = %d, want 4", len(row2Widgets))
+	}
+	row2Test := pluginTableOperationIconButton(t, row2Widgets[0])
+	if row2Test.ID != "plugin-settings-field-0-row--2-test-query" || row2Test.Disabled || row2Test.OnTap == nil {
+		t.Fatalf("second dynamic row test action = %+v, want enabled test-query", row2Test)
+	}
+	if !pluginTableOperationIconButton(t, row2Widgets[1]).Disabled || !pluginTableOperationIconButton(t, row2Widgets[2]).Disabled {
+		t.Fatal("second dynamic row edit/clone buttons should be disabled")
+	}
+	if got := pluginFormTriggerKeywords(plugin, form.values); !reflect.DeepEqual(got, []string{"*", "g", "x"}) {
+		t.Fatalf("pluginFormTriggerKeywords = %v, want [* g x]", got)
 	}
 }

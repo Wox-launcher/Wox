@@ -2,26 +2,42 @@ package common
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/tmc/langchaingo/jsonschema"
+	"wox/common/jsonschema"
 )
 
 type ConversationRole string
 type ProviderName string
+
+// AIProtocol is a per-connection preference. Existing settings omit it and use Auto.
+type AIProtocol string
+
+const (
+	AIProtocolAuto            AIProtocol = ""
+	AIProtocolResponses       AIProtocol = "responses"
+	AIProtocolChatCompletions AIProtocol = "chat-completions"
+)
 
 const ProviderNameLMStudio ProviderName = "lmstudio"
 
 // IsInstalledCLI identifies providers that reuse a locally authenticated command.
 func (p ProviderName) IsInstalledCLI() bool {
 	switch p {
-	case "claude-cli", "codex-cli", "opencode-cli", "grok-cli":
+	case "antigravity-cli", "claude-cli", "codex-cli", "opencode-cli", "grok-cli":
 		return true
 	}
 	return false
+}
+
+// SupportsThinkingMode identifies adapters with a separate on/off request field.
+// A list of effort levels alone does not imply that reasoning can be disabled.
+func (p ProviderName) SupportsThinkingMode() bool {
+	return p == "deepseek" || p == "siliconflow"
 }
 
 type ChatStreamDataStatus string
@@ -66,7 +82,8 @@ const (
 type ChatStreamFunc func(result ChatStreamData)
 
 type ChatStreamData struct {
-	Status ChatStreamDataStatus
+	ProviderOutput []json.RawMessage `json:"-"`
+	Status         ChatStreamDataStatus
 	// Aggregated data, E.g. Data is streamed by 3 chunks, then Data1 = chunk1, Data2 = chunk1 + chunk2, Data3 = chunk1 + chunk2 + chunk3
 	Data string
 	// Reasoning content from models that support reasoning (e.g., DeepSeek, OpenAI o1). Separate from Data for clean processing.
@@ -75,6 +92,8 @@ type ChatStreamData struct {
 	// Conversations preserves interleaved assistant/tool output from agent providers.
 	// When absent, consumers use the legacy aggregated fields above.
 	Conversations []Conversation
+	// IterationLimitReached identifies a terminal limit error for internal chat consumers.
+	IterationLimitReached bool `json:"-"`
 }
 
 func (c *ChatStreamData) IsNotFinished() bool {
@@ -223,22 +242,55 @@ const (
 )
 
 type Conversation struct {
-	Id           string
-	Role         ConversationRole
-	Text         string
-	Reasoning    string             // Reasoning content from models that support reasoning (e.g., DeepSeek, OpenAI o1, qwen3)
-	Attachments  []AIChatAttachment `json:",omitempty"`
-	Images       []WoxImage
-	SkillRefs    []AISkillRef
-	Mentions     []AIMentionRef
-	ToolCallInfo ToolCallInfo
-	Timestamp    int64
+	// ProviderOutput carries opaque items between tool rounds only. They must
+	// never be persisted, forwarded over IPC or replayed to a different provider.
+	ProviderOutput []json.RawMessage `json:"-"`
+	Id             string
+	Role           ConversationRole
+	Text           string
+	Reasoning      string             // Reasoning content from models that support reasoning (e.g., DeepSeek, OpenAI o1, qwen3)
+	Attachments    []AIChatAttachment `json:",omitempty"`
+	Images         []WoxImage
+	SkillRefs      []AISkillRef
+	Mentions       []AIMentionRef
+	ToolCallInfo   ToolCallInfo
+	Timestamp      int64
 }
 
 type AIProviderInfo struct {
 	Name        ProviderName
 	Icon        WoxImage
 	DefaultHost string
+}
+
+// Capability leaves unreported features unknown for custom and offline providers.
+type Capability uint8
+
+const (
+	UnknownCapability Capability = iota
+	Supported
+	Unsupported
+)
+
+func Supports(value bool) Capability {
+	if value {
+		return Supported
+	}
+	return Unsupported
+}
+
+// ModelCapabilities describes the current transport, never the saved model identity.
+type ModelCapabilities struct {
+	DisplayName                                    string
+	Deprecated                                     bool
+	Chat, Images, Tools, Reasoning, ThinkingToggle Capability
+	ContextLimit, InputLimit, OutputLimit          int
+}
+
+// ChatReasoning applies only to main turns in this conversation.
+type ChatReasoning struct {
+	ThinkingMode    ChatThinkingMode `json:",omitempty"`
+	ReasoningEffort string           `json:",omitempty"`
 }
 
 type Model struct {
@@ -256,6 +308,8 @@ func (m *Model) ProviderName() string {
 }
 
 type AIChatData struct {
+	ChatReasoning
+	ContextTokens     int `json:",omitempty"`
 	Id                string
 	ProjectId         string `json:",omitempty"`
 	Title             string
@@ -481,11 +535,14 @@ type AIChater interface {
 var EmptyChatOptions = ChatOptions{}
 
 type ChatOptions struct {
-	Tools          []Tool
-	ThinkingMode   ChatThinkingMode
-	LoopPolicy     LoopPolicy
-	DebugTrace     *AIChatDebugTrace
-	DebugTraceName string
+	Tools        []Tool
+	ThinkingMode ChatThinkingMode
+	// Per-command overrides stay within core. Raw request fields are never accepted from the plugin wire.
+	ReasoningEffort string `json:"-"`
+	ExtraBody       string `json:"-"`
+	LoopPolicy      LoopPolicy
+	DebugTrace      *AIChatDebugTrace
+	DebugTraceName  string
 	// ExecuteTool is installed by the core chat loop for agent transports. It never crosses the SDK wire.
 	ExecuteTool func(context.Context, AgentToolExecutionOption) AgentToolExecutionResult `json:"-"`
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"image"
 	"sort"
+	"wox/util/diagnostic"
 
 	"wox/util"
 	utilscreen "wox/util/screen"
@@ -44,12 +45,12 @@ type hyprlandScreenshotRank struct {
 func captureLinuxHyprlandScreenshotWindows() []linuxScreenshotWindow {
 	monitors, err := utilscreen.GetHyprlandMonitors()
 	if err != nil {
-		util.GetLogger().Debug(context.Background(), "screenshot hyprland monitors: "+err.Error())
+		util.GetLogger().Debug(context.Background(), "screenshot hyprland monitors: "+diagnostic.ErrorKind(err))
 		return nil
 	}
 	payload, err := utilscreen.ReadHyprlandIPC("j/clients", linuxHyprlandClientsIPCLimit)
 	if err != nil {
-		util.GetLogger().Debug(context.Background(), "screenshot hyprland clients: "+err.Error())
+		util.GetLogger().Debug(context.Background(), "screenshot hyprland clients: "+diagnostic.ErrorKind(err))
 		return nil
 	}
 	return parseLinuxHyprlandScreenshotWindows(payload, monitors)

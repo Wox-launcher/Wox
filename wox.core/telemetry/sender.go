@@ -14,6 +14,7 @@ import (
 	"wox/setting"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -84,7 +85,7 @@ func SendPresenceIfNeeded(ctx context.Context) {
 		sendCtx := util.NewTraceContext()
 		err := sendPresence(sendCtx, state, currentVersion, osFamily)
 		if err != nil {
-			util.GetLogger().Error(sendCtx, fmt.Sprintf("failed to send telemetry presence: %s", err.Error()))
+			util.GetLogger().Error(sendCtx, "failed to send telemetry presence: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

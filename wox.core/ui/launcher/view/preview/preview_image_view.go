@@ -46,7 +46,7 @@ type previewImageFrame struct {
 	Top        float32
 }
 
-// PreviewImage builds a centered image preview that can zoom with the scroll wheel.
+// PreviewImage builds a centered image preview with wheel and pinch zoom.
 func PreviewImage(props PreviewImageProps) woxwidget.Widget {
 	if props.Image == nil {
 		if message := strings.TrimSpace(props.Message); message != "" {
@@ -103,12 +103,20 @@ func (s *previewImageState) previewImageGesture(context woxwidget.StateContext, 
 	gesture := woxwidget.Gesture{
 		ID: previewImageOverlayGestureID,
 		OnPointer: func(event woxui.PointerEvent) bool {
-			if event.Kind != woxui.PointerScroll || event.Scroll.Y == 0 {
+			var factor float32
+			switch event.Kind {
+			case woxui.PointerScroll:
+				factor = previewImageWheelZoomFactor(event.Scroll.Y)
+			case woxui.PointerMagnify:
+				factor = 1 + event.Magnification
+			default:
 				return false
 			}
-			factor := previewImageZoomFactor(event.Scroll.Y)
+			if factor == 1 {
+				return false
+			}
 			context.SetState(func() {
-				s.applyWheelZoom(props, factor, event.Position.X, event.Position.Y)
+				s.applyZoom(props, factor, event.Position.X, event.Position.Y)
 			})
 			return true
 		},
@@ -156,10 +164,10 @@ func (s *previewImageState) resolvedOrigin(props PreviewImageProps, drawWidth, d
 	return clampPreviewImageOrigin(s.left, s.top, drawWidth, drawHeight, props.Width, props.Height)
 }
 
-func (s *previewImageState) applyWheelZoom(props PreviewImageProps, factor, cursorX, cursorY float32) {
+func (s *previewImageState) applyZoom(props PreviewImageProps, factor, cursorX, cursorY float32) {
 	drawWidth, drawHeight := previewImageDrawSize(props, s.zoom)
 	left, top := s.resolvedOrigin(props, drawWidth, drawHeight)
-	s.zoom, s.left, s.top = applyPreviewImageWheelZoom(s.zoom, left, top, factor, cursorX, cursorY, props)
+	s.zoom, s.left, s.top = applyPreviewImageZoom(s.zoom, left, top, factor, cursorX, cursorY, props)
 	s.hasOffset = true
 }
 
@@ -191,15 +199,15 @@ func clampPreviewImageZoom(zoom float32) float32 {
 	return min(previewImageMaxZoom, max(previewImageMinZoom, zoom))
 }
 
-func previewImageZoomFactor(scrollY float32) float32 {
+func previewImageWheelZoomFactor(scrollY float32) float32 {
 	if scrollY == 0 {
 		return 1
 	}
 	return min(previewImageWheelMaxFactor, max(previewImageWheelMinFactor, float32(math.Exp(float64(scrollY)*previewImageWheelSensitivity))))
 }
 
-// applyPreviewImageWheelZoom scales around the pointer, then keeps the image in view.
-func applyPreviewImageWheelZoom(zoom, left, top, factor, cursorX, cursorY float32, props PreviewImageProps) (float32, float32, float32) {
+// applyPreviewImageZoom scales around the pointer, then keeps the image in view.
+func applyPreviewImageZoom(zoom, left, top, factor, cursorX, cursorY float32, props PreviewImageProps) (float32, float32, float32) {
 	next := clampPreviewImageZoom(zoom * factor)
 	if next != zoom {
 		scale := next / zoom

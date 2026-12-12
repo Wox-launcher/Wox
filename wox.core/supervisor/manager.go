@@ -126,7 +126,7 @@ func (m *Manager) CrashIncidentPath() string {
 
 func (m *Manager) EnsureDirectories() error {
 	for _, dir := range []string{m.DiagnosticsDirectory(), m.LogDirectory(), m.RuntimeDirectory(), m.ExportsDirectory(), m.CrashDumpsDirectory(), m.CrashReportsDirectory(), m.CrashIncidentsDirectory()} {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			return err
 		}
 	}
@@ -153,7 +153,7 @@ func (m *Manager) SaveState(state State) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.StatePath(), data, 0644)
+	return os.WriteFile(m.StatePath(), data, 0600)
 }
 
 func (m *Manager) RecordRunStart(ctx context.Context, child bool) {
@@ -213,6 +213,11 @@ func (m *Manager) RecordSupervisorExit(ctx context.Context, pid int, waitErr err
 	m.AppendBreadcrumb(ctx, "core_child_exit", map[string]any{"pid": pid, "exitCode": exitCode, "signal": signalName, "durationMs": durationMs})
 }
 
+const (
+	breadcrumbMaxBytes  = 256 * 1024
+	breadcrumbKeepBytes = 128 * 1024
+)
+
 func (m *Manager) AppendBreadcrumb(ctx context.Context, event string, data map[string]any) {
 	if err := m.EnsureDirectories(); err != nil {
 		return
@@ -222,7 +227,8 @@ func (m *Manager) AppendBreadcrumb(ctx context.Context, event string, data map[s
 	if err != nil {
 		return
 	}
-	file, err := os.OpenFile(m.BreadcrumbPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	m.trimBreadcrumbsIfOversized()
+	file, err := os.OpenFile(m.BreadcrumbPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return
 	}
@@ -230,15 +236,28 @@ func (m *Manager) AppendBreadcrumb(ctx context.Context, event string, data map[s
 	_, _ = file.Write(append(encoded, '\n'))
 }
 
-func (m *Manager) Export(ctx context.Context) (string, error) {
+// ClearBreadcrumbs removes accumulated supervisor lifecycle events when logs are cleared.
+func (m *Manager) ClearBreadcrumbs() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	_ = os.Truncate(m.BreadcrumbPath(), 0)
+}
 
-	if err := m.EnsureDirectories(); err != nil {
-		return "", err
+func (m *Manager) trimBreadcrumbsIfOversized() {
+	path := m.BreadcrumbPath()
+	info, err := os.Stat(path)
+	if err != nil || info.Size() <= breadcrumbMaxBytes {
+		return
 	}
-	exportPath := filepath.Join(m.ExportsDirectory(), fmt.Sprintf("wox-diagnostics-%s.zip", time.Now().Format("20060102-150405")))
-	return m.exportLocked(ctx, exportPath)
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) <= breadcrumbKeepBytes {
+		return
+	}
+	trimmed := data[len(data)-breadcrumbKeepBytes:]
+	if nl := strings.IndexByte(string(trimmed), '\n'); nl >= 0 && nl+1 < len(trimmed) {
+		trimmed = trimmed[nl+1:]
+	}
+	_ = os.WriteFile(path, trimmed, 0600)
 }
 
 // ExportCrash writes an automatic report outside the manually reset diagnostics session.
@@ -264,7 +283,7 @@ func (m *Manager) ExportCrash(ctx context.Context) (string, error) {
 }
 
 func (m *Manager) exportLocked(ctx context.Context, exportPath string) (string, error) {
-	file, err := os.Create(exportPath)
+	file, err := os.OpenFile(exportPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return "", err
 	}
@@ -288,9 +307,9 @@ func (m *Manager) exportLocked(ctx context.Context, exportPath string) (string, 
 	}
 
 	state := m.LoadState()
-	state.LastExportPath = exportPath
+	state.LastExportPath = filepath.Base(exportPath)
 	_ = m.SaveState(state)
-	m.AppendBreadcrumb(ctx, "diagnostics_exported", map[string]any{"path": exportPath})
+	m.AppendBreadcrumb(ctx, "diagnostics_exported", map[string]any{"file": filepath.Base(exportPath)})
 	return exportPath, nil
 }
 
@@ -312,13 +331,17 @@ func (m *Manager) SaveCrashIncident(incident CrashIncident) error {
 	if err := writeCrashIncidentFile(incidentPath, data); err != nil {
 		return err
 	}
-	return writeCrashIncidentFile(m.CrashIncidentPath(), data)
+	if err := writeCrashIncidentFile(m.CrashIncidentPath(), data); err != nil {
+		return err
+	}
+	m.retainNewestCrashFiles(m.CrashIncidentsDirectory(), ".json", retainedCrashArtifacts)
+	return nil
 }
 
 // writeCrashIncidentFile updates an incident file without exposing partial JSON.
 func writeCrashIncidentFile(path string, data []byte) error {
 	temporaryPath := path + ".tmp"
-	if err := os.WriteFile(temporaryPath, data, 0644); err != nil {
+	if err := os.WriteFile(temporaryPath, data, 0600); err != nil {
 		return err
 	}
 	// Windows cannot atomically replace an existing file with os.Rename.
@@ -412,7 +435,8 @@ func (m *Manager) addLogFiles(zipWriter *zip.Writer) {
 		}
 		name := entry.Name()
 		lower := strings.ToLower(name)
-		if lower == "supervisor.log" || lower == "ui.log" || lower == "crash.log" || strings.HasPrefix(lower, "wox") {
+		// Include only active session logs; omit rotated daily history (wox.YYYYMMDD.log, .gz).
+		if lower == "supervisor.log" || lower == "ui.log" || lower == "crash.log" || lower == "wox.log" {
 			addExistingFile(zipWriter, filepath.Join(m.LogDirectory(), name), filepath.Join("log", name))
 		}
 	}

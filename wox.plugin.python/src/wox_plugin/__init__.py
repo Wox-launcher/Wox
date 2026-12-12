@@ -226,6 +226,17 @@ from typing import List
 
 from .models.hotkey import HotkeyKind, HotkeyPhase, HotkeyEndReason, HotkeyEvent, OnHotkeyOption, OnHotkeyResult
 from .models.setting import PluginSettingValueHotkey
+from .models.search import MatchStringsOption, MatchStringsResult, StringMatch
+from .models.plugin_storage import (
+    ListSettingsOption,
+    ListSettingsResult,
+    SetSettingsOption,
+    SetSettingsResult,
+    GetDataFolderOption,
+    GetDataFolderResult,
+    StoredPluginSetting,
+    PluginSettingEdit,
+)
 from .api import (
     ChatStreamCallback,
     PublicAPI,
@@ -243,6 +254,8 @@ from .api import (
     OSPermissionStatus,
     OSPermissionOption,
     OSPermissionResult,
+    PasteOption,
+    PasteResult,
     ScreenshotOption,
     ScreenshotResult,
     SetSettingOption,
@@ -265,6 +278,7 @@ from .models.toast_msg import ShowToastMsgOption, ShowToastMsgResult, ToastMsgAc
 from .models.image import WoxImage, WoxImageType
 from .models.log import LogLevel
 from .models.mru import MRUData, MRURestoreCallback
+from .models.result import QueryResultRestore, RestoreQueryResultRequest
 from .models.preview import WoxPreview, WoxPreviewListData, WoxPreviewListItem, WoxPreviewScrollPosition, WoxPreviewTag, WoxPreviewType
 from .models.query import (
     ChangeQueryParam,
@@ -284,11 +298,33 @@ from .models.drag_out import (
     DragOutListenOption,
     DragOutListenResult,
 )
+from .models.lifecycle import (
+    AcquireKeepAliveOption,
+    AcquireKeepAliveResult,
+    ReleaseKeepAliveOption,
+    ReleaseKeepAliveResult,
+)
 from .models.trigger_keyword import (
+    GetTriggerKeywordsOption,
+    GetTriggerKeywordsResult,
     RegisterTriggerKeywordOption,
     RegisterTriggerKeywordResult,
     UnregisterTriggerKeywordOption,
     UnregisterTriggerKeywordResult,
+)
+from .models.plugin_info import GetPluginInfoOption, GetPluginInfoResult
+from .models.result_action import (
+    QueryResultPayload,
+    ResultPayloadType,
+    ResultActionMatcher,
+    ResultActionDescriptor,
+    ResultActionSource,
+    ResultActionContext,
+    ResultFormActionContext,
+    RegisterResultActionOption,
+    RegisterResultActionResult,
+    UnregisterResultActionOption,
+    UnregisterResultActionResult,
 )
 from .models.plugin_tool import (
     InvokePluginToolHandlerOption,
@@ -369,6 +405,11 @@ from .models.window import (
     WindowShowOption,
     WindowHideOption,
     WindowCloseOption,
+    WindowBounds,
+    WindowGetBoundsOption,
+    WindowGetBoundsResult,
+    WindowSaveFileOption,
+    WindowSaveFileResult,
     WindowSetOptionsOption,
     WindowContentSetOption,
     WindowContentUpdateOption,
@@ -400,6 +441,8 @@ __all__: List[str] = [
     # API
     "PublicAPI",
     "ChatStreamCallback",
+    "PasteOption",
+    "PasteResult",
     "ScreenshotOption",
     "ScreenshotResult",
     "RemoveResultOption",
@@ -416,6 +459,17 @@ __all__: List[str] = [
     "OSPermissionStatus",
     "OSPermissionOption",
     "OSPermissionResult",
+    "ListSettingsOption",
+    "ListSettingsResult",
+    "SetSettingsOption",
+    "SetSettingsResult",
+    "GetDataFolderOption",
+    "MatchStringsOption",
+    "MatchStringsResult",
+    "StringMatch",
+    "GetDataFolderResult",
+    "StoredPluginSetting",
+    "PluginSettingEdit",
     "SetSettingOption",
     "SetSettingResult",
     "PushAttentionRequest",
@@ -427,6 +481,14 @@ __all__: List[str] = [
     "QueryElement",
     "QueryHint",
     "RegisterTriggerKeywordOption",
+    "GetTriggerKeywordsOption",
+    "GetTriggerKeywordsResult",
+    "GetPluginInfoOption",
+    "GetPluginInfoResult",
+    "AcquireKeepAliveOption",
+    "AcquireKeepAliveResult",
+    "ReleaseKeepAliveOption",
+    "ReleaseKeepAliveResult",
     "RegisterTriggerKeywordResult",
     "UnregisterTriggerKeywordOption",
     "UnregisterTriggerKeywordResult",
@@ -435,6 +497,17 @@ __all__: List[str] = [
     "PluginToolError",
     "PluginToolHandler",
     "PluginToolListItem",
+    "QueryResultPayload",
+    "ResultPayloadType",
+    "ResultActionMatcher",
+    "ResultActionDescriptor",
+    "ResultActionSource",
+    "ResultActionContext",
+    "ResultFormActionContext",
+    "RegisterResultActionOption",
+    "RegisterResultActionResult",
+    "UnregisterResultActionOption",
+    "UnregisterResultActionResult",
     "RegisterPluginToolOption",
     "RegisterPluginToolResult",
     "UnregisterPluginToolOption",
@@ -520,6 +593,8 @@ __all__: List[str] = [
     # Result
     "ResultTailTextCategory",
     "ResultTailType",
+    "QueryResultRestore",
+    "RestoreQueryResultRequest",
     # MRU
     "MRUData",
     "MRURestoreCallback",
@@ -554,6 +629,11 @@ __all__: List[str] = [
     "WindowShowOption",
     "WindowHideOption",
     "WindowCloseOption",
+    "WindowBounds",
+    "WindowGetBoundsOption",
+    "WindowGetBoundsResult",
+    "WindowSaveFileOption",
+    "WindowSaveFileResult",
     "WindowSetOptionsOption",
     "WindowContentSetOption",
     "WindowContentUpdateOption",

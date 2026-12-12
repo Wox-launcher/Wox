@@ -3,21 +3,43 @@ package plugin
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"wox/util/selection"
 )
 
-// TestQueryVariablesRequireSelection follows runtime declarations without reading the clipboard or selection.
-func TestQueryVariablesRequireSelection(t *testing.T) {
-	instance := &Instance{}
+type stubRequestedQueryVariablesPlugin struct {
+	Plugin
+	variables []QueryVariable
+}
+
+func (s stubRequestedQueryVariablesPlugin) RequestedQueryVariables() []QueryVariable {
+	return s.variables
+}
+
+// TestPassiveQueryVariableCaptureExcludesSelection verifies pre-activation capture accepts non-selection
+// variables while rejecting or filtering out selection variables reserved for selection/hotkey queries.
+func TestPassiveQueryVariableCaptureExcludesSelection(t *testing.T) {
+	instance := &Instance{
+		Plugin: stubRequestedQueryVariablesPlugin{
+			variables: []QueryVariable{
+				QueryVariableSelectedText,
+				QueryVariableSelectedFile,
+				QueryVariableClipboardText,
+				QueryVariableActiveBrowserUrl,
+				QueryVariableFileExplorerPath,
+			},
+		},
+	}
 	manager := &Manager{lifecycle: pluginLifecycle{instances: []*Instance{instance}}}
-	for _, variable := range []string{QueryVariableClipboardText, QueryVariableSelectedText, QueryVariableClipboardText} {
-		if !manager.registerTriggerKeyword(instance, RegisterTriggerKeywordOption{Keyword: "g", QueryVariables: []string{variable}}) {
-			t.Fatal("failed to register runtime query variable")
-		}
-		if got := manager.QueryVariablesRequireSelection(); got != (variable == QueryVariableSelectedText) {
-			t.Fatalf("variable %q requires selection = %t", variable, got)
-		}
+	if !manager.registerTriggerKeyword(instance, RegisterTriggerKeywordOption{Keyword: "g", QueryVariables: []string{QueryVariableClipboardText}}) {
+		t.Fatal("failed to register clipboard query variable")
+	}
+	if manager.registerTriggerKeyword(instance, RegisterTriggerKeywordOption{Keyword: "g", QueryVariables: []string{QueryVariableSelectedText}}) {
+		t.Fatal("runtime trigger must reject selection query variable")
+	}
+	if got, want := manager.requestedQueryVariables(), []string{QueryVariableClipboardText, QueryVariableActiveBrowserUrl, QueryVariableFileExplorerPath}; !slices.Equal(got, want) {
+		t.Fatalf("requestedQueryVariables = %v, want %v", got, want)
 	}
 }
 
@@ -35,20 +57,33 @@ func TestTextQueryVariableCapture(t *testing.T) {
 		return selection.Selection{Type: selection.SelectionTypeText, Text: "selected"}, nil
 	}
 	ctx := context.Background()
-	resolveTextQueryVariables(ctx, "plain", readClipboard, readSelection)
+	captureQueryInputs(ctx, "plain", readClipboard, readSelection)
 	if clipboardReads != 0 || selectionReads != 0 {
 		t.Fatal("plain query captured environment")
 	}
-	values := resolveTextQueryVariables(ctx, QueryVariableSelectedText+QueryVariableClipboardText+QueryVariableSelectedText, readClipboard, readSelection)
+	values, _ := captureQueryInputs(ctx, QueryVariableSelectedText+QueryVariableClipboardText+QueryVariableSelectedText, readClipboard, readSelection)
 	if clipboardReads != 1 || selectionReads != 1 || values[QueryVariableClipboardText] != "original clipboard" || values[QueryVariableSelectedText] != "selected" {
 		t.Fatalf("capture order or read count changed: %v, %d, %d", values, clipboardReads, selectionReads)
 	}
-	values = resolveTextQueryVariables(ctx, QueryVariableClipboardText+QueryVariableSelectedText,
+	values, _ = captureQueryInputs(ctx, QueryVariableClipboardText+QueryVariableSelectedText,
 		func() (string, error) { return "", errors.New("unavailable") },
 		func(context.Context) (selection.Selection, error) {
 			return selection.Selection{Type: selection.SelectionTypeFile}, nil
 		})
 	if len(values) != 0 {
 		t.Fatal("unavailable text was treated as resolved")
+	}
+}
+
+// Hotkeys and implicit Shell captures share a single selection read even when both file and text tokens occur.
+func TestCaptureSelectedFilesOnce(t *testing.T) {
+	reads := 0
+	values, selected := captureQueryInputs(context.Background(), QueryVariableSelectedFile+QueryVariableSelectedText, nil,
+		func(context.Context) (selection.Selection, error) {
+			reads++
+			return selection.Selection{Type: selection.SelectionTypeFile, FilePaths: []string{"a b", "c\nd"}}, nil
+		})
+	if reads != 1 || len(values) != 0 || len(selected.FilePaths) != 2 || selected.FilePaths[1] != "c\nd" {
+		t.Fatalf("unexpected capture: reads=%d, values=%v, selection=%v", reads, values, selected)
 	}
 }

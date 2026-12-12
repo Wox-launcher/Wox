@@ -25,6 +25,7 @@ const (
 	pluginSettingValidationPluginFile    = "Wox.Plugin.SmokePluginSettingValidation.py"
 	pluginSettingValidationOtherFile     = "Wox.Plugin.SmokePluginSettingValidationOther.py"
 	pluginSettingAccessKeyFieldID        = "plugin-settings-field-1"
+	pluginSettingAccessKeyLabel          = "Access Key"
 	pluginSettingAccessKeyErrorID        = "plugin-settings-field-1-error"
 	pluginSettingValidationSavedKey      = "smoke-plugin-setting-key"
 	pluginSettingValidationOtherTitle    = "plugin setting other ready"
@@ -79,11 +80,21 @@ func waitForPluginSettingValidationOtherPlugin(t *testing.T, ctx context.Context
 	waitForQueryRequirementResult(t, ctx, client, pluginSettingValidationOtherTrigger+" ", pluginSettingValidationOtherTitle)
 }
 
+// findPluginSettingAccessKeyField matches the Access Key input specifically because
+// plugins without manifest settings still render Wox's Background running control at plugin-settings-field-1.
+func findPluginSettingAccessKeyField(snapshot woxwidget.AutomationSnapshot) (woxui.AccessibilityNode, bool) {
+	field, found := automationdriver.Find(snapshot, pluginSettingAccessKeyFieldID)
+	if !found || field.Label != pluginSettingAccessKeyLabel {
+		return woxui.AccessibilityNode{}, false
+	}
+	return field, true
+}
+
 func openPluginSettingAccessKey(t *testing.T, ctx context.Context, client *automationdriver.Client, pluginID string) {
 	t.Helper()
 	smoke.OpenInstalledPluginSettings(t, ctx, client, pluginID)
 	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-		_, found := automationdriver.Find(snapshot, pluginSettingAccessKeyFieldID)
+		_, found := findPluginSettingAccessKeyField(snapshot)
 		return found
 	}); err != nil {
 		current, snapErr := client.Snapshot(ctx)
@@ -162,7 +173,7 @@ func setPluginSettingText(t *testing.T, ctx context.Context, client *automationd
 func waitForPluginSettingAccessKey(t *testing.T, ctx context.Context, client *automationdriver.Client, value string) {
 	t.Helper()
 	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-		field, found := automationdriver.Find(snapshot, pluginSettingAccessKeyFieldID)
+		field, found := findPluginSettingAccessKeyField(snapshot)
 		return found && field.Value == value
 	}); err != nil {
 		current, snapErr := client.Snapshot(ctx)

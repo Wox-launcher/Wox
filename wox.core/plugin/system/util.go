@@ -16,9 +16,7 @@ import (
 	"wox/i18n"
 	"wox/plugin"
 	"wox/util"
-	"wox/util/clipboard"
 	"wox/util/imagecache"
-	"wox/util/keyboard"
 	"wox/util/websiteicon"
 	"wox/util/window"
 )
@@ -136,13 +134,13 @@ func GetActiveWindowIcon(ctx context.Context) (common.WoxImage, error) {
 	return woxIcon, nil
 }
 
-// GetPasteToActiveWindowAction builds a paste action for the captured foreground
-// window. A PID is enough when the window title has not been resolved yet.
-func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, windowName string, windowPid int, windowIcon common.WoxImage, actionCallback func(context.Context) error) (plugin.QueryResultAction, error) {
+// GetPasteToActiveWindowAction uses the query's foreground window to label the action.
+func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, target plugin.QueryEnv, prepareClipboard func(context.Context) error) (plugin.QueryResultAction, error) {
+	windowName, windowPid := target.ActiveWindowTitle, target.ActiveWindowPid
 	if windowName == "" {
 		windowName = window.GetWindowNameByPid(windowPid)
 	}
-	if windowName == "" && windowPid <= 0 {
+	if windowName == "" && target.ActiveWindowId == "" && windowPid <= 0 {
 		return plugin.QueryResultAction{}, fmt.Errorf("no active window")
 	}
 
@@ -151,63 +149,22 @@ func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, windowNam
 		actionName = fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_paste_to_window"), window.CompactTitle(windowName, window.ActionTitleMaxRunes))
 	}
 
+	option := plugin.PasteOption{}.WithClipboardPreparation(prepareClipboard)
 	action := plugin.QueryResultAction{
-		Name:      actionName,
-		Icon:      icons.Get(icons.ActionPaste),
-		IsDefault: true,
-		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-			if actionCallback != nil {
-				if err := actionCallback(ctx); err != nil {
-					api.Log(ctx, plugin.LogLevelError, err.Error())
-					api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
-					return
-				}
+		Name:                   actionName,
+		Icon:                   icons.Get(icons.ActionPaste),
+		IsDefault:              true,
+		PreventHideAfterAction: true,
+		Action: func(ctx context.Context, _ plugin.ActionContext) {
+			if result := api.Paste(ctx, option); !result.Success {
+				api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: result.ErrMsg})
 			}
-			util.Go(ctx, "paste to active window", func() {
-				if err := pasteToActiveWindow(ctx, api, windowPid); err != nil {
-					api.Log(ctx, plugin.LogLevelError, err.Error())
-					api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
-				}
-			})
 		},
 	}
 
-	if !windowIcon.IsEmpty() {
-		action.TailIcon = windowIcon
+	if !target.ActiveWindowIcon.IsEmpty() {
+		action.TailIcon = target.ActiveWindowIcon
 	}
 
 	return action, nil
-}
-
-func pasteTextToActiveWindow(ctx context.Context, api plugin.API, windowName string, windowPid int, text string) error {
-	if windowName == "" && windowPid <= 0 {
-		return fmt.Errorf("no active window")
-	}
-	if text == "" {
-		return fmt.Errorf("paste text is empty")
-	}
-	if err := clipboard.WriteText(text); err != nil {
-		return fmt.Errorf("write ai command answer to clipboard failed: %w", err)
-	}
-	return pasteToActiveWindow(ctx, api, windowPid)
-}
-
-func pasteToActiveWindow(ctx context.Context, api plugin.API, windowPid int) error {
-	// Shared paste helper: AI command Run And Paste needs the same activation
-	// delay as the existing paste action, but it must prepare clipboard content
-	// only after the model has produced a final answer.
-	if windowPid > 0 {
-		if !window.ActivateWindowByPid(windowPid) {
-			api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("activate window failed, pid=%d", windowPid))
-		}
-		time.Sleep(time.Millisecond * 150)
-	} else {
-		time.Sleep(time.Millisecond * 150)
-	}
-	if err := keyboard.SimulatePaste(); err != nil {
-		return fmt.Errorf("simulate paste clipboard failed, err=%s", err.Error())
-	}
-
-	api.Log(ctx, plugin.LogLevelInfo, "simulate paste clipboard success")
-	return nil
 }

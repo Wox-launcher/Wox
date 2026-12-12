@@ -1,16 +1,18 @@
 package launcher
 
 import (
-	"log"
+	"context"
 
 	"wox/common"
 	"wox/plugin"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // reconcileSelectedPreview keeps stateful preview resources aligned with the selected render target.
 func (a *previewController) reconcileSelectedPreview() {
 	if err := a.runOnUI("reconcile selected preview", a.reconcileSelectedPreviewOnUI); err != nil {
-		log.Printf("dispatch selected preview reconciliation: %v", err)
+		util.GetLogger().Warn(context.Background(), "dispatch selected preview reconciliation failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -44,8 +46,8 @@ func (a *previewController) reconcileSelectedPreviewOnUI() {
 		return
 	}
 	if a.resultList.resultsQueryID != a.querySession.query.QueryID {
-		// The old WebView is still being painted with the retained results.
-		// Keep its surface and overlay without reactivating obsolete preview work.
+		// Retained results still paint the old preview. Leave it in place
+		// without starting obsolete work during the query transition.
 		return
 	}
 	a.remotePreview.prepareRemotePreview(preview)
@@ -58,7 +60,7 @@ func (a *previewController) reconcileSelectedPreviewOnUI() {
 	if preview.PreviewType == "image" {
 		imageSource, _ = parsePreviewImage(preview.PreviewData)
 	}
-	fileWebViewData := ""
+	var media filePreviewContent
 	nativeFilePath := ""
 	nativeFileAutoLoad := false
 	if preview.PreviewType == "file" {
@@ -67,8 +69,8 @@ func (a *previewController) reconcileSelectedPreviewOnUI() {
 		if filePreview.Kind == "image" {
 			imageSource = filePreview.Image
 		}
-		if filePreview.Kind == "webview" {
-			fileWebViewData = filePreview.WebViewData
+		if filePreview.Kind == "media" {
+			media = filePreview
 		}
 		if filePreview.Kind == "native_file" {
 			nativeFilePath = filePreview.NativeFilePath
@@ -83,8 +85,8 @@ func (a *previewController) reconcileSelectedPreviewOnUI() {
 	}
 
 	previewType := preview.PreviewType
-	if fileWebViewData != "" {
-		previewType = "webview"
+	if media.Path != "" {
+		previewType = "local_media"
 	}
 	if nativeFilePath != "" {
 		previewType = "native_file"
@@ -113,8 +115,8 @@ func (a *previewController) reconcileSelectedPreviewOnUI() {
 	case "webview":
 		webViewURLChanged = a.webView.activateWebViewPreview(preview.PreviewData)
 	}
-	if fileWebViewData != "" {
-		webViewURLChanged = a.webView.activateWebViewPreview(fileWebViewData)
+	if media.Path != "" {
+		a.filePreview.activateMedia(media)
 	}
 	if nativeFilePath != "" {
 		if nativeFileAutoLoad || a.nativeFile.nativeFilePreviewManualPath == nativeFilePath {
@@ -128,7 +130,7 @@ func (a *previewController) reconcileSelectedPreviewOnUI() {
 	}
 }
 
-// selectedPreviewForLifecycle retains an already active WebView during the result grace period.
+// selectedPreviewForLifecycle retains an already active native media session or WebView during the result grace period.
 func (a *previewController) selectedPreviewForLifecycle() (queryResult, queryPreview, bool) {
 	if a.isDestroyed() || !a.visible() {
 		return queryResult{}, queryPreview{}, false
@@ -145,13 +147,16 @@ func (a *previewController) selectedPreviewForLifecycle() (queryResult, queryPre
 		return queryResult{}, queryPreview{}, false
 	}
 	if a.resultList.resultsQueryID != a.querySession.query.QueryID {
-		if a.querySession.queryTransitionTimer == nil || a.webView.webViewPreviewData == "" || a.webView.webViewPreviewError != "" {
+		if a.querySession.queryTransitionTimer == nil {
 			return queryResult{}, queryPreview{}, false
 		}
 		retained := a.remotePreview.resolvePreview(preview)
 		if retained.PreviewType == "file" {
-			file := a.filePreview.filePreviewFor(retained.PreviewData)
-			retained = queryPreview{PreviewType: file.Kind, PreviewData: file.WebViewData}
+			active := a.filePreview.media
+			return result, preview, active != nil && active.path == retained.PreviewData
+		}
+		if a.webView.webViewPreviewData == "" || a.webView.webViewPreviewError != "" {
+			return queryResult{}, queryPreview{}, false
 		}
 		if retained.PreviewType != "webview" || retained.PreviewData != a.webView.webViewPreviewData {
 			return queryResult{}, queryPreview{}, false
@@ -177,17 +182,13 @@ func (a *previewController) deactivatePreviewTypes(keep string) bool {
 	if keep != "terminal" {
 		a.terminal.deactivateTerminalPreview()
 	}
-	if keep != "webview" {
-		hideWebView := a.webView.deactivateWebViewPreview()
-		if keep != "native_file" {
-			a.nativeFile.deactivateNativeFilePreview()
-		}
-		return hideWebView
+	if keep != "local_media" {
+		a.filePreview.releaseMedia()
 	}
 	if keep != "native_file" {
 		a.nativeFile.deactivateNativeFilePreview()
 	}
-	return false
+	return keep != "webview" && a.webView.deactivateWebViewPreview()
 }
 
 // clearWoxViewPreview revokes queued events before another result is displayed.

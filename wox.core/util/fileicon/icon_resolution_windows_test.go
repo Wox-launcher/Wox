@@ -301,9 +301,6 @@ func TestFileTypeCacheInvalidatesLegacyArtwork(t *testing.T) {
 	if err != nil || img.Bounds().Dx() <= 1 {
 		t.Fatalf("file-type artwork was not regenerated: %v", err)
 	}
-	if dedicated, err := HasDedicatedImageIcon(context.Background(), current); err != nil || dedicated {
-		t.Fatalf("generic resolved artwork classified as dedicated: dedicated=%t err=%v", dedicated, err)
-	}
 }
 
 // TestIconLocationParsing retains comma paths, negative resource IDs and environment expansion.
@@ -312,5 +309,62 @@ func TestIconLocationParsing(t *testing.T) {
 	path, index := parseIconLocation("\"%wox_icon_test_root%\\custom,red.dll\",-42")
 	if path != filepath.Join(os.Getenv("WOX_ICON_TEST_ROOT"), "custom,red.dll") || index != -42 {
 		t.Fatalf("unexpected location: %q %d", path, index)
+	}
+}
+
+type countingIconProcedure struct {
+	iconExtractionProcedure
+	calls *int
+}
+
+func (p countingIconProcedure) Call(args ...uintptr) (uintptr, uintptr, error) {
+	*p.calls++
+	return p.iconExtractionProcedure.Call(args...)
+}
+
+// TestUnknownExtensionsUseShellIcons keeps the Shell's unknown-document artwork
+// instead of substituting Wox's generic executable fallback for successful queries.
+func TestUnknownExtensionsUseShellIcons(t *testing.T) {
+	util.GetLogger()
+	root := t.TempDir()
+	t.Setenv(util.TestWoxDataDirEnv, root)
+	t.Setenv(util.TestUserDataDirEnv, filepath.Join(root, "user"))
+	if err := util.GetLocation().Init(); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := 0
+	native := privateExtractIcons
+	privateExtractIcons = countingIconProcedure{iconExtractionProcedure: native, calls: &calls}
+	t.Cleanup(func() { privateExtractIcons = native })
+
+	ctx := context.Background()
+	firstPath := buildCachePath(".wox-unknown-ext-a", util.ResultListIconSize)
+	secondPath := buildCachePath(".wox-unknown-ext-b", util.ResultListIconSize)
+
+	first, err := GetFileTypeIcon(ctx, ".wox-unknown-ext-a")
+	if err != nil {
+		t.Fatalf("first unknown extension icon failed: %v", err)
+	}
+	second, err := GetFileTypeIcon(ctx, ".wox-unknown-ext-b")
+	if err != nil {
+		t.Fatalf("second unknown extension icon failed: %v", err)
+	}
+	third, err := GetFileTypeIcon(ctx, ".wox-unknown-ext-a")
+	if err != nil {
+		t.Fatalf("repeated unknown extension icon failed: %v", err)
+	}
+
+	if first != firstPath || second != secondPath || third != firstPath {
+		t.Fatalf("expected per-extension Shell cache paths, got %q, %q, %q", first, second, third)
+	}
+	if calls != 0 {
+		t.Fatalf("successful Shell queries used generic extraction %d times", calls)
+	}
+	for _, ext := range []string{".wox-unknown-ext-a", ".wox-unknown-ext-b"} {
+		perExtPath := buildCachePath(ext, util.ResultListIconSize)
+		if _, err := imaging.Open(perExtPath); err != nil {
+			t.Fatalf("Shell icon cache is not a valid image: %s: %v", perExtPath, err)
+		}
 	}
 }

@@ -3,31 +3,112 @@ package launcher
 import (
 	"context"
 	"fmt"
-	"log"
+	"maps"
 	"time"
 
 	"wox/common"
 	"wox/plugin"
+	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/ui/contract"
 	"wox/util"
+	"wox/util/diagnostic"
 	utilselection "wox/util/selection"
 )
 
-func (a *App) startTypedQuery(query plainQuery, skipCompletionHint bool, refinementScope contract.RefinementScope) error {
-	if a.destroyed.Load() {
+// sendCurrentQuery also accepts callers outside the native event loop.
+func (a *App) sendCurrentQuery() error {
+	var startErr error
+	if err := a.runOnUI("submit current query", func() {
+		startErr = a.submitQueryOnUI(nil)
+	}); err != nil {
+		return err
+	}
+	return startErr
+}
+
+// restartGuidanceQueryOnUI replaces a completed guidance form and registers its
+// new query before another edit can take over the session.
+func (a *App) restartGuidanceQueryOnUI() {
+	// A previous form can still be painted during the typed-query grace period.
+	if a.isDestroyed() || a.resultList.resultsQueryID != a.querySession.query.QueryID {
+		return
+	}
+	query := a.querySession.query
+	query.QueryID = newID()
+	a.setQuery(query)
+	if err := a.applyWindowBoundsOnUI(false); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher after guidance save: "+diagnostic.ErrorKind(err))
+	}
+	if err := a.submitQueryOnUI(nil); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "refresh query after guidance save: "+diagnostic.ErrorKind(err))
+	}
+}
+
+// submitQueryOnUI snapshots mutable editor data and registers the request in one
+// UI turn. Core cancels the previous generation in arrival order, so dispatching
+// StartQuery from a worker could let an older refresh cancel a newer keystroke.
+func (a *App) submitQueryOnUI(extra common.ContextData) error {
+	if a.isDestroyed() {
 		return context.Canceled
 	}
-	ctx := a.lifecycleCtx
-	return a.services.StartQuery(ctx, contract.QueryRequest{
+	c := &a.querySession
+	// A selection carries its payload outside QueryText. Only a blank global
+	// input goes to the homepage, even when opened through a query hotkey.
+	if c.query.QueryType != "selection" && c.query.QueryText == "" && len(c.query.QueryScope.Plugins) == 0 && setting.NormalizeStartPage(a.show.StartPage) == setting.StartPageHomepage {
+		return a.requestHomepage()
+	}
+
+	query := toCorePlainQuery(c.query)
+	if len(extra) > 0 {
+		if query.ContextData == nil {
+			query.ContextData = make(common.ContextData, len(extra))
+		}
+		maps.Copy(query.ContextData, extra)
+	}
+	// The view can receive a synchronous response. Install all state before
+	// calling the service and never clear a newer generation on failure.
+	c.startQueryLoadingLocked()
+	err := a.services.StartQuery(a.lifecycleCtx, contract.QueryRequest{
 		RequestID:          newID(),
 		SessionID:          a.sessionID,
-		Query:              toCorePlainQuery(query),
-		SkipCompletionHint: skipCompletionHint,
+		Query:              query,
+		SkipCompletionHint: query.QueryHint != nil || c.queryHintEditorState.candidate != nil || !a.generalSettings.Data().EnableQueryCompletionHint,
 		SentTimestamp:      time.Now().UnixMilli(),
-		RefinementScope:    refinementScope,
+		RefinementScope:    a.resultList.refinementDefault.scope,
 	}, a)
+	if err != nil && c.query.QueryID == query.QueryId {
+		c.resetQueryLoadingLocked()
+	}
+	return err
+}
+
+// requestHomepage runs on the UI thread, including during a fresh show. Register
+// the replacement query before returning to the event loop, then load asynchronously.
+func (a *App) requestHomepage() error {
+	if a.isDestroyed() {
+		return context.Canceled
+	}
+	previousQueryID := a.querySession.query.QueryID
+	a.querySession.queryComplete = false
+	a.querySession.resetToGlobalInputLocked()
+	a.previews.clearPluginPreviewContext()
+	queryID := a.querySession.query.QueryID
+	if pending := a.resultList.pendingSelection; pending != nil && pending.queryID == previousQueryID {
+		pending.queryID = queryID
+	}
+	// The window-shown path owns the Glance refresh.
+	a.glance.stopGlanceLocked(false)
+	a.clearQueryAccessoriesLocked()
+	ctx := a.lifecycleCtx
+	if services, ok := a.services.(contract.QuerySelectionServices); ok {
+		ctx = services.BeginSessionQuery(ctx, a.sessionID, queryID)
+	}
+	util.Go(ctx, "load homepage results", func() {
+		a.loadTypedHomepage(ctx, queryID)
+	})
+	return nil
 }
 
 func toCorePlainQuery(query plainQuery) common.PlainQuery {
@@ -71,13 +152,14 @@ func fromCoreQueryScope(scope common.QueryScope) queryScope {
 }
 
 // ApplyQueryResponse updates launcher rendering from one typed core snapshot.
-func (a *App) ApplyQueryResponse(_ context.Context, response contract.QueryResponse) {
+func (a *App) ApplyQueryResponse(ctx context.Context, response contract.QueryResponse) {
 	if util.IsDev() {
 		util.GetLogger().Debug(context.Background(), fmt.Sprintf("native crash trace: query response enter queryId=%s results=%d final=%t", response.QueryID, len(response.Response.Results), response.IsFinal))
 	}
 	results := make([]queryResult, len(response.Response.Results))
+	var formCache formDefinitionCache
 	for index := range response.Response.Results {
-		results[index] = fromCoreQueryResult(response.Response.Results[index])
+		results[index] = fromCoreQueryResultWithCache(response.Response.Results[index], &formCache)
 	}
 	layout := fromCoreQueryLayout(response.Response.Layout)
 	if len(response.Response.ScopeIcons) > 0 {
@@ -98,7 +180,7 @@ func (a *App) ApplyQueryResponse(_ context.Context, response contract.QueryRespo
 		if util.IsDev() {
 			util.GetLogger().Debug(context.Background(), fmt.Sprintf("native crash trace: query response ui enter queryId=%s results=%d final=%t", response.QueryID, len(results), response.IsFinal))
 		}
-		if !a.isDestroyed() && response.QueryID == a.querySession.query.QueryID {
+		if ctx.Err() == nil && !a.isDestroyed() && response.QueryID == a.querySession.query.QueryID {
 			previewState := &a.previews.pluginPreview
 			if previewState.preview != nil && (queryContext.IsGlobalQuery || queryContext.PluginID != previewState.pluginID) {
 				a.previews.clearPluginPreviewContext()
@@ -127,7 +209,7 @@ func (a *App) ApplyQueryResponse(_ context.Context, response contract.QueryRespo
 			util.GetLogger().Debug(context.Background(), fmt.Sprintf("native crash trace: query response ui exit queryId=%s", response.QueryID))
 		}
 	}); err != nil {
-		log.Printf("dispatch query response: %v", err)
+		util.GetLogger().Warn(ctx, "dispatch query response failed: "+diagnostic.ErrorKind(err))
 	}
 	if util.IsDev() {
 		util.GetLogger().Debug(context.Background(), fmt.Sprintf("native crash trace: query response exit queryId=%s", response.QueryID))
@@ -135,7 +217,7 @@ func (a *App) ApplyQueryResponse(_ context.Context, response contract.QueryRespo
 }
 
 // ApplyQueryCompletionHint applies a typed inline-completion candidate.
-func (a *App) ApplyQueryCompletionHint(_ context.Context, queryID string, hint *plugin.QueryCompletionHint) {
+func (a *App) ApplyQueryCompletionHint(ctx context.Context, queryID string, hint *plugin.QueryCompletionHint) {
 	var converted *queryCompletionHint
 	if hint != nil {
 		converted = &queryCompletionHint{
@@ -148,7 +230,7 @@ func (a *App) ApplyQueryCompletionHint(_ context.Context, queryID string, hint *
 		}
 	}
 	if err := a.runOnUI("apply query completion hint", func() {
-		if a.isDestroyed() {
+		if ctx.Err() != nil || a.isDestroyed() {
 			return
 		}
 		if queryID != a.querySession.query.QueryID || !a.querySession.completionHintValidLocked(converted) {
@@ -162,72 +244,99 @@ func (a *App) ApplyQueryCompletionHint(_ context.Context, queryID string, hint *
 		a.querySession.completionHint = &copy
 		_ = a.window.Invalidate()
 	}); err != nil {
-		log.Printf("dispatch query completion hint: %v", err)
+		util.GetLogger().Warn(ctx, "dispatch query completion hint failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
 // ApplyQueryError reports typed query failures without disturbing a newer query.
-func (a *App) ApplyQueryError(_ context.Context, queryID string, err error) {
+func (a *App) ApplyQueryError(ctx context.Context, queryID string, err error) {
 	if err == nil {
 		return
 	}
 	if dispatchErr := a.runOnUI("apply query error", func() {
-		if a.isDestroyed() {
+		if ctx.Err() != nil || a.isDestroyed() {
 			return
 		}
 		current := a.querySession.query.QueryID == queryID
 		if current {
 			a.querySession.resetQueryLoadingLocked()
-			log.Printf("query %s failed: %v", queryID, err)
+			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("query %s failed: %s", queryID, diagnostic.ErrorKind(err)))
 			if a.window != nil {
 				_ = a.window.Invalidate()
 			}
 		}
 	}); dispatchErr != nil {
-		log.Printf("dispatch query error: %v", dispatchErr)
+		util.GetLogger().Warn(ctx, "dispatch query error failed: "+diagnostic.ErrorKind(dispatchErr))
 	}
 }
 
-func (a *App) loadTypedMRU(queryID string) {
-	results, err := a.services.QueryMRU(context.Background(), a.sessionID, queryID)
+func (a *App) loadTypedHomepage(ctx context.Context, queryID string) {
+	results, err := a.services.QueryHomepage(ctx, a.sessionID, queryID)
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
-		log.Printf("load MRU results: %v", err)
+		util.GetLogger().Warn(ctx, "load homepage results failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	converted := make([]queryResult, len(results))
+	var formCache formDefinitionCache
 	for index := range results {
-		converted[index] = fromCoreQueryResult(results[index])
+		converted[index] = fromCoreQueryResultWithCache(results[index], &formCache)
 		converted[index].QueryID = queryID
 	}
-	if err := a.runOnUI("apply MRU results", func() {
-		a.applyResults(queryID, converted, &queryLayout{}, nil, &queryContext{IsGlobalQuery: true}, 0, true)
+	if err := a.runOnUI("apply homepage results", func() {
+		if ctx.Err() == nil {
+			a.applyResults(queryID, converted, &queryLayout{}, nil, &queryContext{IsGlobalQuery: true}, 0, true)
+		}
 	}); err != nil {
-		log.Printf("dispatch MRU results: %v", err)
+		util.GetLogger().Warn(ctx, "dispatch homepage results failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
-func fromCoreQueryResult(result plugin.QueryResultUI) queryResult {
-	actions := make([]resultAction, len(result.Actions))
-	for index := range result.Actions {
-		actions[index] = fromCoreResultAction(result.Actions[index])
+type cachedFormDefinitions struct {
+	ptr  *definition.PluginSettingDefinitionItem
+	len  int
+	defs []formDefinition
+}
+
+type formDefinitionCache []cachedFormDefinitions
+
+// fromCoreFormDefinitionsCached converts core form definitions once per shared backing slice in a query batch.
+func fromCoreFormDefinitionsCached(items definition.PluginSettingDefinitions, cache *formDefinitionCache) []formDefinition {
+	if len(items) == 0 {
+		return nil
 	}
-	tails := make([]resultTail, len(result.Tails))
-	for index := range result.Tails {
-		tails[index] = resultTail{
-			Type:         result.Tails[index].Type,
-			Text:         result.Tails[index].Text,
-			TextCategory: result.Tails[index].TextCategory,
-			Image:        fromCoreImage(result.Tails[index].Image),
-			ImageWidth:   result.Tails[index].ImageWidth,
-			ImageHeight:  result.Tails[index].ImageHeight,
-			Tooltip:      result.Tails[index].Tooltip,
-			ContextData:  cloneStringMap(result.Tails[index].ContextData),
+	ptr := &items[0]
+	count := len(items)
+	if cache != nil {
+		for _, entry := range *cache {
+			if entry.ptr == ptr && entry.len == count {
+				return entry.defs
+			}
 		}
 	}
-	titleTags := make([]resultTitleTag, len(result.TitleTags))
-	for index := range result.TitleTags {
-		titleTags[index] = fromCoreTitleTag(result.TitleTags[index])
+	definitions := make([]formDefinition, 0, count)
+	for _, item := range items {
+		converted, ok := fromCoreFormDefinition(item)
+		if ok {
+			definitions = append(definitions, converted)
+		}
 	}
+	if len(definitions) == 0 {
+		definitions = nil
+	}
+	if cache != nil {
+		*cache = append(*cache, cachedFormDefinitions{ptr: ptr, len: count, defs: definitions})
+	}
+	return definitions
+}
+
+func fromCoreQueryResult(result plugin.QueryResultUI) queryResult {
+	return fromCoreQueryResultWithCache(result, nil)
+}
+
+func fromCoreQueryResultWithCache(result plugin.QueryResultUI, formCache *formDefinitionCache) queryResult {
 	return queryResult{
 		QueryID:           result.QueryId,
 		ID:                result.Id,
@@ -236,9 +345,9 @@ func fromCoreQueryResult(result plugin.QueryResultUI) queryResult {
 		Icon:              fromCoreImage(result.Icon),
 		IconShowContainer: result.IconShowContainer,
 		Preview:           fromCorePreview(result.Preview),
-		TitleTags:         titleTags,
-		Tails:             tails,
-		Actions:           actions,
+		TitleTags:         fromCoreTitleTags(result.TitleTags),
+		Tails:             fromCoreTails(result.Tails),
+		Actions:           fromCoreActions(result.Actions, formCache),
 		DragData: func() *queryResultDragData {
 			if result.DragData == nil {
 				return nil
@@ -251,25 +360,40 @@ func fromCoreQueryResult(result plugin.QueryResultUI) queryResult {
 	}
 }
 
+// fromCoreActions shares form conversions across actions in one published batch.
+func fromCoreActions(actions []plugin.QueryResultActionUI, cache *formDefinitionCache) []resultAction {
+	if len(actions) == 0 {
+		return nil
+	}
+	converted := make([]resultAction, len(actions))
+	for i := range actions {
+		converted[i] = fromCoreResultActionWithCache(actions[i], cache)
+	}
+	return converted
+}
+
 func fromCoreResultAction(action plugin.QueryResultActionUI) resultAction {
-	definitions := make([]formDefinition, 0, len(action.Form))
-	for _, item := range action.Form {
-		definition, ok := fromCoreFormDefinition(item)
-		if ok {
-			definitions = append(definitions, definition)
-		}
+	return fromCoreResultActionWithCache(action, nil)
+}
+
+func fromCoreResultActionWithCache(action plugin.QueryResultActionUI, formCache *formDefinitionCache) resultAction {
+	var searchAliases []string
+	if len(action.SearchAliases) > 0 {
+		searchAliases = action.SearchAliases
 	}
 	return resultAction{
+		RestoreDefault:         action.RestoreDefault,
 		ID:                     action.Id,
 		Type:                   action.Type,
 		Name:                   action.Name,
-		SearchAliases:          append([]string(nil), action.SearchAliases...),
+		SearchAliases:          searchAliases,
 		Icon:                   fromCoreImage(action.Icon),
 		IsDefault:              action.IsDefault,
 		PreventHideAfterAction: action.PreventHideAfterAction,
 		ShowInToolbar:          action.ShowInToolbar,
 		Hotkey:                 action.Hotkey,
-		Form:                   definitions,
+		Form:                   fromCoreFormDefinitionsCached(action.Form, formCache),
+		IsInjectedAction:       action.IsInjectedAction,
 		IsSystemAction:         action.IsSystemAction,
 		Tail:                   action.Tail,
 		TailIcon:               fromCoreImage(action.TailIcon),
@@ -393,7 +517,7 @@ func fromCoreFormDefinition(item definition.PluginSettingDefinitionItem) (formDe
 		}
 		converted.Value = formDefinitionValue{Key: value.Key, Title: value.Title, Description: value.Description, Status: value.Status, Detail: value.Detail, Actions: actions}
 	default:
-		log.Printf("skip unsupported typed form definition %s (%T)", item.Type, item.Value)
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("skip unsupported typed form definition %s (%T)", item.Type, item.Value))
 		return formDefinition{}, false
 	}
 	return converted, true
@@ -435,7 +559,7 @@ func optionalIntegerValidatorsForEmptyAsZero(validators []formValidator) []formV
 }
 
 func cloneStringMap(values map[string]string) map[string]string {
-	if values == nil {
+	if len(values) == 0 {
 		return nil
 	}
 	copy := make(map[string]string, len(values))

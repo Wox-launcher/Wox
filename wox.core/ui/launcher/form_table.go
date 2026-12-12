@@ -165,6 +165,8 @@ var queryHotkeyVariables = []queryHotkeyVariable{
 	{"{wox:clipboard_text}", "i18n:ui_query_variable_clipboard_text", "i18n:ui_query_variable_clipboard_text_tooltip", "copy"},
 }
 
+var shellQueryVariable = queryHotkeyVariable{plugin.QueryVariableQuery, "i18n:plugin_shell_query_input", "i18n:plugin_shell_query_input_tooltip", "edit"}
+
 var aiCommandPromptVariables = []queryHotkeyVariable{
 	{"{wox:input_text}", "i18n:ui_query_variable_input_text", "i18n:ui_query_variable_input_text_tooltip", "edit"},
 }
@@ -743,6 +745,7 @@ func (c *formTableController) beginFormTableRowEdit(index int, rowEditorOnly, cl
 		}
 	}
 	state.rowForm = &fields
+	c.refreshAICommandFields(state, "")
 	state.appPicker = nil
 	state.queryVariable = nil
 	state.rowIndex = index
@@ -873,7 +876,7 @@ func formTableRowFromFields(definition formDefinition, fields *formFieldsState, 
 		}
 	}
 	for _, column := range definition.Value.Columns {
-		if column.HideInUpdate {
+		if column.HideInUpdate || column.Transient {
 			continue
 		}
 		value, editable := fields.values[column.Key]
@@ -1088,6 +1091,12 @@ func (c *formTableController) saveFormTableRowEdit() {
 		return
 	}
 	if fieldErrors := validateAISettingsTableRow(state.definition, state.rowForm); len(fieldErrors) > 0 {
+		state.fieldErrors = fieldErrors
+		expandFormTableGroupsForErrors(state)
+		c.invalidateFormTableWindow()
+		return
+	}
+	if fieldErrors := c.validateAICommandRow(state); len(fieldErrors) > 0 {
 		state.fieldErrors = fieldErrors
 		expandFormTableGroupsForErrors(state)
 		c.invalidateFormTableWindow()
@@ -1378,6 +1387,7 @@ func (c *formTableController) changeFormTableRowChoice(index, delta int) {
 			if key == "Name" {
 				applyAIProviderDefaultHostLocked(state, true, c.aiSettings().ProviderCatalog())
 			}
+			c.refreshAICommandFields(state, key)
 			if formTableRowDependsOnField(state.definition, key) {
 				applyFormTableRowVisibleFieldsLocked(state)
 			}
@@ -1827,6 +1837,8 @@ func formTableQueryVariableKindForField(state *formTableEditorState, index int) 
 // formTableQueryVariables returns the placeholders offered by one variable-capable field kind.
 func formTableQueryVariables(kind string) []queryHotkeyVariable {
 	switch kind {
+	case "shell":
+		return append([]queryHotkeyVariable{shellQueryVariable}, queryHotkeyVariables...)
 	case formTableQueryVariableKindAICommand:
 		return aiCommandPromptVariables
 	case formTableQueryVariableKindDictation:

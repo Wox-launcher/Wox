@@ -36,6 +36,12 @@ type GlanceProvider interface {
 	Glance(ctx context.Context, request GlanceRequest) GlanceResponse
 }
 
+// QueryResultRestorer is implemented by built-in Go plugins and external host adapters
+// that reconstruct a QueryResult from persisted restore data.
+type QueryResultRestorer interface {
+	RestoreQueryResult(ctx context.Context, request RestoreQueryResultRequest) (*QueryResult, error)
+}
+
 // PreparedSearchReleaser drops precomputed fuzzy-match text kept for the query hot path.
 // The next query rebuilds it.
 type PreparedSearchReleaser interface {
@@ -71,8 +77,9 @@ type ToolbarSnapshotRetirer interface {
 }
 
 type InitParams struct {
-	API             API
-	PluginDirectory string
+	BackgroundAllowed bool
+	API               API
+	PluginDirectory   string
 	// ConvertIcon prepares an icon in this instance's image cache.
 	ConvertIcon func(context.Context, common.WoxImage) common.WoxImage
 }

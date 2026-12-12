@@ -1,6 +1,9 @@
 package overlay
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -100,5 +103,48 @@ func TestParseThemeCSSColor(t *testing.T) {
 	fallback := woxui.Color{R: 9, G: 8, B: 7, A: 6}
 	if color := parseThemeCSSColor("not-a-color", fallback); color != fallback {
 		t.Fatalf("invalid color = %+v, want fallback %+v", color, fallback)
+	}
+}
+
+func TestCurrentThemeControlColorsKeepsHighContrastAccent(t *testing.T) {
+	themes := []struct {
+		file       string
+		wantAccent woxui.Color
+	}{
+		{file: "glass.json", wantAccent: woxui.Color{R: 0xF7, G: 0xF7, B: 0xF8, A: 255}},
+		{file: "jade.json", wantAccent: woxui.Color{R: 0x70, G: 0xD6, B: 0xA6, A: 255}},
+		{file: "dark.json", wantAccent: woxui.Color{R: 0x00, G: 0xA8, B: 0x8E, A: 255}},
+		{file: "light.json", wantAccent: woxui.Color{R: 0x3A, G: 0x6B, B: 0xA6, A: 255}},
+	}
+	defer SetThemeProvider(nil)
+	for _, tc := range themes {
+		t.Run(tc.file, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "..", "resource", "themes", tc.file))
+			if err != nil {
+				t.Fatalf("read theme %s: %v", tc.file, err)
+			}
+			var theme common.Theme
+			if err := json.Unmarshal(raw, &theme); err != nil {
+				t.Fatalf("unmarshal theme %s: %v", tc.file, err)
+			}
+			SetThemeProvider(func() common.Theme { return theme })
+			chrome := CurrentThemeChrome()
+			colors := CurrentThemeControlColors(chrome)
+
+			backdrop := woxui.Color{R: 0xF5, G: 0xF5, B: 0xF5, A: 255}
+			if !chrome.Light {
+				backdrop = woxui.Color{R: 0x12, G: 0x12, B: 0x14, A: 255}
+			}
+			surface := opaqueOver(chrome.Background, backdrop)
+			if got := contrastRatio(colors.Accent, surface); got < 3.0 {
+				t.Fatalf("accent %+v contrast against surface %+v = %.2f, want >= 3.0", colors.Accent, surface, got)
+			}
+			if got := contrastRatio(colors.AccentText, colors.Accent); got < 4.5 {
+				t.Fatalf("accentText %+v contrast against accent %+v = %.2f, want >= 4.5", colors.AccentText, colors.Accent, got)
+			}
+			if colors.Accent != tc.wantAccent {
+				t.Fatalf("accent = %+v, want %+v", colors.Accent, tc.wantAccent)
+			}
+		})
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 	utilhotkey "wox/util/hotkey"
 	"wox/util/keyboard"
 )
@@ -76,7 +76,7 @@ func newOnboardingMigrationState(installations []migrate.Installation) onboardin
 func detectOnboardingMigrations(ctx context.Context) []migrate.Installation {
 	found, err := migrate.Detect(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "detect launcher migrations: "+err.Error())
+		util.GetLogger().Warn(ctx, "detect launcher migrations failed: "+diagnostic.ErrorKind(err))
 	}
 	return found
 }
@@ -453,9 +453,9 @@ func (c *onboardingController) closeOnboardingMigrationLauncher(ctx context.Cont
 	if !ok {
 		return "close_launcher", "failed"
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("migration: closing %s so imported hotkeys can be registered", installation.Name()))
+	util.GetLogger().Info(ctx, "migration: closing previous launcher so imported hotkeys can be registered")
 	if err := closer.CloseRunning(ctx); err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("migration: close %s: %s", installation.Name(), err.Error()))
+		util.GetLogger().Warn(ctx, "migration: close previous launcher failed: "+diagnostic.ErrorKind(err))
 		return "close_launcher", "failed"
 	}
 	return "", "imported"
@@ -806,6 +806,8 @@ func (c *onboardingController) rememberOnboardingMigrationSetting(key, value str
 					data.AppWidth, _ = strconv.Atoi(value)
 				case "MaxResultCount":
 					data.MaxResultCount, _ = strconv.Atoi(value)
+				case "PluginIdleExitSeconds":
+					data.PluginIdleExitSeconds, _ = strconv.Atoi(value)
 				case "ShowPosition":
 					data.ShowPosition = value
 				case "LangCode":

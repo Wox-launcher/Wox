@@ -71,7 +71,7 @@ func waitForConverterMRUUseCount(t *testing.T, ctx context.Context, resultLabel 
 	var lastErr error
 	for {
 		var useCount int
-		lastErr = db.QueryRowContext(ctx, "SELECT use_count FROM mru_records WHERE plugin_id = ? AND title = ?", converterPluginID, resultLabel).Scan(&useCount)
+		lastErr = db.QueryRowContext(ctx, "SELECT use_count FROM homepage_records WHERE plugin_id = ? AND title = ?", converterPluginID, resultLabel).Scan(&useCount)
 		if lastErr == nil && useCount >= minimum {
 			return
 		}
@@ -90,7 +90,7 @@ func deleteConverterMRUSeed(t *testing.T, resultLabel string) {
 	defer cancel()
 	db := openSmokeDatabase(t)
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, "DELETE FROM mru_records WHERE plugin_id = ? AND title = ?", converterPluginID, resultLabel); err != nil {
+	if _, err := db.ExecContext(ctx, "DELETE FROM homepage_records WHERE plugin_id = ? AND title = ?", converterPluginID, resultLabel); err != nil {
 		t.Errorf("delete Converter MRU seed %q: %v", resultLabel, err)
 	}
 }

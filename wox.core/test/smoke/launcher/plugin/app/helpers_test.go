@@ -536,7 +536,7 @@ func deleteSmokeAppMRU(t *testing.T, title string) {
 	defer ticker.Stop()
 	for {
 		var count int
-		err = database.QueryRowContext(ctx, "SELECT COUNT(*) FROM mru_records WHERE plugin_id = ? AND title = ?", common.AppPluginID, title).Scan(&count)
+		err = database.QueryRowContext(ctx, "SELECT COUNT(*) FROM homepage_records WHERE plugin_id = ? AND title = ?", common.AppPluginID, title).Scan(&count)
 		if err == nil && count > 0 {
 			break
 		}
@@ -549,7 +549,7 @@ func deleteSmokeAppMRU(t *testing.T, title string) {
 		}
 		break
 	}
-	if _, err := database.Exec("DELETE FROM mru_records WHERE plugin_id = ? AND title = ?", common.AppPluginID, title); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if _, err := database.Exec("DELETE FROM homepage_records WHERE plugin_id = ? AND title = ?", common.AppPluginID, title); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("delete app smoke MRU %q: %v", title, err)
 	}
 }

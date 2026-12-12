@@ -1097,3 +1097,48 @@ func TestChatWaitingIndicatorUsesScaledScrollExtent(t *testing.T) {
 		t.Fatalf("waiting semantics = %+v", indicator)
 	}
 }
+
+// Long model names and a translated effort label must leave the context and send controls reachable.
+// Check hit regions after layout. Adding the requested margins alone misses
+// a stack child that never anchored to the trailing edge.
+func TestChatInputCapabilityLayout(t *testing.T) {
+	for _, scale := range []float32{0.9, 1, 1.1, 1.2} {
+		for _, width := range []float32{220, 300, 480, 720, 780} {
+			for _, dpi := range []float32{1, 1.5, 2} {
+				clicks := 0
+				props := ChatInputProps{Key: "test", Width: width, ModelWidth: 267, Model: "a-long-provider-name/model-version",
+					ReasoningLabel: "Provider default", ContextLabel: "Context usage", ContextPercent: 85,
+					ProjectVisible: true, ProjectLabel: "Project", Hint: "Message", SendLabel: "Send", OnAttach: func() {}, DensityScale: scale, Status: "Validation error",
+					OnContext: func() { clicks++ }}
+				root := ChatInput(props).(woxwidget.Container)
+				host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return root })
+				host.AttachServices(terminalPreviewHostServices{})
+				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: root.Height}, Scale: dpi,
+					PixelSize: woxui.PixelSize{Width: int(width * dpi), Height: int(root.Height * dpi)}})
+				buttons := make(map[string]woxui.Rect)
+				for _, node := range host.Snapshot().Tree.Nodes {
+					buttons[node.AutomationID] = node.Bounds
+				}
+				prev := woxui.Rect{}
+				for _, name := range []string{"attach", "project-selector", "models", "reasoning", "context", "send"} {
+					box := buttons["chat-"+name+"-test"]
+					if box.Width <= 0 || box.X+box.Width > width || box.Y+box.Height > root.Height || box.X < prev.X+prev.Width && box.Y < prev.Y+prev.Height && prev.Y < box.Y+box.Height {
+						t.Fatalf("density %.1f, width %.0f, dpi %.1f: %s collision or missing: %+v", scale, width, dpi, name, buttons)
+					}
+					prev = box
+				}
+				ring, send := buttons["chat-context-test"], buttons["chat-send-test"]
+				if gap := send.X - ring.X - ring.Width; gap != ChatScaledSize(scale, chatComposerButtonGap) || ring.Y != send.Y || send.X+send.Width != width-ChatScaledSize(scale, 8) {
+					t.Fatalf("context and send must be adjacent at the right edge: %+v", buttons)
+				}
+				for _, kind := range []woxui.PointerEventKind{woxui.PointerDown, woxui.PointerUp} {
+					host.Pointer(woxui.PointerEvent{Kind: kind, Position: woxui.Point{X: ring.X + ring.Width/2, Y: ring.Y + ring.Height/2}, Button: woxui.PointerButtonPrimary})
+				}
+				host.Dispose()
+				if clicks != 1 || chatStatusHeight(props) <= 0 {
+					t.Fatal("context button or validation message lost")
+				}
+			}
+		}
+	}
+}

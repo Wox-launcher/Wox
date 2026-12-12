@@ -1,14 +1,26 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useData, withBase } from "vitepress";
-import { sortStorePlugins } from "./pluginSort.mjs";
+import {
+  filterStorePlugins,
+  formatPluginRuntime,
+  getPluginRuntimeKeys,
+  hasWidgets,
+  isWasmPlugin,
+  matchesPluginQuery,
+  normalizePluginRuntime,
+  sortStorePlugins,
+} from "./pluginSort.mjs";
 import { englishPluginName, useStorePlugins, localizePlugin, pluginDetailPath, type LocalizedStorePluginManifest } from "./pluginStore";
-
+import WasmShieldIcon from "./WasmShieldIcon.vue";
 
 const searchQuery = ref("");
-const sortOrder = ref("downloads");
+const selectedRuntime = ref("all");
+const widgetsOnly = ref(false);
+const sortOrder = ref("recommended");
 const sortMenu = ref<HTMLDetailsElement | null>(null);
 const sortTrigger = ref<HTMLElement | null>(null);
+const brokenIconIds = ref<Record<string, boolean>>({});
 const { lang } = useData();
 
 const uiText = computed(() => {
@@ -21,13 +33,24 @@ const uiText = computed(() => {
       install: "安装",
       source: "官网",
       empty: "没有找到匹配的插件。",
+      resetFilters: "重置筛选",
       sort: "排序方式",
+      recommendedSort: "推荐排序",
+      recommendedSortHint: "WASM 优先",
       nameSort: "名称",
       updatedSort: "更新时间",
       starsSort: "Star 数量",
       stars: "GitHub star 数量",
       downloadsSort: "下载量",
       downloads: "下载量",
+      runtimeFilter: "按运行时筛选",
+      allRuntimes: "全部",
+      widgetsFilter: "小组件",
+      widgetsFilterAria: "仅显示支持小组件的插件",
+      widgetsTag: "小组件",
+      recommendedTag: "推荐",
+      sandboxedLabel: "沙箱隔离",
+      sandboxedTooltip: "运行在隔离的 WebAssembly 沙箱中，默认无文件系统、环境变量和网络权限。",
     };
   }
 
@@ -37,23 +60,35 @@ const uiText = computed(() => {
     install: "Install",
     source: "Website",
     empty: "No plugins match your search.",
+    resetFilters: "Reset filters",
     sort: "Sort by",
+    recommendedSort: "Recommended",
+    recommendedSortHint: "WASM first",
     nameSort: "Name",
     updatedSort: "Recently updated",
     starsSort: "Stars",
     stars: "GitHub stars",
     downloadsSort: "Downloads",
     downloads: "Downloads",
+    runtimeFilter: "Filter by runtime",
+    allRuntimes: "All",
+    widgetsFilter: "Widgets",
+    widgetsFilterAria: "Show only plugins with widgets",
+    widgetsTag: "Widgets",
+    recommendedTag: "Recommended",
+    sandboxedLabel: "Sandboxed",
+    sandboxedTooltip: "Runs in an isolated WebAssembly sandbox with zero default filesystem, environment, or network access.",
   };
 });
 
 const sortOptions = computed(() => [
-  { value: "name", label: uiText.value.nameSort },
-  { value: "stars", label: uiText.value.starsSort },
-  { value: "downloads", label: uiText.value.downloadsSort },
-  { value: "updated", label: uiText.value.updatedSort },
+  { value: "recommended", label: uiText.value.recommendedSort, hint: uiText.value.recommendedSortHint },
+  { value: "downloads", label: uiText.value.downloadsSort, hint: "" },
+  { value: "stars", label: uiText.value.starsSort, hint: "" },
+  { value: "updated", label: uiText.value.updatedSort, hint: "" },
+  { value: "name", label: uiText.value.nameSort, hint: "" },
 ]);
-const selectedSortLabel = computed(() => sortOptions.value.find((option) => option.value === sortOrder.value)?.label || uiText.value.downloadsSort);
+const selectedSortLabel = computed(() => sortOptions.value.find((option) => option.value === sortOrder.value)?.label || uiText.value.recommendedSort);
 
 function closeSortMenu(restoreFocus = false) {
   if (sortMenu.value) sortMenu.value.open = false;
@@ -72,19 +107,116 @@ function onSortFocusOut(event: FocusEvent) {
   if (event.relatedTarget instanceof Node && !sortMenu.value?.contains(event.relatedTarget)) closeSortMenu();
 }
 
-onMounted(() => document.addEventListener("pointerdown", dismissSortMenu));
-onUnmounted(() => document.removeEventListener("pointerdown", dismissSortMenu));
-
 const storePlugins = useStorePlugins();
 const plugins = computed(() => storePlugins.value.map((plugin) => localizePlugin(plugin, lang.value)));
 
+const availableRuntimeKeys = computed(() => getPluginRuntimeKeys(plugins.value));
+
+const queryMatchedPlugins = computed(() => {
+  return plugins.value.filter((plugin) => matchesPluginQuery(plugin, searchQuery.value, lang.value));
+});
+
+const runtimeCountBase = computed(() => {
+  return widgetsOnly.value ? queryMatchedPlugins.value.filter((plugin) => hasWidgets(plugin)) : queryMatchedPlugins.value;
+});
+
+const runtimeOptions = computed(() => {
+  const counts = new Map<string, number>();
+  for (const plugin of runtimeCountBase.value) {
+    const key = normalizePluginRuntime(plugin.Runtime);
+    if (key) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+
+  return [
+    {
+      value: "all",
+      label: uiText.value.allRuntimes,
+      count: runtimeCountBase.value.length,
+      isWasm: false,
+    },
+    ...availableRuntimeKeys.value.map((runtimeKey) => ({
+      value: runtimeKey,
+      label: formatPluginRuntime(runtimeKey, lang.value),
+      count: counts.get(runtimeKey) || 0,
+      isWasm: runtimeKey === "wasm",
+    })),
+  ];
+});
+
+const widgetCount = computed(() => {
+  return filterStorePlugins(queryMatchedPlugins.value, {
+    runtime: selectedRuntime.value,
+    widgetsOnly: true,
+    lang: lang.value,
+  }).length;
+});
+
 const filteredPlugins = computed(() => {
-  const query = searchQuery.value.trim().toLowerCase();
-  const matching = plugins.value.filter((plugin) => {
-    return !query || [plugin.LocalizedName, plugin.LocalizedDescription, plugin.Author, plugin.Runtime].filter(Boolean).some((value) => value!.toLowerCase().includes(query));
+  const matching = filterStorePlugins(plugins.value, {
+    query: searchQuery.value,
+    runtime: selectedRuntime.value,
+    widgetsOnly: widgetsOnly.value,
+    lang: lang.value,
   });
   return sortStorePlugins(matching, sortOrder.value, lang.value);
 });
+
+const hasActiveFilters = computed(() => selectedRuntime.value !== "all" || widgetsOnly.value || searchQuery.value.trim().length > 0);
+
+function syncFiltersToUrl() {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (selectedRuntime.value === "all") {
+    url.searchParams.delete("runtime");
+  } else {
+    url.searchParams.set("runtime", selectedRuntime.value);
+  }
+  if (widgetsOnly.value) {
+    url.searchParams.set("widgets", "1");
+  } else {
+    url.searchParams.delete("widgets");
+  }
+  window.history.replaceState(window.history.state, "", url.toString());
+}
+
+function selectRuntime(runtime: string) {
+  const normalized = normalizePluginRuntime(runtime) || "all";
+  selectedRuntime.value = normalized;
+  syncFiltersToUrl();
+}
+
+function toggleWidgetsFilter() {
+  widgetsOnly.value = !widgetsOnly.value;
+  syncFiltersToUrl();
+}
+
+function resetFilters() {
+  searchQuery.value = "";
+  selectedRuntime.value = "all";
+  widgetsOnly.value = false;
+  syncFiltersToUrl();
+}
+
+function syncFiltersFromUrl() {
+  if (typeof window === "undefined") return;
+  const params = new URLSearchParams(window.location.search);
+  const requested = normalizePluginRuntime(params.get("runtime"));
+  if (requested && availableRuntimeKeys.value.includes(requested)) {
+    selectedRuntime.value = requested;
+  }
+  const requestedWidgets = (params.get("widgets") || "").trim().toLowerCase();
+  widgetsOnly.value = requestedWidgets === "1" || requestedWidgets === "true";
+}
+
+onMounted(() => {
+  syncFiltersFromUrl();
+  document.addEventListener("pointerdown", dismissSortMenu);
+});
+onUnmounted(() => document.removeEventListener("pointerdown", dismissSortMenu));
+
+function markIconBroken(pluginId: string) {
+  brokenIconIds.value = { ...brokenIconIds.value, [pluginId]: true };
+}
 
 function pluginDetailHref(pluginId: string) {
   return withBase(pluginDetailPath(pluginId, lang.value));
@@ -111,24 +243,106 @@ function installHref(plugin: LocalizedStorePluginManifest) {
           <span class="sort-heading" aria-hidden="true">{{ uiText.sort }}</span>
           <label v-for="option in sortOptions" :key="option.value" class="sort-option" :class="{ selected: sortOrder === option.value }">
             <input v-model="sortOrder" type="radio" name="plugin-sort" :value="option.value" :aria-label="option.label" @click="onSortOptionClick" @keyup.space="closeSortMenu(true)" @keydown.enter.prevent="closeSortMenu(true)" />
-            <span>{{ option.label }}</span>
+            <span class="sort-option-label">
+              <span>{{ option.label }}</span>
+              <span v-if="option.hint" class="sort-option-hint">{{ option.hint }}</span>
+            </span>
             <svg v-if="sortOrder === option.value" class="sort-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8 3 3 6-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
           </label>
         </fieldset>
       </details>
     </div>
 
+    <div class="runtime-filter-bar" role="group" :aria-label="uiText.runtimeFilter">
+      <button
+        v-for="option in runtimeOptions"
+        :key="option.value"
+        type="button"
+        class="runtime-pill"
+        :class="{ active: selectedRuntime === option.value, 'runtime-pill-wasm': option.isWasm }"
+        :aria-pressed="selectedRuntime === option.value"
+        @click="selectRuntime(option.value)"
+      >
+        <WasmShieldIcon v-if="option.isWasm" :size="15" />
+        <span>{{ option.label }}</span>
+        <span v-if="option.isWasm" class="runtime-pill-badge">{{ uiText.recommendedTag }}</span>
+        <span class="runtime-pill-count">{{ option.count }}</span>
+      </button>
+
+      <span class="filter-divider" aria-hidden="true"></span>
+
+      <button
+        type="button"
+        class="runtime-pill widget-filter-pill"
+        :class="{ active: widgetsOnly }"
+        :aria-pressed="widgetsOnly"
+        :aria-label="uiText.widgetsFilterAria"
+        @click="toggleWidgetsFilter"
+      >
+        <svg class="widget-pill-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
+          <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+          <rect x="13" y="11" width="8" height="10" rx="2" fill="currentColor" />
+          <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+        </svg>
+        <span>{{ uiText.widgetsFilter }}</span>
+        <span class="runtime-pill-count">{{ widgetCount }}</span>
+      </button>
+    </div>
+
     <div v-if="filteredPlugins.length" class="grid">
-      <article v-for="plugin in filteredPlugins" :key="plugin.Id" class="card" tabindex="0" @keydown.enter="() => (window.location.href = pluginDetailHref(plugin.Id))">
+      <article
+        v-for="plugin in filteredPlugins"
+        :key="plugin.Id"
+        class="card"
+        :class="{ 'card-wasm': isWasmPlugin(plugin) }"
+        tabindex="0"
+        @keydown.enter="() => (window.location.href = pluginDetailHref(plugin.Id))"
+      >
         <a :href="pluginDetailHref(plugin.Id)" class="card-link" :aria-label="plugin.LocalizedName"></a>
 
         <div class="card-header">
-          <img v-if="plugin.IconUrl" :src="plugin.IconUrl" class="icon" alt="plugin icon" />
+          <img
+            v-if="plugin.IconUrl && !brokenIconIds[plugin.Id]"
+            :src="plugin.IconUrl"
+            class="icon"
+            alt="plugin icon"
+            @error="markIconBroken(plugin.Id)"
+          />
           <div v-else class="icon-placeholder">{{ plugin.IconEmoji || "🧩" }}</div>
 
           <div class="title-area">
-            <h3 class="name">{{ plugin.LocalizedName }}</h3>
-            <span class="author">{{ uiText.by }} {{ plugin.Author }}</span>
+            <div class="name-row">
+              <h3 class="name">{{ plugin.LocalizedName }}</h3>
+              <span
+                v-if="isWasmPlugin(plugin)"
+                class="shield-badge"
+                tabindex="0"
+                :aria-label="`${uiText.sandboxedLabel}: ${uiText.sandboxedTooltip}`"
+                @click.stop
+              >
+                <WasmShieldIcon :size="18" />
+                <span class="shield-tooltip" role="tooltip">
+                  <strong>{{ uiText.sandboxedLabel }}</strong>
+                  <span>{{ uiText.sandboxedTooltip }}</span>
+                </span>
+              </span>
+            </div>
+            <div class="author-row">
+              <span class="author">{{ uiText.by }} {{ plugin.Author }}</span>
+              <span v-if="plugin.Runtime" class="runtime-tag" :class="{ 'runtime-tag-wasm': isWasmPlugin(plugin) }">
+                {{ formatPluginRuntime(plugin.Runtime, lang) }}
+              </span>
+              <span v-if="hasWidgets(plugin)" class="widget-tag">
+                <svg class="widget-tag-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
+                  <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+                  <rect x="13" y="11" width="8" height="10" rx="2" fill="currentColor" />
+                  <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+                </svg>
+                <span>{{ uiText.widgetsTag }}</span>
+              </span>
+            </div>
           </div>
         </div>
 
@@ -151,7 +365,12 @@ function installHref(plugin: LocalizedStorePluginManifest) {
       </article>
     </div>
 
-    <div v-else class="empty-state">{{ uiText.empty }}</div>
+    <div v-else class="empty-state">
+      <p>{{ uiText.empty }}</p>
+      <button v-if="hasActiveFilters" type="button" class="reset-btn" @click="resetFilters">
+        {{ uiText.resetFilters }}
+      </button>
+    </div>
   </div>
 </template>
 
@@ -160,10 +379,151 @@ function installHref(plugin: LocalizedStorePluginManifest) {
   margin-top: 20px;
 }
 
+.runtime-pill:focus-visible,
+.reset-btn:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
 .search-bar {
   display: flex;
   gap: 12px;
-  margin-bottom: 24px;
+  margin-bottom: 14px;
+}
+
+.runtime-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.runtime-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 999px;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.18s,
+    background-color 0.18s,
+    color 0.18s,
+    transform 0.18s;
+}
+
+.runtime-pill:hover {
+  border-color: color-mix(in srgb, var(--vp-c-brand-1) 45%, var(--vp-c-divider));
+  color: var(--vp-c-text-1);
+}
+
+.runtime-pill.active {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-1);
+  color: var(--vp-c-bg);
+}
+
+.runtime-pill-wasm {
+  border-color: color-mix(in srgb, #22c55e 38%, var(--vp-c-divider));
+  background: color-mix(in srgb, #22c55e 9%, var(--vp-c-bg-soft));
+  color: var(--vp-c-text-1);
+}
+
+.runtime-pill-wasm:hover {
+  border-color: color-mix(in srgb, #22c55e 65%, var(--vp-c-divider));
+  background: color-mix(in srgb, #22c55e 15%, var(--vp-c-bg-soft));
+}
+
+.runtime-pill-wasm.active {
+  border-color: #16a34a;
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.runtime-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--wox-wasm-accent-bg);
+  color: var(--wox-wasm-accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.runtime-pill-wasm.active .runtime-pill-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.runtime-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--vp-c-text-1) 8%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.runtime-pill.active .runtime-pill-count {
+  background: color-mix(in srgb, var(--vp-c-bg) 20%, transparent);
+}
+
+.runtime-pill-wasm.active .runtime-pill-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.filter-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--vp-c-divider);
+}
+
+.widget-filter-pill {
+  border-color: color-mix(in srgb, #4f7cff 38%, var(--vp-c-divider));
+  background: color-mix(in srgb, #4f7cff 8%, var(--vp-c-bg-soft));
+  color: var(--vp-c-text-1);
+}
+
+.widget-filter-pill:hover {
+  border-color: color-mix(in srgb, #4f7cff 65%, var(--vp-c-divider));
+  background: color-mix(in srgb, #4f7cff 14%, var(--vp-c-bg-soft));
+}
+
+.widget-filter-pill.active {
+  border-color: #4f7cff;
+  background: #4f7cff;
+  color: #ffffff;
+}
+
+.widget-filter-pill.active .runtime-pill-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.widget-pill-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: #4f7cff;
+}
+
+.widget-filter-pill.active .widget-pill-icon {
+  color: #ffffff;
 }
 
 .sort-menu {
@@ -234,7 +594,7 @@ function installHref(plugin: LocalizedStorePluginManifest) {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  width: max(100%, 210px);
+  width: max(100%, 260px);
   margin: 0;
   padding: 8px;
   border: 1px solid var(--vp-c-divider);
@@ -266,6 +626,27 @@ function installHref(plugin: LocalizedStorePluginManifest) {
   cursor: pointer;
   font-size: 14px;
   font-weight: 500;
+}
+
+.sort-option-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sort-option-hint {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--wox-wasm-accent-bg);
+  color: var(--wox-wasm-accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sort-option:hover {
@@ -374,10 +755,27 @@ function installHref(plugin: LocalizedStorePluginManifest) {
     box-shadow 0.2s;
 }
 
+.card-wasm {
+  border-color: color-mix(in srgb, #22c55e 26%, var(--vp-c-divider));
+  background:
+    radial-gradient(circle at top right, rgba(34, 197, 94, 0.14), transparent 38%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent 32%),
+    var(--vp-c-bg-soft);
+}
+
+.card:hover,
+.card:focus-within {
+  z-index: 12;
+}
+
 .card:hover {
   transform: translateY(-3px);
   border-color: color-mix(in srgb, var(--vp-c-brand-1) 45%, var(--vp-c-divider));
   box-shadow: 0 18px 34px rgba(15, 23, 42, 0.1);
+}
+
+.card-wasm:hover {
+  border-color: color-mix(in srgb, #22c55e 52%, var(--vp-c-divider));
 }
 
 .card-link {
@@ -431,19 +829,137 @@ function installHref(plugin: LocalizedStorePluginManifest) {
   min-width: 0;
 }
 
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
 .name {
   margin: 0;
   color: var(--vp-c-text-1);
   font-size: 19px;
   font-weight: 700;
   line-height: 1.2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shield-badge {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 999px;
+  cursor: help;
+}
+
+.shield-badge:focus-visible {
+  outline: 2px solid #22c55e;
+  outline-offset: 2px;
+}
+
+.shield-tooltip {
+  position: absolute;
+  right: -8px;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 248px;
+  padding: 10px 12px;
+  border: 1px solid var(--wox-wasm-accent-border);
+  border-radius: 12px;
+  background: var(--vp-c-bg-elv, var(--vp-c-bg));
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease,
+    visibility 0.14s ease;
+}
+
+.shield-tooltip strong {
+  color: var(--wox-wasm-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.shield-badge:hover .shield-tooltip,
+.shield-badge:focus .shield-tooltip,
+.shield-badge:focus-visible .shield-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.author-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 .author {
-  display: inline-block;
-  margin-top: 6px;
   color: var(--vp-c-text-2);
   font-size: 13px;
+  line-height: 1.3;
+}
+
+.runtime-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--vp-c-text-1) 7%, transparent);
+  color: var(--vp-c-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.runtime-tag-wasm {
+  background: var(--wox-wasm-accent-bg);
+  color: var(--wox-wasm-accent);
+}
+
+.widget-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #4f7cff 14%, transparent);
+  color: #4f7cff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dark .widget-tag {
+  color: #8aa8ff;
+}
+
+.widget-tag-icon {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
 }
 
 .description {
@@ -550,5 +1066,26 @@ function installHref(plugin: LocalizedStorePluginManifest) {
   border-radius: 20px;
   color: var(--vp-c-text-2);
   text-align: center;
+}
+
+.empty-state p {
+  margin: 0;
+}
+
+.reset-btn {
+  margin-top: 14px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 999px;
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.reset-btn:hover {
+  border-color: var(--vp-c-brand-1);
 }
 </style>

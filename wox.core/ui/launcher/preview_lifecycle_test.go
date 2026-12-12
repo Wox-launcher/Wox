@@ -42,7 +42,7 @@ func TestSelectedPreviewForLifecycleRejectsPreviewlessResult(t *testing.T) {
 // TestWebViewPreviewSharesResultGracePeriod keeps the visible browser until results replace it or expire.
 func TestWebViewPreviewSharesResultGracePeriod(t *testing.T) {
 	const html = `{"html":"<p>previous result</p>"}`
-	for _, kind := range []string{"webview", "remote", "file"} {
+	for _, kind := range []string{"webview", "remote"} {
 		t.Run(kind, func(t *testing.T) {
 			preview := queryPreview{PreviewType: kind, PreviewData: html}
 			app := bindTestApp(&App{
@@ -57,9 +57,6 @@ func TestWebViewPreviewSharesResultGracePeriod(t *testing.T) {
 			if kind == "remote" {
 				preview.PreviewData = "/preview?id=old"
 				app.remotePreview.remotePreviews = map[string]queryPreview{preview.PreviewData: {PreviewType: "webview", PreviewData: html}}
-			} else if kind == "file" {
-				preview.PreviewData = "preview.html"
-				app.filePreview.filePreviews = map[string]filePreviewContent{preview.PreviewData: {Kind: "webview", WebViewData: html}}
 			}
 			app.resultList.results = []queryResult{{Preview: preview}}
 			app.querySession.beginQueryTransitionLocked(true)

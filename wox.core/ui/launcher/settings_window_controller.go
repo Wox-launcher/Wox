@@ -10,7 +10,7 @@ import (
 )
 
 // settingsWindowController owns the Settings window and the session state shared by
-// every Settings page: the active route, saving and restart status, hover overlays and
+// every Settings page: the active route, saving status, hover overlays and
 // the search highlight. Page content lives in the settings domain controllers.
 type settingsWindowController struct {
 	windows                           *woxui.WindowManager
@@ -24,6 +24,7 @@ type settingsWindowController struct {
 	finishSettingsPointer             func(woxui.PointerEvent)
 	hotkeyRecordingUsesSettingsWindow func() bool
 	onSettingsWindowKey               func(woxui.KeyEvent) bool
+	onSettingsWindowBlur              func()
 	dispatchWindowKey                 func(woxui.KeyEvent, *woxwidget.Host, string, func(), func(woxui.KeyEvent) bool) bool
 	requestSettingsClose              func()
 	onSettingsWindowTextInput         func(woxui.TextInputEvent)
@@ -37,8 +38,6 @@ type settingsWindowController struct {
 	tab             string
 	row             int
 	saving          bool
-	restarting      bool
-	restartError    string
 	// pendingBuiltInText is a text value whose field already lost focus. It is held
 	// until the pointer click that caused the blur either saves another setting or releases.
 	pendingBuiltInText *pendingBuiltInText
@@ -73,11 +72,33 @@ func (a *App) bindSettingsWindow() {
 	c.finishSettingsPointer = func(event woxui.PointerEvent) { a.generalSettings.finishSettingsPointer(event) }
 	c.hotkeyRecordingUsesSettingsWindow = a.hotkeyRecordingUsesSettingsWindow
 	c.onSettingsWindowKey = a.onSettingsWindowKey
+	c.onSettingsWindowBlur = func() { a.generalSettings.showDeveloperToken(false) }
 	c.dispatchWindowKey = a.dispatchWindowKey
 	c.requestSettingsClose = a.requestSettingsClose
 	c.onSettingsWindowTextInput = a.onSettingsWindowTextInput
 	c.onSettingsWindowClosed = a.onSettingsWindowClosed
 	c.tooltips = &a.tooltips
+}
+
+// onKey gives dialogs and page editors ownership of Escape before closing Settings.
+func (c *settingsWindowController) onKey(event woxui.KeyEvent) bool {
+	// Recording captures combos before focused buttons can consume Space or Enter.
+	if c.hotkeyRecordingUsesSettingsWindow() && c.onSettingsWindowKey(event) {
+		return true
+	}
+	escape := event.Down && !event.Composing && event.Key == woxui.KeyEscape && event.Modifiers == 0
+	// Holding Escape must not dismiss successive dialogs or close their settings window.
+	if escape && event.Repeat {
+		return true
+	}
+	if c.dispatchWindowKey(event, c.host, "", c.requestSettingsClose, c.onSettingsWindowKey) {
+		return true
+	}
+	if escape {
+		c.requestSettingsClose()
+		return true
+	}
+	return false
 }
 
 func (c *settingsWindowController) setSettingChoiceTooltip(inside bool, text string, anchor woxui.Rect) {

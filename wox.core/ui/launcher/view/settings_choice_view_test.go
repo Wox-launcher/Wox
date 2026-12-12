@@ -8,6 +8,52 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+type settingsChoiceTallFontServices struct{ actionSearchHostServices }
+
+func (services settingsChoiceTallFontServices) MeasureText(text string, style woxui.TextStyle) (woxui.TextMetrics, error) {
+	metrics, err := services.actionSearchHostServices.MeasureText(text, style)
+	metrics.Size.Height = style.Size * 1.6
+	return metrics, err
+}
+
+// TestSettingsChoiceLabelFitsMeasuredFont preserves descenders and taller fallback fonts at every interface size and display DPI.
+func TestSettingsChoiceLabelFitsMeasuredFont(t *testing.T) {
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		for _, dpi := range []float32{1, 1.25, 1.5, 2.5} {
+			for _, label := range []string{"Large", "大きいg"} {
+				props := SettingsChoiceProps{
+					ID: "density", Width: 640, Height: 480, Theme: woxcomponent.ControlTheme{DensityScale: density},
+					Choices: []SettingsChoice{{Value: "large", Label: label}},
+				}
+				menu := settingsChoiceBuiltMenu(t, props)
+				content := menu.Children[0].Child.(woxwidget.Container).Child.(woxwidget.Flex)
+				scroll := content.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
+				row := scroll.Content.(woxwidget.Flex).Children[0].(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Stack)
+				rowContent := row.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex)
+				aligned := rowContent.Children[0].(woxwidget.Expanded).Child.(woxwidget.Align)
+				text := aligned.Child.(woxwidget.TextBlock)
+				aligned.Child = woxwidget.Keyed{Key: "label", Child: text}
+				host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return aligned })
+				services := settingsChoiceTallFontServices{}
+				host.AttachServices(services)
+				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{
+					Size:      woxui.Size{Width: 200, Height: settingsChoiceRowHeight},
+					PixelSize: woxui.PixelSize{Width: int(200 * dpi), Height: int(settingsChoiceRowHeight * dpi)}, Scale: dpi,
+				})
+				bounds, found := host.BoundsForKey("label")
+				metrics, _ := services.MeasureText(label, text.Style)
+				if !found || bounds.Height < metrics.Size.Height || bounds.Y < 0 || bounds.Y+bounds.Height > settingsChoiceRowHeight {
+					t.Errorf("density %g DPI %g label %q: bounds %+v clip measured height %g", density, dpi, label, bounds, metrics.Size.Height)
+				}
+				if bounds.Y+bounds.Height/2 != settingsChoiceRowHeight/2 {
+					t.Errorf("density %g DPI %g: label %+v is not centered in its row", density, dpi, bounds)
+				}
+				host.Dispose()
+			}
+		}
+	}
+}
+
 // TestSettingsChoiceInputKeys checks IME and key releases through the focused search field.
 func TestSettingsChoiceInputKeys(t *testing.T) {
 	chosen, cancelled := -1, false
@@ -41,6 +87,89 @@ func TestSettingsChoiceInputKeys(t *testing.T) {
 	}
 	if !host.Key(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true}) || !cancelled {
 		t.Fatal("Escape did not close the dropdown")
+	}
+}
+
+func TestSettingsChoiceAccessoryHasIndependentMouseAndKeyboardActions(t *testing.T) {
+	choices, refreshes := 0, 0
+	open := true
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		trigger := woxwidget.Semantics{Key: "trigger", AutomationID: "trigger", Role: woxui.AccessibilityRoleButton, Label: "Language",
+			Child: woxwidget.Focusable{Key: "trigger", Autofocus: true, Child: woxwidget.Container{Width: 100, Height: 32}}}
+		if !open {
+			return trigger
+		}
+		return woxwidget.Stack{Children: []woxwidget.StackChild{
+			{Child: trigger},
+			{Child: SettingsChoiceView(SettingsChoiceProps{
+				ID: "languages", Width: 280, Height: 240, CurrentValue: "pt_BR",
+				Theme: woxcomponent.ControlTheme{DensityScale: 1.2},
+				Choices: []SettingsChoice{
+					{Value: "pt_BR", Label: "Português", ActionLabel: "Redownload", OnAction: func() { refreshes++ }},
+				},
+				OnChoose: func(int) { choices++ }, OnCancel: func() { open = false },
+			})},
+		}}
+	})
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 280, Height: 240}, PixelSize: woxui.PixelSize{Width: 420, Height: 360}, Scale: 1.5}
+	draw := func() { host.Frame(&woxui.DisplayList{}, frame) }
+	draw()
+	if !host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || choices != 1 || refreshes != 0 {
+		t.Fatalf("Enter on the menu activated %d choices and %d refreshes", choices, refreshes)
+	}
+	host.Key(woxui.KeyEvent{Key: woxui.KeyTab, Down: true})
+	host.Key(woxui.KeyEvent{Key: woxui.KeySpace, Down: true})
+	if choices != 1 || refreshes != 1 {
+		t.Fatalf("Tab and Space activated %d choices and %d refreshes", choices, refreshes)
+	}
+	host.Key(woxui.KeyEvent{Key: woxui.KeyArrowDown, Down: true})
+	host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true})
+	if choices != 2 || refreshes != 1 {
+		t.Fatalf("arrow navigation did not return focus to row selection")
+	}
+	draw()
+	actionID := "languages-option-0-action"
+	bounds, ok := host.BoundsForKey(woxwidget.Key(actionID))
+	if !ok || bounds.Width <= 0 {
+		t.Fatalf("refresh button has no usable hit bounds: %+v", bounds)
+	}
+	for _, kind := range []woxui.PointerEventKind{woxui.PointerDown, woxui.PointerUp} {
+		host.Pointer(woxui.PointerEvent{Kind: kind, Button: woxui.PointerButtonPrimary, Position: woxui.Point{
+			X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2,
+		}})
+	}
+	if choices != 2 || refreshes != 2 {
+		t.Fatalf("mouse activated %d choices and %d refreshes", choices, refreshes)
+	}
+	if !host.Key(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true}) || open {
+		t.Fatal("Escape did not dismiss the menu from the refresh action")
+	}
+	draw()
+	if host.FocusedKey() != "trigger" {
+		t.Fatalf("focus after dismiss = %q, want the original trigger", host.FocusedKey())
+	}
+}
+
+func TestSettingsChoiceLongErrorUsesTooltipAtNarrowWidth(t *testing.T) {
+	props := SettingsChoiceProps{ID: "languages", Theme: woxcomponent.ControlTheme{DensityScale: 1.2}}
+	row := visibleSettingsChoice{choice: SettingsChoice{
+		Label: "Português", Error: "The server returned an invalid language pack for this request",
+		ErrorSummary: "Download failed",
+	}}
+	wide := settingsChoiceAccessories(woxwidget.StateContext{}, props, &settingsChoiceState{}, []visibleSettingsChoice{row}, 0, 700, woxui.Color{})
+	if len(wide) != 1 {
+		t.Fatalf("wide row must show the full error, got %d widgets", len(wide))
+	}
+	message := wide[0].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.TextBlock)
+	if message.Value != row.choice.Error || message.Color != props.Theme.Error {
+		t.Fatalf("full error = %+v", message)
+	}
+	narrow := settingsChoiceAccessories(woxwidget.StateContext{}, props, &settingsChoiceState{}, []visibleSettingsChoice{row}, 0, 145, woxui.Color{})
+	icon, ok := narrow[len(narrow)-1].(woxwidget.Gesture)
+	if !ok || icon.OnHoverAt == nil {
+		t.Fatal("narrow row lost the error tooltip")
 	}
 }
 

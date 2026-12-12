@@ -13,6 +13,7 @@ import (
 	"wox/database"
 	"wox/network"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/google/uuid"
 )
@@ -46,22 +47,24 @@ type CloudSyncDependencies struct {
 	ExclusionProvider CloudSyncPluginExclusionProvider
 	SettingReloader   CloudSyncSettingReloader
 	HistoryStore      CloudSyncHistoryStore
+	ConflictPreserver ConflictPreserver
 	AutoSyncAllowed   func(ctx context.Context) bool
 }
 
 type CloudSyncManager struct {
-	config           CloudSyncConfig
-	client           CloudSyncClient
-	crypto           CloudSyncCrypto
-	deviceProvider   CloudSyncDeviceProvider
-	applier          CloudSyncApplier
-	oplogStore       CloudSyncOplogStore
-	snapshotter      CloudSyncLocalSnapshotter
-	progressNotifier CloudSyncProgressNotifier
-	exclusions       CloudSyncPluginExclusionProvider
-	settingReloader  CloudSyncSettingReloader
-	historyStore     CloudSyncHistoryStore
-	autoSyncAllowed  func(ctx context.Context) bool
+	config            CloudSyncConfig
+	client            CloudSyncClient
+	crypto            CloudSyncCrypto
+	deviceProvider    CloudSyncDeviceProvider
+	applier           CloudSyncApplier
+	oplogStore        CloudSyncOplogStore
+	snapshotter       CloudSyncLocalSnapshotter
+	progressNotifier  CloudSyncProgressNotifier
+	exclusions        CloudSyncPluginExclusionProvider
+	settingReloader   CloudSyncSettingReloader
+	historyStore      CloudSyncHistoryStore
+	conflictPreserver ConflictPreserver
+	autoSyncAllowed   func(ctx context.Context) bool
 
 	mu         sync.Mutex
 	pushMu     sync.Mutex
@@ -72,24 +75,26 @@ type CloudSyncManager struct {
 	rand       *rand.Rand
 	cancel     context.CancelFunc
 	started    bool
+	loopWG     sync.WaitGroup
 }
 
 func NewCloudSyncManager(config CloudSyncConfig, deps CloudSyncDependencies) *CloudSyncManager {
 	normalized := normalizeCloudSyncConfig(config)
 	return &CloudSyncManager{
-		config:           normalized,
-		client:           deps.Client,
-		crypto:           deps.Crypto,
-		deviceProvider:   deps.DeviceProvider,
-		applier:          deps.Applier,
-		oplogStore:       deps.OplogStore,
-		snapshotter:      deps.Snapshotter,
-		progressNotifier: deps.ProgressNotifier,
-		exclusions:       deps.ExclusionProvider,
-		rand:             rand.New(rand.NewSource(time.Now().UnixNano())),
-		settingReloader:  deps.SettingReloader,
-		historyStore:     deps.HistoryStore,
-		autoSyncAllowed:  deps.AutoSyncAllowed,
+		config:            normalized,
+		client:            deps.Client,
+		crypto:            deps.Crypto,
+		deviceProvider:    deps.DeviceProvider,
+		applier:           deps.Applier,
+		oplogStore:        deps.OplogStore,
+		snapshotter:       deps.Snapshotter,
+		progressNotifier:  deps.ProgressNotifier,
+		exclusions:        deps.ExclusionProvider,
+		rand:              rand.New(rand.NewSource(time.Now().UnixNano())),
+		settingReloader:   deps.SettingReloader,
+		historyStore:      deps.HistoryStore,
+		conflictPreserver: deps.ConflictPreserver,
+		autoSyncAllowed:   deps.AutoSyncAllowed,
 	}
 }
 
@@ -103,9 +108,11 @@ func (m *CloudSyncManager) Start(ctx context.Context) {
 	// Manager startup can do network I/O and must outlive short-lived UI and request contexts.
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	m.cancel = cancel
+	m.loopWG.Add(1)
 	m.mu.Unlock()
 
 	util.Go(runCtx, "cloud sync loop", func() {
+		defer m.loopWG.Done()
 		if err := m.updateCurrentDevice(runCtx); err != nil {
 			m.recordFailure(runCtx, err)
 			if isCloudSyncDeviceRevokedError(err) {
@@ -356,7 +363,7 @@ func (m *CloudSyncManager) pushPendingLocked(ctx context.Context, reason string)
 		eligible, dropped := m.filterOplogsByDisabledPlugins(ctx, pending)
 		if len(dropped) > 0 {
 			if err := m.oplogStore.MarkSynced(ctx, dropped); err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to drop disabled plugin oplogs: %v", err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to drop disabled plugin oplogs: %s", diagnostic.ErrorKind(err)))
 			}
 			processed += len(dropped)
 		}
@@ -608,6 +615,7 @@ func (m *CloudSyncManager) RestoreSnapshot(ctx context.Context) error {
 	cursor := ""
 	defer m.clearProgress(CloudSyncProgressOperationRestore)
 	restored := 0
+	var deferredHotkeys []CloudSyncRecord
 	m.setProgress(CloudSyncProgress{Operation: CloudSyncProgressOperationRestore, Current: restored})
 	for {
 		if ctx.Err() != nil {
@@ -624,14 +632,22 @@ func (m *CloudSyncManager) RestoreSnapshot(ctx context.Context) error {
 		}
 		if len(resp.Records) > 0 {
 			progressBase := restored
-			result := m.applyRecordsWithDetails(ctx, resp.Records, &cloudSyncApplyProgress{
+			records := make([]CloudSyncRecord, 0, len(resp.Records))
+			for _, record := range resp.Records {
+				if isHotkeySyncRecord(record) {
+					deferredHotkeys = append(deferredHotkeys, record)
+				} else {
+					records = append(records, record)
+				}
+			}
+			result := m.applyRecordsWithDetails(ctx, records, &cloudSyncApplyProgress{
 				Operation: CloudSyncProgressOperationRestore,
 				Base:      progressBase,
 				Total:     0,
 			}, true)
 			for _, detail := range result.Details {
 				if detail.Status == CloudSyncHistoryStatusFailed {
-					util.GetLogger().Warn(ctx, fmt.Sprintf("cloud sync restore failed for %s/%s: %s", detail.EntityType, detail.Key, detail.Error))
+					util.GetLogger().Warn(ctx, fmt.Sprintf("cloud sync restore failed: entity=%s", diagnosticEntityType(detail.EntityType)))
 				}
 			}
 			if result.restoreErr != nil {
@@ -645,9 +661,14 @@ func (m *CloudSyncManager) RestoreSnapshot(ctx context.Context) error {
 			break
 		}
 	}
-
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// Snapshot pages may carry shortcuts before the account switch.
+	if len(deferredHotkeys) > 0 {
+		if result := m.applyRecordsWithDetails(ctx, deferredHotkeys, nil, true); result.restoreErr != nil {
+			return fmt.Errorf("failed to apply remote shortcuts: %w", result.restoreErr)
+		}
 	}
 	_, err = UpdateCloudSyncState(ctx, func(s *database.CloudSyncState) {
 		s.LastPullTs = util.GetSystemTimestamp()
@@ -714,8 +735,13 @@ func (r *cloudSyncApplyRecordsResult) addFailed(record CloudSyncRecord, err erro
 
 // applyUnderSyncMutation compares, applies, and retires conflicting oplogs while holding
 // the sync lock. A local write either happens before the comparison or after cleanup.
-func (m *CloudSyncManager) applyUnderSyncMutation(apply func() error, record CloudSyncRecord, restore bool) (skipped bool, localTs int64, applyErr error, noteErr error) {
+func (m *CloudSyncManager) applyUnderSyncMutation(ctx context.Context, apply func() error, record CloudSyncRecord, raw string, restore bool) (skipped bool, localTs int64, applyErr error, noteErr error) {
+	var notify func()
 	_ = WithLocalSyncMutation(func() error {
+		if !m.shouldApplyHotkeyRecord(record) {
+			applyErr = errSkippedHotkeyPolicy
+			return nil
+		}
 		if !restore {
 			var older bool
 			older, localTs = remoteChangeIsOlder(record)
@@ -729,13 +755,24 @@ func (m *CloudSyncManager) applyUnderSyncMutation(apply func() error, record Clo
 			noteErr = err
 			return nil
 		}
+		if m.conflictPreserver != nil {
+			if conflict, found := findConflict(record, raw, preexisting); found {
+				notify, noteErr = m.conflictPreserver.PreserveConflict(ctx, conflict)
+				if noteErr != nil {
+					return nil
+				}
+			}
+		}
 		applyErr = apply()
-		if applyErr != nil {
+		if applyErr != nil && !errors.Is(applyErr, ErrSyncedHotkeyUnavailable) {
 			return nil
 		}
 		noteErr = noteRemoteChangeForApply(record, restore, preexisting)
 		return nil
 	})
+	if notify != nil {
+		notify()
+	}
 	return skipped, localTs, applyErr, noteErr
 }
 
@@ -789,13 +826,13 @@ func (m *CloudSyncManager) deliverDeferredPluginSettingNotification(ctx context.
 // finishRemoteApply runs one record through compare, apply, and oplog cleanup.
 // applied is false when the remote change lost last-write-wins or the value itself failed.
 // lockAroundApply is false for install records so the download does not hold the sync lock.
-func (m *CloudSyncManager) finishRemoteApply(ctx context.Context, result *cloudSyncApplyRecordsResult, record CloudSyncRecord, restore bool, blocksRestore bool, lockAroundApply bool, apply func() error) (halt bool, applied bool) {
+func (m *CloudSyncManager) finishRemoteApply(ctx context.Context, result *cloudSyncApplyRecordsResult, record CloudSyncRecord, raw string, restore bool, blocksRestore bool, lockAroundApply bool, apply func() error) (halt bool, applied bool) {
 	var skipped bool
 	var localTs int64
 	var applyErr error
 	var noteErr error
 	if lockAroundApply {
-		skipped, localTs, applyErr, noteErr = m.applyUnderSyncMutation(apply, record, restore)
+		skipped, localTs, applyErr, noteErr = m.applyUnderSyncMutation(ctx, apply, record, raw, restore)
 	} else {
 		skipped, localTs, applyErr, noteErr = m.applyInstallRecord(apply, record, restore)
 	}
@@ -804,14 +841,26 @@ func (m *CloudSyncManager) finishRemoteApply(ctx context.Context, result *cloudS
 		result.addSucceeded(record)
 		return false, false
 	}
-	if applyErr != nil {
-		result.addFailed(record, applyErr, blocksRestore)
-		return false, false
-	}
 	if noteErr != nil {
 		result.addFailed(record, noteErr, true)
 		result.haltErr = noteErr
 		return true, false
+	}
+	if applyErr != nil {
+		if errors.Is(applyErr, errSkippedHotkeyPolicy) {
+			return false, false
+		}
+		if errors.Is(applyErr, ErrSkippedUnsupportedOS) {
+			result.Details = append(result.Details, cloudSyncHistoryDetailFromRecord(record, CloudSyncHistoryStatusSkippedUnsupportedOS, ""))
+			return false, false
+		}
+		if errors.Is(applyErr, ErrSyncedHotkeyUnavailable) {
+			result.Succeeded++
+			result.Details = append(result.Details, cloudSyncHistoryDetailFromRecord(record, CloudSyncHistoryStatusHotkeyUnavailable, ""))
+			return false, true
+		}
+		result.addFailed(record, applyErr, blocksRestore)
+		return false, false
 	}
 	result.addSucceeded(record)
 	return false, true
@@ -832,21 +881,15 @@ func (m *CloudSyncManager) applyRecordsWithDetails(ctx context.Context, records 
 	themeSettingChanged := false
 	result := cloudSyncApplyRecordsResult{}
 records:
-	for index, record := range records {
+	for index, record := range orderHotkeyPolicy(records) {
 		if progress != nil {
 			// Include the current item in the count so long installs still show movement.
 			m.setProgressFromRecord(progress.Operation, record, progress.Base+index+1, progress.Total)
 		}
-		if record.EntityType == EntityPluginSetting || record.EntityType == EntityInstalledPlugin {
-			pluginID := record.PluginID
-			if record.EntityType == EntityInstalledPlugin && pluginID == "" {
-				pluginID = record.Key
-			}
-			if _, blocked := disabled[pluginID]; blocked {
-				continue
-			}
+		if _, blocked := disabled[syncExclusionPluginID(record.EntityType, record.PluginID, record.Key)]; blocked {
+			continue
 		}
-		if !isSyncRecordForCurrentPlatform(record) {
+		if !isSyncRecordForCurrentPlatform(record) || !m.shouldApplyHotkeyRecord(record) {
 			continue
 		}
 
@@ -871,7 +914,7 @@ records:
 		switch record.EntityType {
 		case EntityWoxSetting:
 			willChangeCurrentTheme := themeSettingWillChange(record, rawValue)
-			halt, applied := m.finishRemoteApply(ctx, &result, record, restore, true, true, func() error {
+			halt, applied := m.finishRemoteApply(ctx, &result, record, rawValue, restore, true, true, func() error {
 				return m.applier.ApplyWoxSetting(ctx, record.Key, record.Op, rawValue)
 			})
 			if halt {
@@ -880,10 +923,17 @@ records:
 			if !applied {
 				continue
 			}
-			appliedWoxSetting = true
-			themeSettingChanged = themeSettingChanged || willChangeCurrentTheme
+			if pluginID := PluginProcessSettingID(record.Key); pluginID != "" {
+				if notifier, ok := m.applier.(SyncedPluginProcessNotifier); ok {
+					notifier.RefreshSyncedPluginProcess(ctx, pluginID)
+				}
+				appliedPluginSetting = true
+			} else {
+				appliedWoxSetting = true
+				themeSettingChanged = themeSettingChanged || willChangeCurrentTheme
+			}
 		case EntityPluginSetting:
-			halt, applied := m.finishRemoteApply(ctx, &result, record, restore, true, true, func() error {
+			halt, applied := m.finishRemoteApply(ctx, &result, record, rawValue, restore, true, true, func() error {
 				return m.applier.ApplyPluginSetting(ctx, record.PluginID, record.Key, record.Op, rawValue)
 			})
 			if halt {
@@ -902,7 +952,7 @@ records:
 			}
 			m.deliverDeferredPluginSettingNotification(ctx, record.PluginID, record.Key, notifyValue)
 		case EntityInstalledPlugin:
-			halt, applied := m.finishRemoteApply(ctx, &result, record, restore, record.Op != OpUpsert, false, func() error {
+			halt, applied := m.finishRemoteApply(ctx, &result, record, rawValue, restore, record.Op != OpUpsert, false, func() error {
 				return m.applier.ApplyInstalledPlugin(ctx, record.Key, record.Op, rawValue)
 			})
 			if halt {
@@ -913,7 +963,7 @@ records:
 			}
 			appliedInstalledPlugin = true
 		case EntityInstalledTheme:
-			halt, applied := m.finishRemoteApply(ctx, &result, record, restore, record.Op != OpUpsert, false, func() error {
+			halt, applied := m.finishRemoteApply(ctx, &result, record, rawValue, restore, record.Op != OpUpsert, false, func() error {
 				return m.applier.ApplyInstalledTheme(ctx, record.Key, record.Op, rawValue)
 			})
 			if halt {
@@ -924,7 +974,7 @@ records:
 			}
 			appliedInstalledTheme = true
 		default:
-			util.GetLogger().Warn(ctx, fmt.Sprintf("unknown cloud sync entity type: %s", record.EntityType))
+			util.GetLogger().Warn(ctx, "unknown cloud sync entity type")
 			result.addSucceeded(record)
 		}
 	}
@@ -1226,20 +1276,29 @@ func (m *CloudSyncManager) filterOplogsByDisabledPlugins(ctx context.Context, op
 	eligible := make([]database.Oplog, 0, len(oplogs))
 	var dropped []uint
 	for _, oplog := range oplogs {
-		if oplog.EntityType == EntityPluginSetting || oplog.EntityType == EntityInstalledPlugin {
-			pluginID := oplog.EntityID
-			if pluginID == "" {
-				pluginID = oplog.Key
-			}
-			if _, blocked := disabled[pluginID]; blocked {
-				dropped = append(dropped, oplog.ID)
-				continue
-			}
+		if _, blocked := disabled[syncExclusionPluginID(oplog.EntityType, oplog.EntityID, oplog.Key)]; blocked {
+			dropped = append(dropped, oplog.ID)
+			continue
 		}
 		eligible = append(eligible, oplog)
 	}
 
 	return eligible, dropped
+}
+
+// syncExclusionPluginID includes Core-owned process settings in per-plugin Cloud Sync exclusions.
+func syncExclusionPluginID(entityType string, pluginID string, key string) string {
+	switch entityType {
+	case EntityWoxSetting:
+		return strings.ToLower(PluginProcessSettingID(key))
+	case EntityInstalledPlugin, EntityPluginSetting:
+		if pluginID == "" {
+			pluginID = key
+		}
+		return strings.ToLower(pluginID)
+	default:
+		return ""
+	}
 }
 
 func (m *CloudSyncManager) disabledPluginSet(ctx context.Context) map[string]struct{} {
@@ -1257,7 +1316,7 @@ func (m *CloudSyncManager) disabledPluginSet(ctx context.Context) map[string]str
 		if pluginId == "" {
 			continue
 		}
-		disabled[pluginId] = struct{}{}
+		disabled[strings.ToLower(pluginId)] = struct{}{}
 	}
 
 	return disabled
@@ -1271,7 +1330,7 @@ func (m *CloudSyncManager) countPendingOplogs(ctx context.Context) int {
 
 	total, err := counter.CountPending(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count pending cloud sync oplogs: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count pending cloud sync oplogs: %s", diagnostic.ErrorKind(err)))
 		return 0
 	}
 	return total
@@ -1355,7 +1414,7 @@ func (m *CloudSyncManager) ensureConfigured() error {
 func (m *CloudSyncManager) isBackoffActive(ctx context.Context) bool {
 	state, err := LoadCloudSyncState(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to load cloud sync state: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to load cloud sync state: %s", diagnostic.ErrorKind(err)))
 		return false
 	}
 
@@ -1436,7 +1495,7 @@ func (m *CloudSyncManager) recordOperationHistory(ctx context.Context, operation
 	}
 
 	if recordErr := m.historyStore.Record(ctx, record); recordErr != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to record cloud sync history: %v", recordErr))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to record cloud sync history: %s", diagnostic.ErrorKind(recordErr)))
 	}
 }
 

@@ -16,7 +16,7 @@ func TestPreviewImageFitScaleContainsTallImage(t *testing.T) {
 	}
 }
 
-func TestPreviewImageWheelZoomStaysAroundPointer(t *testing.T) {
+func TestPreviewImageZoomStaysAroundPointer(t *testing.T) {
 	props := PreviewImageProps{Width: 400, Height: 300, Image: &woxui.Image{Width: 400, Height: 300}}
 	drawWidth, drawHeight := previewImageDrawSize(props, 1)
 	left := (props.Width - drawWidth) * 0.5
@@ -24,7 +24,7 @@ func TestPreviewImageWheelZoomStaysAroundPointer(t *testing.T) {
 	cursorX := left + drawWidth*0.35
 	cursorY := top + drawHeight*0.4
 
-	zoom, nextLeft, nextTop := applyPreviewImageWheelZoom(1, left, top, 2, cursorX, cursorY, props)
+	zoom, nextLeft, nextTop := applyPreviewImageZoom(1, left, top, 2, cursorX, cursorY, props)
 	if zoom != 2 {
 		t.Fatalf("zoom = %v, want 2", zoom)
 	}
@@ -37,13 +37,13 @@ func TestPreviewImageWheelZoomStaysAroundPointer(t *testing.T) {
 	}
 }
 
-func TestPreviewImageWheelZoomClampsToFitAndMax(t *testing.T) {
+func TestPreviewImageZoomClampsToFitAndMax(t *testing.T) {
 	props := PreviewImageProps{Width: 400, Height: 300, Image: &woxui.Image{Width: 100, Height: 80}}
-	zoom, _, _ := applyPreviewImageWheelZoom(1, 0, 0, 0.5, 200, 150, props)
+	zoom, _, _ := applyPreviewImageZoom(1, 0, 0, 0.5, 200, 150, props)
 	if zoom != previewImageMinZoom {
 		t.Fatalf("zoom out below fit = %v, want %v", zoom, previewImageMinZoom)
 	}
-	zoom, _, _ = applyPreviewImageWheelZoom(previewImageMaxZoom, 0, 0, 2, 200, 150, props)
+	zoom, _, _ = applyPreviewImageZoom(previewImageMaxZoom, 0, 0, 2, 200, 150, props)
 	if zoom != previewImageMaxZoom {
 		t.Fatalf("zoom past max = %v, want %v", zoom, previewImageMaxZoom)
 	}

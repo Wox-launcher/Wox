@@ -27,6 +27,7 @@ const (
 	SettingsPageTitleFontSize       = float32(22)
 	SettingsPageDescriptionFontSize = float32(13)
 	SettingsSectionTitleFontSize    = float32(11)
+	SettingsSectionMetadataFontSize = float32(10)
 	SettingsLabelFontSize           = float32(13)
 	SettingsHelpFontSize            = float32(12)
 	SettingsControlFontSize         = float32(13)

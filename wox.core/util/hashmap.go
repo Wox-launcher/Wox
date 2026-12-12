@@ -116,6 +116,18 @@ func (h *HashMap[K, V]) Delete(k K) {
 	delete(h.inner, k)
 }
 
+// LoadAndDelete atomically removes the key and returns its previous value, if any.
+func (h *HashMap[K, V]) LoadAndDelete(k K) (value V, loaded bool) {
+	h.rw.Lock()
+	defer h.rw.Unlock()
+
+	value, loaded = h.inner[k]
+	if loaded {
+		delete(h.inner, k)
+	}
+	return value, loaded
+}
+
 func (h *HashMap[K, V]) Len() (length int) {
 	h.rw.RLock()
 	defer h.rw.RUnlock()

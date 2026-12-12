@@ -5,7 +5,7 @@ import { useData, withBase } from "vitepress";
 const latest = __WOX_LATEST_RELEASE__;
 const { lang } = useData();
 const isZh = computed(() => (lang.value || "").toLowerCase().startsWith("zh"));
-const changelogHref = computed(() => withBase(latest.changelogUrl));
+const changelogHref = computed(() => withBase(isZh.value ? `/zh${latest.changelogUrl}` : latest.changelogUrl));
 </script>
 
 <template>

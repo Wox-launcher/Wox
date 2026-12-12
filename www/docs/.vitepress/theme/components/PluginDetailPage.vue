@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useData, withBase } from "vitepress";
 import { englishPluginName, useStorePlugins, formatStoreDate, localizePlugin, normalizeOsLabel, pluginDetailPath, type LocalizedStorePluginManifest } from "./pluginStore";
+import { buildWasmPermissionItems, formatPluginRuntime, hasWidgets, isWasmPlugin, normalizePluginRuntime } from "./pluginSort.mjs";
+import WasmShieldIcon from "./WasmShieldIcon.vue";
 
 const { lang, params } = useData();
 const storePlugins = useStorePlugins();
@@ -9,6 +11,7 @@ const plugins = computed(() => storePlugins.value.map((item) => localizePlugin(i
 const isLoading = ref(!params.value?.id);
 const activeScreenshot = ref(0);
 const currentPluginId = ref(String(params.value?.id || ""));
+const brokenIconIds = ref<Record<string, boolean>>({});
 const lastPluginStorageKey = "wox-store:last-plugin-id";
 const pluginDetailBodyClass = "plugin-detail-page";
 
@@ -32,6 +35,7 @@ const uiText = computed(() => {
       downloads: "下载量",
       runtime: "运行时",
       minWoxVersion: "最低 Wox 版本",
+      minWoxShort: "最低 Wox",
       pluginId: "插件 ID",
       created: "创建时间",
       updated: "更新时间",
@@ -39,6 +43,14 @@ const uiText = computed(() => {
       notFoundTitle: "没有找到这个插件",
       notFoundDescription: "当前链接里的插件 ID 不存在，或者该插件已经从商店移除。",
       loading: "正在加载插件详情...",
+      sandboxedLabel: "沙箱隔离",
+      sandboxTitle: "WebAssembly 沙箱隔离",
+      sandboxDesc: "此插件运行在隔离的 WebAssembly 沙箱中，默认无文件系统、环境变量和网络权限，且无需安装 Node.js 或 Python 环境。",
+      whyWasm: "了解 WASM 沙箱机制",
+      permissions: "所需权限",
+      widgetsLabel: "小组件",
+      widgetsTitle: "首页小组件",
+      widgetsDesc: "安装后可在「设置 → 界面 → 管理小组件」中将以下小组件添加到首页。",
     };
   }
 
@@ -58,6 +70,7 @@ const uiText = computed(() => {
     downloads: "Downloads",
     runtime: "Runtime",
     minWoxVersion: "Min Wox Version",
+    minWoxShort: "Min Wox",
     pluginId: "Plugin ID",
     created: "Created",
     updated: "Updated",
@@ -65,6 +78,14 @@ const uiText = computed(() => {
     notFoundTitle: "Plugin not found",
     notFoundDescription: "The plugin ID in this link does not exist or is no longer published in the store.",
     loading: "Loading plugin details...",
+    sandboxedLabel: "Sandboxed",
+    sandboxTitle: "WebAssembly Sandbox",
+    sandboxDesc: "This plugin runs in an isolated WebAssembly sandbox with zero default filesystem, environment, or network access — no Node.js or Python setup required.",
+    whyWasm: "Learn about WASM sandboxing",
+    permissions: "Required Permissions",
+    widgetsLabel: "Widgets",
+    widgetsTitle: "Homepage Widgets",
+    widgetsDesc: "After installing, add these widgets to your homepage from Settings → UI → Manage widgets.",
   };
 });
 
@@ -88,14 +109,34 @@ const platformItems = computed(() => {
   });
 });
 
+const isSandboxed = computed(() => isWasmPlugin(plugin.value));
+
+const widgetItems = computed(() => {
+  return plugin.value && hasWidgets(plugin.value) ? plugin.value.LocalizedWidgets : [];
+});
+
+const permissionItems = computed(() => {
+  return plugin.value ? buildWasmPermissionItems(plugin.value, lang.value) : [];
+});
+
+const formattedRuntime = computed(() => {
+  return plugin.value?.Runtime ? formatPluginRuntime(plugin.value.Runtime, lang.value) : "";
+});
+
+const wasmBlogHref = computed(() => {
+  const path = (lang.value || "").toLowerCase().startsWith("zh") ? "/zh/blog/wasm-plugins" : "/blog/wasm-plugins";
+  return withBase(path);
+});
+
 const relatedPlugins = computed(() => {
   if (!plugin.value) return [];
+  const currentRuntime = normalizePluginRuntime(plugin.value.Runtime);
 
   return plugins.value
     .filter((item) => item.Id !== plugin.value!.Id)
     .sort((left, right) => {
-      const leftScore = Number(left.Author === plugin.value!.Author) * 2 + Number(left.Runtime === plugin.value!.Runtime);
-      const rightScore = Number(right.Author === plugin.value!.Author) * 2 + Number(right.Runtime === plugin.value!.Runtime);
+      const leftScore = Number(left.Author === plugin.value!.Author) * 2 + Number(normalizePluginRuntime(left.Runtime) === currentRuntime);
+      const rightScore = Number(right.Author === plugin.value!.Author) * 2 + Number(normalizePluginRuntime(right.Runtime) === currentRuntime);
       return rightScore - leftScore;
     })
     .slice(0, 3);
@@ -109,7 +150,7 @@ const metadataRows = computed(() => {
     { label: uiText.value.version, value: plugin.value.Version ? `v${plugin.value.Version}` : "" },
     { label: uiText.value.stars, value: plugin.value.StarCount?.toLocaleString("en-US") ?? "" },
     { label: uiText.value.downloads, value: plugin.value.DownloadCount?.toLocaleString("en-US") ?? "" },
-    { label: uiText.value.runtime, value: plugin.value.Runtime?.toUpperCase() || "" },
+    { label: uiText.value.runtime, value: formattedRuntime.value },
     { label: uiText.value.minWoxVersion, value: plugin.value.MinWoxVersion || "" },
     { label: uiText.value.pluginId, value: plugin.value.Id },
     { label: uiText.value.created, value: formatStoreDate(plugin.value.DateCreated, lang.value) },
@@ -145,6 +186,10 @@ const shareHref = computed(() => {
   shareIntentUrl.searchParams.set("text", shareText.value);
   return shareIntentUrl.toString();
 });
+
+function markIconBroken(pluginId: string) {
+  brokenIconIds.value = { ...brokenIconIds.value, [pluginId]: true };
+}
 
 function pluginDetailHref(pluginId: string) {
   return withBase(pluginDetailPath(pluginId, lang.value));
@@ -247,15 +292,38 @@ onUnmounted(() => {
         <div class="eyebrow">{{ uiText.pluginStore }}</div>
 
         <div class="hero-head">
-          <img v-if="plugin.IconUrl" :src="plugin.IconUrl" class="hero-icon" alt="plugin icon" />
+          <img
+            v-if="plugin.IconUrl && !brokenIconIds[plugin.Id]"
+            :src="plugin.IconUrl"
+            class="hero-icon"
+            alt="plugin icon"
+            @error="markIconBroken(plugin.Id)"
+          />
           <div v-else class="hero-icon hero-icon-placeholder">{{ plugin.IconEmoji || "🧩" }}</div>
 
           <div class="hero-title-wrap">
-            <h1>{{ plugin.LocalizedName }}</h1>
+            <div class="hero-title-row">
+              <h1>{{ plugin.LocalizedName }}</h1>
+              <span v-if="isSandboxed" class="sandbox-pill" :title="uiText.sandboxDesc">
+                <WasmShieldIcon :size="16" />
+                <span>{{ uiText.sandboxedLabel }}</span>
+              </span>
+              <span v-if="widgetItems.length" class="widget-pill" :title="uiText.widgetsDesc">
+                <svg class="widget-pill-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
+                  <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+                  <rect x="13" y="11" width="8" height="10" rx="2" fill="currentColor" />
+                  <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+                </svg>
+                <span>{{ uiText.widgetsLabel }}</span>
+              </span>
+            </div>
             <p class="hero-description">{{ plugin.LocalizedDescription }}</p>
             <div class="hero-meta">
               <span>{{ uiText.author }} · {{ plugin.Author }}</span>
-              <span v-if="plugin.Runtime">{{ uiText.runtime }} · {{ plugin.Runtime.toUpperCase() }}</span>
+              <span v-if="formattedRuntime" class="hero-meta-runtime">
+                {{ uiText.runtime }} · {{ formattedRuntime }}
+              </span>
               <span v-if="plugin.DateUpdated">{{ uiText.updated }} · {{ formatStoreDate(plugin.DateUpdated, lang) }}</span>
             </div>
           </div>
@@ -306,12 +374,15 @@ onUnmounted(() => {
             <strong>v{{ plugin.Version }}</strong>
           </div>
           <div class="stat-card" v-if="plugin.MinWoxVersion">
-            <span class="stat-label">{{ uiText.minWoxVersion }}</span>
+            <span class="stat-label">{{ uiText.minWoxShort }}</span>
             <strong>{{ plugin.MinWoxVersion }}</strong>
           </div>
-          <div class="stat-card" v-if="plugin.Runtime">
+          <div class="stat-card" v-if="formattedRuntime">
             <span class="stat-label">{{ uiText.runtime }}</span>
-            <strong>{{ plugin.Runtime.toUpperCase() }}</strong>
+            <span class="stat-value-row">
+              <WasmShieldIcon v-if="isSandboxed" :size="15" />
+              <strong>{{ formattedRuntime }}</strong>
+            </span>
           </div>
         </div>
       </div>
@@ -358,7 +429,73 @@ onUnmounted(() => {
             </div>
           </dl>
         </div>
+
+        <div v-if="isSandboxed" class="content-card compact sandbox-card">
+          <div class="sandbox-card-head">
+            <WasmShieldIcon :size="18" />
+            <h2>{{ uiText.sandboxTitle }}</h2>
+          </div>
+          <p class="sandbox-card-desc">{{ uiText.sandboxDesc }}</p>
+          <a :href="wasmBlogHref" class="sandbox-notice-link">{{ uiText.whyWasm }} →</a>
+        </div>
       </aside>
+    </section>
+
+    <section v-if="widgetItems.length" id="widgets" class="widgets-section">
+      <div class="content-card compact widgets-card">
+        <div class="section-head permissions-head">
+          <div class="permissions-title-row">
+            <svg class="widget-section-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
+              <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+              <rect x="13" y="11" width="8" height="10" rx="2" fill="currentColor" />
+              <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+            </svg>
+            <h2>{{ uiText.widgetsTitle }}</h2>
+          </div>
+          <p class="widgets-section-desc">{{ uiText.widgetsDesc }}</p>
+        </div>
+
+        <div class="permissions-grid" :class="{ 'permissions-grid-two': widgetItems.length <= 2 }">
+          <div v-for="widget in widgetItems" :key="widget.Id" class="permission-item widget-item">
+            <div class="permission-item-title">{{ widget.Name }}</div>
+            <p v-if="widget.Description" class="permission-item-desc">{{ widget.Description }}</p>
+            <ul v-if="widget.SupportedOS.length" class="permission-entries">
+              <li v-for="os in widget.SupportedOS" :key="os">
+                <code>{{ normalizeOsLabel(os) }}</code>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="isSandboxed && permissionItems.length" id="permissions" class="permissions-section">
+      <div class="content-card compact permissions-card">
+        <div class="section-head permissions-head">
+          <div class="permissions-title-row">
+            <WasmShieldIcon :size="18" />
+            <h2>{{ uiText.permissions }}</h2>
+          </div>
+        </div>
+
+        <div class="permissions-grid" :class="{ 'permissions-grid-two': permissionItems.length <= 2 }">
+          <div
+            v-for="item in permissionItems"
+            :key="item.key"
+            class="permission-item"
+            :class="{ 'permission-item-safe': item.tone === 'safe' }"
+          >
+            <div class="permission-item-title">{{ item.title }}</div>
+            <p v-if="item.description" class="permission-item-desc">{{ item.description }}</p>
+            <ul v-if="item.entries.length" class="permission-entries">
+              <li v-for="entry in item.entries" :key="entry">
+                <code>{{ entry }}</code>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section v-if="relatedPlugins.length" class="related-section">
@@ -369,11 +506,20 @@ onUnmounted(() => {
       <div class="related-grid">
         <a v-for="item in relatedPlugins" :key="item.Id" :href="pluginDetailHref(item.Id)" class="related-card">
           <div class="related-top">
-            <img v-if="item.IconUrl" :src="item.IconUrl" class="related-icon" alt="plugin icon" />
+            <img
+              v-if="item.IconUrl && !brokenIconIds[item.Id]"
+              :src="item.IconUrl"
+              class="related-icon"
+              alt="plugin icon"
+              @error="markIconBroken(item.Id)"
+            />
             <div v-else class="related-icon related-placeholder">{{ item.IconEmoji || "🧩" }}</div>
 
             <div class="related-copy">
-              <h3>{{ item.LocalizedName }}</h3>
+              <div class="related-title-row">
+                <h3>{{ item.LocalizedName }}</h3>
+                <WasmShieldIcon v-if="isWasmPlugin(item)" :size="15" />
+              </div>
               <span>{{ item.Author }}</span>
             </div>
           </div>
@@ -417,6 +563,7 @@ onUnmounted(() => {
 .hero-card {
   display: grid;
   grid-template-columns: var(--plugin-detail-columns);
+  align-items: center;
   gap: var(--plugin-detail-gap);
   padding: var(--plugin-detail-card-padding);
   border: 1px solid color-mix(in srgb, var(--vp-c-divider) 82%, white 18%);
@@ -469,11 +616,33 @@ onUnmounted(() => {
   min-width: 0;
 }
 
+.hero-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 .hero-title-wrap h1 {
   margin: 0;
   font-size: clamp(34px, 5vw, 48px);
   line-height: 1.02;
   letter-spacing: -0.03em;
+}
+
+.sandbox-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--wox-wasm-accent-border);
+  border-radius: 999px;
+  background: var(--wox-wasm-accent-bg);
+  color: var(--wox-wasm-accent);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1;
 }
 
 .hero-description {
@@ -592,24 +761,35 @@ onUnmounted(() => {
 
 .hero-stats {
   display: grid;
-  gap: 12px;
-  margin-top: 22px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
 }
 
 .stat-card {
-  padding: 16px;
-  border-radius: 18px;
+  padding: 12px 14px;
+  border-radius: 16px;
   background: color-mix(in srgb, var(--vp-c-bg-soft) 70%, transparent);
   border: 1px solid color-mix(in srgb, var(--vp-c-divider) 88%, white 12%);
+  min-width: 0;
 }
 
 .stat-label {
   display: block;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
   color: var(--vp-c-text-2);
-  font-size: 12px;
+  font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stat-value-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .content-grid {
@@ -706,6 +886,191 @@ onUnmounted(() => {
   text-align: center;
 }
 
+.sandbox-card {
+  border-color: var(--wox-wasm-accent-border);
+  background:
+    radial-gradient(circle at top right, rgba(34, 197, 94, 0.12), transparent 46%),
+    var(--vp-c-bg-soft);
+}
+
+.sandbox-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sandbox-card-head h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--wox-wasm-accent);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: normal;
+}
+
+.sandbox-card-desc {
+  margin: 10px 0 0;
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.sandbox-card .sandbox-notice-link {
+  display: inline-block;
+  margin-top: 12px;
+}
+
+.permissions-section,
+.widgets-section {
+  margin-top: 24px;
+}
+
+.widgets-card {
+  border-color: color-mix(in srgb, #4f7cff 35%, var(--vp-c-divider));
+}
+
+.widget-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid color-mix(in srgb, #4f7cff 38%, var(--vp-c-divider));
+  border-radius: 999px;
+  background: color-mix(in srgb, #4f7cff 12%, transparent);
+  color: #4f7cff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.dark .widget-pill {
+  color: #8aa8ff;
+}
+
+.widget-pill-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.widget-section-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: #4f7cff;
+}
+
+.dark .widget-section-icon {
+  color: #8aa8ff;
+}
+
+.widgets-section-desc {
+  margin: 0;
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.permissions-card {
+  border-color: var(--wox-wasm-accent-border);
+}
+
+.permissions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.permissions-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sandbox-notice-link {
+  color: var(--wox-wasm-accent);
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.sandbox-notice-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.permissions-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.permissions-grid-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.permission-item {
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--vp-c-divider) 86%, white 14%);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--vp-c-bg) 82%, transparent);
+}
+
+.permission-item-safe {
+  border-color: var(--wox-wasm-accent-border);
+  background: color-mix(in srgb, #22c55e 8%, var(--vp-c-bg));
+}
+
+.permission-item-title {
+  color: var(--vp-c-text-1);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.permission-item-safe .permission-item-title {
+  color: var(--wox-wasm-accent);
+}
+
+.permission-item-desc {
+  margin: 4px 0 0;
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.permission-entries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.permission-entries li {
+  margin: 0;
+}
+
+.permission-entries code {
+  display: inline-block;
+  padding: 2px 7px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 7px;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+  font-size: 11px;
+  line-height: 1.35;
+  word-break: break-all;
+}
+
 .metadata-list {
   display: flex;
   flex-direction: column;
@@ -783,6 +1148,12 @@ onUnmounted(() => {
   font-size: 24px;
 }
 
+.related-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .related-copy h3 {
   margin: 0;
   font-size: 16px;
@@ -843,6 +1214,10 @@ onUnmounted(() => {
   .related-grid {
     grid-template-columns: 1fr;
   }
+
+  .permissions-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {
@@ -871,6 +1246,12 @@ onUnmounted(() => {
 
   .metadata-row dd {
     text-align: left;
+  }
+
+  .hero-stats,
+  .permissions-grid,
+  .permissions-grid-two {
+    grid-template-columns: 1fr;
   }
 }
 </style>

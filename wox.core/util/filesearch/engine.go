@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/google/uuid"
 )
@@ -23,12 +24,13 @@ type Engine struct {
 	searchProvider interface {
 		Search(context.Context, SearchQuery, int) ([]SearchResult, error)
 	}
-	scanner         *Scanner
-	policy          *policyState
-	statusListeners *util.HashMap[string, func(StatusSnapshot)]
-	contentHook     ContentHook
-	nameIndexActive bool
-	nativeIndex     nativeNameIndex
+	scanner          *Scanner
+	policy           *policyState
+	statusListeners  *util.HashMap[string, func(StatusSnapshot)]
+	contentHook      ContentHook
+	nameIndexActive  bool
+	nativeIndex      nativeNameIndex
+	nativeRefreshing bool
 }
 
 func NewEngine(ctx context.Context) (*Engine, error) {
@@ -49,7 +51,7 @@ func NewEngineWithOptions(ctx context.Context, options EngineOptions) (*Engine, 
 		statusListeners: util.NewHashMap[string, func(StatusSnapshot)](),
 	}
 	if err := engine.refreshNativeNameIndex(ctx); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch native source unavailable, using configured roots: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch native source unavailable, using configured roots: "+diagnostic.ErrorKind(err))
 	}
 
 	// Native workers may report status immediately after startup.
@@ -138,19 +140,42 @@ func (e *Engine) logInitSnapshotAsync(ctx context.Context) {
 		snapshot, err := e.db.SearchIndexSnapshot(snapshotCtx)
 		e.mu.RUnlock()
 		if err != nil {
-			util.GetLogger().Warn(snapshotCtx, "filesearch failed to capture column snapshot during init: "+err.Error())
+			util.GetLogger().Warn(snapshotCtx, "filesearch failed to capture column snapshot during init: "+diagnostic.ErrorKind(err))
 			return
 		}
 		logColumnIndexSnapshot(snapshotCtx, "engine_initialized", snapshot, true)
 	})
 }
 
+// CheckAfterWake schedules change-feed revalidation on the index worker.
+func (e *Engine) CheckAfterWake(_ context.Context) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.scanner != nil {
+		select {
+		case e.scanner.wakeCh <- struct{}{}:
+		default:
+		}
+	}
+}
+
 func (e *Engine) UpdatePolicy(policy Policy) {
 	if e == nil {
 		return
 	}
+	e.resetMu.Lock()
+	defer e.resetMu.Unlock()
 	if e.policy != nil {
 		e.policy.Set(policy)
+	}
+	e.mu.RLock()
+	index := e.nativeIndex
+	e.mu.RUnlock()
+	if index != nil && !index.updateIgnoreRules(policy.FilenameIgnore) {
+		ctx := util.NewTraceContext()
+		if err := e.refreshNativeNameIndex(ctx); err != nil {
+			util.GetLogger().Warn(ctx, "filesearch could not reconcile NTFS volumes: "+diagnostic.ErrorKind(err))
+		}
 	}
 
 	e.mu.RLock()
@@ -278,7 +303,7 @@ func (e *Engine) RebuildIndex(ctx context.Context) error {
 	if err := e.refreshNativeNameIndex(ctx); err != nil {
 		return fmt.Errorf("restart native filename source: %w", err)
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("filesearch storage rebuilt: directory=%s", fileSearchDir))
+	util.GetLogger().Info(ctx, fmt.Sprintf("filesearch storage rebuilt: directoryKind=%s", diagnostic.PathKind(fileSearchDir)))
 	return nil
 }
 
@@ -622,7 +647,7 @@ func (e *Engine) OnStatusChanged(callback func(StatusSnapshot)) func() {
 func (e *Engine) notifyStatusChanged(ctx context.Context) {
 	status, err := e.GetStatus(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to emit status changed event: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to emit status changed event: "+diagnostic.ErrorKind(err))
 		return
 	}
 
@@ -754,11 +779,11 @@ func NormalizeUserRootPaths(ctx context.Context, rootPaths []string) []string {
 		}
 		info, err := os.Stat(cleaned)
 		if err != nil {
-			util.GetLogger().Warn(ctx, "filesearch skipped missing root "+cleaned+": "+err.Error())
+			util.GetLogger().Warn(ctx, "filesearch skipped missing root: location="+string(diagnostic.PathKind(cleaned))+": "+diagnostic.ErrorKind(err))
 			continue
 		}
 		if !info.IsDir() {
-			util.GetLogger().Warn(ctx, "filesearch skipped non-directory root "+cleaned)
+			util.GetLogger().Warn(ctx, "filesearch skipped non-directory root")
 			continue
 		}
 
@@ -778,7 +803,7 @@ func NormalizeUserRootPaths(ctx context.Context, rootPaths []string) []string {
 			}
 		}
 		if parent != "" {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch skipped overlapping child root: child=%s parent=%s", candidate, parent))
+			util.GetLogger().Warn(ctx, "skipped overlapping child root")
 			continue
 		}
 		normalized = append(normalized, candidate)
@@ -887,6 +912,9 @@ func (e *Engine) Search(ctx context.Context, query SearchQuery, limit int) ([]Se
 
 	if e.nativeIndex != nil {
 		return e.nativeIndex.Search(ctx, query, limit)
+	}
+	if e.nativeRefreshing {
+		return nil, nil
 	}
 	return e.searchProvider.Search(ctx, query, limit)
 }
@@ -1020,7 +1048,7 @@ func (e *Engine) StartContentCrawl(ctx context.Context, roots []RootRecord, poli
 	contentDB, err := e.ensureContentDBLocked(ctx)
 	e.mu.Unlock()
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("open content search database for crawl failed: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("open content search database for crawl failed: %s", diagnostic.ErrorKind(err)))
 		done <- err
 		close(done)
 		return done
@@ -1040,7 +1068,7 @@ func (e *Engine) StartContentCrawl(ctx context.Context, roots []RootRecord, poli
 	go func() {
 		err := crawler.Run(ctx)
 		if err != nil && !errors.Is(err, context.Canceled) {
-			util.GetLogger().Error(ctx, fmt.Sprintf("content crawl failed: %v", err))
+			util.GetLogger().Error(ctx, fmt.Sprintf("content crawl failed: %s", diagnostic.ErrorKind(err)))
 		}
 		done <- err
 		close(done)
@@ -1069,7 +1097,7 @@ func (e *Engine) StartContentHook(ctx context.Context, roots []RootRecord, polic
 	}
 	contentDB, err := e.ensureContentDBLocked(ctx)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("open content search database for hook failed: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("open content search database for hook failed: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 

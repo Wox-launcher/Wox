@@ -84,12 +84,14 @@ func fromCoreShowOptions(options contract.ShowOptions) showAppParams {
 func (a *App) ChangeQuery(_ context.Context, query common.PlainQuery) error {
 	query.QueryHint = query.QueryHint.NormalizeForQuery(query.QueryType, query.QueryText)
 	converted := fromCorePlainQuery(query)
+	var startErr error
 	if err := a.runOnUI("change query", func() {
 		a.setQuery(converted)
+		startErr = a.submitQueryOnUI(nil)
 	}); err != nil {
 		return err
 	}
-	return a.sendCurrentQuery()
+	return startErr
 }
 
 func fromCorePlainQuery(query common.PlainQuery) plainQuery {
@@ -111,14 +113,13 @@ func fromCorePlainQuery(query common.PlainQuery) plainQuery {
 
 // RefreshQuery starts a new query identity while optionally retaining the visible selection.
 func (a *App) RefreshQuery(_ context.Context, options common.RefreshQueryOptions) error {
-	var queryID string
+	var startErr error
 	if err := a.runOnUI("refresh query", func() {
 		if options.ExpectedQueryId != "" && options.ExpectedQueryId != a.querySession.query.QueryID {
 			return
 		}
 		selected := a.resultList.selected
 		a.beginQueryGenerationLocked()
-		queryID = a.querySession.query.QueryID
 		a.querySession.completionHint = nil
 		// Keep the visible glance through the refresh. Clearing it blanks the query accessory until results return.
 		a.glance.stopGlanceLocked(false)
@@ -134,15 +135,13 @@ func (a *App) RefreshQuery(_ context.Context, options common.RefreshQueryOptions
 			}
 			a.resultList.selected = selected
 		}
-		a.previews.reconcileSelectedPreview()
+		a.previews.reconcileSelectedPreviewOnUI()
 		a.querySession.beginRefreshResultHoldLocked()
+		startErr = a.submitQueryOnUI(options.ContextData)
 	}); err != nil {
 		return err
 	}
-	if queryID == "" {
-		return nil
-	}
-	return a.sendCurrentQueryForGeneration(queryID, options.ContextData)
+	return startErr
 }
 
 // RefreshGlance schedules a stale-query-guarded accessory refresh.
@@ -200,30 +199,6 @@ func (a *App) FocusSetting(_ context.Context) error {
 	}
 	_, err := settingsView.Show()
 	return err
-}
-
-// OpenNotes opens, creates, or toggles the native Notes utility window.
-func (a *App) OpenNotes(_ context.Context, request common.NotesWindowRequest) error {
-	if !a.isPrimary && a.primary != nil {
-		return a.primary.OpenNotes(context.Background(), request)
-	}
-	var openErr error
-	if err := a.runOnUI("open Notes window", func() { openErr = a.notes.openNoteRequest(request) }); err != nil {
-		return err
-	}
-	return openErr
-}
-
-// RefreshNotes reloads externally changed Notes data without replacing dirty local edits.
-func (a *App) RefreshNotes(_ context.Context, noteID string) error {
-	if !a.isPrimary && a.primary != nil {
-		return a.primary.RefreshNotes(context.Background(), noteID)
-	}
-	return a.runOnUI("refresh Notes windows", func() {
-		for _, controller := range a.notes.noteWindows {
-			controller.refresh(noteID)
-		}
-	})
 }
 
 // OpenOnboarding opens the first-run guide in its dedicated window.
@@ -312,6 +287,22 @@ func (a *App) RemoveChat(_ context.Context, chatID string) error {
 // ReloadChatResources invalidates the requested AI catalogs.
 func (a *App) ReloadChatResources(_ context.Context, resourceName string) error {
 	return a.runOnUI("reload chat resources", func() {
+		if resourceName == "capabilities" {
+			// A public catalog update must not spawn CLI processes or refetch account model lists.
+			if a.aiSettings != nil {
+				a.aiSettings.refreshModelCapabilities()
+				for _, editor := range []*formTableEditorState{a.formTables.launcherEditor, a.formTables.settingsEditor} {
+					if editor != nil && editor.rowForm != nil {
+						a.formTables.refreshAICommandFields(editor, "")
+					}
+				}
+				if a.formTables.settingsEditor != nil {
+					a.settingsWindow.invalidateSettingsWindow()
+				}
+				a.invalidateChatSurfaces()
+			}
+			return
+		}
 		a.chat.reloadChatResourceName(resourceName)
 	})
 }
@@ -335,6 +326,7 @@ func (a *App) SendAIQuestion(_ context.Context, questionID string, question stri
 func (a *App) ReloadSettingPlugins(_ context.Context) error {
 	if err := a.runOnUI("invalidate chat plugin mentions", func() {
 		a.chat.reloadChatResourceName("mentions")
+		a.pluginSettings.refreshInstalledRuntimeState()
 	}); err != nil {
 		return err
 	}
@@ -345,20 +337,35 @@ func (a *App) ReloadSettingPlugins(_ context.Context) error {
 
 // ReloadSetting refreshes settings, translations, and any eligible glance item.
 func (a *App) ReloadSetting(_ context.Context) error {
-	if err := a.reloadSettings(); err != nil {
+	revision, err := a.reloadSettingsSnapshot()
+	if err != nil || revision == 0 {
 		return err
 	}
 	if err := a.reloadTranslations(); err != nil {
 		return err
 	}
-	a.glance.stopGlanceLocked(true)
-	refreshGlance := a.glanceEligibleLocked()
-	if refreshGlance {
-		util.Go(a.lifecycleCtx, "refresh glance after settings change", func() {
-			a.glance.refreshGlance("settingsChanged", "", nil)
-		})
+	if err := a.runOnUI("finish settings reload", func() {
+		// Translation I/O may have yielded to another successfully applied reload.
+		if a.isDestroyed() || revision != a.generalSettings.appliedRevision {
+			return
+		}
+		a.glance.stopGlanceLocked(true)
+		if a.glanceEligibleLocked() {
+			request := a.glance.beginGlanceRefreshOnUI(a.glance.primaryGlance(), "settingsChanged")
+			util.Go(a.lifecycleCtx, "refresh glance after settings change", func() {
+				a.glance.loadGlance(request)
+			})
+		}
+		if a.window != nil {
+			_ = a.window.Invalidate()
+		}
+		a.publishSettingsChanged("settings")
+	}); err != nil {
+		return err
 	}
-	a.publishSettingsChanged("settings")
+	if a.isDestroyed() {
+		return context.Canceled
+	}
 	return nil
 }
 
@@ -405,22 +412,39 @@ func (a *App) UpdateResult(ctx context.Context, result plugin.UpdatableResult) (
 		if queryID := util.GetContextQueryId(ctx); queryID != "" && (queryID != a.querySession.query.QueryID || queryID != a.resultList.resultsQueryID) {
 			return
 		}
-		for index := range a.resultList.results {
-			if a.resultList.results[index].ID == result.Id {
-				previewBecameVisible = index == a.resultList.selected && resultPreviewBecameVisible(a.resultList.results[index].Preview, result.Preview)
-				break
-			}
+		index := resultIndexByID(a.resultList.results, result.Id)
+		if index < 0 {
+			return
 		}
 		if script, command, scriptErr := plugin.WebViewScriptUpdate(result.Preview); command {
-			if scriptErr != nil || a.resultList.selected < 0 || a.resultList.selected >= len(a.resultList.results) || a.resultList.results[a.resultList.selected].ID != result.Id {
+			if scriptErr != nil || index != a.resultList.selected {
 				return
 			}
 			if !a.window.UpdateWebViewScript(a.webView.webViewDocumentKey(), script) {
 				return
 			}
+			preparedPreview = nil
 			result.Preview = nil
 		}
-		updated = a.applyTypedResultUpdate(result, preparedPreview)
+		previousPreview := a.resultList.results[index].Preview
+		previewBecameVisible = index == a.resultList.selected && resultPreviewBecameVisible(previousPreview, result.Preview)
+		changes := a.resultList.applyUpdate(index, result, preparedPreview)
+		if preparedPreview != nil {
+			if a.previews.shellOutput.ID == result.Id {
+				a.previews.shellOutput.Preview = *preparedPreview
+				changes.preview = true
+			} else if a.previews.shellOutput.ID == "" && index == a.resultList.selected &&
+				preparedPreview.PreviewType == plugin.WoxPreviewTypeTerminal &&
+				decodeTerminalPreviewData(preparedPreview.PreviewData).SessionID != decodeTerminalPreviewData(previousPreview.PreviewData).SessionID {
+				a.pinShellOutput(a.resultList.results[index])
+				changes.preview = true
+			}
+		}
+		updated = true
+		if changes.preview {
+			a.previews.reconcileSelectedPreviewOnUI()
+		}
+		a.invalidateResultChanges(result.Id, changes)
 	})
 	if err == nil && updated && previewBecameVisible {
 		err = a.applyWindowBounds()
@@ -513,8 +537,9 @@ func (a *App) RemoveResult(ctx context.Context, option plugin.RemoveResultOption
 // PushResults appends a typed result batch only when its query is still visible.
 func (a *App) PushResults(_ context.Context, payload plugin.PushResultsPayload) (bool, error) {
 	results := make([]queryResult, len(payload.Results))
+	var formCache formDefinitionCache
 	for index := range payload.Results {
-		results[index] = fromCoreQueryResult(payload.Results[index])
+		results[index] = fromCoreQueryResultWithCache(payload.Results[index], &formCache)
 	}
 	appended := false
 	var appendErr error
@@ -553,7 +578,8 @@ func (a *App) screenshotControlTheme() woxcomponent.ControlTheme {
 // CaptureScreenshot starts the native capture session without changing launcher visibility.
 func (a *App) CaptureScreenshot(_ context.Context, request common.CaptureScreenshotRequest) (common.CaptureScreenshotResult, error) {
 	result, err := woxscreenshot.CaptureScreenshot(woxscreenshot.ScreenshotOptions{
-		OnClipboardReady:  request.OnClipboardReady,
+		OnClipboardReady:    request.OnClipboardReady,
+		PublishClipboardPNG: a.window.WriteClipboardPNGFile, PublishClipboardText: a.window.WriteClipboardText,
 		SaveEditableScene: request.SaveEditableScene, EditScreenshotPath: request.EditScreenshotPath,
 		ExportFilePath: request.ExportFilePath, ExportDirectory: request.ExportDirectory, CopyToClipboard: request.Output == "" || strings.EqualFold(request.Output, "clipboard"),
 		HideAnnotationToolbar: request.HideAnnotationToolbar, AutoConfirm: request.AutoConfirm, AllowVideoRecording: request.AllowVideoRecording,
@@ -695,6 +721,8 @@ func fromCoreTheme(theme common.Theme) themeData {
 		ActionContainerDividerColor:                colors["ActionContainerDividerColor"],
 		PreviewBackgroundColor:                     colors["PreviewBackgroundColor"],
 		PreviewBorderColor:                         colors["PreviewBorderColor"],
+		WidgetBackgroundColor:                      colors["WidgetBackgroundColor"],
+		WidgetBorderColor:                          colors["WidgetBorderColor"],
 		PreviewBorderRadius:                        theme.PreviewBorderRadius,
 		ResultItemActiveIndicatorWidth:             theme.ResultItemActiveIndicatorWidth,
 		ResultItemActiveIndicatorInsetLeft:         theme.ResultItemActiveIndicatorInsetLeft,
@@ -805,13 +833,16 @@ func fromCoreToolbarMessage(message plugin.ToolbarMsgUI) toolbarMessage {
 	return toolbarMessage{ID: message.Id, Title: message.Title, Icon: fromCoreImage(message.Icon), Progress: message.Progress, Indeterminate: message.Indeterminate, Actions: actions}
 }
 
-// fromSystemToolbarMessage adapts internal settings actions without exposing them to plugins.
+// fromSystemToolbarMessage adapts core navigation actions without exposing them to plugins.
 func fromSystemToolbarMessage(message common.SystemToolbarMsg) toolbarMessage {
 	actions := make([]toolbarMessageAction, len(message.Actions))
 	for index, action := range message.Actions {
-		actions[index] = toolbarMessageAction{ID: action.Id, Name: action.Name, Icon: fromCoreImage(action.Icon), SettingsPath: action.SettingsPath, SettingsParam: action.SettingsParam, PreventHideAfterAction: true}
+		actions[index] = toolbarMessageAction{
+			ID: action.Id, Name: action.Name, Icon: fromCoreImage(action.Icon),
+			ShowInToolbar: action.ShowInToolbar, Execute: action.Execute, SettingsPath: action.SettingsPath, SettingsParam: action.SettingsParam, QueryText: action.QueryText, PreventHideAfterAction: true,
+		}
 	}
-	return toolbarMessage{ID: message.Id, Title: message.Title, Icon: fromCoreImage(message.Icon), Actions: actions, System: true}
+	return toolbarMessage{ID: message.Id, Title: message.Title, Icon: fromCoreImage(message.Icon), Actions: actions, System: true, EmptyQueryFallback: message.EmptyQueryFallback}
 }
 
 func fromCoreChatData(chat common.AIChatData) chatData {
@@ -846,7 +877,7 @@ func fromCoreChatData(chat common.AIChatData) chatData {
 		debugTrace, _ = json.Marshal(snapshot)
 	}
 	return chatData{
-		ProjectID: chat.ProjectId, ID: chat.Id, Title: chat.Title, Conversations: conversations, CompactionEntries: compactions,
+		ProjectID: chat.ProjectId, ID: chat.Id, Title: chat.Title, Conversations: conversations, CompactionEntries: compactions, ChatReasoning: chat.ChatReasoning, ContextTokens: chat.ContextTokens,
 		Model: aiModel{Name: chat.Model.Name, Provider: string(chat.Model.Provider), ProviderAlias: chat.Model.ProviderAlias}, DebugTrace: debugTrace,
 		CreatedAt: chat.CreatedAt, UpdatedAt: chat.UpdatedAt, IsStreaming: chat.IsStreaming, IsSummary: chat.IsSummary,
 	}
@@ -883,22 +914,46 @@ func cloneAnyMap(values map[string]any) map[string]any {
 	return copy
 }
 
-// updatedResultBoundaryKeys maps independently updatable result fields to their cached layout boundaries.
-func updatedResultBoundaryKeys(result plugin.UpdatableResult, grid bool) []woxwidget.Key {
-	keys := make([]woxwidget.Key, 0, 4)
-	if result.Icon != nil {
-		keys = append(keys, launcherview.LauncherResultIconBoundaryKey(result.Id))
+// updatedResultBoundaryKeys widens damage when a sibling moves or loses space.
+// Title tags also contribute to the row's accessibility description.
+func updatedResultBoundaryKeys(id string, changes resultChanges, grid bool) []woxwidget.Key {
+	if !grid && changes.rowLayout {
+		return []woxwidget.Key{launcherview.LauncherResultBackgroundBoundaryKey(id)}
 	}
-	if result.Title != nil {
-		keys = append(keys, launcherview.LauncherResultTitleBoundaryKey(result.Id))
+	var keys []woxwidget.Key
+	if changes.icon {
+		keys = append(keys, launcherview.LauncherResultIconBoundaryKey(id))
 	}
-	if !grid && result.SubTitle != nil {
-		keys = append(keys, launcherview.LauncherResultSubtitleBoundaryKey(result.Id))
+	if changes.title {
+		keys = append(keys, launcherview.LauncherResultTitleBoundaryKey(id))
 	}
-	if !grid && result.Tails != nil {
-		keys = append(keys, launcherview.LauncherResultTailsBoundaryKey(result.Id))
+	if !grid && changes.subtitle {
+		keys = append(keys, launcherview.LauncherResultSubtitleBoundaryKey(id))
 	}
 	return keys
+}
+
+// invalidateResultChanges falls back to the row or window for unmounted fields.
+// Preview and action changes can affect other surfaces, including the toolbar.
+func (a *App) invalidateResultChanges(id string, changes resultChanges) {
+	if !changes.preview && !changes.actions {
+		keys := updatedResultBoundaryKeys(id, changes, a.resultList.layout.GridLayout != nil)
+		if len(keys) == 0 {
+			return
+		}
+		if a.host != nil {
+			for _, key := range keys {
+				if !a.host.InvalidateBoundary(key) {
+					a.invalidateLauncherBoundary(launcherview.LauncherResultBackgroundBoundaryKey(id))
+					return
+				}
+			}
+			return
+		}
+	}
+	if a.window != nil {
+		_ = a.window.Invalidate()
+	}
 }
 
 func (a *App) applyTypedCloudSyncProgress(progress cloudsync.CloudSyncProgress) {
@@ -925,78 +980,6 @@ func (a *App) applyTypedCloudSyncProgress(progress cloudsync.CloudSyncProgress) 
 // resultPreviewBecameVisible identifies the one layout-affecting transition in a streaming preview.
 func resultPreviewBecameVisible(previous queryPreview, update *plugin.WoxPreview) bool {
 	return update != nil && previous.PreviewData == "" && update.PreviewData != ""
-}
-
-func (a *App) applyTypedResultUpdate(result plugin.UpdatableResult, preparedPreview *queryPreview) bool {
-	updated := false
-	updatedIndex := -1
-	for index := range a.resultList.results {
-		if a.resultList.results[index].ID != result.Id {
-			continue
-		}
-		if result.Title != nil {
-			a.resultList.results[index].Title = *result.Title
-		}
-		if result.SubTitle != nil {
-			a.resultList.results[index].SubTitle = *result.SubTitle
-		}
-		if result.Icon != nil {
-			a.resultList.results[index].Icon = fromCoreImage(*result.Icon)
-		}
-		if result.Preview != nil {
-			previous := a.resultList.results[index].Preview
-			a.resultList.results[index].Preview = *preparedPreview
-			if a.previews.shellOutput.ID == result.Id {
-				a.previews.shellOutput.Preview = *preparedPreview
-			} else if a.previews.shellOutput.ID == "" && index == a.resultList.selected &&
-				preparedPreview.PreviewType == plugin.WoxPreviewTypeTerminal &&
-				decodeTerminalPreviewData(preparedPreview.PreviewData).SessionID != decodeTerminalPreviewData(previous.PreviewData).SessionID {
-				a.pinShellOutput(a.resultList.results[index])
-			}
-		}
-		if result.Tails != nil {
-			a.resultList.results[index].Tails = fromCoreTails(*result.Tails)
-		}
-		if result.TitleTags != nil {
-			a.resultList.results[index].TitleTags = fromCoreTitleTags(*result.TitleTags)
-		}
-		if result.Actions != nil {
-			queryResult := plugin.QueryResult{Actions: *result.Actions}
-			uiActions := queryResult.ToUI().Actions
-			actions := make([]resultAction, len(uiActions))
-			for actionIndex := range uiActions {
-				actions[actionIndex] = fromCoreResultAction(uiActions[actionIndex])
-			}
-			a.resultList.results[index].Actions = actions
-		}
-		if result.DragData != nil {
-			a.resultList.results[index].DragData = &queryResultDragData{Type: result.DragData.Type, Files: append([]string(nil), result.DragData.Files...), PreventHideAfterDrag: result.DragData.PreventHideAfterDrag}
-		}
-		updated = true
-		updatedIndex = index
-		break
-	}
-	if updated {
-		a.resultList.resultRevision++
-		a.resultList.results[updatedIndex].Revision = a.resultList.resultRevision
-		a.resultList.resultsSectionRevision++
-		a.previews.reconcileSelectedPreview()
-		keys := updatedResultBoundaryKeys(result, a.resultList.layout.GridLayout != nil)
-		if result.Preview == nil && result.Actions == nil && a.host != nil {
-			if len(keys) == 0 {
-				return updated
-			}
-			allFound := true
-			for _, key := range keys {
-				allFound = a.host.InvalidateBoundary(key) && allFound
-			}
-			if allFound || a.host.InvalidateBoundary(launcherview.LauncherResultBackgroundBoundaryKey(result.Id)) {
-				return updated
-			}
-		}
-		_ = a.window.Invalidate()
-	}
-	return updated
 }
 
 func (a *App) appendTypedResults(queryID string, results []queryResult) (bool, error) {
@@ -1044,14 +1027,17 @@ func fromCorePreview(preview plugin.WoxPreview) queryPreview {
 	for index, tag := range preview.PreviewTags {
 		tags[index] = previewTag{Label: tag.Label, Tooltip: tag.Tooltip}
 	}
-	return queryPreview{
-		PreviewType: preview.PreviewType, PreviewData: preview.PreviewData, WoxViewID: preview.WoxViewID, PreviewOverlayData: preview.PreviewOverlayData, DefaultHidden: preview.DefaultHidden,
+	return normalizePreviewMetadata(queryPreview{
+		PreviewType: preview.PreviewType, PreviewData: preview.PreviewData, WoxViewID: preview.WoxViewID, PreviewOverlayData: preview.PreviewOverlayData, DefaultHidden: preview.DefaultHidden, FallbackText: preview.FallbackText,
 		PreviewTags: tags, PreviewProperties: cloneStringMap(preview.PreviewProperties), ScrollPosition: preview.ScrollPosition,
-	}
+	})
 }
 
 func fromCoreTitleTag(tag plugin.QueryResultTitleTag) resultTitleTag {
-	converted := resultTitleTag{Text: tag.Text, Kind: tag.Kind, Tooltip: tag.Tooltip}
+	converted := resultTitleTag{
+		Text: tag.Text, Kind: tag.Kind, Tooltip: tag.Tooltip,
+		TooltipAgeFormat: tag.TooltipAgeFormat, TooltipSavedAt: tag.TooltipSavedAt,
+	}
 	if tag.Kind == plugin.QueryResultTitleTagKindHotkey {
 		converted.Labels = formatHotkeyLabels(tag.Text)
 	}
@@ -1059,6 +1045,9 @@ func fromCoreTitleTag(tag plugin.QueryResultTitleTag) resultTitleTag {
 }
 
 func fromCoreTitleTags(tags []plugin.QueryResultTitleTag) []resultTitleTag {
+	if len(tags) == 0 {
+		return nil
+	}
 	converted := make([]resultTitleTag, len(tags))
 	for index, tag := range tags {
 		converted[index] = fromCoreTitleTag(tag)
@@ -1067,6 +1056,9 @@ func fromCoreTitleTags(tags []plugin.QueryResultTitleTag) []resultTitleTag {
 }
 
 func fromCoreTails(tails []plugin.QueryResultTail) []resultTail {
+	if len(tails) == 0 {
+		return nil
+	}
 	converted := make([]resultTail, len(tails))
 	for index, tail := range tails {
 		converted[index] = resultTail{

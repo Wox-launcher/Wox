@@ -18,6 +18,37 @@ func (s stockRemotePreviewServices) ResultPreview(context.Context, string, strin
 	return s.preview, nil
 }
 
+// Switching rows keeps the newly selected text visible even if the previous request finishes late.
+func TestRemotePreviewShowsSelectedFallbackUntilReady(t *testing.T) {
+	loaded := plugin.WoxPreview{PreviewType: "markdown", PreviewData: "first page"}
+	controller := remotePreviewController{
+		isDestroyed: func() bool { return false }, services: stockRemotePreviewServices{preview: loaded},
+		lifecycleCtx: context.Background(), runOnUI: func(_ string, apply func()) error { apply(); return nil },
+		onReady: func() {}, remotePreviews: map[string]queryPreview{}, previewRequests: map[string]bool{},
+	}
+	first := fromCorePreview(plugin.WoxPreview{PreviewType: "remote", PreviewData: "/preview?id=first", FallbackText: "first URL"})
+	second := fromCorePreview(plugin.WoxPreview{PreviewType: "remote", PreviewData: "/preview?id=second", FallbackText: "second URL"})
+	if got := controller.resolvePreview(first); got.PreviewType != "text" || got.PreviewData != first.FallbackText || got.DefaultHidden {
+		t.Fatalf("pending preview = %+v", got)
+	}
+	// Launcher-created fallbacks may bypass the core adapter.
+	second.PreviewProperties = map[string]string{"Source": "web"}
+	if got := controller.resolvePreview(second); len(got.PreviewTags) != 1 || got.PreviewTags[0] != (previewTag{Label: "web", Tooltip: "Source"}) {
+		t.Fatalf("fallback lost preview metadata: %+v", got.PreviewTags)
+	}
+	controller.loadRemotePreview(first.PreviewData, first)
+	if got := controller.resolvePreview(second); got.PreviewType != "text" || got.PreviewData != second.FallbackText {
+		t.Fatalf("second row displayed another row's preview: %+v", got)
+	}
+	if got := controller.resolvePreview(first); got.PreviewType != loaded.PreviewType || got.PreviewData != loaded.PreviewData {
+		t.Fatalf("resolved preview = %+v", got)
+	}
+	controller.loadRemotePreview("/unavailable", second)
+	if got := controller.remotePreviews["/unavailable"]; got.PreviewType != "text" || got.PreviewData != second.FallbackText {
+		t.Fatalf("failed lookup dropped the fallback: %+v", got)
+	}
+}
+
 // Large interactive previews travel through the deferred preview cache.
 func TestRemoteWoxViewPreviewRetainsDocumentIdentity(t *testing.T) {
 	data := `{"version":1,"root":{"type":"column","children":[{"type":"text","props":{"text":"` + strings.Repeat("x", 1200) + `"}},{"type":"button","props":{"label":"Back","onPress":{"$handler":"back"}}},{"type":"line-chart","props":{"values":[1,2,3]}}]}}`

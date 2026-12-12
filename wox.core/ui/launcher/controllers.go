@@ -36,7 +36,6 @@ func (app *App) bindControllers() {
 	app.bindRuntimeSettings()
 	app.bindAISettings()
 	app.bindHotkeySettings()
-	app.bindNotes()
 	app.bindPreviews()
 	app.bindRequirements()
 	app.bindConflicts()
@@ -50,6 +49,16 @@ func (app *App) bindControllers() {
 // on launcher hide: a dedicated chat window may still own the shared session.
 func (a *App) disposeControllers() {
 	a.reconcileShellPreview(queryResult{})
+	a.syncWidgetPreview(false)
+	a.stopWidgetAutoPageTimer()
+	if a.widgets.observing {
+		a.widgetService().Observe(false, nil)
+		a.widgets = widgetState{}
+	}
+	a.stopIdleImageTrim()
+	a.stopDecorationTimer()
+	a.decoration.close()
+	a.stopMediaIndicator()
 	a.previews.clearPluginPreviewContext()
 	a.querySession.resetQueryLoadingLocked()
 	a.querySession.resetQueryTransitionLocked()
@@ -57,13 +66,13 @@ func (a *App) disposeControllers() {
 	a.quickSelect.stopQuickSelectLocked()
 	a.glance.stopGlanceLocked(true)
 	a.filePreview.cancelScheduledFilePreview()
+	a.filePreview.releaseMedia()
 	clear(a.filePreview.fileRequests)
 	clear(a.remotePreview.previewRequests)
 	a.imageStore.dispose()
 	a.nativeFile.dispose()
 	a.webView.dispose()
 	a.settingsWindow.clearFlashLocked()
-	a.notes.dispose()
 	a.tooltips.disposeOnUI()
 	a.chat.cancelChatAttachmentImports()
 	a.toolbar.toolbarRevision++

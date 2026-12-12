@@ -153,6 +153,7 @@ func (a *App) beginAICommandTemplateRow(fieldIndex int, template contract.AIComm
 			state.rowForm.values[definition.Value.Key] = value
 		}
 	}
+	a.formTables.refreshAICommandFields(state, "")
 	state.status = ""
 	a.formTables.updateFormTableTextInput(state.rowForm.editor != nil)
 	a.formTables.invalidateFormTableWindow()

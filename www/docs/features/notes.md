@@ -7,7 +7,7 @@ description: "Capture text, tables, and images in Wox Notes. Search, pin, and re
 
 <ReleaseStamp />
 
-Wox includes floating Notes so you can capture something without switching to a separate notes app.
+Wox v2.5.1 includes Notes. Starting with v2.5.2-beta.1, Notes is a separate plugin. Type `wpm install notes`, then install and enable the [Notes plugin](/store/plugins/4d8b0a4e-1fd5-4d96-9c51-6d64793683fa) by Wox Launcher.
 
 ![A Wox Note with a checklist, table, and quote](/images/guide/plugin_notes.png)
 
@@ -25,7 +25,9 @@ Notes can be pinned, including across macOS Spaces. You can export Markdown, tex
 
 ## Capture from other plugins
 
-Clipboard, File Search, Screenshot, Selection, Quick Jump, and Shell can save the current item to Notes from the Action Panel. You do not have to copy it by hand first.
+Select a supported item in Clipboard History, File Search, Screenshot History, or Quick Jump. Open the [Action Panel](/guide/usage/action-panel) and choose **Save to Notes**. The plugin creates and opens a new note with that content.
+
+You can also select text or a single file in another app, press the **Selection Hotkey**, and choose **Save to Notes**.
 
 ## How to use it
 
@@ -33,4 +35,4 @@ Clipboard, File Search, Screenshot, Selection, Quick Jump, and Shell can save th
 2. Write in the note window. The launcher can hide; the note stays open.
 3. Later, type `note` and pick the note to bring it back.
 
-Deleted notes are retained for 60 days before automatic cleanup. There is currently no launcher command or Notes view for browsing or restoring deleted notes.
+Deleting a note asks for confirmation and removes the record from synced settings.

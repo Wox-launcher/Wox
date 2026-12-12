@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const lastFullIndexElapsedMsKey = "last_full_index_elapsed_ms"
@@ -47,7 +48,7 @@ func (e *Engine) GetIndexStats(ctx context.Context) (IndexStatsSnapshot, error) 
 	// would always show "-" unless the last completed duration is persisted.
 	persistedElapsedMs, err := db.LastFullIndexElapsedMs(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to load last full index duration: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to load last full index duration: "+diagnostic.ErrorKind(err))
 	}
 
 	stats := IndexStatsSnapshot{

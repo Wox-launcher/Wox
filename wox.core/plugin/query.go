@@ -3,8 +3,11 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
+	"time"
 	"wox/common"
+	"wox/setting"
 	"wox/setting/definition"
 	"wox/util/selection"
 
@@ -21,6 +24,10 @@ const (
 	QueryTypeInput     QueryType = "input"     // user input query
 	QueryTypeSelection QueryType = "selection" // user selection query
 )
+
+// QueryContextDataRecipientKey marks a core handoff whose data belongs to one plugin.
+// The recipient still needs to match the query through normal keyword routing.
+const QueryContextDataRecipientKey = "__wox_query_context_recipient"
 
 const (
 	QueryResultActionTypeExecute QueryResultActionType = "execute"
@@ -43,7 +50,9 @@ const (
 	QueryRefinementTypeSingleSelect QueryRefinementType = "singleSelect"
 	QueryRefinementTypeMultiSelect  QueryRefinementType = "multiSelect"
 	QueryRefinementTypeToggle       QueryRefinementType = "toggle"
-	QueryRefinementTypeSort         QueryRefinementType = "sort"
+
+	// Deprecated: Use QueryRefinementTypeSingleSelect for sort controls.
+	QueryRefinementTypeSort QueryRefinementType = "sort"
 )
 
 // Query from Wox. See "Doc/Query.md" for details.
@@ -119,6 +128,20 @@ func (q *Query) HasScope() bool {
 	return !q.Scope.IsEmpty()
 }
 
+// contextDataForPlugin keeps handoff data private if the query's routing changes.
+func (q Query) contextDataForPlugin(pluginID string) common.ContextData {
+	recipient := q.ContextData[QueryContextDataRecipientKey]
+	if recipient == "" {
+		return q.ContextData
+	}
+	if q.TriggerKeyword == "" || !strings.EqualFold(recipient, pluginID) {
+		return nil
+	}
+	data := maps.Clone(q.ContextData)
+	delete(data, QueryContextDataRecipientKey)
+	return data
+}
+
 func (q *Query) String() string {
 	if q.Type == QueryTypeInput {
 		return q.RawQuery
@@ -140,10 +163,10 @@ type QueryEnv struct {
 
 	// These fields are core-only. Do not add them to SDK models or public plugin
 	// docs unless we explicitly decide to expose the behavior as public plugin API.
-	ActiveWindowId                           string `json:"-"` // exact top-level window id; Windows HWND, macOS CGWindowID
+	ActiveWindowId                           string `json:"-"` // exact top-level window ID, including KWin UUIDs
 	ActiveWindowIsOpenSaveDialog             bool   `json:"-"` // active window is open/save dialog when user query
 	ActiveWindowIsOpenSaveDialogSelectFolder bool   `json:"-"` // open/save dialog is folder-only; implies ActiveWindowIsOpenSaveDialog
-	IsMRU                                    bool   `json:"-"` // query is restoring MRU results
+	IsHomepage                               bool   `json:"-"` // query is restoring homepage results
 }
 
 // QueryResponse is the complete plugin answer for one query execution.
@@ -151,10 +174,12 @@ type QueryEnv struct {
 // such as refinements and layout hints into side channels. Keeping them in one
 // response lets the UI apply the controls and results from the same query id.
 type QueryResponse struct {
-	Results     []QueryResult
-	Refinements []QueryRefinement
-	Layout      QueryLayout
-	Context     QueryContext
+	QueryFailed        bool `json:"-"`
+	QueryBackpressured bool `json:"-"`
+	Results            []QueryResult
+	Refinements        []QueryRefinement
+	Layout             QueryLayout
+	Context            QueryContext
 	// PluginPreview is installed once for the active plugin context; later queries do not replace it.
 	PluginPreview *WoxPreview `json:",omitempty"`
 	// AutoRecordQueryHistory lets built-in Go plugins mark a successful display-only query as completed.
@@ -273,8 +298,25 @@ type QueryResultDragData struct {
 	PreventHideAfterDrag bool
 }
 
+// QueryResultRestore marks a QueryResult as restorable outside its original query.
+// Restorable results support Result Hotkeys/Aliases and, unless ExcludeFromHomepage is true, Homepage.
+type QueryResultRestore struct {
+	// Data carries optional plugin-defined payload needed to reconstruct this result later.
+	Data map[string]string `json:",omitempty"`
+	// Dynamic indicates display content changes over time (e.g. stock price, weather).
+	// On Homepage/Alias open, Wox renders the saved snapshot immediately and refreshes asynchronously.
+	Dynamic bool `json:",omitempty"`
+	// ExcludeFromHomepage keeps the result restorable for hotkeys and aliases without showing it on Homepage.
+	ExcludeFromHomepage bool `json:",omitempty"`
+}
+
 // Query result return from plugin
 type QueryResult struct {
+	producer              *Plugin
+	restoreItem           *setting.HomepageItem
+	isSnapshotPlaceholder bool
+	restoreTimedOut       bool
+	Payloads              []QueryResultPayload `json:",omitempty"`
 	// Result id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you
 	Id string
 	// Title support i18n
@@ -294,7 +336,7 @@ type QueryResult struct {
 	RankAboveUsage bool `json:"-"`
 	// IdentityKey optionally identifies one durable item or command, independent of its displayed text.
 	// Omit it for placeholders, prompts, and transient states without a durable identity.
-	// Usage history, MRU restore, and query pins use it; MRU HashBy also accepts the older "scoreKey".
+	// Usage history, result restoration, Homepage, Result Bindings, and query pins use it.
 	IdentityKey string
 	// Group results, Wox will group results by group name
 	Group string
@@ -308,18 +350,24 @@ type QueryResult struct {
 	Actions []QueryResultAction
 	// DragData declares what can be dragged out of Wox for this result.
 	DragData *QueryResultDragData
+	// Restore declares whether this result can be reconstructed offline/later for Homepage and Result Bindings.
+	// Leave nil for non-restorable placeholders, prompts, errors, and transient states.
+	Restore *QueryResultRestore `json:",omitempty"`
 }
 
 const (
-	QueryResultTitleTagKindAlias  = "alias"
-	QueryResultTitleTagKindHotkey = "hotkey"
+	QueryResultTitleTagKindAlias    = "alias"
+	QueryResultTitleTagKindHotkey   = "hotkey"
+	QueryResultTitleTagKindSnapshot = "snapshot"
 )
 
 // QueryResultTitleTag is one compact chip rendered after a result title.
 type QueryResultTitleTag struct {
-	Text    string
-	Kind    string
-	Tooltip string
+	Text             string
+	Kind             string
+	Tooltip          string
+	TooltipAgeFormat string    `json:"-"`
+	TooltipSavedAt   time.Time `json:"-"`
 }
 
 type QueryResultTail struct {
@@ -364,6 +412,11 @@ func NewQueryResultTailTexts(texts ...string) []QueryResultTail {
 }
 
 type QueryResultAction struct {
+	restoreDefault  bool
+	deferredRestore bool
+	callbackOwner   *Plugin
+	// HostCallbackId identifies the closure for this row when a runtime reuses public action IDs.
+	HostCallbackId string `json:",omitempty"`
 	// Action id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you
 	Id string
 	// Action type, use QueryResultActionTypeExecute for immediate execution and QueryResultActionTypeForm for form submission
@@ -397,7 +450,8 @@ type QueryResultAction struct {
 	OnSubmit func(ctx context.Context, actionContext FormActionContext) `json:"-"` // Exclude from JSON serialization
 
 	// internal use
-	IsSystemAction bool
+	IsInjectedAction bool `json:"-"`
+	IsSystemAction   bool
 	// Tail is optional trailing text on the Action Panel row, such as the
 	// usage-history score boost on Reset ranking.
 	Tail string
@@ -407,6 +461,8 @@ type QueryResultAction struct {
 }
 
 type ActionContext struct {
+	dispatchErr    *error
+	HostCallbackId string `json:"-"`
 	// The ID of the result that triggered this action
 	// This is automatically set by Wox when the action is invoked
 	// Useful for calling UpdateResult API to update the result's UI
@@ -419,6 +475,13 @@ type ActionContext struct {
 
 	// Additional data associate with this action
 	ContextData common.ContextData
+}
+
+// ReportDispatchError returns host dispatch failures to the originating Core action.
+func (c ActionContext) ReportDispatchError(err error) {
+	if c.dispatchErr != nil {
+		*c.dispatchErr = err
+	}
 }
 
 type FormActionContext struct {
@@ -458,6 +521,43 @@ func firstResultIdentityKey(values ...string) string {
 }
 
 func (q *QueryResult) ToUI() QueryResultUI {
+	var titleTags []QueryResultTitleTag
+	if len(q.TitleTags) > 0 {
+		titleTags = append([]QueryResultTitleTag(nil), q.TitleTags...)
+	}
+	var actions []QueryResultActionUI
+	if len(q.Actions) > 0 {
+		actions = make([]QueryResultActionUI, len(q.Actions))
+		for index := range q.Actions {
+			action := &q.Actions[index]
+			actionType := action.Type
+			if actionType == "" {
+				actionType = QueryResultActionTypeExecute
+			}
+			var searchAliases []string
+			if len(action.SearchAliases) > 0 {
+				searchAliases = append([]string(nil), action.SearchAliases...)
+			}
+			actions[index] = QueryResultActionUI{
+				RestoreDefault:         action.restoreDefault,
+				Id:                     action.Id,
+				Type:                   actionType,
+				Name:                   action.Name,
+				SearchAliases:          searchAliases,
+				Icon:                   action.Icon,
+				IsDefault:              action.IsDefault,
+				PreventHideAfterAction: action.PreventHideAfterAction,
+				ShowInToolbar:          action.ShowInToolbar,
+				Hotkey:                 action.Hotkey,
+				Form:                   action.Form,
+				ContextData:            action.ContextData,
+				IsInjectedAction:       action.IsInjectedAction,
+				IsSystemAction:         action.IsSystemAction,
+				Tail:                   action.Tail,
+				TailIcon:               action.TailIcon,
+			}
+		}
+	}
 	return QueryResultUI{
 		Id:                q.Id,
 		Title:             q.Title,
@@ -468,39 +568,23 @@ func (q *QueryResult) ToUI() QueryResultUI {
 		Score:             q.Score,
 		Group:             q.Group,
 		GroupScore:        q.GroupScore,
-		TitleTags:         append([]QueryResultTitleTag(nil), q.TitleTags...),
+		TitleTags:         titleTags,
 		Tails:             q.Tails,
 		DragData:          q.DragData,
-		Actions: lo.Map(q.Actions, func(action QueryResultAction, index int) QueryResultActionUI {
-			actionType := action.Type
-			if actionType == "" {
-				actionType = QueryResultActionTypeExecute
-			}
-			return QueryResultActionUI{
-				Id:                     action.Id,
-				Type:                   actionType,
-				Name:                   action.Name,
-				SearchAliases:          append([]string(nil), action.SearchAliases...),
-				Icon:                   action.Icon,
-				IsDefault:              action.IsDefault,
-				PreventHideAfterAction: action.PreventHideAfterAction,
-				ShowInToolbar:          action.ShowInToolbar,
-				Hotkey:                 action.Hotkey,
-				Form:                   action.Form,
-				ContextData:            action.ContextData,
-				IsSystemAction:         action.IsSystemAction,
-				Tail:                   action.Tail,
-				TailIcon:               action.TailIcon,
-			}
-		}),
+		Actions:           actions,
 	}
 }
 
 func (q *QueryResponse) ToUI() QueryResponseUI {
+	var results []QueryResultUI
+	if len(q.Results) > 0 {
+		results = make([]QueryResultUI, len(q.Results))
+		for index := range q.Results {
+			results[index] = q.Results[index].ToUI()
+		}
+	}
 	return QueryResponseUI{
-		Results: lo.Map(q.Results, func(result QueryResult, index int) QueryResultUI {
-			return result.ToUI()
-		}),
+		Results:       results,
 		Refinements:   q.Refinements,
 		Layout:        q.Layout,
 		Context:       q.Context,
@@ -556,6 +640,8 @@ type PushResultsPayload struct {
 }
 
 type QueryResultActionUI struct {
+	RestoreDefault         bool `json:",omitempty"`
+	IsInjectedAction       bool
 	Id                     string
 	Type                   QueryResultActionType
 	Name                   string
@@ -602,6 +688,7 @@ type QueryResultActionUI struct {
 //	    api.UpdateResult(ctx, *updatableResult)
 //	}
 type UpdatableResult struct {
+	Payloads *[]QueryResultPayload `json:",omitempty"`
 	// Id is required - identifies which result to update
 	Id string
 

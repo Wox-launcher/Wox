@@ -7,15 +7,19 @@ import (
 	"wox/common"
 )
 
-// ResultBinding is a user-defined hotkey or alias for one restorable MRU result.
-// Hash is assigned at create time with the plugin's MRU HashBy rules and is the
-// durable identity for later restore, edit, and MRU updates.
+// ResultBinding is a user-defined hotkey or alias for one restorable query result.
+// Hash is derived from pluginId + identityKey (or title + subTitle) and serves as the
+// durable identity for offline snapshot reconstruction, restore, and edits.
 type ResultBinding struct {
 	Hash        string
 	PluginID    string
+	IdentityKey string `json:",omitempty"`
 	Title       string
 	SubTitle    string
 	Icon        common.WoxImage
+	TailsJSON   string `json:",omitempty"`
+	ActionsJSON string `json:",omitempty"`
+	IsDynamic   bool   `json:",omitempty"`
 	ContextData common.ContextData
 	Hotkey      string
 	Alias       string
@@ -33,6 +37,31 @@ func IsSingleWordResultAlias(alias string) bool {
 		return false
 	}
 	return strings.IndexFunc(trimmed, unicode.IsSpace) < 0
+}
+
+// MergeResultHotkeysAndAliases combines each binding by its durable result hash.
+func MergeResultHotkeysAndAliases(hotkeys, aliases []ResultBinding) []ResultBinding {
+	bindings := make([]ResultBinding, 0, len(hotkeys))
+	byHash := make(map[string]int, len(hotkeys))
+	for _, binding := range CloneResultBindings(hotkeys) {
+		if binding.Hotkey != "" {
+			binding.Alias = ""
+			byHash[binding.Hash] = len(bindings)
+			bindings = append(bindings, binding)
+		}
+	}
+	for _, binding := range CloneResultBindings(aliases) {
+		if binding.Alias == "" {
+			continue
+		}
+		if index, ok := byHash[binding.Hash]; ok {
+			bindings[index].Alias = binding.Alias
+		} else {
+			binding.Hotkey = ""
+			bindings = append(bindings, binding)
+		}
+	}
+	return bindings
 }
 
 // CloneResultBindings copies a binding slice so callers can edit without sharing storage.

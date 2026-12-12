@@ -4,26 +4,33 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"wox/plugin"
 	"wox/plugin/system"
+	"wox/plugin/system/browser_bookmark/indexstats"
 	"wox/util"
 	"wox/util/browser"
+	"wox/util/diagnostic"
 
-	_ "github.com/mattn/go-sqlite3"
-	"github.com/mitchellh/go-homedir"
+	"github.com/mattn/go-sqlite3"
 )
 
 func init() {
-	registerBrowserBookmarkLoader(browser.BrowserIDFirefox, func(c *BrowserBookmarkPlugin, ctx context.Context) []Bookmark {
+	registerBrowserBookmarkLoader(browser.BrowserIDFirefox, func(c *bookmarkScan, ctx context.Context) []Bookmark {
 		return c.loadFirefoxBookmarks(ctx)
 	})
 }
 
-func (c *BrowserBookmarkPlugin) loadFirefoxBookmarks(ctx context.Context) []Bookmark {
+func (c *bookmarkScan) loadFirefoxBookmarks(ctx context.Context) []Bookmark {
+	return c.loadFirefoxBookmarksFromRootDirs(ctx, getFirefoxBookmarkRootDirs(), "Firefox")
+}
+
+// getFirefoxBookmarkRootDirs keeps profile discovery and local verification in sync.
+func getFirefoxBookmarkRootDirs() []string {
 	var roots []string
 
 	switch {
@@ -35,21 +42,16 @@ func (c *BrowserBookmarkPlugin) loadFirefoxBookmarks(ctx context.Context) []Book
 			roots = append(roots, filepath.Join(appData, "Mozilla", "Firefox"))
 		}
 	case util.IsLinux():
-		roots = []string{
-			"~/.mozilla/firefox",
-			"~/snap/firefox/common/.mozilla/firefox",
-			"~/.var/app/org.mozilla.firefox/.mozilla/firefox",
-		}
-	default:
-		return []Bookmark{}
+		roots = getLinuxBookmarkRootDirs(browser.BrowserIDFirefox)
 	}
 
-	return c.loadFirefoxBookmarksFromRootDirs(ctx, roots, "Firefox")
+	return roots
 }
 
-func (c *BrowserBookmarkPlugin) loadFirefoxBookmarksFromRootDirs(ctx context.Context, rootDirs []string, browserName string) []Bookmark {
+func (c *bookmarkScan) loadFirefoxBookmarksFromRootDirs(ctx context.Context, rootDirs []string, browserName string) []Bookmark {
 	profileDirs := c.resolveFirefoxProfileDirs(ctx, rootDirs, browserName)
 	if len(profileDirs) == 0 {
+		c.stats.Places.Record(0, indexstats.NotFound)
 		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("%s profiles not found in candidate roots", browserName))
 		return []Bookmark{}
 	}
@@ -63,7 +65,7 @@ func (c *BrowserBookmarkPlugin) loadFirefoxBookmarksFromRootDirs(ctx context.Con
 	return bookmarks
 }
 
-func (c *BrowserBookmarkPlugin) resolveFirefoxProfileDirs(ctx context.Context, rootDirs []string, browserName string) []string {
+func (c *bookmarkScan) resolveFirefoxProfileDirs(ctx context.Context, rootDirs []string, browserName string) []string {
 	seen := map[string]struct{}{}
 	var profileDirs []string
 
@@ -79,9 +81,10 @@ func (c *BrowserBookmarkPlugin) resolveFirefoxProfileDirs(ctx context.Context, r
 	}
 
 	for _, rootDir := range rootDirs {
-		resolvedRoot, err := homedir.Expand(rootDir)
+		resolvedRoot, err := util.ExpandHomeDir(rootDir)
 		if err != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error expanding %s root path: %s", browserName, err.Error()))
+			c.stats.Places.Record(0, indexstats.FileFailure(err, indexstats.ReadError))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error expanding %s root path: %s", browserName, diagnostic.ErrorKind(err)))
 			continue
 		}
 
@@ -93,16 +96,14 @@ func (c *BrowserBookmarkPlugin) resolveFirefoxProfileDirs(ctx context.Context, r
 	return profileDirs
 }
 
-func (c *BrowserBookmarkPlugin) resolveFirefoxProfileDirsByRoot(ctx context.Context, rootDir string) []string {
-	entries, err := os.ReadDir(rootDir)
-	if err != nil {
+func (c *bookmarkScan) resolveFirefoxProfileDirsByRoot(ctx context.Context, rootDir string) []string {
+	if _, err := os.ReadDir(rootDir); err != nil {
 		if !os.IsNotExist(err) {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error reading Firefox root directory: %s", err.Error()))
+			c.stats.Places.Record(0, indexstats.FileFailure(err, indexstats.ReadError))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error reading Firefox root directory: %s", diagnostic.ErrorKind(err)))
 		}
 		return []string{}
 	}
-
-	_ = entries
 
 	var profileDirs []string
 	seen := map[string]struct{}{}
@@ -123,12 +124,17 @@ func (c *BrowserBookmarkPlugin) resolveFirefoxProfileDirsByRoot(ctx context.Cont
 		for _, dir := range dirs {
 			add(dir)
 		}
+	} else if !os.IsNotExist(err) {
+		c.stats.Places.Record(0, indexstats.FileFailure(err, indexstats.ReadError))
 	}
 
 	// 2) Fallback scan common locations for profile folders that contain places.sqlite.
 	for _, baseDir := range []string{rootDir, filepath.Join(rootDir, "Profiles")} {
 		baseEntries, err := os.ReadDir(baseDir)
 		if err != nil {
+			if !os.IsNotExist(err) {
+				c.stats.Places.Record(0, indexstats.FileFailure(err, indexstats.ReadError))
+			}
 			continue
 		}
 		for _, entry := range baseEntries {
@@ -136,8 +142,11 @@ func (c *BrowserBookmarkPlugin) resolveFirefoxProfileDirsByRoot(ctx context.Cont
 				continue
 			}
 			dir := filepath.Join(baseDir, entry.Name())
-			if util.IsFileExists(filepath.Join(dir, "places.sqlite")) {
+			info, err := os.Stat(filepath.Join(dir, "places.sqlite"))
+			if err == nil && !info.IsDir() {
 				add(dir)
+			} else if err != nil && !os.IsNotExist(err) {
+				c.stats.Places.Record(0, indexstats.FileFailure(err, indexstats.ReadError))
 			}
 		}
 	}
@@ -145,7 +154,7 @@ func (c *BrowserBookmarkPlugin) resolveFirefoxProfileDirsByRoot(ctx context.Cont
 	return profileDirs
 }
 
-func (c *BrowserBookmarkPlugin) parseFirefoxProfilesIni(profilesIniPath string, rootDir string) ([]string, error) {
+func (c *bookmarkScan) parseFirefoxProfilesIni(profilesIniPath string, rootDir string) ([]string, error) {
 	file, err := os.Open(profilesIniPath)
 	if err != nil {
 		return nil, err
@@ -222,14 +231,26 @@ func (c *BrowserBookmarkPlugin) parseFirefoxProfilesIni(profilesIniPath string, 
 	return result, nil
 }
 
-func (c *BrowserBookmarkPlugin) loadFirefoxBookmarkFromPlacesFile(ctx context.Context, placesFile string) []Bookmark {
+func (c *bookmarkScan) loadFirefoxBookmarkFromPlacesFile(ctx context.Context, placesFile string) []Bookmark {
 	if _, err := os.Stat(placesFile); os.IsNotExist(err) {
+		c.stats.Places.Record(0, indexstats.NotFound)
 		return []Bookmark{}
 	}
 
-	db, err := sql.Open("sqlite3", placesFile+"?mode=ro&_busy_timeout=2000")
+	// Firefox can hold an exclusive lock for its entire lifetime. Query a private
+	// copy so SQLite can recover the WAL without touching the browser's files.
+	snapshotFile, cleanup, err := snapshotFirefoxPlacesFile(placesFile)
 	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening Firefox places database: %s", err.Error()))
+		c.stats.Places.Record(0, indexstats.FileFailure(err, indexstats.ReadError))
+		util.GetLogger().Error(ctx, fmt.Sprintf("error snapshotting Firefox places database: %s", diagnostic.ErrorKind(err)))
+		return []Bookmark{}
+	}
+	defer cleanup()
+
+	db, err := sql.Open("sqlite3", snapshotFile+"?mode=rw&_busy_timeout=2000")
+	if err != nil {
+		c.stats.Places.Record(0, indexstats.FileFailure(err, indexstats.DatabaseError))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error opening Firefox places database: %s", firefoxPlacesErrorKind(err)))
 		return []Bookmark{}
 	}
 	defer db.Close()
@@ -243,16 +264,19 @@ func (c *BrowserBookmarkPlugin) loadFirefoxBookmarkFromPlacesFile(ctx context.Co
 		  AND p.url <> ''
 	`)
 	if queryErr != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error querying Firefox places database: %s", queryErr.Error()))
+		c.stats.Places.Record(0, indexstats.FileFailure(queryErr, indexstats.DatabaseError))
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error querying Firefox places database: %s", firefoxPlacesErrorKind(queryErr)))
 		return []Bookmark{}
 	}
 	defer rows.Close()
 
+	outcome := indexstats.Success
 	var bookmarks []Bookmark
 	for rows.Next() {
 		var title sql.NullString
 		var url sql.NullString
 		if scanErr := rows.Scan(&title, &url); scanErr != nil {
+			outcome = indexstats.DatabaseError
 			continue
 		}
 
@@ -283,8 +307,19 @@ func (c *BrowserBookmarkPlugin) loadFirefoxBookmarkFromPlacesFile(ctx context.Co
 	}
 
 	if rowsErr := rows.Err(); rowsErr != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error iterating Firefox places rows: %s", rowsErr.Error()))
+		outcome = indexstats.FileFailure(rowsErr, indexstats.DatabaseError)
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error iterating Firefox places rows: %s", firefoxPlacesErrorKind(rowsErr)))
 	}
 
+	c.stats.Places.Record(len(bookmarks), outcome)
 	return bookmarks
+}
+
+// firefoxPlacesErrorKind preserves SQLite's numeric reason without including database paths or values.
+func firefoxPlacesErrorKind(err error) string {
+	var dbErr sqlite3.Error
+	if errors.As(err, &dbErr) {
+		return fmt.Sprintf("sqlite(code=%d extended=%d)", dbErr.Code, dbErr.ExtendedCode)
+	}
+	return diagnostic.ErrorKind(err)
 }

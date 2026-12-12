@@ -3,34 +3,47 @@ package fileicon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 	"wox/util"
 	"wox/util/imagecache"
 
 	"github.com/disintegration/imaging"
 	win "github.com/lxn/win"
-	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows"
 )
 
-// Windows implementation using SHGetFileInfoW to retrieve the HICON for a file extension
-// and converting it to PNG, cached on disk by extension.
+// Windows file-type icons come directly from the Shell on a COM-initialized
+// worker. Individual icon containers retain the per-file extraction path.
 
 var (
-	shell32       = syscall.NewLazyDLL("shell32.dll")
-	user32        = syscall.NewLazyDLL("user32.dll")
-	shGetFileInfo = shell32.NewProc("SHGetFileInfoW")
-	extractIconEx = shell32.NewProc("ExtractIconExW")
-	shellIconMu   sync.Mutex
+	shell32               = syscall.NewLazyDLL("shell32.dll")
+	user32                = syscall.NewLazyDLL("user32.dll")
+	shGetFileInfo         = shell32.NewProc("SHGetFileInfoW")
+	extractIconEx         = shell32.NewProc("ExtractIconExW")
+	shellIconMu           sync.Mutex
+	defaultFileTypeIconMu sync.Mutex
 
 	privateExtractIcons iconExtractionProcedure = user32.NewProc("PrivateExtractIconsW")
+
+	fileTypeFallbackCache = util.NewHashMap[string, cachedFileTypeFallback]()
 )
+
+type cachedFileTypeFallback struct {
+	fallbackPath string
+	expiresAt    time.Time
+}
+
+const fileTypeFallbackCacheTTL = 5 * time.Minute
 
 // iconExtractionProcedure keeps the native return-value and handle-ownership contract testable.
 type iconExtractionProcedure interface {
@@ -47,6 +60,7 @@ type shFileInfo struct {
 }
 
 const (
+	SHGFI_SMALLICON                      = 0x000000001
 	SHGFI_ICON                           = 0x000000100
 	SHGFI_LARGEICON                      = 0x000000000
 	SHGFI_USEFILEATTRIBUTES              = 0x000000010
@@ -69,94 +83,6 @@ func parseIconLocation(location string) (path string, index int) {
 	return expandIconEnvironment(path), index
 }
 
-// getIconFromRegistry tries to get icon from registry DefaultIcon key
-func getIconFromRegistry(ext string) (win.HICON, error) {
-	// Open HKEY_CLASSES_ROOT\.ext
-	key, err := registry.OpenKey(registry.CLASSES_ROOT, ext, registry.QUERY_VALUE)
-	if err != nil {
-		return 0, err
-	}
-	defer key.Close()
-
-	// Get the ProgID
-	progID, _, err := key.GetStringValue("")
-	if err != nil {
-		return 0, err
-	}
-
-	// Open HKEY_CLASSES_ROOT\ProgID\DefaultIcon
-	iconKey, err := registry.OpenKey(registry.CLASSES_ROOT, progID+`\DefaultIcon`, registry.QUERY_VALUE)
-	if err != nil {
-		return 0, err
-	}
-	defer iconKey.Close()
-
-	// Get the default icon location
-	iconLocation, _, err := iconKey.GetStringValue("")
-	if err != nil {
-		return 0, err
-	}
-
-	// Parse and extract icon
-	iconPath, iconIndex := parseIconLocation(iconLocation)
-	lpIconPath, err := syscall.UTF16PtrFromString(iconPath)
-	if err != nil {
-		return 0, err
-	}
-
-	var hIconLarge win.HICON
-	ret, _, _ := extractIconEx.Call(
-		uintptr(unsafe.Pointer(lpIconPath)),
-		uintptr(iconIndex),
-		uintptr(unsafe.Pointer(&hIconLarge)),
-		0, // don't need small icon
-		1,
-	)
-
-	if ret == 0 || ret == 0xFFFFFFFF || hIconLarge == 0 {
-		return 0, errors.New("ExtractIconEx failed")
-	}
-
-	return hIconLarge, nil
-}
-
-// getIconFromSHGetFileInfo fallback method using SHGetFileInfo
-func getIconFromSHGetFileInfo(ext string) (win.HICON, error) {
-	tmp, err := os.CreateTemp("", "wox_ext_*"+ext)
-	if err != nil {
-		return 0, err
-	}
-	tmp.Close()
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-
-	lpPath, err := syscall.UTF16PtrFromString(tmpPath)
-	if err != nil {
-		return 0, err
-	}
-
-	var shfi shFileInfo
-	shellIconMu.Lock()
-	defer shellIconMu.Unlock()
-	// Bug fix: application indexing can request many file-type icons in
-	// parallel during smoke startup. Serializing the shell icon fallback avoids
-	// concurrent SHGetFileInfoW access that can terminate the Windows process
-	// before Go error handling can recover.
-	ret, _, _ := shGetFileInfo.Call(
-		uintptr(unsafe.Pointer(lpPath)),
-		0,
-		uintptr(unsafe.Pointer(&shfi)),
-		uintptr(unsafe.Sizeof(shfi)),
-		uintptr(SHGFI_ICON|SHGFI_LARGEICON),
-	)
-
-	if ret == 0 || shfi.HIcon == 0 {
-		return 0, errors.New("SHGetFileInfo failed")
-	}
-
-	return shfi.HIcon, nil
-}
-
 func getFileIconImpl(ctx context.Context, filePath string, size int) (string, error) {
 	if strings.TrimSpace(filePath) == "" {
 		return "", errors.New("empty path")
@@ -176,7 +102,7 @@ func getFileIconImpl(ctx context.Context, filePath string, size int) (string, er
 	// Check if the file is an offline file (e.g. OneDrive, Phone Link)
 	// If it is, avoid reading its contents to extract high res icons, to prevent triggering an automatic file download.
 	if isOfflineIconSource(fi) {
-		util.GetLogger().Debug(ctx, "File is offline, falling back to extension icon to avoid download: "+filePath)
+		util.GetLogger().Debug(ctx, "File is offline, falling back to extension icon to avoid download")
 		return getFileTypeIconImpl(ctx, filepath.Ext(filePath), size)
 	}
 
@@ -189,18 +115,11 @@ func getFileIconImpl(ctx context.Context, filePath string, size int) (string, er
 		img, err = getShellFileIcon(ctx, filePath, size)
 	}
 	if err != nil {
-		util.GetLogger().Debug(ctx, "No embedded file icon found, fallback to associated file type icon: "+filePath)
+		util.GetLogger().Debug(ctx, "No embedded file icon found, fallback to associated file type icon")
 		return GetFileTypeIconWithSize(ctx, filepath.Ext(filePath), size)
 	}
 
-	if mkdirErr := os.MkdirAll(filepath.Dir(cachePath), 0o755); mkdirErr != nil {
-		return "", errors.New("failed to create cache dir: " + mkdirErr.Error())
-	}
-	if saveErr := imaging.Save(img, cachePath); saveErr != nil {
-		return "", errors.New("failed to save icon to cache for " + filePath + ": " + saveErr.Error())
-	}
-
-	return cachePath, nil
+	return publishIconPNG(ctx, cachePath, img)
 }
 
 // isOfflineIconSource prevents native extraction from hydrating cloud placeholders.
@@ -328,29 +247,49 @@ func getHighResDefaultIcon(ctx context.Context) (image.Image, error) {
 }
 
 func getStandardDefaultIcon(ctx context.Context) (image.Image, error) {
-	exeExtension, err := syscall.UTF16PtrFromString(".exe")
+	return fileTypeIconWorker.load(ctx, ".exe", util.ResultListIconSize)
+}
+
+// getOrCreateDefaultFileTypeIcon returns the shared fallback file-type icon PNG,
+// extracting and caching it once under .__unknown across all unregistered extensions.
+func getOrCreateDefaultFileTypeIcon(ctx context.Context, size int) (string, error) {
+	fallbackPath := buildCachePath(".__unknown", size)
+	if info, err := os.Stat(fallbackPath); err == nil {
+		imagecache.Touch(ctx, fallbackPath, info)
+		return fallbackPath, nil
+	}
+
+	defaultFileTypeIconMu.Lock()
+	defer defaultFileTypeIconMu.Unlock()
+
+	if info, err := os.Stat(fallbackPath); err == nil {
+		imagecache.Touch(ctx, fallbackPath, info)
+		return fallbackPath, nil
+	}
+
+	img, err := getHighResDefaultIcon(ctx)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
-	var shfi shFileInfo
-	ret, _, _ := shGetFileInfo.Call(
-		uintptr(unsafe.Pointer(exeExtension)),
-		FILE_ATTRIBUTE_NORMAL,
-		uintptr(unsafe.Pointer(&shfi)),
-		uintptr(unsafe.Sizeof(shfi)),
-		SHGFI_ICON|SHGFI_LARGEICON|SHGFI_USEFILEATTRIBUTES,
-	)
-	if ret == 0 || shfi.HIcon == 0 {
-		return nil, errors.New("failed to get default Windows executable icon")
-	}
-	defer win.DestroyIcon(shfi.HIcon)
-
-	util.GetLogger().Info(ctx, "Using Windows standard default executable icon as fallback")
-	return convertIconToImage(ctx, shfi.HIcon)
+	return publishIconPNG(ctx, fallbackPath, img)
 }
 
 func getFileTypeIconImpl(ctx context.Context, ext string, size int) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if ext == ".__unknown" {
+		fallbackPath, err := getOrCreateDefaultFileTypeIcon(ctx, size)
+		if err != nil {
+			return "", errors.New("failed to get fallback file type icon for " + ext + ": " + err.Error())
+		}
+		return fallbackPath, nil
+	}
+
 	cachePath := buildCachePath(ext, size)
 
 	// Check cache first
@@ -359,39 +298,74 @@ func getFileTypeIconImpl(ctx context.Context, ext string, size int) (string, err
 		return cachePath, nil
 	}
 
-	// Try registry method first (more accurate for associated file types)
-	var hIcon win.HICON
-	var err error
-	var img image.Image
+	// Reuse the shared generic fallback after failed Shell requests instead of
+	// repeatedly extracting shell32.dll and writing duplicate PNGs per extension.
+	if cached, hit := fileTypeFallbackCache.Load(cachePath); hit && time.Now().Before(cached.expiresAt) {
+		if info, err := os.Stat(cached.fallbackPath); err == nil {
+			imagecache.Touch(ctx, cached.fallbackPath, info)
+			return cached.fallbackPath, nil
+		}
+	}
 
-	hIcon, err = getIconFromRegistry(ext)
+	// Ask the Shell for a type icon without accessing an individual file.
+	img, err := fileTypeIconWorker.load(ctx, ext, size)
 	if err != nil {
-		// Bug fix: SHGetFileInfoW can terminate the Windows smoke process for
-		// some transient extension lookups before Go can recover. When registry
-		// association lookup fails, use Wox's default shell icon extraction
-		// instead of the unsafe shell file-type fallback.
-		img, err = getHighResDefaultIcon(ctx)
-		if err != nil {
-			return "", errors.New("failed to get fallback file type icon for " + ext + ": " + err.Error())
+		// Canceled requests must not poison the type cache with generic artwork.
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
-	} else {
-		defer win.DestroyIcon(hIcon)
-		var convErr error
-		// Convert HICON to image
-		img, convErr = convertIconToImage(ctx, hIcon)
-		if convErr != nil {
-			return "", errors.New("failed to convert icon to image for " + ext + ": " + convErr.Error())
+		util.GetLogger().Debug(ctx, fmt.Sprintf("Shell file-type icon failed for %q, using generic icon: %v", ext, err))
+		fallbackPath, fallbackErr := getOrCreateDefaultFileTypeIcon(ctx, size)
+		if fallbackErr != nil {
+			return "", errors.New("failed to get fallback file type icon for " + ext + ": " + fallbackErr.Error())
 		}
+		fileTypeFallbackCache.Store(cachePath, cachedFileTypeFallback{
+			fallbackPath: fallbackPath,
+			expiresAt:    time.Now().Add(fileTypeFallbackCacheTTL),
+		})
+		return fallbackPath, nil
 	}
 
-	// Ensure cache dir exists and save
+	return publishIconPNG(ctx, cachePath, img)
+}
+
+// Publish only a fully encoded PNG. Readers may open the final path as soon
+// as it exists, including while another request is extracting the same icon.
+func publishIconPNG(ctx context.Context, cachePath string, img image.Image) (string, error) {
 	cacheDir := filepath.Dir(cachePath)
-	if mkdirErr := os.MkdirAll(cacheDir, 0o755); mkdirErr != nil {
-		return "", errors.New("failed to create cache dir: " + mkdirErr.Error())
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return "", err
 	}
-
-	if saveErr := imaging.Save(img, cachePath); saveErr != nil {
-		return "", errors.New("failed to save icon to cache for " + ext + ": " + saveErr.Error())
+	tmp, err := os.CreateTemp(cacheDir, "fileicon_*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	encodeErr := png.Encode(tmp, img)
+	closeErr := tmp.Close()
+	if encodeErr != nil {
+		return "", encodeErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	sourcePath, err := windows.UTF16PtrFromString(tmpPath)
+	if err != nil {
+		return "", err
+	}
+	targetPath, err := windows.UTF16PtrFromString(cachePath)
+	if err != nil {
+		return "", err
+	}
+	// First publisher wins. Replacing an existing PNG can briefly prevent
+	// concurrent Windows readers from opening it, even with atomic rename.
+	if err := windows.MoveFile(sourcePath, targetPath); err != nil {
+		if info, statErr := os.Stat(cachePath); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			imagecache.Touch(ctx, cachePath, info)
+			return cachePath, nil
+		}
+		return "", err
 	}
 
 	return cachePath, nil

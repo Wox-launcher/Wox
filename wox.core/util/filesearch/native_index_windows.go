@@ -10,11 +10,17 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/util"
 	"wox/util/filesearch/column"
 	"wox/util/filesearchservice"
 )
+
+// defaultStartupDeferredLogBytes avoids replaying large accumulated NTFS journals into
+// the main Wox Go heap on startup; the volume worker hands them directly to the isolated
+// compaction helper before resuming USN replay.
+const defaultStartupDeferredLogBytes int64 = 2 << 20
 
 type nativeVolumeState struct {
 	building bool
@@ -41,6 +47,8 @@ type ntfsNameIndex struct {
 	changes    chan struct{}
 	callbacks  nativeIndexCallbacks
 	runStarted time.Time
+	volumes    []string
+	ignoreKey  string // Protected by the engine lifecycle lock.
 }
 
 // openNativeNameIndex restores mappings immediately, then catches up each
@@ -51,13 +59,31 @@ func openNativeNameIndex(ctx context.Context, dir string, callbacks nativeIndexC
 	}
 	// Reuse the old/new path resolution already needed by content indexing.
 	// Subscribers receive changes even when content extraction is disabled.
-	content, wants := callbacks.content, callbacks.wantsContent
+	content, wants, contentScopes := callbacks.content, callbacks.wantsContent, callbacks.contentScopes
 	callbacks.availability = sharedNativeChanges.setAvailable
 	callbacks.wantsContent = func() bool {
 		sharedNativeChanges.mu.Lock()
 		subscribed := len(sharedNativeChanges.feeds) != 0
 		sharedNativeChanges.mu.Unlock()
 		return subscribed || content != nil && (wants == nil || wants())
+	}
+	callbacks.notificationScopes = func(volume string) ([]string, bool) {
+		scopes := sharedNativeChanges.scopePaths(volume)
+		if content != nil && (wants == nil || wants()) {
+			if contentScopes == nil {
+				return nil, true
+			}
+			roots, known := contentScopes()
+			if !known {
+				return nil, true
+			}
+			for _, root := range roots {
+				if pathWithinScope(volume, root) {
+					scopes = append(scopes, root)
+				}
+			}
+		}
+		return scopes, false
 	}
 	callbacks.content = func(ctx context.Context, notifications []ContentHookNotification) {
 		if content != nil && (wants == nil || wants()) {
@@ -85,14 +111,26 @@ func newNTFSNameIndex(ctx context.Context, dir string, roots []string, stream fa
 	}
 	workerCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	index := &ntfsNameIndex{directory: newDirectoryIndex(dir), cancel: cancel, work: make(chan struct{}, 1), states: make(map[string]nativeVolumeState), notify: callbacks.status, callbacks: callbacks}
+	index.volumes = roots
+	if callbacks.ignore != nil {
+		index.ignoreKey = callbacks.ignore.CacheKey()
+	}
 	for _, root := range roots {
+		if callbacks.ignore != nil && callbacks.ignore.IgnorePath(root, root) {
+			continue
+		}
 		id := normalizePath(root)
 		if _, exists := index.states[id]; exists {
 			continue
 		}
-		if err := index.directory.attach(RootRecord{ID: id, Path: root}); err != nil {
+		if err := index.directory.attachWithDeferredLog(RootRecord{ID: id, Path: root}, defaultStartupDeferredLogBytes); err != nil {
 			_ = index.Close()
 			return nil, err
+		}
+		if callbacks.ignore != nil {
+			shard := index.directory.shards[id]
+			filter := nativeQueryVisibility{rules: callbacks.ignore, cacheDir: index.directory.shardDirectory(id)}
+			shard.store.SetQueryProjection(&filter)
 		}
 		state := nativeVolumeState{}
 		state.pending = errors.Is(index.directory.shards[id].store.Read(func(column.View) error { return nil }), column.ErrNotReady)
@@ -100,7 +138,7 @@ func newNTFSNameIndex(ctx context.Context, dir string, roots []string, stream fa
 		if callbacks.loadElapsed != nil {
 			elapsed, err := callbacks.loadElapsed(ctx, id)
 			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch failed to restore NTFS build duration for %s: %v", root, err))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch failed to restore NTFS build duration for %s: %s", diagnostic.PathKind(root), diagnostic.ErrorKind(err)))
 			} else {
 				state.elapsed = max(0, elapsed)
 			}
@@ -114,10 +152,16 @@ func newNTFSNameIndex(ctx context.Context, dir string, roots []string, stream fa
 	}
 	for id, shard := range index.directory.shards {
 		index.workers.Add(1)
+		volumeRoot := shard.root.Path
+		var scopeFn func() ([]string, bool)
+		if callbacks.notificationScopes != nil {
+			scopeFn = func() ([]string, bool) { return callbacks.notificationScopes(volumeRoot) }
+		}
 		go index.runVolume(workerCtx, id, &ntfsSource{
-			root: shard.root.Path, store: shard.store, stream: stream, notify: callbacks.content, wantsNotifications: callbacks.wantsContent,
-			progress: func(progress nativeBuildProgress) { index.updateProgress(id, progress) },
-			changed:  index.queueStatusChange,
+			root: shard.root.Path, store: shard.store, stream: stream, notify: callbacks.content, wantsNotifications: callbacks.wantsContent, notificationScopes: scopeFn,
+			startedAt: time.Now(),
+			progress:  func(progress nativeBuildProgress) { index.updateProgress(id, progress) },
+			changed:   index.queueStatusChange,
 		})
 	}
 	return index, nil
@@ -165,18 +209,36 @@ func (i *ntfsNameIndex) publishStatusChanges(ctx context.Context) {
 // Missing or expired journals require a fresh build through the same work slot.
 func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSource) {
 	defer i.workers.Done()
+	availableKnown := false
+	lastAvailable := false
 	setAvailable := func(available bool) {
+		if availableKnown && lastAvailable == available {
+			return
+		}
+		availableKnown = true
+		lastAvailable = available
 		if i.callbacks.availability != nil {
 			i.callbacks.availability(source.root, available)
 		}
 	}
 	defer setAvailable(false)
+	source.onCheckpoint = func() {
+		setAvailable(true)
+		i.clearError(id)
+	}
 	needsBuild := errors.Is(source.store.Read(func(column.View) error { return nil }), column.ErrNotReady)
+	if !needsBuild && !source.store.HasDeferredJournal() && i.callbacks.ignore != nil {
+		// Warm the generation's visibility cache on the volume worker, ahead of typing.
+		_ = source.store.ReadQuery(func(column.View) error { return nil })
+	}
+	caughtUp := false
 	for ctx.Err() == nil {
 		var err error
-		if needsBuild || source.store.NeedsCompaction() {
+		subscribed := false
+		if needsBuild || source.store.HasDeferredJournal() || source.shouldCompactNow() {
 			if needsBuild {
 				setAvailable(false)
+				caughtUp = false
 			}
 			select {
 			case i.work <- struct{}{}:
@@ -187,15 +249,29 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 				err = i.buildVolume(ctx, id, source)
 				if err == nil {
 					needsBuild = false
+					caughtUp = true
 					if i.callbacks.content != nil {
 						i.callbacks.content(ctx, []ContentHookNotification{{Kind: ContentHookKindScopeReplaced, ScopePath: source.root}})
 					}
 				}
 			} else {
-				err = source.store.Compact(ctx)
+				hadDeferredJournal := source.store.HasDeferredJournal()
+				err = compactStore(ctx, source.store)
+				if err == nil {
+					source.markCompacted()
+					if hadDeferredJournal && i.callbacks.ignore != nil {
+						_ = source.store.ReadQuery(func(column.View) error { return nil })
+					}
+				}
 			}
 			<-i.work
+		} else if !caughtUp {
+			err = source.replay(ctx, false)
+			if err == nil {
+				caughtUp = true
+			}
 		} else {
+			subscribed = true
 			err = source.replay(ctx, true)
 		}
 		if ctx.Err() != nil {
@@ -204,14 +280,25 @@ func (i *ntfsNameIndex) runVolume(ctx context.Context, id string, source *ntfsSo
 		if err == nil {
 			setAvailable(true)
 			i.clearError(id)
+			// Avoid tight reconnects if a legacy service closes Subscribe after one checkpoint.
+			if subscribed && !source.shouldCompactNow() {
+				timer := time.NewTimer(250 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
 			continue
 		}
+		caughtUp = false
 		setAvailable(false)
-		if errors.Is(err, filesearchservice.ErrFactsReset) || errors.Is(err, column.ErrNotReady) {
+		if errors.Is(err, filesearchservice.ErrFactsReset) || errors.Is(err, column.ErrNotReady) || (source.store.HasDeferredJournal() && errors.Is(err, errColumnCompactHelperLogic)) {
 			needsBuild = true
 		}
 		i.setState(ctx, id, false, err)
-		util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch NTFS source %s retrying: %v", source.root, err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch NTFS source %s retrying: %s", diagnostic.PathKind(source.root), diagnostic.ErrorKind(err)))
 		timer := time.NewTimer(5 * time.Second)
 		select {
 		case <-ctx.Done():
@@ -299,7 +386,7 @@ func (i *ntfsNameIndex) setState(ctx context.Context, id string, building bool, 
 		// may race shutdown, so give this small write a bounded uncancelled budget.
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		if err := i.callbacks.saveElapsed(persistCtx, id, state.elapsed); err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch failed to persist NTFS build duration for %s: %v", id, err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch failed to persist NTFS build duration for %s: %s", id, diagnostic.ErrorKind(err)))
 		}
 		cancel()
 	}
@@ -322,6 +409,37 @@ func (i *ntfsNameIndex) clearError(id string) {
 
 func (i *ntfsNameIndex) Search(ctx context.Context, query SearchQuery, limit int) ([]SearchResult, error) {
 	return i.directory.search(ctx, query, limit)
+}
+
+// updateIgnoreRules reuses attached mappings and USN subscriptions for folder
+// edits. Only a change in volume membership requires reopening source workers.
+func (i *ntfsNameIndex) updateIgnoreRules(rules FilenameIgnoreRules) bool {
+	key := ""
+	if rules != nil {
+		key = rules.CacheKey()
+	}
+	if i.ignoreKey == key {
+		return true
+	}
+	i.directory.mu.Lock()
+	defer i.directory.mu.Unlock()
+	for _, root := range i.volumes {
+		attached := i.directory.shards[normalizePath(root)] != nil
+		if attached != (rules == nil || !rules.IgnorePath(root, root)) {
+			return false
+		}
+	}
+	for id, shard := range i.directory.shards {
+		if rules == nil {
+			shard.store.SetQueryProjection(nil)
+			continue
+		}
+		filter := nativeQueryVisibility{rules: rules, cacheDir: i.directory.shardDirectory(id)}
+		shard.store.SetQueryProjection(&filter)
+		_ = shard.store.ReadQuery(func(column.View) error { return nil })
+	}
+	i.ignoreKey = key
+	return true
 }
 
 func (i *ntfsNameIndex) directoryView() *directoryIndex { return i.directory }

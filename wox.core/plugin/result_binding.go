@@ -12,9 +12,11 @@ import (
 	"wox/common/icons"
 	"wox/database"
 	"wox/i18n"
+	"wox/network"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/util"
+	"wox/util/diagnostic"
 	utilhotkey "wox/util/hotkey"
 	"wox/util/notifier"
 
@@ -48,7 +50,7 @@ func (m *Manager) SetResultBindingApplier(fn ResultBindingApplier) {
 func isResultBindingMaintenanceAction(actionID string) bool {
 	switch actionID {
 	case systemActionResetRankingID, systemActionAddQueryAliasID,
-		systemActionOpenPluginSettingID, systemActionRemoveFromMRUID,
+		systemActionOpenPluginSettingID, systemActionAddToHomepageID, systemActionRemoveFromHomepageID,
 		systemActionSetResultHotkeyID, systemActionSetResultAliasID:
 		return true
 	default:
@@ -82,12 +84,20 @@ func mruIdentityHash(meta Metadata, query Query, result QueryResult) string {
 	return string(setting.NewResultHash(meta.Id, hashTitle, hashSubTitle))
 }
 
-// resolveResultSourceHash keeps restored identities independent of the current query.
+// resolveResultSourceHash computes the unified durable result identity hash.
+// Results using the new Restore contract always use IdentityKey (falling back to Title+SubTitle).
+// Legacy MetadataFeatureMRU plugins without Restore retain HashBy compatibility.
 func resolveResultSourceHash(pluginInstance *Instance, query Query, result QueryResult, sourceHash string) string {
 	if strings.TrimSpace(sourceHash) != "" {
 		return sourceHash
 	}
-	if pluginInstance == nil || !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) {
+	if pluginInstance == nil {
+		return ""
+	}
+	if result.Restore != nil {
+		return string(resultIdentityHash(pluginInstance.Metadata.Id, result))
+	}
+	if !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) {
 		return ""
 	}
 	return mruIdentityHash(pluginInstance.Metadata, query, result)
@@ -96,7 +106,7 @@ func resolveResultSourceHash(pluginInstance *Instance, query Query, result Query
 // defaultPluginAction follows default-action selection without choosing core maintenance actions.
 func defaultPluginAction(result QueryResult) *QueryResultAction {
 	for i := range result.Actions {
-		if result.Actions[i].IsSystemAction {
+		if result.Actions[i].IsSystemAction || result.Actions[i].IsInjectedAction {
 			continue
 		}
 		if result.Actions[i].IsDefault {
@@ -104,7 +114,7 @@ func defaultPluginAction(result QueryResult) *QueryResultAction {
 		}
 	}
 	for i := range result.Actions {
-		if !result.Actions[i].IsSystemAction {
+		if !result.Actions[i].IsSystemAction && !result.Actions[i].IsInjectedAction {
 			return &result.Actions[i]
 		}
 	}
@@ -122,13 +132,16 @@ func isDirectlyExecutableAction(action *QueryResultAction) bool {
 	return action.Action != nil
 }
 
-// canBindResultHotkey recognizes host actions before polish attaches their proxies.
+// canBindResultHotkey recognizes host actions and offline snapshot actions before live restoration.
 func canBindResultHotkey(instance *Instance, result QueryResult) bool {
 	action := defaultPluginAction(result)
 	if action == nil || isFormResultAction(*action) || (action.Type != "" && action.Type != QueryResultActionTypeExecute) {
 		return false
 	}
-	_, hasActionProxy := instance.Plugin.(ActionProxyCreator)
+	if action.restoreDefault || action.deferredRestore {
+		return true
+	}
+	_, hasActionProxy := instance.Implementation().(ActionProxyCreator)
 	return action.Action != nil || hasActionProxy
 }
 
@@ -160,18 +173,33 @@ func (m *Manager) hasResultAliases() bool {
 	return false
 }
 
-// applyResultBindingTitleTags places alias and hotkey chips after the result title.
-func (m *Manager) applyResultBindingTitleTags(ctx context.Context, pluginInstance *Instance, query Query, result *QueryResult, sourceHash string) {
+// applyResultTitleTags generates the Core-owned status and binding chips for the current row.
+func (m *Manager) applyResultTitleTags(ctx context.Context, pluginInstance *Instance, query Query, result *QueryResult, sourceHash string) {
 	if result == nil {
 		return
+	}
+	var tags []QueryResultTitleTag
+	if result.restoreItem != nil {
+		if result.restoreTimedOut {
+			tags = append(tags, snapshotExpiredTitleTag(ctx, *result.restoreItem, snapshotExpiredReasonTimeout))
+		} else if (result.restoreItem.IsDynamic || isLegacyDynamicMRUPlugin(pluginInstance)) && pluginInstance != nil && pluginInstance.process != nil {
+			expired := false
+			if pluginInstance.process.suspended.Load() || pluginInstance.process.manualStop.Load() || network.IsOffline() {
+				expired = true
+			} else if state, ok := m.ensureSnapshotRefreshStates().Load(result.restoreItem.Hash); ok && state.consecutiveFailures > 0 {
+				expired = true
+			}
+			if expired {
+				tags = append(tags, snapshotExpiredTitleTag(ctx, *result.restoreItem, m.snapshotExpiredReasonFor(pluginInstance, result.restoreItem.Hash)))
+			}
+		}
 	}
 	hash := resolveResultSourceHash(pluginInstance, query, *result, sourceHash)
 	binding, found := setting.FindResultBinding(currentResultBindings(), hash)
 	if !found {
-		result.TitleTags = nil
+		result.TitleTags = tags
 		return
 	}
-	var tags []QueryResultTitleTag
 	if alias := strings.TrimSpace(binding.Alias); alias != "" {
 		tags = append(tags, QueryResultTitleTag{
 			Text:    alias,
@@ -194,86 +222,95 @@ func (m *Manager) applyResultBindingTitleTags(ctx context.Context, pluginInstanc
 	result.TitleTags = tags
 }
 
+func newResultHotkeyForm(defaultValue string) definition.PluginSettingDefinitions {
+	return definition.PluginSettingDefinitions{
+		{
+			Type: definition.PluginSettingDefinitionTypeHotkey,
+			Value: &definition.PluginSettingValueHotkey{
+				Key:          resultBindingFormHotkeyKey,
+				Label:        "i18n:plugin_manager_set_result_hotkey_label",
+				Tooltip:      "i18n:plugin_manager_set_result_hotkey_tooltip",
+				DefaultValue: defaultValue,
+			},
+		},
+	}
+}
+
+func newResultAliasForm(defaultValue string) definition.PluginSettingDefinitions {
+	return definition.PluginSettingDefinitions{
+		{
+			Type: definition.PluginSettingDefinitionTypeTextBox,
+			Value: &definition.PluginSettingValueTextBox{
+				Key:          resultBindingFormAliasKey,
+				Label:        "i18n:plugin_manager_set_result_alias_label",
+				Tooltip:      "i18n:plugin_manager_set_result_alias_tooltip",
+				DefaultValue: defaultValue,
+			},
+		},
+	}
+}
+
 // newResultBindingActions exposes binding forms only for restorable plugin results.
 func (m *Manager) newResultBindingActions(ctx context.Context, pluginInstance *Instance, query Query, result QueryResult, sourceHash string) []QueryResultAction {
-	if pluginInstance == nil || !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) {
-		return nil
+	m.ensureSystemActionHandlers()
+	batch := defaultActionBatchContext{
+		bindings:        currentResultBindings(),
+		emptyHotkeyForm: newResultHotkeyForm(""),
+		emptyAliasForm:  newResultAliasForm(""),
+		setHotkeyAction: QueryResultAction{
+			Id:                     systemActionSetResultHotkeyID,
+			Name:                   "i18n:plugin_manager_set_result_hotkey",
+			Icon:                   icons.Get(icons.ActionHotkey),
+			Type:                   QueryResultActionTypeForm,
+			IsSystemAction:         true,
+			PreventHideAfterAction: true,
+			OnSubmit:               m.setResultHotkeySubmitFn,
+		},
+		setAliasAction: QueryResultAction{
+			Id:                     systemActionSetResultAliasID,
+			Name:                   "i18n:plugin_manager_set_result_alias",
+			Icon:                   icons.Get(icons.ActionQueryAlias),
+			Type:                   QueryResultActionTypeForm,
+			IsSystemAction:         true,
+			PreventHideAfterAction: true,
+			OnSubmit:               m.setResultAliasSubmitFn,
+		},
 	}
-	if len(pluginInstance.MRURestoreCallbacks) == 0 {
-		return nil
+	batch.setHotkeyAction.Form = batch.emptyHotkeyForm
+	batch.setAliasAction.Form = batch.emptyAliasForm
+	return m.appendResultBindingActionsWithBatch(nil, ctx, pluginInstance, query, result, sourceHash, batch)
+}
+
+func (m *Manager) appendResultBindingActionsWithBatch(dst []QueryResultAction, ctx context.Context, pluginInstance *Instance, query Query, result QueryResult, sourceHash string, batch defaultActionBatchContext) []QueryResultAction {
+	if !isResultRestorable(pluginInstance, result) {
+		return dst
 	}
 
 	hash := m.resultBindingHash(ctx, pluginInstance, query, result, sourceHash)
 	if hash == "" {
-		return nil
+		return dst
 	}
 
-	binding, found := setting.FindResultBinding(currentResultBindings(), hash)
+	binding, found := setting.FindResultBinding(batch.bindings, hash)
 	defaultAction := defaultPluginAction(result)
 	canSetHotkey := canBindResultHotkey(pluginInstance, result) || strings.TrimSpace(binding.Hotkey) != ""
 	if !found && defaultAction == nil {
-		return nil
+		return dst
 	}
 
-	var actions []QueryResultAction
 	if canSetHotkey {
-		actions = append(actions, m.newSetResultHotkeyAction(pluginInstance, result, hash, binding))
+		hotkeyAction := batch.setHotkeyAction
+		if binding.Hotkey != "" {
+			hotkeyAction.Form = newResultHotkeyForm(binding.Hotkey)
+		}
+		dst = append(dst, hotkeyAction)
 	}
-	actions = append(actions, m.newSetResultAliasAction(pluginInstance, result, hash, binding))
-	return actions
-}
-
-// newSetResultHotkeyAction edits the hotkey without replacing the alias.
-func (m *Manager) newSetResultHotkeyAction(pluginInstance *Instance, result QueryResult, hash string, binding setting.ResultBinding) QueryResultAction {
-	action := QueryResultAction{
-		Id:                     systemActionSetResultHotkeyID,
-		Name:                   "i18n:plugin_manager_set_result_hotkey",
-		Icon:                   icons.Get(icons.ActionHotkey),
-		Type:                   QueryResultActionTypeForm,
-		IsSystemAction:         true,
-		PreventHideAfterAction: true,
-		Form: definition.PluginSettingDefinitions{
-			{
-				Type: definition.PluginSettingDefinitionTypeHotkey,
-				Value: &definition.PluginSettingValueHotkey{
-					Key:          resultBindingFormHotkeyKey,
-					Label:        "i18n:plugin_manager_set_result_hotkey_label",
-					Tooltip:      "i18n:plugin_manager_set_result_hotkey_tooltip",
-					DefaultValue: binding.Hotkey,
-				},
-			},
-		},
-		OnSubmit: func(ctx context.Context, actionContext FormActionContext) {
-			m.submitResultBindingField(ctx, pluginInstance, result, hash, resultBindingFormHotkeyKey, actionContext.Values[resultBindingFormHotkeyKey], actionContext.ResultId)
-		},
+	aliasAction := batch.setAliasAction
+	if binding.Alias != "" {
+		aliasAction.Form = newResultAliasForm(binding.Alias)
 	}
-	return action
-}
-
-// newSetResultAliasAction edits the alias without replacing the hotkey.
-func (m *Manager) newSetResultAliasAction(pluginInstance *Instance, result QueryResult, hash string, binding setting.ResultBinding) QueryResultAction {
-	return QueryResultAction{
-		Id:                     systemActionSetResultAliasID,
-		Name:                   "i18n:plugin_manager_set_result_alias",
-		Icon:                   icons.Get(icons.ActionQueryAlias),
-		Type:                   QueryResultActionTypeForm,
-		IsSystemAction:         true,
-		PreventHideAfterAction: true,
-		Form: definition.PluginSettingDefinitions{
-			{
-				Type: definition.PluginSettingDefinitionTypeTextBox,
-				Value: &definition.PluginSettingValueTextBox{
-					Key:          resultBindingFormAliasKey,
-					Label:        "i18n:plugin_manager_set_result_alias_label",
-					Tooltip:      "i18n:plugin_manager_set_result_alias_tooltip",
-					DefaultValue: binding.Alias,
-				},
-			},
-		},
-		OnSubmit: func(ctx context.Context, actionContext FormActionContext) {
-			m.submitResultBindingField(ctx, pluginInstance, result, hash, resultBindingFormAliasKey, actionContext.Values[resultBindingFormAliasKey], actionContext.ResultId)
-		},
-	}
+	dst = append(dst, aliasAction)
+	return dst
 }
 
 // ResultBindingQuery is the plugin query used to find one imported shortcut target.
@@ -321,10 +358,19 @@ func (m *Manager) QueryPlugin(ctx context.Context, pluginID string, query Query)
 		}
 	}()
 	instance := m.getPluginInstance(pluginID)
-	if instance == nil || instance.Plugin == nil {
+	if instance == nil {
 		return nil, fmt.Errorf("plugin %s is unavailable", pluginID)
 	}
-	return instance.Plugin.Query(ctx, query).Results, nil
+	done, err := m.lifecycle.useProcess(ctx, instance)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	implementation := instance.Implementation()
+	if implementation == nil {
+		return nil, fmt.Errorf("plugin %s unavailable", pluginID)
+	}
+	return implementation.Query(ctx, query).Results, nil
 }
 
 // SelectQueryResult returns the first result that matches the selector.
@@ -431,15 +477,7 @@ func (m *Manager) stageResultBinding(ctx context.Context, pluginID string, query
 		}
 	}
 	if !existed {
-		contextData := common.ContextData{}
-		if action := defaultPluginAction(result); action != nil {
-			contextData = maps.Clone(action.ContextData)
-		}
-		bindings = append(bindings, setting.ResultBinding{
-			Hash: hash, PluginID: instance.Metadata.Id,
-			Title: m.translatePlugin(ctx, instance, result.Title), SubTitle: m.translatePlugin(ctx, instance, result.SubTitle),
-			Icon: result.Icon, ContextData: contextData,
-		})
+		bindings = append(bindings, m.buildResultBindingSnapshot(ctx, instance, result, hash, true))
 		index = len(bindings) - 1
 	}
 	next := bindings[index]
@@ -462,6 +500,39 @@ func (m *Manager) stageResultBinding(ctx context.Context, pluginID string, query
 		}
 	}
 	return "ready", bindings, nil
+}
+
+// buildResultBindingSnapshot builds a ResultBinding entry carrying IdentityKey, Restore.Data,
+// ActionsJSON, TailsJSON, and IsDynamic so manual and imported bindings share identical snapshots.
+func (m *Manager) buildResultBindingSnapshot(ctx context.Context, instance *Instance, result QueryResult, hash string, translate bool) setting.ResultBinding {
+	title, subTitle := result.Title, result.SubTitle
+	if translate && m != nil {
+		title = m.translatePlugin(ctx, instance, title)
+		subTitle = m.translatePlugin(ctx, instance, subTitle)
+	}
+	contextData := common.ContextData{}
+	isDynamic := false
+	if result.Restore != nil {
+		contextData = maps.Clone(result.Restore.Data)
+		isDynamic = result.Restore.Dynamic
+	} else {
+		if defaultAction := defaultPluginAction(result); defaultAction != nil {
+			contextData = maps.Clone(defaultAction.ContextData)
+		}
+		isDynamic = isLegacyDynamicMRUPlugin(instance)
+	}
+	return setting.ResultBinding{
+		Hash:        hash,
+		PluginID:    instance.Metadata.Id,
+		IdentityKey: result.IdentityKey,
+		Title:       title,
+		SubTitle:    subTitle,
+		Icon:        result.Icon,
+		TailsJSON:   encodeSnapshotTails(ctx, result.Tails),
+		ActionsJSON: encodeSnapshotActions(ctx, result.Actions),
+		IsDynamic:   isDynamic,
+		ContextData: contextData,
+	}
 }
 
 // submitResultBindingField merges a form edit with the latest saved binding.
@@ -490,19 +561,7 @@ func (m *Manager) submitResultBindingField(ctx context.Context, pluginInstance *
 		if value == "" {
 			return
 		}
-		defaultAction := defaultPluginAction(result)
-		contextData := common.ContextData{}
-		if defaultAction != nil {
-			contextData = maps.Clone(defaultAction.ContextData)
-		}
-		bindings = append(bindings, setting.ResultBinding{
-			Hash:        hash,
-			PluginID:    pluginInstance.Metadata.Id,
-			Title:       result.Title,
-			SubTitle:    result.SubTitle,
-			Icon:        result.Icon,
-			ContextData: contextData,
-		})
+		bindings = append(bindings, m.buildResultBindingSnapshot(ctx, pluginInstance, result, hash, false))
 		index = len(bindings) - 1
 	}
 
@@ -521,7 +580,7 @@ func (m *Manager) submitResultBindingField(ctx context.Context, pluginInstance *
 		return
 	}
 	if err := m.applyResultBindings(ctx, bindings); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("save result binding: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("save result binding: %s", diagnostic.ErrorKind(err)))
 		message := err.Error()
 		if !strings.HasPrefix(message, "i18n:") {
 			message = "i18n:plugin_manager_result_binding_save_failed"
@@ -662,7 +721,7 @@ func normalizeHotkeyForCompare(value string) string {
 	return key
 }
 
-// resultBindingHash preserves the existing MRU convention of hashing translated titles.
+// resultBindingHash preserves the existing snapshot identity convention of hashing translated titles.
 // Actions are built before polish, so normalize their identity at the same boundary.
 func (m *Manager) resultBindingHash(ctx context.Context, instance *Instance, query Query, result QueryResult, sourceHash string) string {
 	if sourceHash != "" {
@@ -679,7 +738,7 @@ func resultBindingDisplayIdentity(cache *QueryResultCache) string {
 	if cache == nil {
 		return ""
 	}
-	return resolveResultSourceHash(cache.PluginInstance, cache.Query, cache.Result, cache.SourceMRUHash)
+	return resolveResultSourceHash(cache.PluginInstance, cache.Query, cache.Result, cache.SourceResultHash)
 }
 
 // dedupeResultBindingCaches keeps the first cache for each binding identity.
@@ -725,22 +784,28 @@ func dropResultCachesDuplicateOfAlias(aliasResults, ordinaryResults []*QueryResu
 // ExecuteResultBindingHotkey uses an isolated query cache for the restored action.
 func (m *Manager) ExecuteResultBindingHotkey(ctx context.Context, binding setting.ResultBinding) error {
 	pluginInstance := m.getPluginInstance(binding.PluginID)
-	if pluginInstance == nil || pluginInstanceDisabled(pluginInstance) || !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) || len(pluginInstance.MRURestoreCallbacks) == 0 {
+	if pluginInstance == nil || pluginInstanceDisabled(pluginInstance) || !pluginInstance.canRestoreQueryResult() {
 		notifyResultBindingFailure("i18n:plugin_manager_result_binding_unavailable")
 		return fmt.Errorf("result binding plugin unavailable: %s", binding.PluginID)
 	}
+	done, err := m.lifecycle.useProcess(ctx, pluginInstance)
+	if err != nil {
+		notifyResultBindingFailure("i18n:plugin_manager_result_binding_unavailable")
+		return err
+	}
+	defer done()
 
 	sessionID := uuid.NewString()
 	queryID := uuid.NewString()
 	queryCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, sessionID), queryID)
 	query := Query{Id: queryID, SessionId: sessionID, Type: QueryTypeInput}
 	m.fillResultBindingQueryEnv(queryCtx, &query)
-	m.resultStore.startQuery(query)
+	m.resultStore.startQuery(ctx, query)
 	queryCtx = m.resultStore.withQueryResultLifetime(queryCtx, sessionID, queryID)
 	// Silent restores can still register image tokens; release them with the temporary results.
 	defer m.resultStore.clearSession(sessionID)
 
-	restored := m.restoreResultBinding(queryCtx, pluginInstance, binding, query.Env)
+	restored := m.restoreResultBindingWith(queryCtx, pluginInstance, binding, query.Env, m.restoreLiveItem)
 	if restored == nil {
 		notifyResultBindingFailure("i18n:plugin_manager_result_binding_restore_failed")
 		return fmt.Errorf("result binding restore failed: %s", binding.Hash)
@@ -775,18 +840,26 @@ func (m *Manager) fillResultBindingQueryEnv(ctx context.Context, query *Query) {
 
 // restoreResultBinding bounds the wait even when a plugin ignores cancellation.
 func (m *Manager) restoreResultBinding(ctx context.Context, pluginInstance *Instance, binding setting.ResultBinding, env QueryEnv) *QueryResult {
+	return m.restoreResultBindingWith(ctx, pluginInstance, binding, env, m.restoreHomepageOrAliasItem)
+}
+
+func (m *Manager) restoreResultBindingWith(ctx context.Context, pluginInstance *Instance, binding setting.ResultBinding, env QueryEnv, restore func(context.Context, *Instance, setting.HomepageItem, QueryEnv) *QueryResult) *QueryResult {
 	if ctx.Err() != nil {
 		return nil
 	}
-	item := setting.MRUItem{
+	item := setting.HomepageItem{
 		Hash:        binding.Hash,
 		PluginID:    binding.PluginID,
+		IdentityKey: binding.IdentityKey,
 		Title:       binding.Title,
 		SubTitle:    binding.SubTitle,
 		Icon:        binding.Icon,
+		TailsJSON:   binding.TailsJSON,
+		ActionsJSON: binding.ActionsJSON,
+		IsDynamic:   binding.IsDynamic,
 		ContextData: maps.Clone(binding.ContextData),
 	}
-	// Filter environment for both alias and hotkey restores, just like QueryMRU.
+	// Filter environment for both alias and hotkey restores, just like QueryHomepage.
 	pluginQuery := m.buildPluginQueryEnv(ctx, pluginInstance, Query{Env: env})
 	// ponytail: skip overlapping restores for one binding; share in-flight results
 	// if callers must wait. A stuck callback must not accumulate on every keystroke.
@@ -800,12 +873,12 @@ func (m *Manager) restoreResultBinding(ctx context.Context, pluginInstance *Inst
 	util.Go(restoreCtx, "restore result binding", func() {
 		defer m.resultBindingRestores.Delete(restoreKey)
 		defer close(resultCh)
-		restored := m.restoreFromMRU(restoreCtx, pluginInstance, item, pluginQuery.Env)
+		restored := restore(restoreCtx, pluginInstance, item, pluginQuery.Env)
 		resultCh <- restored
 	})
 	select {
 	case <-restoreCtx.Done():
-		util.GetLogger().Debug(ctx, fmt.Sprintf("result binding restore canceled: hash=%s: %v", binding.Hash, restoreCtx.Err()))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("result binding restore canceled: %v", restoreCtx.Err()))
 		return nil
 	case restored := <-resultCh:
 		if restoreCtx.Err() != nil || restored == nil {
@@ -823,6 +896,7 @@ func (m *Manager) restoreResultAliases(ctx context.Context, query Query) QueryRe
 	}
 
 	var results []QueryResult
+	var pendingRefreshes []pendingSnapshotRefresh
 	for _, binding := range currentResultBindings() {
 		match := aliasMatchForQuery(ctx, binding.Alias, query.Search)
 		if match == aliasMatchNone {
@@ -833,7 +907,7 @@ func (m *Manager) restoreResultAliases(ctx context.Context, query Query) QueryRe
 		}
 
 		pluginInstance := m.getPluginInstance(binding.PluginID)
-		if pluginInstance == nil || pluginInstanceDisabled(pluginInstance) || !pluginInstance.Metadata.IsSupportFeature(MetadataFeatureMRU) || len(pluginInstance.MRURestoreCallbacks) == 0 {
+		if pluginInstance == nil || pluginInstanceDisabled(pluginInstance) || !pluginInstance.canRestoreQueryResult() {
 			continue
 		}
 
@@ -843,20 +917,33 @@ func (m *Manager) restoreResultAliases(ctx context.Context, query Query) QueryRe
 		}
 
 		if restored == nil {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("result alias restore skipped: hash=%s plugin=%s", binding.Hash, binding.PluginID))
+			util.GetLogger().Debug(ctx, "result alias restore skipped")
 			continue
 		}
 		if restored.Id == "" {
 			restored.Id = resultAliasResultIDPrefix + binding.Hash
 		}
+		deferred := restored.isSnapshotPlaceholder
 		restored.Actions = append(restored.Actions, m.newResultBindingActions(ctx, pluginInstance, query, *restored, binding.Hash)...)
 		polished := m.polishResultWithSource(ctx, pluginInstance, query, QueryLayout{}, *restored, binding.Hash, match)
 		results = append(results, polished)
+
+		if deferred && restored.restoreItem != nil && isDynamicSnapshotRefreshEligible(pluginInstance, *restored.restoreItem) {
+			pluginQuery := m.buildPluginQueryEnv(ctx, pluginInstance, Query{Env: query.Env})
+			pendingRefreshes = append(pendingRefreshes, pendingSnapshotRefresh{
+				resultID:       polished.Id,
+				pluginInstance: pluginInstance,
+				item:           *restored.restoreItem,
+				query:          query,
+				env:            pluginQuery.Env,
+			})
+		}
 	}
 	if len(results) == 0 || ctx.Err() != nil {
 		return QueryResponse{}
 	}
-	util.GetLogger().Debug(ctx, fmt.Sprintf("result alias restore injected %d results for %q", len(results), query.Search))
+	m.scheduleDynamicSnapshotRefreshes(pendingRefreshes)
+	util.GetLogger().Debug(ctx, fmt.Sprintf("result alias restore injected %d results", len(results)))
 	return QueryResponse{Results: results}
 }
 

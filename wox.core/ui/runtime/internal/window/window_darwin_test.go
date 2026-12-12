@@ -2,7 +2,10 @@
 
 package window
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestDarwinQueueFramePreservesReplacedNativeDamage(t *testing.T) {
 	window := &platformWindow{}
@@ -88,5 +91,136 @@ func TestDarwinRecoverableFrameStatusDoesNotLatchRenderError(t *testing.T) {
 	window.recordRenderError("present macOS frame", 2)
 	if window.renderErr != nil {
 		t.Fatalf("recoverable frame status latched render error: %v", window.renderErr)
+	}
+}
+
+func TestDarwinSurfaceBusyRetryCoalescesAndBacksOffWhileDamageIsPending(t *testing.T) {
+	fired := make(chan struct{}, 8)
+	window := &platformWindow{
+		surfaceBusyRetryFn: func() {
+			fired <- struct{}{}
+		},
+	}
+
+	damage := Rect{X: 2, Y: 3, Width: 10, Height: 12}
+	window.restoreFrameDamage(damage)
+	window.scheduleSurfaceBusyRetry()
+	window.scheduleSurfaceBusyRetry()
+	if window.surfaceBusyRetryCount != 1 {
+		t.Fatalf("coalesced retry count = %d, want 1", window.surfaceBusyRetryCount)
+	}
+
+	select {
+	case <-fired:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("first surface_busy retry did not fire")
+	}
+
+	for attempt := 2; attempt <= darwinSurfaceBusyFastRetryCount; attempt++ {
+		window.scheduleSurfaceBusyRetry()
+		select {
+		case <-fired:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatalf("surface_busy retry attempt %d did not fire", attempt)
+		}
+	}
+
+	slowStart := time.Now()
+	window.scheduleSurfaceBusyRetry()
+	select {
+	case <-fired:
+		if elapsed := time.Since(slowStart); elapsed < darwinSurfaceBusySlowRetryDelay {
+			t.Fatalf("retry under sustained backpressure fired after %v", elapsed)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending damage lost its retry after the fast attempts")
+	}
+	window.scheduleSurfaceBusyRetry()
+	if got := window.consumePendingDamage(); got != damage {
+		t.Fatalf("retained damage = %+v, want %+v", got, damage)
+	}
+	window.scheduleSurfaceBusyRetry()
+	window.mu.Lock()
+	timer, count := window.surfaceBusyRetryTimer, window.surfaceBusyRetryCount
+	window.mu.Unlock()
+	if timer != nil || count != darwinSurfaceBusyFastRetryCount {
+		t.Fatalf("after consuming damage: timer=%v count=%d", timer, count)
+	}
+
+	window.mu.Lock()
+	window.cancelSurfaceBusyRetryLocked(true)
+	window.mu.Unlock()
+	if window.surfaceBusyRetryCount != 0 {
+		t.Fatalf("retry count after reset = %d, want 0", window.surfaceBusyRetryCount)
+	}
+
+	window.restoreFrameDamage(damage)
+	window.scheduleSurfaceBusyRetry()
+	window.mu.Lock()
+	window.stopRenderWorkerLocked()
+	stoppedTimer := window.surfaceBusyRetryTimer
+	stoppedCount := window.surfaceBusyRetryCount
+	window.mu.Unlock()
+	if stoppedTimer != nil || stoppedCount != 0 {
+		t.Fatalf("stopRenderWorkerLocked did not clear retry state: timer=%v count=%d", stoppedTimer, stoppedCount)
+	}
+	select {
+	case <-fired:
+		t.Fatal("cancelled surface_busy retry should not fire after stopRenderWorkerLocked")
+	case <-time.After(60 * time.Millisecond):
+	}
+}
+
+func TestDarwinPresentationRecoveryTriggersSingleInvalidateAfterSurfaceBusy(t *testing.T) {
+	fired := make(chan struct{}, 4)
+	window := &platformWindow{
+		surfaceBusyRetryFn: func() {
+			fired <- struct{}{}
+		},
+	}
+
+	window.restoreFrameDamage(Rect{})
+	for attempt := 0; attempt < darwinSurfaceBusyFastRetryCount; attempt++ {
+		window.scheduleSurfaceBusyRetry()
+		select {
+		case <-fired:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatalf("surface_busy retry attempt %d did not fire", attempt+1)
+		}
+	}
+
+	window.mu.Lock()
+	countBeforeRecovery := window.surfaceBusyRetryCount
+	window.mu.Unlock()
+	if countBeforeRecovery != darwinSurfaceBusyFastRetryCount {
+		t.Fatalf("retry count before recovery = %d, want %d", countBeforeRecovery, darwinSurfaceBusyFastRetryCount)
+	}
+
+	window.scheduleSurfaceBusyRetry()
+	window.onPresentationRecovered()
+	select {
+	case <-fired:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("presentation recovery did not trigger invalidation after surface_busy")
+	}
+
+	window.mu.Lock()
+	countAfterRecovery, timerAfterRecovery := window.surfaceBusyRetryCount, window.surfaceBusyRetryTimer
+	window.mu.Unlock()
+	if countAfterRecovery != 0 || timerAfterRecovery != nil {
+		t.Fatalf("pending retry after recovery: count=%d timer=%v", countAfterRecovery, timerAfterRecovery)
+	}
+
+	window.onPresentationRecovered()
+	select {
+	case <-fired:
+		t.Fatal("repeated presentation recovery triggered duplicate invalidation")
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+func TestDarwinRenderBackingLayerDropsTransitions(t *testing.T) {
+	if result := testDarwinRenderLayerDropsTransitions(); result != 0 {
+		t.Fatalf("render backing layer failed transition guard, status=%d", result)
 	}
 }

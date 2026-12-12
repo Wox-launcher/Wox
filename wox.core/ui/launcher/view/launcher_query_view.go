@@ -86,7 +86,7 @@ type LauncherQueryProps struct {
 	CompositionLine     int
 	TextWidth           float32
 	CaretHeight         float32
-	TextBaseline        float32
+	FontMetrics         woxui.TextMetrics
 	Focused             bool
 	Enabled             bool
 	Theme               woxcomponent.Theme
@@ -120,7 +120,7 @@ func (p LauncherQueryProps) Equal(other LauncherQueryProps) bool {
 	if p.CompletionOffset != other.CompletionOffset || p.TabHint != other.TabHint || p.CompletionInsertion != other.CompletionInsertion {
 		return false
 	}
-	if p.Label != other.Label || p.Width != other.Width || p.Height != other.Height || p.LineHeight != other.LineHeight || p.Style != other.Style || p.State != other.State || p.CompletionSuffix != other.CompletionSuffix || p.CaretWidth != other.CaretWidth || p.CaretLine != other.CaretLine || p.CompositionWidth != other.CompositionWidth || p.CompositionX != other.CompositionX || p.CompositionLine != other.CompositionLine || p.TextWidth != other.TextWidth || p.CaretHeight != other.CaretHeight || p.TextBaseline != other.TextBaseline || p.Focused != other.Focused || p.Enabled != other.Enabled || p.Theme != other.Theme || len(p.Lines) != len(other.Lines) || len(p.Marks) != len(other.Marks) || len(p.CompletionChips) != len(other.CompletionChips) {
+	if p.Label != other.Label || p.Width != other.Width || p.Height != other.Height || p.LineHeight != other.LineHeight || p.Style != other.Style || p.State != other.State || p.CompletionSuffix != other.CompletionSuffix || p.CaretWidth != other.CaretWidth || p.CaretLine != other.CaretLine || p.CompositionWidth != other.CompositionWidth || p.CompositionX != other.CompositionX || p.CompositionLine != other.CompositionLine || p.TextWidth != other.TextWidth || p.CaretHeight != other.CaretHeight || p.FontMetrics != other.FontMetrics || p.Focused != other.Focused || p.Enabled != other.Enabled || p.Theme != other.Theme || len(p.Lines) != len(other.Lines) || len(p.Marks) != len(other.Marks) || len(p.CompletionChips) != len(other.CompletionChips) {
 		return false
 	}
 	for index := range p.Marks {
@@ -151,10 +151,9 @@ func LauncherQueryBoundary(props LauncherQueryProps) woxwidget.Widget {
 	})
 }
 
-// LauncherQueryLine contains adapter-measured text slices for one query line.
+// LauncherQueryLine contains the text and measured geometry of one query line.
 type LauncherQueryLine struct {
 	Text          string
-	Selected      string
 	PrefixWidth   float32
 	SelectedWidth float32
 	TextWidth     float32
@@ -185,6 +184,7 @@ type LauncherHeaderProps struct {
 	RefinementWidth   float32
 	Attention         woxwidget.Widget
 	AttentionWidth    float32
+	MediaIndicator    woxwidget.Widget
 	StatusTags        []LauncherStatusTag
 	Glance            woxwidget.Widget
 	GlanceWidth       float32
@@ -258,24 +258,22 @@ func LauncherHeaderView(props LauncherHeaderProps) woxwidget.Widget {
 			},
 		})
 	}
-	if props.Attention != nil {
-		children = append(children, woxwidget.Align{
-			Width: props.AttentionWidth, Height: props.QueryBoxHeight, Vertical: 0.5, Child: props.Attention,
-		})
+	var accessories []woxwidget.Widget
+	for _, slot := range []woxwidget.Align{
+		{Width: props.AttentionWidth, Child: props.Attention},
+		{Width: scaledLauncherSize(MediaIndicatorSize, props.DensityScale), Child: props.MediaIndicator},
+		{Width: props.GlanceWidth, Child: props.Glance},
+	} {
+		if slot.Child != nil {
+			slot.Height, slot.Vertical = props.QueryBoxHeight, 0.5
+			accessories = append(accessories, slot)
+		}
 	}
-	if props.Glance != nil {
-		glance := woxwidget.Align{
-			Width: props.GlanceWidth, Height: props.QueryBoxHeight, Vertical: 0.5, Child: props.Glance,
-		}
-		if props.Attention != nil {
-			// Keep the related accessories together without tightening the query's other gaps.
-			children[len(children)-1] = woxwidget.Flex{
-				Axis: woxwidget.Horizontal, Gap: scaledLauncherSize(4, props.DensityScale), CrossAxisAlignment: woxwidget.CrossAxisCenter,
-				Children: []woxwidget.Widget{children[len(children)-1], glance},
-			}
-		} else {
-			children = append(children, glance)
-		}
+	if len(accessories) > 1 {
+		children = append(children, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: scaledLauncherSize(4, props.DensityScale),
+			CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: accessories})
+	} else {
+		children = append(children, accessories...)
 	}
 	if len(props.Icons) > 0 {
 		iconSize := scaledLauncherSize(30, props.DensityScale)
@@ -393,7 +391,6 @@ func launcherQueryLineMetrics(props LauncherQueryProps) (lineHeight float32, lin
 
 // launcherQueryEditor builds the retained query text painter without scroll chrome.
 func launcherQueryEditor(props LauncherQueryProps) woxwidget.Widget {
-	const cursorWidth = float32(2)
 	pointerCursor := woxui.PointerCursorText
 	if !props.Enabled {
 		pointerCursor = woxui.PointerCursorDefault
@@ -402,6 +399,7 @@ func launcherQueryEditor(props LauncherQueryProps) woxwidget.Widget {
 	contentPoint := func(position woxui.Point) woxui.Point {
 		position.X += launcherQueryHorizontalOffset(props)
 		position = launcherQueryDocumentPoint(props, position)
+		position.Y -= (contentHeight - float32(len(lines))*lineHeight) / 2
 		return position
 	}
 
@@ -463,8 +461,7 @@ func launcherQueryEditor(props LauncherQueryProps) woxwidget.Widget {
 		OnCut:            props.OnCut,
 		OnPaste:          props.OnPaste,
 		TextInput: func(bounds woxui.Rect) woxui.TextInputState {
-			textTop := max(float32(0), bounds.Height-float32(len(lines))*lineHeight) / 2
-			return woxui.TextInputState{Enabled: true, CursorRect: woxui.Rect{X: bounds.X + props.CaretWidth - launcherQueryHorizontalOffset(props), Y: bounds.Y + textTop + float32(props.CaretLine)*lineHeight, Width: cursorWidth, Height: props.CaretHeight}}
+			return woxui.TextInputState{Enabled: true, CursorRect: launcherQueryCaretRect(props, bounds, lineHeight, len(lines))}
 		},
 		Child: editor,
 	}
@@ -525,7 +522,7 @@ func launcherQueryTabHintVisible(props LauncherQueryProps) bool {
 // DrawText is top-aligned; letters sit on the baseline, so the center is
 // about a quarter em above it rather than the input box or line box.
 func launcherQueryLetterCenter(props LauncherQueryProps, lineTop float32) float32 {
-	baseline := props.TextBaseline
+	baseline := props.FontMetrics.Baseline
 	if baseline <= 0 {
 		baseline = props.Style.Size * 4 / 5
 	}
@@ -546,9 +543,27 @@ func launcherQueryTabGlyph(hint LauncherQueryTabHint, theme woxcomponent.Theme) 
 	return woxcomponent.KeyboardTabGlyph(hint.Width, ink)
 }
 
+// launcherQueryCaretRect centers the preferred caret in a stable, baseline-aligned font box.
+func launcherQueryCaretRect(props LauncherQueryProps, bounds woxui.Rect, lineHeight float32, lineCount int) woxui.Rect {
+	textTop := max(float32(0), bounds.Height-float32(lineCount)*lineHeight) / 2
+	caret := woxui.Rect{
+		X:     bounds.X + props.CaretWidth - launcherQueryHorizontalOffset(props),
+		Y:     bounds.Y + textTop + float32(props.CaretLine)*lineHeight,
+		Width: 2, Height: min(props.CaretHeight, lineHeight),
+	}
+	// Fallback fonts can expand the shared ascent. Keep at most one em above
+	// the measured baseline and retain the space below it for descenders.
+	fontTop := max(float32(0), props.FontMetrics.Baseline-props.Style.Size)
+	fontBottom := min(lineHeight, props.FontMetrics.Size.Height)
+	if props.FontMetrics.Baseline > 0 && props.Style.Size > 0 && fontBottom > fontTop {
+		caret.Height = min(caret.Height, fontBottom-fontTop)
+		caret.Y += (fontTop + fontBottom - caret.Height) / 2
+	}
+	return caret
+}
+
 // launcherQueryPainter keeps text, selection and caret geometry identical across focus transitions.
 func launcherQueryPainter(props LauncherQueryProps) woxwidget.Widget {
-	const cursorWidth = float32(2)
 	lineHeight, lines, contentHeight := launcherQueryLineMetrics(props)
 	offset := launcherQueryHorizontalOffset(props)
 	return woxwidget.CaretPainter{Width: props.Width, Height: contentHeight, Active: props.Focused, Paint: func(displayList *woxui.DisplayList, bounds woxui.Rect, focused, caretVisible bool) {
@@ -589,36 +604,56 @@ func launcherQueryPainter(props LauncherQueryProps) woxwidget.Widget {
 		}
 		for index, line := range lines {
 			lineY := textTop + float32(index)*lineHeight
-			if focused && props.State.Composition == "" && line.Selected != "" {
-				displayList.FillRoundedRect(woxui.Rect{X: bounds.X + line.PrefixWidth - offset, Y: lineY, Width: line.SelectedWidth, Height: props.CaretHeight}, 3, props.Theme.SelectionBackground)
+			lineBounds := woxui.Rect{X: bounds.X - offset, Y: lineY, Width: bounds.Width + offset, Height: lineHeight}
+			if focused && props.State.Composition == "" && line.SelectedWidth > 0 {
+				selection := lineBounds
+				selection.X += line.PrefixWidth
+				selection.Width = line.SelectedWidth
+				displayList.FillRoundedRect(selection, 3, props.Theme.SelectionBackground)
+				// Reuse the whole line in each color so selection cannot change shaping or the baseline.
+				viewportRight := bounds.X + bounds.Width
+				left := min(viewportRight, max(bounds.X, selection.X))
+				right := min(viewportRight, max(left, selection.X+selection.Width))
+				for _, segment := range [...]struct {
+					left, right float32
+					color       woxui.Color
+				}{
+					{bounds.X, left, props.Theme.QueryText},
+					{left, right, props.Theme.SelectionText},
+					{right, viewportRight, props.Theme.QueryText},
+				} {
+					if segment.right <= segment.left {
+						continue
+					}
+					displayList.PushClipRect(woxui.Rect{X: segment.left, Y: lineY, Width: segment.right - segment.left, Height: lineHeight})
+					displayList.DrawText(line.Text, lineBounds, props.Style, segment.color)
+					displayList.PopClipRect()
+				}
+				continue
 			}
 			if insertion := props.CompletionInsertion; insertion.Visible && insertion.Line == index {
-				displayList.DrawText(insertion.Prefix, woxui.Rect{X: bounds.X - offset, Y: lineY, Width: bounds.Width + offset, Height: lineHeight}, props.Style, props.Theme.QueryText)
+				displayList.DrawText(insertion.Prefix, lineBounds, props.Style, props.Theme.QueryText)
 				x := insertion.X + insertion.Width - offset
 				displayList.DrawText(insertion.Remainder, woxui.Rect{X: bounds.X + x, Y: lineY, Width: max(float32(0), bounds.Width-x), Height: lineHeight}, props.Style, props.Theme.QueryText)
 			} else {
-				displayList.DrawText(line.Text, woxui.Rect{X: bounds.X - offset, Y: lineY, Width: bounds.Width + offset, Height: lineHeight}, props.Style, props.Theme.QueryText)
-			}
-			if focused && props.State.Composition == "" && line.Selected != "" {
-				displayList.DrawText(line.Selected, woxui.Rect{X: bounds.X + line.PrefixWidth - offset, Y: lineY, Width: line.SelectedWidth, Height: lineHeight}, props.Style, props.Theme.SelectionText)
+				displayList.DrawText(line.Text, lineBounds, props.Style, props.Theme.QueryText)
 			}
 		}
 		if !focused {
 			return
 		}
 
-		cursorX := bounds.X + props.CaretWidth - offset
-		caretY := textTop + float32(props.CaretLine)*lineHeight
+		caret := launcherQueryCaretRect(props, bounds, lineHeight, len(lines))
 		// Native text fields hide the blinking caret once a range is selected.
 		if props.State.Selection.Collapsed() {
-			paintX := cursorX
+			paintCaret := caret
 			if props.CaretShaking {
-				paintX = max(bounds.X, min(bounds.X+bounds.Width-cursorWidth, cursorX+props.CaretShake))
+				paintCaret.X = max(bounds.X, min(bounds.X+bounds.Width-caret.Width, caret.X+props.CaretShake))
 			}
-			displayList.DrawCaret(woxui.Rect{X: paintX, Y: caretY, Width: cursorWidth, Height: props.CaretHeight}, props.Theme.Cursor, caretVisible || props.CaretShaking)
+			displayList.DrawCaret(paintCaret, props.Theme.Cursor, caretVisible || props.CaretShaking)
 		}
 		if props.OnTextInputState != nil {
-			props.OnTextInputState(woxui.TextInputState{Enabled: true, CursorRect: woxui.Rect{X: cursorX, Y: caretY, Width: cursorWidth, Height: props.CaretHeight}})
+			props.OnTextInputState(woxui.TextInputState{Enabled: true, CursorRect: caret})
 		}
 		if props.State.Composition != "" {
 			compositionY := textTop + float32(props.CompositionLine)*lineHeight
@@ -655,8 +690,9 @@ func launcherQueryHorizontalOffset(props LauncherQueryProps) float32 {
 
 // launcherQueryScrollSurface clips overflowing query lines and reserves the trailing window-drag region.
 func launcherQueryScrollSurface(props LauncherQueryProps, editor woxwidget.Widget) woxwidget.Widget {
-	lineHeight, _, contentHeight := launcherQueryLineMetrics(props)
-	keepVisible := &woxwidget.ScrollRange{Start: float32(props.CaretLine) * lineHeight, End: float32(props.CaretLine)*lineHeight + props.CaretHeight}
+	lineHeight, lines, contentHeight := launcherQueryLineMetrics(props)
+	caretTop := (contentHeight-float32(len(lines))*lineHeight)/2 + float32(props.CaretLine)*lineHeight
+	keepVisible := &woxwidget.ScrollRange{Start: caretTop, End: caretTop + max(props.CaretHeight, lineHeight)}
 	editor = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
 		Key: "launcher-query-scroll", Content: editor, Width: props.Width, Height: props.Height, ContentHeight: contentHeight,
 		KeepVisible: keepVisible, Theme: props.Theme.Controls, ThumbColor: props.Theme.ResultTitle, AlwaysShowScrollbar: true,

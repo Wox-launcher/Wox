@@ -34,10 +34,12 @@
 
 extern int32_t woxGoLinuxStart(uintptr_t context);
 extern void woxGoLinuxCall(uintptr_t context);
+extern void woxGoLinuxBoundsChanged(uintptr_t context);
 extern void woxGoLinuxFrame(uintptr_t context, float width, float height, int32_t pixel_width, int32_t pixel_height, float scale);
 extern void woxGoLinuxRenderTrace(const char *message);
 extern void woxGoLinuxInfo(const char *message);
 extern int32_t woxGoLinuxWindowUsesLayerShell(int32_t wayland);
+extern char *woxGoLinuxWindowLayerNamespace(int32_t wayland);
 extern void woxGoLinuxFocus(uintptr_t context, uint64_t epoch, int32_t active);
 extern void woxGoLinuxDestroyed(uintptr_t context, uint64_t epoch, int32_t active);
 extern int32_t woxGoLinuxCloseRequested(uintptr_t context);
@@ -45,7 +47,7 @@ extern int32_t woxGoLinuxKey(uintptr_t context, const char *key, uint8_t modifie
 extern void woxGoLinuxWebViewMessage(uintptr_t context, const char *message);
 extern void woxGoLinuxWebViewEscapeDiagnostic(uintptr_t context, const char *detail);
 extern void woxGoLinuxTextInput(uintptr_t context, uint8_t kind, const char *text);
-extern void woxGoLinuxPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, uint8_t modifiers);
+extern void woxGoLinuxPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, double wheel_ticks, uint8_t smooth, uint8_t modifiers);
 extern void woxGoLinuxObservePointer(uintptr_t context, float desktop_x, float desktop_y, int32_t inside);
 extern void woxGoLinuxFileDrop(uintptr_t context, const char *paths);
 extern int32_t woxGoLinuxAccessibilityAction(uintptr_t context, uint64_t node_id, const char *action, const char *value);
@@ -198,6 +200,7 @@ typedef struct {
   GLint compose_brightness;
   GLint compose_saturation;
   bool software_gl;
+  unsigned text_trace_count;
   bool blur_unavailable;
   bool ready;
   bool frame_open;
@@ -228,6 +231,10 @@ typedef struct {
 
 struct WoxLinuxWindow {
   GtkWidget *window;
+  GtkWidget *content_box;
+  WoxLinuxWindow *top_accessory;
+  WoxLinuxWindow *accessory_parent;
+  int accessory_inset;
   GtkWidget *overlay;
   GtkWidget *gl_area;
   GtkWidget *overlay_gl_area;
@@ -296,6 +303,7 @@ struct WoxLinuxWindow {
   bool layer_move_skip_sample;
   bool input_enabled;
   bool input_composing;
+  bool ime_escape_down;
   bool active_web_view_transient;
   bool pointer_over_web_view;
   uint8_t pointer_cursor;
@@ -338,6 +346,7 @@ struct WoxLinuxWindow {
 static pthread_t wox_linux_main_thread;
 static gint wox_linux_runtime_running = 0;
 static gint wox_linux_loop_active = 0;
+static gboolean wox_linux_task_owned;
 static gint wox_linux_window_count = 0;
 static GList *linux_windows;
 static bool wox_linux_render_trace_enabled = false;
@@ -827,6 +836,7 @@ static void on_web_view_load_changed(GtkWidget *web_view, int load_event, gpoint
 static const char *linux_webview_shortcut_script(void) {
   return "(()=>{if(window.__woxLauncherShortcutsInstalled__)return;window.__woxLauncherShortcutsInstalled__=true;"
          "const woxKey=e=>{if(e.key===' ')return'space';const k=e.key.length===1?e.key.toLowerCase():e.key.toLowerCase();"
+         "if(/^[0-9]$/.test(k)&&e.code==='Numpad'+k)return'numpad'+k;"
          "if(k==='arrowup')return'arrow-up';if(k==='arrowdown')return'arrow-down';if(k==='arrowleft')return'arrow-left';"
          "if(k==='arrowright')return'arrow-right';if(k==='pageup')return'page-up';if(k==='pagedown')return'page-down';"
          "if(k==='esc')return'escape';return k};"
@@ -1454,6 +1464,7 @@ static void clear_linux_resource_caches(WoxLinuxRenderer *renderer, bool delete_
   }
   renderer->text_count = 0;
   renderer->text_bytes = 0;
+  renderer->text_trace_count = 0;
 }
 
 static uint64_t linux_cache_resident_bytes(const WoxLinuxRenderer *renderer) {
@@ -1910,6 +1921,10 @@ static uint8_t portable_modifiers(GdkModifierType state) {
 
 // portable_key keeps GDK key symbols out of the shared Go input contract.
 static const char *portable_key(guint keyval, char text[8]) {
+  if (keyval >= GDK_KEY_KP_0 && keyval <= GDK_KEY_KP_9) {
+    snprintf(text, 8, "numpad%u", keyval - GDK_KEY_KP_0);
+    return text;
+  }
   switch (keyval) {
   case GDK_KEY_BackSpace:
     return "backspace";
@@ -2017,6 +2032,22 @@ static void on_ime_preedit_changed(GtkIMContext *context, gpointer data) {
 static gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer data) {
   (void)widget;
   WoxLinuxWindow *window = data;
+  if (event->keyval == GDK_KEY_Escape && window->input_enabled) {
+    if (window->ime_escape_down) {
+      return TRUE;
+    }
+    bool composing = window->input_composing;
+    bool consumed = gtk_im_context_filter_keypress(window->im_context, event);
+    if (composing && !consumed) {
+      gtk_im_context_reset(window->im_context);
+      if (window->input_composing) {
+        window->input_composing = false;
+        woxGoLinuxTextInput(window->context, WOX_TEXT_INPUT_COMPOSE, "");
+      }
+    }
+    window->ime_escape_down = composing || consumed;
+    return window->ime_escape_down || emit_key(window, event, true);
+  }
   if (emit_key(window, event, true)) {
     return TRUE;
   }
@@ -2026,6 +2057,13 @@ static gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer dat
 static gboolean on_key_release(GtkWidget *widget, GdkEventKey *event, gpointer data) {
   (void)widget;
   WoxLinuxWindow *window = data;
+  if (event->keyval == GDK_KEY_Escape && window->ime_escape_down) {
+    window->ime_escape_down = false;
+    if (window->input_enabled) {
+      gtk_im_context_filter_keypress(window->im_context, event);
+    }
+    return TRUE;
+  }
   if (emit_key(window, event, false)) {
     return TRUE;
   }
@@ -2111,7 +2149,7 @@ static int linux_window_resize_edge(WoxLinuxWindow *window, double client_x, dou
   if (window == NULL || window->window == NULL || window->layer_shell_enabled || !gtk_window_get_resizable(GTK_WINDOW(window->window))) {
     return -1;
   }
-  return linux_resize_hit_test(client_x, client_y, gtk_widget_get_allocated_width(window->window), gtk_widget_get_allocated_height(window->window), wox_linux_resize_grip);
+  return linux_resize_hit_test(client_x, client_y, gtk_widget_get_allocated_width(window->overlay), gtk_widget_get_allocated_height(window->overlay), wox_linux_resize_grip);
 }
 
 static void apply_linux_resize_cursor(WoxLinuxWindow *window, int edge) {
@@ -2138,7 +2176,7 @@ static void clear_linux_resize_cursor(WoxLinuxWindow *window) {
 // pointer_client_position translates child-surface coordinates into the shared window client space.
 static void pointer_client_position(WoxLinuxWindow *window, GdkWindow *event_window, double x, double y, double *client_x, double *client_y) {
   *client_x = x;
-  *client_y = y;
+  *client_y = y - window->accessory_inset;
   GdkWindow *top_level_window = gtk_widget_get_window(window->window);
   if (event_window == NULL || top_level_window == NULL || event_window == top_level_window) {
     return;
@@ -2150,7 +2188,7 @@ static void pointer_client_position(WoxLinuxWindow *window, GdkWindow *event_win
   gdk_window_get_origin(event_window, &event_origin_x, &event_origin_y);
   gdk_window_get_origin(top_level_window, &top_level_origin_x, &top_level_origin_y);
   *client_x = x + (double)(event_origin_x - top_level_origin_x);
-  *client_y = y + (double)(event_origin_y - top_level_origin_y);
+  *client_y += (double)(event_origin_y - top_level_origin_y);
 }
 
 static void store_linux_pointer_event(WoxLinuxWindow *window, double x, double y, GdkWindow *event_window, double x_root, double y_root, guint32 time) {
@@ -2177,7 +2215,7 @@ static void observe_linux_pointer(WoxLinuxWindow *window, double client_x, doubl
     int origin_y = 0;
     gtk_window_get_position(GTK_WINDOW(window->window), &origin_x, &origin_y);
     desktop_x += (float)origin_x;
-    desktop_y += (float)origin_y;
+    desktop_y += (float)(origin_y + window->accessory_inset);
   }
   woxGoLinuxObservePointer(window->context, desktop_x, desktop_y, inside ? 1 : 0);
 }
@@ -2189,7 +2227,17 @@ static void emit_pointer(WoxLinuxWindow *window, GdkEvent *event, uint8_t kind, 
     pointer_client_position(window, event_window, x, y, &client_x, &client_y);
     observe_linux_pointer(window, client_x, client_y, kind != WOX_POINTER_LEAVE);
     window->dispatching_pointer_event = event;
-    woxGoLinuxPointer(window->context, kind, (float)client_x, (float)client_y, button, (float)scroll_x, (float)scroll_y, portable_modifiers(state));
+    double wheel_ticks = 0;
+    uint8_t smooth = 0;
+    if (kind == WOX_POINTER_SCROLL && event != NULL) {
+      GdkDevice *device = gdk_event_get_source_device(event);
+      if (event->scroll.direction != GDK_SCROLL_SMOOTH || (device != NULL && gdk_device_get_source(device) == GDK_SOURCE_MOUSE)) {
+        wheel_ticks = (fabs(scroll_x) > fabs(scroll_y) ? scroll_x : scroll_y) / 40.0;
+      } else {
+        smooth = 1;
+      }
+    }
+    woxGoLinuxPointer(window->context, kind, (float)client_x, (float)client_y, button, (float)scroll_x, (float)scroll_y, wheel_ticks, smooth, portable_modifiers(state));
     window->dispatching_pointer_event = NULL;
   }
 }
@@ -2441,10 +2489,12 @@ static bool enable_layer_shell(GtkWindow *window) {
     return false;
   }
   layer_init_for_window(window);
-  // Compositor layer rules match this namespace. It is the Wayland app id so
-  // Hyprland can disable resize animation without matching every GTK layer.
+  // Desktop policy can supply a role namespace; otherwise compositor rules
+  // continue to match Wox's app id.
   if (layer_set_namespace != NULL) {
-    layer_set_namespace(window, linux_app_id());
+    char *name_space = woxGoLinuxWindowLayerNamespace(wayland);
+    layer_set_namespace(window, name_space != NULL ? name_space : linux_app_id());
+    free(name_space);
   }
   // TOP sits above ordinary xdg_toplevels. OVERLAY is reserved for Topmost
   // HUDs so showing the launcher cannot cover a timer or tooltip.
@@ -2489,7 +2539,7 @@ static void apply_layer_shell_exclusive_zone(WoxLinuxWindow *window) {
 static void raise_linux_topmost_windows(WoxLinuxWindow *except) {
   for (GList *node = linux_windows; node != NULL; node = node->next) {
     WoxLinuxWindow *window = node->data;
-    if (window == except || window->closed || !window->visible || (!window->topmost && !window->screenshot_window)) {
+    if (window == except || window->application_window || window->closed || !window->visible || (!window->topmost && !window->screenshot_window)) {
       continue;
     }
     if (window->layer_shell_enabled) {
@@ -2501,6 +2551,27 @@ static void raise_linux_topmost_windows(WoxLinuxWindow *except) {
       gdk_window_raise(gdk_window);
     }
   }
+}
+
+static void apply_linux_window_size(WoxLinuxWindow *window, int width, int height);
+static void apply_linux_pointer_passthrough(WoxLinuxWindow *window);
+
+// The launcher keeps reporting content coordinates. Only the native toplevel
+// includes the click-through strip, so the compositor translates both together.
+static void size_top_accessory(WoxLinuxWindow *owner, int inset) {
+  if (owner->accessory_inset == inset) return;
+  owner->accessory_inset = inset;
+  if (owner->top_accessory != NULL) {
+    GtkWidget *area = owner->top_accessory->gl_area;
+    gtk_widget_set_visible(area, inset > 0);
+    gtk_widget_set_size_request(area, -1, inset);
+    gtk_widget_queue_resize(area);
+  }
+  GdkRectangle caret = owner->input_cursor_rect;
+  caret.y += inset;
+  gtk_im_context_set_cursor_location(owner->im_context, &caret);
+  apply_linux_window_size(owner, (int)ceilf(owner->preferred_width), (int)ceilf(owner->preferred_height));
+  apply_linux_pointer_passthrough(owner);
 }
 
 static void place_window(WoxLinuxWindow *window) {
@@ -2518,6 +2589,16 @@ static void place_window(WoxLinuxWindow *window) {
   }
   int x = window->has_preferred_position ? (int)window->preferred_x : workarea.x + (workarea.width - (int)window->preferred_width) / 2;
   int y = window->has_preferred_position ? (int)window->preferred_y : workarea.y + (workarea.height - (int)window->preferred_height) / 3;
+  if (window->top_accessory != NULL && window->top_accessory->visible) {
+    int inset = (int)ceilf(window->top_accessory->preferred_height);
+    // Plain xdg_toplevels have no global origin. Their compositor clips the
+    // surface; using GTK's synthetic (0,0) would remove the strip entirely.
+    if (window->layer_shell_enabled || wox_linux_desktop_window_id(window->window) != 0) {
+      inset = MIN(inset, MAX(0, y - workarea.y));
+    }
+    size_top_accessory(window, inset);
+  }
+  y -= window->accessory_inset;
   if (window->layer_shell_enabled) {
     if (monitor != NULL) {
       layer_set_monitor(GTK_WINDOW(window->window), monitor);
@@ -2640,6 +2721,7 @@ static void flush_layer_shell_move(WoxLinuxWindow *window) {
   window->layer_move_pending_dx = 0;
   window->layer_move_pending_dy = 0;
   window->has_preferred_position = true;
+  woxGoLinuxBoundsChanged(window->context);
   place_window(window);
   if (window->layer_move_relative_pointer == NULL) {
     window->layer_move_skip_sample = true;
@@ -2830,6 +2912,17 @@ static void apply_linux_window_corner_shape(WoxLinuxWindow *window) {
     return;
   }
   float radius = window->custom_window_chrome ? window->corner_radius : 0.0f;
+  if (window->accessory_inset > 0) {
+    int width = gdk_window_get_width(gdk_window);
+    cairo_region_t *shape = rounded_rect_region(width, gdk_window_get_height(gdk_window) - window->accessory_inset, radius);
+    cairo_region_translate(shape, 0, window->accessory_inset);
+    cairo_rectangle_int_t strip = {0, 0, width, window->accessory_inset};
+    cairo_region_union_rectangle(shape, &strip);
+    gtk_widget_shape_combine_region(window->window, shape);
+    cairo_region_destroy(shape);
+    gdk_window_set_opaque_region(gdk_window, NULL);
+    return;
+  }
   if (radius <= 0.0f) {
     if (!window->pointer_passthrough) {
       gtk_widget_shape_combine_region(window->window, NULL);
@@ -2882,7 +2975,7 @@ static void apply_linux_background_effect(WoxLinuxWindow *window) {
   if (window->background_effect == NULL) {
     return;
   }
-  wox_linux_background_effect_update(window->background_effect, gdk_window_get_width(gdk_window), gdk_window_get_height(gdk_window), window->corner_radius);
+  wox_linux_background_effect_update(window->background_effect, gdk_window_get_width(gdk_window), gdk_window_get_height(gdk_window) - window->accessory_inset, window->accessory_inset, window->corner_radius);
 }
 
 // destroy_linux_background_effect drops protocol objects before GTK destroys the wl_surface.
@@ -2896,9 +2989,17 @@ static void destroy_linux_background_effect(WoxLinuxWindow *window) {
 }
 
 static gboolean on_window_configure(GtkWidget *widget, GdkEventConfigure *event, gpointer data) {
-  (void)widget;
   WoxLinuxWindow *window = data;
+  int x, y;
+  if (window->top_accessory != NULL && window->top_accessory->visible &&
+      wox_linux_desktop_accessory_needs_resize(widget, window->accessory_inset, (int)ceilf(window->top_accessory->preferred_height), &x, &y)) {
+    window->preferred_x = x;
+    window->preferred_y = y;
+    window->has_preferred_position = true;
+    place_window(window);
+  }
   trace_linux_render("event=configure_event epoch=%llu eventBounds=%d,%d %dx%d", (unsigned long long)window->epoch, event->x, event->y, event->width, event->height);
+  woxGoLinuxBoundsChanged(window->context);
   trace_linux_window_geometry(window, "configure_state");
   apply_linux_background_effect(window);
   return FALSE;
@@ -2937,6 +3038,7 @@ static void apply_linux_window_size(WoxLinuxWindow *window, int width, int heigh
   if (width <= 0 || height <= 0) {
     return;
   }
+  height += window->accessory_inset;
   trace_linux_render("event=resize_begin epoch=%llu requested=%dx%d", (unsigned long long)window->epoch, width, height);
   trace_linux_window_geometry(window, "resize_before");
   gtk_window_set_default_size(GTK_WINDOW(window->window), width, height);
@@ -2991,6 +3093,41 @@ static void present_linux_window_now(WoxLinuxWindow *window) {
 
 static void stop_linux_animation_frames(WoxLinuxWindow *window);
 
+// X11 moves the real toplevel during a WM drag. Preserve the content origin
+// before adding or removing space above it, including when toggled mid-session.
+static void remember_accessory_owner_position(WoxLinuxWindow *owner) {
+  int x, y;
+  if (!owner->visible || !wox_linux_desktop_get_position(owner->window, &x, &y)) return;
+  owner->preferred_x = x;
+  owner->preferred_y = y + owner->accessory_inset;
+  owner->has_preferred_position = true;
+}
+
+// Only the passive GL area moves between containers. Its renderer, frame clock
+// callbacks and Go window handle retain their ordinary show/hide/close lifetime.
+static void detach_top_accessory(WoxLinuxWindow *child) {
+  WoxLinuxWindow *owner = child->accessory_parent;
+  if (owner == NULL) return;
+  bool closing = gtk_widget_in_destruction(owner->window);
+  if (!closing) remember_accessory_owner_position(owner);
+  child->accessory_parent = NULL;
+  owner->top_accessory = NULL;
+  GtkWidget *area = child->gl_area;
+  g_object_ref(area);
+  gtk_widget_hide(area);
+  gtk_container_remove(GTK_CONTAINER(owner->content_box), area);
+  gtk_container_add(GTK_CONTAINER(child->overlay), area);
+  gtk_widget_set_size_request(area, -1, -1);
+  gtk_widget_set_no_show_all(area, FALSE);
+  gtk_widget_set_vexpand(area, TRUE);
+  g_object_unref(area);
+  if (!closing && owner->accessory_inset != 0) {
+    size_top_accessory(owner, 0);
+    place_window(owner);
+    apply_linux_background_effect(owner);
+  }
+}
+
 static void hide_native(WoxLinuxWindow *window, bool restore_previous) {
   if (window == NULL) {
     return;
@@ -3007,6 +3144,13 @@ static void hide_native(WoxLinuxWindow *window, bool restore_previous) {
   }
   window->visible = false;
   stop_linux_animation_frames(window);
+  if (window->accessory_parent != NULL) {
+    WoxLinuxWindow *owner = window->accessory_parent;
+    remember_accessory_owner_position(owner);
+    size_top_accessory(owner, 0);
+    place_window(owner);
+    apply_linux_background_effect(owner);
+  }
   if (window->renderer.ready && linux_gl_area_can_make_current(window->gl_area)) {
     gtk_gl_area_make_current(GTK_GL_AREA(window->gl_area));
     if (gtk_gl_area_get_error(GTK_GL_AREA(window->gl_area)) == NULL) {
@@ -3130,6 +3274,7 @@ static void present_linux_renderer(WoxLinuxWindow *window, WoxLinuxRenderer *ren
 // eglSwapBuffers. Flush so the commit is on the wire before that wait. Do not
 // roundtrip; the display is this same thread.
 static void commit_layer_shell_before_swap(WoxLinuxWindow *window) {
+  if (window != NULL && window->accessory_parent != NULL) window = window->accessory_parent;
   if (window == NULL || window->closed || !window->visible || !window->layer_shell_enabled || window->window == NULL) {
     return;
   }
@@ -3239,6 +3384,7 @@ static gboolean on_focus_out(GtkWidget *widget, GdkEventFocus *event, gpointer d
     wox_linux_note_stage("im-focus-out-done");
   }
   window->input_composing = false;
+  window->ime_escape_down = false;
   if (window->native_dialog_active) {
     return FALSE;
   }
@@ -3260,6 +3406,8 @@ static gboolean on_window_delete(GtkWidget *widget, GdkEvent *event, gpointer da
 
 static void on_window_destroy(GtkWidget *widget, gpointer data) {
   WoxLinuxWindow *window = data;
+  if (window->top_accessory != NULL) detach_top_accessory(window->top_accessory);
+  if (window->accessory_parent != NULL) detach_top_accessory(window);
   destroy_linux_background_effect(window);
   end_layer_shell_move(window);
   wox_linux_desktop_clear_focus(widget);
@@ -3311,7 +3459,7 @@ static void on_window_destroy(GtkWidget *widget, gpointer data) {
       g_atomic_int_add(&wox_linux_window_count, -1);
     }
     woxGoLinuxDestroyed(context, epoch, active ? 1 : 0);
-    if (g_atomic_int_get(&wox_linux_window_count) == 0 && gtk_main_level() > 0) {
+    if (!wox_linux_task_owned && g_atomic_int_get(&wox_linux_window_count) == 0 && gtk_main_level() > 0) {
       gtk_main_quit();
     }
   }
@@ -3328,7 +3476,7 @@ typedef struct {
 static gboolean start_linux_runtime(gpointer data) {
   WoxLinuxStart *start = data;
   start->result = woxGoLinuxStart(start->context);
-  if (start->result != 0 || g_atomic_int_get(&wox_linux_window_count) == 0) {
+  if (start->result != 0 || (!wox_linux_task_owned && g_atomic_int_get(&wox_linux_window_count) == 0)) {
     gtk_main_quit();
   }
   return G_SOURCE_REMOVE;
@@ -3341,7 +3489,14 @@ int32_t wox_linux_enable_software_rendering(void) {
          g_setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", TRUE);
 }
 
-int32_t wox_linux_run(uintptr_t context) {
+// Called on the GTK thread after the worker has released its last native resource.
+int32_t wox_linux_finish_task(void) {
+  if (!wox_linux_task_owned || gtk_main_level() == 0) return 0;
+  gtk_main_quit();
+  return 1;
+}
+
+int32_t wox_linux_run(uintptr_t context, int32_t task_owned) {
   if (context == 0 || g_atomic_int_get(&wox_linux_runtime_running) != 0) {
     return -1;
   }
@@ -3356,12 +3511,14 @@ int32_t wox_linux_run(uintptr_t context) {
   wox_linux_background_effect_probe(gdk_display_get_default());
   wox_linux_main_thread = pthread_self();
   g_atomic_int_set(&wox_linux_runtime_running, 1);
+  wox_linux_task_owned = task_owned != 0;
   WoxLinuxStart start = {.context = context, .result = -1};
   g_idle_add(start_linux_runtime, &start);
   g_atomic_int_set(&wox_linux_loop_active, 1);
   wox_linux_note_stage("gtk-main");
   gtk_main();
   wox_linux_note_stage("gtk-main-done");
+  wox_linux_task_owned = FALSE;
   g_atomic_int_set(&wox_linux_loop_active, 0);
   g_atomic_int_set(&wox_linux_runtime_running, 0);
   return start.result == 0 ? 0 : -1;
@@ -3433,13 +3590,24 @@ static void apply_pointer_passthrough_to_gdk_window(GdkWindow *native, bool enab
 }
 
 static void apply_linux_pointer_passthrough(WoxLinuxWindow *window) {
-  if (window == NULL || window->closed) {
+  if (window == NULL || window->closed || window->accessory_parent != NULL) {
     return;
   }
   apply_pointer_passthrough_to_gdk_window(gtk_widget_get_window(window->window), window->pointer_passthrough);
   apply_pointer_passthrough_to_gdk_window(gtk_widget_get_window(window->overlay), window->pointer_passthrough);
   apply_pointer_passthrough_to_gdk_window(gtk_widget_get_window(window->gl_area), window->pointer_passthrough);
   apply_pointer_passthrough_to_gdk_window(gtk_widget_get_window(window->overlay_gl_area), window->pointer_passthrough);
+  if (window->accessory_inset > 0 && !window->pointer_passthrough) {
+    GdkWindow *surface = gtk_widget_get_window(window->window);
+    if (surface != NULL) {
+      cairo_rectangle_int_t body = {0, window->accessory_inset, (int)ceilf(window->preferred_width), (int)ceilf(window->preferred_height)};
+      cairo_region_t *input = cairo_region_create_rectangle(&body);
+      gtk_widget_input_shape_combine_region(window->window, input);
+      cairo_region_destroy(input);
+    }
+  } else if (!window->pointer_passthrough) {
+    gtk_widget_input_shape_combine_region(window->window, NULL);
+  }
 }
 
 static void on_linux_pointer_passthrough_realize(GtkWidget *widget, gpointer data) {
@@ -3609,7 +3777,10 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   // GTK bubbles child input to the top level, while Wayland may target the top-level surface
   // directly. Use one handler set there so a gesture cannot switch dispatch paths mid-stream.
   gtk_widget_add_events(window->window, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
-  gtk_container_add(GTK_CONTAINER(window->window), window->overlay);
+  window->content_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_container_add(GTK_CONTAINER(window->window), window->content_box);
+  gtk_box_pack_end(GTK_BOX(window->content_box), window->overlay, TRUE, TRUE, 0);
+  gtk_widget_show(window->content_box);
   gtk_container_add(GTK_CONTAINER(window->overlay), window->gl_area);
   gtk_overlay_add_overlay(GTK_OVERLAY(window->overlay), window->overlay_gl_area);
   gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(window->overlay), window->overlay_gl_area, FALSE);
@@ -3691,8 +3862,20 @@ static void show_main(void *data) {
   window->epoch++;
   call->epoch = window->epoch;
   window->visible = true;
+  if (window->accessory_parent != NULL) {
+    WoxLinuxWindow *owner = window->accessory_parent;
+    remember_accessory_owner_position(owner);
+    place_window(owner);
+    apply_linux_background_effect(owner);
+    gtk_gl_area_queue_render(GTK_GL_AREA(window->gl_area));
+    return;
+  }
   trace_linux_window_geometry(window, "show_begin");
   wox_linux_desktop_remember_focus(window->window);
+  // Size the hidden toplevel before GTK maps it. Its first draw then uses the
+  // current launcher layout instead of the previous query's allocation.
+  apply_linux_window_size(window, (int)ceilf(window->preferred_width), (int)ceilf(window->preferred_height));
+  gtk_gl_area_queue_render(GTK_GL_AREA(window->gl_area));
   place_window(window);
   gtk_widget_show_all(window->window);
   apply_linux_background_effect(window);
@@ -3756,6 +3939,40 @@ typedef struct {
   int32_t result;
 } WoxBoundsCall;
 
+// Called on GTK's owning thread. The passive surface is never mapped as a
+// separate toplevel, including on compositors that disallow global placement.
+int32_t wox_linux_window_set_top_accessory(WoxLinuxWindow *child, WoxLinuxWindow *owner, float height) {
+  if (!is_main_thread() || child == NULL || child->closed) return -1;
+  if (owner == NULL) {
+    detach_top_accessory(child);
+    return 0;
+  }
+  if (owner->closed || owner == child || !child->nonactivating || !child->pointer_passthrough || height <= 0 ||
+      child->top_accessory != NULL || owner->accessory_parent != NULL ||
+      (owner->top_accessory != NULL && owner->top_accessory != child) ||
+      (child->accessory_parent != NULL && child->accessory_parent != owner)) return -1;
+  child->preferred_height = height;
+  if (child->accessory_parent == NULL) {
+    if (child->visible) return -1;
+    owner->top_accessory = child;
+    child->accessory_parent = owner;
+    GtkWidget *area = child->gl_area;
+    g_object_ref(area);
+    gtk_widget_hide(area);
+    gtk_container_remove(GTK_CONTAINER(child->overlay), area);
+    gtk_widget_set_no_show_all(area, TRUE);
+    gtk_widget_set_vexpand(area, FALSE);
+    gtk_box_pack_start(GTK_BOX(owner->content_box), area, FALSE, TRUE, 0);
+    g_object_unref(area);
+  }
+  if (child->visible) {
+    remember_accessory_owner_position(owner);
+    place_window(owner);
+    apply_linux_background_effect(owner);
+  }
+  return 0;
+}
+
 static void set_bounds_main(void *data) {
   WoxBoundsCall *call = data;
   WoxLinuxWindow *window = call->window;
@@ -3784,6 +4001,7 @@ static void set_bounds_main(void *data) {
   if (window->visible && !window->layer_move_active) {
     present_linux_window_now(window);
   }
+  woxGoLinuxBoundsChanged(window->context);
   trace_linux_window_geometry(window, "set_bounds_after");
 }
 
@@ -3802,6 +4020,20 @@ static void get_bounds_main(void *data) {
     call->result = -1;
     return;
   }
+  // GTK does not map the accessory's original toplevel. Read its actual
+  // widget allocation in the same coordinate space as the owner's content.
+  if (window->accessory_parent != NULL) {
+    WoxLinuxWindow *owner = window->accessory_parent;
+    WoxBoundsCall parent = {.window = owner};
+    get_bounds_main(&parent);
+    int dx = 0, dy = 0;
+    gtk_widget_translate_coordinates(window->gl_area, owner->window, 0, 0, &dx, &dy);
+    call->x = parent.x + dx;
+    call->y = parent.y - owner->accessory_inset + dy;
+    call->width = gtk_widget_get_allocated_width(window->gl_area);
+    call->height = owner->accessory_inset > 0 ? gtk_widget_get_allocated_height(window->gl_area) : 0;
+    return;
+  }
   int x = 0;
   int y = 0;
   int width = 0;
@@ -3813,12 +4045,13 @@ static void get_bounds_main(void *data) {
     y = (int)window->preferred_y;
   } else {
     gtk_window_get_position(GTK_WINDOW(window->window), &x, &y);
+    y += window->accessory_inset;
   }
   gtk_window_get_size(GTK_WINDOW(window->window), &width, &height);
   call->x = (float)x;
   call->y = (float)y;
   call->width = (float)width;
-  call->height = (float)height;
+  call->height = (float)(height - window->accessory_inset);
 }
 
 int32_t wox_linux_window_get_bounds(WoxLinuxWindow *window, float *x, float *y, float *width, float *height) {
@@ -3851,12 +4084,12 @@ static void capture_png_main(void *data) {
   }
   GdkWindow *gdk_window = gtk_widget_get_window(window->window);
   int width = gtk_widget_get_allocated_width(window->window);
-  int height = gtk_widget_get_allocated_height(window->window);
+  int height = gtk_widget_get_allocated_height(window->window) - window->accessory_inset;
   if (gdk_window == NULL || width <= 0 || height <= 0) {
     call->result = -1;
     return;
   }
-  GdkPixbuf *pixels = gdk_pixbuf_get_from_window(gdk_window, 0, 0, width, height);
+  GdkPixbuf *pixels = gdk_pixbuf_get_from_window(gdk_window, 0, window->accessory_inset, width, height);
   if (pixels == NULL) {
     call->result = -1;
     return;
@@ -4646,6 +4879,14 @@ uintptr_t wox_linux_window_handle(WoxLinuxWindow *window) {
   return window != NULL && !window->closed ? (uintptr_t)window->window : 0;
 }
 
+// Read the actual GL rasterizer after GTK realizes the primary surface.
+int32_t wox_linux_window_software_rendering(WoxLinuxWindow *window) {
+  if (window == NULL || window->closed || !window->renderer.ready) {
+    return -1;
+  }
+  return window->renderer.software_gl;
+}
+
 static gboolean linux_invalidate_idle(gpointer data) {
   WoxLinuxWindow *window = data;
   window->invalidate_idle = 0;
@@ -4775,7 +5016,9 @@ static void set_text_input_main(void *data) {
     }
   }
   window->input_cursor_rect = call->cursor_rect;
-  gtk_im_context_set_cursor_location(window->im_context, &window->input_cursor_rect);
+  GdkRectangle caret = call->cursor_rect;
+  caret.y += window->accessory_inset;
+  gtk_im_context_set_cursor_location(window->im_context, &caret);
 }
 
 int32_t wox_linux_window_set_text_input_state(WoxLinuxWindow *window, int32_t enabled, float x, float y, float width, float height) {
@@ -5520,8 +5763,11 @@ static bool rasterize_text_line(WoxLinuxTextRaster *raster, const char *text, co
   float baseline = content_baseline;
   float height = content_height;
   expand_line_box(&height, &baseline, ref_height, ref_baseline);
-  float shift = baseline - content_baseline;
-  if (shift > 0.01f) {
+  // Snap the baseline in device pixels so horizontal stems do not land
+  // between pixel rows when logical font metrics have a fractional ascent.
+  float device_baseline = baseline * scale;
+  float shift = baseline - content_baseline + (roundf(device_baseline) - device_baseline) / scale;
+  if (fabsf(shift) > 0.0001f) {
     cairo_translate(raster->cairo, 0.0, shift);
   }
   pango_cairo_show_layout(raster->cairo, raster->layout);
@@ -6105,6 +6351,65 @@ int32_t wox_linux_window_floating_material(WoxLinuxWindow *window, float x, floa
   return 0;
 }
 
+// draw_text_texture preserves Cairo's device-pixel coverage instead of squeezing
+// the rounded raster back into the fractional layout slot. Translation-only
+// text also snaps in target pixels; filtering a raster at a fractional origin
+// otherwise applies a second antialiasing pass. Keep other transforms continuous.
+static void draw_text_texture(WoxLinuxRenderer *renderer, float x, float y, int pixel_width, int pixel_height, const float color[4]) {
+  const float *m = linux_paint_transform(renderer);
+  if (m[0] == 1.0f && m[1] == 0.0f && m[2] == 0.0f && m[3] == 1.0f) {
+    x = roundf((x + m[4]) * renderer->scale) / renderer->scale - m[4];
+    y = roundf((y + m[5]) * renderer->scale) / renderer->scale - m[5];
+  }
+  draw_bound_texture(renderer, x, y, pixel_width / renderer->scale, pixel_height / renderer->scale, 0.0f, 0.0f, color);
+}
+
+// trace_text_raster samples the resolved font and Cairo options for machines
+// whose font configuration differs. Bound the samples and omit query contents.
+static void trace_text_raster(WoxLinuxRenderer *renderer, WoxLinuxTextRaster *raster, const char *family, float font_size, float x, float y, float width, float height, int pixel_width, int pixel_height) {
+  if (!wox_linux_render_trace_enabled || renderer->text_trace_count >= 8) {
+    return;
+  }
+  renderer->text_trace_count++;
+  PangoLayoutLine *line = pango_layout_get_line_readonly(raster->layout, 0);
+  PangoGlyphItem *run = line != NULL && line->runs != NULL ? line->runs->data : NULL;
+  PangoFont *font = run != NULL ? run->item->analysis.font : NULL;
+  PangoFontDescription *description = font != NULL ? pango_font_describe(font) : NULL;
+  char *resolved = description != NULL ? pango_font_description_to_string(description) : NULL;
+  cairo_font_options_t *options = cairo_font_options_create();
+  if (font != NULL && PANGO_IS_CAIRO_FONT(font)) {
+    cairo_scaled_font_t *scaled = pango_cairo_font_get_scaled_font(PANGO_CAIRO_FONT(font));
+    if (scaled != NULL) {
+      cairo_scaled_font_get_font_options(scaled, options);
+    }
+  }
+  // Fontconfig can supply LCD coverage while Cairo still reports DEFAULT.
+  // Inspect the raster too so the trace distinguishes actual channel coverage.
+  unsigned non_gray_pixels = 0;
+  unsigned char *pixels = cairo_image_surface_get_data(raster->surface);
+  int stride = cairo_image_surface_get_stride(raster->surface);
+  for (int row = 0; row < pixel_height; row++) {
+    const uint32_t *values = (const uint32_t *)(pixels + (size_t)row * stride);
+    for (int column = 0; column < pixel_width; column++) {
+      uint32_t value = values[column];
+      if (((value >> 16) & 255) != ((value >> 8) & 255) || ((value >> 8) & 255) != (value & 255)) {
+        non_gray_pixels++;
+      }
+    }
+  }
+  const float *m = linux_paint_transform(renderer);
+  trace_linux_render(
+      "event=text_raster family=%s firstFont=%s fontSize=%.3f scale=%.3f logical=%.3f,%.3f %.3fx%.3f raster=%dx%d transform=[%.3f %.3f %.3f %.3f %.3f %.3f] cairoAntialias=%d cairoSubpixelOrder=%d cairoHintStyle=%d cairoHintMetrics=%d nonGrayPixels=%u",
+      family, resolved != NULL ? resolved : "unknown", font_size, renderer->scale, x, y, width, height, pixel_width, pixel_height,
+      m[0], m[1], m[2], m[3], m[4], m[5], cairo_font_options_get_antialias(options), cairo_font_options_get_subpixel_order(options),
+      cairo_font_options_get_hint_style(options), cairo_font_options_get_hint_metrics(options), non_gray_pixels);
+  cairo_font_options_destroy(options);
+  g_free(resolved);
+  if (description != NULL) {
+    pango_font_description_free(description);
+  }
+}
+
 int32_t wox_linux_window_draw_text(WoxLinuxWindow *window, const char *text, const char *font_family, float x, float y, float width, float height, float font_size, uint8_t font_weight, uint8_t italic, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
   if (window == NULL || window->active_renderer == NULL || !window->active_renderer->frame_open || text == NULL || font_family == NULL || italic > 1) {
     return -1;
@@ -6132,7 +6437,7 @@ int32_t wox_linux_window_draw_text(WoxLinuxWindow *window, const char *text, con
   if (cached != NULL) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, cached->texture);
-    draw_bound_texture(renderer, x, y, width, height, 0.0f, 0.0f, color);
+    draw_text_texture(renderer, x, y, pixel_width, pixel_height, color);
     window->frame_resource_stats.cache_hits++;
     return 0;
   }
@@ -6141,6 +6446,7 @@ int32_t wox_linux_window_draw_text(WoxLinuxWindow *window, const char *text, con
   if (!rasterize_text_line(&raster, text, family, font_size, font_weight, italic, renderer->scale, pixel_width, pixel_height)) {
     return -1;
   }
+  trace_text_raster(renderer, &raster, family, font_size, x, y, width, height, pixel_width, pixel_height);
 
   GLuint texture = upload_gl_texture(pixel_width, pixel_height, GL_BGRA, cairo_image_surface_get_data(raster.surface), 0);
   if (texture == 0) {
@@ -6153,7 +6459,7 @@ int32_t wox_linux_window_draw_text(WoxLinuxWindow *window, const char *text, con
     uint64_t byte_size = (uint64_t)pixel_width * (uint64_t)pixel_height * 4ULL;
     cached_texture = cache_gl_text(renderer, hash, text, family, font_size, font_weight, italic, renderer->scale, pixel_width, pixel_height, byte_size, texture, true, &window->frame_resource_stats.cache_evictions);
   }
-  draw_bound_texture(renderer, x, y, width, height, 0.0f, 0.0f, color);
+  draw_text_texture(renderer, x, y, pixel_width, pixel_height, color);
   if (!cached_texture) {
     glDeleteTextures(1, &texture);
   }

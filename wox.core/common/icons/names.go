@@ -38,6 +38,7 @@ const (
 	PluginCloudSync     = "plugin.cloudsync"
 	PluginQuickJump     = "plugin.quickjump"
 	PluginFolder        = "plugin.folder"
+	PluginSandboxed     = "plugin.sandboxed"
 
 	// Window-management operations.
 	LayoutLeftHalf        = "window.layout-left-half"
@@ -162,6 +163,7 @@ const (
 	SysHiddenFiles  = "sys.hidden-files"
 	SysAttention    = "sys.attention"
 	SysOnboarding   = "sys.onboarding"
+	SysWidgets      = "sys.widgets"
 
 	// UI chrome.
 	SettingsGeneral            = "settings.general"
@@ -176,6 +178,7 @@ const (
 	SettingsPluginsStore       = "settings.plugins.store"
 	SettingsPluginsInstalled   = "settings.plugins.installed"
 	SettingsPluginsRuntime     = "settings.plugins.runtime"
+	SettingsPluginsProcesses   = "settings.plugins.processes"
 	SettingsThemes             = "settings.themes"
 	SettingsThemesStore        = "settings.themes.store"
 	SettingsThemesInstalled    = "settings.themes.installed"
@@ -246,6 +249,8 @@ const (
 	ControlCopy                = "control.copy"
 	ControlDelete              = "control.delete"
 	ControlFolderOpen          = "control.folder-open"
+	ControlFolderAdd           = "control.folder-add"
+	ControlFolderMove          = "control.folder-move"
 	ControlAccessibility       = "control.accessibility"
 	ControlInternalDrive       = "control.internal-drive"
 	ControlEmoji               = "control.emoji"
@@ -267,6 +272,8 @@ const (
 	ControlBolt                = "control.bolt"
 	ControlOnboarding          = "control.onboarding"
 	ControlDocument            = "control.document"
+	ControlDocumentAdd         = "control.document-add"
+	ControlMarkdown            = "control.markdown"
 	ControlDocumentation       = "control.documentation"
 	ControlCode                = "control.code"
 	ControlCheckboxChecked     = "control.checkbox.checked"
@@ -289,6 +296,8 @@ const (
 	ControlArrowLeft           = "control.arrow-left"
 	ControlArrowRight          = "control.arrow-right"
 	ControlArrowDown           = "control.arrow-down"
+	ControlBrain               = "control.brain"
+	ControlImage               = "control.image"
 	ControlModelTraining       = "control.model-training"
 	ControlMoreHorizontal      = "control.more-horizontal"
 	ControlToolbarToggle       = "control.toolbar-toggle"
@@ -339,5 +348,6 @@ const (
 	RuntimePython              = "runtime.python"
 	RuntimeNodejs              = "runtime.nodejs"
 	RuntimeScript              = "runtime.script"
+	RuntimeWasm                = "runtime.wasm"
 	PluginGithub               = "plugin.github"
 )

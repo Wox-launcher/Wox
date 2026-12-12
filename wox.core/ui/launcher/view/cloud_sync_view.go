@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"strconv"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -17,7 +18,7 @@ type CloudSettingsPageProps struct {
 	Account      CloudAccountProps
 	Sync         CloudSyncProps
 	Devices      CloudDevicesProps
-	Plugins      CloudPluginExclusionsProps
+	Options      CloudSyncOptionsProps
 	ConfigNotes  CloudConfigNotesProps
 	Message      string
 	MessageColor woxui.Color
@@ -93,6 +94,16 @@ type CloudSyncProps struct {
 	ButtonLabel   string
 	ButtonEnabled bool
 	OnSync        func()
+}
+
+// CloudSyncOptionsProps contains the settings that control what Cloud Sync shares.
+type CloudSyncOptionsProps struct {
+	SectionLabel       string
+	HotkeysLabel       string
+	HotkeysDescription string
+	SyncHotkeys        bool
+	OnSyncHotkeys      func(bool)
+	Plugins            CloudPluginExclusionsProps
 }
 
 // CloudDevicesProps contains device rows and refresh state.
@@ -228,16 +239,13 @@ func CloudSettingsPage(props CloudSettingsPageProps) woxwidget.Widget {
 		appendChild(cloudSyncCard(props.Sync, contentWidth, props.Theme))
 		appendChild(cloudDeviceHeader(props.Devices, contentWidth, props.Theme))
 		appendChild(cloudDeviceCard(props.Devices, contentWidth, props.Theme))
-		pluginHeight := FormTableFieldHeight(true, props.Plugins.Tips, len(props.Plugins.Items), 260)
-		// Flutter wraps built-in setting tables in a 24px outer bottom gap so
-		// adjacent tables keep the same breathing room as the settings form.
-		appendChild(woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Bottom: 24}, Child: cloudPluginExclusionsCard(props.Plugins, contentWidth, pluginHeight, props.Theme)})
+		appendChild(cloudSyncOptions(props.Options, contentWidth, props.Theme))
 		configHeight := FormTableFieldHeight(true, props.ConfigNotes.Tips, len(props.ConfigNotes.Items), 720)
 		appendChild(cloudConfigNotesCard(props.ConfigNotes, contentWidth, configHeight, props.Theme))
 	}
 	if props.Message != "" {
-		appendChild(woxwidget.Container{Width: contentWidth, Height: 34, Padding: woxwidget.Insets{Top: 9}, Child: woxwidget.TextBlock{
-			Value: props.Message, Width: contentWidth, Height: 22, MaxLines: 1, Style: woxui.TextStyle{Size: props.Theme.Scaled(10)}, Color: props.MessageColor,
+		appendChild(woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Top: 9, Bottom: 3}, Child: woxwidget.TextBlock{
+			Value: props.Message, Width: contentWidth, MaxLines: 1, MinLineHeight: props.Theme.Scaled(22), Style: woxui.TextStyle{Size: props.Theme.Scaled(10)}, Color: props.MessageColor,
 		}})
 	}
 
@@ -551,6 +559,26 @@ func cloudDeviceCard(props CloudDevicesProps, width float32, theme woxcomponent.
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}}
 }
 
+// cloudSyncOptions groups the shortcut policy and plugin exclusion settings.
+func cloudSyncOptions(props CloudSyncOptionsProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	var toggle func()
+	if props.OnSyncHotkeys != nil {
+		toggle = func() { props.OnSyncHotkeys(!props.SyncHotkeys) }
+	}
+	pluginHeight := FormTableFieldHeight(true, props.Plugins.Tips, len(props.Plugins.Items), 260)
+	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: theme.Scaled(24)}, Child: woxwidget.Flex{
+		Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: []woxwidget.Widget{
+			woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.SectionLabel, Width: width, Theme: theme}),
+			SettingRow(SettingRowProps{
+				ID: "cloud-sync-cross-platform-hotkeys", Title: props.HotkeysLabel, Description: props.HotkeysDescription,
+				Kind: "bool", Value: strconv.FormatBool(props.SyncHotkeys), Disabled: toggle == nil, OnTap: toggle,
+				Width: width, Theme: theme,
+			}),
+			cloudPluginExclusionsCard(props.Plugins, width, pluginHeight, theme),
+		},
+	}}
+}
+
 // cloudPluginExclusionsCard owns the bounded exclusion list and its scroll surface.
 func cloudPluginExclusionsCard(props CloudPluginExclusionsProps, width, height float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	rows := make([]FormTableRow, 0, len(props.Items))
@@ -704,7 +732,7 @@ type CloudFormLinkProps struct {
 
 // CloudFormOverlay builds the cloud credential modal and its field rows.
 func CloudFormOverlay(props CloudFormOverlayProps) woxwidget.Widget {
-	innerWidth := props.PanelWidth - 48
+	innerWidth := max(0, props.PanelWidth-48)
 	rows := make([]woxwidget.Widget, 0, len(props.Fields))
 	rowsHeight := float32(0)
 	for index, field := range props.Fields {
@@ -751,31 +779,42 @@ func CloudFormOverlay(props CloudFormOverlayProps) woxwidget.Widget {
 		content = append(content, widget)
 		contentHeight += height
 	}
-	appendContent(woxwidget.Text{Value: props.Title, Style: woxui.TextStyle{Size: props.Theme.Scaled(16), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text}, 20, 0)
+	title := woxwidget.TextBlock{Value: props.Title, MaxLines: 1, MinLineHeight: props.Theme.Scaled(20),
+		Style: woxui.TextStyle{Size: props.Theme.Scaled(16), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text}
+	description := woxwidget.TextBlock{Value: props.Description, MaxLines: 2, MinLineHeight: props.Theme.Scaled(17),
+		Style: woxui.TextStyle{Size: props.Theme.Scaled(11)}, Color: props.Theme.TextSecondary}
+	feedback := description
+	feedback.Value, feedback.Color = props.Feedback, props.FeedbackColor
+	appendContent(title, 0, 0)
 	if props.Description != "" {
-		appendContent(woxwidget.TextBlock{Value: props.Description, Width: innerWidth, Height: 34, MaxLines: 2, Style: woxui.TextStyle{Size: props.Theme.Scaled(11)}, LineHeight: 17, Color: props.Theme.TextSecondary}, 34, 12)
+		appendContent(description, 0, 12)
 	}
 	appendContent(woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 12, Children: rows}, rowsHeight, 24)
 	if linkHeight > 0 {
 		appendContent(links, linkHeight, 10)
 	}
 	if props.Feedback != "" {
-		appendContent(woxwidget.TextBlock{Value: props.Feedback, Width: innerWidth, Height: 34, MaxLines: 2, Style: woxui.TextStyle{Size: props.Theme.Scaled(11)}, LineHeight: 17, Color: props.FeedbackColor}, 34, 10)
+		appendContent(feedback, 0, 10)
 	}
 
 	actions := settingsDialogActions(innerWidth, props.Theme,
 		settingsDialogAction{ID: "cloud-form-cancel", Label: props.CancelLabel, Disabled: props.Saving, OnTap: props.OnCancel},
 		settingsDialogAction{ID: "cloud-form-submit", Label: props.SubmitLabel, Disabled: !props.SubmitEnabled, OnTap: props.OnSubmit},
 	)
-	appendContent(actions, SettingsDialogActionsHeight, 12)
-
-	panelHeight := min(contentHeight+48, props.Height-56)
-	return woxcomponent.WoxDialog(woxcomponent.DialogProps{
-		ID: "cloud-form-dialog", Label: props.Title, Width: props.PanelWidth, Height: panelHeight, InitialFocus: "cloud-form-field-0",
-		OverlayWidth: props.Width, OverlayHeight: props.Height, BackdropID: "cloud-form-backdrop", BackdropColor: woxui.Color{R: 0, G: 0, B: 0, A: 112},
-		Radius: 20, Padding: woxwidget.Insets{Left: 24, Top: 24, Right: 24, Bottom: 24}, BorderColor: props.Theme.Border, BorderWidth: 1, Theme: props.Theme,
-		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: content},
-	})
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measure woxwidget.TextMeasurer) woxwidget.Widget {
+		bodyHeight := contentHeight + woxwidget.MeasureStateless(measure, title, innerWidth).Height
+		if props.Description != "" {
+			bodyHeight += woxwidget.MeasureStateless(measure, description, innerWidth).Height
+		}
+		if props.Feedback != "" {
+			bodyHeight += woxwidget.MeasureStateless(measure, feedback, innerWidth).Height
+		}
+		return settingsScrollableDialog(woxcomponent.DialogProps{
+			ID: "cloud-form-dialog", Label: props.Title, Width: props.PanelWidth, InitialFocus: "cloud-form-field-0",
+			OverlayWidth: props.Width, OverlayHeight: props.Height, BackdropID: "cloud-form-backdrop", BackdropColor: woxui.Color{R: 0, G: 0, B: 0, A: 112},
+			Radius: 20, Padding: woxwidget.UniformInsets(24), BorderColor: props.Theme.Border, BorderWidth: 1, Theme: props.Theme,
+		}, woxwidget.Flex{Axis: woxwidget.Vertical, Children: content}, actions, bodyHeight, 0, props.Height)
+	}}
 }
 
 // cloudFormTextField renders Flutter's label-above-input account field.

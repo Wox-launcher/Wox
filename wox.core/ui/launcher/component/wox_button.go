@@ -36,7 +36,9 @@ type ButtonProps struct {
 	// IntrinsicWidth sizes the button to its label/icon content. Omitted Width already does this;
 	// keep the flag for call sites that want the intent to be explicit.
 	IntrinsicWidth bool
-	Width          float32
+	// HardEllipsis truncates the label at a grapheme boundary and sizes it to the visible text.
+	HardEllipsis bool
+	Width        float32
 	// Height overrides the ordinary 32-unit action when a catalog row must fill its slot.
 	Height float32
 	// AlignLeading is for full-width disclosure rows; ordinary actions stay centered.
@@ -155,7 +157,7 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 	}
 	key := woxwidget.Key(props.ID)
 	label := woxwidget.TextBlock{
-		Value: props.Label, Height: labelLineHeight, LineHeight: labelLineHeight, MaxLines: 1, AlignmentY: 0.5, ShrinkWrap: true,
+		Value: props.Label, Height: labelLineHeight, LineHeight: labelLineHeight, MaxLines: 1, AlignmentY: 0.5, ShrinkWrap: true, HardEllipsis: props.HardEllipsis,
 		Style: woxui.TextStyle{Size: fontSize, Weight: fontWeight}, Color: foreground,
 	}
 	var child woxwidget.Widget = label

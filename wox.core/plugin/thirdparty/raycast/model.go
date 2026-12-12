@@ -3,7 +3,7 @@ package raycast
 import (
 	"time"
 
-	"wox/common"
+	"wox/util/markdowndoc"
 )
 
 const (
@@ -117,7 +117,7 @@ type mappedNote struct {
 	title      string
 	body       string
 	detail     string
-	document   common.NoteDocument
+	document   markdowndoc.Document
 	selectable bool
 	status     string
 }

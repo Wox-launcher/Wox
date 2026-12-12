@@ -147,7 +147,7 @@ cairo_region_t *wox_linux_background_blur_region(int width, int height, float ra
 
 // wox_linux_background_effect_update submits the rounded logical silhouette as
 // a union of Wayland rectangles. Scaling belongs to the compositor, not this region.
-void wox_linux_background_effect_update(void *effect, int width, int height, float radius) {
+void wox_linux_background_effect_update(void *effect, int width, int height, int top, float radius) {
 #ifdef GDK_WINDOWING_WAYLAND
   if (effect == NULL || wox_background_effect_compositor == NULL) {
     return;
@@ -165,7 +165,7 @@ void wox_linux_background_effect_update(void *effect, int width, int height, flo
   for (int i = 0; i < cairo_region_num_rectangles(rounded); i++) {
     cairo_rectangle_int_t rect;
     cairo_region_get_rectangle(rounded, i, &rect);
-    wl_region_add(region, rect.x, rect.y, rect.width, rect.height);
+    wl_region_add(region, rect.x, rect.y + top, rect.width, rect.height);
   }
   cairo_region_destroy(rounded);
   ext_background_effect_surface_v1_set_blur_region(surface, region);
@@ -174,6 +174,7 @@ void wox_linux_background_effect_update(void *effect, int width, int height, flo
   (void)effect;
   (void)width;
   (void)height;
+  (void)top;
   (void)radius;
 #endif
 }

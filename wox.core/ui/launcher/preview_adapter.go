@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"log"
 	"math"
 	"net/url"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	woxwidget "wox/ui/widget"
 	"wox/ui/woxview"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // buildPreview resolves controller-owned preview state into a pure preview view.
@@ -119,8 +119,8 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 				ID: scrollKey, Value: file.Text, Tokens: file.CodeTokens, Note: note,
 				Width: width, Height: height, InitialOffset: offset, Window: a.window, Theme: palette.componentTheme(),
 			})
-		case "webview":
-			return a.webView.buildWebViewPreview(file.WebViewData, palette, width, height, fullBleed)
+		case "media":
+			return a.buildFileMedia(file, palette, width, height, imageScale)
 		case "native_file":
 			return a.buildNativeFilePreview(file.NativeFilePath, file.NativeFileAutoLoad, palette, width, height)
 		case "large", "too_large":
@@ -208,7 +208,7 @@ func (a *App) buildWoxViewPreview(result queryResult, key string, preview queryP
 		OnOpenLink: func(target string) {
 			if a.window != nil {
 				if err := a.window.OpenExternalURL(target); err != nil {
-					util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open WoxView preview link: %v", err))
+					util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open WoxView preview link failed: %s", diagnostic.ErrorKind(err)))
 				}
 			}
 		},
@@ -291,6 +291,11 @@ func (a *previewController) markdownPropsWithDocument(id string, document woxcom
 			return woxImage{}, false
 		}
 		if parsed, err := url.Parse(trimmed); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+			// Only local files supply a base directory. Selecting an untrusted
+			// Markdown file must not automatically contact its image hosts.
+			if baseDirectory != "" {
+				return woxImage{}, false
+			}
 			return woxImage{ImageType: "url", ImageData: parsed.String()}, true
 		}
 		if strings.HasPrefix(trimmed, "file://") {
@@ -336,7 +341,7 @@ func (a *previewController) markdownPropsWithDocument(id string, document woxcom
 		},
 		OnOpenLink: func(target string) {
 			if err := a.window().OpenExternalURL(target); err != nil {
-				log.Printf("open Markdown preview link: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "open Markdown preview link failed: "+diagnostic.ErrorKind(err))
 			}
 		},
 	}
@@ -454,15 +459,33 @@ func (a *previewController) folderPreviewTags(folder folderPreviewContent) []pre
 	}
 }
 
+// filePreviewPathTag builds the trailing compact path tag with a full-path tooltip for file and folder previews.
+func filePreviewPathTag(previewData string, file filePreviewContent) (previewTag, bool) {
+	path := strings.TrimSpace(file.Path)
+	if path == "" {
+		path = strings.TrimSpace(previewData)
+	}
+	if path == "" {
+		return previewTag{}, false
+	}
+	return previewTag{Label: path, Tooltip: path, MiddleEllipsis: true}, true
+}
+
 // previewBodyTags resolves metadata before the body is built at its final tagged height.
 func (a *previewController) previewBodyTags(preview queryPreview) []previewTag {
 	switch preview.PreviewType {
 	case "file":
 		file := a.filePreview.filePreviewFor(preview.PreviewData)
+		var tags []previewTag
 		if file.Kind == "folder" {
-			return a.folderPreviewTags(file.Folder)
+			tags = a.folderPreviewTags(file.Folder)
+		} else {
+			tags = append([]previewTag(nil), file.Tags...)
 		}
-		return file.Tags
+		if pathTag, ok := filePreviewPathTag(preview.PreviewData, file); ok {
+			tags = append(tags, pathTag)
+		}
+		return tags
 	case "ai_stream":
 		data, err := decodeStructuredPreview[aiStreamPreviewData](preview.PreviewData)
 		if err == nil {
@@ -473,31 +496,41 @@ func (a *previewController) previewBodyTags(preview queryPreview) []previewTag {
 }
 
 func (a *previewController) buildScrollablePreviewText(scrollKey, value string, color woxui.Color, scrollPosition string, width, height float32, theme woxcomponent.Theme) woxwidget.Widget {
-	fontSize := a.appearance.densityMetrics.scaled(woxcomponent.PreviewBodyFontSize)
-	lineHeight := a.appearance.densityMetrics.scaled(22)
+	return buildScrollablePreviewTextWithDensity(a.window(), scrollKey, value, color, scrollPosition, width, height, theme, a.appearance.densityMetrics)
+}
+
+// buildScrollablePreviewTextWithDensity takes typography input explicitly for deferred builders.
+func buildScrollablePreviewTextWithDensity(window *woxui.Window, scrollKey, value string, color woxui.Color, scrollPosition string, width, height float32, theme woxcomponent.Theme, density launcherDensityMetrics) woxwidget.Widget {
+	fontSize := density.scaled(woxcomponent.PreviewBodyFontSize)
+	lineHeight := density.scaled(22)
 	initialOffset := float32(0)
 	if scrollPosition == "bottom" {
 		initialOffset = float32(math.MaxFloat32)
 	}
 	return previewview.ScrollablePreviewText(previewview.ScrollablePreviewTextProps{
 		ID: scrollKey, Value: value, Color: color, Width: width, Height: height, FontSize: fontSize, LineHeight: lineHeight, InitialOffset: initialOffset,
-		Window: a.window(), Theme: theme,
+		Window: window, Theme: theme,
 	})
 }
 
 func (a *previewController) buildTextPreview(scrollKey, value, scrollPosition string, palette uiPalette, width, height float32) woxwidget.Widget {
+	return buildTextPreviewWithDensity(a.window(), scrollKey, value, scrollPosition, palette, width, height, a.appearance.densityMetrics)
+}
+
+// buildTextPreviewWithDensity takes typography input explicitly for deferred builders.
+func buildTextPreviewWithDensity(window *woxui.Window, scrollKey, value, scrollPosition string, palette uiPalette, width, height float32, density launcherDensityMetrics) woxwidget.Widget {
 	if strings.TrimSpace(value) == "" {
 		value = "No preview available"
 	}
-	fontSize := a.appearance.densityMetrics.scaled(woxcomponent.PreviewQuoteFontSize)
-	lineHeight := a.appearance.densityMetrics.scaled(25)
+	fontSize := density.scaled(woxcomponent.PreviewQuoteFontSize)
+	lineHeight := density.scaled(25)
 	style := woxui.TextStyle{Size: fontSize}
 	theme := palette.componentTheme()
-	if !previewview.TextPreviewFits(value, a.window(), style, width, height, lineHeight) {
-		return a.buildScrollablePreviewText(scrollKey, value, previewColorWithOpacity(palette.previewText, 0.86), scrollPosition, width, height, theme)
+	if !previewview.TextPreviewFits(value, window, style, width, height, lineHeight) {
+		return buildScrollablePreviewTextWithDensity(window, scrollKey, value, previewColorWithOpacity(palette.previewText, 0.86), scrollPosition, width, height, theme, density)
 	}
 	return previewview.TextPreview(previewview.TextPreviewProps{
-		ID: scrollKey, Value: value, Width: width, Height: height, FontSize: fontSize, LineHeight: lineHeight, Theme: theme, Window: a.window(),
+		ID: scrollKey, Value: value, Width: width, Height: height, FontSize: fontSize, LineHeight: lineHeight, Theme: theme, Window: window,
 	})
 }
 
@@ -571,7 +604,7 @@ func (a *previewController) openPreviewImageOverlay(image woxImage) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := a.services.ShowPreviewImage(ctx, a.sessionID, common.WoxImage{ImageType: image.ImageType, ImageData: image.ImageData}); err != nil {
-			log.Printf("open preview image overlay: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "open preview image overlay failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -596,15 +629,20 @@ func (a *previewController) buildListPreview(data previewListData, palette uiPal
 }
 
 func (a *previewController) previewTags(tags []previewTag) []previewview.PreviewTag {
+	return previewTagsWith(tags, a.language.translate)
+}
+
+// previewTagsWith resolves tags through an explicit translator.
+func previewTagsWith(tags []previewTag, translate func(string) string) []previewview.PreviewTag {
 	resolved := make([]previewview.PreviewTag, 0, len(tags))
 	for _, tag := range tags {
-		label := strings.TrimSpace(a.language.translate(tag.Label))
-		tooltip := strings.TrimSpace(a.language.translate(tag.Tooltip))
+		label := strings.TrimSpace(translate(tag.Label))
+		tooltip := strings.TrimSpace(translate(tag.Tooltip))
 		if label == "" {
 			label = tooltip
 		}
 		if label != "" {
-			resolved = append(resolved, previewview.PreviewTag{Label: label, Tooltip: tooltip})
+			resolved = append(resolved, previewview.PreviewTag{Label: label, Tooltip: tooltip, MiddleEllipsis: tag.MiddleEllipsis})
 		}
 	}
 	return resolved

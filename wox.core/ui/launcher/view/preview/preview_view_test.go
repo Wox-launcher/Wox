@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"strings"
 	"testing"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -300,10 +301,10 @@ func TestChatModelSelectorUsesFlutterIconsAndHoverSurface(t *testing.T) {
 	}
 	input := ChatInput(ChatInputProps{Width: 400, Height: ChatComposerHeight(0), Key: "test", Model: "deepseek-v4-pro", ModelWidth: 160, Theme: theme}).(woxwidget.Container)
 	card := input.Child.(woxwidget.Container)
-	toolbar := card.Child.(woxwidget.Flex).Children[2].(woxwidget.Stack)
-	modelAlign := toolbar.Children[0].Child.(woxwidget.Align)
-	if toolbar.Children[0].Top != 0 || modelAlign.Height != 42 || modelAlign.Vertical != 0.5 {
-		t.Fatalf("model toolbar alignment = top %.0f height %.0f vertical %.1f; want native vertical centering", toolbar.Children[0].Top, modelAlign.Height, modelAlign.Vertical)
+	toolbar := card.Child.(woxwidget.Flex).Children[2].(woxwidget.Container)
+	aligned := toolbar.Child.(woxwidget.Align)
+	if toolbar.Height != 42 || aligned.Vertical != 0.5 || aligned.Child.(woxwidget.Flex).CrossAxisAlignment != woxwidget.CrossAxisCenter {
+		t.Fatal("model toolbar must use native vertical centering")
 	}
 }
 
@@ -318,17 +319,13 @@ func TestChatComposerAttachButtonSitsBeforeModel(t *testing.T) {
 		AttachLabel: "Attach file", OnAttach: func() { tapped = true }, Theme: theme,
 	}).(woxwidget.Container)
 	card := input.Child.(woxwidget.Container)
-	toolbar := card.Child.(woxwidget.Flex).Children[2].(woxwidget.Stack)
-	leading := toolbar.Children[0].Child.(woxwidget.Align)
-	if leading.Width != 184 || leading.Height != 42 || leading.Vertical != 0.5 {
-		t.Fatalf("attach+model leading = width %.0f height %.0f vertical %.1f", leading.Width, leading.Height, leading.Vertical)
-	}
-	row := leading.Child.(woxwidget.Flex)
-	if row.Axis != woxwidget.Horizontal || row.Gap != 4 || len(row.Children) != 2 {
+	toolbar := card.Child.(woxwidget.Flex).Children[2].(woxwidget.Container)
+	row := toolbar.Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if row.Axis != woxwidget.Horizontal || row.Gap != 4 || row.Children[1].(woxwidget.Stateful).Key != "chat-models-test" {
 		t.Fatalf("attach+model row = %+v", row)
 	}
 	plus := row.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
-	if plus.ID != "chat-attach-test" || plus.Label != "Attach file" || plus.OnTap == nil || plus.Width != 20 || plus.Height != 20 || plus.Radius != 4 {
+	if plus.ID != "chat-attach-test" || plus.Label != "Attach file" || plus.OnTap == nil || plus.Width != 24 || plus.Height != 24 || plus.Radius != 4 {
 		t.Fatalf("attach button = %+v", plus)
 	}
 	plus.OnTap()
@@ -393,6 +390,62 @@ func TestChatCatalogModelRowHighlightsOnHover(t *testing.T) {
 	wantIcon := woxcomponent.SparklesGlyph(18, theme.PreviewText).(woxwidget.Image)
 	if aligned.Vertical != 0.5 || row.OnHover == nil || container.Color.A != 40 || icon.Source != wantIcon.Source || icon.Width != 18 {
 		t.Fatalf("hovered model row = color %#v icon %.0f; want centered hover and 18px sparkles", container.Color, icon.Width)
+	}
+}
+
+type previewTagTestMeasurer struct{}
+
+func (previewTagTestMeasurer) MeasureText(text string, style woxui.TextStyle) (woxui.TextMetrics, error) {
+	return woxui.TextMetrics{Size: woxui.Size{Width: float32(len([]rune(text))) * max(style.Size/2, 1), Height: max(style.Size, 1)}}, nil
+}
+
+// TestPreviewTagsMiddleEllipsisPathKeepsCompactPillAndFullTooltip checks compact path tags and full tooltips.
+func TestPreviewTagsMiddleEllipsisPathKeepsCompactPillAndFullTooltip(t *testing.T) {
+	fullPath := "/Users/qianlifeng/Projects/VeryLongOrganizationWorkspace/Wox/ci/main.go"
+	var hovered bool
+	var tooltip string
+	var anchor woxui.Rect
+	view := PreviewTags([]PreviewTag{
+		{Label: "GO"},
+		{Label: "634 B"},
+		{Label: fullPath, Tooltip: fullPath, MiddleEllipsis: true},
+	}, woxcomponent.Theme{}, previewTagTestMeasurer{}, 500, func(inside bool, text string, bounds woxui.Rect) {
+		hovered, tooltip, anchor = inside, text, bounds
+	}).(woxwidget.ScrollView)
+
+	row := view.Child.(woxwidget.Flex)
+	if len(row.Children) != 3 {
+		t.Fatalf("tag count = %d, want 3", len(row.Children))
+	}
+	pathWrapper := row.Children[2].(woxwidget.Container)
+	if pathWrapper.Width > 220 {
+		t.Fatalf("path pill width = %v, want <= 220 compact cap", pathWrapper.Width)
+	}
+	semantics := pathWrapper.Child.(woxwidget.Semantics)
+	if semantics.Description != fullPath {
+		t.Fatalf("path semantics description = %q, want full path %q", semantics.Description, fullPath)
+	}
+	if semantics.Label == fullPath || !strings.Contains(semantics.Label, "…") || !strings.HasSuffix(semantics.Label, "/ci/main.go") {
+		t.Fatalf("path visible label = %q, want middle-ellipsized path preserving trailing segments", semantics.Label)
+	}
+	gesture := semantics.Child.(woxwidget.Gesture)
+	pill := gesture.Child.(woxwidget.Container)
+	text := pill.Child.(woxwidget.Align).Child.(woxwidget.Text)
+	if text.Value != semantics.Label {
+		t.Fatalf("rendered text = %q, want %q", text.Value, semantics.Label)
+	}
+	wantAnchor := woxui.Rect{X: 10, Y: 20, Width: pathWrapper.Width, Height: PreviewTagHeight}
+	gesture.OnHoverAt(true, wantAnchor)
+	if !hovered || tooltip != fullPath || anchor != wantAnchor {
+		t.Fatalf("hover = (%v, %q, %#v), want full path tooltip", hovered, tooltip, anchor)
+	}
+
+	shortPath := "/tmp/a.go"
+	shortView := PreviewTags([]PreviewTag{{Label: shortPath, Tooltip: shortPath, MiddleEllipsis: true}}, woxcomponent.Theme{}, previewTagTestMeasurer{}, 500, nil).(woxwidget.ScrollView)
+	shortPill := shortView.Child.(woxwidget.Flex).Children[0].(woxwidget.Container)
+	shortText := shortPill.Child.(woxwidget.Align).Child.(woxwidget.Text)
+	if shortText.Value != shortPath || shortPill.Width >= 220 {
+		t.Fatalf("short path tag = (%q, width=%v), want full text and tight pill", shortText.Value, shortPill.Width)
 	}
 }
 

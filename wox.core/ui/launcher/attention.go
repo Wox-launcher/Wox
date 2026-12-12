@@ -1,13 +1,15 @@
 package launcher
 
 import (
-	"log"
+	"context"
 	"strings"
 
 	"wox/plugin"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // attentionPluginDisabled reports that the Attention inbox plugin is turned off.
@@ -32,20 +34,7 @@ func (a *attentionController) attentionEligibleLocked() bool {
 	if a.attentionUnreadCount <= 0 || a.hideQueryBox() || attentionPluginDisabled() {
 		return false
 	}
-	if a.querySession.query.QueryType != "input" || a.resultList.layout.Icon.ImageData != "" || len(a.resultList.layout.ScopeIcons) > 0 {
-		return false
-	}
-	if len(a.querySession.query.QueryScope.Plugins) > 0 {
-		return false
-	}
-	if a.querySession.query.QueryText == "" {
-		return true
-	}
-	// Like Glance's retained item, keep the last state while classification is pending.
-	if !a.querySession.queryContextKnown {
-		return a.attentionQueryWasGlobal
-	}
-	return a.querySession.queryContext.IsGlobalQuery
+	return a.querySession.globalAccessoryEligible(a.querySession.previousQueryWasGlobal)
 }
 
 func (a *attentionController) setAttentionUnreadHover(inside bool, text string, anchor woxui.Rect) {
@@ -60,7 +49,7 @@ func (a *attentionController) activateAttentionUnread() bool {
 	}
 	a.setQuery(newInputQuery("attention "))
 	if err := a.sendCurrentQuery(); err != nil {
-		log.Printf("send attention query: %v", err)
+		util.GetLogger().Warn(context.Background(), "send attention query failed: "+diagnostic.ErrorKind(err))
 	}
 	return true
 }

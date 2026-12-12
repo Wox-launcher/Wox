@@ -1,7 +1,9 @@
 package launcher
 
 import (
+	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 
 	"wox/plugin"
@@ -69,6 +71,73 @@ func (a *resultController) publishRows(queryID string, results []queryResult) {
 	a.resultsSectionRevision++
 	a.resultsQueryID = queryID
 	a.hoveredResult = -1
+}
+
+// resultChanges records actual mutations, including those with no visible grid cell.
+type resultChanges struct {
+	icon, title, subtitle, rowLayout bool
+	preview, actions, dragData       bool
+}
+
+// applyUpdate advances both revisions once per changed row. Dynamic refreshes
+// often send every field even when only a single label changed.
+func (c *resultController) applyUpdate(index int, update plugin.UpdatableResult, preview *queryPreview) resultChanges {
+	row := &c.results[index]
+	var changes resultChanges
+	if update.Title != nil && row.Title != *update.Title {
+		row.Title = *update.Title
+		changes.title = true
+	}
+	if update.SubTitle != nil && row.SubTitle != *update.SubTitle {
+		changes.rowLayout = (strings.TrimSpace(row.SubTitle) == "") != (strings.TrimSpace(*update.SubTitle) == "")
+		row.SubTitle = *update.SubTitle
+		changes.subtitle = true
+	}
+	if update.Icon != nil {
+		icon := fromCoreImage(*update.Icon)
+		changes.icon = row.Icon != icon
+		row.Icon = icon
+	}
+	if preview != nil && !row.Preview.equalContent(*preview) {
+		row.Preview = *preview
+		changes.preview = true
+	}
+	if update.TitleTags != nil {
+		tags := fromCoreTitleTags(*update.TitleTags)
+		if !reflect.DeepEqual(row.TitleTags, tags) {
+			row.TitleTags = tags
+			changes.rowLayout = true
+		}
+	}
+	if update.Tails != nil {
+		tails := fromCoreTails(*update.Tails)
+		if !reflect.DeepEqual(row.Tails, tails) {
+			row.Tails = tails
+			changes.rowLayout = true
+		}
+	}
+	if update.Actions != nil {
+		result := plugin.QueryResult{Actions: *update.Actions}
+		var cache formDefinitionCache
+		actions := fromCoreActions(result.ToUI().Actions, &cache)
+		if !reflect.DeepEqual(row.Actions, actions) {
+			row.Actions = actions
+			changes.actions = true
+		}
+	}
+	if data := update.DragData; data != nil {
+		drag := &queryResultDragData{Type: data.Type, Files: slices.Clone(data.Files), PreventHideAfterDrag: data.PreventHideAfterDrag}
+		if !reflect.DeepEqual(row.DragData, drag) {
+			row.DragData = drag
+			changes.dragData = true
+		}
+	}
+	if changes != (resultChanges{}) {
+		c.resultRevision++
+		row.Revision = c.resultRevision
+		c.resultsSectionRevision++
+	}
+	return changes
 }
 
 // clearRows drops every published row together with the selection, scroll position and

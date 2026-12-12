@@ -15,6 +15,7 @@ import (
 	"wox/common"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/shell"
 )
 
@@ -73,11 +74,11 @@ func (r *SysPlugin) reloadOmarchyCommands(ctx context.Context) bool {
 	items, err := loadOmarchyMenuItems()
 	if err != nil && r.omarchyGuards == nil {
 		// On startup, an invalid user extension must not hide the default menu.
-		util.GetLogger().Warn(ctx, fmt.Sprintf("omarchy menu extension: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("omarchy menu extension: %s", diagnostic.ErrorKind(err)))
 		items, err = loadOmarchyMenuItemsWithExtension(false)
 	}
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("omarchy menu commands: %v", err))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("omarchy menu commands: %s", diagnostic.ErrorKind(err)))
 		return false
 	}
 	state := newOmarchyWhenState()

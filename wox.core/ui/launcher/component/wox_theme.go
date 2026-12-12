@@ -9,6 +9,7 @@ import (
 type Theme struct {
 	Surfaces                                   *ThemeSurfaceSet
 	Controls                                   ControlTheme
+	WidgetBackground, WidgetBorder             woxui.Color
 	PreviewBackgroundColor                     *woxui.Color
 	PreviewBorderColor                         *woxui.Color
 	PreviewBorderRadius                        *int

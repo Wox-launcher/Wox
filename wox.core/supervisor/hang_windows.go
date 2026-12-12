@@ -5,12 +5,11 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
 	"time"
 	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 var (
@@ -20,6 +19,9 @@ var (
 	hangSendMessage = hangUser32.NewProc("SendMessageTimeoutW")
 	hangMiniDump    = windows.NewLazySystemDLL("dbghelp.dll").NewProc("MiniDumpWriteDump")
 )
+
+// Windows probes the native message loop directly.
+func (*Manager) StartUIHeartbeat(context.Context, func(func()) error) {}
 
 // watchUI probes hidden as well as visible top-level windows from outside Wox.
 // WM_NULL must be dispatched by the owning thread, so background Go activity
@@ -47,7 +49,7 @@ func (m *Manager) watchUI(ctx context.Context, pid int) func() {
 			}
 			hwnd, err := unresponsiveWindow(pid)
 			if err != nil {
-				m.logf("UI responsiveness probe failed: pid=%d error=%v", pid, err)
+				m.logf("UI responsiveness probe failed: pid=%d error=%T", pid, err)
 				observation = hangObservation{}
 				continue
 			}
@@ -60,18 +62,18 @@ func (m *Manager) watchUI(ctx context.Context, pid int) func() {
 			}
 			captureAttempts++
 			m.logf("UI unresponsive: pid=%d hwnd=%#x stalledFor=%s debugMode=%t attempt=%d; capturing live dump", pid, hwnd, time.Since(observation.firstFailure), debugMode, captureAttempts)
-			path, err := m.captureHangDump(pid)
+			_, err = m.captureHangDump(pid)
 			if err != nil {
-				m.logf("UI hang dump failed: pid=%d hwnd=%#x error=%v", pid, hwnd, err)
+				m.logf("UI hang dump failed: pid=%d hwnd=%#x error=%T", pid, hwnd, err)
 			} else {
-				m.logf("UI hang dump captured: pid=%d path=%s", pid, path)
+				m.logf("UI hang dump captured: pid=%d", pid)
 			}
 			// Preserve evidence even if the user later exits cleanly. This is a
 			// diagnostic report, not a crash incident or a restart request.
-			if report, err := m.ExportCrash(ctx); err != nil {
-				m.logf("UI hang report failed: pid=%d error=%v", pid, err)
+			if _, err := m.ExportCrash(ctx); err != nil {
+				m.logf("UI hang report failed: pid=%d error=%T", pid, err)
 			} else {
-				m.logf("UI hang report exported: pid=%d path=%s", pid, report)
+				m.logf("UI hang report exported: pid=%d", pid)
 			}
 			observation.lastCapture = time.Now()
 		}
@@ -103,7 +105,7 @@ func (m *Manager) captureHangDump(pid int) (string, error) {
 	}
 	process, err := windows.OpenProcess(access, false, uint32(pid))
 	if err != nil && debugMode {
-		m.logf("full hang dump access failed, retrying without handle data: pid=%d error=%v", pid, err)
+		m.logf("full hang dump access failed, retrying without handle data: pid=%d error=%T", pid, err)
 		access &^= windows.PROCESS_DUP_HANDLE
 		process, err = windows.OpenProcess(access, false, uint32(pid))
 	}
@@ -138,7 +140,7 @@ func (m *Manager) captureHangDump(pid int) (string, error) {
 			}
 			break
 		}
-		m.logf("MiniDumpWriteDump failed: pid=%d flags=%#x error=%v", pid, dumpType, dumpErr)
+		m.logf("MiniDumpWriteDump failed: pid=%d flags=%#x error=%T", pid, dumpType, dumpErr)
 		if index == len(dumpTypes)-1 {
 			file.Close()
 			return "", fmt.Errorf("MiniDumpWriteDump: %w", dumpErr)
@@ -175,8 +177,7 @@ type windowProbe struct {
 	blocked uintptr
 }
 
-var hangWindowCallback = windows.NewCallback(func(hwnd, parameter uintptr) uintptr {
-	probe := (*windowProbe)(unsafe.Pointer(parameter))
+var hangWindowCallback = windows.NewCallback(func(hwnd uintptr, probe *windowProbe) uintptr {
 	var owner uint32
 	hangWindowPID.Call(hwnd, uintptr(unsafe.Pointer(&owner)))
 	if owner != uint32(probe.pid) {

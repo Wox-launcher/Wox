@@ -6,11 +6,36 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"wox/cloudsync"
 	"wox/common"
+	"wox/common/widget"
 	"wox/i18n"
 	"wox/util"
 	"wox/util/locale"
 )
+
+const (
+	DefaultPluginIdleExitSeconds = 60
+	MinPluginIdleExitSeconds     = 30
+	MinDisplayResultCount        = 5
+	DefaultDisplayResultCount    = 8
+	MaxDisplayResultCount        = 15
+	MinHomepageResultCount       = 1
+	MaxHomepageResultCount       = 10
+)
+
+// NormalizePluginIdleExitSeconds keeps the idle-exit timeout at or above the supported minimum.
+func NormalizePluginIdleExitSeconds(seconds int) int {
+	if seconds < MinPluginIdleExitSeconds {
+		return MinPluginIdleExitSeconds
+	}
+	return seconds
+}
+
+// Older clients can sync a limit above ten. Apply the current bounds when displaying results or settings.
+func (s *WoxSetting) HomepageResultLimit() int {
+	return min(MaxHomepageResultCount, max(MinHomepageResultCount, s.HomepageMaxResultCount.Get()))
+}
 
 type WoxSetting struct {
 	EnableAutostart           *PlatformValue[bool]
@@ -18,15 +43,21 @@ type WoxSetting struct {
 	SelectionHotkey           *PlatformValue[string]
 	RefinementHotkey          *PlatformValue[string]
 	ActionPanelHotkey         *PlatformValue[string] // Action Hotkey; new default primary+K, existing users keep J via migration.
+	PreviewToggleHotkey       *PlatformValue[string]
+	HomepageWidgetLayout      *WoxSettingValue[widget.Layout]
+	ClearQueryHotkey          *PlatformValue[string] // Clear Query Hotkey; empty by default (opt-in).
+	RecallQueryHotkey         *PlatformValue[string]
 	NavigationBindings        *WoxSettingValue[NavigationBindingMode]
+	NavigationUpHotkey        *PlatformValue[string]
+	NavigationDownHotkey      *PlatformValue[string]
+	NavigationLeftHotkey      *PlatformValue[string]
+	NavigationRightHotkey     *PlatformValue[string]
 	IgnoreHotkeysOnFullscreen *PlatformValue[bool]
 	IgnoredHotkeyApps         *PlatformValue[[]IgnoredHotkeyApp]
 	LogLevel                  *WoxSettingValue[string]
-	// UseSoftwareRendering is a device-local driver workaround, applied only at startup.
-	UseSoftwareRendering *WoxSettingValue[bool]
-	UsePinYin            *WoxSettingValue[bool]
-	SwitchInputMethodABC *WoxSettingValue[bool]
-	HideOnStart          *WoxSettingValue[bool]
+	UsePinYin                 *WoxSettingValue[bool]
+	SwitchInputMethodABC      *WoxSettingValue[bool]
+	HideOnStart               *WoxSettingValue[bool]
 	// OnboardingFinished records whether this user data directory has already
 	// seen the first-run guide. This is independent of account age because old
 	// users who never saw the guide should still get one skippable pass.
@@ -60,8 +91,11 @@ type WoxSetting struct {
 
 	// CloudSyncServerUrl is a local-only development override. It must not be
 	// synced because each device may target a different test server.
-	CloudSyncServerUrl       *WoxSettingValue[string]
-	CloudSyncDisabledPlugins *WoxSettingValue[[]string]
+	CloudSyncServerUrl            *WoxSettingValue[string]
+	DeveloperAPIEnabled           *WoxSettingValue[bool]
+	DeveloperAPIPort              *WoxSettingValue[int]
+	CloudSyncDisabledPlugins      *WoxSettingValue[[]string]
+	CloudSyncCrossPlatformHotkeys *WoxSettingValue[bool]
 	// HiddenPluginStores lists catalog ids omitted from the store plugin page.
 	// An empty list shows every catalog. The official Wox store is never omitted.
 	HiddenPluginStores *WoxSettingValue[[]string]
@@ -73,13 +107,19 @@ type WoxSetting struct {
 	// UI related
 	AppWidth       *WoxSettingValue[int]
 	MaxResultCount *WoxSettingValue[int]
+	// PluginIdleExitSeconds is how long an on-demand plugin process may sit idle before Wox stops it.
+	PluginIdleExitSeconds *WoxSettingValue[int]
+	EnablePluginStandby   *WoxSettingValue[bool]
 	// UiDensity keeps launcher, chat, and text-overlay sizing in one user preference.
 	// The setting is stored as an enum instead of individual dimensions so Go
 	// window estimates and UI rendering can derive the same compact,
-	// normal, and comfortable sizes without expanding the settings DTO.
+	// normal, comfortable, and large sizes without expanding the settings DTO.
 	UiDensity                 *WoxSettingValue[UiDensity]
 	ThemeId                   *WoxSettingValue[string]
 	AppFontFamily             *PlatformValue[string]
+	HolidayDecorations        *WoxSettingValue[bool]
+	ShowHomepageResults       *WoxSettingValue[bool]
+	HomepageMaxResultCount    *WoxSettingValue[int]
 	EnableQueryCompletionHint *WoxSettingValue[bool]
 	EnableGlance              *WoxSettingValue[bool]
 	PrimaryGlance             *WoxSettingValue[GlanceRef]
@@ -108,6 +148,7 @@ type WoxSetting struct {
 	QueryHistories           *WoxSettingValue[[]QueryHistory]
 	QueryCompletionFeedbacks *WoxSettingValue[[]QueryCompletionFeedback]
 	PinedResults             *WoxSettingValue[*util.HashMap[ResultHash, PinedQueryResult]]
+	InjectedActionUsages     *WoxSettingValue[*util.HashMap[string, InjectedActionUsage]]
 	ActionedResults          *WoxSettingValue[*util.HashMap[ResultHash, []ActionedResult]]
 
 	// Anonymous usage statistics
@@ -138,9 +179,10 @@ const (
 type NavigationBindingMode string
 
 const (
-	NavigationBindingModeOff   NavigationBindingMode = "off"
-	NavigationBindingModeEmacs NavigationBindingMode = "emacs"
-	NavigationBindingModeVim   NavigationBindingMode = "vim"
+	NavigationBindingModeOff    NavigationBindingMode = "off"
+	NavigationBindingModeEmacs  NavigationBindingMode = "emacs"
+	NavigationBindingModeVim    NavigationBindingMode = "vim"
+	NavigationBindingModeCustom NavigationBindingMode = "custom"
 )
 
 // ShowDisplayTarget is the monitor the user picked for a specific-screen position.
@@ -177,14 +219,27 @@ const (
 )
 
 const (
-	StartPageBlank StartPage = "blank" // show blank page
-	StartPageMRU   StartPage = "mru"   // show MRU (Most Recently Used) list
+	StartPageBlank    StartPage = "blank"    // show blank page
+	StartPageHomepage StartPage = "homepage" // show homepage with frequent and saved restorable items
 )
+
+// NormalizeStartPage maps legacy StartPage="mru" values to StartPageHomepage at runtime.
+func NormalizeStartPage(value StartPage) StartPage {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || strings.EqualFold(trimmed, "mru") || strings.EqualFold(trimmed, StartPageHomepage) {
+		return StartPageHomepage
+	}
+	if strings.EqualFold(trimmed, StartPageBlank) {
+		return StartPageBlank
+	}
+	return trimmed
+}
 
 const (
 	UiDensityCompact     UiDensity = "compact"
 	UiDensityNormal      UiDensity = "normal"
 	UiDensityComfortable UiDensity = "comfortable"
+	UiDensityLarge       UiDensity = "large"
 )
 
 const (
@@ -270,6 +325,7 @@ func (q *QueryAlias) PlaceholderCount() int {
 }
 
 type AIProvider struct {
+	APIFormat       common.AIProtocol   `json:",omitempty"`
 	Name            common.ProviderName // see ai.ProviderName
 	Alias           string              // optional, used to distinguish multiple configs for the same provider
 	ApiKey          string
@@ -382,18 +438,20 @@ func NormalizeUiDensity(value string) UiDensity {
 		return UiDensityCompact
 	case UiDensityComfortable:
 		return UiDensityComfortable
+	case UiDensityLarge:
+		return UiDensityLarge
 	default:
 		return UiDensityNormal
 	}
 }
 
 // IsValidUiDensity lets lazy setting loading fall back to normal when a stored
-// value is not one of the three supported scale buckets.
+// value is not one of the four supported scale buckets.
 func IsValidUiDensity(value UiDensity) bool {
-	return value == UiDensityCompact || value == UiDensityNormal || value == UiDensityComfortable
+	return value == UiDensityCompact || value == UiDensityNormal || value == UiDensityComfortable || value == UiDensityLarge
 }
 
-// UiDensityMultiplier is the exact compact/normal/comfortable factor.
+// UiDensityMultiplier is the exact compact/normal/comfortable/large factor.
 // Integer window estimates multiply in float64 so halves such as 55 * 0.9 still round to 50.
 func UiDensityMultiplier(density UiDensity) float64 {
 	switch NormalizeUiDensity(string(density)) {
@@ -401,6 +459,8 @@ func UiDensityMultiplier(density UiDensity) float64 {
 		return 0.9
 	case UiDensityComfortable:
 		return 1.1
+	case UiDensityLarge:
+		return 1.2
 	default:
 		return 1
 	}
@@ -478,13 +538,20 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		SelectionHotkey:           NewPlatformValue(store, "SelectionHotkey", "win+alt+space", "command+option+space", "ctrl+shift+j"),
 		RefinementHotkey:          NewPlatformValue(store, "RefinementHotkey", "ctrl+f", "command+f", "ctrl+f"),
 		ActionPanelHotkey:         NewPlatformValue(store, "ActionPanelHotkey", DefaultActionPanelHotkeyWindows, DefaultActionPanelHotkeyMac, DefaultActionPanelHotkeyLinux),
+		PreviewToggleHotkey:       NewPlatformValue(store, "PreviewToggleHotkey", "ctrl+p", "command+p", "ctrl+p"),
+		HomepageWidgetLayout:      NewLocalWoxSettingValue(store, "HomepageWidgetLayout", widget.Layout{Enabled: true}),
+		ClearQueryHotkey:          NewPlatformValue(store, "ClearQueryHotkey", "", "", ""),
+		RecallQueryHotkey:         NewPlatformValue(store, "RecallQueryHotkey", "ctrl+shift+h", "command+shift+h", "ctrl+shift+h"),
 		NavigationBindings:        NewWoxSettingValue(store, "NavigationBindings", NavigationBindingModeOff),
+		NavigationUpHotkey:        NewPlatformValue(store, "NavigationUpHotkey", "", "", ""),
+		NavigationDownHotkey:      NewPlatformValue(store, "NavigationDownHotkey", "", "", ""),
+		NavigationLeftHotkey:      NewPlatformValue(store, "NavigationLeftHotkey", "", "", ""),
+		NavigationRightHotkey:     NewPlatformValue(store, "NavigationRightHotkey", "", "", ""),
 		IgnoreHotkeysOnFullscreen: NewPlatformValue(store, "IgnoreHotkeysOnFullscreen", false, false, false),
 		IgnoredHotkeyApps:         NewPlatformValue(store, "IgnoredHotkeyApps", []IgnoredHotkeyApp{}, []IgnoredHotkeyApp{}, []IgnoredHotkeyApp{}),
 		LogLevel: NewWoxSettingValueWithValidator(store, "LogLevel", LogLevelInfo, func(level string) bool {
 			return strings.EqualFold(level, LogLevelInfo) || strings.EqualFold(level, LogLevelDebug)
 		}),
-		UseSoftwareRendering: NewLocalWoxSettingValue(store, "UseSoftwareRendering", false),
 		UsePinYin:            NewWoxSettingValue(store, "UsePinYin", usePinYin),
 		SwitchInputMethodABC: NewWoxSettingValue(store, "SwitchInputMethodABC", false),
 		ShowTray:             NewWoxSettingValue(store, "ShowTray", true),
@@ -495,14 +562,19 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 			return i18n.IsSupportedLangCode(string(code))
 		}),
 		LaunchMode:                         NewWoxSettingValue(store, "LaunchMode", LaunchModeContinue),
-		StartPage:                          NewWoxSettingValue(store, "StartPage", StartPageMRU),
+		StartPage:                          NewWoxSettingValue(store, "StartPage", StartPageHomepage),
 		ShowPosition:                       NewWoxSettingValue(store, "ShowPosition", PositionTypeMouseScreen),
 		ShowDisplay:                        NewLocalWoxSettingValue(store, "ShowDisplay", ShowDisplayTarget{}),
 		AppWidth:                           NewWoxSettingValue(store, "AppWidth", 750),
-		MaxResultCount:                     NewWoxSettingValue(store, "MaxResultCount", 8),
+		MaxResultCount:                     NewWoxSettingValue(store, "MaxResultCount", DefaultDisplayResultCount),
+		PluginIdleExitSeconds:              NewWoxSettingValue(store, "PluginIdleExitSeconds", DefaultPluginIdleExitSeconds),
+		EnablePluginStandby:                NewLocalWoxSettingValue(store, "EnablePluginStandby", true),
 		UiDensity:                          NewWoxSettingValueWithValidator(store, "UiDensity", UiDensityNormal, IsValidUiDensity),
 		ThemeId:                            NewWoxSettingValue(store, "ThemeId", DefaultThemeId),
 		AppFontFamily:                      NewPlatformValue(store, "AppFontFamily", "", "", ""),
+		HolidayDecorations:                 NewWoxSettingValue(store, "HolidayDecorations", true),
+		ShowHomepageResults:                NewWoxSettingValue(store, "ShowHomepageResults", true),
+		HomepageMaxResultCount:             NewWoxSettingValue(store, "HomepageMaxResultCount", DefaultDisplayResultCount),
 		EnableQueryCompletionHint:          NewWoxSettingValue(store, "EnableQueryCompletionHint", false),
 		EnableGlance:                       NewWoxSettingValue(store, "EnableGlance", true),
 		PrimaryGlance:                      NewWoxSettingValue(store, "PrimaryGlance", GlanceRef{PluginId: common.GlancePluginID /* system glance plugin id*/, GlanceId: "time"}),
@@ -519,7 +591,10 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		CustomPythonPath:                   NewPlatformValue(store, "CustomPythonPath", "", "", ""),
 		CustomNodejsPath:                   NewPlatformValue(store, "CustomNodejsPath", "", "", ""),
 		CloudSyncServerUrl:                 NewLocalWoxSettingValue(store, "CloudSyncServerUrl", ""),
+		DeveloperAPIEnabled:                NewLocalWoxSettingValue(store, "DeveloperAPIEnabled", false),
+		DeveloperAPIPort:                   NewLocalWoxSettingValue(store, "DeveloperAPIPort", 34989),
 		CloudSyncDisabledPlugins:           NewWoxSettingValue(store, "CloudSyncDisabledPlugins", []string{}),
+		CloudSyncCrossPlatformHotkeys:      NewWoxSettingValue(store, cloudsync.CrossPlatformHotkeysSetting, false),
 		HiddenPluginStores:                 NewWoxSettingValue(store, "HiddenPluginStores", []string{}),
 		EnableAutoBackup:                   NewWoxSettingValue(store, "EnableAutoBackup", true),
 		EnableAutoUpdate:                   NewWoxSettingValue(store, "EnableAutoUpdate", true),
@@ -538,6 +613,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		QueryHistories:                     NewWoxSettingValue(store, "QueryHistories", []QueryHistory{}),
 		QueryCompletionFeedbacks:           NewWoxSettingValue(store, "QueryCompletionFeedback", []QueryCompletionFeedback{}),
 		PinedResults:                       NewWoxSettingValue(store, "PinedResults", util.NewHashMap[ResultHash, PinedQueryResult]()),
+		InjectedActionUsages:               NewLocalWoxSettingValue(store, "InjectedActionUsages", util.NewHashMap[string, InjectedActionUsage]()),
 		ActionedResults:                    NewWoxSettingValue(store, "ActionedResults", util.NewHashMap[ResultHash, []ActionedResult]()),
 		EnableOfflineMode:                  NewLocalWoxSettingValue(store, "EnableOfflineMode", false),
 		EnableAnonymousUsageStats:          NewWoxSettingValue(store, "EnableAnonymousUsageStats", true),

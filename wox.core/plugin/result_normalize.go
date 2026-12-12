@@ -68,18 +68,30 @@ func (m *Manager) appendDevScoreTail(ctx context.Context, tails []QueryResultTai
 // For external plugins (Node.js/Python), create proxy action callbacks
 // These callbacks will invoke the host's action method, which will then
 // call the actual cached callback in the plugin host
-func (m *Manager) attachExternalActionCallbacks(pluginInstance *Instance, actions []QueryResultAction) {
-	if proxyCreator, ok := pluginInstance.Plugin.(ActionProxyCreator); ok {
+func (m *Manager) attachExternalActionCallbacks(owner *Plugin, actions []QueryResultAction) {
+	if owner == nil {
+		return
+	}
+	implementation := *owner
+	if proxyCreator, ok := implementation.(ActionProxyCreator); ok {
 		for actionIndex := range actions {
+			if actions[actionIndex].deferredRestore || actions[actionIndex].restoreDefault {
+				continue
+			}
 			if actions[actionIndex].Type == QueryResultActionTypeExecute && actions[actionIndex].Action == nil {
+				actions[actionIndex].callbackOwner = owner
 				actions[actionIndex].Action = proxyCreator.CreateActionProxy(actions[actionIndex].Id)
 			}
 		}
 	}
 
-	if proxyCreator, ok := pluginInstance.Plugin.(FormActionProxyCreator); ok {
+	if proxyCreator, ok := implementation.(FormActionProxyCreator); ok {
 		for actionIndex := range actions {
+			if actions[actionIndex].deferredRestore || actions[actionIndex].restoreDefault {
+				continue
+			}
 			if actions[actionIndex].Type == QueryResultActionTypeForm && actions[actionIndex].OnSubmit == nil {
+				actions[actionIndex].callbackOwner = owner
 				actions[actionIndex].OnSubmit = proxyCreator.CreateFormActionProxy(actions[actionIndex].Id)
 			}
 		}
@@ -221,17 +233,8 @@ func normalizeResultActionDefaults(actions []QueryResultAction) {
 
 // translateResultActions keeps names, English search aliases and form labels consistent.
 func (m *Manager) translateResultActions(ctx context.Context, pluginInstance *Instance, actions []QueryResultAction) {
-	// translate action names
 	for actionIndex := range actions {
-		actions[actionIndex].SearchAliases = appendActionEnglishAlias(ctx, pluginInstance, actions[actionIndex].Name, actions[actionIndex].SearchAliases)
-		actions[actionIndex].Name = m.translatePlugin(ctx, pluginInstance, actions[actionIndex].Name)
-		if actions[actionIndex].Type == QueryResultActionTypeForm {
-			for definitionIndex := range actions[actionIndex].Form {
-				if actions[actionIndex].Form[definitionIndex].Value != nil {
-					actions[actionIndex].Form[definitionIndex].Value = actions[actionIndex].Form[definitionIndex].Value.Translate(pluginInstance.API.GetTranslation)
-				}
-			}
-		}
+		m.translateSingleResultAction(ctx, pluginInstance, &actions[actionIndex])
 	}
 }
 
@@ -284,9 +287,9 @@ func convertResultTailImages(ctx context.Context, pluginInstance *Instance, tail
 	return count
 }
 
-// appendPinnedResultTail uses query-specific pins; MRU ranking never inherits them.
+// appendPinnedResultTail uses query-specific pins; homepage ranking never inherits them.
 func (m *Manager) appendPinnedResultTail(ctx context.Context, pluginInstance *Instance, query Query, result QueryResult, tails []QueryResultTail) []QueryResultTail {
-	if query.Env.IsMRU || !setting.GetSettingManager().IsPinedResult(ctx, resultIdentityHash(pluginInstance.Metadata.Id, result), query.RawQuery) {
+	if query.Env.IsHomepage || !setting.GetSettingManager().IsPinedResult(ctx, resultIdentityHash(pluginInstance.Metadata.Id, result), query.RawQuery) {
 		return tails
 	}
 	for _, tail := range tails {

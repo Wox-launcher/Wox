@@ -61,6 +61,7 @@ func TestBuildContentReportsCompletionWithoutResults(t *testing.T) {
 
 func TestLauncherPreparedSectionEqualCoversAllFields(t *testing.T) {
 	woxwidget.AssertEqualCoversAllFields(t, launcherPreparedSectionProps{})
+	woxwidget.AssertEqualCoversAllFields(t, previewSectionProps{})
 }
 
 func TestVisibleResultRangeAtTop(t *testing.T) {
@@ -106,7 +107,7 @@ func TestVisibleListResultRangeUsesShorterGroupHeaders(t *testing.T) {
 // and compact footer gap across theme geometry and launcher density.
 func TestListViewportKeepsGuttersOutsideRows(t *testing.T) {
 	for _, bottom := range []float32{0, 8} {
-		for _, densityName := range []string{"compact", "normal", "comfortable"} {
+		for _, densityName := range []string{"compact", "normal", "comfortable", "large"} {
 			for _, count := range []int{4, 8, 12} {
 				for _, show := range []showAppParams{
 					{}, {HideToolbar: true}, {QueryBoxAtBottom: true},
@@ -171,6 +172,35 @@ func TestListScrollKeepsContentCoordinates(t *testing.T) {
 		if scroll.offset != want {
 			t.Fatalf("detached=%v offset=%v, want %v", detached, scroll.offset, want)
 		}
+	}
+}
+
+// TestListScrollSettlesWhenSelectionDoesNotFit covers the fractional viewport
+// produced by physical window rounding at 125% scale and a nearby group header.
+func TestListScrollSettlesWhenSelectionDoesNotFit(t *testing.T) {
+	palette := defaultPalette()
+	density := launcherDensityMetricsFor("")
+	rowHeight := density.resultRowHeight(palette)
+	groupHeight := density.groupHeaderHeight()
+	for _, test := range []struct {
+		name     string
+		results  []queryResult
+		viewport float32
+		want     float32
+	}{
+		{"single row at 125%", []queryResult{{Title: "Video"}}, rowHeight - 0.2, 0},
+		{"row with group header", []queryResult{{Title: "Files", IsGroup: true}, {Title: "Video"}}, rowHeight, groupHeight + resultRowGap},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			content := listResultsContentHeight(test.results, 0, 0, rowHeight, groupHeight, resultRowGap)
+			scroll := scrollController{}
+			for range 3 {
+				scroll = resolveResultScroll(test.results, nil, len(test.results)-1, 800, test.viewport, content, scroll, false, palette, density)
+				if scroll.offset != test.want {
+					t.Fatalf("offset = %v, want %v", scroll.offset, test.want)
+				}
+			}
+		})
 	}
 }
 

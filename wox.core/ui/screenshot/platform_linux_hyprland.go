@@ -5,6 +5,7 @@ package screenshot
 import (
 	"fmt"
 	"wox/util"
+	"wox/util/diagnostic"
 	utilscreen "wox/util/screen"
 )
 
@@ -38,7 +39,7 @@ func linuxHyprlandPortalCaptureConfig() linuxPortalCaptureConfig {
 func linuxHyprlandPortalDisplayGeometries() []linuxPortalDisplayGeometry {
 	monitors, err := utilscreen.GetHyprlandMonitors()
 	if err != nil {
-		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to query Hyprland monitor geometry, using GTK fallback: %v", err))
+		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[screenshot] failed to query Hyprland monitor geometry, using GTK fallback: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 	displays := make([]linuxPortalDisplayGeometry, 0, len(monitors))

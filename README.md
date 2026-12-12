@@ -8,7 +8,7 @@
 <a href="https://github.com/Wox-launcher/Wox/releases"><img src="https://img.shields.io/github/downloads/Wox-launcher/Wox/total.svg" alt="Downloads"></a>
 </p>
 
-<p align="center"><strong>Latest: v2.5.0 · Nov 2026</strong> · Windows, macOS, and Linux.</p>
+<p align="center"><strong>Latest: v2.5.1 · Dec 2026</strong> · Windows, macOS, and Linux.</p>
 
 ![Confetti](./screenshots/confetti.png)
 
@@ -31,14 +31,38 @@ https://github.com/user-attachments/assets/15ad1370-bbc0-4f96-8729-56fcc769c41c
 
 ## Install
 
+### Install with a script
+
+**Windows PowerShell**
+
+```powershell
+irm https://raw.githubusercontent.com/Wox-launcher/Wox/master/scripts/install/windows.ps1 | iex
+```
+
+**macOS**
+
+```bash
+curl -q -fsSL --proto-redir '=https' https://raw.githubusercontent.com/Wox-launcher/Wox/master/scripts/install/macos.sh | bash
+```
+
+**Linux x64**
+
+```bash
+curl -q -fsSL --proto-redir '=https' https://raw.githubusercontent.com/Wox-launcher/Wox/master/scripts/install/linux.sh | bash
+```
+
+See the [installation guide](https://www.woxlauncher.com/guide/installation.html#install-script) for requirements and uninstall steps. [View the scripts on GitHub](scripts/install).
+
+### Package managers and downloads
+
 | Platform | Method | Command or instructions |
 | --- | --- | --- |
-| macOS | Homebrew | `brew install --cask wox` |
+| macOS, Linux x64 | Homebrew | `brew install --cask wox` |
 | Windows | Winget | `winget install -e --id Wox.Wox` |
 | Windows | Scoop | `scoop install extras/wox` |
 | Windows | Chocolatey | `choco install wox` |
 | Arch Linux | AUR | `yay -S wox-bin` |
-| macOS / Linux / Windows | Manual | Download the latest stable package from [Releases](https://github.com/Wox-launcher/Wox/releases) and run it directly |
+| All | Manual | Download the latest stable package from [Releases](https://github.com/Wox-launcher/Wox/releases) and run it directly |
 
 ## Documentation
 
@@ -55,6 +79,11 @@ Contributions are welcome through issues, discussions, and pull requests.
 - [Discussions](https://github.com/Wox-launcher/Wox/discussions)
 - [Issues](https://github.com/Wox-launcher/Wox/issues)
 - [Pull requests](https://github.com/Wox-launcher/Wox/pulls)
+
+## Security & Privacy
+
+- Please report security vulnerabilities privately via [Security Policy](./SECURITY.md) rather than opening a public issue.
+- See [Data and Privacy](./DATA_AND_PRIVACY.md) for what Wox records locally in logs, diagnostic summaries, crash archives, and anonymous usage statistics.
 
 ## Sponsors
 

@@ -8,10 +8,11 @@ import (
 	"wox/plugin"
 	"wox/setting/definition"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // handleOnPluginSettingChanged adapts the OnPluginSettingChanged wire call to the plugin API.
-func (w *WebsocketHost) handleOnPluginSettingChanged(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOnPluginSettingChanged(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	callbackId, err := requirePluginParam(request.Params, "callbackId")
 	if err != nil {
 		return nil, err
@@ -28,7 +29,7 @@ func (w *WebsocketHost) handleOnPluginSettingChanged(ctx context.Context, plugin
 }
 
 // handleOnGetDynamicSetting adapts the OnGetDynamicSetting wire call to the plugin API.
-func (w *WebsocketHost) handleOnGetDynamicSetting(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOnGetDynamicSetting(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	callbackId, err := requirePluginParam(request.Params, "callbackId")
 	if err != nil {
 		return nil, err
@@ -41,7 +42,8 @@ func (w *WebsocketHost) handleOnGetDynamicSetting(ctx context.Context, pluginIns
 			"Key":        key,
 		})
 		if err != nil {
-			util.GetLogger().Error(callbackCtx, fmt.Sprintf("[%s] failed to get dynamic setting: %s", request.PluginName, err))
+			util.GetLogger().Error(callbackCtx, fmt.Sprintf("failed to get dynamic setting: %s", diagnostic.ErrorKind(err)))
+			util.GetLogger().Debug(callbackCtx, fmt.Sprintf("failed to get dynamic setting detail: %s", err))
 			return definition.PluginSettingDefinitionItem{
 				Type: definition.PluginSettingDefinitionTypeLabel,
 				Value: &definition.PluginSettingValueLabel{
@@ -56,7 +58,7 @@ func (w *WebsocketHost) handleOnGetDynamicSetting(ctx context.Context, pluginIns
 		var setting definition.PluginSettingDefinitionItem
 		decodeErr := w.decodeHostResult(result, &setting)
 		if decodeErr != nil {
-			util.GetLogger().Error(callbackCtx, fmt.Sprintf("[%s] failed to decode dynamic setting: %s", request.PluginName, decodeErr))
+			util.GetLogger().Error(callbackCtx, fmt.Sprintf("failed to decode dynamic setting: %s", diagnostic.ErrorKind(decodeErr)))
 			return definition.PluginSettingDefinitionItem{
 				Type: definition.PluginSettingDefinitionTypeLabel,
 				Value: &definition.PluginSettingValueLabel{
@@ -71,7 +73,7 @@ func (w *WebsocketHost) handleOnGetDynamicSetting(ctx context.Context, pluginIns
 }
 
 // handleOnDeepLink adapts the OnDeepLink wire call to the plugin API.
-func (w *WebsocketHost) handleOnDeepLink(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOnDeepLink(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	callbackId, err := requirePluginParam(request.Params, "callbackId")
 	if err != nil {
 		return nil, err
@@ -81,7 +83,7 @@ func (w *WebsocketHost) handleOnDeepLink(ctx context.Context, pluginInstance *pl
 	pluginInstance.API.OnDeepLink(ctx, func(callbackCtx context.Context, arguments map[string]string) {
 		args, marshalErr := json.Marshal(arguments)
 		if marshalErr != nil {
-			util.GetLogger().Error(callbackCtx, fmt.Sprintf("[%s] failed to marshal deep link arguments: %s", request.PluginName, marshalErr))
+			util.GetLogger().Error(callbackCtx, fmt.Sprintf("failed to marshal deep link arguments: %s", diagnostic.ErrorKind(marshalErr)))
 			return
 		}
 
@@ -94,7 +96,7 @@ func (w *WebsocketHost) handleOnDeepLink(ctx context.Context, pluginInstance *pl
 }
 
 // handleOnUnload adapts the OnUnload wire call to the plugin API.
-func (w *WebsocketHost) handleOnUnload(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOnUnload(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	callbackId, err := requirePluginParam(request.Params, "callbackId")
 	if err != nil {
 		return nil, err
@@ -110,7 +112,7 @@ func (w *WebsocketHost) handleOnUnload(ctx context.Context, pluginInstance *plug
 }
 
 // handleOnEnterPluginQuery adapts the OnEnterPluginQuery wire call to the plugin API.
-func (w *WebsocketHost) handleOnEnterPluginQuery(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOnEnterPluginQuery(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	callbackId, err := requirePluginParam(request.Params, "callbackId")
 	if err != nil {
 		return nil, err
@@ -126,7 +128,7 @@ func (w *WebsocketHost) handleOnEnterPluginQuery(ctx context.Context, pluginInst
 }
 
 // handleOnLeavePluginQuery adapts the OnLeavePluginQuery wire call to the plugin API.
-func (w *WebsocketHost) handleOnLeavePluginQuery(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOnLeavePluginQuery(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	callbackId, err := requirePluginParam(request.Params, "callbackId")
 	if err != nil {
 		return nil, err
@@ -142,7 +144,7 @@ func (w *WebsocketHost) handleOnLeavePluginQuery(ctx context.Context, pluginInst
 }
 
 // handleOnDragOut adapts the OnDragOut wire call to the plugin API.
-func (w *WebsocketHost) handleOnDragOut(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOnDragOut(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	callbackId, err := requirePluginParam(request.Params, "callbackId")
 	if err != nil {
 		return nil, err
@@ -153,7 +155,7 @@ func (w *WebsocketHost) handleOnDragOut(ctx context.Context, pluginInstance *plu
 		Callback: func(callbackCtx context.Context, event plugin.DragOutEvent) {
 			eventJSON, marshalErr := json.Marshal(event)
 			if marshalErr != nil {
-				util.GetLogger().Error(callbackCtx, fmt.Sprintf("[%s] failed to marshal drag out event: %s", request.PluginName, marshalErr))
+				util.GetLogger().Error(callbackCtx, fmt.Sprintf("failed to marshal drag out event: %s", diagnostic.ErrorKind(marshalErr)))
 				return
 			}
 			w.invokeMethod(callbackCtx, metadata, "onDragOut", map[string]string{
@@ -166,7 +168,7 @@ func (w *WebsocketHost) handleOnDragOut(ctx context.Context, pluginInstance *plu
 }
 
 // handleOnMRURestore adapts the OnMRURestore wire call to the plugin API.
-func (w *WebsocketHost) handleOnMRURestore(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOnMRURestore(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	callbackId, err := requirePluginParam(request.Params, "callbackId")
 	if err != nil {
 		return nil, err
@@ -176,16 +178,18 @@ func (w *WebsocketHost) handleOnMRURestore(ctx context.Context, pluginInstance *
 	pluginInstance.API.OnMRURestore(ctx, func(callbackCtx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
 		mruDataJson, marshalErr := json.Marshal(mruData)
 		if marshalErr != nil {
-			util.GetLogger().Error(callbackCtx, fmt.Sprintf("[%s] failed to marshal MRU data: %s", request.PluginName, marshalErr))
+			util.GetLogger().Error(callbackCtx, fmt.Sprintf("failed to marshal MRU data: %s", diagnostic.ErrorKind(marshalErr)))
 			return nil, marshalErr
 		}
 
 		result, invokeErr := w.invokeMethod(callbackCtx, metadata, "onMRURestore", map[string]string{
 			"CallbackId": callbackId,
 			"MRUData":    string(mruDataJson),
+			"ResultId":   mruData.RestoredResultID,
 		})
 		if invokeErr != nil {
-			util.GetLogger().Error(callbackCtx, fmt.Sprintf("[%s] failed to invoke MRU restore callback: %s", request.PluginName, invokeErr))
+			util.GetLogger().Error(callbackCtx, fmt.Sprintf("failed to invoke MRU restore callback: %s", diagnostic.ErrorKind(invokeErr)))
+			util.GetLogger().Debug(callbackCtx, fmt.Sprintf("MRU restore callback detail: %s", invokeErr))
 			return nil, invokeErr
 		}
 
@@ -196,7 +200,7 @@ func (w *WebsocketHost) handleOnMRURestore(ctx context.Context, pluginInstance *
 		var queryResult plugin.QueryResult
 		decodeErr := w.decodeHostResult(result, &queryResult)
 		if decodeErr != nil {
-			util.GetLogger().Error(callbackCtx, fmt.Sprintf("[%s] failed to decode MRU restore result: %s", request.PluginName, decodeErr))
+			util.GetLogger().Error(callbackCtx, fmt.Sprintf("failed to decode MRU restore result: %s", diagnostic.ErrorKind(decodeErr)))
 			return nil, decodeErr
 		}
 

@@ -86,16 +86,36 @@ func newHotkeySettingsForm(data settingsData) formFieldsState {
 	}})
 	definitions = append(definitions,
 		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "ActionPanelHotkey", Label: "i18n:ui_action_panel_hotkey", Tooltip: "i18n:ui_action_panel_hotkey_tips"}},
+	)
+	if data.NavigationBindings == setting.NavigationBindingModeCustom {
+		definitions = append(definitions,
+			formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "NavigationUpHotkey", Label: "i18n:ui_navigation_up_hotkey", Tooltip: "i18n:ui_navigation_up_hotkey_tips"}},
+			formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "NavigationDownHotkey", Label: "i18n:ui_navigation_down_hotkey", Tooltip: "i18n:ui_navigation_down_hotkey_tips"}},
+			formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "NavigationLeftHotkey", Label: "i18n:ui_navigation_left_hotkey", Tooltip: "i18n:ui_navigation_left_hotkey_tips"}},
+			formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "NavigationRightHotkey", Label: "i18n:ui_navigation_right_hotkey", Tooltip: "i18n:ui_navigation_right_hotkey_tips"}},
+		)
+	}
+	definitions = append(definitions,
 		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "RefinementHotkey", Label: "i18n:ui_refinement_hotkey", Tooltip: "i18n:ui_refinement_hotkey_tips"}},
+		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "PreviewToggleHotkey", Label: "i18n:ui_preview_toggle_hotkey", Tooltip: "i18n:ui_preview_toggle_hotkey_tips"}},
+		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "ClearQueryHotkey", Label: "i18n:ui_clear_query_hotkey", Tooltip: "i18n:ui_clear_query_hotkey_tips"}},
+		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "RecallQueryHotkey", Label: "i18n:ui_recall_query_hotkey", Tooltip: "i18n:ui_recall_query_hotkey_tips"}},
 	)
 	values := map[string]string{
-		"RefinementHotkey":  data.RefinementHotkey,
-		"MainHotkey":        data.MainHotkey,
-		"SelectionHotkey":   data.SelectionHotkey,
-		"ActionPanelHotkey": data.ActionPanelHotkey,
-		"IgnoredHotkeyApps": settingsIgnoredHotkeyAppRowsJSON(data.IgnoredHotkeyApps),
-		"ResultBindings":    settingsRowsJSON(data.ResultBindings),
-		"QueryHotkeys":      settingsRowsJSON(data.QueryHotkeys),
+		"RefinementHotkey":      data.RefinementHotkey,
+		"PreviewToggleHotkey":   data.PreviewToggleHotkey,
+		"ClearQueryHotkey":      data.ClearQueryHotkey,
+		"RecallQueryHotkey":     data.RecallQueryHotkey,
+		"MainHotkey":            data.MainHotkey,
+		"SelectionHotkey":       data.SelectionHotkey,
+		"ActionPanelHotkey":     data.ActionPanelHotkey,
+		"NavigationUpHotkey":    data.NavigationUpHotkey,
+		"NavigationDownHotkey":  data.NavigationDownHotkey,
+		"NavigationLeftHotkey":  data.NavigationLeftHotkey,
+		"NavigationRightHotkey": data.NavigationRightHotkey,
+		"IgnoredHotkeyApps":     settingsIgnoredHotkeyAppRowsJSON(data.IgnoredHotkeyApps),
+		"ResultBindings":        settingsRowsJSON(data.ResultBindings),
+		"QueryHotkeys":          settingsRowsJSON(data.QueryHotkeys),
 	}
 	return newFormFieldsState(definitions, values, true)
 }

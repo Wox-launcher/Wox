@@ -25,12 +25,23 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+	"wox/util/diagnostic"
 
 	"wox/util"
 	"wox/util/clipboard"
 )
 
 func captureScreenshotPlatform(options ScreenshotOptions) (ScreenshotResult, error) {
+	var wallpaper *screenshotWallpaperLoad
+	if options.inHelper && !options.AutoConfirm && !options.HideAnnotationToolbar {
+		// Decode while the user selects a window or region. The selector can also exit before opening the editor.
+		wallpaper = preloadScreenshotWallpaper(loadScreenshotWallpaper)
+		defer func() {
+			wallpaper.close()
+			// AppKit is still running here. Let a cancelled HEIC converter clean up before the helper exits.
+			<-wallpaper.done
+		}()
+	}
 	// Give WindowServer one frame to remove the launcher before the native selector caches display pixels.
 	time.Sleep(80 * time.Millisecond)
 	var cursorX, cursorY C.float
@@ -42,7 +53,7 @@ func captureScreenshotPlatform(options ScreenshotOptions) (ScreenshotResult, err
 	}
 	if copiedColor != "" {
 		if err := clipboard.WriteText(copiedColor); err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to copy screenshot color: %s", err.Error()))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to copy screenshot color: %s", diagnostic.ErrorKind(err)))
 		}
 		return ScreenshotResult{CopiedColor: copiedColor}, nil
 	}
@@ -131,6 +142,7 @@ func captureScreenshotPlatform(options ScreenshotOptions) (ScreenshotResult, err
 		frameSize:           Size{Width: bounds.Width, Height: bounds.Height},
 		initialSelection:    &selection,
 		initialWindowSource: windowSource,
+		preloadedWallpaper:  wallpaper,
 		afterShow: func() {
 			dismissSelection()
 			util.GetLogger().Debug(context.Background(), fmt.Sprintf("screenshot_toolbar stage=editor_shown editorUs=%d", time.Since(editorStartedAt).Microseconds()))

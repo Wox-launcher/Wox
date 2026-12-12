@@ -10,6 +10,8 @@ func nativeWindowMaterialAvailable() bool {
 	return false
 }
 
+func RunTask(func() error) error { return ErrPlatformUnsupported }
+
 func platformRun(start func() error) error {
 	return ErrPlatformUnsupported
 }

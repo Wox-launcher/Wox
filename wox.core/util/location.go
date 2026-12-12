@@ -1,6 +1,7 @@
 package util
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -8,9 +9,26 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-
-	"github.com/mitchellh/go-homedir"
 )
+
+// ExpandHomeDir expands a leading "~" path segment using the current user's home directory.
+func ExpandHomeDir(targetPath string) (string, error) {
+	if len(targetPath) == 0 || targetPath[0] != '~' {
+		return targetPath, nil
+	}
+	if len(targetPath) > 1 && targetPath[1] != '/' && targetPath[1] != '\\' {
+		return "", errors.New("cannot expand user-specific home dir")
+	}
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	// Both slash styles are accepted above, including a Windows path on Unix.
+	if len(targetPath) == 1 {
+		return homeDir, nil
+	}
+	return filepath.Join(homeDir, targetPath[2:]), nil
+}
 
 var locationInstance *Location
 var locationOnce sync.Once
@@ -27,11 +45,22 @@ type Location struct {
 
 	// portableUserData is true when this launch reads user data from a wox-user directory beside the executable.
 	portableUserData bool
+
+	// Cached derived directories avoid repeated path.Join allocations on query/icon hot paths.
+	logDirectory             string
+	cacheDirectory           string
+	pluginCacheRootDirectory string
+	imageCacheDirectory      string
+	pluginDirectory          string
+	themeDirectory           string
+	pluginSettingDirectory   string
 }
 
 // portableUserDataDirectoryName is the directory that opts a copy of Wox into portable user data.
 // It has to already exist beside the executable. Creating it automatically would make every launch portable.
 const portableUserDataDirectoryName = "wox-user"
+
+const developerTokenFileName = "wox.control.token"
 
 // currentExecutablePath is replaced by tests that need a fake binary location.
 var currentExecutablePath = os.Executable
@@ -43,15 +72,31 @@ func GetLocation() *Location {
 	return locationInstance
 }
 
-func (l *Location) Init() error {
+// ResolveWoxDataDirectory returns the Wox data directory without creating files or directories.
+func ResolveWoxDataDirectory() (string, error) {
+	if override := GetTestWoxDataDirectoryOverride(); override != "" {
+		return override, nil
+	}
 	dirname, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("failed to get user home dir: %w", err)
+		return "", fmt.Errorf("failed to get user home dir: %w", err)
 	}
+	return filepath.Join(dirname, ".wox"), nil
+}
 
-	woxDataDirectory := GetTestWoxDataDirectoryOverride()
-	if woxDataDirectory == "" {
-		woxDataDirectory = path.Join(dirname, ".wox")
+// ResolveDeveloperTokenPath returns the developer API token file path without initializing Location or creating directories.
+func ResolveDeveloperTokenPath() (string, error) {
+	woxDataDirectory, err := ResolveWoxDataDirectory()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(woxDataDirectory, developerTokenFileName), nil
+}
+
+func (l *Location) Init() error {
+	woxDataDirectory, err := ResolveWoxDataDirectory()
+	if err != nil {
+		return err
 	}
 
 	// check if wox data directory exists, if not, create it
@@ -91,10 +136,11 @@ func (l *Location) Init() error {
 		if readFileErr != nil {
 			return fmt.Errorf("failed to read shortcut file: %w", readFileErr)
 		}
-		userDataDirectory, _ := homedir.Expand(string(readFile))
+		userDataDirectory, _ := ExpandHomeDir(string(readFile))
 		userDataDirectory = strings.ReplaceAll(userDataDirectory, "\n", "")
 		l.userDataDirectory = userDataDirectory
 	}
+	l.refreshDerivedPaths()
 
 	if directoryErr := l.EnsureDirectoryExist(l.userDataDirectory); directoryErr != nil {
 		return directoryErr
@@ -138,12 +184,6 @@ func (l *Location) Init() error {
 	if directoryErr := l.EnsureDirectoryExist(l.GetAISkillsCacheDirectory()); directoryErr != nil {
 		return directoryErr
 	}
-	if directoryErr := l.EnsureDirectoryExist(l.GetScriptPluginTemplatesDirectory()); directoryErr != nil {
-		return directoryErr
-	}
-	if directoryErr := l.EnsureDirectoryExist(l.GetSingleFilePluginTemplatesDirectory()); directoryErr != nil {
-		return directoryErr
-	}
 	if directoryErr := l.EnsureDirectoryExist(l.GetUserScriptPluginsDirectory()); directoryErr != nil {
 		return directoryErr
 	}
@@ -165,9 +205,6 @@ func (l *Location) Init() error {
 	if directoryErr := l.EnsureDirectoryExist(l.GetFileSearchDirectory()); directoryErr != nil {
 		return directoryErr
 	}
-	if directoryErr := l.EnsureDirectoryExist(l.GetNotesAttachmentsDirectory()); directoryErr != nil {
-		return directoryErr
-	}
 	if directoryErr := l.EnsureDirectoryExist(l.GetScreenshotDirectory()); directoryErr != nil {
 		return directoryErr
 	}
@@ -186,7 +223,33 @@ func (l *Location) EnsureDirectoryExist(directory string) error {
 	return nil
 }
 
+func (l *Location) refreshDerivedPaths() {
+	if l.woxDataDirectory != "" {
+		l.logDirectory = path.Join(l.woxDataDirectory, "log")
+		l.cacheDirectory = path.Join(l.woxDataDirectory, "cache")
+		l.pluginCacheRootDirectory = path.Join(l.cacheDirectory, "plugins")
+		l.imageCacheDirectory = path.Join(l.cacheDirectory, "images")
+	} else {
+		l.logDirectory = ""
+		l.cacheDirectory = ""
+		l.pluginCacheRootDirectory = ""
+		l.imageCacheDirectory = ""
+	}
+	if l.userDataDirectory != "" {
+		l.pluginDirectory = path.Join(l.userDataDirectory, "plugins")
+		l.themeDirectory = path.Join(l.userDataDirectory, "themes")
+		l.pluginSettingDirectory = path.Join(l.userDataDirectory, "settings")
+	} else {
+		l.pluginDirectory = ""
+		l.themeDirectory = ""
+		l.pluginSettingDirectory = ""
+	}
+}
+
 func (l *Location) GetLogDirectory() string {
+	if l.logDirectory != "" {
+		return l.logDirectory
+	}
 	return path.Join(l.woxDataDirectory, "log")
 }
 
@@ -205,6 +268,9 @@ func (l *Location) GetLogHostsDirectory() string {
 }
 
 func (l *Location) GetPluginDirectory() string {
+	if l.pluginDirectory != "" {
+		return l.pluginDirectory
+	}
 	return path.Join(l.userDataDirectory, "plugins")
 }
 
@@ -218,10 +284,16 @@ func (l *Location) GetUserSingleFilePluginsDirectory() string {
 }
 
 func (l *Location) GetThemeDirectory() string {
+	if l.themeDirectory != "" {
+		return l.themeDirectory
+	}
 	return path.Join(l.userDataDirectory, "themes")
 }
 
 func (l *Location) GetPluginSettingDirectory() string {
+	if l.pluginSettingDirectory != "" {
+		return l.pluginSettingDirectory
+	}
 	return path.Join(l.userDataDirectory, "settings")
 }
 
@@ -301,27 +373,24 @@ func (l *Location) GetAISkillsCacheDirectory() string {
 	return path.Join(l.woxDataDirectory, "ai", "skills-cache")
 }
 
-func (l *Location) GetScriptPluginTemplatesDirectory() string {
-	return path.Join(l.GetAISkillsDirectory(), "wox-plugin-creator", "assets", "script_plugin_templates")
-}
-
-// GetSingleFilePluginTemplatesDirectory returns WPM templates for single-file SDK plugins.
-func (l *Location) GetSingleFilePluginTemplatesDirectory() string {
-	return path.Join(l.GetAISkillsDirectory(), "wox-plugin-creator", "assets", "single_file_plugin_templates")
-}
-
 func (l *Location) GetCacheDirectory() string {
+	if l.cacheDirectory != "" {
+		return l.cacheDirectory
+	}
 	return path.Join(l.woxDataDirectory, "cache")
 }
 
 // GetPluginCacheRootDirectory is the shared parent for plugin-owned cache folders.
 func (l *Location) GetPluginCacheRootDirectory() string {
+	if l.pluginCacheRootDirectory != "" {
+		return l.pluginCacheRootDirectory
+	}
 	return path.Join(l.GetCacheDirectory(), "plugins")
 }
 
 // GetPluginCacheDirectory returns ~/.wox/cache/plugins/<plugin-id> for a loaded plugin.
 func (l *Location) GetPluginCacheDirectory(pluginID string) (string, error) {
-	safeID, err := sanitizePluginCacheID(pluginID)
+	safeID, err := sanitizePluginDirectoryID(pluginID)
 	if err != nil {
 		return "", err
 	}
@@ -355,19 +424,34 @@ func (l *Location) RemovePluginCacheDirectory(pluginID string) error {
 	return nil
 }
 
-func sanitizePluginCacheID(pluginID string) (string, error) {
+func sanitizePluginDirectoryID(pluginID string) (string, error) {
 	id := strings.TrimSpace(pluginID)
 	if id == "" {
 		return "", fmt.Errorf("plugin id is empty")
 	}
-	// Keep cache folders under cache/plugins and reject path traversal from a hostile plugin id.
-	if strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") || path.Base(id) != id {
-		return "", fmt.Errorf("plugin id is not a safe cache folder name: %s", pluginID)
+	// Both data and cache paths must stay inside their per-plugin roots.
+	if id == "." || !filepath.IsLocal(id) || strings.ContainsAny(id, `/\:`) || strings.Contains(id, "..") || path.Base(id) != id {
+		return "", fmt.Errorf("plugin id is not a safe folder name: %s", pluginID)
 	}
 	return id, nil
 }
 
+// GetPluginDataDirectory resolves durable files relative to the active, possibly portable, user data directory.
+func (l *Location) GetPluginDataDirectory(pluginID string) (string, error) {
+	id, err := sanitizePluginDirectoryID(pluginID)
+	if err != nil {
+		return "", err
+	}
+	if l.userDataDirectory == "" {
+		return "", errors.New("user data directory is unavailable")
+	}
+	return filepath.Join(l.userDataDirectory, "plugin-data", id), nil
+}
+
 func (l *Location) GetImageCacheDirectory() string {
+	if l.imageCacheDirectory != "" {
+		return l.imageCacheDirectory
+	}
 	return path.Join(l.GetCacheDirectory(), "images")
 }
 
@@ -377,11 +461,6 @@ func (l *Location) GetBackupDirectory() string {
 
 func (l *Location) GetFileSearchDirectory() string {
 	return path.Join(l.woxDataDirectory, "filesearch")
-}
-
-// GetNotesAttachmentsDirectory stores note image files on disk so Cloud Sync only transports the attachment id.
-func (l *Location) GetNotesAttachmentsDirectory() string {
-	return path.Join(l.userDataDirectory, "notes", "attachments")
 }
 
 // GetScreenshotDirectory stores captured images with the user's other data, alongside notes and chats.
@@ -394,12 +473,9 @@ func (l *Location) GetLegacyScreenshotDirectory() string {
 	return path.Join(l.woxDataDirectory, "screenshots")
 }
 
-func (l *Location) GetAppLockPath() string {
-	return path.Join(l.GetWoxDataDirectory(), "wox.lock")
-}
-
 func (l *Location) UpdateUserDataDirectory(newDirectory string) {
 	l.userDataDirectory = newDirectory
+	l.refreshDerivedPaths()
 }
 
 // portableUserDataDirectory returns the wox-user directory beside the executable when that directory exists.

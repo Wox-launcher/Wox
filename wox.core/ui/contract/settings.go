@@ -150,13 +150,18 @@ type GeneralSettings struct {
 	SelectionHotkey                    string
 	RefinementHotkey                   string
 	ActionPanelHotkey                  string
+	PreviewToggleHotkey                string
+	ClearQueryHotkey                   string
+	RecallQueryHotkey                  string
 	NavigationBindings                 setting.NavigationBindingMode
+	NavigationUpHotkey                 string
+	NavigationDownHotkey               string
+	NavigationLeftHotkey               string
+	NavigationRightHotkey              string
 	IgnoreHotkeysOnFullscreen          bool
 	FullscreenDetectionSupported       bool
 	IgnoredHotkeyApps                  []setting.IgnoredHotkeyApp
 	LogLevel                           string
-	UseSoftwareRendering               bool
-	SoftwareRenderingRestartRequired   bool
 	UsePinYin                          bool
 	SwitchInputMethodABC               bool
 	HideOnStart                        bool
@@ -164,6 +169,7 @@ type GeneralSettings struct {
 	HideOnLostFocus                    bool
 	ShowTray                           bool
 	LangCode                           i18n.LangCode
+	LanguageRevision                   uint64
 	QueryHotkeys                       []setting.QueryHotkey
 	ResultBindings                     []setting.ResultBinding
 	QueryAliases                       []setting.QueryAlias
@@ -185,20 +191,30 @@ type GeneralSettings struct {
 	IsEvdevReadAvailable               bool
 	EnableAutoBackup                   bool
 	EnableAutoUpdate                   bool
+	ManagedUpdateCommand               string
 	ReleaseChannel                     setting.ReleaseChannel
 	EnableAnonymousUsageStats          bool
+	DeveloperAPIEnabled                bool
+	DeveloperAPIActive                 bool
+	DeveloperAPIPort                   int
 	EnablePrivacyMode                  bool
 	EnableOfflineMode                  bool
 	CustomPythonPath                   string
 	CustomNodejsPath                   string
 	CloudSyncServerURL                 string
 	CloudSyncDisabledPlugins           []string
+	CloudSyncCrossPlatformHotkeys      bool
 	HiddenPluginStores                 []string
 	AppWidth                           int
 	MaxResultCount                     int
+	PluginIdleExitSeconds              int
+	EnablePluginStandby                bool
 	UIDensity                          setting.UiDensity
 	ThemeID                            string
 	AppFontFamily                      string
+	HolidayDecorations                 bool
+	ShowHomepageResults                bool
+	HomepageMaxResultCount             int
 	EnableQueryCompletionHint          bool
 	EnableGlance                       bool
 	PrimaryGlance                      setting.GlanceRef
@@ -213,13 +229,18 @@ type GeneralSettings struct {
 
 // GeneralSettingsServices exposes the shared settings snapshot and language catalog.
 type GeneralSettingsServices interface {
-	RestartWox(ctx context.Context, sessionID string) error
 	GeneralSettings(ctx context.Context, sessionID string) (GeneralSettings, error)
 	AvailableLanguages(ctx context.Context, sessionID string) ([]i18n.Lang, error)
 	// LanguageBundle returns the parsed translation table for langCode. The map is shared
 	// with core and must be treated as read-only.
 	LanguageBundle(ctx context.Context, sessionID string, langCode i18n.LangCode) (map[string]string, error)
 	UpdateGeneralSetting(ctx context.Context, sessionID string, key string, value string) error
+}
+
+// LanguagePackServices is the internal Settings and onboarding language picker contract.
+type LanguagePackServices interface {
+	ChangeLanguage(ctx context.Context, sessionID string, code i18n.LangCode, progress func(i18n.PackProgress)) error
+	RedownloadLanguage(ctx context.Context, sessionID string, code i18n.LangCode, progress func(i18n.PackProgress)) error
 }
 
 // MacOSPermissionStatus contains passive onboarding permission checks.
@@ -295,6 +316,9 @@ type AIModel struct {
 	Name          string
 	Provider      string
 	ProviderAlias string
+	common.ModelCapabilities
+	ReasoningEfforts       []string
+	DefaultReasoningEffort string
 }
 
 // AICommandTemplate contains the editable command fields exposed by the shared template store.
@@ -436,38 +460,78 @@ type PluginSetting struct {
 	Settings        map[string]string
 }
 
+// PluginContribution describes a tool or widget listed in plugin settings.
+type PluginContribution struct {
+	Name        string
+	Description string
+}
+
 // PluginCatalogItem contains the plugin metadata consumed across settings surfaces.
 type PluginCatalogItem struct {
-	ID                 string
-	Name               string
-	NameEn             string
-	Description        string
-	DescriptionEn      string
-	Author             string
-	Website            string
-	Version            string
-	Runtime            string
-	Entry              string
-	PluginDirectory    string
-	Icon               common.WoxImage
-	ScreenshotURLs     []string
-	TriggerKeywords    []string
-	Commands           []plugin.MetadataCommand
-	SupportedOS        []string
-	Features           []plugin.MetadataFeature
-	Glances            []plugin.MetadataGlance
-	IsSystem           bool
-	IsDev              bool
-	IsInstalled        bool
-	IsDisable          bool
-	IsUpgradable       bool
-	Store              string
-	StarCount          *int
-	DownloadCount      *int
-	DateUpdated        string
-	SettingDefinitions definition.PluginSettingDefinitions
-	Setting            PluginSetting
-	HasNativeSettings  bool
+	Process                *plugin.ProcessSnapshot
+	HasDynamicSettings     bool
+	ID                     string
+	Name                   string
+	NameEn                 string
+	Description            string
+	DescriptionEn          string
+	Author                 string
+	Website                string
+	Version                string
+	Runtime                string
+	Entry                  string
+	PluginDirectory        string
+	Icon                   common.WoxImage
+	ScreenshotURLs         []string
+	TriggerKeywords        []string
+	RuntimeTriggerKeywords []string
+	Commands               []plugin.MetadataCommand
+	SupportedOS            []string
+	Features               []plugin.MetadataFeature
+	Permissions            *plugin.MetadataPermissions
+	GrantedNetworkHosts    []string
+	GrantedFilesystemPaths []string
+	AuthorizedDirectories  []string
+	Glances                []plugin.MetadataGlance
+	Widgets                []PluginContribution
+	IsSystem               bool
+	IsInstalled            bool
+	IsDisable              bool
+	IsUpgradable           bool
+	Store                  string
+	StarCount              *int
+	DownloadCount          *int
+	DateUpdated            string
+	SettingDefinitions     definition.PluginSettingDefinitions
+	Setting                PluginSetting
+	HasNativeSettings      bool
+}
+
+// PluginProcessItem summarizes one external plugin's runtime identity and resource sample.
+type PluginProcessItem struct {
+	PluginID string
+	Name     string
+	Runtime  string
+	Icon     common.WoxImage
+	Disabled bool
+	Snapshot plugin.ProcessSnapshot
+	Wakeups  []plugin.ProcessWakeup
+}
+
+// RuntimeProcessSummary aggregates active plugin processes and warm standby pools.
+type RuntimeProcessSummary struct {
+	RunningCount int
+	StandbyCount int
+	TotalBytes   uint64
+	Items        []PluginProcessItem
+}
+
+// PluginProcessSettingsServices supplies live process details independently of a catalog refresh.
+type PluginProcessSettingsServices interface {
+	RuntimePluginProcesses(ctx context.Context, sessionID string) (RuntimeProcessSummary, error)
+	ControlPluginProcess(ctx context.Context, sessionID string, pluginID string, restart bool) error
+	SetPluginProcessOnDemand(ctx context.Context, sessionID string, pluginID string) error
+	PluginSettingsDetail(context.Context, string, string) (PluginCatalogItem, error)
 }
 
 // PluginCatalogSettingsServices exposes installed and store plugin collections.
@@ -483,6 +547,8 @@ const (
 	PluginOperationUninstall PluginOperation = "uninstall"
 	PluginOperationEnable    PluginOperation = "enable"
 	PluginOperationDisable   PluginOperation = "disable"
+	PluginOperationStop      PluginOperation = "stop"
+	PluginOperationRestart   PluginOperation = "restart"
 )
 
 // PluginOperationSettingsServices exposes plugin lifecycle and persisted setting changes.
@@ -491,6 +557,8 @@ type PluginOperationSettingsServices interface {
 	OpenNativePluginSettings(ctx context.Context, sessionID string, pluginID string) error
 	ExecutePluginSettingAction(ctx context.Context, sessionID string, pluginID string, actionID string) error
 	UpdatePluginSettings(ctx context.Context, sessionID string, pluginID string, values map[string]string) error
+	RevokePluginNetworkHost(ctx context.Context, sessionID string, pluginID string, host string) error
+	RevokePluginFilesystemPath(ctx context.Context, sessionID string, pluginID string, path string) error
 }
 
 // ThemeOperation identifies one lifecycle action supported by theme settings.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"wox/util/diagnostic"
 
 	"wox/util"
 )
@@ -288,7 +289,7 @@ func (h *ContentIndexHook) reconcileScope(ctx context.Context, rootID, scopePath
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 			return
 		}
-		util.GetLogger().Warn(ctx, "content hook reconcile: failed to list content paths under "+scopePath+": "+err.Error())
+		util.GetLogger().Warn(ctx, "content hook reconcile: failed to list content paths under "+string(diagnostic.PathKind(scopePath))+": "+diagnostic.ErrorKind(err))
 		return
 	}
 	if ctx.Err() != nil {
@@ -298,7 +299,7 @@ func (h *ContentIndexHook) reconcileScope(ctx context.Context, rootID, scopePath
 	namePaths, err := h.nameDB.ListEntryPathsUnderScope(ctx, rootID, scopePath)
 	if err != nil {
 		if ctx.Err() == nil {
-			util.GetLogger().Warn(ctx, "content hook reconcile: failed to list name paths under "+scopePath+": "+err.Error())
+			util.GetLogger().Warn(ctx, "content hook reconcile: failed to list name paths under "+string(diagnostic.PathKind(scopePath))+": "+diagnostic.ErrorKind(err))
 		}
 		return
 	}
@@ -313,7 +314,7 @@ func (h *ContentIndexHook) reconcileScope(ctx context.Context, rootID, scopePath
 		}
 	}
 	if err := h.contentDB.DeleteContentBatch(ctx, stalePaths); err != nil && ctx.Err() == nil {
-		util.GetLogger().Warn(ctx, "content hook reconcile: failed to delete stale paths under "+scopePath+": "+err.Error())
+		util.GetLogger().Warn(ctx, "content hook reconcile: failed to delete stale paths under "+string(diagnostic.PathKind(scopePath))+": "+diagnostic.ErrorKind(err))
 	}
 	for _, path := range namePaths {
 		if ctx.Err() != nil {
@@ -321,6 +322,17 @@ func (h *ContentIndexHook) reconcileScope(ctx context.Context, rootID, scopePath
 		}
 		h.processUpsert(ctx, path)
 	}
+}
+
+func (h *ContentIndexHook) rootPaths() []string {
+	if h == nil || h.selection == nil {
+		return nil
+	}
+	paths := make([]string, 0, len(h.selection.roots))
+	for _, root := range h.selection.roots {
+		paths = append(paths, root.Path)
+	}
+	return paths
 }
 
 func (h *ContentIndexHook) done() <-chan struct{} {

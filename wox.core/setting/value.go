@@ -9,6 +9,15 @@ import (
 	"wox/util"
 )
 
+// PluginNetworkPermissionPrefix identifies per-device custom network host approvals granted to sandboxed plugins.
+const PluginNetworkPermissionPrefix = "PluginNetworkPermission."
+
+// PluginFilesystemPermissionPrefix identifies per-device custom filesystem path approvals granted to sandboxed plugins.
+const PluginFilesystemPermissionPrefix = "PluginFilesystemPermission."
+
+// PluginRuntimeTriggerKeywordsPrefix identifies per-device runtime trigger keywords registered by managed plugins.
+const PluginRuntimeTriggerKeywordsPrefix = "PluginRuntimeTriggerKeywords."
+
 // ValidatorFunc is a function type for validating setting values
 type ValidatorFunc[T any] func(T) bool
 
@@ -191,6 +200,13 @@ func (v *SettingValue[T]) Set(newValue T) error {
 		v.isLoaded = true
 		return nil
 	})
+}
+
+// Invalidate makes the next read observe a change already committed by Cloud Sync.
+func (v *SettingValue[T]) Invalidate() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.isLoaded = false
 }
 
 func (v *SettingValue[T]) Key() string {

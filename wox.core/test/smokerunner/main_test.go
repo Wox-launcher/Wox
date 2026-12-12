@@ -13,15 +13,53 @@ import (
 	"testing"
 	"time"
 
+	"wox/cloudsync"
 	"wox/setting"
+	"wox/test/smokefixture"
 	"wox/test/smokeperf"
 	"wox/test/smokereport"
 )
 
-// TestSeedSmokeMainHotkey keeps smoke registration separate from a running user's default hotkey.
-func TestSeedSmokeMainHotkey(t *testing.T) {
+// TestCoreSmokeSuiteCompilesEachPackageOnce keeps the PR subset small and single-process.
+func TestCoreSmokeSuiteCompilesEachPackageOnce(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	for goos, clipboardPattern := range map[string]string{"windows": "^Test001|^Test002", "darwin": "^Test001", "linux": "^Test001"} {
+		targets, err := smokeSuiteTargets("", "core", goos)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []smokeTarget{
+			{"test/smoke/launcher/plugin/app", "^Test001"},
+			{"test/smoke/launcher/plugin/filesearch", "^Test001"},
+			{"test/smoke/launcher/plugin/clipboard", clipboardPattern},
+			{"test/smoke/launcher/plugin/calculator", "^Test001"},
+			{"test/smoke/launcher", "^Test009|^Test047"},
+			{"test/smoke/launcher/plugin/singlefile", "^Test002"},
+		}
+		if !reflect.DeepEqual(targets, want) {
+			t.Fatalf("%s core targets = %+v, want %+v", goos, targets, want)
+		}
+		for _, target := range targets {
+			if smokePackageUsesSupervisor(target.dir) {
+				t.Fatalf("unexpected supervisor target: %+v", target)
+			}
+		}
+		if err := duplicateSmokeBinaries(targets); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := smokeSuiteTargets("perf", "core", runtime.GOOS); err == nil {
+		t.Fatal("combined -suite and -case should be rejected")
+	}
+	if _, err := smokeSuiteTargets("", "unknown", runtime.GOOS); err == nil {
+		t.Fatal("unknown suite should be rejected")
+	}
+}
+
+// TestSeedSmokeSettings checks fixture defaults and preserves settings changed by earlier cases.
+func TestSeedSmokeSettings(t *testing.T) {
 	directory := t.TempDir()
-	if err := seedSmokeMainHotkey(directory); err != nil {
+	if err := seedSmokeSettings(directory); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite3", filepath.Join(directory, "wox.db"))
@@ -42,11 +80,21 @@ func TestSeedSmokeMainHotkey(t *testing.T) {
 	if _, err := db.Exec("UPDATE wox_settings SET value = ? WHERE key = ?", "f12", "MainHotkey@"+runtime.GOOS); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedSmokeMainHotkey(directory); err != nil {
+	key := cloudsync.PluginBackgroundSettingPrefix + smokefixture.SlowNodePluginID
+	if err := db.QueryRow("SELECT value FROM wox_settings WHERE key = ?", key).Scan(&value); err != nil || value != "true" {
+		t.Fatalf("slow plugin background permission = %q, err=%v", value, err)
+	}
+	if _, err := db.Exec("UPDATE wox_settings SET value = 'false' WHERE key = ?", key); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedSmokeSettings(directory); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRow("SELECT value FROM wox_settings WHERE key = ?", "MainHotkey@"+runtime.GOOS).Scan(&value); err != nil || value != "f12" {
 		t.Fatalf("existing main hotkey = %q, err=%v", value, err)
+	}
+	if err := db.QueryRow("SELECT value FROM wox_settings WHERE key = ?", key).Scan(&value); err != nil || value != "false" {
+		t.Fatalf("saved background permission = %q, err=%v", value, err)
 	}
 }
 
@@ -181,6 +229,33 @@ func TestSmokeTestArgs(t *testing.T) {
 	}
 	if err := duplicateSmokeBinaries([]smokeTarget{{dir: "a/ui"}, {dir: "b/ui"}}); err == nil {
 		t.Fatal("packages that share a binary name should fail")
+	}
+}
+
+// TestRemainingCases uses this binary's own test list to check selection across consecutive failures.
+func TestRemainingCases(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := smokeTarget{dir: ".", runPattern: "^TestRemainingCases$|^TestSeedSmokeSettings$|^TestSmokeTestArgs$"}
+	results := []smokeCaseResult{
+		{name: "./TestSeedSmokeSettings", status: smokeStatusPass},
+		{name: "./TestRemainingCases", status: smokeStatusFail},
+	}
+	pattern, err := target.remainingCases(t.Context(), binary, results)
+	if err != nil || pattern != "^TestSmokeTestArgs$" {
+		t.Fatalf("remaining cases = %q, err=%v", pattern, err)
+	}
+	target.runPattern = pattern
+	last := []smokeCaseResult{{name: "./TestSmokeTestArgs", status: smokeStatusFail}}
+	if pattern, err = target.remainingCases(t.Context(), binary, last); err != nil || pattern != "" {
+		t.Fatalf("finished package was rescheduled with %q, err=%v", pattern, err)
+	}
+	target.runPattern = ""
+	packageFailure := []smokeCaseResult{{name: "./(package)", status: smokeStatusFail}}
+	if pattern, err = target.remainingCases(t.Context(), binary, packageFailure); err != nil || pattern != "" {
+		t.Fatalf("package with no completed cases was rescheduled with %q, err=%v", pattern, err)
 	}
 }
 

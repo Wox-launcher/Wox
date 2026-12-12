@@ -16,7 +16,7 @@ Downloads
 project
 ```
 
-Matches in the current directory rank above the rest of the index. Select a folder to navigate there. Use the Action Panel to reveal it, open it in a separate window, or save it to Notes.
+Matches in the current directory rank above the rest of the index. Select a folder to navigate there. Use the Action Panel to reveal it or open it in a separate window. Starting with v2.5.2-beta.1, install and enable the [Notes plugin](/features/notes) to use **Save to Notes**.
 
 ## In Open/Save Dialogs
 

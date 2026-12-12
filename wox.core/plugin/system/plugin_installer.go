@@ -1,15 +1,10 @@
 package system
 
 import (
-	"archive/zip"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
-	"mime"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"wox/common"
@@ -59,19 +54,12 @@ func (i *PluginInstallerPlugin) GetMetadata() plugin.Metadata {
 			{
 				Name: plugin.MetadataFeatureQuerySelection,
 			},
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "identityKey",
-				},
-			},
 		},
 	}
 }
 
 func (i *PluginInstallerPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	i.api = initParams.API
-	i.api.OnMRURestore(ctx, i.handleMRURestore)
 	i.api.OnEnterPluginQuery(ctx, func(callbackCtx context.Context) {
 		resultID := plugin.GetPluginManager().SelectedResultID(callbackCtx, common.PluginInstallerPluginID)
 		i.showInvalidPackageStatus(callbackCtx, resultID)
@@ -84,7 +72,7 @@ func (i *PluginInstallerPlugin) showInvalidPackageStatus(ctx context.Context, re
 		return
 	}
 	if result := i.api.GetUpdatableResult(ctx, resultID); result != nil && result.SubTitle != nil {
-		showPluginInstallStatus(ctx, i.api, *result.SubTitle, false)
+		ShowPluginInstallStatus(ctx, i.api, *result.SubTitle, false)
 	}
 }
 
@@ -178,22 +166,22 @@ func (i *PluginInstallerPlugin) queryForSelectionFile(ctx context.Context, fileP
 		SubTitle:    subTitle,
 		Icon:        pluginIcon,
 		IdentityKey: pluginMetadata.Id,
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginId": pluginMetadata.Id, "path": filePath}},
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:                   actionButtonName,
 				Icon:                   icons.Get(icons.ActionInstall),
 				PreventHideAfterAction: true,
-				ContextData:            common.ContextData{"pluginId": pluginMetadata.Id, "path": filePath},
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					util.Go(ctx, "install plugin from local", func() {
 						// notify starting
-						showPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_start"), actionButtonName, pluginMetadata.GetName(ctx)), true)
+						ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_start"), actionButtonName, pluginMetadata.GetName(ctx)), true)
 
 						installErr := plugin.GetStoreManager().InstallFromLocalWithProgress(ctx, filePath, func(message string) {
-							showPluginInstallStatus(ctx, i.api, fmt.Sprintf("%s: %s", pluginMetadata.GetName(ctx), message), true)
+							ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf("%s: %s", pluginMetadata.GetName(ctx), message), true)
 						})
 						if installErr != nil {
-							showPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_failed"), strings.ToLower(actionButtonName), fmt.Sprintf("%s: %s", pluginMetadata.GetName(ctx), installErr.Error())), false)
+							ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_failed"), strings.ToLower(actionButtonName), fmt.Sprintf("%s: %s", pluginMetadata.GetName(ctx), installErr.Error())), false)
 							return
 						}
 
@@ -230,7 +218,7 @@ func (i *PluginInstallerPlugin) queryForSelectionFile(ctx context.Context, fileP
 						// success
 						actionVerbKey := fmt.Sprintf("plugin_installer_verb_%s_past", strings.ToLower(actionButtonName))
 						actionVerb := i.api.GetTranslation(ctx, actionVerbKey)
-						showPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_success"), pluginMetadata.GetName(ctx), actionVerb), false)
+						ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_success"), pluginMetadata.GetName(ctx), actionVerb), false)
 					})
 				},
 			},
@@ -247,11 +235,14 @@ func (i *PluginInstallerPlugin) queryForSelectionFile(ctx context.Context, fileP
 	return results
 }
 
-// handleMRURestore prefers an installed plugin and otherwise rebuilds the local package result.
-func (i *PluginInstallerPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	pluginID := strings.TrimSpace(mruData.ContextData["pluginId"])
+// RestoreQueryResult prefers an installed plugin and otherwise rebuilds the local package result.
+func (i *PluginInstallerPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	pluginID := strings.TrimSpace(request.Data["pluginId"])
 	if pluginID == "" {
-		return nil, fmt.Errorf("empty plugin id in context data")
+		pluginID = strings.TrimSpace(request.IdentityKey)
+	}
+	if pluginID == "" {
+		return nil, fmt.Errorf("empty plugin id in restore data")
 	}
 	if inst, ok := lo.Find(plugin.GetPluginManager().GetPluginInstances(), func(item *plugin.Instance) bool {
 		return item.Metadata.Id == pluginID
@@ -262,12 +253,12 @@ func (i *PluginInstallerPlugin) handleMRURestore(ctx context.Context, mruData pl
 			SubTitle:    inst.GetDescription(ctx),
 			Icon:        common.ParseWoxImageOrDefault(inst.Metadata.Icon, icons.Get(icons.PluginInstaller)),
 			IdentityKey: inst.Metadata.Id,
+			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"pluginId": inst.Metadata.Id}},
 			Actions: []plugin.QueryResultAction{
 				{
 					Name:                   "i18n:plugin_wpm_start_using",
 					Icon:                   icons.Get(icons.ActionOpen),
 					PreventHideAfterAction: true,
-					ContextData:            common.ContextData{"pluginId": inst.Metadata.Id},
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						if keyword != "" {
 							i.api.ChangeQuery(ctx, common.PlainQuery{QueryType: plugin.QueryTypeInput, QueryText: keyword + " "})
@@ -278,7 +269,7 @@ func (i *PluginInstallerPlugin) handleMRURestore(ctx context.Context, mruData pl
 		}
 		return &result, nil
 	}
-	filePath := strings.TrimSpace(mruData.ContextData["path"])
+	filePath := strings.TrimSpace(request.Data["path"])
 	if filePath == "" {
 		return nil, fmt.Errorf("plugin is no longer installed: %s", pluginID)
 	}
@@ -293,64 +284,7 @@ func (i *PluginInstallerPlugin) handleMRURestore(ctx context.Context, mruData pl
 }
 
 func resolvePluginIcon(filePath string, metadata plugin.Metadata) common.WoxImage {
-	icon := common.ParseWoxImageOrDefault(metadata.Icon, icons.Get(icons.BrandWox))
-	if icon.ImageType != common.WoxImageTypeRelativePath {
-		return icon
-	}
-
-	iconBytes, err := readFileFromZip(filePath, icon.ImageData)
-	if err != nil {
-		return icons.Get(icons.BrandWox)
-	}
-
-	return newArchiveIconImage(icon.ImageData, iconBytes)
-}
-
-func newArchiveIconImage(iconPath string, iconBytes []byte) common.WoxImage {
-	ext := strings.ToLower(filepath.Ext(iconPath))
-	if ext == ".svg" {
-		return common.NewWoxImageSvg(string(iconBytes))
-	}
-
-	mimeType := mime.TypeByExtension(ext)
-	if mimeType == "" {
-		mimeType = "image/png"
-	}
-
-	iconDataURL := fmt.Sprintf("data:%s;base64,%s", mimeType, base64.StdEncoding.EncodeToString(iconBytes))
-	return common.NewWoxImageBase64(iconDataURL)
-}
-
-func readFileFromZip(filePath string, target string) ([]byte, error) {
-	reader, err := zip.OpenReader(filePath)
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-
-	targetPath := strings.TrimPrefix(path.Clean(target), "/")
-
-	for _, file := range reader.File {
-		candidate := strings.TrimPrefix(path.Clean(file.Name), "/")
-		if candidate != targetPath {
-			continue
-		}
-
-		rc, err := file.Open()
-		if err != nil {
-			return nil, err
-		}
-
-		data, err := io.ReadAll(rc)
-		rc.Close()
-		if err != nil {
-			return nil, err
-		}
-
-		return data, nil
-	}
-
-	return nil, fmt.Errorf("file %s not found in archive", targetPath)
+	return plugin.ResolvePackageIcon(filePath, metadata.Icon, icons.Get(icons.BrandWox))
 }
 
 // queryThemePackage presents the parsed identity before installing the exact reviewed package.

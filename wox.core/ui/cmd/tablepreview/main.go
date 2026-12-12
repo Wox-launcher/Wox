@@ -48,7 +48,7 @@ func main() {
 	}
 }
 
-func buildPreview(width, height float32, theme woxcomponent.Theme) woxwidget.Widget {
+func buildPreview(width, height float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	contentWidth := width - 56
 	queryHotkeysHeight := launcherview.FormTableFieldHeight(true, "通过快捷键快速触发预定义的查询。支持使用变量来构建动态查询，还可以设置静默执行模式自动执行单一结果。", 0, 300)
 	queryAliasesHeight := launcherview.FormTableFieldHeight(true, "为常用查询设置简短的别名。只有当缩写是查询的第一个完整单词时才会展开。", 0, 300)
@@ -72,12 +72,15 @@ func buildPreview(width, height float32, theme woxcomponent.Theme) woxwidget.Wid
 	}
 }
 
-func previewTheme() woxcomponent.Theme {
-	return woxcomponent.Theme{
-		Background: woxui.Color{R: 29, G: 32, B: 34, A: 255}, QueryBackground: woxui.Color{R: 40, G: 43, B: 47, A: 235},
-		ResultTitle: woxui.Color{R: 238, G: 240, B: 244, A: 255}, ResultSubtitle: woxui.Color{R: 174, G: 179, B: 189, A: 255},
-		ActionHeader: woxui.Color{R: 174, G: 179, B: 189, A: 255}, ActionText: woxui.Color{R: 238, G: 240, B: 244, A: 255},
-		ActionSelected: woxui.Color{R: 78, G: 84, B: 92, A: 255}, ActionSelectedText: woxui.Color{R: 255, G: 255, B: 255, A: 255},
-		PreviewText: woxui.Color{R: 238, G: 240, B: 244, A: 255}, PreviewSplit: woxui.Color{R: 82, G: 87, B: 94, A: 180},
+func previewTheme() woxcomponent.ControlTheme {
+	return woxcomponent.ControlTheme{
+		Dark:          true,
+		Background:    woxui.Color{R: 29, G: 32, B: 34, A: 255},
+		Surface:       woxui.Color{R: 40, G: 43, B: 47, A: 235},
+		Text:          woxui.Color{R: 238, G: 240, B: 244, A: 255},
+		TextSecondary: woxui.Color{R: 174, G: 179, B: 189, A: 255},
+		Hover:         woxui.Color{R: 78, G: 84, B: 92, A: 255},
+		Focus:         woxui.Color{R: 255, G: 255, B: 255, A: 255},
+		Border:        woxui.Color{R: 82, G: 87, B: 94, A: 180},
 	}
 }

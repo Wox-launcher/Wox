@@ -27,6 +27,7 @@ func (m *Manager) LoadRuntimePlugin(ctx context.Context, metadata Metadata) erro
 
 func (m *Manager) UnloadPlugin(ctx context.Context, pluginInstance *Instance) {
 	m.lifecycle.UnloadPlugin(ctx, pluginInstance)
+	m.widgetCatalogChanged(pluginInstance.Metadata.Id)
 }
 
 // DisablePlugin releases the runtime before refreshing plugin-dependent UI.
@@ -34,6 +35,7 @@ func (m *Manager) DisablePlugin(ctx context.Context, pluginId string) error {
 	if err := m.lifecycle.DisablePlugin(ctx, pluginId); err != nil {
 		return err
 	}
+	m.widgetCatalogChanged(pluginId)
 	if m.ui != nil {
 		m.ui.ReloadChatResources(ctx, "mentions")
 	}
@@ -49,6 +51,7 @@ func (m *Manager) EnablePlugin(ctx context.Context, pluginId string) error {
 	if err := m.lifecycle.EnablePlugin(ctx, pluginId); err != nil {
 		return err
 	}
+	m.widgetCatalogChanged(pluginId)
 	if m.ui != nil {
 		m.ui.ReloadChatResources(ctx, "mentions")
 	}
@@ -100,10 +103,6 @@ func (m *Manager) SuspendOfflinePlugins(ctx context.Context) {
 
 func (m *Manager) ResumeOfflinePlugins(ctx context.Context) error {
 	return m.lifecycle.ResumeOfflinePlugins(ctx)
-}
-
-func (m *Manager) IgnoreSingleFileWatch(filePath string) {
-	m.lifecycle.IgnoreSingleFileWatch(filePath)
 }
 
 func (m *Manager) ParseScriptMetadata(ctx context.Context, scriptPath string) (Metadata, error) {

@@ -15,6 +15,9 @@ const defaultMinWoxVersion = "2.0.0"
 // previous Wox builds never attempt to install this artifact type.
 const SingleFilePluginMinWoxVersion = "2.4.2"
 
+// WasmPluginMinWoxVersion is the first Wox release that can load sandboxed WASM plugins.
+const WasmPluginMinWoxVersion = "2.5.2"
+
 func normalizeMinWoxVersion(minWoxVersion string) string {
 	if minWoxVersion == "" {
 		return defaultMinWoxVersion
@@ -23,10 +26,14 @@ func normalizeMinWoxVersion(minWoxVersion string) string {
 }
 
 func ensureWoxVersionSupported(pluginName string, minWoxVersion string) error {
+	return ensureWoxVersionSupportedForCurrent(pluginName, minWoxVersion, updater.CURRENT_VERSION)
+}
+
+func ensureWoxVersionSupportedForCurrent(pluginName string, minWoxVersion string, currentVersionText string) error {
 	requiredVersionText := normalizeMinWoxVersion(minWoxVersion)
-	currentVersion, currentErr := semver.NewVersion(updater.CURRENT_VERSION)
+	currentVersion, currentErr := semver.NewVersion(currentVersionText)
 	if currentErr != nil {
-		return fmt.Errorf("current Wox version %q is invalid: %w", updater.CURRENT_VERSION, currentErr)
+		return fmt.Errorf("current Wox version %q is invalid: %w", currentVersionText, currentErr)
 	}
 
 	requiredVersion, requiredErr := semver.NewVersion(requiredVersionText)
@@ -36,7 +43,14 @@ func ensureWoxVersionSupported(pluginName string, minWoxVersion string) error {
 
 	// Development builds may contain unreleased APIs even when their version has not been bumped.
 	if util.IsProd() && requiredVersion.GreaterThan(currentVersion) {
-		return fmt.Errorf("plugin %s requires Wox %s or later, current Wox version is %s", pluginName, requiredVersion.String(), currentVersion.String())
+		sameBasePrerelease := requiredVersion.Prerelease() == "" &&
+			currentVersion.Prerelease() != "" &&
+			currentVersion.Major() == requiredVersion.Major() &&
+			currentVersion.Minor() == requiredVersion.Minor() &&
+			currentVersion.Patch() == requiredVersion.Patch()
+		if !sameBasePrerelease {
+			return fmt.Errorf("plugin %s requires Wox %s or later, current Wox version is %s", pluginName, requiredVersion.String(), currentVersion.String())
+		}
 	}
 
 	return nil

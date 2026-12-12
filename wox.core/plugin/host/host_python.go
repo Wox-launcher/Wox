@@ -13,30 +13,39 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
+	"wox/util/processmemory"
 	"wox/util/shell"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/mitchellh/go-homedir"
 )
 
 const pythonInstallUrl = "https://www.python.org/downloads/"
 
 func init() {
+	plugin.AllHosts = append(plugin.AllHosts, plugin.NewProcessPool(newPythonHost))
+	plugin.ResolvePythonPath = (&PythonHost{}).resolvePythonPath
+}
+
+func newPythonHost() plugin.Host {
 	host := &PythonHost{}
-	host.websocketHost = &WebsocketHost{
+	host.ipcHost = &IPCHost{
 		host:       host,
 		requestMap: util.NewHashMap[string, chan JsonRpcResponse](),
 	}
-	plugin.AllHosts = append(plugin.AllHosts, host)
-	plugin.ResolvePythonPath = host.resolvePythonPath
+	return host
 }
+
+var pythonPaths = interpreterPathCache{gate: make(chan struct{}, 1)}
 
 type PythonHost struct {
-	websocketHost *WebsocketHost
+	ipcHost *IPCHost
 }
 
+func (n *PythonHost) Ping(ctx context.Context) error { return n.ipcHost.ping(ctx) }
+
 func (n *PythonHost) ProcessID() int {
-	return n.websocketHost.ProcessID()
+	return n.ipcHost.ProcessID()
 }
 
 func (n *PythonHost) GetRuntime(ctx context.Context) plugin.Runtime {
@@ -44,12 +53,12 @@ func (n *PythonHost) GetRuntime(ctx context.Context) plugin.Runtime {
 }
 
 func (n *PythonHost) Start(ctx context.Context) error {
-	pythonPath, pythonErr := n.resolvePythonPath(ctx)
+	pythonPath, pythonErr := pythonPaths.resolve(ctx, setting.GetSettingManager().GetWoxSetting(ctx).CustomPythonPath.Get(), n.resolvePythonPath)
 	if pythonErr != nil {
 		return pythonErr
 	}
 
-	return n.websocketHost.StartHost(ctx, pythonPath, path.Join(util.GetLocation().GetHostDirectory(), "python-host.pyz"), []string{"SHIV_ROOT=" + util.GetLocation().GetCacheDirectory()})
+	return n.ipcHost.StartHost(ctx, pythonPath, path.Join(util.GetLocation().GetHostDirectory(), "python-host.pyz"), []string{"SHIV_ROOT=" + util.GetLocation().GetCacheDirectory()})
 }
 
 // FindPythonPath finds the best available Python interpreter path
@@ -83,7 +92,7 @@ func ValidatePythonExecutable(ctx context.Context, pythonPath string) (*semver.V
 	// API and host resolver enforce the same executable and minimum-version rules.
 	if !util.IsFileExists(normalizedPath) {
 		message := fmt.Sprintf("custom Python path does not exist: %s", normalizedPath)
-		util.GetLogger().Warn(ctx, message)
+		util.GetLogger().Warn(ctx, "custom python executable missing")
 		return nil, &runtimeExecutableError{statusCode: plugin.RuntimeHostStatusExecutableMissing, message: message, path: normalizedPath}
 	}
 
@@ -93,7 +102,7 @@ func ValidatePythonExecutable(ctx context.Context, pythonPath string) (*semver.V
 	}
 	if installedVersion.LessThan(minimumPythonVersion) {
 		message := fmt.Sprintf("Python %s at %s is below the minimum required version %s.", installedVersion.String(), normalizedPath, minimumPythonVersion.String())
-		util.GetLogger().Warn(ctx, message)
+		util.GetLogger().Warn(ctx, fmt.Sprintf("unsupported runtime version: installed=%s minimum=%s", installedVersion.String(), minimumPythonVersion.String()))
 		return nil, &runtimeExecutableError{statusCode: plugin.RuntimeHostStatusUnsupportedVersion, message: message, path: normalizedPath}
 	}
 
@@ -112,7 +121,7 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 			return "", validateErr
 		}
 
-		util.GetLogger().Info(ctx, fmt.Sprintf("using custom python path: %s, version: %s", customPath, installedVersion.String()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("using custom python pathKind: %s, version: %s", diagnostic.PathKind(customPath), installedVersion.String()))
 		return customPath, nil
 	}
 
@@ -126,15 +135,15 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 		if util.IsFileExists(p) {
 			installedVersion, versionErr := getPythonExecutableVersion(ctx, p)
 			if versionErr != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("failed to get python version: %s, path=%s", versionErr, p))
+				util.GetLogger().Error(ctx, fmt.Sprintf("failed to get python version: %s, pathKind=%s", diagnostic.ErrorKind(versionErr), diagnostic.PathKind(p)))
 				continue
 			}
-			util.GetLogger().Debug(ctx, fmt.Sprintf("found python path: %s, version: %s", p, installedVersion.String()))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("found python pathKind: %s, version: %s", diagnostic.PathKind(p), installedVersion.String()))
 
 			// Feature: preserve the best unsupported version so the UI can guide
 			// users to upgrade Python instead of reporting a vague missing host.
 			if installedVersion.LessThan(minimumPythonVersion) {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("skipping python %s at %s: version is below minimum required %s, please upgrade your Python installation", installedVersion.String(), p, minimumPythonVersion.String()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("skipping python %s at %s: version is below minimum required %s, please upgrade your Python installation", installedVersion.String(), diagnostic.PathKind(p), minimumPythonVersion.String()))
 				if unsupportedVersion == nil || installedVersion.GreaterThan(unsupportedVersion) {
 					unsupportedPath = p
 					unsupportedVersion = installedVersion
@@ -150,7 +159,7 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 	}
 
 	if foundPath != "" {
-		util.GetLogger().Info(ctx, fmt.Sprintf("finally use python path: %s, version: %s", foundPath, foundVersion.String()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("finally use python pathKind: %s, version: %s", diagnostic.PathKind(foundPath), foundVersion.String()))
 		return foundPath, nil
 	}
 
@@ -161,7 +170,7 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 		}
 		installedVersion, versionErr := getPythonExecutableVersion(ctx, envPath)
 		if versionErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to get python version from env path: %s, path=%s", versionErr, envPath))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to get python version from env path: %s, pathKind=%s", diagnostic.ErrorKind(versionErr), diagnostic.PathKind(envPath)))
 			continue
 		}
 		if installedVersion.LessThan(minimumPythonVersion) {
@@ -172,13 +181,13 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 			continue
 		}
 
-		util.GetLogger().Info(ctx, fmt.Sprintf("finally use python path from env: %s, version: %s", envPath, installedVersion.String()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("finally use python path from env: %s, version: %s", diagnostic.PathKind(envPath), installedVersion.String()))
 		return envPath, nil
 	}
 
 	if unsupportedVersion != nil {
 		message := fmt.Sprintf("Python %s at %s is below the minimum required version %s.", unsupportedVersion.String(), unsupportedPath, minimumPythonVersion.String())
-		util.GetLogger().Warn(ctx, message)
+		util.GetLogger().Warn(ctx, fmt.Sprintf("unsupported runtime version: installed=%s minimum=%s", unsupportedVersion.String(), minimumPythonVersion.String()))
 		return "", &runtimeExecutableError{statusCode: plugin.RuntimeHostStatusUnsupportedVersion, message: message, path: unsupportedPath}
 	}
 
@@ -188,7 +197,7 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 }
 
 func (n *PythonHost) IsStarted(ctx context.Context) bool {
-	return n.websocketHost.IsHostStarted(ctx)
+	return n.ipcHost.IsHostStarted(ctx)
 }
 
 func (n *PythonHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus {
@@ -196,7 +205,7 @@ func (n *PythonHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 		return plugin.RuntimeHostStatus{
 			StatusCode:     plugin.RuntimeHostStatusRunning,
 			StatusMessage:  "Python host is running.",
-			ExecutablePath: n.websocketHost.GetExecutablePath(),
+			ExecutablePath: n.ipcHost.GetExecutablePath(),
 			CanRestart:     true,
 			InstallUrl:     pythonInstallUrl,
 		}
@@ -224,12 +233,13 @@ func (n *PythonHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 		}
 	}
 
-	if lastStartError := n.websocketHost.GetLastStartError(); lastStartError != "" {
+	if lastStartError, stage := n.ipcHost.lastStartFailure(); lastStartError != "" {
 		return plugin.RuntimeHostStatus{
 			StatusCode:     plugin.RuntimeHostStatusStartFailed,
 			StatusMessage:  "Python host failed to start.",
 			ExecutablePath: pythonPath,
 			LastStartError: lastStartError,
+			StartFailure:   stage,
 			CanRestart:     true,
 			InstallUrl:     pythonInstallUrl,
 		}
@@ -245,15 +255,15 @@ func (n *PythonHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 }
 
 func (n *PythonHost) Stop(ctx context.Context) {
-	n.websocketHost.StopHost(ctx)
+	n.ipcHost.StopHost(ctx)
 }
 
 func (n *PythonHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, pluginDirectory string) (plugin.Plugin, error) {
-	return n.websocketHost.LoadPlugin(ctx, metadata, pluginDirectory)
+	return n.ipcHost.LoadPlugin(ctx, metadata, pluginDirectory)
 }
 
 func (n *PythonHost) UnloadPlugin(ctx context.Context, metadata plugin.Metadata) {
-	n.websocketHost.UnloadPlugin(ctx, metadata)
+	n.ipcHost.UnloadPlugin(ctx, metadata)
 }
 
 func collectPythonPaths() []string {
@@ -268,7 +278,7 @@ func collectPythonPaths() []string {
 }
 
 func getPythonExecutableVersion(ctx context.Context, pythonPath string) (*semver.Version, error) {
-	versionOriginal, versionErr := shell.RunOutput(pythonPath, "--version")
+	versionOriginal, versionErr := shell.BuildCommandContext(ctx, pythonPath, nil, "--version").CombinedOutput()
 	if versionErr != nil {
 		return nil, versionErr
 	}
@@ -283,7 +293,7 @@ func getPythonExecutableVersion(ctx context.Context, pythonPath string) (*semver
 		return nil, err
 	}
 
-	util.GetLogger().Debug(ctx, fmt.Sprintf("resolved python version: %s, path=%s", installedVersion.String(), pythonPath))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("resolved python version: %s, pathKind=%s", installedVersion.String(), diagnostic.PathKind(pythonPath)))
 	return installedVersion, nil
 }
 
@@ -340,7 +350,7 @@ func collectPythonPathsForWindows() []string {
 		}
 	}
 
-	if homeDir, err := homedir.Dir(); err == nil {
+	if homeDir, err := os.UserHomeDir(); err == nil {
 		candidates = append(candidates, util.CollectExecutables(filepath.Join(homeDir, "scoop", "apps", "python"), binaries, nil)...)
 	}
 
@@ -350,7 +360,7 @@ func collectPythonPathsForWindows() []string {
 }
 
 func collectPythonPathsFromPyenvUnix() []string {
-	pyenvPaths, _ := homedir.Expand("~/.pyenv/versions")
+	pyenvPaths, _ := util.ExpandHomeDir("~/.pyenv/versions")
 	if !util.IsDirExists(pyenvPaths) {
 		return nil
 	}
@@ -369,7 +379,7 @@ func collectPythonPathsFromPyenvUnix() []string {
 }
 
 func collectPythonPathsFromPyenvWin() []string {
-	pyenvWinPaths, _ := homedir.Expand("~/.pyenv/pyenv-win/versions")
+	pyenvWinPaths, _ := util.ExpandHomeDir("~/.pyenv/pyenv-win/versions")
 	if !util.IsDirExists(pyenvWinPaths) {
 		return nil
 	}
@@ -386,4 +396,8 @@ func collectPythonPathsFromPyenvWin() []string {
 	}
 
 	return paths
+}
+
+func (n *PythonHost) ProcessMembers() ([]processmemory.DescendantProcess, error) {
+	return n.ipcHost.ProcessMembers()
 }

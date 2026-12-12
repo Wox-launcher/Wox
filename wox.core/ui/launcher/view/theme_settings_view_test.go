@@ -262,8 +262,8 @@ func TestThemeActionsShareControlHeight(t *testing.T) {
 		t.Fatal("theme title row should keep the name beside the actions")
 	}
 	name := titleRow.Children[0].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 200, Height: 40}).(woxwidget.Clip).Child.(woxwidget.Flex)
-	if name.Children[0].(woxwidget.Text).Value != "Auto Theme" {
-		t.Fatalf("theme title = %q, want Auto Theme", name.Children[0].(woxwidget.Text).Value)
+	if title := name.Children[0].(woxwidget.Flexible).Child.(woxwidget.TextBlock).Value; title != "Auto Theme" {
+		t.Fatalf("theme title = %q, want Auto Theme", title)
 	}
 	if _, ok := titleRow.Children[1].(woxwidget.Flex); !ok {
 		t.Fatal("theme actions should shrink-wrap beside the title")
@@ -288,7 +288,11 @@ func TestThemeDetailKeepsVersionBesideTitle(t *testing.T) {
 	titleRow := header.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 200, Height: 40}).(woxwidget.Clip).Child.(woxwidget.Flex)
 	author := header.Children[1].(woxwidget.Flex).Children[0]
 
-	if titleRow.Gap != 10 || titleRow.CrossAxisAlignment != woxwidget.CrossAxisCenter || titleRow.Children[0].(woxwidget.Text).Value != "Aquarium" || titleRow.Children[1].(woxwidget.Text).Value != "1.1.0" {
+	title := titleRow.Children[0].(woxwidget.Flexible).Child.(woxwidget.TextBlock)
+	if title.Value != detail.Name || title.MaxLines != 1 || !title.HardEllipsis || !title.ShrinkWrap {
+		t.Fatal("the title must truncate within the space left by the version and keep short names at their natural width")
+	}
+	if titleRow.Gap != 10 || titleRow.CrossAxisAlignment != woxwidget.CrossAxisCenter || titleRow.Children[1].(woxwidget.Text).Value != detail.Version {
 		t.Fatal("theme version should follow the title with the same alignment as plugin details")
 	}
 	if _, ok := author.(woxwidget.Expanded); !ok {

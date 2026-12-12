@@ -92,14 +92,12 @@ func (r *queryRun) start() {
 	managerQueryStart := util.GetSystemTimestamp()
 	if tracker := timetracking.New("manager_query_call"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
-		tracker.SetRawString("query", r.query.String())
 		tracker.SetRawString("ownerPlugin", queryPipelinePluginLabel(r.ctx, r.ownerPlugin))
 		tracker.Log(r.ctx)
 	}
 	execution := plugin.GetPluginManager().Query(r.ctx, r.query)
 	if tracker := timetracking.New("manager_query_return"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
-		tracker.SetRawString("query", r.query.String())
 		tracker.SetRawString("ownerPlugin", queryPipelinePluginLabel(r.ctx, r.ownerPlugin))
 		tracker.SetInt64("costMs", util.GetSystemTimestamp()-managerQueryStart)
 		tracker.Log(r.ctx)
@@ -110,10 +108,9 @@ func (r *queryRun) start() {
 	if firstFlushRemainingMs < 0 {
 		firstFlushRemainingMs = 0
 	}
-	logger.Info(r.ctx, fmt.Sprintf("query %s: %s, first flush deadline: %d ms, remaining: %d ms", r.query.Type, r.query.String(), r.firstFlushDeadlineMs, firstFlushRemainingMs))
+	logger.Info(r.ctx, fmt.Sprintf("query type=%s id=%s, first flush deadline: %d ms, remaining: %d ms", r.query.Type, r.queryId, r.firstFlushDeadlineMs, firstFlushRemainingMs))
 	if tracker := timetracking.New("query_run_start"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
-		tracker.SetRawString("query", r.query.String())
 		tracker.SetBool("usesClientStartTimestamp", r.request.SentTimestamp > 0)
 		tracker.SetInt64("clientToBackendStartMs", backendStartTimestamp-r.startTimestamp)
 		tracker.SetInt64("firstFlushDeadlineMs", r.firstFlushDeadlineMs)
@@ -133,7 +130,7 @@ func (r *queryRun) start() {
 		tracker.SetInt64("costMs", util.GetSystemTimestamp()-debouncerStart)
 		tracker.Log(r.ctx)
 	}
-	logger.Info(r.ctx, fmt.Sprintf("query %s: %s, result flushed (new start)", r.query.Type, r.query.String()))
+	logger.Info(r.ctx, fmt.Sprintf("query type=%s id=%s, result flushed (new start)", r.query.Type, r.queryId))
 	r.waitForResults(execution)
 }
 
@@ -149,6 +146,8 @@ func (r *queryRun) waitForResults(execution plugin.QueryExecution) {
 
 	for {
 		select {
+		case <-r.ctx.Done():
+			return
 		case response := <-execution.Results:
 			r.addResponse(response)
 		case <-fallbackDeadline:
@@ -181,11 +180,6 @@ func (r *queryRun) waitForResults(execution plugin.QueryExecution) {
 			// Run the same fallback check at final completion so queries without any
 			// fallback-blocking plugins still get a fallback result when appropriate.
 			r.finish(execution.Results)
-			return
-		case <-time.After(time.Minute):
-			logger.Info(r.ctx, fmt.Sprintf("query timeout, query: %s, request id: %s", r.query.String(), r.request.RequestID))
-			r.resultDebouncer.Done(r.ctx)
-			r.view.ApplyQueryError(r.ctx, r.queryId, fmt.Errorf("query timeout, query: %s, request id: %s", r.query.String(), r.request.RequestID))
 			return
 		}
 	}
@@ -341,6 +335,9 @@ func (r *queryRun) showFallbackResults() {
 }
 
 func (r *queryRun) flush(results []plugin.QueryResultUI, reason string) {
+	if r.ctx.Err() != nil {
+		return
+	}
 	flushStartedAt := time.Now()
 	flushStart := flushStartedAt.UnixMilli()
 	isFinal := reason == "done"
@@ -348,7 +345,7 @@ func (r *queryRun) flush(results []plugin.QueryResultUI, reason string) {
 		return
 	}
 
-	logger.Info(r.ctx, fmt.Sprintf("query %s: %s, result flushed (reason: %s, isFinal: %v), current: %d, total results: %d", r.query.Type, r.query.String(), reason, isFinal, len(results), r.totalResultCount))
+	logger.Info(r.ctx, fmt.Sprintf("query type=%s id=%s, result flushed (reason: %s, isFinal: %v), current: %d, total results: %d", r.query.Type, r.queryId, reason, isFinal, len(results), r.totalResultCount))
 	if tracker := timetracking.New("flush_start"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
 		tracker.SetRawString("reason", reason)

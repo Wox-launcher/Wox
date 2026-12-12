@@ -1,15 +1,11 @@
 import asyncio
 import json
-import secrets
 import uuid
-import traceback
-from http import HTTPStatus
 from typing import Any
 from wox_plugin import Context
-import websockets
-from websockets.asyncio.server import ServerConnection
+from .ipc import HostConnection
 
-from . import logger, plugin_manager
+from . import logger
 from .constants import PLUGIN_JSONRPC_TYPE_REQUEST, PLUGIN_JSONRPC_TYPE_RESPONSE
 from .plugin_manager import close_current_connection, set_current_connection, waiting_for_response
 from .jsonrpc import handle_request_from_wox
@@ -47,8 +43,8 @@ def _clean_for_serialization(obj: Any) -> Any:
     return None
 
 
-async def handle_message(ws: ServerConnection, message: str) -> None:
-    """Handle incoming WebSocket message"""
+async def handle_message(ws: HostConnection, message: str) -> None:
+    """Handle an incoming RPC message."""
 
     trace_id = str(uuid.uuid4())
     try:
@@ -88,7 +84,6 @@ async def handle_message(ws: ServerConnection, message: str) -> None:
                 }
                 await ws.send(json.dumps(response))
             except Exception as e:
-                error_stack = traceback.format_exc()
                 error_response = {
                     "TraceId": trace_id,
                     "Id": msg_data["Id"],
@@ -96,59 +91,28 @@ async def handle_message(ws: ServerConnection, message: str) -> None:
                     "Type": PLUGIN_JSONRPC_TYPE_RESPONSE,
                     "Error": str(e),
                 }
-                await logger.error(trace_id, f"handle request failed: {str(e)}\nStack trace:\n{error_stack}")
+                await logger.error(trace_id, f"handle request failed: {type(e).__name__}")
                 await ws.send(json.dumps(error_response))
         else:
-            await logger.error(trace_id, f"unknown message type: {message}")
+            await logger.error(trace_id, "unknown host message type")
     except Exception as e:
-        error_stack = traceback.format_exc()
         await logger.error(
             trace_id,
-            f"receive and handle msg error: {message}, err: {str(e)}\nStack trace:\n{error_stack}",
+            f"host message handling failed: {type(e).__name__}",
         )
 
 
-async def handler(websocket: ServerConnection) -> None:
-    """WebSocket connection handler"""
-    # Concurrent handshakes can both pass process_request before a handler runs.
-    if plugin_manager.current_connection is not None:
-        await websocket.close(code=1008, reason="host already connected")
-        return
-    set_current_connection(websocket)
-
+async def connect_host(address: str, host_secret: str) -> None:
+    """Connect once to the private listener owned by the parent process."""
+    connection = await HostConnection.open(address)
     try:
+        await connection.send(host_secret)
+        set_current_connection(connection)
         while True:
-            try:
-                message = await websocket.recv()
-                asyncio.create_task(handle_message(websocket, str(message)))
-            except websockets.exceptions.ConnectionClosed:
-                break
-            except Exception as e:
-                error_stack = traceback.format_exc()
-                await logger.error(str(uuid.uuid4()), f"connection error: {str(e)}\nStack trace:\n{error_stack}")
+            message = await connection.recv()
+            asyncio.create_task(handle_message(connection, message))
+    except (asyncio.IncompleteReadError, ConnectionError):
+        pass
     finally:
-        if close_current_connection(websocket):
-            await logger.info(str(uuid.uuid4()), "connection closed")
-
-
-async def start_websocket(websocket_port: int, host_secret: str) -> None:
-    """Start WebSocket server"""
-
-    def authenticate(connection: ServerConnection, request: Any) -> Any:
-        supplied = request.headers.get_all("X-Wox-Host-Secret")
-        if (
-            request.headers.get_all("Origin")
-            or len(supplied) != 1
-            or not secrets.compare_digest(supplied[0].encode("utf-8"), host_secret.encode("utf-8"))
-            or plugin_manager.current_connection is not None
-        ):
-            return connection.respond(HTTPStatus.FORBIDDEN, "Forbidden\n")
-        return None
-
-    def identify_host(_connection: ServerConnection, _request: Any, response: Any) -> Any:
-        response.headers["X-Wox-Host-Protocol"] = "1"
-        return response
-
-    await logger.info(str(uuid.uuid4()), "start websocket server")
-    async with websockets.serve(handler, "127.0.0.1", websocket_port, process_request=authenticate, process_response=identify_host):
-        await asyncio.Future()  # run forever
+        close_current_connection(connection)
+        connection.close()

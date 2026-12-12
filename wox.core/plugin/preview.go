@@ -61,9 +61,16 @@ type WoxPreviewTag struct {
 type WoxPreview struct {
 	PreviewType WoxPreviewType
 	PreviewData string
+	// Load lets a built-in result resolve its preview when the launcher shows it.
+	// The callback receives a copy with its fallback content and query-scoped context.
+	Load func(context.Context, *WoxPreview) `json:"-"`
+	// FallbackText is displayed while a remote preview is loading or unavailable.
+	FallbackText string `json:",omitempty"`
 	// WoxViewID identifies one interactive document across in-place updates.
 	WoxViewID      string                                     `json:",omitempty"`
 	OnWoxViewEvent func(context.Context, WoxViewPreviewEvent) `json:"-"`
+	// HostCallbacks belongs to the runtime instance that produced this plugin preview.
+	HostCallbacks PluginPreviewHost `json:"-"`
 	// DefaultHidden keeps content available for manual opening. Manual visibility overrides last until the next query.
 	DefaultHidden bool
 	// PreviewOverlayData is the optional full-size image payload used when the UI opens an image
@@ -117,6 +124,12 @@ type WoxViewPreviewEvent struct {
 // WoxViewPreviewEventProxy routes a result-scoped event to an external host.
 type WoxViewPreviewEventProxy interface {
 	DispatchWoxViewPreviewEvent(context.Context, string, string, WoxViewPreviewEvent) error
+}
+
+// PluginPreviewHost receives the document's queued events and final release.
+type PluginPreviewHost interface {
+	WoxViewPreviewEventProxy
+	ReleasePluginPreview(context.Context, string, string) error
 }
 
 func (p *WoxPreview) IsEmpty() bool {

@@ -176,6 +176,39 @@ func TestRemotePreviewKeepsDefaultHidden(t *testing.T) {
 	assert.True(t, result.Preview.DefaultHidden)
 }
 
+// The launcher gets fallback text immediately. Only resolving its own row runs the loader.
+func TestDeferredPreviewLoadsWithinResultScope(t *testing.T) {
+	ctx := context.Background()
+	query := Query{Id: "query", SessionId: "session"}
+	var calls int
+	result := QueryResult{Id: "link", Preview: WoxPreview{
+		PreviewType: WoxPreviewTypeText, PreviewData: "original URL",
+		Load: func(ctx context.Context, preview *WoxPreview) {
+			calls++
+			assert.Equal(t, query.Id, util.GetContextQueryId(ctx))
+			assert.Equal(t, query.SessionId, util.GetContextSessionId(ctx))
+			preview.PreviewType, preview.PreviewData = WoxPreviewTypeMarkdown, "page title"
+		},
+	}}
+	manager, instance := newTestManagerWithCachedResult(query, result)
+	manager.resultStore.storeResult(ctx, instance, query, QueryLayout{}, result, "", aliasMatchNone)
+	cache, _ := manager.resultStore.findInSession(query.SessionId, query.Id, result.Id)
+	remote := manager.buildResultUI(cache, query.Id).Preview
+	assert.Equal(t, WoxPreviewTypeRemote, remote.PreviewType)
+	assert.Equal(t, result.Preview.PreviewData, remote.FallbackText)
+	assert.False(t, remote.DefaultHidden)
+	assert.Nil(t, remote.Load)
+	_, err := manager.GetResultPreview(ctx, "other", query.Id, result.Id)
+	require.Error(t, err)
+	require.Zero(t, calls)
+	loaded, err := manager.GetResultPreview(ctx, query.SessionId, query.Id, result.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, WoxPreviewTypeMarkdown, loaded.PreviewType)
+	assert.Equal(t, "page title", loaded.PreviewData)
+	assert.Nil(t, loaded.Load)
+}
+
 func TestLargeBuiltInInteractivePreviewsBypassRemoteWrapping(t *testing.T) {
 	previewData := strings.Repeat("x", previewDataMaxSize+1)
 	for _, previewType := range []string{WoxPreviewTypeChat, WoxPreviewTypeTerminal, WoxPreviewTypeShell} {
@@ -312,7 +345,7 @@ func TestMRUResultUpdatesPreserveSystemActions(t *testing.T) {
 	ctx := context.Background()
 	removed := 0
 	manager, pluginInstance := newTestManagerWithCachedResult(Query{
-		Id: "query-mru", SessionId: "session", Type: QueryTypeInput, Env: QueryEnv{IsMRU: true},
+		Id: "query-homepage", SessionId: "session", Type: QueryTypeInput, Env: QueryEnv{IsHomepage: true},
 	}, QueryResult{
 		Id: "result-mru", Title: "Original",
 		Actions: []QueryResultAction{
@@ -492,7 +525,7 @@ func TestConvertResultIconDefersRemoteURLWithoutRequest(t *testing.T) {
 	manager := &Manager{resultStore: newQueryResultStore()}
 	query := Query{Id: "query-remote-icon", SessionId: "session-remote-icon"}
 
-	converted := manager.convertResultIcon(context.Background(), nil, query, QueryLayout{}, "result-remote-icon", "Remote", common.NewWoxImageUrl(server.URL+"/icon.png"))
+	converted := manager.convertResultIcon(context.Background(), nil, query, QueryLayout{}, "result-remote-icon", common.NewWoxImageUrl(server.URL+"/icon.png"))
 
 	if requestCount != 0 {
 		t.Fatalf("result polish made %d synchronous remote icon requests", requestCount)
@@ -630,7 +663,7 @@ func TestRemoteResultIconUsesPluginIconAsFallback(t *testing.T) {
 	instance.PluginDirectory = t.TempDir()
 	instance.Metadata.Icon = "relative:images/radio.png"
 
-	icon := manager.convertResultIcon(ctx, instance, query, QueryLayout{}, result.Id, result.Title, result.Icon)
+	icon := manager.convertResultIcon(ctx, instance, query, QueryLayout{}, result.Id, result.Icon)
 	payload, err := common.ParseWoxLazyLoadImagePayload(icon)
 	require.NoError(t, err)
 	require.Equal(t, common.WoxImageTypeAbsolutePath, payload.Placeholder.ImageType)
@@ -885,37 +918,53 @@ func TestBuildQueryResultsSnapshotPrefersShorterTitleAndSubtitleOnEqualScore(t *
 	}
 }
 
-func TestRestoreMRUItemSkipsSlowPluginAndKeepsFastOne(t *testing.T) {
+func TestRestoreHomepageItemUsesSnapshotOnTimeout(t *testing.T) {
 	manager := &Manager{}
 	pluginInstance := &Instance{Metadata: Metadata{Id: "stock", Name: "Stock"}}
 	var block atomic.Bool
 	block.Store(true)
 	pluginInstance.MRURestoreCallbacks = []func(context.Context, MRUData) (*QueryResult, error){
-		func(context.Context, MRUData) (*QueryResult, error) {
+		func(ctx context.Context, _ MRUData) (*QueryResult, error) {
 			if block.Load() {
-				time.Sleep(2 * time.Second)
+				<-ctx.Done()
 				return &QueryResult{Title: "late"}, nil
 			}
 			return &QueryResult{Title: "next"}, nil
 		},
 	}
-	item := setting.MRUItem{PluginID: "stock", Title: "Advanced Micro Devices, Inc."}
+	item := setting.HomepageItem{
+		PluginID:    "stock",
+		Title:       "Apple Inc.",
+		SubTitle:    "AAPL",
+		Icon:        common.NewWoxImageEmoji("🍎"),
+		TailsJSON:   encodeSnapshotTails(t.Context(), NewQueryResultTailTexts("347.00")),
+		ContextData: common.ContextData{"code": "AAPL"},
+	}
 
 	start := time.Now()
-	restored := manager.restoreMRUItem(context.Background(), pluginInstance, item, QueryEnv{})
+	restored := manager.restoreHomepageItem(t.Context(), pluginInstance, item, QueryEnv{})
 	elapsed := time.Since(start)
-	if restored != nil {
-		t.Fatalf("slow MRU restore was kept: %+v", restored)
-	}
+	require.NotNil(t, restored)
+	require.True(t, restored.restoreTimedOut)
+	require.NotNil(t, restored.restoreItem)
+	expiredTag := snapshotExpiredTitleTag(t.Context(), *restored.restoreItem, snapshotExpiredReasonTimeout)
+	require.Equal(t, "Expired", expiredTag.Text)
+	require.Contains(t, expiredTag.Tooltip, "didn’t respond in time")
+	require.Equal(t, item.Title, restored.Title)
+	require.Equal(t, item.SubTitle, restored.SubTitle)
+	require.Equal(t, item.Icon, restored.Icon)
+	require.Equal(t, NewQueryResultTailTexts("347.00"), restored.Tails)
+	require.True(t, isDeferredSnapshotPlaceholder(*restored))
+	require.Equal(t, &item, restored.restoreItem)
 	if elapsed < 200*time.Millisecond || elapsed > 800*time.Millisecond {
-		t.Fatalf("slow MRU restore returned in %s, want about %s", elapsed, mruRestoreTimeout)
+		t.Fatalf("slow restore returned in %s, want about %s", elapsed, resultRestoreTimeout)
 	}
 
 	block.Store(false)
-	next := manager.restoreMRUItem(context.Background(), pluginInstance, item, QueryEnv{})
-	if next == nil || next.Title != "next" {
-		t.Fatalf("next MRU item = %+v", next)
-	}
+	next := manager.restoreHomepageItem(t.Context(), pluginInstance, item, QueryEnv{})
+	require.NotNil(t, next)
+	require.False(t, next.restoreTimedOut)
+	require.Equal(t, "next", next.Title)
 }
 
 func TestResultIdentityHashIgnoresTranslatedTitleWhenIdentityKeyIsSet(t *testing.T) {
@@ -936,4 +985,23 @@ func TestNewResultHashFromPartsPrefersIdentityKey(t *testing.T) {
 
 	byTitle := setting.NewResultHashFromParts("plugin-id", "title", "subtitle", "")
 	assert.Equal(t, setting.NewResultHash("plugin-id", "title", "subtitle"), byTitle)
+}
+
+// Query IDs correlate plugin dispatches without retaining input text or the current selection.
+func TestPluginDispatchLogsExcludeQueryContent(t *testing.T) {
+	previous := logger
+	logger = util.CreateLogger(t.TempDir())
+	t.Cleanup(func() { _ = logger.CloseFile(); logger = previous })
+	instance := &Instance{Plugin: &fakeLifecyclePlugin{}, Metadata: Metadata{Name: "test-plugin"}}
+	const marker = "synthetic-private-query"
+	query := Query{Id: "query-trace-test", RawQuery: marker, Search: marker, Selection: selection.Selection{Type: selection.SelectionTypeText, Text: marker}}
+	manager := &Manager{}
+	_, _, recovered := manager.executePluginQuery(context.Background(), instance, query, QueryLayout{}, QueryContext{})
+	require.False(t, recovered)
+	data, err := os.ReadFile(logger.CurrentLogPath())
+	require.NoError(t, err)
+	require.Contains(t, string(data), query.Id)
+	require.NotContains(t, string(data), marker)
+	require.NotContains(t, string(data), "test-plugin")
+	require.Contains(t, string(data), "third-party")
 }

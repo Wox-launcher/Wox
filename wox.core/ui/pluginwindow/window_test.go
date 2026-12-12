@@ -129,3 +129,36 @@ func TestHideChromeDoesNotChangeClosePermission(t *testing.T) {
 		t.Fatal("default chrome was not restored")
 	}
 }
+
+// A two-pane window can raise its width floor and later release either dimension.
+func TestWindowMinimumSize(t *testing.T) {
+	width, zero := 716.0, 0.0
+	size, err := minimumSize(&width, &zero)
+	if err != nil || size.Width != 716 || size.Height != 0 {
+		t.Fatalf("unexpected minimum: %+v, %v", size, err)
+	}
+	if size, err = minimumSize(nil, nil); err != nil || size != (ui.Size{}) {
+		t.Fatalf("windows without resize limits changed: %+v, %v", size, err)
+	}
+	for _, invalid := range []float64{-1, 16385, math.NaN(), math.Inf(1)} {
+		if _, err := minimumSize(&width, &invalid); err == nil {
+			t.Errorf("accepted minimum height %v", invalid)
+		}
+	}
+}
+
+func TestFocusableOverlayPresentationPreservesTopmostAndRole(t *testing.T) {
+	yes := true
+	options := plugin.WindowOptions{
+		Presentation: plugin.WindowPresentationOverlay,
+		Focusable:    &yes,
+		Topmost:      &yes,
+	}
+	role, err := normalizePresentation(&options)
+	if err != nil {
+		t.Fatalf("normalizePresentation failed: %v", err)
+	}
+	if role != ui.WindowRoleUtility || !boolValue(options.Focusable, false) || !boolValue(options.Topmost, false) {
+		t.Fatalf("unexpected focusable overlay options: role=%v options=%+v", role, options)
+	}
+}

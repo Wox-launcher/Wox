@@ -11,7 +11,7 @@ import (
 func (l *pluginLifecycle) ParseMetadata(ctx context.Context, pluginDirectory string) (Metadata, error) {
 	configPath := path.Join(pluginDirectory, "plugin.json")
 	if _, statErr := os.Stat(configPath); statErr != nil {
-		return Metadata{}, fmt.Errorf("missing plugin.json file in %s", configPath)
+		return Metadata{}, fmt.Errorf("cannot access plugin.json: %w", statErr)
 	}
 
 	metadataJson, err := os.ReadFile(configPath)
@@ -33,6 +33,15 @@ func (l *pluginLifecycle) ParseMetadata(ctx context.Context, pluginDirectory str
 	}
 	if !IsAllSupportedOS(metadata.SupportedOS) {
 		return Metadata{}, fmt.Errorf("unsupported os in plugin.json file (%s), os=%s", pluginDirectory, metadata.SupportedOS)
+	}
+	if err := metadata.ValidateLifecycle(); err != nil {
+		return Metadata{}, err
+	}
+	if err := metadata.ValidatePermissions(); err != nil {
+		return Metadata{}, fmt.Errorf("invalid permissions in plugin.json file (%s): %w", pluginDirectory, err)
+	}
+	if err := metadata.ValidateWidgets(); err != nil {
+		return Metadata{}, err
 	}
 	if err := metadata.ValidateGlances(); err != nil {
 		// Global Glance selections are persisted as PluginId + GlanceId, so the
@@ -88,7 +97,7 @@ func (l *pluginLifecycle) validateAndSetScriptMetadataDefaults(metadata Metadata
 
 	// Set supported OS to all platforms by default
 	if len(metadata.SupportedOS) == 0 {
-		metadata.SupportedOS = []string{"Windows", "Linux", "Macos"}
+		metadata.SupportedOS = []string{string(PLUGIN_OS_WINDOWS), string(PLUGIN_OS_LINUX), string(PLUGIN_OS_DARWIN)}
 	}
 
 	return metadata, nil

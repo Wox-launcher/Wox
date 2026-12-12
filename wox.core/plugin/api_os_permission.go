@@ -6,6 +6,7 @@ import (
 	"strings"
 	"wox/common"
 	"wox/i18n"
+	"wox/util"
 	"wox/util/permission"
 )
 
@@ -20,10 +21,19 @@ type OSPermissionResult struct {
 }
 
 func (a *APIImpl) GetOSPermissionStatus(_ context.Context, option OSPermissionOption) OSPermissionResult {
+	if !a.pluginInstance.HasCapability(PluginCapabilityOSPermission) {
+		return OSPermissionResult{Status: permission.OSPermissionDenied}
+	}
 	return OSPermissionResult{Status: permission.GetOSPermissionStatus(option.Permission)}
 }
 
 func (a *APIImpl) RequestOSPermission(ctx context.Context, option OSPermissionOption) OSPermissionResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return OSPermissionResult{Status: permission.OSPermissionDenied}
+	}
+	if !a.pluginInstance.HasCapability(PluginCapabilityOSPermission) {
+		return OSPermissionResult{Status: permission.OSPermissionDenied}
+	}
 	var prompt *permission.OSPermissionPrompt
 	if reason := strings.TrimSpace(string(option.Reason)); reason != "" && option.Permission.IsValid() {
 		translations := i18n.GetI18nManager()

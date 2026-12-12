@@ -47,7 +47,7 @@ func (c *CalculatorPlugin) GetMetadata() plugin.Metadata {
 		Id:            common.CalculatorPluginID,
 		Name:          "i18n:plugin_calculator_plugin_name",
 		Author:        "Wox Launcher",
-		Website:       "https://github.com/Wox-launcher/Wox",
+		Website:       plugin.SystemPluginGuideBaseURL + "/guide/plugins/system/calculator.html",
 		Version:       "1.0.0",
 		MinWoxVersion: "2.0.0",
 		Runtime:       "Go",
@@ -63,14 +63,6 @@ func (c *CalculatorPlugin) GetMetadata() plugin.Metadata {
 			"Macos",
 			"Windows",
 			"Linux",
-		},
-		Features: []plugin.MetadataFeature{
-			{
-				Name: plugin.MetadataFeatureMRU,
-				Params: map[string]any{
-					"HashBy": "rawQuery",
-				},
-			},
 		},
 		SettingDefinitions: []definition.PluginSettingDefinitionItem{
 			{
@@ -140,7 +132,6 @@ func (c *CalculatorPlugin) Init(ctx context.Context, initParams plugin.InitParam
 
 	c.debounceInterval = 800 * time.Millisecond // 800ms debounce interval
 	c.histories = c.loadHistories(ctx)
-	c.api.OnMRURestore(ctx, c.handleMRURestore)
 }
 
 func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -170,11 +161,11 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 			Icon:        calculatorIcon,
 			Score:       calculatorExpressionScore,
 			IdentityKey: calculatorExpressionIdentityKey(query.Search),
+			Restore:     calculatorRestore(query.Search),
 			Actions: []plugin.QueryResultAction{
 				{
-					Name:        "i18n:plugin_calculator_copy_result",
-					Icon:        icons.Get(icons.ActionCopy),
-					ContextData: calculatorMRUContext(query.Search),
+					Name: "i18n:plugin_calculator_copy_result",
+					Icon: icons.Get(icons.ActionCopy),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						c.histories = append(c.histories, CalculatorHistory{
 							Expression: query.Search,
@@ -186,10 +177,9 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 					},
 				},
 				{
-					Name:        "i18n:plugin_calculator_copy_result_with_thousands_separator",
-					IsDefault:   true,
-					Icon:        icons.Get(icons.ActionCopy),
-					ContextData: calculatorMRUContext(query.Search),
+					Name:      "i18n:plugin_calculator_copy_result_with_thousands_separator",
+					IsDefault: true,
+					Icon:      icons.Get(icons.ActionCopy),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						c.histories = append(c.histories, CalculatorHistory{
 							Expression: query.Search,
@@ -220,20 +210,19 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 				Icon:        calculatorIcon,
 				Score:       calculatorExpressionScore,
 				IdentityKey: calculatorExpressionIdentityKey(query.Search),
+				Restore:     calculatorRestore(query.Search),
 				Actions: []plugin.QueryResultAction{
 					{
-						Name:        "i18n:plugin_calculator_copy_result",
-						Icon:        icons.Get(icons.ActionCopy),
-						ContextData: calculatorMRUContext(query.Search),
+						Name: "i18n:plugin_calculator_copy_result",
+						Icon: icons.Get(icons.ActionCopy),
 						Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 							clipboard.WriteText(result)
 						},
 					},
 					{
-						Name:        "i18n:plugin_calculator_copy_result_with_thousands_separator",
-						IsDefault:   true,
-						Icon:        icons.Get(icons.ActionCopy),
-						ContextData: calculatorMRUContext(query.Search),
+						Name:      "i18n:plugin_calculator_copy_result_with_thousands_separator",
+						IsDefault: true,
+						Icon:      icons.Get(icons.ActionCopy),
 						Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 							clipboard.WriteText(formattedResult)
 						},
@@ -265,20 +254,19 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 					SubTitle:    formattedHistoryResult,
 					IdentityKey: calculatorExpressionIdentityKey(h.Expression),
 					Icon:        calculatorIcon,
+					Restore:     calculatorRestore(h.Expression),
 					Actions: []plugin.QueryResultAction{
 						{
-							Name:        "i18n:plugin_calculator_copy_result",
-							Icon:        icons.Get(icons.ActionCopy),
-							ContextData: calculatorMRUContext(h.Expression),
+							Name: "i18n:plugin_calculator_copy_result",
+							Icon: icons.Get(icons.ActionCopy),
 							Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 								clipboard.WriteText(h.Result)
 							},
 						},
 						{
-							Name:        "i18n:plugin_calculator_copy_result_with_thousands_separator",
-							IsDefault:   true,
-							Icon:        icons.Get(icons.ActionCopy),
-							ContextData: calculatorMRUContext(h.Expression),
+							Name:      "i18n:plugin_calculator_copy_result_with_thousands_separator",
+							IsDefault: true,
+							Icon:      icons.Get(icons.ActionCopy),
 							Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 								clipboard.WriteText(formattedHistoryResult)
 							},
@@ -287,7 +275,6 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 							Name:                   "i18n:plugin_calculator_recalculate",
 							Icon:                   icons.Get(icons.ActionRun),
 							PreventHideAfterAction: true,
-							ContextData:            calculatorMRUContext(h.Expression),
 							Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 								c.api.ChangeQuery(ctx, common.PlainQuery{
 									QueryType: plugin.QueryTypeInput,
@@ -316,15 +303,20 @@ func calculatorExpressionIdentityKey(expression string) string {
 	return "calculator:" + strings.TrimSpace(expression)
 }
 
-func calculatorMRUContext(expression string) common.ContextData {
-	return common.ContextData{"query": strings.TrimSpace(expression)}
+func calculatorRestore(expression string) *plugin.QueryResultRestore {
+	return &plugin.QueryResultRestore{
+		Data: common.ContextData{"query": strings.TrimSpace(expression)},
+	}
 }
 
-// handleMRURestore recalculates the stored expression so the homepage result stays current.
-func (c *CalculatorPlugin) handleMRURestore(ctx context.Context, mruData plugin.MRUData) (*plugin.QueryResult, error) {
-	query := strings.TrimSpace(mruData.ContextData["query"])
+// RestoreQueryResult recalculates the stored expression so the restored result stays current.
+func (c *CalculatorPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+	query := strings.TrimSpace(request.Data["query"])
 	if query == "" {
-		return nil, fmt.Errorf("empty calculator query in context data")
+		query = strings.TrimPrefix(strings.TrimSpace(request.IdentityKey), "calculator:")
+	}
+	if query == "" {
+		return nil, fmt.Errorf("empty calculator query in restore data")
 	}
 
 	thousandsSep, decimalSep := c.getSeparators(ctx)
@@ -339,20 +331,19 @@ func (c *CalculatorPlugin) handleMRURestore(ctx context.Context, mruData plugin.
 		SubTitle:    query,
 		Icon:        calculatorIcon,
 		IdentityKey: calculatorExpressionIdentityKey(query),
+		Restore:     calculatorRestore(query),
 		Actions: []plugin.QueryResultAction{
 			{
-				Name:        "i18n:plugin_calculator_copy_result",
-				Icon:        icons.Get(icons.ActionCopy),
-				ContextData: calculatorMRUContext(query),
+				Name: "i18n:plugin_calculator_copy_result",
+				Icon: icons.Get(icons.ActionCopy),
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					clipboard.WriteText(result)
 				},
 			},
 			{
-				Name:        "i18n:plugin_calculator_copy_result_with_thousands_separator",
-				IsDefault:   true,
-				Icon:        icons.Get(icons.ActionCopy),
-				ContextData: calculatorMRUContext(query),
+				Name:      "i18n:plugin_calculator_copy_result_with_thousands_separator",
+				IsDefault: true,
+				Icon:      icons.Get(icons.ActionCopy),
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					clipboard.WriteText(formattedResult)
 				},

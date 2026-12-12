@@ -21,8 +21,8 @@ The `plugin.json` file must be a valid JSON object located in the root of your p
 | `Website`         | `string`   | URL to the plugin's website or repository.                                                         | `"http://www.github.com/Wox-launcher/Wox"` |
 | `Version`         | `string`   | Semantic version string.                                                                           | `"1.0.0"`                                  |
 | `MinWoxVersion`   | `string`   | Minimum Wox version required (SemVer). Single-file SDK plugins must use `"2.4.2"`.                  | `"2.0.0"` / `"2.4.2"`                      |
-| `Runtime`         | `string`   | Runtime environment. Enum: `PYTHON`, `NODEJS`. Wox requires Python 3.10+ or Node.js 20+.           | `"PYTHON"`                                 |
-| `Entry`           | `string`   | Main entry file path relative to plugin root.                                                      | `"main.py"` or `"dist/index.js"`           |
+| `Runtime`         | `string`   | Runtime environment. Enum: `WASM` (default recommended), `NODEJS`, `PYTHON`. Wox requires Python 3.10+ or Node.js 20+ for non-WASM runtimes. | `"WASM"`                                 |
+| `Entry`           | `string`   | Main entry file path relative to plugin root.                                                      | `"plugin.wasm"`, `"main.py"`, or `"dist/index.js"` |
 | `Icon`            | `Icon`     | Plugin logo. See [Icon Formats](#icon-formats) below.                                              | `"emoji:🧮"`                               |
 | `TriggerKeywords` | `string[]` | Array of keywords to trigger the plugin. Use `"*"` for global triggers (careful!). Can't be empty. | `["calc", "math"]`                         |
 | `SupportedOS`     | `string[]` | Array of supported operating systems. Enum: `Windows`, `Linux`, `Darwin`. Can't be empty.          | `["Windows", "Darwin"]`                    |
@@ -32,10 +32,14 @@ The `plugin.json` file must be a valid JSON object located in the root of your p
 | Field                | Type                   | Description                                                                                    |
 | -------------------- | ---------------------- | ---------------------------------------------------------------------------------------------- |
 | `I18n`               | `map[lang][key]string` | Inline translations (Recommended). e.g., `{"en_US": {"key": "val"}}`                           |
+| `Widgets`            | `WidgetDeclaration[]`  | Homepage cards provided by the plugin. See [Homepage widgets](homepage_widgets.md) for declarations and snapshot handlers. |
 | `Commands`           | `Command[]`            | List of specific commands provided by the plugin.                                              |
 | `Features`           | `Feature[]`            | List of advanced features enabled for the plugin.                                              |
 | `SettingDefinitions` | `Setting[]`            | Definition of user-configurable settings. See [SettingDefinitions](#settingdefinitions) below. |
 | `QueryRequirements`  | `QueryRequirements`    | Static query preconditions for required settings. See [QueryRequirements](#queryrequirements). |
+| `Permissions`        | `MetadataPermissions`  | WASM sandbox allowlist: `{"Network": ["api.example.com"], "Capabilities": ["open_url", "clipboard_write"]}`. |
+| `Lifecycle`          | `LifecycleConfig`      | Process lifecycle policy: `Mode` (`"on_demand"`, `"scheduled"`, `"background"`), plus `IntervalSeconds` (`>= 1`), `Handler`, `Description` for `scheduled`. |
+| `PluginTools`        | `PluginTool[]`         | Static tool definitions for WASM/manifest-declared tools handled by `on_manifest_tool`. |
 
 ### QueryRequirements
 
@@ -427,6 +431,8 @@ Allows the plugin to access the user's currently selected text or files from the
 { "Name": "querySelection" }
 ```
 
+A file or text selection comes through the selection query. To offer an action on a result already shown by another plugin, register it through the runtime API. This works independently of manifest features. [Cross-plugin result actions](result_actions.md)
+
 ### 3. Query Environment
 
 Allows the plugin to access context about the active window or browser.
@@ -455,29 +461,18 @@ Delays query execution until the user stops typing for `IntervalMs`.
 }
 ```
 
-### 5. MRU (Most Recently Used)
+### 5. Result Restoration (No `plugin.json` Feature Required)
 
-SDK and single-file SDK plugins should enable MRU by default. Wox records a result after the user executes an action, then asks the plugin to rebuild it on the launcher start page.
+New plugins should **not** declare the `"mru"` feature in `plugin.json` or call `OnMRURestore` / `on_mru_restore`.
 
-Skip MRU only when the plugin is clearly unsuitable: results depend on the current selection, foreground app, or Open/Save dialog; the plugin is a one-shot action; it is diagnostic or maintenance-only; or it already is a history/inbox surface. If you skip it, document why.
+Instead, restorability is declared **per result**:
+- Every result should set `IdentityKey` + `Restore` (`{ "Data": { ... }, "Dynamic": false, "ExcludeFromHomepage": false }`) unless it is a genuinely non-restorable prompt, error, loading state, or ephemeral one-shot item.
+- Implement the optional plugin method `restoreQueryResult(ctx, request)` (Node.js), `restore_query_result(self, ctx, request)` (Python), or `WoxPlugin::restore_query_result` (Rust WASM).
+- Wox caches the result's offline snapshot (`Title`, `SubTitle`, `Icon`, `Tails`, `Actions`, and `Restore.Data`) for Homepage, Result Hotkeys, and Result Aliases without waking sleeping processes or pinning plugins. Setting `Restore.Dynamic: true` refreshes the snapshot asynchronously when Homepage or a matching Alias opens, showing an `Expired` badge only if refresh fails, times out, Wox is offline, or the plugin is stopped/suspended.
 
-Declare the feature and implement `OnMRURestore` / `on_mru_restore`. Put restore identity on the executed action's `ContextData`. Return `null` / an error when the item is gone.
+#### Legacy `mru` Feature (Deprecated)
 
-The restore callback must return immediately from memory or local cache. Wox waits 300ms for each start-page MRU restore. If the callback has not returned, Wox discards that item, logs the timeout, and shows the next MRU item. Do not fetch, scan disk, or call host APIs inside the callback.
-
-`HashBy` options:
-
-- `identityKey`: result `IdentityKey`. Use this for a durable result. Its `IdentityKey` / `identity_key` identifies that result alone and stays the same when its title changes. Omit it on a temporary prompt, empty or error state, or one-time status. `scoreKey` is the older name and is still accepted.
-- `title` (default when `HashBy` is omitted): `Title` + `SubTitle`
-- `rawQuery`: original `Query.RawQuery`
-- `search`: `Query.Search`
-
-```json
-{
-  "Name": "mru",
-  "Params": { "HashBy": "identityKey" }
-}
-```
+Kept only for backward compatibility with older published plugins that declare `Features: [{ "Name": "mru" }]` and register `OnMRURestore` / `on_mru_restore`. Do not use `Features: "mru"` in new plugins.
 
 ### 6. Grid Layout (Deprecated)
 

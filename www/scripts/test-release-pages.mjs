@@ -31,6 +31,17 @@ test("both generated feeds include historical notes and a card for each navigati
   }
 });
 
+test("published prereleases in CHANGELOG.zh_CN.md render Chinese notes on the Chinese changelog", () => {
+  generateChangelogPages();
+  const zhFeed = fs.readFileSync(new URL("../docs/zh/changelog/index.md", import.meta.url), "utf8");
+  const start = zhFeed.indexOf('id="release-v2-5-1-beta-1"');
+  assert.ok(start !== -1, "Missing v2.5.1-beta.1 card in Chinese feed");
+  const end = zhFeed.indexOf("</section>", start);
+  const card = zhFeed.slice(start, end);
+  assert.ok(!card.includes("此版本暂无中文说明"), "v2.5.1-beta.1 should use CHANGELOG.zh_CN.md instead of English fallback");
+  assert.ok(card.includes("Wox 启动和搜索更快"), "v2.5.1-beta.1 card should contain Chinese release notes");
+});
+
 test("historical Chinese translations preserve release links and code", () => {
   const snapshot = readGitHubReleaseSnapshot();
   const translations = JSON.parse(fs.readFileSync(new URL("./github-releases.zh_CN.json", import.meta.url), "utf8"));

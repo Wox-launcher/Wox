@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"wox/plugin/system/browser_bookmark/indexstats"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,9 +22,11 @@ func TestLoadChromiumBookmarkFiles_ReadsAccountBookmarksWhenBookmarksIsEmpty(t *
 	)
 	require.NoError(t, os.WriteFile(filepath.Join(profileDir, "EncryptedBookmarks"), []byte("not-json"), 0o600))
 
-	plugin := &BrowserBookmarkPlugin{api: &mockAPI{}}
-	bookmarks := plugin.loadChromiumBookmarkFiles(context.Background(), profileDir, string(os.PathSeparator), "Chrome")
+	scan := &bookmarkScan{}
+	bookmarks := scan.loadChromiumBookmarkFiles(context.Background(), profileDir, string(os.PathSeparator))
 
+	assert.Equal(t, indexstats.Source{FilesIndexed: 1}, scan.stats.Bookmarks)
+	assert.Equal(t, indexstats.Source{FilesIndexed: 1, Entries: 2}, scan.stats.AccountBookmarks)
 	assert.ElementsMatch(t, []string{"GitHub", "Wox"}, bookmarkNames(bookmarks))
 }
 
@@ -36,8 +39,8 @@ func TestLoadChromiumBookmarkFiles_MergesLocalAndAccountBookmarks(t *testing.T) 
 		chromiumBookmarkEntry{Name: "Account Docs", URL: "https://account.example/docs"},
 	)
 
-	plugin := &BrowserBookmarkPlugin{api: &mockAPI{}}
-	bookmarks := plugin.loadChromiumBookmarkFiles(context.Background(), profileDir, string(os.PathSeparator), "Chrome")
+	scan := &bookmarkScan{}
+	bookmarks := scan.loadChromiumBookmarkFiles(context.Background(), profileDir, string(os.PathSeparator))
 
 	assert.ElementsMatch(t, []string{"Local Docs", "Account Docs"}, bookmarkNames(bookmarks))
 }
@@ -48,10 +51,64 @@ func TestLoadChromiumBookmarkFiles_IgnoresMissingAccountBookmarks(t *testing.T) 
 		chromiumBookmarkEntry{Name: "Local Only", URL: "https://local.example"},
 	)
 
-	plugin := &BrowserBookmarkPlugin{api: &mockAPI{}}
-	bookmarks := plugin.loadChromiumBookmarkFiles(context.Background(), profileDir, string(os.PathSeparator), "Chrome")
+	scan := &bookmarkScan{}
+	bookmarks := scan.loadChromiumBookmarkFiles(context.Background(), profileDir, string(os.PathSeparator))
 
+	assert.True(t, scan.stats.AccountBookmarks.Errors.NotFound)
 	assert.Equal(t, []string{"Local Only"}, bookmarkNames(bookmarks))
+}
+
+func TestLoadChromiumBookmarkFiles_PreservesTitlesInAdjacentFolders(t *testing.T) {
+	profileDir := t.TempDir()
+	content := `{
+		"roots": {
+			"bookmark_bar": {
+				"children": [
+					{"children": [], "name": "Wox", "type": "folder"},
+					{
+						"children": [
+							{
+								"name": "IP 质量检测",
+								"type": "url",
+								"url": "https://example.com/check?a=1\u0026b=2"
+							},
+							{
+								"name": "My \"IP\"",
+								"type": "url",
+								"url": "https://example.com/ip"
+							}
+						],
+						"name": "IP",
+						"type": "folder"
+					}
+				],
+				"name": "Bookmarks bar",
+				"type": "folder"
+			}
+		}
+	}`
+	require.NoError(t, os.WriteFile(filepath.Join(profileDir, "AccountBookmarks"), []byte(content), 0o600))
+
+	scan := &bookmarkScan{}
+	bookmarks := scan.loadChromiumBookmarkFiles(context.Background(), profileDir, string(os.PathSeparator))
+
+	require.Equal(t, []string{"IP 质量检测", `My "IP"`}, bookmarkNames(bookmarks))
+	assert.Equal(t, "https://example.com/check?a=1&b=2", bookmarks[0].Url)
+	assert.Equal(t, "https://example.com/ip", bookmarks[1].Url)
+}
+
+// A scan may encounter missing candidates on either side of a readable or damaged profile.
+func TestChromiumBookmarkDiagnosticsAcrossProfiles(t *testing.T) {
+	ctx := context.Background()
+	good, bad, absent := t.TempDir(), t.TempDir(), t.TempDir()
+	writeChromiumBookmarkJSON(t, filepath.Join(good, "AccountBookmarks"), chromiumBookmarkEntry{Name: "fixture", URL: "https://fixture.invalid"})
+	require.NoError(t, os.WriteFile(filepath.Join(bad, "AccountBookmarks"), []byte("{!"), 0600))
+	var scan bookmarkScan
+	for _, dir := range []string{absent, good, bad, absent} {
+		scan.loadChromiumBookmarkFiles(ctx, dir, string(os.PathSeparator))
+	}
+	assert.Equal(t, indexstats.Source{FilesIndexed: 1, Entries: 1, Errors: indexstats.Errors{InvalidJSON: true}}, scan.stats.AccountBookmarks)
+	assert.Equal(t, indexstats.Source{Errors: indexstats.Errors{NotFound: true}}, scan.stats.Bookmarks)
 }
 
 type chromiumBookmarkEntry struct {

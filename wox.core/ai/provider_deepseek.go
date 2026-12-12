@@ -2,10 +2,9 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"wox/common"
 	"wox/setting"
-
-	"github.com/openai/openai-go/v3/option"
 )
 
 func init() {
@@ -33,15 +32,28 @@ func NewDeepSeekProvider(ctx context.Context, connectContext setting.AIProvider)
 
 	return &DeepSeekProvider{
 		OpenAIBaseProvider: NewOpenAIBaseProviderWithOptions(connectContext, OpenAIBaseProviderOptions{
-			ChatRequestOptions: func(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions) []option.RequestOption {
+			ModelReasoning: func(model openAIModelObject) ([]string, string) {
+				var effort struct {
+					Levels  []string `json:"supported_levels"`
+					Default string   `json:"default_level"`
+				}
+				if json.Unmarshal(model.Effort, &effort) != nil {
+					return nil, ""
+				}
+				return effort.Levels, effort.Default
+			},
+			ChatRequestExtraBody: func(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions) map[string]any {
+				body := map[string]any{}
 				switch options.ThinkingMode {
 				case common.ChatThinkingModeThinking:
-					return []option.RequestOption{option.WithJSONSet("thinking", map[string]string{"type": "enabled"})}
+					body["thinking"] = map[string]string{"type": "enabled"}
 				case common.ChatThinkingModeNonThinking:
-					return []option.RequestOption{option.WithJSONSet("thinking", map[string]string{"type": "disabled"})}
-				default:
-					return nil
+					body["thinking"] = map[string]string{"type": "disabled"}
 				}
+				if options.ReasoningEffort != "" && options.ThinkingMode != common.ChatThinkingModeNonThinking {
+					body["reasoning_effort"] = options.ReasoningEffort
+				}
+				return body
 			},
 		}),
 	}

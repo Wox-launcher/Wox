@@ -16,6 +16,7 @@ const GITHUB_RELEASES_ZH_PATH = path.join(SCRIPT_DIR, "github-releases.zh_CN.jso
 const GITHUB_RELEASES_API = "https://api.github.com/repos/Wox-launcher/Wox/releases";
 
 const STABLE_HEADING = /^## v(\d+\.\d+\.\d+) - (\d{4}-\d{2}-\d{2})\s*$/;
+const RELEASE_HEADING = /^## v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*-\s*(\d{4}[-.]\d{2}[-.]\d{2})\s*$/;
 const MONTH_NAMES_EN = [
   "January",
   "February",
@@ -78,8 +79,9 @@ export function publicReleaseMeta(release) {
   };
 }
 
-/** Parse stable `## vX.Y.Z - YYYY-MM-DD` sections from CHANGELOG.md, skipping betas. */
-export function parseChangelog(markdown = fs.readFileSync(CHANGELOG_PATH, "utf8")) {
+/** Parse `## vX.Y.Z - YYYY-MM-DD` sections from CHANGELOG.md, skipping betas by default. */
+export function parseChangelog(markdown = fs.readFileSync(CHANGELOG_PATH, "utf8"), { includePrereleases = false } = {}) {
+  const headingPattern = includePrereleases ? RELEASE_HEADING : STABLE_HEADING;
   const lines = markdown.split(/\r?\n/);
   const releases = [];
   let current = null;
@@ -95,20 +97,22 @@ export function parseChangelog(markdown = fs.readFileSync(CHANGELOG_PATH, "utf8"
       ...current,
       highlight,
       body: rest,
+      rawBody,
     });
     current = null;
     bodyLines = [];
   };
 
   for (const line of lines) {
-    const match = line.match(STABLE_HEADING);
+    const match = line.match(headingPattern);
     if (match) {
       flush();
+      const isoDate = match[2].replaceAll(".", "-");
       current = {
         version: match[1],
         tag: `v${match[1]}`,
-        date: match[2],
-        ...formatDateParts(match[2]),
+        date: isoDate,
+        ...formatDateParts(isoDate),
       };
       continue;
     }
@@ -129,16 +133,16 @@ export function getStableReleases() {
   return parseChangelog();
 }
 
-/** Parse stable sections from CHANGELOG.zh_CN.md when the file exists. */
-export function getChineseReleases() {
+/** Parse sections from CHANGELOG.zh_CN.md when the file exists. */
+export function getChineseReleases({ includePrereleases = false } = {}) {
   if (!fs.existsSync(ZH_CHANGELOG_PATH)) {
     return [];
   }
-  return parseChangelog(fs.readFileSync(ZH_CHANGELOG_PATH, "utf8"));
+  return parseChangelog(fs.readFileSync(ZH_CHANGELOG_PATH, "utf8"), { includePrereleases });
 }
 
 function chineseReleaseMap(releases = getChineseReleases()) {
-  return new Map(releases.map((release) => [release.version, release]));
+  return new Map(releases.map((release) => [releaseIdentity(release.tag), release]));
 }
 
 export function getLatestRelease() {
@@ -308,6 +312,7 @@ export function generateChangelogPages() {
   const githubChinese = JSON.parse(fs.readFileSync(GITHUB_RELEASES_ZH_PATH, "utf8"));
   const navigation = buildReleaseNavigation(releases, githubReleases).map(({ tag, year, href }) => ({ tag, year, href }));
   const localByIdentity = new Map(releases.map((release) => [releaseIdentity(release.tag), release]));
+  const localAllByIdentity = new Map(parseChangelog(undefined, { includePrereleases: true }).map((release) => [releaseIdentity(release.tag), release]));
   const githubByIdentity = new Map(githubReleases.map((release) => [releaseIdentity(release.tag), release]));
   const feed = navigation.map((item) => {
     const identity = releaseIdentity(item.tag);
@@ -315,10 +320,13 @@ export function generateChangelogPages() {
     if (local) return local;
     const github = githubByIdentity.get(identity);
     const date = github.publishedAt.slice(0, 10);
-    return { version: identity, tag: item.tag, githubTag: github.tag, date, ...formatDateParts(date), body: github.body || "", github: true };
+    // Prefer local CHANGELOG.md copy for published prereleases so post-release note edits stay in sync.
+    const localEntry = localAllByIdentity.get(identity);
+    return { version: identity, tag: item.tag, githubTag: github.tag, date, ...formatDateParts(date), body: localEntry?.rawBody || github.body || "", github: true };
   });
 
   const chineseByVersion = chineseReleaseMap();
+  const chineseFeedByIdentity = chineseReleaseMap(getChineseReleases({ includePrereleases: true }));
   fs.mkdirSync(EN_CHANGELOG_DIR, { recursive: true });
   fs.mkdirSync(ZH_CHANGELOG_DIR, { recursive: true });
 
@@ -329,14 +337,14 @@ export function generateChangelogPages() {
     expectedEnglish.add(fileName);
     writeIfChanged(path.join(EN_CHANGELOG_DIR, fileName), renderVersionPage(release));
 
-    const chineseRelease = chineseByVersion.get(release.version);
+    const chineseRelease = chineseByVersion.get(releaseIdentity(release.tag));
     if (chineseRelease) {
       expectedChinese.add(fileName);
       writeIfChanged(path.join(ZH_CHANGELOG_DIR, fileName), renderChineseVersionPage(chineseRelease));
     }
   }
   writeIfChanged(path.join(EN_CHANGELOG_DIR, "index.md"), renderEnglishIndex(feed, navigation, releases[0]));
-  writeIfChanged(path.join(ZH_CHANGELOG_DIR, "index.md"), renderChineseIndex(feed, chineseByVersion, navigation, releases[0], githubChinese, githubByIdentity));
+  writeIfChanged(path.join(ZH_CHANGELOG_DIR, "index.md"), renderChineseIndex(feed, chineseFeedByIdentity, navigation, releases[0], githubChinese, githubByIdentity));
 
   removeStaleMarkdown(EN_CHANGELOG_DIR, expectedEnglish);
   removeStaleMarkdown(ZH_CHANGELOG_DIR, expectedChinese);
@@ -459,8 +467,9 @@ ${renderReleaseFeed(releases, navigation, true, chineseByVersion, githubChinese,
 /** Keep release content in Markdown so VitePress renders it into searchable static HTML. */
 function renderReleaseFeed(releases, navigation, chinese, chineseByVersion = new Map(), githubChinese = {}, githubByIdentity = new Map()) {
   const cards = releases.map((release, index) => {
-    const translated = chineseByVersion.get(release.version);
-    const github = githubByIdentity.get(releaseIdentity(release.tag));
+    const identity = releaseIdentity(release.tag);
+    const translated = chineseByVersion.get(identity);
+    const github = githubByIdentity.get(identity);
     const githubTranslation = github && githubChinese[github.tag];
     // A changed GitHub release must not be paired with a stale translation.
     const translatedBody = githubTranslation && githubTranslation.sourceSha256 === createHash("sha256").update(github.body || "").digest("hex") ? githubTranslation.body : "";
@@ -472,9 +481,11 @@ function renderReleaseFeed(releases, navigation, chinese, chineseByVersion = new
       ? `\n\n> 此版本暂无中文说明，以下为${release.github ? " GitHub" : "英文"}原文。`
       : "";
     const title = release.github ? `Wox ${release.tag}` : `<a href="${page}">Wox ${release.tag}</a>`;
-    const body = chinese && !translated && translatedBody
-      ? translatedBody
-      : release.github ? (release.body || (chinese ? "此版本暂无发布说明。" : "No release notes were provided.")) : `${content.highlight}\n\n${content.body}`;
+    const body = chinese && translated && release.github
+      ? translated.rawBody
+      : chinese && !translated && translatedBody
+        ? translatedBody
+        : release.github ? (release.body || (chinese ? "此版本暂无发布说明。" : "No release notes were provided.")) : `${content.highlight}\n\n${content.body}`;
     return `<section class="release-card" id="${id}" data-release="${release.tag}" tabindex="-1" aria-labelledby="${id}-title">
 <header class="release-header">
 <div class="release-title-row">

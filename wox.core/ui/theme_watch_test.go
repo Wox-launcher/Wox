@@ -112,3 +112,44 @@ func TestIgnoreThemeWatchExpires(t *testing.T) {
 		t.Fatal("expired ignore window should not suppress reload")
 	}
 }
+
+func TestGetAllThemesCachesAndInvalidates(t *testing.T) {
+	manager := &Manager{
+		themes:           util.NewHashMap[string, common.Theme](),
+		resolvedThemes:   util.NewHashMap[string, resolvedThemeCacheEntry](),
+		themePackageDirs: util.NewHashMap[string, string](),
+	}
+	parsed, err := manager.parseTheme(testThemeJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.StoreTheme(parsed)
+
+	themes := manager.GetAllThemes(context.Background())
+	if len(themes) != 1 || themes[0].ThemeName != "Watch New" {
+		t.Fatalf("unexpected themes: %+v", themes)
+	}
+	if _, ok := manager.resolvedThemes.Load(parsed.ThemeId); !ok {
+		t.Fatal("expected GetAllThemes to cache resolved theme")
+	}
+
+	updatedJSON := `{"SchemaVersion":2,"ThemeId":"theme-watch-new","ThemeName":"Watch Updated","BaseBackgroundColor":"#FCEEE0","BaseTextColor":"#2A241C","BaseAccentColor":"#81C7C7"}`
+	updated, err := manager.parseTheme(updatedJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.StoreTheme(updated)
+	if _, ok := manager.resolvedThemes.Load(parsed.ThemeId); ok {
+		t.Fatal("expected StoreTheme to invalidate resolved theme cache")
+	}
+
+	themes = manager.GetAllThemes(context.Background())
+	if len(themes) != 1 || themes[0].ThemeName != "Watch Updated" {
+		t.Fatalf("unexpected updated themes: %+v", themes)
+	}
+
+	manager.RemoveTheme(context.Background(), updated)
+	if _, ok := manager.resolvedThemes.Load(parsed.ThemeId); ok {
+		t.Fatal("expected RemoveTheme to invalidate resolved theme cache")
+	}
+}

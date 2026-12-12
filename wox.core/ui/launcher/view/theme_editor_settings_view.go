@@ -11,10 +11,12 @@ import (
 	"time"
 	"unicode"
 
+	widgetmodel "wox/common/widget"
 	woxcomponent "wox/ui/launcher/component"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/ui/widgetview"
 )
 
 const themeEditorColorWheelSize = float32(220)
@@ -319,19 +321,33 @@ func (s *themeEditorSettingsState) Dispose()                                    
 // Build reserves a full-height inspector, falling back to stacked panes on narrow windows.
 func (s *themeEditorSettingsState) Build(ctx woxwidget.StateContext, input any) woxwidget.Widget {
 	props := input.(ThemeEditorSettingsProps)
+	if props.Error == "" {
+		return s.buildEditor(ctx, props, nil, 0)
+	}
+	errorWidth := props.Width
+	if props.Width >= 760 {
+		errorWidth -= 340 + 16
+	}
+	errorText := woxwidget.TextBlock{Value: props.Error, Width: errorWidth, MaxLines: 2, MinLineHeight: props.Theme.Scaled(20),
+		Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.Error}
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measure woxwidget.TextMeasurer) woxwidget.Widget {
+		height := woxwidget.MeasureStateless(measure, errorText, errorWidth).Height
+		return s.buildEditor(ctx, props, errorText, height)
+	}}
+}
+
+// buildEditor gives the preview and inspector the space left after the header and its feedback.
+func (s *themeEditorSettingsState) buildEditor(ctx woxwidget.StateContext, props ThemeEditorSettingsProps, errorText woxwidget.Widget, errorHeight float32) woxwidget.Widget {
 	headerHeight := float32(44)
 	header := woxwidget.Text{Value: props.Title, Style: woxui.TextStyle{Size: props.Theme.Scaled(22), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text}
-	bodyHeight := max(float32(0), props.Height-headerHeight)
-	if props.Error != "" {
-		bodyHeight = max(float32(0), bodyHeight-40)
-	}
+	bodyHeight := max(float32(0), props.Height-headerHeight-errorHeight)
 	var body woxwidget.Widget
 	if props.Width >= 760 {
 		inspectorWidth := float32(340)
 		previewWidth := max(float32(0), props.Width-inspectorWidth-16)
 		left := []woxwidget.Widget{woxwidget.Container{Width: previewWidth, Height: headerHeight, Child: header}}
-		if props.Error != "" {
-			left = append(left, woxwidget.TextBlock{Value: props.Error, Width: previewWidth, Height: 40, MaxLines: 2, LineHeight: 20, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.Error})
+		if errorText != nil {
+			left = append(left, errorText)
 		}
 		left = append(left, themeEditorLivePreview(props, previewWidth, bodyHeight))
 		body = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 16, Children: []woxwidget.Widget{
@@ -344,8 +360,8 @@ func (s *themeEditorSettingsState) Build(ctx woxwidget.StateContext, input any) 
 		}}
 	}
 	children := []woxwidget.Widget{woxwidget.Container{Width: props.Width, Height: headerHeight, Child: header}}
-	if props.Error != "" {
-		children = append(children, woxwidget.TextBlock{Value: props.Error, Width: props.Width, Height: 40, MaxLines: 2, LineHeight: 20, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.Error})
+	if errorText != nil {
+		children = append(children, errorText)
 	}
 	children = append(children, body)
 	if props.Width >= 760 {
@@ -417,7 +433,7 @@ func (s *themeEditorSettingsState) inspector(ctx woxwidget.StateContext, props T
 				rows = append(rows, woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Top: 12, Bottom: 4}, Child: woxwidget.Text{Value: token.Subgroup, Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: props.Theme.TextSecondary}})
 				previousSection = token.Subgroup
 				if strings.HasPrefix(token.Key, "AppBorder") && props.ShowChromeHelp {
-					rows = append(rows, woxwidget.TextBlock{Value: props.ChromeHelp, Width: contentWidth, LineHeight: 18, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.TextSecondary})
+					rows = append(rows, woxwidget.TextBlock{Value: props.ChromeHelp, Width: contentWidth, MinLineHeight: props.Theme.Scaled(18), Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.TextSecondary})
 				}
 			}
 			rowProps := props
@@ -459,7 +475,7 @@ func (s *themeEditorSettingsState) inspector(ctx woxwidget.StateContext, props T
 		rows = append(rows, woxwidget.Container{Height: 1, Width: contentWidth, Color: props.Theme.Border})
 	}
 	if len(rows) == 0 {
-		rows = append(rows, woxwidget.TextBlock{Value: props.NoPropertiesLabel, Width: contentWidth, LineHeight: 20, Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary})
+		rows = append(rows, woxwidget.TextBlock{Value: props.NoPropertiesLabel, Width: contentWidth, MinLineHeight: props.Theme.Scaled(20), Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary})
 	}
 	viewportHeight := max(float32(0), height)
 	var scroll woxwidget.Widget = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{Key: woxwidget.Key("theme-editor-properties-" + strconv.Itoa(s.scrollRevision)), Width: width, Height: viewportHeight, ContentWidth: width, Theme: props.Theme,
@@ -580,9 +596,9 @@ func themeEditorPropertyRow(props ThemeEditorSettingsProps, token ThemeEditorCol
 		}}))
 	}
 	controls = append(controls, reset)
-	children := []woxwidget.Widget{woxwidget.TextBlock{Value: label, Width: width, LineHeight: 18, Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.Text}, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: controls}}
+	children := []woxwidget.Widget{woxwidget.TextBlock{Value: label, Width: width, MinLineHeight: props.Theme.Scaled(18), Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.Text}, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: controls}}
 	if token.Error != "" {
-		children = append(children, woxwidget.TextBlock{Value: token.Error, Width: width, LineHeight: 18, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.Error})
+		children = append(children, woxwidget.TextBlock{Value: token.Error, Width: width, MinLineHeight: props.Theme.Scaled(18), Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.Error})
 	}
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: children}}
 }
@@ -592,7 +608,7 @@ func themeEditorLivePreview(props ThemeEditorSettingsProps, width, height float3
 	stageHeight := min(float32(420), max(float32(0), height-20))
 	windowWidth := min(float32(780), max(float32(0), stageWidth-24))
 	overlaySpace := float32(0)
-	if themeEditorOverlayFocused(props) {
+	if themeEditorGroupFocused(props, "Overlay") {
 		overlaySpace = 78
 	}
 	windowHeight := min(float32(360), max(float32(0), stageHeight-24-overlaySpace))
@@ -617,26 +633,21 @@ func themeEditorLivePreview(props ThemeEditorSettingsProps, width, height float3
 	return woxwidget.Align{Width: width, Height: height, Horizontal: 0.5, Vertical: 0.5, Child: stage}
 }
 
-// themeEditorOverlayFocused is true while the Overlay group is open, or one of its colors is located.
-func themeEditorOverlayFocused(props ThemeEditorSettingsProps) bool {
+// Show the matching preview scene while its group, locator or picker is active.
+func themeEditorGroupFocused(props ThemeEditorSettingsProps, prefix string) bool {
 	if props.ActiveGroup >= 0 && props.ActiveGroup < len(props.Groups) {
 		for _, token := range props.Groups[props.ActiveGroup].Tokens {
-			if token.Key == "OverlayBackgroundColor" || token.Key == "OverlayFontColor" {
+			if strings.HasPrefix(token.Key, prefix) {
 				return true
 			}
 		}
 	}
-	for _, token := range []string{props.FlashToken, props.DialogToken} {
-		if token == "OverlayBackgroundColor" || token == "OverlayFontColor" {
-			return true
-		}
-	}
-	return false
+	return strings.HasPrefix(props.FlashToken, prefix) || strings.HasPrefix(props.DialogToken, prefix)
 }
 
 // themeEditorOverlaySample shows the desktop overlay under the launcher. It is not part of the launcher frame.
 func themeEditorOverlaySample(props ThemeEditorSettingsProps, width float32) (woxwidget.Widget, bool) {
-	if !themeEditorOverlayFocused(props) {
+	if !themeEditorGroupFocused(props, "Overlay") {
 		return nil, false
 	}
 	backgroundToken := props.FlashToken == "OverlayBackgroundColor" || props.DialogToken == "OverlayBackgroundColor"
@@ -692,7 +703,7 @@ func themeEditorPreviewWindow(props ThemeEditorSettingsProps, width, height floa
 	if props.DraftTheme.AppWindowChrome {
 		backdrop = props.Wallpaper
 	}
-	return woxcomponent.WoxLauncherDemo(woxcomponent.LauncherDemoProps{
+	demo := woxcomponent.LauncherDemoProps{
 		Width: width, Height: height, Backdrop: backdrop, Background: props.DraftTheme.Background, Theme: props.DraftTheme, Opacity: 1,
 		Geometry: props.Geometry, Window: props.Window,
 		Query: "wox search", QueryParts: []woxcomponent.LauncherDemoQueryPart{
@@ -704,7 +715,23 @@ func themeEditorPreviewWindow(props ThemeEditorSettingsProps, width, height floa
 		ActionProgress: themeBoolFloat(props.ActiveGroup == 4), HighlightColor: themeEditorFlashColor(),
 		HighlightTarget:  themeEditorDemoHighlightTarget(props.FlashToken),
 		HighlightCorners: strings.HasSuffix(props.FlashToken, "Radius"),
-	})
+	}
+	if themeEditorGroupFocused(props, "Widget") {
+		theme := props.DraftTheme
+		demo.Query, demo.QueryParts = "", nil
+		declaration := widgetmodel.Declaration{Template: widgetmodel.Gauges}
+		cardHeight := theme.Controls.Scaled(WidgetCardHeight(declaration))
+		demo.HomepageRowHeight = cardHeight
+		demo.HomepageRow = func(width float32) woxwidget.Widget {
+			fraction := .42
+			sample := &widgetmodel.Snapshot{Title: "CPU", Gauges: []widgetmodel.Metric{{Fraction: &fraction}}}
+			card := WidgetCard(WidgetCardProps{Instance: widgetmodel.Instance{Id: "theme-sample", Snapshot: sample}, Declaration: declaration,
+				Pages: widgetview.Paginate(widgetmodel.Gauges, sample, widgetmodel.RowColumns, 0), Preview: true, Width: width, Height: cardHeight,
+				Theme: theme.Controls, Background: theme.WidgetBackground, Border: theme.WidgetBorder})
+			return themeEditorFlashOverlay(card, width, cardHeight, theme.Controls.Scaled(8), strings.HasPrefix(props.FlashToken, "Widget"))
+		}
+	}
+	return woxcomponent.WoxLauncherDemo(demo)
 }
 
 func themeEditorDemoHighlightTarget(token string) woxcomponent.LauncherDemoHighlightTarget {

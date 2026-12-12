@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/network"
@@ -239,7 +240,7 @@ func runMCPHeadersHelper(ctx context.Context, command, cwd string) map[string]st
 	}
 	output, err := cmd.Output()
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("MCP headersHelper failed: %s", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("MCP headersHelper failed: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 	output = bytes.TrimSpace(output)
@@ -248,7 +249,7 @@ func runMCPHeadersHelper(ctx context.Context, command, cwd string) map[string]st
 	}
 	var headers map[string]string
 	if err := json.Unmarshal(output, &headers); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("MCP headersHelper returned invalid JSON: %s", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("MCP headersHelper returned invalid JSON: %s", diagnostic.ErrorKind(err)))
 		return nil
 	}
 	return headers

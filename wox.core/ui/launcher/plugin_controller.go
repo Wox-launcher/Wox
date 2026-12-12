@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -60,7 +61,9 @@ type pluginSettingsServices interface {
 // picker, search index, AI model catalog and table editor with other pages; those
 // collaborators and the App-owned flows it starts are injected by bindPluginSettings.
 type pluginSettingsController struct {
-	deps CommonDeps
+	resolvingDynamic string
+	dynamicRevision  uint64
+	deps             CommonDeps
 
 	services     pluginSettingsServices
 	sessionID    string
@@ -347,6 +350,8 @@ func (c *pluginSettingsController) SetModelManager(state *modelManagerState) {
 // ReleaseWindowMemory drops catalogs and interaction state owned only by Settings.
 func (c *pluginSettingsController) ReleaseWindowMemory() {
 	c.memoryRevision++
+	c.dynamicRevision++
+	c.resolvingDynamic = ""
 	c.plugins = nil
 	c.installedPlugins = nil
 	c.storePlugins = nil
@@ -505,11 +510,17 @@ func pluginSettingsPluginsFromContract(items []contract.PluginCatalogItem) ([]pl
 			Author: item.Author, Website: item.Website, Version: item.Version,
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Store: item.Store, StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,
 			Icon:           woxImage{ImageType: item.Icon.ImageType, ImageData: item.Icon.ImageData},
-			ScreenshotURLs: append([]string(nil), item.ScreenshotURLs...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...),
-			Commands: commands, SupportedOS: append([]string(nil), item.SupportedOS...), Features: features, Glances: glances,
-			IsSystem: item.IsSystem, IsDev: item.IsDev, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
+			ScreenshotURLs: append([]string(nil), item.ScreenshotURLs...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...), RuntimeTriggerKeywords: append([]string(nil), item.RuntimeTriggerKeywords...),
+			Commands: commands, SupportedOS: append([]string(nil), item.SupportedOS...), Features: features, Permissions: item.Permissions,
+			GrantedNetworkHosts:    append([]string(nil), item.GrantedNetworkHosts...),
+			GrantedFilesystemPaths: append([]string(nil), item.GrantedFilesystemPaths...),
+			AuthorizedDirectories:  append([]string(nil), item.AuthorizedDirectories...),
+			Glances:                glances,
+			Widgets:                slices.Clone(item.Widgets),
+			IsSystem:               item.IsSystem, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			SettingDefinitions: definitions,
-			HasNativeSettings:  item.HasNativeSettings,
+			Process:            item.Process, HasDynamicSettings: item.HasDynamicSettings,
+			HasNativeSettings: item.HasNativeSettings,
 			Setting: pluginSettingsData{
 				Disabled: item.Setting.Disabled, TriggerKeywords: append([]string(nil), item.Setting.TriggerKeywords...), Settings: cloneStringMap(item.Setting.Settings),
 			},

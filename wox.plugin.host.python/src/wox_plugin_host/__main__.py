@@ -6,13 +6,13 @@ import platform
 from typing import Optional
 
 from . import logger
-from .host import start_websocket
+from .host import connect_host
 
 if len(sys.argv) != 4:
-    print("Usage: python python-host.pyz <port> <logDirectory> <woxPid>")
+    print("Usage: python python-host.pyz <address> <logDirectory> <woxPid>")
     sys.exit(1)
 
-port = int(sys.argv[1])
+address = sys.argv[1]
 log_directory = sys.argv[2]
 wox_pid = int(sys.argv[3])
 
@@ -92,15 +92,14 @@ async def main() -> None:
 
     await logger.info(trace_id, "----------------------------------------")
     await logger.info(trace_id, f"start python host: {host_id}")
-    await logger.info(trace_id, f"port: {port}")
     await logger.info(trace_id, f"wox pid: {wox_pid}")
 
     # Start tasks
     monitor_task = asyncio.create_task(monitor_wox_process())
-    websocket_task = asyncio.create_task(start_websocket(port, host_secret))
     try:
-        await asyncio.gather(monitor_task, websocket_task)
+        await connect_host(address, host_secret)
     finally:
+        monitor_task.cancel()
         if platform.system() == "Windows" and wox_process_handle:
             import ctypes  # type: ignore[import-not-found]
 
@@ -109,4 +108,8 @@ async def main() -> None:
 
 
 def run() -> None:
+    if sys.platform == "win32":
+        from .windows_detached import install_detached_launcher
+
+        install_detached_launcher()
     asyncio.run(main())

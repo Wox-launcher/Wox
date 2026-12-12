@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -53,29 +54,29 @@ func GetLogger() *Log {
 func setCrashOutput(logInstance *Log) {
 	logFile := path.Join(GetLocation().GetLogDirectory(), "crash.log")
 	// Open file in append mode instead of create
-	crashFile, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	crashFile, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
-		logInstance.Error(context.Background(), fmt.Sprintf("failed to open crash log file: %s", err.Error()))
+		logInstance.Error(context.Background(), fmt.Sprintf("failed to open crash log file: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	defer crashFile.Close()
 
 	// Verify write permission
-	if err := crashFile.Chmod(0644); err != nil {
-		logInstance.Error(context.Background(), fmt.Sprintf("failed to set crash log file permission: %s", err.Error()))
+	if err := crashFile.Chmod(0600); err != nil {
+		logInstance.Error(context.Background(), fmt.Sprintf("failed to set crash log file permission: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
 	setCrashOutputErr := debug.SetCrashOutput(crashFile, debug.CrashOptions{})
 	if setCrashOutputErr != nil {
-		logInstance.Error(context.Background(), fmt.Sprintf("failed to set crash output: %s", setCrashOutputErr.Error()))
+		logInstance.Error(context.Background(), fmt.Sprintf("failed to set crash output: %s", diagnostic.ErrorKind(setCrashOutputErr)))
 		return
 	}
 }
 
 func CreateLogger(logFolder string) *Log {
 	if _, err := os.Stat(logFolder); os.IsNotExist(err) {
-		os.MkdirAll(logFolder, os.ModePerm)
+		os.MkdirAll(logFolder, 0700)
 	}
 
 	logImpl := &Log{
@@ -93,6 +94,21 @@ func CreateLogger(logFolder string) *Log {
 func (l *Log) GetWriter() io.Writer {
 	return l.writer
 }
+
+// ExternalOutputWriter routes arbitrary child process output through the current debug level.
+func (l *Log) ExternalOutputWriter() io.Writer { return externalOutputWriter{l} }
+
+type externalOutputWriter struct{ log *Log }
+
+func (w externalOutputWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && w.log.level.Enabled(zap.DebugLevel) {
+		w.log.Debug(context.Background(), "[child output] "+strings.TrimRight(string(p), "\r\n"))
+	}
+	return len(p), nil
+}
+
+// CloseFile releases the current log file. A later log entry can reopen it.
+func (l *Log) CloseFile() error { return l.fileWriter.Close() }
 
 func (l *Log) CurrentLogPath() string {
 	if l.fileWriter == nil {
@@ -163,7 +179,12 @@ func (l *Log) ClearHistory(preservedLogNames ...string) error {
 		}
 
 		name := entry.Name()
-		if name == logFileName || name == "crash.log" || slices.Contains(preservedLogNames, name) {
+		if name == logFileName || name == "crash.log" {
+			continue
+		}
+		if slices.Contains(preservedLogNames, name) {
+			// Truncate preserved active logs in place so running writers keep their file descriptor.
+			_ = os.Truncate(path.Join(l.logFolder, name), 0)
 			continue
 		}
 
@@ -173,12 +194,34 @@ func (l *Log) ClearHistory(preservedLogNames ...string) error {
 		}
 	}
 
+	clearHostLogs(filepath.Join(l.logFolder, "hosts"))
+
 	crashLogPath := path.Join(l.logFolder, "crash.log")
-	crashFile, err := os.OpenFile(crashLogPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	crashFile, err := os.OpenFile(crashLogPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
 	return crashFile.Close()
+}
+
+// clearHostLogs truncates active host logs in place and removes rotated host logs.
+func clearHostLogs(hostsDir string) {
+	entries, err := os.ReadDir(hostsDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		target := filepath.Join(hostsDir, name)
+		if name == "node.log" || name == "python.log" {
+			_ = os.Truncate(target, 0)
+		} else {
+			_ = os.Remove(target)
+		}
+	}
 }
 
 func (l *Log) startMaintenanceRoutine() {
@@ -204,7 +247,7 @@ func (l *Log) runMaintenance(ctx context.Context) {
 	defer l.clearLogMux.Unlock()
 
 	if err := l.fileWriter.EnsureDailyRollover(); err != nil {
-		l.Error(ctx, fmt.Sprintf("failed to roll over daily log: %s", err.Error()))
+		l.Error(ctx, fmt.Sprintf("failed to roll over daily log: %s", diagnostic.ErrorKind(err)))
 	}
 
 	l.cleanupExpiredLogs(ctx)
@@ -216,12 +259,12 @@ func (l *Log) cleanupExpiredLogs(ctx context.Context) {
 	}
 
 	if err := l.fileWriter.millRunOnce(); err != nil {
-		l.Error(ctx, fmt.Sprintf("failed to cleanup rotated logs: %s", err.Error()))
+		l.Error(ctx, fmt.Sprintf("failed to cleanup rotated logs: %s", diagnostic.ErrorKind(err)))
 	}
 
 	removedCount, err := l.cleanupStandaloneLogFiles()
 	if err != nil {
-		l.Error(ctx, fmt.Sprintf("failed to cleanup standalone logs: %s", err.Error()))
+		l.Error(ctx, fmt.Sprintf("failed to cleanup standalone logs: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	if removedCount > 0 {
@@ -261,8 +304,8 @@ func (l *Log) cleanupStandaloneLogFiles() (int, error) {
 		}
 
 		filePath := path.Join(l.logFolder, name)
-		if name == "crash.log" {
-			// Keep the crash log inode because the runtime may still write to it after startup.
+		if name == "crash.log" || name == "supervisor.log" {
+			// Keep active append-only log inodes intact because other writers may hold open handles.
 			truncateErr := os.Truncate(filePath, 0)
 			if truncateErr != nil && !os.IsNotExist(truncateErr) {
 				return removedCount, truncateErr
@@ -276,7 +319,36 @@ func (l *Log) cleanupStandaloneLogFiles() (int, error) {
 		removedCount++
 	}
 
+	removedCount += cleanupExpiredHostLogs(filepath.Join(l.logFolder, "hosts"), cutoff)
+
 	return removedCount, nil
+}
+
+func cleanupExpiredHostLogs(hostsDir string, cutoff time.Time) int {
+	entries, err := os.ReadDir(hostsDir)
+	if err != nil {
+		return 0
+	}
+	cleaned := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		name := entry.Name()
+		target := filepath.Join(hostsDir, name)
+		if name == "node.log" || name == "python.log" {
+			if os.Truncate(target, 0) == nil {
+				cleaned++
+			}
+		} else if os.Remove(target) == nil {
+			cleaned++
+		}
+	}
+	return cleaned
 }
 
 func startOfDay(t time.Time) time.Time {
@@ -296,7 +368,7 @@ func isExpiredLogFile(name string, modTime time.Time, cutoff time.Time) bool {
 	}
 
 	switch name {
-	case logFileBaseName, "crash.log", "update.log":
+	case logFileBaseName, "crash.log", "update.log", "supervisor.log":
 		return modTime.Before(cutoff)
 	default:
 		return false
@@ -346,24 +418,39 @@ func parseZapLevel(level string) zapcore.Level {
 	return zap.InfoLevel
 }
 
+// ChildLogOutput gives a worker the parent's level and a serialized sink for its formatted lines.
+// Only the parent should open, rotate, or maintain the active file.
+func (l *Log) ChildLogOutput() (io.Writer, string) {
+	if l.fileWriter != nil {
+		return l.fileWriter, l.level.Level().String()
+	}
+	return l.writer, l.level.Level().String()
+}
+
+// InitChildLogger directs a short-lived process's diagnostics to its parent without opening a log file.
+func InitChildLogger(output io.Writer, level string) {
+	logOnce.Do(func() {
+		atomicLevel := zap.NewAtomicLevelAt(parseZapLevel(level))
+		logInstance = &Log{logger: newOutputLogger(output, atomicLevel), writer: output, level: atomicLevel}
+		log.SetOutput(output)
+	})
+}
+
+func newOutputLogger(output io.Writer, level zap.AtomicLevel) *zap.Logger {
+	cfg := zap.NewDevelopmentEncoderConfig()
+	cfg.EncodeTime = nil
+	cfg.EncodeLevel = nil
+	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(cfg), zapcore.AddSync(output), level))
+}
+
 func createLogger(logFolder string, initialLevel zapcore.Level) (*zap.Logger, io.Writer, *Lumberjack, zap.AtomicLevel) {
 	fileWriter := &Lumberjack{
 		Filename:  path.Join(logFolder, logFileBaseName),
 		LocalTime: true,
 		Daily:     true,
 	}
-	writeSyncer := zapcore.AddSync(fileWriter)
 	atomicLevel := zap.NewAtomicLevelAt(initialLevel)
-
-	cfg := zap.NewDevelopmentEncoderConfig()
-	cfg.EncodeTime = nil
-	cfg.EncodeLevel = nil
-
-	zapLogger := zap.New(zapcore.NewCore(
-		zapcore.NewConsoleEncoder(cfg),
-		writeSyncer,
-		atomicLevel,
-	))
+	zapLogger := newOutputLogger(fileWriter, atomicLevel)
 
 	reader, writer := io.Pipe()
 	Go(NewTraceContext(), "log reader", func() {

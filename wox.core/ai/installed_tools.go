@@ -64,7 +64,7 @@ func startInstalledToolBridge(ctx context.Context, options common.ChatOptions, e
 	path := "/" + rand.Text()
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	httpServer := &http.Server{ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != path || r.Header.Get("Origin") != "" {
+		if r.Host != listener.Addr().String() || r.URL.Path != path || r.Header.Get("Origin") != "" {
 			http.NotFound(w, r)
 			return
 		}

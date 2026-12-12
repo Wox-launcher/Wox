@@ -62,6 +62,11 @@ func ClassifyPluginArtifact(runtime Runtime, downloadURL string) (PluginArtifact
 		default:
 			return PluginArtifactUnknown, fmt.Errorf("unsupported NODEJS plugin download extension %s", ext)
 		}
+	case PLUGIN_RUNTIME_WASM:
+		if ext != ".wox" {
+			return PluginArtifactUnknown, fmt.Errorf("WASM plugins must be delivered as .wox packages")
+		}
+		return PluginArtifactPackage, nil
 	case PLUGIN_RUNTIME_GO:
 		if ext != ".wox" {
 			return PluginArtifactUnknown, fmt.Errorf("GO plugins must be delivered as .wox packages")
@@ -105,38 +110,58 @@ func ValidateStorePluginManifest(manifest StorePluginManifest) error {
 	if err != nil {
 		return err
 	}
+	if ConvertToRuntime(string(manifest.Runtime)) == PLUGIN_RUNTIME_WASM {
+		return validateMinWoxVersionFloor(manifest, "WASM plugin", WasmPluginMinWoxVersion)
+	}
 	if kind != PluginArtifactSingleFile {
 		return nil
 	}
+	return validateMinWoxVersionFloor(manifest, "single-file plugin", SingleFilePluginMinWoxVersion)
+}
+
+func validateMinWoxVersionFloor(manifest StorePluginManifest, label string, minFloor string) error {
 	if strings.TrimSpace(manifest.MinWoxVersion) == "" {
-		return fmt.Errorf("single-file plugin %s must declare MinWoxVersion", manifest.Id)
+		return fmt.Errorf("%s %s must declare MinWoxVersion", label, manifest.Id)
 	}
 	required, err := semver.NewVersion(manifest.MinWoxVersion)
 	if err != nil {
-		return fmt.Errorf("single-file plugin %s has invalid MinWoxVersion %q: %w", manifest.Id, manifest.MinWoxVersion, err)
+		return fmt.Errorf("%s %s has invalid MinWoxVersion %q: %w", label, manifest.Id, manifest.MinWoxVersion, err)
 	}
-	floor, err := semver.NewVersion(SingleFilePluginMinWoxVersion)
+	floor, err := semver.NewVersion(minFloor)
 	if err != nil {
-		return fmt.Errorf("invalid SingleFilePluginMinWoxVersion %q: %w", SingleFilePluginMinWoxVersion, err)
+		return fmt.Errorf("invalid %s minimum version %q: %w", label, minFloor, err)
 	}
 	if required.LessThan(floor) {
-		return fmt.Errorf("single-file plugin %s MinWoxVersion %s is below %s", manifest.Id, required.String(), floor.String())
+		return fmt.Errorf("%s %s MinWoxVersion %s is below %s", label, manifest.Id, required.String(), floor.String())
 	}
 	return nil
 }
 
-// ValidateSingleFileHeaderMatchesManifest checks ID, runtime, and version agreement.
-func ValidateSingleFileHeaderMatchesManifest(header Metadata, manifest StorePluginManifest) error {
-	if !strings.EqualFold(header.Id, manifest.Id) {
-		return fmt.Errorf("single-file plugin header Id %s does not match store manifest Id %s", header.Id, manifest.Id)
+// validateArtifactMetadataMatchesManifest checks ID, runtime, and version agreement.
+func validateArtifactMetadataMatchesManifest(metadata Metadata, manifest StorePluginManifest) error {
+	if !strings.EqualFold(metadata.Id, manifest.Id) {
+		return fmt.Errorf("plugin metadata Id %s does not match store manifest Id %s", metadata.Id, manifest.Id)
 	}
-	if ConvertToRuntime(header.Runtime) != ConvertToRuntime(string(manifest.Runtime)) {
-		return fmt.Errorf("single-file plugin header Runtime %s does not match store manifest Runtime %s", header.Runtime, manifest.Runtime)
+	if ConvertToRuntime(metadata.Runtime) != ConvertToRuntime(string(manifest.Runtime)) {
+		return fmt.Errorf("plugin metadata Runtime %s does not match store manifest Runtime %s", metadata.Runtime, manifest.Runtime)
 	}
-	headerVersion, headerErr := semver.NewVersion(header.Version)
+	metadataVersion, metadataErr := semver.NewVersion(metadata.Version)
 	manifestVersion, manifestErr := semver.NewVersion(manifest.Version)
-	if headerErr != nil || manifestErr != nil || headerVersion == nil || manifestVersion == nil || !headerVersion.Equal(manifestVersion) {
-		return fmt.Errorf("single-file plugin header Version %s does not match store manifest Version %s", header.Version, manifest.Version)
+	if metadataErr != nil || manifestErr != nil || !metadataVersion.Equal(manifestVersion) {
+		return fmt.Errorf("plugin metadata Version %s does not match store manifest Version %s", metadata.Version, manifest.Version)
+	}
+	if ConvertToRuntime(metadata.Runtime) == PLUGIN_RUNTIME_WASM {
+		if err := metadata.ValidatePermissions(); err != nil {
+			return err
+		}
+		var catalog MetadataPermissions
+		if manifest.Permissions != nil {
+			catalog = *manifest.Permissions
+		}
+		actual := metadata.effectivePermissions()
+		if !addedPermissions(catalog, actual).empty() || !addedPermissions(actual, catalog).empty() {
+			return fmt.Errorf("plugin permissions differ from the reviewed store manifest")
+		}
 	}
 	return nil
 }

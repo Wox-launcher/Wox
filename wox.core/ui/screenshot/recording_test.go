@@ -426,9 +426,88 @@ func TestRecordingToolbarLayoutUsesEveryOutsideEdgeAndCollapsesForFullscreen(t *
 			}
 		})
 	}
-	_, hotspot, collapsed := recordingToolbarLayout(frame, frame, recordingToolbarWidth, recordingToolbarHeight)
-	if !collapsed || hotspot.Width != 18 || hotspot.Height != recordingToolbarHeight {
-		t.Fatalf("fullscreen hotspot = %+v collapsed=%t", hotspot, collapsed)
+	_, compact, collapsed := recordingToolbarLayout(frame, frame, recordingToolbarWidth, recordingToolbarHeight)
+	if !collapsed || compact != (Rect{}) {
+		t.Fatalf("fullscreen recording has no outside placement: compact=%+v collapsed=%t", compact, collapsed)
+	}
+}
+
+func TestRecordingToolbarKeepsCompactControlsOutsideNearFullscreenCrop(t *testing.T) {
+	const scale = 2.5
+	frame := Rect{X: -5120, Y: -300, Width: 3778, Height: 2724}
+	selection := Rect{X: frame.X + 98, Y: frame.Y + 86, Width: 3520, Height: 2562}
+	_, compact, collapsed := recordingToolbarLayout(frame, selection, recordingToolbarWidth*scale, recordingToolbarHeight*scale)
+	if !collapsed || compact.Width != recordingToolbarButton*scale || compact.Height != 2*recordingToolbarButton*scale {
+		t.Fatalf("near-fullscreen recording compact bounds = %+v, collapsed=%t", compact, collapsed)
+	}
+	if compact.X <= selection.X+selection.Width || compact.X+compact.Width > frame.X+frame.Width {
+		t.Fatalf("compact controls must fit in the right gutter: toolbar=%+v selection=%+v", compact, selection)
+	}
+	pause, stop := recordingCompactToolbarButtons(Size{Width: compact.Width, Height: compact.Height})
+	if stop.Y != pause.Height || screenshotEditorRectsOverlap(pause, stop) {
+		t.Fatalf("compact pause and stop targets must occupy separate rows: pause=%+v stop=%+v", pause, stop)
+	}
+}
+
+func TestRecordingToolbarCanUseAnAdjacentDisplayAtItsScale(t *testing.T) {
+	selection := Rect{Width: 1920, Height: 1080}
+	display := Rect{X: -1500, Y: -1600, Width: 1500, Height: 1500}
+	const scale = 2
+	bar, _, collapsed := recordingToolbarLayout(display, selection, recordingToolbarWidth*scale, recordingToolbarHeight*scale)
+	if collapsed || bar.X < display.X || bar.Y < display.Y || bar.X+bar.Width > display.X+display.Width || bar.Y+bar.Height > display.Y+display.Height {
+		t.Fatalf("toolbar must fit on the adjacent display: toolbar=%+v display=%+v collapsed=%t", bar, display, collapsed)
+	}
+}
+
+func TestRecordingToolbarInsideSelectionStaysOnTheActiveDisplay(t *testing.T) {
+	const scale = 2.5
+	frame := Rect{X: -5120, Y: -300, Width: 3778, Height: 2724}
+	selection := Rect{X: frame.X + 80, Y: frame.Y + 50, Width: frame.Width + 200, Height: frame.Height + 100}
+	want := Rect{X: frame.X + frame.Width - 220, Y: frame.Y + frame.Height - 120, Width: 200, Height: 100}
+	if got := recordingToolbarInsideSelection(frame, selection, scale); got != want {
+		t.Fatalf("in-selection toolbar = %+v, want %+v", got, want)
+	}
+}
+
+func TestRecordingCompactStopAndCaptureCommandPreservePreview(t *testing.T) {
+	if (&recordingToolbarState{}).stopFromCaptureCommand() {
+		t.Fatal("the screenshot command must not start a take while the toolbar is ready")
+	}
+	t.Run("compact stop button", func(t *testing.T) {
+		state, encoder := newRecordingToolbarStopTestState()
+		state.collapsedBounds = Rect{Width: 100, Height: 200}
+		state.toolbarPointer(PointerEvent{
+			Kind: PointerDown, Button: PointerButtonPrimary, Position: Point{X: 50, Y: 150},
+		})
+		verifyRecordingToolbarStopped(t, state, encoder)
+	})
+	t.Run("repeat screenshot command", func(t *testing.T) {
+		state, encoder := newRecordingToolbarStopTestState()
+		if !state.stopFromCaptureCommand() {
+			t.Fatal("the screenshot command must stop an active take")
+		}
+		verifyRecordingToolbarStopped(t, state, encoder)
+		if !state.stopFromCaptureCommand() || state.recordingStatus() != recordingStateSave {
+			t.Fatal("repeating the screenshot command must leave the preview available")
+		}
+	})
+}
+
+func newRecordingToolbarStopTestState() (*recordingToolbarState, *recordingTestEncoder) {
+	encoder := &recordingTestEncoder{}
+	return &recordingToolbarState{collapsed: true, session: &recordingSession{
+		state:  recordingStateRecording,
+		config: recordingSessionConfig{Encoder: encoder, Now: time.Now},
+	}}, encoder
+}
+
+func verifyRecordingToolbarStopped(t *testing.T, state *recordingToolbarState, encoder *recordingTestEncoder) {
+	t.Helper()
+	waitForRecordingState(t, state.session, recordingStateSave)
+	encoder.mu.Lock()
+	defer encoder.mu.Unlock()
+	if !encoder.finalized || encoder.aborted {
+		t.Fatal("stopping must finalize the take")
 	}
 }
 
@@ -677,13 +756,20 @@ func TestRecordingDurationTickerStopsSafely(t *testing.T) {
 	state.stopDurationTicker()
 }
 
-func TestRecordingSaveDialogCanHidePreviewSurfacesWithoutWindows(t *testing.T) {
+func TestRecordingSaveDialogCancellationRestoresPreview(t *testing.T) {
 	state := &recordingToolbarState{
 		platform: screenshotEditorPlatform{retainRecordingBorder: true},
 		session:  &recordingSession{state: recordingStateSave},
 	}
-	state.hidePreviewSurfacesForDialog()
-	state.restorePreviewSurfacesAfterDialog()
+	path, err := state.chooseRecordingExportPath(recordingExportMP4, func(SaveFileOptions) (string, error) {
+		if !state.exporting {
+			t.Fatal("preview updates must be suspended before opening the picker")
+		}
+		return "", nil
+	})
+	if err != nil || path != "" || state.exporting || state.recordingStatus() != recordingStateSave {
+		t.Fatalf("cancelled picker: path=%q, err=%v, exporting=%v, status=%v", path, err, state.exporting, state.recordingStatus())
+	}
 }
 
 func TestRecordingRecordIconUsesRingAndDot(t *testing.T) {
@@ -1194,7 +1280,7 @@ func TestExportRecordingAtomicallyRejectsTemporaryFileAsTarget(t *testing.T) {
 	if err := os.WriteFile(path, []byte("video"), 0o600); err != nil {
 		t.Fatalf("write recording: %v", err)
 	}
-	if err := exportRecordingAtomically(context.Background(), path, path, recordingExportMP4, 0, nil); err == nil {
+	if err := exportRecordingAtomically(context.Background(), path, path, recordingExportMP4, 60, 0, nil); err == nil {
 		t.Fatal("publishing over the temporary file should be rejected")
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -1278,6 +1364,52 @@ func TestFFmpegRecordingEncoderHoldsFramesAcrossCaptureGaps(t *testing.T) {
 	}
 	if !bytes.Equal(writer.Bytes()[frameBytes*3:], secondYUV) {
 		t.Fatal("latest capture should be written at its timeline position")
+	}
+}
+
+func TestRecordingI420MatchesPortableConversionForStridedFrames(t *testing.T) {
+	parent := image.NewRGBA(image.Rect(0, 0, 23, 10))
+	for i := range parent.Pix {
+		parent.Pix[i] = byte(i*37 + i/19)
+	}
+	frame := parent.SubImage(image.Rect(3, 1, 17, 9)).(*image.RGBA)
+	want := make([]byte, 14*8*3/2)
+	writeRecordingI420Go(frame, want)
+	spare := make([]byte, len(want))
+	got, err := recordingI420(frame, spare)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("I420 conversion differs from the portable reference: %v", err)
+	}
+	if &got[0] != &spare[0] {
+		t.Fatal("I420 conversion did not reuse the encoder buffer")
+	}
+}
+
+func TestRecordingCaptureBufferStaysOwnedUntilRecycled(t *testing.T) {
+	var pixel byte
+	session := &recordingSession{
+		freeFrames: make(chan *image.RGBA, recordingFrameQueueSize+2),
+		config: recordingSessionConfig{
+			PixelBounds: image.Rect(0, 0, 4, 2),
+			CaptureInto: func(frame *image.RGBA) error {
+				pixel++
+				frame.Pix[0] = pixel
+				return nil
+			},
+		},
+	}
+	_, first, err := session.captureFrame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, second, err := session.captureFrame()
+	if err != nil || first == second || first.Pix[0] != 1 {
+		t.Fatalf("a new capture overwrote an in-flight frame: %v", err)
+	}
+	session.recycleCaptureBuffer(first)
+	_, reused, err := session.captureFrame()
+	if err != nil || reused != first || second.Pix[0] != 2 {
+		t.Fatalf("capture did not reuse the released frame: %v", err)
 	}
 }
 

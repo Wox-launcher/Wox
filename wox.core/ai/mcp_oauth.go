@@ -20,7 +20,6 @@ import (
 	"golang.org/x/oauth2"
 )
 
-const mcpOAuthCallbackAddr = "127.0.0.1:19788"
 const mcpOAuthCallbackPath = "/mcp/oauth/callback"
 
 var mcpOAuthTokens = util.NewHashMap[string, string]()
@@ -60,7 +59,7 @@ func (t *mcpOAuthTransport) authorize(ctx context.Context, failed *http.Request,
 
 	authServer, err := discoverMCPAuthServer(ctx, metadataURL, resource)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("MCP OAuth discovery failed for %s: %s", t.config.Name, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("MCP OAuth discovery failed: %T", err))
 		return "", err
 	}
 
@@ -72,7 +71,7 @@ func (t *mcpOAuthTransport) authorize(ctx context.Context, failed *http.Request,
 
 	token, err = t.authorizationCodeToken(ctx, authServer)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("MCP OAuth login failed for %s: %s", t.config.Name, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("MCP OAuth login failed: %T", err))
 		return "", err
 	}
 	mcpOAuthTokens.Store(t.config.Name, token)
@@ -122,7 +121,6 @@ func (t *mcpOAuthTransport) authorizationCodeToken(ctx context.Context, authServ
 		return "", fmt.Errorf("authorization server metadata is incomplete")
 	}
 
-	redirectURL := "http://" + mcpOAuthCallbackAddr + mcpOAuthCallbackPath
 	cfg := &oauth2.Config{
 		ClientID:     interpolateMCPValue(t.config.Auth.ClientID),
 		ClientSecret: interpolateMCPValue(t.config.Auth.ClientSecret),
@@ -130,17 +128,21 @@ func (t *mcpOAuthTransport) authorizationCodeToken(ctx context.Context, authServ
 			AuthURL:  authServer.AuthorizationEndpoint,
 			TokenURL: authServer.TokenEndpoint,
 		},
-		RedirectURL: redirectURL,
-		Scopes:      trimStringList(t.config.Auth.Scopes),
+		Scopes: trimStringList(t.config.Auth.Scopes),
 	}
 
 	state := uuid.NewString()
-	authURL := cfg.AuthCodeURL(state, oauth2.AccessTypeOffline)
-	code, err := waitMCPOAuthCode(ctx, authURL, state)
+	verifier := oauth2.GenerateVerifier()
+	code, err := waitMCPOAuthCode(ctx, state, func(redirectURL string) error {
+		// The token exchange must use the same redirect URI as the browser.
+		cfg.RedirectURL = redirectURL
+		authURL := cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(verifier))
+		return browser.OpenURL(authURL, "")
+	})
 	if err != nil {
 		return "", err
 	}
-	token, err := cfg.Exchange(ctx, code)
+	token, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
 		return "", err
 	}
@@ -150,45 +152,56 @@ func (t *mcpOAuthTransport) authorizationCodeToken(ctx context.Context, authServ
 	return token.AccessToken, nil
 }
 
-func waitMCPOAuthCode(ctx context.Context, authURL, state string) (string, error) {
-	listener, err := net.Listen("tcp", mcpOAuthCallbackAddr)
+// Each authorization owns its loopback port only while waiting for the callback.
+func waitMCPOAuthCode(ctx context.Context, state string, openAuthorization func(redirectURL string) error) (string, error) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return "", fmt.Errorf("MCP OAuth callback port %s is in use; register http://%s%s as the redirect URL", mcpOAuthCallbackAddr, mcpOAuthCallbackAddr, mcpOAuthCallbackPath)
+		return "", fmt.Errorf("listen for MCP OAuth callback: %w", err)
 	}
 	defer listener.Close()
+
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
 
 	type result struct {
 		code string
 		err  error
 	}
 	results := make(chan result, 1)
+	finish := func(item result) {
+		select {
+		case results <- item:
+		default:
+		}
+	}
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second}
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != mcpOAuthCallbackPath {
+		if r.Method != http.MethodGet || r.Host != listener.Addr().String() || r.URL.Path != mcpOAuthCallbackPath {
 			http.NotFound(w, r)
 			return
 		}
 		if got := r.URL.Query().Get("state"); got != state {
 			http.Error(w, "invalid OAuth state", http.StatusBadRequest)
-			results <- result{err: fmt.Errorf("invalid OAuth state")}
 			return
 		}
 		if errMsg := r.URL.Query().Get("error"); errMsg != "" {
 			http.Error(w, errMsg, http.StatusBadRequest)
-			results <- result{err: fmt.Errorf("OAuth error: %s", errMsg)}
+			finish(result{err: fmt.Errorf("OAuth error: %s", errMsg)})
 			return
 		}
 		code := r.URL.Query().Get("code")
 		if code == "" {
 			http.Error(w, "missing authorization code", http.StatusBadRequest)
-			results <- result{err: fmt.Errorf("missing authorization code")}
+			finish(result{err: fmt.Errorf("missing authorization code")})
 			return
 		}
 		_, _ = io.WriteString(w, "Wox MCP authorization finished. You can close this window.")
-		results <- result{code: code}
+		finish(result{code: code})
 	})
 	go func() {
-		_ = server.Serve(listener)
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+			finish(result{err: err})
+		}
 	}()
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -196,10 +209,10 @@ func waitMCPOAuthCode(ctx context.Context, authURL, state string) (string, error
 		_ = server.Shutdown(shutdownCtx)
 	}()
 
-	if err := browser.OpenURL(authURL, ""); err != nil {
+	if err := openAuthorization("http://" + listener.Addr().String() + mcpOAuthCallbackPath); err != nil {
 		return "", fmt.Errorf("open OAuth browser: %w", err)
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("MCP OAuth: opened browser for %s", authURL))
+	util.GetLogger().Info(ctx, "MCP OAuth: opened authorization page")
 
 	select {
 	case <-ctx.Done():

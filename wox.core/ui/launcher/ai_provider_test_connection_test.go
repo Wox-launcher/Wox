@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3"
 	"wox/ai"
+	"wox/common"
 	"wox/util"
 )
 
@@ -36,6 +36,28 @@ func TestAIProviderTestUsesUnsavedConnection(t *testing.T) {
 	if err := provider.Ping(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+
+	// A compatible gateway can support only Chat Completions even though GET /models works.
+	config = aiProviderFromValues(map[string]string{"Name": "openai", "Alias": "relay", "Host": "http://example.test/v1", "ApiKey": "unsaved-key"})
+	var paths []string
+	client.Transport = providerTestTransport(func(r *http.Request) (*http.Response, error) {
+		paths = append(paths, r.URL.Path)
+		status, body := http.StatusOK, `{"choices":[{"message":{"content":"OK"}}]}`
+		if r.URL.Path == "/v1/responses" {
+			status, body = http.StatusNotFound, `{"error":{"message":"route not found"}}`
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	key, result := probeAIProvider(t.Context(), config, "demo")
+	if key != "i18n:ui_ai_provider_test_success" || result == nil || result.Responses != common.UnknownCapability || result.Preferred != common.AIProtocolChatCompletions || strings.Join(paths, ",") != "/v1/responses,/v1/chat/completions" {
+		t.Fatalf("unexpected Auto result: %s %+v %v", key, result, paths)
+	}
+	paths = nil
+	config.APIFormat = common.AIProtocolResponses
+	key, result = probeAIProvider(t.Context(), config, "demo")
+	if key != "i18n:ui_ai_provider_test_failed" || result == nil || result.Preferred != common.AIProtocolAuto || strings.Join(paths, ",") != "/v1/responses" {
+		t.Fatalf("pinned endpoint fell back: %s %+v %v", key, result, paths)
+	}
 }
 
 func TestAIProviderTestResultAndInvalidation(t *testing.T) {
@@ -45,7 +67,8 @@ func TestAIProviderTestResultAndInvalidation(t *testing.T) {
 	}{
 		{nil, "i18n:ui_ai_provider_test_success"},
 		{context.DeadlineExceeded, "i18n:ui_ai_provider_test_timeout"},
-		{&openai.Error{StatusCode: 401}, "i18n:ui_ai_provider_test_auth"},
+		{&ai.ProviderAPIError{StatusCode: 401}, "i18n:ui_ai_provider_test_auth"},
+		{&ai.ProviderAPIError{StatusCode: 403}, "i18n:ui_ai_provider_test_auth"},
 		{&net.OpError{Op: "dial", Err: errors.New("refused")}, "i18n:ui_ai_provider_test_unreachable"},
 		{errors.New("secret"), "i18n:ui_ai_provider_test_failed"},
 	} {

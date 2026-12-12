@@ -14,10 +14,12 @@ import (
 	"sync"
 	"unicode"
 	"wox/common"
+	"wox/common/widget"
 	"wox/i18n"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 var ErrFeatureNotSupported = errors.New("Plugin does not support this feature")
@@ -55,8 +57,8 @@ const (
 	// query return the layout that matches its current results.
 	MetadataFeatureResultPreviewWidthRatio MetadataFeatureName = "resultPreviewWidthRatio"
 
-	// enable this feature to support MRU (Most Recently Used) functionality
-	// plugin must implement OnMRURestore callback to restore results from MRU data
+	// Deprecated: Set QueryResult.Restore and implement RestoreQueryResult instead.
+	// Kept only for legacy third-party plugin MRU fallback.
 	MetadataFeatureMRU MetadataFeatureName = "mru"
 
 	// enable this feature to display results in a grid layout instead of list
@@ -66,9 +68,17 @@ const (
 	MetadataFeatureGridLayout MetadataFeatureName = "gridLayout"
 )
 
+// SystemPluginGuideBaseURL is the origin for built-in plugin documentation.
+const SystemPluginGuideBaseURL = "https://www.woxlauncher.com"
+
 // Metadata parsed from plugin.json, see `Plugin.json.md` for more detail
 // All properties are immutable after initialization
 type Metadata struct {
+	PluginTools   []ManifestTool         `json:",omitempty"`
+	ResultActions []ManifestResultAction `json:",omitempty"`
+	Lifecycle     *LifecycleDeclaration  `json:",omitempty"`
+	// Permissions is enforced by Core for network access and, for sandboxed runtimes, sensitive APIs.
+	Permissions       *MetadataPermissions `json:",omitempty"`
 	Id                string
 	Name              common.I18nString // support i18n: prefix, so don't use "name" directly
 	Author            string
@@ -87,6 +97,7 @@ type Metadata struct {
 	Commands           []MetadataCommand
 	SupportedOS        []string
 	Features           []MetadataFeature
+	Widgets            []widget.Declaration `json:",omitempty"`
 	Glances            []MetadataGlance
 	SettingDefinitions definition.PluginSettingDefinitions
 	QueryRequirements  MetadataQueryRequirements
@@ -102,13 +113,9 @@ type Metadata struct {
 	// It is populated during metadata initialization and not read from plugin.json.
 	Directory string `json:"-"`
 
-	//for dev plugin
-	IsDev              bool   `json:"-"` // plugins loaded from `local plugin directories` which defined in wpm settings
-	DevPluginDirectory string `json:"-"` // absolute path to dev plugin directory defined in wpm settings, only available when IsDev is true
-
 	// cache for translations
-	translateCache     *util.HashMap[string, string] `json:"-"`
-	translateCacheOnce sync.Once                     `json:"-"`
+	translateCache     *util.HashMap[string, metadataTranslation] `json:"-"`
+	translateCacheOnce sync.Once                                  `json:"-"`
 }
 
 func (m *Metadata) GetIconOrDefault(pluginDirectory string, defaultImage common.WoxImage) common.WoxImage {
@@ -291,22 +298,52 @@ func (m *Metadata) GetFeatureParamsForResultPreviewWidthRatioCommand(command str
 }
 
 type MetadataFeatureParamsMRU struct {
-	// HashBy controls how MRU identity hash is calculated for this plugin.
+	// HashBy controls how legacy MRU identity hash is calculated.
 	// Supported values:
-	//   - "title"    (default): use result Title + SubTitle (backward compatible)
+	//   - "title"    (default): use result Title + SubTitle
 	//   - "rawQuery": use original Query.RawQuery as identity
 	//   - "search":  use Query.Search as identity
 	//   - "identityKey": use result IdentityKey when available. "scoreKey" is the older name.
 	HashBy string
+
+	// Dynamic preserves legacy MRU dynamic refresh declarations (Dynamic: true or RefreshIntervalSeconds > 0).
+	Dynamic bool
 }
 
 func (m *Metadata) GetFeatureParamsForMRU() (MetadataFeatureParamsMRU, error) {
 	for _, feature := range m.Features {
 		if strings.EqualFold(feature.Name, MetadataFeatureMRU) {
 			params := MetadataFeatureParamsMRU{HashBy: "title"}
-			if v, ok := feature.Params["HashBy"]; ok && v != "" {
-				if hashby, ok := v.(string); ok {
-					params.HashBy = strings.ToLower(hashby)
+			for key, v := range feature.Params {
+				switch strings.ToLower(key) {
+				case "hashby":
+					if hashby, ok := v.(string); ok && hashby != "" {
+						params.HashBy = strings.ToLower(hashby)
+					}
+				case "dynamic":
+					switch typed := v.(type) {
+					case bool:
+						params.Dynamic = typed
+					case string:
+						if strings.EqualFold(strings.TrimSpace(typed), "true") {
+							params.Dynamic = true
+						}
+					}
+				case "refreshintervalseconds":
+					switch typed := v.(type) {
+					case int:
+						if typed > 0 {
+							params.Dynamic = true
+						}
+					case float64:
+						if typed > 0 {
+							params.Dynamic = true
+						}
+					case string:
+						if parsed, err := strconv.Atoi(strings.TrimSpace(typed)); err == nil && parsed > 0 {
+							params.Dynamic = true
+						}
+					}
 				}
 			}
 			return params, nil
@@ -666,15 +703,20 @@ func (m *Metadata) translateEn(ctx context.Context, text common.I18nString) stri
 	return i18n.GetI18nManager().TranslateWoxEnUs(ctx, rawText)
 }
 
+type metadataTranslation struct {
+	revision uint64
+	text     string
+}
+
 func (m *Metadata) translate(ctx context.Context, text common.I18nString) string {
 	rawText := strings.TrimSpace(string(text))
 	m.translateCacheOnce.Do(func() {
-		m.translateCache = util.NewHashMap[string, string]()
+		m.translateCache = util.NewHashMap[string, metadataTranslation]()
 	})
-	langCode := i18n.GetI18nManager().GetCurrentLangCode()
+	langCode, revision := i18n.GetI18nManager().ActiveLanguage()
 	cacheKey := string(langCode) + "|" + rawText
-	if cached, ok := m.translateCache.Load(cacheKey); ok {
-		return cached
+	if cached, ok := m.translateCache.Load(cacheKey); ok && cached.revision == revision {
+		return cached.text
 	}
 
 	translated := i18n.GetI18nManager().TranslateI18nMap(ctx, rawText, m.I18n)
@@ -685,7 +727,7 @@ func (m *Metadata) translate(ctx context.Context, text common.I18nString) string
 	// (glance values, notification titles), and caching every distinct untranslated
 	// string turned this per-plugin map into an unbounded leak.
 	if translated != rawText {
-		m.translateCache.Store(cacheKey, translated)
+		m.translateCache.Store(cacheKey, metadataTranslation{revision: revision, text: translated})
 	}
 	return translated
 }
@@ -715,13 +757,13 @@ func (m *Metadata) LoadPluginI18nFromDirectory(ctx context.Context) {
 
 		content, readErr := os.ReadFile(path.Join(langDir, entry.Name()))
 		if readErr != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read lang file %s: %s", entry.Name(), readErr.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read language file: %s", diagnostic.ErrorKind(readErr)))
 			continue
 		}
 
 		translations, parseErr := flattenI18nJSON(content)
 		if parseErr != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to parse lang file %s: %s", entry.Name(), parseErr.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to parse language file: %s", diagnostic.ErrorKind(parseErr)))
 			continue
 		}
 

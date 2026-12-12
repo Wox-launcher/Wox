@@ -16,18 +16,24 @@ import (
 	"wox/ui"
 	"wox/util"
 	"wox/util/selection"
+	"wox/util/windowhook"
 
 	// Import all system plugins to trigger their init() functions
 	// This ensures all system plugins are registered in plugin.AllSystemPlugin
-	_ "wox/plugin/system" // Contains multiple root-level plugins: ai_command.go, backup.go, browser.go, etc.
+	_ "wox/plugin/system" // Contains remaining root-level plugins: ai_command.go, backup.go, color.go, etc.
 	_ "wox/plugin/system/app"
+	_ "wox/plugin/system/browser"
 	_ "wox/plugin/system/calculator"
 	_ "wox/plugin/system/converter"
+	_ "wox/plugin/system/doctor"
+	_ "wox/plugin/system/feedback"
 	_ "wox/plugin/system/file_search"
-	_ "wox/plugin/system/notes"
+	_ "wox/plugin/system/folder"
+	_ "wox/plugin/system/screenshot"
 	_ "wox/plugin/system/snippets"
 	_ "wox/plugin/system/sys"
 	_ "wox/plugin/system/websearch"
+	_ "wox/plugin/system/wpm"
 )
 
 var (
@@ -347,7 +353,11 @@ func ensureServicesInitialized(t *testing.T) {
 		}
 
 		// Extract resources
-		err = resource.Extract(ctx)
+		skipOther, hookErr := windowhook.PrepareRuntime(resource.OthersFS)
+		if hookErr != nil {
+			t.Fatalf("Failed to prepare window hook runtime: %v", hookErr)
+		}
+		err = resource.Extract(ctx, skipOther)
 		if err != nil {
 			t.Fatalf("Failed to extract resources: %v", err)
 		}

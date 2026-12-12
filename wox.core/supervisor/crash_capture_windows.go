@@ -9,6 +9,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,9 +20,6 @@ import (
 	"strings"
 	"time"
 	"unsafe"
-
-	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 )
 
 const (
@@ -65,7 +64,7 @@ func (m *Manager) ConfigureCrashCapture(ctx context.Context, assets CrashCapture
 	if err := registerWindowsCrashHandler(handlerPath); err != nil {
 		return err
 	}
-	m.logf("registered Windows crash handler: module=%s dumpDirectory=%s debugMode=%t", handlerPath, m.CrashDumpsDirectory(), DebugModeEnabled())
+	m.logf("registered Windows crash handler: debugMode=%t", DebugModeEnabled())
 	return nil
 }
 
@@ -170,7 +169,7 @@ func (m *Manager) addWindowsCrashDumps(zipWriter *zip.Writer) {
 			continue
 		}
 		if err := addExistingFile(zipWriter, filepath.Join(m.CrashDumpsDirectory(), entry.Name()), filepath.Join("windows-dumps", entry.Name())); err != nil {
-			m.logf("add dump to report failed: file=%s error=%v", entry.Name(), err)
+			m.logf("add dump to report failed: error=%T", err)
 		}
 	}
 }
@@ -185,7 +184,7 @@ func (m *Manager) waitForCrashArtifacts(pid int, runStartedAt time.Time) string 
 	}
 	deadline := crashDetectedAt.Add(wait)
 	reportedFailures := make(map[string]string)
-	m.logf("waiting for crash dump: pid=%d timeout=%s directory=%s", pid, wait, m.CrashDumpsDirectory())
+	m.logf("waiting for crash dump: pid=%d timeout=%s", pid, wait)
 	for time.Now().Before(deadline) {
 		for _, dumpPath := range m.findWindowsCrashDumps(pid, runStartedAt, crashDetectedAt) {
 			// A prior live hang snapshot is included in the report, but must not
@@ -197,7 +196,7 @@ func (m *Manager) waitForCrashArtifacts(pid int, runStartedAt time.Time) string 
 				preservedPath, err := m.copyWindowsCrashDump(dumpPath)
 				if err != nil {
 					if reportedFailures[dumpPath] != err.Error() {
-						m.logf("preserve crash dump failed: pid=%d source=%s error=%v", pid, dumpPath, err)
+						m.logf("preserve crash dump failed: pid=%d error=%T", pid, err)
 						reportedFailures[dumpPath] = err.Error()
 					}
 					continue

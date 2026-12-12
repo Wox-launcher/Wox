@@ -39,6 +39,73 @@ def result(result_id, callback, form=False):
 
 
 class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_new_queries_complete_while_superseded_query_handles_cancellation(self):
+        started = asyncio.Event()
+        canceled = asyncio.Event()
+        resume = asyncio.Event()
+        self.addCleanup(resume.set)
+        callback = AsyncMock()
+
+        async def query(ctx, value):
+            if value.id == "slow":
+                self.callbacks.find("a", "slow", "early").cache(result("early", callback))
+                started.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    canceled.set()
+                    await resume.wait()  # Simulate a plugin deferring cancellation until cleanup ends.
+            return [result("late", callback)]
+
+        self.plugin.query = query
+        request = asyncio.create_task(self.call("query", "a", "slow"))
+        await asyncio.wait_for(started.wait(), 1)
+        self.assertIn("early", self.callbacks.find("a", "slow", "early").results)
+        # The next RPC can arrive before Core's cancellation notification.
+        next_response = await asyncio.wait_for(self.call("query", "a", "next"), 1)
+        self.assertEqual(len(next_response["Results"]), 1)
+        await self.call("cancelQuery", "a", "slow", RequestId="a:slow:query")
+        await asyncio.wait_for(canceled.wait(), 1)
+        self.assertIsNone(self.callbacks.find("a", "slow", "early"))
+        latest_response = await asyncio.wait_for(self.call("query", "a", "latest"), 1)
+        self.assertEqual(len(latest_response["Results"]), 1)
+        self.assertEqual(len((await self.call("query", "other", "next"))["Results"]), 1)
+        resume.set()
+        self.assertEqual(await request, {"Results": []})
+        self.assertIsNone(self.callbacks.find("a", "slow", "late"))
+        self.assertIn("late", self.callbacks.find("a", "latest", "late").results)
+
+    async def test_concurrent_uncooperative_queries_are_capped_per_session(self):
+        releases = []
+
+        async def query(ctx, value):
+            gate = asyncio.Event()
+            releases.append(gate)
+            self.addCleanup(gate.set)
+            await gate.wait()
+            return [result("ok", lambda *_: None)]
+
+        self.plugin.query = query
+        pending = [asyncio.create_task(self.call("query", "a", f"q{i}")) for i in range(4)]
+        await asyncio.sleep(0)
+        self.assertEqual(len(releases), 4)
+        self.assertTrue((await self.call("query", "a", "overflow"))["QuerySkipped"])
+
+        other_session = asyncio.create_task(self.call("query", "other", "q0"))
+        await asyncio.sleep(0)
+        self.assertEqual(len(releases), 5)
+        releases.pop().set()
+        self.assertEqual(len((await other_session)["Results"]), 1)
+
+        releases.pop(0).set()
+        self.assertEqual(len((await pending[0])["Results"]), 1)
+        recovered = asyncio.create_task(self.call("query", "a", "recovered"))
+        await asyncio.sleep(0)
+        self.assertEqual(len(releases), 4)
+        while releases:
+            releases.pop().set()
+        await asyncio.gather(*pending[1:], recovered)
+
     async def test_plugin_preview_data_sends_chart_snapshot(self):
         from wox_plugin import UpdatePluginPreviewDataOption
 
@@ -96,9 +163,11 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
         preview = create_wox_view(lambda _session: Text(text="test"), lambda error: self.fail(str(error))).as_preview(
             on_dispose=lambda: disposed.append(True)
         )
-        pending.set_result([Result(id="row", title="row", sub_title="", icon=WoxImage(), preview=preview)])
+        row = Result(id="", title="row", sub_title="", icon=WoxImage(), preview=preview)
+        pending.set_result([row])
         await request
         self.assertEqual(disposed, [True])
+        self.assertEqual(row.id, "")
 
     async def test_rejected_preview_replacement_preserves_old_session(self):
         from wox_plugin import Text, create_wox_view
@@ -173,6 +242,7 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
         return await jsonrpc.handle_request_from_wox(
             Context.new(),
             {
+                "Id": f"{session}:{query}:{method}",
                 "PluginId": "owner",
                 "PluginName": "Owner",
                 "Method": method,
@@ -257,14 +327,14 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
 
         self.plugin.query = query
         old = asyncio.create_task(self.call("query", "a", "old"))
-        current = asyncio.create_task(self.call("query", "a", "current"))
+        current = asyncio.create_task(self.call("query", "b", "current"))
         await asyncio.sleep(0)
         pending["current"].set()
         await current
         pending["old"].set()
         await old
-        for query_id in ("old", "current"):
-            await self.call("action", "a", query_id, ResultId="row", ActionId="open")
+        for session, query_id in (("a", "old"), ("b", "current")):
+            await self.call("action", session, query_id, ResultId="row", ActionId="open")
         self.assertEqual(self.calls, ["old", "current"])
         late = asyncio.create_task(self.call("query", "a", "late"))
         await asyncio.sleep(0)
@@ -324,7 +394,8 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.api.update_result(context(), update))
         jsonrpc.logger.warning.assert_awaited_once()
         message = jsonrpc.logger.warning.call_args.args[1]
-        self.assertRegex(message, r"Owner.*row.*ambiguous.*SessionId/QueryId")
+        self.assertRegex(message, r"UpdateResult.*ambiguous.*SessionId/QueryId")
+        self.assertNotRegex(message, r"Owner|row")
         for query in ("old", "new"):
             self.assertIs(self.callbacks.find("a", query, "row").results["row"]["open"].action, original)
         await self.api.update_result(context("a", "new"), update)
@@ -347,3 +418,23 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.api.remove_result(ctx, option)).success)
         self.assertNotIn("row", self.callbacks.find("a", "current", "row").results)
         self.assertIn("row", self.callbacks.find("a", "old", "row").results)
+
+    async def test_restore_query_result_dispatches_plugin_method_and_caches_actions(self):
+        async def restore_query_result(_ctx, req):
+            code = req.data.get("code")
+            res = result("mru-row", lambda _c, _a: self.calls.append(f"exec:{code}"))
+            res.title = f"Restored:{req.identity_key}:{req.title}"
+            return res
+
+        self.plugin.restore_query_result = restore_query_result
+        restored = await self.call(
+            "restoreQueryResult",
+            "a",
+            "home",
+            ResultId="mru-row",
+            Request=json.dumps({"IdentityKey": "stock:aapl", "Title": "Apple", "Data": {"code": "AAPL"}}),
+        )
+        self.assertEqual(restored["Id"], "mru-row")
+        self.assertEqual(restored["Title"], "Restored:stock:aapl:Apple")
+        await self.call("action", "a", "home", ResultId="mru-row", ActionId="open")
+        self.assertEqual(self.calls, ["exec:AAPL"])

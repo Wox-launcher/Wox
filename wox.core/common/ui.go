@@ -100,15 +100,12 @@ type UI interface {
 	RecordHotkey(ctx context.Context, hotkey string, kind string)
 	OpenSettingWindow(ctx context.Context, windowContext SettingWindowContext)
 	OpenOnboardingWindow(ctx context.Context)
-	OpenNotesWindow(ctx context.Context, request NotesWindowRequest)
-	RefreshNotesWindow(ctx context.Context, noteID string)
 	OpenMacOSPermissionFlow(ctx context.Context, permissionType string)
 	PickFiles(ctx context.Context, params PickFilesParams) []string
 	CaptureScreenshot(ctx context.Context, request CaptureScreenshotRequest) (CaptureScreenshotResult, error)
 	// WriteClipboardImageFile asks the UI process to write an image file using its native clipboard owner.
 	WriteClipboardImageFile(ctx context.Context, filePath string) error
 	GetActiveWindowSnapshot(ctx context.Context) ActiveWindowSnapshot
-	GetServerPort(ctx context.Context) int
 	GetAllThemes(ctx context.Context) []Theme
 	GetCurrentTheme(ctx context.Context) Theme
 	ChangeTheme(ctx context.Context, theme Theme)
@@ -136,6 +133,8 @@ type UI interface {
 	// or the named session when one is present. Used for refresh gating and
 	// in-app notification routing.
 	IsVisible(ctx context.Context) bool
+	IsPrimarySession(sessionID string) bool
+	HasAnyVisibleSession() bool
 
 	// AI chat plugin related methods
 	SendChatResponse(ctx context.Context, chatData AIChatData)
@@ -267,10 +266,12 @@ type ScreenshotRect struct {
 // We keep the request explicit instead of inferring defaults in UI so both layers stay aligned
 // when tests trigger the flow directly through the UI bridge.
 type CaptureScreenshotRequest struct {
+	// Set when the invoking launcher should disappear before the helper freezes the desktop.
+	HideLauncherBeforeCapture bool `json:"-"`
 	// ExportDirectory is an in-process history destination supplied by Wox-owned callers.
 	ExportDirectory string `json:"-"`
-	// OnClipboardReady runs on the capture worker after successful publication, before history or scene work.
-	// This in-process callback lets Wox-owned callers notify immediately without changing file-based API completion.
+	// OnClipboardReady runs on the capture worker after a successful clipboard write, so callers can
+	// distinguish later history or scene errors from a failure to publish the image.
 	OnClipboardReady func() `json:"-"`
 	// Editable scenes are opt-in for Wox-owned screenshot history, never third-party captures.
 	SaveEditableScene  bool     `json:"saveEditableScene,omitempty"`
@@ -387,17 +388,21 @@ type ToastMsg struct {
 type SystemToolbarPriority int
 
 const (
+	SystemToolbarPriorityFallback     SystemToolbarPriority = 0
 	SystemToolbarPriorityWarning      SystemToolbarPriority = 10
 	SystemToolbarPriorityConfirmation SystemToolbarPriority = 20
 )
 
-// SystemToolbarAction describes an internal settings action.
+// SystemToolbarAction navigates to a core setting or a launcher query.
 type SystemToolbarAction struct {
+	ShowInToolbar bool
+	Execute       func(context.Context) `json:"-"`
 	Id            string
 	Name          string
 	Icon          WoxImage
 	SettingsPath  string
 	SettingsParam string
+	QueryText     string
 }
 
 // SystemToolbarMsg describes a plugin-independent system message; zero duration stays until cleared.
@@ -408,4 +413,6 @@ type SystemToolbarMsg struct {
 	Priority       SystemToolbarPriority
 	DisplaySeconds int
 	Actions        []SystemToolbarAction
+	// EmptyQueryFallback only appears in an empty search box with no active plugin toolbar message.
+	EmptyQueryFallback bool
 }

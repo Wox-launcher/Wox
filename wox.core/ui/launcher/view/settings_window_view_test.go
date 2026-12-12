@@ -105,20 +105,18 @@ func TestSettingsWindowMacContentGutterDragsWithoutCoveringPageControls(t *testi
 	const railWidth = float32(240)
 	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
 		return SettingsWindow(SettingsWindowProps{
-			Width: 1200, Height: 800, PageID: "cloud", Platform: "darwin", RailWidth: railWidth,
+			Width: 1200, Height: 800, PageID: "appearance", Platform: "darwin", RailWidth: railWidth,
 			TitleBar: SettingsTitleBar(SettingsTitleBarProps{
 				Width: 1200, RailWidth: railWidth, Platform: "darwin", OnDrag: func() { drags++ },
 			}),
 			Rail: woxwidget.Container{Width: railWidth, Height: 760},
-			Page: woxwidget.Container{Width: 960, Height: 800, Padding: woxwidget.Insets{Top: 34}, Child: woxwidget.Gesture{
-				ID: "page-control", OnTap: func() { taps++ }, Child: woxwidget.Container{Width: 120, Height: 32},
-			}},
+			Page: WidgetManagerPage(WidgetManagerProps{Width: 960, Height: 800, Title: "Widgets", Back: "Back", SearchLabel: "Search widgets", OnBack: func() { taps++ }}),
 		})
 	})
 	host.AttachServices(settingsWindowHostServices{})
 	defer host.Dispose()
 
-	frame := woxui.FrameInfo{Size: woxui.Size{Width: 1200, Height: 800}}
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 1200, Height: 800}, PixelSize: woxui.PixelSize{Width: 2400, Height: 1600}, Scale: 2}
 	var displayList woxui.DisplayList
 	host.Frame(&displayList, frame)
 

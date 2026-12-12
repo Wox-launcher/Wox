@@ -1,17 +1,19 @@
 package launcher
 
 import (
+	"context"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
 
 	"wox/plugin"
+	"wox/setting"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -188,9 +190,16 @@ func (a *App) applyQueryTextChangeLocked(text string) {
 		a.querySession.query.QueryRefinements = map[string]string{}
 	}
 	if a.querySession.query.QueryText == "" {
-		a.attention.attentionQueryWasGlobal = true
+		a.querySession.previousQueryWasGlobal = true
 	}
+	wasShowingWidgets := a.widgets.observing
 	a.querySession.query.QueryText = text
+	a.syncHomepageWidgetRow()
+	if !wasShowingWidgets && a.widgets.observing && len(a.widgets.cards) > 0 {
+		// Drop stale search results when returning to an active widget wall so the
+		// transition frame does not glue previous query rows underneath the widgets.
+		a.resultList.clearRows()
+	}
 	a.beginQueryGenerationLocked()
 	a.resultList.resultScrollDetached = false
 	a.querySession.beginQueryTransitionLocked(preservePluginLayout)
@@ -226,13 +235,13 @@ func (a *queryController) beginQueryTransitionLocked(preservePluginLayout bool) 
 	a.releaseRefreshResultHoldLocked()
 	a.resetQueryTransitionLocked()
 	a.resetQueryLoadingLocked()
-	if a.visible() && len(a.resultList.results) > 0 && (a.query.QueryText != "" || len(a.query.QueryScope.Plugins) > 0 || a.startPage() == "mru") {
+	if a.visible() && len(a.resultList.results) > 0 && (a.query.QueryText != "" || len(a.query.QueryScope.Plugins) > 0 || setting.NormalizeStartPage(a.startPage()) == setting.StartPageHomepage) {
 		queryID := a.query.QueryID
 		a.queryTransitionTimer = time.AfterFunc(staleQueryResultsDuration, func() {
 			if err := a.runOnUI("show pending query results", func() {
 				a.showPendingQueryResults(queryID, preservePluginLayout)
 			}); err != nil {
-				log.Printf("dispatch pending query results: %v", err)
+				util.GetLogger().Warn(context.Background(), "dispatch pending query results failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 	} else {
@@ -255,7 +264,7 @@ func (a *queryController) startQueryLoadingLocked() {
 	queryID := a.query.QueryID
 	a.queryLoadingTimer = time.AfterFunc(queryLoadingDelay, func() {
 		if err := a.runOnUI("show query loading", func() { a.showQueryLoading(queryID) }); err != nil {
-			log.Printf("dispatch query loading: %v", err)
+			util.GetLogger().Warn(context.Background(), "dispatch query loading failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -326,7 +335,7 @@ func (a *App) toggleRefinementBar() bool {
 		return true
 	}
 	if err := a.applyWindowBounds(); err != nil {
-		log.Printf("resize launcher for query refinements: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher for query refinements failed: "+diagnostic.ErrorKind(err))
 	}
 	_ = a.window.Invalidate()
 	return true
@@ -483,6 +492,10 @@ func (a *App) refreshRefinementResults() {
 	}
 }
 
+func refinementIsSingleChoice(refinement queryRefinement) bool {
+	return refinement.Type == plugin.QueryRefinementTypeSingleSelect || refinement.Type == plugin.QueryRefinementTypeSort
+}
+
 func normalizeRefinementValues(refinement queryRefinement, values []string) []string {
 	allowed := make(map[string]bool, len(refinement.Options))
 	for _, option := range refinement.Options {
@@ -504,10 +517,10 @@ func normalizeRefinementValues(refinement queryRefinement, values []string) []st
 	if len(normalized) == 0 && len(values) == 0 {
 		normalized = filter(refinement.DefaultValue)
 	}
-	if (refinement.Type == "singleSelect" || refinement.Type == "sort") && len(normalized) == 0 && len(refinement.Options) > 0 {
+	if refinementIsSingleChoice(refinement) && len(normalized) == 0 && len(refinement.Options) > 0 {
 		normalized = []string{refinement.Options[0].Value}
 	}
-	if (refinement.Type == "singleSelect" || refinement.Type == "sort") && len(normalized) > 1 {
+	if refinementIsSingleChoice(refinement) && len(normalized) > 1 {
 		normalized = normalized[:1]
 	}
 	return normalized

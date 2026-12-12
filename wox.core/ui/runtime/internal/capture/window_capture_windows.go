@@ -40,6 +40,15 @@ func CaptureWindowsWindow(hwnd uintptr, bounds image.Rectangle) (*image.RGBA, er
 	return pixels, nil
 }
 
+// testWindowsCaptureMSVCCxxGuard exposes the C++ SEH trampoline to Windows package tests.
+func testWindowsCaptureMSVCCxxGuard(raise bool) int32 {
+	var flag C.int32_t
+	if raise {
+		flag = 1
+	}
+	return int32(C.wox_capture_test_msvc_cxx_guard(flag))
+}
+
 // clipWindowsCapturedWindowCorners removes compositor shadow outside default or requested system rounding.
 // The preference alone is insufficient: maximized/snapped windows can retain it while displaying square corners.
 func clipWindowsCapturedWindowCorners(hwnd win.HWND, pixels *image.RGBA) {

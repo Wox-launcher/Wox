@@ -6,6 +6,7 @@ import (
 	"time"
 
 	previewview "wox/ui/launcher/view/preview"
+	"wox/ui/previewcontent"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
@@ -17,24 +18,21 @@ const nativeFilePreviewAutoLoadDelay = 180 * time.Millisecond
 func (a *App) buildNativeFilePreview(path string, autoLoad bool, palette uiPalette, width, height float32) woxwidget.Widget {
 	theme := palette.componentTheme()
 	if runtime.GOOS != "windows" {
-		return previewview.WebViewPreviewMessage("High-fidelity Office preview is currently available on Windows only.", theme.PreviewText, theme, width, height)
+		return a.unavailableFilePreview(path, a.language.translate("i18n:ui_file_preview_office_preview_windows_only"), palette, width, height)
 	}
 	active := a.nativeFile.nativeFilePreviewPath == path
 	if a.nativeFile.nativeFilePreviewError != "" && active {
-		return previewview.WebViewPreviewMessage(a.nativeFile.nativeFilePreviewError, theme.ErrorText, theme, width, height)
+		return a.unavailableFilePreview(path, a.nativeFile.nativeFilePreviewError, palette, width, height)
 	}
 	if !autoLoad && !active && a.nativeFile.nativeFilePreviewPendingPath != path && a.nativeFile.nativeFilePreviewManualPath != path {
 		return a.buildManualNativeFilePreview(path, palette, width, height)
 	}
 	if !active {
-		return previewview.WebViewPreviewLoading(theme, width, height)
+		return previewview.PreviewLoading(width, height, theme.PreviewText)
 	}
 	generation := a.nativeFile.nativeFilePreviewGeneration
-	return previewview.WebViewPreview(previewview.WebViewPreviewProps{
-		Width: width, Height: height, Theme: theme, CornerRadius: previewview.WebViewPreviewCornerRadius,
-		OnBounds: func(bounds woxui.Rect) {
-			a.nativeFile.requestNativeFilePreviewBounds(path, generation, bounds)
-		},
+	return previewcontent.EmbeddedSurface(width, height, previewview.NativeSurfaceRadius, theme.QueryBackground, func(bounds woxui.Rect) {
+		a.nativeFile.requestNativeFilePreviewBounds(path, generation, bounds)
 	})
 }
 
@@ -128,7 +126,7 @@ func (a *nativeFilePreviewController) flushNativeFilePreviewBounds() {
 	if a.nativeFilePreviewHasReportedBounds && a.nativeFilePreviewReportedBoundsPath == path && a.nativeFilePreviewReportedBoundsGeneration == generation && a.nativeFilePreviewReportedBounds == bounds {
 		return
 	}
-	if err := a.window().ShowNativeFilePreview(path, bounds, previewview.WebViewPreviewCornerRadius, generation); err != nil {
+	if err := a.window().ShowNativeFilePreview(path, bounds, previewview.NativeSurfaceRadius, generation); err != nil {
 		a.setNativeFilePreviewError(generation, err)
 		return
 	}

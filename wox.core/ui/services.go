@@ -7,14 +7,19 @@ import (
 	"wox/network"
 
 	"wox/common"
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/plugin/system/shell/interactive"
 	"wox/plugin/system/shell/terminal"
 	"wox/setting"
 	"wox/ui/contract"
+	"wox/ui/widgetview"
 	"wox/updater"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/window"
+
+	"github.com/google/uuid"
 )
 
 // CoreServices implements the typed services consumed by the embedded UI.
@@ -36,11 +41,23 @@ func (s *CoreServices) StartInteractiveShell(ctx context.Context, sessionID stri
 }
 
 var _ contract.Services = (*CoreServices)(nil)
+var _ contract.LanguagePackServices = (*CoreServices)(nil)
 var updateChannelVersionsProvider = updater.GetUpdateChannelVersions
 
 // NewCoreServices creates the process-local UI service facade.
 func NewCoreServices() *CoreServices {
+	plugin.GetPluginManager().Widgets.SetChartValidator(func(c *widget.Chart) error {
+		if c.Series != nil {
+			return c.ValidateSeries()
+		}
+		_, err := widgetview.ParseChart(c)
+		return err
+	})
 	return &CoreServices{}
+}
+
+func (*CoreServices) Widgets() contract.Widgets {
+	return plugin.GetPluginManager().Widgets
 }
 
 // Version returns the running core version without crossing the HTTP compatibility layer.
@@ -111,6 +128,8 @@ func (s *CoreServices) AttachView(view contract.View) {
 func (s *CoreServices) Ready(ctx context.Context, sessionID string) error {
 	ctx = uiServiceContext(ctx, sessionID)
 	GetUIManager().PostUIReady(ctx)
+	reconcilePreferredLanguage(ctx)
+	refreshCachedLanguages(ctx)
 	startCloudSyncManagerAfterUIReady(ctx)
 	return nil
 }
@@ -171,12 +190,10 @@ func (s *CoreServices) Hidden(ctx context.Context, sessionID string) error {
 // RestoreActiveWindow reactivates the exact source window captured for a transient launcher.
 func (s *CoreServices) RestoreActiveWindow(_ context.Context, _ string, snapshot common.ActiveWindowSnapshot) error {
 	if snapshot.WindowId != "" {
-		managedWindow, err := window.GetManagedWindow(snapshot.WindowId, snapshot.Pid, snapshot.Name)
-		if err == nil && window.ActivateWindow(managedWindow) {
+		if window.ActivateWindow(window.ManagedWindow{Id: snapshot.WindowId, Pid: snapshot.Pid}) {
 			return nil
 		}
-	}
-	if snapshot.Pid > 0 && window.ActivateWindowByPid(snapshot.Pid) {
+	} else if snapshot.Pid > 0 && window.ActivateWindowByPid(snapshot.Pid) {
 		return nil
 	}
 	return fmt.Errorf("source window could not be activated: windowId=%q pid=%d", snapshot.WindowId, snapshot.Pid)
@@ -218,19 +235,25 @@ func (s *CoreServices) StartQuery(ctx context.Context, request contract.QueryReq
 	if request.SessionID == "" || request.Query.QueryId == "" {
 		return errors.New("query session and query id are required")
 	}
-	ctx = util.WithQueryIdContext(uiServiceContext(ctx, request.SessionID), request.Query.QueryId)
-	plugin.GetPluginManager().BeginSessionQuery(request.SessionID, request.Query.QueryId)
+	ctx = s.BeginSessionQuery(ctx, request.SessionID, request.Query.QueryId)
+	if request.Query.IsEmpty() {
+		GetUIManager().refreshDoctorToolbar(ctx)
+	}
 	util.Go(ctx, "handle typed UI query", func() {
 		runUIQuery(ctx, request, view)
 	})
 	return nil
 }
 
-// QueryMRU restores typed results for the current launcher session.
-func (s *CoreServices) QueryMRU(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error) {
+// QueryHomepage restores homepage results for the current launcher session.
+func (s *CoreServices) QueryHomepage(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error) {
 	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
-	results := plugin.GetPluginManager().QueryMRU(ctx, sessionID, queryID)
-	logger.Info(ctx, fmt.Sprintf("found %d MRU results from UI", len(results)))
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	GetUIManager().refreshDoctorToolbar(ctx)
+	results := plugin.GetPluginManager().QueryHomepage(ctx, sessionID, queryID)
+	logger.Info(ctx, fmt.Sprintf("found %d homepage results from UI", len(results)))
 	return results, nil
 }
 
@@ -271,15 +294,15 @@ func (s *CoreServices) ReleasePluginPreview(sessionID, queryID, ownerID, documen
 	return plugin.GetPluginManager().ReleasePluginPreview(sessionID, queryID, ownerID, documentID)
 }
 
-// ExecuteAction schedules one cached query-result action.
+// ResolveDefaultAction restores a sleeping MRU result in the window that selected it.
+func (s *CoreServices) ResolveDefaultAction(ctx context.Context, sessionID, queryID, resultID string) (plugin.QueryResultUI, string, error) {
+	return plugin.GetPluginManager().ResolveDefaultAction(uiServiceContext(ctx, sessionID), sessionID, queryID, resultID)
+}
+
+// ExecuteAction dispatches one cached query-result action.
 func (s *CoreServices) ExecuteAction(ctx context.Context, sessionID string, queryID string, resultID string, actionID string) error {
 	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
-	util.Go(ctx, "execute typed UI action", func() {
-		if err := plugin.GetPluginManager().ExecuteAction(ctx, sessionID, queryID, resultID, actionID); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to execute UI action: %v", err))
-		}
-	})
-	return nil
+	return plugin.GetPluginManager().ExecuteAction(ctx, sessionID, queryID, resultID, actionID)
 }
 
 // SubmitFormAction schedules one cached form action with already-decoded values.
@@ -287,7 +310,7 @@ func (s *CoreServices) SubmitFormAction(ctx context.Context, sessionID string, q
 	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
 	util.Go(ctx, "submit typed UI form action", func() {
 		if err := plugin.GetPluginManager().SubmitFormAction(ctx, sessionID, queryID, resultID, actionID, values); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to submit UI form action: %v", err))
+			logger.Error(ctx, "failed to submit UI form action: "+diagnostic.ErrorKind(err))
 		}
 	})
 	return nil
@@ -297,7 +320,7 @@ func (s *CoreServices) SubmitFormAction(ctx context.Context, sessionID string, q
 func (s *CoreServices) AcceptQueryCompletionHint(ctx context.Context, sessionID string, inputPrefix string, completionText string, source string) error {
 	ctx = uiServiceContext(ctx, sessionID)
 	if !setting.GetSettingManager().RecordQueryCompletionFeedback(ctx, inputPrefix, completionText, source) {
-		logger.Debug(ctx, fmt.Sprintf("ignore invalid query completion feedback: inputPrefix=%q, completionText=%q, source=%q", inputPrefix, completionText, source))
+		logger.Debug(ctx, "ignore invalid query completion feedback")
 	}
 	return nil
 }
@@ -344,7 +367,11 @@ func (s *CoreServices) SelectedResultChanged(ctx context.Context, sessionID, que
 	plugin.GetPluginManager().SelectResultContext(uiServiceContext(ctx, sessionID), sessionID, queryID, resultID)
 }
 
-// BeginSessionQuery invalidates stale results before asynchronous MRU restoration starts.
-func (s *CoreServices) BeginSessionQuery(_ context.Context, sessionID, queryID string) {
-	plugin.GetPluginManager().BeginSessionQuery(sessionID, queryID)
+// BeginSessionQuery invalidates stale results before background query work starts.
+func (s *CoreServices) BeginSessionQuery(ctx context.Context, sessionID, queryID string) context.Context {
+	if ctx != nil && util.GetContextTraceId(ctx) == "" {
+		ctx = context.WithValue(ctx, util.ContextKeyTraceId, uuid.NewString())
+	}
+	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
+	return GetUIManager().replaceSessionQuery(ctx, sessionID, queryID)
 }

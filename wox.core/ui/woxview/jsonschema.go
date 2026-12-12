@@ -15,7 +15,7 @@ type enumOwner interface{ enumValues() []string }
 // remain enforced by Parse; JSON Schema cannot express those recursive constraints.
 func JSONSchema() []byte {
 	definitions := schemaObject{}
-	for _, t := range []reflect.Type{reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
+	for _, t := range []reflect.Type{reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
 		definitions[t.Name()] = schemaFor(t)
 	}
 	definitions["EventData"] = schemaFor(reflect.TypeFor[Event]())
@@ -33,6 +33,9 @@ func JSONSchema() []byte {
 		}
 		definitions[string(kind)+"Props"] = props
 		children := schemaObject{"type": "array", "items": schemaObject{"$ref": "#/$defs/node"}}
+		if kind == NodeWindowTitleBar {
+			children["maxItems"] = 2
+		}
 		if !spec.children {
 			children["maxItems"] = 0
 		}
@@ -51,7 +54,7 @@ func JSONSchema() []byte {
 				"children": children,
 			},
 		}
-		if kind == NodeSprite || kind == NodeImage || kind == NodeLineChart || kind == NodeBarChart || kind == NodePieChart || kind == NodeScatterChart || kind == NodeMorphPath || kind == NodeIconButton || kind == NodeGrid || kind == NodeLazyList || kind == NodeTable || kind == NodeLink {
+		if kind == NodeConfirmDialog || kind == NodeSprite || kind == NodeImage || kind == NodeLineChart || kind == NodeBarChart || kind == NodePieChart || kind == NodeScatterChart || kind == NodeMorphPath || kind == NodeIconButton || kind == NodeGrid || kind == NodeLazyList || kind == NodeTable || kind == NodeLink {
 			node["required"] = []string{"type", "props"}
 			node["properties"].(schemaObject)["props"] = schemaObject{"$ref": "#/$defs/" + string(kind) + "Props"}
 		}
@@ -79,7 +82,7 @@ func JSONSchema() []byte {
 // schemaType references shared definitions to keep the generated contract compact.
 func schemaType(t reflect.Type) schemaObject {
 	switch t {
-	case reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
+	case reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
 		return schemaObject{"$ref": "#/$defs/" + t.Name()}
 	default:
 		return schemaFor(t)
@@ -162,6 +165,24 @@ func schemaFor(t reflect.Type) schemaObject {
 			props[name] = schemaType(field.Type)
 		}
 		result := schemaObject{"type": "object", "additionalProperties": false, "properties": props}
+		if t == reflect.TypeFor[ConfirmDialogProps]() {
+			result["required"] = []string{"title", "cancelLabel", "confirmLabel", "onCancel", "onConfirm"}
+			for _, name := range []string{"title", "cancelLabel", "confirmLabel"} {
+				props[name] = schemaObject{"type": "string", "pattern": `\S`}
+			}
+			props["onCancel"], props["onConfirm"] = schemaType(reflect.TypeFor[Handler]()), schemaType(reflect.TypeFor[Handler]())
+		}
+		if t == reflect.TypeFor[DropTarget]() {
+			result["required"] = []string{"accept", "onDrop"}
+			props["onDrop"] = schemaType(reflect.TypeFor[Handler]())
+			props["accept"].(schemaObject)["minItems"] = 1
+			props["accept"].(schemaObject)["maxItems"] = 128
+		}
+		if t == reflect.TypeFor[DropRule]() {
+			result["required"] = []string{"type"}
+			props["type"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 128}
+			props["positions"].(schemaObject)["uniqueItems"] = true
+		}
 		if t == reflect.TypeFor[Event]() {
 			result["required"] = []string{"Handler", "Args", "Key"}
 		}
@@ -362,7 +383,12 @@ func schemaFor(t reflect.Type) schemaObject {
 			props["columns"] = schemaObject{"type": "integer", "minimum": 1, "maximum": MaxNodes}
 			props["gap"] = schemaType(reflect.TypeFor[Size]())
 		}
+		if t == reflect.TypeFor[MarkdownEditorProps]() {
+			props["zoom"] = schemaObject{"anyOf": []any{schemaObject{"type": "number", "minimum": 0.75, "maximum": 2}, schemaObject{"type": "null"}}}
+			props["changeDebounce"] = schemaObject{"type": "integer", "minimum": 0, "maximum": 60000}
+		}
 		if t == reflect.TypeFor[ScrollProps]() {
+			props["initialOffset"] = schemaObject{"type": "number", "minimum": 0}
 			props["endThreshold"] = schemaType(reflect.TypeFor[Size]())
 		}
 		if t == reflect.TypeFor[LazyListProps]() {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"wox/util/diagnostic"
 
 	"wox/plugin/thirdparty/flow/manifest"
 	"wox/util"
@@ -34,7 +35,7 @@ func (s *flowSession) processDir() string {
 	}
 	linked, err := flowLauncherWorkDir(root, s.directory)
 	if err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("[flow-jsonrpc:%s] launcher working directory: %s", s.name, err.Error()))
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("[flow-jsonrpc:%s] launcher working directory: %s", s.name, diagnostic.ErrorKind(err)))
 		return s.directory
 	}
 	return linked

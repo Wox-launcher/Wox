@@ -10,9 +10,11 @@ typedef struct WoxLinuxWindow WoxLinuxWindow;
 int32_t wox_linux_webview_evaluate(WoxLinuxWindow *target, const char *script, uint64_t callback);
 uintptr_t wox_linux_window_display(WoxLinuxWindow *window);
 uintptr_t wox_linux_window_handle(WoxLinuxWindow *window);
+int32_t wox_linux_window_software_rendering(WoxLinuxWindow *window);
 
 int32_t wox_linux_enable_software_rendering(void);
-int32_t wox_linux_run(uintptr_t context);
+int32_t wox_linux_run(uintptr_t context, int32_t task_owned);
+int32_t wox_linux_finish_task(void);
 int32_t wox_linux_call(uintptr_t context);
 // Native adapters report diagnostic stages using strings with static lifetime.
 void wox_linux_note_stage(const char *stage);
@@ -30,6 +32,7 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
 uint64_t wox_linux_window_show(WoxLinuxWindow *window);
 int32_t wox_linux_window_hide(WoxLinuxWindow *window);
 int32_t wox_linux_window_set_bounds(WoxLinuxWindow *window, float x, float y, float width, float height);
+int32_t wox_linux_window_set_top_accessory(WoxLinuxWindow *child, WoxLinuxWindow *owner, float height);
 int32_t wox_linux_window_get_bounds(WoxLinuxWindow *window, float *x, float *y, float *width, float *height);
 int32_t wox_linux_window_capture_png(WoxLinuxWindow *window, const char *path);
 int32_t wox_linux_capture_desktop_png(const char *path, float *x, float *y, float *width, float *height);

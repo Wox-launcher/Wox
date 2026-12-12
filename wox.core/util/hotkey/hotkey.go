@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/keyboard"
 )
 
@@ -35,6 +36,7 @@ var (
 	platformHotkeyAvailableCheck func(ctx context.Context, hotkeyStr string) (available bool, handled bool, err error)
 	availabilityProbeMu          sync.Mutex
 	addRawKeyListener            = keyboard.AddRawKeyListener
+	registerStandaloneHold       = startStandaloneHold
 	registerGlobalHotkey         = keyboard.RegisterGlobalHotkey
 	tryRegisterGlobalHotkey      = keyboard.TryRegisterGlobalHotkey
 )
@@ -144,7 +146,7 @@ func (h *Hotkey) register(ctx context.Context, combineKey string, onPress func()
 
 	switch kind {
 	case hotkeyKindHoldKey:
-		hold, err := startStandaloneHold(spec.key, onPress, onRelease, options.onHoldTransition)
+		hold, err := registerStandaloneHold(spec.key, onPress, onRelease, options.onHoldTransition)
 		h.holdKey = hold
 		return err
 	case hotkeyKindHoldModifier:
@@ -398,24 +400,24 @@ func CheckHotkeyAvailability(ctx context.Context, hotkeyStr string) (bool, error
 		registerErr := hk.register(ctx, hotkeyStr, func() {}, nil, registerOptions{probe: true})
 		if registerErr == nil {
 			if unregisterErr := hk.unregister(ctx); unregisterErr != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("hotkey availability probe failed to unregister: hotkey=%s err=%s", hotkeyStr, unregisterErr.Error()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("hotkey availability probe failed to unregister: err=%s", diagnostic.ErrorKind(unregisterErr)))
 				return false, nil
 			}
 			if attempt > 1 {
-				util.GetLogger().Info(ctx, fmt.Sprintf("hotkey availability probe recovered after retry: hotkey=%s attempt=%d", hotkeyStr, attempt))
+				util.GetLogger().Info(ctx, fmt.Sprintf("hotkey availability probe recovered after retry: attempt=%d", attempt))
 			}
 			return true, nil
 		}
 
 		lastRegisterErr = registerErr
 		if attempt < availabilityProbeMaxAttempts {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("hotkey availability probe register failed, retrying: hotkey=%s attempt=%d err=%s", hotkeyStr, attempt, registerErr.Error()))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("hotkey availability probe register failed, retrying: attempt=%d err=%s", attempt, diagnostic.ErrorKind(registerErr)))
 			time.Sleep(availabilityProbeRetryDelay)
 		}
 	}
 
 	if lastRegisterErr != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("hotkey availability probe unavailable after retries: hotkey=%s attempts=%d err=%s", hotkeyStr, availabilityProbeMaxAttempts, lastRegisterErr.Error()))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("hotkey availability probe unavailable after retries: attempts=%d err=%s", availabilityProbeMaxAttempts, diagnostic.ErrorKind(lastRegisterErr)))
 	}
 	return false, nil
 }

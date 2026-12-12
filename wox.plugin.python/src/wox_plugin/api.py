@@ -9,6 +9,15 @@ and provides access to UI control, settings, logging, and more.
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, List, Literal, Optional, Protocol, TypedDict
 
+from .models.plugin_storage import (
+    ListSettingsOption,
+    ListSettingsResult,
+    SetSettingsOption,
+    SetSettingsResult,
+    GetDataFolderOption,
+    GetDataFolderResult,
+)
+from .models.search import MatchStringsOption, MatchStringsResult
 from .models.hotkey import OnHotkeyOption, OnHotkeyResult
 from .models.ai import AIModel, ChatOptions, ChatStreamCallback, Conversation
 from .models.attention import PushAttentionRequest
@@ -18,6 +27,7 @@ from .models.woxview import WoxViewScatterChartPropsPointsItem
 from .models.log import LogLevel
 from .models.mru import MRUData
 from .models.preview import WoxPreview
+from .models.plugin_info import GetPluginInfoOption, GetPluginInfoResult
 from .models.query import ChangeQueryParam, CopyParams, MetadataCommand, Query, RefreshQueryParam
 from .models.result import Result, UpdatableResult  # noqa: F401
 from .models.setting import PluginSettingDefinitionItem
@@ -27,11 +37,25 @@ from .models.drag_out import (
     DragOutListenOption,
     DragOutListenResult,
 )
+from .models.lifecycle import (
+    AcquireKeepAliveOption,
+    AcquireKeepAliveResult,
+    ReleaseKeepAliveOption,
+    ReleaseKeepAliveResult,
+)
 from .models.trigger_keyword import (
+    GetTriggerKeywordsOption,
+    GetTriggerKeywordsResult,
     RegisterTriggerKeywordOption,
     RegisterTriggerKeywordResult,
     UnregisterTriggerKeywordOption,
     UnregisterTriggerKeywordResult,
+)
+from .models.result_action import (
+    RegisterResultActionOption,
+    RegisterResultActionResult,
+    UnregisterResultActionOption,
+    UnregisterResultActionResult,
 )
 from .models.plugin_tool import (
     InvokePluginToolOption,
@@ -90,6 +114,22 @@ class UpdatePluginPreviewDataOption:
 @dataclass
 class UpdatePluginPreviewDataResult:
     success: bool = False
+
+
+@dataclass
+class PasteOption(CopyParams):
+    """The text or image to paste."""
+
+    def to_dict(self) -> Dict[str, object]:
+        return {"type": self.type, "text": self.text, "woxImage": self.wox_image}
+
+
+@dataclass
+class PasteResult:
+    """Whether the paste shortcut was sent after verifying focus."""
+
+    success: bool = False
+    errmsg: str = ""
 
 
 @dataclass
@@ -516,6 +556,22 @@ class PublicAPI(Protocol):
         """
         ...
 
+    async def list_settings(self, ctx: Context, option: ListSettingsOption) -> ListSettingsResult:
+        """List a page of stored plugin records by prefix."""
+        ...
+
+    async def set_settings(self, ctx: Context, option: SetSettingsOption) -> SetSettingsResult:
+        """Apply a conditional batch of plugin settings in one local transaction."""
+        ...
+
+    async def match_strings(self, ctx: Context, option: MatchStringsOption) -> MatchStringsResult:
+        """Score the candidates in input order using launcher search preferences."""
+        ...
+
+    async def get_data_folder(self, ctx: Context, option: GetDataFolderOption) -> GetDataFolderResult:
+        """Return the persistent directory under the active user data root."""
+        ...
+
     async def set_setting(self, ctx: Context, option: SetSettingOption) -> SetSettingResult:
         """
         Save a setting with explicit platform and device-local behavior.
@@ -666,6 +722,8 @@ class PublicAPI(Protocol):
 
     async def register_query_commands(self, ctx: Context, commands: List[MetadataCommand]) -> None:
         """
+        Deprecated: Declare static ``Commands`` in ``plugin.json`` instead.
+
         Replace the plugin's runtime query commands.
 
         Invalid debounce values leave the previous commands intact. Metadata
@@ -693,6 +751,18 @@ class PublicAPI(Protocol):
         """
         ...
 
+    async def get_trigger_keywords(self, ctx: Context, option: GetTriggerKeywordsOption) -> GetTriggerKeywordsResult:
+        """Return this plugin's effective triggers, including '*'; skip it when building a prefixed query."""
+        ...
+
+    async def get_plugin_info(self, ctx: Context, option: GetPluginInfoOption) -> GetPluginInfoResult:
+        """Look up a local plugin by ID without starting its runtime."""
+        ...
+
+    async def acquire_keep_alive(self, ctx: Context, option: AcquireKeepAliveOption) -> AcquireKeepAliveResult: ...
+
+    async def release_keep_alive(self, ctx: Context, option: ReleaseKeepAliveOption) -> ReleaseKeepAliveResult: ...
+
     async def register_trigger_keyword(self, ctx: Context, option: RegisterTriggerKeywordOption) -> RegisterTriggerKeywordResult:
         """Register or update this plugin's trigger; invalid or occupied keywords fail."""
         ...
@@ -701,12 +771,20 @@ class PublicAPI(Protocol):
         """Release this plugin's runtime trigger and hint; repeating the operation succeeds."""
         ...
 
+    async def register_result_action(self, ctx: Context, option: RegisterResultActionOption) -> RegisterResultActionResult:
+        """Deprecated: Declare static ``ResultActions`` in ``plugin.json`` instead. Offer an action on matching results from other plugins."""
+        ...
+
+    async def unregister_result_action(self, ctx: Context, option: UnregisterResultActionOption) -> UnregisterResultActionResult:
+        """Deprecated: Declare static ``ResultActions`` in ``plugin.json`` instead. Remove a previously offered action by id."""
+        ...
+
     async def register_plugin_tool(self, ctx: Context, option: RegisterPluginToolOption) -> RegisterPluginToolResult:
-        """Register a plugin tool. Requires Wox >= 2.4.5."""
+        """Deprecated: Declare static ``PluginTools`` in ``plugin.json`` instead. Register a plugin tool. Requires Wox >= 2.4.5."""
         ...
 
     async def unregister_plugin_tool(self, ctx: Context, option: UnregisterPluginToolOption) -> UnregisterPluginToolResult:
-        """Unregister this plugin's tool; repeating the operation succeeds. Requires Wox >= 2.4.5."""
+        """Deprecated: Declare static ``PluginTools`` in ``plugin.json`` instead. Unregister this plugin's tool; repeating the operation succeeds. Requires Wox >= 2.4.5."""
         ...
 
     async def list_plugin_tools(self, ctx: Context, option: ListPluginToolsOption) -> ListPluginToolsResult:
@@ -766,6 +844,10 @@ class PublicAPI(Protocol):
     ) -> None:
         """
         Register MRU (Most Recently Used) restore callback.
+
+        Deprecated: Set ``Result.restore`` on restorable results and implement
+        ``async def restore_query_result(self, ctx, request)`` on your plugin class
+        instead of registering during ``init()``.
 
         The callback reconstructs a result from its stored MRU data. The plugin
         must declare the MRU feature. Return a Result, or None if the item is
@@ -961,6 +1043,10 @@ class PublicAPI(Protocol):
                 wox_image=WoxImage.new_absolute("/path/to/image.png").to_dict()
             ))
         """
+        ...
+
+    async def paste(self, ctx: Context, option: PasteOption) -> PasteResult:
+        """Paste into the last active window recorded by Wox."""
         ...
 
     async def screenshot(self, ctx: Context, option: ScreenshotOption) -> ScreenshotResult:

@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/diagnostic"
 	"wox/util/notifier"
 	"wox/util/overlay"
 
@@ -20,6 +22,12 @@ import (
 )
 
 type LogLevel = string
+
+type GetTriggerKeywordsOption struct{}
+
+type GetTriggerKeywordsResult struct {
+	TriggerKeywords []string
+}
 
 type RegisterTriggerKeywordOption struct {
 	Keyword   string
@@ -83,11 +91,23 @@ const (
 // API exposes the runtime services available to a plugin instance.
 // Published plugin and SDK entry points must remain backward compatible.
 type API interface {
-	// Launcher and query lifecycle.
+	QueryAPI
+	ResultAPI
+	PresentationAPI
+	SettingAPI
+	RuntimeAPI
+	StorageAPI
+	FilesystemAPI
+	NetworkAPI
+	SystemAPI
+	AlarmAPI
+	AudioAPI
+	PluginToolAPI
+	AIAPI
+}
 
-	// ChangeQuery changes the launcher query. Only input and selection query types are accepted.
-	ChangeQuery(ctx context.Context, query common.PlainQuery)
-
+// QueryAPI controls launcher visibility, query navigation, triggers, commands, and launcher-consistent string matching.
+type QueryAPI interface {
 	// ShowApp shows the launcher and selects its query text.
 	ShowApp(ctx context.Context)
 
@@ -98,6 +118,13 @@ type API interface {
 	// primary launcher, without counting secondary panels.
 	IsVisible(ctx context.Context) bool
 
+	// ChangeQuery changes the launcher query. Only input and selection query types are accepted.
+	ChangeQuery(ctx context.Context, query common.PlainQuery)
+
+	// RefreshQuery re-executes the current query. Selection behavior is controlled by param;
+	// SelectedResultId requires the rebuilt result to retain its ID.
+	RefreshQuery(ctx context.Context, param RefreshQueryParam)
+
 	// OnEnterPluginQuery fires when a session enters this plugin's query context,
 	// including selection of its first result in a multi-plugin query.
 	OnEnterPluginQuery(ctx context.Context, callback func(ctx context.Context))
@@ -105,9 +132,9 @@ type API interface {
 	// OnLeavePluginQuery registers a callback that fires once when a session leaves this plugin's query context.
 	OnLeavePluginQuery(ctx context.Context, callback func(ctx context.Context))
 
-	// RegisterQueryCommands replaces runtime query commands. Invalid debounce values leave the
-	// previous commands intact; metadata commands take precedence over duplicates.
-	RegisterQueryCommands(ctx context.Context, commands []MetadataCommand)
+	// GetTriggerKeywords returns a snapshot of this plugin's effective triggers in configured order,
+	// including user overrides, runtime registrations, and "*" when global search is enabled.
+	GetTriggerKeywords(ctx context.Context, option GetTriggerKeywordsOption) GetTriggerKeywordsResult
 
 	// RegisterTriggerKeyword registers a runtime trigger. It fails for invalid keywords or keywords
 	// owned by another enabled plugin; re-registering this plugin's keyword succeeds.
@@ -117,10 +144,18 @@ type API interface {
 	// registration also succeeds.
 	UnregisterTriggerKeyword(ctx context.Context, option UnregisterTriggerKeywordOption) UnregisterTriggerKeywordResult
 
-	// RefreshQuery re-executes the current query. Selection behavior is controlled by param;
-	// SelectedResultId requires the rebuilt result to retain its ID.
-	RefreshQuery(ctx context.Context, param RefreshQueryParam)
+	// RegisterQueryCommands replaces runtime query commands. Invalid debounce values leave the
+	// previous commands intact; metadata commands take precedence over duplicates.
+	//
+	// Deprecated: Declare static Commands in plugin.json instead.
+	RegisterQueryCommands(ctx context.Context, commands []MetadataCommand)
 
+	// MatchStrings scores candidates using the launcher search preferences.
+	MatchStrings(ctx context.Context, option MatchStringsOption) MatchStringsResult
+}
+
+// ResultAPI manages query results, previews, drag-out events, MRU restoration, and cross-plugin result actions.
+type ResultAPI interface {
 	// PushResults adds results for the supplied query. The query must include its ID and session ID;
 	// false means the UI did not accept the update.
 	PushResults(ctx context.Context, query Query, results []QueryResult) bool
@@ -134,25 +169,39 @@ type API interface {
 	// updates when it returns false; use PreventHideAfterAction if an action needs the result to stay visible.
 	UpdateResult(ctx context.Context, result UpdatableResult) bool
 
-	// UpdatePluginPreview updates the current session's plugin-owned WoxView document.
-	UpdatePluginPreview(ctx context.Context, option UpdatePluginPreviewOption) UpdatePluginPreviewResult
-	// UpdatePluginPreviewData updates a keyed chart without replacing its WoxView document.
-	UpdatePluginPreviewData(ctx context.Context, option UpdatePluginPreviewDataOption) UpdatePluginPreviewDataResult
-
 	// RemoveResult removes a visible result owned by this plugin. SelectedResultId, when present,
 	// selects another visible result; otherwise the current selection or nearest row is retained.
 	RemoveResult(ctx context.Context, option RemoveResultOption) RemoveResultResult
 
-	// OnMRURestore registers a callback that reconstructs a result from its MRU data. The plugin must
-	// declare the MRU feature.
-	OnMRURestore(ctx context.Context, callback func(ctx context.Context, mruData MRUData) (*QueryResult, error))
+	// UpdatePluginPreview updates the current session's plugin-owned WoxView document.
+	UpdatePluginPreview(ctx context.Context, option UpdatePluginPreviewOption) UpdatePluginPreviewResult
+
+	// UpdatePluginPreviewData updates a keyed chart without replacing its WoxView document.
+	UpdatePluginPreviewData(ctx context.Context, option UpdatePluginPreviewDataOption) UpdatePluginPreviewDataResult
 
 	// OnDragOut registers a post-drag notification for draggable results. It cannot cancel a drag;
 	// native drags are copy-only, so remove source files after a successful drag if needed.
 	OnDragOut(ctx context.Context, option DragOutListenOption) DragOutListenResult
 
-	// Presentation and notifications.
+	// OnMRURestore registers a callback that reconstructs a result from its MRU data.
+	//
+	// Deprecated: Return QueryResult.Restore on restorable results and implement QueryResultRestorer
+	// (RestoreQueryResult / restore_query_result / restoreQueryResult) instead.
+	OnMRURestore(ctx context.Context, callback func(ctx context.Context, mruData MRUData) (*QueryResult, error))
 
+	// RegisterResultAction publishes or replaces an action on matching results from other plugins.
+	//
+	// Deprecated: Declare static ResultActions in plugin.json instead.
+	RegisterResultAction(ctx context.Context, option RegisterResultActionOption) RegisterResultActionResult
+
+	// UnregisterResultAction withdraws this plugin's action and invalidates its cached callbacks.
+	//
+	// Deprecated: Declare static ResultActions in plugin.json instead.
+	UnregisterResultAction(ctx context.Context, option UnregisterResultActionOption) UnregisterResultActionResult
+}
+
+// PresentationAPI manages plugin-owned UI surfaces outside query rows, such as windows, toasts, attention, toolbar messages, glance, and theme colors.
+type PresentationAPI interface {
 	// CreateWindow creates a hidden WoxView window and installs its event callback before the ready event.
 	CreateWindow(ctx context.Context, option CreateWindowOption) CreateWindowResult
 
@@ -183,33 +232,55 @@ type API interface {
 	// GetThemeColors returns the current launcher palette as opaque #RRGGBB colors for plugin HTML and
 	// webviews. Requires Wox >= 2.4.5.
 	GetThemeColors(ctx context.Context, option GetThemeColorsOption) GetThemeColorsResult
+}
 
-	// GetOSPermissionStatus checks Wox's permission without showing a prompt.
-	GetOSPermissionStatus(ctx context.Context, option OSPermissionOption) OSPermissionResult
-
-	// RequestOSPermission may prompt the user and should follow an explicit user action.
-	RequestOSPermission(ctx context.Context, option OSPermissionOption) OSPermissionResult
-
-	// Settings and lifecycle.
-
+// SettingAPI reads, persists, batches, and observes plugin settings.
+type SettingAPI interface {
 	// GetSetting returns a plugin setting, preferring the current platform's value. Returns an empty
 	// string if absent.
 	GetSetting(ctx context.Context, key string) string
+
+	// SetSetting persists a plugin setting with explicit platform and device-local behavior. Available
+	// since Wox v2.4.0.
+	SetSetting(ctx context.Context, option SetSettingOption) SetSettingResult
 
 	// SaveSetting persists a synchronized plugin setting.
 	//
 	// Deprecated: use SetSetting.
 	SaveSetting(ctx context.Context, key string, value string, isPlatformSpecific bool)
 
-	// SetSetting persists a plugin setting with explicit platform and device-local behavior. Available
-	// since Wox v2.4.0.
-	SetSetting(ctx context.Context, option SetSettingOption) SetSettingResult
+	// ListSettings enumerates stored keys owned by this plugin, in key order.
+	ListSettings(ctx context.Context, option ListSettingsOption) ListSettingsResult
+
+	// SetSettings applies a conditional batch of local writes and their sync logs atomically.
+	SetSettings(ctx context.Context, option SetSettingsOption) SetSettingsResult
 
 	// OnSettingChanged registers a callback for plugin setting changes.
 	OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string))
 
 	// OnGetDynamicSetting registers a callback that supplies a dynamic setting definition for a key.
 	OnGetDynamicSetting(ctx context.Context, callback func(ctx context.Context, key string) definition.PluginSettingDefinitionItem)
+}
+
+// RuntimeAPI provides plugin logging, translations, metadata lookup, process keep-alive, and runtime event subscriptions.
+type RuntimeAPI interface {
+	// Log writes a message to the Wox log under this plugin name.
+	Log(ctx context.Context, level LogLevel, msg string)
+
+	// GetTranslation resolves a translation using the plugin and Wox translations for the current
+	// language.
+	GetTranslation(ctx context.Context, key string) string
+
+	// GetPluginInfo looks up a locally installed plugin by ID without starting it.
+	GetPluginInfo(ctx context.Context, option GetPluginInfoOption) GetPluginInfoResult
+
+	// AcquireKeepAlive acquires an idempotent process lease during an active user task to prevent
+	// Core from retiring an idle external plugin process while long-running work continues.
+	AcquireKeepAlive(ctx context.Context, option AcquireKeepAliveOption) AcquireKeepAliveResult
+
+	// ReleaseKeepAlive releases a previously acquired process lease by ID and restarts the plugin's
+	// idle retirement countdown once no leases remain.
+	ReleaseKeepAlive(ctx context.Context, option ReleaseKeepAliveOption) ReleaseKeepAliveResult
 
 	// OnHotkey subscribes to plugin hotkey events once per initialization cycle. Bindings become
 	// active after successful initialization.
@@ -221,49 +292,208 @@ type API interface {
 
 	// OnUnload registers a callback invoked when the plugin is unloaded.
 	OnUnload(ctx context.Context, callback func(ctx context.Context))
+}
 
-	// Plugin tools and AI.
+// StorageAPI provides plugin-scoped persistent data files, machine-local cache, and machine-local SQLite databases.
+type StorageAPI interface {
+	// GetDataFolder creates the plugin's persistent directory under the active user-data root.
+	GetDataFolder(ctx context.Context, option GetDataFolderOption) GetDataFolderResult
 
-	// RegisterPluginTool publishes a callable tool owned by this plugin.
-	// Requires Wox >= 2.4.5.
-	RegisterPluginTool(ctx context.Context, option RegisterPluginToolOption) RegisterPluginToolResult
+	// ReadDataFile reads a file scoped to the plugin's persistent DataFolder.
+	ReadDataFile(ctx context.Context, option ReadDataFileOption) ReadDataFileResult
 
-	// UnregisterPluginTool removes a tool registered by this plugin. Repeating the operation succeeds.
-	// Requires Wox >= 2.4.5.
-	UnregisterPluginTool(ctx context.Context, option UnregisterPluginToolOption) UnregisterPluginToolResult
+	// WriteDataFile writes a file scoped to the plugin's persistent DataFolder.
+	WriteDataFile(ctx context.Context, option WriteDataFileOption) WriteDataFileResult
 
-	// ListPluginTools returns callable tools from initialized, enabled plugins.
-	// Requires Wox >= 2.4.5.
-	ListPluginTools(ctx context.Context, option ListPluginToolsOption) ListPluginToolsResult
+	// DeleteDataFile deletes a file scoped to the plugin's persistent DataFolder.
+	DeleteDataFile(ctx context.Context, option DeleteDataFileOption) DeleteDataFileResult
 
-	// InvokePluginTool invokes another plugin's registered tool after schema validation. Requires Wox
-	// Requires Wox >= 2.4.5.
-	InvokePluginTool(ctx context.Context, option InvokePluginToolOption) InvokePluginToolResult
+	// ListDataFiles lists files inside the plugin's persistent DataFolder.
+	ListDataFiles(ctx context.Context, option ListDataFilesOption) ListDataFilesResult
 
-	// AIChatStream starts an asynchronous AI chat stream and delivers updates to a non-nil callback.
-	// The plugin must declare the AI feature; setup errors are returned immediately. A nil callback
-	// does not start a stream.
-	AIChatStream(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions, callback common.ChatStreamFunc) error
-
-	// Utilities.
-
-	// Log writes a message to the Wox log under this plugin name.
-	Log(ctx context.Context, level LogLevel, msg string)
-
-	// GetTranslation resolves a translation using the plugin and Wox translations for the current
-	// language.
-	GetTranslation(ctx context.Context, key string) string
+	// CopyFileToData copies an authorized host file into the plugin's persistent DataFolder.
+	CopyFileToData(ctx context.Context, option CopyFileToDataOption) CopyFileToDataResult
 
 	// GetCacheFolder returns this plugin's machine-local cache directory, creating it if needed, or an
 	// empty string on failure. Wox deletes it on uninstall; store settings through GetSetting and
 	// SetSetting instead.
 	GetCacheFolder(ctx context.Context) string
 
+	// ReadCache reads a machine-local cache entry scoped to this plugin.
+	ReadCache(ctx context.Context, option ReadCacheOption) ReadCacheResult
+
+	// WriteCache writes a machine-local cache entry scoped to this plugin.
+	WriteCache(ctx context.Context, option WriteCacheOption) WriteCacheResult
+
+	// DeleteCache deletes a machine-local cache entry scoped to this plugin.
+	DeleteCache(ctx context.Context, option DeleteCacheOption) DeleteCacheResult
+
+	// Plugin SQLite databases live under the plugin's machine-local cache directory (<plugin-cache-dir>/db/).
+	// They are NOT cloud-synced, stay on this machine only, and MAY BE DELETED (cache cleanup, privacy
+	// clear, uninstall). Store only rebuildable data such as indexes or cached catalogs; use GetSetting /
+	// SaveSetting / SetSetting (and SettingDefinitions) for configuration and persistent preferences.
+
+	// DBExec runs a write statement, or a batch in one transaction, on a plugin-scoped SQLite database.
+	DBExec(ctx context.Context, option DBExecOption) DBExecResult
+
+	// DBQuery runs a read statement on a plugin-scoped SQLite database and returns bounded rows.
+	DBQuery(ctx context.Context, option DBQueryOption) DBQueryResult
+
+	// DBDelete removes a plugin-scoped SQLite database.
+	DBDelete(ctx context.Context, option DBDeleteOption) DBDeleteResult
+
+	// DBRename atomically replaces one plugin database with another.
+	DBRename(ctx context.Context, option DBRenameOption) DBRenameResult
+}
+
+// FilesystemAPI provides authorized host filesystem access and filesystem permission management.
+type FilesystemAPI interface {
+	// ListDir lists entries of a directory authorized in this plugin's settings.
+	ListDir(ctx context.Context, option ListDirOption) ListDirResult
+
+	// StatPath returns metadata for a path inside a directory authorized in this plugin's settings.
+	StatPath(ctx context.Context, option StatPathOption) StatPathResult
+
+	// ReadFile reads a file inside a directory authorized in this plugin's settings.
+	ReadFile(ctx context.Context, option ReadFileOption) ReadFileResult
+
+	// OpenFolder opens an authorized directory in the file manager or an allowlisted editor.
+	OpenFolder(ctx context.Context, option OpenFolderOption) OpenFolderResult
+
+	// RequestFilesystemPermission asks the user to approve custom host files or directories during an interactive flow.
+	RequestFilesystemPermission(ctx context.Context, option FilesystemPermissionRequestOption) FilesystemPermissionRequestResult
+
+	// ListFilesystemPermissions lists setting-configured directories and user-approved custom filesystem paths.
+	ListFilesystemPermissions(ctx context.Context, option ListFilesystemPermissionsOption) ListFilesystemPermissionsResult
+
+	// RevokeFilesystemPermission removes user-approved custom filesystem paths from Core's permission ledger.
+	RevokeFilesystemPermission(ctx context.Context, option RevokeFilesystemPermissionOption) RevokeFilesystemPermissionResult
+}
+
+// NetworkAPI handles HTTP requests, network permissions, background downloads, and archive reading.
+type NetworkAPI interface {
+	// HttpFetch performs an HTTP request through Core, using Wox's proxy and enforcing
+	// Permissions.Network. Sandboxed plugins have no other network access.
+	HttpFetch(ctx context.Context, option HttpFetchOption) HttpFetchResult
+
+	// HttpFetchBatch runs several HttpFetch requests concurrently and returns results in request order.
+	HttpFetchBatch(ctx context.Context, option HttpFetchBatchOption) HttpFetchBatchResult
+
+	// RequestNetworkPermission asks the user to approve custom network hosts during an interactive flow.
+	RequestNetworkPermission(ctx context.Context, option NetworkPermissionRequestOption) NetworkPermissionRequestResult
+
+	// ListNetworkPermissions lists manifest-declared and user-approved custom network hosts.
+	ListNetworkPermissions(ctx context.Context, option ListNetworkPermissionsOption) ListNetworkPermissionsResult
+
+	// RevokeNetworkPermission removes user-approved custom network hosts from Core's permission ledger.
+	RevokeNetworkPermission(ctx context.Context, option RevokeNetworkPermissionOption) RevokeNetworkPermissionResult
+
+	// StartDownload downloads an allowlisted URL into the plugin's download cache in the background.
+	// Downloaded files are machine-local cache: not synced and may be deleted at any time.
+	StartDownload(ctx context.Context, option StartDownloadOption) StartDownloadResult
+
+	// GetDownloadStatus returns the latest snapshot of a download job.
+	GetDownloadStatus(ctx context.Context, option GetDownloadStatusOption) GetDownloadStatusResult
+
+	// CancelDownload stops a running download job.
+	CancelDownload(ctx context.Context, option CancelDownloadOption) CancelDownloadResult
+
+	// DeleteDownloadCache removes a downloaded file.
+	DeleteDownloadCache(ctx context.Context, option DeleteDownloadCacheOption) DeleteDownloadCacheResult
+
+	// OpenArchive opens a downloaded .tar.gz or .zip for sequential reading.
+	OpenArchive(ctx context.Context, option OpenArchiveOption) OpenArchiveResult
+
+	// ReadNextArchiveEntry reads the next matching entry of an open archive.
+	ReadNextArchiveEntry(ctx context.Context, option ReadNextArchiveEntryOption) ReadNextArchiveEntryResult
+
+	// CloseArchive releases an open archive.
+	CloseArchive(ctx context.Context, option CloseArchiveOption) CloseArchiveResult
+}
+
+// SystemAPI provides desktop and OS integrations such as clipboard, screenshot, URL opening, and OS permissions.
+type SystemAPI interface {
 	// Copy copies text or an image to the system clipboard according to params.Type.
 	Copy(ctx context.Context, params CopyParams)
 
+	// Paste sends text or an image to the last active window recorded by Wox.
+	Paste(ctx context.Context, option PasteOption) PasteResult
+
 	// Screenshot captures a user-selected screen area and returns the saved image path.
 	Screenshot(ctx context.Context, option ScreenshotOption) ScreenshotResult
+
+	// OpenURL opens an http/https URL in the user's default browser.
+	OpenURL(ctx context.Context, option OpenURLOption) OpenURLResult
+
+	// GetOSPermissionStatus checks Wox's permission without showing a prompt.
+	GetOSPermissionStatus(ctx context.Context, option OSPermissionOption) OSPermissionResult
+
+	// RequestOSPermission may prompt the user and should follow an explicit user action.
+	RequestOSPermission(ctx context.Context, option OSPermissionOption) OSPermissionResult
+}
+
+// AlarmAPI schedules Core-managed one-shot or periodic wake-ups that invoke the plugin's alarm handler.
+// By default, alarms persist across restarts and wake idle on-demand or sandboxed plugins when due;
+// set PersistAcrossSessions to false for ephemeral in-memory timers that run only while the plugin is loaded.
+type AlarmAPI interface {
+	// CreateAlarm schedules (or replaces by name) a one-shot or repeating Core-managed wake-up for the plugin,
+	// waking an idle on-demand plugin when due unless PersistAcrossSessions is false.
+	CreateAlarm(ctx context.Context, option CreateAlarmOption) CreateAlarmResult
+
+	// ClearAlarm cancels a scheduled alarm by name.
+	ClearAlarm(ctx context.Context, option ClearAlarmOption) ClearAlarmResult
+
+	// ClearAllAlarms cancels all alarms owned by this plugin.
+	ClearAllAlarms(ctx context.Context, option ClearAllAlarmsOption) ClearAllAlarmsResult
+
+	// GetAlarm returns a scheduled alarm by name.
+	GetAlarm(ctx context.Context, option GetAlarmOption) GetAlarmResult
+
+	// ListAlarms returns all scheduled alarms owned by this plugin.
+	ListAlarms(ctx context.Context, option ListAlarmsOption) ListAlarmsResult
+}
+
+// AudioAPI controls plugin-owned audio playback sessions.
+type AudioAPI interface {
+	// PlayAudio plays a packaged/data audio file or streams an audio URL.
+	PlayAudio(ctx context.Context, option PlayAudioOption) PlayAudioResult
+
+	// ControlAudio pauses, resumes, toggles, stops, adjusts volume, or updates metadata for an active audio session.
+	ControlAudio(ctx context.Context, option ControlAudioOption) ControlAudioResult
+
+	// GetAudioState returns the current state of an audio session owned by this plugin.
+	GetAudioState(ctx context.Context, option GetAudioStateOption) GetAudioStateResult
+}
+
+// PluginToolAPI registers, discovers, and invokes callable plugin tools.
+type PluginToolAPI interface {
+	// RegisterPluginTool publishes a callable tool owned by this plugin.
+	// Requires Wox >= 2.4.5.
+	//
+	// Deprecated: Declare static PluginTools in plugin.json instead.
+	RegisterPluginTool(ctx context.Context, option RegisterPluginToolOption) RegisterPluginToolResult
+
+	// UnregisterPluginTool removes a tool registered by this plugin. Repeating the operation succeeds.
+	// Requires Wox >= 2.4.5.
+	//
+	// Deprecated: Declare static PluginTools in plugin.json instead.
+	UnregisterPluginTool(ctx context.Context, option UnregisterPluginToolOption) UnregisterPluginToolResult
+
+	// ListPluginTools returns callable tools from initialized, enabled plugins.
+	// Requires Wox >= 2.4.5.
+	ListPluginTools(ctx context.Context, option ListPluginToolsOption) ListPluginToolsResult
+
+	// InvokePluginTool invokes another plugin's registered tool after schema validation.
+	// Requires Wox >= 2.4.5.
+	InvokePluginTool(ctx context.Context, option InvokePluginToolOption) InvokePluginToolResult
+}
+
+// AIAPI provides AI chat streaming services for plugins.
+type AIAPI interface {
+	// AIChatStream starts an asynchronous AI chat stream and delivers updates to a non-nil callback.
+	// The plugin must declare the AI feature; setup errors are returned immediately. A nil callback
+	// does not start a stream.
+	AIChatStream(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions, callback common.ChatStreamFunc) error
 }
 
 type CopyParams struct {
@@ -364,6 +594,9 @@ func (a *APIImpl) ShowApp(ctx context.Context) {
 
 // ShowToastMsg displays an independent transient window owned by this plugin.
 func (a *APIImpl) ShowToastMsg(ctx context.Context, option ShowToastMsgOption) ShowToastMsgResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return ShowToastMsgResult{ErrMsg: util.ErrRequiresInteraction.Error()}
+	}
 	if option.Message == "" {
 		return ShowToastMsgResult{ErrMsg: "message is required"}
 	}
@@ -376,7 +609,7 @@ func (a *APIImpl) ShowToastMsg(ctx context.Context, option ShowToastMsgOption) S
 		converted := a.pluginInstance.ConvertIcon(ctx, parsed)
 		decoded, decodeErr := converted.ToImageWithOptions(ctx, common.WoxImageRenderOptions{LocalOnly: true, Dark: !overlay.CurrentThemeChrome().Light})
 		if decodeErr != nil {
-			util.GetLogger().Warn(ctx, "failed to load plugin toast icon: "+decodeErr.Error())
+			util.GetLogger().Warn(ctx, "failed to load plugin toast icon: "+diagnostic.ErrorKind(decodeErr))
 		} else {
 			imageIcon = decoded
 		}
@@ -422,7 +655,7 @@ func (a *APIImpl) PushAttention(ctx context.Context, request PushAttentionReques
 		DefaultIcon:     defaultIcon,
 	}, request)
 	if err != nil {
-		a.Log(ctx, LogLevelWarning, fmt.Sprintf("failed to push attention item: %v", err))
+		a.Log(ctx, LogLevelWarning, fmt.Sprintf("failed to push attention item: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -435,7 +668,7 @@ func PublishAttentionUnreadCount(ctx context.Context) {
 	if !IsAttentionPluginDisabled() {
 		unread, err := GetAttentionManager().UnreadCount(ctx)
 		if err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count unread attention items: %v", err))
+			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to count unread attention items: %s", diagnostic.ErrorKind(err)))
 			return
 		}
 		count = int(unread)
@@ -452,7 +685,18 @@ func PublishAttentionUnreadCount(ctx context.Context) {
 // Plugins used to get a private logger and log file each; that duplicated every
 // line already written here and cost a goroutine, a pipe, and an open file per plugin.
 func (a *APIImpl) Log(ctx context.Context, level LogLevel, msg string) {
-	logCtx := util.WithComponentContext(ctx, a.pluginInstance.GetName(ctx))
+	logCtx := util.WithComponentContext(ctx, queryDiagnosticPluginLabel(a.pluginInstance))
+	// Third-party messages are arbitrary text; retain the severity for support in normal sessions.
+	if !a.pluginInstance.IsSystemPlugin {
+		switch level {
+		case LogLevelError:
+			logger.Error(logCtx, "plugin reported an error")
+		case LogLevelWarning:
+			logger.Warn(logCtx, "plugin reported a warning")
+		}
+		logger.Debug(logCtx, msg)
+		return
+	}
 	switch level {
 	case LogLevelError:
 		logger.Error(logCtx, msg)
@@ -471,7 +715,7 @@ func (a *APIImpl) GetTranslation(ctx context.Context, key string) string {
 
 func (a *APIImpl) GetSetting(ctx context.Context, key string) string {
 	// Wox-owned workflow settings can derive their displayed value from one atomic persisted state.
-	if provider, ok := a.pluginInstance.Plugin.(interface {
+	if provider, ok := a.pluginInstance.Implementation().(interface {
 		GetSettingOverride(context.Context, string) (string, bool)
 	}); ok {
 		if value, handled := provider.GetSettingOverride(ctx, key); handled {
@@ -502,7 +746,7 @@ func (a *APIImpl) SaveSetting(ctx context.Context, key string, value string, isP
 		PlatformSpecific: isPlatformSpecific,
 	})
 	if !result.Success {
-		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to save setting %q: %s", key, result.ErrMsg))
+		a.Log(ctx, LogLevelError, "failed to save plugin setting")
 	}
 }
 
@@ -515,6 +759,9 @@ func (a *APIImpl) SetSetting(ctx context.Context, option SetSettingOption) SetSe
 func (a *APIImpl) persistSetting(ctx context.Context, option SetSettingOption) SetSettingResult {
 	if option.Key == "" {
 		return SetSettingResult{ErrMsg: "setting key cannot be empty"}
+	}
+	if a.pluginInstance.IsSandboxed() && !isTrustedSettingWrite(ctx) && a.pluginInstance.Metadata.isDirPathSettingKey(option.Key) {
+		return SetSettingResult{ErrMsg: "permission denied: directory path settings can only be modified by the user in Settings"}
 	}
 
 	finalKey := option.Key
@@ -546,7 +793,7 @@ func (a *APIImpl) persistSetting(ctx context.Context, option SetSettingOption) S
 	}
 
 	if !exist || existValue != option.Value {
-		for _, callback := range a.pluginInstance.SettingChangeCallbacks {
+		for _, callback := range a.pluginInstance.Callbacks().SettingChangeCallbacks {
 			util.Go(ctx, "plugin setting change callback", func() {
 				callback(ctx, option.Key, option.Value)
 			})
@@ -556,14 +803,18 @@ func (a *APIImpl) persistSetting(ctx context.Context, option SetSettingOption) S
 }
 
 func (a *APIImpl) OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string)) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.SettingChangeCallbacks = append(a.pluginInstance.SettingChangeCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnGetDynamicSetting(
 	ctx context.Context,
 	callback func(ctx context.Context, key string) definition.PluginSettingDefinitionItem,
 ) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.DynamicSettingCallbacks = append(a.pluginInstance.DynamicSettingCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnDeepLink(ctx context.Context, callback func(ctx context.Context, arguments map[string]string)) {
@@ -572,11 +823,15 @@ func (a *APIImpl) OnDeepLink(ctx context.Context, callback func(ctx context.Cont
 		return
 	}
 
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.DeepLinkCallbacks = append(a.pluginInstance.DeepLinkCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnUnload(ctx context.Context, callback func(ctx context.Context)) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.UnloadCallbacks = append(a.pluginInstance.UnloadCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) ShowToolbarMsg(ctx context.Context, msg ToolbarMsg) {
@@ -588,18 +843,24 @@ func (a *APIImpl) ClearToolbarMsg(ctx context.Context, toolbarMsgId string) {
 }
 
 func (a *APIImpl) OnEnterPluginQuery(ctx context.Context, callback func(ctx context.Context)) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.EnterPluginQueryCallbacks = append(a.pluginInstance.EnterPluginQueryCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnLeavePluginQuery(ctx context.Context, callback func(ctx context.Context)) {
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.LeavePluginQueryCallbacks = append(a.pluginInstance.LeavePluginQueryCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) OnDragOut(ctx context.Context, option DragOutListenOption) DragOutListenResult {
 	if option.Callback == nil {
 		return DragOutListenResult{Success: false}
 	}
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.DragOutCallbacks = append(a.pluginInstance.DragOutCallbacks, option.Callback)
+	a.pluginInstance.callbacksMu.Unlock()
 	return DragOutListenResult{Success: true}
 }
 
@@ -612,17 +873,22 @@ func (a *APIImpl) RegisterQueryCommands(ctx context.Context, commands []Metadata
 }
 
 func (a *APIImpl) RegisterTriggerKeyword(ctx context.Context, option RegisterTriggerKeywordOption) RegisterTriggerKeywordResult {
-	return RegisterTriggerKeywordResult{Success: GetPluginManager().registerTriggerKeyword(a.pluginInstance, option)}
+	ok, _ := GetPluginManager().lifecycle.registerTriggerKeyword(ctx, a.pluginInstance, option, true)
+	return RegisterTriggerKeywordResult{Success: ok}
+}
+
+// GetTriggerKeywords copies the effective list so callers cannot mutate routing state.
+func (a *APIImpl) GetTriggerKeywords(ctx context.Context, option GetTriggerKeywordsOption) GetTriggerKeywordsResult {
+	return GetTriggerKeywordsResult{TriggerKeywords: append([]string{}, a.pluginInstance.GetTriggerKeywords()...)}
 }
 
 func (a *APIImpl) UnregisterTriggerKeyword(ctx context.Context, option UnregisterTriggerKeywordOption) UnregisterTriggerKeywordResult {
-	a.pluginInstance.unregisterTriggerKeyword(option.Keyword)
-	return UnregisterTriggerKeywordResult{Success: true}
+	return UnregisterTriggerKeywordResult{Success: GetPluginManager().lifecycle.unregisterTriggerKeyword(ctx, a.pluginInstance, option.Keyword)}
 }
 
 func (a *APIImpl) AIChatStream(ctx context.Context, model common.Model, conversations []common.Conversation, options common.ChatOptions, callback common.ChatStreamFunc) error {
 	//check if plugin has the feature permission
-	if !a.pluginInstance.Metadata.IsSupportFeature(MetadataFeatureAI) {
+	if !a.pluginInstance.Metadata.IsSupportFeature(MetadataFeatureAI) || !a.pluginInstance.HasCapability(PluginCapabilityAI) {
 		return fmt.Errorf("plugin has no access to ai feature")
 	}
 
@@ -640,7 +906,12 @@ func (a *APIImpl) AIChatStream(ctx context.Context, model common.Model, conversa
 	}
 
 	if callback != nil {
+		done := a.pluginInstance.TrackProcessActivityWithReason(ProcessPinAIChat)
+		if done == nil {
+			return fmt.Errorf("plugin is stopping")
+		}
 		util.Go(ctx, "ai chat stream", func() {
+			defer done()
 			a.runChatLoop(ctx, model, conversations, options, policy, provider, callback)
 		})
 	}
@@ -703,7 +974,7 @@ func (a *APIImpl) runChatLoop(ctx context.Context, model common.Model, conversat
 				state := common.ChatStreamData{ToolCalls: []common.ToolCallInfo{option.Call}}
 				defer func() {
 					if recovered := recover(); recovered != nil {
-						util.GetLogger().Error(toolCtx, fmt.Sprintf("AI: installed tool execution panicked: %v", recovered))
+						util.GetLogger().Error(toolCtx, fmt.Sprintf("AI: installed tool execution panicked: %T", recovered))
 						state.ToolCalls[0].Status = common.ToolCallStatusFailed
 						state.ToolCalls[0].Response = "tool execution failed"
 						option.OnUpdate(state.ToolCalls[0])
@@ -742,7 +1013,12 @@ func (a *APIImpl) runChatLoop(ctx context.Context, model common.Model, conversat
 				Status:    string(common.ChatStreamStatusError),
 				Error:     drainErr.Error(),
 			})
-			callback(common.ChatStreamData{Status: common.ChatStreamStatusError, Data: drainErr.Error(), ToolCalls: []common.ToolCallInfo{}})
+			callback(common.ChatStreamData{
+				Status:                common.ChatStreamStatusError,
+				Data:                  drainErr.Error(),
+				ToolCalls:             []common.ToolCallInfo{},
+				IterationLimitReached: errors.Is(drainErr, ai.ErrChatIterationLimit),
+			})
 			return
 		}
 		if streamedResult == nil {
@@ -802,11 +1078,12 @@ func (a *APIImpl) runChatLoop(ctx context.Context, model common.Model, conversat
 		// in the next iteration. Without this the model may repeat itself
 		// because it has no memory of what it already said.
 		conversations = append(conversations, common.Conversation{
-			Id:        fmt.Sprintf("%s-assistant", modelCallId),
-			Role:      common.ConversationRoleAssistant,
-			Text:      streamedResult.Data,
-			Reasoning: streamedResult.Reasoning,
-			Timestamp: util.GetSystemTimestamp(),
+			Id:             fmt.Sprintf("%s-assistant", modelCallId),
+			ProviderOutput: streamedResult.ProviderOutput,
+			Role:           common.ConversationRoleAssistant,
+			Text:           streamedResult.Data,
+			Reasoning:      streamedResult.Reasoning,
+			Timestamp:      util.GetSystemTimestamp(),
 		})
 
 		// Append tool results as tool-role conversations so the next iteration
@@ -817,6 +1094,7 @@ func (a *APIImpl) runChatLoop(ctx context.Context, model common.Model, conversat
 		callback(*streamedResult)
 	}
 
+	limitMessage := fmt.Sprintf("chat loop exceeded max iterations (%d)", policy.MaxIterations)
 	opts.DebugTrace.AppendEvent(common.AIChatDebugEvent{
 		Type:      common.AIChatDebugEventModelCallError,
 		Name:      debugTraceName,
@@ -824,12 +1102,13 @@ func (a *APIImpl) runChatLoop(ctx context.Context, model common.Model, conversat
 		CallId:    fmt.Sprintf("%s-%d", debugTraceName, policy.MaxIterations),
 		Model:     model,
 		Status:    string(common.ChatStreamStatusError),
-		Error:     fmt.Sprintf("chat loop exceeded max iterations (%d)", policy.MaxIterations),
+		Error:     limitMessage,
 	})
 	callback(common.ChatStreamData{
-		Status:    common.ChatStreamStatusError,
-		Data:      fmt.Sprintf("chat loop exceeded max iterations (%d)", policy.MaxIterations),
-		ToolCalls: []common.ToolCallInfo{},
+		Status:                common.ChatStreamStatusError,
+		Data:                  limitMessage,
+		ToolCalls:             []common.ToolCallInfo{},
+		IterationLimitReached: true,
 	})
 }
 
@@ -888,7 +1167,8 @@ func (a *APIImpl) executeToolCalls(ctx context.Context, streamedResult *common.C
 				Status:       string(toolCall.Status),
 				ToolCallInfo: &toolCall,
 			})
-			util.GetLogger().Error(ctx, fmt.Sprintf("AI: tool not available in this chat step: %s", toolCall.Name))
+			util.GetLogger().Error(ctx, "AI: requested tool is not available in this chat step")
+			util.GetLogger().Debug(ctx, fmt.Sprintf("AI: tool not available in this chat step: %s", toolCall.Name))
 			streamedResult.ToolCalls[toolCallIndex].Status = common.ToolCallStatusSucceeded
 			streamedResult.ToolCalls[toolCallIndex].Response = fmt.Sprintf("tool %q is not loaded; call load_tools first", toolCall.Name)
 			streamedResult.ToolCalls[toolCallIndex].EndTimestamp = util.GetSystemTimestamp()
@@ -911,7 +1191,7 @@ func (a *APIImpl) executeToolCalls(ctx context.Context, streamedResult *common.C
 			a.runSingleToolCall(ctx, tool, streamedResult, toolCallIndex, options, callback, retryCounts, iteration, parentCallId)
 		}, func() {
 			defer sw.Done()
-			util.GetLogger().Error(ctx, fmt.Sprintf("AI: tool execution panicked, name: %s", tool.Name))
+			util.GetLogger().Error(ctx, fmt.Sprintf("AI: tool execution panicked: source=%s", tool.Source))
 			streamedResult.ToolCalls[toolCallIndex].Status = common.ToolCallStatusFailed
 			streamedResult.ToolCalls[toolCallIndex].Response = "tool execution failed with panic"
 			streamedResult.ToolCalls[toolCallIndex].EndTimestamp = util.GetSystemTimestamp()
@@ -952,7 +1232,7 @@ func findVisibleTool(tools []common.Tool, name string) (common.Tool, bool) {
 func (a *APIImpl) runSingleToolCall(ctx context.Context, tool common.Tool, streamedResult *common.ChatStreamData, toolCallIndex int, options common.ChatOptions, callback common.ChatStreamFunc, retryCounts map[string]int, iteration int, parentCallId string) common.ToolResult {
 	ai.ApplyToolOrigin(&streamedResult.ToolCalls[toolCallIndex], tool)
 	toolCall := streamedResult.ToolCalls[toolCallIndex]
-	util.GetLogger().Info(ctx, fmt.Sprintf("AI: Executing tool: %s with args: %v, toolcall id: %s", tool.Name, toolCall.Arguments, toolCall.Id))
+	util.GetLogger().Info(ctx, fmt.Sprintf("AI: executing tool: source=%s argumentCount=%d", tool.Source, len(toolCall.Arguments)))
 
 	streamedResult.ToolCalls[toolCallIndex].Status = common.ToolCallStatusRunning
 	runningToolCall := streamedResult.ToolCalls[toolCallIndex]
@@ -969,7 +1249,7 @@ func (a *APIImpl) runSingleToolCall(ctx context.Context, tool common.Tool, strea
 
 	toolResponse, toolErr := tool.Callback(ctx, toolCall.Arguments)
 	if toolErr != nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("AI: tool returned error (still counts as a result): %s", toolErr.Error()))
+		util.GetLogger().Info(ctx, fmt.Sprintf("AI: tool returned error (still counts as a result): %T", toolErr))
 		// Allow a few retries for transient failures within the same iteration.
 		retryCounts[tool.Name]++
 		if retryCounts[tool.Name] < options.LoopPolicy.MaxRetries {
@@ -1106,45 +1386,31 @@ func (a *APIImpl) OnMRURestore(ctx context.Context, callback func(ctx context.Co
 		return
 	}
 
+	a.pluginInstance.callbacksMu.Lock()
 	a.pluginInstance.MRURestoreCallbacks = append(a.pluginInstance.MRURestoreCallbacks, callback)
+	a.pluginInstance.callbacksMu.Unlock()
 }
 
 func (a *APIImpl) UpdateResult(ctx context.Context, result UpdatableResult) bool {
-	// Preserve an explicit query scope: stable result ids can occur in several
-	// cached queries, and id-only lookup can select an obsolete action snapshot.
-	if util.GetContextSessionId(ctx) == "" || util.GetContextQueryId(ctx) == "" {
-		if sessionId, queryId := GetPluginManager().GetQueryInfoByResultId(result.Id); sessionId != "" {
-			ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionId), queryId)
-		}
+	// Resolve the producer and query together. Stable result IDs can occur in different windows.
+	manager := GetPluginManager()
+	cache, found := manager.resultStore.findWithContext(ctx, result.Id)
+	if !found || cache.PluginInstance != a.pluginInstance {
+		return false
 	}
-	if util.GetContextSessionId(ctx) != "" && util.GetContextQueryId(ctx) != "" {
-		if _, found := GetPluginManager().resultStore.findWithContext(ctx, result.Id); !found {
-			return false
-		}
-	}
-	if _, command, err := WebViewScriptUpdate(result.Preview); command {
-		cache, found := GetPluginManager().resultStore.findWithContext(ctx, result.Id)
-		if err != nil || !found || cache.PluginInstance != a.pluginInstance || !IsInlineWebViewPreview(cache.Result.Preview) {
-			return false
-		}
+	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, cache.Query.SessionId), cache.Query.Id)
+	if _, command, err := WebViewScriptUpdate(result.Preview); command && (err != nil || !IsInlineWebViewPreview(cache.Result.Preview)) {
+		return false
 	}
 	var previousPreview *WoxPreview
-	var previewCache *QueryResultCache
 	if result.Preview != nil && result.Preview.PreviewType == WoxPreviewTypeWoxView {
-		if cache, found := GetPluginManager().resultStore.findWithContext(ctx, result.Id); found {
-			if cache.PluginInstance != a.pluginInstance {
-				return false
-			}
-			previousPreview, previewCache = cache.previewSnapshot.Load(), cache
-		} else {
-			return false
-		}
+		previousPreview = cache.previewSnapshot.Load()
 	}
-	polishedResult := GetPluginManager().PolishUpdatableResult(ctx, a.pluginInstance, result)
+	polishedResult := manager.polishCachedResultUpdate(ctx, cache, result)
 	success := GetPluginManager().GetUI().UpdateResult(ctx, polishedResult)
-	if !success && previousPreview != nil && polishedResult.Preview != nil && previewCache.previewSnapshot.CompareAndSwap(polishedResult.Preview, previousPreview) {
+	if !success && previousPreview != nil && polishedResult.Preview != nil && cache.previewSnapshot.CompareAndSwap(polishedResult.Preview, previousPreview) {
 		// A rejected tree must not become the callback owner in Core's result cache.
-		previewCache.Result.Preview = *previousPreview
+		cache.Result.Preview = *previousPreview
 	}
 	return success
 }
@@ -1213,6 +1479,23 @@ func (a *APIImpl) PushResults(ctx context.Context, query Query, results []QueryR
 	if util.GetContextSessionId(ctx) == "" {
 		ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)
 	}
+	manager := GetPluginManager()
+	if ctx.Err() != nil {
+		return false
+	}
+	if latest, ok := manager.presentation.latestSessionQueries.Load(query.SessionId); ok && latest != query.Id {
+		return false
+	}
+	if set, ok := manager.resultStore.getQuery(query.SessionId, query.Id); ok {
+		select {
+		case <-set.queryDone:
+			return false
+		default:
+		}
+		if set.timedOutPlugins.Exist(a.pluginInstance.Metadata.Id) {
+			return false
+		}
+	}
 
 	// Bug fix: core no longer owns "current query" state because backend query
 	// pipelines are concurrent. Push by query id and let UI accept or reject
@@ -1227,11 +1510,20 @@ func (a *APIImpl) PushResults(ctx context.Context, query Query, results []QueryR
 		QueryId: query.Id,
 		Results: polishedResults,
 	}
-	return GetPluginManager().GetUI().PushResults(ctx, payload)
+	accepted := manager.GetUI().PushResults(ctx, payload)
+	if accepted && len(results) > 0 {
+		manager.queryScheduler.notePluginQueryProgress(query, a.pluginInstance.Metadata.Id)
+	}
+	return accepted
 }
 
 func (a *APIImpl) GetUpdatableResult(ctx context.Context, resultId string) *UpdatableResult {
-	return GetPluginManager().GetUpdatableResult(ctx, resultId)
+	m := GetPluginManager()
+	cache, found := m.resultStore.findWithContext(ctx, resultId)
+	if !found || cache.PluginInstance != a.pluginInstance {
+		return nil
+	}
+	return updatableResultFromCache(cache)
 }
 
 func (a *APIImpl) IsVisible(ctx context.Context) bool {
@@ -1253,44 +1545,52 @@ func (a *APIImpl) RefreshGlance(ctx context.Context, ids []string) {
 }
 
 func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
-	if params.Type == CopyTypePlainText {
-		err := clipboard.WriteText(params.Text)
-		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy text to clipboard: %v", err))
-		}
+	if !a.pluginInstance.HasCapability(PluginCapabilityClipboardWrite) {
+		a.Log(ctx, LogLevelWarning, "permission denied: clipboard_write capability not declared")
 		return
 	}
+	if params.Type != CopyTypePlainText && params.Type != CopyTypeImage {
+		return
+	}
+	if err := writeClipboardContent(ctx, params); err != nil {
+		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to write clipboard: %s", diagnostic.ErrorKind(err)))
+	}
+}
 
-	if params.Type == CopyTypeImage {
+// writeClipboardContent shares the clipboard formats and image handling between Copy and Paste.
+func writeClipboardContent(ctx context.Context, params CopyParams) error {
+	switch params.Type {
+	case CopyTypePlainText:
+		return clipboard.WriteText(params.Text)
+	case CopyTypeImage:
+		if params.WoxImage == nil {
+			return fmt.Errorf("clipboard image is required")
+		}
 		if params.WoxImage.IsAnimatedGif() {
 			path, cleanup, err := params.WoxImage.ResolveAnimatedGIFPath(ctx)
 			if err != nil {
-				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to resolve animated gif for clipboard: %v", err))
-				return
+				return fmt.Errorf("resolve animated GIF: %w", err)
 			}
 			defer cleanup()
-			if err := clipboard.WriteAnimatedGIF(path); err != nil {
-				a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy animated gif to clipboard: %v", err))
-			}
-			return
+			return clipboard.WriteAnimatedGIF(path)
 		}
-
 		img, err := params.WoxImage.ToImage()
 		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to convert woximage to image: %v", err))
-			return
+			return fmt.Errorf("decode clipboard image: %w", err)
 		}
-		err = clipboard.Write(&clipboard.ImageData{
-			Image: img,
-		})
-		if err != nil {
-			a.Log(ctx, LogLevelError, fmt.Sprintf("failed to copy image to clipboard: %v", err))
-		}
-		return
+		return clipboard.Write(&clipboard.ImageData{Image: img})
+	default:
+		return fmt.Errorf("unsupported clipboard content type %q", params.Type)
 	}
 }
 
 func (a *APIImpl) Screenshot(ctx context.Context, option ScreenshotOption) ScreenshotResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return ScreenshotResult{ErrMsg: util.ErrRequiresInteraction.Error()}
+	}
+	if !a.pluginInstance.HasCapability(PluginCapabilityScreenshot) {
+		return ScreenshotResult{ErrMsg: "permission denied: screenshot capability not declared"}
+	}
 	request := common.DefaultCaptureScreenshotRequest()
 	// Plugin screenshots return a saved file path and leave clipboard handling to the caller.
 	request.Output = "file"
@@ -1380,10 +1680,14 @@ func (a *APIImpl) GetCacheFolder(ctx context.Context) string {
 	if a.pluginInstance == nil {
 		return ""
 	}
+	// Sandboxed plugins have no filesystem access; Core writes their cache through HttpFetch.
+	if a.pluginInstance.IsSandboxed() {
+		return ""
+	}
 
 	folder, err := util.GetLocation().EnsurePluginCacheDirectory(a.pluginInstance.Metadata.Id)
 	if err != nil {
-		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to create plugin cache folder: %v", err))
+		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to create plugin cache folder: %s", diagnostic.ErrorKind(err)))
 		return ""
 	}
 	return folder

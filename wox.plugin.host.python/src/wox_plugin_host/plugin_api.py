@@ -3,12 +3,13 @@ import inspect
 from .plugin_window import WindowProxy
 from wox_plugin.models.window import CreateWindowOption, CreateWindowResult, window_option_payload
 from .result_actions import ResultActions
+from copy import copy
 import asyncio
 import json
 import uuid
 from typing import Any, Awaitable, Callable, Dict, Optional
 
-from websockets.asyncio.server import ServerConnection
+from .ipc import HostConnection
 from wox_plugin import (
     AIModel,
     ChatOptions,
@@ -32,14 +33,24 @@ from wox_plugin import (
     RefreshQueryParam,
     Result,
     ResultActionType,
+    PasteOption,
+    PasteResult,
     ScreenshotOption,
     ScreenshotResult,
     GetThemeColorsOption,
     GetThemeColorsResult,
     OSPermissionOption,
     OSPermissionResult,
+    AcquireKeepAliveOption,
+    AcquireKeepAliveResult,
+    ReleaseKeepAliveOption,
+    ReleaseKeepAliveResult,
     RegisterTriggerKeywordOption,
     RegisterTriggerKeywordResult,
+    GetTriggerKeywordsOption,
+    GetTriggerKeywordsResult,
+    GetPluginInfoOption,
+    GetPluginInfoResult,
     DragOutEvent,
     DragOutListenOption,
     DragOutListenResult,
@@ -50,10 +61,25 @@ from wox_plugin import (
     ListPluginToolsOption,
     ListPluginToolsResult,
     PluginToolHandler,
+    RegisterResultActionOption,
+    RegisterResultActionResult,
+    UnregisterResultActionOption,
+    UnregisterResultActionResult,
+    QueryResultPayload,
     RegisterPluginToolOption,
     RegisterPluginToolResult,
     UnregisterPluginToolOption,
     UnregisterPluginToolResult,
+    ListSettingsOption,
+    ListSettingsResult,
+    SetSettingsOption,
+    SetSettingsResult,
+    MatchStringsOption,
+    MatchStringsResult,
+    StringMatch,
+    GetDataFolderOption,
+    GetDataFolderResult,
+    StoredPluginSetting,
     SetSettingOption,
     SetSettingResult,
     ShowToastMsgOption,
@@ -71,7 +97,7 @@ from .plugin_manager import waiting_for_response
 
 
 class PluginAPI(PublicAPI):
-    def __init__(self, ws: ServerConnection, plugin_id: str, plugin_name: str, result_actions: ResultActions | None = None):
+    def __init__(self, ws: HostConnection, plugin_id: str, plugin_name: str, result_actions: ResultActions | None = None):
         self.result_actions = result_actions if result_actions is not None else ResultActions()
         self.plugin_id = plugin_id
         self.plugin_name = plugin_name
@@ -86,6 +112,9 @@ class PluginAPI(PublicAPI):
         self.drag_out_callbacks: Dict[str, Callable[[Context, DragOutEvent], Awaitable[None] | None]] = {}
         self.llm_stream_callbacks: Dict[str, ChatStreamCallback] = {}
         self.mru_restore_callbacks: Dict[str, Callable[[Context, MRUData], Optional[Result] | Awaitable[Optional[Result]]]] = {}
+        self.registered_result_actions: dict[str, RegisterResultActionOption] = {}
+        self.result_action_ids: dict[str, str] = {}
+        self.result_action_mutation = asyncio.Lock()
         self.plugin_tool_callbacks: Dict[str, PluginToolHandler] = {}
         self.plugin_tool_callback_ids: Dict[str, str] = {}
         self.plugin_tool_calls: set[asyncio.Task[Any]] = set()
@@ -103,7 +132,7 @@ class PluginAPI(PublicAPI):
         if method != "Log":
             await logger.info(
                 trace_id,
-                f"<{self.plugin_name}> start invoke method to Wox: {method}, id: {request_id}",
+                f"start invoke method to Wox: {method}, id: {request_id}",
             )
 
         # Core expects all params as strings; serialize non-string values to JSON strings.
@@ -130,7 +159,7 @@ class PluginAPI(PublicAPI):
 
         ws = plugin_manager.current_connection
         if ws is None:
-            raise RuntimeError("host websocket is not connected")
+            raise RuntimeError("host IPC is not connected")
 
         # Register before send so a response that arrives immediately is not missed.
         future: asyncio.Future[Any] = asyncio.Future()
@@ -142,7 +171,7 @@ class PluginAPI(PublicAPI):
             waiting_for_response.pop(request_id, None)
             if not future.done():
                 future.cancel()
-            await logger.error(trace_id, f"invoke method failed: {str(e)}")
+            await logger.error(trace_id, f"invoke method failed: {type(e).__name__}")
             raise e
 
     async def change_query(self, ctx: Context, query: ChangeQueryParam) -> None:
@@ -188,11 +217,11 @@ class PluginAPI(PublicAPI):
             self.hotkey_callbacks.pop(callback_id, None)
             raise
 
-    def dispatch_hotkey(self, ctx: Context, callback_id: str, data: dict) -> None:
+    def dispatch_hotkey(self, ctx: Context, callback_id: str, data: dict) -> asyncio.Task | None:
         """Acknowledge dispatch immediately so a pending start cannot block release."""
         callback = self.hotkey_callbacks.get(callback_id)
         if not callback:
-            return
+            return None
         event = HotkeyEvent.from_dict(data)
 
         async def run():
@@ -203,11 +232,12 @@ class PluginAPI(PublicAPI):
             except asyncio.CancelledError:
                 pass
             except Exception as error:
-                await logger.error(ctx.get_trace_id(), f"hotkey callback failed: {error}")
+                await logger.error(ctx.get_trace_id(), f"hotkey callback failed: {type(error).__name__}")
 
         task = asyncio.create_task(run())
         self.hotkey_tasks.add(task)
         task.add_done_callback(self.hotkey_tasks.discard)
+        return task
 
     def release_hotkeys(self):
         """Stop delivery and cancel tasks owned by this init cycle."""
@@ -321,6 +351,31 @@ class PluginAPI(PublicAPI):
             {"key": key, "value": value, "isPlatformSpecific": is_platform_specific},
         )
 
+    async def list_settings(self, ctx: Context, option: ListSettingsOption) -> ListSettingsResult:
+        payload = {"Prefix": option.prefix, "Cursor": option.cursor, "Limit": option.limit}
+        result = await self.invoke_method(ctx, "ListSettings", {"option": json.dumps(payload)})
+        return ListSettingsResult(
+            success=result["Success"],
+            items=[StoredPluginSetting(row["Key"], row["Value"], row["IsLocal"]) for row in result.get("Items") or []],
+            next_cursor=result["NextCursor"],
+            errmsg=result["ErrMsg"],
+        )
+
+    async def set_settings(self, ctx: Context, option: SetSettingsOption) -> SetSettingsResult:
+        payload = {"Items": [edit.to_dict() for edit in option.items]}
+        result = await self.invoke_method(ctx, "SetSettings", {"option": json.dumps(payload)})
+        return SetSettingsResult(success=result["Success"], conflict_key=result["ConflictKey"], errmsg=result["ErrMsg"])
+
+    async def match_strings(self, ctx: Context, option: MatchStringsOption) -> MatchStringsResult:
+        result = await self.invoke_method(
+            ctx, "MatchStrings", {"option": json.dumps({"Query": option.query, "Candidates": option.candidates})}
+        )
+        return MatchStringsResult(matches=[StringMatch(m["Matched"], m["Score"]) for m in result["Matches"]])
+
+    async def get_data_folder(self, ctx: Context, option: GetDataFolderOption) -> GetDataFolderResult:
+        result = await self.invoke_method(ctx, "GetDataFolder", {"option": "{}"})
+        return GetDataFolderResult(success=result["Success"], path=result["Path"], errmsg=result["ErrMsg"])
+
     async def set_setting(self, ctx: Context, option: SetSettingOption) -> SetSettingResult:
         """Save a setting value with explicit persistence options."""
         response = await self.invoke_method(ctx, "SetSetting", {"option": json.dumps(option.to_dict())})
@@ -394,6 +449,25 @@ class PluginAPI(PublicAPI):
             {"commands": json.dumps([json.loads(command.to_json()) for command in commands])},
         )
 
+    async def get_trigger_keywords(self, ctx: Context, option: GetTriggerKeywordsOption) -> GetTriggerKeywordsResult:
+        """Read this plugin's effective triggers from core."""
+        result = await self.invoke_method(ctx, "GetTriggerKeywords", {"option": json.dumps(option.to_dict())})
+        return GetTriggerKeywordsResult.from_dict(result if isinstance(result, dict) else {})
+
+    async def get_plugin_info(self, ctx: Context, option: GetPluginInfoOption) -> GetPluginInfoResult:
+        result = await self.invoke_method(ctx, "GetPluginInfo", {"option": json.dumps(option.to_dict())})
+        return GetPluginInfoResult.from_dict(result)
+
+    async def acquire_keep_alive(self, ctx: Context, option: AcquireKeepAliveOption) -> AcquireKeepAliveResult:
+        result = await self.invoke_method(
+            ctx, "AcquireKeepAlive", {"option": json.dumps({"Reason": option.reason, "LeaseID": option.lease_id, "Key": option.key})}
+        )
+        return AcquireKeepAliveResult(bool(result["Success"]), result["LeaseID"], result["ErrMsg"])
+
+    async def release_keep_alive(self, ctx: Context, option: ReleaseKeepAliveOption) -> ReleaseKeepAliveResult:
+        result = await self.invoke_method(ctx, "ReleaseKeepAlive", {"option": json.dumps({"LeaseID": option.lease_id})})
+        return ReleaseKeepAliveResult(bool(result["Success"]), result["ErrMsg"])
+
     async def register_trigger_keyword(self, ctx: Context, option: RegisterTriggerKeywordOption) -> RegisterTriggerKeywordResult:
         """Forward a typed trigger declaration and decode registration success."""
         result = await self.invoke_method(ctx, "RegisterTriggerKeyword", {"option": json.dumps(option.to_dict())})
@@ -403,6 +477,41 @@ class PluginAPI(PublicAPI):
         """Release this plugin's runtime trigger and its hint."""
         result = await self.invoke_method(ctx, "UnregisterTriggerKeyword", {"option": json.dumps(option.to_dict())})
         return UnregisterTriggerKeywordResult(success=isinstance(result, dict) and result.get("Success") is True)
+
+    async def register_result_action(self, ctx: Context, option: RegisterResultActionOption) -> RegisterResultActionResult:
+        async with self.result_action_mutation:
+            callback = option.on_submit if option.action.type == "form" else option.handler
+            if not callable(callback) or self.plugin_tools_stopping:
+                return RegisterResultActionResult(err_msg="Result action callback unavailable")
+            token = str(uuid.uuid4())
+            action_id = option.action.id
+            self.registered_result_actions[token] = copy(option)
+            try:
+                raw = await self.invoke_method(
+                    ctx, "RegisterResultAction", {"option": json.dumps({"Action": option.action.to_dict(), "CallbackId": token})}
+                )
+                result = RegisterResultActionResult(raw["Success"], raw.get("ErrMsg", ""))
+                if result.success and not self.plugin_tools_stopping:
+                    self.remove_result_action(action_id)
+                    self.result_action_ids[action_id] = token
+                return result
+            finally:
+                if self.result_action_ids.get(action_id) != token:
+                    self.registered_result_actions.pop(token, None)
+
+    async def unregister_result_action(self, ctx: Context, option: UnregisterResultActionOption) -> UnregisterResultActionResult:
+        async with self.result_action_mutation:
+            action_id = option.id
+            raw = await self.invoke_method(ctx, "UnregisterResultAction", {"option": json.dumps({"Id": action_id})})
+            result = UnregisterResultActionResult(raw["Success"], raw.get("ErrMsg", ""))
+            if result.success:
+                self.remove_result_action(action_id)
+            return result
+
+    def remove_result_action(self, action_id: str) -> None:
+        token = self.result_action_ids.pop(action_id, None)
+        if token:
+            self.registered_result_actions.pop(token, None)
 
     async def register_plugin_tool(self, ctx: Context, option: RegisterPluginToolOption) -> RegisterPluginToolResult:
         callback_id = str(uuid.uuid4())
@@ -513,6 +622,8 @@ class PluginAPI(PublicAPI):
         # The response is a dict with optional fields
         updatable_result = UpdatableResult(id=result_id)
 
+        if response.get("Payloads") is not None:
+            updatable_result.payloads = [QueryResultPayload.from_dict(p) for p in response["Payloads"]]
         if "Title" in response:
             updatable_result.title = response["Title"]
         if "SubTitle" in response:
@@ -556,7 +667,7 @@ class PluginAPI(PublicAPI):
         elif result.actions:
             await logger.warning(
                 ctx.get_trace_id(),
-                f"<{self.plugin_name}> UpdateResult could not cache actions for result {result.id}: "
+                "UpdateResult could not cache actions: "
                 "query scope is missing, ambiguous or released; preserve the original query Context (SessionId/QueryId)",
             )
 
@@ -650,6 +761,13 @@ class PluginAPI(PublicAPI):
                 "woxImage": (json.dumps(params.wox_image) if params.wox_image else ""),
             },
         )
+
+    async def paste(self, ctx: Context, option: PasteOption) -> PasteResult:
+        """Paste into the window active before Wox opened."""
+        response = await self.invoke_method(ctx, "Paste", {"option": json.dumps(option.to_dict())})
+        if not isinstance(response, dict):
+            return PasteResult(errmsg="invalid paste response")
+        return PasteResult(success=bool(response.get("Success")), errmsg=str(response.get("ErrMsg") or ""))
 
     async def screenshot(self, ctx: Context, option: ScreenshotOption) -> ScreenshotResult:
         """Start the built-in screenshot workflow."""

@@ -2,24 +2,32 @@ package ime
 
 /*
 #cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework Cocoa
+#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework CoreServices
 #include <stdlib.h>
 
-char* getCurrentInputMethod();
-void switchInputMethod(const char *inputMethodID);
+int switchToLatinInputMethod(const char *preferredID, char **fromIDOut, char **toIDOut, int *switchedOut);
+char *copyCurrentInputMethodID(void);
 */
 import "C"
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 	"unsafe"
 	"wox/util"
 	"wox/util/mainthread"
 )
 
+const preferredDarwinLatinInputSourceID = "com.apple.keylayout.ABC"
+
+// SwitchInputMethodABC switches the current macOS input source to ABC (or the active ASCII-capable layout).
 func SwitchInputMethodABC() error {
-	abcInputMethodID := "com.apple.keylayout.ABC"
 	var switchErr error
+	var fromID string
+	var toID string
+	var switched bool
+	started := time.Now()
 
 	mainthread.Call(func() {
 		// mainthread.Call is synchronous on Darwin, so return values must be stored
@@ -28,27 +36,42 @@ func SwitchInputMethodABC() error {
 			switchErr = err
 		})
 
-		// Fix memory leak: properly free the C-allocated string
-		cInputMethod := C.getCurrentInputMethod()
-		if cInputMethod == nil {
-			switchErr = errors.New("failed to get current input method")
-			return
-		}
-		inputMethod := C.GoString(cInputMethod)
-		C.free(unsafe.Pointer(cInputMethod))
-		if inputMethod == "" {
-			switchErr = errors.New("failed to get current input method")
-			return
-		}
+		preferred := C.CString(preferredDarwinLatinInputSourceID)
+		defer C.free(unsafe.Pointer(preferred))
 
-		if inputMethod == abcInputMethodID {
-			return
+		var cFrom *C.char
+		var cTo *C.char
+		var cSwitched C.int
+		ok := C.switchToLatinInputMethod(preferred, &cFrom, &cTo, &cSwitched)
+		if cFrom != nil {
+			fromID = C.GoString(cFrom)
+			C.free(unsafe.Pointer(cFrom))
 		}
-
-		inputMethodIDStr := C.CString(abcInputMethodID)
-		defer C.free(unsafe.Pointer(inputMethodIDStr))
-		C.switchInputMethod(inputMethodIDStr)
+		if cTo != nil {
+			toID = C.GoString(cTo)
+			C.free(unsafe.Pointer(cTo))
+		}
+		switched = cSwitched != 0
+		if ok == 0 {
+			switchErr = errors.New("failed to switch input method to Latin layout")
+		}
 	})
 
+	costMs := time.Since(started).Milliseconds()
+	if switchErr == nil && (switched || costMs >= 20) {
+		util.GetLogger().Debug(context.Background(), fmt.Sprintf("darwin_ime switched=%t from=%q to=%q costMs=%d", switched, fromID, toID, costMs))
+	}
 	return switchErr
+}
+
+func currentInputMethodID() string {
+	var id string
+	mainthread.Call(func() {
+		cID := C.copyCurrentInputMethodID()
+		if cID != nil {
+			id = C.GoString(cID)
+			C.free(unsafe.Pointer(cID))
+		}
+	})
+	return id
 }

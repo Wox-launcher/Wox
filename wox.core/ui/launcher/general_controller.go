@@ -3,8 +3,10 @@ package launcher
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	woxui "wox/ui/runtime"
+	"wox/util/clipboard"
 	"wox/util/screen"
 )
 
@@ -14,16 +16,19 @@ import (
 // controllers keep their own narrow mirrors (e.g. networkSettingsController.proxyEnabled)
 // and read their slice via ApplyData calls driven by App.reloadSettings.
 type generalSettingsSnapshot struct {
-	EditKey            string
-	Editing            woxui.TextEditingState
-	ChoicePicker       *settingChoicePickerSnapshot
-	ShowDisplayPicker  *showDisplayPickerSnapshot
-	ShowDisplays       []screen.Display
-	ShowDisplaysLoaded bool
-	Languages          []settingChoice
-	Data               settingsData
-	Form               *formFieldsSnapshot
-	FormFocused        bool
+	DeveloperTokenVisible         bool
+	DeveloperTokenRotationPending bool
+	DeveloperFeedback             string
+	EditKey                       string
+	Editing                       woxui.TextEditingState
+	ChoicePicker                  *settingChoicePickerSnapshot
+	ShowDisplayPicker             *showDisplayPickerSnapshot
+	ShowDisplays                  []screen.Display
+	ShowDisplaysLoaded            bool
+	Languages                     []settingChoice
+	Data                          settingsData
+	Form                          *formFieldsSnapshot
+	FormFocused                   bool
 }
 
 // generalSettingsController owns the General tab state and the single shared built-in
@@ -38,24 +43,32 @@ type generalSettingsSnapshot struct {
 // editing, the shared choice picker, row rendering and starting a save. Persisting a
 // saved value and reacting to it across features stays with App's saveSetting callback.
 type generalSettingsController struct {
+	// Readers can start concurrently. Only the UI thread publishes snapshots.
+	reloadRevision  atomic.Uint64
+	appliedRevision uint64
+
+	developerTokenVisible         bool
+	developerTokenRotationPending bool
+	developerFeedback             string
+
 	deps   CommonDeps
 	shared *sharedEditState
 
-	services     generalSettingWriter
-	sessionID    string
-	lifecycleCtx context.Context
-	runOnUI      func(string, func()) error
-	language     *languageCatalog
-	settings     *settingsWindowController
+	services       generalSettingWriter
+	sessionID      string
+	lifecycleCtx   context.Context
+	runOnUI        func(string, func()) error
+	language       *languageCatalog
+	settings       *settingsWindowController
+	languagePicker *languagePickerController
 
-	settingsSearch      func() *settingsSearchController
-	hotkeySettings      func() *hotkeySettingsController
-	settingsSnapshot    func() settingsSnapshot
-	updateSettingsText  func(active bool)
-	imageForTint        func(woxImage, *woxui.Color, int) *woxui.Image
-	imageForSurface     func(woxImage, int, woxui.Color) *woxui.Image
-	reloadUsageStats    func(period string)
-	restartFromSettings func()
+	settingsSearch     func() *settingsSearchController
+	hotkeySettings     func() *hotkeySettingsController
+	settingsSnapshot   func() settingsSnapshot
+	updateSettingsText func(active bool)
+	imageForTint       func(woxImage, *woxui.Color, int) *woxui.Image
+	imageForSurface    func(woxImage, int, woxui.Color) *woxui.Image
+	reloadUsageStats   func(period string)
 	// saveSetting persists one built-in value and applies its cross-feature effects.
 	saveSetting func(item settingItem, choice settingChoice)
 	// Background query, glance, and cloud work read the immutable settings snapshot.
@@ -79,12 +92,72 @@ func newGeneralSettingsController(deps CommonDeps, shared *sharedEditState) *gen
 	return &generalSettingsController{
 		deps:   deps,
 		shared: shared,
+		data:   settingsData{PreviewToggleHotkey: primaryHotkey("p")},
 	}
 }
 
 // generalSettingWriter writes one general setting without reloading the settings snapshot.
 type generalSettingWriter interface {
 	UpdateGeneralSetting(ctx context.Context, sessionID string, key string, value string) error
+}
+
+// Keep the token out of settings snapshots, including while the eye is held.
+func (c *generalSettingsController) developerToken() string {
+	provider, ok := c.services.(interface{ DeveloperAPIToken() string })
+	if !ok {
+		return ""
+	}
+	return provider.DeveloperAPIToken()
+}
+
+// Always allow a release, including during an in-flight settings change.
+func (c *generalSettingsController) showDeveloperToken(held bool) {
+	if held == c.developerTokenVisible || held && c.settings.saving {
+		return
+	}
+	c.developerTokenVisible = held
+	c.settings.invalidateSettingsWindow()
+}
+
+// Copying uses the private clipboard path without revealing the token in the UI.
+func (c *generalSettingsController) copyDeveloperToken() {
+	if c.settings.saving {
+		return
+	}
+	if token := c.developerToken(); token != "" && clipboard.WritePrivateText(token) == nil {
+		c.developerFeedback = "ui_dev_copied"
+		c.settings.invalidateSettingsWindow()
+	}
+}
+
+func (c *generalSettingsController) resetDeveloperTokenState() {
+	c.developerTokenVisible = false
+	c.developerTokenRotationPending = false
+	c.developerFeedback = ""
+}
+
+// Mask the current token while the confirmation dialog is open.
+func (c *generalSettingsController) requestDeveloperTokenRotation() {
+	if c.settings.saving || c.developerTokenRotationPending {
+		return
+	}
+	c.developerTokenVisible = false
+	c.developerTokenRotationPending = true
+	c.settings.invalidateSettingsWindow()
+}
+
+// Consume the prompt before starting the save so a repeated activation cannot rotate twice.
+func (c *generalSettingsController) finishDeveloperTokenRotation(confirmed bool) {
+	if !c.developerTokenRotationPending {
+		return
+	}
+	c.developerTokenRotationPending = false
+	data := c.Data()
+	if confirmed && !c.settings.saving && data.DeveloperAPIEnabled && data.DeveloperAPIActive && !data.EnablePrivacyMode {
+		c.developerFeedback = ""
+		c.startGeneralSettingSave("rotate developer token", settingItem{key: "DeveloperAPIRotate"}, settingChoice{})
+	}
+	c.settings.invalidateSettingsWindow()
 }
 
 // bindGeneralSettings wires the built-in setting rows to the Settings window and App's save pipeline.
@@ -106,8 +179,8 @@ func (a *App) bindGeneralSettings() {
 	c.imageForTint = a.imageForTint
 	c.imageForSurface = a.imageForSurface
 	c.reloadUsageStats = a.reloadUsageStats
-	c.restartFromSettings = a.restartFromSettings
 	c.saveSetting = a.saveSetting
+	a.bindLanguagePicker()
 }
 
 // ApplyData replaces the full settingsData owned by the general controller. Called by
@@ -170,6 +243,7 @@ func (c *generalSettingsController) BeginEdit(owner, key string) bool {
 
 // EndEdit releases the shared editor back to idle.
 func (c *generalSettingsController) EndEdit() {
+	c.languagePicker.dismiss(settingsLanguagePicker)
 	c.shared.End()
 }
 
@@ -195,6 +269,9 @@ func (c *generalSettingsController) Editor() *woxui.TextEditor {
 // Passing nil clears an open picker. The choice picker lives on the shared state so
 // EndEdit naturally clears it when the session ends.
 func (c *generalSettingsController) SetChoicePicker(state *settingChoicePickerState) {
+	if state == nil || state.item.key != "LangCode" {
+		c.languagePicker.dismiss(settingsLanguagePicker)
+	}
 	c.shared.choicePicker = state
 	if state == nil && c.shared.editor != nil {
 		c.shared.editor.SetText("", false)
@@ -230,6 +307,7 @@ func (c *generalSettingsController) StartEdit(key, value string, caret int) bool
 			c.shared.editor.SetCaret(caret)
 		}
 	}
+	c.languagePicker.dismiss(settingsLanguagePicker)
 	c.shared.choicePicker = nil
 	return true
 }
@@ -266,15 +344,18 @@ func (c *generalSettingsController) Snapshot() generalSettingsSnapshot {
 		picker = &copy
 	}
 	return generalSettingsSnapshot{
-		EditKey:            editKey,
-		Editing:            editing,
-		ChoicePicker:       choicePicker,
-		ShowDisplayPicker:  picker,
-		ShowDisplays:       displays,
-		ShowDisplaysLoaded: c.showDisplaysLoaded,
-		Languages:          languages,
-		Data:               data,
-		Form:               form,
-		FormFocused:        c.formFocused,
+		DeveloperTokenVisible:         c.developerTokenVisible,
+		DeveloperTokenRotationPending: c.developerTokenRotationPending,
+		DeveloperFeedback:             c.developerFeedback,
+		EditKey:                       editKey,
+		Editing:                       editing,
+		ChoicePicker:                  choicePicker,
+		ShowDisplayPicker:             picker,
+		ShowDisplays:                  displays,
+		ShowDisplaysLoaded:            c.showDisplaysLoaded,
+		Languages:                     languages,
+		Data:                          data,
+		Form:                          form,
+		FormFocused:                   c.formFocused,
 	}
 }

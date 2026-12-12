@@ -2,6 +2,7 @@ package common
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -74,5 +75,31 @@ func TestThemeRejectsInvalidInactiveCapability(t *testing.T) {
 		if err := json.Unmarshal([]byte(input), &theme); err == nil {
 			t.Fatalf("accepted invalid nested override %s", child)
 		}
+	}
+}
+
+// TestGlassGNOMEToolbarTint keeps the footer on the same compositor backdrop as the launcher.
+func TestGlassGNOMEToolbarTint(t *testing.T) {
+	data, err := os.ReadFile("../resource/themes/glass.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var theme Theme
+	if err := json.Unmarshal(data, &theme); err != nil {
+		t.Fatal(err)
+	}
+	withBlur, err := theme.ResolveForTarget("linux", "gnome", "backgroundBlur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withBlur.ToolbarBackgroundColor != "#16161A00" {
+		t.Fatalf("GNOME toolbar tint with blur = %q, want transparent", withBlur.ToolbarBackgroundColor)
+	}
+	withoutBlur, err := theme.ResolveForTarget("linux", "gnome")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withoutBlur.ToolbarBackgroundColor != "#0D0D0DA5" {
+		t.Fatalf("GNOME toolbar tint without blur = %q, want Linux fallback", withoutBlur.ToolbarBackgroundColor)
 	}
 }

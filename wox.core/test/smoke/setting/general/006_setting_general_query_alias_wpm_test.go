@@ -19,7 +19,7 @@ import (
 const (
 	wpmInstallAlias        = "g"
 	wpmInstallQuery        = "wpm install"
-	wpmInstallExpansionLog = "expand query alias: g -> wpm install"
+	queryAliasExpansionLog = "expanded query alias"
 )
 
 // Test006SettingGeneralQueryAliasWpmInstall verifies a one-character alias expands into the WPM query.
@@ -65,7 +65,7 @@ func Test006SettingGeneralQueryAliasWpmInstall(t *testing.T) {
 			t.Fatalf("alias results = %q, want the wpm install results %q", aliasLabels, installLabels)
 		}
 		smoke.WaitForFile(t, ctx, logPath, func(data []byte) bool {
-			return int64(len(data)) >= logOffset && strings.Contains(string(data[logOffset:]), wpmInstallExpansionLog)
+			return int64(len(data)) >= logOffset && strings.Contains(string(data[logOffset:]), queryAliasExpansionLog)
 		})
 		smoke.AssertNoDiagnostics(t, aliasSnapshot)
 	})

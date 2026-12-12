@@ -55,7 +55,7 @@ Return refinements on `QueryResponse.Refinements`. Read selected values from `qu
 interface QueryRefinement {
   Id: string;
   Title: string;
-  Type: "singleSelect" | "multiSelect" | "toggle" | "sort";
+  Type: "singleSelect" | "multiSelect" | "toggle" | "sort"; // "sort" is deprecated. Use "singleSelect".
   Options: QueryRefinementOption[];
   DefaultValue?: string[];
   Hotkey: string; // e.g. cmd+shift+t on macOS, ctrl+shift+t on Windows/Linux
@@ -73,7 +73,8 @@ interface Result {
   SubTitle?: string; // Supports "i18n:key" prefix
   Icon: WoxImage;
   IdentityKey?: string; // Durable results only. Unique to this result, stable when title or query changes. Omit on a temporary prompt, empty or error state, or one-time status.
-  Actions: ResultAction[];
+  Actions?: ResultAction[];
+  Payloads?: QueryResultPayload[];
   Score?: number; // 0-100, optional
   ContextData?: any; // Data passed to actions
 }
@@ -146,14 +147,56 @@ Prefer these APIs for user settings. A normal write syncs across machines throug
 - `SaveSetting(ctx, key, value, isPlatformSpecific)`: Save a setting. Normal plugin settings are eligible for cloud sync, so pass `true` for platform-only values such as local paths, executable paths, shell commands, hotkeys, browser profiles, application paths, and system integrations.
 - `OnSettingChanged(ctx, callback)`: Subscribe to setting changes.
 - `OnGetDynamicSetting(ctx, callback)`: Provide runtime-generated setting definitions for `dynamic` settings.
-- `OnMRURestore(ctx, callback)`: Rebuild a start-page result from stored `MRUData`. Declare the `mru` feature first. Return `null` when the item is stale. Put restore identity on action `ContextData` when building results. Return immediately from memory or local cache. Wox waits 300ms, then discards that start-page restore and shows the next MRU item. Do not fetch or call host APIs inside the callback.
+- `restoreQueryResult(ctx, request)` *(optional method on `Plugin`)*: Reconstruct a restorable result outside its original query (`request` contains `IdentityKey`, `Data`, `Title`, `SubTitle`, `Icon`, `Env`). Return `null` when the item permanently no longer exists so Wox removes it from Homepage, or throw an error on transient failure so Wox preserves the offline snapshot.
+- `OnMRURestore(ctx, callback)` *(deprecated)*: Legacy init callback kept only for older plugins. New plugins set `Result.Restore` and implement `restoreQueryResult`.
 
 ### UI Updates
 
 - `UpdateResult(ctx, result: UpdatableResult)`: Update one visible result in place. Keep the same `Id`. See `SKILL.md`.
-- `PushResults(ctx, query, results)`: Append results to the current list.
+- `PushResults(ctx, query, results)`: Append results for the original query. The return value tells you whether Wox accepted the batch. See [query lifetimes and cancellation](query_lifecycle.md).
 - `RefreshQuery(ctx, param)`: Re-run the current query. Use only when rows must be added or removed. See `SKILL.md`.
-- `GetUpdatableResult(ctx, resultId)`: Get current state of a result.
+- `GetUpdatableResult(ctx, resultId)`: Get your plugin’s editable row, including its payloads and native actions.
+
+### Cross-plugin result actions
+
+A producer can return this bookmark from `query` and `restoreQueryResult`. The same row can carry native `Actions` alongside its public payloads.
+
+```typescript
+import type { Result } from "@wox-launcher/wox-plugin"
+
+export function bookmark(title: string, url: string): Result {
+  return {
+    Title: title,
+    Icon: { ImageType: "emoji", ImageData: "🔖" },
+    IdentityKey: url,
+    Payloads: [{ Type: "url", URL: url, Title: title }]
+  }
+}
+```
+
+In a separate consumer plugin, call `await registerLinkAction(ctx, params.API)` during `init`. Define `copy_link_with_title` in the consumer’s translations. The callback below copies the full URL and title when the user chooses the action.
+
+```typescript
+import type { Context, PublicAPI } from "@wox-launcher/wox-plugin"
+
+export async function registerLinkAction(ctx: Context, api: PublicAPI) {
+  const result = await api.RegisterResultAction(ctx, {
+    Action: {
+      Id: "copy_link_with_title",
+      Name: "i18n:copy_link_with_title",
+      Matcher: { Types: ["url"], URLSchemes: ["https"] }
+    },
+    Handler: async (actionCtx, { Payload, Source }) => {
+      if (Payload.URL) {
+        await api.Copy(actionCtx, { type: "text", text: [Payload.Title || Source.Title, Payload.URL].join("\n") })
+      }
+    }
+  })
+  if (!result.Success) throw new Error(result.ErrMsg)
+}
+```
+
+For a form, set `Action.Type` to `"form"`, put the field definitions in `Action.Form`, and read `Values` in `OnSubmit`. To withdraw either kind, call `await api.UnregisterResultAction(ctx, { Id: "copy_link_with_title" })`. In single-file CommonJS plugins, use plain JavaScript functions and the host-supplied `params.API`. [Matching, ownership and lifecycle](result_actions.md)
 
 ### Plugin Tools
 
@@ -239,11 +282,17 @@ class MyPlugin implements Plugin {
 
   async init(ctx, params) {
     this.api = params.API;
-    await this.api.OnMRURestore(ctx, async (_ctx, mruData) => {
-      const id = mruData.ContextData?.id;
-      if (!id) return null;
-      return { Title: id, IdentityKey: id, Actions: [{ Name: "Open", ContextData: { id }, Action: async () => {} }] };
-    });
+  }
+
+  async restoreQueryResult(ctx, request) {
+    const id = request.Data?.id || request.IdentityKey;
+    if (!id) return null;
+    return {
+      Title: id,
+      IdentityKey: id,
+      Restore: { Data: { id } },
+      Actions: [{ Name: "Open", Action: async () => {} }],
+    };
   }
 
   async query(ctx, query) {
@@ -254,7 +303,9 @@ class MyPlugin implements Plugin {
     return [
       {
         Title: greeting,
+        IdentityKey: `greet:${query.Search}`,
         Icon: { ImageType: "emoji", ImageData: "👋" },
+        Restore: { Data: { id: query.Search } },
         Actions: [{ Name: "Copy", Action: async () => {} }],
       },
     ];

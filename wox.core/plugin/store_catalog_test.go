@@ -10,6 +10,7 @@ func TestSelectCurrentOSManifestsKeepsOnlyThisMachine(t *testing.T) {
 	manifests := []StorePluginManifest{
 		{Id: "win", SupportedOS: []string{"Windows"}},
 		{Id: "mac", SupportedOS: []string{"Darwin"}},
+		{Id: "mac-alias", SupportedOS: []string{"Macos"}},
 		{Id: "linux", SupportedOS: []string{"Linux"}},
 		{Id: "all", SupportedOS: []string{"Windows", "Darwin", "Linux"}},
 	}
@@ -17,7 +18,7 @@ func TestSelectCurrentOSManifestsKeepsOnlyThisMachine(t *testing.T) {
 	for _, manifest := range selectCurrentOSManifests(manifests) {
 		ids = append(ids, manifest.Id)
 	}
-	want := []string{"mac", "all"}
+	want := []string{"mac", "mac-alias", "all"}
 	if runtime.GOOS == "windows" {
 		want = []string{"win", "all"}
 	} else if runtime.GOOS == "linux" {
@@ -25,6 +26,15 @@ func TestSelectCurrentOSManifestsKeepsOnlyThisMachine(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != strings.Join(want, ",") {
 		t.Fatalf("ids = %#v, want %#v", ids, want)
+	}
+}
+
+func TestPluginOSValidationAcceptsMacOSAlias(t *testing.T) {
+	if !IsAllSupportedOS([]string{"Windows", "Linux", "Macos"}) {
+		t.Fatal("Macos should be valid alongside the other platforms")
+	}
+	if IsAllSupportedOS([]string{"macOS", "unknown"}) {
+		t.Fatal("an unknown platform should still invalidate the list")
 	}
 }
 
@@ -57,5 +67,38 @@ func TestPluginStoreUpdatedDateChangesSignature(t *testing.T) {
 	after := []StorePluginManifest{{Id: "a", Version: "1", DateUpdated: "2026-01-01 00:00:00"}}
 	if store.buildManifestSignature(before) == store.buildManifestSignature(after) {
 		t.Fatal("updated date changes must refresh the store catalog")
+	}
+}
+
+func TestPluginStoreWidgetsChangeSignature(t *testing.T) {
+	store := &Store{}
+	without := []StorePluginManifest{{Id: "a", Version: "1"}}
+	withWidget := []StorePluginManifest{{Id: "a", Version: "1", Widgets: []StorePluginWidget{{Id: "clock", Name: "Clock"}}}}
+	if store.buildManifestSignature(without) == store.buildManifestSignature(withWidget) {
+		t.Fatal("widget changes must refresh the store catalog")
+	}
+}
+
+func TestStorePluginManifestWidgetDeclarationsFiltersOSAndTranslates(t *testing.T) {
+	otherOS := "Windows"
+	if IsAnySupportedInCurrentOS([]string{otherOS}) {
+		otherOS = "Linux"
+	}
+	manifest := StorePluginManifest{
+		Id: "demo",
+		Widgets: []StorePluginWidget{
+			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc"},
+			{Id: "other", Name: "Other OS Widget", SupportedOS: []string{otherOS}},
+		},
+		I18n: map[string]map[string]string{
+			"en_US": {
+				"widget_clock":      "World Clock",
+				"widget_clock_desc": "Show multiple time zones",
+			},
+		},
+	}
+	got := manifest.WidgetDeclarations(t.Context())
+	if len(got) != 1 || got[0].Id != "clock" || string(got[0].Name) != "World Clock" || string(got[0].Description) != "Show multiple time zones" {
+		t.Fatalf("WidgetDeclarations = %+v, want localized current-OS widget", got)
 	}
 }

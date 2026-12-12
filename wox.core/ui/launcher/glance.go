@@ -2,7 +2,6 @@ package launcher
 
 import (
 	"context"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type glanceRef struct {
@@ -71,16 +71,8 @@ func (a *App) glanceEligibleLocked() bool {
 	if !a.visible || !a.generalSettings.Data().EnableGlance || primary.PluginID == "" || primary.GlanceID == "" {
 		return false
 	}
-	if a.querySession.query.QueryType != "input" || a.resultList.layout.Icon.ImageData != "" || len(a.resultList.layout.ScopeIcons) > 0 {
-		return false
-	}
-	if len(a.querySession.query.QueryScope.Plugins) > 0 {
-		return false
-	}
-	if a.querySession.query.QueryText == "" {
-		return true
-	}
-	return a.querySession.queryContextKnown && a.querySession.queryContext.IsGlobalQuery
+	// A retained Glance stays on screen during typing, but a new provider request waits for classification.
+	return a.querySession.globalAccessoryEligible(false)
 }
 
 // refreshGlance loads the selected global accessory and rejects replies for superseded query sessions.
@@ -99,18 +91,27 @@ func (a *glanceController) refreshGlance(reason, pluginID string, ids []string) 
 		if a.glanceLoading && pluginID == "" && reason != "settingsChanged" {
 			return
 		}
-		a.cancelGlanceTimerLocked()
-		a.glanceRevision++
-		a.glanceLoading = true
-		request = &glanceRefreshRequest{ref: ref, reason: reason, revision: a.glanceRevision, queryID: a.queryID()}
+		request = a.beginGlanceRefreshOnUI(ref, reason)
 	}); err != nil {
-		log.Printf("dispatch glance refresh preparation: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "dispatch glance refresh preparation failed: "+diagnostic.ErrorKind(err))
 		return
 	}
-	if request == nil {
-		return
+	if request != nil {
+		a.loadGlance(request)
 	}
+}
 
+// beginGlanceRefreshOnUI reserves the generation before handing work to a
+// goroutine. A delayed worker must never supersede a later settings change.
+func (a *glanceController) beginGlanceRefreshOnUI(ref glanceRef, reason string) *glanceRefreshRequest {
+	a.cancelGlanceTimerLocked()
+	a.glanceRevision++
+	a.glanceLoading = true
+	return &glanceRefreshRequest{ref: ref, reason: reason, revision: a.glanceRevision, queryID: a.queryID()}
+}
+
+// loadGlance publishes provider output only while the request is current.
+func (a *glanceController) loadGlance(request *glanceRefreshRequest) {
 	util.Go(a.lifecycleCtx, "load glance catalog", a.loadGlanceCatalog)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	loaded, err := a.services.GlanceItems(ctx, a.sessionID, []plugin.GlanceKey{{PluginId: request.ref.PluginID, GlanceId: request.ref.GlanceID}}, plugin.GlanceRefreshReason(request.reason))
@@ -136,7 +137,7 @@ func (a *glanceController) refreshGlance(reason, pluginID string, ids []string) 
 		}
 		a.glanceLoading = false
 		if err != nil {
-			log.Printf("refresh glance: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "refresh glance failed: "+diagnostic.ErrorKind(err))
 			a.glanceItem = nil
 		} else {
 			a.glanceItem = selected
@@ -144,7 +145,7 @@ func (a *glanceController) refreshGlance(reason, pluginID string, ids []string) 
 		}
 		a.invalidateLauncherBoundary(launcherview.GlanceBoundaryKey)
 	}); dispatchErr != nil {
-		log.Printf("dispatch glance refresh result: %v", dispatchErr)
+		util.GetLogger().Warn(a.lifecycleCtx, "dispatch glance refresh result failed: "+diagnostic.ErrorKind(dispatchErr))
 	}
 }
 
@@ -246,12 +247,12 @@ func (a *glanceController) executeGlanceAction() {
 		err := a.services.ExecuteGlanceAction(ctx, a.sessionID, pluginID, glanceID, action.ID)
 		cancel()
 		if err != nil {
-			log.Printf("execute glance action: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "execute glance action failed: "+diagnostic.ErrorKind(err))
 			return
 		}
 		if !action.PreventHideAfterAction {
 			if err := a.hideWindow(true); err != nil {
-				log.Printf("hide after glance action: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "hide after glance action failed: "+diagnostic.ErrorKind(err))
 			}
 		}
 	})

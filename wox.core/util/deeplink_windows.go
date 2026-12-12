@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"wox/util/diagnostic"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -17,42 +18,42 @@ import (
 func EnsureDeepLinkProtocolHandler(ctx context.Context) bool {
 	executable, err := os.Executable()
 	if err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to resolve executable for protocol handler: %s", err.Error()))
+		GetLogger().Error(ctx, "failed to resolve executable for protocol handler: "+diagnostic.ErrorKind(err))
 		return false
 	}
 
 	protocolKey, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\wox`, registry.SET_VALUE)
 	if err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to create protocol key: %s", err.Error()))
+		GetLogger().Error(ctx, "failed to create protocol key: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	defer protocolKey.Close()
 	if err := protocolKey.SetStringValue("", "URL:wox Protocol"); err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to name protocol key: %s", err.Error()))
+		GetLogger().Error(ctx, "failed to name protocol key: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	if err := protocolKey.SetStringValue("URL Protocol", ""); err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to mark URL protocol key: %s", err.Error()))
+		GetLogger().Error(ctx, "failed to mark URL protocol key: "+diagnostic.ErrorKind(err))
 		return false
 	}
 
 	commandKey, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\wox\shell\open\command`, registry.SET_VALUE)
 	if err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to create protocol command key: %s", err.Error()))
+		GetLogger().Error(ctx, "failed to create protocol command key: "+diagnostic.ErrorKind(err))
 		return false
 	}
 	defer commandKey.Close()
 	if err := commandKey.SetStringValue("", fmt.Sprintf(`"%s" "%%1"`, executable)); err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to register protocol command: %s", err.Error()))
+		GetLogger().Error(ctx, "failed to register protocol command: "+diagnostic.ErrorKind(err))
 		return false
 	}
 
 	if err := registerPluginPackageAssociation(ctx, executable); err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to register .wox file association: %s", err.Error()))
+		GetLogger().Error(ctx, "failed to register .wox file association: "+diagnostic.ErrorKind(err))
 		return true
 	}
 	if err := registerPackageAssociation(ctx, executable, ThemePackageExtension, ThemePackageMIMEType, "Wox.ThemePackage", "Wox Theme Package"); err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("register theme association: %v", err))
+		GetLogger().Error(ctx, "register theme association failed: "+diagnostic.ErrorKind(err))
 	}
 	notifyFileAssociationChanged()
 	return true

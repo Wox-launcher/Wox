@@ -116,15 +116,37 @@ func TestFormSwitchFieldUsesAccessibleSwitch(t *testing.T) {
 }
 
 func TestFormSwitchFieldLabelHasRoomForTextAtEachDensity(t *testing.T) {
-	for _, density := range []float32{0.9, 1, 1.1} {
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
 		theme := woxcomponent.ControlTheme{DensityScale: density}
 		field := FormSwitchField(FormSwitchFieldProps{Label: "Replace originals", Width: 400, LabelWidth: 150, Theme: theme})
 		row := field.(woxwidget.Container).Child.(woxwidget.Flex)
-		label := row.Children[0].(woxwidget.Container)
-		alignment := label.Child.(woxwidget.Align)
-		text := alignment.Child.(woxwidget.Text)
-		if label.Height != theme.Scaled(24) || alignment.Height != label.Height || alignment.Vertical != 0.5 || text.Style.Size != theme.Scaled(woxcomponent.SettingsLabelFontSize) {
-			t.Fatalf("density %.1f: label height %.0f, alignment %#v, font size %.0f", density, label.Height, alignment, text.Style.Size)
+		label := row.Children[0].(woxwidget.TextBlock)
+		if label.MinLineHeight != theme.Scaled(24) || label.AlignmentY != 0.5 || label.Style.Size != theme.Scaled(woxcomponent.SettingsLabelFontSize) {
+			t.Fatalf("density %.1f: label layout %#v", density, label)
+		}
+	}
+}
+
+// TestFormSwitchFieldWrapsLongLabel exercises the now-playing setting at two pane widths.
+func TestFormSwitchFieldWrapsLongLabel(t *testing.T) {
+	for _, tc := range []struct {
+		width float32
+		lines int
+	}{{560, 1}, {360, 2}} {
+		const label = "Show the now-playing icon in global search"
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			return woxwidget.Keyed{Key: "row", Child: FormSwitchField(FormSwitchFieldProps{
+				ID: "media", Label: label, Width: tc.width, LabelWidth: tc.width / 2, OnChange: func(bool) {},
+			})}
+		})
+		host.AttachServices(actionSearchHostServices{})
+		draw := &woxui.DisplayList{}
+		host.Frame(draw, woxui.FrameInfo{Size: woxui.Size{Width: tc.width, Height: 180}, PixelSize: woxui.PixelSize{Width: int(tc.width * 2), Height: 360}, Scale: 2})
+		row, ok := host.BoundsForKey("row")
+		control, hasControl := host.BoundsForKey("media")
+		host.Dispose()
+		if draw.TextDrawCount() != tc.lines || !ok || row.Height < float32(tc.lines)*24 || !hasControl || control.X < tc.width/2 || control.X+control.Width > tc.width {
+			t.Fatalf("width %g: drew %d label lines, row %+v, switch %+v", tc.width, draw.TextDrawCount(), row, control)
 		}
 	}
 }
@@ -235,7 +257,7 @@ func TestFormHotkeyFieldStartsAtMeasuredControlColumn(t *testing.T) {
 	if row.Gap != 12 {
 		t.Fatalf("hotkey label gap = %.0f, want Flutter 12", row.Gap)
 	}
-	label := row.Children[0].(woxwidget.Container)
+	label := row.Children[0].(woxwidget.TextBlock)
 	if label.Width != 120 {
 		t.Fatalf("hotkey label width = %.0f, want measured width 120", label.Width)
 	}
@@ -579,7 +601,7 @@ func TestFormServiceFieldUsesSwitchRowLayout(t *testing.T) {
 		t.Fatalf("service semantics = role %q label %q", semantics.Role, semantics.Label)
 	}
 	row := semantics.Child.(woxwidget.Container).Child.(woxwidget.Flex)
-	label := row.Children[0].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Text)
+	label := row.Children[0].(woxwidget.TextBlock)
 	if label.Value != "Fast indexing" {
 		t.Fatalf("service label = %q, want the shared form label column", label.Value)
 	}
@@ -621,10 +643,35 @@ func TestFormServiceVersionLabelPrefixesInstalledVersions(t *testing.T) {
 func TestFormTextFieldUsesMeasuredActionLabelWidth(t *testing.T) {
 	field := FormTextField(FormTextFieldProps{ID: "content", Label: "内容", Width: 360, LabelWidth: 60, MaxLines: 8, Theme: woxcomponent.ControlTheme{}})
 	row := field.(woxwidget.Container).Child.(woxwidget.Flex)
-	label := row.Children[0].(woxwidget.Container)
+	label := row.Children[0].(woxwidget.TextBlock)
 	controlColumn := row.Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex)
 	input := controlColumn.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TextFieldProps)
 	if label.Width != 60 || input.Width != 288 {
 		t.Fatalf("form label/input widths = %.0f/%.0f, want measured 60 and expanded 288", label.Width, input.Width)
+	}
+}
+
+func TestFormSwitchFieldRendersOptionalSuffixTag(t *testing.T) {
+	theme := woxcomponent.ControlTheme{Text: woxui.Color{A: 255}, TextSecondary: woxui.Color{A: 180}}
+
+	bare := FormSwitchField(FormSwitchFieldProps{ID: "plain", Label: "Plain", Width: 400, LabelWidth: 100, Theme: theme, OnChange: func(bool) {}})
+	bareRow := bare.(woxwidget.Container).Child.(woxwidget.Flex)
+	bareControl := bareRow.Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex).Children[0]
+	if _, ok := bareControl.(woxwidget.Semantics); !ok {
+		t.Fatalf("plain switch control = %T, want bare Semantics", bareControl)
+	}
+
+	withSuffix := FormSwitchField(FormSwitchFieldProps{ID: "sched", Label: "Allow scheduled runs", Suffix: "Every 1 min", Width: 400, LabelWidth: 100, Theme: theme, OnChange: func(bool) {}})
+	schedRow := withSuffix.(woxwidget.Container).Child.(woxwidget.Flex)
+	schedControl := schedRow.Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
+	if schedControl.Axis != woxwidget.Horizontal || len(schedControl.Children) != 2 {
+		t.Fatalf("switch with suffix = %#v, want horizontal Flex with switch and tag", schedControl)
+	}
+	if _, ok := schedControl.Children[0].(woxwidget.Semantics); !ok {
+		t.Fatalf("first child = %T, want WoxSwitch Semantics", schedControl.Children[0])
+	}
+	tagText := schedControl.Children[1].(woxwidget.Container).Child.(woxwidget.TextBlock)
+	if tagText.Value != "Every 1 min" {
+		t.Fatalf("switch suffix tag = %q, want %q", tagText.Value, "Every 1 min")
 	}
 }

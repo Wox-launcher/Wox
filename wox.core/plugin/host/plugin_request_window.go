@@ -9,7 +9,7 @@ import (
 )
 
 // handleCreateWindow binds a host callback to the lifetime of the returned window capability.
-func (w *WebsocketHost) handleCreateWindow(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleCreateWindow(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var payload struct {
 		plugin.CreateWindowOption
 		CallbackID string
@@ -33,7 +33,7 @@ func (w *WebsocketHost) handleCreateWindow(ctx context.Context, instance *plugin
 }
 
 // handleWindowOperation resolves the capability only within the calling plugin instance.
-func (w *WebsocketHost) handleWindowOperation(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleWindowOperation(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	owner, ok := instance.API.(interface {
 		PluginWindowByID(string) (*plugin.PluginWindow, bool)
 	})
@@ -67,6 +67,18 @@ func (w *WebsocketHost) handleWindowOperation(ctx context.Context, instance *plu
 			return nil, err
 		}
 		return window.Close(ctx, o), nil
+	case "WindowGetBounds":
+		var o plugin.WindowGetBoundsOption
+		if err := json.Unmarshal(raw, &o); err != nil {
+			return nil, err
+		}
+		return window.GetBounds(ctx, o), nil
+	case "WindowSaveFile":
+		var o plugin.WindowSaveFileOption
+		if err := json.Unmarshal(raw, &o); err != nil {
+			return nil, err
+		}
+		return window.SaveFile(ctx, o), nil
 	case "WindowSetOptions":
 		var o plugin.WindowSetOptionsOption
 		if err := json.Unmarshal(raw, &o); err != nil {

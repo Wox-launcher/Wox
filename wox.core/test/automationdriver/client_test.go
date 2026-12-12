@@ -326,25 +326,32 @@ func TestWaitForTimeoutReportsObservedSurfaceWithoutPredicateReason(t *testing.T
 
 	transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		var requestPayload struct {
-			ID uint64 `json:"id"`
+			ID     uint64 `json:"id"`
+			Method string `json:"method"`
 		}
 		if err := json.NewDecoder(request.Body).Decode(&requestPayload); err != nil {
 			t.Fatalf("decode request: %v", err)
 		}
-		body, err := json.Marshal(map[string]any{
-			"jsonrpc": "2.0",
-			"id":      requestPayload.ID,
-			"result": map[string]any{
-				"Tree": map[string]any{
-					"Generation": 549,
-					"RootIDs":    []int{1},
-					"Nodes": []map[string]any{
-						{"ID": 1, "AutomationID": "launcher-query-input-key", "Focused": true},
-						{"ID": 2, "AutomationID": "launcher.result.0"},
-					},
-				},
-			},
-		})
+		var result any
+		switch requestPayload.Method {
+		case "semantics.perform":
+			result = true
+		case "window.state":
+			result = WindowState{Exists: true, Visible: true, Lifecycle: "visible"}
+		case "render.metrics":
+			result = woxui.FrameMetricsSnapshot{Recent: []woxui.FrameMetricsSample{{FrameID: 38, Presented: true}}}
+		case "semantics.snapshot":
+			result = woxwidget.AutomationSnapshot{
+				FrameID: 37,
+				Tree: woxui.AccessibilityTree{Generation: 549, RootIDs: []woxui.AccessibilityNodeID{1}, Nodes: []woxui.AccessibilityNode{
+					{ID: 1, AutomationID: "launcher-query-input-key", Focused: true},
+					{ID: 2, AutomationID: "launcher.result.0"},
+				}},
+			}
+		default:
+			t.Fatalf("unexpected method %q", requestPayload.Method)
+		}
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": requestPayload.ID, "result": result})
 		if err != nil {
 			t.Fatalf("encode response: %v", err)
 		}
@@ -356,6 +363,9 @@ func TestWaitForTimeoutReportsObservedSurfaceWithoutPredicateReason(t *testing.T
 		t.Fatalf("create client: %v", err)
 	}
 	client.http.Transport = transport
+	if err := client.Perform(context.Background(), "launcher.result.0", woxui.AccessibilityActionActivate, ""); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, waitErr := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
@@ -371,6 +381,22 @@ func TestWaitForTimeoutReportsObservedSurfaceWithoutPredicateReason(t *testing.T
 			t.Fatalf("wait error %q must explain %q", message, want)
 		}
 	}
+	detail, frame := client.FailureDiagnostics()
+	for _, want := range []string{`last action=semantics.perform activate "launcher.result.0"`, `window "primary"`, "Lifecycle:visible", "last render frame=38", "presented=true"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("failure diagnostics %q missing %q", detail, want)
+		}
+	}
+	// A dead UI cannot supply a fresh frame or window state after the wait expires.
+	client.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("endpoint unavailable")
+	})
+	detail, cached := client.FailureDiagnostics()
+	if frame == nil || cached == nil || cached.FrameID != 37 || cached.Tree.Generation != 549 ||
+		!strings.Contains(detail, "last observed {Exists:true Visible:true") || !strings.Contains(detail, "last render frame unavailable") {
+		t.Fatalf("offline diagnostics = %s, retained frame = %+v", detail, cached)
+	}
+
 }
 
 func TestDescribeSnapshotTruncatesLongIDListsAndReportsMissingFocus(t *testing.T) {

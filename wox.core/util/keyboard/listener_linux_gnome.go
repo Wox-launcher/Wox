@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -154,8 +155,7 @@ func (r *gnomeHotkeyRegistration) Unregister() error {
 
 		unregErr = gnomeRemoveCustomKeybinding(r.path)
 		if unregErr != nil {
-			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf(
-				"[GNOME hotkey] failed to remove custom keybinding %s: %v", r.path, unregErr))
+			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("[GNOME hotkey] failed to remove custom keybinding %s: %s", diagnostic.PathKind(r.path), diagnostic.ErrorKind(unregErr)))
 		}
 	})
 	return unregErr

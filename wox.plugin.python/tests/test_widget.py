@@ -1,0 +1,23 @@
+import unittest
+from typing import get_type_hints
+
+from wox_plugin.widget import WidgetChart, WidgetEmptyState, WidgetItem, WidgetMetric, WidgetSnapshot, WidgetTimer
+
+
+class WidgetContractTest(unittest.TestCase):
+    def test_empty_timer_and_collection_fields(self) -> None:
+        idle: WidgetSnapshot = {
+            "InstanceId": "focus",
+            "EmptyState": {"Title": "Ready?", "Subtitle": "Start a session"},
+            "CardActionIds": ["start"],
+            "Actions": [{"Id": "start", "Title": "Start"}],
+        }
+        self.assertEqual(WidgetEmptyState.__required_keys__, {"Title"})
+        self.assertIs(get_type_hints(WidgetSnapshot)["EmptyState"], WidgetEmptyState)
+        self.assertEqual(idle["EmptyState"]["Subtitle"], "Start a session")
+        timer: WidgetTimer = {"EndsAtMs": 12000, "Color": {"light": "$accent", "dark": "#86efac"}}
+        self.assertIn("EndsAtMs", timer)
+        self.assertIn("PausedAtMs", WidgetTimer.__optional_keys__)
+        self.assertIn("ActionIds", WidgetMetric.__optional_keys__)
+        self.assertIn("Accessories", WidgetItem.__optional_keys__)
+        self.assertIn("Series", WidgetChart.__optional_keys__)

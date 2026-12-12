@@ -9,12 +9,17 @@ import (
 // filePreviewController owns file inspection, deferred reads, and manual-load overrides.
 // The selected target is supplied by the coordinator only when a delayed read is ready.
 type filePreviewController struct {
+	media                     *fileMediaSession
+	mediaVolume               float64
+	mediaMuted                bool
+	mediaRevision             uint64
 	lifecycleCtx              context.Context
 	runOnUI                   func(string, func()) error
 	isDestroyed               func() bool
 	isSelected                func(string) bool
 	invalidate                func()
 	onReady                   func()
+	contentRevision           uint64
 	filePreviews              map[string]filePreviewContent
 	fileRequests              map[string]bool
 	filePreviewManualPaths    map[string]bool

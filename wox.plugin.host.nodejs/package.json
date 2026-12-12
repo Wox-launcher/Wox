@@ -7,6 +7,7 @@
     "url": "https://github.com/Wox-launcher/Wox.git"
   },
     "scripts": {
+      "download:windows-node-headers": "node-gyp install --ensure",
       "build": "node ./scripts/clean.mjs && ncc build src/index.ts -o dist --license licenses.txt && babel dist --out-dir dist",
       "clean": "node ./scripts/clean.mjs",
       "clean:all": "npm run clean && (rm -r ./node_modules || true)",
@@ -19,7 +20,6 @@
     "@types/node": "^20.4.1",
     "@types/promise-deferred": "^2.0.2",
     "@types/uuid": "^9.0.3",
-    "@types/ws": "^8.5.5",
     "@typescript-eslint/eslint-plugin": "^6.6.0",
     "@typescript-eslint/parser": "^6.6.0",
     "@vercel/ncc": "^0.38.0",
@@ -35,8 +35,7 @@
     "dayjs": "^1.11.13",
     "promise-deferred": "^2.0.4",
     "winston": "^3.17.0",
-    "winston-daily-rotate-file": "^4.7.1",
-    "ws": "^8.14.1"
+    "winston-daily-rotate-file": "^4.7.1"
   },
   "packageManager": "pnpm@12.6.0"
 }

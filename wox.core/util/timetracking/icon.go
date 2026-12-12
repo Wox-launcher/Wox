@@ -2,11 +2,10 @@ package timetracking
 
 // IconConversionDiagnostics identifies a query-scoped icon conversion in timing logs.
 type IconConversionDiagnostics struct {
-	Purpose     string
-	QueryId     string
-	Plugin      string
-	ResultId    string
-	ResultTitle string
+	Purpose  string
+	QueryId  string
+	Plugin   string
+	ResultId string
 	// Recorder collects timing in the caller when per-conversion log lines would distort hot-path measurements.
 	Recorder func(IconConversionDiagnostics, IconConversionTimingSummary)
 }

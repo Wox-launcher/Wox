@@ -52,11 +52,24 @@ type recordedHotkeyPayload struct {
 	Kind   string
 }
 
+func isCustomNavigationHotkeyKey(key string) bool {
+	switch key {
+	case "NavigationUpHotkey", "NavigationDownHotkey", "NavigationLeftHotkey", "NavigationRightHotkey":
+		return true
+	default:
+		return false
+	}
+}
+
+func isInAppHotkeySettingKey(key string) bool {
+	return key == "ActionPanelHotkey" || key == "RefinementHotkey" || key == "PreviewToggleHotkey" || key == "RecallQueryHotkey" || key == "ClearQueryHotkey" || isCustomNavigationHotkeyKey(key)
+}
+
 // startHotkeyRecording asks core for the strongest recorder available on the current platform.
 // onKey, when set, is asked before a captured combo is stored.
 func (c *hotkeyRecordingController) startHotkeyRecording(idPrefix string, target *formFieldsState, index int, persistKey string, allowedKinds []string, onKey func(woxui.KeyEvent) bool) {
 	// In-app shortcuts use local key events, so global special triggers cannot fire them.
-	if persistKey == "ActionPanelHotkey" || persistKey == "RefinementHotkey" {
+	if isInAppHotkeySettingKey(persistKey) {
 		allowedKinds = []string{"normalCombo"}
 	}
 	if len(allowedKinds) == 0 {
@@ -296,10 +309,13 @@ func (c *hotkeyRecordingController) applyRecordedHotkey(payload recordedHotkeyPa
 		return nil
 	}
 	if canonical == state.display && !state.statusError {
-		util.GetLogger().Info(state.diagnosticCtx, "hotkey UI candidate ignored: reason=unchanged")
-		return nil
+		// Recording the displayed main shortcut retries a failed registration.
+		if state.persistKey != "MainHotkey" || !c.generalSettings().Data().MainHotkeyRegistrationFailed {
+			util.GetLogger().Info(state.diagnosticCtx, "hotkey UI candidate ignored: reason=unchanged")
+			return nil
+		}
 	}
-	if state.persistKey == "ActionPanelHotkey" || state.persistKey == "RefinementHotkey" {
+	if isInAppHotkeySettingKey(state.persistKey) {
 		if conflict := c.inAppHotkeyConflict(state.persistKey, canonical); conflict != "" {
 			state.display = canonical
 			state.status = conflict
@@ -489,6 +505,20 @@ func (c *hotkeyRecordingController) saveRecordedHotkeySetting(state *hotkeyRecor
 				c.generalSettings().Update(func(d *settingsData) { d.SelectionHotkey = value })
 			case "RefinementHotkey":
 				c.generalSettings().Update(func(d *settingsData) { d.RefinementHotkey = value })
+			case "PreviewToggleHotkey":
+				c.generalSettings().Update(func(d *settingsData) { d.PreviewToggleHotkey = value })
+			case "ClearQueryHotkey":
+				c.generalSettings().Update(func(d *settingsData) { d.ClearQueryHotkey = value })
+			case "RecallQueryHotkey":
+				c.generalSettings().Update(func(d *settingsData) { d.RecallQueryHotkey = value })
+			case "NavigationUpHotkey":
+				c.generalSettings().Update(func(d *settingsData) { d.NavigationUpHotkey = value })
+			case "NavigationDownHotkey":
+				c.generalSettings().Update(func(d *settingsData) { d.NavigationDownHotkey = value })
+			case "NavigationLeftHotkey":
+				c.generalSettings().Update(func(d *settingsData) { d.NavigationLeftHotkey = value })
+			case "NavigationRightHotkey":
+				c.generalSettings().Update(func(d *settingsData) { d.NavigationRightHotkey = value })
 			case "ActionPanelHotkey":
 				c.generalSettings().Update(func(d *settingsData) { d.ActionPanelHotkey = value })
 				c.syncWebViewActionHotkey()
@@ -540,8 +570,15 @@ func (c *hotkeyRecordingController) onHotkeyRecordingKey(event woxui.KeyEvent) b
 			return true
 		}
 	}
-	hotkey := fallbackHotkeyString(event)
+	inApp := isInAppHotkeySettingKey(state.persistKey)
+	hotkey := fallbackHotkeyString(event, inApp)
 	if hotkey == "" {
+		return true
+	}
+	if inApp {
+		// The focused window can deliver keys such as Backspace that the global
+		// recorder cannot register. Use the same conflict and save path as raw input.
+		_ = c.applyRecordedHotkey(recordedHotkeyPayload{Hotkey: hotkey, Kind: "normalCombo"})
 		return true
 	}
 	util.Go(c.lifecycleCtx, "submit fallback hotkey candidate", func() {
@@ -572,9 +609,18 @@ func hotkeyRecordingStops(event woxui.KeyEvent) bool {
 	return event.Key == woxui.KeyEnter && event.Modifiers == 0
 }
 
-func fallbackHotkeyString(event woxui.KeyEvent) string {
-	if !event.Down || event.Repeat || event.Key == woxui.KeyUnknown || (event.Modifiers == 0 && event.Key != woxui.KeyInsert && event.Key != woxui.KeyDelete && !isFunctionKeyEvent(event.Key)) {
+func fallbackHotkeyString(event woxui.KeyEvent, inApp bool) string {
+	if !event.Down || event.Repeat || event.Key == woxui.KeyUnknown {
 		return ""
+	}
+	if event.Modifiers == 0 {
+		// The focused launcher can bind bare backquote without taking it from other apps.
+		if inApp && (event.Key == "`" || event.Key == "~") {
+			return "`"
+		}
+		if event.Key != woxui.KeyInsert && event.Key != woxui.KeyDelete && !isFunctionKeyEvent(event.Key) {
+			return ""
+		}
 	}
 	// Modifier presses belong to the raw global hotkey recorder.
 	// They carry their own modifier flag and would otherwise become cmd+meta.
@@ -670,13 +716,32 @@ func (c *hotkeyRecordingController) inAppHotkeyConflict(key, hotkey string) stri
 	if key != "RefinementHotkey" && hotkeyMatches(firstNonEmpty(data.RefinementHotkey, primaryHotkey("f")), event) {
 		return conflict("i18n:ui_refinement_hotkey")
 	}
-	if navigationDirection(data.NavigationBindings, event) != "" {
+	if key != "PreviewToggleHotkey" && hotkeyMatches(data.PreviewToggleHotkey, event) {
+		return conflict("i18n:ui_preview_toggle_hotkey")
+	}
+	if key != "RecallQueryHotkey" && hotkeyMatches(data.RecallQueryHotkey, event) {
+		return conflict("i18n:ui_recall_query_hotkey")
+	}
+	if key != "ClearQueryHotkey" && hotkeyMatches(data.ClearQueryHotkey, event) {
+		return conflict("i18n:ui_clear_query_hotkey")
+	}
+	if data.NavigationBindings == setting.NavigationBindingModeCustom {
+		for _, item := range []struct{ settingKey, hotkey, label string }{
+			{"NavigationUpHotkey", data.NavigationUpHotkey, "i18n:ui_navigation_up_hotkey"},
+			{"NavigationDownHotkey", data.NavigationDownHotkey, "i18n:ui_navigation_down_hotkey"},
+			{"NavigationLeftHotkey", data.NavigationLeftHotkey, "i18n:ui_navigation_left_hotkey"},
+			{"NavigationRightHotkey", data.NavigationRightHotkey, "i18n:ui_navigation_right_hotkey"},
+		} {
+			if item.settingKey != key && hotkeyMatches(item.hotkey, event) {
+				return conflict(item.label)
+			}
+		}
+	} else if navigationDirection(navigationBindingConfigFromSettings(data), event) != "" {
 		return conflict("i18n:ui_navigation_bindings")
 	}
 	for _, item := range []struct{ hotkey, label string }{
 		{data.MainHotkey, "i18n:ui_hotkey"},
 		{data.SelectionHotkey, "i18n:ui_selection_hotkey"},
-		{primaryHotkey("p"), "i18n:ui_hotkey_overview_preview_toggle"},
 		{primaryHotkey("u"), "i18n:ui_hotkey_overview_attention"},
 		{primaryHotkey("b"), "i18n:ui_hotkey_overview_preview_fullscreen"},
 		{primaryHotkey("shift+f"), "i18n:ui_hotkey_overview_preview_search"},

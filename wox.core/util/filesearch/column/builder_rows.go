@@ -28,6 +28,15 @@ func (b *Builder) lookupRow(id uint64) (uint32, bool) {
 	}
 }
 
+// rowTableSize returns the smallest power of two >= 16 that keeps load <= 75%.
+func rowTableSize(rowCap int) int {
+	tableSize := 16
+	for rowCap > tableSize/4*3 && tableSize < 1<<30 {
+		tableSize <<= 1
+	}
+	return tableSize
+}
+
 // addRow runs after appending a unique ID. Growing rehashes all existing rows,
 // including that new ID, and caps load at 75% to bound expected probe lengths.
 func (b *Builder) addRow(row uint32) {

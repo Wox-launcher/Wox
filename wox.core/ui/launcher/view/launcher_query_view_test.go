@@ -186,15 +186,46 @@ func TestLauncherQueryOverflowExposesVisibleCursorRect(t *testing.T) {
 	}
 }
 
+func TestLauncherQueryCaretSharesStableFontBoxWithIME(t *testing.T) {
+	for _, text := range []string{"test", "gyp", "中文🙂", ""} {
+		t.Run(text, func(t *testing.T) {
+			length := len([]rune(text))
+			var ime woxui.TextInputState
+			props := LauncherQueryProps{
+				Width: 240, Height: 42, LineHeight: 38, CaretHeight: 34, CaretWidth: float32(length * 10),
+				Enabled: true, Focused: true, Style: woxui.TextStyle{Size: 28},
+				FontMetrics:      woxui.TextMetrics{Size: woxui.Size{Height: 36}, Baseline: 32},
+				State:            woxui.TextEditingState{Text: text, Selection: woxui.TextSelection{Anchor: length, Focus: length}},
+				Lines:            []LauncherQueryLine{{Text: text}},
+				Theme:            woxcomponent.Theme{Cursor: woxui.Color{A: 255}, QueryText: woxui.Color{A: 255}},
+				OnTextInputState: func(state woxui.TextInputState) { ime = state },
+			}
+			bounds := woxui.Rect{X: -120, Y: -16, Width: props.Width, Height: props.Height}
+			want := woxui.Rect{X: bounds.X + props.CaretWidth, Y: bounds.Y + 6, Width: 2, Height: 32}
+			var actual, expected woxui.DisplayList
+			expected.DrawText(text, woxui.Rect{X: bounds.X, Y: bounds.Y + 2, Width: bounds.Width, Height: 38}, props.Style, props.Theme.QueryText)
+			expected.DrawCaret(want, props.Theme.Cursor, true)
+			launcherQueryCaretPainter(props).Paint(&actual, bounds, true, true)
+			if !reflect.DeepEqual(actual, expected) {
+				t.Fatalf("caret paint must use the stable font rectangle %+v", want)
+			}
+			editor := launcherQueryEditable(LauncherQueryView(props))
+			if state := editor.TextInput(bounds); state != ime || !ime.Enabled || ime.CursorRect != want {
+				t.Fatalf("IME rectangles differ: editor %+v, painter %+v, want %+v", state, ime, want)
+			}
+		})
+	}
+}
+
 func TestLauncherQueryOverflowRemapsPointerToContent(t *testing.T) {
 	var tapped woxui.Point
 	props := LauncherQueryProps{
-		Width: 100, Height: 34, CaretWidth: 240, Focused: true, Enabled: true,
+		Width: 100, Height: 42, LineHeight: 38, CaretWidth: 240, Focused: true, Enabled: true,
 		OnTapAt: func(point woxui.Point) { tapped = point },
 	}
 	launcherQueryEditor(props).(woxwidget.EditableText).Child.(woxwidget.Gesture).OnTapAt(woxui.Point{X: 10, Y: 8})
-	if tapped.X != 154 || tapped.Y != 8 {
-		t.Fatalf("overflow tap = %#v, want content point 154,8", tapped)
+	if tapped.X != 154 || tapped.Y != 6 {
+		t.Fatalf("overflow tap = %#v, want content point 154,6", tapped)
 	}
 }
 
@@ -210,7 +241,7 @@ func TestLauncherQueryHidesCaretWhenTextIsSelected(t *testing.T) {
 	selected := launcherQueryCaretPainter(LauncherQueryProps{
 		Width: 200, Height: 40, LineHeight: 34, CaretHeight: 34, Focused: true, Style: style, Theme: theme,
 		State: woxui.TextEditingState{Text: "note", Selection: woxui.TextSelection{Anchor: 0, Focus: 3}},
-		Lines: []LauncherQueryLine{{Text: "note", Selected: "not", SelectedWidth: 30, TextWidth: 40}},
+		Lines: []LauncherQueryLine{{Text: "note", SelectedWidth: 30, TextWidth: 40}},
 	})
 	selectedVisible := &woxui.DisplayList{}
 	selectedHidden := &woxui.DisplayList{}
@@ -234,12 +265,70 @@ func TestLauncherQueryHidesCaretWhenTextIsSelected(t *testing.T) {
 	}
 }
 
+func TestLauncherQuerySelectionUsesStableLineBox(t *testing.T) {
+	const text = "abcdefg"
+	props := LauncherQueryProps{
+		Width: 200, Height: 46, LineHeight: 38, CaretHeight: 34, Focused: true,
+		CaretWidth: 110,
+		Style:      woxui.TextStyle{Size: 28},
+		State:      woxui.TextEditingState{Text: text, Selection: woxui.TextSelection{Focus: 7}},
+		Lines:      []LauncherQueryLine{{Text: text, TextWidth: 110}},
+		Theme: woxcomponent.Theme{
+			QueryText:           woxui.Color{A: 255},
+			SelectionBackground: woxui.Color{B: 255, A: 255},
+			SelectionText:       woxui.Color{R: 255, G: 255, B: 255, A: 255},
+		},
+	}
+	bounds := woxui.Rect{X: -20, Y: 20, Width: props.Width, Height: props.Height}
+	lineBounds := woxui.Rect{X: -20, Y: 24, Width: 200, Height: 38}
+	for _, test := range []struct {
+		name          string
+		anchor        int
+		prefix, width float32
+	}{
+		{"g", 6, 90, 20},
+		{"fg", 5, 77, 33},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			props.State.Selection.Anchor = test.anchor
+			props.Lines[0].PrefixWidth = test.prefix
+			props.Lines[0].SelectedWidth = test.width
+			selection := woxui.Rect{X: bounds.X + test.prefix, Y: 24, Width: test.width, Height: 38}
+			var actual, expected woxui.DisplayList
+			expected.FillRoundedRect(selection, 3, props.Theme.SelectionBackground)
+			expected.PushClipRect(woxui.Rect{X: bounds.X, Y: 24, Width: test.prefix, Height: 38})
+			expected.DrawText(text, lineBounds, props.Style, props.Theme.QueryText)
+			expected.PopClipRect()
+			expected.PushClipRect(selection)
+			expected.DrawText(text, lineBounds, props.Style, props.Theme.SelectionText)
+			expected.PopClipRect()
+			expected.PushClipRect(woxui.Rect{X: 90, Y: 24, Width: 90, Height: 38})
+			expected.DrawText(text, lineBounds, props.Style, props.Theme.QueryText)
+			expected.PopClipRect()
+			launcherQueryPainter(props).(woxwidget.CaretPainter).Paint(&actual, bounds, true, false)
+			if !reflect.DeepEqual(actual, expected) {
+				t.Fatal("selection must fill the stable line box and recolor the original text layout")
+			}
+		})
+	}
+
+	props.State.Selection.Anchor = props.State.Selection.Focus
+	props.Lines[0] = LauncherQueryLine{Text: text, TextWidth: 110}
+	var deselected, expectedDeselected woxui.DisplayList
+	expectedDeselected.DrawText(text, lineBounds, props.Style, props.Theme.QueryText)
+	expectedDeselected.DrawCaret(woxui.Rect{X: 90, Y: 24, Width: 2, Height: 34}, props.Theme.Cursor, false)
+	launcherQueryPainter(props).(woxwidget.CaretPainter).Paint(&deselected, bounds, true, false)
+	if !reflect.DeepEqual(deselected, expectedDeselected) {
+		t.Fatal("deselecting must preserve the text layout")
+	}
+}
+
 func TestLauncherQueryUsesSharedScrollViewForHiddenLines(t *testing.T) {
 	query := LauncherQueryView(LauncherQueryProps{
-		Width: 100, Height: 136, LineHeight: 34, CaretHeight: 34, CaretLine: 4, Lines: make([]LauncherQueryLine, 5),
+		Width: 100, Height: 156, LineHeight: 38, CaretHeight: 34, CaretLine: 4, Lines: make([]LauncherQueryLine, 5),
 	}).(woxwidget.Stateful)
 	props := query.Widget.(woxcomponent.ScrollViewProps)
-	if props.ContentHeight != 170 || props.KeepVisible == nil || props.KeepVisible.Start != 136 || props.KeepVisible.End != 170 || !props.AlwaysShowScrollbar || props.AutomationID != "launcher.query.scroll" {
+	if props.ContentHeight != 190 || props.KeepVisible == nil || props.KeepVisible.Start != 152 || props.KeepVisible.End != 190 || !props.AlwaysShowScrollbar || props.AutomationID != "launcher.query.scroll" {
 		t.Fatalf("query scroll props = content %.0f keep %#v always visible %v automation %q", props.ContentHeight, props.KeepVisible, props.AlwaysShowScrollbar, props.AutomationID)
 	}
 }
@@ -328,7 +417,7 @@ func TestQueryHintCompletionChipsPaintSeparately(t *testing.T) {
 
 func TestLauncherQueryTabHintCentersOnLetterInk(t *testing.T) {
 	props := LauncherQueryProps{
-		LineHeight: 38, Style: woxui.TextStyle{Size: 28}, TextBaseline: 30,
+		LineHeight: 38, Style: woxui.TextStyle{Size: 28}, FontMetrics: woxui.TextMetrics{Baseline: 30},
 		Lines:   []LauncherQueryLine{{Text: "ing"}},
 		TabHint: LauncherQueryTabHint{Height: 14},
 	}
@@ -343,7 +432,7 @@ func TestLauncherQueryPlacesTabHintAfterTarget(t *testing.T) {
 	theme := woxcomponent.Theme{QueryText: woxui.Color{R: 255, G: 255, B: 255, A: 255}}
 	hint := LauncherQueryTabHint{Visible: true, Label: "Tab", X: 80, Width: 14, Height: 14}
 	props := LauncherQueryProps{Width: 400, Height: 42, LineHeight: 38, CaretHeight: 34, Focused: true,
-		Style: woxui.TextStyle{Size: 28}, TextBaseline: 30,
+		Style: woxui.TextStyle{Size: 28}, FontMetrics: woxui.TextMetrics{Baseline: 30},
 		State: woxui.TextEditingState{Text: "sett"}, Lines: []LauncherQueryLine{{Text: "sett", TextWidth: 40}},
 		CompletionSuffix: "ing", TabHint: hint, Theme: theme}
 	feedback := launcherQueryFeedback(props).(woxwidget.AnimatedFloat)
@@ -726,5 +815,51 @@ func TestLauncherHeaderDiagnosticTagsCoexist(t *testing.T) {
 				t.Fatalf("density=%v loading=%t: glance must follow diagnostic tags", density, loading)
 			}
 		}
+	}
+}
+
+func TestLauncherHeaderPlacesPlaybackImmediatelyBeforeGlance(t *testing.T) {
+	media := woxwidget.Container{Width: 30}
+	glance := woxwidget.Container{Width: 60}
+	props := LauncherHeaderProps{QueryBoxHeight: 50, MediaIndicator: media}
+	for _, hasGlance := range []bool{false, true} {
+		if hasGlance {
+			props.Attention, props.AttentionWidth = woxwidget.Container{Width: 40}, 40
+			props.Glance, props.GlanceWidth = glance, 60
+		}
+		header := LauncherHeaderView(props).(woxwidget.Container)
+		row := header.Child.(woxwidget.Constrained).Child.(woxwidget.Container).Child.(woxwidget.Flex)
+		if len(row.Children) != 2 {
+			t.Fatalf("unexpected query and accessory layout: %#v", row.Children)
+		}
+		if !hasGlance {
+			if row.Children[1].(woxwidget.Align).Width != 30 {
+				t.Fatal("playback alone should occupy its own slot")
+			}
+			continue
+		}
+		group := row.Children[1].(woxwidget.Flex)
+		if len(group.Children) != 3 || group.Children[1].(woxwidget.Align).Width != 30 || group.Children[2].(woxwidget.Align).Width != 60 {
+			t.Fatalf("unexpected playback and Glance order: %#v", group)
+		}
+	}
+}
+
+func TestMediaIndicatorAnimatesInsideScaledButton(t *testing.T) {
+	opened := false
+	theme := woxcomponent.Theme{QueryText: woxui.Color{A: 255}}
+	button := MediaIndicatorView(theme, 1.2, "Open Media Player", func() { opened = true }, nil).(woxwidget.Stateful)
+	props := button.Widget.(woxcomponent.IconButtonProps)
+	if props.Width != 36 || props.Height != 36 || props.Label != "Open Media Player" {
+		t.Fatalf("unexpected playback button geometry or label: %+v", props)
+	}
+	wave := props.Icon.(woxwidget.Boundary[mediaWaveformProps])
+	animation := wave.Build(wave.Props).(woxwidget.LoopAnimation)
+	if animation.Builder(0).(woxwidget.Transform).Matrix == animation.Builder(0.5).(woxwidget.Transform).Matrix {
+		t.Fatal("waveform did not change between animation phases")
+	}
+	semantics := button.CreateState().Build(woxwidget.StateContext{}, button.Widget).(woxwidget.Semantics)
+	if err := semantics.OnAction(woxui.AccessibilityActionActivate, ""); err != nil || !opened {
+		t.Fatalf("activate failed: opened=%v err=%v", opened, err)
 	}
 }

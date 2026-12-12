@@ -32,6 +32,49 @@ func borrowDirectoryString(data []byte, offsets []uint32, id uint32) string {
 	return unsafe.String(&data[start], int(end-start))
 }
 
+// appendDirectoryKey normalizes a raw directory path into DirectoryKeys without
+// intermediate string allocations for the common ASCII path.
+func appendDirectoryKey(dst, raw []byte) []byte {
+	ascii := true
+	for _, b := range raw {
+		if b >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	if !ascii {
+		key := strings.Trim(strings.ReplaceAll(strings.ToLower(filepath.ToSlash(strings.TrimSpace(string(raw)))), `\`, "/"), "/")
+		return append(dst, key...)
+	}
+	isASCIISpace := func(b byte) bool {
+		return b == ' ' || (b >= '\t' && b <= '\r')
+	}
+	start, end := 0, len(raw)
+	for start < end && isASCIISpace(raw[start]) {
+		start++
+	}
+	for end > start && isASCIISpace(raw[end-1]) {
+		end--
+	}
+	for start < end && (raw[start] == '/' || raw[start] == '\\') {
+		start++
+	}
+	for end > start && (raw[end-1] == '/' || raw[end-1] == '\\') {
+		end--
+	}
+	for _, b := range raw[start:end] {
+		switch {
+		case b == '\\':
+			dst = append(dst, '/')
+		case b >= 'A' && b <= 'Z':
+			dst = append(dst, b+('a'-'A'))
+		default:
+			dst = append(dst, b)
+		}
+	}
+	return dst
+}
+
 // prepareDirectoryColumns runs only before publication or on a legacy read.
 // Full paths are stored once per directory, never once per file or per query.
 func (s *Snapshot) prepareDirectoryColumns() {
@@ -39,19 +82,60 @@ func (s *Snapshot) prepareDirectoryColumns() {
 		return
 	}
 	type directory struct {
-		row  uint32
-		path string
+		row     uint32
+		pathLen uint32
 	}
-	var directories []directory
-	for row, flags := range s.Flags {
+	// The path dictionary and visibility projection both need directory ordinals.
+	// Compute path lengths in Pass 1 and materialize paths directly into
+	// DirectoryBytes in Pass 2 to avoid allocating 600k+ temporary Go strings.
+	count := 0
+	for _, flags := range s.Flags {
 		if flags&Directory != 0 {
-			path, _ := s.Path(uint32(row))
-			directories = append(directories, directory{uint32(row), path})
+			count++
 		}
 	}
+	cleanRoot := filepath.Clean(s.Root)
+	rootHasSep := len(cleanRoot) > 0 && cleanRoot[len(cleanRoot)-1] == filepath.Separator
+	directories := make([]directory, 0, count)
+	totalBytes := 0
+	for row, flags := range s.Flags {
+		if flags&Directory == 0 {
+			continue
+		}
+		var pathLen uint32
+		if row == 0 {
+			pathLen = uint32(len(cleanRoot))
+		} else {
+			cur := uint32(row)
+			length := len(cleanRoot)
+			if !rootHasSep {
+				length++
+			}
+			parts := 0
+			reachable := true
+			for steps := 0; cur != 0; steps++ {
+				if cur == NoRow || uint64(cur) >= uint64(s.Len()) || steps >= s.Len() {
+					reachable = false
+					break
+				}
+				nameID := s.NameIDs[cur]
+				length += int(s.NameOffsets[nameID+1] - s.NameOffsets[nameID])
+				parts++
+				cur = s.Parents[cur]
+			}
+			if reachable {
+				if parts > 1 {
+					length += parts - 1
+				}
+				pathLen = uint32(length)
+			}
+		}
+		totalBytes += int(pathLen)
+		directories = append(directories, directory{uint32(row), pathLen})
+	}
 	sort.Slice(directories, func(i, j int) bool {
-		if len(directories[i].path) != len(directories[j].path) {
-			return len(directories[i].path) < len(directories[j].path)
+		if directories[i].pathLen != directories[j].pathLen {
+			return directories[i].pathLen < directories[j].pathLen
 		}
 		return directories[i].row < directories[j].row
 	})
@@ -66,18 +150,31 @@ func (s *Snapshot) prepareDirectoryColumns() {
 	words := (len(directories) + 63) / 64
 	s.DirectoryBitmaps = make([]uint64, 64*words)
 	s.DirectoryPairBitmaps = make([]uint64, 27*27*words)
-	bytes := 0
-	for _, directory := range directories {
-		bytes += len(directory.path)
-	}
-	s.DirectoryBytes, s.DirectoryKeys = make([]byte, 0, bytes), make([]byte, 0, bytes)
+	s.DirectoryBytes, s.DirectoryKeys = make([]byte, 0, totalBytes), make([]byte, 0, totalBytes)
 	for id, entry := range directories {
 		s.DirectoryRows[id], s.RowDirectory[entry.row] = entry.row, uint32(id)
-		s.DirectoryBytes = append(s.DirectoryBytes, entry.path...)
+		pathStart := len(s.DirectoryBytes)
+		if entry.pathLen > 0 {
+			if entry.row == 0 {
+				s.DirectoryBytes = append(s.DirectoryBytes, cleanRoot...)
+			} else {
+				parentDirID := s.RowDirectory[s.Parents[entry.row]]
+				parentBytes := s.DirectoryBytes[s.DirectoryOffsets[parentDirID]:s.DirectoryOffsets[parentDirID+1]]
+				s.DirectoryBytes = append(s.DirectoryBytes, parentBytes...)
+				if len(parentBytes) == 0 || parentBytes[len(parentBytes)-1] != filepath.Separator {
+					s.DirectoryBytes = append(s.DirectoryBytes, byte(filepath.Separator))
+				}
+				s.DirectoryBytes = append(s.DirectoryBytes, s.Name(s.NameIDs[entry.row])...)
+			}
+		}
 		s.DirectoryOffsets[id+1] = uint32(len(s.DirectoryBytes))
-		key := strings.Trim(strings.ReplaceAll(strings.ToLower(filepath.ToSlash(strings.TrimSpace(entry.path))), `\`, "/"), "/")
-		s.DirectoryKeys = append(s.DirectoryKeys, key...)
+		keyStart := len(s.DirectoryKeys)
+		s.DirectoryKeys = appendDirectoryKey(s.DirectoryKeys, s.DirectoryBytes[pathStart:len(s.DirectoryBytes)])
 		s.DirectoryKeyOffsets[id+1] = uint32(len(s.DirectoryKeys))
+		var key string
+		if len(s.DirectoryKeys) > keyStart {
+			key = unsafe.String(&s.DirectoryKeys[keyStart], len(s.DirectoryKeys)-keyStart)
+		}
 		s.DirectoryRuneCounts[id] = uint32(utf8.RuneCountInString(key))
 		mask, nonASCII := CharacterMask(key)
 		if nonASCII {

@@ -3,6 +3,7 @@ package clipboard
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 var noDataErr = errors.New("no such data")
@@ -120,10 +122,14 @@ type Data interface {
 	UnmarshalJSON([]byte) error
 }
 
+const maxPendingWatchDeliveries = 16
+
 type watchSubscription struct {
-	mutex    sync.Mutex
-	callback func(Data)
-	closed   bool
+	mutex     sync.Mutex
+	callback  func(Data)
+	delivered <-chan struct{} // Updated by the single clipboard polling loop.
+	pending   atomic.Int32
+	closed    bool
 }
 
 // call serializes one subscriber so unsubscribe can wait for an active callback.
@@ -143,8 +149,11 @@ func (s *watchSubscription) close() {
 }
 
 func Read() (Data, error) {
-	contentType := readClipboardContentType()
-	switch contentType {
+	return readClipboardData(false)
+}
+
+func readClipboardData(snapshotImages bool) (Data, error) {
+	switch readClipboardContentType() {
 	case ClipboardTypeText:
 		text, err := readText()
 		if err != nil {
@@ -152,6 +161,13 @@ func Read() (Data, error) {
 		}
 		return &TextData{Text: text}, nil
 	case ClipboardTypeImage:
+		if snapshotImages {
+			snapshot, err := readWatchImageSnapshot()
+			if err != nil {
+				return nil, err
+			}
+			return &ImageData{Snapshot: snapshot}, nil
+		}
 		img, err := readImage()
 		if err != nil {
 			return nil, err
@@ -191,17 +207,21 @@ func Write(data Data) error {
 	switch data.GetType() {
 	case ClipboardTypeText:
 		if err := writeTextData(data.String()); err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write text failed: %v", err))
+			util.GetLogger().Error(context.Background(), "clipboard: write text failed: "+diagnostic.ErrorKind(err))
 			return err
 		}
 	case ClipboardTypeImage:
-		if err := writeImageData(data.(*ImageData).Image); err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write image failed: %v", err))
+		img, err := data.(*ImageData).pixels()
+		if err != nil {
+			return err
+		}
+		if err := writeImageData(img); err != nil {
+			util.GetLogger().Error(context.Background(), "clipboard: write image failed: "+diagnostic.ErrorKind(err))
 			return err
 		}
 	case ClipboardTypeFile:
 		if err := writeFilePaths(data.(*FilePathData).FilePaths); err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write file paths failed: %v", err))
+			util.GetLogger().Error(context.Background(), "clipboard: write file paths failed: "+diagnostic.ErrorKind(err))
 			return err
 		}
 	default:
@@ -217,7 +237,7 @@ func Write(data Data) error {
 func WriteImageBytes(pngData []byte, dibData []byte) error {
 	beginSelfWrite()
 	if err := writeImageBytes(pngData, dibData); err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write image bytes failed: %v", err))
+		util.GetLogger().Error(context.Background(), "clipboard: write image bytes failed: "+diagnostic.ErrorKind(err))
 		return err
 	}
 	endSelfWrite()
@@ -229,7 +249,7 @@ func WriteImageBytes(pngData []byte, dibData []byte) error {
 func WriteAnimatedGIF(filePath string) error {
 	beginSelfWrite()
 	if err := writeAnimatedGIFFile(filePath); err != nil {
-		util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: write animated gif failed: %v", err))
+		util.GetLogger().Error(context.Background(), "clipboard: write animated gif failed: "+diagnostic.ErrorKind(err))
 		return err
 	}
 	endSelfWrite()
@@ -246,6 +266,20 @@ func isGIFBytes(data []byte) bool {
 
 // Watch subscribes to clipboard changes and returns a function that waits for any active callback before unsubscribing.
 func Watch(cb func(Data)) func() {
+	return WatchSnapshots(func(data Data) {
+		if img, ok := data.(*ImageData); ok && img.Snapshot != nil {
+			decoded, err := img.Snapshot.Decode(0)
+			if err != nil {
+				return
+			}
+			data = &ImageData{Image: decoded}
+		}
+		cb(data)
+	})
+}
+
+// WatchSnapshots keeps rasterization optional for history and change-only subscribers.
+func WatchSnapshots(cb func(Data)) func() {
 	watchMutex.Lock()
 	nextWatchID++
 	id := nextWatchID
@@ -254,9 +288,16 @@ func Watch(cb func(Data)) func() {
 	if !isWatching {
 		isWatching = true
 		go func() {
+			interval := time.Millisecond * time.Duration(WatchIntervalMillisecond)
+			timer := time.NewTimer(interval)
+			defer timer.Stop()
 			for {
-				time.Sleep(time.Millisecond * time.Duration(WatchIntervalMillisecond))
+				select {
+				case <-timer.C:
+				case <-wakeCheck:
+				}
 				watchChange()
+				timer.Reset(interval)
 			}
 		}()
 	}
@@ -273,10 +314,25 @@ func Watch(cb func(Data)) func() {
 	}
 }
 
+var wakeCheck = make(chan struct{}, 1)
+
+// CheckAfterWake asks the existing listener to poll without waiting for its next tick.
+func CheckAfterWake() {
+	watchMutex.Lock()
+	active := len(watchList) != 0
+	watchMutex.Unlock()
+	if active {
+		select {
+		case wakeCheck <- struct{}{}:
+		default:
+		}
+	}
+}
+
 func watchChange() {
 	defer func() {
 		if err := recover(); err != nil {
-			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: watchChange panic: %v", err))
+			util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: watchChange panic: %T", err))
 		}
 	}()
 
@@ -313,19 +369,29 @@ func watchChange() {
 	}
 
 	start := time.Now()
-	data, err := Read()
+	data, err := readClipboardData(true)
 	if err != nil {
 		snapshot := buildWatchSnapshot()
 		if snapshot != "" {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: changed but failed to read: %v %s", err, snapshot))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: changed but failed to read: %s %s", diagnostic.ErrorKind(err), snapshot))
 		} else {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: changed but failed to read: %v", err))
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: changed but failed to read: %s", diagnostic.ErrorKind(err)))
 		}
 		return
 	}
 
 	if d := time.Since(start); d > 200*time.Millisecond {
 		util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: Read took %s (type=%s)", d.String(), data.GetType()))
+	}
+
+	// Skip this exact secret even when the native clipboard event is delayed.
+	if text, ok := data.(*TextData); ok && isPrivateText(text.Text) {
+		return
+	}
+
+	var snapshot *ImageSnapshot
+	if imgData, ok := data.(*ImageData); ok {
+		snapshot = imgData.Snapshot
 	}
 
 	watchMutex.Lock()
@@ -335,17 +401,61 @@ func watchChange() {
 	}
 	watchMutex.Unlock()
 
+	var (
+		enqueued atomic.Int32
+		wg       sync.WaitGroup
+	)
 	for _, subscription := range subscriptions {
-		go func(subscription *watchSubscription) {
+		if subscription.pending.Load() >= maxPendingWatchDeliveries {
+			util.GetLogger().Warn(context.Background(), "clipboard: subscriber queue full, dropping change notification")
+			continue
+		}
+		subscription.pending.Add(1)
+		enqueued.Add(1)
+		wg.Add(1)
+		// Slow helpers may span multiple clipboard changes. Preserve observation order per subscriber.
+		previous := subscription.delivered
+		delivered := make(chan struct{})
+		subscription.delivered = delivered
+		go func(subscription *watchSubscription, previous <-chan struct{}, delivered chan struct{}) {
+			defer wg.Done()
+			defer subscription.pending.Add(-1)
+			defer close(delivered)
+			if previous != nil {
+				<-previous
+			}
 			defer func() {
-				if err1 := recover(); err1 != nil {
-					util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: callback panic: %v", err1))
+				if failure := recover(); failure != nil {
+					util.GetLogger().Error(context.Background(), fmt.Sprintf("clipboard: callback panic: %T", failure))
 				}
 			}()
-
 			subscription.call(data)
-		}(subscription)
+		}(subscription, previous, delivered)
 	}
+	if snapshot != nil {
+		if enqueued.Load() == 0 {
+			snapshot.Release()
+		} else {
+			go func() {
+				wg.Wait()
+				snapshot.Release()
+			}()
+		}
+	}
+}
+
+var privateTextDigest atomic.Pointer[[sha256.Size]byte]
+
+// WritePrivateText avoids publishing a copied secret to Wox history and plugin watchers.
+func WritePrivateText(text string) error {
+	digest := sha256.Sum256([]byte(text))
+	privateTextDigest.Store(&digest)
+	return WriteText(text)
+}
+
+func isPrivateText(text string) bool {
+	digest := privateTextDigest.Load()
+	return digest != nil && *digest == sha256.Sum256([]byte(text))
 }
 
 func WriteText(text string) error {
@@ -460,25 +570,49 @@ func (f *FilePathData) UnmarshalJSON(data []byte) error {
 }
 
 type ImageData struct {
-	Image image.Image
+	Snapshot *ImageSnapshot
+	Image    image.Image
 }
 
 func (i *ImageData) GetType() Type {
 	return ClipboardTypeImage
 }
 
+func (i *ImageData) Bounds() image.Rectangle {
+	if i.Snapshot != nil {
+		return i.Snapshot.Bounds()
+	}
+	if i.Image != nil {
+		return i.Image.Bounds()
+	}
+	return image.Rectangle{}
+}
+
+// pixels materializes a watched image only for callers that explicitly need the raster.
+func (i *ImageData) pixels() (image.Image, error) {
+	if i.Snapshot != nil {
+		return i.Snapshot.Decode(0)
+	}
+	if i.Image == nil {
+		return nil, noDataErr
+	}
+	return i.Image, nil
+}
+
 func (i *ImageData) String() string {
-	b := i.Image.Bounds()
+	b := i.Bounds()
 	return fmt.Sprintf("image(%dx%d)", b.Dx(), b.Dy())
 }
 
 func (i *ImageData) MarshalJSON() ([]byte, error) {
-	buf := new(bytes.Buffer)
-	err := png.Encode(buf, i.Image)
+	img, err := i.pixels()
 	if err != nil {
 		return nil, err
 	}
-
+	buf := new(bytes.Buffer)
+	if err := png.Encode(buf, img); err != nil {
+		return nil, err
+	}
 	return json.Marshal(base64.StdEncoding.EncodeToString(buf.Bytes()))
 }
 
@@ -499,6 +633,6 @@ func (i *ImageData) UnmarshalJSON(data []byte) error {
 		return decodeErr
 	}
 
-	i.Image = img
+	i.Image, i.Snapshot = img, nil
 	return nil
 }

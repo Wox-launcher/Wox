@@ -22,8 +22,8 @@ func NewClaudeCodeCLIClient(_ context.Context, config setting.AIProvider) Provid
 	return p
 }
 
-// modelNames reads the installed command's authenticated catalog.
-func (p *ClaudeCodeCLIProvider) modelNames(ctx context.Context, workspace string) ([]string, error) {
+// modelCatalog reads the installed command's authenticated catalog.
+func (p *ClaudeCodeCLIProvider) modelCatalog(ctx context.Context, workspace string) ([]ModelInfo, error) {
 	output, err := p.output(ctx, workspace, []string{"auth", "status", "--json"})
 	if err != nil {
 		return nil, err
@@ -31,22 +31,28 @@ func (p *ClaudeCodeCLIProvider) modelNames(ctx context.Context, workspace string
 	if !gjson.Get(output, "loggedIn").Bool() && !gjson.Get(output, "authenticated").Bool() {
 		return nil, fmt.Errorf("sign in with claude auth login")
 	}
-	return []string{"sonnet", "opus", "haiku"}, nil
+	return []ModelInfo{
+		{Model: common.Model{Name: "sonnet"}},
+		{Model: common.Model{Name: "opus"}},
+		{Model: common.Model{Name: "haiku"}},
+	}, nil
 }
 
 // turnCommand configures only this invocation, preserving the user's CLI settings.
 func (p *ClaudeCodeCLIProvider) turnCommand(workspace, model, effort, bridgeURL string, maxTurns int) ([]string, []string, error) {
-	if maxTurns <= 0 {
+	if maxTurns == 0 {
 		maxTurns = 25
 	}
-	limit := fmt.Sprint(maxTurns)
 
 	servers := map[string]any{}
 	if bridgeURL != "" {
 		servers["wox"] = map[string]any{"type": "http", "url": bridgeURL}
 	}
 	config, _ := json.Marshal(map[string]any{"mcpServers": servers})
-	args := []string{"-p", "--model", model, "--input-format", "text", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--disable-slash-commands", "--setting-sources", "", "--tools", "", "--strict-mcp-config", "--mcp-config", string(config), "--no-chrome", "--max-turns", limit, "--system-prompt", installedInstructions(bridgeURL)}
+	args := []string{"-p", "--model", model, "--input-format", "text", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--disable-slash-commands", "--setting-sources", "", "--tools", "", "--strict-mcp-config", "--mcp-config", string(config), "--no-chrome", "--system-prompt", installedInstructions(bridgeURL)}
+	if maxTurns > 0 {
+		args = append(args, "--max-turns", fmt.Sprint(maxTurns))
+	}
 	if bridgeURL != "" {
 		args = append(args, "--allowedTools", "mcp__wox__*")
 	}
@@ -74,6 +80,9 @@ func decodeClaudeCodeLine(line []byte) (installedEvent, error) {
 			event.reasoning = delta.Get("thinking").String()
 		}
 	case "result":
+		if value.Get("subtype").String() == "error_max_turns" {
+			return event, fmt.Errorf("Claude: %w", ErrChatIterationLimit)
+		}
 		if value.Get("is_error").Bool() {
 			return event, fmt.Errorf("Claude: %s %s", value.Get("result"), value.Get("errors"))
 		}

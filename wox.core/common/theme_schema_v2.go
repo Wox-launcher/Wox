@@ -111,6 +111,9 @@ type ThemeSchemaV2 struct {
 	GlanceBackgroundColor      *string `json:",omitempty"`
 	GlanceHoverBackgroundColor *string `json:",omitempty"`
 
+	WidgetBackgroundColor *string `json:",omitempty"`
+	WidgetBorderColor     *string `json:",omitempty"`
+
 	AttentionFontColor            *string `json:",omitempty"`
 	AttentionIconColor            *string `json:",omitempty"`
 	AttentionBackgroundColor      *string `json:",omitempty"`
@@ -289,9 +292,27 @@ func decodeThemeV2(data []byte, t *Theme) error {
 }
 
 // resolveThemeV2 merges authored platform overrides before deriving any default colors or geometry.
+func hasThemePlatformOverride(t Theme, platform string) bool {
+	switch platform {
+	case "windows":
+		return t.Windows != nil
+	case "macos":
+		return t.MacOS != nil
+	case "linux":
+		return t.Linux != nil
+	default:
+		return false
+	}
+}
+
 func resolveThemeV2(t Theme, platform, variant string, capabilities ...string) (Theme, error) {
 	if platform == "darwin" {
 		platform = "macos"
+	}
+	// When no override exists for the target platform, decodeThemeV2 has already
+	// resolved base defaults and appWindowChrome, so re-marshaling is redundant.
+	if source, ok := t.source.(*themeV2Source); ok && source != nil && !hasThemePlatformOverride(t, platform) {
+		return t, nil
 	}
 	encoded, err := json.Marshal(t)
 	if err != nil {
@@ -581,7 +602,7 @@ func (d ThemeSchemaV2) resolve() ([]byte, error) {
 			values[key] = number
 		}
 	}
-	// Unauthored emphasis follows the effective toolbar palette, including platform overrides.
+	// Derive surface defaults after overrides so they follow the active platform's palette.
 	for primary, normal := range map[string]string{
 		"ToolbarPrimaryFontColor":             "ToolbarFontColor",
 		"ToolbarPrimaryHotkeyFontColor":       "ToolbarHotkeyFontColor",
@@ -591,10 +612,16 @@ func (d ThemeSchemaV2) resolve() ([]byte, error) {
 		// previous app-background wash and action-item text.
 		"OverlayBackgroundColor": "AppBackgroundColor",
 		"OverlayFontColor":       "ActionItemFontColor",
+		"WidgetBackgroundColor":  "ActionContainerBackgroundColor",
 	} {
 		if _, authored := values[primary]; !authored {
 			values[primary] = values[normal]
 		}
+	}
+	if _, authored := values["WidgetBorderColor"]; !authored {
+		divider, _ := ParseThemeColor(values["PreviewSplitLineColor"].(string))
+		divider.A = DefaultWidgetBorderAlpha(divider.A)
+		values["WidgetBorderColor"] = themeColorOpacity(divider, 1)
 	}
 	// Base values also pass through normalization (notably the CSS transparent keyword).
 	for key, value := range values {
@@ -604,6 +631,11 @@ func (d ThemeSchemaV2) resolve() ([]byte, error) {
 		}
 	}
 	return json.Marshal(values)
+}
+
+// DefaultWidgetBorderAlpha softens the preview divider when used around a whole card.
+func DefaultWidgetBorderAlpha(dividerAlpha uint8) uint8 {
+	return uint8(uint16(dividerAlpha) * 2 / 5)
 }
 
 func themeColorOpacity(c color.NRGBA, opacity float64) string {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"wox/setting"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 )
@@ -121,7 +122,7 @@ func TestFallbackHotkeyStringRecordsPunctuationCombos(t *testing.T) {
 		{woxui.Key("-"), "ctrl+-"},
 		{woxui.Key("="), "ctrl+="},
 	} {
-		if got := fallbackHotkeyString(woxui.KeyEvent{Key: tc.key, Down: true, Modifiers: woxui.KeyModifierControl}); got != tc.hotkey {
+		if got := fallbackHotkeyString(woxui.KeyEvent{Key: tc.key, Down: true, Modifiers: woxui.KeyModifierControl}, false); got != tc.hotkey {
 			t.Fatalf("%s = %q, want %q", tc.key, got, tc.hotkey)
 		}
 	}
@@ -132,14 +133,17 @@ func TestFallbackHotkeyStringAllowsStandaloneFunctionKeys(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		want = "option+space"
 	}
-	if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.KeySpace, Down: true, Modifiers: woxui.KeyModifierAlt}); got != want {
+	if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.KeySpace, Down: true, Modifiers: woxui.KeyModifierAlt}, false); got != want {
 		t.Fatalf("Alt+Space = %q", got)
 	}
-	if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.Key("f12"), Down: true}); got != "f12" {
+	if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.Key("f12"), Down: true}, false); got != "f12" {
 		t.Fatalf("standalone F12 = %q, want f12", got)
 	}
-	if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.Key("a"), Down: true}); got != "" {
+	if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.Key("a"), Down: true}, true); got != "" {
 		t.Fatalf("standalone letter = %q, want empty", got)
+	}
+	if got := fallbackHotkeyString(woxui.KeyEvent{Key: "`", Down: true}, false); got != "" {
+		t.Fatalf("standalone global backquote = %q, want empty", got)
 	}
 }
 
@@ -147,11 +151,82 @@ func TestFallbackHotkeyStringAllowsStandaloneFunctionKeys(t *testing.T) {
 type localHotkeyTestServices struct {
 	contract.Services
 	candidates chan string
+	savedKey   string
+	savedValue string
+}
+
+func (s *localHotkeyTestServices) StartHotkeyRecording(context.Context, string, string, []string) (contract.HotkeyRecordingCapability, error) {
+	return contract.HotkeyRecordingCapability{RawRecorderAvailable: true, FallbackAllowedKinds: []string{"normalCombo"}}, nil
+}
+
+func (s *localHotkeyTestServices) UpdateGeneralSetting(_ context.Context, _, key, value string) error {
+	s.savedKey, s.savedValue = key, value
+	return nil
 }
 
 func (s *localHotkeyTestServices) SubmitHotkeyRecordingCandidate(_ context.Context, _ string, hotkey string) error {
 	s.candidates <- hotkey
 	return nil
+}
+
+// Exercise Settings with shortcuts that need a focused window event for recording.
+func TestRecordClearQueryHotkeyFromWindow(t *testing.T) {
+	const shortcut = "ctrl+shift+backspace"
+	services := &localHotkeyTestServices{candidates: make(chan string, 1)}
+	app := newActionFormHotkeyTestApp(services)
+	app.settingsWindow.open, app.settingsWindow.tab = true, "hotkey"
+	form := newHotkeySettingsForm(settingsData{})
+	app.hotkeySettings.SetForm(&form)
+	updates := make(chan func(), 1)
+	app.hotkeyRecording.runOnUI = func(_ string, fn func()) error {
+		updates <- fn
+		return nil
+	}
+	applyUpdate := func() {
+		t.Helper()
+		select {
+		case fn := <-updates:
+			fn()
+		case key := <-services.candidates:
+			t.Fatalf("sent in-app shortcut %q to the global recorder", key)
+		case <-time.After(time.Second):
+			t.Fatal("missing recorder update")
+		}
+	}
+	for index, field := range form.definitions {
+		if field.Value.Key == "ClearQueryHotkey" {
+			app.hotkeySettings.recordHotkeySettingsField(index)
+			break
+		}
+	}
+	applyUpdate()
+
+	event := woxui.KeyEvent{Key: woxui.KeyBackspace, Modifiers: woxui.KeyModifierControl | woxui.KeyModifierShift, Down: true}
+	app.generalSettings.Update(func(d *settingsData) { d.PreviewToggleHotkey = shortcut })
+	if !app.onSettingsWindowKey(event) || !app.hotkeyRecording.Recording().statusError || form.values["ClearQueryHotkey"] != "" {
+		t.Fatal("recorder accepted a shortcut already assigned to Toggle Preview")
+	}
+	app.generalSettings.Update(func(d *settingsData) { d.PreviewToggleHotkey = "" })
+	for _, tc := range []struct {
+		event woxui.KeyEvent
+		want  string
+	}{
+		{event, shortcut},
+		{woxui.KeyEvent{Key: "`", Down: true}, "`"},
+		{woxui.KeyEvent{Key: "~", Modifiers: woxui.KeyModifierShift, Down: true}, "shift+~"},
+		{woxui.KeyEvent{Key: woxui.KeyBackspace, Down: true}, ""},
+	} {
+		if !app.onSettingsWindowKey(tc.event) {
+			t.Fatalf("Settings did not handle %+v", tc.event)
+		}
+		applyUpdate()
+		if services.savedKey != "ClearQueryHotkey" || services.savedValue != tc.want || app.clearQueryHotkey() != tc.want {
+			t.Fatalf("saved %s=%q, active shortcut %q, want %q", services.savedKey, services.savedValue, app.clearQueryHotkey(), tc.want)
+		}
+		if tc.want != "" && !hotkeyMatches(app.clearQueryHotkey(), tc.event) {
+			t.Fatalf("saved shortcut %q did not match its original event %+v", tc.want, tc.event)
+		}
+	}
 }
 
 // TestHotkeyLocalFallbackWithRawAvailable reproduces the UI state of a partially
@@ -183,11 +258,11 @@ func TestHotkeyLocalFallbackWithRawAvailable(t *testing.T) {
 func TestFallbackHotkeyStringIgnoresPureModifiers(t *testing.T) {
 	modifiers := woxui.KeyModifierControl | woxui.KeyModifierShift | woxui.KeyModifierAlt | woxui.KeyModifierMeta
 	for _, key := range []woxui.Key{woxui.KeyAlt, woxui.KeyMeta, "shift", "ctrl", "control"} {
-		if got := fallbackHotkeyString(woxui.KeyEvent{Key: key, Down: true, Modifiers: modifiers}); got != "" {
+		if got := fallbackHotkeyString(woxui.KeyEvent{Key: key, Down: true, Modifiers: modifiers}, false); got != "" {
 			t.Fatalf("modifier %s produced candidate %q", key, got)
 		}
 	}
-	if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.Key("c"), Down: true, Modifiers: woxui.KeyModifierControl | woxui.KeyModifierShift}); got != "ctrl+shift+c" {
+	if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.Key("c"), Down: true, Modifiers: woxui.KeyModifierControl | woxui.KeyModifierShift}, false); got != "ctrl+shift+c" {
 		t.Fatalf("normal combination changed: %q", got)
 	}
 }
@@ -526,14 +601,20 @@ func TestInAppHotkeyConflicts(t *testing.T) {
 	app := bindTestApp(&App{language: languageCatalog{translations: map[string]string{
 		"ui_in_app_hotkey_conflict":     "Already used by {action}",
 		"ui_refinement_hotkey":          "Filters",
+		"ui_preview_toggle_hotkey":      "Toggle Preview",
+		"ui_clear_query_hotkey":         "Clear Query",
 		"ui_action_panel_hotkey":        "Actions",
 		"ui_navigation_bindings":        "Navigation",
+		"ui_navigation_up_hotkey":       "Navigate up",
+		"ui_navigation_down_hotkey":     "Navigate down",
+		"ui_navigation_left_hotkey":     "Navigate left",
+		"ui_navigation_right_hotkey":    "Navigate right",
 		"ui_hotkey":                     "Main",
 		"ui_query_hotkeys":              "Query",
 		"ui_in_app_hotkey_text_editing": "Editing",
 	}}})
 	app.generalSettings.ApplyData(settingsData{
-		MainHotkey: "alt+space", ActionPanelHotkey: "alt+k", RefinementHotkey: "alt+g",
+		MainHotkey: "alt+space", ActionPanelHotkey: "alt+k", RefinementHotkey: "alt+g", PreviewToggleHotkey: primaryHotkey("p"), ClearQueryHotkey: "alt+c",
 		NavigationBindings: "emacs", QueryHotkeys: []queryHotkeySetting{{Hotkey: "alt+q"}, {Hotkey: "alt+d", Disabled: true}},
 	})
 	modifier := "alt+"
@@ -543,6 +624,8 @@ func TestInAppHotkeyConflicts(t *testing.T) {
 	for _, tc := range []struct{ key, hotkey, want string }{
 		{"RefinementHotkey", "alt+k", "Already used by Actions"},
 		{"ActionPanelHotkey", "alt+g", "Already used by Filters"},
+		{"RefinementHotkey", primaryHotkey("p"), "Already used by Toggle Preview"},
+		{"PreviewToggleHotkey", primaryHotkey("p"), ""},
 		{"RefinementHotkey", modifier + "n", "Already used by Navigation"},
 		{"RefinementHotkey", modifier + "f", "Already used by Navigation"},
 		{"RefinementHotkey", "alt+space", "Already used by Main"},
@@ -550,10 +633,32 @@ func TestInAppHotkeyConflicts(t *testing.T) {
 		{"RefinementHotkey", primaryHotkey("c"), "Already used by Editing"},
 		{"RefinementHotkey", "alt+d", ""},
 		{"RefinementHotkey", "alt+g", ""},
+		{"ClearQueryHotkey", "alt+k", "Already used by Actions"},
+		{"ClearQueryHotkey", "alt+c", ""},
+		{"RefinementHotkey", "alt+c", "Already used by Clear Query"},
 	} {
 		if got := app.hotkeyRecording.inAppHotkeyConflict(tc.key, tc.hotkey); got != tc.want {
 			t.Errorf("%s %s: got %q, want %q", tc.key, tc.hotkey, got, tc.want)
 		}
+	}
+
+	// Custom navigation checks sibling directions and allows primary+p once PreviewToggleHotkey is rebound or cleared.
+	app.generalSettings.ApplyData(settingsData{
+		MainHotkey: "alt+space", ActionPanelHotkey: "alt+k", RefinementHotkey: "ctrl+f", PreviewToggleHotkey: primaryHotkey("p"),
+		NavigationBindings: setting.NavigationBindingModeCustom, NavigationUpHotkey: "alt+i", NavigationDownHotkey: "ctrl+n",
+	})
+	if got := app.hotkeyRecording.inAppHotkeyConflict("NavigationUpHotkey", primaryHotkey("p")); got != "Already used by Toggle Preview" {
+		t.Fatalf("custom up vs default preview toggle = %q", got)
+	}
+	if got := app.hotkeyRecording.inAppHotkeyConflict("NavigationDownHotkey", "alt+i"); got != "Already used by Navigate up" {
+		t.Fatalf("custom down vs custom up = %q", got)
+	}
+	if got := app.hotkeyRecording.inAppHotkeyConflict("NavigationUpHotkey", "alt+i"); got != "" {
+		t.Fatalf("re-recording custom up = %q, want empty", got)
+	}
+	app.generalSettings.Update(func(d *settingsData) { d.PreviewToggleHotkey = "" })
+	if got := app.hotkeyRecording.inAppHotkeyConflict("NavigationUpHotkey", primaryHotkey("p")); got != "" {
+		t.Fatalf("custom up after clearing preview toggle = %q, want empty", got)
 	}
 }
 
@@ -586,7 +691,7 @@ func TestFallbackHotkeyStringRecordsInsert(t *testing.T) {
 		{want: "insert"},
 		{modifiers: woxui.KeyModifierControl, want: "ctrl+insert"},
 	} {
-		if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.KeyInsert, Down: true, Modifiers: tc.modifiers}); got != tc.want {
+		if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.KeyInsert, Down: true, Modifiers: tc.modifiers}, false); got != tc.want {
 			t.Fatalf("Insert with modifiers %v = %q, want %q", tc.modifiers, got, tc.want)
 		}
 	}
@@ -600,7 +705,7 @@ func TestFallbackHotkeyStringRecordsDelete(t *testing.T) {
 		{want: "delete"},
 		{modifiers: woxui.KeyModifierControl, want: "ctrl+delete"},
 	} {
-		if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.KeyDelete, Down: true, Modifiers: tc.modifiers}); got != tc.want {
+		if got := fallbackHotkeyString(woxui.KeyEvent{Key: woxui.KeyDelete, Down: true, Modifiers: tc.modifiers}, false); got != tc.want {
 			t.Fatalf("Delete with modifiers %v = %q, want %q", tc.modifiers, got, tc.want)
 		}
 	}

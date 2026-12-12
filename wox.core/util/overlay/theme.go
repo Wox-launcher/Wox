@@ -25,6 +25,17 @@ func SetThemeProvider(provider func() common.Theme) {
 	themeMu.Unlock()
 }
 
+// CurrentTheme snapshots the active theme so short-lived helpers can style overlays consistently.
+func CurrentTheme() common.Theme {
+	themeMu.Lock()
+	provider := themeProvider
+	themeMu.Unlock()
+	if provider == nil {
+		return common.Theme{}
+	}
+	return provider()
+}
+
 // ThemeChrome is the window wash and readable text color shared by overlays.
 type ThemeChrome struct {
 	Background woxui.Color
@@ -60,7 +71,7 @@ func CurrentThemeControlColors(chrome ThemeChrome) ThemeControlColors {
 	}
 	palette := theme.PluginColors()
 	status := theme.StatusColors(!chrome.Light)
-	accent := parseThemeCSSColor(palette.Accent, chrome.Foreground)
+	accent, accentText := resolveControlAccent(theme, palette, chrome)
 	secondary := parseThemeCSSColor(palette.SecondaryText, chrome.Foreground)
 	hover := chrome.Foreground
 	hover.A = 20
@@ -69,9 +80,96 @@ func CurrentThemeControlColors(chrome ThemeChrome) ThemeControlColors {
 		Hover: parseThemeCSSColor(theme.ResolvedColors()["ResultItemHoverBackgroundColor"], hover), Disabled: secondary, Link: accent,
 		Focus: parseThemeCSSColor(theme.QueryBoxCursorColor, accent), SelectedText: parseThemeCSSColor(theme.ResultItemActiveTitleColor, chrome.Foreground),
 		Secondary: parseThemeCSSColor(palette.SecondaryText, chrome.Foreground), Border: parseThemeCSSColor(palette.Border, chrome.Foreground),
-		Accent: parseThemeCSSColor(palette.Accent, chrome.Foreground), AccentText: parseThemeCSSColor(palette.AccentText, chrome.Background),
+		Accent: accent, AccentText: accentText,
 		Selection: parseThemeCSSColor(palette.Selection, chrome.Foreground),
 	}
+}
+
+// resolveControlAccent ensures interactive controls (checkboxes, switches, primary buttons)
+// keep >= 3:1 contrast against the overlay surface. Themes like Glass, Jade, and Dark use
+// translucent or low-contrast ResultItemActiveBackgroundColor fills that disappear on controls.
+func resolveControlAccent(theme common.Theme, palette common.ThemePluginColors, chrome ThemeChrome) (woxui.Color, woxui.Color) {
+	backdrop := woxui.Color{R: 0xF5, G: 0xF5, B: 0xF5, A: 255}
+	if !chrome.Light {
+		backdrop = woxui.Color{R: 0x12, G: 0x12, B: 0x14, A: 255}
+	}
+	surface := opaqueOver(chrome.Background, backdrop)
+
+	accent := parseThemeCSSColor(palette.Accent, chrome.Foreground)
+	keptPalette := contrastRatio(accent, surface) >= 3.0
+	if !keptPalette {
+		resolved := false
+		for _, raw := range []string{theme.ResolvedColors()["BaseAccentColor"], theme.ResultItemActiveIndicatorColor, theme.QueryBoxCursorColor} {
+			parsed := parseThemeCSSColor(raw, woxui.Color{})
+			if parsed.A == 0 {
+				continue
+			}
+			candidate := opaqueOver(parsed, surface)
+			if contrastRatio(candidate, surface) >= 3.0 {
+				accent = candidate
+				resolved = true
+				break
+			}
+		}
+		if !resolved {
+			accent = opaqueOver(chrome.Foreground, surface)
+		}
+	}
+
+	if keptPalette {
+		paletteText := parseThemeCSSColor(palette.AccentText, chrome.Background)
+		if contrastRatio(paletteText, accent) >= 4.5 {
+			return accent, paletteText
+		}
+	}
+	candidates := []woxui.Color{
+		opaqueOver(chrome.Background, backdrop),
+		opaqueOver(chrome.Foreground, backdrop),
+		{R: 255, G: 255, B: 255, A: 255},
+		{R: 0x16, G: 0x16, B: 0x1A, A: 255},
+	}
+	bestText := candidates[0]
+	bestRatio := contrastRatio(bestText, accent)
+	for _, cand := range candidates[1:] {
+		if r := contrastRatio(cand, accent); r > bestRatio {
+			bestText = cand
+			bestRatio = r
+		}
+	}
+	return accent, bestText
+}
+
+func opaqueOver(fg, bg woxui.Color) woxui.Color {
+	if fg.A == 255 {
+		return fg
+	}
+	alpha := float64(fg.A) / 255
+	return woxui.Color{
+		R: uint8(math.Round(float64(fg.R)*alpha + float64(bg.R)*(1-alpha))),
+		G: uint8(math.Round(float64(fg.G)*alpha + float64(bg.G)*(1-alpha))),
+		B: uint8(math.Round(float64(fg.B)*alpha + float64(bg.B)*(1-alpha))),
+		A: 255,
+	}
+}
+
+func relativeLuminance(c woxui.Color) float64 {
+	linear := func(channel uint8) float64 {
+		v := float64(channel) / 255.0
+		if v <= 0.03928 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	return 0.2126*linear(c.R) + 0.7152*linear(c.G) + 0.0722*linear(c.B)
+}
+
+func contrastRatio(a, b woxui.Color) float64 {
+	l1 := relativeLuminance(a)
+	l2 := relativeLuminance(b)
+	if l1 < l2 {
+		l1, l2 = l2, l1
+	}
+	return (l1 + 0.05) / (l2 + 0.05)
 }
 
 var (

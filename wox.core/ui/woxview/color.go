@@ -1,54 +1,28 @@
 package woxview
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"wox/common"
 	component "wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 )
 
 // Color holds either one literal/token or a complete light/dark pair. The value
 // stays immutable in the tree; the embedding surface chooses its branch per build.
-type Color struct {
-	Value ColorValue
-	Light ColorValue
-	Dark  ColorValue
-}
+type Color common.AppearanceColor[ColorValue]
 
 // ColorValue is one literal or semantic token; dual-color branches cannot nest.
 type ColorValue string
 
 // UnmarshalJSON preserves scalar colors and rejects incomplete or nested pairs.
 func (c *Color) UnmarshalJSON(data []byte) error {
-	data = bytes.TrimSpace(data)
-	if bytes.Equal(data, []byte("null")) {
-		*c = Color{}
-		return nil
+	if err := (*common.AppearanceColor[ColorValue])(c).UnmarshalJSON(data); err != nil {
+		return err
 	}
-	var value ColorValue
-	if len(data) > 0 && data[0] == '"' {
-		if err := json.Unmarshal(data, &value); err != nil {
-			return err
-		}
-		*c = Color{Value: value}
-		return c.validate()
-	}
-	var pair struct {
-		Light ColorValue `json:"light"`
-		Dark  ColorValue `json:"dark"`
-	}
-	if err := decodeStrict(data, &pair); err != nil {
-		return errors.New("color must be a string or an object with light and dark colors")
-	}
-	if pair.Light == "" || pair.Dark == "" {
-		return errors.New("color requires nonempty light and dark values")
-	}
-	*c = Color{Light: pair.Light, Dark: pair.Dark}
 	return c.validate()
 }
 
@@ -57,13 +31,7 @@ func (c Color) MarshalJSON() ([]byte, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	if c.Light == "" && c.Dark == "" {
-		return json.Marshal(c.Value)
-	}
-	return json.Marshal(struct {
-		Light ColorValue `json:"light"`
-		Dark  ColorValue `json:"dark"`
-	}{c.Light, c.Dark})
+	return common.AppearanceColor[ColorValue](c).MarshalJSON()
 }
 
 // validate checks both branches even when only one is currently visible.
@@ -85,13 +53,7 @@ func (c Color) validate() error {
 
 // resolve uses the current surface appearance without mutating retained props.
 func (c Color) resolve(theme component.ControlTheme, fallback ui.Color) ui.Color {
-	value := c.Value
-	if c.Light != "" || c.Dark != "" {
-		value = c.Light
-		if theme.Dark {
-			value = c.Dark
-		}
-	}
+	value := common.AppearanceColor[ColorValue](c).ForAppearance(theme.Dark)
 	return value.resolve(theme, fallback)
 }
 
@@ -133,7 +95,11 @@ func (c ColorValue) validate() error {
 	return nil
 }
 
-// resolve returns the concrete color, or fallback when the color is unset.
+// Resolve applies the same theme tokens and literal colors to plugin widget artwork.
+func (c ColorValue) Resolve(theme component.ControlTheme, fallback ui.Color) ui.Color {
+	return c.resolve(theme, fallback)
+}
+
 func (c ColorValue) resolve(theme component.ControlTheme, fallback ui.Color) ui.Color {
 	if c == "" {
 		return fallback

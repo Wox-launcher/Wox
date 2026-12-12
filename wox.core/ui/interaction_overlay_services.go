@@ -7,8 +7,10 @@ import (
 	"image"
 	"strings"
 
+	"wox/ai"
 	aitool "wox/ai/builtintool/wox"
 	"wox/common"
+	"wox/i18n"
 	"wox/plugin"
 	"wox/ui/contract"
 	"wox/util/emojiimage"
@@ -44,6 +46,19 @@ func (s *CoreServices) HideTooltip(_ context.Context, _ string, name string) err
 	}
 	tooltip.Close(name)
 	return nil
+}
+
+// MediaPlaybackIndicator supplies the Media Player's current entry point only while it is playing.
+func (s *CoreServices) MediaPlaybackIndicator(ctx context.Context) (string, bool) {
+	instance := plugin.GetPluginManager().GetPluginInstanceById(common.MediaPlayerPluginID)
+	if instance == nil || instance.Setting == nil || instance.Setting.Disabled.Get() {
+		return "", false
+	}
+	player, ok := instance.Implementation().(interface{ PlaybackIndicatorVisible(context.Context) bool })
+	if !ok || !player.PlaybackIndicatorVisible(ctx) {
+		return "", false
+	}
+	return instance.PrimaryTriggerKeyword(), true
 }
 
 // GlanceItems refreshes selected plugin glance items.
@@ -132,12 +147,27 @@ func (s *CoreServices) ShowPreviewImage(ctx context.Context, sessionID string, i
 	})
 }
 
+// CompactChat asks the chat owner to summarize the saved history without sending the composer draft.
+func (s *CoreServices) CompactChat(ctx context.Context, sessionID, id string, model common.Model) (common.AIChatData, error) {
+	ctx = uiServiceContext(ctx, sessionID)
+	chater, ok := plugin.GetPluginManager().GetAIChatPluginChater(ctx).(interface {
+		CompactChat(context.Context, string, common.Model) (common.AIChatData, error)
+	})
+	if !ok {
+		return common.AIChatData{}, errors.New(i18n.GetI18nManager().TranslateWox(ctx, "plugin_ai_chat_compact_failed"))
+	}
+	return chater.CompactChat(ctx, id, model)
+}
+
 // Chat starts or continues one AI chat using the active chat plugin.
 func (s *CoreServices) Chat(ctx context.Context, sessionID string, chat common.AIChatData) error {
 	ctx = uiServiceContext(ctx, sessionID)
 	chater := plugin.GetPluginManager().GetAIChatPluginChater(ctx)
 	if chater == nil {
 		return errors.New("ai chat plugin not found")
+	}
+	if problem := ai.ChatCompatibility(chat); problem != "" {
+		return errors.New(i18n.GetI18nManager().TranslateWox(ctx, problem))
 	}
 	chater.Chat(ctx, chat, 0)
 	return nil

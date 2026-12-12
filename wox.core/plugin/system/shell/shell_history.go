@@ -8,6 +8,7 @@ import (
 	"wox/database"
 	"wox/plugin/system/shell/terminal"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"gorm.io/gorm"
 )
@@ -323,7 +324,7 @@ func (t *shellHistoryTracker) saveOutput(ctx context.Context) {
 
 	err := t.manager.UpdateOutputSummary(ctx, t.historyID, currentOutput, t.outputPath)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to save shell history summary: %s", err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to save shell history summary: %s", diagnostic.ErrorKind(err)))
 	} else {
 		t.lastSavedHash = hash
 	}
@@ -344,7 +345,7 @@ func (t *shellHistoryTracker) stop(ctx context.Context, status string, exitCode 
 	// Update final status
 	err := t.manager.UpdateStatus(ctx, t.historyID, status, exitCode, endTime.UnixMilli(), duration)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to update shell history status: %s", err.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("Failed to update shell history status: %s", diagnostic.ErrorKind(err)))
 	}
 }
 

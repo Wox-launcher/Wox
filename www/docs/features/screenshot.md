@@ -29,7 +29,7 @@ In a custom folder, history, retention, and later folder moves only include Wox 
 | --- | --- |
 | Copy | Put the image on the clipboard |
 | Pin | Keep a floating overlay on the desktop |
-| Save to Notes | Attach the capture to a new or existing note |
+| Save to Notes | Create a new note with the capture. Starting with v2.5.2-beta.1, install and enable the [Notes plugin](./notes.md) first. |
 | Open | Open the file in the default image app |
 
 ## How to use it

@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
-	"maps"
+	"math"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/common"
 	"wox/network"
@@ -25,7 +25,9 @@ import (
 	"wox/ui/woxview"
 	"wox/util"
 	"wox/util/clipboard"
+	"wox/util/ime"
 	"wox/util/screen"
+	"wox/util/shell"
 )
 
 const (
@@ -217,10 +219,12 @@ func (d *queryResultDragData) isFiles() bool {
 }
 
 type resultTitleTag struct {
-	Text    string   `json:"Text"`
-	Kind    string   `json:"Kind"`
-	Labels  []string `json:"Labels"`
-	Tooltip string   `json:"Tooltip"`
+	Text             string    `json:"Text"`
+	Kind             string    `json:"Kind"`
+	Labels           []string  `json:"Labels"`
+	Tooltip          string    `json:"Tooltip"`
+	TooltipAgeFormat string    `json:"-"`
+	TooltipSavedAt   time.Time `json:"-"`
 }
 
 type resultTail struct {
@@ -255,6 +259,7 @@ func appendUIReceivedTails(results []queryResult, elapsed int64) {
 type queryPreview struct {
 	// woxViewTree carries validation work across the UI handoff; it is never wire data.
 	woxViewTree        *woxview.Tree
+	FallbackText       string            `json:"FallbackText,omitempty"`
 	DefaultHidden      bool              `json:"DefaultHidden"`
 	PreviewType        string            `json:"PreviewType"`
 	PreviewData        string            `json:"PreviewData"`
@@ -266,11 +271,13 @@ type queryPreview struct {
 }
 
 type previewTag struct {
-	Label   string `json:"Label"`
-	Tooltip string `json:"Tooltip"`
+	Label          string `json:"Label"`
+	Tooltip        string `json:"Tooltip"`
+	MiddleEllipsis bool   `json:"-"`
 }
 
 type resultAction struct {
+	RestoreDefault         bool
 	ID                     string            `json:"Id"`
 	Type                   string            `json:"Type"`
 	Name                   string            `json:"Name"`
@@ -281,6 +288,7 @@ type resultAction struct {
 	ShowInToolbar          bool              `json:"ShowInToolbar"`
 	Hotkey                 string            `json:"Hotkey"`
 	Form                   []formDefinition  `json:"Form"`
+	IsInjectedAction       bool              `json:"IsInjectedAction"`
 	IsSystemAction         bool              `json:"IsSystemAction"`
 	Tail                   string            `json:"Tail"`
 	TailIcon               woxImage          `json:"TailIcon"`
@@ -288,6 +296,8 @@ type resultAction struct {
 }
 
 type formDefinition struct {
+	// Dynamic row fields keep their indices while an asynchronous catalog changes visibility.
+	hidden        bool
 	Type          string              `json:"Type"`
 	Value         formDefinitionValue `json:"Value"`
 	SearchAliases []string            `json:"SearchAliases"`
@@ -359,6 +369,8 @@ type formVariableOption struct {
 }
 
 type formTableColumn struct {
+	// Transient fields are local to the editor, such as connection test inputs.
+	Transient     bool            `json:"-"`
 	Extensions    []string        `json:"Extensions"`
 	HotkeyScope   string          `json:"Scope"`
 	Key           string          `json:"Key"`
@@ -443,19 +455,23 @@ type formValidatorValue struct {
 // App composes one launcher instance and coordinates cross-feature transitions.
 // Feature controllers own their state and receive only the capabilities they need.
 type App struct {
-	attention    attentionController
-	resultDrag   resultDragController
-	appearance   appearanceController
-	requirements requirementController
-	conflicts    triggerConflictController
-	quickSelect  quickSelectController
-	previews     previewController
-	notes        notesController
-	forms        formActionController
-	formTables   formTableController
+	widgets         widgetState
+	wakeMetrics     launcherWakeMetrics
+	attention       attentionController
+	resultDrag      resultDragController
+	decoration      holidayDecorationWindow
+	decorationTimer *time.Timer
+	appearance      appearanceController
+	requirements    requirementController
+	conflicts       triggerConflictController
+	quickSelect     quickSelectController
+	previews        previewController
+	forms           formActionController
+	formTables      formTableController
 	// hotkeyRecording is shared by Settings, onboarding and launcher forms; only one field records at a time.
 	hotkeyRecording hotkeyRecordingController
 	windowGroups    windowGroupEditorController
+	mediaIndicator  mediaIndicatorState
 	glance          glanceController
 	toolbar         toolbarController
 	settingsWindow  settingsWindowController
@@ -478,29 +494,33 @@ type App struct {
 
 	unsubscribersMu sync.Mutex
 
-	isDev         bool
-	isPrimary     bool
-	instanceName  string
-	sessionID     string
-	windowID      woxui.WindowID
-	services      contract.Services
-	uiCall        func(func()) error
-	uiPost        func(func()) error
-	windows       *woxui.WindowManager
-	instances     *appInstanceRegistry
-	primary       *App
-	destroyOnce   sync.Once
-	unsubscribers []func()
-	lifecycleCtx  context.Context
-	cancel        context.CancelFunc
-	destroyed     atomic.Bool
-	launcher      *woxui.ManagedWindow
+	isDev                        bool
+	isPrimary                    bool
+	instanceName                 string
+	sessionID                    string
+	windowID                     woxui.WindowID
+	services                     contract.Services
+	uiCall                       func(func()) error
+	uiPost                       func(func()) error
+	windows                      *woxui.WindowManager
+	instances                    *appInstanceRegistry
+	primary                      *App
+	destroyOnce                  sync.Once
+	unsubscribers                []func()
+	lifecycleCtx                 context.Context
+	cancel                       context.CancelFunc
+	destroyed                    atomic.Bool
+	launcher                     *woxui.ManagedWindow
+	beforeFocusSwitchInputMethod func() error
 
 	window *woxui.Window
 	host   *woxwidget.Host
+	// requestedWindowBounds also tracks resizes that GTK has not applied yet.
+	requestedWindowBounds woxui.Rect
 
-	visible bool
-	show    showAppParams
+	visible             bool
+	cancelIdleImageTrim context.CancelFunc
+	show                showAppParams
 	// permissionFlow remembers which Wox windows the macOS permission guide hid so
 	// they can be restored when System Settings is closed.
 	permissionFlow *macOSPermissionFlowHost
@@ -610,11 +630,10 @@ func newApp(isDev bool, services contract.Services, windows *woxui.WindowManager
 			mdDocs:         map[string]woxcomponent.MarkdownDocument{},
 			previewLayouts: map[string]*textLayoutCache{},
 		},
-		notes: notesController{noteWindows: map[string]*notesWindowController{}},
 		show: showAppParams{
 			WindowWidth:    defaultWidth,
 			MaxResultCount: defaultMaxResult,
-			StartPage:      "mru",
+			StartPage:      setting.StartPageHomepage,
 		},
 	}
 	// Settings controllers exist before binding so feature bindings can wire them.
@@ -678,18 +697,30 @@ func (a *App) start() error {
 		return errors.New("core lifecycle services are required")
 	}
 	if err := a.appearance.reloadTheme(); err != nil {
-		log.Printf("load Wox theme, using fallback palette: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "load Wox theme, using fallback palette: "+diagnostic.ErrorKind(err))
 	}
 	if err := a.reloadSettings(); err != nil {
-		log.Printf("load Wox settings, using fallback launcher behavior: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "load Wox settings, using fallback launcher behavior: "+diagnostic.ErrorKind(err))
 	}
 	if err := a.reloadTranslations(); err != nil {
-		log.Printf("load Wox translations, using source labels: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "load Wox translations, using source labels: "+diagnostic.ErrorKind(err))
 	}
 
 	host := woxwidget.NewHost(a.buildLauncher)
+	var onPresented func(uint64, time.Time)
+	var onEnvironmentChanged func()
+	if a.isPrimary {
+		onPresented = a.wakeMetrics.presented
+		// Every top-level window receives the broadcast. Refresh once on the primary launcher.
+		onEnvironmentChanged = func() {
+			if err := shell.RefreshSearchPath(); err != nil {
+				util.GetLogger().Warn(a.lifecycleCtx, "refresh process PATH failed: "+err.Error())
+			}
+		}
+	}
 	launcher, _, err := a.windows.Open(a.windowID, woxui.WindowOptions{
-		Title: "Wox",
+		Title:                     "Wox",
+		CanFocusWithoutActivation: true,
 		// The idle launcher has no results yet, so this first size omits the about-menu-only toolbar.
 		Size: woxui.Size{Width: float32(a.show.WindowWidth), Height: a.appearance.densityMetrics.queryBoxHeight + a.appearance.palette.appPadding.Top + a.appearance.palette.appPadding.Bottom},
 		// Windows uses HWND_TOPMOST so the query window stays above other apps.
@@ -701,7 +732,12 @@ func (a *App) start() error {
 			if a.shellPreview.focusPending && host.RequestFocus(shellPreviewFocusKey) {
 				a.shellPreview.focusPending = false
 			}
+			a.decoration.edge.Draw(list)
 		},
+		OnFramePresented:     onPresented,
+		OnBoundsChanged:      a.scheduleDecorationPlacement,
+		OnBeforeFocus:        a.onBeforeLauncherFocus,
+		OnEnvironmentChanged: onEnvironmentChanged,
 		OnPointer: func(event woxui.PointerEvent) {
 			if event.Kind == woxui.PointerDown {
 				a.resultDrag.releaseResultFileDragHold()
@@ -711,6 +747,10 @@ func (a *App) start() error {
 		OnFileDrop:      a.handleFileDrop,
 		OnFileDragEnded: a.resultDrag.handleResultDragEnded,
 		OnKey: func(event woxui.KeyEvent) bool {
+			if event.Down && event.Key == woxui.KeyBackspace && !event.Repeat {
+				util.GetLogger().Debug(a.lifecycleCtx, fmt.Sprintf("launcher backspace: session=%s queryId=%s windowFocused=%t focusedKey=%q composing=%t modifiers=%d",
+					a.sessionID, a.querySession.query.QueryID, host.WindowFocused(), host.FocusedKey(), event.Composing, event.Modifiers))
+			}
 			if event.Down {
 				a.resultDrag.releaseResultFileDragHold()
 			}
@@ -736,13 +776,15 @@ func (a *App) start() error {
 			}
 		},
 		OnFocus: func(event woxui.FocusEvent) {
+			util.GetLogger().Debug(a.lifecycleCtx, fmt.Sprintf("launcher focus: session=%s queryId=%s epoch=%d active=%t focusedKey=%q visible=%t hideOnBlur=%t",
+				a.sessionID, a.querySession.query.QueryID, event.Epoch, event.Active, host.FocusedKey(), a.visible, a.show.HideOnBlur))
 			host.SetWindowFocused(event.Active)
 			a.onFocus(event)
 		},
 		OnWebViewHideRequested: func() {
 			util.Go(a.lifecycleCtx, "hide launcher from webview toolbar", func() {
 				if err := a.hideWindow(true); err != nil {
-					log.Printf("hide launcher from webview toolbar: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "hide launcher from webview toolbar failed: "+diagnostic.ErrorKind(err))
 				}
 			})
 		},
@@ -827,14 +869,32 @@ func (a *App) Close() error {
 	return errors.Join(cleanupErr, closeErr)
 }
 
+// Hiding a native window can stop frames without rebuilding the launcher header.
+func (a *App) setLauncherVisible(visible bool) {
+	if visible && !a.visible {
+		a.decoration.opening = true
+	}
+	a.visible = visible
+	a.syncHomepageWidgetRow()
+	if !visible {
+		a.widgets.cachedCharts = nil
+		a.prepareOnOpenAutoPageForNextShow()
+		a.syncHolidayDecoration()
+		a.stopMediaIndicator()
+	}
+}
+
 func (a *App) showWindow(params showAppParams) error {
-	var launcher *woxui.ManagedWindow
-	queryEmpty := false
-	preserveQuery := false
+	started := time.Now()
 	refreshInlinePreview := false
 	refreshShellQueryID := ""
-	wasVisible := false
-	if err := a.runOnUI("prepare launcher show", func() {
+	var showErr error
+	if err := a.runOnUI("prepare and present launcher", func() {
+		launcher := a.launcher
+		if launcher == nil {
+			showErr = errors.New("launcher window is not initialized")
+			return
+		}
 		if params.WindowWidth <= 0 {
 			params.WindowWidth = defaultWidth
 		}
@@ -842,7 +902,15 @@ func (a *App) showWindow(params showAppParams) error {
 			params.MaxResultCount = defaultMaxResult
 		}
 		a.resultDrag.releaseResultFileDragHold()
-		wasVisible = a.visible
+		wasVisible := a.visible
+		if !wasVisible {
+			a.querySession.clipboardImagePasteGeneration++
+		}
+		defer func() {
+			if showErr != nil {
+				a.setLauncherVisible(wasVisible)
+			}
+		}()
 		a.show = params
 		// A selection query on the primary launcher is always transient (Space Quick
 		// Look preview or a selection-bearing query hotkey). Reopening through the
@@ -852,7 +920,7 @@ func (a *App) showWindow(params showAppParams) error {
 			a.querySession.queryHintEditorState = queryHintEditor{}
 			a.querySession.resetToGlobalInputLocked()
 		}
-		preserveQuery = a.applyLaunchModeOnShowLocked()
+		preserveQuery := a.applyLaunchModeOnShowLocked()
 		refreshInlinePreview = !wasVisible && a.previews.hasInlinePreviewToRestore()
 		if !wasVisible && preserveQuery && a.previews.pluginPreview.pluginID == common.ShellPluginID &&
 			a.resultList.resultsQueryID == a.querySession.query.QueryID &&
@@ -866,38 +934,47 @@ func (a *App) showWindow(params showAppParams) error {
 		}
 		a.actions.clearActionPanelStateLocked()
 		a.forms.form = nil
-		a.visible = true
-		queryEmpty = a.querySession.query.QueryText == ""
-		launcher = a.launcher
+		a.setLauncherVisible(true)
+		a.stopIdleImageTrim()
 		a.webView.keepQueryFocusOnWebViewActivate = true
 		a.previews.reconcileSelectedPreview()
 		a.webView.keepQueryFocusOnWebViewActivate = false
 		a.restoreQueryTextInput()
-	}); err != nil {
-		return err
-	}
-	if launcher == nil {
-		return errors.New("launcher window is not initialized")
-	}
-	if err := a.window.SetHideOnBlur(params.HideOnBlur); err != nil {
-		return err
-	}
-	// Explorer type-to-search re-Shows the same secondary on every key. Re-applying
-	// the initial show position would fight the bottom anchor; keep resizing in place.
-	if wasVisible && params.QueryBoxAtBottom {
-		if err := a.applyWindowBounds(); err != nil {
-			return err
+
+		if showErr = a.window.SetHideOnBlur(params.HideOnBlur); showErr != nil {
+			return
 		}
-	} else if err := a.applyWindowBoundsAtShowPosition(); err != nil {
-		return err
-	}
-	if _, err := launcher.Show(); err != nil {
-		return err
-	}
-	if err := a.runOnUI("restore launcher query focus after show", func() {
+		// Explorer type-to-search re-Shows the same secondary on every key.
+		// Keep resizing in place so the initial position cannot fight its bottom anchor.
+		if wasVisible && params.QueryBoxAtBottom {
+			showErr = a.applyWindowBoundsOnUI(false)
+		} else {
+			showErr = a.applyWindowBoundsAtShowPosition()
+		}
+		if showErr != nil {
+			return
+		}
+		// Bind the startup homepage generation before native input can replace it.
+		if setting.NormalizeStartPage(params.StartPage) == setting.StartPageHomepage && !preserveQuery && a.querySession.query.QueryText == "" {
+			if showErr = a.requestHomepage(); showErr != nil {
+				return
+			}
+		}
+		if a.isPrimary && !wasVisible {
+			a.wakeMetrics.begin(started, launcher.Window().FrameSequence())
+		}
+		if _, showErr = launcher.Show(); showErr != nil {
+			a.wakeMetrics.cancel(started)
+			return
+		}
+		// Native input can run as soon as this UI turn returns.
 		a.restoreQueryFocusAfterShow()
+		a.scheduleHolidayDecorationOnShow()
 	}); err != nil {
 		return err
+	}
+	if showErr != nil {
+		return showErr
 	}
 	if err := a.notifyShown(); err != nil {
 		return err
@@ -913,15 +990,35 @@ func (a *App) showWindow(params showAppParams) error {
 			return err
 		}
 	}
-	if queryEmpty && params.StartPage == "mru" && !preserveQuery {
-		if err := a.requestMRU(); err != nil {
-			return err
-		}
-	}
 	util.Go(a.lifecycleCtx, "refresh glance after window shown", func() {
 		a.glance.refreshGlance("windowShown", "", nil)
 	})
 	return nil
+}
+
+// shouldSwitchInputMethodBeforeFocus reports whether native show should switch to a Latin
+// input source before AppKit binds an IMK session to the query view.
+func (a *App) shouldSwitchInputMethodBeforeFocus() bool {
+	return a.generalSettings != nil &&
+		a.generalSettings.Data().SwitchInputMethodABC &&
+		a.queryCanFocus() &&
+		!(a.webView.isWebViewFullPreviewWindow() && a.webView.isGlobalWebViewPreview())
+}
+
+func (a *App) onBeforeLauncherFocus() {
+	a.querySession.switchedInputMethodBeforeFocusAt = time.Time{}
+	if !a.shouldSwitchInputMethodBeforeFocus() {
+		return
+	}
+	switchFn := a.beforeFocusSwitchInputMethod
+	if switchFn == nil {
+		switchFn = ime.SwitchInputMethodABC
+	}
+	if err := switchFn(); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "switch input method before focus failed: "+diagnostic.ErrorKind(err))
+		return
+	}
+	a.querySession.switchedInputMethodBeforeFocusAt = time.Now()
 }
 
 // restoreQueryFocusAfterShow resets retained preview focus once the visible query tree is mounted.
@@ -985,8 +1082,9 @@ func (a *App) hideWindow(notify bool) error {
 		a.resultList.refinementFocusPending = ""
 		a.forms.form = nil
 		a.quickSelect.stopQuickSelectLocked()
-		a.visible = false
+		a.setLauncherVisible(false)
 		a.previews.shellOutput = queryResult{}
+		a.wakeMetrics.cancel(time.Time{})
 		a.bottomAnchorY = 0
 		a.glance.stopGlanceLocked(false)
 		a.dismissLauncherHoverTooltipsOnUI()
@@ -998,6 +1096,9 @@ func (a *App) hideWindow(notify bool) error {
 		a.webView.clearWebViewPreviewModeLocked()
 		if launcher != nil {
 			hideErr = launcher.Hide()
+			if hideErr == nil {
+				a.scheduleIdleImageTrim()
+			}
 		}
 	}); err != nil {
 		return err
@@ -1016,20 +1117,6 @@ func (a *App) hideWindow(notify bool) error {
 			util.GetLogger().Warn(context.Background(), fmt.Sprintf("save last window location: %v", err))
 		}
 	}
-	// Quick re-shows keep their warm icon cache; only trim decoded images after
-	// the launcher stays hidden long enough to be considered idle.
-	util.Go(a.lifecycleCtx, "trim hidden launcher image cache", func() {
-		time.Sleep(10 * time.Second)
-		if err := a.runOnUI("trim hidden launcher image cache", func() {
-			if a.visible {
-				return
-			}
-			a.trimIdleImageCache()
-		}); err != nil {
-			log.Printf("trim hidden launcher image cache: %v", err)
-			return
-		}
-	})
 	if notify {
 		return a.notifyHidden()
 	}
@@ -1063,7 +1150,7 @@ func (a *App) hasCacheableWebViewPreviewLocked() bool {
 func (a *App) closePreviewWindow() {
 	util.Go(a.lifecycleCtx, "close launcher from preview close", func() {
 		if err := a.hideWindow(true); err != nil {
-			log.Printf("close launcher from preview close: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "close launcher from preview close failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -1120,6 +1207,8 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 		return
 	}
 	a.querySession.queryFocusNotifiedInActiveWindow = false
+	a.querySession.switchedInputMethodBeforeFocusAt = time.Time{}
+	a.querySession.clipboardImagePasteGeneration++
 	if !a.visible {
 		return
 	}
@@ -1139,7 +1228,7 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 	if hideOnBlur {
 		a.resultList.refinementPicker = refinementPicker{}
 		a.resultList.refinementFocusPending = ""
-		a.visible = false
+		a.setLauncherVisible(false)
 		a.bottomAnchorY = 0
 		a.glance.stopGlanceLocked(false)
 	}
@@ -1147,32 +1236,34 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 		if !retainSecondary {
 			util.Go(a.lifecycleCtx, "close secondary launcher after blur", func() {
 				if err := a.Close(); err != nil {
-					log.Printf("close secondary launcher after blur: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "close secondary launcher after blur failed: "+diagnostic.ErrorKind(err))
 				}
 			})
 			return
 		}
 		a.previews.reconcileSelectedPreview()
 		if launcher != nil {
-			_ = launcher.Hide()
+			if err := launcher.Hide(); err == nil {
+				a.scheduleIdleImageTrim()
+			}
 		}
 		a.chat.resetChatPreview()
 		a.webView.clearWebViewPreviewModeLocked()
 	}
 	if saveLast {
 		if err := saveLastWindowOrigin(lastPosition); err != nil {
-			util.GetLogger().Warn(context.Background(), fmt.Sprintf("save last window location after blur: %v", err))
+			util.GetLogger().Warn(context.Background(), "save last window location after blur failed: "+diagnostic.ErrorKind(err))
 		}
 	}
 	util.Go(a.lifecycleCtx, "notify launcher focus change", func() {
 		if hideOnBlur {
 			if err := a.notifyHidden(); err != nil {
-				log.Printf("notify Wox core after blur hide: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after blur hide failed: "+diagnostic.ErrorKind(err))
 			}
 			return
 		}
 		if err := a.notifyFocusLost(); err != nil {
-			log.Printf("notify Wox core after focus loss: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after focus loss failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -1214,9 +1305,7 @@ func (a *App) notifySettingViewChanged(inSettingView bool) error {
 // Callers that replace the whole query, such as setQuery, own this bookkeeping already.
 func (a *App) beginQueryGenerationLocked() {
 	a.querySession.releaseRefreshResultHoldLocked()
-	if previous, known := a.querySession.startNewGeneration(); known {
-		a.attention.attentionQueryWasGlobal = previous.IsGlobalQuery
-	}
+	a.querySession.startNewGeneration()
 	a.resultList.pendingSelection = nil
 }
 
@@ -1226,7 +1315,7 @@ func (a *App) clearQueryAccessoriesLocked() {
 	a.querySession.completionHint = nil
 	a.actions.clearActionPanelStateLocked()
 	a.forms.form = nil
-	a.previews.reconcileSelectedPreview()
+	a.previews.reconcileSelectedPreviewOnUI()
 	a.requirements.requirementForm = nil
 	a.conflicts.triggerConflict = nil
 	a.chat.resetChatPreview()
@@ -1262,8 +1351,9 @@ func (a *App) replaceQuery(query plainQuery, rememberPrevious bool) {
 	query.QueryHint = query.QueryHint.Clone()
 	query.QueryHint = query.QueryHint.NormalizeForQuery(query.QueryType, query.QueryText)
 	a.querySession.query = query
+	a.syncHomepageWidgetRow()
 	a.resultList.pendingSelection = nil
-	a.attention.attentionQueryWasGlobal = false
+	a.querySession.previousQueryWasGlobal = false
 	a.querySession.queryContext = queryContext{}
 	a.querySession.queryContextKnown = false
 	a.querySession.editor.SetText(query.QueryText, false)
@@ -1288,53 +1378,6 @@ func (a *App) replaceQuery(query plainQuery, rememberPrevious bool) {
 		}
 	}
 	_ = a.window.Invalidate()
-}
-
-func (a *App) sendCurrentQuery() error {
-	return a.sendCurrentQueryForGeneration("", nil)
-}
-
-// sendCurrentQueryForGeneration adds one-shot data to a specific refresh request.
-func (a *App) sendCurrentQueryForGeneration(queryID string, contextData common.ContextData) error {
-	var query plainQuery
-	var startPage string
-	var skipCompletionHint bool
-	var refinementScope contract.RefinementScope
-	if err := a.runOnUI("prepare current query", func() {
-		if queryID != "" && queryID != a.querySession.query.QueryID {
-			return
-		}
-		query = a.querySession.query
-		query.QueryHint = a.querySession.query.QueryHint.Clone()
-		if len(contextData) > 0 {
-			data := make(map[string]string, len(query.ContextData)+len(contextData))
-			maps.Copy(data, query.ContextData)
-			maps.Copy(data, contextData)
-			query.ContextData = data
-		}
-		refinementScope = a.resultList.refinementDefault.scope
-		startPage = a.show.StartPage
-		skipCompletionHint = a.querySession.query.QueryHint != nil || a.querySession.queryHintEditorState.candidate != nil || !a.generalSettings.Data().EnableQueryCompletionHint
-		a.querySession.startQueryLoadingLocked()
-	}); err != nil {
-		return err
-	}
-	if queryID != "" && query.QueryID != queryID {
-		return nil
-	}
-	// A selection query keeps its payload in QuerySelection, so an empty QueryText
-	// is not an empty query box; replacing it with MRU reassigns QueryID and the
-	// in-flight selection results are discarded by applyResults.
-	// Show-source preservation only applies when opening the launcher; clearing
-	// an input query must return to MRU even after a query hotkey or deeplink.
-	if query.QueryType != "selection" && query.QueryText == "" && len(query.QueryScope.Plugins) == 0 && startPage == "mru" {
-		return a.requestMRU()
-	}
-	if err := a.startTypedQuery(query, skipCompletionHint, refinementScope); err != nil {
-		_ = a.runOnUI("stop query loading after start failure", a.querySession.resetQueryLoadingLocked)
-		return err
-	}
-	return nil
 }
 
 // applyLaunchModeOnShowLocked resets stale launcher state unless this show action carries an explicit query.
@@ -1368,33 +1411,6 @@ func (a *App) shouldPreserveQueryOnShowLocked() bool {
 // Query, action filter, settings search, plugin catalog search, and table search all use pinyin matching when this is on.
 func (a *App) usePinYin() bool {
 	return a.generalSettings.Data().UsePinYin
-}
-
-func (a *App) requestMRU() error {
-	queryID := ""
-	if err := a.runOnUI("prepare MRU query", func() {
-		previousQueryID := a.querySession.query.QueryID
-		a.querySession.queryComplete = false
-		a.querySession.resetToGlobalInputLocked()
-		a.previews.clearPluginPreviewContext()
-		queryID = a.querySession.query.QueryID
-		// MRU replaces the refresh generation; carry its selection into the actual response.
-		if a.resultList.pendingSelection != nil && a.resultList.pendingSelection.queryID == previousQueryID {
-			a.resultList.pendingSelection.queryID = queryID
-		}
-		// MRU only replaces query results; the window-shown path owns the Glance refresh.
-		a.glance.stopGlanceLocked(false)
-		a.clearQueryAccessoriesLocked()
-	}); err != nil {
-		return err
-	}
-	if services, ok := a.services.(contract.QuerySelectionServices); ok {
-		services.BeginSessionQuery(a.lifecycleCtx, a.sessionID, queryID)
-	}
-	util.Go(a.lifecycleCtx, "load MRU results", func() {
-		a.loadTypedMRU(queryID)
-	})
-	return nil
 }
 
 func (a *App) applyResults(queryID string, results []queryResult, layout *queryLayout, refinements *[]queryRefinement, context *queryContext, queryStartTimestamp int64, complete bool) {
@@ -1471,7 +1487,7 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 	// synchronous target-size frame instead of rendering the same state twice.
 	_ = a.window.Invalidate()
 	if err := a.applyWindowBounds(); err != nil {
-		log.Printf("resize launcher for query results: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher for query results failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -1573,11 +1589,6 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	toolbarMessageVisible := a.toolbar.effectiveToolbarMessage() != nil
 	chatFullscreen := a.chat.chatFullscreen
 	previewFullscreen := a.isPreviewFullscreen()
-	actionListHeight := 0
-	if actionPanel {
-		entries := a.actions.currentActionPanelEntries()
-		actionListHeight = int(actionPanelVisibleListHeight(entries, actionPanelUnfilteredIndices(entries)))
-	}
 	guidanceFormPreview, previewVisible := false, false
 	if result, ok := a.previews.pluginPreview.result(); ok {
 		previewVisible = launcherPreviewVisible(layout, result.Preview)
@@ -1608,9 +1619,11 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	queryBoxHeight := densityMetrics.queryBoxHeightForText(queryText, a.queryLineHeight(densityMetrics))
 	queryAreaHeight := int(queryBoxHeight + palette.appPadding.Top + palette.appPadding.Bottom)
 	resultBottomInset := 0
-	if layout.GridLayout == nil && resultCount > 0 {
-		// Use the same fixed list gutters and query chrome as the rendered tree.
-		// The toolbar owns its edge, so app padding must not enlarge the row viewport.
+	// Round up so a fractional-density wall that fits does not start scrolling.
+	widgetHeight := int(math.Ceil(float64(a.widgetRowHeight())))
+	if layout.GridLayout == nil && (resultCount > 0 || widgetHeight > 0) {
+		// Results and widgets supply their own gutters. Count only the outer
+		// query padding, just as the rendered header does.
 		padding := launcherListPadding(palette, params)
 		resultPaddingTop, resultPaddingBottom = int(padding.Top), int(padding.Bottom)
 		queryHeight, _ := launcherQueryChromeMetrics(queryBoxHeight, palette.appPadding, params.QueryBoxAtBottom)
@@ -1620,9 +1633,9 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		resultBottomInset = int(palette.appPadding.Bottom)
 	}
 	aboutMenuOpen := actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeAbout
-	toolbarHasContent := launcherToolbarHasContent(resultCount, toolbarMessageVisible, aboutMenuOpen || a.forms.form != nil)
+	toolbarHasContent := launcherToolbarHasContent(resultCount > 0 || widgetHeight > 0, toolbarMessageVisible, aboutMenuOpen || a.forms.form != nil)
 	toolbarHeightIncluded := launcherToolbarHeightIncluded(params.HideToolbar, toolbarHasContent, previewFullscreen, chatFullscreen || a.webView.webViewFullscreen)
-	height := 0
+	height := widgetHeight
 	minimumPickerWindowHeight := 0
 	if !params.HideQueryBox {
 		height += queryAreaHeight
@@ -1657,7 +1670,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		maximumResultWindowHeight += int(densityMetrics.toolbarHeight)
 	}
 	if launcherReservesFullPreviewHeight(params, previewVisible) {
-		height = max(height, maximumResultWindowHeight)
+		height = max(height, widgetHeight+maximumResultWindowHeight)
 	}
 	if guidanceFormPreview {
 		minimumHeight := 360
@@ -1675,7 +1688,9 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		height = max(height, minimumHeight)
 	}
 	if actionPanel {
-		actionHeight := int(actionPanelBaseHeightForPalette(palette)+launcherview.ActionPanelBottomOffset(palette.appPadding.Bottom)+launcherview.ActionPanelTopGap) + max(actionRowHeight, actionListHeight)
+		entries := a.actions.currentActionPanelEntries()
+		listHeight := max(actionRowHeight, int(actionPanelVisibleListHeight(entries, actionPanelUnfilteredIndices(entries))))
+		actionHeight := int(actionPanelBaseHeightForPalette(palette)+launcherview.ActionPanelBottomOffset(palette.appPadding.Bottom)+launcherview.ActionPanelTopGap) + listHeight
 		if !params.HideQueryBox {
 			actionHeight += queryAreaHeight
 		} else {
@@ -1687,7 +1702,8 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		if toolbarHeightIncluded {
 			actionHeight += int(densityMetrics.toolbarHeight)
 		}
-		// Keep the full result area while actions are open, including when filtering leaves fewer rows.
+		// The panel overlays widgets and results. Both share the expanded result
+		// area, and filtering the panel keeps that window height stable.
 		height = max(height, maximumResultWindowHeight, actionHeight)
 	}
 	if formHeight > 0 {
@@ -1746,6 +1762,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	x, y, nextAnchor := launcherWindowOrigin(params, current, targetHeight, useShowPosition, bottomAnchor)
 	requested := woxui.Rect{X: x, Y: y, Width: float32(width), Height: targetHeight}
 	var targetDisplay screen.Display
+	var autoHeightScale float32
 	displays, listErr := screen.ListDisplays()
 	if listErr == nil {
 		displayID := ""
@@ -1759,18 +1776,26 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		if displayErr != nil {
 			util.GetLogger().Warn(context.Background(), fmt.Sprintf("launcher-display resolve failed: showPos=%t requested=%+v error=%v", useShowPosition, requested, displayErr))
 		}
+		if runtime.GOOS == "windows" && requestedHeight <= 0 && targetDisplay.Scale > 0 {
+			// Auto height must fit all measured content. Rounding down a fraction
+			// of a physical pixel makes a full result row look scrollable.
+			autoHeightScale = float32(targetDisplay.Scale)
+			targetHeight = float32(math.Ceil(float64(targetHeight*autoHeightScale))) / autoHeightScale
+			_, y, nextAnchor = launcherWindowOrigin(params, current, targetHeight, useShowPosition, bottomAnchor)
+		}
 		layoutDisplays := displays
 		if targetDisplay.ID != "" {
 			// Keep clipping and native placement on the same display. Mixed-DPI logical
 			// rectangles can overlap even when the physical monitors do not (#4572).
 			layoutDisplays = []screen.Display{targetDisplay}
 		}
+		unclampedY, unclampedHeight := y, targetHeight
 		y, targetHeight, nextAnchor = constrainLauncherHeightToWorkArea(params.QueryBoxAtBottom, params.RememberPosition, x, y, float32(width), targetHeight, float32(minimumHeight), nextAnchor, layoutDisplays)
-		if useShowPosition || y != requested.Y || targetHeight != requested.Height {
-			util.GetLogger().Info(context.Background(), fmt.Sprintf("launcher-display showPos=%t useNativeCurrent=%t requestedLogical=%+v minimumHeight=%.1f selected=%+v displays=%+v", useShowPosition, !useShowPosition, requested, float32(minimumHeight), targetDisplay, displays))
+		if useShowPosition || y != unclampedY || targetHeight != unclampedHeight {
+			util.GetLogger().Debug(context.Background(), fmt.Sprintf("launcher-display showPos=%t useNativeCurrent=%t requestedLogical=%+v minimumHeight=%.1f selected=%+v displays=%+v", useShowPosition, !useShowPosition, requested, float32(minimumHeight), targetDisplay, displays))
 		}
 	} else {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("launcher-display enumeration failed: %v", listErr))
+		util.GetLogger().Warn(context.Background(), "launcher-display enumeration failed: "+diagnostic.ErrorKind(listErr))
 	}
 	target := woxui.Rect{
 		X:      x,
@@ -1781,7 +1806,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	// TEMPORARY launcher-bounds diagnostic (remove once the Ctrl+G expand-direction
 	// flicker is pinned down): records every layout pass so the visible one can be told
 	// apart from the hidden pre-Show passes.
-	util.GetLogger().Info(context.Background(), fmt.Sprintf("launcher-bounds showPos=%t atBottom=%t visible=%t results=%d posY=%d posH=%d anchorIn=%.1f anchorOut=%.1f current=(%.1f,%.1f %.1fx%.1f) target=(%.1f,%.1f %.1fx%.1f)",
+	util.GetLogger().Debug(context.Background(), fmt.Sprintf("launcher-bounds showPos=%t atBottom=%t visible=%t results=%d posY=%d posH=%d anchorIn=%.1f anchorOut=%.1f current=(%.1f,%.1f %.1fx%.1f) target=(%.1f,%.1f %.1fx%.1f)",
 		useShowPosition, params.QueryBoxAtBottom, a.visible, resultCount, params.Position.Y, params.PositionHeight,
 		bottomAnchor, nextAnchor,
 		current.X, current.Y, current.Width, current.Height,
@@ -1792,7 +1817,9 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		// Equal logical bounds can still refer to different physical displays.
 		sameDisplay = displayErr == nil && currentDisplay.ID == targetDisplay.ID
 	}
-	if sameDisplay && launcherBoundsEffectivelyEqual(current, target) {
+	// The logical position tolerance can hide a whole missing pixel at high DPI.
+	sameHeight := autoHeightScale <= 0 || math.Round(float64(current.Height*autoHeightScale)) == math.Round(float64(target.Height*autoHeightScale))
+	if sameDisplay && sameHeight && a.requestedWindowBounds == target && launcherBoundsEffectivelyEqual(current, target) {
 		if params.QueryBoxAtBottom && nextAnchor != bottomAnchor {
 			a.bottomAnchorY = nextAnchor
 		}
@@ -1801,13 +1828,17 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	if params.QueryBoxAtBottom {
 		a.bottomAnchorY = nextAnchor
 	}
+	// GTK can still report the old size while a shrink is queued. Record the
+	// replacement before SetBounds, which may synchronously render another frame.
+	a.requestedWindowBounds = target
 	if err := a.window.SetBoundsOnDisplay(target, targetDisplay); err != nil {
-		util.GetLogger().Warn(context.Background(), fmt.Sprintf("launcher-bounds apply failed: target=%+v display=%q error=%v", target, targetDisplay.ID, err))
+		a.requestedWindowBounds = woxui.Rect{}
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("launcher-bounds apply failed: error=%s", diagnostic.ErrorKind(err)))
 		return err
 	}
 	actual, boundsErr := a.window.Bounds()
 	actualDisplay, displayErr := a.window.BoundsDisplay(actual, true, displays)
-	util.GetLogger().Info(context.Background(), fmt.Sprintf("launcher-bounds applied: display=%q scale=%.2f requestedLogical=%+v targetLogical=%+v actualLogical=%+v actualDisplay=%q actualScale=%.2f boundsError=%v displayError=%v", targetDisplay.ID, targetDisplay.Scale, requested, target, actual, actualDisplay.ID, actualDisplay.Scale, boundsErr, displayErr))
+	util.GetLogger().Debug(context.Background(), fmt.Sprintf("launcher-bounds applied: display=%q scale=%.2f requestedLogical=%+v targetLogical=%+v actualLogical=%+v actualDisplay=%q actualScale=%.2f boundsError=%s displayError=%s", targetDisplay.ID, targetDisplay.Scale, requested, target, actual, actualDisplay.ID, actualDisplay.Scale, diagnostic.ErrorKind(boundsErr), diagnostic.ErrorKind(displayErr)))
 	return nil
 }
 
@@ -1815,11 +1846,9 @@ func launcherReservesFullPreviewHeight(params showAppParams, previewVisible bool
 	return previewVisible || params.ShowPreviewTitleBar && params.HideQueryBox && params.HideToolbar
 }
 
-// launcherToolbarHasContent keeps the footer for result actions, status, or an open about menu.
-// A query with no results would only show the about-menu button, so that strip stays hidden
-// until the window grows with the results.
-func launcherToolbarHasContent(resultCount int, messageVisible, overlayOpen bool) bool {
-	return resultCount > 0 || messageVisible || overlayOpen
+// Reserve the footer for selectable content, including a homepage containing only cards.
+func launcherToolbarHasContent(hasItems, messageVisible, overlayOpen bool) bool {
+	return hasItems || messageVisible || overlayOpen
 }
 
 // launcherToolbarHeightIncluded preserves the hidden toolbar's space only in Flutter's chat mode.
@@ -1960,14 +1989,31 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if !a.formTables.formTableUsesSettingsWindow() && a.formTables.launcherEditor != nil {
 		return a.formTables.onFormTableKey(event)
 	}
+	if !a.actions.actionPanel && a.forms.form == nil && a.requirements.requirementForm == nil && (a.host == nil || !a.host.HasOverlay()) {
+		if id, action := a.widgetShortcutAction(event); action != "" {
+			if !event.Repeat {
+				a.quickSelect.stopQuickSelectLocked()
+				a.runWidgetAction(id, action)
+			}
+			return true
+		}
+	}
 	// Handle the hold state before feature-local handlers can consume the key.
 	if a.quickSelect.onQuickSelectKey(event) {
 		return true
 	}
-	if a.forms.onFormKey(event) {
-		return true
+	if a.forms.form != nil {
+		// An unhandled chord in a modal form belongs to its focused control.
+		// Falling through could execute a shortcut on the result behind the form.
+		return a.forms.onFormKey(event)
 	}
 	if a.requirements.onRequirementFormKey(event) {
+		return true
+	}
+	if !a.actions.actionPanel && (a.host == nil || !a.host.HasOverlay()) && a.onWidgetCardPageKey(event) {
+		return true
+	}
+	if event.Modifiers == 0 && !a.actions.actionPanel && a.navigateWidgetCards(event.Key) {
 		return true
 	}
 	if a.actions.onActionKey(event) {
@@ -1976,7 +2022,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if hotkeyMatches(primaryHotkey("p"), event) && a.chat.onChatPreviewKey(event) {
 		return true
 	}
-	if hotkeyMatches(primaryHotkey("p"), event) && !event.Repeat && a.toggleSelectedPreview() {
+	if hotkeyMatches(a.previewToggleHotkey(), event) && !event.Repeat && a.toggleSelectedPreview() {
 		return true
 	}
 	if a.conflicts.onTriggerConflictPreviewKey(event) {
@@ -1996,7 +2042,11 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	}
 	if !a.actions.actionPanel {
 		// Navigation bindings select results directly, so Up cannot recall query history.
-		switch navigationDirection(a.generalSettings.Data().NavigationBindings, event) {
+		direction := navigationDirection(navigationBindingConfigFromSettings(a.generalSettings.Data()), event)
+		if a.navigateWidgetCards(direction) {
+			return true
+		}
+		switch direction {
 		case woxui.KeyArrowUp:
 			a.moveSelection(-a.resultList.resultNavigationColumns())
 			return true
@@ -2015,6 +2065,31 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 				return true
 			}
 		}
+	}
+	// Plugin actions and refinements can bind the same chord (e.g. Clipboard's
+	// Delete). An empty query or a held key must still consume the shortcut.
+	recallHotkey := primaryHotkey("shift+h")
+	if a.generalSettings != nil {
+		recallHotkey = a.generalSettings.Data().RecallQueryHotkey
+	}
+	if hotkeyMatches(recallHotkey, event) && a.queryCanFocus() {
+		if !event.Repeat {
+			query, _ := a.querySession.previousQueryHistory()
+			if query != nil {
+				a.setQuery(*query)
+				a.querySession.selectEntireQuery()
+				if err := a.sendCurrentQuery(); err != nil {
+					util.GetLogger().Warn(a.lifecycleCtx, "send recalled query failed: "+diagnostic.ErrorKind(err))
+				}
+			}
+		}
+		return true
+	}
+	if hotkeyMatches(a.clearQueryHotkey(), event) && a.queryCanFocus() {
+		if !event.Repeat {
+			a.clearQuery()
+		}
+		return true
 	}
 	if a.toolbar.onToolbarKey(event) {
 		return true
@@ -2089,30 +2164,12 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 			_ = a.window.Invalidate()
 			a.previews.reconcileSelectedPreview()
 			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("send query after cut: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "send query after cut failed: "+diagnostic.ErrorKind(err))
 			}
 			a.resizeLauncherForQueryLineChange(previousText)
 			return true
 		case woxui.Key("v"):
-			text, err := clipboard.ReadText()
-			text = normalizeQueryPaste(text)
-			if err != nil || text == "" {
-				return true
-			}
-			if a.querySession.queryHintEditorState.allSelected {
-				a.querySession.replaceWholeQueryHint(text)
-				return true
-			}
-			previousText := a.querySession.editor.State().Text
-			if a.querySession.editor.InsertTextSeparate(text) {
-				a.applyQueryTextChangeLocked(a.querySession.editor.State().Text)
-			}
-			_ = a.window.Invalidate()
-			a.previews.reconcileSelectedPreview()
-			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("send query after paste: %v", err)
-			}
-			a.resizeLauncherForQueryLineChange(previousText)
+			a.pasteQueryClipboard(!event.Repeat)
 			return true
 		}
 	}
@@ -2136,7 +2193,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		_ = a.window.Invalidate()
 		a.previews.reconcileSelectedPreview()
 		if err := a.sendCurrentQuery(); err != nil {
-			log.Printf("send query after clearing scope: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "send query after clearing scope failed: "+diagnostic.ErrorKind(err))
 		}
 		return true
 	}
@@ -2149,7 +2206,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		if textChanged {
 			a.previews.reconcileSelectedPreview()
 			if err := a.sendCurrentQuery(); err != nil {
-				log.Printf("send query after editing command: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "send query after editing command failed: "+diagnostic.ErrorKind(err))
 			}
 			a.resizeLauncherForQueryLineChange(previousText)
 		}
@@ -2157,19 +2214,6 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	}
 	switch event.Key {
 	case woxui.KeyArrowUp:
-		if event.Modifiers == 0 {
-			query, handled := a.querySession.previousQueryHistory()
-			if handled {
-				if query != nil {
-					a.setQuery(*query)
-					a.querySession.selectEntireQuery()
-					if err := a.sendCurrentQuery(); err != nil {
-						log.Printf("send recalled query history: %v", err)
-					}
-				}
-				return true
-			}
-		}
 		a.moveSelection(-a.resultList.resultNavigationColumns())
 		return true
 	case woxui.KeyArrowDown:
@@ -2192,7 +2236,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		}
 		util.Go(a.lifecycleCtx, "hide launcher from escape", func() {
 			if err := a.hideWindow(true); err != nil {
-				log.Printf("hide launcher: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "hide launcher failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 		return true
@@ -2201,12 +2245,39 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	}
 }
 
+// clearQuery replaces the query in one undo step. Scoped secondary windows
+// such as Quick Jump must still send the empty input to their owning plugin.
+func (a *App) clearQuery() {
+	query := a.querySession.query
+	previousText := a.querySession.editor.State().Text
+	hasSelection := query.QueryType == plugin.QueryTypeSelection || query.QuerySelection.Text != "" || len(query.QuerySelection.FilePaths) != 0
+	clearScope := a.isPrimary && len(query.QueryScope.Plugins) != 0
+	if previousText == "" && query.QueryText == "" && query.QueryHint == nil && !hasSelection && !clearScope &&
+		len(query.QueryRefinements) == 0 && len(query.ContextData) == 0 {
+		return
+	}
+	next := newInputQuery("")
+	if !a.isPrimary {
+		next.QueryScope = query.QueryScope
+	}
+	a.setQuery(next)
+	if err := a.sendCurrentQuery(); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "send query after clearing query failed: "+diagnostic.ErrorKind(err))
+	}
+	a.resizeLauncherForQueryLineChange(previousText)
+}
+
 // clearQueryScopeLocked exits plugin-scoped query mode on the primary launcher.
 func (a *App) clearQueryScopeLocked() {
+	wasShowingWidgets := a.widgets.observing
 	a.querySession.query.QueryScope = queryScope{}
 	a.querySession.query.QueryRefinements = map[string]string{}
 	a.resultList.clearRefinements()
 	a.resultList.layout = queryLayout{}
+	a.syncHomepageWidgetRow()
+	if !wasShowingWidgets && a.widgets.observing && len(a.widgets.cards) > 0 {
+		a.resultList.clearRows()
+	}
 	a.beginQueryGenerationLocked()
 	a.querySession.beginQueryTransitionLocked(false)
 	a.glance.stopGlanceLocked(false)
@@ -2225,7 +2296,7 @@ func (a *App) resizeLauncherForQueryLineChange(previousText string) {
 		return
 	}
 	if err := a.applyWindowBounds(); err != nil {
-		log.Printf("resize launcher after query line change: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher after query line change failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -2271,7 +2342,7 @@ func (a *App) onTextInput(event woxui.TextInputEvent) {
 	if committed {
 		a.previews.reconcileSelectedPreview()
 		if err := a.sendCurrentQuery(); err != nil {
-			log.Printf("send committed query: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "send committed query failed: "+diagnostic.ErrorKind(err))
 		}
 		a.resizeLauncherForQueryLineChange(previousText)
 	}
@@ -2309,6 +2380,7 @@ func (a *App) moveSelection(delta int) {
 		}
 	}
 	if target >= 0 && target < len(a.resultList.results) && !a.resultList.results[target].IsGroup {
+		a.setFocusedWidget("")
 		a.retainManualResultSelection(target)
 	}
 	if target != a.resultList.selected {
@@ -2335,6 +2407,7 @@ func (a *App) moveSelectionByGroup(direction int) {
 	}
 	target := groupSelectionIndex(a.resultList.results, a.resultList.selected, direction)
 	if target >= 0 && target < len(a.resultList.results) && !a.resultList.results[target].IsGroup {
+		a.setFocusedWidget("")
 		a.retainManualResultSelection(target)
 	}
 	if target != a.resultList.selected {
@@ -2352,6 +2425,7 @@ func (a *App) moveSelectionByGroup(direction int) {
 }
 
 func (a *App) selectResult(index int) {
+	a.setFocusedWidget("")
 	closedPanel := false
 	closedForm := false
 	valid := false
@@ -2404,7 +2478,7 @@ func (a *App) activateResult(index int) {
 	var entry actionPanelEntry
 	found := false
 	for _, candidate := range entries {
-		if candidate.Source == actionPanelSourceLocal {
+		if candidate.Source == actionPanelSourceLocal || candidate.IsInjectedAction {
 			continue
 		}
 		if !found {
@@ -2593,6 +2667,9 @@ func restoreQueryResultSelection(results []queryResult, snapshot queryResultSele
 
 // retainManualResultSelection lets the user's choice override an automatic selection while results arrive.
 func (a *App) retainManualResultSelection(index int) {
+	if a.widgets.homeScroll != nil {
+		a.widgets.homeReveal = woxwidget.Key("launcher-result-key-" + a.resultList.results[index].ID)
+	}
 	queryID := a.querySession.query.QueryID
 	pending := a.resultList.pendingSelection
 	if a.querySession.queryComplete || (a.resultList.resultsQueryID != queryID && (pending == nil || pending.queryID != queryID)) {

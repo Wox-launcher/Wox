@@ -467,6 +467,7 @@ type FormSwitchFieldProps struct {
 	ID          string
 	Label       string
 	Description string
+	Suffix      string
 	Error       string
 	Width       float32
 	Height      float32
@@ -506,7 +507,18 @@ func FormButtonField(props FormButtonFieldProps) woxwidget.Widget {
 
 // FormSwitchField builds a real switch instead of exposing the boolean as text.
 func FormSwitchField(props FormSwitchFieldProps) woxwidget.Widget {
-	control := woxcomponent.WoxSwitch(woxcomponent.SwitchProps{ID: props.ID, Label: props.Label, Value: props.Checked, OnChange: props.OnChange, Theme: props.Theme})
+	var control woxwidget.Widget = woxcomponent.WoxSwitch(woxcomponent.SwitchProps{ID: props.ID, Label: props.Label, Value: props.Checked, OnChange: props.OnChange, Theme: props.Theme})
+	if strings.TrimSpace(props.Suffix) != "" {
+		control = woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                8,
+			CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children: []woxwidget.Widget{
+				control,
+				woxcomponent.WoxTag(props.Suffix, props.Theme.TextSecondary, props.Theme),
+			},
+		}
+	}
 	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, formFieldControlWithError(props.ID, props.Error, control, props.Theme), 24, props.Theme, props.OnOpenLink, nil)
 }
 
@@ -784,7 +796,7 @@ func formFieldControlWithError(id, message string, control woxwidget.Widget, the
 		return control
 	}
 	errorText := woxwidget.TextBlock{
-		Value: message, LineHeight: 16,
+		Value: message, MinLineHeight: theme.Scaled(16),
 		Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: theme.Error,
 	}
 	if id != "" {
@@ -805,7 +817,7 @@ func formFieldLayout(id, label, description string, width, height, labelWidth fl
 	rightChildren := []woxwidget.Widget{control}
 	if description != "" {
 		var descriptionWidget woxwidget.Widget = woxwidget.TextBlock{
-			Value: description, LineHeight: theme.Scaled(18),
+			Value: description, MinLineHeight: theme.Scaled(18),
 			Style: woxui.TextStyle{Size: theme.Scaled(11)}, Color: theme.TextSecondary,
 		}
 		if onOpenLink != nil {
@@ -822,12 +834,12 @@ func formFieldLayout(id, label, description string, width, height, labelWidth fl
 	if height <= 0 {
 		padding.Bottom = 10
 	}
-	// Align against the first control line, including for multiline inputs.
+	// Center the first label line on the control and let wrapped lines grow the row.
 	labelHeight := theme.Scaled(min(controlHeight, woxcomponent.SettingsControlHeight))
 	return woxwidget.Container{Width: width, Height: height, Padding: padding, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: labelWidth, Height: labelHeight, Child: woxwidget.Align{Width: labelWidth, Height: labelHeight, Vertical: 0.5, Child: woxwidget.Text{
+		woxwidget.TextBlock{Width: labelWidth, MinLineHeight: labelHeight, AlignmentY: 0.5,
 			Value: label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.Text,
-		}}},
+		},
 		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: rightChildren}},
 	}}}
 }

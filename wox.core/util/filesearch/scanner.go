@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -59,6 +60,7 @@ type Scanner struct {
 	stopCtx     context.Context
 	stopCancel  context.CancelFunc
 	requestCh   chan scanRequest
+	wakeCh      chan struct{}
 	dirtyCh     chan struct{}
 	runningMu   sync.Mutex
 	scanRunning bool
@@ -133,6 +135,7 @@ func newScannerWithPolicyState(db *FileSearchDB, policy *policyState) *Scanner {
 		stopCtx:          stopCtx,
 		stopCancel:       stopCancel,
 		requestCh:        make(chan scanRequest, 1),
+		wakeCh:           make(chan struct{}, 1),
 		dirtyCh:          make(chan struct{}, 1),
 		changeFeed:       newPlatformChangeFeed(),
 		dirtyQueueConfig: dirtyQueueConfig,
@@ -210,10 +213,14 @@ func (s *Scanner) Start(ctx context.Context) {
 				// are left alone; no helper or competing build goroutine is needed.
 				optimizeCtx, cancelOptimize := s.stopAwareContext(util.NewTraceContext())
 				if err := s.db.compactColumns(optimizeCtx); err != nil {
-					util.GetLogger().Warn(optimizeCtx, "filesearch column compaction failed: "+err.Error())
+					util.GetLogger().Warn(optimizeCtx, "filesearch column compaction failed: "+diagnostic.ErrorKind(err))
 				}
 				cancelOptimize()
 				columnMaintenanceTimer.Reset(defaultColumnMaintenanceInterval)
+			case <-s.wakeCh:
+				wakeCtx, cancelWake := s.stopAwareContext(util.NewTraceContext())
+				s.refreshChangeFeed(wakeCtx)
+				cancelWake()
 			case request := <-s.requestCh:
 				rescanCtx, cancelRescan := s.stopAwareContext(contextWithTraceID(util.NewTraceContext(), request.TraceID))
 				util.GetLogger().Info(rescanCtx, fmt.Sprintf("filesearch full rescan triggered: reason=%s", request.Reason))
@@ -225,7 +232,7 @@ func (s *Scanner) Start(ctx context.Context) {
 					// scan and briefly repopulate rows that the user asked to drop.
 					if err := s.db.ResetIndex(rescanCtx); err != nil {
 						request.completeReset(err)
-						util.GetLogger().Warn(rescanCtx, "filesearch failed to reset index: "+err.Error())
+						util.GetLogger().Warn(rescanCtx, "filesearch failed to reset index: "+diagnostic.ErrorKind(err))
 						cancelRescan()
 						continue
 					}
@@ -241,7 +248,7 @@ func (s *Scanner) Start(ctx context.Context) {
 				err := s.processDirtyQueue(dirtyCtx, time.Now())
 				cancelDirty()
 				if err != nil {
-					util.GetLogger().Warn(ctx, "filesearch failed to process dirty queue: "+err.Error())
+					util.GetLogger().Warn(ctx, "filesearch failed to process dirty queue: "+diagnostic.ErrorKind(err))
 				}
 				if pendingRootCount, pendingPathCount := s.pendingDirtyCounts(); pendingRootCount > 0 || pendingPathCount > 0 || !s.nextHistoryRecoveryAt().IsZero() {
 					s.resetDirtyTimer(dirtyTimer)
@@ -377,7 +384,7 @@ func (s *Scanner) scanAllRootsWithReason(ctx context.Context, reason string) {
 
 	roots, err := s.listRoots(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to load roots: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to load roots: "+diagnostic.ErrorKind(err))
 		return
 	}
 	util.GetLogger().Info(ctx, fmt.Sprintf("filesearch scan cycle started: reason=%s roots=%d", reason, len(roots)))
@@ -388,7 +395,7 @@ func (s *Scanner) scanAllRootsWithReason(ctx context.Context, reason string) {
 	}
 
 	if err := s.executePlannedRun(ctx, RunKindFull, reason, roots, nil); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch full run failed: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch full run failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 
@@ -402,7 +409,7 @@ func (s *Scanner) scanAllRootsWithReason(ctx context.Context, reason string) {
 		util.Go(snapshotCtx, "filesearch full scan diagnostic snapshot", func() {
 			snapshot, err := s.db.SearchIndexSnapshot(snapshotCtx)
 			if err != nil {
-				util.GetLogger().Warn(snapshotCtx, "filesearch failed to capture sqlite snapshot after full scan: "+err.Error())
+				util.GetLogger().Warn(snapshotCtx, "filesearch failed to capture sqlite snapshot after full scan: "+diagnostic.ErrorKind(err))
 				return
 			}
 			logColumnIndexSnapshot(snapshotCtx, "full_scan_complete", snapshot, true)
@@ -530,7 +537,7 @@ func (s *Scanner) executePlannedRun(ctx context.Context, kind RunKind, reason st
 		}
 		bulkFinalizeStartedAt := util.GetSystemTimestamp()
 		if err := s.db.EndBulkSync(ctx); err != nil {
-			util.GetLogger().Warn(ctx, "filesearch failed to finalize column build lifecycle: "+err.Error())
+			util.GetLogger().Warn(ctx, "filesearch failed to finalize column build lifecycle: "+diagnostic.ErrorKind(err))
 			if runSucceeded {
 				// Bug fix: the saving-index snapshot is emitted before EndBulkSync
 				// starts. If SQLite finalization fails, clear that transient state so
@@ -646,7 +653,7 @@ func (s *Scanner) emitCompletedFullRunSummary(ctx context.Context, plan RunPlan,
 			fileCount = countedFiles
 			entryCount = countedEntries
 		} else {
-			util.GetLogger().Warn(ctx, "filesearch failed to count completed full index: "+err.Error())
+			util.GetLogger().Warn(ctx, "filesearch failed to count completed full index: "+diagnostic.ErrorKind(err))
 		}
 		if fileCount <= 0 && entryCount <= 0 {
 			if snapshot, err := s.db.SearchIndexSnapshot(ctx); err == nil && snapshot.EntryCount > 0 {
@@ -659,7 +666,7 @@ func (s *Scanner) emitCompletedFullRunSummary(ctx context.Context, plan RunPlan,
 				fileCount = snapshot.FileCount
 				entryCount = snapshot.EntryCount
 			} else if err != nil {
-				util.GetLogger().Warn(ctx, "filesearch failed to snapshot completed full index count: "+err.Error())
+				util.GetLogger().Warn(ctx, "filesearch failed to snapshot completed full index count: "+diagnostic.ErrorKind(err))
 			}
 		}
 	}
@@ -668,7 +675,7 @@ func (s *Scanner) emitCompletedFullRunSummary(ctx context.Context, plan RunPlan,
 		// Persist the completed duration before the transient run snapshot is
 		// cleared. Settings reads this after GetStatus goes idle.
 		if err := s.db.SetLastFullIndexElapsedMs(ctx, elapsedMs); err != nil {
-			util.GetLogger().Warn(ctx, "filesearch failed to persist last full index duration: "+err.Error())
+			util.GetLogger().Warn(ctx, "filesearch failed to persist last full index duration: "+diagnostic.ErrorKind(err))
 		}
 	}
 
@@ -910,7 +917,7 @@ func (s *Scanner) markRootPlanningError(ctx context.Context, root RootRecord, ca
 	}
 	root.UpdatedAt = util.GetSystemTimestamp()
 	if err := s.updateRootStateAndCache(ctx, root); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to persist root planning error: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to persist root planning error: "+diagnostic.ErrorKind(err))
 		return
 	}
 	s.emitStateChange(ctx)
@@ -977,7 +984,7 @@ func (s *Scanner) refreshChangeFeedWithRoots(ctx context.Context, roots []RootRe
 		var err error
 		roots, err = s.listRoots(ctx)
 		if err != nil {
-			util.GetLogger().Warn(ctx, "filesearch failed to refresh change feed roots: "+err.Error())
+			util.GetLogger().Warn(ctx, "filesearch failed to refresh change feed roots: "+diagnostic.ErrorKind(err))
 			return
 		}
 	}
@@ -991,7 +998,7 @@ func (s *Scanner) refreshChangeFeedWithRoots(ctx context.Context, roots []RootRe
 	}
 
 	if err := s.changeFeed.Refresh(ctx, roots); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to refresh change feed: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to refresh change feed: "+diagnostic.ErrorKind(err))
 		return
 	}
 
@@ -1028,7 +1035,7 @@ func (s *Scanner) closeChangeFeed() {
 		return
 	}
 	if err := s.changeFeed.Close(); err != nil {
-		util.GetLogger().Warn(context.Background(), "filesearch failed to close change feed: "+err.Error())
+		util.GetLogger().Warn(context.Background(), "filesearch failed to close change feed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -1176,7 +1183,7 @@ func (s *Scanner) processDirtyQueue(ctx context.Context, now time.Time) error {
 			// Bug fix: a deleted root's stale batch failed the whole flush with
 			// "root not found" and was requeued forever. Its indexed rows are gone,
 			// so the batch is obsolete and dropped.
-			util.GetLogger().Warn(ctx, "filesearch dropped dirty batch for unknown root: root="+batch.RootID)
+			util.GetLogger().Warn(ctx, "filesearch dropped dirty batch for unknown root")
 			continue
 		}
 		runRoots = append(runRoots, root)
@@ -1219,7 +1226,7 @@ func (s *Scanner) handleChangeSignal(ctx context.Context, signal ChangeSignal) {
 		// 	signal.Kind,
 		// 	signal.SemanticKind,
 		// 	signal.RootID,
-		// 	summarizeLogPath(signal.Path),
+		// 	diagnostic.PathKind(signal.Path),
 		// ))
 		return
 	}
@@ -1246,11 +1253,10 @@ func (s *Scanner) handleChangeSignal(ctx context.Context, signal ChangeSignal) {
 			return
 		}
 		util.GetLogger().Info(ctx, fmt.Sprintf(
-			"filesearch change feed lost history: root=%s path=%s feed_type=%s reason=%q",
+			"filesearch change feed lost history: root=%s path=%s feed_type=%s",
 			signal.RootID,
-			summarizeLogPath(signal.Path),
+			diagnostic.PathKind(signal.Path),
 			signal.FeedType,
-			strings.TrimSpace(signal.Reason),
 		))
 		if root.FeedState != RootFeedStateUnavailable {
 			s.updateRootFeedState(ctx, signal.RootID, RootFeedStateDegraded)
@@ -1261,11 +1267,10 @@ func (s *Scanner) handleChangeSignal(ctx context.Context, signal ChangeSignal) {
 			return
 		}
 		util.GetLogger().Info(ctx, fmt.Sprintf(
-			"filesearch change feed unavailable: root=%s path=%s feed_type=%s reason=%q",
+			"filesearch change feed unavailable: root=%s path=%s feed_type=%s",
 			signal.RootID,
-			summarizeLogPath(signal.Path),
+			diagnostic.PathKind(signal.Path),
 			signal.FeedType,
-			strings.TrimSpace(signal.Reason),
 		))
 		s.updateRootFeedState(ctx, signal.RootID, RootFeedStateUnavailable)
 		s.requestHistoryRecovery(ctx, signal.RootID, signal.Reason, signal.At)
@@ -1304,12 +1309,7 @@ func (s *Scanner) enqueueDirtyRetryForFailedBatch(ctx context.Context, root Root
 }
 
 func (s *Scanner) handleIncrementalRunFailure(ctx context.Context, roots []RootRecord, batches []ReconcileBatch, cause error) {
-	util.GetLogger().Warn(ctx, fmt.Sprintf(
-		"filesearch incremental run failed: roots=%d batches=%d err=%s",
-		len(roots),
-		len(batches),
-		cause.Error(),
-	))
+	util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch incremental run failed: roots=%d batches=%d err=%s", len(roots), len(batches), diagnostic.ErrorKind(cause)))
 
 	// Incremental job boundaries are preparation-owned execution metadata, not
 	// durable state. After a failure we retry the failed batch at its original
@@ -1368,21 +1368,11 @@ func (s *Scanner) handleIncrementalRunFailure(ctx context.Context, roots []RootR
 				}
 			}
 			if !requeued {
-				util.GetLogger().Warn(ctx, fmt.Sprintf(
-					"filesearch incremental run stopped retrying failed scope: root=%s path=%s err=%s",
-					root.ID,
-					root.Path,
-					cause.Error(),
-				))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch incremental run stopped retrying failed scope: root=%s pathKind=%s err=%s", root.ID, diagnostic.PathKind(root.Path), diagnostic.ErrorKind(cause)))
 			}
 			continue
 		}
-		util.GetLogger().Warn(ctx, fmt.Sprintf(
-			"filesearch incremental run stopped retrying failed root: root=%s path=%s err=%s",
-			root.ID,
-			root.Path,
-			cause.Error(),
-		))
+		util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch incremental run stopped retrying failed root: root=%s pathKind=%s err=%s", root.ID, diagnostic.PathKind(root.Path), diagnostic.ErrorKind(cause)))
 	}
 	remaining := make([]ReconcileBatch, 0, len(batches))
 	for _, batch := range batches {
@@ -1416,7 +1406,7 @@ func (s *Scanner) markRootIncrementalFailure(ctx context.Context, rootID string,
 	}
 	root.UpdatedAt = util.GetSystemTimestamp()
 	if err := s.updateRootStateAndCache(ctx, root); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to persist incremental root failure: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to persist incremental root failure: "+diagnostic.ErrorKind(err))
 		return
 	}
 }
@@ -1464,15 +1454,10 @@ func (s *Scanner) clearRootTransientIncrementalFailure(ctx context.Context, root
 	}
 	root.UpdatedAt = util.GetSystemTimestamp()
 	if err := s.updateRootStateAndCache(ctx, root); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to clear transient incremental failure: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to clear transient incremental failure: "+diagnostic.ErrorKind(err))
 		return
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf(
-		"filesearch ignored transient missing dirty scope: root=%s path=%s err=%s",
-		root.ID,
-		root.Path,
-		cause.Error(),
-	))
+	util.GetLogger().Info(ctx, fmt.Sprintf("filesearch ignored transient missing dirty scope: root=%s pathKind=%s err=%s", root.ID, diagnostic.PathKind(root.Path), diagnostic.ErrorKind(cause)))
 }
 
 func isIncrementalPermissionFailure(cause error) bool {
@@ -1507,7 +1492,7 @@ func (s *Scanner) updateRootFeedMetadata(ctx context.Context, root RootRecord, r
 	root.FeedType = feedType
 	root.UpdatedAt = util.GetSystemTimestamp()
 	if err := s.updateRootStateAndCache(ctx, root); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to update root feed metadata: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to update root feed metadata: "+diagnostic.ErrorKind(err))
 		return
 	}
 	// util.GetLogger().Debug(ctx, fmt.Sprintf(
@@ -1533,7 +1518,7 @@ func (s *Scanner) captureRootFeedSnapshot(ctx context.Context, root RootRecord) 
 
 	snapshot, err := snapshotter.SnapshotRootFeed(ctx, root)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to capture root feed snapshot: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to capture root feed snapshot: "+diagnostic.ErrorKind(err))
 		if root.FeedType == "" {
 			root.FeedType = RootFeedTypeFallback
 		}
@@ -1745,7 +1730,7 @@ func (s *Scanner) logRootReloadIndexSnapshot(ctx context.Context) {
 
 	snapshot, err := s.db.SearchIndexSnapshot(ctx)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to capture sqlite snapshot after root reload: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to capture sqlite snapshot after root reload: "+diagnostic.ErrorKind(err))
 		return
 	}
 	logColumnIndexSnapshot(ctx, "root_reload_complete", snapshot, false)
@@ -1770,7 +1755,7 @@ func (s *Scanner) findRootByID(ctx context.Context, rootID string) (RootRecord, 
 
 	root, err := s.db.FindRootByID(ctx, rootID)
 	if err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to resolve root by id: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to resolve root by id: "+diagnostic.ErrorKind(err))
 		return RootRecord{}, false
 	}
 	if root == nil {
@@ -1795,17 +1780,10 @@ func (s *Scanner) updateRootFeedState(ctx context.Context, rootID string, state 
 	root.FeedState = state
 	root.UpdatedAt = util.GetSystemTimestamp()
 	if err := s.updateRootStateAndCache(ctx, root); err != nil {
-		util.GetLogger().Warn(ctx, "filesearch failed to update root feed state: "+err.Error())
+		util.GetLogger().Warn(ctx, "filesearch failed to update root feed state: "+diagnostic.ErrorKind(err))
 		return
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf(
-		"filesearch root feed state updated: root=%s path=%s from=%s to=%s feed_type=%s",
-		root.ID,
-		root.Path,
-		previousState,
-		root.FeedState,
-		root.FeedType,
-	))
+	util.GetLogger().Info(ctx, fmt.Sprintf("filesearch root feed state updated: root=%s pathKind=%s from=%s to=%s feed_type=%s", root.ID, diagnostic.PathKind(root.Path), previousState, root.FeedState, root.FeedType))
 	s.emitStateChange(ctx)
 }
 
@@ -1893,10 +1871,10 @@ func (s *Scanner) requeueDirtyBatches(ctx context.Context, batches []ReconcileBa
 	for _, batch := range batches {
 		batchCtx := contextWithTraceID(ctx, batch.TraceID)
 		util.GetLogger().Debug(batchCtx, fmt.Sprintf(
-			"filesearch requeue dirty batch: root=%s mode=%s paths=%s direct_deltas=%d",
+			"filesearch requeue dirty batch: root=%s mode=%s paths=%d direct_deltas=%d",
 			batch.RootID,
 			batch.Mode,
-			summarizeLogPaths(batch.Paths),
+			len(batch.Paths),
 			len(batch.DirectDeltas),
 		))
 		for _, signal := range dirtySignalsForBatch(batch, requeuedAt) {

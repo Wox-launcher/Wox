@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"maps"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type previewListData struct {
@@ -24,7 +27,16 @@ type previewListItem struct {
 	Tails    []resultTail `json:"tails"`
 }
 
-// resolvePreview returns the cached remote preview while preserving unresolved remote state for blank rendering.
+// equalContent compares immutable payloads, ignoring the parsed tree derived from PreviewData.
+func (p queryPreview) equalContent(other queryPreview) bool {
+	return p.PreviewType == other.PreviewType && p.PreviewData == other.PreviewData &&
+		p.PreviewOverlayData == other.PreviewOverlayData && p.WoxViewID == other.WoxViewID &&
+		p.DefaultHidden == other.DefaultHidden && p.FallbackText == other.FallbackText &&
+		p.ScrollPosition == other.ScrollPosition && slices.Equal(p.PreviewTags, other.PreviewTags) &&
+		maps.Equal(p.PreviewProperties, other.PreviewProperties)
+}
+
+// resolvePreview keeps the local fallback visible until the selected remote preview is ready.
 func (a *remotePreviewController) resolvePreview(preview queryPreview) queryPreview {
 	if preview.PreviewType != "remote" {
 		return normalizePreviewMetadata(preview)
@@ -36,7 +48,10 @@ func (a *remotePreviewController) resolvePreview(preview queryPreview) queryPrev
 	if resolved, ok := a.remotePreviews[key]; ok {
 		return normalizePreviewMetadata(resolved)
 	}
-	return preview
+	if preview.FallbackText != "" {
+		preview.PreviewType, preview.PreviewData = "text", preview.FallbackText
+	}
+	return normalizePreviewMetadata(preview)
 }
 
 // prepareRemotePreview starts one deferred preview request before the next render.
@@ -62,27 +77,26 @@ func (a *remotePreviewController) loadRemotePreview(path string, fallback queryP
 	if a.isDestroyed() {
 		return
 	}
-	resolved := queryPreview{PreviewType: "text", PreviewData: "Unable to load remote preview", PreviewTags: fallback.PreviewTags}
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		resolved.PreviewData = "Core returned an invalid remote preview path"
+	var resolved queryPreview
+	parsed, err := url.Parse(path)
+	if err != nil || parsed.Path != "/preview" || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		err = fmt.Errorf("invalid remote preview path")
 	} else {
 		ctx, cancel := context.WithTimeout(a.lifecycleCtx, 10*time.Second)
-		parsed, parseErr := url.Parse(path)
-		var err error
-		if parseErr != nil || parsed.Path != "/preview" {
-			err = fmt.Errorf("invalid remote preview path")
-		} else {
-			query := parsed.Query()
-			loaded, loadErr := a.services.ResultPreview(ctx, a.sessionID, query.Get("sessionId"), query.Get("queryId"), query.Get("id"))
-			err = loadErr
-			if err == nil {
-				resolved = fromCorePreview(loaded)
-			}
-		}
+		query := parsed.Query()
+		var loaded plugin.WoxPreview
+		loaded, err = a.services.ResultPreview(ctx, a.sessionID, query.Get("sessionId"), query.Get("queryId"), query.Get("id"))
 		cancel()
-		if err != nil {
-			resolved = queryPreview{PreviewType: "text", PreviewData: fmt.Sprintf("Unable to load preview: %v", err), PreviewTags: fallback.PreviewTags}
+		if err == nil {
+			resolved = fromCorePreview(loaded)
 		}
+	}
+	if err != nil {
+		message := fallback.FallbackText
+		if message == "" {
+			message = fmt.Sprintf("Unable to load preview: %v", err)
+		}
+		resolved = queryPreview{PreviewType: "text", PreviewData: message, PreviewTags: fallback.PreviewTags}
 	}
 	if err := a.runOnUI("apply remote preview", func() {
 		if a.isDestroyed() {
@@ -96,7 +110,7 @@ func (a *remotePreviewController) loadRemotePreview(path string, fallback queryP
 		a.remotePreviews[path] = resolved
 		a.onReady()
 	}); err != nil {
-		log.Printf("dispatch remote preview result: %v", err)
+		util.GetLogger().Warn(context.Background(), "dispatch remote preview result failed: "+diagnostic.ErrorKind(err))
 	}
 }
 

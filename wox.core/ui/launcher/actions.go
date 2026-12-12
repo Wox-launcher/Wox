@@ -3,7 +3,6 @@ package launcher
 import (
 	"context"
 	"fmt"
-	"log"
 	"runtime"
 	"slices"
 	"sort"
@@ -12,6 +11,7 @@ import (
 
 	"wox/common"
 	"wox/common/icons"
+	"wox/i18n"
 	"wox/plugin"
 	"wox/plugin/system/shell/interactive"
 	"wox/plugin/system/shell/terminal"
@@ -19,6 +19,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -31,6 +32,7 @@ const (
 	actionPanelSourceResult actionPanelSource = iota
 	actionPanelSourceToolbar
 	actionPanelSourceLocal
+	actionPanelSourceWidget
 )
 
 // actionPanelPurpose is which list the shared panel is showing. It is not the
@@ -41,6 +43,7 @@ const (
 	actionPanelPurposeResult actionPanelPurpose = iota
 	actionPanelPurposeAbout
 	actionPanelPurposeToolbar
+	actionPanelPurposeWidget
 )
 
 const (
@@ -58,9 +61,11 @@ type actionPanelEntry struct {
 	Key                  string
 	ID                   string
 	Name                 string
+	ToolbarTitle         string
 	SearchAliases        []string
 	Icon                 woxImage
 	Hotkey               string
+	PanelHotkeys         []string
 	Tail                 string
 	TailIcon             woxImage
 	IsDefault            bool
@@ -68,10 +73,22 @@ type actionPanelEntry struct {
 	Source               actionPanelSource
 	ResultIndex          int
 	ActionIndex          int
+	WidgetInstanceID     string
+	WidgetActionID       string
+	WidgetCommand        widgetCommand
 	ToolbarMessageID     string
 	ToolbarMessageAction toolbarMessageAction
+	IsInjectedAction     bool
 	IsSystemAction       bool
 	IsGroupHeader        bool
+}
+
+// A panel row can represent several item shortcuts. Keep the footer and closed-panel routing on Hotkey.
+func (entry actionPanelEntry) panelHotkey() string {
+	if len(entry.PanelHotkeys) > 0 {
+		return entry.PanelHotkeys[0]
+	}
+	return entry.Hotkey
 }
 
 func actionPanelBaseHeightForPalette(palette uiPalette) float32 {
@@ -121,9 +138,9 @@ func webViewLocalActionPanelEntries(results []queryResult, selected int, goos st
 
 // toolbarActionEntries selects the shortcut chips shown on the launcher footer.
 func toolbarActionEntries(entries []actionPanelEntry, toolbarMessageVisible bool) []actionPanelEntry {
-	sources := []actionPanelSource{actionPanelSourceLocal, actionPanelSourceResult}
+	sources := []actionPanelSource{actionPanelSourceLocal, actionPanelSourceResult, actionPanelSourceWidget}
 	if toolbarMessageVisible {
-		sources = []actionPanelSource{actionPanelSourceResult, actionPanelSourceLocal, actionPanelSourceToolbar}
+		sources = []actionPanelSource{actionPanelSourceResult, actionPanelSourceWidget, actionPanelSourceLocal, actionPanelSourceToolbar}
 	}
 	return toolbarActionEntriesBySources(entries, sources)
 }
@@ -134,6 +151,9 @@ func toolbarActionEntriesBySources(entries []actionPanelEntry, sources []actionP
 	for _, source := range sources {
 		for _, entry := range entries {
 			if entry.Source == source && (entry.ShowInToolbar || toolbarPinnedAction(entry)) {
+				if title := strings.TrimSpace(entry.ToolbarTitle); title != "" {
+					entry.Name = title
+				}
 				ordered = append(ordered, entry)
 			}
 		}
@@ -151,7 +171,7 @@ func isBareEnterHotkey(hotkey string) bool {
 	return key == "enter" || key == "return"
 }
 
-// currentActionPanelEntries includes Hide Webpage only for cacheable full-preview windows.
+// The footer shortcut and the panel both resolve actions against the current selection.
 func (a *actionPanelController) currentActionPanelEntries() []actionPanelEntry {
 	if a.actionPanelPurpose == actionPanelPurposeAbout {
 		return aboutMenuEntries(a.runningVersion())
@@ -159,7 +179,8 @@ func (a *actionPanelController) currentActionPanelEntries() []actionPanelEntry {
 	if a.actionPanelPurpose == actionPanelPurposeToolbar {
 		return a.toolbarActionPanelEntries()
 	}
-	return a.resultActionPanelEntries()
+	_, entries := a.selectionActionPanelEntries()
+	return entries
 }
 
 // resultActionPanelEntries is the right-hand Action Panel list, independent of About Menu.
@@ -249,7 +270,7 @@ func unifiedActionPanelEntriesWithHide(results []queryResult, selected int, mess
 				Key: fmt.Sprintf("toolbar:%s:%s:%d", message.ID, action.ID, index), ID: fmt.Sprintf("toolbar-%s-%d", action.ID, index),
 				Name: action.Name, Icon: action.Icon, Hotkey: hotkey, IsDefault: action.IsDefault, Source: actionPanelSourceToolbar,
 				// Keep system recovery actions with their status message.
-				ShowInToolbar: !message.System, ToolbarMessageID: message.ID, ToolbarMessageAction: action,
+				ShowInToolbar: !message.System || action.ShowInToolbar, ToolbarMessageID: message.ID, ToolbarMessageAction: action,
 			})
 			if hotkey := normalizeToolbarHotkey(action.Hotkey); hotkey != "" {
 				reservedHotkeys[hotkey] = struct{}{}
@@ -260,10 +281,12 @@ func unifiedActionPanelEntriesWithHide(results []queryResult, selected int, mess
 		return entries
 	}
 	result := results[selected]
-	var pluginActions, systemActions []int
+	var pluginActions, injectedActions, systemActions []int
 	for index, action := range result.Actions {
 		if action.IsSystemAction {
 			systemActions = append(systemActions, index)
+		} else if action.IsInjectedAction {
+			injectedActions = append(injectedActions, index)
 		} else {
 			pluginActions = append(pluginActions, index)
 		}
@@ -277,10 +300,13 @@ func unifiedActionPanelEntriesWithHide(results []queryResult, selected int, mess
 		entries = append(entries, actionPanelEntry{
 			Key: fmt.Sprintf("result:%s:%s:%d", result.ID, action.ID, index), ID: fmt.Sprintf("result-%s-%d", action.ID, index),
 			Name: action.Name, SearchAliases: action.SearchAliases, Icon: action.Icon, Tail: action.Tail, TailIcon: action.TailIcon, Hotkey: hotkey, IsDefault: action.IsDefault, Source: actionPanelSourceResult,
-			ResultIndex: selected, ActionIndex: index, IsSystemAction: action.IsSystemAction, ShowInToolbar: action.ShowInToolbar,
+			ResultIndex: selected, ActionIndex: index, IsInjectedAction: action.IsInjectedAction, IsSystemAction: action.IsSystemAction, ShowInToolbar: action.ShowInToolbar,
 		})
 	}
 	for _, index := range pluginActions {
+		appendResultAction(index)
+	}
+	for _, index := range injectedActions {
 		appendResultAction(index)
 	}
 	for _, index := range systemActions {
@@ -292,7 +318,7 @@ func unifiedActionPanelEntriesWithHide(results []queryResult, selected int, mess
 // actionPanelDisplayItems keeps plugin and local/toolbar actions above system actions
 // and separates their sources only when browsing without a search filter.
 func actionPanelDisplayItems(entries []actionPanelEntry, indices []int, searching bool, makeItem func(int, actionPanelEntry) launcherview.ActionItem) []launcherview.ActionItem {
-	hasPrimary, hasSystem := false, false
+	hasNative, hasPrimary, hasSystem := false, false, false
 	groups := actionPanelGroupIndices(entries)
 	for _, index := range indices {
 		if index < 0 || index >= len(entries) {
@@ -305,9 +331,13 @@ func actionPanelDisplayItems(entries []actionPanelEntry, indices []int, searchin
 			hasSystem = true
 		} else {
 			hasPrimary = true
+			if !entries[index].IsInjectedAction {
+				hasNative = true
+			}
 		}
 	}
 	items := make([]launcherview.ActionItem, 0, len(indices)+2)
+	insertedPluginDivider := false
 	insertedDivider := false
 	lastHeader := -1
 	for _, index := range indices {
@@ -321,6 +351,10 @@ func actionPanelDisplayItems(entries []actionPanelEntry, indices []int, searchin
 		if headerIndex := groups[index]; headerIndex >= 0 && headerIndex != lastHeader {
 			items = append(items, actionPanelGroupHeaderItem(entries[headerIndex], headerIndex, makeItem))
 			lastHeader = headerIndex
+		}
+		if !searching && hasNative && entry.IsInjectedAction && !insertedPluginDivider {
+			items = append(items, launcherview.ActionItem{Kind: launcherview.ActionItemKindSeparator})
+			insertedPluginDivider = true
 		}
 		if !searching && hasPrimary && hasSystem && entry.IsSystemAction && !insertedDivider {
 			items = append(items, launcherview.ActionItem{Kind: launcherview.ActionItemKindSeparator})
@@ -401,11 +435,11 @@ func actionPanelUnfilteredIndices(entries []actionPanelEntry) []int {
 // filtered list, or a group divider appearing, cannot move the filter field.
 func actionPanelFloatingPlacement(left, windowHeight, queryHeight, toolbarHeight, panelWidth, panelHeight, bottomOffset float32) (launcherview.LauncherFloatingView, woxui.Rect) {
 	return launcherview.LauncherFloatingView{
-		Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
-	}, woxui.Rect{
-		X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
-		Width: panelWidth, Height: panelHeight,
-	}
+			Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
+		}, woxui.Rect{
+			X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
+			Width: panelWidth, Height: panelHeight,
+		}
 }
 
 // buildActionPanel resolves action labels and icons before delegating to the pure panel view.
@@ -424,7 +458,7 @@ func (a *App) buildActionPanel(snapshot viewSnapshot, windowWidth, windowHeight,
 		item := launcherview.ActionItem{
 			Kind: launcherview.ActionItemKindAction, Index: index, ID: action.ID, Label: a.language.translate(action.Name), Icon: icon, SelectedIcon: selectedIcon, IconSize: paintedIconSize,
 			Tail: aboutMenuItemTail(action, a.language.translate), TailIcon: a.imageForSize(action.TailIcon, physicalImageSize(int(snapshot.densityMetrics.scaled(launcherview.ActionTailIconSize)), imageScale)),
-			HotkeyLabels: formatHotkeyLabels(action.Hotkey),
+			HotkeyLabels: formatHotkeyLabels(action.panelHotkey()),
 		}
 		return item
 	})
@@ -538,8 +572,9 @@ func (a *actionPanelController) onActionKey(event woxui.KeyEvent) bool {
 	}
 	entries := a.currentActionPanelEntries()
 	indices := filteredActionIndices(entries, a.actionFilter.State().Text, a.language.translationSnapshot(), a.usePinYin())
+	matches := func(hotkey string) bool { return hotkeyMatches(hotkey, event) }
 	for _, index := range indices {
-		if hotkeyMatches(entries[index].Hotkey, event) {
+		if matches(entries[index].Hotkey) || slices.ContainsFunc(entries[index].PanelHotkeys, matches) {
 			a.actionSelected = index
 			a.actionSelectionKey = entries[index].Key
 			a.activateSelectedAction()
@@ -579,26 +614,22 @@ func actionPanelEntryForHotkey(entries []actionPanelEntry, event woxui.KeyEvent)
 }
 
 func (a *actionPanelController) toggleActionPanel() {
-	if a.actionPanel && a.actionPanelPurpose != actionPanelPurposeResult {
-		if len(a.resultActionPanelEntries()) == 0 {
-			return
-		}
-		a.openActionPanel(actionPanelPurposeResult)
-		return
-	}
-	if a.actionPanel {
+	purpose, entries := a.selectionActionPanelEntries()
+	if a.actionPanel && a.actionPanelPurpose == purpose {
 		a.hideActionPanel()
 		return
 	}
-	if len(a.resultActionPanelEntries()) == 0 {
-		return
+	if len(entries) > 0 {
+		a.openActionPanel(purpose)
 	}
-	a.openActionPanel(actionPanelPurposeResult)
 }
 
 // openActionPanel switches the shared panel to one purpose and clears retained filter state.
 func (a *actionPanelController) openActionPanel(purpose actionPanelPurpose) {
 	a.beforeOpen()
+	if purpose == actionPanelPurposeResult && a.restoreSelectedDeferredResult != nil {
+		a.restoreSelectedDeferredResult()
+	}
 	a.actionPanel = true
 	a.actionPanelPurpose = purpose
 	if purpose != actionPanelPurposeToolbar {
@@ -609,6 +640,9 @@ func (a *actionPanelController) openActionPanel(purpose actionPanelPurpose) {
 	a.actionSelectionKey = ""
 	a.actionFilter = woxui.NewTextEditor("")
 	a.normalizeActionSelectionLocked()
+	if a.onPanelVisibilityChanged != nil {
+		a.onPanelVisibilityChanged(true)
+	}
 	if a.window() != nil {
 		_ = a.applyWindowBounds()
 		_ = a.window().Invalidate()
@@ -648,6 +682,7 @@ func (a *actionPanelController) resetActionPanelLocked() bool {
 
 // clearActionPanelStateLocked drops both the open flag and the panel purpose.
 func (a *actionPanelController) clearActionPanelStateLocked() {
+	wasOpen := a.actionPanel
 	a.actionPanel = false
 	a.actionPanelPurpose = actionPanelPurposeResult
 	a.toolbarPanelHasFullMessage = false
@@ -655,6 +690,9 @@ func (a *actionPanelController) clearActionPanelStateLocked() {
 	a.actionSelected = 0
 	a.actionSelectionKey = ""
 	a.actionFilter = nil
+	if wasOpen && a.onPanelVisibilityChanged != nil {
+		a.onPanelVisibilityChanged(false)
+	}
 }
 
 // shouldSyncActionPanelWithResults limits result reconciliation to the result panel.
@@ -798,7 +836,7 @@ func filteredActionIndices(actions []actionPanelEntry, query string, translation
 	return indices
 }
 
-// actionFilterMatchScore returns the best fuzzy score across the localized label and search aliases.
+// Plugin results can supply English aliases; built-in panel entries still carry their translation keys.
 func actionFilterMatchScore(action actionPanelEntry, query string, translations map[string]string, usePinYin bool) (int64, bool) {
 	best := int64(0)
 	matched := false
@@ -812,22 +850,18 @@ func actionFilterMatchScore(action actionPanelEntry, query string, translations 
 			best = score
 		}
 	}
-	consider(translatedActionLabel(action.Name, translations))
+	label := translateFrom(translations, action.Name)
+	consider(label)
+	if strings.HasPrefix(action.Name, "i18n:") {
+		english := i18n.GetI18nManager().TranslateWoxEnUs(context.Background(), action.Name)
+		if english != label && english != action.Name {
+			consider(english)
+		}
+	}
 	for _, alias := range action.SearchAliases {
 		consider(alias)
 	}
 	return best, matched
-}
-
-func translatedActionLabel(value string, translations map[string]string) string {
-	if !strings.HasPrefix(value, "i18n:") {
-		return value
-	}
-	key := strings.TrimPrefix(value, "i18n:")
-	if translated := translations[key]; translated != "" {
-		return translated
-	}
-	return strings.ReplaceAll(key, "_", " ")
 }
 
 func (a *actionPanelController) selectAction(index int) {
@@ -850,23 +884,16 @@ func (a *actionPanelController) activateSelectedAction() {
 }
 
 func (a *App) activateActionPanelEntry(entry actionPanelEntry) {
+	if entry.Source == actionPanelSourceWidget {
+		a.activateWidgetCardAction(entry)
+		return
+	}
 	if entry.Source == actionPanelSourceLocal {
 		a.activateLocalActionPanelEntry(entry)
 		return
 	}
 	if entry.Source == actionPanelSourceToolbar {
-		message := a.toolbar.effectiveToolbarMessage()
-		if message != nil && message.System && message.ID == entry.ToolbarMessageID && entry.ToolbarMessageAction.SettingsPath != "" {
-			a.actions.hideActionPanel()
-			action := entry.ToolbarMessageAction
-			util.Go(a.lifecycleCtx, "open toolbar settings", func() {
-				if err := a.toolbar.openSettings(a.lifecycleCtx, common.SettingWindowContext{Path: action.SettingsPath, Param: action.SettingsParam}); err != nil {
-					util.GetLogger().Error(a.lifecycleCtx, fmt.Sprintf("open toolbar settings: %v", err))
-				}
-			})
-			return
-		}
-		a.toolbar.activateToolbarActionForMessage(entry.ToolbarMessageID, entry.ToolbarMessageAction)
+		a.toolbar.activateToolbarActionForMessage(entry.ToolbarMessageID, entry.ToolbarMessageAction.ID)
 		return
 	}
 	a.activateAction(entry.ResultIndex, entry.ActionIndex)
@@ -989,12 +1016,90 @@ func (a *App) activateAction(resultIndex, actionIndex int) {
 		a.webView.enterWebViewPreviewMode(resultIndex, action.ContextData)
 		return
 	}
+	if action.RestoreDefault {
+		util.Go(a.lifecycleCtx, "restore selected result action", func() {
+			restored, id, err := a.services.ResolveDefaultAction(a.lifecycleCtx, a.sessionID, result.QueryID, result.ID)
+			if err != nil {
+				util.GetLogger().Warn(a.lifecycleCtx, err.Error())
+				return
+			}
+			_ = a.runOnUI("dispatch restored result", func() {
+				if resultIndex >= len(a.resultList.results) || a.resultList.results[resultIndex].ID != result.ID || a.resultList.results[resultIndex].QueryID != result.QueryID {
+					return
+				}
+				row := fromCoreQueryResult(restored)
+				row.QueryID = result.QueryID
+				for _, candidate := range row.Actions {
+					if candidate.ID == id {
+						a.dispatchResultAction(row, candidate)
+						return
+					}
+				}
+			})
+		})
+		return
+	}
+	a.dispatchResultAction(result, action)
+}
+
+// restoreSelectedDeferredResult wakes a sleeping MRU plugin when the user opens its Action Panel,
+// replacing the static placeholder row with live actions and preview.
+func (a *App) restoreSelectedDeferredResult() {
+	if a.services == nil || a.resultList.selected < 0 || a.resultList.selected >= len(a.resultList.results) {
+		return
+	}
+	result := a.resultList.results[a.resultList.selected]
+	if result.IsGroup || !slices.ContainsFunc(result.Actions, func(action resultAction) bool { return action.RestoreDefault }) {
+		return
+	}
+	ctx := a.lifecycleCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	util.Go(ctx, "restore action panel result", func() {
+		restored, _, err := a.services.ResolveDefaultAction(ctx, a.sessionID, result.QueryID, result.ID)
+		if err != nil {
+			util.GetLogger().Warn(ctx, err.Error())
+			return
+		}
+		_ = a.runOnUI("apply restored action panel result", func() {
+			targetIndex := -1
+			for index := range a.resultList.results {
+				candidate := a.resultList.results[index]
+				if candidate.ID == result.ID && candidate.QueryID == result.QueryID && slices.ContainsFunc(candidate.Actions, func(action resultAction) bool { return action.RestoreDefault }) {
+					targetIndex = index
+					break
+				}
+			}
+			if targetIndex < 0 {
+				return
+			}
+			row := fromCoreQueryResult(restored)
+			row.QueryID = result.QueryID
+			a.resultList.resultRevision++
+			row.Revision = a.resultList.resultRevision
+			a.resultList.results[targetIndex] = row
+			a.resultList.resultsSectionRevision++
+			a.previews.reconcileSelectedPreview()
+			if a.actions.shouldSyncActionPanelWithResults() {
+				a.actions.normalizeActionSelectionLocked()
+			}
+			_ = a.applyWindowBounds()
+			if a.window != nil {
+				_ = a.window.Invalidate()
+			}
+		})
+	})
+}
+
+// dispatchResultAction honors the resolved action's form and window visibility policy.
+func (a *App) dispatchResultAction(result queryResult, action resultAction) {
 	if action.Type == "form" {
 		a.forms.openFormAction(result, action)
 		return
 	}
 	if action.Type == "local" {
-		log.Printf("Go UI local action %q is not implemented yet", action.ID)
+		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("Go UI local action %q is not implemented yet", action.ID))
 		return
 	}
 	if action.ID == "execute" || action.ID == "reexecute" {
@@ -1005,18 +1110,18 @@ func (a *App) activateAction(resultIndex, actionIndex int) {
 	}
 	util.Go(a.lifecycleCtx, "execute result action", func() {
 		if err := a.services.ExecuteAction(context.Background(), a.sessionID, result.QueryID, result.ID, action.ID); err != nil {
-			log.Printf("execute result action: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "execute result action failed: "+diagnostic.ErrorKind(err))
 			return
 		}
 		if err := a.runOnUI("finish result action", func() {
 			a.actions.hideActionPanel()
 			if !action.PreventHideAfterAction {
 				if err := a.hideWindow(true); err != nil {
-					log.Printf("hide launcher after action: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "hide launcher after action failed: "+diagnostic.ErrorKind(err))
 				}
 			}
 		}); err != nil {
-			log.Printf("dispatch result action completion: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "dispatch result action completion failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -1044,6 +1149,11 @@ func (a *App) notifyQueryBoxFocusOnWindowActivation() {
 		return
 	}
 	a.querySession.queryFocusNotifiedInActiveWindow = true
+	switchedBeforeFocusAt := a.querySession.switchedInputMethodBeforeFocusAt
+	a.querySession.switchedInputMethodBeforeFocusAt = time.Time{}
+	if !switchedBeforeFocusAt.IsZero() && time.Since(switchedBeforeFocusAt) < 2*time.Second {
+		return
+	}
 	a.notifyQueryBoxFocus()
 }
 
@@ -1053,7 +1163,7 @@ func (a *App) notifyQueryBoxFocus() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := a.services.QueryBoxFocused(ctx, a.sessionID); err != nil {
-			log.Printf("notify query box focus: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "notify query box focus failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }

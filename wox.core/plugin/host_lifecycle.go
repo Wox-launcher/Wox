@@ -2,13 +2,17 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
+	"wox/network"
 
 	"wox/i18n"
 	"wox/util"
+	"wox/util/diagnostic"
 
 	"github.com/samber/lo"
 )
@@ -26,7 +30,11 @@ func (l *pluginLifecycle) RestartHostForRuntime(ctx context.Context, runtime Run
 		return fmt.Errorf("unsupported runtime: %s", runtime)
 	}
 
-	return l.restartHostInternal(ctx, pluginHost, skipPluginIDs, progressCallback)
+	err := l.restartHostInternal(ctx, pluginHost, skipPluginIDs, progressCallback)
+	if err == nil {
+		delete(l.hostWatchdogStates, string(pluginHost.GetRuntime(ctx)))
+	}
+	return err
 }
 
 // RefreshHostForRuntime re-detects a Node.js or Python interpreter after the
@@ -91,7 +99,7 @@ func (l *pluginLifecycle) loadUnloadedUserPluginsForRuntime(ctx context.Context,
 			continue
 		}
 		if err := l.loadHostPlugin(ctx, pluginHost, metadata); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to load %s plugin %s(%s) after runtime refresh: %s", runtime, metadata.GetName(ctx), metadata.Version, err.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to load %s plugin after runtime refresh: %s", runtime, diagnostic.ErrorKind(err)))
 			loadErrors = append(loadErrors, fmt.Sprintf("%s: %s", metadata.GetName(ctx), err.Error()))
 		}
 	}
@@ -107,7 +115,7 @@ func (l *pluginLifecycle) loadUnloadedUserPluginsForRuntime(ctx context.Context,
 			continue
 		}
 		if err := l.loadHostPlugin(ctx, pluginHost, metadata); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to load %s plugin %s(%s) after runtime refresh: %s", runtime, metadata.GetName(ctx), metadata.Version, err.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to load %s plugin after runtime refresh: %s", runtime, diagnostic.ErrorKind(err)))
 			loadErrors = append(loadErrors, fmt.Sprintf("%s: %s", metadata.GetName(ctx), err.Error()))
 		}
 	}
@@ -124,6 +132,41 @@ func (l *pluginLifecycle) loadUnloadedUserPluginsForRuntime(ctx context.Context,
 func (l *pluginLifecycle) restartHostInternal(ctx context.Context, pluginHost Host, skipPluginIDs []string, progressCallback UninstallProgressCallback) error {
 	runtime := pluginHost.GetRuntime(ctx)
 
+	if pool, ok := pluginHost.(*ProcessPool); ok {
+		l.offlineLifecycle.RLock()
+		defer l.offlineLifecycle.RUnlock()
+		if len(skipPluginIDs) == 0 {
+			pluginHost.Stop(ctx)
+		}
+		var errs []error
+		var hasEnabled bool
+		for _, i := range l.pluginInstancesSnapshot() {
+			host, managed := i.Host.(*dedicatedHost)
+			if !managed || host.ProcessPool != pool || slices.Contains(skipPluginIDs, i.Metadata.Id) {
+				continue
+			}
+			hasEnabled = hasEnabled || !pluginInstanceDisabled(i)
+			i.process.transition.Lock()
+			if !i.RuntimeLoaded || l.GetPluginInstanceById(i.Metadata.Id) != i {
+				i.process.transition.Unlock()
+				continue
+			}
+			l.deactivatePluginLocked(ctx, i)
+			if !pluginInstanceDisabled(i) {
+				if err := l.activatePluginOnline(ctx, i); err != nil {
+					errs = append(errs, err)
+					if !i.backgroundAllowed() && !network.IsOffline() {
+						i.armProcessHotkeys(ctx)
+					}
+				}
+			}
+			i.process.transition.Unlock()
+		}
+		if len(skipPluginIDs) == 0 && hasEnabled && !network.IsOffline() && !l.stopping.Load() {
+			errs = append(errs, pluginHost.Start(ctx))
+		}
+		return errors.Join(errs...)
+	}
 	skipPluginIDSet := make(map[string]struct{}, len(skipPluginIDs))
 	for _, pluginID := range skipPluginIDs {
 		skipPluginIDSet[pluginID] = struct{}{}
@@ -176,7 +219,7 @@ func (l *pluginLifecycle) restartHostInternal(ctx context.Context, pluginHost Ho
 			progressCallback(fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_uninstall_progress_restoring_runtime_plugin"), metadata.GetName(ctx)))
 		}
 		if err := l.loadHostPlugin(ctx, pluginHost, metadata); err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to reload %s plugin %s(%s) after host restart: %s", runtime, metadata.GetName(ctx), metadata.Version, err.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to reload %s plugin after host restart: %s", runtime, diagnostic.ErrorKind(err)))
 			reloadErrors = append(reloadErrors, fmt.Sprintf("%s(%s)", metadata.GetName(ctx), metadata.Version))
 		}
 	}
@@ -205,7 +248,8 @@ func (l *pluginLifecycle) IsHostStarted(ctx context.Context, runtime Runtime) bo
 // EnsureHostStarted makes runtime startup an explicit, reusable preflight for
 // install and load paths that need a live plugin host before mutating plugin files.
 func (l *pluginLifecycle) EnsureHostStarted(ctx context.Context, runtime Runtime) error {
-	if runtime == PLUGIN_RUNTIME_GO || runtime == PLUGIN_RUNTIME_SCRIPT {
+	// The WASM runtime is embedded in Core, so there is no interpreter to prepare.
+	if runtime == PLUGIN_RUNTIME_GO || runtime == PLUGIN_RUNTIME_SCRIPT || runtime == PLUGIN_RUNTIME_WASM {
 		return nil
 	}
 
@@ -223,7 +267,7 @@ func (l *pluginLifecycle) EnsureHostStarted(ctx context.Context, runtime Runtime
 	// Bug fix: install flows previously stopped at a generic "runtime is not started"
 	// check, which blocked recovery after users corrected a Node.js/Python path.
 	// Starting the host here preserves the explicit preflight while returning the
-	// concrete startup or websocket connection error from the host layer.
+	// concrete startup or IPC connection error from the host layer.
 	if err := pluginHost.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start host for runtime %s: %w", runtime, err)
 	}

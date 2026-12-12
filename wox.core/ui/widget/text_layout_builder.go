@@ -23,3 +23,13 @@ func (w TextLayoutBuilder) layout(ctx context, available constraints) *node {
 	}
 	return child.layout(ctx, available)
 }
+
+// TruncatedText lets custom text layouts report omitted content to enclosing
+// hover gestures using the same signal as TextBlock.
+type TruncatedText struct{ Child Widget }
+
+func (w TruncatedText) layout(ctx context, available constraints) *node {
+	child := layoutBehaviorChild(ctx, available, w.Child)
+	child.textTruncated = true
+	return child
+}

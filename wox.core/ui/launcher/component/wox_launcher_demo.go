@@ -72,6 +72,8 @@ type LauncherDemoProps struct {
 	Query                  string
 	QueryParts             []LauncherDemoQueryPart
 	Results                []LauncherDemoResult
+	HomepageRow            func(width float32) woxwidget.Widget
+	HomepageRowHeight      float32
 	Accent                 woxui.Color
 	Theme                  Theme
 	Opacity                float32
@@ -143,6 +145,10 @@ func WoxLauncherDemo(props LauncherDemoProps) woxwidget.Widget {
 	if props.ShowQuery {
 		resultTop += appInsets.Top + queryHeight
 	}
+	homepageTop := resultTop
+	if props.HomepageRow != nil {
+		resultTop += props.HomepageRowHeight + resultInsets.Top
+	}
 	footerHeight := float32(0)
 	if props.ShowToolbar {
 		footerHeight = toolbarHeight
@@ -197,6 +203,10 @@ func WoxLauncherDemo(props LauncherDemoProps) woxwidget.Widget {
 			lineWidth := max(float32(0), props.Width-padLeft-padRight)
 			children = append(children, woxwidget.StackChild{Left: padLeft, Top: appInsets.Top + queryHeight - thickness, Child: woxwidget.Container{Width: lineWidth, Height: thickness, Color: demoColorOpacity(color, props.Opacity)}})
 		}
+	}
+	if props.HomepageRow != nil {
+		width := max(float32(0), props.Width-appInsets.Left-appInsets.Right)
+		children = append(children, woxwidget.StackChild{Left: appInsets.Left, Top: homepageTop, Child: props.HomepageRow(width)})
 	}
 	for index, result := range props.Results {
 		resultAlpha := alpha

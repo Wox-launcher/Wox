@@ -1,9 +1,12 @@
 package launcher
 
 import (
-	"log"
+	"fmt"
 	"runtime"
+	"slices"
 	"strings"
+	"time"
+	"wox/util/diagnostic"
 
 	"wox/common/icons"
 	"wox/network"
@@ -19,6 +22,7 @@ const settingsTitleBarHeight = launcherview.SettingsTitleBarHeight
 
 func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 	snapshot := a.settingsSnapshot()
+	a.syncWidgetPreview(a.settingsWindow.open && a.widgets.managerVisible(snapshot.tab))
 	snapshot.general.Data.EnableOfflineMode = network.IsOffline()
 	snapshot.palette.DensityScale = a.appearance.densityMetrics.normalized().scale
 	items := settingItemsForSnapshot(snapshot)
@@ -45,6 +49,8 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		page = a.cloudSettings.buildCloudSettingsPage(snapshot, width-railWidth, pageHeight, frame.Scale)
 	} else if snapshot.tab == "runtime" {
 		page = a.runtimeSettings.buildRuntimeSettingsPage(snapshot, items, width-railWidth, pageHeight, frame.Scale)
+	} else if snapshot.tab == "processes" {
+		page = a.runtimeSettings.buildPluginProcessesPage(snapshot, items, width-railWidth, pageHeight, frame.Scale)
 	} else if snapshot.tab == "usage" {
 		page = a.buildUsageSettingsPage(snapshot, width-railWidth, pageHeight, frame.Scale)
 	} else if snapshot.tab == "about" {
@@ -61,6 +67,8 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		overlay = a.formTables.buildFormTableOverlay(snapshot.tableEditor, snapshot.palette, width, height, frame.Scale)
 	} else if snapshot.plugins.ModelManager != nil {
 		overlay = a.pluginSettings.buildModelManagerOverlay(snapshot.plugins.ModelManager, snapshot.palette, width, height, frame.Scale)
+	} else if snapshot.general.DeveloperTokenRotationPending {
+		overlay = a.generalSettings.buildDeveloperTokenRotationDialog(snapshot.palette)
 	} else if snapshot.general.ShowDisplayPicker != nil {
 		overlay = a.buildShowDisplayPickerOverlay(snapshot, width, height)
 	} else if snapshot.general.ChoicePicker != nil {
@@ -113,6 +121,19 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 	})
 }
 
+// Use the shared destructive dialog so Cancel has initial keyboard focus.
+func (c *generalSettingsController) buildDeveloperTokenRotationDialog(theme woxcomponent.ControlTheme) woxwidget.Widget {
+	return woxcomponent.WoxConfirmationDialog(woxcomponent.ConfirmationDialogProps{
+		ID: "developer-token-rotation", Theme: theme, Destructive: true,
+		Title:        c.language.translate("i18n:ui_dev_rotate_token"),
+		Message:      c.language.translate("i18n:ui_dev_rotate_tips"),
+		CancelLabel:  c.language.translate("i18n:ui_cancel"),
+		ConfirmLabel: c.language.translate("i18n:ui_dev_rotate"),
+		OnCancel:     func() { c.finishDeveloperTokenRotation(false) },
+		OnConfirm:    func() { c.finishDeveloperTokenRotation(true) },
+	})
+}
+
 func (a *App) settingsWindowTitle() string {
 	title := a.language.translate("i18n:ui_settings_window_title")
 	if title == "" {
@@ -147,7 +168,7 @@ func (a *App) buildSettingsTitleBar(snapshot settingsSnapshot, width, railWidth 
 		OnClose: func() {
 			util.Go(a.lifecycleCtx, "close settings window", func() {
 				if err := a.closeSettings(); err != nil {
-					log.Printf("close settings window: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "close settings window failed: "+diagnostic.ErrorKind(err))
 				}
 			})
 		},
@@ -301,28 +322,48 @@ func (a *App) settingsSearchResultTypeLabel(kind settingsSearchResultKind) strin
 }
 
 func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, width, height, imageScale float32) woxwidget.Widget {
+	if a.widgets.managerVisible(snapshot.tab) {
+		return a.widgetManagerPage(snapshot, width, height, imageScale)
+	}
 	contentWidth := launcherview.SettingsPageContentWidth(width)
 	children := make([]woxwidget.Widget, 0, len(items)+9)
+	description := a.settingsPageDescription(snapshot.tab)
+	if command := snapshot.general.Data.ManagedUpdateCommand; snapshot.tab == "updates" && command != "" {
+		description = fmt.Sprintf(a.language.translate("i18n:plugin_update_homebrew_instructions"), command)
+	}
 	children = append(children, a.buildSettingsPageHeader(
 		a.activeSettingsNavLabel(snapshot),
-		a.settingsPageDescription(snapshot.tab),
+		description,
 		contentWidth,
 		snapshot.palette,
 	))
 	var keepVisibleKey woxwidget.Key
 	var navigationHotkeyRow woxwidget.Widget
 	var fullscreenHotkeyRow woxwidget.Widget
-	var networkRows []woxwidget.Widget
+	generalTablesAt := -1
 	currentSection := ""
+	const nestedSettingIndent = float32(16)
 	for index, item := range items {
 		item = a.generalSettings.localizedSettingItem(item)
+		if item.key == "HolidayDecorations" {
+			item.description = a.holidayDecorationDescription(time.Now())
+		}
 		if index == snapshot.row {
 			keepVisibleKey = woxwidget.Key("setting-row-" + item.key)
 		}
-		row := a.generalSettings.buildSettingRow(snapshot, item, index, contentWidth, woxui.Color{}, imageScale)
-		target := woxwidget.Keyed{Key: woxwidget.Key("setting-row-" + item.key), Child: woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
-			Width: contentWidth, Highlighted: snapshot.highlight == "built-in:"+item.key, Child: row, Theme: snapshot.palette,
-		})}
+		nestedHomepage := snapshot.tab == "general" && (item.key == "ShowHomepageResults" || item.key == "HomepageMaxResultCount")
+		rowWidth := contentWidth
+		if nestedHomepage {
+			rowWidth = max(float32(0), contentWidth-nestedSettingIndent)
+		}
+		row := a.generalSettings.buildSettingRow(snapshot, item, index, rowWidth, woxui.Color{}, imageScale)
+		target := woxwidget.Widget(woxwidget.Keyed{Key: woxwidget.Key("setting-row-" + item.key), Child: woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
+			Width: rowWidth, Highlighted: snapshot.highlight == "built-in:"+item.key, Child: row, Theme: snapshot.palette,
+		})})
+		if nestedHomepage {
+			// Indent Homepage controls under Start Page while keeping right-aligned controls on the shared edge.
+			target = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: target}
+		}
 		// Keep the built-in rows' save/search callbacks inside the hotkey group.
 		if snapshot.tab == "hotkey" && snapshot.hotkey.Form != nil {
 			switch item.key {
@@ -334,11 +375,9 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 				continue
 			}
 		}
-		// Query Aliases and Tray Queries sit above Network, so proxy rows wait
-		// until those tables have been appended.
-		if snapshot.tab == "general" && (item.key == "HttpProxyEnabled" || item.key == "HttpProxyUrl") {
-			networkRows = append(networkRows, target)
-			continue
+		// Insert the query tables before Network without reordering the built-in sections.
+		if snapshot.tab == "general" && item.key == "HttpProxyEnabled" {
+			generalTablesAt = len(children)
 		}
 		section := a.settingsSectionLabel(snapshot.tab, item.key)
 		if section != currentSection {
@@ -346,6 +385,11 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			children = append(children, a.buildSettingsSectionHeader(section, contentWidth, snapshot.palette))
 		}
 		children = append(children, target)
+		if snapshot.tab == "general" && item.key == "StartPage" && setting.NormalizeStartPage(setting.StartPage(item.value)) == setting.StartPageHomepage {
+			if widgetRow := a.homepageWidgetSettingRow(snapshot, max(float32(0), contentWidth-nestedSettingIndent)); widgetRow != nil {
+				children = append(children, woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: widgetRow})
+			}
+		}
 		if snapshot.tab == "appearance" && item.key == "ShowPosition" && item.value == string(setting.PositionTypeSpecificScreen) {
 			a.ensureShowDisplays()
 			children = append(children, a.buildShowDisplayRow(snapshot, contentWidth))
@@ -372,7 +416,16 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			if hotkeyForm.active && index == hotkeyForm.focused {
 				keepVisibleKey = formFieldRowKey("settings-hotkey", index)
 			}
-			field := a.buildFormField(hotkeyForm, callbacks, snapshot.palette, index, definition, contentWidth, 0)
+			fieldWidth := contentWidth
+			nestedNavigation := isCustomNavigationHotkeyKey(definition.Value.Key)
+			if nestedNavigation {
+				fieldWidth = max(float32(0), contentWidth-16)
+			}
+			field := a.buildFormField(hotkeyForm, callbacks, snapshot.palette, index, definition, fieldWidth, 0)
+			if nestedNavigation {
+				// Indent custom direction rows under Navigation bindings while keeping right-aligned recorders on the same edge.
+				field = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: 16}, Child: field}
+			}
 			if definition.Type == "table" {
 				// Flutter wraps built-in setting tables in a 24px outer bottom gap so
 				// adjacent tables keep the same breathing room as the settings form.
@@ -390,6 +443,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 	if snapshot.tab == "general" && snapshot.general.Form != nil {
 		generalForm := *snapshot.general.Form
 		generalForm.active = snapshot.general.FormFocused
+		tableRows := make([]woxwidget.Widget, 0, len(generalForm.definitions))
 		callbacks := formFieldCallbacks{
 			idPrefix: "general-settings", labelWidth: 550, settingsLayout: true, imageScale: imageScale,
 			focus: a.hotkeySettings.focusGeneralQuerySettingsField, openTable: a.hotkeySettings.openGeneralQuerySettingsTable,
@@ -407,12 +461,12 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
 				Width: contentWidth, Highlighted: snapshot.highlight == "built-in:"+definition.Value.Key, Child: field, Theme: snapshot.palette,
 			})
-			children = append(children, woxwidget.Keyed{Key: formFieldRowKey("settings-general", index), Child: target})
+			tableRows = append(tableRows, woxwidget.Keyed{Key: formFieldRowKey("settings-general", index), Child: target})
 		}
-	}
-	if len(networkRows) > 0 {
-		children = append(children, a.buildSettingsSectionHeader(a.language.translate("i18n:ui_network"), contentWidth, snapshot.palette))
-		children = append(children, networkRows...)
+		if generalTablesAt < 0 {
+			generalTablesAt = len(children)
+		}
+		children = slices.Insert(children, generalTablesAt, tableRows...)
 	}
 	return launcherview.SettingsPage(launcherview.SettingsPageProps{Theme: snapshot.palette,
 		ID: "settings-page-" + snapshot.tab, Width: width, Height: height, Children: children, KeepVisibleKey: keepVisibleKey,
@@ -454,6 +508,8 @@ func (a *App) settingsSectionLabel(tab, key string) string {
 			return a.language.translate("i18n:ui_general_section_startup")
 		case "UsePinYin", "SwitchInputMethodABC":
 			return a.language.translate("i18n:ui_general_section_input_search")
+		case "DeveloperAPIEnabled", "DeveloperAPIPort", "DeveloperAPIToken":
+			return a.language.translate("i18n:ui_general_section_developer")
 		case "HttpProxyEnabled", "HttpProxyUrl":
 			return a.language.translate("i18n:ui_network")
 		default:
@@ -462,8 +518,6 @@ func (a *App) settingsSectionLabel(tab, key string) string {
 	}
 	if tab == "appearance" {
 		switch key {
-		case "UseSoftwareRendering":
-			return a.language.translate("i18n:ui_rendering")
 		case "LangCode":
 			return a.language.translate("i18n:ui_general_section_language")
 		case "MaxResultCount":
@@ -482,8 +536,8 @@ func (a *App) settingsSectionLabel(tab, key string) string {
 
 func (c *generalSettingsController) localizedSettingItem(item settingItem) settingItem {
 	keys := map[string][2]string{
-		"UseSoftwareRendering": {"ui_software_rendering", "ui_software_rendering_tips"},
-		"EnableAutostart":      {"ui_autostart", "ui_autostart_tips"}, "HideOnStart": {"ui_hide_on_start", "ui_hide_on_start_tips"},
+		"HolidayDecorations": {"ui_holiday_decorations", "ui_holiday_decorations_tips"},
+		"EnableAutostart":    {"ui_autostart", "ui_autostart_tips"}, "HideOnStart": {"ui_hide_on_start", "ui_hide_on_start_tips"},
 		"LaunchMode": {"ui_launch_mode", "ui_launch_mode_tips"}, "StartPage": {"ui_start_page", "ui_start_page_tips"},
 		"IgnoreHotkeysOnFullscreen": {"ui_hotkey_ignore_fullscreen", "ui_hotkey_ignore_fullscreen_tips"},
 		"NavigationBindings":        {"ui_navigation_bindings", "ui_navigation_bindings_tips"},
@@ -492,12 +546,19 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"ShowPosition": {"ui_show_position", "ui_show_position_tips"}, "ShowTray": {"ui_show_tray", "ui_show_tray_tips"},
 		"AppWidth": {"ui_app_width", "ui_app_width_tips"}, "UiDensity": {"ui_interface_size", "ui_interface_size_tips"},
 		"AppFontFamily": {"ui_app_font_family", "ui_app_font_family_tips"}, "EnableQueryCompletionHint": {"ui_query_completion_hint", "ui_query_completion_hint_tips"},
-		"MaxResultCount": {"ui_max_result_count", "ui_max_result_count_tips"}, "EnableGlance": {"ui_glance_enable", "ui_glance_enable_tips"},
+		"ShowHomepageResults":    {"ui_homepage_results", "ui_homepage_results_tips"},
+		"HomepageMaxResultCount": {"ui_homepage_max_result_count", "ui_homepage_max_result_count_tips"},
+		"MaxResultCount":         {"ui_max_result_count", "ui_max_result_count_tips"}, "EnableGlance": {"ui_glance_enable", "ui_glance_enable_tips"},
 		"HideGlanceIcon": {"ui_glance_hide_icon", "ui_glance_hide_icon_tips"}, "PrimaryGlance": {"ui_glance_primary", "ui_glance_primary_tips"},
-		"HttpProxyEnabled": {"ui_proxy_enabled", ""}, "HttpProxyUrl": {"ui_proxy_url", "ui_proxy_url_tips"},
+		"DeveloperAPIEnabled": {"ui_dev_api", "ui_dev_tips"},
+		"DeveloperAPIPort":    {"ui_dev_port", ""},
+		"DeveloperAPIToken":   {"ui_dev_token", ""},
+		"HttpProxyEnabled":    {"ui_proxy_enabled", ""}, "HttpProxyUrl": {"ui_proxy_url", "ui_proxy_url_tips"},
 		"CustomPythonPath": {"ui_runtime_python_path", "ui_runtime_python_path_tips"}, "CustomNodejsPath": {"ui_runtime_nodejs_path", "ui_runtime_nodejs_path_tips"},
-		"CloudSyncServerUrl": {"ui_cloud_sync_server_url", "ui_cloud_sync_server_url_tips"},
-		"ShowScoreTail":      {"ui_debug_show_score_tail", "ui_debug_show_score_tail_tips"}, "ShowPerformanceTail": {"ui_debug_show_performance_tail", "ui_debug_show_performance_tail_tips"},
+		"PluginIdleExitSeconds": {"ui_runtime_processes_idle_exit", "ui_runtime_processes_idle_exit_tips"},
+		"EnablePluginStandby":   {"ui_runtime_processes_enable_standby", "ui_runtime_processes_enable_standby_tips"},
+		"CloudSyncServerUrl":    {"ui_cloud_sync_server_url", "ui_cloud_sync_server_url_tips"},
+		"ShowScoreTail":         {"ui_debug_show_score_tail", "ui_debug_show_score_tail_tips"}, "ShowPerformanceTail": {"ui_debug_show_performance_tail", "ui_debug_show_performance_tail_tips"},
 		"ShowPerformanceTailBatch": {"ui_debug_show_performance_tail_batch", "ui_debug_show_performance_tail_batch_tips"}, "ShowPerformanceTailPluginQuery": {"ui_debug_show_performance_tail_plugin_query", "ui_debug_show_performance_tail_plugin_query_tips"},
 		"ShowPerformanceTailBackendPrepared": {"ui_debug_show_performance_tail_backend_prepared", "ui_debug_show_performance_tail_backend_prepared_tips"}, "ShowPerformanceTailUiReceived": {"ui_debug_show_performance_tail_ui_received", "ui_debug_show_performance_tail_ui_received_tips"},
 		"EnableOfflineMode": {"ui_offline_title", "ui_offline_description"},
@@ -520,12 +581,15 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 
 func (c *generalSettingsController) localizedSettingChoiceLabel(key string, choice settingChoice) string {
 	choiceKeys := map[string]map[string]string{
-		"LaunchMode":         {"fresh": "ui_launch_mode_fresh", "continue": "ui_launch_mode_continue"},
-		"StartPage":          {"blank": "ui_start_page_blank", "mru": "ui_start_page_mru"},
-		"ShowPosition":       {"mouse_screen": "ui_show_position_mouse_screen", "active_screen": "ui_show_position_active_screen", "last_location": "ui_show_position_last_location", "specific_screen": "ui_show_position_specific_screen"},
-		"UiDensity":          {"compact": "ui_interface_size_compact", "normal": "ui_interface_size_normal", "comfortable": "ui_interface_size_comfortable"},
-		"AppFontFamily":      {"": "ui_app_font_family_system_default"},
-		"NavigationBindings": {string(setting.NavigationBindingModeOff): "ui_disabled"},
+		"LaunchMode":    {"fresh": "ui_launch_mode_fresh", "continue": "ui_launch_mode_continue"},
+		"StartPage":     {"blank": "ui_start_page_blank", "homepage": "ui_start_page_homepage"},
+		"ShowPosition":  {"mouse_screen": "ui_show_position_mouse_screen", "active_screen": "ui_show_position_active_screen", "last_location": "ui_show_position_last_location", "specific_screen": "ui_show_position_specific_screen"},
+		"UiDensity":     {"compact": "ui_interface_size_compact", "normal": "ui_interface_size_normal", "comfortable": "ui_interface_size_comfortable", "large": "ui_interface_size_large"},
+		"AppFontFamily": {"": "ui_app_font_family_system_default"},
+		"NavigationBindings": {
+			string(setting.NavigationBindingModeOff):    "ui_disabled",
+			string(setting.NavigationBindingModeCustom): "ui_navigation_bindings_custom",
+		},
 		"CloudSyncServerUrl": {"https://sync.woxlauncher.com": "ui_cloud_sync_server_url_production", "http://127.0.0.1:8787": "ui_cloud_sync_server_url_local"},
 		"ReleaseChannel":     {"stable": "ui_release_channel_stable", "beta": "ui_release_channel_beta"},
 	}
@@ -540,7 +604,7 @@ func (c *generalSettingsController) localizedSettingChoiceLabel(key string, choi
 func (c *generalSettingsController) localizedSettingChoiceTooltip(key string, choice settingChoice) string {
 	tooltipKeys := map[string]map[string]string{
 		"LaunchMode":     {"fresh": "ui_launch_mode_fresh_tips", "continue": "ui_launch_mode_continue_tips"},
-		"StartPage":      {"blank": "ui_start_page_blank_tips", "mru": "ui_start_page_mru_tips"},
+		"StartPage":      {"blank": "ui_start_page_blank_tips", "homepage": "ui_start_page_homepage_tips"},
 		"ReleaseChannel": {"stable": "ui_release_channel_stable_tips", "beta": "ui_release_channel_beta_tips"},
 	}
 	if valueKeys := tooltipKeys[key]; valueKeys != nil {
@@ -562,6 +626,71 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 	value := settingValueLabel(item)
 	state := woxui.TextEditingState{Text: item.value}
 	focused := snapshot.general.EditKey == item.key
+	if item.key == "DeveloperAPIPort" && (snapshot.general.DeveloperFeedback == "ui_dev_error" || snapshot.general.Data.DeveloperAPIEnabled && !snapshot.general.Data.DeveloperAPIActive) {
+		item.description = c.language.translate("i18n:ui_dev_error")
+	}
+	if item.key == "StartPage" {
+		selected := setting.NormalizeStartPage(setting.StartPage(item.value))
+		options := make([]launcherview.StartPageSettingOption, 0, len(item.choices))
+		for _, choice := range item.choices {
+			preview := launcherview.StartPagePreviewBlank
+			if setting.NormalizeStartPage(setting.StartPage(choice.value)) == setting.StartPageHomepage {
+				preview = launcherview.StartPagePreviewHomepage
+			}
+			options = append(options, launcherview.StartPageSettingOption{
+				ID:          launcherview.StartPageOptionID(choice.value),
+				Value:       choice.value,
+				Label:       choice.label,
+				Description: c.localizedSettingChoiceTooltip(item.key, choice),
+				Preview:     preview,
+				Selected:    setting.NormalizeStartPage(setting.StartPage(choice.value)) == selected,
+			})
+		}
+		return launcherview.StartPageSettingRow(launcherview.StartPageSettingRowProps{
+			ID:          item.key,
+			Title:       item.title,
+			Description: item.description,
+			Width:       width,
+			Disabled:    item.disabled || snapshot.saving,
+			Theme:       snapshot.palette,
+			Window:      c.settings.settingsNativeWindow(),
+			Options:     options,
+			OnSelect: func(value string) {
+				c.selectSettingRow(index)
+				if c.settings.saving || item.disabled {
+					return
+				}
+				if setting.NormalizeStartPage(setting.StartPage(value)) == selected {
+					return
+				}
+				for _, choice := range item.choices {
+					if choice.value == value {
+						c.EndEdit()
+						c.SetChoicePicker(nil)
+						c.SetShowDisplayPicker(nil)
+						c.startGeneralSettingSave("save setting choice", item, choice)
+						return
+					}
+				}
+			},
+		})
+	}
+	if item.key == "DeveloperAPIToken" {
+		token := ""
+		if snapshot.general.DeveloperTokenVisible {
+			token = c.developerToken()
+		}
+		copyLabel := c.language.translate("i18n:ui_dev_copy")
+		if snapshot.general.DeveloperFeedback == "ui_dev_copied" {
+			copyLabel = c.language.translate("i18n:ui_dev_copied")
+		}
+		return launcherview.DeveloperTokenRow(launcherview.DeveloperTokenRowProps{
+			Title: item.title, Token: token, Width: width, Theme: snapshot.palette, Disabled: snapshot.saving,
+			RevealLabel: c.language.translate("i18n:ui_dev_hold_to_show"), CopyLabel: copyLabel,
+			RotateLabel: c.language.translate("i18n:ui_dev_rotate"), RotateHint: c.language.translate("i18n:ui_dev_rotate_tips"),
+			OnReveal: c.showDeveloperToken, OnCopy: c.copyDeveloperToken, OnRotate: c.requestDeveloperTokenRotation,
+		})
+	}
 	if item.text {
 		kind = "text"
 		if focused {
@@ -580,20 +709,8 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 			valueLeading = c.imageForTint(source, &snapshot.palette.Text, physicalImageSize(18, imageScale))
 		}
 	}
-	var controlAction woxwidget.Widget
-	if item.key == "UseSoftwareRendering" && snapshot.general.Data.SoftwareRenderingRestartRequired {
-		controlAction = woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: "settings-restart-wox", Label: c.language.translate("i18n:ui_restart_wox"),
-			Variant: woxcomponent.ButtonSecondary, Disabled: snapshot.saving || snapshot.restarting,
-			OnTap: c.restartFromSettings, Theme: snapshot.palette,
-		})
-		if snapshot.restartError != "" {
-			item.description += "\n" + snapshot.restartError
-		}
-		item.disabled = item.disabled || snapshot.saving || snapshot.restarting
-	}
 	return launcherview.SettingRow(launcherview.SettingRowProps{
-		ID: item.key, Title: item.title, Description: item.description, Value: value, ControlAction: controlAction, ValueTrailing: item.trailers[item.value], ValueLeading: valueLeading,
+		ID: item.key, Title: item.title, Description: item.description, Value: value, ValueTrailing: item.trailers[item.value], ValueLeading: valueLeading,
 		Width: width, Background: background, Disabled: item.disabled, PreserveLabelColor: offlinePaused,
 		Kind: kind, ControlWidth: item.controlWidth, BrowseFile: item.browseFile, Editing: state, Focused: focused, Window: c.settings.settingsNativeWindow(), Theme: snapshot.palette,
 		OnTap:       func() { c.selectSettingRow(index); c.openOrActivateSetting() },

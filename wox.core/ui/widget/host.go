@@ -23,6 +23,7 @@ const (
 type AutomationSnapshot struct {
 	Tree        woxui.AccessibilityTree
 	Diagnostics []string
+	FrameID     uint64
 }
 
 // HostServices is the minimal native surface required by the retained widget host.
@@ -47,6 +48,7 @@ type displayListDamageHostServices interface {
 
 // Host reconciles, lays out, paints, and routes input for one retained widget tree.
 type Host struct {
+	regionDrag     regionDrag
 	focusObservers map[Key]func(bool)
 	pressObservers []pressObservation
 	pressTarget    pressObservation
@@ -55,8 +57,8 @@ type Host struct {
 	root           *node
 
 	nextNodeID    woxui.AccessibilityNodeID
-	identities    map[string]woxui.AccessibilityNodeID
-	identityMeta  map[string]identityBinding
+	identities    map[nodeIdentityKey]woxui.AccessibilityNodeID
+	identityMeta  map[nodeIdentityKey]identityBinding
 	identityFrame uint64
 	nodes         map[woxui.AccessibilityNodeID]*node
 
@@ -98,10 +100,11 @@ type Host struct {
 	scopeRestore map[woxui.AccessibilityNodeID]focusRestoreTarget
 
 	// overlay is painted above the build result in window coordinates (context menus, etc.).
-	overlay       Widget
-	overlayOwner  Key
-	overlayToken  uint64
-	lastFrameSize woxui.Size
+	overlay        Widget
+	overlayOwner   Key
+	overlayToken   uint64
+	lastFrameSize  woxui.Size
+	lastFrameScale float32
 
 	generation uint64
 	snapshot   atomic.Value
@@ -143,8 +146,8 @@ type Host struct {
 func NewHost(build func(frame woxui.FrameInfo) Widget) *Host {
 	host := &Host{
 		build:              build,
-		identities:         map[string]woxui.AccessibilityNodeID{},
-		identityMeta:       map[string]identityBinding{},
+		identities:         map[nodeIdentityKey]woxui.AccessibilityNodeID{},
+		identityMeta:       map[nodeIdentityKey]identityBinding{},
 		nodes:              map[woxui.AccessibilityNodeID]*node{},
 		scopeRestore:       map[woxui.AccessibilityNodeID]focusRestoreTarget{},
 		change:             make(chan struct{}),
@@ -240,12 +243,17 @@ func (h *Host) SetWindowFocused(focused bool) {
 	window := h.window
 	h.caretBlinkMu.Unlock()
 	if !focused {
+		h.cancelRegionDrag()
 		h.endObservedPress()
 		h.caretScene = nil
 		h.updateCaretBlink(false)
 		if window != nil {
 			_ = window.SetTextInputState(woxui.TextInputState{})
 		}
+	} else {
+		// Re-enable native text input immediately on activation rather than waiting
+		// for lower-priority paint delivery after queued key or IME messages.
+		h.syncTextInput()
 	}
 	if window != nil {
 		_ = window.Invalidate()
@@ -283,6 +291,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	h.caretBlinkMu.Unlock()
 	base := h.build(frame)
 	h.lastFrameSize = frame.Size
+	h.lastFrameScale = frame.Scale
 	if base == nil {
 		h.elements.endFrame()
 		h.recordFramePhase(frameID, woxui.FrameMetricBuildLayout, time.Since(buildLayoutStart))
@@ -308,7 +317,8 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	caretVisible := h.caretVisibleForFrame()
 	damageTracker := &frameDamageTracker{}
 	work := &frameWorkCounters{}
-	layoutCtx := context{window: h.window, animation: animation, damage: damageTracker, debug: debugFrame, elements: h.elements, element: h.elements.root, work: work}
+	incrementalOff := incrementalDisabled()
+	layoutCtx := context{window: h.window, animation: animation, damage: damageTracker, debug: debugFrame, elements: h.elements, element: h.elements.root, work: work, incrementalOff: incrementalOff}
 	layoutConstraints := constraints{width: frame.Size.Width, height: frame.Size.Height}
 	// Layout the base tree once so overlay ownership can be validated against this frame's keys
 	// before composing the already-built base node with a separately laid-out overlay.
@@ -346,7 +356,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 		damage = expandDamageRect(damage, 4)
 	}
 	damage = clipDamageRect(damage, frame.Size)
-	if incrementalDisabled() {
+	if incrementalOff {
 		damage = woxui.Rect{}
 	}
 	logicalDamage := damage
@@ -381,9 +391,12 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	}, vsync)
 	work.layoutVisits = countLayoutVisits(root)
 	h.identityFrame++
-	h.assignIdentities(root, nil, "root", 0, h.identities, h.identities, h.nodes, &diagnostics, nil, work)
+	h.assignIdentities(root, nil, 0, false, h.identities, h.nodes, &diagnostics, nil, work)
 	h.sweepIdentities()
 	h.root = root
+	if h.regionDrag.active && h.regionDragSource() == nil {
+		h.cancelRegionDrag()
+	}
 	h.reconcileHoverAnchors()
 	h.reconcileTransientState(oldHovered)
 	h.refreshHoverFromPointer()
@@ -422,7 +435,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	}
 	h.root.draw(displayList, h.focused, focusRingTarget, caretVisible, false, false, work)
 	if retainCaretScene {
-		h.caretScene = displayList.PrepareCaretPatch(h.caretScene, !fullDamage && !incrementalDisabled())
+		h.caretScene = displayList.PrepareCaretPatch(h.caretScene, !fullDamage && !incrementalOff)
 		if patch := displayList.CaretPatch(); patch.Width > 0 && patch.Height > 0 {
 			h.setCaretDamage(patch)
 			logicalDamage = patch
@@ -444,7 +457,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	accessibilityStart := time.Now()
 	h.generation++
 	tree, diagnostics := h.buildAccessibilityTree(diagnostics, work)
-	h.publishSnapshot(tree, diagnostics)
+	h.publishSnapshot(tree, diagnostics, frameID)
 	if err := h.window.UpdateAccessibility(tree, h.dispatchAccessibilityAction); err != nil {
 		h.reportDiagnostic(fmt.Sprintf("publish accessibility tree: %v", err))
 	}
@@ -521,6 +534,7 @@ func (h *Host) Dispose() {
 		return
 	}
 	h.disposed = true
+	h.cancelRegionDrag()
 	h.pressObservers = nil
 	h.pressTarget = pressObservation{}
 	for _, anchor := range h.hoverAnchors {
@@ -539,27 +553,39 @@ func (h *Host) Dispose() {
 	h.overlayOwner = ""
 	h.nodes = map[woxui.AccessibilityNodeID]*node{}
 	h.focusObservers = nil
-	h.identities = map[string]woxui.AccessibilityNodeID{}
-	h.identityMeta = map[string]identityBinding{}
+	h.identities = map[nodeIdentityKey]woxui.AccessibilityNodeID{}
+	h.identityMeta = map[nodeIdentityKey]identityBinding{}
 }
 
-func (h *Host) assignIdentities(current *node, parent *node, parentPath string, index int, previous, identities map[string]woxui.AccessibilityNodeID, nodes map[woxui.AccessibilityNodeID]*node, diagnostics *[]string, collectors []*boundaryCache, work *frameWorkCounters) {
+func (h *Host) assignIdentities(current *node, parent *node, index int, duplicate bool, previous map[nodeIdentityKey]woxui.AccessibilityNodeID, nodes map[woxui.AccessibilityNodeID]*node, diagnostics *[]string, collectors []*boundaryCache, work *frameWorkCounters) {
 	if current == nil {
 		return
 	}
 	current.parent = parent
+	current.identityIndex = index
+	current.identityDup = duplicate
 	kind := current.kind
 	if kind == "" {
 		kind = nodeKind(current)
 		current.kind = kind
 	}
-	segment := fmt.Sprintf("%s[%d]", kind, index)
-	if current.key != "" {
-		segment = fmt.Sprintf("%s{%s}", kind, current.key)
+	var parentID woxui.AccessibilityNodeID
+	if parent != nil {
+		parentID = parent.id
 	}
-	path := parentPath + "/" + segment
+	keyIndex := index
+	if current.key != "" && !duplicate {
+		keyIndex = -1
+	}
+	idKey := nodeIdentityKey{
+		parentID:  parentID,
+		kind:      kind,
+		key:       current.key,
+		index:     keyIndex,
+		duplicate: duplicate,
+	}
 	cache := current.boundary
-	if cache != nil && cache.hit && cache.identityValid && cache.identityRootPath == path {
+	if cache != nil && cache.hit && cache.identityValid && cache.identityRootKey == idKey {
 		cache.identityReuses++
 		markIdentityOwnersSeen(cache, h.identityFrame)
 		*diagnostics = append(*diagnostics, cache.identityDiagnostics...)
@@ -593,7 +619,7 @@ func (h *Host) assignIdentities(current *node, parent *node, parentPath string, 
 		cache.nestedOwners = cache.nestedOwners[:0]
 		collectors = append(collectors, cache)
 	}
-	if id, ok := previous[path]; ok {
+	if id, ok := previous[idKey]; ok {
 		current.id = id
 	} else {
 		h.nextNodeID++
@@ -605,31 +631,60 @@ func (h *Host) assignIdentities(current *node, parent *node, parentPath string, 
 	} else if len(collectors) > 0 {
 		owner = &collectors[len(collectors)-1].identityOwner
 	}
-	h.upsertIdentity(path, current.id, current, owner, work)
-	entry := boundaryIdentityEntry{path: path, node: current, parent: parent, id: current.id}
+	h.upsertIdentity(idKey, current.id, current, owner, work)
+	entry := boundaryIdentityEntry{key: idKey, node: current, parent: parent, id: current.id}
 	for _, collector := range collectors {
 		collector.identityEntries = append(collector.identityEntries, entry)
 	}
 
-	siblingKeys := map[string]int{}
+	var firstKey siblingIdentityKey
+	var firstKeyIndex int
+	hasFirstKey := false
+	var siblingKeys map[siblingIdentityKey]int
+	var parentDiagPath string
 	for childIndex, child := range current.children {
 		if child == nil {
 			continue
 		}
-		childPath := path
+		childDuplicate := false
 		if child.key != "" {
-			identity := string(child.key) + "|" + nodeKind(child)
-			if first, exists := siblingKeys[identity]; exists {
-				*diagnostics = append(*diagnostics, fmt.Sprintf("duplicate widget key %q under %s at children %d and %d", child.key, path, first, childIndex))
-				childPath = fmt.Sprintf("%s/duplicate[%d]", path, childIndex)
+			childKind := child.kind
+			if childKind == "" {
+				childKind = nodeKind(child)
+				child.kind = childKind
+			}
+			identity := siblingIdentityKey{key: child.key, kind: childKind}
+			if !hasFirstKey {
+				firstKey = identity
+				firstKeyIndex = childIndex
+				hasFirstKey = true
+			} else if siblingKeys == nil {
+				if identity == firstKey {
+					if parentDiagPath == "" {
+						parentDiagPath = formatNodeIdentityPath(current)
+					}
+					*diagnostics = append(*diagnostics, fmt.Sprintf("duplicate widget key %q under %s at children %d and %d", child.key, parentDiagPath, firstKeyIndex, childIndex))
+					childDuplicate = true
+				} else {
+					siblingKeys = map[siblingIdentityKey]int{
+						firstKey: firstKeyIndex,
+						identity: childIndex,
+					}
+				}
+			} else if first, exists := siblingKeys[identity]; exists {
+				if parentDiagPath == "" {
+					parentDiagPath = formatNodeIdentityPath(current)
+				}
+				*diagnostics = append(*diagnostics, fmt.Sprintf("duplicate widget key %q under %s at children %d and %d", child.key, parentDiagPath, first, childIndex))
+				childDuplicate = true
 			} else {
 				siblingKeys[identity] = childIndex
 			}
 		}
-		h.assignIdentities(child, current, childPath, childIndex, previous, identities, nodes, diagnostics, collectors, work)
+		h.assignIdentities(child, current, childIndex, childDuplicate, previous, nodes, diagnostics, collectors, work)
 	}
 	if cache != nil {
-		cache.identityRootPath = path
+		cache.identityRootKey = idKey
 		cache.identityDiagnostics = append(cache.identityDiagnostics[:0], (*diagnostics)[diagnosticStart:]...)
 		cache.identityValid = true
 		cache.identityOwner.seen = h.identityFrame
@@ -638,6 +693,34 @@ func (h *Host) assignIdentities(current *node, parent *node, parentPath string, 
 			collector.nestedOwners = append(collector.nestedOwners, &cache.identityOwner)
 		}
 	}
+}
+
+func formatNodeIdentityPath(n *node) string {
+	if n == nil {
+		return "root"
+	}
+	var segments []string
+	for cur := n; cur != nil; cur = cur.parent {
+		kind := cur.kind
+		if kind == "" {
+			kind = nodeKind(cur)
+		}
+		if cur.key != "" {
+			segments = append(segments, fmt.Sprintf("%s{%s}", kind, cur.key))
+		} else {
+			segments = append(segments, fmt.Sprintf("%s[%d]", kind, cur.identityIndex))
+		}
+		if cur.identityDup {
+			segments = append(segments, fmt.Sprintf("duplicate[%d]", cur.identityIndex))
+		}
+	}
+	var builder strings.Builder
+	builder.WriteString("root")
+	for i := len(segments) - 1; i >= 0; i-- {
+		builder.WriteByte('/')
+		builder.WriteString(segments[i])
+	}
+	return builder.String()
 }
 
 // markIdentityOwnersSeen keeps a reused Boundary and its nested owners out of the identity sweep.
@@ -662,51 +745,54 @@ func appendNestedIdentityOwners(collector, cache *boundaryCache) {
 	collector.nestedOwners = append(collector.nestedOwners, cache.nestedOwners...)
 }
 
-func (h *Host) upsertIdentity(path string, id woxui.AccessibilityNodeID, current *node, owner *identityOwner, work *frameWorkCounters) {
-	if h.identities[path] != id {
+func (h *Host) upsertIdentity(key nodeIdentityKey, id woxui.AccessibilityNodeID, current *node, owner *identityOwner, work *frameWorkCounters) {
+	if h.identities[key] != id {
 		if work != nil {
 			work.identityUpserts++
 		}
 	}
-	h.identities[path] = id
+	h.identities[key] = id
 	h.nodes[id] = current
-	h.identityMeta[path] = identityBinding{id: id, owner: owner, gen: h.identityFrame}
+	h.identityMeta[key] = identityBinding{id: id, owner: owner, gen: h.identityFrame}
 }
 
 func (h *Host) removeStaleIdentityEntries(previous, current []boundaryIdentityEntry) {
-	live := make(map[string]struct{}, len(current))
+	if len(previous) == 0 {
+		return
+	}
+	live := make(map[nodeIdentityKey]struct{}, len(current))
 	for _, entry := range current {
-		live[entry.path] = struct{}{}
+		live[entry.key] = struct{}{}
 	}
 	for _, entry := range previous {
-		if _, ok := live[entry.path]; ok {
+		if _, ok := live[entry.key]; ok {
 			continue
 		}
-		if h.identities[entry.path] == entry.id {
-			delete(h.identities, entry.path)
+		if h.identities[entry.key] == entry.id {
+			delete(h.identities, entry.key)
 		}
 		if h.nodes[entry.id] == entry.node {
 			delete(h.nodes, entry.id)
 		}
-		delete(h.identityMeta, entry.path)
+		delete(h.identityMeta, entry.key)
 	}
 }
 
 func (h *Host) sweepIdentities() {
-	for path, binding := range h.identityMeta {
+	for key, binding := range h.identityMeta {
 		if binding.owner != nil && binding.owner.seen == h.identityFrame {
 			continue
 		}
 		if binding.gen == h.identityFrame {
 			continue
 		}
-		if h.identities[path] == binding.id {
-			delete(h.identities, path)
+		if h.identities[key] == binding.id {
+			delete(h.identities, key)
 		}
 		if node := h.nodes[binding.id]; node != nil && node.id == binding.id {
 			delete(h.nodes, binding.id)
 		}
-		delete(h.identityMeta, path)
+		delete(h.identityMeta, key)
 	}
 }
 
@@ -734,17 +820,17 @@ func (h *Host) refreshHoverFromPointer() {
 	}
 	target := h.root.hitTest(h.pointerAt)
 	h.observePointer(target, woxui.PointerEvent{Kind: woxui.PointerMove, Position: h.pointerAt})
-	if nodeID(target) == h.hovered {
-		h.updatePointerCursor(target, h.pointerAt)
-		return
-	}
 	targetGesture := ""
 	if target != nil && target.gesture != nil {
 		targetGesture = target.gesture.id
 	}
-	if targetGesture != "" && targetGesture == h.hoveredGestureID {
-		h.hovered = target.id
+	if nodeID(target) == h.hovered || (targetGesture != "" && targetGesture == h.hoveredGestureID) {
+		h.hovered = nodeID(target)
 		h.updatePointerCursor(target, h.pointerAt)
+		// Layout can enable or remove an ancestor's hover hint without moving the pointer.
+		if damage := h.syncCoverHover(target); damage.Width > 0 && damage.Height > 0 {
+			h.invalidateRect(damage)
+		}
 		return
 	}
 	h.setHovered(target, h.pointerAt)
@@ -1260,6 +1346,11 @@ func (h *Host) performAutomationAction(automationID string, action woxui.Accessi
 
 // Key routes one semantic key event through capture, target, and bubble phases.
 func (h *Host) Key(event woxui.KeyEvent) (handled bool) {
+	if h.regionDrag.active && event.Down && event.Key == woxui.KeyEscape {
+		h.cancelRegionDrag()
+		h.invalidate()
+		return true
+	}
 	if event.Down {
 		h.resetCaretBlink()
 		defer func() {
@@ -1324,6 +1415,10 @@ func (h *Host) syncTextInput() {
 	if h.window == nil || h.focused == 0 {
 		return
 	}
+	if !h.WindowFocused() {
+		_ = h.window.SetTextInputState(woxui.TextInputState{})
+		return
+	}
 	current := h.nodes[h.focused]
 	if current == nil || current.focus == nil {
 		return
@@ -1340,7 +1435,7 @@ func (h *Host) trackPointer(event woxui.PointerEvent) {
 	switch event.Kind {
 	case woxui.PointerLeave:
 		h.pointerInside = false
-	case woxui.PointerEnter, woxui.PointerMove, woxui.PointerDown, woxui.PointerUp, woxui.PointerScroll:
+	case woxui.PointerEnter, woxui.PointerMove, woxui.PointerDown, woxui.PointerUp, woxui.PointerScroll, woxui.PointerMagnify:
 		h.pointerInside = true
 		h.pointerAt = event.Position
 	}
@@ -1375,6 +1470,9 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 	if event.Kind == woxui.PointerMove {
 		h.dispatchCoverPointerMove(event)
 	}
+	if h.handleRegionDrag(event) {
+		return
+	}
 	if h.dispatchRawPointer(event) {
 		return
 	}
@@ -1385,7 +1483,9 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 				continue
 			}
 			if current.gesture.onScrollHandled != nil {
-				if !current.gesture.onScrollHandled(event.Scroll) {
+				local := event
+				local.Position = current.localPoint(event.Position)
+				if !current.gesture.onScrollHandled(local) {
 					continue
 				}
 				// Scroll callbacks repaint their viewport; independent changes made by
@@ -1402,6 +1502,17 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 		return
 	}
 	target := h.root.hitTest(event.Position)
+	if (event.Kind == woxui.PointerDown || event.Kind == woxui.PointerUp) && target != nil && target.gesture != nil && target.gesture.deferPressToParent {
+		// Keep the original hit branch for hover and raw input. The same enclosing
+		// gesture owns both button edges even when they land on different children.
+		for current := target; current.parent != nil && (current.scope == nil || !current.scope.modal); {
+			current = current.parent
+			if current.gesture != nil && !current.gesture.deferPressToParent {
+				target = current
+				break
+			}
+		}
+	}
 	if event.Kind == woxui.PointerMove || event.Kind == woxui.PointerEnter || event.Kind == woxui.PointerLeave {
 		if event.Kind == woxui.PointerLeave {
 			target = nil
@@ -1568,6 +1679,27 @@ func (h *Host) updatePointerFocus(target *node) {
 	}
 }
 
+// coverHoverTargets shares the same inner-to-outer priority for pointer motion
+// and stationary hover refreshes. An inactive trigger cannot mask its parent.
+func (target *node) coverHoverTargets(yield func(*node) bool) {
+	groups := map[Key]bool{}
+	for current := target; current != nil; current = current.parent {
+		g := current.gesture
+		if g == nil || !g.coverHover || (g.onHover == nil && g.onHoverAt == nil && g.onPointer == nil) {
+			continue
+		}
+		if group := g.coverHoverGroup; group != "" {
+			if groups[group] {
+				continue
+			}
+			groups[group] = true
+		}
+		if !yield(current) {
+			return
+		}
+	}
+}
+
 // dispatchCoverPointerMove delivers real pointer motion to CoverHover ancestors.
 // refreshHoverFromPointer still uses OnHover, so a rebuilt overlay under a still
 // cursor does not look like the user moved.
@@ -1576,8 +1708,8 @@ func (h *Host) dispatchCoverPointerMove(event woxui.PointerEvent) {
 		return
 	}
 	target := h.root.hitTest(event.Position)
-	for current := target; current != nil; current = current.parent {
-		if current == target || current.gesture == nil || !current.gesture.coverHover || current.gesture.onPointer == nil {
+	for current := range target.coverHoverTargets {
+		if current == target || current.gesture.onPointer == nil {
 			continue
 		}
 		local := event
@@ -1614,6 +1746,11 @@ func (h *Host) dispatchRawPointer(event woxui.PointerEvent) bool {
 		return false
 	}
 	if event.Kind == woxui.PointerDown {
+		// Hover-only raw handlers decline the press. Only a handler that actually
+		// captures the primary pointer takes precedence over an enclosing drag source.
+		if event.Button == woxui.PointerButtonPrimary {
+			h.cancelRegionDrag()
+		}
 		// Native surfaces take platform focus for every mouse-button press, so Host ownership must follow too.
 		h.updatePointerFocus(target)
 		h.rawPressed = target.id
@@ -1817,11 +1954,8 @@ func (h *Host) reconcileHoverAnchors() {
 
 func (h *Host) syncCoverHover(target *node) woxui.Rect {
 	next := map[string]woxui.AccessibilityNodeID{}
-	for current := target; current != nil; current = current.parent {
-		if current.gesture == nil || !current.gesture.coverHover || current.gesture.id == "" {
-			continue
-		}
-		if current.gesture.onHover == nil && current.gesture.onHoverAt == nil {
+	for current := range target.coverHoverTargets {
+		if current.gesture.id == "" || (current.gesture.onHover == nil && current.gesture.onHoverAt == nil) {
 			continue
 		}
 		next[current.gesture.id] = current.id
@@ -1879,6 +2013,10 @@ func (h *Host) remapCoverHover() {
 
 // updatePointerCursor resolves position-sensitive cursors before static ancestor fallbacks.
 func (h *Host) updatePointerCursor(target *node, position woxui.Point) {
+	if h.regionDrag.preview != nil && h.window != nil {
+		_ = h.window.SetPointerCursor(woxui.PointerCursorGrab)
+		return
+	}
 	if panner := h.nodes[h.panning]; panner != nil && panner.gesture != nil && panner.gesture.cursor != woxui.PointerCursorDefault {
 		target = panner
 	}
@@ -2199,8 +2337,8 @@ func (h *Host) performAccessibilityAction(nodeID woxui.AccessibilityNodeID, acti
 	return fmt.Errorf("accessibility action %q is not supported by node %d", action, nodeID)
 }
 
-func (h *Host) publishSnapshot(tree woxui.AccessibilityTree, diagnostics []string) {
-	snapshot := AutomationSnapshot{Tree: cloneTree(tree), Diagnostics: append([]string(nil), diagnostics...)}
+func (h *Host) publishSnapshot(tree woxui.AccessibilityTree, diagnostics []string, frameID uint64) {
+	snapshot := AutomationSnapshot{Tree: cloneTree(tree), Diagnostics: append([]string(nil), diagnostics...), FrameID: frameID}
 	h.snapshot.Store(snapshot)
 	h.changeMu.Lock()
 	close(h.change)
@@ -2211,7 +2349,7 @@ func (h *Host) publishSnapshot(tree woxui.AccessibilityTree, diagnostics []strin
 // Snapshot returns a detached semantics snapshot for assertions and automation.
 func (h *Host) Snapshot() AutomationSnapshot {
 	value := h.snapshot.Load().(AutomationSnapshot)
-	return AutomationSnapshot{Tree: cloneTree(value.Tree), Diagnostics: append([]string(nil), value.Diagnostics...)}
+	return AutomationSnapshot{Tree: cloneTree(value.Tree), Diagnostics: append([]string(nil), value.Diagnostics...), FrameID: value.FrameID}
 }
 
 // WaitForChange blocks until a newer frame is published or the context ends.

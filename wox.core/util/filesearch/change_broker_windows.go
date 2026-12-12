@@ -44,6 +44,22 @@ func (b *nativeChangeBroker) coveredLocked(path string) bool {
 	return false
 }
 
+// scopePaths returns the subscribed consumer roots belonging to volume so the
+// NTFS source can skip path materialization for unrelated volume changes.
+func (b *nativeChangeBroker) scopePaths(volume string) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var paths []string
+	for feed := range b.feeds {
+		for _, root := range feed.roots {
+			if pathWithinScope(volume, root.Path) {
+				paths = append(paths, root.Path)
+			}
+		}
+	}
+	return paths
+}
+
 // publish fans out bounded signals only to roots interested in the changed path.
 func (b *nativeChangeBroker) publish(signal ChangeSignal) {
 	b.mu.Lock()

@@ -1,0 +1,19 @@
+LIBRARY node.exe
+EXPORTS
+    napi_create_array_with_length
+    napi_create_external
+    napi_create_int64
+    napi_create_object
+    napi_define_properties
+    napi_get_array_length
+    napi_get_cb_info
+    napi_get_element
+    napi_get_value_bool
+    napi_get_value_external
+    napi_get_value_int32
+    napi_get_value_string_utf16
+    napi_set_element
+    napi_set_named_property
+    uv_get_osfhandle
+    uv_pipe
+    uv_translate_sys_error

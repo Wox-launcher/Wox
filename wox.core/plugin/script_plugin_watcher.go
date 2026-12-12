@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/util"
 
@@ -21,6 +22,9 @@ func (l *pluginLifecycle) loadScriptPlugins(ctx context.Context) ([]Metadata, er
 
 	userScriptPluginDirectory := util.GetLocation().GetUserScriptPluginsDirectory()
 	scriptFiles, readErr := os.ReadDir(userScriptPluginDirectory)
+	if os.IsNotExist(readErr) {
+		return nil, nil
+	}
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read user script plugin directory: %w", readErr)
 	}
@@ -37,7 +41,7 @@ func (l *pluginLifecycle) loadScriptPlugins(ctx context.Context) ([]Metadata, er
 		scriptPath := path.Join(userScriptPluginDirectory, entry.Name())
 		metadata, metadataErr := l.ParseScriptMetadata(ctx, scriptPath)
 		if metadataErr != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to parse script plugin metadata for %s: %s", entry.Name(), metadataErr.Error()))
+			logger.Error(ctx, fmt.Sprintf("failed to parse script plugin metadata: %s", diagnostic.ErrorKind(metadataErr)))
 			continue
 		}
 
@@ -55,14 +59,14 @@ func (l *pluginLifecycle) startScriptPluginMonitoring(ctx context.Context) {
 	watch, err := util.WatchDirectory(userScriptPluginDirectory, func(event fsnotify.Event) {
 		l.handleScriptPluginEvent(ctx, event)
 	}, func(watchErr error) {
-		logger.Error(ctx, fmt.Sprintf("Script plugin watcher error: %s", watchErr.Error()))
+		logger.Error(ctx, fmt.Sprintf("Script plugin watcher error: %s", diagnostic.ErrorKind(watchErr)))
 	})
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("Failed to watch script plugin directory: %s", err.Error()))
+		logger.Error(ctx, fmt.Sprintf("Failed to watch script plugin directory: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 	l.scriptPluginWatch = watch
-	logger.Info(ctx, fmt.Sprintf("Started monitoring script plugins directory: %s", userScriptPluginDirectory))
+	logger.Info(ctx, fmt.Sprintf("Started monitoring script plugins directoryKind: %s", diagnostic.PathKind(userScriptPluginDirectory)))
 }
 
 // handleScriptPluginEvent handles file system events for script plugins
@@ -81,7 +85,7 @@ func (l *pluginLifecycle) handleScriptPluginEvent(ctx context.Context, event fsn
 		return
 	}
 
-	logger.Info(ctx, fmt.Sprintf("Script plugin file event: %s (%s)", event.Name, event.Op))
+	logger.Info(ctx, fmt.Sprintf("Script plugin file event: op=%s", event.Op))
 
 	switch event.Op {
 	case fsnotify.Create, fsnotify.Write:
@@ -92,7 +96,7 @@ func (l *pluginLifecycle) handleScriptPluginEvent(ctx context.Context, event fsn
 		l.unloadScriptPluginByPath(ctx, event.Name)
 	case fsnotify.Chmod:
 		// File permissions changed - ignore for now
-		logger.Debug(ctx, fmt.Sprintf("Script plugin file permissions changed: %s", event.Name))
+		logger.Debug(ctx, "Script plugin file permissions changed")
 	}
 }
 
@@ -120,18 +124,18 @@ func (l *pluginLifecycle) debounceScriptPluginReload(ctx context.Context, script
 
 // reloadScriptPlugin reloads a script plugin
 func (l *pluginLifecycle) reloadScriptPlugin(ctx context.Context, scriptPath, reason string) {
-	logger.Info(ctx, fmt.Sprintf("Reloading script plugin: %s, reason: %s", scriptPath, reason))
+	logger.Info(ctx, fmt.Sprintf("Reloading script plugin: %s, reason: %s", diagnostic.PathKind(scriptPath), reason))
 
 	// Check if file still exists
 	if _, err := os.Stat(scriptPath); os.IsNotExist(err) {
-		logger.Warn(ctx, fmt.Sprintf("Script plugin file no longer exists: %s", scriptPath))
+		logger.Warn(ctx, fmt.Sprintf("Script plugin file no longer exists: %s", diagnostic.PathKind(scriptPath)))
 		return
 	}
 
 	// Parse metadata from the script file
 	metadata, err := l.ParseScriptMetadata(ctx, scriptPath)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("Failed to parse script plugin metadata: %s", err.Error()))
+		logger.Error(ctx, fmt.Sprintf("Failed to parse script plugin metadata: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
@@ -140,7 +144,7 @@ func (l *pluginLifecycle) reloadScriptPlugin(ctx context.Context, scriptPath, re
 		return instance.Metadata.Id == metadata.Id
 	})
 	if exists {
-		logger.Info(ctx, fmt.Sprintf("Unloading existing script plugin instance: %s", metadata.GetName(ctx)))
+		logger.Info(ctx, "Unloading existing script plugin instance")
 		l.UnloadPlugin(ctx, existingInstance)
 	}
 
@@ -156,17 +160,17 @@ func (l *pluginLifecycle) reloadScriptPlugin(ctx context.Context, scriptPath, re
 	// Load the plugin
 	err = l.loadHostPlugin(ctx, scriptHost, metadata)
 	if err != nil {
-		logger.Error(ctx, fmt.Sprintf("Failed to reload script plugin: %s", err.Error()))
+		logger.Error(ctx, fmt.Sprintf("Failed to reload script plugin: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
-	logger.Info(ctx, fmt.Sprintf("Successfully reloaded script plugin: %s", metadata.GetName(ctx)))
+	logger.Info(ctx, "Successfully reloaded script plugin")
 }
 
 // unloadScriptPluginByPath unloads a script plugin by its file path
 func (l *pluginLifecycle) unloadScriptPluginByPath(ctx context.Context, scriptPath string) {
 	fileName := filepath.Base(scriptPath)
-	logger.Info(ctx, fmt.Sprintf("Unloading script plugin: %s", fileName))
+	logger.Info(ctx, fmt.Sprintf("Unloading script plugin: %s", diagnostic.PathKind(fileName)))
 
 	// Find plugin instance by script file name
 	var pluginToUnload *Instance
@@ -178,9 +182,9 @@ func (l *pluginLifecycle) unloadScriptPluginByPath(ctx context.Context, scriptPa
 	}
 
 	if pluginToUnload != nil {
-		logger.Info(ctx, fmt.Sprintf("Found script plugin to unload: %s", pluginToUnload.Metadata.GetName(ctx)))
+		logger.Info(ctx, "Found script plugin to unload")
 		l.UnloadPlugin(ctx, pluginToUnload)
 	} else {
-		logger.Debug(ctx, fmt.Sprintf("No script plugin found for file: %s", fileName))
+		logger.Debug(ctx, fmt.Sprintf("No script plugin found for file: %s", diagnostic.PathKind(fileName)))
 	}
 }

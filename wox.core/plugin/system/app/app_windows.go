@@ -18,6 +18,7 @@ import (
 	"wox/common"
 	"wox/plugin"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/fileicon"
 	"wox/util/shell"
 )
@@ -30,15 +31,17 @@ var (
 	verQueryValue          = version.NewProc("VerQueryValueW")
 
 	// Load psapi.dll for process enumeration
-	psapi                = syscall.NewLazyDLL("psapi.dll")
-	enumProcesses        = psapi.NewProc("EnumProcesses")
-	getModuleFileNameExW = psapi.NewProc("GetModuleFileNameExW")
-	getProcessMemoryInfo = psapi.NewProc("GetProcessMemoryInfo")
-	kernel32             = syscall.NewLazyDLL("kernel32.dll")
-	openProcess          = kernel32.NewProc("OpenProcess")
-	closeHandle          = kernel32.NewProc("CloseHandle")
-	getProcessTimes      = kernel32.NewProc("GetProcessTimes")
-	getPackageFamilyName = kernel32.NewProc("GetPackageFamilyName")
+	psapi                     = syscall.NewLazyDLL("psapi.dll")
+	enumProcesses             = psapi.NewProc("EnumProcesses")
+	getModuleFileNameExW      = psapi.NewProc("GetModuleFileNameExW")
+	getProcessMemoryInfo      = psapi.NewProc("GetProcessMemoryInfo")
+	kernel32                  = syscall.NewLazyDLL("kernel32.dll")
+	openProcess               = kernel32.NewProc("OpenProcess")
+	closeHandle               = kernel32.NewProc("CloseHandle")
+	getProcessTimes           = kernel32.NewProc("GetProcessTimes")
+	getPackageFamilyName      = kernel32.NewProc("GetPackageFamilyName")
+	ntdll                     = syscall.NewLazyDLL("ntdll.dll")
+	ntQueryInformationProcess = ntdll.NewProc("NtQueryInformationProcess")
 )
 
 const (
@@ -46,7 +49,29 @@ const (
 	PROCESS_QUERY_INFORMATION         = 0x0400
 	PROCESS_VM_READ                   = 0x0010
 	PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+	processVmCounters                 = 3
 )
+
+type vmCountersEx struct {
+	peakVirtualSize            uintptr
+	virtualSize                uintptr
+	pageFaultCount             uint32
+	peakWorkingSetSize         uintptr
+	workingSetSize             uintptr
+	quotaPeakPagedPoolUsage    uintptr
+	quotaPagedPoolUsage        uintptr
+	quotaPeakNonPagedPoolUsage uintptr
+	quotaNonPagedPoolUsage     uintptr
+	pagefileUsage              uintptr
+	peakPagefileUsage          uintptr
+	privateUsage               uintptr
+}
+
+type vmCountersEx2 struct {
+	countersEx            vmCountersEx
+	privateWorkingSetSize uintptr
+	sharedCommitUsage     uintptr
+}
 
 // PROCESS_MEMORY_COUNTERS_EX structure for GetProcessMemoryInfo
 type PROCESS_MEMORY_COUNTERS_EX struct {
@@ -66,9 +91,33 @@ type PROCESS_MEMORY_COUNTERS_EX struct {
 var appRetriever = &WindowsRetriever{}
 
 type processInfo struct {
-	Pid           int
-	Path          string
-	PackageFamily string
+	Pid                int
+	Path               string
+	PathLower          string
+	BaseLower          string
+	PackageFamily      string
+	PackageFamilyLower string
+}
+
+func (p processInfo) pathLower() string {
+	if p.PathLower != "" {
+		return p.PathLower
+	}
+	return strings.ToLower(filepath.Clean(p.Path))
+}
+
+func (p processInfo) baseLower() string {
+	if p.BaseLower != "" {
+		return p.BaseLower
+	}
+	return filepath.Base(p.pathLower())
+}
+
+func (p processInfo) packageFamilyLower() string {
+	if p.PackageFamilyLower != "" {
+		return p.PackageFamilyLower
+	}
+	return strings.ToLower(p.PackageFamily)
 }
 
 type cpuSample struct {
@@ -233,12 +282,12 @@ func (a *WindowsRetriever) parseShortcut(ctx context.Context, appPath string) (a
 	} else if targetPath != "" && strings.HasSuffix(strings.ToLower(targetPath), ".exe") {
 		iconSourcePath = targetPath
 		if iconPath, iconErr := fileicon.GetFileIconByPath(ctx, targetPath); iconErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("Error getting icon for %s, use default icon: %s", targetPath, iconErr.Error()))
+			util.GetLogger().Error(ctx, fmt.Sprintf("failed to read shortcut target icon, using default: %T", iconErr))
 		} else {
 			icon = common.NewWoxImageAbsolutePath(iconPath)
 		}
 	} else if iconPath, iconErr := fileicon.GetFileIconByPath(ctx, appPath); iconErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Error getting icon for %s, use default icon: %s", appPath, iconErr.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to read application icon, using default: %T", iconErr))
 	} else {
 		icon = common.NewWoxImageAbsolutePath(iconPath)
 	}
@@ -263,7 +312,7 @@ func (a *WindowsRetriever) parseExe(ctx context.Context, appPath string) (appInf
 	// use default icon if no icon is found
 	icon := appIcon
 	if iconPath, iconErr := fileicon.GetFileIconByPath(ctx, appPath); iconErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Error getting icon for %s: %s", appPath, iconErr.Error()))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to read application icon: %T", iconErr))
 	} else {
 		icon = common.NewWoxImageAbsolutePath(iconPath)
 	}
@@ -273,12 +322,12 @@ func (a *WindowsRetriever) parseExe(ctx context.Context, appPath string) (appInf
 	if displayName == "" {
 		// Fallback to exe filename if no display name found
 		displayName = strings.TrimSuffix(filepath.Base(appPath), filepath.Ext(appPath))
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Using exe filename as display name: %s", displayName))
+		util.GetLogger().Debug(ctx, "using executable filename as display name")
 	}
 
 	hasDedicatedIcon, iconCheckErr := fileicon.HasDedicatedExecutableIcon(ctx, appPath)
 	if iconCheckErr != nil {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to classify executable icon for %s: %s", appPath, iconCheckErr.Error()))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to classify executable icon for %s: %s", diagnostic.PathKind(appPath), diagnostic.ErrorKind(iconCheckErr)))
 	}
 	// Filter generic System32 executables to reduce noise after adding System32 to the app index.
 	if isWindowsSystem32Path(appPath) && !hasDedicatedIcon {
@@ -328,7 +377,7 @@ func (a *WindowsRetriever) parseUrlShortcut(ctx context.Context, appPath string)
 	iconSourcePath := appPath
 	if iconFile != "" {
 		if iconPath, iconErr := fileicon.GetFileIconByPath(ctx, iconFile); iconErr != nil {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to get icon from IconFile %s: %s", iconFile, iconErr.Error()))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to get icon from IconFile %s: %s", diagnostic.PathKind(iconFile), diagnostic.ErrorKind(iconErr)))
 		} else {
 			icon = common.NewWoxImageAbsolutePath(iconPath)
 			iconSourcePath = iconFile
@@ -337,7 +386,7 @@ func (a *WindowsRetriever) parseUrlShortcut(ctx context.Context, appPath string)
 	// If IconFile didn't yield an icon, try the .url file itself
 	if icon.ImageData == appIcon.ImageData {
 		if iconPath, iconErr := fileicon.GetFileIconByPath(ctx, appPath); iconErr != nil {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to get icon for url shortcut %s: %s", appPath, iconErr.Error()))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to get icon for url shortcut %s: %s", diagnostic.PathKind(appPath), diagnostic.ErrorKind(iconErr)))
 		} else {
 			icon = common.NewWoxImageAbsolutePath(iconPath)
 		}
@@ -373,14 +422,14 @@ func (a *WindowsRetriever) getFileDisplayName(ctx context.Context, filePath stri
 	// Convert file path to UTF16
 	lpFileName, err := syscall.UTF16PtrFromString(filePath)
 	if err != nil {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to convert file path to UTF16: %s", err.Error()))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to convert file path to UTF16: %s", diagnostic.ErrorKind(err)))
 		return ""
 	}
 
 	// Get version info size
 	size, _, _ := getFileVersionInfoSize.Call(uintptr(unsafe.Pointer(lpFileName)), 0)
 	if size == 0 {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("No version info found for file: %s", filePath))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("No version info found for file: %s", diagnostic.PathKind(filePath)))
 		return ""
 	}
 
@@ -395,7 +444,7 @@ func (a *WindowsRetriever) getFileDisplayName(ctx context.Context, filePath stri
 		uintptr(unsafe.Pointer(&buffer[0])),
 	)
 	if ret == 0 {
-		util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to get version info for file: %s", filePath))
+		util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to get version info for file: %s", diagnostic.PathKind(filePath)))
 		return ""
 	}
 
@@ -410,12 +459,12 @@ func (a *WindowsRetriever) getFileDisplayName(ctx context.Context, filePath stri
 	for _, queryPath := range displayNames {
 		name := a.queryVersionString(ctx, buffer, queryPath)
 		if name != "" {
-			util.GetLogger().Debug(ctx, fmt.Sprintf("Found display name '%s' for file: %s", name, filePath))
+			util.GetLogger().Debug(ctx, fmt.Sprintf("resolved shortcut display name: location=%s", diagnostic.PathKind(filePath)))
 			return name
 		}
 	}
 
-	util.GetLogger().Debug(ctx, fmt.Sprintf("No display name found in version info for file: %s", filePath))
+	util.GetLogger().Debug(ctx, fmt.Sprintf("No display name found in version info for file: %s", diagnostic.PathKind(filePath)))
 	return ""
 }
 
@@ -467,63 +516,21 @@ func (a *WindowsRetriever) GetExtraApps(ctx context.Context) ([]appInfo, error) 
 	return append(append(settingsApps, controlPanelApps...), appsFolderApps...), nil
 }
 
-// getPrivateWorkingSet calculates the private (non-shared) working set size for a process
+// getPrivateWorkingSet returns the private working set size via NtQueryInformationProcess
+// without allocating a full QueryWorkingSet page-entry buffer on every sample.
 func getPrivateWorkingSet(handle syscall.Handle) (uintptr, error) {
-	type PSAPI_WORKING_SET_BLOCK struct {
-		Flags uintptr
-	}
-
-	type PSAPI_WORKING_SET_INFORMATION struct {
-		NumberOfEntries uintptr
-		WorkingSetInfo  [1]PSAPI_WORKING_SET_BLOCK
-	}
-
-	psapi := syscall.NewLazyDLL("psapi.dll")
-	queryWorkingSet := psapi.NewProc("QueryWorkingSet")
-
-	// First call to get the required buffer size
-	var wsInfo PSAPI_WORKING_SET_INFORMATION
-	queryWorkingSet.Call(
+	var counters vmCountersEx2
+	status, _, _ := ntQueryInformationProcess.Call(
 		uintptr(handle),
-		uintptr(unsafe.Pointer(&wsInfo)),
-		unsafe.Sizeof(wsInfo),
+		processVmCounters,
+		uintptr(unsafe.Pointer(&counters)),
+		unsafe.Sizeof(counters),
+		0,
 	)
-
-	if wsInfo.NumberOfEntries == 0 || wsInfo.NumberOfEntries > 1000000 {
-		return 0, fmt.Errorf("invalid number of entries: %d", wsInfo.NumberOfEntries)
+	if int32(status) != 0 {
+		return 0, fmt.Errorf("NtQueryInformationProcess failed with status 0x%x", uint32(status))
 	}
-
-	// Allocate buffer for all entries
-	bufferSize := unsafe.Sizeof(uintptr(0)) + wsInfo.NumberOfEntries*unsafe.Sizeof(PSAPI_WORKING_SET_BLOCK{})
-	buffer := make([]byte, bufferSize)
-
-	// Second call to get actual data
-	ret, _, _ := queryWorkingSet.Call(
-		uintptr(handle),
-		uintptr(unsafe.Pointer(&buffer[0])),
-		bufferSize,
-	)
-
-	if ret == 0 {
-		return 0, fmt.Errorf("QueryWorkingSet failed")
-	}
-
-	// Parse working set entries and count private pages
-	actualEntries := *(*uintptr)(unsafe.Pointer(&buffer[0]))
-	pageSize := uintptr(4096)
-	var privateBytes uintptr
-
-	// Bit 8 of flags indicates if page is shared (1) or private (0)
-	offset := unsafe.Sizeof(uintptr(0))
-	for i := uintptr(0); i < actualEntries; i++ {
-		flags := *(*uintptr)(unsafe.Pointer(&buffer[offset+i*unsafe.Sizeof(uintptr(0))]))
-		isShared := (flags & (1 << 8)) != 0
-		if !isShared {
-			privateBytes += pageSize
-		}
-	}
-
-	return privateBytes, nil
+	return counters.privateWorkingSetSize, nil
 }
 
 func (a *WindowsRetriever) GetProcessStat(ctx context.Context, app appInfo) (*ProcessStat, error) {
@@ -569,11 +576,11 @@ func (a *WindowsRetriever) GetProcessStat(ctx context.Context, app appInfo) (*Pr
 	a.runningProcessesMutex.RUnlock()
 
 	for _, proc := range processes {
-		procPathLower := strings.ToLower(filepath.Clean(proc.Path))
+		procPathLower := proc.pathLower()
 		matched := false
 		if app.Type == AppTypeUWP && uwpFamilyLower != "" {
 			if proc.PackageFamily != "" {
-				matched = strings.ToLower(proc.PackageFamily) == uwpFamilyLower
+				matched = proc.packageFamilyLower() == uwpFamilyLower
 			} else {
 				matched = strings.Contains(procPathLower, "\\windowsapps\\") && strings.Contains(procPathLower, uwpFamilyLower)
 			}
@@ -589,7 +596,7 @@ func (a *WindowsRetriever) GetProcessStat(ctx context.Context, app appInfo) (*Pr
 			)
 
 			if hProcess == 0 {
-				util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to open process %d for %s", proc.Pid, app.Name))
+				util.GetLogger().Debug(ctx, fmt.Sprintf("found process for application: pid=%d", proc.Pid))
 				continue // Skip processes we can't open
 			}
 
@@ -613,27 +620,25 @@ func (a *WindowsRetriever) GetProcessStat(ctx context.Context, app appInfo) (*Pr
 
 			// Try to get private working set
 			privateWS, err := getPrivateWorkingSet(syscall.Handle(hProcess))
+			if err == nil && privateWS > 0 {
+				totalMemory += float64(privateWS)
+				processCount++
+			} else {
+				var memCounters PROCESS_MEMORY_COUNTERS_EX
+				memCounters.cb = uint32(unsafe.Sizeof(memCounters))
 
-			var memCounters PROCESS_MEMORY_COUNTERS_EX
-			memCounters.cb = uint32(unsafe.Sizeof(memCounters))
-
-			ret, _, _ = getProcessMemoryInfo.Call(
-				hProcess,
-				uintptr(unsafe.Pointer(&memCounters)),
-				uintptr(memCounters.cb),
-			)
+				ret, _, _ = getProcessMemoryInfo.Call(
+					hProcess,
+					uintptr(unsafe.Pointer(&memCounters)),
+					uintptr(memCounters.cb),
+				)
+				if ret != 0 {
+					totalMemory += float64(memCounters.PagefileUsage)
+					processCount++
+				}
+			}
 
 			closeHandle.Call(hProcess)
-
-			if ret != 0 {
-				// Use Private Working Set if available, otherwise fall back to Commit Size
-				if err == nil && privateWS > 0 {
-					totalMemory += float64(privateWS)
-				} else {
-					totalMemory += float64(memCounters.PagefileUsage)
-				}
-				processCount++
-			}
 		}
 	}
 
@@ -761,22 +766,19 @@ func (a *WindowsRetriever) GetAppsFolderApps(ctx context.Context) []appInfo {
 
 	entries, listErr := listWindowsAppsFolderEntries()
 	if listErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Error enumerating shell:AppsFolder: %v", listErr))
+		util.GetLogger().Error(ctx, fmt.Sprintf("Error enumerating shell:AppsFolder: %s", diagnostic.ErrorKind(listErr)))
 	}
 	if len(entries) == 0 {
 		util.GetLogger().Info(ctx, "AppsFolder enumeration returned no items, falling back to Get-StartApps")
 		startApps, startAppsErr := a.listStartApps(ctx)
 		if startAppsErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("Error listing Start apps: %v", startAppsErr))
+			util.GetLogger().Error(ctx, fmt.Sprintf("Error listing Start apps: %s", diagnostic.ErrorKind(startAppsErr)))
 			return apps
 		}
 		entries = startApps
 	}
 
 	apps = extraAppsFromFolderEntries(entries, nil, strings.ToLower)
-	for _, app := range apps {
-		util.GetLogger().Info(ctx, fmt.Sprintf("Found AppsFolder app: %s, AppID: %s", app.Name, strings.TrimPrefix(app.Path, "shell:AppsFolder\\")))
-	}
 	util.GetLogger().Info(ctx, fmt.Sprintf("Found %d AppsFolder apps", len(apps)))
 	return apps
 }
@@ -787,7 +789,7 @@ func (a *WindowsRetriever) PrepareExtraApps(ctx context.Context, apps []appInfo)
 	if iconCache, err := os.ReadFile(iconCachePath); err == nil {
 		var cacheMap map[string]string
 		if jsonErr := json.Unmarshal(iconCache, &cacheMap); jsonErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("Error parsing uwp icon cache: %v", jsonErr))
+			util.GetLogger().Error(ctx, fmt.Sprintf("Error parsing uwp icon cache: %s", diagnostic.ErrorKind(jsonErr)))
 		} else {
 			for appID, iconPath := range cacheMap {
 				a.uwpIconCache.Store(appID, iconPath)
@@ -795,12 +797,12 @@ func (a *WindowsRetriever) PrepareExtraApps(ctx context.Context, apps []appInfo)
 			util.GetLogger().Info(ctx, fmt.Sprintf("Loaded %d uwp icon cache", len(cacheMap)))
 		}
 	} else if !os.IsNotExist(err) {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Error reading uwp icon cache: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("Error reading uwp icon cache: %s", diagnostic.ErrorKind(err)))
 	}
 
 	metadataByAppID, metadataErr := a.getUWPAppMetadataBatch(ctx)
 	if metadataErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Error getting UWP app metadata in batch: %v", metadataErr))
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to read UWP application metadata in batch: %T", metadataErr))
 	}
 	for i := range apps {
 		if !strings.HasPrefix(apps[i].Path, "shell:AppsFolder\\") {
@@ -822,7 +824,7 @@ func (a *WindowsRetriever) PrepareExtraApps(ctx context.Context, apps []appInfo)
 					}
 					metadata.CanRunAsAdministrator = metadata.CanRunAsAdministrator || fallback.CanRunAsAdministrator
 				} else {
-					util.GetLogger().Error(ctx, fmt.Sprintf("Error getting UWP app metadata for %s: %v", appID, fallbackErr))
+					util.GetLogger().Error(ctx, fmt.Sprintf("failed to read UWP application metadata: %T", fallbackErr))
 				}
 			}
 			if metadata.Identity != "" {
@@ -853,7 +855,7 @@ func (a *WindowsRetriever) PrepareExtraApps(ctx context.Context, apps []appInfo)
 	})
 	iconCache, err := json.Marshal(cacheMap)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Error marshalling uwp icon cache: %v", err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("Error marshalling uwp icon cache: %s", diagnostic.ErrorKind(err)))
 	} else {
 		os.WriteFile(iconCachePath, iconCache, 0644)
 		util.GetLogger().Info(ctx, fmt.Sprintf("Saved %d uwp icon cache", count))
@@ -1110,12 +1112,13 @@ func (a *WindowsRetriever) GetPid(ctx context.Context, app appInfo) int {
 		appFile, _ = os.Stat(appPathLower)
 	}
 
+	appBaseLower := filepath.Base(appPathLower)
 	// For desktop apps, match by path; for UWP apps, match by package family name
 	for _, proc := range processes {
-		procPathLower := strings.ToLower(filepath.Clean(proc.Path))
+		procPathLower := proc.pathLower()
 		if app.Type == AppTypeUWP && uwpFamilyLower != "" {
 			if proc.PackageFamily != "" {
-				if strings.ToLower(proc.PackageFamily) == uwpFamilyLower {
+				if proc.packageFamilyLower() == uwpFamilyLower {
 					return proc.Pid
 				}
 			} else if strings.Contains(procPathLower, "\\windowsapps\\") && strings.Contains(procPathLower, uwpFamilyLower) {
@@ -1125,7 +1128,7 @@ func (a *WindowsRetriever) GetPid(ctx context.Context, app appInfo) int {
 			if procPathLower == appPathLower {
 				return proc.Pid
 			}
-			if appFile != nil && filepath.Base(procPathLower) == filepath.Base(appPathLower) {
+			if appFile != nil && proc.baseLower() == appBaseLower {
 				if procFile, err := os.Stat(proc.Path); err == nil && os.SameFile(appFile, procFile) {
 					return proc.Pid
 				}
@@ -1206,10 +1209,22 @@ func (a *WindowsRetriever) getRunningProcesses(ctx context.Context) []processInf
 			continue
 		}
 
+		var pathLower, baseLower string
+		if path != "" {
+			pathLower = strings.ToLower(filepath.Clean(path))
+			baseLower = filepath.Base(pathLower)
+		}
+		var packageFamilyLower string
+		if packageFamily != "" {
+			packageFamilyLower = strings.ToLower(packageFamily)
+		}
 		infos = append(infos, processInfo{
-			Pid:           int(pid),
-			Path:          path,
-			PackageFamily: packageFamily,
+			Pid:                int(pid),
+			Path:               path,
+			PathLower:          pathLower,
+			BaseLower:          baseLower,
+			PackageFamily:      packageFamily,
+			PackageFamilyLower: packageFamilyLower,
 		})
 	}
 
@@ -1342,13 +1357,13 @@ func (a *WindowsRetriever) getUWPAppMetadata(ctx context.Context, appID string) 
 	// Keep the single-app fallback isolated from profile output as well.
 	output, err := shell.RunOutput("powershell", "-NoProfile", "-NonInteractive", "-Command", powershellCmd)
 	if err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Error running powershell command for UWP app %s: %v", appID, err))
+		util.GetLogger().Error(ctx, fmt.Sprintf("UWP metadata PowerShell command failed: %T", err))
 		return uwpAppMetadata{}, err
 	}
 
 	outputStr := strings.TrimSpace(string(output))
 	if outputStr == "" {
-		util.GetLogger().Error(ctx, fmt.Sprintf("No output from PowerShell for UWP app %s", appID))
+		util.GetLogger().Error(ctx, "UWP metadata PowerShell command returned no output")
 		return uwpAppMetadata{}, fmt.Errorf("no output from PowerShell")
 	}
 
@@ -1376,7 +1391,7 @@ func (a *WindowsRetriever) getUWPAppMetadata(ctx context.Context, appID string) 
 
 	// Verify the path exists
 	if _, err := os.Stat(iconPath); os.IsNotExist(err) {
-		util.GetLogger().Error(ctx, fmt.Sprintf("Icon path does not exist for UWP app %s: %s", appID, iconPath))
+		util.GetLogger().Error(ctx, "UWP application icon path does not exist")
 
 		// Try to find any icon file in the app directory as fallback
 		packageFamilyName := strings.Split(appID, "!")[0]

@@ -35,6 +35,7 @@ type InteractionServices interface {
 	UnsubscribeTerminal(ctx context.Context, uiSessionID string, terminalSessionID string) error
 	ShowTooltip(ctx context.Context, sessionID string, options TooltipOptions) error
 	HideTooltip(ctx context.Context, sessionID string, name string) error
+	MediaPlaybackIndicator(ctx context.Context) (keyword string, playing bool)
 	GlanceItems(ctx context.Context, sessionID string, keys []plugin.GlanceKey, reason plugin.GlanceRefreshReason) ([]plugin.GlanceItemUI, error)
 	ExecuteGlanceAction(ctx context.Context, sessionID string, pluginID string, glanceID string, actionID string) error
 	LoadLazyResultImage(ctx context.Context, sessionID string, token string) (common.WoxImage, error)

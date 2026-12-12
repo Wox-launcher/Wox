@@ -1,23 +1,17 @@
 package test
 
 import (
-	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"wox/util/permission"
+	"wox/internal/apphelpers"
 )
 
-// TestMain handles permission probe subprocesses before they can rerun the suite
-// and concurrently initialize the same test database.
+// Handle self-exec commands before a child can initialize the test database a second time.
 func TestMain(m *testing.M) {
-	if permission.IsMacOSPermissionProbeProcess() {
-		if err := json.NewEncoder(os.Stdout).Encode(permission.GetMacOSPermissionStatusDirect(context.Background())); err != nil {
-			os.Exit(1)
-		}
-		os.Exit(0)
+	if code, handled := apphelpers.Dispatch(os.Args[1:]); handled {
+		os.Exit(code)
 	}
 	os.Exit(m.Run())
 }

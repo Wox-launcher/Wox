@@ -19,9 +19,10 @@ import (
 )
 
 var (
-	httpClient  *http.Client
-	clientMutex sync.Mutex
-	defaultUA   = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
+	httpClient          *http.Client
+	currentHTTPProxyURL string
+	clientMutex         sync.Mutex
+	defaultUA           = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
 
 	// fallbackDNSServers are used when the primary DNS resolution fails (e.g., "no such host").
 	fallbackDNSServers = []string{"1.1.1.1:53", "8.8.8.8:53"}
@@ -46,7 +47,7 @@ func doRequest(req *http.Request) ([]byte, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("http %s %s failed, status code: %d", req.Method, req.URL, resp.StatusCode)
+		return nil, &HTTPStatusError{Method: req.Method, URL: req.URL.String(), StatusCode: resp.StatusCode}
 	}
 
 	return io.ReadAll(resp.Body)
@@ -57,7 +58,7 @@ func doRequestWithClient(req *http.Request, client *http.Client, allowFallback b
 	if err != nil && allowFallback && shouldRetryWithFallback(err) {
 		fallbackClient := getFallbackHTTPClient(req.Context())
 		if fallbackClient != nil {
-			GetLogger().Warn(req.Context(), fmt.Sprintf("dns resolution failed, retrying with fallback resolver: %v", err))
+			GetLogger().Warn(req.Context(), "dns resolution failed, retrying with fallback resolver")
 			return doRequestWithClient(req.Clone(req.Context()), fallbackClient, false)
 		}
 	}
@@ -79,18 +80,10 @@ type HTTPStatusError struct {
 	StatusCode int
 }
 
-func (e *HTTPStatusError) Error() string {
-	return fmt.Sprintf("http %s %s failed, status code: %d", e.Method, redactURLQuery(e.URL), e.StatusCode)
-}
+func (e *HTTPStatusError) HTTPStatusCode() int { return e.StatusCode }
 
-func redactURLQuery(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	parsed.RawQuery = ""
-	parsed.Fragment = ""
-	return parsed.String()
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("http %s failed, status code: %d", e.Method, e.StatusCode)
 }
 
 // HttpOpen performs a GET and returns the response so callers can sniff before reading the body.
@@ -171,6 +164,46 @@ func HttpDownloadWithProgress(ctx context.Context, url string, dest string, prog
 	return httpDownloadWithClient(ctx, req, dest, progressCallback, GetHTTPClient(ctx), true)
 }
 
+// HttpDownloadBytes downloads a small resource with a hard size limit and reports transferred bytes.
+func HttpDownloadBytes(ctx context.Context, url string, limit int64, progress func(int64, int64)) ([]byte, error) {
+	req, err := newRequest(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("Accept-Encoding", "identity")
+	resp, err := doRequestWithClient(req, GetHTTPClient(ctx), true)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, &HTTPStatusError{Method: req.Method, URL: url, StatusCode: resp.StatusCode}
+	}
+	if resp.ContentLength > limit {
+		return nil, fmt.Errorf("download exceeds %d bytes", limit)
+	}
+	var data bytes.Buffer
+	reader := io.LimitReader(resp.Body, limit+1)
+	buffer := make([]byte, 32*1024)
+	for {
+		n, err := reader.Read(buffer)
+		data.Write(buffer[:n])
+		if int64(data.Len()) > limit {
+			return nil, fmt.Errorf("download exceeds %d bytes", limit)
+		}
+		if n > 0 && progress != nil {
+			progress(int64(data.Len()), resp.ContentLength)
+		}
+		if err == io.EOF {
+			return data.Bytes(), nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
 // ApplyHTTPProxy installs the current proxy switch and address on the shared client.
 // A disabled switch clears the explicit proxy immediately, even when an address is still stored.
 func ApplyHTTPProxy(ctx context.Context, enabled bool, proxyURL string) {
@@ -190,6 +223,7 @@ func UpdateHTTPProxy(ctx context.Context, proxyUrl string) {
 		// An empty address means Wox's own proxy is off. Drop the explicit client so the
 		// next request uses the same default transport as a startup with the switch off.
 		// Keeping the previous client is why turning the switch off still dialed the old proxy.
+		currentHTTPProxyURL = ""
 		if httpClient == nil {
 			return
 		}
@@ -201,15 +235,23 @@ func UpdateHTTPProxy(ctx context.Context, proxyUrl string) {
 
 	proxyURL, err := url.Parse(proxyUrl)
 	if err != nil {
-		GetLogger().Error(ctx, fmt.Sprintf("failed to parse proxy url: %s", err.Error()))
+		GetLogger().Error(ctx, "failed to parse HTTP proxy URL")
 		return
 	}
 
-	GetLogger().Info(ctx, fmt.Sprintf("updating HTTP proxy, url: %s", proxyUrl))
+	GetLogger().Info(ctx, "enabled HTTP proxy")
+	currentHTTPProxyURL = proxyUrl
 	httpClient = &http.Client{
 		Transport: network.Wrap(&http.Transport{Proxy: http.ProxyURL(proxyURL)}),
 	}
 	closeIdleHTTPClient(previous)
+}
+
+// CurrentHTTPProxyURL returns the active explicit proxy URL so short-lived helpers can mirror it.
+func CurrentHTTPProxyURL() string {
+	clientMutex.Lock()
+	defer clientMutex.Unlock()
+	return currentHTTPProxyURL
 }
 
 func closeIdleHTTPClient(client *http.Client) {
@@ -301,7 +343,7 @@ func httpDownloadWithClient(ctx context.Context, req *http.Request, dest string,
 		if allowFallback && shouldRetryWithFallback(err) {
 			fallbackClient := getFallbackHTTPClient(ctx)
 			if fallbackClient != nil {
-				GetLogger().Warn(ctx, fmt.Sprintf("dns resolution failed, retrying download with fallback resolver: %v", err))
+				GetLogger().Warn(ctx, "dns resolution failed, retrying download with fallback resolver")
 				return httpDownloadWithClient(ctx, req.Clone(ctx), dest, progressCallback, fallbackClient, false)
 			}
 		}
@@ -310,7 +352,7 @@ func httpDownloadWithClient(ctx context.Context, req *http.Request, dest string,
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("http download %s failed, status code: %d", req.URL, resp.StatusCode)
+		return &HTTPStatusError{Method: req.Method, URL: req.URL.String(), StatusCode: resp.StatusCode}
 	}
 
 	out, err := os.CreateTemp(filepath.Dir(dest), ".wox-download-*")

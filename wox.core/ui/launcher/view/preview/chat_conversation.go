@@ -54,7 +54,7 @@ func prepareChatConversation(props ChatConversationProps) ChatPreviewProps {
 		}
 	}
 	p.Input.Width = width
-	p.Input.Height = chatComposerHeightForAttachments(p.Input.Attachments, chatComposerVisibleLines(p.Input.Editing.Text, width, p.Input.Window, p.Input.RichRuns, p.Input.DensityScale), p.Input.DensityScale) + ChatProjectToolbarExtra(p.Input, width)
+	p.Input.Height = chatComposerHeightForAttachments(p.Input.Attachments, chatComposerVisibleLines(p.Input.Editing.Text, width, p.Input.Window, p.Input.RichRuns, p.Input.DensityScale), p.Input.DensityScale) + ChatProjectToolbarExtra(p.Input, width) + chatStatusHeight(p.Input)
 	height := max(float32(0), p.Height-14-p.Input.Height)
 	if p.Header != nil {
 		height -= p.Header.Height
@@ -108,7 +108,16 @@ func prepareChatConversation(props ChatConversationProps) ChatPreviewProps {
 		catalog.Width = width
 		catalog.Height = ChatCatalogHeight(catalog.ContentHeight, catalog.Label != "", height)
 		if catalog.Picker {
-			catalog.Width = min(width, ChatScaledSize(catalog.DensityScale, 560))
+			maxWidth := float32(560)
+			switch p.Panel {
+			case "models":
+				maxWidth = 488
+			case "reasoning":
+				maxWidth = 244
+			case "context":
+				maxWidth = 304
+			}
+			catalog.Width = min(width, ChatScaledSize(catalog.DensityScale, maxWidth))
 			// Content height is scaled already; the header follows the same density.
 			catalog.Height = ChatPickerHeight(catalog.ContentHeight, catalog.DensityScale, height)
 		}

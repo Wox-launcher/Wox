@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"wox/ui/contract"
@@ -70,10 +71,14 @@ type aiSettingsController struct {
 	// Shared AI model catalog. Loaded on demand by requirement/plugin/chat surfaces that
 	// need to populate selectAIModel options or let the user pick a chat model. Cleared
 	// whenever AIProviders change so the next access refetches.
-	models        []aiModel
-	modelsLoading bool
-	modelsLoaded  bool
-	modelsError   string
+	models []aiModel
+	// Keep capabilities off aiModel, whose JSON and equality represent only the saved identity.
+	modelRevision       atomic.Uint64
+	capabilitiesChanged bool
+	modelInfo           map[aiModel]contract.AIModel
+	modelsLoading       bool
+	modelsLoaded        bool
+	modelsError         string
 
 	// Shared AI skill catalog. Loaded on demand by chat preview for skill-tag resolution
 	// and the skill picker. Cleared whenever AISkills change so the next access refetches.
@@ -196,6 +201,9 @@ func (c *aiSettingsController) SetProviderError(msg string) {
 // ResetModels marks the shared model catalog as stale so the next access refetches it
 // from core. Called after AIProviders settings change (applyAISettingsRawLocked).
 func (c *aiSettingsController) ResetModels() {
+	c.modelRevision.Add(1)
+	c.modelsLoading = false
+	c.modelInfo = nil
 	c.modelsLoaded = false
 	c.modelsError = ""
 }
@@ -378,11 +386,14 @@ func (c *aiSettingsController) SetPluginMentionsError(msg string) {
 // onLoaded runs in the UI apply transaction and receives the freshly loaded models.
 func (c *aiSettingsController) LoadAIModels(ctx context.Context, service contract.AICatalogSettingsServices, sessionID string, onLoaded func(models []aiModel)) {
 	timeoutCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	revision := c.modelRevision.Load()
 	loaded, err := service.AIModels(timeoutCtx, sessionID)
 	cancel()
 	models := make([]aiModel, len(loaded))
+	info := make(map[aiModel]contract.AIModel, len(loaded))
 	for index, model := range loaded {
 		models[index] = aiModel{Name: model.Name, Provider: model.Provider, ProviderAlias: model.ProviderAlias}
+		info[models[index]] = model
 	}
 	if err == nil {
 		sort.Slice(models, func(i, j int) bool {
@@ -392,8 +403,16 @@ func (c *aiSettingsController) LoadAIModels(ctx context.Context, service contrac
 		})
 	}
 	c.deps.OnUI("apply AI model catalog", func() {
+		if revision != c.modelRevision.Load() {
+			return
+		}
 		if err == nil {
 			c.SetModels(models)
+			c.modelInfo = info
+			if c.capabilitiesChanged {
+				c.refreshModelCapabilities()
+				c.capabilitiesChanged = false
+			}
 		} else {
 			c.SetModelsError(err.Error())
 		}

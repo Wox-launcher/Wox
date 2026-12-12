@@ -271,3 +271,45 @@ func TestTimerSchemaMatchesRuntime(t *testing.T) {
 		}
 	}
 }
+
+func TestTimerTextAlignCenterCentersDigitsHorizontally(t *testing.T) {
+	renderTimer := func(textAlign string) *ui.DisplayList {
+		v := NewView()
+		v.SetTree(mustParse(t, fmt.Sprintf(`{
+			"version": 1,
+			"root": {
+				"type": "stack",
+				"props": {"style": {"height": 76}},
+				"children": [{
+					"type": "column",
+					"props": {"style": {"left": 0, "right": 0, "top": 0, "bottom": 0, "padding": 8, "alignItems": "center", "justifyContent": "center"}},
+					"children": [{
+						"type": "timer",
+						"key": "time",
+						"props": {
+							"direction": "down",
+							"duration": 20000,
+							"elapsed": 1000,
+							"format": "MM:SS",
+							"running": true,
+							"style": {"fontSize": 22, "textAlign": %q}
+						}
+					}]
+				}]
+			}
+		}`, textAlign)))
+		var events []recordedEvent
+		host := layoutHost(v, &events)
+		defer host.Dispose()
+
+		dl := &ui.DisplayList{}
+		host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: 200, Height: 76}, PixelSize: ui.PixelSize{Width: 200, Height: 76}, Scale: 1})
+		return dl
+	}
+
+	startDL := renderTimer("start")
+	centeredDL := renderTimer("center")
+	if startDL.Compare(centeredDL) == nil {
+		t.Fatal("expected textAlign=center to shift timer digit draw commands horizontally compared to textAlign=start")
+	}
+}

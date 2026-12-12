@@ -4,20 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"strconv"
+	"slices"
 	"wox/ai"
 	"wox/analytics"
-	"wox/appcontrol"
 	"wox/cloudsync"
 	"wox/database"
+	"wox/developerapi"
+	"wox/internal/apphelpers"
 	"wox/migration"
 	"wox/network"
+	browserbridge "wox/plugin/system/browser/bridge"
 	"wox/privacy"
 	"wox/supervisor"
 	"wox/telemetry"
+	"wox/util/diagnostic"
 
 	"runtime"
 	"strings"
@@ -36,54 +40,44 @@ import (
 	"wox/util/mainthread"
 	"wox/util/overlay"
 	"wox/util/overlay/imageoverlay"
-	"wox/util/permission"
+	"wox/util/power"
 	"wox/util/selection"
+	"wox/util/windowhook"
 
 	golauncher "wox/ui/launcher"
 	woxui "wox/ui/runtime"
 
 	_ "wox/plugin/host"
+	_ "wox/plugin/host/wasm"
 	_ "wox/plugin/thirdparty"
 
 	// import all hosts
 
 	// import all system plugins
 	_ "wox/plugin/system"
-
-	_ "wox/plugin/system/sys"
-
 	_ "wox/plugin/system/app"
-
-	_ "wox/plugin/system/chat"
-
-	_ "wox/plugin/system/calculator"
-
-	_ "wox/plugin/system/converter"
-
-	_ "wox/plugin/system/clipboard"
-
-	_ "wox/plugin/system/mediaplayer"
-
-	_ "wox/plugin/system/notes"
-	_ "wox/plugin/system/snippets"
-
-	_ "wox/plugin/system/shell"
-
-	_ "wox/plugin/system/emoji"
-
-	_ "wox/plugin/system/quickjump"
-
+	_ "wox/plugin/system/browser"
 	_ "wox/plugin/system/browser_bookmark"
-
-	_ "wox/plugin/system/websearch"
-
+	_ "wox/plugin/system/calculator"
+	_ "wox/plugin/system/chat"
+	_ "wox/plugin/system/clipboard"
+	_ "wox/plugin/system/converter"
+	_ "wox/plugin/system/doctor"
+	_ "wox/plugin/system/emoji"
+	_ "wox/plugin/system/feedback"
 	_ "wox/plugin/system/file_search"
-
+	_ "wox/plugin/system/folder"
 	_ "wox/plugin/system/glance"
-
+	_ "wox/plugin/system/mediaplayer"
+	_ "wox/plugin/system/quickjump"
+	_ "wox/plugin/system/screenshot"
+	_ "wox/plugin/system/shell"
+	_ "wox/plugin/system/smoke_automation"
+	_ "wox/plugin/system/snippets"
+	_ "wox/plugin/system/sys"
+	_ "wox/plugin/system/websearch"
 	_ "wox/plugin/system/window_manager"
-
-	_ "wox/plugin/system/wox_memory"
+	_ "wox/plugin/system/wpm"
 )
 
 var embeddedGoUIApp *golauncher.App
@@ -128,20 +122,21 @@ func main() {
 	// without opening their UI. Clear it once, before spawning any child processes,
 	// rather than changing the process environment around concurrent Shell launches.
 	_ = os.Unsetenv("ELECTRON_RUN_AS_NODE")
+	if browserbridge.IsHostInvocation(os.Args[1:]) {
+		dir, err := util.ResolveWoxDataDirectory()
+		if err != nil || browserbridge.RunHost(dir) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if code, handled := apphelpers.Dispatch(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	configureSupervisor()
 	if privacy.IsCleanupProcess(os.Args) {
 		os.Exit(privacy.RunCleanupProcess(os.Args))
 	}
 
-	// Permission APIs cache an initial denial for the lifetime of a process. Run the
-	// passive checks before AppKit and the normal Wox lifecycle initialize so the
-	// parent can observe permissions granted while it is already running.
-	if permission.IsMacOSPermissionProbeProcess() {
-		if err := json.NewEncoder(os.Stdout).Encode(permission.GetMacOSPermissionStatusDirect(context.Background())); err != nil {
-			os.Exit(1)
-		}
-		return
-	}
 	if supervisor.GetManager().IsSupervisorArg(os.Args) {
 		ctx := util.NewTraceContext()
 		if locationErr := util.GetLocation().Init(); locationErr != nil {
@@ -194,6 +189,7 @@ func main() {
 		return nil
 	})
 	mainthread.SetDispatcher(nil)
+	developerapi.Default.Stop()
 	if embeddedGoUIApp != nil {
 		_ = embeddedGoUIApp.Close()
 	}
@@ -204,8 +200,11 @@ func main() {
 }
 
 func run() {
-	// Private mode cleanup must run before location initialization creates files or the logger opens them.
-	if err := privacy.PrepareAtStartup(); err != nil {
+	ctx := util.NewTraceContext()
+	// Check for an existing instance before private-mode cleanup so a second launch
+	// cannot wipe files owned by a running session; cleanup also precedes location init.
+	primary, err := prepareStartupSession(ctx, supervisor.GetManager().IsChildArg(os.Args))
+	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "failed to prepare private Wox session: %v\n", err)
 		os.Exit(1)
 	}
@@ -221,7 +220,6 @@ func run() {
 		util.GetLogger().Error(context.Background(), fmt.Sprintf("main panic: %s\n%s", err.Error(), debug.Stack()))
 	})
 
-	ctx := util.NewTraceContext()
 	if supervisor.DebugModeEnabled() {
 		util.GetLogger().SetLevel("debug")
 	}
@@ -229,20 +227,16 @@ func run() {
 	util.GetLogger().Info(ctx, fmt.Sprintf("Wox starting: %s", updater.CURRENT_VERSION))
 	util.GetLogger().Info(ctx, fmt.Sprintf("diagnostic debug mode: enabled=%t", supervisor.DebugModeEnabled()))
 	util.GetLogger().Info(ctx, fmt.Sprintf("golang version: %s", strings.ReplaceAll(runtime.Version(), "go", "")))
-	util.GetLogger().Info(ctx, fmt.Sprintf("wox data location: %s", util.GetLocation().GetWoxDataDirectory()))
-	util.GetLogger().Info(ctx, fmt.Sprintf("user data location: %s", util.GetLocation().GetUserDataDirectory()))
+	util.GetLogger().Info(ctx, fmt.Sprintf("wox data location: %s", diagnostic.PathKind(util.GetLocation().GetWoxDataDirectory())))
+	util.GetLogger().Info(ctx, fmt.Sprintf("user data location: %s", diagnostic.PathKind(util.GetLocation().GetUserDataDirectory())))
 	if util.GetLocation().IsPortableUserData() {
 		util.GetLogger().Info(ctx, "portable user data: using the wox-user directory beside the executable")
 	}
 	updater.CleanupStaleBackup(ctx)
-	if execPath, execErr := os.Executable(); execErr == nil {
-		util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d, executable: %s, args: %v", os.Getpid(), execPath, os.Args))
-	} else {
-		util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d, executable: <error>, args: %v", os.Getpid(), os.Args))
-	}
-	// Keep cold-start protocol URLs and .wox file opens until the embedded UI is
-	// ready. A second process already forwards these to the running instance.
-	startupDeepLinks := util.CollectStartupDeepLinks(os.Args[1:])
+	util.GetLogger().Info(ctx, fmt.Sprintf("startup pid: %d", os.Getpid()))
+	// macOS supplies launch URLs and files through AppKit rather than argv.
+	startupArgs := slices.Concat(os.Args[1:], woxui.TakePendingProtocolURLs())
+	startupDeepLinks := util.CollectStartupDeepLinks(startupArgs)
 
 	// Check for an existing instance BEFORE doing any heavy initialization (database, analytics,
 	// migrations). When this process is launched as a one-shot deeplink forwarder (e.g. via the
@@ -250,35 +244,13 @@ func run() {
 	// Running the full startup sequence in that case wastes time and leaves an orphan process,
 	// because the native UI event loop keeps the main goroutine alive even after run()
 	// returns. Using os.Exit(0) is the only reliable way to terminate cleanly here.
-	if existingPort := getExistingInstancePort(ctx); existingPort > 0 {
-		util.GetLogger().Info(ctx, fmt.Sprintf("there is existing instance running, port: %d", existingPort))
-
-		// if args has deeplink, post it to the existing instance and exit immediately
-		for _, deeplink := range startupDeepLinks {
-			_, postDeepLinkErr := util.HttpPost(ctx, fmt.Sprintf("http://127.0.0.1:%d/deeplink", existingPort), map[string]string{
-				"deeplink": deeplink,
-			})
-			if postDeepLinkErr != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("failed to post deeplink to existing instance: %s", postDeepLinkErr.Error()))
-			} else {
-				util.GetLogger().Info(ctx, "post deeplink to existing instance successfully, bye~")
-			}
-			// Exit regardless of success/failure: this process has no further role.
-			os.Exit(0)
+	if primary == nil {
+		if err := forwardLaunch(startupDeepLinks); err != nil {
+			util.GetLogger().Error(ctx, fmt.Sprintf("forward launch: %v", err))
+			os.Exit(1)
 		}
-
-		// show existing instance if no deeplink is provided
-		_, postShowErr := util.HttpPost(ctx, fmt.Sprintf("http://127.0.0.1:%d/show", existingPort), "")
-		if postShowErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to show existing instance: %s", postShowErr.Error()))
-		} else {
-			util.GetLogger().Info(ctx, "show existing instance successfully, bye~")
-		}
-		// Exit regardless: the main goroutine is blocked in mainthread's event loop and will
-		// never terminate on its own, so os.Exit is required to avoid a zombie process.
 		os.Exit(0)
 	}
-
 	if util.IsProd() || supervisor.DebugModeEnabled() {
 		if captureErr := supervisor.GetManager().ConfigureCrashCapture(ctx, crashCaptureAssets()); captureErr != nil {
 			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to configure crash capture: %s", captureErr.Error()))
@@ -287,9 +259,10 @@ func run() {
 	// Production and diagnostic launches run under an external supervisor so native crashes
 	// can still be recorded after the Go process is no longer able to write logs.
 	if (util.IsProd() || supervisor.DebugModeEnabled()) && !supervisor.GetManager().IsChildArg(os.Args) {
-		if supervisorErr := supervisor.GetManager().StartSupervisorDetached(ctx, true); supervisorErr != nil {
+		if supervisorErr := supervisor.GetManager().StartSupervisorDetached(ctx, true, startupArgs...); supervisorErr != nil {
 			util.GetLogger().Error(ctx, fmt.Sprintf("failed to start crash supervisor; continuing without supervision: %s", supervisorErr.Error()))
 		} else {
+			primary.Close()
 			util.GetLogger().Info(ctx, "crash supervisor started, exiting bootstrap process")
 			os.Exit(0)
 		}
@@ -301,6 +274,7 @@ func run() {
 		if relaunchErr := util.RelaunchLinuxFromDesktopEntry(ctx); relaunchErr != nil {
 			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to relaunch from Linux desktop entry: %s", relaunchErr.Error()))
 		} else {
+			primary.Close()
 			util.GetLogger().Info(ctx, "relaunched from Linux desktop entry, exiting current process")
 			supervisor.GetManager().MarkCleanExit(ctx)
 			os.Exit(0)
@@ -316,6 +290,7 @@ func run() {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to initialize database: %s", err.Error()))
 		return
 	}
+	recoveredDatabase, recoverySyncReady := prepareDatabaseRecovery(ctx)
 
 	if err := analytics.Init(ctx, database.GetDB()); err != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to initialize analytics: %s", err.Error()))
@@ -326,21 +301,12 @@ func run() {
 		// In some cases, we might want to exit if migration fails, but for now we just log it.
 	}
 
-	serverPort, serverPortErr := resolveServerPort(ctx)
-	if serverPortErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to get server port: %s", serverPortErr.Error()))
+	skipOther, hookErr := windowhook.PrepareRuntime(resource.OthersFS)
+	if hookErr != nil {
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to prepare window hook runtime: %s", hookErr.Error()))
 		return
 	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("server port: %d", serverPort))
-	ui.GetUIManager().UpdateServerPort(serverPort)
-	common.SetServerPort(serverPort)
-
-	writeErr := os.WriteFile(util.GetLocation().GetAppLockPath(), []byte(fmt.Sprintf("%d", serverPort)), 0644)
-	if writeErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to write lock file: %s", writeErr.Error()))
-	}
-
-	extractErr := resource.Extract(ctx)
+	extractErr := resource.Extract(ctx, skipOther)
 	if extractErr != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to extract embed file: %s", extractErr.Error()))
 		return
@@ -356,8 +322,10 @@ func run() {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restore private mode settings: %s", err.Error()))
 		return
 	}
-	// Apply the persisted backend before the first native renderer is created.
-	woxui.ConfigureSoftwareRendering(woxSetting.UseSoftwareRendering.Get())
+	// Default the main Windows UI to WARP to avoid hardware GPU driver memory overhead.
+	// Short-lived helper subprocesses (such as screenshot capture via apphelpers.Dispatch)
+	// exit before reaching run() and keep the default hardware GPU backend.
+	woxui.ConfigureSoftwareRendering(util.IsWindows())
 	if !supervisor.DebugModeEnabled() {
 		util.GetLogger().SetLevel(woxSetting.LogLevel.Get())
 	}
@@ -369,13 +337,11 @@ func run() {
 	network.SetErrorTranslator(func() string {
 		return i18n.GetI18nManager().TranslateWox(context.Background(), "ui_offline_unavailable")
 	})
-	initCloudSync(ctx)
-
-	langErr := i18n.GetI18nManager().UpdateLang(ctx, woxSetting.LangCode.Get())
-	if langErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to initialize lang(%s): %s", woxSetting.LangCode.Get(), langErr.Error()))
-		return
+	if recoverySyncReady {
+		initCloudSync(ctx)
 	}
+
+	ui.InitializeLanguage(ctx)
 
 	util.Go(ctx, "start ai command store manager", func() {
 		ai.GetStoreManager().Start(util.NewTraceContext())
@@ -396,7 +362,7 @@ func run() {
 				ui.GetUIManager().GetUI(actionCtx).ChangeQuery(actionCtx, common.PlainQuery{QueryType: plugin.QueryTypeInput, QueryText: "feedback crash "})
 			}},
 		})
-		util.GetLogger().Info(ctx, fmt.Sprintf("pending crash report is ready for a GitHub issue: %s", incident.ReportPath))
+		util.GetLogger().Info(ctx, fmt.Sprintf("pending crash report is ready for a GitHub issue: %s", diagnostic.PathKind(incident.ReportPath)))
 	}
 	if result, ok := supervisor.TakeTaskResult(); ok && result.Type == supervisor.TaskRestore {
 		if result.OK {
@@ -436,14 +402,16 @@ func run() {
 
 	// Start plugins before registering the collected hotkeys.
 	plugin.GetPluginManager().Start(ctx, shareUI)
+	ai.SetModelProviders(woxSetting.AIProviders.Get())
+	ai.StartModelCatalog(ctx, func() { shareUI.ReloadChatResources(ctx, "capabilities") })
 
 	selection.InitSelection()
 
 	// Daily automatic backup. The loop itself checks the setting and whether today already has one.
 	setting.GetSettingManager().StartAutoBackup(ctx)
 
-	// Start MRU cleanup
-	setting.GetSettingManager().StartMRUCleanup(ctx)
+	// Start homepage record cleanup
+	setting.GetSettingManager().StartHomepageCleanup(ctx)
 
 	// Start image cache cleanup
 	imagecache.StartCleanupRoutine(ctx)
@@ -495,9 +463,27 @@ func run() {
 		embeddedGoUIApp = nil
 		return
 	}
+	showDatabaseRecovery(ctx, recoveredDatabase, recoverySyncReady)
+	if util.IsWindows() {
+		util.Go(ctx, "clean up window hook runtime", func() {
+			windowhook.CleanupRuntime(ctx)
+		})
+	}
 	woxui.SetProtocolURLHandler(func(deeplink string) {
 		ui.GetUIManager().ProcessDeeplink(util.NewTraceContext(), deeplink)
 	})
+	if supervisor.GetManager().IsChildArg(os.Args) {
+		supervisor.GetManager().StartUIHeartbeat(ctx, woxui.Post)
+	}
+	woxui.SetSystemWakeHandler(power.Watch(ctx, func() {
+		wakeCtx := util.NewTraceContext()
+		if err := ui.GetUIManager().RegisterAllHotkeys(wakeCtx); err != nil {
+			util.GetLogger().Warn(wakeCtx, "failed to restore hotkeys after wake: "+err.Error())
+		}
+		plugin.GetPluginManager().CheckHostsAfterWake()
+		clipboard.CheckAfterWake()
+		plugin.GetPluginManager().CheckWatchersAfterWake(wakeCtx)
+	}))
 	for _, deeplink := range startupDeepLinks {
 		// The launcher is already shown on startup, so toggling here would
 		// immediately hide it when a URL starts the first Wox instance.
@@ -513,64 +499,19 @@ func run() {
 	} else if automationInfo.Address != "" {
 		util.GetLogger().Info(ctx, fmt.Sprintf("test automation listening on %s", automationInfo.Address))
 	}
-	util.Go(ctx, "start primary instance control server", func() {
-		err := appcontrol.ServeAndWait(ctx, serverPort, appcontrol.Handlers{
-			PreviewFileMedia: appcontrol.NewFileMediaHandler(),
-			Show: func(requestCtx context.Context) error {
+	util.Go(ctx, "primary instance IPC", func() {
+		serveLaunches(primary, func(links []string) {
+			requestCtx := util.NewTraceContext()
+			if len(links) == 0 {
 				ui.GetUIManager().GetUI(requestCtx).ShowApp(requestCtx, common.ShowContext{SelectAll: true})
-				return nil
-			},
-			DeepLink: func(requestCtx context.Context, deepLink string) error {
-				ui.GetUIManager().ProcessDeeplink(requestCtx, deepLink)
-				return nil
-			},
+				return
+			}
+			for _, link := range links {
+				ui.GetUIManager().ProcessDeeplink(requestCtx, link)
+			}
 		})
-		if err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("primary instance control server stopped: %s", err.Error()))
-		}
 	})
-}
-
-func resolveServerPort(ctx context.Context) (int, error) {
-	if util.IsProd() {
-		return util.GetAvailableTcpPort(ctx)
+	if err := developerapi.Default.Start(ctx); err != nil {
+		util.GetLogger().Error(ctx, fmt.Sprintf("start developer API: %v", err))
 	}
-
-	testPort, testErr := util.GetTestServerPortOverride()
-	if testErr == nil {
-		return testPort, nil
-	}
-
-	return util.DefaultDevServerPort, nil
-}
-
-// retrieves the instance port from the existing instance lock file.
-// It returns 0 if the lock file doesn't exist or fails to read the file.
-func getExistingInstancePort(ctx context.Context) int {
-	filePath := util.GetLocation().GetAppLockPath()
-	if !util.IsFileExists(filePath) {
-		return 0
-	}
-
-	file, err := os.ReadFile(filePath)
-	if err != nil {
-		return 0
-	}
-
-	port, err := strconv.Atoi(string(file))
-	if err != nil {
-		return 0
-	}
-
-	//check if the port is valid
-	response, err := util.HttpGet(ctx, fmt.Sprintf("http://127.0.0.1:%d/ping", port))
-	if err != nil {
-		return 0
-	}
-
-	if !strings.Contains(string(response), "pong") {
-		return 0
-	}
-
-	return port
 }

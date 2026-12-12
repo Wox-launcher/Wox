@@ -46,5 +46,5 @@ def close_current_connection(ws: Any) -> bool:
     waiting_for_response.clear()
     for _request_id, future in pending:
         if not future.done():
-            future.set_exception(RuntimeError("host websocket disconnected"))
+            future.set_exception(RuntimeError("host IPC disconnected"))
     return True

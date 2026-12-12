@@ -67,12 +67,13 @@ type TextInputState = input.TextInputState
 type PointerEventKind = input.PointerEventKind
 
 const (
-	PointerMove   = input.PointerMove
-	PointerEnter  = input.PointerEnter
-	PointerLeave  = input.PointerLeave
-	PointerDown   = input.PointerDown
-	PointerUp     = input.PointerUp
-	PointerScroll = input.PointerScroll
+	PointerMove    = input.PointerMove
+	PointerEnter   = input.PointerEnter
+	PointerLeave   = input.PointerLeave
+	PointerDown    = input.PointerDown
+	PointerUp      = input.PointerUp
+	PointerScroll  = input.PointerScroll
+	PointerMagnify = input.PointerMagnify
 )
 
 // PointerButton names the button involved in a pointer transition.
@@ -104,6 +105,8 @@ const (
 
 // PointerEvent uses logical client coordinates; positive scroll Y means upward motion.
 type PointerEvent = input.PointerEvent
+
+type ScrollPhase = input.ScrollPhase
 
 // TextSelection stores anchor and focus as rune offsets so UTF-8 editing stays deterministic.
 // Movement and deletion snap those offsets onto Unicode grapheme boundaries.

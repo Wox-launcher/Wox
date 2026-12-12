@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+	"wox/util/diagnostic"
 
 	"wox/plugin"
 	"wox/ui/contract"
@@ -20,47 +21,50 @@ import (
 )
 
 type pluginSettingsPlugin struct {
-	ID                 string             `json:"Id"`
-	Name               string             `json:"Name"`
-	NameEn             string             `json:"NameEn"`
-	Description        string             `json:"Description"`
-	DescriptionEn      string             `json:"DescriptionEn"`
-	Author             string             `json:"Author"`
-	Website            string             `json:"Website"`
-	Version            string             `json:"Version"`
-	Runtime            string             `json:"Runtime"`
-	Entry              string             `json:"Entry"`
-	PluginDirectory    string             `json:"PluginDirectory"`
-	Icon               woxImage           `json:"Icon"`
-	ScreenshotURLs     []string           `json:"ScreenshotUrls"`
-	TriggerKeywords    []string           `json:"TriggerKeywords"`
-	Commands           []pluginCommand    `json:"Commands"`
-	Tools              []pluginTool       `json:"Tools"`
-	SupportedOS        []string           `json:"SupportedOS"`
-	Features           []pluginFeature    `json:"Features"`
-	Glances            []pluginGlance     `json:"Glances"`
-	IsSystem           bool               `json:"IsSystem"`
-	IsDev              bool               `json:"IsDev"`
-	IsInstalled        bool               `json:"IsInstalled"`
-	IsDisable          bool               `json:"IsDisable"`
-	IsUpgradable       bool               `json:"IsUpgradable"`
-	Store              string             `json:"Store"`
-	StarCount          *int               `json:"StarCount"`
-	DownloadCount      *int               `json:"DownloadCount"`
-	DateUpdated        string             `json:"DateUpdated"`
-	SettingDefinitions []formDefinition   `json:"SettingDefinitions"`
-	Setting            pluginSettingsData `json:"Setting"`
-	HasNativeSettings  bool               `json:"HasNativeSettings"`
+	Process                *plugin.ProcessSnapshot
+	HasDynamicSettings     bool
+	ID                     string                      `json:"Id"`
+	Name                   string                      `json:"Name"`
+	NameEn                 string                      `json:"NameEn"`
+	Description            string                      `json:"Description"`
+	DescriptionEn          string                      `json:"DescriptionEn"`
+	Author                 string                      `json:"Author"`
+	Website                string                      `json:"Website"`
+	Version                string                      `json:"Version"`
+	Runtime                string                      `json:"Runtime"`
+	Entry                  string                      `json:"Entry"`
+	PluginDirectory        string                      `json:"PluginDirectory"`
+	Icon                   woxImage                    `json:"Icon"`
+	ScreenshotURLs         []string                    `json:"ScreenshotUrls"`
+	TriggerKeywords        []string                    `json:"TriggerKeywords"`
+	RuntimeTriggerKeywords []string                    `json:"RuntimeTriggerKeywords,omitempty"`
+	Commands               []pluginCommand             `json:"Commands"`
+	SupportedOS            []string                    `json:"SupportedOS"`
+	Features               []pluginFeature             `json:"Features"`
+	Permissions            *plugin.MetadataPermissions `json:"Permissions,omitempty"`
+	GrantedNetworkHosts    []string                    `json:"GrantedNetworkHosts,omitempty"`
+	GrantedFilesystemPaths []string                    `json:"GrantedFilesystemPaths,omitempty"`
+	AuthorizedDirectories  []string                    `json:"AuthorizedDirectories,omitempty"`
+	Glances                []pluginGlance              `json:"Glances"`
+	IsSystem               bool                        `json:"IsSystem"`
+	IsInstalled            bool                        `json:"IsInstalled"`
+	IsDisable              bool                        `json:"IsDisable"`
+	IsUpgradable           bool                        `json:"IsUpgradable"`
+	Store                  string                      `json:"Store"`
+	StarCount              *int                        `json:"StarCount"`
+	DownloadCount          *int                        `json:"DownloadCount"`
+	DateUpdated            string                      `json:"DateUpdated"`
+	SettingDefinitions     []formDefinition            `json:"SettingDefinitions"`
+	Setting                pluginSettingsData          `json:"Setting"`
+	HasNativeSettings      bool                        `json:"HasNativeSettings"`
+
+	Tools   []contract.PluginContribution `json:"Tools"`
+	Widgets []contract.PluginContribution `json:"Widgets"`
 }
 
 type pluginCommand struct {
 	Command     string `json:"Command"`
 	Description string `json:"Description"`
-}
-
-type pluginTool struct {
-	Name        string
-	Description string
 }
 
 type pluginFeature struct {
@@ -91,6 +95,10 @@ const (
 	pluginFilterRuntimeNodeJS = "nodejs"
 	pluginFilterRuntimePython = "python"
 	pluginFilterRuntimeScript = "script"
+	pluginFilterRuntimeWasm   = "wasm"
+
+	pluginFilterHasWidgets = "has-widgets"
+	pluginFilterNoWidgets  = "no-widgets"
 )
 
 // pluginFilterState stores exclusive catalog dropdowns. Empty or "all" means no restriction.
@@ -100,6 +108,7 @@ type pluginFilterState struct {
 	pluginType    string
 	runtime       string
 	installStatus string
+	widgets       string
 	storeSort     plugin.StorePluginSort
 }
 
@@ -109,9 +118,9 @@ func pluginFilterIsAll(value string) bool {
 
 func (filters pluginFilterState) applied(store bool) bool {
 	if store {
-		return filters.storeSort != plugin.StorePluginSortDefault || !pluginFilterIsAll(filters.installStatus) || !pluginFilterIsAll(filters.pluginType) || !pluginFilterIsAll(filters.runtime)
+		return filters.storeSort != plugin.StorePluginSortDefault || !pluginFilterIsAll(filters.installStatus) || !pluginFilterIsAll(filters.pluginType) || !pluginFilterIsAll(filters.runtime) || !pluginFilterIsAll(filters.widgets)
 	}
-	return !pluginFilterIsAll(filters.enabledStatus) || !pluginFilterIsAll(filters.upgradeStatus) || !pluginFilterIsAll(filters.pluginType) || !pluginFilterIsAll(filters.runtime)
+	return !pluginFilterIsAll(filters.enabledStatus) || !pluginFilterIsAll(filters.upgradeStatus) || !pluginFilterIsAll(filters.pluginType) || !pluginFilterIsAll(filters.runtime) || !pluginFilterIsAll(filters.widgets)
 }
 
 // filterPlugins applies the same keyword and advanced-filter contract as the retired Flutter catalog.
@@ -238,7 +247,11 @@ func pluginMatchesQuery(plugin pluginSettingsPlugin, query string, usePinYin boo
 // pluginSearchTexts includes localized fields plus English aliases used by the action panel.
 func pluginSearchTexts(plugin pluginSettingsPlugin) []string {
 	texts := []string{plugin.Name, plugin.NameEn, plugin.ID, plugin.Author, plugin.Description, plugin.DescriptionEn, plugin.Runtime}
-	return append(texts, plugin.TriggerKeywords...)
+	texts = append(texts, plugin.TriggerKeywords...)
+	for _, w := range plugin.Widgets {
+		texts = append(texts, w.Name, w.Description)
+	}
+	return texts
 }
 
 // pluginMatchesFilters applies one exclusive value per dropdown, keeping store and installed catalogs separate.
@@ -286,6 +299,16 @@ func pluginMatchesFilters(plugin pluginSettingsPlugin, filters pluginFilterState
 			return false
 		}
 	}
+	switch filters.widgets {
+	case pluginFilterHasWidgets:
+		if len(plugin.Widgets) == 0 {
+			return false
+		}
+	case pluginFilterNoWidgets:
+		if len(plugin.Widgets) > 0 {
+			return false
+		}
+	}
 	return pluginMatchesRuntimeFilter(plugin, filters.runtime)
 }
 
@@ -301,6 +324,8 @@ func pluginMatchesRuntimeFilter(plugin pluginSettingsPlugin, runtime string) boo
 		return strings.EqualFold(plugin.Runtime, "python")
 	case pluginFilterRuntimeScript:
 		return strings.EqualFold(plugin.Runtime, "script")
+	case pluginFilterRuntimeWasm:
+		return strings.EqualFold(plugin.Runtime, "wasm")
 	default:
 		return strings.EqualFold(plugin.Runtime, runtime)
 	}
@@ -335,7 +360,7 @@ func thirdPartyRuntimeFilterValues() []string {
 // isBuiltinRuntimeFilter reports runtimes that already have their own filter rows.
 func isBuiltinRuntimeFilter(runtime string) bool {
 	switch strings.ToLower(strings.TrimSpace(runtime)) {
-	case pluginFilterRuntimeNodeJS, pluginFilterRuntimePython, pluginFilterRuntimeScript, "go":
+	case pluginFilterRuntimeNodeJS, pluginFilterRuntimePython, pluginFilterRuntimeScript, pluginFilterRuntimeWasm, "go":
 		return true
 	default:
 		return false
@@ -463,7 +488,7 @@ func (c *pluginSettingsController) switchPluginList(store bool) {
 	}
 	util.Go(c.lifecycleCtx, "switch plugin list", func() {
 		if err := c.reloadPlugins(store, ""); err != nil {
-			log.Printf("switch plugin list: %v", err)
+			util.GetLogger().Warn(c.lifecycleCtx, "switch plugin list failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -538,7 +563,7 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 			})
 			util.Go(c.lifecycleCtx, "refresh related plugin catalog", func() {
 				if preloadErr := c.PreloadPlugins(c.lifecycleCtx, c.services, c.sessionID, !store); preloadErr != nil {
-					log.Printf("refresh related plugin catalog: %v", preloadErr)
+					util.GetLogger().Warn(c.lifecycleCtx, "refresh related plugin catalog failed: "+diagnostic.ErrorKind(preloadErr))
 					return
 				}
 				if store {
@@ -561,9 +586,24 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 			c.settings.invalidateSettingsWindow()
 		})
 		if err != nil {
-			log.Printf("%s plugin %s: %v", kind, plugin.ID, err)
+			util.GetLogger().Warn(c.lifecycleCtx, fmt.Sprintf("%s plugin failed: %s", kind, diagnostic.ErrorKind(err)))
 		}
 	})
+}
+
+// guidePath identifies the canonical English guide URL declared by a system plugin.
+func (p pluginSettingsPlugin) guidePath() (string, bool) {
+	if !p.IsSystem {
+		return "", false
+	}
+	return strings.CutPrefix(strings.TrimSpace(p.Website), plugin.SystemPluginGuideBaseURL+"/")
+}
+
+func (p pluginSettingsPlugin) websiteURL(lang string) string {
+	if path, ok := p.guidePath(); ok && isChineseLangCode(lang) {
+		return plugin.SystemPluginGuideBaseURL + "/zh/" + path
+	}
+	return strings.TrimSpace(p.Website)
 }
 
 // openSelectedPluginWebsite keeps browser dispatch behind the portable Window capability.
@@ -573,7 +613,7 @@ func (c *pluginSettingsController) openSelectedPluginWebsite() {
 	if selected < 0 || selected >= len(plugins) {
 		return
 	}
-	target := strings.TrimSpace(plugins[selected].Website)
+	target := plugins[selected].websiteURL(c.language.activeCode())
 	if target == "" {
 		return
 	}
@@ -637,6 +677,7 @@ func (c *pluginSettingsController) setPluginSelectionLocked(index int) {
 		return
 	}
 	plugin := plugins[index]
+	c.resolveSelectedDynamicFields(plugin)
 	previousForm := c.Form()
 	if form := previousForm; form != nil && form.pluginID == plugin.ID {
 		syncFormFieldsEditorLocked(&form.formFieldsState)
@@ -678,11 +719,8 @@ func (c *pluginSettingsController) setPluginSelectionLocked(index int) {
 	}
 	definitions := pluginSettingsFormDefinitions(plugin)
 	values := make(map[string]string, len(plugin.Setting.Settings)+2)
-	triggerKeywords := plugin.Setting.TriggerKeywords
-	if len(triggerKeywords) == 0 {
-		triggerKeywords = plugin.TriggerKeywords
-	}
-	values["TriggerKeywords"] = encodePluginTriggerKeywordRows(triggerKeywords)
+	// Keep only editable static trigger keywords in the form; runtime triggers are rendered as read-only rows.
+	values["TriggerKeywords"] = encodePluginTriggerKeywordRows(staticPluginTriggerKeywords(plugin))
 	for key, value := range plugin.Setting.Settings {
 		values[key] = value
 	}
@@ -719,14 +757,23 @@ func (c *pluginSettingsController) setPluginSelectionLocked(index int) {
 
 // pluginSettingsFormDefinitions separates plugin metadata controls from the
 // manifest-defined Settings tab while retaining one shared save transaction.
-func pluginSettingsFormDefinitions(plugin pluginSettingsPlugin) []formDefinition {
+func pluginSettingsFormDefinitions(selected pluginSettingsPlugin) []formDefinition {
 	// Plugin lifecycle actions belong to the detail header, while trigger keywords have
 	// their own tab. Keeping only the keyword editor ahead of manifest definitions
 	// preserves its save flow without duplicating either control in the Settings tab.
 	definitions := []formDefinition{pluginTriggerKeywordDefinition()}
-	definitions = append(definitions, plugin.SettingDefinitions...)
-	allSettingsAreTables := len(plugin.SettingDefinitions) > 0
-	for _, definition := range plugin.SettingDefinitions {
+	// Permission fields are rendered from Core policy, including their display text.
+	for _, field := range selected.SettingDefinitions {
+		if !isPluginProcessSettingKey(field.Value.Key) {
+			definitions = append(definitions, field)
+		}
+	}
+	if _, ok := selected.Setting.Settings["AllowActionInjection"]; ok {
+		definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "AllowActionInjection", Label: "i18n:ui_plugin_allow_action_injection_label", Tooltip: "i18n:ui_plugin_allow_action_injection_tooltip", DefaultValue: "true"}})
+	}
+	// Inline layout depends only on plugin-owned settings; Wox-owned process controls are appended after them.
+	allSettingsAreTables := len(definitions) > 1
+	for _, definition := range definitions[1:] {
 		if definition.Type != "table" {
 			allSettingsAreTables = false
 			break
@@ -737,7 +784,33 @@ func pluginSettingsFormDefinitions(plugin pluginSettingsPlugin) []formDefinition
 			definitions[index].Value.InlineTable = true
 		}
 	}
+	// Process controls render in their own section after the plugin's settings.
+	// Plugin-declared lifecycle permissions come first, followed by the user's optional keep-resident override.
+	if s := selected.Process; s != nil {
+		if s.Mode == plugin.LifecycleScheduled {
+			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.scheduled", Label: "i18n:ui_plugin_process_allow_scheduled", Tooltip: s.Reason}})
+		}
+		if s.Mode == plugin.LifecycleBackground {
+			bgTooltip := "i18n:ui_plugin_process_allow_background_tooltip"
+			if strings.TrimSpace(s.Reason) != "" {
+				bgTooltip = s.Reason
+			}
+			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.background", Label: "i18n:ui_plugin_process_allow_background", Tooltip: bgTooltip}})
+		} else {
+			tooltip := "i18n:ui_plugin_process_keep_resident_tooltip"
+			// A global trigger only works while the plugin stays loaded, so say so where the user decides.
+			if slices.Contains(selected.TriggerKeywords, "*") {
+				tooltip = "i18n:ui_plugin_process_keep_resident_global_tooltip"
+			}
+			definitions = append(definitions, formDefinition{Type: "checkbox", Value: formDefinitionValue{Key: "wox.lifecycle.background", Label: "i18n:ui_plugin_process_keep_resident", Tooltip: tooltip}})
+		}
+	}
 	return definitions
+}
+
+// isPluginProcessSettingKey reports Wox-owned process lifecycle controls that render outside the plugin's Settings.
+func isPluginProcessSettingKey(key string) bool {
+	return strings.HasPrefix(key, "wox.lifecycle.")
 }
 
 // pluginTriggerKeywordDefinition maps the built-in keyword editor onto the shared table flow.
@@ -793,15 +866,43 @@ func primaryPluginTriggerKeyword(keywords []string) string {
 	return ""
 }
 
+// staticPluginTriggerKeywords returns only the editable static keywords, excluding runtime registrations.
+func staticPluginTriggerKeywords(plugin pluginSettingsPlugin) []string {
+	if len(plugin.Setting.TriggerKeywords) > 0 {
+		return append([]string(nil), plugin.Setting.TriggerKeywords...)
+	}
+	if len(plugin.RuntimeTriggerKeywords) == 0 {
+		return append([]string(nil), plugin.TriggerKeywords...)
+	}
+	static := make([]string, 0, len(plugin.TriggerKeywords))
+	for _, keyword := range plugin.TriggerKeywords {
+		if !slices.Contains(plugin.RuntimeTriggerKeywords, keyword) {
+			static = append(static, keyword)
+		}
+	}
+	return static
+}
+
+// mergePluginTriggerKeywords combines editable static keywords with deduplicated runtime keywords.
+func mergePluginTriggerKeywords(staticKeywords, runtimeKeywords []string) []string {
+	merged := append([]string(nil), staticKeywords...)
+	for _, keyword := range runtimeKeywords {
+		if !slices.Contains(merged, keyword) {
+			merged = append(merged, keyword)
+		}
+	}
+	return merged
+}
+
 // pluginFormTriggerKeywords prefers unsaved keyword editor values so command tests match the table.
 func pluginFormTriggerKeywords(plugin pluginSettingsPlugin, values map[string]string) []string {
+	var static []string
 	if keywords, err := decodePluginTriggerKeywordRows(values["TriggerKeywords"]); err == nil && len(keywords) > 0 {
-		return keywords
+		static = keywords
+	} else {
+		static = staticPluginTriggerKeywords(plugin)
 	}
-	if len(plugin.Setting.TriggerKeywords) > 0 {
-		return plugin.Setting.TriggerKeywords
-	}
-	return plugin.TriggerKeywords
+	return mergePluginTriggerKeywords(static, plugin.RuntimeTriggerKeywords)
 }
 
 // decodePluginTriggerKeywordRows adapts table rows back to core's normalized string list.
@@ -1010,6 +1111,8 @@ func (c *pluginSettingsController) setPluginFilter(id, value string) {
 		filters.runtime = value
 	case "install":
 		filters.installStatus = value
+	case "widgets":
+		filters.widgets = value
 	case "sort":
 		filters.storeSort = plugin.StorePluginSort(value)
 	default:
@@ -1319,6 +1422,42 @@ func (c *pluginSettingsController) openNativePluginSettings(pluginID string) {
 			}
 			c.settings.invalidateSettingsWindow()
 		})
+	})
+}
+
+// revokePluginNetworkHost revokes a user-granted custom network host and refreshes the plugin catalog.
+func (c *pluginSettingsController) revokePluginNetworkHost(pluginID, host string) {
+	pluginID = strings.TrimSpace(pluginID)
+	host = strings.TrimSpace(host)
+	if pluginID == "" || host == "" || c.services == nil {
+		return
+	}
+	util.Go(c.lifecycleCtx, "revoke plugin network host", func() {
+		err := c.services.RevokePluginNetworkHost(context.Background(), c.sessionID, pluginID, host)
+		if err == nil {
+			err = c.reloadPlugins(false, pluginID)
+		}
+		if err != nil {
+			util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("revoke plugin network host %q for %s: %v", host, pluginID, err))
+		}
+	})
+}
+
+// revokePluginFilesystemPath revokes a user-granted custom filesystem path and refreshes the plugin catalog.
+func (c *pluginSettingsController) revokePluginFilesystemPath(pluginID, path string) {
+	pluginID = strings.TrimSpace(pluginID)
+	path = strings.TrimSpace(path)
+	if pluginID == "" || path == "" || c.services == nil {
+		return
+	}
+	util.Go(c.lifecycleCtx, "revoke plugin filesystem path", func() {
+		err := c.services.RevokePluginFilesystemPath(context.Background(), c.sessionID, pluginID, path)
+		if err == nil {
+			err = c.reloadPlugins(false, pluginID)
+		}
+		if err != nil {
+			util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("revoke plugin filesystem path %q for %s: %v", path, pluginID, err))
+		}
 	})
 }
 
@@ -1957,6 +2096,9 @@ func (c *pluginSettingsController) validatePluginTriggerKeywordTableRow(state *f
 	}
 	for _, plugin := range c.Plugins() {
 		if plugin.ID == pluginForm.pluginID {
+			if slices.Contains(plugin.RuntimeTriggerKeywords, keyword) {
+				return c.language.translate("i18n:ui_plugin_trigger_keyword_duplicate_in_plugin")
+			}
 			continue
 		}
 		for _, existing := range plugin.TriggerKeywords {
@@ -2007,8 +2149,12 @@ func (c *pluginSettingsController) submitPluginSettings() {
 	c.settings.invalidateSettingsWindow()
 
 	util.Go(c.lifecycleCtx, "save plugin settings", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := c.lifecycleCtx
+		if !slices.Contains(splitPluginTriggerKeywords(persistedValues["TriggerKeywords"]), "*") {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+		}
 		saveErr := c.services.UpdatePluginSettings(ctx, c.sessionID, pluginID, persistedValues)
 		var saveRevision uint64
 		_ = c.runOnUI("apply plugin settings save", func() {
@@ -2020,7 +2166,7 @@ func (c *pluginSettingsController) submitPluginSettings() {
 			c.settings.invalidateSettingsWindow()
 		})
 		if saveErr != nil {
-			log.Printf("save plugin settings: %v", saveErr)
+			util.GetLogger().Warn(c.lifecycleCtx, "save plugin settings failed: "+diagnostic.ErrorKind(saveErr))
 			return
 		}
 		// Dynamic settings may depend on any saved value, so always resolve them again.
@@ -2086,7 +2232,7 @@ func (c *pluginSettingsController) reconcilePluginSettingSave(submitted *pluginS
 func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string, saveRevision uint64) {
 	plugins, err := loadPluginSettingsPlugins(c.lifecycleCtx, c.services, c.sessionID, false)
 	if err != nil {
-		log.Printf("refresh plugin form definitions: %v", err)
+		util.GetLogger().Warn(c.lifecycleCtx, "refresh plugin form definitions failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	requestModels := false
@@ -2098,6 +2244,9 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 			return
 		}
 		current := c.Plugins()
+		if c.PluginsStore() {
+			current = c.installedPlugins
+		}
 		for index := range current {
 			if current[index].ID != pluginID {
 				continue
@@ -2106,14 +2255,41 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 				if updated.ID != pluginID {
 					continue
 				}
-				current[index].SettingDefinitions = updated.SettingDefinitions
+				if updated.Process == nil || !updated.HasDynamicSettings {
+					current[index].SettingDefinitions = updated.SettingDefinitions
+				} else {
+					// A catalog row omits dynamic keys. Keep the resolved definitions and
+					// their values together until the selected plugin returns fresh detail.
+					if updated.Setting.Settings == nil {
+						updated.Setting.Settings = make(map[string]string)
+					}
+					for _, def := range current[index].SettingDefinitions {
+						key := def.Value.Key
+						if _, present := updated.Setting.Settings[key]; !present {
+							if value, ok := current[index].Setting.Settings[key]; ok {
+								updated.Setting.Settings[key] = value
+							}
+						}
+					}
+				}
+				current[index].HasDynamicSettings = updated.HasDynamicSettings
+				current[index].Process = updated.Process
+				current[index].TriggerKeywords = updated.TriggerKeywords
+				current[index].RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
+				current[index].Commands = updated.Commands
+				if c.resolvingDynamic == pluginID {
+					c.dynamicRevision++
+					c.resolvingDynamic = ""
+				}
 				current[index].Setting = updated.Setting
 				break
 			}
-			c.SetPlugins(current)
+			if !c.PluginsStore() {
+				c.SetPlugins(current)
+			}
 			c.cachePlugins(false, current)
 			c.settingsSearch().SetPlugins(current)
-			if form := c.Form(); form != nil && form.pluginID == pluginID {
+			if form := c.Form(); !c.PluginsStore() && form != nil && form.pluginID == pluginID {
 				c.setPluginSelectionLocked(c.Selected())
 				requestModels, requestProviders = c.queuePluginFormAIModelsLocked()
 			}
@@ -2127,6 +2303,9 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 // applySavedPluginSettingValues keeps the local catalog consistent until its next normal refresh.
 func (c *pluginSettingsController) applySavedPluginSettingValues(pluginID string, values map[string]string) {
 	plugins := c.Plugins()
+	if c.PluginsStore() {
+		plugins = c.installedPlugins
+	}
 	for index := range plugins {
 		if plugins[index].ID != pluginID {
 			continue
@@ -2138,15 +2317,17 @@ func (c *pluginSettingsController) applySavedPluginSettingValues(pluginID string
 			if key == "TriggerKeywords" {
 				keywords := splitPluginTriggerKeywords(value)
 				plugins[index].Setting.TriggerKeywords = keywords
-				plugins[index].TriggerKeywords = append([]string(nil), keywords...)
+				plugins[index].TriggerKeywords = mergePluginTriggerKeywords(keywords, plugins[index].RuntimeTriggerKeywords)
 				continue
 			}
 			plugins[index].Setting.Settings[key] = value
 		}
 		break
 	}
-	c.SetPlugins(plugins)
-	c.cachePlugins(c.PluginsStore(), plugins)
+	if !c.PluginsStore() {
+		c.SetPlugins(plugins)
+	}
+	c.cachePlugins(false, plugins)
 	c.settingsSearch().SetPlugins(plugins)
 }
 
@@ -2160,4 +2341,104 @@ func splitPluginTriggerKeywords(value string) []string {
 		}
 	}
 	return keywords
+}
+
+// resolveSelectedDynamicFields runs plugin callbacks off the UI thread and discards stale selections.
+func (c *pluginSettingsController) resolveSelectedDynamicFields(p pluginSettingsPlugin) {
+	if c.resolvingDynamic != p.ID {
+		c.dynamicRevision++
+		c.resolvingDynamic = ""
+	}
+	if c.PluginsStore() || p.IsDisable || p.Process == nil || !p.HasDynamicSettings || c.resolvingDynamic == p.ID {
+		return
+	}
+	resolver, ok := c.services.(contract.PluginProcessSettingsServices)
+	if !ok {
+		return
+	}
+	c.resolvingDynamic = p.ID
+	rev := c.dynamicRevision
+	util.Go(c.lifecycleCtx, "resolve selected plugin settings", func() {
+		item, err := resolver.PluginSettingsDetail(c.lifecycleCtx, c.sessionID, p.ID)
+		var resolved []pluginSettingsPlugin
+		if err == nil {
+			resolved, err = pluginSettingsPluginsFromContract([]contract.PluginCatalogItem{item})
+		}
+		_ = c.runOnUI("apply dynamic plugin settings", func() {
+			if rev != c.dynamicRevision {
+				return
+			}
+			c.resolvingDynamic = ""
+			index := c.Selected()
+			if c.PluginsStore() || index < 0 || index >= len(c.plugins) || c.plugins[index].ID != p.ID {
+				return
+			}
+			if err != nil {
+				c.SetOperationError(err.Error())
+			} else {
+				detail := resolved[0]
+				detail.HasDynamicSettings = false
+				c.plugins[index] = detail
+				c.cachePlugins(false, c.plugins)
+				c.settingsSearch().SetPlugins(c.plugins)
+				c.setPluginSelectionLocked(index)
+			}
+			c.settings.invalidateSettingsWindow()
+		})
+	})
+}
+
+// refreshInstalledRuntimeState updates runtime-owned trigger keywords and commands in place
+// without rebuilding the active form or discarding unsaved user edits.
+func (c *pluginSettingsController) refreshInstalledRuntimeState() {
+	if c == nil || c.services == nil {
+		return
+	}
+	_, hasCached := c.CachedPlugins(false)
+	if !hasCached && len(c.installedPlugins) == 0 && (c.PluginsStore() || len(c.Plugins()) == 0) {
+		return
+	}
+	util.Go(c.lifecycleCtx, "refresh installed plugin runtime state", func() {
+		plugins, err := loadPluginSettingsPlugins(c.lifecycleCtx, c.services, c.sessionID, false)
+		if err != nil {
+			util.GetLogger().Warn(c.lifecycleCtx, "refresh installed plugin runtime state failed: "+diagnostic.ErrorKind(err))
+			return
+		}
+		_ = c.runOnUI("apply installed plugin runtime state", func() {
+			c.applyInstalledRuntimeStateLocked(plugins)
+			c.settings.invalidateSettingsWindow()
+		})
+	})
+}
+
+func (c *pluginSettingsController) applyInstalledRuntimeStateLocked(updatedPlugins []pluginSettingsPlugin) {
+	byID := make(map[string]pluginSettingsPlugin, len(updatedPlugins))
+	for _, updated := range updatedPlugins {
+		byID[updated.ID] = updated
+	}
+	current := c.Plugins()
+	if c.PluginsStore() {
+		current = c.installedPlugins
+	}
+	if len(current) == 0 {
+		cached, ok := c.CachedPlugins(false)
+		if !ok || len(cached) == 0 {
+			return
+		}
+		current = cached
+	}
+	for index := range current {
+		updated, ok := byID[current[index].ID]
+		if !ok {
+			continue
+		}
+		current[index].TriggerKeywords = updated.TriggerKeywords
+		current[index].RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
+		current[index].Commands = updated.Commands
+	}
+	if !c.PluginsStore() {
+		c.SetPlugins(current)
+	}
+	c.cachePlugins(false, current)
+	c.settingsSearch().SetPlugins(current)
 }

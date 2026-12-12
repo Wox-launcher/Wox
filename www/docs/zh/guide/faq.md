@@ -14,6 +14,8 @@
 
 优先看 `wox.log` 中最新的记录。插件 API 日志也写入这个文件，并带有插件标识。运行时启动或插件 host 出错时，还应检查 `log/hosts` 目录。
 
+> **隐私提示：** 请勿直接把原始 `wox.log` 或 `log/hosts` 文件上传到公开的 GitHub issue（尤其在开启过 `DEBUG` 日志或调试模式后，其中可能包含第三方插件输出或本地路径）。请使用 `feedback` 生成可公开分享的 `summary.json` 摘要包，也可随时通过 `feedback` -> `清理日志` 删除旧日志。详见 [DATA_AND_PRIVACY.md](https://github.com/Wox-launcher/Wox/blob/master/DATA_AND_PRIVACY.md)。
+
 ### 如何重置 Wox？
 
 先创建[备份](./plugins/system/backup.md)，并复制到待删除目录之外。退出 Wox 前，确认实际用户数据位置，以及下面的本机数据目录：
@@ -45,7 +47,7 @@
 
 ### 如何安装下载的 `.wox` 插件？
 
-双击 `.wox` 文件。Wox 会打开插件安装界面，由你确认安装、升级、重装或降级。也可以先选中该文件再唤起 Wox，走的是同一套安装器。
+双击 `.wox` 文件。Wox 会打开插件安装界面，由你确认安装、升级、重装或降级。也可以先选中该文件再按 **选中查询热键**，走的是同一套安装器。
 
 Windows 和 Linux 上，安装或更新 Wox 后需要先启动一次，才会注册 `.wox` 文件关联。
 
@@ -66,7 +68,7 @@ Windows 和 Linux 上，安装或更新 Wox 后需要先启动一次，才会注
 
 不必须。Wox 有自己的 File 插件。在 Windows 上可以开启 **Fast Indexing**，技术和 [Everything](https://www.voidtools.com/) 一样，都是读 NTFS 的 MFT 和 USN 日志，因此可以索引整块磁盘，而不必遍历每个文件夹。macOS 和 Linux 仍使用常规的根目录索引。
 
-只有当你想在 Wox 之外也使用 Everything 时，才需要安装 Everything。Fast Index 的设置见 [文件搜索](./plugins/system/file.md#快速索引windows)。
+只有当你想在 Wox 之外也使用 Everything 时，才需要安装 Everything。Fast Index 的设置见 [文件搜索](./plugins/system/file.md#快速索引-windows)。
 
 ### macOS 文件搜索为什么提示权限？
 
@@ -80,7 +82,7 @@ macOS 可能会限制 Desktop、Documents、Downloads、外置磁盘等位置。
 
 ### 如何修改快捷键？
 
-打开 **设置 -> 热键**，修改主热键、选中热键和快捷键查询。托盘查询位于 **设置 -> 常规**。见 [快捷键](./usage/hotkeys.md)。
+打开 **设置 → 热键**，修改主热键、选中查询热键和快捷键查询。支持托盘查询的平台可在 **设置 → 通用** 中配置托盘查询。见[快捷键](./usage/hotkeys.md)。
 
 ### Explorer 去哪了？
 
@@ -88,7 +90,9 @@ macOS 可能会限制 Desktop、Documents、Downloads、外置磁盘等位置。
 
 ### 如何反馈问题？
 
-查询 `feedback` 可以导出诊断信息、查看崩溃报告、清理日志，或打开 GitHub issue。也可以查询 `doctor` 做常见配置检查。
+查询 `feedback` 可以生成可分享的诊断摘要、查看崩溃报告、清理日志，或打开 GitHub issue。也可以查询 `doctor` 做常见配置检查。
+
+如果你发现了安全或隐私漏洞，请按 [SECURITY.md](https://github.com/Wox-launcher/Wox/blob/master/SECURITY.md) 指引私密报告，切勿直接提交公开 issue。
 
 ## Wayland
 

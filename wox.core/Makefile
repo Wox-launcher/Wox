@@ -2,6 +2,8 @@
 
 SQLITE_BUILD_TAGS ?= sqlite_fts5
 GHOSTTY_BUILD_TAG := wox_ghostty
+comma := ,
+RELEASE_BUILD_TAGS := $(strip $(subst $(comma), ,$(SQLITE_BUILD_TAGS)) $(GHOSTTY_BUILD_TAG) wox_release)
 
 # Determine the current platform
 ifeq ($(OS),Windows_NT)
@@ -68,8 +70,10 @@ endif
 sync-ai-skills:
 	test -f $(WOX_PLUGIN_CREATOR_SKILL_SOURCE)/SKILL.md
 	rm -rf $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)
-	mkdir -p $(dir $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION))
-	cp -R $(WOX_PLUGIN_CREATOR_SKILL_SOURCE) $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)
+	mkdir -p $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)/assets
+	cp -R $(WOX_PLUGIN_CREATOR_SKILL_SOURCE)/SKILL.md $(WOX_PLUGIN_CREATOR_SKILL_SOURCE)/scripts $(WOX_PLUGIN_CREATOR_SKILL_SOURCE)/references $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)/
+	# The scaffold fetches language templates on demand from GitHub.
+	cp -R $(WOX_PLUGIN_CREATOR_SKILL_SOURCE)/assets/iconify $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)/assets/
 	rm -rf $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)/scripts/__pycache__
 	test -f ../.agents/skills/wox-theme-creator/SKILL.md
 	mkdir -p resource/ai/skills/wox-theme-creator
@@ -77,7 +81,7 @@ sync-ai-skills:
 
 # Run after all helper builds/signing; the overlay contains the exact final bytes.
 pack-resources:
-	go run ./cmd/assetpack -tags "$(SQLITE_BUILD_TAGS) $(GHOSTTY_BUILD_TAG)" -goos $(if $(filter macos,$(PLATFORM)),darwin,$(PLATFORM)) -goarch $(GOARCH)
+	go run ./cmd/assetpack -tags "$(RELEASE_BUILD_TAGS)" -goos $(if $(filter macos,$(PLATFORM)),darwin,$(PLATFORM)) -goarch $(GOARCH)
 
 ghostty-build:
 	go run ./cmd/ghosttybuild
@@ -106,28 +110,31 @@ ifeq ($(PLATFORM),windows)
 		-product-version "$(VERSION)" -file-version "$(VERSION)" \
 		-propagate-ver-strings
 	# Keep Go symbols and DWARF data so crash minidumps can be symbolized against the exact release executable.
-	CGO_ENABLED=1 GOOS=windows GOARCH=$(GOARCH) go build -overlay .build/assets/overlay.json -tags "$(SQLITE_BUILD_TAGS) $(GHOSTTY_BUILD_TAG)" -ldflags "-s -w -H windowsgui -X 'wox/util.ProdEnv=true' -X 'wox/util/filesearchservice.EmbeddedVersion=$(FILE_INDEX_SERVICE_VERSION)'" -o $(RELEASE_DIR)/wox-windows-$(GOARCH).exe
+	CGO_ENABLED=1 GOOS=windows GOARCH=$(GOARCH) go build -trimpath -overlay .build/assets/overlay.json -tags "$(RELEASE_BUILD_TAGS)" -ldflags "-s -w -H windowsgui -X 'wox/util/filesearchservice.EmbeddedVersion=$(FILE_INDEX_SERVICE_VERSION)'" -o $(RELEASE_DIR)/wox-windows-$(GOARCH).exe
 endif
 
 ifeq ($(PLATFORM),linux)
 	# Keep symbols in release binaries so native crash reports retain actionable stack information.
-	CGO_ENABLED=1 GOOS=linux GOARCH=$(GOARCH) go build -overlay .build/assets/overlay.json -tags "$(SQLITE_BUILD_TAGS) $(GHOSTTY_BUILD_TAG)" -ldflags "-s -w -X 'wox/util.ProdEnv=true'" -o $(RELEASE_DIR)/wox-linux-$(GOARCH)
+	CGO_ENABLED=1 GOOS=linux GOARCH=$(GOARCH) go build -trimpath -overlay .build/assets/overlay.json -tags "$(RELEASE_BUILD_TAGS)" -ldflags "-s -w" -o $(RELEASE_DIR)/wox-linux-$(GOARCH)
 endif
 ifeq ($(PLATFORM),macos)
 	# Keep symbols in release binaries so macOS diagnostic reports can be symbolized with the shipped executable.
-	CGO_ENABLED=1 GOOS=darwin GOARCH=$(GOARCH) CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries" go build -overlay .build/assets/overlay.json -tags "$(SQLITE_BUILD_TAGS) $(GHOSTTY_BUILD_TAG)" -ldflags "-s -w -X 'wox/util.ProdEnv=true'" -o $(RELEASE_DIR)/wox-mac-$(GOARCH)
+	CGO_ENABLED=1 GOOS=darwin GOARCH=$(GOARCH) CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries" go build -trimpath -overlay .build/assets/overlay.json -tags "$(RELEASE_BUILD_TAGS)" -ldflags "-s -w" -o $(RELEASE_DIR)/wox-mac-$(GOARCH)
 endif
 
 WINDOW_HOOK_SOURCE := util/windowhook/hook/window_hook.c
+WINDOW_HOOK_HELPER_SOURCE := util/windowhook/hook/window_hook_helper.c
 WINDOW_HOOK_DIR := resource/others/window_hook
 WINDOW_HOOK_DLL := $(WINDOW_HOOK_DIR)/WoxWindowHook64.dll
 WINDOW_HOOK_DLL32 := $(WINDOW_HOOK_DIR)/WoxWindowHook32.dll
 WINDOW_HOOK_HELPER32 := $(WINDOW_HOOK_DIR)/wox-window-hook-helper32.exe
 # The helper is a visible Wox process, so it carries Wox's icon and version strings.
-# Note the missing -64: goversioninfo defaults to a 32-bit resource, which is what a
-# GOARCH=386 binary needs. The .syso is deleted right after linking, exactly as the file
-# index service does, so an i386 resource can never be picked up by an amd64 build.
-WINDOW_HOOK_HELPER32_VERSIONINFO := cmd/window_hook_helper/resource_windows.syso
+# Note the missing -64: goversioninfo defaults to a 32-bit COFF resource object, which
+# i686 MinGW links directly. The .o is deleted right after linking, exactly as the file
+# index service does.
+WINDOW_HOOK_HELPER32_VERSIONINFO := util/windowhook/hook/window_hook_helper32_res.o
+WINDOW_HOOK_HELPER_CFLAGS := -O2 -s -static-libgcc -Wall -Wextra
+WINDOW_HOOK_HELPER_LIBS := -lshell32
 WINDOW_HOOK_LIBS := -lole32 -lshell32 -luuid -lcomctl32
 # An injected DLL is loaded by whatever process owns the dialog, so it can only depend on
 # system DLLs: nothing puts the toolchain's redistributables on that process's search path,
@@ -135,16 +142,15 @@ WINDOW_HOOK_LIBS := -lole32 -lshell32 -luuid -lcomctl32
 # and would otherwise pull in libgcc_s_dw2-1.dll.
 WINDOW_HOOK_CFLAGS := -shared -O2 -s -static-libgcc
 # 32-bit stdcall exports are decorated as name@bytes, so without --kill-at the helper's
-# FindProc("WoxWindowHookAttachSticky") misses an export actually named
+# GetProcAddress("WoxWindowHookAttachSticky") misses an export actually named
 # "WoxWindowHookAttachSticky@16". x64 has no such decoration, which is why only the
 # 32-bit link needs this and why the mismatch cannot show up in the 64-bit build.
 WINDOW_HOOK_CFLAGS32 := $(WINDOW_HOOK_CFLAGS) -Wl,--kill-at
 
 # SetWindowsHookEx cannot inject across bitness, and a 64-bit process cannot even load a
 # 32-bit DLL to obtain the module handle the call needs. Hooking a 32-bit host such as
-# Foxmail or 32-bit Office therefore needs a second DLL built by an i686 compiler, plus
-# the 32-bit helper below that installs it. The helper is pure Go and cross-compiles with
-# no extra toolchain; only the DLL needs one.
+# Foxmail or 32-bit Office therefore needs a second DLL and companion 32-bit helper both
+# built by an i686 compiler. Keeping the helper in pure C avoids embedding a Go runtime.
 #
 # Installing i686-w64-mingw32-gcc on Windows (it coexists with the 64-bit mingw; MSYS2
 # keeps the two toolchains in separate /mingw32 and /mingw64 prefixes):
@@ -182,25 +188,25 @@ else
 	rm -rf $(WINDOW_HOOK_DIR)
 	mkdir -p $(WINDOW_HOOK_DIR)
 	gcc $(WINDOW_HOOK_CFLAGS) -o $(WINDOW_HOOK_DLL) $(WINDOW_HOOK_SOURCE) $(WINDOW_HOOK_LIBS)
-	rm -f $(WINDOW_HOOK_HELPER32_VERSIONINFO)
-	cd . && go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.5.0 \
-		-o $(WINDOW_HOOK_HELPER32_VERSIONINFO) -icon resource/app.ico \
-		-product-name "Wox" -description "Wox Window Hook Helper" \
-		-internal-name "WoxWindowHookHelper" -original-name "wox-window-hook-helper32.exe" \
-		-product-version "$(VERSION)" -file-version "$(VERSION)" \
-		-propagate-ver-strings
-	CGO_ENABLED=0 GOOS=windows GOARCH=386 go build -ldflags "-s -w" -o $(WINDOW_HOOK_HELPER32) ./cmd/window_hook_helper
-	rm -f $(WINDOW_HOOK_HELPER32_VERSIONINFO)
 	@if command -v $(WINDOW_HOOK_CC32) >/dev/null 2>&1; then \
 		cc32="$$(command -v $(WINDOW_HOOK_CC32))"; \
 		bin32="$$(dirname "$$cc32")"; \
 		if command -v cygpath >/dev/null 2>&1; then bin32="$$(cygpath -u "$$bin32")"; fi; \
+		rm -f $(WINDOW_HOOK_HELPER32_VERSIONINFO); \
+		cd . && go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.5.0 \
+			-o $(WINDOW_HOOK_HELPER32_VERSIONINFO) -icon resource/app.ico \
+			-product-name "Wox" -description "Wox Window Hook Helper" \
+			-internal-name "WoxWindowHookHelper" -original-name "wox-window-hook-helper32.exe" \
+			-product-version "$(VERSION)" -file-version "$(VERSION)" \
+			-propagate-ver-strings; \
 		set -x; \
 		PATH="$$bin32:$$PATH" "$$cc32" $(WINDOW_HOOK_CFLAGS32) -o $(WINDOW_HOOK_DLL32) $(WINDOW_HOOK_SOURCE) $(WINDOW_HOOK_LIBS); \
+		PATH="$$bin32:$$PATH" "$$cc32" $(WINDOW_HOOK_HELPER_CFLAGS) -o $(WINDOW_HOOK_HELPER32) $(WINDOW_HOOK_HELPER_SOURCE) $(WINDOW_HOOK_HELPER32_VERSIONINFO) $(WINDOW_HOOK_HELPER_LIBS); \
+		rm -f $(WINDOW_HOOK_HELPER32_VERSIONINFO); \
 	elif [ "$(WINDOW_HOOK_REQUIRE_32)" = "1" ]; then \
-		echo "ERROR: $(WINDOW_HOOK_CC32) not found. Release builds must ship WoxWindowHook32.dll." >&2; exit 1; \
+		echo "ERROR: $(WINDOW_HOOK_CC32) not found. Release builds must ship WoxWindowHook32.dll and wox-window-hook-helper32.exe." >&2; exit 1; \
 	else \
-		echo "WARNING: $(WINDOW_HOOK_CC32) not found, skipping WoxWindowHook32.dll." >&2; \
+		echo "WARNING: $(WINDOW_HOOK_CC32) not found, skipping WoxWindowHook32.dll and wox-window-hook-helper32.exe." >&2; \
 		echo "WARNING: overlays on 32-bit apps will fall back to polling and visibly lag." >&2; \
 		echo "WARNING: see the install notes above WINDOW_HOOK_CC32 in wox.core/Makefile." >&2; \
 	fi
@@ -233,7 +239,7 @@ else
 		-internal-name "WoxFileIndexService" -original-name "wox-file-index-service.exe" \
 		-product-version "$(FILE_INDEX_SERVICE_VERSION)" -file-version "$(FILE_INDEX_SERVICE_VERSION)" \
 		-propagate-ver-strings
-	CGO_ENABLED=0 GOOS=windows GOARCH=$(GOARCH) go build -ldflags "-s -w -H windowsgui -X 'wox/util/filesearchservice.EmbeddedVersion=$(FILE_INDEX_SERVICE_VERSION)'" -o $(FILE_INDEX_SERVICE_EXE) ./cmd/file_index_service
+	CGO_ENABLED=0 GOOS=windows GOARCH=$(GOARCH) go build -trimpath -ldflags "-s -w -H windowsgui -X 'wox/util/filesearchservice.EmbeddedVersion=$(FILE_INDEX_SERVICE_VERSION)'" -o $(FILE_INDEX_SERVICE_EXE) ./cmd/file_index_service
 	rm -f $(FILE_INDEX_SERVICE_VERSIONINFO)
 endif
 else

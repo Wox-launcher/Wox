@@ -16,6 +16,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from .context import Context
 from .image import WoxImage
 from .preview import WoxPreview
+from .query import QueryEnv
+from .result_action import QueryResultPayload
 from .setting import PluginSettingDefinitionItem
 
 
@@ -149,6 +151,64 @@ class ResultDragData:
             type=data.get("Type", data.get("type", "")),
             files=[str(item) for item in data.get("Files", data.get("files", []))],
             prevent_hide_after_drag=bool(data.get("PreventHideAfterDrag", data.get("prevent_hide_after_drag", False))),
+        )
+
+
+@dataclass
+class QueryResultRestore:
+    """Marks a Result as restorable outside its original query."""
+
+    data: Dict[str, str] = field(default_factory=dict)
+    dynamic: bool = False
+    exclude_from_homepage: bool = False
+
+    def to_json(self) -> str:
+        payload: Dict[str, Any] = {}
+        if self.data:
+            payload["Data"] = self.data
+        if self.dynamic:
+            payload["Dynamic"] = True
+        if self.exclude_from_homepage:
+            payload["ExcludeFromHomepage"] = True
+        return json.dumps(payload)
+
+    @classmethod
+    def from_json(cls, json_str: str) -> "QueryResultRestore":
+        raw = json.loads(json_str) if json_str else {}
+        return cls(
+            data={str(k): str(v) for k, v in (raw.get("Data") or raw.get("data") or {}).items()},
+            dynamic=bool(raw.get("Dynamic", raw.get("dynamic", False))),
+            exclude_from_homepage=bool(raw.get("ExcludeFromHomepage", raw.get("exclude_from_homepage", False))),
+        )
+
+
+@dataclass
+class RestoreQueryResultRequest:
+    """Persisted payload passed to Plugin.restore_query_result."""
+
+    identity_key: str = ""
+    data: Dict[str, str] = field(default_factory=dict)
+    title: str = ""
+    sub_title: str = ""
+    icon: WoxImage = field(default_factory=WoxImage)
+    env: QueryEnv = field(default_factory=QueryEnv)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "RestoreQueryResultRequest":
+        raw_data = data.get("Data", data.get("data", {}))
+        if isinstance(raw_data, str):
+            raw_data = json.loads(raw_data) if raw_data else {}
+        icon_raw = data.get("Icon", data.get("icon"))
+        icon = WoxImage.from_json(json.dumps(icon_raw)) if isinstance(icon_raw, dict) else WoxImage()
+        env_raw = data.get("Env", data.get("env"))
+        env = QueryEnv.from_json(json.dumps(env_raw)) if isinstance(env_raw, dict) else QueryEnv()
+        return cls(
+            identity_key=str(data.get("IdentityKey", data.get("identity_key", ""))),
+            data={str(k): str(v) for k, v in (raw_data or {}).items()},
+            title=str(data.get("Title", data.get("title", ""))),
+            sub_title=str(data.get("SubTitle", data.get("sub_title", ""))),
+            icon=icon,
+            env=env,
         )
 
 
@@ -924,6 +984,11 @@ class Result:
     icon_show_container: bool = field(default=False)
     """Show a theme-aware rounded background and border around the icon."""
 
+    payloads: list[QueryResultPayload] = field(default_factory=list)
+
+    restore: Optional[QueryResultRestore] = None
+    """Optional restore metadata for Homepage, Result Hotkeys, and Result Aliases."""
+
     def to_json(self) -> str:
         """
         Convert to JSON string with camelCase naming.
@@ -951,8 +1016,12 @@ class Result:
             data["Tails"] = [json.loads(tail.to_json()) for tail in self.tails]
         if self.actions:
             data["Actions"] = [json.loads(action.to_json()) for action in self.actions]
+        if self.payloads:
+            data["Payloads"] = [p.to_dict() for p in self.payloads]
         if self.drag_data:
             data["DragData"] = json.loads(self.drag_data.to_json())
+        if self.restore is not None:
+            data["Restore"] = json.loads(self.restore.to_json())
         return json.dumps(data)
 
     @classmethod
@@ -969,7 +1038,7 @@ class Result:
             A new Result instance
         """
         data = json.loads(json_str)
-        preview = WoxPreview.from_json(json.dumps(data["Preview"]))
+        preview = WoxPreview.from_json(json.dumps(data.get("Preview") or {}))
 
         tails = []
         if "Tails" in data:
@@ -983,7 +1052,13 @@ class Result:
         if "DragData" in data and data["DragData"] is not None:
             drag_data = ResultDragData.from_json(json.dumps(data["DragData"]))
 
+        restore = None
+        if "Restore" in data and data["Restore"] is not None:
+            restore = QueryResultRestore.from_json(json.dumps(data["Restore"]))
+
         return cls(
+            payloads=[QueryResultPayload.from_dict(p) for p in data.get("Payloads") or []],
+            restore=restore,
             icon_show_container=data.get("IconShowContainer", False),
             title=data.get("Title", ""),
             icon=WoxImage.from_json(json.dumps(data.get("Icon", {}))),
@@ -1102,6 +1177,8 @@ class UpdatableResult:
     clear drag support for this result.
     """
 
+    payloads: Optional[List[QueryResultPayload]] = None
+
     def to_json(self) -> str:
         """
         Convert to JSON string with camelCase naming.
@@ -1125,6 +1202,8 @@ class UpdatableResult:
             data["Preview"] = json.loads(self.preview.to_json())
         if self.actions is not None:
             data["Actions"] = [json.loads(action.to_json()) for action in self.actions]
+        if self.payloads is not None:
+            data["Payloads"] = [p.to_dict() for p in self.payloads]
         if self.drag_data is not None:
             data["DragData"] = json.loads(self.drag_data.to_json())
 

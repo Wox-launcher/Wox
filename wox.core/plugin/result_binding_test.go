@@ -28,14 +28,14 @@ func TestQueryResultToUICopiesTitleTags(t *testing.T) {
 func TestResultBindingRestoreCancellation(t *testing.T) {
 	m := &Manager{}
 	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	instance := &Instance{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
+	instance := &Instance{RuntimeCallbacks: RuntimeCallbacks{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
 		func(context.Context, MRUData) (*QueryResult, error) {
 			close(entered)
 			<-release
 			defer close(finished)
 			return &QueryResult{Title: "late"}, nil
 		},
-	}}
+	}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	defer func() { close(release); <-finished }()
@@ -58,14 +58,14 @@ func TestResultBindingRestoreCancellation(t *testing.T) {
 // TestResultBindingRestoreFiltersEnv preserves the plugin opt-in boundary.
 func TestResultBindingRestoreFiltersEnv(t *testing.T) {
 	m := &Manager{}
-	instance := &Instance{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
+	instance := &Instance{RuntimeCallbacks: RuntimeCallbacks{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
 		func(_ context.Context, data MRUData) (*QueryResult, error) {
 			if data.Env.ActiveBrowserUrl != "" || data.Env.ActiveWindowTitle != "" || data.Env.ActiveWindowPid != 0 {
 				t.Error("undeclared desktop context was exposed")
 			}
 			return &QueryResult{Title: "restored"}, nil
 		},
-	}}
+	}}}
 	result := m.restoreResultBinding(context.Background(), instance, setting.ResultBinding{}, QueryEnv{ActiveBrowserUrl: "private", ActiveWindowTitle: "private", ActiveWindowPid: 123})
 	if result == nil || result.Title != "restored" {
 		t.Fatal("restore failed")
@@ -75,15 +75,15 @@ func TestResultBindingRestoreFiltersEnv(t *testing.T) {
 func TestDropResultCachesDuplicateOfAlias(t *testing.T) {
 	pluginInstance := &Instance{Metadata: Metadata{Id: "sys"}}
 	alias := &QueryResultCache{
-		PluginInstance: pluginInstance,
-		Result:         QueryResult{Id: "alias", Title: "Open Wox Settings"},
-		SourceMRUHash:  "settings-hash",
-		AliasMatchKind: aliasMatchExact,
+		PluginInstance:   pluginInstance,
+		Result:           QueryResult{Id: "alias", Title: "Open Wox Settings"},
+		SourceResultHash: "settings-hash",
+		AliasMatchKind:   aliasMatchExact,
 	}
 	pluginRow := &QueryResultCache{
-		PluginInstance: pluginInstance,
-		Result:         QueryResult{Id: "plugin", Title: "Open Wox Settings"},
-		SourceMRUHash:  "settings-hash",
+		PluginInstance:   pluginInstance,
+		Result:           QueryResult{Id: "plugin", Title: "Open Wox Settings"},
+		SourceResultHash: "settings-hash",
 	}
 	other := &QueryResultCache{
 		PluginInstance: pluginInstance,
@@ -94,10 +94,10 @@ func TestDropResultCachesDuplicateOfAlias(t *testing.T) {
 		t.Fatalf("ordinary results = %+v, want only the unrelated row", got)
 	}
 	deduped := dedupeResultBindingCaches([]*QueryResultCache{alias, {
-		PluginInstance: pluginInstance,
-		Result:         QueryResult{Id: "alias-2", Title: "Open Wox Settings"},
-		SourceMRUHash:  "settings-hash",
-		AliasMatchKind: aliasMatchFuzzy,
+		PluginInstance:   pluginInstance,
+		Result:           QueryResult{Id: "alias-2", Title: "Open Wox Settings"},
+		SourceResultHash: "settings-hash",
+		AliasMatchKind:   aliasMatchFuzzy,
 	}})
 	if len(deduped) != 1 || deduped[0].Result.Id != "alias" {
 		t.Fatalf("alias results = %+v, want the first identity", deduped)
@@ -120,8 +120,9 @@ func TestAliasMatchForQuery(t *testing.T) {
 func TestIsResultBindingMaintenanceAction(t *testing.T) {
 	if !isResultBindingMaintenanceAction(systemActionSetResultHotkeyID) ||
 		!isResultBindingMaintenanceAction(systemActionSetResultAliasID) ||
-		!isResultBindingMaintenanceAction(systemActionRemoveFromMRUID) {
-		t.Fatal("binding and remove-from-MRU actions must skip ranking bookkeeping")
+		!isResultBindingMaintenanceAction(systemActionAddToHomepageID) ||
+		!isResultBindingMaintenanceAction(systemActionRemoveFromHomepageID) {
+		t.Fatal("binding and homepage management actions must skip ranking bookkeeping")
 	}
 	if isResultBindingMaintenanceAction(systemActionPinInQueryID) {
 		t.Fatal("pin must keep existing ranking bookkeeping")
@@ -214,12 +215,12 @@ func TestResultBindingHashMatchesTranslatedMRU(t *testing.T) {
 	}
 	manager.resultStore.storeResult(ctx, instance, query, QueryLayout{}, translated, hash, aliasMatchExact)
 	cache, _ := manager.resultStore.findInSession(query.SessionId, query.Id, original.Id)
-	if cache.SourceMRUHash != hash || cache.AliasMatchKind != aliasMatchExact {
+	if cache.SourceResultHash != hash || cache.AliasMatchKind != aliasMatchExact {
 		t.Fatal("source identity was not published with the cache")
 	}
 	manager.resultStore.storeResult(ctx, instance, query, QueryLayout{}, translated, "ordinary", aliasMatchNone)
 	cache, _ = manager.resultStore.findInSession(query.SessionId, query.Id, original.Id)
-	if cache.SourceMRUHash != hash || cache.AliasMatchKind != aliasMatchExact {
+	if cache.SourceResultHash != hash || cache.AliasMatchKind != aliasMatchExact {
 		t.Fatal("late ordinary row erased alias priority")
 	}
 }
@@ -292,4 +293,98 @@ func TestUpsertResultBindingKeepsTheOtherField(t *testing.T) {
 	if err != nil || status != "exists" {
 		t.Fatalf("repeat = %s %v", status, err)
 	}
+}
+
+type systemActionTestUI struct {
+	presentationTestUI
+	refreshes int
+}
+
+func (ui *systemActionTestUI) ShowToast(context.Context, common.ToastMsg) {}
+func (ui *systemActionTestUI) RefreshQuery(context.Context, common.RefreshQueryOptions) {
+	ui.refreshes++
+}
+func (ui *systemActionTestUI) UpdateResult(context.Context, any) bool { return true }
+
+// TestSharedSystemActionHandlersResolveResultStore checks that shared system
+// action closures resolve cached results and execute pin/unpin/reset/binding edits.
+func TestSharedSystemActionHandlersResolveResultStore(t *testing.T) {
+	initPluginManagerLoadTest(t)
+	ctx := context.Background()
+	if err := setting.GetSettingManager().Init(ctx); err != nil {
+		t.Fatalf("init setting manager: %v", err)
+	}
+
+	manager := newPresentationTestManager()
+	ui := &systemActionTestUI{}
+	manager.AttachUI(ui)
+	previousSingletonUI := GetPluginManager().GetUI()
+	GetPluginManager().AttachUI(ui)
+	t.Cleanup(func() { GetPluginManager().AttachUI(previousSingletonUI) })
+
+	var saved []setting.ResultBinding
+	currentResultBindingsForTest = func() []setting.ResultBinding { return saved }
+	t.Cleanup(func() { currentResultBindingsForTest = nil })
+	manager.applyResultBindings = func(_ context.Context, bindings []setting.ResultBinding) error {
+		saved = setting.CloneResultBindings(bindings)
+		return nil
+	}
+
+	instance := &Instance{
+		Metadata: Metadata{
+			Id:       "test-plugin",
+			Name:     "Test Plugin",
+			Features: []MetadataFeature{{Name: MetadataFeatureMRU}},
+		},
+		RuntimeCallbacks: RuntimeCallbacks{MRURestoreCallbacks: []func(context.Context, MRUData) (*QueryResult, error){
+			func(context.Context, MRUData) (*QueryResult, error) { return nil, nil },
+		}},
+	}
+	instance.API = NewAPI(instance)
+
+	query := Query{Id: "q-shared", SessionId: "s-shared", Type: QueryTypeInput, RawQuery: "notes", Search: "notes"}
+	manager.resultStore.startQuery(ctx, query)
+	resp := QueryResponse{
+		Results: []QueryResult{
+			{
+				Id: "r-1", Title: "Notes", SubTitle: "Sub",
+				Actions: []QueryResultAction{{Name: "Open", IsDefault: true, Action: func(context.Context, ActionContext) {}}},
+			},
+			{
+				Id: "r-2", Title: "Second", SubTitle: "Sub2",
+				Actions: []QueryResultAction{{Name: "Open", IsDefault: true, Action: func(context.Context, ActionContext) {}}},
+			},
+		},
+	}
+	manager.finalizePluginQueryResponse(ctx, instance, query, resp, QueryLayout{}, QueryContext{}, 1)
+
+	if err := manager.ExecuteAction(ctx, query.SessionId, query.Id, "r-1", systemActionPinInQueryID); err != nil {
+		t.Fatalf("ExecuteAction pin: %v", err)
+	}
+	hash := resultIdentityHash(instance.Metadata.Id, QueryResult{Title: "Notes", SubTitle: "Sub"})
+	if !setting.GetSettingManager().IsPinedResult(ctx, hash, query.RawQuery) {
+		t.Fatal("shared pin handler did not pin r-1")
+	}
+
+	if err := manager.SubmitFormAction(ctx, query.SessionId, query.Id, "r-1", systemActionSetResultAliasID, map[string]string{resultBindingFormAliasKey: "nt"}); err != nil {
+		t.Fatalf("SubmitFormAction alias: %v", err)
+	}
+	if len(saved) != 1 || saved[0].Alias != "nt" {
+		t.Fatalf("saved alias bindings = %+v, want alias nt", saved)
+	}
+
+	if err := manager.SubmitFormAction(ctx, query.SessionId, query.Id, "r-2", systemActionSetResultHotkeyID, map[string]string{resultBindingFormHotkeyKey: "alt+s"}); err != nil {
+		t.Fatalf("SubmitFormAction hotkey: %v", err)
+	}
+	if len(saved) != 2 || saved[1].Hotkey != "alt+s" {
+		t.Fatalf("saved hotkey bindings = %+v, want hotkey alt+s on r-2", saved)
+	}
+
+	if err := manager.ExecuteAction(ctx, query.SessionId, query.Id, "r-1", systemActionResetRankingID); err != nil {
+		t.Fatalf("ExecuteAction reset ranking: %v", err)
+	}
+	if ui.refreshes < 2 {
+		t.Fatalf("refreshes = %d, want at least 2", ui.refreshes)
+	}
+	time.Sleep(50 * time.Millisecond)
 }

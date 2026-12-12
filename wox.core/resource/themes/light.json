@@ -66,6 +66,7 @@
   "ToolbarPaddingRight": 10,
   "windows": {
     "ActionContainerBackgroundColor": "#F8FAFAE5",
+    "WidgetBackgroundColor": "#F8FAFAE5",
     "variants": {
       "win10": {
         "AppBackgroundColor": "#ECF0F080",
@@ -77,6 +78,7 @@
     "AppBorderRadius": 8,
     "AppBackgroundColor": "#F1F5F5FF",
     "ActionContainerBackgroundColor": "#F8FAFAE5",
+    "WidgetBackgroundColor": "#F8FAFAE5",
     "variants": {
       "hyprland": {
         "AppBorderRadius": null,
@@ -91,6 +93,8 @@
   "BaseAccentColor": "#000000FF",
   "ActionContainerDividerColor": "#CACED0FF",
   "ResultItemHoverBackgroundColor": "#3A6BA640",
+  "WidgetBackgroundColor": "#F8FAFAB7",
+  "WidgetBorderColor": "#CACED066",
   "PreviewBackgroundColor": "#45454509",
   "PreviewBorderColor": "#CACED073",
   "PreviewTagBorderRadius": 4,

@@ -2,7 +2,7 @@ package launcher
 
 import (
 	"context"
-	"log"
+	"wox/util/diagnostic"
 
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -40,14 +40,12 @@ func (a *settingsWindowController) ensureSettingsWindow() (*woxui.ManagedWindow,
 			},
 			OnFocus: func(event woxui.FocusEvent) {
 				host.SetWindowFocused(event.Active)
-			},
-			OnKey: func(event woxui.KeyEvent) bool {
-				// Recording captures combos before focused buttons can consume Space or Enter.
-				if a.hotkeyRecordingUsesSettingsWindow() && a.onSettingsWindowKey(event) {
-					return true
+				// A held key can be released in another application.
+				if !event.Active {
+					a.onSettingsWindowBlur()
 				}
-				return a.dispatchWindowKey(event, host, "", a.requestSettingsClose, a.onSettingsWindowKey)
 			},
+			OnKey: a.onKey,
 			OnTextInput: func(event woxui.TextInputEvent) {
 				if !host.TextInput(event) {
 					a.onSettingsWindowTextInput(event)
@@ -175,7 +173,7 @@ func (a *settingsWindowController) settingsNativeWindow() *woxui.Window {
 	if err := a.runOnUI("resolve settings native window", func() {
 		managed = a.view
 	}); err != nil {
-		log.Printf("resolve settings native window: %v", err)
+		util.GetLogger().Warn(context.Background(), "resolve settings native window failed: "+diagnostic.ErrorKind(err))
 		return a.window()
 	}
 	if managed == nil {
@@ -189,7 +187,7 @@ func (c *onboardingController) onboardingNativeWindow() *woxui.Window {
 	if err := c.runOnUI("resolve onboarding native window", func() {
 		managed = c.view
 	}); err != nil {
-		log.Printf("resolve onboarding native window: %v", err)
+		util.GetLogger().Warn(context.Background(), "resolve onboarding native window failed: "+diagnostic.ErrorKind(err))
 		return c.window()
 	}
 	if managed == nil {
@@ -220,22 +218,18 @@ func (a *App) invalidateLauncherBoundary(key woxwidget.Key) {
 	}
 }
 
+// invalidateAllWindows reads the managed views only on the UI thread.
 func (a *App) invalidateAllWindows() {
 	if a.window != nil {
 		_ = a.window.Invalidate()
 	}
-	if settingsWindow := a.settingsWindow.settingsNativeWindow(); settingsWindow != nil && settingsWindow != a.window {
-		_ = settingsWindow.Invalidate()
+	if view := a.settingsWindow.view; view != nil {
+		_ = view.Window().Invalidate()
 	}
-	if onboardingWindow := a.onboarding.onboardingNativeWindow(); onboardingWindow != nil && onboardingWindow != a.window {
-		_ = onboardingWindow.Invalidate()
+	if view := a.onboarding.view; view != nil {
+		_ = view.Window().Invalidate()
 	}
 	a.chatWindow.invalidateChatWindow()
-	for _, controller := range a.notes.noteWindows {
-		if controller.managed != nil {
-			_ = controller.managed.Window().Invalidate()
-		}
-	}
 }
 
 func (a *App) updateSettingsTextInput(enabled bool) {
@@ -320,7 +314,7 @@ func (a *App) publishSettingsChanged(payload any) {
 		return
 	}
 	if err := a.windows.Publish(woxui.WindowMessage{Source: settingsWindowID, Topic: settingsChangedTopic, Payload: payload}); err != nil {
-		log.Printf("publish settings change: %v", err)
+		util.GetLogger().Warn(a.lifecycleCtx, "publish settings change failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -374,7 +368,7 @@ func (a *App) onLauncherWindowClosed() {
 	wasVisible := a.visible
 	a.launcher = nil
 	a.host = nil
-	a.visible = false
+	a.setLauncherVisible(false)
 	isPrimary := a.isPrimary
 	if !isPrimary {
 		a.destroyed.Store(true)
@@ -383,7 +377,7 @@ func (a *App) onLauncherWindowClosed() {
 		util.Go(a.lifecycleCtx, "destroy secondary launcher after close", func() {
 			if wasVisible {
 				if err := a.notifyHidden(); err != nil {
-					log.Printf("notify Wox core after secondary close: %v", err)
+					util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after secondary close failed: "+diagnostic.ErrorKind(err))
 				}
 			}
 			a.destroySecondary()
@@ -393,8 +387,13 @@ func (a *App) onLauncherWindowClosed() {
 
 // onSettingsWindowClosed releases window-owned interaction state before notifying core.
 func (a *App) onSettingsWindowClosed() {
+	a.generalSettings.resetDeveloperTokenState()
 	wasRecording := a.hotkeyRecordingUsesSettingsWindow()
 	wasOpen := a.settingsWindow.endSessionLocked()
+	a.syncWidgetPreview(false)
+	if !a.visible {
+		a.stopDecorationTimer()
+	}
 	a.formTables.discardSettingsEditor()
 	a.generalSettings.EndEdit()
 	a.settingsSearch.ReleaseWindowMemory()
@@ -445,11 +444,11 @@ func (a *App) onSettingsWindowClosed() {
 	}
 	if wasOpen {
 		if err := a.notifySettingViewChanged(false); err != nil {
-			log.Printf("notify Wox core after settings close: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after settings close failed: "+diagnostic.ErrorKind(err))
 		}
 		if !launcherVisible {
 			if err := a.notifyHidden(); err != nil {
-				log.Printf("notify Wox core after final window hide: %v", err)
+				util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after final window hide failed: "+diagnostic.ErrorKind(err))
 			}
 		}
 	}
@@ -461,7 +460,7 @@ func (a *App) onSettingsWindowClosed() {
 // openOnboarding replaces Settings with the first-run guide and hands the hotkey
 // recorder to the guide's hotkey page.
 func (a *App) openOnboarding() error {
-	if err := a.reloadSettingsForWindow(); err != nil {
+	if err := a.reloadSettings(); err != nil {
 		return err
 	}
 	wasSettings := false
@@ -470,13 +469,12 @@ func (a *App) openOnboarding() error {
 	if err := a.runOnUI("prepare onboarding", func() {
 		wasSettings = a.settingsWindow.open
 		a.settingsWindow.open = false
+		a.syncWidgetPreview(false)
 		a.onboarding.beginSessionLocked(installations)
 		a.hotkeyRecording.stopHotkeyRecording()
 		settingsView = a.settingsWindow.view
-		if form := a.hotkeySettings.Form(); form != nil {
-			form.active = true
-			setFormFieldsFocusLocked(form, 0)
-		}
+		a.rebuildSettingsFormsOnUI(a.generalSettings.Data())
+		setFormFieldsFocusLocked(a.hotkeySettings.Form(), 0)
 	}); err != nil {
 		return err
 	}
@@ -501,7 +499,7 @@ func (a *App) onOnboardingWindowClosed() {
 	}
 	if wasOpen {
 		if err := a.onboarding.notifyOnboardingViewChanged(false); err != nil {
-			log.Printf("notify Wox core after onboarding close: %v", err)
+			util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after onboarding close failed: "+diagnostic.ErrorKind(err))
 		}
 	}
 }

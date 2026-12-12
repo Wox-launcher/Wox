@@ -1,4 +1,4 @@
-.PHONY: build clean host _bundle_mac_app _linux_package_icons plugins pluginstats themes plugin-health help dev run sdk _update_sdk_versions _sync_sdk_versions test test-go-ui-unit build-go-ui-smoke clean-go-ui-smoke smoke smoke-perf-baseline test-all test-calculator test-converter test-plugin test-time test-network test-quick test-legacy only_test check_deps release release-continue winget-update chocolatey-update appimage deb rpm www
+.PHONY: build clean host _bundle_mac_app _linux_package_icons plugins pluginstats themes plugin-health help dev run sdk _update_sdk_versions _sync_sdk_versions test test-go-ui-unit build-go-ui-smoke clean-go-ui-smoke smoke smoke-core smoke-perf-baseline test-all test-calculator test-converter test-plugin test-time test-network test-quick test-legacy only_test check_deps release release-continue winget-update chocolatey-update appimage deb rpm www
 
 ifeq ($(firstword $(MAKECMDGOALS)),smoke)
 SMOKE_ARGUMENTS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
@@ -43,10 +43,13 @@ REPO_ROOT := $(abspath $(dir $(firstword $(MAKEFILE_LIST))))
 
 CURRENT_NODEJS_SDK_VERSION := $(shell node -p "require('$(REPO_ROOT)/wox.plugin.nodejs/package.json').version")
 CURRENT_PYTHON_SDK_VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(REPO_ROOT)/wox.plugin.python/pyproject.toml)
+CURRENT_RUST_SDK_VERSION := $(shell sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' $(REPO_ROOT)/wox.plugin.rust/Cargo.toml)
 NEXT_NODEJS_SDK_VERSION := $(shell node -e "const parts='$(CURRENT_NODEJS_SDK_VERSION)'.split('.').map(Number); if (parts.length !== 3 || parts.some(Number.isNaN)) process.exit(1); parts[2] += 1; console.log(parts.join('.'))")
 NEXT_PYTHON_SDK_VERSION := $(shell node -e "const parts='$(CURRENT_PYTHON_SDK_VERSION)'.split('.').map(Number); if (parts.length !== 3 || parts.some(Number.isNaN)) process.exit(1); parts[2] += 1; console.log(parts.join('.'))")
+NEXT_RUST_SDK_VERSION := $(shell node -e "const parts='$(CURRENT_RUST_SDK_VERSION)'.split('.').map(Number); if (parts.length !== 3 || parts.some(Number.isNaN)) process.exit(1); parts[2] += 1; console.log(parts.join('.'))")
 SYNC_NODEJS_SDK_VERSION ?= $(NEXT_NODEJS_SDK_VERSION)
 SYNC_PYTHON_SDK_VERSION ?= $(NEXT_PYTHON_SDK_VERSION)
+SYNC_RUST_SDK_VERSION ?= $(NEXT_RUST_SDK_VERSION)
 
 # Determine the current platform
 ifeq ($(OS),Windows_NT)
@@ -121,10 +124,12 @@ help:
 	@echo "  test       Run tests"
 	@echo "  test-go-ui-unit  Run retained-widget, automation-contract, and driver tests"
 	@echo "  smoke      Run all native smoke cases, one package with CASE=perf, or one case with: make smoke launcher/plugin/calculator/001"
+	@echo "  smoke-core Run the core native smoke cases in one shared Wox process"
+	@echo "  smoke-soak Run the native stability soak (default 200 cycles)"
 	@echo "             Add slow to pause 500ms after visible steps; override with SMOKE_STEP_DELAY=1s"
 	@echo "  smoke-perf-baseline  Run the perf package 10 times and write JSON artifacts"
 	@echo "  build      Build all components"
-	@echo "  sdk        Bump SDK patch versions, publish SDKs, sync hosts, then run dev"
+	@echo "  sdk        Bump Node.js, Python, and Rust SDK patch versions, publish SDKs, and sync hosts"
 	@echo "  appimage   Build Linux AppImage"
 	@echo "  deb        Build Linux .deb package"
 	@echo "  rpm        Build Linux .rpm package"
@@ -148,7 +153,7 @@ _check_deps:
 	@command -v uv >/dev/null 2>&1 || { echo "uv is required but not installed. Visit https://github.com/astral-sh/uv" >&2; exit 1; }
 ifeq ($(PLATFORM),linux)
 	@if ! command -v $(APPIMAGE_TOOL) >/dev/null 2>&1 && [ ! -x "$(APPIMAGE_TOOL)" ]; then \
-		echo "appimagetool is required but not installed. Install from https://github.com/AppImage/AppImageKit/releases or set APPIMAGE_TOOL to its path." >&2; \
+		echo "appimagetool is required but not installed. Install from https://github.com/AppImage/appimagetool/releases or set APPIMAGE_TOOL to its path." >&2; \
 		exit 1; \
 	fi
 	@command -v dpkg-deb >/dev/null 2>&1 || { echo "dpkg-deb is required on Linux to build .deb packages. Install dpkg-dev." >&2; exit 1; }
@@ -199,14 +204,15 @@ ifeq ($(PLATFORM),windows)
 	$(MAKE) -C wox.core/plugin/thirdparty/flow/dotnet/hostapp build
 endif
 
-# SDK releases bump both SDK patch versions before publish because both npm and
-# PyPI reject already-published versions. The host dependency update still waits
-# until both publishes succeed so bundled hosts never point at an SDK release
-# that failed partway through the workflow.
+# SDK releases bump all SDK patch versions before publish because npm, PyPI,
+# and crates.io reject already-published versions. The host dependency update
+# still waits until all publishes succeed so bundled hosts never point at an
+# SDK release that failed partway through the workflow.
 sdk: _update_sdk_versions
 	$(MAKE) -C wox.plugin.nodejs publish
 	$(MAKE) -C wox.plugin.python publish
-	$(MAKE) _sync_sdk_versions SYNC_NODEJS_SDK_VERSION=$(NEXT_NODEJS_SDK_VERSION) SYNC_PYTHON_SDK_VERSION=$(NEXT_PYTHON_SDK_VERSION)
+	$(MAKE) -C wox.plugin.rust publish
+	$(MAKE) _sync_sdk_versions SYNC_NODEJS_SDK_VERSION=$(NEXT_NODEJS_SDK_VERSION) SYNC_PYTHON_SDK_VERSION=$(NEXT_PYTHON_SDK_VERSION) SYNC_RUST_SDK_VERSION=$(NEXT_RUST_SDK_VERSION)
 
 _update_sdk_versions:
 	@echo "Updating Node.js SDK version from $(CURRENT_NODEJS_SDK_VERSION) to $(NEXT_NODEJS_SDK_VERSION)"
@@ -214,6 +220,8 @@ _update_sdk_versions:
 	cd wox.plugin.nodejs && node -e "const fs=require('fs'); const p='package.json'; const data=JSON.parse(fs.readFileSync(p,'utf8')); data.version='$(NEXT_NODEJS_SDK_VERSION)'; fs.writeFileSync(p, JSON.stringify(data, null, 2) + '\n');"
 	@echo "Updating Python SDK version from $(CURRENT_PYTHON_SDK_VERSION) to $(NEXT_PYTHON_SDK_VERSION)"
 	cd wox.plugin.python && perl -0pi -e 's/^version = "[^"]+"/version = "$(NEXT_PYTHON_SDK_VERSION)"/m' pyproject.toml
+	@echo "Updating Rust SDK version from $(CURRENT_RUST_SDK_VERSION) to $(NEXT_RUST_SDK_VERSION)"
+	cd wox.plugin.rust && perl -0pi -e 's/^version = "[^"]+"/version = "$(NEXT_RUST_SDK_VERSION)"/m' Cargo.toml
 
 _sync_sdk_versions:
 	@echo "Hosts use local SDK sources; skip syncing published SDK versions into host dependencies."
@@ -269,7 +277,10 @@ ifeq ($(PLATFORM),linux)
 	cp $(LINUX_ICON_STAGING)/64x64/$(APPIMAGE_ICON_FILE) $(APPIMAGE_DIR)/usr/share/icons/hicolor/64x64/apps/$(APPIMAGE_ICON_FILE)
 	cp $(LINUX_ICON_STAGING)/128x128/$(APPIMAGE_ICON_FILE) $(APPIMAGE_DIR)/usr/share/icons/hicolor/128x128/apps/$(APPIMAGE_ICON_FILE)
 	cp $(LINUX_ICON_STAGING)/256x256/$(APPIMAGE_ICON_FILE) $(APPIMAGE_DIR)/usr/share/icons/hicolor/256x256/apps/$(APPIMAGE_ICON_FILE)
-	ARCH=$(APPIMAGE_ARCH) $(APPIMAGE_TOOL) $(APPIMAGE_DIR) $(RELEASE_DIR)/$(APPIMAGE_NAME)
+	ARCH=$(APPIMAGE_ARCH) "$(APPIMAGE_TOOL)" $(if $(APPIMAGE_RUNTIME),--runtime-file "$(APPIMAGE_RUNTIME)") $(APPIMAGE_DIR) $(RELEASE_DIR)/$(APPIMAGE_NAME)
+	@LC_ALL=C file -b "$(RELEASE_DIR)/$(APPIMAGE_NAME)" | grep -Eq 'statically linked|static-pie linked' || { \
+		echo "The AppImage needs a static Type 2 runtime so it can launch without system libfuse2." >&2; exit 1; \
+	}
 else
 	@echo "appimage target is only supported on Linux"
 endif
@@ -429,11 +440,19 @@ test-isolated:
 
 # The fast Go UI layer runs on every relevant change and never opens a native window.
 test-go-ui-unit: ensure-resources
-	cd wox.core && go test -tags "wox_automation" ./appcontrol ./ui/automation ./ui/runtime ./ui/widget ./ui/launcher ./test/automationdriver ./test/smoke ./test/smokerunner -count=1
+	cd wox.core && go test -tags "wox_automation" ./developerapi ./ui/automation ./ui/runtime ./ui/widget ./ui/launcher ./test/automationdriver ./test/smoke ./test/smokerunner -count=1
 
 GO_UI_SMOKE_BINARY_NAME := wox-go-ui-smoke$(if $(filter windows,$(PLATFORM)),.exe,)
 GO_UI_SMOKE_BINARY := $(CURDIR)/wox.core/.tmp/$(GO_UI_SMOKE_BINARY_NAME)
 GO_UI_SMOKE_RUNNER ?=
+
+ifeq ($(PLATFORM),macos)
+# The Now Playing smoke case reads the embedded native adapter on a fresh checkout.
+GO_UI_SMOKE_MEDIA_BUNDLE := wox.core/resource/others/woxmr/woxmr.bundle
+$(GO_UI_SMOKE_MEDIA_BUNDLE): $(wildcard wox.core/plugin/system/mediaplayer/woxmr/*.[mh] wox.core/plugin/system/mediaplayer/woxmr/*.xs wox.core/plugin/system/mediaplayer/woxmr/*.pm wox.core/plugin/system/mediaplayer/woxmr/*.pl) wox.core/plugin/system/mediaplayer/woxmr/Makefile.PL
+	$(MAKE) -C wox.core woxmr-build
+build-go-ui-smoke: $(GO_UI_SMOKE_MEDIA_BUNDLE)
+endif
 
 # Keep the smoke binary build reusable by CI, make, and editor launch configurations.
 build-go-ui-smoke: ensure-resources
@@ -445,17 +464,19 @@ build-go-ui-smoke: ensure-resources
 clean-go-ui-smoke:
 	@rm -f "$(GO_UI_SMOKE_BINARY)"
 
-# The suite runner compiles the selected smoke packages once, then owns one Wox
-# process shared by those packages. Packages still run one at a time so the first
-# failure stops the suite before a later case reuses a dirty process.
-smoke: build-go-ui-smoke
+# Packages run serially against a shared Wox process. Nightly runs resume in
+# a fresh process and data directory after a failure. Other runs stop there.
+.PHONY: smoke-soak
+smoke-soak: SMOKE_CASE := perf/010
+smoke-soak: export WOX_SOAK_TEST := 1
+smoke-soak: export WOX_PERF_ARTIFACT_DIR ?= $(CURDIR)/artifacts/perf
+smoke-core: SMOKE_SUITE := core
+smoke smoke-core smoke-soak: build-go-ui-smoke
 	@trap 'rm -f "$(GO_UI_SMOKE_BINARY)"' EXIT; \
 		cd wox.core && \
-		WOX_GO_UI_SMOKE_BINARY="$(GO_UI_SMOKE_BINARY)" WOX_GO_UI_SMOKE_STEP_DELAY="$(SMOKE_STEP_DELAY)" $(GO_UI_SMOKE_RUNNER) go run ./test/smokerunner -case "$(SMOKE_CASE)"
+		WOX_GO_UI_SMOKE_BINARY="$(GO_UI_SMOKE_BINARY)" WOX_GO_UI_SMOKE_STEP_DELAY="$(SMOKE_STEP_DELAY)" $(GO_UI_SMOKE_RUNNER) go run ./test/smokerunner -case "$(SMOKE_CASE)" -suite "$(SMOKE_SUITE)"
 
-# Ten serial perf-package runs produce raw per-frame baseline artifacts for analysis.
-# The perf cases carry their own loose phase ceilings; these artifacts are what you recalibrate
-# them from, and nothing consumes them automatically.
+# Serial perf-package runs collect raw timings and scenario P95s for baseline calibration.
 PERF_BASELINE_RUNS ?= 10
 smoke-perf-baseline: build-go-ui-smoke
 	@mkdir -p artifacts/perf

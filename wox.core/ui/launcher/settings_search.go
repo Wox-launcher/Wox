@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode"
 
+	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
@@ -38,11 +39,17 @@ type settingsSearchResult struct {
 }
 
 var builtInSettingSearchAliases = map[string][]string{
-	"UseSoftwareRendering":      {"CPU", "GPU", "WARP", "software rendering"},
 	"MainHotkey":                {"shortcut", "main hotkey"},
 	"RefinementHotkey":          {"filter", "refinement", "shortcut"},
+	"PreviewToggleHotkey":       {"preview", "toggle preview", "shortcut"},
+	"RecallQueryHotkey":         {"query history", "previous query", "shortcut"},
+	"ClearQueryHotkey":          {"clear", "clear query", "prompt", "shortcut"},
 	"ActionPanelHotkey":         {"action hotkey", "more actions", "action panel"},
-	"NavigationBindings":        {"navigation", "emacs", "vim"},
+	"NavigationBindings":        {"navigation", "emacs", "vim", "custom"},
+	"NavigationUpHotkey":        {"navigation", "up", "previous", "shortcut"},
+	"NavigationDownHotkey":      {"navigation", "down", "next", "shortcut"},
+	"NavigationLeftHotkey":      {"navigation", "left", "shortcut"},
+	"NavigationRightHotkey":     {"navigation", "right", "shortcut"},
 	"UsePinYin":                 {"pinyin"},
 	"LangCode":                  {"language"},
 	"ShowPosition":              {"position", "screen", "monitor", "display"},
@@ -50,11 +57,14 @@ var builtInSettingSearchAliases = map[string][]string{
 	"AppWidth":                  {"width"},
 	"AppFontFamily":             {"font"},
 	"EnableGlance":              {"glance"},
+	"ShowHomepageResults":       {"homepage", "frequent results", "首页", "常用结果"},
 	"AIProviders":               {"ai provider", "api key", "model"},
 	"AIBuiltinTools":            {"builtin", "tool", "enable", "disable"},
 	"AIDisabledBuiltinTools":    {"builtin", "tool", "enable", "disable"},
 	"AIMCPServers":              {"mcp", "tool", "server"},
 	"AISkills":                  {"skill", "repo", "path"},
+	"DeveloperAPIEnabled":       {"developer", "dev", "http", "api", "token"},
+	"DeveloperAPIPort":          {"api", "port"},
 	"HttpProxyEnabled":          {"proxy"},
 	"HttpProxyUrl":              {"proxy url"},
 	"EnableAnonymousUsageStats": {"telemetry", "analytics"},
@@ -82,6 +92,14 @@ func (c *settingsSearchController) settingsSearchResults(snapshot settingsSnapsh
 
 	candidates := make([]settingsSearchResult, 0, 96)
 	navSpecs := settingNavSpecs(snapshot.isDev)
+	// The widget manager is reached from General, so it has no sidebar row of its own.
+	if provider, ok := c.services.(contract.WidgetServices); ok && provider.Widgets() != nil {
+		navSpecs = append(navSpecs, settingNavSpec{
+			id: "general.widgets", tab: "general", mode: widgetSettingsPath, depth: 1,
+			labelKey: "ui_widget_title", fallback: "Widgets",
+			searchAliases: []string{"widget", "Manage widgets", "i18n:ui_widget_manage", "小组件", "Homepage widgets", "首页小组件", "首页卡片"},
+		})
+	}
 	for _, spec := range navSpecs {
 		if spec.parent || spec.tab == "" {
 			continue
@@ -89,6 +107,9 @@ func (c *settingsSearchController) settingsSearchResults(snapshot settingsSnapsh
 		title := c.settingNavLabel(spec)
 		subtitle := c.settingsSearchNavSubtitle(spec, navSpecs)
 		texts := []string{spec.id, spec.fallback, title, subtitle, compactSettingsSearchText(spec.fallback), compactSettingsSearchText(title)}
+		for _, alias := range spec.searchAliases {
+			texts = append(texts, c.language.translate(alias))
+		}
 		candidates = append(candidates, settingsSearchResult{
 			kind: settingsSearchSection, title: title, subtitle: subtitle, tab: spec.tab, mode: spec.mode, navID: spec.id,
 			searchTexts: normalizeSettingsSearchTexts(texts),
@@ -101,6 +122,9 @@ func (c *settingsSearchController) settingsSearchResults(snapshot settingsSnapsh
 		for _, item := range settingItemsForSnapshot(tabSnapshot) {
 			item = c.localizedSettingItem(item)
 			texts := []string{item.key, item.title, tabLabel}
+			if item.key == "DeveloperAPIToken" {
+				texts = append(texts, c.language.translate("i18n:ui_dev_copy_token"), c.language.translate("i18n:ui_dev_rotate_token"))
+			}
 			texts = append(texts, builtInSettingSearchAliases[item.key]...)
 			candidates = append(candidates, settingsSearchResult{
 				kind: settingsSearchSetting, title: item.title, subtitle: tabLabel, tab: tab.id, settingKey: item.key, searchTexts: normalizeSettingsSearchTexts(texts),

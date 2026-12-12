@@ -15,7 +15,7 @@ const (
 	PipeName        = `\\.\pipe\WoxFileIndexService`
 )
 
-var EmbeddedVersion = "2.8.3"
+var EmbeddedVersion = "2.8.4"
 var running atomic.Bool
 
 var ErrProtocolMismatch = errors.New("file index service protocol requires an update")
@@ -26,6 +26,9 @@ func IsRunning() bool { return running.Load() }
 func markRunning() { running.Store(true) }
 
 func markStopped() { running.Store(false) }
+
+// SetRunning updates the cached service state observed by lifecycle management.
+func SetRunning(value bool) { running.Store(value) }
 
 var indexedVolumeRootsCache atomic.Value
 
@@ -87,10 +90,11 @@ type Status struct {
 }
 
 func (s Status) HasUpdate() bool {
-	return s.InstalledVersion != "" && updateAvailable(s.InstalledVersion, s.EmbeddedVersion)
+	return s.InstalledVersion != "" && UpdateAvailable(s.InstalledVersion, s.EmbeddedVersion)
 }
 
-func updateAvailable(installed, embedded string) bool {
+// UpdateAvailable reports whether embedded is a newer semantic version than installed.
+func UpdateAvailable(installed, embedded string) bool {
 	installedVersion, installedErr := semver.NewVersion(installed)
 	embeddedVersion, embeddedErr := semver.NewVersion(embedded)
 	return installedErr == nil && embeddedErr == nil && embeddedVersion.GreaterThan(installedVersion)

@@ -141,6 +141,7 @@ func (c *formTableController) chooseFormTableChoice(index int) {
 	if definition.Value.Key == "Name" {
 		applyAIProviderDefaultHostLocked(state, true, c.aiSettings().ProviderCatalog())
 	}
+	c.refreshAICommandFields(state, definition.Value.Key)
 	if formTableRowDependsOnField(state.definition, definition.Value.Key) {
 		applyFormTableRowVisibleFieldsLocked(state)
 	}
@@ -212,6 +213,7 @@ func (c *formTableController) setFormTableAIModelName(index int, name string) {
 	model.Name = name
 	if encoded, err := json.Marshal(model); err == nil {
 		state.rowForm.values[key] = string(encoded)
+		c.refreshAICommandFields(state, key)
 		clearFormTableRowValidationLocked(state)
 		c.invalidateFormTableWindow()
 	}
@@ -243,6 +245,7 @@ func (c *formTableController) finishFormTableAIModelEdit(index int, name string)
 	if first != nil {
 		if encoded, err := json.Marshal(first); err == nil {
 			state.rowForm.values[definition.Value.Key] = string(encoded)
+			c.refreshAICommandFields(state, definition.Value.Key)
 		}
 		c.invalidateFormTableWindow()
 	}

@@ -11,7 +11,12 @@ import (
 func fixture() (*Catalog, Env) {
 	c := NewCatalog()
 	prices := map[string]*big.Rat{}
-	for code, price := range map[string]string{"USD": "1", "EUR": "2", "GBP": "1.25", "JPY": "0.01", "CNY": "0.125", "INR": "0.0125", "HKD": "0.125", "BTC": "80000", "ETH": "3000", "USDT": "1", "BNB": "850", "RUB": "0.01", "AUD": "0.5", "DKK": "0.15", "NZD": "1", "CAD": "1", "SGD": "1", "TWD": "1", "BRL": "1"} {
+	for code, price := range map[string]string{
+		"USD": "1", "EUR": "2", "GBP": "1.25", "JPY": "0.01", "CNY": "0.125", "INR": "0.0125", "HKD": "0.125",
+		"BTC": "80000", "ETH": "3000", "USDT": "1", "BNB": "850", "RUB": "0.01", "AUD": "0.5", "DKK": "0.15",
+		"NZD": "1", "CAD": "1", "SGD": "1", "TWD": "1", "BRL": "1", "KRW": "0.00075", "THB": "0.03",
+		"MYR": "0.2", "IDR": "0.00008", "VND": "0.00004",
+	} {
 		c.AddCurrency(code, code == "BTC" || code == "ETH" || code == "USDT" || code == "BNB")
 		prices[code] = rational(price)
 	}
@@ -206,6 +211,13 @@ func TestCompatibilityCorpus(t *testing.T) {
 		{"workhours in 2023", "2080 h"}, {"55h in workdays", "6.875 workday"}, {"2 inches in px at 72 ppi", "144 px"},
 		{"20% off 80", "64"}, {"15% tip on 42", "6.3"}, {"ratio of 3 to 5", "0.6"}, {"USD1K", "1000 USD"}, {"10K", "10000"},
 		{"10 usd in gbp", "8 GBP"}, {"45 jpy to inr", "36 INR"}, {"5 btc in gbp", "320000 GBP"},
+		{"10k yen to eur", "50 EUR"}, {"10 cad to yuan", "80 CNY"},
+		{"10 YEN to RMB", "0.8 CNY"}, {"1 renminbi to 日圓", "12.5 JPY"},
+		{"100 人民币 to 日元", "1250 JPY"}, {"100 円 to 人民幣", "8 CNY"},
+		{"10 sterling to 美元", "12.5 USD"}, {"10 加元 to 歐元", "5 EUR"}, {"100 港币 to 澳元", "25 AUD"},
+		{"10 新台幣 to 新加坡元", "10 SGD"}, {"80 印度盧比 to USD", "1 USD"}, {"100 rubles to usd", "1 USD"},
+		{"1000 won to baht", "25 THB"}, {"10 ringgit to 美金", "2 USD"}, {"10000 rupiah to đồng", "20000 VND"},
+		{"1 pound to g", "453.59237 g"},
 		{"23C to F", "73.4 °F"}, {"29 inches to cm", "73.66 cm"}, {"4 feet to cm", "121.92 cm"},
 		{"3 teaspoon in ml", "14.78676478125 ml"}, {"32% of 5", "1.6"}, {"8 dollars/hour in gbp", "6.4 GBP/h"}, {"19m + 47%", "27.93 min"},
 		{"(100 USD + 50 EUR) * 2 to CNY", "3200 CNY"}, {"(1h + 30min) / 2 to minutes", "45 min"},

@@ -4,21 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"wox/i18n"
 	"wox/plugin/thirdparty/migrate"
-	"wox/resource"
 	"wox/ui/contract"
-	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	"wox/ui/omarchytheme"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/keyboard"
 	"wox/util/overlay/confettioverlay"
 	macospermission "wox/util/overlay/macos_permission"
@@ -33,19 +32,6 @@ const (
 
 // Progress and illustrations use a brighter accent; management controls use Settings colors.
 var onboardingAccentColor = woxui.Color{R: 20, G: 184, B: 166, A: 255}
-
-// Only illustrative launcher windows use Glass; management chrome never reads this theme.
-var onboardingPreviewTheme = func() woxcomponent.Theme {
-	data, err := resource.ThemeFS.ReadFile("themes/glass.json")
-	if err != nil {
-		return defaultPalette().componentTheme()
-	}
-	var theme themeData
-	if json.Unmarshal(data, &theme) != nil {
-		return defaultPalette().componentTheme()
-	}
-	return paletteForTheme(theme).componentTheme()
-}()
 
 type onboardingStepSpec struct {
 	id     string
@@ -84,8 +70,7 @@ type onboardingThemeState struct {
 func (c *onboardingController) beginSessionLocked(installations []migrate.Installation) {
 	c.open = true
 	c.step = 0
-	c.choice = ""
-	c.choiceAnchor = woxui.Rect{}
+	c.setOnboardingChoice("")
 	c.pageError = ""
 	c.queryHotkey = nil
 	c.plugins = onboardingPluginState{}
@@ -101,8 +86,7 @@ func (c *onboardingController) leaveLocked() bool {
 		c.releaseOnboardingMigrationSession()
 	}
 	c.open = false
-	c.choice = ""
-	c.choiceAnchor = woxui.Rect{}
+	c.setOnboardingChoice("")
 	return wasOpen
 }
 
@@ -161,16 +145,16 @@ func (c *onboardingController) finishOnboarding() {
 			onboardingView = c.view
 		})
 		if err := c.notifyOnboardingViewChanged(false); err != nil {
-			log.Printf("notify Wox core after onboarding: %v", err)
+			util.GetLogger().Warn(context.Background(), "notify Wox core after onboarding failed: "+diagnostic.ErrorKind(err))
 		}
 		if onboardingView != nil {
 			_ = onboardingView.Hide()
 		}
 		if err := c.showLauncher(show); err != nil {
-			log.Printf("show launcher after onboarding: %v", err)
+			util.GetLogger().Warn(context.Background(), "show launcher after onboarding failed: "+diagnostic.ErrorKind(err))
 		}
 		if err := confettioverlay.Show(); err != nil {
-			util.GetLogger().Warn(context.Background(), "show onboarding confetti: "+err.Error())
+			util.GetLogger().Warn(context.Background(), "show onboarding confetti failed: "+diagnostic.ErrorKind(err))
 		}
 	})
 }
@@ -264,7 +248,14 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			hotkeyBlocked = presentation.Error || (snapshot.general.Data.MainHotkeyRegistrationFailed && presentation.Value == snapshot.general.Data.MainHotkey)
 			hotkeyRecording = true
 		} else if hotkeyError {
-			hotkeyStatus = c.language.translate(firstNonEmpty(snapshot.general.Data.MainHotkeyRegistrationError, "i18n:ui_hotkey_registration_failed"))
+			registrationError := snapshot.general.Data.MainHotkeyRegistrationError
+			switch registrationError {
+			case "", "i18n:ui_hotkey_registration_failed":
+				registrationError = "i18n:onboarding_hotkey_registration_failed"
+			case "i18n:ui_hotkey_conflict_system":
+				registrationError = "i18n:onboarding_migrate_hotkey_next"
+			}
+			hotkeyStatus = c.language.translate(registrationError)
 		}
 		mainHotkeyLabels = formatHotkeyLabels(mainHotkey)
 		selectionHotkeyLabels = formatHotkeyLabels(snapshot.hotkey.Form.values["SelectionHotkey"])
@@ -361,7 +352,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		ThemePreviewSubs: previewSubtitles, ThemePreviewOpen: c.language.translate("i18n:ui_theme_preview_open"),
 		Permissions: permissions, PermissionLoading: c.permissionLoading,
 		ChoiceKind: c.choice, ChoiceValue: choiceValue, ChoiceAnchor: c.choiceAnchor, Choices: choices,
-		Window: c.onboardingNativeWindow(), Theme: snapshot.palette, PreviewTheme: onboardingPreviewTheme,
+		Window: c.onboardingNativeWindow(), Theme: snapshot.palette, PreviewTheme: glassPreviewTheme,
 		OnDrag: func() {
 			if window := c.onboardingNativeWindow(); window != nil {
 				_ = window.StartDragging()
@@ -550,8 +541,7 @@ func (c *onboardingController) selectOnboardingStep(index int) {
 		c.stopHotkeyRecording()
 	}
 	c.step = index
-	c.choice = ""
-	c.choiceAnchor = woxui.Rect{}
+	c.setOnboardingChoice("")
 	if form := c.hotkeySettings().Form(); form != nil {
 		form.active = true
 		if steps[index].ID == "mainHotkey" {
@@ -1022,15 +1012,13 @@ func (c *onboardingController) openOnboardingChoice(kind string) {
 		return
 	}
 	if c.choice == kind {
-		c.choice = ""
-		c.choiceAnchor = woxui.Rect{}
+		c.setOnboardingChoice("")
 	} else {
-		c.choice = kind
+		c.setOnboardingChoice(kind)
 		id := "onboarding-language"
 		if kind == "glance" {
 			id = "onboarding-glance-choice"
 		}
-		c.choiceAnchor = woxui.Rect{}
 		if c.host != nil {
 			c.choiceAnchor, _ = c.host.BoundsForKey(woxwidget.Key(id))
 		}
@@ -1038,16 +1026,37 @@ func (c *onboardingController) openOnboardingChoice(kind string) {
 	c.invalidateOnboardingWindow()
 }
 
-func (c *onboardingController) onboardingChoices(snapshot settingsSnapshot, kind string, imageScale float32) []launcherview.OnboardingChoice {
+func (c *onboardingController) languagePicker() *languagePickerController {
+	if c.generalSettings != nil {
+		if general := c.generalSettings(); general != nil {
+			return general.languagePicker
+		}
+	}
+	return nil
+}
+
+func (c *onboardingController) setOnboardingChoice(kind string) {
+	if kind != "language" {
+		c.languagePicker().dismiss(onboardingLanguagePicker)
+	}
+	c.choice = kind
+	c.choiceAnchor = woxui.Rect{}
+}
+
+func (c *onboardingController) onboardingChoices(snapshot settingsSnapshot, kind string, imageScale float32) []launcherview.SettingsChoice {
 	if kind == "language" {
-		choices := make([]launcherview.OnboardingChoice, len(snapshot.general.Languages))
+		choices := make([]launcherview.SettingsChoice, len(snapshot.general.Languages))
+		picker := c.languagePicker()
 		for index, choice := range snapshot.general.Languages {
-			choices[index] = launcherview.OnboardingChoice{Value: choice.value, Label: choice.label}
+			code := i18n.LangCode(choice.value)
+			choices[index] = picker.row(choice, snapshot.palette, imageScale, func() {
+				picker.start(onboardingLanguagePicker, code, true, nil)
+			})
 		}
 		return choices
 	}
 	if kind == "glance" {
-		choices := make([]launcherview.OnboardingChoice, 0, len(snapshot.appearance.GlanceCatalog))
+		choices := make([]launcherview.SettingsChoice, 0, len(snapshot.appearance.GlanceCatalog))
 		for _, item := range snapshot.appearance.GlanceCatalog {
 			label := firstNonEmpty(item.Name, item.Ref.GlanceID)
 			source := item.Icon
@@ -1058,7 +1067,7 @@ func (c *onboardingController) onboardingChoices(snapshot settingsSnapshot, kind
 					source = item.Preview.Icon
 				}
 			}
-			choices = append(choices, launcherview.OnboardingChoice{
+			choices = append(choices, launcherview.SettingsChoice{
 				Value: glanceRefJSON(item.Ref), Label: label, Leading: c.imageForTint(source, &snapshot.palette.Text, physicalImageSize(18, imageScale)), Trailing: trailing,
 			})
 		}
@@ -1069,8 +1078,11 @@ func (c *onboardingController) onboardingChoices(snapshot settingsSnapshot, kind
 
 func (c *onboardingController) selectOnboardingChoice(value string) {
 	kind := c.choice
-	c.choice = ""
-	c.choiceAnchor = woxui.Rect{}
+	if picker := c.languagePicker(); kind == "language" && picker != nil && picker.services != nil {
+		picker.start(onboardingLanguagePicker, i18n.LangCode(value), false, func() { c.setOnboardingChoice("") })
+		return
+	}
+	c.setOnboardingChoice("")
 	key := ""
 	switch kind {
 	case "language":
@@ -1174,8 +1186,7 @@ func (c *onboardingController) onOnboardingKey(event woxui.KeyEvent) bool {
 	}
 	switch event.Key {
 	case woxui.KeyEscape:
-		c.choice = ""
-		c.choiceAnchor = woxui.Rect{}
+		c.setOnboardingChoice("")
 		c.invalidateOnboardingWindow()
 	case woxui.KeyArrowLeft:
 		c.selectOnboardingStep(c.step - 1)
