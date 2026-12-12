@@ -47,7 +47,7 @@
 
 ### 如何安装下载的 `.wox` 插件？
 
-双击 `.wox` 文件。Wox 会打开插件安装界面，由你确认安装、升级、重装或降级。也可以先选中该文件再唤起 Wox，走的是同一套安装器。
+双击 `.wox` 文件。Wox 会打开插件安装界面，由你确认安装、升级、重装或降级。也可以先选中该文件再按 **选中查询热键**，走的是同一套安装器。
 
 Windows 和 Linux 上，安装或更新 Wox 后需要先启动一次，才会注册 `.wox` 文件关联。
 
@@ -68,7 +68,7 @@ Windows 和 Linux 上，安装或更新 Wox 后需要先启动一次，才会注
 
 不必须。Wox 有自己的 File 插件。在 Windows 上可以开启 **Fast Indexing**，技术和 [Everything](https://www.voidtools.com/) 一样，都是读 NTFS 的 MFT 和 USN 日志，因此可以索引整块磁盘，而不必遍历每个文件夹。macOS 和 Linux 仍使用常规的根目录索引。
 
-只有当你想在 Wox 之外也使用 Everything 时，才需要安装 Everything。Fast Index 的设置见 [文件搜索](./plugins/system/file.md#快速索引windows)。
+只有当你想在 Wox 之外也使用 Everything 时，才需要安装 Everything。Fast Index 的设置见 [文件搜索](./plugins/system/file.md#快速索引-windows)。
 
 ### macOS 文件搜索为什么提示权限？
 
@@ -82,7 +82,7 @@ macOS 可能会限制 Desktop、Documents、Downloads、外置磁盘等位置。
 
 ### 如何修改快捷键？
 
-打开 **设置 -> 热键**，修改主热键、选中热键和快捷键查询。托盘查询位于 **设置 -> 常规**。见 [快捷键](./usage/hotkeys.md)。
+打开 **设置 → 热键**，修改主热键、选中查询热键和快捷键查询。支持托盘查询的平台可在 **设置 → 通用** 中配置托盘查询。见[快捷键](./usage/hotkeys.md)。
 
 ### Explorer 去哪了？
 

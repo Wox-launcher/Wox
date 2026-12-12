@@ -63,6 +63,8 @@ var builtInSettingSearchAliases = map[string][]string{
 	"AIDisabledBuiltinTools":    {"builtin", "tool", "enable", "disable"},
 	"AIMCPServers":              {"mcp", "tool", "server"},
 	"AISkills":                  {"skill", "repo", "path"},
+	"DeveloperAPIEnabled":       {"developer", "dev", "http", "api", "token"},
+	"DeveloperAPIPort":          {"api", "port"},
 	"HttpProxyEnabled":          {"proxy"},
 	"HttpProxyUrl":              {"proxy url"},
 	"EnableAnonymousUsageStats": {"telemetry", "analytics"},
@@ -120,6 +122,9 @@ func (c *settingsSearchController) settingsSearchResults(snapshot settingsSnapsh
 		for _, item := range settingItemsForSnapshot(tabSnapshot) {
 			item = c.localizedSettingItem(item)
 			texts := []string{item.key, item.title, tabLabel}
+			if item.key == "DeveloperAPIToken" {
+				texts = append(texts, c.language.translate("i18n:ui_dev_copy_token"), c.language.translate("i18n:ui_dev_rotate_token"))
+			}
 			texts = append(texts, builtInSettingSearchAliases[item.key]...)
 			candidates = append(candidates, settingsSearchResult{
 				kind: settingsSearchSetting, title: item.title, subtitle: tabLabel, tab: tab.id, settingKey: item.key, searchTexts: normalizeSettingsSearchTexts(texts),

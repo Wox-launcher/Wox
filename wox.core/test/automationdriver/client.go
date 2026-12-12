@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
 	"time"
+	"wox/internal/localipc"
 
 	"wox/ui/automation"
 	woxui "wox/ui/runtime"
@@ -86,10 +88,13 @@ func NewClient(info automation.Info) (*Client, error) {
 			return nil, fmt.Errorf("invalid %s %q", SmokeStepDelayEnvironment, value)
 		}
 	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return localipc.DialAddress(ctx, info.Address)
+	}}
 	return &Client{
-		address:   strings.TrimRight(info.Address, "/"),
+		address:   "http://wox.local/",
 		token:     info.Token,
-		http:      &http.Client{Timeout: ActionTimeout + time.Second},
+		http:      &http.Client{Timeout: ActionTimeout + time.Second, Transport: transport},
 		stepDelay: stepDelay,
 	}, nil
 }

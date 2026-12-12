@@ -1658,6 +1658,7 @@ type gesture struct {
 	onHover            func(bool)
 	onHoverAt          func(bool, woxui.Rect)
 	coverHover         bool
+	coverHoverGroup    Key
 	deferPressToParent bool
 	observeDescendants bool
 	onPressChange      func(bool)
@@ -1701,6 +1702,9 @@ type Gesture struct {
 	// surface can reveal its thumb after motion instead of appearing under a
 	// popup that just opened beneath the cursor.
 	CoverHover bool
+	// CoverHoverGroup gives the deepest active member of a group exclusive
+	// hover callbacks while unrelated ancestors still observe the pointer.
+	CoverHoverGroup Key
 	// DeferPressToParent lets a hover-sensitive region use its enclosing gesture
 	// for button presses and releases after OnPointer declines the event.
 	DeferPressToParent bool
@@ -1783,6 +1787,7 @@ func (w Gesture) layout(ctx context, available constraints) *node {
 		scroll = func(event woxui.PointerEvent) bool { return handled(event.Scroll) }
 	}
 	target.gesture = &gesture{
+		coverHoverGroup:    w.CoverHoverGroup,
 		deferPressToParent: w.DeferPressToParent,
 		observeDescendants: w.ObserveDescendants,
 		id:                 w.ID, cursor: w.Cursor, cursorAt: w.CursorAt, onHover: w.OnHover, onHoverAt: w.OnHoverAt, coverHover: w.CoverHover, onPressChange: w.OnPressChange, onTap: w.OnTap, onSecondaryTapDown: w.OnSecondaryTapDown, onDoubleTap: w.OnDoubleTap,

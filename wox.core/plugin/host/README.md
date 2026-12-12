@@ -1,6 +1,13 @@
 # Plugin host RPC
 
-`host_websocket.go` owns the host connection, incoming envelopes and outgoing
+Core creates a per-process Unix socket or current-user Windows named pipe before
+launching a Node.js or Python host. The child connects to that address and sends
+the one-time `WOX_HOST_SECRET` as its first frame. Core closes the listener after
+authentication. Each frame is a four-byte little-endian length followed by up
+to 64 MiB of UTF-8 data. Subsequent frames carry JSON RPC envelopes. Interpreters
+can log to stdout and stderr independently of the connection.
+
+`ipc.go` owns the stream and `host_ipc.go` owns incoming envelopes and outgoing
 Core-to-plugin calls. `plugin_request.go` resolves plugin callers, propagates
 launcher/query context, dispatches plugin-to-Core calls and writes one response
 per completed request. Unknown methods, missing callers, invalid required
@@ -38,16 +45,10 @@ keys, response field casing and the following compatibility behavior unchanged:
 
 Both Node and Python SDKs keep their published signatures and wire format.
 
-Core starts each Python or Node host with a fresh random secret in
-`WOX_HOST_SECRET`. The host removes it from its environment, listens only on
-IPv4 loopback, and accepts a single connection whose `X-Wox-Host-Secret`
-handshake header matches and whose request has no `Origin` header. The response
-must include `X-Wox-Host-Protocol: 1` so Core refuses outdated host bundles.
-Core keeps the secret for reconnects; restarting a host creates a new one.
-Build Core and both host bundles together. This protects the host from network
-and browser connections, not from plugins or other code running with the user's
-privileges. Authenticated Core requests may load plugins from user-configured
-development directories.
+Each Python or Node host removes `WOX_HOST_SECRET` from its environment
+before loading plugin code. Each new host gets a fresh address and secret.
+Build Core and both host bundles together. The stream is scoped to one local
+user. Only run trusted plugins and development packages on that account.
 
 `ShowToastMsg` sends an optional one-shot action ID. The host retains its
 callback until core sends `toastMsgAction` to invoke or release it; failed
@@ -93,7 +94,7 @@ This boundary does not impose a new deadline on plugin-to-Core calls; operations
 such as screenshot selection may wait for user interaction. It prevents the
 dispatcher's silent exits from stranding requests while the connection is alive.
 
-Run `go test ./plugin/host` from `wox.core` for protocol tests. The WebSocket tests
+Run `go test ./plugin/host` from `wox.core` for protocol tests. The in-memory stream tests
 cover error delivery, correlation, legacy defaults and callback behavior without
 launching plugin processes or changing user settings.
 

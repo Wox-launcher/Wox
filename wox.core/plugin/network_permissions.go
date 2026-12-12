@@ -14,6 +14,7 @@ import (
 	"wox/common/icons"
 	"wox/database"
 	"wox/setting"
+	"wox/util"
 )
 
 // NetworkPermissionRequestOption asks the user to approve one or more exact network hosts at runtime.
@@ -269,6 +270,9 @@ func hostMatchesAllowlist(normalizedHost string, allowlist []string) bool {
 
 // RequestNetworkPermission asks the user to approve custom network hosts during an interactive plugin flow.
 func (a *APIImpl) RequestNetworkPermission(ctx context.Context, option NetworkPermissionRequestOption) NetworkPermissionRequestResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return NetworkPermissionRequestResult{ErrMsg: util.ErrRequiresInteraction.Error()}
+	}
 	i := a.pluginInstance
 	if i == nil {
 		return NetworkPermissionRequestResult{ErrMsg: "plugin instance is not initialized"}

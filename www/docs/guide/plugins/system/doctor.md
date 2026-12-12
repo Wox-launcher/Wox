@@ -12,6 +12,10 @@ doctor
 
 Follow the listed items. On Linux Wayland, Doctor also reports `input` and `uinput` permissions needed for double-modifier and CapsLock hotkeys. See the [Wayland FAQ](../../faq.md#wayland-double-modifier-hotkeys).
 
+## Performance diagnostics
+
+If opening Wox or searching feels slow, repeat the slow operation a few times and run `doctor perf`. Check launcher wake time, rendering phases, plugin host status, and each plugin’s query times and timeout count. Compare the median (P50) with the 95th percentile (P95) and maximum to see whether only a few queries are slow.
+
 ## Memory diagnostics
 
 Use `doctor memory` to see how much memory Wox and its helper processes use. Open a result to drill down, or type a command directly.

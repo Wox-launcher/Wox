@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"wox/common/icons"
@@ -781,6 +782,116 @@ func TestWidgetItemShortcutBadge(t *testing.T) {
 		require.Equal(t, "toggle", action)
 		host.Dispose()
 	}
+}
+
+// The whole cell reveals clipped text, including after the card resizes under a still pointer.
+func TestWidgetListTruncatedTooltip(t *testing.T) {
+	const title = "美股正式开启 23 小时交易！我从币圈看到的变化"
+	for _, tc := range []struct {
+		name   string
+		layout widgetmodel.ListLayout
+		item   widgetmodel.Item
+		want   string
+	}{
+		{"article", widgetmodel.ListRows, widgetmodel.Item{Title: title, Id: "story", ActionId: "open"}, title},
+		{"subtitle", widgetmodel.ListRows, widgetmodel.Item{Title: "News", Subtitle: title}, "News · " + title},
+		{"colored subtitle", widgetmodel.ListRows, widgetmodel.Item{Title: "News", Subtitle: title, SubtitleColor: widgetmodel.Color{Value: "#ff0000"}}, "News · " + title},
+		{"accessory", widgetmodel.ListRows, widgetmodel.Item{Title: "CI", Accessory: "Awaiting approval"}, "CI · Awaiting approval"},
+		{"text span", widgetmodel.ListRows, widgetmodel.Item{Title: "CI", Accessories: []widgetmodel.TextSpan{{Text: "Pending checks"}}}, "CI · Pending checks"},
+		{"tile", widgetmodel.ListTiles, widgetmodel.Item{Title: title}, title},
+		{"literal ellipsis", widgetmodel.ListRows, widgetmodel.Item{Title: "More…"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &widgetmodel.Snapshot{InstanceId: "list", ListLayout: tc.layout, Items: []widgetmodel.Item{tc.item}, Actions: []widgetmodel.Action{{Id: "open", Title: "Open"}}}
+				var action string
+				p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "list", Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "List", Template: widgetmodel.List},
+					Width: 90, Height: 68, Pages: widgetview.Paginate(widgetmodel.List, s, 3, 0),
+					OnSelect: func() { action = "select" }, OnAction: func(id string) { action = id }}
+				p.OnHover = func(inside bool) { p.Hovered = inside }
+				host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+				defer host.Dispose()
+				host.AttachServices(actionSearchHostServices{})
+				render := func() {
+					host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: 400, Height: 200}, PixelSize: ui.PixelSize{Width: 600, Height: 300}, Scale: 1.5})
+				}
+				render()
+				pos := ui.Point{X: 11, Y: 14} // Inside the row padding, outside the text.
+				host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: ui.Point{X: 5, Y: 14}})
+				require.True(t, p.Hovered)
+				host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: pos})
+				render()
+				require.Equal(t, tc.item.ActionId == "", p.Hovered)
+				require.False(t, host.HasOverlay())
+				time.Sleep(component.HoverTooltipDelay)
+				render()
+				render()
+				require.Equal(t, tc.want != "", host.HasOverlay())
+				if tc.want != "" {
+					require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool {
+						return n.AutomationID == "widget-list-list-0/hint" && n.Label == tc.want
+					}))
+				}
+				host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+				host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+				if tc.item.ActionId != "" {
+					require.Equal(t, tc.item.ActionId, action)
+				} else {
+					require.Equal(t, "select", action)
+				}
+				p.Width = 400
+				render()
+				require.False(t, host.HasOverlay())
+			})
+		})
+	}
+}
+
+// Explicit icon hints take priority over the row hint without breaking row activation.
+func TestWidgetListNestedTooltip(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		item := widgetmodel.Item{Id: "article", Title: "A long title for a narrow article card", Icon: "feed", IconTooltip: "Source", ActionId: "open"}
+		s := &widgetmodel.Snapshot{InstanceId: "feed", Items: []widgetmodel.Item{item}, Actions: []widgetmodel.Action{{Id: "open", Title: "Open"}}}
+		var action string
+		p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "feed", Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "News", Template: widgetmodel.List},
+			Width: 160, Height: 68, Pages: widgetview.Paginate(widgetmodel.List, s, 3, 0), Selected: true,
+			Image: func(string, float32) *ui.Image { return nil }, OnAction: func(id string) { action = id }}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		render := func() {
+			host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: 400, Height: 200}, Scale: 2, PixelSize: ui.PixelSize{Width: 800, Height: 400}})
+		}
+		render()
+		icon, ok := host.BoundsForKey("widget-feed-list-0-icon/trigger")
+		require.True(t, ok)
+		iconPos := ui.Point{X: icon.X + 1, Y: icon.Y + 1}
+		hover := func(pos ui.Point, want widget.Key) {
+			t.Helper()
+			host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: pos})
+			require.False(t, host.HasOverlay())
+			time.Sleep(component.HoverTooltipDelay)
+			render()
+			require.Equal(t, want, host.OverlayOwner())
+			require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool {
+				return n.AutomationID == "widget-item-feed-article" && n.Hovered
+			}))
+		}
+		hover(iconPos, "widget-feed-list-0-icon/trigger")
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: iconPos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: iconPos})
+		require.Equal(t, "open", action)
+		hover(ui.Point{X: 80, Y: 14}, "widget-feed-list-0/trigger")
+		hover(iconPos, "widget-feed-list-0-icon/trigger")
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerLeave})
+		require.False(t, host.HasOverlay())
+		p.Preview = true
+		render()
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: iconPos})
+		time.Sleep(component.HoverTooltipDelay)
+		render()
+		require.False(t, host.HasOverlay())
+	})
 }
 
 // Row and tile layouts must expose and hit-test each action on the selected page.

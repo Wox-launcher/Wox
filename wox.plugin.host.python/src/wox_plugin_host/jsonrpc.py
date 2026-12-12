@@ -6,8 +6,7 @@ from collections.abc import Awaitable
 from os import path
 from typing import Any, Dict, Optional, Union
 
-from websockets.asyncio.server import ServerConnection
-from websockets.exceptions import ConnectionClosed
+from .ipc import HostConnection
 from wox_plugin import (
     ActionContext,
     ChatStreamData,
@@ -60,7 +59,7 @@ def _parse_context_data(raw: Optional[Union[str, Dict[str, Any]]]) -> Dict[str, 
 _user_tasks: set[asyncio.Task] = set()
 
 
-def _dispatch_user_task(ctx: Context, request: Dict[str, Any], ws: ServerConnection, result: Any) -> None:
+def _dispatch_user_task(ctx: Context, request: Dict[str, Any], ws: HostConnection, result: Any) -> None:
     """Retain callbacks until they finish and report completion independently of dispatch."""
 
     async def run() -> None:
@@ -82,7 +81,7 @@ def _dispatch_user_task(ctx: Context, request: Dict[str, Any], ws: ServerConnect
                             }
                         )
                     )
-                except ConnectionClosed:
+                except ConnectionError:
                     pass
 
     task = asyncio.create_task(run())
@@ -90,7 +89,7 @@ def _dispatch_user_task(ctx: Context, request: Dict[str, Any], ws: ServerConnect
     task.add_done_callback(_user_tasks.discard)
 
 
-async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: ServerConnection) -> Any:
+async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: HostConnection) -> Any:
     """Handle incoming request from Wox, retaining its UI routing context."""
     for key in ("SessionId", "QueryId"):
         if isinstance(request.get(key), str) and request[key]:
@@ -322,7 +321,7 @@ async def load_plugin(ctx: Context, request: Dict[str, Any]) -> None:
         raise e
 
 
-async def init_plugin(ctx: Context, request: Dict[str, Any], ws: ServerConnection) -> None:
+async def init_plugin(ctx: Context, request: Dict[str, Any], ws: HostConnection) -> None:
     """Initialize a plugin"""
     plugin_id = request.get("PluginId", "")
     plugin_name = request.get("PluginName", "")
@@ -504,7 +503,7 @@ async def query(ctx: Context, request: Dict[str, Any], track_cancellation: bool 
         raise e
 
 
-async def action(ctx: Context, request: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
+async def action(ctx: Context, request: Dict[str, Any], ws: Optional[HostConnection] = None) -> None:
     """Handle action request"""
     plugin_id = request.get("PluginId", "")
     plugin_name = request.get("PluginName", "")
@@ -550,7 +549,7 @@ async def action(ctx: Context, request: Dict[str, Any], ws: Optional[ServerConne
         raise e
 
 
-async def toolbar_msg_action(ctx: Context, request: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
+async def toolbar_msg_action(ctx: Context, request: Dict[str, Any], ws: Optional[HostConnection] = None) -> None:
     plugin_id = request.get("PluginId", "")
     plugin_name = request.get("PluginName", "")
     plugin_instance = plugin_instances.get(plugin_id)
@@ -601,7 +600,7 @@ async def toolbar_msg_action(ctx: Context, request: Dict[str, Any], ws: Optional
         raise e
 
 
-async def form_action(ctx: Context, request: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
+async def form_action(ctx: Context, request: Dict[str, Any], ws: Optional[HostConnection] = None) -> None:
     """Handle form action request"""
     plugin_id = request.get("PluginId", "")
     plugin_name = request.get("PluginName", "")

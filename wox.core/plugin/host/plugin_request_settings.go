@@ -9,7 +9,7 @@ import (
 )
 
 // handleGetSetting adapts the GetSetting wire call to the plugin API.
-func (w *WebsocketHost) handleGetSetting(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleGetSetting(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	key, err := requirePluginParam(request.Params, "key")
 	if err != nil {
 		return nil, err
@@ -20,7 +20,7 @@ func (w *WebsocketHost) handleGetSetting(ctx context.Context, pluginInstance *pl
 }
 
 // handleSaveSetting adapts the SaveSetting wire call to the plugin API.
-func (w *WebsocketHost) handleSaveSetting(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleSaveSetting(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	key, err := requirePluginParam(request.Params, "key")
 	if err != nil {
 		return nil, err
@@ -40,7 +40,7 @@ func (w *WebsocketHost) handleSaveSetting(ctx context.Context, pluginInstance *p
 }
 
 // handleSetSetting adapts the SetSetting wire call to the plugin API.
-func (w *WebsocketHost) handleSetSetting(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleSetSetting(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	optionJSON, exist := request.Params["option"]
 	if !exist {
 		return nil, fmt.Errorf("[%s] SetSetting method must have an option parameter", request.PluginName)
@@ -55,7 +55,7 @@ func (w *WebsocketHost) handleSetSetting(ctx context.Context, pluginInstance *pl
 	return result, nil
 }
 
-func (w *WebsocketHost) handleListSettings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleListSettings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ListSettingsOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal ListSettings option: %w", err)
@@ -63,7 +63,7 @@ func (w *WebsocketHost) handleListSettings(ctx context.Context, instance *plugin
 	return instance.API.ListSettings(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleSetSettings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleSetSettings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.SetSettingsOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal SetSettings option: %w", err)
@@ -71,7 +71,7 @@ func (w *WebsocketHost) handleSetSettings(ctx context.Context, instance *plugin.
 	return instance.API.SetSettings(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleGetDataFolder(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleGetDataFolder(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.GetDataFolderOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal GetDataFolder option: %w", err)

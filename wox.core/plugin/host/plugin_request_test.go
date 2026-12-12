@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -15,8 +13,6 @@ import (
 	"wox/plugin"
 	"wox/util"
 	"wox/util/permission"
-
-	"github.com/gorilla/websocket"
 )
 
 type requestTestRuntime struct{ plugin.Host }
@@ -26,21 +22,17 @@ func (requestTestRuntime) GetRuntime(context.Context) plugin.Runtime {
 }
 
 // newPluginRequestPeer captures real wire replies and acknowledges reverse callback RPCs.
-func newPluginRequestPeer(t *testing.T) (*WebsocketHost, <-chan JsonRpcResponse, <-chan JsonRpcRequest) {
+func newPluginRequestPeer(t *testing.T) (*IPCHost, <-chan JsonRpcResponse, <-chan JsonRpcRequest) {
 	t.Helper()
 	previous := network.IsOffline()
 	network.Default.SetOffline(false)
 	t.Cleanup(func() { network.Default.SetOffline(previous) })
 	responses := make(chan JsonRpcResponse, 64)
 	callbacks := make(chan JsonRpcRequest, 16)
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		conn, err := (&websocket.Upgrader{}).Upgrade(writer, request, nil)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
+	host, peer := newIPCTestPeer(t)
+	go func() {
 		for {
-			_, data, err := conn.ReadMessage()
+			data, err := readFrame(peer.conn, maxHostFrame)
 			if err != nil {
 				return
 			}
@@ -54,7 +46,7 @@ func newPluginRequestPeer(t *testing.T) (*WebsocketHost, <-chan JsonRpcResponse,
 					return
 				}
 				callbacks <- callback
-				if conn.WriteJSON(JsonRpcResponse{Id: callback.Id, Method: callback.Method, Type: JsonRpcTypeResponse}) != nil {
+				if writeTestRPC(peer, JsonRpcResponse{Id: callback.Id, Method: callback.Method, Type: JsonRpcTypeResponse}) != nil {
 					return
 				}
 			} else {
@@ -65,15 +57,7 @@ func newPluginRequestPeer(t *testing.T) (*WebsocketHost, <-chan JsonRpcResponse,
 				responses <- response
 			}
 		}
-	}))
-	t.Cleanup(server.Close)
-	client := util.NewWebsocketClient("ws" + strings.TrimPrefix(server.URL, "http"))
-	host := &WebsocketHost{ws: client, host: requestTestRuntime{}, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
-	client.OnMessage(t.Context(), func(data []byte) { host.onMessage(string(data)) })
-	if err := client.Connect(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { client.Close(context.Background()) })
+	}()
 	return host, responses, callbacks
 }
 
@@ -222,7 +206,7 @@ func (a *requestTestAPI) ShowToolbarMsg(_ context.Context, msg plugin.ToolbarMsg
 func TestToolbarWireKeepsPublicActionIDsSeparateFromManagedHostSnapshots(t *testing.T) {
 	api := &requestTestAPI{}
 	instance := &plugin.Instance{API: api}
-	host := &WebsocketHost{}
+	host := &IPCHost{}
 	msg := `{"Id":"status","Title":"Ready","HostSnapshotId":"snapshot","Actions":[{"Id":"run","Name":"Run"}]}`
 	for _, managed := range []bool{false, true} {
 		request := JsonRpcRequest{Params: common.ContextData{"msg": msg}}
@@ -249,7 +233,7 @@ func TestToolbarWireKeepsPublicActionIDsSeparateFromManagedHostSnapshots(t *test
 func TestToolbarCallbackReleaseUsesHostRPCWhileOffline(t *testing.T) {
 	host, _, callbacks := newPluginRequestPeer(t)
 	network.Default.SetOffline(true)
-	proxy := NewWebsocketPlugin(plugin.Metadata{Id: "owner", Name: "Owner"}, host)
+	proxy := NewIPCPlugin(plugin.Metadata{Id: "owner", Name: "Owner"}, host)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	done := make(chan struct{})
@@ -310,7 +294,7 @@ func (a *requestTestAPI) Paste(_ context.Context, option plugin.PasteOption) plu
 
 func TestPasteRPCAcceptsTextAndImage(t *testing.T) {
 	api := &requestTestAPI{}
-	host := &WebsocketHost{}
+	host := &IPCHost{}
 	for _, payload := range []string{`{"type":"text","text":"one\ntwo"}`, `{"type":"image","woxImage":{"ImageType":"base64","ImageData":"example"}}`} {
 		request := JsonRpcRequest{Params: map[string]string{"option": payload}}
 		result, err := host.handlePaste(t.Context(), &plugin.Instance{API: api}, request)

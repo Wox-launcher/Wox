@@ -2,7 +2,6 @@ package launcher
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"wox/common"
+	"wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 )
 
@@ -85,34 +84,16 @@ func TestInspectImagePreviewAddsTypeAndSizeTags(t *testing.T) {
 	}
 }
 
-func TestInspectPreviewFileUsesWebViewForMP4(t *testing.T) {
-	dir := t.TempDir()
-	filePath := filepath.Join(dir, "clip.mp4")
-	if err := os.WriteFile(filePath, []byte{0, 1, 2, 3}, 0o600); err != nil {
-		t.Fatalf("failed to write test media: %v", err)
-	}
-
-	previousPort := common.GetServerPort()
-	common.SetServerPort(45678)
-	defer common.SetServerPort(previousPort)
-
-	content := inspectPreviewFile(filePath, ".mp4", false)
-	if content.Kind != "webview" {
-		t.Fatalf("MP4 preview kind = %q, want webview", content.Kind)
-	}
-
-	var data webViewPreviewData
-	if err := json.Unmarshal([]byte(content.WebViewData), &data); err != nil {
-		t.Fatalf("failed to decode video WebView data: %v", err)
-	}
-	if !data.CacheDisabled {
-		t.Fatal("video WebView cache should be disabled")
-	}
-	if !strings.Contains(data.HTML, "<video controls") {
-		t.Fatal("video preview HTML does not contain controls")
-	}
-	if !strings.Contains(data.HTML, "127.0.0.1:45678/preview/file/media") {
-		t.Fatal("video preview HTML does not use the loopback media endpoint")
+func TestInspectPreviewFileUsesNativeMedia(t *testing.T) {
+	for extension, want := range map[string]fileMediaKind{".mp4": fileVideo, ".webm": fileVideo, ".mov": fileVideo, ".m4v": fileVideo, ".pdf": filePDF, ".mp3": fileAudio, ".wav": fileAudio, ".flac": fileAudio, ".m4a": fileAudio, ".ogg": fileAudio, ".opus": fileAudio, ".aac": fileAudio} {
+		path := filepath.Join(t.TempDir(), "a # b"+extension)
+		if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got := inspectPreviewFile(path, extension, false)
+		if got.Kind != "media" || got.MediaKind != want || got.Path != path {
+			t.Fatalf("%s: unexpected preview %+v", extension, got)
+		}
 	}
 }
 
@@ -120,63 +101,6 @@ func TestInspectPreviewFileKeepsMissingMP4AsError(t *testing.T) {
 	content := inspectPreviewFile(filepath.Join(t.TempDir(), "missing.mp4"), ".mp4", false)
 	if content.Kind != "error" {
 		t.Fatalf("missing MP4 preview kind = %q, want error", content.Kind)
-	}
-}
-
-func TestInspectPreviewFileUsesWebViewForPDF(t *testing.T) {
-	dir := t.TempDir()
-	filePath := filepath.Join(dir, "document.pdf")
-	if err := os.WriteFile(filePath, []byte("%PDF-1.7"), 0o600); err != nil {
-		t.Fatalf("failed to write test PDF: %v", err)
-	}
-
-	previousPort := common.GetServerPort()
-	common.SetServerPort(45679)
-	defer common.SetServerPort(previousPort)
-
-	content := inspectPreviewFile(filePath, ".pdf", false)
-	if content.Kind != "webview" {
-		t.Fatalf("PDF preview kind = %q, want webview", content.Kind)
-	}
-	var data webViewPreviewData
-	if err := json.Unmarshal([]byte(content.WebViewData), &data); err != nil {
-		t.Fatalf("failed to decode PDF WebView data: %v", err)
-	}
-	if !data.CacheDisabled {
-		t.Fatal("PDF WebView cache should be disabled")
-	}
-	if !strings.Contains(data.URL, "127.0.0.1:45679/preview/file/media") {
-		t.Fatalf("PDF preview URL does not use the loopback media endpoint: %q", data.URL)
-	}
-}
-
-func TestInspectPreviewFileUsesWebViewForAudio(t *testing.T) {
-	dir := t.TempDir()
-	filePath := filepath.Join(dir, "track.mp3")
-	if err := os.WriteFile(filePath, []byte{0, 1, 2, 3}, 0o600); err != nil {
-		t.Fatalf("failed to write test audio: %v", err)
-	}
-
-	previousPort := common.GetServerPort()
-	common.SetServerPort(45680)
-	defer common.SetServerPort(previousPort)
-
-	content := inspectPreviewFile(filePath, ".mp3", false)
-	if content.Kind != "webview" {
-		t.Fatalf("audio preview kind = %q, want webview", content.Kind)
-	}
-	var data webViewPreviewData
-	if err := json.Unmarshal([]byte(content.WebViewData), &data); err != nil {
-		t.Fatalf("failed to decode audio WebView data: %v", err)
-	}
-	if !data.CacheDisabled {
-		t.Fatal("audio WebView cache should be disabled")
-	}
-	if !strings.Contains(data.HTML, "<audio controls") {
-		t.Fatal("audio preview HTML does not contain controls")
-	}
-	if !strings.Contains(data.HTML, "127.0.0.1:45680/preview/file/media") {
-		t.Fatal("audio preview HTML does not use the loopback media endpoint")
 	}
 }
 
@@ -321,13 +245,9 @@ func TestInspectPreviewFileDefersLargePDFUntilRequested(t *testing.T) {
 		t.Fatalf("large PDF preview kind = %q, want large", content.Kind)
 	}
 
-	previousPort := common.GetServerPort()
-	common.SetServerPort(45681)
-	defer common.SetServerPort(previousPort)
-
 	loaded := inspectPreviewFile(filePath, ".pdf", true)
-	if loaded.Kind != "webview" {
-		t.Fatalf("requested PDF preview kind = %q, want webview", loaded.Kind)
+	if loaded.Kind != "media" || loaded.MediaKind != filePDF {
+		t.Fatalf("requested PDF preview kind = %q, want native PDF", loaded.Kind)
 	}
 }
 
@@ -573,4 +493,32 @@ func writeSizedPreviewFile(t *testing.T, name string, size int, fill byte) strin
 		t.Fatalf("failed to write %s: %v", name, err)
 	}
 	return filePath
+}
+
+// A local Markdown file can reference its siblings but cannot trigger an
+// automatic network image fetch. Plugin Markdown retains its URL resolver.
+func TestFilePreviewMarkdownKeepsImagesLocal(t *testing.T) {
+	app := bindTestApp(&App{})
+	var requested []woxImage
+	app.previews.imageForViewport = func(source woxImage, _ int) *woxui.Image {
+		requested = append(requested, source)
+		return nil
+	}
+	app.previews.imageErrorFor = func(woxImage, int) string { return "" }
+	base := t.TempDir()
+	local := app.previews.markdownPropsWithDocument("local", component.MarkdownDocument{}, base, uiPalette{}, 300, 1)
+	local.ResolveImage("https://example.invalid/remote.png")
+	local.ResolveImage("http://127.0.0.1/remote.png")
+	if len(requested) != 0 {
+		t.Fatalf("auto-loaded network image: %v", requested)
+	}
+	local.ResolveImage("cover.jpg")
+	if len(requested) != 1 || requested[0].ImageData != filepath.Join(base, "cover.jpg") {
+		t.Fatalf("missing local image: %v", requested)
+	}
+	plugin := app.previews.markdownPropsWithDocument("plugin", component.MarkdownDocument{}, "", uiPalette{}, 300, 1)
+	plugin.ResolveImage("https://example.invalid/remote.png")
+	if len(requested) != 2 || requested[1].ImageType != "url" {
+		t.Fatalf("plugin URL resolver changed: %v", requested)
+	}
 }

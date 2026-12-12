@@ -267,7 +267,7 @@ func (l *pluginLifecycle) EnsureHostStarted(ctx context.Context, runtime Runtime
 	// Bug fix: install flows previously stopped at a generic "runtime is not started"
 	// check, which blocked recovery after users corrected a Node.js/Python path.
 	// Starting the host here preserves the explicit preflight while returning the
-	// concrete startup or websocket connection error from the host layer.
+	// concrete startup or IPC connection error from the host layer.
 	if err := pluginHost.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start host for runtime %s: %w", runtime, err)
 	}

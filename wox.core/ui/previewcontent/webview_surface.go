@@ -26,12 +26,6 @@ func WebViewSurface(props WebViewSurfaceProps) woxwidget.Widget {
 			props.OnEscape()
 			return true
 		},
-		Child: woxwidget.Gesture{ID: "webview-preview-input", OnPointer: props.OnPointer, Child: woxwidget.Painter{Width: props.Width, Height: props.Height, Paint: func(displayList *woxui.DisplayList, bounds woxui.Rect) {
-			displayList.FillRoundedRect(bounds, props.CornerRadius, props.Background)
-			displayList.DeferEmbeddedSurfaceOverlay(bounds)
-			if props.OnBounds != nil && bounds.Width > 0 && bounds.Height > 0 {
-				props.OnBounds(bounds)
-			}
-		}}},
+		Child: woxwidget.Gesture{ID: "webview-preview-input", OnPointer: props.OnPointer, Child: EmbeddedSurface(props.Width, props.Height, props.CornerRadius, props.Background, props.OnBounds)},
 	}
 }

@@ -141,7 +141,7 @@ class AIChatStreamLifecycleTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_or_cancelled_requests_release_callbacks(self):
         """Request failures preserve the original exception without retaining the callback."""
-        for failure in (RuntimeError("host websocket disconnected"), asyncio.CancelledError()):
+        for failure in (RuntimeError("host IPC disconnected"), asyncio.CancelledError()):
             with self.subTest(failure=type(failure).__name__):
                 api = PluginAPI(AsyncMock(), "chat", "Chat")
                 api.invoke_method = AsyncMock(side_effect=failure)

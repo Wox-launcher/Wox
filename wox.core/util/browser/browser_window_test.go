@@ -5,23 +5,6 @@ import (
 	"wox/common/icons"
 )
 
-func TestBrowserIDFromExtensionRequest(t *testing.T) {
-	cases := []struct {
-		origin, ua, want string
-	}{
-		{"moz-extension://abc", "Mozilla/5.0 Firefox/155.0", BrowserIDFirefox},
-		{"chrome-extension://abc", "Mozilla/5.0 Chrome/130.0", BrowserIDChrome},
-		{"chrome-extension://abc", "Mozilla/5.0 Edg/130.0", BrowserIDEdge},
-		{"", "Mozilla/5.0 Firefox/155.0", BrowserIDFirefox},
-		{"", "Mozilla/5.0 Chrome/130.0", BrowserIDChrome},
-	}
-	for _, tc := range cases {
-		if got := BrowserIDFromExtensionRequest(tc.origin, tc.ua); got != tc.want {
-			t.Fatalf("BrowserIDFromExtensionRequest(%q, %q) = %q, want %q", tc.origin, tc.ua, got, tc.want)
-		}
-	}
-}
-
 func TestIconForBrowserID(t *testing.T) {
 	firefoxIcon := IconForBrowserID(BrowserIDFirefox)
 	chromeIcon := IconForBrowserID(BrowserIDChrome)

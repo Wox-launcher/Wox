@@ -32,7 +32,8 @@ Wox syncs supported app and plugin settings and data, plus eligible installed pl
 Some data has special rules:
 
 - **Notes and clipboard:** note text and favorite clipboard items sync; note images and regular clipboard history stay on the device.
-- **Platform-specific settings:** shortcuts, file paths, runtime paths, fonts, and other system-dependent settings are kept per platform. For example, a Windows shortcut does not replace the macOS shortcut. Paths can still differ between computers running the same system, so check them on each device.
+- **Shortcuts** sync within each operating system by default. Enable **Sync shortcuts across platforms** in **Settings → Data → Cloud Sync** to start with this device’s shortcuts and sync changes both ways. For supported shortcuts, including the main, selection, and query hotkeys, Wox maps `Ctrl` ↔ `Cmd` and `Alt` ↔ `Option` between Windows or Linux and macOS.
+- **File paths, runtime paths, and fonts** stay separate by platform. Check paths on each computer, even when both run the same operating system.
 - **Plugins and themes:** eligible store plugins and themes can be restored on another device. Plugins unsupported on that system are skipped; local development plugins and local themes are not installed through sync.
 - **Local-only settings:** settings marked as local remain on the device.
 

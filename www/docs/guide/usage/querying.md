@@ -12,7 +12,7 @@ Open Wox, type what you want, then act on the selected result. You do not need e
 | Keyword query | `f invoice` | Sends the query to a plugin with a trigger keyword. |
 | Command query | `wpm install` | Runs a command inside a plugin. |
 | Hinted query | `g` then `Tab` | Fills named inputs for a command or web search template. |
-| Selection query | Select text or files, then trigger Wox | Used by plugins that work with the current selection. |
+| Selection query | Select text or files, then press the **Selection Hotkey** | Passes your selection to plugins that can act on it. |
 
 ## Keywords and Commands
 
@@ -34,7 +34,7 @@ Common built-in keywords:
 | --- | --- |
 | `f` | File search |
 | `cb` | Clipboard history |
-| `screenshot` | Screenshot |
+| `screenshot` | Browse saved captures. Use `screenshot new` to take a screenshot. |
 | `jump` | Quick Jump |
 | `emoji` | Emoji search |
 | `chat` | AI chat |
@@ -53,7 +53,7 @@ Some commands collect more than one value. After you type the keyword and a spac
 - Each slot can contain spaces.
 - Single-input searches still accept the entire text after the keyword.
 
-Web Search templates can also insert selected text or clipboard text captured before Wox takes focus. See [Web Search](../plugins/system/websearch.md).
+Web Search templates can insert clipboard text. To pass a selection, use the Selection Hotkey or include `{wox:selected_text}` or `{wox:selected_file}` explicitly in a [Query Hotkey](./hotkeys.md#query-hotkeys). The main hotkey skips selection capture. See [Web Search](../plugins/system/websearch.md).
 
 ## Shortcuts
 

@@ -3,6 +3,7 @@ package launcher
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"wox/util/diagnostic"
@@ -66,6 +67,8 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		overlay = a.formTables.buildFormTableOverlay(snapshot.tableEditor, snapshot.palette, width, height, frame.Scale)
 	} else if snapshot.plugins.ModelManager != nil {
 		overlay = a.pluginSettings.buildModelManagerOverlay(snapshot.plugins.ModelManager, snapshot.palette, width, height, frame.Scale)
+	} else if snapshot.general.DeveloperTokenRotationPending {
+		overlay = a.generalSettings.buildDeveloperTokenRotationDialog(snapshot.palette)
 	} else if snapshot.general.ShowDisplayPicker != nil {
 		overlay = a.buildShowDisplayPickerOverlay(snapshot, width, height)
 	} else if snapshot.general.ChoicePicker != nil {
@@ -115,6 +118,19 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		Width: width, Height: height, PageID: snapshot.tab, Platform: runtime.GOOS, RailWidth: railWidth, Theme: snapshot.palette,
 		TitleBar: a.buildSettingsTitleBar(snapshot, width, railWidth, frame.WindowFocused, frame.Scale), Rail: a.buildSettingsRail(snapshot, railWidth, contentHeight, frame.Scale), Page: page,
 		Overlay: overlay, OverlayLeft: overlayLeft, OverlayTop: overlayTop,
+	})
+}
+
+// Use the shared destructive dialog so Cancel has initial keyboard focus.
+func (c *generalSettingsController) buildDeveloperTokenRotationDialog(theme woxcomponent.ControlTheme) woxwidget.Widget {
+	return woxcomponent.WoxConfirmationDialog(woxcomponent.ConfirmationDialogProps{
+		ID: "developer-token-rotation", Theme: theme, Destructive: true,
+		Title:        c.language.translate("i18n:ui_dev_rotate_token"),
+		Message:      c.language.translate("i18n:ui_dev_rotate_tips"),
+		CancelLabel:  c.language.translate("i18n:ui_cancel"),
+		ConfirmLabel: c.language.translate("i18n:ui_dev_rotate"),
+		OnCancel:     func() { c.finishDeveloperTokenRotation(false) },
+		OnConfirm:    func() { c.finishDeveloperTokenRotation(true) },
 	})
 }
 
@@ -324,7 +340,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 	var keepVisibleKey woxwidget.Key
 	var navigationHotkeyRow woxwidget.Widget
 	var fullscreenHotkeyRow woxwidget.Widget
-	var networkRows []woxwidget.Widget
+	generalTablesAt := -1
 	var homepageResultRows []woxwidget.Widget
 	currentSection := ""
 	for index, item := range items {
@@ -350,11 +366,9 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 				continue
 			}
 		}
-		// Query Aliases and Tray Queries sit above Network, so proxy rows wait
-		// until those tables have been appended.
-		if snapshot.tab == "general" && (item.key == "HttpProxyEnabled" || item.key == "HttpProxyUrl") {
-			networkRows = append(networkRows, target)
-			continue
+		// Insert the query tables before Network without reordering the built-in sections.
+		if snapshot.tab == "general" && item.key == "HttpProxyEnabled" {
+			generalTablesAt = len(children)
 		}
 		if item.key == "ShowHomepageResults" || item.key == "HomepageMaxResultCount" {
 			homepageResultRows = append(homepageResultRows, target)
@@ -419,6 +433,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 	if snapshot.tab == "general" && snapshot.general.Form != nil {
 		generalForm := *snapshot.general.Form
 		generalForm.active = snapshot.general.FormFocused
+		tableRows := make([]woxwidget.Widget, 0, len(generalForm.definitions))
 		callbacks := formFieldCallbacks{
 			idPrefix: "general-settings", labelWidth: 550, settingsLayout: true, imageScale: imageScale,
 			focus: a.hotkeySettings.focusGeneralQuerySettingsField, openTable: a.hotkeySettings.openGeneralQuerySettingsTable,
@@ -436,15 +451,15 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
 				Width: contentWidth, Highlighted: snapshot.highlight == "built-in:"+definition.Value.Key, Child: field, Theme: snapshot.palette,
 			})
-			children = append(children, woxwidget.Keyed{Key: formFieldRowKey("settings-general", index), Child: target})
+			tableRows = append(tableRows, woxwidget.Keyed{Key: formFieldRowKey("settings-general", index), Child: target})
 		}
+		if generalTablesAt < 0 {
+			generalTablesAt = len(children)
+		}
+		children = slices.Insert(children, generalTablesAt, tableRows...)
 	}
 	if snapshot.tab == "appearance" {
 		children = append(children, a.homepageSettings(snapshot, contentWidth, homepageResultRows)...)
-	}
-	if len(networkRows) > 0 {
-		children = append(children, a.buildSettingsSectionHeader(a.language.translate("i18n:ui_network"), contentWidth, snapshot.palette))
-		children = append(children, networkRows...)
 	}
 	return launcherview.SettingsPage(launcherview.SettingsPageProps{Theme: snapshot.palette,
 		ID: "settings-page-" + snapshot.tab, Width: width, Height: height, Children: children, KeepVisibleKey: keepVisibleKey,
@@ -486,6 +501,8 @@ func (a *App) settingsSectionLabel(tab, key string) string {
 			return a.language.translate("i18n:ui_general_section_startup")
 		case "UsePinYin", "SwitchInputMethodABC":
 			return a.language.translate("i18n:ui_general_section_input_search")
+		case "DeveloperAPIEnabled", "DeveloperAPIPort", "DeveloperAPIToken":
+			return a.language.translate("i18n:ui_general_section_developer")
 		case "HttpProxyEnabled", "HttpProxyUrl":
 			return a.language.translate("i18n:ui_network")
 		default:
@@ -526,7 +543,10 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"HomepageMaxResultCount": {"ui_homepage_max_result_count", "ui_homepage_max_result_count_tips"},
 		"MaxResultCount":         {"ui_max_result_count", "ui_max_result_count_tips"}, "EnableGlance": {"ui_glance_enable", "ui_glance_enable_tips"},
 		"HideGlanceIcon": {"ui_glance_hide_icon", "ui_glance_hide_icon_tips"}, "PrimaryGlance": {"ui_glance_primary", "ui_glance_primary_tips"},
-		"HttpProxyEnabled": {"ui_proxy_enabled", ""}, "HttpProxyUrl": {"ui_proxy_url", "ui_proxy_url_tips"},
+		"DeveloperAPIEnabled": {"ui_dev_api", "ui_dev_tips"},
+		"DeveloperAPIPort":    {"ui_dev_port", ""},
+		"DeveloperAPIToken":   {"ui_dev_token", ""},
+		"HttpProxyEnabled":    {"ui_proxy_enabled", ""}, "HttpProxyUrl": {"ui_proxy_url", "ui_proxy_url_tips"},
 		"CustomPythonPath": {"ui_runtime_python_path", "ui_runtime_python_path_tips"}, "CustomNodejsPath": {"ui_runtime_nodejs_path", "ui_runtime_nodejs_path_tips"},
 		"PluginIdleExitSeconds": {"ui_runtime_processes_idle_exit", "ui_runtime_processes_idle_exit_tips"},
 		"EnablePluginStandby":   {"ui_runtime_processes_enable_standby", "ui_runtime_processes_enable_standby_tips"},
@@ -599,6 +619,25 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 	value := settingValueLabel(item)
 	state := woxui.TextEditingState{Text: item.value}
 	focused := snapshot.general.EditKey == item.key
+	if item.key == "DeveloperAPIPort" && (snapshot.general.DeveloperFeedback == "ui_dev_error" || snapshot.general.Data.DeveloperAPIEnabled && !snapshot.general.Data.DeveloperAPIActive) {
+		item.description = c.language.translate("i18n:ui_dev_error")
+	}
+	if item.key == "DeveloperAPIToken" {
+		token := ""
+		if snapshot.general.DeveloperTokenVisible {
+			token = c.developerToken()
+		}
+		copyLabel := c.language.translate("i18n:ui_dev_copy")
+		if snapshot.general.DeveloperFeedback == "ui_dev_copied" {
+			copyLabel = c.language.translate("i18n:ui_dev_copied")
+		}
+		return launcherview.DeveloperTokenRow(launcherview.DeveloperTokenRowProps{
+			Title: item.title, Token: token, Width: width, Theme: snapshot.palette, Disabled: snapshot.saving,
+			RevealLabel: c.language.translate("i18n:ui_dev_hold_to_show"), CopyLabel: copyLabel,
+			RotateLabel: c.language.translate("i18n:ui_dev_rotate"), RotateHint: c.language.translate("i18n:ui_dev_rotate_tips"),
+			OnReveal: c.showDeveloperToken, OnCopy: c.copyDeveloperToken, OnRotate: c.requestDeveloperTokenRotation,
+		})
+	}
 	if item.text {
 		kind = "text"
 		if focused {

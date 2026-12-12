@@ -1679,6 +1679,27 @@ func (h *Host) updatePointerFocus(target *node) {
 	}
 }
 
+// coverHoverTargets shares the same inner-to-outer priority for pointer motion
+// and stationary hover refreshes. An inactive trigger cannot mask its parent.
+func (target *node) coverHoverTargets(yield func(*node) bool) {
+	groups := map[Key]bool{}
+	for current := target; current != nil; current = current.parent {
+		g := current.gesture
+		if g == nil || !g.coverHover || (g.onHover == nil && g.onHoverAt == nil && g.onPointer == nil) {
+			continue
+		}
+		if group := g.coverHoverGroup; group != "" {
+			if groups[group] {
+				continue
+			}
+			groups[group] = true
+		}
+		if !yield(current) {
+			return
+		}
+	}
+}
+
 // dispatchCoverPointerMove delivers real pointer motion to CoverHover ancestors.
 // refreshHoverFromPointer still uses OnHover, so a rebuilt overlay under a still
 // cursor does not look like the user moved.
@@ -1687,8 +1708,8 @@ func (h *Host) dispatchCoverPointerMove(event woxui.PointerEvent) {
 		return
 	}
 	target := h.root.hitTest(event.Position)
-	for current := target; current != nil; current = current.parent {
-		if current == target || current.gesture == nil || !current.gesture.coverHover || current.gesture.onPointer == nil {
+	for current := range target.coverHoverTargets {
+		if current == target || current.gesture.onPointer == nil {
 			continue
 		}
 		local := event
@@ -1933,11 +1954,8 @@ func (h *Host) reconcileHoverAnchors() {
 
 func (h *Host) syncCoverHover(target *node) woxui.Rect {
 	next := map[string]woxui.AccessibilityNodeID{}
-	for current := target; current != nil; current = current.parent {
-		if current.gesture == nil || !current.gesture.coverHover || current.gesture.id == "" {
-			continue
-		}
-		if current.gesture.onHover == nil && current.gesture.onHoverAt == nil {
+	for current := range target.coverHoverTargets {
+		if current.gesture.id == "" || (current.gesture.onHover == nil && current.gesture.onHoverAt == nil) {
 			continue
 		}
 		next[current.gesture.id] = current.id

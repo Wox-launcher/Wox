@@ -74,7 +74,7 @@ func (a *webViewPreviewController) buildWebViewPreview(previewData string, palet
 	}
 	content := data.content()
 	content.DocumentKey = a.webViewDocumentKey()
-	content.CornerRadius = previewview.WebViewPreviewCornerRadius
+	content.CornerRadius = previewview.NativeSurfaceRadius
 	if fullBleed {
 		content.CornerRadius = 0
 	}

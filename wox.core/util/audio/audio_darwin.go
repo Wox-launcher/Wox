@@ -4,7 +4,7 @@ package audio
 
 /*
 #cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework Foundation -framework AVFoundation -framework CoreMedia -framework MediaToolbox -framework AudioToolbox
+#cgo LDFLAGS: -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework MediaToolbox -framework AudioToolbox
 #include <stdlib.h>
 #include "audio_darwin.h"
 */
@@ -13,6 +13,7 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"image"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,6 +80,7 @@ func (b *darwinBackend) StartMedia(_ context.Context, opts MediaStartOptions, cb
 		C.int(loopInt),
 		C.float(opts.CrossfadeSeconds),
 		C.int(opts.SpectrumBands),
+		nativeFlag(opts.StartPaused), nativeFlag(opts.Video),
 		(*C.char)(unsafe.Pointer(&errBuf[0])),
 		C.int(len(errBuf)),
 	)
@@ -241,4 +243,16 @@ func classifyDarwinTestError(domain string, code int, nestedDomain string, neste
 	buf := make([]byte, 512)
 	rec := C.wox_darwin_classify_test_error(cDomain, C.int(code), cNested, C.int(nestedCode), httpFlag, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)))
 	return rec == 1, C.GoString((*C.char)(unsafe.Pointer(&buf[0])))
+}
+
+func (s *darwinMediaSession) Seek(seconds float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return seek(s.handle, seconds)
+}
+
+func (s *darwinMediaSession) VideoFrame() *image.RGBA {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return videoFrame(s.handle)
 }

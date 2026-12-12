@@ -65,7 +65,7 @@ plugin=Fixture()`, &PythonHost{}},
 			require.NoError(t, os.WriteFile(filepath.Join(dir, test.entry), []byte(test.source), 0600))
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			w := &WebsocketHost{host: test.runtime, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
+			w := &IPCHost{host: test.runtime, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
 			defer w.StopHost(ctx)
 			require.NoError(t, w.StartHost(ctx, exe, bundle, nil))
 			meta := plugin.Metadata{Id: "children"}

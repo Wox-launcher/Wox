@@ -29,7 +29,7 @@ class CurrentConnectionTest(unittest.IsolatedAsyncioTestCase):
 
         async def send(raw):
             message = json.loads(raw)
-            # Logs share the websocket but do not carry request IDs.
+            # Logs share the IPC but do not carry request IDs.
             if message.get("Method") == "HideApp":
                 sent.append(message)
 
@@ -60,7 +60,7 @@ class CurrentConnectionTest(unittest.IsolatedAsyncioTestCase):
             invoke = asyncio.create_task(api.invoke_method(Context.new(), "HideApp", {}))
             await asyncio.sleep(0)
             self.assertEqual(close_current_connection(ws), True)
-            with self.assertRaisesRegex(RuntimeError, "host websocket disconnected"):
+            with self.assertRaisesRegex(RuntimeError, "host IPC disconnected"):
                 await invoke
         self.assertFalse(waiting_for_response)
 

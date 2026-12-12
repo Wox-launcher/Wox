@@ -87,6 +87,9 @@ type settingsData struct {
 	ManagedUpdateCommand               string
 	ReleaseChannel                     string
 	EnableAnonymousUsageStats          bool
+	DeveloperAPIEnabled                bool
+	DeveloperAPIActive                 bool
+	DeveloperAPIPort                   int
 	EnablePrivacyMode                  bool
 	EnableOfflineMode                  bool
 	CustomPythonPath                   string
@@ -733,6 +736,9 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		ManagedUpdateCommand:               loaded.ManagedUpdateCommand,
 		ReleaseChannel:                     string(loaded.ReleaseChannel),
 		EnableAnonymousUsageStats:          loaded.EnableAnonymousUsageStats,
+		DeveloperAPIEnabled:                loaded.DeveloperAPIEnabled,
+		DeveloperAPIActive:                 loaded.DeveloperAPIActive,
+		DeveloperAPIPort:                   loaded.DeveloperAPIPort,
 		EnablePrivacyMode:                  loaded.EnablePrivacyMode,
 		EnableOfflineMode:                  loaded.EnableOfflineMode,
 		CustomPythonPath:                   loaded.CustomPythonPath,
@@ -798,6 +804,12 @@ func (a *App) closeSettings() error {
 }
 
 func (a *App) onSettingsKey(event woxui.KeyEvent) bool {
+	if a.generalSettings.developerTokenRotationPending {
+		if event.Key == woxui.KeyEscape {
+			a.generalSettings.finishDeveloperTokenRotation(false)
+		}
+		return true
+	}
 	if a.onPrivacySettingsKey(event) {
 		return true
 	}
@@ -930,6 +942,7 @@ func (a *App) settingsSnapshot() settingsSnapshot {
 }
 
 func (a *App) selectSettingTab(tab string) {
+	a.generalSettings.resetDeveloperTokenState()
 	if tab == "debug" && !a.isDev {
 		return
 	}
@@ -1415,6 +1428,9 @@ func (c *generalSettingsController) writeGeneralSetting(key, value string) error
 func (c *generalSettingsController) saveSettingFailed(key string, err error) {
 	_ = c.runOnUI("apply general setting save", func() {
 		c.settings.saving = false
+		if strings.HasPrefix(key, "DeveloperAPI") {
+			c.developerFeedback = "ui_dev_error"
+		}
 		util.GetLogger().Warn(c.lifecycleCtx, "save setting failed: "+diagnostic.ErrorKind(err))
 		c.settings.invalidateSettingsWindow()
 	})
@@ -1451,6 +1467,12 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 	reloadGlanceCatalog := false
 	_ = a.runOnUI("apply general setting save", func() {
 		a.settingsWindow.saving = false
+		if strings.HasPrefix(item.key, "DeveloperAPI") || item.key == "EnablePrivacyMode" {
+			a.generalSettings.resetDeveloperTokenState()
+			if err != nil && item.key != "EnablePrivacyMode" {
+				a.generalSettings.developerFeedback = "ui_dev_error"
+			}
+		}
 		if a.generalSettings.EditKey() == item.key {
 			if err == nil {
 				a.generalSettings.EndEdit()
@@ -1596,6 +1618,10 @@ func settingItemsForSnapshot(snapshot settingsSnapshot) []settingItem {
 		return nil
 	}
 	items := settingItems(snapshot.tab, snapshot.general.Data)
+	// A failed first bind leaves the switch off. Let the user fix the port before retrying.
+	if snapshot.tab == "general" && snapshot.general.DeveloperFeedback == "ui_dev_error" && !snapshot.general.Data.DeveloperAPIEnabled && !snapshot.general.Data.EnablePrivacyMode {
+		items = append(items, developerPortItem(snapshot.general.Data.DeveloperAPIPort))
+	}
 	if snapshot.tab == "updates" {
 		for index := range items {
 			if items[index].key == "ReleaseChannel" {
@@ -1687,6 +1713,10 @@ func resultCountChoices(minCount, maxCount int) []settingChoice {
 		choices = append(choices, settingChoice{value: label, label: label})
 	}
 	return choices
+}
+
+func developerPortItem(port int) settingItem {
+	return settingItem{key: "DeveloperAPIPort", title: "Port", value: strconv.Itoa(port), text: true, controlWidth: 140}
 }
 
 func settingItems(tab string, data settingsData) []settingItem {
@@ -1783,8 +1813,15 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "SwitchInputMethodABC", title: "Switch input method", description: "Use the Latin input source when Wox opens", value: boolValue(data.SwitchInputMethodABC), choices: boolChoices},
 			{key: "HttpProxyEnabled", title: "HTTP proxy", value: boolValue(data.HttpProxyEnabled), choices: boolChoices},
 			{key: "HttpProxyUrl", title: "Proxy URL", value: data.HttpProxyURL, text: true, controlWidth: 300, disabled: !data.HttpProxyEnabled},
+			{key: "DeveloperAPIEnabled", title: "Local HTTP API", value: boolValue(data.DeveloperAPIEnabled), choices: boolChoices, disabled: data.EnablePrivacyMode},
 		}
-
+		if !data.DeveloperAPIEnabled || data.EnablePrivacyMode {
+			return items
+		}
+		items = append(items, developerPortItem(data.DeveloperAPIPort))
+		if data.DeveloperAPIActive {
+			items = append(items, settingItem{key: "DeveloperAPIToken", title: "Access token"})
+		}
 		return items
 	}
 }

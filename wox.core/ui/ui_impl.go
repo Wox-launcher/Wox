@@ -43,12 +43,18 @@ func (u *uiImpl) HideApp(ctx context.Context) {
 }
 
 func (u *uiImpl) ShowApp(ctx context.Context, showContext common.ShowContext) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	GetUIManager().RefreshActiveWindowSnapshot(ctx)
 	options := getShowOptions(ctx, showContext)
 	u.applyView(ctx, "show app", func(view contract.View) error { return view.Show(ctx, options) })
 }
 
 func (u *uiImpl) ToggleApp(ctx context.Context, showContext common.ShowContext) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	GetUIManager().RefreshActiveWindowSnapshot(ctx)
 	options := getShowOptions(ctx, showContext)
 	u.applyView(ctx, "toggle app", func(view contract.View) error { return view.Toggle(ctx, options) })
@@ -69,11 +75,10 @@ func (u *uiImpl) RecordHotkey(ctx context.Context, hotkey string, kind string) {
 	u.applyView(ctx, "record hotkey", func(view contract.View) error { return view.RecordHotkey(ctx, hotkey, kind) })
 }
 
-func (u *uiImpl) GetServerPort(ctx context.Context) int {
-	return GetUIManager().serverPort
-}
-
 func (u *uiImpl) ChangeTheme(ctx context.Context, theme common.Theme) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	logger.Info(ctx, "change theme")
 
 	// If it's an auto appearance theme, delegate to manager for proper handling
@@ -145,6 +150,9 @@ func (u *uiImpl) RestoreTheme(ctx context.Context) {
 
 // ShowToast displays an independent notification, regardless of launcher state.
 func (u *uiImpl) ShowToast(ctx context.Context, msg common.ToastMsg) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	showToast(ctx, msg)
 }
 
@@ -180,6 +188,9 @@ func (u *uiImpl) GetActiveWindowSnapshot(ctx context.Context) common.ActiveWindo
 
 // RefreshActiveWindowSnapshot captures context for activations that do not show the launcher.
 func (u *uiImpl) RefreshActiveWindowSnapshot(ctx context.Context) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	GetUIManager().RefreshActiveWindowSnapshotBlocking(ctx)
 }
 
@@ -326,6 +337,9 @@ func (u *uiImpl) IsVisible(ctx context.Context) bool {
 	// launcher only — secondary panels (WebView preview, Space Quick Look, etc.)
 	// must not make plugins believe the main window is open.
 	sessionID := util.GetContextSessionId(ctx)
+	if util.IsHeadlessSession(sessionID) {
+		return false
+	}
 	u.sessionMu.RLock()
 	defer u.sessionMu.RUnlock()
 	if sessionID != "" {
@@ -435,6 +449,9 @@ func (u *uiImpl) getView(ctx context.Context) (contract.View, error) {
 }
 
 func (u *uiImpl) applyView(ctx context.Context, operation string, apply func(view contract.View) error) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return
+	}
 	view, err := u.getView(ctx)
 	if err == nil {
 		err = apply(view)

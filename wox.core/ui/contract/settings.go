@@ -194,6 +194,9 @@ type GeneralSettings struct {
 	ManagedUpdateCommand               string
 	ReleaseChannel                     setting.ReleaseChannel
 	EnableAnonymousUsageStats          bool
+	DeveloperAPIEnabled                bool
+	DeveloperAPIActive                 bool
+	DeveloperAPIPort                   int
 	EnablePrivacyMode                  bool
 	EnableOfflineMode                  bool
 	CustomPythonPath                   string

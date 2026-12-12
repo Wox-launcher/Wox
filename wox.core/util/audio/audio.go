@@ -28,6 +28,10 @@ const (
 
 // MediaStartOptions configures a media playback session on a platform backend.
 type MediaStartOptions struct {
+	// StartPaused prepares the decoder without emitting audio. Video delivers
+	// frames to the caller instead of opening an operating-system video window.
+	StartPaused      bool
+	Video            bool
 	Source           string
 	Volume           float64
 	Loop             bool

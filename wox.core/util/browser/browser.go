@@ -76,32 +76,13 @@ func IsBrowserWindowName(name string) bool {
 		"chromium",
 		"safari",
 	}
+	processName := strings.TrimSuffix(n, ".exe")
 	for _, browserName := range known {
-		if n == browserName || strings.HasSuffix(n, " - "+browserName) || strings.HasSuffix(n, " — "+browserName) {
+		if processName == browserName || strings.HasSuffix(n, " - "+browserName) || strings.HasSuffix(n, " — "+browserName) {
 			return true
 		}
 	}
 	return false
-}
-
-// BrowserIDFromExtensionRequest maps a browser-extension WebSocket handshake
-// to a canonical browser ID. Firefox uses moz-extension:// origins; Chromium
-// family uses chrome-extension:// plus a product token in the User-Agent.
-func BrowserIDFromExtensionRequest(origin, userAgent string) string {
-	o := strings.ToLower(strings.TrimSpace(origin))
-	ua := strings.ToLower(userAgent)
-	switch {
-	case strings.HasPrefix(o, "moz-extension://") || strings.Contains(ua, "firefox"):
-		return BrowserIDFirefox
-	case strings.Contains(ua, "edg/"):
-		return BrowserIDEdge
-	case strings.Contains(ua, "opr/") || strings.Contains(ua, "opera"):
-		return BrowserIDOpera
-	case strings.Contains(ua, "brave"):
-		return BrowserIDBrave
-	default:
-		return BrowserIDChrome
-	}
 }
 
 // IconForBrowserID returns the branded icon for a browser ID.

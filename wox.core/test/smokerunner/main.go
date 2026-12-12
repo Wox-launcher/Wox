@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
+
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,10 +124,6 @@ func run(caseSelector, suite string) (int, error) {
 		_ = os.RemoveAll(suiteDirectory)
 	}()
 
-	port, err := availablePort()
-	if err != nil {
-		return 1, err
-	}
 	woxDataDirectory := filepath.Join(suiteDirectory, "wox-data")
 	userDataDirectory := filepath.Join(woxDataDirectory, "user-data")
 	if err := seedSmokeMainHotkey(userDataDirectory); err != nil {
@@ -155,7 +151,7 @@ func run(caseSelector, suite string) (int, error) {
 		Environment: []string{
 			"WOX_TEST_DATA_DIR=" + woxDataDirectory,
 			"WOX_TEST_USER_DIR=" + userDataDirectory,
-			fmt.Sprintf("WOX_TEST_SERVER_PORT=%d", port),
+
 			"WOX_TEST_DISABLE_TELEMETRY=true",
 			"WOX_TEST_SKIP_ONBOARDING=true",
 			util.TestFlowUserDataEnv + "=" + flowUserDataDirectory,
@@ -1061,19 +1057,6 @@ func smokeResultCounts(results []smokeCaseResult) string {
 		parts = append(parts, fmt.Sprintf("%d skipped", skipped))
 	}
 	return strings.Join(parts, ", ")
-}
-
-// availablePort reserves and releases a loopback port for the isolated core server.
-func availablePort() (int, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, fmt.Errorf("reserve smoke server port: %w", err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	if err := listener.Close(); err != nil {
-		return 0, fmt.Errorf("release smoke server port: %w", err)
-	}
-	return port, nil
 }
 
 // replaceEnvironment applies one deterministic override without duplicate keys.

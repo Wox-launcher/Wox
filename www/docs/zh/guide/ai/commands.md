@@ -56,9 +56,16 @@ commit() {
 git diff | commit
 ```
 
+运行后，Wox 会把 diff 填入查询框。按 `Enter` 执行命令。
+
 ## 静默命令
 
-把快捷键查询绑定到 `ai commit` 或 `ai translate {wox:selected_text}`，并选择 **静默执行** 预设，就可以不打开启动器直接运行。见 [快捷键](../usage/hotkeys.md)。
+先把 AI 命令的 **默认动作** 设为 **运行并显示**，让回答显示在浮层中。然后创建[快捷键查询](../usage/hotkeys.md#快捷键查询)，选择 **静默执行** 预设，并指定输入来源。
+
+- 已选中 diff 时，用 `ai commit {wox:selected_text}`。
+- 已复制 diff 时，用 `ai commit {wox:clipboard_text}`。
+
+只填 `ai commit` 会提示输入内容。翻译命令也可以用同样的方式传入选区，例如 `ai translate {wox:selected_text}`。
 
 ## 怎样写更好的 prompt
 

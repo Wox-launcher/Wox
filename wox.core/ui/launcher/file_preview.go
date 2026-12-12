@@ -2,19 +2,14 @@ package launcher
 
 import (
 	"bytes"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
-	"html"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"wox/common"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	"wox/util"
@@ -36,7 +31,7 @@ type filePreviewContent struct {
 	Text               string
 	CodeTokens         []previewview.CodeToken
 	Image              woxImage
-	WebViewData        string
+	MediaKind          fileMediaKind
 	NativeFilePath     string
 	NativeFileAutoLoad bool
 	Tags               []previewTag
@@ -76,7 +71,7 @@ func (a *filePreviewController) filePreviewFor(path string) filePreviewContent {
 		return filePreviewContent{Kind: "error", Text: "File preview path is empty"}
 	}
 	if strings.HasPrefix(strings.ToLower(path), "http://") || strings.HasPrefix(strings.ToLower(path), "https://") {
-		return filePreviewContent{Kind: "info", Text: "Remote file previews require the platform web surface.\n\n" + path}
+		return filePreviewContent{Kind: "info", Text: path}
 	}
 	extension := strings.ToLower(filepath.Ext(path))
 	if isImagePreviewExtension(extension) {
@@ -243,41 +238,25 @@ func inspectPreviewFile(path, extension string, forceLoad bool) filePreviewConte
 			return deferred
 		}
 	}
-	if isPDFPreviewExtension(extension) {
+	switch {
+	case isPDFPreviewExtension(extension):
 		if isTooLargeFilePreview(extension, info.Size()) {
 			base.Kind = "too_large"
 			return base
 		}
-		webViewData, err := buildPDFPreviewData(path)
-		if err != nil {
-			base.Kind = "error"
-			base.Text = fmt.Sprintf("Unable to build PDF preview:\n%s\n\n%v", path, err)
-			return base
-		}
-		base.Kind = "webview"
-		base.WebViewData = webViewData
-		return base
+		base.MediaKind = filePDF
+	case isVideoPreviewExtension(extension):
+		base.MediaKind = fileVideo
+	case isAudioPreviewExtension(extension):
+		base.MediaKind = fileAudio
 	}
-	if isVideoPreviewExtension(extension) {
-		webViewData, err := buildVideoPreviewData(path)
-		if err != nil {
-			base.Kind = "error"
-			base.Text = fmt.Sprintf("Unable to build video preview:\n%s\n\n%v", path, err)
+	if base.MediaKind != "" {
+		if !info.Mode().IsRegular() {
+			base.Kind = "info"
+			base.Text = path
 			return base
 		}
-		base.Kind = "webview"
-		base.WebViewData = webViewData
-		return base
-	}
-	if isAudioPreviewExtension(extension) {
-		webViewData, err := buildAudioPreviewData(path)
-		if err != nil {
-			base.Kind = "error"
-			base.Text = fmt.Sprintf("Unable to build audio preview:\n%s\n\n%v", path, err)
-			return base
-		}
-		base.Kind = "webview"
-		base.WebViewData = webViewData
+		base.Kind = "media"
 		return base
 	}
 	if isOfficePreviewExtension(extension) {
@@ -475,7 +454,7 @@ func isImagePreviewExtension(extension string) bool {
 	}
 }
 
-// isVideoPreviewExtension identifies the formats rendered by the Flutter file-preview contract.
+// isVideoPreviewExtension identifies the formats decoded by the platform media player.
 func isVideoPreviewExtension(extension string) bool {
 	switch strings.ToLower(extension) {
 	case ".mp4", ".m4v", ".mov", ".webm":
@@ -485,12 +464,12 @@ func isVideoPreviewExtension(extension string) bool {
 	}
 }
 
-// isPDFPreviewExtension identifies PDF files rendered by the platform WebView.
+// isPDFPreviewExtension identifies PDF files rendered by the local page renderer.
 func isPDFPreviewExtension(extension string) bool {
 	return strings.EqualFold(extension, ".pdf")
 }
 
-// isAudioPreviewExtension identifies the audio formats supported by the Flutter preview contract.
+// isAudioPreviewExtension identifies the audio formats supported by the native media player.
 func isAudioPreviewExtension(extension string) bool {
 	switch strings.ToLower(extension) {
 	case ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus":
@@ -510,122 +489,6 @@ func isOfficePreviewExtension(extension string) bool {
 	}
 }
 
-func buildFilePreviewMediaSource(path string) string {
-	encodedPath := base64.RawURLEncoding.EncodeToString([]byte(path))
-	return fmt.Sprintf("http://127.0.0.1:%d/preview/file/media?path=%s", common.GetServerPort(), url.QueryEscape(encodedPath))
-}
-
-// buildPDFPreviewData delegates PDF rendering to the embedded browser's native PDF surface.
-func buildPDFPreviewData(path string) (string, error) {
-	data, err := json.Marshal(webViewPreviewData{URL: buildFilePreviewMediaSource(path), CacheDisabled: true})
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-// buildVideoPreviewData creates a native WebView document that streams a local video through Wox's loopback server.
-func buildVideoPreviewData(path string) (string, error) {
-	source := buildFilePreviewMediaSource(path)
-	videoHTML := fmt.Sprintf(`<!doctype html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-html,
-body {
-  margin: 0;
-  width: 100%%;
-  height: 100%%;
-  overflow: hidden;
-  background: transparent;
-  color-scheme: light dark;
-}
-body {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-video {
-  display: block;
-  width: 100%%;
-  height: 100%%;
-  object-fit: contain;
-  background: transparent;
-}
-</style>
-</head>
-<body>
-<video controls preload="metadata" playsinline src="%s"></video>
-<script>
-(() => {
-  const video = document.querySelector('video');
-  if (!video) {
-    return;
-  }
-
-  const showPreviewFrame = () => {
-    if (video.currentTime !== 0 || !Number.isFinite(video.duration) || video.duration <= 0) {
-      return;
-    }
-
-    try {
-      video.currentTime = Math.min(0.1, Math.max(video.duration - 0.01, 0));
-      video.pause();
-    } catch (_) {}
-  };
-
-  video.addEventListener('loadedmetadata', showPreviewFrame, { once: true });
-  video.addEventListener('seeked', () => video.pause(), { once: true });
-})();
-</script>
-</body>
-</html>`, html.EscapeString(source))
-	data, err := json.Marshal(webViewPreviewData{HTML: videoHTML, CacheDisabled: true})
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-// buildAudioPreviewData creates the compact inline player used by the Flutter file-preview contract.
-func buildAudioPreviewData(path string) (string, error) {
-	source := buildFilePreviewMediaSource(path)
-	audioHTML := fmt.Sprintf(`<!doctype html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-html, body {
-  margin: 0;
-  width: 100%%;
-  height: 100%%;
-  background: transparent;
-  color-scheme: light dark;
-}
-body {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-audio {
-  width: calc(100%% - 28px);
-  max-width: 760px;
-}
-</style>
-</head>
-<body>
-<audio controls preload="metadata" src="%s"></audio>
-</body>
-</html>`, html.EscapeString(source))
-	data, err := json.Marshal(webViewPreviewData{HTML: audioHTML, CacheDisabled: true})
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
 func formatFileSize(size int64) string {
 	if size < 1024 {
 		return fmt.Sprintf("%d B", size)
@@ -643,8 +506,11 @@ func formatFileSizeMegabytes(size int64) string {
 	return fmt.Sprintf("%.1f", float64(size)/(1024*1024))
 }
 
-// onFilePreviewKey loads a deferred file preview when the documented preview hotkey is pressed.
+// onFilePreviewKey handles local media controls and the large-file load shortcut.
 func (a *App) onFilePreviewKey(event woxui.KeyEvent) bool {
+	if !a.actions.actionPanel && a.filePreview.media != nil && a.filePreview.onMediaKey(event) {
+		return true
+	}
 	if !hotkeyMatches(primaryHotkey("l"), event) {
 		return false
 	}

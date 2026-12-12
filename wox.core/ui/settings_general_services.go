@@ -11,6 +11,7 @@ import (
 	"wox/ai"
 	"wox/cloudsync"
 	"wox/common"
+	"wox/developerapi"
 	"wox/i18n"
 	"wox/plugin"
 	pluginhost "wox/plugin/host"
@@ -89,6 +90,9 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		ManagedUpdateCommand:               updater.ManagedUpdateCommand(),
 		ReleaseChannel:                     woxSetting.ReleaseChannel.Get(),
 		EnableAnonymousUsageStats:          woxSetting.EnableAnonymousUsageStats.Get(),
+		DeveloperAPIEnabled:                woxSetting.DeveloperAPIEnabled.Get() && !privacy.IsEnabled(),
+		DeveloperAPIActive:                 developerapi.Default.Token() != "",
+		DeveloperAPIPort:                   woxSetting.DeveloperAPIPort.Get(),
 		EnablePrivacyMode:                  privacy.IsEnabled(),
 		EnableOfflineMode:                  woxSetting.EnableOfflineMode.Get(),
 		CustomPythonPath:                   woxSetting.CustomPythonPath.Get(),
@@ -332,6 +336,10 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 			}
 		}
 		woxSetting.CustomNodejsPath.Set(value)
+	case "DeveloperAPIEnabled", "DeveloperAPIPort", "DeveloperAPIRotate":
+		if err := developerapi.Default.Update(ctx, key, value); err != nil {
+			return err
+		}
 	case "HttpProxyEnabled":
 		woxSetting.HttpProxyEnabled.Set(boolValue)
 	case "HttpProxyUrl":
@@ -425,6 +433,11 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 			return err
 		}
 	case "EnablePrivacyMode":
+		if boolValue {
+			if err := developerapi.Default.Update(ctx, "DeveloperAPIEnabled", "false"); err != nil {
+				return err
+			}
+		}
 		if err := privacy.SetEnabled(boolValue, woxSetting); err != nil {
 			return err
 		}
@@ -491,3 +504,6 @@ func normalizeHiddenPluginStores(stores []string) []string {
 	sort.Strings(next)
 	return next
 }
+
+// DeveloperAPIToken keeps the secret out of general settings snapshots and search.
+func (s *CoreServices) DeveloperAPIToken() string { return developerapi.Default.Token() }

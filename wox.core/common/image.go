@@ -37,8 +37,6 @@ type WoxImageType = string
 
 var NOT_PNG_ERR = errors.New("image is not png")
 
-var serverPort int
-
 var pngEncoderBufferPool = sync.Pool{
 	New: func() any {
 		return &png.EncoderBuffer{}
@@ -1694,13 +1692,4 @@ func ConvertFileIconToAbsolutePathWithSize(ctx context.Context, image WoxImage, 
 	}
 
 	return newImage
-}
-
-func SetServerPort(port int) {
-	serverPort = port
-}
-
-// GetServerPort returns the loopback port used by Wox's local HTTP services.
-func GetServerPort() int {
-	return serverPort
 }

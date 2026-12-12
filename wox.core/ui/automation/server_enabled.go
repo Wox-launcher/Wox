@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"runtime/pprof"
 	"strings"
 	"time"
+	"wox/internal/localipc"
 
 	"wox/i18n"
 	woxui "wox/ui/runtime"
@@ -69,11 +69,11 @@ func Start(ctx context.Context, controller Controller) (Info, error) {
 			return Info{}, err
 		}
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := localipc.ListenPrivate(util.GetLocation().GetWoxDataDirectory())
 	if err != nil {
 		return Info{}, fmt.Errorf("listen for automation: %w", err)
 	}
-	info := Info{Address: "http://" + listener.Addr().String(), Token: token}
+	info := Info{Address: listener.Addr().String(), Token: token}
 	if err := writeInfoFile(info); err != nil {
 		_ = listener.Close()
 		return Info{}, err
@@ -91,7 +91,7 @@ func Start(ctx context.Context, controller Controller) (Info, error) {
 	}()
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			fmt.Fprintf(os.Stderr, "Wox automation server stopped: %v\n", err)
+			util.GetLogger().Error(ctx, fmt.Sprintf("Wox automation server stopped: %v", err))
 		}
 	}()
 	return info, nil

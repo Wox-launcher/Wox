@@ -1,11 +1,9 @@
 """Exercise the real host handshake and connection lifecycle."""
 
 import asyncio
-import contextlib
 import importlib.util
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -13,8 +11,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-import websockets
-from websockets.exceptions import InvalidStatus
 
 # Import the host without executing the entry point's command-line parsing.
 package_path = Path(__file__).resolve().parents[1] / "src" / "wox_plugin_host"
@@ -27,55 +23,16 @@ from wox_plugin_host import host, plugin_manager  # noqa: E402
 
 
 class HostSecurityTest(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.log_patches = [patch.object(host.logger, name, new=AsyncMock()) for name in ("info", "error")]
-        for log_patch in self.log_patches:
-            log_patch.start()
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            self.port = sock.getsockname()[1]
-        self.url = f"ws://127.0.0.1:{self.port}"
-        self.secret = "test-secret"
-        self.serve_patch = patch.object(host.websockets, "serve", wraps=host.websockets.serve)
-        self.serve = self.serve_patch.start()
-        self.server = asyncio.create_task(host.start_websocket(self.port, self.secret))
-        for _ in range(100):
-            try:
-                await websockets.connect(self.url)
-            except InvalidStatus:
-                break
-            except OSError:
-                await asyncio.sleep(0.02)
-        else:
-            self.fail("host did not start")
-        self.assertEqual(self.serve.call_args.args[1], "127.0.0.1")
-
-    async def asyncTearDown(self):
-        self.server.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await self.server
-        plugin_manager.plugin_instances.clear()
-        plugin_manager.set_current_connection(None)
-        self.serve_patch.stop()
-        for log_patch in self.log_patches:
-            log_patch.stop()
-
-    async def test_authentication_single_connection_and_reconnect(self):
-        for headers, origin in [
-            ({}, None),
-            ({"X-Wox-Host-Secret": "wrong"}, None),
-            ({"X-Wox-Host-Secret": self.secret}, "https://example.com"),
-        ]:
-            with self.assertRaises(InvalidStatus):
-                await websockets.connect(self.url, additional_headers=headers, origin=origin)
-
-        headers = {"X-Wox-Host-Secret": self.secret}
-        async with websockets.connect(self.url, additional_headers=headers) as active:
-            with self.assertRaises(InvalidStatus):
-                await websockets.connect(self.url, additional_headers=headers)
-
-            # An authenticated request can still load a single-file development plugin.
-            with tempfile.TemporaryDirectory() as directory:
+    @unittest.skipIf(sys.platform == "win32", "Windows named pipes are exercised by the packaged host test")
+    async def test_private_connection(self):
+        peer = asyncio.get_running_loop().create_future()
+        with tempfile.TemporaryDirectory() as directory, patch.object(host.logger, "info", new=AsyncMock()):
+            address = str(Path(directory, "ipc"))
+            server = await asyncio.start_unix_server(lambda reader, writer: peer.set_result(host.HostConnection(reader, writer)), address)
+            async with server:
+                task = asyncio.create_task(host.connect_host(address, "test-secret"))
+                active = await asyncio.wait_for(peer, 3)
+                self.assertEqual(await active.recv(), "test-secret")
                 Path(directory, "plugin.py").write_text("plugin = object()\n", encoding="utf-8")
                 await active.send(
                     json.dumps(
@@ -93,12 +50,10 @@ class HostSecurityTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("Error", response)
                 self.assertIn("test", plugin_manager.plugin_instances)
 
-        for _ in range(100):
-            if plugin_manager.current_connection is None:
-                break
-            await asyncio.sleep(0.01)
-        async with websockets.connect(self.url, additional_headers=headers):
-            self.assertIsNotNone(plugin_manager.current_connection)
+                active.close()
+                await asyncio.wait_for(task, 3)
+                self.assertIsNone(plugin_manager.current_connection)
+                plugin_manager.plugin_instances.pop("test", None)
 
 
 class HostStartupSecurityTest(unittest.TestCase):

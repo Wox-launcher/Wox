@@ -29,7 +29,7 @@ func init() {
 
 func newPythonHost() plugin.Host {
 	host := &PythonHost{}
-	host.websocketHost = &WebsocketHost{
+	host.ipcHost = &IPCHost{
 		host:       host,
 		requestMap: util.NewHashMap[string, chan JsonRpcResponse](),
 	}
@@ -39,13 +39,13 @@ func newPythonHost() plugin.Host {
 var pythonPaths = interpreterPathCache{gate: make(chan struct{}, 1)}
 
 type PythonHost struct {
-	websocketHost *WebsocketHost
+	ipcHost *IPCHost
 }
 
-func (n *PythonHost) Ping(ctx context.Context) error { return n.websocketHost.ping(ctx) }
+func (n *PythonHost) Ping(ctx context.Context) error { return n.ipcHost.ping(ctx) }
 
 func (n *PythonHost) ProcessID() int {
-	return n.websocketHost.ProcessID()
+	return n.ipcHost.ProcessID()
 }
 
 func (n *PythonHost) GetRuntime(ctx context.Context) plugin.Runtime {
@@ -58,7 +58,7 @@ func (n *PythonHost) Start(ctx context.Context) error {
 		return pythonErr
 	}
 
-	return n.websocketHost.StartHost(ctx, pythonPath, path.Join(util.GetLocation().GetHostDirectory(), "python-host.pyz"), []string{"SHIV_ROOT=" + util.GetLocation().GetCacheDirectory()})
+	return n.ipcHost.StartHost(ctx, pythonPath, path.Join(util.GetLocation().GetHostDirectory(), "python-host.pyz"), []string{"SHIV_ROOT=" + util.GetLocation().GetCacheDirectory()})
 }
 
 // FindPythonPath finds the best available Python interpreter path
@@ -197,7 +197,7 @@ func (n *PythonHost) resolvePythonPath(ctx context.Context) (string, error) {
 }
 
 func (n *PythonHost) IsStarted(ctx context.Context) bool {
-	return n.websocketHost.IsHostStarted(ctx)
+	return n.ipcHost.IsHostStarted(ctx)
 }
 
 func (n *PythonHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus {
@@ -205,7 +205,7 @@ func (n *PythonHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 		return plugin.RuntimeHostStatus{
 			StatusCode:     plugin.RuntimeHostStatusRunning,
 			StatusMessage:  "Python host is running.",
-			ExecutablePath: n.websocketHost.GetExecutablePath(),
+			ExecutablePath: n.ipcHost.GetExecutablePath(),
 			CanRestart:     true,
 			InstallUrl:     pythonInstallUrl,
 		}
@@ -233,7 +233,7 @@ func (n *PythonHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 		}
 	}
 
-	if lastStartError, stage := n.websocketHost.lastStartFailure(); lastStartError != "" {
+	if lastStartError, stage := n.ipcHost.lastStartFailure(); lastStartError != "" {
 		return plugin.RuntimeHostStatus{
 			StatusCode:     plugin.RuntimeHostStatusStartFailed,
 			StatusMessage:  "Python host failed to start.",
@@ -255,15 +255,15 @@ func (n *PythonHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 }
 
 func (n *PythonHost) Stop(ctx context.Context) {
-	n.websocketHost.StopHost(ctx)
+	n.ipcHost.StopHost(ctx)
 }
 
 func (n *PythonHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, pluginDirectory string) (plugin.Plugin, error) {
-	return n.websocketHost.LoadPlugin(ctx, metadata, pluginDirectory)
+	return n.ipcHost.LoadPlugin(ctx, metadata, pluginDirectory)
 }
 
 func (n *PythonHost) UnloadPlugin(ctx context.Context, metadata plugin.Metadata) {
-	n.websocketHost.UnloadPlugin(ctx, metadata)
+	n.ipcHost.UnloadPlugin(ctx, metadata)
 }
 
 func collectPythonPaths() []string {
@@ -399,5 +399,5 @@ func collectPythonPathsFromPyenvWin() []string {
 }
 
 func (n *PythonHost) ProcessMembers() ([]processmemory.DescendantProcess, error) {
-	return n.websocketHost.ProcessMembers()
+	return n.ipcHost.ProcessMembers()
 }

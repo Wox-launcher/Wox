@@ -12,25 +12,25 @@ import (
 )
 
 // handleHideApp adapts the HideApp wire call to the plugin API.
-func (w *WebsocketHost) handleHideApp(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleHideApp(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	pluginInstance.API.HideApp(ctx)
 	return "", nil
 }
 
 // handleShowApp adapts the ShowApp wire call to the plugin API.
-func (w *WebsocketHost) handleShowApp(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleShowApp(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	pluginInstance.API.ShowApp(ctx)
 	return "", nil
 }
 
 // handleIsVisible adapts the IsVisible wire call to the plugin API.
-func (w *WebsocketHost) handleIsVisible(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleIsVisible(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	result := pluginInstance.API.IsVisible(ctx)
 	return result, nil
 }
 
 // handleCopy adapts the Copy wire call to the plugin API.
-func (w *WebsocketHost) handleCopy(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleCopy(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var params plugin.CopyParams
 	params.Type = plugin.CopyType(request.Params["type"])
 	params.Text = request.Params["text"]
@@ -55,7 +55,7 @@ func (w *WebsocketHost) handleCopy(ctx context.Context, pluginInstance *plugin.I
 }
 
 // handlePaste decodes text or image content sent by the plugin.
-func (w *WebsocketHost) handlePaste(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handlePaste(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.PasteOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("invalid paste option: %w", err)
@@ -64,11 +64,11 @@ func (w *WebsocketHost) handlePaste(ctx context.Context, pluginInstance *plugin.
 }
 
 // handleScreenshot adapts the Screenshot wire call to the plugin API.
-func (w *WebsocketHost) handleScreenshot(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleScreenshot(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ScreenshotOption
 	if optionStr, exists := request.Params["option"]; exists && strings.TrimSpace(optionStr) != "" {
 		// The public plugin API keeps screenshot options in a single JSON object so new fields
-		// can be added without growing the websocket method signature for every SDK runtime.
+		// can be added without growing the RPC method signature for every SDK runtime.
 		if err := json.Unmarshal([]byte(optionStr), &option); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal screenshot option: %w", err)
 		}
@@ -79,13 +79,13 @@ func (w *WebsocketHost) handleScreenshot(ctx context.Context, pluginInstance *pl
 }
 
 // handleGetCacheFolder adapts the GetCacheFolder wire call to the plugin API.
-func (w *WebsocketHost) handleGetCacheFolder(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleGetCacheFolder(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	result := pluginInstance.API.GetCacheFolder(ctx)
 	return result, nil
 }
 
 // handleGetThemeColors adapts the GetThemeColors wire call to the plugin API.
-func (w *WebsocketHost) handleGetThemeColors(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleGetThemeColors(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.GetThemeColorsOption
 	if optionStr, exists := request.Params["option"]; exists && strings.TrimSpace(optionStr) != "" {
 		if err := json.Unmarshal([]byte(optionStr), &option); err != nil {
@@ -97,7 +97,7 @@ func (w *WebsocketHost) handleGetThemeColors(ctx context.Context, pluginInstance
 }
 
 // handleNotify preserves the legacy wire method while always displaying a toast.
-func (w *WebsocketHost) handleNotify(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleNotify(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	message, err := requirePluginParam(request.Params, "message")
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (w *WebsocketHost) handleNotify(ctx context.Context, pluginInstance *plugin
 }
 
 // handleShowToastMsg converts a host-owned callback ID into a one-shot proxy.
-func (w *WebsocketHost) handleShowToastMsg(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleShowToastMsg(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var payload struct {
 		Message string
 		Title   string
@@ -144,7 +144,7 @@ func (w *WebsocketHost) handleShowToastMsg(ctx context.Context, instance *plugin
 }
 
 // handlePushAttention adapts the PushAttention wire call to the plugin API.
-func (w *WebsocketHost) handlePushAttention(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handlePushAttention(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	rawRequest, err := requirePluginParam(request.Params, "request")
 	if err != nil {
 		return nil, err
@@ -166,7 +166,7 @@ type toolbarMsgWire struct {
 }
 
 // handleShowToolbarMsg adapts the ShowToolbarMsg wire call to the plugin API.
-func (w *WebsocketHost) handleShowToolbarMsg(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleShowToolbarMsg(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	rawMsg, err := requirePluginParam(request.Params, "msg")
 	if err != nil {
 		return nil, err
@@ -186,7 +186,7 @@ func (w *WebsocketHost) handleShowToolbarMsg(ctx context.Context, pluginInstance
 }
 
 // handleClearToolbarMsg adapts the ClearToolbarMsg wire call to the plugin API.
-func (w *WebsocketHost) handleClearToolbarMsg(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleClearToolbarMsg(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	toolbarMsgId, err := requirePluginParam(request.Params, "toolbarMsgId")
 	if err != nil {
 		return nil, err
@@ -196,7 +196,7 @@ func (w *WebsocketHost) handleClearToolbarMsg(ctx context.Context, pluginInstanc
 }
 
 // handleLog adapts the Log wire call to the plugin API.
-func (w *WebsocketHost) handleLog(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleLog(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	msg, err := requirePluginParam(request.Params, "msg")
 	if err != nil {
 		return nil, err
@@ -211,7 +211,7 @@ func (w *WebsocketHost) handleLog(ctx context.Context, pluginInstance *plugin.In
 }
 
 // handleGetTranslation adapts the GetTranslation wire call to the plugin API.
-func (w *WebsocketHost) handleGetTranslation(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleGetTranslation(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	key, err := requirePluginParam(request.Params, "key")
 	if err != nil {
 		return nil, err
@@ -221,7 +221,7 @@ func (w *WebsocketHost) handleGetTranslation(ctx context.Context, pluginInstance
 }
 
 // handleExecuteToolbarMsgAction adapts the ExecuteToolbarMsgAction wire call to the plugin API.
-func (w *WebsocketHost) handleExecuteToolbarMsgAction(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleExecuteToolbarMsgAction(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	toolbarMsgId, err := requirePluginParam(request.Params, "toolbarMsgId")
 	if err != nil {
 		return nil, err

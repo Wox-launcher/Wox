@@ -40,7 +40,7 @@ const (
 
 	defaultHealthTimeout = 3 * time.Minute
 	healthCleanupTimeout = time.Minute
-	// Matches the Node/Python host RPC wait in WebsocketHost.invokeMethod.
+	// Matches the Node/Python host RPC wait in IPCHost.invokeMethod.
 	// Script plugins default to a 10s interactive cap; health checks raise that
 	// via WOX_SCRIPT_EXECUTION_TIMEOUT so slow network fallbacks can finish.
 	healthQueryTimeout        = 30 * time.Second

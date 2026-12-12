@@ -12,6 +12,10 @@ doctor
 
 按列表逐项处理。在 Linux Wayland 上，诊断也会提示双修饰键和 CapsLock 热键需要的 `input`、`uinput` 权限。见 [Wayland 常见问题](../../faq.md#wayland-double-modifier-hotkeys)。
 
+## 性能诊断
+
+如果唤起 Wox 或搜索时有延迟，先重复几次出现延迟的操作，再输入 `doctor perf`。可以查看启动器唤起耗时、各渲染阶段耗时、插件宿主状态，以及每个插件的查询耗时和超时次数。对比中位数（P50）、第 95 百分位（P95）和最大值，可以判断延迟是否只在少数查询中出现。
+
 ## 内存诊断
 
 输入 `doctor memory` 查看 Wox 和辅助进程的内存占用。可以从结果进入明细，也可以直接输入命令。

@@ -60,6 +60,7 @@ type richTextLayout struct {
 	width      float32
 	height     float32
 	lineHeight float32
+	truncated  bool
 }
 
 // layoutRichText computes wrapping once for painting, links, and selection.
@@ -97,10 +98,12 @@ func layoutRichText(p RichTextProps, available ui.Size, measure widget.TextMeasu
 	if available.Height < math.MaxFloat32 {
 		limit = min(limit, max(1, int(available.Height/layout.lineHeight)))
 	}
+	layout.truncated = limit < len(layout.lines)
 	layout.lines = layout.lines[:limit]
 	for _, line := range layout.lines {
 		layout.width = max(layout.width, textFieldMeasureRange(measure, layout.runes, line.start, line.end, base, layout.runs))
 	}
+	layout.truncated = layout.truncated || layout.width > available.Width
 	layout.width = min(layout.width, available.Width)
 	if p.Centered || p.Selectable {
 		layout.width = min(available.Width, max(layout.width, float32(1)))
@@ -207,6 +210,9 @@ func WoxRichText(p RichTextProps) widget.Widget {
 				paragraph = observeRichText(p, layout, paragraph)
 				break
 			}
+		}
+		if layout.truncated {
+			return widget.TruncatedText{Child: paragraph}
 		}
 		return paragraph
 	}}

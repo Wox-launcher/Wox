@@ -47,7 +47,7 @@ func scriptExecutionTimeout() time.Duration {
 }
 
 type ScriptHost struct {
-	// Script host doesn't need persistent connections like websocket hosts
+	// Single-command scripts run without a persistent host connection.
 }
 
 func (s *ScriptHost) GetRuntime(ctx context.Context) plugin.Runtime {

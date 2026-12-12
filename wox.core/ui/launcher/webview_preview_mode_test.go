@@ -326,13 +326,13 @@ func TestRestoreQueryFocusAfterShowCancelsWebViewFocus(t *testing.T) {
 	}
 }
 
-func TestFileWebViewPreviewKeepsQueryFocus(t *testing.T) {
+func TestWebViewDoesNotStealFocusFromFileResult(t *testing.T) {
 	app := New(false, nil)
 	defer app.cancel()
 	app.resultList.results = []queryResult{{Preview: queryPreview{PreviewType: "file", PreviewData: "notes.md"}}}
 	app.resultList.selected = 0
 	if app.webView.activateWebViewPreview(`{"url":"https://example.com"}`); app.webView.webViewWantKeyboardFocus {
-		t.Fatal("a file preview that happens to use a webview should leave the query box focused")
+		t.Fatal("a local file preview should leave the query box focused")
 	}
 }
 

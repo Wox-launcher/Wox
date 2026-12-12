@@ -3,41 +3,24 @@ package host
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 	"wox/plugin"
 	"wox/util"
-
-	"github.com/gorilla/websocket"
 )
 
 func TestHostQueryCancellationCarriesRequestAndGeneration(t *testing.T) {
 	requests := make(chan JsonRpcRequest, 4)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
+	host, peer := newIPCTestPeer(t)
+	go func() {
 		for {
 			var request JsonRpcRequest
-			if conn.ReadJSON(&request) != nil {
+			if readTestRPC(peer, &request) != nil {
 				return
 			}
 			requests <- request
 		}
-	}))
-	t.Cleanup(server.Close)
-	client := util.NewWebsocketClient("ws" + strings.TrimPrefix(server.URL, "http"))
-	if err := client.Connect(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { client.Close(context.Background()) })
-	host := &WebsocketHost{ws: client, host: requestTestRuntime{}, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
-
+	}()
 	for _, scenario := range []string{"superseded", "deadline"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := util.WithQueryIdContext(util.WithSessionContext(t.Context(), "launcher"), scenario)

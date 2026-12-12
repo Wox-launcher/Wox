@@ -13,7 +13,7 @@ enum {
 
 int wox_darwin_play_effect(const char *path, float volume, char *err_buf, int err_len);
 
-void *wox_darwin_media_start(uint64_t session_id, const char *source, float volume, int loop, float crossfade_seconds, int spectrum_bands, char *err_buf, int err_len);
+void *wox_darwin_media_start(uint64_t session_id, const char *source, float volume, int loop, float crossfade_seconds, int spectrum_bands, int paused, int video, char *err_buf, int err_len);
 void wox_darwin_media_pause(void *handle);
 void wox_darwin_media_resume(void *handle);
 void wox_darwin_media_stop(void *handle);

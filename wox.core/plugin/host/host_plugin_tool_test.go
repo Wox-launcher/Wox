@@ -8,7 +8,7 @@ import (
 )
 
 func TestPluginToolParentContextIsBoundToLiveHostCall(t *testing.T) {
-	w := &WebsocketHost{}
+	w := &IPCHost{}
 	type key struct{}
 	parent, cancel := context.WithTimeout(context.WithValue(t.Context(), key{}, "call chain"), time.Minute)
 	defer cancel()
@@ -34,7 +34,7 @@ func TestPluginToolParentContextIsBoundToLiveHostCall(t *testing.T) {
 	if _, err := w.pluginToolCallContext(t.Context(), "owner", "token"); err == nil || err.Code != plugin.PluginToolErrorCancelled {
 		t.Fatalf("cancelled parent accepted: %v", err)
 	}
-	if _, err := (&WebsocketHost{}).pluginToolCallContext(t.Context(), "owner", "token"); err == nil {
+	if _, err := (&IPCHost{}).pluginToolCallContext(t.Context(), "owner", "token"); err == nil {
 		t.Fatal("token accepted by a different host")
 	}
 }

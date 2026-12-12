@@ -56,7 +56,9 @@ curl -q -fsSL --proto-redir '=https' https://raw.githubusercontent.com/Wox-launc
 
 ## 更新通道
 
-Wox 默认检查稳定版通道。如需接收测试版预发布版，打开 **设置 -> 更新 -> 更新通道** 并选择 **测试版通道**。测试版通道用户会收到 beta 预发布版和后续稳定版正式版；稳定版通道用户不会自动收到预发布版。
+Wox 默认只接收稳定版。要试用测试版，请打开 **设置 → 更新 → 更新通道**，选择 **测试版通道**。此通道也会收到后续的稳定版。
+
+Linux 上由 Homebrew 管理的 AppImage 不提供应用内通道切换。输入 `update` 可复制升级命令 `brew upgrade --cask wox`，在终端执行即可。
 
 ### Windows
 

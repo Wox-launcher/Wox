@@ -3,6 +3,7 @@ package clipboard
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -383,6 +384,11 @@ func watchChange() {
 		util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: Read took %s (type=%s)", d.String(), data.GetType()))
 	}
 
+	// Skip this exact secret even when the native clipboard event is delayed.
+	if text, ok := data.(*TextData); ok && isPrivateText(text.Text) {
+		return
+	}
+
 	var snapshot *ImageSnapshot
 	if imgData, ok := data.(*ImageData); ok {
 		snapshot = imgData.Snapshot
@@ -436,6 +442,20 @@ func watchChange() {
 			}()
 		}
 	}
+}
+
+var privateTextDigest atomic.Pointer[[sha256.Size]byte]
+
+// WritePrivateText avoids publishing a copied secret to Wox history and plugin watchers.
+func WritePrivateText(text string) error {
+	digest := sha256.Sum256([]byte(text))
+	privateTextDigest.Store(&digest)
+	return WriteText(text)
+}
+
+func isPrivateText(text string) bool {
+	digest := privateTextDigest.Load()
+	return digest != nil && *digest == sha256.Sum256([]byte(text))
 }
 
 func WriteText(text string) error {

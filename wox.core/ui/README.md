@@ -136,6 +136,8 @@ Screenshot-specific native sessions and object selection belong to [`screenshot`
 
 System WebView previews keep their public facade on `runtime.Window`, while `runtime/internal/webview` owns validation, visibility, navigation, pointer forwarding, and reset/close lifecycle. Platform host adapters only translate that driver contract to WebView2, WKWebView, or WebKitGTK and must not leak native engine types into launcher or widget packages.
 
+File previews have no WebView or HTTP transport. The launcher caches inspection metadata and owns one cancellable native media session per visible window. `launcher/internal/pdfpreview` renders one page at a time with Core Graphics, Windows.Data.Pdf, or the system Poppler utilities. `util/audio` provides paused preroll, seeking and synchronized video frames through AVFoundation, Media Foundation, or GStreamer. The preview view draws those frames in the ordinary launcher layer and reuses the image pan/zoom surface for PDF pages. A missing system codec or renderer leaves the default file opener available.
+
 Launcher presentation is split into three layers. `launcher/component/wox_*.go` owns theme-aware Wox controls and their shared interaction/accessibility behavior, with one component per file. `launcher/view/` owns pure page composition through immutable props and callbacks; cohesive domains such as preview rendering live in a dedicated subpackage (`launcher/view/preview`). The `launcher` package root retains controller state, core requests, native-window lifecycle, and adapters that prepare typed view props; adapters do not construct primitive widget trees. Widget slots are reserved for composing an already separate view or shared form control. View and component packages must not depend on `launcher.App`.
 
 ### Launcher state ownership
@@ -228,7 +230,7 @@ Settings and other secondary pages are low-frequency surfaces and do not require
 
 Plugin form save state protects only editable setting values. Setting actions keep their progress and errors in the plugin controller independently of the form, so a catalog refresh or form replacement cannot discard an operation. When edits or a value save retain the form, display-only definitions still refresh using the shared form editability classification; editable definitions and editor state remain stable until the save completes.
 
-Settings, account, theme, resource catalogs, and other UI domains use typed services directly. The only production loopback HTTP surface is `appcontrol`; automation has a separate authenticated endpoint that exists only in `wox_automation` builds. Production builds register no UI business routes.
+Settings, account, theme, resource catalogs, and other UI domains use typed services directly. Instance launches use current-user IPC. Builds with `wox_automation` expose authenticated JSON-RPC on a separate private socket or named pipe. Local PDF, audio and video previews use native renderers. See the [opt-in developer API](../../www/docs/guide/usage/local-api.md) for external clients.
 
 ## Current migration surface
 

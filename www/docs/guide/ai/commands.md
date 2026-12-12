@@ -56,9 +56,16 @@ Use it from a Git repository:
 git diff | commit
 ```
 
+Wox opens with the diff in the query box. Press `Enter` to run the command.
+
 ## Silent Commands
 
-Bind a Query Hotkey to `ai commit` or `ai translate {wox:selected_text}` and choose the **Silent Run** preset when the command should run without opening the launcher. See [Hotkeys](../usage/hotkeys.md).
+Set the AI command’s **Default Action** to **Run And Show** to see the answer in an overlay. Create a [Query Hotkey](../usage/hotkeys.md#query-hotkeys), choose **Silent Run**, and include the input in the query.
+
+- For a selected diff, use `ai commit {wox:selected_text}`.
+- For a copied diff, use `ai commit {wox:clipboard_text}`.
+
+`ai commit` alone prompts for input. The same pattern works for translation with `ai translate {wox:selected_text}`.
 
 ## Good Command Prompts
 

@@ -166,6 +166,7 @@ function englishGuideSidebar() {
         { text: "Hotkeys", link: "/guide/usage/hotkeys" },
         { text: "Preview", link: "/guide/usage/preview" },
         { text: "Deep Link", link: "/guide/usage/deep-link" },
+        { text: "Local HTTP API", link: "/guide/usage/local-api" },
       ],
     },
     {
@@ -183,7 +184,6 @@ function englishGuideSidebar() {
             { text: "File Search", link: "/guide/plugins/system/file" },
             { text: "Folder", link: "/guide/plugins/system/folder" },
             { text: "URL", link: "/guide/plugins/system/url" },
-            { text: "Notes", link: "/features/notes" },
             { text: "Screenshot", link: "/features/screenshot" },
             { text: "Window layouts", link: "/features/window-layouts" },
             { text: "Browser Bookmark", link: "/guide/plugins/system/browser-bookmark" },
@@ -206,6 +206,7 @@ function englishGuideSidebar() {
             { text: "Cloud Sync", link: "/guide/plugins/system/cloudsync" },
           ],
         },
+        { text: "Notes", link: "/features/notes" },
         {
           text: "AI",
           items: [
@@ -238,6 +239,7 @@ function chineseGuideSidebar() {
         { text: "快捷键", link: "/zh/guide/usage/hotkeys" },
         { text: "预览", link: "/zh/guide/usage/preview" },
         { text: "深度链接", link: "/zh/guide/usage/deep-link" },
+        { text: "本地 HTTP API", link: "/zh/guide/usage/local-api" },
       ],
     },
     {
@@ -255,7 +257,6 @@ function chineseGuideSidebar() {
             { text: "文件搜索", link: "/zh/guide/plugins/system/file" },
             { text: "文件夹", link: "/zh/guide/plugins/system/folder" },
             { text: "网址", link: "/zh/guide/plugins/system/url" },
-            { text: "笔记", link: "/zh/features/notes" },
             { text: "截图", link: "/zh/features/screenshot" },
             { text: "窗口布局", link: "/zh/features/window-layouts" },
             { text: "浏览器书签", link: "/zh/guide/plugins/system/browser-bookmark" },
@@ -278,6 +279,7 @@ function chineseGuideSidebar() {
             { text: "云同步", link: "/zh/guide/plugins/system/cloudsync" },
           ],
         },
+        { text: "笔记", link: "/zh/features/notes" },
         {
           text: "AI",
           items: [

@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -112,18 +113,18 @@ func TestSettingNavPlacesHotkeyAboveAI(t *testing.T) {
 	}
 }
 
-func TestGeneralSettingsEndWithProxy(t *testing.T) {
-	items := settingItems("general", settingsData{HttpProxyEnabled: true, HttpProxyURL: "http://localhost:7890"})
-	if len(items) < 2 {
-		t.Fatalf("general items = %d, want proxy settings at the end", len(items))
+func TestGeneralSettingsPlaceProxyBeforeDeveloper(t *testing.T) {
+	items := settingItems("general", settingsData{HttpProxyEnabled: true, HttpProxyURL: "http://localhost:7890", DeveloperAPIEnabled: true})
+	if len(items) < 4 || items[len(items)-2].key != "DeveloperAPIEnabled" || items[len(items)-1].key != "DeveloperAPIPort" {
+		t.Fatal("general settings should end with the developer switch and port")
 	}
-	enabled := items[len(items)-2]
-	url := items[len(items)-1]
+	enabled := items[len(items)-4]
+	url := items[len(items)-3]
 	if enabled.key != "HttpProxyEnabled" || enabled.value != "true" {
-		t.Fatalf("general proxy switch = %+v, want HttpProxyEnabled=true at the end", enabled)
+		t.Fatalf("general proxy switch = %+v, want HttpProxyEnabled=true before Developer", enabled)
 	}
 	if url.key != "HttpProxyUrl" || url.value != "http://localhost:7890" || url.disabled {
-		t.Fatalf("general proxy URL = %+v, want enabled HttpProxyUrl at the end", url)
+		t.Fatalf("general proxy URL = %+v, want enabled HttpProxyUrl before Developer", url)
 	}
 	for _, item := range items {
 		if item.key == "IgnoreHotkeysOnFullscreen" {
@@ -380,18 +381,19 @@ func TestGeneralSettingsTablesKeepFlutterOuterGap(t *testing.T) {
 		t.Fatalf("last table outer bottom gap = %v, want Flutter's 24px", lastTableSpacer.Padding.Bottom)
 	}
 
-	var lastSettingRow string
+	var keys []woxwidget.Key
 	for _, row := range rows {
-		keyed, ok := row.(woxwidget.Keyed)
-		if !ok {
-			continue
-		}
-		if strings.HasPrefix(string(keyed.Key), "setting-row-") {
-			lastSettingRow = string(keyed.Key)
+		if keyed, ok := row.(woxwidget.Keyed); ok {
+			keys = append(keys, keyed.Key)
 		}
 	}
-	if lastSettingRow != "setting-row-HttpProxyUrl" {
-		t.Fatalf("general page last built-in row = %q, want Network proxy URL at the bottom", lastSettingRow)
+	want := []woxwidget.Key{
+		formFieldRowKey("settings-general", 0), formFieldRowKey("settings-general", 1),
+		"setting-row-HttpProxyEnabled", "setting-row-HttpProxyUrl",
+		"setting-row-DeveloperAPIEnabled",
+	}
+	if len(keys) < len(want) || !slices.Equal(keys[len(keys)-len(want):], want) {
+		t.Fatalf("general page rows = %v, want query tables followed by Network and Developer", keys)
 	}
 }
 
@@ -408,5 +410,47 @@ func TestSettingsTitleBarUsesFixedWindowTitle(t *testing.T) {
 	}
 	if !props.Active {
 		t.Fatal("settings title bar should receive the host window focus state")
+	}
+}
+
+// A failed bind exposes the port for recovery, but never exposes credentials.
+func TestGeneralDeveloperSettings(t *testing.T) {
+	app := bindTestApp(&App{language: languageCatalog{translations: map[string]string{"ui_general_section_developer": "Developer"}}})
+	for _, tc := range []struct {
+		data                settingsData
+		feedback            string
+		wantPort, wantToken bool
+	}{
+		{},
+		{feedback: "ui_dev_error", wantPort: true},
+		{data: settingsData{DeveloperAPIEnabled: true}, wantPort: true},
+		{data: settingsData{DeveloperAPIEnabled: true, DeveloperAPIActive: true}, wantPort: true, wantToken: true},
+		{data: settingsData{EnablePrivacyMode: true}, feedback: "ui_dev_error"},
+	} {
+		tc.data.DeveloperAPIPort = 34989
+		snapshot := settingsSnapshot{tab: "general", general: generalSettingsSnapshot{Data: tc.data, DeveloperFeedback: tc.feedback}}
+		found := map[string]settingItem{}
+		for _, item := range settingItemsForSnapshot(snapshot) {
+			if strings.HasPrefix(item.key, "DeveloperAPI") {
+				if app.settingsSectionLabel("general", item.key) != "Developer" {
+					t.Fatalf("incorrect group: %s", item.key)
+				}
+				found[item.key] = item
+			} else if len(found) > 0 {
+				t.Fatalf("unexpected row after Developer: %s", item.key)
+			}
+		}
+		if toggle, ok := found["DeveloperAPIEnabled"]; !ok || toggle.disabled != tc.data.EnablePrivacyMode {
+			t.Fatal("unexpected developer switch state")
+		}
+		if port, ok := found["DeveloperAPIPort"]; ok != tc.wantPort || ok && (port.value != "34989" || !port.text || port.disabled) {
+			t.Fatalf("port visible = %v, want %v, item = %+v", ok, tc.wantPort, port)
+		}
+		if _, ok := found["DeveloperAPIToken"]; ok != tc.wantToken {
+			t.Fatalf("token row visible = %v, want %v", ok, tc.wantToken)
+		}
+		if len(found) > 3 {
+			t.Fatal("token controls must share a single row")
+		}
 	}
 }

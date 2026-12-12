@@ -66,7 +66,7 @@ import {
   RemoveResultOption,
   RemoveResultResult
 } from "@wox-launcher/wox-plugin"
-import { WebSocket } from "ws"
+import type { HostConnection } from "./ipc"
 import * as crypto from "crypto"
 import { currentConnection, waitingForResponse } from "./connection"
 import Deferred from "promise-deferred"
@@ -194,7 +194,7 @@ export class PluginAPI implements PublicAPI {
   pluginToolsStopping = false
 
   constructor(
-    _ws: WebSocket,
+    _ws: HostConnection,
     pluginId: string,
     pluginName: string,
     readonly resultActions = new ResultActions()
@@ -223,8 +223,8 @@ export class PluginAPI implements PublicAPI {
     }
 
     const ws = currentConnection
-    if (ws === undefined || ws.readyState !== WebSocket.OPEN) {
-      throw new Error("host websocket is not connected")
+    if (ws === undefined || !ws.connected) {
+      throw new Error("host IPC is not connected")
     }
 
     const deferred = new Deferred<unknown>()
@@ -318,10 +318,7 @@ export class PluginAPI implements PublicAPI {
           action.Id = crypto.randomUUID()
         }
         if (typeof action.Action === "function") {
-          callbacks.set(
-            action.Id,
-            action.Action as (ctx: Context, actionContext: { ToolbarMsgId: string; ToolbarMsgActionId: string; ContextData: MapString }) => Promise<void> | void
-          )
+          callbacks.set(action.Id, action.Action as (ctx: Context, actionContext: { ToolbarMsgId: string; ToolbarMsgActionId: string; ContextData: MapString }) => Promise<void> | void)
         }
         return action
       })
@@ -451,7 +448,10 @@ export class PluginAPI implements PublicAPI {
   // Serialize registry changes so late acknowledgements cannot discard a newer callback.
   private mutateResultActions<T>(change: () => Promise<T>): Promise<T> {
     const pending = this.resultActionMutation.then(change)
-    this.resultActionMutation = pending.then(() => {}, () => {})
+    this.resultActionMutation = pending.then(
+      () => {},
+      () => {}
+    )
     return pending
   }
 
@@ -463,9 +463,9 @@ export class PluginAPI implements PublicAPI {
       const actionId = option.Action.Id
       this.registeredResultActions.set(token, { Handler: option.Handler, OnSubmit: option.OnSubmit })
       try {
-        const result = await this.invokeMethod(ctx, "RegisterResultAction", {
+        const result = (await this.invokeMethod(ctx, "RegisterResultAction", {
           option: JSON.stringify({ Action: option.Action, CallbackId: token })
-        }) as RegisterResultActionResult
+        })) as RegisterResultActionResult
         if (result.Success && !this.pluginToolsStopping) {
           this.removeResultAction(actionId)
           this.resultActionIds.set(actionId, token)
@@ -483,7 +483,7 @@ export class PluginAPI implements PublicAPI {
   UnregisterResultAction(ctx: Context, option: UnregisterResultActionOption): Promise<UnregisterResultActionResult> {
     return this.mutateResultActions(async () => {
       const actionId = option.Id
-      const result = await this.invokeMethod(ctx, "UnregisterResultAction", { option: JSON.stringify({ Id: actionId }) }) as UnregisterResultActionResult
+      const result = (await this.invokeMethod(ctx, "UnregisterResultAction", { option: JSON.stringify({ Id: actionId }) })) as UnregisterResultActionResult
       if (result.Success) this.removeResultAction(actionId)
       return result
     })
@@ -632,10 +632,7 @@ export class PluginAPI implements PublicAPI {
     if (callbacks) {
       callbacks.cache(result, true, ctx, this, changingPreview)
     } else if (result.Actions?.length) {
-      logger.warn(
-        ctx,
-        `UpdateResult could not cache actions: query scope is missing, ambiguous or released; preserve the original query Context (SessionId/QueryId)`
-      )
+      logger.warn(ctx, `UpdateResult could not cache actions: query scope is missing, ambiguous or released; preserve the original query Context (SessionId/QueryId)`)
     }
 
     const stagedPreview = callbacks?.previews.get(result.Id)
@@ -657,15 +654,15 @@ export class PluginAPI implements PublicAPI {
   }
 
   async UpdatePluginPreview(ctx: Context, option: { Preview: WoxPreview }): Promise<{ Success: boolean }> {
-    return (await this.invokeMethod(ctx, "UpdatePluginPreview", { option: JSON.stringify(option) })) as { Success: boolean } ?? { Success: false }
+    return ((await this.invokeMethod(ctx, "UpdatePluginPreview", { option: JSON.stringify(option) })) as { Success: boolean }) ?? { Success: false }
   }
 
   async UpdatePluginPreviewData(ctx: Context, option: UpdatePluginPreviewDataOption): Promise<UpdatePluginPreviewDataResult> {
-    return (await this.invokeMethod(ctx, "UpdatePluginPreviewData", { option: JSON.stringify(option) })) as UpdatePluginPreviewDataResult ?? { Success: false }
+    return ((await this.invokeMethod(ctx, "UpdatePluginPreviewData", { option: JSON.stringify(option) })) as UpdatePluginPreviewDataResult) ?? { Success: false }
   }
 
   async RemoveResult(ctx: Context, option: RemoveResultOption): Promise<RemoveResultResult> {
-    const response = await this.invokeMethod(ctx, "RemoveResult", { option: JSON.stringify(option) }) as RemoveResultResult | null
+    const response = (await this.invokeMethod(ctx, "RemoveResult", { option: JSON.stringify(option) })) as RemoveResultResult | null
     if (response?.Success) {
       const bucket = this.resultActions.forContext(ctx, option.ResultId)
       bucket?.previews.get(option.ResultId)?.binding?.release()
@@ -710,7 +707,7 @@ export class PluginAPI implements PublicAPI {
 
   async Screenshot(ctx: Context, option: ScreenshotOption): Promise<ScreenshotResult> {
     // Keep screenshot options as one JSON payload so the host/core boundary can
-    // add fields later without changing the websocket method's parameter list.
+    // add fields later without changing the RPC method's parameter list.
     return (await this.invokeMethod(ctx, "Screenshot", {
       option: JSON.stringify(option)
     })) as ScreenshotResult

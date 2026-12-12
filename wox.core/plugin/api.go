@@ -594,6 +594,9 @@ func (a *APIImpl) ShowApp(ctx context.Context) {
 
 // ShowToastMsg displays an independent transient window owned by this plugin.
 func (a *APIImpl) ShowToastMsg(ctx context.Context, option ShowToastMsgOption) ShowToastMsgResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return ShowToastMsgResult{ErrMsg: util.ErrRequiresInteraction.Error()}
+	}
 	if option.Message == "" {
 		return ShowToastMsgResult{ErrMsg: "message is required"}
 	}
@@ -1581,6 +1584,9 @@ func writeClipboardContent(ctx context.Context, params CopyParams) error {
 }
 
 func (a *APIImpl) Screenshot(ctx context.Context, option ScreenshotOption) ScreenshotResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return ScreenshotResult{ErrMsg: util.ErrRequiresInteraction.Error()}
+	}
 	if !a.pluginInstance.HasCapability(PluginCapabilityScreenshot) {
 		return ScreenshotResult{ErrMsg: "permission denied: screenshot capability not declared"}
 	}

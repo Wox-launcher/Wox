@@ -5,27 +5,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
+	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
+	"time"
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/internal/localipc"
 	"wox/plugin"
+	"wox/plugin/system/browserbridge"
 	"wox/setting/definition"
-	"wox/setting/validator"
 	"wox/util"
 	"wox/util/browser"
 	"wox/util/diagnostic"
 
-	"github.com/gorilla/websocket"
 	"github.com/samber/lo"
 )
 
 var browserIcon = icons.Get(icons.PluginBrowser)
-var browserWebsocketPortSettingKey = "browserWebsocketPort"
+
+const browserConnectionSetting = "connectBrowserExtension"
 
 func init() {
 	plugin.AllSystemPlugin = append(plugin.AllSystemPlugin, &BrowserPlugin{})
@@ -33,10 +36,12 @@ func init() {
 
 type BrowserPlugin struct {
 	api          plugin.API
-	sessions     *util.HashMap[*browserWSSession, struct{}]
+	sessions     *util.HashMap[*browserSession, struct{}]
 	sessionsOnce sync.Once
-	wsReady      atomic.Bool
-	server       *http.Server
+	server       net.Listener
+	acceptDone   chan struct{}
+	workers      sync.WaitGroup
+	initialized  bool
 	serverMu     sync.Mutex
 
 	openedTabs []browserTab
@@ -44,66 +49,57 @@ type BrowserPlugin struct {
 	tabsMu     sync.RWMutex
 }
 
-type websocketMsg struct {
-	Method string `json:"method"`
-	Data   string `json:"data"`
+type browserMethod string
+
+const (
+	browserHello browserMethod = "hello"
+	browserTabs  browserMethod = "tabs"
+)
+
+type browserMessage struct {
+	Method browserMethod   `json:"method"`
+	Data   json.RawMessage `json:"data"`
 }
 
-type browserWSSession struct {
-	conn    *websocket.Conn
-	req     *http.Request
-	writeMu sync.Mutex
-
+type browserSession struct {
+	conn      net.Conn
+	writeMu   sync.Mutex
 	metaMu    sync.RWMutex
 	browserID string
 	tabs      []browserTab
 }
 
-func (s *browserWSSession) writeText(msg []byte) error {
-	if s == nil || s.conn == nil {
-		return fmt.Errorf("websocket session is closed")
-	}
+// A timeout prevents a stalled extension from blocking tab actions in other browsers.
+func (s *browserSession) writeText(msg []byte) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.conn.WriteMessage(websocket.TextMessage, msg)
-}
-
-func (s *browserWSSession) close() error {
-	if s == nil || s.conn == nil {
-		return nil
+	if err := s.conn.SetWriteDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		return err
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.conn.Close()
+	return browserbridge.WriteMessage(s.conn, msg)
 }
 
-func (s *browserWSSession) getBrowserID() string {
+func (s *browserSession) ready() bool {
 	s.metaMu.RLock()
 	defer s.metaMu.RUnlock()
-	return s.browserID
+	return s.browserID != ""
 }
 
-func (s *browserWSSession) setBrowserID(id string) {
-	s.metaMu.Lock()
-	s.browserID = id
-	s.metaMu.Unlock()
-}
-
-func (s *browserWSSession) getTabs() []browserTab {
+func (s *browserSession) getTabs() []browserTab {
 	s.metaMu.RLock()
 	defer s.metaMu.RUnlock()
 	return append([]browserTab(nil), s.tabs...)
 }
 
-func (s *browserWSSession) setTabs(tabs []browserTab) {
+func (s *browserSession) setTabs(tabs []browserTab) {
 	s.metaMu.Lock()
 	s.tabs = tabs
 	s.metaMu.Unlock()
 }
 
-func (c *BrowserPlugin) sessionMap() *util.HashMap[*browserWSSession, struct{}] {
+func (c *BrowserPlugin) sessionMap() *util.HashMap[*browserSession, struct{}] {
 	c.sessionsOnce.Do(func() {
-		c.sessions = util.NewHashMap[*browserWSSession, struct{}]()
+		c.sessions = util.NewHashMap[*browserSession, struct{}]()
 	})
 	return c.sessions
 }
@@ -117,7 +113,7 @@ type browserTab struct {
 	Pinned      bool   `json:"pinned"`
 	Highlighted bool   `json:"highlighted"`
 	Browser     string `json:"browser"`
-	session     *browserWSSession
+	session     *browserSession
 }
 
 func (c *BrowserPlugin) GetMetadata() plugin.Metadata {
@@ -151,27 +147,12 @@ func (c *BrowserPlugin) GetMetadata() plugin.Metadata {
 		},
 		SettingDefinitions: []definition.PluginSettingDefinitionItem{
 			{
-				Type: definition.PluginSettingDefinitionTypeTextBox,
-				Value: &definition.PluginSettingValueTextBox{
-					Key:          browserWebsocketPortSettingKey,
-					DefaultValue: "34988",
-					Label:        "i18n:plugin_browser_server_port",
-					Tooltip:      "i18n:plugin_browser_server_port_tooltip",
-					Style: definition.PluginSettingValueStyle{
-						PaddingRight: 10,
-					},
-					Validators: []validator.PluginSettingValidator{
-						{
-							Type:  validator.PluginSettingValidatorTypeNotEmpty,
-							Value: &validator.PluginSettingValidatorNotEmpty{},
-						},
-						{
-							Type: validator.PluginSettingValidatorTypeIsNumber,
-							Value: &validator.PluginSettingValidatorIsNumber{
-								IsInteger: true,
-							},
-						},
-					},
+				Type: definition.PluginSettingDefinitionTypeCheckBox,
+				Value: &definition.PluginSettingValueCheckBox{
+					Key:          browserConnectionSetting,
+					DefaultValue: "false",
+					Label:        "i18n:plugin_browser_connect_extension",
+					Tooltip:      "i18n:plugin_browser_connect_extension_tooltip",
 				},
 			},
 		},
@@ -179,25 +160,82 @@ func (c *BrowserPlugin) GetMetadata() plugin.Metadata {
 }
 
 func (c *BrowserPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
+	c.serverMu.Lock()
 	c.api = initParams.API
-
-	util.Go(ctx, "newWebsocketServer on init", func() {
-		err := c.newWebsocketServer(ctx)
+	c.initialized = true
+	var startErr error
+	if enabled, _ := c.GetSettingOverride(ctx, browserConnectionSetting); enabled == "true" {
+		startErr = c.startBridge(ctx)
+	}
+	c.serverMu.Unlock()
+	if startErr != nil {
+		c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_browser_connection_error"), startErr)})
+	}
+	c.api.OnUnload(ctx, func(callbackCtx context.Context) {
+		c.serverMu.Lock()
+		defer c.serverMu.Unlock()
+		c.initialized = false
+		if c.server == nil {
+			return
+		}
+		c.stopBridge()
+		// While the plugin is unloaded the browser can retry without spawning Wox.
+		dir, err := util.ResolveWoxDataDirectory()
+		if err == nil {
+			err = browserbridge.UpdateRegistration(dir, false)
+		}
 		if err != nil {
-			c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_browser_server_start_error"), err.Error())})
+			util.GetLogger().Warn(callbackCtx, "could not unregister browser integration: "+diagnostic.ErrorKind(err))
 		}
 	})
+}
 
-	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, value string) {
-		if key == browserWebsocketPortSettingKey {
-			util.Go(callbackCtx, "newWebsocketServer on port changed", func() {
-				err := c.newWebsocketServer(callbackCtx)
-				if err != nil {
-					c.api.ShowToastMsg(callbackCtx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(callbackCtx, "plugin_browser_server_start_error"), err.Error())})
-				}
-			})
+// The opt-in belongs to this Wox installation, including when the plugin is disabled.
+func (c *BrowserPlugin) GetSettingOverride(_ context.Context, key string) (string, bool) {
+	if key != browserConnectionSetting {
+		return "", false
+	}
+	dir, err := util.ResolveWoxDataDirectory()
+	if err != nil {
+		return "false", true
+	}
+	_, err = os.Stat(filepath.Join(dir, "browser-extension.enabled"))
+	return strconv.FormatBool(err == nil), true
+}
+
+// Persist the opt-in only after host registration and the private listener succeed.
+func (c *BrowserPlugin) HandleSettingUpdate(ctx context.Context, key, value string) (bool, error) {
+	if key != browserConnectionSetting {
+		return false, nil
+	}
+	if value != "true" && value != "false" {
+		return true, errors.New("invalid browser connection setting")
+	}
+	c.serverMu.Lock()
+	defer c.serverMu.Unlock()
+	dir, err := util.ResolveWoxDataDirectory()
+	if err != nil {
+		return true, err
+	}
+	path := filepath.Join(dir, "browser-extension.enabled")
+	if value == "true" {
+		if c.initialized {
+			if err := c.startBridge(ctx); err != nil {
+				return true, err
+			}
 		}
-	})
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			c.stopBridge()
+			return true, errors.Join(err, browserbridge.UpdateRegistration(dir, false))
+		}
+		return true, nil
+	}
+	c.stopBridge()
+	err = os.Remove(path)
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	return true, errors.Join(err, browserbridge.UpdateRegistration(dir, false))
 }
 
 func (c *BrowserPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -237,12 +275,12 @@ func (c *BrowserPlugin) Query(ctx context.Context, query plugin.Query) plugin.Qu
 					Name: "i18n:plugin_browser_open_tab",
 					Icon: icons.Get(icons.ActionOpen),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						msg := []byte(fmt.Sprintf(`{"method":"highlightTab","data":"{\"tabId\":%d,\"windowId\":%d,\"tabIndex\": %d}"}`, tab.TabId, tab.WindowId, tab.TabIndex))
+						msg := []byte(fmt.Sprintf(`{"method":"highlightTab","data":{"tabId":%d,"windowId":%d,"tabIndex":%d}}`, tab.TabId, tab.WindowId, tab.TabIndex))
 						if tab.session != nil {
 							_ = tab.session.writeText(msg)
 							return
 						}
-						_ = c.broadcastWS(msg)
+						_ = c.broadcast(msg)
 					},
 				},
 			},
@@ -252,176 +290,135 @@ func (c *BrowserPlugin) Query(ctx context.Context, query plugin.Query) plugin.Qu
 	return plugin.NewQueryResponse(results)
 }
 
-func (c *BrowserPlugin) newWebsocketServer(ctx context.Context) error {
-	serverPortStr := c.api.GetSetting(ctx, browserWebsocketPortSettingKey)
-	if serverPortStr == "" {
-		return fmt.Errorf("server port is empty")
+// startBridge and stopBridge run under serverMu; the accept loop owns worker creation.
+func (c *BrowserPlugin) startBridge(ctx context.Context) error {
+	if c.server != nil {
+		return nil
 	}
-	port, parseErr := strconv.Atoi(serverPortStr)
-	if parseErr != nil {
-		return fmt.Errorf("failed to parse server port: %s", parseErr.Error())
+	dir, err := util.ResolveWoxDataDirectory()
+	if err != nil {
+		return err
 	}
-
-	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Starting browser websocket server at port %d", port))
-
-	c.serverMu.Lock()
-	existingServer := c.server
-	c.server = nil
-	c.serverMu.Unlock()
-	if existingServer != nil {
-		c.api.Log(ctx, plugin.LogLevelInfo, "closing existing server")
-		if closeErr := existingServer.Shutdown(ctx); closeErr != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to close server: %s", diagnostic.ErrorKind(closeErr)))
-			return fmt.Errorf("failed to close server: %s", closeErr.Error())
-		}
+	listener, err := localipc.Listen(dir, browserbridge.Name)
+	if err != nil {
+		return err
 	}
-	c.closeAllSessions(ctx)
-
-	mux := c.newWebsocketMux()
-	// Do not wrap the WebSocket endpoint with CORS. rs/cors writes
-	// Access-Control-* headers onto the 101 upgrade response, and Firefox
-	// rejects that handshake while Chrome accepts it.
-	server := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", port), Handler: mux}
-	c.serverMu.Lock()
-	c.server = server
-	c.serverMu.Unlock()
-
-	err := server.ListenAndServe()
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to start server: %s", diagnostic.ErrorKind(err)))
-		return fmt.Errorf("failed to start server: %s", err.Error())
+	if err = browserbridge.UpdateRegistration(dir, true); err != nil {
+		listener.Close()
+		return errors.Join(err, browserbridge.UpdateRegistration(dir, false))
 	}
-
+	c.serve(ctx, listener)
 	return nil
 }
 
-func (c *BrowserPlugin) newWebsocketMux() *http.ServeMux {
-	c.wsReady.Store(true)
-	upgrader := websocket.Upgrader{
-		ReadBufferSize:  1024,
-		WriteBufferSize: 1024,
-		CheckOrigin: func(r *http.Request) bool {
-			return true
-		},
+// Register each connection before starting the reader, so shutdown sees pending handshakes too.
+func (c *BrowserPlugin) serve(ctx context.Context, listener net.Listener) {
+	c.server = listener
+	done := make(chan struct{})
+	c.acceptDone = done
+	util.Go(ctx, "accept browser extensions", func() {
+		defer close(done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			s := &browserSession{conn: conn}
+			c.sessionMap().Store(s, struct{}{})
+			c.workers.Add(1)
+			util.Go(ctx, "browser extension session", func() {
+				defer c.workers.Done()
+				defer func() {
+					conn.Close()
+					c.sessionMap().Delete(s)
+					c.refreshOpenedTabs()
+				}()
+				c.serveSession(s)
+			})
+		}
+	})
+}
+
+// Stop accepting before waiting for workers, including requests already accepted during shutdown.
+func (c *BrowserPlugin) stopBridge() {
+	if c.server == nil {
+		return
 	}
+	c.server.Close()
+	<-c.acceptDone
+	for _, session := range c.sessionMap().Keys() {
+		session.conn.Close()
+	}
+	c.workers.Wait()
+	c.server = nil
+}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		ctxNew := util.NewTraceContext()
-		origin := r.Header.Get("Origin")
-		ua := r.UserAgent()
-		c.api.Log(ctxNew, plugin.LogLevelInfo, "browser extension websocket handshake")
-
-		conn, err := upgrader.Upgrade(w, r, nil)
+// The ready reply confirms the extension has reached the running plugin through the native host.
+func (c *BrowserPlugin) serveSession(s *browserSession) {
+	_ = s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		raw, err := browserbridge.ReadMessage(s.conn)
 		if err != nil {
-			c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("ws handshake failed: %s", diagnostic.ErrorKind(err)))
 			return
 		}
-		conn.SetReadLimit(1024 * 1024 * 10) // 10MB
-
-		browserID := browser.BrowserIDFromExtensionRequest(origin, ua)
-		session := &browserWSSession{
-			conn:      conn,
-			req:       r,
-			browserID: browserID,
+		var msg browserMessage
+		if json.Unmarshal(raw, &msg) != nil {
+			return
 		}
-		c.sessionMap().Store(session, struct{}{})
-		c.api.Log(ctxNew, plugin.LogLevelDebug, fmt.Sprintf("browser extension connected browser=%s", browserID))
-		c.api.Log(ctxNew, plugin.LogLevelInfo, "browser extension connected")
-
-		defer func() {
-			c.sessionMap().Delete(session)
-			session.setTabs(nil)
-			_ = session.close()
-			c.refreshOpenedTabs()
-			c.api.Log(util.NewTraceContext(), plugin.LogLevelInfo, "browser extension disconnected")
-		}()
-
-		for {
-			msgType, msg, readErr := conn.ReadMessage()
-			if readErr != nil {
-				if !websocket.IsCloseError(readErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-					c.api.Log(util.NewTraceContext(), plugin.LogLevelError, fmt.Sprintf("browser extension websocket error: %T", readErr))
-				}
+		if s.browserID == "" {
+			var id string
+			if msg.Method != browserHello || json.Unmarshal(msg.Data, &id) != nil {
 				return
 			}
-			if msgType != websocket.TextMessage && msgType != websocket.BinaryMessage {
-				continue
-			}
-			c.handleWebsocketMessage(session, msg)
-		}
-	})
-	return mux
-}
-
-func (c *BrowserPlugin) handleWebsocketMessage(session *browserWSSession, msg []byte) {
-	ctxNew := util.NewTraceContext()
-	var request websocketMsg
-	if unmarshalErr := json.Unmarshal(msg, &request); unmarshalErr != nil {
-		c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal websocket request: %s", diagnostic.ErrorKind(unmarshalErr)))
-		return
-	}
-
-	util.Go(ctxNew, "handle chrome extension request", func() {
-		switch request.Method {
-		case "ping":
-			if err := c.broadcastWS([]byte(`{"method":"pong"}`)); err != nil {
-				c.api.Log(ctxNew, plugin.LogLevelError, fmt.Sprintf("failed to broadcast pong: %s", diagnostic.ErrorKind(err)))
+			switch id {
+			case browser.BrowserIDChrome, browser.BrowserIDFirefox, browser.BrowserIDEdge, browser.BrowserIDOpera, browser.BrowserIDBrave, browser.BrowserIDChromium:
+			default:
 				return
 			}
-		case "tabs":
-			c.onUpdateTabs(ctxNew, session, request.Data)
-		default:
-			c.api.Log(ctxNew, plugin.LogLevelError, "unknown websocket method")
+			s.metaMu.Lock()
+			s.browserID = id
+			s.metaMu.Unlock()
+			if s.writeText([]byte(`{"method":"ready"}`)) != nil {
+				return
+			}
+			_ = s.conn.SetReadDeadline(time.Time{})
+			continue
 		}
-	})
-}
-
-func (c *BrowserPlugin) closeAllSessions(ctx context.Context) {
-	sessions := c.sessionMap()
-	if sessions.Len() == 0 {
-		return
-	}
-	c.api.Log(ctx, plugin.LogLevelInfo, "closing existing websocket sessions")
-	var toClose []*browserWSSession
-	sessions.Range(func(s *browserWSSession, _ struct{}) bool {
-		toClose = append(toClose, s)
-		return true
-	})
-	sessions.Clear()
-	for _, s := range toClose {
-		s.setTabs(nil)
-		if closeErr := s.close(); closeErr != nil {
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to close websocket session: %s", diagnostic.ErrorKind(closeErr)))
+		if msg.Method == browserTabs {
+			c.onUpdateTabs(util.NewTraceContext(), s, msg.Data)
 		}
 	}
-	c.refreshOpenedTabs()
 }
 
-func (c *BrowserPlugin) broadcastWS(msg []byte) error {
-	var firstErr error
-	c.sessionMap().Range(func(s *browserWSSession, _ struct{}) bool {
-		if err := s.writeText(msg); err != nil && firstErr == nil {
-			firstErr = err
+// Snapshot the sessions before writing: a slow client must not hold the registry lock.
+func (c *BrowserPlugin) broadcast(msg []byte) error {
+	sent := false
+	var errs []error
+	for _, session := range c.sessionMap().Keys() {
+		if session.ready() {
+			sent = true
+			if err := session.writeText(msg); err != nil {
+				errs = append(errs, err)
+			}
 		}
-		return true
-	})
-	return firstErr
+	}
+	if !sent {
+		return errors.New("browser extension is disconnected")
+	}
+	return errors.Join(errs...)
 }
 
-func (c *BrowserPlugin) onUpdateTabs(ctx context.Context, s *browserWSSession, data string) {
+func (c *BrowserPlugin) onUpdateTabs(ctx context.Context, s *browserSession, data json.RawMessage) {
 	var tabs []browserTab
-	err := json.Unmarshal([]byte(data), &tabs)
+	err := json.Unmarshal(data, &tabs)
 	if err != nil {
 		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal tabs: %s", diagnostic.ErrorKind(err)))
 		return
 	}
 
-	browserID := sessionBrowserID(s)
+	browserID := s.browserID
 	for i := range tabs {
-		if tabs[i].Browser == "" {
-			tabs[i].Browser = browserID
-		}
+		tabs[i].Browser = browserID
 		tabs[i].session = s
 	}
 
@@ -431,8 +428,8 @@ func (c *BrowserPlugin) onUpdateTabs(ctx context.Context, s *browserWSSession, d
 	if exist {
 		c.tabsMu.Lock()
 		c.activeTab = activeTab
-		c.tabsMu.Unlock()
 		plugin.GetPluginManager().SetActiveBrowserUrl(activeTab.Url)
+		c.tabsMu.Unlock()
 	}
 
 	//remove duplicate tabs
@@ -443,9 +440,7 @@ func (c *BrowserPlugin) onUpdateTabs(ctx context.Context, s *browserWSSession, d
 	filtered := lo.Filter(uniqueTabs, func(tab browserTab, _ int) bool {
 		return tab.Url != ""
 	})
-	if s != nil {
-		s.setTabs(filtered)
-	}
+	s.setTabs(filtered)
 	c.refreshOpenedTabs()
 
 	util.Go(ctx, "index browser icons", func() {
@@ -455,33 +450,22 @@ func (c *BrowserPlugin) onUpdateTabs(ctx context.Context, s *browserWSSession, d
 	})
 }
 
-func sessionBrowserID(s *browserWSSession) string {
-	if s == nil {
-		return browser.BrowserIDChrome
-	}
-	if id := s.getBrowserID(); id != "" {
-		return id
-	}
-	if s.req != nil {
-		id := browser.BrowserIDFromExtensionRequest(s.req.Header.Get("Origin"), s.req.UserAgent())
-		s.setBrowserID(id)
-		return id
-	}
-	return browser.BrowserIDChrome
-}
-
 func (c *BrowserPlugin) refreshOpenedTabs() {
+	c.tabsMu.Lock()
+	defer c.tabsMu.Unlock()
 	var merged []browserTab
-	c.sessionMap().Range(func(sess *browserWSSession, _ struct{}) bool {
+	c.sessionMap().Range(func(sess *browserSession, _ struct{}) bool {
 		merged = append(merged, sess.getTabs()...)
 		return true
 	})
 	uniqueTabs := lo.UniqBy(merged, func(tab browserTab) string {
 		return fmt.Sprintf("%s|%d|%d|%s", tab.Browser, tab.WindowId, tab.TabId, tab.Url)
 	})
-	c.tabsMu.Lock()
 	c.openedTabs = uniqueTabs
-	c.tabsMu.Unlock()
+	if c.activeTab.session != nil && c.sessionMap().NotExist(c.activeTab.session) {
+		c.activeTab = browserTab{}
+		plugin.GetPluginManager().SetActiveBrowserUrl("")
+	}
 }
 
 // GetOpenedTabUrls returns the URLs of currently open tabs reported by the
@@ -508,33 +492,28 @@ func (c *BrowserPlugin) GetOpenedTabs() []browser.TabInfo {
 	return tabs
 }
 
-// IsExtensionConnected reports whether the browser extension WebSocket has
-// at least one active session.
+// IsExtensionConnected reports a completed native handshake.
 func (c *BrowserPlugin) IsExtensionConnected() bool {
-	if !c.wsReady.Load() {
-		return false
-	}
-	return c.sessionMap().Len() > 0
+	ready := false
+	c.sessionMap().Range(func(s *browserSession, _ struct{}) bool {
+		ready = s.ready()
+		return !ready
+	})
+	return ready
 }
 
 // OpenUrlViaExtension sends an openUrl command to the browser extension so it
 // creates a new tab with the given URL. This opens the tab inside the already
 // running browser instance instead of launching a new process.
 func (c *BrowserPlugin) OpenUrlViaExtension(url string) error {
-	if !c.wsReady.Load() {
-		return fmt.Errorf("browser extension websocket not started")
-	}
 	msg := fmt.Sprintf(`{"method":"openUrl","data":%s}`, mustJSONString(url))
-	return c.broadcastWS([]byte(msg))
+	return c.broadcast([]byte(msg))
 }
 
 // HighlightTab sends a highlightTab command to the browser extension so it
 // switches focus to the specified tab within the specified window.
 func (c *BrowserPlugin) HighlightTab(tabId, windowId, tabIndex int) error {
-	if !c.wsReady.Load() {
-		return fmt.Errorf("browser extension websocket not started")
-	}
-	msg := fmt.Sprintf(`{"method":"highlightTab","data":"{\"tabId\":%d,\"windowId\":%d,\"tabIndex\":%d}"}`, tabId, windowId, tabIndex)
+	msg := fmt.Sprintf(`{"method":"highlightTab","data":{"tabId":%d,"windowId":%d,"tabIndex":%d}}`, tabId, windowId, tabIndex)
 	c.tabsMu.RLock()
 	for _, tab := range c.openedTabs {
 		if tab.TabId == tabId && tab.WindowId == windowId && tab.TabIndex == tabIndex && tab.session != nil {
@@ -544,7 +523,7 @@ func (c *BrowserPlugin) HighlightTab(tabId, windowId, tabIndex int) error {
 		}
 	}
 	c.tabsMu.RUnlock()
-	return c.broadcastWS([]byte(msg))
+	return c.broadcast([]byte(msg))
 }
 
 // mustJSONString encodes a string as a JSON string literal (with surrounding
@@ -592,12 +571,12 @@ func (c *BrowserPlugin) RestoreQueryResult(ctx context.Context, request plugin.R
 					Name: "i18n:plugin_browser_open_tab",
 					Icon: icons.Get(icons.ActionOpen),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						msg := []byte(fmt.Sprintf(`{"method":"highlightTab","data":"{\"tabId\":%d,\"windowId\":%d,\"tabIndex\": %d}"}`, current.TabId, current.WindowId, current.TabIndex))
+						msg := []byte(fmt.Sprintf(`{"method":"highlightTab","data":{"tabId":%d,"windowId":%d,"tabIndex":%d}}`, current.TabId, current.WindowId, current.TabIndex))
 						if current.session != nil {
 							_ = current.session.writeText(msg)
 							return
 						}
-						_ = c.broadcastWS(msg)
+						_ = c.broadcast(msg)
 					},
 				},
 			},

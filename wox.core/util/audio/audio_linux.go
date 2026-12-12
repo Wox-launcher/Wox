@@ -12,7 +12,10 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"image"
+	"net/url"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,7 +71,11 @@ func (b *linuxBackend) StartMedia(_ context.Context, opts MediaStartOptions, cb 
 	sess := &linuxMediaSession{id: id, cb: cb}
 	linuxSessions.Store(id, sess)
 
-	cSrc := C.CString(opts.Source)
+	source := opts.Source
+	if filepath.IsAbs(source) {
+		source = (&url.URL{Scheme: "file", Path: source}).String()
+	}
+	cSrc := C.CString(source)
 	defer C.free(unsafe.Pointer(cSrc))
 	loopInt := 0
 	if opts.Loop {
@@ -81,6 +88,7 @@ func (b *linuxBackend) StartMedia(_ context.Context, opts MediaStartOptions, cb 
 		C.float(opts.Volume),
 		C.int(loopInt),
 		C.int(opts.SpectrumBands),
+		nativeFlag(opts.StartPaused), nativeFlag(opts.Video),
 		(*C.char)(unsafe.Pointer(&errBuf[0])),
 		C.int(len(errBuf)),
 	)
@@ -199,4 +207,16 @@ func woxLinuxAudioOnState(sessionID C.uint64_t, stateCode C.int, errMsg *C.char)
 		st = StateStopped
 	}
 	cb(st, msg)
+}
+
+func (s *linuxMediaSession) Seek(seconds float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return seek(s.handle, seconds)
+}
+
+func (s *linuxMediaSession) VideoFrame() *image.RGBA {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return videoFrame(s.handle)
 }

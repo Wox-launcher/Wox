@@ -20,7 +20,7 @@ import {
   DragOutEvent,
   DragOutStatus
 } from "@wox-launcher/wox-plugin"
-import { WebSocket } from "ws"
+import type { HostConnection } from "./ipc"
 import { AI } from "@wox-launcher/wox-plugin/types/ai"
 import { PluginInstance, PluginJsonRpcRequest, ToolbarMsgActionContext } from "./types"
 import { assertPathWithinDirectory, evictCommonJSModule, getPluginExport, loadCommonJSModule } from "./singleFile"
@@ -82,20 +82,20 @@ function normalizeQueryResponse(ctx: Context, pluginName: string, rawResponse: Q
 }
 
 // Dispatch and completion are separate frames so long-running callbacks can acquire leases after the ACK.
-function userTask(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket, callback: () => unknown) {
+function userTask(ctx: Context, request: PluginJsonRpcRequest, ws: HostConnection, callback: () => unknown) {
   const task = Promise.resolve()
     .then(callback)
     .catch(() => logger.error(ctx, "plugin callback failed"))
   const id = request.Params.TaskCompletionId
   if (id)
     void task.finally(() => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ Type: PluginJsonRpcTypeResponse, Id: id, TraceId: request.TraceId, Method: request.Method }))
+      if (ws.connected) ws.send(JSON.stringify({ Type: PluginJsonRpcTypeResponse, Id: id, TraceId: request.TraceId, Method: request.Method }))
     })
 }
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
-export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket): unknown {
+export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcRequest, ws: HostConnection): unknown {
   if (request.Method === "ping") return true
   if (request.Method === "cancelQuery") {
     const controller = activeQueries.get(request.Params.RequestId)
@@ -296,7 +296,7 @@ function getMethod<M extends keyof Plugin>(ctx: Context, request: PluginJsonRpcR
   return method
 }
 
-async function initPlugin(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket) {
+async function initPlugin(ctx: Context, request: PluginJsonRpcRequest, ws: HostConnection) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
     logger.error(ctx, `plugin not found, forget to load plugin?`)
@@ -533,7 +533,7 @@ async function query(ctx: Context, request: PluginJsonRpcRequest) {
   return response
 }
 
-async function action(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket) {
+async function action(ctx: Context, request: PluginJsonRpcRequest, ws: HostConnection) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
     logger.error(ctx, `plugin not found, forget to load plugin?`)
@@ -559,7 +559,7 @@ async function action(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket
   return
 }
 
-async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket) {
+async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest, ws: HostConnection) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
     logger.error(ctx, `plugin not found, forget to load plugin?`)
@@ -589,7 +589,7 @@ async function toolbarMsgAction(ctx: Context, request: PluginJsonRpcRequest, ws:
   userTask(ctx, request, ws, () => pluginAction(ctx, actionContext))
 }
 
-async function formAction(ctx: Context, request: PluginJsonRpcRequest, ws: WebSocket) {
+async function formAction(ctx: Context, request: PluginJsonRpcRequest, ws: HostConnection) {
   const plugin = pluginInstances.get(request.PluginId)
   if (plugin === undefined || plugin === null) {
     logger.error(ctx, `plugin not found, forget to load plugin?`)

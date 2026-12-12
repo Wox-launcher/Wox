@@ -10,7 +10,7 @@ enum {
     WOX_WIN_AUDIO_ERROR      = 5,
 };
 
-void *wox_win_media_start(uint64_t session_id, const char *source, float volume, int loop, int spectrum_bands, char *err_buf, int err_len);
+void *wox_win_media_start(uint64_t session_id, const char *source, float volume, int loop, int spectrum_bands, int paused, int video, char *err_buf, int err_len);
 void wox_win_media_pause(void *handle);
 void wox_win_media_resume(void *handle);
 void wox_win_media_stop(void *handle);

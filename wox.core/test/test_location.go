@@ -116,10 +116,6 @@ func (tl *TestLocation) GetFileSearchDirectory() string {
 	return filepath.Join(tl.GetWoxDataDirectory(), "filesearch")
 }
 
-func (tl *TestLocation) GetAppLockPath() string {
-	return filepath.Join(tl.GetWoxDataDirectory(), "wox.lock")
-}
-
 func (tl *TestLocation) GetUserDataDirectoryShortcutPath() string {
 	return filepath.Join(tl.GetWoxDataDirectory(), ".userdata.location")
 }

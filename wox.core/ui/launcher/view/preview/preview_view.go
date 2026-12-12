@@ -14,6 +14,8 @@ const (
 	PreviewTagGap             float32 = 8
 	previewSurfaceRadius      float32 = 8
 	previewSurfaceBorderWidth float32 = 1
+	// NativeSurfaceRadius keeps inset native surfaces concentric with the preview shell.
+	NativeSurfaceRadius = previewSurfaceRadius - previewSurfaceBorderWidth
 )
 
 // PreviewProps contains the content and metadata rendered by the generic preview shell.

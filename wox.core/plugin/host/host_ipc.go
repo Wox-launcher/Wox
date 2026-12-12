@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
+	"wox/internal/localipc"
 	"wox/network"
 	"wox/plugin"
 	"wox/util"
@@ -26,10 +26,10 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-type WebsocketHost struct {
+type IPCHost struct {
 	owner          atomic.Pointer[plugin.Instance]
 	claimed        atomic.Bool
-	ws             *util.WebsocketClient
+	connection     *ipcClient
 	host           plugin.Host
 	requestMap     *util.HashMap[string, chan JsonRpcResponse]
 	hostProcess    *hostProcess
@@ -41,17 +41,17 @@ type WebsocketHost struct {
 
 	// Runtime status needs the exact executable and startup error. The previous
 	// IsStarted-only state collapsed missing interpreters, process launch
-	// failures, and websocket connection failures into the same stopped state.
+	// failures, and IPC connection failures into the same stopped state.
 	executablePath string
 	lastStartError string
 	startFailure   plugin.RuntimeHostStartFailure
 }
 
-func (w *WebsocketHost) getHostName(ctx context.Context) string {
+func (w *IPCHost) getHostName(ctx context.Context) string {
 	return fmt.Sprintf("%s Host Impl", w.host.GetRuntime(ctx))
 }
 
-func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, entry string, envs []string, executableArgs ...string) error {
+func (w *IPCHost) StartHost(ctx context.Context, executablePath string, entry string, envs []string, executableArgs ...string) error {
 	w.lifecycle.Lock()
 	defer w.lifecycle.Unlock()
 	if w.IsHostStarted(ctx) {
@@ -82,13 +82,12 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 	secret := hex.EncodeToString(secretBytes)
 	envs = append(envs, "WOX_HOST_SECRET="+secret)
 
-	port, portErr := util.GetAvailableTcpPort(ctx)
-	if portErr != nil {
-		startErr := fmt.Errorf("failed to get available port: %w", portErr)
-		return w.recordStartFailure(ctx, executablePath, plugin.RuntimeHostStartPrepare, startErr)
+	listener, err := localipc.ListenPrivate(util.GetLocation().GetWoxDataDirectory())
+	if err != nil {
+		return w.recordStartFailure(ctx, executablePath, plugin.RuntimeHostStartPrepare, err)
 	}
+	defer listener.Close()
 
-	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> starting host on port %d", w.getHostName(ctx), port))
 	util.GetLogger().Debug(ctx, fmt.Sprintf("<%s> host pathKind: %s", w.getHostName(ctx), diagnostic.PathKind(executablePath)))
 	util.GetLogger().Debug(ctx, fmt.Sprintf("<%s> host entry location: %s", w.getHostName(ctx), diagnostic.PathKind(entry)))
 	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> host argument count: %d", w.getHostName(ctx), len(executableArgs)))
@@ -97,7 +96,7 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 
 	var args []string
 	args = append(args, executableArgs...)
-	args = append(args, entry, fmt.Sprintf("%d", port), util.GetLocation().GetLogHostsDirectory(), fmt.Sprintf("%d", os.Getpid()))
+	args = append(args, entry, listener.Addr().String(), util.GetLocation().GetLogHostsDirectory(), fmt.Sprintf("%d", os.Getpid()))
 
 	stderr := &hostStderr{}
 	cmd := shell.BuildCommand(executablePath, envs, args...)
@@ -121,14 +120,14 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 	}()
 	// Caller cancellation applies to connection setup, while the established host stays under offline policy.
 	stopStartup := context.AfterFunc(callerCtx, func() { cancelHost(callerCtx.Err()) })
-	connectErr := w.startWebsocketServer(hostCtx, port, secret)
+	connectErr := w.acceptHost(hostCtx, listener, secret)
 	if !stopStartup() && connectErr == nil {
 		connectErr = callerCtx.Err()
 	}
 	if connectErr != nil {
 		// Snapshot the cause before terminating an otherwise live host on connection timeout.
 		stage := plugin.RuntimeHostStartConnect
-		startErr := fmt.Errorf("host process started but websocket connection failed: %w", connectErr)
+		startErr := fmt.Errorf("host process started but IPC connection failed: %w", connectErr)
 		select {
 		case <-process.done:
 			stage = plugin.RuntimeHostStartEarlyExit
@@ -140,7 +139,7 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 			}
 		}
 		cancelHost(startErr)
-		if client := w.websocketClient(); client != nil {
+		if client := w.hostClient(); client != nil {
 			client.Close(ctx)
 		}
 		w.terminateHostProcess(ctx, process)
@@ -158,7 +157,7 @@ func (w *WebsocketHost) StartHost(ctx context.Context, executablePath string, en
 	return nil
 }
 
-func (w *WebsocketHost) StopHost(ctx context.Context) {
+func (w *IPCHost) StopHost(ctx context.Context) {
 	w.lifecycle.Lock()
 	defer w.lifecycle.Unlock()
 	if w.offlineRelease != nil {
@@ -168,8 +167,8 @@ func (w *WebsocketHost) StopHost(ctx context.Context) {
 	util.GetLogger().Info(ctx, fmt.Sprintf("<%s> stopping host", w.getHostName(ctx)))
 	// Detach state before closing it because in-flight RPCs may observe this host.
 	w.statusLock.Lock()
-	client := w.ws
-	w.ws = nil
+	client := w.connection
+	w.connection = nil
 	hostProcess := w.hostProcess
 	w.hostProcess = nil
 	w.statusLock.Unlock()
@@ -182,7 +181,7 @@ func (w *WebsocketHost) StopHost(ctx context.Context) {
 }
 
 // ProcessID returns the active shared runtime host PID for release diagnostics.
-func (w *WebsocketHost) ProcessID() int {
+func (w *IPCHost) ProcessID() int {
 	w.statusLock.RLock()
 	defer w.statusLock.RUnlock()
 	if w.hostProcess == nil {
@@ -197,7 +196,7 @@ func (w *WebsocketHost) ProcessID() int {
 }
 
 // terminateHostProcess kills a host and waits for Windows to release its file handles.
-func (w *WebsocketHost) terminateHostProcess(ctx context.Context, process *hostProcess) {
+func (w *IPCHost) terminateHostProcess(ctx context.Context, process *hostProcess) {
 	if process == nil {
 		return
 	}
@@ -216,31 +215,31 @@ func (w *WebsocketHost) terminateHostProcess(ctx context.Context, process *hostP
 	<-process.done
 }
 
-func (w *WebsocketHost) IsHostStarted(ctx context.Context) bool {
-	client := w.websocketClient()
+func (w *IPCHost) IsHostStarted(ctx context.Context) bool {
+	client := w.hostClient()
 	return client != nil && client.IsConnected()
 }
 
-// websocketClient snapshots the connection while mode switches can detach it.
-func (w *WebsocketHost) websocketClient() *util.WebsocketClient {
+// hostClient snapshots the connection while mode switches can detach it.
+func (w *IPCHost) hostClient() *ipcClient {
 	w.statusLock.RLock()
 	defer w.statusLock.RUnlock()
-	return w.ws
+	return w.connection
 }
 
-func (w *WebsocketHost) GetExecutablePath() string {
+func (w *IPCHost) GetExecutablePath() string {
 	w.statusLock.RLock()
 	defer w.statusLock.RUnlock()
 
 	return w.executablePath
 }
 
-func (w *WebsocketHost) GetLastStartError() string {
+func (w *IPCHost) GetLastStartError() string {
 	detail, _ := w.lastStartFailure()
 	return detail
 }
 
-func (w *WebsocketHost) lastStartFailure() (string, plugin.RuntimeHostStartFailure) {
+func (w *IPCHost) lastStartFailure() (string, plugin.RuntimeHostStartFailure) {
 	w.statusLock.RLock()
 	defer w.statusLock.RUnlock()
 
@@ -248,13 +247,13 @@ func (w *WebsocketHost) lastStartFailure() (string, plugin.RuntimeHostStartFailu
 }
 
 // recordStartFailure keeps detailed stderr in the local runtime card and a bounded reason in diagnostics.
-func (w *WebsocketHost) recordStartFailure(ctx context.Context, path string, stage plugin.RuntimeHostStartFailure, err error) error {
+func (w *IPCHost) recordStartFailure(ctx context.Context, path string, stage plugin.RuntimeHostStartFailure, err error) error {
 	w.setStartState(path, err.Error(), stage)
 	util.GetLogger().Warn(ctx, fmt.Sprintf("<%s> host startup failed: stage=%s", w.getHostName(ctx), stage))
 	return err
 }
 
-func (w *WebsocketHost) setStartState(executablePath, lastStartError string, stage plugin.RuntimeHostStartFailure) {
+func (w *IPCHost) setStartState(executablePath, lastStartError string, stage plugin.RuntimeHostStartFailure) {
 	w.statusLock.Lock()
 	defer w.statusLock.Unlock()
 
@@ -263,7 +262,7 @@ func (w *WebsocketHost) setStartState(executablePath, lastStartError string, sta
 	w.startFailure = stage
 }
 
-func (w *WebsocketHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, pluginDirectory string) (plugin.Plugin, error) {
+func (w *IPCHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, pluginDirectory string) (plugin.Plugin, error) {
 	if !w.claimed.CompareAndSwap(false, true) {
 		return nil, fmt.Errorf("host already assigned a plugin")
 	}
@@ -279,10 +278,10 @@ func (w *WebsocketHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata
 		return nil, loadPluginErr
 	}
 
-	return NewWebsocketPlugin(metadata, w), nil
+	return NewIPCPlugin(metadata, w), nil
 }
 
-func (w *WebsocketHost) UnloadPlugin(ctx context.Context, metadata plugin.Metadata) {
+func (w *IPCHost) UnloadPlugin(ctx context.Context, metadata plugin.Metadata) {
 	_, unloadPluginErr := w.invokeMethod(ctx, metadata, "unloadPlugin", map[string]string{
 		"PluginId": metadata.Id,
 	})
@@ -291,7 +290,7 @@ func (w *WebsocketHost) UnloadPlugin(ctx context.Context, metadata plugin.Metada
 	}
 }
 
-func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metadata, method string, params map[string]string) (result any, err error) {
+func (w *IPCHost) invokeMethod(ctx context.Context, metadata plugin.Metadata, method string, params map[string]string) (result any, err error) {
 	// Releasing host-owned callbacks is local housekeeping and never invokes plugin
 	// code. It must still run while offline mode blocks ordinary plugin calls.
 	if method != "ping" && !(method == "windowEvent" && params["Release"] == "true") && !(method == "woxviewPreviewEvent" && params["Lifecycle"] == "true") && method != "releaseQueryResults" && method != "releasePluginPreview" && method != "retireToolbarSnapshot" && !(method == "toastMsgAction" && params["Invoke"] == "false") {
@@ -307,7 +306,7 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 	}
-	client := w.websocketClient()
+	client := w.hostClient()
 	if client == nil || !client.IsConnected() {
 		return "", fmt.Errorf("host is not connected")
 	}
@@ -372,7 +371,7 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 			defer register(w, func() {
 				util.Go(util.NewTraceContext(), "release host query callbacks", func() {
 					// A restarted host owns fresh caches; never send an old release to it.
-					if w.websocketClient() != client {
+					if w.hostClient() != client {
 						return
 					}
 					releaseCtx := util.WithQueryIdContext(util.WithSessionContext(util.NewTraceContext(), sessionID), queryID)
@@ -391,7 +390,7 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 	}
 
 	// Buffer the response so a cancellation racing with delivery cannot strand
-	// the websocket reader after the caller removes this request from the map.
+	// the IPC reader after the caller removes this request from the map.
 	resultChan := make(chan JsonRpcResponse, 1)
 	w.requestMap.Store(request.Id, resultChan)
 	defer w.requestMap.Delete(request.Id)
@@ -448,12 +447,12 @@ func (w *WebsocketHost) invokeMethod(ctx context.Context, metadata plugin.Metada
 }
 
 // ping checks the runtime event loop independently of loaded plugin code.
-func (w *WebsocketHost) ping(ctx context.Context) error {
+func (w *IPCHost) ping(ctx context.Context) error {
 	_, err := w.invokeMethod(ctx, plugin.Metadata{}, "ping", nil)
 	return err
 }
 
-func (w *WebsocketHost) decodeHostResult(result any, target any) error {
+func (w *IPCHost) decodeHostResult(result any, target any) error {
 	if result == nil {
 		return fmt.Errorf("result is nil")
 	}
@@ -477,48 +476,7 @@ func (w *WebsocketHost) decodeHostResult(result any, target any) error {
 	return nil
 }
 
-func (w *WebsocketHost) startWebsocketServer(ctx context.Context, port int, secret string) error {
-	client := util.NewWebsocketClientWithHandshake(fmt.Sprintf("ws://127.0.0.1:%d", port), http.Header{"X-Wox-Host-Secret": {secret}}, http.Header{"X-Wox-Host-Protocol": {"1"}})
-	w.statusLock.Lock()
-	w.ws = client
-	w.statusLock.Unlock()
-	client.OnMessage(ctx, func(data []byte) {
-		util.Go(ctx, fmt.Sprintf("<%s> onMessage", w.getHostName(ctx)), func() {
-			w.onMessage(string(data))
-		})
-	})
-	const maxAttempts = 30
-	const baseDelay = 200 * time.Millisecond
-	var lastErr error
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if ctx.Err() != nil {
-			return context.Cause(ctx)
-		}
-		connErr := client.Connect(ctx)
-		if connErr == nil {
-			return nil
-		}
-		// An older host may still accept unauthenticated connections, so stop it immediately.
-		if errors.Is(connErr, util.ErrWebsocketHandshake) {
-			return connErr
-		}
-		lastErr = connErr
-		if attempt == maxAttempts {
-			util.GetLogger().Error(ctx, fmt.Sprintf("<%s> failed to connect to host after %d attempts: %s", w.getHostName(ctx), maxAttempts, diagnostic.ErrorKind(connErr)))
-			break
-		}
-		util.GetLogger().Info(ctx, fmt.Sprintf("<%s> failed to connect to host (attempt %d/%d): %s", w.getHostName(ctx), attempt, maxAttempts, diagnostic.ErrorKind(connErr)))
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-time.After(time.Duration(attempt) * baseDelay):
-		}
-	}
-
-	return fmt.Errorf("failed to connect to host websocket on port %d after %d attempts: %w", port, maxAttempts, lastErr)
-}
-
-func (w *WebsocketHost) onMessage(data string) {
+func (w *IPCHost) onMessage(data string) {
 	ctx := util.NewTraceContext()
 	var envelope struct {
 		Id      string
@@ -568,7 +526,7 @@ func (w *WebsocketHost) onMessage(data string) {
 	}
 }
 
-func (w *WebsocketHost) handleResponseFromPlugin(ctx context.Context, response JsonRpcResponse) {
+func (w *IPCHost) handleResponseFromPlugin(ctx context.Context, response JsonRpcResponse) {
 	resultChan, exist := w.requestMap.Load(response.Id)
 	if !exist {
 		util.GetLogger().Error(ctx, fmt.Sprintf("%s failed to find request id: %s", w.getHostName(ctx), response.Id))
@@ -582,7 +540,7 @@ func (w *WebsocketHost) handleResponseFromPlugin(ctx context.Context, response J
 	}
 }
 
-func (w *WebsocketHost) ProcessMembers() ([]processmemory.DescendantProcess, error) {
+func (w *IPCHost) ProcessMembers() ([]processmemory.DescendantProcess, error) {
 	w.statusLock.RLock()
 	p := w.hostProcess
 	w.statusLock.RUnlock()

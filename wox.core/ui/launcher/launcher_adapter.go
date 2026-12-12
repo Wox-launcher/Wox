@@ -1139,8 +1139,8 @@ func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, wid
 		if filePreview.Kind == "native_file" {
 			state = append(state, a.nativeFile.nativeFilePreviewPath, a.nativeFile.nativeFilePreviewPendingPath, a.nativeFile.nativeFilePreviewManualPath, a.nativeFile.nativeFilePreviewError, a.nativeFile.nativeFilePreviewGeneration)
 		}
-		if filePreview.Kind == "webview" {
-			state = append(state, a.webView.webViewPreviewData, a.webView.webViewPreviewError)
+		if filePreview.Kind == "media" {
+			state = append(state, a.filePreview.mediaRevision)
 		}
 	case "webview":
 		state = append(state, a.webView.webViewPreviewData, a.webView.webViewPreviewError)

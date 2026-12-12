@@ -11,12 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"wox/internal/localipc"
 	"wox/plugin"
 	"wox/util"
 	"wox/util/shell"
 )
 
-// TestHostExitHelper is a subprocess fixture that dies before opening its websocket.
+// TestHostExitHelper is a subprocess fixture that dies before connecting to Core.
 func TestHostExitHelper(t *testing.T) {
 	mode := os.Getenv("WOX_HOST_EXIT_TEST")
 	if mode == "" {
@@ -47,16 +48,16 @@ func TestLiveHostConnectionDeadline(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	process := watchHostProcess(cmd, &hostStderr{}, group, cancel)
-	host := &WebsocketHost{host: &NodejsHost{}}
+	host := &IPCHost{host: &NodejsHost{}}
 	defer host.terminateHostProcess(context.Background(), process)
-	port, err := util.GetAvailableTcpPort(ctx)
+	listener, err := localipc.ListenPrivate(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	dialCtx, stop := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer stop()
-	err = host.startWebsocketServer(dialCtx, port, "test-secret")
-	defer host.websocketClient().Close(context.Background())
+	defer listener.Close()
+	err = host.acceptHost(dialCtx, listener, "test-secret")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected connection deadline, got %v", err)
 	}
@@ -75,7 +76,7 @@ func TestHostStartupEarlyExit(t *testing.T) {
 	}
 	for _, mode := range []string{"error", "success"} {
 		t.Run(mode, func(t *testing.T) {
-			host := &WebsocketHost{host: &NodejsHost{}}
+			host := &IPCHost{host: &NodejsHost{}}
 			start := time.Now()
 			err := host.StartHost(context.Background(), executable, "-test.run=^TestHostExitHelper$", []string{"WOX_HOST_EXIT_TEST=" + mode})
 			defer host.StopHost(context.Background())
@@ -123,7 +124,7 @@ func TestNodeHostIgnoresAncestorModuleType(t *testing.T) {
 	if err := os.WriteFile(entry, bundle, 0600); err != nil {
 		t.Fatal(err)
 	}
-	host := &WebsocketHost{host: &NodejsHost{}, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
+	host := &IPCHost{host: &NodejsHost{}, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	defer host.StopHost(context.Background())
@@ -178,7 +179,7 @@ plugin = Fixture()
 			if err := os.WriteFile(filepath.Join(directory, tc.entry), []byte(tc.source), 0600); err != nil {
 				t.Fatal(err)
 			}
-			host := &WebsocketHost{host: tc.runtime, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
+			host := &IPCHost{host: tc.runtime, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			defer host.StopHost(context.Background())

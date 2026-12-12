@@ -18,6 +18,8 @@ type TooltipProps struct {
 	OnlyWhenTruncated bool
 	Theme             ControlTheme
 	Child             widget.Widget
+	// DeferPressToParent keeps a noninteractive label inside its enclosing button's hit area.
+	DeferPressToParent bool
 }
 
 // WoxTooltip uses the shared hover path, including when a child control owns pointer input.
@@ -90,7 +92,7 @@ func (s *tooltipState) Build(ctx widget.StateContext, value any) widget.Widget {
 			show(bounds)
 		}
 	})
-	return widget.Gesture{ID: string(key), CoverHover: true, HoverOnlyWhenTextTruncated: p.OnlyWhenTruncated, OnHoverAt: func(inside bool, _ ui.Rect) {
+	onHoverAt := func(inside bool, _ ui.Rect) {
 		if inside == s.hovered {
 			return
 		}
@@ -103,5 +105,9 @@ func (s *tooltipState) Build(ctx widget.StateContext, value any) widget.Widget {
 			s.cancelDwell()
 			ctx.ClearHostOverlay(key, s.token)
 		}
-	}, Child: p.Child}
+	}
+	return widget.Gesture{
+		ID: string(key), CoverHover: true, CoverHoverGroup: "tooltip", OnHoverAt: onHoverAt,
+		DeferPressToParent: p.DeferPressToParent, HoverOnlyWhenTextTruncated: p.OnlyWhenTruncated, Child: p.Child,
+	}
 }

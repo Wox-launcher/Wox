@@ -10,7 +10,7 @@ import (
 )
 
 // handleOnHotkey registers the plugin-scoped event endpoint; hosts acknowledge dispatch, not completion.
-func (w *WebsocketHost) handleOnHotkey(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOnHotkey(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option struct{ CallbackID string }
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, err

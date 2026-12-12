@@ -106,7 +106,6 @@ type UI interface {
 	// WriteClipboardImageFile asks the UI process to write an image file using its native clipboard owner.
 	WriteClipboardImageFile(ctx context.Context, filePath string) error
 	GetActiveWindowSnapshot(ctx context.Context) ActiveWindowSnapshot
-	GetServerPort(ctx context.Context) int
 	GetAllThemes(ctx context.Context) []Theme
 	GetCurrentTheme(ctx context.Context) Theme
 	ChangeTheme(ctx context.Context, theme Theme)

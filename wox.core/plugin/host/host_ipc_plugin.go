@@ -12,13 +12,13 @@ import (
 	"wox/util"
 )
 
-type WebsocketPlugin struct {
-	metadata      plugin.Metadata
-	websocketHost *WebsocketHost
+type IPCPlugin struct {
+	metadata plugin.Metadata
+	ipcHost  *IPCHost
 }
 
 // DispatchWoxViewPreviewEvent sends a result-scoped event to its owning host.
-func (w *WebsocketPlugin) DispatchWoxViewPreviewEvent(ctx context.Context, resultID, documentID string, event plugin.WoxViewPreviewEvent) error {
+func (w *IPCPlugin) DispatchWoxViewPreviewEvent(ctx context.Context, resultID, documentID string, event plugin.WoxViewPreviewEvent) error {
 	data, err := json.Marshal(event)
 	if err != nil {
 		return err
@@ -27,32 +27,32 @@ func (w *WebsocketPlugin) DispatchWoxViewPreviewEvent(ctx context.Context, resul
 	if event.Type == plugin.WoxViewPreviewEventShow || event.Type == plugin.WoxViewPreviewEventHide {
 		params["Lifecycle"] = "true"
 	}
-	_, err = w.websocketHost.invokeMethod(ctx, w.metadata, "woxviewPreviewEvent", params)
+	_, err = w.ipcHost.invokeMethod(ctx, w.metadata, "woxviewPreviewEvent", params)
 	return err
 }
 
 // ReleasePluginPreview releases the host-side callback after the UI unmounts it.
-func (w *WebsocketPlugin) ReleasePluginPreview(ctx context.Context, resultID, documentID string) error {
-	_, err := w.websocketHost.invokeMethod(ctx, w.metadata, "releasePluginPreview", map[string]string{"ResultId": resultID, "DocumentID": documentID})
+func (w *IPCPlugin) ReleasePluginPreview(ctx context.Context, resultID, documentID string) error {
+	_, err := w.ipcHost.invokeMethod(ctx, w.metadata, "releasePluginPreview", map[string]string{"ResultId": resultID, "DocumentID": documentID})
 	return err
 }
 
-func NewWebsocketPlugin(metadata plugin.Metadata, websocketHost *WebsocketHost) *WebsocketPlugin {
-	return &WebsocketPlugin{
-		metadata:      metadata,
-		websocketHost: websocketHost,
+func NewIPCPlugin(metadata plugin.Metadata, ipcHost *IPCHost) *IPCPlugin {
+	return &IPCPlugin{
+		metadata: metadata,
+		ipcHost:  ipcHost,
 	}
 }
 
-func (w *WebsocketPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
+func (w *IPCPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	if err := w.InitWithError(ctx, initParams); err != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("third-party plugin init failed: %T", err))
 	}
 }
 
 // InitWithError runs the host init RPC and returns the transport or plugin error.
-func (w *WebsocketPlugin) InitWithError(ctx context.Context, initParams plugin.InitParams) error {
-	_, err := w.websocketHost.invokeMethod(ctx, w.metadata, "init", map[string]string{
+func (w *IPCPlugin) InitWithError(ctx context.Context, initParams plugin.InitParams) error {
+	_, err := w.ipcHost.invokeMethod(ctx, w.metadata, "init", map[string]string{
 		"PluginDirectory":   initParams.PluginDirectory,
 		"BackgroundAllowed": strconv.FormatBool(initParams.BackgroundAllowed),
 	})
@@ -60,9 +60,9 @@ func (w *WebsocketPlugin) InitWithError(ctx context.Context, initParams plugin.I
 }
 
 // CreateActionProxy creates a proxy callback for an action that will invoke the host's action method
-func (w *WebsocketPlugin) CreateActionProxy(actionId string) func(context.Context, plugin.ActionContext) {
+func (w *IPCPlugin) CreateActionProxy(actionId string) func(context.Context, plugin.ActionContext) {
 	return func(ctx context.Context, actionContext plugin.ActionContext) {
-		_, actionErr := w.websocketHost.invokeMethod(ctx, w.metadata, "action", common.ContextData{
+		_, actionErr := w.ipcHost.invokeMethod(ctx, w.metadata, "action", common.ContextData{
 			"ResultId":       actionContext.ResultId,
 			"ActionId":       actionId,
 			"ResultActionId": actionContext.ResultActionId,
@@ -76,10 +76,10 @@ func (w *WebsocketPlugin) CreateActionProxy(actionId string) func(context.Contex
 }
 
 // CreateFormActionProxy creates a proxy callback for a form action that will invoke the host's formAction method
-func (w *WebsocketPlugin) CreateFormActionProxy(actionId string) func(context.Context, plugin.FormActionContext) {
+func (w *IPCPlugin) CreateFormActionProxy(actionId string) func(context.Context, plugin.FormActionContext) {
 	return func(ctx context.Context, actionContext plugin.FormActionContext) {
 		valuesJson, _ := json.Marshal(actionContext.Values)
-		_, actionErr := w.websocketHost.invokeMethod(ctx, w.metadata, "formAction", common.ContextData{
+		_, actionErr := w.ipcHost.invokeMethod(ctx, w.metadata, "formAction", common.ContextData{
 			"ResultId":       actionContext.ResultId,
 			"ActionId":       actionId,
 			"ResultActionId": actionContext.ResultActionId,
@@ -93,14 +93,14 @@ func (w *WebsocketPlugin) CreateFormActionProxy(actionId string) func(context.Co
 	}
 }
 
-func (w *WebsocketPlugin) CreateToolbarMsgActionProxy(actionId string) func(context.Context, plugin.ToolbarMsgActionContext) {
+func (w *IPCPlugin) CreateToolbarMsgActionProxy(actionId string) func(context.Context, plugin.ToolbarMsgActionContext) {
 	return w.CreateManagedToolbarMsgActionProxy(actionId, "")
 }
 
 // CreateManagedToolbarMsgActionProxy routes an action to its host-owned message snapshot.
-func (w *WebsocketPlugin) CreateManagedToolbarMsgActionProxy(actionId, snapshotId string) func(context.Context, plugin.ToolbarMsgActionContext) {
+func (w *IPCPlugin) CreateManagedToolbarMsgActionProxy(actionId, snapshotId string) func(context.Context, plugin.ToolbarMsgActionContext) {
 	return func(ctx context.Context, actionContext plugin.ToolbarMsgActionContext) {
-		_, actionErr := w.websocketHost.invokeMethod(ctx, w.metadata, "toolbarMsgAction", common.ContextData{
+		_, actionErr := w.ipcHost.invokeMethod(ctx, w.metadata, "toolbarMsgAction", common.ContextData{
 			"ToolbarMsgId":       actionContext.ToolbarMsgId,
 			"ActionId":           actionId,
 			"ToolbarMsgActionId": actionContext.ToolbarMsgActionId,
@@ -114,11 +114,11 @@ func (w *WebsocketPlugin) CreateManagedToolbarMsgActionProxy(actionId, snapshotI
 }
 
 // RetireToolbarSnapshot removes one retired message and all its host callbacks.
-func (w *WebsocketPlugin) RetireToolbarSnapshot(ctx context.Context, snapshotId string) {
-	client := w.websocketHost.websocketClient()
+func (w *IPCPlugin) RetireToolbarSnapshot(ctx context.Context, snapshotId string) {
+	client := w.ipcHost.hostClient()
 	logged := false
-	for client != nil && w.websocketHost.websocketClient() == client {
-		if _, err := w.websocketHost.invokeMethod(ctx, w.metadata, "retireToolbarSnapshot", common.ContextData{"HostSnapshotId": snapshotId}); err == nil {
+	for client != nil && w.ipcHost.hostClient() == client {
+		if _, err := w.ipcHost.invokeMethod(ctx, w.metadata, "retireToolbarSnapshot", common.ContextData{"HostSnapshotId": snapshotId}); err == nil {
 			return
 		} else if !logged {
 			util.GetLogger().Debug(ctx, fmt.Sprintf("third-party plugin retrying toolbar callback cleanup: %s", err))
@@ -133,7 +133,7 @@ func (w *WebsocketPlugin) RetireToolbarSnapshot(ctx context.Context, snapshotId 
 	}
 }
 
-func (w *WebsocketPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
+func (w *IPCPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	response, queryErr := w.QueryWithError(ctx, query)
 	if ctx.Err() != nil {
 		return plugin.QueryResponse{}
@@ -148,7 +148,7 @@ func (w *WebsocketPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 }
 
 // QueryWithError runs the host query RPC and returns the transport or decode error.
-func (w *WebsocketPlugin) QueryWithError(ctx context.Context, query plugin.Query) (plugin.QueryResponse, error) {
+func (w *IPCPlugin) QueryWithError(ctx context.Context, query plugin.Query) (plugin.QueryResponse, error) {
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, query.SessionId), query.Id)
 	selectionJson, marshalErr := json.Marshal(query.Selection)
 	if marshalErr != nil {
@@ -186,7 +186,7 @@ func (w *WebsocketPlugin) QueryWithError(ctx context.Context, query plugin.Query
 	// Send both Id and QueryId while hosts move to QueryResponse. Older host
 	// code looked for QueryId, while the Go model field is Id.
 	// QueryScope stays core-internal and is not forwarded to external plugin hosts.
-	rawResults, queryErr := w.websocketHost.invokeMethod(ctx, w.metadata, "query", map[string]string{
+	rawResults, queryErr := w.ipcHost.invokeMethod(ctx, w.metadata, "query", map[string]string{
 		"Id":             query.Id,
 		"QueryId":        query.Id,
 		"SessionId":      query.SessionId,
@@ -228,11 +228,11 @@ func (w *WebsocketPlugin) QueryWithError(ctx context.Context, query plugin.Query
 }
 
 // InvokeManifestTool uses the same opaque parent token as a dynamically registered tool.
-func (w *WebsocketPlugin) InvokeManifestTool(ctx context.Context, handler string, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
-	return w.websocketHost.invokeTool(ctx, w.metadata, map[string]string{"Handler": handler}, option)
+func (w *IPCPlugin) InvokeManifestTool(ctx context.Context, handler string, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
+	return w.ipcHost.invokeTool(ctx, w.metadata, map[string]string{"Handler": handler}, option)
 }
 
-func (w *WebsocketPlugin) InvokeManifestAction(ctx context.Context, handler string, subject any) error {
+func (w *IPCPlugin) InvokeManifestAction(ctx context.Context, handler string, subject any) error {
 	data, err := json.Marshal(subject)
 	if err != nil {
 		return err
@@ -241,17 +241,17 @@ func (w *WebsocketPlugin) InvokeManifestAction(ctx context.Context, handler stri
 	if _, form := subject.(plugin.ResultFormActionContext); form {
 		method = "onSubmitResultActionForm"
 	}
-	_, err = w.websocketHost.invokeMethod(ctx, w.metadata, method, map[string]string{"Handler": handler, "ActionContext": string(data)})
+	_, err = w.ipcHost.invokeMethod(ctx, w.metadata, method, map[string]string{"Handler": handler, "ActionContext": string(data)})
 	return err
 }
 
-// RestoreQueryResult invokes the plugin's optional restoreQueryResult method over WebSocket.
-func (w *WebsocketPlugin) RestoreQueryResult(ctx context.Context, req plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
+// RestoreQueryResult invokes the plugin's optional restoreQueryResult method over private IPC.
+func (w *IPCPlugin) RestoreQueryResult(ctx context.Context, req plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
 	reqJson, marshalErr := json.Marshal(req)
 	if marshalErr != nil {
 		return nil, marshalErr
 	}
-	result, invokeErr := w.websocketHost.invokeMethod(ctx, w.metadata, "restoreQueryResult", map[string]string{
+	result, invokeErr := w.ipcHost.invokeMethod(ctx, w.metadata, "restoreQueryResult", map[string]string{
 		"Request":  string(reqJson),
 		"ResultId": req.RestoredResultID,
 	})
@@ -259,48 +259,48 @@ func (w *WebsocketPlugin) RestoreQueryResult(ctx context.Context, req plugin.Res
 		return nil, invokeErr
 	}
 	var queryResult plugin.QueryResult
-	if decodeErr := w.websocketHost.decodeHostResult(result, &queryResult); decodeErr != nil {
+	if decodeErr := w.ipcHost.decodeHostResult(result, &queryResult); decodeErr != nil {
 		return nil, decodeErr
 	}
 	return &queryResult, nil
 }
 
-func (w *WebsocketPlugin) RunScheduled(ctx context.Context, handler string) error {
-	_, err := w.websocketHost.invokeMethod(ctx, w.metadata, "scheduled", map[string]string{"Handler": handler})
+func (w *IPCPlugin) RunScheduled(ctx context.Context, handler string) error {
+	_, err := w.ipcHost.invokeMethod(ctx, w.metadata, "scheduled", map[string]string{"Handler": handler})
 	return err
 }
 
-func (w *WebsocketPlugin) RunAlarm(ctx context.Context, alarm plugin.PluginAlarm) error {
+func (w *IPCPlugin) RunAlarm(ctx context.Context, alarm plugin.PluginAlarm) error {
 	data, err := json.Marshal(alarm)
 	if err != nil {
 		return err
 	}
-	_, err = w.websocketHost.invokeMethod(ctx, w.metadata, "alarm", map[string]string{"Alarm": string(data)})
+	_, err = w.ipcHost.invokeMethod(ctx, w.metadata, "alarm", map[string]string{"Alarm": string(data)})
 	return err
 }
 
 // GetWidgetSnapshots forwards the instance-scoped request to the plugin.
-func (w *WebsocketPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (result widget.GetWidgetSnapshotsResult, err error) {
+func (w *IPCPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (result widget.GetWidgetSnapshotsResult, err error) {
 	payload, err := json.Marshal(option)
 	if err != nil {
 		return result, err
 	}
-	raw, err := w.websocketHost.invokeMethod(ctx, w.metadata, "getWidgetSnapshots", map[string]string{"Option": string(payload)})
+	raw, err := w.ipcHost.invokeMethod(ctx, w.metadata, "getWidgetSnapshots", map[string]string{"Option": string(payload)})
 	if err == nil {
-		err = w.websocketHost.decodeHostResult(raw, &result)
+		err = w.ipcHost.decodeHostResult(raw, &result)
 	}
 	return result, err
 }
 
 // RunWidgetAction forwards the instance-scoped request to the plugin.
-func (w *WebsocketPlugin) RunWidgetAction(ctx context.Context, option widget.RunWidgetActionOption) (result widget.RunWidgetActionResult, err error) {
+func (w *IPCPlugin) RunWidgetAction(ctx context.Context, option widget.RunWidgetActionOption) (result widget.RunWidgetActionResult, err error) {
 	payload, err := json.Marshal(option)
 	if err != nil {
 		return result, err
 	}
-	raw, err := w.websocketHost.invokeMethod(ctx, w.metadata, "runWidgetAction", map[string]string{"Option": string(payload)})
+	raw, err := w.ipcHost.invokeMethod(ctx, w.metadata, "runWidgetAction", map[string]string{"Option": string(payload)})
 	if err == nil {
-		err = w.websocketHost.decodeHostResult(raw, &result)
+		err = w.ipcHost.decodeHostResult(raw, &result)
 	}
 	return result, err
 }

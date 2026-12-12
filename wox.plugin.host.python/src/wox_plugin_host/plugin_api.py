@@ -9,7 +9,7 @@ import json
 import uuid
 from typing import Any, Awaitable, Callable, Dict, Optional
 
-from websockets.asyncio.server import ServerConnection
+from .ipc import HostConnection
 from wox_plugin import (
     AIModel,
     ChatOptions,
@@ -97,7 +97,7 @@ from .plugin_manager import waiting_for_response
 
 
 class PluginAPI(PublicAPI):
-    def __init__(self, ws: ServerConnection, plugin_id: str, plugin_name: str, result_actions: ResultActions | None = None):
+    def __init__(self, ws: HostConnection, plugin_id: str, plugin_name: str, result_actions: ResultActions | None = None):
         self.result_actions = result_actions if result_actions is not None else ResultActions()
         self.plugin_id = plugin_id
         self.plugin_name = plugin_name
@@ -159,7 +159,7 @@ class PluginAPI(PublicAPI):
 
         ws = plugin_manager.current_connection
         if ws is None:
-            raise RuntimeError("host websocket is not connected")
+            raise RuntimeError("host IPC is not connected")
 
         # Register before send so a response that arrives immediately is not missed.
         future: asyncio.Future[Any] = asyncio.Future()

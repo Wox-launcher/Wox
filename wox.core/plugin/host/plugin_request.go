@@ -11,7 +11,7 @@ import (
 )
 
 // handleRequestFromPlugin resolves the caller before entering the shared response boundary.
-func (w *WebsocketHost) handleRequestFromPlugin(ctx context.Context, request JsonRpcRequest) {
+func (w *IPCHost) handleRequestFromPlugin(ctx context.Context, request JsonRpcRequest) {
 	var caller *plugin.Instance
 	if !network.IsOffline() {
 		if i := w.owner.Load(); i != nil && i.Metadata.Id == request.PluginId && i.OwnsProcess(w.host) {
@@ -22,7 +22,7 @@ func (w *WebsocketHost) handleRequestFromPlugin(ctx context.Context, request Jso
 }
 
 // respondToPluginRequest owns context propagation and exactly one response attempt per call.
-func (w *WebsocketHost) respondToPluginRequest(ctx context.Context, request JsonRpcRequest, caller *plugin.Instance) {
+func (w *IPCHost) respondToPluginRequest(ctx context.Context, request JsonRpcRequest, caller *plugin.Instance) {
 	if request.SessionId != "" {
 		ctx = util.WithSessionContext(ctx, request.SessionId)
 	}
@@ -37,7 +37,7 @@ func (w *WebsocketHost) respondToPluginRequest(ctx context.Context, request Json
 }
 
 // dispatchPluginRequest keeps failures inside the RPC boundary so a recovered API panic cannot strand a host waiter.
-func (w *WebsocketHost) dispatchPluginRequest(ctx context.Context, request JsonRpcRequest, caller *plugin.Instance) (result any, err error) {
+func (w *IPCHost) dispatchPluginRequest(ctx context.Context, request JsonRpcRequest, caller *plugin.Instance) (result any, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result, err = nil, fmt.Errorf("plugin API panic: %v", recovered)
@@ -66,7 +66,7 @@ func requirePluginParam(params map[string]string, key string) (string, error) {
 }
 
 // sendPluginResponse preserves the published envelope, including null error results and empty-string acknowledgements.
-func (w *WebsocketHost) sendPluginResponse(ctx context.Context, request JsonRpcRequest, result any, responseErr error) {
+func (w *IPCHost) sendPluginResponse(ctx context.Context, request JsonRpcRequest, result any, responseErr error) {
 	// A call may finish while offline shutdown is beginning. Still settle the local host waiter.
 	if responseErr == nil && network.IsOffline() {
 		responseErr = network.ErrOffline
@@ -84,7 +84,7 @@ func (w *WebsocketHost) sendPluginResponse(ctx context.Context, request JsonRpcR
 	if response.Error != "" {
 		util.GetLogger().Error(ctx, fmt.Sprintf("plugin RPC failed: method=%s", request.Method))
 	}
-	client := w.websocketClient()
+	client := w.hostClient()
 	if client == nil {
 		return
 	}
@@ -94,101 +94,101 @@ func (w *WebsocketHost) sendPluginResponse(ctx context.Context, request JsonRpcR
 }
 
 // pluginRequestHandler returns the wire result or a transport error; handlers never send replies.
-type pluginRequestHandler func(*WebsocketHost, context.Context, *plugin.Instance, JsonRpcRequest) (any, error)
+type pluginRequestHandler func(*IPCHost, context.Context, *plugin.Instance, JsonRpcRequest) (any, error)
 
 var pluginRequestHandlers = map[string]pluginRequestHandler{
-	"AcquireKeepAlive":     (*WebsocketHost).handleAcquireKeepAlive,
-	"ReleaseKeepAlive":     (*WebsocketHost).handleReleaseKeepAlive,
-	"CreateWindow":         (*WebsocketHost).handleCreateWindow,
-	"WindowShow":           (*WebsocketHost).handleWindowOperation,
-	"WindowHide":           (*WebsocketHost).handleWindowOperation,
-	"WindowClose":          (*WebsocketHost).handleWindowOperation,
-	"WindowGetBounds":      (*WebsocketHost).handleWindowOperation,
-	"WindowSaveFile":       (*WebsocketHost).handleWindowOperation,
-	"WindowSetOptions":     (*WebsocketHost).handleWindowOperation,
-	"WindowContentSet":     (*WebsocketHost).handleWindowOperation,
-	"WindowContentUpdate":  (*WebsocketHost).handleWindowOperation,
-	"WindowContentCommand": (*WebsocketHost).handleWindowOperation,
+	"AcquireKeepAlive":     (*IPCHost).handleAcquireKeepAlive,
+	"ReleaseKeepAlive":     (*IPCHost).handleReleaseKeepAlive,
+	"CreateWindow":         (*IPCHost).handleCreateWindow,
+	"WindowShow":           (*IPCHost).handleWindowOperation,
+	"WindowHide":           (*IPCHost).handleWindowOperation,
+	"WindowClose":          (*IPCHost).handleWindowOperation,
+	"WindowGetBounds":      (*IPCHost).handleWindowOperation,
+	"WindowSaveFile":       (*IPCHost).handleWindowOperation,
+	"WindowSetOptions":     (*IPCHost).handleWindowOperation,
+	"WindowContentSet":     (*IPCHost).handleWindowOperation,
+	"WindowContentUpdate":  (*IPCHost).handleWindowOperation,
+	"WindowContentCommand": (*IPCHost).handleWindowOperation,
 
-	"HideApp":                     (*WebsocketHost).handleHideApp,
-	"ShowApp":                     (*WebsocketHost).handleShowApp,
-	"IsVisible":                   (*WebsocketHost).handleIsVisible,
-	"ChangeQuery":                 (*WebsocketHost).handleChangeQuery,
-	"RefreshQuery":                (*WebsocketHost).handleRefreshQuery,
-	"Copy":                        (*WebsocketHost).handleCopy,
-	"Paste":                       (*WebsocketHost).handlePaste,
-	"Screenshot":                  (*WebsocketHost).handleScreenshot,
-	"GetCacheFolder":              (*WebsocketHost).handleGetCacheFolder,
-	"GetThemeColors":              (*WebsocketHost).handleGetThemeColors,
-	"GetOSPermissionStatus":       (*WebsocketHost).handleGetOSPermissionStatus,
-	"RequestOSPermission":         (*WebsocketHost).handleRequestOSPermission,
-	"Notify":                      (*WebsocketHost).handleNotify,
-	"ShowToastMsg":                (*WebsocketHost).handleShowToastMsg,
-	"PushAttention":               (*WebsocketHost).handlePushAttention,
-	"ShowToolbarMsg":              (*WebsocketHost).handleShowToolbarMsg,
-	"ClearToolbarMsg":             (*WebsocketHost).handleClearToolbarMsg,
-	"Log":                         (*WebsocketHost).handleLog,
-	"GetTranslation":              (*WebsocketHost).handleGetTranslation,
-	"GetSetting":                  (*WebsocketHost).handleGetSetting,
-	"SaveSetting":                 (*WebsocketHost).handleSaveSetting,
-	"ListSettings":                (*WebsocketHost).handleListSettings,
-	"SetSettings":                 (*WebsocketHost).handleSetSettings,
-	"MatchStrings":                (*WebsocketHost).handleMatchStrings,
-	"GetDataFolder":               (*WebsocketHost).handleGetDataFolder,
-	"ReadDataFile":                (*WebsocketHost).handleReadDataFile,
-	"WriteDataFile":               (*WebsocketHost).handleWriteDataFile,
-	"DeleteDataFile":              (*WebsocketHost).handleDeleteDataFile,
-	"ListDataFiles":               (*WebsocketHost).handleListDataFiles,
-	"CopyFileToData":              (*WebsocketHost).handleCopyFileToData,
-	"SetSetting":                  (*WebsocketHost).handleSetSetting,
-	"OnHotkey":                    (*WebsocketHost).handleOnHotkey,
-	"OnPluginSettingChanged":      (*WebsocketHost).handleOnPluginSettingChanged,
-	"OnGetDynamicSetting":         (*WebsocketHost).handleOnGetDynamicSetting,
-	"OnDeepLink":                  (*WebsocketHost).handleOnDeepLink,
-	"OnUnload":                    (*WebsocketHost).handleOnUnload,
-	"OnEnterPluginQuery":          (*WebsocketHost).handleOnEnterPluginQuery,
-	"OnLeavePluginQuery":          (*WebsocketHost).handleOnLeavePluginQuery,
-	"OnDragOut":                   (*WebsocketHost).handleOnDragOut,
-	"OnMRURestore":                (*WebsocketHost).handleOnMRURestore,
-	"RegisterQueryCommands":       (*WebsocketHost).handleRegisterQueryCommands,
-	"RegisterTriggerKeyword":      (*WebsocketHost).handleRegisterTriggerKeyword,
-	"GetTriggerKeywords":          (*WebsocketHost).handleGetTriggerKeywords,
-	"GetPluginInfo":               (*WebsocketHost).handleGetPluginInfo,
-	"UnregisterTriggerKeyword":    (*WebsocketHost).handleUnregisterTriggerKeyword,
-	"RegisterResultAction":        (*WebsocketHost).handleRegisterResultAction,
-	"UnregisterResultAction":      (*WebsocketHost).handleUnregisterResultAction,
-	"RegisterPluginTool":          (*WebsocketHost).handleRegisterPluginTool,
-	"UnregisterPluginTool":        (*WebsocketHost).handleUnregisterPluginTool,
-	"ListPluginTools":             (*WebsocketHost).handleListPluginTools,
-	"InvokePluginTool":            (*WebsocketHost).handleInvokePluginTool,
-	"GetUpdatableResult":          (*WebsocketHost).handleGetUpdatableResult,
-	"UpdateResult":                (*WebsocketHost).handleUpdateResult,
-	"UpdatePluginPreview":         (*WebsocketHost).handleUpdatePluginPreview,
-	"UpdatePluginPreviewData":     (*WebsocketHost).handleUpdatePluginPreviewData,
-	"RemoveResult":                (*WebsocketHost).handleRemoveResult,
-	"PushResults":                 (*WebsocketHost).handlePushResults,
-	"ExecuteToolbarMsgAction":     (*WebsocketHost).handleExecuteToolbarMsgAction,
-	"AIChatStream":                (*WebsocketHost).handleAIChatStream,
-	"HttpFetch":                   (*WebsocketHost).handleHttpFetch,
-	"HttpFetchBatch":              (*WebsocketHost).handleHttpFetchBatch,
-	"RequestNetworkPermission":    (*WebsocketHost).handleRequestNetworkPermission,
-	"ListNetworkPermissions":      (*WebsocketHost).handleListNetworkPermissions,
-	"RevokeNetworkPermission":     (*WebsocketHost).handleRevokeNetworkPermission,
-	"RequestFilesystemPermission": (*WebsocketHost).handleRequestFilesystemPermission,
-	"ListFilesystemPermissions":   (*WebsocketHost).handleListFilesystemPermissions,
-	"RevokeFilesystemPermission":  (*WebsocketHost).handleRevokeFilesystemPermission,
-	"OpenURL":                     (*WebsocketHost).handleOpenURL,
-	"CreateAlarm":                 (*WebsocketHost).handleCreateAlarm,
-	"ClearAlarm":                  (*WebsocketHost).handleClearAlarm,
-	"ClearAllAlarms":              (*WebsocketHost).handleClearAllAlarms,
-	"GetAlarm":                    (*WebsocketHost).handleGetAlarm,
-	"ListAlarms":                  (*WebsocketHost).handleListAlarms,
-	"PlayAudio":                   (*WebsocketHost).handlePlayAudio,
-	"ControlAudio":                (*WebsocketHost).handleControlAudio,
-	"GetAudioState":               (*WebsocketHost).handleGetAudioState,
+	"HideApp":                     (*IPCHost).handleHideApp,
+	"ShowApp":                     (*IPCHost).handleShowApp,
+	"IsVisible":                   (*IPCHost).handleIsVisible,
+	"ChangeQuery":                 (*IPCHost).handleChangeQuery,
+	"RefreshQuery":                (*IPCHost).handleRefreshQuery,
+	"Copy":                        (*IPCHost).handleCopy,
+	"Paste":                       (*IPCHost).handlePaste,
+	"Screenshot":                  (*IPCHost).handleScreenshot,
+	"GetCacheFolder":              (*IPCHost).handleGetCacheFolder,
+	"GetThemeColors":              (*IPCHost).handleGetThemeColors,
+	"GetOSPermissionStatus":       (*IPCHost).handleGetOSPermissionStatus,
+	"RequestOSPermission":         (*IPCHost).handleRequestOSPermission,
+	"Notify":                      (*IPCHost).handleNotify,
+	"ShowToastMsg":                (*IPCHost).handleShowToastMsg,
+	"PushAttention":               (*IPCHost).handlePushAttention,
+	"ShowToolbarMsg":              (*IPCHost).handleShowToolbarMsg,
+	"ClearToolbarMsg":             (*IPCHost).handleClearToolbarMsg,
+	"Log":                         (*IPCHost).handleLog,
+	"GetTranslation":              (*IPCHost).handleGetTranslation,
+	"GetSetting":                  (*IPCHost).handleGetSetting,
+	"SaveSetting":                 (*IPCHost).handleSaveSetting,
+	"ListSettings":                (*IPCHost).handleListSettings,
+	"SetSettings":                 (*IPCHost).handleSetSettings,
+	"MatchStrings":                (*IPCHost).handleMatchStrings,
+	"GetDataFolder":               (*IPCHost).handleGetDataFolder,
+	"ReadDataFile":                (*IPCHost).handleReadDataFile,
+	"WriteDataFile":               (*IPCHost).handleWriteDataFile,
+	"DeleteDataFile":              (*IPCHost).handleDeleteDataFile,
+	"ListDataFiles":               (*IPCHost).handleListDataFiles,
+	"CopyFileToData":              (*IPCHost).handleCopyFileToData,
+	"SetSetting":                  (*IPCHost).handleSetSetting,
+	"OnHotkey":                    (*IPCHost).handleOnHotkey,
+	"OnPluginSettingChanged":      (*IPCHost).handleOnPluginSettingChanged,
+	"OnGetDynamicSetting":         (*IPCHost).handleOnGetDynamicSetting,
+	"OnDeepLink":                  (*IPCHost).handleOnDeepLink,
+	"OnUnload":                    (*IPCHost).handleOnUnload,
+	"OnEnterPluginQuery":          (*IPCHost).handleOnEnterPluginQuery,
+	"OnLeavePluginQuery":          (*IPCHost).handleOnLeavePluginQuery,
+	"OnDragOut":                   (*IPCHost).handleOnDragOut,
+	"OnMRURestore":                (*IPCHost).handleOnMRURestore,
+	"RegisterQueryCommands":       (*IPCHost).handleRegisterQueryCommands,
+	"RegisterTriggerKeyword":      (*IPCHost).handleRegisterTriggerKeyword,
+	"GetTriggerKeywords":          (*IPCHost).handleGetTriggerKeywords,
+	"GetPluginInfo":               (*IPCHost).handleGetPluginInfo,
+	"UnregisterTriggerKeyword":    (*IPCHost).handleUnregisterTriggerKeyword,
+	"RegisterResultAction":        (*IPCHost).handleRegisterResultAction,
+	"UnregisterResultAction":      (*IPCHost).handleUnregisterResultAction,
+	"RegisterPluginTool":          (*IPCHost).handleRegisterPluginTool,
+	"UnregisterPluginTool":        (*IPCHost).handleUnregisterPluginTool,
+	"ListPluginTools":             (*IPCHost).handleListPluginTools,
+	"InvokePluginTool":            (*IPCHost).handleInvokePluginTool,
+	"GetUpdatableResult":          (*IPCHost).handleGetUpdatableResult,
+	"UpdateResult":                (*IPCHost).handleUpdateResult,
+	"UpdatePluginPreview":         (*IPCHost).handleUpdatePluginPreview,
+	"UpdatePluginPreviewData":     (*IPCHost).handleUpdatePluginPreviewData,
+	"RemoveResult":                (*IPCHost).handleRemoveResult,
+	"PushResults":                 (*IPCHost).handlePushResults,
+	"ExecuteToolbarMsgAction":     (*IPCHost).handleExecuteToolbarMsgAction,
+	"AIChatStream":                (*IPCHost).handleAIChatStream,
+	"HttpFetch":                   (*IPCHost).handleHttpFetch,
+	"HttpFetchBatch":              (*IPCHost).handleHttpFetchBatch,
+	"RequestNetworkPermission":    (*IPCHost).handleRequestNetworkPermission,
+	"ListNetworkPermissions":      (*IPCHost).handleListNetworkPermissions,
+	"RevokeNetworkPermission":     (*IPCHost).handleRevokeNetworkPermission,
+	"RequestFilesystemPermission": (*IPCHost).handleRequestFilesystemPermission,
+	"ListFilesystemPermissions":   (*IPCHost).handleListFilesystemPermissions,
+	"RevokeFilesystemPermission":  (*IPCHost).handleRevokeFilesystemPermission,
+	"OpenURL":                     (*IPCHost).handleOpenURL,
+	"CreateAlarm":                 (*IPCHost).handleCreateAlarm,
+	"ClearAlarm":                  (*IPCHost).handleClearAlarm,
+	"ClearAllAlarms":              (*IPCHost).handleClearAllAlarms,
+	"GetAlarm":                    (*IPCHost).handleGetAlarm,
+	"ListAlarms":                  (*IPCHost).handleListAlarms,
+	"PlayAudio":                   (*IPCHost).handlePlayAudio,
+	"ControlAudio":                (*IPCHost).handleControlAudio,
+	"GetAudioState":               (*IPCHost).handleGetAudioState,
 }
 
-func (w *WebsocketHost) handleMatchStrings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleMatchStrings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.MatchStringsOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, err
@@ -197,7 +197,7 @@ func (w *WebsocketHost) handleMatchStrings(ctx context.Context, instance *plugin
 }
 
 // handleHttpFetch adapts the HttpFetch wire call to the plugin API.
-func (w *WebsocketHost) handleHttpFetch(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleHttpFetch(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.HttpFetchOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal HttpFetch option: %w", err)
@@ -206,7 +206,7 @@ func (w *WebsocketHost) handleHttpFetch(ctx context.Context, instance *plugin.In
 }
 
 // handleHttpFetchBatch adapts the HttpFetchBatch wire call to the plugin API.
-func (w *WebsocketHost) handleHttpFetchBatch(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleHttpFetchBatch(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.HttpFetchBatchOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal HttpFetchBatch option: %w", err)
@@ -214,7 +214,7 @@ func (w *WebsocketHost) handleHttpFetchBatch(ctx context.Context, instance *plug
 	return instance.API.HttpFetchBatch(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleRequestNetworkPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRequestNetworkPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.NetworkPermissionRequestOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal RequestNetworkPermission option: %w", err)
@@ -222,7 +222,7 @@ func (w *WebsocketHost) handleRequestNetworkPermission(ctx context.Context, inst
 	return instance.API.RequestNetworkPermission(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleListNetworkPermissions(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleListNetworkPermissions(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ListNetworkPermissionsOption
 	if raw := request.Params["option"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &option); err != nil {
@@ -232,7 +232,7 @@ func (w *WebsocketHost) handleListNetworkPermissions(ctx context.Context, instan
 	return instance.API.ListNetworkPermissions(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleRevokeNetworkPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRevokeNetworkPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.RevokeNetworkPermissionOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal RevokeNetworkPermission option: %w", err)
@@ -240,7 +240,7 @@ func (w *WebsocketHost) handleRevokeNetworkPermission(ctx context.Context, insta
 	return instance.API.RevokeNetworkPermission(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleRequestFilesystemPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRequestFilesystemPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.FilesystemPermissionRequestOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal RequestFilesystemPermission option: %w", err)
@@ -248,7 +248,7 @@ func (w *WebsocketHost) handleRequestFilesystemPermission(ctx context.Context, i
 	return instance.API.RequestFilesystemPermission(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleListFilesystemPermissions(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleListFilesystemPermissions(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ListFilesystemPermissionsOption
 	if raw := request.Params["option"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &option); err != nil {
@@ -258,7 +258,7 @@ func (w *WebsocketHost) handleListFilesystemPermissions(ctx context.Context, ins
 	return instance.API.ListFilesystemPermissions(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleRevokeFilesystemPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRevokeFilesystemPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.RevokeFilesystemPermissionOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal RevokeFilesystemPermission option: %w", err)
@@ -267,7 +267,7 @@ func (w *WebsocketHost) handleRevokeFilesystemPermission(ctx context.Context, in
 }
 
 // handleOpenURL adapts the OpenURL wire call to the plugin API.
-func (w *WebsocketHost) handleOpenURL(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleOpenURL(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.OpenURLOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal OpenURL option: %w", err)
@@ -275,7 +275,7 @@ func (w *WebsocketHost) handleOpenURL(ctx context.Context, instance *plugin.Inst
 	return instance.API.OpenURL(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleCreateAlarm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleCreateAlarm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.CreateAlarmOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal CreateAlarm option: %w", err)
@@ -283,7 +283,7 @@ func (w *WebsocketHost) handleCreateAlarm(ctx context.Context, instance *plugin.
 	return instance.API.CreateAlarm(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleClearAlarm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleClearAlarm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ClearAlarmOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal ClearAlarm option: %w", err)
@@ -291,7 +291,7 @@ func (w *WebsocketHost) handleClearAlarm(ctx context.Context, instance *plugin.I
 	return instance.API.ClearAlarm(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleClearAllAlarms(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleClearAllAlarms(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ClearAllAlarmsOption
 	if raw := request.Params["option"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &option); err != nil {
@@ -301,7 +301,7 @@ func (w *WebsocketHost) handleClearAllAlarms(ctx context.Context, instance *plug
 	return instance.API.ClearAllAlarms(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleGetAlarm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleGetAlarm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.GetAlarmOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal GetAlarm option: %w", err)
@@ -309,7 +309,7 @@ func (w *WebsocketHost) handleGetAlarm(ctx context.Context, instance *plugin.Ins
 	return instance.API.GetAlarm(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleListAlarms(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleListAlarms(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ListAlarmsOption
 	if raw := request.Params["option"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &option); err != nil {
@@ -319,7 +319,7 @@ func (w *WebsocketHost) handleListAlarms(ctx context.Context, instance *plugin.I
 	return instance.API.ListAlarms(ctx, option), nil
 }
 
-func (w *WebsocketHost) handlePlayAudio(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handlePlayAudio(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.PlayAudioOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal PlayAudio option: %w", err)
@@ -338,7 +338,7 @@ func (w *WebsocketHost) handlePlayAudio(ctx context.Context, instance *plugin.In
 	return instance.API.PlayAudio(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleControlAudio(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleControlAudio(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ControlAudioOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal ControlAudio option: %w", err)
@@ -346,7 +346,7 @@ func (w *WebsocketHost) handleControlAudio(ctx context.Context, instance *plugin
 	return instance.API.ControlAudio(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleGetAudioState(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleGetAudioState(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.GetAudioStateOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal GetAudioState option: %w", err)
@@ -354,7 +354,7 @@ func (w *WebsocketHost) handleGetAudioState(ctx context.Context, instance *plugi
 	return instance.API.GetAudioState(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleReadDataFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleReadDataFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ReadDataFileOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal ReadDataFile option: %w", err)
@@ -362,7 +362,7 @@ func (w *WebsocketHost) handleReadDataFile(ctx context.Context, instance *plugin
 	return instance.API.ReadDataFile(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleWriteDataFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleWriteDataFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.WriteDataFileOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal WriteDataFile option: %w", err)
@@ -370,7 +370,7 @@ func (w *WebsocketHost) handleWriteDataFile(ctx context.Context, instance *plugi
 	return instance.API.WriteDataFile(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleDeleteDataFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleDeleteDataFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.DeleteDataFileOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal DeleteDataFile option: %w", err)
@@ -378,7 +378,7 @@ func (w *WebsocketHost) handleDeleteDataFile(ctx context.Context, instance *plug
 	return instance.API.DeleteDataFile(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleListDataFiles(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleListDataFiles(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ListDataFilesOption
 	if raw := request.Params["option"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &option); err != nil {
@@ -388,7 +388,7 @@ func (w *WebsocketHost) handleListDataFiles(ctx context.Context, instance *plugi
 	return instance.API.ListDataFiles(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleCopyFileToData(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleCopyFileToData(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.CopyFileToDataOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal CopyFileToData option: %w", err)

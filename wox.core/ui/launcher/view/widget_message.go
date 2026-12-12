@@ -34,11 +34,21 @@ func widgetMessage(p WidgetCardProps, title, subtitle string, w, h float32, empt
 	return widget.Stack{Width: w, Height: h, Children: corners}
 }
 
-func widgetHint(p WidgetCardProps, key, message string, child widget.Widget) widget.Widget {
-	if p.Preview || message == "" {
-		return child
+// widgetHint scopes each trigger to its card and keeps previews noninteractive.
+func widgetHint(p WidgetCardProps, key string, hint component.TooltipProps) widget.Widget {
+	if p.Preview || hint.Message == "" {
+		return hint.Child
 	}
-	return component.WoxTooltip(component.TooltipProps{Key: widget.Key("widget-" + p.Instance.Id + "-" + key), Message: message, Theme: p.Theme, Child: child})
+	hint.Key = widget.Key("widget-" + p.Instance.Id + "-" + key)
+	hint.Theme = p.Theme
+	if p.Declaration.Template == widgetmodel.List {
+		hint.DeferPressToParent = true
+		// The popup keeps its own surface even when the card uses selection colors.
+		if hint.Theme.ControlText.A != 0 {
+			hint.Theme.Text = hint.Theme.ControlText
+		}
+	}
+	return component.WoxTooltip(hint)
 }
 
 // widgetAccessories constrains trailing artwork and text so the item label retains space.
@@ -67,7 +77,8 @@ func widgetAccessories(p WidgetCardProps, spans []widgetmodel.TextSpan, key stri
 			parts = append(parts, widget.TextBlock{Value: span.Text, MaxLines: 1, ShrinkWrap: true, HardEllipsis: true, Style: ui.TextStyle{Size: t.Scaled(component.ResultSubtitleFontSize)}, Color: color})
 		}
 		if len(parts) > 0 {
-			children = append(children, widgetHint(p, key+"-"+strconv.Itoa(i), span.Tooltip, widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(2), CrossAxisAlignment: widget.CrossAxisCenter, Children: parts}))
+			accessory := widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(2), CrossAxisAlignment: widget.CrossAxisCenter, Children: parts}
+			children = append(children, widgetHint(p, key+"-"+strconv.Itoa(i), component.TooltipProps{Message: span.Tooltip, Child: accessory}))
 		}
 	}
 	if len(children) == 0 {

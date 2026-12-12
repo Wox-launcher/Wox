@@ -9,7 +9,7 @@ import (
 )
 
 // handleCreateWindow binds a host callback to the lifetime of the returned window capability.
-func (w *WebsocketHost) handleCreateWindow(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleCreateWindow(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var payload struct {
 		plugin.CreateWindowOption
 		CallbackID string
@@ -33,7 +33,7 @@ func (w *WebsocketHost) handleCreateWindow(ctx context.Context, instance *plugin
 }
 
 // handleWindowOperation resolves the capability only within the calling plugin instance.
-func (w *WebsocketHost) handleWindowOperation(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleWindowOperation(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	owner, ok := instance.API.(interface {
 		PluginWindowByID(string) (*plugin.PluginWindow, bool)
 	})

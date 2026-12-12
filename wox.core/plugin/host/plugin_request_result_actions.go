@@ -9,7 +9,7 @@ import (
 )
 
 // handleRegisterResultAction retains a callback token. Payloads cross the socket only on invocation.
-func (w *WebsocketHost) handleRegisterResultAction(ctx context.Context, owner *plugin.Instance, req JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRegisterResultAction(ctx context.Context, owner *plugin.Instance, req JsonRpcRequest) (any, error) {
 	var wire struct {
 		Action     plugin.ResultActionDescriptor
 		CallbackId string
@@ -43,7 +43,7 @@ func (w *WebsocketHost) handleRegisterResultAction(ctx context.Context, owner *p
 	return owner.API.RegisterResultAction(ctx, option), nil
 }
 
-func (w *WebsocketHost) handleUnregisterResultAction(ctx context.Context, owner *plugin.Instance, req JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleUnregisterResultAction(ctx context.Context, owner *plugin.Instance, req JsonRpcRequest) (any, error) {
 	var option plugin.UnregisterResultActionOption
 	if err := json.Unmarshal([]byte(req.Params["option"]), &option); err != nil {
 		return plugin.UnregisterResultActionResult{ErrMsg: err.Error()}, nil

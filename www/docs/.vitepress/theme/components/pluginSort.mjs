@@ -3,6 +3,7 @@ const PREFERRED_RUNTIME_ORDER = ["wasm", "nodejs", "python", "script"];
 const CAPABILITY_ORDER = [
   "ai",
   "clipboard_write",
+  "query_env",
   "screenshot",
   "os_permission",
   "window",
@@ -33,6 +34,16 @@ const CAPABILITY_COPY = {
     zh: {
       title: "写入剪贴板",
       description: "允许向系统剪贴板写入文本或图片。",
+    },
+  },
+  query_env: {
+    en: {
+      title: "Access to the current query environment",
+      description: "Can read requested details such as the active window title or browser URL when you run a query.",
+    },
+    zh: {
+      title: "访问当前查询的环境信息",
+      description: "发起查询时，插件可以读取它申请的环境信息，例如活动窗口标题或浏览器当前网址。",
     },
   },
   screenshot: {
@@ -145,7 +156,7 @@ export function buildWasmPermissionItems(plugin, lang = "en") {
     items.push({
       key: "network",
       title: isZh ? "网络访问" : "Network access",
-      description: isZh ? "仅允许通过 Wox 向以下域名发起 HTTP 请求：" : "Allowed to send HTTP requests through Wox only to:",
+      description: isZh ? "插件已声明可通过 Wox 访问以下域名。" : "The plugin declares these domains for HTTP requests through Wox.",
       entries: network,
       tone: "default",
     });

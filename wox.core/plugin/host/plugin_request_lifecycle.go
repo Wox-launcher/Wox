@@ -6,7 +6,7 @@ import (
 	"wox/plugin"
 )
 
-func (w *WebsocketHost) handleAcquireKeepAlive(ctx context.Context, i *plugin.Instance, r JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleAcquireKeepAlive(ctx context.Context, i *plugin.Instance, r JsonRpcRequest) (any, error) {
 	var opt plugin.AcquireKeepAliveOption
 	if err := json.Unmarshal([]byte(r.Params["option"]), &opt); err != nil {
 		return plugin.AcquireKeepAliveResult{ErrMsg: err.Error()}, nil
@@ -14,7 +14,7 @@ func (w *WebsocketHost) handleAcquireKeepAlive(ctx context.Context, i *plugin.In
 	return i.API.AcquireKeepAlive(ctx, opt), nil
 }
 
-func (w *WebsocketHost) handleReleaseKeepAlive(ctx context.Context, i *plugin.Instance, r JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleReleaseKeepAlive(ctx context.Context, i *plugin.Instance, r JsonRpcRequest) (any, error) {
 	var opt plugin.ReleaseKeepAliveOption
 	if err := json.Unmarshal([]byte(r.Params["option"]), &opt); err != nil {
 		return plugin.ReleaseKeepAliveResult{ErrMsg: err.Error()}, nil

@@ -10,12 +10,12 @@ import (
 )
 
 // handleRegisterPluginTool adapts the RegisterPluginTool wire call to the plugin API.
-func (w *WebsocketHost) handleRegisterPluginTool(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleRegisterPluginTool(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	return w.registerHostPluginTool(ctx, pluginInstance, request.Params["option"]), nil
 }
 
 // handleUnregisterPluginTool adapts the UnregisterPluginTool wire call to the plugin API.
-func (w *WebsocketHost) handleUnregisterPluginTool(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleUnregisterPluginTool(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.UnregisterPluginToolOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
 		return plugin.UnregisterPluginToolResult{Error: &plugin.PluginToolError{Code: plugin.PluginToolErrorInvalidRegistration, Message: err.Error()}}, nil
@@ -24,7 +24,7 @@ func (w *WebsocketHost) handleUnregisterPluginTool(ctx context.Context, pluginIn
 }
 
 // handleListPluginTools adapts the ListPluginTools wire call to the plugin API.
-func (w *WebsocketHost) handleListPluginTools(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleListPluginTools(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ListPluginToolsOption
 	if raw := request.Params["option"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &option); err != nil {
@@ -35,7 +35,7 @@ func (w *WebsocketHost) handleListPluginTools(ctx context.Context, pluginInstanc
 }
 
 // handleInvokePluginTool adapts the InvokePluginTool wire call to the plugin API.
-func (w *WebsocketHost) handleInvokePluginTool(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleInvokePluginTool(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	parentCtx, parentErr := w.pluginToolCallContext(ctx, request.PluginId, request.Params["PluginToolCallId"])
 	if parentErr != nil {
 		return plugin.InvokePluginToolResult{Error: parentErr}, nil
@@ -48,7 +48,7 @@ func (w *WebsocketHost) handleInvokePluginTool(ctx context.Context, pluginInstan
 }
 
 // registerHostPluginTool binds a remote callback to the lifetime of each tool invocation.
-func (w *WebsocketHost) registerHostPluginTool(ctx context.Context, pluginInstance *plugin.Instance, optionJSON string) plugin.RegisterPluginToolResult {
+func (w *IPCHost) registerHostPluginTool(ctx context.Context, pluginInstance *plugin.Instance, optionJSON string) plugin.RegisterPluginToolResult {
 	var payload struct {
 		Tool       plugin.PluginToolDescriptor
 		CallbackId string
@@ -71,7 +71,7 @@ func (w *WebsocketHost) registerHostPluginTool(ctx context.Context, pluginInstan
 }
 
 // invokeTool binds nested calls to the parent deadline for either registration path.
-func (w *WebsocketHost) invokeTool(callbackCtx context.Context, metadata plugin.Metadata, params map[string]string, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
+func (w *IPCHost) invokeTool(callbackCtx context.Context, metadata plugin.Metadata, params map[string]string, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
 	token := uuid.NewString()
 	w.pluginToolCalls.Store(token, hostPluginToolCall{ctx: callbackCtx, pluginID: metadata.Id})
 	defer w.pluginToolCalls.Delete(token)
@@ -101,7 +101,7 @@ type hostPluginToolCall struct {
 }
 
 // pluginToolCallContext restores trusted state rather than rebuilding deadlines or call chains from wire values.
-func (w *WebsocketHost) pluginToolCallContext(ctx context.Context, pluginID, token string) (context.Context, *plugin.PluginToolError) {
+func (w *IPCHost) pluginToolCallContext(ctx context.Context, pluginID, token string) (context.Context, *plugin.PluginToolError) {
 	if token == "" {
 		return ctx, nil
 	}

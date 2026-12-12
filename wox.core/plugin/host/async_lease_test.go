@@ -3,9 +3,6 @@ package host
 import (
 	"context"
 	"fmt"
-	"github.com/gorilla/websocket"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -238,29 +235,19 @@ func TestAsyncTaskCompletionLifetime(t *testing.T) {
 	for _, ack := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ack=%t", ack), func(t *testing.T) {
 			requests := make(chan JsonRpcRequest, 1)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
-				if err != nil {
-					return
-				}
-				defer conn.Close()
+			w, peer := newIPCTestPeer(t)
+			w.hostProcess = &hostProcess{done: make(chan struct{})}
+			w.owner.Store(&plugin.Instance{})
+			go func() {
 				var req JsonRpcRequest
-				if conn.ReadJSON(&req) != nil {
+				if readTestRPC(peer, &req) != nil {
 					return
 				}
 				requests <- req
 				if ack {
-					_ = conn.WriteJSON(JsonRpcResponse{Id: req.Id, Type: JsonRpcTypeResponse})
+					_ = writeTestRPC(peer, JsonRpcResponse{Id: req.Id, Type: JsonRpcTypeResponse})
 				}
-				_, _, _ = conn.ReadMessage()
-			}))
-			defer server.Close()
-			client := util.NewWebsocketClient("ws" + strings.TrimPrefix(server.URL, "http"))
-			defer client.Close(context.Background())
-			w := &WebsocketHost{host: requestTestRuntime{}, ws: client, hostProcess: &hostProcess{done: make(chan struct{})}, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
-			w.owner.Store(&plugin.Instance{})
-			client.OnMessage(t.Context(), func(data []byte) { w.onMessage(string(data)) })
-			require.NoError(t, client.Connect(t.Context()))
+			}()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan error, 1)
@@ -270,7 +257,7 @@ func TestAsyncTaskCompletionLifetime(t *testing.T) {
 			if ack {
 				require.NoError(t, <-done)
 				require.Equal(t, 1, w.requestMap.Len())
-				require.NoError(t, client.Connect(t.Context()))
+				peer.Close(t.Context())
 			} else {
 				cancel()
 				require.ErrorIs(t, <-done, context.Canceled)

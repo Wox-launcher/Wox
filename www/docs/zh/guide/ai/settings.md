@@ -24,6 +24,15 @@ provider 列表会分成 **API** 和 **已安装的 CLI**。API provider 使用�
 | Model | 聊天、命令或生成类功能使用的模型。 |
 | CLI | 已安装 CLI provider 使用的本地命令。 |
 
+## MCP OAuth 回调
+
+配置服务商的回调地址时，请先确认 Wox 版本。
+
+- **v2.5.1 和 v2.5.2-beta.2** 使用固定地址 `http://127.0.0.1:19788/mcp/oauth/callback`。
+- **开发版**每次授权时由系统分配临时端口。服务商需要支持 `http://127.0.0.1:<端口>/mcp/oauth/callback` 中的动态端口。
+
+开发版会在收到回调、取消请求或等待满 5 分钟后关闭监听。授权使用 PKCE，无需开启本地 HTTP API。
+
 ## 安全注意事项
 
 - 把 API key 当作密码处理。

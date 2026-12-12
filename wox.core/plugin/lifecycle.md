@@ -16,14 +16,14 @@ This document defines the target architecture for Node.js and Python plugin isol
 
 ### One Plugin Per Process
 
-- Core manages one `WebsocketHost` instance per active plugin process instead of one shared host per runtime (`Nodejs` / `Python`).
-- Each host process loads at most one plugin, preserving the existing `WOX_HOST_SECRET` loopback WebSocket protocol (`X-Wox-Host-Protocol`) as the transport boundary.
+- Core manages one `IPCHost` instance per active plugin process instead of one shared host per runtime (`Nodejs` / `Python`).
+- Each host process loads at most one plugin, authenticating with `WOX_HOST_SECRET` on a Core-owned Unix socket or Windows named pipe.
 - When a plugin process exits, the OS reclaims its entire V8/Python heap, C/C++ malloc arenas, fragmentation, and native extension memory immediately.
 
 ### Warm Standby Pool
 
 - Core pre-warms one empty host each for Node.js and Python runtimes with enabled plugins. The device preference in Plugin Processes is on by default. Turning it off reclaims the empty hosts and starts plugin hosts on demand.
-- A standby host is already spawned and WebSocket-connected with no plugin loaded. When a sleeping plugin is triggered, Core dispatches `loadPlugin` + `init` into a standby host, converts that process into the plugin's dedicated host, and replenishes the pool asynchronously if needed.
+- A standby host is already spawned and connected over private IPC with no plugin loaded. When a sleeping plugin is triggered, Core dispatches `loadPlugin` + `init` into a standby host, converts that process into the plugin's dedicated host, and replenishes the pool asynchronously if needed.
 - When the launcher remains hidden across an idle window, Core reclaims standby hosts so an idle launcher keeps zero unused runtime processes alive.
 
 ### Default Idle Exit (`on_demand`)
@@ -125,7 +125,7 @@ To ensure sleeping plugins remain discoverable and routable with zero process wa
 ## Implementation Breakdown
 
 1. **Core Process & Host Refactor (`wox.core/plugin`, `wox.core/plugin/host`)**:
-   - Decouple `WebsocketHost` from per-runtime singletons into per-plugin instances plus one optional standby host per runtime.
+   - Decouple `IPCHost` from per-runtime singletons into per-plugin instances plus one optional standby host per runtime.
    - Add Unix process-group (`Setpgid`) and Windows Job Object isolation for non-detached child cleanup.
    - Implement idle-exit timer, `AcquireKeepAlive` / `ReleaseKeepAlive`, `scheduled` runner with 60s timeout, and per-plugin watchdog.
 2. **Manifest, SDKs & Hosts (`wox.core/plugin/metadata.go`, `wox.plugin.*`, `wox.plugin.host.*`)**:

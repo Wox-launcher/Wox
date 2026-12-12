@@ -102,3 +102,20 @@ func TestSettingsWindowDoesNotMarkLauncherSessionVisible(t *testing.T) {
 		t.Fatal("closing settings must leave hidden launcher hidden")
 	}
 }
+
+// Late delivery after a window closes and external requests must never reach the primary view.
+func TestHeadlessAndUnknownSessionsDoNotTargetPrimary(t *testing.T) {
+	primary := &toolbarWarningTestView{id: "primary"}
+	m := &Manager{primaryView: primary}
+	if m.getViewForSession("api-test") != nil || m.getViewForSession("destroyed") != nil {
+		t.Fatal("unexpected fallback to primary")
+	}
+	if m.getViewForSession("") != primary || m.getViewForSession("core-hotkey") != primary {
+		t.Fatal("core UI routing changed")
+	}
+	impl := &uiImpl{isVisible: true}
+	ctx := util.WithSessionContext(t.Context(), "api-test")
+	if impl.IsVisible(ctx) {
+		t.Fatal("headless session inherited launcher visibility")
+	}
+}

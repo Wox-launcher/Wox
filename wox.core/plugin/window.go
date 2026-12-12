@@ -215,6 +215,9 @@ func windowResult(err error) WindowResult {
 
 // CreateWindow creates a hidden instance and installs callbacks before native content loads.
 func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) CreateWindowResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return CreateWindowResult{WindowResult: windowResult(util.ErrRequiresInteraction)}
+	}
 	if a.pluginInstance == nil || a.windowSuspended.Load() {
 		return CreateWindowResult{WindowResult: windowResult(errors.New("plugin instance unavailable"))}
 	}
@@ -319,28 +322,34 @@ func (w *PluginWindow) valid() bool {
 }
 
 // call rejects stale capabilities before crossing into the UI thread. Driver methods serialize native state.
-func (w *PluginWindow) call(fn func() error) WindowResult {
+func (w *PluginWindow) call(ctx context.Context, fn func() error) WindowResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return windowResult(util.ErrRequiresInteraction)
+	}
 	if !w.valid() {
 		return windowResult(errors.New("plugin unloaded"))
 	}
 	return windowResult(fn())
 }
 func (w *PluginWindow) Show(ctx context.Context, o WindowShowOption) WindowShowResult {
-	return WindowShowResult{w.call(func() error { return w.driver.Show(o) })}
+	return WindowShowResult{w.call(ctx, func() error { return w.driver.Show(o) })}
 }
 func (w *PluginWindow) Hide(ctx context.Context, o WindowHideOption) WindowHideResult {
-	return WindowHideResult{w.call(w.driver.Hide)}
+	return WindowHideResult{w.call(ctx, w.driver.Hide)}
 }
 func (w *PluginWindow) Close(ctx context.Context, o WindowCloseOption) WindowCloseResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return WindowCloseResult{windowResult(util.ErrRequiresInteraction)}
+	}
 	return WindowCloseResult{windowResult(w.driver.Close())}
 }
 func (w *PluginWindow) SetOptions(ctx context.Context, o WindowSetOptionsOption) WindowSetOptionsResult {
-	return WindowSetOptionsResult{w.call(func() error { return w.driver.SetOptions(o) })}
+	return WindowSetOptionsResult{w.call(ctx, func() error { return w.driver.SetOptions(o) })}
 }
 
 // GetBounds reads the current native frame, including interactive moves and resizes.
 func (w *PluginWindow) GetBounds(ctx context.Context, o WindowGetBoundsOption) (r WindowGetBoundsResult) {
-	r.WindowResult = w.call(func() (err error) { r.Bounds, r.RestoreBounds, err = w.driver.GetBounds(); return err })
+	r.WindowResult = w.call(ctx, func() (err error) { r.Bounds, r.RestoreBounds, err = w.driver.GetBounds(); return err })
 	return
 }
 
@@ -348,7 +357,7 @@ func (w *PluginWindow) GetBounds(ctx context.Context, o WindowGetBoundsOption) (
 // When Content or ContentBase64 is supplied, Core writes the selected file directly so sandboxed plugins
 // can export without broad filesystem write access.
 func (w *PluginWindow) SaveFile(ctx context.Context, o WindowSaveFileOption) (r WindowSaveFileResult) {
-	r.WindowResult = w.call(func() (err error) { r.Path, err = w.driver.SaveFile(o); return err })
+	r.WindowResult = w.call(ctx, func() (err error) { r.Path, err = w.driver.SaveFile(o); return err })
 	r.Cancelled = r.Success && r.Path == ""
 	if !r.Success || r.Cancelled || (o.Content == "" && o.ContentBase64 == "") {
 		return
@@ -377,17 +386,17 @@ func (w *PluginWindow) SaveFile(ctx context.Context, o WindowSaveFileOption) (r 
 	return
 }
 func (c *PluginWindowContent) Set(ctx context.Context, o WindowContentSetOption) WindowContentSetResult {
-	return WindowContentSetResult{c.window.call(func() error { return c.window.driver.SetContent(o.Content) })}
+	return WindowContentSetResult{c.window.call(ctx, func() error { return c.window.driver.SetContent(o.Content) })}
 }
 
 // Update applies a new woxview tree without replacing the document, so scroll offsets and input state survive.
 func (c *PluginWindowContent) Update(ctx context.Context, o WindowContentUpdateOption) WindowContentUpdateResult {
-	return WindowContentUpdateResult{c.window.call(func() error { return c.window.driver.UpdateContent(o) })}
+	return WindowContentUpdateResult{c.window.call(ctx, func() error { return c.window.driver.UpdateContent(o) })}
 }
 
 // Command accepts a local operation for execution after the next content layout.
 func (c *PluginWindowContent) Command(ctx context.Context, o WindowContentCommandOption) WindowContentCommandResult {
-	return WindowContentCommandResult{c.window.call(func() error { return c.window.driver.ContentCommand(o) })}
+	return WindowContentCommandResult{c.window.call(ctx, func() error { return c.window.driver.ContentCommand(o) })}
 }
 
 // PluginWindowByID only resolves windows owned by this live API instance, for the host RPC adapter.

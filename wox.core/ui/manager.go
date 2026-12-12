@@ -21,6 +21,7 @@ import (
 	"wox/analytics"
 	"wox/common"
 	"wox/common/icons"
+	"wox/developerapi"
 	corehotkey "wox/hotkey"
 	"wox/i18n"
 	"wox/plugin"
@@ -70,13 +71,13 @@ type resolvedThemeCacheEntry struct {
 }
 
 type Manager struct {
-	activeQueries  *util.HashMap[string, context.CancelCauseFunc]
-	hotkeyService  *corehotkey.Service
-	ui             common.UI
-	viewMu         sync.RWMutex
-	primaryView    contract.View
-	views          map[string]contract.View
-	serverPort     int
+	activeQueries *util.HashMap[string, context.CancelCauseFunc]
+	hotkeyService *corehotkey.Service
+	ui            common.UI
+	viewMu        sync.RWMutex
+	primaryView   contract.View
+	views         map[string]contract.View
+
 	themes         *util.HashMap[string, common.Theme]
 	resolvedThemes *util.HashMap[string, resolvedThemeCacheEntry]
 	themeFileIDs   *util.HashMap[string, string]
@@ -255,14 +256,16 @@ func (m *Manager) UnregisterView(sessionID string) {
 }
 
 func (m *Manager) getViewForSession(sessionID string) contract.View {
+	if util.IsHeadlessSession(sessionID) {
+		return nil
+	}
 	m.viewMu.RLock()
 	defer m.viewMu.RUnlock()
-	if sessionID != "" {
-		if view := m.views[sessionID]; view != nil {
-			return view
-		}
+	// Only untargeted and Core-initiated calls implicitly target the launcher.
+	if sessionID == "" || strings.HasPrefix(sessionID, "core-") {
+		return m.primaryView
 	}
-	return m.primaryView
+	return m.views[sessionID]
 }
 
 func (m *Manager) applyTerminalChunk(ctx context.Context, uiSessionID string, chunk terminal.TerminalChunk) {
@@ -970,10 +973,6 @@ func normalizeHotkeyToken(token string) string {
 
 func isHotkeyModifierToken(token string) bool {
 	return token == "ctrl" || token == "shift" || token == "alt" || token == "meta"
-}
-
-func (m *Manager) UpdateServerPort(port int) {
-	m.serverPort = port
 }
 
 func (m *Manager) GetCurrentTheme(ctx context.Context) common.Theme {
@@ -2131,6 +2130,7 @@ func (m *Manager) ExitApp(ctx context.Context) {
 func (m *Manager) exitApp(ctx context.Context, cleanupPrivateSession bool) {
 	m.exitOnce.Do(func() {
 		util.GetLogger().Info(ctx, "start quitting")
+		developerapi.Default.Stop()
 		plugin.GetPluginManager().Stop(ctx)
 		// Hyprland bindings live in the compositor and can launch Wox again after it exits.
 		m.hotkeyService.UnregisterAll(ctx)

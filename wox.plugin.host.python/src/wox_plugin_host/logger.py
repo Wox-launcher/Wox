@@ -19,7 +19,7 @@ def update_log_directory(log_directory: str) -> None:
 
 
 async def log(trace_id: str, level: str, msg: str) -> None:
-    """Log a message to both file and websocket if available"""
+    """Log a message to both file and IPC if available"""
     logger.log(level.upper(), f"{trace_id} [{level}] {msg}")
 
     if plugin_manager.current_connection is not None:
@@ -35,7 +35,7 @@ async def log(trace_id: str, level: str, msg: str) -> None:
                 )
             )
         except Exception as e:
-            logger.error(f"Failed to send log message through websocket: {type(e).__name__}")
+            logger.error(f"Failed to send log message through IPC: {type(e).__name__}")
 
 
 async def debug(trace_id: str, msg: str) -> None:

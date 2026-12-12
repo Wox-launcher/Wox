@@ -13,6 +13,7 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"image"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -112,6 +113,7 @@ func (b *windowsBackend) StartMedia(_ context.Context, opts MediaStartOptions, c
 		C.float(opts.Volume),
 		C.int(loopInt),
 		C.int(opts.SpectrumBands),
+		nativeFlag(opts.StartPaused), nativeFlag(opts.Video),
 		(*C.char)(unsafe.Pointer(&errBuf[0])),
 		C.int(len(errBuf)),
 	)
@@ -253,4 +255,16 @@ func woxWinAudioOnPCM(sessionID C.uint64_t, samples *C.float, count C.int, sampl
 	if levels, emit := analyzer.PushPCM(src, int(sampleRate), time.Now()); emit {
 		cb(levels)
 	}
+}
+
+func (s *windowsMediaSession) Seek(seconds float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return seek(s.handle, seconds)
+}
+
+func (s *windowsMediaSession) VideoFrame() *image.RGBA {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return videoFrame(s.handle)
 }

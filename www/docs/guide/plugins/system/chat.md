@@ -28,6 +28,7 @@ For example, mention the Unsplash plugin and ask it to change your desktop wallp
 | --- | --- |
 | Fallback Search | Offer an AI Chat result when no non-debounced plugin has returned a result yet. Results from debounced plugins may still appear later. |
 | Default Model | Provider and model used for a new conversation. Sending a chat also remembers its model for the next new conversation. |
+| Max tool-call rounds | Wox allows 100 rounds of tool calls per message by default. Enter a positive integer or `-1` to remove the Wox limit. Send another message to continue after reaching the limit. |
 
 Configure providers, MCP servers, and skills in **Settings -> AI**, separately from the AI Chat plugin settings. See [AI Settings](../../ai/settings.md) for provider setup. The plugin's trigger keywords can also be changed on its settings page.
 

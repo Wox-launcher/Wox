@@ -24,6 +24,15 @@ The provider list is grouped into **API** and **Installed CLI**. API providers u
 | Model | The model used by chat, commands, or generation features. |
 | CLI | The installed local command for an Installed CLI provider. |
 
+## MCP OAuth callback
+
+Check your Wox version before configuring the callback URL with your provider.
+
+- **Wox v2.5.1 and v2.5.2-beta.2** use the fixed URL `http://127.0.0.1:19788/mcp/oauth/callback`.
+- **Development builds** request a temporary port from the OS for each authorization. The provider must accept a dynamic port in `http://127.0.0.1:<port>/mcp/oauth/callback`.
+
+In development builds, Wox closes the listener when it receives the callback, the request is canceled, or the five-minute wait expires. This flow uses PKCE and works with the local HTTP API switched off.
+
 ## Security Notes
 
 - Treat API keys like passwords.

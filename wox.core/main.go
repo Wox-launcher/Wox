@@ -2,27 +2,22 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/Masterminds/semver/v3"
-	"io"
-	"net/http"
+
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
-	"strconv"
-	"time"
 	"wox/ai"
 	"wox/analytics"
-	"wox/appcontrol"
 	"wox/cloudsync"
 	"wox/database"
+	"wox/developerapi"
 	"wox/internal/apphelpers"
 	"wox/migration"
 	"wox/network"
+	"wox/plugin/system/browserbridge"
 	"wox/privacy"
 	"wox/supervisor"
 	"wox/telemetry"
@@ -136,6 +131,13 @@ func main() {
 	// without opening their UI. Clear it once, before spawning any child processes,
 	// rather than changing the process environment around concurrent Shell launches.
 	_ = os.Unsetenv("ELECTRON_RUN_AS_NODE")
+	if browserbridge.IsHostInvocation(os.Args[1:]) {
+		dir, err := util.ResolveWoxDataDirectory()
+		if err != nil || browserbridge.RunHost(dir) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if code, handled := apphelpers.Dispatch(os.Args[1:]); handled {
 		os.Exit(code)
 	}
@@ -196,6 +198,7 @@ func main() {
 		return nil
 	})
 	mainthread.SetDispatcher(nil)
+	developerapi.Default.Stop()
 	if embeddedGoUIApp != nil {
 		_ = embeddedGoUIApp.Close()
 	}
@@ -209,7 +212,7 @@ func run() {
 	ctx := util.NewTraceContext()
 	// Check for an existing instance before private-mode cleanup so a second launch
 	// cannot wipe files owned by a running session; cleanup also precedes location init.
-	existingPort, err := prepareStartupSession(ctx, supervisor.GetManager().IsChildArg(os.Args))
+	primary, err := prepareStartupSession(ctx, supervisor.GetManager().IsChildArg(os.Args))
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "failed to prepare private Wox session: %v\n", err)
 		os.Exit(1)
@@ -250,36 +253,13 @@ func run() {
 	// Running the full startup sequence in that case wastes time and leaves an orphan process,
 	// because the native UI event loop keeps the main goroutine alive even after run()
 	// returns. Using os.Exit(0) is the only reliable way to terminate cleanly here.
-	if existingPort > 0 {
-		util.GetLogger().Info(ctx, fmt.Sprintf("there is existing instance running, port: %d", existingPort))
-
-		if len(startupDeepLinks) > 0 {
-			for _, deeplink := range startupDeepLinks {
-				_, postDeepLinkErr := util.HttpPost(ctx, fmt.Sprintf("http://127.0.0.1:%d/deeplink", existingPort), map[string]string{
-					"deeplink": deeplink,
-				})
-				if postDeepLinkErr != nil {
-					util.GetLogger().Error(ctx, fmt.Sprintf("failed to post deeplink to existing instance: %s", postDeepLinkErr.Error()))
-				} else {
-					util.GetLogger().Info(ctx, "post deeplink to existing instance successfully, bye~")
-				}
-			}
-			// Exit regardless of success/failure: this process has no further role.
-			os.Exit(0)
+	if primary == nil {
+		if err := forwardLaunch(startupDeepLinks); err != nil {
+			util.GetLogger().Error(ctx, fmt.Sprintf("forward launch: %v", err))
+			os.Exit(1)
 		}
-
-		// show existing instance if no deeplink is provided
-		_, postShowErr := util.HttpPost(ctx, fmt.Sprintf("http://127.0.0.1:%d/show", existingPort), "")
-		if postShowErr != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("failed to show existing instance: %s", postShowErr.Error()))
-		} else {
-			util.GetLogger().Info(ctx, "show existing instance successfully, bye~")
-		}
-		// Exit regardless: the main goroutine is blocked in mainthread's event loop and will
-		// never terminate on its own, so os.Exit is required to avoid a zombie process.
 		os.Exit(0)
 	}
-
 	if util.IsProd() || supervisor.DebugModeEnabled() {
 		if captureErr := supervisor.GetManager().ConfigureCrashCapture(ctx, crashCaptureAssets()); captureErr != nil {
 			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to configure crash capture: %s", captureErr.Error()))
@@ -291,6 +271,7 @@ func run() {
 		if supervisorErr := supervisor.GetManager().StartSupervisorDetached(ctx, true, startupArgs...); supervisorErr != nil {
 			util.GetLogger().Error(ctx, fmt.Sprintf("failed to start crash supervisor; continuing without supervision: %s", supervisorErr.Error()))
 		} else {
+			primary.Close()
 			util.GetLogger().Info(ctx, "crash supervisor started, exiting bootstrap process")
 			os.Exit(0)
 		}
@@ -302,6 +283,7 @@ func run() {
 		if relaunchErr := util.RelaunchLinuxFromDesktopEntry(ctx); relaunchErr != nil {
 			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to relaunch from Linux desktop entry: %s", relaunchErr.Error()))
 		} else {
+			primary.Close()
 			util.GetLogger().Info(ctx, "relaunched from Linux desktop entry, exiting current process")
 			supervisor.GetManager().MarkCleanExit(ctx)
 			os.Exit(0)
@@ -326,28 +308,6 @@ func run() {
 	if err := migration.Run(ctx); err != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to run migration: %s", err.Error()))
 		// In some cases, we might want to exit if migration fails, but for now we just log it.
-	}
-
-	serverPort, serverPortErr := resolveServerPort(ctx)
-	if serverPortErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to get server port: %s", serverPortErr.Error()))
-		return
-	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("server port: %d", serverPort))
-	ui.GetUIManager().UpdateServerPort(serverPort)
-	common.SetServerPort(serverPort)
-
-	writeErr := os.WriteFile(util.GetLocation().GetAppLockPath(), []byte(fmt.Sprintf("%d", serverPort)), 0644)
-	if writeErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to write lock file: %s", writeErr.Error()))
-	}
-	controlToken, tokenErr := generateControlToken()
-	if tokenErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to generate control token: %s", tokenErr.Error()))
-		controlToken = ""
-	} else if err := os.WriteFile(util.GetLocation().GetAppControlTokenPath(), []byte(controlToken), 0o600); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to write control token: %s", err.Error()))
-		controlToken = ""
 	}
 
 	skipOther, hookErr := windowhook.PrepareRuntime(resource.OthersFS)
@@ -546,166 +506,19 @@ func run() {
 	} else if automationInfo.Address != "" {
 		util.GetLogger().Info(ctx, fmt.Sprintf("test automation listening on %s", automationInfo.Address))
 	}
-	util.Go(ctx, "start primary instance control server", func() {
-		err := appcontrol.ServeAndWait(ctx, serverPort, appcontrol.Handlers{
-			PreviewFileMedia: appcontrol.NewFileMediaHandler(),
-			Show: func(requestCtx context.Context) error {
+	util.Go(ctx, "primary instance IPC", func() {
+		serveLaunches(primary, func(links []string) {
+			requestCtx := util.NewTraceContext()
+			if len(links) == 0 {
 				ui.GetUIManager().GetUI(requestCtx).ShowApp(requestCtx, common.ShowContext{SelectAll: true})
-				return nil
-			},
-			DeepLink: func(requestCtx context.Context, deepLink string) error {
-				ui.GetUIManager().ProcessDeeplink(requestCtx, deepLink)
-				return nil
-			},
-			ControlToken:  controlToken,
-			InstallPlugin: installLocalPluginPackage,
-		})
-		if err != nil {
-			util.GetLogger().Error(ctx, fmt.Sprintf("primary instance control server stopped: %s", err.Error()))
-		}
-	})
-}
-
-func resolveServerPort(ctx context.Context) (int, error) {
-	if util.IsProd() {
-		return util.GetAvailableTcpPort(ctx)
-	}
-
-	testPort, testErr := util.GetTestServerPortOverride()
-	if testErr == nil {
-		return testPort, nil
-	}
-
-	return util.DefaultDevServerPort, nil
-}
-
-func prepareStartupSession(ctx context.Context, supervisedChild bool) (int, error) {
-	if existingPort := getExistingInstancePort(ctx); existingPort > 0 {
-		return existingPort, nil
-	}
-	if supervisedChild {
-		return 0, privacy.PrepareAtStartupForSupervisedChild()
-	}
-	return 0, privacy.PrepareAtStartup()
-}
-
-// getExistingInstancePort retrieves the instance port from the existing instance lock file
-// without initializing Location or Logger, returning 0 if no live instance responds.
-func getExistingInstancePort(ctx context.Context) int {
-	filePath, err := util.ResolveAppLockPath()
-	if err != nil {
-		return 0
-	}
-
-	file, err := os.ReadFile(filePath)
-	if err != nil {
-		return 0
-	}
-
-	port, err := strconv.Atoi(strings.TrimSpace(string(file)))
-	if err != nil || port <= 0 {
-		return 0
-	}
-
-	transport := &http.Transport{Proxy: nil}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Timeout:   2 * time.Second,
-		Transport: transport,
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/ping", port), nil)
-	if err != nil {
-		return 0
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0
-	}
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0
-	}
-
-	if !strings.Contains(string(body), "pong") {
-		return 0
-	}
-
-	return port
-}
-
-func generateControlToken() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
-}
-
-// installLocalPluginPackage validates and installs a local .wox package via the authenticated control server.
-func installLocalPluginPackage(ctx context.Context, rawPath string) (appcontrol.InstallPluginResult, error) {
-	ctx = util.WithCoreSessionContext(ctx)
-	filePath, ok := util.PluginPackagePathFromArg(rawPath)
-	if !ok || !util.IsPluginPackagePath(filePath) {
-		return appcontrol.InstallPluginResult{}, fmt.Errorf("invalid plugin package path: %s", rawPath)
-	}
-	info, statErr := os.Stat(filePath)
-	if statErr != nil {
-		return appcontrol.InstallPluginResult{}, statErr
-	}
-	if info.IsDir() {
-		return appcontrol.InstallPluginResult{}, fmt.Errorf("plugin package path is a directory: %s", filePath)
-	}
-
-	metadata, err := plugin.GetStoreManager().ParsePluginManifestFromLocal(ctx, filePath)
-	if err != nil {
-		return appcontrol.InstallPluginResult{}, err
-	}
-
-	verbKey := "plugin_installer_verb_install_past"
-	if existing := plugin.GetPluginManager().GetPluginInstanceById(metadata.Id); existing != nil {
-		verbKey = "plugin_installer_verb_reinstall_past"
-		installedVer, installedErr := semver.NewVersion(existing.Metadata.Version)
-		nextVer, nextErr := semver.NewVersion(metadata.Version)
-		if installedErr == nil && nextErr == nil {
-			if installedVer.LessThan(nextVer) {
-				verbKey = "plugin_installer_verb_upgrade_past"
-			} else if installedVer.GreaterThan(nextVer) {
-				verbKey = "plugin_installer_verb_downgrade_past"
+				return
 			}
-		}
-	}
-
-	if err := plugin.GetStoreManager().InstallFromLocalWithProgress(ctx, filePath, nil); err != nil {
-		return appcontrol.InstallPluginResult{}, err
-	}
-
-	result := appcontrol.InstallPluginResult{
-		PluginID:        metadata.Id,
-		Name:            metadata.GetName(ctx),
-		Version:         metadata.Version,
-		Runtime:         metadata.Runtime,
-		TriggerKeywords: slices.Clone(metadata.TriggerKeywords),
-	}
-	if installed := plugin.GetPluginManager().GetPluginInstanceById(metadata.Id); installed != nil {
-		result.Name = installed.GetName(ctx)
-		result.Version = installed.Metadata.Version
-		result.Runtime = installed.Metadata.Runtime
-		result.TriggerKeywords = slices.Clone(installed.ConfiguredTriggerKeywords())
-	}
-
-	if sharedUI := ui.GetUIManager().GetUI(ctx); sharedUI != nil {
-		actionVerb := i18n.GetI18nManager().TranslateWox(ctx, verbKey)
-		text := fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_installer_action_success"), result.Name, actionVerb)
-		sharedUI.ShowToast(ctx, common.ToastMsg{
-			Icon:           icons.Get(icons.StatusInstalled).String(),
-			Text:           text,
-			DisplaySeconds: 5,
+			for _, link := range links {
+				ui.GetUIManager().ProcessDeeplink(requestCtx, link)
+			}
 		})
+	})
+	if err := developerapi.Default.Start(ctx); err != nil {
+		util.GetLogger().Error(ctx, fmt.Sprintf("start developer API: %v", err))
 	}
-
-	return result, nil
 }

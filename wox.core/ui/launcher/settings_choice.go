@@ -94,6 +94,12 @@ func (c *generalSettingsController) openOrActivateSetting() {
 	if item.disabled {
 		return
 	}
+	if item.key == "DeveloperAPIToken" {
+		if host := c.settings.host; host != nil {
+			host.RequestFocus(launcherview.DeveloperTokenRevealKey)
+		}
+		return
+	}
 	if item.text || isBooleanSettingItem(item) {
 		c.activateSetting(1)
 		return

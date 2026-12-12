@@ -18,7 +18,7 @@ When plugins take on more of that work, relying only on Node.js and Python runs 
 2. **Broad host trust**: Node.js and Python plugins run with the same filesystem, environment, and network access as your system account. As more community plugins appear, it is hard to tell which files a plugin reads or which servers it contacts.
 3. **Process overhead**: Even with per-plugin process isolation and on-demand startup, each active plugin still carries a separate Node.js or Python interpreter process.
 
-To address all three, we plan to introduce a built-in **Wox WASM** (WebAssembly) plugin runtime in Wox `v2.5.2`.
+Starting with `v2.5.2-beta.1`, Wox includes a built-in **Wox WASM** (WebAssembly) plugin runtime.
 
 ## Zero setup and lighter on-demand execution
 
@@ -33,9 +33,9 @@ For everyday use, two things change right away:
 
 WASM plugins run in a stripped-down WASI environment where direct host filesystem access, environment variables, and raw network sockets are turned off by default. Everything a plugin wants to reach must be declared under `Permissions` in `plugin.json` and enforced by Wox Core:
 
-- **Domain allowlists**: Without `Permissions.Network`, all HTTP requests are blocked. When domains are declared (such as `api.example.com` or `*.example.com`), Core checks the destination on every request and every redirect hop.
+- **Domain allowlists** apply to every HTTP request and redirect. Plugins declare hosts such as `api.example.com` or `*.example.com` in `Permissions.Network`. Plugins that declare `Permissions.AllowCustomNetwork` can also ask you to approve additional hosts at runtime. Wox blocks requests to hosts outside these two lists.
 - **Explicit capabilities**: Sensitive actions—writing to the clipboard, opening URLs, playing audio, scheduling alarms, opening custom windows, or reading and opening user-selected folders—must be declared individually.
-- **User-selected folders only**: Even with `filesystem_read` or `open_folder`, a WASM plugin can only access folders you explicitly pick in its settings or approve when prompted at runtime. Default values in `plugin.json` never grant access on their own.
+- **Folder access** is limited to paths you specify in plugin settings or approve at runtime. `filesystem_read` allows reading and `open_folder` allows opening a folder. Neither grants write access. Default paths in `plugin.json` grant no access on their own.
 - **Safe custom URL schemes**: Plugins can declare app schemes such as `obsidian` in `URLSchemes`, while dangerous or script schemes like `file` and `javascript` are rejected.
 
 You can verify these boundaries directly in the Wox UI:

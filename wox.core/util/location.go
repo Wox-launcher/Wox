@@ -23,7 +23,11 @@ func ExpandHomeDir(targetPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(homeDir, targetPath[1:]), nil
+	// Both slash styles are accepted above, including a Windows path on Unix.
+	if len(targetPath) == 1 {
+		return homeDir, nil
+	}
+	return filepath.Join(homeDir, targetPath[2:]), nil
 }
 
 var locationInstance *Location
@@ -56,8 +60,7 @@ type Location struct {
 // It has to already exist beside the executable. Creating it automatically would make every launch portable.
 const portableUserDataDirectoryName = "wox-user"
 
-const appLockFileName = "wox.lock"
-const appControlTokenFileName = "wox.control.token"
+const developerTokenFileName = "wox.control.token"
 
 // currentExecutablePath is replaced by tests that need a fake binary location.
 var currentExecutablePath = os.Executable
@@ -81,22 +84,13 @@ func ResolveWoxDataDirectory() (string, error) {
 	return filepath.Join(dirname, ".wox"), nil
 }
 
-// ResolveAppLockPath returns the lock file path without initializing Location or creating directories.
-func ResolveAppLockPath() (string, error) {
+// ResolveDeveloperTokenPath returns the developer API token file path without initializing Location or creating directories.
+func ResolveDeveloperTokenPath() (string, error) {
 	woxDataDirectory, err := ResolveWoxDataDirectory()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(woxDataDirectory, appLockFileName), nil
-}
-
-// ResolveAppControlTokenPath returns the control token file path without initializing Location or creating directories.
-func ResolveAppControlTokenPath() (string, error) {
-	woxDataDirectory, err := ResolveWoxDataDirectory()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(woxDataDirectory, appControlTokenFileName), nil
+	return filepath.Join(woxDataDirectory, developerTokenFileName), nil
 }
 
 func (l *Location) Init() error {
@@ -477,14 +471,6 @@ func (l *Location) GetScreenshotDirectory() string {
 // GetLegacyScreenshotDirectory returns the pre-user-data screenshot directory for migration only.
 func (l *Location) GetLegacyScreenshotDirectory() string {
 	return path.Join(l.woxDataDirectory, "screenshots")
-}
-
-func (l *Location) GetAppLockPath() string {
-	return filepath.Join(l.GetWoxDataDirectory(), appLockFileName)
-}
-
-func (l *Location) GetAppControlTokenPath() string {
-	return filepath.Join(l.GetWoxDataDirectory(), appControlTokenFileName)
 }
 
 func (l *Location) UpdateUserDataDirectory(newDirectory string) {

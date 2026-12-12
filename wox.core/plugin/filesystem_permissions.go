@@ -15,6 +15,7 @@ import (
 	"wox/common/icons"
 	"wox/database"
 	"wox/setting"
+	"wox/util"
 )
 
 // FilesystemPermissionRequestOption asks the user to approve one or more host files or directories at runtime.
@@ -308,6 +309,9 @@ func (m *Manager) RevokeFilesystemPaths(ctx context.Context, pluginID string, pa
 
 // RequestFilesystemPermission asks the user to approve specific host files or directories during an interactive plugin flow.
 func (a *APIImpl) RequestFilesystemPermission(ctx context.Context, option FilesystemPermissionRequestOption) FilesystemPermissionRequestResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return FilesystemPermissionRequestResult{ErrMsg: util.ErrRequiresInteraction.Error()}
+	}
 	i := a.pluginInstance
 	if i == nil {
 		return FilesystemPermissionRequestResult{ErrMsg: "plugin instance is not initialized"}

@@ -87,6 +87,8 @@ func WidgetCardHeight(d widgetmodel.Declaration) float32 {
 }
 
 const (
+	widgetCardHoverGroup widget.Key = "widget-card"
+
 	widgetCardVerticalInset = 4
 	widgetCardHeaderHeight  = 18
 	widgetCardContentGap    = 4
@@ -263,7 +265,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 	onPointer, onHover := hoverEnterOnPointerMove(p.OnHover)
 	card := widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Value: value, Description: description, Selected: p.Selected, Hovered: p.Hovered,
 		Actions: []ui.AccessibilityAction{ui.AccessibilityActionActivate}, OnAction: func(_ ui.AccessibilityAction, _ string) error { activate(); return nil },
-		Child: widget.Gesture{ID: id + "/body", OnSecondaryTapDown: p.OnMenu, CoverHover: p.Declaration.Template != widgetmodel.List,
+		Child: widget.Gesture{ID: id + "/body", OnSecondaryTapDown: p.OnMenu, CoverHover: true, CoverHoverGroup: widgetCardHoverGroup,
 			OnPointer: onPointer, OnHover: onHover,
 			OnTap: tap, OnDoubleTap: doubleTap, Child: body},
 	}
@@ -359,15 +361,18 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 	gap := t.Scaled(4)
 	count := (len(items) + rowsPerColumn - 1) / rowsPerColumn
 	cellWidth := max(1, (width-gap*float32(count-1))/float32(count))
+	// A page change under a stationary pointer starts a fresh hover delay.
+	first, _ := p.Pages.Range()
 	var columns []widget.Widget
 	for start := 0; start < len(items); start += rowsPerColumn {
 		var rows []widget.Widget
 		for offset, item := range items[start:min(len(items), start+rowsPerColumn)] {
-			key := "list-" + strconv.Itoa(start+offset)
+			key := "list-" + strconv.Itoa(first+start+offset)
 			var metadata []widget.Widget
 			if item.Icon != "" && p.Image != nil {
 				size := t.Scaled(16)
-				metadata = append(metadata, widgetHint(p, key+"-icon", item.IconTooltip, widget.Image{Source: p.itemImage(item.Icon, item.IconTint, size), Width: size, Height: size}))
+				icon := widget.Image{Source: p.itemImage(item.Icon, item.IconTint, size), Width: size, Height: size}
+				metadata = append(metadata, widgetHint(p, key+"-icon", component.TooltipProps{Message: item.IconTooltip, Child: icon}))
 			}
 			title := item.Title
 			if !tiles && item.Subtitle != "" && item.SubtitleColor == (widgetmodel.Color{}) {
@@ -390,7 +395,8 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 				label = component.WoxRichText(component.RichTextProps{ID: key + "-" + p.Instance.Id, Runs: []component.RichTextRun{{Text: leading, Color: t.Text}, {Text: " · " + item.Subtitle, Color: subColor}}, Theme: t, Style: ui.TextStyle{Size: 12}, MaxLines: 1})
 			}
 			metadata = append(metadata, widget.Expanded{Child: label})
-			if acc, _ := widgetAccessories(p, item.Accessories, key, cellWidth); acc != nil {
+			acc, accessoryText := widgetAccessories(p, item.Accessories, key, cellWidth)
+			if acc != nil {
 				metadata = append(metadata, acc)
 			}
 			if item.Accessory != "" {
@@ -403,7 +409,15 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 					Value: title, Width: cellWidth, MaxLines: 2, Style: ui.TextStyle{Size: t.Scaled(14)}, Color: t.Text,
 				}}}
 			}
-			rows = append(rows, widget.Expanded{Child: widgetListCell(p, item, start+offset+1, content)})
+			// Any label can be clipped after icons, badges and accessories take their share.
+			message := item.Title
+			for _, part := range []string{item.Subtitle, accessoryText, item.Accessory} {
+				if part != "" {
+					message += " · " + part
+				}
+			}
+			cell := widgetListCell(p, item, start+offset+1, content)
+			rows = append(rows, widget.Expanded{Child: widgetHint(p, key, component.TooltipProps{Message: message, OnlyWhenTruncated: true, Child: cell})})
 		}
 		// Keep a partial column aligned with the other columns and leave its empty slots on the card body.
 		if missing := rowsPerColumn - len(rows); missing > 0 {
@@ -448,7 +462,9 @@ func widgetItemAction(p WidgetCardProps, itemID, title, action string, number in
 		return widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Hovered: hovered,
 			Actions:  []ui.AccessibilityAction{ui.AccessibilityActionActivate},
 			OnAction: func(ui.AccessibilityAction, string) error { activate(); return nil },
+			// A clickable list item owns the highlight even over a nested icon hint. Passive rows keep the card highlight.
 			Child: widget.Gesture{ID: id, OnTap: activate, OnSecondaryTapDown: p.OnMenu, OnHoverAt: onHoverAt,
+				CoverHover: p.Declaration.Template == widgetmodel.List, CoverHoverGroup: widgetCardHoverGroup,
 				Cursor: ui.PointerCursorHand, Child: body}}
 	})
 }

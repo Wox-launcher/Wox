@@ -64,6 +64,7 @@ func (a *App) disposeControllers() {
 	a.quickSelect.stopQuickSelectLocked()
 	a.glance.stopGlanceLocked(true)
 	a.filePreview.cancelScheduledFilePreview()
+	a.filePreview.releaseMedia()
 	clear(a.filePreview.fileRequests)
 	clear(a.remotePreview.previewRequests)
 	a.imageStore.dispose()

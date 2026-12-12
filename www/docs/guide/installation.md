@@ -56,7 +56,9 @@ Download the latest stable package from [GitHub Releases](https://github.com/Wox
 
 ## Update Channels
 
-Wox checks the stable update channel by default. To receive beta prereleases, open **Settings -> Update -> Update channel** and choose **Beta channel**. Beta users receive beta prereleases and later stable releases; stable users do not receive prereleases automatically.
+Wox checks for stable releases by default. To receive beta releases as well, open **Settings → Update → Update channel** and select **Beta channel**.
+
+On Linux, Homebrew-managed AppImages do not offer in-app channel switching. Type `update` in Wox to copy `brew upgrade --cask wox`, then run the command in your terminal.
 
 ### Windows
 

@@ -1768,7 +1768,7 @@ func (m *Manager) serializeContextData(contextData map[string]string) string {
 
 func (m *Manager) Query(ctx context.Context, query Query) QueryExecution {
 	queryStart := util.GetSystemTimestamp()
-	if m.autoQueryHistory != nil {
+	if m.autoQueryHistory != nil && !util.IsHeadlessSession(query.SessionId) {
 		m.autoQueryHistory.beginQuery(query)
 	}
 	if tracker := timetracking.New("manager_query_enter"); tracker.Enabled() {
@@ -1810,7 +1810,7 @@ func (m *Manager) Query(ctx context.Context, query Query) QueryExecution {
 			m.notifyPluginCircuitOpen(context.WithoutCancel(ctx), instance, cooldown)
 		},
 		onPluginResponse: func(ctx context.Context, query Query, response QueryResponse) {
-			if m.autoQueryHistory != nil {
+			if m.autoQueryHistory != nil && !util.IsHeadlessSession(query.SessionId) {
 				m.autoQueryHistory.schedule(ctx, query, response)
 			}
 		},
@@ -1897,6 +1897,10 @@ func (m *Manager) buildQueryPlan(ctx context.Context, query Query) (jobs []query
 		if interval, overridden := pluginInstance.queryDebounceOverride(m.applyScopeForPlugin(query, pluginInstance)); overridden {
 			job.debounced = interval > 0
 			job.intervalMs = interval
+		}
+		if util.IsHeadlessSession(query.SessionId) {
+			job.debounced = false
+			job.intervalMs = 0
 		}
 		job.blocksFallback = !job.debounced
 
@@ -2016,6 +2020,9 @@ func (m *Manager) QueryFallback(ctx context.Context, query Query, queryPlugin *I
 			}
 			if v, ok := pluginInstance.Implementation().(FallbackSearcher); ok {
 				fallbackResults := v.QueryFallback(ctx, query)
+				if ctx.Err() != nil {
+					return response
+				}
 				for _, fallbackResult := range fallbackResults {
 					fallbackResult.isFallback = true
 					polishedFallbackResult := m.PolishResult(ctx, pluginInstance, query, QueryLayout{}, fallbackResult)
@@ -2320,6 +2327,9 @@ func (m *Manager) ExecuteAction(ctx context.Context, sessionId string, queryId s
 	if err != nil {
 		return err
 	}
+	if util.IsHeadlessSession(sessionId) {
+		return nil
+	}
 	analytics.TrackActionExecuted(ctx, meta.Id, resultCache.PluginInstance.GetName(ctx))
 	// A foreign callback has no producer-owned restore context to persist for homepage.
 	if actionCache.IsInjectedAction {
@@ -2359,6 +2369,9 @@ func (m *Manager) SubmitFormAction(ctx context.Context, sessionId string, queryI
 
 	if err != nil {
 		return err
+	}
+	if util.IsHeadlessSession(sessionId) {
+		return nil
 	}
 	analytics.TrackActionExecuted(ctx, meta.Id, resultCache.PluginInstance.GetName(ctx))
 	// A foreign callback has no producer-owned restore context to persist for homepage.

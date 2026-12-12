@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"testing"
+	"time"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -13,6 +14,60 @@ func newSettingsWindowKeyTestApp() *App {
 		settingsWindow: settingsWindowController{open: true, tab: "general"},
 		hotkeySettings: newHotkeySettingsController(CommonDeps{}),
 	})
+}
+
+// A repeated Enter on Regenerate must never invalidate a token without an explicit choice.
+func TestDeveloperTokenRotationRequiresConfirmation(t *testing.T) {
+	app := newSettingsWindowKeyTestApp()
+	c := app.generalSettings
+	c.lifecycleCtx = t.Context()
+	c.ApplyData(settingsData{DeveloperAPIEnabled: true, DeveloperAPIActive: true})
+	writes := make(chan string, 1)
+	c.saveSetting = func(item settingItem, _ settingChoice) { writes <- item.key }
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		if c.Snapshot().DeveloperTokenRotationPending {
+			return c.buildDeveloperTokenRotationDialog(settingsPalette())
+		}
+		return woxwidget.Container{}
+	})
+	host.AttachServices(formTableHostServices{})
+	defer host.Dispose()
+	app.settingsWindow.host = host
+	frame := func() {
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 600}, Scale: 1})
+	}
+	press := func(key woxui.Key) { app.settingsWindow.onKey(woxui.KeyEvent{Key: key, Down: true}) }
+	open := func() {
+		t.Helper()
+		c.requestDeveloperTokenRotation()
+		frame()
+		if !host.HasFocus("developer-token-rotation/cancel") || c.developerTokenVisible || c.settings.saving {
+			t.Fatal("expected a masked token and a confirmation focused on Cancel before any save")
+		}
+	}
+	c.showDeveloperToken(true)
+	for _, key := range []woxui.Key{woxui.KeyEscape, woxui.KeyEnter} {
+		open()
+		press(key)
+		frame()
+		if host.HasModalScope() || c.settings.saving {
+			t.Fatalf("%s did not dismiss the dialog without saving", key)
+		}
+	}
+	open()
+	press(woxui.KeyTab)
+	press(woxui.KeyEnter)
+	if c.developerTokenRotationPending || !c.settings.saving {
+		t.Fatal("explicit confirmation did not start the save")
+	}
+	select {
+	case key := <-writes:
+		if key != "DeveloperAPIRotate" {
+			t.Fatalf("unexpected setting %q", key)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("token rotation was not dispatched")
+	}
 }
 
 // The manager replaces the Appearance rows, including their fallback keyboard navigation.

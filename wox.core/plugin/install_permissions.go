@@ -349,6 +349,9 @@ func (s *Store) lockReviewedInstallWithMetadata(ctx context.Context, manifest St
 			groups = addedPermissions(previous, next).reviewGroups(ctx)
 		}
 		if len(groups) > 0 {
+			if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+				return nil, false, util.ErrRequiresInteraction
+			}
 			resolvedIcon := resolveInstallReviewIcon(ctx, manifest, old, icon)
 			var processItems []ProcessReviewItem
 			if requireReview {

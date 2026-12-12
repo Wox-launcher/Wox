@@ -70,6 +70,9 @@ func (m *Manager) reviewPermissions(ctx context.Context, items []ProcessReviewIt
 	if len(items) == 0 {
 		return nil
 	}
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return util.ErrRequiresInteraction
+	}
 	processReview.serial.Lock()
 	defer processReview.serial.Unlock()
 	processReview.RLock()

@@ -29,7 +29,7 @@ func init() {
 
 func newNodejsHost() plugin.Host {
 	host := &NodejsHost{}
-	host.websocketHost = &WebsocketHost{
+	host.ipcHost = &IPCHost{
 		host:       host,
 		requestMap: util.NewHashMap[string, chan JsonRpcResponse](),
 	}
@@ -39,13 +39,13 @@ func newNodejsHost() plugin.Host {
 var nodejsPaths = interpreterPathCache{gate: make(chan struct{}, 1)}
 
 type NodejsHost struct {
-	websocketHost *WebsocketHost
+	ipcHost *IPCHost
 }
 
-func (n *NodejsHost) Ping(ctx context.Context) error { return n.websocketHost.ping(ctx) }
+func (n *NodejsHost) Ping(ctx context.Context) error { return n.ipcHost.ping(ctx) }
 
 func (n *NodejsHost) ProcessID() int {
-	return n.websocketHost.ProcessID()
+	return n.ipcHost.ProcessID()
 }
 
 func (n *NodejsHost) GetRuntime(ctx context.Context) plugin.Runtime {
@@ -58,7 +58,7 @@ func (n *NodejsHost) Start(ctx context.Context) error {
 		return nodeErr
 	}
 
-	return n.websocketHost.StartHost(ctx, nodePath, path.Join(util.GetLocation().GetHostDirectory(), "node-host.cjs"), nil)
+	return n.ipcHost.StartHost(ctx, nodePath, path.Join(util.GetLocation().GetHostDirectory(), "node-host.cjs"), nil)
 }
 
 // FindNodejsPath finds the best available Node.js interpreter path
@@ -191,7 +191,7 @@ func (n *NodejsHost) resolveNodejsPath(ctx context.Context) (string, error) {
 }
 
 func (n *NodejsHost) IsStarted(ctx context.Context) bool {
-	return n.websocketHost.IsHostStarted(ctx)
+	return n.ipcHost.IsHostStarted(ctx)
 }
 
 func (n *NodejsHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus {
@@ -199,7 +199,7 @@ func (n *NodejsHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 		return plugin.RuntimeHostStatus{
 			StatusCode:     plugin.RuntimeHostStatusRunning,
 			StatusMessage:  "Node.js host is running.",
-			ExecutablePath: n.websocketHost.GetExecutablePath(),
+			ExecutablePath: n.ipcHost.GetExecutablePath(),
 			CanRestart:     true,
 			InstallUrl:     nodejsInstallUrl,
 		}
@@ -227,7 +227,7 @@ func (n *NodejsHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 		}
 	}
 
-	if lastStartError, stage := n.websocketHost.lastStartFailure(); lastStartError != "" {
+	if lastStartError, stage := n.ipcHost.lastStartFailure(); lastStartError != "" {
 		return plugin.RuntimeHostStatus{
 			StatusCode:     plugin.RuntimeHostStatusStartFailed,
 			StatusMessage:  "Node.js host failed to start.",
@@ -249,15 +249,15 @@ func (n *NodejsHost) RuntimeStatus(ctx context.Context) plugin.RuntimeHostStatus
 }
 
 func (n *NodejsHost) Stop(ctx context.Context) {
-	n.websocketHost.StopHost(ctx)
+	n.ipcHost.StopHost(ctx)
 }
 
 func (n *NodejsHost) LoadPlugin(ctx context.Context, metadata plugin.Metadata, pluginDirectory string) (plugin.Plugin, error) {
-	return n.websocketHost.LoadPlugin(ctx, metadata, pluginDirectory)
+	return n.ipcHost.LoadPlugin(ctx, metadata, pluginDirectory)
 }
 
 func (n *NodejsHost) UnloadPlugin(ctx context.Context, metadata plugin.Metadata) {
-	n.websocketHost.UnloadPlugin(ctx, metadata)
+	n.ipcHost.UnloadPlugin(ctx, metadata)
 }
 
 func collectNodejsPaths() []string {
@@ -429,5 +429,5 @@ func collectMisePaths(tool string) []string {
 }
 
 func (n *NodejsHost) ProcessMembers() ([]processmemory.DescendantProcess, error) {
-	return n.websocketHost.ProcessMembers()
+	return n.ipcHost.ProcessMembers()
 }

@@ -47,7 +47,7 @@ Use an explicit keyword when you want one plugin. For example, `f report` search
 
 ### How do I install a downloaded `.wox` plugin?
 
-Double-click the `.wox` file. Wox opens the plugin installer so you can confirm Install, Upgrade, Reinstall, or Downgrade. You can also select the file and invoke Wox, which uses the same installer.
+Double-click the `.wox` file. Wox opens the plugin installer so you can confirm Install, Upgrade, Reinstall, or Downgrade. You can also select the file and press the **Selection Hotkey**, which uses the same installer.
 
 On Windows and Linux, start Wox once after installing or updating so it can register the `.wox` file association.
 
@@ -82,7 +82,7 @@ Run `theme` in Wox or open **Settings -> Theme**.
 
 ### How do I change the hotkey?
 
-Open **Settings -> Hotkey** to edit the main, selection, and query hotkeys. Tray queries are under **Settings -> General**. See [Hotkeys](./usage/hotkeys.md).
+Open **Settings -> Hotkey** to edit the main, selection, and query hotkeys. On supported desktops, configure Tray Queries under **Settings → General**. See [Hotkeys](./usage/hotkeys.md).
 
 ### Where did Explorer go?
 

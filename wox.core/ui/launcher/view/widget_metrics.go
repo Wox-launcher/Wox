@@ -129,7 +129,7 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 		if onHover != nil && m.Fraction != nil {
 			body = widget.Gesture{ID: "widget-" + p.Instance.Id + "-" + key, CoverHover: true, OnHover: func(inside bool) { onHover(i, inside) }, Child: body}
 		}
-		cells = append(cells, widget.Expanded{Child: widgetHint(p, key, tip, body)})
+		cells = append(cells, widget.Expanded{Child: widgetHint(p, key, component.TooltipProps{Message: tip, Child: body})})
 	}
 	if len(rings.Children) > 0 {
 		cells = append(cells, rings)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"wox/common"
 	"wox/i18n"
+	"wox/util"
 	"wox/util/permission"
 )
 
@@ -27,6 +28,9 @@ func (a *APIImpl) GetOSPermissionStatus(_ context.Context, option OSPermissionOp
 }
 
 func (a *APIImpl) RequestOSPermission(ctx context.Context, option OSPermissionOption) OSPermissionResult {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return OSPermissionResult{Status: permission.OSPermissionDenied}
+	}
 	if !a.pluginInstance.HasCapability(PluginCapabilityOSPermission) {
 		return OSPermissionResult{Status: permission.OSPermissionDenied}
 	}

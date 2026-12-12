@@ -11,7 +11,7 @@ import (
 )
 
 // handleAIChatStream adapts the AIChatStream wire call to the plugin API.
-func (w *WebsocketHost) handleAIChatStream(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+func (w *IPCHost) handleAIChatStream(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	callbackId, callbackExist := request.Params["callbackId"]
 	if !callbackExist || callbackId == "" {
 		return w.failAIChatStream(ctx, request, pluginInstance, "", fmt.Errorf("AIChatStream method must have a callbackId parameter"))
@@ -65,7 +65,7 @@ func (w *WebsocketHost) handleAIChatStream(ctx context.Context, pluginInstance *
 // onLLMStream. A start failure has to finish the request and report the error,
 // or the plugin callback never runs.
 // Keep the empty acknowledgement: stream errors belong to the callback contract.
-func (w *WebsocketHost) failAIChatStream(ctx context.Context, request JsonRpcRequest, pluginInstance *plugin.Instance, callbackId string, startErr error) (any, error) {
+func (w *IPCHost) failAIChatStream(ctx context.Context, request JsonRpcRequest, pluginInstance *plugin.Instance, callbackId string, startErr error) (any, error) {
 	util.GetLogger().Error(ctx, fmt.Sprintf("AI stream startup failed: %T", startErr))
 	if callbackId != "" && pluginInstance != nil {
 		errText := startErr.Error()

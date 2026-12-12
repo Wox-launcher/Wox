@@ -40,6 +40,10 @@ func (a *settingsWindowController) ensureSettingsWindow() (*woxui.ManagedWindow,
 			},
 			OnFocus: func(event woxui.FocusEvent) {
 				host.SetWindowFocused(event.Active)
+				// A held key can be released in another application.
+				if !event.Active {
+					a.onSettingsWindowBlur()
+				}
 			},
 			OnKey: a.onKey,
 			OnTextInput: func(event woxui.TextInputEvent) {
@@ -382,6 +386,7 @@ func (a *App) onLauncherWindowClosed() {
 
 // onSettingsWindowClosed releases window-owned interaction state before notifying core.
 func (a *App) onSettingsWindowClosed() {
+	a.generalSettings.resetDeveloperTokenState()
 	wasRecording := a.hotkeyRecordingUsesSettingsWindow()
 	wasOpen := a.settingsWindow.endSessionLocked()
 	a.syncWidgetPreview(false)

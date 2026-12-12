@@ -92,6 +92,8 @@ type WoxSetting struct {
 	// CloudSyncServerUrl is a local-only development override. It must not be
 	// synced because each device may target a different test server.
 	CloudSyncServerUrl            *WoxSettingValue[string]
+	DeveloperAPIEnabled           *WoxSettingValue[bool]
+	DeveloperAPIPort              *WoxSettingValue[int]
 	CloudSyncDisabledPlugins      *WoxSettingValue[[]string]
 	CloudSyncCrossPlatformHotkeys *WoxSettingValue[bool]
 	// HiddenPluginStores lists catalog ids omitted from the store plugin page.
@@ -588,6 +590,8 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		CustomPythonPath:                   NewPlatformValue(store, "CustomPythonPath", "", "", ""),
 		CustomNodejsPath:                   NewPlatformValue(store, "CustomNodejsPath", "", "", ""),
 		CloudSyncServerUrl:                 NewLocalWoxSettingValue(store, "CloudSyncServerUrl", ""),
+		DeveloperAPIEnabled:                NewLocalWoxSettingValue(store, "DeveloperAPIEnabled", false),
+		DeveloperAPIPort:                   NewLocalWoxSettingValue(store, "DeveloperAPIPort", 34989),
 		CloudSyncDisabledPlugins:           NewWoxSettingValue(store, "CloudSyncDisabledPlugins", []string{}),
 		CloudSyncCrossPlatformHotkeys:      NewWoxSettingValue(store, cloudsync.CrossPlatformHotkeysSetting, false),
 		HiddenPluginStores:                 NewWoxSettingValue(store, "HiddenPluginStores", []string{}),

@@ -118,8 +118,8 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 				ID: scrollKey, Value: file.Text, Tokens: file.CodeTokens, Note: note,
 				Width: width, Height: height, InitialOffset: offset, Window: a.window, Theme: palette.componentTheme(),
 			})
-		case "webview":
-			return a.webView.buildWebViewPreview(file.WebViewData, palette, width, height, fullBleed)
+		case "media":
+			return a.buildFileMedia(file, palette, width, height, imageScale)
 		case "native_file":
 			return a.buildNativeFilePreview(file.NativeFilePath, file.NativeFileAutoLoad, palette, width, height)
 		case "large", "too_large":
@@ -290,6 +290,11 @@ func (a *previewController) markdownPropsWithDocument(id string, document woxcom
 			return woxImage{}, false
 		}
 		if parsed, err := url.Parse(trimmed); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+			// Only local files supply a base directory. Selecting an untrusted
+			// Markdown file must not automatically contact its image hosts.
+			if baseDirectory != "" {
+				return woxImage{}, false
+			}
 			return woxImage{ImageType: "url", ImageData: parsed.String()}, true
 		}
 		if strings.HasPrefix(trimmed, "file://") {

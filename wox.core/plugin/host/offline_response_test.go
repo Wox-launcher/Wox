@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 	"wox/database"
@@ -18,34 +15,13 @@ import (
 	"wox/setting"
 	"wox/util"
 
-	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 )
 
 // TestOfflineCallbackGetsError verifies rejection is delivered before host shutdown.
 func TestOfflineCallbackGetsError(t *testing.T) {
-	received := make(chan JsonRpcResponse, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		var response JsonRpcResponse
-		if conn.ReadJSON(&response) == nil {
-			received <- response
-		}
-	}))
-	defer server.Close()
-	previous := network.IsOffline()
+	host, received, _ := newPluginRequestPeer(t)
 	network.Default.SetOffline(true)
-	defer network.Default.SetOffline(previous)
-	client := util.NewWebsocketClient("ws" + strings.TrimPrefix(server.URL, "http"))
-	if err := client.Connect(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close(context.Background())
-	host := &WebsocketHost{ws: client}
 	host.handleRequestFromPlugin(context.Background(), JsonRpcRequest{Id: "offline-request", Method: "ignored"})
 	select {
 	case response := <-received:
@@ -86,7 +62,7 @@ func TestOfflineAllowsResultRelease(t *testing.T) {
 
 type stubRestoreHost struct {
 	runtime plugin.Runtime
-	wsHost  *WebsocketHost
+	ipcHost *IPCHost
 	started bool
 }
 
@@ -98,7 +74,7 @@ func (s *stubRestoreHost) RuntimeStatus(context.Context) plugin.RuntimeHostStatu
 	return plugin.RuntimeHostStatus{}
 }
 func (s *stubRestoreHost) LoadPlugin(_ context.Context, metadata plugin.Metadata, _ string) (plugin.Plugin, error) {
-	return NewWebsocketPlugin(metadata, s.wsHost), nil
+	return NewIPCPlugin(metadata, s.ipcHost), nil
 }
 func (s *stubRestoreHost) UnloadPlugin(context.Context, plugin.Metadata) {}
 
@@ -140,15 +116,10 @@ func runRestoreQueryResultLifetimeFixture(t *testing.T) {
 	require.NoError(t, database.GetDB().AutoMigrate(&database.HomepageRecord{}))
 
 	requests := make(chan JsonRpcRequest, 16)
-	var host *WebsocketHost
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
-		conn, err := (&websocket.Upgrader{}).Upgrade(writer, req, nil)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
+	host, peer := newIPCTestPeer(t)
+	go func() {
 		for {
-			_, data, err := conn.ReadMessage()
+			data, err := readFrame(peer.conn, maxHostFrame)
 			if err != nil {
 				return
 			}
@@ -165,22 +136,14 @@ func runRestoreQueryResultLifetimeFixture(t *testing.T) {
 					Actions:     []plugin.QueryResultAction{{Id: "open", Name: "Open", IsDefault: true}},
 				}
 			}
-			if conn.WriteJSON(resp) != nil {
+			if writeTestRPC(peer, resp) != nil {
 				return
 			}
 		}
-	}))
-	defer server.Close()
-
-	client := util.NewWebsocketClient("ws" + strings.TrimPrefix(server.URL, "http"))
-	host = &WebsocketHost{ws: client, host: requestTestRuntime{}, requestMap: util.NewHashMap[string, chan JsonRpcResponse]()}
-	client.OnMessage(ctx, func(data []byte) { host.onMessage(string(data)) })
-	require.NoError(t, client.Connect(ctx))
-	defer client.Close(context.Background())
-
-	const stubRuntime = plugin.Runtime("stub-ws-restore")
+	}()
+	const stubRuntime = plugin.Runtime("stub-ipc-restore")
 	pool := plugin.NewProcessPool(func() plugin.Host {
-		return &stubRestoreHost{runtime: stubRuntime, wsHost: host}
+		return &stubRestoreHost{runtime: stubRuntime, ipcHost: host}
 	})
 	plugin.AllHosts = append(plugin.AllHosts, pool)
 	defer pool.Stop(context.Background())
@@ -191,8 +154,8 @@ func runRestoreQueryResultLifetimeFixture(t *testing.T) {
 	defer manager.AttachUI(nil)
 
 	meta := plugin.Metadata{
-		Id:        "ws-restore",
-		Name:      "WSRestore",
+		Id:        "ipc-restore",
+		Name:      "IPCRestore",
 		Runtime:   string(stubRuntime),
 		Lifecycle: &plugin.LifecycleDeclaration{Mode: plugin.LifecycleOnDemand},
 	}
@@ -203,7 +166,7 @@ func runRestoreQueryResultLifetimeFixture(t *testing.T) {
 
 	hp := setting.GetSettingManager()
 	require.NoError(t, hp.AddHomepageItem(ctx, setting.HomepageItem{
-		Hash:        "ws-restore-item",
+		Hash:        "ipc-restore-item",
 		PluginID:    meta.Id,
 		IdentityKey: "stock-1",
 		Title:       "Cached Quote",

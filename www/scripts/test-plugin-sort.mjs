@@ -102,3 +102,13 @@ test("builds structured permission items for WASM plugins and omits non-WASM plu
 
   assert.deepEqual(buildWasmPermissionItems({ Runtime: "nodejs", Permissions: { Network: ["example.com"] } }, "en-US"), []);
 });
+
+test("explains query environment access in both store languages", () => {
+  const plugin = { Runtime: "wasm", Permissions: { Capabilities: ["query_env"] } };
+  const en = buildWasmPermissionItems(plugin, "en-US").find((item) => item.key === "cap:query_env");
+  const zh = buildWasmPermissionItems(plugin, "zh-CN").find((item) => item.key === "cap:query_env");
+  assert.equal(en.title, "Access to the current query environment");
+  assert.match(en.description, /browser URL/);
+  assert.equal(zh.title, "访问当前查询的环境信息");
+  assert.match(zh.description, /浏览器当前网址/);
+});

@@ -6,6 +6,7 @@
 #include <math.h>
 #include <string.h>
 #include "audio_darwin.h"
+#include "video_frame.h"
 
 extern void woxDarwinAudioOnState(uint64_t sessionID, int stateCode, char *errMsg);
 extern void woxDarwinAudioOnPCM(uint64_t sessionID, float *samples, int count, int sampleRate);
@@ -251,6 +252,8 @@ static void tapProcess(
 @property (nonatomic, assign) double crossfadeElapsed;
 @property (nonatomic, assign) CFAbsoluteTime crossfadeLastTick;
 @property (nonatomic, retain) AVPlayer *player;
+@property (nonatomic, assign) BOOL video;
+@property (nonatomic, retain) AVPlayerItemVideoOutput *videoOutput;
 @property (nonatomic, retain) AVPlayerLooper *looper;
 @property (nonatomic, retain) AVPlayerItem *item;
 @property (nonatomic, assign) WoxTapContext *tapCtx;
@@ -269,6 +272,7 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
     [_audioPrimary release];
     [_audioSecondary release];
     [_looper release];
+    [_videoOutput release];
     [_player release];
     [_item release];
     if (_loopTimer) {
@@ -337,6 +341,7 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
         [self.player pause];
         [self.player replaceCurrentItemWithPlayerItem:nil];
     }
+    self.videoOutput = nil;
     self.player = nil;
     self.item = nil;
 }
@@ -575,6 +580,11 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
 
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:self.sourceURL options:nil];
     AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
+    if (self.video) {
+        NSDictionary *attrs = @{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)};
+        self.videoOutput = [[[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:attrs] autorelease];
+        [item addOutput:self.videoOutput];
+    }
     AVPlayer *player = nil;
     if (self.loop && !self.isHTTP) {
         AVQueuePlayer *qPlayer = [AVQueuePlayer queuePlayerWithItems:@[]];
@@ -743,7 +753,7 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
 
 @end
 
-void *wox_darwin_media_start(uint64_t session_id, const char *source, float volume, int loop, float crossfade_seconds, int spectrum_bands, char *err_buf, int err_len) {
+void *wox_darwin_media_start(uint64_t session_id, const char *source, float volume, int loop, float crossfade_seconds, int spectrum_bands, int paused, int video, char *err_buf, int err_len) {
     @autoreleasepool {
         if (!source || source[0] == '\0') {
             copyErr(err_buf, err_len, nil, "audio source is required");
@@ -765,6 +775,8 @@ void *wox_darwin_media_start(uint64_t session_id, const char *source, float volu
         session.loop = loop ? YES : NO;
         session.crossfadeSeconds = crossfade_seconds > 0.0f ? crossfade_seconds : 0.0f;
         session.spectrumBands = spectrum_bands;
+        session.pausedByUser = paused != 0;
+        session.video = video != 0;
         session.controlQueue = dispatch_queue_create("com.wox.audio.control", DISPATCH_QUEUE_SERIAL);
 
         dispatch_sync(session.controlQueue, ^{
@@ -931,5 +943,48 @@ int wox_darwin_classify_test_error(const char *domain, int code, const char *nes
             snprintf(out_buf, (size_t)out_len, "%s", formatted.UTF8String ? formatted.UTF8String : "");
         }
         return recoverable ? 1 : 0;
+    }
+}
+
+int wox_media_seek(void *handle, double seconds) {
+    @autoreleasepool {
+        WoxDarwinMediaSession *s = (WoxDarwinMediaSession *)handle;
+        __block int ok = 0;
+        dispatch_sync(s.controlQueue, ^{
+            if (s.stopped) return;
+            if (s.useAudioPlayer) {
+                s.audioPrimary.currentTime = seconds;
+                ok = 1;
+            } else if (s.player) {
+                [s.player seekToTime:CMTimeMakeWithSeconds(seconds, 600)
+                    toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+                ok = 1;
+            }
+        });
+        return ok;
+    }
+}
+
+// AVPlayer owns the clock for both audio and picture, including paused seeks.
+uint8_t *wox_media_frame(void *handle, int *width, int *height) {
+    @autoreleasepool {
+        WoxDarwinMediaSession *s = (WoxDarwinMediaSession *)handle;
+        __block CVPixelBufferRef buffer = NULL;
+        dispatch_sync(s.controlQueue, ^{
+            if (s.stopped || !s.videoOutput || !s.player) return;
+            CMTime now = s.player.currentTime;
+            if ([s.videoOutput hasNewPixelBufferForItemTime:now]) {
+                buffer = [s.videoOutput copyPixelBufferForItemTime:now itemTimeForDisplay:NULL];
+            }
+        });
+        if (!buffer) return NULL;
+        uint8_t *out = NULL;
+        if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
+            out = wox_copy_frame(CVPixelBufferGetBaseAddress(buffer), (int)CVPixelBufferGetWidth(buffer),
+                (int)CVPixelBufferGetHeight(buffer), (int)CVPixelBufferGetBytesPerRow(buffer), 1, width, height);
+            CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+        }
+        CVPixelBufferRelease(buffer);
+        return out;
     }
 }
