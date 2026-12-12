@@ -147,6 +147,14 @@ func TestAutoUpgradeSkipsDisabledSystemAndUpToDatePlugins(t *testing.T) {
 }
 
 func TestAutoUpgradeUpgradesSandboxedWasmWithoutPrompting(t *testing.T) {
+	t.Run("immediate", func(t *testing.T) { checkWasmUpgrade(t, false, false) })
+	t.Run("on-demand", func(t *testing.T) { checkWasmUpgrade(t, true, false) })
+	t.Run("on-demand init failure", func(t *testing.T) { checkWasmUpgrade(t, true, true) })
+}
+
+// checkWasmUpgrade exercises the store transaction with both immediate and lazy host registration.
+func checkWasmUpgrade(t *testing.T, pooled, failNew bool) {
+	t.Helper()
 	initPluginManagerLoadTest(t)
 	previousManager := GetPluginManager()
 	previousHosts := AllHosts
@@ -156,7 +164,14 @@ func TestAutoUpgradeUpgradesSandboxedWasmWithoutPrompting(t *testing.T) {
 		AllHosts = previousHosts
 	})
 
-	wasmHost := &migrationTestHost{runtime: PLUGIN_RUNTIME_WASM, fakeHost: fakeHost{started: true}}
+	newHost := func() Host {
+		return &migrationTestHost{runtime: PLUGIN_RUNTIME_WASM, failNew: failNew, fakeHost: fakeHost{started: true}}
+	}
+	wasmHost := newHost()
+	if pooled {
+		wasmHost = NewProcessPoolWithoutStandby(newHost)
+		t.Cleanup(func() { wasmHost.Stop(context.Background()) })
+	}
 	AllHosts = []Host{wasmHost}
 
 	var prompts int
@@ -232,14 +247,27 @@ func TestAutoUpgradeUpgradesSandboxedWasmWithoutPrompting(t *testing.T) {
 		Permissions:   perms,
 	}
 	err = store.AutoUpgrade(ctx, manifest)
-	require.NoError(t, err)
 	require.Equal(t, 0, prompts)
+	if failNew {
+		require.ErrorContains(t, err, "new plugin init failed")
+		restored := managerInstance.GetPluginInstanceById(id)
+		require.NotNil(t, restored)
+		require.Equal(t, "1.0.0", restored.Metadata.Version)
+		require.FileExists(t, filepath.Join(oldMeta.Directory, "plugin.wasm"))
+		done, err := managerInstance.UsePluginProcess(ctx, restored)
+		require.NoError(t, err)
+		done()
+		return
+	}
+	require.NoError(t, err)
 
 	updated := managerInstance.GetPluginInstanceById(id)
 	require.NotNil(t, updated)
 	require.Equal(t, "2.0.0", updated.Metadata.Version)
 	// Background lifecycle declared in the new version must stay ungranted on auto-upgrade.
-	if updated.process != nil {
+	if pooled {
+		require.NotNil(t, updated.process)
+		require.Nil(t, updated.Implementation())
 		require.False(t, updated.backgroundAllowed())
 	}
 }

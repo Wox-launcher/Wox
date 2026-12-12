@@ -138,6 +138,9 @@ func (l *pluginLifecycle) appendPluginInstance(instance *Instance) bool {
 		}
 	}
 	l.instances = append(l.instances, instance)
+	if l.alarms != nil {
+		l.alarms.Wake()
+	}
 	return true
 }
 

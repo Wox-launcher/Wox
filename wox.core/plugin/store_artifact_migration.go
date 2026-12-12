@@ -322,7 +322,7 @@ func (s *Store) promoteStagedArtifact(ctx context.Context, manager *Manager, tx 
 	err = os.Rename(staged, tx.TargetPath)
 	if err == nil {
 		moved = true
-		err = loadInstalledArtifact(ctx, manager, tx.TargetPath, tx.PluginID, kind)
+		err = loadInstalledArtifact(ctx, manager, tx.TargetPath, tx.PluginID, kind, old != nil)
 	}
 	if err == nil {
 		err = writeArtifactJournal(filepath.Join(dir, "committed"), nil)
@@ -361,7 +361,7 @@ func (s *Store) promoteStagedArtifact(ctx context.Context, manager *Manager, tx 
 }
 
 // loadInstalledArtifact waits for initialization before the replacement can become durable.
-func loadInstalledArtifact(ctx context.Context, manager *Manager, path, id string, kind PluginArtifactKind) error {
+func loadInstalledArtifact(ctx context.Context, manager *Manager, path, id string, kind PluginArtifactKind, replacing bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var err error
@@ -381,7 +381,22 @@ func loadInstalledArtifact(ctx context.Context, manager *Manager, path, id strin
 	if err != nil {
 		return err
 	}
-	return waitForInstalledArtifact(ctx, manager, id)
+	if err := waitForInstalledArtifact(ctx, manager, id); err != nil || !replacing {
+		return err
+	}
+	// A pooled on-demand plugin reports registration as complete before loading the module.
+	// Exercise the replacement while the transaction still owns a recoverable backup.
+	inst := manager.GetPluginInstanceById(id)
+	if inst == nil {
+		return fmt.Errorf("installed plugin %s was unloaded", id)
+	}
+	if inst.IsSandboxed() && inst.process != nil && !pluginInstanceDisabled(inst) && !inst.backgroundAllowed() {
+		if err := manager.lifecycle.validateReplacement(ctx, inst); err != nil {
+			return err
+		}
+		manager.retireIdleOnDemandPlugin(ctx, inst)
+	}
+	return ctx.Err()
 }
 
 // reloadArtifactAfterRollback detaches recovery from the canceled install request.

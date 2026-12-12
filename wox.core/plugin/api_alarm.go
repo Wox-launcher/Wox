@@ -211,7 +211,7 @@ func (a *APIImpl) GetAlarm(_ context.Context, option GetAlarmOption) GetAlarmRes
 func (a *APIImpl) ListAlarms(_ context.Context, _ ListAlarmsOption) ListAlarmsResult {
 	scheduler, pluginID, err := a.alarmScheduler()
 	if err != nil {
-		return ListAlarmsResult{ErrMsg: err.Error()}
+		return ListAlarmsResult{Alarms: []PluginAlarm{}, ErrMsg: err.Error()}
 	}
 	return ListAlarmsResult{Success: true, Alarms: scheduler.List(pluginID)}
 }

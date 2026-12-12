@@ -304,10 +304,20 @@ func (p *WasmPlugin) invokeGuestLocked(runCtx, apiCtx context.Context, method st
 	}
 
 	// Alloc and free are guest exports too. Keep the query's API context until the last free returns.
+	interactive := interactiveGuestCall(apiCtx, method, params)
 	callState := &activeGuestCall{
-		ctx:     plugin.GuestCallbackContext(apiCtx, interactiveGuestCall(apiCtx, method, params)),
+		ctx:     plugin.GuestCallbackContext(apiCtx, interactive),
 		api:     p.resolveAPI(),
 		isQuery: method == "query",
+	}
+	if guestUserTask(method, interactive) {
+		if owner, ok := callState.api.(interface{ TrackGuestUserTask() func() }); ok {
+			done := owner.TrackGuestUserTask()
+			if done == nil {
+				return nil, context.Canceled
+			}
+			defer done()
+		}
 	}
 	p.activeCall.Store(callState)
 	defer p.activeCall.Store(nil)
@@ -385,11 +395,27 @@ func (p *WasmPlugin) invokeGuestLocked(runCtx, apiCtx context.Context, method st
 	return resp.Result, nil
 }
 
+// Match IPC task eligibility independently of permission prompts. A query can hold a lease
+// but cannot prompt, and cleanup or background events cannot grant leases.
+func guestUserTask(method string, interactive bool) bool {
+	switch method {
+	case "query", "onDeepLink", "onInvokePluginTool":
+		return true
+	case "onPluginSettingChange":
+		return false
+	default:
+		return interactive
+	}
+}
+
 // Only dispatches initiated by a user action may open an optional permission prompt.
 func interactiveGuestCall(ctx context.Context, method string, params any) bool {
 	switch method {
-	case "action", "formAction", "toolbarMsgAction", "hotkeyEvent", "onExecuteResultAction", "onSubmitResultActionForm", "windowEvent":
+	case "action", "formAction", "toolbarMsgAction", "hotkeyEvent", "onExecuteResultAction", "onSubmitResultActionForm":
 		return true
+	case "windowEvent":
+		payload, _ := params.(map[string]any)
+		return payload["Release"] != true
 	case "toastMsgAction":
 		payload, _ := params.(map[string]any)
 		clicked, _ := payload["Invoke"].(bool)
@@ -431,6 +457,7 @@ func (p *WasmPlugin) ensureLiveModule(callerCtx context.Context, method string, 
 		ctx, cancel = context.WithTimeout(p.hostCtx, recoveryInitTimeout)
 		defer cancel()
 	}
+	p.releaseGuestResources()
 	// The host and its API outlive the guest. Drop subscriptions before Init can
 	// register different listeners, including several for the same event.
 	subscriptions, _ := p.resolveAPI().(interface{ ResetRuntimeSubscriptions(context.Context) })
@@ -505,8 +532,19 @@ func (p *WasmPlugin) guestFree(ptr, size uint32) {
 	_, _ = p.fnFree.Call(freeCtx, uint64(ptr), uint64(size))
 }
 
+// releaseGuestResources only targets the API bound to this host, never a later installation.
+func (p *WasmPlugin) releaseGuestResources() {
+	p.apiMu.RLock()
+	owner, _ := p.api.(interface{ ReleaseGuestResources() })
+	p.apiMu.RUnlock()
+	if owner != nil {
+		owner.ReleaseGuestResources()
+	}
+}
+
 func (p *WasmPlugin) handleGuestFailure(callerCtx context.Context, err error) error {
 	p.tainted.Store(true)
+	p.releaseGuestResources()
 	p.selectionPaths.Clear()
 	p.modMu.Lock()
 	if p.mod != nil {

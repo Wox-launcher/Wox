@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -309,4 +310,55 @@ func TestWasmHostClosesCompiledModuleAndCoalescesReclaim(t *testing.T) {
 	assert.Equal(t, int32(1), spy3.closed.Load())
 	assert.Nil(t, wp3.compiled)
 	assert.Nil(t, wp3.ownedCompileCache)
+}
+
+// TestRustSDKMethodCoverage checks dispatch names and the documented exceptions in both directions.
+// Runtime fixture tests cover the payloads and semantics that a source-level inventory cannot verify.
+func TestRustSDKMethodCoverage(t *testing.T) {
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		return string(data)
+	}
+	names := func(source, pattern string) map[string]bool {
+		methods := make(map[string]bool)
+		for _, match := range regexp.MustCompile(pattern).FindAllStringSubmatch(source, -1) {
+			methods[match[1]] = true
+		}
+		return methods
+	}
+	sdk := filepath.Join("..", "..", "..", "..", "wox.plugin.rust", "src")
+	toCore := names(read(filepath.Join(sdk, "api.rs")), `\.(?:invoke|window_op)(?:::[^()]+)?\(\s*"([A-Z]\w+)"`)
+	toGuest := names(read(filepath.Join(sdk, "abi.rs")), `(?m)^\s*"([a-z]\w+)"\s*=>`)
+	hostAPI := make(map[string]bool)
+	for method := range apiHandlers {
+		hostAPI[method] = true
+	}
+	var host strings.Builder
+	files, err := filepath.Glob("*.go")
+	require.NoError(t, err)
+	for _, file := range files {
+		if !strings.HasSuffix(file, "_test.go") {
+			host.WriteString(read(file))
+		}
+	}
+	callbacks := names(host.String(), `\b(?:callGuest(?:Generation)?|call|invokeGuestLocked)\([^"\n]+?"(\w+)"`)
+	for _, line := range strings.Split(read(filepath.Join("..", "README.md")), "\n") {
+		var sdkMethods map[string]bool
+		switch {
+		case strings.HasPrefix(line, "| To Core |"):
+			sdkMethods = toCore
+		case strings.HasPrefix(line, "| To guest |"):
+			sdkMethods = toGuest
+		default:
+			continue
+		}
+		for method := range names(line, "`(\\w+)`") {
+			require.False(t, sdkMethods[method], "remove %s from the SDK exception table", method)
+			sdkMethods[method] = true
+		}
+	}
+	require.Equal(t, hostAPI, toCore, "WASM API methods differ from Rust calls and documented exceptions")
+	require.Equal(t, callbacks, toGuest, "WASM callbacks differ from Rust handlers and documented exceptions")
 }

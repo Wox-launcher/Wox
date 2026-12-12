@@ -39,7 +39,8 @@ type WasmPlugin struct {
 	queryCancelGrace time.Duration
 	activeCall       atomic.Pointer[activeGuestCall]
 	// Guest callback IDs can be reused by the next module. Core may bind result actions outside callGate.
-	moduleGeneration atomic.Uint64
+	moduleGeneration   atomic.Uint64
+	nextPreviewBinding uint64 // Assigned under callGate, including repeated queries with identical IDs.
 
 	modMu    sync.RWMutex
 	mod      api.Module
@@ -189,7 +190,7 @@ func (p *WasmPlugin) queryWithTiming(ctx context.Context, query plugin.Query, ti
 		"ContextData":    query.ContextData,
 	}
 
-	var previewHost wasmPreviewHost
+	var previewHost *wasmPreviewHost
 	var queuedAt time.Time
 	if timing != nil {
 		queuedAt = time.Now()
@@ -203,13 +204,15 @@ func (p *WasmPlugin) queryWithTiming(ctx context.Context, query plugin.Query, ti
 			return nil, err
 		}
 		// The UI may install the returned preview after another query has recovered the guest.
-		previewHost = wasmPreviewHost{plugin: p, generation: p.moduleGeneration.Load()}
+		p.nextPreviewBinding++
+		previewHost = &wasmPreviewHost{plugin: p, generation: p.moduleGeneration.Load(), sessionID: query.SessionId, queryID: query.Id, binding: p.nextPreviewBinding}
+		payload["PreviewBindingId"] = previewHost.binding
 		if len(paths) > 0 {
 			p.selectionPaths.Store(p.selectionKey(query.SessionId, query.Id), paths)
 		}
 		// Recovery can happen while a query waits for the gate. Bind eviction to the module that actually runs it.
 		if register, managed := plugin.QueryResultLifetime(ctx); managed {
-			release := p.bindQueryRelease(query.SessionId, query.Id)
+			release := previewHost.releaseQuery
 			defer register(p.host, func() {
 				util.Go(util.NewTraceContext(), "release wasm query callbacks", func() {
 					_ = release(context.Background())
@@ -232,6 +235,9 @@ func (p *WasmPlugin) queryWithTiming(ctx context.Context, query plugin.Query, ti
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &response); err != nil {
 			return plugin.QueryResponse{}, fmt.Errorf("failed to unmarshal wasm query response: %w", err)
+		}
+		for i := range response.Results {
+			previewHost.bindRow(&response.Results[i].Preview)
 		}
 		if response.PluginPreview != nil {
 			response.PluginPreview.HostCallbacks = previewHost
@@ -325,51 +331,81 @@ func (p *WasmPlugin) CreateManagedToolbarMsgActionProxy(actionId, snapshotId str
 	}
 }
 
+type previewState uint32
+
+const (
+	previewPending previewState = iota
+	previewInstalled
+	previewDiscarded
+)
+
 // wasmPreviewHost carries the originating module across UI installation, hide and release.
 type wasmPreviewHost struct {
-	plugin     *WasmPlugin
-	generation uint64
+	plugin             *WasmPlugin
+	generation         uint64
+	sessionID, queryID string
+	binding            uint64
+	state              atomic.Uint32
+}
+
+// RetainPluginPreview rejects a candidate whose query was evicted before UI installation.
+func (h *wasmPreviewHost) RetainPluginPreview() bool {
+	return h.state.CompareAndSwap(uint32(previewPending), uint32(previewInstalled))
+}
+
+func (h *wasmPreviewHost) bindRow(preview *plugin.WoxPreview) {
+	if preview != nil && preview.WoxViewID != "" {
+		preview.HostCallbacks = h
+	}
 }
 
 func (p *WasmPlugin) DispatchWoxViewPreviewEvent(ctx context.Context, resultID, documentID string, event plugin.WoxViewPreviewEvent) error {
 	// Result-row previews use the ordinary query result proxy.
-	return wasmPreviewHost{plugin: p}.DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
+	return (&wasmPreviewHost{plugin: p}).DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
 }
 
-func (h wasmPreviewHost) DispatchWoxViewPreviewEvent(ctx context.Context, resultID, documentID string, event plugin.WoxViewPreviewEvent) error {
-	_, err := h.plugin.callGuestGeneration(ctx, "woxviewPreviewEvent", map[string]any{
-		"ResultId":   resultID,
-		"DocumentID": documentID,
-		"Event":      event,
-	}, h.generation)
-	return err
-}
-
-func (h wasmPreviewHost) ReleasePluginPreview(ctx context.Context, resultID, documentID string) error {
-	_, err := h.plugin.callGuestGeneration(ctx, "releasePluginPreview", map[string]any{
-		"ResultId":   resultID,
-		"DocumentID": documentID,
-	}, h.generation)
-	return err
-}
-
-// Capture the owner under callGate. A delayed eviction must not wake or clean up a replacement.
-func (p *WasmPlugin) bindQueryRelease(sessionID, queryID string) func(context.Context) error {
-	generation := p.moduleGeneration.Load()
-	return func(ctx context.Context) error {
-		ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionID), queryID)
-		_, err := p.withCallGate(ctx, func(runCtx context.Context) (json.RawMessage, error) {
-			if p.moduleGeneration.Load() != generation {
-				return nil, nil
-			}
-			p.selectionPaths.Delete(p.selectionKey(sessionID, queryID))
-			if !p.hasLiveModuleLocked() {
-				return nil, nil
-			}
-			return p.invokeGuestLocked(runCtx, runCtx, "releaseQueryResults", map[string]any{"SessionId": sessionID, "QueryId": queryID})
-		})
-		return err
+func (h *wasmPreviewHost) DispatchWoxViewPreviewEvent(ctx context.Context, resultID, documentID string, event plugin.WoxViewPreviewEvent) error {
+	if h.binding != 0 {
+		ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, h.sessionID), h.queryID)
 	}
+	_, err := h.plugin.callGuestGeneration(ctx, "woxviewPreviewEvent", map[string]any{
+		"PreviewBindingId": h.binding,
+		"ResultId":         resultID,
+		"DocumentID":       documentID,
+		"Event":            event,
+	}, h.generation)
+	return err
+}
+
+func (h *wasmPreviewHost) ReleasePluginPreview(ctx context.Context, resultID, documentID string) error {
+	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, h.sessionID), h.queryID)
+	_, err := h.plugin.callGuestGeneration(ctx, "releasePluginPreview", map[string]any{
+		"PreviewBindingId": h.binding,
+		"ResultId":         resultID,
+		"DocumentID":       documentID,
+	}, h.generation)
+	return err
+}
+
+// releaseQuery must never wake a replacement or discard an installed plugin preview awaiting hide.
+func (h *wasmPreviewHost) releaseQuery(ctx context.Context) error {
+	p := h.plugin
+	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, h.sessionID), h.queryID)
+	_, err := p.withCallGate(ctx, func(runCtx context.Context) (json.RawMessage, error) {
+		if p.moduleGeneration.Load() != h.generation {
+			return nil, nil
+		}
+		p.selectionPaths.Delete(p.selectionKey(h.sessionID, h.queryID))
+		if !p.hasLiveModuleLocked() {
+			return nil, nil
+		}
+		params := map[string]any{"SessionId": h.sessionID, "QueryId": h.queryID}
+		if h.binding != 0 && h.state.CompareAndSwap(uint32(previewPending), uint32(previewDiscarded)) {
+			params["DiscardPreviewBindingId"] = h.binding
+		}
+		return p.invokeGuestLocked(runCtx, runCtx, "releaseQueryResults", params)
+	})
+	return err
 }
 
 func (p *WasmPlugin) InvokeManifestTool(ctx context.Context, handler string, option plugin.InvokePluginToolHandlerOption) plugin.InvokePluginToolHandlerResult {
@@ -415,12 +451,14 @@ func (p *WasmPlugin) InvokeManifestAction(ctx context.Context, handler string, s
 func (p *WasmPlugin) RestoreQueryResult(ctx context.Context, req plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
 	sessionID := util.GetContextSessionId(ctx)
 	queryID := util.GetContextQueryId(ctx)
+	var previewHost *wasmPreviewHost
 	raw, err := p.withCallGate(ctx, func(runCtx context.Context) (json.RawMessage, error) {
 		if err := p.ensureLiveModule(runCtx, "restoreQueryResult", nil); err != nil {
 			return nil, err
 		}
+		previewHost = &wasmPreviewHost{plugin: p, generation: p.moduleGeneration.Load(), sessionID: sessionID, queryID: queryID}
 		if register, managed := plugin.QueryResultLifetime(ctx); managed {
-			release := p.bindQueryRelease(sessionID, queryID)
+			release := previewHost.releaseQuery
 			defer register(p.host, func() {
 				util.Go(util.NewTraceContext(), "release wasm restored result callbacks", func() {
 					_ = release(context.Background())
@@ -439,6 +477,7 @@ func (p *WasmPlugin) RestoreQueryResult(ctx context.Context, req plugin.RestoreQ
 	if jsonErr := json.Unmarshal(raw, &qr); jsonErr != nil {
 		return nil, jsonErr
 	}
+	previewHost.bindRow(&qr.Preview)
 	return &qr, nil
 }
 

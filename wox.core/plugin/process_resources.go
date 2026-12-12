@@ -454,8 +454,12 @@ func (m *Manager) ControlProcess(ctx context.Context, id string, restart bool) e
 	if restart && network.IsOffline() {
 		return network.ErrOffline
 	}
-	p.manualStop.Store(!restart)
-	p.suspended.Store(false)
+	if restart {
+		l.resumeProcessWakeups(p)
+	} else {
+		p.manualStop.Store(true)
+		p.suspended.Store(false)
+	}
 	p.crashes = nil
 	p.retryAt = time.Time{}
 	l.deactivatePluginLocked(ctx, i)
@@ -573,8 +577,7 @@ func (m *Manager) RefreshSyncedProcessPermissions(ctx context.Context, id string
 // applyProcessPermission resets the process or schedule after a saved permission changes.
 func (l *pluginLifecycle) applyProcessPermission(ctx context.Context, i *Instance, key ProcessPermission, allow bool, wasBackground bool) error {
 	p := i.process
-	p.manualStop.Store(false)
-	p.suspended.Store(false)
+	l.resumeProcessWakeups(p)
 	p.mu.Lock()
 	if key == PermissionScheduled && allow && i.Metadata.Lifecycle != nil && i.Metadata.Lifecycle.Mode == LifecycleScheduled && i.Metadata.Lifecycle.IntervalSeconds > 0 {
 		p.nextRun = time.Now().Add(time.Duration(i.Metadata.Lifecycle.IntervalSeconds) * time.Second)

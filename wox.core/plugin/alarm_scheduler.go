@@ -24,6 +24,11 @@ type scheduledPluginAlarm struct {
 	Data        string
 	CreatedAt   int64
 	Persist     bool
+	retryAt     int64 // In-memory backoff preserves the original deadline and missed flag.
+}
+
+func (a *scheduledPluginAlarm) deadline() int64 {
+	return max(a.ScheduledAt, a.retryAt)
 }
 
 func (a *scheduledPluginAlarm) toPublic(missed bool) PluginAlarm {
@@ -39,22 +44,24 @@ func (a *scheduledPluginAlarm) toPublic(missed bool) PluginAlarm {
 // pluginAlarmScheduler manages per-plugin one-shot and repeating alarms,
 // persisting cross-session alarms in SQLite and waking on-demand plugins when due.
 type pluginAlarmScheduler struct {
-	mu        sync.Mutex
-	started   bool
-	db        *gorm.DB
-	lifecycle *pluginLifecycle
-	alarms    *util.HashMap[string, *scheduledPluginAlarm]
-	wake      chan struct{}
-	stop      chan struct{}
-	done      chan struct{}
-	now       func() time.Time
+	mu          sync.Mutex
+	started     bool
+	db          *gorm.DB
+	lifecycle   *pluginLifecycle
+	alarms      *util.HashMap[string, *scheduledPluginAlarm]
+	dispatching *util.HashMap[*scheduledPluginAlarm, bool]
+	wake        chan struct{}
+	stop        chan struct{}
+	done        chan struct{}
+	now         func() time.Time
 }
 
 func newPluginAlarmScheduler() *pluginAlarmScheduler {
 	return &pluginAlarmScheduler{
-		alarms: util.NewHashMap[string, *scheduledPluginAlarm](),
-		wake:   make(chan struct{}, 1),
-		now:    time.Now,
+		alarms:      util.NewHashMap[string, *scheduledPluginAlarm](),
+		dispatching: util.NewHashMap[*scheduledPluginAlarm, bool](),
+		wake:        make(chan struct{}, 1),
+		now:         time.Now,
 	}
 }
 
@@ -62,7 +69,7 @@ func alarmMapKey(pluginID, name string) string {
 	return pluginID + "\x00" + name
 }
 
-// Start loads persisted alarms from SQLite, prunes uninstalled plugins, and starts the timer loop.
+// Start loads alarms before plugins can create or replace them during Init.
 func (s *pluginAlarmScheduler) Start(ctx context.Context, db *gorm.DB, lifecycle *pluginLifecycle) {
 	s.mu.Lock()
 	if s.started {
@@ -76,9 +83,8 @@ func (s *pluginAlarmScheduler) Start(ctx context.Context, db *gorm.DB, lifecycle
 	s.started = true
 	stopCh := s.stop
 	doneCh := s.done
+	s.loadPersistedAlarms(ctx, db)
 	s.mu.Unlock()
-
-	s.loadPersistedAlarms(ctx, db, lifecycle)
 
 	util.Go(ctx, "plugin alarm scheduler", func() {
 		defer close(doneCh)
@@ -110,7 +116,7 @@ func (s *pluginAlarmScheduler) Wake() {
 	}
 }
 
-func (s *pluginAlarmScheduler) loadPersistedAlarms(ctx context.Context, db *gorm.DB, lifecycle *pluginLifecycle) {
+func (s *pluginAlarmScheduler) loadPersistedAlarms(ctx context.Context, db *gorm.DB) {
 	if db == nil {
 		return
 	}
@@ -120,23 +126,8 @@ func (s *pluginAlarmScheduler) loadPersistedAlarms(ctx context.Context, db *gorm
 		return
 	}
 
-	installed := map[string]bool{}
-	if lifecycle != nil {
-		for _, inst := range lifecycle.pluginInstancesSnapshot() {
-			installed[inst.Metadata.Id] = true
-		}
-	}
-
-	var staleIDs []string
-	seenStale := map[string]bool{}
+	// Discovery is asynchronous. Only explicit uninstall can establish that an owner is gone.
 	for _, row := range rows {
-		if lifecycle != nil && !installed[row.PluginID] {
-			if !seenStale[row.PluginID] {
-				seenStale[row.PluginID] = true
-				staleIDs = append(staleIDs, row.PluginID)
-			}
-			continue
-		}
 		entry := &scheduledPluginAlarm{
 			PluginID:    row.PluginID,
 			Name:        row.Name,
@@ -148,12 +139,6 @@ func (s *pluginAlarmScheduler) loadPersistedAlarms(ctx context.Context, db *gorm
 		}
 		s.alarms.Store(alarmMapKey(row.PluginID, row.Name), entry)
 	}
-
-	if len(staleIDs) > 0 {
-		if err := db.WithContext(ctx).Where("plugin_id IN ?", staleIDs).Delete(&database.PluginAlarm{}).Error; err != nil {
-			util.GetLogger().Warn(ctx, fmt.Sprintf("failed to prune stale plugin alarms: %v", err))
-		}
-	}
 }
 
 // Create schedules or replaces an alarm for pluginID, persisting it when PersistAcrossSessions is true.
@@ -164,6 +149,8 @@ func (s *pluginAlarmScheduler) Create(pluginID string, option CreateAlarmOption)
 		return PluginAlarm{}, err
 	}
 
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	key := alarmMapKey(pluginID, name)
 	_, exists := s.alarms.Load(key)
 	if !exists && s.countForPlugin(pluginID) >= maxAlarmsPerPlugin {
@@ -180,9 +167,7 @@ func (s *pluginAlarmScheduler) Create(pluginID string, option CreateAlarmOption)
 		Persist:     persist,
 	}
 
-	s.mu.Lock()
 	db := s.db
-	s.mu.Unlock()
 
 	if db != nil {
 		if persist {
@@ -198,7 +183,9 @@ func (s *pluginAlarmScheduler) Create(pluginID string, option CreateAlarmOption)
 				return PluginAlarm{}, fmt.Errorf("failed to persist alarm: %w", dbErr)
 			}
 		} else {
-			_ = db.Where("plugin_id = ? AND name = ?", pluginID, name).Delete(&database.PluginAlarm{}).Error
+			if err := db.Where("plugin_id = ? AND name = ?", pluginID, name).Delete(&database.PluginAlarm{}).Error; err != nil {
+				return PluginAlarm{}, err
+			}
 		}
 	}
 
@@ -213,22 +200,19 @@ func (s *pluginAlarmScheduler) Clear(pluginID, rawName string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	key := alarmMapKey(pluginID, name)
-	_, existed := s.alarms.LoadAndDelete(key)
-
 	s.mu.Lock()
-	db := s.db
-	s.mu.Unlock()
-	if db != nil {
+	defer s.mu.Unlock()
+	key := alarmMapKey(pluginID, name)
+	var persisted bool
+	if db := s.db; db != nil {
 		res := db.Where("plugin_id = ? AND name = ?", pluginID, name).Delete(&database.PluginAlarm{})
 		if res.Error != nil {
-			return existed, res.Error
+			return false, res.Error
 		}
-		if res.RowsAffected > 0 {
-			existed = true
-		}
+		persisted = res.RowsAffected > 0
 	}
-
+	_, existed := s.alarms.LoadAndDelete(key)
+	existed = existed || persisted
 	if existed {
 		s.Wake()
 	}
@@ -237,7 +221,16 @@ func (s *pluginAlarmScheduler) Clear(pluginID, rawName string) (bool, error) {
 
 // ClearAll removes all alarms owned by pluginID.
 func (s *pluginAlarmScheduler) ClearAll(pluginID string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	removed := 0
+	if db := s.db; db != nil {
+		res := db.Where("plugin_id = ?", pluginID).Delete(&database.PluginAlarm{})
+		if res.Error != nil {
+			return 0, res.Error
+		}
+		removed = int(res.RowsAffected)
+	}
 	var keys []string
 	s.alarms.Range(func(k string, entry *scheduledPluginAlarm) bool {
 		if entry.PluginID == pluginID {
@@ -245,25 +238,10 @@ func (s *pluginAlarmScheduler) ClearAll(pluginID string) (int, error) {
 		}
 		return true
 	})
-	for _, k := range keys {
-		if _, ok := s.alarms.LoadAndDelete(k); ok {
-			removed++
-		}
+	for _, key := range keys {
+		s.alarms.Delete(key)
 	}
-
-	s.mu.Lock()
-	db := s.db
-	s.mu.Unlock()
-	if db != nil {
-		res := db.Where("plugin_id = ?", pluginID).Delete(&database.PluginAlarm{})
-		if res.Error != nil {
-			return removed, res.Error
-		}
-		if int(res.RowsAffected) > removed {
-			removed = int(res.RowsAffected)
-		}
-	}
-
+	removed = max(removed, len(keys))
 	if removed > 0 {
 		s.Wake()
 	}
@@ -285,7 +263,7 @@ func (s *pluginAlarmScheduler) Get(pluginID, rawName string) (PluginAlarm, bool,
 
 // List returns all scheduled alarms for pluginID sorted by ScheduledAt ascending.
 func (s *pluginAlarmScheduler) List(pluginID string) []PluginAlarm {
-	var out []PluginAlarm
+	out := make([]PluginAlarm, 0)
 	s.alarms.Range(func(_ string, entry *scheduledPluginAlarm) bool {
 		if entry.PluginID == pluginID {
 			out = append(out, entry.toPublic(false))
@@ -303,6 +281,8 @@ func (s *pluginAlarmScheduler) List(pluginID string) []PluginAlarm {
 
 // ClearEphemeralForPlugin removes non-persisted alarms when a plugin deactivates.
 func (s *pluginAlarmScheduler) ClearEphemeralForPlugin(pluginID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var keys []string
 	s.alarms.Range(func(k string, entry *scheduledPluginAlarm) bool {
 		if entry.PluginID == pluginID && !entry.Persist {
@@ -373,32 +353,35 @@ func (s *pluginAlarmScheduler) runLoop(ctx context.Context, stopCh <-chan struct
 	}
 }
 
-func (s *pluginAlarmScheduler) isRunnableInstance(entry *scheduledPluginAlarm) (*Instance, bool) {
-	s.mu.Lock()
-	lifecycle := s.lifecycle
-	s.mu.Unlock()
-	if lifecycle == nil {
+func (s *pluginAlarmScheduler) isRunnableInstance(lifecycle *pluginLifecycle, entry *scheduledPluginAlarm) (*Instance, bool) {
+	if lifecycle == nil || s.dispatching.Exist(entry) {
 		return nil, false
 	}
 	inst := lifecycle.GetPluginInstanceById(entry.PluginID)
 	if inst == nil || pluginInstanceDisabled(inst) {
 		return nil, false
 	}
-	if !entry.Persist && inst.process != nil && !inst.RuntimeLoaded {
+	if p := inst.process; p != nil && (p.manualStop.Load() || p.suspended.Load() || !entry.Persist && inst.Implementation() == nil) {
 		return nil, false
 	}
 	return inst, true
 }
 
 func (s *pluginAlarmScheduler) nextRunnableDeadline() (int64, bool) {
+	s.mu.Lock()
+	lifecycle := s.lifecycle
+	s.mu.Unlock()
+	if network.IsOffline() || lifecycle == nil || lifecycle.stopping.Load() {
+		return 0, false
+	}
 	var earliest int64
 	found := false
 	s.alarms.Range(func(_ string, entry *scheduledPluginAlarm) bool {
-		if _, ok := s.isRunnableInstance(entry); !ok {
+		if _, ok := s.isRunnableInstance(lifecycle, entry); !ok {
 			return true
 		}
-		if !found || entry.ScheduledAt < earliest {
-			earliest = entry.ScheduledAt
+		if !found || entry.deadline() < earliest {
+			earliest = entry.deadline()
 			found = true
 		}
 		return true
@@ -412,7 +395,6 @@ func (s *pluginAlarmScheduler) fireDueAlarms(ctx context.Context) {
 	}
 	s.mu.Lock()
 	lifecycle := s.lifecycle
-	db := s.db
 	s.mu.Unlock()
 	if lifecycle == nil || lifecycle.stopping.Load() {
 		return
@@ -421,8 +403,8 @@ func (s *pluginAlarmScheduler) fireDueAlarms(ctx context.Context) {
 	nowMs := s.now().UnixMilli()
 	var dueKeys []string
 	s.alarms.Range(func(k string, entry *scheduledPluginAlarm) bool {
-		if entry.ScheduledAt <= nowMs {
-			if _, ok := s.isRunnableInstance(entry); ok {
+		if entry.deadline() <= nowMs {
+			if _, ok := s.isRunnableInstance(lifecycle, entry); ok {
 				dueKeys = append(dueKeys, k)
 			}
 		}
@@ -435,46 +417,83 @@ func (s *pluginAlarmScheduler) fireDueAlarms(ctx context.Context) {
 
 	for _, key := range dueKeys {
 		entry, ok := s.alarms.Load(key)
-		if !ok || entry.ScheduledAt > nowMs {
+		if !ok || entry.deadline() > nowMs {
 			continue
 		}
-		inst, runnable := s.isRunnableInstance(entry)
+		inst, runnable := s.isRunnableInstance(lifecycle, entry)
 		if !runnable {
 			continue
 		}
-		missed := (nowMs - entry.ScheduledAt) > missedAlarmThresholdMs
-		payload := entry.toPublic(missed)
-
-		if entry.PeriodMs <= 0 {
-			// Remove one-shot alarms before dispatch so on_alarm handlers can recreate the same name safely.
-			s.alarms.LoadAndDelete(key)
-			if entry.Persist && db != nil {
-				_ = db.Where("plugin_id = ? AND name = ?", entry.PluginID, entry.Name).Delete(&database.PluginAlarm{}).Error
-			}
-		} else {
-			nextAt := nowMs + entry.PeriodMs
-			updated := *entry
-			updated.ScheduledAt = nextAt
-			s.alarms.Store(key, &updated)
-			if entry.Persist && db != nil {
-				_ = db.Model(&database.PluginAlarm{}).
-					Where("plugin_id = ? AND name = ?", entry.PluginID, entry.Name).
-					Update("scheduled_at", nextAt).Error
-			}
+		if _, claimed := s.dispatching.LoadOrStore(entry, true); claimed {
+			continue
 		}
-
-		persist := entry.Persist
 		util.Go(ctx, "plugin alarm dispatch", func() {
-			s.dispatchAlarm(ctx, lifecycle, inst, payload, persist)
+			defer func() {
+				s.dispatching.Delete(entry)
+				s.Wake()
+			}()
+			s.dispatchAlarm(ctx, lifecycle, inst, entry)
 		})
 	}
 }
 
-func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *pluginLifecycle, inst *Instance, alarm PluginAlarm, persist bool) {
+// retryLaterLocked backs off failed admission without overwriting an alarm replaced during Init.
+func (s *pluginAlarmScheduler) retryLaterLocked(entry *scheduledPluginAlarm) {
+	key := alarmMapKey(entry.PluginID, entry.Name)
+	if current, _ := s.alarms.Load(key); current == entry {
+		retry := *entry
+		retry.retryAt = s.now().Add(time.Minute).UnixMilli()
+		s.alarms.Store(key, &retry)
+	}
+}
+
+// consumeDue advances the exact scheduled entry before invoking its handler. The
+// process admission lock decides whether a stopped owner can consume a persistent alarm.
+func (s *pluginAlarmScheduler) consumeDue(entry *scheduledPluginAlarm) (PluginAlarm, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := alarmMapKey(entry.PluginID, entry.Name)
+	current, _ := s.alarms.Load(key)
+	nowMs := s.now().UnixMilli()
+	if current != entry || entry.deadline() > nowMs {
+		return PluginAlarm{}, false
+	}
+	nextAt := nowMs + entry.PeriodMs
+	if entry.Persist && s.db != nil {
+		row := s.db.Model(&database.PluginAlarm{}).Where("plugin_id = ? AND name = ?", entry.PluginID, entry.Name)
+		var err error
+		if entry.PeriodMs <= 0 {
+			err = row.Delete(&database.PluginAlarm{}).Error
+		} else {
+			err = row.Update("scheduled_at", nextAt).Error
+		}
+		if err != nil {
+			s.retryLaterLocked(entry)
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("failed to advance plugin alarm: %v", err))
+			return PluginAlarm{}, false
+		}
+	}
+	if entry.PeriodMs <= 0 {
+		s.alarms.Delete(key)
+	} else {
+		next := *entry
+		next.ScheduledAt = nextAt
+		next.retryAt = 0
+		s.alarms.Store(key, &next)
+	}
+	s.Wake()
+	return entry.toPublic(nowMs-entry.ScheduledAt > missedAlarmThresholdMs), true
+}
+
+func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *pluginLifecycle, inst *Instance, entry *scheduledPluginAlarm) {
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 
 	if inst.process == nil {
+		alarm, ok := s.consumeDue(entry)
+		if !ok {
+			return
+		}
 		if dispatcher, ok := inst.Implementation().(alarmDispatcher); ok {
 			if err := dispatcher.RunAlarm(runCtx, alarm); err != nil {
 				util.GetLogger().Warn(runCtx, fmt.Sprintf("plugin alarm failed (%s/%s): %v", inst.Metadata.Id, alarm.Name, err))
@@ -483,10 +502,10 @@ func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *plu
 		return
 	}
 
-	if !persist {
+	if !entry.Persist {
 		lifecycle.offlineLifecycle.RLock()
 		defer lifecycle.offlineLifecycle.RUnlock()
-		if network.IsOffline() || lifecycle.stopping.Load() || pluginInstanceDisabled(inst) || !inst.RuntimeLoaded || lifecycle.GetPluginInstanceById(inst.Metadata.Id) != inst {
+		if network.IsOffline() || lifecycle.stopping.Load() || pluginInstanceDisabled(inst) || inst.Implementation() == nil || lifecycle.GetPluginInstanceById(inst.Metadata.Id) != inst {
 			return
 		}
 		done := inst.TrackProcessActivityWithReason(ProcessPinRunningAlarm)
@@ -494,6 +513,10 @@ func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *plu
 			return
 		}
 		defer done()
+		alarm, ok := s.consumeDue(entry)
+		if !ok {
+			return
+		}
 		if dispatcher, ok := inst.Implementation().(alarmDispatcher); ok {
 			if err := dispatcher.RunAlarm(runCtx, alarm); err != nil && runCtx.Err() == nil && !strings.Contains(err.Error(), "context canceled") {
 				util.GetLogger().Warn(runCtx, fmt.Sprintf("ephemeral plugin alarm failed (%s/%s): %v", inst.Metadata.Id, alarm.Name, err))
@@ -505,15 +528,41 @@ func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *plu
 	p := inst.process
 	lifecycle.offlineLifecycle.RLock()
 	p.transition.Lock()
-	if network.IsOffline() || lifecycle.stopping.Load() || p.manualStop.Load() || pluginInstanceDisabled(inst) || lifecycle.GetPluginInstanceById(inst.Metadata.Id) != inst {
+	if network.IsOffline() || lifecycle.stopping.Load() || p.manualStop.Load() || p.suspended.Load() || pluginInstanceDisabled(inst) || lifecycle.GetPluginInstanceById(inst.Metadata.Id) != inst {
+		p.transition.Unlock()
+		lifecycle.offlineLifecycle.RUnlock()
+		return
+	}
+	// A replacement or cancellation queued ahead of us must not start the old owner's code.
+	if current, _ := s.alarms.Load(alarmMapKey(entry.PluginID, entry.Name)); current != entry {
 		p.transition.Unlock()
 		lifecycle.offlineLifecycle.RUnlock()
 		return
 	}
 	err := lifecycle.activatePluginOnline(runCtx, inst)
+	if err != nil {
+		s.mu.Lock()
+		s.retryLaterLocked(entry)
+		s.mu.Unlock()
+		p.transition.Unlock()
+		lifecycle.offlineLifecycle.RUnlock()
+		util.GetLogger().Warn(runCtx, fmt.Sprintf("failed to wake alarm owner (%s/%s): %v", inst.Metadata.Id, entry.Name, err))
+		return
+	}
 	host := inst.Host.(*dedicatedHost)
 	generation := host.current()
 	dispatcher, _ := inst.Implementation().(alarmDispatcher)
+	// Pin queued calls too. The WASM call gate can serialize several due alarms.
+	done := inst.TrackProcessActivityWithReason(ProcessPinRunningAlarm)
+	var alarm PluginAlarm
+	var deliver bool
+	if done != nil && runCtx.Err() == nil {
+		alarm, deliver = s.consumeDue(entry)
+	} else {
+		s.mu.Lock()
+		s.retryLaterLocked(entry)
+		s.mu.Unlock()
+	}
 	p.transition.Unlock()
 	lifecycle.offlineLifecycle.RUnlock()
 
@@ -524,18 +573,18 @@ func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *plu
 		defer lifecycle.offlineLifecycle.RUnlock()
 		p.transition.Lock()
 		defer p.transition.Unlock()
+		if done != nil {
+			done()
+		}
 		if generation != nil && host.current() == generation && lifecycle.GetPluginInstanceById(inst.Metadata.Id) == inst {
-			if runCtx.Err() != nil {
-				host.Stop(cleanupCtx)
-			}
 			p.mu.Lock()
-			pinned := p.active > 0 || p.leases.Len() > 0
+			pinned := p.active > 0 || p.runningSchedule || p.leases.Len() > 0
 			retire := !pinned && !inst.backgroundAllowed() && (lifecycle.pinnedOwners == nil || !lifecycle.pinnedOwners(cleanupCtx)[inst.Metadata.Id])
 			if retire {
 				p.closing = true
 			}
 			p.mu.Unlock()
-			if runCtx.Err() != nil || dispatcher == nil || retire {
+			if retire || !pinned && (runCtx.Err() != nil || dispatcher == nil) {
 				lifecycle.deactivatePluginLocked(cleanupCtx, inst)
 				if !network.IsOffline() && !p.manualStop.Load() && !pluginInstanceDisabled(inst) && !lifecycle.stopping.Load() {
 					inst.armProcessHotkeys(cleanupCtx)
@@ -544,10 +593,10 @@ func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *plu
 		}
 	}()
 
-	if err == nil && dispatcher != nil {
-		err = dispatcher.RunAlarm(runCtx, alarm)
+	if !deliver || dispatcher == nil {
+		return
 	}
-	if err != nil {
+	if err := dispatcher.RunAlarm(runCtx, alarm); err != nil {
 		util.GetLogger().Warn(runCtx, fmt.Sprintf("persisted plugin alarm failed (%s/%s): %v", inst.Metadata.Id, alarm.Name, err))
 	}
 }

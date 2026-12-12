@@ -73,6 +73,16 @@ func TestDoctorMemoryActionsKeepTheActiveTrigger(t *testing.T) {
 	}
 }
 
+func TestEmbeddedPluginMemoryAfterIdleExit(t *testing.T) {
+	stats := &plugin.ProcessSnapshot{State: plugin.ProcessSleeping, PeakBytes: 4096}
+	for _, runtime := range []plugin.Runtime{plugin.PLUGIN_RUNTIME_NODEJS, plugin.PLUGIN_RUNTIME_PYTHON, plugin.PLUGIN_RUNTIME_WASM} {
+		instance := &plugin.Instance{Metadata: plugin.Metadata{Runtime: string(runtime)}}
+		if includeEmbeddedPluginMemory(instance, stats) != (runtime == plugin.PLUGIN_RUNTIME_WASM) {
+			t.Fatalf("incorrect memory attribution for sleeping %s", runtime)
+		}
+	}
+}
+
 func TestMemoryDiagnosticsHelpers(t *testing.T) {
 	if got := subtractFloor(100, 40); got != 60 {
 		t.Fatalf("subtractFloor(100, 40) = %d, want 60", got)

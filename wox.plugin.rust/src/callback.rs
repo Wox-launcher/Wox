@@ -18,9 +18,11 @@ pub type FormActionHandler = Box<FormActionFn>;
 pub type HotkeyHandler = Box<dyn Fn(&Context, &WoxApi, HotkeyEvent) + Send + Sync>;
 pub type UnloadHandler = Box<dyn Fn(&Context, &WoxApi) + Send + Sync>;
 pub type SettingChangedHandler = Box<dyn Fn(&Context, &WoxApi, String, String) + Send + Sync>;
-pub type MruRestoreHandler = Box<dyn Fn(&Context, &WoxApi, MRUData) -> Option<QueryResult> + Send + Sync>;
-pub type WoxViewEventHandler =
-    Box<dyn Fn(&Context, &WoxApi, String, String, WoxViewPreviewEvent) + Send + Sync>;
+pub type MruRestoreHandler =
+    Box<dyn Fn(&Context, &WoxApi, MRUData) -> Option<QueryResult> + Send + Sync>;
+type WoxViewEventFn =
+    dyn Fn(&Context, &WoxApi, String, String, WoxViewPreviewEvent) + Send + Sync;
+pub type WoxViewEventHandler = Box<WoxViewEventFn>;
 pub type WindowEventHandler = Box<dyn Fn(&Context, &WoxApi, WindowEvent) + Send + Sync>;
 pub type QueryLifecycleHandler = Box<dyn Fn(&Context, &WoxApi) + Send + Sync>;
 pub type DeepLinkHandler = Box<dyn Fn(&Context, &WoxApi, HashMap<String, String>) + Send + Sync>;
@@ -49,6 +51,7 @@ type ActionBindings<F> = HashMap<String, BoundAction<F>>;
 struct QueryCallbacks {
     actions: ActionBindings<ActionFn>,
     form_actions: ActionBindings<FormActionFn>,
+    previews: HashMap<String, Arc<WoxViewEventFn>>,
 }
 
 #[derive(Default)]
@@ -60,7 +63,9 @@ pub struct CallbackRegistry {
     unload_handlers: HashMap<String, UnloadHandler>,
     setting_changed_handlers: HashMap<String, SettingChangedHandler>,
     mru_restore_handlers: HashMap<String, MruRestoreHandler>,
-    wox_view_handlers: HashMap<String, WoxViewEventHandler>,
+    // The public builder has no context. Move pending handlers to their owner when publishing.
+    wox_view_handlers: HashMap<String, Arc<WoxViewEventFn>>,
+    plugin_previews: HashMap<PreviewKey, Arc<WoxViewEventFn>>,
     window_event_handlers: HashMap<String, WindowEventHandler>,
     enter_query_handlers: HashMap<String, QueryLifecycleHandler>,
     leave_query_handlers: HashMap<String, QueryLifecycleHandler>,
@@ -320,8 +325,55 @@ pub fn invoke_mru_restore(
 
 pub fn register_wox_view_event(document_id: String, handler: WoxViewEventHandler) {
     with_registry(|reg| {
-        reg.wox_view_handlers.insert(document_id, handler);
+        reg.wox_view_handlers.insert(document_id, handler.into());
     });
+}
+
+// Rows share the action lifetime and disappear on query release or bounded queue eviction.
+pub(crate) fn bind_row_preview(ctx: &Context, document: &str) {
+    if document.is_empty() {
+        return;
+    }
+    let handler = with_registry(|reg| reg.wox_view_handlers.remove(document));
+    if let Some(handler) = handler {
+        with_query_callbacks(&ctx.session_id, &ctx.query_id, |entry| {
+            entry.previews.insert(document.to_owned(), handler);
+        });
+    }
+}
+
+type PreviewKey = (String, String, String, u64);
+
+fn preview_key(ctx: &Context, document: &str, binding: u64) -> PreviewKey {
+    (
+        ctx.session_id.clone(),
+        ctx.query_id.clone(),
+        document.to_owned(),
+        binding,
+    )
+}
+
+// Plugin previews can outlive their query, including a queued hide after re-entry.
+pub(crate) fn bind_plugin_preview(ctx: &Context, document: &str, binding: u64) {
+    with_registry(|reg| {
+        if let Some(handler) = reg.wox_view_handlers.remove(document) {
+            reg.plugin_previews
+                .insert(preview_key(ctx, document, binding), handler);
+        }
+    });
+}
+
+pub(crate) fn release_plugin_preview(ctx: &Context, document: &str, binding: u64) {
+    with_registry(|reg| {
+        reg.plugin_previews
+            .remove(&preview_key(ctx, document, binding));
+    });
+}
+
+pub(crate) fn discard_preview_candidate(binding: u64) {
+    if binding != 0 {
+        with_registry(|reg| reg.plugin_previews.retain(|key, _| key.3 != binding));
+    }
 }
 
 pub fn invoke_wox_view_event(
@@ -331,13 +383,37 @@ pub fn invoke_wox_view_event(
     document_id: String,
     event: WoxViewPreviewEvent,
 ) -> bool {
-    let handler = with_registry(|reg| reg.wox_view_handlers.remove(&document_id));
-    if let Some(h) = handler {
-        h(ctx, api, result_id, document_id.clone(), event);
-        // Re-insert only if not released during the callback.
-        with_registry(|reg| {
-            reg.wox_view_handlers.entry(document_id).or_insert(h);
-        });
+    invoke_bound_preview(ctx, api, result_id, document_id, 0, event)
+}
+
+pub(crate) fn invoke_bound_preview(
+    ctx: &Context,
+    api: &WoxApi,
+    result_id: String,
+    document_id: String,
+    binding: u64,
+    event: WoxViewPreviewEvent,
+) -> bool {
+    let handler = with_registry(|reg| {
+        let scoped = if result_id.starts_with("plugin-preview:") {
+            reg.plugin_previews
+                .get(&preview_key(ctx, &document_id, binding))
+        } else {
+            reg.sessions
+                .get(&ctx.session_id)
+                .and_then(|queue| queue.iter().find(|(id, _)| id == &ctx.query_id))
+                .and_then(|(_, entry)| entry.previews.get(&document_id))
+        };
+        scoped
+            .or_else(|| {
+                reg.wox_view_handlers
+                    .get(&document_id)
+                    .filter(|_| binding == 0)
+            })
+            .cloned()
+    });
+    if let Some(handler) = handler {
+        handler(ctx, api, result_id, document_id, event);
         true
     } else {
         false

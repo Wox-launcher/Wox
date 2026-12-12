@@ -236,6 +236,12 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
 
     let ctx = Context::new(env.session_id, env.query_id);
     let api = WoxApi;
+    // ABI v1 hosts before preview bindings identify a document by session and query alone.
+    let preview_binding = env
+        .params
+        .get("PreviewBindingId")
+        .and_then(|v| v.as_u64())
+        .unwrap_or_default();
 
     match env.method.as_str() {
         "init" => {
@@ -265,6 +271,12 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
             let _cancel_probe = QueryCancelProbeGuard;
             match plugin.query(&ctx, &api, query) {
                 Ok(resp) => {
+                    if let Some(preview) = &resp.plugin_preview {
+                        callback::bind_plugin_preview(&ctx, &preview.wox_view_id, preview_binding);
+                    }
+                    for row in &resp.results {
+                        callback::bind_row_preview(&ctx, &row.preview.wox_view_id);
+                    }
                     let envelope = GuestResponse {
                         result: Some(resp),
                         error: String::new(),
@@ -302,6 +314,13 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 .and_then(|v| v.as_str())
                 .unwrap_or(&ctx.query_id);
             callback::release_query_results(sid, qid);
+            if let Some(binding) = env
+                .params
+                .get("DiscardPreviewBindingId")
+                .and_then(|v| v.as_u64())
+            {
+                callback::discard_preview_candidate(binding);
+            }
             write_response(GuestResponse {
                 result: Some(""),
                 error: String::new(),
@@ -578,16 +597,23 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 error: String::new(),
             })
         }
-        "restoreQueryResult" => match dispatch_restore_query_result(plugin, &ctx, &api, &env.params) {
-            Ok(res) => write_response(GuestResponse {
-                result: Some(res),
-                error: String::new(),
-            }),
-            Err(error) => write_response(GuestResponse::<Option<crate::types::QueryResult>> {
-                result: None,
-                error,
-            }),
-        },
+        "restoreQueryResult" => {
+            match dispatch_restore_query_result(plugin, &ctx, &api, &env.params) {
+                Ok(res) => {
+                    if let Some(row) = &res {
+                        callback::bind_row_preview(&ctx, &row.preview.wox_view_id);
+                    }
+                    write_response(GuestResponse {
+                        result: Some(res),
+                        error: String::new(),
+                    })
+                }
+                Err(error) => write_response(GuestResponse::<Option<crate::types::QueryResult>> {
+                    result: None,
+                    error,
+                }),
+            }
+        }
         "onMRURestore" => {
             let res = dispatch_mru_restore(&ctx, &api, &env.params);
             write_response(GuestResponse {
@@ -614,7 +640,14 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 .cloned()
                 .and_then(|v| serde_json::from_value(v).ok())
                 .unwrap_or_default();
-            callback::invoke_wox_view_event(&ctx, &api, result_id, document_id, event);
+            callback::invoke_bound_preview(
+                &ctx,
+                &api,
+                result_id,
+                document_id,
+                preview_binding,
+                event,
+            );
             write_response(GuestResponse {
                 result: Some(""),
                 error: String::new(),
@@ -644,7 +677,7 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 .get("DocumentID")
                 .and_then(|v| v.as_str())
                 .unwrap_or_default();
-            callback::release_wox_view_event(document_id);
+            callback::release_plugin_preview(&ctx, document_id, preview_binding);
             write_response(GuestResponse {
                 result: Some(""),
                 error: String::new(),

@@ -145,6 +145,7 @@ pub struct ListAlarmsOption {}
 #[serde(default, rename_all = "PascalCase")]
 pub struct ListAlarmsResult {
     pub success: bool,
+    #[serde(deserialize_with = "super::deserialize_null_default")]
     pub alarms: Vec<PluginAlarm>,
     pub err_msg: String,
 }

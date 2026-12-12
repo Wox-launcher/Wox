@@ -640,6 +640,11 @@ pub struct QueryResult {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[serde(deserialize_with = "deserialize_null_default")]
     pub actions: Vec<QueryResultAction>,
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_null_default"
+    )]
+    pub payloads: Vec<QueryResultPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restore: Option<QueryResultRestore>,
 }
@@ -695,6 +700,11 @@ impl QueryResult {
 
     pub fn with_actions(mut self, actions: Vec<QueryResultAction>) -> Self {
         self.actions = actions;
+        self
+    }
+
+    pub fn with_payloads(mut self, payloads: Vec<QueryResultPayload>) -> Self {
+        self.payloads = payloads;
         self
     }
 
@@ -1308,6 +1318,8 @@ pub struct UpdatableResult {
     pub tails: Option<Vec<QueryResultTail>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actions: Option<Vec<QueryResultAction>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payloads: Option<Vec<QueryResultPayload>>,
 }
 
 impl UpdatableResult {
@@ -1345,6 +1357,12 @@ impl UpdatableResult {
 
     pub fn with_actions(mut self, actions: Vec<QueryResultAction>) -> Self {
         self.actions = Some(actions);
+        self
+    }
+
+    /// Pass an empty vector to remove existing payloads. Omitting the field preserves them.
+    pub fn with_payloads(mut self, payloads: Vec<QueryResultPayload>) -> Self {
+        self.payloads = Some(payloads);
         self
     }
 }

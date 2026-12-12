@@ -39,6 +39,9 @@ func (m *Manager) DispatchWoxViewPreviewEvent(ctx context.Context, sessionID, qu
 		callback(ctx, event)
 		return nil
 	}
+	if proxy := preview.HostCallbacks; proxy != nil {
+		return proxy.DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
+	}
 	if proxy, ok := cache.PluginInstance.Implementation().(WoxViewPreviewEventProxy); ok {
 		return proxy.DispatchWoxViewPreviewEvent(ctx, resultID, documentID, event)
 	}

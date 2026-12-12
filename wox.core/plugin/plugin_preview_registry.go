@@ -36,11 +36,15 @@ func (r *pluginPreviewRegistry) install(session, query string, owner *Instance, 
 	}
 	accepted := false
 	r.sessions.Compute(session, func(bucket *pluginPreviewBucket, exists bool) (*pluginPreviewBucket, bool) {
+		if exists && bucket.active != nil {
+			return bucket, true
+		}
+		// Only accepted previews outlive result eviction. The host performs a nonblocking atomic claim.
+		if lifetime, ok := preview.HostCallbacks.(interface{ RetainPluginPreview() bool }); ok && !lifetime.RetainPluginPreview() {
+			return bucket, exists
+		}
 		if !exists {
 			bucket = &pluginPreviewBucket{retired: make(map[pluginPreviewKey][]*pluginPreviewEntry)}
-		}
-		if bucket.active != nil {
-			return bucket, true
 		}
 		accepted = true
 		bucket.active = &pluginPreviewEntry{key: pluginPreviewKey{query, owner.Metadata.Id, preview.WoxViewID}, preview: preview}

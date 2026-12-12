@@ -43,6 +43,10 @@ func (l *pluginLifecycle) ResumeOfflinePlugins(ctx context.Context) error {
 	if network.IsOffline() {
 		return errors.Join(append(failures, network.ErrOffline)...)
 	}
+	if l.alarms != nil {
+		// Offline mode disarms the timer, including for owners that were already registered.
+		l.alarms.Wake()
+	}
 	return errors.Join(append(failures, l.loadUserPlugins(ctx, true))...)
 }
 

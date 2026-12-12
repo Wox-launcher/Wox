@@ -41,6 +41,16 @@ impl WoxPlugin for TestFixturePlugin {
         Ok(())
     }
 
+    fn on_scheduled(&mut self, ctx: &Context, api: &WoxApi, _: &str) -> PluginResult<()> {
+        if api
+            .acquire_keep_alive(ctx, AcquireKeepAliveOption::new("Scheduled"))
+            .success
+        {
+            return Err("background task acquired an interactive lease".into());
+        }
+        Ok(())
+    }
+
     fn query(&mut self, ctx: &Context, api: &WoxApi, query: Query) -> PluginResult<QueryResponse> {
         let search = query.search.trim();
 
@@ -96,6 +106,48 @@ impl WoxPlugin for TestFixturePlugin {
             return Ok(QueryResponse::from_results(vec![QueryResult::new(
                 self.index.len().to_string(),
             )]));
+        }
+
+        if search == "lease_and_settings" {
+            let alarms = api.list_alarms(ctx);
+            let action = api.action_with_id(ctx, "save", "Save", |ctx, api, _| {
+                api.acquire_keep_alive(
+                    ctx,
+                    AcquireKeepAliveOption::new("Indexing").with_key("index"),
+                );
+                api.set_setting(ctx, SetSettingOption::new("indexing", "true"));
+            });
+            let title = if alarms.success {
+                alarms.alarms.len().to_string()
+            } else {
+                alarms.err_msg
+            };
+            let payload = QueryResultPayload {
+                text: "index".into(),
+                ..Default::default()
+            };
+            return Ok(QueryResponse::from_results(vec![QueryResult::new(title)
+                .with_payloads(vec![payload])
+                .with_actions(vec![action])]));
+        }
+
+        if search == "open_archive" {
+            let opened = api.open_archive(ctx, OpenArchiveOption::new("fixture.zip"));
+            let title = if opened.success {
+                opened.handle
+            } else {
+                opened.err_msg
+            };
+            return Ok(QueryResponse::from_results(vec![QueryResult::new(title)]));
+        }
+
+        if search == "row_preview" {
+            let preview = api.wox_view_preview("document", "{}", |ctx, api, _, _, _| {
+                api.log(ctx, LogLevel::Info, "row event delivered");
+            });
+            return Ok(QueryResponse::from_results(vec![
+                QueryResult::new("row").with_preview(preview)
+            ]));
         }
 
         if search == "row_actions" {

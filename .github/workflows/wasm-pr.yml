@@ -39,6 +39,9 @@ jobs:
           rustup target add --toolchain stable wasm32-wasip1
           cargo +stable test --locked -p wox-plugin
           cargo +stable build --locked --release --target wasm32-wasip1 -p test-fixture-wasm
+      - name: Test alarm, archive and upgrade lifecycles
+        working-directory: wox.core
+        run: GDK_BACKEND=x11 xvfb-run -a go test -race -tags sqlite_fts5 ./plugin -run 'Alarm|Archive|AutoUpgrade|KeepAlive|PluginPreview' -count=1
       - name: Test WASM host and bidirectional Rust SDK contracts
         working-directory: wox.core
         run: GDK_BACKEND=x11 xvfb-run -a go test -race -tags sqlite_fts5 ./plugin/host/wasm -count=1

@@ -166,8 +166,12 @@ func newManager() *Manager {
 func (m *Manager) Start(ctx context.Context, ui common.UI) error {
 	m.ui = ui
 
+	if !util.IsThirdPartyPluginsDisabled() {
+		m.lifecycle.alarms.Start(ctx, database.GetDB(), &m.lifecycle)
+	}
 	loadErr := m.lifecycle.loadPlugins(ctx)
 	if loadErr != nil {
+		m.lifecycle.alarms.Stop()
 		return fmt.Errorf("failed to load plugins: %w", loadErr)
 	}
 	if util.IsThirdPartyPluginsDisabled() {
@@ -179,7 +183,6 @@ func (m *Manager) Start(ctx context.Context, ui common.UI) error {
 
 	// Start shared runtime host health monitoring
 	m.lifecycle.startHostWatchdog(ctx)
-	m.lifecycle.alarms.Start(ctx, database.GetDB(), &m.lifecycle)
 
 	util.Go(ctx, "start store manager", func() {
 		GetStoreManager().Start(util.NewTraceContext())
