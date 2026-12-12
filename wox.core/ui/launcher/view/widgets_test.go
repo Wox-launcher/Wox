@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -513,6 +515,101 @@ func TestListHeading(t *testing.T) {
 	}
 }
 
+// List cards with a declared header render TitleAccessory at the trailing edge across widths and states.
+func TestListHeaderTitleAccessory(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		width     float32
+		scale     float32
+		preview   bool
+		selected  bool
+		items     []widgetmodel.Item
+		accessory []widgetmodel.TextSpan
+		wantValue string
+	}{
+		{
+			name:      "narrow with tooltip and items",
+			width:     160,
+			scale:     1.5,
+			items:     []widgetmodel.Item{{Id: "p1", Title: "LocalSend"}},
+			accessory: []widgetmodel.TextSpan{{Text: "Running 2 · Standby 0 · Total 33.7 MB", Tooltip: "Running 2 · Standby 0 · Total 33.7 MB"}},
+			wantValue: "Running 2 · Standby 0 · Total 33.7 MB, LocalSend",
+		},
+		{
+			name:      "wide selected rich spans",
+			width:     360,
+			scale:     2,
+			selected:  true,
+			items:     []widgetmodel.Item{{Id: "p1", Title: "LocalSend"}, {Id: "p2", Title: "Git"}},
+			accessory: []widgetmodel.TextSpan{{Text: "2 running"}, {Text: "33.7 MB", Tone: widgetmodel.Positive}},
+			wantValue: "2 running 33.7 MB, LocalSend, Git",
+		},
+		{
+			name:      "empty list with header keeps summary",
+			width:     260,
+			scale:     2,
+			preview:   true,
+			items:     []widgetmodel.Item{},
+			accessory: []widgetmodel.TextSpan{{Text: "Running 0 · Standby 0 · Total 0.0 MB"}},
+			wantValue: "Running 0 · Standby 0 · Total 0.0 MB, No running plugins",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := widgetmodel.Declaration{Name: "Plugin Processes", Title: "Plugin Processes", TitleIcon: "chip", Template: widgetmodel.List}
+			s := &widgetmodel.Snapshot{InstanceId: "proc", Title: "No running plugins", TitleAccessory: tc.accessory, Items: tc.items}
+			require.NoError(t, s.Validate(widgetmodel.List))
+			p := WidgetCardProps{
+				Instance:    widgetmodel.Instance{Id: "proc", Snapshot: s},
+				Declaration: d,
+				Pages:       widgetview.Paginate(widgetmodel.List, s, 6, 0),
+				Width:       tc.width,
+				Height:      WidgetCardHeight(d),
+				Preview:     tc.preview,
+				Selected:    tc.selected,
+				Theme:       component.ControlTheme{DensityScale: 1},
+				Image:       func(string, float32) *ui.Image { return nil },
+			}
+			host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+			defer host.Dispose()
+			host.AttachServices(actionSearchHostServices{})
+			frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: int(tc.width * tc.scale), Height: int(p.Height * tc.scale)}, Scale: tc.scale}
+			list := &ui.DisplayList{}
+			host.Frame(list, frame)
+			require.Empty(t, host.Snapshot().Diagnostics)
+			require.GreaterOrEqual(t, list.TextDrawCount(), 2)
+			require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool {
+				return n.Label == "Plugin Processes" && n.Value == tc.wantValue
+			}))
+			if len(tc.accessory) > 0 && tc.accessory[0].Tooltip == "" {
+				first, ok := host.BoundsForKey("widget-proc-title-accessory-0")
+				require.True(t, ok)
+				require.LessOrEqual(t, first.X+first.Width, tc.width-p.Theme.Scaled(10)+1)
+				require.Equal(t, p.Theme.Scaled(widgetCardVerticalInset), first.Y)
+				require.Equal(t, p.Theme.Scaled(widgetCardHeaderHeight), first.Height)
+			}
+			if len(tc.accessory) > 0 && tc.accessory[0].Tooltip != "" && !tc.preview {
+				trigger, ok := host.BoundsForKey("widget-proc-header-0/trigger")
+				require.True(t, ok)
+				require.InDelta(t, tc.width-p.Theme.Scaled(10), trigger.X+trigger.Width, 1)
+				require.LessOrEqual(t, trigger.Width, (tc.width-p.Theme.Scaled(20))*2/3+1)
+			}
+		})
+	}
+	// Lists without a declared header do not reserve header height or render TitleAccessory.
+	noHeaderDecl := widgetmodel.Declaration{Name: "Plain List", Template: widgetmodel.List}
+	noHeaderSnap := &widgetmodel.Snapshot{InstanceId: "plain", TitleAccessory: []widgetmodel.TextSpan{{Text: "hidden"}}, Items: []widgetmodel.Item{{Id: "a", Title: "Item"}}}
+	p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "plain", Snapshot: noHeaderSnap}, Declaration: noHeaderDecl, Pages: widgetview.Paginate(widgetmodel.List, noHeaderSnap, 3, 0), Width: 160, Height: WidgetCardHeight(noHeaderDecl)}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	dl := &ui.DisplayList{}
+	host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 160, Height: int(p.Height)}, Scale: 1})
+	require.Empty(t, host.Snapshot().Diagnostics)
+	require.Equal(t, 1, dl.TextDrawCount())
+	_, ok := host.BoundsForKey("widget-plain-title-accessory-0")
+	require.False(t, ok)
+}
+
 // Native text draws from the top of its paint rect even when its layout slot is taller.
 func TestWidgetHeadingCentersMeasuredTextWithIcon(t *testing.T) {
 	icon, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 1, 1)))
@@ -520,7 +617,7 @@ func TestWidgetHeadingCentersMeasuredTextWithIcon(t *testing.T) {
 	p := WidgetCardProps{Declaration: widgetmodel.Declaration{Icon: "calendar"},
 		Image: func(string, float32) *ui.Image { return icon }}
 	const width = 100
-	accessory, _ := chartTitleAccessory(p, []widgetmodel.TextSpan{{Text: "$60"}}, width)
+	accessory, _ := widgetTitleAccessory(p, []widgetmodel.TextSpan{{Text: "$60"}}, width)
 	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return p.heading("过年", width, "", accessory) })
 	defer host.Dispose()
 	host.AttachServices(actionSearchHostServices{})
@@ -562,6 +659,51 @@ func TestMetricCardTitleIcon(t *testing.T) {
 		WidgetCard(p)
 		require.Equal(t, []string{snapshot.TitleIcon}, requested)
 	}
+}
+
+// Paging and resizing use the visible stats from the same cached snapshot.
+func TestWidgetStatIconsFollowVisibleReadings(t *testing.T) {
+	snapshot := &widgetmodel.Snapshot{InstanceId: "cities", Title: "World clock", TitleIcon: "world", Stats: []widgetmodel.Metric{
+		{Label: "Tokyo", Value: "09:41", Icon: "japan"},
+		{Label: "Paris", Value: "02:41", Icon: "france", IconTint: widgetmodel.Color{Light: "#000000", Dark: "#ffffff"}},
+		{Label: "UTC", Value: "00:41"},
+	}}
+	p := WidgetCardProps{Instance: widgetmodel.Instance{Id: snapshot.InstanceId, Snapshot: snapshot},
+		Declaration: widgetmodel.Declaration{Template: widgetmodel.Stats, Icon: "clock"},
+		Theme:       component.ControlTheme{Dark: true, DensityScale: 1.2}, PageLabel: "%d/%d"}
+	img, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	require.NoError(t, err)
+	var sources []string
+	p.Image = func(src string, size float32) *ui.Image {
+		sources = append(sources, src)
+		return img
+	}
+	p.TintedImage = func(src string, size float32, tint ui.Color) *ui.Image {
+		require.Equal(t, ui.Color{R: 255, G: 255, B: 255, A: 255}, tint)
+		sources = append(sources, src)
+		return img
+	}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	render := func(columns, first int) []string {
+		t.Helper()
+		sources = nil
+		p.Pages = widgetview.Paginate(widgetmodel.Stats, snapshot, columns, first)
+		p.Width, p.Height = float32(columns*60), p.Theme.Scaled(WidgetCardHeight(p.Declaration))
+		host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height},
+			PixelSize: ui.PixelSize{Width: int(p.Width * 1.5), Height: int(p.Height * 1.5)}, Scale: 1.5})
+		require.Empty(t, host.Snapshot().Diagnostics)
+		return sources
+	}
+	require.Equal(t, []string{"japan"}, render(3, 0))
+	require.Equal(t, []string{"france"}, render(3, 1))
+	require.Equal(t, []string{"world"}, render(3, 2))
+	require.ElementsMatch(t, []string{"world", "japan", "france"}, render(6, 0))
+	p.Preview = true
+	require.Equal(t, []string{"france"}, render(3, 1))
+	p.TintedImage = func(string, float32, ui.Color) *ui.Image { return nil }
+	require.Equal(t, []string{"world"}, render(3, 1))
 }
 
 // Cards in a mixed row must paint the same leading header regardless of body height or page.
@@ -764,8 +906,12 @@ func TestWidgetChartPageBuildsVisibleCharts(t *testing.T) {
 	}
 }
 
-// Omitting the number on a selected item must leave its entire row clickable.
+// The full shortcut and the area it occupies when hidden are both part of the click target.
 func TestWidgetItemShortcutBadge(t *testing.T) {
+	shortcut := "Ctrl+1"
+	if runtime.GOOS == "darwin" {
+		shortcut = "Cmd+1"
+	}
 	for _, hide := range []bool{false, true} {
 		var action string
 		p := WidgetCardProps{Selected: true, Declaration: widgetmodel.Declaration{HideShortcutBadges: hide}, OnAction: func(id string) { action = id }}
@@ -776,7 +922,10 @@ func TestWidgetItemShortcutBadge(t *testing.T) {
 		dl := &ui.DisplayList{}
 		host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: 150, Height: 24}, PixelSize: ui.PixelSize{Width: 150, Height: 24}, Scale: 1})
 		require.Equal(t, !hide, dl.TextDrawCount() > 0)
-		pos := ui.Point{X: 100, Y: 12}
+		require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool {
+			return n.Role == ui.AccessibilityRoleButton && n.Label == "Rain" && n.Description == shortcut
+		}))
+		pos := ui.Point{X: 140, Y: 12}
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
 		require.Equal(t, "toggle", action)
@@ -943,6 +1092,7 @@ func TestWidgetListPageAtFractionalScale(t *testing.T) {
 				pos := ui.Point{X: bounds.X + bounds.Width - 1, Y: bounds.Y + bounds.Height - 1}
 				host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
 				host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+				p.Selected = true
 				host.Frame(&ui.DisplayList{}, frame)
 				got := host.Snapshot()
 				require.Empty(t, got.Diagnostics)
@@ -959,8 +1109,12 @@ func TestWidgetListPageAtFractionalScale(t *testing.T) {
 				require.Equal(t, got.Tree.Nodes[dot].Label, got.Tree.Nodes[card].Description)
 
 				first, _ := p.Pages.Range()
-				for _, item := range s.Items[first : first+2] {
+				for index, item := range s.Items[first : first+2] {
 					id := "widget-item-list-" + item.Id
+					shortcut := strings.Join(component.FormatHotkeyLabels(WidgetItemHotkey(index+1)), "+")
+					require.True(t, slices.ContainsFunc(got.Tree.Nodes, func(n ui.AccessibilityNode) bool {
+						return n.AutomationID == id && n.Description == shortcut
+					}))
 					bounds, ok := host.BoundsForKey(widget.Key(id))
 					require.True(t, ok)
 					pos := ui.Point{X: bounds.X + bounds.Width - 1, Y: bounds.Y + bounds.Height - 1}
@@ -1194,4 +1348,38 @@ func TestWidgetSingleSeriesReachesCardEdges(t *testing.T) {
 		}
 		require.True(t, hasLine, "missing line at x=%d", x)
 	}
+}
+
+func TestWidgetSeriesDecimatesDenseRunAndPreservesGaps(t *testing.T) {
+	low, high := float64(0), float64(100)
+	values := make([]*float64, 401)
+	for i := range values {
+		if i >= 190 && i <= 210 {
+			continue
+		}
+		v := float64(50)
+		if i == 100 {
+			v = 100
+		}
+		values[i] = &v
+	}
+	series := widgetmodel.LineSeries{Color: widgetmodel.Color{Value: "#ff0000"}, Min: &low, Max: &high, Values: values}
+	dl := &ui.DisplayList{}
+	widget.PaintStateless(nil, widgetSeries(WidgetCardProps{}, &series, 170, 40), dl, ui.Rect{Width: 170, Height: 40})
+	require.Less(t, dl.CommandCount(), 160, "dense widgetSeries must decimate sub-pixel segments")
+
+	r, err := ui.NewSoftwareRenderer(170, 40)
+	require.NoError(t, err)
+	require.NoError(t, r.Render(dl))
+	require.Zero(t, r.RGBA().RGBAAt(85, 20).A, "gap at midpoint must stay transparent")
+	hasSpike := false
+	for x := 40; x <= 45; x++ {
+		for y := 0; y <= 4; y++ {
+			if r.RGBA().RGBAAt(x, y).R > 200 {
+				hasSpike = true
+				break
+			}
+		}
+	}
+	require.True(t, hasSpike, "decimated widgetSeries must preserve peak extrema")
 }

@@ -37,15 +37,14 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 			n, _ := automationdriver.Find(s, id)
 			return n
 		}
-		require.NoError(t, c.OpenSettings(ctx, "/appearance/widgets"))
+		require.NoError(t, c.OpenSettings(ctx, "/general/widgets"))
 		node("widget-settings-back")
 		require.NoError(t, c.Hide(ctx))
 		require.NoError(t, c.OpenSettings(ctx, ""))
 		node("settings.page.general")
-		click("settings-nav-ui")
 		click("widget-settings-manage")
 		node("widget-settings-back")
-		click("settings-nav-ui")
+		click("settings-nav-general")
 		click("widget-settings-manage")
 		point := func(n ui.AccessibilityNode, x float32) ui.Point {
 			return ui.Point{X: n.Bounds.X + n.Bounds.Width*x, Y: n.Bounds.Y + n.Bounds.Height/2}
@@ -215,7 +214,7 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 		if len(cards(snap)) != 0 {
 			t.Fatal("widgets remained visible in query results")
 		}
-		if err := c.OpenSettings(ctx, "/appearance"); err != nil {
+		if err := c.OpenSettings(ctx, "/general"); err != nil {
 			t.Fatal(err)
 		}
 		click("widget-settings-manage")

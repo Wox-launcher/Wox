@@ -18,7 +18,14 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+)
+
+var (
+	streamHeaderTimeout   = 15 * time.Second
+	liveStreamBufferBytes = 512 << 10 // 512 KiB (~64s of 64kbps live audio)
 )
 
 // A native player only receives signed loopback URLs. All upstream requests, including
@@ -105,7 +112,17 @@ func (s *streamRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // serve follows remote redirects inside Core and never forwards an upstream Location to the player.
 func (s *streamRelay) serve(w http.ResponseWriter, r *http.Request, raw string, key bool) error {
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, raw, nil)
+	headerCtx, cancelHeader := context.WithCancel(r.Context())
+	defer cancelHeader()
+	var headerSettled atomic.Bool
+	headerTimer := time.AfterFunc(streamHeaderTimeout, func() {
+		if headerSettled.CompareAndSwap(false, true) {
+			cancelHeader()
+		}
+	})
+	defer headerTimer.Stop()
+
+	req, err := http.NewRequestWithContext(headerCtx, http.MethodGet, raw, nil)
 	if err != nil {
 		return err
 	}
@@ -115,15 +132,20 @@ func (s *streamRelay) serve(w http.ResponseWriter, r *http.Request, raw string, 
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
+		if !headerSettled.CompareAndSwap(false, true) && r.Context().Err() == nil {
+			return context.DeadlineExceeded
+		}
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		headerSettled.Store(true)
 		return fmt.Errorf("upstream status %d", resp.StatusCode)
 	}
 	// Identity keys are opaque AES-128 bytes and may be entirely printable.
 	if key {
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 17))
+		headerSettled.Store(true)
 		if err != nil || len(data) != 16 {
 			return errors.New("invalid HLS key")
 		}
@@ -135,7 +157,14 @@ func (s *streamRelay) serve(w http.ResponseWriter, r *http.Request, raw string, 
 		return err
 	}
 	reader := bufio.NewReader(resp.Body)
-	prefix, _ := reader.Peek(512)
+	prefix, peekErr := reader.Peek(512)
+	if !headerSettled.CompareAndSwap(false, true) {
+		return context.DeadlineExceeded
+	}
+	headerTimer.Stop()
+	if len(prefix) == 0 && peekErr != nil && peekErr != io.EOF {
+		return peekErr
+	}
 	ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	ext := strings.ToLower(path.Ext(resp.Request.URL.Path))
 	isPLS := ext == ".pls" || ct == "audio/x-scpls" || bytes.HasPrefix(bytes.ToLower(prefix), []byte("[playlist]"))
@@ -189,23 +218,164 @@ func (s *streamRelay) serve(w http.ResponseWriter, r *http.Request, raw string, 
 	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {
+		flusher, _ := w.(http.Flusher)
+		var src io.Reader = reader
+		if resp.ContentLength < 0 && r.Header.Get("Range") == "" {
+			// Decouple bursty live-stream upstream reads from the player socket so bursts
+			// accumulate in memory (up to liveStreamBufferBytes) and smooth out jitter.
+			rb := newStreamReadAhead(reader, liveStreamBufferBytes)
+			stopCancel := context.AfterFunc(r.Context(), func() {
+				rb.Close()
+				cancelHeader()
+			})
+			defer func() {
+				stopCancel()
+				rb.Close()
+				cancelHeader()
+				_ = resp.Body.Close()
+				rb.Wait()
+			}()
+			src = rb
+		}
 		var block [32 << 10]byte
 		for {
-			n, err := reader.Read(block[:])
+			n, err := src.Read(block[:])
 			if n > 0 {
 				if s.authorize(resp.Request.URL.String()) != nil {
-					return nil
+					panic(http.ErrAbortHandler)
 				}
 				if _, writeErr := w.Write(block[:n]); writeErr != nil {
 					return nil
 				}
+				// Flush each live audio chunk immediately instead of waiting for net/http's 4 KiB buffer.
+				if flusher != nil {
+					flusher.Flush()
+				}
 			}
 			if err != nil {
+				// Abort mid-stream network errors so native players see a dropped connection
+				// rather than a clean chunked EOF (0\r\n\r\n).
+				if err != io.EOF && r.Context().Err() == nil {
+					panic(http.ErrAbortHandler)
+				}
 				return nil
 			}
 		}
 	}
 	return nil
+}
+
+// streamReadAhead continuously drains an upstream live reader into a bounded ring buffer
+// so transient network bursts are absorbed without stalling the native player.
+type streamReadAhead struct {
+	mu       sync.Mutex
+	notEmpty *sync.Cond
+	notFull  *sync.Cond
+	buf      []byte
+	head     int
+	tail     int
+	count    int
+	done     bool
+	readErr  error
+	closed   bool
+	finished chan struct{}
+}
+
+func newStreamReadAhead(src io.Reader, capacity int) *streamReadAhead {
+	if capacity < 32<<10 {
+		capacity = 32 << 10
+	}
+	rb := &streamReadAhead{
+		buf:      make([]byte, capacity),
+		finished: make(chan struct{}),
+	}
+	rb.notEmpty = sync.NewCond(&rb.mu)
+	rb.notFull = sync.NewCond(&rb.mu)
+	go rb.produce(src)
+	return rb
+}
+
+func (rb *streamReadAhead) produce(src io.Reader) {
+	defer close(rb.finished)
+	var chunk [32 << 10]byte
+	for {
+		n, err := src.Read(chunk[:])
+		if n > 0 && !rb.push(chunk[:n]) {
+			return
+		}
+		if err != nil {
+			rb.mu.Lock()
+			rb.done = true
+			rb.readErr = err
+			rb.notEmpty.Broadcast()
+			rb.mu.Unlock()
+			return
+		}
+	}
+}
+
+func (rb *streamReadAhead) push(data []byte) bool {
+	for len(data) > 0 {
+		rb.mu.Lock()
+		for rb.count == len(rb.buf) && !rb.closed {
+			rb.notFull.Wait()
+		}
+		if rb.closed {
+			rb.mu.Unlock()
+			return false
+		}
+		free := len(rb.buf) - rb.count
+		take := min(len(data), free)
+		first := min(take, len(rb.buf)-rb.tail)
+		copy(rb.buf[rb.tail:rb.tail+first], data[:first])
+		if first < take {
+			copy(rb.buf[0:take-first], data[first:take])
+		}
+		rb.tail = (rb.tail + take) % len(rb.buf)
+		rb.count += take
+		data = data[take:]
+		rb.notEmpty.Signal()
+		rb.mu.Unlock()
+	}
+	return true
+}
+
+func (rb *streamReadAhead) Read(p []byte) (int, error) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	for rb.count == 0 && !rb.done && !rb.closed {
+		rb.notEmpty.Wait()
+	}
+	if rb.count > 0 {
+		take := min(len(p), rb.count)
+		first := min(take, len(rb.buf)-rb.head)
+		copy(p[:first], rb.buf[rb.head:rb.head+first])
+		if first < take {
+			copy(p[first:take], rb.buf[0:take-first])
+		}
+		rb.head = (rb.head + take) % len(rb.buf)
+		rb.count -= take
+		rb.notFull.Signal()
+		return take, nil
+	}
+	if rb.done && rb.readErr != nil {
+		return 0, rb.readErr
+	}
+	return 0, io.EOF
+}
+
+func (rb *streamReadAhead) Close() {
+	rb.mu.Lock()
+	if !rb.closed {
+		rb.closed = true
+		rb.notEmpty.Broadcast()
+		rb.notFull.Broadcast()
+	}
+	rb.mu.Unlock()
+}
+
+func (rb *streamReadAhead) Wait() {
+	<-rb.finished
 }
 
 // Reject unknown text-based manifests that a native media framework might otherwise expand.

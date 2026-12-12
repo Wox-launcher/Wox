@@ -187,3 +187,64 @@ func TestDevCommandsIncludeToolbarActionsPreview(t *testing.T) {
 	}
 	t.Fatal("toolbar actions preview command is missing")
 }
+
+type stubSettingWindowUI struct {
+	common.UI
+	opened []common.SettingWindowContext
+}
+
+func (s *stubSettingWindowUI) OpenSettingWindow(_ context.Context, windowContext common.SettingWindowContext) {
+	s.opened = append(s.opened, windowContext)
+}
+
+func TestOpenWidgetSettingsCommandOpensWidgetsPage(t *testing.T) {
+	p := &SysPlugin{}
+	var command *SysCommand
+	for _, candidate := range p.buildCommands() {
+		if candidate.ID == "open_widget_settings" {
+			c := candidate
+			command = &c
+			break
+		}
+	}
+	if command == nil {
+		t.Fatal("open_widget_settings command is missing")
+	}
+	if !command.PreventHideAfterAction || command.Action == nil || command.Icon.IsEmpty() {
+		t.Fatalf("open_widget_settings command must stay visible, have an icon, and be executable: %+v", command)
+	}
+
+	foundMetadata := false
+	for _, metadata := range p.getMetadataCommands() {
+		if metadata.Command == "open_widget_settings" {
+			foundMetadata = true
+			hasWidgetsAlias := false
+			for _, alias := range metadata.Aliases {
+				if alias == "widgets" {
+					hasWidgetsAlias = true
+					break
+				}
+			}
+			if !hasWidgetsAlias {
+				t.Fatal("open_widget_settings metadata is missing widgets alias")
+			}
+			break
+		}
+	}
+	if !foundMetadata {
+		t.Fatal("open_widget_settings metadata command is missing")
+	}
+
+	manager := plugin.GetPluginManager()
+	previousUI := manager.GetUI()
+	stubUI := &stubSettingWindowUI{}
+	manager.AttachUI(stubUI)
+	t.Cleanup(func() {
+		manager.AttachUI(previousUI)
+	})
+
+	command.Action(context.Background(), plugin.ActionContext{})
+	if len(stubUI.opened) != 1 || stubUI.opened[0] != (common.SettingWindowContext{Path: "/general/widgets"}) {
+		t.Fatalf("opened setting windows = %+v, want [/general/widgets]", stubUI.opened)
+	}
+}

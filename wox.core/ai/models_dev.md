@@ -108,7 +108,7 @@ Wox 适配器 ───────── 可用协议、编码与限制 ──�
 - [设置](../ui/launcher/ai_controller.go)、[聊天切换模型](../ui/launcher/chat_preview.go#L469)、[命令模板](../ui/launcher/plugin_templates.go#L112)和[插件需求表单](../ui/launcher/requirement_preview.go#L145)共享模型资料。列表优先显示名称、Provider 与别名，可用空间允许时显示图片、工具和窗口大小。选中后再展示精确 ID、协议、资料来源和限制。明确不适合当前用途的型号放入可展开分组并说明原因。未知项仍可选，打开选择器不改默认模型。
 - [命令表单](../ui/launcher/form_table_ai_command.go)根据实际能力分别显示开关和强度。若只有档位则只显示一个下拉框。`none` 仅在来源明确接受时出现，`Provider 默认` 用空值表示，与字面上的 `none`、`default` 区分。主动切换模型、关闭思考时处理不兼容选择。被动刷新、打开旧命令、加载失败时保留原值并提示核对，不静默清空。将来聊天可复用相同控件，单次会话的选择不回写 AI 命令。
 - [命令执行](../plugin/system/ai_command.go#L562)与[保存检查](provider_openai_base.go#L150)使用相同配置和编码器。每条命令独立合并 JSON 到请求体顶层，保留数字、布尔值、数组和嵌套对象，不包装成 `extra_body`。无效 JSON、非对象、受保护键和已生成的字段冲突继续报错。目录提示不支持的采样参数只警告，未知键保留。服务端拒绝时显示原始错误，不删字段重发。
-- `Vision` 继续表达[命令接受的选区类型](../plugin/system/ai_command.go#L811)，不因模型支持图片就自动勾选。[聊天附件](provider_openai_base.go#L745)和[截图转聊天](../plugin/system/screenshot.go#L1212)按实际图片格式检查。不支持时保留草稿并提示换模型，未知时沿用现有行为。[文件和目录目前以文本引用](../common/ai.go#L668)，不得根据 PDF 或音频能力自动上传内容。
+- `Vision` 继续表达[命令接受的选区类型](../plugin/system/ai_command.go#L811)，不因模型支持图片就自动勾选。[聊天附件](provider_openai_base.go#L745)和[截图转聊天](../plugin/system/screenshot/screenshot.go#L1212)按实际图片格式检查。不支持时保留草稿并提示换模型，未知时沿用现有行为。[文件和目录目前以文本引用](../common/ai.go#L668)，不得根据 PDF 或音频能力自动上传内容。
 
 #### 旧命令和手写 JSON 的验收用例
 

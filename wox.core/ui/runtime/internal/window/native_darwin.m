@@ -47,7 +47,7 @@ extern void woxGoDarwinFocus(uintptr_t context, uint64_t epoch, int32_t active);
 extern int32_t woxGoDarwinKey(uintptr_t context, const char *key, uint8_t modifiers, int32_t down, int32_t repeat, int32_t composing);
 extern void woxGoDarwinWebViewEscapeDiagnostic(uintptr_t context, const char *detail);
 extern void woxGoDarwinTextInput(uintptr_t context, uint8_t kind, const char *text);
-extern void woxGoDarwinPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, double wheel_ticks, uint8_t phase, uint8_t modifiers);
+extern void woxGoDarwinPointer(uintptr_t context, uint8_t kind, float x, float y, uint8_t button, float scroll_x, float scroll_y, double wheel_ticks, uint8_t phase, float magnification, uint8_t modifiers);
 extern void woxGoDarwinFileDrop(uintptr_t context, const char *paths);
 extern void woxGoDarwinFileDragEnded(uintptr_t context, int32_t status);
 extern int32_t woxGoDarwinAccessibilityAction(uintptr_t context, uint64_t node_id, const char *action, const char *value);
@@ -65,6 +65,7 @@ enum {
   WOX_POINTER_DOWN = 3,
   WOX_POINTER_UP = 4,
   WOX_POINTER_SCROLL = 5,
+  WOX_POINTER_MAGNIFY = 6,
   WOX_SCROLL_UNSPECIFIED = 0,
   WOX_SCROLL_BEGAN = 1,
   WOX_SCROLL_DIRECT = 2,
@@ -2369,7 +2370,9 @@ static uint8_t portable_pointer_button(NSEvent *event) {
       if (lines != 0) wheel_ticks = copysign(1.0, lines);
     }
   }
-  woxGoDarwinPointer(owner->context, kind, (float)position.x, (float)position.y, button, scroll_x, scroll_y, wheel_ticks, phase, portable_modifiers(event.modifierFlags));
+  // Magnification is a dimensionless delta and is only valid on magnify events.
+  float magnification = kind == WOX_POINTER_MAGNIFY ? (float)event.magnification : 0;
+  woxGoDarwinPointer(owner->context, kind, (float)position.x, (float)position.y, button, scroll_x, scroll_y, wheel_ticks, phase, magnification, portable_modifiers(event.modifierFlags));
   owner->dispatching_pointer_event = previous;
 }
 
@@ -2457,6 +2460,12 @@ static uint8_t portable_pointer_button(NSEvent *event) {
 - (void)scrollWheel:(NSEvent *)event {
   CGFloat unit = event.hasPreciseScrollingDeltas ? 1.0 : 40.0;
   [self emitPointer:event kind:WOX_POINTER_SCROLL button:0 scrollX:(float)(event.scrollingDeltaX * unit) scrollY:(float)(event.scrollingDeltaY * unit)];
+}
+
+- (void)magnifyWithEvent:(NSEvent *)event {
+  if (event.magnification != 0 && isfinite(event.magnification)) {
+    [self emitPointer:event kind:WOX_POINTER_MAGNIFY button:0 scrollX:0 scrollY:0];
+  }
 }
 
 - (void)keyDown:(NSEvent *)event {

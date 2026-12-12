@@ -79,7 +79,7 @@ plugin = WidgetPlugin()
 		smoke.ShowLauncher(t, ctx, c)
 		waitForQueryRequirementResult(t, ctx, c, "widgetsmoke ", "Widget provider ready")
 		smoke.ReplaceLauncherQuery(t, ctx, c, "")
-		if err := c.OpenSettings(ctx, "/appearance"); err != nil {
+		if err := c.OpenSettings(ctx, "/general"); err != nil {
 			t.Fatal(err)
 		}
 		activate := func(id string) {
@@ -309,7 +309,7 @@ plugin = WidgetPlugin()
 			t.Fatalf("removing the selected widget must dismiss its panel and expand the remaining card: %v", err)
 		}
 		waitForQueryRequirementResult(t, ctx, c, "widgetsmoke calls", "Meter requests: 1")
-		if err := c.OpenSettings(ctx, "/appearance"); err != nil {
+		if err := c.OpenSettings(ctx, "/general"); err != nil {
 			t.Fatal(err)
 		}
 		snap, err := c.Snapshot(ctx)

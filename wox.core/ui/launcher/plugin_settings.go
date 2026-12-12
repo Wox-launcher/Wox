@@ -96,6 +96,9 @@ const (
 	pluginFilterRuntimePython = "python"
 	pluginFilterRuntimeScript = "script"
 	pluginFilterRuntimeWasm   = "wasm"
+
+	pluginFilterHasWidgets = "has-widgets"
+	pluginFilterNoWidgets  = "no-widgets"
 )
 
 // pluginFilterState stores exclusive catalog dropdowns. Empty or "all" means no restriction.
@@ -105,6 +108,7 @@ type pluginFilterState struct {
 	pluginType    string
 	runtime       string
 	installStatus string
+	widgets       string
 	storeSort     plugin.StorePluginSort
 }
 
@@ -114,9 +118,9 @@ func pluginFilterIsAll(value string) bool {
 
 func (filters pluginFilterState) applied(store bool) bool {
 	if store {
-		return filters.storeSort != plugin.StorePluginSortDefault || !pluginFilterIsAll(filters.installStatus) || !pluginFilterIsAll(filters.pluginType) || !pluginFilterIsAll(filters.runtime)
+		return filters.storeSort != plugin.StorePluginSortDefault || !pluginFilterIsAll(filters.installStatus) || !pluginFilterIsAll(filters.pluginType) || !pluginFilterIsAll(filters.runtime) || !pluginFilterIsAll(filters.widgets)
 	}
-	return !pluginFilterIsAll(filters.enabledStatus) || !pluginFilterIsAll(filters.upgradeStatus) || !pluginFilterIsAll(filters.pluginType) || !pluginFilterIsAll(filters.runtime)
+	return !pluginFilterIsAll(filters.enabledStatus) || !pluginFilterIsAll(filters.upgradeStatus) || !pluginFilterIsAll(filters.pluginType) || !pluginFilterIsAll(filters.runtime) || !pluginFilterIsAll(filters.widgets)
 }
 
 // filterPlugins applies the same keyword and advanced-filter contract as the retired Flutter catalog.
@@ -243,7 +247,11 @@ func pluginMatchesQuery(plugin pluginSettingsPlugin, query string, usePinYin boo
 // pluginSearchTexts includes localized fields plus English aliases used by the action panel.
 func pluginSearchTexts(plugin pluginSettingsPlugin) []string {
 	texts := []string{plugin.Name, plugin.NameEn, plugin.ID, plugin.Author, plugin.Description, plugin.DescriptionEn, plugin.Runtime}
-	return append(texts, plugin.TriggerKeywords...)
+	texts = append(texts, plugin.TriggerKeywords...)
+	for _, w := range plugin.Widgets {
+		texts = append(texts, w.Name, w.Description)
+	}
+	return texts
 }
 
 // pluginMatchesFilters applies one exclusive value per dropdown, keeping store and installed catalogs separate.
@@ -288,6 +296,16 @@ func pluginMatchesFilters(plugin pluginSettingsPlugin, filters pluginFilterState
 		}
 	case pluginFilterThirdParty:
 		if plugin.IsSystem {
+			return false
+		}
+	}
+	switch filters.widgets {
+	case pluginFilterHasWidgets:
+		if len(plugin.Widgets) == 0 {
+			return false
+		}
+	case pluginFilterNoWidgets:
+		if len(plugin.Widgets) > 0 {
 			return false
 		}
 	}
@@ -1093,6 +1111,8 @@ func (c *pluginSettingsController) setPluginFilter(id, value string) {
 		filters.runtime = value
 	case "install":
 		filters.installStatus = value
+	case "widgets":
+		filters.widgets = value
 	case "sort":
 		filters.storeSort = plugin.StorePluginSort(value)
 	default:

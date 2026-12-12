@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 	"wox/common/widget"
@@ -209,7 +210,7 @@ func TestWidgetAutoRowsPersistence(t *testing.T) {
 	full := service.Layout()
 	require.Len(t, full.Instances, 8)
 	require.Error(t, service.Edit(func(l *widget.Layout) error {
-		for _, id := range []string{"i", "j", "k", "l", "m", "n", "o", "p", "q"} {
+		for _, id := range []string{"i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u"} {
 			l.Instances = append(l.Instances, widget.Instance{Id: id})
 		}
 		l.BalanceWidths()
@@ -367,5 +368,242 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	require.False(t, service.Layout().Enabled)
 	service.ObservePreview(nil)
 	service.Refresh(widget.Interval, "")
+	require.Empty(t, p.requests)
+}
+
+func TestWidgetRefreshPluginVisibleAndSiblingActions(t *testing.T) {
+	db := openProcessPolicyTestDB(t, "visible_refresh.db", &database.WoxSetting{}, &database.Oplog{})
+	store := setting.NewWoxSettingStore(db)
+	manager := newManager()
+	service := manager.Widgets
+	layout := setting.NewWoxSetting(store).HomepageWidgetLayout
+	service.store = func() widgetLayoutStore { return layout }
+
+	p := &widgetFixture{requests: make(chan widget.GetWidgetSnapshotsOption, 8), replies: make(chan widget.GetWidgetSnapshotsResult, 8)}
+	inst := &Instance{
+		Plugin:         p,
+		IsSystemPlugin: true,
+		Metadata: Metadata{
+			Id:   "radio",
+			Name: "Radio",
+			Widgets: []widget.Declaration{
+				{Id: "now-playing", Name: "Player", Template: widget.Media},
+				{Id: "favorites", Name: "Favorites", Template: widget.List},
+			},
+		},
+	}
+	inst.beginInitCycle()
+	inst.finishInit(true, nil)
+	manager.lifecycle.appendPluginInstance(inst)
+
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.Instances = []widget.Instance{
+			{Id: "player-card", PluginId: "radio", WidgetId: "now-playing", Width: 6},
+			{Id: "fav-card", PluginId: "radio", WidgetId: "favorites", Width: 6},
+		}
+		return nil
+	}))
+
+	// Hidden homepage must ignore RefreshPluginVisible so async audio events never wake hidden plugins.
+	service.RefreshPluginVisible("radio")
+	require.Empty(t, p.requests)
+
+	receive := func() widget.GetWidgetSnapshotsOption {
+		t.Helper()
+		select {
+		case o := <-p.requests:
+			return o
+		case <-time.After(2 * time.Second):
+			t.Fatal("no widget request")
+			return widget.GetWidgetSnapshotsOption{}
+		}
+	}
+	waitIdle := func(id string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			service.mu.Lock()
+			defer service.mu.Unlock()
+			a, ok := service.attempts.Load(id)
+			return ok && !a.running
+		}, time.Second, time.Millisecond)
+	}
+	reply := widget.GetWidgetSnapshotsResult{
+		Snapshots: []widget.Snapshot{
+			{InstanceId: "player-card", EmptyState: &widget.EmptyState{Title: "Stopped"}},
+			{
+				InstanceId: "fav-card",
+				Items:      []widget.Item{{Id: "s1", Title: "Jazz FM", ActionId: "play/s1"}},
+				Actions:    []widget.Action{{Id: "play/s1", Title: "Play"}},
+			},
+		},
+	}
+
+	service.Observe(true, nil)
+	o := receive()
+	require.Equal(t, widget.Open, o.Reason)
+	require.Len(t, o.Instances, 2)
+	p.replies <- reply
+	waitIdle("player-card")
+	waitIdle("fav-card")
+
+	// While visible, RefreshPluginVisible refreshes every pinned card of that plugin immediately.
+	service.RefreshPluginVisible("radio")
+	o = receive()
+	require.Equal(t, widget.Manual, o.Reason)
+	require.Len(t, o.Instances, 2)
+	p.replies <- reply
+	waitIdle("player-card")
+	waitIdle("fav-card")
+
+	// Running an action on one card refreshes sibling cards of the same plugin too.
+	_ = service.RunAction(t.Context(), "fav-card", "play/s1")
+	o = receive()
+	require.Equal(t, widget.Manual, o.Reason)
+	require.Len(t, o.Instances, 2)
+	p.replies <- reply
+	waitIdle("player-card")
+	waitIdle("fav-card")
+	service.Observe(false, nil)
+}
+
+// Auto-page is a presentation setting: changing it persists cleanly without discarding cached snapshots.
+func TestWidgetAutoPageEditPreservesSnapshotAndValidates(t *testing.T) {
+	db := openProcessPolicyTestDB(t, "autopage.db", &database.WoxSetting{}, &database.Oplog{})
+	store := setting.NewWoxSettingStore(db)
+	layoutStore := setting.NewWoxSetting(store).HomepageWidgetLayout
+	service := newManager().Widgets
+	service.store = func() widgetLayoutStore { return layoutStore }
+
+	updatedAt := time.Now().Truncate(time.Second)
+	cached := &widget.Snapshot{InstanceId: "news", Items: []widget.Item{{Id: "1", Title: "Headline"}}}
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.Enabled = true
+		l.Instances = []widget.Instance{{
+			Id: "news", PluginId: "feed", WidgetId: "news", Width: widget.RowColumns,
+			Snapshot: cached, UpdatedAt: updatedAt,
+		}}
+		return nil
+	}))
+
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.Instances[0].AutoPage = widget.AutoPage10s
+		return nil
+	}))
+	saved := setting.NewWoxSetting(store).HomepageWidgetLayout.Get()
+	require.Len(t, saved.Instances, 1)
+	require.Equal(t, widget.AutoPage10s, saved.Instances[0].AutoPage)
+	require.NotNil(t, saved.Instances[0].Snapshot)
+	require.Equal(t, cached.Items, saved.Instances[0].Snapshot.Items)
+	require.True(t, updatedAt.Equal(saved.Instances[0].UpdatedAt))
+
+	require.Error(t, service.Edit(func(l *widget.Layout) error {
+		l.Instances[0].AutoPage = widget.AutoPage("99s")
+		return nil
+	}))
+	require.Equal(t, widget.AutoPage10s, service.Layout().Instances[0].AutoPage)
+}
+
+// Width changes preserve cached snapshots and trigger a batched resize refresh with updated column widths while visible.
+func TestWidgetResizeRefreshesWithUpdatedWidth(t *testing.T) {
+	db := openProcessPolicyTestDB(t, "widget-resize.db", &database.WoxSetting{}, &database.Oplog{})
+	store := setting.NewWoxSettingStore(db)
+	manager := newManager()
+	service := manager.Widgets
+	layoutStore := setting.NewWoxSetting(store).HomepageWidgetLayout
+	service.store = func() widgetLayoutStore { return layoutStore }
+
+	p := &widgetFixture{requests: make(chan widget.GetWidgetSnapshotsOption, 8), replies: make(chan widget.GetWidgetSnapshotsResult, 8)}
+	inst := &Instance{
+		Plugin:         p,
+		IsSystemPlugin: true,
+		Metadata: Metadata{
+			Id:      "metrics",
+			Name:    "Metrics",
+			Widgets: []widget.Declaration{{Id: "memory", Name: "Usage", Template: widget.Stats, RefreshIntervalSeconds: 60}},
+		},
+	}
+	inst.beginInitCycle()
+	inst.finishInit(true, nil)
+	manager.lifecycle.appendPluginInstance(inst)
+
+	receive := func() widget.GetWidgetSnapshotsOption {
+		t.Helper()
+		select {
+		case o := <-p.requests:
+			return o
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected widget request")
+			return widget.GetWidgetSnapshotsOption{}
+		}
+	}
+	waitIdle := func(ids ...string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			service.mu.Lock()
+			defer service.mu.Unlock()
+			for _, id := range ids {
+				if a, ok := service.attempts.Load(id); ok && a.running {
+					return false
+				}
+			}
+			return true
+		}, time.Second, time.Millisecond)
+	}
+	replyAll := func(o widget.GetWidgetSnapshotsOption) {
+		res := widget.GetWidgetSnapshotsResult{}
+		for _, r := range o.Instances {
+			res.Snapshots = append(res.Snapshots, widget.Snapshot{InstanceId: r.InstanceId, Stats: []widget.Metric{{Value: fmt.Sprintf("w=%d", r.Width)}}})
+		}
+		p.replies <- res
+	}
+
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.Enabled = true
+		l.Instances = []widget.Instance{
+			{Id: "left", PluginId: "metrics", WidgetId: "memory", Width: 6},
+			{Id: "right", PluginId: "metrics", WidgetId: "memory", Width: 6},
+		}
+		return nil
+	}))
+	service.Observe(true, nil)
+
+	openReq := receive()
+	require.Equal(t, widget.Open, openReq.Reason)
+	require.Len(t, openReq.Instances, 2)
+	require.Equal(t, 6, openReq.Instances[0].Width)
+	require.Equal(t, 6, openReq.Instances[1].Width)
+	replyAll(openReq)
+	waitIdle("left", "right")
+
+	// Pure same-row reorder with unchanged widths does not request a refresh.
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.Place("right", "left", false)
+		return nil
+	}))
+	require.Empty(t, p.requests)
+
+	// Moving a divider preserves existing snapshots and batches one Resize refresh with updated widths.
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.MoveDivider(0, 2)
+		return nil
+	}))
+	require.NotNil(t, service.Layout().Instances[0].Snapshot)
+	require.NotNil(t, service.Layout().Instances[1].Snapshot)
+	resizeReq := receive()
+	require.Equal(t, widget.Resize, resizeReq.Reason)
+	require.Len(t, resizeReq.Instances, 2)
+	require.Equal(t, 8, resizeReq.Instances[0].Width)
+	require.Equal(t, 4, resizeReq.Instances[1].Width)
+	replyAll(resizeReq)
+	waitIdle("left", "right")
+	require.Equal(t, "w=8", service.Layout().Instances[0].Snapshot.Stats[0].Value)
+	require.Equal(t, "w=4", service.Layout().Instances[1].Snapshot.Stats[0].Value)
+
+	// Resizing while hidden does not wake providers.
+	service.Observe(false, nil)
+	require.NoError(t, service.Edit(func(l *widget.Layout) error {
+		l.MoveDivider(0, -2)
+		return nil
+	}))
 	require.Empty(t, p.requests)
 }

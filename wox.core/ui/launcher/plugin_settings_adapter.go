@@ -50,6 +50,7 @@ func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, wi
 		Window:                c.settings.settingsNativeWindow(),
 		FilterIcon:            c.imageForTint(settingControlIconSource("filter"), &iconTint, physicalImageSize(16, imageScale)),
 		SandboxedIcon:         c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSandboxed)), physicalImageSize(16, imageScale), settingsPalette().Background),
+		WidgetsIcon:           c.imageForSurface(fromCoreImage(icons.Get(icons.SysWidgets)), physicalImageSize(16, imageScale), settingsPalette().Background),
 		InstalledIcon:         c.imageForTint(settingControlIconSource("check-circle"), &installedTint, physicalImageSize(20, imageScale)),
 		InstalledSelectedIcon: c.imageForTint(settingControlIconSource("check-circle"), &selectedIconTint, physicalImageSize(20, imageScale)),
 		FilterLabel:           c.language.translate("i18n:ui_filter_placeholder"),
@@ -57,6 +58,9 @@ func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, wi
 		Theme:                 snapshot.palette,
 		OnSandboxedHover: func(inside bool, anchor woxui.Rect) {
 			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_sandboxed_tooltip"), anchor)
+		},
+		OnWidgetsHover: func(inside bool, anchor woxui.Rect) {
+			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_widgets_badge_tooltip"), anchor)
 		},
 		OnClear:     c.clearPluginSearch,
 		OnSearchKey: c.onPluginSearchKey, OnSearchFocusChange: c.setPluginSearchFocused,
@@ -135,7 +139,7 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 			ID: plugin.ID,
 			Item: launcherview.PluginListItem{
 				ID: plugin.ID, Name: plugin.Name, Status: status, SortMetric: sortMetric, Badge: badge,
-				ShowSandboxedIcon: strings.EqualFold(plugin.Runtime, "wasm"), ShowInstalledIcon: plugins.PluginsStore && plugin.IsInstalled,
+				ShowSandboxedIcon: strings.EqualFold(plugin.Runtime, "wasm"), ShowWidgetsIcon: len(plugin.Widgets) > 0, ShowInstalledIcon: plugins.PluginsStore && plugin.IsInstalled,
 				FallbackColor: resultColors[itemIndex%len(resultColors)], Selected: index == plugins.PluginSelected,
 				Highlighted: snapshot.highlight == "plugin:"+plugin.ID, Disabled: plugin.IsDisable,
 				OnSelect: func() { c.selectPlugin(index) },
@@ -1036,9 +1040,24 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 			}
 			return nil
 		}(),
+		WidgetsIcon: func() *woxui.Image {
+			if len(plugin.Widgets) > 0 {
+				return c.imageForSurface(fromCoreImage(icons.Get(icons.SysWidgets)), physicalImageSize(16, imageScale), settingsPalette().Background)
+			}
+			return nil
+		}(),
+		OnWidgetsHover: func() func(bool, woxui.Rect) {
+			if len(plugin.Widgets) > 0 {
+				return func(inside bool, anchor woxui.Rect) {
+					c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_widgets_badge_tooltip"), anchor)
+				}
+			}
+			return nil
+		}(),
 		ScrollID: "plugin-detail-" + plugin.ID, Metadata: &metadata,
 		Keywords:   c.pluginKeywordsFormProps(snapshot, plugin, contentWidth, imageScale, true),
 		Commands:   c.pluginCommandsFormProps(snapshot, plugin, contentWidth, imageScale, true, false, nil),
+		Widgets:    c.pluginContributionTable(plugin.Widgets, "plugin-widgets", "ui_widget_title", "ui_plugin_widgets_tip", contentWidth, snapshot.palette),
 		Screenshot: screenshot, ScreenshotLoading: screenshotLoading, Error: plugins.PluginOperationError, OnWebsite: onWebsite, OnScreenshot: onScreenshot,
 	}
 	if plugin.IsInstalled && plugin.IsDisable {
@@ -1075,7 +1094,7 @@ func (c *pluginSettingsController) pluginFilterPanelProps(snapshot settingsSnaps
 
 // pluginFilterFields builds the exclusive dropdown rows for the current catalog.
 func (c *pluginSettingsController) pluginFilterFields(filters pluginFilterState, store bool) []launcherview.PluginFilterField {
-	fields := make([]launcherview.PluginFilterField, 0, 4)
+	fields := make([]launcherview.PluginFilterField, 0, 5)
 	if store {
 		fields = append(fields, launcherview.PluginFilterField{
 			ID: "sort", Label: c.language.translate("i18n:ui_plugin_store_sort"), Value: c.pluginFilterChoiceLabel("sort", string(filters.storeSort)),
@@ -1091,6 +1110,7 @@ func (c *pluginSettingsController) pluginFilterFields(filters pluginFilterState,
 	fields = append(fields,
 		launcherview.PluginFilterField{ID: "type", Label: c.language.translate("i18n:ui_plugin_filter_plugin_type"), Value: c.pluginFilterChoiceLabel("type", filters.pluginType)},
 		launcherview.PluginFilterField{ID: "runtime", Label: c.language.translate("i18n:ui_plugin_filter_runtime"), Value: c.pluginFilterChoiceLabel("runtime", filters.runtime)},
+		launcherview.PluginFilterField{ID: "widgets", Label: c.language.translate("i18n:ui_plugin_filter_widgets"), Value: c.pluginFilterChoiceLabel("widgets", filters.widgets)},
 	)
 	return fields
 }
@@ -1109,6 +1129,8 @@ func (c *pluginSettingsController) pluginFilterChoiceItem(id string) settingItem
 		title, value = c.language.translate("i18n:ui_plugin_filter_plugin_type"), filters.pluginType
 	case "runtime":
 		title, value = c.language.translate("i18n:ui_plugin_filter_runtime"), filters.runtime
+	case "widgets":
+		title, value = c.language.translate("i18n:ui_plugin_filter_widgets"), filters.widgets
 	case "sort":
 		title, value = c.language.translate("i18n:ui_plugin_store_sort"), string(filters.storeSort)
 	case "install":
@@ -1149,6 +1171,8 @@ func (c *pluginSettingsController) pluginFilterChoices(id string) []settingChoic
 		return []settingChoice{all, {value: pluginFilterSystem, label: c.language.translate("i18n:ui_plugin_filter_system")}, {value: pluginFilterThirdParty, label: c.language.translate("i18n:ui_plugin_filter_third_party")}}
 	case "install":
 		return []settingChoice{all, {value: pluginFilterInstalled, label: c.language.translate("i18n:ui_plugin_filter_installed")}, {value: pluginFilterUninstalled, label: c.language.translate("i18n:ui_not_installed")}}
+	case "widgets":
+		return []settingChoice{all, {value: pluginFilterHasWidgets, label: c.language.translate("i18n:ui_plugin_filter_has_widgets")}, {value: pluginFilterNoWidgets, label: c.language.translate("i18n:ui_plugin_filter_no_widgets")}}
 	case "runtime":
 		choices := []settingChoice{
 			all,

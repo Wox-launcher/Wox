@@ -245,6 +245,10 @@ func classifyDarwinTestError(domain string, code int, nestedDomain string, neste
 	return rec == 1, C.GoString((*C.char)(unsafe.Pointer(&buf[0])))
 }
 
+func darwinLiveRebufferTargetSeconds(stallStreak int) float64 {
+	return float64(C.wox_darwin_live_rebuffer_target_seconds(C.int(stallStreak)))
+}
+
 func (s *darwinMediaSession) Seek(seconds float64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

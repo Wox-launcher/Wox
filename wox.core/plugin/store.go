@@ -15,6 +15,7 @@ import (
 	"time"
 	"wox/cloudsync"
 	"wox/common"
+	"wox/common/widget"
 	"wox/database"
 	"wox/i18n"
 	"wox/network"
@@ -37,6 +38,15 @@ type storeManifest struct {
 	Url  string
 }
 
+// StorePluginWidget is a lightweight widget summary published in store-plugin.json
+// so catalogs can filter widget-capable plugins and preview widgets before install.
+type StorePluginWidget struct {
+	Id          string
+	Name        string   // supported i18n
+	Description string   `json:",omitempty"` // supported i18n
+	SupportedOS []string `json:",omitempty"`
+}
+
 type StorePluginManifest struct {
 	Id             string
 	Name           string // supported i18n
@@ -57,6 +67,8 @@ type StorePluginManifest struct {
 	DownloadCount  *int
 	// Permissions mirrors plugin.json so users can review them before installing.
 	Permissions *MetadataPermissions `json:",omitempty"`
+	// Widgets mirrors plugin.json widget summaries so catalogs can filter and preview them before installing.
+	Widgets []StorePluginWidget `json:",omitempty"`
 	// Store is the catalog that published this manifest. It is assigned while
 	// catalogs are merged and is not part of the downloaded JSON.
 	Store string `json:"-"`
@@ -125,6 +137,26 @@ func (m StorePluginManifest) GetNameEnUs() string {
 
 func (m StorePluginManifest) GetDescriptionEnUs() string {
 	return m.translateWithLang(m.Description, i18n.LangCodeEnUs)
+}
+
+// WidgetDeclarations returns this platform's published widgets with localized names and descriptions.
+func (m StorePluginManifest) WidgetDeclarations(ctx context.Context) []widget.Declaration {
+	if len(m.Widgets) == 0 {
+		return nil
+	}
+	widgets := make([]widget.Declaration, 0, len(m.Widgets))
+	for _, w := range m.Widgets {
+		if len(w.SupportedOS) > 0 && !IsAnySupportedInCurrentOS(w.SupportedOS) {
+			continue
+		}
+		widgets = append(widgets, widget.Declaration{
+			Id:          w.Id,
+			Name:        common.I18nString(m.translate(ctx, w.Name)),
+			Description: common.I18nString(m.translate(ctx, w.Description)),
+			SupportedOS: w.SupportedOS,
+		})
+	}
+	return widgets
 }
 
 func IsVersionUpgradable(installedVersion string, availableVersion string) bool {
@@ -247,10 +279,22 @@ func (s *Store) setPluginManifests(ctx context.Context, manifests []StorePluginM
 func (s *Store) buildManifestSignature(manifests []StorePluginManifest) string {
 	items := make([]string, 0, len(manifests))
 	for _, m := range manifests {
-		items = append(items, fmt.Sprintf("%s@%s:%s:%s:%s", m.Id, m.Version, storeStatSignature(m.StarCount), storeStatSignature(m.DownloadCount), m.DateUpdated))
+		items = append(items, fmt.Sprintf("%s@%s:%s:%s:%s:%s", m.Id, m.Version, storeStatSignature(m.StarCount), storeStatSignature(m.DownloadCount), m.DateUpdated, storeWidgetsSignature(m.Widgets)))
 	}
 	sort.Strings(items)
 	return strings.Join(items, ";")
+}
+
+// storeWidgetsSignature ensures Settings reloads when a store entry adds, removes, or updates widgets.
+func storeWidgetsSignature(widgets []StorePluginWidget) string {
+	if len(widgets) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(widgets))
+	for _, w := range widgets {
+		parts = append(parts, fmt.Sprintf("%s|%s|%s|%s", w.Id, w.Name, w.Description, strings.Join(w.SupportedOS, ",")))
+	}
+	return strings.Join(parts, ",")
 }
 
 // storeStatSignature distinguishes missing statistics from a known zero.

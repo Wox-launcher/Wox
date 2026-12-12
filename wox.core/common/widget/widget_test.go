@@ -190,3 +190,33 @@ func TestWidgetLineSeriesNormalization(t *testing.T) {
 		t.Fatal("last 120 samples were not retained")
 	}
 }
+
+func TestAutoPageModesAndPaginationTemplates(t *testing.T) {
+	for _, tc := range []struct {
+		mode     AutoPage
+		valid    bool
+		interval time.Duration
+	}{
+		{AutoPageOff, true, 0},
+		{AutoPageOnOpen, true, 0},
+		{AutoPage5s, true, 5 * time.Second},
+		{AutoPage10s, true, 10 * time.Second},
+		{AutoPage15s, true, 15 * time.Second},
+		{AutoPage30s, true, 30 * time.Second},
+		{AutoPage("2s"), false, 0},
+	} {
+		if tc.mode.Valid() != tc.valid || tc.mode.Interval() != tc.interval {
+			t.Fatalf("mode %q: valid=%t interval=%v, want valid=%t interval=%v", tc.mode, tc.mode.Valid(), tc.mode.Interval(), tc.valid, tc.interval)
+		}
+	}
+	for _, template := range []Template{Stats, Gauges, Charts, List} {
+		if !template.SupportsPagination() {
+			t.Fatalf("%q should support pagination", template)
+		}
+	}
+	for _, template := range []Template{Status, Timer, Media, Template("")} {
+		if template.SupportsPagination() {
+			t.Fatalf("%q should not support pagination", template)
+		}
+	}
+}

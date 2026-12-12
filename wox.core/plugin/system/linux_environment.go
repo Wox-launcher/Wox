@@ -7,58 +7,58 @@ import (
 	"wox/util"
 )
 
-type linuxDesktop string
+type LinuxDesktop string
 
 const (
-	linuxDesktopOther    linuxDesktop = "other"
-	linuxDesktopGNOME    linuxDesktop = "GNOME"
-	linuxDesktopKDE      linuxDesktop = "KDE"
-	linuxDesktopHyprland linuxDesktop = "Hyprland"
-	linuxDesktopCOSMIC   linuxDesktop = "COSMIC"
+	LinuxDesktopOther    LinuxDesktop = "other"
+	LinuxDesktopGNOME    LinuxDesktop = "GNOME"
+	LinuxDesktopKDE      LinuxDesktop = "KDE"
+	LinuxDesktopHyprland LinuxDesktop = "Hyprland"
+	LinuxDesktopCOSMIC   LinuxDesktop = "COSMIC"
 )
 
-type linuxDisplayProtocol string
+type LinuxDisplayProtocol string
 
 const (
-	linuxDisplayOther   linuxDisplayProtocol = "other"
-	linuxDisplayWayland linuxDisplayProtocol = "wayland"
-	linuxDisplayX11     linuxDisplayProtocol = "x11"
+	LinuxDisplayOther   LinuxDisplayProtocol = "other"
+	LinuxDisplayWayland LinuxDisplayProtocol = "wayland"
+	LinuxDisplayX11     LinuxDisplayProtocol = "x11"
 )
 
-type linuxEnvironment struct {
-	Desktop         linuxDesktop         `json:"desktop"`
-	DisplayProtocol linuxDisplayProtocol `json:"displayProtocol"`
+type LinuxEnvironment struct {
+	Desktop         LinuxDesktop         `json:"desktop"`
+	DisplayProtocol LinuxDisplayProtocol `json:"displayProtocol"`
 }
 
-// currentLinuxEnvironment projects session hints onto public labels for shareable diagnostics.
-func currentLinuxEnvironment() linuxEnvironment {
-	environment := linuxEnvironment{Desktop: linuxDesktopOther, DisplayProtocol: linuxDisplayOther}
+// CurrentLinuxEnvironment projects session hints onto public labels for shareable diagnostics.
+func CurrentLinuxEnvironment() LinuxEnvironment {
+	environment := LinuxEnvironment{Desktop: LinuxDesktopOther, DisplayProtocol: LinuxDisplayOther}
 	switch {
 	case util.IsLinuxWaylandSession():
-		environment.DisplayProtocol = linuxDisplayWayland
+		environment.DisplayProtocol = LinuxDisplayWayland
 	case strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "x11") || os.Getenv("DISPLAY") != "":
-		environment.DisplayProtocol = linuxDisplayX11
+		environment.DisplayProtocol = LinuxDisplayX11
 	}
 	switch {
 	case util.IsHyprlandSession():
-		environment.Desktop = linuxDesktopHyprland
+		environment.Desktop = LinuxDesktopHyprland
 	case util.IsKDEDesktopSession():
-		environment.Desktop = linuxDesktopKDE
+		environment.Desktop = LinuxDesktopKDE
 	case util.IsCosmicDesktopSession():
-		environment.Desktop = linuxDesktopCOSMIC
+		environment.Desktop = LinuxDesktopCOSMIC
 	case util.IsGnomeDesktopSession():
-		environment.Desktop = linuxDesktopGNOME
+		environment.Desktop = LinuxDesktopGNOME
 	}
 	return environment
 }
 
-func (protocol linuxDisplayProtocol) label() string {
+func (protocol LinuxDisplayProtocol) Label() string {
 	switch protocol {
-	case linuxDisplayWayland:
+	case LinuxDisplayWayland:
 		return "Wayland"
-	case linuxDisplayX11:
+	case LinuxDisplayX11:
 		return "X11 (Xorg)"
 	default:
-		return string(linuxDisplayOther)
+		return string(LinuxDisplayOther)
 	}
 }

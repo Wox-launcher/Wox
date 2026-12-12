@@ -9,15 +9,15 @@ import (
 	"wox/common"
 	widgetmodel "wox/common/widget"
 	"wox/plugin"
-	"wox/setting"
 	"wox/setting/definition"
 	component "wox/ui/launcher/component"
 	view "wox/ui/launcher/view"
+	woxui "wox/ui/runtime"
 	"wox/ui/widget"
 )
 
 func (w *widgetState) managerVisible(tab string) bool {
-	return w.managing && tab == "appearance"
+	return w.managing && tab == "general"
 }
 
 func (w *widgetState) openManager() {
@@ -25,43 +25,42 @@ func (w *widgetState) openManager() {
 	w.message = ""
 }
 
-// homepageSettings groups the local widget layout with the synced result preferences.
-func (a *App) homepageSettings(snapshot settingsSnapshot, width float32, resultRows []widget.Widget) []widget.Widget {
+// homepageWidgetSettingRow builds the widget enable switch and manager entry nested under Start Page.
+func (a *App) homepageWidgetSettingRow(snapshot settingsSnapshot, width float32) widget.Widget {
 	service := a.widgetService()
+	if service == nil {
+		return nil
+	}
 	t := snapshot.palette
 	tr := func(key string) string { return a.language.translate("i18n:" + key) }
 	invalidate := a.settingsWindow.invalidateSettingsWindow
-	field := func(label, description string, control widget.Widget) widget.Widget {
-		return component.WoxSettingField(component.SettingFieldProps{Label: label, Description: description, Width: width, Child: control, Theme: t})
-	}
-	btn := func(id, label string, disabled bool, tap func()) widget.Widget {
-		return component.WoxButton(component.ButtonProps{ID: "widget-settings-" + id, Label: label, Disabled: disabled, OnTap: tap, Theme: t})
-	}
-	rows := []widget.Widget{a.buildSettingsSectionHeader(tr("ui_start_page_homepage"), width, t)}
-	if service != nil {
-		l := service.Layout()
-		edit := func(fn func(*widgetmodel.Layout) error) {
-			if err := service.Edit(fn); err != nil {
-				a.widgets.message = tr("ui_widget_save_failed")
-			} else {
-				a.widgets.message = ""
-			}
-			invalidate()
+	l := service.Layout()
+	edit := func(fn func(*widgetmodel.Layout) error) {
+		if err := service.Edit(fn); err != nil {
+			a.widgets.message = tr("ui_widget_save_failed")
+		} else {
+			a.widgets.message = ""
 		}
-		manage := btn("manage", tr("ui_widget_manage"), false, func() {
+		invalidate()
+	}
+	manage := component.WoxButton(component.ButtonProps{
+		ID: "widget-settings-manage", Label: tr("ui_widget_manage"), Theme: t,
+		OnTap: func() {
 			a.widgets.openManager()
 			invalidate()
-		})
-		enable := component.WoxSwitch(component.SwitchProps{ID: "widget-enable", Label: tr("ui_widget_enable"), Value: l.Enabled, Theme: t, OnChange: func(v bool) {
+		},
+	})
+	enable := component.WoxSwitch(component.SwitchProps{
+		ID: "widget-enable", Label: tr("ui_widget_enable"), Value: l.Enabled, Theme: t,
+		OnChange: func(v bool) {
 			edit(func(l *widgetmodel.Layout) error { l.Enabled = v; return nil })
-		}})
-		rows = append(rows, field(tr("ui_widget_enable"), "", widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: t.Scaled(12), Children: []widget.Widget{manage, enable}}))
-	}
-	rows = append(rows, resultRows...)
-	if setting.NormalizeStartPage(snapshot.general.Data.StartPage) == setting.StartPageBlank {
-		rows = append(rows, field(tr("ui_widget_blank"), "", btn("start", tr("ui_start_page"), false, func() { a.selectSettingTab("general") })))
-	}
-	return rows
+		},
+	})
+	controls := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: t.Scaled(12), Children: []widget.Widget{manage, enable}}
+	return component.WoxSettingField(component.SettingFieldProps{
+		Label: tr("ui_widget_enable"), Description: tr("ui_widget_enable_tips"), Width: width, Height: component.SettingsRowHeight, Gap: 28,
+		Padding: widget.Insets{Left: 2, Right: 2, Bottom: 5}, Child: controls, Theme: t,
+	})
 }
 
 // widgetManagerData caches immutable deliveries so animation frames do not reread the catalog or parse charts.
@@ -273,6 +272,11 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 				},
 			}))
 		}
+		if current.Template.SupportsPagination() {
+			rows = append(rows, a.widgetAutoPageSettingRow(active, width, props.Window, t, tr, func(mode widgetmodel.AutoPage) bool {
+				return modify(func(l *widgetmodel.Layout, n int) { l.Instances[n].AutoPage = mode })
+			}))
+		}
 		for _, def := range current.SettingDefinitions {
 			key := def.Value.GetKey()
 			value, ok := active.Settings[key]
@@ -312,6 +316,36 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		props.Fields = rows
 	}
 	return view.WidgetManagerPage(props)
+}
+
+// widgetAutoPageSettingRow builds the single host-owned auto-page dropdown for paginated widget templates.
+func (a *App) widgetAutoPageSettingRow(active widgetmodel.Instance, width float32, window *woxui.Window, theme component.ControlTheme, tr func(string) string, save func(widgetmodel.AutoPage) bool) widget.Widget {
+	mode := active.AutoPage
+	if !mode.Valid() {
+		mode = widgetmodel.AutoPageOff
+	}
+	field := &definition.PluginSettingValueSelect{
+		Key:          "auto-page",
+		Label:        tr("ui_widget_auto_page"),
+		Tooltip:      tr("ui_widget_auto_page_tips"),
+		DefaultValue: string(widgetmodel.AutoPageOff),
+		Options: []definition.PluginSettingValueSelectOption{
+			{Value: string(widgetmodel.AutoPageOff), Label: tr("ui_widget_auto_page_off")},
+			{Value: string(widgetmodel.AutoPageOnOpen), Label: tr("ui_widget_auto_page_on_open")},
+			{Value: string(widgetmodel.AutoPage5s), Label: tr("ui_widget_auto_page_5s")},
+			{Value: string(widgetmodel.AutoPage10s), Label: tr("ui_widget_auto_page_10s")},
+			{Value: string(widgetmodel.AutoPage15s), Label: tr("ui_widget_auto_page_15s")},
+			{Value: string(widgetmodel.AutoPage30s), Label: tr("ui_widget_auto_page_30s")},
+		},
+	}
+	row := view.SettingRowProps{
+		ID: "widget-auto-page-" + active.Id, Title: field.Label, Description: field.Tooltip,
+		Value: string(mode), Width: width, Window: window, Theme: theme,
+	}
+	a.configureWidgetSelect(&row, field, func(v string) bool {
+		return save(widgetmodel.AutoPage(v))
+	})
+	return view.SettingRow(row)
 }
 
 // configureWidgetSelect routes the standard settings picker to this instance's storage.

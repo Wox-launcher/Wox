@@ -253,13 +253,30 @@ func (s *managedAudioSession) setActiveKeepAlive(active bool) {
 	}
 }
 
+func isAudioWidgetStateEvent(evType AudioEventType) bool {
+	switch evType {
+	case AudioEventPlaying, AudioEventPaused, AudioEventStopped, AudioEventEnded, AudioEventError:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *managedAudioSession) emit(ctx context.Context, ev AudioEvent) {
-	if s.onEvent == nil {
+	refreshWidgets := isAudioWidgetStateEvent(ev.Type) && s.pluginID != ""
+	if s.onEvent == nil && !refreshWidgets {
 		return
 	}
 	ev.SessionID = s.id
 	util.Go(ctx, "plugin audio event", func() {
-		s.onEvent(ctx, ev)
+		if s.onEvent != nil {
+			s.onEvent(ctx, ev)
+		}
+		if refreshWidgets {
+			if m := getLoadedPluginManager(); m != nil && m.Widgets != nil {
+				m.Widgets.RefreshPluginVisible(s.pluginID)
+			}
+		}
 	})
 }
 
@@ -580,6 +597,11 @@ func (m *coreAudioManager) handleBackendState(ctx context.Context, sess *managed
 		sess.setActiveKeepAlive(false)
 	case audio.StateEnded, audio.StateError, audio.StateStopped:
 		sess.mu.Unlock()
+		if st == audio.StateError {
+			util.GetLogger().Warn(ctx, fmt.Sprintf("plugin audio session error: plugin=%s session=%s err=%s", sess.pluginID, sess.id, errMsg))
+		} else if st == audio.StateEnded {
+			util.GetLogger().Info(ctx, fmt.Sprintf("plugin audio session ended: plugin=%s session=%s", sess.pluginID, sess.id))
+		}
 		m.finalizeSession(sess)
 		evType := AudioEventType(st)
 		sess.emit(ctx, AudioEvent{Type: evType, Error: errMsg})

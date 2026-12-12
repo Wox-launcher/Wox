@@ -341,8 +341,8 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 	var navigationHotkeyRow woxwidget.Widget
 	var fullscreenHotkeyRow woxwidget.Widget
 	generalTablesAt := -1
-	var homepageResultRows []woxwidget.Widget
 	currentSection := ""
+	const nestedSettingIndent = float32(16)
 	for index, item := range items {
 		item = a.generalSettings.localizedSettingItem(item)
 		if item.key == "HolidayDecorations" {
@@ -351,10 +351,19 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 		if index == snapshot.row {
 			keepVisibleKey = woxwidget.Key("setting-row-" + item.key)
 		}
-		row := a.generalSettings.buildSettingRow(snapshot, item, index, contentWidth, woxui.Color{}, imageScale)
-		target := woxwidget.Keyed{Key: woxwidget.Key("setting-row-" + item.key), Child: woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
-			Width: contentWidth, Highlighted: snapshot.highlight == "built-in:"+item.key, Child: row, Theme: snapshot.palette,
-		})}
+		nestedHomepage := snapshot.tab == "general" && (item.key == "ShowHomepageResults" || item.key == "HomepageMaxResultCount")
+		rowWidth := contentWidth
+		if nestedHomepage {
+			rowWidth = max(float32(0), contentWidth-nestedSettingIndent)
+		}
+		row := a.generalSettings.buildSettingRow(snapshot, item, index, rowWidth, woxui.Color{}, imageScale)
+		target := woxwidget.Widget(woxwidget.Keyed{Key: woxwidget.Key("setting-row-" + item.key), Child: woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
+			Width: rowWidth, Highlighted: snapshot.highlight == "built-in:"+item.key, Child: row, Theme: snapshot.palette,
+		})})
+		if nestedHomepage {
+			// Indent Homepage controls under Start Page while keeping right-aligned controls on the shared edge.
+			target = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: target}
+		}
 		// Keep the built-in rows' save/search callbacks inside the hotkey group.
 		if snapshot.tab == "hotkey" && snapshot.hotkey.Form != nil {
 			switch item.key {
@@ -370,16 +379,17 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 		if snapshot.tab == "general" && item.key == "HttpProxyEnabled" {
 			generalTablesAt = len(children)
 		}
-		if item.key == "ShowHomepageResults" || item.key == "HomepageMaxResultCount" {
-			homepageResultRows = append(homepageResultRows, target)
-			continue
-		}
 		section := a.settingsSectionLabel(snapshot.tab, item.key)
 		if section != currentSection {
 			currentSection = section
 			children = append(children, a.buildSettingsSectionHeader(section, contentWidth, snapshot.palette))
 		}
 		children = append(children, target)
+		if snapshot.tab == "general" && item.key == "StartPage" && setting.NormalizeStartPage(setting.StartPage(item.value)) == setting.StartPageHomepage {
+			if widgetRow := a.homepageWidgetSettingRow(snapshot, max(float32(0), contentWidth-nestedSettingIndent)); widgetRow != nil {
+				children = append(children, woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: widgetRow})
+			}
+		}
 		if snapshot.tab == "appearance" && item.key == "ShowPosition" && item.value == string(setting.PositionTypeSpecificScreen) {
 			a.ensureShowDisplays()
 			children = append(children, a.buildShowDisplayRow(snapshot, contentWidth))
@@ -457,9 +467,6 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			generalTablesAt = len(children)
 		}
 		children = slices.Insert(children, generalTablesAt, tableRows...)
-	}
-	if snapshot.tab == "appearance" {
-		children = append(children, a.homepageSettings(snapshot, contentWidth, homepageResultRows)...)
 	}
 	return launcherview.SettingsPage(launcherview.SettingsPageProps{Theme: snapshot.palette,
 		ID: "settings-page-" + snapshot.tab, Width: width, Height: height, Children: children, KeepVisibleKey: keepVisibleKey,
@@ -621,6 +628,52 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 	focused := snapshot.general.EditKey == item.key
 	if item.key == "DeveloperAPIPort" && (snapshot.general.DeveloperFeedback == "ui_dev_error" || snapshot.general.Data.DeveloperAPIEnabled && !snapshot.general.Data.DeveloperAPIActive) {
 		item.description = c.language.translate("i18n:ui_dev_error")
+	}
+	if item.key == "StartPage" {
+		selected := setting.NormalizeStartPage(setting.StartPage(item.value))
+		options := make([]launcherview.StartPageSettingOption, 0, len(item.choices))
+		for _, choice := range item.choices {
+			preview := launcherview.StartPagePreviewBlank
+			if setting.NormalizeStartPage(setting.StartPage(choice.value)) == setting.StartPageHomepage {
+				preview = launcherview.StartPagePreviewHomepage
+			}
+			options = append(options, launcherview.StartPageSettingOption{
+				ID:          launcherview.StartPageOptionID(choice.value),
+				Value:       choice.value,
+				Label:       choice.label,
+				Description: c.localizedSettingChoiceTooltip(item.key, choice),
+				Preview:     preview,
+				Selected:    setting.NormalizeStartPage(setting.StartPage(choice.value)) == selected,
+			})
+		}
+		return launcherview.StartPageSettingRow(launcherview.StartPageSettingRowProps{
+			ID:          item.key,
+			Title:       item.title,
+			Description: item.description,
+			Width:       width,
+			Disabled:    item.disabled || snapshot.saving,
+			Theme:       snapshot.palette,
+			Window:      c.settings.settingsNativeWindow(),
+			Options:     options,
+			OnSelect: func(value string) {
+				c.selectSettingRow(index)
+				if c.settings.saving || item.disabled {
+					return
+				}
+				if setting.NormalizeStartPage(setting.StartPage(value)) == selected {
+					return
+				}
+				for _, choice := range item.choices {
+					if choice.value == value {
+						c.EndEdit()
+						c.SetChoicePicker(nil)
+						c.SetShowDisplayPicker(nil)
+						c.startGeneralSettingSave("save setting choice", item, choice)
+						return
+					}
+				}
+			},
+		})
 	}
 	if item.key == "DeveloperAPIToken" {
 		token := ""

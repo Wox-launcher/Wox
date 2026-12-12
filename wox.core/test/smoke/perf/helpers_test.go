@@ -7,14 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"wox/test/automationdriver"
+	"wox/test/smoke"
 	"wox/test/smokeperf"
-	"wox/ui/automation"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -47,7 +45,7 @@ func TestPhaseBudgetsRejectSingleOutlier(t *testing.T) {
 // TestSnapshotQuietIgnoresRedraws waits through content changes but not repeated identical frames.
 func TestSnapshotQuietIgnoresRedraws(t *testing.T) {
 	var calls, lastChange atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := smoke.StubAutomationClient(t, func(w http.ResponseWriter, r *http.Request) {
 		count := calls.Add(1)
 		if count <= 8 {
 			lastChange.Store(time.Now().UnixNano())
@@ -59,12 +57,7 @@ func TestSnapshotQuietIgnoresRedraws(t *testing.T) {
 		if err := json.NewEncoder(w).Encode(map[string]any{"result": snapshot}); err != nil {
 			t.Errorf("encode snapshot: %v", err)
 		}
-	}))
-	defer server.Close()
-	client, err := automationdriver.NewClient(automation.Info{Address: server.URL, Token: "test-token"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	const quiet = 100 * time.Millisecond

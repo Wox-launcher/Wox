@@ -236,6 +236,10 @@ export function isWasmPlugin(plugin) {
   return normalizePluginRuntime(plugin?.Runtime) === "wasm";
 }
 
+export function hasWidgets(plugin) {
+  return Array.isArray(plugin?.Widgets) && plugin.Widgets.length > 0;
+}
+
 export function formatPluginRuntime(runtime, lang = "en") {
   const normalized = normalizePluginRuntime(runtime);
   const isZh = String(lang || "").toLowerCase().startsWith("zh");
@@ -272,14 +276,24 @@ export function matchesPluginQuery(plugin, query, lang = "en") {
     plugin?.Runtime,
     runtimeLabel,
   ];
+  if (hasWidgets(plugin)) {
+    candidates.push("widget", "widgets", "小组件");
+    const widgets = Array.isArray(plugin?.LocalizedWidgets) ? plugin.LocalizedWidgets : plugin.Widgets;
+    for (const widget of widgets) {
+      candidates.push(widget?.Name, widget?.Description);
+    }
+  }
   return candidates.filter(Boolean).some((value) => String(value).toLowerCase().includes(normalizedQuery));
 }
 
 export function filterStorePlugins(plugins, options = {}) {
-  const { query = "", runtime = "all", lang = "en" } = options;
+  const { query = "", runtime = "all", widgetsOnly = false, lang = "en" } = options;
   const normalizedRuntime = normalizePluginRuntime(runtime);
   return plugins.filter((plugin) => {
     if (normalizedRuntime && normalizedRuntime !== "all" && normalizePluginRuntime(plugin?.Runtime) !== normalizedRuntime) {
+      return false;
+    }
+    if (widgetsOnly && !hasWidgets(plugin)) {
       return false;
     }
     return matchesPluginQuery(plugin, query, lang);

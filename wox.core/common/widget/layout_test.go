@@ -99,7 +99,7 @@ func TestWidgetCollapseEmptyRow(t *testing.T) {
 }
 
 // Explicit row placement also works before a row fills, up to the same limit as automatic placement.
-func TestFourRowWidgetWall(t *testing.T) {
+func TestFiveRowWidgetWall(t *testing.T) {
 	var layout Layout
 	require.True(t, layout.Insert(Instance{Id: "a"}, "", false))
 	require.True(t, layout.Insert(Instance{Id: "b"}, "", false))
@@ -109,13 +109,14 @@ func TestFourRowWidgetWall(t *testing.T) {
 	require.Equal(t, 12, layout.Instances[1].Width)
 	require.True(t, layout.InsertNewRow(Instance{Id: "c"}))
 	require.True(t, layout.InsertNewRow(Instance{Id: "d"}))
-	require.False(t, layout.InsertNewRow(Instance{Id: "fifth row"}))
-	for _, id := range []string{"e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"} {
+	require.True(t, layout.InsertNewRow(Instance{Id: "e"}))
+	require.False(t, layout.InsertNewRow(Instance{Id: "sixth row"}))
+	for _, id := range []string{"f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t"} {
 		require.True(t, layout.Insert(Instance{Id: id}, "", false))
 	}
-	require.False(t, layout.Insert(Instance{Id: "seventeenth"}, "a", false))
-	require.Equal(t, []int{4, 8, 12}, layout.RowBreaks)
-	require.True(t, layout.Place("a", "d", true))
+	require.False(t, layout.Insert(Instance{Id: "twenty-first"}, "a", false))
+	require.Equal(t, []int{4, 8, 12, 16}, layout.RowBreaks)
+	require.True(t, layout.Place("a", "e", true))
 	for _, card := range layout.Instances {
 		require.Equal(t, 3, card.Width)
 	}

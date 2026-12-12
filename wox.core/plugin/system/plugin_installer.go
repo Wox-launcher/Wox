@@ -72,7 +72,7 @@ func (i *PluginInstallerPlugin) showInvalidPackageStatus(ctx context.Context, re
 		return
 	}
 	if result := i.api.GetUpdatableResult(ctx, resultID); result != nil && result.SubTitle != nil {
-		showPluginInstallStatus(ctx, i.api, *result.SubTitle, false)
+		ShowPluginInstallStatus(ctx, i.api, *result.SubTitle, false)
 	}
 }
 
@@ -175,13 +175,13 @@ func (i *PluginInstallerPlugin) queryForSelectionFile(ctx context.Context, fileP
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					util.Go(ctx, "install plugin from local", func() {
 						// notify starting
-						showPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_start"), actionButtonName, pluginMetadata.GetName(ctx)), true)
+						ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_start"), actionButtonName, pluginMetadata.GetName(ctx)), true)
 
 						installErr := plugin.GetStoreManager().InstallFromLocalWithProgress(ctx, filePath, func(message string) {
-							showPluginInstallStatus(ctx, i.api, fmt.Sprintf("%s: %s", pluginMetadata.GetName(ctx), message), true)
+							ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf("%s: %s", pluginMetadata.GetName(ctx), message), true)
 						})
 						if installErr != nil {
-							showPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_failed"), strings.ToLower(actionButtonName), fmt.Sprintf("%s: %s", pluginMetadata.GetName(ctx), installErr.Error())), false)
+							ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_failed"), strings.ToLower(actionButtonName), fmt.Sprintf("%s: %s", pluginMetadata.GetName(ctx), installErr.Error())), false)
 							return
 						}
 
@@ -218,7 +218,7 @@ func (i *PluginInstallerPlugin) queryForSelectionFile(ctx context.Context, fileP
 						// success
 						actionVerbKey := fmt.Sprintf("plugin_installer_verb_%s_past", strings.ToLower(actionButtonName))
 						actionVerb := i.api.GetTranslation(ctx, actionVerbKey)
-						showPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_success"), pluginMetadata.GetName(ctx), actionVerb), false)
+						ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf(i.api.GetTranslation(ctx, "plugin_installer_action_success"), pluginMetadata.GetName(ctx), actionVerb), false)
 					})
 				},
 			},

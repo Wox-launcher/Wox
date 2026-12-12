@@ -2,6 +2,9 @@ import contextlib
 import http.server
 import io
 import json
+import os
+import shutil
+import socket
 import tempfile
 import threading
 import unittest
@@ -11,6 +14,8 @@ from pathlib import Path
 
 from install_wox_plugin import (
     InstallError,
+    _unix_instance_socket_path,
+    _windows_instance_pipe_path,
     package_plugin_dir,
     resolve_api_port,
     run_cli,
@@ -263,6 +268,93 @@ class InstallWoxPluginTest(unittest.TestCase):
                 code = run_cli(["--mode", "direct", "--dir", str(dist), "--wox-data-dir", str(data_dir)])
             self.assertEqual(code, 1)
             self.assertIn("Settings > General > Developer", stderr.getvalue())
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX") and hasattr(os, "getuid"), "Unix domain sockets required")
+    def test_ui_mode_prefers_running_instance_ipc_over_os_handler(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "wox-data"
+            data_dir.mkdir()
+            dist = create_staged_plugin(root)
+            out = root / "demo.wox"
+            package_plugin_dir(dist, out)
+
+            uid = os.getuid()
+            ipc_dir, sock_path = _unix_instance_socket_path(os.path.normpath(os.path.abspath(str(data_dir))), uid)
+            ipc_dir.mkdir(mode=0o700, exist_ok=True)
+            os.chmod(ipc_dir, 0o700)
+            received: list[list[str]] = []
+            server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                server_sock.bind(str(sock_path))
+                os.chmod(sock_path, 0o600)
+                server_sock.listen(4)
+
+                def accept_once():
+                    try:
+                        conn, _ = server_sock.accept()
+                    except OSError:
+                        return
+                    with conn:
+                        raw = conn.recv(65536).decode("utf-8")
+                        received.append(json.loads(raw))
+                        conn.sendall(b"\x01")
+
+                thread = threading.Thread(target=accept_once, daemon=True)
+                thread.start()
+
+                with mock_wox_server(data_dir, token="tok-abc", needs_review=True) as srv:
+                    stdout = io.StringIO()
+                    with contextlib.redirect_stdout(stdout):
+                        code = run_cli([str(out), "--wox-data-dir", str(data_dir), "--json"])
+                thread.join(timeout=2)
+                self.assertEqual(code, 0)
+                resp = json.loads(stdout.getvalue())
+                self.assertFalse(resp["installed"])
+                self.assertEqual(resp["mode"], "ui")
+                self.assertEqual(resp["data"]["transport"], "ipc")
+                self.assertEqual(srv.state["deeplink_calls"], [])
+                self.assertEqual(len(received), 1)
+                self.assertEqual(received[0], [resp["data"]["deeplink"]])
+            finally:
+                server_sock.close()
+                shutil.rmtree(ipc_dir, ignore_errors=True)
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX") and hasattr(os, "getuid"), "Unix domain sockets required")
+    def test_ui_mode_skips_unsafe_ipc_directory_and_falls_back_to_os(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "wox-data"
+            data_dir.mkdir()
+            dist = create_staged_plugin(root)
+            out = root / "demo.wox"
+            package_plugin_dir(dist, out)
+
+            uid = os.getuid()
+            ipc_dir, sock_path = _unix_instance_socket_path(os.path.normpath(os.path.abspath(str(data_dir))), uid)
+            ipc_dir.mkdir(mode=0o755, exist_ok=True)
+            os.chmod(ipc_dir, 0o755)
+            server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                server_sock.bind(str(sock_path))
+                server_sock.listen(1)
+                with mock_wox_server(data_dir, token="tok-abc", needs_review=True) as srv:
+                    stdout = io.StringIO()
+                    with contextlib.redirect_stdout(stdout):
+                        code = run_cli([str(out), "--wox-data-dir", str(data_dir), "--json"])
+                self.assertEqual(code, 0)
+                resp = json.loads(stdout.getvalue())
+                self.assertEqual(resp["data"]["transport"], "os")
+                self.assertEqual(len(srv.state["deeplink_calls"]), 1)
+            finally:
+                server_sock.close()
+                shutil.rmtree(ipc_dir, ignore_errors=True)
+
+    def test_windows_instance_pipe_path_matches_localipc_convention(self):
+        pipe = _windows_instance_pipe_path(r"C:\Users\Dev\.wox", "S-1-5-21-100")
+        self.assertTrue(pipe.startswith(r"\\.\pipe\Wox-S-1-5-21-100-"))
+        self.assertTrue(pipe.endswith("-instance"))
+        self.assertEqual(pipe, _windows_instance_pipe_path(r"c:\users\dev\.wox", "S-1-5-21-100"))
 
 
 if __name__ == "__main__":

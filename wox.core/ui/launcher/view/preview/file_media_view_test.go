@@ -10,6 +10,53 @@ import (
 	"wox/ui/widget"
 )
 
+// A pinch over the PDF page must use the same local anchor as wheel zoom and leave the footer alone.
+func TestFileMediaPDFMagnify(t *testing.T) {
+	page, err := woxui.NewImageFromPackedRGBA(image.NewRGBA(image.Rect(0, 0, 128, 128)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := FileMediaProps{ID: "sample.pdf", Page: 1, Pages: 1, Width: 280, Height: 320, Frame: page}
+	host := widget.NewHost(func(woxui.FrameInfo) widget.Widget {
+		return widget.Container{Padding: widget.Insets{Left: 300, Top: 60}, Child: FileMedia(p)}
+	})
+	defer host.Dispose()
+	host.AttachServices(terminalPreviewHostServices{})
+	draw := func(scale float32) *woxui.DisplayList {
+		list := &woxui.DisplayList{}
+		host.Frame(list, woxui.FrameInfo{
+			Size:      woxui.Size{Width: 580, Height: 380},
+			PixelSize: woxui.PixelSize{Width: int(580 * scale), Height: int(380 * scale)},
+			Scale:     scale,
+		})
+		return list
+	}
+	fit := draw(2)
+	anchor := woxui.Point{X: 410, Y: 180}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMagnify, Position: anchor, Magnification: 0.25})
+	enlarged := draw(2)
+	if enlarged.Compare(fit) == nil {
+		t.Fatal("spreading two fingers did not enlarge the PDF")
+	}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMagnify, Position: woxui.Point{X: 440, Y: 360}, Magnification: 0.5})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMagnify, Position: woxui.Point{X: 80, Y: 180}, Magnification: 0.5})
+	if err := draw(2).Compare(enlarged); err != nil {
+		t.Fatalf("pinching outside the page changed the zoom: %v", err)
+	}
+	if err := draw(1.5).Compare(enlarged); err != nil {
+		t.Fatalf("changing display scale moved the zoomed page: %v", err)
+	}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMagnify, Position: anchor, Magnification: -0.2})
+	if err := draw(1.5).Compare(fit); err != nil {
+		t.Fatalf("pinching inward did not restore the fitted page: %v", err)
+	}
+	// A large wheel delta is capped at 1.25x, matching the pinch above.
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: anchor, Scroll: woxui.Point{Y: 80}})
+	if err := draw(1.5).Compare(enlarged); err != nil {
+		t.Fatalf("wheel and pinch zoom differ at the same anchor: %v", err)
+	}
+}
+
 func TestFileMediaControls(t *testing.T) {
 	frame, err := woxui.NewImageFromPackedRGBA(image.NewRGBA(image.Rect(0, 0, 64, 32)))
 	if err != nil {

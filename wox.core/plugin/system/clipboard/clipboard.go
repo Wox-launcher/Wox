@@ -26,7 +26,9 @@ import (
 	"wox/common/widget"
 	"wox/plugin"
 	"wox/plugin/system"
+	folderplugin "wox/plugin/system/folder"
 	"wox/plugin/system/migrateapply"
+	screenshotplugin "wox/plugin/system/screenshot"
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/util"
@@ -1392,7 +1394,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 		if !isDir {
 			actions = append(actions, c.openContainingFolderAction(record, singlePath))
 		}
-		actions = append(actions, system.BrowsePathAction(c.api, singlePath))
+		actions = append(actions, folderplugin.BrowsePathAction(c.api, singlePath))
 	} else if len(filePaths) > 0 {
 		payloads = []plugin.QueryResultPayload{{Type: plugin.ResultPayloadFiles, Paths: filePaths}}
 		actions = append(actions, c.openContainingFolderAction(record, filePaths[0]))
@@ -1628,7 +1630,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	}
 
 	if filesystemPath != "" {
-		actions = append(actions, system.BrowsePathAction(c.api, filesystemPath))
+		actions = append(actions, folderplugin.BrowsePathAction(c.api, filesystemPath))
 	}
 
 	if !record.IsFavorite {
@@ -1914,7 +1916,7 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 		result.Payloads = []plugin.QueryResultPayload{{Type: plugin.ResultPayloadImage, Path: record.FilePath}}
 	}
 	if record.ImageHash != nil {
-		if action, ok := system.ScreenshotEditActionForImage(*record.ImageHash); ok {
+		if action, ok := screenshotplugin.ScreenshotEditActionForImage(*record.ImageHash); ok {
 			result.Actions = append(result.Actions, action)
 		}
 	}

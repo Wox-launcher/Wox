@@ -36,6 +36,7 @@ for (const prefix of ["", "zh/"]) {
   assert.ok(gallery.includes(`/${path}`));
   assert.ok(gallery.includes("#22C55E"), "the gallery should render the green shield icon for WASM plugins");
   assert.ok(gallery.includes("Node.js") && gallery.includes("Python") && gallery.includes("WASM"));
+  assert.ok(gallery.includes(prefix ? "小组件" : "Widgets"), "the gallery should render the widgets filter button");
   assert.ok(!gallery.includes("wasm-spotlight"), "the gallery should not render the removed top WASM banner");
   const legacy = readFileSync(resolve(dist, `${prefix}store/plugin.html`), "utf8");
   assert.ok(legacy.includes('name="robots" content="noindex, follow"'));

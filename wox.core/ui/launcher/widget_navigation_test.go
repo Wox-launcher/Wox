@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"wox/common/icons"
@@ -220,7 +222,7 @@ func TestWidgetManagerCapacity(t *testing.T) {
 	host.AttachServices(&chatEditorHostServices{})
 	defer host.Dispose()
 	const add widget.Key = "widget-settings-add-usage-metrics"
-	for _, count := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 15} {
+	for _, count := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 19} {
 		if count != len(fixture.layout.Instances) {
 			action := add
 			if count < len(fixture.layout.Instances) {
@@ -230,10 +232,10 @@ func TestWidgetManagerCapacity(t *testing.T) {
 			require.True(t, host.Key(ui.KeyEvent{Key: ui.KeyEnter, Down: true}))
 		}
 		host.Frame(&ui.DisplayList{}, frame)
-		full := count == 16
-		want := map[string]string{"首页布局": fmt.Sprintf("已添加 %d 个，最多 16 个", count)}
+		full := count == 20
+		want := map[string]string{"首页布局": fmt.Sprintf("已添加 %d 个，最多 20 个", count)}
 		if full {
-			want["首页布局"] = "已添加 16 个，已满"
+			want["首页布局"] = "已添加 20 个，已满"
 			want["可添加的小组件"] = chinese["ui_widget_library_full_hint"]
 		}
 		descriptions := map[string]string{}
@@ -261,9 +263,10 @@ func TestWidgetAutomaticRows(t *testing.T) {
 	app.appearance.palette.resultContainerPadding.Top = 9
 	app.appearance.palette.resultContainerPadding.Bottom = 13
 	frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 640}, PixelSize: ui.PixelSize{Width: 1200, Height: 960}, Scale: 1.5}
-	settings := settingsSnapshot{tab: "appearance", palette: settingsPalette()}
+	settings := settingsSnapshot{tab: "general", palette: settingsPalette()}
+	settingsItems := settingItemsForSnapshot(settings)
 	editor := widget.NewHost(func(ui.FrameInfo) widget.Widget {
-		return app.buildSettingsPage(settings, nil, frame.Size.Width, frame.Size.Height, frame.Scale)
+		return app.buildSettingsPage(settings, settingsItems, frame.Size.Width, frame.Size.Height, frame.Scale)
 	})
 	home := widget.NewHost(app.buildLauncher)
 	now := time.Unix(1, 0)
@@ -670,12 +673,81 @@ func TestPaginatedWidgetEnterUsesVisibleItem(t *testing.T) {
 	require.Len(t, defaults, 1)
 	require.Equal(t, "open-b", defaults[0].WidgetActionID)
 	require.Equal(t, "Open", defaults[0].Name)
+	require.Equal(t, "enter", defaults[0].Hotkey)
 	require.Equal(t, "Open B", panel[0].Name)
+	require.True(t, hotkeyMatches(panel[0].panelHotkey(), ui.KeyEvent{Key: "1", Modifiers: queryPrimaryModifier(), Down: true}))
 	c.pages.Select(2)
 	require.Equal(t, "open-all", c.primaryAction())
 	require.Equal(t, "Open all", toolbarActionEntries(c.actionPanelEntries(), false)[0].Name)
 	c.pages = widgetview.Paginate(widgetmodel.List, s, 6, 0)
 	require.Equal(t, "open-all", c.primaryAction())
+}
+
+// A shortcut follows the visible item, even when the panel orders or filters actions differently.
+func TestWidgetListPanelShortcuts(t *testing.T) {
+	s := &widgetmodel.Snapshot{
+		InstanceId: "news",
+		Items: []widgetmodel.Item{
+			{Id: "a", Title: "A", ActionId: "open-a"}, {Title: "Read only"},
+			{Id: "b", Title: "B", ActionIds: []string{"open-b", "copy-b"}},
+			{Id: "c", Title: "C", ActionId: "open-c"}, {Id: "d", Title: "D", ActionId: "open-c"},
+		},
+		Actions: []widgetmodel.Action{
+			{Id: "open-c", Title: "Third story"}, {Id: "copy-b", Title: "Copy"},
+			{Id: "open-b", Title: "Second story"}, {Id: "open-a", Title: "First story"},
+		},
+		CardActionIds: []string{},
+	}
+	app := bindTestApp(&App{isPrimary: true, visible: true, show: showAppParams{StartPage: setting.StartPageHomepage}})
+	app.widgets.cards = []widgetCard{{
+		Instance: widgetmodel.Instance{Id: s.InstanceId, Snapshot: s}, declaration: widgetmodel.Declaration{Template: widgetmodel.List},
+		pages: widgetview.Paginate(widgetmodel.List, s, 3, 0),
+	}}
+	app.widgets.focused = s.InstanceId
+	var activated string
+	app.actions.activateActionPanelEntry = func(entry actionPanelEntry) { activated = entry.WidgetActionID }
+	app.actions.toggleActionPanel()
+	key := func(digit ui.Key) ui.KeyEvent {
+		return ui.KeyEvent{Key: digit, Down: true, Modifiers: queryPrimaryModifier()}
+	}
+	entries := app.actions.currentActionPanelEntries()
+	for i := range entries {
+		entries[i].Icon = woxImage{}
+	}
+	panel, _, _ := app.buildActionPanel(viewSnapshot{
+		palette: defaultPalette(), actionPanelPurpose: actionPanelPurposeWidget,
+		actionEntries: entries, actionIndices: actionPanelUnfilteredIndices(entries),
+	}, 600, 600, 60, 40, 1)
+	items := panel.(widget.Stateful).Widget.(view.ActionsProps).Items
+	require.Equal(t, formatHotkeyLabels(primaryHotkey("1")), items[0].HotkeyLabels)
+	require.Equal(t, formatHotkeyLabels(primaryHotkey("3")), items[1].HotkeyLabels)
+	require.Empty(t, items[2].HotkeyLabels)
+	require.Equal(t, "enter", entries[3].panelHotkey())
+	require.False(t, app.actions.onActionKey(key("2")))
+	app.actions.setActionFilterValue("Second")
+	require.False(t, app.actions.onActionKey(key("1")))
+	require.True(t, app.onKey(key("3")))
+	require.Equal(t, "open-b", activated)
+
+	// Legacy snapshots expose every descriptor. Only actions on this page get digits.
+	s.CardActionIds = nil
+	app.widgets.cards[0].declaration.HideShortcutBadges = true
+	app.widgets.cards[0].pages.Select(1)
+	app.actions.setActionFilterValue("")
+	require.True(t, hotkeyMatches(app.actions.currentActionPanelEntries()[0].panelHotkey(), key("1")))
+	require.False(t, app.actions.onActionKey(key("3")))
+	require.True(t, app.onKey(key("2")))
+	require.Equal(t, "open-c", activated)
+
+	// A closed panel must not bypass the widget shortcut handler's overlay guard.
+	app.actions.hideActionPanel()
+	app.host = widget.NewHost(func(ui.FrameInfo) widget.Widget { return widget.Container{} })
+	defer app.host.Dispose()
+	app.host.SetOverlay("menu", widget.Container{})
+	app.querySession.editor = ui.NewTextEditor("")
+	activated = ""
+	app.onKey(key("1"))
+	require.Empty(t, activated)
 }
 
 func TestFullWidthChartPagesUseVisibleAction(t *testing.T) {
@@ -933,4 +1005,319 @@ func TestWidgetEditorDropInNewRow(t *testing.T) {
 	require.Equal(t, []int{1}, fixture.layout.RowBreaks)
 	require.Len(t, fixture.layout.Instances, 2)
 	require.Equal(t, 12, fixture.layout.Instances[1].Width)
+}
+
+type multiTemplateWidgetFixture struct {
+	contract.Widgets
+	layout  widgetmodel.Layout
+	catalog []plugin.WidgetCandidate
+}
+
+func (f *multiTemplateWidgetFixture) Layout() widgetmodel.Layout { return f.layout }
+func (f *multiTemplateWidgetFixture) Failed(string) bool         { return false }
+func (*multiTemplateWidgetFixture) Observe(bool, func())         {}
+func (f *multiTemplateWidgetFixture) Catalog(context.Context) []plugin.WidgetCandidate {
+	return f.catalog
+}
+func (f *multiTemplateWidgetFixture) Edit(edit func(*widgetmodel.Layout) error) error {
+	return edit(&f.layout)
+}
+
+// Only templates with pagination show the Auto-page dropdown, and choosing an option persists to the instance.
+func TestWidgetManagerAutoPageDropdownVisibilityAndSelection(t *testing.T) {
+	fixture := &multiTemplateWidgetFixture{
+		layout: widgetmodel.Layout{
+			Enabled: true,
+			Instances: []widgetmodel.Instance{
+				{Id: "news", PluginId: "p", WidgetId: "list", Width: 6},
+				{Id: "player", PluginId: "p", WidgetId: "media", Width: 6},
+			},
+		},
+		catalog: []plugin.WidgetCandidate{
+			{PluginId: "p", Declaration: widgetmodel.Declaration{Id: "list", Name: "News", Template: widgetmodel.List}},
+			{PluginId: "p", Declaration: widgetmodel.Declaration{Id: "media", Name: "Player", Template: widgetmodel.Media}},
+		},
+	}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	t.Cleanup(app.cancel)
+	app.uiCall = nil
+
+	frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 640}, PixelSize: ui.PixelSize{Width: 1600, Height: 1280}, Scale: 2}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
+		return app.widgetManagerPage(settingsSnapshot{palette: settingsPalette()}, frame.Size.Width, frame.Size.Height, frame.Scale)
+	})
+	host.AttachServices(&chatEditorHostServices{})
+	t.Cleanup(host.Dispose)
+	app.settingsWindow.host = host
+
+	// Paginated list card displays Auto-page dropdown and persists choice updates.
+	app.widgets.editing = "news"
+	host.Frame(&ui.DisplayList{}, frame)
+	bounds, hasListAutoPage := host.BoundsForKey(view.SettingChoiceAnchorKey("widget-auto-page-news"))
+	require.True(t, hasListAutoPage)
+
+	center := ui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: center})
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: center})
+	picker := app.generalSettings.ChoicePicker()
+	require.NotNil(t, picker)
+	require.Len(t, picker.item.choices, 6)
+	idx := slices.IndexFunc(picker.item.choices, func(c settingChoice) bool { return c.value == string(widgetmodel.AutoPage5s) })
+	require.GreaterOrEqual(t, idx, 0)
+	app.generalSettings.chooseSettingChoice(idx)
+	require.Equal(t, widgetmodel.AutoPage5s, fixture.layout.Instances[0].AutoPage)
+
+	// Non-paginated media card omits Auto-page dropdown.
+	app.widgets.editing = "player"
+	host.Frame(&ui.DisplayList{}, frame)
+	_, hasMediaAutoPage := host.BoundsForKey(view.SettingChoiceAnchorKey("widget-auto-page-player"))
+	require.False(t, hasMediaAutoPage)
+}
+
+// On-open auto-paging keeps page 1 on first open, survives typing/refresh in the same session, and advances across hide/reopen.
+func TestWidgetAutoPageOnOpenAdvancesOnlyAcrossHideAndReopen(t *testing.T) {
+	app := bindTestApp(&App{isPrimary: true, visible: false, show: showAppParams{StartPage: setting.StartPageHomepage}})
+	t.Cleanup(app.stopWidgetAutoPageTimer)
+	listItems := make([]widgetmodel.Item, 12)
+	for i := range listItems {
+		listItems[i] = widgetmodel.Item{Id: fmt.Sprintf("n%d", i), Title: fmt.Sprintf("News %d", i)}
+	}
+	snapshot := &widgetmodel.Snapshot{InstanceId: "news", Items: listItems}
+	fixture := &multiTemplateWidgetFixture{
+		layout: widgetmodel.Layout{
+			Enabled: true,
+			Instances: []widgetmodel.Instance{
+				{Id: "news", PluginId: "p", WidgetId: "list", Width: 3, AutoPage: widgetmodel.AutoPageOnOpen, Snapshot: snapshot},
+				{Id: "static", PluginId: "p", WidgetId: "list", Width: 9, AutoPage: widgetmodel.AutoPageOff, Snapshot: snapshot},
+			},
+		},
+		catalog: []plugin.WidgetCandidate{
+			{PluginId: "p", Declaration: widgetmodel.Declaration{Id: "list", Name: "News", Template: widgetmodel.List}},
+		},
+	}
+	app.services = widgetPreviewTestServices{widgets: fixture}
+
+	// Open #1 starts at page 0.
+	app.setLauncherVisible(true)
+	require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+	require.Equal(t, 4, app.widgets.cards[0].pages.Count())
+	require.Equal(t, 0, app.widgets.cards[1].pages.Index)
+
+	// Snapshot delivery while open does not jump pages.
+	app.readWidgetCards(fixture)
+	require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+
+	// Typing and clearing back to Homepage without hiding the launcher keeps page 0.
+	app.querySession.query.QueryText = "a"
+	app.syncHomepageWidgetRow()
+	app.querySession.query.QueryText = ""
+	app.syncHomepageWidgetRow()
+	require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+
+	// Hiding and reopening advances through pages 1 -> 2 -> 3 -> 0 while the off card stays at 0.
+	for _, want := range []int{1, 2, 3, 0} {
+		app.setLauncherVisible(false)
+		app.setLauncherVisible(true)
+		require.Equal(t, want, app.widgets.cards[0].pages.Index)
+		require.Equal(t, 0, app.widgets.cards[1].pages.Index)
+	}
+
+	// Typing a query, hiding the launcher, then reopening on Homepage also advances once.
+	app.querySession.query.QueryText = "chrome"
+	app.syncHomepageWidgetRow()
+	app.setLauncherVisible(false)
+	app.querySession.query.QueryText = ""
+	app.setLauncherVisible(true)
+	require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+}
+
+// Timed auto-paging advances independently, preserves deadlines across refreshes, pauses during interaction, and stops on hide.
+func TestWidgetAutoPageTimedCyclesAndPausesDuringInteraction(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := bindTestApp(&App{isPrimary: true, visible: false, show: showAppParams{StartPage: setting.StartPageHomepage}})
+		defer app.stopWidgetAutoPageTimer()
+		snapshot := &widgetmodel.Snapshot{Gauges: make([]widgetmodel.Metric, 4)}
+		fixture := &paginatedWidgetFixture{
+			layout: widgetmodel.Layout{
+				Enabled: true,
+				Instances: []widgetmodel.Instance{
+					{Id: "fast", PluginId: "usage", WidgetId: "metrics", Width: 3, AutoPage: widgetmodel.AutoPage5s, Snapshot: snapshot},
+					{Id: "slow", PluginId: "usage", WidgetId: "metrics", Width: 3, AutoPage: widgetmodel.AutoPage10s, Snapshot: snapshot},
+					{Id: "manual", PluginId: "usage", WidgetId: "metrics", Width: 6, AutoPage: widgetmodel.AutoPageOff, Snapshot: snapshot},
+				},
+			},
+		}
+		app.services = widgetPreviewTestServices{widgets: fixture}
+		app.setLauncherVisible(true)
+		require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+		require.Equal(t, 0, app.widgets.cards[1].pages.Index)
+
+		// Snapshot refresh at 3s must not starve the 5s auto-page deadline.
+		time.Sleep(3 * time.Second)
+		app.readWidgetCards(fixture)
+		require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+		require.Equal(t, 0, app.widgets.cards[1].pages.Index)
+		require.Empty(t, app.widgets.focused)
+
+		// Hovering fast pauses only fast while slow still advances at 10s.
+		app.setHoveredWidget("fast")
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+		require.Equal(t, 1, app.widgets.cards[1].pages.Index)
+
+		// Leaving hover grants fast a full fresh 5s window before advancing.
+		app.setHoveredWidget("")
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, 2, app.widgets.cards[0].pages.Index)
+
+		// Keyboard focus pauses fast; opening Action Panel pauses all cards until closed.
+		app.setFocusedWidget("fast")
+		app.actions.openActionPanel(actionPanelPurposeWidget)
+		require.Nil(t, app.widgets.autoPageTimer)
+		time.Sleep(15 * time.Second)
+		synctest.Wait()
+		require.Equal(t, 2, app.widgets.cards[0].pages.Index)
+		require.Equal(t, 1, app.widgets.cards[1].pages.Index)
+
+		app.actions.hideActionPanel()
+		app.setFocusedWidget("")
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		require.Equal(t, 3, app.widgets.cards[0].pages.Index)
+
+		// Wraps from last page back to page 0.
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+		require.Equal(t, 2, app.widgets.cards[1].pages.Index)
+
+		// Hiding launcher stops all timers immediately.
+		app.setLauncherVisible(false)
+		require.Nil(t, app.widgets.autoPageTimer)
+	})
+}
+
+func TestHomepageWallVirtualizesResultsAndRevealsSelection(t *testing.T) {
+	fixture := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true, Instances: []widgetmodel.Instance{
+		{Id: "card-a", PluginId: "usage", WidgetId: "metrics", Width: 12,
+			Snapshot: &widgetmodel.Snapshot{InstanceId: "card-a", Title: "Metrics", Gauges: []widgetmodel.Metric{{Value: "42%", Label: "Memory"}}}},
+	}}}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	t.Cleanup(app.cancel)
+	app.uiCall = nil
+	app.visible = true
+	app.show.StartPage = setting.StartPageHomepage
+	app.mediaIndicator.cancel = func() {}
+	app.readWidgetCards(fixture)
+	results := make([]queryResult, 200)
+	for i := range results {
+		results[i] = queryResult{ID: fmt.Sprintf("row-%d", i), Title: fmt.Sprintf("Result %d", i), SubTitle: "Subtitle"}
+	}
+	app.resultList.publishRows(app.querySession.query.QueryID, results)
+	app.resultList.selected = 0
+
+	host := widget.NewHost(app.buildLauncher)
+	host.AttachServices(&chatEditorHostServices{})
+	t.Cleanup(host.Dispose)
+	frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 540}, PixelSize: ui.PixelSize{Width: 800, Height: 540}, Scale: 1}
+	dl := &ui.DisplayList{}
+	host.Frame(dl, frame)
+
+	_, hasFirst := host.BoundsForKey("launcher-result-key-row-0")
+	_, hasFar := host.BoundsForKey("launcher-result-key-row-150")
+	require.True(t, hasFirst)
+	require.False(t, hasFar, "off-screen inline homepage rows must stay virtualized")
+	require.Less(t, dl.TextDrawCount(), 80, "virtualized homepage must not lay out all 200 rows")
+
+	app.selectResult(150)
+	host.Frame(&ui.DisplayList{}, frame)
+	host.Frame(&ui.DisplayList{}, frame)
+
+	viewport, ok := host.BoundsForKey("homepage-scroll-viewport")
+	require.True(t, ok)
+	selected, ok := host.BoundsForKey("launcher-result-key-row-150")
+	require.True(t, ok, "selected off-screen row must materialize after ScrollRange reveal")
+	require.GreaterOrEqual(t, selected.Y, viewport.Y-1)
+	require.LessOrEqual(t, selected.Y+selected.Height, viewport.Y+viewport.Height+1)
+}
+
+func TestQueryToHomepageWidgetsClearsStaleSearchResults(t *testing.T) {
+	fixture := &paginatedWidgetFixture{layout: widgetmodel.Layout{Enabled: true, Instances: []widgetmodel.Instance{
+		{Id: "card-a", PluginId: "usage", WidgetId: "metrics", Width: 12,
+			Snapshot: &widgetmodel.Snapshot{InstanceId: "card-a", Title: "Metrics", Gauges: []widgetmodel.Metric{{Value: "42%", Label: "Memory"}}}},
+	}}}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	t.Cleanup(app.cancel)
+	app.uiCall = nil
+	app.show.StartPage = setting.StartPageHomepage
+	app.mediaIndicator.cancel = func() {}
+	app.setLauncherVisible(true)
+
+	app.applyQueryTextChangeLocked("a")
+	require.False(t, app.widgets.observing)
+	app.resultList.publishRows(app.querySession.query.QueryID, []queryResult{{ID: "search-1", Title: "Alpha"}})
+	app.resultList.selected = 0
+
+	app.applyQueryTextChangeLocked("")
+	require.True(t, app.widgets.observing)
+	require.Len(t, app.widgets.cards, 1)
+	require.Empty(t, app.resultList.results, "stale search results must not remain glued under an active widget wall")
+	require.Nil(t, app.querySession.queryTransitionTimer)
+
+	// When homepage widgets are disabled, returning to homepage still retains results behind the grace timer.
+	fixture.layout.Enabled = false
+	app.applyQueryTextChangeLocked("a")
+	app.resultList.publishRows(app.querySession.query.QueryID, []queryResult{{ID: "search-2", Title: "Beta"}})
+	app.resultList.selected = 0
+
+	app.applyQueryTextChangeLocked("")
+	t.Cleanup(app.querySession.resetQueryTransitionLocked)
+	require.Len(t, app.resultList.results, 1)
+	require.NotNil(t, app.querySession.queryTransitionTimer)
+}
+
+func TestWidgetChartCacheReusedWhileVisibleAndClearedOnHide(t *testing.T) {
+	snapshot := &widgetmodel.Snapshot{
+		InstanceId: "chart-1",
+		Chart:      &widgetmodel.Chart{Type: widgetmodel.LineChart, Props: []byte(`{"values":[1,2,3]}`)},
+	}
+	fixture := &multiTemplateWidgetFixture{
+		layout: widgetmodel.Layout{Enabled: true, Instances: []widgetmodel.Instance{
+			{Id: "chart-1", PluginId: "stocks", WidgetId: "stock-chart", Width: 12, Snapshot: snapshot},
+		}},
+		catalog: []plugin.WidgetCandidate{
+			{PluginId: "stocks", Declaration: widgetmodel.Declaration{Id: "stock-chart", Name: "Stock", Template: widgetmodel.Charts}},
+		},
+	}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	t.Cleanup(app.cancel)
+	app.uiCall = nil
+	app.show.StartPage = setting.StartPageHomepage
+	app.mediaIndicator.cancel = func() {}
+
+	app.setLauncherVisible(true)
+	require.Len(t, app.widgets.cards, 1)
+	require.Len(t, app.widgets.cards[0].charts, 1)
+	firstView := app.widgets.cards[0].charts[0]
+	require.NotNil(t, firstView)
+
+	// Typing hides the widget row; deleting back to empty must reuse the parsed chart view.
+	app.applyQueryTextChangeLocked("a")
+	require.Empty(t, app.widgets.cards)
+	app.applyQueryTextChangeLocked("")
+	require.Len(t, app.widgets.cards, 1)
+	require.Same(t, firstView, app.widgets.cards[0].charts[0])
+
+	// Hiding the launcher releases cached chart views for idle memory.
+	app.setLauncherVisible(false)
+	require.Nil(t, app.widgets.cachedCharts)
 }

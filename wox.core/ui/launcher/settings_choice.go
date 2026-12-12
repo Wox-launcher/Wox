@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"wox/i18n"
+	"wox/setting"
 	woxcomponent "wox/ui/launcher/component"
 
 	launcherview "wox/ui/launcher/view"
@@ -92,6 +93,12 @@ func (c *generalSettingsController) openOrActivateSetting() {
 	}
 	item := c.localizedSettingItem(items[snapshot.row])
 	if item.disabled {
+		return
+	}
+	if item.key == "StartPage" {
+		if host := c.settings.host; host != nil {
+			host.RequestFocus(launcherview.StartPageOptionKey(string(setting.NormalizeStartPage(setting.StartPage(item.value)))))
+		}
 		return
 	}
 	if item.key == "DeveloperAPIToken" {

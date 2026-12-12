@@ -22,7 +22,7 @@ const QueryHotkeyTableID = "hotkey-settings-field-4"
 // OpenWidgetManager also handles returning to Settings with the manager already open.
 func OpenWidgetManager(t *testing.T, ctx context.Context, client *automationdriver.Client) {
 	t.Helper()
-	if err := client.OpenSettings(ctx, "/appearance"); err != nil {
+	if err := client.OpenSettings(ctx, "/general"); err != nil {
 		t.Fatal(err)
 	}
 	s, err := client.WaitFor(ctx, func(s woxwidget.AutomationSnapshot) bool {
@@ -164,13 +164,79 @@ func ConfigureStartPage(t *testing.T, ctx context.Context, client *automationdri
 		t.Cleanup(func() { RestoreGeneralSettingChoice(t, client, "LaunchMode", previousLaunchMode) })
 	}
 
-	previousStartPage := OpenGeneralSettingsAndReadChoice(t, ctx, client, "StartPage")
-	selectedStartPage := SelectSettingChoiceByIndex(t, ctx, client, "StartPage", startPageOption)
-	if previousStartPage != selectedStartPage {
-		t.Cleanup(func() { RestoreGeneralSettingChoice(t, client, "StartPage", previousStartPage) })
+	targetCardID := startPageOptionID(startPageOption)
+	previousCardID := readSelectedStartPageCard(t, ctx, client)
+	selectStartPageCard(t, ctx, client, targetCardID)
+	if previousCardID != "" && previousCardID != targetCardID {
+		t.Cleanup(func() {
+			restoreCtx, cancel := context.WithTimeout(context.Background(), automationdriver.ActionTimeout)
+			defer cancel()
+			if err := client.Hide(restoreCtx); err != nil {
+				t.Errorf("hide active window before restoring StartPage: %v", err)
+			}
+			selectStartPageCard(t, restoreCtx, client, previousCardID)
+			if err := client.Hide(restoreCtx); err != nil {
+				t.Errorf("close settings after restoring StartPage: %v", err)
+			}
+		})
 	}
 	if err := client.Hide(ctx); err != nil {
 		t.Fatalf("close General settings after configuring Start Page: %v", err)
+	}
+}
+
+func startPageOptionID(optionIndex int) string {
+	if optionIndex == 0 {
+		return "setting-start-page-blank"
+	}
+	return "setting-start-page-homepage"
+}
+
+func readSelectedStartPageCard(t *testing.T, ctx context.Context, client *automationdriver.Client) string {
+	t.Helper()
+	if err := client.OpenSettings(ctx, "/general"); err != nil {
+		t.Fatalf("open General settings for StartPage: %v", err)
+	}
+	snapshot, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		_, blankFound := automationdriver.Find(snapshot, "setting-start-page-blank")
+		_, homeFound := automationdriver.Find(snapshot, "setting-start-page-homepage")
+		return blankFound && homeFound
+	})
+	if err != nil {
+		t.Fatalf("wait for StartPage option cards: %v", err)
+	}
+	for _, id := range []string{"setting-start-page-blank", "setting-start-page-homepage"} {
+		if card, found := automationdriver.Find(snapshot, id); found && card.Selected {
+			return id
+		}
+	}
+	return ""
+}
+
+func selectStartPageCard(t *testing.T, ctx context.Context, client *automationdriver.Client, cardID string) {
+	t.Helper()
+	if err := client.OpenSettings(ctx, "/general"); err != nil {
+		t.Fatalf("open General settings for StartPage: %v", err)
+	}
+	snapshot, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		card, found := automationdriver.Find(snapshot, cardID)
+		return found && card.Enabled
+	})
+	if err != nil {
+		t.Fatalf("wait for StartPage card %q: %v", cardID, err)
+	}
+	card, _ := automationdriver.Find(snapshot, cardID)
+	if card.Selected {
+		return
+	}
+	if err := client.Perform(ctx, cardID, woxui.AccessibilityActionActivate, ""); err != nil {
+		t.Fatalf("activate StartPage card %q: %v", cardID, err)
+	}
+	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		updated, found := automationdriver.Find(snapshot, cardID)
+		return found && updated.Selected
+	}); err != nil {
+		t.Fatalf("wait for StartPage card %q to persist: %v", cardID, err)
 	}
 }
 

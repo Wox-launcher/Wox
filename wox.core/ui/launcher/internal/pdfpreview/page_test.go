@@ -22,7 +22,7 @@ func testDocument(t *testing.T) string {
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] /Resources << >> /Contents 5 0 R >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] /Rotate 90 /Resources << >> /Contents 6 0 R >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /CropBox [20 10 120 210] /Rotate 90 /Resources << >> /Contents 6 0 R >>",
 		stream("1 0 0"), stream("0 0 1"),
 	}
 	var pdf bytes.Buffer
@@ -64,6 +64,14 @@ func TestPDFPageRendering(t *testing.T) {
 		if w > MaxEdge+1 || h > MaxEdge+1 || img.Stride != 4*w || c.A != 255 ||
 			index == 1 && (w >= h || c.R < 200 || c.B > 40) || index == 2 && (w <= h || c.B < 200 || c.R > 40) {
 			t.Fatalf("page %d: %dx%d color=%v", index, w, h, c)
+		}
+		// A centered, unscaled page still has the right center color but leaves white margins.
+		for _, x := range []int{w / 100, w - 1 - w/100} {
+			for _, y := range []int{h / 100, h - 1 - h/100} {
+				if got := img.RGBAAt(x, y); got != c {
+					t.Fatalf("page %d: pixel (%d,%d) = %v, want solid fill %v", index, x, y, got, c)
+				}
+			}
 		}
 	}
 	if _, _, err := Render(t.Context(), file, 3); err == nil {

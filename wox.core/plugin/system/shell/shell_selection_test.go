@@ -59,6 +59,7 @@ func TestShellSelectionQueriesUseCurrentPayload(t *testing.T) {
 		want     []string
 		input    string
 	}{
+		{selection.Selection{Type: selection.SelectionTypeFile, FilePaths: []string{"Weather.wox"}}, []string{"files", "both"}, "Weather.wox"},
 		{selection.Selection{Type: selection.SelectionTypeText, Text: "new selection"}, []string{"text", "both"}, "new selection"},
 		{selection.Selection{Type: selection.SelectionTypeFile, FilePaths: []string{"a b", "new-file"}}, []string{"files", "both"}, "new-file"},
 	} {
@@ -67,6 +68,9 @@ func TestShellSelectionQueriesUseCurrentPayload(t *testing.T) {
 		}).Results
 		var titles []string
 		for _, result := range results {
+			if result.Group != "" || result.GroupScore != 0 {
+				t.Errorf("selection %s: %q should rank alongside other actions, got group %q with score %d", tc.selected.Type, result.Title, result.Group, result.GroupScore)
+			}
 			titles = append(titles, result.Title)
 		}
 		if !slices.Equal(titles, tc.want) {
@@ -76,6 +80,12 @@ func TestShellSelectionQueriesUseCurrentPayload(t *testing.T) {
 		if !strings.Contains(command, tc.input) || strings.Contains(command, "stale-") || strings.Contains(command, "menu filter") {
 			t.Fatalf("unexpected selection command %q", command)
 		}
+	}
+	shellResults := s.Query(context.Background(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: ">"}).Results
+	if !slices.ContainsFunc(shellResults, func(result plugin.QueryResult) bool {
+		return result.Title == "both" && result.Group == "i18n:plugin_shell_commands" && result.GroupScore == 100
+	}) {
+		t.Fatal("empty > query should keep saved commands grouped above history")
 	}
 	normalResults := s.Query(context.Background(), plugin.Query{
 		Type: plugin.QueryTypeInput, Search: "files",

@@ -5,6 +5,7 @@ import {
   filterStorePlugins,
   formatPluginRuntime,
   getPluginRuntimeKeys,
+  hasWidgets,
   isWasmPlugin,
   matchesPluginQuery,
   normalizePluginRuntime,
@@ -15,6 +16,7 @@ import WasmShieldIcon from "./WasmShieldIcon.vue";
 
 const searchQuery = ref("");
 const selectedRuntime = ref("all");
+const widgetsOnly = ref(false);
 const sortOrder = ref("recommended");
 const sortMenu = ref<HTMLDetailsElement | null>(null);
 const sortTrigger = ref<HTMLElement | null>(null);
@@ -43,6 +45,9 @@ const uiText = computed(() => {
       downloads: "下载量",
       runtimeFilter: "按运行时筛选",
       allRuntimes: "全部",
+      widgetsFilter: "小组件",
+      widgetsFilterAria: "仅显示支持小组件的插件",
+      widgetsTag: "小组件",
       recommendedTag: "推荐",
       sandboxedLabel: "沙箱隔离",
       sandboxedTooltip: "运行在隔离的 WebAssembly 沙箱中，默认无文件系统、环境变量和网络权限。",
@@ -67,6 +72,9 @@ const uiText = computed(() => {
     downloads: "Downloads",
     runtimeFilter: "Filter by runtime",
     allRuntimes: "All",
+    widgetsFilter: "Widgets",
+    widgetsFilterAria: "Show only plugins with widgets",
+    widgetsTag: "Widgets",
     recommendedTag: "Recommended",
     sandboxedLabel: "Sandboxed",
     sandboxedTooltip: "Runs in an isolated WebAssembly sandbox with zero default filesystem, environment, or network access.",
@@ -108,9 +116,13 @@ const queryMatchedPlugins = computed(() => {
   return plugins.value.filter((plugin) => matchesPluginQuery(plugin, searchQuery.value, lang.value));
 });
 
+const runtimeCountBase = computed(() => {
+  return widgetsOnly.value ? queryMatchedPlugins.value.filter((plugin) => hasWidgets(plugin)) : queryMatchedPlugins.value;
+});
+
 const runtimeOptions = computed(() => {
   const counts = new Map<string, number>();
-  for (const plugin of queryMatchedPlugins.value) {
+  for (const plugin of runtimeCountBase.value) {
     const key = normalizePluginRuntime(plugin.Runtime);
     if (key) counts.set(key, (counts.get(key) || 0) + 1);
   }
@@ -119,7 +131,7 @@ const runtimeOptions = computed(() => {
     {
       value: "all",
       label: uiText.value.allRuntimes,
-      count: queryMatchedPlugins.value.length,
+      count: runtimeCountBase.value.length,
       isWasm: false,
     },
     ...availableRuntimeKeys.value.map((runtimeKey) => ({
@@ -131,24 +143,38 @@ const runtimeOptions = computed(() => {
   ];
 });
 
+const widgetCount = computed(() => {
+  return filterStorePlugins(queryMatchedPlugins.value, {
+    runtime: selectedRuntime.value,
+    widgetsOnly: true,
+    lang: lang.value,
+  }).length;
+});
+
 const filteredPlugins = computed(() => {
   const matching = filterStorePlugins(plugins.value, {
     query: searchQuery.value,
     runtime: selectedRuntime.value,
+    widgetsOnly: widgetsOnly.value,
     lang: lang.value,
   });
   return sortStorePlugins(matching, sortOrder.value, lang.value);
 });
 
-const hasActiveFilters = computed(() => selectedRuntime.value !== "all" || searchQuery.value.trim().length > 0);
+const hasActiveFilters = computed(() => selectedRuntime.value !== "all" || widgetsOnly.value || searchQuery.value.trim().length > 0);
 
-function syncRuntimeToUrl(runtime: string) {
+function syncFiltersToUrl() {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (runtime === "all") {
+  if (selectedRuntime.value === "all") {
     url.searchParams.delete("runtime");
   } else {
-    url.searchParams.set("runtime", runtime);
+    url.searchParams.set("runtime", selectedRuntime.value);
+  }
+  if (widgetsOnly.value) {
+    url.searchParams.set("widgets", "1");
+  } else {
+    url.searchParams.delete("widgets");
   }
   window.history.replaceState(window.history.state, "", url.toString());
 }
@@ -156,24 +182,34 @@ function syncRuntimeToUrl(runtime: string) {
 function selectRuntime(runtime: string) {
   const normalized = normalizePluginRuntime(runtime) || "all";
   selectedRuntime.value = normalized;
-  syncRuntimeToUrl(normalized);
+  syncFiltersToUrl();
+}
+
+function toggleWidgetsFilter() {
+  widgetsOnly.value = !widgetsOnly.value;
+  syncFiltersToUrl();
 }
 
 function resetFilters() {
   searchQuery.value = "";
-  selectRuntime("all");
+  selectedRuntime.value = "all";
+  widgetsOnly.value = false;
+  syncFiltersToUrl();
 }
 
-function syncRuntimeFromUrl() {
+function syncFiltersFromUrl() {
   if (typeof window === "undefined") return;
-  const requested = normalizePluginRuntime(new URLSearchParams(window.location.search).get("runtime"));
+  const params = new URLSearchParams(window.location.search);
+  const requested = normalizePluginRuntime(params.get("runtime"));
   if (requested && availableRuntimeKeys.value.includes(requested)) {
     selectedRuntime.value = requested;
   }
+  const requestedWidgets = (params.get("widgets") || "").trim().toLowerCase();
+  widgetsOnly.value = requestedWidgets === "1" || requestedWidgets === "true";
 }
 
 onMounted(() => {
-  syncRuntimeFromUrl();
+  syncFiltersFromUrl();
   document.addEventListener("pointerdown", dismissSortMenu);
 });
 onUnmounted(() => document.removeEventListener("pointerdown", dismissSortMenu));
@@ -232,6 +268,26 @@ function installHref(plugin: LocalizedStorePluginManifest) {
         <span v-if="option.isWasm" class="runtime-pill-badge">{{ uiText.recommendedTag }}</span>
         <span class="runtime-pill-count">{{ option.count }}</span>
       </button>
+
+      <span class="filter-divider" aria-hidden="true"></span>
+
+      <button
+        type="button"
+        class="runtime-pill widget-filter-pill"
+        :class="{ active: widgetsOnly }"
+        :aria-pressed="widgetsOnly"
+        :aria-label="uiText.widgetsFilterAria"
+        @click="toggleWidgetsFilter"
+      >
+        <svg class="widget-pill-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
+          <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+          <rect x="13" y="11" width="8" height="10" rx="2" fill="currentColor" />
+          <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+        </svg>
+        <span>{{ uiText.widgetsFilter }}</span>
+        <span class="runtime-pill-count">{{ widgetCount }}</span>
+      </button>
     </div>
 
     <div v-if="filteredPlugins.length" class="grid">
@@ -276,6 +332,15 @@ function installHref(plugin: LocalizedStorePluginManifest) {
               <span class="author">{{ uiText.by }} {{ plugin.Author }}</span>
               <span v-if="plugin.Runtime" class="runtime-tag" :class="{ 'runtime-tag-wasm': isWasmPlugin(plugin) }">
                 {{ formatPluginRuntime(plugin.Runtime, lang) }}
+              </span>
+              <span v-if="hasWidgets(plugin)" class="widget-tag">
+                <svg class="widget-tag-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
+                  <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+                  <rect x="13" y="11" width="8" height="10" rx="2" fill="currentColor" />
+                  <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+                </svg>
+                <span>{{ uiText.widgetsTag }}</span>
               </span>
             </div>
           </div>
@@ -418,6 +483,46 @@ function installHref(plugin: LocalizedStorePluginManifest) {
 
 .runtime-pill-wasm.active .runtime-pill-count {
   background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.filter-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--vp-c-divider);
+}
+
+.widget-filter-pill {
+  border-color: color-mix(in srgb, #4f7cff 38%, var(--vp-c-divider));
+  background: color-mix(in srgb, #4f7cff 8%, var(--vp-c-bg-soft));
+  color: var(--vp-c-text-1);
+}
+
+.widget-filter-pill:hover {
+  border-color: color-mix(in srgb, #4f7cff 65%, var(--vp-c-divider));
+  background: color-mix(in srgb, #4f7cff 14%, var(--vp-c-bg-soft));
+}
+
+.widget-filter-pill.active {
+  border-color: #4f7cff;
+  background: #4f7cff;
+  color: #ffffff;
+}
+
+.widget-filter-pill.active .runtime-pill-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.widget-pill-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: #4f7cff;
+}
+
+.widget-filter-pill.active .widget-pill-icon {
   color: #ffffff;
 }
 
@@ -831,6 +936,30 @@ function installHref(plugin: LocalizedStorePluginManifest) {
 .runtime-tag-wasm {
   background: var(--wox-wasm-accent-bg);
   color: var(--wox-wasm-accent);
+}
+
+.widget-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #4f7cff 14%, transparent);
+  color: #4f7cff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dark .widget-tag {
+  color: #8aa8ff;
+}
+
+.widget-tag-icon {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
 }
 
 .description {

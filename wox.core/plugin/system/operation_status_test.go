@@ -67,8 +67,8 @@ func TestInvalidLocalPackageShowsErrorOnlyInItsSelectedContext(t *testing.T) {
 func TestOperationStatusesReplaceProgressWithOutcomes(t *testing.T) {
 	api := &operationStatusTestAPI{}
 	ctx := context.Background()
-	showPluginInstallStatus(ctx, api, "installing", true)
-	showPluginInstallStatus(ctx, api, "installed", false)
+	ShowPluginInstallStatus(ctx, api, "installing", true)
+	ShowPluginInstallStatus(ctx, api, "installed", false)
 	if len(api.messages) != 2 || api.messages[0].Id != api.messages[1].Id || !api.messages[0].Indeterminate || !api.messages[0].IsPersist || api.messages[1].Indeterminate || api.messages[1].IsPersist {
 		t.Fatalf("install statuses: %+v", api.messages)
 	}

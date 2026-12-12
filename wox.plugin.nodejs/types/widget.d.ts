@@ -20,9 +20,15 @@ export interface WidgetDeclaration {
   SupportedOS?: string[]
   SettingDefinitions?: PluginSettingDefinitionItem[]
 }
-export interface WidgetRequest { InstanceId: string; WidgetId: string; Settings: Record<string, string> }
+export interface WidgetRequest {
+  InstanceId: string
+  WidgetId: string
+  /** Card share of the twelve-column row (3..12). */
+  Width?: number
+  Settings: Record<string, string>
+}
 export interface GetWidgetSnapshotsOption {
-  Reason: "open" | "interval" | "background" | "manual"
+  Reason: "open" | "interval" | "background" | "manual" | "resize"
   Instances: WidgetRequest[]
 }
 export interface WidgetMetric {

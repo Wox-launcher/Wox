@@ -132,7 +132,7 @@ To ensure sleeping plugins remain discoverable and routable with zero process wa
    - Add lifecycle/permission schema (`Background`, `Scheduled`, static `PluginTools`, static `ResultActions`) to `plugin.json` and single-file metadata parsers.
    - Expose `AcquireKeepAlive` / `ReleaseKeepAlive`, scheduled callback entrypoint, and static tool/result-action dispatch in Node.js and Python SDKs and hosts.
    - Gate `*` triggers behind `background` permission; serve offline snapshots for external restorable results without pinning or background polling.
-3. **Resource Attribution & Watchdog (`wox.core/util/processmemory`, `wox.core/plugin/system/doctor_memory.go`)**:
+3. **Resource Attribution & Watchdog (`wox.core/util/processmemory`, `wox.core/plugin/system/doctor/doctor_memory.go`)**:
    - Implement macOS `listDescendantProcesses` and per-plugin CPU/memory sampler.
    - Add warn-only threshold monitor and update `doctor memory` to report per-plugin + child-process footprints.
 4. **UI & Migration (`wox.core/ui`, `wox.core/migration`)**:

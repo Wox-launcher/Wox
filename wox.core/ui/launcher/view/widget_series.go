@@ -86,13 +86,35 @@ func widgetSeries(p WidgetCardProps, series *widgetmodel.LineSeries, width, heig
 			}
 		}
 		color := woxview.ColorValue(s.Color.ForAppearance(p.Theme.Dark)).Resolve(p.Theme, p.Theme.TextSecondary)
+		radius := p.Theme.Scaled(1)
+		var run []ui.Point
+		flushRun := func() {
+			if len(run) < 2 {
+				run = run[:0]
+				return
+			}
+			pts := woxview.DecimateMonotonicLinePoints(run, b.Width)
+			for j := 1; j < len(pts); j++ {
+				start, end := pts[j-1], pts[j]
+				dx, dy := end.X-start.X, end.Y-start.Y
+				length := float32(math.Hypot(float64(dx), float64(dy)))
+				if length == 0 {
+					continue
+				}
+				nx, ny := -dy/length*radius, dx/length*radius
+				dl.FillConvexPolygon([]ui.Point{{X: start.X + nx, Y: start.Y + ny}, {X: end.X + nx, Y: end.Y + ny}, {X: end.X - nx, Y: end.Y - ny}, {X: start.X - nx, Y: start.Y - ny}}, color)
+			}
+			run = run[:0]
+		}
 		for i := 1; i < len(points); i++ {
 			a, z := points[i-1], points[i]
 			if a.Value == nil || z.Value == nil {
+				flushRun()
 				continue
 			}
 			x0, x1 := float64(a.Time), float64(z.Time)
 			if x1 < left || x0 > right {
+				flushRun()
 				continue
 			}
 			y0, y1 := float64(y(*a.Value)), float64(y(*z.Value))
@@ -109,15 +131,16 @@ func widgetSeries(p WidgetCardProps, series *widgetmodel.LineSeries, width, heig
 			}
 			start := ui.Point{X: b.X + b.Width*float32((x0-left)/(right-left)), Y: float32(y0)}
 			end := ui.Point{X: b.X + b.Width*float32((x1-left)/(right-left)), Y: float32(y1)}
-			dx, dy := end.X-start.X, end.Y-start.Y
-			length := float32(math.Hypot(float64(dx), float64(dy)))
-			if length == 0 {
-				continue
+			if len(run) == 0 {
+				run = append(run, start, end)
+			} else if run[len(run)-1] == start {
+				run = append(run, end)
+			} else {
+				flushRun()
+				run = append(run, start, end)
 			}
-			radius := p.Theme.Scaled(1)
-			nx, ny := -dy/length*radius, dx/length*radius
-			dl.FillConvexPolygon([]ui.Point{{X: start.X + nx, Y: start.Y + ny}, {X: end.X + nx, Y: end.Y + ny}, {X: end.X - nx, Y: end.Y - ny}, {X: start.X - nx, Y: start.Y - ny}}, color)
 		}
+		flushRun()
 	}}
 }
 
@@ -150,7 +173,7 @@ func widgetChartPage(p WidgetCardProps, charts []widgetmodel.Chart, title string
 		}
 	}
 	if !perItem {
-		accessory, reading := chartTitleAccessory(p, spans, width)
+		accessory, reading := widgetTitleAccessory(p, spans, width)
 		value = reading
 		children = append(children, heading(p, title, width, icon, accessory))
 	}

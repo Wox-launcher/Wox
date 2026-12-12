@@ -28,6 +28,7 @@ type actionPanelController struct {
 	dismissAboutMenuTooltip       func()
 	restoreQueryTextInput         func()
 	applyWindowBounds             func() error
+	onPanelVisibilityChanged      func(open bool)
 	actionPanel                   bool
 	actionPanelPurpose            actionPanelPurpose
 	toolbarPanelHasFullMessage    bool
@@ -72,4 +73,5 @@ func (a *App) bindActions() {
 	a.actions.dismissAboutMenuTooltip = a.dismissAboutMenuTooltip
 	a.actions.restoreQueryTextInput = a.restoreQueryTextInput
 	a.actions.applyWindowBounds = a.applyWindowBounds
+	a.actions.onPanelVisibilityChanged = a.onWidgetAutoPagePauseChanged
 }

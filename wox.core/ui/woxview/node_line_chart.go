@@ -391,14 +391,18 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 					list.PopClipRect()
 				}
 			}
-			if config.kind == NodeLineChart && options.Fill && len(points) > 1 && plot.Width > 0 && plot.Height > 0 {
+			drawPoints := points
+			if config.kind == NodeLineChart && !options.ShowPoints {
+				drawPoints = DecimateMonotonicLinePoints(points, plot.Width)
+			}
+			if config.kind == NodeLineChart && options.Fill && len(drawPoints) > 1 && plot.Width > 0 && plot.Height > 0 {
 				fill := color
 				fill.A = uint8(float32(fill.A) * 0.22)
 				fill = options.FillColor.resolve(theme, fill)
 				// The shared edge-fade compositor preserves translucent backgrounds on every renderer.
 				list.BeginEdgeFade(plot, 0, plot.Height/2)
-				for i := 1; i < len(points); i++ {
-					a, b := points[i-1], points[i]
+				for i := 1; i < len(drawPoints); i++ {
+					a, b := drawPoints[i-1], drawPoints[i]
 					bottom := plot.Y + plot.Height
 					// A point on the baseline would duplicate a trapezoid vertex, which the renderer rejects.
 					if a.Y == bottom && b.Y == bottom {
@@ -434,11 +438,11 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 					list.FillRoundedRect(ui.Rect{X: point.X - r, Y: point.Y - r, Width: r * 2, Height: r * 2}, r, chartItemColor(config.colors, i, theme, color))
 				}
 			} else {
-				if len(points) == 1 {
-					list.FillRoundedRect(ui.Rect{X: points[0].X - 2, Y: points[0].Y - 2, Width: 4, Height: 4}, 2, color)
+				if len(drawPoints) == 1 {
+					list.FillRoundedRect(ui.Rect{X: drawPoints[0].X - 2, Y: drawPoints[0].Y - 2, Width: 4, Height: 4}, 2, color)
 				}
-				for i := 1; i < len(points); i++ {
-					a, b := points[i-1], points[i]
+				for i := 1; i < len(drawPoints); i++ {
+					a, b := drawPoints[i-1], drawPoints[i]
 					dx, dy := b.X-a.X, b.Y-a.Y
 					length := float32(math.Hypot(float64(dx), float64(dy)))
 					if length == 0 {
@@ -559,4 +563,57 @@ func drawChartTooltip(list *ui.DisplayList, bounds ui.Rect, point ui.Point, poin
 		list.DrawText(label, ui.Rect{X: x + theme.Scaled(6), Y: y + theme.Scaled(4), Width: boxWidth - theme.Scaled(12), Height: boxHeight - theme.Scaled(8)}, ui.TextStyle{Size: theme.Scaled(12)}, theme.Text)
 	}
 	list.PopClipRect()
+}
+
+// DecimateMonotonicLinePoints reduces dense monotonic-X series to per-column min/max
+// extrema so narrow charts avoid emitting hundreds of sub-pixel polygons per frame.
+func DecimateMonotonicLinePoints(points []ui.Point, plotWidth float32) []ui.Point {
+	if plotWidth <= 0 {
+		return points
+	}
+	buckets := max(2, int(plotWidth/3))
+	if len(points) <= buckets*2+2 {
+		return points
+	}
+	xMin := points[0].X
+	xSpan := points[len(points)-1].X - xMin
+	if xSpan <= 0 {
+		return points
+	}
+	out := make([]ui.Point, 0, buckets*2+2)
+	out = append(out, points[0])
+	interior := points[1 : len(points)-1]
+	curBucket := -1
+	minIdx, maxIdx := 0, 0
+	flush := func() {
+		if curBucket < 0 {
+			return
+		}
+		if minIdx == maxIdx {
+			out = append(out, interior[minIdx])
+		} else if minIdx < maxIdx {
+			out = append(out, interior[minIdx], interior[maxIdx])
+		} else {
+			out = append(out, interior[maxIdx], interior[minIdx])
+		}
+	}
+	for i, pt := range interior {
+		b := int((pt.X - xMin) / xSpan * float32(buckets))
+		b = min(buckets-1, max(0, b))
+		if b != curBucket {
+			flush()
+			curBucket = b
+			minIdx, maxIdx = i, i
+		} else {
+			if pt.Y < interior[minIdx].Y {
+				minIdx = i
+			}
+			if pt.Y > interior[maxIdx].Y {
+				maxIdx = i
+			}
+		}
+	}
+	flush()
+	out = append(out, points[len(points)-1])
+	return out
 }

@@ -1435,7 +1435,7 @@ func (h *Host) trackPointer(event woxui.PointerEvent) {
 	switch event.Kind {
 	case woxui.PointerLeave:
 		h.pointerInside = false
-	case woxui.PointerEnter, woxui.PointerMove, woxui.PointerDown, woxui.PointerUp, woxui.PointerScroll:
+	case woxui.PointerEnter, woxui.PointerMove, woxui.PointerDown, woxui.PointerUp, woxui.PointerScroll, woxui.PointerMagnify:
 		h.pointerInside = true
 		h.pointerAt = event.Position
 	}

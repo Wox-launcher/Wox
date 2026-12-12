@@ -70,10 +70,10 @@ func TestDeveloperTokenRotationRequiresConfirmation(t *testing.T) {
 	}
 }
 
-// The manager replaces the Appearance rows, including their fallback keyboard navigation.
-func TestWidgetManagerKeysDoNotActivateAppearanceSettings(t *testing.T) {
+// The manager replaces the General rows, including their fallback keyboard navigation.
+func TestWidgetManagerKeysDoNotActivateGeneralSettings(t *testing.T) {
 	app := newSettingsWindowKeyTestApp()
-	app.settingsWindow.tab = "appearance"
+	app.settingsWindow.tab = "general"
 	app.generalSettings.settingsSnapshot = func() settingsSnapshot {
 		return settingsSnapshot{tab: app.settingsWindow.tab, row: app.settingsWindow.row}
 	}
@@ -89,7 +89,7 @@ func TestWidgetManagerKeysDoNotActivateAppearanceSettings(t *testing.T) {
 	}
 	app.widgets.managing = false
 	if !app.settingsWindow.onKey(woxui.KeyEvent{Key: woxui.KeyArrowDown, Down: true}) || app.settingsWindow.row != 1 {
-		t.Fatal("Appearance row navigation did not resume after leaving the manager")
+		t.Fatal("General row navigation did not resume after leaving the manager")
 	}
 }
 

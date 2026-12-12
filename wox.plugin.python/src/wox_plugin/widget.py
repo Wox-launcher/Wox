@@ -5,14 +5,18 @@ from typing import Any, Dict, List, Literal, Optional, TypedDict
 from .models.woxview import WoxViewColor
 
 
-class WidgetRequest(TypedDict):
+class _WidgetRequestRequired(TypedDict):
     InstanceId: str
     WidgetId: str
     Settings: Dict[str, str]
 
 
+class WidgetRequest(_WidgetRequestRequired, total=False):
+    Width: int
+
+
 class GetWidgetSnapshotsOption(TypedDict):
-    Reason: Literal["open", "interval", "background", "manual"]
+    Reason: Literal["open", "interval", "background", "manual", "resize"]
     Instances: List[WidgetRequest]
 
 

@@ -1473,3 +1473,65 @@ func TestPluginMetadataRowRendersActionEntries(t *testing.T) {
 	}
 	_ = clicked
 }
+
+func TestPluginListAndStoreDetailRenderWidgetsBadgeAndSection(t *testing.T) {
+	widgetIcon := &woxui.Image{Width: 16, Height: 16}
+	list := PluginList(PluginListProps{
+		Width: 280, Height: 400, Placeholder: "Search",
+		WidgetsIcon: widgetIcon,
+		Entries: []PluginListEntry{
+			{ID: "clock", Item: PluginListItem{ID: "clock", Name: "Clock", ShowWidgetsIcon: true}},
+		},
+		Theme: woxcomponent.ControlTheme{Text: woxui.Color{A: 255}, TextSecondary: woxui.Color{A: 180}},
+	})
+	rows := list.(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.LazyList)
+	row := focusedControlGesture(rows.ItemBuilder(0)).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if len(row.Children) != 3 {
+		t.Fatalf("row with widgets icon children = %d, want 3", len(row.Children))
+	}
+	if row.Children[2].(woxwidget.Gesture).ID != "plugin-list-widgets-clock" {
+		t.Fatalf("widgets gesture ID = %q, want plugin-list-widgets-clock", row.Children[2].(woxwidget.Gesture).ID)
+	}
+
+	detail := pluginStoreDescriptionContent(PluginStoreDetailProps{
+		Description: "World clock", Runtime: "Wox WASM", WidgetsIcon: widgetIcon, WebsiteChipLabel: "GitHub",
+	}, 580, woxcomponent.ControlTheme{}).(woxwidget.Flex)
+	chips := detail.Children[0].(woxwidget.Flex).Children[1].(woxwidget.Flex)
+	if len(chips.Children) != 3 || chips.Children[1].(woxwidget.Gesture).ID != "plugin-widgets-badge" {
+		t.Fatalf("detail metadata chips = %d, want runtime + widgets badge + website", len(chips.Children))
+	}
+
+	storePage := pluginStoreDetail(PluginStoreDetailProps{
+		Name: "Clock", ScrollID: "plugin-detail-clock", Description: "World clock",
+		Widgets: &PluginFormProps{SectionLabel: "Widgets", Rows: []woxwidget.Widget{woxwidget.Text{Value: "World Clock"}}},
+	}, 600, 500, woxcomponent.ControlTheme{}).(woxwidget.Container)
+	scroll := storePage.Child.(woxwidget.Flex).Children[1].(woxwidget.Stateful)
+	content := scroll.Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container).Child.(woxwidget.Flex)
+	var foundWidgetsHeader, foundWidgetRow bool
+	var walk func(w woxwidget.Widget)
+	walk = func(w woxwidget.Widget) {
+		switch node := w.(type) {
+		case woxwidget.Text:
+			if node.Value == "WIDGETS" {
+				foundWidgetsHeader = true
+			}
+			if node.Value == "World Clock" {
+				foundWidgetRow = true
+			}
+		case woxwidget.Container:
+			walk(node.Child)
+		case woxwidget.Align:
+			walk(node.Child)
+		case woxwidget.Expanded:
+			walk(node.Child)
+		case woxwidget.Flex:
+			for _, c := range node.Children {
+				walk(c)
+			}
+		}
+	}
+	walk(content)
+	if !foundWidgetsHeader || !foundWidgetRow {
+		t.Fatalf("store detail must render Widgets header and rows (header=%v row=%v)", foundWidgetsHeader, foundWidgetRow)
+	}
+}

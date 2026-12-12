@@ -62,6 +62,7 @@ type actionPanelEntry struct {
 	SearchAliases        []string
 	Icon                 woxImage
 	Hotkey               string
+	PanelHotkeys         []string
 	Tail                 string
 	TailIcon             woxImage
 	IsDefault            bool
@@ -77,6 +78,14 @@ type actionPanelEntry struct {
 	IsInjectedAction     bool
 	IsSystemAction       bool
 	IsGroupHeader        bool
+}
+
+// A panel row can represent several item shortcuts. Keep the footer and closed-panel routing on Hotkey.
+func (entry actionPanelEntry) panelHotkey() string {
+	if len(entry.PanelHotkeys) > 0 {
+		return entry.PanelHotkeys[0]
+	}
+	return entry.Hotkey
 }
 
 func actionPanelBaseHeightForPalette(palette uiPalette) float32 {
@@ -446,7 +455,7 @@ func (a *App) buildActionPanel(snapshot viewSnapshot, windowWidth, windowHeight,
 		item := launcherview.ActionItem{
 			Kind: launcherview.ActionItemKindAction, Index: index, ID: action.ID, Label: a.language.translate(action.Name), Icon: icon, SelectedIcon: selectedIcon, IconSize: paintedIconSize,
 			Tail: aboutMenuItemTail(action, a.language.translate), TailIcon: a.imageForSize(action.TailIcon, physicalImageSize(int(snapshot.densityMetrics.scaled(launcherview.ActionTailIconSize)), imageScale)),
-			HotkeyLabels: formatHotkeyLabels(action.Hotkey),
+			HotkeyLabels: formatHotkeyLabels(action.panelHotkey()),
 		}
 		return item
 	})
@@ -560,8 +569,9 @@ func (a *actionPanelController) onActionKey(event woxui.KeyEvent) bool {
 	}
 	entries := a.currentActionPanelEntries()
 	indices := filteredActionIndices(entries, a.actionFilter.State().Text, a.language.translationSnapshot(), a.usePinYin())
+	matches := func(hotkey string) bool { return hotkeyMatches(hotkey, event) }
 	for _, index := range indices {
-		if hotkeyMatches(entries[index].Hotkey, event) {
+		if matches(entries[index].Hotkey) || slices.ContainsFunc(entries[index].PanelHotkeys, matches) {
 			a.actionSelected = index
 			a.actionSelectionKey = entries[index].Key
 			a.activateSelectedAction()
@@ -627,6 +637,9 @@ func (a *actionPanelController) openActionPanel(purpose actionPanelPurpose) {
 	a.actionSelectionKey = ""
 	a.actionFilter = woxui.NewTextEditor("")
 	a.normalizeActionSelectionLocked()
+	if a.onPanelVisibilityChanged != nil {
+		a.onPanelVisibilityChanged(true)
+	}
 	if a.window() != nil {
 		_ = a.applyWindowBounds()
 		_ = a.window().Invalidate()
@@ -666,6 +679,7 @@ func (a *actionPanelController) resetActionPanelLocked() bool {
 
 // clearActionPanelStateLocked drops both the open flag and the panel purpose.
 func (a *actionPanelController) clearActionPanelStateLocked() {
+	wasOpen := a.actionPanel
 	a.actionPanel = false
 	a.actionPanelPurpose = actionPanelPurposeResult
 	a.toolbarPanelHasFullMessage = false
@@ -673,6 +687,9 @@ func (a *actionPanelController) clearActionPanelStateLocked() {
 	a.actionSelected = 0
 	a.actionSelectionKey = ""
 	a.actionFilter = nil
+	if wasOpen && a.onPanelVisibilityChanged != nil {
+		a.onPanelVisibilityChanged(false)
+	}
 }
 
 // shouldSyncActionPanelWithResults limits result reconciliation to the result panel.

@@ -31,7 +31,8 @@ func formatPluginInstallError(ctx context.Context, api plugin.API, runtime plugi
 	return formatPluginInstallErrorWithDownloadURL(ctx, api, runtime, "", pluginName, version, installErr)
 }
 
-func formatStorePluginInstallError(ctx context.Context, api plugin.API, manifest plugin.StorePluginManifest, installErr error) string {
+// FormatStorePluginInstallError formats a store plugin installation failure with localized runtime diagnostics when available.
+func FormatStorePluginInstallError(ctx context.Context, api plugin.API, manifest plugin.StorePluginManifest, installErr error) string {
 	return formatPluginInstallErrorWithDownloadURL(ctx, api, manifest.Runtime, manifest.DownloadUrl, manifest.GetName(ctx), manifest.Version, installErr)
 }
 

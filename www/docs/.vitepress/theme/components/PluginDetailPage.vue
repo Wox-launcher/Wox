@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useData, withBase } from "vitepress";
 import { englishPluginName, useStorePlugins, formatStoreDate, localizePlugin, normalizeOsLabel, pluginDetailPath, type LocalizedStorePluginManifest } from "./pluginStore";
-import { buildWasmPermissionItems, formatPluginRuntime, isWasmPlugin, normalizePluginRuntime } from "./pluginSort.mjs";
+import { buildWasmPermissionItems, formatPluginRuntime, hasWidgets, isWasmPlugin, normalizePluginRuntime } from "./pluginSort.mjs";
 import WasmShieldIcon from "./WasmShieldIcon.vue";
 
 const { lang, params } = useData();
@@ -48,6 +48,9 @@ const uiText = computed(() => {
       sandboxDesc: "此插件运行在隔离的 WebAssembly 沙箱中，默认无文件系统、环境变量和网络权限，且无需安装 Node.js 或 Python 环境。",
       whyWasm: "了解 WASM 沙箱机制",
       permissions: "所需权限",
+      widgetsLabel: "小组件",
+      widgetsTitle: "首页小组件",
+      widgetsDesc: "安装后可在「设置 → 界面 → 管理小组件」中将以下小组件添加到首页。",
     };
   }
 
@@ -80,6 +83,9 @@ const uiText = computed(() => {
     sandboxDesc: "This plugin runs in an isolated WebAssembly sandbox with zero default filesystem, environment, or network access — no Node.js or Python setup required.",
     whyWasm: "Learn about WASM sandboxing",
     permissions: "Required Permissions",
+    widgetsLabel: "Widgets",
+    widgetsTitle: "Homepage Widgets",
+    widgetsDesc: "After installing, add these widgets to your homepage from Settings → UI → Manage widgets.",
   };
 });
 
@@ -104,6 +110,10 @@ const platformItems = computed(() => {
 });
 
 const isSandboxed = computed(() => isWasmPlugin(plugin.value));
+
+const widgetItems = computed(() => {
+  return plugin.value && hasWidgets(plugin.value) ? plugin.value.LocalizedWidgets : [];
+});
 
 const permissionItems = computed(() => {
   return plugin.value ? buildWasmPermissionItems(plugin.value, lang.value) : [];
@@ -298,6 +308,15 @@ onUnmounted(() => {
                 <WasmShieldIcon :size="16" />
                 <span>{{ uiText.sandboxedLabel }}</span>
               </span>
+              <span v-if="widgetItems.length" class="widget-pill" :title="uiText.widgetsDesc">
+                <svg class="widget-pill-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
+                  <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+                  <rect x="13" y="11" width="8" height="10" rx="2" fill="currentColor" />
+                  <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+                </svg>
+                <span>{{ uiText.widgetsLabel }}</span>
+              </span>
             </div>
             <p class="hero-description">{{ plugin.LocalizedDescription }}</p>
             <div class="hero-meta">
@@ -420,6 +439,35 @@ onUnmounted(() => {
           <a :href="wasmBlogHref" class="sandbox-notice-link">{{ uiText.whyWasm }} →</a>
         </div>
       </aside>
+    </section>
+
+    <section v-if="widgetItems.length" id="widgets" class="widgets-section">
+      <div class="content-card compact widgets-card">
+        <div class="section-head permissions-head">
+          <div class="permissions-title-row">
+            <svg class="widget-section-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
+              <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+              <rect x="13" y="11" width="8" height="10" rx="2" fill="currentColor" />
+              <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
+            </svg>
+            <h2>{{ uiText.widgetsTitle }}</h2>
+          </div>
+          <p class="widgets-section-desc">{{ uiText.widgetsDesc }}</p>
+        </div>
+
+        <div class="permissions-grid" :class="{ 'permissions-grid-two': widgetItems.length <= 2 }">
+          <div v-for="widget in widgetItems" :key="widget.Id" class="permission-item widget-item">
+            <div class="permission-item-title">{{ widget.Name }}</div>
+            <p v-if="widget.Description" class="permission-item-desc">{{ widget.Description }}</p>
+            <ul v-if="widget.SupportedOS.length" class="permission-entries">
+              <li v-for="os in widget.SupportedOS" :key="os">
+                <code>{{ normalizeOsLabel(os) }}</code>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section v-if="isSandboxed && permissionItems.length" id="permissions" class="permissions-section">
@@ -874,8 +922,56 @@ onUnmounted(() => {
   margin-top: 12px;
 }
 
-.permissions-section {
+.permissions-section,
+.widgets-section {
   margin-top: 24px;
+}
+
+.widgets-card {
+  border-color: color-mix(in srgb, #4f7cff 35%, var(--vp-c-divider));
+}
+
+.widget-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid color-mix(in srgb, #4f7cff 38%, var(--vp-c-divider));
+  border-radius: 999px;
+  background: color-mix(in srgb, #4f7cff 12%, transparent);
+  color: #4f7cff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.dark .widget-pill {
+  color: #8aa8ff;
+}
+
+.widget-pill-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.widget-section-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: #4f7cff;
+}
+
+.dark .widget-section-icon {
+  color: #8aa8ff;
+}
+
+.widgets-section-desc {
+  margin: 0;
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .permissions-card {

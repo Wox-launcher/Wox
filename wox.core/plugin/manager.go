@@ -39,6 +39,7 @@ import (
 )
 
 var managerInstance *Manager
+var managerLoaded atomic.Pointer[Manager]
 var managerOnce sync.Once
 var logger *util.Log
 
@@ -133,8 +134,15 @@ func GetPluginManager() *Manager {
 	managerOnce.Do(func() {
 		managerInstance = newManager()
 		logger = util.GetLogger()
+		managerLoaded.Store(managerInstance)
 	})
 	return managerInstance
+}
+
+// getLoadedPluginManager returns the global manager only if already initialized,
+// avoiding lazy global initialization from asynchronous callbacks in isolated tests.
+func getLoadedPluginManager() *Manager {
+	return managerLoaded.Load()
 }
 
 // newManager wires independent owners without giving them access to query orchestration.

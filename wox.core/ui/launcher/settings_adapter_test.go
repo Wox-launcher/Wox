@@ -1,11 +1,15 @@
 package launcher
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"wox/resource"
 	"wox/setting"
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
@@ -147,11 +151,12 @@ func TestUISettingsStartWithLanguage(t *testing.T) {
 	}
 }
 
-// The homepage switch controls its own picker while the search results picker stays available.
+// Start Page controls Homepage sub-settings on General while Appearance keeps the search result picker.
 func TestHomepageResultCountPicker(t *testing.T) {
-	app := New(false, nil)
+	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
 	t.Cleanup(app.cancel)
-	snapshot := settingsSnapshot{tab: "appearance", palette: settingsPalette()}
+	snapshot := settingsSnapshot{tab: "general", palette: settingsPalette()}
+	snapshot.general.Data.StartPage = "homepage"
 	snapshot.general.Data.MaxResultCount = 15
 	snapshot.general.Data.HomepageMaxResultCount = 1
 	for _, show := range []bool{true, false} {
@@ -169,13 +174,49 @@ func TestHomepageResultCountPicker(t *testing.T) {
 			}
 		}
 		page := app.buildSettingsPage(snapshot, items, 800, 600, 1)
+		if _, visible := findSemantics(page, "widget-enable"); !visible {
+			t.Fatalf("show=%v: widget enable switch missing under General Homepage", show)
+		}
+		if _, visible := findSemantics(page, "setting-switch-ShowHomepageResults"); !visible {
+			t.Fatalf("show=%v: ShowHomepageResults switch missing under General Homepage", show)
+		}
 		home, visible := findSemantics(page, "setting-choice-HomepageMaxResultCount")
 		if visible != show || (visible && home.Value != "1") {
 			t.Fatalf("show=%v: homepage picker visible=%v value=%q", show, visible, home.Value)
 		}
-		global, visible := findSemantics(page, "setting-choice-MaxResultCount")
-		if !visible || global.Value != "15" {
-			t.Fatalf("show=%v: global picker visible=%v value=%q", show, visible, global.Value)
+	}
+
+	// Blank Page hides all nested Homepage settings.
+	snapshot.general.Data.StartPage = "blank"
+	snapshot.general.Data.ShowHomepageResults = true
+	blankItems := settingItemsForSnapshot(snapshot)
+	blankPage := app.buildSettingsPage(snapshot, blankItems, 800, 600, 1)
+	for _, hiddenID := range []string{"widget-enable", "widget-settings-manage", "setting-switch-ShowHomepageResults", "setting-choice-HomepageMaxResultCount"} {
+		if _, visible := findSemantics(blankPage, hiddenID); visible {
+			t.Fatalf("Blank Page unexpectedly rendered %q", hiddenID)
+		}
+	}
+
+	// Appearance retains MaxResultCount and no longer hosts Homepage settings.
+	appearanceSnapshot := snapshot
+	appearanceSnapshot.tab = "appearance"
+	appearanceSnapshot.general.Data.StartPage = "homepage"
+	appearanceItems := settingItemsForSnapshot(appearanceSnapshot)
+	appearancePage := app.buildSettingsPage(appearanceSnapshot, appearanceItems, 800, 600, 1)
+	global, visible := findSemantics(appearancePage, "setting-choice-MaxResultCount")
+	if !visible || global.Value != "15" {
+		t.Fatalf("appearance global picker visible=%v value=%q, want true/15", visible, global.Value)
+	}
+	for _, movedID := range []string{"widget-enable", "setting-switch-ShowHomepageResults", "setting-choice-HomepageMaxResultCount"} {
+		if _, found := findSemantics(appearancePage, movedID); found {
+			t.Fatalf("Appearance page still rendered moved Homepage control %q", movedID)
+		}
+	}
+
+	// Both canonical and legacy widget routes resolve to General.
+	for _, path := range []string{"/general/widgets", "/appearance/widgets"} {
+		if tab := settingTabForPath(path); tab != "general" {
+			t.Fatalf("settingTabForPath(%q) = %q, want general", path, tab)
 		}
 	}
 }
@@ -451,6 +492,144 @@ func TestGeneralDeveloperSettings(t *testing.T) {
 		}
 		if len(found) > 3 {
 			t.Fatal("token controls must share a single row")
+		}
+	}
+}
+
+// Keep built-in Settings descriptions uniform by disallowing trailing periods across locales.
+func TestSettingsDescriptionsHaveNoTrailingPeriod(t *testing.T) {
+	hasTrailingPeriod := func(value string) bool {
+		trimmed := strings.TrimRight(value, " ")
+		if strings.HasSuffix(trimmed, "...") || strings.HasSuffix(trimmed, "…") {
+			return false
+		}
+		return strings.HasSuffix(trimmed, ".") || strings.HasSuffix(trimmed, "。") || strings.HasSuffix(trimmed, "۔")
+	}
+
+	tabs := []string{"general", "appearance", "hotkey", "runtime", "processes", "debug", "updates", "privacy"}
+	data := settingsData{
+		StartPage:               string(setting.StartPageHomepage),
+		ShowHomepageResults:     true,
+		HttpProxyEnabled:        true,
+		DeveloperAPIEnabled:     true,
+		DeveloperAPIActive:      true,
+		NavigationBindings:      setting.NavigationBindingModeCustom,
+		ShowPerformanceTail:     true,
+		EnableOfflineMode:       false,
+		EnableAutoUpdate:        true,
+		ShowPosition:            string(setting.PositionTypeSpecificScreen),
+		SelectionQuerySupported: true,
+		TrayQuerySupported:      true,
+	}
+
+	for _, tab := range tabs {
+		for _, item := range settingItems(tab, data) {
+			if hasTrailingPeriod(item.description) {
+				t.Errorf("fallback description for %s.%s ends with period: %q", tab, item.key, item.description)
+			}
+		}
+	}
+
+	catalogs := map[string]map[string]string{}
+	embeddedEntries, err := resource.LangFS.ReadDir("lang")
+	if err != nil {
+		t.Fatalf("read embedded lang dir: %v", err)
+	}
+	for _, entry := range embeddedEntries {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := resource.LangFS.ReadFile("lang/" + entry.Name())
+		if err != nil {
+			t.Fatalf("read embedded %s: %v", entry.Name(), err)
+		}
+		var translations map[string]string
+		if err := json.Unmarshal(raw, &translations); err != nil {
+			t.Fatalf("unmarshal embedded %s: %v", entry.Name(), err)
+		}
+		catalogs[entry.Name()] = translations
+	}
+	if downloadablePaths, err := filepath.Glob(filepath.Join("..", "..", "..", "lang", "*.json")); err == nil {
+		for _, path := range downloadablePaths {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read %s: %v", path, err)
+			}
+			var translations map[string]string
+			if err := json.Unmarshal(raw, &translations); err != nil {
+				t.Fatalf("unmarshal %s: %v", path, err)
+			}
+			catalogs[filepath.Base(path)] = translations
+		}
+	}
+
+	extraKeys := []string{
+		"ui_widget_enable_tips",
+		"ui_widget_frequency",
+		"ui_widget_empty_layout",
+		"ui_widget_library_full_hint",
+		"ui_show_position_screen_tips",
+		"ui_ai_description",
+		"ui_data_description",
+		"ui_data_config_location_tips",
+		"ui_data_backup_auto_tips",
+		"ui_data_log_level_tips",
+		"ui_data_log_clear_tips",
+		"ui_cloud_sync_description",
+		"ui_runtime_settings_description",
+		"ui_runtime_executable_help",
+		"ui_runtime_processes_description",
+		"ui_privacy_description",
+		"ui_privacy_mode_description",
+		"ui_offline_description",
+		"ui_offline_paused",
+		"ui_privacy_anonymous_stats_description",
+		"ui_about_description",
+		"ui_dev_rotate_tips",
+		"ui_hotkey_ignore_fullscreen_unavailable",
+		"ui_selection_hotkey_wayland_tips",
+	}
+
+	forms := []formFieldsState{
+		newHotkeySettingsForm(data),
+		newGeneralQuerySettingsForm(data),
+		newAISettingsForm(data),
+	}
+
+	for name, translations := range catalogs {
+		app := bindTestApp(&App{language: languageCatalog{translations: translations}})
+		for _, tab := range tabs {
+			if desc := app.settingsPageDescription(tab); hasTrailingPeriod(desc) {
+				t.Errorf("%s page description for %s ends with period: %q", name, tab, desc)
+			}
+			for _, item := range settingItems(tab, data) {
+				localized := app.generalSettings.localizedSettingItem(item)
+				if hasTrailingPeriod(localized.description) {
+					t.Errorf("%s setting %s.%s description ends with period: %q", name, tab, item.key, localized.description)
+				}
+				for _, choice := range localized.choices {
+					if tip := app.generalSettings.localizedSettingChoiceTooltip(item.key, choice); hasTrailingPeriod(tip) {
+						t.Errorf("%s setting %s.%s choice %q tooltip ends with period: %q", name, tab, item.key, choice.value, tip)
+					}
+				}
+			}
+		}
+		for _, form := range forms {
+			for _, def := range form.definitions {
+				if tip := app.language.translate(def.Value.Tooltip); hasTrailingPeriod(tip) {
+					t.Errorf("%s form %s tooltip ends with period: %q", name, def.Value.Key, tip)
+				}
+				for _, col := range def.Value.Columns {
+					if tip := app.language.translate(col.Tooltip); hasTrailingPeriod(tip) {
+						t.Errorf("%s form %s.%s tooltip ends with period: %q", name, def.Value.Key, col.Key, tip)
+					}
+				}
+			}
+		}
+		for _, key := range extraKeys {
+			if value := app.language.translate("i18n:" + key); hasTrailingPeriod(value) {
+				t.Errorf("%s key %s ends with period: %q", name, key, value)
+			}
 		}
 	}
 }

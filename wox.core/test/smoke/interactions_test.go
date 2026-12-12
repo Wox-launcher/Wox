@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"wox/test/automationdriver"
-	"wox/ui/automation"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -22,7 +20,7 @@ func TestOpenInstalledPluginSettingsWaitsForSelectedFrame(t *testing.T) {
 	var selectionRequested atomic.Bool
 	var snapshotsAfterSelection atomic.Int32
 	var selectedFramePublished atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := StubAutomationClient(t, func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			ID     uint64
 			Method string
@@ -58,12 +56,7 @@ func TestOpenInstalledPluginSettingsWaitsForSelectedFrame(t *testing.T) {
 		if err := json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result}); err != nil {
 			t.Errorf("encode automation response: %v", err)
 		}
-	}))
-	defer server.Close()
-	client, err := automationdriver.NewClient(automation.Info{Address: server.URL, Token: "test-token"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

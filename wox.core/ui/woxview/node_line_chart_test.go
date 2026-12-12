@@ -209,3 +209,47 @@ func TestLineChartPlotAndValue(t *testing.T) {
 		}
 	}
 }
+
+func TestLineChartDecimatesDenseSeriesAndPreservesExtrema(t *testing.T) {
+	values := make([]string, 400)
+	for i := range values {
+		values[i] = "10"
+	}
+	values[200] = "100"
+	v := NewView()
+	v.SetTree(mustParse(t, `{"version":1,"root":{"type":"line-chart","props":{"values":[`+strings.Join(values, ",")+`],"chart":{"fill":true,"hover":false,"lineWidth":1,"plotPadding":1,"showPoints":false},"style":{"width":170,"height":50,"color":"#ff0000"}}}}`))
+	theme := component.ControlTheme{}
+	host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, Theme: theme})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+
+	dl := &ui.DisplayList{}
+	frame := ui.FrameInfo{Size: ui.Size{Width: 170, Height: 50}, PixelSize: ui.PixelSize{Width: 170, Height: 50}, Scale: 1}
+	host.Frame(dl, frame)
+	if dl.CommandCount() >= 300 {
+		t.Fatalf("command count = %d, want dense 400-point chart decimated below 300 commands", dl.CommandCount())
+	}
+
+	r, err := ui.NewSoftwareRenderer(170, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Render(dl); err != nil {
+		t.Fatal(err)
+	}
+	// Spike at index 200 (middle X, top of plot) must survive decimation.
+	hasSpike := false
+	for x := 82; x <= 88; x++ {
+		for y := 0; y <= 6; y++ {
+			if p := r.RGBA().RGBAAt(x, y); p.R > 200 && p.A > 150 {
+				hasSpike = true
+				break
+			}
+		}
+	}
+	if !hasSpike {
+		t.Fatal("decimated line chart lost peak spike at midpoint")
+	}
+}

@@ -67,12 +67,13 @@ type TextInputState = input.TextInputState
 type PointerEventKind = input.PointerEventKind
 
 const (
-	PointerMove   = input.PointerMove
-	PointerEnter  = input.PointerEnter
-	PointerLeave  = input.PointerLeave
-	PointerDown   = input.PointerDown
-	PointerUp     = input.PointerUp
-	PointerScroll = input.PointerScroll
+	PointerMove    = input.PointerMove
+	PointerEnter   = input.PointerEnter
+	PointerLeave   = input.PointerLeave
+	PointerDown    = input.PointerDown
+	PointerUp      = input.PointerUp
+	PointerScroll  = input.PointerScroll
+	PointerMagnify = input.PointerMagnify
 )
 
 // PointerButton names the button involved in a pointer transition.

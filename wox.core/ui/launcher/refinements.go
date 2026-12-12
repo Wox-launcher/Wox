@@ -192,8 +192,14 @@ func (a *App) applyQueryTextChangeLocked(text string) {
 	if a.querySession.query.QueryText == "" {
 		a.querySession.previousQueryWasGlobal = true
 	}
+	wasShowingWidgets := a.widgets.observing
 	a.querySession.query.QueryText = text
 	a.syncHomepageWidgetRow()
+	if !wasShowingWidgets && a.widgets.observing && len(a.widgets.cards) > 0 {
+		// Drop stale search results when returning to an active widget wall so the
+		// transition frame does not glue previous query rows underneath the widgets.
+		a.resultList.clearRows()
+	}
 	a.beginQueryGenerationLocked()
 	a.resultList.resultScrollDetached = false
 	a.querySession.beginQueryTransitionLocked(preservePluginLayout)

@@ -49,6 +49,7 @@ func (app *App) bindControllers() {
 // on launcher hide: a dedicated chat window may still own the shared session.
 func (a *App) disposeControllers() {
 	a.syncWidgetPreview(false)
+	a.stopWidgetAutoPageTimer()
 	if a.widgets.observing {
 		a.widgetService().Observe(false, nil)
 		a.widgets = widgetState{}

@@ -6,7 +6,7 @@ const (
 	RowColumns  = 12
 	MinWidth    = 3
 	CardsPerRow = RowColumns / MinWidth
-	MaxRows     = 4
+	MaxRows     = 5
 	MaxCards    = MaxRows * CardsPerRow
 )
 

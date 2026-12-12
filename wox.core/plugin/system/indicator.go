@@ -399,7 +399,7 @@ func (i *IndicatorPlugin) createIndicatorUpgradeAction(storePlugin plugin.StoreP
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			pluginName := storePlugin.GetName(ctx)
-			showPluginInstallStatus(ctx, i.api, fmt.Sprintf(
+			ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf(
 				i.api.GetTranslation(ctx, "i18n:plugin_installer_action_start"),
 				i.api.GetTranslation(ctx, "i18n:plugin_installer_upgrade"),
 				pluginName,
@@ -408,19 +408,19 @@ func (i *IndicatorPlugin) createIndicatorUpgradeAction(storePlugin plugin.StoreP
 			util.Go(ctx, "upgrade plugin from indicator", func() {
 				pluginName := storePlugin.GetName(ctx)
 				installErr := plugin.GetStoreManager().InstallWithProgress(ctx, storePlugin, func(message string) {
-					showPluginInstallStatus(ctx, i.api, fmt.Sprintf("%s: %s", pluginName, message), true)
+					ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf("%s: %s", pluginName, message), true)
 				})
 
 				if installErr != nil {
-					showPluginInstallStatus(ctx, i.api, fmt.Sprintf(
+					ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf(
 						i.api.GetTranslation(ctx, "i18n:plugin_installer_action_failed"),
 						i.api.GetTranslation(ctx, "i18n:plugin_installer_upgrade"),
-						formatStorePluginInstallError(ctx, i.api, storePlugin, installErr),
+						FormatStorePluginInstallError(ctx, i.api, storePlugin, installErr),
 					), false)
 					return
 				}
 
-				showPluginInstallStatus(ctx, i.api, fmt.Sprintf(
+				ShowPluginInstallStatus(ctx, i.api, fmt.Sprintf(
 					i.api.GetTranslation(ctx, "i18n:plugin_installer_action_success"),
 					pluginName,
 					i.api.GetTranslation(ctx, "i18n:plugin_installer_verb_upgrade_past"),

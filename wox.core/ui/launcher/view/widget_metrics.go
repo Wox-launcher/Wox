@@ -110,6 +110,9 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 			size := t.Scaled(18)
 			if len(page.metrics) == 1 {
 				size = t.Scaled(20)
+			} else if m.Icon != "" && p.Image != nil {
+				n := t.Scaled(16)
+				line = append(line, widget.Image{Source: p.itemImage(m.Icon, m.IconTint, n), Width: n, Height: n, Fit: widget.ImageFitContain})
 			}
 			// A compact metric has 38 logical units beneath its heading. Use
 			// explicit single-line boxes so native font leading cannot push its label out.

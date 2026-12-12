@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	woxplugin "wox/plugin"
+	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -372,4 +373,60 @@ func TestPluginProcessSettingsShowsScheduleIntervalTag(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "Every 1 min", foundTag)
+}
+
+func TestPluginSettingsExposesWidgetsFilterAndStorePreview(t *testing.T) {
+	app := bindTestApp(&App{
+		language: languageCatalog{
+			translations: map[string]string{
+				"ui_all":                       "All",
+				"ui_plugin_filter_widgets":     "Widgets",
+				"ui_plugin_filter_has_widgets": "Supported",
+				"ui_plugin_filter_no_widgets":  "Not Supported",
+				"ui_widget_title":              "Widgets",
+				"ui_plugin_widgets_tip":        "Add widgets from UI settings",
+				"ui_plugin_tool_name_column":   "Name",
+				"ui_plugin_tool_desc_column":   "Description",
+			},
+		},
+	})
+
+	for _, store := range []bool{false, true} {
+		fields := app.pluginSettings.pluginFilterFields(pluginFilterState{widgets: pluginFilterHasWidgets}, store)
+		last := fields[len(fields)-1]
+		assert.Equal(t, "widgets", last.ID)
+		assert.Equal(t, "Widgets", last.Label)
+		assert.Equal(t, "Supported", last.Value)
+	}
+	choices := app.pluginSettings.pluginFilterChoices("widgets")
+	assert.Equal(t, []settingChoice{
+		{value: pluginFilterAll, label: "All"},
+		{value: pluginFilterHasWidgets, label: "Supported"},
+		{value: pluginFilterNoWidgets, label: "Not Supported"},
+	}, choices)
+
+	withWidget := pluginSettingsPlugin{
+		ID:      "clock",
+		Name:    "Clock",
+		Runtime: "WASM",
+		Widgets: []contract.PluginContribution{{Name: "World Clock", Description: "Show time zones"}},
+	}
+	withoutWidget := pluginSettingsPlugin{ID: "plain", Name: "Plain", Runtime: "nodejs"}
+	entries := app.pluginSettings.pluginListEntries(settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: true}}, []filteredPlugin{
+		{index: 0, plugin: withWidget},
+		{index: 1, plugin: withoutWidget},
+	}, 1)
+	assert.Equal(t, true, entries[0].Item.ShowWidgetsIcon)
+	assert.Equal(t, false, entries[1].Item.ShowWidgetsIcon)
+
+	app.pluginSettings.imageForSurface = func(woxImage, int, woxui.Color) *woxui.Image { return &woxui.Image{Width: 16, Height: 16} }
+	detail := app.pluginSettings.pluginStoreDetailProps(settingsSnapshot{
+		plugins: pluginSettingsSnapshot{PluginsStore: true, PluginSelected: 0, Plugins: []pluginSettingsPlugin{withWidget}},
+	}, withWidget, 640, 1)
+	if detail.Widgets == nil || detail.Widgets.SectionLabel != "Widgets" || len(detail.Widgets.Rows) != 1 {
+		t.Fatalf("store detail widgets = %+v, want rendered Widgets section", detail.Widgets)
+	}
+	if detail.WidgetsIcon == nil || detail.OnWidgetsHover == nil {
+		t.Fatal("store detail must attach widget icon and tooltip hover handler when widgets exist")
+	}
 }

@@ -21,39 +21,64 @@ static void copyErr(char *err_buf, int err_len, NSError *err, const char *fallba
     snprintf(err_buf, (size_t)err_len, "%s", msg);
 }
 
-static NSInteger woxExtractUnderlyingCode(NSError *err, BOOL *isURLErrorOut) {
+static NSInteger woxExtractUnderlyingCode(NSError *err) {
     NSError *cur = err;
-    for (int depth = 0; cur && depth < 4; depth++) {
+    for (int depth = 0; cur && depth < 6; depth++) {
         NSInteger code = cur.code;
         if (code == -66681 || code == -11819) {
-            if (isURLErrorOut) *isURLErrorOut = NO;
-            return code;
-        }
-        if ([cur.domain isEqualToString:NSURLErrorDomain] && code == NSURLErrorNetworkConnectionLost) {
-            if (isURLErrorOut) *isURLErrorOut = YES;
             return code;
         }
         cur = cur.userInfo[NSUnderlyingErrorKey];
     }
-    if (isURLErrorOut) *isURLErrorOut = NO;
     return err ? err.code : 0;
 }
 
 static BOOL woxIsRecoverableDarwinError(NSError *err, BOOL isHTTP) {
-    if (!err) return NO;
-    BOOL isURLErr = NO;
-    NSInteger code = woxExtractUnderlyingCode(err, &isURLErr);
-    if (code == -66681 || code == -11819) {
-        return YES;
-    }
-    if (isHTTP && isURLErr && code == NSURLErrorNetworkConnectionLost) {
-        return YES;
+    NSError *cur = err;
+    for (int depth = 0; cur && depth < 6; depth++) {
+        NSInteger code = cur.code;
+        if (code == -66681 || code == -11819) {
+            return YES;
+        }
+        if (isHTTP) {
+            if ([cur.domain isEqualToString:NSURLErrorDomain]) {
+                switch (code) {
+                    case NSURLErrorTimedOut:
+                    case NSURLErrorCannotFindHost:
+                    case NSURLErrorCannotConnectToHost:
+                    case NSURLErrorNetworkConnectionLost:
+                    case NSURLErrorDNSLookupFailed:
+                    case NSURLErrorNotConnectedToInternet:
+                    case NSURLErrorBadServerResponse:
+                        return YES;
+                    default:
+                        break;
+                }
+            }
+            if ([cur.domain isEqualToString:@"CoreMediaErrorDomain"]) {
+                // -16830: media data not received within timeout (live stream stall);
+                // -12939/-12660/-12642/-12889: transient HTTP/HLS stream transport errors.
+                if (code == -16830 || code == -12939 || code == -12660 || code == -12642 || code == -12889) {
+                    return YES;
+                }
+            }
+        }
+        cur = cur.userInfo[NSUnderlyingErrorKey];
     }
     return NO;
 }
 
+// Adaptive target buffer ahead of playhead for live HTTP streams:
+// start promptly (2.5s), then build deeper cushions (5s -> 8s -> 12s) after stalls to avoid thrashing.
+double wox_darwin_live_rebuffer_target_seconds(int stall_streak) {
+    if (stall_streak <= 0) return 2.5;
+    if (stall_streak == 1) return 5.0;
+    if (stall_streak == 2) return 8.0;
+    return 12.0;
+}
+
 static NSString *woxFormatDarwinError(NSError *err, NSString *fallback) {
-    NSInteger code = woxExtractUnderlyingCode(err, NULL);
+    NSInteger code = woxExtractUnderlyingCode(err);
     if (code == -66681) {
         return @"macOS audio output could not start (kAudioQueueErr_CannotStart / -66681); check audio output device and retry";
     }
@@ -239,7 +264,21 @@ static void tapProcess(
 @property (nonatomic, assign) float crossfadeSeconds;
 @property (nonatomic, assign) int spectrumBands;
 @property (nonatomic, assign) int retryCount;
+@property (nonatomic, assign) uint64_t retryGeneration;
+@property (nonatomic, assign) BOOL hasPlayed;
+@property (nonatomic, assign) CFAbsoluteTime playingSince;
+@property (nonatomic, assign) double stablePlaySeconds;
 @property (nonatomic, assign) CFAbsoluteTime lastPlayingTime;
+@property (nonatomic, assign) dispatch_source_t stallTimer;
+@property (nonatomic, assign) double stallWatchAhead;
+@property (nonatomic, assign) CFAbsoluteTime stallWatchStartedAt;
+@property (nonatomic, assign) BOOL rebuffering;
+@property (nonatomic, assign) int stallStreak;
+@property (nonatomic, assign) double rebufferTargetSeconds;
+@property (nonatomic, assign) CFAbsoluteTime rebufferStartedAt;
+@property (nonatomic, assign) double lastBufferAhead;
+@property (nonatomic, assign) CFAbsoluteTime lastBufferProgressAt;
+@property (nonatomic, assign) dispatch_source_t rebufferTimer;
 @property (nonatomic, assign) BOOL pausedByUser;
 @property (nonatomic, assign) BOOL stopped;
 @property (nonatomic, assign) BOOL observersAttached;
@@ -280,6 +319,16 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
         dispatch_release(_loopTimer);
         _loopTimer = NULL;
     }
+    if (_stallTimer) {
+        dispatch_source_cancel(_stallTimer);
+        dispatch_release(_stallTimer);
+        _stallTimer = NULL;
+    }
+    if (_rebufferTimer) {
+        dispatch_source_cancel(_rebufferTimer);
+        dispatch_release(_rebufferTimer);
+        _rebufferTimer = NULL;
+    }
     if (_controlQueue) {
         dispatch_release(_controlQueue);
         _controlQueue = NULL;
@@ -295,8 +344,201 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
     }
 }
 
+- (void)cancelStallTimerLocked {
+    if (self.stallTimer) {
+        dispatch_source_cancel(self.stallTimer);
+        dispatch_release(self.stallTimer);
+        self.stallTimer = NULL;
+    }
+}
+
+- (void)cancelRebufferTimerLocked {
+    if (self.rebufferTimer) {
+        dispatch_source_cancel(self.rebufferTimer);
+        dispatch_release(self.rebufferTimer);
+        self.rebufferTimer = NULL;
+    }
+}
+
+- (double)bufferedAheadSecondsLocked {
+    if (!self.player || !self.item) return 0.0;
+    CMTime cur = self.player.currentTime;
+    double curSec = CMTIME_IS_NUMERIC(cur) ? CMTimeGetSeconds(cur) : 0.0;
+    if (!isfinite(curSec) || curSec < 0.0) curSec = 0.0;
+    double bestAhead = 0.0;
+    for (NSValue *val in self.item.loadedTimeRanges) {
+        CMTimeRange range = [val CMTimeRangeValue];
+        CMTime endTime = CMTimeAdd(range.start, range.duration);
+        if (!CMTIME_IS_NUMERIC(endTime)) continue;
+        double endSec = CMTimeGetSeconds(endTime);
+        if (isfinite(endSec)) {
+            double ahead = endSec - curSec;
+            if (ahead > bestAhead) {
+                bestAhead = ahead;
+            }
+        }
+    }
+    return bestAhead;
+}
+
+// Hold live HTTP playback paused while AVPlayer + streamRelay accumulate a target cushion ahead of playhead.
+- (void)beginRebufferLocked:(double)targetSec {
+    if (self.stopped || self.pausedByUser || !self.player || !self.item || !self.isHTTP) {
+        return;
+    }
+    if (self.rebuffering) {
+        if (targetSec > self.rebufferTargetSeconds) {
+            self.rebufferTargetSeconds = targetSec;
+        }
+        return;
+    }
+    [self cancelStallTimerLocked];
+    self.rebuffering = YES;
+    self.rebufferTargetSeconds = targetSec;
+    self.rebufferStartedAt = CFAbsoluteTimeGetCurrent();
+    self.lastBufferAhead = [self bufferedAheadSecondsLocked];
+    self.lastBufferProgressAt = self.rebufferStartedAt;
+    self.item.preferredForwardBufferDuration = fmax(self.item.preferredForwardBufferDuration, targetSec + 4.0);
+    self.item.canUseNetworkResourcesForLiveStreamingWhilePaused = YES;
+    [self.player pause];
+    woxEmitStateAsync(self.sessionID, WOX_AUDIO_STATE_CONNECTING, nil);
+
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.controlQueue);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), 250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
+    WoxDarwinMediaSession *weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        [weakSelf stepRebufferLocked];
+    });
+    self.rebufferTimer = timer;
+    dispatch_resume(timer);
+}
+
+- (void)stepRebufferLocked {
+    if (self.stopped || self.pausedByUser || !self.rebuffering || !self.player || !self.item) {
+        [self cancelRebufferTimerLocked];
+        self.rebuffering = NO;
+        return;
+    }
+    double ahead = [self bufferedAheadSecondsLocked];
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (ahead > self.lastBufferAhead + 0.15) {
+        self.lastBufferAhead = ahead;
+        self.lastBufferProgressAt = now;
+    }
+    BOOL reachedTarget = ahead >= self.rebufferTargetSeconds;
+    // If AVPlayer caps its internal buffer below our target (e.g. ~6s plateau), resume instead of stalling forever.
+    BOOL plateauedWithCushion = ahead >= 2.0 && (now - self.lastBufferProgressAt) >= 4.0;
+    BOOL maxWaitWithCushion = (now - self.rebufferStartedAt) >= 20.0 && ahead >= 1.5;
+    if (reachedTarget || plateauedWithCushion || maxWaitWithCushion) {
+        self.rebuffering = NO;
+        [self cancelRebufferTimerLocked];
+        [self.player play];
+        [self armStallTimerLocked:10.0];
+        return;
+    }
+    if ((now - self.lastBufferProgressAt) >= 10.0 || (now - self.rebufferStartedAt) >= 20.0) {
+        self.rebuffering = NO;
+        [self cancelRebufferTimerLocked];
+        if (![self scheduleReconnectLocked]) {
+            [self teardownPlayerLocked];
+            woxEmitStateAsync(self.sessionID, WOX_AUDIO_STATE_ERROR, @"stream stalled");
+        }
+    }
+}
+
+- (void)handleLiveStallLocked {
+    if (self.stopped || self.pausedByUser || !self.isHTTP || self.rebuffering) {
+        return;
+    }
+    double uninterrupted = self.playingSince > 0 ? (CFAbsoluteTimeGetCurrent() - self.playingSince) : 0.0;
+    [self recordPlayingElapsedLocked];
+    if (uninterrupted >= 60.0) {
+        self.stallStreak = 0;
+    }
+    self.stallStreak++;
+    [self beginRebufferLocked:wox_darwin_live_rebuffer_target_seconds(self.stallStreak)];
+}
+
+- (void)recordPlayingElapsedLocked {
+    if (self.playingSince > 0) {
+        double elapsed = CFAbsoluteTimeGetCurrent() - self.playingSince;
+        if (elapsed > 0) {
+            self.stablePlaySeconds += elapsed;
+        }
+        self.playingSince = 0;
+    }
+}
+
+- (BOOL)isLiveHTTPStreamLocked {
+    if (!self.isHTTP || !self.item) return NO;
+    CMTime dur = self.item.duration;
+    if (CMTIME_IS_INDEFINITE(dur) || !CMTIME_IS_NUMERIC(dur)) {
+        return YES;
+    }
+    double sec = CMTimeGetSeconds(dur);
+    return !isfinite(sec) || sec <= 0.0;
+}
+
+// Reconnect live HTTP streams that stall silently on a dead upstream edge before CoreMedia aborts.
+// If bufferedAhead is actively growing, allow buffering to finish instead of killing a healthy stream.
+- (void)armStallTimerLocked:(double)timeoutSec {
+    if (self.stopped || self.pausedByUser || !self.isHTTP || self.stallTimer) {
+        return;
+    }
+    self.stallWatchAhead = [self bufferedAheadSecondsLocked];
+    self.stallWatchStartedAt = CFAbsoluteTimeGetCurrent();
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.controlQueue);
+    uint64_t delayNs = (uint64_t)(timeoutSec * (double)NSEC_PER_SEC);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)delayNs), DISPATCH_TIME_FOREVER, 250 * NSEC_PER_MSEC);
+    WoxDarwinMediaSession *weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        [weakSelf cancelStallTimerLocked];
+        if (weakSelf.stopped || weakSelf.pausedByUser || !weakSelf.player) {
+            return;
+        }
+        if (weakSelf.player.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+            return;
+        }
+        if (weakSelf.hasPlayed && ![weakSelf isLiveHTTPStreamLocked]) {
+            return;
+        }
+        double ahead = [weakSelf bufferedAheadSecondsLocked];
+        double totalWait = CFAbsoluteTimeGetCurrent() - weakSelf.stallWatchStartedAt;
+        if (ahead > weakSelf.stallWatchAhead + 0.25 && totalWait < 35.0) {
+            weakSelf.stallWatchAhead = ahead;
+            // Buffer is still actively filling; give it another window instead of restarting from zero.
+            dispatch_source_t nextTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, weakSelf.controlQueue);
+            dispatch_source_set_timer(nextTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * (double)NSEC_PER_SEC)), DISPATCH_TIME_FOREVER, 250 * NSEC_PER_MSEC);
+            dispatch_source_set_event_handler(nextTimer, ^{
+                [weakSelf cancelStallTimerLocked];
+                if (weakSelf.stopped || weakSelf.pausedByUser || !weakSelf.player || weakSelf.player.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+                    return;
+                }
+                if (![weakSelf scheduleReconnectLocked]) {
+                    [weakSelf teardownPlayerLocked];
+                    woxEmitStateAsync(weakSelf.sessionID, WOX_AUDIO_STATE_ERROR, @"stream stalled");
+                }
+            });
+            weakSelf.stallTimer = nextTimer;
+            dispatch_resume(nextTimer);
+            return;
+        }
+        if (![weakSelf scheduleReconnectLocked]) {
+            [weakSelf teardownPlayerLocked];
+            woxEmitStateAsync(weakSelf.sessionID, WOX_AUDIO_STATE_ERROR, @"stream stalled");
+        }
+    });
+    self.stallTimer = timer;
+    dispatch_resume(timer);
+}
+
 - (void)teardownPlayerLocked {
     [self cancelLoopTimerLocked];
+    [self cancelStallTimerLocked];
+    [self cancelRebufferTimerLocked];
+    self.rebuffering = NO;
+    self.retryGeneration++;
+    self.playingSince = 0;
     self.crossfadeActive = NO;
     self.useAudioPlayer = NO;
     if (self.audioPrimary) {
@@ -580,6 +822,13 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
 
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:self.sourceURL options:nil];
     AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
+    if (self.isHTTP) {
+        // Start with a moderate forward buffer so initial playback starts quickly;
+        // if the network stalls, handleLiveStallLocked raises this progressively (8s -> 12s -> 16s).
+        double initialTarget = wox_darwin_live_rebuffer_target_seconds(self.stallStreak);
+        item.preferredForwardBufferDuration = fmax(4.0, initialTarget + 4.0);
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = !self.pausedByUser;
+    }
     if (self.video) {
         NSDictionary *attrs = @{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)};
         self.videoOutput = [[[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:attrs] autorelease];
@@ -605,6 +854,7 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleDidPlayToEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleFailedToPlayToEnd:) name:AVPlayerItemFailedToPlayToEndTimeNotification object:item];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handlePlaybackStalled:) name:AVPlayerItemPlaybackStalledNotification object:item];
 
     if (self.spectrumBands > 0) {
         int bands = self.spectrumBands;
@@ -643,29 +893,48 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
 
     if (!self.pausedByUser) {
         [player play];
+        if (self.isHTTP) {
+            [self armStallTimerLocked:(self.hasPlayed ? 10.0 : 15.0)];
+        }
     }
+}
+
+- (BOOL)scheduleReconnectLocked {
+    if (self.stopped || self.pausedByUser) return NO;
+    [self recordPlayingElapsedLocked];
+    if (self.stablePlaySeconds >= 10.0) {
+        self.retryCount = 0;
+        self.stablePlaySeconds = 0;
+    }
+    self.lastPlayingTime = 0;
+
+    int maxRetries = self.isHTTP ? 5 : 2;
+    if (self.retryCount >= maxRetries) {
+        return NO;
+    }
+    self.retryCount++;
+    static const int64_t kBackoffMs[] = {600, 1200, 2000, 3000, 5000};
+    int idx = self.retryCount - 1;
+    if (idx >= 5) idx = 4;
+    int64_t delayMs = kBackoffMs[idx];
+
+    [self teardownPlayerLocked];
+    uint64_t gen = self.retryGeneration;
+    woxEmitStateAsync(self.sessionID, WOX_AUDIO_STATE_CONNECTING, nil);
+
+    WoxDarwinMediaSession *retainedSelf = [self retain];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC), self.controlQueue, ^{
+        if (!retainedSelf.stopped && !retainedSelf.pausedByUser && retainedSelf.retryGeneration == gen) {
+            [retainedSelf startPlayerLocked];
+        }
+        [retainedSelf release];
+    });
+    return YES;
 }
 
 - (void)handlePlaybackFailureLocked:(NSError *)err fallback:(NSString *)fallback {
     if (self.stopped) return;
-    if (self.lastPlayingTime > 0 && (CFAbsoluteTimeGetCurrent() - self.lastPlayingTime) >= 10.0) {
-        self.retryCount = 0;
-    }
-    self.lastPlayingTime = 0;
-
-    if (woxIsRecoverableDarwinError(err, self.isHTTP) && self.retryCount < 2 && !self.pausedByUser) {
-        self.retryCount++;
-        int64_t delayMs = self.retryCount == 1 ? 600 : 1500;
-        [self teardownPlayerLocked];
-        woxEmitStateAsync(self.sessionID, WOX_AUDIO_STATE_CONNECTING, nil);
-
-        WoxDarwinMediaSession *retainedSelf = [self retain];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC), self.controlQueue, ^{
-            if (!retainedSelf.stopped && !retainedSelf.pausedByUser) {
-                [retainedSelf startPlayerLocked];
-            }
-            [retainedSelf release];
-        });
+    if (woxIsRecoverableDarwinError(err, self.isHTTP) && [self scheduleReconnectLocked]) {
         return;
     }
 
@@ -696,13 +965,51 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
             if (!retainedSelf.stopped && retainedSelf.player == observedPlayer) {
                 switch (observedPlayer.timeControlStatus) {
                     case AVPlayerTimeControlStatusPlaying:
+                        if (retainedSelf.rebuffering) {
+                            break;
+                        }
+                        if (!retainedSelf.hasPlayed && !retainedSelf.pausedByUser && [retainedSelf isLiveHTTPStreamLocked]) {
+                            double ahead = [retainedSelf bufferedAheadSecondsLocked];
+                            double initialTarget = wox_darwin_live_rebuffer_target_seconds(0);
+                            if (ahead > 0.0 && ahead < initialTarget) {
+                                [retainedSelf beginRebufferLocked:initialTarget];
+                                break;
+                            }
+                        }
+                        [retainedSelf cancelStallTimerLocked];
+                        [retainedSelf cancelRebufferTimerLocked];
+                        retainedSelf.hasPlayed = YES;
+                        if (retainedSelf.playingSince == 0) {
+                            retainedSelf.playingSince = CFAbsoluteTimeGetCurrent();
+                        }
                         retainedSelf.lastPlayingTime = CFAbsoluteTimeGetCurrent();
                         woxEmitStateAsync(retainedSelf.sessionID, WOX_AUDIO_STATE_PLAYING, nil);
                         break;
                     case AVPlayerTimeControlStatusPaused:
-                        woxEmitStateAsync(retainedSelf.sessionID, WOX_AUDIO_STATE_PAUSED, nil);
+                        [retainedSelf recordPlayingElapsedLocked];
+                        [retainedSelf cancelStallTimerLocked];
+                        // Ignore internal Paused transitions AVPlayer emits around rebuffering, item errors, or EOF.
+                        if (retainedSelf.pausedByUser) {
+                            woxEmitStateAsync(retainedSelf.sessionID, WOX_AUDIO_STATE_PAUSED, nil);
+                        }
                         break;
                     case AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate:
+                        if (retainedSelf.rebuffering) {
+                            break;
+                        }
+                        if (!retainedSelf.pausedByUser && retainedSelf.isHTTP && retainedSelf.hasPlayed && [retainedSelf isLiveHTTPStreamLocked]) {
+                            // Only enter rebuffer hysteresis when the buffer actually ran low;
+                            // ignore the brief Waiting transition right after resuming from a full buffer.
+                            double ahead = [retainedSelf bufferedAheadSecondsLocked];
+                            if (ahead < 1.5 || retainedSelf.item.isPlaybackBufferEmpty) {
+                                [retainedSelf handleLiveStallLocked];
+                                break;
+                            }
+                        }
+                        [retainedSelf recordPlayingElapsedLocked];
+                        if (!retainedSelf.pausedByUser && retainedSelf.isHTTP) {
+                            [retainedSelf armStallTimerLocked:(retainedSelf.hasPlayed ? 10.0 : 15.0)];
+                        }
                         woxEmitStateAsync(retainedSelf.sessionID, WOX_AUDIO_STATE_CONNECTING, nil);
                         break;
                 }
@@ -714,6 +1021,24 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
     [retainedSelf release];
 }
 
+- (void)handlePlaybackStalled:(NSNotification *)note {
+    AVPlayerItem *observedItem = (AVPlayerItem *)note.object;
+    if (self.stopped) return;
+    WoxDarwinMediaSession *retainedSelf = [self retain];
+    dispatch_async(self.controlQueue, ^{
+        if (!retainedSelf.stopped && retainedSelf.item == observedItem && !retainedSelf.pausedByUser && retainedSelf.isHTTP) {
+            if ([retainedSelf isLiveHTTPStreamLocked]) {
+                [retainedSelf handleLiveStallLocked];
+            } else {
+                [retainedSelf recordPlayingElapsedLocked];
+                woxEmitStateAsync(retainedSelf.sessionID, WOX_AUDIO_STATE_CONNECTING, nil);
+                [retainedSelf armStallTimerLocked:10.0];
+            }
+        }
+        [retainedSelf release];
+    });
+}
+
 - (void)handleDidPlayToEnd:(NSNotification *)note {
     AVPlayerItem *observedItem = (AVPlayerItem *)note.object;
     if (self.stopped) return;
@@ -723,6 +1048,12 @@ static void *kPlayerTimeControlCtx = &kPlayerTimeControlCtx;
             if (retainedSelf.loop) {
                 [retainedSelf.player seekToTime:kCMTimeZero];
                 [retainedSelf.player play];
+            } else if (retainedSelf.hasPlayed && !retainedSelf.pausedByUser && [retainedSelf isLiveHTTPStreamLocked]) {
+                // Live radio streams have indefinite duration; an unexpected EOF means the upstream closed the connection.
+                if (![retainedSelf scheduleReconnectLocked]) {
+                    [retainedSelf teardownPlayerLocked];
+                    woxEmitStateAsync(retainedSelf.sessionID, WOX_AUDIO_STATE_ENDED, nil);
+                }
             } else {
                 woxEmitStateAsync(retainedSelf.sessionID, WOX_AUDIO_STATE_ENDED, nil);
             }
@@ -793,6 +1124,14 @@ void wox_darwin_media_pause(void *handle) {
         dispatch_async(session.controlQueue, ^{
             if (!session.stopped) {
                 session.pausedByUser = YES;
+                session.rebuffering = NO;
+                session.retryGeneration++;
+                [session recordPlayingElapsedLocked];
+                [session cancelStallTimerLocked];
+                [session cancelRebufferTimerLocked];
+                if (session.item) {
+                    session.item.canUseNetworkResourcesForLiveStreamingWhilePaused = NO;
+                }
                 if (session.useAudioPlayer) {
                     [session cancelLoopTimerLocked];
                     [session.audioPrimary pause];
@@ -800,8 +1139,14 @@ void wox_darwin_media_pause(void *handle) {
                         [session.audioSecondary pause];
                     }
                     woxEmitStateAsync(session.sessionID, WOX_AUDIO_STATE_PAUSED, nil);
-                } else {
+                } else if (session.player) {
+                    BOOL alreadyPaused = session.player.timeControlStatus == AVPlayerTimeControlStatusPaused;
                     [session.player pause];
+                    if (alreadyPaused) {
+                        woxEmitStateAsync(session.sessionID, WOX_AUDIO_STATE_PAUSED, nil);
+                    }
+                } else {
+                    woxEmitStateAsync(session.sessionID, WOX_AUDIO_STATE_PAUSED, nil);
                 }
             }
             [session release];
@@ -816,6 +1161,12 @@ void wox_darwin_media_resume(void *handle) {
         dispatch_async(session.controlQueue, ^{
             if (!session.stopped) {
                 session.pausedByUser = NO;
+                session.rebuffering = NO;
+                session.retryGeneration++;
+                [session cancelRebufferTimerLocked];
+                if (session.item && session.isHTTP) {
+                    session.item.canUseNetworkResourcesForLiveStreamingWhilePaused = YES;
+                }
                 if (session.useAudioPlayer && session.audioPrimary) {
                     [session.audioPrimary play];
                     if (session.crossfadeActive && session.audioSecondary) {
@@ -829,6 +1180,9 @@ void wox_darwin_media_resume(void *handle) {
                     woxEmitStateAsync(session.sessionID, WOX_AUDIO_STATE_PLAYING, nil);
                 } else if (session.player) {
                     [session.player play];
+                    if (session.isHTTP) {
+                        [session armStallTimerLocked:10.0];
+                    }
                 } else {
                     [session startPlayerLocked];
                 }

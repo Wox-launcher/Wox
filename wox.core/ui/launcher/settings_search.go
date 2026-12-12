@@ -92,10 +92,10 @@ func (c *settingsSearchController) settingsSearchResults(snapshot settingsSnapsh
 
 	candidates := make([]settingsSearchResult, 0, 96)
 	navSpecs := settingNavSpecs(snapshot.isDev)
-	// The widget manager is reached from Appearance, so it has no sidebar row of its own.
+	// The widget manager is reached from General, so it has no sidebar row of its own.
 	if provider, ok := c.services.(contract.WidgetServices); ok && provider.Widgets() != nil {
 		navSpecs = append(navSpecs, settingNavSpec{
-			id: "ui.widgets", tab: "appearance", mode: widgetSettingsPath, depth: 1,
+			id: "general.widgets", tab: "general", mode: widgetSettingsPath, depth: 1,
 			labelKey: "ui_widget_title", fallback: "Widgets",
 			searchAliases: []string{"widget", "Manage widgets", "i18n:ui_widget_manage", "小组件", "Homepage widgets", "首页小组件", "首页卡片"},
 		})

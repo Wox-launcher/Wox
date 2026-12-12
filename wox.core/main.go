@@ -17,7 +17,7 @@ import (
 	"wox/internal/apphelpers"
 	"wox/migration"
 	"wox/network"
-	"wox/plugin/system/browserbridge"
+	browserbridge "wox/plugin/system/browser/bridge"
 	"wox/privacy"
 	"wox/supervisor"
 	"wox/telemetry"
@@ -55,38 +55,29 @@ import (
 
 	// import all system plugins
 	_ "wox/plugin/system"
-
-	_ "wox/plugin/system/sys"
-
 	_ "wox/plugin/system/app"
-
-	_ "wox/plugin/system/chat"
-
-	_ "wox/plugin/system/calculator"
-
-	_ "wox/plugin/system/converter"
-
-	_ "wox/plugin/system/clipboard"
-
-	_ "wox/plugin/system/mediaplayer"
-
-	_ "wox/plugin/system/snippets"
-
-	_ "wox/plugin/system/shell"
-
-	_ "wox/plugin/system/emoji"
-
-	_ "wox/plugin/system/quickjump"
-
+	_ "wox/plugin/system/browser"
 	_ "wox/plugin/system/browser_bookmark"
-
-	_ "wox/plugin/system/websearch"
-
+	_ "wox/plugin/system/calculator"
+	_ "wox/plugin/system/chat"
+	_ "wox/plugin/system/clipboard"
+	_ "wox/plugin/system/converter"
+	_ "wox/plugin/system/doctor"
+	_ "wox/plugin/system/emoji"
+	_ "wox/plugin/system/feedback"
 	_ "wox/plugin/system/file_search"
-
+	_ "wox/plugin/system/folder"
 	_ "wox/plugin/system/glance"
-
+	_ "wox/plugin/system/mediaplayer"
+	_ "wox/plugin/system/quickjump"
+	_ "wox/plugin/system/screenshot"
+	_ "wox/plugin/system/shell"
+	_ "wox/plugin/system/smoke_automation"
+	_ "wox/plugin/system/snippets"
+	_ "wox/plugin/system/sys"
+	_ "wox/plugin/system/websearch"
 	_ "wox/plugin/system/window_manager"
+	_ "wox/plugin/system/wpm"
 )
 
 var embeddedGoUIApp *golauncher.App

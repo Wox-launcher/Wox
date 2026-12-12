@@ -323,7 +323,9 @@ func TestWasmRadioEndToEnd(t *testing.T) {
 
 	// 4. Show preview, deliver Playing + Spectrum events -> UpdatePluginPreview + UpdatePluginPreviewData (1570 radii).
 	docID := qRes.PluginPreview.WoxViewID
-	require.NoError(t, wp.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
+	previewHost := qRes.PluginPreview.HostCallbacks
+	require.NotNil(t, previewHost)
+	require.NoError(t, previewHost.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
 		Type: plugin.WoxViewPreviewEventShow,
 	}))
 	cb2(ctx, plugin.AudioEvent{SessionID: "audio-sess-2", Type: plugin.AudioEventPlaying})
@@ -350,15 +352,15 @@ func TestWasmRadioEndToEnd(t *testing.T) {
 	assert.Len(t, dataPayload.PointRadii, 49*32+2)
 
 	// 5. WoxView controls: toggle -> Pause, volume(65) -> SetVolume(65), favorite -> saved + RefreshQuery.
-	require.NoError(t, wp.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
+	require.NoError(t, previewHost.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
 		Handler: "toggle",
 	}))
 	volArgs, _ := json.Marshal([]int{65})
-	require.NoError(t, wp.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
+	require.NoError(t, previewHost.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
 		Handler: "volume",
 		Args:    volArgs,
 	}))
-	require.NoError(t, wp.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
+	require.NoError(t, previewHost.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
 		Handler: "favorite",
 	}))
 
@@ -384,7 +386,7 @@ func TestWasmRadioEndToEnd(t *testing.T) {
 		Refinements:    map[string]string{"genre": "rock"},
 	})
 	require.False(t, qRock.QueryFailed)
-	require.NoError(t, wp.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
+	require.NoError(t, previewHost.DispatchWoxViewPreviewEvent(ctx, "plugin-preview:radio", docID, plugin.WoxViewPreviewEvent{
 		Handler: "next",
 	}))
 	bridge.mu.Lock()
@@ -451,4 +453,100 @@ func TestWasmRadioEndToEnd(t *testing.T) {
 
 	// 9. OnUnload completes cleanly without panicking when no active session remains.
 	bridge.unloadHandler(ctx)
+}
+
+func TestWasmRadioAutoReconnect(t *testing.T) {
+	pluginDir, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "..", "Wox.Plugin.Radio"))
+	require.NoError(t, err)
+	wasmPath := filepath.Join(pluginDir, "plugin.wasm")
+	if _, statErr := os.Stat(wasmPath); os.IsNotExist(statErr) {
+		t.Skipf("Radio WASM artifact not built at %s", wasmPath)
+	}
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	require.NoError(t, util.GetLocation().Init())
+
+	metaRaw, err := os.ReadFile(filepath.Join(pluginDir, "plugin.json"))
+	require.NoError(t, err)
+	var meta plugin.Metadata
+	require.NoError(t, json.Unmarshal(metaRaw, &meta))
+	meta.Directory = pluginDir
+
+	var promptMu sync.Mutex
+	var promptCount int
+	plugin.SetNetworkPermissionReviewPresenter(func(_ context.Context, req plugin.NetworkPermissionReviewRequest) ([]bool, error) {
+		promptMu.Lock()
+		promptCount++
+		promptMu.Unlock()
+		choices := make([]bool, len(req.Hosts))
+		for i := range choices {
+			choices[i] = true
+		}
+		return choices, nil
+	})
+	defer plugin.SetNetworkPermissionReviewPresenter(nil)
+
+	ctx := context.Background()
+	inst := &plugin.Instance{Metadata: meta}
+	bridge := newRadioBridgeAPI(t, plugin.NewAPI(inst).(*plugin.APIImpl))
+	bridge.settings["favorites"] = `[{"stationuuid":"st-live","name":"Suzhou FM","url_resolved":"http://stream.example.com/live.mp3","countrycode":"CN","country":"China","language":"chinese","tags":"music","bitrate":64,"favicon":""}]`
+
+	host := newWasmHost()
+	require.NoError(t, host.Start(ctx))
+	defer host.Stop(ctx)
+
+	loaded, err := host.LoadPlugin(ctx, meta, pluginDir)
+	require.NoError(t, err)
+	wp := loaded.(*WasmPlugin)
+	wp.Init(ctx, plugin.InitParams{API: bridge, PluginDirectory: pluginDir})
+
+	qRes := wp.Query(ctx, plugin.Query{Id: "q1", SessionId: "s1", Type: plugin.QueryTypeInput, TriggerKeyword: "radio"})
+	require.False(t, qRes.QueryFailed)
+	var stationRes plugin.QueryResult
+	for _, r := range qRes.Results {
+		if r.Id == "station:st-live" {
+			stationRes = r
+			break
+		}
+	}
+	require.Equal(t, "station:st-live", stationRes.Id)
+	wp.CreateActionProxy(stationRes.Actions[0].Id)(ctx, plugin.ActionContext{ResultId: stationRes.Id})
+
+	bridge.mu.Lock()
+	require.Len(t, bridge.playCalls, 1)
+	cb1 := bridge.audioCallbacks["audio-sess-1"]
+	bridge.mu.Unlock()
+
+	// Once playback starts, unexpected mid-stream Error/Ended events auto-reconnect up to 3 times without re-prompting.
+	cb1(ctx, plugin.AudioEvent{SessionID: "audio-sess-1", Type: plugin.AudioEventPlaying})
+	cb1(ctx, plugin.AudioEvent{SessionID: "audio-sess-1", Type: plugin.AudioEventError, Error: "CoreMediaErrorDomain error -16830"})
+
+	bridge.mu.Lock()
+	require.Len(t, bridge.playCalls, 2)
+	assert.Equal(t, "http://stream.example.com/live.mp3", bridge.playCalls[1].URL)
+	cb2 := bridge.audioCallbacks["audio-sess-2"]
+	bridge.mu.Unlock()
+
+	cb2(ctx, plugin.AudioEvent{SessionID: "audio-sess-2", Type: plugin.AudioEventEnded})
+	bridge.mu.Lock()
+	require.Len(t, bridge.playCalls, 3)
+	cb3 := bridge.audioCallbacks["audio-sess-3"]
+	bridge.mu.Unlock()
+
+	cb3(ctx, plugin.AudioEvent{SessionID: "audio-sess-3", Type: plugin.AudioEventError, Error: "stream stalled"})
+	bridge.mu.Lock()
+	require.Len(t, bridge.playCalls, 4)
+	cb4 := bridge.audioCallbacks["audio-sess-4"]
+	bridge.mu.Unlock()
+
+	// Fourth consecutive failure without resuming stable playback stops retrying.
+	cb4(ctx, plugin.AudioEvent{SessionID: "audio-sess-4", Type: plugin.AudioEventError, Error: "stream stalled"})
+	bridge.mu.Lock()
+	assert.Len(t, bridge.playCalls, 4)
+	bridge.mu.Unlock()
+
+	promptMu.Lock()
+	assert.Equal(t, 1, promptCount)
+	promptMu.Unlock()
 }

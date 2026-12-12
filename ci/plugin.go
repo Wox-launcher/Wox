@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -26,6 +28,13 @@ type catalogPermissions struct {
 	AllowCustomNetwork    bool     `json:",omitempty"`
 	AllowCustomFilesystem bool     `json:",omitempty"`
 	URLSchemes            []string `json:",omitempty"`
+}
+
+type catalogWidget struct {
+	Id          string
+	Name        string
+	Description string   `json:",omitempty"`
+	SupportedOS []string `json:",omitempty"`
 }
 
 // should be same as StorePluginManifest in store.go
@@ -46,6 +55,7 @@ type storePluginManifest struct {
 	DateCreated    string
 	DateUpdated    string
 	Permissions    *catalogPermissions `json:",omitempty"`
+	Widgets        []catalogWidget     `json:",omitempty"`
 
 	// I18n holds inline translations for the store manifest.
 	// Map structure: langCode -> key -> translatedValue
@@ -123,8 +133,11 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 		newRuntime := strings.TrimSpace(metadata.Runtime)
 		runtimeChange := newRuntime != "" && !strings.EqualFold(plugin.Runtime, newRuntime)
 		permissionChange := (strings.EqualFold(metadata.Runtime, "WASM") && !reflect.DeepEqual(plugin.Permissions, metadata.Permissions)) || (!strings.EqualFold(metadata.Runtime, "WASM") && plugin.Permissions != nil)
+		normalizedWidgets := normalizeCatalogWidgets(metadata.Widgets)
+		widgetsChange := !reflect.DeepEqual(normalizeCatalogWidgets(plugin.Widgets), normalizedWidgets)
+		mergedI18n, widgetI18nChange := mergeWidgetI18n(plugin.I18n, metadata.I18n, normalizedWidgets)
 		// Equal versions must still repair compatibility metadata missed by older CI runs.
-		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && (minimum != plugin.MinWoxVersion || permissionChange || runtimeChange)) {
+		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && (minimum != plugin.MinWoxVersion || permissionChange || runtimeChange || widgetsChange || widgetI18nChange)) {
 			updatedAt := plugin.DateUpdated
 			if currentVersion.GreaterThan(existVersion) {
 				release, releaseErr := loadRelease(plugin.DownloadUrl)
@@ -138,7 +151,7 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 				} else {
 					// A latest URL can change between requests; verify the timestamp belongs to the artifact we inspected.
 					pinned, pinnedErr := loadMetadata(release.DownloadURL)
-					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version || pinned.MinWoxVersion != metadata.MinWoxVersion || !strings.EqualFold(pinned.Runtime, metadata.Runtime) || !reflect.DeepEqual(pinned.Permissions, metadata.Permissions) {
+					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version || pinned.MinWoxVersion != metadata.MinWoxVersion || !strings.EqualFold(pinned.Runtime, metadata.Runtime) || !reflect.DeepEqual(pinned.Permissions, metadata.Permissions) || !reflect.DeepEqual(normalizeCatalogWidgets(pinned.Widgets), normalizedWidgets) {
 						fmt.Printf("[%s] Release artifact changed or could not be verified: %v\n", plugin.Name, pinnedErr)
 						continue
 					}
@@ -175,6 +188,23 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 				}
 				if setErr != nil {
 					return nil, setErr
+				}
+			}
+			if widgetsChange {
+				key := fmt.Sprintf("%d.Widgets", index)
+				if len(normalizedWidgets) == 0 {
+					updatedBytes, setErr = sjson.DeleteBytes(updatedBytes, key)
+				} else {
+					updatedBytes, setErr = sjson.SetBytes(updatedBytes, key, normalizedWidgets)
+				}
+				if setErr != nil {
+					return nil, fmt.Errorf("set Widgets err: %w", setErr)
+				}
+			}
+			if widgetI18nChange {
+				updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.I18n", index), mergedI18n)
+				if setErr != nil {
+					return nil, fmt.Errorf("set I18n err: %w", setErr)
 				}
 			}
 			fileStr = updatedBytes
@@ -323,6 +353,10 @@ func getLatestPluginMetadata(downloadURL string) (storePluginManifest, error) {
 					}
 				}
 			}
+			metadata.Widgets = normalizeCatalogWidgets(metadata.Widgets)
+			if len(referencedWidgetI18nKeys(metadata.Widgets)) > 0 {
+				mergeArchiveLangI18n(archive, &metadata)
+			}
 			return metadata, nil
 		}
 		return metadata, fmt.Errorf("plugin.json not found in package")
@@ -356,7 +390,158 @@ headerLines:
 	if err := json.NewDecoder(strings.NewReader(header.String()[start:])).Decode(&metadata); err != nil {
 		return metadata, fmt.Errorf("parse inline plugin metadata: %w", err)
 	}
+	metadata.Widgets = normalizeCatalogWidgets(metadata.Widgets)
 	return metadata, nil
+}
+
+// normalizeCatalogWidgets drops invalid entries and canonicalizes OS names for store-plugin.json.
+func normalizeCatalogWidgets(widgets []catalogWidget) []catalogWidget {
+	if len(widgets) == 0 {
+		return nil
+	}
+	normalized := make([]catalogWidget, 0, len(widgets))
+	for _, w := range widgets {
+		id := strings.TrimSpace(w.Id)
+		name := strings.TrimSpace(w.Name)
+		if id == "" || name == "" {
+			continue
+		}
+		var supportedOS []string
+		for _, osName := range w.SupportedOS {
+			canonical := canonicalStoreOS(osName)
+			if canonical != "" && !slices.Contains(supportedOS, canonical) {
+				supportedOS = append(supportedOS, canonical)
+			}
+		}
+		normalized = append(normalized, catalogWidget{
+			Id:          id,
+			Name:        name,
+			Description: strings.TrimSpace(w.Description),
+			SupportedOS: supportedOS,
+		})
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
+}
+
+func canonicalStoreOS(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "windows":
+		return "Windows"
+	case "darwin", "macos":
+		return "Darwin"
+	case "linux":
+		return "Linux"
+	default:
+		return strings.TrimSpace(name)
+	}
+}
+
+// referencedWidgetI18nKeys collects i18n keys referenced by published widget names or descriptions.
+func referencedWidgetI18nKeys(widgets []catalogWidget) []string {
+	var keys []string
+	for _, w := range widgets {
+		for _, text := range []string{w.Name, w.Description} {
+			if key, ok := strings.CutPrefix(text, "i18n:"); ok && key != "" && !slices.Contains(keys, key) {
+				keys = append(keys, key)
+			}
+		}
+	}
+	return keys
+}
+
+// mergeArchiveLangI18n reads lang/<locale>.json files inside a .wox archive into metadata.I18n
+// so store-plugin.json can resolve widget i18n keys defined outside plugin.json.
+func mergeArchiveLangI18n(archive *zip.Reader, metadata *storePluginManifest) {
+	for _, file := range archive.File {
+		if file.FileInfo().IsDir() || path.Dir(file.Name) != "lang" || path.Ext(file.Name) != ".json" {
+			continue
+		}
+		langCode := strings.TrimSuffix(path.Base(file.Name), ".json")
+		if langCode == "" {
+			continue
+		}
+		reader, err := file.Open()
+		if err != nil {
+			continue
+		}
+		raw, err := io.ReadAll(reader)
+		_ = reader.Close()
+		if err != nil {
+			continue
+		}
+		flattened, err := flattenCatalogI18nJSON(raw)
+		if err != nil || len(flattened) == 0 {
+			continue
+		}
+		if metadata.I18n == nil {
+			metadata.I18n = map[string]map[string]string{}
+		}
+		if metadata.I18n[langCode] == nil {
+			metadata.I18n[langCode] = map[string]string{}
+		}
+		for k, v := range flattened {
+			metadata.I18n[langCode][k] = v
+		}
+	}
+}
+
+func flattenCatalogI18nJSON(content []byte) (map[string]string, error) {
+	var data any
+	if err := json.Unmarshal(content, &data); err != nil {
+		return nil, err
+	}
+	flattened := map[string]string{}
+	var walk func(prefix string, value any)
+	walk = func(prefix string, value any) {
+		switch v := value.(type) {
+		case map[string]any:
+			for key, child := range v {
+				next := key
+				if prefix != "" {
+					next = prefix + "." + key
+				}
+				walk(next, child)
+			}
+		case string:
+			if prefix != "" {
+				flattened[prefix] = v
+			}
+		}
+	}
+	walk("", data)
+	return flattened, nil
+}
+
+// mergeWidgetI18n copies only i18n keys referenced by widgets from the artifact into the store entry's I18n map.
+func mergeWidgetI18n(existing, incoming map[string]map[string]string, widgets []catalogWidget) (map[string]map[string]string, bool) {
+	keys := referencedWidgetI18nKeys(widgets)
+	if len(keys) == 0 || len(incoming) == 0 {
+		return existing, false
+	}
+	changed := false
+	merged := make(map[string]map[string]string, len(existing))
+	for lang, entries := range existing {
+		merged[lang] = maps.Clone(entries)
+	}
+	for lang, entries := range incoming {
+		for _, key := range keys {
+			val, ok := entries[key]
+			if !ok || val == "" {
+				continue
+			}
+			if merged[lang] == nil {
+				merged[lang] = map[string]string{}
+			}
+			if merged[lang][key] != val {
+				merged[lang][key] = val
+				changed = true
+			}
+		}
+	}
+	return merged, changed
 }
 
 func getLatestGistVersion(downloadUrl string) (string, error) {

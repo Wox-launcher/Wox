@@ -1438,7 +1438,7 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		}
 		// The manager filters selection result titles using the original search text.
 		query.Search = ""
-		results := s.queryCommands(ctx, query, interpreter, true)
+		results := s.queryCommands(ctx, query, interpreter)
 		var path string
 		if query.Selection.Type == selection.SelectionTypeFile && len(query.Selection.FilePaths) == 1 {
 			path = query.Selection.FilePaths[0]
@@ -1468,7 +1468,7 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 
 	// Handle global query - check for shell commands
 	if query.IsGlobalQuery() {
-		return plugin.NewQueryResponse(s.queryCommands(ctx, query, interpreter, false))
+		return plugin.NewQueryResponse(s.queryCommands(ctx, query, interpreter))
 	}
 
 	// Get the command from the query
@@ -1478,7 +1478,7 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 	// Keep a compose row selected on empty ">" so history cannot hide the pending working directory.
 	if command == "" {
 		results := []plugin.QueryResult{s.buildEmptyCommandResultWithTrigger(ctx, interpreter, workingDirectory, query.TriggerKeyword)}
-		results = append(results, s.queryCommands(ctx, query, interpreter, true)...)
+		results = append(results, s.queryCommands(ctx, query, interpreter)...)
 		results = append(results, s.queryHistory(ctx, interpreter, query.TriggerKeyword)...)
 		return plugin.NewQueryResponse(results)
 	}
@@ -1610,15 +1610,16 @@ func (s *ShellPlugin) loadCommands(ctx context.Context) []shellCommand {
 	return commands
 }
 
-// queryCommands searches configured shell commands or returns all of them for the default Shell view.
-func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, interpreter string, includeAll bool) []plugin.QueryResult {
+// queryCommands returns saved commands available in the current query.
+func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, interpreter string) []plugin.QueryResult {
 	commands := s.loadCommands(ctx)
 	if len(commands) == 0 {
 		return nil
 	}
 
+	global := query.IsGlobalQuery()
 	search := strings.TrimSpace(query.Search)
-	if search == "" && !includeAll {
+	if search == "" && global {
 		return nil
 	}
 
@@ -1748,11 +1749,13 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 			Actions: actions,
 			Restore: shellCommandRestore(finalCommand, workingDirectory),
 		}
-		if includeAll {
+		if global {
+			result.Tails = s.buildGlobalCommandTails(ctx, commandInterpreter, workingDirectory, cmd.Silent)
+		} else if query.Type != plugin.QueryTypeSelection {
+			// Only the Shell view needs a group above history. In selection queries
+			// its group score would outrank file-specific actions regardless of their scores.
 			result.Group = "i18n:plugin_shell_commands"
 			result.GroupScore = 100
-		} else {
-			result.Tails = s.buildGlobalCommandTails(ctx, commandInterpreter, workingDirectory, cmd.Silent)
 		}
 		results = append(results, result)
 	}

@@ -45,7 +45,7 @@ func Test010SettingUIHomepage(t *testing.T) {
 			smoke.ActivateSelectedResultAction(t, ctx, c, "action-result-__system_add_to_homepage__-")
 		}
 		require.NoError(t, c.Hide(ctx))
-		previous := smoke.OpenSettingsAndReadSwitch(t, ctx, c, "/appearance", results)
+		previous := smoke.OpenSettingsAndReadSwitch(t, ctx, c, "/general", results)
 		s, err := c.Snapshot(ctx)
 		require.NoError(t, err)
 		toggle, ok := automationdriver.Find(s, "widget-enable")
@@ -63,7 +63,7 @@ func Test010SettingUIHomepage(t *testing.T) {
 		card, _ := automationdriver.FindByAutomationIDPrefix(s, "preview-widget-card-")
 		cardID := strings.TrimPrefix(card.AutomationID, "preview-")
 		for _, pair := range []struct{ widgets, results bool }{{true, true}, {true, false}, {false, false}, {false, true}} {
-			smoke.OpenSettingsAndReadSwitch(t, ctx, c, "/appearance", results)
+			smoke.OpenSettingsAndReadSwitch(t, ctx, c, "/general", results)
 			s, err = c.Snapshot(ctx)
 			require.NoError(t, err)
 			current, ok := automationdriver.Find(s, "widget-enable")
@@ -123,7 +123,7 @@ func Test010SettingUIHomepage(t *testing.T) {
 			smoke.ReplaceLauncherQuery(t, ctx, c, query)
 			smoke.ActivateSelectedResultAction(t, ctx, c, "action-result-__system_remove_from_homepage__-")
 		}
-		smoke.OpenSettingsAndReadSwitch(t, ctx, c, "/appearance", results)
+		smoke.OpenSettingsAndReadSwitch(t, ctx, c, "/general", results)
 		smoke.SetSettingSwitch(t, ctx, c, results, previous)
 		if toggle.Checked {
 			activate("widget-enable")

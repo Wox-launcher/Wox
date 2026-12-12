@@ -141,6 +141,7 @@ func TestPluginMatchesFiltersExclusiveDropdowns(t *testing.T) {
 	system := pluginSettingsPlugin{ID: "d", Runtime: "go", IsSystem: true}
 	script := pluginSettingsPlugin{ID: "e", Runtime: "script", Entry: "main.js"}
 	storeInstalled := pluginSettingsPlugin{ID: "f", Runtime: "python", IsInstalled: true}
+	withWidgets := pluginSettingsPlugin{ID: "g", Runtime: "wasm", Widgets: []contract.PluginContribution{{Name: "World Clock", Description: "Time zones"}}}
 
 	if got := pluginMatchesFilters(disabled, pluginFilterState{enabledStatus: pluginFilterEnabled}, false); got {
 		t.Fatal("disabled plugin must not match enabled status")
@@ -172,6 +173,24 @@ func TestPluginMatchesFiltersExclusiveDropdowns(t *testing.T) {
 	}
 	if got := pluginMatchesFilters(storeInstalled, pluginFilterState{installStatus: pluginFilterUninstalled}, true); got {
 		t.Fatal("installed store plugin must not match uninstalled status")
+	}
+	if got := pluginMatchesFilters(withWidgets, pluginFilterState{widgets: pluginFilterHasWidgets}, true); !got {
+		t.Fatal("plugin with widgets must match has-widgets filter in store")
+	}
+	if got := pluginMatchesFilters(enabled, pluginFilterState{widgets: pluginFilterHasWidgets}, true); got {
+		t.Fatal("plugin without widgets must not match has-widgets filter in store")
+	}
+	if got := pluginMatchesFilters(withWidgets, pluginFilterState{widgets: pluginFilterNoWidgets}, false); got {
+		t.Fatal("plugin with widgets must not match no-widgets filter")
+	}
+	if got := pluginMatchesFilters(enabled, pluginFilterState{widgets: pluginFilterNoWidgets}, false); !got {
+		t.Fatal("plugin without widgets must match no-widgets filter")
+	}
+	if !(pluginFilterState{widgets: pluginFilterHasWidgets}).applied(true) || !(pluginFilterState{widgets: pluginFilterHasWidgets}).applied(false) {
+		t.Fatal("widgets filter must mark filter state as applied in both store and installed catalogs")
+	}
+	if got := pluginMatchesQuery(withWidgets, "World Clock", false); !got {
+		t.Fatal("searching by widget name must match the plugin")
 	}
 	if got := pluginMatchesFilters(enabled, pluginFilterState{}, false); !got {
 		t.Fatal("empty filters must keep every plugin visible")
@@ -230,6 +249,7 @@ func TestResetPluginFiltersClearsExclusiveDropdowns(t *testing.T) {
 		enabledStatus: pluginFilterDisabled,
 		pluginType:    pluginFilterThirdParty,
 		runtime:       pluginFilterRuntimePython,
+		widgets:       pluginFilterHasWidgets,
 		storeSort:     plugin.StorePluginSortStars,
 	})
 	app.pluginSettings.resetPluginFilters()

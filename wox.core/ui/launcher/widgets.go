@@ -141,21 +141,28 @@ type widgetPageKey struct {
 }
 
 type widgetState struct {
-	layout      widgetmodel.Layout
-	homeScroll  *widget.ScrollController
-	homeReveal  widget.Key
-	dragScope   widget.DragScope
-	drag        widget.DragFeedback
-	observing   bool
-	focused     string
-	hovered     string
-	cards       []widgetCard
-	firstItems  map[widgetPageKey]int
-	managing    bool
-	editing     string
-	message     string
-	previewing  bool
-	managerData *widgetManagerData
+	layout          widgetmodel.Layout
+	homeScroll      *widget.ScrollController
+	homeReveal      widget.Key
+	dragScope       widget.DragScope
+	drag            widget.DragFeedback
+	observing       bool
+	focused         string
+	hovered         string
+	cards           []widgetCard
+	cachedCharts    map[*widgetmodel.Snapshot][]*woxview.View
+	firstItems      map[widgetPageKey]int
+	autoPageShown   map[string]bool
+	autoPageAdvance map[string]bool
+	autoPageModes   map[string]widgetmodel.AutoPage
+	autoPageNext    map[string]time.Time
+	autoPageTimer   *time.Timer
+	autoPageGen     uint64
+	managing        bool
+	editing         string
+	message         string
+	previewing      bool
+	managerData     *widgetManagerData
 }
 
 // Keep only the first visible item of each paged card when releasing snapshots and chart views.
@@ -199,6 +206,8 @@ func (a *App) syncHomepageWidgetRow() {
 	a.widgets.focused = ""
 	a.widgets.hovered = ""
 	if !visible {
+		a.recordOnOpenAutoPageShown()
+		a.stopWidgetAutoPageTimer()
 		a.widgets.releaseCards()
 		a.widgets.layout = widgetmodel.Layout{}
 		a.reconcileWidgetCardActionPanel()
@@ -206,6 +215,7 @@ func (a *App) syncHomepageWidgetRow() {
 		return
 	}
 	a.readWidgetCards(s)
+	a.advanceOnOpenWidgetPages()
 	s.Observe(true, func() {
 		_ = a.runOnUI("update widgets on the homepage", func() {
 			if !a.widgets.observing || a.isDestroyed() {
@@ -228,11 +238,14 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 	a.widgets.releaseCards()
 	defer clear(a.widgets.firstItems)
 	if !l.Enabled || len(l.Instances) == 0 {
+		a.widgets.cachedCharts = nil
 		a.widgets.focused = ""
 		a.widgets.hovered = ""
+		a.stopWidgetAutoPageTimer()
 		return
 	}
 	catalog := s.Catalog(a.lifecycleCtx)
+	var nextCharts map[*widgetmodel.Snapshot][]*woxview.View
 	for index, c := range l.Instances {
 		i := slices.IndexFunc(catalog, func(d plugin.WidgetCandidate) bool { return d.PluginId == c.PluginId && d.Id == c.WidgetId })
 		if i < 0 {
@@ -241,13 +254,25 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 		row, start, end := l.RowAt(index)
 		card := widgetCard{failed: s.Failed(c.Id), Instance: c, declaration: catalog[i].Declaration, pluginSettings: catalog[i].PluginSettingsAction,
 			row: row, rowCardCount: end - start}
-		card.prepareCharts()
+		if card.declaration.Template == widgetmodel.Charts && card.Snapshot != nil {
+			// Published snapshots are immutable; reuse parsed chart trees while the launcher stays visible.
+			if cached, ok := a.widgets.cachedCharts[card.Snapshot]; ok {
+				card.charts = cached
+			} else {
+				card.prepareCharts()
+			}
+			if nextCharts == nil {
+				nextCharts = make(map[*widgetmodel.Snapshot][]*woxview.View)
+			}
+			nextCharts[card.Snapshot] = card.charts
+		}
 		if last := len(a.widgets.cards) - 1; last >= 0 {
 			card.leftID = a.widgets.cards[last].Id
 			a.widgets.cards[last].rightID = card.Id
 		}
 		a.widgets.cards = append(a.widgets.cards, card)
 	}
+	a.widgets.cachedCharts = nextCharts
 	// Unavailable plugins only release space to other cards in their own row.
 	for row := range a.widgets.rows() {
 		totalWidth := 0
@@ -269,6 +294,245 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 	}
 	if !slices.ContainsFunc(a.widgets.cards, func(c widgetCard) bool { return c.Id == a.widgets.hovered }) {
 		a.widgets.hovered = ""
+	}
+	a.reconcileWidgetAutoPageSchedule()
+}
+
+func (a *App) setFocusedWidget(id string) {
+	if a.widgets.focused == id {
+		return
+	}
+	previous := a.widgets.focused
+	a.widgets.focused = id
+	a.resetWidgetAutoPage(previous)
+	a.resetWidgetAutoPage(id)
+	a.syncWidgetAutoPageTimer()
+}
+
+func (a *App) setHoveredWidget(id string) {
+	if a.widgets.hovered == id {
+		return
+	}
+	previous := a.widgets.hovered
+	a.widgets.hovered = id
+	a.resetWidgetAutoPage(previous)
+	a.resetWidgetAutoPage(id)
+	a.syncWidgetAutoPageTimer()
+}
+
+// widgetCardAutoPagePaused stops a card from turning pages while the user is interacting with it or an overlay.
+func (a *App) widgetCardAutoPagePaused(id string) bool {
+	return a.widgets.hovered == id ||
+		a.widgets.focused == id ||
+		a.widgets.drag.SourceKey != "" ||
+		a.actions.actionPanel ||
+		a.forms.form != nil
+}
+
+// recordOnOpenAutoPageShown remembers multi-page on-open cards displayed during the current launcher show.
+func (a *App) recordOnOpenAutoPageShown() {
+	for _, card := range a.widgets.cards {
+		if card.AutoPage == widgetmodel.AutoPageOnOpen && card.pages.Count() > 1 {
+			if a.widgets.autoPageShown == nil {
+				a.widgets.autoPageShown = make(map[string]bool)
+			}
+			a.widgets.autoPageShown[card.Id] = true
+		}
+	}
+}
+
+// prepareOnOpenAutoPageForNextShow promotes cards seen during this launcher session so only a real hide/reopen advances them.
+func (a *App) prepareOnOpenAutoPageForNextShow() {
+	if len(a.widgets.autoPageShown) == 0 {
+		return
+	}
+	if a.widgets.autoPageAdvance == nil {
+		a.widgets.autoPageAdvance = make(map[string]bool, len(a.widgets.autoPageShown))
+	}
+	for id := range a.widgets.autoPageShown {
+		a.widgets.autoPageAdvance[id] = true
+	}
+	clear(a.widgets.autoPageShown)
+}
+
+func (a *App) advanceOnOpenWidgetPages() {
+	if len(a.widgets.autoPageAdvance) == 0 {
+		return
+	}
+	for i := range a.widgets.cards {
+		card := &a.widgets.cards[i]
+		if !a.widgets.autoPageAdvance[card.Id] {
+			continue
+		}
+		delete(a.widgets.autoPageAdvance, card.Id)
+		if card.AutoPage == widgetmodel.AutoPageOnOpen && card.pages.Count() > 1 {
+			card.pages.Select((card.pages.Index + 1) % card.pages.Count())
+		}
+	}
+}
+
+func (a *App) stopWidgetAutoPageTimer() {
+	if a.widgets.autoPageTimer != nil {
+		a.widgets.autoPageTimer.Stop()
+		a.widgets.autoPageTimer = nil
+	}
+	a.widgets.autoPageGen++
+	clear(a.widgets.autoPageNext)
+	clear(a.widgets.autoPageModes)
+}
+
+func (a *App) resetWidgetAutoPage(id string) {
+	if id == "" || !a.widgets.observing {
+		return
+	}
+	for _, card := range a.widgets.cards {
+		if card.Id != id {
+			continue
+		}
+		if interval := card.AutoPage.Interval(); interval > 0 && card.pages.Count() > 1 {
+			if a.widgets.autoPageNext == nil {
+				a.widgets.autoPageNext = make(map[string]time.Time)
+			}
+			a.widgets.autoPageNext[id] = time.Now().Add(interval)
+		}
+		return
+	}
+}
+
+func (a *App) resetAllWidgetAutoPages() {
+	if !a.widgets.observing {
+		return
+	}
+	now := time.Now()
+	for _, card := range a.widgets.cards {
+		if interval := card.AutoPage.Interval(); interval > 0 && card.pages.Count() > 1 {
+			if a.widgets.autoPageNext == nil {
+				a.widgets.autoPageNext = make(map[string]time.Time)
+			}
+			a.widgets.autoPageNext[card.Id] = now.Add(interval)
+		}
+	}
+	a.syncWidgetAutoPageTimer()
+}
+
+func (a *App) onWidgetAutoPagePauseChanged(paused bool) {
+	if !a.widgets.observing {
+		return
+	}
+	if paused {
+		a.syncWidgetAutoPageTimer()
+		return
+	}
+	a.resetAllWidgetAutoPages()
+}
+
+// reconcileWidgetAutoPageSchedule keeps existing deadlines across snapshot refreshes so data updates do not starve paging.
+func (a *App) reconcileWidgetAutoPageSchedule() {
+	if !a.widgets.observing || len(a.widgets.cards) == 0 {
+		a.stopWidgetAutoPageTimer()
+		return
+	}
+	now := time.Now()
+	active := make(map[string]bool, len(a.widgets.cards))
+	for _, card := range a.widgets.cards {
+		if card.AutoPage != widgetmodel.AutoPageOnOpen {
+			delete(a.widgets.autoPageShown, card.Id)
+			delete(a.widgets.autoPageAdvance, card.Id)
+		}
+		interval := card.AutoPage.Interval()
+		if interval <= 0 || card.pages.Count() <= 1 {
+			continue
+		}
+		active[card.Id] = true
+		if a.widgets.autoPageNext == nil {
+			a.widgets.autoPageNext = make(map[string]time.Time)
+		}
+		if a.widgets.autoPageModes == nil {
+			a.widgets.autoPageModes = make(map[string]widgetmodel.AutoPage)
+		}
+		if a.widgets.autoPageModes[card.Id] != card.AutoPage || a.widgets.autoPageNext[card.Id].IsZero() {
+			a.widgets.autoPageNext[card.Id] = now.Add(interval)
+		}
+		a.widgets.autoPageModes[card.Id] = card.AutoPage
+	}
+	for id := range a.widgets.autoPageNext {
+		if !active[id] {
+			delete(a.widgets.autoPageNext, id)
+		}
+	}
+	for id := range a.widgets.autoPageModes {
+		if !active[id] {
+			delete(a.widgets.autoPageModes, id)
+		}
+	}
+	a.syncWidgetAutoPageTimer()
+}
+
+// syncWidgetAutoPageTimer arms one single-shot timer for the earliest unpaused card, leaving zero timers active when idle or hidden.
+func (a *App) syncWidgetAutoPageTimer() {
+	if a.widgets.autoPageTimer != nil {
+		a.widgets.autoPageTimer.Stop()
+		a.widgets.autoPageTimer = nil
+	}
+	a.widgets.autoPageGen++
+	if !a.widgets.observing || a.isDestroyed() {
+		return
+	}
+	var earliest time.Time
+	for _, card := range a.widgets.cards {
+		if card.AutoPage.Interval() <= 0 || card.pages.Count() <= 1 || a.widgetCardAutoPagePaused(card.Id) {
+			continue
+		}
+		due := a.widgets.autoPageNext[card.Id]
+		if due.IsZero() {
+			continue
+		}
+		if earliest.IsZero() || due.Before(earliest) {
+			earliest = due
+		}
+	}
+	if earliest.IsZero() {
+		return
+	}
+	delay := max(time.Duration(0), time.Until(earliest))
+	gen := a.widgets.autoPageGen
+	a.widgets.autoPageTimer = time.AfterFunc(delay, func() {
+		_ = a.runOnUI("auto-page homepage widgets", func() {
+			a.fireWidgetAutoPage(gen)
+		})
+	})
+}
+
+func (a *App) fireWidgetAutoPage(gen uint64) {
+	if gen != a.widgets.autoPageGen || !a.widgets.observing || a.isDestroyed() {
+		return
+	}
+	now := time.Now()
+	changed := false
+	for i := range a.widgets.cards {
+		card := &a.widgets.cards[i]
+		interval := card.AutoPage.Interval()
+		if interval <= 0 || card.pages.Count() <= 1 {
+			continue
+		}
+		if a.widgetCardAutoPagePaused(card.Id) {
+			a.widgets.autoPageNext[card.Id] = now.Add(interval)
+			continue
+		}
+		due := a.widgets.autoPageNext[card.Id]
+		if due.IsZero() {
+			a.widgets.autoPageNext[card.Id] = now.Add(interval)
+			continue
+		}
+		if !now.Before(due) {
+			card.pages.Select((card.pages.Index + 1) % card.pages.Count())
+			a.widgets.autoPageNext[card.Id] = now.Add(interval)
+			changed = true
+		}
+	}
+	a.syncWidgetAutoPageTimer()
+	if changed && a.window != nil {
+		_ = a.window.Invalidate()
 	}
 }
 
@@ -300,8 +564,12 @@ func (a *App) selectWidgetCardPage(id string, index int) {
 			if card.pages.Index == old && a.widgets.focused == id {
 				return
 			}
-			a.widgets.focused = id
-			_ = a.window.Invalidate()
+			a.setFocusedWidget(id)
+			a.resetWidgetAutoPage(id)
+			a.syncWidgetAutoPageTimer()
+			if a.window != nil {
+				_ = a.window.Invalidate()
+			}
 			return
 		}
 	}
@@ -421,31 +689,32 @@ func (a *App) navigateWidgetCards(key ui.Key) bool {
 		if !(key == ui.KeyArrowUp && (first < 0 || a.resultList.selected == first) || key == ui.KeyArrowDown && (last < 0 || a.resultList.selected == last)) {
 			return false
 		}
-		a.widgets.focused = cards[0].Id
+		targetFocus := cards[0].Id
 		if key == ui.KeyArrowUp {
 			for row := range a.widgets.rows() {
-				a.widgets.focused = row[0].Id
+				targetFocus = row[0].Id
 			}
 		}
+		a.setFocusedWidget(targetFocus)
 	} else {
 		switch key {
 		case ui.KeyArrowLeft:
-			a.widgets.focused = cards[(focused+len(cards)-1)%len(cards)].Id
+			a.setFocusedWidget(cards[(focused+len(cards)-1)%len(cards)].Id)
 		case ui.KeyArrowRight:
-			a.widgets.focused = cards[(focused+1)%len(cards)].Id
+			a.setFocusedWidget(cards[(focused+1)%len(cards)].Id)
 		case ui.KeyArrowUp, ui.KeyArrowDown:
 			delta := 1
 			if key == ui.KeyArrowUp {
 				delta = -1
 			}
 			if id := a.widgets.verticalNeighbor(cards[focused], delta); id != "" {
-				a.widgets.focused = id
+				a.setFocusedWidget(id)
 			} else if first >= 0 {
 				target := first
 				if key == ui.KeyArrowUp {
 					target = last
 				}
-				a.widgets.focused = ""
+				a.setFocusedWidget("")
 				a.selectResult(target)
 			}
 		case ui.KeyEnter:
@@ -500,6 +769,9 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 		} else {
 			a.widgets.drag = drag
 		}
+		if (previous.SourceKey != "") != (drag.SourceKey != "") {
+			a.onWidgetAutoPagePauseChanged(drag.SourceKey != "")
+		}
 		_ = a.window.Invalidate()
 	}
 	saved := grid.Layout
@@ -520,10 +792,10 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 		props.HoverBackground, props.SelectedSubtitle = launcherTheme.ResultHoverColor(), launcherTheme.SelectedSubtitle
 		props.OnHover = func(inside bool) {
 			if inside && a.widgets.hovered != c.Id {
-				a.widgets.hovered = c.Id
+				a.setHoveredWidget(c.Id)
 				_ = a.window.Invalidate()
 			} else if !inside && a.widgets.hovered == c.Id {
-				a.widgets.hovered = ""
+				a.setHoveredWidget("")
 				_ = a.window.Invalidate()
 			}
 		}
@@ -535,6 +807,8 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 				card := &a.widgets.cards[i]
 				if card.Id == c.Id {
 					card.pages.Select(card.pages.Index + step)
+					a.resetWidgetAutoPage(c.Id)
+					a.syncWidgetAutoPageTimer()
 					a.reconcileWidgetCardActionPanel()
 					_ = a.window.Invalidate()
 					return
@@ -545,7 +819,7 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 			if a.forms.form != nil {
 				return
 			}
-			a.widgets.focused = c.Id
+			a.setFocusedWidget(c.Id)
 			_ = a.window.Invalidate()
 			a.runWidgetAction(c.Id, action)
 		}
@@ -554,7 +828,7 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 				return
 			}
 			changed := a.widgets.focused != c.Id
-			a.widgets.focused = c.Id
+			a.setFocusedWidget(c.Id)
 			if !a.actions.hideActionPanel() && changed {
 				_ = a.window.Invalidate()
 			}
@@ -563,7 +837,7 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 			if a.forms.form != nil {
 				return
 			}
-			a.widgets.focused = c.Id
+			a.setFocusedWidget(c.Id)
 			// A rapid click back on a card can complete a double-click across a
 			// keyboard-opened panel. Dismiss that panel before running card actions.
 			if !a.actions.hideActionPanel() {
@@ -574,7 +848,7 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 			if a.forms.form != nil {
 				return
 			}
-			a.widgets.focused = c.Id
+			a.setFocusedWidget(c.Id)
 			a.actions.openActionPanel(actionPanelPurposeWidget)
 		}
 		card := grid.Cards[c.Id]

@@ -74,6 +74,7 @@ Extract or derive these values:
 - public icon URL
 - required screenshot URLs: at least one public image of the plugin running in Wox
 - supported operating systems
+- `Widgets` summaries (`Id`, `Name`, optional `Description`, optional `SupportedOS`), whenever the plugin declares homepage widgets in `plugin.json` or its single-file metadata header (plus any `i18n:` translation keys referenced by those widget names/descriptions)
 
 Stop and ask the user to fix the source first when any of these conditions hold:
 
@@ -110,6 +111,7 @@ Apply these rules while building the JSON object:
 - Omit `StarCount` and `DownloadCount` from new entries, including zero values; Wox automatically synchronizes these statistics. Preserve those fields in existing entries.
 - Prefer a plain `Description` string when no i18n payload exists.
 - Add `I18n` only when the repository already has trustworthy localized copy.
+- When the plugin declares `Widgets`, include a lightweight `Widgets` array in the store entry (`Id`, `Name`, and optional `Description` / `SupportedOS` normalized to `Windows`, `Darwin`, `Linux`) so both the web store and Wox Settings can filter and preview its widgets immediately upon merge (without waiting for the scheduled CI sync). If widget `Name` or `Description` uses `i18n:<key>`, include those keys in `I18n`. Omit `Widgets` when the plugin has no widgets.
 - Convert local OS names to the store style: `Windows`, `Darwin`, `Linux` (`Macos` in plugin headers becomes `Darwin`).
 - Set `DateCreated` to the current local timestamp in `YYYY-MM-DD HH:MM:SS`. For a packaged plugin, set `DateUpdated` to the latest release's publication time in UTC using the same format; for a single-file plugin, use the current UTC timestamp.
 - For a gist-hosted single-file plugin: `Website` is the gist HTML URL and `DownloadUrl` is `https://gist.githubusercontent.com/<user>/<gist-id>/raw/<filename>.js` (or `.py`), without a revision hash so it tracks the current gist content. The GitHub Release `latest` URL rule does not apply to gists. Use `https://gist.github.com/user-attachments/assets/<id>` links for `IconUrl` / `ScreenshotUrls`. Runtime is lowercase `nodejs` or `python`.

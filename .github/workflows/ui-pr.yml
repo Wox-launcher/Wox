@@ -7,12 +7,14 @@ on:
       - ".github/workflows/ui-scheduled.yml"
       - "Makefile"
       - "lang/**"
-      - "wox.core/appcontrol/**"
       - "wox.core/cloud_sync_bootstrap.go"
       - "wox.core/cloudsync/**"
       - "wox.core/common/**"
       - "wox.core/database_recovery_bootstrap.go"
       - "wox.core/database/**"
+      - "wox.core/developerapi/**"
+      - "wox.core/instance.go"
+      - "wox.core/internal/localipc/**"
       - "wox.core/main.go"
       - "wox.core/migration/**"
       - "wox.core/go.*"
@@ -76,7 +78,10 @@ jobs:
         shell: bash
         working-directory: wox.core
         run: >-
-          go test ./ui/... ./plugin ./plugin/host ./plugin/system -run '^$'
+          go test ./ui/... ./plugin ./plugin/host ./plugin/system
+          ./plugin/system/browser/... ./plugin/system/doctor ./plugin/system/feedback
+          ./plugin/system/folder ./plugin/system/screenshot ./plugin/system/smoke_automation
+          ./plugin/system/wpm -run '^$'
 
   unit-pr:
     name: UI contracts and core race tests
@@ -98,6 +103,8 @@ jobs:
         working-directory: wox.core
         run: >-
           GDK_BACKEND=x11 xvfb-run -a go test -race -tags sqlite_fts5 ./plugin ./plugin/host ./plugin/system
+          ./plugin/system/browser/... ./plugin/system/doctor ./plugin/system/feedback
+          ./plugin/system/folder ./plugin/system/screenshot ./plugin/system/wpm
           ./ui ./test/smokeperf ./test/smokerunner -count=1
 
   resilience-pr:
@@ -141,7 +148,7 @@ jobs:
         working-directory: wox.core
         run: >-
           ${{ matrix.runner }} go test -race -tags sqlite_fts5 -count=1
-          ./plugin/system -run 'TestDoctor|TestSystemPluginMachineSettings'
+          ./plugin/system ./plugin/system/doctor -run 'TestDoctor|TestSystemPluginMachineSettings'
 
   core-smoke-pr:
     name: Core smoke (${{ matrix.name }})

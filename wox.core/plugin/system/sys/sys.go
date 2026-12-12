@@ -220,6 +220,16 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			},
 		},
 		{
+			ID:                     "open_widget_settings",
+			Title:                  "i18n:plugin_sys_open_widget_settings",
+			PreventHideAfterAction: true,
+			Icon:                   icons.Get(icons.SysWidgets),
+			Aliases:                []string{"widgets", "widget settings", "manage widgets", "homepage widgets", "小组件", "小组件设置", "管理小组件", "首页小组件"},
+			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				plugin.GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/general/widgets"})
+			},
+		},
+		{
 			ID:         "copy_wox_version",
 			Title:      "i18n:plugin_sys_copy_wox_version",
 			SubTitle:   updater.CURRENT_VERSION,

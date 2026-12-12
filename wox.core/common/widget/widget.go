@@ -40,7 +40,7 @@ type Declaration struct {
 	// Title and TitleIcon are the optional list header, independent of the catalog name and icon.
 	Title     common.I18nString `json:",omitempty"`
 	TitleIcon string            `json:",omitempty"`
-	// HideShortcutBadges hides the item numbers on selection while keeping keyboard shortcuts active.
+	// HideShortcutBadges hides the card's visual hints without disabling shortcuts or hiding them in the Actions panel.
 	HideShortcutBadges bool `json:",omitempty"`
 	// PreviewMetrics are static examples for the stats and gauges catalog thumbnails.
 	PreviewMetrics []Metric `json:",omitempty"`
@@ -57,11 +57,14 @@ const (
 	Interval   Reason = "interval"
 	Background Reason = "background"
 	Manual     Reason = "manual"
+	Resize     Reason = "resize"
 )
 
 type Request struct {
 	InstanceId, WidgetId string
-	Settings             map[string]string
+	// Width is the card's share of the twelve-column row (3..12).
+	Width    int `json:",omitempty"`
+	Settings map[string]string
 }
 type GetWidgetSnapshotsOption struct {
 	Reason    Reason
@@ -234,12 +237,49 @@ func (s Snapshot) ChartItems() []Chart {
 	return s.Charts
 }
 
+// AutoPage controls whether a paginated homepage card advances through its cached pages automatically.
+type AutoPage string
+
+const (
+	AutoPageOff    AutoPage = ""
+	AutoPageOnOpen AutoPage = "on_open"
+	AutoPage5s     AutoPage = "5s"
+	AutoPage10s    AutoPage = "10s"
+	AutoPage15s    AutoPage = "15s"
+	AutoPage30s    AutoPage = "30s"
+)
+
+func (m AutoPage) Valid() bool {
+	switch m {
+	case AutoPageOff, AutoPageOnOpen, AutoPage5s, AutoPage10s, AutoPage15s, AutoPage30s:
+		return true
+	}
+	return false
+}
+
+// Interval returns the dwell duration for timed auto-paging, or zero for off and on-open modes.
+func (m AutoPage) Interval() time.Duration {
+	switch m {
+	case AutoPage5s:
+		return 5 * time.Second
+	case AutoPage10s:
+		return 10 * time.Second
+	case AutoPage15s:
+		return 15 * time.Second
+	case AutoPage30s:
+		return 30 * time.Second
+	default:
+		return 0
+	}
+}
+
 // Instance includes the last successful snapshot so a cold open never waits for a plugin.
 type Instance struct {
 	Id, PluginId, WidgetId string
 	Width                  int
 	Settings               map[string]string
 	Background             bool
+	AutoPage               AutoPage  `json:",omitempty"`
 	Snapshot               *Snapshot `json:",omitempty"`
 	UpdatedAt              time.Time `json:",omitempty"`
 }
@@ -253,6 +293,15 @@ type Layout struct {
 func (t Template) Valid() bool {
 	switch t {
 	case Stats, Gauges, Charts, List, Status, Timer, Media:
+		return true
+	}
+	return false
+}
+
+// SupportsPagination reports whether cards of this template can span multiple pages.
+func (t Template) SupportsPagination() bool {
+	switch t {
+	case Stats, Gauges, Charts, List:
 		return true
 	}
 	return false

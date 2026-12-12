@@ -3,13 +3,17 @@ package smoke
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"wox/internal/localipc"
 	"wox/test/automationdriver"
+	"wox/ui/automation"
 	woxwidget "wox/ui/widget"
 )
 
@@ -68,6 +72,23 @@ func LocalizedText(t *testing.T, ctx context.Context, client *automationdriver.C
 		t.Fatalf("missing smoke translation for %q", key)
 	}
 	return text
+}
+
+// StubAutomationClient serves scripted responses over the same private IPC transport as Wox.
+func StubAutomationClient(t *testing.T, handler http.HandlerFunc) *automationdriver.Client {
+	t.Helper()
+	listener, err := localipc.ListenPrivate(t.TempDir())
+	if err != nil {
+		t.Fatalf("listen for automation requests: %v", err)
+	}
+	server := &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}
+	server.Start()
+	t.Cleanup(server.Close)
+	client, err := automationdriver.NewClient(automation.Info{Address: listener.Addr().String(), Token: "test-token"})
+	if err != nil {
+		t.Fatalf("create automation client: %v", err)
+	}
+	return client
 }
 
 // SharedClient connects lifecycle phases that intentionally terminate Wox before the test returns.

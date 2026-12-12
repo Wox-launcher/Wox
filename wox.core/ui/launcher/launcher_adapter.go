@@ -703,7 +703,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 	}
 	focusQuery := func() {
 		if a.widgets.focused != "" {
-			a.widgets.focused = ""
+			a.setFocusedWidget("")
 			_ = a.window.Invalidate()
 		}
 		if a.host != nil {
@@ -1166,8 +1166,15 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 	}
 	a.quickSelect.rememberQuickSelectViewport(viewport)
 	offset := scroll.offset
-	paintHeight := height + underlayHeight + containerPadding.Bottom
-	start, end := visibleListResultRange(snapshot.results, offset, paintHeight, 0, rowHeight, groupHeight, resultRowGap)
+	var start, end int
+	if hp := snapshot.homepageViewport; hp != nil {
+		// Inline homepage results share the outer homepage scroll viewport, so virtualize
+		// against that visible window rather than the expanded full-list height.
+		start, end = visibleListResultRange(snapshot.results, hp.offset, hp.height, hp.topPadding, rowHeight, groupHeight, resultRowGap)
+	} else {
+		paintHeight := height + underlayHeight + containerPadding.Bottom
+		start, end = visibleListResultRange(snapshot.results, offset, paintHeight, 0, rowHeight, groupHeight, resultRowGap)
+	}
 	startOffset := listResultsPrefixHeight(snapshot.results, start, rowHeight, groupHeight, resultRowGap)
 	quickSelectVisible := []bool(nil)
 	if snapshot.quickSelectMode {

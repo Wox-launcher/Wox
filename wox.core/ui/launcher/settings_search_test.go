@@ -144,7 +144,7 @@ func TestSettingsSearchHomepageResults(t *testing.T) {
 	t.Cleanup(app.cancel)
 	app.appearanceSettings.fontsLoaded = true
 	app.appearanceSettings.glanceCatalogLoaded = true
-	app.settingsWindow.tab = "appearance"
+	app.settingsWindow.tab = "general"
 	app.widgets.openManager()
 	app.language.translations = map[string]string{"ui_homepage_results": "显示常用结果"}
 	for _, query := range []string{"frequent results", "显示常用结果"} {
@@ -172,10 +172,10 @@ func TestSettingsSearchOpensWidgets(t *testing.T) {
 	for _, locale := range []struct {
 		title, manage, parent string
 	}{
-		{"Widgets", "Manage widgets", "UI"},
-		{"小组件", "管理小组件", "界面"},
+		{"Widgets", "Manage widgets", "General"},
+		{"小组件", "管理小组件", "常规"},
 	} {
-		app.language.translations = map[string]string{"ui_widget_title": locale.title, "ui_widget_manage": locale.manage, "ui_ui": locale.parent}
+		app.language.translations = map[string]string{"ui_widget_title": locale.title, "ui_widget_manage": locale.manage, "ui_general": locale.parent}
 		for _, query := range []string{"widget", "widgets", "小组件", "Homepage widgets", "首页小组件", "首页卡片", locale.manage} {
 			search.SetEditor(woxwidget.NewTextEditingController(query))
 			results := search.settingsSearchResults(app.settingsSnapshot())
@@ -188,9 +188,9 @@ func TestSettingsSearchOpensWidgets(t *testing.T) {
 		if !app.onSettingsKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || !app.widgets.managerVisible(app.settingsWindow.tab) || search.Panel() {
 			t.Fatal("Enter did not open the widget manager and dismiss search")
 		}
-		app.selectSettingsNavItem(settingNavSpec{id: "ui", tab: "appearance"})
+		app.selectSettingsNavItem(settingNavSpec{id: "general", tab: "general"})
 		if app.widgets.managerVisible(app.settingsWindow.tab) {
-			t.Fatal("selecting the parent UI page left the widget manager visible")
+			t.Fatal("selecting the parent General page left the widget manager visible")
 		}
 	}
 }

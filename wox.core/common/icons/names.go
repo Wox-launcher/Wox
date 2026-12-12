@@ -163,6 +163,7 @@ const (
 	SysHiddenFiles  = "sys.hidden-files"
 	SysAttention    = "sys.attention"
 	SysOnboarding   = "sys.onboarding"
+	SysWidgets      = "sys.widgets"
 
 	// UI chrome.
 	SettingsGeneral            = "settings.general"

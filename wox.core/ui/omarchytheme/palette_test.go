@@ -139,7 +139,7 @@ func TestThemeFromPaletteFollowsOmarchyColors(t *testing.T) {
 	if theme.ResultItemActiveIndicatorWidth == nil || *theme.ResultItemActiveIndicatorWidth != 0 {
 		t.Fatal("side indicator should stay off")
 	}
-	if description := theme.GetDescription(context.Background()); description != "Follows the current Omarchy theme." {
+	if description := theme.GetDescription(context.Background()); description != "Follows the current Omarchy theme" {
 		t.Fatalf("description = %q", description)
 	}
 

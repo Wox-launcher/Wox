@@ -869,6 +869,8 @@ func (a *App) setLauncherVisible(visible bool) {
 	a.visible = visible
 	a.syncHomepageWidgetRow()
 	if !visible {
+		a.widgets.cachedCharts = nil
+		a.prepareOnOpenAutoPageForNextShow()
 		a.syncHolidayDecoration()
 		a.stopMediaIndicator()
 	}
@@ -2238,10 +2240,15 @@ func (a *App) clearQuery() {
 
 // clearQueryScopeLocked exits plugin-scoped query mode on the primary launcher.
 func (a *App) clearQueryScopeLocked() {
+	wasShowingWidgets := a.widgets.observing
 	a.querySession.query.QueryScope = queryScope{}
 	a.querySession.query.QueryRefinements = map[string]string{}
 	a.resultList.clearRefinements()
 	a.resultList.layout = queryLayout{}
+	a.syncHomepageWidgetRow()
+	if !wasShowingWidgets && a.widgets.observing && len(a.widgets.cards) > 0 {
+		a.resultList.clearRows()
+	}
 	a.beginQueryGenerationLocked()
 	a.querySession.beginQueryTransitionLocked(false)
 	a.glance.stopGlanceLocked(false)
@@ -2344,7 +2351,7 @@ func (a *App) moveSelection(delta int) {
 		}
 	}
 	if target >= 0 && target < len(a.resultList.results) && !a.resultList.results[target].IsGroup {
-		a.widgets.focused = ""
+		a.setFocusedWidget("")
 		a.retainManualResultSelection(target)
 	}
 	if target != a.resultList.selected {
@@ -2371,7 +2378,7 @@ func (a *App) moveSelectionByGroup(direction int) {
 	}
 	target := groupSelectionIndex(a.resultList.results, a.resultList.selected, direction)
 	if target >= 0 && target < len(a.resultList.results) && !a.resultList.results[target].IsGroup {
-		a.widgets.focused = ""
+		a.setFocusedWidget("")
 		a.retainManualResultSelection(target)
 	}
 	if target != a.resultList.selected {
@@ -2389,7 +2396,7 @@ func (a *App) moveSelectionByGroup(direction int) {
 }
 
 func (a *App) selectResult(index int) {
-	a.widgets.focused = ""
+	a.setFocusedWidget("")
 	closedPanel := false
 	closedForm := false
 	valid := false

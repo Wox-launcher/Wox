@@ -5,6 +5,7 @@ import {
   filterStorePlugins,
   formatPluginRuntime,
   getPluginRuntimeKeys,
+  hasWidgets,
   isWasmPlugin,
   sortStorePlugins,
 } from "../docs/.vitepress/theme/components/pluginSort.mjs";
@@ -111,4 +112,50 @@ test("explains query environment access in both store languages", () => {
   assert.match(en.description, /browser URL/);
   assert.equal(zh.title, "访问当前查询的环境信息");
   assert.match(zh.description, /浏览器当前网址/);
+});
+
+test("filters plugins by widget support alone and combined with runtime and query", () => {
+  const plugins = [
+    {
+      LocalizedName: "Spotify",
+      LocalizedDescription: "Music player",
+      Author: "Wox",
+      Runtime: "WASM",
+      Widgets: [{ Id: "now-playing", Name: "Now Playing", Description: "Control playback" }],
+      LocalizedWidgets: [{ Id: "now-playing", Name: "正在播放", Description: "控制音乐播放" }],
+    },
+    {
+      LocalizedName: "Obsidian",
+      LocalizedDescription: "Notes",
+      Author: "qianlifeng",
+      Runtime: "WASM",
+    },
+    {
+      LocalizedName: "Weather",
+      LocalizedDescription: "Forecast",
+      Author: "dev",
+      Runtime: "nodejs",
+      Widgets: [{ Id: "forecast", Name: "Forecast", Description: "Daily weather" }],
+      LocalizedWidgets: [{ Id: "forecast", Name: "Forecast", Description: "Daily weather" }],
+    },
+  ];
+
+  assert.equal(hasWidgets(plugins[0]), true);
+  assert.equal(hasWidgets(plugins[1]), false);
+  assert.deepEqual(
+    filterStorePlugins(plugins, { widgetsOnly: true }).map((item) => item.LocalizedName),
+    ["Spotify", "Weather"],
+  );
+  assert.deepEqual(
+    filterStorePlugins(plugins, { runtime: "wasm", widgetsOnly: true }).map((item) => item.LocalizedName),
+    ["Spotify"],
+  );
+  assert.deepEqual(
+    filterStorePlugins(plugins, { query: "小组件", lang: "zh-CN" }).map((item) => item.LocalizedName),
+    ["Spotify", "Weather"],
+  );
+  assert.deepEqual(
+    filterStorePlugins(plugins, { query: "正在播放", lang: "zh-CN" }).map((item) => item.LocalizedName),
+    ["Spotify"],
+  );
 });

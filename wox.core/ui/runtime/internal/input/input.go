@@ -104,6 +104,7 @@ const (
 	PointerDown
 	PointerUp
 	PointerScroll
+	PointerMagnify
 )
 
 // PointerButton names the button involved in a pointer transition.
@@ -154,5 +155,7 @@ type PointerEvent struct {
 	// High-resolution wheels can deliver a single notch over several events.
 	WheelTicks  float64
 	ScrollPhase ScrollPhase
-	Modifiers   KeyModifiers
+	// Magnification is the fractional change since the previous pinch event (0.1 enlarges by 10%).
+	Magnification float32
+	Modifiers     KeyModifiers
 }

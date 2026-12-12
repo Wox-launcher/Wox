@@ -11,6 +11,7 @@ import (
 	"wox/ui/widget"
 	"wox/ui/widgetview"
 	"wox/ui/woxview"
+	"wox/util"
 )
 
 type WidgetCardProps struct {
@@ -49,10 +50,21 @@ func (p WidgetCardProps) heading(title string, width float32, icon string, acces
 	if p.Declaration.Template == widgetmodel.List {
 		defaultIcon = p.Declaration.TitleIcon
 	}
-	if p.Image != nil && (icon != "" || defaultIcon != "") {
+	// A lone stat owns the page heading. Grouped stats show their artwork
+	// beside each value so the card can keep its shared title icon.
+	var stat *widgetmodel.Metric
+	if s := p.Instance.Snapshot; s != nil && p.Declaration.Template == widgetmodel.Stats {
+		if first, end := p.Pages.Range(); end-first == 1 && end <= len(s.Stats) && s.Stats[first].Icon != "" {
+			stat = &s.Stats[first]
+		}
+	}
+	if p.Image != nil && (stat != nil || icon != "" || defaultIcon != "") {
 		size := t.Scaled(14)
 		var img *ui.Image
-		if icon != "" {
+		if stat != nil {
+			img = p.itemImage(stat.Icon, stat.IconTint, size)
+		}
+		if img == nil && icon != "" && (stat == nil || stat.Icon != icon) {
 			img = p.Image(icon, size)
 		}
 		if img == nil && defaultIcon != "" && defaultIcon != icon {
@@ -147,14 +159,22 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 	text := func(value string, size float32) widget.Widget { return cardText(value, width, t.Scaled(size), t.Text) }
 	var children []widget.Widget
 	value := ""
+	var listHeaderReading string
+	valid := s != nil && s.Validate(p.Declaration.Template) == nil
 	if p.Declaration.HasListHeader() && (s == nil || !s.Empty(widgetmodel.List) || s.EmptyState == nil) {
 		headerTitle := string(p.Declaration.Title)
-		children = append(children, p.heading(headerTitle, width, "", nil))
+		var headerIcon string
+		var headerAccessory widget.Widget
+		if valid {
+			headerIcon = s.TitleIcon
+			headerAccessory, listHeaderReading = widgetTitleAccessory(p, s.TitleAccessory, width)
+		}
+		children = append(children, p.heading(headerTitle, width, headerIcon, headerAccessory))
 		if headerTitle != "" {
 			title = headerTitle
 		}
 	}
-	if s == nil || s.Validate(p.Declaration.Template) != nil {
+	if !valid {
 		if p.Failed {
 			children = []widget.Widget{widgetMessage(p, title, p.Unavailable, width, height, true)}
 		} else {
@@ -222,11 +242,21 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 						value = s.Title
 					}
 				}
+				if listHeaderReading != "" {
+					if value == "" {
+						value = listHeaderReading
+					} else {
+						value = listHeaderReading + ", " + value
+					}
+				}
 				break
 			}
 			items := s.Items[first:end]
 			children = append(children, widget.Expanded{Child: widgetListPage(p, items, width)})
 			var titles []string
+			if listHeaderReading != "" {
+				titles = append(titles, listHeaderReading)
+			}
 			for _, item := range items {
 				titles = append(titles, item.Title)
 			}
@@ -272,9 +302,9 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 	return widgetScrollPager(p, card)
 }
 
-// chartTitleAccessory keeps short readings at their intrinsic width and reserves room
+// widgetTitleAccessory keeps short readings at their intrinsic width and reserves room
 // for the title on narrow cards. Accessibility retains the full reading.
-func chartTitleAccessory(p WidgetCardProps, spans []widgetmodel.TextSpan, width float32) (widget.Widget, string) {
+func widgetTitleAccessory(p WidgetCardProps, spans []widgetmodel.TextSpan, width float32) (widget.Widget, string) {
 	for _, span := range spans {
 		if span.Color != (widgetmodel.Color{}) || span.Icon != "" || span.Tooltip != "" {
 			return widgetAccessories(p, spans, "header", width)
@@ -439,13 +469,25 @@ func widgetListCell(p WidgetCardProps, item widgetmodel.Item, number int, conten
 	return widgetItemAction(p, item.Id, item.Title, action, number, cell)
 }
 
+// WidgetItemHotkey maps a one-based position on the current page to the shortcut used on both surfaces.
+func WidgetItemHotkey(number int) string {
+	if number < 1 || number > 10 {
+		return ""
+	}
+	return util.PrimaryHotkey(strconv.Itoa(number % 10))
+}
+
 // widgetItemAction gives each collection template the same focus, click and accessible activation behavior.
 func widgetItemAction(p WidgetCardProps, itemID, title, action string, number int, content widget.Widget) widget.Widget {
 	if p.Preview || action == "" {
 		return content
 	}
-	if p.Selected && !p.Declaration.HideShortcutBadges && number <= 10 {
-		badge := component.WoxCompactTag(strconv.Itoa(number%10), p.Theme.Text, p.Theme)
+	var shortcut string
+	if p.Selected {
+		shortcut = strings.Join(component.FormatHotkeyLabels(WidgetItemHotkey(number)), "+")
+	}
+	if shortcut != "" && !p.Declaration.HideShortcutBadges {
+		badge := component.WoxCompactTag(shortcut, p.Theme.Text, p.Theme)
 		content = widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: p.Theme.Scaled(2), Children: []widget.Widget{widget.Expanded{Child: content}, badge}}
 	}
 	cell := widget.Container{Child: content}
@@ -459,7 +501,7 @@ func widgetItemAction(p WidgetCardProps, itemID, title, action string, number in
 				body.Color = component.ControlHoverColor(ui.Color{}, p.Theme.Text)
 			}
 		}
-		return widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Hovered: hovered,
+		return widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Description: shortcut, Hovered: hovered,
 			Actions:  []ui.AccessibilityAction{ui.AccessibilityActionActivate},
 			OnAction: func(ui.AccessibilityAction, string) error { activate(); return nil },
 			// A clickable list item owns the highlight even over a nested icon hint. Passive rows keep the card highlight.

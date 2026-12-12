@@ -358,7 +358,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if err := a.runOnUI("open settings state", func() {
 		a.settingsWindow.beginSessionLocked(tab)
-		if windowContext.Path == widgetSettingsPath {
+		if isWidgetSettingsPath(windowContext.Path) {
 			a.widgets.editing = windowContext.Param
 			a.widgets.openManager()
 		} else {
@@ -843,7 +843,7 @@ func (a *App) onSettingsKey(event woxui.KeyEvent) bool {
 	}
 	if a.widgets.managerVisible(a.settingsWindow.tab) {
 		// The focused widget control already handled its keys. Text edits save on change;
-		// an unclaimed Return must not activate the selected row of the hidden Appearance page.
+		// an unclaimed Return must not activate the selected row of the hidden General page.
 		return event.Key == woxui.KeyEnter && event.Modifiers == 0
 	}
 	if a.pluginSettings.onPluginSettingsKey(event) {
@@ -1567,9 +1567,9 @@ func (a *App) openInstalledPluginSettings(pluginID string) {
 
 func settingTabForPath(path string) string {
 	switch strings.TrimSpace(path) {
-	case "", "/", "/general":
+	case "", "/", "/general", widgetSettingsPath, legacyWidgetSettingsPath:
 		return "general"
-	case "/ui", "/appearance", widgetSettingsPath:
+	case "/ui", "/appearance":
 		return "appearance"
 	case "/hotkeys", "hotkeys", "/query/hotkeys", "/hotkey":
 		return "hotkey"
@@ -1645,10 +1645,6 @@ func settingItemsForSnapshot(snapshot settingsSnapshot) []settingItem {
 		// Keep the compatibility option last, after the dynamic Glance control.
 		insertAt = len(items) - 1
 		items = append(items[:insertAt], append([]settingItem{primaryGlanceSettingItem(snapshot)}, items[insertAt:]...)...)
-		items = append(items, settingItem{key: "ShowHomepageResults", title: "Show frequent results", description: "Show frequently used and manually added results on the homepage.", value: strconv.FormatBool(snapshot.general.Data.ShowHomepageResults), choices: boolChoices})
-		if snapshot.general.Data.ShowHomepageResults {
-			items = append(items, settingItem{key: "HomepageMaxResultCount", value: strconv.Itoa(snapshot.general.Data.HomepageMaxResultCount), choices: resultCountChoices(setting.MinHomepageResultCount, setting.MaxHomepageResultCount)})
-		}
 	}
 	return items
 }
@@ -1774,7 +1770,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			idleSeconds = setting.DefaultPluginIdleExitSeconds
 		}
 		return []settingItem{
-			{key: "PluginIdleExitSeconds", title: "Idle exit timeout", description: "Automatically stop idle on-demand plugins after this many seconds (minimum 30).", value: fmt.Sprintf("%d", idleSeconds), text: true},
+			{key: "PluginIdleExitSeconds", title: "Idle exit timeout", description: "Automatically stop idle on-demand plugins after this many seconds (minimum 30)", value: fmt.Sprintf("%d", idleSeconds), text: true},
 			{key: "EnablePluginStandby", value: boolValue(data.EnablePluginStandby), choices: boolChoices},
 		}
 	case "debug":
@@ -1808,13 +1804,21 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "HideOnStart", title: "Start hidden", description: "Keep Wox hidden after startup", value: boolValue(data.HideOnStart), choices: boolChoices},
 			{key: "LaunchMode", title: "Launch mode", description: "Start fresh or continue the previous query", value: data.LaunchMode, choices: []settingChoice{{"fresh", "Fresh"}, {"continue", "Continue"}}},
 			{key: "StartPage", title: "Start page", description: "Content shown for an empty query", value: data.StartPage, choices: []settingChoice{{"blank", "Blank"}, {"homepage", "Homepage"}}},
-			{key: "HideOnLostFocus", title: "Hide on focus loss", description: "Dismiss the launcher when focus moves away", value: boolValue(data.HideOnLostFocus), choices: boolChoices},
-			{key: "UsePinYin", title: "Pinyin search", description: "Match Chinese text with Pinyin", value: boolValue(data.UsePinYin), choices: boolChoices},
-			{key: "SwitchInputMethodABC", title: "Switch input method", description: "Use the Latin input source when Wox opens", value: boolValue(data.SwitchInputMethodABC), choices: boolChoices},
-			{key: "HttpProxyEnabled", title: "HTTP proxy", value: boolValue(data.HttpProxyEnabled), choices: boolChoices},
-			{key: "HttpProxyUrl", title: "Proxy URL", value: data.HttpProxyURL, text: true, controlWidth: 300, disabled: !data.HttpProxyEnabled},
-			{key: "DeveloperAPIEnabled", title: "Local HTTP API", value: boolValue(data.DeveloperAPIEnabled), choices: boolChoices, disabled: data.EnablePrivacyMode},
 		}
+		if setting.NormalizeStartPage(setting.StartPage(data.StartPage)) == setting.StartPageHomepage {
+			items = append(items, settingItem{key: "ShowHomepageResults", title: "Show frequent results", description: "Show frequently used and manually added results on the homepage", value: boolValue(data.ShowHomepageResults), choices: boolChoices})
+			if data.ShowHomepageResults {
+				items = append(items, settingItem{key: "HomepageMaxResultCount", value: strconv.Itoa(data.HomepageMaxResultCount), choices: resultCountChoices(setting.MinHomepageResultCount, setting.MaxHomepageResultCount)})
+			}
+		}
+		items = append(items,
+			settingItem{key: "HideOnLostFocus", title: "Hide on focus loss", description: "Dismiss the launcher when focus moves away", value: boolValue(data.HideOnLostFocus), choices: boolChoices},
+			settingItem{key: "UsePinYin", title: "Pinyin search", description: "Match Chinese text with Pinyin", value: boolValue(data.UsePinYin), choices: boolChoices},
+			settingItem{key: "SwitchInputMethodABC", title: "Switch input method", description: "Use the Latin input source when Wox opens", value: boolValue(data.SwitchInputMethodABC), choices: boolChoices},
+			settingItem{key: "HttpProxyEnabled", title: "HTTP proxy", value: boolValue(data.HttpProxyEnabled), choices: boolChoices},
+			settingItem{key: "HttpProxyUrl", title: "Proxy URL", value: data.HttpProxyURL, text: true, controlWidth: 300, disabled: !data.HttpProxyEnabled},
+			settingItem{key: "DeveloperAPIEnabled", title: "Local HTTP API", value: boolValue(data.DeveloperAPIEnabled), choices: boolChoices, disabled: data.EnablePrivacyMode},
+		)
 		if !data.DeveloperAPIEnabled || data.EnablePrivacyMode {
 			return items
 		}

@@ -287,6 +287,12 @@ func getStorePluginDTOs(ctx context.Context) ([]dto.PluginDto, error) {
 		plugins[index].NameEn = manifests[index].GetNameEn(ctx)
 		plugins[index].Description = manifests[index].GetDescription(ctx)
 		plugins[index].DescriptionEn = manifests[index].GetDescriptionEn(ctx)
+		if installed {
+			plugins[index].Widgets = instance.WidgetDeclarations(ctx)
+		}
+		if len(plugins[index].Widgets) == 0 {
+			plugins[index].Widgets = manifests[index].WidgetDeclarations(ctx)
+		}
 		plugins[index] = convertPluginDto(ctx, plugins[index], instance)
 	}
 	return plugins, nil

@@ -108,3 +108,31 @@ func TestStoreManifestDTOStatistics(t *testing.T) {
 		t.Fatalf("statistics not preserved: %+v", got)
 	}
 }
+
+func TestStoreManifestWidgetCatalogMetadata(t *testing.T) {
+	otherOS := "Windows"
+	if plugin.IsAnySupportedInCurrentOS([]string{otherOS}) {
+		otherOS = "Linux"
+	}
+	manifest := plugin.StorePluginManifest{
+		Id:   "store-demo",
+		Name: "Store Demo",
+		Widgets: []plugin.StorePluginWidget{
+			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc"},
+			{Id: "other", Name: "Other OS", SupportedOS: []string{otherOS}},
+		},
+		I18n: map[string]map[string]string{
+			"en_US": {
+				"widget_clock":      "World Clock",
+				"widget_clock_desc": "Multiple time zones",
+			},
+		},
+	}
+	item := storeManifestDTOs([]plugin.StorePluginManifest{manifest})[0]
+	item.Widgets = manifest.WidgetDeclarations(t.Context())
+	got := pluginCatalogItems([]dto.PluginDto{item})[0]
+	want := []contract.PluginContribution{{Name: "World Clock", Description: "Multiple time zones"}}
+	if !reflect.DeepEqual(got.Widgets, want) {
+		t.Fatalf("store widget catalog items = %+v, want %+v", got.Widgets, want)
+	}
+}

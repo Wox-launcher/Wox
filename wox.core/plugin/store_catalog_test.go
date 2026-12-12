@@ -69,3 +69,36 @@ func TestPluginStoreUpdatedDateChangesSignature(t *testing.T) {
 		t.Fatal("updated date changes must refresh the store catalog")
 	}
 }
+
+func TestPluginStoreWidgetsChangeSignature(t *testing.T) {
+	store := &Store{}
+	without := []StorePluginManifest{{Id: "a", Version: "1"}}
+	withWidget := []StorePluginManifest{{Id: "a", Version: "1", Widgets: []StorePluginWidget{{Id: "clock", Name: "Clock"}}}}
+	if store.buildManifestSignature(without) == store.buildManifestSignature(withWidget) {
+		t.Fatal("widget changes must refresh the store catalog")
+	}
+}
+
+func TestStorePluginManifestWidgetDeclarationsFiltersOSAndTranslates(t *testing.T) {
+	otherOS := "Windows"
+	if IsAnySupportedInCurrentOS([]string{otherOS}) {
+		otherOS = "Linux"
+	}
+	manifest := StorePluginManifest{
+		Id: "demo",
+		Widgets: []StorePluginWidget{
+			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc"},
+			{Id: "other", Name: "Other OS Widget", SupportedOS: []string{otherOS}},
+		},
+		I18n: map[string]map[string]string{
+			"en_US": {
+				"widget_clock":      "World Clock",
+				"widget_clock_desc": "Show multiple time zones",
+			},
+		},
+	}
+	got := manifest.WidgetDeclarations(t.Context())
+	if len(got) != 1 || got[0].Id != "clock" || string(got[0].Name) != "World Clock" || string(got[0].Description) != "Show multiple time zones" {
+		t.Fatalf("WidgetDeclarations = %+v, want localized current-OS widget", got)
+	}
+}

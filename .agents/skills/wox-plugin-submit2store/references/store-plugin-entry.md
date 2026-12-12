@@ -25,6 +25,21 @@ Use this shape as the starting point and adapt it to the current plugin:
 }
 ```
 
+Add `Widgets` when the plugin declares homepage widgets (omit when the plugin has no widgets):
+
+```json
+"Widgets": [
+  {
+    "Id": "<widget-id>",
+    "Name": "<widget name or i18n:key>",
+    "Description": "<optional widget description or i18n:key>",
+    "SupportedOS": ["Windows", "Darwin", "Linux"]
+  }
+]
+```
+
+Keep each widget entry lightweight: include only `Id`, `Name`, optional `Description`, and optional `SupportedOS` (only needed when narrower than the plugin's `SupportedOS`, normalized to `Windows`, `Darwin`, `Linux`). Do not copy runtime-only declaration fields such as `Template`, `RefreshIntervalSeconds`, `SettingDefinitions`, or `PreviewMetrics`.
+
 Add `I18n` only when localized strings already exist and are ready to publish:
 
 ```json
@@ -46,6 +61,7 @@ Read fields from the local `plugin.json` for packaged plugins, or from the singl
 
 - `Id`, `Name`, `Author`, `Version`, `MinWoxVersion`, `Runtime`, `Description`: local metadata. Store `Runtime` is lowercase (`nodejs`, `python`).
 - `SupportedOS`: normalize to `Windows`, `Darwin`, `Linux` even if local metadata uses `Macos` or lowercase values.
+- `Widgets`: when local metadata declares `Widgets`, copy each widget's `Id`, `Name`, optional `Description`, and optional normalized `SupportedOS`. If `Name` or `Description` uses `i18n:<key>`, include the corresponding translations (from `plugin.json` `I18n` or `lang/<locale>.json`) in `I18n`. `ci/plugin.go` also keeps `Widgets` synchronized automatically on scheduled runs, but declaring it at submission time ensures widget filtering works immediately.
 - `DateCreated`: use the current local time. `DateUpdated`: use the latest release's publication time in UTC for packaged plugins, or the current UTC time for single-file plugins, in `YYYY-MM-DD HH:MM:SS` format.
 - `I18n`: add only when localized `plugin_name` / `plugin_description` strings are ready.
 
@@ -71,6 +87,7 @@ Prefer a public GitHub gist. Example: https://gist.github.com/qianlifeng/04a9609
 - Verify that `Id` is absent from the current upstream `store-plugin.json` before adding the object.
 - Verify that every URL is public and stable.
 - Verify that `ScreenshotUrls` contains at least one public image URL. Do not submit the entry without it.
+- If the plugin declares `Widgets`, verify that `Widgets` is included with normalized `SupportedOS` and that any `i18n:` keys used in widget `Name`/`Description` are present in `I18n`.
 - For single-file plugins, verify that `DownloadUrl` is a public unversioned gist raw URL, its path ends with `.js` or `.py`, and the gist file name matches.
 - For packaged plugins, verify that the latest-release URL downloads the published `.wox` file and its stable asset name and metadata meet the rules above.
 - Verify that the entry matches the existing JSON formatting in the cloned Wox repository.

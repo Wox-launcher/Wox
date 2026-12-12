@@ -62,6 +62,7 @@ func (m *Metadata) ValidateWidgets() error {
 type widgetAttempt struct {
 	lastError      string
 	pendingManual  bool
+	pendingResize  bool
 	manualInFlight bool
 	running        bool
 	next           time.Time
@@ -235,6 +236,7 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 	}
 	err := edit(&l)
 	presentationOnly := oldLayout.Enabled == l.Enabled && len(oldLayout.Instances) == len(l.Instances)
+	var resizedIDs []string
 	if err == nil {
 		ids := map[string]bool{}
 		if len(l.Instances) > widget.MaxCards {
@@ -262,7 +264,7 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 				}
 				columns = 0
 			}
-			if c.Id == "" || ids[c.Id] || c.Width < widget.MinWidth || c.Width > widget.RowColumns {
+			if c.Id == "" || ids[c.Id] || c.Width < widget.MinWidth || c.Width > widget.RowColumns || !c.AutoPage.Valid() {
 				err = errors.New("invalid widget layout")
 				break
 			}
@@ -280,6 +282,9 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 			}
 			if old.Background != c.Background || old.Snapshot != c.Snapshot || !old.UpdatedAt.Equal(c.UpdatedAt) {
 				presentationOnly = false
+			}
+			if old.Width != c.Width && l.Instances[n].Snapshot != nil {
+				resizedIDs = append(resizedIDs, c.Id)
 			}
 		}
 	}
@@ -300,8 +305,10 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 		if cb != nil {
 			cb()
 		}
-		// A divider or reorder changes only presentation; an in-flight snapshot still belongs to the same instance.
+		// A divider or reorder keeps cached snapshots and in-flight batches alive; resized cards
+		// still request a resize refresh while visible so width-aware providers can reformat.
 		if presentationOnly {
+			h.refreshResized(resizedIDs)
 			return nil
 		}
 		if !oldLayout.Enabled && l.Enabled {
@@ -316,6 +323,7 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 					}
 				}
 			}
+			h.refreshResized(resizedIDs)
 		}
 	}
 	return err
@@ -434,18 +442,57 @@ func (h *Widgets) appendProcessWakeups(ctx context.Context, runs map[string][]Pr
 
 // Refresh claims all currently due instances before launching one call per plugin.
 func (h *Widgets) Refresh(reason widget.Reason, id string) {
+	var ids map[string]bool
+	if id != "" {
+		ids = map[string]bool{id: true}
+	}
+	h.refreshFiltered(reason, ids, "", false)
+}
+
+// RefreshPluginVisible refreshes every pinned instance of one plugin while the
+// homepage or Settings preview is open, so async state transitions (such as
+// audio connecting -> playing) update cards without waking hidden plugins.
+func (h *Widgets) RefreshPluginVisible(pluginID string) {
+	if pluginID == "" {
+		return
+	}
+	h.refreshFiltered(widget.Manual, nil, pluginID, true)
+}
+
+// refreshResized batches width-changed cards into one resize request per plugin while visible.
+func (h *Widgets) refreshResized(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	target := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		target[id] = true
+	}
+	h.refreshFiltered(widget.Resize, target, "", true)
+}
+
+func (h *Widgets) refreshFiltered(reason widget.Reason, ids map[string]bool, pluginID string, visibleOnly bool) {
 	h.mu.Lock()
 	l := h.Layout()
 	if (!l.Enabled && h.previewChanged == nil) || len(l.Instances) == 0 {
 		h.mu.Unlock()
 		return
 	}
+	if visibleOnly && !h.visible && h.previewChanged == nil {
+		h.mu.Unlock()
+		return
+	}
 	now := time.Now()
 	groups := map[*Instance][]widgetJob{}
 	manual := reason == widget.Manual
+	resize := reason == widget.Resize
+	immediate := manual || resize
 	reason = h.refreshReasonLocked(reason)
 	for _, c := range l.Instances {
-		if id != "" && id != c.Id {
+		if len(ids) > 0 && !ids[c.Id] {
+			continue
+		}
+		if pluginID != "" && c.PluginId != pluginID {
 			continue
 		}
 		inst, d, ok := h.declaration(c)
@@ -465,14 +512,18 @@ func (h *Widgets) Refresh(reason widget.Reason, id string) {
 			if manual {
 				attempt.pendingManual = true
 				h.attempts.Store(c.Id, attempt)
+			} else if resize {
+				attempt.pendingResize = true
+				h.attempts.Store(c.Id, attempt)
 			}
 			continue
 		}
-		if !manual && !attempt.pendingManual && now.Before(deadline) {
+		if !immediate && !attempt.pendingManual && !attempt.pendingResize && now.Before(deadline) {
 			continue
 		}
 		attempt.manualInFlight = manual || attempt.pendingManual
 		attempt.pendingManual = false
+		attempt.pendingResize = false
 		attempt.running = true
 		h.attempts.Store(c.Id, attempt)
 		groups[inst] = append(groups[inst], widgetJob{c, d, h.revision})
@@ -495,7 +546,7 @@ func widgetRequest(c widget.Instance, d widget.Declaration) widget.Request {
 		values[def.Value.GetKey()] = def.Value.GetDefaultValue()
 	}
 	maps.Copy(values, c.Settings)
-	return widget.Request{InstanceId: c.Id, WidgetId: c.WidgetId, Settings: values}
+	return widget.Request{InstanceId: c.Id, WidgetId: c.WidgetId, Width: c.Width, Settings: values}
 }
 func widgetAvailable(i *Instance) bool {
 	return (i.Host == nil || !network.IsOffline() && !util.IsThirdPartyPluginsDisabled()) && (i.process == nil || !i.process.manualStop.Load() && !i.process.suspended.Load())
@@ -699,7 +750,8 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 	l := h.Layout()
 	l.Instances = slices.Clone(l.Instances)
 	updated := false
-	var repeat []string
+	var repeatManual []string
+	var repeatResize []string
 	canCommit := ctx.Err() == nil && widgetAvailable(i) && h.manager.GetPluginInstanceById(i.Metadata.Id) == i && !pluginInstanceDisabled(i)
 	now := time.Now()
 	for _, j := range jobs {
@@ -707,7 +759,9 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 		attempt.running = false
 		attempt.manualInFlight = false
 		if attempt.pendingManual {
-			repeat = append(repeat, j.instance.Id)
+			repeatManual = append(repeatManual, j.instance.Id)
+		} else if attempt.pendingResize {
+			repeatResize = append(repeatResize, j.instance.Id)
 		}
 		attempt.failures++
 		attempt.lastError = failures[j.instance.Id]
@@ -742,9 +796,10 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 	if cb != nil && visible {
 		cb()
 	}
-	for _, id := range repeat {
+	for _, id := range repeatManual {
 		h.Refresh(widget.Manual, id)
 	}
+	h.refreshResized(repeatResize)
 }
 
 // RunAction resolves a stable action against the latest snapshot before waking its provider.
@@ -798,7 +853,9 @@ func (h *Widgets) RunAction(ctx context.Context, id, action string) error {
 			return err
 		}
 		// A provider can reject a cached action when the session it referred to has already ended.
-		h.Refresh(widget.Manual, id)
+		// Refresh all pinned cards owned by this plugin so sibling cards (e.g. a media card and a
+		// favorites list) stay consistent after an action.
+		h.refreshFiltered(widget.Manual, nil, c.PluginId, false)
 		if !result.Success {
 			break
 		}

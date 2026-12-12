@@ -33,9 +33,28 @@ func TestDarwinErrorClassificationAndFormatting(t *testing.T) {
 	recLocal, _ := classifyDarwinTestError("NSURLErrorDomain", -1005, "", 0, false)
 	assert.False(t, recLocal)
 
+	recTimeout, _ := classifyDarwinTestError("NSURLErrorDomain", -1001, "", 0, true)
+	assert.True(t, recTimeout)
+	recBadResp, _ := classifyDarwinTestError("NSURLErrorDomain", -1011, "", 0, true)
+	assert.True(t, recBadResp)
+	recCMStall, _ := classifyDarwinTestError("CoreMediaErrorDomain", -16830, "", 0, true)
+	assert.True(t, recCMStall)
+	recCMStallLocal, _ := classifyDarwinTestError("CoreMediaErrorDomain", -16830, "", 0, false)
+	assert.False(t, recCMStallLocal)
+	recNestedCMStall, _ := classifyDarwinTestError("AVFoundationErrorDomain", -11800, "CoreMediaErrorDomain", -16830, true)
+	assert.True(t, recNestedCMStall)
+
 	recOther, msgOther := classifyDarwinTestError("AVFoundationErrorDomain", -11828, "", 0, true)
 	assert.False(t, recOther)
 	assert.Equal(t, "top failure", msgOther)
+}
+
+func TestDarwinLiveRebufferTargetProgression(t *testing.T) {
+	assert.Equal(t, 2.5, darwinLiveRebufferTargetSeconds(0))
+	assert.Equal(t, 5.0, darwinLiveRebufferTargetSeconds(1))
+	assert.Equal(t, 8.0, darwinLiveRebufferTargetSeconds(2))
+	assert.Equal(t, 12.0, darwinLiveRebufferTargetSeconds(3))
+	assert.Equal(t, 12.0, darwinLiveRebufferTargetSeconds(7))
 }
 
 func writeMinimalWAVDuration(t *testing.T, path string, durationSec float64) {

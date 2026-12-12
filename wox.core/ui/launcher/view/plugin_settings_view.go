@@ -63,6 +63,7 @@ type PluginListItem struct {
 	SortMetric        string
 	Badge             string
 	ShowSandboxedIcon bool
+	ShowWidgetsIcon   bool
 	ShowInstalledIcon bool
 	Icon              *woxui.Image
 	FallbackColor     woxui.Color
@@ -98,6 +99,7 @@ type PluginListProps struct {
 	Window                *woxui.Window
 	FilterIcon            *woxui.Image
 	SandboxedIcon         *woxui.Image
+	WidgetsIcon           *woxui.Image
 	InstalledIcon         *woxui.Image
 	InstalledSelectedIcon *woxui.Image
 	FilterLabel           string
@@ -111,6 +113,7 @@ type PluginListProps struct {
 	// LazyList calls it only for the visible window plus overscan.
 	ResolveIcon         func(id string) *woxui.Image
 	OnSandboxedHover    func(bool, woxui.Rect)
+	OnWidgetsHover      func(bool, woxui.Rect)
 	OnClear             func()
 	OnSearchKey         func(woxui.KeyEvent) bool
 	OnSearchFocusChange func(bool)
@@ -336,6 +339,16 @@ func pluginListRow(item PluginListItem, props PluginListProps, rowHeight float32
 		badge := woxcomponent.WoxTag(item.Badge, props.Theme.TextSecondary, props.Theme)
 		rowChildren = append(rowChildren, badge)
 	}
+	if item.ShowWidgetsIcon && props.WidgetsIcon != nil {
+		rowChildren = append(rowChildren, woxwidget.Gesture{
+			ID:        "plugin-list-widgets-" + item.ID,
+			OnHoverAt: props.OnWidgetsHover,
+			Child: woxwidget.Align{
+				Width: 20, Height: 44, Horizontal: 0.5, Vertical: 0.5,
+				Child: woxwidget.Image{Source: props.WidgetsIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
+			},
+		})
+	}
 	if item.ShowSandboxedIcon && props.SandboxedIcon != nil {
 		rowChildren = append(rowChildren, woxwidget.Gesture{
 			ID:        "plugin-list-sandboxed-" + item.ID,
@@ -520,6 +533,8 @@ type PluginStoreDetailProps struct {
 	SandboxedLabel    string
 	SandboxedIcon     *woxui.Image
 	OnSandboxedHover  func(bool, woxui.Rect)
+	WidgetsIcon       *woxui.Image
+	OnWidgetsHover    func(bool, woxui.Rect)
 	Statistics        []PluginHeaderStatistic
 	WebsiteLabel      string
 	WebsiteChipLabel  string
@@ -533,6 +548,7 @@ type PluginStoreDetailProps struct {
 	ScrollID          string
 	Keywords          *PluginFormProps
 	Commands          *PluginFormProps
+	Widgets           *PluginFormProps
 	Metadata          *PluginMetadataProps
 	Screenshot        *woxui.Image
 	ScreenshotLoading bool
@@ -765,15 +781,25 @@ func pluginMetadataRow(item PluginMetadataItem, width float32, theme woxcomponen
 func pluginStoreDetail(props PluginStoreDetailProps, width, height float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	return pluginEditor(PluginEditorProps{
 		Header:   PluginHeaderProps{Name: props.Name, Version: props.Version, Author: props.Author, Statistics: props.Statistics, DisabledLabel: props.DisabledLabel, Icon: props.Icon, FallbackColor: props.FallbackColor, Management: props.Management},
-		ScrollID: props.ScrollID, DescriptionDetail: &props, Keywords: props.Keywords, Commands: props.Commands, Metadata: props.Metadata, Error: props.Error,
+		ScrollID: props.ScrollID, DescriptionDetail: &props, Keywords: props.Keywords, Commands: props.Commands, Widgets: props.Widgets, Metadata: props.Metadata, Error: props.Error,
 	}, width, height, theme)
 }
 
 // pluginStoreDescriptionContent shares intrinsic description layout with the installed page.
 func pluginStoreDescriptionContent(props PluginStoreDetailProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	chips := make([]woxwidget.Widget, 0, 3)
+	chips := make([]woxwidget.Widget, 0, 4)
 	if props.Runtime != "" {
 		chips = append(chips, woxwidget.Gesture{ID: "plugin-runtime", OnHoverAt: props.OnRuntimeHover, Child: pluginStoreChip(props.Runtime, props.RuntimeIcon, nil, theme)})
+	}
+	if props.WidgetsIcon != nil {
+		chips = append(chips, woxwidget.Gesture{
+			ID:        "plugin-widgets-badge",
+			OnHoverAt: props.OnWidgetsHover,
+			Child: woxwidget.Align{
+				Width: 24, Height: 32, Horizontal: 0.5, Vertical: 0.5,
+				Child: woxwidget.Image{Source: props.WidgetsIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
+			},
+		})
 	}
 	if props.SandboxedIcon != nil {
 		chips = append(chips, woxwidget.Gesture{

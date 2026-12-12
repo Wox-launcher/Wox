@@ -22,6 +22,8 @@ pub enum WidgetGaugeStyle {
 pub struct WidgetRequest {
     pub instance_id: String,
     pub widget_id: String,
+    #[serde(default)]
+    pub width: i32,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub settings: HashMap<String, String>,
 }
@@ -42,6 +44,7 @@ pub enum WidgetReason {
     Interval,
     Background,
     Manual,
+    Resize,
 }
 
 impl GetWidgetSnapshotsOption {

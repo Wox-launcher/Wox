@@ -17,18 +17,23 @@ import (
 type widgetCommand string
 
 const (
-	widgetPluginAction    widgetCommand = ""
-	widgetShowError       widgetCommand = "error"
-	widgetRefresh         widgetCommand = "refresh"
-	widgetManage          widgetCommand = "manage"
-	widgetConfigurePlugin widgetCommand = "configure-plugin"
-	widgetRemove          widgetCommand = "remove"
-	widgetMoveLeft        widgetCommand = "move-left"
-	widgetMoveRight       widgetCommand = "move-right"
-	widgetShrink          widgetCommand = "shrink"
-	widgetGrow            widgetCommand = "grow"
-	widgetSettingsPath                  = "/appearance/widgets"
+	widgetPluginAction       widgetCommand = ""
+	widgetShowError          widgetCommand = "error"
+	widgetRefresh            widgetCommand = "refresh"
+	widgetManage             widgetCommand = "manage"
+	widgetConfigurePlugin    widgetCommand = "configure-plugin"
+	widgetRemove             widgetCommand = "remove"
+	widgetMoveLeft           widgetCommand = "move-left"
+	widgetMoveRight          widgetCommand = "move-right"
+	widgetShrink             widgetCommand = "shrink"
+	widgetGrow               widgetCommand = "grow"
+	widgetSettingsPath                     = "/general/widgets"
+	legacyWidgetSettingsPath               = "/appearance/widgets"
 )
+
+func isWidgetSettingsPath(path string) bool {
+	return path == widgetSettingsPath || path == legacyWidgetSettingsPath
+}
 
 // The footer shows the page-specific Enter target; layout commands live in the Actions panel.
 func (c widgetCard) actionPanelEntries() []actionPanelEntry {
@@ -46,10 +51,20 @@ func (c widgetCard) actionPanelEntries() []actionPanelEntry {
 				order = append(order, m.PlayPauseActionId, m.NextActionId, m.PreviousActionId)
 			}
 		}
-		if c.Snapshot.CardActionIds != nil {
-			first, end := c.pages.Range()
-			for i := first; i < end; i++ {
-				order = append(order, c.Snapshot.ItemActions(c.declaration.Template, i)...)
+		// Digits follow visible positions, including read-only rows. A shared
+		// action shows its first shortcut in the panel but accepts all of them.
+		first, end := c.pages.Range()
+		itemHotkeys := make(map[string][]string, end-first)
+		for i := first; i < end; i++ {
+			ids := c.Snapshot.ItemActions(c.declaration.Template, i)
+			if len(ids) == 0 {
+				continue
+			}
+			if c.Snapshot.CardActionIds != nil {
+				order = append(order, ids...)
+			}
+			if shortcut := view.WidgetItemHotkey(i - first + 1); shortcut != "" {
+				itemHotkeys[ids[0]] = append(itemHotkeys[ids[0]], shortcut)
 			}
 		}
 		descriptors := make(map[string]widget.Action, len(c.Snapshot.Actions))
@@ -64,8 +79,12 @@ func (c widgetCard) actionPanelEntries() []actionPanelEntry {
 			delete(descriptors, actionID)
 
 			id := "widget-" + c.Id + "-action-" + action.Id
-			entry := actionPanelEntry{ID: id, Key: id, Name: action.Title, ToolbarTitle: action.ToolbarTitle, SearchAliases: action.SearchAliases, Icon: fromCoreImage(icons.Get(view.WidgetActionIcon(c.Snapshot.Media, action.Id))),
-				Source: actionPanelSourceWidget, WidgetInstanceID: c.Id, WidgetActionID: action.Id, IsDefault: action.Id == primary}
+			entry := actionPanelEntry{
+				ID: id, Key: id, Name: action.Title, ToolbarTitle: action.ToolbarTitle, SearchAliases: action.SearchAliases,
+				Icon:   fromCoreImage(icons.Get(view.WidgetActionIcon(c.Snapshot.Media, action.Id))),
+				Source: actionPanelSourceWidget, WidgetInstanceID: c.Id, WidgetActionID: action.Id,
+				IsDefault: action.Id == primary, PanelHotkeys: itemHotkeys[action.Id],
+			}
 			if entry.IsDefault {
 				entry.Hotkey = "enter"
 			} else if media := c.Snapshot.Media; media != nil {

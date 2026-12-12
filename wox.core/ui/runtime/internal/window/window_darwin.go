@@ -1734,17 +1734,18 @@ func woxGoDarwinTextInput(context C.uintptr_t, kind C.uint8_t, text *C.char) {
 // woxGoDarwinPointer forwards AppKit mouse and trackpad events in logical coordinates.
 //
 //export woxGoDarwinPointer
-func woxGoDarwinPointer(context C.uintptr_t, kind C.uint8_t, x C.float, y C.float, button C.uint8_t, scrollX C.float, scrollY C.float, wheelTicks C.double, phase C.uint8_t, modifiers C.uint8_t) {
+func woxGoDarwinPointer(context C.uintptr_t, kind C.uint8_t, x C.float, y C.float, button C.uint8_t, scrollX C.float, scrollY C.float, wheelTicks C.double, phase C.uint8_t, magnification C.float, modifiers C.uint8_t) {
 	window := cgo.Handle(context).Value().(*platformWindow)
 	if window.options.OnPointer != nil {
 		window.options.OnPointer(PointerEvent{
-			Kind:        PointerEventKind(kind),
-			Position:    Point{X: float32(x), Y: float32(y)},
-			Button:      PointerButton(button),
-			Scroll:      Point{X: float32(scrollX), Y: float32(scrollY)},
-			WheelTicks:  float64(wheelTicks),
-			ScrollPhase: ScrollPhase(phase),
-			Modifiers:   KeyModifiers(modifiers),
+			Kind:          PointerEventKind(kind),
+			Position:      Point{X: float32(x), Y: float32(y)},
+			Button:        PointerButton(button),
+			Scroll:        Point{X: float32(scrollX), Y: float32(scrollY)},
+			WheelTicks:    float64(wheelTicks),
+			ScrollPhase:   ScrollPhase(phase),
+			Magnification: float32(magnification),
+			Modifiers:     KeyModifiers(modifiers),
 		})
 	}
 }

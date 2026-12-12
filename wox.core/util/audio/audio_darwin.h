@@ -21,5 +21,6 @@ void wox_darwin_media_set_volume(void *handle, float volume);
 double wox_darwin_media_position(void *handle);
 double wox_darwin_media_duration(void *handle);
 
-// Test helper: classifies an error code/domain (optionally nested) and writes the formatted message.
+// Test helpers: error classification and adaptive live rebuffer target progression.
 int wox_darwin_classify_test_error(const char *domain, int code, const char *nested_domain, int nested_code, int is_http, char *out_buf, int out_len);
+double wox_darwin_live_rebuffer_target_seconds(int stall_streak);
