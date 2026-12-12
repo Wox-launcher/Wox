@@ -30,6 +30,7 @@ type paginatedWidgetFixture struct {
 
 func (f *paginatedWidgetFixture) Layout() widgetmodel.Layout { return f.layout }
 func (f *paginatedWidgetFixture) Failed(string) bool         { return false }
+func (*paginatedWidgetFixture) Observe(bool, func())         {}
 func (f *paginatedWidgetFixture) Catalog(context.Context) []plugin.WidgetCandidate {
 	return []plugin.WidgetCandidate{{PluginId: "usage", Declaration: widgetmodel.Declaration{Id: "metrics", Template: widgetmodel.Gauges, RefreshIntervalSeconds: f.refreshIntervalSeconds}}}
 }
@@ -542,7 +543,7 @@ func TestWidgetManagerPreviewKeepsGlassWhenLauncherThemeChanges(t *testing.T) {
 	}
 }
 
-// Page selection follows each instance through normal snapshot deliveries and resize.
+// Page selection follows each instance through snapshot deliveries, hiding and resize.
 func TestWidgetPagesFollowInstance(t *testing.T) {
 	app := bindTestApp(&App{isPrimary: true, visible: true, show: showAppParams{StartPage: setting.StartPageHomepage}})
 	snapshot := &widgetmodel.Snapshot{Gauges: make([]widgetmodel.Metric, 10)}
@@ -550,7 +551,8 @@ func TestWidgetPagesFollowInstance(t *testing.T) {
 		{Id: "east", PluginId: "usage", WidgetId: "metrics", Width: 3, Snapshot: snapshot},
 		{Id: "west", PluginId: "usage", WidgetId: "metrics", Width: 9, Snapshot: snapshot},
 	}}}
-	app.readWidgetCards(f)
+	app.services = widgetPreviewTestServices{widgets: f}
+	app.setLauncherVisible(true)
 	app.selectWidgetCardPage("east", 3)
 	app.selectWidgetCardPage("west", 2)
 	app.readWidgetCards(f)
@@ -565,8 +567,15 @@ func TestWidgetPagesFollowInstance(t *testing.T) {
 	require.Equal(t, "west", app.widgets.focused)
 	// The west card keeps its seventh item visible when its page size drops from three to two.
 	require.Equal(t, 3, app.widgets.cards[0].pages.Index)
+	app.setLauncherVisible(false)
+	require.Empty(t, app.widgets.cards)
+	app.setLauncherVisible(true)
+	require.Equal(t, 3, app.widgets.cards[0].pages.Index)
+	require.Equal(t, 1, app.widgets.cards[1].pages.Index)
+	require.Empty(t, app.widgets.focused)
+	app.setLauncherVisible(false)
 	f.layout.Instances[1].Snapshot = &widgetmodel.Snapshot{Gauges: make([]widgetmodel.Metric, 2)}
-	app.readWidgetCards(f)
+	app.setLauncherVisible(true)
 	require.Zero(t, app.widgets.cards[1].pages.Index)
 	require.Equal(t, 1, app.widgets.cards[1].pages.Count())
 	require.Equal(t, 3, app.widgets.cards[0].pages.Index)

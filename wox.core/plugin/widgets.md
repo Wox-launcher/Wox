@@ -157,11 +157,12 @@ Return the items in priority order in one snapshot. Wox shows up to 12 items acr
 
 For charts that each need a full page at every card width, send `ChartPages` in display order. A nonempty `ChartPages` takes precedence over `Charts` and `Chart`. Each page contains a required `Chart` and can set its own `Title`, `TitleIcon`, and `TitleAccessory`. An optional `ActionId` references a snapshot action and makes it the Enter target on that page. For example, a service monitor can show a latency chart for each region and open that region's dashboard.
 
-| Template | ¼ | ⅓ | ½ | ⅔ | ¾ | Full |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Charts and list tiles | 1 | 1 | 2 | 2 | 3 | 4 |
-| Stats and gauges | 1 | 1 | 2 | 3 | 3 | 4 |
-| List rows | 3 | 3 | 6 | 6 | 9 | 9 |
+| Template | ¼ | ⅓ | 5/12 | ½ | ⅔ | ¾ | Full |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Charts and list tiles | 1 | 1 | 1 | 2 | 2 | 3 | 4 |
+| Stats | 1 | 1 | 2 | 2 | 3 | 3 | 4 |
+| Gauges | 1 | 1 | 1 | 2 | 3 | 3 | 4 |
+| List rows | 3 | 3 | 3 | 6 | 6 | 9 | 9 |
 
 List snapshots default to rows, with three rows per column. Set `"ListLayout": "tiles"` on the snapshot for side-by-side items. For chart collections, each entry in `Charts` is a complete chart. A nonempty `Charts` takes precedence over the single `Chart` field. Status, timer and media each show one view.
 
@@ -175,7 +176,7 @@ List widgets can declare `Title` (localizable text) and `TitleIcon` (a Wox image
 
 Existing list snapshots can still use `Title` for a short empty message. New widgets can declare a two-line `EmptyState` on every snapshot.
 
-Click a dot on the right of the card to select a page, or select the card and use ⌘⇧↑/↓ on macOS or Ctrl+Shift+↑/↓ on Windows and Linux. Page changes read the cached snapshot locally. Scheduled and manual refreshes continue on their own schedule. When the card changes width, Wox keeps the previously visible first item on screen when possible.
+Click a dot on the right of the card to select a page, or select the card and use ⌘⇧↑/↓ on macOS or Ctrl+Shift+↑/↓ on Windows and Linux. Each homepage card remembers its page when you hide and reopen the launcher or return from a search. Page changes read the cached snapshot locally. Scheduled and manual refreshes continue on their own schedule. When the card changes width, Wox keeps the previously visible first item on screen when possible.
 
 ## Refresh and actions
 

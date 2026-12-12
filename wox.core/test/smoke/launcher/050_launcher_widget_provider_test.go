@@ -247,6 +247,11 @@ plugin = WidgetPlugin()
 		}); err != nil {
 			t.Fatalf("clicking another card must dismiss the previous card's actions and select it: %v", err)
 		}
+		if err := c.Hide(ctx); err != nil {
+			t.Fatal(err)
+		}
+		smoke.ShowLauncher(t, ctx, c)
+		waitCard("Meter 3, Meter 4")
 		dot := "widget-page-" + strings.TrimPrefix(meters, "widget-card-") + "-3"
 		n, err := c.MovePointerTo(ctx, dot)
 		if err != nil {

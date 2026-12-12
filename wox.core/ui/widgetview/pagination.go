@@ -22,13 +22,13 @@ func Paginate(kind widget.Template, s *widget.Snapshot, width, firstItem int) Pa
 		if kind == widget.Gauges {
 			p.items = len(s.Gauges)
 		}
-		// Reserve half a row for two labeled readings so adjacent values stay visually distinct.
 		switch {
 		case width >= 12:
 			p.Size = 4
 		case width >= 8:
 			p.Size = 3
-		case width >= 6:
+		case width >= 6 || (kind == widget.Stats && width >= 5):
+			// Stats share any rings at the end of the row. Gauges need room for a dial or ring per reading.
 			p.Size = 2
 		}
 	case widget.Charts, widget.List:

@@ -15,17 +15,17 @@ func TestPaginationByWidth(t *testing.T) {
 		layout widget.ListLayout
 		sizes  []int
 	}{
-		{widget.Stats, "", []int{1, 1, 2, 3, 3, 4}},
-		{widget.Gauges, "", []int{1, 1, 2, 3, 3, 4}},
-		{widget.Charts, "", []int{1, 1, 2, 2, 3, 4}},
-		{widget.List, widget.ListTiles, []int{1, 1, 2, 2, 3, 4}},
-		{widget.List, "", []int{3, 3, 6, 6, 9, 9}},
+		{widget.Stats, "", []int{1, 1, 2, 2, 3, 3, 4}},
+		{widget.Gauges, "", []int{1, 1, 1, 2, 3, 3, 4}},
+		{widget.Charts, "", []int{1, 1, 1, 2, 2, 3, 4}},
+		{widget.List, widget.ListTiles, []int{1, 1, 1, 2, 2, 3, 4}},
+		{widget.List, "", []int{3, 3, 3, 6, 6, 9, 9}},
 	} {
 		s.ListLayout = test.layout
-		for i, width := range []int{3, 4, 6, 8, 9, 12} {
+		for i, width := range []int{3, 4, 5, 6, 8, 9, 12} {
 			size := test.sizes[i]
 			p := Paginate(test.kind, &s, width, 0)
-			require.Equal(t, size, p.Size)
+			require.Equal(t, size, p.Size, "template=%s width=%d", test.kind, width)
 			p.Select(99)
 			require.Equal(t, min(4, (12+size-1)/size)-1, p.Index)
 			_, end := p.Range()

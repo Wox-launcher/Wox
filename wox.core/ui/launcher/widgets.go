@@ -135,6 +135,11 @@ func (a *App) reconcileWidgetCardActionPanel() {
 	}
 }
 
+type widgetPageKey struct {
+	instanceID string
+	template   widgetmodel.Template
+}
+
 type widgetState struct {
 	layout      widgetmodel.Layout
 	homeScroll  *widget.ScrollController
@@ -145,11 +150,25 @@ type widgetState struct {
 	focused     string
 	hovered     string
 	cards       []widgetCard
+	firstItems  map[widgetPageKey]int
 	managing    bool
 	editing     string
 	message     string
 	previewing  bool
 	managerData *widgetManagerData
+}
+
+// Keep only the first visible item of each paged card when releasing snapshots and chart views.
+func (w *widgetState) releaseCards() {
+	for _, card := range w.cards {
+		if card.pages.Index > 0 {
+			if w.firstItems == nil {
+				w.firstItems = make(map[widgetPageKey]int)
+			}
+			w.firstItems[widgetPageKey{card.Id, card.declaration.Template}], _ = card.pages.Range()
+		}
+	}
+	w.cards = nil
 }
 
 func (a *App) widgetService() contract.Widgets {
@@ -180,7 +199,7 @@ func (a *App) syncHomepageWidgetRow() {
 	a.widgets.focused = ""
 	a.widgets.hovered = ""
 	if !visible {
-		a.widgets.cards = nil
+		a.widgets.releaseCards()
 		a.widgets.layout = widgetmodel.Layout{}
 		a.reconcileWidgetCardActionPanel()
 		s.Observe(false, nil)
@@ -206,8 +225,8 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 	defer a.reconcileWidgetCardActionPanel()
 	l := s.Layout()
 	a.widgets.layout = l
-	previous := a.widgets.cards
-	a.widgets.cards = nil
+	a.widgets.releaseCards()
+	defer clear(a.widgets.firstItems)
 	if !l.Enabled || len(l.Instances) == 0 {
 		a.widgets.focused = ""
 		a.widgets.hovered = ""
@@ -241,13 +260,7 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 			card.rowLeft = float32(columns) / float32(max(1, totalWidth))
 			columns += card.Width
 			card.rowRight = float32(columns) / float32(max(1, totalWidth))
-			first := 0
-			for _, old := range previous {
-				if old.Id == card.Id && old.declaration.Template == card.declaration.Template {
-					first, _ = old.pages.Range()
-					break
-				}
-			}
+			first := a.widgets.firstItems[widgetPageKey{card.Id, card.declaration.Template}]
 			card.pages = widgetview.Paginate(card.declaration.Template, card.Snapshot, card.Width*widgetmodel.RowColumns/max(1, totalWidth), first)
 		}
 	}
