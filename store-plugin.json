@@ -3001,5 +3001,34 @@
     },
     "StarCount": 0,
     "DownloadCount": 0
+  },
+  {
+    "Id": "6a56d6e2-29a5-4e32-989d-df277e987552",
+    "Name": "OCR Text Grab",
+    "Author": "Jeremy Shovan",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.0.0",
+    "Runtime": "nodejs",
+    "Description": "Copy text from screenshots — grab a screen region or OCR the image on your clipboard. Uses Apple Vision on macOS, Windows.Media.Ocr on Windows, and tesseract on Linux.",
+    "IconUrl": "https://raw.githubusercontent.com/jshovan/wox-plugin-ocr/main/images/app.svg",
+    "Website": "https://github.com/jshovan/wox-plugin-ocr",
+    "DownloadUrl": "https://github.com/jshovan/wox-plugin-ocr/releases/latest/download/wox.plugin.wox-plugin-ocr.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/jshovan/wox-plugin-ocr/main/docs/screenshot.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-11 21:10:00",
+    "DateUpdated": "2026-12-11 21:10:00",
+    "Permissions": {
+      "Capabilities": [
+        "clipboard_write"
+      ]
+    },
+    "StarCount": 0,
+    "DownloadCount": 0
   }
 ]
