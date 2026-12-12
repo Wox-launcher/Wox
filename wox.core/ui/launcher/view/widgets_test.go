@@ -729,6 +729,7 @@ func TestWidgetCardHeaderAlignment(t *testing.T) {
 				{widgetmodel.Gauges, widgetmodel.Snapshot{Gauges: metrics[:1]}, 0},
 				{widgetmodel.Timer, widgetmodel.Snapshot{Timer: &widgetmodel.Clock{}}, 0},
 				{widgetmodel.List, widgetmodel.Snapshot{Items: []widgetmodel.Item{}}, 0},
+				{widgetmodel.List, widgetmodel.Snapshot{EmptyState: &widgetmodel.EmptyState{Title: "No unread notifications"}}, 0},
 			} {
 				tc.snapshot.InstanceId = "sample"
 				require.NoError(t, tc.snapshot.Validate(tc.template))
@@ -913,8 +914,9 @@ func TestWidgetItemShortcutBadge(t *testing.T) {
 		shortcut = "Cmd+1"
 	}
 	for _, hide := range []bool{false, true} {
-		var action string
-		p := WidgetCardProps{Selected: true, Declaration: widgetmodel.Declaration{HideShortcutBadges: hide}, OnAction: func(id string) { action = id }}
+		var selected, action string
+		p := WidgetCardProps{Selected: true, Declaration: widgetmodel.Declaration{HideShortcutBadges: hide},
+			OnSelectItem: func(id string) { selected = id }, OnActivateItem: func(_ string, id string) { action = id }}
 		host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
 			return widgetItemAction(p, "mix", "Rain", "toggle", 1, widget.Container{Width: 150, Height: 24})
 		})
@@ -926,9 +928,15 @@ func TestWidgetItemShortcutBadge(t *testing.T) {
 			return n.Role == ui.AccessibilityRoleButton && n.Label == "Rain" && n.Description == shortcut
 		}))
 		pos := ui.Point{X: 140, Y: 12}
-		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
-		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
-		require.Equal(t, "toggle", action)
+		click := func() {
+			host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+			host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		}
+		click()
+		require.Equal(t, "mix", selected)
+		require.Empty(t, action, "single click must select without executing")
+		click()
+		require.Equal(t, "toggle", action, "double click must execute item action")
 		host.Dispose()
 	}
 }
@@ -953,10 +961,10 @@ func TestWidgetListTruncatedTooltip(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := &widgetmodel.Snapshot{InstanceId: "list", ListLayout: tc.layout, Items: []widgetmodel.Item{tc.item}, Actions: []widgetmodel.Action{{Id: "open", Title: "Open"}}}
-				var action string
+				var selected, action string
 				p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "list", Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "List", Template: widgetmodel.List},
 					Width: 90, Height: 68, Pages: widgetview.Paginate(widgetmodel.List, s, 3, 0),
-					OnSelect: func() { action = "select" }, OnAction: func(id string) { action = id }}
+					OnSelect: func() { selected = "card" }, OnSelectItem: func(id string) { selected = id }, OnActivateItem: func(_ string, id string) { action = id }}
 				p.OnHover = func(inside bool) { p.Hovered = inside }
 				host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
 				defer host.Dispose()
@@ -974,6 +982,9 @@ func TestWidgetListTruncatedTooltip(t *testing.T) {
 				require.False(t, host.HasOverlay())
 				time.Sleep(component.HoverTooltipDelay)
 				render()
+				require.False(t, host.HasOverlay(), "widget tooltip must wait longer than the default control dwell")
+				time.Sleep(widgetHoverTooltipDelay - component.HoverTooltipDelay)
+				render()
 				render()
 				require.Equal(t, tc.want != "", host.HasOverlay())
 				if tc.want != "" {
@@ -984,9 +995,14 @@ func TestWidgetListTruncatedTooltip(t *testing.T) {
 				host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
 				host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
 				if tc.item.ActionId != "" {
+					require.Equal(t, tc.item.Id, selected)
+					require.Empty(t, action)
+					host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+					host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
 					require.Equal(t, tc.item.ActionId, action)
 				} else {
-					require.Equal(t, "select", action)
+					require.Equal(t, "card", selected)
+					require.Empty(t, action)
 				}
 				p.Width = 400
 				render()
@@ -1001,10 +1017,11 @@ func TestWidgetListNestedTooltip(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		item := widgetmodel.Item{Id: "article", Title: "A long title for a narrow article card", Icon: "feed", IconTooltip: "Source", ActionId: "open"}
 		s := &widgetmodel.Snapshot{InstanceId: "feed", Items: []widgetmodel.Item{item}, Actions: []widgetmodel.Action{{Id: "open", Title: "Open"}}}
-		var action string
+		var selected, action string
 		p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "feed", Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "News", Template: widgetmodel.List},
 			Width: 160, Height: 68, Pages: widgetview.Paginate(widgetmodel.List, s, 3, 0), Selected: true,
-			Image: func(string, float32) *ui.Image { return nil }, OnAction: func(id string) { action = id }}
+			Image:        func(string, float32) *ui.Image { return nil },
+			OnSelectItem: func(id string) { selected = id }, OnActivateItem: func(_ string, id string) { action = id }}
 		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
 		defer host.Dispose()
 		host.AttachServices(actionSearchHostServices{})
@@ -1021,12 +1038,19 @@ func TestWidgetListNestedTooltip(t *testing.T) {
 			require.False(t, host.HasOverlay())
 			time.Sleep(component.HoverTooltipDelay)
 			render()
+			require.False(t, host.HasOverlay())
+			time.Sleep(widgetHoverTooltipDelay - component.HoverTooltipDelay)
+			render()
 			require.Equal(t, want, host.OverlayOwner())
 			require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool {
 				return n.AutomationID == "widget-item-feed-article" && n.Hovered
 			}))
 		}
 		hover(iconPos, "widget-feed-list-0-icon/trigger")
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: iconPos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: iconPos})
+		require.Equal(t, "article", selected)
+		require.Empty(t, action)
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: iconPos})
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: iconPos})
 		require.Equal(t, "open", action)
@@ -1037,7 +1061,7 @@ func TestWidgetListNestedTooltip(t *testing.T) {
 		p.Preview = true
 		render()
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: iconPos})
-		time.Sleep(component.HoverTooltipDelay)
+		time.Sleep(widgetHoverTooltipDelay)
 		render()
 		require.False(t, host.HasOverlay())
 	})
@@ -1062,11 +1086,13 @@ func TestWidgetListPageAtFractionalScale(t *testing.T) {
 				p.Height = WidgetCardHeight(p.Declaration)
 				p.Pages = widgetview.Paginate(widgetmodel.List, s, 6, 0)
 				p.OnPage = p.Pages.Select
-				var actions []string
-				p.OnAction = func(id string) { actions = append(actions, id) }
+				var selectedItems, actions []string
+				p.OnSelectItem = func(id string) { selectedItems = append(selectedItems, id) }
+				p.OnActivateItem = func(_ string, id string) { actions = append(actions, id) }
 				p.OnHover = func(inside bool) { p.Hovered = inside }
+				var menuItem string
 				var menuAt ui.Point
-				p.OnMenu = func(pos ui.Point) { menuAt = pos }
+				p.OnItemMenu = func(id string, pos ui.Point) { menuItem, menuAt = id, pos }
 				host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
 				defer host.Dispose()
 				host.AttachServices(actionSearchHostServices{})
@@ -1129,12 +1155,17 @@ func TestWidgetListPageAtFractionalScale(t *testing.T) {
 					require.Equal(t, []string{id}, hovered)
 					host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonSecondary, Position: pos})
 					host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonSecondary, Position: pos})
+					require.Equal(t, item.Id, menuItem)
 					require.Equal(t, pos, menuAt)
 					require.Empty(t, actions)
 					host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
 					host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+					require.Equal(t, []string{item.Id}, selectedItems)
+					require.Empty(t, actions)
+					host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+					host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
 					require.Equal(t, []string{item.ActionId}, actions)
-					actions = nil
+					selectedItems, actions = nil, nil
 				}
 			})
 		}
@@ -1242,7 +1273,8 @@ func TestWidgetEmptyStateTransitions(t *testing.T) {
 	for _, preview := range []bool{false, true} {
 		s := widgetmodel.Snapshot{InstanceId: "focus", EmptyState: &widgetmodel.EmptyState{Title: "Ready?", Subtitle: "Start session"}, Actions: []widgetmodel.Action{{Id: "start", Title: "Start"}}}
 		p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "focus", Snapshot: &s}, Declaration: widgetmodel.Declaration{Name: "Focus", Icon: "app", Template: widgetmodel.Timer}, Width: 160, Height: 68, Preview: preview, NoData: "No data", Unavailable: "Unavailable"}
-		calls := 0
+		selects, calls := 0, 0
+		p.OnSelect = func() { selects++ }
 		p.OnActivate = func() { calls++ }
 		var icons []string
 		p.Image = func(src string, _ float32) *ui.Image { icons = append(icons, src); return nil }
@@ -1257,9 +1289,14 @@ func TestWidgetEmptyStateTransitions(t *testing.T) {
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
 		if preview {
+			require.Zero(t, selects)
 			require.Zero(t, calls)
 		} else {
-			require.Equal(t, 1, calls)
+			require.Equal(t, 1, selects)
+			require.Zero(t, calls, "empty state single click must select instead of executing")
+			host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+			host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+			require.Equal(t, 1, calls, "empty state double click must execute")
 		}
 		s.Timer = &widgetmodel.Clock{EndsAtMs: 12000, PausedAtMs: 2000, DurationMs: 12000}
 		host.Frame(&ui.DisplayList{}, frame)
@@ -1273,26 +1310,122 @@ func TestWidgetEmptyStateTransitions(t *testing.T) {
 	}
 }
 
-// The corner artwork belongs to the host and does not depend on the text width or the template's list header.
+// Message cards anchor their manifest icon in the top-left header slot to match
+// every other widget card, and horizontally center empty-state body copy.
 func TestWidgetMessageCorner(t *testing.T) {
 	icon, err := ui.NewImage(&image.RGBA{Pix: []byte{255, 0, 0, 255}, Stride: 4, Rect: image.Rect(0, 0, 1, 1)})
 	require.NoError(t, err)
-	for _, kind := range []widgetmodel.Template{widgetmodel.List, widgetmodel.Timer, widgetmodel.Status} {
-		s := &widgetmodel.Snapshot{InstanceId: "sample", EmptyState: &widgetmodel.EmptyState{Title: "Ready?", Subtitle: "Start session"}}
-		if kind == widgetmodel.Status {
-			s.EmptyState = nil
-			s.Status = &widgetmodel.StatusData{Title: "Ready", Description: "Operational"}
+	var findText func(widget.Widget, string) (widget.TextBlock, bool)
+	findText = func(w widget.Widget, value string) (widget.TextBlock, bool) {
+		switch node := w.(type) {
+		case widget.TextBlock:
+			return node, node.Value == value
+		case widget.Semantics:
+			return findText(node.Child, value)
+		case widget.Gesture:
+			return findText(node.Child, value)
+		case widget.Container:
+			return findText(node.Child, value)
+		case widget.Clip:
+			return findText(node.Child, value)
+		case widget.Align:
+			return findText(node.Child, value)
+		case widget.Expanded:
+			return findText(node.Child, value)
+		case widget.Flex:
+			for _, child := range node.Children {
+				if found, ok := findText(child, value); ok {
+					return found, true
+				}
+			}
 		}
-		p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "sample", Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "Widget", Template: kind, Icon: "app"}, Width: 160, Height: 68, Preview: true, Image: func(string, float32) *ui.Image { return icon }}
-		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		return widget.TextBlock{}, false
+	}
+	for _, tc := range []struct {
+		name         string
+		kind         widgetmodel.Template
+		decl         widgetmodel.Declaration
+		snapshot     *widgetmodel.Snapshot
+		height       float32
+		headerText   string
+		bodyText     string
+		wantCentered bool
+	}{
+		{
+			name:         "list-empty-subtitle",
+			kind:         widgetmodel.List,
+			decl:         widgetmodel.Declaration{Name: "Widget", Template: widgetmodel.List, Icon: "app"},
+			snapshot:     &widgetmodel.Snapshot{InstanceId: "sample", EmptyState: &widgetmodel.EmptyState{Title: "Ready?", Subtitle: "Start session"}},
+			height:       68,
+			headerText:   "Ready?",
+			bodyText:     "Start session",
+			wantCentered: true,
+		},
+		{
+			name:         "list-single-line-empty",
+			kind:         widgetmodel.List,
+			decl:         widgetmodel.Declaration{Name: "Unread notifications", Title: "Unread notifications", Template: widgetmodel.List, Icon: "app"},
+			snapshot:     &widgetmodel.Snapshot{InstanceId: "sample", EmptyState: &widgetmodel.EmptyState{Title: "No unread notifications"}},
+			height:       90,
+			headerText:   "Unread notifications",
+			bodyText:     "No unread notifications",
+			wantCentered: true,
+		},
+		{
+			name:         "list-empty-title",
+			kind:         widgetmodel.List,
+			decl:         widgetmodel.Declaration{Name: "Plugin Processes", Title: "Plugin Processes", TitleIcon: "app", Template: widgetmodel.List, Icon: "app"},
+			snapshot:     &widgetmodel.Snapshot{InstanceId: "sample", Title: "No running plugins", Items: []widgetmodel.Item{}},
+			height:       90,
+			headerText:   "Plugin Processes",
+			bodyText:     "No running plugins",
+			wantCentered: true,
+		},
+		{
+			name:         "timer-empty",
+			kind:         widgetmodel.Timer,
+			decl:         widgetmodel.Declaration{Name: "Widget", Template: widgetmodel.Timer, Icon: "app"},
+			snapshot:     &widgetmodel.Snapshot{InstanceId: "sample", EmptyState: &widgetmodel.EmptyState{Title: "Ready?", Subtitle: "Start session"}},
+			height:       68,
+			headerText:   "Ready?",
+			bodyText:     "Start session",
+			wantCentered: true,
+		},
+		{
+			name:         "status",
+			kind:         widgetmodel.Status,
+			decl:         widgetmodel.Declaration{Name: "Widget", Template: widgetmodel.Status, Icon: "app"},
+			snapshot:     &widgetmodel.Snapshot{InstanceId: "sample", Status: &widgetmodel.StatusData{Title: "Ready", Description: "Operational"}},
+			height:       68,
+			bodyText:     "Operational",
+			wantCentered: false,
+		},
+	} {
+		p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "sample", Snapshot: tc.snapshot}, Declaration: tc.decl, Width: 160, Height: tc.height, Preview: true, Image: func(string, float32) *ui.Image { return icon }}
+		card := WidgetCard(p)
+		if tc.headerText != "" {
+			header, ok := findText(card, tc.headerText)
+			require.True(t, ok, tc.name)
+			require.False(t, header.Centered, tc.name)
+		}
+		body, ok := findText(card, tc.bodyText)
+		require.True(t, ok, tc.name)
+		require.Equal(t, tc.wantCentered, body.Centered, tc.name)
+		require.Equal(t, float32(140), body.Width, tc.name)
+
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return card })
 		host.AttachServices(actionSearchHostServices{})
 		dl := &ui.DisplayList{}
-		host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: 160, Height: 68}, PixelSize: ui.PixelSize{Width: 240, Height: 102}, Scale: 1.5})
-		r, err := ui.NewSoftwareRenderer(160, 68)
+		host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: 160, Height: tc.height}, PixelSize: ui.PixelSize{Width: 240, Height: int(tc.height * 1.5)}, Scale: 1.5})
+		require.Empty(t, host.Snapshot().Diagnostics, tc.name)
+		r, err := ui.NewSoftwareRenderer(160, int(tc.height))
 		require.NoError(t, err)
 		require.NoError(t, r.Render(dl))
-		require.Equal(t, uint8(255), r.RGBA().RGBAAt(141, 10).R, kind)
-		require.Zero(t, r.RGBA().RGBAAt(18, 10).R, kind)
+		require.Equal(t, uint8(255), r.RGBA().RGBAAt(16, 12).R, tc.name)
+		require.Zero(t, r.RGBA().RGBAAt(141, 12).R, tc.name)
+		if tc.name == "list-single-line-empty" {
+			require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool { return n.Value == "No unread notifications" }))
+		}
 		host.Dispose()
 	}
 }
@@ -1382,4 +1515,286 @@ func TestWidgetSeriesDecimatesDenseRunAndPreservesGaps(t *testing.T) {
 		}
 	}
 	require.True(t, hasSpike, "decimated widgetSeries must preserve peak extrema")
+}
+
+// Cards with explicit CardActionIds and media card bodies select on single click and activate on double click,
+// while inline transport buttons and pagination dots stay single-click.
+func TestWidgetCardExplicitActionRequiresDoubleClick(t *testing.T) {
+	t.Run("explicit card action", func(t *testing.T) {
+		s := &widgetmodel.Snapshot{
+			InstanceId:    "weather",
+			Stats:         []widgetmodel.Metric{{Id: "temp", Value: "11°C", Label: "Soochow", Tooltip: "Light rain · Feels like 8°C", ActionIds: []string{"open"}}},
+			CardActionIds: []string{"open"},
+			Actions:       []widgetmodel.Action{{Id: "open", Title: "Open weather"}},
+		}
+		selects, activates, menus := 0, 0, 0
+		p := WidgetCardProps{
+			Instance: widgetmodel.Instance{Id: "weather", Snapshot: s},
+			Declaration: widgetmodel.Declaration{
+				Name: "Soochow", Template: widgetmodel.Stats,
+			},
+			Width: 180, Height: 68, Pages: widgetview.Paginate(widgetmodel.Stats, s, 4, 0),
+			OnSelect:   func() { selects++ },
+			OnActivate: func() { activates++ },
+			OnMenu:     func(ui.Point) { menus++ },
+		}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 180, Height: 68}, Scale: 1}
+		host.Frame(&ui.DisplayList{}, frame)
+		metricBounds, ok := host.BoundsForKey("widget-weather-metric-0/trigger")
+		require.True(t, ok, "metric tooltip trigger must exist")
+		pos := ui.Point{X: metricBounds.X + metricBounds.Width/2, Y: metricBounds.Y + metricBounds.Height/2}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, 1, selects, "clicking a stats metric with a tooltip must select the card")
+		require.Zero(t, activates)
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, 1, activates, "double-clicking a stats metric with a tooltip must activate the card")
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonSecondary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonSecondary, Position: pos})
+		require.Equal(t, 1, menus, "right-clicking a stats metric with a tooltip must open the card menu")
+	})
+
+	t.Run("multi-ring stats without item actions defer clicks to card", func(t *testing.T) {
+		f1, f2 := 0.4, 0.7
+		s := &widgetmodel.Snapshot{
+			InstanceId: "load",
+			Stats: []widgetmodel.Metric{
+				{Label: "CPU", Value: "40%", Fraction: &f1, Tooltip: "CPU usage"},
+				{Label: "RAM", Value: "70%", Fraction: &f2, Tooltip: "RAM usage"},
+			},
+			CardActionIds: []string{"open"},
+			Actions:       []widgetmodel.Action{{Id: "open", Title: "Open monitor"}},
+		}
+		selects, activates := 0, 0
+		p := WidgetCardProps{
+			Instance: widgetmodel.Instance{Id: "load", Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "System", Template: widgetmodel.Stats},
+			Width: 260, Height: 68, Pages: widgetview.Paginate(widgetmodel.Stats, s, 6, 0),
+			OnSelect: func() { selects++ }, OnActivate: func() { activates++ },
+		}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 260, Height: 68}, Scale: 1})
+		b, ok := host.BoundsForKey("widget-load-metric-0/trigger")
+		require.True(t, ok)
+		pos := ui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, 1, selects)
+		require.Zero(t, activates)
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, 1, activates)
+	})
+
+	t.Run("media card body vs transport buttons", func(t *testing.T) {
+		s := &widgetmodel.Snapshot{
+			InstanceId:    "music",
+			Media:         &widgetmodel.MediaData{Title: "Song", Subtitle: "Artist", PlayPauseActionId: "toggle", NextActionId: "next"},
+			CardActionIds: []string{},
+			Actions:       []widgetmodel.Action{{Id: "toggle", Title: "Play"}, {Id: "next", Title: "Next"}},
+		}
+		selects, activates := 0, 0
+		var inlineActions []string
+		p := WidgetCardProps{
+			Instance:    widgetmodel.Instance{Id: "music", Snapshot: s},
+			Declaration: widgetmodel.Declaration{Name: "Media", Template: widgetmodel.Media},
+			Width:       260, Height: 84,
+			OnSelect:   func() { selects++ },
+			OnActivate: func() { activates++ },
+			OnAction:   func(id string) { inlineActions = append(inlineActions, id) },
+		}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 260, Height: 84}, Scale: 1}
+		host.Frame(&ui.DisplayList{}, frame)
+
+		// Single-clicking the media card body selects; double-clicking activates.
+		bodyPos := ui.Point{X: 20, Y: 20}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: bodyPos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: bodyPos})
+		require.Equal(t, 1, selects)
+		require.Zero(t, activates)
+		require.Empty(t, inlineActions)
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: bodyPos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: bodyPos})
+		require.Equal(t, 1, activates)
+
+		// Explicit transport button still triggers on a single click.
+		toggleBounds, ok := host.BoundsForKey("widget-music-toggle")
+		require.True(t, ok)
+		togglePos := ui.Point{X: toggleBounds.X + toggleBounds.Width/2, Y: toggleBounds.Y + toggleBounds.Height/2}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: togglePos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: togglePos})
+		require.Equal(t, []string{"toggle"}, inlineActions)
+	})
+}
+
+// Single-clicking a list item highlights only that item, retains double-tap identity across the rebuild,
+// and clicking the card header switches back to card-level selection.
+func TestWidgetListItemSelectionVisualAndDoubleClick(t *testing.T) {
+	s := &widgetmodel.Snapshot{
+		InstanceId:    "procs",
+		CardActionIds: []string{"open-all"},
+		Items: []widgetmodel.Item{
+			{Id: "local", Title: "LocalSend", ActionIds: []string{"open-local"}},
+			{Id: "github", Title: "GitHub", ActionIds: []string{"open-github"}},
+		},
+		Actions: []widgetmodel.Action{
+			{Id: "open-all", Title: "Open processes"},
+			{Id: "open-local", Title: "LocalSend settings"},
+			{Id: "open-github", Title: "GitHub settings"},
+		},
+	}
+	selBg := ui.Color{R: 30, G: 110, B: 240, A: 255}
+	cardBg := ui.Color{R: 32, G: 36, B: 40, A: 255}
+	var activatedItem, activatedAction string
+	p := WidgetCardProps{
+		Instance:    widgetmodel.Instance{Id: "procs", Snapshot: s},
+		Declaration: widgetmodel.Declaration{Name: "Processes", Title: "Processes", Template: widgetmodel.List},
+		Width:       260, Height: WidgetCardHeight(widgetmodel.Declaration{Template: widgetmodel.List, Title: "Processes"}),
+		Pages:      widgetview.Paginate(widgetmodel.List, s, 6, 0),
+		Background: cardBg,
+		Theme: component.ControlTheme{
+			Text:                ui.Color{R: 230, G: 230, B: 230, A: 255},
+			TextSecondary:       ui.Color{R: 150, G: 150, B: 150, A: 255},
+			SelectionBackground: selBg,
+			SelectionText:       ui.Color{R: 255, G: 255, B: 255, A: 255},
+		},
+		SelectedSubtitle: ui.Color{R: 220, G: 220, B: 220, A: 255},
+	}
+	p.OnSelect = func() { p.Selected, p.SelectedItemID = true, "" }
+	p.OnSelectItem = func(id string) { p.Selected, p.SelectedItemID = true, id }
+	p.OnActivateItem = func(id, act string) { activatedItem, activatedAction = id, act }
+
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: int(p.Width), Height: int(p.Height)}, Scale: 1}
+	render := func() *image.RGBA {
+		dl := &ui.DisplayList{}
+		host.Frame(dl, frame)
+		r, err := ui.NewSoftwareRenderer(frame.PixelSize.Width, frame.PixelSize.Height)
+		require.NoError(t, err)
+		require.NoError(t, r.Render(dl))
+		return r.RGBA()
+	}
+	render()
+
+	itemBounds, ok := host.BoundsForKey("widget-item-procs-github")
+	require.True(t, ok)
+	itemPos := ui.Point{X: itemBounds.X + itemBounds.Width/2, Y: itemBounds.Y + itemBounds.Height/2}
+
+	// Click 1 selects only GitHub; card itself stays unselected while shortcut badges appear on all items.
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: itemPos})
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: itemPos})
+	img := render()
+	require.Empty(t, activatedAction)
+	var selectedNodes []string
+	shortcuts := map[string]string{}
+	for _, n := range host.Snapshot().Tree.Nodes {
+		if n.Selected {
+			selectedNodes = append(selectedNodes, n.AutomationID)
+		}
+		if strings.HasPrefix(n.AutomationID, "widget-item-procs-") {
+			shortcuts[n.AutomationID] = n.Description
+		}
+	}
+	require.Equal(t, []string{"widget-item-procs-github"}, selectedNodes)
+	require.Equal(t, strings.Join(component.FormatHotkeyLabels(WidgetItemHotkey(1)), "+"), shortcuts["widget-item-procs-local"])
+	require.Equal(t, strings.Join(component.FormatHotkeyLabels(WidgetItemHotkey(2)), "+"), shortcuts["widget-item-procs-github"])
+	// The selected item paints SelectionBackground while the header keeps the card background.
+	require.Equal(t, uint8(selBg.B), img.RGBAAt(int(itemBounds.X+itemBounds.Width-2), int(itemBounds.Y+itemBounds.Height/2)).B)
+	require.Equal(t, uint8(cardBg.B), img.RGBAAt(int(p.Width-6), 8).B)
+
+	// Click 2 right after the selection rebuild completes the double-click and activates GitHub.
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: itemPos})
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: itemPos})
+	require.Equal(t, "github", activatedItem)
+	require.Equal(t, "open-github", activatedAction)
+
+	// Clicking the card header switches to whole-card selection.
+	headerPos := ui.Point{X: 20, Y: 10}
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: headerPos})
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: headerPos})
+	render()
+	selectedNodes = nil
+	for _, n := range host.Snapshot().Tree.Nodes {
+		if n.Selected {
+			selectedNodes = append(selectedNodes, n.AutomationID)
+		}
+	}
+	require.Equal(t, []string{"widget-card-procs"}, selectedNodes)
+}
+
+// Multi-metric stats and multi-chart pages support item-level selection and double-click execution,
+// whereas single-chart full-bleed cards keep selection at the card level.
+func TestWidgetMultiItemMetricsAndChartsSelection(t *testing.T) {
+	t.Run("multi-metric stats", func(t *testing.T) {
+		s := &widgetmodel.Snapshot{
+			InstanceId: "sys",
+			Stats: []widgetmodel.Metric{
+				{Id: "cpu", Label: "CPU", Value: "24%", ActionIds: []string{"open-cpu"}},
+				{Id: "ram", Label: "RAM", Value: "4G", ActionIds: []string{"open-ram"}},
+			},
+			Actions: []widgetmodel.Action{{Id: "open-cpu", Title: "CPU"}, {Id: "open-ram", Title: "RAM"}},
+		}
+		var selected, activated string
+		p := WidgetCardProps{
+			Instance: widgetmodel.Instance{Id: "sys", Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "System", Template: widgetmodel.Stats},
+			Width: 320, Height: 68, Pages: widgetview.Paginate(widgetmodel.Stats, s, 6, 0),
+			OnSelectItem: func(id string) { selected = id }, OnActivateItem: func(_, act string) { activated = act },
+		}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 320, Height: 68}, Scale: 1})
+		b, ok := host.BoundsForKey("widget-item-sys-ram")
+		require.True(t, ok)
+		pos := ui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, "ram", selected)
+		require.Empty(t, activated)
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, "open-ram", activated)
+	})
+
+	t.Run("single-chart keeps card selection", func(t *testing.T) {
+		v := float64(5)
+		s := &widgetmodel.Snapshot{
+			InstanceId: "btc",
+			Charts: []widgetmodel.Chart{{
+				Id: "btc", Title: "BTC", ActionIds: []string{"open-btc"},
+				Series: &widgetmodel.LineSeries{Values: []*float64{&v, &v}},
+			}},
+			Actions: []widgetmodel.Action{{Id: "open-btc", Title: "Open BTC"}},
+		}
+		selects, activates := 0, 0
+		p := WidgetCardProps{
+			Instance: widgetmodel.Instance{Id: "btc", Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "BTC", Template: widgetmodel.Charts},
+			Width: 180, Height: 84, Pages: widgetview.Paginate(widgetmodel.Charts, s, 3, 0),
+			OnSelect: func() { selects++ }, OnActivate: func() { activates++ },
+		}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 180, Height: 84}, Scale: 1})
+		_, hasItem := host.BoundsForKey("widget-item-btc-btc")
+		require.False(t, hasItem, "single-chart card must keep whole-card selection")
+		pos := ui.Point{X: 90, Y: 50}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, 1, selects)
+		require.Zero(t, activates)
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, 1, activates)
+	})
 }

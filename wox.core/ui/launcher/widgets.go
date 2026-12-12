@@ -33,7 +33,21 @@ type widgetCard struct {
 	pages          widgetview.Pages
 }
 
-// pageActions resolves the selected item's commands before the card's own commands.
+// selectedItemActions returns the visible selected item's actions on the current page.
+func (c widgetCard) selectedItemActions(itemID string) []string {
+	if c.Snapshot == nil || itemID == "" {
+		return nil
+	}
+	first, end := c.pages.Range()
+	for i := first; i < end; i++ {
+		if c.Snapshot.ItemID(c.declaration.Template, i) == itemID {
+			return c.Snapshot.ItemActions(c.declaration.Template, i)
+		}
+	}
+	return nil
+}
+
+// pageActions resolves a lone visible item's commands before the card's own commands.
 func (c widgetCard) pageActions() []string {
 	if c.Snapshot == nil {
 		return nil
@@ -45,7 +59,10 @@ func (c widgetCard) pageActions() []string {
 	return nil
 }
 
-func (c widgetCard) primaryAction() string {
+func (c widgetCard) primaryAction(selectedItemID string) string {
+	if ids := c.selectedItemActions(selectedItemID); len(ids) > 0 {
+		return ids[0]
+	}
 	if ids := c.pageActions(); len(ids) > 0 {
 		return ids[0]
 	}
@@ -148,6 +165,7 @@ type widgetState struct {
 	drag            widget.DragFeedback
 	observing       bool
 	focused         string
+	focusedItem     string
 	hovered         string
 	cards           []widgetCard
 	cachedCharts    map[*widgetmodel.Snapshot][]*woxview.View
@@ -204,6 +222,7 @@ func (a *App) syncHomepageWidgetRow() {
 	a.widgets.homeScroll = nil
 	a.widgets.homeReveal = ""
 	a.widgets.focused = ""
+	a.widgets.focusedItem = ""
 	a.widgets.hovered = ""
 	if !visible {
 		a.recordOnOpenAutoPageShown()
@@ -240,6 +259,7 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 	if !l.Enabled || len(l.Instances) == 0 {
 		a.widgets.cachedCharts = nil
 		a.widgets.focused = ""
+		a.widgets.focusedItem = ""
 		a.widgets.hovered = ""
 		a.stopWidgetAutoPageTimer()
 		return
@@ -289,8 +309,11 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 			card.pages = widgetview.Paginate(card.declaration.Template, card.Snapshot, card.Width*widgetmodel.RowColumns/max(1, totalWidth), first)
 		}
 	}
-	if !slices.ContainsFunc(a.widgets.cards, func(c widgetCard) bool { return c.Id == a.widgets.focused }) {
+	if focusedIdx := slices.IndexFunc(a.widgets.cards, func(c widgetCard) bool { return c.Id == a.widgets.focused }); focusedIdx < 0 {
 		a.widgets.focused = ""
+		a.widgets.focusedItem = ""
+	} else if a.widgets.focusedItem != "" && len(a.widgets.cards[focusedIdx].selectedItemActions(a.widgets.focusedItem)) == 0 {
+		a.widgets.focusedItem = ""
 	}
 	if !slices.ContainsFunc(a.widgets.cards, func(c widgetCard) bool { return c.Id == a.widgets.hovered }) {
 		a.widgets.hovered = ""
@@ -298,15 +321,27 @@ func (a *App) readWidgetCards(s contract.Widgets) {
 	a.reconcileWidgetAutoPageSchedule()
 }
 
-func (a *App) setFocusedWidget(id string) {
-	if a.widgets.focused == id {
-		return
+func (a *App) setFocusedWidget(id string) bool {
+	return a.setFocusedWidgetItem(id, "")
+}
+
+// setFocusedWidgetItem tracks either whole-card selection (itemID == "") or one item inside a card.
+func (a *App) setFocusedWidgetItem(id, itemID string) bool {
+	if id == "" {
+		itemID = ""
+	}
+	if a.widgets.focused == id && a.widgets.focusedItem == itemID {
+		return false
 	}
 	previous := a.widgets.focused
 	a.widgets.focused = id
-	a.resetWidgetAutoPage(previous)
-	a.resetWidgetAutoPage(id)
-	a.syncWidgetAutoPageTimer()
+	a.widgets.focusedItem = itemID
+	if previous != id {
+		a.resetWidgetAutoPage(previous)
+		a.resetWidgetAutoPage(id)
+		a.syncWidgetAutoPageTimer()
+	}
+	return true
 }
 
 func (a *App) setHoveredWidget(id string) {
@@ -561,7 +596,7 @@ func (a *App) selectWidgetCardPage(id string, index int) {
 		if card.Id == id {
 			old := card.pages.Index
 			card.pages.Select(index)
-			if card.pages.Index == old && a.widgets.focused == id {
+			if card.pages.Index == old && a.widgets.focused == id && a.widgets.focusedItem == "" {
 				return
 			}
 			a.setFocusedWidget(id)
@@ -719,7 +754,7 @@ func (a *App) navigateWidgetCards(key ui.Key) bool {
 			}
 		case ui.KeyEnter:
 			c := cards[focused]
-			if action := c.primaryAction(); action != "" {
+			if action := c.primaryAction(a.widgets.focusedItem); action != "" {
 				a.runWidgetAction(c.Id, action)
 			} else {
 				a.widgetService().Refresh(widgetmodel.Manual, c.Id)
@@ -789,14 +824,21 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 	for _, c := range a.widgets.cards {
 		props := a.widgetCardProps(c, launcherTheme, a.window, scale)
 		props.Selected, props.Hovered = a.widgets.focused == c.Id, a.widgets.hovered == c.Id
+		if props.Selected {
+			props.SelectedItemID = a.widgets.focusedItem
+		}
 		props.HoverBackground, props.SelectedSubtitle = launcherTheme.ResultHoverColor(), launcherTheme.SelectedSubtitle
 		props.OnHover = func(inside bool) {
 			if inside && a.widgets.hovered != c.Id {
 				a.setHoveredWidget(c.Id)
-				_ = a.window.Invalidate()
+				if a.window != nil {
+					_ = a.window.Invalidate()
+				}
 			} else if !inside && a.widgets.hovered == c.Id {
 				a.setHoveredWidget("")
-				_ = a.window.Invalidate()
+				if a.window != nil {
+					_ = a.window.Invalidate()
+				}
 			}
 		}
 		props.HorizontalPagingOnly = snapshot.homepageViewport != nil && snapshot.homepageOverflows
@@ -807,10 +849,15 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 				card := &a.widgets.cards[i]
 				if card.Id == c.Id {
 					card.pages.Select(card.pages.Index + step)
+					if a.widgets.focused == c.Id && a.widgets.focusedItem != "" && len(card.selectedItemActions(a.widgets.focusedItem)) == 0 {
+						a.widgets.focusedItem = ""
+					}
 					a.resetWidgetAutoPage(c.Id)
 					a.syncWidgetAutoPageTimer()
 					a.reconcileWidgetCardActionPanel()
-					_ = a.window.Invalidate()
+					if a.window != nil {
+						_ = a.window.Invalidate()
+					}
 					return
 				}
 			}
@@ -820,16 +867,17 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 				return
 			}
 			a.setFocusedWidget(c.Id)
-			_ = a.window.Invalidate()
+			if a.window != nil {
+				_ = a.window.Invalidate()
+			}
 			a.runWidgetAction(c.Id, action)
 		}
 		props.OnSelect = func() {
 			if a.forms.form != nil {
 				return
 			}
-			changed := a.widgets.focused != c.Id
-			a.setFocusedWidget(c.Id)
-			if !a.actions.hideActionPanel() && changed {
+			changed := a.setFocusedWidget(c.Id)
+			if !a.actions.hideActionPanel() && changed && a.window != nil {
 				_ = a.window.Invalidate()
 			}
 		}
@@ -844,11 +892,39 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 				a.navigateWidgetCards(ui.KeyEnter)
 			}
 		}
+		props.OnSelectItem = func(itemID string) {
+			if a.forms.form != nil {
+				return
+			}
+			changed := a.setFocusedWidgetItem(c.Id, itemID)
+			if !a.actions.hideActionPanel() && changed && a.window != nil {
+				_ = a.window.Invalidate()
+			}
+		}
+		props.OnActivateItem = func(itemID, action string) {
+			if a.forms.form != nil {
+				return
+			}
+			a.setFocusedWidgetItem(c.Id, itemID)
+			if !a.actions.hideActionPanel() {
+				if a.window != nil {
+					_ = a.window.Invalidate()
+				}
+				a.runWidgetAction(c.Id, action)
+			}
+		}
 		props.OnMenu = func(ui.Point) {
 			if a.forms.form != nil {
 				return
 			}
 			a.setFocusedWidget(c.Id)
+			a.actions.openActionPanel(actionPanelPurposeWidget)
+		}
+		props.OnItemMenu = func(itemID string, _ ui.Point) {
+			if a.forms.form != nil {
+				return
+			}
+			a.setFocusedWidgetItem(c.Id, itemID)
 			a.actions.openActionPanel(actionPanelPurposeWidget)
 		}
 		card := grid.Cards[c.Id]

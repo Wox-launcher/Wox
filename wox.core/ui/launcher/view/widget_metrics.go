@@ -84,15 +84,22 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 		key := "metric-" + strconv.Itoa(i)
 		value := metricValue(m)
 		tip := m.Tooltip
+		// A lone metric owns the whole card and heading via pageActions(), so only multi-metric pages use item-level selection.
+		multiActionable := len(page.metrics) > 1 && len(m.ActionIds) > 0
+		ip := p
+		if multiActionable {
+			ip = p.itemProps(m.Id)
+		}
+		it := ip.Theme
 		var body widget.Widget
 		if p.Declaration.Template == widgetmodel.Gauges {
-			body, tip = page.gauge(m, value, cellWidth)
+			body, tip = page.gauge(ip, m, value, cellWidth)
 		} else {
 			var dot widget.Widget
 			if m.Fraction != nil {
 				ordinal := len(rings.Children)
-				color := woxview.ColorValue(colors[ordinal%len(colors)]).Resolve(t, t.Text)
-				color = woxview.ColorValue(m.Color.ForAppearance(t.Dark)).Resolve(t, color)
+				color := woxview.ColorValue(colors[ordinal%len(colors)]).Resolve(it, it.Text)
+				color = woxview.ColorValue(m.Color.ForAppearance(it.Dark)).Resolve(it, color)
 				d := diameter * (1 - .21*float32(ordinal))
 				ring := component.WoxProgressIndicator(d, int(min(1, max(0, *m.Fraction))*100+.5), false, color)
 				if hover >= 0 && hover != i {
@@ -100,39 +107,41 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 				}
 				rings.Children = append(rings.Children, widget.StackChild{Child: widget.Align{Width: diameter, Height: diameter, Horizontal: .5, Vertical: .5, Child: ring}})
 				if len(page.metrics) > 1 {
-					dot = widget.Container{Width: t.Scaled(6), Height: t.Scaled(6), Radius: t.Scaled(3), Color: color}
+					dot = widget.Container{Width: it.Scaled(6), Height: it.Scaled(6), Radius: it.Scaled(3), Color: color}
 				}
 			}
 			var line []widget.Widget
 			if dot != nil {
 				line = append(line, dot)
 			}
-			size := t.Scaled(18)
+			size := it.Scaled(18)
 			if len(page.metrics) == 1 {
-				size = t.Scaled(20)
-			} else if m.Icon != "" && p.Image != nil {
-				n := t.Scaled(16)
-				line = append(line, widget.Image{Source: p.itemImage(m.Icon, m.IconTint, n), Width: n, Height: n, Fit: widget.ImageFitContain})
+				size = it.Scaled(20)
+			} else if m.Icon != "" && ip.Image != nil {
+				n := it.Scaled(16)
+				line = append(line, widget.Image{Source: ip.itemImage(m.Icon, m.IconTint, n), Width: n, Height: n, Fit: widget.ImageFitContain})
 			}
 			// A compact metric has 38 logical units beneath its heading. Use
 			// explicit single-line boxes so native font leading cannot push its label out.
-			line = append(line, widget.Flexible{Child: widget.TextBlock{Value: value, MaxLines: 1, LineHeight: size + t.Scaled(4), AlignmentY: .5, ShrinkWrap: true, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: size}}})
+			line = append(line, widget.Flexible{Child: widget.TextBlock{Value: value, MaxLines: 1, LineHeight: size + it.Scaled(4), AlignmentY: .5, ShrinkWrap: true, HardEllipsis: true, Color: it.Text, Style: ui.TextStyle{Size: size}}})
 			if m.IsStale {
-				line = append(line, component.IconGlyph(icons.ControlClock, t.Scaled(12), t.TextSecondary))
+				line = append(line, component.IconGlyph(icons.ControlClock, it.Scaled(12), it.TextSecondary))
 			}
 			lines := []widget.Widget{widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: line}}
 			if m.Label != "" {
-				lines = append(lines, widget.TextBlock{Value: m.Label, Width: cellWidth, MaxLines: 1, LineHeight: t.Scaled(14), AlignmentY: .5, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.ResultSubtitleFontSize)}})
+				lines = append(lines, widget.TextBlock{Value: m.Label, Width: cellWidth, MaxLines: 1, LineHeight: it.Scaled(14), AlignmentY: .5, Color: it.TextSecondary, Style: ui.TextStyle{Size: it.Scaled(component.ResultSubtitleFontSize)}})
 			}
 			body = widget.Flex{Axis: widget.Vertical, Children: lines}
 		}
-		if len(m.ActionIds) > 0 {
-			body = widgetItemAction(p, m.Id, m.Label, m.ActionIds[0], i+1, body)
+		if multiActionable {
+			insetX, insetY := it.Scaled(4), it.Scaled(2)
+			body = widget.Container{Padding: widget.Insets{Left: insetX, Right: insetX, Top: insetY, Bottom: insetY}, Child: body}
+			body = widgetItemAction(ip, m.Id, m.Label, m.ActionIds[0], i+1, body)
 		}
 		if onHover != nil && m.Fraction != nil {
-			body = widget.Gesture{ID: "widget-" + p.Instance.Id + "-" + key, CoverHover: true, OnHover: func(inside bool) { onHover(i, inside) }, Child: body}
+			body = widget.Gesture{ID: "widget-" + p.Instance.Id + "-" + key, CoverHover: true, DeferPressToParent: true, OnHover: func(inside bool) { onHover(i, inside) }, Child: body}
 		}
-		cells = append(cells, widget.Expanded{Child: widgetHint(p, key, component.TooltipProps{Message: tip, Child: body})})
+		cells = append(cells, widget.Expanded{Child: widgetHint(ip, key, component.TooltipProps{Message: tip, Child: body})})
 	}
 	if len(rings.Children) > 0 {
 		cells = append(cells, rings)
@@ -141,8 +150,8 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 }
 
 // gauge keeps optional detail in the tooltip when the gauge shows its title on the card.
-func (page metricPage) gauge(m widgetmodel.Metric, value string, width float32) (widget.Widget, string) {
-	p, t := page.card, page.card.Theme
+func (page metricPage) gauge(p WidgetCardProps, m widgetmodel.Metric, value string, width float32) (widget.Widget, string) {
+	t := p.Theme
 	style := m.Style
 	if style == "" && p.Instance.Snapshot != nil {
 		style = p.Instance.Snapshot.GaugeStyle

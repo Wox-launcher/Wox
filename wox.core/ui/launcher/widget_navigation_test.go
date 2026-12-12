@@ -667,8 +667,8 @@ func TestPaginatedWidgetEnterUsesVisibleItem(t *testing.T) {
 	}
 	c := widgetCard{Instance: widgetmodel.Instance{Snapshot: s}, declaration: widgetmodel.Declaration{Template: widgetmodel.List}}
 	c.pages = widgetview.Paginate(widgetmodel.List, s, 3, 1)
-	require.Equal(t, "open-b", c.primaryAction())
-	panel := c.actionPanelEntries()
+	require.Equal(t, "open-b", c.primaryAction(""))
+	panel := c.actionPanelEntries("")
 	defaults := toolbarActionEntries(panel, false)
 	require.Len(t, defaults, 1)
 	require.Equal(t, "open-b", defaults[0].WidgetActionID)
@@ -677,10 +677,10 @@ func TestPaginatedWidgetEnterUsesVisibleItem(t *testing.T) {
 	require.Equal(t, "Open B", panel[0].Name)
 	require.True(t, hotkeyMatches(panel[0].panelHotkey(), ui.KeyEvent{Key: "1", Modifiers: queryPrimaryModifier(), Down: true}))
 	c.pages.Select(2)
-	require.Equal(t, "open-all", c.primaryAction())
-	require.Equal(t, "Open all", toolbarActionEntries(c.actionPanelEntries(), false)[0].Name)
+	require.Equal(t, "open-all", c.primaryAction(""))
+	require.Equal(t, "Open all", toolbarActionEntries(c.actionPanelEntries(""), false)[0].Name)
 	c.pages = widgetview.Paginate(widgetmodel.List, s, 6, 0)
-	require.Equal(t, "open-all", c.primaryAction())
+	require.Equal(t, "open-all", c.primaryAction(""))
 }
 
 // A shortcut follows the visible item, even when the panel orders or filters actions differently.
@@ -760,10 +760,10 @@ func TestFullWidthChartPagesUseVisibleAction(t *testing.T) {
 	for _, width := range []int{3, 6, 12} {
 		c.pages = widgetview.Paginate(widgetmodel.Charts, s, width, 0)
 		require.Equal(t, 2, c.pages.Count())
-		require.Equal(t, "east", c.primaryAction())
+		require.Equal(t, "east", c.primaryAction(""))
 		c.pages.Select(1)
-		require.Equal(t, "west", c.primaryAction())
-		require.Equal(t, "Open West", toolbarActionEntries(c.actionPanelEntries(), false)[0].Name)
+		require.Equal(t, "west", c.primaryAction(""))
+		require.Equal(t, "Open West", toolbarActionEntries(c.actionPanelEntries(""), false)[0].Name)
 	}
 }
 
@@ -841,7 +841,7 @@ func TestWidgetPlaybackActionFilterInChinese(t *testing.T) {
 		{"暂停", "Pause", "pause", "play"},
 	} {
 		card.Snapshot.Actions = []widgetmodel.Action{{Id: "transport", Title: tc.label, SearchAliases: []string{tc.alias}}}
-		entries := card.actionPanelEntries()
+		entries := card.actionPanelEntries("")
 		for _, query := range []string{tc.query, tc.label} {
 			matches := filteredActionIndices(entries, query, nil, false)
 			require.NotEmpty(t, matches, query)
@@ -870,7 +870,7 @@ func TestWidgetCardAvailableLayoutActions(t *testing.T) {
 	} {
 		card := widgetCard{Instance: widgetmodel.Instance{Id: "card", Width: tc.width}, leftID: tc.left, rightID: tc.right, rowCardCount: tc.count, pluginSettings: &plugin.QueryResultAction{IsSystemAction: true}}
 		var commands []widgetCommand
-		for _, entry := range card.actionPanelEntries() {
+		for _, entry := range card.actionPanelEntries("") {
 			require.True(t, entry.IsSystemAction)
 			require.Equal(t, entry.WidgetCommand == widgetRefresh, entry.IsDefault)
 			commands = append(commands, entry.WidgetCommand)
@@ -891,10 +891,10 @@ func TestWidgetMetricActionPositions(t *testing.T) {
 	require.Empty(t, id)
 	_, id = app.widgetShortcutAction(ui.KeyEvent{Key: "2", Modifiers: queryPrimaryModifier()})
 	require.Equal(t, "copy", id)
-	require.Equal(t, "all", c.primaryAction())
+	require.Equal(t, "all", c.primaryAction(""))
 	c.pages.Select(1)
-	require.Equal(t, "open", c.primaryAction())
-	entries := c.actionPanelEntries()
+	require.Equal(t, "open", c.primaryAction(""))
+	entries := c.actionPanelEntries("")
 	require.Equal(t, "open", entries[0].WidgetActionID)
 	require.Equal(t, "copy", entries[1].WidgetActionID)
 	require.Equal(t, "all", entries[2].WidgetActionID)
@@ -1320,4 +1320,163 @@ func TestWidgetChartCacheReusedWhileVisibleAndClearedOnHide(t *testing.T) {
 	// Hiding the launcher releases cached chart views for idle memory.
 	app.setLauncherVisible(false)
 	require.Nil(t, app.widgets.cachedCharts)
+}
+
+type recordingWidgetFixture struct {
+	multiTemplateWidgetFixture
+	actions chan string
+}
+
+func (f *recordingWidgetFixture) RunAction(_ context.Context, instanceID, actionID string) error {
+	f.actions <- instanceID + ":" + actionID
+	return nil
+}
+
+// Clicking a list item selects only that item, updates toolbar/Action Panel/Enter to target it,
+// and executes only on double click or Enter; cards with CardActionIds follow the same select-then-execute rule.
+func TestWidgetItemLevelSelectionAndDoubleClickFlow(t *testing.T) {
+	listSnap := &widgetmodel.Snapshot{
+		InstanceId:    "procs",
+		CardActionIds: []string{"open-processes"},
+		Items: []widgetmodel.Item{
+			{Id: "local", Title: "LocalSend", ActionIds: []string{"settings-local", "stop-local"}},
+			{Id: "github", Title: "GitHub", ActionIds: []string{"settings-github", "stop-github"}},
+			{Id: "weather", Title: "Weather", ActionIds: []string{"settings-weather"}},
+			{Id: "page2", Title: "Page 2 Item", ActionIds: []string{"settings-page2"}},
+		},
+		Actions: []widgetmodel.Action{
+			{Id: "open-processes", Title: "Open processes"},
+			{Id: "settings-local", Title: "LocalSend settings"},
+			{Id: "stop-local", Title: "Stop LocalSend"},
+			{Id: "settings-github", Title: "GitHub settings"},
+			{Id: "stop-github", Title: "Stop GitHub"},
+			{Id: "settings-weather", Title: "Weather settings"},
+			{Id: "settings-page2", Title: "Page 2 settings"},
+		},
+	}
+	weatherSnap := &widgetmodel.Snapshot{
+		InstanceId:    "weather",
+		CardActionIds: []string{"open-weather"},
+		Stats:         []widgetmodel.Metric{{Id: "soochow", Value: "11°C", Label: "Soochow"}},
+		Actions:       []widgetmodel.Action{{Id: "open-weather", Title: "Open weather"}},
+	}
+	fixture := &recordingWidgetFixture{
+		multiTemplateWidgetFixture: multiTemplateWidgetFixture{
+			layout: widgetmodel.Layout{
+				Enabled: true,
+				Instances: []widgetmodel.Instance{
+					{Id: "procs", PluginId: "doctor", WidgetId: "processes", Width: 6, Snapshot: listSnap},
+					{Id: "weather", PluginId: "weather", WidgetId: "current", Width: 6, Snapshot: weatherSnap},
+				},
+			},
+			catalog: []plugin.WidgetCandidate{
+				{PluginId: "doctor", Declaration: widgetmodel.Declaration{Id: "processes", Name: "Processes", Title: "Processes", Template: widgetmodel.List}},
+				{PluginId: "weather", Declaration: widgetmodel.Declaration{Id: "current", Name: "Soochow", Template: widgetmodel.Stats}},
+			},
+		},
+		actions: make(chan string, 8),
+	}
+	app := New(false, widgetPreviewTestServices{widgets: fixture})
+	t.Cleanup(app.cancel)
+	app.uiCall = nil
+	app.show.StartPage = setting.StartPageHomepage
+	app.mediaIndicator.cancel = func() {}
+	app.setLauncherVisible(true)
+
+	host := widget.NewHost(func(frame ui.FrameInfo) widget.Widget {
+		return app.widgetRow(viewSnapshot{palette: defaultPalette()}, frame.Size.Width, 120, frame.Scale)
+	})
+	defer host.Dispose()
+	host.AttachServices(&chatEditorHostServices{})
+	frame := ui.FrameInfo{Size: ui.Size{Width: 720, Height: 120}, PixelSize: ui.PixelSize{Width: 720, Height: 120}, Scale: 1}
+	draw := func() { host.Frame(&ui.DisplayList{}, frame) }
+	click := func(pos ui.Point, button ui.PointerButton) {
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: button, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: button, Position: pos})
+		draw()
+	}
+	expectAction := func(want string) {
+		t.Helper()
+		select {
+		case got := <-fixture.actions:
+			require.Equal(t, want, got)
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for widget action %q", want)
+		}
+	}
+	draw()
+
+	// 1. Single-clicking a card with CardActionIds selects without running; double-clicking executes.
+	weatherBounds, ok := host.BoundsForKey("widget-card-weather")
+	require.True(t, ok)
+	weatherPos := ui.Point{X: weatherBounds.X + weatherBounds.Width/2, Y: weatherBounds.Y + weatherBounds.Height/2}
+	click(weatherPos, ui.PointerButtonPrimary)
+	require.Equal(t, "weather", app.widgets.focused)
+	require.Empty(t, app.widgets.focusedItem)
+	require.Empty(t, fixture.actions)
+	click(weatherPos, ui.PointerButtonPrimary)
+	expectAction("weather:open-weather")
+
+	// 2. Single-clicking a list item selects that item and updates footer + Action Panel + Enter.
+	githubBounds, ok := host.BoundsForKey("widget-item-procs-github")
+	require.True(t, ok)
+	githubPos := ui.Point{X: githubBounds.X + githubBounds.Width/2, Y: githubBounds.Y + githubBounds.Height/2}
+	click(githubPos, ui.PointerButtonPrimary)
+	require.Equal(t, "procs", app.widgets.focused)
+	require.Equal(t, "github", app.widgets.focusedItem)
+	require.Empty(t, fixture.actions)
+	entries := app.actions.currentActionPanelEntries()
+	require.Equal(t, "settings-github", entries[0].WidgetActionID)
+	require.Equal(t, "stop-github", entries[1].WidgetActionID)
+	require.True(t, entries[0].IsDefault)
+	footer := toolbarActionEntries(entries, false)
+	require.Len(t, footer, 1)
+	require.Equal(t, "settings-github", footer[0].WidgetActionID)
+
+	// Pressing Enter runs the selected item's primary action.
+	require.True(t, app.navigateWidgetCards(ui.KeyEnter))
+	expectAction("procs:settings-github")
+
+	// 3. Double-clicking another list item selects it and runs its primary action.
+	localBounds, ok := host.BoundsForKey("widget-item-procs-local")
+	require.True(t, ok)
+	localPos := ui.Point{X: localBounds.X + localBounds.Width/2, Y: localBounds.Y + localBounds.Height/2}
+	click(localPos, ui.PointerButtonPrimary)
+	require.Equal(t, "local", app.widgets.focusedItem)
+	require.Empty(t, fixture.actions)
+	click(localPos, ui.PointerButtonPrimary)
+	expectAction("procs:settings-local")
+
+	// 4. Right-clicking an item selects it and opens the Action Panel with its actions first.
+	click(githubPos, ui.PointerButtonSecondary)
+	require.True(t, app.actions.actionPanel)
+	require.Equal(t, actionPanelPurposeWidget, app.actions.actionPanelPurpose)
+	require.Equal(t, "github", app.widgets.focusedItem)
+	require.Equal(t, "settings-github", app.actions.currentActionPanelEntries()[0].WidgetActionID)
+
+	// 5. Clicking the card header dismisses the panel, clears focusedItem, and restores card primary action.
+	cardBounds, ok := host.BoundsForKey("widget-card-procs")
+	require.True(t, ok)
+	click(ui.Point{X: cardBounds.X + 20, Y: cardBounds.Y + 10}, ui.PointerButtonPrimary)
+	require.False(t, app.actions.actionPanel)
+	require.Equal(t, "procs", app.widgets.focused)
+	require.Empty(t, app.widgets.focusedItem)
+	require.Equal(t, "open-processes", app.actions.currentActionPanelEntries()[0].WidgetActionID)
+
+	// 6. Snapshot refresh removing the selected item clears focusedItem while keeping card focus.
+	app.setFocusedWidgetItem("procs", "github")
+	updated := *listSnap
+	updated.Items = []widgetmodel.Item{listSnap.Items[0]}
+	fixture.layout.Instances[0].Snapshot = &updated
+	app.readWidgetCards(fixture)
+	require.Equal(t, "procs", app.widgets.focused)
+	require.Empty(t, app.widgets.focusedItem)
+
+	// 7. Arrow-key navigation clears item selection when moving to another card.
+	fixture.layout.Instances[0].Snapshot = listSnap
+	app.readWidgetCards(fixture)
+	app.setFocusedWidgetItem("procs", "local")
+	require.True(t, app.navigateWidgetCards(ui.KeyArrowRight))
+	require.Equal(t, "weather", app.widgets.focused)
+	require.Empty(t, app.widgets.focusedItem)
 }

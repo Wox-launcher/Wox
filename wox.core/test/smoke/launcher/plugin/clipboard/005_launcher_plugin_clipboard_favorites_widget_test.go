@@ -69,8 +69,21 @@ func Test005LauncherPluginClipboardFavoritesWidget(t *testing.T) {
 		require.NoError(t, err)
 		smoke.WaitForClipboardText(t, ctx, marker+"-ordinary-history")
 		copied := smoke.LocalizedText(t, ctx, c, "toolbar_copied")
-		require.NoError(t, c.Pointer(ctx, ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos}))
-		require.NoError(t, c.Pointer(ctx, ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos}))
+		clickRow := func() {
+			t.Helper()
+			require.NoError(t, c.Pointer(ctx, ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos}))
+			require.NoError(t, c.Pointer(ctx, ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos}))
+		}
+		// Single click selects the item without copying; a second click completes the double click and copies.
+		clickRow()
+		_, err = c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
+			n, ok := automationdriver.Find(s, row.AutomationID)
+			return ok && n.Selected
+		})
+		require.NoError(t, err)
+		smoke.WaitForClipboardText(t, ctx, marker+"-ordinary-history")
+		clickRow()
+		clickRow()
 		smoke.WaitForClipboardText(t, ctx, marker)
 		_, err = c.WaitForWindowState(ctx, "overlay.wox_notifier", func(state automationdriver.WindowState) bool { return state.Visible })
 		require.NoError(t, err)

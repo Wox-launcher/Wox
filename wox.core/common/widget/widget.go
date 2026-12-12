@@ -326,6 +326,39 @@ func (s Snapshot) Empty(kind Template) bool {
 	return false
 }
 
+// ItemID returns the stable identifier for a collection entry at index, matching
+// the key used for item selection and accessibility.
+func (s Snapshot) ItemID(kind Template, index int) string {
+	if index < 0 {
+		return ""
+	}
+	switch kind {
+	case Stats:
+		if index < len(s.Stats) {
+			return s.Stats[index].Id
+		}
+	case Gauges:
+		if index < len(s.Gauges) {
+			return s.Gauges[index].Id
+		}
+	case List:
+		if index < len(s.Items) {
+			return s.Items[index].Id
+		}
+	case Charts:
+		charts := s.ChartItems()
+		if index < len(charts) {
+			if charts[index].Id != "" {
+				return charts[index].Id
+			}
+			if ids := s.ItemActions(kind, index); len(ids) > 0 {
+				return ids[0]
+			}
+		}
+	}
+	return ""
+}
+
 // ItemActions returns ordered descriptor IDs for a visible item, including legacy single-action fields.
 func (s Snapshot) ItemActions(kind Template, index int) []string {
 	if index < 0 {

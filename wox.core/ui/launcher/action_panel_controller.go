@@ -46,7 +46,7 @@ func (a *App) bindActions() {
 	a.actions.language = &a.language
 	a.actions.selectionActionPanelEntries = func() (actionPanelPurpose, []actionPanelEntry) {
 		if card := a.focusedWidgetCard(); card != nil {
-			return actionPanelPurposeWidget, card.actionPanelEntries()
+			return actionPanelPurposeWidget, card.actionPanelEntries(a.widgets.focusedItem)
 		}
 		return actionPanelPurposeResult, a.resultActionPanelEntries()
 	}

@@ -35,7 +35,28 @@ type WidgetCardProps struct {
 	HorizontalPagingOnly              bool
 	OnAction                          func(string)
 	OnSelect, OnActivate              func()
+	OnSelectItem                      func(string)
+	OnActivateItem                    func(string, string)
 	OnMenu                            func(ui.Point)
+	OnItemMenu                        func(string, ui.Point)
+	SelectedItemID                    string
+}
+
+func (p WidgetCardProps) cardSelected() bool {
+	return p.Selected && p.SelectedItemID == ""
+}
+
+func (p WidgetCardProps) itemSelected(itemID string) bool {
+	return !p.Preview && p.Selected && itemID != "" && p.SelectedItemID == itemID
+}
+
+// itemProps applies selection foreground colors when itemID is individually selected.
+func (p WidgetCardProps) itemProps(itemID string) WidgetCardProps {
+	if p.itemSelected(itemID) {
+		p.Theme.Text = p.Theme.SelectionText
+		p.Theme.TextSecondary = p.SelectedSubtitle
+	}
+	return p
 }
 
 func cardText(value string, width, size float32, color ui.Color) widget.Widget {
@@ -133,8 +154,9 @@ func WidgetCardDragOverlay(child widget.Widget, drag widget.DragFeedback, theme 
 // WidgetCard owns typography, spacing and interaction for every declared template.
 func WidgetCard(p WidgetCardProps) widget.Widget {
 	c, w, h, t := p.Instance, p.Width, p.Height, p.Theme
+	cardSelected := p.cardSelected()
 	background := p.Background
-	if p.Selected {
+	if cardSelected {
 		background = t.SelectionBackground
 		t.Text, t.TextSecondary = t.SelectionText, p.SelectedSubtitle
 		p.Theme = t
@@ -189,6 +211,17 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 			heading, detail = s.EmptyState.Title, s.EmptyState.Subtitle
 		}
 		value = strings.TrimSpace(heading + " " + detail)
+		// When a card provides a single-line empty state (such as GitHub "No unread notifications"),
+		// keep the declared card header title beside the top-left icon and center the message below.
+		if s.EmptyState != nil && detail == "" {
+			cardTitle := title
+			if p.Declaration.HasListHeader() && strings.TrimSpace(string(p.Declaration.Title)) != "" {
+				cardTitle = string(p.Declaration.Title)
+			}
+			if cardTitle != "" && cardTitle != heading {
+				heading, detail = cardTitle, heading
+			}
+		}
 		children = []widget.Widget{widgetMessage(p, heading, detail, width, height, true)}
 	} else {
 		switch p.Declaration.Template {
@@ -232,15 +265,25 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 		case widgetmodel.List:
 			if len(s.Items) == 0 {
 				// A snapshot can explain an empty list independently of its declared header.
+				emptyMessage := ""
 				if s.Title == "" && p.NoData != "" {
-					children = append(children, cardText(p.NoData, width, t.Scaled(component.ResultSubtitleFontSize), t.TextSecondary))
+					emptyMessage = p.NoData
 					value = p.NoData
-				}
-				if s.Title != "" && s.Title != string(p.Declaration.Title) {
-					children = append(children, cardText(s.Title, width, t.Scaled(component.ResultSubtitleFontSize), t.TextSecondary))
+				} else if s.Title != "" && s.Title != string(p.Declaration.Title) {
+					emptyMessage = s.Title
 					if s.Title != title {
 						value = s.Title
 					}
+				}
+				if emptyMessage != "" {
+					emptyHeight := height
+					if p.Declaration.HasListHeader() {
+						emptyHeight = bodyHeight
+					}
+					children = append(children, widget.Align{
+						Width: width, Height: emptyHeight, Vertical: .5,
+						Child: widget.TextBlock{Value: emptyMessage, Width: width, MaxLines: 2, Centered: true, Style: ui.TextStyle{Size: t.Scaled(component.ResultSubtitleFontSize)}, Color: t.TextSecondary},
+					})
 				}
 				if listHeaderReading != "" {
 					if value == "" {
@@ -284,20 +327,17 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 		return widget.Semantics{Key: widget.Key("preview-" + id), AutomationID: "preview-" + id, Role: ui.AccessibilityRoleText, Label: title, Value: value, Description: description, Child: body}
 	}
 	activate := p.OnActivate
-	tap, doubleTap := p.OnSelect, activate
-	if s != nil && len(s.Actions) > 0 {
-		emptyAction := s.EmptyState != nil && s.Empty(p.Declaration.Template) && s.CardActionIds == nil
-		explicitAction := len(s.CardActionIds) > 0 || s.CardActionIds != nil && s.Media != nil && s.Media.PlayPauseActionId != ""
-		if emptyAction || explicitAction {
-			tap, doubleTap = activate, nil
-		}
-	}
 	onPointer, onHover := hoverEnterOnPointerMove(p.OnHover)
-	card := widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Value: value, Description: description, Selected: p.Selected, Hovered: p.Hovered,
-		Actions: []ui.AccessibilityAction{ui.AccessibilityActionActivate}, OnAction: func(_ ui.AccessibilityAction, _ string) error { activate(); return nil },
+	card := widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Value: value, Description: description, Selected: cardSelected, Hovered: p.Hovered,
+		Actions: []ui.AccessibilityAction{ui.AccessibilityActionActivate}, OnAction: func(_ ui.AccessibilityAction, _ string) error {
+			if activate != nil {
+				activate()
+			}
+			return nil
+		},
 		Child: widget.Gesture{ID: id + "/body", OnSecondaryTapDown: p.OnMenu, CoverHover: true, CoverHoverGroup: widgetCardHoverGroup,
 			OnPointer: onPointer, OnHover: onHover,
-			OnTap: tap, OnDoubleTap: doubleTap, Child: body},
+			OnTap: p.OnSelect, OnDoubleTap: activate, Child: body},
 	}
 	return widgetScrollPager(p, card)
 }
@@ -307,7 +347,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 func widgetTitleAccessory(p WidgetCardProps, spans []widgetmodel.TextSpan, width float32) (widget.Widget, string) {
 	for _, span := range spans {
 		if span.Color != (widgetmodel.Color{}) || span.Icon != "" || span.Tooltip != "" {
-			return widgetAccessories(p, spans, "header", width)
+			return widgetAccessories(p, spans, "header", width, p.cardSelected())
 		}
 	}
 	var runs []component.RichTextRun
@@ -319,7 +359,7 @@ func widgetTitleAccessory(p WidgetCardProps, spans []widgetmodel.TextSpan, width
 			continue
 		}
 		color := p.Theme.TextSecondary
-		if !p.Selected {
+		if !p.cardSelected() {
 			switch span.Tone {
 			case widgetmodel.Positive:
 				color = p.Theme.Success
@@ -398,11 +438,14 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 		var rows []widget.Widget
 		for offset, item := range items[start:min(len(items), start+rowsPerColumn)] {
 			key := "list-" + strconv.Itoa(first+start+offset)
+			ip := p.itemProps(item.Id)
+			it := ip.Theme
+			selectedColors := p.cardSelected() || p.itemSelected(item.Id)
 			var metadata []widget.Widget
-			if item.Icon != "" && p.Image != nil {
-				size := t.Scaled(16)
-				icon := widget.Image{Source: p.itemImage(item.Icon, item.IconTint, size), Width: size, Height: size}
-				metadata = append(metadata, widgetHint(p, key+"-icon", component.TooltipProps{Message: item.IconTooltip, Child: icon}))
+			if item.Icon != "" && ip.Image != nil {
+				size := it.Scaled(16)
+				icon := widget.Image{Source: ip.itemImage(item.Icon, item.IconTint, size), Width: size, Height: size}
+				metadata = append(metadata, widgetHint(ip, key+"-icon", component.TooltipProps{Message: item.IconTooltip, Child: icon}))
 			}
 			title := item.Title
 			if !tiles && item.Subtitle != "" && item.SubtitleColor == (widgetmodel.Color{}) {
@@ -412,31 +455,31 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 			if tiles {
 				leading = item.Subtitle
 			}
-			color := t.Text
-			if tiles && !p.Selected {
-				color = woxview.ColorValue(item.SubtitleColor.ForAppearance(t.Dark)).Resolve(t, color)
+			color := it.Text
+			if tiles && !selectedColors {
+				color = woxview.ColorValue(item.SubtitleColor.ForAppearance(it.Dark)).Resolve(it, color)
 			}
-			var label widget.Widget = cardText(leading, cellWidth, t.Scaled(12), color)
+			var label widget.Widget = cardText(leading, cellWidth, it.Scaled(12), color)
 			if !tiles && item.SubtitleColor != (widgetmodel.Color{}) && item.Subtitle != "" {
-				subColor := t.Text
-				if !p.Selected {
-					subColor = woxview.ColorValue(item.SubtitleColor.ForAppearance(t.Dark)).Resolve(t, subColor)
+				subColor := it.Text
+				if !selectedColors {
+					subColor = woxview.ColorValue(item.SubtitleColor.ForAppearance(it.Dark)).Resolve(it, subColor)
 				}
-				label = component.WoxRichText(component.RichTextProps{ID: key + "-" + p.Instance.Id, Runs: []component.RichTextRun{{Text: leading, Color: t.Text}, {Text: " · " + item.Subtitle, Color: subColor}}, Theme: t, Style: ui.TextStyle{Size: 12}, MaxLines: 1})
+				label = component.WoxRichText(component.RichTextProps{ID: key + "-" + ip.Instance.Id, Runs: []component.RichTextRun{{Text: leading, Color: it.Text}, {Text: " · " + item.Subtitle, Color: subColor}}, Theme: it, Style: ui.TextStyle{Size: 12}, MaxLines: 1})
 			}
 			metadata = append(metadata, widget.Expanded{Child: label})
-			acc, accessoryText := widgetAccessories(p, item.Accessories, key, cellWidth)
+			acc, accessoryText := widgetAccessories(ip, item.Accessories, key, cellWidth, selectedColors)
 			if acc != nil {
 				metadata = append(metadata, acc)
 			}
 			if item.Accessory != "" {
 				metadata = append(metadata, widget.TextBlock{Value: item.Accessory, Width: cellWidth / 2, ShrinkWrap: true,
-					MaxLines: 1, Style: ui.TextStyle{Size: t.Scaled(11)}, Color: t.TextSecondary})
+					MaxLines: 1, Style: ui.TextStyle{Size: it.Scaled(11)}, Color: it.TextSecondary})
 			}
 			var content widget.Widget = widget.Flex{Axis: widget.Horizontal, Gap: gap, Children: metadata}
 			if tiles {
 				content = widget.Flex{Axis: widget.Vertical, Gap: gap, Children: []widget.Widget{content, widget.TextBlock{
-					Value: title, Width: cellWidth, MaxLines: 2, Style: ui.TextStyle{Size: t.Scaled(14)}, Color: t.Text,
+					Value: title, Width: cellWidth, MaxLines: 2, Style: ui.TextStyle{Size: it.Scaled(14)}, Color: it.Text,
 				}}}
 			}
 			// Any label can be clipped after icons, badges and accessories take their share.
@@ -446,8 +489,8 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 					message += " · " + part
 				}
 			}
-			cell := widgetListCell(p, item, start+offset+1, content)
-			rows = append(rows, widget.Expanded{Child: widgetHint(p, key, component.TooltipProps{Message: message, OnlyWhenTruncated: true, Child: cell})})
+			cell := widgetListCell(ip, item, start+offset+1, content)
+			rows = append(rows, widget.Expanded{Child: widgetHint(ip, key, component.TooltipProps{Message: message, OnlyWhenTruncated: true, Child: cell})})
 		}
 		// Keep a partial column aligned with the other columns and leave its empty slots on the card body.
 		if missing := rowsPerColumn - len(rows); missing > 0 {
@@ -461,7 +504,7 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 // widgetListCell uses the entire row or tile as the pointer target for its own action.
 func widgetListCell(p WidgetCardProps, item widgetmodel.Item, number int, content widget.Widget) widget.Widget {
 	inset := p.Theme.Scaled(4)
-	cell := widget.Container{Radius: inset, Padding: widget.Insets{Left: inset, Right: inset}, Child: widget.Align{Vertical: .5, Child: content}}
+	cell := widget.Container{Padding: widget.Insets{Left: inset, Right: inset}, Child: widget.Align{Vertical: .5, Child: content}}
 	action := item.ActionId
 	if len(item.ActionIds) > 0 {
 		action = item.ActionIds[0]
@@ -477,11 +520,13 @@ func WidgetItemHotkey(number int) string {
 	return util.PrimaryHotkey(strconv.Itoa(number % 10))
 }
 
-// widgetItemAction gives each collection template the same focus, click and accessible activation behavior.
+// widgetItemAction gives each collection template unified single-click selection and double-click activation.
 func widgetItemAction(p WidgetCardProps, itemID, title, action string, number int, content widget.Widget) widget.Widget {
 	if p.Preview || action == "" {
 		return content
 	}
+	selected := p.itemSelected(itemID)
+	cardSelected := p.cardSelected()
 	var shortcut string
 	if p.Selected {
 		shortcut = strings.Join(component.FormatHotkeyLabels(WidgetItemHotkey(number)), "+")
@@ -490,23 +535,43 @@ func widgetItemAction(p WidgetCardProps, itemID, title, action string, number in
 		badge := component.WoxCompactTag(shortcut, p.Theme.Text, p.Theme)
 		content = widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: p.Theme.Scaled(2), Children: []widget.Widget{widget.Expanded{Child: content}, badge}}
 	}
-	cell := widget.Container{Child: content}
+	cell := widget.Container{Radius: p.Theme.Scaled(4), Child: content}
 	id := "widget-item-" + p.Instance.Id + "-" + itemID
-	activate := func() { p.OnAction(action) }
+	selectItem := func() {
+		if p.OnSelectItem != nil {
+			p.OnSelectItem(itemID)
+		} else if p.OnSelect != nil {
+			p.OnSelect()
+		}
+	}
+	activateItem := func() {
+		if p.OnActivateItem != nil {
+			p.OnActivateItem(itemID, action)
+		} else if p.OnAction != nil {
+			p.OnAction(action)
+		}
+	}
+	var openMenu func(ui.Point)
+	if p.OnItemMenu != nil {
+		openMenu = func(pos ui.Point) { p.OnItemMenu(itemID, pos) }
+	} else if p.OnMenu != nil {
+		openMenu = p.OnMenu
+	}
 	return component.Hoverable(widget.Key(id+"/hover"), false, func(hovered bool, onHoverAt func(bool, ui.Rect)) widget.Widget {
 		body := cell
-		if hovered {
+		if selected {
+			body.Color = p.Theme.SelectionBackground
+		} else if hovered {
 			body.Color = p.HoverBackground
-			if p.Selected {
+			if cardSelected {
 				body.Color = component.ControlHoverColor(ui.Color{}, p.Theme.Text)
 			}
 		}
-		return widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Description: shortcut, Hovered: hovered,
+		return widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Description: shortcut, Selected: selected, Hovered: hovered,
 			Actions:  []ui.AccessibilityAction{ui.AccessibilityActionActivate},
-			OnAction: func(ui.AccessibilityAction, string) error { activate(); return nil },
-			// A clickable list item owns the highlight even over a nested icon hint. Passive rows keep the card highlight.
-			Child: widget.Gesture{ID: id, OnTap: activate, OnSecondaryTapDown: p.OnMenu, OnHoverAt: onHoverAt,
-				CoverHover: p.Declaration.Template == widgetmodel.List, CoverHoverGroup: widgetCardHoverGroup,
-				Cursor: ui.PointerCursorHand, Child: body}}
+			OnAction: func(ui.AccessibilityAction, string) error { activateItem(); return nil },
+			// An actionable item owns hover and selection inside the card. Passive rows keep the card highlight.
+			Child: widget.Gesture{ID: id, OnTap: selectItem, OnDoubleTap: activateItem, OnSecondaryTapDown: openMenu, OnHoverAt: onHoverAt,
+				CoverHover: true, CoverHoverGroup: widgetCardHoverGroup, Child: body}}
 	})
 }

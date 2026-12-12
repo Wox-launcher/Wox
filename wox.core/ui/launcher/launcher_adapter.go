@@ -77,6 +77,7 @@ type viewSnapshot struct {
 	queryLoading          bool
 	selected              int
 	focusedWidget         *widgetCard
+	focusedWidgetItem     string
 	hoveredResult         int
 	resultScroll          scrollController
 	resultScrollDetached  bool
@@ -169,8 +170,10 @@ func (a *App) snapshot() viewSnapshot {
 	}
 	selected := a.resultList.selected
 	card := a.focusedWidgetCard()
+	focusedWidgetItem := ""
 	if card != nil {
 		selected = -1
+		focusedWidgetItem = a.widgets.focusedItem
 	}
 	return viewSnapshot{
 		queryTabFeedback:      a.querySession.queryTabFeedback,
@@ -184,6 +187,7 @@ func (a *App) snapshot() viewSnapshot {
 		queryLoading:          a.querySession.queryLoading,
 		selected:              selected,
 		focusedWidget:         card,
+		focusedWidgetItem:     focusedWidgetItem,
 		hoveredResult:         a.resultList.hoveredResult,
 		resultScroll:          a.resultList.resultScroll,
 		resultScrollDetached:  a.resultList.resultScrollDetached,
@@ -1474,7 +1478,7 @@ func (a *App) buildFooter(snapshot viewSnapshot, width, height, imageScale float
 	entries := unifiedActionPanelEntriesWithHide(snapshot.results, snapshot.selected, snapshot.toolbarMsg, a.webView.canHideWebViewPage())
 	selectionPurpose := actionPanelPurposeResult
 	if snapshot.focusedWidget != nil {
-		entries = append(entries, snapshot.focusedWidget.actionPanelEntries()...)
+		entries = append(entries, snapshot.focusedWidget.actionPanelEntries(snapshot.focusedWidgetItem)...)
 		selectionPurpose = actionPanelPurposeWidget
 	}
 	for _, entry := range toolbarActionEntries(entries, snapshot.toolbarMsg != nil) {

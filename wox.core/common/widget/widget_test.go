@@ -150,6 +150,44 @@ func TestWidgetEmptyStatesAndScopedActions(t *testing.T) {
 	}
 }
 
+func TestSnapshotItemID(t *testing.T) {
+	stats := Snapshot{Stats: []Metric{{Id: "cpu"}, {Id: "mem"}}}
+	if got := stats.ItemID(Stats, 1); got != "mem" {
+		t.Fatalf("stats item ID = %q, want mem", got)
+	}
+	if got := stats.ItemID(Stats, -1); got != "" {
+		t.Fatalf("negative index = %q, want empty", got)
+	}
+	if got := stats.ItemID(Stats, 2); got != "" {
+		t.Fatalf("out-of-bounds index = %q, want empty", got)
+	}
+	gauges := Snapshot{Gauges: []Metric{{Id: "disk"}}}
+	if got := gauges.ItemID(Gauges, 0); got != "disk" {
+		t.Fatalf("gauges item ID = %q, want disk", got)
+	}
+	list := Snapshot{Items: []Item{{Id: "a"}, {Title: "Read only"}}}
+	if got := list.ItemID(List, 0); got != "a" {
+		t.Fatalf("list item ID = %q, want a", got)
+	}
+	if got := list.ItemID(List, 1); got != "" {
+		t.Fatalf("read-only list item ID = %q, want empty", got)
+	}
+	charts := Snapshot{Charts: []Chart{{Id: "btc"}, {ActionIds: []string{"open-eth"}}}}
+	if got := charts.ItemID(Charts, 0); got != "btc" {
+		t.Fatalf("chart item ID = %q, want btc", got)
+	}
+	if got := charts.ItemID(Charts, 1); got != "open-eth" {
+		t.Fatalf("chart fallback action ID = %q, want open-eth", got)
+	}
+	pages := Snapshot{ChartPages: []ChartPage{{ActionId: "east"}, {Chart: Chart{Id: "west-chart"}, ActionId: "west"}}}
+	if got := pages.ItemID(Charts, 0); got != "east" {
+		t.Fatalf("chart page fallback ID = %q, want east", got)
+	}
+	if got := pages.ItemID(Charts, 1); got != "west-chart" {
+		t.Fatalf("chart page explicit ID = %q, want west-chart", got)
+	}
+}
+
 // Timed reductions keep extremes, gaps and endpoints. Ordinary readings use the latest valid samples.
 func TestWidgetLineSeriesNormalization(t *testing.T) {
 	value := float64(1)

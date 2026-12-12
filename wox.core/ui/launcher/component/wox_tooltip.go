@@ -15,6 +15,7 @@ const HoverTooltipDelay = 300 * time.Millisecond
 type TooltipProps struct {
 	Key               widget.Key
 	Message           string
+	Delay             time.Duration
 	OnlyWhenTruncated bool
 	Theme             ControlTheme
 	Child             widget.Widget
@@ -92,15 +93,19 @@ func (s *tooltipState) Build(ctx widget.StateContext, value any) widget.Widget {
 			show(bounds)
 		}
 	})
+	delay := p.Delay
+	if delay <= 0 {
+		delay = HoverTooltipDelay
+	}
 	onHoverAt := func(inside bool, _ ui.Rect) {
 		if inside == s.hovered {
 			return
 		}
 		s.hovered = inside
 		if inside {
-			s.showAt = time.Now().Add(HoverTooltipDelay)
+			s.showAt = time.Now().Add(delay)
 			// The timer only requests a frame. That frame uses the latest hover, bounds and message.
-			s.timer = time.AfterFunc(HoverTooltipDelay, func() { _ = ui.Post(ctx.Invalidate) })
+			s.timer = time.AfterFunc(delay, func() { _ = ui.Post(ctx.Invalidate) })
 		} else {
 			s.cancelDwell()
 			ctx.ClearHostOverlay(key, s.token)

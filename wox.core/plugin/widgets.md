@@ -168,7 +168,7 @@ For charts that each need a full page at every card width, send `ChartPages` in 
 
 List snapshots default to rows, with three rows per column. Set `"ListLayout": "tiles"` on the snapshot for side-by-side items. For chart collections, each entry in `Charts` is a complete chart. A nonempty `Charts` takes precedence over the single `Chart` field. Status, timer and media each show one view.
 
-Give a list item an `ActionId` to make its entire row or tile highlight on hover and run that action on a single click. Items without an action display their content as text. Right-clicking a row or tile opens the card's Actions panel.
+Give a list item an `ActionId` to make its entire row or tile highlight on hover, select on a single click, and run that action on a double click or Enter. Items without an action display their content as text. Right-clicking a row or tile selects it and opens the Actions panel with that item's actions first.
 
 List widgets can declare `Title` (localizable text) and `TitleIcon` (a Wox image) to show a header above every page of rows or tiles. Set either field or both. Leaving both empty gives the entries the full card height. When a list widget declares a header, snapshots can also supply `TitleAccessory` spans to display summary readings at the right edge of the header (using the same `TextSpan` format as chart headers) and an optional `TitleIcon` override.
 
@@ -196,9 +196,9 @@ Implement `runWidgetAction` (Node.js), `run_widget_action` (Python and Rust) or 
 
 ### Item and card actions
 
-Register action descriptors in `Actions`. For `Stats`, `Gauges`, `Items` and chart entries, supply a stable, unique item `Id` and an ordered `ActionIds` list. The first ID runs on an item click. A page with exactly one actionable item as its only entry gives that item's commands priority on Enter and in the Actions panel. Read-only entries still occupy their numeric positions.
+Register action descriptors in `Actions`. For `Stats`, `Gauges`, `Items` and chart entries, supply a stable, unique item `Id` and an ordered `ActionIds` list. Single-clicking an actionable list item (or an item on a multi-item `Stats`, `Gauges`, or `Charts` page) selects that item, shows its primary action in the footer, and puts its commands first in the Actions panel; double-clicking or pressing Enter runs its first action. A page with exactly one actionable item as its only entry gives that item's commands priority on Enter and in the Actions panel. Read-only entries still occupy their numeric positions.
 
-Use `CardActionIds` to explicitly order the card's own commands separately from item and media commands. An empty array declares no card-specific commands. With an explicit card action, clicking the card body runs its primary action. Legacy cards retain click-to-select and double-click-to-run. A custom empty state with a primary action also supports single-click activation.
+Use `CardActionIds` to explicitly order the card's own commands separately from item and media commands. An empty array declares no card-specific commands. Clicking any card body (including cards with `CardActionIds` or a custom empty state) selects the card, and double-clicking or pressing Enter runs its primary action. Explicit inline controls such as media transport buttons and pagination dots still activate on a single click.
 
 On a selected card, each actionable item shows the shortcut for its first action, such as `Cmd+1` on macOS or `Ctrl+1` on Windows and Linux. The Actions panel shows and accepts the same shortcut. Positions start at one on each page and stay fixed when you filter the panel. If several items share an action, the panel shows its first shortcut and accepts all of them.
 

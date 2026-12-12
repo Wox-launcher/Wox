@@ -181,32 +181,40 @@ func widgetChartPage(p WidgetCardProps, charts []widgetmodel.Chart, title string
 		var cells []widget.Widget
 		gap := t.Scaled(4)
 		cellW := max(1, (width-gap*float32(end-first-1))/float32(end-first))
+		// A lone chart on the page owns the whole card via pageActions(), so only multi-chart pages use item-level selection.
+		itemInteractive := end-first > 1
 		for i := first; i < end; i++ {
 			ch := charts[i]
+			ids := s.ItemActions(widgetmodel.Charts, i)
+			key := ch.Id
+			if key == "" && len(ids) > 0 {
+				key = ids[0]
+			}
+			ip := p
+			selectedColors := p.cardSelected()
+			if itemInteractive && len(ids) > 0 {
+				ip = p.itemProps(key)
+				selectedColors = selectedColors || p.itemSelected(key)
+			}
 			var body widget.Widget = widget.Container{Width: cellW, Height: bodyHeight}
 			if ch.Series != nil {
-				body = widgetSeries(p, ch.Series, cellW, bodyHeight)
-			} else if p.Chart != nil {
-				body = p.Chart(i, cellW, bodyHeight)
+				body = widgetSeries(ip, ch.Series, cellW, bodyHeight)
+			} else if ip.Chart != nil {
+				body = ip.Chart(i, cellW, bodyHeight)
 			}
 			if perItem {
 				itemTitle := ch.Title
 				if itemTitle == "" {
 					itemTitle = title
 				}
-				acc, reading := widgetAccessories(p, ch.Accessories, "chart-"+strconv.Itoa(i), cellW)
+				acc, reading := widgetAccessories(ip, ch.Accessories, "chart-"+strconv.Itoa(i), cellW, selectedColors)
 				value = strings.TrimSpace(value + " " + itemTitle + " " + reading)
-				itemProps := p
+				itemProps := ip
 				itemProps.Declaration.Icon = ""
 				body = widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(widgetCardContentGap), Children: []widget.Widget{heading(itemProps, itemTitle, cellW, "", acc), body}}
 			}
-			ids := s.ItemActions(widgetmodel.Charts, i)
-			if len(ids) > 0 {
-				key := ch.Id
-				if key == "" {
-					key = ids[0]
-				}
-				body = widgetItemAction(p, key, cmp.Or(ch.Title, title), ids[0], i-first+1, body)
+			if itemInteractive && len(ids) > 0 {
+				body = widgetItemAction(ip, key, cmp.Or(ch.Title, title), ids[0], i-first+1, body)
 			}
 			cells = append(cells, widget.Container{Width: cellW, Child: body})
 		}

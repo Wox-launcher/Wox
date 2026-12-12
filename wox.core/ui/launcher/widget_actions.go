@@ -35,12 +35,17 @@ func isWidgetSettingsPath(path string) bool {
 	return path == widgetSettingsPath || path == legacyWidgetSettingsPath
 }
 
-// The footer shows the page-specific Enter target; layout commands live in the Actions panel.
-func (c widgetCard) actionPanelEntries() []actionPanelEntry {
-	primary := c.primaryAction()
+// The footer shows the selected item's or page-specific Enter target; layout commands live in the Actions panel.
+func (c widgetCard) actionPanelEntries(selectedItemID string) []actionPanelEntry {
+	primary := c.primaryAction(selectedItemID)
 	var entries []actionPanelEntry
 	if c.Snapshot != nil {
-		order := slices.Clone(c.pageActions())
+		var order []string
+		if selected := c.selectedItemActions(selectedItemID); len(selected) > 0 {
+			order = slices.Clone(selected)
+		} else {
+			order = slices.Clone(c.pageActions())
+		}
 		if c.Snapshot.CardActionIds == nil {
 			for _, action := range c.Snapshot.Actions {
 				order = append(order, action.Id)
