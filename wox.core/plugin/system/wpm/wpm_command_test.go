@@ -3,6 +3,7 @@ package wpm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -226,4 +227,278 @@ func wpmLocalePath(locale string) string {
 		return filepath.Join("../../../resource/lang", locale+".json")
 	}
 	return filepath.Join("../../../../lang", locale+".json")
+}
+
+type wpmUpgradeTestAPI struct {
+	plugin.API
+	rows        map[string]*plugin.QueryResult
+	updateCalls []string
+	toolbarMsgs []plugin.ToolbarMsg
+}
+
+func newWPMUpgradeTestAPI(results ...plugin.QueryResult) *wpmUpgradeTestAPI {
+	rows := make(map[string]*plugin.QueryResult, len(results))
+	for i := range results {
+		row := results[i]
+		rows[row.Id] = &row
+	}
+	return &wpmUpgradeTestAPI{rows: rows}
+}
+
+func (a *wpmUpgradeTestAPI) GetUpdatableResult(_ context.Context, resultID string) *plugin.UpdatableResult {
+	row, ok := a.rows[resultID]
+	if !ok {
+		return nil
+	}
+	title := row.Title
+	subTitle := row.SubTitle
+	icon := row.Icon
+	preview := row.Preview
+	tails := slices.Clone(row.Tails)
+	actions := slices.Clone(row.Actions)
+	return &plugin.UpdatableResult{
+		Id:       row.Id,
+		Title:    &title,
+		SubTitle: &subTitle,
+		Icon:     &icon,
+		Preview:  &preview,
+		Tails:    &tails,
+		Actions:  &actions,
+	}
+}
+
+func (a *wpmUpgradeTestAPI) UpdateResult(_ context.Context, result plugin.UpdatableResult) bool {
+	row, ok := a.rows[result.Id]
+	if !ok {
+		return false
+	}
+	if result.Title != nil {
+		row.Title = *result.Title
+	}
+	if result.SubTitle != nil {
+		row.SubTitle = *result.SubTitle
+	}
+	if result.Icon != nil {
+		row.Icon = *result.Icon
+	}
+	if result.Preview != nil {
+		row.Preview = *result.Preview
+	}
+	if result.Tails != nil {
+		row.Tails = slices.Clone(*result.Tails)
+	}
+	if result.Actions != nil {
+		row.Actions = slices.Clone(*result.Actions)
+	}
+	a.updateCalls = append(a.updateCalls, result.Id)
+	return true
+}
+
+func (a *wpmUpgradeTestAPI) GetTranslation(_ context.Context, key string) string {
+	return key
+}
+
+func (a *wpmUpgradeTestAPI) ShowToolbarMsg(_ context.Context, msg plugin.ToolbarMsg) {
+	a.toolbarMsgs = append(a.toolbarMsgs, msg)
+}
+
+func TestWPMUpgradeAllMarksEachResultCompletedInOrder(t *testing.T) {
+	ctx := context.Background()
+	alphaManifest := plugin.StorePluginManifest{Id: "alpha", Name: "Alpha", Version: "1.1.0"}
+	betaManifest := plugin.StorePluginManifest{Id: "beta", Name: "Beta", Version: "2.1.0"}
+	installed := map[string]*plugin.Instance{
+		"alpha": {Metadata: plugin.Metadata{Id: "alpha", Version: "1.0.0"}},
+		"beta":  {Metadata: plugin.Metadata{Id: "beta", Version: "2.0.0"}},
+	}
+
+	api := newWPMUpgradeTestAPI(
+		plugin.QueryResult{
+			Id:      "wpm:update:all",
+			Title:   "i18n:plugin_wpm_upgrade_all",
+			Actions: []plugin.QueryResultAction{{Name: "i18n:plugin_wpm_upgrade_all"}},
+		},
+		plugin.QueryResult{
+			Id:      "wpm:update:alpha",
+			Title:   "Alpha",
+			Tails:   []plugin.QueryResultTail{plugin.NewQueryResultTailText("1.0.0 → 1.1.0")},
+			Actions: []plugin.QueryResultAction{{Name: "i18n:plugin_wpm_upgrade"}},
+		},
+		plugin.QueryResult{
+			Id:      "wpm:update:beta",
+			Title:   "Beta",
+			Tails:   []plugin.QueryResultTail{plugin.NewQueryResultTailText("2.0.0 → 2.1.0")},
+			Actions: []plugin.QueryResultAction{{Name: "i18n:plugin_wpm_upgrade"}},
+		},
+	)
+	w := &WPMPlugin{api: api}
+	retryActions := w.lockResultActions(ctx, "wpm:update:all")
+
+	var installOrder []string
+	w.runUpgradeAll(
+		ctx,
+		"wpm:update:all",
+		retryActions,
+		[]plugin.StorePluginManifest{alphaManifest, betaManifest},
+		map[string]string{
+			"alpha": "wpm:update:alpha",
+			"beta":  "wpm:update:beta",
+		},
+		func(_ context.Context, manifest plugin.StorePluginManifest, _ plugin.InstallProgressCallback) error {
+			installOrder = append(installOrder, manifest.Id)
+			if manifest.Id == "beta" {
+				// Alpha must already show the completed icon before Beta starts/finishes.
+				alphaRow := api.rows["wpm:update:alpha"]
+				require.Len(t, alphaRow.Tails, 2)
+				require.Equal(t, "1.0.0 → 1.1.0", alphaRow.Tails[0].Text)
+				require.Equal(t, wpmUpdateCompletedTailID, alphaRow.Tails[1].Id)
+				require.Equal(t, icons.Get(icons.StatusInstalled), alphaRow.Tails[1].Image)
+				require.Empty(t, alphaRow.Actions)
+
+				betaRow := api.rows["wpm:update:beta"]
+				require.Len(t, betaRow.Tails, 1)
+				require.Equal(t, "2.0.0 → 2.1.0", betaRow.Tails[0].Text)
+			}
+			installed[manifest.Id] = &plugin.Instance{Metadata: plugin.Metadata{Id: manifest.Id, Version: manifest.Version}}
+			return nil
+		},
+		func() map[string]*plugin.Instance { return installed },
+	)
+
+	require.Equal(t, []string{"alpha", "beta"}, installOrder)
+	for _, tc := range []struct {
+		resultID string
+		version  string
+	}{
+		{"wpm:update:alpha", "1.0.0 → 1.1.0"},
+		{"wpm:update:beta", "2.0.0 → 2.1.0"},
+	} {
+		row := api.rows[tc.resultID]
+		require.Len(t, row.Tails, 2)
+		require.Equal(t, tc.version, row.Tails[0].Text)
+		require.Equal(t, wpmUpdateCompletedTailID, row.Tails[1].Id)
+		require.Equal(t, icons.Get(icons.StatusInstalled), row.Tails[1].Image)
+		require.Empty(t, row.Actions)
+	}
+
+	allRow := api.rows["wpm:update:all"]
+	require.Len(t, allRow.Tails, 1)
+	require.Equal(t, wpmUpdateCompletedTailID, allRow.Tails[0].Id)
+	require.Equal(t, icons.Get(icons.StatusInstalled), allRow.Tails[0].Image)
+	require.Empty(t, allRow.Actions)
+}
+
+func TestWPMUpgradeAllPartialFailureRestoresOnlyFailedAndAllActions(t *testing.T) {
+	ctx := context.Background()
+	alphaManifest := plugin.StorePluginManifest{Id: "alpha", Name: "Alpha", Version: "1.1.0"}
+	betaManifest := plugin.StorePluginManifest{Id: "beta", Name: "Beta", Version: "2.1.0"}
+	installed := map[string]*plugin.Instance{
+		"alpha": {Metadata: plugin.Metadata{Id: "alpha", Version: "1.0.0"}},
+		"beta":  {Metadata: plugin.Metadata{Id: "beta", Version: "2.0.0"}},
+	}
+
+	api := newWPMUpgradeTestAPI(
+		plugin.QueryResult{
+			Id:      "wpm:update:all",
+			Title:   "i18n:plugin_wpm_upgrade_all",
+			Actions: []plugin.QueryResultAction{{Name: "i18n:plugin_wpm_upgrade_all"}},
+		},
+		plugin.QueryResult{
+			Id:      "wpm:update:alpha",
+			Title:   "Alpha",
+			Tails:   []plugin.QueryResultTail{plugin.NewQueryResultTailText("1.0.0 → 1.1.0")},
+			Actions: []plugin.QueryResultAction{{Name: "i18n:plugin_wpm_upgrade"}},
+		},
+		plugin.QueryResult{
+			Id:      "wpm:update:beta",
+			Title:   "Beta",
+			Tails:   []plugin.QueryResultTail{plugin.NewQueryResultTailText("2.0.0 → 2.1.0")},
+			Actions: []plugin.QueryResultAction{{Name: "i18n:plugin_wpm_upgrade"}},
+		},
+	)
+	w := &WPMPlugin{api: api}
+	resultIDs := map[string]string{
+		"alpha": "wpm:update:alpha",
+		"beta":  "wpm:update:beta",
+	}
+	manifests := []plugin.StorePluginManifest{alphaManifest, betaManifest}
+
+	retryActions := w.lockResultActions(ctx, "wpm:update:all")
+	w.runUpgradeAll(
+		ctx,
+		"wpm:update:all",
+		retryActions,
+		manifests,
+		resultIDs,
+		func(_ context.Context, manifest plugin.StorePluginManifest, _ plugin.InstallProgressCallback) error {
+			if manifest.Id == "beta" {
+				return errors.New("network timeout")
+			}
+			installed[manifest.Id] = &plugin.Instance{Metadata: plugin.Metadata{Id: manifest.Id, Version: manifest.Version}}
+			return nil
+		},
+		func() map[string]*plugin.Instance { return installed },
+	)
+
+	alphaRow := api.rows["wpm:update:alpha"]
+	require.Len(t, alphaRow.Tails, 2)
+	require.Equal(t, wpmUpdateCompletedTailID, alphaRow.Tails[1].Id)
+	require.Empty(t, alphaRow.Actions)
+
+	betaRow := api.rows["wpm:update:beta"]
+	require.Len(t, betaRow.Tails, 1)
+	require.Equal(t, "2.0.0 → 2.1.0", betaRow.Tails[0].Text)
+	require.Len(t, betaRow.Actions, 1)
+	require.Equal(t, "i18n:plugin_wpm_upgrade", betaRow.Actions[0].Name)
+
+	allRow := api.rows["wpm:update:all"]
+	require.Empty(t, allRow.Tails)
+	require.Len(t, allRow.Actions, 1)
+	require.Equal(t, "i18n:plugin_wpm_upgrade_all", allRow.Actions[0].Name)
+
+	// Retrying upgrade-all after fixing the failure skips alpha without duplicating its icon.
+	retryActions = w.lockResultActions(ctx, "wpm:update:all")
+	var retried []string
+	w.runUpgradeAll(
+		ctx,
+		"wpm:update:all",
+		retryActions,
+		manifests,
+		resultIDs,
+		func(_ context.Context, manifest plugin.StorePluginManifest, _ plugin.InstallProgressCallback) error {
+			retried = append(retried, manifest.Id)
+			installed[manifest.Id] = &plugin.Instance{Metadata: plugin.Metadata{Id: manifest.Id, Version: manifest.Version}}
+			return nil
+		},
+		func() map[string]*plugin.Instance { return installed },
+	)
+
+	require.Equal(t, []string{"beta"}, retried)
+	require.Len(t, api.rows["wpm:update:alpha"].Tails, 2)
+	require.Len(t, api.rows["wpm:update:beta"].Tails, 2)
+	require.Equal(t, wpmUpdateCompletedTailID, api.rows["wpm:update:beta"].Tails[1].Id)
+	require.Empty(t, api.rows["wpm:update:beta"].Actions)
+	require.Len(t, api.rows["wpm:update:all"].Tails, 1)
+	require.Equal(t, wpmUpdateCompletedTailID, api.rows["wpm:update:all"].Tails[0].Id)
+	require.Empty(t, api.rows["wpm:update:all"].Actions)
+}
+
+func TestWPMAppendUpdateCompletedTailIdempotent(t *testing.T) {
+	ctx := context.Background()
+	api := newWPMUpgradeTestAPI(plugin.QueryResult{
+		Id:      "wpm:update:alpha",
+		Title:   "Alpha",
+		Tails:   []plugin.QueryResultTail{plugin.NewQueryResultTailText("1.0.0 → 1.1.0")},
+		Actions: []plugin.QueryResultAction{{Name: "i18n:plugin_wpm_upgrade"}},
+	})
+	w := &WPMPlugin{api: api}
+
+	w.markUpdateResultCompleted(ctx, "wpm:update:alpha")
+	w.markUpdateResultCompleted(ctx, "wpm:update:alpha")
+
+	row := api.rows["wpm:update:alpha"]
+	require.Len(t, row.Tails, 2)
+	require.Equal(t, "1.0.0 → 1.1.0", row.Tails[0].Text)
+	require.Equal(t, wpmUpdateCompletedTailID, row.Tails[1].Id)
+	require.Equal(t, icons.Get(icons.StatusInstalled), row.Tails[1].Image)
+	require.Empty(t, row.Actions)
 }

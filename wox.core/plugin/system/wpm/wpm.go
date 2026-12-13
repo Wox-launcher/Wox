@@ -35,6 +35,7 @@ const (
 	wpmInstallStatusRefinementInstalled    = "installed"
 	wpmInstallStatusRefinementNotInstalled = "not_installed"
 	wpmInstallStatusRefinementUpgradable   = "upgradable"
+	wpmUpdateCompletedTailID               = "wpm:upgrade-completed"
 )
 
 func init() {
@@ -631,20 +632,16 @@ func (w *WPMPlugin) createUpgradeAction(pluginManifest plugin.StorePluginManifes
 				}
 
 				// Update tails, preview, and actions to the installed state.
-				if updatable := w.api.GetUpdatableResult(ctx, actionContext.ResultId); updatable != nil {
-					if !showPreview {
-						tails := []plugin.QueryResultTail{{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.StatusInstalled)}}
-						updatable.Tails = &tails
-						w.api.UpdateResult(ctx, *updatable)
-					} else {
-						newTails := []plugin.QueryResultTail{{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.StatusInstalled)}}
-						updatable.Tails = &newTails
-						successPreview := w.buildPluginDetailPreview(ctx, pluginManifest, true, false)
-						updatable.Preview = &successPreview
-						newActions := w.buildPostInstallActions(ctx, pluginManifest)
-						updatable.Actions = &newActions
-						w.api.UpdateResult(ctx, *updatable)
-					}
+				if !showPreview {
+					w.markUpdateResultCompleted(ctx, actionContext.ResultId)
+				} else if updatable := w.api.GetUpdatableResult(ctx, actionContext.ResultId); updatable != nil {
+					newTails := []plugin.QueryResultTail{{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.StatusInstalled)}}
+					updatable.Tails = &newTails
+					successPreview := w.buildPluginDetailPreview(ctx, pluginManifest, true, false)
+					updatable.Preview = &successPreview
+					newActions := w.buildPostInstallActions(ctx, pluginManifest)
+					updatable.Actions = &newActions
+					w.api.UpdateResult(ctx, *updatable)
 				}
 
 				w.showUpgradeStatus(ctx, fmt.Sprintf(
@@ -826,6 +823,120 @@ func wpmUpgradeablePlugins(manifests []plugin.StorePluginManifest, installed map
 	return upgrades
 }
 
+// appendUpdateCompletedTail appends the installed checkmark tail once, keeping existing tails intact.
+func appendUpdateCompletedTail(existing *[]plugin.QueryResultTail) []plugin.QueryResultTail {
+	completedIcon := icons.Get(icons.StatusInstalled)
+	var tails []plugin.QueryResultTail
+	if existing != nil {
+		tails = append(tails, (*existing)...)
+	}
+	for _, tail := range tails {
+		if tail.Id == wpmUpdateCompletedTailID || (tail.Type == plugin.QueryResultTailTypeImage && tail.Image == completedIcon) {
+			return tails
+		}
+	}
+	return append(tails, plugin.QueryResultTail{
+		Id:    wpmUpdateCompletedTailID,
+		Type:  plugin.QueryResultTailTypeImage,
+		Image: completedIcon,
+	})
+}
+
+// markUpdateResultCompleted appends the installed checkmark tail (preserving any existing
+// old -> new version tail) and clears row actions so the finished row cannot be upgraded again.
+func (w *WPMPlugin) markUpdateResultCompleted(ctx context.Context, resultID string) {
+	if resultID == "" || w.api == nil {
+		return
+	}
+	updatable := w.api.GetUpdatableResult(ctx, resultID)
+	if updatable == nil {
+		return
+	}
+	tails := appendUpdateCompletedTail(updatable.Tails)
+	emptyActions := []plugin.QueryResultAction{}
+	updatable.Tails = &tails
+	updatable.Actions = &emptyActions
+	w.api.UpdateResult(ctx, *updatable)
+}
+
+// lockResultActions clears a row's actions while an upgrade is in flight and returns the previous actions for retry.
+func (w *WPMPlugin) lockResultActions(ctx context.Context, resultID string) []plugin.QueryResultAction {
+	if resultID == "" || w.api == nil {
+		return nil
+	}
+	updatable := w.api.GetUpdatableResult(ctx, resultID)
+	if updatable == nil {
+		return nil
+	}
+	var saved []plugin.QueryResultAction
+	if updatable.Actions != nil {
+		saved = append(saved, (*updatable.Actions)...)
+	}
+	empty := []plugin.QueryResultAction{}
+	updatable.Actions = &empty
+	w.api.UpdateResult(ctx, *updatable)
+	return saved
+}
+
+// restoreResultActions restores previously saved actions on a row after a failed upgrade.
+func (w *WPMPlugin) restoreResultActions(ctx context.Context, resultID string, actions []plugin.QueryResultAction) {
+	if resultID == "" || w.api == nil || len(actions) == 0 {
+		return
+	}
+	updatable := w.api.GetUpdatableResult(ctx, resultID)
+	if updatable == nil {
+		return
+	}
+	restored := append([]plugin.QueryResultAction(nil), actions...)
+	updatable.Actions = &restored
+	w.api.UpdateResult(ctx, *updatable)
+}
+
+// runUpgradeAll sequentially upgrades each plugin and marks its result row completed as soon as it finishes.
+func (w *WPMPlugin) runUpgradeAll(
+	ctx context.Context,
+	allResultID string,
+	retryActions []plugin.QueryResultAction,
+	orderedUpgrades []plugin.StorePluginManifest,
+	resultIDByPluginID map[string]string,
+	installFn func(context.Context, plugin.StorePluginManifest, plugin.InstallProgressCallback) error,
+	installedLookup func() map[string]*plugin.Instance,
+) {
+	var failures []string
+	for _, manifest := range orderedUpgrades {
+		resultID := resultIDByPluginID[manifest.Id]
+		currentInstalled := installedLookup()
+		instance, ok := currentInstalled[manifest.Id]
+		if !ok || !plugin.IsVersionUpgradable(instance.Metadata.Version, manifest.Version) {
+			if ok {
+				w.markUpdateResultCompleted(ctx, resultID)
+			}
+			continue
+		}
+
+		pluginRetryActions := w.lockResultActions(ctx, resultID)
+		name := manifest.GetName(ctx)
+		w.showUpgradeStatus(ctx, fmt.Sprintf(w.api.GetTranslation(ctx, "i18n:plugin_installer_action_start"), w.api.GetTranslation(ctx, "i18n:plugin_installer_upgrade"), name), true)
+		err := installFn(ctx, manifest, func(message string) {
+			w.showUpgradeStatus(ctx, fmt.Sprintf("%s: %s", name, message), true)
+		})
+		if err != nil {
+			w.restoreResultActions(ctx, resultID, pluginRetryActions)
+			failures = append(failures, fmt.Sprintf(w.api.GetTranslation(ctx, "i18n:plugin_installer_action_failed"), w.api.GetTranslation(ctx, "i18n:plugin_installer_upgrade"), system.FormatStorePluginInstallError(ctx, w.api, manifest, err)))
+			continue
+		}
+		w.markUpdateResultCompleted(ctx, resultID)
+		w.showUpgradeStatus(ctx, fmt.Sprintf(w.api.GetTranslation(ctx, "i18n:plugin_installer_action_success"), name, w.api.GetTranslation(ctx, "i18n:plugin_installer_verb_upgrade_past")), false)
+	}
+	if len(failures) == 0 {
+		w.markUpdateResultCompleted(ctx, allResultID)
+		w.showUpgradeStatus(ctx, w.api.GetTranslation(ctx, "i18n:plugin_wpm_all_up_to_date"), false)
+	} else {
+		w.showUpgradeStatus(ctx, strings.Join(failures, "; "), false)
+		w.restoreResultActions(ctx, allResultID, retryActions)
+	}
+}
+
 // updateCommand lists upgradeable plugins and offers a sequential upgrade of all of them.
 func (w *WPMPlugin) updateCommand(ctx context.Context, query plugin.Query) []plugin.QueryResult {
 	installed := w.buildInstalledPluginLookup()
@@ -834,56 +945,53 @@ func (w *WPMPlugin) updateCommand(ctx context.Context, query plugin.Query) []plu
 		return []plugin.QueryResult{{Title: "i18n:plugin_wpm_all_up_to_date", Icon: wpmIcon}}
 	}
 
+	upgradeByID := make(map[string]plugin.StorePluginManifest, len(upgrades))
+	for _, manifest := range upgrades {
+		upgradeByID[manifest.Id] = manifest
+	}
+
 	manifests := plugin.GetStoreManager().Search(ctx, query.Search)
 	results := w.buildStorePluginResults(ctx, query, manifests, installed, wpmInstallStatusRefinementUpgradable)
+	resultIDByPluginID := make(map[string]string, len(results))
+	orderedUpgrades := make([]plugin.StorePluginManifest, 0, len(upgrades))
+	seenUpgradeIDs := make(map[string]struct{}, len(upgrades))
 	for i := range results {
-		for _, manifest := range upgrades {
-			if results[i].IdentityKey == manifest.Id {
-				results[i].Preview = plugin.WoxPreview{}
-				results[i].Tails = []plugin.QueryResultTail{plugin.NewQueryResultTailText(fmt.Sprintf("%s → %s", installed[manifest.Id].Metadata.Version, manifest.Version))}
-				results[i].Actions = []plugin.QueryResultAction{w.createUpgradeAction(manifest, false)}
-				break
-			}
+		manifest, ok := upgradeByID[results[i].IdentityKey]
+		if !ok {
+			continue
+		}
+		results[i].Id = "wpm:update:" + manifest.Id
+		resultIDByPluginID[manifest.Id] = results[i].Id
+		results[i].Preview = plugin.WoxPreview{}
+		results[i].Tails = []plugin.QueryResultTail{plugin.NewQueryResultTailText(fmt.Sprintf("%s → %s", installed[manifest.Id].Metadata.Version, manifest.Version))}
+		results[i].Actions = []plugin.QueryResultAction{w.createUpgradeAction(manifest, false)}
+		orderedUpgrades = append(orderedUpgrades, manifest)
+		seenUpgradeIDs[manifest.Id] = struct{}{}
+	}
+	for _, manifest := range upgrades {
+		if _, seen := seenUpgradeIDs[manifest.Id]; !seen {
+			orderedUpgrades = append(orderedUpgrades, manifest)
 		}
 	}
+
 	all := plugin.QueryResult{
+		Id:    "wpm:update:all",
 		Title: "i18n:plugin_wpm_upgrade_all", Icon: icons.Get(icons.ActionUpdate),
 		IdentityKey: "wpm:upgrade-all", Score: 1000000,
 		Actions: []plugin.QueryResultAction{{
 			Name: "i18n:plugin_wpm_upgrade_all", Icon: icons.Get(icons.ActionUpdate), PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				var retryActions []plugin.QueryResultAction
-				if updatable := w.api.GetUpdatableResult(ctx, actionContext.ResultId); updatable != nil {
-					if updatable.Actions != nil {
-						retryActions = append(retryActions, (*updatable.Actions)...)
-					}
-					empty := []plugin.QueryResultAction{}
-					updatable.Actions = &empty
-					w.api.UpdateResult(ctx, *updatable)
-				}
+				retryActions := w.lockResultActions(ctx, actionContext.ResultId)
 				util.Go(ctx, "upgrade all plugins", func() {
-					var failures []string
-					for _, manifest := range wpmUpgradeablePlugins(upgrades, w.buildInstalledPluginLookup()) {
-						name := manifest.GetName(ctx)
-						w.showUpgradeStatus(ctx, fmt.Sprintf(w.api.GetTranslation(ctx, "i18n:plugin_installer_action_start"), w.api.GetTranslation(ctx, "i18n:plugin_installer_upgrade"), name), true)
-						err := plugin.GetStoreManager().InstallWithProgress(ctx, manifest, func(message string) {
-							w.showUpgradeStatus(ctx, fmt.Sprintf("%s: %s", name, message), true)
-						})
-						if err != nil {
-							failures = append(failures, fmt.Sprintf(w.api.GetTranslation(ctx, "i18n:plugin_installer_action_failed"), w.api.GetTranslation(ctx, "i18n:plugin_installer_upgrade"), system.FormatStorePluginInstallError(ctx, w.api, manifest, err)))
-							continue
-						}
-						w.showUpgradeStatus(ctx, fmt.Sprintf(w.api.GetTranslation(ctx, "i18n:plugin_installer_action_success"), name, w.api.GetTranslation(ctx, "i18n:plugin_installer_verb_upgrade_past")), false)
-					}
-					if len(failures) == 0 {
-						w.showUpgradeStatus(ctx, w.api.GetTranslation(ctx, "i18n:plugin_wpm_all_up_to_date"), false)
-					} else {
-						w.showUpgradeStatus(ctx, strings.Join(failures, "; "), false)
-						if updatable := w.api.GetUpdatableResult(ctx, actionContext.ResultId); updatable != nil {
-							updatable.Actions = &retryActions
-							w.api.UpdateResult(ctx, *updatable)
-						}
-					}
+					w.runUpgradeAll(
+						ctx,
+						actionContext.ResultId,
+						retryActions,
+						orderedUpgrades,
+						resultIDByPluginID,
+						plugin.GetStoreManager().InstallWithProgress,
+						w.buildInstalledPluginLookup,
+					)
 				})
 			},
 		}},
