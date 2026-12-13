@@ -332,10 +332,6 @@ func (s *widgetLayoutEditor) previewLayout(ctx widget.StateContext, p WidgetMana
 			if entry, ok := p.dragEntry(source); ok && entry.Place != nil {
 				entry.Place(target, after)
 			}
-		}, RowBackground: func(width, height float32) widget.Widget {
-			theme, radius := p.PreviewTheme, t.Scaled(8)
-			return widget.Container{Width: width, Height: height, Radius: radius, Color: theme.Background, Surface: theme.Surfaces.Get("App"),
-				Child: widget.Container{Width: width, Height: height, Radius: radius, Color: theme.AppContentBackground}}
 		}, Divider: func(index int, height float32) widget.Widget {
 			start, end := row.RowBounds(index)
 			count := end - start

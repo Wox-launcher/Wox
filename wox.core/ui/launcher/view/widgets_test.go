@@ -1985,3 +1985,42 @@ func TestWidgetLibraryAddHoverAndFlyAnimation(t *testing.T) {
 	_, stillFlying := host.BoundsForKey(widgetAddFlyCardKey)
 	require.False(t, stillFlying)
 }
+
+// The layout preview must not paint a backdrop behind its rows, so the gaps between
+// cards reveal the Settings window instead of a darker strip.
+func TestWidgetLayoutPreviewGapsRevealWindowBackground(t *testing.T) {
+	theme := component.ControlTheme{Text: ui.Color{R: 245, G: 245, B: 247, A: 255}, TextSecondary: ui.Color{R: 168, G: 168, B: 179, A: 255}, Focus: ui.Color{R: 245, G: 245, B: 247, A: 255}}
+	preview := component.Theme{Background: ui.Color{R: 18, G: 18, B: 22, A: 191}, AppContentBackground: ui.Color{R: 18, G: 18, B: 22, A: 120}}
+	cardBackground := ui.Color{R: 200, G: 200, B: 200, A: 255}
+	layout := widgetmodel.Layout{Enabled: true, Instances: []widgetmodel.Instance{
+		{Id: "a", Width: 6}, {Id: "b", Width: 6},
+	}}
+	var pinned []WidgetManagerEntry
+	for _, instance := range layout.Instances {
+		pinned = append(pinned, WidgetManagerEntry{
+			ID: "slot-" + instance.Id, InstanceID: instance.Id, Name: instance.Id,
+			Card: WidgetCardProps{Instance: instance, Theme: theme, Background: cardBackground, Preview: true, Declaration: widgetmodel.Declaration{Template: widgetmodel.Status}},
+		})
+	}
+	p := WidgetManagerProps{Width: 720, Height: 640, Theme: theme, PreviewTheme: preview, Title: "Widgets", Back: "Back", Layout: "Layout", Library: "Library", Add: "Add", SearchLabel: "Search", Left: "Left", Right: "Right", Remove: "Remove", WidthLabel: "Width", Pinned: pinned, Row: layout}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(p) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	frame := ui.FrameInfo{Size: ui.Size{Width: 720, Height: 640}, PixelSize: ui.PixelSize{Width: 720, Height: 640}, Scale: 1}
+	renderer, err := ui.NewSoftwareRenderer(720, 640)
+	require.NoError(t, err)
+	list := &ui.DisplayList{}
+	host.Frame(list, frame)
+	require.Empty(t, host.Snapshot().Diagnostics)
+	require.NoError(t, renderer.Render(list))
+	left, ok := host.BoundsForKey("slot-a")
+	require.True(t, ok)
+	right, ok := host.BoundsForKey("slot-b")
+	require.True(t, ok)
+	require.Greater(t, right.X, left.X+left.Width)
+	pixels := renderer.RGBA()
+	y := int(left.Y + 4)
+	require.NotZero(t, pixels.RGBAAt(int(left.X+left.Width/2), y).A, "card body should paint")
+	gapX := int((left.X + left.Width + right.X) / 2)
+	require.Zero(t, pixels.RGBAAt(gapX, y).A, "the gap between cards should stay transparent")
+}

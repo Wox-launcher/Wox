@@ -34,7 +34,6 @@ type WidgetCardGridProps struct {
 	OnDrag             func(widget.DragFeedback)
 	Place              func(source, target string, after bool)
 	AcceptLibrary      bool
-	RowBackground      func(width, height float32) widget.Widget
 	Divider            func(index int, height float32) widget.Widget
 }
 
@@ -149,12 +148,6 @@ func WidgetCardGrid(p WidgetCardGridProps) widget.Widget {
 		slots, height = preview, max(height, h)
 	}
 	grid := widget.Stack{Width: p.Width, Height: height}
-	for _, slot := range slots {
-		b := slot.bounds
-		if b.X == 0 && p.RowBackground != nil {
-			grid.Children = append(grid.Children, widget.StackChild{Top: b.Y, Child: p.RowBackground(p.Width, b.Height)})
-		}
-	}
 	for _, slot := range slots {
 		card := p.Cards[slot.id]
 		if card.Build == nil {
