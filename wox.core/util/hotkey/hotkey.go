@@ -74,6 +74,7 @@ type HoldTransition struct {
 type Spec struct {
 	OnHoldTransition func(HoldTransition)
 	CombineKey       string
+	Description      string
 	Callback         func() // onPress; required
 	// CanTriggerBeforeRelease opts safe Windows Caps callbacks out of the synthetic-input release guard.
 	// It runs on the callback goroutine, never on the keyboard hook thread.
@@ -248,9 +249,10 @@ func RegisterGroup(ctx context.Context, specs []Spec) (*Group, error) {
 
 		if util.IsLinux() {
 			keyboardSpecs = append(keyboardSpecs, keyboard.GlobalHotkeySpec{
-				Modifiers: parsed.modifiers,
-				Key:       parsed.key,
-				Callback:  spec.Callback,
+				Modifiers:   parsed.modifiers,
+				Key:         parsed.key,
+				Description: spec.Description,
+				Callback:    spec.Callback,
 			})
 			group.combineKeys = append(group.combineKeys, spec.CombineKey)
 			continue

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"wox/i18n"
 	"wox/setting"
 	"wox/util"
 	utilhotkey "wox/util/hotkey"
@@ -38,7 +39,10 @@ type Service struct {
 	group           *utilhotkey.Group
 	registeredSpecs []utilhotkey.Spec
 	registered      []Entry
+	shuttingDown    bool
 }
+
+var errHotkeyServiceShuttingDown = errors.New("hotkey service is shutting down")
 
 // NewService creates a Wox hotkey service with the given trigger callbacks.
 func NewService(callbacks Callbacks) *Service {
@@ -76,6 +80,9 @@ func (s *Service) RegisterAll(ctx context.Context) error {
 func (s *Service) UpdateWoxConfig(ctx context.Context, config WoxConfig, restoreCollectorOnFailure bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.shuttingDown {
+		return errHotkeyServiceShuttingDown
+	}
 
 	previousEntries := s.collector.snapshot()
 	s.collectWoxConfig(ctx, config)
@@ -92,6 +99,14 @@ func (s *Service) UpdateWoxConfig(ctx context.Context, config WoxConfig, restore
 		return err
 	}
 	return nil
+}
+
+// BeginShutdown keeps the current group intact while plugins close their callbacks.
+// Rebinding a shrinking group can make KDE forget configured plugin shortcuts.
+func (s *Service) BeginShutdown() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shuttingDown = true
 }
 
 // UnregisterAll unregisters all hotkeys managed by this service.
@@ -131,6 +146,9 @@ func EffectiveSelectionHotkeyForRuntime(selectionHotkey string) string {
 }
 
 func (s *Service) registerAllLocked(ctx context.Context) error {
+	if s.shuttingDown {
+		return errHotkeyServiceShuttingDown
+	}
 	entries := usableResultHotkeys(ctx, s.collector.snapshot())
 	specs, specsErr := buildHotkeySpecs(entries)
 	if specsErr != nil {
@@ -162,6 +180,7 @@ func buildHotkeySpecs(entries []Entry) ([]utilhotkey.Spec, error) {
 
 		spec := utilhotkey.Spec{
 			CombineKey:              parsed.CombineKey,
+			Description:             e.Description,
 			Callback:                e.OnPress,
 			CanTriggerBeforeRelease: e.CanTriggerBeforeRelease,
 			OnHoldTransition:        e.OnHoldTransition,
@@ -260,11 +279,13 @@ func cloneEntries(entries []Entry) []Entry {
 }
 
 func (s *Service) collectWoxConfig(ctx context.Context, config WoxConfig) {
+	translations := i18n.GetI18nManager()
 	mainHotkey := strings.TrimSpace(config.MainHotkey)
 	if mainHotkey != "" {
 		combineKey := mainHotkey
 		s.collector.set(SourceMain, "main", Entry{
-			CombineKey: combineKey,
+			CombineKey:  combineKey,
+			Description: translations.TranslateWox(ctx, "i18n:ui_hotkey_overview_open_wox"),
 			OnPress: func() {
 				s.callbacks.OnMain(combineKey)
 			},
@@ -277,7 +298,8 @@ func (s *Service) collectWoxConfig(ctx context.Context, config WoxConfig) {
 	if selectionHotkey != "" {
 		combineKey := selectionHotkey
 		s.collector.set(SourceSelection, "selection", Entry{
-			CombineKey: combineKey,
+			CombineKey:  combineKey,
+			Description: translations.TranslateWox(ctx, "i18n:ui_hotkey_overview_search_selection"),
 			OnPress: func() {
 				s.callbacks.OnSelection(combineKey)
 			},
@@ -293,9 +315,15 @@ func (s *Service) collectWoxConfig(ctx context.Context, config WoxConfig) {
 		}
 		queryHotkey := qh
 		combineKey := strings.TrimSpace(queryHotkey.Hotkey)
+		// The query itself can contain private text. Only export the explicit display name.
+		description := strings.TrimSpace(queryHotkey.Name)
+		if description == "" {
+			description = translations.TranslateWox(ctx, "i18n:onboarding_migrate_item_query_hotkey")
+		}
 		queryEntries = append(queryEntries, Entry{
-			ID:         combineKey,
-			CombineKey: combineKey,
+			ID:          combineKey,
+			CombineKey:  combineKey,
+			Description: description,
 			CanTriggerBeforeRelease: func() bool {
 				return s.callbacks.QueryCanTriggerBeforeRelease != nil && s.callbacks.QueryCanTriggerBeforeRelease(queryHotkey)
 			},
@@ -306,7 +334,7 @@ func (s *Service) collectWoxConfig(ctx context.Context, config WoxConfig) {
 	}
 	s.collector.replaceSource(SourceQuery, queryEntries)
 
-	s.collectResultBindings(config.ResultBindings)
+	s.collectResultBindings(ctx, config.ResultBindings)
 }
 
 func cloneQueryHotkeys(queryHotkeys []setting.QueryHotkey) []setting.QueryHotkey {
@@ -384,10 +412,13 @@ func (s *Service) ResultBindingRegistrationError() error {
 func (s *Service) ApplyResultBindings(ctx context.Context, bindings []setting.ResultBinding, persist func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.shuttingDown {
+		return errHotkeyServiceShuttingDown
+	}
 	previousEntries := s.collector.snapshot()
 	previousSpecs := cloneHotkeySpecs(s.registeredSpecs)
 	previousRegistered := cloneEntries(s.registered)
-	s.collectResultBindings(bindings)
+	s.collectResultBindings(ctx, bindings)
 	pending := s.collector.snapshot()
 	if err := validateHotkeyConflicts(pending); err != nil {
 		s.collector.restore(previousEntries)
@@ -427,17 +458,26 @@ func hasHotkey(entries []Entry, entry Entry) bool {
 }
 
 // collectResultBindings snapshots callback data for the registered hotkeys.
-func (s *Service) collectResultBindings(bindings []setting.ResultBinding) {
+func (s *Service) collectResultBindings(ctx context.Context, bindings []setting.ResultBinding) {
 	entries := make([]Entry, 0, len(bindings))
 	for _, binding := range setting.CloneResultBindings(bindings) {
 		if strings.TrimSpace(binding.Hotkey) == "" {
 			continue
 		}
-		entries = append(entries, Entry{ID: binding.Hash, CombineKey: strings.TrimSpace(binding.Hotkey), OnPress: func() {
-			if s.callbacks.OnResult != nil {
-				s.callbacks.OnResult(binding.Hotkey, binding)
-			}
-		}})
+		description := strings.TrimSpace(binding.Title)
+		if description == "" {
+			description = i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_manager_result_hotkey_tag_tooltip")
+		}
+		entries = append(entries, Entry{
+			ID:          binding.Hash,
+			CombineKey:  strings.TrimSpace(binding.Hotkey),
+			Description: description,
+			OnPress: func() {
+				if s.callbacks.OnResult != nil {
+					s.callbacks.OnResult(binding.Hotkey, binding)
+				}
+			},
+		})
 	}
 	s.collector.replaceSource(SourceResult, entries)
 }

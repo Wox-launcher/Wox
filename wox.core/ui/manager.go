@@ -2043,6 +2043,7 @@ func (m *Manager) ExitApp(ctx context.Context) {
 func (m *Manager) exitApp(ctx context.Context, cleanupPrivateSession bool) {
 	m.exitOnce.Do(func() {
 		util.GetLogger().Info(ctx, "start quitting")
+		m.hotkeyService.BeginShutdown()
 		developerapi.Default.Stop()
 		plugin.GetPluginManager().Stop(ctx)
 		// Hyprland bindings live in the compositor and can launch Wox again after it exits.

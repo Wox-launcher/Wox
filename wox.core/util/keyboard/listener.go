@@ -575,9 +575,10 @@ type HotkeyRegistration interface {
 }
 
 type GlobalHotkeySpec struct {
-	Modifiers Modifier
-	Key       Key
-	Callback  func()
+	Modifiers   Modifier
+	Key         Key
+	Description string // Optional label for the desktop's global shortcuts settings.
+	Callback    func()
 }
 
 var registerGlobalHotkeysPlatform func(specs []GlobalHotkeySpec) (registration HotkeyRegistration, handled bool, err error)

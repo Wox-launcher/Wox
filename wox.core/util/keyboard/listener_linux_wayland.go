@@ -94,6 +94,10 @@ func registerGlobalHotkeysLinuxWayland(specs []GlobalHotkeySpec) (HotkeyRegistra
 			callback:   spec.Callback,
 		}
 		preferredTriggers[shortcutID] = preferredTrigger
+		description := strings.TrimSpace(spec.Description)
+		if description == "" {
+			description = preferredTrigger
+		}
 		// preferred_trigger is the standard XDG portal option for suggesting a
 		// trigger string. Some backends (notably xdg-desktop-portal-hyprland)
 		// do not implement it and log "unknown shortcut data type preferred_trigger".
@@ -103,7 +107,7 @@ func registerGlobalHotkeysLinuxWayland(specs []GlobalHotkeySpec) (HotkeyRegistra
 		shortcutSpecs = append(shortcutSpecs, portalShortcutSpec{
 			ID: shortcutID,
 			Options: map[string]dbus.Variant{
-				"description":       dbus.MakeVariant("Wox global hotkey"),
+				"description":       dbus.MakeVariant(description),
 				"preferred_trigger": dbus.MakeVariant(preferredTrigger),
 			},
 		})
@@ -405,29 +409,23 @@ func bindWaylandShortcuts(conn *dbus.Conn, sessionPath dbus.ObjectPath, shortcut
 	return requestHandle, nil
 }
 
-// portalResponseShortcutTriggerDescription validates the portal's accepted
-// shortcut list so a confirmed dialog with no actual trigger does not look like success.
+// portalResponseShortcutTriggerDescription checks that the portal returned the requested ID.
+// Some backends omit the trigger description even for accepted shortcuts.
 func portalResponseShortcutTriggerDescription(results map[string]dbus.Variant, shortcutID string) (string, bool) {
 	shortcutsVariant, ok := results["shortcuts"]
 	if !ok {
 		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf(
-			"[hotkey] wayland portal bind response did not include shortcuts: shortcut=%s response=%#v",
-			shortcutID, results))
+			"[hotkey] wayland portal bind response did not include shortcuts: shortcut=%s", shortcutID))
 		return "", false
 	}
 
 	shortcutsValue := shortcutsVariant.Value()
 	triggerDescription, ok := shortcutResultTriggerDescription(reflect.ValueOf(shortcutsValue), shortcutID)
 	if !ok {
+		// Shortcut descriptions can contain user-defined names and result titles.
 		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf(
-			"[hotkey] wayland portal bind response did not include shortcut: shortcut=%s response=%#v",
-			shortcutID, shortcutsValue))
+			"[hotkey] wayland portal bind response did not include shortcut: shortcut=%s", shortcutID))
 		return "", false
-	}
-	if strings.TrimSpace(triggerDescription) == "" {
-		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf(
-			"[hotkey] wayland portal bind response included shortcut without trigger description: shortcut=%s response=%#v",
-			shortcutID, shortcutsValue))
 	}
 	return triggerDescription, true
 }

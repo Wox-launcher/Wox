@@ -11,6 +11,12 @@ import (
 func (s *Service) ApplyPluginBindings(ctx context.Context, owner string, bindings []Entry, persist func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.shuttingDown {
+		if len(bindings) == 0 && persist == nil {
+			return nil
+		}
+		return errHotkeyServiceShuttingDown
+	}
 	previous := s.collector.snapshot()
 	next := make([]Entry, 0, len(previous)+len(bindings))
 	for _, entry := range previous {

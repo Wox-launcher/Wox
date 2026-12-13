@@ -20,6 +20,7 @@ type Entry struct {
 	Source                  EntrySource
 	ID                      string
 	CombineKey              string
+	Description             string
 	OnPress                 func()
 	OnRelease               func() // nil = press mode; non-nil = hold mode
 	CanTriggerBeforeRelease func() bool

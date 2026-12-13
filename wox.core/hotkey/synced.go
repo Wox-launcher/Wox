@@ -13,6 +13,9 @@ var ErrHotkeyRegistrationConflict = errors.New("hotkey cannot be registered")
 func (s *Service) ApplySyncedConfig(ctx context.Context, config WoxConfig, persist func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.shuttingDown {
+		return errHotkeyServiceShuttingDown
+	}
 	if persist != nil {
 		if err := persist(); err != nil {
 			return err

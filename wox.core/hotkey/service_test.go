@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"wox/i18n"
 	"wox/setting"
 	utilhotkey "wox/util/hotkey"
 )
@@ -15,6 +16,33 @@ func TestPluginHotkeysCannotReplaceOtherOwners(t *testing.T) {
 		if err := validateHotkeyConflicts(entries); err == nil {
 			t.Fatalf("accepted plugin conflict with %s", source)
 		}
+	}
+}
+
+// TestShutdownKeepsHotkeyGroupUntilFinalUnregister guards against binding a
+// partial group while plugin callbacks are being torn down.
+func TestShutdownKeepsHotkeyGroupUntilFinalUnregister(t *testing.T) {
+	service := NewService(Callbacks{})
+	main := Entry{Source: SourceMain, ID: "main", CombineKey: "alt+space", OnPress: func() {}}
+	plugin := Entry{Source: SourcePlugin, Owner: "dictation", ID: "action", CombineKey: "alt+o", OnPress: func() {}}
+	service.collector.restore([]Entry{main, plugin})
+	service.registered = []Entry{main, plugin}
+	group := &utilhotkey.Group{}
+	service.group = group
+
+	service.BeginShutdown()
+	if err := service.ApplyPluginBindings(t.Context(), plugin.Owner, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if service.group != group || !service.IsRegistered(SourcePlugin, plugin.ID) {
+		t.Fatal("plugin teardown replaced the active hotkey group")
+	}
+	if err := service.RegisterAll(t.Context()); !errors.Is(err, errHotkeyServiceShuttingDown) {
+		t.Fatalf("registration during shutdown returned %v", err)
+	}
+	service.UnregisterAll(t.Context())
+	if service.group != nil || service.IsRegistered(SourcePlugin, plugin.ID) {
+		t.Fatal("final shutdown did not release the group")
 	}
 }
 
@@ -33,16 +61,30 @@ func TestQueryReleasePolicyIsEvaluatedAtTrigger(t *testing.T) {
 	service.collectWoxConfig(context.Background(), WoxConfig{
 		MainHotkey: "capslock+w", SelectionHotkey: "capslock+s",
 		QueryHotkeys: []setting.QueryHotkey{
-			{Hotkey: "capslock+a", Query: "screenshot new", IsSilentExecution: true},
+			{Hotkey: "capslock+a", Name: "New screenshot", Query: "screenshot new", IsSilentExecution: true},
 			{Hotkey: "capslock+b", Query: "other"},
 		},
+		ResultBindings: []setting.ResultBinding{{Hash: "settings", Hotkey: "ctrl+f7", Title: "Settings"}},
 	})
 	specs, err := buildHotkeySpecs(service.Snapshot())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(specs) != 4 || specs[0].CanTriggerBeforeRelease != nil || specs[1].CanTriggerBeforeRelease != nil {
+	if len(specs) != 5 || specs[0].CanTriggerBeforeRelease != nil || specs[1].CanTriggerBeforeRelease != nil {
 		t.Fatal("main and selection hotkeys must keep their release guard")
+	}
+	translations := i18n.GetI18nManager()
+	wantDescriptions := []string{
+		translations.TranslateWox(t.Context(), "i18n:ui_hotkey_overview_open_wox"),
+		translations.TranslateWox(t.Context(), "i18n:ui_hotkey_overview_search_selection"),
+		"New screenshot",
+		translations.TranslateWox(t.Context(), "i18n:onboarding_migrate_item_query_hotkey"),
+		"Settings",
+	}
+	for i, want := range wantDescriptions {
+		if specs[i].Description != want {
+			t.Errorf("shortcut %q description = %q, want %q", specs[i].CombineKey, specs[i].Description, want)
+		}
 	}
 	if specs[2].CanTriggerBeforeRelease() {
 		t.Fatal("query policy was ignored")
@@ -112,7 +154,7 @@ func TestResultBindingPartialRegistrationIsFailure(t *testing.T) {
 
 func TestResultBindingPersistenceFailureRollsBackCollector(t *testing.T) {
 	service := NewService(Callbacks{})
-	service.collectResultBindings([]setting.ResultBinding{{Hash: "old", Hotkey: "ctrl+k"}})
+	service.collectResultBindings(t.Context(), []setting.ResultBinding{{Hash: "old", Hotkey: "ctrl+k"}})
 	saveErr := errors.New("disk full")
 	err := service.ApplyResultBindings(context.Background(), nil, func() error { return saveErr })
 	if !errors.Is(err, saveErr) {

@@ -156,12 +156,22 @@ func TestStandaloneHoldDeliversPairedPluginEvents(t *testing.T) {
 
 // TestGlobalHotkeyTableIdentity verifies explicit opt-in and persistent row ownership.
 func TestGlobalHotkeyTableIdentity(t *testing.T) {
-	p := &hotkeySettingsPlugin{values: map[string]string{"legacy": "invalid", "actions": `[{"id":"a","key":"hold:right_alt"},{"key":"invalid","disabled":true}]`}}
-	table := &definition.PluginSettingValueTable{Key: "actions", HotkeyDisabledField: "disabled", Columns: []definition.PluginSettingValueTableColumn{{Key: "key", Type: definition.PluginSettingValueTableColumnTypeHotkey, Scope: definition.HotkeyScopeGlobal}}}
-	a := NewAPI(&Instance{Plugin: p, Metadata: Metadata{SettingDefinitions: []definition.PluginSettingDefinitionItem{{Value: &definition.PluginSettingValueHotkey{Key: "legacy"}}, {Value: table}}}}).(*APIImpl)
+	p := &hotkeySettingsPlugin{values: map[string]string{"legacy": "invalid", "actions": `[{"id":"a","name":"Transcribe","key":"hold:right_alt"},{"key":"invalid","disabled":true}]`}}
+	table := &definition.PluginSettingValueTable{
+		Key: "actions", Title: "Actions", HotkeyDisabledField: "disabled",
+		Columns: []definition.PluginSettingValueTableColumn{{Key: "key", Label: "Shortcut", Type: definition.PluginSettingValueTableColumnTypeHotkey, Scope: definition.HotkeyScopeGlobal}},
+	}
+	a := NewAPI(&Instance{Plugin: p, Metadata: Metadata{Name: "Dictation", SettingDefinitions: []definition.PluginSettingDefinitionItem{{Value: &definition.PluginSettingValueHotkey{Key: "legacy"}}, {Value: table}}}}).(*APIImpl)
 	bindings, err := a.collectHotkeys(t.Context(), nil)
 	if err != nil || len(bindings) != 1 || bindings[0].event.ItemID != "a" || bindings[0].event.ColumnKey != "key" {
 		t.Fatalf("bindings=%+v err=%v", bindings, err)
+	}
+	if got := bindings[0].description; got != "Dictation — Transcribe" {
+		t.Fatalf("named row description = %q", got)
+	}
+	bindings, err = a.collectHotkeys(t.Context(), map[string]string{"actions": `[{"id":"a","key":"alt+o"}]`})
+	if err != nil || len(bindings) != 1 || bindings[0].description != "Dictation — Actions — Shortcut" {
+		t.Fatalf("unnamed row bindings=%+v err=%v", bindings, err)
 	}
 	for _, raw := range []string{`[{"key":"ctrl+d"}]`, `[{"id":"a","key":"ctrl+d"},{"id":"a","key":"ctrl+e"}]`, `[{"id":"a","key":42}]`} {
 		if _, err := a.collectHotkeys(t.Context(), map[string]string{"actions": raw}); err == nil {
@@ -176,9 +186,10 @@ func TestGlobalHotkeyTableIdentity(t *testing.T) {
 
 // TestHotkeyChangeKeepsUnchangedBinding proves a second setting does not invalidate an active hold.
 func TestHotkeyChangeKeepsUnchangedBinding(t *testing.T) {
+	first := &definition.PluginSettingValueHotkey{Key: "first", Label: "Record", Scope: definition.HotkeyScopeGlobal}
 	p := &hotkeySettingsPlugin{values: map[string]string{"first": "hold:right_alt", "second": "ctrl+f10"}}
-	instance := &Instance{Plugin: p, Metadata: Metadata{Id: "two-hotkeys", SettingDefinitions: []definition.PluginSettingDefinitionItem{
-		{Value: &definition.PluginSettingValueHotkey{Key: "first", Scope: definition.HotkeyScopeGlobal}},
+	instance := &Instance{Plugin: p, Metadata: Metadata{Id: "two-hotkeys", Name: "Dictation", SettingDefinitions: []definition.PluginSettingDefinitionItem{
+		{Value: first},
 		{Value: &definition.PluginSettingValueHotkey{Key: "second", Scope: definition.HotkeyScopeGlobal}},
 	}}}
 	a := NewAPI(instance).(*APIImpl)
@@ -203,8 +214,18 @@ func TestHotkeyChangeKeepsUnchangedBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := entries[0]
+	if held.Description != "Dictation — Record" {
+		t.Fatalf("initial description = %q", held.Description)
+	}
 	held.OnHoldTransition(utilhotkey.HoldTransition{Started: true})
 	start := <-events
+	first.Label = "Start recording"
+	if err := a.applyHotkeys(t.Context(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if entries[0].ID != held.ID || entries[0].Description != "Dictation — Start recording" {
+		t.Fatalf("renamed entry = %+v", entries[0])
+	}
 	if err := a.applyHotkeys(t.Context(), map[string]string{"second": "ctrl+f11"}, nil); err != nil {
 		t.Fatal(err)
 	}

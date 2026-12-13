@@ -93,6 +93,7 @@ type hotkeySubscription struct {
 }
 type pluginHotkeyBinding struct {
 	event        HotkeyEvent
+	description  string
 	owner        *APIImpl
 	subscription *hotkeySubscription
 	mu           sync.Mutex
@@ -191,7 +192,8 @@ func (a *APIImpl) OnHotkey(ctx context.Context, option OnHotkeyOption) OnHotkeyR
 // collectHotkeys reads static metadata only; dynamic settings do not silently acquire global bindings.
 func (a *APIImpl) collectHotkeys(ctx context.Context, overrides map[string]string) ([]*pluginHotkeyBinding, error) {
 	var result []*pluginHotkeyBinding
-	add := func(settingKey, itemID, columnKey, hotkey string, allowed []string) error {
+	pluginName := a.pluginInstance.Metadata.GetName(ctx)
+	add := func(settingKey, itemID, columnKey, hotkey, label string, allowed []string) error {
 		hotkey = strings.TrimSpace(hotkey)
 		if hotkey == "" {
 			return nil
@@ -203,7 +205,20 @@ func (a *APIImpl) collectHotkeys(ctx context.Context, overrides map[string]strin
 		if len(allowed) > 0 && !slices.Contains(allowed, string(kind)) {
 			return fmt.Errorf("%s: hotkey kind %s is not allowed", settingKey, kind)
 		}
-		result = append(result, &pluginHotkeyBinding{event: HotkeyEvent{SettingKey: settingKey, ItemID: itemID, ColumnKey: columnKey, Hotkey: hotkey, Kind: HotkeyKind(kind)}, owner: a, subscription: a.hotkeys, wake: make(chan struct{}, 1), done: make(chan struct{})})
+		description := strings.TrimSpace(label)
+		if description == "" {
+			description = pluginName
+		} else if pluginName != "" && description != pluginName {
+			description = pluginName + " — " + description
+		}
+		result = append(result, &pluginHotkeyBinding{
+			event:        HotkeyEvent{SettingKey: settingKey, ItemID: itemID, ColumnKey: columnKey, Hotkey: hotkey, Kind: HotkeyKind(kind)},
+			description:  description,
+			owner:        a,
+			subscription: a.hotkeys,
+			wake:         make(chan struct{}, 1),
+			done:         make(chan struct{}),
+		})
 		if len(result) > 128 {
 			return errors.New("at most 128 global hotkey bindings are supported per plugin")
 		}
@@ -223,20 +238,21 @@ func (a *APIImpl) collectHotkeys(ctx context.Context, overrides map[string]strin
 		switch v := item.Value.(type) {
 		case *definition.PluginSettingValueHotkey:
 			if v.Scope == definition.HotkeyScopeGlobal {
-				if err := add(settingKey, "", "", read(), v.AllowedHotkeyKinds); err != nil {
+				if err := add(settingKey, "", "", read(), a.GetTranslation(ctx, v.Label), v.AllowedHotkeyKinds); err != nil {
 					return nil, err
 				}
 			}
 		case *definition.PluginSettingValueTable:
-			global := false
+			globalColumns := 0
 			for _, column := range v.Columns {
 				if column.Type == definition.PluginSettingValueTableColumnTypeHotkey && column.Scope == definition.HotkeyScopeGlobal {
-					global = true
+					globalColumns++
 				}
 			}
-			if !global {
+			if globalColumns == 0 {
 				continue
 			}
+			tableTitle := a.GetTranslation(ctx, v.Title)
 			raw := read()
 			if raw == "" {
 				raw = "[]"
@@ -264,6 +280,9 @@ func (a *APIImpl) collectHotkeys(ctx context.Context, overrides map[string]strin
 				if disabled {
 					continue
 				}
+				var name string
+				_ = json.Unmarshal(row["name"], &name)
+				name = strings.TrimSpace(name)
 				hasBinding := false
 				for _, column := range v.Columns {
 					if column.Type == definition.PluginSettingValueTableColumnTypeHotkey && column.Scope == definition.HotkeyScopeGlobal {
@@ -280,7 +299,19 @@ func (a *APIImpl) collectHotkeys(ctx context.Context, overrides map[string]strin
 						if id == "" {
 							return nil, fmt.Errorf("%s: global hotkey rows require stable %s", settingKey, idField)
 						}
-						if err := add(settingKey, id, column.Key, binding, column.AllowedHotkeyKinds); err != nil {
+						label := name
+						if label == "" {
+							label = tableTitle
+						}
+						if name == "" || globalColumns > 1 {
+							columnLabel := a.GetTranslation(ctx, column.Label)
+							if label == "" {
+								label = columnLabel
+							} else if columnLabel != "" && columnLabel != label {
+								label += " — " + columnLabel
+							}
+						}
+						if err := add(settingKey, id, column.Key, binding, label, column.AllowedHotkeyKinds); err != nil {
 							return nil, err
 						}
 					}
@@ -306,7 +337,7 @@ func (a *APIImpl) applyHotkeys(ctx context.Context, overrides map[string]string,
 	if len(next) == len(a.hotkeys.bindings) {
 		unchanged := true
 		for i := range next {
-			if next[i].event != a.hotkeys.bindings[i].event {
+			if next[i].event != a.hotkeys.bindings[i].event || next[i].description != a.hotkeys.bindings[i].description {
 				unchanged = false
 				break
 			}
@@ -316,17 +347,6 @@ func (a *APIImpl) applyHotkeys(ctx context.Context, overrides map[string]string,
 				return persist()
 			}
 			return nil
-		}
-	}
-	// Preserve unchanged callback owners so another binding's update cannot end their active hold.
-	reused := make(map[*pluginHotkeyBinding]bool, len(next))
-	for i, binding := range next {
-		for _, old := range a.hotkeys.bindings {
-			if !reused[old] && old.event == binding.event {
-				next[i] = old
-				reused[old] = true
-				break
-			}
 		}
 	}
 	hotkeyCapability.RLock()
@@ -341,10 +361,25 @@ func (a *APIImpl) applyHotkeys(ctx context.Context, overrides map[string]string,
 		}
 		return errors.New("global hotkey service unavailable")
 	}
-	var entries []corehotkey.Entry
-	for _, binding := range next {
+	// Reuse callback owners across label edits and changes to other bindings.
+	reused := make(map[*pluginHotkeyBinding]bool, len(next))
+	entries := make([]corehotkey.Entry, 0, len(next))
+	for i, binding := range next {
 		b := binding
-		entry := corehotkey.Entry{ID: b.event.SettingKey + "\x00" + b.event.ItemID + "\x00" + b.event.ColumnKey, CombineKey: b.event.Hotkey, OnPress: func() { b.enqueue(HotkeyPhaseTriggered, "") }}
+		for _, old := range a.hotkeys.bindings {
+			if !reused[old] && old.event == binding.event {
+				b = old
+				next[i] = old
+				reused[old] = true
+				break
+			}
+		}
+		entry := corehotkey.Entry{
+			ID:          b.event.SettingKey + "\x00" + b.event.ItemID + "\x00" + b.event.ColumnKey,
+			CombineKey:  b.event.Hotkey,
+			Description: binding.description,
+			OnPress:     func() { b.enqueue(HotkeyPhaseTriggered, "") },
+		}
 		if b.event.Kind == HotkeyKindHoldModifier || b.event.Kind == HotkeyKindHoldKey {
 			entry.OnPress = func() {}
 			entry.OnRelease = func() {}
@@ -379,7 +414,8 @@ func (a *APIImpl) applyHotkeys(ctx context.Context, overrides map[string]string,
 		}
 	}
 	a.hotkeys.bindings = next
-	for _, binding := range next {
+	for i, binding := range next {
+		binding.description = entries[i].Description
 		if !reused[binding] {
 			util.Go(ctx, "plugin hotkey events", binding.deliver)
 		}
