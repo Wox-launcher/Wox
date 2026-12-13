@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wox/internal/localipc"
+	"wox/setting"
 
 	"wox/ui/automation"
 	woxui "wox/ui/runtime"
@@ -497,6 +498,18 @@ func (c *Client) OpenFileSelectionQuery(ctx context.Context, paths []string) err
 // OpenQuickJumpQuery opens the Quick Jump secondary with bottom-anchored chrome.
 func (c *Client) OpenQuickJumpQuery(ctx context.Context, query string) error {
 	_, err := call[bool](ctx, c, "window.open_quickjump_query", map[string]string{"query": query})
+	return c.pauseAfterStep(ctx, err)
+}
+
+// UpsertQueryHotkey seeds a persisted query hotkey after the OS hotkey-recording boundary.
+func (c *Client) UpsertQueryHotkey(ctx context.Context, entry setting.QueryHotkey) error {
+	_, err := call[bool](ctx, c, "window.upsert_query_hotkey", entry)
+	return c.pauseAfterStep(ctx, err)
+}
+
+// TriggerQueryHotkey runs a saved query hotkey through the production trigger path.
+func (c *Client) TriggerQueryHotkey(ctx context.Context, hotkey string) error {
+	_, err := call[bool](ctx, c, "window.trigger_query_hotkey", map[string]string{"hotkey": hotkey})
 	return c.pauseAfterStep(ctx, err)
 }
 

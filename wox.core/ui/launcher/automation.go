@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"wox/common"
+	"wox/setting"
 	"wox/ui/automation"
 	"wox/ui/contract"
 	"wox/ui/pluginwindow"
@@ -398,6 +399,32 @@ func (a *App) OpenAutomationQuickJumpQuery(query string) error {
 		return err
 	}
 	return a.SetAutomationFocusInstance(string(common.ShowSourceQuickJump))
+}
+
+// UpsertAutomationQueryHotkey seeds a persisted query hotkey after the OS recording permission boundary.
+func (a *App) UpsertAutomationQueryHotkey(entry setting.QueryHotkey) error {
+	provider, ok := a.services.(interface {
+		AutomationUpsertQueryHotkey(context.Context, string, setting.QueryHotkey) error
+	})
+	if !ok {
+		return errors.New("query hotkey upsert automation is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return provider.AutomationUpsertQueryHotkey(ctx, a.sessionID, entry)
+}
+
+// TriggerAutomationQueryHotkey runs a saved query hotkey through the production trigger path.
+func (a *App) TriggerAutomationQueryHotkey(hotkey string) error {
+	provider, ok := a.services.(interface {
+		AutomationTriggerQueryHotkey(context.Context, string, string) error
+	})
+	if !ok {
+		return errors.New("query hotkey trigger automation is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return provider.AutomationTriggerQueryHotkey(ctx, a.sessionID, hotkey)
 }
 
 // SetAutomationFocusInstance routes later smoke Snapshot/Bounds/Perform calls to one launcher instance.

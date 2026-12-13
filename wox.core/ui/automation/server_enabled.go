@@ -20,6 +20,7 @@ import (
 	"wox/internal/localipc"
 
 	"wox/i18n"
+	"wox/setting"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
@@ -383,6 +384,36 @@ func dispatch(ctx context.Context, controller Controller, method string, rawPara
 			return nil, invalidParams(err)
 		}
 		return resultOrError(true, controller.OpenAutomationQuickJumpQuery(params.Query))
+	case "window.upsert_query_hotkey":
+		var entry setting.QueryHotkey
+		if err := decodeParams(rawParams, &entry); err != nil {
+			return nil, invalidParams(err)
+		}
+		if strings.TrimSpace(entry.Hotkey) == "" {
+			return nil, invalidParams(errors.New("hotkey is required"))
+		}
+		provider, ok := controller.(interface {
+			UpsertAutomationQueryHotkey(setting.QueryHotkey) error
+		})
+		if !ok {
+			return resultOrError(false, errors.New("query hotkey upsert automation is unavailable"))
+		}
+		return resultOrError(true, provider.UpsertAutomationQueryHotkey(entry))
+	case "window.trigger_query_hotkey":
+		var params struct {
+			Hotkey string `json:"hotkey"`
+		}
+		if err := decodeParams(rawParams, &params); err != nil {
+			return nil, invalidParams(err)
+		}
+		if strings.TrimSpace(params.Hotkey) == "" {
+			return nil, invalidParams(errors.New("hotkey is required"))
+		}
+		provider, ok := controller.(interface{ TriggerAutomationQueryHotkey(string) error })
+		if !ok {
+			return resultOrError(false, errors.New("query hotkey trigger automation is unavailable"))
+		}
+		return resultOrError(true, provider.TriggerAutomationQueryHotkey(params.Hotkey))
 	case "window.focus_instance":
 		var params struct {
 			InstanceName string `json:"instanceName"`

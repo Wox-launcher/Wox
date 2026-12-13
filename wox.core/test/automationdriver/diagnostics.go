@@ -38,7 +38,7 @@ func (c *Client) recordAction(method string, params any) {
 	case "window.focus_instance":
 		description += " " + params.(map[string]string)["instanceName"]
 	case "input.pointer", "input.text", "suite.reset", "window.show", "window.hide", "window.set_bounds",
-		"window.open_settings", "window.open_selection_query", "window.open_file_selection_query", "window.open_quickjump_query",
+		"window.open_settings", "window.open_selection_query", "window.open_file_selection_query", "window.open_quickjump_query", "window.upsert_query_hotkey", "window.trigger_query_hotkey",
 		"render.invalidate", "render.metrics.reset", "render.repaint_debug", "render.caret_blink",
 		"render.simulate_device_removed", "perf.install_fixture":
 	default:
