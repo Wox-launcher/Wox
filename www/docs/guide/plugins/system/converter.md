@@ -26,7 +26,7 @@ Converter listens globally and has no default trigger keyword. Select its result
 | Number base | binary, octal, decimal, hexadecimal |
 | Base64 | decode a pasted token, or `hello to base64` |
 | Currency | common fiat currencies |
-| Crypto | common crypto symbols such as BTC, ETH, USDT, and BNB |
+| Crypto | common crypto symbols such as BTC, ETH, USDT, BNB, and XNO (Nano) |
 | Time | timestamps, dates, durations, and time zones |
 | Math | `+`, `-`, `*`, `/` with compatible values |
 

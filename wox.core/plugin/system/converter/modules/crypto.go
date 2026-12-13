@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,20 +23,47 @@ type CryptoModule struct {
 	priceSyncCancel  context.CancelFunc
 }
 
-// CoinGecko API response structure
-type CoinGeckoResponse struct {
-	Bitcoin struct {
+// cryptoCoinGeckoIDs maps each supported crypto code to its CoinGecko coin id.
+var cryptoCoinGeckoIDs = map[string]string{
+	"btc":  "bitcoin",
+	"eth":  "ethereum",
+	"usdt": "tether",
+	"bnb":  "binancecoin",
+	"xno":  "nano",
+}
+
+// CryptoCodes returns the crypto currency codes that have a CoinGecko price.
+func CryptoCodes() []string {
+	codes := make([]string, 0, len(cryptoCoinGeckoIDs))
+	for code := range cryptoCoinGeckoIDs {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes
+}
+
+func coinGeckoPriceURL() string {
+	ids := make([]string, 0, len(cryptoCoinGeckoIDs))
+	for _, code := range CryptoCodes() {
+		ids = append(ids, cryptoCoinGeckoIDs[code])
+	}
+	return "https://api.coingecko.com/api/v3/simple/price?ids=" + strings.Join(ids, ",") + "&vs_currencies=usd"
+}
+
+// decodeCoinGeckoPrices reads a CoinGecko simple/price body into USD prices keyed by crypto code.
+func decodeCoinGeckoPrices(body []byte) (map[string]float64, error) {
+	var response map[string]struct {
 		Usd float64 `json:"usd"`
-	} `json:"bitcoin"`
-	Ethereum struct {
-		Usd float64 `json:"usd"`
-	} `json:"ethereum"`
-	Tether struct {
-		Usd float64 `json:"usd"`
-	} `json:"tether"`
-	BinanceCoin struct {
-		Usd float64 `json:"usd"`
-	} `json:"binancecoin"`
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	prices := make(map[string]float64, len(cryptoCoinGeckoIDs))
+	for code, id := range cryptoCoinGeckoIDs {
+		prices[code] = response[id].Usd
+	}
+	return prices, nil
 }
 
 // NewCryptoModule initializes local prices; fetching requires the separate consent-gated start.
@@ -111,23 +139,11 @@ func (m *CryptoModule) fetchCryptoPrices(ctx context.Context) (map[string]float6
 	if network.IsOffline() {
 		return nil, network.ErrOffline
 	}
-	body, err := util.HttpGet(ctx, "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,tether,binancecoin&vs_currencies=usd")
+	body, err := util.HttpGet(ctx, coinGeckoPriceURL())
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch prices: %w", err)
 	}
-
-	var response CoinGeckoResponse
-	if err := json.Unmarshal(body, &response); err != nil {
-		return nil, fmt.Errorf("failed to parse response: %w", err)
-	}
-
-	prices := make(map[string]float64)
-	prices["btc"] = response.Bitcoin.Usd
-	prices["eth"] = response.Ethereum.Usd
-	prices["usdt"] = response.Tether.Usd
-	prices["bnb"] = response.BinanceCoin.Usd
-
-	return prices, nil
+	return decodeCoinGeckoPrices(body)
 }
 
 // applyPrices publishes a complete refresh before any query can copy it.

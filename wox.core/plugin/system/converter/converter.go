@@ -148,7 +148,7 @@ func newCatalog() *engine.Catalog {
 	for _, code := range modules.CurrencyCodes() {
 		c.AddCurrency(code, false)
 	}
-	for _, code := range []string{"BTC", "ETH", "USDT", "BNB"} {
+	for _, code := range modules.CryptoCodes() {
 		c.AddCurrency(code, true)
 	}
 	return c

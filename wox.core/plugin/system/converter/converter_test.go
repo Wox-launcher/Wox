@@ -219,6 +219,18 @@ func TestCryptoConsentPrecedesPrices(t *testing.T) {
 	}
 }
 
+// TestNanoIsCryptoCurrency checks that XNO parses as a crypto amount and asks for price consent.
+func TestNanoIsCryptoCurrency(t *testing.T) {
+	c := &Converter{api: converterTestAPI{}, catalog: newCatalog()}
+	if !c.catalog.Crypto["XNO"] {
+		t.Fatal("XNO is not registered as a crypto currency")
+	}
+	r := c.Query(context.Background(), plugin.Query{Search: "100 xno to usd"})
+	if len(r.Results) != 1 || r.Results[0].Id != cryptoConsentResultID {
+		t.Fatalf("expected consent: %+v", r)
+	}
+}
+
 func TestConverterDecimalRounding(t *testing.T) {
 	c := &Converter{api: converterTestAPI{}, catalog: newCatalog()}
 	for _, tc := range []struct{ input, title string }{
