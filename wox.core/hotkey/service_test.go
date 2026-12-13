@@ -222,3 +222,57 @@ func TestStandaloneHoldSpecAndConflict(t *testing.T) {
 		t.Fatal("same key was accepted for press and hold")
 	}
 }
+
+// Startup plugin changes must validate and replace owners without touching native registrations.
+func TestCollectPluginBindingsUntilStartupRegistration(t *testing.T) {
+	ctx := t.Context()
+	s := NewService(Callbacks{})
+	s.CollectWoxSettings(ctx, WoxConfig{MainHotkey: "alt+space"}, true)
+	add := func(owner, key string) error {
+		return s.ApplyPluginBindings(ctx, owner, []Entry{{ID: "key", CombineKey: key, OnPress: func() {}}}, nil)
+	}
+	if err := add("one", "alt+o"); err != nil {
+		t.Fatal(err)
+	}
+	if err := add("two", "alt+o"); err == nil {
+		t.Fatal("accepted conflicting plugin shortcut")
+	}
+	if err := add("one", "alt+;"); err != nil {
+		t.Fatal(err)
+	}
+	if err := add("two", "alt+o"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyPluginBindings(ctx, "two", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	var saved bool
+	if err := s.ApplySyncedConfig(ctx, WoxConfig{MainHotkey: "win+space"}, func() error {
+		saved = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Snapshot(); !saved || len(got) != 2 || got[0].CombineKey != "win+space" || got[1].CombineKey != "alt+;" {
+		t.Fatalf("pending group = %+v, saved = %t", got, saved)
+	}
+	if s.group != nil || len(s.registered) != 0 || !s.collectingPlugins {
+		t.Fatal("partial group registered during startup")
+	}
+	// Empty the group before finishing so this test cannot open a real portal dialog.
+	if err := s.ApplyPluginBindings(ctx, "one", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplySyncedConfig(ctx, WoxConfig{}, nil); err != nil || s.collectingPlugins {
+		t.Fatalf("startup registration did not finish: %v", err)
+	}
+}
+
+// An empty first group still ends collection, so later plugin installs register immediately.
+func TestEmptyStartupEndsPluginCollection(t *testing.T) {
+	s := NewService(Callbacks{})
+	s.CollectWoxSettings(t.Context(), WoxConfig{}, true)
+	if err := s.RegisterAll(t.Context()); err != nil || s.collectingPlugins {
+		t.Fatalf("empty registration did not finish: %v", err)
+	}
+}

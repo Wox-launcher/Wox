@@ -28,14 +28,16 @@ type pluginLifecycle struct {
 	resultActions  *util.HashMap[*Instance, []*registeredResultAction]
 	instances      []*Instance
 	// Offline transitions wait for in-flight loads before suspending instances.
-	offlineLifecycle       sync.RWMutex
-	instancesMu            sync.RWMutex
-	systemPluginsReady     chan struct{}
-	scriptPluginWatch      *util.DirectoryWatch
-	scriptReloadTimers     *util.HashMap[string, *time.Timer]
-	artifactWatchIgnored   *util.HashMap[string, int64]
-	singleFilePluginWatch  *util.DirectoryWatch
-	singleFileReloadTimers *util.HashMap[string, *time.Timer]
+	offlineLifecycle         sync.RWMutex
+	instancesMu              sync.RWMutex
+	systemPluginsReady       chan struct{}
+	startupHotkeyLoads       []<-chan struct{}
+	startupHotkeysIncomplete atomic.Bool
+	scriptPluginWatch        *util.DirectoryWatch
+	scriptReloadTimers       *util.HashMap[string, *time.Timer]
+	artifactWatchIgnored     *util.HashMap[string, int64]
+	singleFilePluginWatch    *util.DirectoryWatch
+	singleFileReloadTimers   *util.HashMap[string, *time.Timer]
 	// Manual recovery and watchdog restarts share this lock and backoff state.
 	hostRestartMu         sync.Mutex
 	hostWatchdogStates    map[string]*hostWatchdogState

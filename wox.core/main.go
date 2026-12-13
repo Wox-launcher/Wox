@@ -429,14 +429,7 @@ func run() {
 		telemetry.StartPeriodicHeartbeat(ctx)
 	}
 
-	// Registration phase: bind all collected hotkeys to the platform in one pass.
-	// On Wayland-portal, all normal combos go into one portal session
-	// (one permission dialog). On other platforms, each hotkey is registered
-	// individually.
-	registerErr := ui.GetUIManager().RegisterAllHotkeys(ctx)
-	if registerErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to register hotkeys: %s", registerErr.Error()))
-	}
+	ui.GetUIManager().RegisterStartupHotkeys(ctx)
 
 	if util.IsWindows() {
 		loaderPath := filepath.Join(util.GetLocation().GetOthersDirectory(), "webview", "WebView2Loader.dll")

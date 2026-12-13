@@ -258,7 +258,18 @@ func (m *Manager) getViewForSession(sessionID string) contract.View {
 
 // CollectWoxSettingHotkeys collects startup Wox-setting hotkeys before plugins load.
 func (m *Manager) CollectWoxSettingHotkeys(ctx context.Context, woxSetting *setting.WoxSetting) {
-	m.hotkeyService.CollectWoxSettings(ctx, woxSetting)
+	m.hotkeyService.CollectWoxSettings(ctx, corehotkey.WoxConfigFromSetting(woxSetting), util.IsKDEWayland())
+}
+
+// RegisterStartupHotkeys lets desktops with session-wide approvals collect plugin bindings first.
+func (m *Manager) RegisterStartupHotkeys(ctx context.Context) {
+	if util.IsKDEWayland() {
+		m.registerKDEStartupHotkeys(ctx)
+		return
+	}
+	if err := m.RegisterAllHotkeys(ctx); err != nil {
+		util.GetLogger().Error(ctx, "failed to register hotkeys: "+err.Error())
+	}
 }
 
 // RegisterAllHotkeys performs a single registration pass of all collected

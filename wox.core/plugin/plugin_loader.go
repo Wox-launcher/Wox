@@ -53,6 +53,7 @@ func (l *pluginLifecycle) discoverUserPluginMetadata(ctx context.Context) ([]Met
 		pluginDirectory := path.Join(basePluginDirectory, entry.Name())
 		metadata, metadataErr := l.ParseMetadata(ctx, pluginDirectory)
 		if metadataErr != nil {
+			l.startupHotkeysIncomplete.Store(true)
 			logger.Error(ctx, "plugin metadata discovery failed: "+diagnostic.ErrorKind(metadataErr))
 			var pathErr *os.PathError
 			if errors.As(metadataErr, &pathErr) && !errors.Is(pathErr, os.ErrNotExist) {
@@ -141,6 +142,7 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 
 	metaDataList, discoveryErr := l.discoverUserPluginMetadata(ctx)
 	if discoveryErr != nil {
+		l.startupHotkeysIncomplete.Store(true)
 		logger.Error(ctx, "plugin discovery failed: "+diagnostic.ErrorKind(discoveryErr))
 	}
 
@@ -167,6 +169,7 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 	var loadErrors []error
 	for _, host := range AllHosts {
 		if network.IsOffline() {
+			l.startupHotkeysIncomplete.Store(true)
 			for _, metadata := range metaDataList {
 				if strings.EqualFold(metadata.Runtime, string(host.GetRuntime(ctx))) {
 					if err := l.registerOfflinePlugin(ctx, host, metadata); err != nil {
@@ -189,11 +192,22 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 				continue
 			}
 		}
+		var lastHotkeyPlugin string
+		var hotkeysLoaded func()
+		if !wait && util.IsKDEWayland() {
+			lastHotkeyPlugin, hotkeysLoaded = l.trackStartupHotkeys(host.GetRuntime(ctx), metaDataList)
+		}
 		pending.Add(1)
 		util.Go(ctx, fmt.Sprintf("[%s] start host", host.GetRuntime(ctx)), func() {
 			defer pending.Done()
+			if hotkeysLoaded != nil {
+				defer hotkeysLoaded() // Release the waiter even if the host fails to start.
+			}
 			newCtx := util.NewTraceContext()
 			recordError := func(err error) {
+				if hotkeysLoaded != nil {
+					l.startupHotkeysIncomplete.Store(true)
+				}
 				loadMu.Lock()
 				loadErrors = append(loadErrors, err)
 				loadMu.Unlock()
@@ -213,6 +227,9 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 				}
 				if err := l.loadHostPlugin(newCtx, host, metadata); err != nil {
 					recordError(err)
+				}
+				if hotkeysLoaded != nil && metadata.Id == lastHotkeyPlugin {
+					hotkeysLoaded()
 				}
 			}
 			if pool, ok := host.(*ProcessPool); ok {

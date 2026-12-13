@@ -30,7 +30,22 @@ func (s *Service) ApplyPluginBindings(ctx context.Context, owner string, binding
 		entry.ID = owner + "\x00" + entry.ID
 		next = append(next, entry)
 	}
-	if len(bindings) == 0 && persist == nil {
+	teardown := len(bindings) == 0 && persist == nil
+	if !teardown {
+		if err := validateHotkeyConflicts(next); err != nil {
+			return err
+		}
+	}
+	// Keep the startup group pending until all owners are known. Explicit
+	// settings edits still need native registration before persistence.
+	if s.collectingPlugins && persist == nil {
+		if _, err := buildHotkeySpecs(bindings); err != nil {
+			return err
+		}
+		s.collector.restore(next)
+		return nil
+	}
+	if teardown {
 		if len(next) == len(previous) {
 			return nil
 		}
@@ -55,10 +70,6 @@ func (s *Service) ApplyPluginBindings(ctx context.Context, owner string, binding
 	}
 	s.collector.restore(next)
 	restore := func() { s.collector.restore(previous) }
-	if err := validateHotkeyConflicts(next); err != nil {
-		restore()
-		return err
-	}
 	register := func(entries []Entry) error {
 		if !util.IsLinux() && s.group != nil {
 			return s.registerPluginChangesLocked(ctx, owner, entries)

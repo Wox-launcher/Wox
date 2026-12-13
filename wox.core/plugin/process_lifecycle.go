@@ -562,7 +562,11 @@ func (l *pluginLifecycle) registerProcessPlugin(ctx context.Context, pool *Proce
 	}
 	if offline || settings.Disabled.Get() || !i.backgroundAllowed() {
 		if !offline && !settings.Disabled.Get() {
-			i.armProcessHotkeys(ctx)
+			// Keep the plugin editable after a binding error, but exclude this
+			// incomplete startup from persistent shortcut cleanup.
+			if err := i.armProcessHotkeys(ctx); err != nil {
+				l.startupHotkeysIncomplete.Store(true)
+			}
 		}
 		i.finishInit(false, nil)
 		return nil

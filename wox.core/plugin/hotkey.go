@@ -107,21 +107,18 @@ type pluginHotkeyBinding struct {
 
 // armProcessHotkeys installs static global bindings while the plugin sleeps. A press waits
 // for Init to supply its callback before forwarding the original activation.
-func (i *Instance) armProcessHotkeys(ctx context.Context) {
+func (i *Instance) armProcessHotkeys(ctx context.Context) error {
 	api, ok := i.API.(*APIImpl)
 	if !ok || i.Setting == nil {
-		return
+		return nil
 	}
-	hasBinding := slices.ContainsFunc(i.Metadata.SettingDefinitions, func(item definition.PluginSettingDefinitionItem) bool {
-		return item.Value != nil && api.isGlobalHotkeySetting(item.Value.GetKey())
-	})
-	if !hasBinding {
-		return
+	if !i.Metadata.hasGlobalHotkeys() {
+		return nil
 	}
 	api.hotkeyMu.Lock()
 	defer api.hotkeyMu.Unlock()
 	if api.hotkeys != nil {
-		return
+		return nil
 	}
 	// Keep the sleeping subscription editable even if its initial binding conflicts.
 	sub := &hotkeySubscription{managed: true, enabled: true}
@@ -153,7 +150,9 @@ func (i *Instance) armProcessHotkeys(ctx context.Context) {
 	api.hotkeys = sub
 	if err := api.applyHotkeys(ctx, nil, nil); err != nil {
 		util.GetLogger().Warn(ctx, "register sleeping plugin hotkeys: "+err.Error())
+		return err
 	}
+	return nil
 }
 
 // OnHotkey subscribes once per init cycle; global settings become live only after successful Init.
@@ -627,23 +626,28 @@ func (a *APIImpl) setHotkeySetting(ctx context.Context, option SetSettingOption)
 	return result
 }
 
-// isGlobalHotkeySetting includes tables that declare a global hotkey column.
+// hasGlobalHotkeys identifies plugins that can contribute bindings during startup.
+func (m Metadata) hasGlobalHotkeys() bool {
+	return slices.ContainsFunc(m.SettingDefinitions, declaresGlobalHotkey)
+}
+
 func (a *APIImpl) isGlobalHotkeySetting(key string) bool {
-	relevant := false
-	for _, item := range a.pluginInstance.Metadata.SettingDefinitions {
-		if item.Value == nil || item.Value.GetKey() != key {
-			continue
-		}
-		switch v := item.Value.(type) {
-		case *definition.PluginSettingValueHotkey:
-			relevant = v.Scope == definition.HotkeyScopeGlobal
-		case *definition.PluginSettingValueTable:
-			for _, c := range v.Columns {
-				if c.Scope == definition.HotkeyScopeGlobal && c.Type == definition.PluginSettingValueTableColumnTypeHotkey {
-					relevant = true
-				}
+	return slices.ContainsFunc(a.pluginInstance.Metadata.SettingDefinitions, func(item definition.PluginSettingDefinitionItem) bool {
+		return item.Value != nil && item.Value.GetKey() == key && declaresGlobalHotkey(item)
+	})
+}
+
+// Global bindings can be declared directly or in a table column.
+func declaresGlobalHotkey(item definition.PluginSettingDefinitionItem) bool {
+	switch v := item.Value.(type) {
+	case *definition.PluginSettingValueHotkey:
+		return v.Scope == definition.HotkeyScopeGlobal
+	case *definition.PluginSettingValueTable:
+		for _, c := range v.Columns {
+			if c.Scope == definition.HotkeyScopeGlobal && c.Type == definition.PluginSettingValueTableColumnTypeHotkey {
+				return true
 			}
 		}
 	}
-	return relevant
+	return false
 }

@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	portalShortcutIDPrefix        = "wox_shortcut_"
 	portalBusName                 = "org.freedesktop.portal.Desktop"
 	portalObjectPath              = dbus.ObjectPath("/org/freedesktop/portal/desktop")
 	portalGlobalShortcutsIFace    = "org.freedesktop.portal.GlobalShortcuts"
@@ -174,6 +175,10 @@ func registerGlobalHotkeysLinuxWayland(specs []GlobalHotkeySpec) (HotkeyRegistra
 	waylandPortalMu.Lock()
 	waylandPortalRegistrations[sessionPath] = registrations
 	waylandPortalMu.Unlock()
+
+	if util.IsKDEWayland() {
+		refreshKDEShortcutDescriptions(conn, shortcutSpecs)
+	}
 
 	shortcutIDs := make([]string, 0, len(registrations))
 	for shortcutID := range registrations {
@@ -354,7 +359,7 @@ func processWaylandPortalSignals(signals <-chan *dbus.Signal) {
 // portal permission stores can associate the same configured shortcut with Wox.
 func portalShortcutIDForTrigger(preferredTrigger string) string {
 	var builder strings.Builder
-	builder.WriteString("wox_shortcut_")
+	builder.WriteString(portalShortcutIDPrefix)
 	for _, r := range preferredTrigger {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
 			builder.WriteRune(r)

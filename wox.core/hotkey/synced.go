@@ -23,6 +23,11 @@ func (s *Service) ApplySyncedConfig(ctx context.Context, config WoxConfig, persi
 	}
 	previousRegistered := s.registered
 	s.collectWoxConfig(ctx, config)
+	if s.collectingPlugins && persist != nil {
+		// A sync arriving during startup only updates the pending group.
+		return nil
+	}
+	s.collectingPlugins = false
 	desired := s.collector.snapshot()
 	entries, specs := syncedHotkeySpecs(desired)
 	s.unregisterLocked(ctx)

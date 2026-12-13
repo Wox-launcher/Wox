@@ -35,11 +35,12 @@ type Service struct {
 	callbacks Callbacks
 	collector *collector
 
-	mu              sync.Mutex
-	group           *utilhotkey.Group
-	registeredSpecs []utilhotkey.Spec
-	registered      []Entry
-	shuttingDown    bool
+	mu                sync.Mutex
+	group             *utilhotkey.Group
+	registeredSpecs   []utilhotkey.Spec
+	registered        []Entry
+	collectingPlugins bool
+	shuttingDown      bool
 }
 
 var errHotkeyServiceShuttingDown = errors.New("hotkey service is shutting down")
@@ -63,8 +64,11 @@ func WoxConfigFromSetting(woxSetting *setting.WoxSetting) WoxConfig {
 }
 
 // CollectWoxSettings collects startup Wox-setting hotkeys before plugins load.
-func (s *Service) CollectWoxSettings(ctx context.Context, woxSetting *setting.WoxSetting) {
-	s.collectWoxConfig(ctx, WoxConfigFromSetting(woxSetting))
+func (s *Service) CollectWoxSettings(ctx context.Context, config WoxConfig, batchPlugins bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.collectingPlugins = batchPlugins
+	s.collectWoxConfig(ctx, config)
 }
 
 // RegisterAll binds all collected hotkeys to the platform in one pass.
@@ -72,6 +76,7 @@ func (s *Service) RegisterAll(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	s.collectingPlugins = false
 	return s.registerAllLocked(ctx)
 }
 
@@ -99,6 +104,17 @@ func (s *Service) UpdateWoxConfig(ctx context.Context, config WoxConfig, restore
 		return err
 	}
 	return nil
+}
+
+// PruneStaleShortcuts serializes cleanup with group replacement. A partial
+// registration cannot tell us which shortcuts have actually been retired.
+func (s *Service) PruneStaleShortcuts(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shuttingDown || s.collectingPlugins || s.group == nil || len(s.registered) != len(s.collector.entries) {
+		return nil
+	}
+	return s.group.PruneStaleShortcuts(ctx)
 }
 
 // BeginShutdown keeps the current group intact while plugins close their callbacks.
@@ -222,6 +238,9 @@ func (s *Service) registerSpecsLocked(ctx context.Context, entries []Entry, spec
 		return err
 	}
 
+	// A settings edit can activate the group while startup is still collecting.
+	// Subsequent plugin unloads must then release their live callbacks immediately.
+	s.collectingPlugins = false
 	s.group = group
 	s.registeredSpecs, s.registered = registeredHotkeyState(specs, entries, group.RegisteredCombineKeys())
 	return nil

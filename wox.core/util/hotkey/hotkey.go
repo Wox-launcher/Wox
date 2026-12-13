@@ -91,6 +91,15 @@ type Group struct {
 	hotkeys      []*Hotkey
 }
 
+// PruneStaleShortcuts lets a desktop with persistent bindings reconcile its
+// saved actions against the live registration that owns the complete group.
+func (g *Group) PruneStaleShortcuts(ctx context.Context) error {
+	if owner, ok := g.registration.(interface{ PruneStaleShortcuts(context.Context) error }); ok {
+		return owner.PruneStaleShortcuts(ctx)
+	}
+	return nil
+}
+
 // RegisteredCombineKeys returns the combine-key strings that this group
 // successfully registered, including both normal (portal/native) hotkeys and
 // special hotkeys (double-modifier / CapsLock combos). Callers can use this to
