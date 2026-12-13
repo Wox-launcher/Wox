@@ -348,6 +348,7 @@ const MaxConvexPolygonPoints = 16
 const (
 	displayCommandFillRoundedRect displayCommandKind = iota
 	displayCommandFillConvexPolygon
+	displayCommandFillPolygon
 	displayCommandStrokeRoundedRect
 	displayCommandDrawText
 	displayCommandDrawImage
@@ -511,6 +512,48 @@ func (d *DisplayList) FillConvexPolygon(points []Point, color Color) {
 	immutablePoints := append([]Point(nil), points...)
 	d.appendCommand(displayCommand{
 		kind: displayCommandFillConvexPolygon, rect: bounds, color: color, points: immutablePoints,
+	})
+}
+
+// FillPolygon fills an arbitrary closed polygon with at least three vertices using the
+// non-zero winding rule and portable edge antialiasing, avoiding seams from tessellation.
+func (d *DisplayList) FillPolygon(points []Point, color Color) {
+	if len(points) < 3 || color.A == 0 {
+		return
+	}
+	cleaned := make([]Point, 0, len(points))
+	for _, point := range points {
+		if math.IsNaN(float64(point.X)) || math.IsInf(float64(point.X), 0) || math.IsNaN(float64(point.Y)) || math.IsInf(float64(point.Y), 0) {
+			return
+		}
+		if len(cleaned) > 0 && cleaned[len(cleaned)-1] == point {
+			continue
+		}
+		cleaned = append(cleaned, point)
+	}
+	for len(cleaned) > 1 && cleaned[len(cleaned)-1] == cleaned[0] {
+		cleaned = cleaned[:len(cleaned)-1]
+	}
+	if len(cleaned) < 3 {
+		return
+	}
+	minX, maxX := cleaned[0].X, cleaned[0].X
+	minY, maxY := cleaned[0].Y, cleaned[0].Y
+	for _, current := range cleaned[1:] {
+		minX = min(minX, current.X)
+		maxX = max(maxX, current.X)
+		minY = min(minY, current.Y)
+		maxY = max(maxY, current.Y)
+	}
+	if maxX <= minX || maxY <= minY {
+		return
+	}
+	bounds := Rect{X: minX, Y: minY, Width: maxX - minX, Height: maxY - minY}
+	if !d.shouldRecord(bounds) {
+		return
+	}
+	d.appendCommand(displayCommand{
+		kind: displayCommandFillPolygon, rect: bounds, color: color, points: cleaned,
 	})
 }
 

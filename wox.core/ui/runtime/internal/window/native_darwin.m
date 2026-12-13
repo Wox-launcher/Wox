@@ -4740,11 +4740,11 @@ int32_t wox_darwin_window_fill_rounded_rect(WoxDarwinWindow *window, float x, fl
   return 0;
 }
 
-int32_t wox_darwin_window_fill_convex_polygon(WoxDarwinWindow *window, const float *points, int32_t point_count, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
+int32_t wox_darwin_window_fill_polygon(WoxDarwinWindow *window, const float *points, int32_t point_count, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
   if (window == NULL || window->active_renderer == NULL || !window->active_renderer->frame_open) {
     return -1;
   }
-  if (points == NULL || point_count < 3 || point_count > 16) {
+  if (points == NULL || point_count < 3) {
     return -1;
   }
 
@@ -4759,6 +4759,13 @@ int32_t wox_darwin_window_fill_convex_polygon(WoxDarwinWindow *window, const flo
   CGContextSetRGBFillColor(renderer->context, red / 255.0, green / 255.0, blue / 255.0, alpha / 255.0);
   CGContextFillPath(renderer->context);
   return 0;
+}
+
+int32_t wox_darwin_window_fill_convex_polygon(WoxDarwinWindow *window, const float *points, int32_t point_count, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
+  if (point_count > 16) {
+    return -1;
+  }
+  return wox_darwin_window_fill_polygon(window, points, point_count, red, green, blue, alpha);
 }
 
 int32_t wox_darwin_call(uintptr_t context) {

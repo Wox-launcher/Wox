@@ -1338,8 +1338,8 @@ extern "C" int32_t wox_renderer_repaint_caret(WoxRenderer *renderer, float scale
   return wox_renderer_fill_rounded_rect(renderer, x, y, width, height, 0, red, green, blue, alpha);
 }
 
-extern "C" int32_t wox_renderer_fill_convex_polygon(WoxRenderer *renderer, const float *points, int32_t point_count, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
-  if (renderer == nullptr || !renderer->frame_open || renderer->brush == nullptr || renderer->d2d_factory == nullptr || points == nullptr || point_count < 3 || point_count > 16) {
+extern "C" int32_t wox_renderer_fill_polygon(WoxRenderer *renderer, const float *points, int32_t point_count, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
+  if (renderer == nullptr || !renderer->frame_open || renderer->brush == nullptr || renderer->d2d_factory == nullptr || points == nullptr || point_count < 3) {
     return E_INVALIDARG;
   }
 
@@ -1350,6 +1350,7 @@ extern "C" int32_t wox_renderer_fill_convex_polygon(WoxRenderer *renderer, const
     result = geometry->Open(&sink);
   }
   if (SUCCEEDED(result)) {
+    sink->SetFillMode(D2D1_FILL_MODE_WINDING);
     sink->BeginFigure(D2D1::Point2F(points[0], points[1]), D2D1_FIGURE_BEGIN_FILLED);
     for (int32_t index = 1; index < point_count; index++) {
       sink->AddLine(D2D1::Point2F(points[index * 2], points[index * 2 + 1]));
@@ -1364,6 +1365,13 @@ extern "C" int32_t wox_renderer_fill_convex_polygon(WoxRenderer *renderer, const
   release_com(&sink);
   release_com(&geometry);
   return result;
+}
+
+extern "C" int32_t wox_renderer_fill_convex_polygon(WoxRenderer *renderer, const float *points, int32_t point_count, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
+  if (point_count > 16) {
+    return E_INVALIDARG;
+  }
+  return wox_renderer_fill_polygon(renderer, points, point_count, red, green, blue, alpha);
 }
 
 extern "C" int32_t wox_renderer_stroke_rounded_rect(WoxRenderer *renderer, float x, float y, float width, float height, float radius, float stroke_width, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {

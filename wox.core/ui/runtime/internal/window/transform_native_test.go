@@ -408,3 +408,74 @@ func TestNativeBackdropGroupMatchesNativeComposition(t *testing.T) {
 		}
 	}
 }
+
+// TestNativeFillPolygonSeamlessAndTransformed verifies non-convex FillPolygon has no internal
+// vertical seams across fractional X vertices and respects transforms, clips, and edge fades.
+func TestNativeFillPolygonSeamlessAndTransformed(t *testing.T) {
+	_, draw := nativeTransformTarget(t, 256, 192)
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		// Dense jagged chart-area polygon with fractional X spacing inside an edge fade.
+		d := &DisplayList{}
+		d.Clear(Color{R: 16, G: 18, B: 22, A: 255})
+		plot := Rect{X: 8, Y: 8, Width: 112, Height: 36}
+		vertices := make([]Point, 0, 82)
+		for i := 0; i < 80; i++ {
+			x := plot.X + plot.Width*float32(i)/79
+			y := plot.Y + 4 + float32(i%5)*2.5
+			vertices = append(vertices, Point{X: x, Y: y})
+		}
+		vertices = append(vertices,
+			Point{X: plot.X + plot.Width, Y: plot.Y + plot.Height},
+			Point{X: plot.X, Y: plot.Y + plot.Height},
+		)
+		d.BeginEdgeFade(plot, 0, plot.Height/2)
+		d.FillPolygon(vertices, Color{R: 64, G: 210, B: 110, A: 120})
+		d.EndEdgeFade(plot, 0, plot.Height/2)
+
+		// Concave U-shape under a translation and clip to verify non-convex winding and clipping.
+		d.PushClipRect(Rect{X: 8, Y: 52, Width: 44, Height: 34})
+		d.PushTransform(TranslationTransform(12, 56))
+		d.FillPolygon([]Point{
+			{X: 0, Y: 0}, {X: 10, Y: 0}, {X: 10, Y: 16}, {X: 20, Y: 16},
+			{X: 20, Y: 0}, {X: 48, Y: 0}, {X: 48, Y: 24}, {X: 0, Y: 24},
+		}, Color{R: 220, G: 80, B: 60, A: 255})
+		d.PopTransform()
+		d.PopClipRect()
+
+		// Fractional-edge convex polygon must keep outer AA coverage instead of clipping at the tight bbox.
+		d.FillConvexPolygon([]Point{
+			{X: 70.5, Y: 56}, {X: 90.5, Y: 56}, {X: 90.5, Y: 76}, {X: 70.5, Y: 76},
+		}, Color{R: 80, G: 160, B: 255, A: 255})
+
+		pixels := draw(d, scale)
+		// Every column in a horizontal band well below the jagged top must match identically.
+		scanY := int((plot.Y + 22) * scale)
+		leftX := int((plot.X + 4) * scale)
+		rightX := int((plot.X + plot.Width - 4) * scale)
+		ref := pixels.RGBAAt(leftX, scanY)
+		if ref.G <= 30 {
+			t.Fatalf("scale %g chart fill missing at (%d,%d): %+v", scale, leftX, scanY, ref)
+		}
+		for x := leftX + 1; x <= rightX; x++ {
+			got := pixels.RGBAAt(x, scanY)
+			for ch, diff := range []int{int(got.R) - int(ref.R), int(got.G) - int(ref.G), int(got.B) - int(ref.B), int(got.A) - int(ref.A)} {
+				if diff < -1 || diff > 1 {
+					t.Fatalf("scale %g vertical seam at x=%d y=%d channel=%d: got %+v ref %+v", scale, x, scanY, ch, got, ref)
+				}
+			}
+		}
+
+		// Concave U-shape: left arm filled, center notch background, clipped right tail background.
+		checkNativeTransformPixel(t, pixels, scale, 17, 64, color.RGBA{R: 220, G: 80, B: 60, A: 255})
+		checkNativeTransformPixel(t, pixels, scale, 27, 64, color.RGBA{R: 16, G: 18, B: 22, A: 255})
+		checkNativeTransformPixel(t, pixels, scale, 56, 64, color.RGBA{R: 16, G: 18, B: 22, A: 255})
+
+		// Convex polygon fractional left edge at scale 1 should blend at x=70 (center 70.5) rather than being clipped.
+		if scale == 1 {
+			edge := pixels.RGBAAt(70, 66)
+			if edge.B <= 100 || edge.B >= 245 {
+				t.Fatalf("scale 1 fractional convex polygon edge AA missing or clipped: %+v", edge)
+			}
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package woxview
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -251,5 +252,42 @@ func TestLineChartDecimatesDenseSeriesAndPreservesExtrema(t *testing.T) {
 	}
 	if !hasSpike {
 		t.Fatal("decimated line chart lost peak spike at midpoint")
+	}
+}
+
+func TestLineChartFillUniformAcrossFractionalColumns(t *testing.T) {
+	values := make([]string, 80)
+	values[0] = "0"
+	for i := 1; i < len(values); i++ {
+		values[i] = fmt.Sprintf("%d", 70+(i%5)*7)
+	}
+	v := NewView()
+	v.SetTree(mustParse(t, `{"version":1,"root":{"type":"line-chart","props":{"values":[`+strings.Join(values, ",")+`],"chart":{"fill":true,"fillColor":"#00cc6680","hover":false,"lineWidth":1,"plotPadding":1,"showPoints":false},"style":{"width":170,"height":50,"color":"#00cc66"}}}}`))
+	theme := component.ControlTheme{}
+	host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, Theme: theme})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+
+	dl := &ui.DisplayList{}
+	frame := ui.FrameInfo{Size: ui.Size{Width: 170, Height: 50}, PixelSize: ui.PixelSize{Width: 170, Height: 50}, Scale: 1}
+	host.Frame(dl, frame)
+
+	r, err := ui.NewSoftwareRenderer(170, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Render(dl); err != nil {
+		t.Fatal(err)
+	}
+	ref := r.RGBA().RGBAAt(20, 32)
+	if ref.G == 0 || ref.A == 0 {
+		t.Fatalf("expected non-empty area fill at (20,32), got %+v", ref)
+	}
+	for x := 20; x <= 160; x++ {
+		if got := r.RGBA().RGBAAt(x, 32); got != ref {
+			t.Fatalf("area fill seam at x=%d: got %+v want %+v", x, got, ref)
+		}
 	}
 }

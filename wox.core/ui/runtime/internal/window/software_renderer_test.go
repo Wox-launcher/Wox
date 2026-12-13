@@ -94,3 +94,38 @@ func TestSoftwareRendererDamageClearReplacesTransparentPixels(t *testing.T) {
 		t.Fatalf("damage clear alpha = left %d right %d, want 0/255", pixels[3], pixels[2*4+3])
 	}
 }
+
+func TestSoftwareRendererFillPolygonNonConvex(t *testing.T) {
+	renderer, err := NewSoftwareRenderer(40, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := &DisplayList{}
+	frame.Clear(Color{A: 255})
+	frame.PushClipRect(Rect{X: 2, Y: 2, Width: 30, Height: 28})
+	frame.PushTransform(TranslationTransform(4, 4))
+	// Concave U-shape with consecutive duplicate vertices to test cleanup and non-zero winding.
+	frame.FillPolygon([]Point{
+		{X: 0, Y: 0}, {X: 8, Y: 0}, {X: 8, Y: 0}, {X: 8, Y: 12},
+		{X: 16, Y: 12}, {X: 16, Y: 0}, {X: 32, Y: 0}, {X: 32, Y: 20},
+		{X: 0, Y: 20}, {X: 0, Y: 0},
+	}, Color{R: 200, G: 50, B: 30, A: 255})
+	frame.PopTransform()
+	frame.PopClipRect()
+	if err := renderer.Render(frame); err != nil {
+		t.Fatal(err)
+	}
+	img := renderer.RGBA()
+	if got := img.RGBAAt(8, 10); got.R != 200 {
+		t.Fatalf("left arm not filled: %+v", got)
+	}
+	if got := img.RGBAAt(16, 10); got.R != 0 {
+		t.Fatalf("concave notch unexpectedly filled: %+v", got)
+	}
+	if got := img.RGBAAt(16, 20); got.R != 200 {
+		t.Fatalf("bottom bridge not filled: %+v", got)
+	}
+	if got := img.RGBAAt(34, 10); got.R != 0 {
+		t.Fatalf("clipped right tail unexpectedly filled: %+v", got)
+	}
+}

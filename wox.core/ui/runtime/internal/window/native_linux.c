@@ -155,6 +155,9 @@ typedef struct {
   GLuint vertex_array;
   GLuint frame_texture;
   GLuint frame_framebuffer;
+  GLuint polygon_mask_texture;
+  int polygon_mask_width;
+  int polygon_mask_height;
   GLint default_framebuffer;
   int frame_width;
   int frame_height;
@@ -1021,14 +1024,19 @@ static const char *const rect_fragment_source =
     "    }\n"
     "    float orientation = area >= 0.0 ? 1.0 : -1.0;\n"
     "    vec2 point = u_rect.xy + v_local;\n"
-    "    float distance_value = 1e20;\n"
+    "    vec2 dpdx = dFdx(point);\n"
+    "    vec2 dpdy = dFdy(point);\n"
+    "    float distance_px = 1e20;\n"
     "    for (int index = 0; index < u_polygon_count; index++) {\n"
     "      vec2 start = u_polygon[index];\n"
     "      vec2 edge = u_polygon[(index + 1) % u_polygon_count] - start;\n"
-    "      distance_value = min(distance_value, orientation * cross2(edge, point - start) / max(length(edge), 0.001));\n"
+    "      float edge_len = length(edge);\n"
+    "      if (edge_len < 1e-5) continue;\n"
+    "      vec2 normal = orientation * vec2(-edge.y, edge.x) / edge_len;\n"
+    "      float pixel_step = max(length(vec2(dot(normal, dpdx), dot(normal, dpdy))), 0.0001);\n"
+    "      distance_px = min(distance_px, dot(normal, point - start) / pixel_step);\n"
     "    }\n"
-    "    float antialias = max(fwidth(distance_value), 0.001);\n"
-    "    fragment_color = u_color * smoothstep(-antialias * 0.5, antialias * 0.5, distance_value);\n"
+    "    fragment_color = u_color * smoothstep(-0.5, 0.5, distance_px);\n"
     "    return;\n"
     "  }\n"
     "  float radius = clamp(u_radius, 0.0, min(u_rect.z, u_rect.w) * 0.5);\n"
@@ -1437,6 +1445,9 @@ static void clear_linux_resource_caches(WoxLinuxRenderer *renderer, bool delete_
     return;
   }
   delete_gl_texture(&renderer->clip_texture, delete_textures);
+  delete_gl_texture(&renderer->polygon_mask_texture, delete_textures);
+  renderer->polygon_mask_width = 0;
+  renderer->polygon_mask_height = 0;
   if (delete_textures && renderer->clip_buffer != 0) glDeleteBuffers(1, &renderer->clip_buffer);
   renderer->clip_buffer = 0;
   renderer->clip_buffer_bytes = 0;
@@ -1478,7 +1489,8 @@ static uint64_t linux_cache_resident_bytes(const WoxLinuxRenderer *renderer) {
   if (renderer == NULL) {
     return 0;
   }
-  uint64_t bytes = renderer->image_bytes + renderer->text_bytes + renderer->cached_large_image_bytes + renderer->clip_buffer_bytes;
+  uint64_t bytes = renderer->image_bytes + renderer->text_bytes + renderer->cached_large_image_bytes + renderer->clip_buffer_bytes +
+                   (uint64_t)renderer->polygon_mask_width * (uint64_t)renderer->polygon_mask_height;
   if (renderer->edge_fades != NULL) {
     for (unsigned i = 0; i < renderer->edge_fades->len; i++) {
       const WoxLinuxEdgeFade *fade = &g_array_index(renderer->edge_fades, WoxLinuxEdgeFade, i);
@@ -6325,6 +6337,20 @@ int32_t wox_linux_window_begin_frame(WoxLinuxWindow *window, uint64_t frame_id, 
   return begin_linux_renderer_frame(window, window->active_renderer, window->active_gl_area, !window->per_pixel_alpha, logical_width, logical_height, scale, damage_x, damage_y, damage_width, damage_height, red, green, blue, alpha);
 }
 
+// Pad shape quads by at least one device pixel in local coordinates so the
+// symmetric edge AA ramp is not clipped by the tight bounding box.
+static float linux_aa_pad(const WoxLinuxRenderer *renderer) {
+  float base = renderer->scale > 0.0f ? 1.0f / renderer->scale : 1.0f;
+  const float *m = linux_paint_transform(renderer);
+  float sx = hypotf(m[0], m[1]);
+  float sy = hypotf(m[2], m[3]);
+  float min_axis = fminf(sx, sy);
+  if (min_axis > 0.01f && min_axis < 1.0f) {
+    return base / min_axis;
+  }
+  return base;
+}
+
 int32_t wox_linux_window_fill_rounded_rect(WoxLinuxWindow *window, float x, float y, float width, float height, float radius, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
   if (window == NULL || window->active_renderer == NULL || !window->active_renderer->frame_open) {
     return -1;
@@ -6342,7 +6368,7 @@ int32_t wox_linux_window_fill_rounded_rect(WoxLinuxWindow *window, float x, floa
   glUniform4fv(renderer->rect_color, 1, color);
   glUniform1f(renderer->rect_radius, radius);
   glUniform1f(renderer->rect_stroke_width, 0.0f);
-  glUniform1f(renderer->rect_aa_pad, 0.0f);
+  glUniform1f(renderer->rect_aa_pad, linux_aa_pad(renderer));
   glUniform1i(renderer->rect_polygon_count, 0);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   return 0;
@@ -6377,10 +6403,144 @@ int32_t wox_linux_window_fill_convex_polygon(WoxLinuxWindow *window, const float
   glUniform4fv(renderer->rect_color, 1, color);
   glUniform1f(renderer->rect_radius, 0.0f);
   glUniform1f(renderer->rect_stroke_width, 0.0f);
-  glUniform1f(renderer->rect_aa_pad, 0.0f);
+  glUniform1f(renderer->rect_aa_pad, linux_aa_pad(renderer));
   glUniform2fv(renderer->rect_polygon, point_count, points);
   glUniform1i(renderer->rect_polygon_count, point_count);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  return 0;
+}
+
+// Rasterizes arbitrary (including non-convex) polygons into an A8 coverage mask
+// in device pixels so multi-segment fills have analytic AA and zero interior seams.
+int32_t wox_linux_window_fill_polygon(WoxLinuxWindow *window, const float *points, int32_t point_count, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
+  if (window == NULL || window->active_renderer == NULL || !window->active_renderer->frame_open) {
+    return -1;
+  }
+  if (points == NULL || point_count < 3) {
+    return -1;
+  }
+  WoxLinuxRenderer *renderer = window->active_renderer;
+  if (alpha == 0 || renderer->frame_width <= 0 || renderer->frame_height <= 0 || renderer->logical_width <= 0.0f || renderer->logical_height <= 0.0f) {
+    return 0;
+  }
+  const float *m = linux_paint_transform(renderer);
+  double min_tx = 0.0, max_tx = 0.0, min_ty = 0.0, max_ty = 0.0;
+  for (int32_t index = 0; index < point_count; index++) {
+    double px = points[index * 2];
+    double py = points[index * 2 + 1];
+    double tx = m[0] * px + m[2] * py + m[4];
+    double ty = m[1] * px + m[3] * py + m[5];
+    if (!isfinite(tx) || !isfinite(ty)) {
+      return 0;
+    }
+    if (index == 0) {
+      min_tx = max_tx = tx;
+      min_ty = max_ty = ty;
+    } else {
+      min_tx = fmin(min_tx, tx);
+      max_tx = fmax(max_tx, tx);
+      min_ty = fmin(min_ty, ty);
+      max_ty = fmax(max_ty, ty);
+    }
+  }
+  if (max_tx <= min_tx || max_ty <= min_ty) {
+    return 0;
+  }
+  double scale_x = (double)renderer->frame_width / (double)renderer->logical_width;
+  double scale_y = (double)renderer->frame_height / (double)renderer->logical_height;
+  int px0 = (int)floor(min_tx * scale_x) - 1;
+  int py0 = (int)floor(min_ty * scale_y) - 1;
+  int px1 = (int)ceil(max_tx * scale_x) + 1;
+  int py1 = (int)ceil(max_ty * scale_y) + 1;
+  if (px0 < 0) px0 = 0;
+  if (py0 < 0) py0 = 0;
+  if (px1 > renderer->frame_width) px1 = renderer->frame_width;
+  if (py1 > renderer->frame_height) py1 = renderer->frame_height;
+  int tex_w = px1 - px0;
+  int tex_h = py1 - py0;
+  if (tex_w <= 0 || tex_h <= 0) {
+    return 0;
+  }
+
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_A8, tex_w, tex_h);
+  if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(surface);
+    return -1;
+  }
+  cairo_t *cr = cairo_create(surface);
+  cairo_set_antialias(cr, CAIRO_ANTIALIAS_GRAY);
+  cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+  cairo_translate(cr, -(double)px0, -(double)py0);
+  cairo_scale(cr, scale_x, scale_y);
+  for (int32_t index = 0; index < point_count; index++) {
+    double px = points[index * 2];
+    double py = points[index * 2 + 1];
+    double tx = m[0] * px + m[2] * py + m[4];
+    double ty = m[1] * px + m[3] * py + m[5];
+    if (index == 0) {
+      cairo_move_to(cr, tx, ty);
+    } else {
+      cairo_line_to(cr, tx, ty);
+    }
+  }
+  cairo_close_path(cr);
+  cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
+  cairo_fill(cr);
+  cairo_surface_flush(surface);
+
+  const unsigned char *mask_data = cairo_image_surface_get_data(surface);
+  int stride = cairo_image_surface_get_stride(surface);
+  glActiveTexture(GL_TEXTURE0);
+  if (renderer->polygon_mask_texture == 0) {
+    glGenTextures(1, &renderer->polygon_mask_texture);
+    if (renderer->polygon_mask_texture == 0) {
+      cairo_destroy(cr);
+      cairo_surface_destroy(surface);
+      return -1;
+    }
+    glBindTexture(GL_TEXTURE_2D, renderer->polygon_mask_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    // Swizzle A8 coverage across all four channels so texture_program multiplies
+    // premultiplied u_color uniformly by coverage.
+    GLint swizzle[4] = {GL_RED, GL_RED, GL_RED, GL_RED};
+    glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+  } else {
+    glBindTexture(GL_TEXTURE_2D, renderer->polygon_mask_texture);
+  }
+  int64_t current_area = (int64_t)renderer->polygon_mask_width * renderer->polygon_mask_height;
+  int64_t needed_area = (int64_t)tex_w * tex_h;
+  bool shrink = current_area > needed_area * 4 && current_area > 65536;
+  if (shrink || tex_w > renderer->polygon_mask_width || tex_h > renderer->polygon_mask_height) {
+    int alloc_w = shrink ? tex_w : (tex_w > renderer->polygon_mask_width ? tex_w : renderer->polygon_mask_width);
+    int alloc_h = shrink ? tex_h : (tex_h > renderer->polygon_mask_height ? tex_h : renderer->polygon_mask_height);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, alloc_w, alloc_h, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+    renderer->polygon_mask_width = alloc_w;
+    renderer->polygon_mask_height = alloc_h;
+  }
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex_w, tex_h, GL_RED, GL_UNSIGNED_BYTE, mask_data);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  cairo_destroy(cr);
+  cairo_surface_destroy(surface);
+
+  float color[4];
+  premultiplied_color(red, green, blue, alpha, color);
+  glUseProgram(renderer->texture_program);
+  // Vertices are already transformed into target coordinates; keep active clip planes.
+  apply_linux_drawing_state(renderer, renderer->texture_program, linux_identity_transform, true);
+  glUniform2f(renderer->texture_viewport, renderer->logical_width, renderer->logical_height);
+  glUniform4f(renderer->texture_bounds, (float)((double)px0 / scale_x), (float)((double)py0 / scale_y), (float)((double)tex_w / scale_x), (float)((double)tex_h / scale_y));
+  glUniform4fv(renderer->texture_color, 1, color);
+  glUniform1f(renderer->texture_rotation, 0.0f);
+  glUniform1f(renderer->texture_radius, 0.0f);
+  glUniform4f(renderer->texture_source, 0.0f, 0.0f, (float)tex_w / (float)renderer->polygon_mask_width, (float)tex_h / (float)renderer->polygon_mask_height);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  glBindTexture(GL_TEXTURE_2D, 0);
   return 0;
 }
 
@@ -6401,8 +6561,7 @@ int32_t wox_linux_window_stroke_rounded_rect(WoxLinuxWindow *window, float x, fl
   glUniform4fv(renderer->rect_color, 1, color);
   glUniform1f(renderer->rect_radius, radius);
   glUniform1f(renderer->rect_stroke_width, stroke_width);
-  // Pad the quad by one device pixel so the stroke's outer coverage is actually drawn.
-  glUniform1f(renderer->rect_aa_pad, renderer->scale > 0.0f ? 1.0f / renderer->scale : 1.0f);
+  glUniform1f(renderer->rect_aa_pad, linux_aa_pad(renderer));
   glUniform1i(renderer->rect_polygon_count, 0);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   return 0;

@@ -20,15 +20,26 @@ func widgetDial(size float32, reading *float64, t component.ControlTheme) widget
 			fraction = min(1, max(0, *reading))
 		}
 		const steps = 36
-		for i := 0; i < steps; i++ {
-			left := math.Pi * (1 - float64(i)/steps)
-			right := left - math.Pi/steps
-			color := t.Border
-			if (float64(i)+.5)/steps <= fraction {
-				color = t.Accent
+		fillArc := func(start, end float64, color ui.Color) {
+			span := start - end
+			if span <= 0 {
+				return
 			}
-			dl.FillConvexPolygon([]ui.Point{point(left, r), point(right, r), point(right, r*.8), point(left, r*.8)}, color)
+			segments := max(1, int(math.Ceil(span/math.Pi*steps)))
+			vertices := make([]ui.Point, 0, (segments+1)*2)
+			for i := 0; i <= segments; i++ {
+				a := start - span*float64(i)/float64(segments)
+				vertices = append(vertices, point(a, r))
+			}
+			for i := segments; i >= 0; i-- {
+				a := start - span*float64(i)/float64(segments)
+				vertices = append(vertices, point(a, r*.8))
+			}
+			dl.FillPolygon(vertices, color)
 		}
+		split := math.Pi * (1 - fraction)
+		fillArc(math.Pi, split, t.Accent)
+		fillArc(split, 0, t.Border)
 		if reading == nil {
 			return
 		}

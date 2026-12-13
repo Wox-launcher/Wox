@@ -122,26 +122,47 @@ func pieColor(index int, theme component.ControlTheme, base ui.Color) ui.Color {
 	return base
 }
 
-// paintPieSlice tessellates each sector into convex wedges for all renderers.
+// paintPieSlice fills each sector as one polygon so renderers avoid radial wedge seams.
 func paintPieSlice(list *ui.DisplayList, center ui.Point, radius, inner float32, slice pieSlice, color ui.Color) {
 	span := slice.end - slice.start
 	if span <= 0 || radius <= 0 {
+		return
+	}
+	fullCircle := span >= 2*math.Pi-1e-6
+	if fullCircle && inner > 0 {
+		list.StrokeRoundedRect(ui.Rect{X: center.X - radius, Y: center.Y - radius, Width: radius * 2, Height: radius * 2}, radius, radius-inner, color)
 		return
 	}
 	segments := max(1, int(math.Ceil(span/(2*math.Pi)*120)))
 	point := func(angle float64, r float32) ui.Point {
 		return ui.Point{X: center.X + float32(math.Cos(angle))*r, Y: center.Y + float32(math.Sin(angle))*r}
 	}
-	for i := 0; i < segments; i++ {
-		a := slice.start + span*float64(i)/float64(segments)
-		b := slice.start + span*float64(i+1)/float64(segments)
-		outerA, outerB := point(a, radius), point(b, radius)
-		if inner <= 0 {
-			list.FillConvexPolygon([]ui.Point{center, outerA, outerB}, color)
-		} else {
-			list.FillConvexPolygon([]ui.Point{point(a, inner), outerA, outerB, point(b, inner)}, color)
+	if inner <= 0 {
+		vertices := make([]ui.Point, 0, segments+2)
+		if !fullCircle {
+			vertices = append(vertices, center)
 		}
+		endStep := segments
+		if fullCircle {
+			endStep = segments - 1
+		}
+		for i := 0; i <= endStep; i++ {
+			angle := slice.start + span*float64(i)/float64(segments)
+			vertices = append(vertices, point(angle, radius))
+		}
+		list.FillPolygon(vertices, color)
+		return
 	}
+	vertices := make([]ui.Point, 0, (segments+1)*2)
+	for i := 0; i <= segments; i++ {
+		angle := slice.start + span*float64(i)/float64(segments)
+		vertices = append(vertices, point(angle, radius))
+	}
+	for i := segments; i >= 0; i-- {
+		angle := slice.start + span*float64(i)/float64(segments)
+		vertices = append(vertices, point(angle, inner))
+	}
+	list.FillPolygon(vertices, color)
 }
 
 func (s *pieChartState) Build(ctx widget.StateContext, value any) widget.Widget {

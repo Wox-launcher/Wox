@@ -203,6 +203,15 @@ func TestPieChartPaintAndHover(t *testing.T) {
 	if p := statePixel(t, host, 1, 140, 60); p.G != 0 {
 		t.Fatalf("donut hole retained hover: %+v", p)
 	}
+
+	// Single 100% donut slice renders a closed ring without filling the inner hole.
+	v.SetTree(mustParse(t, `{"version":1,"root":{"type":"pie-chart","props":{"values":[1],"chart":{"colors":["#0f0"],"innerRadius":0.5,"tooltip":false},"style":{"height":120}}}}`))
+	if p := statePixel(t, host, 1, 140, 60); p.G < 200 {
+		t.Fatalf("full donut ring missing: %+v", p)
+	}
+	if p := statePixel(t, host, 1, 100, 60); p.A != 0 {
+		t.Fatalf("full donut hole filled: %+v", p)
+	}
 }
 
 // TestChartHoverTooltip checks local readouts and hover disabling for all new charts.

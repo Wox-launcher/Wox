@@ -399,24 +399,16 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 				fill := color
 				fill.A = uint8(float32(fill.A) * 0.22)
 				fill = options.FillColor.resolve(theme, fill)
+				bottom := plot.Y + plot.Height
+				vertices := make([]ui.Point, 0, len(drawPoints)+2)
+				vertices = append(vertices, drawPoints...)
+				vertices = append(vertices,
+					ui.Point{X: drawPoints[len(drawPoints)-1].X, Y: bottom},
+					ui.Point{X: drawPoints[0].X, Y: bottom},
+				)
 				// The shared edge-fade compositor preserves translucent backgrounds on every renderer.
 				list.BeginEdgeFade(plot, 0, plot.Height/2)
-				for i := 1; i < len(drawPoints); i++ {
-					a, b := drawPoints[i-1], drawPoints[i]
-					bottom := plot.Y + plot.Height
-					// A point on the baseline would duplicate a trapezoid vertex, which the renderer rejects.
-					if a.Y == bottom && b.Y == bottom {
-						continue
-					}
-					vertices := []ui.Point{a, b}
-					if b.Y != bottom {
-						vertices = append(vertices, ui.Point{X: b.X, Y: bottom})
-					}
-					if a.Y != bottom {
-						vertices = append(vertices, ui.Point{X: a.X, Y: bottom})
-					}
-					list.FillConvexPolygon(vertices, fill)
-				}
+				list.FillPolygon(vertices, fill)
 				list.EndEdgeFade(plot, 0, plot.Height/2)
 			}
 			if config.kind == NodeBarChart {

@@ -108,6 +108,8 @@ func (r *SoftwareRenderer) Render(displayList *DisplayList) error {
 			r.strokeRoundedRect(command.rect, command.radius, command.stroke, command.color, damage, clip)
 		case displayCommandFillConvexPolygon:
 			r.fillConvexPolygon(command.points, command.rect, command.color, damage, clip)
+		case displayCommandFillPolygon:
+			r.fillPolygon(command.points, command.rect, command.color, damage, clip)
 		case displayCommandDrawText:
 			r.drawReferenceText(command, damage, clip)
 		case displayCommandDrawImage:
@@ -176,6 +178,14 @@ func (r *SoftwareRenderer) strokeRoundedRect(rect Rect, radius, width float32, c
 func (r *SoftwareRenderer) fillConvexPolygon(points []Point, bounds Rect, color Color, damage Rect, clip *Rect) {
 	r.forEachPixel(bounds, damage, clip, func(x, y float32, offset int) {
 		if pointInConvexPolygon(x, y, points) {
+			r.blendColor(offset, color)
+		}
+	})
+}
+
+func (r *SoftwareRenderer) fillPolygon(points []Point, bounds Rect, color Color, damage Rect, clip *Rect) {
+	r.forEachPixel(bounds, damage, clip, func(x, y float32, offset int) {
+		if pointInPolygon(x, y, points) {
 			r.blendColor(offset, color)
 		}
 	})
@@ -309,4 +319,20 @@ func pointInConvexPolygon(x, y float32, points []Point) bool {
 		direction = cross
 	}
 	return true
+}
+
+// pointInPolygon tests containment with the non-zero winding rule to match native path fills.
+func pointInPolygon(x, y float32, points []Point) bool {
+	winding := 0
+	for index, current := range points {
+		next := points[(index+1)%len(points)]
+		if current.Y <= y {
+			if next.Y > y && (next.X-current.X)*(y-current.Y)-(x-current.X)*(next.Y-current.Y) > 0 {
+				winding++
+			}
+		} else if next.Y <= y && (next.X-current.X)*(y-current.Y)-(x-current.X)*(next.Y-current.Y) < 0 {
+			winding--
+		}
+	}
+	return winding != 0
 }
