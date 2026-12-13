@@ -100,11 +100,31 @@ func goLicenses(tags string) ([]licenses.Entry, error) {
 	goRoot := runtime.GOROOT()
 	body, err := directoryNotices(goRoot)
 	if err != nil && runtime.GOOS == "linux" {
-		// Debian-family toolchains keep the Go source notices in the package documentation.
-		distroPackage := strings.Replace(filepath.Base(goRoot), "go-", "golang-", 1) + "-src"
-		doc := filepath.Join("/usr/share/doc", distroPackage, "copyright")
-		if notice, readErr := os.ReadFile(doc); readErr == nil {
-			body, err = string(notice), nil
+		// Linux distro packages often strip LICENSE from GOROOT and install it under /usr/share.
+		base := filepath.Base(goRoot)
+		for _, dir := range []string{
+			filepath.Join("/usr/share/licenses", base),
+			"/usr/share/licenses/go",
+			"/usr/share/licenses/golang",
+		} {
+			if notice, readErr := directoryNotices(dir); readErr == nil {
+				body, err = notice, nil
+				break
+			}
+		}
+		if err != nil {
+			// Debian-family toolchains keep the Go source notices in the package documentation.
+			distroPackage := strings.Replace(base, "go-", "golang-", 1) + "-src"
+			for _, doc := range []string{
+				filepath.Join("/usr/share/doc", distroPackage, "copyright"),
+				"/usr/share/doc/golang-src/copyright",
+				"/usr/share/doc/golang-go/copyright",
+			} {
+				if notice, readErr := os.ReadFile(doc); readErr == nil {
+					body, err = string(notice), nil
+					break
+				}
+			}
 		}
 	}
 	if err != nil {
