@@ -4,16 +4,48 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"wox/cloudsync"
+	"wox/database"
 	"wox/setting"
 	"wox/ui"
 	"wox/util"
 	"wox/util/hotkey"
 )
 
-func (a *LocalSettingApplier) CrossPlatformHotkeysEnabled() bool {
+func (a *LocalSettingApplier) CrossPlatformHotkeyPolicyEnabled(settingKey string) bool {
 	settings := setting.GetSettingManager().GetWoxSetting(context.Background())
-	return settings != nil && settings.CloudSyncCrossPlatformHotkeys.Get()
+	return settings != nil && settings.CrossPlatformHotkeyPolicyEnabled(settingKey)
+}
+
+// applyLegacyCrossPlatformHotkeys migrates a remote legacy toggle locally only when no split policy key exists yet.
+func applyLegacyCrossPlatformHotkeys(woxSetting *setting.WoxSetting, op, raw string) error {
+	db := database.GetDB()
+	if db != nil {
+		var existing int64
+		if err := db.Model(&database.WoxSetting{}).Where("key IN ?", cloudsync.CrossPlatformHotkeyPolicyKeys()).Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing > 0 {
+			return nil
+		}
+	}
+	if op != cloudsync.OpUpsert || strings.TrimSpace(raw) != "true" {
+		return nil
+	}
+	for _, value := range []*setting.WoxSettingValue[bool]{
+		woxSetting.CloudSyncCrossPlatformLaunchHotkeys,
+		woxSetting.CloudSyncCrossPlatformQueryHotkeys,
+		woxSetting.CloudSyncCrossPlatformLauncherHotkeys,
+	} {
+		if value == nil {
+			continue
+		}
+		if err := value.SetLocal(true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // applySyncedResultAliases leaves shared hotkeys intact when applying same-platform aliases.

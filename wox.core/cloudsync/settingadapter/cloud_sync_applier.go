@@ -55,7 +55,10 @@ func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, o
 	if woxSetting == nil {
 		return fmt.Errorf("wox setting not initialized")
 	}
-	if key == woxSetting.ResultBindings.Key() && woxSetting.CloudSyncCrossPlatformHotkeys.Get() {
+	if key == cloudsync.LegacyCrossPlatformHotkeysSetting {
+		return applyLegacyCrossPlatformHotkeys(woxSetting, op, rawValue)
+	}
+	if key == woxSetting.ResultBindings.Key() && woxSetting.CloudSyncCrossPlatformQueryHotkeys.Get() {
 		return applySyncedResultAliases(woxSetting, op, rawValue)
 	}
 

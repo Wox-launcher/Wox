@@ -256,20 +256,49 @@ func (c *cloudSettingsController) cloudSyncViewProps(snapshot settingsSnapshot, 
 	}
 }
 
-// cloudSyncOptionsViewProps prepares the shortcut switch and the existing exclusion table.
+// cloudSyncOptionsViewProps prepares the shortcut options group and the existing exclusion table.
 func (c *cloudSettingsController) cloudSyncOptionsViewProps(snapshot settingsSnapshot, imageScale float32) launcherview.CloudSyncOptionsProps {
-	var toggleHotkeys func(bool)
-	if cloudSyncReady(snapshot) && snapshot.cloud.Account.SyncEnabled && snapshot.cloud.Sync.Enabled &&
-		snapshot.cloud.Busy == "" && !snapshot.cloud.Loading && !snapshot.cloud.Account.SessionExpired && !cloudCurrentDeviceRevoked(snapshot.cloud.Devices) {
-		toggleHotkeys = c.setCrossPlatformHotkeySync
+	canToggle := cloudSyncReady(snapshot) && snapshot.cloud.Account.SyncEnabled && snapshot.cloud.Sync.Enabled &&
+		snapshot.cloud.Busy == "" && !snapshot.cloud.Loading && !snapshot.cloud.Account.SessionExpired && !cloudCurrentDeviceRevoked(snapshot.cloud.Devices)
+	toggleFor := func(settingKey string) func(bool) {
+		if !canToggle {
+			return nil
+		}
+		return func(enabled bool) {
+			c.setCrossPlatformHotkeySync(settingKey, enabled)
+		}
 	}
 	return launcherview.CloudSyncOptionsProps{
-		SectionLabel:       c.language.translate("i18n:ui_cloud_sync_options"),
-		HotkeysLabel:       c.language.translate("i18n:ui_cloud_sync_hotkeys"),
-		HotkeysDescription: c.language.translate("i18n:ui_cloud_sync_hotkeys_help"),
-		SyncHotkeys:        snapshot.general.Data.CloudSyncCrossPlatformHotkeys,
-		OnSyncHotkeys:      toggleHotkeys,
-		Plugins:            c.cloudPluginExclusionsViewProps(snapshot, imageScale),
+		SectionLabel: c.language.translate("i18n:ui_cloud_sync_options"),
+		Groups: []launcherview.CloudSyncOptionGroupProps{{
+			ID:          "cloud-sync-cross-platform-hotkeys",
+			Title:       c.language.translate("i18n:ui_cloud_sync_hotkeys"),
+			Description: c.language.translate("i18n:ui_cloud_sync_hotkeys_help"),
+			Items: []launcherview.CloudSyncOptionToggleProps{
+				{
+					ID:          "cloud-sync-cross-platform-launch-hotkeys",
+					Title:       c.language.translate("i18n:ui_cloud_sync_hotkeys_launch"),
+					Description: c.language.translate("i18n:ui_cloud_sync_hotkeys_launch_help"),
+					Enabled:     snapshot.general.Data.CloudSyncCrossPlatformLaunchHotkeys,
+					OnToggle:    toggleFor(cloudsync.CrossPlatformLaunchHotkeysSetting),
+				},
+				{
+					ID:          "cloud-sync-cross-platform-query-hotkeys",
+					Title:       c.language.translate("i18n:ui_cloud_sync_hotkeys_query"),
+					Description: c.language.translate("i18n:ui_cloud_sync_hotkeys_query_help"),
+					Enabled:     snapshot.general.Data.CloudSyncCrossPlatformQueryHotkeys,
+					OnToggle:    toggleFor(cloudsync.CrossPlatformQueryHotkeysSetting),
+				},
+				{
+					ID:          "cloud-sync-cross-platform-launcher-hotkeys",
+					Title:       c.language.translate("i18n:ui_cloud_sync_hotkeys_launcher"),
+					Description: c.language.translate("i18n:ui_cloud_sync_hotkeys_launcher_help"),
+					Enabled:     snapshot.general.Data.CloudSyncCrossPlatformLauncherHotkeys,
+					OnToggle:    toggleFor(cloudsync.CrossPlatformLauncherHotkeysSetting),
+				},
+			},
+		}},
+		Plugins: c.cloudPluginExclusionsViewProps(snapshot, imageScale),
 	}
 }
 
@@ -596,7 +625,7 @@ func (c *cloudSettingsController) buildCloudPluginExclusionOverlay(dialog *cloud
 // cloudConfigNotesViewProps translates platform-aware sync caveats for the view.
 func (c *cloudSettingsController) cloudConfigNotesViewProps(snapshot settingsSnapshot, imageScale float32) launcherview.CloudConfigNotesProps {
 	notes := [][3]string{
-		{"clipboard", "partial", "clipboard"}, {"notes", "partial", "notes"}, {"query_hotkeys", "platform", "query_hotkeys"}, {"launch_hotkeys", "platform", "launch_hotkeys"},
+		{"clipboard", "partial", "clipboard"}, {"notes", "partial", "notes"}, {"query_hotkeys", "platform", "query_hotkeys"}, {"launch_hotkeys", "platform", "launch_hotkeys"}, {"launcher_hotkeys", "platform", "launcher_hotkeys"},
 		{"ignored_hotkey_apps", "platform", "ignored_hotkey_apps"}, {"autostart", "platform", "autostart"}, {"http_proxy", "platform", "http_proxy"},
 		{"runtime_paths", "platform", "runtime_paths"}, {"app_font", "platform", "app_font"}, {"app_indexing", "platform", "app_indexing"},
 		{"file_search", "platform", "file_search"}, {"quickjump", "platform", "quickjump"},
@@ -607,7 +636,10 @@ func (c *cloudSettingsController) cloudConfigNotesViewProps(snapshot settingsSna
 	for _, note := range notes {
 		mode := note[1]
 		tooltip := "ui_cloud_sync_config_note_" + note[2] + "_tips"
-		if snapshot.general.Data.CloudSyncCrossPlatformHotkeys && (note[0] == "query_hotkeys" || note[0] == "launch_hotkeys") {
+		synced := (note[0] == "query_hotkeys" && snapshot.general.Data.CloudSyncCrossPlatformQueryHotkeys) ||
+			(note[0] == "launch_hotkeys" && snapshot.general.Data.CloudSyncCrossPlatformLaunchHotkeys) ||
+			(note[0] == "launcher_hotkeys" && snapshot.general.Data.CloudSyncCrossPlatformLauncherHotkeys)
+		if synced {
 			mode = "synced"
 			tooltip = "ui_cloud_sync_hotkeys_help"
 		}

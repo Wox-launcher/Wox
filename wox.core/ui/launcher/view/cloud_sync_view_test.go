@@ -150,11 +150,20 @@ func TestCloudRefreshButtonWidthIncludesLeadingIcon(t *testing.T) {
 
 func TestCloudSyncOptionsGroupsSettingsSwitchAndPluginExclusionsAfterDevices(t *testing.T) {
 	const description = "Ctrl ↔ Cmd and Alt ↔ Option"
-	var checked bool
+	var launchChanged, queryChanged, launcherChanged bool
 	options := CloudSyncOptionsProps{
-		SectionLabel: "Sync Options", HotkeysLabel: "Sync shortcuts across platforms", HotkeysDescription: description,
-		Plugins:       CloudPluginExclusionsProps{SectionLabel: "Plugin Sync Exclusions"},
-		OnSyncHotkeys: func(value bool) { checked = value },
+		SectionLabel: "Sync Options",
+		Groups: []CloudSyncOptionGroupProps{{
+			ID:          "cloud-sync-cross-platform-hotkeys",
+			Title:       "Sync shortcuts across platforms",
+			Description: description,
+			Items: []CloudSyncOptionToggleProps{
+				{ID: "cloud-sync-cross-platform-launch-hotkeys", Title: "Launch shortcuts", Description: "Main and selection", OnToggle: func(v bool) { launchChanged = v }},
+				{ID: "cloud-sync-cross-platform-query-hotkeys", Title: "Query shortcuts", Description: "Saved queries and results", OnToggle: func(v bool) { queryChanged = v }},
+				{ID: "cloud-sync-cross-platform-launcher-hotkeys", Title: "In-launcher shortcuts", Description: "Action panel and navigation", OnToggle: func(v bool) { launcherChanged = v }},
+			},
+		}},
+		Plugins: CloudPluginExclusionsProps{SectionLabel: "Plugin Sync Exclusions"},
 	}
 	page := CloudSettingsPage(CloudSettingsPageProps{
 		Width: 480, Height: 640, Account: CloudAccountProps{LoggedIn: true}, Options: options,
@@ -163,29 +172,78 @@ func TestCloudSyncOptionsGroupsSettingsSwitchAndPluginExclusionsAfterDevices(t *
 	sections := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex).Children
 	group := sections[7].(woxwidget.Container).Child.(woxwidget.Flex).Children
 	if len(group) != 3 || group[2] == nil {
-		t.Fatal("sync options must contain a section title, a switch row, and the plugin exclusion table")
-	}
-	row := group[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
-	label := row[0].(woxwidget.Container).Child.(woxwidget.Constrained).Child.(woxwidget.Flex).Children
-	if label[0].(woxwidget.Text).Value != options.HotkeysLabel || label[1].(woxwidget.TextBlock).Value != description {
-		t.Fatal("shortcut mapping help must appear below the title like other settings descriptions")
-	}
-	control := row[1].(woxwidget.Align)
-	switchControl := control.Child.(woxwidget.Semantics)
-	if control.Horizontal != 1 || switchControl.AutomationID != "setting-switch-cloud-sync-cross-platform-hotkeys" || switchControl.Checked || switchControl.Disabled {
-		t.Fatalf("expected a right-aligned, unchecked, enabled settings switch, got %+v", switchControl)
-	}
-	if err := switchControl.OnAction(woxui.AccessibilityActionToggle, ""); err != nil || !checked {
-		t.Fatalf("switch toggle = %v, error = %v", checked, err)
+		t.Fatal("sync options must contain a section title, a hotkey option group, and the plugin exclusion table")
 	}
 
-	options.SyncHotkeys = true
-	options.OnSyncHotkeys = nil
+	hotkeyGroup := group[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
+	header := hotkeyGroup[0].(woxwidget.Flex).Children
+	if header[0].(woxwidget.Text).Value != options.Groups[0].Title || header[1].(woxwidget.TextBlock).Value != description {
+		t.Fatal("shortcut group header and help must appear above the toggle card")
+	}
+	cardRows := hotkeyGroup[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
+	// 3 rows + 2 dividers = 5 children
+	if len(cardRows) != 5 {
+		t.Fatalf("option group card rows = %d, want 5 (3 switches + 2 dividers)", len(cardRows))
+	}
+
+	expectedIDs := []string{
+		"setting-switch-cloud-sync-cross-platform-launch-hotkeys",
+		"setting-switch-cloud-sync-cross-platform-query-hotkeys",
+		"setting-switch-cloud-sync-cross-platform-launcher-hotkeys",
+	}
+	for i, wantID := range expectedIDs {
+		rowContainer := cardRows[i*2].(woxwidget.Container)
+		if rowContainer.Padding.Top != 12 || rowContainer.Padding.Bottom != 12 || rowContainer.Padding.Left != 16 || rowContainer.Padding.Right != 16 {
+			t.Fatalf("row %d padding = %+v, want symmetric 16x12", i, rowContainer.Padding)
+		}
+		row := rowContainer.Child.(woxwidget.Flex)
+		if row.CrossAxisAlignment != woxwidget.CrossAxisCenter {
+			t.Fatalf("row %d cross-axis alignment = %v, want CrossAxisCenter", i, row.CrossAxisAlignment)
+		}
+		switchControl := row.Children[1].(woxwidget.Semantics)
+		if switchControl.AutomationID != wantID || switchControl.Checked || switchControl.Disabled {
+			t.Fatalf("switch %d = %+v, want unchecked enabled switch %q", i, switchControl, wantID)
+		}
+		if err := switchControl.OnAction(woxui.AccessibilityActionToggle, ""); err != nil {
+			t.Fatalf("switch %d toggle error = %v", i, err)
+		}
+	}
+	if !launchChanged || !queryChanged || !launcherChanged {
+		t.Fatalf("toggles = (%v, %v, %v), want all true", launchChanged, queryChanged, launcherChanged)
+	}
+
+	// Unavailable sync preserves individual checked states and disables editing.
+	options.Groups[0].Items[0].Enabled = false
+	options.Groups[0].Items[1].Enabled = true
+	options.Groups[0].Items[2].Enabled = true
+	for i := range options.Groups[0].Items {
+		options.Groups[0].Items[i].OnToggle = nil
+	}
 	disabled := cloudSyncOptions(options, 408, woxcomponent.ControlTheme{}).(woxwidget.Container)
-	row = disabled.Child.(woxwidget.Flex).Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
-	switchControl = row[1].(woxwidget.Align).Child.(woxwidget.Semantics)
-	if !switchControl.Checked || !switchControl.Disabled || len(switchControl.Actions) != 0 {
-		t.Fatalf("unavailable sync must preserve the checked state and disable editing, got %+v", switchControl)
+	disabledRows := disabled.Child.(woxwidget.Flex).Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
+	wantChecked := []bool{false, true, true}
+	for i, want := range wantChecked {
+		row := disabledRows[i*2].(woxwidget.Container).Child.(woxwidget.Flex)
+		switchControl := row.Children[1].(woxwidget.Semantics)
+		if switchControl.Checked != want || !switchControl.Disabled || len(switchControl.Actions) != 0 {
+			t.Fatalf("disabled switch %d = %+v, want checked=%v disabled=true", i, switchControl, want)
+		}
+	}
+
+	// Verify narrow & wide layouts across density scales stay within bounds without clipping.
+	for _, scale := range []float32{0.9, 1, 1.1} {
+		for _, width := range []float32{360, 830} {
+			theme := woxcomponent.ControlTheme{DensityScale: scale}
+			rendered := woxwidget.Semantics{Key: "group", Child: cloudSyncOptionGroup(options.Groups[0], width, theme)}
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return rendered })
+			host.AttachServices(translatedLabelHostServices{})
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 600}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: int(width * 1.5), Height: 900}})
+			bounds, ok := host.BoundsForKey("group")
+			host.Dispose()
+			if !ok || bounds.Height <= 0 || bounds.Width > width+0.1 {
+				t.Fatalf("width %v scale %v: option group bounds invalid: %+v", width, scale, bounds)
+			}
+		}
 	}
 }
 

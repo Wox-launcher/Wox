@@ -6,7 +6,15 @@ import (
 	"strings"
 )
 
-const CrossPlatformHotkeysSetting = "CloudSyncCrossPlatformHotkeys"
+const (
+	// LegacyCrossPlatformHotkeysSetting is retained for migration and compatibility with older clients.
+	LegacyCrossPlatformHotkeysSetting = "CloudSyncCrossPlatformHotkeys"
+
+	CrossPlatformLaunchHotkeysSetting   = "CloudSyncCrossPlatformLaunchHotkeys"
+	CrossPlatformQueryHotkeysSetting    = "CloudSyncCrossPlatformQueryHotkeys"
+	CrossPlatformLauncherHotkeysSetting = "CloudSyncCrossPlatformLauncherHotkeys"
+)
+
 const sharedHotkeyPrefix = "SharedHotkey."
 
 var ErrSyncedHotkeyUnavailable = errors.New("shortcut synchronized but unavailable on this device")
@@ -18,16 +26,46 @@ type SharedHotkey struct {
 	Value    json.RawMessage
 }
 
-// SharedHotkeyKey returns the common cloud identity for a supported shortcut setting.
-func SharedHotkeyKey(base string) string {
+// CrossPlatformHotkeyPolicyKeys returns the three independent cross-platform shortcut policy setting keys.
+func CrossPlatformHotkeyPolicyKeys() []string {
+	return []string{
+		CrossPlatformLaunchHotkeysSetting,
+		CrossPlatformQueryHotkeysSetting,
+		CrossPlatformLauncherHotkeysSetting,
+	}
+}
+
+// IsCrossPlatformHotkeyPolicyKey reports whether key is one of the current cross-platform shortcut toggles.
+func IsCrossPlatformHotkeyPolicyKey(key string) bool {
+	switch key {
+	case CrossPlatformLaunchHotkeysSetting, CrossPlatformQueryHotkeysSetting, CrossPlatformLauncherHotkeysSetting:
+		return true
+	default:
+		return false
+	}
+}
+
+// SharedHotkeyPolicySetting returns the policy setting key governing the given base shortcut setting.
+func SharedHotkeyPolicySetting(base string) string {
 	switch base {
-	case "MainHotkey", "SelectionHotkey", "ActionPanelHotkey", "RefinementHotkey", "PreviewToggleHotkey", "ClearQueryHotkey", "RecallQueryHotkey",
-		"NavigationUpHotkey", "NavigationDownHotkey", "NavigationLeftHotkey", "NavigationRightHotkey",
-		"QueryHotkeys", "ResultBindings":
-		return sharedHotkeyPrefix + base
+	case "MainHotkey", "SelectionHotkey":
+		return CrossPlatformLaunchHotkeysSetting
+	case "QueryHotkeys", "ResultBindings":
+		return CrossPlatformQueryHotkeysSetting
+	case "ActionPanelHotkey", "RefinementHotkey", "PreviewToggleHotkey", "ClearQueryHotkey", "RecallQueryHotkey",
+		"NavigationUpHotkey", "NavigationDownHotkey", "NavigationLeftHotkey", "NavigationRightHotkey":
+		return CrossPlatformLauncherHotkeysSetting
 	default:
 		return ""
 	}
+}
+
+// SharedHotkeyKey returns the common cloud identity for a supported shortcut setting.
+func SharedHotkeyKey(base string) string {
+	if SharedHotkeyPolicySetting(base) == "" {
+		return ""
+	}
+	return sharedHotkeyPrefix + base
 }
 
 func SharedHotkeyBase(key string) string {
@@ -40,7 +78,7 @@ func SharedHotkeyBase(key string) string {
 
 // CrossPlatformHotkeyPolicy exposes the account opt-in to the sync engine.
 type CrossPlatformHotkeyPolicy interface {
-	CrossPlatformHotkeysEnabled() bool
+	CrossPlatformHotkeyPolicyEnabled(settingKey string) bool
 }
 
 func isHotkeySyncRecord(record CloudSyncRecord) bool {
@@ -51,41 +89,64 @@ func isHotkeySyncRecord(record CloudSyncRecord) bool {
 	return SharedHotkeyBase(record.Key) != "" || (ok && SharedHotkeyKey(base) != "")
 }
 
-func isCrossPlatformHotkeyPolicy(record CloudSyncRecord) bool {
-	return record.EntityType == EntityWoxSetting && record.Key == CrossPlatformHotkeysSetting
+func isLegacyCrossPlatformHotkeyPolicy(record CloudSyncRecord) bool {
+	return record.EntityType == EntityWoxSetting && record.Key == LegacyCrossPlatformHotkeysSetting
 }
 
-// orderHotkeyPolicy applies the account switch before any shortcuts in the same response.
+func isCrossPlatformHotkeyPolicy(record CloudSyncRecord) bool {
+	return record.EntityType == EntityWoxSetting && IsCrossPlatformHotkeyPolicyKey(record.Key)
+}
+
+// orderHotkeyPolicy applies legacy then current policy switches before any shortcuts in the same response.
 func orderHotkeyPolicy(records []CloudSyncRecord) []CloudSyncRecord {
-	for i, record := range records {
-		if i == 0 || !isCrossPlatformHotkeyPolicy(record) {
-			continue
+	bucket := func(record CloudSyncRecord) int {
+		if isLegacyCrossPlatformHotkeyPolicy(record) {
+			return 0
 		}
-		ordered := make([]CloudSyncRecord, 0, len(records))
-		for _, record := range records {
-			if isCrossPlatformHotkeyPolicy(record) {
-				ordered = append(ordered, record)
-			}
+		if isCrossPlatformHotkeyPolicy(record) {
+			return 1
 		}
-		for _, record := range records {
-			if !isCrossPlatformHotkeyPolicy(record) {
-				ordered = append(ordered, record)
-			}
-		}
-		return ordered
+		return 2
 	}
-	return records
+	inOrder := true
+	maxBucket := 0
+	for _, record := range records {
+		b := bucket(record)
+		if b < maxBucket {
+			inOrder = false
+			break
+		}
+		maxBucket = b
+	}
+	if inOrder {
+		return records
+	}
+
+	ordered := make([]CloudSyncRecord, 0, len(records))
+	for target := 0; target <= 2; target++ {
+		for _, record := range records {
+			if bucket(record) == target {
+				ordered = append(ordered, record)
+			}
+		}
+	}
+	return ordered
 }
 
 func (m *CloudSyncManager) shouldApplyHotkeyRecord(record CloudSyncRecord) bool {
 	if !isHotkeySyncRecord(record) {
 		return true
 	}
-	policy, ok := m.applier.(CrossPlatformHotkeyPolicy)
-	enabled := ok && policy.CrossPlatformHotkeysEnabled()
-	if base, _, _ := strings.Cut(record.Key, "@"); base == "ResultBindings" {
+	base := SharedHotkeyBase(record.Key)
+	isShared := base != ""
+	if !isShared {
+		base, _, _ = strings.Cut(record.Key, "@")
+	}
+	if !isShared && base == "ResultBindings" {
 		// This record still carries same-platform aliases while hotkeys use the shared record.
 		return true
 	}
-	return enabled == (SharedHotkeyBase(record.Key) != "")
+	policy, ok := m.applier.(CrossPlatformHotkeyPolicy)
+	enabled := ok && policy.CrossPlatformHotkeyPolicyEnabled(SharedHotkeyPolicySetting(base))
+	return enabled == isShared
 }

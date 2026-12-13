@@ -2,7 +2,6 @@ package view
 
 import (
 	"fmt"
-	"strconv"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -98,12 +97,26 @@ type CloudSyncProps struct {
 
 // CloudSyncOptionsProps contains the settings that control what Cloud Sync shares.
 type CloudSyncOptionsProps struct {
-	SectionLabel       string
-	HotkeysLabel       string
-	HotkeysDescription string
-	SyncHotkeys        bool
-	OnSyncHotkeys      func(bool)
-	Plugins            CloudPluginExclusionsProps
+	SectionLabel string
+	Groups       []CloudSyncOptionGroupProps
+	Plugins      CloudPluginExclusionsProps
+}
+
+// CloudSyncOptionGroupProps visually groups related sync toggles under Sync Options.
+type CloudSyncOptionGroupProps struct {
+	ID          string
+	Title       string
+	Description string
+	Items       []CloudSyncOptionToggleProps
+}
+
+// CloudSyncOptionToggleProps represents one independent boolean toggle inside a sync option group.
+type CloudSyncOptionToggleProps struct {
+	ID          string
+	Title       string
+	Description string
+	Enabled     bool
+	OnToggle    func(bool)
 }
 
 // CloudDevicesProps contains device rows and refresh state.
@@ -561,22 +574,120 @@ func cloudDeviceCard(props CloudDevicesProps, width float32, theme woxcomponent.
 
 // cloudSyncOptions groups the shortcut policy and plugin exclusion settings.
 func cloudSyncOptions(props CloudSyncOptionsProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	var toggle func()
-	if props.OnSyncHotkeys != nil {
-		toggle = func() { props.OnSyncHotkeys(!props.SyncHotkeys) }
-	}
 	pluginHeight := FormTableFieldHeight(true, props.Plugins.Tips, len(props.Plugins.Items), 260)
+	children := make([]woxwidget.Widget, 0, 2+len(props.Groups))
+	children = append(children, woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.SectionLabel, Width: width, Theme: theme}))
+	for _, group := range props.Groups {
+		children = append(children, cloudSyncOptionGroup(group, width, theme))
+	}
+	children = append(children, cloudPluginExclusionsCard(props.Plugins, width, pluginHeight, theme))
 	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: theme.Scaled(24)}, Child: woxwidget.Flex{
-		Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: []woxwidget.Widget{
-			woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.SectionLabel, Width: width, Theme: theme}),
-			SettingRow(SettingRowProps{
-				ID: "cloud-sync-cross-platform-hotkeys", Title: props.HotkeysLabel, Description: props.HotkeysDescription,
-				Kind: "bool", Value: strconv.FormatBool(props.SyncHotkeys), Disabled: toggle == nil, OnTap: toggle,
-				Width: width, Theme: theme,
-			}),
-			cloudPluginExclusionsCard(props.Plugins, width, pluginHeight, theme),
-		},
+		Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: children,
 	}}
+}
+
+// cloudSyncOptionGroup renders a visual group header with a bordered list of independent toggles.
+func cloudSyncOptionGroup(group CloudSyncOptionGroupProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	style := newTableSurfaceStyle(theme)
+	innerWidth := max(float32(0), width-2*tableSurfaceBorderWidth)
+
+	rows := make([]woxwidget.Widget, 0, len(group.Items)*2)
+	for index, item := range group.Items {
+		if index > 0 {
+			rows = append(rows, woxwidget.Container{Width: innerWidth, Height: tableSurfaceBorderWidth, Color: style.rowDivider})
+		}
+		rows = append(rows, cloudSyncOptionRow(item, innerWidth, theme))
+	}
+
+	headerChildren := []woxwidget.Widget{
+		woxwidget.Text{
+			Value: group.Title,
+			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold},
+			Color: theme.Text,
+		},
+	}
+	if group.Description != "" {
+		headerChildren = append(headerChildren, woxwidget.TextBlock{
+			Value:      group.Description,
+			Width:      width,
+			LineHeight: theme.Scaled(18),
+			Style:      woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
+			Color:      theme.TextSecondary,
+		})
+	}
+
+	return woxwidget.Container{
+		Width:   width,
+		Padding: woxwidget.Insets{Top: theme.Scaled(8), Bottom: theme.Scaled(16)},
+		Child: woxwidget.Flex{
+			Axis: woxwidget.Vertical,
+			Gap:  theme.Scaled(12),
+			Children: []woxwidget.Widget{
+				woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: headerChildren},
+				woxwidget.Container{
+					Width:       width,
+					Radius:      woxcomponent.SettingsTableRadius,
+					Color:       style.bodyBackground,
+					BorderColor: style.border,
+					BorderWidth: tableSurfaceBorderWidth,
+					Child:       woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows},
+				},
+			},
+		},
+	}
+}
+
+func cloudSyncOptionRow(item CloudSyncOptionToggleProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	disabled := item.OnToggle == nil
+	titleColor := theme.Text
+	if disabled {
+		titleColor = theme.TextSecondary
+	}
+	labelChildren := []woxwidget.Widget{
+		woxwidget.Text{
+			Value: item.Title,
+			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold},
+			Color: titleColor,
+		},
+	}
+	if item.Description != "" {
+		labelChildren = append(labelChildren, woxwidget.TextBlock{
+			Value:      item.Description,
+			LineHeight: theme.Scaled(18),
+			Style:      woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)},
+			Color:      theme.TextSecondary,
+		})
+	}
+	switchControl := woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
+		ID:       "setting-switch-" + item.ID,
+		Label:    item.Title,
+		Value:    item.Enabled,
+		Disabled: disabled,
+		Theme:    theme,
+		OnChange: func(next bool) {
+			if item.OnToggle != nil {
+				item.OnToggle(next)
+			}
+		},
+	})
+	return woxwidget.Container{
+		Width: width,
+		Padding: woxwidget.Insets{
+			Left:   theme.Scaled(16),
+			Right:  theme.Scaled(16),
+			Top:    theme.Scaled(12),
+			Bottom: theme.Scaled(12),
+		},
+		Child: woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                theme.Scaled(24),
+			CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children: []woxwidget.Widget{
+				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: labelChildren}},
+				switchControl,
+			},
+		},
+	}
 }
 
 // cloudPluginExclusionsCard owns the bounded exclusion list and its scroll surface.

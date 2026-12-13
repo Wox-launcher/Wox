@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"wox/account"
-	"wox/cloudsync"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -239,9 +238,9 @@ func cloudActionLabel(name string) string {
 	}
 }
 
-func (c *cloudSettingsController) setCrossPlatformHotkeySync(enabled bool) {
+func (c *cloudSettingsController) setCrossPlatformHotkeySync(settingKey string, enabled bool) {
 	c.runCloudAction("hotkeys", func(ctx context.Context) error {
-		if err := c.services.UpdateGeneralSetting(ctx, c.sessionID, cloudsync.CrossPlatformHotkeysSetting, strconv.FormatBool(enabled)); err != nil {
+		if err := c.services.UpdateGeneralSetting(ctx, c.sessionID, settingKey, strconv.FormatBool(enabled)); err != nil {
 			return err
 		}
 		return c.reloadSettings()

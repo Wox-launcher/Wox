@@ -1104,7 +1104,13 @@
   "ui_cloud_sync_pull": "Baixar agora",
   "ui_cloud_sync_sync": "Sincronizar",
   "ui_cloud_sync_hotkeys": "Sincronizar atalhos entre plataformas",
-  "ui_cloud_sync_hotkeys_help": "Compartilha os atalhos para abrir o Wox, pesquisar texto selecionado, abrir o painel de ações, usar filtros, executar consultas salvas e acessar resultados. Ao ativar, os atalhos deste dispositivo são usados como base e as alterações passam a ser sincronizadas nos dois sentidos. O Wox converte Ctrl ↔ Cmd e Alt ↔ Option entre Windows ou Linux e macOS. O atalho é sincronizado mesmo que este dispositivo não consiga registrá-lo. Consulte o histórico para ver os atalhos indisponíveis. Ao desativar, os atalhos são sincronizados entre dispositivos com o mesmo sistema operacional",
+  "ui_cloud_sync_hotkeys_help": "Escolha quais categorias de atalhos são sincronizadas entre sistemas operacionais. Ao ativar uma opção, os atalhos deste dispositivo servem de base e passam a sincronizar nos dois sentidos. O Wox converte Ctrl ↔ Cmd e Alt ↔ Option entre Windows ou Linux e macOS, mantém sincronizados os atalhos indisponíveis e os registra no histórico. Opções desativadas sincronizam apenas no mesmo sistema operacional",
+  "ui_cloud_sync_hotkeys_launch": "Atalhos de inicialização",
+  "ui_cloud_sync_hotkeys_launch_help": "Sincroniza o atalho principal para abrir o Wox e o atalho de consulta de texto selecionado. Deixe desativado se usar teclas diferentes em cada sistema (como Cmd+Space no macOS e Alt+Space no Windows)",
+  "ui_cloud_sync_hotkeys_query": "Atalhos de consulta e resultados",
+  "ui_cloud_sync_hotkeys_query_help": "Sincroniza atalhos de consulta salvos e atalhos de resultados (os aliases de resultados continuam sincronizando por plataforma)",
+  "ui_cloud_sync_hotkeys_launcher": "Atalhos dentro do lançador",
+  "ui_cloud_sync_hotkeys_launcher_help": "Sincroniza atalhos do painel de ações, filtros, alternância de visualização, limpar ou recuperar consulta e navegação personalizada",
   "ui_cloud_sync_options": "Opções de sincronização",
   "ui_cloud_sync_recovery_code": "Senha de criptografia",
   "ui_cloud_sync_init_key": "Inicializar chave",
@@ -3866,5 +3872,7 @@
   "ui_plugin_privacy_custom_filesystem_desc": "Arquivos e pastas aprovados pelo usuário que este plugin pode acessar:",
   "ui_plugin_privacy_custom_filesystem_empty_desc": "Pode solicitar acesso de leitura a arquivos ou pastas específicos quando necessário. Nenhum caminho concedido ainda",
   "ui_plugin_privacy_url_schemes": "Esquemas de URL personalizados",
-  "ui_plugin_privacy_url_schemes_desc": "Pode abrir links tratados por estes aplicativos:"
+  "ui_plugin_privacy_url_schemes_desc": "Pode abrir links tratados por estes aplicativos:",
+  "ui_cloud_sync_config_note_launcher_hotkeys": "Atalhos dentro do lançador",
+  "ui_cloud_sync_config_note_launcher_hotkeys_tips": "Os atalhos usados dentro da janela do Wox são salvos por plataforma por padrão para corresponder às teclas modificadoras de cada sistema"
 }

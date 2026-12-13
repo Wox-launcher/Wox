@@ -267,7 +267,7 @@ func (m *Manager) CollectWoxSettingHotkeys(ctx context.Context, woxSetting *sett
 func (m *Manager) RegisterAllHotkeys(ctx context.Context) error {
 	settings := setting.GetSettingManager().GetWoxSetting(ctx)
 	var err error
-	if settings.CloudSyncCrossPlatformHotkeys.Get() {
+	if settings.AnyCrossPlatformHotkeySyncEnabled() {
 		err = m.hotkeyService.ApplySyncedConfig(ctx, corehotkey.WoxConfigFromSetting(settings), nil)
 	} else {
 		err = m.hotkeyService.RegisterAll(ctx)

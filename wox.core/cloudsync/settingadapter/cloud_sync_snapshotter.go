@@ -71,7 +71,7 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 	oplogs := make([]database.Oplog, 0, len(woxSettings)+len(pluginSettings))
 
 	for _, item := range woxSettings {
-		if strings.HasPrefix(item.Key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(item.Key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(item.Key, setting.PluginRuntimeTriggerKeywordsPrefix) || !isCurrentPlatformSettingKey(item.Key) || cloudsync.SharedHotkeyBase(item.Key) != "" {
+		if strings.HasPrefix(item.Key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(item.Key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(item.Key, setting.PluginRuntimeTriggerKeywordsPrefix) || !isCurrentPlatformSettingKey(item.Key) || cloudsync.SharedHotkeyBase(item.Key) != "" || item.Key == cloudsync.LegacyCrossPlatformHotkeysSetting {
 			continue
 		}
 		if syncable, ok := syncableWoxSettings[item.Key]; ok && !syncable {
@@ -90,8 +90,8 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 		})
 	}
 	settings := setting.GetSettingManager().GetWoxSetting(ctx)
-	if settings != nil && settings.CloudSyncCrossPlatformHotkeys.Get() {
-		hotkeys, err := settings.SharedHotkeyOplogs(timestamp)
+	if settings != nil {
+		hotkeys, err := settings.EnabledSharedHotkeyOplogs(timestamp)
 		if err != nil {
 			return nil, err
 		}
