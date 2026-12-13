@@ -17,13 +17,13 @@ const (
 	SettingsRailMinWidth     = float32(244)
 	SettingsRailMaxWidth     = float32(244)
 	// SettingsWindowWidth leaves room for the plugin list and detail panes.
-	SettingsWindowWidth  = float32(1140)
+	SettingsWindowWidth  = float32(1200)
 	SettingsWindowHeight = float32(760)
 	// Settings catalog lists share one column so plugin and theme pages stay aligned.
 	SettingsCatalogListMinWidth   = float32(220)
-	SettingsCatalogListMaxWidth   = float32(260)
+	SettingsCatalogListMaxWidth   = float32(320)
 	SettingsCatalogDividerGutter  = float32(21)
-	settingsCatalogListWidthRatio = float32(0.30)
+	settingsCatalogListWidthRatio = float32(0.35)
 	SettingsNavItemHeight         = float32(40)
 	SettingsNavGroupHeight        = float32(28)
 	SettingsNavItemGap            = float32(4)

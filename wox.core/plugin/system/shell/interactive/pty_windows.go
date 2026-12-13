@@ -131,37 +131,21 @@ func startConsoleProcess(options Options, console, job windows.Handle, token str
 			path = filepath.Join(systemDirectory, "cmd.exe")
 			args = []string{"/C", command}
 		case "bash":
-			if resolved, lookErr := exec.LookPath("bash"); lookErr == nil {
-				path = resolved
-			} else {
-				path = "bash"
-			}
+			path = resolveWindowsExecutable("bash")
 			args = []string{"-ic", command}
 		case "python", "python3":
-			if resolved, lookErr := exec.LookPath(options.Interpreter); lookErr == nil {
-				path = resolved
-			} else {
-				path = options.Interpreter
-			}
+			path = resolveWindowsExecutable(options.Interpreter)
 			args = []string{"-c", command}
 		case "node":
-			if resolved, lookErr := exec.LookPath("node"); lookErr == nil {
-				path = resolved
-			} else {
-				path = "node"
-			}
+			path = resolveWindowsExecutable("node")
 			args = []string{"-e", command}
 		default:
-			if resolved, lookErr := exec.LookPath(options.Interpreter); lookErr == nil {
-				path = resolved
-			} else {
-				path = options.Interpreter
-			}
+			path = resolveWindowsExecutable(options.Interpreter)
 			args = []string{"-c", command}
 		}
 	} else {
-		path = filepath.Join(systemDirectory, "cmd.exe")
-		if options.Interpreter == "powershell" {
+		switch options.Interpreter {
+		case "powershell":
 			rawScript, err := powerShellIntegrationFS.ReadFile("integration.ps1")
 			if err != nil {
 				return 0, err
@@ -173,6 +157,13 @@ func startConsoleProcess(options Options, console, job windows.Handle, token str
 				source = binary.LittleEndian.AppendUint16(source, unit)
 			}
 			args = append(args, "-NoExit", "-EncodedCommand", base64.StdEncoding.EncodeToString(source))
+		case "bash", "python", "python3", "node":
+			path = resolveWindowsExecutable(options.Interpreter)
+			args = []string{"-i"}
+		case "cmd", "":
+			path = filepath.Join(systemDirectory, "cmd.exe")
+		default:
+			path = filepath.Join(systemDirectory, "cmd.exe")
 		}
 	}
 
@@ -225,4 +216,12 @@ func startConsoleProcess(options Options, console, job windows.Handle, token str
 
 func windowsPTYSize(size Size) windows.Coord {
 	return windows.Coord{X: int16(size.Columns), Y: int16(size.Rows)}
+}
+
+// resolveWindowsExecutable resolves PATH-based interpreters so ConPTY receives an explicit executable when available.
+func resolveWindowsExecutable(name string) string {
+	if resolved, err := exec.LookPath(name); err == nil {
+		return resolved
+	}
+	return name
 }

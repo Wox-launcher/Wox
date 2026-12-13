@@ -450,12 +450,13 @@ func (s *ShellPlugin) currentInteractiveID() string {
 	return s.interactiveID
 }
 
-// interactiveShellInterpreter ensures New Shell always starts an interactive shell even if the global setting is python/node.
+// interactiveShellInterpreter preserves configured shells and interactive REPLs, falling back to the platform default only when empty or unknown.
 func interactiveShellInterpreter(interpreter string) string {
+	interpreter = strings.TrimSpace(interpreter)
 	switch {
-	case util.IsWindows() && (interpreter == "powershell" || interpreter == "cmd"):
+	case util.IsWindows() && (interpreter == "powershell" || interpreter == "cmd" || interpreter == "bash" || interpreter == "python" || interpreter == "python3" || interpreter == "node"):
 		return interpreter
-	case !util.IsWindows() && (interpreter == "bash" || interpreter == "zsh" || interpreter == "sh"):
+	case !util.IsWindows() && (interpreter == "bash" || interpreter == "zsh" || interpreter == "sh" || interpreter == "python" || interpreter == "python3" || interpreter == "node"):
 		return interpreter
 	default:
 		return getDefaultInterpreter()

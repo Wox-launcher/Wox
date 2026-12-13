@@ -452,3 +452,56 @@ func TestGlobalQuerySavedCommandUpdatePreservesGlobalTailsOnExit(t *testing.T) {
 	require.NotEmpty(t, state.result.Tails, "global command tails should remain after clearing running dot")
 	require.Equal(t, "sh", state.result.Tails[0].Text)
 }
+
+func TestInteractiveShellInterpreterAllowsConfiguredREPLs(t *testing.T) {
+	require.Equal(t, "python", interactiveShellInterpreter("python"))
+	require.Equal(t, "python3", interactiveShellInterpreter(" python3 "))
+	require.Equal(t, "node", interactiveShellInterpreter("node"))
+	require.Equal(t, "bash", interactiveShellInterpreter("bash"))
+
+	if util.IsWindows() {
+		require.Equal(t, "powershell", interactiveShellInterpreter("powershell"))
+		require.Equal(t, "cmd", interactiveShellInterpreter("cmd"))
+	} else {
+		require.Equal(t, "zsh", interactiveShellInterpreter("zsh"))
+		require.Equal(t, "sh", interactiveShellInterpreter("sh"))
+	}
+
+	require.Equal(t, getDefaultInterpreter(), interactiveShellInterpreter(""))
+	require.Equal(t, getDefaultInterpreter(), interactiveShellInterpreter("unknown-shell"))
+}
+
+func TestEmptyQueryInteractiveRowUsesConfiguredREPLInterpreter(t *testing.T) {
+	if !interactive.Available {
+		t.Skip("requires libghostty interactive PTY")
+	}
+
+	pythonInterp := "python3"
+	if util.IsWindows() {
+		pythonInterp = "python"
+	}
+
+	for _, interp := range []string{pythonInterp, "node"} {
+		t.Run(interp, func(t *testing.T) {
+			p := &ShellPlugin{
+				api: &shellQueryTestAPI{settings: map[string]string{
+					shellInterpreterSettingKey: interp,
+				}},
+			}
+			response := p.Query(context.Background(), plugin.Query{
+				Type:           plugin.QueryTypeInput,
+				TriggerKeyword: ">",
+				Search:         "",
+			})
+			require.NotEmpty(t, response.Results)
+			row := response.Results[0]
+			require.NotEmpty(t, row.Preview.PreviewTags)
+			require.Equal(t, interp, row.Preview.PreviewTags[0].Label)
+
+			var opts interactive.Options
+			require.NoError(t, json.Unmarshal([]byte(row.Preview.PreviewData), &opts))
+			require.Equal(t, interactive.PreviewModeInteractive, opts.Mode)
+			require.Equal(t, interp, opts.Interpreter)
+		})
+	}
+}

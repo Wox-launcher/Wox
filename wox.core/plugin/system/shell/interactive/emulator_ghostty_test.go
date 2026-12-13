@@ -4,6 +4,7 @@ package interactive
 
 import (
 	"context"
+	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
@@ -216,5 +217,66 @@ func TestInteractivePTYResizeAndClose(t *testing.T) {
 	case <-session.Done():
 	case <-ctx.Done():
 		t.Fatal("shell teardown timed out")
+	}
+}
+
+// TestInteractivePTYPythonREPL verifies that interactive mode launches python as a live REPL and executes code.
+func TestInteractivePTYPythonREPL(t *testing.T) {
+	interpreter := ""
+	for _, candidate := range []string{"python3", "python"} {
+		if _, err := exec.LookPath(candidate); err == nil {
+			interpreter = candidate
+			break
+		}
+	}
+	if interpreter == "" {
+		t.Skip("python interpreter not found in PATH")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := StartInteractive(ctx, Options{Interpreter: interpreter, Directory: t.TempDir()}, testSize, InteractiveHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	sub, unsub := session.Subscribe()
+	defer unsub()
+
+	waitForText := func(needle string) {
+		t.Helper()
+		for {
+			if frame := session.Frame(); frame != nil && strings.Contains(frame.FullText, needle) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("timed out waiting for %q, frame = %+v", needle, session.Frame())
+			case <-sub:
+			}
+		}
+	}
+
+	waitForText(">>>")
+	if !session.Text(`print("WOX_" + "REPL_OK")`) || !session.Key(Key{Name: "enter"}) {
+		t.Fatal("python REPL did not accept input")
+	}
+	waitForText("WOX_REPL_OK")
+
+	if !session.Text("exit()") || !session.Key(Key{Name: "enter"}) {
+		t.Fatal("python REPL did not accept exit()")
+	}
+	for {
+		if frame := session.Frame(); frame != nil && frame.Exited {
+			if frame.Err != nil {
+				t.Fatalf("python REPL exit error = %v, output = %q", frame.Err, frame.FullText)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("python REPL did not exit: %+v", session.Frame())
+		case <-sub:
+		}
 	}
 }
