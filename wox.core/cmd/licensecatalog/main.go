@@ -83,7 +83,7 @@ type module struct {
 	Replace *module
 }
 
-// goLicenses follows the platform's build graph, including the separately built Windows helpers.
+// goLicenses follows the platform's build graph, including the separately built Windows helper.
 func goLicenses(tags string) ([]licenses.Entry, error) {
 	modules := make(map[string]module)
 	if err := collectModules(modules, "1", runtime.GOARCH, "-tags", tags, "."); err != nil {
@@ -91,9 +91,6 @@ func goLicenses(tags string) ([]licenses.Entry, error) {
 	}
 	if runtime.GOOS == "windows" {
 		if err := collectModules(modules, "0", runtime.GOARCH, "./cmd/file_index_service"); err != nil {
-			return nil, err
-		}
-		if err := collectModules(modules, "0", "386", "./cmd/window_hook_helper"); err != nil {
 			return nil, err
 		}
 	}
