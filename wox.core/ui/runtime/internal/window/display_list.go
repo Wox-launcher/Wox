@@ -5,7 +5,11 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"unicode/utf8"
 )
+
+// nativeSupportsCellWidth reports whether the platform renderer honors TextStyle.CellWidth.
+var nativeSupportsCellWidth = runtime.GOOS == "windows"
 
 // FontWeight names portable text weights without exposing platform numeric values.
 type FontWeight uint8
@@ -36,6 +40,10 @@ type TextStyle struct {
 	Weight FontWeight
 	Family FontFamily
 	Italic bool
+	// CellWidth, when positive, lays out every character of one DrawText command on a fixed
+	// logical advance (terminal grids). Zero keeps the font's natural advances. Renderers
+	// without native support receive one command per character instead (see DrawText).
+	CellWidth float32
 }
 
 // TextMetrics describes one shaped line in logical pixels.
@@ -301,7 +309,7 @@ func displayCommandsEqual(left, right displayCommand) bool {
 		!displayListFloatsEqual(left.opacity, right.opacity) ||
 		left.material != right.material || left.color != right.color || left.edge != right.edge || left.text != right.text || left.style.Weight != right.style.Weight ||
 		left.style.Family != right.style.Family || left.style.Italic != right.style.Italic ||
-		!displayListFloatsEqual(left.style.Size, right.style.Size) || !displayListFloatsEqual(left.rotation, right.rotation) {
+		!displayListFloatsEqual(left.style.Size, right.style.Size) || !displayListFloatsEqual(left.style.CellWidth, right.style.CellWidth) || !displayListFloatsEqual(left.rotation, right.rotation) {
 		return false
 	}
 	if len(left.points) != len(right.points) {
@@ -613,6 +621,23 @@ func (d *DisplayList) DrawText(text string, rect Rect, style TextStyle, color Co
 	}
 	if style.Family != FontFamilyUI && style.Family != FontFamilyMonospace {
 		style.Family = FontFamilyUI
+	}
+	if style.CellWidth < 0 {
+		style.CellWidth = 0
+	}
+	if style.CellWidth > 0 && !nativeSupportsCellWidth && utf8.RuneCountInString(text) > 1 {
+		// Only the Windows renderer lays a run out on a fixed advance. Other renderers draw each
+		// character in its own cell slot so terminal columns stay aligned.
+		slot := style
+		slot.CellWidth = 0
+		x := rect.X
+		for _, r := range text {
+			if r != ' ' {
+				d.DrawText(string(r), Rect{X: x, Y: rect.Y, Width: style.CellWidth, Height: rect.Height}, slot, color)
+			}
+			x += style.CellWidth
+		}
+		return
 	}
 	d.appendCommand(displayCommand{
 		kind:  displayCommandDrawText,

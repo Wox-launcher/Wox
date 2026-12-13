@@ -232,6 +232,9 @@ func shellGrid(p ShellPreviewProps, width, height float32) woxwidget.Widget {
 }
 
 // paintShellGrid draws backgrounds first so the second cell of a wide glyph cannot cover its text.
+// Adjacent cells with the same background and adjacent printable ASCII cells with the same text
+// attributes are merged into one command each, because a populated terminal would otherwise emit
+// hundreds of DrawText calls per frame and software rendering on Windows cannot keep up.
 func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewProps, focused, caretVisible bool) {
 	list.PushClipRect(bounds)
 	defer list.PopClipRect()
@@ -244,54 +247,135 @@ func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewPr
 	if frame.Size.Columns <= 0 {
 		return
 	}
+	columns := frame.Size.Columns
+	rows := len(frame.Cells) / columns
 	first, last := shellSelectionRange(frame, p.Selection)
 	selectedColor := p.Theme.Controls.TextSelectionBackground
 	activeMatchColor := p.Theme.Controls.Focus
-	for index, cell := range frame.Cells {
-		bg := shellRGBA(cell.Background, themeBG)
-		if cell.Inverse {
-			bg = shellRGBA(cell.Foreground, themeFG)
+
+	for row := 0; row < rows; row++ {
+		// runStart is the first column of the open background span, or -1 when none is open.
+		runStart, runColor := -1, woxui.Color{}
+		flushBackground := func(end int) {
+			if runStart >= 0 {
+				rect := shellCellRect(bounds, p, runStart, row)
+				rect.Width = float32(end-runStart) * p.CellWidth
+				list.FillRect(rect, runColor)
+				runStart = -1
+			}
 		}
-		highlighted := false
-		if cell.SearchMatch == 2 {
-			bg = activeMatchColor
-			highlighted = true
-		} else if cell.SearchMatch == 1 {
-			bg = selectedColor
-			highlighted = true
+		for column := 0; column < columns; column++ {
+			index := row*columns + column
+			cell := frame.Cells[index]
+			bg := shellRGBA(cell.Background, themeBG)
+			if cell.Inverse {
+				bg = shellRGBA(cell.Foreground, themeFG)
+			}
+			highlighted := false
+			if cell.SearchMatch == 2 {
+				bg = activeMatchColor
+				highlighted = true
+			} else if cell.SearchMatch == 1 {
+				bg = selectedColor
+				highlighted = true
+			}
+			if index >= first && index < last {
+				bg = selectedColor
+				highlighted = true
+			}
+			if bg == themeBG && !highlighted {
+				flushBackground(column)
+				continue
+			}
+			if runStart >= 0 && bg != runColor {
+				flushBackground(column)
+			}
+			if runStart < 0 {
+				runStart, runColor = column, bg
+			}
 		}
-		if index >= first && index < last {
-			bg = selectedColor
-			highlighted = true
-		}
-		if bg != themeBG || highlighted {
-			list.FillRect(shellCellRect(bounds, p, index%frame.Size.Columns, index/frame.Size.Columns), bg)
-		}
+		flushBackground(columns)
 	}
-	for index, cell := range frame.Cells {
-		if cell.Text == "" || cell.Continuation {
-			continue
+
+	// Runs are laid out with a fixed per-character advance (TextStyle.CellWidth), which keeps
+	// every glyph in its own column for monospace and proportional families alike.
+	for row := 0; row < rows; row++ {
+		var run shellTextRun
+		flushRun := func() {
+			if run.length == 0 {
+				run = shellTextRun{}
+				return
+			}
+			// Trailing blanks were only bridged in case more text followed on the row.
+			length := run.inkLength
+			rect := shellCellRect(bounds, p, run.startColumn, row)
+			rect.Width = float32(length) * p.CellWidth
+			style := p.Style
+			if run.bold {
+				style.Weight = woxui.FontWeightSemibold
+			}
+			style.Italic = run.italic
+			if length > 1 {
+				style.CellWidth = p.CellWidth
+			}
+			list.DrawText(string(run.text[:length]), rect, style, run.foreground)
+			if run.underline {
+				list.FillRect(woxui.Rect{X: rect.X, Y: rect.Y + rect.Height - 2, Width: rect.Width, Height: 1}, run.foreground)
+			}
+			run = shellTextRun{}
 		}
-		rect := shellCellRect(bounds, p, index%frame.Size.Columns, index/frame.Size.Columns)
-		if cell.Wide {
-			rect.Width *= 2
+		for column := 0; column < columns; column++ {
+			index := row*columns + column
+			cell := frame.Cells[index]
+			if cell.Continuation {
+				continue
+			}
+			blank := cell.Text == "" || (cell.Text == " " && !cell.Underline)
+			if blank {
+				// A plain blank cell draws nothing, so an open run bridges it without a glyph.
+				if run.length > 0 && !run.underline {
+					run.text = append(run.text, ' ')
+					run.length++
+				} else {
+					flushRun()
+				}
+				continue
+			}
+			fg := shellRGBA(cell.Foreground, themeFG)
+			if cell.Inverse {
+				fg = shellRGBA(cell.Background, p.Theme.Controls.Surface)
+			}
+			if cell.SearchMatch > 0 || (index >= first && index < last) {
+				fg = p.Theme.Controls.TextSelectionText
+			}
+			if isCoalescableShellCell(cell) {
+				if run.length > 0 && (run.foreground != fg || run.bold != cell.Bold || run.italic != cell.Italic || run.underline != cell.Underline) {
+					flushRun()
+				}
+				if run.length == 0 {
+					run = shellTextRun{startColumn: column, foreground: fg, bold: cell.Bold, italic: cell.Italic, underline: cell.Underline}
+				}
+				run.text = append(run.text, cell.Text[0])
+				run.length++
+				run.inkLength = run.length
+				continue
+			}
+			flushRun()
+			rect := shellCellRect(bounds, p, column, row)
+			if cell.Wide {
+				rect.Width *= 2
+			}
+			style := p.Style
+			if cell.Bold {
+				style.Weight = woxui.FontWeightSemibold
+			}
+			style.Italic = cell.Italic
+			list.DrawText(cell.Text, rect, style, fg)
+			if cell.Underline {
+				list.FillRect(woxui.Rect{X: rect.X, Y: rect.Y + rect.Height - 2, Width: rect.Width, Height: 1}, fg)
+			}
 		}
-		fg := shellRGBA(cell.Foreground, themeFG)
-		if cell.Inverse {
-			fg = shellRGBA(cell.Background, p.Theme.Controls.Surface)
-		}
-		if cell.SearchMatch > 0 || (index >= first && index < last) {
-			fg = p.Theme.Controls.TextSelectionText
-		}
-		style := p.Style
-		if cell.Bold {
-			style.Weight = woxui.FontWeightSemibold
-		}
-		style.Italic = cell.Italic
-		list.DrawText(cell.Text, rect, style, fg)
-		if cell.Underline {
-			list.FillRect(woxui.Rect{X: rect.X, Y: rect.Y + rect.Height - 2, Width: rect.Width, Height: 1}, fg)
-		}
+		flushRun()
 	}
 	if !frame.CursorVisible || frame.Exited || frame.ReadOnly || !focused {
 		return
@@ -300,10 +384,28 @@ func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewPr
 	if p.MarkedText != "" {
 		cursor.Width = max(0, bounds.X+bounds.Width-cursor.X)
 		list.DrawText(p.MarkedText, cursor, p.Style, themeFG)
-	} else if caretVisible {
+	} else {
+		// DrawCaret also records the hidden blink phase so the renderer can restore the pixels
+		// beneath the caret instead of repainting the whole terminal.
 		cursor.Width = 2
-		list.FillRect(cursor, themeFG)
+		list.DrawCaret(cursor, themeFG, caretVisible)
 	}
+}
+
+// shellTextRun accumulates adjacent printable ASCII cells that share one text style.
+type shellTextRun struct {
+	startColumn int
+	text        []byte
+	// length counts cells including bridged blanks; inkLength stops at the last drawn glyph.
+	length, inkLength int
+	foreground        woxui.Color
+	bold, italic      bool
+	underline         bool
+}
+
+// isCoalescableShellCell reports whether a cell is one printable ASCII glyph that can join a run.
+func isCoalescableShellCell(cell interactive.Cell) bool {
+	return !cell.Wide && !cell.Continuation && len(cell.Text) == 1 && cell.Text[0] > 0x20 && cell.Text[0] <= 0x7e
 }
 
 func shellCellRect(bounds woxui.Rect, p ShellPreviewProps, column, row int) woxui.Rect {

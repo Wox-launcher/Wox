@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <dcomp.h>
 #include <dwrite.h>
+#include <dwrite_1.h>
 #include <dxgi1_2.h>
 #include <dxgi1_3.h>
 #include <dxgi1_4.h>
@@ -73,6 +74,8 @@ struct CachedTextLayout {
   uint8_t weight = 0;
   uint8_t font_slot = 0;
   uint8_t italic = 0;
+  // Fixed per-character advance in logical pixels; zero keeps the font's natural advances.
+  float cell_width = 0;
   float width = 0;
   float height = 0;
   uint64_t last_used = 0;
@@ -787,7 +790,7 @@ static void clear_text_caches(WoxRenderer *renderer) {
   }
 }
 
-static uint64_t text_layout_hash(const char *text, int32_t text_len, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float width, float height) {
+static uint64_t text_layout_hash(const char *text, int32_t text_len, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float cell_width, float width, float height) {
   uint64_t hash = 1469598103934665603ULL;
   const auto mix = [&hash](const void *data, size_t size) {
     const uint8_t *bytes = static_cast<const uint8_t *>(data);
@@ -798,6 +801,7 @@ static uint64_t text_layout_hash(const char *text, int32_t text_len, float font_
   };
   mix(text, static_cast<size_t>(text_len));
   mix(&font_size, sizeof(font_size));
+  mix(&cell_width, sizeof(cell_width));
   mix(&width, sizeof(width));
   mix(&height, sizeof(height));
   mix(&font_weight, 1);
@@ -806,9 +810,9 @@ static uint64_t text_layout_hash(const char *text, int32_t text_len, float font_
   return hash;
 }
 
-static IDWriteTextLayout *find_cached_text_layout(WoxRenderer *renderer, uint64_t hash, const char *text, int32_t text_len, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float width, float height) {
+static IDWriteTextLayout *find_cached_text_layout(WoxRenderer *renderer, uint64_t hash, const char *text, int32_t text_len, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float cell_width, float width, float height) {
   for (CachedTextLayout &entry : renderer->cached_text_layouts) {
-    if (entry.hash == hash && entry.font_size == font_size && entry.weight == font_weight && entry.font_slot == font_family && entry.italic == italic &&
+    if (entry.hash == hash && entry.font_size == font_size && entry.weight == font_weight && entry.font_slot == font_family && entry.italic == italic && entry.cell_width == cell_width &&
         entry.width == width && entry.height == height && entry.utf8_text.size() == static_cast<size_t>(text_len) && std::memcmp(entry.utf8_text.data(), text, static_cast<size_t>(text_len)) == 0) {
       entry.last_used = ++renderer->cached_text_layout_use_serial;
       return entry.layout;
@@ -819,7 +823,7 @@ static IDWriteTextLayout *find_cached_text_layout(WoxRenderer *renderer, uint64_
 
 // cache_text_layout takes ownership of one reference. Texts over 256 bytes are never retained so
 // long previews cannot pin memory; the cache holds at most 256 layouts and evicts the coldest.
-static bool cache_text_layout(WoxRenderer *renderer, uint64_t hash, const char *text, int32_t text_len, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float width, float height, IDWriteTextLayout *layout) {
+static bool cache_text_layout(WoxRenderer *renderer, uint64_t hash, const char *text, int32_t text_len, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float cell_width, float width, float height, IDWriteTextLayout *layout) {
   constexpr int32_t max_cached_text_bytes = 256;
   constexpr size_t max_cached_text_layouts = 256;
   if (text_len > max_cached_text_bytes) {
@@ -839,6 +843,7 @@ static bool cache_text_layout(WoxRenderer *renderer, uint64_t hash, const char *
   entry.weight = font_weight;
   entry.font_slot = font_family;
   entry.italic = italic;
+  entry.cell_width = cell_width;
   entry.width = width;
   entry.height = height;
   entry.last_used = ++renderer->cached_text_layout_use_serial;
@@ -923,11 +928,19 @@ static void pin_stable_script_line_box(WoxRenderer *renderer, IDWriteTextLayout 
   }
 }
 
-// create_text_layout keeps drawing and measurement on the same font fallback path.
-static HRESULT create_text_layout(WoxRenderer *renderer, const std::wstring &text, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float width, float height, IDWriteTextLayout **layout) {
+// create_text_layout keeps drawing and measurement on the same font fallback path. A positive
+// cell_width pins every character to that minimum advance so a run stays on a terminal grid.
+static HRESULT create_text_layout(WoxRenderer *renderer, const std::wstring &text, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float cell_width, float width, float height, IDWriteTextLayout **layout) {
   HRESULT result = create_text_layout_unpinned(renderer, text, font_size, font_weight, font_family, italic, width, height, layout);
   if (SUCCEEDED(result)) {
     pin_stable_script_line_box(renderer, *layout, font_size, font_weight, font_family, italic);
+    if (cell_width > 0.0f) {
+      IDWriteTextLayout1 *layout1 = nullptr;
+      if (SUCCEEDED((*layout)->QueryInterface(__uuidof(IDWriteTextLayout1), reinterpret_cast<void **>(&layout1)))) {
+        layout1->SetCharacterSpacing(0.0f, 0.0f, cell_width, DWRITE_TEXT_RANGE{0, static_cast<UINT32>(text.size())});
+        layout1->Release();
+      }
+    }
   }
   return result;
 }
@@ -1373,7 +1386,7 @@ extern "C" int32_t wox_renderer_stroke_rounded_rect(WoxRenderer *renderer, float
 
 // wox_renderer_draw_text_utf8 takes an explicit length so Go strings cross the boundary without a copy.
 // Shaped layouts are cached by their full inputs, so repeated labels skip DirectWrite shaping.
-extern "C" int32_t wox_renderer_draw_text_utf8(WoxRenderer *renderer, const char *text, int32_t text_len, float x, float y, float width, float height, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
+extern "C" int32_t wox_renderer_draw_text_utf8(WoxRenderer *renderer, const char *text, int32_t text_len, float x, float y, float width, float height, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float cell_width, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
   if (renderer == nullptr || !renderer->frame_open || renderer->brush == nullptr || renderer->dwrite_factory == nullptr) {
     return E_UNEXPECTED;
   }
@@ -1381,8 +1394,8 @@ extern "C" int32_t wox_renderer_draw_text_utf8(WoxRenderer *renderer, const char
     return S_OK;
   }
 
-  const uint64_t hash = text_layout_hash(text, text_len, font_size, font_weight, font_family, italic, width, height);
-  IDWriteTextLayout *layout = find_cached_text_layout(renderer, hash, text, text_len, font_size, font_weight, font_family, italic, width, height);
+  const uint64_t hash = text_layout_hash(text, text_len, font_size, font_weight, font_family, italic, cell_width, width, height);
+  IDWriteTextLayout *layout = find_cached_text_layout(renderer, hash, text, text_len, font_size, font_weight, font_family, italic, cell_width, width, height);
   bool retained = layout != nullptr;
   if (layout == nullptr) {
     const std::wstring wide_text = utf8_to_wide_len(text, text_len);
@@ -1390,11 +1403,11 @@ extern "C" int32_t wox_renderer_draw_text_utf8(WoxRenderer *renderer, const char
       return S_OK;
     }
     renderer->resource_stats.text_rasterizations++;
-    const HRESULT result = create_text_layout(renderer, wide_text, font_size, font_weight, font_family, italic, width, height, &layout);
+    const HRESULT result = create_text_layout(renderer, wide_text, font_size, font_weight, font_family, italic, cell_width, width, height, &layout);
     if (FAILED(result)) {
       return result;
     }
-    retained = cache_text_layout(renderer, hash, text, text_len, font_size, font_weight, font_family, italic, width, height, layout);
+    retained = cache_text_layout(renderer, hash, text, text_len, font_size, font_weight, font_family, italic, cell_width, width, height, layout);
   }
 
   const D2D1_COLOR_F color = make_color(red, green, blue, alpha);
@@ -1408,7 +1421,7 @@ extern "C" int32_t wox_renderer_draw_text_utf8(WoxRenderer *renderer, const char
 
 extern "C" int32_t wox_renderer_draw_text(WoxRenderer *renderer, const char *text, float x, float y, float width, float height, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
   const int32_t text_len = text == nullptr ? 0 : static_cast<int32_t>(std::strlen(text));
-  return wox_renderer_draw_text_utf8(renderer, text, text_len, x, y, width, height, font_size, font_weight, font_family, italic, red, green, blue, alpha);
+  return wox_renderer_draw_text_utf8(renderer, text, text_len, x, y, width, height, font_size, font_weight, font_family, italic, 0.0f, red, green, blue, alpha);
 }
 
 extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image_id, const uint8_t *pixels, uint32_t image_width, uint32_t image_height, uint32_t row_stride, uint8_t pixel_format, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
@@ -2110,7 +2123,7 @@ extern "C" int32_t wox_renderer_measure_text_utf8(WoxRenderer *renderer, const c
   }
 
   IDWriteTextLayout *layout = nullptr;
-  HRESULT result = create_text_layout(renderer, wide_text, font_size, font_weight, font_family, italic, 1000000.0f, 1000000.0f, &layout);
+  HRESULT result = create_text_layout(renderer, wide_text, font_size, font_weight, font_family, italic, 0.0f, 1000000.0f, 1000000.0f, &layout);
   if (FAILED(result)) {
     return result;
   }

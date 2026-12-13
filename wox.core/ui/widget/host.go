@@ -232,6 +232,38 @@ func (h *Host) InvalidateKey(key Key) bool {
 	return true
 }
 
+// InvalidateKeyRect repaints only a sub-rectangle, in the keyed widget's local coordinates, of a
+// mounted widget. It lets a large surface such as a terminal grid repaint one changed row.
+func (h *Host) InvalidateKeyRect(key Key, local woxui.Rect) bool {
+	if h == nil || local.Width <= 0 || local.Height <= 0 {
+		return false
+	}
+	var current *node
+	for _, candidate := range h.nodes {
+		if candidate.key == key {
+			current = candidate
+			break
+		}
+	}
+	if current == nil {
+		return false
+	}
+	if current.paintTransformed {
+		return h.InvalidateKey(key)
+	}
+	origin := globalRect(current)
+	local.X += origin.X
+	local.Y += origin.Y
+	paint := globalPaintBounds(current)
+	left, top := max(local.X, paint.X), max(local.Y, paint.Y)
+	right, bottom := min(local.X+local.Width, paint.X+paint.Width), min(local.Y+local.Height, paint.Y+paint.Height)
+	if right <= left || bottom <= top {
+		return false
+	}
+	h.invalidateRect(woxui.Rect{X: left, Y: top, Width: right - left, Height: bottom - top})
+	return true
+}
+
 // SetWindowFocused keeps the retained editor focus while suspending its caret and IME when the native window is inactive.
 func (h *Host) SetWindowFocused(focused bool) {
 	h.caretBlinkMu.Lock()

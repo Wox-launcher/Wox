@@ -6,6 +6,7 @@ import (
 	"context"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,37 @@ func TestGhosttySearch(t *testing.T) {
 	replay.Search("", false)
 	if frame := replay.Frame(); frame.SearchTotal != 0 || frame.SearchIndex != -1 {
 		t.Fatalf("cleared search = total %d index %d", frame.SearchTotal, frame.SearchIndex)
+	}
+}
+
+// TestGhosttyLiveFrameOmitsScrollbackText keeps per-frame snapshots cheap: the live frame carries
+// the viewport text only, while Session.FullText returns the whole scrollback on demand.
+func TestGhosttyLiveFrameOmitsScrollbackText(t *testing.T) {
+	model, err := newEmulator(testSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.close()
+	var output strings.Builder
+	for line := 0; line < testSize.Rows*3; line++ {
+		output.WriteString("line-" + strconv.Itoa(line) + "\r\n")
+	}
+	model.write([]byte(output.String()))
+	frame := model.snapshot(testSize)
+	if strings.Contains(frame.FullText, "line-0\n") || !strings.Contains(frame.FullText, "line-"+strconv.Itoa(testSize.Rows*3-1)) {
+		t.Fatalf("viewport text = %q", frame.FullText)
+	}
+	if full := model.screenText(false); !strings.Contains(full, "line-0\n") {
+		t.Fatalf("scrollback text lost its first line: %q", full)
+	}
+
+	replay, err := NewStatic(output.String(), "completed", testSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replay.Close()
+	if text := replay.FullText(); !strings.Contains(text, "line-0\n") {
+		t.Fatalf("static FullText = %q", text)
 	}
 }
 

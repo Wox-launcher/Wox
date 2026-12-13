@@ -189,6 +189,14 @@ var ghosttyKeys = map[string]C.GhosttyKey{
 	",": C.GHOSTTY_KEY_COMMA, ";": C.GHOSTTY_KEY_SEMICOLON, "=": C.GHOSTTY_KEY_EQUAL,
 }
 
+// asciiCellText holds one shared string per ASCII byte so common cells need no allocation.
+var asciiCellText = func() (table [128]string) {
+	for i := range table {
+		table[i] = string(rune(i))
+	}
+	return table
+}()
+
 // snapshot copies C bridge data into an immutable Go frame before handing it to the launcher.
 func (e *ghosttyEmulator) snapshot(size Size) Frame {
 	count := size.Columns * size.Rows
@@ -208,8 +216,16 @@ func (e *ghosttyEmulator) snapshot(size Size) Frame {
 	frame.SearchIndex = int(searchIndex)
 	frame.Cells = make([]Cell, count)
 	for i, cell := range e.cells {
+		var text string
+		switch {
+		case cell.length == 0:
+		case cell.length == 1 && cell.text[0] < 128:
+			text = asciiCellText[cell.text[0]]
+		default:
+			text = C.GoStringN((*C.char)(unsafe.Pointer(&e.cells[i].text[0])), C.int(cell.length))
+		}
 		frame.Cells[i] = Cell{
-			Text:       C.GoStringN((*C.char)(unsafe.Pointer(&e.cells[i].text[0])), C.int(cell.length)),
+			Text:       text,
 			Foreground: uint32(cell.fg), Background: uint32(cell.bg),
 			Wide:         cell.width == C.GHOSTTY_CELL_WIDE_WIDE,
 			Continuation: cell.width == C.GHOSTTY_CELL_WIDE_SPACER_TAIL || cell.width == C.GHOSTTY_CELL_WIDE_SPACER_HEAD,
@@ -219,6 +235,8 @@ func (e *ghosttyEmulator) snapshot(size Size) Frame {
 			SearchMatch: uint8(cell.search),
 		}
 	}
-	frame.FullText = e.screenText(false)
+	// Scrollback is formatted on demand (Session.FullText); formatting up to 1 MiB on every
+	// keystroke frame made typing slow once the terminal held history.
+	frame.FullText = viewportPlainText(frame.Cells, size.Columns)
 	return frame
 }

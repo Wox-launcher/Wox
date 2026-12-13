@@ -278,8 +278,31 @@ func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
 	backdropGroups := displayBackdropGroups(displayList)
 	// The trace flag reads an environment variable, so resolve it once per frame instead of per command.
 	traceEnabled := util.IsDev() && windowsRenderTraceEnabled()
+	damageCulling := damage.Width > 0 && damage.Height > 0
+	compositeDepth := 0
 	displayList.forEachCommand(func(command displayCommand) bool {
 		index++
+		// Retained back buffers only need the damaged region, so commands wholly outside it never
+		// cross cgo. Group, clip, transform, material and caret commands keep their ordering role.
+		switch command.kind {
+		case displayCommandBeginOpacity, displayCommandBeginEdgeFade:
+			compositeDepth++
+		case displayCommandEndOpacity, displayCommandEndEdgeFade:
+			compositeDepth--
+		case displayCommandDrawText, displayCommandFillRoundedRect, displayCommandStrokeRoundedRect, displayCommandDrawImage:
+			if damageCulling && compositeDepth == 0 && !command.caret && index+1 != displayList.caretCapture {
+				bounds := command.rect
+				if command.kind == displayCommandDrawImage {
+					bounds = rotatedRectBounds(bounds, command.rotation)
+				}
+				if command.transformed {
+					bounds = command.transform.Bounds(bounds)
+				}
+				if !rectsOverlap(bounds, damage) {
+					return true
+				}
+			}
+		}
 		nextTransform := IdentityTransform()
 		if command.transformed {
 			nextTransform = command.transform
@@ -354,6 +377,7 @@ func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
 				C.uint8_t(command.style.Weight),
 				C.uint8_t(command.style.Family),
 				C.uint8_t(boolByte(command.style.Italic)),
+				C.float(command.style.CellWidth),
 				C.uint8_t(command.color.R),
 				C.uint8_t(command.color.G),
 				C.uint8_t(command.color.B),

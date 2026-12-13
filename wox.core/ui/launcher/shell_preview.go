@@ -49,6 +49,8 @@ type shellPreviewState struct {
 	caseSensitive     bool
 	menuAnchor        woxui.Point
 	menuEnablement    shellMenuEnablement
+	// cellHeight is the logical row height of the last built grid, used to turn dirty rows into repaint rects.
+	cellHeight float32
 }
 
 type shellPreviewRun struct {
@@ -344,7 +346,9 @@ func (a *App) watchShellPreview(ctx context.Context, request *shellPreviewRun, s
 				if state.run != request || ctx.Err() != nil || request.frame == frame {
 					return
 				}
-				if request.frame == nil || request.frame.FullText != frame.FullText {
+				prevFrame := request.frame
+				hadSelection := state.selection.All || state.selection.Anchor != state.selection.End
+				if prevFrame == nil || prevFrame.FullText != frame.FullText {
 					state.selection = previewview.ShellSelection{}
 				}
 				request.frame = frame
@@ -352,7 +356,7 @@ func (a *App) watchShellPreview(ctx context.Context, request *shellPreviewRun, s
 				if frame.Exited && a.host != nil && a.host.HasFocus(shellPreviewFocusKey) {
 					a.returnShellFocus()
 				}
-				a.invalidateShellPreview()
+				a.invalidateShellFrameChange(prevFrame, frame, hadSelection && state.selection == (previewview.ShellSelection{}))
 			}); err != nil {
 				return
 			}
@@ -363,6 +367,83 @@ func (a *App) watchShellPreview(ctx context.Context, request *shellPreviewRun, s
 func (a *App) invalidateShellPreview() {
 	if a.window != nil {
 		_ = a.window.Invalidate()
+	}
+}
+
+// invalidateShellGrid repaints only the terminal grid. Selection, scroll and blur do not touch the
+// results list or toolbar, and a full-window repaint is expensive with software rendering.
+func (a *App) invalidateShellGrid() {
+	if a.host != nil && a.shellPreview.sessionKey != "" && a.host.InvalidateKey(previewview.TerminalOutputKey(a.shellPreview.sessionKey)) {
+		return
+	}
+	a.invalidateShellPreview()
+}
+
+// invalidateShellGridRows repaints only the grid rows minRow..maxRow, which is typically the single
+// prompt row while typing.
+func (a *App) invalidateShellGridRows(minRow, maxRow int) {
+	state := &a.shellPreview
+	if a.host != nil && state.sessionKey != "" && state.cellHeight > 0 {
+		// The width is clamped to the grid by InvalidateKeyRect.
+		local := woxui.Rect{Y: float32(minRow) * state.cellHeight, Width: 1 << 20, Height: float32(maxRow-minRow+1) * state.cellHeight}
+		if a.host.InvalidateKeyRect(previewview.TerminalOutputKey(state.sessionKey), local) {
+			return
+		}
+	}
+	a.invalidateShellGrid()
+}
+
+// shellFrameDirtyRows returns the inclusive row span whose cells or cursor differ between two
+// frames of the same geometry. ok is false when the frames cannot be compared row by row;
+// minRow > maxRow means nothing visible changed.
+func shellFrameDirtyRows(prev, next *interactive.Frame) (minRow, maxRow int, ok bool) {
+	if prev == nil || next == nil || prev.Size != next.Size || len(prev.Cells) != len(next.Cells) || next.Size.Columns <= 0 {
+		return 0, 0, false
+	}
+	columns := next.Size.Columns
+	rows := len(next.Cells) / columns
+	minRow, maxRow = rows, -1
+	mark := func(row int) {
+		if row < 0 || row >= rows {
+			return
+		}
+		minRow, maxRow = min(minRow, row), max(maxRow, row)
+	}
+	for row := 0; row < rows; row++ {
+		start, end := row*columns, (row+1)*columns
+		for index := start; index < end; index++ {
+			if prev.Cells[index] != next.Cells[index] {
+				mark(row)
+				break
+			}
+		}
+	}
+	if prev.CursorColumn != next.CursorColumn || prev.CursorRow != next.CursorRow || prev.CursorVisible != next.CursorVisible {
+		mark(prev.CursorRow)
+		mark(next.CursorRow)
+	}
+	return minRow, maxRow, true
+}
+
+// invalidateShellFrameChange picks the smallest repaint for a newly published frame. Status,
+// search and exit changes alter the footer, so they still repaint the whole preview.
+func (a *App) invalidateShellFrameChange(prev, next *interactive.Frame, selectionCleared bool) {
+	if prev == nil || prev.Status != next.Status || prev.Exited != next.Exited || prev.ReadOnly != next.ReadOnly ||
+		prev.PasteBlocked != next.PasteBlocked || prev.SearchTotal != next.SearchTotal || prev.SearchIndex != next.SearchIndex ||
+		(prev.Err != nil) != (next.Err != nil) {
+		a.invalidateShellPreview()
+		return
+	}
+	if selectionCleared {
+		a.invalidateShellGrid()
+		return
+	}
+	minRow, maxRow, ok := shellFrameDirtyRows(prev, next)
+	switch {
+	case !ok:
+		a.invalidateShellGrid()
+	case minRow <= maxRow:
+		a.invalidateShellGridRows(minRow, maxRow)
 	}
 }
 
@@ -443,6 +524,7 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 		}
 		barHeight := rowHeight + searchHeight
 		props, _ := a.shellViewportProps(theme, width, height, scale, barHeight)
+		state.cellHeight = props.CellHeight
 		props.SessionKey = state.sessionKey
 		props.Open, props.Reopen, props.Help, props.OnOpen = openLabel, reopenText, helpText, onOpen
 		if isInteractiveMode {
@@ -530,6 +612,7 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 	}
 	barHeight := rowHeight + searchHeight
 	props, size := a.shellViewportProps(theme, width, height, scale, barHeight)
+	state.cellHeight = props.CellHeight
 	props.SessionKey = state.sessionKey
 	props.Open, props.Reopen, props.Help, props.OnOpen = openLabel, reopenText, helpText, onOpen
 	props.Frame, props.Error = frame, errText
@@ -579,7 +662,7 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 			a.host.RequestFocus(shellPreviewFocusKey)
 		}
 	}
-	props.OnBlur = func() { state.markedText = ""; a.invalidateShellPreview() }
+	props.OnBlur = func() { state.markedText = ""; a.invalidateShellGrid() }
 	props.OnSelect = func(index int, extend bool) {
 		state.selection.All = false
 		if !extend {
@@ -587,7 +670,7 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 		}
 		state.selection.End = index
 		a.refreshShellContextMenuIfStale()
-		a.invalidateShellPreview()
+		a.invalidateShellGrid()
 	}
 	props.OnSelectWord = func(index int) {
 		if props.Frame == nil {
@@ -596,7 +679,7 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 		state.selection.All = false
 		state.selection.Anchor, state.selection.End = previewview.ShellWordCellRange(props.Frame, index)
 		a.refreshShellContextMenuIfStale()
-		a.invalidateShellPreview()
+		a.invalidateShellGrid()
 	}
 	props.OnSelectLine = func(index int) {
 		if props.Frame == nil {
@@ -605,7 +688,7 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 		state.selection.All = false
 		state.selection.Anchor, state.selection.End = previewview.ShellLineCellRange(props.Frame, index)
 		a.refreshShellContextMenuIfStale()
-		a.invalidateShellPreview()
+		a.invalidateShellGrid()
 	}
 	props.OnCopy = a.copyShellPreviewOutput
 	props.OnSelectAll = a.selectAllShellPreview
@@ -615,7 +698,7 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 		if state.run != nil && state.run.session != nil {
 			state.run.session.Scroll(rows)
 		}
-		a.invalidateShellPreview()
+		a.invalidateShellGrid()
 	}
 	return previewview.ShellPreviewView(props)
 }
@@ -687,7 +770,7 @@ func (a *App) onShellPreviewKey(event woxui.KeyEvent) bool {
 	meta := event.Modifiers&woxui.KeyModifierMeta != 0
 	clipboardShortcut := !alt && (runtime.GOOS == "darwin" && meta && !ctrl || runtime.GOOS != "darwin" && ctrl && shift && !meta)
 	if clipboardShortcut && event.Key == "c" {
-		if text := previewview.ShellSelectedText(run.frame, state.selection); text != "" {
+		if text := shellCopyText(run, state.selection, false); text != "" {
 			_ = clipboard.WriteText(text)
 		}
 		return true
@@ -765,16 +848,27 @@ func (a *App) shellSearchFocused() bool {
 
 func (a *App) onShellPreviewText(event woxui.TextInputEvent) bool {
 	state := &a.shellPreview
+	// footerChanged covers the paste warning in the status row; gridChanged only the IME text.
+	footerChanged, gridChanged := false, false
 	if event.Kind == woxui.TextInputCompose {
+		gridChanged = state.markedText != event.Text
 		state.markedText = event.Text
 	} else {
+		gridChanged = state.markedText != ""
+		footerChanged = state.pasteTooLarge
 		state.markedText = ""
 		state.pasteTooLarge = false
 		if run := state.run; run != nil && run.session != nil && event.Text != "" && (run.frame == nil || !run.frame.Exited) {
 			a.sendShellInput(run.session.Text(event.Text))
 		}
 	}
-	a.invalidateShellPreview()
+	// An ordinary commit is repainted when the PTY echoes it; repainting here as well would draw
+	// a frame with no visible change before every echo.
+	if footerChanged {
+		a.invalidateShellPreview()
+	} else if gridChanged {
+		a.invalidateShellGrid()
+	}
 	return true
 }
 
@@ -898,10 +992,7 @@ func (a *App) copyShellPreviewOutput() {
 	if state.run == nil || state.run.frame == nil {
 		return
 	}
-	text := previewview.ShellSelectedText(state.run.frame, state.selection)
-	if text == "" {
-		text = state.run.frame.FullText
-	}
+	text := shellCopyText(state.run, state.selection, true)
 	if text != "" {
 		_ = clipboard.WriteText(text)
 	}
@@ -912,12 +1003,38 @@ func (a *App) copyShellPreviewSelection() bool {
 	if state.run == nil || state.run.frame == nil {
 		return false
 	}
-	text := previewview.ShellSelectedText(state.run.frame, state.selection)
+	text := shellCopyText(state.run, state.selection, false)
 	if text == "" {
 		return false
 	}
 	_ = clipboard.WriteText(text)
 	return true
+}
+
+// shellCopyText resolves the text to copy. Live frames only hold the viewport, so Select All and
+// the no-selection fallback ask the session for the complete scrollback.
+func shellCopyText(run *shellPreviewRun, selection previewview.ShellSelection, fallbackAll bool) string {
+	if run == nil || run.frame == nil {
+		return ""
+	}
+	fullText := func() string {
+		if run.session != nil {
+			if text := run.session.FullText(); text != "" {
+				return text
+			}
+		}
+		return run.frame.FullText
+	}
+	if selection.All {
+		return fullText()
+	}
+	if text := previewview.ShellSelectedText(run.frame, selection); text != "" {
+		return text
+	}
+	if fallbackAll {
+		return fullText()
+	}
+	return ""
 }
 
 func (a *App) clearShellSelection() {

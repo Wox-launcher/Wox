@@ -79,6 +79,8 @@ type input struct {
 	searchCase   bool
 	searchDelta  int
 	searchMove   bool
+	// fullTextReply asks the run loop, which owns the emulator, for the plain scrollback text.
+	fullTextReply chan string
 }
 
 type transport struct {
@@ -233,6 +235,7 @@ func NewStatic(text string, status string, size Size) (*Session, error) {
 	}
 	s.exited.Store(true)
 	frame := model.snapshot(size)
+	frame.FullText = model.screenText(false)
 	frame.Exited = true
 	frame.ReadOnly = true
 	frame.Status = status
@@ -302,6 +305,66 @@ func (s *Session) Close() {
 	if s.cancel != nil {
 		s.cancel()
 	}
+}
+
+// FullText returns the plain text of the whole scrollback and screen. Live frames only carry the
+// viewport text, so callers that need history (Select All, copy) ask for it here.
+func (s *Session) FullText() string {
+	fallback := func() string {
+		if frame := s.Frame(); frame != nil {
+			return frame.FullText
+		}
+		return ""
+	}
+	if s.staticModel != nil || s.exited.Load() {
+		return fallback()
+	}
+	reply := make(chan string, 1)
+	timeout := time.NewTimer(200 * time.Millisecond)
+	defer timeout.Stop()
+	select {
+	case s.input <- input{fullTextReply: reply}:
+	case <-s.ctx.Done():
+		return fallback()
+	case <-s.done:
+		return fallback()
+	case <-timeout.C:
+		return fallback()
+	}
+	select {
+	case text := <-reply:
+		return text
+	case <-s.ctx.Done():
+	case <-s.done:
+	case <-timeout.C:
+	}
+	return fallback()
+}
+
+// viewportPlainText joins the visible cells row by row, skipping wide-glyph continuation cells
+// and trimming each row's trailing blanks, matching how terminal text is copied.
+func viewportPlainText(cells []Cell, columns int) string {
+	if columns <= 0 || len(cells) == 0 {
+		return ""
+	}
+	var text, line strings.Builder
+	for index, cell := range cells {
+		if index > 0 && index%columns == 0 {
+			text.WriteString(strings.TrimRight(line.String(), " "))
+			text.WriteByte('\n')
+			line.Reset()
+		}
+		if cell.Continuation {
+			continue
+		}
+		if cell.Text == "" {
+			line.WriteByte(' ')
+		} else {
+			line.WriteString(cell.Text)
+		}
+	}
+	text.WriteString(strings.TrimRight(line.String(), " "))
+	return strings.TrimRight(text.String(), "\n")
 }
 
 func (s *Session) Text(text string) bool {
@@ -395,6 +458,7 @@ func (s *Session) Resize(size Size) {
 
 func (s *Session) publishStaticLocked() {
 	frame := s.staticModel.snapshot(s.staticSize)
+	frame.FullText = s.staticModel.screenText(false)
 	frame.Exited = true
 	frame.ReadOnly = true
 	frame.Status = s.staticStatus
@@ -577,6 +641,8 @@ func (s *Session) run(procCtx context.Context, pty transport, model emulator, si
 					commands.finish(exitCode)
 				}
 				frame := model.snapshot(size)
+				// Live frames carry only the viewport text; the finished frame keeps the whole scrollback.
+				frame.FullText = model.screenText(false)
 				publishFrame(frame)
 				dirty = false
 				if commandHooks.OnExit != nil {
@@ -609,6 +675,8 @@ func (s *Session) run(procCtx context.Context, pty transport, model emulator, si
 			}
 		case value := <-s.input:
 			switch {
+			case value.fullTextReply != nil:
+				value.fullTextReply <- model.screenText(false)
 			case value.search:
 				model.search(value.searchNeedle, value.searchCase)
 				publishFrame(model.snapshot(size))

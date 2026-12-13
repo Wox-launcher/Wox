@@ -188,10 +188,20 @@ func (r *SoftwareRenderer) drawReferenceText(command displayCommand, damage Rect
 		return
 	}
 	barWidth := min(command.rect.Width/float32(count), max(float32(1), command.style.Size*0.5))
+	if command.style.CellWidth > 0 {
+		// Fixed-pitch runs advance one cell per rune and leave blanks empty, like a terminal grid.
+		barWidth = command.style.CellWidth
+	}
 	barHeight := min(command.rect.Height, max(float32(1), command.style.Size*0.75))
-	for index := 0; index < count; index++ {
+	index := 0
+	for _, glyph := range command.text {
+		if command.style.CellWidth > 0 && glyph == ' ' {
+			index++
+			continue
+		}
 		bar := Rect{X: command.rect.X + float32(index)*barWidth, Y: command.rect.Y + (command.rect.Height-barHeight)/2, Width: max(float32(1), barWidth-1), Height: barHeight}
 		r.fillRoundedRect(bar, 0, command.color, damage, clip)
+		index++
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"testing"
+	"time"
 )
 
 // renderTextFrame renders the list and returns the frame's resource counters and pixels.
@@ -128,4 +129,168 @@ func TestWindowsClearRendererCacheCommandChecksFocusEpoch(t *testing.T) {
 			t.Fatalf("%s: rasterizations = %d, want %d", step.name, stats.TextRasterizations, step.want)
 		}
 	}
+}
+
+// textInkColumns reports which pixel columns of a rendered row band contain dark ink.
+func textInkColumns(pixels []byte, width, top, bottom int) []bool {
+	ink := make([]bool, width)
+	for y := top; y < bottom; y++ {
+		for x := 0; x < width; x++ {
+			offset := (y*width + x) * 4
+			if pixels[offset+3] > 0 && pixels[offset] < 128 {
+				ink[x] = true
+			}
+		}
+	}
+	return ink
+}
+
+func anyInk(ink []bool, from, to int) bool {
+	for x := from; x < to; x++ {
+		if ink[x] {
+			return true
+		}
+	}
+	return false
+}
+
+// TestWindowsTextLayoutCellWidthAlignment proves a fixed-pitch run keeps every glyph in its own
+// column, including after runs of blanks, and that the pitch is part of the layout cache key.
+func TestWindowsTextLayoutCellWidthAlignment(t *testing.T) {
+	const width, height, cell = 360, 48, 8
+	r, err := newWindowsOffscreenRenderer(width, height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.destroy)
+
+	const line = "d-----        2026/12/8     12:54      X"
+	scene := func(cellWidth float32) *DisplayList {
+		d := &DisplayList{}
+		d.Clear(Color{R: 255, G: 255, B: 255, A: 255})
+		d.DrawText(line, Rect{X: 0, Y: 4, Width: float32(len(line)) * cell, Height: 20}, TextStyle{Size: 13, Family: FontFamilyMonospace, CellWidth: cellWidth}, Color{A: 255})
+		return d
+	}
+	render := func(d *DisplayList) (FrameRendererResourceMetrics, []bool) {
+		if err := r.render(d, 1); err != nil {
+			t.Fatal(err)
+		}
+		stats := r.resourceStats()
+		pixels, err := readWindowsOffscreenPixels(r, width, height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stats, textInkColumns(pixels, width, 0, 30)
+	}
+
+	first, ink := render(scene(cell))
+	if first.TextRasterizations != 1 {
+		t.Fatalf("first rasterizations = %d, want 1", first.TextRasterizations)
+	}
+	if !anyInk(ink, 14*cell, 15*cell) {
+		t.Error("expected the '2' of 2026 in column 14")
+	}
+	if anyInk(ink, 7*cell, 13*cell) {
+		t.Error("blank columns 7-12 must stay empty")
+	}
+	if !anyInk(ink, 39*cell, 40*cell) {
+		t.Error("expected the trailing 'X' in column 39; blanks did not advance by the cell width")
+	}
+	if second, _ := render(scene(cell)); second.TextRasterizations != 0 {
+		t.Errorf("repeat rasterizations = %d, want 0", second.TextRasterizations)
+	}
+	if natural, _ := render(scene(0)); natural.TextRasterizations != 1 {
+		t.Errorf("natural-advance rasterizations = %d, want 1 (CellWidth must be part of the cache key)", natural.TextRasterizations)
+	}
+}
+
+// TestWindowsRendererDamageCullingSkipsOutsideCommands checks that commands wholly outside the
+// native damage rectangle never reach Direct2D while the damaged pixels match a full repaint.
+func TestWindowsRendererDamageCullingSkipsOutsideCommands(t *testing.T) {
+	const width, height = 256, 96
+	damage := Rect{X: 0, Y: 56, Width: width, Height: 30}
+	scene := func(withDamage bool) *DisplayList {
+		d := &DisplayList{}
+		d.Clear(Color{R: 255, G: 255, B: 255, A: 255})
+		d.DrawText("outside", Rect{X: 4, Y: 4, Width: 200, Height: 20}, TextStyle{Size: 13}, Color{A: 255})
+		d.DrawText("inside", Rect{X: 4, Y: 60, Width: 200, Height: 20}, TextStyle{Size: 13}, Color{A: 255})
+		if withDamage {
+			d.SetNativeDamage(damage)
+		}
+		return d
+	}
+	render := func(withDamage bool) (FrameRendererResourceMetrics, []byte) {
+		r, err := newWindowsOffscreenRenderer(width, height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.destroy()
+		if err := r.render(scene(withDamage), 1); err != nil {
+			t.Fatal(err)
+		}
+		stats := r.resourceStats()
+		pixels, err := readWindowsOffscreenPixels(r, width, height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stats, pixels
+	}
+
+	full, fullPixels := render(false)
+	culled, culledPixels := render(true)
+	if full.TextRasterizations != 2 || culled.TextRasterizations != 1 {
+		t.Fatalf("rasterizations full=%d culled=%d, want 2 and 1", full.TextRasterizations, culled.TextRasterizations)
+	}
+	for y := int(damage.Y); y < int(damage.Y+damage.Height); y++ {
+		row := y * width * 4
+		if !bytes.Equal(fullPixels[row:row+width*4], culledPixels[row:row+width*4]) {
+			t.Fatalf("damaged row %d differs from a full repaint", y)
+		}
+	}
+}
+
+// TestWindowsTerminalGridFrameCost logs the frame cost of a populated terminal grid drawn one
+// glyph per command versus one fixed-pitch run per row, and checks the command counts.
+func TestWindowsTerminalGridFrameCost(t *testing.T) {
+	const columns, rows, cell, lineHeight = 65, 25, 8, 18
+	r, err := newWindowsOffscreenRenderer(columns*cell, rows*lineHeight)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.destroy)
+	line := "d-----        2026/12/9     18:06            Wox.Plugin.Timer"
+	style := TextStyle{Size: 13, Family: FontFamilyMonospace}
+	perGlyph, perRun := &DisplayList{}, &DisplayList{}
+	for row := 0; row < rows; row++ {
+		y := float32(row * lineHeight)
+		for column, glyph := range line {
+			if glyph != ' ' {
+				perGlyph.DrawText(string(glyph), Rect{X: float32(column * cell), Y: y, Width: cell, Height: lineHeight}, style, Color{A: 255})
+			}
+		}
+		runStyle := style
+		runStyle.CellWidth = cell
+		perRun.DrawText(line, Rect{X: 0, Y: y, Width: float32(len(line) * cell), Height: lineHeight}, runStyle, Color{A: 255})
+	}
+	if perRun.TextDrawCount() != rows || perGlyph.TextDrawCount() < rows*30 {
+		t.Fatalf("draw counts run=%d glyph=%d", perRun.TextDrawCount(), perGlyph.TextDrawCount())
+	}
+	timeFrame := func(name string, d *DisplayList) {
+		for warm := 0; warm < 2; warm++ {
+			if err := r.render(d, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start := time.Now()
+		for i := 0; i < 5; i++ {
+			if err := r.render(d, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Logf("%s: %v per frame", name, time.Since(start)/5)
+	}
+	timeFrame("per glyph", perGlyph)
+	timeFrame("per row run", perRun)
+	perRun.SetNativeDamage(Rect{X: 0, Y: 5 * lineHeight, Width: columns * cell, Height: lineHeight})
+	timeFrame("per row run, one damaged row", perRun)
 }
