@@ -2922,5 +2922,74 @@
         "clipboard_write"
       ]
     }
+  },
+  {
+    "Id": "83303aa5-2241-4805-9fb2-beec03f5a76c",
+    "Name": "i18n:plugin_name",
+    "Author": "Tyarel8",
+    "Version": "1.1.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/Tyarel8/Wox.Plugin.LuaScripts/main/images/app.png",
+    "Website": "https://github.com/Tyarel8/Wox.Plugin.LuaScripts",
+    "DownloadUrl": "https://github.com/Tyarel8/Wox.Plugin.LuaScripts/releases/latest/download/wox.plugin.luascripts.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Tyarel8/Wox.Plugin.LuaScripts/main/screenshot.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-13 17:56:25",
+    "DateUpdated": "2026-12-13 16:54:57",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Lua Scripts",
+        "plugin_description": "Custom commands written in Lua, with full access to the Wox API",
+        "command_list_description": "List all Lua commands",
+        "command_list_placeholder": "filter commands…",
+        "command_help_description": "Lua scripting cheat sheet",
+        "command_new_description": "Create a new Lua script in Wox",
+        "command_new_placeholder": "command name",
+        "command_edit_description": "Edit a Lua script in Wox",
+        "command_edit_placeholder": "script name",
+        "command_run_description": "Run a Lua snippet as a command",
+        "command_run_placeholder": "return { { title = \"hi\" } }",
+        "command_reload_description": "Reload Lua scripts from disk",
+        "command_doctor_description": "Diagnostics: scripts, permissions, errors",
+        "command_open_description": "Open the scripts folder",
+        "setting_scripts_dir_label": "Scripts folder",
+        "setting_scripts_dir_tooltip": "Folder containing your .lua command scripts. Pick an existing folder — every *.lua file in it becomes a Wox command. Scripts here win over same-named scripts stored in Wox. Leave empty to manage scripts entirely from within Wox (`lua new`).",
+        "setting_enable_global_label": "Enable global commands",
+        "setting_enable_global_tooltip": "Scripts marked `global = true` also trigger without the `lua` prefix (e.g. typing `gh rust` anywhere in Wox).",
+        "setting_max_results_label": "Max Results",
+        "setting_max_results_tooltip": "Upper bound on results shown by the `lua` listing (1-500)",
+        "setting_max_exec_ms_label": "Max Script Time (ms)",
+        "setting_max_exec_ms_tooltip": "Wall-clock budget for one Lua invocation (query, action, tool). Scripts that exceed it are stopped with an error.",
+        "setting_enable_tick_label": "Run on_tick hooks",
+        "setting_enable_tick_tooltip": "Call each script's on_tick() every minute (scheduled lifecycle).",
+        "setting_allow_snippet_tool_label": "Allow run_lua_snippet tool",
+        "setting_allow_snippet_tool_tooltip": "Let other plugins/agents invoke arbitrary Lua snippets through the run_lua_snippet PluginTool. Disable if you do not want that surface.",
+        "tool_list_description": "List custom commands defined by Lua scripts in this plugin.",
+        "tool_run_description": "Run a Lua command's on_tool(input) hook and return its result.",
+        "tool_snippet_description": "Execute a Lua snippet in the sandbox and return its result table.",
+        "new_script_title": "New Lua script",
+        "new_script_subtitle": "Write a command in Lua — saved to this plugin's data folder",
+        "new_script_preview": "Scripts return a spec table with an `on_query(q)` function that returns result tables. See `lua help` for the full API cheat sheet.",
+        "setup_no_scripts_title": "No Lua scripts yet",
+        "setup_no_scripts_subtitle": "Create a custom command in Lua — it takes a minute",
+        "setup_no_folder_title": "Tip: load scripts from a folder",
+        "setup_no_folder_subtitle": "Set *Scripts folder* in the plugin settings to load .lua files from your own directory",
+        "empty_no_commands_title": "No Lua commands found",
+        "empty_no_commands_subtitle": "Try `lua list`, or create a script with `lua new`",
+        "run_empty_title": "Type Lua code after `run`",
+        "run_empty_subtitle": "lua run return { { title = \"hi\" } }",
+        "open_no_dir_title": "No scripts folder configured",
+        "open_no_dir_subtitle": "Set *Scripts folder* in the plugin settings to a folder of .lua files",
+        "help_title": "How to write a Lua script"
+      }
+    }
   }
 ]
