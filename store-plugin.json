@@ -562,7 +562,7 @@
     "Id": "6dd42f91-009d-4d14-909c-97f25454eea7",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "0.1.2",
+    "Version": "0.2.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
@@ -578,7 +578,7 @@
       "Linux"
     ],
     "DateCreated": "2026-03-18 11:14:02",
-    "DateUpdated": "2026-12-09 10:11:05",
+    "DateUpdated": "2026-12-13 08:24:58",
     "I18n": {
       "en_US": {
         "plugin_name": "Awake",
@@ -1450,7 +1450,7 @@
     "Id": "074ff6c9-50d1-4c26-9583-c6e48b3c48f2",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.3.0",
+    "Version": "1.4.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
@@ -1467,7 +1467,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-23 22:07:37",
-    "DateUpdated": "2026-12-09 10:07:09",
+    "DateUpdated": "2026-12-13 08:22:43",
     "I18n": {
       "en_US": {
         "plugin_name": "Stock",
@@ -1479,7 +1479,7 @@
       }
     },
     "StarCount": 0
-  ,"Permissions":{"Network":["searchadapter.eastmoney.com","push2delay.eastmoney.com","qt.gtimg.cn","query1.finance.yahoo.com","financialmodelingprep.com"],"Capabilities":["clipboard_write","open_url"]}},
+  ,"Permissions":{"Network":["searchadapter.eastmoney.com","push2delay.eastmoney.com","qt.gtimg.cn","query1.finance.yahoo.com","financialmodelingprep.com","data-api.binance.vision"],"Capabilities":["clipboard_write","open_url"]}},
   {
     "Id": "1a1827d1-63ef-463b-8741-1cb2bf0ad10e",
     "Name": "Stopwatch",
