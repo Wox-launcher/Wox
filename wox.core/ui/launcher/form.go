@@ -342,6 +342,11 @@ func (a *formActionController) submitFormAction() {
 		return
 	}
 	a.syncFormEditorLocked()
+	// Keep the form open while the recorder shows a rejected shortcut; an in-flight probe still submits.
+	if a.hotkeyRecordingBlocksSave != nil && a.hotkeyRecordingBlocksSave(&a.form.formFieldsState, true) {
+		_ = a.window().Invalidate()
+		return
+	}
 	a.commitHotkeyRecordingValue()
 	state := a.form
 	values := make(map[string]string, len(state.values))

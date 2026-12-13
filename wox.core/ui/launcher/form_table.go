@@ -1070,6 +1070,11 @@ func parseFormTableApp(value string) (map[string]any, error) {
 }
 
 func (c *formTableController) saveFormTableRowEdit() {
+	// A rejected or still-unverified shortcut keeps the row editor open with the recorder's message.
+	if editor := c.activeFormTableEditor(); editor != nil && editor.rowForm != nil && c.hotkeyRecordingBlocksSave != nil && c.hotkeyRecordingBlocksSave(editor.rowForm, false) {
+		c.invalidateFormTableWindow()
+		return
+	}
 	c.commitHotkeyRecordingValue()
 	c.stopHotkeyRecording()
 	state := c.activeFormTableEditor()

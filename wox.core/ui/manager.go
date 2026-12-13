@@ -415,6 +415,66 @@ func (m *Manager) RegisterSelectionHotkey(ctx context.Context, combineKey string
 	return m.registerWoxHotkeys(ctx, config, true)
 }
 
+// RegisterQueryHotkeys re-registers all hotkeys with a new query hotkey list and fails when a
+// newly added, changed or re-enabled query hotkey could not be bound natively.
+func (m *Manager) RegisterQueryHotkeys(ctx context.Context, queryHotkeys []setting.QueryHotkey) error {
+	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
+	previousConfig := corehotkey.WoxConfigFromSetting(woxSetting)
+
+	// Snapshot before registering: registerWoxHotkeys replaces the service's registered list.
+	previouslyRegistered := map[string]bool{}
+	for _, qh := range previousConfig.QueryHotkeys {
+		key := strings.TrimSpace(qh.Hotkey)
+		if key != "" && !qh.Disabled {
+			previouslyRegistered[key] = m.hotkeyService.IsRegistered(corehotkey.SourceQuery, key)
+		}
+	}
+
+	config := previousConfig
+	config.QueryHotkeys = queryHotkeys
+	if err := m.registerWoxHotkeys(ctx, config, true); err != nil {
+		return err
+	}
+
+	missing := findUnregisteredQueryHotkey(previousConfig.QueryHotkeys, queryHotkeys,
+		func(key string) bool { return previouslyRegistered[key] },
+		func(key string) bool { return m.hotkeyService.IsRegistered(corehotkey.SourceQuery, key) })
+	if missing == "" {
+		return nil
+	}
+
+	registerErr := fmt.Errorf("failed to register query hotkey: %s", missing)
+	if restoreErr := m.registerWoxHotkeys(ctx, previousConfig, false); restoreErr != nil {
+		return fmt.Errorf("%w; failed to restore previous hotkeys: %v", registerErr, restoreErr)
+	}
+	return registerErr
+}
+
+// findUnregisteredQueryHotkey returns the first enabled hotkey in next that is not registered.
+// Hotkeys that were already unavailable before the change are tolerated (once per occurrence),
+// so an unrelated synced hotkey that fails on this machine does not block editing other rows.
+func findUnregisteredQueryHotkey(previous, next []setting.QueryHotkey, wasRegistered, isRegistered func(string) bool) string {
+	previouslyUnavailable := map[string]int{}
+	for _, qh := range previous {
+		key := strings.TrimSpace(qh.Hotkey)
+		if key != "" && !qh.Disabled && !wasRegistered(key) {
+			previouslyUnavailable[key]++
+		}
+	}
+	for _, qh := range next {
+		key := strings.TrimSpace(qh.Hotkey)
+		if key == "" || qh.Disabled || isRegistered(key) {
+			continue
+		}
+		if previouslyUnavailable[key] > 0 {
+			previouslyUnavailable[key]--
+			continue
+		}
+		return key
+	}
+	return ""
+}
+
 // handleMainHotkeyTrigger runs the main shortcut callback shared by native and
 // portal-backed registrations.
 func (m *Manager) handleMainHotkeyTrigger(combineKey string) {
@@ -814,6 +874,11 @@ func (m *Manager) findConfiguredHotkeyConflict(ctx context.Context, hotkeyStr st
 			continue
 		}
 		if hotkeyCompareKeysIntersect(candidateKeys, hotkeyCompareKeys(queryHotkey.Hotkey)) {
+			// A saved query hotkey that failed native registration (taken by the OS or synced from
+			// another platform) does not own the chord, so fall through to the platform probe.
+			if m.hotkeyService != nil && !m.hotkeyService.IsRegistered(corehotkey.SourceQuery, strings.TrimSpace(queryHotkey.Hotkey)) {
+				continue
+			}
 			return HotkeyAvailability{Available: false, ConflictType: hotkeyConflictTypeQuery, ConflictValue: queryHotkey.DisplayName()}
 		}
 	}

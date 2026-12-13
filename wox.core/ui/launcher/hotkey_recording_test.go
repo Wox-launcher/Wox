@@ -806,3 +806,99 @@ func TestModifiedEscapeRecordsInsideFormTableAndActionForm(t *testing.T) {
 		}
 	})
 }
+
+// TestRecordedHotkeyStatusErrorBlocksSavingAndCommit keeps a rejected shortcut out of the saved row/form.
+func TestRecordedHotkeyStatusErrorBlocksSavingAndCommit(t *testing.T) {
+	row := newFormFieldsState([]formDefinition{{Type: "hotkey", Value: formDefinitionValue{Key: "Hotkey"}}}, map[string]string{"Hotkey": "ctrl+a"}, true)
+	other := newFormFieldsState(nil, nil, true)
+	app := bindTestApp(&App{})
+	state := &hotkeyRecordingState{diagnosticCtx: context.Background(), target: &row, fieldIndex: 0, display: "ctrl+escape", statusError: true}
+	app.hotkeyRecording.SetRecording(state)
+	// An unavailable-recorder error alone is not a rejection.
+	if app.hotkeyRecording.hotkeyRecordingBlocksSave(&row, true) {
+		t.Fatal("recorder-unavailable error must not block saving")
+	}
+	state.rejected = true
+
+	if !app.hotkeyRecording.hotkeyRecordingBlocksSave(&row, true) {
+		t.Fatal("a rejected shortcut must block saving")
+	}
+	if app.hotkeyRecording.hotkeyRecordingBlocksSave(&other, true) {
+		t.Fatal("another form must not be blocked")
+	}
+	app.hotkeyRecording.commitHotkeyRecordingValue()
+	if got := row.values["Hotkey"]; got != "ctrl+a" {
+		t.Fatalf("rejected shortcut was committed: %q", got)
+	}
+
+	state.statusError, state.rejected, state.checking = false, false, true
+	if app.hotkeyRecording.hotkeyRecordingBlocksSave(&row, true) {
+		t.Fatal("an in-flight probe must not block when allowChecking is set")
+	}
+	if !app.hotkeyRecording.hotkeyRecordingBlocksSave(&row, false) {
+		t.Fatal("an in-flight probe must block the table row save")
+	}
+}
+
+// TestSameQueryHotkeyOwner accepts only the edited, previously enabled row's own shortcut.
+func TestSameQueryHotkeyOwner(t *testing.T) {
+	row := &formFieldsState{}
+	newEditor := func(index int, base map[string]any) *formTableEditorState {
+		return &formTableEditorState{rowForm: row, rowIndex: index, rowBase: base, definition: formDefinition{Value: formDefinitionValue{Key: "QueryHotkeys"}}}
+	}
+	state := &hotkeyRecordingState{target: row, idPrefix: "form-table-row"}
+	query := contract.HotkeyAvailability{ConflictType: "query"}
+
+	if !sameQueryHotkeyOwner(query, newEditor(0, map[string]any{"Hotkey": "ctrl+escape"}), state, "ctrl+escape") {
+		t.Fatal("own active shortcut rejected")
+	}
+	if sameQueryHotkeyOwner(query, newEditor(0, map[string]any{"Hotkey": "ctrl+escape"}), state, "ctrl+q") {
+		t.Fatal("another row's shortcut accepted")
+	}
+	if sameQueryHotkeyOwner(query, newEditor(-1, map[string]any{"Hotkey": "ctrl+escape"}), state, "ctrl+escape") {
+		t.Fatal("new or cloned row accepted")
+	}
+	if sameQueryHotkeyOwner(query, newEditor(0, map[string]any{"Hotkey": "ctrl+escape", "Disabled": true}), state, "ctrl+escape") {
+		t.Fatal("previously disabled row accepted")
+	}
+	if sameQueryHotkeyOwner(contract.HotkeyAvailability{ConflictType: "system"}, newEditor(0, map[string]any{"Hotkey": "ctrl+escape"}), state, "ctrl+escape") {
+		t.Fatal("non-query conflict accepted")
+	}
+}
+
+// TestFormTableRowReRecordingProbesAndRejectedShortcutKeepsEditorOpen covers re-recording the shown shortcut.
+func TestFormTableRowReRecordingProbesAndRejectedShortcutKeepsEditorOpen(t *testing.T) {
+	services := &pluginConflictServices{conflict: contract.HotkeyAvailability{ConflictType: "system"}}
+	app := newActionFormHotkeyTestApp(services)
+	app.settingsWindow.open, app.settingsWindow.tab = true, "hotkey"
+	fields := newFormFieldsState([]formDefinition{{Type: "table", Value: formDefinitionValue{
+		Key: "QueryHotkeys", Columns: []formTableColumn{{Key: "Hotkey", Type: "hotkey"}},
+	}}}, nil, true)
+	app.hotkeySettings.SetForm(&fields)
+	rowForm := newFormFieldsState([]formDefinition{{Type: "hotkey", Value: formDefinitionValue{Key: "Hotkey"}}}, map[string]string{"Hotkey": "ctrl+escape"}, true)
+	app.formTables.settingsEditor = &formTableEditorState{
+		target: &fields, definition: fields.definitions[0], rowForm: &rowForm, rowIndex: 0, deletePending: -1,
+	}
+	state := &hotkeyRecordingState{
+		diagnosticCtx: context.Background(), target: &rowForm, fieldIndex: 0, idPrefix: "form-table-row",
+		allowed: map[string]bool{"normalCombo": true}, ready: true, raw: true, fallback: true, display: "ctrl+escape",
+	}
+	app.hotkeyRecording.SetRecording(state)
+
+	// The displayed value equals the candidate, yet a table row must still probe availability.
+	if err := app.hotkeyRecording.applyRecordedHotkey(recordedHotkeyPayload{Hotkey: "ctrl+escape", Kind: "normalCombo"}); err != nil {
+		t.Fatal(err)
+	}
+	if !state.checking {
+		t.Fatal("re-recording the displayed table shortcut was ignored as unchanged")
+	}
+	app.hotkeyRecording.checkRecordedHotkey(state, "ctrl+escape")
+	if !state.statusError || !state.rejected {
+		t.Fatalf("system conflict not rejected: statusError=%t rejected=%t", state.statusError, state.rejected)
+	}
+
+	app.formTables.saveFormTableRowEdit()
+	if app.formTables.settingsEditor.rowForm == nil {
+		t.Fatal("a rejected shortcut closed the row editor")
+	}
+}

@@ -133,7 +133,7 @@ func TestWindowsNumpadKeyMapping(t *testing.T) {
 	}
 }
 
-func TestWindowsWinHookFallbackComboCoversTakenWinChordsExceptLock(t *testing.T) {
+func TestWindowsShellHookFallbackComboCoversTakenWinChordsExceptLock(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		modifiers Modifier
@@ -152,8 +152,11 @@ func TestWindowsWinHookFallbackComboCoversTakenWinChordsExceptLock(t *testing.T)
 		{name: "alt+space", modifiers: ModifierAlt, key: KeySpace, fallback: false},
 		{name: "ctrl+k", modifiers: ModifierCtrl, key: KeyK, fallback: false},
 		{name: "win+l", modifiers: ModifierSuper, key: KeyL, fallback: false},
+		{name: "ctrl+escape", modifiers: ModifierCtrl, key: KeyEscape, fallback: true},
+		{name: "ctrl+shift+escape", modifiers: ModifierCtrl | ModifierShift, key: KeyEscape, fallback: false},
+		{name: "alt+escape", modifiers: ModifierAlt, key: KeyEscape, fallback: false},
 	} {
-		if actual := windowsWinHookFallbackCombo(tc.modifiers, tc.key); actual != tc.fallback {
+		if actual := windowsShellHookFallbackCombo(tc.modifiers, tc.key); actual != tc.fallback {
 			t.Fatalf("%s fallback = %t, want %t", tc.name, actual, tc.fallback)
 		}
 	}
@@ -201,6 +204,70 @@ func TestWindowsHookHotkeyFiresOncePerPressAndMasksWin(t *testing.T) {
 	}
 	if maskSent != 1 {
 		t.Fatalf("win mask key sent %d times, want 1", maskSent)
+	}
+}
+
+func TestWindowsHookHotkeyCtrlEscapeDoesNotMaskWin(t *testing.T) {
+	fired := make(chan struct{}, 4)
+	maskSent := 0
+	hotkey := &hookHotkey{
+		modifiers:   ModifierCtrl,
+		key:         KeyEscape,
+		callback:    func() { fired <- struct{}{} },
+		sendWinMask: func() { maskSent++ },
+	}
+
+	if hotkey.handle(RawKeyEvent{Type: EventTypeKeyDown, Key: KeyEscape, Modifiers: ModifierShift | ModifierCtrl}) {
+		t.Fatalf("escape with a different modifier set must not be consumed")
+	}
+	if hotkey.handle(RawKeyEvent{Type: EventTypeKeyDown, Key: KeyA, Modifiers: ModifierCtrl}) {
+		t.Fatalf("unrelated key must not be consumed")
+	}
+	if !hotkey.handle(RawKeyEvent{Type: EventTypeKeyDown, Key: KeyEscape, Modifiers: ModifierCtrl}) {
+		t.Fatalf("ctrl+escape press must be consumed")
+	}
+	if !hotkey.handle(RawKeyEvent{Type: EventTypeKeyDown, Key: KeyEscape, Modifiers: ModifierCtrl}) {
+		t.Fatalf("auto-repeat press must be consumed")
+	}
+	if !hotkey.handle(RawKeyEvent{Type: EventTypeKeyUp, Key: KeyEscape}) {
+		t.Fatalf("release of a consumed press must be consumed")
+	}
+
+	select {
+	case <-fired:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("callback did not fire")
+	}
+	select {
+	case <-fired:
+		t.Fatalf("auto-repeat must not fire the callback again")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if maskSent != 0 {
+		t.Fatalf("win mask key sent %d times for a chord without Win, want 0", maskSent)
+	}
+}
+
+func TestWindowsRegistersCtrlEscapeGlobalHotkey(t *testing.T) {
+	accepted, errCode, err := probeRegisterHotkey(ModifierCtrl, KeyEscape)
+	if err != nil {
+		t.Fatalf("probe Ctrl+Esc: %v", err)
+	}
+	t.Logf("RegisterHotKey Ctrl+Esc accepted=%t err=%d", accepted, errCode)
+
+	registration, err := RegisterGlobalHotkey(ModifierCtrl, KeyEscape, func() {})
+	if err != nil {
+		t.Fatalf("register Ctrl+Esc: %v", err)
+	}
+	_, isHook := registration.(*hookHotkey)
+	if accepted && isHook {
+		t.Fatalf("Ctrl+Esc was free for RegisterHotKey but registered through the hook")
+	}
+	if !accepted && !isHook {
+		t.Fatalf("Ctrl+Esc was refused by RegisterHotKey (err=%d) but did not fall back to the hook", errCode)
+	}
+	if err := registration.Unregister(); err != nil {
+		t.Fatalf("unregister Ctrl+Esc: %v", err)
 	}
 }
 

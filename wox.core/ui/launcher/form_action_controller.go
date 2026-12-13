@@ -24,6 +24,7 @@ type formActionController struct {
 	startHotkeyRecording       func(string, *formFieldsState, int, string, []string, func(woxui.KeyEvent) bool)
 	stopHotkeyRecording        func()
 	commitHotkeyRecordingValue func()
+	hotkeyRecordingBlocksSave  func(target *formFieldsState, allowChecking bool) bool
 	formFieldNativeWindow      func(string) *woxui.Window
 	form                       *formState
 }
@@ -42,5 +43,6 @@ func (a *App) bindForms() {
 	c.startHotkeyRecording = a.hotkeyRecording.startHotkeyRecording
 	c.stopHotkeyRecording = a.hotkeyRecording.stopHotkeyRecording
 	c.commitHotkeyRecordingValue = a.hotkeyRecording.commitHotkeyRecordingValue
+	c.hotkeyRecordingBlocksSave = a.hotkeyRecording.hotkeyRecordingBlocksSave
 	c.formFieldNativeWindow = a.formFieldNativeWindow
 }

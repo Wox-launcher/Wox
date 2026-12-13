@@ -68,6 +68,7 @@ type formTableController struct {
 	stopHotkeyRecording                  func()
 	stopHotkeyRecordingForDifferentField func(target *formFieldsState, index int)
 	commitHotkeyRecordingValue           func()
+	hotkeyRecordingBlocksSave            func(target *formFieldsState, allowChecking bool) bool
 	recordFormTableRowHotkey             func(index int)
 	hotkeyRecordingFieldStatus           func(idPrefix string, index int) hotkeyRecordingPresentation
 	loadHotkeyAppCandidates              func()
@@ -129,6 +130,7 @@ func (a *App) bindFormTables() {
 	c.stopHotkeyRecording = a.hotkeyRecording.stopHotkeyRecording
 	c.stopHotkeyRecordingForDifferentField = a.hotkeyRecording.stopHotkeyRecordingForDifferentField
 	c.commitHotkeyRecordingValue = a.hotkeyRecording.commitHotkeyRecordingValue
+	c.hotkeyRecordingBlocksSave = a.hotkeyRecording.hotkeyRecordingBlocksSave
 	c.recordFormTableRowHotkey = a.hotkeyRecording.recordFormTableRowHotkey
 	c.hotkeyRecordingFieldStatus = a.hotkeyRecording.hotkeyRecordingFieldStatus
 	c.loadHotkeyAppCandidates = func() { a.hotkeySettings.loadHotkeyAppCandidates() }

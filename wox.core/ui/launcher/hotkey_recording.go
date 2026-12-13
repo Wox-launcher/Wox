@@ -36,6 +36,9 @@ type hotkeyRecordingState struct {
 	hint            string
 	display         string
 	statusError     bool
+	// rejected marks a displayed candidate refused as a conflict; unlike statusError it is never set
+	// by an unavailable recorder, so it alone decides whether saving must be blocked.
+	rejected bool
 	// onKey is an optional parent hook. If it handles the event, the combo is not recorded.
 	onKey func(woxui.KeyEvent) bool
 }
@@ -253,12 +256,28 @@ func (c *hotkeyRecordingController) commitHotkeyRecordingValue() {
 	if state == nil || state.target == nil || state.fieldIndex < 0 || state.fieldIndex >= len(state.target.definitions) {
 		return
 	}
+	// A rejected combo is only displayed for feedback and must never replace the saved value.
+	// statusError alone is not enough: an unavailable recorder also sets it while display equals the stored value.
+	if state.rejected {
+		return
+	}
 	value := strings.TrimSpace(state.display)
 	if value == "" {
 		return
 	}
 	key := state.target.definitions[state.fieldIndex].Value.Key
 	state.target.values[key] = value
+}
+
+// hotkeyRecordingBlocksSave reports whether the active recorder on target holds a rejected
+// shortcut (or, unless allowChecking, one whose availability probe is still running).
+func (c *hotkeyRecordingController) hotkeyRecordingBlocksSave(target *formFieldsState, allowChecking bool) bool {
+	state := c.Recording()
+	if state == nil || target == nil || state.target != target {
+		return false
+	}
+	rejected := state.rejected
+	return rejected || (!allowChecking && state.checking)
 }
 
 // stopHotkeyRecording releases both the local field and core's process-wide raw recorder.
@@ -310,7 +329,8 @@ func (c *hotkeyRecordingController) applyRecordedHotkey(payload recordedHotkeyPa
 	}
 	if canonical == state.display && !state.statusError {
 		// Recording the displayed main shortcut retries a failed registration.
-		if state.persistKey != "MainHotkey" || !c.generalSettings().Data().MainHotkeyRegistrationFailed {
+		// Table rows always re-probe: the displayed value may be a saved shortcut that never registered.
+		if state.idPrefix != "form-table-row" && (state.persistKey != "MainHotkey" || !c.generalSettings().Data().MainHotkeyRegistrationFailed) {
 			util.GetLogger().Info(state.diagnosticCtx, "hotkey UI candidate ignored: reason=unchanged")
 			return nil
 		}
@@ -320,6 +340,7 @@ func (c *hotkeyRecordingController) applyRecordedHotkey(payload recordedHotkeyPa
 			state.display = canonical
 			state.status = conflict
 			state.statusError = true
+			state.rejected = true
 			c.invalidate()
 			return nil
 		}
@@ -336,6 +357,7 @@ func (c *hotkeyRecordingController) applyRecordedHotkey(payload recordedHotkeyPa
 	state.display = canonical
 	state.status = state.hint
 	state.statusError = false
+	state.rejected = false
 	state.checking = true
 	c.invalidate()
 	util.Go(c.lifecycleCtx, "check recorded hotkey", func() {
@@ -390,14 +412,41 @@ func (c *hotkeyRecordingController) checkRecordedHotkey(state *hotkeyRecordingSt
 				c.acceptRecordedHotkey(state, hotkey)
 				return
 			}
+			if sameQueryHotkeyOwner(availability, c.formTables.activeFormTableEditor(), state, hotkey) {
+				c.acceptRecordedHotkey(state, hotkey)
+				return
+			}
 			state.display = hotkey
 			state.status = c.hotkeyConflictMessage(availability.ConflictType, availability.ConflictValue)
 			state.statusError = true
+			state.rejected = true
 			c.invalidate()
 			return
 		}
 		c.acceptRecordedHotkey(state, hotkey)
 	})
+}
+
+// sameQueryHotkeyOwner lets the edited Query Hotkey row re-record its own active shortcut.
+// New, cloned and previously disabled rows never own the chord.
+func sameQueryHotkeyOwner(availability contract.HotkeyAvailability, editor *formTableEditorState, state *hotkeyRecordingState, candidate string) bool {
+	if availability.ConflictType != "query" || state.idPrefix != "form-table-row" || editor == nil || editor.definition.Value.Key != "QueryHotkeys" || editor.rowForm != state.target || editor.rowIndex < 0 {
+		return false
+	}
+	if disabled, _ := editor.rowBase["Disabled"].(bool); disabled {
+		return false
+	}
+	original, _ := editor.rowBase["Hotkey"].(string)
+	candidate, original = strings.TrimSpace(candidate), strings.TrimSpace(original)
+	if candidate == "" || original == "" {
+		return false
+	}
+	candidateKey, candidateErr := utilhotkey.BindingKey(candidate)
+	originalKey, originalErr := utilhotkey.BindingKey(original)
+	if candidateErr == nil && originalErr == nil && candidateKey != "" && originalKey != "" {
+		return candidateKey == originalKey
+	}
+	return strings.EqualFold(candidate, original)
 }
 
 // sameTableHotkeyOwner identifies the original row, never a cloned or newly created row.
@@ -444,6 +493,7 @@ func (c *hotkeyRecordingController) acceptRecordedHotkey(state *hotkeyRecordingS
 	state.checking = false
 	state.status = state.hint
 	state.statusError = false
+	state.rejected = false
 	if editor := c.formTables.activeFormTableEditor(); editor != nil && editor.rowForm == state.target {
 		editor.status = ""
 	}

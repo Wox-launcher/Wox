@@ -59,9 +59,7 @@ func updateLocalHotkeySetting(ctx context.Context, settings *setting.WoxSetting,
 		if err := plugin.ValidateQueryHotkeysAgainstBindings(queryHotkeys, resultBindingsFromWoxSetting(settings)); err != nil {
 			return err
 		}
-		config := corehotkey.WoxConfigFromSetting(settings)
-		config.QueryHotkeys = queryHotkeys
-		if err := GetUIManager().registerWoxHotkeys(ctx, config, true); err != nil {
+		if err := GetUIManager().RegisterQueryHotkeys(ctx, queryHotkeys); err != nil {
 			return err
 		}
 		return settings.QueryHotkeys.Set(queryHotkeys)

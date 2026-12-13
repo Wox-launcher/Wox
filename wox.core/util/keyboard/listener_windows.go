@@ -117,7 +117,7 @@ func registerGlobalHotkey(modifiers Modifier, key Key, callback func(), maxAttem
 		return nil, err
 	}
 
-	hookFallback := windowsWinHookFallbackCombo(modifiers, key)
+	hookFallback := windowsShellHookFallbackCombo(modifiers, key)
 	if maxAttempts < 1 {
 		maxAttempts = 1
 	}
@@ -134,7 +134,7 @@ func registerGlobalHotkey(modifiers Modifier, key Key, callback func(), maxAttem
 		if uint32(errCode) != windowsErrorHotkeyAlreadyRegistered || attempt == maxAttempts {
 			break
 		}
-		// A Win chord the shell will not release is not a stale probe. Retrying
+		// A chord the shell will not release is not a stale probe. Retrying
 		// only delays the hook fallback below.
 		if hookFallback {
 			break
@@ -157,11 +157,15 @@ func registerGlobalHotkey(modifiers Modifier, key Key, callback func(), maxAttem
 	return &hotkeyRegistration{id: id, modifiers: modifiers, vk: uint32(vkCode)}, nil
 }
 
-// windowsWinHookFallbackCombo reports a Win chord that may be taken over by the
-// low-level hook when RegisterHotKey returns ERROR_HOTKEY_ALREADY_REGISTERED.
-// Exact Win+L is excluded: winlogon locks the workstation even if this process
-// swallows L, so accepting it would look successful while the machine still locks.
-func windowsWinHookFallbackCombo(modifiers Modifier, key Key) bool {
+// windowsShellHookFallbackCombo reports a shell-reserved chord that may be taken
+// over by the low-level hook when RegisterHotKey returns ERROR_HOTKEY_ALREADY_REGISTERED.
+// Win chords qualify, except exact Win+L: winlogon locks the workstation even if this
+// process swallows L, so accepting it would look successful while the machine still locks.
+// Exact Ctrl+Esc also qualifies because Explorer reserves it for the Start menu.
+func windowsShellHookFallbackCombo(modifiers Modifier, key Key) bool {
+	if modifiers == ModifierCtrl && key == KeyEscape {
+		return true
+	}
 	if modifiers&ModifierSuper == 0 {
 		return false
 	}
@@ -197,10 +201,10 @@ func probeRegisterHotkey(modifiers Modifier, key Key) (bool, uint32, error) {
 	return true, 0, nil
 }
 
-// hookHotkey emulates RegisterHotKey through the WH_KEYBOARD_LL hook for Win
-// chords the shell refuses to hand out. It consumes the main key while the exact
+// hookHotkey emulates RegisterHotKey through the WH_KEYBOARD_LL hook for
+// chords the shell refuses to hand out (Win chords and Ctrl+Esc). It consumes the main key while the exact
 // modifier set is held, fires once per physical press (MOD_NOREPEAT semantics),
-// and masks the Win release so Explorer does not open the Start menu. Unbound
+// and, when Win is part of the chord, masks the Win release so Explorer does not open the Start menu. Unbound
 // Win chords are left untouched, so Win+E and Win+R keep working until the user
 // assigns them.
 //
@@ -219,10 +223,12 @@ type hookHotkey struct {
 
 func registerHookHotkey(modifiers Modifier, key Key, callback func()) (HotkeyRegistration, error) {
 	hotkey := &hookHotkey{
-		modifiers:   modifiers,
-		key:         key,
-		callback:    callback,
-		sendWinMask: func() { C.woxKeyboardSendWinMaskKey() },
+		modifiers: modifiers,
+		key:       key,
+		callback:  callback,
+	}
+	if modifiers&ModifierSuper != 0 {
+		hotkey.sendWinMask = func() { C.woxKeyboardSendWinMaskKey() }
 	}
 	subscription, err := AddRawKeyListener(hotkey.handle)
 	if err != nil {
@@ -259,7 +265,9 @@ func (h *hookHotkey) handle(event RawKeyEvent) bool {
 	}
 
 	h.keyHeld = true
-	h.sendWinMask()
+	if h.modifiers&ModifierSuper != 0 && h.sendWinMask != nil {
+		h.sendWinMask()
+	}
 	util.Go(util.NewTraceContext(), "hook hotkey callback", h.callback)
 	return true
 }
