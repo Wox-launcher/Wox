@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"wox/account"
 	"wox/ai"
@@ -109,6 +110,7 @@ type Manager struct {
 	mainHotkeyWarningMu         sync.RWMutex
 	mainHotkeyWarning           string
 	mainHotkeyRegistrationError string
+	startupHotkeysPending       atomic.Bool
 	trayEmojiWarmMu             sync.Mutex
 	trayEmojiWarmInFlight       map[string]struct{}
 	trayMu                      sync.Mutex
@@ -289,6 +291,7 @@ func (m *Manager) RegisterAllHotkeys(ctx context.Context) error {
 	}
 	mainHotkey := settings.MainHotkey.Get()
 	m.syncMainHotkeyToolbarWarning(ctx, mainHotkey, err)
+	m.refreshDoctorToolbar(ctx)
 	return err
 }
 
@@ -708,6 +711,7 @@ func (m *Manager) registerWoxHotkeys(ctx context.Context, config corehotkey.WoxC
 		mainHotkey = setting.GetSettingManager().GetWoxSetting(ctx).MainHotkey.Get()
 	}
 	m.syncMainHotkeyToolbarWarning(ctx, mainHotkey, err)
+	m.refreshDoctorToolbar(ctx)
 	return err
 }
 

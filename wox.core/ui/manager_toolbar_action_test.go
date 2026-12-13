@@ -125,3 +125,29 @@ func TestSecondaryShowDoesNotConsumeUpdateNotice(t *testing.T) {
 		t.Fatal("secondary launcher was treated as primary")
 	}
 }
+
+// TestDoctorToolbarWaitsForDeferredStartupHotkeys ensures startup KDE portal registration
+// finishes before Doctor probes the Wayland shortcut binding status.
+func TestDoctorToolbarWaitsForDeferredStartupHotkeys(t *testing.T) {
+	primary := &toolbarWarningTestView{id: "primary"}
+	secondary := &toolbarWarningTestView{id: "secondary"}
+	manager := &Manager{
+		primaryView: primary,
+		views:       map[string]contract.View{"primary": primary, "secondary": secondary},
+	}
+	primaryCtx := util.WithSessionContext(context.Background(), "primary")
+	secondaryCtx := util.WithSessionContext(context.Background(), "secondary")
+
+	manager.startupHotkeysPending.Store(true)
+	if manager.shouldRefreshDoctorToolbar(context.Background()) || manager.shouldRefreshDoctorToolbar(primaryCtx) {
+		t.Fatal("Doctor toolbar probed before deferred startup hotkeys completed")
+	}
+
+	manager.startupHotkeysPending.Store(false)
+	if !manager.shouldRefreshDoctorToolbar(context.Background()) || !manager.shouldRefreshDoctorToolbar(primaryCtx) {
+		t.Fatal("Doctor toolbar did not resume after deferred startup hotkeys completed")
+	}
+	if manager.shouldRefreshDoctorToolbar(secondaryCtx) {
+		t.Fatal("Doctor toolbar unexpectedly probed for secondary session")
+	}
+}
