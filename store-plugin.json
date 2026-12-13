@@ -3,7 +3,7 @@
     "Id": "47b92e1d-fe3a-455f-a70f-c231a3e4c43e",
     "Name": "Obsidian",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Wox plugin to manage obsidian vault notes",
@@ -18,10 +18,10 @@
       "Darwin"
     ],
     "DateCreated": "2023-08-29 00:00:00",
-    "DateUpdated": "2026-12-09 10:07:23",
+    "DateUpdated": "2026-12-13 06:46:27",
     "StarCount": 5,
     "DownloadCount": 2238
-  ,"Permissions":{"Capabilities":["filesystem_read","open_folder","clipboard_write","open_url"],"AllowCustomFilesystem":true,"URLSchemes":["obsidian"]}},
+  ,"Permissions":{"Capabilities":["filesystem_read","open_folder","clipboard_write","open_url"],"AllowCustomFilesystem":true,"URLSchemes":["obsidian"]},"Widgets":[{"Id":"recent-notes","Name":"i18n:widget_recent_notes_name","Description":"i18n:widget_recent_notes_description"}],"I18n":{"en_US":{"widget_recent_notes_description":"Show recently modified Markdown notes from your Obsidian vaults","widget_recent_notes_name":"Recent Obsidian Notes"},"zh_CN":{"widget_recent_notes_description":"显示 Obsidian 笔记库中最近修改的 Markdown 笔记","widget_recent_notes_name":"Obsidian 最近笔记"}}},
   {
     "Id": "bf145a9f-4976-4486-a671-d44eb64c7cd0",
     "Name": "Sum Selection Numbers",
@@ -96,7 +96,7 @@
     "Id": "b5f1cd20-c38f-4c5f-8450-fdd066928e98",
     "Name": "Moodist",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Ambient sounds for focus and calm. Inspired by https://github.com/remvze/moodist",
@@ -111,15 +111,15 @@
       "Darwin"
     ],
     "DateCreated": "2024-06-06 23:51:00",
-    "DateUpdated": "2026-12-09 10:08:47",
+    "DateUpdated": "2026-12-13 06:49:35",
     "StarCount": 0,
     "DownloadCount": 1470
-  ,"Permissions":{"Capabilities":["audio"]}},
+  ,"Permissions":{"Capabilities":["audio"]},"Widgets":[{"Id":"saved-mixes","Name":"i18n:widget_name"}],"I18n":{"en_US":{"widget_name":"Saved mixes"},"zh_CN":{"widget_name":"已保存的混响"}}},
   {
     "Id": "aeb94d3d-9c39-4917-9cd0-a4cde95433a2",
     "Name": "Spotify",
     "Author": "Wox-launcher",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Spotify integration",
@@ -135,15 +135,15 @@
       "Linux"
     ],
     "DateCreated": "2024-07-05 15:00:00",
-    "DateUpdated": "2026-12-09 13:24:59",
+    "DateUpdated": "2026-12-13 06:46:48",
     "StarCount": 4,
     "DownloadCount": 1932
-  ,"Permissions":{"Network":["accounts.spotify.com","api.spotify.com"],"Capabilities":["open_url"]}},
+  ,"Permissions":{"Network":["accounts.spotify.com","api.spotify.com"],"Capabilities":["open_url"]},"Widgets":[{"Id":"now-playing","Name":"i18n:widget_now_playing_name","Description":"i18n:widget_now_playing_description"},{"Id":"recent-tracks","Name":"i18n:widget_recent_tracks_name","Description":"i18n:widget_recent_tracks_description"}],"I18n":{"en_US":{"widget_now_playing_description":"Show current Spotify track with playback controls","widget_now_playing_name":"Now Playing","widget_recent_tracks_description":"Show recently played Spotify tracks","widget_recent_tracks_name":"Recently Played"},"zh_CN":{"widget_now_playing_description":"显示当前 Spotify 播放曲目并控制播放","widget_now_playing_name":"正在播放","widget_recent_tracks_description":"显示最近播放的 Spotify 曲目","widget_recent_tracks_name":"最近播放"}}},
   {
     "Id": "9575a1fc-d81b-4947-bcce-bd075f118f3e",
     "Name": "RSS Reader",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Read RSS feeds",
@@ -159,10 +159,10 @@
       "Linux"
     ],
     "DateCreated": "2024-08-07 14:00:00",
-    "DateUpdated": "2026-12-09 10:07:09",
+    "DateUpdated": "2026-12-13 06:49:42",
     "StarCount": 1,
     "DownloadCount": 1442
-  ,"Permissions":{"Capabilities":["open_url"],"AllowCustomNetwork":true}},
+  ,"Permissions":{"Capabilities":["open_url"],"AllowCustomNetwork":true},"Widgets":[{"Id":"unread-articles","Name":"i18n:widget_name"}],"I18n":{"en_US":{"widget_name":"Unread articles"},"zh_CN":{"widget_name":"未读文章"}}},
   {
     "Id": "09785021-7f9e-4482-903a-51c90a585a7d",
     "Name": "Custom Commands",
@@ -191,7 +191,7 @@
     "Id": "6f920562-1570-4e63-991b-0b39e7d4a2e9",
     "Name": "每日60秒新闻",
     "Author": "qianlifeng",
-    "Version": "2.0.1",
+    "Version": "2.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "基于 https://60s.viki.moe/v2/60s 的每日新闻展示",
@@ -207,9 +207,9 @@
       "Linux"
     ],
     "DateCreated": "2025-08-25 21:15:00",
-    "DateUpdated": "2026-12-09 14:48:48",
+    "DateUpdated": "2026-12-13 06:45:47",
     "StarCount": 0
-  ,"Permissions":{"Network":["60s.viki.moe","60s.b23.run"],"Capabilities":["open_url","clipboard_write"]}},
+  ,"Permissions":{"Network":["60s.viki.moe","60s.b23.run"],"Capabilities":["open_url","clipboard_write"]},"Widgets":[{"Id":"daily-news","Name":"i18n:widget_news_name","Description":"i18n:widget_news_description"}],"I18n":{"en_US":{"widget_news_description":"Read today's 60-second news headlines on the homepage.","widget_news_name":"Daily 60s News"},"zh_CN":{"widget_news_description":"在首页浏览每日 60 秒新闻要点。","widget_news_name":"每日 60 秒新闻"}}},
   {
     "Id": "25cb95b8-af4c-4ccb-82d6-38843a9999c1",
     "Name": "UUID Generator",
@@ -337,7 +337,7 @@
     "Id": "c6f8712d-18a5-46f2-92e1-603964f4dd00",
     "Name": "Strava",
     "Author": "Wox-launcher",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
@@ -353,18 +353,11 @@
       "linux"
     ],
     "DateCreated": "2025-12-26 14:47:00",
-    "DateUpdated": "2026-12-09 13:24:40",
-    "I18n": {
-      "en_US": {
-        "plugin_description": "A plugin to interact with Strava workouts"
-      },
-      "zh_CN": {
-        "plugin_description": "一个与 Strava 运动交互的插件"
-      }
-    },
+    "DateUpdated": "2026-12-13 06:46:55",
+    "I18n": {"en_US":{"plugin_description":"A plugin to interact with Strava workouts","widget_recent_description":"Show your latest Strava workouts and open them in the browser.","widget_recent_name":"Recent Workouts","widget_stats_description":"Total distance, workout count, and active time for the selected period.","widget_stats_name":"Strava Summary"},"zh_CN":{"plugin_description":"一个与 Strava 运动交互的插件","widget_recent_description":"展示最近的 Strava 训练记录并一键打开详情。","widget_recent_name":"最近训练记录","widget_stats_description":"查看近期训练总距离、次数与总时长。","widget_stats_name":"Strava 训练统计"}},
     "StarCount": 0,
     "DownloadCount": 1222
-  ,"Permissions":{"Network":["www.strava.com","strava.qlf.workers.dev"],"Capabilities":["open_url"]}},
+  ,"Permissions":{"Network":["www.strava.com","strava.qlf.workers.dev"],"Capabilities":["open_url"]},"Widgets":[{"Id":"activity-stats","Name":"i18n:widget_stats_name","Description":"i18n:widget_stats_description"},{"Id":"recent-activities","Name":"i18n:widget_recent_name","Description":"i18n:widget_recent_description"}]},
   {
     "Id": "cb491ba6-e73f-4434-922e-738a55f87558",
     "Name": "i18n:plugin_name",
@@ -435,7 +428,7 @@
     "Id": "66c21ce1-f296-49dd-b75b-f05e76743c93",
     "Name": "Memos",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
@@ -451,18 +444,11 @@
       "linux"
     ],
     "DateCreated": "2026-01-05 15:40:00",
-    "DateUpdated": "2026-12-09 13:24:48",
-    "I18n": {
-      "en_US": {
-        "plugin_description": "Memos - View list, search, and create memos"
-      },
-      "zh_CN": {
-        "plugin_description": "Memos - 查看列表，搜索和创建备忘录"
-      }
-    },
+    "DateUpdated": "2026-12-13 06:46:14",
+    "I18n": {"en_US":{"plugin_description":"Memos - View list, search, and create memos","widget_memos_description":"Show your latest Memos notes and open them in the browser.","widget_memos_name":"Recent Memos"},"zh_CN":{"plugin_description":"Memos - 查看列表，搜索和创建备忘录","widget_memos_description":"展示最近的 Memos 备忘录并一键打开。","widget_memos_name":"最近备忘录"}},
     "StarCount": 0,
     "DownloadCount": 1440
-  ,"Permissions":{"Network":["demo.usememos.com"],"Capabilities":["open_url","clipboard_write"],"AllowCustomNetwork":true}},
+  ,"Permissions":{"Network":["demo.usememos.com"],"Capabilities":["open_url","clipboard_write"],"AllowCustomNetwork":true},"Widgets":[{"Id":"recent-memos","Name":"i18n:widget_memos_name","Description":"i18n:widget_memos_description"}]},
   {
     "Id": "4da3959b-cb61-43a7-865c-7fde658340fa",
     "Name": "Currency Converter",
@@ -526,7 +512,7 @@
     "Id": "2f326a0c-cd9f-4ddf-9b45-f8abf082283f",
     "Name": "i18n:plugin_name",
     "Author": "Wox-launcher",
-    "Version": "0.8.1",
+    "Version": "0.9.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_desc",
@@ -542,25 +528,16 @@
       "Linux"
     ],
     "DateCreated": "2026-03-08 15:56:00",
-    "DateUpdated": "2026-12-09 10:11:24",
-    "I18n": {
-      "en_US": {
-        "plugin_name": "AI Quota",
-        "plugin_desc": "Show AI rate limits inside Wox"
-      },
-      "zh_CN": {
-        "plugin_name": "AI额度",
-        "plugin_desc": "在 Wox 中显示 AI 限额用量"
-      }
-    },
+    "DateUpdated": "2026-12-13 06:47:04",
+    "I18n": {"en_US":{"plugin_desc":"Show AI rate limits inside Wox","plugin_name":"AI Quota","widget_name":"Remaining AI quota"},"pt_BR":{"widget_name":"Cota de IA restante"},"zh_CN":{"plugin_desc":"在 Wox 中显示 AI 限额用量","plugin_name":"AI额度","widget_name":"AI 剩余额度"}},
     "StarCount": 0,
     "DownloadCount": 1427
-  },
+  ,"Widgets":[{"Id":"service-quota","Name":"i18n:widget_name"}]},
   {
     "Id": "a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
@@ -576,20 +553,11 @@
       "Linux"
     ],
     "DateCreated": "2026-03-17 21:20:46",
-    "DateUpdated": "2026-12-09 13:23:59",
-    "I18n": {
-      "en_US": {
-        "plugin_name": "Git Projects",
-        "plugin_description": "Quick search and manage local Git projects"
-      },
-      "zh_CN": {
-        "plugin_name": "Git 项目",
-        "plugin_description": "快速搜索和管理本地 Git 项目"
-      }
-    },
+    "DateUpdated": "2026-12-13 06:46:34",
+    "I18n": {"en_US":{"plugin_description":"Quick search and manage local Git projects","plugin_name":"Git Projects","widget_recent_projects_description":"Show recently updated local Git repositories","widget_recent_projects_name":"Recent Git Projects"},"zh_CN":{"plugin_description":"快速搜索和管理本地 Git 项目","plugin_name":"Git 项目","widget_recent_projects_description":"显示最近有提交的本地 Git 项目并一键打开","widget_recent_projects_name":"最近 Git 项目"}},
     "StarCount": 0,
     "DownloadCount": 1491
-  ,"Permissions":{"Network":["github.com"],"Capabilities":["filesystem_read","open_folder","clipboard_write","open_url"]}},
+  ,"Permissions":{"Network":["github.com"],"Capabilities":["filesystem_read","open_folder","clipboard_write","open_url"]},"Widgets":[{"Id":"recent-projects","Name":"i18n:widget_recent_projects_name","Description":"i18n:widget_recent_projects_description"}]},
   {
     "Id": "6dd42f91-009d-4d14-909c-97f25454eea7",
     "Name": "i18n:plugin_name",
@@ -869,7 +837,7 @@
     "Id": "2662238b-f605-4f99-a90e-e08e1dec2772",
     "Name": "i18n:plugin_name",
     "Author": "Wox-Launcher",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
@@ -885,20 +853,11 @@
       "Linux"
     ],
     "DateCreated": "2026-06-12 20:40:00",
-    "DateUpdated": "2026-12-09 13:24:29",
-    "I18n": {
-      "en_US": {
-        "plugin_name": "World Cup",
-        "plugin_description": "See FIFA World Cup 2026 matches, results, and live scores."
-      },
-      "zh_CN": {
-        "plugin_name": "世界杯",
-        "plugin_description": "查看 FIFA 2026 世界杯赛程、赛果和实时比分。"
-      }
-    },
+    "DateUpdated": "2026-12-13 06:47:00",
+    "I18n": {"en_US":{"plugin_description":"See FIFA World Cup 2026 matches, results, and live scores.","plugin_name":"World Cup","widget_matches_description":"Track live scores, upcoming fixtures, and recent World Cup results.","widget_matches_name":"World Cup Matches"},"zh_CN":{"plugin_description":"查看 FIFA 2026 世界杯赛程、赛果和实时比分。","plugin_name":"世界杯","widget_matches_description":"查看世界杯实时比分、即将开始的赛程和近期赛果。","widget_matches_name":"世界杯赛程与比分"}},
     "StarCount": 0,
     "DownloadCount": 1240
-  ,"Permissions":{"Network":["api.fifa.com"],"Capabilities":["open_url","clipboard_write"]}},
+  ,"Permissions":{"Network":["api.fifa.com"],"Capabilities":["open_url","clipboard_write"]},"Widgets":[{"Id":"matches","Name":"i18n:widget_matches_name","Description":"i18n:widget_matches_description"}]},
   {
     "Id": "c1d2e3f4-a5b6-7c8d-9e0f-1a2b3c4d5e6f",
     "Name": "VSCode Projects",
@@ -1095,7 +1054,7 @@
     "Id": "a7c3e9f2-4b81-4d6e-9f1a-2c8d5e0b7a13",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "2.0.0",
+    "Version": "2.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
@@ -1111,19 +1070,10 @@
       "Linux"
     ],
     "DateCreated": "2026-09-01 23:37:00",
-    "DateUpdated": "2026-12-09 13:50:12",
-    "I18n": {
-      "en_US": {
-        "plugin_name": "Hacker News",
-        "plugin_description": "Browse Hacker News stories and discussions"
-      },
-      "zh_CN": {
-        "plugin_name": "Hacker News",
-        "plugin_description": "浏览 Hacker News 首页、话题和讨论"
-      }
-    },
+    "DateUpdated": "2026-12-13 06:46:07",
+    "I18n": {"en_US":{"plugin_description":"Browse Hacker News stories and discussions","plugin_name":"Hacker News","widget.stories_description":"Browse top stories from your chosen Hacker News topic","widget.stories_name":"Hacker News"},"zh_CN":{"plugin_description":"浏览 Hacker News 首页、话题和讨论","plugin_name":"Hacker News","widget.stories_description":"浏览指定话题的 Hacker News 热门内容","widget.stories_name":"Hacker News"}},
     "StarCount": 0
-  ,"Permissions":{"Network":["hnrss.org","hn.algolia.com"],"Capabilities":["open_url","clipboard_write"]}},
+  ,"Permissions":{"Network":["hnrss.org","hn.algolia.com"],"Capabilities":["open_url","clipboard_write"]},"Widgets":[{"Id":"stories","Name":"i18n:widget.stories_name","Description":"i18n:widget.stories_description"}]},
   {
     "Id": "e6c4a8b1-2f7d-4c19-9a5e-8d3b1f0e6a24",
     "Name": "i18n:plugin_name",
@@ -1261,7 +1211,7 @@
     "Id": "35E4296B-89E2-492E-977B-0120ECCB5C95",
     "Name": "i18n:plugin_name",
     "Author": "Wox-Launcher",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "wasm",
     "Description": "i18n:plugin_description",
@@ -1277,20 +1227,11 @@
       "Linux"
     ],
     "DateCreated": "2026-09-06 18:03:00",
-    "DateUpdated": "2026-12-09 10:06:59",
-    "I18n": {
-      "en_US": {
-        "plugin_name": "GitHub",
-        "plugin_description": "Manage GitHub issues and notifications"
-      },
-      "zh_CN": {
-        "plugin_name": "GitHub",
-        "plugin_description": "管理 GitHub 的 issues 和通知"
-      }
-    },
+    "DateUpdated": "2026-12-13 06:45:59",
+    "I18n": {"en_US":{"plugin_description":"Manage GitHub issues and notifications","plugin_name":"GitHub","widget_name":"Unread notifications"},"zh_CN":{"plugin_description":"管理 GitHub 的 issues 和通知","plugin_name":"GitHub","widget_name":"未读通知"}},
     "StarCount": 0,
     "DownloadCount": 1258
-  ,"Permissions":{"Network":["api.github.com"],"Capabilities":["open_url","clipboard_write"]}},
+  ,"Permissions":{"Network":["api.github.com"],"Capabilities":["open_url","clipboard_write"]},"Widgets":[{"Id":"unread-notifications","Name":"i18n:widget_name"}]},
   {
     "Id": "73c73b8b-ef35-4d50-a2ca-e53484cd9561",
     "Name": "Notion",
@@ -1569,7 +1510,7 @@
     "Id": "7c1a0e4e-6b2d-4f5a-9c31-2a8e5d0b7f14",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "2.0.0",
+    "Version": "2.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
@@ -1585,19 +1526,10 @@
       "Linux"
     ],
     "DateCreated": "2026-09-24 09:59:55",
-    "DateUpdated": "2026-12-09 13:50:31",
-    "I18n": {
-      "en_US": {
-        "plugin_name": "Weather",
-        "plugin_description": "Current weather and the next few days from wttr.in."
-      },
-      "zh_CN": {
-        "plugin_name": "天气",
-        "plugin_description": "用 wttr.in 查看当前天气和未来几天。"
-      }
-    },
+    "DateUpdated": "2026-12-13 06:49:55",
+    "I18n": {"en_US":{"plugin_description":"Current weather and the next few days from wttr.in.","plugin_name":"Weather","widget_description":"Current conditions and daily temperatures for a location.","widget_name":"Weather and forecast"},"zh_CN":{"plugin_description":"用 wttr.in 查看当前天气和未来几天。","plugin_name":"天气","widget_description":"查看指定地点的当前天气和未来几天的气温。","widget_name":"实时天气与预报"}},
     "StarCount": 0
-  ,"Permissions":{"Network":["wttr.in"],"Capabilities":["open_url","clipboard_write","plugin_tools"]}},
+  ,"Permissions":{"Network":["wttr.in"],"Capabilities":["open_url","clipboard_write","plugin_tools"]},"Widgets":[{"Id":"weather","Name":"i18n:widget_name","Description":"i18n:widget_description"}]},
   {
     "Id": "32457cd4-8e0d-4826-a9f6-1656d7197202",
     "Name": "i18n:plugin_name",
@@ -1635,7 +1567,7 @@
     "Id": "c3a91e47-8d2b-4f65-a1c0-6e9b4d7f2a18",
     "Name": "i18n:plugin_name",
     "Author": "Wox-Launcher",
-    "Version": "1.1.3",
+    "Version": "1.2.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
@@ -1649,20 +1581,11 @@
       "Windows"
     ],
     "DateCreated": "2026-09-27 18:21:26",
-    "DateUpdated": "2026-12-09 10:11:17",
-    "I18n": {
-      "en_US": {
-        "plugin_name": "Games",
-        "plugin_description": "Search installed games from Steam, Epic, GOG, Ubisoft Connect, EA, Battle.net, Xbox, and itch.io."
-      },
-      "zh_CN": {
-        "plugin_name": "游戏",
-        "plugin_description": "搜索 Steam、Epic、GOG、Ubisoft Connect、EA、Battle.net、Xbox 和 itch.io 里已安装的游戏。"
-      }
-    },
+    "DateUpdated": "2026-12-13 06:45:53",
+    "I18n": {"en_US":{"plugin_description":"Search installed games from Steam, Epic, GOG, Ubisoft Connect, EA, Battle.net, Xbox, and itch.io.","plugin_name":"Games","widget_games_description":"Launch your favorite or installed games from the homepage.","widget_games_name":"Games"},"zh_CN":{"plugin_description":"搜索 Steam、Epic、GOG、Ubisoft Connect、EA、Battle.net、Xbox 和 itch.io 里已安装的游戏。","plugin_name":"游戏","widget_games_description":"在首页快速启动收藏或已安装的游戏。","widget_games_name":"快捷游戏"}},
     "StarCount": 0,
     "DownloadCount": 595
-  },
+  ,"Widgets":[{"Id":"favorite-games","Name":"i18n:widget_games_name","Description":"i18n:widget_games_description","SupportedOS":["Windows"]}]},
   {
     "Id": "9d778a44-0185-4cd5-81eb-b7b019fd7c3f",
     "Name": "IMDB",
@@ -2026,36 +1949,11 @@
     "Id": "b18d674a-0ae0-4d20-bd11-c5268b069306",
     "Name": "i18n:plugin_timer_plugin_name",
     "Author": "Wox Launcher",
-    "Version": "1.4.0",
+    "Version": "1.5.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_timer_plugin_description",
-    "I18n": {
-      "en_US": {
-        "plugin_timer_plugin_name": "Timer",
-        "plugin_timer_plugin_description": "Create and manage countdown timers"
-      },
-      "zh_CN": {
-        "plugin_timer_plugin_name": "计时器",
-        "plugin_timer_plugin_description": "创建和管理倒计时"
-      },
-      "ru_RU": {
-        "plugin_timer_plugin_name": "Таймер",
-        "plugin_timer_plugin_description": "Создание и управление таймерами"
-      },
-      "pt_BR": {
-        "plugin_timer_plugin_name": "Temporizador",
-        "plugin_timer_plugin_description": "Criar e gerenciar temporizadores"
-      },
-      "ko_KR": {
-        "plugin_timer_plugin_name": "타이머",
-        "plugin_timer_plugin_description": "카운트다운 타이머를 만들고 관리합니다"
-      },
-      "ja_JP": {
-        "plugin_timer_plugin_name": "タイマー",
-        "plugin_timer_plugin_description": "カウントダウンタイマーを作成して管理"
-      }
-    },
+    "I18n": {"en_US":{"plugin_timer_plugin_description":"Create and manage countdown timers","plugin_timer_plugin_name":"Timer","widget_name":"Next timer"},"ja_JP":{"plugin_timer_plugin_description":"カウントダウンタイマーを作成して管理","plugin_timer_plugin_name":"タイマー","widget_name":"次のタイマー"},"ko_KR":{"plugin_timer_plugin_description":"카운트다운 타이머를 만들고 관리합니다","plugin_timer_plugin_name":"타이머","widget_name":"다음 타이머"},"pt_BR":{"plugin_timer_plugin_description":"Criar e gerenciar temporizadores","plugin_timer_plugin_name":"Temporizador","widget_name":"Próximo temporizador"},"ru_RU":{"plugin_timer_plugin_description":"Создание и управление таймерами","plugin_timer_plugin_name":"Таймер","widget_name":"Ближайший таймер"},"zh_CN":{"plugin_timer_plugin_description":"创建和管理倒计时","plugin_timer_plugin_name":"计时器","widget_name":"下一个计时器"}},
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Timer/main/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Timer",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Timer/releases/latest/download/wox.plugin.timer.wox",
@@ -2068,10 +1966,10 @@
       "Darwin"
     ],
     "DateCreated": "2026-11-03 16:57:33",
-    "DateUpdated": "2026-12-09 10:06:43",
+    "DateUpdated": "2026-12-13 06:49:48",
     "StarCount": 0,
     "DownloadCount": 22
-  ,"Permissions":{"Capabilities":["window","alarm","audio"]}},
+  ,"Permissions":{"Capabilities":["window","alarm","audio"]},"Widgets":[{"Id":"next-timer","Name":"i18n:widget_name"}]},
   {
     "Id": "eaadbcea-c907-4efe-b09b-dfc56e1dc758",
     "Name": "i18n:plugin_dictation_plugin_name",
@@ -2204,7 +2102,7 @@
     "Id": "2bc0acfb-88c9-49d1-9acf-7d93ab315a53",
     "Name": "i18n:radio_name",
     "Author": "qianlifeng",
-    "Version": "2.0.0",
+    "Version": "2.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "wasm",
     "Description": "i18n:radio_description",
@@ -2220,34 +2118,9 @@
       "Linux"
     ],
     "DateCreated": "2026-11-08 17:00:20",
-    "DateUpdated": "2026-12-09 10:09:00",
-    "I18n": {
-      "en_US": {
-        "radio_name": "Radio",
-        "radio_description": "Play internet radio in Wox"
-      },
-      "zh_CN": {
-        "radio_name": "电台",
-        "radio_description": "在 Wox 中收听网络电台"
-      },
-      "ru_RU": {
-        "radio_name": "Радио",
-        "radio_description": "Слушайте интернет-радио в Wox"
-      },
-      "pt_BR": {
-        "radio_name": "Rádio",
-        "radio_description": "Ouça rádio pela internet no Wox"
-      },
-      "ko_KR": {
-        "radio_name": "라디오",
-        "radio_description": "Wox에서 인터넷 라디오를 들으세요"
-      },
-      "ja_JP": {
-        "radio_name": "ラジオ",
-        "radio_description": "Wox でインターネットラジオを聴く"
-      }
-    }
-  ,"Permissions":{"Network":["de1.api.radio-browser.info"],"Capabilities":["audio","alarm"],"AllowCustomNetwork":true}},
+    "DateUpdated": "2026-12-13 06:46:41",
+    "I18n": {"en_US":{"radio_description":"Play internet radio in Wox","radio_name":"Radio","widget_favorites_description":"Quickly tune in to your favorite radio stations","widget_favorites_name":"Favorite Stations","widget_now_playing_description":"Show the current internet radio station with playback controls","widget_now_playing_name":"Radio Player"},"ja_JP":{"radio_description":"Wox でインターネットラジオを聴く","radio_name":"ラジオ"},"ko_KR":{"radio_description":"Wox에서 인터넷 라디오를 들으세요","radio_name":"라디오"},"pt_BR":{"radio_description":"Ouça rádio pela internet no Wox","radio_name":"Rádio"},"ru_RU":{"radio_description":"Слушайте интернет-радио в Wox","radio_name":"Радио"},"zh_CN":{"radio_description":"在 Wox 中收听网络电台","radio_name":"电台","widget_favorites_description":"一键收听你收藏的网络电台","widget_favorites_name":"收藏电台","widget_now_playing_description":"显示当前播放的网络电台并控制播放","widget_now_playing_name":"电台播放器"}}
+  ,"Permissions":{"Network":["de1.api.radio-browser.info"],"Capabilities":["audio","alarm"],"AllowCustomNetwork":true},"Widgets":[{"Id":"now-playing","Name":"i18n:widget_now_playing_name","Description":"i18n:widget_now_playing_description"},{"Id":"favorite-stations","Name":"i18n:widget_favorites_name","Description":"i18n:widget_favorites_description"}]},
   {
     "Id": "31ea5f56-fd15-40ca-bb98-e4ae369ee8e8",
     "Name": "i18n:plugin_name",
@@ -2687,7 +2560,7 @@
     "Id": "4d8b0a4e-1fd5-4d96-9c51-6d64793683fa",
     "Name": "i18n:plugin_notes_plugin_name",
     "Author": "Wox Launcher",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "wasm",
     "Description": "i18n:plugin_notes_plugin_description",
@@ -2703,7 +2576,7 @@
       "Darwin"
     ],
     "DateCreated": "2026-12-09 18:13:15",
-    "DateUpdated": "2026-12-09 10:09:28",
+    "DateUpdated": "2026-12-13 06:46:19",
     "Permissions": {
       "Capabilities": [
         "window",
@@ -2711,17 +2584,8 @@
         "open_url"
       ]
     },
-    "I18n": {
-      "en_US": {
-        "plugin_notes_plugin_name": "Notes",
-        "plugin_notes_plugin_description": "Fast floating notes with rich text and Cloud Sync"
-      },
-      "zh_CN": {
-        "plugin_notes_plugin_name": "笔记",
-        "plugin_notes_plugin_description": "支持富文本和云同步的轻量浮动笔记"
-      }
-    }
-  },
+    "I18n": {"en_US":{"plugin_notes_plugin_description":"Fast floating notes with rich text and Cloud Sync","plugin_notes_plugin_name":"Notes","plugin_notes_widget_description":"Show recent or favorite notes with quick access","plugin_notes_widget_name":"Recent Notes"},"zh_CN":{"plugin_notes_plugin_description":"支持富文本和云同步的轻量浮动笔记","plugin_notes_plugin_name":"笔记","plugin_notes_widget_description":"显示最近或收藏的笔记并一键打开","plugin_notes_widget_name":"最近笔记"}}
+  ,"Widgets":[{"Id":"recent-notes","Name":"i18n:plugin_notes_widget_name","Description":"i18n:plugin_notes_widget_description"}]},
   {
     "Id": "f4200bd2-291c-4214-a125-a1a6c26c5805",
     "Name": "Obsidian Quick Capture",
