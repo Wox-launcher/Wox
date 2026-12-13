@@ -425,6 +425,27 @@ from .models.window import (
     PluginWindowContent,
     PluginWindow,
 )
+from .widget import (
+    GetWidgetSnapshotsOption,
+    GetWidgetSnapshotsResult,
+    RunWidgetActionOption,
+    RunWidgetActionResult,
+    WidgetAction,
+    WidgetChart,
+    WidgetChartPage,
+    WidgetClock,
+    WidgetEmptyState,
+    WidgetItem,
+    WidgetLineSeries,
+    WidgetMedia,
+    WidgetMetric,
+    WidgetRequest,
+    WidgetSnapshot,
+    WidgetStatus,
+    WidgetTextSpan,
+    WidgetTimedPoint,
+    WidgetTimer,
+)
 
 __all__: List[str] = [
     "HotkeyKind",
@@ -660,6 +681,26 @@ __all__: List[str] = [
     "WoxViewSession",
     "create_wox_view",
     "wox_view_node",
+    # Widgets
+    "GetWidgetSnapshotsOption",
+    "GetWidgetSnapshotsResult",
+    "RunWidgetActionOption",
+    "RunWidgetActionResult",
+    "WidgetAction",
+    "WidgetChart",
+    "WidgetChartPage",
+    "WidgetClock",
+    "WidgetEmptyState",
+    "WidgetItem",
+    "WidgetLineSeries",
+    "WidgetMedia",
+    "WidgetMetric",
+    "WidgetRequest",
+    "WidgetSnapshot",
+    "WidgetStatus",
+    "WidgetTextSpan",
+    "WidgetTimedPoint",
+    "WidgetTimer",
 ]
 
 
