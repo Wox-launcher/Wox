@@ -20,12 +20,28 @@ export function githubSource(plugin) {
   return null;
 }
 
+// Human-readable repository or gist name for progress output.
+function formatSourceLabel(source) {
+  if (source.type === "gist") return `gist:${source.owner}/${source.name}`;
+  return `${source.owner}/${source.name || source.repo}`;
+}
+
+// Describe a counter change, keeping unknown distinct from zero.
+export function formatStatChange(before, after) {
+  if (before === undefined && after !== undefined) return `unknown -> ${after}`;
+  if (before !== undefined && after === undefined) return `${before} -> unknown`;
+  const delta = after - before;
+  return `${before} -> ${after} (${delta > 0 ? `+${delta}` : delta})`;
+}
+
 // Fetch counts in batches; inaccessible sources stay unknown rather than appearing to have zero stars.
-export async function fetchPluginStars(plugins, token, fetchImpl = fetch) {
-  const sources = plugins.map((plugin) => ({ id: plugin.Id, source: githubSource(plugin) })).filter((item) => item.source);
+// onProgress receives batch and per-repository change events so long runs stay observable.
+export async function fetchPluginStars(plugins, token, fetchImpl = fetch, onProgress = null) {
+  const sources = plugins.map((plugin) => ({ id: plugin.Id, plugin, source: githubSource(plugin) })).filter((item) => item.source);
   const stars = {};
   for (let offset = 0; offset < sources.length; offset += 25) {
     const batch = sources.slice(offset, offset + 25);
+    onProgress?.({ phase: "stars", type: "batch", start: offset + 1, end: offset + batch.length, total: sources.length });
     const fields = batch.map(({ source }, index) => {
       const owner = JSON.stringify(source.owner);
       const name = JSON.stringify(source.name);
@@ -43,10 +59,12 @@ export async function fetchPluginStars(plugins, token, fetchImpl = fetch) {
     const result = await response.json();
     const unexpectedErrors = result.errors?.filter((error) => error.type !== "NOT_FOUND") || [];
     if (unexpectedErrors.length || !result.data) throw new Error(`GitHub GraphQL: ${JSON.stringify(unexpectedErrors.length ? unexpectedErrors : result.errors)}`);
-    batch.forEach(({ id, source }, index) => {
+    batch.forEach(({ id, plugin, source }, index) => {
       const entry = result.data[`p${index}`];
       const count = source.type === "gist" ? entry?.gist?.stargazerCount : entry?.stargazerCount;
       if (Number.isInteger(count) && count >= 0) stars[id] = count;
+      const next = Object.hasOwn(stars, id) ? stars[id] : undefined;
+      if (plugin.StarCount !== next) onProgress?.({ phase: "stars", type: "change", repo: formatSourceLabel(source), before: plugin.StarCount, after: next });
     });
   }
   return stars;
@@ -67,12 +85,21 @@ export function releaseAssetSource(plugin) {
 }
 
 // Batch repositories and count matching assets in at most 200 releases, ordered by creation time.
-export async function fetchPluginDownloads(plugins, token, fetchImpl = fetch) {
+export async function fetchPluginDownloads(plugins, token, fetchImpl = fetch, onProgress = null) {
   const downloads = {};
-  let pending = plugins.map((plugin) => ({ id: plugin.Id, source: releaseAssetSource(plugin), cursor: null, pages: 0, total: 0, matched: false })).filter((item) => item.source);
+  let pending = plugins.map((plugin) => ({ id: plugin.Id, plugin, source: releaseAssetSource(plugin), cursor: null, pages: 0, total: 0, matched: false })).filter((item) => item.source);
+  const total = pending.length;
+  let completed = 0;
+  // Called once per repository when it needs no further release pages.
+  const finish = (item) => {
+    completed++;
+    const next = item.matched ? downloads[item.id] : undefined;
+    if (item.plugin.DownloadCount !== next) onProgress?.({ phase: "downloads", type: "change", repo: formatSourceLabel({ type: "repository", owner: item.source.owner, name: item.source.repo }), before: item.plugin.DownloadCount, after: next });
+  };
   while (pending.length) {
     const batch = pending.slice(0, 25);
     pending = pending.slice(25);
+    onProgress?.({ phase: "downloads", type: "batch", batchSize: batch.length, completed, total });
     const fields = batch.map(({ source, cursor }, index) => {
       const after = cursor ? `, after: ${JSON.stringify(cursor)}` : "";
       return `p${index}: repository(owner: ${JSON.stringify(source.owner)}, name: ${JSON.stringify(source.repo)}) { releases(first: 100, orderBy: {field: CREATED_AT, direction: DESC}${after}) { pageInfo { hasNextPage endCursor } nodes { isDraft releaseAssets(first: 1, name: ${JSON.stringify(source.name)}) { nodes { name downloadCount } } } } }`;
@@ -89,7 +116,10 @@ export async function fetchPluginDownloads(plugins, token, fetchImpl = fetch) {
     if (unexpectedErrors.length || !result.data) throw new Error(`GitHub GraphQL: ${JSON.stringify(unexpectedErrors.length ? unexpectedErrors : result.errors)}`);
     batch.forEach((item, index) => {
       const releases = result.data[`p${index}`]?.releases;
-      if (!releases) return;
+      if (!releases) {
+        finish(item);
+        return;
+      }
       for (const release of releases.nodes) {
         if (release.isDraft) continue;
         for (const asset of release.releaseAssets.nodes) {
@@ -106,30 +136,49 @@ export async function fetchPluginDownloads(plugins, token, fetchImpl = fetch) {
         if (!releases.pageInfo.endCursor || releases.pageInfo.endCursor === item.cursor) throw new Error("Invalid GitHub releases pagination cursor");
         item.cursor = releases.pageInfo.endCursor;
         pending.push(item);
-      } else if (item.matched) {
-        downloads[item.id] = item.total;
+      } else {
+        if (item.matched) downloads[item.id] = item.total;
+        finish(item);
       }
     });
   }
   return downloads;
 }
 
-// Update only statistics, retaining every other catalog field.
+// Update only statistics, retaining every other catalog field. Returns the plugins whose counters changed.
 export function updatePluginStats(plugins, stars, downloads) {
+  const changes = [];
   for (const plugin of plugins) {
+    const previousStars = plugin.StarCount;
+    const previousDownloads = plugin.DownloadCount;
     if (Object.hasOwn(stars, plugin.Id)) plugin.StarCount = stars[plugin.Id];
     else delete plugin.StarCount;
     if (Object.hasOwn(downloads, plugin.Id)) plugin.DownloadCount = downloads[plugin.Id];
     else delete plugin.DownloadCount;
+    const starChanged = previousStars !== plugin.StarCount;
+    const downloadChanged = previousDownloads !== plugin.DownloadCount;
+    if (starChanged || downloadChanged) changes.push({ id: plugin.Id, starChanged, downloadChanged });
   }
+  return changes;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (!process.env.GITHUB_TOKEN) throw new Error("GITHUB_TOKEN is required to fetch plugin statistics");
   const plugins = JSON.parse(await readFile(catalogPath, "utf8"));
-  const stars = await fetchPluginStars(plugins, process.env.GITHUB_TOKEN);
-  const downloads = await fetchPluginDownloads(plugins, process.env.GITHUB_TOKEN);
-  updatePluginStats(plugins, stars, downloads);
+  console.log(`Syncing stats for ${plugins.length} plugins...`);
+  const log = (event) => {
+    if (event.type === "change") {
+      console.log(`  ${event.repo}: ${event.phase} ${formatStatChange(event.before, event.after)}`);
+    } else if (event.phase === "stars") {
+      console.log(`[stars] Fetching ${event.start}-${event.end}/${event.total}...`);
+    } else {
+      console.log(`[downloads] Fetching ${event.batchSize} repos (${event.completed}/${event.total} done)...`);
+    }
+  };
+  const stars = await fetchPluginStars(plugins, process.env.GITHUB_TOKEN, fetch, log);
+  const downloads = await fetchPluginDownloads(plugins, process.env.GITHUB_TOKEN, fetch, log);
+  const changes = updatePluginStats(plugins, stars, downloads);
+  console.log(changes.length ? `Updated ${changes.length} plugins (stars: ${changes.filter((c) => c.starChanged).length} changed, downloads: ${changes.filter((c) => c.downloadChanged).length} changed).` : "No stat changes.");
   await writeFile(catalogPath, `${JSON.stringify(plugins, null, 2)}\n`);
   console.log(`Fetched star counts for ${Object.keys(stars).length} and download counts for ${Object.keys(downloads).length} of ${plugins.length} plugins.`);
 }

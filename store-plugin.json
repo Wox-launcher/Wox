@@ -20,7 +20,7 @@
     "DateCreated": "2023-08-29 00:00:00",
     "DateUpdated": "2026-12-13 06:46:27",
     "StarCount": 5,
-    "DownloadCount": 2238,
+    "DownloadCount": 3383,
     "Permissions": {
       "Capabilities": [
         "filesystem_read",
@@ -74,7 +74,7 @@
     "DateCreated": "2024-02-03 15:49:00",
     "DateUpdated": "2026-12-09 13:24:20",
     "StarCount": 1,
-    "DownloadCount": 1426,
+    "DownloadCount": 2484,
     "Permissions": {
       "Capabilities": [
         "clipboard_write"
@@ -103,7 +103,7 @@
     "DateCreated": "2024-02-23 19:09:00",
     "DateUpdated": "2026-12-09 13:23:40",
     "StarCount": 1,
-    "DownloadCount": 2659,
+    "DownloadCount": 3854,
     "Permissions": {
       "Network": [
         "api-free.deepl.com",
@@ -134,7 +134,7 @@
     "DateCreated": "2024-05-21 15:50:00",
     "DateUpdated": "2024-05-28 13:30:08",
     "StarCount": 0,
-    "DownloadCount": 831
+    "DownloadCount": 1739
   },
   {
     "Id": "b5f1cd20-c38f-4c5f-8450-fdd066928e98",
@@ -157,7 +157,7 @@
     "DateCreated": "2024-06-06 23:51:00",
     "DateUpdated": "2026-12-13 06:49:35",
     "StarCount": 0,
-    "DownloadCount": 1470,
+    "DownloadCount": 2534,
     "Permissions": {
       "Capabilities": [
         "audio"
@@ -201,7 +201,7 @@
     "DateCreated": "2024-07-05 15:00:00",
     "DateUpdated": "2026-12-13 06:46:48",
     "StarCount": 4,
-    "DownloadCount": 1932,
+    "DownloadCount": 3068,
     "Permissions": {
       "Network": [
         "accounts.spotify.com",
@@ -262,7 +262,7 @@
     "DateCreated": "2024-08-07 14:00:00",
     "DateUpdated": "2026-12-13 06:49:42",
     "StarCount": 1,
-    "DownloadCount": 1442,
+    "DownloadCount": 2519,
     "Permissions": {
       "Capabilities": [
         "open_url"
@@ -307,7 +307,7 @@
     "DateCreated": "2025-04-17 11:00:00",
     "DateUpdated": "2025-04-17 13:32:53",
     "StarCount": 3,
-    "DownloadCount": 1936
+    "DownloadCount": 3030
   },
   {
     "Id": "6f920562-1570-4e63-991b-0b39e7d4a2e9",
@@ -330,7 +330,7 @@
     ],
     "DateCreated": "2025-08-25 21:15:00",
     "DateUpdated": "2026-12-13 06:45:47",
-    "StarCount": 0,
+    "StarCount": 4,
     "Permissions": {
       "Network": [
         "60s.viki.moe",
@@ -358,7 +358,8 @@
         "widget_news_description": "在首页浏览每日 60 秒新闻要点。",
         "widget_news_name": "每日 60 秒新闻"
       }
-    }
+    },
+    "DownloadCount": 75
   },
   {
     "Id": "25cb95b8-af4c-4ccb-82d6-38843a9999c1",
@@ -386,7 +387,8 @@
       "Capabilities": [
         "clipboard_write"
       ]
-    }
+    },
+    "DownloadCount": 62
   },
   {
     "Id": "36fa2371-144c-4f53-98bb-874f77b21849",
@@ -407,8 +409,8 @@
     ],
     "DateCreated": "2025-11-26 22:15:00",
     "DateUpdated": "2026-12-09 10:09:42",
-    "StarCount": 1,
-    "DownloadCount": 754
+    "StarCount": 2,
+    "DownloadCount": 1693
   },
   {
     "Id": "d4cf7d41-5cc2-4c21-8ee6-fbd6ca950c6a",
@@ -486,7 +488,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1646
+    "DownloadCount": 2733
   },
   {
     "Id": "c6f8712d-18a5-46f2-92e1-603964f4dd00",
@@ -526,7 +528,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1222,
+    "DownloadCount": 2282,
     "Permissions": {
       "Network": [
         "www.strava.com",
@@ -583,7 +585,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 2324
+    "DownloadCount": 3593
   },
   {
     "Id": "407fdbba-bdab-4bc1-aa09-b46e811155a6",
@@ -615,7 +617,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1734
+    "DownloadCount": 2915
   },
   {
     "Id": "66c21ce1-f296-49dd-b75b-f05e76743c93",
@@ -651,7 +653,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1440,
+    "DownloadCount": 2522,
     "Permissions": {
       "Network": [
         "demo.usememos.com"
@@ -696,7 +698,7 @@
     "DateCreated": "2026-02-27 00:00:00",
     "DateUpdated": "2026-02-27 04:10:57",
     "StarCount": 0,
-    "DownloadCount": 1790
+    "DownloadCount": 2929
   },
   {
     "Id": "8f8d2954-4ef6-4b0f-ba53-a816fe095acc",
@@ -728,7 +730,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1532,
+    "DownloadCount": 2644,
     "Permissions": {
       "Network": [
         "registry.npmjs.org",
@@ -776,7 +778,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1427,
+    "DownloadCount": 2594,
     "Widgets": [
       {
         "Id": "service-quota",
@@ -820,8 +822,8 @@
         "widget_recent_projects_name": "最近 Git 项目"
       }
     },
-    "StarCount": 0,
-    "DownloadCount": 1491,
+    "StarCount": 1,
+    "DownloadCount": 2589,
     "Permissions": {
       "Network": [
         "github.com"
@@ -876,7 +878,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1959,
+    "DownloadCount": 3284,
     "Widgets": [
       {
         "Id": "awake-status",
@@ -905,7 +907,7 @@
     "DateCreated": "2026-03-26 00:00:00",
     "DateUpdated": "2026-03-25 08:57:43",
     "StarCount": 0,
-    "DownloadCount": 824
+    "DownloadCount": 1766
   },
   {
     "Id": "7487f0be-1afd-49a8-b257-c41459c5afa9",
@@ -929,7 +931,7 @@
     "DateCreated": "2026-03-30 00:00:00",
     "DateUpdated": "2026-03-31 08:28:24",
     "StarCount": 0,
-    "DownloadCount": 1443
+    "DownloadCount": 2530
   },
   {
     "Id": "6987b7b1-89da-41ef-bab3-d1ba2e3daba0",
@@ -950,8 +952,8 @@
     ],
     "DateCreated": "2026-04-22 20:40:30",
     "DateUpdated": "2026-12-09 10:11:32",
-    "StarCount": 1,
-    "DownloadCount": 5841
+    "StarCount": 2,
+    "DownloadCount": 7849
   },
   {
     "Id": "0057ebd4-1a85-4653-8bfa-d51557c0c7a1",
@@ -985,7 +987,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1604
+    "DownloadCount": 2833
   },
   {
     "Id": "263fa95c-db99-4dc8-be68-784b5ae421f8",
@@ -1022,8 +1024,8 @@
         "plugin_description": "在 Wox 中使用免配置翻译源和大模型翻译文本"
       }
     },
-    "StarCount": 2,
-    "DownloadCount": 1817
+    "StarCount": 3,
+    "DownloadCount": 3026
   },
   {
     "Id": "76d3be7c-7f4d-4a9d-9f8a-1e8d4c6b5a2f",
@@ -1057,7 +1059,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1198
+    "DownloadCount": 2207
   },
   {
     "Id": "ea521bb8-4414-44be-bf42-4b2851ae32ad",
@@ -1091,7 +1093,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1351
+    "DownloadCount": 2441
   },
   {
     "Id": "94fbbf13-3bd3-4a26-b710-96e8ecda59ac",
@@ -1124,7 +1126,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1219
+    "DownloadCount": 2237
   },
   {
     "Id": "2662238b-f605-4f99-a90e-e08e1dec2772",
@@ -1162,7 +1164,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1240,
+    "DownloadCount": 2284,
     "Permissions": {
       "Network": [
         "api.fifa.com"
@@ -1223,7 +1225,7 @@
     "DateCreated": "2026-07-25 02:10:59",
     "DateUpdated": "2026-07-25 17:08:42",
     "StarCount": 0,
-    "DownloadCount": 1280
+    "DownloadCount": 2346
   },
   {
     "Id": "d30c9661-fa55-4ea6-b6f1-bc61e7aa8586",
@@ -1248,7 +1250,7 @@
     "DateCreated": "2026-08-28 21:27:52",
     "DateUpdated": "2026-09-03 08:32:11",
     "StarCount": 0,
-    "DownloadCount": 1242
+    "DownloadCount": 2305
   },
   {
     "Id": "5e693e9d-4683-4982-8929-d4ea5e364c5b",
@@ -1282,7 +1284,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1219
+    "DownloadCount": 2271
   },
   {
     "Id": "c3e8a1d4-7b2f-4f19-9e6a-2d5c8b1a4f70",
@@ -1311,7 +1313,8 @@
       "Capabilities": [
         "clipboard_write"
       ]
-    }
+    },
+    "DownloadCount": 60
   },
   {
     "Id": "c3e8a7d2-4b1f-4e6a-9d2c-8f5a1b0e7c34",
@@ -1376,7 +1379,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 131
+    "DownloadCount": 1111
   },
   {
     "Id": "a7c3e9f2-4b81-4d6e-9f1a-2c8d5e0b7a13",
@@ -1431,7 +1434,8 @@
         "Description": "i18n:widget.stories_description",
         "Template": "list"
       }
-    ]
+    ],
+    "DownloadCount": 70
   },
   {
     "Id": "e6c4a8b1-2f7d-4c19-9a5e-8d3b1f0e6a24",
@@ -1530,7 +1534,7 @@
         "plugin_description": "从 GIPHY 和 The Finer Gifs Club 搜索 GIF 动图"
       }
     },
-    "StarCount": 1,
+    "StarCount": 0,
     "Permissions": {
       "Network": [
         "api.giphy.com",
@@ -1541,7 +1545,8 @@
       "Capabilities": [
         "clipboard_write"
       ]
-    }
+    },
+    "DownloadCount": 63
   },
   {
     "Id": "9d7b4e96-a81d-44a3-a75a-bc828cf5668e",
@@ -1575,7 +1580,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1216
+    "DownloadCount": 2274
   },
   {
     "Id": "35E4296B-89E2-492E-977B-0120ECCB5C95",
@@ -1611,7 +1616,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1258,
+    "DownloadCount": 2347,
     "Permissions": {
       "Network": [
         "api.github.com"
@@ -1652,7 +1657,7 @@
     "DateCreated": "2026-09-08 12:57:47",
     "DateUpdated": "2026-09-08 12:55:14",
     "StarCount": 0,
-    "DownloadCount": 1216
+    "DownloadCount": 2279
   },
   {
     "Id": "b7e2c4a1-8f3d-4e91-9c6a-2d5b1a0e8f47",
@@ -1741,8 +1746,8 @@
     ],
     "DateCreated": "2026-09-16 18:41:00",
     "DateUpdated": "2026-09-25 13:55:41",
-    "StarCount": 2,
-    "DownloadCount": 577
+    "StarCount": 3,
+    "DownloadCount": 1506
   },
   {
     "Id": "955c78fd-35f4-470c-975c-474e1dc96d5a",
@@ -1814,7 +1819,8 @@
         "clipboard_write",
         "plugin_tools"
       ]
-    }
+    },
+    "DownloadCount": 60
   },
   {
     "Id": "a0d52aa9-0401-492a-aeda-7a64e16ac2e9",
@@ -1857,7 +1863,8 @@
         "clipboard_write",
         "plugin_tools"
       ]
-    }
+    },
+    "DownloadCount": 69
   },
   {
     "Id": "074ff6c9-50d1-4c26-9583-c6e48b3c48f2",
@@ -1927,7 +1934,8 @@
         "Description": "i18n:widget_stock_chart_description",
         "Template": "charts"
       }
-    ]
+    ],
+    "DownloadCount": 902
   },
   {
     "Id": "1a1827d1-63ef-463b-8741-1cb2bf0ad10e",
@@ -1953,7 +1961,7 @@
     "DateCreated": "2026-09-23 16:58:10",
     "DateUpdated": "2026-09-23 16:55:34",
     "StarCount": 0,
-    "DownloadCount": 924
+    "DownloadCount": 1995
   },
   {
     "Id": "7c1a0e4e-6b2d-4f5a-9c31-2a8e5d0b7f14",
@@ -2008,7 +2016,8 @@
         "Description": "i18n:widget_description",
         "Template": "stats"
       }
-    ]
+    ],
+    "DownloadCount": 73
   },
   {
     "Id": "32457cd4-8e0d-4826-a9f6-1656d7197202",
@@ -2047,7 +2056,8 @@
         "clipboard_write",
         "plugin_tools"
       ]
-    }
+    },
+    "DownloadCount": 61
   },
   {
     "Id": "c3a91e47-8d2b-4f65-a1c0-6e9b4d7f2a18",
@@ -2083,7 +2093,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 595,
+    "DownloadCount": 1558,
     "Widgets": [
       {
         "Id": "favorite-games",
@@ -2128,7 +2138,8 @@
         "clipboard_write",
         "plugin_tools"
       ]
-    }
+    },
+    "DownloadCount": 61
   },
   {
     "Id": "c4a8e2b7-1d63-4f90-8a55-6e0b9d3c7f21",
@@ -2188,8 +2199,8 @@
       "https://github.com/user-attachments/assets/edfa8e00-5d80-44df-a662-e9c4bd6be299",
       "https://github.com/user-attachments/assets/c2f5aeef-1310-4496-b82c-87e56f7aab03"
     ],
-    "StarCount": 0,
-    "DownloadCount": 563
+    "StarCount": 1,
+    "DownloadCount": 1611
   },
   {
     "Id": "44ebc063-a997-473b-a70e-885fa28170ee",
@@ -2213,7 +2224,7 @@
     "DateCreated": "2026-10-13 21:19:11",
     "DateUpdated": "2026-11-16 12:20:50",
     "StarCount": 0,
-    "DownloadCount": 567
+    "DownloadCount": 1640
   },
   {
     "Id": "1ed04e7b-5a94-481e-ac27-74c11e34ec63",
@@ -2243,7 +2254,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 490
+    "DownloadCount": 1461
   },
   {
     "Id": "84a696e0-e250-4cf4-b9cc-e45115bb4119",
@@ -2275,7 +2286,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 638
+    "DownloadCount": 1752
   },
   {
     "Id": "24fe7e7c-60c7-4b57-82e7-f30e6a29e040",
@@ -2309,7 +2320,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 563
+    "DownloadCount": 1630
   },
   {
     "Id": "242ec423-0ac0-47d9-8c93-e72c4d509eb2",
@@ -2345,7 +2356,7 @@
       }
     },
     "StarCount": 1,
-    "DownloadCount": 299
+    "DownloadCount": 1280
   },
   {
     "Id": "9f479da0-2c9f-412c-80f1-02f2bdc10263",
@@ -2383,7 +2394,7 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 262
+    "DownloadCount": 1213
   },
   {
     "Id": "c2d3f97d-ff20-4e27-8813-54f2c2192c6d",
@@ -2409,7 +2420,7 @@
     "DateCreated": "2026-10-25 15:43:51",
     "DateUpdated": "2026-10-25 14:39:51",
     "StarCount": 0,
-    "DownloadCount": 205
+    "DownloadCount": 1135
   },
   {
     "Id": "ef529aa0-1288-4a8c-b061-b98389491b4e",
@@ -2443,7 +2454,7 @@
     "DateCreated": "2026-10-26 17:12:00",
     "DateUpdated": "2026-10-26 09:08:38",
     "StarCount": 0,
-    "DownloadCount": 133
+    "DownloadCount": 1043
   },
   {
     "Id": "c5dfb872-03a5-413a-96e3-438339e4d238",
@@ -2520,7 +2531,7 @@
     "DateCreated": "2026-11-03 16:57:33",
     "DateUpdated": "2026-12-13 06:49:48",
     "StarCount": 0,
-    "DownloadCount": 22,
+    "DownloadCount": 971,
     "Permissions": {
       "Capabilities": [
         "window",
@@ -2583,8 +2594,8 @@
     ],
     "DateCreated": "2026-11-03 17:00:42",
     "DateUpdated": "2026-12-09 10:10:57",
-    "StarCount": 0,
-    "DownloadCount": 22
+    "StarCount": 1,
+    "DownloadCount": 926
   },
   {
     "Id": "e1dfeb8d-6469-4762-8f3e-7c739f54cc12",
@@ -2608,7 +2619,7 @@
     "DateCreated": "2026-11-03 00:00:00",
     "DateUpdated": "2026-11-03 20:42:37",
     "StarCount": 0,
-    "DownloadCount": 9
+    "DownloadCount": 907
   },
   {
     "Id": "18e5e5fc-6422-4186-bca0-cff98264807e",
@@ -2640,7 +2651,8 @@
         "plugin_name": "SiYuan",
         "plugin_description": "搜索 SiYuan 笔记并快速创建闪念速记"
       }
-    }
+    },
+    "StarCount": 0
   },
   {
     "Id": "7a8cc425-3b7f-489c-8cac-1294cf61c19b",
@@ -2662,7 +2674,8 @@
       "Darwin"
     ],
     "DateCreated": "2026-11-06 20:21:06",
-    "DateUpdated": "2026-11-23 21:03:43"
+    "DateUpdated": "2026-11-23 21:03:43",
+    "StarCount": 0
   },
   {
     "Id": "2bc0acfb-88c9-49d1-9acf-7d93ab315a53",
@@ -2742,7 +2755,9 @@
         "Description": "i18n:widget_favorites_description",
         "Template": "list"
       }
-    ]
+    ],
+    "StarCount": 1,
+    "DownloadCount": 898
   },
   {
     "Id": "31ea5f56-fd15-40ca-bb98-e4ae369ee8e8",
@@ -2774,7 +2789,8 @@
       }
     },
     "DateCreated": "2026-11-10 09:10:00",
-    "DateUpdated": "2026-11-10 09:10:00"
+    "DateUpdated": "2026-11-10 09:10:00",
+    "StarCount": 0
   },
   {
     "Id": "3c4ce4c8-fdc4-479c-bf66-16e550e75e43",
@@ -2796,7 +2812,9 @@
       "Linux"
     ],
     "DateCreated": "2026-11-12 21:31:43",
-    "DateUpdated": "2026-11-13 13:44:33"
+    "DateUpdated": "2026-11-13 13:44:33",
+    "StarCount": 0,
+    "DownloadCount": 642
   },
   {
     "Id": "7ee8c76f-96db-4cba-b307-1528766c647c",
@@ -2824,7 +2842,9 @@
       }
     },
     "DateCreated": "2026-11-15 09:52:41",
-    "DateUpdated": "2026-11-15 09:52:41"
+    "DateUpdated": "2026-11-15 09:52:41",
+    "StarCount": 0,
+    "DownloadCount": 582
   },
   {
     "Id": "fcbabbac-21ce-4c2c-b848-9d09926575cc",
@@ -2846,7 +2866,8 @@
       "Darwin"
     ],
     "DateCreated": "2026-11-27 21:41:23",
-    "DateUpdated": "2026-11-27 20:41:23"
+    "DateUpdated": "2026-11-27 20:41:23",
+    "StarCount": 0
   },
   {
     "Id": "aa00cb62-d6b7-4da6-b02d-a7f2f884551b",
@@ -2868,7 +2889,8 @@
       "Darwin"
     ],
     "DateCreated": "2026-11-27 21:41:23",
-    "DateUpdated": "2026-11-27 20:41:23"
+    "DateUpdated": "2026-11-27 20:41:23",
+    "StarCount": 0
   },
   {
     "Id": "50b53b21-3ab6-48c4-90f6-f7a9a30e0a8e",
@@ -2890,7 +2912,8 @@
       "Darwin"
     ],
     "DateCreated": "2026-11-27 21:41:23",
-    "DateUpdated": "2026-11-27 20:41:23"
+    "DateUpdated": "2026-11-27 20:41:23",
+    "StarCount": 0
   },
   {
     "Id": "bf107b81-705c-49e5-ba29-22ec572a98b5",
@@ -2912,7 +2935,8 @@
       "Darwin"
     ],
     "DateCreated": "2026-11-27 21:41:23",
-    "DateUpdated": "2026-11-27 20:41:23"
+    "DateUpdated": "2026-11-27 20:41:23",
+    "StarCount": 0
   },
   {
     "Id": "7f3c9a2e-4b81-4e6a-9d54-c21f8e704b93",
@@ -2968,7 +2992,9 @@
         "plugin_name": "Zen Browser",
         "plugin_description": "Busca Spaces, Essentials, pestañas fijadas, carpetas, pestañas abiertas, marcadores e historial de Zen Browser"
       }
-    }
+    },
+    "StarCount": 1,
+    "DownloadCount": 141
   },
   {
     "Id": "188c431f-2778-446a-a101-961524cb355f",
@@ -2989,7 +3015,9 @@
       "Linux"
     ],
     "DateCreated": "2026-12-04 11:34:59",
-    "DateUpdated": "2026-12-04 07:32:28"
+    "DateUpdated": "2026-12-04 07:32:28",
+    "StarCount": 0,
+    "DownloadCount": 100
   },
   {
     "Id": "c9a4e17b-5d23-4f88-a612-8b3f19e4d20c",
@@ -3045,7 +3073,9 @@
         "plugin_name": "1Password",
         "plugin_description": "Busca en bóvedas de 1Password y copia contraseñas, usuarios y códigos 2FA de forma segura con 1Password CLI"
       }
-    }
+    },
+    "StarCount": 0,
+    "DownloadCount": 105
   },
   {
     "Id": "ba3b1e91-003c-446d-ac50-38c48b307cc2",
@@ -3101,7 +3131,9 @@
         "plugin_name": "Antigravity",
         "plugin_description": "Búsqueda FTS5 en conversaciones de Antigravity App, monitorea agentes activos y abre proyectos, artefactos y skills"
       }
-    }
+    },
+    "StarCount": 0,
+    "DownloadCount": 99
   },
   {
     "Id": "e00fb8cf-f6d1-4359-93a6-ae49aaa613e7",
@@ -3121,7 +3153,8 @@
       "Linux"
     ],
     "DateCreated": "2026-12-06 19:11:12",
-    "DateUpdated": "2026-12-06 11:11:12"
+    "DateUpdated": "2026-12-06 11:11:12",
+    "StarCount": 0
   },
   {
     "Id": "79145573-be34-485c-ac34-991123b3b4a5",
@@ -3177,7 +3210,9 @@
         "plugin_name": "ZCode",
         "plugin_description": "Busca proyectos, tareas, bandeja de no leídas/handoff, automatizaciones programadas y hosts remotos de ZCode App"
       }
-    }
+    },
+    "StarCount": 0,
+    "DownloadCount": 96
   },
   {
     "Id": "4d8b0a4e-1fd5-4d96-9c51-6d64793683fa",
@@ -3228,7 +3263,9 @@
         "Description": "i18n:plugin_notes_widget_description",
         "Template": "list"
       }
-    ]
+    ],
+    "StarCount": 0,
+    "DownloadCount": 74
   },
   {
     "Id": "f4200bd2-291c-4214-a125-a1a6c26c5805",
@@ -3249,7 +3286,9 @@
       "Windows"
     ],
     "DateCreated": "2026-12-10 07:52:45",
-    "DateUpdated": "2026-12-09 21:08:37"
+    "DateUpdated": "2026-12-09 21:08:37",
+    "StarCount": 1,
+    "DownloadCount": 53
   },
   {
     "Id": "2621ee18-6136-4c47-bb70-222f6a72574d",
@@ -3508,7 +3547,7 @@
       ]
     },
     "StarCount": 0,
-    "DownloadCount": 0
+    "DownloadCount": 49
   },
   {
     "Id": "2b73ed33-f6f0-4dfc-9e54-aaa2871ed261",
@@ -3565,7 +3604,9 @@
         "open_url",
         "clipboard_write"
       ]
-    }
+    },
+    "StarCount": 0,
+    "DownloadCount": 24
   },
   {
     "Id": "83303aa5-2241-4805-9fb2-beec03f5a76c",
@@ -3634,7 +3675,9 @@
         "open_no_dir_subtitle": "Set *Scripts folder* in the plugin settings to a folder of .lua files",
         "help_title": "How to write a Lua script"
       }
-    }
+    },
+    "StarCount": 0,
+    "DownloadCount": 3
   },
   {
     "Id": "0a8c9e8d-2712-428c-8640-2ec054b14348",
@@ -3861,6 +3904,8 @@
         "tool_create_project_description": "Create a new Todoist project, optionally nested under a parent project.",
         "tool_list_labels_description": "List Todoist labels with colors and favorite flags."
       }
-    }
+    },
+    "StarCount": 0,
+    "DownloadCount": 5
   }
 ]

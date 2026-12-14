@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fetchPluginStars, githubSource, fetchPluginDownloads, releaseAssetSource, updatePluginStats } from "./sync-plugin-stats.mjs";
+import { fetchPluginStars, githubSource, fetchPluginDownloads, releaseAssetSource, updatePluginStats, formatStatChange } from "./sync-plugin-stats.mjs";
 
 test("recognizes repository and gist sources and falls back to the download URL", () => {
   assert.deepEqual(githubSource({ Website: "https://github.com/owner/repo", DownloadUrl: "https://example.com" }), { type: "repository", owner: "owner", name: "repo" });
@@ -87,4 +87,36 @@ test("updates only statistics and distinguishes unknown from zero", () => {
   const plugins = [{ Id: "one", Name: "Plugin", StarCount: 5, DownloadCount: 9, Extra: { kept: true } }, { Id: "two", Name: "Other" }];
   updatePluginStats(plugins, { one: 0 }, { two: 12 });
   assert.deepEqual(plugins, [{ Id: "one", Name: "Plugin", StarCount: 0, Extra: { kept: true } }, { Id: "two", Name: "Other", DownloadCount: 12 }]);
+});
+
+test("formats counter changes and keeps unknown distinct from zero", () => {
+  assert.equal(formatStatChange(5, 8), "5 -> 8 (+3)");
+  assert.equal(formatStatChange(8, 5), "8 -> 5 (-3)");
+  assert.equal(formatStatChange(undefined, 0), "unknown -> 0");
+  assert.equal(formatStatChange(4, undefined), "4 -> unknown");
+});
+
+test("reports batches and only changed repositories while fetching stats", async () => {
+  const plugins = [
+    { Id: "same", Website: "https://github.com/o/same", StarCount: 3, DownloadUrl: "https://github.com/o/same/releases/latest/download/a.wox", DownloadCount: 7 },
+    { Id: "changed", Website: "https://github.com/o/changed", StarCount: 1, DownloadUrl: "https://github.com/o/changed/releases/latest/download/b.wox", DownloadCount: 2 },
+  ];
+  const events = [];
+  const onProgress = (event) => events.push(event);
+  await fetchPluginStars(plugins, "t", async () => ({ ok: true, json: async () => ({ data: { p0: { stargazerCount: 3 }, p1: { stargazerCount: 9 } } }) }), onProgress);
+  const page = (name, count) => ({ releases: { nodes: [{ isDraft: false, releaseAssets: { nodes: [{ name, downloadCount: count }] } }], pageInfo: { hasNextPage: false, endCursor: null } } });
+  await fetchPluginDownloads(plugins, "t", async () => ({ ok: true, json: async () => ({ data: { p0: page("a.wox", 7), p1: page("b.wox", 5) } }) }), onProgress);
+  assert.deepEqual(events.filter((e) => e.type === "batch").map((e) => e.phase), ["stars", "downloads"]);
+  assert.deepEqual(events.filter((e) => e.type === "change").map(({ phase, repo, before, after }) => ({ phase, repo, before, after })), [
+    { phase: "stars", repo: "o/changed", before: 1, after: 9 },
+    { phase: "downloads", repo: "o/changed", before: 2, after: 5 },
+  ]);
+});
+
+test("updatePluginStats returns the plugins whose counters changed", () => {
+  const plugins = [{ Id: "a", StarCount: 1, DownloadCount: 2 }, { Id: "b", StarCount: 4 }];
+  assert.deepEqual(updatePluginStats(plugins, { a: 1, b: 5 }, { a: 3 }), [
+    { id: "a", starChanged: false, downloadChanged: true },
+    { id: "b", starChanged: true, downloadChanged: false },
+  ]);
 });
