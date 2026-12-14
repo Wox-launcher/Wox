@@ -7,6 +7,7 @@ package quickjump
 extern void fileExplorerActivatedCallbackCGO(int pid, int isFileDialog, uintptr_t windowId, int x, int y, int w, int h);
 extern void fileExplorerDeactivatedCallbackCGO();
 int getCurrentFinderWindowRect(int *x, int *y, int *w, int *h);
+uint32_t getOpenSaveDialogWindowIdByPid(int pid);
 int refreshFileExplorerMonitorState();
 int isOpenSaveDialogTextInputFocused();
 void startFileExplorerMonitor();
@@ -260,9 +261,12 @@ func GetOpenSaveDialogRectByPid(pid int) (int, int, int, int, bool) {
 	return GetActiveDialogRect()
 }
 
-// GetOpenSaveDialogWindowIdByPid is empty on macOS because the active AX dialog snapshot already carries the source window.
+// GetOpenSaveDialogWindowIdByPid returns the CGWindowID of the active file dialog owned by pid.
 func GetOpenSaveDialogWindowIdByPid(pid int) string {
-	return ""
+	if pid <= 0 {
+		return ""
+	}
+	return formatExplorerWindowID(uintptr(C.getOpenSaveDialogWindowIdByPid(C.int(pid))))
 }
 
 // AddExplorerRawKeyListener is intentionally unsupported on macOS. Finder has

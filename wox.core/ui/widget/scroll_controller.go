@@ -258,18 +258,38 @@ func (s *scrollViewState) Build(context StateContext, widget any) Widget {
 		id = string(props.Key)
 	}
 	return Gesture{ID: id, OnScrollHandled: func(delta woxui.Point) bool {
-		scrollDelta := delta.Y
-		if props.Horizontal {
-			scrollDelta = delta.X
-			if scrollDelta == 0 && props.MapVerticalWheel {
-				scrollDelta = delta.Y
-			}
-			if scrollDelta == 0 {
-				return false
-			}
+		scrollDelta := scrollWheelDelta(props.Horizontal, props.MapVerticalWheel, delta)
+		if scrollDelta == 0 {
+			return false
 		}
 		return s.controller.ScrollBy(-scrollDelta)
 	}, Child: primitive}
+}
+
+func absFloat32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// scrollWheelDelta returns the dominant-axis delta for this scroller, or 0 so
+// orthogonal gestures bubble to an enclosing scroller.
+func scrollWheelDelta(horizontal, mapVerticalWheel bool, delta woxui.Point) float32 {
+	absX, absY := absFloat32(delta.X), absFloat32(delta.Y)
+	if !horizontal {
+		if absY == 0 || absX > absY {
+			return 0
+		}
+		return delta.Y
+	}
+	if absX > absY {
+		return delta.X
+	}
+	if mapVerticalWheel && absY > 0 {
+		return delta.Y
+	}
+	return 0
 }
 
 // sameScrollRange compares declarative visibility targets by value across immutable rebuilds.

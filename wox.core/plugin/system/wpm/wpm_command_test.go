@@ -99,14 +99,24 @@ func TestWPMStoreSorting(t *testing.T) {
 	ctx := context.Background()
 	w := &WPMPlugin{}
 	response := w.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: "install"})
-	require.Len(t, response.Refinements, 2)
+	require.Len(t, response.Refinements, 4)
 	require.Equal(t, wpmInstallStatusRefinementKey, response.Refinements[0].Id)
 	refinement := response.Refinements[1]
 	require.Equal(t, wpmStoreSortRefinementKey, refinement.Id)
+	require.Equal(t, wpmStoreRuntimeRefinementKey, response.Refinements[2].Id)
+	require.Equal(t, wpmStoreWidgetsRefinementKey, response.Refinements[3].Id)
 	require.Equal(t, plugin.QueryRefinementTypeSingleSelect, refinement.Type)
 	require.Equal(t, []string{string(plugin.StorePluginSortDownloads)}, refinement.DefaultValue)
 	require.Equal(t, util.PrimaryHotkey("shift+s"), refinement.Hotkey)
-	require.NotEqual(t, response.Refinements[0].Hotkey, refinement.Hotkey)
+	hotkeys := map[string]struct{}{}
+	for _, r := range response.Refinements {
+		require.NotEmpty(t, r.Hotkey)
+		hotkeys[r.Hotkey] = struct{}{}
+	}
+	require.Len(t, hotkeys, 4)
+	require.Equal(t, util.PrimaryHotkey("s"), response.Refinements[0].Hotkey)
+	require.Equal(t, util.PrimaryHotkey("r"), response.Refinements[2].Hotkey)
+	require.Equal(t, util.PrimaryHotkey("shift+w"), response.Refinements[3].Hotkey)
 	var options []string
 	for _, option := range refinement.Options {
 		options = append(options, option.Value)
@@ -501,4 +511,189 @@ func TestWPMAppendUpdateCompletedTailIdempotent(t *testing.T) {
 	require.Equal(t, wpmUpdateCompletedTailID, row.Tails[1].Id)
 	require.Equal(t, icons.Get(icons.StatusInstalled), row.Tails[1].Image)
 	require.Empty(t, row.Actions)
+}
+
+func TestWPMStoreRuntimeAndWidgetsFiltering(t *testing.T) {
+	ctx := context.Background()
+	w := &WPMPlugin{}
+
+	response := w.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: "install"})
+	require.Len(t, response.Refinements, 4)
+
+	runtimeRefinement := response.Refinements[2]
+	require.Equal(t, wpmStoreRuntimeRefinementKey, runtimeRefinement.Id)
+	require.Equal(t, "i18n:ui_plugin_runtime", runtimeRefinement.Title)
+	require.Equal(t, plugin.QueryRefinementTypeSingleSelect, runtimeRefinement.Type)
+	require.Equal(t, []string{string(wpmStoreRuntimeRefinementAll)}, runtimeRefinement.DefaultValue)
+	var runtimeOptions []string
+	for _, option := range runtimeRefinement.Options {
+		runtimeOptions = append(runtimeOptions, option.Value)
+	}
+	require.Equal(t, []string{"all", "wasm", "nodejs", "python", "script"}, runtimeOptions)
+
+	widgetsRefinement := response.Refinements[3]
+	require.Equal(t, wpmStoreWidgetsRefinementKey, widgetsRefinement.Id)
+	require.Empty(t, widgetsRefinement.Title)
+	require.Equal(t, plugin.QueryRefinementTypeToggle, widgetsRefinement.Type)
+	require.Empty(t, widgetsRefinement.DefaultValue)
+	require.Equal(t, []plugin.QueryRefinementOption{{
+		Value: wpmStoreWidgetsRefinementEnabled,
+		Title: "i18n:ui_plugin_filter_widgets",
+	}}, widgetsRefinement.Options)
+
+	low, mid, high := 10, 50, 100
+	manifests := []plugin.StorePluginManifest{
+		{
+			Id:        "wasm-widget",
+			Name:      "WasmWidget",
+			Runtime:   plugin.PLUGIN_RUNTIME_WASM,
+			StarCount: &mid,
+			Widgets:   []plugin.StorePluginWidget{{Id: "w1", Name: "Widget 1"}},
+		},
+		{
+			Id:        "wasm-plain",
+			Name:      "WasmPlain",
+			Runtime:   plugin.PLUGIN_RUNTIME_WASM,
+			StarCount: &high,
+		},
+		{
+			Id:        "wasm-other-os-widget",
+			Name:      "WasmOtherOS",
+			Runtime:   plugin.PLUGIN_RUNTIME_WASM,
+			StarCount: &low,
+			Widgets:   []plugin.StorePluginWidget{{Id: "w-os", Name: "Other OS", SupportedOS: []string{"UnsupportedOS"}}},
+		},
+		{
+			Id:        "node-widget",
+			Name:      "NodeWidget",
+			Runtime:   plugin.PLUGIN_RUNTIME_NODEJS,
+			StarCount: &high,
+			Widgets:   []plugin.StorePluginWidget{{Id: "w2", Name: "Widget 2"}},
+		},
+		{
+			Id:      "python-plain",
+			Name:    "PythonPlain",
+			Runtime: plugin.PLUGIN_RUNTIME_PYTHON,
+		},
+		{
+			Id:      "script-plain",
+			Name:    "ScriptPlain",
+			Runtime: plugin.PLUGIN_RUNTIME_SCRIPT,
+		},
+	}
+
+	resultIDs := func(results []plugin.QueryResult) []string {
+		ids := make([]string, 0, len(results))
+		for _, r := range results {
+			ids = append(ids, r.IdentityKey)
+		}
+		return ids
+	}
+
+	for _, tc := range []struct {
+		name    string
+		runtime string
+		want    []string
+	}{
+		{name: "all", runtime: "all", want: []string{"wasm-widget", "wasm-plain", "wasm-other-os-widget", "node-widget", "python-plain", "script-plain"}},
+		{name: "wasm", runtime: "wasm", want: []string{"wasm-widget", "wasm-plain", "wasm-other-os-widget"}},
+		{name: "wasm case insensitive", runtime: " WASM ", want: []string{"wasm-widget", "wasm-plain", "wasm-other-os-widget"}},
+		{name: "nodejs", runtime: "nodejs", want: []string{"node-widget"}},
+		{name: "python", runtime: "python", want: []string{"python-plain"}},
+		{name: "script", runtime: "script", want: []string{"script-plain"}},
+		{name: "unknown fallback", runtime: "go", want: []string{"wasm-widget", "wasm-plain", "wasm-other-os-widget", "node-widget", "python-plain", "script-plain"}},
+	} {
+		t.Run("runtime/"+tc.name, func(t *testing.T) {
+			query := plugin.Query{
+				Command:     "install",
+				Refinements: map[string]string{wpmStoreRuntimeRefinementKey: tc.runtime},
+			}
+			got := w.buildStorePluginResults(ctx, query, slices.Clone(manifests), nil, wpmInstallStatusRefinementAll)
+			require.ElementsMatch(t, tc.want, resultIDs(got))
+		})
+	}
+
+	t.Run("widgets only", func(t *testing.T) {
+		query := plugin.Query{
+			Command:     "install",
+			Refinements: map[string]string{wpmStoreWidgetsRefinementKey: wpmStoreWidgetsRefinementEnabled},
+		}
+		got := w.buildStorePluginResults(ctx, query, slices.Clone(manifests), nil, wpmInstallStatusRefinementAll)
+		require.ElementsMatch(t, []string{"wasm-widget", "node-widget"}, resultIDs(got))
+	})
+
+	t.Run("combined status runtime widgets and sort", func(t *testing.T) {
+		extra := append(slices.Clone(manifests), plugin.StorePluginManifest{
+			Id:        "wasm-widget-installed",
+			Name:      "WasmWidgetInstalled",
+			Version:   "1.0.0",
+			Runtime:   plugin.PLUGIN_RUNTIME_WASM,
+			StarCount: &high,
+			Widgets:   []plugin.StorePluginWidget{{Id: "w3", Name: "Widget 3"}},
+		})
+		installed := map[string]*plugin.Instance{
+			"wasm-widget-installed": {Metadata: plugin.Metadata{Id: "wasm-widget-installed", Version: "1.0.0"}},
+		}
+		query := plugin.Query{
+			Command: "install",
+			Refinements: map[string]string{
+				wpmInstallStatusRefinementKey: wpmInstallStatusRefinementNotInstalled,
+				wpmStoreRuntimeRefinementKey:  string(wpmStoreRuntimeRefinementWasm),
+				wpmStoreWidgetsRefinementKey:  wpmStoreWidgetsRefinementEnabled,
+				wpmStoreSortRefinementKey:     string(plugin.StorePluginSortStars),
+			},
+		}
+		got := w.buildStorePluginResults(ctx, query, extra, installed, wpmInstallStatusRefinementNotInstalled)
+		require.Equal(t, []string{"wasm-widget"}, resultIDs(got))
+	})
+}
+
+func TestWPMBuildPluginDetailPreviewIncludesStoreMetadata(t *testing.T) {
+	ctx := context.Background()
+	w := &WPMPlugin{}
+	stars, downloads := 12, 345
+
+	withWidget := plugin.StorePluginManifest{
+		Id:            "with-widget",
+		Name:          "Obsidian",
+		Description:   "Vault notes",
+		Author:        "qianlifeng",
+		Version:       "1.1.0",
+		Runtime:       plugin.PLUGIN_RUNTIME_WASM,
+		Website:       "https://github.com/qianlifeng/Wox.Plugin.Obsidian",
+		StarCount:     &stars,
+		DownloadCount: &downloads,
+		Widgets:       []plugin.StorePluginWidget{{Id: "w1", Name: "Notes"}},
+	}
+	preview := w.buildPluginDetailPreview(ctx, withWidget, false, false)
+	require.Equal(t, plugin.WoxPreviewTypePluginDetail, preview.PreviewType)
+
+	var decoded struct {
+		StarCount     *int `json:"StarCount"`
+		DownloadCount *int `json:"DownloadCount"`
+		HasWidgets    bool `json:"HasWidgets"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(preview.PreviewData), &decoded))
+	require.NotNil(t, decoded.StarCount)
+	require.Equal(t, 12, *decoded.StarCount)
+	require.NotNil(t, decoded.DownloadCount)
+	require.Equal(t, 345, *decoded.DownloadCount)
+	require.True(t, decoded.HasWidgets)
+
+	unsupportedWidget := plugin.StorePluginManifest{
+		Id:      "unsupported-widget",
+		Name:    "OtherOS",
+		Runtime: plugin.PLUGIN_RUNTIME_WASM,
+		Widgets: []plugin.StorePluginWidget{{Id: "w2", Name: "Other", SupportedOS: []string{"UnsupportedOS"}}},
+	}
+	previewUnsupported := w.buildPluginDetailPreview(ctx, unsupportedWidget, false, false)
+	decoded = struct {
+		StarCount     *int `json:"StarCount"`
+		DownloadCount *int `json:"DownloadCount"`
+		HasWidgets    bool `json:"HasWidgets"`
+	}{}
+	require.NoError(t, json.Unmarshal([]byte(previewUnsupported.PreviewData), &decoded))
+	require.Nil(t, decoded.StarCount)
+	require.Nil(t, decoded.DownloadCount)
+	require.False(t, decoded.HasWidgets)
 }

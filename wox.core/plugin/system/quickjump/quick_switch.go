@@ -246,7 +246,11 @@ func (c *QuickJumpPlugin) isQuickSwitchTargetCurrent(pid int, windowID string) b
 		if strings.TrimSpace(windowID) == "" {
 			return false
 		}
-		return strings.TrimSpace(window.GetActiveWindowId()) == windowID
+		currentID := strings.TrimSpace(GetOpenSaveDialogWindowIdByPid(pid))
+		if currentID == "" {
+			currentID = strings.TrimSpace(window.GetActiveWindowId())
+		}
+		return currentID == windowID
 	}
 	return true
 }

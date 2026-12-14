@@ -143,7 +143,7 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 		if err != nil {
 			return content(fmt.Sprintf("Invalid plugin detail preview: %v", err), errorText)
 		}
-		return a.buildPluginDetailPreview(data, palette, width, height)
+		return a.buildPluginDetailPreview(data, palette, width, height, imageScale)
 	case "ai_stream":
 		data, err := decodeStructuredPreview[aiStreamPreviewData](preview.PreviewData)
 		if err != nil {

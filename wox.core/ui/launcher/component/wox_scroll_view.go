@@ -448,16 +448,27 @@ func scrollAxisPointer(props ScrollViewProps, point woxui.Point) float32 {
 }
 
 func woxScrollWheelDelta(props ScrollViewProps, delta woxui.Point) float32 {
+	absX, absY := absFloat32(delta.X), absFloat32(delta.Y)
 	if !props.Horizontal {
+		if absY == 0 || absX > absY {
+			return 0
+		}
 		return -delta.Y
 	}
-	if delta.X != 0 {
+	if absX > absY {
 		return -delta.X
 	}
-	if props.PreserveVerticalWheel {
+	if props.PreserveVerticalWheel || absY == 0 {
 		return 0
 	}
 	return -delta.Y
+}
+
+func absFloat32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 func scrollOffset(props ScrollViewProps, delta float32) float32 {

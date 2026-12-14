@@ -653,7 +653,7 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 		openTextFieldContextMenu(context, original, s, ownerKey, windowPos, runContextAction)
 	}
 	props.onScroll = func(delta woxui.Point) bool {
-		if s.maxLines <= 1 || maximumVerticalOffset <= 0 || delta.Y == 0 {
+		if s.maxLines <= 1 || maximumVerticalOffset <= 0 || delta.Y == 0 || absFloat32(delta.X) > absFloat32(delta.Y) {
 			return false
 		}
 		next, changed := textFieldScrolledOffset(s.verticalOffset, maximumVerticalOffset, delta.Y)

@@ -147,8 +147,9 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 			source = fromCoreImage(d.PluginIcon)
 		}
 		return view.WidgetManagerEntry{Name: string(d.Name), Provider: d.PluginName, NameEn: d.NameEn, ProviderEn: d.PluginNameEn,
-			Card: card,
-			Icon: a.imageForSurface(source, physicalImageSize(int(t.Scaled(32)), imageScale), t.Background)}
+			Description: strings.TrimSpace(string(d.Description)),
+			Card:        card,
+			Icon:        a.imageForSurface(source, physicalImageSize(int(t.Scaled(32)), imageScale), t.Background)}
 	}
 	props := view.WidgetManagerProps{WindowInactive: a.settingsWindow.host != nil && !a.settingsWindow.host.WindowFocused(), Width: width, Height: height, Theme: t, Title: tr("ui_widget_title"), Back: tr("ui_back"),
 		Window: a.settingsWindow.settingsNativeWindow(), SearchLabel: tr("ui_widget_search"), NoMatches: tr("ui_no_matches"), UsePinYin: snapshot.general.Data.UsePinYin,
@@ -162,7 +163,20 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 			})
 		},
 		WidthLabel: tr("ui_widget_width"), DropRemove: tr("ui_widget_drop_remove"), NewRow: tr("ui_widget_new_row"), Left: tr("ui_widget_left"), Right: tr("ui_widget_right"), Remove: tr("ui_widget_remove"), Message: a.widgets.message,
+		LibraryLabels: view.WidgetLibraryLabels{
+			FilterAll:     tr("ui_widget_filter_all"),
+			FilterMetrics: tr("ui_widget_filter_metrics"),
+			FilterList:    tr("ui_widget_filter_list"),
+			FilterMedia:   tr("ui_widget_filter_media"),
+			FilterStatus:  tr("ui_widget_filter_status"),
+			Added:         tr("ui_widget_added"),
+			AddedCount:    tr("ui_widget_added_count"),
+		},
 		OnBack: func() { a.widgets.managing = false; a.widgets.message = ""; invalidate() }}
+	pinnedCounts := make(map[string]int, len(l.Instances))
+	for _, inst := range l.Instances {
+		pinnedCounts[inst.PluginId+"\x00"+inst.WidgetId]++
+	}
 	count := len(l.Instances)
 	if count >= widgetmodel.MaxCards {
 		props.LayoutSummary = fmt.Sprintf(tr("ui_widget_layout_full"), count)
@@ -173,6 +187,7 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 	for _, d := range catalog {
 		item := entry(d)
 		item.ID = "widget-settings-add-" + d.PluginId + "-" + d.Id
+		item.AddedCount = pinnedCounts[d.PluginId+"\x00"+d.Id]
 		add := func(target string, after, newRow bool) {
 			id := newID()
 			edit(func(l *widgetmodel.Layout) {

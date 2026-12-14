@@ -1,6 +1,8 @@
 package view
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"wox/common/icons"
@@ -11,10 +13,45 @@ import (
 	"wox/util"
 )
 
+// WidgetLibraryCategory groups widget templates into high-level catalog filter pills.
+type WidgetLibraryCategory string
+
+const (
+	WidgetCategoryAll     WidgetLibraryCategory = "all"
+	WidgetCategoryMetrics WidgetLibraryCategory = "metrics"
+	WidgetCategoryList    WidgetLibraryCategory = "list"
+	WidgetCategoryMedia   WidgetLibraryCategory = "media"
+	WidgetCategoryStatus  WidgetLibraryCategory = "status"
+)
+
+var widgetLibraryCategoryOrder = [...]WidgetLibraryCategory{
+	WidgetCategoryMetrics,
+	WidgetCategoryList,
+	WidgetCategoryMedia,
+	WidgetCategoryStatus,
+}
+
+func widgetLibraryCategory(template widgetmodel.Template) WidgetLibraryCategory {
+	switch template {
+	case widgetmodel.Stats, widgetmodel.Gauges, widgetmodel.Charts:
+		return WidgetCategoryMetrics
+	case widgetmodel.List:
+		return WidgetCategoryList
+	case widgetmodel.Media:
+		return WidgetCategoryMedia
+	case widgetmodel.Status, widgetmodel.Timer:
+		return WidgetCategoryStatus
+	default:
+		return ""
+	}
+}
+
 // WidgetManagerEntry is one installed definition or one user-configured instance.
 type WidgetManagerEntry struct {
 	ID, InstanceID, Name, Provider string
 	NameEn, ProviderEn             string
+	Description                    string
+	AddedCount                     int
 	Card                           WidgetCardProps
 	Place                          func(target string, after bool)
 	NewRow                         func()
@@ -23,14 +60,25 @@ type WidgetManagerEntry struct {
 	Activate                       func()
 }
 
-// matchesQuery searches both card and provider names in the display language and English.
+// matchesQuery searches card, provider, and description text in the display language and English.
 func (item WidgetManagerEntry) matchesQuery(query string, usePinYin bool) bool {
-	for _, name := range [...]string{item.Name, item.Provider, item.NameEn, item.ProviderEn} {
+	for _, name := range [...]string{item.Name, item.Provider, item.NameEn, item.ProviderEn, item.Description} {
 		if name != "" && util.IsStringMatch(name, query, usePinYin) {
 			return true
 		}
 	}
 	return false
+}
+
+// WidgetLibraryLabels holds localized strings for the available widgets catalog.
+type WidgetLibraryLabels struct {
+	FilterAll     string
+	FilterMetrics string
+	FilterList    string
+	FilterMedia   string
+	FilterStatus  string
+	Added         string
+	AddedCount    string
 }
 
 type WidgetManagerProps struct {
@@ -47,6 +95,7 @@ type WidgetManagerProps struct {
 	Empty, Add, Left, Right, Remove string
 	NewRow                          string
 	WidthLabel, DropRemove, Message string
+	LibraryLabels                   WidgetLibraryLabels
 	WindowInactive                  bool
 	Pinned, Available               []WidgetManagerEntry
 	Selected                        int
@@ -55,6 +104,55 @@ type WidgetManagerProps struct {
 	OnResize                        func(divider, delta int)
 	OnBack, OnRemove                func()
 	OnMove                          func(int)
+}
+
+func (p WidgetManagerProps) categoryLabel(cat WidgetLibraryCategory) string {
+	switch cat {
+	case WidgetCategoryAll:
+		if p.LibraryLabels.FilterAll != "" {
+			return p.LibraryLabels.FilterAll
+		}
+		return "All"
+	case WidgetCategoryMetrics:
+		if p.LibraryLabels.FilterMetrics != "" {
+			return p.LibraryLabels.FilterMetrics
+		}
+		return "Metrics"
+	case WidgetCategoryList:
+		if p.LibraryLabels.FilterList != "" {
+			return p.LibraryLabels.FilterList
+		}
+		return "List"
+	case WidgetCategoryMedia:
+		if p.LibraryLabels.FilterMedia != "" {
+			return p.LibraryLabels.FilterMedia
+		}
+		return "Media"
+	case WidgetCategoryStatus:
+		if p.LibraryLabels.FilterStatus != "" {
+			return p.LibraryLabels.FilterStatus
+		}
+		return "Status"
+	default:
+		return string(cat)
+	}
+}
+
+func (p WidgetManagerProps) addedLabel(count int) string {
+	if count <= 0 {
+		return ""
+	}
+	if count == 1 {
+		if p.LibraryLabels.Added != "" {
+			return p.LibraryLabels.Added
+		}
+		return "Added"
+	}
+	format := p.LibraryLabels.AddedCount
+	if format == "" {
+		format = "Added ×%d"
+	}
+	return fmt.Sprintf(format, count)
 }
 
 // WidgetManagerPage groups the selected instance's settings under its place in the layout.
@@ -91,18 +189,15 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		section(p.Layout, p.LayoutSummary, widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: tools}),
 		s.previewLayout(ctx, p, w, onDrag),
 	}
-	updateSearch := func(query string) { ctx.SetState(func() { s.libraryQuery = query }) }
-	search := component.WoxSearchField(component.SearchFieldProps{
-		ID: "widget-library-search", Label: p.SearchLabel, Value: s.libraryQuery, Width: min(max(0, w-settingRowHorizontalInset), t.Scaled(component.SettingsChoiceControlWidth)),
-		Window: p.Window, SearchIcon: p.SearchIcon, Theme: t, OnChanged: updateSearch, OnClear: func() { updateSearch(""); ctx.RequestFocus("widget-library-search") },
-	})
-	searchRow := widget.Container{Width: w, Padding: widget.Insets{Right: settingRowHorizontalInset}, Child: widget.Flex{
-		Axis: widget.Horizontal, MainAxisAlignment: widget.MainAxisEnd, Children: []widget.Widget{search},
-	}}
-	library := []widget.Widget{widget.Keyed{Key: "widget-library-heading", Child: section(p.Library, p.LibraryHint, nil)}, searchRow}
+
+	presentCategories := widgetLibraryPresentCategories(p.Available)
+	activeCategory := s.libraryCategory
+	if activeCategory == "" || (activeCategory != WidgetCategoryAll && !slices.Contains(presentCategories, activeCategory)) {
+		activeCategory = WidgetCategoryAll
+	}
 	query := strings.TrimSpace(s.libraryQuery)
+
 	columns := 1
-	// Keep enough room for the name alongside the fixed-width preview and add button.
 	if w >= 2*t.Scaled(336)+gap {
 		columns = 2
 	}
@@ -110,6 +205,9 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 	cellHeight, cellInset := t.Scaled(62), t.Scaled(12)
 	var tiles []widget.Widget
 	for _, item := range p.Available {
+		if activeCategory != WidgetCategoryAll && widgetLibraryCategory(item.Card.Declaration.Template) != activeCategory {
+			continue
+		}
 		if query != "" && !item.matchesQuery(query, p.UsePinYin) {
 			continue
 		}
@@ -136,7 +234,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 			plus = component.WoxTooltip(component.TooltipProps{Key: widget.Key(item.ID + "-hint"), Message: p.Add, Theme: t, Child: plus})
 		}
 		content := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap, Children: []widget.Widget{
-			widget.Expanded{Child: widgetManagerIdentity(t, item, t.Scaled(36), false)},
+			widget.Expanded{Child: widgetLibraryIdentity(t, item, p.addedLabel(item.AddedCount), t.Scaled(36))},
 			widget.Keyed{Key: widget.Key(item.ID + "-thumbnail"), Child: widgetCatalogThumbnail(t, item.Card)},
 			plus,
 		}}
@@ -154,10 +252,25 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		}
 		tiles = append(tiles, tile)
 	}
+
+	var countBadge widget.Widget
+	if len(p.Available) > 0 {
+		countText := fmt.Sprintf("%d", len(p.Available))
+		if query != "" || activeCategory != WidgetCategoryAll {
+			countText = fmt.Sprintf("%d / %d", len(tiles), len(p.Available))
+		}
+		countBadge = component.WoxTag(countText, t.TextSecondary, t)
+	}
+
+	toolbar := s.libraryToolbar(ctx, p, presentCategories, activeCategory, w, gap)
+	library := []widget.Widget{
+		widget.Keyed{Key: "widget-library-heading", Child: section(p.Library, p.LibraryHint, countBadge)},
+		toolbar,
+	}
 	for i := 0; i < len(tiles); i += columns {
 		library = append(library, widget.Flex{Axis: widget.Horizontal, Gap: gap, Children: tiles[i:min(i+columns, len(tiles))]})
 	}
-	if query != "" && len(tiles) == 0 {
+	if (query != "" || activeCategory != WidgetCategoryAll) && len(tiles) == 0 {
 		library = append(library, widget.TextBlock{Value: p.NoMatches, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}})
 	}
 	children := []widget.Widget{header, widget.Flex{Axis: widget.Vertical, Gap: gap, Children: layout}}
@@ -175,16 +288,120 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 	return s.dragSurface(ctx, p, page)
 }
 
-// widgetManagerIdentity keeps the provider visible in the library and gives narrow layout slots more space for the name.
-func widgetManagerIdentity(t component.ControlTheme, item WidgetManagerEntry, size float32, compact bool) widget.Widget {
+func (s *widgetLayoutEditor) libraryToolbar(ctx widget.StateContext, p WidgetManagerProps, presentCategories []WidgetLibraryCategory, activeCategory WidgetLibraryCategory, w, gap float32) widget.Widget {
+	t := p.Theme
+	updateSearch := func(query string) { ctx.SetState(func() { s.libraryQuery = query }) }
+	searchWidth := min(max(0, w), t.Scaled(component.SettingsChoiceControlWidth))
+	search := component.WoxSearchField(component.SearchFieldProps{
+		ID: "widget-library-search", Label: p.SearchLabel, Value: s.libraryQuery, Width: searchWidth,
+		Window: p.Window, SearchIcon: p.SearchIcon, Theme: t, OnChanged: updateSearch, OnClear: func() { updateSearch(""); ctx.RequestFocus("widget-library-search") },
+	})
+	if len(presentCategories) < 2 {
+		return widget.Container{Width: w, Child: widget.Flex{
+			Axis: widget.Horizontal, MainAxisAlignment: widget.MainAxisEnd, Children: []widget.Widget{search},
+		}}
+	}
+
+	categories := make([]WidgetLibraryCategory, 0, 1+len(presentCategories))
+	categories = append(categories, WidgetCategoryAll)
+	categories = append(categories, presentCategories...)
+	filterButtons := make([]widget.Widget, 0, len(categories))
+	filterPad := t.Scaled(3)
+	filtersWidth := 2 * filterPad
+	for _, cat := range categories {
+		label := p.categoryLabel(cat)
+		btnW := widgetLibraryFilterWidth(label, t)
+		filtersWidth += btnW
+		selectedCat := cat
+		filterButtons = append(filterButtons, component.WoxSegmentedButton(component.SegmentedButtonProps{
+			ID: "widget-library-filter-" + string(selectedCat), Label: label, Width: btnW,
+			Selected: selectedCat == activeCategory, Theme: t,
+			OnTap: func() { ctx.SetState(func() { s.libraryCategory = selectedCat }) },
+		}))
+	}
+
+	if filtersWidth+gap+searchWidth <= w {
+		filters := widget.Container{
+			Radius: t.Scaled(8), Color: t.InputBackground, BorderColor: t.Border, BorderWidth: 1,
+			Padding: widget.UniformInsets(filterPad),
+			Child:   widget.Flex{Axis: widget.Horizontal, Children: filterButtons},
+		}
+		return widget.Container{Width: w, Child: widget.Flex{
+			Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap,
+			Children: []widget.Widget{filters, widget.Expanded{Child: widget.Container{}}, search},
+		}}
+	}
+
+	// Stack filter chips above the search field on narrow viewports so neither clips.
+	filtersWrap := widget.Container{
+		Width: w, Radius: t.Scaled(8), Color: t.InputBackground, BorderColor: t.Border, BorderWidth: 1,
+		Padding: widget.UniformInsets(filterPad),
+		Child:   widget.Wrap{Gap: t.Scaled(4), RunGap: t.Scaled(4), Children: filterButtons},
+	}
+	return widget.Flex{Axis: widget.Vertical, Gap: gap, Children: []widget.Widget{
+		filtersWrap,
+		widget.Container{Width: w, Child: widget.Flex{Axis: widget.Horizontal, MainAxisAlignment: widget.MainAxisEnd, Children: []widget.Widget{search}}},
+	}}
+}
+
+func widgetLibraryPresentCategories(available []WidgetManagerEntry) []WidgetLibraryCategory {
+	var present []WidgetLibraryCategory
+	for _, cat := range widgetLibraryCategoryOrder {
+		for _, item := range available {
+			if widgetLibraryCategory(item.Card.Declaration.Template) == cat {
+				present = append(present, cat)
+				break
+			}
+		}
+	}
+	return present
+}
+
+func widgetLibraryFilterWidth(label string, t component.ControlTheme) float32 {
+	width := float32(22)
+	for _, r := range label {
+		if r > 127 {
+			width += 12
+		} else {
+			width += 7
+		}
+	}
+	return t.Scaled(min(110, max(44, width)))
+}
+
+// widgetLibraryIdentity pairs the provider icon with the widget name, optional added badge, and provider/description subtitle.
+func widgetLibraryIdentity(t component.ControlTheme, item WidgetManagerEntry, addedLabel string, size float32) widget.Widget {
 	iconSize := size - t.Scaled(8)
 	mark := widget.Container{Width: size, Height: size, Radius: t.Scaled(8), Color: t.InputBackground, Child: widget.Align{Width: size, Height: size, Horizontal: .5, Vertical: .5,
 		Child: widget.Image{Source: item.Icon, Width: iconSize, Height: iconSize, Fit: widget.ImageFitContain}}}
-	lines := []widget.Widget{widget.TextBlock{Value: item.Name, MaxLines: 1, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(component.SettingsLabelFontSize), Weight: ui.FontWeightSemibold}}}
-	if !compact && item.Provider != "" {
-		lines = append(lines, widget.TextBlock{Value: item.Provider, MaxLines: 1, HardEllipsis: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsSecondaryFontSize)}})
+	title := widget.TextBlock{Value: item.Name, MaxLines: 1, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(component.SettingsLabelFontSize), Weight: ui.FontWeightSemibold}}
+	var titleRow widget.Widget = title
+	if addedLabel != "" {
+		title.ShrinkWrap = true
+		titleRow = widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: t.Scaled(6), Children: []widget.Widget{
+			widget.Flexible{Child: title},
+			widget.Keyed{Key: widget.Key(item.ID + "-added"), Child: component.WoxTag(addedLabel, t.Success, t)},
+		}}
 	}
-	return widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(10), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{mark, widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(2), Children: lines}}}}
+	lines := []widget.Widget{titleRow}
+	if subtitle := widgetLibrarySubtitle(item); subtitle != "" {
+		lines = append(lines, widget.TextBlock{Value: subtitle, MaxLines: 1, HardEllipsis: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsSecondaryFontSize)}})
+	}
+	return widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(10), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
+		mark,
+		widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(2), Children: lines}},
+	}}
+}
+
+func widgetLibrarySubtitle(item WidgetManagerEntry) string {
+	switch {
+	case item.Provider != "" && item.Description != "":
+		return item.Provider + " · " + item.Description
+	case item.Provider != "":
+		return item.Provider
+	default:
+		return item.Description
+	}
 }
 
 func widgetManagerIconButton(t component.ControlTheme, id, label, glyph string, disabled bool, activate func()) widget.Widget {

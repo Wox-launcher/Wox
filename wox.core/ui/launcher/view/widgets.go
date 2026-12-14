@@ -32,7 +32,6 @@ type WidgetCardProps struct {
 	PageLabel                         string
 	OnPage                            func(int)
 	OnScrollPage                      func(int)
-	HorizontalPagingOnly              bool
 	OnAction                          func(string)
 	OnSelect, OnActivate              func()
 	OnSelectItem                      func(string)

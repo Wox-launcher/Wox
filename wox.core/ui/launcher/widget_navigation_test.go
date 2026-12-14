@@ -206,6 +206,43 @@ func TestWidgetLibraryUsesPluginIcon(t *testing.T) {
 	}
 }
 
+func TestWidgetManagerEntryMetadataAndLabels(t *testing.T) {
+	chinese, err := i18n.GetI18nManager().GetLangMap(t.Context(), i18n.LangCodeZhCn)
+	require.NoError(t, err)
+	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
+	app.uiCall = nil
+	app.language.translations = chinese
+	t.Cleanup(app.cancel)
+	app.widgets.managerData = &widgetManagerData{
+		layout: widgetmodel.Layout{
+			Instances: []widgetmodel.Instance{
+				{Id: "a1", PluginId: "converter", WidgetId: "clock"},
+				{Id: "a2", PluginId: "converter", WidgetId: "clock"},
+				{Id: "b1", PluginId: "converter", WidgetId: "rates"},
+			},
+		},
+		cards: []widgetCard{
+			{Instance: widgetmodel.Instance{Id: "a1", PluginId: "converter", WidgetId: "clock"}},
+			{Instance: widgetmodel.Instance{Id: "a2", PluginId: "converter", WidgetId: "clock"}},
+			{Instance: widgetmodel.Instance{Id: "b1", PluginId: "converter", WidgetId: "rates"}},
+		},
+		catalog: []plugin.WidgetCandidate{
+			{PluginId: "converter", Declaration: widgetmodel.Declaration{Id: "clock", Name: "Clock", Description: "Compare timezones", Template: widgetmodel.Stats}},
+			{PluginId: "converter", Declaration: widgetmodel.Declaration{Id: "rates", Name: "Rates", Description: "Exchange rates", Template: widgetmodel.Stats}},
+			{PluginId: "notes", Declaration: widgetmodel.Declaration{Id: "recent", Name: "Notes", Description: "Recent notes", Template: widgetmodel.List}},
+		},
+	}
+	page := app.widgetManagerPage(settingsSnapshot{palette: settingsPalette()}, 800, 600, 1).(widget.Stateful).Widget.(view.WidgetManagerProps)
+	require.Len(t, page.Available, 3)
+	require.Equal(t, "Compare timezones", page.Available[0].Description)
+	require.Equal(t, 2, page.Available[0].AddedCount)
+	require.Equal(t, 1, page.Available[1].AddedCount)
+	require.Equal(t, 0, page.Available[2].AddedCount)
+	require.Equal(t, chinese["ui_widget_filter_all"], page.LibraryLabels.FilterAll)
+	require.Equal(t, chinese["ui_widget_added"], page.LibraryLabels.Added)
+	require.Equal(t, chinese["ui_widget_added_count"], page.LibraryLabels.AddedCount)
+}
+
 // Adding and removing the last widget must update both headings and the library action together.
 func TestWidgetManagerCapacity(t *testing.T) {
 	chinese, err := i18n.GetI18nManager().GetLangMap(t.Context(), i18n.LangCodeZhCn)
@@ -945,12 +982,19 @@ func TestHomepageWallScrollAndSelection(t *testing.T) {
 		require.Greater(t, app.widgets.cards[0].pages.Count(), 1)
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerScroll, Position: pos, Scroll: ui.Point{X: -42}})
 		draw()
+		require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+		require.Zero(t, app.widgets.homeScroll.Offset())
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerScroll, Position: pos, Scroll: ui.Point{Y: -40}, WheelTicks: -1})
+		draw()
 		require.Equal(t, 1, app.widgets.cards[0].pages.Index)
 		require.Zero(t, app.widgets.homeScroll.Offset())
+		lastPage := app.widgets.cards[0].pages.Count() - 1
+		app.widgets.cards[0].pages.Select(lastPage)
+		draw()
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerScroll, Position: pos, Scroll: ui.Point{Y: -80}, WheelTicks: -2})
 		draw()
 		require.Positive(t, app.widgets.homeScroll.Offset())
-		require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+		require.Equal(t, lastPage, app.widgets.cards[0].pages.Index)
 		app.resultList.selected = 0
 		require.True(t, app.navigateWidgetCards(ui.KeyArrowUp))
 		draw()

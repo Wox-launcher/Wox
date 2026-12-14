@@ -841,7 +841,6 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 				}
 			}
 		}
-		props.HorizontalPagingOnly = snapshot.homepageViewport != nil && snapshot.homepageOverflows
 		props.OnPage = func(index int) { a.selectWidgetCardPage(c.Id, index) }
 		props.OnScrollPage = func(step int) {
 			// Wheel paging belongs to the card under the pointer; the keyboard selection stays put.

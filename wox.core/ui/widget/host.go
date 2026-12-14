@@ -14,9 +14,19 @@ import (
 )
 
 const (
-	caretBlinkInterval = 500 * time.Millisecond
-	multiTapInterval   = 500 * time.Millisecond
-	multiTapDistance   = float32(4)
+	caretBlinkInterval  = 500 * time.Millisecond
+	multiTapInterval    = 500 * time.Millisecond
+	multiTapDistance    = float32(4)
+	scrollAxisPause     = 120 * time.Millisecond
+	scrollAxisThreshold = float32(4)
+)
+
+type scrollAxis uint8
+
+const (
+	scrollAxisNone scrollAxis = iota
+	scrollAxisHorizontal
+	scrollAxisVertical
 )
 
 // AutomationSnapshot is the immutable retained tree exposed to test drivers.
@@ -88,6 +98,10 @@ type Host struct {
 	lastTapAt          time.Time
 	lastTapPosition    woxui.Point
 	lastTapCount       int
+	scrollAxis         scrollAxis
+	scrollAccumX       float32
+	scrollAccumY       float32
+	scrollAxisAt       time.Time
 
 	focused woxui.AccessibilityNodeID
 	// Reveal the caret after input has rebuilt and laid out the editor, not on idle or scroll frames.
@@ -1479,6 +1493,44 @@ func (h *Host) DispatchingPointer() bool {
 	return h != nil && h.pointerDispatch > 0
 }
 
+// lockScrollAxis locks a continuous trackpad gesture to its dominant axis so slight
+// lateral drift or finger lift-off does not flip into an orthogonal nested scroller.
+func (h *Host) lockScrollAxis(event woxui.PointerEvent, now time.Time) woxui.PointerEvent {
+	if event.ScrollPhase == woxui.ScrollPhaseUnspecified {
+		h.scrollAxis = scrollAxisNone
+		h.scrollAccumX, h.scrollAccumY = 0, 0
+		return event
+	}
+	absX, absY := absFloat32(event.Scroll.X), absFloat32(event.Scroll.Y)
+	if event.ScrollPhase == woxui.ScrollPhaseBegan || (event.ScrollPhase == woxui.ScrollPhaseDirect && (absX > 0 || absY > 0) && !h.scrollAxisAt.IsZero() && now.Sub(h.scrollAxisAt) >= scrollAxisPause) {
+		h.scrollAxis = scrollAxisNone
+		h.scrollAccumX, h.scrollAccumY = 0, 0
+	}
+	if absX > 0 || absY > 0 {
+		h.scrollAxisAt = now
+	}
+	axis := h.scrollAxis
+	if axis == scrollAxisNone {
+		h.scrollAccumX += absX
+		h.scrollAccumY += absY
+		if h.scrollAccumX > h.scrollAccumY {
+			axis = scrollAxisHorizontal
+		} else if h.scrollAccumY > 0 {
+			axis = scrollAxisVertical
+		}
+		if event.ScrollPhase != woxui.ScrollPhaseMomentum && max(h.scrollAccumX, h.scrollAccumY) >= scrollAxisThreshold {
+			h.scrollAxis = axis
+		}
+	}
+	switch axis {
+	case scrollAxisHorizontal:
+		event.Scroll.Y = 0
+	case scrollAxisVertical:
+		event.Scroll.X = 0
+	}
+	return event
+}
+
 // Pointer dispatches hover, focus, tap, drag, and scroll by retained node identity.
 func (h *Host) Pointer(event woxui.PointerEvent) {
 	if h.root == nil {
@@ -1509,6 +1561,7 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 		return
 	}
 	if event.Kind == woxui.PointerScroll {
+		event = h.lockScrollAxis(event, time.Now())
 		target := h.root.hitTestScroll(event.Position)
 		for current := target; current != nil; current = current.parent {
 			if current.gesture == nil {

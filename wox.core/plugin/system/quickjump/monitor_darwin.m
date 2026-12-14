@@ -6,6 +6,7 @@
 
 extern void fileExplorerActivatedCallbackCGO(int pid, int isFileDialog, uintptr_t windowId, int x, int y, int w, int h);
 extern void fileExplorerDeactivatedCallbackCGO(void);
+extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identifier);
 
 typedef NS_ENUM(NSInteger, MonitorContextState) {
     MonitorContextStateNone = 0,
@@ -18,6 +19,7 @@ static AXObserverRef gFrontmostWindowObserver = NULL;
 static pid_t gObservedPid = 0;
 static pid_t gCurrentPid = 0;
 static MonitorContextState gCurrentState = MonitorContextStateNone;
+static uint32_t gCurrentWindowId = 0;
 static int gCurrentX = 0;
 static int gCurrentY = 0;
 static int gCurrentW = 0;
@@ -329,7 +331,10 @@ static BOOL isEligibleFinderWindow(AXUIElementRef windowElement) {
     return isEligible;
 }
 
-static BOOL getFocusedFinderWindowRect(pid_t pid, int *x, int *y, int *w, int *h) {
+static BOOL getFocusedFinderWindowRect(pid_t pid, uint32_t *windowIdOut, int *x, int *y, int *w, int *h) {
+    if (windowIdOut) {
+        *windowIdOut = 0;
+    }
     if (pid <= 0) {
         return NO;
     }
@@ -355,6 +360,9 @@ static BOOL getFocusedFinderWindowRect(pid_t pid, int *x, int *y, int *w, int *h
                     int32_t focusedWindowNumber = 0;
                     if (CFNumberGetValue((CFNumberRef)windowNumberValue, kCFNumberSInt32Type, &focusedWindowNumber) && focusedWindowNumber > 0) {
                         found = getFinderWindowRectByWindowID(pid, (uint32_t)focusedWindowNumber, x, y, w, h);
+                        if (found && windowIdOut) {
+                            *windowIdOut = (uint32_t)focusedWindowNumber;
+                        }
                     }
                 }
                 if (windowNumberValue) {
@@ -594,7 +602,10 @@ static AXUIElementRef copyOpenSaveDialogWindow(AXUIElementRef appElement) {
     return dialogWindow;
 }
 
-static BOOL getOpenSaveDialogRect(pid_t pid, int *x, int *y, int *w, int *h) {
+static BOOL getOpenSaveDialogRect(pid_t pid, uint32_t *windowIdOut, int *x, int *y, int *w, int *h) {
+    if (windowIdOut) {
+        *windowIdOut = 0;
+    }
     if (pid <= 0 || !AXIsProcessTrusted()) {
         return NO;
     }
@@ -608,11 +619,42 @@ static BOOL getOpenSaveDialogRect(pid_t pid, int *x, int *y, int *w, int *h) {
     AXUIElementRef dialogWindow = copyOpenSaveDialogWindow(appElement);
     if (dialogWindow) {
         found = getAXWindowRect(dialogWindow, x, y, w, h);
+        if (found && windowIdOut) {
+            CGWindowID dialogWindowId = 0;
+            if (_AXUIElementGetWindow(dialogWindow, &dialogWindowId) == kAXErrorSuccess && dialogWindowId != 0) {
+                *windowIdOut = (uint32_t)dialogWindowId;
+            }
+        }
         CFRelease(dialogWindow);
     }
 
     CFRelease(appElement);
     return found;
+}
+
+uint32_t getOpenSaveDialogWindowIdByPid(int pid) {
+    @autoreleasepool {
+        if (pid <= 0 || !AXIsProcessTrusted()) {
+            return 0;
+        }
+
+        AXUIElementRef appElement = AXUIElementCreateApplication((pid_t)pid);
+        if (!appElement) {
+            return 0;
+        }
+
+        CGWindowID dialogWindowId = 0;
+        AXUIElementRef dialogWindow = copyOpenSaveDialogWindow(appElement);
+        if (dialogWindow) {
+            if (_AXUIElementGetWindow(dialogWindow, &dialogWindowId) != kAXErrorSuccess) {
+                dialogWindowId = 0;
+            }
+            CFRelease(dialogWindow);
+        }
+
+        CFRelease(appElement);
+        return (uint32_t)dialogWindowId;
+    }
 }
 
 // Reports text focus without suppressing dialog activation, so raw-key dispatch can preserve native filename input.
@@ -640,31 +682,33 @@ static void deactivateIfNeeded() {
     }
     gCurrentState = MonitorContextStateNone;
     gCurrentPid = 0;
+    gCurrentWindowId = 0;
     gCurrentX = 0;
     gCurrentY = 0;
     gCurrentW = 0;
     gCurrentH = 0;
 }
 
-static void activateIfNeeded(pid_t pid, MonitorContextState state, int x, int y, int w, int h) {
+static void activateIfNeeded(pid_t pid, MonitorContextState state, uint32_t windowId, int x, int y, int w, int h) {
     if (pid <= 0 || state == MonitorContextStateNone) {
         deactivateIfNeeded();
         return;
     }
 
-    if (gCurrentState == state && gCurrentPid == pid &&
+    if (gCurrentState == state && gCurrentPid == pid && gCurrentWindowId == windowId &&
         gCurrentX == x && gCurrentY == y && gCurrentW == w && gCurrentH == h) {
         return;
     }
 
-    logMessage(@"state: activate pid=%d state=%ld rect=(%d,%d,%d,%d)", (int)pid, (long)state, x, y, w, h);
+    logMessage(@"state: activate pid=%d state=%ld windowId=%u rect=(%d,%d,%d,%d)", (int)pid, (long)state, windowId, x, y, w, h);
     gCurrentState = state;
     gCurrentPid = pid;
+    gCurrentWindowId = windowId;
     gCurrentX = x;
     gCurrentY = y;
     gCurrentW = w;
     gCurrentH = h;
-    fileExplorerActivatedCallbackCGO((int)pid, state == MonitorContextStateDialog ? 1 : 0, 0, x, y, w, h);
+    fileExplorerActivatedCallbackCGO((int)pid, state == MonitorContextStateDialog ? 1 : 0, (uintptr_t)windowId, x, y, w, h);
 }
 
 static BOOL isOwnNonDialogWindowFocused(pid_t frontmostPid) {
@@ -722,22 +766,23 @@ static void evaluateFrontmostApplicationState() {
     }
 
     NSString *bundleId = [activeApp bundleIdentifier];
+    uint32_t windowId = 0;
     int x = 0;
     int y = 0;
     int w = 0;
     int h = 0;
 
     if (bundleId && [bundleId isEqualToString:@"com.apple.finder"]) {
-        if (getFocusedFinderWindowRect(pid, &x, &y, &w, &h)) {
-            activateIfNeeded(pid, MonitorContextStateExplorer, x, y, w, h);
+        if (getFocusedFinderWindowRect(pid, &windowId, &x, &y, &w, &h)) {
+            activateIfNeeded(pid, MonitorContextStateExplorer, windowId, x, y, w, h);
         } else {
             deactivateIfNeeded();
         }
         return;
     }
 
-    if (getOpenSaveDialogRect(pid, &x, &y, &w, &h)) {
-        activateIfNeeded(pid, MonitorContextStateDialog, x, y, w, h);
+    if (getOpenSaveDialogRect(pid, &windowId, &x, &y, &w, &h)) {
+        activateIfNeeded(pid, MonitorContextStateDialog, windowId, x, y, w, h);
         return;
     }
 
@@ -841,7 +886,7 @@ int getCurrentFinderWindowRect(int *x, int *y, int *w, int *h) {
         }
 
         pid_t pid = [activeApp processIdentifier];
-        if (getFocusedFinderWindowRect(pid, x, y, w, h)) {
+        if (getFocusedFinderWindowRect(pid, NULL, x, y, w, h)) {
             return 1;
         }
     }
@@ -853,6 +898,7 @@ void stopFileExplorerMonitor() {
         stopFrontmostWindowObserver();
         gCurrentPid = 0;
         gCurrentState = MonitorContextStateNone;
+        gCurrentWindowId = 0;
         gCurrentX = 0;
         gCurrentY = 0;
         gCurrentW = 0;

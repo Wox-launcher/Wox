@@ -82,7 +82,6 @@ type viewSnapshot struct {
 	resultScroll          scrollController
 	resultScrollDetached  bool
 	homepageViewport      *quickSelectViewport
-	homepageOverflows     bool
 	layout                queryLayout
 	refinements           []queryRefinement
 	refinementsRevision   uint64

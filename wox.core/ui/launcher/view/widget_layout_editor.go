@@ -25,6 +25,7 @@ const (
 // the preview without overwriting a drag or persisting intermediate widths.
 type widgetLayoutEditor struct {
 	libraryQuery      string
+	libraryCategory   WidgetLibraryCategory
 	selectedLibraryID string
 	scope             widget.DragScope
 	firstItems        map[string]int
@@ -301,7 +302,7 @@ func widgetFlyCard(t component.ControlTheme, item WidgetManagerEntry, width, hei
 	backing := t.Background
 	backing.A = 255
 	content := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap, Children: []widget.Widget{
-		widget.Expanded{Child: widgetManagerIdentity(t, item, t.Scaled(36), false)},
+		widget.Expanded{Child: widgetLibraryIdentity(t, item, "", t.Scaled(36))},
 		widgetCatalogThumbnail(t, item.Card),
 	}}
 	card := widget.Container{

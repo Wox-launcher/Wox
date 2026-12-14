@@ -234,7 +234,8 @@ func TestWidgetDragHintCentersContent(t *testing.T) {
 	}
 }
 
-// The catalog should reflow at the same logical width regardless of the display scale.
+// The catalog should reflow at the same logical width regardless of the display scale,
+// filter by template category, and display quiet template and added metadata without thumbnails.
 func TestWidgetCatalogColumns(t *testing.T) {
 	for _, tc := range []struct {
 		width, scale, density float32
@@ -243,8 +244,9 @@ func TestWidgetCatalogColumns(t *testing.T) {
 		theme := component.ControlTheme{DensityScale: tc.density}
 		added := 0
 		p := WidgetManagerProps{Width: tc.width, Height: 680, Theme: theme, Back: "Back", Add: "Add widget", SearchLabel: "Search widgets", Available: []WidgetManagerEntry{
-			{ID: "first", Name: "Now playing · 正在播放的歌曲和专辑", Provider: "Media Player", Activate: func() { added++ }, Card: WidgetCardProps{Declaration: widgetmodel.Declaration{Template: widgetmodel.Media}}},
-			{ID: "second", Name: "Memory", Provider: "System Glance", Card: WidgetCardProps{Declaration: widgetmodel.Declaration{Template: widgetmodel.Stats}}},
+			{ID: "first", Name: "Now playing · 正在播放的歌曲和专辑", Provider: "Media Player", Description: "Control playback", AddedCount: 1, Activate: func() { added++ }, Card: WidgetCardProps{Declaration: widgetmodel.Declaration{Template: widgetmodel.Media}}},
+			{ID: "second", Name: "Memory", Provider: "System Glance", Description: "Live memory usage", Card: WidgetCardProps{Declaration: widgetmodel.Declaration{Template: widgetmodel.Stats}}},
+			{ID: "third", Name: "Recent Notes", Provider: "Notes", Description: "Quickly reopen notes", Card: WidgetCardProps{Declaration: widgetmodel.Declaration{Template: widgetmodel.List}}},
 		}}
 		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(p) })
 		host.AttachServices(actionSearchHostServices{})
@@ -260,10 +262,10 @@ func TestWidgetCatalogColumns(t *testing.T) {
 		require.True(t, ok)
 		search, ok := host.BoundsForKey("widget-library-search")
 		require.True(t, ok)
-		require.Equal(t, theme.Scaled(component.SettingsChoiceControlWidth), search.Width)
-		require.InDelta(t, heading.X+heading.Width-settingRowHorizontalInset, search.X+search.Width, 0.01)
-		require.InDelta(t, theme.Scaled(8), search.Y-(heading.Y+heading.Height), 0.01)
-		require.InDelta(t, theme.Scaled(8), first.Y-(search.Y+search.Height), 0.01)
+		require.Equal(t, min(max(0, SettingsPageContentWidth(p.Width)), theme.Scaled(component.SettingsChoiceControlWidth)), search.Width)
+		require.InDelta(t, heading.X+heading.Width, search.X+search.Width, 0.01)
+		require.Greater(t, search.Y, heading.Y+heading.Height)
+		require.GreaterOrEqual(t, first.Y, search.Y+search.Height+theme.Scaled(8)-0.01)
 		if tc.twoColumns {
 			require.Equal(t, first.Y, second.Y)
 			require.Greater(t, second.X, first.X+first.Width)
@@ -279,6 +281,10 @@ func TestWidgetCatalogColumns(t *testing.T) {
 			require.Equal(t, tile.Y+tile.Height/2, thumb.Y+thumb.Height/2)
 			require.Equal(t, tile.X+tile.Width-theme.Scaled(12)-theme.Scaled(component.SettingsCompactControlHeight)-theme.Scaled(8), thumb.X+thumb.Width)
 		}
+		_, hasAdded := host.BoundsForKey("first-added")
+		require.True(t, hasAdded)
+		_, secondAdded := host.BoundsForKey("second-added")
+		require.False(t, secondAdded)
 		click := func(key widget.Key) {
 			t.Helper()
 			b, ok := host.BoundsForKey(key)
@@ -287,6 +293,7 @@ func TestWidgetCatalogColumns(t *testing.T) {
 			host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: at})
 			host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: at})
 			host.Frame(&ui.DisplayList{}, frame)
+			require.Empty(t, host.Snapshot().Diagnostics)
 		}
 		checkSelection := func(id string) {
 			t.Helper()
@@ -305,6 +312,27 @@ func TestWidgetCatalogColumns(t *testing.T) {
 		require.Zero(t, added)
 		click("first")
 		require.Equal(t, 1, added)
+
+		// Category filters narrow the visible cards and compose with search.
+		click("widget-library-filter-media")
+		_, visFirst := host.BoundsForKey("first/card")
+		_, visSecond := host.BoundsForKey("second/card")
+		_, visThird := host.BoundsForKey("third/card")
+		require.True(t, visFirst)
+		require.False(t, visSecond)
+		require.False(t, visThird)
+
+		click("widget-library-filter-metrics")
+		_, visFirst = host.BoundsForKey("first/card")
+		_, visSecond = host.BoundsForKey("second/card")
+		require.False(t, visFirst)
+		require.True(t, visSecond)
+
+		click("widget-library-filter-all")
+		_, visFirst = host.BoundsForKey("first/card")
+		_, visSecond = host.BoundsForKey("second/card")
+		_, visThird = host.BoundsForKey("third/card")
+		require.True(t, visFirst && visSecond && visThird)
 		host.Dispose()
 	}
 }
@@ -347,7 +375,7 @@ func TestWidgetCatalogThumbnailTemplates(t *testing.T) {
 func TestWidgetCatalogSearch(t *testing.T) {
 	p := WidgetManagerProps{Width: 800, Height: 720, Back: "Back", SearchLabel: "Search widgets", Add: "Add",
 		Available: []WidgetManagerEntry{
-			{ID: "chart", Name: "个股走势", NameEn: "Stock chart", Provider: "股票", ProviderEn: "Stock"},
+			{ID: "chart", Name: "个股走势", NameEn: "Stock chart", Provider: "股票", ProviderEn: "Stock", Description: "Track market trend"},
 			{ID: "watch", Name: "自选股", NameEn: "Watchlist", Provider: "股票", ProviderEn: "Stock"},
 			{ID: "clock", Name: "世界时钟", NameEn: "World clock", Provider: "转换器", ProviderEn: "Converter"},
 		}}
@@ -369,6 +397,7 @@ func TestWidgetCatalogSearch(t *testing.T) {
 		{"wtlst", false, []string{"watch"}},
 		{"股票", false, []string{"chart", "watch"}},
 		{"世钟", false, []string{"clock"}},
+		{"market", false, []string{"chart"}},
 		{"gupiao", true, []string{"chart", "watch"}},
 		{"gupiao", false, nil},
 		{"zxg", true, []string{"watch"}},
@@ -1194,7 +1223,10 @@ func TestCardWheelPaging(t *testing.T) {
 	require.True(t, scroll(0, -5, 80*time.Millisecond))
 	require.True(t, scroll(0, -35, 8*time.Millisecond))
 	require.Equal(t, 2, p.index)
-	require.True(t, scroll(-40, 0, time.Second))
+	require.False(t, scroll(-40, 0, time.Second))
+	require.False(t, scroll(-40, -10, time.Second))
+	require.Equal(t, 2, p.index)
+	require.True(t, scroll(10, -40, time.Second))
 	require.Equal(t, 3, p.index)
 	require.False(t, scroll(0, -40, time.Second))
 	require.True(t, scroll(0, 40, 20*time.Millisecond))
@@ -1222,6 +1254,8 @@ func TestCardDiscreteWheelPaging(t *testing.T) {
 	require.True(t, scroll(-.75, time.Millisecond))
 	require.True(t, scroll(.5, time.Millisecond))
 	require.True(t, scroll(.5, time.Millisecond))
+	require.Equal(t, 2, p.index)
+	require.False(t, state.scroll(p, ui.PointerEvent{Scroll: ui.Point{X: -40}, WheelTicks: -1}, now.Add(time.Second)))
 	require.Equal(t, 2, p.index)
 }
 
@@ -1266,6 +1300,11 @@ func TestCardTouchpadPaging(t *testing.T) {
 	require.True(t, scroll(ui.ScrollPhaseDirect, -10))
 	require.Equal(t, 2, p.index)
 	require.True(t, scroll(ui.ScrollPhaseDirect, -30))
+	require.Equal(t, 3, p.index)
+
+	require.False(t, state.scroll(p, ui.PointerEvent{Scroll: ui.Point{X: 40}, ScrollPhase: ui.ScrollPhaseBegan}, now.Add(8*time.Millisecond)))
+	require.False(t, state.scroll(p, ui.PointerEvent{Scroll: ui.Point{X: 40}, ScrollPhase: ui.ScrollPhaseDirect}, now.Add(16*time.Millisecond)))
+	require.False(t, state.scroll(p, ui.PointerEvent{Scroll: ui.Point{X: 40}, ScrollPhase: ui.ScrollPhaseMomentum}, now.Add(24*time.Millisecond)))
 	require.Equal(t, 3, p.index)
 }
 

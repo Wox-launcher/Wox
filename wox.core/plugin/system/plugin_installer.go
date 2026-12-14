@@ -9,6 +9,7 @@ import (
 	"strings"
 	"wox/common"
 	"wox/common/icons"
+	"wox/common/widget"
 	"wox/plugin"
 	"wox/ui"
 	"wox/updater"
@@ -147,6 +148,9 @@ func (i *PluginInstallerPlugin) queryForSelectionFile(ctx context.Context, fileP
 	// The preview renders the plugin identity header directly, so local package
 	// previews include the resolved icon and current installed state instead of
 	// relying on the selected result row for that context.
+	hasWidgets := lo.SomeBy(pluginMetadata.Widgets, func(w widget.Declaration) bool {
+		return len(w.SupportedOS) == 0 || plugin.IsAnySupportedInCurrentOS(w.SupportedOS)
+	})
 	pluginDetailData := map[string]interface{}{
 		"Id":          pluginMetadata.Id,
 		"Name":        pluginMetadata.GetName(ctx),
@@ -157,6 +161,7 @@ func (i *PluginInstallerPlugin) queryForSelectionFile(ctx context.Context, fileP
 		"Website":     pluginMetadata.Website,
 		"Runtime":     pluginMetadata.Runtime,
 		"IsInstalled": isInstalled,
+		"HasWidgets":  hasWidgets,
 	}
 	pluginDetailJSON, _ := json.Marshal(pluginDetailData)
 

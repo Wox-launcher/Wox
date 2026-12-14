@@ -30,12 +30,25 @@ const (
 	wpmRecentlyInstalledContextKey         = "wpm_recently_installed"
 	wpmInstallOutcomeContextKey            = "wpm_install_outcome"
 	wpmStoreSortRefinementKey              = "wpm_store_sort"
+	wpmStoreRuntimeRefinementKey           = "wpm_store_runtime"
+	wpmStoreWidgetsRefinementKey           = "wpm_store_widgets"
+	wpmStoreWidgetsRefinementEnabled       = "true"
 	wpmInstallStatusRefinementKey          = "wpm_install_status"
 	wpmInstallStatusRefinementAll          = "all"
 	wpmInstallStatusRefinementInstalled    = "installed"
 	wpmInstallStatusRefinementNotInstalled = "not_installed"
 	wpmInstallStatusRefinementUpgradable   = "upgradable"
 	wpmUpdateCompletedTailID               = "wpm:upgrade-completed"
+)
+
+type wpmStoreRuntimeFilter string
+
+const (
+	wpmStoreRuntimeRefinementAll    wpmStoreRuntimeFilter = "all"
+	wpmStoreRuntimeRefinementWasm   wpmStoreRuntimeFilter = "wasm"
+	wpmStoreRuntimeRefinementNodeJS wpmStoreRuntimeFilter = "nodejs"
+	wpmStoreRuntimeRefinementPython wpmStoreRuntimeFilter = "python"
+	wpmStoreRuntimeRefinementScript wpmStoreRuntimeFilter = "script"
 )
 
 func init() {
@@ -192,7 +205,12 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 		manifests := plugin.GetStoreManager().Search(ctx, query.Search)
 		installed := w.buildInstalledPluginLookup()
 		response := plugin.NewQueryResponse(w.buildStorePluginResults(ctx, query, manifests, installed, selectedWPMInstallStatus(query)))
-		response.Refinements = []plugin.QueryRefinement{w.buildInstallStatusRefinement(), wpmStoreSortRefinement()}
+		response.Refinements = []plugin.QueryRefinement{
+			w.buildInstallStatusRefinement(),
+			wpmStoreSortRefinement(),
+			wpmStoreRuntimeRefinement(),
+			wpmStoreWidgetsRefinement(),
+		}
 		return response
 	}
 
@@ -300,8 +318,78 @@ func wpmStoreSortRefinement() plugin.QueryRefinement {
 	}
 }
 
+// wpmStoreRuntimeRefinement filters store results by plugin runtime.
+func wpmStoreRuntimeRefinement() plugin.QueryRefinement {
+	return plugin.QueryRefinement{
+		Id:           wpmStoreRuntimeRefinementKey,
+		Title:        "i18n:ui_plugin_runtime",
+		Type:         plugin.QueryRefinementTypeSingleSelect,
+		DefaultValue: []string{string(wpmStoreRuntimeRefinementAll)},
+		Hotkey:       util.PrimaryHotkey("r"),
+		Options: []plugin.QueryRefinementOption{
+			{Value: string(wpmStoreRuntimeRefinementAll), Title: "i18n:ui_all"},
+			{Value: string(wpmStoreRuntimeRefinementWasm), Title: "i18n:ui_runtime_name_wasm"},
+			{Value: string(wpmStoreRuntimeRefinementNodeJS), Title: "i18n:ui_runtime_name_nodejs"},
+			{Value: string(wpmStoreRuntimeRefinementPython), Title: "i18n:ui_runtime_name_python"},
+			{Value: string(wpmStoreRuntimeRefinementScript), Title: "i18n:ui_runtime_name_script"},
+		},
+	}
+}
+
+// wpmStoreWidgetsRefinement filters store results to plugins that ship widgets.
+// Title is omitted so RefinementsView renders a compact pill instead of repeating
+// "Widgets | Widgets", and shift+w avoids the global PrimaryHotkey("w") close shortcut.
+func wpmStoreWidgetsRefinement() plugin.QueryRefinement {
+	return plugin.QueryRefinement{
+		Id:     wpmStoreWidgetsRefinementKey,
+		Type:   plugin.QueryRefinementTypeToggle,
+		Hotkey: util.PrimaryHotkey("shift+w"),
+		Options: []plugin.QueryRefinementOption{
+			{Value: wpmStoreWidgetsRefinementEnabled, Title: "i18n:ui_plugin_filter_widgets"},
+		},
+	}
+}
+
 func wpmInstallStatusRefinementHotkey() string {
 	return util.PrimaryHotkey("s")
+}
+
+func selectedWPMStoreRuntime(query plugin.Query) wpmStoreRuntimeFilter {
+	switch wpmStoreRuntimeFilter(strings.ToLower(strings.TrimSpace(query.Refinements[wpmStoreRuntimeRefinementKey]))) {
+	case wpmStoreRuntimeRefinementWasm:
+		return wpmStoreRuntimeRefinementWasm
+	case wpmStoreRuntimeRefinementNodeJS:
+		return wpmStoreRuntimeRefinementNodeJS
+	case wpmStoreRuntimeRefinementPython:
+		return wpmStoreRuntimeRefinementPython
+	case wpmStoreRuntimeRefinementScript:
+		return wpmStoreRuntimeRefinementScript
+	default:
+		return wpmStoreRuntimeRefinementAll
+	}
+}
+
+func wpmStoreRuntimeMatches(selected wpmStoreRuntimeFilter, runtime plugin.Runtime) bool {
+	if selected == wpmStoreRuntimeRefinementAll {
+		return true
+	}
+	normalized := plugin.ConvertToRuntime(string(runtime))
+	switch selected {
+	case wpmStoreRuntimeRefinementWasm:
+		return normalized == plugin.PLUGIN_RUNTIME_WASM
+	case wpmStoreRuntimeRefinementNodeJS:
+		return normalized == plugin.PLUGIN_RUNTIME_NODEJS
+	case wpmStoreRuntimeRefinementPython:
+		return normalized == plugin.PLUGIN_RUNTIME_PYTHON
+	case wpmStoreRuntimeRefinementScript:
+		return normalized == plugin.PLUGIN_RUNTIME_SCRIPT
+	default:
+		return true
+	}
+}
+
+func isWPMStoreWidgetsOnly(query plugin.Query) bool {
+	return strings.EqualFold(strings.TrimSpace(query.Refinements[wpmStoreWidgetsRefinementKey]), wpmStoreWidgetsRefinementEnabled)
 }
 
 func selectedWPMInstallStatus(query plugin.Query) string {
@@ -472,6 +560,9 @@ func (w *WPMPlugin) buildPluginDetailPreview(ctx context.Context, manifest plugi
 		"Website":        manifest.Website,
 		"Runtime":        manifest.Runtime,
 		"ScreenshotUrls": manifest.ScreenshotUrls,
+		"StarCount":      manifest.StarCount,
+		"DownloadCount":  manifest.DownloadCount,
+		"HasWidgets":     len(manifest.WidgetDeclarations(ctx)) > 0,
 	}
 	pluginDetailJSON, _ := json.Marshal(pluginDetailData)
 	return plugin.WoxPreview{
@@ -719,10 +810,19 @@ func (w *WPMPlugin) buildStorePluginResults(ctx context.Context, query plugin.Qu
 		return order.Less(pluginManifests[i].SortKey(ctx), pluginManifests[j].SortKey(ctx))
 	})
 
+	selectedRuntime := selectedWPMStoreRuntime(query)
+	widgetsOnly := isWPMStoreWidgetsOnly(query)
+
 	for index, pluginManifest := range pluginManifests {
 		installedPlugin, installedFlag := installedById[pluginManifest.Id]
 		upgradeFlag := installedFlag && plugin.IsVersionUpgradable(installedPlugin.Metadata.Version, pluginManifest.Version)
 		if !wpmInstallStatusMatches(selectedStatus, installedFlag, upgradeFlag) {
+			continue
+		}
+		if !wpmStoreRuntimeMatches(selectedRuntime, pluginManifest.Runtime) {
+			continue
+		}
+		if widgetsOnly && len(pluginManifest.WidgetDeclarations(ctx)) == 0 {
 			continue
 		}
 

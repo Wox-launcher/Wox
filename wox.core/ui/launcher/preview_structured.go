@@ -2,13 +2,18 @@ package launcher
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/url"
 	"runtime"
 	"strings"
 
+	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type pluginDetailPreviewData struct {
@@ -21,22 +26,142 @@ type pluginDetailPreviewData struct {
 	Website        string   `json:"Website"`
 	Runtime        string   `json:"Runtime"`
 	ScreenshotURLs []string `json:"ScreenshotUrls"`
+	StarCount      *int     `json:"StarCount"`
+	DownloadCount  *int     `json:"DownloadCount"`
+	HasWidgets     bool     `json:"HasWidgets"`
 }
 
-// buildPluginDetailPreview resolves controller-owned images before rendering the pure metadata view.
-func (a *App) buildPluginDetailPreview(data pluginDetailPreviewData, palette uiPalette, width, height float32) woxwidget.Widget {
+// buildPluginDetailPreview resolves controller-owned images, badges, and tooltips before rendering the pure metadata view.
+func (a *App) buildPluginDetailPreview(data pluginDetailPreviewData, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
+	densityScale := a.appearance.densityMetrics.normalized().scale
+	statistics := a.buildPluginDetailStatistics(data, palette, densityScale, imageScale)
+
+	runtimeLabel := pluginRuntimeLabel(data.Runtime)
+	var runtimeIcon *woxui.Image
+	var onRuntimeHover func(bool, woxui.Rect)
+	if runtimeLabel != "" {
+		if source := pluginMetadataIconSource(strings.ToLower(data.Runtime)); source.ImageData != "" {
+			runtimeIcon = a.imageForSurface(source, physicalImageSize(16, imageScale), palette.queryBackground)
+		}
+		tooltip := a.language.translate("i18n:ui_plugin_filter_runtime") + ": " + runtimeLabel
+		onRuntimeHover = func(inside bool, anchor woxui.Rect) {
+			a.previews.setPreviewTooltip(inside, tooltip, anchor)
+		}
+	}
+
+	var widgetsIcon *woxui.Image
+	var onWidgetsHover func(bool, woxui.Rect)
+	if data.HasWidgets {
+		widgetsIcon = a.imageForSurface(fromCoreImage(icons.Get(icons.SysWidgets)), physicalImageSize(16, imageScale), palette.queryBackground)
+		tooltip := a.language.translate("i18n:ui_plugin_widgets_badge_tooltip")
+		onWidgetsHover = func(inside bool, anchor woxui.Rect) {
+			a.previews.setPreviewTooltip(inside, tooltip, anchor)
+		}
+	}
+
+	var sandboxedIcon *woxui.Image
+	var onSandboxedHover func(bool, woxui.Rect)
+	if strings.EqualFold(data.Runtime, "wasm") {
+		sandboxedIcon = a.imageForSurface(fromCoreImage(icons.Get(icons.PluginSandboxed)), physicalImageSize(16, imageScale), palette.queryBackground)
+		tooltip := a.language.translate("i18n:ui_plugin_sandboxed_tooltip")
+		onSandboxedHover = func(inside bool, anchor woxui.Rect) {
+			a.previews.setPreviewTooltip(inside, tooltip, anchor)
+		}
+	}
+
+	websiteLabel, websiteIcon, onWebsite := a.buildPluginDetailWebsiteBadge(data.Website, palette, imageScale)
+
+	hasBadges := runtimeLabel != "" || widgetsIcon != nil || sandboxedIcon != nil || websiteLabel != ""
+	headerHeight := previewview.PluginDetailPreviewHeaderHeight(width, height, densityScale, hasBadges)
+
 	var screenshot woxwidget.Widget
-	headerHeight := min(float32(108), height)
-	if len(data.ScreenshotURLs) > 0 && height > headerHeight+20 {
-		screenshotHeight := max(float32(0), height-headerHeight-10)
+	if len(data.ScreenshotURLs) > 0 && height > headerHeight+previewview.PluginDetailPreviewMinScreenshotSpace(densityScale) {
+		screenshotHeight := max(float32(0), height-headerHeight-previewview.PluginDetailPreviewScreenshotGap(densityScale))
 		source := woxImage{ImageType: "url", ImageData: data.ScreenshotURLs[0]}
 		screenshot = a.previews.buildPreviewImage(source, source, palette, width, screenshotHeight)
 	}
+
+	var icon *woxui.Image
+	hasIcon := data.Icon.ImageType != "" && data.Icon.ImageData != ""
+	if hasIcon {
+		icon = a.imageForSurface(data.Icon, physicalImageSize(40, imageScale), palette.queryBackground)
+	}
+
 	return previewview.PluginDetailPreviewView(previewview.PluginDetailPreviewProps{
-		Width: width, Height: height, Theme: palette.componentTheme(), Name: data.Name, Description: data.Description,
-		Author: data.Author, Version: data.Version, Runtime: data.Runtime, Website: data.Website,
-		Icon: a.imageFor(data.Icon), HasIcon: data.Icon.ImageType != "" && data.Icon.ImageData != "", Screenshot: screenshot,
+		Width:            width,
+		Height:           height,
+		DensityScale:     densityScale,
+		Theme:            palette.componentTheme(),
+		Name:             data.Name,
+		Description:      data.Description,
+		Author:           data.Author,
+		Version:          data.Version,
+		Statistics:       statistics,
+		Runtime:          runtimeLabel,
+		RuntimeIcon:      runtimeIcon,
+		OnRuntimeHover:   onRuntimeHover,
+		WidgetsIcon:      widgetsIcon,
+		OnWidgetsHover:   onWidgetsHover,
+		SandboxedIcon:    sandboxedIcon,
+		OnSandboxedHover: onSandboxedHover,
+		WebsiteLabel:     websiteLabel,
+		WebsiteIcon:      websiteIcon,
+		OnWebsite:        onWebsite,
+		Icon:             icon,
+		HasIcon:          hasIcon,
+		Screenshot:       screenshot,
 	})
+}
+
+func (a *App) buildPluginDetailStatistics(data pluginDetailPreviewData, palette uiPalette, densityScale, imageScale float32) []previewview.PluginDetailStatistic {
+	statistics := make([]previewview.PluginDetailStatistic, 0, 2)
+	iconSize := physicalImageSize(int(13*densityScale+0.5), imageScale)
+	tint := palette.resultSubtitle
+	for _, item := range []struct {
+		id, icon, label string
+		count           *int
+	}{
+		{"stars", icons.ControlStarFilled, "i18n:ui_plugin_store_sort_stars", data.StarCount},
+		{"downloads", icons.ControlDownload, "i18n:ui_plugin_store_sort_downloads", data.DownloadCount},
+	} {
+		if item.count == nil {
+			continue
+		}
+		value := fmt.Sprint(*item.count)
+		tooltip := a.language.translate(item.label) + ": " + value
+		statistics = append(statistics, previewview.PluginDetailStatistic{
+			ID:    item.id,
+			Value: value,
+			Icon:  a.imageForTint(fromCoreImage(icons.Get(item.icon)), &tint, iconSize),
+			OnHover: func(inside bool, anchor woxui.Rect) {
+				a.previews.setPreviewTooltip(inside, tooltip, anchor)
+			},
+		})
+	}
+	return statistics
+}
+
+func (a *App) buildPluginDetailWebsiteBadge(rawWebsite string, palette uiPalette, imageScale float32) (string, *woxui.Image, func()) {
+	website := strings.TrimSpace(rawWebsite)
+	if website == "" {
+		return "", nil, nil
+	}
+	tint := palette.previewText
+	websiteLabel := a.language.translate("i18n:ui_plugin_website")
+	websiteIcon := a.imageForTint(settingControlIconSource("external"), &tint, physicalImageSize(13, imageScale))
+	if parsed, err := url.Parse(website); err == nil && (strings.EqualFold(parsed.Hostname(), "github.com") || strings.EqualFold(parsed.Hostname(), "gist.github.com") || strings.EqualFold(parsed.Hostname(), "www.github.com")) {
+		websiteLabel = "GitHub"
+		websiteIcon = a.imageForTint(pluginMetadataIconSource("github"), &tint, physicalImageSize(14, imageScale))
+	}
+	onWebsite := func() {
+		if a.window == nil {
+			return
+		}
+		if err := a.window.OpenExternalURL(website); err != nil {
+			util.GetLogger().Warn(a.lifecycleCtx, "open plugin website failed: "+diagnostic.ErrorKind(err))
+		}
+	}
+	return websiteLabel, websiteIcon, onWebsite
 }
 
 type updatePreviewData struct {

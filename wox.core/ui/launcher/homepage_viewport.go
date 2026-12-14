@@ -25,7 +25,6 @@ func (a *App) buildHomepageWall(s viewSnapshot, width, height, wallHeight, scale
 	resultsHeight = max(resultsHeight, height-wallHeight)
 	total := wallHeight + resultsHeight
 	s.homepageViewport = &quickSelectViewport{offset: scroll.Offset(), height: height, topPadding: wallHeight + padding.Top, rowHeight: rowHeight, groupHeight: groupHeight, gap: resultRowGap}
-	s.homepageOverflows = total > height
 	var keepVisible *widget.ScrollRange
 	keepVisibleKey := a.widgets.homeReveal
 	if id, ok := strings.CutPrefix(string(keepVisibleKey), "launcher-result-key-"); ok {

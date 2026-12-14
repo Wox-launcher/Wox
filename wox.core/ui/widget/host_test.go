@@ -766,6 +766,90 @@ func TestHorizontalScrollViewMapsVerticalWheelWhenRequested(t *testing.T) {
 	}
 }
 
+func TestNestedHorizontalScrollIgnoresVerticalTrackpadDrift(t *testing.T) {
+	outer := NewScrollController(0)
+	inner := NewScrollController(40)
+	host := NewHost(func(frame woxui.FrameInfo) Widget {
+		return ScrollView{
+			Key: "outer-vertical-scroll", Width: 100, Height: 60, ContentHeight: 300, Controller: outer,
+			Child: Container{
+				Width: 100, Height: 300,
+				Child: ScrollView{
+					Key: "inner-horizontal-scroll", Width: 100, Height: 120, ContentWidth: 200, Horizontal: true, Controller: inner,
+					Child: Container{Width: 200, Height: 120},
+				},
+			},
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	renderTestFrame(host)
+
+	// Phase-less vertical wheel with slight horizontal drift must bubble to outer vertical scroll.
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, Scroll: woxui.Point{X: 3, Y: -40}})
+	renderTestFrame(host)
+	if inner.Offset() != 40 || outer.Offset() != 40 {
+		t.Fatalf("phase-less vertical drift = inner %v outer %v, want 40/40", inner.Offset(), outer.Offset())
+	}
+
+	// Trackpad vertical gesture locks onto Y even if lift-off or momentum drifts horizontally.
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, ScrollPhase: woxui.ScrollPhaseBegan})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, Scroll: woxui.Point{X: 2, Y: -20}, ScrollPhase: woxui.ScrollPhaseDirect})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, Scroll: woxui.Point{X: 4, Y: -1}, ScrollPhase: woxui.ScrollPhaseDirect})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, Scroll: woxui.Point{X: 3, Y: -1}, ScrollPhase: woxui.ScrollPhaseMomentum})
+	renderTestFrame(host)
+	if inner.Offset() != 40 || outer.Offset() != 62 {
+		t.Fatalf("trackpad vertical gesture = inner %v outer %v, want 40/62", inner.Offset(), outer.Offset())
+	}
+
+	// A new trackpad horizontal gesture locks onto X and leaves outer vertical scroll unchanged.
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, ScrollPhase: woxui.ScrollPhaseBegan})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, Scroll: woxui.Point{X: -20, Y: 2}, ScrollPhase: woxui.ScrollPhaseDirect})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, Scroll: woxui.Point{X: -1, Y: 4}, ScrollPhase: woxui.ScrollPhaseDirect})
+	renderTestFrame(host)
+	if inner.Offset() != 61 || outer.Offset() != 62 {
+		t.Fatalf("trackpad horizontal gesture = inner %v outer %v, want 61/62", inner.Offset(), outer.Offset())
+	}
+}
+
+func TestHorizontalScrollViewMapsVerticalWheelWithTrackpadDrift(t *testing.T) {
+	controller := NewScrollController(0)
+	host := NewHost(func(frame woxui.FrameInfo) Widget {
+		return ScrollView{
+			Key: "mapped-horizontal-drift", Width: 100, Height: 20, ContentWidth: 200, Horizontal: true, MapVerticalWheel: true, Controller: controller,
+			Child: Container{Width: 200, Height: 20},
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	renderTestFrame(host)
+
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 5, Y: 5}, Scroll: woxui.Point{X: 2, Y: -40}})
+	renderTestFrame(host)
+	if controller.Offset() != 40 {
+		t.Fatalf("mapped horizontal offset = %v, want 40", controller.Offset())
+	}
+}
+
+func TestHostScrollAxisUnlockAfterPause(t *testing.T) {
+	var host Host
+	now := time.Unix(10, 0)
+	// Lock onto vertical.
+	host.lockScrollAxis(woxui.PointerEvent{Kind: woxui.PointerScroll, ScrollPhase: woxui.ScrollPhaseBegan}, now)
+	ev := host.lockScrollAxis(woxui.PointerEvent{Kind: woxui.PointerScroll, Scroll: woxui.Point{X: 1, Y: -10}, ScrollPhase: woxui.ScrollPhaseDirect}, now.Add(8*time.Millisecond))
+	if ev.Scroll.X != 0 || ev.Scroll.Y != -10 {
+		t.Fatalf("locked vertical event = %+v, want {0, -10}", ev.Scroll)
+	}
+	// Momentum stays locked even after a long coast.
+	ev = host.lockScrollAxis(woxui.PointerEvent{Kind: woxui.PointerScroll, Scroll: woxui.Point{X: 8, Y: -1}, ScrollPhase: woxui.ScrollPhaseMomentum}, now.Add(200*time.Millisecond))
+	if ev.Scroll.X != 0 || ev.Scroll.Y != -1 {
+		t.Fatalf("momentum event = %+v, want {0, -1}", ev.Scroll)
+	}
+	// Direct input after scrollAxisPause unlocks and can switch to horizontal.
+	ev = host.lockScrollAxis(woxui.PointerEvent{Kind: woxui.PointerScroll, Scroll: woxui.Point{X: -12, Y: 1}, ScrollPhase: woxui.ScrollPhaseDirect}, now.Add(200*time.Millisecond+scrollAxisPause))
+	if ev.Scroll.X != -12 || ev.Scroll.Y != 0 {
+		t.Fatalf("unlocked horizontal event = %+v, want {-12, 0}", ev.Scroll)
+	}
+}
+
 func TestHostRefreshesHoverAfterContentScrollsUnderPointer(t *testing.T) {
 	var hover []string
 	host := NewHost(func(frame woxui.FrameInfo) Widget {

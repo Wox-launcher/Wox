@@ -481,3 +481,29 @@ func TestWoxScrollUnderlayPreservesUsableViewport(t *testing.T) {
 		t.Fatal("scrollbar moved underneath the footer")
 	}
 }
+
+func TestWoxScrollWheelDeltaUsesDominantAxis(t *testing.T) {
+	vertical := ScrollViewProps{Key: "v", Width: 100, Height: 80, ContentHeight: 200}
+	if got := woxScrollWheelDelta(vertical, woxui.Point{X: -30, Y: 2}); got != 0 {
+		t.Fatalf("vertical scroll horizontal-dominant delta = %v, want 0", got)
+	}
+	if got := woxScrollWheelDelta(vertical, woxui.Point{X: 2, Y: -30}); got != 30 {
+		t.Fatalf("vertical scroll vertical-dominant delta = %v, want 30", got)
+	}
+
+	nestedHorizontal := ScrollViewProps{Key: "nh", Width: 100, Height: 80, ContentWidth: 200, Horizontal: true, PreserveVerticalWheel: true}
+	if got := woxScrollWheelDelta(nestedHorizontal, woxui.Point{X: 2, Y: -30}); got != 0 {
+		t.Fatalf("nested horizontal scroll vertical-dominant delta = %v, want 0", got)
+	}
+	if got := woxScrollWheelDelta(nestedHorizontal, woxui.Point{X: -30, Y: 2}); got != 30 {
+		t.Fatalf("nested horizontal scroll horizontal-dominant delta = %v, want 30", got)
+	}
+
+	standaloneHorizontal := ScrollViewProps{Key: "sh", Width: 100, Height: 80, ContentWidth: 200, Horizontal: true}
+	if got := woxScrollWheelDelta(standaloneHorizontal, woxui.Point{X: 2, Y: -30}); got != 30 {
+		t.Fatalf("standalone horizontal scroll vertical-dominant delta = %v, want 30", got)
+	}
+	if got := woxScrollWheelDelta(standaloneHorizontal, woxui.Point{X: -30, Y: 2}); got != 30 {
+		t.Fatalf("standalone horizontal scroll horizontal-dominant delta = %v, want 30", got)
+	}
+}

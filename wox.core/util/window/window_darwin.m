@@ -294,6 +294,45 @@ static BOOL getAXWindowId(AXUIElementRef window, CGWindowID *outWindowId) {
     return _AXUIElementGetWindow(window, outWindowId) == kAXErrorSuccess && *outWindowId != 0;
 }
 
+static AXUIElementRef copyMatchingSheetForWindowId(AXUIElementRef parentWindow, CGWindowID targetWindowId) {
+    if (!parentWindow || targetWindowId == 0) {
+        return NULL;
+    }
+
+    CFTypeRef sheetsValue = NULL;
+    if (AXUIElementCopyAttributeValue(parentWindow, CFSTR("AXSheets"), &sheetsValue) != kAXErrorSuccess || !sheetsValue) {
+        return NULL;
+    }
+
+    AXUIElementRef matchedSheet = NULL;
+    if (CFGetTypeID(sheetsValue) == CFArrayGetTypeID()) {
+        CFArrayRef sheets = (CFArrayRef)sheetsValue;
+        CFIndex sheetCount = CFArrayGetCount(sheets);
+        for (CFIndex i = 0; i < sheetCount; i++) {
+            AXUIElementRef candidate = (AXUIElementRef)CFArrayGetValueAtIndex(sheets, i);
+            CGWindowID candidateId = 0;
+            if (getAXWindowId(candidate, &candidateId) && candidateId == targetWindowId) {
+                matchedSheet = (AXUIElementRef)CFRetain(candidate);
+                break;
+            }
+        }
+    }
+    CFRelease(sheetsValue);
+    return matchedSheet;
+}
+
+static AXUIElementRef copyMatchingWindowOrSheetForId(AXUIElementRef candidate, CGWindowID targetWindowId) {
+    if (!candidate || targetWindowId == 0) {
+        return NULL;
+    }
+
+    CGWindowID candidateId = 0;
+    if (getAXWindowId(candidate, &candidateId) && candidateId == targetWindowId) {
+        return (AXUIElementRef)CFRetain(candidate);
+    }
+    return copyMatchingSheetForWindowId(candidate, targetWindowId);
+}
+
 static AXUIElementRef copyWindowForId(pid_t pid, CGWindowID targetWindowId) {
     if (pid <= 0) {
         return NULL;
@@ -305,6 +344,21 @@ static AXUIElementRef copyWindowForId(pid_t pid, CGWindowID targetWindowId) {
     }
 
     AXUIElementRef matchedWindow = NULL;
+    if (targetWindowId != 0) {
+        // Focused file panels/sheets are often omitted from kAXWindowsAttribute on macOS.
+        CFTypeRef focusedValue = NULL;
+        if (AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &focusedValue) == kAXErrorSuccess && focusedValue) {
+            if (CFGetTypeID(focusedValue) == AXUIElementGetTypeID()) {
+                matchedWindow = copyMatchingWindowOrSheetForId((AXUIElementRef)focusedValue, targetWindowId);
+            }
+            CFRelease(focusedValue);
+        }
+        if (matchedWindow) {
+            CFRelease(app);
+            return matchedWindow;
+        }
+    }
+
     CFTypeRef windowsValue = NULL;
     CFIndex windowCount = 0;
     if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windowsValue) == kAXErrorSuccess && windowsValue && CFGetTypeID(windowsValue) == CFArrayGetTypeID()) {
@@ -319,6 +373,25 @@ static AXUIElementRef copyWindowForId(pid_t pid, CGWindowID targetWindowId) {
                     break;
                 }
             }
+            if (!matchedWindow) {
+                for (CFIndex i = 0; i < windowCount; i++) {
+                    AXUIElementRef candidate = (AXUIElementRef)CFArrayGetValueAtIndex(windows, i);
+                    matchedWindow = copyMatchingSheetForWindowId(candidate, targetWindowId);
+                    if (matchedWindow) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!matchedWindow && targetWindowId != 0) {
+        CFTypeRef mainValue = NULL;
+        if (AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute, &mainValue) == kAXErrorSuccess && mainValue) {
+            if (CFGetTypeID(mainValue) == AXUIElementGetTypeID()) {
+                matchedWindow = copyMatchingWindowOrSheetForId((AXUIElementRef)mainValue, targetWindowId);
+            }
+            CFRelease(mainValue);
         }
     }
 
@@ -2029,13 +2102,25 @@ int activateWindowForManagement(const char *windowId, int pid) {
         }
         AXUIElementRef app = AXUIElementCreateApplication(pid);
         AXUIElementSetMessagingTimeout(app, 0.15f);
-        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue);
+        AXError frontmostErr = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue);
         AXUIElementSetAttributeValue(window, kAXMainAttribute, kCFBooleanTrue);
         AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute, window);
         AXError raised = AXUIElementPerformAction(window, kAXRaiseAction);
+        if (raised != kAXErrorSuccess) {
+            // Modal sheets/panels often reject direct kAXRaiseAction; try raising their parent window.
+            CFTypeRef parentValue = NULL;
+            if (AXUIElementCopyAttributeValue(window, kAXParentAttribute, &parentValue) == kAXErrorSuccess && parentValue) {
+                if (CFGetTypeID(parentValue) == AXUIElementGetTypeID()) {
+                    if (AXUIElementPerformAction((AXUIElementRef)parentValue, kAXRaiseAction) == kAXErrorSuccess) {
+                        raised = kAXErrorSuccess;
+                    }
+                }
+                CFRelease(parentValue);
+            }
+        }
         CFRelease(app);
         CFRelease(window);
-        return raised == kAXErrorSuccess;
+        return (raised == kAXErrorSuccess || (raised == kAXErrorActionUnsupported && frontmostErr == kAXErrorSuccess)) ? 1 : 0;
     }
 }
 

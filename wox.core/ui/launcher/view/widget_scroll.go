@@ -9,10 +9,9 @@ import (
 )
 
 type cardPagerProps struct {
-	horizontalOnly bool
-	pages, index   int
-	step           func(int)
-	child          widget.Widget
+	pages, index int
+	step         func(int)
+	child        widget.Widget
 }
 
 type cardPagerState struct {
@@ -28,7 +27,7 @@ func widgetScrollPager(p WidgetCardProps, child widget.Widget) widget.Widget {
 	if p.Pages.Count() <= 1 || p.OnScrollPage == nil {
 		return child
 	}
-	return widget.Stateful{Key: widget.Key("widget-scroll-pages-" + p.Instance.Id), Widget: cardPagerProps{pages: p.Pages.Count(), index: p.Pages.Index, step: p.OnScrollPage, child: child, horizontalOnly: p.HorizontalPagingOnly},
+	return widget.Stateful{Key: widget.Key("widget-scroll-pages-" + p.Instance.Id), Widget: cardPagerProps{pages: p.Pages.Count(), index: p.Pages.Index, step: p.OnScrollPage, child: child},
 		Type: (*cardPagerState)(nil), CreateState: func() widget.State { return &cardPagerState{} }}
 }
 
@@ -46,7 +45,10 @@ func (s *cardPagerState) Build(_ widget.StateContext, raw any) widget.Widget {
 func (s *cardPagerState) scroll(p cardPagerProps, event ui.PointerEvent, now time.Time) bool {
 	const pageDistance = 40 // logical scroll units per wheel notch
 	const swipePause = 80 * time.Millisecond
-	if p.horizontalOnly && math.Abs(float64(event.Scroll.X)) <= math.Abs(float64(event.Scroll.Y)) {
+	if math.Abs(float64(event.Scroll.X)) > math.Abs(float64(event.Scroll.Y)) {
+		if event.ScrollPhase == ui.ScrollPhaseMomentum {
+			return s.consumed
+		}
 		*s = cardPagerState{}
 		return false
 	}
@@ -72,9 +74,6 @@ func (s *cardPagerState) scroll(p cardPagerProps, event ui.PointerEvent, now tim
 		return s.consumed
 	}
 	d := event.Scroll.Y
-	if math.Abs(float64(event.Scroll.X)) > math.Abs(float64(d)) {
-		d = event.Scroll.X
-	}
 	if event.ScrollPhase == ui.ScrollPhaseBegan || (d != 0 && now.Sub(s.last) >= swipePause) {
 		*s = cardPagerState{}
 	}
