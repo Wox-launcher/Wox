@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -143,6 +144,11 @@ func (m *Manager) AddActionedResult(ctx context.Context, pluginId string, result
 	m.AddActionedResultByHash(ctx, resultHash, query)
 }
 
+const (
+	maxActionedResultHashes   = 500
+	maxActionedResultsPerHash = 50
+)
+
 // AddActionedResultByHash stores an actioned result for callers that own a stable result identity.
 func (m *Manager) AddActionedResultByHash(ctx context.Context, resultHash ResultHash, query string) {
 	actionedResult := ActionedResult{
@@ -153,14 +159,71 @@ func (m *Manager) AddActionedResultByHash(ctx context.Context, resultHash Result
 	actionedResults := m.woxSetting.ActionedResults.Get()
 	if v, ok := actionedResults.Load(resultHash); ok {
 		v = append(v, actionedResult)
-		if len(v) > 100 {
-			v = v[len(v)-100:]
+		if len(v) > maxActionedResultsPerHash {
+			v = v[len(v)-maxActionedResultsPerHash:]
 		}
 		actionedResults.Store(resultHash, v)
 	} else {
 		actionedResults.Store(resultHash, []ActionedResult{actionedResult})
 	}
+	pruneActionedResults(actionedResults)
 	m.woxSetting.ActionedResults.Set(actionedResults)
+}
+
+// pruneActionedResults caps total tracked result hashes and trims oversized legacy slices so
+// ActionedResults stays well below cloud sync record size limits.
+func pruneActionedResults(actionedResults *util.HashMap[ResultHash, []ActionedResult]) {
+	if actionedResults == nil || actionedResults.Len() <= maxActionedResultHashes {
+		return
+	}
+
+	type actionedEntry struct {
+		hash      ResultHash
+		latestTs  int64
+		needsTrim bool
+	}
+
+	entries := make([]actionedEntry, 0, actionedResults.Len())
+	actionedResults.Range(func(hash ResultHash, items []ActionedResult) bool {
+		var latestTs int64
+		for _, item := range items {
+			if item.Timestamp > latestTs {
+				latestTs = item.Timestamp
+			}
+		}
+		entries = append(entries, actionedEntry{
+			hash:      hash,
+			latestTs:  latestTs,
+			needsTrim: len(items) > maxActionedResultsPerHash,
+		})
+		return true
+	})
+
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].latestTs == entries[j].latestTs {
+			return entries[i].hash < entries[j].hash
+		}
+		return entries[i].latestTs < entries[j].latestTs
+	})
+
+	excess := len(entries) - maxActionedResultHashes
+	for i := 0; i < excess; i++ {
+		actionedResults.Delete(entries[i].hash)
+	}
+	for i := excess; i < len(entries); i++ {
+		if !entries[i].needsTrim {
+			continue
+		}
+		actionedResults.Compute(entries[i].hash, func(items []ActionedResult, exists bool) ([]ActionedResult, bool) {
+			if !exists {
+				return nil, false
+			}
+			if len(items) > maxActionedResultsPerHash {
+				items = items[len(items)-maxActionedResultsPerHash:]
+			}
+			return items, true
+		})
+	}
 }
 
 // HasActionedResults reports whether usage history exists for a result identity.
