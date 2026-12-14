@@ -159,3 +159,28 @@ test("filters plugins by widget support alone and combined with runtime and quer
     ["Spotify"],
   );
 });
+
+test("matches English store metadata while browsing in Chinese", () => {
+  const plugin = {
+    Name: "i18n:plugin_name",
+    Description: "i18n:plugin_description",
+    Author: "qianlifeng",
+    Runtime: "script",
+    LocalizedName: "股票",
+    LocalizedDescription: "查询行情",
+    Widgets: [{ Id: "chart", Name: "i18n:widget_chart", Description: "i18n:widget_chart_description" }],
+    LocalizedWidgets: [{ Id: "chart", Name: "股票图表", Description: "价格走势" }],
+    I18n: {
+      en_US: { plugin_name: "Stock", plugin_description: "Look up quotes", widget_chart: "Stock chart", widget_chart_description: "Price history" },
+      zh_CN: { plugin_name: "股票" },
+    },
+  };
+  const match = (query) => filterStorePlugins([plugin], { query, lang: "zh-CN" }).length === 1;
+  assert.equal(match("stock"), true);
+  assert.equal(match("look up"), true);
+  assert.equal(match("price history"), true);
+  assert.equal(match("script"), true);
+  assert.equal(match("股票"), true);
+  assert.equal(match("i18n"), false);
+  assert.equal(match("plugin_name"), false);
+});

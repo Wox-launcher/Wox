@@ -957,6 +957,7 @@
   "ui_plugin_tools_tip": "الأدوات عمليات يمكن لإضافات أخرى استدعاؤها. تُسجَّل وقت التشغيل ولا تُكتب كأوامر في مربع البحث",
   "ui_plugin_widgets_tip": "لإضافة هذه الأدوات المصغّرة إلى الصفحة الرئيسية، افتح إعدادات الواجهة واختر «إدارة الأدوات المصغّرة»",
   "ui_plugin_widgets_badge_tooltip": "يتضمن أدوات مصغّرة للصفحة الرئيسية",
+  "ui_plugin_system_badge_tooltip": "إضافة نظام مدمجة",
   "ui_plugin_tool_name_column": "الاسم",
   "ui_plugin_tool_desc_column": "الوصف",
   "ui_plugin_test_keyword": "اختبار كلمة التشغيل هذه",

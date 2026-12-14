@@ -1012,6 +1012,7 @@
   "ui_plugin_tools_tip": "Las herramientas son operaciones a las que pueden llamar otros complementos. Se registran en entorno de ejecución y no se escriben como comandos de buzón de búsqueda",
   "ui_plugin_widgets_tip": "Para añadir estos widgets a la página de inicio, abre los ajustes de Interfaz y selecciona «Gestionar widgets»",
   "ui_plugin_widgets_badge_tooltip": "Incluye widgets para la página de inicio",
+  "ui_plugin_system_badge_tooltip": "Plugin integrado del sistema",
   "ui_plugin_tool_name_column": "Nombre",
   "ui_plugin_tool_desc_column": "Descripción",
   "ui_plugin_test_keyword": "Probar esta palabra clave",

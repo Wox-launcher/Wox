@@ -39,6 +39,7 @@ const (
 	PluginQuickJump     = "plugin.quickjump"
 	PluginFolder        = "plugin.folder"
 	PluginSandboxed     = "plugin.sandboxed"
+	PluginSystem        = "plugin.system"
 
 	// Window-management operations.
 	LayoutLeftHalf        = "window.layout-left-half"

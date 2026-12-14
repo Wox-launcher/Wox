@@ -1017,6 +1017,7 @@
   "ui_plugin_tools_tip": "Ferramentas são operações que outros plugins podem chamar. Elas são registradas em tempo de execução e não são subcomandos da caixa de pesquisa",
   "ui_plugin_widgets_tip": "Para adicionar estes widgets à página inicial, abra as configurações de Interface e selecione “Gerenciar widgets”",
   "ui_plugin_widgets_badge_tooltip": "Inclui widgets para a página inicial",
+  "ui_plugin_system_badge_tooltip": "Plugin integrado do sistema",
   "ui_plugin_tool_name_column": "Name",
   "ui_plugin_tool_desc_column": "Description",
   "ui_plugin_test_keyword": "Testar esta palavra-chave",

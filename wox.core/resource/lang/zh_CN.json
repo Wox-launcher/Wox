@@ -1009,6 +1009,7 @@
   "ui_plugin_tools_tip": "工具是其他插件可以调用的操作。它们在运行时注册，不是搜索框里的子命令",
   "ui_plugin_widgets_tip": "在「界面」设置中打开「管理小组件」，即可将这些小组件添加到首页",
   "ui_plugin_widgets_badge_tooltip": "支持首页小组件",
+  "ui_plugin_system_badge_tooltip": "内置系统插件",
   "ui_plugin_tool_name_column": "名称",
   "ui_plugin_tool_desc_column": "描述",
   "ui_plugin_test_keyword": "测试此关键词",

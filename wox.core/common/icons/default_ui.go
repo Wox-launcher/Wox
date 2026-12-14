@@ -32,6 +32,7 @@ var defaultUIIcons = map[string]common.WoxImage{
 	SettingsPrivacy:          newMonochromeUIIcon(`<path d="M12 3 5 6v5c0 4.8 2.9 8.2 7 10 4.1-1.8 7-5.2 7-10V6z"/>`),
 	PluginSandboxed:          common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path fill="#22C55E" d="M12 2.25L3.25 5.4v5.35c0 5.05 3.73 9.45 8.75 11 5.02-1.55 8.75-5.95 8.75-11V5.4L12 2.25z"/><path stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M8.6 12.2l2.3 2.35 4.6-4.8"/></svg>`),
 	SettingsAbout:            newMonochromeUIIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>`),
+	PluginSystem:             common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path fill="#64748B" d="M12 2.5 20.5 7.25v9.5L12 21.5 3.5 16.75v-9.5Z"/><path fill="#FFFFFF" d="M12 8l4 4-4 4-4-4Z"/></svg>`),
 
 	// Query hotkey window positions.
 	PositionSystemDefault: newSystemDefaultPositionUIIcon(),

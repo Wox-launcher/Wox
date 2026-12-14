@@ -52,6 +52,8 @@ const uiText = computed(() => {
       widgetsLabel: "小组件",
       widgetsTitle: "首页小组件",
       widgetsDesc: "安装后可在「设置 → 界面 → 管理小组件」中将以下小组件添加到首页。",
+      widgetsIncludes: "包含：",
+      widgetsListSeparator: "、",
     };
   }
 
@@ -87,6 +89,8 @@ const uiText = computed(() => {
     widgetsLabel: "Widgets",
     widgetsTitle: "Homepage Widgets",
     widgetsDesc: "After installing, add these widgets to your homepage from Settings → UI → Manage widgets.",
+    widgetsIncludes: "Includes: ",
+    widgetsListSeparator: ", ",
   };
 });
 
@@ -115,6 +119,8 @@ const isSandboxed = computed(() => isWasmPlugin(plugin.value));
 const widgetItems = computed(() => {
   return plugin.value && hasWidgets(plugin.value) ? plugin.value.LocalizedWidgets : [];
 });
+
+const widgetSummary = computed(() => widgetItems.value.map((widget) => widget.Name).filter(Boolean).join(uiText.value.widgetsListSeparator));
 
 const permissionItems = computed(() => {
   return plugin.value ? buildWasmPermissionItems(plugin.value, lang.value) : [];
@@ -305,11 +311,15 @@ onUnmounted(() => {
           <div class="hero-title-wrap">
             <div class="hero-title-row">
               <h1>{{ plugin.LocalizedName }}</h1>
-              <span v-if="isSandboxed" class="sandbox-pill" :title="uiText.sandboxDesc">
+              <span v-if="isSandboxed" class="sandbox-pill" tabindex="0" :aria-label="`${uiText.sandboxTitle}: ${uiText.sandboxDesc}`">
                 <WasmShieldIcon :size="16" />
                 <span>{{ uiText.sandboxedLabel }}</span>
+                <span class="pill-tooltip pill-tooltip-sandbox" role="tooltip">
+                  <strong>{{ uiText.sandboxTitle }}</strong>
+                  <span>{{ uiText.sandboxDesc }}</span>
+                </span>
               </span>
-              <span v-if="widgetItems.length" class="widget-pill" :title="uiText.widgetsDesc">
+              <span v-if="widgetItems.length" class="widget-pill" tabindex="0" :aria-label="`${uiText.widgetsTitle}: ${uiText.widgetsDesc}`">
                 <svg class="widget-pill-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
                   <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
@@ -317,6 +327,11 @@ onUnmounted(() => {
                   <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
                 </svg>
                 <span>{{ uiText.widgetsLabel }}</span>
+                <span class="pill-tooltip pill-tooltip-widget" role="tooltip">
+                  <strong>{{ uiText.widgetsTitle }}</strong>
+                  <span>{{ uiText.widgetsDesc }}</span>
+                  <span v-if="widgetSummary" class="pill-tooltip-meta">{{ uiText.widgetsIncludes }}{{ widgetSummary }}</span>
+                </span>
               </span>
             </div>
             <p class="hero-description">{{ plugin.LocalizedDescription }}</p>
@@ -635,6 +650,8 @@ onUnmounted(() => {
 }
 
 .sandbox-pill {
+  position: relative;
+  cursor: help;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -936,6 +953,8 @@ onUnmounted(() => {
 }
 
 .widget-pill {
+  position: relative;
+  cursor: help;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -952,6 +971,85 @@ onUnmounted(() => {
 
 .dark .widget-pill {
   color: #8aa8ff;
+}
+
+.sandbox-pill:focus-visible,
+.widget-pill:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+.pill-tooltip {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 264px;
+  max-width: min(264px, calc(100vw - 48px));
+  padding: 10px 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-elv, var(--vp-c-bg));
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: normal;
+  text-align: left;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.24);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease,
+    visibility 0.14s ease;
+}
+
+.pill-tooltip strong {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pill-tooltip-sandbox {
+  border-color: var(--wox-wasm-accent-border);
+}
+
+.pill-tooltip-sandbox strong {
+  color: var(--wox-wasm-accent);
+}
+
+.pill-tooltip-widget {
+  border-color: color-mix(in srgb, #4f7cff 36%, var(--vp-c-divider));
+}
+
+.pill-tooltip-widget strong {
+  color: #4f7cff;
+}
+
+.dark .pill-tooltip-widget strong {
+  color: #8aa8ff;
+}
+
+.pill-tooltip-meta {
+  color: var(--vp-c-text-1);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.sandbox-pill:hover .pill-tooltip,
+.sandbox-pill:focus .pill-tooltip,
+.sandbox-pill:focus-visible .pill-tooltip,
+.widget-pill:hover .pill-tooltip,
+.widget-pill:focus .pill-tooltip,
+.widget-pill:focus-visible .pill-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
 }
 
 .widget-pill-icon {

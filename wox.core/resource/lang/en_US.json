@@ -1009,6 +1009,7 @@
   "ui_plugin_tools_tip": "Tools are operations other plugins can call. They are registered at runtime and are not typed as search-box commands",
   "ui_plugin_widgets_tip": "To add these widgets to your homepage, open UI settings and choose Manage widgets",
   "ui_plugin_widgets_badge_tooltip": "Includes homepage widgets",
+  "ui_plugin_system_badge_tooltip": "Built-in system plugin",
   "ui_plugin_tool_name_column": "Name",
   "ui_plugin_tool_desc_column": "Description",
   "ui_plugin_test_keyword": "Test this keyword",

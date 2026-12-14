@@ -1012,6 +1012,7 @@
   "ui_plugin_tools_tip": "도구는 다른 플러그인이 호출할 수 있는 작업입니다. 런타임에 등록되며 검색창 하위 명령이 아닙니다",
   "ui_plugin_widgets_tip": "홈에 위젯을 추가하려면 인터페이스 설정에서 ‘위젯 관리’를 여세요",
   "ui_plugin_widgets_badge_tooltip": "홈 위젯 포함",
+  "ui_plugin_system_badge_tooltip": "기본 시스템 플러그인",
   "ui_plugin_tool_name_column": "이름",
   "ui_plugin_tool_desc_column": "설명",
   "ui_plugin_test_keyword": "이 키워드 테스트",

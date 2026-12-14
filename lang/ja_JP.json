@@ -1012,6 +1012,7 @@
   "ui_plugin_tools_tip": "ツールは他のプラグインから呼び出せる操作です。実行時に登録され、検索ボックスのコマンドではありません",
   "ui_plugin_widgets_tip": "「UI」設定で「ウィジェットを管理」を開くと、これらのウィジェットをホームに追加できます",
   "ui_plugin_widgets_badge_tooltip": "ホーム用ウィジェットに対応",
+  "ui_plugin_system_badge_tooltip": "組み込みシステムプラグイン",
   "ui_plugin_tool_name_column": "名前",
   "ui_plugin_tool_desc_column": "説明",
   "ui_plugin_test_keyword": "このキーワードをテスト",

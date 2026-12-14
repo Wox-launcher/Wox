@@ -50,6 +50,7 @@ func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, wi
 		Window:                c.settings.settingsNativeWindow(),
 		FilterIcon:            c.imageForTint(settingControlIconSource("filter"), &iconTint, physicalImageSize(16, imageScale)),
 		SandboxedIcon:         c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSandboxed)), physicalImageSize(16, imageScale), settingsPalette().Background),
+		SystemIcon:            c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSystem)), physicalImageSize(16, imageScale), settingsPalette().Background),
 		WidgetsIcon:           c.imageForSurface(fromCoreImage(icons.Get(icons.SysWidgets)), physicalImageSize(16, imageScale), settingsPalette().Background),
 		InstalledIcon:         c.imageForTint(settingControlIconSource("check-circle"), &installedTint, physicalImageSize(20, imageScale)),
 		InstalledSelectedIcon: c.imageForTint(settingControlIconSource("check-circle"), &selectedIconTint, physicalImageSize(20, imageScale)),
@@ -58,6 +59,9 @@ func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, wi
 		Theme:                 snapshot.palette,
 		OnSandboxedHover: func(inside bool, anchor woxui.Rect) {
 			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_sandboxed_tooltip"), anchor)
+		},
+		OnSystemHover: func(inside bool, anchor woxui.Rect) {
+			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_system_badge_tooltip"), anchor)
 		},
 		OnWidgetsHover: func(inside bool, anchor woxui.Rect) {
 			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_widgets_badge_tooltip"), anchor)
@@ -123,15 +127,8 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 			status = c.language.translate("i18n:ui_update") + "  " + status
 		}
 		badge := ""
-		if plugin.IsSystem {
-			badge = c.language.translate("i18n:ui_setting_plugin_system_tag")
-		}
 		if network.IsOffline() && !plugin.IsSystem {
-			offlineBadge := c.language.translate("i18n:ui_plugin_offline_paused")
-			if badge != "" {
-				badge += " · "
-			}
-			badge += offlineBadge
+			badge = c.language.translate("i18n:ui_plugin_offline_paused")
 		}
 		itemIndex := visibleIndex
 		visibleIndex++
@@ -139,7 +136,7 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 			ID: plugin.ID,
 			Item: launcherview.PluginListItem{
 				ID: plugin.ID, Name: plugin.Name, Status: status, SortMetric: sortMetric, Badge: badge,
-				ShowSandboxedIcon: strings.EqualFold(plugin.Runtime, "wasm"), ShowWidgetsIcon: len(plugin.Widgets) > 0, ShowInstalledIcon: plugins.PluginsStore && plugin.IsInstalled,
+				ShowSandboxedIcon: strings.EqualFold(plugin.Runtime, "wasm"), ShowSystemIcon: plugin.IsSystem, ShowWidgetsIcon: len(plugin.Widgets) > 0, ShowInstalledIcon: plugins.PluginsStore && plugin.IsInstalled,
 				FallbackColor: resultColors[itemIndex%len(resultColors)], Selected: index == plugins.PluginSelected,
 				Highlighted: snapshot.highlight == "plugin:"+plugin.ID, Disabled: plugin.IsDisable,
 				OnSelect: func() { c.selectPlugin(index) },

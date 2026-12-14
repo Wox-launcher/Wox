@@ -63,6 +63,7 @@ type PluginListItem struct {
 	SortMetric        string
 	Badge             string
 	ShowSandboxedIcon bool
+	ShowSystemIcon    bool
 	ShowWidgetsIcon   bool
 	ShowInstalledIcon bool
 	Icon              *woxui.Image
@@ -99,6 +100,7 @@ type PluginListProps struct {
 	Window                *woxui.Window
 	FilterIcon            *woxui.Image
 	SandboxedIcon         *woxui.Image
+	SystemIcon            *woxui.Image
 	WidgetsIcon           *woxui.Image
 	InstalledIcon         *woxui.Image
 	InstalledSelectedIcon *woxui.Image
@@ -113,6 +115,7 @@ type PluginListProps struct {
 	// LazyList calls it only for the visible window plus overscan.
 	ResolveIcon         func(id string) *woxui.Image
 	OnSandboxedHover    func(bool, woxui.Rect)
+	OnSystemHover       func(bool, woxui.Rect)
 	OnWidgetsHover      func(bool, woxui.Rect)
 	OnClear             func()
 	OnSearchKey         func(woxui.KeyEvent) bool
@@ -356,6 +359,17 @@ func pluginListRow(item PluginListItem, props PluginListProps, rowHeight float32
 			Child: woxwidget.Align{
 				Width: 20, Height: 44, Horizontal: 0.5, Vertical: 0.5,
 				Child: woxwidget.Image{Source: props.SandboxedIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
+			},
+		})
+	}
+	// System plugins use the same trailing icon slot as sandboxed plugins instead of a text tag.
+	if item.ShowSystemIcon && props.SystemIcon != nil {
+		rowChildren = append(rowChildren, woxwidget.Gesture{
+			ID:        "plugin-list-system-" + item.ID,
+			OnHoverAt: props.OnSystemHover,
+			Child: woxwidget.Align{
+				Width: 20, Height: 44, Horizontal: 0.5, Vertical: 0.5,
+				Child: woxwidget.Image{Source: props.SystemIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
 			},
 		})
 	}

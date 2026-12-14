@@ -122,12 +122,16 @@ func TestPluginListEntriesOmitScriptBadge(t *testing.T) {
 			{plugin: pluginSettingsPlugin{ID: "system", IsSystem: true}},
 		}, 1)
 		badges := map[string]string{}
+		systemIcons := map[string]bool{}
 		for _, entry := range entries {
 			if entry.Header == "" {
 				badges[entry.ID] = entry.Item.Badge
+				systemIcons[entry.ID] = entry.Item.ShowSystemIcon
 			}
 		}
-		assert.Equal(t, map[string]string{"script": "", "system": "System"}, badges)
+		// System plugins are identified by a trailing icon rather than a text badge.
+		assert.Equal(t, map[string]string{"script": "", "system": ""}, badges)
+		assert.Equal(t, map[string]bool{"script": false, "system": true}, systemIcons)
 	}
 }
 

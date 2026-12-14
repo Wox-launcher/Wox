@@ -1535,3 +1535,24 @@ func TestPluginListAndStoreDetailRenderWidgetsBadgeAndSection(t *testing.T) {
 		t.Fatalf("store detail must render Widgets header and rows (header=%v row=%v)", foundWidgetsHeader, foundWidgetRow)
 	}
 }
+
+// TestPluginListShowsSystemIconWithHover checks that system plugins use a trailing icon that forwards hover events.
+func TestPluginListShowsSystemIconWithHover(t *testing.T) {
+	systemIcon := &woxui.Image{Width: 16, Height: 16}
+	hovers := 0
+	row := pluginListRow(PluginListItem{ID: "sys", Name: "Sys", ShowSystemIcon: true}, PluginListProps{
+		Width: 260, SystemIcon: systemIcon, OnSystemHover: func(bool, woxui.Rect) { hovers++ },
+	}, 60)
+	content := focusedControlGesture(row).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	icon := content.Children[len(content.Children)-1].(woxwidget.Gesture)
+	if icon.ID != "plugin-list-system-sys" || icon.Child.(woxwidget.Align).Child.(woxwidget.Image).Source != systemIcon {
+		t.Fatalf("system icon gesture = %+v, want trailing plugin-list-system-sys image", icon)
+	}
+	icon.OnHoverAt(true, woxui.Rect{})
+	if hovers != 1 {
+		t.Fatalf("system icon hover callbacks = %d, want 1", hovers)
+	}
+	if len(content.Children) != 3 {
+		t.Fatalf("system row has %d children, want icon, text and system icon only", len(content.Children))
+	}
+}

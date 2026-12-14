@@ -264,23 +264,38 @@ export function getPluginRuntimeKeys(plugins) {
   return [...ordered, ...extras];
 }
 
+// Resolve a manifest string to its English text; unresolved i18n keys are dropped so they never match queries.
+function resolveEnglishText(item, value) {
+  const raw = String(value || "");
+  if (!raw) return "";
+  if (raw.startsWith("i18n:")) return item?.I18n?.en_US?.[raw.slice(5)] || "";
+  return raw;
+}
+
 export function matchesPluginQuery(plugin, query, lang = "en") {
   const normalizedQuery = String(query || "").trim().toLowerCase();
   if (!normalizedQuery) return true;
 
   const runtimeLabel = formatPluginRuntime(plugin?.Runtime, lang);
+  // English metadata stays searchable in every locale.
   const candidates = [
     plugin?.LocalizedName,
     plugin?.LocalizedDescription,
     plugin?.Author,
     plugin?.Runtime,
     runtimeLabel,
+    resolveEnglishText(plugin, plugin?.Name),
+    resolveEnglishText(plugin, plugin?.Description),
+    formatPluginRuntime(plugin?.Runtime, "en"),
   ];
   if (hasWidgets(plugin)) {
     candidates.push("widget", "widgets", "小组件");
     const widgets = Array.isArray(plugin?.LocalizedWidgets) ? plugin.LocalizedWidgets : plugin.Widgets;
     for (const widget of widgets) {
       candidates.push(widget?.Name, widget?.Description);
+    }
+    for (const widget of plugin.Widgets) {
+      candidates.push(resolveEnglishText(plugin, widget?.Name), resolveEnglishText(plugin, widget?.Description));
     }
   }
   return candidates.filter(Boolean).some((value) => String(value).toLowerCase().includes(normalizedQuery));

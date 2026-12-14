@@ -483,3 +483,34 @@ func TestFilledStarIconUsesThemeColor(t *testing.T) {
 		t.Fatal("star center must be filled")
 	}
 }
+
+// TestPluginSystemIconRendersAtListSize keeps the System row icon visible and optically centered at its 16px list size.
+func TestPluginSystemIconRendersAtListSize(t *testing.T) {
+	icon := Get(PluginSystem)
+	if icon.ImageType != common.WoxImageTypeSvg {
+		t.Fatalf("system plugin icon type = %q, want svg", icon.ImageType)
+	}
+	img, err := woxsvg.Render(icon.ImageData, 16, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	center := float64(16-1) / 2
+	var ink, dx, dy float64
+	for y := range 16 {
+		for x := range 16 {
+			alpha := float64(img.RGBAAt(x, y).A)
+			ink += alpha
+			dx += (float64(x) - center) * alpha
+			dy += (float64(y) - center) * alpha
+		}
+	}
+	if ink == 0 {
+		t.Fatal("system plugin icon is blank at 16px")
+	}
+	if img.RGBAAt(8, 8).A == 0 {
+		t.Fatal("system plugin icon core must be visible at the canvas center")
+	}
+	if math.Abs(dx/ink) > 0.5 || math.Abs(dy/ink) > 0.5 {
+		t.Fatalf("system plugin icon ink center offset (%.2f, %.2f), want within half a pixel", dx/ink, dy/ink)
+	}
+}

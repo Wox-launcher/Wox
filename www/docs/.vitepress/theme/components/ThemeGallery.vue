@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useData, withBase } from "vitepress";
 import ThemeSwatch from "./ThemeSwatch.vue";
-import { englishThemeName, fetchStoreThemes, hasThemeSwatch, localizeTheme, themeDetailPath, type LocalizedStoreThemeManifest } from "./themeStore";
+import { englishThemeName, fetchStoreThemes, hasThemeSwatch, localizeTheme, themeDetailPath, translateThemeValue, type LocalizedStoreThemeManifest } from "./themeStore";
 
 const themes = ref<LocalizedStoreThemeManifest[]>([]);
 const searchQuery = ref("");
@@ -46,7 +46,11 @@ const filteredThemes = computed(() => {
   if (!query) return themes.value;
 
   return themes.value.filter((theme) => {
-    return [theme.LocalizedName, theme.LocalizedDescription, theme.Author].filter(Boolean).some((value) => value!.toLowerCase().includes(query));
+    // English metadata stays searchable in every locale; unresolved i18n keys are skipped.
+    const englishName = translateThemeValue(theme, theme.Name, "en-US");
+    const englishDescription = translateThemeValue(theme, theme.Description, "en-US");
+    const candidates = [theme.LocalizedName, theme.LocalizedDescription, theme.Author, englishName, englishDescription];
+    return candidates.filter((value) => value && !value.startsWith("i18n:")).some((value) => value!.toLowerCase().includes(query));
   });
 });
 
