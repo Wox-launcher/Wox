@@ -271,8 +271,10 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		woxSetting.QueryAliases.Set(aliases)
 	case "CloudSyncServerUrl":
 		serverURL := strings.TrimSpace(value)
-		woxSetting.CloudSyncServerUrl.Set(serverURL)
 		if err := applyCloudSyncServerURL(ctx, serverURL); err != nil {
+			return err
+		}
+		if err := woxSetting.CloudSyncServerUrl.Set(serverURL); err != nil {
 			return err
 		}
 	case "CloudSyncDisabledPlugins":

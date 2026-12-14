@@ -29,6 +29,7 @@ import (
 )
 
 const pluginDownloadTimeout = 2 * time.Minute
+const storeCatalogCacheTTL = 5 * time.Minute
 
 // OfficialPluginStoreID is the built-in plugin catalog. Settings lists it above other stores.
 const OfficialPluginStoreID = "wox"
@@ -194,10 +195,15 @@ var (
 )
 
 type Store struct {
+	manifestMu            sync.RWMutex
 	pluginManifests       []StorePluginManifest
 	lastManifestSignature string // to avoid notifying UI reload if no changes
 	manifestListenersMu   sync.Mutex
 	manifestListeners     []func(ctx context.Context)
+
+	catalogCacheMu      sync.Mutex
+	allCatalogManifests []StorePluginManifest
+	allCatalogFetchedAt time.Time
 
 	// installMu serializes install and uninstall operations so that concurrent
 	// invocations (e.g. the user quickly installs two plugins in a row) cannot
@@ -258,13 +264,15 @@ func (s *Store) OnManifestsUpdated(callback func(ctx context.Context)) {
 }
 
 func (s *Store) setPluginManifests(ctx context.Context, manifests []StorePluginManifest) {
-	s.pluginManifests = manifests
-
 	signature := s.buildManifestSignature(manifests)
+	s.manifestMu.Lock()
+	s.pluginManifests = manifests
 	if signature == s.lastManifestSignature {
+		s.manifestMu.Unlock()
 		return
 	}
 	s.lastManifestSignature = signature
+	s.manifestMu.Unlock()
 
 	reloadSettingPlugins(ctx)
 	if len(manifests) == 0 {
@@ -321,16 +329,15 @@ func (s *Store) GetStorePluginManifests(ctx context.Context) []StorePluginManife
 		}
 
 		for _, manifest := range pluginManifest {
-			existingManifest, found := lo.Find(s.pluginManifests, func(m StorePluginManifest) bool {
+			existingManifest, found := lo.Find(s.cachedManifests(), func(m StorePluginManifest) bool {
 				return manifest.Id == m.Id
 			})
 			if found {
 				existingVersion, existingErr := semver.NewVersion(existingManifest.Version)
 				currentVersion, currentErr := semver.NewVersion(manifest.Version)
-				if existingErr != nil && currentErr != nil {
+				if existingErr == nil && currentErr == nil {
 					if existingVersion.GreaterThan(currentVersion) {
-						logger.Info(ctx, "skipped duplicate store manifest")
-						continue
+						manifest = existingManifest
 					}
 				}
 			}
@@ -387,8 +394,15 @@ func (s *Store) GetStorePluginManifest(ctx context.Context, store storeManifest)
 	return storePluginManifests, nil
 }
 
+// cachedManifests returns a published immutable slice so callers never hold a lock during I/O.
+func (s *Store) cachedManifests() []StorePluginManifest {
+	s.manifestMu.RLock()
+	defer s.manifestMu.RUnlock()
+	return s.pluginManifests
+}
+
 func (s *Store) GetStorePluginManifestById(ctx context.Context, id string) (StorePluginManifest, error) {
-	manifest, found := lo.Find(s.pluginManifests, func(manifest StorePluginManifest) bool {
+	manifest, found := lo.Find(s.cachedManifests(), func(manifest StorePluginManifest) bool {
 		return manifest.Id == id
 	})
 	if found {
@@ -411,6 +425,49 @@ func (s *Store) QueueInstalledPluginsForSync(ctx context.Context) {
 		}
 		s.logInstalledPluginUpsert(ctx, manifest)
 	}
+}
+
+// ResolveStorePluginManifest resolves a plugin manifest strictly from the configured official store catalogs.
+func (s *Store) ResolveStorePluginManifest(ctx context.Context, pluginID string) (StorePluginManifest, bool, error) {
+	if manifest, err := s.GetStorePluginManifestById(ctx, pluginID); err == nil {
+		return manifest, true, nil
+	}
+	if network.IsOffline() {
+		return StorePluginManifest{}, false, fmt.Errorf("plugin catalog offline")
+	}
+	s.catalogCacheMu.Lock()
+	if s.allCatalogManifests != nil && time.Since(s.allCatalogFetchedAt) < storeCatalogCacheTTL {
+		cached := s.allCatalogManifests
+		s.catalogCacheMu.Unlock()
+		if manifest, ok := lo.Find(cached, func(item StorePluginManifest) bool { return item.Id == pluginID }); ok {
+			return manifest, true, nil
+		}
+		return StorePluginManifest{}, false, nil
+	}
+	s.catalogCacheMu.Unlock()
+
+	var all []StorePluginManifest
+	for _, store := range s.getStoreManifests(ctx) {
+		manifests, err := s.GetStorePluginManifest(ctx, store)
+		if err != nil {
+			return StorePluginManifest{}, false, err
+		}
+		for _, manifest := range manifests {
+			if manifest.Store == "" {
+				manifest.Store = OfficialPluginStoreID
+			}
+			all = append(all, manifest)
+		}
+	}
+	s.catalogCacheMu.Lock()
+	s.allCatalogManifests = all
+	s.allCatalogFetchedAt = time.Now()
+	s.catalogCacheMu.Unlock()
+
+	if manifest, ok := lo.Find(all, func(item StorePluginManifest) bool { return item.Id == pluginID }); ok {
+		return manifest, true, nil
+	}
+	return StorePluginManifest{}, false, nil
 }
 
 // findSyncableStoreManifest resolves the downloadable store manifest required
@@ -487,7 +544,7 @@ func reloadSettingPlugins(ctx context.Context) {
 }
 
 func (s *Store) Search(ctx context.Context, keyword string) []StorePluginManifest {
-	return lo.Filter(s.pluginManifests, func(manifest StorePluginManifest, _ int) bool {
+	return lo.Filter(s.cachedManifests(), func(manifest StorePluginManifest, _ int) bool {
 		if !IsAnySupportedInCurrentOS(manifest.SupportedOS) {
 			return false
 		}

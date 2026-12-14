@@ -7,11 +7,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 	"wox/util"
 )
 
-const conflictDirectory = "sync_conflicts"
+const (
+	conflictDirectory   = "sync_conflicts"
+	maxConflictArchives = 100
+)
 
 // ConflictArchiveKind classifies how a preserved sync conflict is stored on disk.
 type ConflictArchiveKind string
@@ -74,10 +79,26 @@ func (c Conflict) ID() string {
 }
 
 // ArchiveConflict saves both versions in a private retry-safe file.
-func ArchiveConflict(root string, conflict Conflict, note bool) error {
+func ArchiveConflict(ctx context.Context, crypto CloudSyncCrypto, root string, conflict Conflict, note bool) error {
+	if crypto == nil {
+		return fmt.Errorf("conflict archive encryption unavailable")
+	}
 	dir := filepath.Join(root, conflictDirectory)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
+	}
+	// MkdirAll does not tighten permissions on existing installations.
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("invalid conflict archive directory")
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		if err := os.Chmod(dir, 0700); err != nil {
+			return err
+		}
 	}
 	prefix := "conflict-"
 	if note {
@@ -88,8 +109,16 @@ func ArchiveConflict(root string, conflict Conflict, note bool) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("conflict archive destination is not a regular file")
 		}
-		return nil
+		return os.Chmod(target, 0600)
 	} else if !os.IsNotExist(err) {
+		return err
+	}
+	raw, err := json.Marshal(conflict)
+	if err != nil {
+		return err
+	}
+	encrypted, err := crypto.Encrypt(ctx, string(raw), archiveAAD)
+	if err != nil {
 		return err
 	}
 	file, err := os.CreateTemp(dir, ".conflict-")
@@ -97,7 +126,7 @@ func ArchiveConflict(root string, conflict Conflict, note bool) error {
 		return err
 	}
 	defer os.Remove(file.Name())
-	err = json.NewEncoder(file).Encode(conflict)
+	err = json.NewEncoder(file).Encode(encrypted)
 	if err == nil {
 		err = file.Sync()
 	}
@@ -108,7 +137,81 @@ func ArchiveConflict(root string, conflict Conflict, note bool) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(file.Name(), target)
+	if err := os.Rename(file.Name(), target); err != nil {
+		return err
+	}
+	trimConflictArchives(dir, maxConflictArchives)
+	return nil
+}
+
+const archiveAAD = "wox.local.conflict.v1"
+
+// DecodeConflictArchive reads both historical local JSON and archives sealed with the originating sync key.
+func DecodeConflictArchive(ctx context.Context, crypto CloudSyncCrypto, raw []byte) (Conflict, error) {
+	var envelope CloudSyncEncryptedValue
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return Conflict{}, err
+	}
+	if envelope.Ciphertext != "" || envelope.Nonce != "" || envelope.KeyVersion != 0 {
+		if crypto == nil {
+			return Conflict{}, ErrKeyNotFound
+		}
+		plain, err := crypto.Decrypt(ctx, envelope, archiveAAD)
+		if err != nil {
+			return Conflict{}, err
+		}
+		raw = []byte(plain)
+	}
+	var conflict Conflict
+	if err := json.Unmarshal(raw, &conflict); err != nil {
+		return Conflict{}, err
+	}
+	if conflict.EntityType == "" || conflict.Key == "" {
+		return Conflict{}, fmt.Errorf("invalid conflict archive")
+	}
+	return conflict, nil
+}
+
+// trimConflictArchives limits retained local drafts without touching unrelated files.
+func trimConflictArchives(dir string, limit int) {
+	if limit <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type archiveEntry struct {
+		path    string
+		modTime time.Time
+	}
+	var archives []archiveEntry
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if !strings.HasPrefix(name, "conflict-") && !strings.HasPrefix(name, "note-") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		archives = append(archives, archiveEntry{
+			path:    filepath.Join(dir, name),
+			modTime: info.ModTime(),
+		})
+	}
+	if len(archives) <= limit {
+		return
+	}
+	sort.Slice(archives, func(i, j int) bool {
+		return archives[i].modTime.After(archives[j].modTime)
+	})
+	for _, old := range archives[limit:] {
+		_ = os.Remove(old.path)
+	}
 }
 
 // ConflictCounts counts completed archives without opening any user content.

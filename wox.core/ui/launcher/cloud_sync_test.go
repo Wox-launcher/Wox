@@ -232,3 +232,63 @@ func TestCloudSyncStatusIcons(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateCloudFormBootstrapMinimumLengthAndBillingURL(t *testing.T) {
+	if got := validateCloudForm("bootstrap", map[string]string{
+		"RecoveryCode":        "short",
+		"ConfirmRecoveryCode": "short",
+	}, false); got != "i18n:ui_cloud_sync_account_password_min_length" {
+		t.Fatalf("short new recovery password = %q, want min length error", got)
+	}
+	if got := validateCloudForm("bootstrap", map[string]string{
+		"RecoveryCode":        "------------",
+		"ConfirmRecoveryCode": "------------",
+	}, false); got != "i18n:ui_cloud_sync_recovery_code_required" {
+		t.Fatalf("hyphen-only recovery password = %q, want required error", got)
+	}
+	if got := validateCloudForm("bootstrap", map[string]string{
+		"RecoveryCode":        "StrongPassphrase12",
+		"ConfirmRecoveryCode": "StrongPassphrase12",
+	}, false); got != "" {
+		t.Fatalf("valid new recovery password = %q, want empty", got)
+	}
+	// Existing accounts restoring from remote data keep compatibility with legacy codes.
+	if got := validateCloudForm("bootstrap", map[string]string{
+		"RecoveryCode": "legacy",
+	}, true); got != "" {
+		t.Fatalf("legacy restore recovery password = %q, want empty", got)
+	}
+
+	if err := validateBillingExternalURL("https://checkout.stripe.com/c/pay/test"); err != nil {
+		t.Fatalf("expected https billing URL to pass, got %v", err)
+	}
+	if err := validateBillingExternalURL("http://evil.example/pay"); err == nil {
+		t.Fatal("expected non-loopback http billing URL to fail")
+	}
+	if err := validateBillingExternalURL("mailto:attacker@evil.example"); err == nil {
+		t.Fatal("expected mailto billing URL to fail")
+	}
+}
+
+func TestNewCloudBootstrapFormWithRemoteKeyAndEmptyData(t *testing.T) {
+	form := newCloudBootstrapForm(contract.CloudBootstrapStatus{
+		HasRemoteKey:  true,
+		HasRemoteData: false,
+	})
+	if !form.hasRemoteKey {
+		t.Fatal("expected form.hasRemoteKey to be true")
+	}
+	if form.title != "i18n:ui_cloud_sync_bootstrap_restore_title" {
+		t.Fatalf("form.title = %q, want restore title", form.title)
+	}
+	if len(form.definitions) != 1 || form.definitions[0].Value.Key != "RecoveryCode" {
+		t.Fatalf("unexpected definitions for remote-key unlock: %+v", form.definitions)
+	}
+	snapshot := snapshotCloudFormLocked(form)
+	if got := cloudFormDescription(snapshot); got != "i18n:ui_cloud_sync_bootstrap_restore_description" {
+		t.Fatalf("cloudFormDescription = %q, want restore description", got)
+	}
+	if got := validateCloudForm("bootstrap", map[string]string{"RecoveryCode": "legacy"}, form.hasRemoteKey || form.hasRemoteData); got != "" {
+		t.Fatalf("legacy recovery code with remote key = %q, want empty", got)
+	}
+}

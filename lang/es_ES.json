@@ -1255,6 +1255,7 @@
   "ui_cloud_sync_billing_help": "Ayuda de facturación",
   "ui_cloud_sync_billing_help_tips": "Para cualquier problema de facturación, envíe un correo electrónico a bulling@woxlauncher.com y le ayudaremos a resolverlo",
   "ui_cloud_sync_contact_support": "Contacto",
+  "ui_cloud_sync_billing_open_failed": "No se pudo abrir la página de facturación.",
   "ui_cloud_sync_billing_help_email_subject": "Wox Cloud Sync problema de facturación",
   "ui_cloud_sync_devices": "Dispositivos",
   "ui_cloud_sync_devices_free_tips": "El plan gratuito sincroniza hasta {limit} dispositivos; {count} están actualmente sincronizados. Si alcanza el límite, revoque primero un dispositivo de sincronización existente",

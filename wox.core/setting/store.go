@@ -110,6 +110,12 @@ func (s *WoxSettingStore) logOplog(key string, value interface{}, op string) err
 	if err != nil {
 		return fmt.Errorf("failed to serialize value for oplog: %w", err)
 	}
+	if op == cloudsync.OpUpsert && key == "AIProviders" {
+		strValue, err = SanitizeSyncedAIProvidersJSON(strValue)
+		if err != nil {
+			return fmt.Errorf("failed to sanitize synced AIProviders for oplog: %w", err)
+		}
+	}
 
 	oplog := database.Oplog{
 		EntityType: cloudsync.EntityWoxSetting,

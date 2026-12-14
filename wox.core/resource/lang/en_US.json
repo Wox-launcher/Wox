@@ -1269,6 +1269,7 @@
   "ui_cloud_sync_billing_help": "Billing Help",
   "ui_cloud_sync_billing_help_tips": "For any billing issue, email billing@woxlauncher.com and we will help resolve it",
   "ui_cloud_sync_contact_support": "Contact",
+  "ui_cloud_sync_billing_open_failed": "Could not open the billing page.",
   "ui_cloud_sync_billing_help_email_subject": "Wox Cloud Sync billing issue",
   "ui_cloud_sync_devices": "Devices",
   "ui_cloud_sync_devices_free_tips": "Free plan syncs up to {limit} devices; {count} are currently synced. If you reach the limit, revoke an existing sync device first",

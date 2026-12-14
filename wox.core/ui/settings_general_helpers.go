@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"testing"
 
 	"wox/account"
 	"wox/cloudsync"
@@ -13,7 +14,6 @@ import (
 	"wox/setting"
 	"wox/updater"
 	"wox/util"
-	"wox/util/diagnostic"
 )
 
 // parseQueryHotkeysSettingValue normalizes query hotkeys before registration and persistence.
@@ -125,7 +125,10 @@ func accountRequestLang(lang string) string {
 }
 
 func applyCloudSyncServerURL(ctx context.Context, url string) error {
-	baseURL := resolveCloudSyncServerURL(url)
+	baseURL, err := resolveCloudSyncServerURL(url)
+	if err != nil {
+		return err
+	}
 	changed := false
 	accountService := account.GetService()
 	if accountService != nil && accountService.BaseURL() != baseURL {
@@ -140,25 +143,35 @@ func applyCloudSyncServerURL(ctx context.Context, url string) error {
 
 	if cloudService := cloudsync.GetService(); cloudService != nil {
 		if err := cloudService.ResetLocalState(ctx); err != nil {
-			util.GetLogger().Warn(ctx, "failed to reset cloud sync state after server change: "+diagnostic.ErrorKind(err))
-		}
-		if cloudService.Client != nil {
-			cloudService.Client.SetBaseURL(baseURL)
+			return err
 		}
 	}
-	if accountService == nil {
-		return nil
+	if accountService != nil {
+		if err := accountService.ResetLocalSession(ctx); err != nil {
+			return err
+		}
+		accountService.SetBaseURL(baseURL)
 	}
-	accountService.SetBaseURL(baseURL)
-	return accountService.ResetLocalSession(ctx)
+	if cloudService := cloudsync.GetService(); cloudService != nil && cloudService.Client != nil {
+		cloudService.Client.SetBaseURL(baseURL)
+	}
+	return nil
 }
 
-func resolveCloudSyncServerURL(url string) string {
-	trimmed := strings.TrimRight(strings.TrimSpace(url), "/")
+func resolveCloudSyncServerURL(raw string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if trimmed == "" {
-		return "https://sync.woxlauncher.com"
+		return "https://sync.woxlauncher.com", nil
 	}
-	return trimmed
+	allowLoopback := util.IsDev() || util.IsTestMode() || testing.Testing()
+	validated, err := cloudsync.ValidateBaseURL(trimmed, allowLoopback)
+	if err != nil {
+		return "", err
+	}
+	if !allowLoopback && validated != "https://sync.woxlauncher.com" {
+		return "", fmt.Errorf("custom cloud sync server URL is only allowed in development builds")
+	}
+	return validated, nil
 }
 
 func normalizeIgnoredHotkeyApps(apps []setting.IgnoredHotkeyApp) []setting.IgnoredHotkeyApp {

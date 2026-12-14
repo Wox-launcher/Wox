@@ -1255,6 +1255,7 @@
   "ui_cloud_sync_billing_help": "課金に関するヘルプ",
   "ui_cloud_sync_billing_help_tips": "課金に関する問題については、billing@woxlauncher.com までメールでお問い合わせください",
   "ui_cloud_sync_contact_support": "連絡",
+  "ui_cloud_sync_billing_open_failed": "請求ページを開けませんでした。",
   "ui_cloud_sync_billing_help_email_subject": "Wox クラウド同期の課金問題",
   "ui_cloud_sync_devices": "デバイス",
   "ui_cloud_sync_devices_free_tips": "無料プランは最大 {limit} 台のデバイスを同期し、現在 {count} 台が同期されています。制限に達した場合は、既存の同期デバイスを先に取り消してください",

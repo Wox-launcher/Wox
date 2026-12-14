@@ -126,19 +126,19 @@ func (s *Service) ResetLocalState(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	var resetErr error
 	if s.Manager != nil {
-		s.Manager.Stop(ctx)
+		release, err := s.Manager.beginReset(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	if s.KeyManager != nil {
 		if err := s.KeyManager.ClearLocalKey(ctx); err != nil {
-			resetErr = err
+			return err
 		}
 	}
-	if err := ResetCloudSyncState(ctx); err != nil {
-		return err
-	}
-	return resetErr
+	return ResetCloudSyncState(ctx)
 }
 
 func (s *Service) Status(ctx context.Context) ServiceStatus {

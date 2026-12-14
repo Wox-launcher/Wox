@@ -6,13 +6,18 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 	"wox/cloudsync"
 	"wox/database"
 	"wox/plugin"
 	"wox/setting"
 	"wox/ui"
 	"wox/util"
+
+	"gorm.io/gorm"
 )
+
+const maxMissingPluginUploadDeferrals = 5
 
 type LocalSnapshotter struct{}
 
@@ -71,21 +76,29 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 	oplogs := make([]database.Oplog, 0, len(woxSettings)+len(pluginSettings))
 
 	for _, item := range woxSettings {
-		if strings.HasPrefix(item.Key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(item.Key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(item.Key, setting.PluginRuntimeTriggerKeywordsPrefix) || !isCurrentPlatformSettingKey(item.Key) || cloudsync.SharedHotkeyBase(item.Key) != "" || item.Key == cloudsync.LegacyCrossPlatformHotkeysSetting {
+		if !isCurrentPlatformSettingKey(item.Key) || cloudsync.SharedHotkeyBase(item.Key) != "" || item.Key == cloudsync.LegacyCrossPlatformHotkeysSetting {
 			continue
 		}
-		if syncable, ok := syncableWoxSettings[item.Key]; ok && !syncable {
+		if !allowsWoxUpload(syncableWoxSettings, item.Key) {
 			continue
 		}
 		if _, blocked := disabledPlugins[cloudsync.PluginProcessSettingID(item.Key)]; blocked {
 			continue
+		}
+		value := item.Value
+		if item.Key == "AIProviders" {
+			sanitized, err := setting.SanitizeSyncedAIProvidersJSON(item.Value)
+			if err != nil {
+				return nil, fmt.Errorf("failed to sanitize AIProviders snapshot: %w", err)
+			}
+			value = sanitized
 		}
 		oplogs = append(oplogs, database.Oplog{
 			EntityType: cloudsync.EntityWoxSetting,
 			EntityID:   item.Key,
 			Operation:  cloudsync.OpUpsert,
 			Key:        item.Key,
-			Value:      item.Value,
+			Value:      value,
 			Timestamp:  timestamp,
 		})
 	}
@@ -106,6 +119,9 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 			continue
 		}
 		if _, blocked := disabledPlugins[strings.ToLower(item.PluginID)]; blocked {
+			continue
+		}
+		if instance := plugin.GetPluginManager().GetPluginInstanceById(item.PluginID); instance != nil && instance.IsSandboxed() && instance.Metadata.IsDirPathSettingKey(item.Key) {
 			continue
 		}
 		oplogs = append(oplogs, database.Oplog{
@@ -286,7 +302,11 @@ func currentWoxSettingSyncability(ctx context.Context) map[string]bool {
 		if !ok {
 			continue
 		}
-		result[value.Key()] = value.IsSyncable()
+		key := value.Key()
+		if base, _, ok := setting.SplitPlatformSettingKey(key); ok {
+			key = base
+		}
+		result[key] = value.IsSyncable()
 	}
 
 	return result
@@ -313,4 +333,74 @@ func currentCloudSyncDisabledPlugins(ctx context.Context) map[string]struct{} {
 	}
 
 	return disabled
+}
+
+// allowsWoxUpload checks physical keys from all platforms, including pre-upgrade oplogs.
+func allowsWoxUpload(policy map[string]bool, key string) bool {
+	if strings.HasPrefix(key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(key, setting.PluginRuntimeTriggerKeywordsPrefix) {
+		return false
+	}
+	if base, _, ok := setting.SplitPlatformSettingKey(key); ok {
+		key = base
+	}
+	allowed, known := policy[key]
+	return !known || allowed
+}
+
+// PrepareUploads applies the current policy even to queued writes from older clients and restored backups.
+func PrepareUploads(ctx context.Context, rows []database.Oplog) ([]database.Oplog, []uint, error) {
+	policy := currentWoxSettingSyncability(ctx)
+	if policy == nil {
+		return nil, nil, fmt.Errorf("setting policy unavailable")
+	}
+	var allowed []database.Oplog
+	var skipped, deferred []uint
+	for _, row := range rows {
+		switch row.EntityType {
+		case cloudsync.EntityWoxSetting:
+			if !allowsWoxUpload(policy, row.Key) {
+				skipped = append(skipped, row.ID)
+				continue
+			}
+			if row.Key == "AIProviders" && row.Operation == cloudsync.OpUpsert {
+				value, err := setting.SanitizeSyncedAIProvidersJSON(row.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				row.Value = value
+			}
+		case cloudsync.EntityPluginSetting:
+			var count int64
+			if err := database.GetDB().WithContext(ctx).Model(&database.PluginSetting{}).Where("plugin_id = ? AND key = ? AND is_local = ?", row.EntityID, row.Key, true).Count(&count).Error; err != nil {
+				return nil, nil, err
+			}
+			instance := plugin.GetPluginManager().GetPluginInstanceById(row.EntityID)
+			if count == 0 && instance == nil && row.Operation == cloudsync.OpUpsert {
+				if row.CloudSyncPushFailedCount >= maxMissingPluginUploadDeferrals {
+					// Retire missing-plugin uploads after repeated deferrals so uninstalled or unsupported-OS
+					// plugins do not remain in the pending oplog indefinitely.
+					skipped = append(skipped, row.ID)
+					continue
+				}
+				deferred = append(deferred, row.ID)
+				continue
+			}
+			if count > 0 || (instance.IsSandboxed() && instance.Metadata.IsDirPathSettingKey(row.Key)) {
+				skipped = append(skipped, row.ID)
+				continue
+			}
+		}
+		allowed = append(allowed, row)
+	}
+	// Defer unknown plugin schemas without starving other pending uploads.
+	if len(deferred) > 0 {
+		if err := database.GetDB().WithContext(ctx).Model(&database.Oplog{}).Where("id IN ?", deferred).Updates(map[string]any{
+			"sync_after":                   util.GetSystemTimestamp() + time.Minute.Milliseconds(),
+			"cloud_sync_push_failed_count": gorm.Expr("cloud_sync_push_failed_count + 1"),
+			"cloud_sync_last_push_error":   cloudsync.ErrPluginNotReady.Error(),
+		}).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	return allowed, skipped, nil
 }

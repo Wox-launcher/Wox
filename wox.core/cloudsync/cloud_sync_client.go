@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 	"wox/i18n"
 	"wox/network"
@@ -80,9 +83,9 @@ func (e *CloudSyncRequestError) Error() string {
 }
 
 func NewCloudSyncHTTPClient(config CloudSyncHTTPClientConfig) (*CloudSyncHTTPClient, error) {
-	baseURL := normalizeBaseURL(config.BaseURL)
-	if baseURL == "" {
-		return nil, fmt.Errorf("cloud sync base url is empty")
+	baseURL, err := ValidateBaseURL(config.BaseURL, allowLoopbackCloudSyncHTTP())
+	if err != nil {
+		return nil, err
 	}
 
 	return &CloudSyncHTTPClient{
@@ -99,9 +102,13 @@ func (c *CloudSyncHTTPClient) SetBaseURL(baseURL string) {
 	if c == nil {
 		return
 	}
+	validated, err := ValidateBaseURL(baseURL, allowLoopbackCloudSyncHTTP())
+	if err != nil {
+		return
+	}
 	c.baseURLMu.Lock()
 	defer c.baseURLMu.Unlock()
-	c.baseURL = normalizeBaseURL(baseURL)
+	c.baseURL = validated
 }
 
 func (c *CloudSyncHTTPClient) BaseURL() string {
@@ -113,8 +120,39 @@ func (c *CloudSyncHTTPClient) BaseURL() string {
 	return c.baseURL
 }
 
-func normalizeBaseURL(baseURL string) string {
-	return strings.TrimRight(strings.TrimSpace(baseURL), "/")
+func allowLoopbackCloudSyncHTTP() bool {
+	return util.IsDev() || util.IsTestMode() || testing.Testing()
+}
+
+// ValidateBaseURL enforces HTTPS for remote sync endpoints and permits HTTP only for loopback dev/test targets.
+func ValidateBaseURL(raw string, allowLoopbackHTTP bool) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "", fmt.Errorf("cloud sync base url is empty")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid cloud sync base url: %w", err)
+	}
+	if parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", fmt.Errorf("invalid cloud sync base url")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme == "https" {
+		return trimmed, nil
+	}
+	if scheme == "http" && allowLoopbackHTTP && isLoopbackHost(parsed.Hostname()) {
+		return trimmed, nil
+	}
+	return "", fmt.Errorf("unsupported cloud sync base url scheme %q", parsed.Scheme)
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (c *CloudSyncHTTPClient) Push(ctx context.Context, req CloudSyncPushRequest) (*CloudSyncPushResponse, error) {
@@ -182,11 +220,17 @@ func (c *CloudSyncHTTPClient) UpdateDevice(ctx context.Context, req CloudSyncDev
 }
 
 func (c *CloudSyncHTTPClient) Status(ctx context.Context) (CloudSyncKeyStatus, error) {
-	var resp CloudSyncKeyStatus
+	var resp struct {
+		CloudSyncKeyStatus
+		KeyVersion int `json:"key_version"`
+	}
 	if err := c.post(ctx, "/v1/sync/key/status", map[string]any{}, &resp); err != nil {
 		return CloudSyncKeyStatus{}, err
 	}
-	return resp, nil
+	if resp.KeyVersion > 0 {
+		resp.Version = resp.KeyVersion
+	}
+	return resp.CloudSyncKeyStatus, nil
 }
 
 func (c *CloudSyncHTTPClient) InitKey(ctx context.Context, req CloudSyncKeyInitRequest) (*CloudSyncKeyInitResponse, error) {
@@ -261,6 +305,7 @@ func (c *CloudSyncHTTPClient) postWithToken(ctx context.Context, path string, pa
 		return err
 	}
 
+	req.Header.Set("X-Wox-Sync-Protocol", "2")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Accept-Language", strings.ReplaceAll(string(i18n.GetI18nManager().GetCurrentLangCode()), "_", "-"))
@@ -308,6 +353,12 @@ func (c *CloudSyncHTTPClient) postWithToken(ctx context.Context, path string, pa
 	httpStarted := time.Now()
 	guarded := *client
 	guarded.Transport = network.Wrap(client.Transport)
+	guarded.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	if guarded.Timeout == 0 {
+		guarded.Timeout = 30 * time.Second
+	}
 	resp, err := guarded.Do(req)
 	httpCost = time.Since(httpStarted)
 	if err != nil {
@@ -316,10 +367,14 @@ func (c *CloudSyncHTTPClient) postWithToken(ctx context.Context, path string, pa
 	defer resp.Body.Close()
 	statusCode = resp.StatusCode
 
-	responsePayload, err := io.ReadAll(resp.Body)
+	const maxCloudSyncResponseBytes = 16 << 20
+	responsePayload, err := io.ReadAll(io.LimitReader(resp.Body, maxCloudSyncResponseBytes+1))
 	httpCost = time.Since(httpStarted)
 	if err != nil {
 		return err
+	}
+	if len(responsePayload) > maxCloudSyncResponseBytes {
+		return fmt.Errorf("cloud sync response exceeded %d bytes", maxCloudSyncResponseBytes)
 	}
 
 	var envelope responseEnvelope
@@ -334,7 +389,11 @@ func (c *CloudSyncHTTPClient) postWithToken(ctx context.Context, path string, pa
 		if envelopeErr == nil && envelope.Message != "" {
 			return errors.New(envelope.Message)
 		}
-		return fmt.Errorf("cloud sync request failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(responsePayload)))
+		rawError := strings.TrimSpace(string(responsePayload))
+		if len(rawError) > 256 {
+			rawError = rawError[:256] + "..."
+		}
+		return fmt.Errorf("cloud sync request failed (%d): %s", resp.StatusCode, rawError)
 	}
 
 	if target == nil {

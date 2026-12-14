@@ -1,6 +1,7 @@
 package privacy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
+	"wox/account"
+	"wox/cloudsync"
 	"wox/database"
 	"wox/setting"
 	"wox/supervisor"
@@ -86,7 +90,7 @@ func prepareAtStartup(preserveSupervisorRuntime bool) error {
 	if !profileExists(root) {
 		return nil
 	}
-	return cleanup(root, preserveSupervisorRuntime)
+	return errors.Join(clearKeyringSecrets(), cleanup(root, preserveSupervisorRuntime))
 }
 
 func IsEnabled() bool {
@@ -245,12 +249,13 @@ func StartExitCleanup(woxSetting *setting.WoxSetting) error {
 	if err := saveProfile(profile); err != nil {
 		return err
 	}
+	keyErr := clearKeyringSecrets()
 
 	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	return shell.BuildCommand(executable, nil, CleanupArg, strconv.Itoa(os.Getpid())).Start()
+	return errors.Join(keyErr, shell.BuildCommand(executable, nil, CleanupArg, strconv.Itoa(os.Getpid())).Start())
 }
 
 // RunCleanupProcess retries until the exiting Wox process and UI release their files.
@@ -268,7 +273,7 @@ func RunCleanupProcess(args []string) int {
 		if !profileExists(root) {
 			return 0
 		}
-		if err := cleanup(root, false); err == nil {
+		if err := errors.Join(clearKeyringSecrets(), cleanup(root, false)); err == nil {
 			return 0
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -474,4 +479,13 @@ func cleanupLogDirectory(logDir, preserveFileName string) error {
 		}
 	}
 	return errors.Join(cleanupErrors...)
+}
+
+// clearKeyringSecrets leaves cleanup retryable when the OS keyring is unavailable.
+func clearKeyringSecrets() error {
+	if util.GetTestWoxDataDirectoryOverride() != "" || testing.Testing() {
+		return nil
+	}
+	ctx := context.Background()
+	return errors.Join(account.ClearKeyringCredentials(ctx), cloudsync.ClearDefaultKeyringKey(ctx))
 }

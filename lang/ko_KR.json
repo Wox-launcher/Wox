@@ -1255,6 +1255,7 @@
   "ui_cloud_sync_billing_help": "결제 도움말",
   "ui_cloud_sync_billing_help_tips": "결제 문제가 있으면 billing@woxlauncher.com으로 이메일을 보내 주세요. 해결을 도와드리겠습니다",
   "ui_cloud_sync_contact_support": "문의",
+  "ui_cloud_sync_billing_open_failed": "결제 페이지를 열 수 없습니다.",
   "ui_cloud_sync_billing_help_email_subject": "Wox 클라우드 동기화 결제 문제",
   "ui_cloud_sync_devices": "장치",
   "ui_cloud_sync_devices_free_tips": "Free 플랜은 최대 {limit}대의 장치를 동기화하며, 현재 {count}대가 동기화되어 있습니다. 제한에 도달하면 먼저 기존 동기화 장치를 해지하세요",

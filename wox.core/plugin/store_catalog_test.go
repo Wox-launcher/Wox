@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"wox/common/widget"
 )
@@ -106,5 +107,22 @@ func TestStorePluginManifestWidgetDeclarationsFiltersOSAndTranslates(t *testing.
 	got := manifest.WidgetDeclarations(t.Context())
 	if len(got) != 1 || got[0].Id != "clock" || got[0].Template != widget.Timer || string(got[0].Name) != "World Clock" || string(got[0].Description) != "Show multiple time zones" {
 		t.Fatalf("WidgetDeclarations = %+v, want localized current-OS widget", got)
+	}
+}
+
+func TestResolveStorePluginManifestUsesCatalogCache(t *testing.T) {
+	store := &Store{
+		allCatalogManifests: []StorePluginManifest{
+			{Id: "cached-plugin", Version: "1.2.3", Store: OfficialPluginStoreID},
+		},
+		allCatalogFetchedAt: time.Now(),
+	}
+	manifest, ok, err := store.ResolveStorePluginManifest(t.Context(), "cached-plugin")
+	if err != nil || !ok || manifest.Version != "1.2.3" {
+		t.Fatalf("cached lookup = (%+v, %v, %v), want cached-plugin 1.2.3", manifest, ok, err)
+	}
+	missing, ok, err := store.ResolveStorePluginManifest(t.Context(), "not-in-store")
+	if err != nil || ok || missing.Id != "" {
+		t.Fatalf("missing cached lookup = (%+v, %v, %v), want (zero, false, nil)", missing, ok, err)
 	}
 }

@@ -114,22 +114,14 @@ func (s *CoreServices) VerifyAccountEmail(ctx context.Context, sessionID string,
 	return service.VerifyEmail(uiServiceContext(ctx, sessionID), email, code, accountRequestLang(lang))
 }
 
-// LogoutAccount clears account credentials and best-effort local sync state.
+// LogoutAccount clears account credentials and local sync state.
 func (s *CoreServices) LogoutAccount(ctx context.Context, sessionID string) error {
 	ctx = uiServiceContext(ctx, sessionID)
 	service := account.GetService()
 	if service == nil {
 		return nil
 	}
-	if err := service.Logout(ctx); err != nil {
-		return err
-	}
-	if cloudService := cloudsync.GetService(); cloudService != nil {
-		if err := cloudService.ResetLocalState(ctx); err != nil {
-			logger.Warn(ctx, "failed to reset cloud sync state during logout: "+diagnostic.ErrorKind(err))
-		}
-	}
-	return nil
+	return service.Logout(ctx)
 }
 
 // ResendAccountVerification requests another email verification code.

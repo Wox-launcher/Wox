@@ -1200,6 +1200,7 @@
   "ui_cloud_sync_billing_help": "مساعدة الفوترة",
   "ui_cloud_sync_billing_help_tips": "لأي مشكلة في الفوترة، راسل billing@woxlauncher.com وسنساعد في حلها",
   "ui_cloud_sync_contact_support": "التواصل",
+  "ui_cloud_sync_billing_open_failed": "تعذّر فتح صفحة الفوترة.",
   "ui_cloud_sync_billing_help_email_subject": "مشكلة فوترة في المزامنة السحابية لـ Wox",
   "ui_cloud_sync_devices": "الأجهزة",
   "ui_cloud_sync_devices_free_tips": "تتيح الخطة المجانية مزامنة حتى {limit} أجهزة، والمزامَنة حاليًا: {count}. إذا وصلت إلى الحد، فاسحب الوصول من جهاز مزامنة موجود أولًا",

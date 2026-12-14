@@ -336,6 +336,12 @@ func isTrustedSettingWrite(ctx context.Context) bool {
 	return trusted
 }
 
+// IsDirPathSettingKey reports whether key (or its platform-suffixed variant) targets a dirPath setting
+// or a table setting containing any dirPath column.
+func (m *Metadata) IsDirPathSettingKey(key string) bool {
+	return m.isDirPathSettingKey(key)
+}
+
 // isDirPathSettingKey reports whether key (or its platform-suffixed variant) targets a dirPath setting
 // or a table setting containing any dirPath column.
 func (m *Metadata) isDirPathSettingKey(key string) bool {

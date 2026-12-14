@@ -2,13 +2,14 @@ package settingadapter
 
 import (
 	"context"
-	"encoding/json"
+
 	"os"
 	"path/filepath"
 	"testing"
 	"wox/cloudsync"
 	"wox/common"
 	"wox/database"
+	"wox/plugin"
 	"wox/setting"
 	"wox/util"
 
@@ -23,6 +24,13 @@ type conflictPullClient struct {
 func (c conflictPullClient) Pull(context.Context, cloudsync.CloudSyncPullRequest) (*cloudsync.CloudSyncPullResponse, error) {
 	return &cloudsync.CloudSyncPullResponse{Records: []cloudsync.CloudSyncRecord{c.record}, NextCursor: "next"}, nil
 }
+
+type archiveTestKey struct{}
+
+func (archiveTestKey) GetLatestKey(context.Context) ([]byte, int, error) {
+	return make([]byte, 32), 1, nil
+}
+func (archiveTestKey) GetKey(context.Context, int) ([]byte, error) { return make([]byte, 32), nil }
 
 type conflictPlaintextCrypto struct{ cloudsync.CloudSyncCrypto }
 
@@ -39,6 +47,8 @@ func TestCloudNoteUsesLastWriteWinsAndArchivesBothVersions(t *testing.T) {
 	const remote = `{"revision":"remote","document":{"version":1,"blocks":[]}}`
 	require.NoError(t, store.SetWithSync(key, local, true))
 	require.NoError(t, store.Set("placement:original", map[string]string{"noteId": "original", "parentId": "group-1"}))
+	applier := NewLocalSettingApplier()
+	applier.instance = func(string) *plugin.Instance { return &plugin.Instance{} }
 	manager := cloudsync.NewCloudSyncManager(cloudsync.DefaultCloudSyncConfig(), cloudsync.CloudSyncDependencies{
 		Client: conflictPullClient{record: cloudsync.CloudSyncRecord{
 			EntityType: cloudsync.EntityPluginSetting, PluginID: common.NotesPluginID, Key: key,
@@ -46,7 +56,7 @@ func TestCloudNoteUsesLastWriteWinsAndArchivesBothVersions(t *testing.T) {
 			Value: &cloudsync.CloudSyncEncryptedValue{KeyVersion: 1, Ciphertext: remote},
 		}},
 		Crypto: conflictPlaintextCrypto{}, DeviceProvider: cloudsync.NewDatabaseDeviceProvider(),
-		Applier: NewLocalSettingApplier(), OplogStore: cloudsync.NewDefaultOplogStore(), ConflictPreserver: LocalConflictPreserver{},
+		Applier: applier, OplogStore: cloudsync.NewDefaultOplogStore(), ConflictPreserver: LocalConflictPreserver{Crypto: cloudsync.NewAesGcmCrypto(archiveTestKey{})},
 	})
 
 	manager.Pull(ctx, "conflict-test")
@@ -66,8 +76,9 @@ func TestCloudNoteUsesLastWriteWinsAndArchivesBothVersions(t *testing.T) {
 	require.Len(t, files, 1)
 	raw, err := os.ReadFile(files[0])
 	require.NoError(t, err)
-	var archived cloudsync.Conflict
-	require.NoError(t, json.Unmarshal(raw, &archived))
+	require.NotContains(t, string(raw), "revision")
+	archived, err := cloudsync.DecodeConflictArchive(ctx, cloudsync.NewAesGcmCrypto(archiveTestKey{}), raw)
+	require.NoError(t, err)
 	require.Equal(t, local, archived.LocalValue)
 	require.Equal(t, remote, archived.RemoteValue)
 }
@@ -91,7 +102,7 @@ func TestCustomPluginConflictHandlerRunsWithoutSettingAdapterCoupling(t *testing
 		cloudsync.RegisterPluginConflictHandler(pluginID, nil)
 	})
 
-	preserver := LocalConflictPreserver{}
+	preserver := LocalConflictPreserver{Crypto: cloudsync.NewAesGcmCrypto(archiveTestKey{})}
 	notify, err := preserver.PreserveConflict(ctx, cloudsync.Conflict{
 		EntityType:  cloudsync.EntityPluginSetting,
 		PluginID:    pluginID,

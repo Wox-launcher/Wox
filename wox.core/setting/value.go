@@ -108,6 +108,20 @@ func NewPlatformValue[T any](store *WoxSettingStore, key string, winValue T, mac
 	}
 }
 
+// NewLocalPlatformValue creates a platform-keyed Wox setting that stays local to this device.
+func NewLocalPlatformValue[T any](store *WoxSettingStore, key string, winValue T, macValue T, linuxValue T) *PlatformValue[T] {
+	currentDefaultValue := linuxValue
+	if util.IsWindows() {
+		currentDefaultValue = winValue
+	} else if util.IsMacOS() {
+		currentDefaultValue = macValue
+	}
+
+	return &PlatformValue[T]{
+		WoxSettingValue: NewLocalWoxSettingValue(store, PlatformSettingKey(key, util.GetCurrentPlatform()), currentDefaultValue),
+	}
+}
+
 // PlatformSettingKey builds the same physical key shape used by plugin platform settings.
 func PlatformSettingKey(baseKey string, platform string) string {
 	return fmt.Sprintf("%s@%s", baseKey, strings.ToLower(strings.TrimSpace(platform)))
@@ -238,6 +252,9 @@ func (v *SettingValue[T]) SetFromString(strValue string) error {
 	var decoded T
 	if err := deserializeValue(strValue, &decoded); err != nil {
 		return err
+	}
+	if v.validator != nil && !v.validator(decoded) {
+		return fmt.Errorf("invalid setting value for %s", v.key)
 	}
 	return v.SetLocal(decoded)
 }

@@ -12,11 +12,11 @@ func TestWoxSettingSyncClassification(t *testing.T) {
 	for scope, fields := range map[string]string{
 		"platform": `EnableAutostart MainHotkey SelectionHotkey RefinementHotkey ActionPanelHotkey PreviewToggleHotkey ClearQueryHotkey RecallQueryHotkey
 			NavigationUpHotkey NavigationDownHotkey NavigationLeftHotkey NavigationRightHotkey IgnoreHotkeysOnFullscreen
-			IgnoredHotkeyApps QueryHotkeys ResultBindings CustomPythonPath CustomNodejsPath HttpProxyEnabled HttpProxyUrl AppFontFamily`,
+			IgnoredHotkeyApps QueryHotkeys ResultBindings AppFontFamily`,
 		"local": `HomepageWidgetLayout ShowDisplay CloudSyncServerUrl DeveloperAPIEnabled DeveloperAPIPort LastWindowPosition LastWindowX LastWindowY EnableOfflineMode InjectedActionUsages
-			EnablePluginStandby`,
+			EnablePluginStandby CustomPythonPath CustomNodejsPath HttpProxyEnabled HttpProxyUrl AIMCPServers`,
 		"global": `NavigationBindings LogLevel UsePinYin SwitchInputMethodABC HideOnStart OnboardingFinished HideOnLostFocus ShowTray
-			LangCode QueryAliases TrayQueries LaunchMode StartPage ShowPosition AIProviders AIMCPServers AISkills AIDisabledBuiltinTools
+			LangCode QueryAliases TrayQueries LaunchMode StartPage ShowPosition AIProviders AISkills AIDisabledBuiltinTools
 			EnableAutoBackup EnableAutoUpdate ReleaseChannel CloudSyncDisabledPlugins
 			CloudSyncCrossPlatformLaunchHotkeys CloudSyncCrossPlatformQueryHotkeys CloudSyncCrossPlatformLauncherHotkeys HiddenPluginStores
 			HolidayDecorations AppWidth MaxResultCount UiDensity ThemeId ShowHomepageResults HomepageMaxResultCount EnableQueryCompletionHint EnableGlance PrimaryGlance HideGlanceIcon

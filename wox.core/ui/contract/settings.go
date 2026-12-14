@@ -600,8 +600,10 @@ const (
 
 // CloudBootstrapStatus describes the remote state needed to build the recovery form.
 type CloudBootstrapStatus struct {
-	HasRemoteData bool
-	HasRemoteKey  bool
+	RemoteKeyVersion             int
+	SupportsAuthenticatedRecords bool
+	HasRemoteData                bool
+	HasRemoteKey                 bool
 }
 
 // CloudAccountOperationSettingsServices exposes account lifecycle and billing actions.

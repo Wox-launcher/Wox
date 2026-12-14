@@ -3,8 +3,10 @@ package settingadapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"wox/cloudsync"
 	"wox/common"
@@ -14,9 +16,13 @@ import (
 	"wox/ui"
 	"wox/util"
 	"wox/util/diagnostic"
+
+	"gorm.io/gorm"
 )
 
 type LocalSettingApplier struct {
+	instance func(string) *plugin.Instance
+	settings *setting.WoxSetting
 	// deferredNotices are filled by ApplyPluginSetting and delivered only after
 	// the caller releases the sync mutation lock. One entry per plugin setting
 	// so a later record cannot erase a notice whose bookkeeping has not finished.
@@ -30,7 +36,7 @@ type pluginSettingNotice struct {
 }
 
 func NewLocalSettingApplier() *LocalSettingApplier {
-	return &LocalSettingApplier{}
+	return &LocalSettingApplier{instance: plugin.GetPluginManager().GetPluginInstanceById}
 }
 
 func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, op string, rawValue string) error {
@@ -43,6 +49,9 @@ func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, o
 		case cloudsync.OpDelete:
 			return value.DeleteLocal()
 		case cloudsync.OpUpsert:
+			if _, err := strconv.ParseBool(strings.TrimSpace(rawValue)); err != nil {
+				return fmt.Errorf("invalid plugin process setting value for %s: %w", key, err)
+			}
 			return value.SetFromString(rawValue)
 		default:
 			return fmt.Errorf("unknown oplog op: %s", op)
@@ -51,7 +60,10 @@ func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, o
 	if base := cloudsync.SharedHotkeyBase(key); base != "" {
 		return a.applySharedHotkey(ctx, base, op, rawValue)
 	}
-	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
+	woxSetting := a.settings
+	if woxSetting == nil {
+		woxSetting = setting.GetSettingManager().GetWoxSetting(ctx)
+	}
 	if woxSetting == nil {
 		return fmt.Errorf("wox setting not initialized")
 	}
@@ -66,20 +78,28 @@ func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, o
 	previousValue, hadPrevious := loadStoredString(store, key)
 
 	if value, ok := findWoxSettingValueByKey(woxSetting, key); ok {
+		if !value.IsSyncable() {
+			util.GetLogger().Warn(ctx, "skipped non-syncable remote wox setting")
+			return nil
+		}
 		switch op {
 		case cloudsync.OpDelete:
 			if err := value.DeleteLocal(); err != nil {
 				return err
 			}
 			// Deletes do not go through PostSettingUpdate, so the live client is refreshed here.
-			if httpProxySettingKey(key) {
-				woxSetting.ApplyHTTPProxy(ctx)
-			}
 			if key == "LangCode" {
 				ui.GetUIManager().PostSettingUpdate(ctx, key, "")
 			}
 			return nil
 		case cloudsync.OpUpsert:
+			if key == woxSetting.AIProviders.Key() {
+				merged, err := setting.MergeSyncedAIProvidersJSON(woxSetting.AIProviders.Get(), rawValue)
+				if err != nil {
+					return err
+				}
+				rawValue = merged
+			}
 			if err := value.SetFromString(rawValue); err != nil {
 				return err
 			}
@@ -92,20 +112,8 @@ func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, o
 		}
 	}
 
-	switch op {
-	case cloudsync.OpDelete:
-		return store.Delete(key)
-	case cloudsync.OpUpsert:
-		if err := store.Set(key, rawValue); err != nil {
-			return err
-		}
-		if shouldNotifySettingChange(op, hadPrevious, previousValue, rawValue) {
-			ui.GetUIManager().PostSettingUpdate(ctx, key, rawValue)
-		}
-		return nil
-	default:
-		return fmt.Errorf("unknown oplog op: %s", op)
-	}
+	util.GetLogger().Warn(ctx, "skipped unknown remote wox setting")
+	return nil
 }
 
 func (a *LocalSettingApplier) RefreshSyncedPluginProcess(ctx context.Context, pluginID string) {
@@ -113,6 +121,25 @@ func (a *LocalSettingApplier) RefreshSyncedPluginProcess(ctx context.Context, pl
 }
 
 func (a *LocalSettingApplier) ApplyPluginSetting(ctx context.Context, pluginID string, key string, op string, rawValue string) error {
+	if db := database.GetDB(); db != nil {
+		var existing database.PluginSetting
+		err := db.Select("is_local").Where("plugin_id = ? AND key = ?", pluginID, key).First(&existing).Error
+		if err == nil && existing.IsLocal {
+			util.GetLogger().Warn(ctx, "skipped local-only plugin setting sync")
+			return nil
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
+
+	instance := a.instance(pluginID)
+	if instance == nil && op != cloudsync.OpDelete {
+		return cloudsync.ErrPluginNotReady
+	}
+	if instance != nil && instance.IsSandboxed() && instance.Metadata.IsDirPathSettingKey(key) {
+		return nil
+	}
 	store := setting.NewPluginSettingStore(database.GetDB(), pluginID)
 	previousValue, hadPrevious := loadStoredStringPlugin(store, key)
 
@@ -221,17 +248,9 @@ func (a *LocalSettingApplier) ApplyInstalledTheme(ctx context.Context, themeID s
 	}
 }
 
-// httpProxySettingKey reports keys whose change must refresh the shared HTTP client.
-func httpProxySettingKey(key string) bool {
-	baseKey, _, ok := setting.SplitPlatformSettingKey(key)
-	if !ok {
-		baseKey = key
-	}
-	return baseKey == "HttpProxyEnabled" || baseKey == "HttpProxyUrl"
-}
-
 type syncValue interface {
 	Key() string
+	IsSyncable() bool
 	SetFromString(value string) error
 	DeleteLocal() error
 }
@@ -275,29 +294,20 @@ func loadStoredStringPlugin(store *setting.PluginSettingStore, key string) (stri
 	return value, true
 }
 
-// decodeInstalledPluginManifest resolves the downloadable manifest carried by
-// the sync record or falls back to the current store cache.
+// decodeInstalledPluginManifest resolves the plugin manifest strictly from the official store catalog.
+// Embedded manifests in sync payloads are never trusted as download sources.
 func decodeInstalledPluginManifest(ctx context.Context, pluginID string, rawValue string) (plugin.StorePluginManifest, bool, error) {
-	var value cloudsync.InstalledPluginValue
-	if err := json.Unmarshal([]byte(rawValue), &value); err != nil {
-		return plugin.StorePluginManifest{}, false, err
-	}
-	if len(value.Manifest) > 0 {
-		var manifest plugin.StorePluginManifest
-		if err := json.Unmarshal(value.Manifest, &manifest); err != nil {
+	if strings.TrimSpace(rawValue) != "" {
+		var value cloudsync.InstalledPluginValue
+		if err := json.Unmarshal([]byte(rawValue), &value); err != nil {
 			return plugin.StorePluginManifest{}, false, err
 		}
-		if manifest.Id == "" {
-			manifest.Id = pluginID
+		if value.ID != "" && !strings.EqualFold(value.ID, pluginID) {
+			return plugin.StorePluginManifest{}, false, fmt.Errorf("synced plugin id mismatch: record key %s, payload id %s", pluginID, value.ID)
 		}
-		return manifest, true, nil
 	}
 
-	if manifest, err := plugin.GetStoreManager().GetStorePluginManifestById(ctx, pluginID); err == nil {
-		return manifest, true, nil
-	}
-	util.GetLogger().Warn(ctx, "skipped plugin sync: manifest missing")
-	return plugin.StorePluginManifest{}, false, nil
+	return plugin.GetStoreManager().ResolveStorePluginManifest(ctx, pluginID)
 }
 
 // installedThemeID reads the store theme id and ignores any legacy theme document.

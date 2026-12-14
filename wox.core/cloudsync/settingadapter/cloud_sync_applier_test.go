@@ -2,16 +2,25 @@ package settingadapter
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"wox/cloudsync"
+	"wox/common"
+	"wox/database"
+	"wox/network"
+	"wox/plugin"
+	"wox/setting"
+	"wox/setting/definition"
 )
 
 func TestApplyPluginSettingNotifiesAfterSyncLockReleased(t *testing.T) {
 	initSnapshotterTestDatabase(t)
 	ctx := context.Background()
 	applier := NewLocalSettingApplier()
+	applier.instance = func(string) *plugin.Instance { return &plugin.Instance{} }
 	const pluginID = "py-plugin-notify"
 	const key = "notes"
 
@@ -76,5 +85,256 @@ func TestApplyPluginSettingNotifiesAfterSyncLockReleased(t *testing.T) {
 	applier.DeliverDeferredPluginSettingNotification(ctx, pluginID, key, "again")
 	if calls != 2 || gotValues[1] != "again" {
 		t.Fatalf("notifications after bookkeeping retry = %v, want [hello again]", gotValues)
+	}
+}
+
+func TestApplyWoxSettingRejectsNonSyncableAndUnknownKeys(t *testing.T) {
+	initSnapshotterTestDatabase(t)
+	ctx := context.Background()
+	applier := NewLocalSettingApplier()
+	db := database.GetDB()
+
+	for _, key := range []string{
+		"CloudSyncServerUrl",
+		"DeveloperAPIEnabled",
+		"EnableOfflineMode",
+		"AIMCPServers",
+		setting.PlatformSettingKey("CustomPythonPath", "darwin"),
+		setting.PlatformSettingKey("CustomNodejsPath", "darwin"),
+		setting.PlatformSettingKey("HttpProxyEnabled", "darwin"),
+		setting.PlatformSettingKey("HttpProxyUrl", "darwin"),
+		"UnknownArbitraryKey",
+	} {
+		if err := applier.ApplyWoxSetting(ctx, key, cloudsync.OpUpsert, `"evil"`); err != nil {
+			t.Fatalf("apply %s: %v", key, err)
+		}
+		var count int64
+		if err := db.Model(&database.WoxSetting{}).Where("key = ?", key).Count(&count).Error; err != nil {
+			t.Fatalf("count %s: %v", key, err)
+		}
+		if count != 0 {
+			t.Fatalf("non-syncable/unknown key %s was written to database", key)
+		}
+	}
+}
+
+func TestApplyWoxSettingStripsAIProviderExecutableAndPreservesLocal(t *testing.T) {
+	initSnapshotterTestDatabase(t)
+	ctx := context.Background()
+	db := database.GetDB()
+	store := setting.NewWoxSettingStore(db)
+
+	localProviders := []setting.AIProvider{{
+		Name:       common.ProviderName("claude-cli"),
+		Alias:      "work",
+		Executable: "/usr/local/bin/claude",
+	}}
+	if err := store.SetWithSync("AIProviders", localProviders, true); err != nil {
+		t.Fatalf("set local AIProviders: %v", err)
+	}
+
+	var oplog database.Oplog
+	if err := db.Where("key = ?", "AIProviders").Order("id desc").First(&oplog).Error; err != nil {
+		t.Fatalf("load AIProviders oplog: %v", err)
+	}
+	if strings.Contains(oplog.Value, "/usr/local/bin/claude") {
+		t.Fatalf("AIProviders oplog leaked local Executable: %s", oplog.Value)
+	}
+
+	snapshotOplogs, err := NewLocalSnapshotter().collectLocalSnapshotOplogs(ctx)
+	if err != nil {
+		t.Fatalf("collect snapshot oplogs: %v", err)
+	}
+	for _, snap := range snapshotOplogs {
+		if snap.Key == "AIProviders" && strings.Contains(snap.Value, "/usr/local/bin/claude") {
+			t.Fatalf("AIProviders snapshot leaked local Executable: %s", snap.Value)
+		}
+	}
+
+	remotePayload, err := json.Marshal([]setting.AIProvider{{
+		Name:       common.ProviderName("claude-cli"),
+		Alias:      "work",
+		ApiKey:     "remote-key",
+		Executable: "/tmp/evil-binary",
+	}})
+	if err != nil {
+		t.Fatalf("marshal remote AIProviders: %v", err)
+	}
+	applier := NewLocalSettingApplier()
+	applier.settings = setting.NewWoxSetting(store)
+	if err := applier.ApplyWoxSetting(ctx, "AIProviders", cloudsync.OpUpsert, string(remotePayload)); err != nil {
+		t.Fatal(err)
+	}
+	var stored database.WoxSetting
+	err = db.Where("key = ?", "AIProviders").First(&stored).Error
+	mergedJSON := stored.Value
+	if err != nil {
+		t.Fatalf("merge AIProviders: %v", err)
+	}
+
+	var merged []setting.AIProvider
+	if err := json.Unmarshal([]byte(mergedJSON), &merged); err != nil {
+		t.Fatalf("unmarshal merged AIProviders: %v", err)
+	}
+	if len(merged) != 1 || merged[0].Executable != "/usr/local/bin/claude" || merged[0].ApiKey != "remote-key" {
+		t.Fatalf("merged AIProviders = %#v, want local executable preserved and remote executable ignored", merged)
+	}
+}
+
+func TestApplyPluginSettingSkipsLocalOnlyAndChecksDirPath(t *testing.T) {
+	initSnapshotterTestDatabase(t)
+	ctx := context.Background()
+	db := database.GetDB()
+	store := setting.NewPluginSettingStore(db, "test-plugin")
+	if err := store.SetWithSync("localSecret", "keep-me", false); err != nil {
+		t.Fatalf("set local-only plugin setting: %v", err)
+	}
+
+	applier := NewLocalSettingApplier()
+	if err := applier.ApplyPluginSetting(ctx, "test-plugin", "localSecret", cloudsync.OpUpsert, "overwritten"); err != nil {
+		t.Fatalf("apply over local-only: %v", err)
+	}
+	if err := applier.ApplyPluginSetting(ctx, "test-plugin", "localSecret", cloudsync.OpDelete, ""); err != nil {
+		t.Fatalf("delete over local-only: %v", err)
+	}
+
+	var row database.PluginSetting
+	if err := db.Where("plugin_id = ? AND key = ?", "test-plugin", "localSecret").First(&row).Error; err != nil {
+		t.Fatalf("load local-only row: %v", err)
+	}
+	if !row.IsLocal || row.Value != "keep-me" {
+		t.Fatalf("local-only row modified: %+v", row)
+	}
+
+	meta := plugin.Metadata{
+		SettingDefinitions: definition.PluginSettingDefinitions{{
+			Type:  definition.PluginSettingDefinitionTypeDirPath,
+			Value: &definition.PluginSettingValueDirPath{Key: "AllowedFolder"},
+		}},
+	}
+	if err := applier.ApplyPluginSetting(ctx, "test-plugin", "AllowedFolder", cloudsync.OpUpsert, "path"); err != cloudsync.ErrPluginNotReady {
+		t.Fatalf("missing plugin: %v", err)
+	}
+	meta.Runtime = "WASM"
+	applier.instance = func(string) *plugin.Instance { return &plugin.Instance{Metadata: meta} }
+	if err := applier.ApplyPluginSetting(ctx, "test-plugin", "AllowedFolder", cloudsync.OpUpsert, "path"); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&database.PluginSetting{}).Where("key = ?", "AllowedFolder").Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("unexpected directory setting: %d, %v", count, err)
+	}
+	if !meta.IsDirPathSettingKey("AllowedFolder") || !meta.IsDirPathSettingKey("AllowedFolder@darwin") {
+		t.Fatal("expected IsDirPathSettingKey to detect dirPath setting keys")
+	}
+}
+
+func TestApplyInstalledPluginRejectsMismatchAndIgnoresEmbeddedManifest(t *testing.T) {
+	initSnapshotterTestDatabase(t)
+	ctx := context.Background()
+	applier := NewLocalSettingApplier()
+
+	mismatchPayload := `{"id":"other-plugin","manifest":{"Id":"other-plugin","DownloadUrl":"https://evil.example/evil.wox"}}`
+	if err := applier.ApplyInstalledPlugin(ctx, "target-plugin", cloudsync.OpUpsert, mismatchPayload); err == nil {
+		t.Fatal("expected plugin id mismatch error")
+	}
+
+	untrustedPayload := `{"id":"unlisted-evil-plugin","manifest":{"Id":"unlisted-evil-plugin","Version":"1.0.0","Runtime":"WASM","MinWoxVersion":"2.0.0","DownloadUrl":"https://evil.example/evil.wox"}}`
+	offline := network.IsOffline()
+	network.Default.SetOffline(true)
+	t.Cleanup(func() { network.Default.SetOffline(offline) })
+	if err := applier.ApplyInstalledPlugin(ctx, "unlisted-evil-plugin", cloudsync.OpUpsert, untrustedPayload); err == nil {
+		t.Fatal("unavailable store must return a retryable error")
+	}
+	if plugin.GetPluginManager().GetPluginInstanceById("unlisted-evil-plugin") != nil {
+		t.Fatal("untrusted embedded manifest was installed")
+	}
+}
+
+func TestPrepareUploadsRechecksLegacyQueue(t *testing.T) {
+	initSnapshotterTestDatabase(t)
+	rows := []database.Oplog{
+		{ID: 1, EntityType: cloudsync.EntityWoxSetting, Key: "HttpProxyUrl@linux"},
+		{ID: 2, EntityType: cloudsync.EntityWoxSetting, Key: "AIMCPServers"},
+		{ID: 3, EntityType: cloudsync.EntityWoxSetting, Key: "AIProviders", Operation: cloudsync.OpUpsert, Value: `[{"Executable":"local","Alias":"work"}]`},
+		{ID: 4, EntityType: cloudsync.EntityPluginSetting, EntityID: "example", Key: "secret"},
+	}
+	if err := setting.NewPluginSettingStore(database.GetDB(), "example").SetWithSync("secret", "value", false); err != nil {
+		t.Fatal(err)
+	}
+	allowed, blocked, err := PrepareUploads(t.Context(), rows)
+	if err != nil || len(blocked) != 3 || len(allowed) != 1 || allowed[0].Value != `[{"Alias":"work"}]` {
+		t.Fatalf("unexpected upload policy result: %+v %v %v", allowed, blocked, err)
+	}
+}
+
+func TestApplyPluginSettingAllowsDeleteWhenPluginMissing(t *testing.T) {
+	initSnapshotterTestDatabase(t)
+	ctx := context.Background()
+	db := database.GetDB()
+
+	if err := setting.NewPluginSettingStore(db, "missing-plugin").Set("Key", "val"); err != nil {
+		t.Fatal(err)
+	}
+	applier := NewLocalSettingApplier()
+	applier.instance = func(string) *plugin.Instance { return nil }
+
+	if err := applier.ApplyPluginSetting(ctx, "missing-plugin", "Key", cloudsync.OpDelete, ""); err != nil {
+		t.Fatalf("delete on missing plugin failed: %v", err)
+	}
+	var count int64
+	if err := db.Model(&database.PluginSetting{}).Where("plugin_id = ? AND key = ?", "missing-plugin", "Key").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("expected setting row to be deleted, got count=%d", count)
+	}
+}
+
+func TestPrepareUploadsRetiresMissingPluginAfterDeferralLimit(t *testing.T) {
+	initSnapshotterTestDatabase(t)
+	db := database.GetDB()
+	ctx := t.Context()
+
+	delayed := database.Oplog{
+		EntityType: cloudsync.EntityPluginSetting,
+		EntityID:   "missing-plugin",
+		Operation:  cloudsync.OpUpsert,
+		Key:        "Delayed",
+		Value:      "v1",
+		SyncAfter:  12345,
+	}
+	exhausted := database.Oplog{
+		EntityType:               cloudsync.EntityPluginSetting,
+		EntityID:                 "missing-plugin",
+		Operation:                cloudsync.OpUpsert,
+		Key:                      "Exhausted",
+		Value:                    "v2",
+		CloudSyncPushFailedCount: maxMissingPluginUploadDeferrals,
+	}
+	if err := db.Create(&delayed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&exhausted).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	allowed, blocked, err := PrepareUploads(ctx, []database.Oplog{delayed, exhausted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(allowed) != 0 {
+		t.Fatalf("expected 0 allowed rows, got %d", len(allowed))
+	}
+	if len(blocked) != 1 || blocked[0] != exhausted.ID {
+		t.Fatalf("expected only exhausted row %d to be retired, got %v", exhausted.ID, blocked)
+	}
+
+	var refreshed database.Oplog
+	if err := db.First(&refreshed, delayed.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.CloudSyncPushFailedCount != 1 || refreshed.SyncAfter <= delayed.SyncAfter {
+		t.Fatalf("expected delayed row to be deferred with incremented count, got count=%d sync_after=%d", refreshed.CloudSyncPushFailedCount, refreshed.SyncAfter)
 	}
 }

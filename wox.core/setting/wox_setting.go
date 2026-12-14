@@ -2,6 +2,7 @@ package setting
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
@@ -589,10 +590,10 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		ShowPerformanceTailBackendPrepared:    NewWoxSettingValue(store, "ShowPerformanceTailBackendPrepared", true),
 		ShowPerformanceTailUiReceived:         NewWoxSettingValue(store, "ShowPerformanceTailUiReceived", true),
 		EnableAutostart:                       NewPlatformValue(store, "EnableAutostart", false, false, false),
-		HttpProxyEnabled:                      NewPlatformValue(store, "HttpProxyEnabled", false, false, false),
-		HttpProxyUrl:                          NewPlatformValue(store, "HttpProxyUrl", "", "", ""),
-		CustomPythonPath:                      NewPlatformValue(store, "CustomPythonPath", "", "", ""),
-		CustomNodejsPath:                      NewPlatformValue(store, "CustomNodejsPath", "", "", ""),
+		HttpProxyEnabled:                      NewLocalPlatformValue(store, "HttpProxyEnabled", false, false, false),
+		HttpProxyUrl:                          NewLocalPlatformValue(store, "HttpProxyUrl", "", "", ""),
+		CustomPythonPath:                      NewLocalPlatformValue(store, "CustomPythonPath", "", "", ""),
+		CustomNodejsPath:                      NewLocalPlatformValue(store, "CustomNodejsPath", "", "", ""),
 		CloudSyncServerUrl:                    NewLocalWoxSettingValue(store, "CloudSyncServerUrl", ""),
 		DeveloperAPIEnabled:                   NewLocalWoxSettingValue(store, "DeveloperAPIEnabled", false),
 		DeveloperAPIPort:                      NewLocalWoxSettingValue(store, "DeveloperAPIPort", 34989),
@@ -612,7 +613,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		QueryAliases:                          NewWoxSettingValue(store, "QueryAliases", []QueryAlias{}),
 		TrayQueries:                           NewWoxSettingValue(store, "TrayQueries", []TrayQuery{}),
 		AIProviders:                           NewWoxSettingValue(store, "AIProviders", []AIProvider{}),
-		AIMCPServers:                          NewWoxSettingValue(store, "AIMCPServers", []common.AIChatMCPServerConfig{}),
+		AIMCPServers:                          NewLocalWoxSettingValue(store, "AIMCPServers", []common.AIChatMCPServerConfig{}),
 		AISkills:                              NewWoxSettingValue(store, "AISkills", []common.Skill{}),
 		AIDisabledBuiltinTools:                NewWoxSettingValue(store, "AIDisabledBuiltinTools", []string{}),
 		QueryHistories:                        NewWoxSettingValue(store, "QueryHistories", []QueryHistory{}),
@@ -632,4 +633,56 @@ func (w *WoxSetting) ApplyHTTPProxy(ctx context.Context) {
 		return
 	}
 	util.ApplyHTTPProxy(ctx, w.HttpProxyEnabled.Get(), w.HttpProxyUrl.Get())
+}
+
+func aiProviderSyncKey(p AIProvider) string {
+	return strings.ToLower(strings.TrimSpace(string(p.Name))) + "\x00" + strings.TrimSpace(p.Alias)
+}
+
+// SanitizeSyncedAIProvidersJSON strips local-only CLI executable paths from AIProviders JSON before sync upload.
+func SanitizeSyncedAIProvidersJSON(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return raw, nil
+	}
+	var providers []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &providers); err != nil {
+		return "", err
+	}
+	for i := range providers {
+		for key := range providers[i] {
+			if strings.EqualFold(key, "Executable") {
+				delete(providers[i], key)
+			}
+		}
+	}
+	encoded, err := json.Marshal(providers)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+// MergeSyncedAIProvidersJSON strips remote Executable paths and preserves matching local Executable paths.
+func MergeSyncedAIProvidersJSON(local []AIProvider, remoteRaw string) (string, error) {
+	if strings.TrimSpace(remoteRaw) == "" {
+		return remoteRaw, nil
+	}
+	var remote []AIProvider
+	if err := json.Unmarshal([]byte(remoteRaw), &remote); err != nil {
+		return "", err
+	}
+	localExecutables := make(map[string]string, len(local))
+	for _, p := range local {
+		if p.Executable != "" {
+			localExecutables[aiProviderSyncKey(p)] = p.Executable
+		}
+	}
+	for i := range remote {
+		remote[i].Executable = localExecutables[aiProviderSyncKey(remote[i])]
+	}
+	encoded, err := json.Marshal(remote)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
 }

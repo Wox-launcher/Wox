@@ -32,6 +32,9 @@ func (c *AesGcmCrypto) Encrypt(ctx context.Context, plaintext string, aad string
 	if err != nil {
 		return nil, fmt.Errorf("failed to get cloud sync key: %w", err)
 	}
+	if len(key) != 32 {
+		return nil, fmt.Errorf("invalid cloud sync key length: %d", len(key))
+	}
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -66,6 +69,9 @@ func (c *AesGcmCrypto) Decrypt(ctx context.Context, value CloudSyncEncryptedValu
 	if err != nil {
 		return "", fmt.Errorf("failed to get cloud sync key version %d: %w", value.KeyVersion, err)
 	}
+	if len(key) != 32 {
+		return "", fmt.Errorf("invalid cloud sync key length: %d", len(key))
+	}
 
 	nonce, err := base64.StdEncoding.DecodeString(value.Nonce)
 	if err != nil {
@@ -85,6 +91,9 @@ func (c *AesGcmCrypto) Decrypt(ctx context.Context, value CloudSyncEncryptedValu
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
 		return "", fmt.Errorf("failed to create gcm: %w", err)
+	}
+	if len(nonce) != gcm.NonceSize() {
+		return "", fmt.Errorf("invalid cloud sync nonce length: got %d, want %d", len(nonce), gcm.NonceSize())
 	}
 
 	plaintext, err := gcm.Open(nil, nonce, ciphertext, []byte(aad))

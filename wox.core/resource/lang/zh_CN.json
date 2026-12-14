@@ -1269,6 +1269,7 @@
   "ui_cloud_sync_billing_help": "账单帮助",
   "ui_cloud_sync_billing_help_tips": "有任何账单问题，请邮件联系 billing@woxlauncher.com，我们会帮你解决",
   "ui_cloud_sync_contact_support": "联系",
+  "ui_cloud_sync_billing_open_failed": "无法打开账单页面。",
   "ui_cloud_sync_billing_help_email_subject": "Wox 云同步账单问题",
   "ui_cloud_sync_devices": "设备",
   "ui_cloud_sync_devices_free_tips": "您当前处于 Free 套餐，可同步 {limit} 台设备，已同步 {count} 台；达到上限时请先撤销已有同步设备",

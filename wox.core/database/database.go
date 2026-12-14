@@ -73,6 +73,15 @@ type CloudSyncState struct {
 	Bootstrapped bool
 }
 
+// CloudSyncRetry retains only the original encrypted wire record for a failed apply.
+type CloudSyncRetry struct {
+	RetryAfter int64
+	Attempts   uint
+	ID         uint `gorm:"primaryKey"`
+	Record     string
+	Digest     string `gorm:"uniqueIndex"`
+}
+
 // CloudSyncRecordVersion is the newest client timestamp known for one sync identity.
 // Remote applies remember it here because they do not create a local oplog.
 type CloudSyncRecordVersion struct {
@@ -259,7 +268,7 @@ func openWoxDatabase(ctx context.Context, path string) (*gorm.DB, error) {
 func databaseModels() []any {
 	return []any{
 		&analytics.Event{}, &WoxSetting{}, &PluginSetting{}, &Oplog{}, &CloudSyncState{},
-		&CloudSyncRecordVersion{}, &DeviceIdentity{}, &TelemetryState{}, &CloudSyncHistory{},
+		&CloudSyncRecordVersion{}, &CloudSyncRetry{}, &DeviceIdentity{}, &TelemetryState{}, &CloudSyncHistory{},
 		&AccountState{}, &HomepageRecord{}, &AttentionItem{}, &MigrationRecord{}, &PluginAlarm{},
 	}
 }

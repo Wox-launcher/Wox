@@ -25,6 +25,8 @@ The encryption password is separate from your account password and cannot be rec
 
 Encryption protects the contents of synced values, not all information needed to operate the service. Sync requests also include metadata such as device ID, platform, record type and key, operation, and timestamps. Protect access to your account and devices as well as your encryption password.
 
+Wox keeps up to 100 local conflict archives in the backup directory under `sync_conflicts`. New archives require the original sync key to read. Resetting cloud encryption can make them unreadable. Older archives may contain plain text. Protect this directory and remove copies you no longer need.
+
 ## What syncs across platforms
 
 Wox syncs supported app and plugin settings and data, plus eligible installed plugins and themes. Plugin settings can include data such as note text. You can exclude individual plugins in Cloud Sync settings.
@@ -33,7 +35,7 @@ Some data has special rules:
 
 - **Notes and clipboard:** note text and favorite clipboard items sync; note images and regular clipboard history stay on the device.
 - **Shortcuts** sync within each operating system by default. Enable **Sync shortcuts across platforms** in **Settings → Data → Cloud Sync** to start with this device’s shortcuts and sync changes both ways. For supported shortcuts, including the main, selection, and query hotkeys, Wox maps `Ctrl` ↔ `Cmd` and `Alt` ↔ `Option` between Windows or Linux and macOS.
-- **File paths, runtime paths, and fonts** stay separate by platform. Check paths on each computer, even when both run the same operating system.
+- **File paths and fonts** stay separate by platform. Python and Node.js executables, AI CLI paths, MCP servers and proxy settings stay on this device. Check paths on each computer, even when both run the same operating system.
 - **Plugins and themes:** eligible store plugins and themes can be restored on another device. Plugins unsupported on that system are skipped; local development plugins and local themes are not installed through sync.
 - **Local-only settings:** settings marked as local remain on the device.
 

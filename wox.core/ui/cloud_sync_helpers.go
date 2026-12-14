@@ -29,7 +29,11 @@ func resolveSyncBootstrapStatus(ctx context.Context) (contract.CloudBootstrapSta
 	if err != nil {
 		return contract.CloudBootstrapStatus{}, err
 	}
-	return contract.CloudBootstrapStatus{HasRemoteData: hasRemoteData, HasRemoteKey: remoteKeyStatus.Available}, nil
+	return contract.CloudBootstrapStatus{
+		HasRemoteData: hasRemoteData, HasRemoteKey: remoteKeyStatus.Available,
+		RemoteKeyVersion:             remoteKeyStatus.Version,
+		SupportsAuthenticatedRecords: remoteKeyStatus.SupportsAuthenticatedRecords,
+	}, nil
 }
 
 func startSyncBootstrap(ctx context.Context, recoveryCode string) error {
@@ -44,7 +48,8 @@ func startSyncBootstrap(ctx context.Context, recoveryCode string) error {
 
 	if status.HasRemoteKey {
 		// A failed snapshot apply does not invalidate the restored key, so retries must not request the recovery code again.
-		if !service.KeyManager.GetStatus(ctx).Available {
+		local := service.KeyManager.GetStatus(ctx)
+		if !local.Available || (status.RemoteKeyVersion > 0 && local.Version != status.RemoteKeyVersion) {
 			if strings.TrimSpace(recoveryCode) == "" {
 				return fmt.Errorf("recovery_code is empty")
 			}
@@ -59,7 +64,11 @@ func startSyncBootstrap(ctx context.Context, recoveryCode string) error {
 		if strings.TrimSpace(recoveryCode) == "" {
 			return fmt.Errorf("recovery_code is empty")
 		}
-		if _, err := service.KeyManager.InitWithRecoveryCode(ctx, recoveryCode, ""); err != nil {
+		format := cloudsync.RecordLegacy
+		if status.SupportsAuthenticatedRecords {
+			format = cloudsync.RecordAuthenticated
+		}
+		if _, err := service.KeyManager.InitWithRecordFormat(ctx, recoveryCode, "", format); err != nil {
 			return err
 		}
 	}

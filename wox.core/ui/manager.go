@@ -1597,7 +1597,10 @@ func (m *Manager) PostSettingUpdate(ctx context.Context, key string, value strin
 		})
 	case "AIProviders":
 		ai.SetModelProviders(setting.GetSettingManager().GetWoxSetting(ctx).AIProviders.Get())
-		plugin.GetPluginManager().GetUI().ReloadChatResources(ctx, "models")
+		// Cloud restore can precede plugin UI initialization.
+		if pluginUI := plugin.GetPluginManager().GetUI(); pluginUI != nil {
+			pluginUI.ReloadChatResources(ctx, "models")
+		}
 		if chater := plugin.GetPluginManager().GetAIChatPluginChater(ctx); chater != nil {
 			chater.EnsureDefaultModelValid(ctx)
 		}

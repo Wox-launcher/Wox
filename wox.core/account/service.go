@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 	"wox/cloudsync"
 	"wox/database"
@@ -290,11 +291,11 @@ func (s *Service) Lang() string {
 }
 
 func normalizeBaseURL(baseURL string) string {
-	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if trimmed == "" {
+	validated, err := cloudsync.ValidateBaseURL(baseURL, util.IsDev() || util.IsTestMode() || testing.Testing())
+	if err != nil {
 		return defaultBaseURL
 	}
-	return trimmed
+	return validated
 }
 
 func SetService(s *Service) {
@@ -307,6 +308,15 @@ func GetService() *Service {
 	serviceMu.RLock()
 	defer serviceMu.RUnlock()
 	return service
+}
+
+// SyncIdentity scopes local keys to the service and canonical email exposed by the account API.
+func (s *Service) SyncIdentity(ctx context.Context) string {
+	state, err := loadAccountState(ctx)
+	if err != nil || !s.isLoggedIn(ctx, state) || strings.TrimSpace(state.Email) == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(s.BaseURL()+"\x00"+strings.ToLower(strings.TrimSpace(state.Email)))))
 }
 
 func (s *Service) Status(ctx context.Context) Status {
@@ -349,14 +359,7 @@ func (s *Service) VerifyEmail(ctx context.Context, email string, code string, la
 	if err := decodeEnvelopeData(envelope, &resp); err != nil {
 		return ActionResult{}, err
 	}
-	if err := s.saveTokens(ctx, resp); err != nil {
-		return ActionResult{}, err
-	}
-	if err := s.saveState(ctx, resp.User, s.loadState(ctx).SyncEnabled, false); err != nil {
-		return ActionResult{}, err
-	}
-	s.notifyTokenRefreshLoop()
-	return ActionResult{Code: envelope.Code, Message: envelope.Message}, nil
+	return s.finishLogin(ctx, resp, envelope)
 }
 
 func (s *Service) Login(ctx context.Context, email string, password string, lang string) (ActionResult, error) {
@@ -371,11 +374,36 @@ func (s *Service) Login(ctx context.Context, email string, password string, lang
 	if err := decodeEnvelopeData(envelope, &resp); err != nil {
 		return ActionResult{}, err
 	}
-	if err := s.saveTokens(ctx, resp); err != nil {
+	return s.finishLogin(ctx, resp, envelope)
+}
+
+// finishLogin serializes both authentication paths with refresh and fails closed on incomplete cleanup.
+func (s *Service) finishLogin(ctx context.Context, resp AuthResponse, envelope responseEnvelope) (ActionResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous, err := loadAccountState(ctx)
+	if err != nil {
 		return ActionResult{}, err
 	}
-	if err := s.saveState(ctx, resp.User, s.loadState(ctx).SyncEnabled, false); err != nil {
-		return ActionResult{}, err
+	if strings.TrimSpace(resp.User.Email) == "" {
+		return ActionResult{}, fmt.Errorf("missing account identity")
+	}
+	switched := previous.Email != "" && !strings.EqualFold(strings.TrimSpace(previous.Email), strings.TrimSpace(resp.User.Email))
+	if switched {
+		cs := cloudsync.GetService()
+		if cs == nil {
+			return ActionResult{}, fmt.Errorf("cloud sync unavailable during account switch")
+		}
+		if err := cs.ResetLocalState(ctx); err != nil {
+			return ActionResult{}, err
+		}
+	}
+	enabled := previous.LoggedIn && !switched && previous.SyncEnabled
+	if err := s.saveTokens(ctx, resp); err != nil {
+		return ActionResult{}, errors.Join(err, s.clearTokens(ctx))
+	}
+	if err := s.saveState(ctx, resp.User, enabled, false); err != nil {
+		return ActionResult{}, errors.Join(err, s.clearTokens(ctx))
 	}
 	s.notifyTokenRefreshLoop()
 	return ActionResult{Code: envelope.Code, Message: envelope.Message}, nil
@@ -397,6 +425,20 @@ func (s *Service) ChangePassword(ctx context.Context, currentPassword string, ne
 	return s.postAuthenticated(ctx, "/v1/account/change-password", map[string]string{"current_password": currentPassword, "new_password": newPassword, "lang": lang}, nil)
 }
 
+// updateActiveUser prevents late billing and profile responses from restoring an old session.
+func (s *Service) updateActiveUser(ctx context.Context, user User) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := loadAccountState(ctx)
+	if err != nil {
+		return err
+	}
+	if !s.isLoggedIn(ctx, state) || !strings.EqualFold(strings.TrimSpace(state.Email), strings.TrimSpace(user.Email)) {
+		return fmt.Errorf("account session changed")
+	}
+	return s.saveState(ctx, user, state.SyncEnabled, false)
+}
+
 func (s *Service) RefreshAccount(ctx context.Context) error {
 	var resp struct {
 		User User `json:"user"`
@@ -404,7 +446,7 @@ func (s *Service) RefreshAccount(ctx context.Context) error {
 	if err := s.getAuthenticated(ctx, "/v1/account/me", &resp); err != nil {
 		return err
 	}
-	return s.saveState(ctx, resp.User, s.loadState(ctx).SyncEnabled, false)
+	return s.updateActiveUser(ctx, resp.User)
 }
 
 // CreateCheckoutSession starts hosted checkout for offerID. An empty offerID lets the server pick its default offer.
@@ -429,7 +471,7 @@ func (s *Service) StartTrial(ctx context.Context, deviceID string, lang string) 
 	if err := s.postAuthenticatedWithHeaders(ctx, "/v1/billing/trial/start", body, &resp, map[string]string{"X-Wox-Device-Id": deviceID}); err != nil {
 		return err
 	}
-	return s.saveState(ctx, resp.User, s.loadState(ctx).SyncEnabled, false)
+	return s.updateActiveUser(ctx, resp.User)
 }
 
 // RedeemCode exchanges a redeem code for extra Pro time and stores the refreshed entitlement.
@@ -442,7 +484,7 @@ func (s *Service) RedeemCode(ctx context.Context, code string, lang string) (Red
 	if err := s.postAuthenticated(ctx, "/v1/billing/redeem", map[string]any{"code": strings.TrimSpace(code), "lang": lang}, &resp); err != nil {
 		return RedeemCodeResult{}, err
 	}
-	if err := s.saveState(ctx, resp.User, s.loadState(ctx).SyncEnabled, false); err != nil {
+	if err := s.updateActiveUser(ctx, resp.User); err != nil {
 		return RedeemCodeResult{}, err
 	}
 	return RedeemCodeResult{DaysGranted: resp.DaysGranted, ExpiresAt: resp.ExpiresAt}, nil
@@ -470,9 +512,22 @@ func (s *Service) GetBillingPlan(ctx context.Context, lang string) (BillingPlan,
 }
 
 func (s *Service) Logout(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cs := cloudsync.GetService(); cs != nil {
+		if err := cs.ResetLocalState(ctx); err != nil {
+			return err
+		}
+	}
 	token, _ := s.AccessToken(ctx)
-	_ = s.post(ctx, "/v1/account/logout", map[string]any{}, nil, token)
-	_ = s.clearTokens(ctx)
+	logoutBody := map[string]any{}
+	if refreshToken, err := s.keyring.Get(ctx, refreshTokenKey); err == nil && strings.TrimSpace(refreshToken) != "" {
+		logoutBody["refresh_token"] = refreshToken
+	}
+	_ = s.post(ctx, "/v1/account/logout", logoutBody, nil, token)
+	if err := s.clearTokens(ctx); err != nil {
+		return err
+	}
 	state := s.loadState(ctx)
 	state.LoggedIn = false
 	// Keep the last account email so the login dialog can prefill it after a normal sign-out.
@@ -487,7 +542,11 @@ func (s *Service) ResetLocalSession(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	_ = s.clearTokens(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.clearTokens(ctx); err != nil {
+		return err
+	}
 	state := s.loadState(ctx)
 	state.LoggedIn = false
 	state.Email = ""
@@ -634,10 +693,17 @@ func (s *Service) RefreshAccessToken(ctx context.Context) (string, error) {
 		}
 		return "", err
 	}
+	previous, err := loadAccountState(ctx)
+	if err != nil {
+		return "", err
+	}
+	if previous.Email != "" && !strings.EqualFold(strings.TrimSpace(previous.Email), strings.TrimSpace(resp.User.Email)) {
+		return "", fmt.Errorf("refresh account identity changed")
+	}
 	if err := s.saveRefreshedTokens(ctx, resp, refreshToken); err != nil {
 		return "", fmt.Errorf("failed to save refreshed account tokens: %w", err)
 	}
-	if err := s.saveState(ctx, resp.User, s.loadState(ctx).SyncEnabled, false); err != nil {
+	if err := s.saveState(ctx, resp.User, previous.SyncEnabled, false); err != nil {
 		return "", err
 	}
 	return resp.AccessToken, nil
@@ -673,11 +739,23 @@ func (s *Service) saveRefreshedTokens(ctx context.Context, resp AuthResponse, cu
 }
 
 func (s *Service) clearTokens(ctx context.Context) error {
-	_ = s.keyring.Delete(ctx, accessTokenKey)
-	_ = s.keyring.Delete(ctx, refreshTokenKey)
-	_ = s.keyring.Delete(ctx, accessExpiresKey)
-	_ = s.keyring.Delete(ctx, refreshExpiresKey)
-	return nil
+	return clearCredentials(ctx, s.keyring)
+}
+
+// ClearKeyringCredentials removes persisted account tokens from the default OS keyring.
+func ClearKeyringCredentials(ctx context.Context) error {
+	return clearCredentials(ctx, cloudsync.NewOSKeyringStore(keyringService))
+}
+
+// clearCredentials attempts every entry even when one of the deletions fails.
+func clearCredentials(ctx context.Context, store cloudsync.KeyringStore) error {
+	var errs []error
+	for _, key := range []string{accessTokenKey, refreshTokenKey, accessExpiresKey, refreshExpiresKey} {
+		if err := store.Delete(ctx, key); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Service) saveState(ctx context.Context, user User, syncEnabled bool, sessionExpired bool) error {
@@ -876,15 +954,27 @@ func (s *Service) doEnvelopeRequest(ctx context.Context, req *http.Request) (res
 			req.Header.Set("Accept-Language", lang)
 		}
 	}
-	resp, err := util.GetHTTPClient(ctx).Do(req)
+	baseClient := util.GetHTTPClient(ctx)
+	client := *baseClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	if client.Timeout == 0 {
+		client.Timeout = 30 * time.Second
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return responseEnvelope{}, err
 	}
 	defer resp.Body.Close()
 
-	responsePayload, err := io.ReadAll(resp.Body)
+	const maxAccountResponseBytes = 1 << 20
+	responsePayload, err := io.ReadAll(io.LimitReader(resp.Body, maxAccountResponseBytes+1))
 	if err != nil {
 		return responseEnvelope{}, err
+	}
+	if len(responsePayload) > maxAccountResponseBytes {
+		return responseEnvelope{}, fmt.Errorf("account response exceeded %d bytes", maxAccountResponseBytes)
 	}
 
 	var envelope responseEnvelope

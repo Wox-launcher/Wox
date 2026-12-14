@@ -41,14 +41,19 @@ func initCloudSync(ctx context.Context) {
 	}
 
 	keyManager := cloudsync.NewKeyManager(cloudsync.KeyManagerConfig{
+		AccountID:      accountService.SyncIdentity,
 		KeyClient:      client,
 		DeviceProvider: deviceProvider,
 	})
 	historyStore := cloudsync.NewDefaultCloudSyncHistoryStore()
 
+	crypto := cloudsync.NewAesGcmCrypto(keyManager)
 	manager := cloudsync.NewCloudSyncManager(cloudsync.DefaultCloudSyncConfig(), cloudsync.CloudSyncDependencies{
 		Client:            client,
-		Crypto:            cloudsync.NewAesGcmCrypto(keyManager),
+		PrepareUploads:    settingadapter.PrepareUploads,
+		RecordFormat:      keyManager.RecordFormat,
+		LocalKeyStatus:    keyManager.GetStatus,
+		Crypto:            crypto,
 		DeviceProvider:    deviceProvider,
 		Applier:           settingadapter.NewLocalSettingApplier(),
 		OplogStore:        cloudsync.NewDefaultOplogStore(),
@@ -57,7 +62,7 @@ func initCloudSync(ctx context.Context) {
 		ExclusionProvider: settingadapter.NewCloudSyncPluginExclusionProvider(),
 		SettingReloader:   cloudSyncUISettingReloader{},
 		HistoryStore:      historyStore,
-		ConflictPreserver: settingadapter.LocalConflictPreserver{},
+		ConflictPreserver: settingadapter.LocalConflictPreserver{Crypto: crypto},
 		AutoSyncAllowed:   cloudSyncAutoSyncAllowedFromAccount,
 	})
 
@@ -117,6 +122,9 @@ func (cloudSyncUISettingReloader) ApplyCurrentTheme(ctx context.Context) {
 // resolveCloudSyncBaseURL applies the local development override while keeping
 // the official sync endpoint as the normal production default.
 func resolveCloudSyncBaseURL(ctx context.Context) string {
+	if !util.IsDev() && !util.IsTestMode() {
+		return defaultCloudSyncBaseURL
+	}
 	settingManager := setting.GetSettingManager()
 	if settingManager == nil {
 		return defaultCloudSyncBaseURL
@@ -126,6 +134,9 @@ func resolveCloudSyncBaseURL(ctx context.Context) string {
 	if configuredURL == "" {
 		return defaultCloudSyncBaseURL
 	}
-
-	return strings.TrimRight(configuredURL, "/")
+	validated, err := cloudsync.ValidateBaseURL(configuredURL, true)
+	if err != nil {
+		return defaultCloudSyncBaseURL
+	}
+	return validated
 }

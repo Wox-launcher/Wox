@@ -362,6 +362,8 @@ func TestSharedSystemActionHandlersResolveResultStore(t *testing.T) {
 		t.Fatalf("ExecuteAction pin: %v", err)
 	}
 	hash := resultIdentityHash(instance.Metadata.Id, QueryResult{Title: "Notes", SubTitle: "Sub"})
+	// Pin state lives in the shared setting manager across repeated package runs.
+	t.Cleanup(func() { setting.GetSettingManager().UnpinResult(ctx, hash, query.RawQuery) })
 	if !setting.GetSettingManager().IsPinedResult(ctx, hash, query.RawQuery) {
 		t.Fatal("shared pin handler did not pin r-1")
 	}

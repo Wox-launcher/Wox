@@ -18,6 +18,11 @@ func LoadCloudSyncState(ctx context.Context) (*database.CloudSyncState, error) {
 	cloudSyncStateMu.Lock()
 	defer cloudSyncStateMu.Unlock()
 
+	return loadCloudSyncStateLocked(ctx)
+}
+
+// loadCloudSyncStateLocked requires cloudSyncStateMu.
+func loadCloudSyncStateLocked(ctx context.Context) (*database.CloudSyncState, error) {
 	db := database.GetDB()
 	if db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -44,6 +49,11 @@ func SaveCloudSyncState(ctx context.Context, state *database.CloudSyncState) err
 	cloudSyncStateMu.Lock()
 	defer cloudSyncStateMu.Unlock()
 
+	return saveCloudSyncStateLocked(ctx, state)
+}
+
+// saveCloudSyncStateLocked requires cloudSyncStateMu.
+func saveCloudSyncStateLocked(ctx context.Context, state *database.CloudSyncState) error {
 	if state == nil {
 		return fmt.Errorf("cloud sync state is nil")
 	}
@@ -62,24 +72,48 @@ func SaveCloudSyncState(ctx context.Context, state *database.CloudSyncState) err
 
 // ResetCloudSyncState clears account-scoped sync progress so the next login starts from a clean bootstrap state.
 func ResetCloudSyncState(ctx context.Context) error {
-	if err := clearCloudSyncRecordVersions(); err != nil {
-		return err
-	}
-	return SaveCloudSyncState(ctx, &database.CloudSyncState{ID: cloudSyncStateID})
+	return resetSyncProgress(ctx, true)
 }
 
-// clearCloudSyncRecordVersions drops last-write-wins baselines. They are not account-scoped,
-// so leaving them after logout would hide the next account's older records.
-func clearCloudSyncRecordVersions() error {
-	db := database.GetDB()
-	if db == nil {
-		return fmt.Errorf("database not initialized")
-	}
-	return db.Where("1 = 1").Delete(&database.CloudSyncRecordVersion{}).Error
+// A replacement key starts a new revision sequence, but pending local edits still belong to this account.
+func resetSyncProgress(ctx context.Context, discardPending bool) error {
+	return WithLocalSyncMutation(func() error {
+		cloudSyncStateMu.Lock()
+		defer cloudSyncStateMu.Unlock()
+		db := database.GetDB()
+		if db == nil {
+			return fmt.Errorf("database not initialized")
+		}
+		return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			models := []any{&database.CloudSyncRecordVersion{}, &database.CloudSyncRetry{}}
+			if discardPending {
+				models = append(models, &database.CloudSyncHistory{})
+			}
+			for _, model := range models {
+				if err := tx.Where("1 = 1").Delete(model).Error; err != nil {
+					return err
+				}
+			}
+			// Synced rows also contribute to the LWW baseline of the previous key.
+			rows := tx.Model(&database.Oplog{}).Where("cloud_sync_discarded = ?", false)
+			if !discardPending {
+				rows = rows.Where("synced_to_cloud = ?", true)
+			}
+			if err := rows.Updates(map[string]any{"cloud_sync_discarded": true, "value": ""}).Error; err != nil {
+				return err
+			}
+			if err := tx.Save(&database.CloudSyncState{ID: cloudSyncStateID}).Error; err != nil {
+				return err
+			}
+			return ClearPendingRestoreSnapshot()
+		})
+	})
 }
 
 func UpdateCloudSyncState(ctx context.Context, update func(state *database.CloudSyncState)) (*database.CloudSyncState, error) {
-	state, err := LoadCloudSyncState(ctx)
+	cloudSyncStateMu.Lock()
+	defer cloudSyncStateMu.Unlock()
+	state, err := loadCloudSyncStateLocked(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +122,7 @@ func UpdateCloudSyncState(ctx context.Context, update func(state *database.Cloud
 		update(state)
 	}
 
-	if err := SaveCloudSyncState(ctx, state); err != nil {
+	if err := saveCloudSyncStateLocked(ctx, state); err != nil {
 		return nil, err
 	}
 

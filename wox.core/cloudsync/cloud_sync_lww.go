@@ -22,17 +22,17 @@ func remoteTimestampWins(remoteTs int64, localTs int64) bool {
 var beforeReadLocalChangeTimestamp func()
 
 // remoteChangeIsOlder reports whether a pulled change lost last-write-wins.
-// client_ts is the writer's modification time. A missing timestamp cannot be
-// compared, so that record is still applied. Caller must hold the sync mutation
+// client_ts is the writer's modification time. An undated legacy record applies
+// only when no local baseline exists. Caller must hold the sync mutation
 // lock so a local write cannot land between this read and the later apply.
 func remoteChangeIsOlder(record CloudSyncRecord) (bool, int64) {
-	if record.ClientTs <= 0 {
-		return false, 0
-	}
 	if beforeReadLocalChangeTimestamp != nil {
 		beforeReadLocalChangeTimestamp()
 	}
 	localTs := latestLocalChangeTimestamp(record)
+	if record.ClientTs <= 0 {
+		return localTs > 0, localTs
+	}
 	if localTs <= 0 || remoteTimestampWins(record.ClientTs, localTs) {
 		return false, localTs
 	}

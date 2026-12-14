@@ -968,7 +968,7 @@ func cloudFormDescription(snapshot *cloudFormSnapshot) string {
 	case "redeem":
 		return "i18n:ui_cloud_sync_redeem_code_description"
 	case "bootstrap":
-		if snapshot.hasRemoteData {
+		if snapshot.hasRemoteKey || snapshot.hasRemoteData {
 			return "i18n:ui_cloud_sync_bootstrap_restore_description"
 		}
 		return "i18n:ui_cloud_sync_bootstrap_start_description"

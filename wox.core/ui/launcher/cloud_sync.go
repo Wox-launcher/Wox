@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"wox/account"
+	"wox/cloudsync"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -157,6 +160,7 @@ type cloudFormState struct {
 	notice        string
 	saving        bool
 	email         string
+	hasRemoteKey  bool
 	hasRemoteData bool
 	controllers   []*woxwidget.TextEditingController
 	focusNodes    []*woxwidget.FocusNode
@@ -170,6 +174,7 @@ type cloudFormSnapshot struct {
 	notice        string
 	saving        bool
 	email         string
+	hasRemoteKey  bool
 	hasRemoteData bool
 	controllers   []*woxwidget.TextEditingController
 	focusNodes    []*woxwidget.FocusNode
@@ -189,7 +194,7 @@ func snapshotCloudFormLocked(state *cloudFormState) *cloudFormSnapshot {
 	fields.active = !state.saving
 	return &cloudFormSnapshot{
 		formFieldsSnapshot: fields,
-		kind:               state.kind, title: state.title, error: state.error, notice: state.notice, saving: state.saving, email: state.email, hasRemoteData: state.hasRemoteData,
+		kind:               state.kind, title: state.title, error: state.error, notice: state.notice, saving: state.saving, email: state.email, hasRemoteKey: state.hasRemoteKey, hasRemoteData: state.hasRemoteData,
 		controllers: append([]*woxwidget.TextEditingController(nil), state.controllers...),
 		focusNodes:  append([]*woxwidget.FocusNode(nil), state.focusNodes...),
 	}
@@ -344,10 +349,14 @@ func (c *cloudSettingsController) openCloudBillingSession(create func(context.Co
 		session, err := create(ctx)
 		cancel()
 		if err == nil && session.URL != "" {
-			err = c.settings.settingsNativeWindow().OpenExternalURL(session.URL)
+			if validateErr := validateBillingExternalURL(session.URL); validateErr != nil {
+				err = validateErr
+			} else {
+				err = c.settings.settingsNativeWindow().OpenExternalURL(session.URL)
+			}
 		}
 		if err != nil {
-			c.SetError("Could not open billing: " + err.Error())
+			c.SetError(c.language.translate("i18n:ui_cloud_sync_billing_open_failed"))
 		}
 		c.SetBusy("")
 		c.settings.invalidateSettingsWindow()
@@ -526,7 +535,7 @@ func (c *cloudSettingsController) runCloudMenuAction(action string) {
 
 // beginCloudBootstrap checks remote key status before reusing a local key or opening the recovery-password form.
 func (c *cloudSettingsController) beginCloudBootstrap() {
-	keyAvailable := c.Sync().KeyStatus.Available
+	localKey := c.Sync().KeyStatus
 	if c.Busy() != "" {
 		return
 	}
@@ -544,7 +553,7 @@ func (c *cloudSettingsController) beginCloudBootstrap() {
 			return
 		}
 		c.SetBusy("")
-		if keyAvailable && status.HasRemoteKey {
+		if localKey.Available && status.HasRemoteKey && (status.RemoteKeyVersion == 0 || status.RemoteKeyVersion == localKey.Version) {
 			c.runCloudBootstrap("")
 			return
 		}
@@ -565,16 +574,18 @@ func cloudSyncNeedsBootstrap(snapshot cloudSettingsSnapshot) bool {
 }
 
 func newCloudBootstrapForm(status contract.CloudBootstrapStatus) *cloudFormState {
+	hasExistingRemoteKey := status.HasRemoteKey || status.HasRemoteData
 	definitions := []formDefinition{{Type: "password", Value: formDefinitionValue{Key: "RecoveryCode", Label: "i18n:ui_cloud_sync_recovery_code", MaxLines: 1}}}
-	if !status.HasRemoteData {
+	if !hasExistingRemoteKey {
 		definitions = append(definitions, formDefinition{Type: "password", Value: formDefinitionValue{Key: "ConfirmRecoveryCode", Label: "i18n:ui_cloud_sync_recovery_code_confirm", MaxLines: 1}})
 	}
 	title := "i18n:ui_cloud_sync_bootstrap_start_title"
-	if status.HasRemoteData {
+	if hasExistingRemoteKey {
 		title = "i18n:ui_cloud_sync_bootstrap_restore_title"
 	}
 	fields := newFormFieldsState(definitions, nil, true)
 	state := newCloudFormState(fields, "bootstrap", title)
+	state.hasRemoteKey = status.HasRemoteKey
 	state.hasRemoteData = status.HasRemoteData
 	return state
 }
@@ -873,8 +884,8 @@ func (c *cloudSettingsController) submitCloudForm() {
 	values["Token"] = strings.TrimSpace(values["Token"])
 	values["RedeemCode"] = strings.TrimSpace(values["RedeemCode"])
 	email := form.email
-	hasRemoteData := form.hasRemoteData
-	validationError := validateCloudForm(kind, values, hasRemoteData)
+	hasExistingRemoteKey := form.hasRemoteKey || form.hasRemoteData
+	validationError := validateCloudForm(kind, values, hasExistingRemoteKey)
 	if validationError != "" {
 		form.error = validationError
 		c.settings.invalidateSettingsWindow()
@@ -915,7 +926,7 @@ func setCloudFormFocusLocked(state *cloudFormState, index int) {
 	state.editor = nil
 }
 
-func validateCloudForm(kind string, values map[string]string, hasRemoteData bool) string {
+func validateCloudForm(kind string, values map[string]string, hasExistingRemoteKey bool) string {
 	switch kind {
 	case "login", "register":
 		if strings.TrimSpace(values["Email"]) == "" {
@@ -981,7 +992,13 @@ func validateCloudForm(kind string, values map[string]string, hasRemoteData bool
 		if values["RecoveryCode"] == "" {
 			return "i18n:ui_cloud_sync_recovery_code_required"
 		}
-		if !hasRemoteData {
+		if !hasExistingRemoteKey {
+			if len([]rune(values["RecoveryCode"])) < 12 {
+				return "i18n:ui_cloud_sync_account_password_min_length"
+			}
+			if cloudsync.NormalizeRecoveryCode(values["RecoveryCode"]) == "" {
+				return "i18n:ui_cloud_sync_recovery_code_required"
+			}
 			if values["ConfirmRecoveryCode"] == "" {
 				return "i18n:ui_cloud_sync_recovery_code_confirm_required"
 			}
@@ -991,6 +1008,30 @@ func validateCloudForm(kind string, values map[string]string, hasRemoteData bool
 		}
 	}
 	return ""
+}
+
+func validateBillingExternalURL(rawURL string) error {
+	parsed, err := url.ParseRequestURI(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("invalid billing URL")
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("invalid billing URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme == "https" {
+		return nil
+	}
+	if scheme == "http" && (util.IsDev() || util.IsTestMode() || testing.Testing()) {
+		host := parsed.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	return fmt.Errorf("unsupported billing URL scheme %q", parsed.Scheme)
 }
 
 func (c *cloudSettingsController) submitCloudFormRequest(kind string, values map[string]string, email string) {

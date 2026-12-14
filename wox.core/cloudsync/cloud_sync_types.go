@@ -93,13 +93,14 @@ type CloudSyncEncryptedValue struct {
 }
 
 type CloudSyncChange struct {
-	ChangeID   string                   `json:"change_id"`
-	EntityType string                   `json:"entity_type"`
-	PluginID   string                   `json:"plugin_id,omitempty"`
-	Key        string                   `json:"key"`
-	Op         string                   `json:"op"`
-	ClientTs   int64                    `json:"client_ts"`
-	Value      *CloudSyncEncryptedValue `json:"value,omitempty"`
+	RecordFormat RecordFormat             `json:"record_format,omitempty"`
+	ChangeID     string                   `json:"change_id"`
+	EntityType   string                   `json:"entity_type"`
+	PluginID     string                   `json:"plugin_id,omitempty"`
+	Key          string                   `json:"key"`
+	Op           string                   `json:"op"`
+	ClientTs     int64                    `json:"client_ts"`
+	Value        *CloudSyncEncryptedValue `json:"value,omitempty"`
 }
 
 type CloudSyncAppliedChange struct {
@@ -123,10 +124,11 @@ type CloudSyncPushResponse struct {
 }
 
 type CloudSyncPullRequest struct {
-	DeviceID string `json:"device_id"`
-	Platform string `json:"platform"`
-	Cursor   string `json:"cursor"`
-	Limit    int    `json:"limit"`
+	KeyVersion int    `json:"key_version,omitempty"`
+	DeviceID   string `json:"device_id"`
+	Platform   string `json:"platform"`
+	Cursor     string `json:"cursor"`
+	Limit      int    `json:"limit"`
 }
 
 type CloudSyncRecord struct {
@@ -314,6 +316,7 @@ type CloudSyncKDF struct {
 }
 
 type CloudSyncKeyInitRequest struct {
+	RecordFormat RecordFormat `json:"record_format,omitempty"`
 	DeviceID     string       `json:"device_id"`
 	DeviceName   string       `json:"device_name,omitempty"`
 	KDF          CloudSyncKDF `json:"kdf"`
@@ -322,8 +325,9 @@ type CloudSyncKeyInitRequest struct {
 }
 
 type CloudSyncKeyInitResponse struct {
-	KeyVersion int   `json:"key_version"`
-	CreatedAt  int64 `json:"created_at"`
+	RecordFormat RecordFormat `json:"record_format,omitempty"`
+	KeyVersion   int          `json:"key_version"`
+	CreatedAt    int64        `json:"created_at"`
 }
 
 type CloudSyncKeyFetchRequest struct {
@@ -331,6 +335,7 @@ type CloudSyncKeyFetchRequest struct {
 }
 
 type CloudSyncKeyFetchResponse struct {
+	RecordFormat RecordFormat `json:"record_format,omitempty"`
 	KeyVersion   int          `json:"key_version"`
 	KDF          CloudSyncKDF `json:"kdf"`
 	EncryptedDEK string       `json:"encrypted_dek"`
