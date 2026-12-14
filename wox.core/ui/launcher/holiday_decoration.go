@@ -84,6 +84,14 @@ func (a *App) scheduleDecorationPlacement() {
 	if s.window == nil || !launcherVisible || s.placementPending || s.showTimer != nil {
 		return
 	}
+	// Native top accessories track owner width and position in the platform backend;
+	// avoid posting a full decoration sync and Bounds() query on every result resize.
+	if s.nativeAccessory && s.active {
+		if a.requestedWindowBounds.Height > 0 {
+			s.ownerHeight = a.requestedWindowBounds.Height
+		}
+		return
+	}
 	s.placementPending = true
 	post := a.uiPost
 	if post == nil {
@@ -116,9 +124,24 @@ func (a *App) holidayDecorationDescription(now time.Time) string {
 	return description
 }
 
+// prepareEmbeddedHolidayDecorationBeforeShow attaches Linux's embedded top accessory
+// before launcher.Show maps the toplevel, avoiding a post-map Wayland layer-shell
+// resize and top-margin jump after the launcher is already visible.
+func (a *App) prepareEmbeddedHolidayDecorationBeforeShow() {
+	if runtime.GOOS != "linux" || a.isDestroyed() || a.launcher == nil || a.window == nil || !a.visible {
+		return
+	}
+	a.syncHolidayDecorationWithVisibility(true)
+}
+
 // syncHolidayDecoration applies the live preference and shares the local-date
 // rollover between the accessory and its status in Settings.
 func (a *App) syncHolidayDecoration() {
+	launcherVisible := a.visible && a.launcher != nil && a.launcher.Lifecycle() == ui.WindowLifecycleVisible
+	a.syncHolidayDecorationWithVisibility(launcherVisible)
+}
+
+func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 	s := &a.decoration
 	s.cancelPendingShow()
 	if !a.holidayDecorationsEnabled() {
@@ -126,7 +149,6 @@ func (a *App) syncHolidayDecoration() {
 		s.close()
 		return
 	}
-	launcherVisible := a.visible && a.launcher != nil && a.launcher.Lifecycle() == ui.WindowLifecycleVisible
 	if !launcherVisible && !a.settingsWindow.open {
 		a.stopDecorationTimer()
 		s.hide()

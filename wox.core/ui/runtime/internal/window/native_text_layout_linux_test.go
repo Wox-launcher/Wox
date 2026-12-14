@@ -23,6 +23,8 @@ func TestLinuxDrawnTextFitsItsSlot(t *testing.T) {
 		"Shared documentation index",
 		"Open in browser",
 		"Quick note",
+		"搜索 Wox",
+		"abc",
 	}
 	scales := []float32{1, 1.25, 1.5, 2, 3}
 	sizes := []float32{12, 15, 28}

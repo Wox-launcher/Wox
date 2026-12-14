@@ -597,6 +597,15 @@ func (w *platformWindow) writeClipboardImage(image *clipboard.PreparedImage) err
 }
 
 func (w *platformWindow) invalidate() error {
+	return w.invalidateFrame(false)
+}
+
+func (w *platformWindow) invalidateInteractive() error {
+	return w.invalidateFrame(true)
+}
+
+// invalidateFrame records full damage before scheduling either kind of GTK redraw.
+func (w *platformWindow) invalidateFrame(interactive bool) error {
 	w.mu.Lock()
 	if w.renderErr != nil {
 		err := w.renderErr
@@ -612,7 +621,7 @@ func (w *platformWindow) invalidate() error {
 	if err != nil {
 		return err
 	}
-	if C.wox_linux_window_invalidate(native) != 0 {
+	if C.wox_linux_window_invalidate(native, C.uint8_t(boolByte(interactive))) != 0 {
 		return errors.New("woxui: failed to invalidate Linux window")
 	}
 	return nil
@@ -634,7 +643,7 @@ func (w *platformWindow) invalidateRect(rect Rect) error {
 	if err != nil {
 		return err
 	}
-	if C.wox_linux_window_invalidate(native) != 0 {
+	if C.wox_linux_window_invalidate(native, 0) != 0 {
 		return errors.New("woxui: failed to invalidate Linux window rectangle")
 	}
 	return nil
@@ -1134,6 +1143,58 @@ func testLinuxLayerShellExclusiveZone(screenshot bool) int32 {
 		nativeScreenshot = 1
 	}
 	return int32(C.wox_linux_test_layer_shell_exclusive_zone(nativeScreenshot))
+}
+
+func testLinuxShouldCommitLayerBeforeSwap(presented, otherVisibleLayer bool) bool {
+	nativePresented := C.int32_t(0)
+	if presented {
+		nativePresented = 1
+	}
+	nativeOther := C.int32_t(0)
+	if otherVisibleLayer {
+		nativeOther = 1
+	}
+	return C.wox_linux_test_should_commit_layer_before_swap(nativePresented, nativeOther) != 0
+}
+
+func testLinuxShouldScheduleOverlayPresent(accessoryChild, embeddedOverlayActive, overlayHasContent bool) bool {
+	boolInt := func(v bool) C.int32_t {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	return C.wox_linux_test_should_schedule_overlay_present(boolInt(accessoryChild), boolInt(embeddedOverlayActive), boolInt(overlayHasContent)) != 0
+}
+
+func testLinuxAccessibilityStatusEnabled(busOwned, isEnabled, screenReaderEnabled, envForceEnabled, envForceDisabled bool) bool {
+	boolInt := func(v bool) C.int32_t {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	return C.wox_linux_test_accessibility_status_enabled(boolInt(busOwned), boolInt(isEnabled), boolInt(screenReaderEnabled), boolInt(envForceEnabled), boolInt(envForceDisabled)) != 0
+}
+
+func testLinuxTopAccessoryUsesSeparateSurface(ownerLayerShell, childLayerShell bool) bool {
+	boolInt := func(v bool) C.int32_t {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	return C.wox_linux_test_top_accessory_uses_separate_surface(boolInt(ownerLayerShell), boolInt(childLayerShell)) != 0
+}
+
+func testLinuxShouldContinueAnimationTick(closed, visible, pending bool) bool {
+	boolInt := func(v bool) C.int32_t {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	return C.wox_linux_test_should_continue_animation_tick(boolInt(closed), boolInt(visible), boolInt(pending)) != 0
 }
 
 func (w *platformWindow) consumePendingDamage() Rect {

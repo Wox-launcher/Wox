@@ -293,3 +293,22 @@ func TestHolidayDecorationVisibleFrameClock(t *testing.T) {
 		t.Fatal("restoring decoration placement must resume with no elapsed animation time")
 	}
 }
+
+func TestSyncHolidayDecorationWithVisibilityCancelsDeferredShow(t *testing.T) {
+	december := time.Date(2026, time.December, 8, 12, 0, 0, 0, time.Local)
+	app := bindTestApp(&App{visible: true})
+	t.Cleanup(func() {
+		app.stopDecorationTimer()
+		app.decoration.close()
+	})
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
+	app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
+	if app.decoration.showTimer == nil {
+		t.Fatal("expected deferred show timer before visibility sync")
+	}
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: false})
+	app.syncHolidayDecorationWithVisibility(true)
+	if app.decoration.showTimer != nil {
+		t.Fatal("syncHolidayDecorationWithVisibility did not cancel pending show timer")
+	}
+}

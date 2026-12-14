@@ -31,3 +31,64 @@ func TestLinuxLayerShellScreenshotCoversPanel(t *testing.T) {
 		t.Fatalf("screenshot exclusive zone = %d, want -1 so the mask covers a panel", got)
 	}
 }
+
+// TestLinuxLayerShellCommitBeforeSwapPolicy ensures normal show/resize commits stay
+// atomic with eglSwapBuffers while retaining the occluded-overlay deadlock guard.
+func TestLinuxLayerShellCommitBeforeSwapPolicy(t *testing.T) {
+	if testLinuxShouldCommitLayerBeforeSwap(false, false) {
+		t.Fatal("initial map frame must not commit before attaching the first buffer")
+	}
+	if testLinuxShouldCommitLayerBeforeSwap(false, true) {
+		t.Fatal("unpresented surface has no prior frame callback to unblock")
+	}
+	if testLinuxShouldCommitLayerBeforeSwap(true, false) {
+		t.Fatal("solo layer surface must let eglSwapBuffers commit state and buffer atomically")
+	}
+	if !testLinuxShouldCommitLayerBeforeSwap(true, true) {
+		t.Fatal("presented surface with another visible layer window must retain the pre-swap commit guard")
+	}
+}
+
+// TestLinuxOverlayPresentScheduling avoids scheduling a second GTK composite pass
+// when no embedded WebView overlay is active or waiting to be cleared.
+func TestLinuxOverlayPresentScheduling(t *testing.T) {
+	if testLinuxShouldScheduleOverlayPresent(false, false, false) {
+		t.Fatal("ordinary frames without embedded overlay content must not schedule overlay present")
+	}
+	if !testLinuxShouldScheduleOverlayPresent(false, true, false) {
+		t.Fatal("active embedded overlay frame must schedule overlay present")
+	}
+	if !testLinuxShouldScheduleOverlayPresent(false, false, true) {
+		t.Fatal("first frame after closing an embedded overlay must schedule one clearing pass")
+	}
+	if testLinuxShouldScheduleOverlayPresent(true, true, true) {
+		t.Fatal("embedded top-accessory child must never schedule its unused overlay area")
+	}
+}
+
+// TestLinuxTopAccessorySeparateSurfacePolicy isolates layer-shell accessories on
+// their own wl_surface while preserving embedded attachment for GNOME Wayland and X11.
+func TestLinuxTopAccessorySeparateSurfacePolicy(t *testing.T) {
+	if !testLinuxTopAccessoryUsesSeparateSurface(true, true) {
+		t.Fatal("layer-shell owner and child should use a separate accessory surface")
+	}
+	if testLinuxTopAccessoryUsesSeparateSurface(false, true) ||
+		testLinuxTopAccessoryUsesSeparateSurface(true, false) ||
+		testLinuxTopAccessoryUsesSeparateSurface(false, false) {
+		t.Fatal("non-layer-shell sessions must keep embedded top accessory attachment")
+	}
+}
+
+// TestLinuxAnimationTickAutoIdlesWhenUnscheduled ensures idle GTK frame clocks
+// stop ticking once no animation frame is pending.
+func TestLinuxAnimationTickAutoIdlesWhenUnscheduled(t *testing.T) {
+	if !testLinuxShouldContinueAnimationTick(false, true, true) {
+		t.Fatal("visible window with a pending animation frame must keep ticking")
+	}
+	if testLinuxShouldContinueAnimationTick(false, true, false) {
+		t.Fatal("tick callback must stop when no animation frame is pending")
+	}
+	if testLinuxShouldContinueAnimationTick(false, false, true) || testLinuxShouldContinueAnimationTick(true, true, true) {
+		t.Fatal("hidden or closed window must stop animation ticks")
+	}
+}

@@ -169,10 +169,17 @@ count. It omits text contents and samples at most eight new rasters per renderer
 between cache resets (including display-scale changes). The existing trace callback
 writes through `util.GetLogger()` to the normal Wox log.
 
+On Linux, `InvalidateInteractive` queues the normal GTK redraw and coalesces edits
+and result updates into one prompt request per window. The idle callback checks
+the GL area's logical size after pending GTK layout. If the allocation still
+differs from the requested body size, the normal redraw takes over. Animation
+ticks and ordinary invalidations keep their existing frame clock scheduling.
+
 Run `python3 testdata/test_linux_startup.py` on Linux with GLib development files
-to exercise native startup, deferred dispatch, backlog accounting, and both call
-and post dispatch during continuous redraw without a display. The scheduled UI
-workflow runs this fixture and the smoke runner's Unix socket relaunch regression
+to exercise native startup, interactive redraw scheduling, deferred dispatch,
+backlog accounting, and both call and post dispatch during continuous redraw
+without a display. The scheduled UI workflow runs this fixture and the smoke
+runner's Unix socket relaunch regression
 alongside the UI contracts.
 
 Run `go test ./ui/runtime/internal/window` from `wox.core` for desktop policy tests.

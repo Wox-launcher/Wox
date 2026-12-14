@@ -561,6 +561,17 @@ func (w *Window) Invalidate() error {
 	return w.native.invalidate()
 }
 
+// InvalidateInteractive requests a prompt frame for an edit or its results.
+// Backends without a separate interactive path use normal invalidation.
+func (w *Window) InvalidateInteractive() error {
+	if w != nil && w.native != nil {
+		if backend, ok := any(w.native).(interface{ invalidateInteractive() error }); ok {
+			return backend.invalidateInteractive()
+		}
+	}
+	return w.Invalidate()
+}
+
 // InvalidateRect requests another frame for one logical client region.
 func (w *Window) InvalidateRect(rect Rect) error {
 	if w == nil || w.native == nil {

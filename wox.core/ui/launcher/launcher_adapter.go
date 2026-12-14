@@ -941,7 +941,7 @@ func (a *App) queryViewClipboardCut() error {
 			a.applyQueryTextChangeLocked(a.querySession.editor.State().Text)
 		}
 	}
-	_ = a.window.Invalidate()
+	_ = a.window.InvalidateInteractive()
 	a.previews.reconcileSelectedPreview()
 	if err := a.sendCurrentQuery(); err != nil {
 		util.GetLogger().Warn(a.lifecycleCtx, "send query after cut failed: "+diagnostic.ErrorKind(err))
@@ -962,7 +962,7 @@ func (a *App) setQueryText(value string) error {
 	a.querySession.editor.SetText(value, false)
 	a.applyQueryTextChangeLocked(value)
 	a.previews.reconcileSelectedPreview()
-	_ = a.window.Invalidate()
+	_ = a.window.InvalidateInteractive()
 	a.resizeLauncherForQueryLineChange(previousText)
 	return a.sendCurrentQuery()
 }

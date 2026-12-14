@@ -303,7 +303,7 @@ func (a *App) queryHintChangedWithSelection(resultSelection *queryResultSelectio
 	a.querySession.completionHint = nil
 	a.querySession.canRecallHistory = false
 	if a.window != nil {
-		_ = a.window.Invalidate()
+		_ = a.window.InvalidateInteractive()
 	}
 	a.previews.reconcileSelectedPreview()
 	if a.services != nil {

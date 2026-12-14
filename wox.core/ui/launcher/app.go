@@ -962,6 +962,7 @@ func (a *App) showWindow(params showAppParams) error {
 		if a.isPrimary && !wasVisible {
 			a.wakeMetrics.begin(started, launcher.Window().FrameSequence())
 		}
+		a.prepareEmbeddedHolidayDecorationBeforeShow()
 		if _, showErr = launcher.Show(); showErr != nil {
 			a.wakeMetrics.cancel(started)
 			return
@@ -1085,7 +1086,9 @@ func (a *App) hideWindow(notify bool) error {
 		a.resultList.refinementFocusPending = ""
 		a.forms.form = nil
 		a.quickSelect.stopQuickSelectLocked()
-		a.setLauncherVisible(false)
+		// Clear visible before native Hide so synchronous focus-out callbacks do not
+		// re-enter hide, and unmap the toplevel before detaching any embedded top accessory.
+		a.visible = false
 		a.wakeMetrics.cancel(time.Time{})
 		a.bottomAnchorY = 0
 		a.glance.stopGlanceLocked(false)
@@ -1102,6 +1105,7 @@ func (a *App) hideWindow(notify bool) error {
 				a.scheduleIdleImageTrim()
 			}
 		}
+		a.setLauncherVisible(false)
 	}); err != nil {
 		return err
 	}
@@ -1230,12 +1234,11 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 	if hideOnBlur {
 		a.resultList.refinementPicker = refinementPicker{}
 		a.resultList.refinementFocusPending = ""
-		a.setLauncherVisible(false)
+		a.visible = false
 		a.bottomAnchorY = 0
 		a.glance.stopGlanceLocked(false)
-	}
-	if hideOnBlur {
 		if !retainSecondary {
+			a.setLauncherVisible(false)
 			util.Go(a.lifecycleCtx, "close secondary launcher after blur", func() {
 				if err := a.Close(); err != nil {
 					util.GetLogger().Warn(a.lifecycleCtx, "close secondary launcher after blur failed: "+diagnostic.ErrorKind(err))
@@ -1249,6 +1252,7 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 				a.scheduleIdleImageTrim()
 			}
 		}
+		a.setLauncherVisible(false)
 		a.chat.resetChatPreview()
 		a.webView.clearWebViewPreviewModeLocked()
 	}
@@ -1487,7 +1491,7 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 	}
 	// Queue the state update before resizing so macOS can consume it in the
 	// synchronous target-size frame instead of rendering the same state twice.
-	_ = a.window.Invalidate()
+	_ = a.window.InvalidateInteractive()
 	if err := a.applyWindowBounds(); err != nil {
 		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher for query results failed: "+diagnostic.ErrorKind(err))
 	}
@@ -2163,7 +2167,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 					a.applyQueryTextChangeLocked(a.querySession.editor.State().Text)
 				}
 			}
-			_ = a.window.Invalidate()
+			_ = a.window.InvalidateInteractive()
 			a.previews.reconcileSelectedPreview()
 			if err := a.sendCurrentQuery(); err != nil {
 				util.GetLogger().Warn(a.lifecycleCtx, "send query after cut failed: "+diagnostic.ErrorKind(err))
@@ -2192,7 +2196,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		a.isPrimary && !a.show.HideQueryBox && previousText == "" && len(a.querySession.query.QueryScope.Plugins) > 0 {
 		a.querySession.rememberQueryHint()
 		a.clearQueryScopeLocked()
-		_ = a.window.Invalidate()
+		_ = a.window.InvalidateInteractive()
 		a.previews.reconcileSelectedPreview()
 		if err := a.sendCurrentQuery(); err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, "send query after clearing scope failed: "+diagnostic.ErrorKind(err))
@@ -2204,7 +2208,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		a.applyQueryTextChangeLocked(a.querySession.editor.State().Text)
 	}
 	if textHandled {
-		_ = a.window.Invalidate()
+		_ = a.window.InvalidateInteractive()
 		if textChanged {
 			a.previews.reconcileSelectedPreview()
 			if err := a.sendCurrentQuery(); err != nil {
@@ -2343,7 +2347,7 @@ func (a *App) onTextInput(event woxui.TextInputEvent) {
 	if committed {
 		a.applyQueryTextChangeLocked(a.querySession.editor.State().Text)
 	}
-	_ = a.window.Invalidate()
+	_ = a.window.InvalidateInteractive()
 	if committed {
 		a.previews.reconcileSelectedPreview()
 		if err := a.sendCurrentQuery(); err != nil {

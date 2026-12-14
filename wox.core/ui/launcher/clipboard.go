@@ -70,7 +70,7 @@ func (a *App) pasteQueryClipboard(allowImage bool) {
 	if a.querySession.editor.InsertTextSeparate(text) {
 		a.applyQueryTextChangeLocked(a.querySession.editor.State().Text)
 	}
-	_ = a.window.Invalidate()
+	_ = a.window.InvalidateInteractive()
 	a.previews.reconcileSelectedPreview()
 	if err := a.sendCurrentQuery(); err != nil {
 		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("send query after paste: %v", err))

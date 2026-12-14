@@ -65,7 +65,7 @@ func (a *queryController) acceptQueryCompletionHint() bool {
 	if err := a.sendCurrentQuery(); err != nil {
 		util.GetLogger().Warn(context.Background(), "send accepted query completion failed: "+diagnostic.ErrorKind(err))
 	}
-	_ = a.window().Invalidate()
+	_ = a.window().InvalidateInteractive()
 	return true
 }
 
@@ -82,7 +82,7 @@ func (a *queryController) autoCompleteQueryFromSelectedResult() {
 	a.editor.SetText(title, false)
 	a.applyQueryTextChangeLocked(title)
 	a.reconcileSelectedPreview()
-	_ = a.window().Invalidate()
+	_ = a.window().InvalidateInteractive()
 	if err := a.sendCurrentQuery(); err != nil {
 		util.GetLogger().Warn(context.Background(), "send selected result completion failed: "+diagnostic.ErrorKind(err))
 	}
