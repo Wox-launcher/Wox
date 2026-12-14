@@ -487,6 +487,11 @@ func (c *QuickJumpPlugin) revealEntry(ctx context.Context, env plugin.QueryEnv, 
 			return
 		}
 
+		// Close QuickJump before macOS navigation so HideOnBlur does not race with RestoreActiveWindow.
+		if util.IsMacOS() {
+			c.api.HideApp(ctx)
+		}
+
 		if isGlobalResult && !isDir && !c.navigateFileDialog(ctx, env, filepath.Dir(entryPath)) {
 			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Navigate open/save dialog to entry parent failed: pid=%d entry=%s", env.ActiveWindowPid, diagnostic.PathKind(entryPath)))
 			return
@@ -494,14 +499,18 @@ func (c *QuickJumpPlugin) revealEntry(ctx context.Context, env plugin.QueryEnv, 
 
 		// Keep the exact dialog target after Wox changes foreground focus.
 		if selectFileDialogItemWithHook(ctx, env.ActiveWindowId, env.ActiveWindowPid, entryPath, isGlobalResult && !isDir) {
-			c.api.HideApp(ctx)
+			if !util.IsMacOS() {
+				c.api.HideApp(ctx)
+			}
 			return
 		}
 		if window.SelectInFileDialog(env.ActiveWindowId, env.ActiveWindowPid, entryPath) {
 			util.Go(ctx, "highlight open/save dialog entry", func() {
 				window.HighlightInFileDialog(env.ActiveWindowId, env.ActiveWindowPid, entryPath)
 			})
-			c.api.HideApp(ctx)
+			if !util.IsMacOS() {
+				c.api.HideApp(ctx)
+			}
 			return
 		}
 
@@ -853,6 +862,10 @@ func (c *QuickJumpPlugin) getCurrentFileExplorerPath(ctx context.Context, env pl
 func (c *QuickJumpPlugin) jumpToFolder(ctx context.Context, env plugin.QueryEnv, folderPath string) {
 	startedAt := time.Now()
 	if env.ActiveWindowIsOpenSaveDialog {
+		// Close QuickJump before macOS navigation so HideOnBlur does not race with RestoreActiveWindow.
+		if util.IsMacOS() {
+			c.api.HideApp(ctx)
+		}
 		if !c.navigateFileDialog(ctx, env, folderPath) {
 			c.api.Log(ctx, plugin.LogLevelError, "failed to navigate open/save dialog")
 			c.clearOpenSaveDialogPathCache(env.ActiveWindowPid)
@@ -860,7 +873,9 @@ func (c *QuickJumpPlugin) jumpToFolder(ctx context.Context, env plugin.QueryEnv,
 		}
 		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("Navigate open/save dialog succeeded: pid=%d windowId=%q pathKind=%s elapsedMs=%d", env.ActiveWindowPid, env.ActiveWindowId, diagnostic.PathKind(folderPath), time.Since(startedAt).Milliseconds()))
 		c.setCachedOpenSaveDialogPath(env.ActiveWindowPid, env.ActiveWindowTitle, env.ActiveWindowId, folderPath)
-		c.api.HideApp(ctx)
+		if !util.IsMacOS() {
+			c.api.HideApp(ctx)
+		}
 		return
 	}
 

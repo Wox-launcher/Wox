@@ -47,12 +47,14 @@ int moveResizeWindowForManagement(const char* windowId, int pid, int x, int y, i
 int maximizeWindowForManagement(const char* windowId, int pid);
 int minimizeWindowForManagement(const char* windowId, int pid);
 int activateWindowByPid(int pid);
+int isProcessFrontmost(int pid);
 int activateWindowForManagement(const char *windowId, int pid);
 int isOpenSaveDialog();
 int isOpenSaveDialogByPid(int pid);
 int isOpenSaveDialogSelectFolder();
 int isOpenSaveDialogSelectFolderByPid(int pid);
 int navigateActiveFileDialog(const char* path);
+int navigateFileDialogByPid(int pid, const char* path);
 int selectInActiveFileDialog(const char* path);
 char* getActiveFileDialogPath();
 char* getFileDialogPathByPid(int pid);
@@ -70,6 +72,7 @@ import (
 	"image"
 	"image/png"
 	"strings"
+	"time"
 	"unsafe"
 )
 
@@ -424,10 +427,48 @@ func NavigateActiveFileDialog(targetPath string) bool {
 	return int(C.navigateActiveFileDialog(cPath)) == 1
 }
 
-// NavigateFileDialog uses the active Accessibility dialog because macOS does not expose a stable dialog window ID here.
-func NavigateFileDialog(windowId string, pid int, targetPath string) bool {
-	if pid > 0 && !ActivateWindowByPid(pid) {
+// focusFileDialogOwner ensures the target app is frontmost before posting Go-to-Folder events.
+func focusFileDialogOwner(windowId string, pid int) bool {
+	if pid <= 0 {
 		return false
+	}
+	if int(C.isProcessFrontmost(C.int(pid))) == 1 {
+		return true
+	}
+	activated := false
+	if strings.TrimSpace(windowId) != "" {
+		activated = ActivateWindow(ManagedWindow{Id: windowId, Pid: pid})
+	}
+	if !activated {
+		activated = ActivateWindowByPid(pid)
+	}
+	if !activated {
+		return false
+	}
+	deadline := time.Now().Add(400 * time.Millisecond)
+	for {
+		if int(C.isProcessFrontmost(C.int(pid))) == 1 {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// NavigateFileDialog focuses the dialog owner and runs verified Go-to-Folder navigation.
+func NavigateFileDialog(windowId string, pid int, targetPath string) bool {
+	if targetPath == "" {
+		return false
+	}
+	if pid > 0 {
+		if !focusFileDialogOwner(windowId, pid) {
+			return false
+		}
+		cPath := C.CString(targetPath)
+		defer C.free(unsafe.Pointer(cPath))
+		return int(C.navigateFileDialogByPid(C.int(pid), cPath)) == 1
 	}
 	return NavigateActiveFileDialog(targetPath)
 }
