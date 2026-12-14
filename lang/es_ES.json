@@ -80,6 +80,8 @@
   "ui_widget_blank": "Selecciona Inicio como página inicial para ver este contenido.",
   "ui_widget_left": "Mover a la izquierda",
   "ui_widget_right": "Mover a la derecha",
+  "ui_widget_previous_page": "Página anterior",
+  "ui_widget_next_page": "Página siguiente",
   "ui_widget_remove": "Quitar",
   "ui_widget_shrink": "Reducir el widget",
   "ui_widget_grow": "Ampliar el widget",

@@ -101,7 +101,7 @@ func TestAboutMenuIconsUseMonochromeArtwork(t *testing.T) {
 }
 
 func TestActionPanelTintsThemeAdaptiveSVGOnly(t *testing.T) {
-	for _, name := range []string{icons.ActionCopy, icons.ControlArrowLeft, icons.ControlArrowRight, icons.ControlRemove, icons.ControlAdd, icons.ControlPlayArrow, icons.ControlPause} {
+	for _, name := range []string{icons.ActionCopy, icons.ControlArrowLeft, icons.ControlArrowRight, icons.ControlRemove, icons.ControlAdd, icons.ActionMoveUp, icons.ActionMoveDown, icons.ControlPlayArrow, icons.ControlPause} {
 		if !svgUsesThemeIconColor(fromCoreImage(icons.Get(name))) {
 			t.Errorf("%s must follow the row text tint", name)
 		}

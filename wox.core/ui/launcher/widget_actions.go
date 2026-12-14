@@ -23,6 +23,8 @@ const (
 	widgetManage             widgetCommand = "manage"
 	widgetConfigurePlugin    widgetCommand = "configure-plugin"
 	widgetRemove             widgetCommand = "remove"
+	widgetPreviousPage       widgetCommand = "previous-page"
+	widgetNextPage           widgetCommand = "next-page"
 	widgetMoveLeft           widgetCommand = "move-left"
 	widgetMoveRight          widgetCommand = "move-right"
 	widgetShrink             widgetCommand = "shrink"
@@ -118,6 +120,15 @@ func (c widgetCard) actionPanelEntries(selectedItemID string) []actionPanelEntry
 	if c.failed {
 		add(widgetShowError, "ui_widget_show_error", icons.ActionError, "")
 	}
+	// Paging commands mirror the Ctrl+Shift+Up/Down chord and hide at the boundaries, where the page does not wrap.
+	if c.pages.Count() > 1 {
+		if c.pages.Index > 0 {
+			add(widgetPreviousPage, "ui_widget_previous_page", icons.ActionMoveUp, primaryHotkey("shift+up"))
+		}
+		if c.pages.Index < c.pages.Count()-1 {
+			add(widgetNextPage, "ui_widget_next_page", icons.ActionMoveDown, primaryHotkey("shift+down"))
+		}
+	}
 	if c.leftID != "" {
 		add(widgetMoveLeft, "ui_widget_left", icons.ControlArrowLeft, primaryHotkey("alt+left"))
 	}
@@ -177,6 +188,11 @@ func (a *App) activateWidgetCardAction(entry actionPanelEntry) {
 	case widgetRefresh:
 		a.actions.hideActionPanel()
 		a.widgetService().Refresh(widget.Manual, card.Id)
+	case widgetPreviousPage:
+		// Paging keeps the panel open so repeated page turns stay in the same menu.
+		a.selectWidgetCardPage(card.Id, card.pages.Index-1)
+	case widgetNextPage:
+		a.selectWidgetCardPage(card.Id, card.pages.Index+1)
 	case widgetMoveLeft, widgetMoveRight, widgetGrow, widgetShrink, widgetRemove:
 		err = a.widgetService().Edit(func(layout *widget.Layout) error {
 			i := layout.Index(entry.WidgetInstanceID)

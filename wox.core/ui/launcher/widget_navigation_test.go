@@ -893,6 +893,96 @@ func TestWidgetPlaybackActionFilterInChinese(t *testing.T) {
 }
 
 // Offer only edits that can change the configured position or width of the selected instance.
+func widgetPagingCommands(entries []actionPanelEntry) []widgetCommand {
+	var commands []widgetCommand
+	for _, entry := range entries {
+		if entry.WidgetCommand == widgetPreviousPage || entry.WidgetCommand == widgetNextPage {
+			commands = append(commands, entry.WidgetCommand)
+		}
+	}
+	return commands
+}
+
+// Paging commands exist only for multi-page cards, hide at the boundaries, and sit between Refresh and layout edits.
+func TestWidgetCardPagingActions(t *testing.T) {
+	single := &widgetmodel.Snapshot{Gauges: make([]widgetmodel.Metric, 2)}
+	card := widgetCard{rowCardCount: 2, leftID: "a", Instance: widgetmodel.Instance{Id: "card", Width: 12, Snapshot: single},
+		declaration: widgetmodel.Declaration{Template: widgetmodel.Gauges}, pages: widgetview.Paginate(widgetmodel.Gauges, single, 12, 0)}
+	require.Empty(t, widgetPagingCommands(card.actionPanelEntries("")))
+
+	multi := &widgetmodel.Snapshot{Gauges: make([]widgetmodel.Metric, 12)}
+	card.Snapshot = multi
+	card.pages = widgetview.Paginate(widgetmodel.Gauges, multi, 12, 0)
+	require.Equal(t, 3, card.pages.Count())
+	for index, want := range [][]widgetCommand{{widgetNextPage}, {widgetPreviousPage, widgetNextPage}, {widgetPreviousPage}} {
+		card.pages.Select(index)
+		entries := card.actionPanelEntries("")
+		require.Equal(t, want, widgetPagingCommands(entries), index)
+		var order []widgetCommand
+		for _, entry := range entries {
+			switch entry.WidgetCommand {
+			case widgetPreviousPage:
+				require.Equal(t, primaryHotkey("shift+up"), entry.Hotkey)
+			case widgetNextPage:
+				require.Equal(t, primaryHotkey("shift+down"), entry.Hotkey)
+			}
+			order = append(order, entry.WidgetCommand)
+		}
+		require.Equal(t, widgetRefresh, order[0])
+		require.Less(t, slices.Index(order, want[len(want)-1]), slices.Index(order, widgetMoveLeft))
+	}
+}
+
+// The panel stays open while paging, follows the available commands, and still swallows the chord at a boundary.
+func TestWidgetCardPagingActionKeepsPanelOpen(t *testing.T) {
+	s := &widgetmodel.Snapshot{Gauges: make([]widgetmodel.Metric, 12)}
+	app := bindTestApp(&App{isPrimary: true, visible: true, show: showAppParams{StartPage: setting.StartPageHomepage},
+		resultList: resultController{results: []queryResult{{ID: "behind"}}}})
+	card := widgetCard{rowCardCount: 1, Instance: widgetmodel.Instance{Id: "card", Width: 12, Snapshot: s},
+		declaration: widgetmodel.Declaration{Template: widgetmodel.Gauges}, pages: widgetview.Paginate(widgetmodel.Gauges, s, 12, 0)}
+	app.widgets.cards, app.widgets.focused = []widgetCard{card}, card.Id
+	app.actions.toggleActionPanel()
+	require.True(t, app.actions.actionPanel)
+
+	chord := func(key ui.Key) ui.KeyEvent {
+		return ui.KeyEvent{Key: key, Down: true, Modifiers: queryPrimaryModifier() | ui.KeyModifierShift}
+	}
+	selectedCommand := func() widgetCommand {
+		return app.actions.currentActionPanelEntries()[app.actions.actionSelected].WidgetCommand
+	}
+
+	// A panel row activates the command without closing the panel.
+	for i, entry := range app.actions.currentActionPanelEntries() {
+		if entry.WidgetCommand == widgetNextPage {
+			app.actions.selectAction(i)
+		}
+	}
+	app.actions.activateSelectedAction()
+	require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+	require.True(t, app.actions.actionPanel)
+	require.Equal(t, widgetNextPage, selectedCommand())
+
+	// The shortcut works while the panel is open and the selection falls back once Next disappears.
+	require.True(t, app.onKey(chord(ui.KeyArrowDown)))
+	require.Equal(t, 2, app.widgets.cards[0].pages.Index)
+	require.True(t, app.actions.actionPanel)
+	require.Equal(t, []widgetCommand{widgetPreviousPage}, widgetPagingCommands(app.actions.currentActionPanelEntries()))
+	require.NotEqual(t, -1, app.actions.actionSelected)
+
+	// Boundary chords are consumed and leave both the page and the results behind the panel alone.
+	selected := app.resultList.selected
+	require.True(t, app.onKey(chord(ui.KeyArrowDown)))
+	require.Equal(t, 2, app.widgets.cards[0].pages.Index)
+	require.Equal(t, selected, app.resultList.selected)
+	require.True(t, app.onKey(chord(ui.KeyArrowUp)))
+	require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+	require.True(t, app.onKey(chord(ui.KeyArrowUp)))
+	require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+	require.True(t, app.onKey(chord(ui.KeyArrowUp)))
+	require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+	require.True(t, app.actions.actionPanel)
+}
+
 func TestWidgetCardAvailableLayoutActions(t *testing.T) {
 	for _, tc := range []struct {
 		count, width  int

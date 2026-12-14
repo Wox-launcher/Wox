@@ -80,6 +80,8 @@
   "ui_widget_blank": "이 내용을 보려면 시작 페이지를 홈으로 설정하세요.",
   "ui_widget_left": "왼쪽으로",
   "ui_widget_right": "오른쪽으로",
+  "ui_widget_previous_page": "이전 페이지",
+  "ui_widget_next_page": "다음 페이지",
   "ui_widget_remove": "제거",
   "ui_widget_shrink": "위젯 줄이기",
   "ui_widget_grow": "위젯 키우기",

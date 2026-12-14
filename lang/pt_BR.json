@@ -80,6 +80,8 @@
   "ui_widget_blank": "Escolha a página inicial como tela de abertura para ver este conteúdo.",
   "ui_widget_left": "Mover à esquerda",
   "ui_widget_right": "Mover à direita",
+  "ui_widget_previous_page": "Página anterior",
+  "ui_widget_next_page": "Próxima página",
   "ui_widget_remove": "Remover",
   "ui_widget_shrink": "Diminuir widget",
   "ui_widget_grow": "Aumentar widget",

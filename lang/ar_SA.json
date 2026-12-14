@@ -94,6 +94,8 @@
   "ui_widget_blank": "اختر الصفحة الرئيسية كصفحة بدء لعرض هذا المحتوى.",
   "ui_widget_left": "نقل لليسار",
   "ui_widget_right": "نقل لليمين",
+  "ui_widget_previous_page": "الصفحة السابقة",
+  "ui_widget_next_page": "الصفحة التالية",
   "ui_widget_remove": "إزالة",
   "ui_widget_shrink": "تصغير الأداة المصغّرة",
   "ui_widget_grow": "تكبير الأداة المصغّرة",

@@ -602,7 +602,12 @@ func (a *App) selectWidgetCardPage(id string, index int) {
 			a.setFocusedWidget(id)
 			a.resetWidgetAutoPage(id)
 			a.syncWidgetAutoPageTimer()
+			a.reconcileWidgetCardActionPanel()
 			if a.window != nil {
+				// The panel lists page-dependent commands, so its height can change with the page.
+				if a.actions.actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeWidget {
+					_ = a.applyWindowBounds()
+				}
 				_ = a.window.Invalidate()
 			}
 			return
@@ -855,6 +860,9 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 					a.syncWidgetAutoPageTimer()
 					a.reconcileWidgetCardActionPanel()
 					if a.window != nil {
+						if a.actions.actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeWidget {
+							_ = a.applyWindowBounds()
+						}
 						_ = a.window.Invalidate()
 					}
 					return

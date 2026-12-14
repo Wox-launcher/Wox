@@ -80,6 +80,8 @@
   "ui_widget_blank": "将起始页设为首页即可看到这些内容。",
   "ui_widget_left": "左移",
   "ui_widget_right": "右移",
+  "ui_widget_previous_page": "上一页",
+  "ui_widget_next_page": "下一页",
   "ui_widget_remove": "移除",
   "ui_widget_shrink": "调窄小组件",
   "ui_widget_grow": "调宽小组件",

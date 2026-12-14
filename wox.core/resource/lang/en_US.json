@@ -80,6 +80,8 @@
   "ui_widget_blank": "Choose Homepage as the start page to see this content.",
   "ui_widget_left": "Move left",
   "ui_widget_right": "Move right",
+  "ui_widget_previous_page": "Previous page",
+  "ui_widget_next_page": "Next page",
   "ui_widget_remove": "Remove",
   "ui_widget_shrink": "Make widget smaller",
   "ui_widget_grow": "Make widget larger",

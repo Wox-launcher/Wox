@@ -80,6 +80,8 @@
   "ui_widget_blank": "Выберите главную страницу в качестве стартовой, чтобы видеть это содержимое.",
   "ui_widget_left": "Влево",
   "ui_widget_right": "Вправо",
+  "ui_widget_previous_page": "Предыдущая страница",
+  "ui_widget_next_page": "Следующая страница",
   "ui_widget_remove": "Удалить",
   "ui_widget_shrink": "Уменьшить виджет",
   "ui_widget_grow": "Увеличить виджет",

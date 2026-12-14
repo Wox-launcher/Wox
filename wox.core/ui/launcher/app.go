@@ -2016,13 +2016,15 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if a.requirements.onRequirementFormKey(event) {
 		return true
 	}
-	if !a.actions.actionPanel && (a.host == nil || !a.host.HasOverlay()) && a.onWidgetCardPageKey(event) {
-		return true
-	}
 	if event.Modifiers == 0 && !a.actions.actionPanel && a.navigateWidgetCards(event.Key) {
 		return true
 	}
 	if a.actions.onActionKey(event) {
+		return true
+	}
+	// With the widget panel open, visible paging entries match first in onActionKey. At a page
+	// boundary the entry is hidden, so the chord is still consumed here instead of reaching the editor.
+	if (!a.actions.actionPanel || a.actions.actionPanelPurpose == actionPanelPurposeWidget) && (a.host == nil || !a.host.HasOverlay()) && a.onWidgetCardPageKey(event) {
 		return true
 	}
 	if hotkeyMatches(primaryHotkey("p"), event) && a.chat.onChatPreviewKey(event) {

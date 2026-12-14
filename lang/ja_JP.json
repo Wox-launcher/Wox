@@ -80,6 +80,8 @@
   "ui_widget_blank": "この内容を表示するには、開始ページをホームに設定してください。",
   "ui_widget_left": "左へ",
   "ui_widget_right": "右へ",
+  "ui_widget_previous_page": "前のページ",
+  "ui_widget_next_page": "次のページ",
   "ui_widget_remove": "削除",
   "ui_widget_shrink": "ウィジェットを小さくする",
   "ui_widget_grow": "ウィジェットを大きくする",
