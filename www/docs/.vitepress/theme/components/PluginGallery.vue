@@ -49,8 +49,32 @@ const uiText = computed(() => {
       widgetsFilterAria: "仅显示支持小组件的插件",
       widgetsTag: "小组件",
       recommendedTag: "推荐",
-      sandboxedLabel: "沙箱隔离",
-      sandboxedTooltip: "运行在隔离的 WebAssembly 沙箱中，默认无文件系统、环境变量和网络权限。",
+      runtimeTooltips: {
+        wasm: {
+          title: "WebAssembly 沙箱",
+          description: "运行在隔离的 WebAssembly 沙箱中，默认无文件和网络权限，无需安装 Node.js 或 Python。",
+        },
+        nodejs: {
+          title: "Node.js 插件",
+          description: "基于本地 Node.js 运行时执行，具备常规系统权限，需要本机已安装 Node.js。",
+        },
+        python: {
+          title: "Python 插件",
+          description: "基于本地 Python 运行时执行，具备常规系统权限，需要本机已安装 Python。",
+        },
+        script: {
+          title: "脚本插件",
+          description: "单文件脚本插件，触发时直接通过本地解释器按需执行。",
+        },
+      } as Record<string, { title: string; description: string }>,
+      runtimeTooltipFallback: (label: string) => ({
+        title: `${label} 运行时`,
+        description: `基于 ${label} 插件运行时执行。`,
+      }),
+      widgetsTooltipTitle: "首页小组件",
+      widgetsTooltipDesc: "提供可固定到 Wox 首页的小组件（设置 → 界面 → 管理小组件）。",
+      widgetsTooltipIncludes: "包含：",
+      widgetsListSeparator: "、",
     };
   }
 
@@ -76,8 +100,32 @@ const uiText = computed(() => {
     widgetsFilterAria: "Show only plugins with widgets",
     widgetsTag: "Widgets",
     recommendedTag: "Recommended",
-    sandboxedLabel: "Sandboxed",
-    sandboxedTooltip: "Runs in an isolated WebAssembly sandbox with zero default filesystem, environment, or network access.",
+    runtimeTooltips: {
+      wasm: {
+        title: "WebAssembly Sandbox",
+        description: "Runs in an isolated WebAssembly sandbox with zero default file or network access — no Node.js or Python needed.",
+      },
+      nodejs: {
+        title: "Node.js Plugin",
+        description: "Runs on the local Node.js runtime with standard system access and requires Node.js installed.",
+      },
+      python: {
+        title: "Python Plugin",
+        description: "Runs on the local Python runtime with standard system access and requires Python installed.",
+      },
+      script: {
+        title: "Script Plugin",
+        description: "Single-file script executed directly on demand using its local interpreter.",
+      },
+    } as Record<string, { title: string; description: string }>,
+    runtimeTooltipFallback: (label: string) => ({
+      title: `${label} Runtime`,
+      description: `Runs using the ${label} plugin runtime.`,
+    }),
+    widgetsTooltipTitle: "Homepage Widgets",
+    widgetsTooltipDesc: "Provides widgets you can pin to the Wox homepage from Settings → UI → Manage widgets.",
+    widgetsTooltipIncludes: "Includes: ",
+    widgetsListSeparator: ", ",
   };
 });
 
@@ -225,6 +273,16 @@ function pluginDetailHref(pluginId: string) {
 function installHref(plugin: LocalizedStorePluginManifest) {
   return `wox://query?q=${encodeURIComponent(`wpm install ${englishPluginName(plugin)}`)}`;
 }
+
+function runtimeTooltip(runtime: string | undefined) {
+  const normalized = normalizePluginRuntime(runtime);
+  return uiText.value.runtimeTooltips[normalized] || uiText.value.runtimeTooltipFallback(formatPluginRuntime(runtime, lang.value));
+}
+
+function widgetTooltipSummary(plugin: LocalizedStorePluginManifest) {
+  const names = (plugin.LocalizedWidgets || []).map((widget) => widget.Name).filter(Boolean);
+  return names.join(uiText.value.widgetsListSeparator);
+}
 </script>
 
 <template>
@@ -261,6 +319,7 @@ function installHref(plugin: LocalizedStorePluginManifest) {
         class="runtime-pill"
         :class="{ active: selectedRuntime === option.value, 'runtime-pill-wasm': option.isWasm }"
         :aria-pressed="selectedRuntime === option.value"
+        :title="option.value !== 'all' ? runtimeTooltip(option.value).description : undefined"
         @click="selectRuntime(option.value)"
       >
         <WasmShieldIcon v-if="option.isWasm" :size="15" />
@@ -277,6 +336,7 @@ function installHref(plugin: LocalizedStorePluginManifest) {
         :class="{ active: widgetsOnly }"
         :aria-pressed="widgetsOnly"
         :aria-label="uiText.widgetsFilterAria"
+        :title="uiText.widgetsTooltipDesc"
         @click="toggleWidgetsFilter"
       >
         <svg class="widget-pill-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -314,26 +374,33 @@ function installHref(plugin: LocalizedStorePluginManifest) {
           <div class="title-area">
             <div class="name-row">
               <h3 class="name">{{ plugin.LocalizedName }}</h3>
-              <span
-                v-if="isWasmPlugin(plugin)"
-                class="shield-badge"
-                tabindex="0"
-                :aria-label="`${uiText.sandboxedLabel}: ${uiText.sandboxedTooltip}`"
-                @click.stop
-              >
-                <WasmShieldIcon :size="18" />
-                <span class="shield-tooltip" role="tooltip">
-                  <strong>{{ uiText.sandboxedLabel }}</strong>
-                  <span>{{ uiText.sandboxedTooltip }}</span>
-                </span>
-              </span>
             </div>
             <div class="author-row">
               <span class="author">{{ uiText.by }} {{ plugin.Author }}</span>
-              <span v-if="plugin.Runtime" class="runtime-tag" :class="{ 'runtime-tag-wasm': isWasmPlugin(plugin) }">
-                {{ formatPluginRuntime(plugin.Runtime, lang) }}
+            </div>
+            <div v-if="plugin.Runtime || hasWidgets(plugin)" class="tag-row">
+              <span
+                v-if="plugin.Runtime"
+                class="runtime-tag"
+                :class="{ 'runtime-tag-wasm': isWasmPlugin(plugin) }"
+                tabindex="0"
+                :aria-label="`${runtimeTooltip(plugin.Runtime).title}: ${runtimeTooltip(plugin.Runtime).description}`"
+                @click.stop
+              >
+                <WasmShieldIcon v-if="isWasmPlugin(plugin)" :size="12" />
+                <span>{{ formatPluginRuntime(plugin.Runtime, lang) }}</span>
+                <span class="tag-tooltip" role="tooltip">
+                  <strong>{{ runtimeTooltip(plugin.Runtime).title }}</strong>
+                  <span>{{ runtimeTooltip(plugin.Runtime).description }}</span>
+                </span>
               </span>
-              <span v-if="hasWidgets(plugin)" class="widget-tag">
+              <span
+                v-if="hasWidgets(plugin)"
+                class="widget-tag"
+                tabindex="0"
+                :aria-label="`${uiText.widgetsTooltipTitle}: ${uiText.widgetsTooltipDesc}`"
+                @click.stop
+              >
                 <svg class="widget-tag-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
                   <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
@@ -341,6 +408,11 @@ function installHref(plugin: LocalizedStorePluginManifest) {
                   <rect x="3" y="15" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
                 </svg>
                 <span>{{ uiText.widgetsTag }}</span>
+                <span class="tag-tooltip tag-tooltip-widget" role="tooltip">
+                  <strong>{{ uiText.widgetsTooltipTitle }}</strong>
+                  <span>{{ uiText.widgetsTooltipDesc }}</span>
+                  <span v-if="widgetTooltipSummary(plugin)" class="tag-tooltip-meta">{{ uiText.widgetsTooltipIncludes }}{{ widgetTooltipSummary(plugin) }}</span>
+                </span>
               </span>
             </div>
           </div>
@@ -848,81 +920,35 @@ function installHref(plugin: LocalizedStorePluginManifest) {
   white-space: nowrap;
 }
 
-.shield-badge {
-  position: relative;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  border-radius: 999px;
-  cursor: help;
-}
-
-.shield-badge:focus-visible {
-  outline: 2px solid #22c55e;
-  outline-offset: 2px;
-}
-
-.shield-tooltip {
-  position: absolute;
-  right: -8px;
-  bottom: calc(100% + 10px);
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  width: 248px;
-  padding: 10px 12px;
-  border: 1px solid var(--wox-wasm-accent-border);
-  border-radius: 12px;
-  background: var(--vp-c-bg-elv, var(--vp-c-bg));
-  color: var(--vp-c-text-2);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 1.45;
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.3);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(4px);
-  pointer-events: none;
-  transition:
-    opacity 0.14s ease,
-    transform 0.14s ease,
-    visibility 0.14s ease;
-}
-
-.shield-tooltip strong {
-  color: var(--wox-wasm-accent);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.shield-badge:hover .shield-tooltip,
-.shield-badge:focus .shield-tooltip,
-.shield-badge:focus-visible .shield-tooltip {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-}
-
 .author-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 6px;
+  margin-top: 4px;
+  min-width: 0;
 }
 
 .author {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--vp-c-text-2);
   font-size: 13px;
   line-height: 1.3;
 }
 
+.tag-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 .runtime-tag {
+  position: relative;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   min-height: 20px;
   padding: 0 7px;
   border-radius: 999px;
@@ -931,6 +957,7 @@ function installHref(plugin: LocalizedStorePluginManifest) {
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
+  cursor: help;
 }
 
 .runtime-tag-wasm {
@@ -939,6 +966,8 @@ function installHref(plugin: LocalizedStorePluginManifest) {
 }
 
 .widget-tag {
+  position: relative;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -950,10 +979,91 @@ function installHref(plugin: LocalizedStorePluginManifest) {
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
+  cursor: help;
 }
 
 .dark .widget-tag {
   color: #8aa8ff;
+}
+
+.runtime-tag:focus-visible,
+.widget-tag:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+.tag-tooltip {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 248px;
+  max-width: min(248px, calc(100vw - 48px));
+  padding: 10px 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-elv, var(--vp-c-bg));
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: normal;
+  text-align: left;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.24);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease,
+    visibility 0.14s ease;
+}
+
+.tag-tooltip strong {
+  color: var(--vp-c-text-1);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.runtime-tag-wasm .tag-tooltip {
+  border-color: var(--wox-wasm-accent-border);
+}
+
+.runtime-tag-wasm .tag-tooltip strong {
+  color: var(--wox-wasm-accent);
+}
+
+.tag-tooltip-widget {
+  border-color: color-mix(in srgb, #4f7cff 36%, var(--vp-c-divider));
+}
+
+.tag-tooltip-widget strong {
+  color: #4f7cff;
+}
+
+.dark .tag-tooltip-widget strong {
+  color: #8aa8ff;
+}
+
+.tag-tooltip-meta {
+  color: var(--vp-c-text-1);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.runtime-tag:hover .tag-tooltip,
+.runtime-tag:focus .tag-tooltip,
+.runtime-tag:focus-visible .tag-tooltip,
+.widget-tag:hover .tag-tooltip,
+.widget-tag:focus .tag-tooltip,
+.widget-tag:focus-visible .tag-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
 }
 
 .widget-tag-icon {

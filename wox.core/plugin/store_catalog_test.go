@@ -4,6 +4,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"wox/common/widget"
 )
 
 func TestSelectCurrentOSManifestsKeepsOnlyThisMachine(t *testing.T) {
@@ -73,9 +75,13 @@ func TestPluginStoreUpdatedDateChangesSignature(t *testing.T) {
 func TestPluginStoreWidgetsChangeSignature(t *testing.T) {
 	store := &Store{}
 	without := []StorePluginManifest{{Id: "a", Version: "1"}}
-	withWidget := []StorePluginManifest{{Id: "a", Version: "1", Widgets: []StorePluginWidget{{Id: "clock", Name: "Clock"}}}}
+	withWidget := []StorePluginManifest{{Id: "a", Version: "1", Widgets: []StorePluginWidget{{Id: "clock", Name: "Clock", Template: widget.Timer}}}}
+	withListTemplate := []StorePluginManifest{{Id: "a", Version: "1", Widgets: []StorePluginWidget{{Id: "clock", Name: "Clock", Template: widget.List}}}}
 	if store.buildManifestSignature(without) == store.buildManifestSignature(withWidget) {
 		t.Fatal("widget changes must refresh the store catalog")
+	}
+	if store.buildManifestSignature(withWidget) == store.buildManifestSignature(withListTemplate) {
+		t.Fatal("widget template changes must refresh the store catalog")
 	}
 }
 
@@ -87,7 +93,7 @@ func TestStorePluginManifestWidgetDeclarationsFiltersOSAndTranslates(t *testing.
 	manifest := StorePluginManifest{
 		Id: "demo",
 		Widgets: []StorePluginWidget{
-			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc"},
+			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc", Template: widget.Timer},
 			{Id: "other", Name: "Other OS Widget", SupportedOS: []string{otherOS}},
 		},
 		I18n: map[string]map[string]string{
@@ -98,7 +104,7 @@ func TestStorePluginManifestWidgetDeclarationsFiltersOSAndTranslates(t *testing.
 		},
 	}
 	got := manifest.WidgetDeclarations(t.Context())
-	if len(got) != 1 || got[0].Id != "clock" || string(got[0].Name) != "World Clock" || string(got[0].Description) != "Show multiple time zones" {
+	if len(got) != 1 || got[0].Id != "clock" || got[0].Template != widget.Timer || string(got[0].Name) != "World Clock" || string(got[0].Description) != "Show multiple time zones" {
 		t.Fatalf("WidgetDeclarations = %+v, want localized current-OS widget", got)
 	}
 }

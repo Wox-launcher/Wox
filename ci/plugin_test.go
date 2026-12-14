@@ -269,7 +269,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 	metadata := storePluginManifest{
 		Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2",
 		Widgets: []catalogWidget{
-			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc", SupportedOS: []string{"Macos", "windows"}},
+			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc", Template: "List", SupportedOS: []string{"Macos", "windows"}},
 			{Id: "", Name: "Invalid"},
 		},
 		I18n: map[string]map[string]string{
@@ -286,7 +286,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 	if err := json.Unmarshal(updated, &plugins); err != nil {
 		t.Fatal(err)
 	}
-	if len(plugins[0].Widgets) != 1 || plugins[0].Widgets[0].Id != "clock" || !slices.Equal(plugins[0].Widgets[0].SupportedOS, []string{"Darwin", "Windows"}) {
+	if len(plugins[0].Widgets) != 1 || plugins[0].Widgets[0].Id != "clock" || plugins[0].Widgets[0].Template != "list" || !slices.Equal(plugins[0].Widgets[0].SupportedOS, []string{"Darwin", "Windows"}) {
 		t.Fatalf("unexpected widgets: %+v", plugins[0].Widgets)
 	}
 	if plugins[0].I18n["en_US"]["plugin_name"] != "Demo" || plugins[0].I18n["en_US"]["widget_clock"] != "Clock" || plugins[0].I18n["zh_CN"]["widget_clock"] != "时钟" {
@@ -301,6 +301,23 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 	again, err := updatePluginStore(updated, load, nil)
 	if err != nil || !bytes.Equal(again, updated) {
 		t.Fatalf("repeated widget sync must be idempotent: %s %v", again, err)
+	}
+
+	// Changing only Template updates the catalog entry at the same version.
+	changedTemplate := metadata
+	changedTemplate.Widgets = []catalogWidget{
+		{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc", Template: "timer", SupportedOS: []string{"Macos", "windows"}},
+	}
+	templateUpdated, err := updatePluginStore(updated, func(string) (storePluginManifest, error) { return changedTemplate, nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var templatePlugins []storePluginManifest
+	if err := json.Unmarshal(templateUpdated, &templatePlugins); err != nil {
+		t.Fatal(err)
+	}
+	if len(templatePlugins[0].Widgets) != 1 || templatePlugins[0].Widgets[0].Template != "timer" {
+		t.Fatalf("template update was not synced at same version: %+v", templatePlugins[0].Widgets)
 	}
 
 	// Removing widgets deletes the field cleanly at the same version.
@@ -323,7 +340,7 @@ func TestGetLatestPluginMetadataExtractsPackageWidgetsAndLangFiles(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	writeEntry("plugin.json", `{"Id":"demo","Version":"1.0.0","MinWoxVersion":"2.5.2","Widgets":[{"Id":"now","Name":"i18n:widget.title","Description":"i18n:widget.desc","SupportedOS":["Macos"]}]}`)
+	writeEntry("plugin.json", `{"Id":"demo","Version":"1.0.0","MinWoxVersion":"2.5.2","Widgets":[{"Id":"now","Name":"i18n:widget.title","Description":"i18n:widget.desc","Template":"media","SupportedOS":["Macos"]}]}`)
 	writeEntry("lang/en_US.json", `{"widget":{"title":"Now Playing","desc":"Current track"}}`)
 	writeEntry("lang/zh_CN.json", `{"widget":{"title":"正在播放","desc":"当前曲目"}}`)
 	if err := writer.Close(); err != nil {
@@ -339,10 +356,31 @@ func TestGetLatestPluginMetadataExtractsPackageWidgetsAndLangFiles(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(metadata.Widgets) != 1 || metadata.Widgets[0].Id != "now" || !slices.Equal(metadata.Widgets[0].SupportedOS, []string{"Darwin"}) {
+	if len(metadata.Widgets) != 1 || metadata.Widgets[0].Id != "now" || metadata.Widgets[0].Template != "media" || !slices.Equal(metadata.Widgets[0].SupportedOS, []string{"Darwin"}) {
 		t.Fatalf("unexpected widgets: %+v", metadata.Widgets)
 	}
 	if metadata.I18n["en_US"]["widget.title"] != "Now Playing" || metadata.I18n["zh_CN"]["widget.desc"] != "当前曲目" {
 		t.Fatalf("lang files were not merged into metadata.I18n: %+v", metadata.I18n)
+	}
+}
+
+func TestFormatStoreJSONExpandsSjsonFields(t *testing.T) {
+	const catalog = `[{"Id":"demo","Runtime":"WASM","Version":"1.0.0","MinWoxVersion":"2.5.2","Custom":true}]`
+	metadata := storePluginManifest{
+		Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2",
+		Permissions: &catalogPermissions{Capabilities: []string{"audio"}},
+		Widgets:     []catalogWidget{{Id: "now", Name: "Now", Template: "media"}},
+	}
+	updated, err := updatePluginStore([]byte(catalog), func(string) (storePluginManifest, error) { return metadata, nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formatted, err := formatStoreJSON(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(formatted)
+	if !strings.HasSuffix(text, "\n") || !strings.Contains(text, "\n    \"Permissions\": {\n") || !strings.Contains(text, "\n    \"Widgets\": [\n") || !strings.Contains(text, "\n    \"Custom\": true,") {
+		t.Fatalf("formatted store json did not expand sjson fields cleanly:\n%s", text)
 	}
 }

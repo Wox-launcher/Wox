@@ -34,6 +34,7 @@ type catalogWidget struct {
 	Id          string
 	Name        string
 	Description string   `json:",omitempty"`
+	Template    string   `json:",omitempty"`
 	SupportedOS []string `json:",omitempty"`
 }
 
@@ -82,9 +83,23 @@ func checkPluginNewVersion() error {
 		return err
 	}
 	if !bytes.Equal(fileStr, updated) {
-		return os.WriteFile("../store-plugin.json", updated, 0644)
+		formatted, err := formatStoreJSON(updated)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile("../store-plugin.json", formatted, 0644)
 	}
 	return nil
+}
+
+// formatStoreJSON normalizes indentation after sjson edits so new fields do not stay on a single line.
+func formatStoreJSON(raw []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, raw, "", "  "); err != nil {
+		return nil, fmt.Errorf("indent store json: %w", err)
+	}
+	buf.WriteByte('\n')
+	return buf.Bytes(), nil
 }
 
 // updatePluginStore synchronizes version requirements without rewriting unrelated catalog fields.
@@ -417,6 +432,7 @@ func normalizeCatalogWidgets(widgets []catalogWidget) []catalogWidget {
 			Id:          id,
 			Name:        name,
 			Description: strings.TrimSpace(w.Description),
+			Template:    canonicalWidgetTemplate(w.Template),
 			SupportedOS: supportedOS,
 		})
 	}
@@ -424,6 +440,15 @@ func normalizeCatalogWidgets(widgets []catalogWidget) []catalogWidget {
 		return nil
 	}
 	return normalized
+}
+
+func canonicalWidgetTemplate(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "stats", "gauges", "charts", "list", "status", "timer", "media":
+		return strings.ToLower(strings.TrimSpace(name))
+	default:
+		return ""
+	}
 }
 
 func canonicalStoreOS(name string) string {

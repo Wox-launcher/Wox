@@ -17,6 +17,8 @@ for (const prefix of ["", "zh/"]) {
   assert.ok(html.includes(`rel="canonical" href="https://www.woxlauncher.com/${path}"`));
   assert.ok(html.includes("Wox plugin to manage obsidian vault notes"));
   assert.ok(html.includes("#22C55E"), "WASM plugin detail page should render the green shield icon");
+  assert.ok(html.includes("widget-template-thumb"), "widget plugin detail page should render template thumbnail");
+  assert.ok(html.includes('data-widget-template="'), "widget template thumbnail should expose template attribute");
   assert.ok(html.includes(prefix ? "WebAssembly 沙箱隔离" : "WebAssembly Sandbox"));
   assert.ok(html.includes(prefix ? "所需权限" : "Required Permissions"));
   assert.ok(html.includes(prefix ? "读取选定目录" : "Read selected folders"));

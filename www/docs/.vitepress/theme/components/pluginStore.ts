@@ -14,6 +14,7 @@ export type StorePluginWidget = {
   Id: string;
   Name: string;
   Description?: string;
+  Template?: string;
   SupportedOS?: string[];
 };
 
@@ -44,6 +45,7 @@ export type LocalizedStorePluginWidget = {
   Id: string;
   Name: string;
   Description: string;
+  Template: string;
   SupportedOS: string[];
 };
 
@@ -102,6 +104,7 @@ export function localizePlugin(plugin: StorePluginManifest, lang: string): Local
       Id: widget.Id,
       Name: translatePluginValue(plugin, widget.Name, lang),
       Description: widget.Description ? translatePluginValue(plugin, widget.Description, lang) : "",
+      Template: typeof widget.Template === "string" ? widget.Template.trim().toLowerCase() : "",
       SupportedOS: Array.isArray(widget.SupportedOS) ? widget.SupportedOS.filter(Boolean) : [],
     }));
   return {

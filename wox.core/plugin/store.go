@@ -42,9 +42,10 @@ type storeManifest struct {
 // so catalogs can filter widget-capable plugins and preview widgets before install.
 type StorePluginWidget struct {
 	Id          string
-	Name        string   // supported i18n
-	Description string   `json:",omitempty"` // supported i18n
-	SupportedOS []string `json:",omitempty"`
+	Name        string          // supported i18n
+	Description string          `json:",omitempty"` // supported i18n
+	Template    widget.Template `json:",omitempty"`
+	SupportedOS []string        `json:",omitempty"`
 }
 
 type StorePluginManifest struct {
@@ -153,6 +154,7 @@ func (m StorePluginManifest) WidgetDeclarations(ctx context.Context) []widget.De
 			Id:          w.Id,
 			Name:        common.I18nString(m.translate(ctx, w.Name)),
 			Description: common.I18nString(m.translate(ctx, w.Description)),
+			Template:    w.Template,
 			SupportedOS: w.SupportedOS,
 		})
 	}
@@ -292,7 +294,7 @@ func storeWidgetsSignature(widgets []StorePluginWidget) string {
 	}
 	parts := make([]string, 0, len(widgets))
 	for _, w := range widgets {
-		parts = append(parts, fmt.Sprintf("%s|%s|%s|%s", w.Id, w.Name, w.Description, strings.Join(w.SupportedOS, ",")))
+		parts = append(parts, fmt.Sprintf("%s|%s|%s|%s|%s", w.Id, w.Name, w.Description, w.Template, strings.Join(w.SupportedOS, ",")))
 	}
 	return strings.Join(parts, ",")
 }

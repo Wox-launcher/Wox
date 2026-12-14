@@ -4,6 +4,7 @@ import { useData, withBase } from "vitepress";
 import { englishPluginName, useStorePlugins, formatStoreDate, localizePlugin, normalizeOsLabel, pluginDetailPath, type LocalizedStorePluginManifest } from "./pluginStore";
 import { buildWasmPermissionItems, formatPluginRuntime, hasWidgets, isWasmPlugin, normalizePluginRuntime } from "./pluginSort.mjs";
 import WasmShieldIcon from "./WasmShieldIcon.vue";
+import WidgetTemplateThumbnail from "./WidgetTemplateThumbnail.vue";
 
 const { lang, params } = useData();
 const storePlugins = useStorePlugins();
@@ -458,13 +459,16 @@ onUnmounted(() => {
 
         <div class="permissions-grid" :class="{ 'permissions-grid-two': widgetItems.length <= 2 }">
           <div v-for="widget in widgetItems" :key="widget.Id" class="permission-item widget-item">
-            <div class="permission-item-title">{{ widget.Name }}</div>
-            <p v-if="widget.Description" class="permission-item-desc">{{ widget.Description }}</p>
-            <ul v-if="widget.SupportedOS.length" class="permission-entries">
-              <li v-for="os in widget.SupportedOS" :key="os">
-                <code>{{ normalizeOsLabel(os) }}</code>
-              </li>
-            </ul>
+            <div class="widget-item-copy">
+              <div class="permission-item-title">{{ widget.Name }}</div>
+              <p v-if="widget.Description" class="permission-item-desc">{{ widget.Description }}</p>
+              <ul v-if="widget.SupportedOS.length" class="permission-entries">
+                <li v-for="os in widget.SupportedOS" :key="os">
+                  <code>{{ normalizeOsLabel(os) }}</code>
+                </li>
+              </ul>
+            </div>
+            <WidgetTemplateThumbnail v-if="widget.Template" :template="widget.Template" class="widget-item-preview" />
           </div>
         </div>
       </div>
@@ -1021,6 +1025,22 @@ onUnmounted(() => {
   border: 1px solid color-mix(in srgb, var(--vp-c-divider) 86%, white 14%);
   border-radius: 16px;
   background: color-mix(in srgb, var(--vp-c-bg) 82%, transparent);
+}
+
+.widget-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.widget-item-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.widget-item-preview {
+  flex-shrink: 0;
 }
 
 .permission-item-safe {
