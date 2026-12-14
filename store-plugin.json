@@ -3919,7 +3919,9 @@
     "IconUrl": "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/raindrop.png",
     "Website": "https://github.com/YeeChak/wox-plugins",
     "DownloadUrl": "https://github.com/YeeChak/wox-plugins/releases/latest/download/Wox.Plugin.RaindropIO.wox",
-    "ScreenshotUrls": [],
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-raindrop.jpg"
+    ],
     "SupportedOS": [
       "Windows",
       "Linux",
@@ -3961,7 +3963,10 @@
     "IconUrl": "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/window-walker.svg",
     "Website": "https://github.com/YeeChak/wox-plugins",
     "DownloadUrl": "https://github.com/YeeChak/wox-plugins/releases/latest/download/Wox.Plugin.WindowSwitcher.py",
-    "ScreenshotUrls": [],
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-window-walker.png",
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-window-walker-search.png"
+    ],
     "SupportedOS": [
       "Windows"
     ],
@@ -3989,7 +3994,9 @@
     "IconUrl": "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/decision-router.svg",
     "Website": "https://github.com/YeeChak/wox-plugins",
     "DownloadUrl": "https://github.com/YeeChak/wox-plugins/releases/latest/download/Wox.Plugin.DecisionRouter.py",
-    "ScreenshotUrls": [],
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-decision-router.png"
+    ],
     "SupportedOS": [
       "Windows",
       "Darwin",
@@ -4019,7 +4026,9 @@
     "IconUrl": "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/memos.png",
     "Website": "https://github.com/YeeChak/wox-plugins",
     "DownloadUrl": "https://github.com/YeeChak/wox-plugins/releases/latest/download/Wox.Plugin.Memos.wox",
-    "ScreenshotUrls": [],
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-memos.jpg"
+    ],
     "SupportedOS": [
       "Windows",
       "Linux",
