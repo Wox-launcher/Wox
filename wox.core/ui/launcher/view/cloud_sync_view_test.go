@@ -8,35 +8,6 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
-func TestCloudAccountPlanTooltipForwardsHover(t *testing.T) {
-	var gotInside bool
-	var gotBounds woxui.Rect
-	icon := &woxui.Image{}
-	card := cloudAccountCard(CloudAccountProps{
-		LoggedIn:   true,
-		LabelWidth: 520,
-		PlanLabel:  "Plan",
-		PlanTips:   "Free supports up to 2 devices and manual sync only. Pro allows unlimited devices and automatic sync.",
-		InfoIcon:   icon,
-		OnPlanTooltip: func(inside bool, bounds woxui.Rect) {
-			gotInside = inside
-			gotBounds = bounds
-		},
-	}, 830, 0, woxcomponent.ControlTheme{}).(woxwidget.Container)
-
-	column := card.Child.(woxwidget.Flex)
-	planRow := column.Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
-	planLabel := planRow.Children[0].(woxwidget.Container).Child.(woxwidget.Constrained).Child.(woxwidget.Flex)
-	heading := planLabel.Children[0].(woxwidget.Flex)
-	tooltip := heading.Children[1].(woxwidget.Semantics).Child.(woxwidget.Gesture)
-	bounds := woxui.Rect{X: 12, Y: 18, Width: 14, Height: 14}
-	tooltip.OnHoverAt(true, bounds)
-
-	if !gotInside || gotBounds != bounds {
-		t.Fatalf("tooltip hover = (%v, %+v), want (true, %+v)", gotInside, gotBounds, bounds)
-	}
-}
-
 func TestCloudAccountHelpTextWrapsInsteadOfClipping(t *testing.T) {
 	const planTips = "Free supports up to 2 devices and manual sync only. Pro allows unlimited devices and automatic sync."
 	const billingTips = "For any billing issue, email billing@woxlauncher.com and we will help resolve it."
@@ -69,7 +40,15 @@ func TestCloudAccountHelpTextWrapsInsteadOfClipping(t *testing.T) {
 			t.Fatalf("%s tips = %q width %v height %v, want wrapping TextBlock", name, tips.Value, tips.Width, tips.Height)
 		}
 	}
-	assertWrappingHelp("plan", column.Children[1], planTips, 520)
+	// The plan row keeps its summary on the left and actions on the right, so its tips wrap in the Expanded summary.
+	planRow := column.Children[1].(woxwidget.Container)
+	if planRow.Padding.Bottom != cloudHelpRowBottom {
+		t.Fatalf("plan bottom gap = %v, want %v", planRow.Padding.Bottom, cloudHelpRowBottom)
+	}
+	summary := planRow.Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.Flex)
+	if tips := summary.Children[1].(woxwidget.TextBlock); tips.Value != planTips || tips.Height != 0 {
+		t.Fatalf("plan tips = %q height %v, want wrapping TextBlock", tips.Value, tips.Height)
+	}
 	assertWrappingHelp("billing", column.Children[2], billingTips, 520)
 
 }
@@ -219,7 +198,7 @@ func TestCloudSyncOptionsGroupsSettingsSwitchAndPluginExclusionsAfterDevices(t *
 	for i := range options.Groups[0].Items {
 		options.Groups[0].Items[i].OnToggle = nil
 	}
-	disabled := cloudSyncOptions(options, 408, woxcomponent.ControlTheme{}).(woxwidget.Container)
+	disabled := cloudSyncOptions(options, CloudConfigNotesProps{}, 408, woxcomponent.ControlTheme{}).(woxwidget.Container)
 	disabledRows := disabled.Child.(woxwidget.Flex).Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
 	wantChecked := []bool{false, true, true}
 	for i, want := range wantChecked {
@@ -279,57 +258,6 @@ func TestCloudAccountActionsUseCenteredSharedDropdownIndicator(t *testing.T) {
 	indicator := button.Icon.(woxwidget.Painter)
 	if indicator.Width != 28 || indicator.Height != 28 {
 		t.Fatalf("account dropdown indicator = %vx%v, want 28x28", indicator.Width, indicator.Height)
-	}
-}
-
-func TestCloudPlanHeaderOmitsRecommendedBadge(t *testing.T) {
-	header := cloudPlanHeader(CloudIntroProps{FreeLabel: "Free", ProLabel: "Pro"}, 560, false, woxcomponent.ControlTheme{}).(woxwidget.Container)
-	columns := header.Child.(woxwidget.Stack).Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex).Children
-	if len(columns) != 3 {
-		t.Fatalf("plan header columns = %d, want spacer plus Free and Pro labels", len(columns))
-	}
-	free := columns[1].(woxwidget.Expanded).Child.(woxwidget.TextBlock)
-	pro := columns[2].(woxwidget.Expanded).Child.(woxwidget.TextBlock)
-	if free.Value != "Free" || pro.Value != "Pro" {
-		t.Fatalf("plan header labels = %q / %q, want Free / Pro", free.Value, pro.Value)
-	}
-	for _, label := range []woxwidget.TextBlock{free, pro} {
-		if label.LineHeight != label.Height || label.Height != tableSurfaceHeaderHeight || label.AlignmentY != 0.5 || label.MaxLines != 1 {
-			t.Fatal("plan header labels must center within the full header row")
-		}
-	}
-	if _, isBadgeRow := columns[2].(woxwidget.Expanded).Child.(woxwidget.Flex); isBadgeRow {
-		t.Fatal("Pro column should not wrap a recommended badge")
-	}
-}
-
-func TestCloudPlanTooltipOverlayOccupiesOnlyItsVisiblePanel(t *testing.T) {
-	overlay, left, top := CloudPlanTooltipOverlay(
-		CloudIntroProps{FreeLabel: "Free", ProLabel: "Pro"},
-		woxui.Rect{X: 308, Y: 192, Width: 14, Height: 14},
-		1152,
-		768,
-		woxcomponent.ControlTheme{},
-	)
-	tooltip := overlay.(woxwidget.Semantics)
-	panel := tooltip.Child.(woxwidget.Container)
-	if panel.Width != 580 || panel.Height != 260 {
-		t.Fatalf("tooltip panel = %vx%v, want 580x260", panel.Width, panel.Height)
-	}
-
-	window := SettingsWindow(SettingsWindowProps{
-		Width: 1152, Height: 768, Platform: "darwin", RailWidth: 240,
-		Page: woxwidget.Painter{}, Rail: woxwidget.Painter{}, TitleBar: woxwidget.Painter{},
-		Overlay: overlay, OverlayLeft: left, OverlayTop: top,
-	}).(woxwidget.Semantics)
-	windowContainer := window.Child.(woxwidget.Container)
-	stack := windowContainer.Child.(woxwidget.Stack)
-	overlayChild := stack.Children[1]
-	if overlayChild.Left != left || overlayChild.Top != top {
-		t.Fatalf("tooltip placement = (%v, %v), want (%v, %v)", overlayChild.Left, overlayChild.Top, left, top)
-	}
-	if _, fullWindowOverlay := overlayChild.Child.(woxwidget.Stack); fullWindowOverlay {
-		t.Fatal("tooltip must not add a full-window hit-test layer above its hover anchor")
 	}
 }
 
@@ -461,11 +389,14 @@ func TestCloudSyncStatusAndDetailRemainSeparate(t *testing.T) {
 	}
 }
 
-// TestCloudSignedOutIntroKeepsAuthenticationBeforePlans covers translated copy and responsive layout.
+// TestCloudSignedOutIntroKeepsAuthenticationBeforePlans covers Option B centered hero, primary trial CTA, and responsive offer grid.
 func TestCloudSignedOutIntroKeepsAuthenticationBeforePlans(t *testing.T) {
-	intro := CloudIntroProps{Headline: "Keep every device in sync", Description: "Sync settings and plugin configuration across your devices.", FreeLabel: "Free", ProLabel: "Pro",
-		Features: []CloudIntroFeatureProps{{Title: "Settings Sync", Description: "A longer description that must wrap without losing any feature information."}, {Title: "Plugin Config", Description: "同步插件开关和配置，减少重复设置。"}, {Title: "Encrypted Sync", Description: "Your data is encrypted locally."}},
-		PlanRows: []CloudPlanRowProps{{Label: "Price", FreeValue: "$0/month", ProValue: "$1.99/month · 1 month free trial"}, {Label: "Devices", FreeValue: "Up to 2 active devices", ProValue: "Unlimited devices"}},
+	intro := CloudIntroProps{
+		Headline:        "Wox Cloud Sync",
+		Description:     "End-to-end encrypted settings and plugin sync across unlimited devices.",
+		PrimaryCTALabel: "Start 7-day free trial",
+		TrialBanner:     "No credit card required · No automatic renewal",
+		Offers:          []CloudOfferCardProps{{ID: "annual_pass", Title: "Annual Pass", Price: "$19.90", PeriodLabel: "/ year", Recommended: true}, {ID: "monthly_pass", Title: "Monthly Pass", Price: "$1.99", PeriodLabel: "/ month"}},
 	}
 	var login, register bool
 	account := CloudAccountProps{LoginLabel: "登录", RegisterLabel: "创建账号", ActionsEnabled: true, OnLogin: func() { login = true }, OnRegister: func() { register = true }}
@@ -475,34 +406,22 @@ func TestCloudSignedOutIntroKeepsAuthenticationBeforePlans(t *testing.T) {
 			root := cloudIntro(intro, account, width, theme).(woxwidget.Container)
 			content := root.Child.(woxwidget.Flex)
 			hero := content.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
-			header := hero
-			actions := hero.Children[len(hero.Children)-1].(woxwidget.Flex)
-			if hero.Axis == woxwidget.Vertical {
-				header = hero.Children[0].(woxwidget.Flex)
+			if hero.CrossAxisAlignment != woxwidget.CrossAxisCenter {
+				t.Fatal("hero must be horizontally centered")
 			}
+			actions := hero.Children[3].(woxwidget.Container).Child.(woxwidget.Flex)
 			focusedControlGesture(actions.Children[0]).OnTap()
 			focusedControlGesture(actions.Children[1]).OnTap()
-			grid := content.Children[1].(woxwidget.Grid)
-			featureRow := grid.Children[0].(woxwidget.Flex)
-			if header.Gap != featureRow.Gap || header.Children[0].(woxwidget.Align).Width != featureRow.Children[0].(woxwidget.Align).Width {
-				t.Fatal("hero and features must share icon and text alignment")
+
+			plan := content.Children[1].(woxwidget.Grid)
+			wantColumns := 2
+			if width < theme.Scaled(620) {
+				wantColumns = 1
 			}
-			for _, feature := range grid.Children {
-				copy := feature.(woxwidget.Flex).Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex)
-				if description := copy.Children[1].(woxwidget.TextBlock); description.MaxLines != 0 || description.Height != 0 {
-					t.Fatal("feature copy must wrap without truncation")
-				}
+			if plan.Columns != wantColumns || len(plan.Children) != 2 || plan.CrossAxisAlignment != woxwidget.CrossAxisStretch {
+				t.Fatalf("offer grid = %d columns %d cards, want %d columns and 2 equal-height cards", plan.Columns, len(plan.Children), wantColumns)
 			}
-			plan := content.Children[2].(woxwidget.Container)
-			style := newTableSurfaceStyle(theme)
-			if plan.BorderWidth != tableSurfaceBorderWidth || plan.BorderColor != style.border || plan.Radius != woxcomponent.SettingsTableRadius || plan.Height != 0 || plan.Color != style.bodyBackground {
-				t.Fatal("plan comparison must retain intrinsic height and use shared Settings table chrome")
-			}
-			rows := plan.Child.(woxwidget.Flex).Children
-			if rows[1].(woxwidget.Container).Color != style.border || rows[3].(woxwidget.Container).Color != style.rowDivider {
-				t.Fatal("plan separators must use the shared header and body border colors")
-			}
-			content.Children[2] = woxwidget.Semantics{Key: "plans", Child: plan}
+			content.Children[1] = woxwidget.Semantics{Key: "plans", Child: plan}
 			root.Child = content
 			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return root })
 			host.AttachServices(translatedLabelHostServices{})
@@ -511,15 +430,309 @@ func TestCloudSignedOutIntroKeepsAuthenticationBeforePlans(t *testing.T) {
 			registerBounds, registerOK := host.BoundsForKey("cloud-register")
 			planBounds, planOK := host.BoundsForKey("plans")
 			host.Dispose()
-			if right := registerBounds.X + registerBounds.Width; right < width-0.1 || right > width+0.1 {
-				t.Fatalf("authentication must align with the content right edge: got %v, want %v", right, width)
-			}
-			if !loginOK || !registerOK || !planOK || loginBounds.Y+loginBounds.Height > planBounds.Y || registerBounds.Y+registerBounds.Height > planBounds.Y || registerBounds.X+registerBounds.Width > width || planBounds.X+planBounds.Width > width {
-				t.Fatalf("width %v density %v: authentication must fit before plan comparison: login=%+v register=%+v plans=%+v", width, density, loginBounds, registerBounds, planBounds)
+			if !loginOK || !registerOK || !planOK || loginBounds.Y+loginBounds.Height > planBounds.Y || registerBounds.Y+registerBounds.Height > planBounds.Y || loginBounds.X+loginBounds.Width > width || planBounds.X+planBounds.Width > width {
+				t.Fatalf("width %v density %v: authentication must fit before plan cards: login=%+v register=%+v plans=%+v", width, density, loginBounds, registerBounds, planBounds)
 			}
 		}
 	}
 	if !login || !register {
 		t.Fatal("authentication callbacks were lost")
+	}
+}
+
+func TestCloudOfferCardShowsServerCopyAndOnlyBuyableWhenSignedIn(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	var tapped string
+	card := CloudOfferCardProps{
+		ID: "annual_pass", Title: "One-Year Pass", Badge: "Best value", Price: "$18", PeriodLabel: "/ 365 days", Subtitle: "One-time payment",
+		PaymentMethods: []string{"Alipay", "WeChat Pay"}, Features: []string{"Unlimited devices"}, CTALabel: "Buy", Recommended: true,
+		ShowCTA: true, CTAEnabled: true, OnTap: func() { tapped = "annual_pass" },
+	}
+	root := cloudOfferCard(card, 400, theme).(woxwidget.Container)
+	children := root.Child.(woxwidget.Flex).Children
+	// title row, price row, subtitle, payment methods, divider, features, CTA
+	if len(children) != 7 {
+		t.Fatalf("signed-in offer card has %d sections, want 7", len(children))
+	}
+	if methods := children[3].(woxwidget.Wrap); len(methods.Children) != 2 {
+		t.Fatalf("payment methods = %d, want one tag per server method", len(methods.Children))
+	}
+	focusedControlGesture(children[len(children)-1]).OnTap()
+	if tapped != "annual_pass" {
+		t.Fatal("card CTA must report its offer id")
+	}
+
+	card.ShowCTA = false
+	informational := cloudOfferCard(card, 400, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children
+	if len(informational) != 6 {
+		t.Fatalf("signed-out offer card has %d sections, want 6 without a CTA", len(informational))
+	}
+	card.PeriodLabel = ""
+	priceRow := cloudOfferCard(card, 400, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Flex)
+	if len(priceRow.Children) != 1 {
+		t.Fatal("empty period label must not leave a blank text in the price row")
+	}
+}
+
+func TestCloudPlanRowShowsOnlyAvailableActions(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	row := func(props CloudAccountProps) []woxwidget.Widget {
+		return cloudPlanRow(props, 830, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children
+	}
+	// redeem + dropdown (status tag sits beside the Plan title on the left)
+	if got := len(row(CloudAccountProps{PlanStatus: "Trial", RedeemLabel: "Redeem"})); got != 2 {
+		t.Fatalf("plan actions = %d, want redeem and menu", got)
+	}
+	// trial + renew + redeem + dropdown
+	if got := len(row(CloudAccountProps{PlanStatus: "Trial", TrialLabel: "Start trial", RenewLabel: "Renew", RedeemLabel: "Redeem"})); got != 4 {
+		t.Fatalf("plan actions = %d, want every optional action", got)
+	}
+	summaryTitle := cloudPlanRow(CloudAccountProps{PlanLabel: "Plan", PlanStatus: "Trial"}, 830, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
+	if len(summaryTitle.Children) != 2 {
+		t.Fatalf("plan summary title items = %d, want label and status tag", len(summaryTitle.Children))
+	}
+	// Narrow windows stack the summary above its actions.
+	narrow := cloudPlanRow(CloudAccountProps{PlanStatus: "Trial"}, 400, theme).(woxwidget.Container).Child.(woxwidget.Flex)
+	if narrow.Axis != woxwidget.Vertical {
+		t.Fatal("plan row must stack when narrow")
+	}
+}
+
+func TestCloudIntroShowsTrialBannerOnlyWhenProvided(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	intro := CloudIntroProps{Headline: "Wox Cloud Sync", Offers: []CloudOfferCardProps{{ID: "a"}}}
+	withoutBanner := cloudIntroHero(intro, CloudAccountProps{}, 900, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children
+	if len(withoutBanner) != 4 {
+		t.Fatalf("hero items = %d, want badge, headline, description and actions", len(withoutBanner))
+	}
+	intro.TrialBanner = "No credit card required · No automatic renewal"
+	withBanner := cloudIntroHero(intro, CloudAccountProps{}, 900, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children
+	if len(withBanner) != 5 {
+		t.Fatalf("hero items = %d, want trial caption below actions", len(withBanner))
+	}
+}
+
+func TestCloudSettingsPageOmitsPageHeaderOnlyWhenSignedOut(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	pageChildren := func(loggedIn bool) []woxwidget.Widget {
+		root := CloudSettingsPage(CloudSettingsPageProps{Width: 900, Height: 700, Title: "Cloud Sync", Account: CloudAccountProps{LoggedIn: loggedIn}, Theme: theme}).(woxwidget.Container)
+		content := root.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container)
+		return content.Child.(woxwidget.Flex).Children
+	}
+	if got := len(pageChildren(false)); got != 1 {
+		t.Fatalf("signed-out page children = %d, want 1 (centered intro without duplicate page header)", got)
+	}
+	if got := len(pageChildren(true)); got < 2 {
+		t.Fatalf("signed-in page children = %d, want page header plus account sections", got)
+	}
+}
+
+func TestCloudSettingsPageShowsLoadingPlaceholderInsteadOfIntroFlash(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	root := CloudSettingsPage(CloudSettingsPageProps{
+		Width: 900, Height: 700, LoadingPlaceholder: "Loading...", Intro: CloudIntroProps{Headline: "Fallback"}, Theme: theme,
+	}).(woxwidget.Container)
+	content := root.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container)
+	children := content.Child.(woxwidget.Flex).Children
+	if len(children) != 1 {
+		t.Fatalf("loading page children = %d, want 1 centered placeholder", len(children))
+	}
+	align, ok := children[0].(woxwidget.Align)
+	if !ok {
+		t.Fatalf("loading placeholder = %T, want Align", children[0])
+	}
+	if text, ok := align.Child.(woxwidget.Text); !ok || text.Value != "Loading..." {
+		t.Fatalf("loading placeholder child = %#v, want Text(\"Loading...\")", align.Child)
+	}
+}
+
+func TestCloudFormOverlayPlacesLegalLinksInlineBesideCheckbox(t *testing.T) {
+	theme := woxcomponent.ControlTheme{
+		Text:  woxui.Color{R: 245, G: 245, B: 247, A: 255},
+		Info:  woxui.Color{R: 64, G: 196, B: 255, A: 255},
+		Focus: woxui.Color{R: 245, G: 245, B: 247, A: 255},
+	}
+	var termsTapped, privacyTapped, checkboxTapped int
+	overlay := CloudFormOverlay(CloudFormOverlayProps{
+		Width:         900,
+		Height:        700,
+		PanelWidth:    408,
+		Title:         "注册",
+		Fields:        []CloudFormFieldProps{{ID: "cloud-form-field-3", Kind: "checkbox", Label: "我已阅读并同意", OnTap: func() { checkboxTapped++ }}},
+		LinkPrefix:    "我已阅读并同意",
+		LinkSeparator: "和",
+		Links: []CloudFormLinkProps{
+			{ID: "cloud-terms", Label: "《服务协议》", OnTap: func() { termsTapped++ }},
+			{ID: "cloud-privacy", Label: "《隐私政策》", OnTap: func() { privacyTapped++ }},
+		},
+		CancelLabel: "取消",
+		SubmitLabel: "确认",
+		Theme:       theme,
+	})
+
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return overlay })
+	host.AttachServices(translatedLabelHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
+	defer host.Dispose()
+
+	checkboxBounds, okCheckbox := host.BoundsForKey("cloud-form-field-3")
+	termsBounds, okTerms := host.BoundsForKey("cloud-terms")
+	privacyBounds, okPrivacy := host.BoundsForKey("cloud-privacy")
+	if !okCheckbox || !okTerms || !okPrivacy {
+		t.Fatalf("missing bounds: checkbox=%v terms=%v privacy=%v", okCheckbox, okTerms, okPrivacy)
+	}
+	if termsBounds.X <= checkboxBounds.X || privacyBounds.X <= termsBounds.X {
+		t.Fatalf("legal links should sit to the right of checkbox: checkbox=%+v terms=%+v privacy=%+v", checkboxBounds, termsBounds, privacyBounds)
+	}
+	if termsBounds.Y < checkboxBounds.Y-4 || termsBounds.Y > checkboxBounds.Y+checkboxBounds.Height+4 {
+		t.Fatalf("legal links should share the checkbox row vertically: checkbox=%+v terms=%+v", checkboxBounds, termsBounds)
+	}
+	tapBounds := func(bounds woxui.Rect) {
+		pos := woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: pos})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: pos})
+	}
+	tapBounds(termsBounds)
+	if termsTapped != 1 {
+		t.Fatalf("tap terms link: tapped=%d, want 1", termsTapped)
+	}
+	tapBounds(privacyBounds)
+	if privacyTapped != 1 {
+		t.Fatalf("tap privacy link: tapped=%d, want 1", privacyTapped)
+	}
+	_ = checkboxTapped
+}
+
+func TestCloudSettingsPageShowsMessageBannerNearTopNotBottom(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	root := CloudSettingsPage(CloudSettingsPageProps{
+		Width:        900,
+		Height:       700,
+		Title:        "Cloud Sync",
+		Account:      CloudAccountProps{LoggedIn: true, SectionLabel: "Account"},
+		Message:      "Something went wrong",
+		MessageColor: woxui.Color{R: 232, G: 95, B: 95, A: 255},
+		Theme:        theme,
+	}).(woxwidget.Container)
+	content := root.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container)
+	children := content.Child.(woxwidget.Flex).Children
+	// Expected order: PageHeader (0), Account SectionHeader (1), AccountCard (2), MessageBanner (3), Sync SectionHeader (4)...
+	if len(children) < 5 {
+		t.Fatalf("signed-in page children = %d", len(children))
+	}
+	bannerWrap, ok := children[3].(woxwidget.Container)
+	if !ok {
+		t.Fatalf("children[3] = %T, want message banner Container right below AccountCard", children[3])
+	}
+	if _, ok := bannerWrap.Child.(woxwidget.Container); !ok {
+		t.Fatalf("message banner child = %T, want WoxHintBox Container", bannerWrap.Child)
+	}
+}
+
+func TestCloudConfigNotesSummaryRowAndDialog(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	var opened, closed int
+	notes := CloudConfigNotesProps{
+		SectionLabel: "Config Sync Notes",
+		Tips:         "Special items",
+		ViewLabel:    "View",
+		CloseLabel:   "Close",
+		ItemLabel:    "Item",
+		ModeLabel:    "Mode",
+		Items:        []CloudConfigNoteProps{{Item: "Clipboard", Mode: "Partial"}},
+		OnOpen:       func() { opened++ },
+		OnClose:      func() { closed++ },
+	}
+	page := CloudSettingsPage(CloudSettingsPageProps{
+		Width:       900,
+		Height:      1600,
+		Title:       "Cloud Sync",
+		Account:     CloudAccountProps{LoggedIn: true, SectionLabel: "Account"},
+		ConfigNotes: notes,
+		Theme:       theme,
+	})
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return page })
+	host.AttachServices(translatedLabelHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 1600}, PixelSize: woxui.PixelSize{Width: 900, Height: 1600}, Scale: 1})
+	openBounds, ok := host.BoundsForKey("cloud-config-notes-open")
+	if !ok {
+		host.Dispose()
+		t.Fatal("missing cloud-config-notes-open button on CloudSettingsPage")
+	}
+	pos := woxui.Point{X: openBounds.X + openBounds.Width/2, Y: openBounds.Y + openBounds.Height/2}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: pos})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: pos})
+	host.Dispose()
+	if opened != 1 {
+		t.Fatalf("opened = %d, want 1", opened)
+	}
+
+	dialog := CloudConfigNotesDialog(CloudConfigNotesDialogProps{Width: 900, Height: 700, Notes: notes, Theme: theme})
+	dHost := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return dialog })
+	dHost.AttachServices(translatedLabelHostServices{})
+	dHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
+	closeBounds, ok := dHost.BoundsForKey("cloud-config-notes-close")
+	if !ok {
+		dHost.Dispose()
+		t.Fatal("missing cloud-config-notes-close button on CloudConfigNotesDialog")
+	}
+	cPos := woxui.Point{X: closeBounds.X + closeBounds.Width/2, Y: closeBounds.Y + closeBounds.Height/2}
+	dHost.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: cPos})
+	dHost.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: cPos})
+	dHost.Dispose()
+	if closed != 1 {
+		t.Fatalf("closed = %d, want 1", closed)
+	}
+}
+
+func TestCloudDeviceHeaderOmitsEmptyTips(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	header := cloudDeviceHeader(CloudDevicesProps{SectionLabel: "Devices", Tips: ""}, 830, theme).(woxwidget.Container)
+	section := header.Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
+	titleCol := section.Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.Flex)
+	if len(titleCol.Children) != 1 {
+		t.Fatalf("device header children = %d, want 1 when Tips is empty", len(titleCol.Children))
+	}
+}
+
+func TestCloudFormOverlayTrailingFieldLinkDoesNotClipInput(t *testing.T) {
+	theme := woxcomponent.ControlTheme{
+		Text:          woxui.Color{R: 245, G: 245, B: 247, A: 255},
+		TextSecondary: woxui.Color{R: 150, G: 150, B: 160, A: 255},
+	}
+	overlay := CloudFormOverlay(CloudFormOverlayProps{
+		Width:      900,
+		Height:     700,
+		PanelWidth: 408,
+		Title:      "登录",
+		Fields: []CloudFormFieldProps{
+			{ID: "cloud-form-field-0", Kind: "textbox", Label: "邮箱"},
+			{ID: "cloud-form-field-1", Kind: "textbox", Label: "密码", Protected: true},
+		},
+		FieldLink:   &CloudFormLinkProps{ID: "cloud-form-forgot", Label: "找回密码"},
+		CancelLabel: "取消",
+		SubmitLabel: "确认",
+		Theme:       theme,
+	})
+
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return overlay })
+	host.AttachServices(translatedLabelHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
+	defer host.Dispose()
+
+	dialogBounds, okDialog := host.BoundsForKey("cloud-form-dialog")
+	passwordBounds, okPassword := host.BoundsForKey("cloud-form-field-1")
+	cancelBounds, okCancel := host.BoundsForKey("cloud-form-cancel")
+	if !okDialog || !okPassword || !okCancel {
+		t.Fatalf("missing bounds: dialog=%v password=%v cancel=%v", okDialog, okPassword, okCancel)
+	}
+	if passwordBounds.Height < 34 {
+		t.Fatalf("password input height = %v, want 34 (clipped by label row)", passwordBounds.Height)
+	}
+	if passwordBounds.Y+passwordBounds.Height > cancelBounds.Y {
+		t.Fatalf("password input bottom (%v) overlaps actions top (%v)", passwordBounds.Y+passwordBounds.Height, cancelBounds.Y)
+	}
+	if passwordBounds.Y+passwordBounds.Height > dialogBounds.Y+dialogBounds.Height {
+		t.Fatalf("password input bottom (%v) exceeds dialog bottom (%v)", passwordBounds.Y+passwordBounds.Height, dialogBounds.Y+dialogBounds.Height)
 	}
 }

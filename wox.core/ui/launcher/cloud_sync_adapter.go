@@ -8,6 +8,7 @@ import (
 	"time"
 	woxcomponent "wox/ui/launcher/component"
 
+	"wox/account"
 	"wox/cloudsync"
 	"wox/common/icons"
 	"wox/plugin"
@@ -15,12 +16,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
-	"wox/util/diagnostic"
 )
-
-type cloudPlanTooltipState struct {
-	anchor woxui.Rect
-}
 
 // buildCloudSettingsPage maps cloud state into the portable cloud settings view.
 func (c *cloudSettingsController) buildCloudSettingsPage(snapshot settingsSnapshot, width, height, imageScale float32) woxwidget.Widget {
@@ -41,70 +37,133 @@ func (c *cloudSettingsController) buildCloudSettingsPage(snapshot settingsSnapsh
 		}
 	}
 	account.ActionWidth, sync.ActionWidth, devices.ActionWidth = actionWidth, actionWidth, actionWidth
+	loadingPlaceholder := ""
+	if (!snapshot.cloud.Loaded && snapshot.cloud.Loading) || (!snapshot.cloud.Account.LoggedIn && !snapshot.cloud.BillingLoaded && snapshot.cloud.BillingLoading) {
+		loadingPlaceholder = c.language.translate("i18n:ui_cloud_sync_loading")
+	}
+	var messageIcon *woxui.Image
+	if message != "" {
+		messageIcon = c.imageForTint(fromCoreImage(icons.Get(icons.ControlError)), &messageColor, physicalImageSize(16, imageScale))
+	}
 	return launcherview.CloudSettingsPage(launcherview.CloudSettingsPageProps{
-		Width:        width,
-		Height:       height,
-		Title:        c.language.translate("i18n:ui_cloud_sync"),
-		Description:  c.language.translate("i18n:ui_cloud_sync_description"),
-		Intro:        c.cloudIntroViewProps(snapshot, imageScale),
-		Account:      account,
-		Sync:         sync,
-		Devices:      devices,
-		Options:      c.cloudSyncOptionsViewProps(snapshot, imageScale),
-		ConfigNotes:  c.cloudConfigNotesViewProps(snapshot, imageScale),
-		Message:      message,
-		MessageColor: messageColor,
-		ActionMenu:   c.cloudActionMenuViewProps(snapshot),
-		Theme:        theme,
-		OnCloseMenu:  c.closeCloudActionMenu,
+		Width:              width,
+		Height:             height,
+		Title:              c.language.translate("i18n:ui_cloud_sync"),
+		Description:        c.language.translate("i18n:ui_cloud_sync_description"),
+		Intro:              c.cloudIntroViewProps(snapshot, imageScale),
+		Account:            account,
+		Offers:             c.cloudOffersViewProps(snapshot),
+		Sync:               sync,
+		Devices:            devices,
+		Options:            c.cloudSyncOptionsViewProps(snapshot, imageScale),
+		ConfigNotes:        c.cloudConfigNotesViewProps(snapshot, imageScale),
+		Message:            message,
+		MessageColor:       messageColor,
+		MessageIcon:        messageIcon,
+		LoadingPlaceholder: loadingPlaceholder,
+		ActionMenu:         c.cloudActionMenuViewProps(snapshot),
+		Theme:              theme,
+		OnCloseMenu:        c.closeCloudActionMenu,
 	})
 }
 
-// cloudIntroViewProps prepares the signed-out Flutter-equivalent product and plan summary.
+// cloudIntroViewProps prepares the signed-out product summary. Headline, trial banner and offers come from
+// the server so the commercial policy can change without a client release; i18n copy is the offline fallback.
 func (c *cloudSettingsController) cloudIntroViewProps(snapshot settingsSnapshot, imageScale float32) launcherview.CloudIntroProps {
 	iconTint := snapshot.palette.Text
-	freePrice := cloudBillingPriceText(snapshot.cloud.BillingPlan.Free.Price)
-	if freePrice == "" {
-		freePrice = "$0/month"
+	policy := snapshot.cloud.BillingPlan.Policy
+	banner := policy.TrialBanner
+	if banner == "" && policy.TrialDays > 0 {
+		banner = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_trial_banner"), "{days}", fmt.Sprint(policy.TrialDays))
 	}
-	proPrice := cloudBillingPriceWithTrial(c.language, snapshot.cloud.BillingPlan.Pro.Price, snapshot.cloud.BillingPlan.Pro.Trial, snapshot.cloud.BillingLoaded)
+	primaryCTA := c.language.translate("i18n:ui_cloud_sync_account_register")
+	if policy.TrialDays > 0 {
+		primaryCTA = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_start_trial"), "{days}", fmt.Sprint(policy.TrialDays))
+	}
 	return launcherview.CloudIntroProps{
-		SectionLabel: c.language.translate("i18n:ui_cloud_sync_intro_title"),
-		Headline:     c.language.translate("i18n:ui_cloud_sync_intro_headline"),
-		Description:  c.language.translate("i18n:ui_cloud_sync_intro_description"),
-		HeroIcon:     c.imageForTint(settingNavIconSource("data.cloudsync"), &iconTint, physicalImageSize(28, imageScale)),
-		HeroFallback: "☁",
-		FreeLabel:    c.language.translate("i18n:ui_cloud_sync_plan_free"),
-		ProLabel:     c.language.translate("i18n:ui_cloud_sync_plan_pro"),
-		Features: []launcherview.CloudIntroFeatureProps{
-			{Title: c.language.translate("i18n:ui_cloud_sync_intro_settings_title"), Description: c.language.translate("i18n:ui_cloud_sync_intro_settings_description"), Icon: c.imageForTint(settingNavIconSource("general"), &iconTint, physicalImageSize(17, imageScale)), FallbackIcon: "⚙"},
-			{Title: c.language.translate("i18n:ui_cloud_sync_intro_plugins_title"), Description: c.language.translate("i18n:ui_cloud_sync_intro_plugins_description"), Icon: c.imageForTint(settingNavIconSource("plugins"), &iconTint, physicalImageSize(17, imageScale)), FallbackIcon: "◇"},
-			{Title: c.language.translate("i18n:ui_cloud_sync_intro_keys_title"), Description: c.language.translate("i18n:ui_cloud_sync_intro_keys_description"), Icon: c.imageForTint(settingControlIconSource("key"), &iconTint, physicalImageSize(17, imageScale)), FallbackIcon: "⌁"},
-		},
-		PlanRows: []launcherview.CloudPlanRowProps{
-			{Label: c.language.translate("i18n:ui_cloud_sync_plan_row_price"), FreeValue: freePrice, ProValue: proPrice},
-			{Label: c.language.translate("i18n:ui_cloud_sync_plan_row_devices"), FreeValue: c.language.translate("i18n:ui_cloud_sync_plan_feature_two_devices"), ProValue: c.language.translate("i18n:ui_cloud_sync_plan_feature_unlimited_devices")},
-			{Label: c.language.translate("i18n:ui_cloud_sync_plan_row_sync_mode"), FreeValue: c.language.translate("i18n:ui_cloud_sync_plan_feature_manual_sync"), ProValue: c.language.translate("i18n:ui_cloud_sync_plan_feature_auto_sync")},
-			{Label: c.language.translate("i18n:ui_cloud_sync_plan_row_frequency"), FreeValue: c.language.translate("i18n:ui_cloud_sync_plan_feature_strict_sync_limit"), ProValue: c.language.translate("i18n:ui_cloud_sync_plan_feature_relaxed_sync_limit")},
-			{Label: c.language.translate("i18n:ui_cloud_sync_plan_row_scope"), FreeValue: c.language.translate("i18n:ui_cloud_sync_plan_scope_free"), ProValue: c.language.translate("i18n:ui_cloud_sync_plan_feature_everything_free")},
-		},
+		SectionLabel:    c.language.translate("i18n:ui_cloud_sync_intro_title"),
+		Headline:        cloudFirstNonEmpty(policy.Headline, c.language.translate("i18n:ui_cloud_sync_intro_headline")),
+		Description:     cloudFirstNonEmpty(policy.Subheadline, c.language.translate("i18n:ui_cloud_sync_intro_description")),
+		HeroIcon:        c.imageForTint(settingNavIconSource("data.cloudsync"), &iconTint, physicalImageSize(40, imageScale)),
+		HeroFallback:    "☁",
+		PrimaryCTALabel: primaryCTA,
+		TrialBanner:     banner,
+		Offers:          c.cloudOfferCardProps(snapshot, false),
 	}
 }
 
-// cloudBillingPriceWithTrial appends the localized free-trial hint to the Pro price.
-func cloudBillingPriceWithTrial(language *languageCatalog, price cloudBillingPlanPrice, trial *cloudBillingPlanTrial, loaded bool) string {
-	proPrice := cloudBillingPriceText(price)
-	if proPrice == "" {
-		if loaded {
-			return language.translate("i18n:ui_cloud_sync_plan_price_unavailable")
+func cloudFirstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
 		}
-		return language.translate("i18n:ui_cloud_sync_plan_price_loading")
 	}
-	trialText := cloudBillingTrialText(language, trial)
-	if trialText == "" {
-		return proPrice
+	return ""
+}
+
+// cloudOfferCardProps maps server offers to cards. Servers that predate server-driven plans only send a
+// Pro price, so that price becomes a single card and old backends stay purchasable.
+func (c *cloudSettingsController) cloudOfferCardProps(snapshot settingsSnapshot, purchasable bool) []launcherview.CloudOfferCardProps {
+	offers := snapshot.cloud.BillingPlan.Offers
+	if len(offers) == 0 {
+		price := cloudBillingPriceText(snapshot.cloud.BillingPlan.Pro.Price)
+		if price == "" {
+			return nil
+		}
+		offers = []cloudBillingOffer{{
+			Title: c.language.translate("i18n:ui_cloud_sync_plan_pro"), PriceFormatted: price,
+			BillingCycleLabel: cloudBillingTrialText(c.language, snapshot.cloud.BillingPlan.Pro.Trial), Recommended: true,
+		}}
 	}
-	return strings.ReplaceAll(strings.ReplaceAll(language.translate("i18n:ui_cloud_sync_plan_price_with_trial"), "{price}", proPrice), "{trial}", trialText)
+	enabled := snapshot.cloud.Busy == "" && !snapshot.cloud.Account.SessionExpired
+	cards := make([]launcherview.CloudOfferCardProps, 0, len(offers))
+	for _, offer := range offers {
+		offerID := offer.ID
+		card := launcherview.CloudOfferCardProps{
+			ID: offerID, Title: offer.Title, Badge: offer.Badge, Price: offer.PriceFormatted, PeriodLabel: offer.PeriodLabel,
+			Subtitle: offer.BillingCycleLabel, PaymentMethods: offer.PaymentMethods, Features: offer.Features,
+			CTALabel: cloudFirstNonEmpty(offer.CTALabel, c.language.translate("i18n:ui_cloud_sync_subscribe")), Recommended: offer.Recommended,
+			ShowCTA: purchasable, CTAEnabled: enabled,
+		}
+		if purchasable {
+			card.OnTap = func() { c.openCloudCheckout(offerID) }
+		}
+		cards = append(cards, card)
+	}
+	return cards
+}
+
+// cloudOffersViewProps shows purchase cards to signed-in accounts that need a pass, or that expanded them to renew early.
+func (c *cloudSettingsController) cloudOffersViewProps(snapshot settingsSnapshot) launcherview.CloudOffersProps {
+	acct := snapshot.cloud.Account
+	if !acct.LoggedIn {
+		return launcherview.CloudOffersProps{}
+	}
+	return launcherview.CloudOffersProps{
+		Visible:      !cloudPaidLongActive(acct, util.GetSystemTime()) || snapshot.cloud.OffersExpanded,
+		SectionLabel: c.language.translate("i18n:ui_cloud_sync_offers_section"),
+		Offers:       c.cloudOfferCardProps(snapshot, true),
+	}
+}
+
+// cloudRenewalWindow is how close to expiry a pass must be before purchase cards reappear on their own.
+const cloudRenewalWindow = 7 * 24 * time.Hour
+
+// cloudPaidLongActive reports an active paid entitlement that needs no purchase prompt yet. Subscriptions renew
+// themselves, and servers without entitlements only expose the plan name, so Pro there counts as active.
+func cloudPaidLongActive(status cloudAccountStatus, now time.Time) bool {
+	entitlement := status.Entitlement
+	if entitlement == nil {
+		return strings.EqualFold(status.Plan, "pro")
+	}
+	switch entitlement.Status {
+	case account.EntitlementStatusActiveSubscription:
+		return true
+	case account.EntitlementStatusActivePass:
+		return entitlement.ExpiresAt <= 0 || time.UnixMilli(entitlement.ExpiresAt).Sub(now) > cloudRenewalWindow
+	default:
+		return false
+	}
 }
 
 func cloudBillingTrialText(language *languageCatalog, trial *cloudBillingPlanTrial) string {
@@ -142,76 +201,98 @@ func cloudBillingPriceText(price cloudBillingPlanPrice) string {
 	return strings.ToUpper(price.Currency) + " " + amount + interval
 }
 
+// cloudPlanSummary resolves the status label, its color and the detail line from the server entitlement.
+// Servers without entitlements only report free or pro, so that plan name is the fallback.
+func (c *cloudSettingsController) cloudPlanSummary(snapshot settingsSnapshot) (string, woxui.Color, string) {
+	palette := snapshot.palette
+	status := snapshot.cloud.Account
+	if status.SessionExpired {
+		return c.language.translate("i18n:ui_cloud_sync_account_session_expired"), palette.Error, ""
+	}
+	entitlement := status.Entitlement
+	if entitlement == nil {
+		if strings.EqualFold(status.Plan, "pro") {
+			return c.language.translate("i18n:ui_cloud_sync_plan_pro_status"), palette.Success, c.language.translate("i18n:ui_cloud_sync_plan_status_tips")
+		}
+		return c.language.translate("i18n:ui_cloud_sync_plan_free_status"), palette.TextSecondary, c.language.translate("i18n:ui_cloud_sync_plan_status_tips")
+	}
+	label := entitlement.StatusLabel
+	color := palette.TextSecondary
+	switch entitlement.Status {
+	case account.EntitlementStatusTrial:
+		color = palette.Success
+		label = cloudFirstNonEmpty(label, c.language.translate("i18n:ui_cloud_sync_status_trial"))
+	case account.EntitlementStatusActivePass, account.EntitlementStatusActiveSubscription:
+		color = palette.Success
+		label = cloudFirstNonEmpty(label, c.language.translate("i18n:ui_cloud_sync_plan_pro_status"))
+	case account.EntitlementStatusLegacyFree:
+		label = cloudFirstNonEmpty(label, c.language.translate("i18n:ui_cloud_sync_status_legacy_free"))
+	case account.EntitlementStatusExpired:
+		color = palette.Error
+		label = cloudFirstNonEmpty(label, c.language.translate("i18n:ui_cloud_sync_status_expired"))
+	default:
+		label = cloudFirstNonEmpty(label, c.language.translate("i18n:ui_cloud_sync_status_none"))
+	}
+	return label, color, entitlement.StatusDetail
+}
+
+// cloudTrialActionLabel names the trial action with the server's trial length when it is known.
+func (c *cloudSettingsController) cloudTrialActionLabel(snapshot settingsSnapshot) string {
+	entitlement := snapshot.cloud.Account.Entitlement
+	if entitlement == nil || !entitlement.TrialEligible {
+		return ""
+	}
+	days := entitlement.TrialDays
+	if days <= 0 {
+		days = snapshot.cloud.BillingPlan.Policy.TrialDays
+	}
+	if days <= 0 {
+		return c.language.translate("i18n:ui_cloud_sync_start_trial_plain")
+	}
+	return strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_start_trial"), "{days}", fmt.Sprint(days))
+}
+
 // cloudAccountViewProps prepares translated account state and controller actions.
 func (c *cloudSettingsController) cloudAccountViewProps(snapshot settingsSnapshot, contentWidth, imageScale float32) launcherview.CloudAccountProps {
-	status := c.language.translate("i18n:ui_cloud_sync_plan_free_status")
-	if strings.EqualFold(snapshot.cloud.Account.Plan, "pro") {
-		status = c.language.translate("i18n:ui_cloud_sync_plan_pro_status")
-	}
-	if snapshot.cloud.Account.SessionExpired {
-		status = c.language.translate("i18n:ui_cloud_sync_account_session_expired")
+	status, statusColor, tips := c.cloudPlanSummary(snapshot)
+	acct := snapshot.cloud.Account
+	renewLabel := ""
+	if acct.Entitlement != nil && acct.Entitlement.Status == account.EntitlementStatusActivePass && cloudPaidLongActive(acct, util.GetSystemTime()) {
+		renewLabel = c.language.translate("i18n:ui_cloud_sync_renew")
+		if snapshot.cloud.OffersExpanded {
+			renewLabel = c.language.translate("i18n:ui_cloud_sync_offers_hide")
+		}
 	}
 	labelWidth := cloudSettingsLabelWidth(contentWidth, 220)
 	return launcherview.CloudAccountProps{
 		SectionLabel:           c.language.translate("i18n:ui_cloud_sync_account"),
-		LoggedIn:               snapshot.cloud.Account.LoggedIn,
+		LoggedIn:               acct.LoggedIn,
 		LabelWidth:             labelWidth,
 		LoginLabel:             c.language.translate("i18n:ui_cloud_sync_account_login"),
 		RegisterLabel:          c.language.translate("i18n:ui_cloud_sync_account_register"),
 		EmailLabel:             c.language.translate("i18n:ui_cloud_sync_account_email"),
-		Email:                  snapshot.cloud.Account.Email,
+		Email:                  acct.Email,
 		PlanLabel:              c.language.translate("i18n:ui_cloud_sync_plan_status"),
-		PlanTips:               c.language.translate("i18n:ui_cloud_sync_plan_status_tips"),
+		PlanTips:               tips,
 		PlanStatus:             status,
+		PlanStatusColor:        statusColor,
 		BillingLabel:           c.language.translate("i18n:ui_cloud_sync_billing_help"),
 		BillingTips:            c.language.translate("i18n:ui_cloud_sync_billing_help_tips"),
 		SupportLabel:           c.language.translate("i18n:ui_cloud_sync_contact_support"),
-		InfoIcon:               c.imageForTint(settingNavIconSource("about"), &snapshot.palette.TextSecondary, physicalImageSize(14, imageScale)),
 		SupportIcon:            c.imageForTint(settingControlIconSource("email"), &snapshot.palette.Text, physicalImageSize(16, imageScale)),
 		ActionsEnabled:         snapshot.cloud.Busy == "",
+		RedeemLabel:            c.language.translate("i18n:ui_cloud_sync_redeem_code"),
+		TrialLabel:             c.cloudTrialActionLabel(snapshot),
+		RenewLabel:             renewLabel,
 		OnLogin:                func() { c.openCloudAccountForm("login") },
 		OnRegister:             func() { c.openCloudAccountForm("register") },
 		OnOpenAccountMenu:      func() { c.toggleCloudActionMenu("account") },
 		OnOpenSubscriptionMenu: func() { c.toggleCloudActionMenu("subscription") },
-		OnPlanTooltip:          c.setCloudPlanTooltip,
+		OnRedeem:               c.openCloudRedeemForm,
+		OnTrial:                c.startCloudTrial,
+		OnRenew:                c.toggleCloudOffers,
 		OnSupport:              c.openCloudSupportEmail,
 	}
-}
-
-// setCloudPlanTooltip keeps the rich comparison inside the settings window instead of falling back to the native plain-text tooltip service.
-func (c *cloudSettingsController) setCloudPlanTooltip(inside bool, anchor woxui.Rect) {
-	if !inside {
-		c.settings.cloudPlanTooltipRevision.Add(1)
-		if c.settings.cloudPlanTooltip == nil {
-			return
-		}
-		c.settings.cloudPlanTooltip = nil
-		c.settings.invalidateSettingsWindow()
-		return
-	}
-	if c.settings.cloudPlanTooltip != nil && c.settings.cloudPlanTooltip.anchor == anchor {
-		return
-	}
-	c.ensureCloudBillingPlan()
-	revision := c.settings.cloudPlanTooltipRevision.Add(1)
-	util.Go(c.lifecycleCtx, "show cloud plan tooltip after dwell", func() {
-		if !c.waitHoverTooltipDelay(&c.settings.cloudPlanTooltipRevision, revision) {
-			return
-		}
-		apply := func() {
-			if revision != c.settings.cloudPlanTooltipRevision.Load() {
-				return
-			}
-			if c.settings.cloudPlanTooltip != nil && c.settings.cloudPlanTooltip.anchor == anchor {
-				return
-			}
-			c.settings.cloudPlanTooltip = &cloudPlanTooltipState{anchor: anchor}
-			c.settings.invalidateSettingsWindow()
-		}
-		if err := c.runOnUI("show cloud plan tooltip", apply); err != nil {
-			util.GetLogger().Warn(c.lifecycleCtx, "show cloud plan tooltip failed: "+diagnostic.ErrorKind(err))
-		}
-	})
 }
 
 // cloudSettingsLabelWidth keeps login-state fields on Flutter's wide-form grid while preserving room for their controls in narrow settings windows.
@@ -324,7 +405,11 @@ func (c *cloudSettingsController) cloudSyncPresentation(snapshot settingsSnapsho
 		return c.language.translate("i18n:ui_cloud_sync_sync_error"), state.LastError, errorColor, icons.ControlError
 	}
 	if !snapshot.cloud.Account.SyncEligible {
-		return c.language.translate("i18n:ui_cloud_sync_unsynced"), c.language.translate("i18n:ui_cloud_sync_subscription_required"), muted, icons.SettingsDataCloudsync
+		detail := c.language.translate("i18n:ui_cloud_sync_subscription_required")
+		if snapshot.cloud.Account.Entitlement != nil {
+			detail = c.language.translate("i18n:ui_cloud_sync_entitlement_required")
+		}
+		return c.language.translate("i18n:ui_cloud_sync_unsynced"), detail, muted, icons.SettingsDataCloudsync
 	}
 	if !cloudSyncReady(snapshot) {
 		return c.language.translate("i18n:ui_cloud_sync_unsynced"), "", muted, icons.SettingsDataCloudsync
@@ -461,8 +546,9 @@ func cloudDeviceInactive(device cloudDevice, now time.Time) bool {
 func (c *cloudSettingsController) cloudDevicesViewProps(snapshot settingsSnapshot, imageScale float32) launcherview.CloudDevicesProps {
 	items := make([]launcherview.CloudDeviceProps, 0, len(snapshot.cloud.Devices.Devices))
 	now := util.GetSystemTime()
+	limit, limited := cloudDeviceLimit(snapshot.cloud)
 	for index, device := range snapshot.cloud.Devices.Devices {
-		if strings.EqualFold(snapshot.cloud.Account.Plan, "pro") && device.RevokedAt > 0 {
+		if !limited && device.RevokedAt > 0 {
 			continue
 		}
 		if cloudDeviceInactive(device, now) {
@@ -484,7 +570,7 @@ func (c *cloudSettingsController) cloudDevicesViewProps(snapshot settingsSnapsho
 			CurrentLabel:  currentLabel,
 			Icon:          c.imageForTint(fromCoreImage(icons.Get(cloudDevicePlatformIcon(device.Platform))), &snapshot.palette.TextSecondary, physicalImageSize(24, imageScale)),
 			RevokeLabel:   c.language.translate("i18n:ui_cloud_sync_devices_revoke"),
-			ShowRevoke:    !strings.EqualFold(snapshot.cloud.Account.Plan, "pro") && !device.Current && device.RevokedAt == 0,
+			ShowRevoke:    limited && !device.Current && device.RevokedAt == 0,
 			RevokeEnabled: snapshot.cloud.Busy == "",
 			OnRevoke: func() {
 				c.runCloudAction("revoke", func(ctx context.Context) error {
@@ -494,12 +580,12 @@ func (c *cloudSettingsController) cloudDevicesViewProps(snapshot settingsSnapsho
 			},
 		})
 	}
-	tips := c.language.translate("i18n:ui_cloud_sync_devices_pro_tips")
-	if !strings.EqualFold(snapshot.cloud.Account.Plan, "pro") {
-		limit := 2
-		if snapshot.cloud.Devices.DeviceLimit != nil && *snapshot.cloud.Devices.DeviceLimit > 0 {
-			limit = *snapshot.cloud.Devices.DeviceLimit
-		}
+	var tips string
+	if entitlement := snapshot.cloud.Account.Entitlement; entitlement != nil && strings.TrimSpace(entitlement.DevicesTip) != "" {
+		tips = entitlement.DevicesTip
+	} else if !snapshot.cloud.Account.SyncEligible {
+		tips = c.language.translate("i18n:ui_cloud_sync_entitlement_required")
+	} else if limited {
 		tips = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_devices_free_tips"), "{count}", fmt.Sprint(snapshot.cloud.Devices.DeviceCount))
 		tips = strings.ReplaceAll(tips, "{limit}", fmt.Sprint(limit))
 	}
@@ -514,6 +600,17 @@ func (c *cloudSettingsController) cloudDevicesViewProps(snapshot settingsSnapsho
 		Items:           items,
 		OnRefresh:       func() { util.Go(c.lifecycleCtx, "reload cloud sync devices", c.reloadCloudSync) },
 	}
+}
+
+// cloudDeviceLimit returns the server-enforced device cap; limited is false when the plan has no cap.
+func cloudDeviceLimit(snapshot cloudSettingsSnapshot) (limit int, limited bool) {
+	if snapshot.Devices.DeviceLimit != nil && *snapshot.Devices.DeviceLimit > 0 {
+		return *snapshot.Devices.DeviceLimit, true
+	}
+	if snapshot.Account.SyncLimits.DeviceLimit != nil && *snapshot.Account.SyncLimits.DeviceLimit > 0 {
+		return *snapshot.Account.SyncLimits.DeviceLimit, true
+	}
+	return 0, false
 }
 
 // cloudDevicePlatformIcon keeps platform aliases consistent with device labels.
@@ -652,12 +749,26 @@ func (c *cloudSettingsController) cloudConfigNotesViewProps(snapshot settingsSna
 	return launcherview.CloudConfigNotesProps{
 		SectionLabel: c.language.translate("i18n:ui_cloud_sync_config_notes"),
 		Tips:         c.language.translate("i18n:ui_cloud_sync_config_notes_tips"),
+		ViewLabel:    c.language.translate("i18n:ui_cloud_sync_config_notes_view"),
+		CloseLabel:   c.language.translate("i18n:ui_close"),
 		ItemLabel:    c.language.translate("i18n:ui_cloud_sync_config_notes_item"),
 		ModeLabel:    c.language.translate("i18n:ui_cloud_sync_config_notes_mode"),
 		InfoIcon:     c.imageForTint(settingNavIconSource("about"), &snapshot.palette.TextSecondary, physicalImageSize(14, imageScale)),
 		Items:        items,
 		OnTooltip:    c.setSettingChoiceTooltip,
+		OnOpen:       c.openCloudConfigNotesDialog,
+		OnClose:      c.closeCloudConfigNotesDialog,
 	}
+}
+
+// buildCloudConfigNotesOverlay maps the sync config notes table into a modal dialog.
+func (c *cloudSettingsController) buildCloudConfigNotesOverlay(snapshot settingsSnapshot, width, height, imageScale float32) woxwidget.Widget {
+	return launcherview.CloudConfigNotesDialog(launcherview.CloudConfigNotesDialogProps{
+		Width:  width,
+		Height: height,
+		Notes:  c.cloudConfigNotesViewProps(snapshot, imageScale),
+		Theme:  snapshot.palette,
+	})
 }
 
 // cloudActionMenuViewProps prepares the active account or subscription menu.
@@ -676,13 +787,13 @@ func (c *cloudSettingsController) cloudActionMenuViewProps(snapshot settingsSnap
 	}
 	top := float32(145)
 	if snapshot.cloud.ActionMenu == "subscription" {
-		billingLabel := c.language.translate("i18n:ui_cloud_sync_subscribe")
-		if strings.EqualFold(snapshot.cloud.Account.Plan, "pro") {
-			billingLabel = c.language.translate("i18n:ui_cloud_sync_manage_subscription")
-		}
-		actions = []menuAction{
-			{id: "refresh", label: c.language.translate("i18n:ui_cloud_sync_refresh_status"), action: "refresh"},
-			{id: "billing", label: billingLabel, action: "billing"},
+		actions = []menuAction{{id: "refresh", label: c.language.translate("i18n:ui_cloud_sync_refresh_status"), action: "refresh"}}
+		// The portal only exists once the account has paid through Stripe. Servers without entitlements
+		// have no purchase cards, so the menu keeps its subscribe entry there.
+		if cloudCanManageBilling(snapshot.cloud.Account) {
+			actions = append(actions, menuAction{id: "billing", label: c.language.translate("i18n:ui_cloud_sync_manage_subscription"), action: "billing"})
+		} else if snapshot.cloud.Account.Entitlement == nil {
+			actions = append(actions, menuAction{id: "billing", label: c.language.translate("i18n:ui_cloud_sync_subscribe"), action: "billing"})
 		}
 		top = 205
 	}
@@ -786,11 +897,13 @@ func (c *cloudSettingsController) buildCloudFormOverlay(snapshot *cloudFormSnaps
 	}
 
 	linkPrefix := ""
+	linkSeparator := ""
 	links := []launcherview.CloudFormLinkProps{}
 	var fieldLink *launcherview.CloudFormLinkProps
 	switch snapshot.kind {
 	case "register":
 		linkPrefix = c.language.translate("i18n:ui_cloud_sync_account_accept_prefix")
+		linkSeparator = c.language.translate("i18n:ui_cloud_sync_account_accept_and")
 		links = append(links,
 			launcherview.CloudFormLinkProps{ID: "cloud-terms", Label: c.language.translate("i18n:ui_cloud_sync_account_terms"), Width: 112, OnTap: func() { c.openCloudLegalPage("/terms") }},
 			launcherview.CloudFormLinkProps{ID: "cloud-privacy", Label: c.language.translate("i18n:ui_cloud_sync_account_privacy"), Width: 112, OnTap: func() { c.openCloudLegalPage("/privacy") }},
@@ -798,7 +911,7 @@ func (c *cloudSettingsController) buildCloudFormOverlay(snapshot *cloudFormSnaps
 	case "login":
 		fieldLink = &launcherview.CloudFormLinkProps{ID: "cloud-forgot-password", Label: c.language.translate("i18n:ui_cloud_sync_account_reset_request"), Width: 96, OnTap: func() { c.openCloudAccountForm("reset-request") }}
 	case "verify":
-		links = append(links, launcherview.CloudFormLinkProps{ID: "cloud-resend-code", Label: "Resend code", Width: 112, OnTap: c.resendCloudVerification})
+		links = append(links, launcherview.CloudFormLinkProps{ID: "cloud-resend-code", Label: c.language.translate("i18n:ui_cloud_sync_account_resend"), Width: 112, OnTap: c.resendCloudVerification})
 	}
 
 	feedback := c.language.translate(snapshot.notice)
@@ -816,14 +929,16 @@ func (c *cloudSettingsController) buildCloudFormOverlay(snapshot *cloudFormSnaps
 	if snapshot.kind == "register" && snapshot.values["AcceptedLegal"] != "true" {
 		submitEnabled = false
 	}
+	description := strings.ReplaceAll(c.language.translate(cloudFormDescription(snapshot)), "{0}", snapshot.email)
 	return launcherview.CloudFormOverlay(launcherview.CloudFormOverlayProps{
 		Width:         width,
 		Height:        height,
 		PanelWidth:    panelWidth,
 		Title:         c.language.translate(snapshot.title),
-		Description:   c.language.translate(cloudFormDescription(snapshot)),
+		Description:   description,
 		Fields:        fields,
 		LinkPrefix:    linkPrefix,
+		LinkSeparator: linkSeparator,
 		Links:         links,
 		FieldLink:     fieldLink,
 		Feedback:      feedback,
@@ -843,13 +958,15 @@ func cloudFormDescription(snapshot *cloudFormSnapshot) string {
 	case "login", "register":
 		return ""
 	case "verify":
-		return "Enter the verification code sent to " + snapshot.email + "."
+		return "i18n:ui_cloud_sync_account_verify_message"
 	case "reset-request":
-		return "Enter your account email and Wox will send a password reset code."
+		return "i18n:ui_cloud_sync_account_reset_request_description"
 	case "reset-confirm":
-		return "Enter the reset code from your email and choose a new 12-character password."
+		return "i18n:ui_cloud_sync_account_reset_confirm_description"
 	case "change-password":
-		return "Confirm the current password before setting a new 12-character password."
+		return "i18n:ui_cloud_sync_account_change_password_description"
+	case "redeem":
+		return "i18n:ui_cloud_sync_redeem_code_description"
 	case "bootstrap":
 		if snapshot.hasRemoteData {
 			return "i18n:ui_cloud_sync_bootstrap_restore_description"

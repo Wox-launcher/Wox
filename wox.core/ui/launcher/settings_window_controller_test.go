@@ -12,7 +12,6 @@ func TestSettingsWindowSessionTransitionsDropPageOverlays(t *testing.T) {
 	c := &app.settingsWindow
 	showOverlays := func() {
 		c.demo = &settingsDemoState{kind: "query-hotkeys"}
-		c.cloudPlanTooltip = &cloudPlanTooltipState{}
 		c.inlineTooltip = &settingsInlineTooltipState{Text: "tip"}
 	}
 
@@ -21,7 +20,7 @@ func TestSettingsWindowSessionTransitionsDropPageOverlays(t *testing.T) {
 	if !c.open || c.tab != "hotkey" || c.row != 0 {
 		t.Fatalf("session = open %t tab %q row %d, want open on hotkey row 0", c.open, c.tab, c.row)
 	}
-	if c.demo != nil || c.cloudPlanTooltip != nil || c.inlineTooltip != nil {
+	if c.demo != nil || c.inlineTooltip != nil {
 		t.Fatal("opening Settings must drop overlays anchored to the previous page")
 	}
 
@@ -29,7 +28,7 @@ func TestSettingsWindowSessionTransitionsDropPageOverlays(t *testing.T) {
 	showOverlays()
 	demoRevision := c.demoRevision.Load()
 	c.selectTabLocked("ai")
-	if c.tab != "ai" || c.row != 0 || c.demo != nil || c.cloudPlanTooltip != nil || c.inlineTooltip != nil {
+	if c.tab != "ai" || c.row != 0 || c.demo != nil || c.inlineTooltip != nil {
 		t.Fatal("switching tabs must reset the row and overlays")
 	}
 	if c.demoRevision.Load() == demoRevision {
@@ -45,7 +44,7 @@ func TestSettingsWindowSessionTransitionsDropPageOverlays(t *testing.T) {
 	if c.open || c.saving || c.flash != "" || c.flashTimer != nil {
 		t.Fatal("closing Settings must release session state")
 	}
-	if c.demo != nil || c.cloudPlanTooltip != nil || c.inlineTooltip != nil {
+	if c.demo != nil || c.inlineTooltip != nil {
 		t.Fatal("closing Settings must drop overlays")
 	}
 	if c.endSessionLocked() {

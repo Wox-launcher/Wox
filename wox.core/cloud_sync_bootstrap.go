@@ -6,6 +6,7 @@ import (
 	"wox/account"
 	"wox/cloudsync"
 	"wox/cloudsync/settingadapter"
+	"wox/i18n"
 	"wox/setting"
 	"wox/ui"
 	"wox/updater"
@@ -19,6 +20,10 @@ func initCloudSync(ctx context.Context) {
 
 	baseURL := resolveCloudSyncBaseURL(ctx)
 	accountService := account.NewService(baseURL)
+	accountService.SetAppVersion(updater.CURRENT_VERSION)
+	accountService.SetLangProvider(func() string {
+		return string(i18n.GetI18nManager().GetCurrentLangCode())
+	})
 	account.SetService(accountService)
 	accountService.StartTokenRefresh(ctx)
 	deviceProvider := cloudsync.NewDatabaseDeviceProvider()
@@ -67,14 +72,21 @@ func initCloudSync(ctx context.Context) {
 	cloudsync.SetService(service)
 }
 
-// cloudSyncAutoSyncAllowedFromAccount keeps scheduled sync execution tied to the local account plan.
+// cloudSyncAutoSyncAllowedFromAccount keeps scheduled sync execution tied to the server-resolved entitlement.
 func cloudSyncAutoSyncAllowedFromAccount(ctx context.Context) bool {
 	accountService := account.GetService()
 	if accountService == nil {
 		return false
 	}
 	status := accountService.Status(ctx)
-	return status.LoggedIn && status.SyncEligible && status.SyncEnabled && status.Plan == "pro"
+	if !status.LoggedIn || !status.SyncEligible || !status.SyncEnabled {
+		return false
+	}
+	// Servers older than the entitlement rollout only report the plan name.
+	if status.Entitlement == nil {
+		return status.Plan == "pro"
+	}
+	return status.AutoSyncAllowed
 }
 
 type cloudSyncUIProgressNotifier struct{}

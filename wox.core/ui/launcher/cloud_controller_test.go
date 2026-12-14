@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 // cloudFakeService serves typed cloud operations with optional blocking.
 type cloudFakeService struct {
+	contract.Services
 	mu sync.Mutex
 
 	account account.Status
@@ -23,11 +25,14 @@ type cloudFakeService struct {
 	plugins []contract.PluginCatalogItem
 	plan    account.BillingPlan
 
-	accountErr error
-	syncErr    error
-	devicesErr error
-	pluginsErr error
-	planErr    error
+	accountErr   error
+	syncErr      error
+	devicesErr   error
+	pluginsErr   error
+	planErr      error
+	bootstrap    contract.CloudBootstrapStatus
+	bootstrapErr error
+	startErr     error
 
 	// Blocking: when pathSel matches, entered is closed and the call blocks on release.
 	entered chan<- struct{}
@@ -67,6 +72,14 @@ func (f *cloudFakeService) BillingPlan(_ context.Context, _ string) (account.Bil
 func (f *cloudFakeService) Plugins(_ context.Context, _ string, _ contract.PluginCatalog) ([]contract.PluginCatalogItem, error) {
 	f.operation("/plugin/installed")
 	return append([]contract.PluginCatalogItem(nil), f.plugins...), f.pluginsErr
+}
+
+func (f *cloudFakeService) CloudBootstrapStatus(_ context.Context, _ string) (contract.CloudBootstrapStatus, error) {
+	return f.bootstrap, f.bootstrapErr
+}
+
+func (f *cloudFakeService) StartCloudBootstrap(_ context.Context, _ string, _ string) error {
+	return f.startErr
 }
 
 func newCloudControllerDeps() (CommonDeps, *int) {
@@ -141,7 +154,7 @@ func TestCloudControllerReloadSuccess(t *testing.T) {
 	deps, invalidateCalled := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
 	service := &cloudFakeService{
-		account: account.Status{LoggedIn: true, Email: "u@x.com", SyncEnabled: true},
+		account: account.Status{LoggedIn: true, Email: "u@x.com", SyncEnabled: true, SyncEligible: true},
 		sync:    cloudsync.ServiceStatus{Enabled: true},
 		devices: cloudsync.CloudSyncDeviceListResponse{Devices: []cloudsync.CloudSyncDevice{{DeviceID: "d1"}}},
 		plugins: []contract.PluginCatalogItem{{ID: "p1", Name: "Plugin One"}},
@@ -334,5 +347,91 @@ func TestCloudControllerReloadBillingPlan(t *testing.T) {
 	}
 	if got := c.BillingPlan().Pro.Price.Formatted; got != "" {
 		t.Fatalf("failed plan fetch should keep empty price, got %q", got)
+	}
+}
+
+func TestCloudControllerPreloadAndBillingRevisionGuard(t *testing.T) {
+	deps, _ := newCloudControllerDeps()
+	c := newCloudSettingsController(deps)
+
+	// Cold preload marks Loading while in flight and warms both account/sync and billing plan.
+	c.services = &cloudFakeService{
+		account: account.Status{LoggedIn: false},
+		sync:    cloudsync.ServiceStatus{Enabled: false},
+		plan:    account.BillingPlan{SchemaVersion: 2, Policy: &account.BillingPlanPolicy{Headline: "Server Headline"}},
+	}
+	c.lifecycleCtx = context.Background()
+	c.preloadCloudSync()
+	if !c.Loaded() || c.Loading() {
+		t.Fatalf("cold preload should mark Loaded=true Loading=false, got Loaded=%v Loading=%v", c.Loaded(), c.Loading())
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !c.BillingLoaded() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !c.BillingLoaded() || c.BillingPlan().Policy.Headline != "Server Headline" {
+		t.Fatalf("preload should fetch billing plan, got loaded=%v headline=%q", c.BillingLoaded(), c.BillingPlan().Policy.Headline)
+	}
+
+	// Warm preload keeps Loading=false and refreshes silently.
+	c.services = &cloudFakeService{
+		account: account.Status{LoggedIn: true, Email: "warm@x.com"},
+		sync:    cloudsync.ServiceStatus{Enabled: true},
+	}
+	c.preloadCloudSync()
+	if c.Loading() || c.Account().Email != "warm@x.com" {
+		t.Fatalf("warm preload should refresh silently, got Loading=%v Email=%q", c.Loading(), c.Account().Email)
+	}
+}
+
+func TestCloudControllerSkipsDevicesWhenNotSyncEligible(t *testing.T) {
+	deps, _ := newCloudControllerDeps()
+	c := newCloudSettingsController(deps)
+	service := &cloudFakeService{
+		account:    account.Status{LoggedIn: true, Email: "new@x.com", SyncEligible: false},
+		sync:       cloudsync.ServiceStatus{Enabled: false},
+		devicesErr: errors.New("subscription_required"),
+	}
+	c.ReloadCloudSync(context.Background(), service, "session", nil, true)
+	snap := c.Snapshot()
+	if !c.Loaded() {
+		t.Fatal("Loaded should be true when account and sync status succeed")
+	}
+	if snap.Error != "" {
+		t.Fatalf("Error = %q, want empty because devices list should not be fetched without entitlement", snap.Error)
+	}
+}
+
+func TestCloudBootstrapOpensRecoveryFormWithoutRemoteKeyAndKeepsError(t *testing.T) {
+	service := &cloudFakeService{
+		account:   account.Status{LoggedIn: true, SyncEligible: true},
+		bootstrap: contract.CloudBootstrapStatus{HasRemoteKey: false, HasRemoteData: false},
+		startErr:  errors.New("cloud sync key is missing"),
+	}
+	deps, _ := newCloudControllerDeps()
+	app := bindTestApp(&App{services: service, cloudSettings: newCloudSettingsController(deps)})
+	t.Cleanup(app.stopDecorationTimer)
+	c := app.cloudSettings
+	c.SetSync(cloudSyncStatus{KeyStatus: cloudSyncKeyStatus{Available: true}})
+
+	// Even when a stale local key is present, missing remote key must open the recovery-code form.
+	c.beginCloudBootstrap()
+	deadline := time.Now().Add(2 * time.Second)
+	for c.Form() == nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if c.Form() == nil || c.Form().kind != "bootstrap" {
+		t.Fatalf("Form = %+v, want bootstrap recovery form", c.Form())
+	}
+
+	// runCloudBootstrap must keep its error visible after reloadCloudSync clears previous errors.
+	c.SetForm(nil)
+	c.runCloudBootstrap("secret")
+	deadline = time.Now().Add(2 * time.Second)
+	for (c.Busy() != "" || c.Error() == "") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !strings.Contains(c.Error(), "cloud sync key is missing") {
+		t.Fatalf("Error = %q, want bootstrap error preserved after reload", c.Error())
 	}
 }

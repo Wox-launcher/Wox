@@ -42,15 +42,13 @@ type settingsWindowController struct {
 	// until the pointer click that caused the blur either saves another setting or releases.
 	pendingBuiltInText *pendingBuiltInText
 	// flash names the row highlighted after search navigation until flashTimer clears it.
-	flash                    string
-	flashTimer               *time.Timer
-	inlineTooltip            *settingsInlineTooltipState
-	inlineTooltipRevision    atomic.Uint64
-	cloudPlanTooltip         *cloudPlanTooltipState
-	cloudPlanTooltipRevision atomic.Uint64
-	demo                     *settingsDemoState
-	demoRevision             atomic.Uint64
-	choiceTooltipRevision    atomic.Uint64
+	flash                 string
+	flashTimer            *time.Timer
+	inlineTooltip         *settingsInlineTooltipState
+	inlineTooltipRevision atomic.Uint64
+	demo                  *settingsDemoState
+	demoRevision          atomic.Uint64
+	choiceTooltipRevision atomic.Uint64
 }
 
 // bindSettingsWindow supplies rendering and feature handoffs to the native window owner.
@@ -178,8 +176,6 @@ func (c *settingsWindowController) endSessionLocked() bool {
 // clearOverlaysLocked hides hover overlays and bumps their revisions so pending delayed
 // shows are discarded.
 func (c *settingsWindowController) clearOverlaysLocked() {
-	c.cloudPlanTooltip = nil
-	c.cloudPlanTooltipRevision.Add(1)
 	c.inlineTooltip = nil
 	c.inlineTooltipRevision.Add(1)
 	c.demo = nil

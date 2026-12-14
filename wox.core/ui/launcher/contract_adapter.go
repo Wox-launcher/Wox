@@ -382,6 +382,7 @@ func (a *App) CloudSyncProgressChanged(_ context.Context, progress cloudsync.Clo
 
 // RefreshAccountStatus reloads the authoritative account and sync snapshot.
 func (a *App) RefreshAccountStatus(_ context.Context) error {
+	a.cloudSettings.SetOffersExpanded(false)
 	util.Go(a.lifecycleCtx, "refresh account status", a.cloudSettings.reloadCloudSync)
 	return nil
 }

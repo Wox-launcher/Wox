@@ -118,3 +118,17 @@ func TestCloudSyncHistorySummarySize(t *testing.T) {
 		t.Fatalf("failure subtitle lost its error: %q", got)
 	}
 }
+
+func TestCloudSyncPluginPlanLabelUsesEntitlement(t *testing.T) {
+	p := &CloudSyncPlugin{}
+	ctx := context.Background()
+	if got := p.planLabel(ctx, account.Status{Plan: "pro", Entitlement: &account.Entitlement{StatusLabel: "7-day trial · 6 days left"}}); got != "7-day trial · 6 days left" {
+		t.Fatalf("entitlement planLabel = %q", got)
+	}
+	if got := p.planLabel(ctx, account.Status{Plan: "pro"}); got != p.tr(ctx, "ui_cloud_sync_plan_pro") {
+		t.Fatalf("legacy pro fallback = %q", got)
+	}
+	if got := p.planLabel(ctx, account.Status{Plan: "free"}); got != p.tr(ctx, "ui_cloud_sync_plan_free") {
+		t.Fatalf("legacy free fallback = %q", got)
+	}
+}

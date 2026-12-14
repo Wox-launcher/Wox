@@ -4,20 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"wox/account"
 	"wox/cloudsync"
+	"wox/network"
 	"wox/ui/contract"
 	"wox/util/diagnostic"
 )
 
-// AccountStatus returns current local account state.
+// AccountStatus refreshes the signed-in account's entitlement from the server when online
+// and falls back to the cached local state if the network request fails.
 func (s *CoreServices) AccountStatus(ctx context.Context, sessionID string) (account.Status, error) {
 	service := account.GetService()
 	if service == nil {
 		return account.Status{}, nil
 	}
-	return service.Status(uiServiceContext(ctx, sessionID)), nil
+	ctx = uiServiceContext(ctx, sessionID)
+	status := service.Status(ctx)
+	if status.LoggedIn && !status.SessionExpired && !network.IsOffline() {
+		refreshCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		if err := service.RefreshAccount(refreshCtx); err != nil {
+			logger.Warn(ctx, "failed to refresh cloud account status: "+diagnostic.ErrorKind(err))
+		}
+		cancel()
+		status = service.Status(ctx)
+	}
+	return status, nil
 }
 
 // CloudSyncStatus returns local sync state when the account is eligible and logged in.
@@ -65,13 +78,13 @@ func (s *CoreServices) CloudDevices(ctx context.Context, sessionID string) (clou
 	return *response, nil
 }
 
-// BillingPlan returns display pricing for account settings.
+// BillingPlan returns server-driven offers and trial policy for the Cloud Sync page.
 func (s *CoreServices) BillingPlan(ctx context.Context, sessionID string) (account.BillingPlan, error) {
 	service := account.GetService()
 	if service == nil {
 		return account.BillingPlan{}, errors.New("account service is not configured")
 	}
-	return service.GetBillingPlan(uiServiceContext(ctx, sessionID))
+	return service.GetBillingPlan(uiServiceContext(ctx, sessionID), accountRequestLang(""))
 }
 
 // LoginAccount authenticates an existing account using the account API locale set.
@@ -166,9 +179,41 @@ func (s *CoreServices) BillingSession(ctx context.Context, sessionID string, kin
 	}
 	ctx = uiServiceContext(ctx, sessionID)
 	if kind == contract.BillingSessionCheckout {
-		return service.CreateCheckoutSession(ctx)
+		return service.CreateCheckoutSession(ctx, "")
 	}
 	return service.CreatePortalSession(ctx)
+}
+
+// CreateCloudCheckoutSession starts hosted checkout for the chosen offer.
+func (s *CoreServices) CreateCloudCheckoutSession(ctx context.Context, sessionID string, offerID string) (account.BillingSession, error) {
+	service, err := configuredAccountService()
+	if err != nil {
+		return account.BillingSession{}, err
+	}
+	return service.CreateCheckoutSession(uiServiceContext(ctx, sessionID), offerID)
+}
+
+// StartCloudTrial activates the card-free trial, sending this device's stable id so the server can limit abuse.
+func (s *CoreServices) StartCloudTrial(ctx context.Context, sessionID string) error {
+	service, err := configuredAccountService()
+	if err != nil {
+		return err
+	}
+	ctx = uiServiceContext(ctx, sessionID)
+	deviceID, err := cloudsync.NewDatabaseDeviceProvider().DeviceID(ctx)
+	if err != nil {
+		return err
+	}
+	return service.StartTrial(ctx, deviceID, accountRequestLang(""))
+}
+
+// RedeemCloudCode exchanges a redeem code for Pro time.
+func (s *CoreServices) RedeemCloudCode(ctx context.Context, sessionID string, code string) (account.RedeemCodeResult, error) {
+	service, err := configuredAccountService()
+	if err != nil {
+		return account.RedeemCodeResult{}, err
+	}
+	return service.RedeemCode(uiServiceContext(ctx, sessionID), code, accountRequestLang(""))
 }
 
 // CloudBootstrapStatus returns the remote data and key state needed by recovery UI.

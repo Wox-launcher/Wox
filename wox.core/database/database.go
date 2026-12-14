@@ -121,6 +121,10 @@ type AccountState struct {
 	DeviceCount     int
 	SyncEnabled     bool
 	SessionExpired  bool
+	// AutoSyncAllowed mirrors the server-resolved entitlement so scheduled sync does not depend on plan names.
+	AutoSyncAllowed bool
+	// EntitlementJSON caches the server-provided entitlement (status, expiry, labels) for offline display.
+	EntitlementJSON string `gorm:"type:text"`
 	UpdatedAt       int64
 }
 

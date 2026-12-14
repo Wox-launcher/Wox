@@ -73,6 +73,8 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		overlay = a.buildShowDisplayPickerOverlay(snapshot, width, height)
 	} else if snapshot.general.ChoicePicker != nil {
 		overlay = a.generalSettings.buildSettingChoicePickerOverlay(snapshot.general.ChoicePicker, snapshot.palette, width, height, frame.Scale)
+	} else if snapshot.cloud.ConfigNotesOpen {
+		overlay = a.cloudSettings.buildCloudConfigNotesOverlay(snapshot, width, height, frame.Scale)
 	} else if snapshot.cloud.PluginDialog != nil {
 		overlay = a.cloudSettings.buildCloudPluginExclusionOverlay(snapshot.cloud.PluginDialog, snapshot.palette, width, height, frame.Scale)
 	} else if snapshot.cloud.Form != nil {
@@ -83,8 +85,6 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		overlay = a.themeSettings.buildAutoThemeEditorOverlay(snapshot, width, height, frame.Scale)
 	} else if a.settingsWindow.demo != nil {
 		overlay, overlayLeft, overlayTop = a.buildSettingsDemoOverlay(snapshot, width, height)
-	} else if snapshot.tab == "cloud" && a.settingsWindow.cloudPlanTooltip != nil {
-		overlay, overlayLeft, overlayTop = launcherview.CloudPlanTooltipOverlay(a.cloudSettings.cloudIntroViewProps(snapshot, frame.Scale), a.settingsWindow.cloudPlanTooltip.anchor, width, height, snapshot.palette)
 	}
 	if snapshot.tableEditor != nil && a.settingsWindow.demo != nil {
 		demo, left, top := a.buildSettingsDemoOverlay(snapshot, width, height)

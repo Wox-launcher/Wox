@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,13 +24,14 @@ import (
 )
 
 const (
-	defaultBaseURL    = "https://sync.woxlauncher.com"
-	accountStateID    = 1
-	keyringService    = "wox.account"
-	accessTokenKey    = "access_token"
-	refreshTokenKey   = "refresh_token"
-	accessExpiresKey  = "access_expires_at"
-	refreshExpiresKey = "refresh_expires_at"
+	defaultBaseURL       = "https://sync.woxlauncher.com"
+	billingSchemaVersion = "2"
+	accountStateID       = 1
+	keyringService       = "wox.account"
+	accessTokenKey       = "access_token"
+	refreshTokenKey      = "refresh_token"
+	accessExpiresKey     = "access_expires_at"
+	refreshExpiresKey    = "refresh_expires_at"
 
 	tokenRefreshLeadTime   = 2 * time.Minute
 	tokenRefreshIdleDelay  = 5 * time.Minute
@@ -38,6 +40,8 @@ const (
 
 type Service struct {
 	baseURL         string
+	appVersion      string
+	langProvider    func() string
 	baseURLMu       sync.RWMutex
 	keyring         cloudsync.KeyringStore
 	mu              sync.Mutex
@@ -46,22 +50,95 @@ type Service struct {
 }
 
 type Status struct {
-	LoggedIn       bool         `json:"logged_in"`
-	Email          string       `json:"email"`
-	SyncEligible   bool         `json:"sync_eligible"`
-	Plan           string       `json:"plan"`
-	SyncLimits     StatusLimits `json:"sync_limits"`
-	DeviceCount    int          `json:"device_count"`
-	SyncEnabled    bool         `json:"sync_enabled"`
-	SessionExpired bool         `json:"session_expired"`
+	LoggedIn        bool         `json:"logged_in"`
+	Email           string       `json:"email"`
+	SyncEligible    bool         `json:"sync_eligible"`
+	Plan            string       `json:"plan"`
+	SyncLimits      StatusLimits `json:"sync_limits"`
+	DeviceCount     int          `json:"device_count"`
+	SyncEnabled     bool         `json:"sync_enabled"`
+	SessionExpired  bool         `json:"session_expired"`
+	AutoSyncAllowed bool         `json:"auto_sync_allowed"`
+	// Entitlement is nil when talking to an older server that does not report it.
+	Entitlement *Entitlement `json:"entitlement,omitempty"`
 }
 
 type User struct {
-	Email        string `json:"email"`
-	SyncEligible bool   `json:"sync_eligible"`
-	Plan         string `json:"plan"`
-	SyncLimits   Limits `json:"sync_limits"`
-	DeviceCount  int    `json:"device_count"`
+	Email           string       `json:"email"`
+	SyncEligible    bool         `json:"sync_eligible"`
+	Plan            string       `json:"plan"`
+	SyncLimits      Limits       `json:"sync_limits"`
+	DeviceCount     int          `json:"device_count"`
+	AutoSyncAllowed bool         `json:"auto_sync_allowed"`
+	Entitlement     *Entitlement `json:"entitlement,omitempty"`
+}
+
+// EntitlementStatusKind is the server-resolved sync entitlement state. Values are part of the server wire contract.
+type EntitlementStatusKind string
+
+const (
+	EntitlementStatusTrial              EntitlementStatusKind = "trial"
+	EntitlementStatusActiveSubscription EntitlementStatusKind = "active_subscription"
+	EntitlementStatusActivePass         EntitlementStatusKind = "active_pass"
+	EntitlementStatusLegacyFree         EntitlementStatusKind = "legacy_free"
+	EntitlementStatusExpired            EntitlementStatusKind = "expired"
+	EntitlementStatusNone               EntitlementStatusKind = "none"
+)
+
+// Entitlement describes why and until when cloud sync is available, with server-localized copy for display.
+type Entitlement struct {
+	Status          EntitlementStatusKind `json:"status"`
+	Source          string                `json:"source"`
+	ExpiresAt       *int64                `json:"expires_at"`
+	TrialEligible   bool                  `json:"trial_eligible"`
+	TrialDays       int                   `json:"trial_days"`
+	LegacyTier      *string               `json:"legacy_tier"`
+	CanManagePortal bool                  `json:"can_manage_portal"`
+	StatusLabel     string                `json:"status_label"`
+	StatusDetail    string                `json:"status_detail"`
+	DevicesTip      string                `json:"devices_tip"`
+}
+
+// BillingCheckoutMode is how the hosted checkout charges an offer.
+type BillingCheckoutMode string
+
+const (
+	BillingCheckoutModePayment      BillingCheckoutMode = "payment"
+	BillingCheckoutModeSubscription BillingCheckoutMode = "subscription"
+)
+
+// BillingPlanPolicy carries server-driven copy and trial rules for the Cloud Sync page.
+type BillingPlanPolicy struct {
+	FreeSyncEnabled   bool   `json:"free_sync_enabled"`
+	TrialDays         int    `json:"trial_days"`
+	TrialRequiresCard bool   `json:"trial_requires_card"`
+	Headline          string `json:"headline"`
+	Subheadline       string `json:"subheadline"`
+	TrialBanner       string `json:"trial_banner"`
+}
+
+// BillingOffer is one purchasable card rendered by the Cloud Sync page.
+type BillingOffer struct {
+	ID                string              `json:"id"`
+	CheckoutMode      BillingCheckoutMode `json:"checkout_mode"`
+	Title             string              `json:"title"`
+	Badge             string              `json:"badge"`
+	PriceFormatted    string              `json:"price_formatted"`
+	PeriodLabel       string              `json:"period_label"`
+	BillingCycleLabel string              `json:"billing_cycle_label"`
+	PaymentMethods    []string            `json:"payment_methods"`
+	Features          []string            `json:"features"`
+	CTALabel          string              `json:"cta_label"`
+	Recommended       bool                `json:"recommended"`
+	DurationDays      int                 `json:"duration_days"`
+	UnitAmount        *int                `json:"unit_amount"`
+	Currency          string              `json:"currency"`
+}
+
+// RedeemCodeResult reports what a redeem code granted.
+type RedeemCodeResult struct {
+	DaysGranted int   `json:"days_granted"`
+	ExpiresAt   int64 `json:"expires_at"`
 }
 
 type Limits struct {
@@ -94,6 +171,10 @@ type BillingSession struct {
 type BillingPlan struct {
 	Free BillingPlanTier `json:"free"`
 	Pro  BillingPlanTier `json:"pro"`
+	// SchemaVersion >= 2 means Policy and Offers are server-driven; older servers only send Free and Pro.
+	SchemaVersion int                `json:"schema_version"`
+	Policy        *BillingPlanPolicy `json:"policy,omitempty"`
+	Offers        []BillingOffer     `json:"offers,omitempty"`
 }
 
 type BillingPlanTier struct {
@@ -166,6 +247,48 @@ func (s *Service) BaseURL() string {
 	return s.baseURL
 }
 
+func (s *Service) SetAppVersion(version string) {
+	if s == nil {
+		return
+	}
+	s.baseURLMu.Lock()
+	defer s.baseURLMu.Unlock()
+	s.appVersion = strings.TrimSpace(version)
+}
+
+func (s *Service) AppVersion() string {
+	if s == nil {
+		return ""
+	}
+	s.baseURLMu.RLock()
+	defer s.baseURLMu.RUnlock()
+	return s.appVersion
+}
+
+// SetLangProvider configures a callback that returns the active UI locale for Accept-Language headers.
+func (s *Service) SetLangProvider(provider func() string) {
+	if s == nil {
+		return
+	}
+	s.baseURLMu.Lock()
+	defer s.baseURLMu.Unlock()
+	s.langProvider = provider
+}
+
+// Lang returns the normalized active UI locale (e.g. "zh-CN") or empty when unset.
+func (s *Service) Lang() string {
+	if s == nil {
+		return ""
+	}
+	s.baseURLMu.RLock()
+	provider := s.langProvider
+	s.baseURLMu.RUnlock()
+	if provider == nil {
+		return ""
+	}
+	return strings.ReplaceAll(strings.TrimSpace(provider()), "_", "-")
+}
+
 func normalizeBaseURL(baseURL string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if trimmed == "" {
@@ -189,14 +312,16 @@ func GetService() *Service {
 func (s *Service) Status(ctx context.Context) Status {
 	state := s.loadState(ctx)
 	return Status{
-		LoggedIn:       s.isLoggedIn(ctx, state),
-		Email:          state.Email,
-		SyncEligible:   state.SyncEligible,
-		Plan:           normalizeSyncPlan(state.SyncPlan),
-		SyncLimits:     statusLimitsFromState(state),
-		DeviceCount:    state.DeviceCount,
-		SyncEnabled:    state.SyncEnabled,
-		SessionExpired: state.SessionExpired,
+		LoggedIn:        s.isLoggedIn(ctx, state),
+		Email:           state.Email,
+		SyncEligible:    state.SyncEligible,
+		Plan:            normalizeSyncPlan(state.SyncPlan),
+		SyncLimits:      statusLimitsFromState(state),
+		DeviceCount:     state.DeviceCount,
+		SyncEnabled:     state.SyncEnabled,
+		SessionExpired:  state.SessionExpired,
+		AutoSyncAllowed: state.AutoSyncAllowed,
+		Entitlement:     entitlementFromState(state),
 	}
 }
 
@@ -282,12 +407,45 @@ func (s *Service) RefreshAccount(ctx context.Context) error {
 	return s.saveState(ctx, resp.User, s.loadState(ctx).SyncEnabled, false)
 }
 
-func (s *Service) CreateCheckoutSession(ctx context.Context) (BillingSession, error) {
+// CreateCheckoutSession starts hosted checkout for offerID. An empty offerID lets the server pick its default offer.
+func (s *Service) CreateCheckoutSession(ctx context.Context, offerID string) (BillingSession, error) {
+	body := map[string]any{}
+	if strings.TrimSpace(offerID) != "" {
+		body["offer_id"] = offerID
+	}
 	var resp BillingSession
-	if err := s.postAuthenticated(ctx, "/v1/billing/checkout", map[string]any{}, &resp); err != nil {
+	if err := s.postAuthenticated(ctx, "/v1/billing/checkout", body, &resp); err != nil {
 		return BillingSession{}, err
 	}
 	return resp, nil
+}
+
+// StartTrial activates the server-side card-free trial. The device id lets the server limit one trial per device.
+func (s *Service) StartTrial(ctx context.Context, deviceID string, lang string) error {
+	var resp struct {
+		User User `json:"user"`
+	}
+	body := map[string]any{"device_id": deviceID, "lang": lang}
+	if err := s.postAuthenticatedWithHeaders(ctx, "/v1/billing/trial/start", body, &resp, map[string]string{"X-Wox-Device-Id": deviceID}); err != nil {
+		return err
+	}
+	return s.saveState(ctx, resp.User, s.loadState(ctx).SyncEnabled, false)
+}
+
+// RedeemCode exchanges a redeem code for extra Pro time and stores the refreshed entitlement.
+func (s *Service) RedeemCode(ctx context.Context, code string, lang string) (RedeemCodeResult, error) {
+	var resp struct {
+		User        User  `json:"user"`
+		DaysGranted int   `json:"days_granted"`
+		ExpiresAt   int64 `json:"expires_at"`
+	}
+	if err := s.postAuthenticated(ctx, "/v1/billing/redeem", map[string]any{"code": strings.TrimSpace(code), "lang": lang}, &resp); err != nil {
+		return RedeemCodeResult{}, err
+	}
+	if err := s.saveState(ctx, resp.User, s.loadState(ctx).SyncEnabled, false); err != nil {
+		return RedeemCodeResult{}, err
+	}
+	return RedeemCodeResult{DaysGranted: resp.DaysGranted, ExpiresAt: resp.ExpiresAt}, nil
 }
 
 func (s *Service) CreatePortalSession(ctx context.Context) (BillingSession, error) {
@@ -298,9 +456,14 @@ func (s *Service) CreatePortalSession(ctx context.Context) (BillingSession, erro
 	return resp, nil
 }
 
-func (s *Service) GetBillingPlan(ctx context.Context) (BillingPlan, error) {
+// GetBillingPlan loads server-driven offers. lang lets the server localize copy; empty keeps the server default.
+func (s *Service) GetBillingPlan(ctx context.Context, lang string) (BillingPlan, error) {
 	var resp BillingPlan
-	if err := s.get(ctx, "/v1/billing/plan", &resp, ""); err != nil {
+	path := "/v1/billing/plan"
+	if strings.TrimSpace(lang) != "" {
+		path += "?lang=" + url.QueryEscape(lang)
+	}
+	if err := s.get(ctx, path, &resp, ""); err != nil {
 		return BillingPlan{}, err
 	}
 	return resp, nil
@@ -313,10 +476,7 @@ func (s *Service) Logout(ctx context.Context) error {
 	state := s.loadState(ctx)
 	state.LoggedIn = false
 	// Keep the last account email so the login dialog can prefill it after a normal sign-out.
-	state.SyncEligible = false
-	state.SyncPlan = ""
-	state.SyncDeviceLimit = 0
-	state.DeviceCount = 0
+	clearEntitlementState(&state)
 	state.SyncEnabled = false
 	state.SessionExpired = false
 	return saveAccountState(ctx, state)
@@ -331,10 +491,7 @@ func (s *Service) ResetLocalSession(ctx context.Context) error {
 	state := s.loadState(ctx)
 	state.LoggedIn = false
 	state.Email = ""
-	state.SyncEligible = false
-	state.SyncPlan = ""
-	state.SyncDeviceLimit = 0
-	state.DeviceCount = 0
+	clearEntitlementState(&state)
 	state.SyncEnabled = false
 	state.SessionExpired = false
 	return saveAccountState(ctx, state)
@@ -524,6 +681,17 @@ func (s *Service) clearTokens(ctx context.Context) error {
 }
 
 func (s *Service) saveState(ctx context.Context, user User, syncEnabled bool, sessionExpired bool) error {
+	entitlementJSON := ""
+	if user.Entitlement != nil {
+		if encoded, err := json.Marshal(user.Entitlement); err == nil {
+			entitlementJSON = string(encoded)
+		}
+	}
+	// Older servers do not send auto_sync_allowed; derive it from the plan so they keep working.
+	autoSyncAllowed := user.AutoSyncAllowed
+	if user.Entitlement == nil {
+		autoSyncAllowed = normalizeSyncPlan(user.Plan) == "pro"
+	}
 	return saveAccountState(ctx, database.AccountState{
 		ID:              accountStateID,
 		LoggedIn:        true,
@@ -534,7 +702,31 @@ func (s *Service) saveState(ctx context.Context, user User, syncEnabled bool, se
 		DeviceCount:     user.DeviceCount,
 		SyncEnabled:     syncEnabled,
 		SessionExpired:  sessionExpired,
+		AutoSyncAllowed: autoSyncAllowed,
+		EntitlementJSON: entitlementJSON,
 	})
+}
+
+// clearEntitlementState drops cached plan data when the account is signed out or switched.
+func clearEntitlementState(state *database.AccountState) {
+	state.SyncEligible = false
+	state.SyncPlan = ""
+	state.SyncDeviceLimit = 0
+	state.DeviceCount = 0
+	state.AutoSyncAllowed = false
+	state.EntitlementJSON = ""
+}
+
+// entitlementFromState restores the cached entitlement, returning nil when none was stored.
+func entitlementFromState(state database.AccountState) *Entitlement {
+	if strings.TrimSpace(state.EntitlementJSON) == "" {
+		return nil
+	}
+	var entitlement Entitlement
+	if err := json.Unmarshal([]byte(state.EntitlementJSON), &entitlement); err != nil {
+		return nil
+	}
+	return &entitlement
 }
 
 func (s *Service) loadState(ctx context.Context) database.AccountState {
@@ -565,7 +757,11 @@ func (s *Service) hasStoredRefreshToken(ctx context.Context) bool {
 }
 
 func (s *Service) post(ctx context.Context, path string, body any, target any, accessToken string) error {
-	envelope, err := s.postEnvelope(ctx, path, body, accessToken)
+	return s.postWithHeaders(ctx, path, body, target, accessToken, nil)
+}
+
+func (s *Service) postWithHeaders(ctx context.Context, path string, body any, target any, accessToken string, headers map[string]string) error {
+	envelope, err := s.postEnvelopeWithHeaders(ctx, path, body, accessToken, headers)
 	if err != nil {
 		return err
 	}
@@ -576,6 +772,11 @@ func (s *Service) post(ctx context.Context, path string, body any, target any, a
 }
 
 func (s *Service) postAuthenticated(ctx context.Context, path string, body any, target any) error {
+	return s.postAuthenticatedWithHeaders(ctx, path, body, target, nil)
+}
+
+// postAuthenticatedWithHeaders is postAuthenticated plus extra request headers (for example the device id).
+func (s *Service) postAuthenticatedWithHeaders(ctx context.Context, path string, body any, target any, headers map[string]string) error {
 	token, err := s.AccessToken(ctx)
 	if err != nil {
 		if !errors.Is(err, cloudsync.ErrKeyNotFound) {
@@ -586,7 +787,7 @@ func (s *Service) postAuthenticated(ctx context.Context, path string, body any, 
 			return err
 		}
 	}
-	err = s.post(ctx, path, body, target, token)
+	err = s.postWithHeaders(ctx, path, body, target, token, headers)
 	if !errors.Is(err, errAccountUnauthorized) {
 		return err
 	}
@@ -594,7 +795,7 @@ func (s *Service) postAuthenticated(ctx context.Context, path string, body any, 
 	if refreshErr != nil {
 		return refreshErr
 	}
-	return s.post(ctx, path, body, target, token)
+	return s.postWithHeaders(ctx, path, body, target, token, headers)
 }
 
 func (s *Service) get(ctx context.Context, path string, target any, accessToken string) error {
@@ -639,6 +840,10 @@ func (s *Service) getAuthenticated(ctx context.Context, path string, target any)
 }
 
 func (s *Service) postEnvelope(ctx context.Context, path string, body any, accessToken string) (responseEnvelope, error) {
+	return s.postEnvelopeWithHeaders(ctx, path, body, accessToken, nil)
+}
+
+func (s *Service) postEnvelopeWithHeaders(ctx context.Context, path string, body any, accessToken string, headers map[string]string) (responseEnvelope, error) {
 	if network.IsOffline() {
 		return responseEnvelope{}, network.ErrOffline
 	}
@@ -652,6 +857,9 @@ func (s *Service) postEnvelope(ctx context.Context, path string, body any, acces
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
 	if accessToken != "" {
 		req.Header.Set("Authorization", "Bearer "+accessToken)
 	}
@@ -659,6 +867,15 @@ func (s *Service) postEnvelope(ctx context.Context, path string, body any, acces
 }
 
 func (s *Service) doEnvelopeRequest(ctx context.Context, req *http.Request) (responseEnvelope, error) {
+	req.Header.Set("X-Wox-Billing-Schema", billingSchemaVersion)
+	if version := s.AppVersion(); version != "" {
+		req.Header.Set("X-Wox-App-Version", version)
+	}
+	if req.Header.Get("Accept-Language") == "" {
+		if lang := s.Lang(); lang != "" {
+			req.Header.Set("Accept-Language", lang)
+		}
+	}
 	resp, err := util.GetHTTPClient(ctx).Do(req)
 	if err != nil {
 		return responseEnvelope{}, err
@@ -721,10 +938,7 @@ func (s *Service) savePendingEmail(ctx context.Context, email string) error {
 	}
 	state.LoggedIn = false
 	state.Email = email
-	state.SyncEligible = false
-	state.SyncPlan = ""
-	state.SyncDeviceLimit = 0
-	state.DeviceCount = 0
+	clearEntitlementState(&state)
 	state.SyncEnabled = false
 	state.SessionExpired = false
 	return saveAccountState(ctx, state)

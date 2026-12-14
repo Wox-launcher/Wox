@@ -388,6 +388,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		a.cloudSettings.SetForm(nil)
 		a.cloudSettings.SetActionMenu("")
 		a.cloudSettings.SetPluginDialog(nil)
+		a.cloudSettings.SetConfigNotesOpen(false)
 		a.forms.form = nil
 		a.requirements.requirementForm = nil
 		a.formTables.discardLauncherEditor()
@@ -455,6 +456,8 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if tab == "cloud" {
 		util.Go(a.lifecycleCtx, "reload cloud sync", a.cloudSettings.reloadCloudSync)
+	} else {
+		util.Go(a.lifecycleCtx, "preload cloud sync", a.cloudSettings.preloadCloudSync)
 	}
 	if tab == "runtime" {
 		util.Go(a.lifecycleCtx, "reload runtime statuses", a.runtimeSettings.reloadRuntimeStatuses)
@@ -990,6 +993,7 @@ func (a *App) selectSettingTab(tab string) {
 		a.generalSettings.EndEdit()
 		a.cloudSettings.SetForm(nil)
 		a.cloudSettings.SetPluginDialog(nil)
+		a.cloudSettings.SetConfigNotesOpen(false)
 		if tab != "plugins" {
 			a.pluginSettings.abandonModelManager()
 		}
@@ -1048,7 +1052,7 @@ func (a *App) selectSettingTab(tab string) {
 	runtimeSnap := a.runtimeSettings.Snapshot()
 	loadRuntime = tab == "runtime" && !runtimeSnap.Loaded && !runtimeSnap.Loading
 	loadCloud = tab == "cloud" && !a.cloudSettings.Loaded() && !a.cloudSettings.Loading()
-	loadBilling := tab == "cloud" && !a.cloudSettings.BillingLoaded()
+	loadBilling := tab == "cloud" && !a.cloudSettings.BillingCurrent() && !a.cloudSettings.BillingLoading()
 	updateSnap := a.updateSettings.Snapshot()
 	loadUpdateChannels = tab == "updates" && len(updateSnap.ChannelVersions) == 0 && !updateSnap.ChannelsLoading
 	pluginStore := a.pluginSettings.PluginsStore()

@@ -89,6 +89,15 @@ func TestNewCloudBootstrapFormUsesI18nKeys(t *testing.T) {
 	if got := validateCloudForm("bootstrap", map[string]string{"RecoveryCode": ""}, true); got != "i18n:ui_cloud_sync_recovery_code_required" {
 		t.Fatalf("required validation = %q", got)
 	}
+	if got := validateCloudForm("register", map[string]string{"Email": "a@b.com", "Password": "longpassword12", "ConfirmPassword": "otherpassword12", "AcceptedLegal": "true"}, false); got != "i18n:ui_cloud_sync_account_password_mismatch" {
+		t.Fatalf("register mismatch error = %q, want i18n:ui_cloud_sync_account_password_mismatch", got)
+	}
+	if got := validateCloudForm("verify", map[string]string{"Code": ""}, false); got != "i18n:ui_cloud_sync_account_verify_code_required" {
+		t.Fatalf("verify missing code error = %q, want i18n:ui_cloud_sync_account_verify_code_required", got)
+	}
+	if got := validateCloudForm("change-password", map[string]string{"CurrentPassword": ""}, false); got != "i18n:ui_cloud_sync_account_current_password_required" {
+		t.Fatalf("change-password missing current error = %q, want i18n:ui_cloud_sync_account_current_password_required", got)
+	}
 }
 
 func TestCloudBillingPriceTextPrefersFormattedServerPrice(t *testing.T) {
@@ -101,31 +110,6 @@ func TestCloudBillingPriceTextPrefersFormattedServerPrice(t *testing.T) {
 	}
 	if got := cloudBillingPriceText(cloudBillingPlanPrice{}); got != "" {
 		t.Fatalf("empty price = %q, want empty", got)
-	}
-}
-
-func TestCloudBillingPriceWithTrial(t *testing.T) {
-	app := bindTestApp(&App{
-		language: languageCatalog{
-			translations: map[string]string{
-				"ui_cloud_sync_plan_trial_one_month":  "1 month free trial",
-				"ui_cloud_sync_plan_trial_months":     "{count} months free trial",
-				"ui_cloud_sync_plan_trial_days":       "{days}-day free trial",
-				"ui_cloud_sync_plan_price_with_trial": "{price} · {trial}",
-				"ui_cloud_sync_plan_price_loading":    "Loading...",
-			},
-		},
-	})
-	price := cloudBillingPlanPrice{Formatted: "$1.99/month"}
-	monthTrial := &cloudBillingPlanTrial{Days: 30, Interval: "month", IntervalCount: 1, Formatted: "1 month free"}
-	if got := cloudBillingPriceWithTrial(&app.language, price, monthTrial, true); got != "$1.99/month · 1 month free trial" {
-		t.Fatalf("month trial = %q", got)
-	}
-	if got := cloudBillingPriceWithTrial(&app.language, price, nil, true); got != "$1.99/month" {
-		t.Fatalf("no trial = %q", got)
-	}
-	if got := cloudBillingPriceWithTrial(&app.language, cloudBillingPlanPrice{}, nil, false); got != "Loading..." {
-		t.Fatalf("loading price = %q", got)
 	}
 }
 

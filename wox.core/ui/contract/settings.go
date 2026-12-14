@@ -615,6 +615,12 @@ type CloudAccountOperationSettingsServices interface {
 	ConfirmAccountPasswordReset(ctx context.Context, sessionID string, token string, password string, lang string) error
 	ChangeAccountPassword(ctx context.Context, sessionID string, currentPassword string, newPassword string, lang string) error
 	BillingSession(ctx context.Context, sessionID string, kind BillingSessionKind) (account.BillingSession, error)
+	// CreateCloudCheckoutSession starts hosted checkout for a server-provided offer id.
+	CreateCloudCheckoutSession(ctx context.Context, sessionID string, offerID string) (account.BillingSession, error)
+	// StartCloudTrial activates the server-side card-free trial for the signed-in account.
+	StartCloudTrial(ctx context.Context, sessionID string) error
+	// RedeemCloudCode exchanges a redeem code for Pro time.
+	RedeemCloudCode(ctx context.Context, sessionID string, code string) (account.RedeemCodeResult, error)
 }
 
 // CloudSyncOperationSettingsServices exposes bootstrap, manual sync, and device actions.

@@ -9,49 +9,63 @@ import (
 
 // CloudSettingsPageProps contains cloud settings data and controller callbacks.
 type CloudSettingsPageProps struct {
-	Width        float32
-	Height       float32
-	Title        string
-	Description  string
-	Intro        CloudIntroProps
-	Account      CloudAccountProps
-	Sync         CloudSyncProps
-	Devices      CloudDevicesProps
-	Options      CloudSyncOptionsProps
-	ConfigNotes  CloudConfigNotesProps
-	Message      string
-	MessageColor woxui.Color
-	ActionMenu   *CloudActionMenuProps
-	Theme        woxcomponent.ControlTheme
-	OnCloseMenu  func()
+	Width              float32
+	Height             float32
+	Title              string
+	Description        string
+	Intro              CloudIntroProps
+	Account            CloudAccountProps
+	Offers             CloudOffersProps
+	Sync               CloudSyncProps
+	Devices            CloudDevicesProps
+	Options            CloudSyncOptionsProps
+	ConfigNotes        CloudConfigNotesProps
+	Message            string
+	MessageColor       woxui.Color
+	MessageIcon        *woxui.Image
+	LoadingPlaceholder string
+	ActionMenu         *CloudActionMenuProps
+	Theme              woxcomponent.ControlTheme
+	OnCloseMenu        func()
 }
 
-// CloudIntroProps contains the signed-out product summary and plan comparison.
+// CloudIntroProps contains the signed-out centered hero and server-driven offers.
 type CloudIntroProps struct {
+	SectionLabel    string
+	Headline        string
+	Description     string
+	HeroIcon        *woxui.Image
+	HeroFallback    string
+	PrimaryCTALabel string
+	// TrialBanner is hidden when empty.
+	TrialBanner string
+	Offers      []CloudOfferCardProps
+}
+
+// CloudOffersProps contains the signed-in purchase section shown when the account needs or wants a pass.
+type CloudOffersProps struct {
+	Visible      bool
 	SectionLabel string
-	Headline     string
-	Description  string
-	HeroIcon     *woxui.Image
-	HeroFallback string
-	Features     []CloudIntroFeatureProps
-	FreeLabel    string
-	ProLabel     string
-	PlanRows     []CloudPlanRowProps
+	Offers       []CloudOfferCardProps
 }
 
-// CloudIntroFeatureProps contains one signed-out cloud capability card.
-type CloudIntroFeatureProps struct {
-	Title        string
-	Description  string
-	Icon         *woxui.Image
-	FallbackIcon string
-}
-
-// CloudPlanRowProps contains one Free and Pro comparison row.
-type CloudPlanRowProps struct {
-	Label     string
-	FreeValue string
-	ProValue  string
+// CloudOfferCardProps contains one server-provided purchasable offer.
+type CloudOfferCardProps struct {
+	ID             string
+	Title          string
+	Badge          string
+	Price          string
+	PeriodLabel    string
+	Subtitle       string
+	PaymentMethods []string
+	Features       []string
+	CTALabel       string
+	Recommended    bool
+	CheckIcon      *woxui.Image
+	// ShowCTA is false while signed out, when the card is informational.
+	ShowCTA    bool
+	CTAEnabled bool
+	OnTap      func()
 }
 
 // CloudAccountProps contains account presentation and actions.
@@ -67,17 +81,22 @@ type CloudAccountProps struct {
 	PlanLabel              string
 	PlanTips               string
 	PlanStatus             string
+	PlanStatusColor        woxui.Color
 	BillingLabel           string
 	BillingTips            string
 	SupportLabel           string
-	InfoIcon               *woxui.Image
 	SupportIcon            *woxui.Image
 	ActionsEnabled         bool
+	RedeemLabel            string
+	TrialLabel             string // empty hides the trial action
+	RenewLabel             string // empty hides the early-renewal toggle
 	OnLogin                func()
 	OnRegister             func()
 	OnOpenAccountMenu      func()
 	OnOpenSubscriptionMenu func()
-	OnPlanTooltip          func(bool, woxui.Rect)
+	OnRedeem               func()
+	OnTrial                func()
+	OnRenew                func()
 	OnSupport              func()
 }
 
@@ -173,11 +192,23 @@ type CloudPluginExclusionProps struct {
 type CloudConfigNotesProps struct {
 	SectionLabel string
 	Tips         string
+	ViewLabel    string
+	CloseLabel   string
 	ItemLabel    string
 	ModeLabel    string
 	InfoIcon     *woxui.Image
 	Items        []CloudConfigNoteProps
 	OnTooltip    func(bool, string, woxui.Rect)
+	OnOpen       func()
+	OnClose      func()
+}
+
+// CloudConfigNotesDialogProps renders the configuration caveats table inside a modal dialog.
+type CloudConfigNotesDialogProps struct {
+	Width  float32
+	Height float32
+	Notes  CloudConfigNotesProps
+	Theme  woxcomponent.ControlTheme
 }
 
 // CloudConfigNoteProps contains one documented special sync behavior.
@@ -237,29 +268,54 @@ func CloudSettingsPage(props CloudSettingsPageProps) woxwidget.Widget {
 	children := make([]woxwidget.Widget, 0, 12)
 	appendChild := func(widget woxwidget.Widget) { children = append(children, widget) }
 
-	appendChild(woxcomponent.WoxPageHeader(woxcomponent.PageHeaderProps{
-		Title: props.Title, Description: props.Description, Width: contentWidth, Theme: props.Theme,
-	}))
-	if !props.Account.LoggedIn {
+	messageBanner := func() woxwidget.Widget {
+		return woxwidget.Container{
+			Width:   contentWidth,
+			Padding: woxwidget.Insets{Top: props.Theme.Scaled(8), Bottom: props.Theme.Scaled(8)},
+			Child: woxcomponent.WoxHintBox(woxcomponent.HintBoxProps{
+				Text:     props.Message,
+				Width:    contentWidth,
+				MaxLines: 3,
+				Icon:     props.MessageIcon,
+				Accent:   props.MessageColor,
+				Theme:    props.Theme,
+			}),
+		}
+	}
+	if props.LoadingPlaceholder != "" {
+		appendChild(woxwidget.Align{
+			Width:      contentWidth,
+			Height:     max(float32(220), props.Height-props.Theme.Scaled(120)),
+			Horizontal: 0.5,
+			Vertical:   0.5,
+			Child:      woxwidget.Text{Value: props.LoadingPlaceholder, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: props.Theme.TextSecondary},
+		})
+	} else if !props.Account.LoggedIn {
 		appendChild(cloudIntro(props.Intro, props.Account, contentWidth, props.Theme))
+		if props.Message != "" {
+			appendChild(messageBanner())
+		}
 	} else {
+		appendChild(woxcomponent.WoxPageHeader(woxcomponent.PageHeaderProps{
+			Title: props.Title, Description: props.Description, Width: contentWidth, Theme: props.Theme,
+		}))
 		appendChild(woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Account.SectionLabel, Width: contentWidth, Theme: props.Theme}))
 		appendChild(cloudAccountCard(props.Account, contentWidth, 0, props.Theme))
+		if props.Message != "" {
+			appendChild(messageBanner())
+		}
+		if props.Offers.Visible && len(props.Offers.Offers) > 0 {
+			appendChild(woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Offers.SectionLabel, Width: contentWidth, Theme: props.Theme}))
+			appendChild(woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Top: props.Theme.Scaled(8), Bottom: props.Theme.Scaled(16)}, Child: cloudOfferCards(props.Offers.Offers, contentWidth, props.Theme)})
+		}
 	}
 
-	if props.Account.LoggedIn {
+	if props.LoadingPlaceholder == "" && props.Account.LoggedIn {
 		appendChild(woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Sync.SectionLabel, Width: contentWidth, Theme: props.Theme}))
 		appendChild(cloudSyncCard(props.Sync, contentWidth, props.Theme))
 		appendChild(cloudDeviceHeader(props.Devices, contentWidth, props.Theme))
 		appendChild(cloudDeviceCard(props.Devices, contentWidth, props.Theme))
-		appendChild(cloudSyncOptions(props.Options, contentWidth, props.Theme))
-		configHeight := FormTableFieldHeight(true, props.ConfigNotes.Tips, len(props.ConfigNotes.Items), 720)
-		appendChild(cloudConfigNotesCard(props.ConfigNotes, contentWidth, configHeight, props.Theme))
-	}
-	if props.Message != "" {
-		appendChild(woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Top: 9, Bottom: 3}, Child: woxwidget.TextBlock{
-			Value: props.Message, Width: contentWidth, MaxLines: 1, MinLineHeight: props.Theme.Scaled(22), Style: woxui.TextStyle{Size: props.Theme.Scaled(10)}, Color: props.MessageColor,
-		}})
+		appendChild(cloudSyncOptions(props.Options, props.ConfigNotes, contentWidth, props.Theme))
 	}
 
 	page := SettingsPage(SettingsPageProps{Theme: props.Theme,
@@ -284,56 +340,51 @@ func CloudSettingsPage(props CloudSettingsPageProps) woxwidget.Widget {
 	}}
 }
 
-// cloudIntro keeps authentication before optional feature and plan details.
+// cloudIntro presents the centered signed-out hero followed by the server-driven offer cards.
 func cloudIntro(props CloudIntroProps, account CloudAccountProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: theme.Scaled(8), Bottom: theme.Scaled(24)}, Child: woxwidget.Flex{
-		Axis: woxwidget.Vertical, Gap: theme.Scaled(24), Children: []woxwidget.Widget{
-			cloudIntroHero(props, account, width, theme),
-			cloudIntroFeatures(props.Features, width, theme),
-			cloudPlanComparison(props, width, width < theme.Scaled(620), theme),
-		},
+	children := []woxwidget.Widget{
+		cloudIntroHero(props, account, width, theme),
+	}
+	if len(props.Offers) > 0 {
+		children = append(children, cloudOfferCards(props.Offers, width, theme))
+	}
+	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: theme.Scaled(24), Bottom: theme.Scaled(24)}, Child: woxwidget.Flex{
+		Axis: woxwidget.Vertical, Gap: theme.Scaled(32), Children: children,
 	}}
 }
 
-// cloudIntroHero groups the explanation and entry points without another Account heading.
+// cloudIntroHero renders a centered product hero with a glass icon badge, primary trial CTA, and login action.
 func cloudIntroHero(props CloudIntroProps, account CloudAccountProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	actions := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), Children: []woxwidget.Widget{
-		woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-login", Label: account.LoginLabel, Disabled: !account.ActionsEnabled, Variant: woxcomponent.ButtonPrimary, OnTap: account.OnLogin, Theme: theme}),
-		woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-register", Label: account.RegisterLabel, Disabled: !account.ActionsEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: account.OnRegister, Theme: theme}),
+	style := newTableSurfaceStyle(theme)
+	primaryLabel := props.PrimaryCTALabel
+	if primaryLabel == "" {
+		primaryLabel = account.RegisterLabel
+	}
+	badgeSize := theme.Scaled(72)
+	badge := woxwidget.Container{
+		Width: badgeSize, Height: badgeSize, Radius: theme.Scaled(18),
+		Color: style.headerBackground, BorderColor: style.border, BorderWidth: tableSurfaceBorderWidth,
+		Child: cloudIntroIcon(props.HeroIcon, props.HeroFallback, 72, 40, theme),
+	}
+	actions := woxwidget.Container{
+		Padding: woxwidget.Insets{Top: theme.Scaled(8)},
+		Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), MainAxisAlignment: woxwidget.MainAxisCenter, Children: []woxwidget.Widget{
+			woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-register", Label: primaryLabel, Disabled: !account.ActionsEnabled, Variant: woxcomponent.ButtonPrimary, OnTap: account.OnRegister, Theme: theme}),
+			woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-login", Label: account.LoginLabel, Disabled: !account.ActionsEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: account.OnLogin, Theme: theme}),
+		}},
+	}
+	children := []woxwidget.Widget{
+		badge,
+		woxwidget.TextBlock{Value: props.Headline, Width: min(width, theme.Scaled(560)), Centered: true, Style: woxui.TextStyle{Size: theme.Scaled(24), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+		woxwidget.TextBlock{Value: props.Description, Width: min(width, theme.Scaled(520)), Centered: true, LineHeight: theme.Scaled(20), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.TextSecondary},
+		actions,
+	}
+	if props.TrialBanner != "" {
+		children = append(children, woxwidget.TextBlock{Value: props.TrialBanner, Width: min(width, theme.Scaled(520)), Centered: true, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
+	}
+	return woxwidget.Container{Width: width, Child: woxwidget.Flex{
+		Axis: woxwidget.Vertical, Gap: theme.Scaled(12), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children,
 	}}
-	// Match the feature grid's icon slot and text inset so both sections share alignment lines.
-	header := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(12), Children: []woxwidget.Widget{
-		cloudIntroIcon(props.HeroIcon, props.HeroFallback, 28, 24, theme),
-		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: []woxwidget.Widget{
-			woxwidget.TextBlock{Value: props.Headline, Style: woxui.TextStyle{Size: theme.Scaled(20), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
-			woxwidget.TextBlock{Value: props.Description, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, LineHeight: theme.Scaled(20), Color: theme.TextSecondary},
-		}}},
-	}}
-	if width < theme.Scaled(760) {
-		actions.MainAxisAlignment = woxwidget.MainAxisEnd
-		return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(16), Children: []woxwidget.Widget{header, actions}}}
-	}
-	header.Children = append(header.Children, actions)
-	return woxwidget.Container{Width: width, Child: header}
-}
-
-// cloudIntroFeatures uses an open grid; long translations grow the row instead of being ellipsized.
-func cloudIntroFeatures(features []CloudIntroFeatureProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	columns := 3
-	if width < theme.Scaled(760) {
-		columns = 1
-	}
-	children := make([]woxwidget.Widget, 0, len(features))
-	for _, feature := range features {
-		children = append(children, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(12), Children: []woxwidget.Widget{
-			cloudIntroIcon(feature.Icon, feature.FallbackIcon, 28, 17, theme),
-			woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(6), Children: []woxwidget.Widget{
-				woxwidget.TextBlock{Value: feature.Title, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
-				woxwidget.TextBlock{Value: feature.Description, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, LineHeight: theme.Scaled(18), Color: theme.TextSecondary},
-			}}},
-		}})
-	}
-	return woxwidget.Grid{Width: width, Columns: columns, ColumnGap: theme.Scaled(24), RowGap: theme.Scaled(20), Children: children}
 }
 
 // cloudIntroIcon keeps informational glyphs quiet rather than framing them like controls.
@@ -346,58 +397,85 @@ func cloudIntroIcon(icon *woxui.Image, fallback string, size, iconSize float32, 
 	return woxwidget.Align{Width: size, Height: size, Horizontal: 0.5, Vertical: 0.5, Child: mark}
 }
 
-// cloudPlanComparison uses Settings table tokens while retaining intrinsic rows for wrapped copy.
-func cloudPlanComparison(props CloudIntroProps, width float32, compact bool, theme woxcomponent.ControlTheme) woxwidget.Widget {
+// cloudOfferCards lays out server-provided offers as equal-width cards: two columns when wide, one when narrow.
+func cloudOfferCards(offers []CloudOfferCardProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	columns := 1
+	if len(offers) > 1 && width >= theme.Scaled(620) {
+		columns = 2
+	}
+	gap := theme.Scaled(16)
+	cardWidth := (width - gap*float32(columns-1)) / float32(columns)
+	children := make([]woxwidget.Widget, 0, len(offers))
+	for _, offer := range offers {
+		children = append(children, cloudOfferCard(offer, cardWidth, theme))
+	}
+	return woxwidget.Grid{Width: width, Columns: columns, ColumnGap: gap, RowGap: gap, CrossAxisAlignment: woxwidget.CrossAxisStretch, Children: children}
+}
+
+// cloudOfferCard renders one offer. Copy, price, badge, payment methods and features all come from the server,
+// so changing the commercial policy needs no client release.
+func cloudOfferCard(card CloudOfferCardProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	style := newTableSurfaceStyle(theme)
-	children := []woxwidget.Widget{cloudPlanHeader(props, width, compact, theme)}
-	for index, row := range props.PlanRows {
-		divider := style.rowDivider
-		if index == 0 {
-			divider = style.border
+	border := style.border
+	if card.Recommended {
+		border = cloudAlpha(theme.Text, 190)
+	}
+	padding := theme.Scaled(16)
+	innerWidth := max(float32(0), width-2*padding-2*tableSurfaceBorderWidth)
+
+	titleRow := []woxwidget.Widget{woxwidget.Expanded{Child: woxwidget.TextBlock{Value: card.Title, MaxLines: 1, Style: woxui.TextStyle{Size: theme.Scaled(15), Weight: woxui.FontWeightSemibold}, Color: theme.Text}}}
+	if card.Badge != "" {
+		badgeColor := theme.TextSecondary
+		if card.Recommended {
+			badgeColor = theme.Success
 		}
-		children = append(children, woxwidget.Container{Width: width, Height: tableSurfaceBorderWidth, Color: divider}, cloudPlanRow(row, width, compact, theme))
+		titleRow = append(titleRow, woxcomponent.WoxTag(card.Badge, badgeColor, theme))
 	}
-	return woxwidget.Container{Width: width, Radius: woxcomponent.SettingsTableRadius, Color: style.bodyBackground, BorderColor: style.border, BorderWidth: tableSurfaceBorderWidth, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: children}}
-}
-
-// cloudPlanHeader uses the same column allocation as the comparison rows.
-func cloudPlanHeader(props CloudIntroProps, width float32, compact bool, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	style := newTableSurfaceStyle(theme)
-	height := theme.Scaled(tableSurfaceHeaderHeight)
-	children := []woxwidget.Widget{}
-	if !compact {
-		children = append(children, woxwidget.Container{Width: theme.Scaled(132)})
+	priceRow := []woxwidget.Widget{woxwidget.Text{Value: card.Price, Style: woxui.TextStyle{Size: theme.Scaled(24), Weight: woxui.FontWeightSemibold}, Color: theme.Text}}
+	if card.PeriodLabel != "" {
+		priceRow = append(priceRow, woxwidget.Text{Value: card.PeriodLabel, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.TextSecondary})
 	}
-	for _, label := range []string{props.FreeLabel, props.ProLabel} {
-		// AlignmentY centers within the line box, so the single line must span the header row.
-		children = append(children, woxwidget.Expanded{Child: woxwidget.TextBlock{Value: label, Height: height, LineHeight: height, MaxLines: 1, AlignmentY: 0.5, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.TableHeaderFontSize)}, Color: style.headerText}})
+	children := []woxwidget.Widget{
+		woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: titleRow},
+		woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(6), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: priceRow},
 	}
-	return woxwidget.Container{Width: width, Child: woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{
-		{Child: woxwidget.Painter{Width: width, Height: height, Paint: func(list *woxui.DisplayList, bounds woxui.Rect) {
-			// Clip the lower corners outside the header; only the table's top corners are rounded.
-			list.PushClipRect(bounds)
-			bounds.Height += woxcomponent.SettingsTableRadius
-			list.FillRoundedRect(bounds, woxcomponent.SettingsTableRadius, style.headerBackground)
-			list.PopClipRect()
-		}}},
-		{Child: woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: theme.Scaled(12), Right: theme.Scaled(12)}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(16), Children: children}}},
-	}}}
-}
-
-// cloudPlanRow allows full price and entitlement text to wrap, including narrow layouts.
-func cloudPlanRow(row CloudPlanRowProps, width float32, compact bool, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	label := woxwidget.TextBlock{Value: row.Label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, LineHeight: theme.Scaled(18), Color: theme.TextSecondary}
-	values := []woxwidget.Widget{}
-	for _, value := range []string{row.FreeValue, row.ProValue} {
-		values = append(values, woxwidget.Expanded{Child: woxwidget.TextBlock{Value: value, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, LineHeight: theme.Scaled(20), Color: theme.Text}})
+	if card.Subtitle != "" {
+		children = append(children, woxwidget.TextBlock{Value: card.Subtitle, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
 	}
-	var content woxwidget.Widget
-	if compact {
-		content = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(8), Children: []woxwidget.Widget{label, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(16), Children: values}}}
-	} else {
-		content = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(16), Children: append([]woxwidget.Widget{woxwidget.Container{Width: theme.Scaled(132), Child: label}}, values...)}
+	if len(card.PaymentMethods) > 0 {
+		tags := make([]woxwidget.Widget, 0, len(card.PaymentMethods))
+		for _, method := range card.PaymentMethods {
+			tags = append(tags, woxcomponent.WoxTag(method, theme.TextSecondary, theme))
+		}
+		children = append(children, woxwidget.Wrap{Gap: theme.Scaled(6), RunGap: theme.Scaled(6), Children: tags})
 	}
-	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: theme.Scaled(12), Right: theme.Scaled(12), Top: theme.Scaled(10), Bottom: theme.Scaled(10)}, Child: content}
+	if len(card.Features) > 0 {
+		rows := make([]woxwidget.Widget, 0, len(card.Features))
+		for _, feature := range card.Features {
+			rows = append(rows, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+				cloudIntroIcon(card.CheckIcon, "✓", 16, 12, theme),
+				woxwidget.Expanded{Child: woxwidget.TextBlock{Value: feature, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Text}},
+			}})
+		}
+		children = append(children,
+			woxwidget.Container{Width: innerWidth, Height: tableSurfaceBorderWidth, Color: style.rowDivider},
+			woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(8), Children: rows},
+		)
+	}
+	if card.ShowCTA {
+		variant := woxcomponent.ButtonSecondary
+		if card.Recommended {
+			variant = woxcomponent.ButtonPrimary
+		}
+		children = append(children, woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "cloud-offer-" + card.ID, Label: card.CTALabel, Width: innerWidth, Disabled: !card.CTAEnabled, Variant: variant, OnTap: card.OnTap, Theme: theme,
+		}))
+	}
+	return woxwidget.Container{
+		Width: width, Radius: woxcomponent.SettingsTableRadius, Color: style.bodyBackground, BorderColor: border, BorderWidth: tableSurfaceBorderWidth,
+		Padding: woxwidget.UniformInsets(padding),
+		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: children},
+	}
 }
 
 func cloudAlpha(color woxui.Color, alpha uint8) woxui.Color {
@@ -414,23 +492,12 @@ func cloudAccountCard(props CloudAccountProps, width, height float32, theme woxc
 		labelWidth = max(float32(220), width-390)
 	}
 	valueWidth := max(float32(220), availableWidth-labelWidth-labelGap)
-	planHelp := woxwidget.Semantics{
-		Key: "cloud-plan-tooltip-key", AutomationID: "cloud-plan-tooltip", Role: woxui.AccessibilityRoleImage, Label: props.PlanLabel,
-		Child: woxwidget.Gesture{ID: "cloud-plan-tooltip-hover", OnHoverAt: func(inside bool, bounds woxui.Rect) {
-			if props.OnPlanTooltip != nil {
-				props.OnPlanTooltip(inside, bounds)
-			}
-		}, Child: woxwidget.Image{Source: props.InfoIcon, Width: 14, Height: 14}},
-	}
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
 		woxwidget.Container{Width: availableWidth, Height: 34, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: labelGap, Children: []woxwidget.Widget{
 			woxwidget.Container{Width: labelWidth, Height: 34, Padding: woxwidget.Insets{Top: 2}, Child: woxwidget.Text{Value: props.EmailLabel, Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: theme.Text}},
 			cloudValueAction("cloud-account-action", props.Email, valueWidth, props.OnOpenAccountMenu, theme),
 		}}},
-		cloudHelpField(woxcomponent.SettingFieldProps{
-			Label: props.PlanLabel, Description: props.PlanTips, Width: availableWidth, LabelWidth: labelWidth, Gap: labelGap,
-			LabelAccessory: planHelp, Child: cloudValueAction("cloud-plan-action", props.PlanStatus, valueWidth, props.OnOpenSubscriptionMenu, theme), Theme: theme,
-		}),
+		cloudPlanRow(props, availableWidth, theme),
 		cloudHelpField(woxcomponent.SettingFieldProps{
 			Label: props.BillingLabel, Description: props.BillingTips, Width: availableWidth, LabelWidth: labelWidth, Gap: labelGap,
 			Child: woxwidget.Align{Width: valueWidth, Height: 34, Horizontal: 1, Vertical: 0.5, Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
@@ -441,31 +508,52 @@ func cloudAccountCard(props CloudAccountProps, width, height float32, theme woxc
 	}}}
 }
 
-// CloudPlanTooltipOverlay renders Flutter's rich Free and Pro comparison and returns its window-relative placement.
-func CloudPlanTooltipOverlay(props CloudIntroProps, anchor woxui.Rect, windowWidth, windowHeight float32, theme woxcomponent.ControlTheme) (woxwidget.Widget, float32, float32) {
-	const tableWidth = float32(560)
-	const tooltipPadding = float32(10)
-	const tooltipMargin = float32(12)
-	const tooltipGap = float32(24)
-	const tableHeight = float32(240)
-	tooltipWidth := tableWidth + tooltipPadding*2
-	tooltipHeight := tableHeight + tooltipPadding*2
-	left := min(max(tooltipMargin, anchor.X+anchor.Width/2-tooltipWidth/2), max(tooltipMargin, windowWidth-tooltipWidth-tooltipMargin))
-	top := anchor.Y + anchor.Height + tooltipGap
-	if top+tooltipHeight+tooltipMargin > windowHeight {
-		top = max(tooltipMargin, anchor.Y-tooltipGap-tooltipHeight)
+// cloudPlanRow shows the entitlement summary on the left and its actions on the right, stacking them when narrow.
+// The actions vary with the entitlement (trial, renew, redeem), so the row cannot use the fixed label/value grid.
+func cloudPlanRow(props CloudAccountProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	titleChildren := []woxwidget.Widget{
+		woxwidget.Text{Value: props.PlanLabel, Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
 	}
-	panel := woxwidget.Semantics{
-		Key: "cloud-plan-tooltip-overlay", AutomationID: "cloud-plan-tooltip-overlay", Role: woxui.AccessibilityRoleGroup, Label: props.FreeLabel + " / " + props.ProLabel,
-		Child: woxwidget.Container{
-			Width: tooltipWidth, Height: tooltipHeight, Radius: 8, Floating: true, Color: theme.Surface, BorderColor: cloudAlpha(theme.TextSecondary, 112), BorderWidth: 1,
-			Padding: woxwidget.UniformInsets(tooltipPadding), Child: woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-				Key: "cloud-plan-comparison-scroll", Width: tableWidth, Height: tableHeight, Theme: theme,
-				Content: cloudPlanComparison(props, tableWidth, false, theme),
-			}),
-		},
+	if props.PlanStatus != "" {
+		titleChildren = append(titleChildren, woxcomponent.WoxTag(props.PlanStatus, props.PlanStatusColor, theme))
 	}
-	return panel, left, top
+	summaryChildren := []woxwidget.Widget{
+		woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: titleChildren},
+	}
+	if props.PlanTips != "" {
+		summaryChildren = append(summaryChildren, woxwidget.TextBlock{Value: props.PlanTips, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
+	}
+	summary := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: summaryChildren}
+	action := func(id, label string, primary bool, onTap func()) woxwidget.Widget {
+		variant := woxcomponent.ButtonSecondary
+		if primary {
+			variant = woxcomponent.ButtonPrimary
+		}
+		return woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: id, Label: label, Disabled: !props.ActionsEnabled, Variant: variant, OnTap: onTap, Theme: theme})
+	}
+	hoverBackground := theme.TextSecondary
+	hoverBackground.A = uint8(float32(hoverBackground.A) * 0.1)
+	actions := make([]woxwidget.Widget, 0, 4)
+	if props.TrialLabel != "" {
+		actions = append(actions, action("cloud-start-trial", props.TrialLabel, true, props.OnTrial))
+	}
+	if props.RenewLabel != "" {
+		actions = append(actions, action("cloud-renew", props.RenewLabel, false, props.OnRenew))
+	}
+	if props.RedeemLabel != "" {
+		actions = append(actions, action("cloud-redeem", props.RedeemLabel, false, props.OnRedeem))
+	}
+	actions = append(actions, woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
+		ID: "cloud-plan-action", Label: props.PlanStatus, Icon: woxcomponent.WoxDropdownIndicator(32, 32, cloudAlpha(theme.Text, 194)), Width: 32, Height: 32, Radius: 6,
+		HoverBackground: hoverBackground, FocusRingColor: theme.Focus, OnTap: props.OnOpenSubscriptionMenu,
+	}))
+	actionRow := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: actions}
+	if width < theme.Scaled(620) {
+		return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: cloudHelpRowBottom}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(10), Children: []woxwidget.Widget{summary, actionRow}}}
+	}
+	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: cloudHelpRowBottom}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(16), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+		woxwidget.Expanded{Child: summary}, actionRow,
+	}}}
 }
 
 // cloudValueAction right-aligns an account value and the shared dropdown indicator on one center line.
@@ -504,14 +592,17 @@ func cloudDeviceHeader(props CloudDevicesProps, width float32, theme woxcomponen
 		Disabled: !props.RefreshEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnRefresh, Theme: theme,
 	})
 	label, size := woxcomponent.SettingsChromeLabel(fmt.Sprintf("%s · %d", props.SectionLabel, len(props.Items)))
+	headerChildren := []woxwidget.Widget{
+		woxwidget.TextBlock{Value: label, Style: woxui.TextStyle{Size: theme.Scaled(size), Weight: woxui.FontWeightSemibold}, Color: theme.TextSecondary},
+	}
+	if props.Tips != "" {
+		headerChildren = append(headerChildren, woxwidget.TextBlock{Value: props.Tips, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
+	}
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
 		woxwidget.Container{Width: width, Height: 1, Color: cloudAlpha(theme.ChromeText, 26)},
 		woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: theme.Scaled(16), Bottom: theme.Scaled(12)}, Child: woxwidget.Flex{
 			Axis: woxwidget.Horizontal, Gap: theme.Scaled(16), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: []woxwidget.Widget{
-					woxwidget.TextBlock{Value: label, Style: woxui.TextStyle{Size: theme.Scaled(size), Weight: woxui.FontWeightSemibold}, Color: theme.TextSecondary},
-					woxwidget.TextBlock{Value: props.Tips, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
-				}}},
+				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: headerChildren}},
 				refresh,
 			},
 		}},
@@ -572,15 +663,18 @@ func cloudDeviceCard(props CloudDevicesProps, width float32, theme woxcomponent.
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}}
 }
 
-// cloudSyncOptions groups the shortcut policy and plugin exclusion settings.
-func cloudSyncOptions(props CloudSyncOptionsProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+// cloudSyncOptions groups the shortcut policy, plugin exclusion settings, and config sync notes trigger.
+func cloudSyncOptions(props CloudSyncOptionsProps, configNotes CloudConfigNotesProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	pluginHeight := FormTableFieldHeight(true, props.Plugins.Tips, len(props.Plugins.Items), 260)
-	children := make([]woxwidget.Widget, 0, 2+len(props.Groups))
+	children := make([]woxwidget.Widget, 0, 3+len(props.Groups))
 	children = append(children, woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.SectionLabel, Width: width, Theme: theme}))
 	for _, group := range props.Groups {
 		children = append(children, cloudSyncOptionGroup(group, width, theme))
 	}
 	children = append(children, cloudPluginExclusionsCard(props.Plugins, width, pluginHeight, theme))
+	if configNotes.SectionLabel != "" {
+		children = append(children, cloudConfigNotesSummaryRow(configNotes, width, theme))
+	}
 	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: theme.Scaled(24)}, Child: woxwidget.Flex{
 		Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: children,
 	}}
@@ -710,16 +804,86 @@ func cloudPluginExclusionsCard(props CloudPluginExclusionsProps, width, height f
 	})
 }
 
-// cloudConfigNotesCard renders translated platform sync caveats.
-func cloudConfigNotesCard(props CloudConfigNotesProps, width, height float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	rows := make([]FormTableRow, 0, len(props.Items))
-	for index, note := range props.Items {
+// cloudConfigNotesSummaryRow keeps the main Cloud Sync page compact by opening the full caveats table in a modal.
+func cloudConfigNotesSummaryRow(props CloudConfigNotesProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	label := props.ViewLabel
+	if label == "" {
+		label = "View"
+	}
+	summaryChildren := []woxwidget.Widget{
+		woxwidget.Text{Value: props.SectionLabel, Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+	}
+	if props.Tips != "" {
+		summaryChildren = append(summaryChildren, woxwidget.TextBlock{
+			Value: props.Tips, LineHeight: theme.Scaled(18),
+			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
+		})
+	}
+	return woxwidget.Container{
+		Width:   width,
+		Padding: woxwidget.Insets{Top: theme.Scaled(12)},
+		Child: woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                theme.Scaled(16),
+			CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children: []woxwidget.Widget{
+				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: summaryChildren}},
+				woxcomponent.WoxButton(woxcomponent.ButtonProps{
+					ID: "cloud-config-notes-open", Label: label, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnOpen, Theme: theme,
+				}),
+			},
+		},
+	}
+}
+
+// CloudConfigNotesDialog renders the configuration sync caveats table inside a modal overlay.
+func CloudConfigNotesDialog(props CloudConfigNotesDialogProps) woxwidget.Widget {
+	panelWidth := max(float32(320), min(float32(680), props.Width-64))
+	panelHeight := max(float32(280), min(float32(580), props.Height-64))
+	innerWidth := max(float32(0), panelWidth-48)
+	innerHeight := max(float32(0), panelHeight-48)
+	const headerHeight = float32(76)
+	const actionsHeight = float32(36)
+	const bodyGap = float32(16)
+	tableHeight := max(float32(160), innerHeight-headerHeight-actionsHeight-bodyGap*2)
+
+	rows := make([]FormTableRow, 0, len(props.Notes.Items))
+	for index, note := range props.Notes.Items {
 		rows = append(rows, FormTableRow{Index: index, Cells: []FormTableCell{{Text: note.Item}, {Text: note.Mode, Tooltip: note.Tooltip}}})
 	}
-	return FormTableField(FormTableFieldProps{
-		ID: "cloud-config-notes", Title: props.SectionLabel, Description: props.Tips, Width: width, Height: height, MaxHeight: 720, InlineTitle: true, ReadOnly: true,
-		Columns: []FormTableColumn{{Label: props.ItemLabel}, {Label: props.ModeLabel, Width: 220}}, Rows: rows,
-		InfoIcon: props.InfoIcon, HeaderWeight: woxui.FontWeightSemibold, Theme: theme, OnTooltip: props.OnTooltip,
+	table := FormTableField(FormTableFieldProps{
+		ID: "cloud-config-notes", Width: innerWidth, Height: tableHeight, MaxHeight: int(tableHeight), InlineTitle: true, ReadOnly: true,
+		Columns: []FormTableColumn{{Label: props.Notes.ItemLabel}, {Label: props.Notes.ModeLabel, Width: 220}}, Rows: rows,
+		InfoIcon: props.Notes.InfoIcon, HeaderWeight: woxui.FontWeightSemibold, Theme: props.Theme, OnTooltip: props.Notes.OnTooltip,
+	})
+	headerChildren := []woxwidget.Widget{
+		woxwidget.TextBlock{Value: props.Notes.SectionLabel, MaxLines: 1, MinLineHeight: props.Theme.Scaled(20),
+			Style: woxui.TextStyle{Size: props.Theme.Scaled(16), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
+	}
+	if props.Notes.Tips != "" {
+		headerChildren = append(headerChildren, woxwidget.TextBlock{Value: props.Notes.Tips, MaxLines: 2, LineHeight: props.Theme.Scaled(18),
+			Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.TextSecondary})
+	}
+	closeLabel := props.Notes.CloseLabel
+	if closeLabel == "" {
+		closeLabel = "Close"
+	}
+	actions := woxwidget.Align{
+		Width: innerWidth, Height: actionsHeight, Horizontal: 1, Vertical: 0.5,
+		Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "cloud-config-notes-close", Label: closeLabel, Variant: woxcomponent.ButtonPrimary, OnTap: props.Notes.OnClose, Theme: props.Theme,
+		}),
+	}
+	return woxcomponent.WoxDialog(woxcomponent.DialogProps{
+		ID: "cloud-config-notes-dialog", Label: props.Notes.SectionLabel, Width: panelWidth, Height: panelHeight, InitialFocus: "cloud-config-notes-close",
+		OverlayWidth: props.Width, OverlayHeight: props.Height, BackdropID: "cloud-config-notes-backdrop", BackdropColor: woxui.Color{R: 0, G: 0, B: 0, A: 112},
+		Radius: 16, Padding: woxwidget.UniformInsets(24), BorderColor: props.Theme.Border, BorderWidth: 1, Theme: props.Theme,
+		OnEscape: props.Notes.OnClose, OnBackdrop: props.Notes.OnClose,
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: bodyGap, Children: []woxwidget.Widget{
+			woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: headerChildren},
+			table,
+			actions,
+		}},
 	})
 }
 
@@ -802,6 +966,7 @@ type CloudFormOverlayProps struct {
 	Description   string
 	Fields        []CloudFormFieldProps
 	LinkPrefix    string
+	LinkSeparator string
 	Links         []CloudFormLinkProps
 	FieldLink     *CloudFormLinkProps
 	Feedback      string
@@ -846,13 +1011,23 @@ func CloudFormOverlay(props CloudFormOverlayProps) woxwidget.Widget {
 	innerWidth := max(0, props.PanelWidth-48)
 	rows := make([]woxwidget.Widget, 0, len(props.Fields))
 	rowsHeight := float32(0)
+	hasCheckbox := cloudFormHasCheckbox(props.Fields)
+	var inlineLinks []CloudFormLinkProps
+	if hasCheckbox && len(props.Links) > 0 {
+		inlineLinks = props.Links
+	}
+	checkboxBlocks := make([]woxwidget.TextBlock, 0, 1)
 	for index, field := range props.Fields {
 		if len(rows) > 0 {
 			rowsHeight += 12
 		}
 		if field.Kind == "checkbox" {
-			rows = append(rows, cloudFormCheckbox(field, innerWidth, props.Theme))
-			rowsHeight += 24
+			rows = append(rows, cloudFormCheckbox(field, inlineLinks, props.LinkSeparator, innerWidth, props.Saving, props.Theme))
+			checkboxBlocks = append(checkboxBlocks, woxwidget.TextBlock{
+				Value:      cloudFormCheckboxCombinedText(field.Label, inlineLinks, props.LinkSeparator),
+				LineHeight: props.Theme.Scaled(18),
+				Style:      woxui.TextStyle{Size: props.Theme.Scaled(12)},
+			})
 			continue
 		}
 		var trailingLink *CloudFormLinkProps
@@ -860,15 +1035,15 @@ func CloudFormOverlay(props CloudFormOverlayProps) woxwidget.Widget {
 			trailingLink = props.FieldLink
 		}
 		rows = append(rows, cloudFormTextField(field, trailingLink, innerWidth, props.Saving, props.Theme))
-		rowsHeight += 57
+		rowsHeight += cloudFormTextFieldHeight(props.Theme)
 	}
 
 	linkHeight := float32(0)
 	var links woxwidget.Widget = woxwidget.Painter{Width: innerWidth}
-	if len(props.Links) > 0 {
+	if len(props.Links) > 0 && !hasCheckbox {
 		linkHeight = 32
 		linkChildren := make([]woxwidget.Widget, 0, len(props.Links)+1)
-		if props.LinkPrefix != "" && !cloudFormHasCheckbox(props.Fields) {
+		if props.LinkPrefix != "" {
 			linkChildren = append(linkChildren, woxwidget.Text{Value: props.LinkPrefix, Style: woxui.TextStyle{Size: props.Theme.Scaled(11)}, Color: props.Theme.TextSecondary})
 		}
 		for _, link := range props.Links {
@@ -892,7 +1067,7 @@ func CloudFormOverlay(props CloudFormOverlayProps) woxwidget.Widget {
 	}
 	title := woxwidget.TextBlock{Value: props.Title, MaxLines: 1, MinLineHeight: props.Theme.Scaled(20),
 		Style: woxui.TextStyle{Size: props.Theme.Scaled(16), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text}
-	description := woxwidget.TextBlock{Value: props.Description, MaxLines: 2, MinLineHeight: props.Theme.Scaled(17),
+	description := woxwidget.TextBlock{Value: props.Description, LineHeight: props.Theme.Scaled(18),
 		Style: woxui.TextStyle{Size: props.Theme.Scaled(11)}, Color: props.Theme.TextSecondary}
 	feedback := description
 	feedback.Value, feedback.Color = props.Feedback, props.FeedbackColor
@@ -914,6 +1089,10 @@ func CloudFormOverlay(props CloudFormOverlayProps) woxwidget.Widget {
 	)
 	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measure woxwidget.TextMeasurer) woxwidget.Widget {
 		bodyHeight := contentHeight + woxwidget.MeasureStateless(measure, title, innerWidth).Height
+		checkboxTextWidth := max(float32(0), innerWidth-26)
+		for _, block := range checkboxBlocks {
+			bodyHeight += max(float32(24), woxwidget.MeasureStateless(measure, block, checkboxTextWidth).Height)
+		}
 		if props.Description != "" {
 			bodyHeight += woxwidget.MeasureStateless(measure, description, innerWidth).Height
 		}
@@ -926,6 +1105,14 @@ func CloudFormOverlay(props CloudFormOverlayProps) woxwidget.Widget {
 			Radius: 20, Padding: woxwidget.UniformInsets(24), BorderColor: props.Theme.Border, BorderWidth: 1, Theme: props.Theme,
 		}, woxwidget.Flex{Axis: woxwidget.Vertical, Children: content}, actions, bodyHeight, 0, props.Height)
 	}}
+}
+
+func cloudFormLabelRowHeight(theme woxcomponent.ControlTheme) float32 {
+	return max(float32(20), theme.Scaled(20))
+}
+
+func cloudFormTextFieldHeight(theme woxcomponent.ControlTheme) float32 {
+	return cloudFormLabelRowHeight(theme) + 6 + 34
 }
 
 // cloudFormTextField renders Flutter's label-above-input account field.
@@ -943,24 +1130,29 @@ func cloudFormTextField(field CloudFormFieldProps, trailingLink *CloudFormLinkPr
 		BorderColor: border, BorderWidth: 1, Style: woxui.TextStyle{Size: theme.Scaled(13)}, Value: field.State.Text, Focused: focused, Autofocus: field.Autofocus, Protected: field.Protected,
 		MaxLines: 1, Window: field.Window, Theme: theme, Controller: field.Controller, FocusNode: field.FocusNode, OnChanged: field.OnChanged, OnFocusChange: field.OnFocusChange,
 	})
-	var label woxwidget.Widget = woxwidget.Text{Value: field.Label, Style: woxui.TextStyle{Size: theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: theme.Text}
+	labelHeight := cloudFormLabelRowHeight(theme)
+	labelText := woxwidget.Text{Value: field.Label, Style: woxui.TextStyle{Size: theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: theme.Text}
+	var label woxwidget.Widget = woxwidget.Align{Height: labelHeight, Vertical: 0.5, Child: labelText}
 	if trailingLink != nil {
-		label = woxwidget.Flex{Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisSpaceBetween, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-			woxwidget.Text{Value: field.Label, Style: woxui.TextStyle{Size: theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
-			woxcomponent.WoxButton(woxcomponent.ButtonProps{
-				ID: trailingLink.ID, Label: trailingLink.Label, Radius: 4, Padding: woxwidget.Insets{Left: 1, Right: 1}, FontSize: 11,
-				Disabled: disabled, Variant: woxcomponent.ButtonText, OnTap: trailingLink.OnTap, Theme: theme,
-			}),
-		}}
+		label = woxwidget.Container{
+			Height: labelHeight,
+			Child: woxwidget.Flex{Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisSpaceBetween, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+				labelText,
+				woxcomponent.WoxButton(woxcomponent.ButtonProps{
+					ID: trailingLink.ID, Label: trailingLink.Label, Height: labelHeight, Radius: 4, Padding: woxwidget.Insets{Left: 2, Right: 2}, FontSize: 11,
+					Disabled: disabled, Variant: woxcomponent.ButtonText, OnTap: trailingLink.OnTap, Theme: theme,
+				}),
+			}},
+		}
 	}
-	return woxwidget.Container{Width: width, Height: 57, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: []woxwidget.Widget{
+	return woxwidget.Container{Width: width, Height: cloudFormTextFieldHeight(theme), Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: []woxwidget.Widget{
 		label,
 		input,
 	}}}
 }
 
-// cloudFormCheckbox renders the legal-consent field as a real checkbox instead of an On/Off value row.
-func cloudFormCheckbox(field CloudFormFieldProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+// cloudFormCheckbox renders the legal-consent field with inline blue links beside the checkbox.
+func cloudFormCheckbox(field CloudFormFieldProps, inlineLinks []CloudFormLinkProps, linkSeparator string, width float32, disabled bool, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	var mark woxwidget.Widget = woxwidget.Container{Width: 16, Height: 16}
 	if field.Checked {
 		mark = woxwidget.Align{Width: 16, Height: 16, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Text{
@@ -971,11 +1163,84 @@ func cloudFormCheckbox(field CloudFormFieldProps, width float32, theme woxcompon
 	if field.Focused {
 		outline = theme.Text
 	}
-	checkbox := woxwidget.Container{Width: 18, Height: 18, Radius: 3, BorderColor: outline, BorderWidth: 1, Padding: woxwidget.UniformInsets(1), Child: mark}
-	return woxwidget.Gesture{ID: field.ID, OnTap: field.OnTap, Child: woxwidget.Container{Width: width, Height: 24, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		checkbox,
-		woxwidget.Expanded{Child: woxwidget.Align{Height: 24, Vertical: 0.5, Child: woxwidget.Text{Value: field.Label, Style: woxui.TextStyle{Size: theme.Scaled(12)}, Color: theme.Text}}},
-	}}}}
+	toggle := field.OnTap
+	if disabled {
+		toggle = nil
+	}
+	checkbox := woxwidget.Gesture{
+		ID: field.ID, Cursor: woxui.PointerCursorHand, OnTap: toggle,
+		Child: woxwidget.Container{Width: 18, Height: 18, Radius: 3, BorderColor: outline, BorderWidth: 1, Padding: woxwidget.UniformInsets(1), Child: mark},
+	}
+	linkColor := theme.Info
+	if linkColor.A == 0 {
+		linkColor = woxcomponent.DocumentListMarkerColor
+	}
+	if disabled {
+		linkColor = cloudAlpha(linkColor, 140)
+	}
+	decorateToggle := func(child woxwidget.Widget) woxwidget.Widget {
+		if toggle == nil {
+			return child
+		}
+		return woxwidget.Gesture{Cursor: woxui.PointerCursorHand, OnTap: toggle, Child: child}
+	}
+	runs := []woxcomponent.RichTextRun{{
+		Text:     field.Label,
+		Color:    theme.Text,
+		Decorate: decorateToggle,
+	}}
+	for index, link := range inlineLinks {
+		if index > 0 && linkSeparator != "" {
+			runs = append(runs, woxcomponent.RichTextRun{
+				Text:     linkSeparator,
+				Color:    theme.Text,
+				Decorate: decorateToggle,
+			})
+		}
+		onPress := link.OnTap
+		if disabled {
+			onPress = nil
+		}
+		runs = append(runs, woxcomponent.RichTextRun{
+			ID:      link.ID,
+			Text:    link.Label,
+			Color:   linkColor,
+			OnPress: onPress,
+		})
+	}
+	label := woxcomponent.WoxRichText(woxcomponent.RichTextProps{
+		ID:             field.ID + "-links",
+		Runs:           runs,
+		Style:          woxui.TextStyle{Size: 12},
+		Color:          theme.Text,
+		LineHeight:     18,
+		TextAlignmentY: 0.5,
+		Window:         field.Window,
+		Theme:          theme,
+	})
+	return woxwidget.Container{
+		Width: width,
+		Child: woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                8,
+			CrossAxisAlignment: woxwidget.CrossAxisStart,
+			Children: []woxwidget.Widget{
+				woxwidget.Align{Width: 18, Height: max(float32(18), theme.Scaled(18)), Horizontal: 0.5, Vertical: 0.5, Child: checkbox},
+				woxwidget.Expanded{Child: label},
+			},
+		},
+	}
+}
+
+func cloudFormCheckboxCombinedText(label string, inlineLinks []CloudFormLinkProps, linkSeparator string) string {
+	result := label
+	for index, link := range inlineLinks {
+		if index > 0 {
+			result += linkSeparator
+		}
+		result += link.Label
+	}
+	return result
 }
 
 func cloudFormHasCheckbox(fields []CloudFormFieldProps) bool {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"sort"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"wox/account"
@@ -14,22 +13,26 @@ import (
 )
 
 // cloudSettingsSnapshot is the immutable Cloud tab state consumed by the view layer.
-// cloudRevision is intentionally excluded: it is runtime state for the reload
-// revision guard and is never read by the view. cloudLoaded is also excluded:
-// only the load decision reads it (via Loaded()), never the view.
+// revision and billingRevision are excluded because they are runtime guards only.
+// Loaded and BillingLoading let the view distinguish initial preload from an offline fallback.
 type cloudSettingsSnapshot struct {
-	Account       cloudAccountStatus
-	Sync          cloudSyncStatus
-	BillingPlan   cloudBillingPlan
-	BillingLoaded bool
-	Devices       cloudDeviceList
-	Loading       bool
-	Busy          string
-	Error         string
-	Form          *cloudFormSnapshot
-	ActionMenu    string
-	PluginDialog  *cloudPluginExclusionDialogSnapshot
-	Plugins       []pluginSettingsPlugin
+	Account        cloudAccountStatus
+	Sync           cloudSyncStatus
+	BillingPlan    cloudBillingPlan
+	BillingLoaded  bool
+	BillingLoading bool
+	Devices        cloudDeviceList
+	Loading        bool
+	Loaded         bool
+	Busy           string
+	Error          string
+	Form           *cloudFormSnapshot
+	ActionMenu     string
+	PluginDialog   *cloudPluginExclusionDialogSnapshot
+	Plugins        []pluginSettingsPlugin
+	// OffersExpanded keeps the purchase cards visible for an active paid account that chose to renew early.
+	OffersExpanded  bool
+	ConfigNotesOpen bool
 }
 
 // cloudPluginExclusionDialogState keeps selection state separate from the persisted settings value.
@@ -68,24 +71,29 @@ type cloudSettingsController struct {
 	imageForSurface         func(woxImage, int, woxui.Color) *woxui.Image
 	updateSettingsText      func(bool)
 	setSettingChoiceTooltip func(inside bool, text string, anchor woxui.Rect)
-	waitHoverTooltipDelay   func(revision *atomic.Uint64, revisionID uint64) bool
 	// reloadSettings refreshes every Settings page after a cloud bootstrap replaces local data.
 	reloadSettings func() error
 
-	account       cloudAccountStatus
-	sync          cloudSyncStatus
-	billingPlan   cloudBillingPlan
-	billingLoaded bool
-	devices       cloudDeviceList
-	loading       bool
-	loaded        bool
-	busy          string
-	errMsg        string
-	revision      uint64
-	form          *cloudFormState
-	actionMenu    string
-	pluginDialog  *cloudPluginExclusionDialogState
-	plugins       []pluginSettingsPlugin
+	account         cloudAccountStatus
+	sync            cloudSyncStatus
+	billingPlan     cloudBillingPlan
+	billingLoaded   bool
+	billingLoading  bool
+	billingRevision uint64
+	// billingLang is the language the loaded plan was localized for; a language change triggers a refetch.
+	billingLang     string
+	devices         cloudDeviceList
+	loading         bool
+	loaded          bool
+	busy            string
+	errMsg          string
+	revision        uint64
+	form            *cloudFormState
+	actionMenu      string
+	pluginDialog    *cloudPluginExclusionDialogState
+	plugins         []pluginSettingsPlugin
+	offersExpanded  bool
+	configNotesOpen bool
 }
 
 type cloudReloadServices interface {
@@ -126,7 +134,6 @@ func (a *App) bindCloudSettings() {
 	c.imageForSurface = a.imageForSurface
 	c.updateSettingsText = a.updateSettingsTextInput
 	c.setSettingChoiceTooltip = a.settingsWindow.setSettingChoiceTooltip
-	c.waitHoverTooltipDelay = a.tooltips.waitHoverTooltipDelay
 	c.reloadSettings = a.reloadSettings
 }
 
@@ -168,8 +175,17 @@ func (c *cloudSettingsController) SetBillingPlan(plan cloudBillingPlan) {
 	})
 }
 
+// BillingCurrent reports a loaded plan that was localized for the active language.
+func (c *cloudSettingsController) BillingCurrent() bool {
+	return c.billingLoaded && c.billingLang == c.currentBillingLang()
+}
+
 func (c *cloudSettingsController) BillingLoaded() bool {
 	return c.billingLoaded
+}
+
+func (c *cloudSettingsController) BillingLoading() bool {
+	return c.billingLoading
 }
 
 func (c *cloudSettingsController) SetBillingLoaded(loaded bool) {
@@ -276,6 +292,26 @@ func (c *cloudSettingsController) SetPluginDialog(state *cloudPluginExclusionDia
 	})
 }
 
+func (c *cloudSettingsController) OffersExpanded() bool {
+	return c.offersExpanded
+}
+
+func (c *cloudSettingsController) SetOffersExpanded(expanded bool) {
+	c.deps.OnUI("set cloud offers expanded", func() {
+		c.offersExpanded = expanded
+	})
+}
+
+func (c *cloudSettingsController) ConfigNotesOpen() bool {
+	return c.configNotesOpen
+}
+
+func (c *cloudSettingsController) SetConfigNotesOpen(open bool) {
+	c.deps.OnUI("set cloud config notes open", func() {
+		c.configNotesOpen = open
+	})
+}
+
 func (c *cloudSettingsController) Plugins() []pluginSettingsPlugin {
 	return append([]pluginSettingsPlugin(nil), c.plugins...)
 }
@@ -292,11 +328,14 @@ func (c *cloudSettingsController) SetPlugins(plugins []pluginSettingsPlugin) {
 // Responses from
 // superseded refreshes are discarded via the revision guard.
 func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service cloudReloadServices, sessionID string, onNeedBilling func(), showLoading bool) {
+	if service == nil {
+		return
+	}
 	var revision uint64
 	if !c.deps.OnUI("start loading cloud sync", func() {
 		c.revision++
 		revision = c.revision
-		needBilling := !c.billingLoaded
+		needBilling := !c.BillingCurrent()
 		c.loading = showLoading
 		c.errMsg = ""
 		c.deps.Invalidate()
@@ -327,10 +366,12 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 			syncStatus = cloudSyncStatusFromContract(loadedStatus)
 		}
 		if accountStatus.LoggedIn {
-			loadedDevices, err := service.CloudDevices(timeoutCtx, sessionID)
-			devicesErr = err
-			if err == nil {
-				deviceList = cloudDeviceListFromContract(loadedDevices)
+			if accountStatus.SyncEligible {
+				loadedDevices, err := service.CloudDevices(timeoutCtx, sessionID)
+				devicesErr = err
+				if err == nil {
+					deviceList = cloudDeviceListFromContract(loadedDevices)
+				}
 			}
 			loadedPlugins, err := service.Plugins(timeoutCtx, sessionID, contract.PluginCatalogInstalled)
 			pluginsErr = err
@@ -375,6 +416,8 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 		if !accountStatus.LoggedIn {
 			c.devices = cloudDeviceList{}
 			c.plugins = nil
+		} else if !accountStatus.SyncEligible {
+			c.devices = cloudDeviceList{}
 		} else if devicesErr == nil {
 			c.devices = deviceList
 		}
@@ -391,12 +434,30 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 // sync status. BillingLoaded becomes true after the attempt so the comparison
 // table can leave the loading placeholder even when the server has no price.
 func (c *cloudSettingsController) ReloadBillingPlan(ctx context.Context, service contract.CloudSettingsServices, sessionID string) error {
+	if service == nil {
+		return nil
+	}
+	var revision uint64
+	if !c.deps.OnUI("start loading cloud billing plan", func() {
+		c.billingRevision++
+		revision = c.billingRevision
+		c.billingLoading = true
+		c.deps.Invalidate()
+	}) {
+		return nil
+	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	lang := c.currentBillingLang()
 	loaded, err := service.BillingPlan(timeoutCtx, sessionID)
 	plan := cloudBillingPlanFromContract(loaded)
 	c.deps.OnUI("apply cloud billing plan", func() {
+		if revision != c.billingRevision {
+			return
+		}
+		c.billingLoading = false
 		c.billingLoaded = true
+		c.billingLang = lang
 		if err == nil {
 			c.billingPlan = plan
 		}
@@ -405,13 +466,39 @@ func (c *cloudSettingsController) ReloadBillingPlan(ctx context.Context, service
 	return err
 }
 
+// currentBillingLang is the language family the server localizes plan copy for.
+func (c *cloudSettingsController) currentBillingLang() string {
+	if c.generalSettings == nil || c.generalSettings() == nil {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(c.generalSettings().Data().LangCode), "zh") {
+		return "zh"
+	}
+	return "en"
+}
+
 // cloudAccountStatusFromContract adapts core account state to launcher-owned view state.
 func cloudAccountStatusFromContract(status account.Status) cloudAccountStatus {
-	return cloudAccountStatus{
+	result := cloudAccountStatus{
 		LoggedIn: status.LoggedIn, Email: status.Email, SyncEligible: status.SyncEligible, Plan: status.Plan,
 		SyncLimits: cloudSyncLimits{DeviceLimit: status.SyncLimits.DeviceLimit}, DeviceCount: status.DeviceCount,
-		SyncEnabled: status.SyncEnabled, SessionExpired: status.SessionExpired,
+		SyncEnabled: status.SyncEnabled, SessionExpired: status.SessionExpired, AutoSyncAllowed: status.AutoSyncAllowed,
 	}
+	if status.Entitlement != nil {
+		entitlement := cloudEntitlement{
+			Status: status.Entitlement.Status, TrialEligible: status.Entitlement.TrialEligible, TrialDays: status.Entitlement.TrialDays,
+			CanManagePortal: status.Entitlement.CanManagePortal, StatusLabel: status.Entitlement.StatusLabel,
+			StatusDetail: status.Entitlement.StatusDetail, DevicesTip: status.Entitlement.DevicesTip,
+		}
+		if status.Entitlement.ExpiresAt != nil {
+			entitlement.ExpiresAt = *status.Entitlement.ExpiresAt
+		}
+		if status.Entitlement.LegacyTier != nil {
+			entitlement.LegacyTier = *status.Entitlement.LegacyTier
+		}
+		result.Entitlement = &entitlement
+	}
+	return result
 }
 
 // cloudSyncStatusFromContract deep-copies optional sync state and progress.
@@ -463,7 +550,7 @@ func cloudBillingTrialFromContract(trial *account.BillingPlanTrial) *cloudBillin
 
 // cloudBillingPlanFromContract adapts display pricing to launcher-owned state.
 func cloudBillingPlanFromContract(plan account.BillingPlan) cloudBillingPlan {
-	return cloudBillingPlan{
+	result := cloudBillingPlan{
 		Free: cloudBillingPlanTier{Price: cloudBillingPlanPrice{
 			Currency: plan.Free.Price.Currency, UnitAmount: plan.Free.Price.UnitAmount, Interval: plan.Free.Price.Interval, Formatted: plan.Free.Price.Formatted,
 		}},
@@ -474,6 +561,21 @@ func cloudBillingPlanFromContract(plan account.BillingPlan) cloudBillingPlan {
 			Trial: cloudBillingTrialFromContract(plan.Pro.Trial),
 		},
 	}
+	if plan.Policy != nil {
+		result.Policy = cloudBillingPolicy{
+			TrialDays: plan.Policy.TrialDays, Headline: plan.Policy.Headline,
+			Subheadline: plan.Policy.Subheadline, TrialBanner: plan.Policy.TrialBanner,
+		}
+	}
+	for _, offer := range plan.Offers {
+		result.Offers = append(result.Offers, cloudBillingOffer{
+			ID: offer.ID, Title: offer.Title, Badge: offer.Badge, PriceFormatted: offer.PriceFormatted,
+			PeriodLabel: offer.PeriodLabel, BillingCycleLabel: offer.BillingCycleLabel,
+			PaymentMethods: append([]string(nil), offer.PaymentMethods...), Features: append([]string(nil), offer.Features...),
+			CTALabel: offer.CTALabel, Recommended: offer.Recommended,
+		})
+	}
+	return result
 }
 
 // Snapshot returns a copy of the Cloud state for the view layer. Form is deep-copied
@@ -481,22 +583,26 @@ func cloudBillingPlanFromContract(plan account.BillingPlan) cloudBillingPlan {
 // all other fields are value types or copied slices.
 func (c *cloudSettingsController) Snapshot() cloudSettingsSnapshot {
 	return cloudSettingsSnapshot{
-		Account:       c.account,
-		Sync:          c.sync,
-		BillingPlan:   c.billingPlan,
-		BillingLoaded: c.billingLoaded,
-		Devices:       cloneCloudDeviceList(c.devices),
-		Loading:       c.loading,
-		Busy:          c.busy,
-		Error:         c.errMsg,
-		Form:          snapshotCloudFormLocked(c.form),
-		ActionMenu:    c.actionMenu,
+		Account:        c.account,
+		Sync:           c.sync,
+		BillingPlan:    c.billingPlan,
+		BillingLoaded:  c.billingLoaded,
+		BillingLoading: c.billingLoading,
+		Devices:        cloneCloudDeviceList(c.devices),
+		Loading:        c.loading,
+		Loaded:         c.loaded,
+		Busy:           c.busy,
+		Error:          c.errMsg,
+		Form:           snapshotCloudFormLocked(c.form),
+		ActionMenu:     c.actionMenu,
 		PluginDialog: func() *cloudPluginExclusionDialogSnapshot {
 			if c.pluginDialog == nil {
 				return nil
 			}
 			return &cloudPluginExclusionDialogSnapshot{Selected: c.pluginDialog.selected, ChoiceOpen: c.pluginDialog.choiceOpen, ChoiceAnchor: c.pluginDialog.choiceAnchor}
 		}(),
-		Plugins: append([]pluginSettingsPlugin(nil), c.plugins...),
+		Plugins:         append([]pluginSettingsPlugin(nil), c.plugins...),
+		OffersExpanded:  c.offersExpanded,
+		ConfigNotesOpen: c.configNotesOpen,
 	}
 }

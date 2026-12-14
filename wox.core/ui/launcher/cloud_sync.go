@@ -19,14 +19,30 @@ import (
 )
 
 type cloudAccountStatus struct {
-	LoggedIn       bool            `json:"logged_in"`
-	Email          string          `json:"email"`
-	SyncEligible   bool            `json:"sync_eligible"`
-	Plan           string          `json:"plan"`
-	SyncLimits     cloudSyncLimits `json:"sync_limits"`
-	DeviceCount    int             `json:"device_count"`
-	SyncEnabled    bool            `json:"sync_enabled"`
-	SessionExpired bool            `json:"session_expired"`
+	LoggedIn        bool            `json:"logged_in"`
+	Email           string          `json:"email"`
+	SyncEligible    bool            `json:"sync_eligible"`
+	Plan            string          `json:"plan"`
+	SyncLimits      cloudSyncLimits `json:"sync_limits"`
+	DeviceCount     int             `json:"device_count"`
+	SyncEnabled     bool            `json:"sync_enabled"`
+	SessionExpired  bool            `json:"session_expired"`
+	AutoSyncAllowed bool            `json:"auto_sync_allowed"`
+	// Entitlement is nil when the sync server predates server-driven plans.
+	Entitlement *cloudEntitlement `json:"entitlement,omitempty"`
+}
+
+// cloudEntitlement is the launcher-owned copy of the server-resolved sync entitlement.
+type cloudEntitlement struct {
+	Status          account.EntitlementStatusKind
+	ExpiresAt       int64 // Unix milliseconds; zero means no expiry
+	TrialEligible   bool
+	TrialDays       int
+	LegacyTier      string
+	CanManagePortal bool
+	StatusLabel     string
+	StatusDetail    string
+	DevicesTip      string
 }
 
 type cloudSyncLimits struct {
@@ -36,6 +52,31 @@ type cloudSyncLimits struct {
 type cloudBillingPlan struct {
 	Free cloudBillingPlanTier `json:"free"`
 	Pro  cloudBillingPlanTier `json:"pro"`
+	// Policy and Offers are server-driven; both are empty when talking to an older server.
+	Policy cloudBillingPolicy
+	Offers []cloudBillingOffer
+}
+
+// cloudBillingPolicy is the server-provided trial rule and localized page copy.
+type cloudBillingPolicy struct {
+	TrialDays   int
+	Headline    string
+	Subheadline string
+	TrialBanner string
+}
+
+// cloudBillingOffer is one purchasable card; every field is shown as the server provided it.
+type cloudBillingOffer struct {
+	ID                string
+	Title             string
+	Badge             string
+	PriceFormatted    string
+	PeriodLabel       string
+	BillingCycleLabel string
+	PaymentMethods    []string
+	Features          []string
+	CTALabel          string
+	Recommended       bool
 }
 
 type cloudBillingPlanTier struct {
@@ -180,9 +221,26 @@ func (c *cloudSettingsController) reloadCloudSyncSilently() {
 	c.ReloadCloudSync(context.Background(), c.services, c.sessionID, c.ensureCloudBillingPlan, false)
 }
 
+// preloadCloudSync warms account, sync, and billing plan state when Settings opens on another tab.
+// Cold loads mark Loading so switching to Cloud before completion shows a loading state instead of
+// flashing stale fallback copy; warm reopens refresh silently without flicker.
+func (c *cloudSettingsController) preloadCloudSync() {
+	if c == nil || c.services == nil {
+		return
+	}
+	if !c.Loaded() {
+		c.ReloadCloudSync(context.Background(), c.services, c.sessionID, c.ensureCloudBillingPlan, true)
+		return
+	}
+	c.ReloadCloudSync(context.Background(), c.services, c.sessionID, c.ensureCloudBillingPlan, false)
+	if !c.BillingLoading() {
+		util.Go(c.lifecycleCtx, "reload cloud billing plan", c.reloadCloudBillingPlan)
+	}
+}
+
 // ensureCloudBillingPlan starts the independent price fetch when display pricing is still missing.
 func (c *cloudSettingsController) ensureCloudBillingPlan() {
-	if c == nil || c.services == nil || c.BillingLoaded() {
+	if c == nil || c.services == nil || c.BillingCurrent() || c.BillingLoading() {
 		return
 	}
 	util.Go(c.lifecycleCtx, "reload cloud billing plan", c.reloadCloudBillingPlan)
@@ -247,13 +305,34 @@ func (c *cloudSettingsController) setCrossPlatformHotkeySync(settingKey string, 
 	})
 }
 
-// openCloudBilling starts checkout or subscription management in the platform browser.
-func (c *cloudSettingsController) openCloudBilling() {
-	isPro := strings.EqualFold(c.Account().Plan, "pro")
-	kind := contract.BillingSessionCheckout
-	if isPro {
-		kind = contract.BillingSessionPortal
+// cloudCanManageBilling reports whether the account has a billing portal to open. Servers that predate
+// entitlements only expose the plan name, so a Pro plan is treated as manageable there.
+func cloudCanManageBilling(status cloudAccountStatus) bool {
+	if status.Entitlement != nil {
+		return status.Entitlement.CanManagePortal
 	}
+	return strings.EqualFold(status.Plan, "pro")
+}
+
+// openCloudBilling opens the billing portal, or starts the default checkout when there is no portal yet.
+func (c *cloudSettingsController) openCloudBilling() {
+	if cloudCanManageBilling(c.Account()) {
+		c.openCloudBillingSession(func(ctx context.Context) (account.BillingSession, error) {
+			return c.services.BillingSession(ctx, c.sessionID, contract.BillingSessionPortal)
+		})
+		return
+	}
+	c.openCloudCheckout("")
+}
+
+// openCloudCheckout starts hosted checkout for a server-provided offer in the platform browser.
+func (c *cloudSettingsController) openCloudCheckout(offerID string) {
+	c.openCloudBillingSession(func(ctx context.Context) (account.BillingSession, error) {
+		return c.services.CreateCloudCheckoutSession(ctx, c.sessionID, offerID)
+	})
+}
+
+func (c *cloudSettingsController) openCloudBillingSession(create func(context.Context) (account.BillingSession, error)) {
 	if c.Busy() != "" {
 		return
 	}
@@ -262,7 +341,7 @@ func (c *cloudSettingsController) openCloudBilling() {
 	c.settings.invalidateSettingsWindow()
 	util.Go(c.lifecycleCtx, "open cloud billing", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		session, err := c.services.BillingSession(ctx, c.sessionID, kind)
+		session, err := create(ctx)
 		cancel()
 		if err == nil && session.URL != "" {
 			err = c.settings.settingsNativeWindow().OpenExternalURL(session.URL)
@@ -273,6 +352,53 @@ func (c *cloudSettingsController) openCloudBilling() {
 		c.SetBusy("")
 		c.settings.invalidateSettingsWindow()
 	})
+}
+
+// startCloudTrial activates the card-free trial and, once entitled, continues into sync setup.
+func (c *cloudSettingsController) startCloudTrial() {
+	c.runCloudEntitlementAction("trial", func(ctx context.Context) error {
+		return c.services.StartCloudTrial(ctx, c.sessionID)
+	})
+}
+
+// runCloudEntitlementAction runs an action that can grant sync access, then reloads and starts bootstrap if it is now needed.
+func (c *cloudSettingsController) runCloudEntitlementAction(name string, action func(context.Context) error) {
+	if c.Busy() != "" {
+		return
+	}
+	c.SetBusy(name)
+	c.SetError("")
+	c.settings.invalidateSettingsWindow()
+	util.Go(c.lifecycleCtx, "run cloud entitlement action", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := action(ctx)
+		cancel()
+		c.SetBusy("")
+		c.reloadCloudSync()
+		if err != nil {
+			c.SetError(fmt.Sprintf("%s failed: %v", cloudActionLabel(name), err))
+			c.settings.invalidateSettingsWindow()
+			return
+		}
+		if cloudSyncNeedsBootstrap(c.Snapshot()) {
+			c.beginCloudBootstrap()
+		}
+	})
+}
+
+// toggleCloudOffers lets an active paid account show or hide the purchase cards for early renewal.
+func (c *cloudSettingsController) toggleCloudOffers() {
+	c.SetOffersExpanded(!c.OffersExpanded())
+	c.settings.invalidateSettingsWindow()
+}
+
+// openCloudRedeemForm reuses the shared cloud form modal for redeem codes.
+func (c *cloudSettingsController) openCloudRedeemForm() {
+	definitions := []formDefinition{{Type: "textbox", Value: formDefinitionValue{Key: "RedeemCode", Label: "i18n:ui_cloud_sync_redeem_code_field", MaxLines: 1}}}
+	fields := newFormFieldsState(definitions, nil, true)
+	c.SetForm(newCloudFormState(fields, "redeem", "i18n:ui_cloud_sync_redeem_code_title"))
+	c.updateSettingsText(true)
+	c.settings.invalidateSettingsWindow()
 }
 
 // openCloudSupportEmail opens the localized billing-support draft in the default mail application.
@@ -398,14 +524,10 @@ func (c *cloudSettingsController) runCloudMenuAction(action string) {
 	}
 }
 
-// beginCloudBootstrap reuses a local key when possible or opens the recovery-password form required by core.
+// beginCloudBootstrap checks remote key status before reusing a local key or opening the recovery-password form.
 func (c *cloudSettingsController) beginCloudBootstrap() {
 	keyAvailable := c.Sync().KeyStatus.Available
 	if c.Busy() != "" {
-		return
-	}
-	if keyAvailable {
-		c.runCloudBootstrap("")
 		return
 	}
 	c.SetBusy("bootstrap-status")
@@ -422,6 +544,10 @@ func (c *cloudSettingsController) beginCloudBootstrap() {
 			return
 		}
 		c.SetBusy("")
+		if keyAvailable && status.HasRemoteKey {
+			c.runCloudBootstrap("")
+			return
+		}
 		c.SetForm(newCloudBootstrapForm(status))
 		c.updateSettingsText(true)
 		c.settings.invalidateSettingsWindow()
@@ -464,16 +590,16 @@ func (c *cloudSettingsController) runCloudBootstrap(recoveryCode string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		err := c.services.StartCloudBootstrap(ctx, c.sessionID, recoveryCode)
 		cancel()
-		if err != nil {
-			c.SetError("Could not start cloud sync: " + err.Error())
-		}
 		c.SetBusy("")
 		c.reloadCloudSync()
-		if err == nil {
-			time.AfterFunc(2*time.Second, func() {
-				util.Go(c.lifecycleCtx, "reload cloud sync after bootstrap", c.reloadCloudSync)
-			})
+		if err != nil {
+			c.SetError("Could not start cloud sync: " + err.Error())
+			c.settings.invalidateSettingsWindow()
+			return
 		}
+		time.AfterFunc(2*time.Second, func() {
+			util.Go(c.lifecycleCtx, "reload cloud sync after bootstrap", c.reloadCloudSync)
+		})
 	})
 }
 
@@ -488,21 +614,21 @@ func (c *cloudSettingsController) openCloudAccountForm(kind string) {
 			formDefinition{Type: "password", Value: formDefinitionValue{Key: "Password", Label: "i18n:ui_cloud_sync_account_password", MaxLines: 1}},
 		)
 	case "reset-request":
-		title = "Reset password"
-		definitions = append(definitions, formDefinition{Type: "textbox", Value: formDefinitionValue{Key: "Email", Label: "Email", MaxLines: 1}})
+		title = c.language.translate("i18n:ui_cloud_sync_account_reset_request")
+		definitions = append(definitions, formDefinition{Type: "textbox", Value: formDefinitionValue{Key: "Email", Label: "i18n:ui_cloud_sync_account_email", MaxLines: 1}})
 	case "reset-confirm":
-		title = "Set new password"
+		title = c.language.translate("i18n:ui_cloud_sync_account_reset_confirm")
 		definitions = append(definitions,
-			formDefinition{Type: "textbox", Value: formDefinitionValue{Key: "Token", Label: "Reset code", MaxLines: 1}},
-			formDefinition{Type: "password", Value: formDefinitionValue{Key: "Password", Label: "New password", MaxLines: 1}},
-			formDefinition{Type: "password", Value: formDefinitionValue{Key: "ConfirmPassword", Label: "Confirm password", MaxLines: 1}},
+			formDefinition{Type: "textbox", Value: formDefinitionValue{Key: "Token", Label: "i18n:ui_cloud_sync_account_reset_token", MaxLines: 1}},
+			formDefinition{Type: "password", Value: formDefinitionValue{Key: "Password", Label: "i18n:ui_cloud_sync_account_new_password", MaxLines: 1}},
+			formDefinition{Type: "password", Value: formDefinitionValue{Key: "ConfirmPassword", Label: "i18n:ui_cloud_sync_account_confirm_new_password", MaxLines: 1}},
 		)
 	case "change-password":
-		title = "Change password"
+		title = c.language.translate("i18n:ui_cloud_sync_account_change_password")
 		definitions = append(definitions,
-			formDefinition{Type: "password", Value: formDefinitionValue{Key: "CurrentPassword", Label: "Current password", MaxLines: 1}},
-			formDefinition{Type: "password", Value: formDefinitionValue{Key: "Password", Label: "New password", MaxLines: 1}},
-			formDefinition{Type: "password", Value: formDefinitionValue{Key: "ConfirmPassword", Label: "Confirm password", MaxLines: 1}},
+			formDefinition{Type: "password", Value: formDefinitionValue{Key: "CurrentPassword", Label: "i18n:ui_cloud_sync_account_current_password", MaxLines: 1}},
+			formDefinition{Type: "password", Value: formDefinitionValue{Key: "Password", Label: "i18n:ui_cloud_sync_account_new_password", MaxLines: 1}},
+			formDefinition{Type: "password", Value: formDefinitionValue{Key: "ConfirmPassword", Label: "i18n:ui_cloud_sync_account_confirm_new_password", MaxLines: 1}},
 		)
 	}
 	if kind == "register" {
@@ -520,9 +646,9 @@ func (c *cloudSettingsController) openCloudAccountForm(kind string) {
 }
 
 func (c *cloudSettingsController) openCloudVerificationForm(email string) {
-	definitions := []formDefinition{{Type: "textbox", Value: formDefinitionValue{Key: "Code", Label: "Verification code", MaxLines: 1}}}
+	definitions := []formDefinition{{Type: "textbox", Value: formDefinitionValue{Key: "Code", Label: "i18n:ui_cloud_sync_account_verify_code", MaxLines: 1}}}
 	fields := newFormFieldsState(definitions, nil, true)
-	form := newCloudFormState(fields, "verify", "Verify email")
+	form := newCloudFormState(fields, "verify", c.language.translate("i18n:ui_cloud_sync_account_verify"))
 	form.email = email
 	c.SetForm(form)
 	c.updateSettingsText(true)
@@ -553,7 +679,7 @@ func (c *cloudSettingsController) resendCloudVerification() {
 				if err != nil {
 					form.error = err.Error()
 				} else {
-					form.notice = "A new verification code was sent."
+					form.notice = "i18n:ui_cloud_sync_account_resend_sent"
 				}
 			}
 			c.updateSettingsText(true)
@@ -638,8 +764,27 @@ func (c *cloudSettingsController) moveCloudFormFocus(delta int) {
 	c.settings.invalidateSettingsWindow()
 }
 
+func (c *cloudSettingsController) openCloudConfigNotesDialog() {
+	c.SetConfigNotesOpen(true)
+	c.settings.invalidateSettingsWindow()
+}
+
+func (c *cloudSettingsController) closeCloudConfigNotesDialog() {
+	if c.setSettingChoiceTooltip != nil {
+		c.setSettingChoiceTooltip(false, "", woxui.Rect{})
+	}
+	c.SetConfigNotesOpen(false)
+	c.settings.invalidateSettingsWindow()
+}
+
 // onCloudSettingsKey gives the active account/bootstrap modal exclusive keyboard ownership.
 func (c *cloudSettingsController) onCloudSettingsKey(event woxui.KeyEvent) bool {
+	if c.settings.open && c.ConfigNotesOpen() {
+		if event.Key == woxui.KeyEscape {
+			c.closeCloudConfigNotesDialog()
+		}
+		return true
+	}
 	pluginDialog := c.settings.open && c.PluginDialog() != nil
 	if pluginDialog {
 		if event.Key == woxui.KeyEscape {
@@ -726,6 +871,7 @@ func (c *cloudSettingsController) submitCloudForm() {
 	values["RecoveryCode"] = strings.TrimSpace(values["RecoveryCode"])
 	values["ConfirmRecoveryCode"] = strings.TrimSpace(values["ConfirmRecoveryCode"])
 	values["Token"] = strings.TrimSpace(values["Token"])
+	values["RedeemCode"] = strings.TrimSpace(values["RedeemCode"])
 	email := form.email
 	hasRemoteData := form.hasRemoteData
 	validationError := validateCloudForm(kind, values, hasRemoteData)
@@ -772,48 +918,64 @@ func setCloudFormFocusLocked(state *cloudFormState, index int) {
 func validateCloudForm(kind string, values map[string]string, hasRemoteData bool) string {
 	switch kind {
 	case "login", "register":
+		if strings.TrimSpace(values["Email"]) == "" {
+			return "i18n:ui_cloud_sync_account_email_required"
+		}
 		if !strings.Contains(values["Email"], "@") {
-			return "Enter a valid email address."
+			return "i18n:ui_cloud_sync_account_error_invalid_email"
 		}
 		if values["Password"] == "" {
-			return "Password is required."
+			return "i18n:ui_cloud_sync_account_password_required"
 		}
 		if kind == "register" && len([]rune(values["Password"])) < 12 {
-			return "Password must contain at least 12 characters."
+			return "i18n:ui_cloud_sync_account_password_min_length"
 		}
 		if kind == "register" && values["Password"] != values["ConfirmPassword"] {
-			return "Passwords do not match."
+			return "i18n:ui_cloud_sync_account_password_mismatch"
 		}
 		if kind == "register" && values["AcceptedLegal"] != "true" {
-			return "Accept the Terms of Service and Privacy Policy to continue."
+			return "i18n:ui_cloud_sync_account_terms_required"
 		}
 	case "verify":
 		if values["Code"] == "" {
-			return "Verification code is required."
+			return "i18n:ui_cloud_sync_account_verify_code_required"
 		}
 	case "reset-request":
+		if strings.TrimSpace(values["Email"]) == "" {
+			return "i18n:ui_cloud_sync_account_email_required"
+		}
 		if !strings.Contains(values["Email"], "@") {
-			return "Enter a valid email address."
+			return "i18n:ui_cloud_sync_account_error_invalid_email"
 		}
 	case "reset-confirm":
 		if values["Token"] == "" {
-			return "Reset code is required."
+			return "i18n:ui_cloud_sync_account_reset_token"
+		}
+		if values["Password"] == "" {
+			return "i18n:ui_cloud_sync_account_new_password_required"
 		}
 		if len([]rune(values["Password"])) < 12 {
-			return "Password must contain at least 12 characters."
+			return "i18n:ui_cloud_sync_account_password_min_length"
 		}
 		if values["Password"] != values["ConfirmPassword"] {
-			return "Passwords do not match."
+			return "i18n:ui_cloud_sync_account_password_mismatch"
 		}
 	case "change-password":
 		if values["CurrentPassword"] == "" {
-			return "Current password is required."
+			return "i18n:ui_cloud_sync_account_current_password_required"
+		}
+		if values["Password"] == "" {
+			return "i18n:ui_cloud_sync_account_new_password_required"
 		}
 		if len([]rune(values["Password"])) < 12 {
-			return "New password must contain at least 12 characters."
+			return "i18n:ui_cloud_sync_account_password_min_length"
 		}
 		if values["Password"] != values["ConfirmPassword"] {
-			return "Passwords do not match."
+			return "i18n:ui_cloud_sync_account_password_mismatch"
+		}
+	case "redeem":
+		if values["RedeemCode"] == "" {
+			return "i18n:ui_cloud_sync_redeem_code_required"
 		}
 	case "bootstrap":
 		if values["RecoveryCode"] == "" {
@@ -852,6 +1014,8 @@ func (c *cloudSettingsController) submitCloudFormRequest(kind string, values map
 		err = c.services.ConfirmAccountPasswordReset(ctx, c.sessionID, values["Token"], values["Password"], lang)
 	case "change-password":
 		err = c.services.ChangeAccountPassword(ctx, c.sessionID, values["CurrentPassword"], values["Password"], lang)
+	case "redeem":
+		_, err = c.services.RedeemCloudCode(ctx, c.sessionID, values["RedeemCode"])
 	case "bootstrap":
 		err = c.services.StartCloudBootstrap(ctx, c.sessionID, values["RecoveryCode"])
 	}
@@ -901,7 +1065,7 @@ func (c *cloudSettingsController) submitCloudFormRequest(kind string, values map
 		return
 	}
 	c.reloadCloudSync()
-	if (kind == "login" || kind == "register" || kind == "verify") && cloudSyncNeedsBootstrap(c.Snapshot()) {
+	if (kind == "login" || kind == "register" || kind == "verify" || kind == "redeem") && cloudSyncNeedsBootstrap(c.Snapshot()) {
 		c.beginCloudBootstrap()
 	}
 	if kind == "bootstrap" {

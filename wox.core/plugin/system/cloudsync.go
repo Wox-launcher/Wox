@@ -83,28 +83,59 @@ func (p *CloudSyncPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		return plugin.NewQueryResponse(p.historyDetailResults(ctx, historyID))
 	}
 
-	planLabelKey := "ui_cloud_sync_plan_free"
-	if accountStatus.Plan == "pro" {
-		planLabelKey = "ui_cloud_sync_plan_pro"
-	}
-	result := plugin.QueryResult{
-		Title:      fmt.Sprintf("%s · %s", p.tr(ctx, p.statusTitle(accountStatus, status)), p.tr(ctx, planLabelKey)),
-		SubTitle:   p.statusSubtitle(ctx, accountStatus, status),
-		Icon:       cloudSyncIcon,
-		Score:      cloudSyncStatusResultScore,
-		GroupScore: cloudSyncStatusResultScore,
-		Tails:      p.statusTails(ctx, accountStatus, status),
-		Actions: []plugin.QueryResultAction{
-			{
-				Name:                   "i18n:plugin_cloudsync_action_sync_now",
-				Icon:                   icons.Get(icons.ActionUpdate),
-				IsDefault:              true,
-				PreventHideAfterAction: true,
-				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					p.syncNow(ctx)
+	var result plugin.QueryResult
+	switch {
+	case !accountStatus.SyncEligible:
+		title := p.planLabel(ctx, accountStatus)
+		if strings.TrimSpace(title) == "" {
+			title = p.tr(ctx, "plugin_cloudsync_status_disabled")
+		}
+		subtitle := p.tr(ctx, "ui_cloud_sync_entitlement_required")
+		if accountStatus.Entitlement != nil && strings.TrimSpace(accountStatus.Entitlement.StatusDetail) != "" {
+			subtitle = accountStatus.Entitlement.StatusDetail
+		}
+		result = plugin.QueryResult{
+			Title:      title,
+			SubTitle:   subtitle,
+			Icon:       cloudSyncIcon,
+			Score:      cloudSyncStatusResultScore,
+			GroupScore: cloudSyncStatusResultScore,
+			Actions:    []plugin.QueryResultAction{p.openSettingsAction()},
+		}
+	case !accountStatus.SyncEnabled && (!status.KeyStatus.Available || status.State == nil || !status.State.Bootstrapped):
+		subtitle := ""
+		if accountStatus.Entitlement != nil {
+			subtitle = strings.TrimSpace(accountStatus.Entitlement.StatusDetail)
+		}
+		result = plugin.QueryResult{
+			Title:      fmt.Sprintf("%s · %s", p.tr(ctx, "ui_cloud_sync_unsynced"), p.planLabel(ctx, accountStatus)),
+			SubTitle:   subtitle,
+			Icon:       cloudSyncIcon,
+			Score:      cloudSyncStatusResultScore,
+			GroupScore: cloudSyncStatusResultScore,
+			Tails:      p.statusTails(ctx, accountStatus, status),
+			Actions:    []plugin.QueryResultAction{p.openSettingsAction()},
+		}
+	default:
+		result = plugin.QueryResult{
+			Title:      fmt.Sprintf("%s · %s", p.tr(ctx, p.statusTitle(accountStatus, status)), p.planLabel(ctx, accountStatus)),
+			SubTitle:   p.statusSubtitle(ctx, accountStatus, status),
+			Icon:       cloudSyncIcon,
+			Score:      cloudSyncStatusResultScore,
+			GroupScore: cloudSyncStatusResultScore,
+			Tails:      p.statusTails(ctx, accountStatus, status),
+			Actions: []plugin.QueryResultAction{
+				{
+					Name:                   "i18n:plugin_cloudsync_action_sync_now",
+					Icon:                   icons.Get(icons.ActionUpdate),
+					IsDefault:              true,
+					PreventHideAfterAction: true,
+					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+						p.syncNow(ctx)
+					},
 				},
 			},
-		},
+		}
 	}
 
 	results := []plugin.QueryResult{result}
@@ -137,18 +168,30 @@ func (p *CloudSyncPlugin) loginRequiredResult(ctx context.Context) plugin.QueryR
 		Icon:       cloudSyncIcon,
 		Score:      cloudSyncStatusResultScore,
 		GroupScore: cloudSyncStatusResultScore,
-		Actions: []plugin.QueryResultAction{
-			{
-				Name:                   "i18n:plugin_update_action_open_settings",
-				Icon:                   icons.Get(icons.ActionSettings),
-				IsDefault:              true,
-				PreventHideAfterAction: true,
-				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					plugin.GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/data/cloudsync"})
-				},
-			},
+		Actions:    []plugin.QueryResultAction{p.openSettingsAction()},
+	}
+}
+
+func (p *CloudSyncPlugin) openSettingsAction() plugin.QueryResultAction {
+	return plugin.QueryResultAction{
+		Name:                   "i18n:plugin_update_action_open_settings",
+		Icon:                   icons.Get(icons.ActionSettings),
+		IsDefault:              true,
+		PreventHideAfterAction: true,
+		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+			plugin.GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/data/cloudsync"})
 		},
 	}
+}
+
+func (p *CloudSyncPlugin) planLabel(ctx context.Context, accountStatus account.Status) string {
+	if accountStatus.Entitlement != nil && strings.TrimSpace(accountStatus.Entitlement.StatusLabel) != "" {
+		return accountStatus.Entitlement.StatusLabel
+	}
+	if accountStatus.Plan == "pro" {
+		return p.tr(ctx, "ui_cloud_sync_plan_pro")
+	}
+	return p.tr(ctx, "ui_cloud_sync_plan_free")
 }
 
 // statusTitle maps the persisted sync state to a single scan-friendly result title.
@@ -414,7 +457,8 @@ func (p *CloudSyncPlugin) syncNow(ctx context.Context) {
 	util.Go(ctx, "cloud sync manual sync", func() {
 		if accountService := account.GetService(); accountService != nil {
 			accountStatus := accountService.Status(ctx)
-			if accountStatus.SyncEnabled && accountStatus.Plan == "pro" {
+			autoSync := accountStatus.AutoSyncAllowed || (accountStatus.Entitlement == nil && accountStatus.Plan == "pro")
+			if accountStatus.SyncEligible && accountStatus.SyncEnabled && autoSync {
 				service.StartManager(ctx)
 			}
 		}

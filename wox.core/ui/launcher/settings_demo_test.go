@@ -11,7 +11,7 @@ import (
 
 // Failed UI dispatch must leave delayed overlays untouched by the background worker.
 func TestDelayedOverlaysDoNotApplyAfterDispatchFailure(t *testing.T) {
-	for _, kind := range []string{"demo", "cloud", "inline"} {
+	for _, kind := range []string{"demo", "inline"} {
 		t.Run(kind, func(t *testing.T) {
 			app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
 			defer app.cancel()
@@ -26,8 +26,6 @@ func TestDelayedOverlaysDoNotApplyAfterDispatchFailure(t *testing.T) {
 			switch kind {
 			case "demo":
 				app.setSettingsDemoHover("query-hotkeys", true, anchor)
-			case "cloud":
-				app.cloudSettings.setCloudPlanTooltip(true, anchor)
 			case "inline":
 				app.tooltips.scheduleLinuxInlineTooltip(linuxInlineTooltipTarget{revision: &revision, state: &inline, open: true}, true, "help", anchor, "bottom")
 			}
@@ -35,7 +33,7 @@ func TestDelayedOverlaysDoNotApplyAfterDispatchFailure(t *testing.T) {
 			if !dispatched.Load() {
 				t.Fatal("delayed overlay did not attempt UI dispatch")
 			}
-			if app.settingsWindow.demo != nil || app.settingsWindow.cloudPlanTooltip != nil || inline != nil {
+			if app.settingsWindow.demo != nil || inline != nil {
 				t.Fatal("failed UI dispatch applied overlay state on the worker")
 			}
 		})
@@ -80,37 +78,5 @@ func TestSetSettingsDemoHoverCancelBeforeDwell(t *testing.T) {
 	time.Sleep(nativeHoverTooltipDelay + 80*time.Millisecond)
 	if app.settingsWindow.demo != nil {
 		t.Fatalf("settings demo = %+v, want nil after leaving before the dwell", app.settingsWindow.demo)
-	}
-}
-
-func TestSetCloudPlanTooltipWaitsForDwell(t *testing.T) {
-	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
-	defer app.cancel()
-	queued := make(chan func(), 1)
-	app.uiCall = func(fn func()) error { queued <- fn; return nil }
-
-	anchor := woxui.Rect{X: 80, Y: 40, Width: 16, Height: 16}
-	app.cloudSettings.setCloudPlanTooltip(true, anchor)
-	if app.settingsWindow.cloudPlanTooltip != nil {
-		t.Fatal("cloud plan tooltip must wait for the shared hover dwell")
-	}
-
-	select {
-	case apply := <-queued:
-		app.uiCall = nil
-		apply()
-	case <-time.After(nativeHoverTooltipDelay + time.Second):
-		t.Fatal("cloud tooltip did not dispatch after dwell")
-	}
-	if app.settingsWindow.cloudPlanTooltip == nil {
-		t.Fatal("expected cloud plan tooltip after the hover dwell")
-	}
-	if app.settingsWindow.cloudPlanTooltip.anchor != anchor {
-		t.Fatalf("cloud plan tooltip anchor = %+v, want %+v", app.settingsWindow.cloudPlanTooltip.anchor, anchor)
-	}
-
-	app.cloudSettings.setCloudPlanTooltip(false, woxui.Rect{})
-	if app.settingsWindow.cloudPlanTooltip != nil {
-		t.Fatalf("cloud plan tooltip = %+v, want nil after leave", app.settingsWindow.cloudPlanTooltip)
 	}
 }
