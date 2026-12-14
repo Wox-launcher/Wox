@@ -3916,6 +3916,154 @@
     },
     "StarCount": 0,
     "DownloadCount": 5
+  },
+  {
+    "Id": "f7b51c3e-633a-4f4a-9842-f6c3a7fd94fa",
+    "Name": "i18n:plugin_name",
+    "Author": "YeeChak",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/raindrop.png",
+    "Website": "https://github.com/YeeChak/wox-plugins",
+    "DownloadUrl": "https://github.com/YeeChak/wox-plugins/releases/latest/download/Wox.Plugin.RaindropIO.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-raindrop.jpg"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-14 08:45:00",
+    "DateUpdated": "2026-12-14 08:45:00",
+    "Permissions": {
+      "Network": [
+        "api.raindrop.io"
+      ],
+      "Capabilities": [
+        "alarm",
+        "open_url",
+        "clipboard_write",
+        "plugin_tools",
+        "query_env"
+      ]
+    },
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Raindrop.io",
+        "plugin_description": "Instant local-first search, browse, star, and save bookmarks in Raindrop.io."
+      },
+      "zh_CN": {
+        "plugin_name": "Raindrop.io",
+        "plugin_description": "毫秒级本地索引搜索、浏览、星标并收藏网页到 Raindrop.io。"
+      }
+    }
+  },
+  {
+    "Id": "54cae6ab-6d94-4f97-967f-8a60d40580c9",
+    "Name": "i18n:plugin_name",
+    "Author": "YeeChak",
+    "Version": "3.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Runtime": "python",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/window-walker.svg",
+    "Website": "https://github.com/YeeChak/wox-plugins",
+    "DownloadUrl": "https://github.com/YeeChak/wox-plugins/releases/latest/download/Wox.Plugin.WindowSwitcher.py",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-window-walker.png",
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-window-walker-search.png"
+    ],
+    "SupportedOS": [
+      "Windows"
+    ],
+    "DateCreated": "2026-12-14 08:45:00",
+    "DateUpdated": "2026-12-14 08:45:00",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Window Walker",
+        "plugin_description": "Instant window switcher with pinyin search, UWP detection, slots, refinements, in-place window actions, DWM live preview, and optional virtual desktops."
+      },
+      "zh_CN": {
+        "plugin_name": "Window Walker",
+        "plugin_description": "极速窗口切换：拼音搜索、UWP 识别、快捷槽位、原生筛选器、就地窗口操作、DWM 实时预览及跨虚拟桌面。"
+      }
+    }
+  },
+  {
+    "Id": "8c4f1d2e-7b6a-4e91-a3c5-9d8e2f10b4a7",
+    "Name": "i18n:plugin_name",
+    "Author": "YeeChak",
+    "Version": "2.1.0",
+    "MinWoxVersion": "2.4.5",
+    "Runtime": "python",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/decision-router.svg",
+    "Website": "https://github.com/YeeChak/wox-plugins",
+    "DownloadUrl": "https://github.com/YeeChak/wox-plugins/releases/latest/download/Wox.Plugin.DecisionRouter.py",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-decision-router.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-14 08:45:00",
+    "DateUpdated": "2026-12-14 08:45:00",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Decision Router",
+        "plugin_description": "Route natural-language requests globally or with dr and ask, using SubQ and Liquid with optional launcher context."
+      },
+      "zh_CN": {
+        "plugin_name": "智能路由",
+        "plugin_description": "使用 SubQ 和 Liquid 识别自然语言指令，支持全局路由、dr 与 ask 触发词，以及可选的上下文识别。"
+      }
+    }
+  },
+  {
+    "Id": "7c3e9a14-5b2d-4f86-9e41-2d8c6a1f3b70",
+    "Name": "i18n:plugin_name",
+    "Author": "YeeChak",
+    "Version": "2.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/memos.png",
+    "Website": "https://github.com/YeeChak/wox-plugins",
+    "DownloadUrl": "https://github.com/YeeChak/wox-plugins/releases/latest/download/Wox.Plugin.Memos.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/YeeChak/wox-plugins/main/images/screenshot-memos.jpg"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-14 08:45:00",
+    "DateUpdated": "2026-12-14 08:45:00",
+    "Permissions": {
+      "Capabilities": [
+        "alarm",
+        "open_url",
+        "clipboard_write",
+        "plugin_tools"
+      ],
+      "AllowCustomNetwork": true
+    },
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Memos Local",
+        "plugin_description": "Instant local-first search, quick capture, and lightweight editing for Memos."
+      },
+      "zh_CN": {
+        "plugin_name": "Memos 本地增强版",
+        "plugin_description": "本地秒搜、零阻力速记与轻量编辑的 Memos 插件。"
+      }
+    }
   }
 ]
 
