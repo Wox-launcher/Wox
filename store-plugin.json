@@ -3621,7 +3621,7 @@
     "Id": "83303aa5-2241-4805-9fb2-beec03f5a76c",
     "Name": "i18n:plugin_name",
     "Author": "Tyarel8",
-    "Version": "1.1.0",
+    "Version": "1.2.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
@@ -3637,7 +3637,7 @@
       "Linux"
     ],
     "DateCreated": "2026-12-13 17:56:25",
-    "DateUpdated": "2026-12-13 16:54:57",
+    "DateUpdated": "2026-12-14 10:31:05",
     "I18n": {
       "en_US": {
         "plugin_name": "Lua Scripts",
@@ -4066,4 +4066,5 @@
     }
   }
 ]
+
 
