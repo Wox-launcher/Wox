@@ -4064,6 +4064,34 @@
         "plugin_description": "本地秒搜、零阻力速记与轻量编辑的 Memos 插件。"
       }
     }
+  },
+  {
+    "Id": "cd539212-a5c3-4b12-99be-ed2312100665",
+    "Name": "Argus",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.0.4",
+    "Runtime": "python",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Argus/main/images/app.svg",
+    "Website": "https://github.com/dragonish/Wox.Plugin.Argus",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Plugin.Argus/releases/latest/download/wox.plugin.argus.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Argus/main/screenshot.jpg"
+    ],
+    "SupportedOS": [
+      "Windows"
+    ],
+    "DateCreated": "2026-12-14 23:08:36",
+    "DateUpdated": "2026-12-14 23:08:36",
+    "I18n": {
+      "en_US": {
+        "plugin_description": "Query the Argus task manager: overview, processes, history, services and startup items"
+      },
+      "zh_CN": {
+        "plugin_description": "查询 Argus 任务管理器：系统概览、进程、历史记录、服务和启动项"
+      }
+    }
   }
 ]
 
