@@ -2224,7 +2224,16 @@
     "DateCreated": "2026-10-13 21:19:11",
     "DateUpdated": "2026-12-14 15:55:08",
     "StarCount": 0,
-    "DownloadCount": 1640
+    "DownloadCount": 1640,
+    "Permissions": {
+      "Network": [
+        "lab.magiconch.com"
+      ],
+      "Capabilities": [
+        "clipboard_write",
+        "open_url"
+      ]
+    }
   },
   {
     "Id": "1ed04e7b-5a94-481e-ac27-74c11e34ec63",
@@ -3294,7 +3303,7 @@
     "Id": "2621ee18-6136-4c47-bb70-222f6a72574d",
     "Name": "i18n:plugin_name",
     "Author": "Tyarel8",
-    "Version": "1.0.0",
+    "Version": "1.0.1",
     "MinWoxVersion": "2.5.2",
     "Runtime": "wasm",
     "Description": "i18n:plugin_description",
@@ -3310,7 +3319,7 @@
       "Linux"
     ],
     "DateCreated": "2026-12-10 17:25:19",
-    "DateUpdated": "2026-12-10 17:25:19",
+    "DateUpdated": "2026-12-14 08:27:12",
     "I18n": {
       "en_US": {
         "plugin_name": "Raindrop.io",
@@ -3909,3 +3918,4 @@
     "DownloadCount": 5
   }
 ]
+
