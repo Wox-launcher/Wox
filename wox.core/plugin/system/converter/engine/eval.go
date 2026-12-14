@@ -102,6 +102,17 @@ func (c *Catalog) Evaluate(ctx context.Context, q *Query, env Env) (result Evalu
 			format = "dec"
 		}
 	}
+	if env.DefaultUnitSystem != UnitSystemNone && v.Kind == Quantity && len(q.target) == 0 && (format == "" || format == "ftin") && q.speed == nil && len(q.formatUnits) == 0 {
+		if target, ok := defaultUnitTarget(v.Unit, env.DefaultUnitSystem); ok {
+			v, err = c.convert(v, target, env, nil)
+			if err != nil {
+				return Evaluation{}, err
+			}
+			if format == "ftin" {
+				format = ""
+			}
+		}
+	}
 	if format == "pitch" {
 		if v.Kind == Quantity && v.Unit["Hz"] == 1 {
 			f, _ := v.Number.Float64()

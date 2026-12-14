@@ -19,9 +19,26 @@ func TestCurrencyRegionFromLocales(t *testing.T) {
 		{"", "en", "pt_BR.UTF-8", ""},
 		{"", "", "", ""},
 	} {
-		if got := currencyRegionFromLocales(tc.all, tc.monetary, tc.lang); got != tc.region {
+		if got := regionFromLocales(tc.all, tc.monetary, tc.lang); got != tc.region {
 			t.Errorf("LC_ALL=%q, LC_MONETARY=%q, LANG=%q: got %q, want %q",
 				tc.all, tc.monetary, tc.lang, got, tc.region)
+		}
+	}
+}
+
+// TestMeasurementRegionFromLocales tests LC_ALL > LC_MEASUREMENT > LANG priority.
+func TestMeasurementRegionFromLocales(t *testing.T) {
+	for _, tc := range []struct{ all, measurement, lang, region string }{
+		{"de_DE.UTF-8", "en_US.UTF-8", "en_GB.UTF-8", "DE"},
+		{"", "en_US.UTF-8", "en_GB.UTF-8", "US"},
+		{"", "", "en_GB.UTF-8", "GB"},
+		{"C", "en_US.UTF-8", "en_GB.UTF-8", ""},
+		{"", "POSIX", "en_US.UTF-8", ""},
+		{"", "", "", ""},
+	} {
+		if got := regionFromLocales(tc.all, tc.measurement, tc.lang); got != tc.region {
+			t.Errorf("LC_ALL=%q, LC_MEASUREMENT=%q, LANG=%q: got %q, want %q",
+				tc.all, tc.measurement, tc.lang, got, tc.region)
 		}
 	}
 }

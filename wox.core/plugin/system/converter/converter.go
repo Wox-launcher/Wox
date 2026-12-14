@@ -26,9 +26,18 @@ import (
 
 const (
 	defaultCurrencySettingKey        = "defaultCurrency"
+	defaultUnitSystemSettingKey      = "defaultUnitSystem"
 	cryptoPriceSyncConsentSettingKey = "cryptoPriceSyncConsent"
 	cryptoConsentResultID            = "converter_crypto_price_sync_consent"
 	cryptoConsentActionID            = "converter_crypto_price_sync_consent_allow"
+)
+
+type defaultUnitSystemSetting string
+
+const (
+	defaultUnitSystemAuto     defaultUnitSystemSetting = "auto"
+	defaultUnitSystemMetric   defaultUnitSystemSetting = "metric"
+	defaultUnitSystemImperial defaultUnitSystemSetting = "imperial"
 )
 
 func init() {
@@ -82,6 +91,20 @@ func (c *Converter) GetMetadata() plugin.Metadata {
 					Tooltip:      "i18n:plugin_converter_default_currency_description",
 				},
 			},
+			{
+				Type: definition.PluginSettingDefinitionTypeSelect,
+				Value: &definition.PluginSettingValueSelect{
+					Key:          defaultUnitSystemSettingKey,
+					Label:        "i18n:plugin_converter_default_unit_system",
+					DefaultValue: string(defaultUnitSystemAuto),
+					Options: []definition.PluginSettingValueSelectOption{
+						{Label: "i18n:plugin_converter_default_unit_system_auto", Value: string(defaultUnitSystemAuto)},
+						{Label: "i18n:plugin_converter_default_unit_system_metric", Value: string(defaultUnitSystemMetric)},
+						{Label: "i18n:plugin_converter_default_unit_system_imperial", Value: string(defaultUnitSystemImperial)},
+					},
+					Tooltip: "i18n:plugin_converter_default_unit_system_description",
+				},
+			},
 		},
 	}
 }
@@ -125,6 +148,37 @@ func (c *Converter) defaultCurrency(ctx context.Context) string {
 		return code
 	}
 	return GetUserDefaultCurrency()
+}
+
+var cachedDefaultUnitSystem = sync.OnceValue(func() engine.UnitSystem {
+	return unitSystemForRegion(locale.GetMeasurementRegion())
+})
+
+// GetUserDefaultUnitSystem selects Imperial or Metric from the OS locale's region.
+func GetUserDefaultUnitSystem() engine.UnitSystem {
+	return cachedDefaultUnitSystem()
+}
+
+// unitSystemForRegion uses Imperial for US, Liberia, and Myanmar and Metric elsewhere.
+func unitSystemForRegion(region string) engine.UnitSystem {
+	switch strings.ToUpper(strings.TrimSpace(region)) {
+	case "US", "LR", "MM":
+		return engine.UnitSystemImperial
+	default:
+		return engine.UnitSystemMetric
+	}
+}
+
+// defaultUnitSystem reads the current setting; only the Auto locale lookup is cached.
+func (c *Converter) defaultUnitSystem(ctx context.Context) engine.UnitSystem {
+	switch defaultUnitSystemSetting(strings.ToLower(strings.TrimSpace(c.api.GetSetting(ctx, defaultUnitSystemSettingKey)))) {
+	case defaultUnitSystemMetric:
+		return engine.UnitSystemMetric
+	case defaultUnitSystemImperial:
+		return engine.UnitSystemImperial
+	default:
+		return GetUserDefaultUnitSystem()
+	}
 }
 
 // currencyForRegion uses the existing dependency's regional data with a USD fallback.
@@ -201,7 +255,14 @@ func (c *Converter) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	if parsed.Money {
 		defaultCurrency = c.defaultCurrency(ctx)
 	}
-	evaluation, err := c.catalog.Evaluate(ctx, parsed, engine.Env{Now: time.Now(), Local: time.Local, DefaultCurrency: defaultCurrency, Prices: prices, RateUpdatedAt: updated})
+	evaluation, err := c.catalog.Evaluate(ctx, parsed, engine.Env{
+		Now:               time.Now(),
+		Local:             time.Local,
+		DefaultCurrency:   defaultCurrency,
+		DefaultUnitSystem: c.defaultUnitSystem(ctx),
+		Prices:            prices,
+		RateUpdatedAt:     updated,
+	})
 	if err != nil {
 		return plugin.QueryResponse{}
 	}

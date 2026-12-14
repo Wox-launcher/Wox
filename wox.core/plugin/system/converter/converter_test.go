@@ -220,7 +220,7 @@ func TestCryptoConsentPrecedesPrices(t *testing.T) {
 }
 
 func TestConverterDecimalRounding(t *testing.T) {
-	c := &Converter{api: converterTestAPI{}, catalog: newCatalog()}
+	c := &Converter{api: converterTestAPI{settings: map[string]string{defaultUnitSystemSettingKey: string(defaultUnitSystemMetric)}}, catalog: newCatalog()}
 	for _, tc := range []struct{ input, title string }{
 		{"1/3 to 2 dp", "0.33"},
 		{"π to 5 digits", "3.14159"},
@@ -307,8 +307,8 @@ func TestDefaultCurrencySetting(t *testing.T) {
 	settings := map[string]string{}
 	c := &Converter{api: converterTestAPI{settings: settings}, catalog: newCatalog()}
 	metadata := c.GetMetadata()
-	if len(metadata.SettingDefinitions) != 1 {
-		t.Fatalf("got %d settings, want 1", len(metadata.SettingDefinitions))
+	if len(metadata.SettingDefinitions) != 2 {
+		t.Fatalf("got %d settings, want 2", len(metadata.SettingDefinitions))
 	}
 	selectSetting, ok := metadata.SettingDefinitions[0].Value.(*definition.PluginSettingValueSelect)
 	if !ok || selectSetting.Key != defaultCurrencySettingKey || selectSetting.DefaultValue != "auto" || !selectSetting.Filterable {
@@ -385,6 +385,118 @@ func TestConverterDefaultCurrencyQueries(t *testing.T) {
 				want := c.catalog.Format(engine.Evaluation{Value: engine.Value{Kind: engine.Quantity, Number: number, Unit: unit}}, engine.FormatOptions{DecimalSeparator: options.DecimalSeparator, ThousandsSeparator: options.ThousandsSeparator}).Formatted
 				input := strings.ReplaceAll(tc.input, ".", options.DecimalSeparator)
 				response := c.Query(ctx, plugin.Query{Search: input})
+				if len(response.Results) != 1 || response.Results[0].Title != want {
+					t.Fatalf("got %+v, want %q", response, want)
+				}
+			})
+		}
+	}
+}
+
+// TestDefaultUnitSystemForRegion covers Imperial regions, Metric regions, and fallback.
+func TestDefaultUnitSystemForRegion(t *testing.T) {
+	for _, tc := range []struct {
+		region string
+		want   engine.UnitSystem
+	}{
+		{"US", engine.UnitSystemImperial},
+		{"us", engine.UnitSystemImperial},
+		{"LR", engine.UnitSystemImperial},
+		{"MM", engine.UnitSystemImperial},
+		{"GB", engine.UnitSystemMetric},
+		{"UK", engine.UnitSystemMetric},
+		{"CN", engine.UnitSystemMetric},
+		{"DE", engine.UnitSystemMetric},
+		{"BR", engine.UnitSystemMetric},
+		{"JP", engine.UnitSystemMetric},
+		{"", engine.UnitSystemMetric},
+		{"ZZ", engine.UnitSystemMetric},
+		{"invalid", engine.UnitSystemMetric},
+	} {
+		t.Run(tc.region, func(t *testing.T) {
+			if got := unitSystemForRegion(tc.region); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDefaultUnitSystemCatalog tests the default unit system for the current OS locale.
+func TestDefaultUnitSystemCatalog(t *testing.T) {
+	want := unitSystemForRegion(locale.GetMeasurementRegion())
+	if got := GetUserDefaultUnitSystem(); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// TestDefaultUnitSystemSetting tests Auto, Metric, Imperial, and invalid saved values.
+func TestDefaultUnitSystemSetting(t *testing.T) {
+	ctx := context.Background()
+	settings := map[string]string{}
+	c := &Converter{api: converterTestAPI{settings: settings}, catalog: newCatalog()}
+	metadata := c.GetMetadata()
+	if len(metadata.SettingDefinitions) != 2 {
+		t.Fatalf("got %d settings, want 2", len(metadata.SettingDefinitions))
+	}
+	selectSetting, ok := metadata.SettingDefinitions[1].Value.(*definition.PluginSettingValueSelect)
+	if !ok || selectSetting.Key != defaultUnitSystemSettingKey || selectSetting.DefaultValue != string(defaultUnitSystemAuto) {
+		t.Fatalf("invalid default unit system setting: %+v", metadata.SettingDefinitions[1])
+	}
+	if len(selectSetting.Options) != 3 ||
+		selectSetting.Options[0].Value != string(defaultUnitSystemAuto) ||
+		selectSetting.Options[1].Value != string(defaultUnitSystemMetric) ||
+		selectSetting.Options[2].Value != string(defaultUnitSystemImperial) {
+		t.Fatalf("unexpected options: %+v", selectSetting.Options)
+	}
+
+	settings[defaultUnitSystemSettingKey] = "metric"
+	if got := c.defaultUnitSystem(ctx); got != engine.UnitSystemMetric {
+		t.Fatalf("got %q, want metric", got)
+	}
+	settings[defaultUnitSystemSettingKey] = " METRIC "
+	if got := c.defaultUnitSystem(ctx); got != engine.UnitSystemMetric {
+		t.Fatalf("got %q, want metric", got)
+	}
+	settings[defaultUnitSystemSettingKey] = "imperial"
+	if got := c.defaultUnitSystem(ctx); got != engine.UnitSystemImperial {
+		t.Fatalf("got %q, want imperial", got)
+	}
+	for _, value := range []string{"", "auto", "off", "invalid"} {
+		settings[defaultUnitSystemSettingKey] = value
+		if got := c.defaultUnitSystem(ctx); got != GetUserDefaultUnitSystem() {
+			t.Fatalf("setting %q: got %q, want Auto (%q)", value, got, GetUserDefaultUnitSystem())
+		}
+	}
+}
+
+// TestConverterDefaultUnitSystemQueries tests setting changes without re-initialization.
+func TestConverterDefaultUnitSystemQueries(t *testing.T) {
+	ctx := context.Background()
+	settings := map[string]string{}
+	c := &Converter{api: converterTestAPI{settings: settings}, catalog: newCatalog()}
+
+	for _, selected := range []string{"metric", "imperial", "auto", ""} {
+		settings[defaultUnitSystemSettingKey] = selected
+		system := engine.UnitSystem(selected)
+		if system != engine.UnitSystemMetric && system != engine.UnitSystemImperial {
+			system = GetUserDefaultUnitSystem()
+		}
+		for _, tc := range []struct{ input, metricTitle, imperialTitle string }{
+			{"54f", "12.22 celsius", "54 fahrenheit"},
+			{"12 miles", "19.312 kilometers", "12 miles"},
+			{"6in", "15.24 centimeters", "6 inches"},
+			{"210 lbs", "95.25 kilograms", "210 pounds"},
+			{"20c", "20 celsius", "68 fahrenheit"},
+			{"10 km", "10 kilometers", "6.214 miles"},
+			{"12 miles to ft", "63360 feet", "63360 feet"},
+			{"50 km as number", "50", "50"},
+		} {
+			t.Run(selected+"/"+tc.input, func(t *testing.T) {
+				want := tc.metricTitle
+				if system == engine.UnitSystemImperial {
+					want = tc.imperialTitle
+				}
+				response := c.Query(ctx, plugin.Query{Search: tc.input})
 				if len(response.Results) != 1 || response.Results[0].Title != want {
 					t.Fatalf("got %+v, want %q", response, want)
 				}

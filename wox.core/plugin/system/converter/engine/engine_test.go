@@ -682,3 +682,115 @@ func TestTimespanLaptimeAndSpeed(t *testing.T) {
 		})
 	}
 }
+
+// TestDefaultUnitSystemConversions tests Metric/Imperial implicit conversions, explicit target preservation, and speed bridging.
+func TestDefaultUnitSystemConversions(t *testing.T) {
+	c, env := fixture()
+	check := func(t *testing.T, input string, system UnitSystem, wantFormatted, wantRaw string) {
+		t.Helper()
+		testEnv := env
+		testEnv.DefaultUnitSystem = system
+		q, err := c.Parse(input, ParseOptions{DecimalSeparator: "."})
+		if err != nil {
+			t.Fatalf("parse %q: %v", input, err)
+		}
+		r, err := c.Evaluate(context.Background(), q, testEnv)
+		if err != nil {
+			t.Fatalf("evaluate %q: %v", input, err)
+		}
+		p := c.Format(r, FormatOptions{})
+		if wantFormatted != "" && p.Formatted != wantFormatted {
+			t.Fatalf("%s (%s): formatted %q, want %q (raw %q)", input, system, p.Formatted, wantFormatted, p.Raw)
+		}
+		if wantRaw != "" && p.Raw != wantRaw {
+			t.Fatalf("%s (%s): raw %q, want %q", input, system, p.Raw, wantRaw)
+		}
+	}
+
+	// Issue #4826 examples & Imperial -> Metric conversions
+	for _, tc := range []struct{ input, formatted, raw string }{
+		{"54f", "12.22 celsius", "12.2222222222222222 °C"},
+		{"12 miles", "19.312 kilometers", "19.312128 km"},
+		{"6in", "15.24 centimeters", "15.24 cm"},
+		{"210 lbs", "95.25 kilograms", "95.2543977 kg"},
+		{"-40f", "-40 celsius", "-40 °C"},
+		{"100f - 50f", "27.78 temperature difference", "27.7777777777777778 deltaC"},
+		{"5' 10\"", "1.778 meters", "1.778 m"},
+		{"5 feet and 3 inches", "1.6 meters", ""},
+		{"6ft", "1.829 meters", "1.8288 m"},
+		{"10 yd", "9.144 meters", "9.144 m"},
+		{"8oz", "226.8 grams", "226.796185 g"},
+		{"1 st", "6.35 kilograms", "6.35029318 kg"},
+		{"1 tsp", "4.93 milliliters", ""},
+		{"1 tbsp", "14.79 milliliters", ""},
+		{"1 floz", "29.57 milliliters", ""},
+		{"2 cups", "473.18 milliliters", ""},
+		{"1 pt", "473.18 milliliters", ""},
+		{"1 ipt", "568.26 milliliters", ""},
+		{"10 gal", "37.85 liters", "37.85411784 l"},
+		{"5 acres", "2.02 hectares", ""},
+		{"60 mph", "96.56064 km/h", "96.56064 km/h"},
+		{"60 mi/h", "96.56064 km/h", "96.56064 km/h"},
+		{"100 square feet", "9.290304 m²", "9.290304 m²"},
+		{"10 cubic feet", "0.28316846592 m³", "0.28316846592 m³"},
+		{"10 miles + 5 miles", "24.14 kilometers", "24.14016 km"},
+		{"20% off 100 lbs", "36.29 kilograms", "36.2873896 kg"},
+		{"54f to 1 dp", "12.2 celsius", ""},
+		{"12 miles rounded to nearest 5", "20 kilometers", "20 km"},
+		// Same-system and neutral units remain unchanged under Metric
+		{"10 km", "10 kilometers", "10 km"},
+		{"20c", "20 celsius", "20 °C"},
+		{"1 K", "1 kelvin", "1 K"},
+		{"5 nanometers", "5 nanometers", "5 nm"},
+		{"500 mg", "500 milligrams", "500 mg"},
+		{"1 t", "1 ton", "1 t"},
+		{"100 Pa", "100 pascals", "100 Pa"},
+		{"10 psi", "10 psi", "10 psi"},
+		{"10 m", "10 minutes", "10 min"},
+		{"1 GB", "1 GB", "1 GB"},
+		{"2 usd/meter", "$2/m", "2 USD/m"},
+		// Explicit target and format overrides
+		{"12 miles to ft", "63360 feet", "63360 ft"},
+		{"54f to k", "285.37 kelvin", ""},
+		{"50 km as number", "50", "50"},
+		{"5 km in 25 min", "05:00/km", "05:00/km"},
+	} {
+		t.Run("metric/"+tc.input, func(t *testing.T) {
+			check(t, tc.input, UnitSystemMetric, tc.formatted, tc.raw)
+		})
+	}
+
+	// Metric -> Imperial conversions
+	for _, tc := range []struct{ input, formatted, raw string }{
+		{"20c", "68 fahrenheit", "68 °F"},
+		{"30c - 20c", "18 temperature difference", "18 deltaF"},
+		{"25.4mm", "1 inch", "1 in"},
+		{"15.24cm", "6 inches", "6 in"},
+		{"10 meters", "32.808 feet", ""},
+		{"10 km", "6.214 miles", ""},
+		{"100g", "3.53 ounces", ""},
+		{"70kg", "154.32 pounds", ""},
+		{"500ml", "16.91 fluid ounces", ""},
+		{"10l", "2.64 gallons", ""},
+		{"1 hectare", "2.47 acres", ""},
+		{"100 km/h", "62.14 mph", ""},
+		{"100 square meters", "1076.3910416709722308 ft²", ""},
+		// Same-system & ftin preserved under Imperial
+		{"5' 10\"", "5 feet 10 inches", ""},
+		{"12 miles", "12 miles", "12 mi"},
+		{"54f", "54 fahrenheit", "54 °F"},
+		// Explicit target preserved under Imperial
+		{"10 km to m", "10000 meters", "10000 m"},
+		{"50 km as number", "50", "50"},
+	} {
+		t.Run("imperial/"+tc.input, func(t *testing.T) {
+			check(t, tc.input, UnitSystemImperial, tc.formatted, tc.raw)
+		})
+	}
+
+	// Explicit speed bridging and UnitSystemNone no-op
+	check(t, "60 mph to km/h", UnitSystemNone, "96.56064 km/h", "96.56064 km/h")
+	check(t, "100 km/h to mph", UnitSystemNone, "62.14 mph", "")
+	check(t, "54f", UnitSystemNone, "54 fahrenheit", "54 °F")
+	check(t, "20c", UnitSystemNone, "20 celsius", "20 °C")
+}

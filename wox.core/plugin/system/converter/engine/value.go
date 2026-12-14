@@ -26,15 +26,25 @@ func invalid(message string) error { return &Error{Kind: Invalid, Message: messa
 
 type ParseOptions struct{ ThousandsSeparator, DecimalSeparator string }
 
+// UnitSystem selects the target measurement system for implicit physical unit conversions.
+type UnitSystem string
+
+const (
+	UnitSystemNone     UnitSystem = ""
+	UnitSystemMetric   UnitSystem = "metric"
+	UnitSystemImperial UnitSystem = "imperial"
+)
+
 // Env is immutable for one evaluation. Prices are USD per unit, including fiat.
 type Env struct {
-	Now             time.Time
-	Local           *time.Location
-	DefaultCurrency string
-	Prices          map[string]*big.Rat
-	RateUpdatedAt   int64
-	FPS             *big.Rat
-	Substance       string
+	Now               time.Time
+	Local             *time.Location
+	DefaultCurrency   string
+	DefaultUnitSystem UnitSystem
+	Prices            map[string]*big.Rat
+	RateUpdatedAt     int64
+	FPS               *big.Rat
+	Substance         string
 }
 
 type Kind uint8

@@ -532,7 +532,7 @@ func (c *Catalog) Format(r Evaluation, o FormatOptions) Presentation {
 				explicit := r.Decimals != nil || r.Nearest != nil
 				if !explicit {
 					switch d.Dimension {
-					case "money", "mass", "temperature", "volume", "pixel":
+					case "money", "mass", "temperature", "volume", "pixel", "area", "speed":
 						precision = 2
 					case "length":
 						precision = 3

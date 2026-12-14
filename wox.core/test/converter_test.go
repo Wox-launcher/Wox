@@ -555,3 +555,41 @@ func TestConverterUnits(t *testing.T) {
 
 	suite.RunQueryTests(tests)
 }
+
+func TestConverterDefaultUnitSystem(t *testing.T) {
+	suite := NewTestSuite(t)
+	converter := plugin.GetPluginManager().GetPluginInstanceById(common.ConverterPluginID)
+	if converter == nil {
+		t.Fatal("converter plugin is not initialized")
+	}
+	previousUnitSystem, _ := converter.Setting.Get("defaultUnitSystem")
+	t.Cleanup(func() {
+		if err := converter.Setting.SetLocal("defaultUnitSystem", previousUnitSystem); err != nil {
+			t.Errorf("restore default unit system: %v", err)
+		}
+	})
+
+	if err := converter.Setting.SetLocal("defaultUnitSystem", "metric"); err != nil {
+		t.Fatalf("set default unit system to metric: %v", err)
+	}
+	suite.RunQueryTests([]QueryTest{
+		{Name: "Metric default temperature", Query: "54f", ExpectedTitle: "12.22 celsius", ExpectedAction: "Copy"},
+		{Name: "Metric default miles", Query: "12 miles", ExpectedTitle: "19.312 kilometers", ExpectedAction: "Copy"},
+		{Name: "Metric default inches", Query: "6in", ExpectedTitle: "15.24 centimeters", ExpectedAction: "Copy"},
+		{Name: "Metric default pounds", Query: "210 lbs", ExpectedTitle: "95.25 kilograms", ExpectedAction: "Copy"},
+		{Name: "Metric preserves km", Query: "10 km", ExpectedTitle: "10 kilometers", ExpectedAction: "Copy"},
+		{Name: "Metric preserves explicit target", Query: "12 miles to ft", ExpectedTitle: "63360 feet", ExpectedAction: "Copy"},
+	})
+
+	if err := converter.Setting.SetLocal("defaultUnitSystem", "imperial"); err != nil {
+		t.Fatalf("set default unit system to imperial: %v", err)
+	}
+	suite.RunQueryTests([]QueryTest{
+		{Name: "Imperial default temperature", Query: "20c", ExpectedTitle: "68 fahrenheit", ExpectedAction: "Copy"},
+		{Name: "Imperial default km", Query: "10 km", ExpectedTitle: "6.214 miles", ExpectedAction: "Copy"},
+		{Name: "Imperial default cm", Query: "15.24 cm", ExpectedTitle: "6 inches", ExpectedAction: "Copy"},
+		{Name: "Imperial default kg", Query: "70 kg", ExpectedTitle: "154.32 pounds", ExpectedAction: "Copy"},
+		{Name: "Imperial preserves miles", Query: "12 miles", ExpectedTitle: "12 miles", ExpectedAction: "Copy"},
+		{Name: "Imperial preserves explicit target", Query: "10 km to m", ExpectedTitle: "10000 meters", ExpectedAction: "Copy"},
+	})
+}

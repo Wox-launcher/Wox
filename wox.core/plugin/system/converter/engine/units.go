@@ -441,7 +441,11 @@ func (c *Catalog) convert(v Value, target Unit, env Env, ppi *big.Rat) (Value, e
 		v.Kind = Quantity
 		return checked(v)
 	}
-	if !sameUnit(fromDim, toDim) {
+	isSpeedDim := func(d Unit) bool {
+		return sameUnit(d, Unit{"speed": 1}) || sameUnit(d, Unit{"length": 1, "time": -1})
+	}
+	sameDim := sameUnit(fromDim, toDim) || (isSpeedDim(fromDim) && isSpeedDim(toDim))
+	if !sameDim {
 		if ppi == nil || ppi.Sign() <= 0 || !(sameUnit(fromDim, Unit{"length": 1}) && sameUnit(toDim, Unit{"pixel": 1}) || sameUnit(fromDim, Unit{"pixel": 1}) && sameUnit(toDim, Unit{"length": 1})) {
 			return Value{}, invalid("incompatible conversion")
 		}
@@ -463,7 +467,7 @@ func (c *Catalog) convert(v Value, target Unit, env Env, ppi *big.Rat) (Value, e
 			n.Add(n, rational(c.Units[k].Offset))
 		}
 	}
-	if !sameUnit(fromDim, toDim) {
+	if !sameDim {
 		pixelsPerMeter := new(big.Rat).Quo(ppi, rational("0.0254"))
 		if fromDim["length"] == 1 {
 			n.Mul(n, pixelsPerMeter)
@@ -484,4 +488,87 @@ func (c *Catalog) convert(v Value, target Unit, env Env, ppi *big.Rat) (Value, e
 	v.Unit = copyUnit(target)
 	v.Kind = Quantity
 	return checked(v)
+}
+
+// defaultUnitTarget maps physical units to their counterpart in the requested
+// measurement system when no explicit target unit was given.
+func defaultUnitTarget(u Unit, system UnitSystem) (Unit, bool) {
+	if system == UnitSystemNone || len(u) == 0 {
+		return nil, false
+	}
+
+	if len(u) == 1 {
+		var symbol string
+		var exp int
+		for k, v := range u {
+			symbol, exp = k, v
+		}
+		if exp == 1 {
+			var metricTargets = map[string]Unit{
+				"°F":     {"°C": 1},
+				"deltaF": {"deltaC": 1},
+				"in":     {"cm": 1},
+				"ft":     {"m": 1},
+				"yd":     {"m": 1},
+				"mi":     {"km": 1},
+				"oz":     {"g": 1},
+				"lb":     {"kg": 1},
+				"st":     {"kg": 1},
+				"tsp":    {"ml": 1},
+				"tbsp":   {"ml": 1},
+				"floz":   {"ml": 1},
+				"cup":    {"ml": 1},
+				"pt":     {"ml": 1},
+				"ipt":    {"ml": 1},
+				"gal":    {"l": 1},
+				"ac":     {"ha": 1},
+				"mph":    {"km": 1, "h": -1},
+			}
+			var imperialTargets = map[string]Unit{
+				"°C":     {"°F": 1},
+				"deltaC": {"deltaF": 1},
+				"mm":     {"in": 1},
+				"cm":     {"in": 1},
+				"m":      {"ft": 1},
+				"km":     {"mi": 1},
+				"g":      {"oz": 1},
+				"kg":     {"lb": 1},
+				"ml":     {"floz": 1},
+				"l":      {"gal": 1},
+				"ha":     {"ac": 1},
+			}
+			if system == UnitSystemMetric {
+				target, ok := metricTargets[symbol]
+				return target, ok
+			}
+			if system == UnitSystemImperial {
+				target, ok := imperialTargets[symbol]
+				return target, ok
+			}
+		}
+		if exp == 2 || exp == 3 {
+			var mapped string
+			switch system {
+			case UnitSystemMetric:
+				mapped = map[string]string{"in": "cm", "ft": "m", "yd": "m", "mi": "km"}[symbol]
+			case UnitSystemImperial:
+				mapped = map[string]string{"mm": "in", "cm": "in", "m": "ft", "km": "mi"}[symbol]
+			}
+			if mapped != "" {
+				return Unit{mapped: exp}, true
+			}
+		}
+		return nil, false
+	}
+
+	if len(u) == 2 && u["h"] == -1 {
+		if system == UnitSystemMetric && u["mi"] == 1 {
+			return Unit{"km": 1, "h": -1}, true
+		}
+		if system == UnitSystemImperial && u["km"] == 1 {
+			return Unit{"mph": 1}, true
+		}
+	}
+
+	return nil, false
 }

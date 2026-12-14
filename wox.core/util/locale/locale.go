@@ -31,15 +31,24 @@ func GetLocale() (string, string) {
 // GetCurrencyRegion uses Linux monetary preferences or the existing OS locale lookup.
 func GetCurrencyRegion() string {
 	if runtime.GOOS == "linux" {
-		return currencyRegionFromLocales(os.Getenv("LC_ALL"), os.Getenv("LC_MONETARY"), os.Getenv("LANG"))
+		return regionFromLocales(os.Getenv("LC_ALL"), os.Getenv("LC_MONETARY"), os.Getenv("LANG"))
 	}
 	_, region := GetLocale()
 	return region
 }
 
-// currencyRegionFromLocales follows Linux monetary locale priority without inferring a missing region.
-func currencyRegionFromLocales(all, monetary, lang string) string {
-	for _, name := range []string{all, monetary, lang} {
+// GetMeasurementRegion uses Linux measurement preferences or the existing OS locale lookup.
+func GetMeasurementRegion() string {
+	if runtime.GOOS == "linux" {
+		return regionFromLocales(os.Getenv("LC_ALL"), os.Getenv("LC_MEASUREMENT"), os.Getenv("LANG"))
+	}
+	_, region := GetLocale()
+	return region
+}
+
+// regionFromLocales follows Linux locale priority without inferring a missing region.
+func regionFromLocales(names ...string) string {
+	for _, name := range names {
 		if name == "" {
 			continue
 		}

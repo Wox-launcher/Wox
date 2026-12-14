@@ -19,9 +19,10 @@ for ordinary numeric Calculator expressions.
    crypto vocabulary never requires prices. An incomplete query produces no
    consent request. The existing per-device CoinGecko consent remains unchanged.
 4. `Evaluate` checks operand types while evaluating against one `Env`: reference
-   time, local timezone, default currency, and independent price snapshots. Rates
-   are USD per unit, including fiat. Each service publishes a whole refresh under
-   its snapshot lock. Evaluation never fetches data.
+   time, local timezone, default currency, default unit system, and independent
+   price snapshots. Rates are USD per unit, including fiat. Each service
+   publishes a whole refresh under its snapshot lock. Evaluation never fetches
+   data.
 5. `Format` produces formatted/raw values, the original expression, timezone
    details, and the timestamp of the price snapshot. The plugin owns translations,
    actions, MRU restoration, query history, and lifecycle callbacks.
@@ -57,9 +58,16 @@ polling have been removed. `modules` now contains the existing price services;
   `10% + 20%` is 30%. `of` multiplies by the percentage, `off` subtracts it.
   `15% tip on 42` returns the tip amount (6.3). Ratios display their two operands
   while their numerical value participates in arithmetic.
-- Full conversions require equal dimensions. A single currency target may replace
+- Full conversions require equal dimensions. Speed units (`mph`, `km/h`, `m/s`)
+  convert between each other. A single currency target may replace
   the money factor (exponent 1) of a rate: `8 dollars/hour in gbp`. Partial physical
   conversions such as `km/h in m` and `m² in ft` are rejected. Use `m/s` or `ft²`.
+- When `DefaultUnitSystem` (`Auto` / `Metric` / `Imperial`) is set and no explicit
+  target unit or non-`ftin` format was requested, physical quantities in the
+  opposite system convert automatically to their counterpart unit (e.g., `54f` →
+  `12.22 celsius` and `12 miles` → `19.312 kilometers` under Metric). Scientific
+  and system-neutral units (`K`, `nm`, `mg`, `t`, `Pa`, `psi`, time, storage,
+  angles, pixels) stay unchanged.
 - `now` uses the captured reference instant. Date and clock literals together
   (such as `2026-06-14 16:00`) use the local timezone. Compound durations such as
   `4d17h` form one operand; days here mean 24 elapsed hours.
