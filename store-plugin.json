@@ -2206,7 +2206,7 @@
     "Id": "44ebc063-a997-473b-a70e-885fa28170ee",
     "Name": "Nbnhhsh",
     "Author": "dragonish",
-    "Version": "2.0.0",
+    "Version": "2.0.1",
     "MinWoxVersion": "2.5.2",
     "Runtime": "wasm",
     "Description": "「能不能好好说话？」拼音首字母缩写翻译工具",
@@ -2222,7 +2222,7 @@
       "Darwin"
     ],
     "DateCreated": "2026-10-13 21:19:11",
-    "DateUpdated": "2026-12-14 15:55:08",
+    "DateUpdated": "2026-12-14 15:40:33",
     "StarCount": 0,
     "DownloadCount": 1640,
     "Permissions": {
@@ -4094,6 +4094,7 @@
     }
   }
 ]
+
 
 
 
