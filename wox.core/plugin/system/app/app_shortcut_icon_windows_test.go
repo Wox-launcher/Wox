@@ -83,7 +83,7 @@ func TestShortcutArtworkSurvivesLaunchpadAndCache(t *testing.T) {
 	if _, reused := app.reuseAppFromCache(ctx, link, stat, cache); reused {
 		t.Fatal("missing full-size artwork did not invalidate the app entry")
 	}
-	legacy, err := json.Marshal(appCacheFile{Version: 16, Apps: []appInfo{info}})
+	legacy, err := json.Marshal(appCacheFile{Version: appCacheVersion - 1, Apps: []appInfo{info}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -135,7 +135,8 @@ type appCacheFile struct {
 // Bump this when cached appInfo fields or preprocessed icon semantics change.
 // v18 records file fingerprints (device/inode/size/ctime) so zero-mtime OSTree
 // files remain cacheable and still invalidate on upgrade.
-const appCacheVersion = 18
+// v19 reindexes persisted Windows shortcut icons that were framed by the Shell.
+const appCacheVersion = 19
 
 const (
 	appCommandLaunchpad = "launchpad"

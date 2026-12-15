@@ -197,6 +197,9 @@ func TestShellShortcutCustomIcon(t *testing.T) {
 	if r < 60000 || g > 1000 || b > 1000 || a < 60000 {
 		t.Fatalf("custom red logo not used: %d %d %d %d", r, g, b, a)
 	}
+	if isShellFramedIcon(artwork) {
+		t.Fatal("Shell artwork kept its Explorer frame")
+	}
 	resources := syscall.NewLazyDLL("user32.dll").NewProc("GetGuiResources")
 	before, _, _ := resources.Call(^uintptr(0), 0)
 	for i := 0; i < 100; i++ {
@@ -365,6 +368,70 @@ func TestUnknownExtensionsUseShellIcons(t *testing.T) {
 		perExtPath := buildCachePath(ext, util.ResultListIconSize)
 		if _, err := imaging.Open(perExtPath); err != nil {
 			t.Fatalf("Shell icon cache is not a valid image: %s: %v", perExtPath, err)
+		}
+	}
+}
+
+// TestGetHighResIconAtNegativeResourceID verifies resource IDs reach the native extractor.
+func TestGetHighResIconAtNegativeResourceID(t *testing.T) {
+	shellPath := filepath.Join(os.Getenv("SystemRoot"), "System32", "shell32.dll")
+	img, err := getHighResIconAtIndex(context.Background(), shellPath, -4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds().Dx() != 256 || img.Bounds().Dy() != 256 {
+		t.Fatalf("unexpected icon size: %v", img.Bounds())
+	}
+	if isShellFramedIcon(img) {
+		t.Fatal("direct resource extraction produced a framed icon")
+	}
+}
+
+// TestIsShellFramedIcon covers the Explorer frame heuristic and look-alikes it must ignore.
+func TestIsShellFramedIcon(t *testing.T) {
+	const size = 256
+	build := func(draw func(img *image.RGBA)) *image.RGBA {
+		img := image.NewRGBA(image.Rect(0, 0, size, size))
+		draw(img)
+		return img
+	}
+	fillRect := func(img *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				img.SetRGBA(x, y, c)
+			}
+		}
+	}
+	// Explorer draws a faint neutral border, a transparent moat, then the small icon.
+	framed := build(func(img *image.RGBA) {
+		border := color.RGBA{R: 77, G: 77, B: 77, A: 77}
+		fillRect(img, 0, 0, size, size, border)
+		fillRect(img, 5, 5, size-5, size-5, color.RGBA{})
+		fillRect(img, 70, 70, size-70, size-70, color.RGBA{R: 200, G: 40, B: 40, A: 255})
+	})
+	opaque := build(func(img *image.RGBA) { fillRect(img, 0, 0, size, size, color.RGBA{R: 10, G: 120, B: 200, A: 255}) })
+	colored := build(func(img *image.RGBA) {
+		fillRect(img, 0, 0, size, size, color.RGBA{R: 200, G: 0, B: 0, A: 60})
+		fillRect(img, 5, 5, size-5, size-5, color.RGBA{})
+		fillRect(img, 70, 70, size-70, size-70, color.RGBA{R: 200, G: 40, B: 40, A: 255})
+	})
+	margins := build(func(img *image.RGBA) {
+		fillRect(img, 40, 40, size-40, size-40, color.RGBA{R: 200, G: 40, B: 40, A: 255})
+	})
+	small := image.NewRGBA(image.Rect(0, 0, 48, 48))
+	for _, tc := range []struct {
+		name string
+		img  image.Image
+		want bool
+	}{
+		{"explorer-frame", framed, true},
+		{"full-bleed-opaque", opaque, false},
+		{"colored-border", colored, false},
+		{"transparent-margins", margins, false},
+		{"small", small, false},
+	} {
+		if got := isShellFramedIcon(tc.img); got != tc.want {
+			t.Errorf("%s: framed=%t, want %t", tc.name, got, tc.want)
 		}
 	}
 }

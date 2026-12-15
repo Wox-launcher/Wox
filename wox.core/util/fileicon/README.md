@@ -17,8 +17,11 @@ Windows readers never encounter partial writes or replacement sharing conflicts.
 
 Sizes passed to fileicon are physical pixels. Shell small/large flags select
 system artwork rather than guaranteeing the exact requested dimensions. The
-existing rendering pipeline sizes the actual returned image. Cache version v7
-invalidates artwork from the previous association-resource implementation.
+existing rendering pipeline sizes the actual returned image. Cache version v8
+invalidates artwork from the previous implementation, including shortcut icons
+that the Shell wrapped in a translucent Explorer frame. Shortcut icons now read
+their icon resource directly and only fall back to the Shell, which unframes
+such artwork by using its 48px rendition.
 
 Windows EXE, DLL and ICO search results retain lazy per-file extraction.
 Native file-resource extraction runs within the Wox process.

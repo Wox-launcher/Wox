@@ -129,6 +129,11 @@ func isOfflineIconSource(info os.FileInfo) bool {
 }
 
 func getIconUsingExtractIconEx(ctx context.Context, filePath string) (image.Image, error) {
+	return getIconUsingExtractIconExAtIndex(ctx, filePath, 0)
+}
+
+// getIconUsingExtractIconExAtIndex extracts the icon at a resource index; negative values are resource IDs.
+func getIconUsingExtractIconExAtIndex(ctx context.Context, filePath string, iconIndex int) (image.Image, error) {
 	lpIconPath, err := syscall.UTF16PtrFromString(filePath)
 	if err != nil {
 		return nil, err
@@ -137,7 +142,7 @@ func getIconUsingExtractIconEx(ctx context.Context, filePath string) (image.Imag
 	var largeIcon win.HICON
 	ret, _, _ := extractIconEx.Call(
 		uintptr(unsafe.Pointer(lpIconPath)),
-		0,
+		uintptr(int32(iconIndex)),
 		uintptr(unsafe.Pointer(&largeIcon)),
 		0, // Do not allocate an unused small icon.
 		1,
@@ -153,6 +158,12 @@ func getIconUsingExtractIconEx(ctx context.Context, filePath string) (image.Imag
 }
 
 func getHighResIcon(ctx context.Context, filePath string) (img image.Image, err error) {
+	return getHighResIconAtIndex(ctx, filePath, 0)
+}
+
+// getHighResIconAtIndex extracts the largest available icon at a resource index;
+// negative values are resource IDs, matching Windows IconLocation semantics.
+func getHighResIconAtIndex(ctx context.Context, filePath string, iconIndex int) (img image.Image, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			util.GetLogger().Debug(ctx, "PrivateExtractIconsW caused panic (API may not be available)")
@@ -175,7 +186,7 @@ func getHighResIcon(ctx context.Context, filePath string) (img image.Image, err 
 		var hIcon win.HICON
 		ret, _, _ := privateExtractIcons.Call(
 			uintptr(unsafe.Pointer(lpIconPath)),
-			0,
+			uintptr(int32(iconIndex)),
 			uintptr(size),
 			uintptr(size),
 			uintptr(unsafe.Pointer(&hIcon)),
@@ -208,42 +219,11 @@ func getWindowsDefaultIcon(ctx context.Context) (image.Image, error) {
 }
 
 func getHighResDefaultIcon(ctx context.Context) (image.Image, error) {
-	shell32Path, err := syscall.UTF16PtrFromString("shell32.dll")
+	img, err := getHighResIconAtIndex(ctx, "shell32.dll", 2)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("failed to extract high resolution default icon from shell32.dll")
 	}
-
-	if err := privateExtractIcons.Find(); err != nil {
-		return nil, err
-	}
-
-	sizes := []int{256, 128, 64, 48}
-	for _, size := range sizes {
-		var hIcon win.HICON
-		ret, _, _ := privateExtractIcons.Call(
-			uintptr(unsafe.Pointer(shell32Path)),
-			2,
-			uintptr(size),
-			uintptr(size),
-			uintptr(unsafe.Pointer(&hIcon)),
-			0,
-			1,
-			0,
-		)
-		// Last-error can be stale or localized even on success; own every returned handle.
-		if hIcon != 0 {
-			defer win.DestroyIcon(hIcon)
-		}
-		if ret > 0 && ret != 0xFFFFFFFF && hIcon != 0 {
-			util.GetLogger().Info(ctx, "Successfully extracted default icon from shell32.dll")
-			if converted, convertErr := convertIconToImage(ctx, hIcon); convertErr == nil {
-				return converted, nil
-			}
-			// A broken large representation must not hide a usable smaller icon.
-		}
-	}
-
-	return nil, errors.New("failed to extract high resolution default icon from shell32.dll")
+	return img, nil
 }
 
 func getStandardDefaultIcon(ctx context.Context) (image.Image, error) {

@@ -15,7 +15,6 @@ import (
 	"wox/util"
 	"wox/util/imagecache"
 
-	"github.com/disintegration/imaging"
 	"github.com/go-ole/go-ole"
 	win "github.com/lxn/win"
 )
@@ -26,8 +25,11 @@ func GetShortcutIcon(ctx context.Context, shortcut, target, location string) (st
 		ctx = context.Background()
 	}
 	source := target
+	iconIndex := 0
 	if location != "" {
-		if resource, _ := parseIconLocation(location); resource != "" {
+		resource, index := parseIconLocation(location)
+		iconIndex = index
+		if resource != "" {
 			source = resource
 		}
 	}
@@ -56,14 +58,25 @@ func GetShortcutIcon(ctx context.Context, shortcut, target, location string) (st
 		imagecache.Touch(ctx, cache, info)
 		return cache, source, nil
 	}
-	artwork, err := getShellFileIcon(ctx, shortcut, util.ResultGridIconSize)
-	if err != nil {
-		return "", source, err
+	// Bug fix: the Shell wraps resources lacking a native 256px frame in an Explorer
+	// border with the artwork shrunk inside it. Reading the icon resource directly
+	// yields unframed pixels, so the Shell is only the fallback for shortcuts
+	// without a readable resource (documents, folders, missing files).
+	var artwork image.Image
+	var artworkErr error
+	if !strings.EqualFold(filepath.Clean(source), filepath.Clean(shortcut)) {
+		artwork, artworkErr = getHighResIconAtIndex(ctx, source, iconIndex)
+		if artworkErr != nil {
+			artwork, artworkErr = getIconUsingExtractIconExAtIndex(ctx, source, iconIndex)
+		}
 	}
-	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
-		return "", source, err
+	if artwork == nil || artworkErr != nil {
+		artwork, artworkErr = getShellFileIcon(ctx, shortcut, util.ResultGridIconSize)
+		if artworkErr != nil {
+			return "", source, artworkErr
+		}
 	}
-	if err := imaging.Save(artwork, cache); err != nil {
+	if _, err := publishIconPNG(ctx, cache, artwork); err != nil {
 		return "", source, err
 	}
 	return cache, source, nil
@@ -128,8 +141,23 @@ func getShellFileIcon(ctx context.Context, path string, size int) (image.Image, 
 		return nil, fmt.Errorf("create shell image factory: HRESULT %#x", hr)
 	}
 	size = max(16, min(size, 256))
+	img, err := readShellFactoryIcon(factory, size)
+	// Bug fix: without native artwork at this size the Shell returns a smaller icon
+	// inside a translucent frame. The Shell's 48px rendition is unframed, so use it
+	// instead of letting the frame defeat transparent-padding cropping.
+	if err == nil && size > 48 && isShellFramedIcon(img) {
+		if unframed, unframedErr := readShellFactoryIcon(factory, 48); unframedErr == nil {
+			return unframed, nil
+		}
+	}
+	return img, err
+}
+
+// readShellFactoryIcon renders one icon from an IShellItemImageFactory and owns the returned bitmap.
+func readShellFactoryIcon(factory *struct{ vtable *[4]uintptr }, size int) (image.Image, error) {
 	var bitmap win.HBITMAP
 	// SIZE is passed by value: two stack words on x86, one packed word on 64-bit Windows.
+	var hr uintptr
 	if unsafe.Sizeof(uintptr(0)) == 8 {
 		packed := uint64(uint32(size)) | uint64(uint32(size))<<32
 		hr, _, _ = syscall.SyscallN(factory.vtable[3], uintptr(unsafe.Pointer(factory)), uintptr(packed), 0x4|0x1, uintptr(unsafe.Pointer(&bitmap)))
@@ -148,6 +176,91 @@ func getShellFileIcon(ctx context.Context, path string, size int) (image.Image, 
 	}
 	// ImageFactory may return an opaque RGB bitmap without an alpha channel.
 	return iconPixels(bits, nil, width, height, false)
+}
+
+// isShellFramedIcon detects the translucent neutral border Explorer draws around
+// a smaller icon when a resource has no native artwork at the requested size.
+// The frame is a thin rim of faint grey pixels followed by a fully transparent
+// ring, so cropping cannot remove it and the real icon stays shrunk inside.
+func isShellFramedIcon(img image.Image) bool {
+	rgba, ok := img.(*image.RGBA)
+	if !ok {
+		return false
+	}
+	bounds := rgba.Bounds()
+	size := bounds.Dx()
+	if size <= 48 || bounds.Dy() != size {
+		return false
+	}
+	mid := size / 2
+	rimMax := max(4, size/32)
+	borderDepth := 0
+	// Each side must carry a faint neutral border and no opaque pixel in the rim.
+	for side := 0; side < 4; side++ {
+		hasBorder := false
+		for d := 0; d < rimMax; d++ {
+			var c color.RGBA
+			switch side {
+			case 0:
+				c = rgba.RGBAAt(bounds.Min.X+d, bounds.Min.Y+mid)
+			case 1:
+				c = rgba.RGBAAt(bounds.Max.X-1-d, bounds.Min.Y+mid)
+			case 2:
+				c = rgba.RGBAAt(bounds.Min.X+mid, bounds.Min.Y+d)
+			default:
+				c = rgba.RGBAAt(bounds.Min.X+mid, bounds.Max.Y-1-d)
+			}
+			if c.A > 128 {
+				return false
+			}
+			if c.A > 0 {
+				// RGBA is premultiplied; the faint frame stays neutral in either form.
+				spread := max(int(c.R), int(c.G), int(c.B)) - min(int(c.R), int(c.G), int(c.B))
+				if spread > 16 {
+					return false
+				}
+				hasBorder = true
+				borderDepth = max(borderDepth, d+1)
+			}
+		}
+		if !hasBorder {
+			return false
+		}
+	}
+	// A fully transparent ring inside the border proves the artwork is inset.
+	for inset := borderDepth; inset <= min(rimMax+2, size/4); inset++ {
+		if isTransparentRing(rgba, inset) && hasVisiblePixel(rgba, inset+1) {
+			return true
+		}
+	}
+	return false
+}
+
+// isTransparentRing reports whether the one-pixel rectangular ring at inset is fully transparent.
+func isTransparentRing(img *image.RGBA, inset int) bool {
+	bounds := img.Bounds()
+	for i := inset; i < bounds.Dx()-inset; i++ {
+		if img.RGBAAt(bounds.Min.X+i, bounds.Min.Y+inset).A != 0 ||
+			img.RGBAAt(bounds.Min.X+i, bounds.Max.Y-1-inset).A != 0 ||
+			img.RGBAAt(bounds.Min.X+inset, bounds.Min.Y+i).A != 0 ||
+			img.RGBAAt(bounds.Max.X-1-inset, bounds.Min.Y+i).A != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// hasVisiblePixel reports whether any pixel inside the inset rectangle is visible.
+func hasVisiblePixel(img *image.RGBA, inset int) bool {
+	bounds := img.Bounds()
+	for y := bounds.Min.Y + inset; y < bounds.Max.Y-inset; y++ {
+		for x := bounds.Min.X + inset; x < bounds.Max.X-inset; x++ {
+			if img.RGBAAt(x, y).A != 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // readIconBitmap reads a top-down BGRA copy without selecting the owned bitmap into a DC.
