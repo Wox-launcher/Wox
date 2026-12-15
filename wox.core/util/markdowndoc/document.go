@@ -1,6 +1,14 @@
 // Package markdowndoc defines the structured Markdown document shared by editors and converters.
 package markdowndoc
 
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+)
+
 // Version is the persisted and wire document format version.
 const Version = 1
 
@@ -57,6 +65,64 @@ type Image struct {
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
 	Scale    int    `json:"scale,omitempty"`
+}
+
+// UnmarshalJSON accepts whole-number JSON floats (e.g. 2222.0 from Rust/JS producers)
+// while preserving strict unknown-field rejection for woxview schema validation.
+func (img *Image) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	var raw struct {
+		ID       string   `json:"id"`
+		URL      string   `json:"url,omitempty"`
+		FileName string   `json:"fileName,omitempty"`
+		Width    *float64 `json:"width,omitempty"`
+		Height   *float64 `json:"height,omitempty"`
+		Scale    *float64 `json:"scale,omitempty"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("unexpected trailing JSON token in image")
+		}
+		return err
+	}
+	toInt := func(name string, v *float64) (int, error) {
+		if v == nil {
+			return 0, nil
+		}
+		if math.IsNaN(*v) || math.IsInf(*v, 0) || *v < math.MinInt32 || *v > math.MaxInt32 {
+			return 0, fmt.Errorf("image %s out of range", name)
+		}
+		return int(math.Round(*v)), nil
+	}
+	width, err := toInt("width", raw.Width)
+	if err != nil {
+		return err
+	}
+	height, err := toInt("height", raw.Height)
+	if err != nil {
+		return err
+	}
+	scale, err := toInt("scale", raw.Scale)
+	if err != nil {
+		return err
+	}
+	*img = Image{
+		ID:       raw.ID,
+		URL:      raw.URL,
+		FileName: raw.FileName,
+		Width:    width,
+		Height:   height,
+		Scale:    scale,
+	}
+	return nil
 }
 
 // Block is one editable block in a Markdown document.

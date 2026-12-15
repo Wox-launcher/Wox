@@ -268,6 +268,7 @@
   "ui_hotkey_ignore_apps_loading": "جارٍ التحميل...",
   "ui_preview_image_loading": "جارٍ تحميل الصورة",
   "ui_preview_image_load_failed": "تعذّر تحميل الصورة",
+  "ui_preview_image_cloud_downloading": "جارٍ التنزيل من المزامنة السحابية...",
   "ui_file_preview_invalid_file_data": "بيانات معاينة الملف غير صالحة: {data}",
   "ui_file_preview_unsupported_type": "معاينة نوع الملف غير مدعومة: {extension}",
   "ui_file_preview_error": "خطأ: {error}",

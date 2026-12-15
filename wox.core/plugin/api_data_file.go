@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -211,6 +212,24 @@ func blobSettingKey(relPath string) string {
 
 var blobPluginAPIRegistry = util.NewHashMap[string, *APIImpl]()
 
+func resolvePluginAPIImpl(pluginID string) *APIImpl {
+	if pluginID == "" {
+		return nil
+	}
+	if apiImpl, ok := blobPluginAPIRegistry.Load(pluginID); ok && apiImpl != nil {
+		return apiImpl
+	}
+	if mgr := GetPluginManager(); mgr != nil {
+		if inst := mgr.GetPluginInstanceById(pluginID); inst != nil {
+			if impl, castOK := inst.API.(*APIImpl); castOK {
+				blobPluginAPIRegistry.Store(pluginID, impl)
+				return impl
+			}
+		}
+	}
+	return nil
+}
+
 // RegisterBlobUploadCommitHandler registers the startup handler that persists uploaded BlobRefs
 // into synced plugin settings, resolving plugins either from active API instances or PluginManager.
 func RegisterBlobUploadCommitHandler(blobSvc *cloudsync.BlobSyncService) {
@@ -218,17 +237,7 @@ func RegisterBlobUploadCommitHandler(blobSvc *cloudsync.BlobSyncService) {
 		return
 	}
 	blobSvc.SetUploadCommitHandler(func(ctx context.Context, pluginID, relSlash string, ref cloudsync.BlobRef) (string, string, int64, cloudsync.BlobCommitOutcome) {
-		apiImpl, ok := blobPluginAPIRegistry.Load(pluginID)
-		if !ok || apiImpl == nil {
-			if mgr := GetPluginManager(); mgr != nil {
-				if inst := mgr.GetPluginInstanceById(pluginID); inst != nil {
-					if impl, castOK := inst.API.(*APIImpl); castOK {
-						apiImpl = impl
-						blobPluginAPIRegistry.Store(pluginID, impl)
-					}
-				}
-			}
-		}
+		apiImpl := resolvePluginAPIImpl(pluginID)
 		if apiImpl == nil || apiImpl.pluginInstance == nil || apiImpl.pluginInstance.Setting == nil {
 			return "", "", 0, cloudsync.BlobCommitNotReady
 		}
@@ -723,6 +732,82 @@ func (a *APIImpl) EnsureDataFile(ctx context.Context, option EnsureDataFileOptio
 		Size:       ensuredInfo.Size(),
 		SyncStatus: a.resolveDataFileSyncStatus(ctx, relative, true),
 	}
+}
+
+// EnsurePluginDataFileByAbsolutePath lazily materializes a cloud_only plugin DataFolder file
+// addressed by an absolute path (for example, a file:// image in a Markdown preview or editor).
+func EnsurePluginDataFileByAbsolutePath(ctx context.Context, absPath string) (string, bool, error) {
+	trimmed := strings.TrimSpace(absPath)
+	if trimmed == "" || !filepath.IsAbs(trimmed) {
+		return "", false, nil
+	}
+	userDataDir := util.GetLocation().GetUserDataDirectory()
+	if userDataDir == "" {
+		return "", false, nil
+	}
+	pluginDataRoot := filepath.Join(userDataDir, "plugin-data")
+	normRoot := normalizeAbsPathForCompare(evalSymlinksExistingPrefix(pluginDataRoot))
+	normTarget := normalizeAbsPathForCompare(evalSymlinksExistingPrefix(trimmed))
+
+	rel, err := filepath.Rel(normRoot, normTarget)
+	if err != nil || rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false, nil
+	}
+	pluginID, relPath, ok := strings.Cut(filepath.ToSlash(rel), "/")
+	if !ok || pluginID == "" || relPath == "" {
+		return "", false, nil
+	}
+	cleanRel, err := validateRelativeDataPath(relPath)
+	if err != nil {
+		return "", false, nil
+	}
+	apiImpl := resolvePluginAPIImpl(pluginID)
+	if apiImpl == nil {
+		return "", false, nil
+	}
+	if !apiImpl.hasBlobFileRef(ctx, cleanRel) {
+		return "", false, nil
+	}
+	res := apiImpl.EnsureDataFile(ctx, EnsureDataFileOption{Path: cleanRel})
+	if !res.Success {
+		return "", false, errors.New(res.ErrMsg)
+	}
+	if !res.Found || res.Path == "" {
+		return "", false, nil
+	}
+	return res.Path, true, nil
+}
+
+// evalSymlinksExistingPrefix resolves symlinks on the deepest existing ancestor so missing
+// cloud_only files still normalize identically to pluginDataRoot (e.g. /var -> /private/var on macOS).
+func evalSymlinksExistingPrefix(p string) string {
+	clean := filepath.Clean(p)
+	var suffix []string
+	cur := clean
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+			return resolved
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func normalizeAbsPathForCompare(p string) string {
+	clean := filepath.Clean(p)
+	if runtime.GOOS == "windows" && len(clean) >= 2 && clean[1] == ':' {
+		if clean[0] >= 'a' && clean[0] <= 'z' {
+			clean = string(clean[0]-('a'-'A')) + clean[1:]
+		}
+	}
+	return clean
 }
 
 // SyncDataFile enqueues an existing regular file inside this plugin's DataFolder for cloud blob sync.

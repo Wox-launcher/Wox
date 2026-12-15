@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	pathpkg "path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -275,7 +277,8 @@ func (a *previewController) buildMarkdownPreview(scrollKey, value, baseDirectory
 	markdown := a.markdownProps(scrollKey, value, baseDirectory, palette, max(float32(0), width-40), imageScale)
 	return previewview.MarkdownPreviewView(previewview.MarkdownPreviewProps{
 		ID: scrollKey, Document: markdown.Document, Width: width, Height: height, InitialOffset: initialOffset, Theme: palette.componentTheme(), Window: a.window(),
-		ResolveImage: markdown.ResolveImage, ReleaseImage: markdown.ReleaseImage, OnOpenImage: markdown.OnOpenImage, OnOpenLink: markdown.OnOpenLink,
+		ResolveImage: markdown.ResolveImage, ImageDownloading: markdown.ImageDownloading, DownloadingImageLabel: markdown.DownloadingImageLabel,
+		ReleaseImage: markdown.ReleaseImage, OnOpenImage: markdown.OnOpenImage, OnOpenLink: markdown.OnOpenLink,
 	})
 }
 
@@ -299,16 +302,11 @@ func (a *previewController) markdownPropsWithDocument(id string, document woxcom
 			}
 			return woxImage{ImageType: "url", ImageData: parsed.String()}, true
 		}
-		if strings.HasPrefix(trimmed, "file://") {
-			parsed, err := url.Parse(trimmed)
-			if err != nil {
-				return woxImage{}, false
+		if strings.HasPrefix(strings.ToLower(trimmed), "file://") {
+			if localPath, ok := markdownFileURLToPath(trimmed, runtime.GOOS == "windows"); ok {
+				return woxImage{ImageType: "absolute", ImageData: localPath}, true
 			}
-			path, err := url.PathUnescape(parsed.Path)
-			if err != nil || path == "" {
-				return woxImage{}, false
-			}
-			return woxImage{ImageType: "absolute", ImageData: filepath.Clean(path)}, true
+			return woxImage{}, false
 		}
 		if filepath.IsAbs(trimmed) {
 			return woxImage{ImageType: "absolute", ImageData: filepath.Clean(trimmed)}, true
@@ -318,15 +316,47 @@ func (a *previewController) markdownPropsWithDocument(id string, document woxcom
 		}
 		return woxImage{}, false
 	}
+	imageLoadError := func() string {
+		if a.language != nil {
+			if translated := a.language.translate("i18n:ui_preview_image_load_failed"); translated != "" {
+				return translated
+			}
+		}
+		return "Failed to load image"
+	}
+	imageCloudDownloadingLabel := "Downloading from Cloud Sync..."
+	if a.language != nil {
+		if translated := a.language.translate("i18n:ui_preview_image_cloud_downloading"); translated != "" {
+			imageCloudDownloadingLabel = translated
+		}
+	}
 	return woxcomponent.MarkdownProps{
 		ID: id, Document: document, Width: width, Theme: palette.componentTheme().Controls, Window: a.window(),
+		DownloadingImageLabel: imageCloudDownloadingLabel,
 		ResolveImage: func(source string) (*woxui.Image, string) {
 			imageSource, ok := resolveSource(source)
 			if !ok {
-				return nil, "Unsupported Markdown image: " + source
+				return nil, imageLoadError()
 			}
 			size := markdownImageRequestSize(width, imageScale)
-			return a.imageForViewport(imageSource, size), a.imageErrorFor(imageSource, size)
+			image := a.imageForViewport(imageSource, size)
+			if image != nil {
+				return image, ""
+			}
+			if a.imageErrorFor(imageSource, size) != "" {
+				return nil, imageLoadError()
+			}
+			return nil, ""
+		},
+		ImageDownloading: func(source string) bool {
+			if a.imageDownloadingFor == nil {
+				return false
+			}
+			imageSource, ok := resolveSource(source)
+			if !ok {
+				return false
+			}
+			return a.imageDownloadingFor(imageSource, markdownImageRequestSize(width, imageScale))
 		},
 		ReleaseImage: func(source string) {
 			imageSource, ok := resolveSource(source)
@@ -346,6 +376,37 @@ func (a *previewController) markdownPropsWithDocument(id string, document woxcom
 			}
 		},
 	}
+}
+
+// markdownFileURLToPath converts a local file:// Markdown image URL into a filesystem path.
+// Non-localhost hosts are rejected to avoid unintended UNC/SMB requests on Windows.
+func markdownFileURLToPath(raw string, isWindows bool) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "file://") {
+		return "", false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "file") {
+		return "", false
+	}
+	if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
+		return "", false
+	}
+	p := parsed.Path
+	if p == "" {
+		return "", false
+	}
+	if isWindows {
+		if len(p) >= 3 && p[0] == '/' && ((p[1] >= 'a' && p[1] <= 'z') || (p[1] >= 'A' && p[1] <= 'Z')) && p[2] == ':' {
+			p = p[1:]
+		}
+		cleaned := pathpkg.Clean(strings.ReplaceAll(p, "\\", "/"))
+		if len(cleaned) == 2 && cleaned[1] == ':' {
+			cleaned += "/"
+		}
+		return strings.ReplaceAll(cleaned, "/", "\\"), true
+	}
+	return pathpkg.Clean(p), true
 }
 
 // markdownImageRequestSize is the physical raster size for one Markdown picture.
@@ -579,9 +640,17 @@ func (a *previewController) buildPreviewImage(source, overlay woxImage, palette 
 	image := a.imageForViewport(source, size)
 	theme := palette.componentTheme()
 	message := ""
+	loadingLabel := ""
 	if image == nil {
 		if imageErr := a.imageErrorFor(source, size); imageErr != "" {
 			message = "Unable to load image preview:\n" + imageErr
+		} else if a.imageDownloadingFor != nil && a.imageDownloadingFor(source, size) {
+			loadingLabel = "Downloading from Cloud Sync..."
+			if a.language != nil {
+				if translated := a.language.translate("i18n:ui_preview_image_cloud_downloading"); translated != "" {
+					loadingLabel = translated
+				}
+			}
 		}
 	}
 	var onTap func()
@@ -589,7 +658,7 @@ func (a *previewController) buildPreviewImage(source, overlay woxImage, palette 
 		onTap = func() { a.openPreviewImageOverlay(overlay) }
 	}
 	return previewview.PreviewImage(previewview.PreviewImageProps{
-		ID: imageKey(source), Width: width, Height: height, Image: image, Message: message, MessageColor: theme.ErrorText, LoadingColor: theme.PreviewText, OnTap: onTap,
+		ID: imageKey(source), Width: width, Height: height, Image: image, Message: message, MessageColor: theme.ErrorText, LoadingColor: theme.PreviewText, LoadingLabel: loadingLabel, OnTap: onTap,
 	})
 }
 

@@ -2,11 +2,14 @@ package launcher
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"wox/common"
 	"wox/common/icons"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -967,5 +971,166 @@ func TestPreviewImageRebuildKeepsOversizePin(t *testing.T) {
 	}
 	if len(app.imageStore.imageRequested) != 0 {
 		t.Fatal("cached preview scheduled a duplicate decode")
+	}
+}
+
+type mockAbsoluteImageResolver struct {
+	resolveFn func(context.Context, common.WoxImage) (common.WoxImage, error)
+}
+
+func (m *mockAbsoluteImageResolver) LoadLazyResultImage(context.Context, string, string) (common.WoxImage, error) {
+	return common.WoxImage{}, errors.New("unused")
+}
+
+func (m *mockAbsoluteImageResolver) ResolveImage(ctx context.Context, _ string, source common.WoxImage, _ int) (common.WoxImage, error) {
+	return m.resolveFn(ctx, source)
+}
+
+func TestAbsoluteImageMaterializesViaResolveImageOnNotExist(t *testing.T) {
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+
+	newStore := func(resolver imageResolver) imageStore {
+		return imageStore{
+			isDestroyed:          func() bool { return false },
+			services:             resolver,
+			lifecycleCtx:         context.Background(),
+			runOnUI:              func(_ string, fn func()) error { fn(); return nil },
+			invalidateAllWindows: func() {},
+			images:               map[string]*woxui.Image{},
+			imageRequested:       map[string]string{},
+			imageLastUsed:        map[string]uint64{},
+			imageErrors:          map[string]string{},
+		}
+	}
+
+	// 1. Missing absolute image materialized via ResolveImage decodes and caches cleanly.
+	materializedPath := filepath.Join(t.TempDir(), "cloud.png")
+	store := newStore(&mockAbsoluteImageResolver{
+		resolveFn: func(_ context.Context, source common.WoxImage) (common.WoxImage, error) {
+			if err := os.WriteFile(materializedPath, pngBuf.Bytes(), 0o600); err != nil {
+				return common.WoxImage{}, err
+			}
+			return common.WoxImage{ImageType: common.WoxImageTypeAbsolutePath, ImageData: source.ImageData}, nil
+		},
+	})
+	src := woxImage{ImageType: "absolute", ImageData: materializedPath}
+	key, _, _ := imageAppearanceCacheKey(src, nil, 256, 256, false, nil)
+	store.loadImage(key, src, nil, 256, 256, false, nil)
+	if store.images[key] == nil || store.imageErrors[key] != "" {
+		t.Fatalf("expected materialized image cached without error, got img=%v err=%q", store.images[key], store.imageErrors[key])
+	}
+
+	// 2. Missing absolute image where ResolveImage returns os.ErrNotExist stores error cleanly.
+	missingSrc := woxImage{ImageType: "absolute", ImageData: filepath.Join(t.TempDir(), "missing.png")}
+	missingKey, _, _ := imageAppearanceCacheKey(missingSrc, nil, 256, 256, false, nil)
+	storeNotExist := newStore(&mockAbsoluteImageResolver{
+		resolveFn: func(context.Context, common.WoxImage) (common.WoxImage, error) {
+			return common.WoxImage{}, os.ErrNotExist
+		},
+	})
+	storeNotExist.loadImage(missingKey, missingSrc, nil, 256, 256, false, nil)
+	if storeNotExist.images[missingKey] != nil || storeNotExist.imageErrors[missingKey] == "" {
+		t.Fatalf("expected error stored for missing image, got img=%v err=%q", storeNotExist.images[missingKey], storeNotExist.imageErrors[missingKey])
+	}
+
+	// 3. Transient download error stores error and retries after releaseViewportImageKey.
+	attempts := 0
+	transientPath := filepath.Join(t.TempDir(), "retry.png")
+	transientSrc := woxImage{ImageType: "absolute", ImageData: transientPath}
+	transientKey, _, _ := imageAppearanceCacheKey(transientSrc, nil, 256, 256, false, nil)
+	storeRetry := newStore(&mockAbsoluteImageResolver{
+		resolveFn: func(_ context.Context, source common.WoxImage) (common.WoxImage, error) {
+			attempts++
+			if attempts == 1 {
+				return common.WoxImage{}, errors.New("temporary network failure")
+			}
+			if err := os.WriteFile(transientPath, pngBuf.Bytes(), 0o600); err != nil {
+				return common.WoxImage{}, err
+			}
+			return common.WoxImage{ImageType: common.WoxImageTypeAbsolutePath, ImageData: source.ImageData}, nil
+		},
+	})
+	storeRetry.imageViewport = map[string]struct{}{transientKey: {}}
+	storeRetry.imageRequested[transientKey] = transientSrc.ImageData
+	storeRetry.loadImage(transientKey, transientSrc, nil, 256, 256, false, nil)
+	if !strings.Contains(storeRetry.imageErrors[transientKey], "temporary network failure") {
+		t.Fatalf("expected transient error stored, got %q", storeRetry.imageErrors[transientKey])
+	}
+	storeRetry.releaseViewportImageKey(transientKey)
+	if storeRetry.imageErrors[transientKey] != "" {
+		t.Fatalf("expected error cleared on viewport release, got %q", storeRetry.imageErrors[transientKey])
+	}
+	storeRetry.loadImage(transientKey, transientSrc, nil, 256, 256, false, nil)
+	if storeRetry.images[transientKey] == nil || storeRetry.imageErrors[transientKey] != "" || attempts != 2 {
+		t.Fatalf("expected retry to succeed on 2nd attempt, got img=%v err=%q attempts=%d", storeRetry.images[transientKey], storeRetry.imageErrors[transientKey], attempts)
+	}
+}
+
+func TestAbsoluteImageMarksDownloadingWhileResolving(t *testing.T) {
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{G: 255, A: 255})
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	path := filepath.Join(t.TempDir(), "inflight.png")
+	src := woxImage{ImageType: "absolute", ImageData: path}
+	key, _, _ := imageAppearanceCacheKey(src, nil, 256, 256, false, nil)
+
+	store := imageStore{
+		isDestroyed:          func() bool { return false },
+		lifecycleCtx:         context.Background(),
+		runOnUI:              func(_ string, fn func()) error { fn(); return nil },
+		invalidateAllWindows: func() {},
+		images:               map[string]*woxui.Image{},
+		imageRequested:       map[string]string{},
+		imageLastUsed:        map[string]uint64{},
+		imageErrors:          map[string]string{},
+		imageDownloading:     map[string]bool{},
+		services: &mockAbsoluteImageResolver{
+			resolveFn: func(_ context.Context, source common.WoxImage) (common.WoxImage, error) {
+				close(entered)
+				<-release
+				if err := os.WriteFile(path, pngBuf.Bytes(), 0o600); err != nil {
+					return common.WoxImage{}, err
+				}
+				return common.WoxImage{ImageType: common.WoxImageTypeAbsolutePath, ImageData: source.ImageData}, nil
+			},
+		},
+	}
+
+	go func() {
+		store.loadImage(key, src, nil, 256, 256, false, nil)
+		close(done)
+	}()
+
+	<-entered
+	store.imageMu.RLock()
+	downloadingDuring := store.imageDownloading[key]
+	store.imageMu.RUnlock()
+	if !downloadingDuring {
+		t.Fatal("expected imageDownloading[key] to be true while ResolveImage is in flight")
+	}
+
+	close(release)
+	<-done
+	store.imageMu.RLock()
+	downloadingAfter := store.imageDownloading[key]
+	cached := store.images[key]
+	store.imageMu.RUnlock()
+	if downloadingAfter {
+		t.Fatal("expected imageDownloading[key] to be false after completion")
+	}
+	if cached == nil {
+		t.Fatal("expected decoded image cached after completion")
 	}
 }

@@ -452,6 +452,18 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 	}
 
 	image, err := decodeWoxImageWithTintDimensions(source, tint, svgWidth, svgHeight, dark, themeIconColor)
+	if err != nil && source.ImageType == "absolute" && errors.Is(err, os.ErrNotExist) && a.services != nil {
+		a.setImageDownloading(key, true)
+		ctx, cancel := context.WithTimeout(a.lifecycleCtx, 30*time.Second)
+		loaded, resolveErr := a.services.ResolveImage(ctx, a.sessionID, common.WoxImage{ImageType: source.ImageType, ImageData: source.ImageData}, max(svgWidth, svgHeight))
+		cancel()
+		if resolveErr == nil {
+			resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData}
+			image, err = decodeWoxImageWithTintDimensions(resolved, tint, svgWidth, svgHeight, dark, themeIconColor)
+		} else if !errors.Is(resolveErr, os.ErrNotExist) {
+			err = resolveErr
+		}
+	}
 	if err != nil {
 		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("decode %s result image failed: %s", source.ImageType, diagnostic.ErrorKind(err)))
 		a.storeImageError(key, err)
@@ -478,10 +490,33 @@ func (a *imageStore) storeImage(key string, image *woxui.Image) {
 		}
 		a.imagesRevision.Add(1)
 		delete(a.imageErrors, key)
+		delete(a.imageDownloading, key)
 		a.imageMu.Unlock()
 		a.invalidateAllWindows()
 	}); err != nil {
 		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("dispatch launcher image failed: %s", diagnostic.ErrorKind(err)))
+	}
+}
+
+func (a *imageStore) setImageDownloading(key string, downloading bool) {
+	if err := a.runOnUI("update launcher image downloading", func() {
+		if a.isDestroyed() {
+			return
+		}
+		a.imageMu.Lock()
+		if downloading {
+			if a.imageDownloading == nil {
+				a.imageDownloading = map[string]bool{}
+			}
+			a.imageDownloading[key] = true
+		} else {
+			delete(a.imageDownloading, key)
+		}
+		a.imagesRevision.Add(1)
+		a.imageMu.Unlock()
+		a.invalidateAllWindows()
+	}); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("dispatch launcher image downloading failed: %s", diagnostic.ErrorKind(err)))
 	}
 }
 
@@ -492,6 +527,7 @@ func (a *imageStore) storeImageError(key string, err error) {
 		}
 		a.imageMu.Lock()
 		a.imageErrors[key] = err.Error()
+		delete(a.imageDownloading, key)
 		// Cached preview trees must rebuild when loading finishes with an error too.
 		a.imagesRevision.Add(1)
 		a.imageMu.Unlock()
@@ -636,6 +672,16 @@ func (a *imageStore) removeImageLocked(key string) {
 	delete(a.imageRequested, key)
 	delete(a.imageLastUsed, key)
 	delete(a.imageErrors, key)
+	delete(a.imageDownloading, key)
+}
+
+// imageDownloadingFor reports whether the viewport image request is currently downloading from cloud sync.
+func (a *App) imageDownloadingFor(source woxImage, size int) bool {
+	size = max(1, size)
+	key, _, _ := imageAppearanceCacheKey(source, nil, size, size, a.appearance.palette.isDark(), nil)
+	a.imageStore.imageMu.RLock()
+	defer a.imageStore.imageMu.RUnlock()
+	return a.imageStore.imageDownloading[key]
 }
 
 // imageErrorFor uses the same size and appearance as the viewport decode request.

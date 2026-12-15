@@ -99,6 +99,9 @@ type MarkdownProps struct {
 	Window       *woxui.Window
 	Selection    *MarkdownSelection
 	ResolveImage func(source string) (*woxui.Image, string)
+	// ImageDownloading reports whether source is currently downloading from cloud sync.
+	ImageDownloading      func(source string) bool
+	DownloadingImageLabel string
 	// ReleaseImage drops the viewport pin after the picture scrolls away.
 	ReleaseImage func(source string)
 	OnOpenImage  func(source string)
@@ -966,9 +969,12 @@ func markdownImageFrame(block markdownBlock, props MarkdownProps, width float32,
 			height = max(float32(1), width/aspect)
 		}
 		if imageError != "" {
-			return woxwidget.Container{Width: width, Height: max(height, float32(52)), Padding: woxwidget.UniformInsets(10), Color: withAlpha(props.Theme.BodyText, 10), Child: woxwidget.TextBlock{
-				Value: imageError, Width: max(float32(0), width-20), Height: 32, MaxLines: 2, Style: woxui.TextStyle{Size: 12}, Color: props.Theme.BodyText,
+			return woxwidget.Container{Width: width, Height: max(height, float32(60)), Padding: woxwidget.UniformInsets(10), Color: withAlpha(props.Theme.BodyText, 10), Child: woxwidget.TextBlock{
+				Value: imageError, Width: max(float32(0), width-20), Height: 40, MaxLines: 2, Style: woxui.TextStyle{Size: 12}, Color: props.Theme.BodyText,
 			}}, 0
+		}
+		if visible && props.ImageDownloading != nil && props.ImageDownloading(block.image) {
+			return markdownImageDownloadingPlaceholder(width, height, props.DownloadingImageLabel, props.Theme), 0
 		}
 		return woxwidget.Container{Width: width, Height: height, Color: withAlpha(props.Theme.BodyText, 10)}, 0
 	}
@@ -995,6 +1001,30 @@ func markdownImageFrame(block markdownBlock, props MarkdownProps, width float32,
 		},
 		Child: woxwidget.Gesture{ID: id, OnTap: func() { props.OnOpenImage(block.image) }, Child: content},
 	}, nextAspect
+}
+
+// markdownImageDownloadingPlaceholder renders a centered spinner and status label while cloud sync fetches an image.
+func markdownImageDownloadingPlaceholder(width, height float32, label string, theme ControlTheme) woxwidget.Widget {
+	color := theme.TextSecondary
+	if color.A == 0 {
+		color = withAlpha(theme.BodyText, 180)
+	}
+	if strings.TrimSpace(label) == "" {
+		label = "Downloading..."
+	}
+	return woxwidget.Container{
+		Width: width, Height: height, Radius: 6, Color: withAlpha(theme.BodyText, 10),
+		Child: woxwidget.Align{
+			Width: width, Height: height, Horizontal: 0.5, Vertical: 0.5,
+			Child: woxwidget.Flex{
+				Axis: woxwidget.Vertical, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+				Children: []woxwidget.Widget{
+					WoxLoadingIndicator(18, color),
+					woxwidget.Text{Value: label, Style: woxui.TextStyle{Size: 12}, Color: color},
+				},
+			},
+		},
+	}
 }
 
 // MarkdownSelection retains one answer's text selection while its Markdown widgets rebuild.

@@ -522,3 +522,91 @@ func TestFilePreviewMarkdownKeepsImagesLocal(t *testing.T) {
 		t.Fatalf("plugin URL resolver changed: %v", requested)
 	}
 }
+
+func TestMarkdownFileURLToPath(t *testing.T) {
+	cases := []struct {
+		name      string
+		raw       string
+		isWindows bool
+		want      string
+		wantOK    bool
+	}{
+		{
+			name:      "windows drive path",
+			raw:       "file:///C:/Users/qianl/.wox/wox-user/plugin-data/id/attachments/pic.png",
+			isWindows: true,
+			want:      `C:\Users\qianl\.wox\wox-user\plugin-data\id\attachments\pic.png`,
+			wantOK:    true,
+		},
+		{
+			name:      "windows localhost and encoded space",
+			raw:       "file://localhost/C:/Users/demo/my%20pic.png",
+			isWindows: true,
+			want:      `C:\Users\demo\my pic.png`,
+			wantOK:    true,
+		},
+		{
+			name:      "windows literal percent is not double-unescaped",
+			raw:       "file:///C:/Users/100%25.png",
+			isWindows: true,
+			want:      `C:\Users\100%.png`,
+			wantOK:    true,
+		},
+		{
+			name:      "uppercase scheme",
+			raw:       "FILE:///C:/Users/pic.png",
+			isWindows: true,
+			want:      `C:\Users\pic.png`,
+			wantOK:    true,
+		},
+		{
+			name:      "reject remote host",
+			raw:       "file://evil-host/share/pic.png",
+			isWindows: true,
+			wantOK:    false,
+		},
+		{
+			name:      "unix path",
+			raw:       "file:///Users/demo/my%20pic.png",
+			isWindows: false,
+			want:      "/Users/demo/my pic.png",
+			wantOK:    true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := markdownFileURLToPath(tc.raw, tc.isWindows)
+			if ok != tc.wantOK || got != tc.want {
+				t.Fatalf("markdownFileURLToPath(%q, %v) = (%q, %v), want (%q, %v)", tc.raw, tc.isWindows, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestMarkdownPreviewImageErrorIsLocalized(t *testing.T) {
+	app := bindTestApp(&App{
+		language: languageCatalog{
+			translations: map[string]string{
+				"ui_preview_image_load_failed": "图片加载失败",
+			},
+		},
+	})
+	app.previews.imageForViewport = func(woxImage, int) *woxui.Image { return nil }
+	app.previews.imageErrorFor = func(woxImage, int) string {
+		return `open C:\Users\demo\missing.png: The system cannot find the file specified.`
+	}
+
+	props := app.previews.markdownPropsWithDocument("note", component.MarkdownDocument{}, "", uiPalette{}, 300, 1)
+	img, errText := props.ResolveImage("file:///C:/Users/demo/missing.png")
+	if img != nil {
+		t.Fatalf("expected nil image, got %v", img)
+	}
+	if errText != "图片加载失败" {
+		t.Fatalf("errText = %q, want localized label without raw path", errText)
+	}
+
+	_, unsupportedErr := props.ResolveImage("file://evil-host/share/pic.png")
+	if unsupportedErr != "图片加载失败" {
+		t.Fatalf("unsupportedErr = %q, want localized label", unsupportedErr)
+	}
+}

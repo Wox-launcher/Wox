@@ -512,8 +512,10 @@ func (s *session) build(frame ui.FrameInfo) widget.Widget {
 	document := s.document
 	theme := controlTheme(chrome)
 	body := s.view.Build(woxview.BuildProps{
-		Caption:    s.caption(width, theme),
-		DataFolder: s.dataFolder, Translate: s.translate, Width: width, Height: height, Theme: theme, Window: s.window, IDPrefix: "plugin-window/" + document,
+		Caption:          s.caption(width, theme),
+		DataFolder:       s.dataFolder,
+		EnsureAttachment: plugin.EnsurePluginDataFileByAbsolutePath,
+		Translate:        s.translate, Width: width, Height: height, Theme: theme, Window: s.window, IDPrefix: "plugin-window/" + document,
 		OnNodeEvent: func(event woxview.Event) {
 			data, _ := json.Marshal(event)
 			s.emit(plugin.WindowEvent{Type: plugin.WindowEventWoxView, DocumentID: document, Data: data, CoalesceKey: event.CoalescingKey()})

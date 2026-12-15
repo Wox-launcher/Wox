@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 
+	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -27,6 +28,7 @@ type PreviewImageProps struct {
 	Message      string
 	MessageColor woxui.Color
 	LoadingColor woxui.Color
+	LoadingLabel string
 	OnTap        func()
 }
 
@@ -53,6 +55,18 @@ func PreviewImage(props PreviewImageProps) woxwidget.Widget {
 			return woxwidget.Container{
 				Width: props.Width, Height: props.Height, Padding: woxwidget.UniformInsets(24),
 				Child: woxwidget.TextBlock{Value: message, Width: max(float32(0), props.Width-48), Height: max(float32(0), props.Height-48), Style: woxui.TextStyle{Size: 13}, Color: props.MessageColor},
+			}
+		}
+		if strings.TrimSpace(props.LoadingLabel) != "" {
+			return woxwidget.Align{
+				Width: props.Width, Height: props.Height, Horizontal: 0.5, Vertical: 0.5,
+				Child: woxwidget.Flex{
+					Axis: woxwidget.Vertical, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+					Children: []woxwidget.Widget{
+						woxcomponent.WoxLoadingIndicator(20, props.LoadingColor),
+						woxwidget.Text{Value: props.LoadingLabel, Style: woxui.TextStyle{Size: 12}, Color: props.LoadingColor},
+					},
+				},
 			}
 		}
 		return PreviewLoading(props.Width, props.Height, props.LoadingColor)

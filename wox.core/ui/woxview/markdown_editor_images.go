@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"wox/common"
 	"wox/ui/launcher/component"
@@ -32,12 +33,13 @@ type editorImageKey struct {
 }
 
 type editorImageEntry struct {
-	image    *ui.Image
-	bytes    int
-	lastUsed uint64
-	pinned   bool
-	loading  bool
-	failed   bool
+	image       *ui.Image
+	bytes       int
+	lastUsed    uint64
+	pinned      bool
+	loading     bool
+	downloading bool
+	failed      bool
 }
 
 // MarkdownEditorAttachmentEvent describes a local image added to attachmentDirectory.
@@ -130,6 +132,16 @@ func (s *markdownEditorState) resolveImageSource(img markdowndoc.Image) (source 
 	return filepath.Join(dir, id), false, true
 }
 
+func (s *markdownEditorState) imageDownloading(img markdowndoc.Image) bool {
+	source, _, ok := s.resolveImageSource(img)
+	if !ok || len(s.images) == 0 {
+		return false
+	}
+	key := editorImageKey{source: source, maxDim: s.editorImageMaxDim(), lightTheme: !s.config.host.Theme.Dark}
+	entry, exists := s.images[key]
+	return exists && entry.downloading
+}
+
 // image serves preview-sized images from an LRU-bounded cache without blocking the UI thread.
 func (s *markdownEditorState) image(img markdowndoc.Image) *ui.Image {
 	source, isRemote, ok := s.resolveImageSource(img)
@@ -156,14 +168,33 @@ func (s *markdownEditorState) image(img markdowndoc.Image) *ui.Image {
 
 	ctx := s.ctx
 	post := s.postToUI
+	ensureAttachment := s.config.host.EnsureAttachment
 	util.Go(ctx, "decode editor image", func() {
 		decoded, err := decodeEditorImage(ctx, source, isRemote, key.maxDim, key.lightTheme)
+		if !isRemote && errors.Is(err, os.ErrNotExist) && ensureAttachment != nil {
+			post(func() {
+				if ctx.Err() != nil || s.images[key] != entry {
+					return
+				}
+				entry.downloading = true
+				s.OnInvalidate()
+			})
+			ensureCtx, ensureCancel := context.WithTimeout(ctx, 30*time.Second)
+			materialized, ok, matErr := ensureAttachment(ensureCtx, source)
+			ensureCancel()
+			if matErr == nil && ok && materialized != "" {
+				decoded, err = decodeEditorImage(ctx, materialized, false, key.maxDim, key.lightTheme)
+			} else if matErr != nil {
+				err = matErr
+			}
+		}
 		post(func() {
 			if ctx.Err() != nil {
 				return
 			}
 			s.imageInFlight = max(0, s.imageInFlight-1)
 			entry.loading = false
+			entry.downloading = false
 			if s.images[key] != entry {
 				return
 			}

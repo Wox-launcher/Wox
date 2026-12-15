@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -262,6 +263,7 @@ func (a *APIImpl) CreateWindow(ctx context.Context, option CreateWindowOption) C
 	option.DataFolder, _ = util.GetLocation().GetPluginDataDirectory(a.pluginInstance.Metadata.Id)
 	driver, err := factory(w.ID, option, emit, func(text string) string { return a.GetTranslation(translationContext, text) })
 	if err != nil {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("create plugin window failed: plugin=%s err=%s", a.pluginInstance.Metadata.Id, err.Error()))
 		releaseProcess()
 		if option.Release != nil {
 			option.Release()
@@ -386,12 +388,28 @@ func (w *PluginWindow) SaveFile(ctx context.Context, o WindowSaveFileOption) (r 
 	return
 }
 func (c *PluginWindowContent) Set(ctx context.Context, o WindowContentSetOption) WindowContentSetResult {
-	return WindowContentSetResult{c.window.call(ctx, func() error { return c.window.driver.SetContent(o.Content) })}
+	res := WindowContentSetResult{c.window.call(ctx, func() error { return c.window.driver.SetContent(o.Content) })}
+	if !res.Success {
+		pluginID := ""
+		if c.window != nil && c.window.owner != nil && c.window.owner.pluginInstance != nil {
+			pluginID = c.window.owner.pluginInstance.Metadata.Id
+		}
+		util.GetLogger().Warn(ctx, fmt.Sprintf("set plugin window content failed: plugin=%s err=%s", pluginID, res.ErrMsg))
+	}
+	return res
 }
 
 // Update applies a new woxview tree without replacing the document, so scroll offsets and input state survive.
 func (c *PluginWindowContent) Update(ctx context.Context, o WindowContentUpdateOption) WindowContentUpdateResult {
-	return WindowContentUpdateResult{c.window.call(ctx, func() error { return c.window.driver.UpdateContent(o) })}
+	res := WindowContentUpdateResult{c.window.call(ctx, func() error { return c.window.driver.UpdateContent(o) })}
+	if !res.Success {
+		pluginID := ""
+		if c.window != nil && c.window.owner != nil && c.window.owner.pluginInstance != nil {
+			pluginID = c.window.owner.pluginInstance.Metadata.Id
+		}
+		util.GetLogger().Warn(ctx, fmt.Sprintf("update plugin window content failed: plugin=%s err=%s", pluginID, res.ErrMsg))
+	}
+	return res
 }
 
 // Command accepts a local operation for execution after the next content layout.

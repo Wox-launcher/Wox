@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"os"
 	"strings"
 
 	"wox/ai"
@@ -99,6 +100,16 @@ func (s *CoreServices) ResolveImage(ctx context.Context, sessionID string, sourc
 			return common.WoxImage{}, errors.New("failed to resolve file icon")
 		}
 		return resolved, nil
+	}
+	if source.ImageType == common.WoxImageTypeAbsolutePath {
+		materializedPath, ok, err := plugin.EnsurePluginDataFileByAbsolutePath(ctx, source.ImageData)
+		if err != nil {
+			return common.WoxImage{}, err
+		}
+		if !ok {
+			return common.WoxImage{}, os.ErrNotExist
+		}
+		return common.WoxImage{ImageType: common.WoxImageTypeAbsolutePath, ImageData: materializedPath}, nil
 	}
 	if source.ImageType != common.WoxImageTypeUrl && source.ImageType != common.WoxImageTypeEmoji {
 		return common.WoxImage{}, fmt.Errorf("image type %s does not require core resolution", source.ImageType)

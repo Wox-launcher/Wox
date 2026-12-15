@@ -250,6 +250,7 @@
   "ui_hotkey_ignore_apps_loading": "Carregando...",
   "ui_preview_image_loading": "Carregando imagem",
   "ui_preview_image_load_failed": "Falha ao carregar imagem",
+  "ui_preview_image_cloud_downloading": "Baixando do Cloud Sync...",
   "ui_file_preview_invalid_file_data": "Dados de prévia de arquivo inválidos: {data}",
   "ui_file_preview_unsupported_type": "Prévia deste tipo de arquivo não é compatível: {extension}",
   "ui_file_preview_error": "Erro: {error}",

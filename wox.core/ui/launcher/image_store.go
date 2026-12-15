@@ -33,9 +33,10 @@ type imageStore struct {
 	imageLastUsed        map[string]uint64
 	imageUseSequence     uint64
 	// Viewport pins are excluded from the ordinary icon-cache budget.
-	imageViewport  map[string]struct{}
-	imageCacheSize int
-	imageErrors    map[string]string
+	imageViewport    map[string]struct{}
+	imageCacheSize   int
+	imageErrors      map[string]string
+	imageDownloading map[string]bool
 }
 
 // bindImageStore supplies capabilities without exposing launcher or window state.
@@ -60,6 +61,7 @@ func (s *imageStore) dispose() {
 	s.imageMu.Lock()
 	defer s.imageMu.Unlock()
 	clear(s.imageRequested)
+	clear(s.imageDownloading)
 }
 
 // retryErrors allows failed network assets to be requested after connectivity changes.

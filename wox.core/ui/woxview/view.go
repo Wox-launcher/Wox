@@ -21,7 +21,10 @@ type BuildProps struct {
 	Caption *WindowCaption
 	// DataFolder is supplied by plugin windows for explicitly enabled editor attachments.
 	DataFolder string
-	Width      float32
+	// EnsureAttachment allows plugin windows to lazily materialize cloud-synced attachments
+	// before the markdown editor falls back to onAttachmentMissing.
+	EnsureAttachment func(ctx context.Context, path string) (string, bool, error)
+	Width            float32
 	// Height <= 0 lets the content choose its natural height (for example inside an outer scroll).
 	Height float32
 	Theme  component.ControlTheme

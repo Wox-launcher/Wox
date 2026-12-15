@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 	"wox/network"
+	"wox/util"
 
 	"golang.org/x/sync/singleflight"
 )
@@ -83,14 +84,17 @@ func NewBlobHTTPClient(tokenProvider BlobTokenProvider, deviceProvider CloudSync
 	}
 }
 
-func (c *BlobHTTPClient) client() *http.Client {
+func (c *BlobHTTPClient) client(ctx context.Context) *http.Client {
 	if c.httpClient != nil {
 		return c.httpClient
 	}
-	return &http.Client{
-		Timeout:   60 * time.Second,
-		Transport: network.Wrap(nil),
+	base := util.GetHTTPClient(ctx)
+	guarded := *base
+	guarded.Transport = network.Wrap(base.Transport)
+	if guarded.Timeout == 0 {
+		guarded.Timeout = 60 * time.Second
 	}
+	return &guarded
 }
 
 // AcquireToken returns a cached token when valid for >60s and matching the active account, otherwise fetches a fresh one.
@@ -253,7 +257,7 @@ func (c *BlobHTTPClient) doJSON(ctx context.Context, method string, path string,
 			req.Header.Set("Content-Type", "application/json")
 		}
 
-		resp, err := c.client().Do(req)
+		resp, err := c.client(ctx).Do(req)
 		if err != nil {
 			return err
 		}
@@ -338,7 +342,7 @@ func (c *BlobHTTPClient) UploadBlobFile(
 			req.Header.Set("X-Wox-Idempotency-Key", idempotencyKey)
 		}
 
-		resp, err := c.client().Do(req)
+		resp, err := c.client(ctx).Do(req)
 		f.Close()
 		if err != nil {
 			return nil, err
@@ -374,8 +378,20 @@ type DownloadBlobResult struct {
 
 // DownloadBlobToFile streams ciphertext from wox-blob directly into destPath without holding it in memory.
 func (c *BlobHTTPClient) DownloadBlobToFile(ctx context.Context, blobID string, destPath string) (*DownloadBlobResult, error) {
+	started := time.Now()
+	var tokenMs, httpMs, copyMs int64
+	var statusCode int
+	var bytesCopied int64
+	defer func() {
+		if logger := util.GetLogger(); logger != nil {
+			logger.Debug(ctx, fmt.Sprintf("blob_timing stage=download blobId=%s status=%d bytes=%d tokenMs=%d httpMs=%d copyMs=%d totalMs=%d",
+				blobID, statusCode, bytesCopied, tokenMs, httpMs, copyMs, time.Since(started).Milliseconds()))
+		}
+	}()
 	for attempt := 0; attempt < 2; attempt++ {
+		tokStarted := time.Now()
 		tok, err := c.AcquireToken(ctx, attempt > 0)
+		tokenMs += time.Since(tokStarted).Milliseconds()
 		if err != nil {
 			return nil, err
 		}
@@ -385,10 +401,13 @@ func (c *BlobHTTPClient) DownloadBlobToFile(ctx context.Context, blobID string, 
 		}
 		req.Header.Set("Authorization", "Bearer "+tok.Token)
 
-		resp, err := c.client().Do(req)
+		httpStarted := time.Now()
+		resp, err := c.client(ctx).Do(req)
+		httpMs += time.Since(httpStarted).Milliseconds()
 		if err != nil {
 			return nil, err
 		}
+		statusCode = resp.StatusCode
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			resp.Body.Close()
 			c.InvalidateToken()
@@ -405,7 +424,10 @@ func (c *BlobHTTPClient) DownloadBlobToFile(ctx context.Context, blobID string, 
 			resp.Body.Close()
 			return nil, err
 		}
-		_, copyErr := io.Copy(outFile, resp.Body)
+		copyStarted := time.Now()
+		n, copyErr := io.Copy(outFile, resp.Body)
+		copyMs += time.Since(copyStarted).Milliseconds()
+		bytesCopied = n
 		closeErr := outFile.Close()
 		resp.Body.Close()
 		if copyErr != nil {

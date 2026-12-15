@@ -1,6 +1,7 @@
 package markdowndoc
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -460,6 +461,38 @@ func TestEnsureNoteImageEditGapsAddsCaretParagraphs(t *testing.T) {
 	again := EnsureNoteImageEditGaps(document)
 	if len(again.Blocks) != 3 {
 		t.Fatalf("image gaps should be idempotent: %#v", again.Blocks)
+	}
+}
+
+func TestImageUnmarshalJSONAcceptsIntegralFloatsAndRejectsUnknownFields(t *testing.T) {
+	var img Image
+	if err := json.Unmarshal([]byte(`{"id":"a.png","fileName":"clipboard.png","width":2222.0,"height":1823.0,"scale":80.0}`), &img); err != nil {
+		t.Fatalf("unmarshal float image dimensions failed: %v", err)
+	}
+	if img.ID != "a.png" || img.FileName != "clipboard.png" || img.Width != 2222 || img.Height != 1823 || img.Scale != 80 {
+		t.Fatalf("unexpected decoded image: %+v", img)
+	}
+
+	var intImg Image
+	if err := json.Unmarshal([]byte(`{"id":"b.png","width":640,"height":480}`), &intImg); err != nil {
+		t.Fatalf("unmarshal integer image dimensions failed: %v", err)
+	}
+	if intImg.Width != 640 || intImg.Height != 480 {
+		t.Fatalf("unexpected integer decoded image: %+v", intImg)
+	}
+
+	var badImg Image
+	if err := json.Unmarshal([]byte(`{"id":"a.png","bogus":1}`), &badImg); err == nil {
+		t.Fatal("expected unknown field in image to be rejected")
+	}
+
+	var doc Document
+	if err := json.Unmarshal([]byte(`{"version":1,"blocks":[{"id":"1","type":"paragraph","text":"Wox Note"},{"id":"2","type":"image","image":{"id":"cba1003b-5431-4d11-b40b-3f0d17780a0e.png","fileName":"clipboard.png","width":2222.0,"height":1823.0}}]}`), &doc); err != nil {
+		t.Fatalf("unmarshal real note document failed: %v", err)
+	}
+	got := noteTestImageBlock(doc)
+	if got == nil || got.Width != 2222 || got.Height != 1823 {
+		t.Fatalf("decoded document image = %+v", got)
 	}
 }
 

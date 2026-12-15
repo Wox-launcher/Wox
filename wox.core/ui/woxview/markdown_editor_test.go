@@ -1,6 +1,7 @@
 package woxview
 
 import (
+	"context"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -612,4 +613,183 @@ func TestMarkdownEditorAttachmentAddAndMissingCallbacks(t *testing.T) {
 	require.Equal(t, "sample.png", addPayload[0].FileName)
 	require.Equal(t, 12, addPayload[0].Width)
 	require.Equal(t, 8, addPayload[0].Height)
+}
+
+func TestMarkdownEditorEnsureAttachmentMaterializesBeforeMissingEvent(t *testing.T) {
+	dataDir := t.TempDir()
+	srcImgPath := filepath.Join(t.TempDir(), "cloud.png")
+	srcImg := image.NewNRGBA(image.Rect(0, 0, 10, 6))
+	f, err := os.Create(srcImgPath)
+	require.NoError(t, err)
+	require.NoError(t, png.Encode(f, srcImg))
+	require.NoError(t, f.Close())
+	rawBytes, err := os.ReadFile(srcImgPath)
+	require.NoError(t, err)
+
+	v := NewView()
+	posted := make(chan func(), 16)
+	v.postUI = func(fn func()) { posted <- fn }
+	raw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "markdown-editor",
+			"key":  "notes",
+			"props": map[string]any{
+				"document":            markdowndoc.ParseMarkdown("hi"),
+				"attachmentDirectory": "attachments",
+				"onAttachmentMissing": map[string]any{"$handler": "attachMissing"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(raw)))
+
+	var events []Event
+	host := widget.NewHost(func(info ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{
+			DataFolder: dataDir,
+			EnsureAttachment: func(_ context.Context, path string) (string, bool, error) {
+				if filepath.Base(path) == "cloud-only.png" {
+					require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+					require.NoError(t, os.WriteFile(path, rawBytes, 0o600))
+					return path, true, nil
+				}
+				return "", false, nil
+			},
+			Width:  info.Size.Width,
+			Height: info.Size.Height,
+			OnNodeEvent: func(e Event) {
+				events = append(events, e)
+			},
+		})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	renderLayout(host, 520, 320, 1)
+
+	var editor *markdownEditorState
+	for _, s := range v.editors {
+		editor = s
+	}
+	require.NotNil(t, editor)
+
+	// 1. Cloud-only attachment is materialized by EnsureAttachment and does NOT fire onAttachmentMissing.
+	cloudRef := markdowndoc.Image{ID: "cloud-only.png"}
+	require.Nil(t, editor.image(cloudRef))
+	for range 2 {
+		select {
+		case fn := <-posted:
+			fn()
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for ensured attachment decode")
+		}
+	}
+	require.NotNil(t, editor.image(cloudRef))
+	require.Empty(t, events)
+
+	// 2. Non-cloud missing attachment still falls back to onAttachmentMissing.
+	missingRef := markdowndoc.Image{ID: "truly-missing.png"}
+	require.Nil(t, editor.image(missingRef))
+	for range 2 {
+		select {
+		case fn := <-posted:
+			fn()
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for missing attachment callback")
+		}
+	}
+	require.Nil(t, editor.image(missingRef))
+	require.Len(t, events, 1)
+	require.Equal(t, HandlerID("attachMissing"), events[0].Handler)
+}
+
+func TestMarkdownEditorImageDownloadingStateDuringEnsureAttachment(t *testing.T) {
+	dataDir := t.TempDir()
+	srcImgPath := filepath.Join(t.TempDir(), "cloud.png")
+	srcImg := image.NewNRGBA(image.Rect(0, 0, 10, 6))
+	f, err := os.Create(srcImgPath)
+	require.NoError(t, err)
+	require.NoError(t, png.Encode(f, srcImg))
+	require.NoError(t, f.Close())
+	rawBytes, err := os.ReadFile(srcImgPath)
+	require.NoError(t, err)
+
+	v := NewView()
+	posted := make(chan func(), 16)
+	v.postUI = func(fn func()) { posted <- fn }
+	raw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "markdown-editor",
+			"key":  "notes",
+			"props": map[string]any{
+				"document":            markdowndoc.ParseMarkdown("hi"),
+				"attachmentDirectory": "attachments",
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(raw)))
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	host := widget.NewHost(func(info ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{
+			DataFolder: dataDir,
+			EnsureAttachment: func(_ context.Context, path string) (string, bool, error) {
+				close(entered)
+				<-release
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, rawBytes, 0o600))
+				return path, true, nil
+			},
+			Width:  info.Size.Width,
+			Height: info.Size.Height,
+		})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	renderLayout(host, 520, 320, 1)
+
+	var editor *markdownEditorState
+	for _, s := range v.editors {
+		editor = s
+	}
+	require.NotNil(t, editor)
+
+	cloudRef := markdowndoc.Image{ID: "inflight.png"}
+	require.Nil(t, editor.image(cloudRef))
+	<-entered
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for downloading=true UI post")
+	}
+	require.True(t, editor.imageDownloading(cloudRef))
+
+	close(release)
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for ensured attachment decode")
+	}
+	require.False(t, editor.imageDownloading(cloudRef))
+	require.NotNil(t, editor.image(cloudRef))
+}
+
+func TestMarkdownEditorParseAcceptsFloatImageDimensions(t *testing.T) {
+	treeJSON := `{"version":1,"root":{"type":"markdown-editor","key":"notes","props":{"document":{"version":1,"blocks":[{"id":"1","type":"paragraph","text":"Wox Note"},{"id":"2","type":"image","image":{"id":"cba1003b-5431-4d11-b40b-3f0d17780a0e.png","fileName":"clipboard.png","width":2222.0,"height":1823.0,"scale":100.0}}]}}}}`
+	tree, err := Parse([]byte(treeJSON))
+	require.NoError(t, err)
+	props, ok := tree.Root.Props.(*MarkdownEditorProps)
+	require.True(t, ok)
+	require.NotNil(t, props.Document)
+	require.Len(t, props.Document.Blocks, 2)
+	img := props.Document.Blocks[1].Image
+	require.NotNil(t, img)
+	require.Equal(t, 2222, img.Width)
+	require.Equal(t, 1823, img.Height)
+	require.Equal(t, 100, img.Scale)
 }

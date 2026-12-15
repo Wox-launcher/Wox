@@ -254,6 +254,7 @@
   "ui_hotkey_ignore_apps_loading": "加载中...",
   "ui_preview_image_loading": "正在加载图片",
   "ui_preview_image_load_failed": "图片加载失败",
+  "ui_preview_image_cloud_downloading": "正在从云同步下载...",
   "ui_file_preview_invalid_file_data": "文件预览数据无效：{data}",
   "ui_file_preview_unsupported_type": "不支持预览此文件类型：{extension}",
   "ui_file_preview_error": "错误：{error}",

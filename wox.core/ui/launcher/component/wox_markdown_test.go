@@ -218,6 +218,56 @@ func TestMarkdownImageUsesAvailableWidthWithoutHeightCap(t *testing.T) {
 	}
 }
 
+func TestMarkdownImageErrorUsesTwoLineSlot(t *testing.T) {
+	document := ParseMarkdown("![](file:///C:/Users/demo/missing.png)")
+	widget, _ := markdownImageFrame(document.blocks[0], MarkdownProps{
+		ID: "preview",
+		ResolveImage: func(string) (*woxui.Image, string) {
+			return nil, "Failed to load image"
+		},
+	}, 300, true, 0, 1)
+	box, ok := widget.(woxwidget.Container)
+	if !ok {
+		t.Fatalf("widget = %T, want Container", widget)
+	}
+	tb, ok := box.Child.(woxwidget.TextBlock)
+	if !ok {
+		t.Fatalf("child = %T, want TextBlock", box.Child)
+	}
+	if tb.Value != "Failed to load image" || tb.MaxLines != 2 || tb.Height < 40 {
+		t.Fatalf("error TextBlock = %+v, want Value='Failed to load image', MaxLines=2, Height>=40", tb)
+	}
+}
+
+func TestMarkdownImageShowsDownloadingPlaceholderWhenCloudDownloading(t *testing.T) {
+	document := ParseMarkdown("![](file:///C:/Users/demo/cloud.png)")
+	widget, _ := markdownImageFrame(document.blocks[0], MarkdownProps{
+		ID:                    "preview",
+		DownloadingImageLabel: "Downloading from Cloud Sync...",
+		ResolveImage:          func(string) (*woxui.Image, string) { return nil, "" },
+		ImageDownloading:      func(string) bool { return true },
+	}, 300, true, 0, 1)
+	box, ok := widget.(woxwidget.Container)
+	if !ok {
+		t.Fatalf("widget = %T, want Container", widget)
+	}
+	align, ok := box.Child.(woxwidget.Align)
+	if !ok {
+		t.Fatalf("child = %T, want Align", box.Child)
+	}
+	flex, ok := align.Child.(woxwidget.Flex)
+	if !ok || len(flex.Children) != 2 {
+		t.Fatalf("align.Child = %#v, want Flex with 2 children", align.Child)
+	}
+	if _, ok := flex.Children[0].(woxwidget.LoopAnimation); !ok {
+		t.Fatalf("first child = %T, want WoxLoadingIndicator (LoopAnimation)", flex.Children[0])
+	}
+	label, ok := flex.Children[1].(woxwidget.Text)
+	if !ok || label.Value != "Downloading from Cloud Sync..." {
+		t.Fatalf("second child = %#v, want Text('Downloading from Cloud Sync...')", flex.Children[1])
+	}
+}
+
 func TestParseMarkdownRejectsUnsafeLinksWithoutDroppingText(t *testing.T) {
 	document := ParseMarkdown(`[safe \[label\]](https://wox.one) [unsafe](javascript:alert(1))`)
 	if len(document.blocks) != 1 {

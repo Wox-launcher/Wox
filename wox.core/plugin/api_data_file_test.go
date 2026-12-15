@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 	"wox/cloudsync"
+	"wox/util"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -528,4 +529,101 @@ func TestSyncDataFile(t *testing.T) {
 		leakRes := api.SyncDataFile(ctx, SyncDataFileOption{Path: "leak.txt"})
 		assert.False(t, leakRes.Success)
 	}
+}
+
+func TestEnsurePluginDataFileByAbsolutePath(t *testing.T) {
+	if logger == nil {
+		logger = util.CreateLogger(filepath.Join(os.TempDir(), "wox-plugin-tests"))
+	}
+	dataDir, err := os.MkdirTemp("", "wox-abs-ensure-*")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
+	t.Setenv(util.TestWoxDataDirEnv, dataDir)
+	t.Setenv(util.TestUserDataDirEnv, filepath.Join(dataDir, "user"))
+	require.NoError(t, util.GetLocation().Init())
+	ctx := t.Context()
+
+	masterKey := make([]byte, 32)
+	for i := range masterKey {
+		masterKey[i] = byte(i + 11)
+	}
+	imgPlain := []byte("cloud-png-payload")
+	encImg, err := cloudsync.EncryptBlobV1(cloudsync.EncryptBlobV1Options{
+		MasterKey:      masterKey,
+		KeyVersion:     1,
+		SyncGeneration: 1,
+		BlobID:         "blob-abs-img",
+		Meta:           cloudsync.BlobInnerMeta{Compression: cloudsync.BlobCompressionNone, Filename: "shot.png"},
+		BodyBytes:      imgPlain,
+	})
+	require.NoError(t, err)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/blobs/blob-abs-img" {
+			w.Header().Set("X-Wox-Wrapped-Dek", encImg.WrappedDek)
+			w.Header().Set("X-Wox-Key-Version", "1")
+			w.Header().Set("X-Wox-Enc-Size", fmt.Sprintf("%d", len(encImg.WireBytes)))
+			w.Header().Set("X-Wox-Raw-Size", fmt.Sprintf("%d", len(imgPlain)))
+			_, _ = w.Write(encImg.WireBytes)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	prevSvc := cloudsync.GetService()
+	defer cloudsync.SetService(prevSvc)
+	blobClient := cloudsync.NewBlobHTTPClient(testBlobTokenProvider{baseURL: server.URL}, nil, server.Client())
+	blobSvc := cloudsync.NewBlobSyncService(blobClient, testBlobKeyProvider{key: masterKey}, func(context.Context) string { return "acct-1" }, t.TempDir())
+	cloudsync.SetService(&cloudsync.Service{BlobService: blobSvc})
+
+	inst, rawAPI := openFSTestPlugin(t, "abs-ensure-test", nil)
+	api := rawAPI.(*APIImpl)
+	blobPluginAPIRegistry.Store(inst.Metadata.Id, api)
+	t.Cleanup(func() { blobPluginAPIRegistry.Delete(inst.Metadata.Id) })
+
+	df := api.ListDataFiles(ctx, ListDataFilesOption{})
+	require.True(t, df.Success, df.ErrMsg)
+
+	// 1. Missing cloud_only file under plugin-data/<pluginID>/attachments/... materializes from blob.
+	refBytes, err := json.Marshal(cloudsync.BlobRef{BlobID: "blob-abs-img", RefID: "ref-1", RawSize: int64(len(imgPlain))})
+	require.NoError(t, err)
+	require.True(t, api.SetSetting(ctx, SetSettingOption{Key: blobSettingKey("attachments/shot.png"), Value: string(refBytes)}).Success)
+
+	absCloudOnly := filepath.Join(df.RootPath, "attachments", "shot.png")
+	gotPath, ok, err := EnsurePluginDataFileByAbsolutePath(ctx, absCloudOnly)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NotEmpty(t, gotPath)
+	diskBytes, readErr := os.ReadFile(gotPath)
+	require.NoError(t, readErr)
+	require.Equal(t, imgPlain, diskBytes)
+
+	// 2. Missing local file without a BlobRef returns ("", false, nil) without error.
+	gotPath, ok, err = EnsurePluginDataFileByAbsolutePath(ctx, filepath.Join(df.RootPath, "attachments", "nonexistent.png"))
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Empty(t, gotPath)
+
+	// 3. Paths outside plugin-data or with traversal are rejected.
+	outside := filepath.Join(t.TempDir(), "outside.png")
+	gotPath, ok, err = EnsurePluginDataFileByAbsolutePath(ctx, outside)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Empty(t, gotPath)
+
+	traversal := filepath.Join(df.RootPath, "..", "other-plugin", "attachments", "shot.png")
+	gotPath, ok, err = EnsurePluginDataFileByAbsolutePath(ctx, traversal)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Empty(t, gotPath)
+
+	// 4. Download failure from EnsureDataFile propagates as an error.
+	badRefBytes, err := json.Marshal(cloudsync.BlobRef{BlobID: "blob-missing-404", RefID: "ref-2", RawSize: 10})
+	require.NoError(t, err)
+	require.True(t, api.SetSetting(ctx, SetSettingOption{Key: blobSettingKey("attachments/broken.png"), Value: string(badRefBytes)}).Success)
+	gotPath, ok, err = EnsurePluginDataFileByAbsolutePath(ctx, filepath.Join(df.RootPath, "attachments", "broken.png"))
+	require.Error(t, err)
+	require.False(t, ok)
+	require.Empty(t, gotPath)
 }

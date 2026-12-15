@@ -14,73 +14,75 @@ const markdownEditorSegmentGap = float32(8)
 
 // MarkdownEditorProps describes the editable Markdown document surface.
 type MarkdownEditorProps struct {
-	FindReveal           bool
-	FindQuery            string
-	FindTarget           *MarkdownFindTarget
-	EdgeFade             float32
-	ID                   string
-	Document             markdowndoc.Document
-	Width                float32
-	Height               float32
-	Padding              woxwidget.Insets
-	Style                woxui.TextStyle
-	LineHeight           float32
-	Zoom                 float32
-	TextColor            woxui.Color
-	Theme                ControlTheme
-	Window               *woxui.Window
-	ReadOnly             bool
-	Autofocus            bool
-	Controller           *woxwidget.TextEditingController
-	FocusNode            *woxwidget.FocusNode
-	Focused              bool
-	Selection            woxui.TextSelection
-	Label                string
-	OnChanged            func(segmentStart int, value string)
-	OnSelectionChanged   func(woxui.TextSelection)
-	OnTapOffset          func(int) bool
-	OnTapBelowText       func() bool
-	CursorAtOffset       func(int) woxui.PointerCursor
-	OnKey                func(woxui.KeyEvent) bool
-	OnUndo               func() bool
-	OnRedo               func() bool
-	OnPaste              func(string) bool
-	TransformPaste       func(string) string
-	OnTableChange        func(block int, table markdowndoc.Table)
-	OnTableFocus         func(block, row, column int)
-	OnTableKey           func(block, row, column int, event woxui.KeyEvent) bool
-	OnTablePaste         func(block, row, column int, value string) bool
-	OnTableInsertRow     func(block int)
-	OnTableInsertColumn  func(block int)
-	OnTableDeleteRow     func(block int)
-	OnTableDeleteColumn  func(block int)
-	OnTableDelete        func(block int)
-	OnTableActionHover   func(inside bool, label string, bounds woxui.Rect)
-	OnDeleteEmptySegment func(segmentStart int) bool
-	TableActionLabels    MarkdownTableActionLabels
-	FocusedTableBlock    int
-	FocusedTableRow      int
-	FocusedTableCol      int
-	ResolveImage         func(markdowndoc.Image) *woxui.Image
-	ReleaseImage         func(markdowndoc.Image)
-	MissingImageLabel    string
-	ActiveSegmentStart   int
-	FocusedImageBlock    int
-	OnImageFocus         func(block int)
-	OnImageLeave         func(block int, after bool)
-	OnImageScale         func(block, delta int)
-	OnImageDelete        func(block int)
-	OnImageActionHover   func(inside bool, label string, bounds woxui.Rect)
-	OnTextFocus          func(segmentStart int)
-	ImageActionLabels    MarkdownImageActionLabels
-	ReorderTaskLabel     string
-	ReorderingTask       int
-	HoveredTask          int
-	ReorderDest          int
-	OnHoverTask          func(block int)
-	OnReorderTaskStart   func(block int)
-	OnReorderTaskDrag    func(block int, contentY float32)
-	OnReorderTaskEnd     func()
+	FindReveal            bool
+	FindQuery             string
+	FindTarget            *MarkdownFindTarget
+	EdgeFade              float32
+	ID                    string
+	Document              markdowndoc.Document
+	Width                 float32
+	Height                float32
+	Padding               woxwidget.Insets
+	Style                 woxui.TextStyle
+	LineHeight            float32
+	Zoom                  float32
+	TextColor             woxui.Color
+	Theme                 ControlTheme
+	Window                *woxui.Window
+	ReadOnly              bool
+	Autofocus             bool
+	Controller            *woxwidget.TextEditingController
+	FocusNode             *woxwidget.FocusNode
+	Focused               bool
+	Selection             woxui.TextSelection
+	Label                 string
+	OnChanged             func(segmentStart int, value string)
+	OnSelectionChanged    func(woxui.TextSelection)
+	OnTapOffset           func(int) bool
+	OnTapBelowText        func() bool
+	CursorAtOffset        func(int) woxui.PointerCursor
+	OnKey                 func(woxui.KeyEvent) bool
+	OnUndo                func() bool
+	OnRedo                func() bool
+	OnPaste               func(string) bool
+	TransformPaste        func(string) string
+	OnTableChange         func(block int, table markdowndoc.Table)
+	OnTableFocus          func(block, row, column int)
+	OnTableKey            func(block, row, column int, event woxui.KeyEvent) bool
+	OnTablePaste          func(block, row, column int, value string) bool
+	OnTableInsertRow      func(block int)
+	OnTableInsertColumn   func(block int)
+	OnTableDeleteRow      func(block int)
+	OnTableDeleteColumn   func(block int)
+	OnTableDelete         func(block int)
+	OnTableActionHover    func(inside bool, label string, bounds woxui.Rect)
+	OnDeleteEmptySegment  func(segmentStart int) bool
+	TableActionLabels     MarkdownTableActionLabels
+	FocusedTableBlock     int
+	FocusedTableRow       int
+	FocusedTableCol       int
+	ResolveImage          func(markdowndoc.Image) *woxui.Image
+	ImageDownloading      func(markdowndoc.Image) bool
+	DownloadingImageLabel string
+	ReleaseImage          func(markdowndoc.Image)
+	MissingImageLabel     string
+	ActiveSegmentStart    int
+	FocusedImageBlock     int
+	OnImageFocus          func(block int)
+	OnImageLeave          func(block int, after bool)
+	OnImageScale          func(block, delta int)
+	OnImageDelete         func(block int)
+	OnImageActionHover    func(inside bool, label string, bounds woxui.Rect)
+	OnTextFocus           func(segmentStart int)
+	ImageActionLabels     MarkdownImageActionLabels
+	ReorderTaskLabel      string
+	ReorderingTask        int
+	HoveredTask           int
+	ReorderDest           int
+	OnHoverTask           func(block int)
+	OnReorderTaskStart    func(block int)
+	OnReorderTaskDrag     func(block int, contentY float32)
+	OnReorderTaskEnd      func()
 	// RevealCaret scrolls the document so the text caret is inside the viewport.
 	RevealCaret bool
 	// DocumentSelected highlights every text run and image because select-all spans structural blocks.
@@ -505,15 +507,20 @@ func markdownEditorImagePicture(props MarkdownEditorProps, block markdowndoc.Blo
 	drawWidth, drawHeight := markdownEditorImageSize(image, block.Image, width, props.Zoom, knownAspect)
 	var child woxwidget.Widget
 	if image == nil || image.Width <= 0 || image.Height <= 0 {
-		child = woxwidget.Container{Width: drawWidth, Height: drawHeight, Color: withAlpha(props.Theme.BodyText, 10)}
-		if knownAspect <= 0 && (block.Image == nil || block.Image.Width <= 0 || block.Image.Height <= 0) {
-			child = woxwidget.Container{
-				Width: drawWidth, Height: drawHeight, Padding: woxwidget.UniformInsets(10),
-				Color: withAlpha(props.Theme.BodyText, 10),
-				Child: woxwidget.TextBlock{
-					Value: markdownEditorImageMissingLabel(props), Width: max(float32(0), drawWidth-20), Height: 32, MaxLines: 2,
-					Style: woxui.TextStyle{Size: 12}, Color: props.Theme.BodyText,
-				},
+		if load && props.ImageDownloading != nil && block.Image != nil && props.ImageDownloading(*block.Image) {
+			drawHeight = max(drawHeight, markdownEditorImagePlaceholderHeight)
+			child = markdownImageDownloadingPlaceholder(drawWidth, drawHeight, props.DownloadingImageLabel, props.Theme)
+		} else {
+			child = woxwidget.Container{Width: drawWidth, Height: drawHeight, Color: withAlpha(props.Theme.BodyText, 10)}
+			if knownAspect <= 0 && (block.Image == nil || block.Image.Width <= 0 || block.Image.Height <= 0) {
+				child = woxwidget.Container{
+					Width: drawWidth, Height: drawHeight, Padding: woxwidget.UniformInsets(10),
+					Color: withAlpha(props.Theme.BodyText, 10),
+					Child: woxwidget.TextBlock{
+						Value: markdownEditorImageMissingLabel(props), Width: max(float32(0), drawWidth-20), Height: 32, MaxLines: 2,
+						Style: woxui.TextStyle{Size: 12}, Color: props.Theme.BodyText,
+					},
+				}
 			}
 		}
 	} else {

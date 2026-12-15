@@ -257,6 +257,7 @@
   "ui_hotkey_ignore_apps_loading": "로드 중...",
   "ui_preview_image_loading": "이미지 로드 중",
   "ui_preview_image_load_failed": "이미지를 로드하지 못했습니다",
+  "ui_preview_image_cloud_downloading": "클라우드 동기화에서 다운로드 중...",
   "ui_file_preview_invalid_file_data": "잘못된 파일 미리 보기 데이터: {data}",
   "ui_file_preview_unsupported_type": "지원되지 않는 파일 형식 미리 보기: {extension}",
   "ui_file_preview_error": "오류: {error}",

@@ -34,6 +34,7 @@ type previewController struct {
 	imageForViewport                 func(source woxImage, size int) *woxui.Image
 	releaseViewportImage             func(source woxImage, size int)
 	imageErrorFor                    func(source woxImage, size int) string
+	imageDownloadingFor              func(source woxImage, size int) bool
 	resultList                       *resultController
 	querySession                     *queryController
 	imageStore                       *imageStore
@@ -88,6 +89,7 @@ func (a *App) bindPreviews() {
 	c.imageForViewport = a.imageForViewport
 	c.releaseViewportImage = a.releaseViewportImage
 	c.imageErrorFor = a.imageErrorFor
+	c.imageDownloadingFor = a.imageDownloadingFor
 	c.resultList = &a.resultList
 	c.querySession = &a.querySession
 	c.imageStore = &a.imageStore

@@ -250,6 +250,7 @@
   "ui_hotkey_ignore_apps_loading": "Загрузка...",
   "ui_preview_image_loading": "Загрузка изображения",
   "ui_preview_image_load_failed": "Не удалось загрузить изображение",
+  "ui_preview_image_cloud_downloading": "Загрузка из облачной синхронизации...",
   "ui_file_preview_invalid_file_data": "Недопустимые данные предпросмотра файла: {data}",
   "ui_file_preview_unsupported_type": "Предпросмотр этого типа файла не поддерживается: {extension}",
   "ui_file_preview_error": "Ошибка: {error}",
