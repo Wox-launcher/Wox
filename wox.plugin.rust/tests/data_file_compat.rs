@@ -1,8 +1,8 @@
 use serde_json::json;
 use wox_plugin::{
     CopyFileToDataOption, CopyFileToDataResult, DataFileEntry, EnsureDataFileOption,
-    EnsureDataFileResult, ReadDataFileOption, ReadDataFileResult, WriteDataFileOption,
-    WriteDataFileResult,
+    EnsureDataFileResult, ReadDataFileOption, ReadDataFileResult, SyncDataFileOption,
+    SyncDataFileResult, WriteDataFileOption, WriteDataFileResult,
 };
 
 #[test]
@@ -79,4 +79,15 @@ fn external_plugin_compatibility_for_data_file_types() {
     }))
     .expect("deserialize EnsureDataFileResult");
     assert!(ensure_res.success && ensure_res.sync_status == "synced");
+
+    let sync_opt = SyncDataFileOption::new("attachments/a.png");
+    assert_eq!(sync_opt.path, "attachments/a.png");
+    let sync_res: SyncDataFileResult = serde_json::from_value(json!({
+        "Success": true,
+        "Path": "/tmp/notes/attachments/a.png",
+        "Size": 128,
+        "SyncStatus": "pending_upload"
+    }))
+    .expect("deserialize SyncDataFileResult");
+    assert!(sync_res.success && sync_res.size == 128 && sync_res.sync_status == "pending_upload");
 }

@@ -96,16 +96,27 @@ func TestCloudSettingsActionsUseSharedButtonHeight(t *testing.T) {
 		t.Fatalf("sync button height = %v, want shared 32", got)
 	}
 
-	deviceHeader := cloudDeviceHeader(CloudDevicesProps{RefreshLabel: "Refresh", RefreshIcon: &woxui.Image{}, ActionWidth: 120}, 830, theme).(woxwidget.Container)
+	manageIcon := &woxui.Image{}
+	storageHeader := cloudStorageHeader(CloudStorageProps{Eligible: true, ManageLabel: "Manage", ManageIcon: manageIcon, ActionWidth: 120}, 830, theme).(woxwidget.Container)
+	storageSection := storageHeader.Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
+	storageFlex := storageSection.Child.(woxwidget.Flex)
+	if storageFlex.CrossAxisAlignment != woxwidget.CrossAxisCenter {
+		t.Fatal("manage button must be centered beside the storage title and help block")
+	}
+	if got := buttonHeight(storageFlex.Children[1]); got != 32 {
+		t.Fatalf("manage button height = %v, want shared 32", got)
+	}
+	manageContent := focusedControlGesture(storageFlex.Children[1]).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	manageLeadIcon := manageContent.Children[0].(woxwidget.Image)
+	if manageLeadIcon.Source != manageIcon || manageLeadIcon.Width != 16 || manageLeadIcon.Height != 16 {
+		t.Fatalf("manage button leading icon = %+v, want 16x16 ManageIcon", manageLeadIcon)
+	}
+	deviceHeader := cloudDeviceHeader(CloudDevicesProps{SectionLabel: "Devices", ActionWidth: 120}, 830, theme).(woxwidget.Container)
 	section := deviceHeader.Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
-	deviceRow := section.Child.(woxwidget.Flex)
-	if section.Padding.Top != theme.Scaled(16) || deviceRow.CrossAxisAlignment != woxwidget.CrossAxisCenter {
-		t.Fatal("refresh must be centered beside the complete title and help block with space below the divider")
+	if section.Padding.Top != theme.Scaled(16) {
+		t.Fatal("device header must preserve top spacing below the divider")
 	}
-	if got := buttonHeight(deviceRow.Children[1]); got != 32 {
-		t.Fatalf("refresh button height = %v, want shared 32", got)
-	}
-	for _, button := range []woxwidget.Widget{billingRow.Children[1].(woxwidget.Align).Child, syncRow.Children[2], deviceRow.Children[1]} {
+	for _, button := range []woxwidget.Widget{billingRow.Children[1].(woxwidget.Align).Child, syncRow.Children[2], storageFlex.Children[1]} {
 		if got := focusedControlGesture(button).Child.(woxwidget.Container).Width; got != 120 {
 			t.Fatalf("cloud action width = %v, want shared width 120", got)
 		}
@@ -475,18 +486,54 @@ func TestCloudOfferCardShowsServerCopyAndOnlyBuyableWhenSignedIn(t *testing.T) {
 }
 
 func TestCloudPlanRowShowsOnlyAvailableActions(t *testing.T) {
-	theme := woxcomponent.ControlTheme{}
+	theme := woxcomponent.ControlTheme{
+		Text:          woxui.Color{R: 245, G: 245, B: 247, A: 255},
+		TextSecondary: woxui.Color{R: 168, G: 168, B: 179, A: 255},
+		ChromeText:    woxui.Color{R: 168, G: 168, B: 179, A: 255},
+		Accent:        woxui.Color{R: 245, G: 245, B: 247, A: 255},
+		AccentText:    woxui.Color{R: 22, G: 22, B: 26, A: 255},
+	}
 	row := func(props CloudAccountProps) []woxwidget.Widget {
 		return cloudPlanRow(props, 830, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children
 	}
-	// redeem + dropdown (status tag sits beside the Plan title on the left)
+	// redeem + dropdown (no divider when only one text action is present)
 	if got := len(row(CloudAccountProps{PlanStatus: "Trial", RedeemLabel: "Redeem"})); got != 2 {
-		t.Fatalf("plan actions = %d, want redeem and menu", got)
+		t.Fatalf("plan actions with redeem only = %d, want 2", got)
 	}
-	// trial + renew + redeem + dropdown
-	if got := len(row(CloudAccountProps{PlanStatus: "Trial", TrialLabel: "Start trial", RenewLabel: "Renew", RedeemLabel: "Redeem"})); got != 4 {
-		t.Fatalf("plan actions = %d, want every optional action", got)
+	// renew + dropdown (no divider when only one text action is present)
+	if got := len(row(CloudAccountProps{PlanStatus: "Active", RenewLabel: "Renew"})); got != 2 {
+		t.Fatalf("plan actions with renew only = %d, want 2", got)
 	}
+	// trial + renew + hairline divider + redeem + dropdown
+	allActions := row(CloudAccountProps{PlanStatus: "Trial", TrialLabel: "Start trial", RenewLabel: "Renew", RedeemLabel: "Redeem"})
+	if got := len(allActions); got != 5 {
+		t.Fatalf("plan actions = %d, want 5 (trial, renew, divider, redeem, menu)", got)
+	}
+	trialBox := focusedControlGesture(allActions[0]).Child.(woxwidget.Container)
+	if trialBox.Height != 32 || trialBox.Color != theme.Accent {
+		t.Fatalf("trial button = height %v color %+v, want primary 32px", trialBox.Height, trialBox.Color)
+	}
+	for _, item := range []struct {
+		name   string
+		widget woxwidget.Widget
+	}{
+		{"renew", allActions[1]},
+		{"redeem", allActions[3]},
+	} {
+		box := focusedControlGesture(item.widget).Child.(woxwidget.Container)
+		if box.Height != 28 || box.Color.A != 0 {
+			t.Fatalf("%s text action = height %v bg %+v, want borderless transparent 28px", item.name, box.Height, box.Color)
+		}
+	}
+	divider := allActions[2].(woxwidget.Container)
+	if divider.Width != 1 || divider.Height != 12 {
+		t.Fatalf("plan action divider = %vx%v, want 1x12", divider.Width, divider.Height)
+	}
+	menuButton := allActions[4].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
+	if menuButton.Width != 28 || menuButton.Height != 28 {
+		t.Fatalf("plan dropdown button = %vx%v, want 28x28 aligned with account dropdown", menuButton.Width, menuButton.Height)
+	}
+
 	summaryTitle := cloudPlanRow(CloudAccountProps{PlanLabel: "Plan", PlanStatus: "Trial"}, 830, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
 	if len(summaryTitle.Children) != 2 {
 		t.Fatalf("plan summary title items = %d, want label and status tag", len(summaryTitle.Children))
@@ -495,6 +542,26 @@ func TestCloudPlanRowShowsOnlyAvailableActions(t *testing.T) {
 	narrow := cloudPlanRow(CloudAccountProps{PlanStatus: "Trial"}, 400, theme).(woxwidget.Container).Child.(woxwidget.Flex)
 	if narrow.Axis != woxwidget.Vertical {
 		t.Fatal("plan row must stack when narrow")
+	}
+
+	// Verify narrow and wide layouts across density scales render within bounds without clipping.
+	for _, scale := range []float32{0.9, 1, 1.1} {
+		for _, width := range []float32{360, 830} {
+			scaledTheme := theme
+			scaledTheme.DensityScale = scale
+			rendered := woxwidget.Semantics{Key: "plan-row", Child: cloudPlanRow(CloudAccountProps{
+				PlanLabel: "套餐", PlanStatus: "已开通 · 剩余 364 天", PlanTips: "有效期至 2027-12-14 · 后台自动同步已开启",
+				RenewLabel: "续期", RedeemLabel: "兑换码", ActionsEnabled: true,
+			}, width, scaledTheme)}
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return rendered })
+			host.AttachServices(translatedLabelHostServices{})
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 300}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: int(width * 1.5), Height: 450}})
+			bounds, ok := host.BoundsForKey("plan-row")
+			host.Dispose()
+			if !ok || bounds.Height <= 0 || bounds.Width > width+0.1 {
+				t.Fatalf("width %v scale %v: plan row bounds invalid: %+v", width, scale, bounds)
+			}
+		}
 	}
 }
 
@@ -689,7 +756,7 @@ func TestCloudDeviceHeaderOmitsEmptyTips(t *testing.T) {
 	theme := woxcomponent.ControlTheme{}
 	header := cloudDeviceHeader(CloudDevicesProps{SectionLabel: "Devices", Tips: ""}, 830, theme).(woxwidget.Container)
 	section := header.Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
-	titleCol := section.Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.Flex)
+	titleCol := section.Child.(woxwidget.Flex)
 	if len(titleCol.Children) != 1 {
 		t.Fatalf("device header children = %d, want 1 when Tips is empty", len(titleCol.Children))
 	}
@@ -744,7 +811,7 @@ func TestCloudStorageSectionRendersAllStatesWithoutPanic(t *testing.T) {
 		{Visible: true, Eligible: true, SectionLabel: "Cloud Storage", Loading: true, LoadingLabel: "Loading..."},
 		{Visible: true, Eligible: true, SectionLabel: "Cloud Storage", Error: "network failed", RetryLabel: "Retry"},
 		{
-			Visible: true, Eligible: true, SectionLabel: "Cloud Storage",
+			Visible: true, Eligible: true, SectionLabel: "Cloud Storage", ManageLabel: "Manage", ManageEnabled: true, CloseLabel: "Close", Loaded: true,
 			SummaryText: "Used 850 MB / 1 GB", ObjectsText: "142 / 3000 files",
 			StatusMessage: "Almost full", GraceBanner: "Expired, 12 days left",
 			DedupNote: "Dedup active", SoftDeletedNote: "12 MB pending cleanup",
@@ -759,7 +826,6 @@ func TestCloudStorageSectionRendersAllStatesWithoutPanic(t *testing.T) {
 			},
 			PendingCleanupID: "notes", ConfirmTitle: "Clean Cloud Files", ConfirmMessage: "Delete Notes cloud files?",
 			ConfirmButtonLabel: "Confirm Clean", CancelButtonLabel: "Cancel",
-			LocalCacheText: "Local cache: 64 MB / 500 MB", ClearCacheLabel: "Clear Local Cache", ClearCacheEnabled: true,
 		},
 	}
 	for _, st := range states {
@@ -770,11 +836,74 @@ func TestCloudStorageSectionRendersAllStatesWithoutPanic(t *testing.T) {
 			Account: CloudAccountProps{LoggedIn: true, SectionLabel: "Account"},
 			Sync:    CloudSyncProps{SectionLabel: "Sync", Label: "Enabled", ButtonLabel: "Sync Now"},
 			Storage: st,
-			Devices: CloudDevicesProps{SectionLabel: "Devices", RefreshLabel: "Refresh", EmptyLabel: "None"},
+			Devices: CloudDevicesProps{SectionLabel: "Devices", EmptyLabel: "None"},
 			Theme:   theme,
 		})
 		if page == nil {
 			t.Fatal("expected non-nil CloudSettingsPage widget")
+		}
+		if st.Eligible {
+			dialog := CloudStorageDetailsDialog(CloudStorageDetailsDialogProps{
+				Width:   900,
+				Height:  700,
+				Storage: st,
+				Theme:   theme,
+			})
+			if dialog == nil {
+				t.Fatal("expected non-nil CloudStorageDetailsDialog widget")
+			}
+		}
+	}
+}
+
+func TestCloudStorageDetailsDialogShowsPluginsAndCleanupConfirmation(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	props := CloudStorageProps{
+		Visible: true, Eligible: true, SectionLabel: "Cloud Storage", ManageLabel: "Manage", ManageEnabled: true, CloseLabel: "Close", Loaded: true,
+		SummaryText: "Used 500 MB / 1 GB", ObjectsText: "100 / 3000 files",
+		PluginsTitle: "Usage by Plugin",
+		Plugins: []CloudStoragePluginItemProps{
+			{PluginID: "notes", Name: "Notes", Detail: "500 MB · 100 files", CleanupLabel: "Clean Cloud", Enabled: true},
+		},
+		PendingCleanupID: "notes", ConfirmTitle: "Clean Cloud Files", ConfirmMessage: "Delete Notes cloud files?",
+		ConfirmButtonLabel: "Confirm Clean", CancelButtonLabel: "Cancel",
+	}
+	card := cloudStorageCard(props, 830, theme)
+	if _, ok := findFormSemanticsByAutomationID(card, "cloud-storage-clean-notes"); ok {
+		t.Fatal("main storage card should not render per-plugin cleanup buttons")
+	}
+	if _, ok := findFormSemanticsByAutomationID(card, "cloud-storage-clear-cache"); ok {
+		t.Fatal("main storage card should not render local cache clear button")
+	}
+	compactProps := props
+	compactProps.PendingCleanupID = ""
+	compactDialog := CloudStorageDetailsDialog(CloudStorageDetailsDialogProps{
+		Width:   900,
+		Height:  700,
+		Storage: compactProps,
+		Theme:   theme,
+	})
+	compactHost := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return compactDialog })
+	compactHost.AttachServices(translatedLabelHostServices{})
+	compactHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
+	defer compactHost.Dispose()
+	if panelBounds, ok := compactHost.BoundsForKey(woxwidget.Key("cloud-storage-details-dialog")); !ok || panelBounds.Height >= 300 {
+		t.Fatalf("expected compact dialog height < 300 for 1 plugin, got ok=%v bounds=%+v", ok, panelBounds)
+	}
+
+	dialog := CloudStorageDetailsDialog(CloudStorageDetailsDialogProps{
+		Width:   900,
+		Height:  700,
+		Storage: props,
+		Theme:   theme,
+	})
+	dHost := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return dialog })
+	dHost.AttachServices(translatedLabelHostServices{})
+	dHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
+	defer dHost.Dispose()
+	for _, id := range []string{"cloud-storage-clean-notes", "cloud-storage-details-close", "cloud-storage-confirm-dialog/confirm", "cloud-storage-confirm-dialog/cancel"} {
+		if _, ok := dHost.BoundsForKey(woxwidget.Key(id)); !ok {
+			t.Fatalf("expected %q in CloudStorageDetailsDialog", id)
 		}
 	}
 }

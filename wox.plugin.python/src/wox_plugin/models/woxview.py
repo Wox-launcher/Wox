@@ -725,6 +725,8 @@ class WoxViewMarkdownEditorProps(TypedDict, total=False):
     hoverStyle: WoxViewStateStyle | None
     inputRegion: bool
     label: str
+    onAttachmentAdd: WoxViewHandler | None
+    onAttachmentMissing: WoxViewHandler | None
     onChange: WoxViewHandler | None
     onContextMenu: WoxViewHandler | None
     onDoubleTap: WoxViewHandler | None

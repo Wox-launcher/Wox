@@ -5927,6 +5927,26 @@
         "label": {
           "type": "string"
         },
+        "onAttachmentAdd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onAttachmentMissing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "onChange": {
           "anyOf": [
             {

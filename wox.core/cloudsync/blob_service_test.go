@@ -92,10 +92,11 @@ func TestBlobSyncServiceUploadDownloadSingleflightAndCache(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/blobs/usage":
 			usageCalls.Add(1)
 			_ = json.NewEncoder(w).Encode(BlobUsageResponse{
-				QuotaBytes: 1024 * 1024 * 1024,
-				UsedBytes:  65536,
-				Plan:       BlobPlanPaid,
-				Plugins:    []BlobPluginUsage{{SourcePluginID: "notes", QuotaBytes: 65536, RawBytes: 100, FileCount: 1}},
+				QuotaBytes:                 1024 * 1024 * 1024,
+				UsedBytes:                  65536,
+				SoftDeleteRetentionSeconds: 21600,
+				Plan:                       BlobPlanPaid,
+				Plugins:                    []BlobPluginUsage{{SourcePluginID: "notes", QuotaBytes: 65536, RawBytes: 100, FileCount: 1}},
 			})
 		case r.Method == http.MethodGet:
 			getCalls.Add(1)
@@ -160,6 +161,9 @@ func TestBlobSyncServiceUploadDownloadSingleflightAndCache(t *testing.T) {
 	require.Equal(t, int32(1), getCalls.Load())
 
 	// GetUsage caches for 60s unless forceRefresh=true
+	usage, err := svc.GetUsage(context.Background(), false)
+	require.NoError(t, err)
+	require.Equal(t, int64(21600), usage.SoftDeleteRetentionSeconds)
 	_, err = svc.GetUsage(context.Background(), false)
 	require.NoError(t, err)
 	_, err = svc.GetUsage(context.Background(), false)

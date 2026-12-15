@@ -292,3 +292,45 @@ func TestNewCloudBootstrapFormWithRemoteKeyAndEmptyData(t *testing.T) {
 		t.Fatalf("legacy recovery code with remote key = %q, want empty", got)
 	}
 }
+
+func TestFormatCloudSoftDeletedNote(t *testing.T) {
+	app := bindTestApp(&App{
+		language: languageCatalog{
+			translations: map[string]string{
+				"ui_cloud_storage_soft_deleted_note":         "Includes {size} pending cleanup (auto-released later).",
+				"ui_cloud_storage_soft_deleted_note_minute":  "Includes {size} pending cleanup (auto-released after 1 minute).",
+				"ui_cloud_storage_soft_deleted_note_minutes": "Includes {size} pending cleanup (auto-released after {minutes} minutes).",
+				"ui_cloud_storage_soft_deleted_note_hour":    "Includes {size} pending cleanup (auto-released after 1 hour).",
+				"ui_cloud_storage_soft_deleted_note_hours":   "Includes {size} pending cleanup (auto-released after {hours} hours).",
+			},
+		},
+		pluginSettings: newPluginSettingsController(CommonDeps{}),
+	})
+
+	size := int64(225 * 1024)
+	tests := []struct {
+		name             string
+		softDeletedBytes int64
+		retentionSeconds int64
+		want             string
+	}{
+		{name: "zero bytes", softDeletedBytes: 0, retentionSeconds: 3600, want: ""},
+		{name: "zero retention fallback", softDeletedBytes: size, retentionSeconds: 0, want: "Includes 225 KB pending cleanup (auto-released later)."},
+		{name: "negative retention fallback", softDeletedBytes: size, retentionSeconds: -1, want: "Includes 225 KB pending cleanup (auto-released later)."},
+		{name: "sub-minute rounds up to 1 minute", softDeletedBytes: size, retentionSeconds: 30, want: "Includes 225 KB pending cleanup (auto-released after 1 minute)."},
+		{name: "exact 1 minute", softDeletedBytes: size, retentionSeconds: 60, want: "Includes 225 KB pending cleanup (auto-released after 1 minute)."},
+		{name: "30 minutes", softDeletedBytes: size, retentionSeconds: 1800, want: "Includes 225 KB pending cleanup (auto-released after 30 minutes)."},
+		{name: "59m10s rounds up to 1 hour", softDeletedBytes: size, retentionSeconds: 3550, want: "Includes 225 KB pending cleanup (auto-released after 1 hour)."},
+		{name: "exact 1 hour", softDeletedBytes: size, retentionSeconds: 3600, want: "Includes 225 KB pending cleanup (auto-released after 1 hour)."},
+		{name: "90 minutes rounds up to 2 hours", softDeletedBytes: size, retentionSeconds: 5400, want: "Includes 225 KB pending cleanup (auto-released after 2 hours)."},
+		{name: "6 hours", softDeletedBytes: size, retentionSeconds: 21600, want: "Includes 225 KB pending cleanup (auto-released after 6 hours)."},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := app.cloudSettings.formatCloudSoftDeletedNote(tc.softDeletedBytes, tc.retentionSeconds); got != tc.want {
+				t.Fatalf("formatCloudSoftDeletedNote(%d, %d) = %q, want %q", tc.softDeletedBytes, tc.retentionSeconds, got, tc.want)
+			}
+		})
+	}
+}

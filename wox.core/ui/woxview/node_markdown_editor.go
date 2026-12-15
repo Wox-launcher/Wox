@@ -55,10 +55,19 @@ type MarkdownEditorProps struct {
 	AttachmentDirectory string                `json:"attachmentDirectory,omitempty"`
 	OnChange            *Handler              `json:"onChange,omitempty"`
 	OnLinkPress         *Handler              `json:"onLinkPress,omitempty"`
+	OnAttachmentAdd     *Handler              `json:"onAttachmentAdd,omitempty"`
+	OnAttachmentMissing *Handler              `json:"onAttachmentMissing,omitempty"`
 }
 
 func (p *MarkdownEditorProps) handlers() []namedHandler {
-	return append(p.Styled.handlers(), namedHandler{"onChange", p.OnChange}, namedHandler{"onLinkPress", p.OnLinkPress}, namedHandler{"onZoomChange", p.OnZoomChange})
+	return append(
+		p.Styled.handlers(),
+		namedHandler{"onChange", p.OnChange},
+		namedHandler{"onLinkPress", p.OnLinkPress},
+		namedHandler{"onZoomChange", p.OnZoomChange},
+		namedHandler{"onAttachmentAdd", p.OnAttachmentAdd},
+		namedHandler{"onAttachmentMissing", p.OnAttachmentMissing},
+	)
 }
 
 func (p *MarkdownEditorProps) prepare() error {
@@ -91,12 +100,12 @@ func (p *MarkdownEditorProps) prepare() error {
 }
 
 type editorConfig struct {
-	props                    *MarkdownEditorProps
-	id, key                  string
-	view                     *View
-	host                     BuildProps
-	change, link, zoomChange func(...any)
-	translate                func(string) string
+	props                                                      *MarkdownEditorProps
+	id, key                                                    string
+	view                                                       *View
+	host                                                       BuildProps
+	change, link, zoomChange, attachmentAdd, attachmentMissing func(...any)
+	translate                                                  func(string) string
 }
 type markdownEditorState struct {
 	*markdowneditor.Session
@@ -107,6 +116,7 @@ type markdownEditorState struct {
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	images                 map[editorImageKey]*editorImageEntry
+	missingNotified        map[string]bool
 	imageBytes             int
 	imageSeq               uint64
 	imageInFlight          int
@@ -123,7 +133,19 @@ type markdownEditorState struct {
 // buildMarkdownEditor retains selection, native input and undo history independently of plugin updates.
 func buildMarkdownEditor(b *builder, n *Node, id string) widget.Widget {
 	p := n.Props.(*MarkdownEditorProps)
-	config := editorConfig{p, id, n.Key, b.view, b.props, b.emitChange(p.OnChange), b.emitAction(p.OnLinkPress), b.emit(p.OnZoomChange), b.translate}
+	config := editorConfig{
+		props:             p,
+		id:                id,
+		key:               n.Key,
+		view:              b.view,
+		host:              b.props,
+		change:            b.emitChange(p.OnChange),
+		link:              b.emitAction(p.OnLinkPress),
+		zoomChange:        b.emit(p.OnZoomChange),
+		attachmentAdd:     b.emit(p.OnAttachmentAdd),
+		attachmentMissing: b.emit(p.OnAttachmentMissing),
+		translate:         b.translate,
+	}
 	return p.Style.wrapControl(b.theme(), widget.Stateful{Key: widget.Key(id), Type: (*markdownEditorState)(nil), Widget: config, CreateState: func() widget.State { return &markdownEditorState{} }})
 }
 
@@ -131,6 +153,7 @@ func (s *markdownEditorState) InitState(ctx widget.StateContext, value any) {
 	s.Session = markdowneditor.NewSession()
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.images = make(map[editorImageKey]*editorImageEntry)
+	s.missingNotified = make(map[string]bool)
 	s.findEditor = widget.NewTextEditingController("")
 	s.linkEditor = widget.NewTextEditingController("")
 	s.findFocus, s.linkFocus = widget.NewFocusNode(), widget.NewFocusNode()
@@ -231,6 +254,7 @@ func (s *markdownEditorState) reset() {
 	}
 	s.changed = false
 	s.countDirty = true
+	clear(s.missingNotified)
 }
 
 func (s *markdownEditorState) DidUpdateWidget(_ widget.StateContext, previous, value any) {
@@ -254,6 +278,16 @@ func (s *markdownEditorState) DidUpdateWidget(_ widget.StateContext, previous, v
 	}
 	if zoom := s.config.props.Zoom; zoom != nil && (old.Zoom == nil || *old.Zoom != *zoom) {
 		s.setZoom(*zoom, false)
+	}
+	if old.AttachmentDirectory != s.config.props.AttachmentDirectory {
+		clear(s.missingNotified)
+		s.images = make(map[editorImageKey]*editorImageEntry)
+		s.imageBytes = 0
+		if s.OnInvalidate != nil {
+			s.OnInvalidate()
+		}
+	} else {
+		s.retryRecoveredAttachments()
 	}
 	if old.Revision != s.config.props.Revision {
 		s.reset()

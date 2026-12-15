@@ -3892,7 +3892,7 @@
   "ui_cloud_sync_config_note_launcher_hotkeys": "Atalhos dentro do lançador",
   "ui_cloud_sync_config_note_launcher_hotkeys_tips": "Os atalhos usados dentro da janela do Wox são salvos por plataforma por padrão para corresponder às teclas modificadoras de cada sistema",
   "ui_cloud_storage_title": "Armazenamento na nuvem",
-  "ui_cloud_storage_tips": "Unidade mínima de cobrança de 64 KiB · Arquivos idênticos na sua conta são deduplicados automaticamente.",
+  "ui_cloud_storage_tips": "Armazenamento criptografado para arquivos, imagens e anexos de plugins. A sincronização de configurações não conta nesta cota.",
   "ui_cloud_storage_summary": "Usado {used} / {quota}",
   "ui_cloud_storage_trial_tag": "Cota de teste",
   "ui_cloud_storage_objects": "{used} / {max} arquivos",
@@ -3902,7 +3902,11 @@
   "ui_cloud_storage_ineligible": "Faça upgrade para o Pass para desbloquear 1 GB de sincronização de arquivos e anexos criptografados de ponta a ponta.",
   "ui_cloud_storage_empty": "Ainda não há arquivos sincronizados na nuvem.",
   "ui_cloud_storage_dedup_note": "Arquivos referenciados por vários plugins são contabilizados apenas uma vez na cota total.",
-  "ui_cloud_storage_soft_deleted_note": "Inclui {size} aguardando limpeza (liberado automaticamente após 24–72 horas).",
+  "ui_cloud_storage_soft_deleted_note": "Inclui {size} aguardando limpeza (liberado automaticamente em breve).",
+  "ui_cloud_storage_soft_deleted_note_minute": "Inclui {size} aguardando limpeza (liberado automaticamente após 1 minuto).",
+  "ui_cloud_storage_soft_deleted_note_minutes": "Inclui {size} aguardando limpeza (liberado automaticamente após {minutes} minutos).",
+  "ui_cloud_storage_soft_deleted_note_hour": "Inclui {size} aguardando limpeza (liberado automaticamente após 1 hora).",
+  "ui_cloud_storage_soft_deleted_note_hours": "Inclui {size} aguardando limpeza (liberado automaticamente após {hours} horas).",
   "ui_cloud_storage_plugins_title": "Uso por plugin",
   "ui_cloud_storage_plugin_detail": "{size} · {count} arquivos",
   "ui_cloud_storage_uninstalled_plugin": "Plugin desinstalado ({id})",
@@ -3916,5 +3920,6 @@
   "ui_cloud_storage_retry": "Tentar novamente",
   "ui_cloud_storage_error_load": "Não foi possível carregar o uso do armazenamento na nuvem. Tente novamente.",
   "ui_cloud_storage_error_cleanup": "Não foi possível limpar os arquivos na nuvem. Tente novamente.",
-  "ui_cloud_storage_error_clear_cache": "Falha ao limpar o cache local de anexos na nuvem. Tente novamente."
+  "ui_cloud_storage_error_clear_cache": "Falha ao limpar o cache local de anexos na nuvem. Tente novamente.",
+  "ui_cloud_storage_manage": "Gerenciar"
 }

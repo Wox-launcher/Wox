@@ -1851,6 +1851,16 @@ export interface EnsureDataFileResult {
   SyncStatus?: DataFileSyncStatus
   ErrMsg?: string
 }
+export interface SyncDataFileOption {
+  Path: string
+}
+export interface SyncDataFileResult {
+  Success: boolean
+  Path?: string
+  Size?: number
+  SyncStatus?: DataFileSyncStatus
+  ErrMsg?: string
+}
 
 /** An optional one-shot action for a transient notification. */
 export interface ToastMsgActionContext {
@@ -1978,6 +1988,7 @@ export interface PublicAPI {
   ListDataFiles: (ctx: Context, option: ListDataFilesOption) => Promise<ListDataFilesResult>
   CopyFileToData: (ctx: Context, option: CopyFileToDataOption) => Promise<CopyFileToDataResult>
   EnsureDataFile: (ctx: Context, option: EnsureDataFileOption) => Promise<EnsureDataFileResult>
+  SyncDataFile: (ctx: Context, option: SyncDataFileOption) => Promise<SyncDataFileResult>
 
   SetSetting: (ctx: Context, option: SetSettingOption) => Promise<SetSettingResult>
 

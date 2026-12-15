@@ -198,6 +198,10 @@ func (StubAPI) EnsureDataFile(ctx context.Context, option plugin.EnsureDataFileO
 	return plugin.EnsureDataFileResult{}
 }
 
+func (StubAPI) SyncDataFile(ctx context.Context, option plugin.SyncDataFileOption) plugin.SyncDataFileResult {
+	return plugin.SyncDataFileResult{}
+}
+
 func (StubAPI) GetCacheFolder(ctx context.Context) string {
 	return ""
 }

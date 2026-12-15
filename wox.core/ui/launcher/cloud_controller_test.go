@@ -10,6 +10,7 @@ import (
 
 	"wox/account"
 	"wox/cloudsync"
+	"wox/common/icons"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 )
@@ -514,7 +515,14 @@ func TestCloudStorageViewPropsHidesSummaryUntilLoaded(t *testing.T) {
 	c := newCloudSettingsController(deps)
 	c.language = &languageCatalog{}
 	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
-	c.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image { return nil }
+	expectedManageImg := &woxui.Image{Width: 32, Height: 32}
+	var gotIcon woxImage
+	var gotSize int
+	c.imageForTint = func(img woxImage, _ *woxui.Color, size int) *woxui.Image {
+		gotIcon = img
+		gotSize = size
+		return expectedManageImg
+	}
 
 	snap := settingsSnapshot{
 		cloud: cloudSettingsSnapshot{
@@ -523,7 +531,10 @@ func TestCloudStorageViewPropsHidesSummaryUntilLoaded(t *testing.T) {
 			BlobError:  "network timeout",
 		},
 	}
-	props := c.cloudStorageViewProps(snap, 1)
+	props := c.cloudStorageViewProps(snap, 2)
+	if props.ManageIcon != expectedManageImg || gotIcon != fromCoreImage(icons.Get(icons.ControlInternalDrive)) || gotSize != 32 {
+		t.Fatalf("expected ControlInternalDrive manage icon at physical size 32, got icon=%v size=%d ptr=%v", gotIcon, gotSize, props.ManageIcon)
+	}
 	if props.Loaded {
 		t.Fatalf("expected Loaded=false")
 	}
@@ -617,5 +628,35 @@ func TestCloudControllerCleanupAccountBindingAndClearCacheErrorPreservation(t *t
 	snap = c.Snapshot()
 	if snap.BlobLoading || snap.BlobError == "" {
 		t.Fatalf("expected BlobLoading=false and localized BlobError on AccountStatus error, got loading=%v err=%q", snap.BlobLoading, snap.BlobError)
+	}
+}
+
+func TestCloudControllerStorageDialogLifecycle(t *testing.T) {
+	deps, _ := newCloudControllerDeps()
+	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
+
+	c.SetStorageDialogOpen(true)
+	c.RequestCleanupPluginBlobs("notes-id", "Notes")
+	snap := c.Snapshot()
+	if !snap.StorageDialogOpen || snap.PendingCleanupPluginID != "notes-id" {
+		t.Fatalf("expected StorageDialogOpen=true and pending cleanup set, got open=%v id=%q", snap.StorageDialogOpen, snap.PendingCleanupPluginID)
+	}
+
+	c.SetStorageDialogOpen(false)
+	snap = c.Snapshot()
+	if snap.StorageDialogOpen || snap.PendingCleanupPluginID != "" {
+		t.Fatalf("expected StorageDialogOpen=false and pending cleanup cleared, got open=%v id=%q", snap.StorageDialogOpen, snap.PendingCleanupPluginID)
+	}
+
+	c.language = &languageCatalog{
+		translations: map[string]string{
+			"ui_close": "Close",
+		},
+	}
+	storageProps := c.cloudStorageViewProps(settingsSnapshot{cloud: snap}, 1)
+	if storageProps.CloseLabel != "Close" {
+		t.Fatalf("expected CloseLabel from ui_close, got %q", storageProps.CloseLabel)
 	}
 }

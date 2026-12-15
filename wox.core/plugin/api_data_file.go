@@ -155,6 +155,20 @@ type EnsureDataFileResult struct {
 	ErrMsg     string             `json:"ErrMsg,omitempty"`
 }
 
+// SyncDataFileOption requests cloud blob sync for an existing file in the plugin's DataFolder.
+type SyncDataFileOption struct {
+	Path string `json:"Path"`
+}
+
+// SyncDataFileResult reports the resolved local path, size, and sync state of a synced DataFolder file.
+type SyncDataFileResult struct {
+	Success    bool               `json:"Success"`
+	Path       string             `json:"Path,omitempty"`
+	Size       int64              `json:"Size,omitempty"`
+	SyncStatus DataFileSyncStatus `json:"SyncStatus,omitempty"`
+	ErrMsg     string             `json:"ErrMsg,omitempty"`
+}
+
 func validateRelativeDataPath(raw string) (string, error) {
 	if strings.ContainsRune(raw, '\x00') {
 		return "", fmt.Errorf("path contains null byte")
@@ -708,6 +722,41 @@ func (a *APIImpl) EnsureDataFile(ctx context.Context, option EnsureDataFileOptio
 		Path:       fullPath,
 		Size:       ensuredInfo.Size(),
 		SyncStatus: a.resolveDataFileSyncStatus(ctx, relative, true),
+	}
+}
+
+// SyncDataFile enqueues an existing regular file inside this plugin's DataFolder for cloud blob sync.
+func (a *APIImpl) SyncDataFile(ctx context.Context, option SyncDataFileOption) SyncDataFileResult {
+	directory, fullPath, relative, err := a.resolvePluginDataFile(option.Path)
+	if err != nil {
+		return SyncDataFileResult{ErrMsg: err.Error()}
+	}
+	unlock := lockDataFilePath(fullPath)
+	defer unlock()
+
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return SyncDataFileResult{ErrMsg: err.Error()}
+	}
+	defer root.Close()
+
+	info, err := root.Stat(filepath.FromSlash(relative))
+	if err != nil {
+		return SyncDataFileResult{ErrMsg: err.Error()}
+	}
+	if !info.Mode().IsRegular() {
+		return SyncDataFileResult{ErrMsg: "path is not a regular file"}
+	}
+	if info.Size() > maxDataCopyBytes {
+		return SyncDataFileResult{ErrMsg: fmt.Sprintf("data file exceeds %d bytes", maxDataCopyBytes)}
+	}
+
+	syncStatus := a.enqueueDataFileBlobUpload(ctx, relative, fullPath)
+	return SyncDataFileResult{
+		Success:    true,
+		Path:       fullPath,
+		Size:       info.Size(),
+		SyncStatus: syncStatus,
 	}
 }
 

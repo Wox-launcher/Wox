@@ -426,6 +426,29 @@ pub struct EnsureDataFileResult {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
+pub struct SyncDataFileOption {
+    pub path: String,
+}
+
+impl SyncDataFileOption {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self { path: path.into() }
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct SyncDataFileResult {
+    pub success: bool,
+    pub path: String,
+    pub size: i64,
+    pub sync_status: String,
+    pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
 pub struct DbRenameResult {
     pub success: bool,
     pub err_msg: String,

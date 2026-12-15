@@ -177,3 +177,17 @@ class EnsureDataFileResult:
     size: int = 0
     sync_status: str = ""
     errmsg: str = ""
+
+
+@dataclass
+class SyncDataFileOption:
+    path: str
+
+
+@dataclass
+class SyncDataFileResult:
+    success: bool = False
+    path: str = ""
+    size: int = 0
+    sync_status: str = ""
+    errmsg: str = ""

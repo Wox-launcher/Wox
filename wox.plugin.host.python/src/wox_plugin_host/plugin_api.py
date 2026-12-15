@@ -92,6 +92,8 @@ from wox_plugin import (
     CopyFileToDataResult,
     EnsureDataFileOption,
     EnsureDataFileResult,
+    SyncDataFileOption,
+    SyncDataFileResult,
     StoredPluginSetting,
     SetSettingOption,
     SetSettingResult,
@@ -390,9 +392,7 @@ class PluginAPI(PublicAPI):
         return GetDataFolderResult(success=result["Success"], path=result["Path"], errmsg=result["ErrMsg"])
 
     async def read_data_file(self, ctx: Context, option: ReadDataFileOption) -> ReadDataFileResult:
-        result = await self.invoke_method(
-            ctx, "ReadDataFile", {"option": json.dumps({"Path": option.path, "Binary": option.binary})}
-        )
+        result = await self.invoke_method(ctx, "ReadDataFile", {"option": json.dumps({"Path": option.path, "Binary": option.binary})})
         return ReadDataFileResult(
             success=bool(result.get("Success", False)),
             found=bool(result.get("Found", False)),
@@ -480,6 +480,16 @@ class PluginAPI(PublicAPI):
         return EnsureDataFileResult(
             success=bool(result.get("Success", False)),
             found=bool(result.get("Found", False)),
+            path=str(result.get("Path", "") or ""),
+            size=int(result.get("Size", 0) or 0),
+            sync_status=str(result.get("SyncStatus", "") or ""),
+            errmsg=str(result.get("ErrMsg", "") or ""),
+        )
+
+    async def sync_data_file(self, ctx: Context, option: SyncDataFileOption) -> SyncDataFileResult:
+        result = await self.invoke_method(ctx, "SyncDataFile", {"option": json.dumps({"Path": option.path})})
+        return SyncDataFileResult(
+            success=bool(result.get("Success", False)),
             path=str(result.get("Path", "") or ""),
             size=int(result.get("Size", 0) or 0),
             sync_status=str(result.get("SyncStatus", "") or ""),

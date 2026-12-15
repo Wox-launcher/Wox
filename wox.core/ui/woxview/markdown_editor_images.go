@@ -40,6 +40,55 @@ type editorImageEntry struct {
 	failed   bool
 }
 
+// MarkdownEditorAttachmentEvent describes a local image added to attachmentDirectory.
+type MarkdownEditorAttachmentEvent struct {
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	FileName string `json:"fileName,omitempty"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+}
+
+// MarkdownEditorAttachmentMissingEvent identifies a local attachment missing from attachmentDirectory.
+type MarkdownEditorAttachmentMissingEvent struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+func (s *markdownEditorState) attachmentRelativePath(id string) string {
+	dir := s.config.props.AttachmentDirectory
+	if dir == "" || id == "" {
+		return ""
+	}
+	sanitized := markdowndoc.SanitizeNoteImageID(id)
+	if sanitized == "" || sanitized != id {
+		return ""
+	}
+	return dir + "/" + id
+}
+
+// retryRecoveredAttachments clears failed local image entries once the underlying file appears on disk,
+// allowing the editor to decode and display newly materialized attachments without resetting edit state.
+func (s *markdownEditorState) retryRecoveredAttachments() {
+	if len(s.images) == 0 {
+		return
+	}
+	for key, entry := range s.images {
+		if !entry.failed || entry.loading {
+			continue
+		}
+		if strings.HasPrefix(key.source, "http://") || strings.HasPrefix(key.source, "https://") {
+			continue
+		}
+		if _, err := os.Stat(key.source); err == nil {
+			delete(s.images, key)
+			if relPath := s.attachmentRelativePath(filepath.Base(key.source)); relPath != "" {
+				delete(s.missingNotified, relPath)
+			}
+		}
+	}
+}
+
 func (s *markdownEditorState) attachmentPath() string {
 	if s.config.host.DataFolder == "" || s.config.props.AttachmentDirectory == "" {
 		return ""
@@ -122,6 +171,12 @@ func (s *markdownEditorState) image(img markdowndoc.Image) *ui.Image {
 				entry.failed = true
 				if !entry.pinned {
 					delete(s.images, key)
+				}
+				if !isRemote && errors.Is(err, os.ErrNotExist) && s.config.attachmentMissing != nil {
+					if relPath := s.attachmentRelativePath(img.ID); relPath != "" && !s.missingNotified[relPath] {
+						s.missingNotified[relPath] = true
+						s.config.attachmentMissing(MarkdownEditorAttachmentMissingEvent{ID: img.ID, Path: relPath})
+					}
 				}
 			} else {
 				entry.image = decoded
@@ -242,6 +297,7 @@ func (s *markdownEditorState) insertFiles(paths []string) bool {
 	}
 	dir := s.attachmentPath()
 	var blocks []markdowndoc.Block
+	var added []markdowndoc.Image
 	for _, path := range paths {
 		if dir != "" {
 			if _, _, err := markdowndoc.ReadImageConfig(path); err == nil {
@@ -251,13 +307,30 @@ func (s *markdownEditorState) insertFiles(paths []string) bool {
 					continue
 				}
 				blocks = append(blocks, markdowndoc.Block{Type: markdowndoc.BlockImage, Image: &img})
+				added = append(added, img)
 				continue
 			}
 		}
 		name := filepath.Base(path)
 		blocks = append(blocks, markdowndoc.Block{Type: markdowndoc.BlockParagraph, Text: name, Spans: []markdowndoc.Span{{Start: 0, End: len([]rune(name)), Link: path}}})
 	}
-	return len(blocks) > 0 && s.InsertPastedDocument(markdowndoc.NormalizeDocument(markdowndoc.Document{Blocks: blocks}))
+	if len(blocks) == 0 || !s.InsertPastedDocument(markdowndoc.NormalizeDocument(markdowndoc.Document{Blocks: blocks})) {
+		return false
+	}
+	if s.config.attachmentAdd != nil {
+		for _, img := range added {
+			if relPath := s.attachmentRelativePath(img.ID); relPath != "" {
+				s.config.attachmentAdd(MarkdownEditorAttachmentEvent{
+					ID:       img.ID,
+					Path:     relPath,
+					FileName: img.FileName,
+					Width:    img.Width,
+					Height:   img.Height,
+				})
+			}
+		}
+	}
+	return true
 }
 
 // paste prefers actual prose over the bitmap preview supplied by office and browser clipboards.
@@ -278,7 +351,21 @@ func (s *markdownEditorState) paste(value string) bool {
 				util.GetLogger().Error(context.Background(), "could not paste editor attachment: "+err.Error())
 				return false
 			}
-			return s.InsertPastedDocument(markdowndoc.NormalizeDocument(markdowndoc.Document{Blocks: []markdowndoc.Block{{Type: markdowndoc.BlockImage, Image: &ref}}}))
+			if !s.InsertPastedDocument(markdowndoc.NormalizeDocument(markdowndoc.Document{Blocks: []markdowndoc.Block{{Type: markdowndoc.BlockImage, Image: &ref}}})) {
+				return false
+			}
+			if s.config.attachmentAdd != nil {
+				if relPath := s.attachmentRelativePath(ref.ID); relPath != "" {
+					s.config.attachmentAdd(MarkdownEditorAttachmentEvent{
+						ID:       ref.ID,
+						Path:     relPath,
+						FileName: ref.FileName,
+						Width:    ref.Width,
+						Height:   ref.Height,
+					})
+				}
+			}
+			return true
 		}
 	}
 	return value != "" && s.PasteDocument(value)

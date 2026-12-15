@@ -31,7 +31,7 @@ func (c *cloudSettingsController) buildCloudSettingsPage(snapshot settingsSnapsh
 	// Share the widest translated action, including busy labels, across the sections.
 	actionWidth := theme.Scaled(100)
 	if window := c.settings.settingsNativeWindow(); window != nil {
-		for _, label := range []string{account.SupportLabel, sync.ButtonLabel, storage.RefreshLabel, devices.RefreshLabel} {
+		for _, label := range []string{account.SupportLabel, sync.ButtonLabel, storage.ManageLabel} {
 			if metrics, err := window.MeasureText(label, woxui.TextStyle{Size: theme.Scaled(woxcomponent.CompactButtonFontSize)}); err == nil {
 				actionWidth = max(actionWidth, metrics.Size.Width+48)
 			}
@@ -595,13 +595,34 @@ func (c *cloudSettingsController) cloudDevicesViewProps(snapshot settingsSnapsho
 		SectionLabel:    c.language.translate("i18n:ui_cloud_sync_devices"),
 		Tips:            tips,
 		LastActiveLabel: c.language.translate("i18n:ui_cloud_sync_devices_last_active"),
-		RefreshLabel:    cloudRefreshLabel(c.language, snapshot),
-		RefreshIcon:     c.imageForTint(settingControlIconSource("refresh"), &snapshot.palette.Text, physicalImageSize(16, imageScale)),
-		RefreshEnabled:  !snapshot.cloud.Loading && snapshot.cloud.Busy == "",
 		EmptyLabel:      c.language.translate("i18n:ui_cloud_sync_devices_empty"),
 		Items:           items,
-		OnRefresh:       func() { util.Go(c.lifecycleCtx, "reload cloud sync devices", c.reloadCloudSync) },
 	}
+}
+
+// formatCloudSoftDeletedNote formats the pending-cleanup storage note using the server-provided retention duration.
+func (c *cloudSettingsController) formatCloudSoftDeletedNote(softDeletedBytes int64, retentionSeconds int64) string {
+	if softDeletedBytes <= 0 {
+		return ""
+	}
+	size := formatCloudByteSize(softDeletedBytes)
+	if retentionSeconds <= 0 {
+		return strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_soft_deleted_note"), "{size}", size)
+	}
+	minutes := (retentionSeconds + 59) / 60
+	if minutes < 60 {
+		if minutes == 1 {
+			return strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_soft_deleted_note_minute"), "{size}", size)
+		}
+		note := strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_soft_deleted_note_minutes"), "{size}", size)
+		return strings.ReplaceAll(note, "{minutes}", fmt.Sprint(minutes))
+	}
+	hours := (retentionSeconds + 3599) / 3600
+	if hours == 1 {
+		return strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_soft_deleted_note_hour"), "{size}", size)
+	}
+	note := strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_soft_deleted_note_hours"), "{size}", size)
+	return strings.ReplaceAll(note, "{hours}", fmt.Sprint(hours))
 }
 
 func formatCloudByteSize(bytes int64) string {
@@ -657,10 +678,6 @@ func (c *cloudSettingsController) cloudStorageViewProps(snapshot settingsSnapsho
 		return launcherview.CloudStorageProps{Visible: false}
 	}
 	theme := snapshot.palette
-	refreshLabel := c.language.translate("i18n:ui_cloud_sync_refresh")
-	if snapshot.cloud.BlobLoading {
-		refreshLabel += "…"
-	}
 
 	isGraceReadonly := snapshot.cloud.BlobLoaded && snapshot.cloud.BlobUsage.Plan == cloudsync.BlobPlanExpiredGrace
 	if !snapshot.cloud.Account.SyncEligible && !isGraceReadonly {
@@ -716,10 +733,7 @@ func (c *cloudSettingsController) cloudStorageViewProps(snapshot settingsSnapsho
 		graceBanner = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_grace_banner"), "{days}", fmt.Sprint(daysLeft))
 	}
 
-	softDeletedNote := ""
-	if usage.SoftDeletedBytes > 0 {
-		softDeletedNote = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_soft_deleted_note"), "{size}", formatCloudByteSize(usage.SoftDeletedBytes))
-	}
+	softDeletedNote := c.formatCloudSoftDeletedNote(usage.SoftDeletedBytes, usage.SoftDeleteRetentionSeconds)
 
 	segmentColors := []woxui.Color{
 		theme.Accent,
@@ -776,26 +790,22 @@ func (c *cloudSettingsController) cloudStorageViewProps(snapshot settingsSnapsho
 		dedupNote = c.language.translate("i18n:ui_cloud_storage_dedup_note")
 	}
 
-	cacheLimit := snapshot.cloud.BlobCache.LimitBytes
-	if cacheLimit <= 0 {
-		cacheLimit = cloudsync.DefaultBlobCacheMaxBytes
-	}
-	localCacheText := strings.ReplaceAll(
-		strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_local_cache"), "{used}", formatCloudByteSize(snapshot.cloud.BlobCache.UsedBytes)),
-		"{limit}",
-		formatCloudByteSize(cacheLimit),
-	)
-
 	confirmMsg := strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_cleanup_confirm_message"), "{plugin}", snapshot.cloud.PendingCleanupName)
+
+	var manageIcon *woxui.Image
+	if c.imageForTint != nil {
+		manageIcon = c.imageForTint(fromCoreImage(icons.Get(icons.ControlInternalDrive)), &theme.Text, physicalImageSize(16, imageScale))
+	}
 
 	return launcherview.CloudStorageProps{
 		Visible:            true,
 		Eligible:           true,
 		SectionLabel:       c.language.translate("i18n:ui_cloud_storage_title"),
 		Tips:               c.language.translate("i18n:ui_cloud_storage_tips"),
-		RefreshLabel:       refreshLabel,
-		RefreshIcon:        c.imageForTint(settingControlIconSource("refresh"), &theme.Text, physicalImageSize(16, imageScale)),
-		RefreshEnabled:     !snapshot.cloud.BlobLoading && snapshot.cloud.Busy == "",
+		ManageLabel:        c.language.translate("i18n:ui_cloud_storage_manage"),
+		ManageIcon:         manageIcon,
+		ManageEnabled:      !snapshot.cloud.BlobLoading && snapshot.cloud.Busy == "",
+		CloseLabel:         c.language.translate("i18n:ui_close"),
 		Loaded:             snapshot.cloud.BlobLoaded,
 		Loading:            snapshot.cloud.BlobLoading && !snapshot.cloud.BlobLoaded,
 		LoadingLabel:       c.language.translate("i18n:ui_cloud_sync_loading"),
@@ -817,9 +827,7 @@ func (c *cloudSettingsController) cloudStorageViewProps(snapshot settingsSnapsho
 		ConfirmButtonLabel: c.language.translate("i18n:ui_cloud_storage_cleanup_confirm_button"),
 		CancelButtonLabel:  c.language.translate("i18n:ui_cloud_sync_cancel"),
 		PendingCleanupID:   snapshot.cloud.PendingCleanupPluginID,
-		LocalCacheText:     localCacheText,
-		ClearCacheLabel:    c.language.translate("i18n:ui_cloud_storage_clear_cache"),
-		ClearCacheEnabled:  snapshot.cloud.BlobCache.UsedBytes > 0 && !snapshot.cloud.BlobLoading,
+		OnManage:           c.openCloudStorageDialog,
 		OnRefresh: func() {
 			util.Go(c.lifecycleCtx, "refresh cloud blob storage", func() {
 				c.RefreshCloudStorage(context.Background(), c.services, c.sessionID)
@@ -834,11 +842,6 @@ func (c *cloudSettingsController) cloudStorageViewProps(snapshot settingsSnapsho
 		},
 		OnCancelCleanup: func() {
 			c.CancelCleanupPluginBlobs()
-		},
-		OnClearLocalCache: func() {
-			util.Go(c.lifecycleCtx, "clear local blob cache", func() {
-				c.ClearLocalBlobCache(context.Background(), c.services, c.sessionID)
-			})
 		},
 	}
 }
@@ -880,13 +883,6 @@ func cloudDevicePlatform(language *languageCatalog, platform string) string {
 	default:
 		return language.translate("i18n:ui_cloud_sync_devices_unknown_platform")
 	}
-}
-
-func cloudRefreshLabel(language *languageCatalog, snapshot settingsSnapshot) string {
-	if snapshot.cloud.Loading {
-		return language.translate("i18n:ui_cloud_sync_loading")
-	}
-	return language.translate("i18n:ui_cloud_sync_refresh")
 }
 
 // cloudPluginExclusionsViewProps prepares the visible plugin boundary and toggle actions.
@@ -1009,6 +1005,17 @@ func (c *cloudSettingsController) buildCloudConfigNotesOverlay(snapshot settings
 		Height: height,
 		Notes:  c.cloudConfigNotesViewProps(snapshot, imageScale),
 		Theme:  snapshot.palette,
+	})
+}
+
+// buildCloudStorageOverlay maps the per-plugin cloud storage breakdown into a modal dialog.
+func (c *cloudSettingsController) buildCloudStorageOverlay(snapshot settingsSnapshot, width, height, imageScale float32) woxwidget.Widget {
+	return launcherview.CloudStorageDetailsDialog(launcherview.CloudStorageDetailsDialogProps{
+		Width:   width,
+		Height:  height,
+		Storage: c.cloudStorageViewProps(snapshot, imageScale),
+		OnClose: c.closeCloudStorageDialog,
+		Theme:   snapshot.palette,
 	})
 }
 

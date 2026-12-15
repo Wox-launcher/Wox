@@ -115,16 +115,17 @@ type CloudSyncProps struct {
 	OnSync        func()
 }
 
-// CloudStorageProps contains cloud blob storage usage, segmented bar, per-plugin breakdown, and local cache controls.
+// CloudStorageProps contains cloud blob storage usage, segmented bar, and details dialog data.
 type CloudStorageProps struct {
 	ActionWidth        float32
 	Visible            bool
 	Eligible           bool
 	SectionLabel       string
 	Tips               string
-	RefreshLabel       string
-	RefreshIcon        *woxui.Image
-	RefreshEnabled     bool
+	ManageLabel        string
+	ManageIcon         *woxui.Image
+	ManageEnabled      bool
+	CloseLabel         string
 	Loaded             bool
 	Loading            bool
 	LoadingLabel       string
@@ -147,13 +148,19 @@ type CloudStorageProps struct {
 	ConfirmButtonLabel string
 	CancelButtonLabel  string
 	PendingCleanupID   string
-	LocalCacheText     string
-	ClearCacheLabel    string
-	ClearCacheEnabled  bool
+	OnManage           func()
 	OnRefresh          func()
 	OnConfirmCleanup   func()
 	OnCancelCleanup    func()
-	OnClearLocalCache  func()
+}
+
+// CloudStorageDetailsDialogProps renders the per-plugin cloud storage breakdown and cleanup actions in a modal dialog.
+type CloudStorageDetailsDialogProps struct {
+	Width   float32
+	Height  float32
+	Storage CloudStorageProps
+	OnClose func()
+	Theme   woxcomponent.ControlTheme
 }
 
 // CloudStorageSegmentProps represents one colored segment in the segmented storage bar.
@@ -198,18 +205,14 @@ type CloudSyncOptionToggleProps struct {
 	OnToggle    func(bool)
 }
 
-// CloudDevicesProps contains device rows and refresh state.
+// CloudDevicesProps contains device rows.
 type CloudDevicesProps struct {
 	ActionWidth     float32
 	LastActiveLabel string
 	SectionLabel    string
 	Tips            string
-	RefreshLabel    string
-	RefreshIcon     *woxui.Image
-	RefreshEnabled  bool
 	EmptyLabel      string
 	Items           []CloudDeviceProps
-	OnRefresh       func()
 }
 
 // CloudDeviceProps contains one device row and optional revoke action.
@@ -588,30 +591,49 @@ func cloudPlanRow(props CloudAccountProps, width float32, theme woxcomponent.Con
 		summaryChildren = append(summaryChildren, woxwidget.TextBlock{Value: props.PlanTips, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
 	}
 	summary := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: summaryChildren}
-	action := func(id, label string, primary bool, onTap func()) woxwidget.Widget {
-		variant := woxcomponent.ButtonSecondary
-		if primary {
-			variant = woxcomponent.ButtonPrimary
-		}
-		return woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: id, Label: label, Disabled: !props.ActionsEnabled, Variant: variant, OnTap: onTap, Theme: theme})
+	linkTheme := theme
+	linkTheme.Text = theme.TextSecondary
+	textAction := func(id, label string, onTap func()) woxwidget.Widget {
+		return woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID:       id,
+			Label:    label,
+			Height:   theme.Scaled(28),
+			Radius:   4,
+			Padding:  woxwidget.Insets{Left: theme.Scaled(8), Right: theme.Scaled(8)},
+			FontSize: woxcomponent.SettingsSecondaryFontSize,
+			Disabled: !props.ActionsEnabled,
+			Variant:  woxcomponent.ButtonText,
+			OnTap:    onTap,
+			Theme:    linkTheme,
+		})
 	}
 	hoverBackground := theme.TextSecondary
 	hoverBackground.A = uint8(float32(hoverBackground.A) * 0.1)
-	actions := make([]woxwidget.Widget, 0, 4)
+	actions := make([]woxwidget.Widget, 0, 5)
 	if props.TrialLabel != "" {
-		actions = append(actions, action("cloud-start-trial", props.TrialLabel, true, props.OnTrial))
+		actions = append(actions, woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID:       "cloud-start-trial",
+			Label:    props.TrialLabel,
+			Disabled: !props.ActionsEnabled,
+			Variant:  woxcomponent.ButtonPrimary,
+			OnTap:    props.OnTrial,
+			Theme:    theme,
+		}))
 	}
 	if props.RenewLabel != "" {
-		actions = append(actions, action("cloud-renew", props.RenewLabel, false, props.OnRenew))
+		actions = append(actions, textAction("cloud-renew", props.RenewLabel, props.OnRenew))
+	}
+	if props.RenewLabel != "" && props.RedeemLabel != "" {
+		actions = append(actions, woxwidget.Container{Width: 1, Height: theme.Scaled(12), Color: cloudAlpha(theme.ChromeText, 38)})
 	}
 	if props.RedeemLabel != "" {
-		actions = append(actions, action("cloud-redeem", props.RedeemLabel, false, props.OnRedeem))
+		actions = append(actions, textAction("cloud-redeem", props.RedeemLabel, props.OnRedeem))
 	}
 	actions = append(actions, woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
-		ID: "cloud-plan-action", Label: props.PlanStatus, Icon: woxcomponent.WoxDropdownIndicator(32, 32, cloudAlpha(theme.Text, 194)), Width: 32, Height: 32, Radius: 6,
+		ID: "cloud-plan-action", Label: props.PlanStatus, Icon: woxcomponent.WoxDropdownIndicator(28, 28, cloudAlpha(theme.Text, 194)), Width: 28, Height: 28, Radius: 6,
 		HoverBackground: hoverBackground, FocusRingColor: theme.Focus, OnTap: props.OnOpenSubscriptionMenu,
 	}))
-	actionRow := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: actions}
+	actionRow := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(4), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: actions}
 	if width < theme.Scaled(620) {
 		return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: cloudHelpRowBottom}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(10), Children: []woxwidget.Widget{summary, actionRow}}}
 	}
@@ -650,9 +672,9 @@ func cloudSyncCard(props CloudSyncProps, width float32, theme woxcomponent.Contr
 }
 
 func cloudStorageHeader(props CloudStorageProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	refresh := woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: "cloud-storage-refresh", Label: props.RefreshLabel, Icon: props.RefreshIcon, IconSize: 16, Width: props.ActionWidth,
-		Disabled: !props.RefreshEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnRefresh, Theme: theme,
+	manage := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+		ID: "cloud-storage-manage", Label: props.ManageLabel, Icon: props.ManageIcon, IconSize: 16, Width: props.ActionWidth,
+		Disabled: !props.ManageEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnManage, Theme: theme,
 	})
 	label, size := woxcomponent.SettingsChromeLabel(props.SectionLabel)
 	headerChildren := []woxwidget.Widget{
@@ -665,7 +687,7 @@ func cloudStorageHeader(props CloudStorageProps, width float32, theme woxcompone
 		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(8), Children: headerChildren}},
 	}
 	if props.Eligible {
-		headerRow = append(headerRow, refresh)
+		headerRow = append(headerRow, manage)
 	}
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
 		woxwidget.Container{Width: width, Height: 1, Color: cloudAlpha(theme.ChromeText, 26)},
@@ -812,102 +834,6 @@ func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent
 		if props.SoftDeletedNote != "" {
 			children = append(children, woxwidget.TextBlock{Value: props.SoftDeletedNote, LineHeight: theme.Scaled(16), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
 		}
-
-		// Per-plugin breakdown
-		if len(props.Plugins) == 0 {
-			children = append(children, woxwidget.Text{
-				Value: props.EmptyLabel,
-				Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
-				Color: theme.TextSecondary,
-			})
-		} else {
-			if props.PluginsTitle != "" {
-				children = append(children, woxwidget.Text{
-					Value: props.PluginsTitle,
-					Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize), Weight: woxui.FontWeightSemibold},
-					Color: theme.TextSecondary,
-				})
-			}
-			for _, item := range props.Plugins {
-				btnWidth := theme.Scaled(cloudFormButtonWidth(item.CleanupLabel, false))
-				rowChildren := []woxwidget.Widget{
-					woxwidget.Image{Source: item.Icon, Width: theme.Scaled(20), Height: theme.Scaled(20)},
-					woxwidget.Expanded{Child: woxwidget.Flex{
-						Axis: woxwidget.Vertical,
-						Gap:  theme.Scaled(2),
-						Children: []woxwidget.Widget{
-							woxwidget.TextBlock{Value: item.Name, MaxLines: 1, ShrinkWrap: true, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
-							woxwidget.Text{Value: item.Detail, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
-						},
-					}},
-					woxcomponent.WoxButton(woxcomponent.ButtonProps{
-						ID:       "cloud-storage-clean-" + item.PluginID,
-						Label:    item.CleanupLabel,
-						Width:    btnWidth,
-						Disabled: !item.Enabled,
-						Variant:  woxcomponent.ButtonSecondary,
-						OnTap:    item.OnCleanup,
-						Theme:    theme,
-					}),
-				}
-				children = append(children, woxwidget.Container{
-					Padding: woxwidget.Insets{Top: theme.Scaled(6), Bottom: theme.Scaled(6)},
-					Child:   woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(10), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: rowChildren},
-				})
-			}
-		}
-
-		// Inline confirmation card for plugin cloud cleanup
-		if props.PendingCleanupID != "" {
-			confirmWidth := theme.Scaled(cloudFormButtonWidth(props.ConfirmButtonLabel, false))
-			cancelWidth := theme.Scaled(cloudFormButtonWidth(props.CancelButtonLabel, false))
-			children = append(children, woxwidget.Container{
-				Padding: woxwidget.Insets{Left: theme.Scaled(12), Right: theme.Scaled(12), Top: theme.Scaled(10), Bottom: theme.Scaled(10)},
-				Color:   cloudAlpha(theme.Error, 24),
-				Radius:  theme.Scaled(6),
-				Child: woxwidget.Flex{
-					Axis: woxwidget.Vertical,
-					Gap:  theme.Scaled(8),
-					Children: []woxwidget.Widget{
-						woxwidget.Text{Value: props.ConfirmTitle, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Error},
-						woxwidget.TextBlock{Value: props.ConfirmMessage, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Text},
-						woxwidget.Flex{
-							Axis: woxwidget.Horizontal,
-							Gap:  theme.Scaled(8),
-							Children: []woxwidget.Widget{
-								woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-storage-confirm-clean", Label: props.ConfirmButtonLabel, Width: confirmWidth, Variant: woxcomponent.ButtonPrimary, OnTap: props.OnConfirmCleanup, Theme: theme}),
-								woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-storage-cancel-clean", Label: props.CancelButtonLabel, Width: cancelWidth, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnCancelCleanup, Theme: theme}),
-							},
-						},
-					},
-				},
-			})
-		}
-	}
-
-	// Local cache footer row
-	if props.LocalCacheText != "" {
-		clearWidth := theme.Scaled(cloudFormButtonWidth(props.ClearCacheLabel, false))
-		children = append(children, woxwidget.Container{
-			Padding: woxwidget.Insets{Top: theme.Scaled(8)},
-			Child: woxwidget.Flex{
-				Axis:               woxwidget.Horizontal,
-				Gap:                theme.Scaled(12),
-				CrossAxisAlignment: woxwidget.CrossAxisCenter,
-				Children: []woxwidget.Widget{
-					woxwidget.Expanded{Child: woxwidget.Text{Value: props.LocalCacheText, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary}},
-					woxcomponent.WoxButton(woxcomponent.ButtonProps{
-						ID:       "cloud-storage-clear-cache",
-						Label:    props.ClearCacheLabel,
-						Width:    clearWidth,
-						Disabled: !props.ClearCacheEnabled,
-						Variant:  woxcomponent.ButtonSecondary,
-						OnTap:    props.OnClearLocalCache,
-						Theme:    theme,
-					}),
-				},
-			},
-		})
 	}
 
 	return woxwidget.Container{
@@ -917,12 +843,8 @@ func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent
 	}
 }
 
-// cloudDeviceHeader centers refresh against the complete title and help block below the divider.
+// cloudDeviceHeader renders the device section title and help block below the divider.
 func cloudDeviceHeader(props CloudDevicesProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	refresh := woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: "cloud-refresh", Label: props.RefreshLabel, Icon: props.RefreshIcon, IconSize: 16, Width: props.ActionWidth,
-		Disabled: !props.RefreshEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnRefresh, Theme: theme,
-	})
 	label, size := woxcomponent.SettingsChromeLabel(fmt.Sprintf("%s · %d", props.SectionLabel, len(props.Items)))
 	headerChildren := []woxwidget.Widget{
 		woxwidget.TextBlock{Value: label, Style: woxui.TextStyle{Size: theme.Scaled(size), Weight: woxui.FontWeightSemibold}, Color: theme.TextSecondary},
@@ -933,10 +855,7 @@ func cloudDeviceHeader(props CloudDevicesProps, width float32, theme woxcomponen
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
 		woxwidget.Container{Width: width, Height: 1, Color: cloudAlpha(theme.ChromeText, 26)},
 		woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: theme.Scaled(16), Bottom: theme.Scaled(12)}, Child: woxwidget.Flex{
-			Axis: woxwidget.Horizontal, Gap: theme.Scaled(16), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: headerChildren}},
-				refresh,
-			},
+			Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: headerChildren,
 		}},
 	}}}
 }
@@ -1217,6 +1136,192 @@ func CloudConfigNotesDialog(props CloudConfigNotesDialogProps) woxwidget.Widget 
 			actions,
 		}},
 	})
+}
+
+// CloudStorageDetailsDialog renders the per-plugin cloud storage breakdown and cleanup actions inside a modal overlay.
+func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.Widget {
+	theme := props.Theme
+	storage := props.Storage
+	s := theme.Scaled
+	pad := s(20)
+	bodyGap := s(16)
+	actionsHeight := s(32)
+	panelWidth := max(s(340), min(s(520), props.Width-s(64)))
+	innerWidth := max(float32(1), panelWidth-pad*2)
+
+	title := storage.PluginsTitle
+	if title == "" {
+		title = storage.SectionLabel
+	}
+	subtitle := storage.SummaryText
+	if storage.ObjectsText != "" {
+		if subtitle != "" {
+			subtitle += " · " + storage.ObjectsText
+		} else {
+			subtitle = storage.ObjectsText
+		}
+	}
+	headerChildren := []woxwidget.Widget{
+		woxwidget.TextBlock{
+			Value: title, Width: innerWidth, MaxLines: 1, LineHeight: s(24),
+			Style: woxui.TextStyle{Size: s(18), Weight: woxui.FontWeightSemibold}, Color: theme.Text,
+		},
+	}
+	headerHeight := s(24)
+	if subtitle != "" {
+		headerChildren = append(headerChildren, woxwidget.TextBlock{
+			Value: subtitle, Width: innerWidth, MaxLines: 1, LineHeight: s(18),
+			Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
+		})
+		headerHeight += s(4) + s(18)
+	}
+
+	var listContent woxwidget.Widget
+	var listHeight float32
+	if !storage.Loaded && storage.Error != "" {
+		listHeight = s(52)
+		listContent = woxwidget.Container{
+			Padding: woxwidget.UniformInsets(s(12)),
+			Child: woxwidget.Flex{
+				Axis: woxwidget.Horizontal, Gap: s(12), CrossAxisAlignment: woxwidget.CrossAxisCenter,
+				Children: []woxwidget.Widget{
+					woxwidget.Expanded{Child: woxwidget.TextBlock{Value: storage.Error, LineHeight: s(18), Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Error}},
+					woxcomponent.WoxButton(woxcomponent.ButtonProps{
+						ID: "cloud-storage-retry", Label: storage.RetryLabel, IntrinsicWidth: true, Height: s(32), Radius: s(6),
+						Padding: woxwidget.Insets{Left: s(12), Right: s(12)}, Variant: woxcomponent.ButtonSecondary, OnTap: storage.OnRefresh, Theme: theme,
+					}),
+				},
+			},
+		}
+	} else if !storage.Loaded {
+		listHeight = s(48)
+		listContent = woxwidget.Container{
+			Padding: woxwidget.UniformInsets(s(14)),
+			Child: woxwidget.Text{
+				Value: storage.LoadingLabel,
+				Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)},
+				Color: theme.TextSecondary,
+			},
+		}
+	} else if len(storage.Plugins) == 0 {
+		listHeight = s(48)
+		listContent = woxwidget.Container{
+			Padding: woxwidget.UniformInsets(s(14)),
+			Child: woxwidget.Text{
+				Value: storage.EmptyLabel,
+				Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)},
+				Color: theme.TextSecondary,
+			},
+		}
+	} else {
+		rowHeight := s(58)
+		rows := make([]woxwidget.Widget, 0, len(storage.Plugins)*2)
+		for idx, item := range storage.Plugins {
+			if idx > 0 {
+				rows = append(rows, woxwidget.Container{Width: innerWidth, Height: 1, Color: cloudAlpha(theme.ChromeText, 24)})
+				listHeight += 1
+			}
+			rows = append(rows, woxwidget.Container{
+				Width:   innerWidth,
+				Padding: woxwidget.Insets{Left: s(12), Right: s(12), Top: s(10), Bottom: s(10)},
+				Child: woxwidget.Flex{
+					Axis: woxwidget.Horizontal, Gap: s(12), CrossAxisAlignment: woxwidget.CrossAxisCenter,
+					Children: []woxwidget.Widget{
+						woxwidget.Image{Source: item.Icon, Width: s(24), Height: s(24)},
+						woxwidget.Expanded{Child: woxwidget.Flex{
+							Axis: woxwidget.Vertical, Gap: s(2),
+							Children: []woxwidget.Widget{
+								woxwidget.TextBlock{Value: item.Name, MaxLines: 1, ShrinkWrap: true, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+								woxwidget.Text{Value: item.Detail, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
+							},
+						}},
+						woxcomponent.WoxButton(woxcomponent.ButtonProps{
+							ID: "cloud-storage-clean-" + item.PluginID, Label: item.CleanupLabel, IntrinsicWidth: true, Height: s(32), Radius: s(6),
+							Padding: woxwidget.Insets{Left: s(12), Right: s(12)}, Disabled: !item.Enabled, Variant: woxcomponent.ButtonSecondary, OnTap: item.OnCleanup, Theme: theme,
+						}),
+					},
+				},
+			})
+			listHeight += rowHeight
+		}
+		listContent = woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}
+	}
+
+	framedList := woxwidget.Container{
+		Width:       innerWidth,
+		Radius:      s(8),
+		BorderColor: theme.Border,
+		BorderWidth: 1,
+		Child:       listContent,
+	}
+
+	bodyHeight := listHeight
+	var bodyWidget woxwidget.Widget = framedList
+	if storage.Loaded && storage.Error != "" {
+		errBanner := woxwidget.TextBlock{
+			Value: storage.Error, Width: innerWidth, LineHeight: s(18),
+			Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Error,
+		}
+		bodyHeight += s(26)
+		bodyWidget = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(8), Children: []woxwidget.Widget{errBanner, framedList}}
+	}
+
+	chromeHeight := pad*2 + headerHeight + actionsHeight + bodyGap*2
+	maxBodyHeight := max(s(64), min(s(340), props.Height-s(64)-chromeHeight))
+	visibleBodyHeight := bodyHeight
+	if bodyHeight > maxBodyHeight {
+		visibleBodyHeight = maxBodyHeight
+		bodyWidget = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
+			Key: "cloud-storage-details-scroll", Width: innerWidth, Height: maxBodyHeight, ContentHeight: bodyHeight,
+			Content: bodyWidget, Theme: theme, ThumbColor: theme.TextSecondary,
+		})
+	}
+	panelHeight := chromeHeight + visibleBodyHeight
+
+	closeLabel := storage.CloseLabel
+	if closeLabel == "" {
+		closeLabel = "Close"
+	}
+	actions := woxwidget.Align{
+		Width: innerWidth, Height: actionsHeight, Horizontal: 1, Vertical: 0.5,
+		Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "cloud-storage-details-close", Label: closeLabel, IntrinsicWidth: true, Height: s(32), Radius: s(6),
+			Padding: woxwidget.Insets{Left: s(14), Right: s(14)}, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnClose, Theme: theme,
+		}),
+	}
+
+	baseDialog := woxcomponent.WoxDialog(woxcomponent.DialogProps{
+		ID: "cloud-storage-details-dialog", Label: title, Width: panelWidth, Height: panelHeight, InitialFocus: "cloud-storage-details-close",
+		OverlayWidth: props.Width, OverlayHeight: props.Height, BackdropID: "cloud-storage-details-backdrop", BackdropColor: woxui.Color{A: 112},
+		Solid: true, Radius: s(14), Padding: woxwidget.UniformInsets(pad), BorderColor: theme.Border, BorderWidth: 1, Theme: theme,
+		OnEscape: props.OnClose, OnBackdrop: props.OnClose,
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: bodyGap, Children: []woxwidget.Widget{
+			woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(4), Children: headerChildren},
+			bodyWidget,
+			actions,
+		}},
+	})
+	if storage.PendingCleanupID == "" {
+		return baseDialog
+	}
+	return woxwidget.Stack{
+		Width:  props.Width,
+		Height: props.Height,
+		Children: []woxwidget.StackChild{
+			{Child: baseDialog},
+			{Child: woxcomponent.WoxConfirmationDialog(woxcomponent.ConfirmationDialogProps{
+				ID:           "cloud-storage-confirm-dialog",
+				Title:        storage.ConfirmTitle,
+				Message:      storage.ConfirmMessage,
+				CancelLabel:  storage.CancelButtonLabel,
+				ConfirmLabel: storage.ConfirmButtonLabel,
+				Destructive:  true,
+				OnCancel:     storage.OnCancelCleanup,
+				OnConfirm:    storage.OnConfirmCleanup,
+				Theme:        theme,
+			})},
+		},
+	}
 }
 
 // cloudActionMenu renders the active account or subscription menu.

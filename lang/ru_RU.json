@@ -3893,7 +3893,7 @@
   "ui_cloud_sync_config_note_launcher_hotkeys": "Сочетания внутри окна Wox",
   "ui_cloud_sync_config_note_launcher_hotkeys_tips": "Сочетания, используемые внутри окна Wox, по умолчанию сохраняются отдельно для каждой платформы с учётом системных клавиш-модификаторов",
   "ui_cloud_storage_title": "Облачное хранилище",
-  "ui_cloud_storage_tips": "Минимальная единица учёта 64 KiB · Одинаковые файлы в вашем аккаунте автоматически дедуплицируются.",
+  "ui_cloud_storage_tips": "Зашифрованное хранилище для файлов, изображений и вложений плагинов. Синхронизация настроек не расходует эту квоту.",
   "ui_cloud_storage_summary": "Использовано {used} / {quota}",
   "ui_cloud_storage_trial_tag": "Пробная квота",
   "ui_cloud_storage_objects": "{used} / {max} файлов",
@@ -3903,7 +3903,11 @@
   "ui_cloud_storage_ineligible": "Перейдите на Pass, чтобы открыть 1 GB сквозного шифрования для синхронизации файлов и вложений.",
   "ui_cloud_storage_empty": "Синхронизированных облачных файлов пока нет.",
   "ui_cloud_storage_dedup_note": "Файлы, используемые несколькими плагинами, учитываются в общей квоте только один раз.",
-  "ui_cloud_storage_soft_deleted_note": "Включает {size} в очереди очистки (автоматически освобождается через 24–72 часа).",
+  "ui_cloud_storage_soft_deleted_note": "Включает {size} в очереди очистки (освобождается автоматически позже).",
+  "ui_cloud_storage_soft_deleted_note_minute": "Включает {size} в очереди очистки (автоматически освобождается через 1 минуту).",
+  "ui_cloud_storage_soft_deleted_note_minutes": "Включает {size} в очереди очистки (автоматически освобождается через {minutes} мин.).",
+  "ui_cloud_storage_soft_deleted_note_hour": "Включает {size} в очереди очистки (автоматически освобождается через 1 час).",
+  "ui_cloud_storage_soft_deleted_note_hours": "Включает {size} в очереди очистки (автоматически освобождается через {hours} ч.).",
   "ui_cloud_storage_plugins_title": "Использование по плагинам",
   "ui_cloud_storage_plugin_detail": "{size} · {count} файлов",
   "ui_cloud_storage_uninstalled_plugin": "Удалённый плагин ({id})",
@@ -3917,5 +3921,6 @@
   "ui_cloud_storage_retry": "Повторить",
   "ui_cloud_storage_error_load": "Не удалось загрузить данные об использовании облачного хранилища. Попробуйте снова.",
   "ui_cloud_storage_error_cleanup": "Не удалось очистить облачные файлы. Попробуйте снова.",
-  "ui_cloud_storage_error_clear_cache": "Не удалось очистить локальный кэш облачных вложений. Попробуйте ещё раз."
+  "ui_cloud_storage_error_clear_cache": "Не удалось очистить локальный кэш облачных вложений. Попробуйте ещё раз.",
+  "ui_cloud_storage_manage": "Управление"
 }

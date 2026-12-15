@@ -509,3 +509,107 @@ func TestMarkdownEditorDebounceFlushAndPreFrameRevoke(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkdownEditorAttachmentAddAndMissingCallbacks(t *testing.T) {
+	dataDir := t.TempDir()
+	srcImgPath := filepath.Join(t.TempDir(), "sample.png")
+	srcImg := image.NewNRGBA(image.Rect(0, 0, 12, 8))
+	f, err := os.Create(srcImgPath)
+	require.NoError(t, err)
+	require.NoError(t, png.Encode(f, srcImg))
+	require.NoError(t, f.Close())
+
+	v := NewView()
+	posted := make(chan func(), 16)
+	v.postUI = func(fn func()) { posted <- fn }
+	var events []Event
+	doc := markdowndoc.Document{
+		Version: 1,
+		Blocks: []markdowndoc.Block{
+			{ID: "img-missing", Type: markdowndoc.BlockImage, Image: &markdowndoc.Image{ID: "missing.png"}},
+		},
+	}
+	raw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "markdown-editor",
+			"key":  "notes",
+			"props": map[string]any{
+				"document":            doc,
+				"attachmentDirectory": "attachments",
+				"onAttachmentAdd":     map[string]any{"$handler": "attachAdd"},
+				"onAttachmentMissing": map[string]any{"$handler": "attachMissing"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(raw)))
+
+	host := widget.NewHost(func(info ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{
+			DataFolder: dataDir,
+			Width:      info.Size.Width,
+			Height:     info.Size.Height,
+			OnNodeEvent: func(e Event) {
+				events = append(events, e)
+			},
+		})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	renderLayout(host, 520, 320, 1)
+
+	var editor *markdownEditorState
+	for _, s := range v.editors {
+		editor = s
+	}
+	require.NotNil(t, editor)
+
+	// 1. Missing local image fires onAttachmentMissing once (and does not spam on repeated lookup).
+	missingRef := markdowndoc.Image{ID: "missing.png"}
+	require.Nil(t, editor.image(missingRef))
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for missing image callback")
+	}
+	require.Nil(t, editor.image(missingRef))
+	require.Len(t, events, 1)
+	require.Equal(t, HandlerID("attachMissing"), events[0].Handler)
+	var missingPayload []MarkdownEditorAttachmentMissingEvent
+	require.NoError(t, json.Unmarshal(events[0].Args, &missingPayload))
+	require.Len(t, missingPayload, 1)
+	require.Equal(t, "missing.png", missingPayload[0].ID)
+	require.Equal(t, "attachments/missing.png", missingPayload[0].Path)
+
+	// 2. Materializing the missing file + rebuilding clears failed cache so image decodes without resetting revision.
+	attachDir := filepath.Join(dataDir, "attachments")
+	require.NoError(t, os.MkdirAll(attachDir, 0o755))
+	rawBytes, err := os.ReadFile(srcImgPath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(attachDir, "missing.png"), rawBytes, 0o600))
+	renderLayout(host, 520, 320, 1)
+	require.Nil(t, editor.image(missingRef))
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for recovered image decode")
+	}
+	require.NotNil(t, editor.image(missingRef))
+
+	// 3. Inserting a local image file fires onAttachmentAdd with id, path, fileName, width, height.
+	events = nil
+	require.True(t, editor.insertFiles([]string{srcImgPath}))
+	require.Len(t, events, 1)
+	require.Equal(t, HandlerID("attachAdd"), events[0].Handler)
+	var addPayload []MarkdownEditorAttachmentEvent
+	require.NoError(t, json.Unmarshal(events[0].Args, &addPayload))
+	require.Len(t, addPayload, 1)
+	require.NotEmpty(t, addPayload[0].ID)
+	require.Equal(t, "attachments/"+addPayload[0].ID, addPayload[0].Path)
+	require.Equal(t, "sample.png", addPayload[0].FileName)
+	require.Equal(t, 12, addPayload[0].Width)
+	require.Equal(t, 8, addPayload[0].Height)
+}

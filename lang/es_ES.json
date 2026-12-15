@@ -4139,7 +4139,7 @@
   "ui_plugin_privacy_url_schemes": "Esquemas de URL personalizados",
   "ui_plugin_privacy_url_schemes_desc": "Puede abrir enlaces gestionados por estas aplicaciones:",
   "ui_cloud_storage_title": "Almacenamiento en la nube",
-  "ui_cloud_storage_tips": "Unidad mínima de facturación de 64 KiB · Los archivos idénticos en tu cuenta se deduplican automáticamente.",
+  "ui_cloud_storage_tips": "Almacenamiento cifrado para archivos, imágenes y adjuntos de plugins. La sincronización de ajustes no cuenta para esta cuota.",
   "ui_cloud_storage_summary": "Usado {used} / {quota}",
   "ui_cloud_storage_trial_tag": "Cuota de prueba",
   "ui_cloud_storage_objects": "{used} / {max} archivos",
@@ -4149,7 +4149,11 @@
   "ui_cloud_storage_ineligible": "Actualiza a Pass para desbloquear 1 GB de sincronización de archivos y adjuntos cifrados de extremo a extremo.",
   "ui_cloud_storage_empty": "Aún no hay archivos sincronizados en la nube.",
   "ui_cloud_storage_dedup_note": "Los archivos referenciados por múltiples plugins se cuentan solo una vez en la cuota total.",
-  "ui_cloud_storage_soft_deleted_note": "Incluye {size} pendientes de limpieza (se liberan automáticamente tras 24–72 horas).",
+  "ui_cloud_storage_soft_deleted_note": "Incluye {size} pendientes de limpieza (se liberan automáticamente más adelante).",
+  "ui_cloud_storage_soft_deleted_note_minute": "Incluye {size} pendientes de limpieza (se liberan automáticamente tras 1 minuto).",
+  "ui_cloud_storage_soft_deleted_note_minutes": "Incluye {size} pendientes de limpieza (se liberan automáticamente tras {minutes} minutos).",
+  "ui_cloud_storage_soft_deleted_note_hour": "Incluye {size} pendientes de limpieza (se liberan automáticamente tras 1 hora).",
+  "ui_cloud_storage_soft_deleted_note_hours": "Incluye {size} pendientes de limpieza (se liberan automáticamente tras {hours} horas).",
   "ui_cloud_storage_plugins_title": "Uso por plugin",
   "ui_cloud_storage_plugin_detail": "{size} · {count} archivos",
   "ui_cloud_storage_uninstalled_plugin": "Plugin desinstalado ({id})",
@@ -4163,5 +4167,6 @@
   "ui_cloud_storage_retry": "Reintentar",
   "ui_cloud_storage_error_load": "No se pudo cargar el uso del almacenamiento en la nube. Inténtalo de nuevo.",
   "ui_cloud_storage_error_cleanup": "No se pudieron limpiar los archivos en la nube. Inténtalo de nuevo.",
-  "ui_cloud_storage_error_clear_cache": "No se pudo limpiar la caché local de adjuntos en la nube. Inténtalo de nuevo."
+  "ui_cloud_storage_error_clear_cache": "No se pudo limpiar la caché local de adjuntos en la nube. Inténtalo de nuevo.",
+  "ui_cloud_storage_manage": "Administrar"
 }

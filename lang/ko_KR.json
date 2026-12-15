@@ -4146,7 +4146,7 @@
   "ui_plugin_privacy_url_schemes": "사용자 지정 URL 스킴",
   "ui_plugin_privacy_url_schemes_desc": "다음 앱에서 처리하는 링크를 열 수 있습니다:",
   "ui_cloud_storage_title": "클라우드 저장소",
-  "ui_cloud_storage_tips": "최소 과금 단위 64 KiB · 계정의 동일한 파일은 자동으로 중복 제거됩니다.",
+  "ui_cloud_storage_tips": "플러그인 파일, 이미지 및 첨부 파일을 위한 암호화 저장소입니다. 설정 동기화는 이 할당량에 포함되지 않습니다.",
   "ui_cloud_storage_summary": "사용 중 {used} / {quota}",
   "ui_cloud_storage_trial_tag": "체험 할당량",
   "ui_cloud_storage_objects": "{used} / {max}개 파일",
@@ -4156,7 +4156,11 @@
   "ui_cloud_storage_ineligible": "Pass로 업그레이드하여 1 GB 종단간 암호화 파일 및 첨부 파일 동기화를 잠금 해제하세요.",
   "ui_cloud_storage_empty": "동기화된 클라우드 파일이 아직 없습니다.",
   "ui_cloud_storage_dedup_note": "여러 플러그인에서 참조하는 파일은 전체 할당량에 한 번만 계산됩니다.",
-  "ui_cloud_storage_soft_deleted_note": "정리 대기 중인 {size} 포함(24~72시간 후 자동 해제).",
+  "ui_cloud_storage_soft_deleted_note": "정리 대기 중인 {size} 포함(추후 자동 해제).",
+  "ui_cloud_storage_soft_deleted_note_minute": "정리 대기 중인 {size} 포함(1분 후 자동 해제).",
+  "ui_cloud_storage_soft_deleted_note_minutes": "정리 대기 중인 {size} 포함({minutes}분 후 자동 해제).",
+  "ui_cloud_storage_soft_deleted_note_hour": "정리 대기 중인 {size} 포함(1시간 후 자동 해제).",
+  "ui_cloud_storage_soft_deleted_note_hours": "정리 대기 중인 {size} 포함({hours}시간 후 자동 해제).",
   "ui_cloud_storage_plugins_title": "플러그인별 사용량",
   "ui_cloud_storage_plugin_detail": "{size} · {count}개 파일",
   "ui_cloud_storage_uninstalled_plugin": "제거된 플러그인 ({id})",
@@ -4170,5 +4174,6 @@
   "ui_cloud_storage_retry": "다시 시도",
   "ui_cloud_storage_error_load": "클라우드 저장소 사용량을 불러올 수 없습니다. 다시 시도해 주세요.",
   "ui_cloud_storage_error_cleanup": "클라우드 파일을 정리할 수 없습니다. 다시 시도해 주세요.",
-  "ui_cloud_storage_error_clear_cache": "로컬 클라우드 첨부 파일 캐시를 지우지 못했습니다. 다시 시도하세요."
+  "ui_cloud_storage_error_clear_cache": "로컬 클라우드 첨부 파일 캐시를 지우지 못했습니다. 다시 시도하세요.",
+  "ui_cloud_storage_manage": "관리"
 }

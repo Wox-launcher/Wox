@@ -495,3 +495,37 @@ func TestDataFileProtectsConcurrentEditDuringDownloadAndUntrackedLocalFiles(t *t
 	require.True(t, rRace.Success, rRace.ErrMsg)
 	require.Equal(t, "local-edit-during-download", rRace.Data)
 }
+
+func TestSyncDataFile(t *testing.T) {
+	initSingleFileTestLocation(t)
+	ctx := t.Context()
+	inst := sandboxedInstance("sync-data-file-test", nil)
+	api := NewAPI(inst)
+
+	// Missing file fails cleanly.
+	missingRes := api.SyncDataFile(ctx, SyncDataFileOption{Path: "attachments/missing.png"})
+	assert.False(t, missingRes.Success)
+	assert.NotEmpty(t, missingRes.ErrMsg)
+
+	// Traversal path is rejected.
+	badRes := api.SyncDataFile(ctx, SyncDataFileOption{Path: "../escape.png"})
+	assert.False(t, badRes.Success)
+
+	// Existing local file succeeds and stays local_only when cloud sync is inactive.
+	wRes := api.WriteDataFile(ctx, WriteDataFileOption{Path: "attachments/img.png", Data: "png-bytes", Sync: false})
+	require.True(t, wRes.Success)
+	syncRes := api.SyncDataFile(ctx, SyncDataFileOption{Path: "attachments/img.png"})
+	assert.True(t, syncRes.Success)
+	assert.Equal(t, int64(9), syncRes.Size)
+	assert.Equal(t, DataFileSyncStatusLocalOnly, syncRes.SyncStatus)
+	assert.Equal(t, wRes.Path, syncRes.Path)
+
+	// Symlink outside DataFolder is rejected.
+	dataDir := filepath.Dir(filepath.Dir(wRes.Path))
+	outsideFile := filepath.Join(t.TempDir(), "secret.txt")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("secret"), 0o600))
+	if err := os.Symlink(outsideFile, filepath.Join(dataDir, "leak.txt")); err == nil {
+		leakRes := api.SyncDataFile(ctx, SyncDataFileOption{Path: "leak.txt"})
+		assert.False(t, leakRes.Success)
+	}
+}

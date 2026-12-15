@@ -69,6 +69,8 @@ import {
   CopyFileToDataResult,
   EnsureDataFileOption,
   EnsureDataFileResult,
+  SyncDataFileOption,
+  SyncDataFileResult,
   SetSettingOption,
   SetSettingResult,
   ShowToastMsgOption,
@@ -402,6 +404,10 @@ export class PluginAPI implements PublicAPI {
 
   async EnsureDataFile(ctx: Context, option: EnsureDataFileOption): Promise<EnsureDataFileResult> {
     return (await this.invokeMethod(ctx, "EnsureDataFile", { option: JSON.stringify(option) })) as EnsureDataFileResult
+  }
+
+  async SyncDataFile(ctx: Context, option: SyncDataFileOption): Promise<SyncDataFileResult> {
+    return (await this.invokeMethod(ctx, "SyncDataFile", { option: JSON.stringify(option) })) as SyncDataFileResult
   }
 
   async SetSetting(ctx: Context, option: SetSettingOption): Promise<SetSettingResult> {

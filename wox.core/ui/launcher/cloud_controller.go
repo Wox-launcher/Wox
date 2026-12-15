@@ -39,8 +39,9 @@ type cloudSettingsSnapshot struct {
 	PendingCleanupPluginID string
 	PendingCleanupName     string
 	// OffersExpanded keeps the purchase cards visible for an active paid account that chose to renew early.
-	OffersExpanded  bool
-	ConfigNotesOpen bool
+	OffersExpanded    bool
+	ConfigNotesOpen   bool
+	StorageDialogOpen bool
 }
 
 // cloudPluginExclusionDialogState keeps selection state separate from the persisted settings value.
@@ -110,6 +111,7 @@ type cloudSettingsController struct {
 	pendingCleanupAccountEmail string
 	offersExpanded             bool
 	configNotesOpen            bool
+	storageDialogOpen          bool
 }
 
 type cloudReloadServices interface {
@@ -328,6 +330,21 @@ func (c *cloudSettingsController) SetConfigNotesOpen(open bool) {
 	})
 }
 
+func (c *cloudSettingsController) StorageDialogOpen() bool {
+	return c.storageDialogOpen
+}
+
+func (c *cloudSettingsController) SetStorageDialogOpen(open bool) {
+	c.deps.OnUI("set cloud storage dialog open", func() {
+		c.storageDialogOpen = open
+		if !open {
+			c.pendingCleanupPluginID = ""
+			c.pendingCleanupName = ""
+			c.pendingCleanupAccountEmail = ""
+		}
+	})
+}
+
 func (c *cloudSettingsController) Plugins() []pluginSettingsPlugin {
 	return append([]pluginSettingsPlugin(nil), c.plugins...)
 }
@@ -443,6 +460,7 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 			c.sync = syncStatus
 		}
 		if !accountStatus.LoggedIn || (prevEmail != "" && accountStatus.Email != prevEmail) {
+			c.storageDialogOpen = false
 			c.pendingCleanupPluginID = ""
 			c.pendingCleanupName = ""
 			c.pendingCleanupAccountEmail = ""
@@ -664,6 +682,7 @@ func (c *cloudSettingsController) Snapshot() cloudSettingsSnapshot {
 		PendingCleanupName:     c.pendingCleanupName,
 		OffersExpanded:         c.offersExpanded,
 		ConfigNotesOpen:        c.configNotesOpen,
+		StorageDialogOpen:      c.storageDialogOpen,
 	}
 }
 

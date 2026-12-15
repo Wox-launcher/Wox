@@ -4036,7 +4036,7 @@
   "ui_plugin_privacy_url_schemes": "مخططات URL المخصصة",
   "ui_plugin_privacy_url_schemes_desc": "يمكنها فتح الروابط التي تعالجها هذه التطبيقات:",
   "ui_cloud_storage_title": "التخزين السحابي",
-  "ui_cloud_storage_tips": "وحدة الفوترة الدنيا 64 KiB · يتم إلغاء تكرار الملفات المتطابقة في حسابك تلقائياً.",
+  "ui_cloud_storage_tips": "تخزين مشفر لملفات الإضافات والصور والمرفقات. لا تُحتسب مزامنة الإعدادات ضمن هذه الحصة.",
   "ui_cloud_storage_summary": "المستخدم {used} / {quota}",
   "ui_cloud_storage_trial_tag": "حصة تجريبية",
   "ui_cloud_storage_objects": "{used} / {max} ملف",
@@ -4046,7 +4046,11 @@
   "ui_cloud_storage_ineligible": "قم بالترقية إلى Pass لفتح مزامنة الملفات والمرفقات المشفرة من طرف إلى طرف بسعة 1 GB.",
   "ui_cloud_storage_empty": "لا توجد ملفات سحابية متزامنة بعد.",
   "ui_cloud_storage_dedup_note": "الملفات التي تشير إليها عدة إضافات تُحتسب مرة واحدة فقط في الحصة الإجمالية.",
-  "ui_cloud_storage_soft_deleted_note": "يتضمن {size} قيد التنظيف (يتم تحريره تلقائياً بعد 24–72 ساعة).",
+  "ui_cloud_storage_soft_deleted_note": "يتضمن {size} قيد التنظيف (يتم تحريره تلقائياً لاحقاً).",
+  "ui_cloud_storage_soft_deleted_note_minute": "يتضمن {size} قيد التنظيف (يتم تحريره تلقائياً بعد دقيقة واحدة).",
+  "ui_cloud_storage_soft_deleted_note_minutes": "يتضمن {size} قيد التنظيف (يتم تحريره تلقائياً بعد {minutes} دقيقة).",
+  "ui_cloud_storage_soft_deleted_note_hour": "يتضمن {size} قيد التنظيف (يتم تحريره تلقائياً بعد ساعة واحدة).",
+  "ui_cloud_storage_soft_deleted_note_hours": "يتضمن {size} قيد التنظيف (يتم تحريره تلقائياً بعد {hours} ساعة).",
   "ui_cloud_storage_plugins_title": "الاستخدام حسب الإضافة",
   "ui_cloud_storage_plugin_detail": "{size} · {count} ملف",
   "ui_cloud_storage_uninstalled_plugin": "إضافة غير مثبتة ({id})",
@@ -4060,5 +4064,6 @@
   "ui_cloud_storage_retry": "إعادة المحاولة",
   "ui_cloud_storage_error_load": "تعذر تحميل استخدام التخزين السحابي. يرجى المحاولة مرة أخرى.",
   "ui_cloud_storage_error_cleanup": "تعذر تنظيف الملفات السحابية. يرجى المحاولة مرة أخرى.",
-  "ui_cloud_storage_error_clear_cache": "فشل مسح ذاكرة التخزين المؤقت للمرفقات السحابية المحلية. يرجى المحاولة مرة أخرى."
+  "ui_cloud_storage_error_clear_cache": "فشل مسح ذاكرة التخزين المؤقت للمرفقات السحابية المحلية. يرجى المحاولة مرة أخرى.",
+  "ui_cloud_storage_manage": "إدارة"
 }

@@ -114,17 +114,18 @@ type BlobPluginUsage struct {
 
 // BlobUsageResponse is returned by wox-blob GET /v1/blobs/usage.
 type BlobUsageResponse struct {
-	QuotaBytes          int64             `json:"quota_bytes"`
-	UsedBytes           int64             `json:"used_bytes"`
-	SoftDeletedBytes    int64             `json:"soft_deleted_bytes"`
-	MaxObjects          int               `json:"max_objects"`
-	UsedObjects         int               `json:"used_objects"`
-	MaxRefs             int               `json:"max_refs"`
-	UsedRefs            int               `json:"used_refs"`
-	MinBillingUnitBytes int64             `json:"min_billing_unit_bytes"`
-	Plan                BlobPlan          `json:"plan"`
-	GraceExpiresAt      *int64            `json:"grace_expires_at,omitempty"`
-	Plugins             []BlobPluginUsage `json:"plugins"`
+	QuotaBytes                 int64             `json:"quota_bytes"`
+	UsedBytes                  int64             `json:"used_bytes"`
+	SoftDeletedBytes           int64             `json:"soft_deleted_bytes"`
+	SoftDeleteRetentionSeconds int64             `json:"soft_delete_retention_seconds,omitempty"`
+	MaxObjects                 int               `json:"max_objects"`
+	UsedObjects                int               `json:"used_objects"`
+	MaxRefs                    int               `json:"max_refs"`
+	UsedRefs                   int               `json:"used_refs"`
+	MinBillingUnitBytes        int64             `json:"min_billing_unit_bytes"`
+	Plan                       BlobPlan          `json:"plan"`
+	GraceExpiresAt             *int64            `json:"grace_expires_at,omitempty"`
+	Plugins                    []BlobPluginUsage `json:"plugins"`
 }
 
 // BlobLocalCacheStats reports the bounded local LRU blob cache usage.

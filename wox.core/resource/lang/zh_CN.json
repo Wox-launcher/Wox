@@ -4135,7 +4135,7 @@
   "ui_plugin_privacy_url_schemes": "自定义协议链接",
   "ui_plugin_privacy_url_schemes_desc": "允许打开以下应用协议链接：",
   "ui_cloud_storage_title": "云存储空间",
-  "ui_cloud_storage_tips": "最小计费粒度 64 KiB · 同账号相同文件自动去重，不重复占用空间。",
+  "ui_cloud_storage_tips": "用于加密存储插件文件、图片和附件，常规设置同步不占用此配额。",
   "ui_cloud_storage_summary": "已用 {used} / {quota}",
   "ui_cloud_storage_trial_tag": "试用配额",
   "ui_cloud_storage_objects": "{used} / {max} 个文件",
@@ -4145,7 +4145,11 @@
   "ui_cloud_storage_ineligible": "开通 Pass 解锁 1 GB 端到端加密文件与附件同步。",
   "ui_cloud_storage_empty": "暂无云端同步文件。",
   "ui_cloud_storage_dedup_note": "多个插件引用同一文件时总配额仅计一次。",
-  "ui_cloud_storage_soft_deleted_note": "含 {size} 待回收空间（24~72 小时后自动释放）。",
+  "ui_cloud_storage_soft_deleted_note": "含 {size} 待回收空间（将自动释放）。",
+  "ui_cloud_storage_soft_deleted_note_minute": "含 {size} 待回收空间（1 分钟后自动释放）。",
+  "ui_cloud_storage_soft_deleted_note_minutes": "含 {size} 待回收空间（{minutes} 分钟后自动释放）。",
+  "ui_cloud_storage_soft_deleted_note_hour": "含 {size} 待回收空间（1 小时后自动释放）。",
+  "ui_cloud_storage_soft_deleted_note_hours": "含 {size} 待回收空间（{hours} 小时后自动释放）。",
   "ui_cloud_storage_plugins_title": "按插件占用明细",
   "ui_cloud_storage_plugin_detail": "{size} · {count} 个文件",
   "ui_cloud_storage_uninstalled_plugin": "已卸载或未安装插件 ({id})",
@@ -4159,5 +4163,6 @@
   "ui_cloud_storage_retry": "重试",
   "ui_cloud_storage_error_load": "无法加载云空间用量，请重试。",
   "ui_cloud_storage_error_cleanup": "清理云端文件失败，请重试。",
-  "ui_cloud_storage_error_clear_cache": "清理本地云端附件缓存失败，请稍后重试。"
+  "ui_cloud_storage_error_clear_cache": "清理本地云端附件缓存失败，请稍后重试。",
+  "ui_cloud_storage_manage": "管理"
 }

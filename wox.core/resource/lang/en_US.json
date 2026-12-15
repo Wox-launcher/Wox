@@ -4135,7 +4135,7 @@
   "ui_plugin_privacy_url_schemes": "Custom URL schemes",
   "ui_plugin_privacy_url_schemes_desc": "Can open links handled by these apps:",
   "ui_cloud_storage_title": "Cloud Storage",
-  "ui_cloud_storage_tips": "64 KiB minimum billing unit · Identical files in your account are automatically deduplicated.",
+  "ui_cloud_storage_tips": "Encrypted storage for plugin files, images, and attachments. Settings sync does not count toward this quota.",
   "ui_cloud_storage_summary": "Used {used} / {quota}",
   "ui_cloud_storage_trial_tag": "Trial quota",
   "ui_cloud_storage_objects": "{used} / {max} files",
@@ -4145,7 +4145,11 @@
   "ui_cloud_storage_ineligible": "Upgrade to Pass to unlock 1 GB end-to-end encrypted file and attachment sync.",
   "ui_cloud_storage_empty": "No synced cloud files yet.",
   "ui_cloud_storage_dedup_note": "Files referenced by multiple plugins are counted only once in total quota.",
-  "ui_cloud_storage_soft_deleted_note": "Includes {size} pending cleanup (auto-released after 24–72 hours).",
+  "ui_cloud_storage_soft_deleted_note": "Includes {size} pending cleanup (auto-released later).",
+  "ui_cloud_storage_soft_deleted_note_minute": "Includes {size} pending cleanup (auto-released after 1 minute).",
+  "ui_cloud_storage_soft_deleted_note_minutes": "Includes {size} pending cleanup (auto-released after {minutes} minutes).",
+  "ui_cloud_storage_soft_deleted_note_hour": "Includes {size} pending cleanup (auto-released after 1 hour).",
+  "ui_cloud_storage_soft_deleted_note_hours": "Includes {size} pending cleanup (auto-released after {hours} hours).",
   "ui_cloud_storage_plugins_title": "Usage by Plugin",
   "ui_cloud_storage_plugin_detail": "{size} · {count} files",
   "ui_cloud_storage_uninstalled_plugin": "Uninstalled plugin ({id})",
@@ -4159,5 +4163,6 @@
   "ui_cloud_storage_retry": "Retry",
   "ui_cloud_storage_error_load": "Unable to load cloud storage usage. Please try again.",
   "ui_cloud_storage_error_cleanup": "Unable to clean cloud files. Please try again.",
-  "ui_cloud_storage_error_clear_cache": "Failed to clear local cloud attachment cache. Please try again."
+  "ui_cloud_storage_error_clear_cache": "Failed to clear local cloud attachment cache. Please try again.",
+  "ui_cloud_storage_manage": "Manage"
 }

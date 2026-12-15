@@ -28,6 +28,8 @@ from .models.plugin_storage import (
     CopyFileToDataResult,
     EnsureDataFileOption,
     EnsureDataFileResult,
+    SyncDataFileOption,
+    SyncDataFileResult,
 )
 from .models.search import MatchStringsOption, MatchStringsResult
 from .models.hotkey import OnHotkeyOption, OnHotkeyResult
@@ -606,6 +608,10 @@ class PublicAPI(Protocol):
 
     async def ensure_data_file(self, ctx: Context, option: EnsureDataFileOption) -> EnsureDataFileResult:
         """Ensure a synced DataFolder file is locally available, downloading on demand if needed."""
+        ...
+
+    async def sync_data_file(self, ctx: Context, option: SyncDataFileOption) -> SyncDataFileResult:
+        """Enqueue an existing regular file in the plugin's DataFolder for cloud blob sync."""
         ...
 
     async def set_setting(self, ctx: Context, option: SetSettingOption) -> SetSettingResult:

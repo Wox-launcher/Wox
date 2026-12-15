@@ -788,11 +788,31 @@ func (c *cloudSettingsController) closeCloudConfigNotesDialog() {
 	c.settings.invalidateSettingsWindow()
 }
 
+func (c *cloudSettingsController) openCloudStorageDialog() {
+	c.SetStorageDialogOpen(true)
+	c.settings.invalidateSettingsWindow()
+}
+
+func (c *cloudSettingsController) closeCloudStorageDialog() {
+	c.SetStorageDialogOpen(false)
+	c.settings.invalidateSettingsWindow()
+}
+
 // onCloudSettingsKey gives the active account/bootstrap modal exclusive keyboard ownership.
 func (c *cloudSettingsController) onCloudSettingsKey(event woxui.KeyEvent) bool {
 	if c.settings.open && c.ConfigNotesOpen() {
 		if event.Key == woxui.KeyEscape {
 			c.closeCloudConfigNotesDialog()
+		}
+		return true
+	}
+	if c.settings.open && c.StorageDialogOpen() {
+		if event.Key == woxui.KeyEscape {
+			if c.Snapshot().PendingCleanupPluginID != "" {
+				c.CancelCleanupPluginBlobs()
+			} else {
+				c.closeCloudStorageDialog()
+			}
 		}
 		return true
 	}

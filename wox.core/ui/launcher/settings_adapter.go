@@ -75,6 +75,8 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		overlay = a.generalSettings.buildSettingChoicePickerOverlay(snapshot.general.ChoicePicker, snapshot.palette, width, height, frame.Scale)
 	} else if snapshot.cloud.ConfigNotesOpen {
 		overlay = a.cloudSettings.buildCloudConfigNotesOverlay(snapshot, width, height, frame.Scale)
+	} else if snapshot.cloud.StorageDialogOpen {
+		overlay = a.cloudSettings.buildCloudStorageOverlay(snapshot, width, height, frame.Scale)
 	} else if snapshot.cloud.PluginDialog != nil {
 		overlay = a.cloudSettings.buildCloudPluginExclusionOverlay(snapshot.cloud.PluginDialog, snapshot.palette, width, height, frame.Scale)
 	} else if snapshot.cloud.Form != nil {

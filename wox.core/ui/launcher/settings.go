@@ -389,6 +389,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		a.cloudSettings.SetActionMenu("")
 		a.cloudSettings.SetPluginDialog(nil)
 		a.cloudSettings.SetConfigNotesOpen(false)
+		a.cloudSettings.SetStorageDialogOpen(false)
 		a.forms.form = nil
 		a.requirements.requirementForm = nil
 		a.formTables.discardLauncherEditor()
@@ -994,6 +995,7 @@ func (a *App) selectSettingTab(tab string) {
 		a.cloudSettings.SetForm(nil)
 		a.cloudSettings.SetPluginDialog(nil)
 		a.cloudSettings.SetConfigNotesOpen(false)
+		a.cloudSettings.SetStorageDialogOpen(false)
 		if tab != "plugins" {
 			a.pluginSettings.abandonModelManager()
 		}

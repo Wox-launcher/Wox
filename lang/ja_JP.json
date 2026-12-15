@@ -4147,7 +4147,7 @@
   "ui_plugin_privacy_url_schemes": "カスタム URL スキーム",
   "ui_plugin_privacy_url_schemes_desc": "以下のアプリで処理されるリンクを開けます:",
   "ui_cloud_storage_title": "クラウドストレージ",
-  "ui_cloud_storage_tips": "最小課金単位 64 KiB · アカウント内の同一ファイルは自動的に重複排除されます。",
+  "ui_cloud_storage_tips": "プラグインのファイル・画像・添付ファイル用の暗号化ストレージです。設定の同期はこの容量に含まれません。",
   "ui_cloud_storage_summary": "使用済み {used} / {quota}",
   "ui_cloud_storage_trial_tag": "トライアル枠",
   "ui_cloud_storage_objects": "{used} / {max} ファイル",
@@ -4157,7 +4157,11 @@
   "ui_cloud_storage_ineligible": "Pass にアップグレードして、1 GB のエンドツーエンド暗号化ファイル・添付ファイル同期を利用しましょう。",
   "ui_cloud_storage_empty": "同期されたクラウドファイルはまだありません。",
   "ui_cloud_storage_dedup_note": "複数のプラグインから参照されているファイルは、合計容量に1回のみカウントされます。",
-  "ui_cloud_storage_soft_deleted_note": "削除待ちの {size} を含みます（24〜72時間後に自動解放されます）。",
+  "ui_cloud_storage_soft_deleted_note": "削除待ちの {size} を含みます（後ほど自動解放されます）。",
+  "ui_cloud_storage_soft_deleted_note_minute": "削除待ちの {size} を含みます（1分後に自動解放されます）。",
+  "ui_cloud_storage_soft_deleted_note_minutes": "削除待ちの {size} を含みます（{minutes}分後に自動解放されます）。",
+  "ui_cloud_storage_soft_deleted_note_hour": "削除待ちの {size} を含みます（1時間後に自動解放されます）。",
+  "ui_cloud_storage_soft_deleted_note_hours": "削除待ちの {size} を含みます（{hours}時間後に自動解放されます）。",
   "ui_cloud_storage_plugins_title": "プラグイン別使用量",
   "ui_cloud_storage_plugin_detail": "{size} · {count} ファイル",
   "ui_cloud_storage_uninstalled_plugin": "アンインストール済みプラグイン ({id})",
@@ -4171,5 +4175,6 @@
   "ui_cloud_storage_retry": "再試行",
   "ui_cloud_storage_error_load": "クラウドストレージの使用量を読み込めませんでした。もう一度お試しください。",
   "ui_cloud_storage_error_cleanup": "クラウドファイルを整理できませんでした。もう一度お試しください。",
-  "ui_cloud_storage_error_clear_cache": "ローカルのクラウド添付キャッシュの消去に失敗しました。もう一度お試しください。"
+  "ui_cloud_storage_error_clear_cache": "ローカルのクラウド添付キャッシュの消去に失敗しました。もう一度お試しください。",
+  "ui_cloud_storage_manage": "管理"
 }

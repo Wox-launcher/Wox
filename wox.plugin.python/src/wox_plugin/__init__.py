@@ -248,6 +248,8 @@ from .models.plugin_storage import (
     CopyFileToDataResult,
     EnsureDataFileOption,
     EnsureDataFileResult,
+    SyncDataFileOption,
+    SyncDataFileResult,
     StoredPluginSetting,
     PluginSettingEdit,
 )
@@ -517,6 +519,8 @@ __all__: List[str] = [
     "CopyFileToDataResult",
     "EnsureDataFileOption",
     "EnsureDataFileResult",
+    "SyncDataFileOption",
+    "SyncDataFileResult",
     "StoredPluginSetting",
     "PluginSettingEdit",
     "SetSettingOption",
