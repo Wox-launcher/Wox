@@ -202,6 +202,10 @@ func (StubAPI) SyncDataFile(ctx context.Context, option plugin.SyncDataFileOptio
 	return plugin.SyncDataFileResult{}
 }
 
+func (StubAPI) OpenDataFile(ctx context.Context, option plugin.OpenDataFileOption) plugin.OpenDataFileResult {
+	return plugin.OpenDataFileResult{}
+}
+
 func (StubAPI) GetCacheFolder(ctx context.Context) string {
 	return ""
 }

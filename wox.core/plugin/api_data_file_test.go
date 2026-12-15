@@ -531,6 +531,65 @@ func TestSyncDataFile(t *testing.T) {
 	}
 }
 
+func TestOpenDataFile(t *testing.T) {
+	initSingleFileTestLocation(t)
+	ctx := t.Context()
+	inst := sandboxedInstance("open-data-file-test", nil)
+	api := NewAPI(inst)
+
+	origOpen := openDataFileFn
+	origReveal := openDataFileInFolderFn
+	var opened []string
+	var revealed []string
+	openDataFileFn = func(p string) error {
+		opened = append(opened, p)
+		return nil
+	}
+	openDataFileInFolderFn = func(p string) error {
+		revealed = append(revealed, p)
+		return nil
+	}
+	t.Cleanup(func() {
+		openDataFileFn = origOpen
+		openDataFileInFolderFn = origReveal
+	})
+
+	pdf := api.WriteDataFile(ctx, WriteDataFileOption{Path: "attachments/spec.pdf", Data: "pdf"})
+	require.True(t, pdf.Success)
+	sh := api.WriteDataFile(ctx, WriteDataFileOption{Path: "attachments/run.sh", Data: "#!/bin/sh\n"})
+	require.True(t, sh.Success)
+
+	// 1. Regular non-executable file opens directly when Reveal=false.
+	resOpen := api.OpenDataFile(ctx, OpenDataFileOption{Path: "attachments/spec.pdf"})
+	assert.True(t, resOpen.Success)
+	assert.False(t, resOpen.Revealed)
+	assert.Equal(t, []string{pdf.Path}, opened)
+	assert.Empty(t, revealed)
+
+	// 2. Reveal=true reveals in folder instead of opening.
+	resReveal := api.OpenDataFile(ctx, OpenDataFileOption{Path: "attachments/spec.pdf", Reveal: true})
+	assert.True(t, resReveal.Success)
+	assert.True(t, resReveal.Revealed)
+	assert.Equal(t, []string{pdf.Path}, revealed)
+
+	// 3. Executable/script extensions always force reveal and never execute.
+	resScript := api.OpenDataFile(ctx, OpenDataFileOption{Path: "attachments/run.sh"})
+	assert.True(t, resScript.Success)
+	assert.True(t, resScript.Revealed)
+	assert.Equal(t, []string{pdf.Path}, opened)
+	assert.Equal(t, []string{pdf.Path, sh.Path}, revealed)
+
+	// 4. Missing, traversal, and symlink paths are rejected.
+	assert.False(t, api.OpenDataFile(ctx, OpenDataFileOption{Path: "attachments/missing.pdf"}).Success)
+	assert.False(t, api.OpenDataFile(ctx, OpenDataFileOption{Path: "../escape.pdf"}).Success)
+	dataDir := filepath.Dir(filepath.Dir(pdf.Path))
+	outsideFile := filepath.Join(t.TempDir(), "secret.pdf")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("secret"), 0o600))
+	if err := os.Symlink(outsideFile, filepath.Join(dataDir, "leak.pdf")); err == nil {
+		assert.False(t, api.OpenDataFile(ctx, OpenDataFileOption{Path: "leak.pdf"}).Success)
+	}
+}
+
 func TestEnsurePluginDataFileByAbsolutePath(t *testing.T) {
 	if logger == nil {
 		logger = util.CreateLogger(filepath.Join(os.TempDir(), "wox-plugin-tests"))

@@ -525,6 +525,10 @@ var formatGlyphNames = map[string]string{
 	"image-smaller":       "control.remove",
 	"image-larger":        "control.add",
 	"image-delete":        "control.delete",
+	"file-open":           "control.external",
+	"file-download":       "control.download",
+	"file-reveal":         "control.folder-open",
+	"file-doc":            "control.document",
 	"more":                "control.more-horizontal",
 }
 

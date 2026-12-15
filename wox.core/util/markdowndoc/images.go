@@ -6,7 +6,35 @@ import (
 	"strings"
 )
 
-const notesImageRefPrefix = "notes-image:"
+const (
+	notesImageRefPrefix = "notes-image:"
+	notesFileRefPrefix  = "notes-file:"
+)
+
+// ParseNoteFileRef parses a portable notes-file:<id>?size=<bytes> destination.
+func ParseNoteFileRef(dest string) (string, int64) {
+	dest = strings.TrimSpace(dest)
+	dest, rawQuery, _ := strings.Cut(dest, "?")
+	value, ok := strings.CutPrefix(dest, notesFileRefPrefix)
+	if !ok {
+		return "", 0
+	}
+	id := SanitizeNoteImageID(value)
+	if id == "" {
+		return "", 0
+	}
+	var size int64
+	for _, part := range strings.Split(rawQuery, "&") {
+		key, val, hasEq := strings.Cut(part, "=")
+		if !hasEq || key != "size" || val == "" {
+			continue
+		}
+		if parsed, err := strconv.ParseInt(val, 10, 64); err == nil && parsed > 0 {
+			size = parsed
+		}
+	}
+	return id, size
+}
 
 // NoteImageRemoteURL returns a safe http(s) picture address when the block is not a local attachment.
 func NoteImageRemoteURL(image Image) string {

@@ -142,6 +142,7 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"CopyFileToData":              (*IPCHost).handleCopyFileToData,
 	"EnsureDataFile":              (*IPCHost).handleEnsureDataFile,
 	"SyncDataFile":                (*IPCHost).handleSyncDataFile,
+	"OpenDataFile":                (*IPCHost).handleOpenDataFile,
 	"SetSetting":                  (*IPCHost).handleSetSetting,
 	"OnHotkey":                    (*IPCHost).handleOnHotkey,
 	"OnPluginSettingChanged":      (*IPCHost).handleOnPluginSettingChanged,
@@ -412,4 +413,12 @@ func (w *IPCHost) handleSyncDataFile(ctx context.Context, instance *plugin.Insta
 		return nil, fmt.Errorf("failed to unmarshal SyncDataFile option: %w", err)
 	}
 	return instance.API.SyncDataFile(ctx, option), nil
+}
+
+func (w *IPCHost) handleOpenDataFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.OpenDataFileOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal OpenDataFile option: %w", err)
+	}
+	return instance.API.OpenDataFile(ctx, option), nil
 }

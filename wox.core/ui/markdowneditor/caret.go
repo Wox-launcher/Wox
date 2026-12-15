@@ -38,17 +38,20 @@ func alignMarkdownOffset(source, canonical string, offset int) int {
 }
 
 // markdownPreviewSelectionToMarkdown maps a preview caret onto the raw Markdown source.
-func markdownPreviewSelectionToMarkdown(document markdowndoc.Document, ranges []woxcomponent.MarkdownBlockRange, selection woxui.TextSelection, imageBlock, tableBlock int, mapped markdowndoc.MarkdownCaretMap) woxui.TextSelection {
+func markdownPreviewSelectionToMarkdown(document markdowndoc.Document, ranges []woxcomponent.MarkdownBlockRange, selection woxui.TextSelection, imageBlock, fileBlock, tableBlock int, mapped markdowndoc.MarkdownCaretMap) woxui.TextSelection {
 	limit := utf8.RuneCountInString(mapped.Markdown)
 	return woxui.TextSelection{
-		Anchor: markdownPreviewOffsetToMarkdown(document, ranges, selection.Anchor, imageBlock, tableBlock, mapped, limit),
-		Focus:  markdownPreviewOffsetToMarkdown(document, ranges, selection.Focus, imageBlock, tableBlock, mapped, limit),
+		Anchor: markdownPreviewOffsetToMarkdown(document, ranges, selection.Anchor, imageBlock, fileBlock, tableBlock, mapped, limit),
+		Focus:  markdownPreviewOffsetToMarkdown(document, ranges, selection.Focus, imageBlock, fileBlock, tableBlock, mapped, limit),
 	}
 }
 
 // markdownPreviewOffsetToMarkdown maps one preview rune offset onto Markdown.
-func markdownPreviewOffsetToMarkdown(document markdowndoc.Document, ranges []woxcomponent.MarkdownBlockRange, offset, imageBlock, tableBlock int, mapped markdowndoc.MarkdownCaretMap, limit int) int {
+func markdownPreviewOffsetToMarkdown(document markdowndoc.Document, ranges []woxcomponent.MarkdownBlockRange, offset, imageBlock, fileBlock, tableBlock int, mapped markdowndoc.MarkdownCaretMap, limit int) int {
 	block := imageBlock
+	if block < 0 {
+		block = fileBlock
+	}
 	if block < 0 {
 		block = tableBlock
 	}
@@ -75,20 +78,22 @@ func markdownPreviewOffsetToMarkdown(document markdowndoc.Document, ranges []wox
 }
 
 // markdownCaretTarget finds the preview block and intra-block offset for a Markdown caret.
-func markdownCaretTarget(document markdowndoc.Document, mapped markdowndoc.MarkdownCaretMap, offset int) (block, imageBlock, tableBlock, textOff int) {
+func markdownCaretTarget(document markdowndoc.Document, mapped markdowndoc.MarkdownCaretMap, offset int) (block, imageBlock, fileBlock, tableBlock, textOff int) {
 	span := markdownDocBlockAt(mapped, offset)
 	block = span.Index
 	if block < 0 || block >= len(document.Blocks) {
-		return 0, -1, -1, 0
+		return 0, -1, -1, -1, 0
 	}
 	textOff = markdowndoc.MarkdownTextOffset(document.Blocks[block], max(0, offset-span.TextStart))
 	switch document.Blocks[block].Type {
 	case markdowndoc.BlockImage:
-		return block, block, -1, 0
+		return block, block, -1, -1, 0
+	case markdowndoc.BlockFile:
+		return block, -1, block, -1, 0
 	case markdowndoc.BlockTable:
-		return block, -1, block, 0
+		return block, -1, -1, block, 0
 	default:
-		return block, -1, -1, textOff
+		return block, -1, -1, -1, textOff
 	}
 }
 

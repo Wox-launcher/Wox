@@ -57,6 +57,7 @@ type MarkdownEditorProps struct {
 	OnLinkPress         *Handler              `json:"onLinkPress,omitempty"`
 	OnAttachmentAdd     *Handler              `json:"onAttachmentAdd,omitempty"`
 	OnAttachmentMissing *Handler              `json:"onAttachmentMissing,omitempty"`
+	OnAttachmentPress   *Handler              `json:"onAttachmentPress,omitempty"`
 }
 
 func (p *MarkdownEditorProps) handlers() []namedHandler {
@@ -67,6 +68,7 @@ func (p *MarkdownEditorProps) handlers() []namedHandler {
 		namedHandler{"onZoomChange", p.OnZoomChange},
 		namedHandler{"onAttachmentAdd", p.OnAttachmentAdd},
 		namedHandler{"onAttachmentMissing", p.OnAttachmentMissing},
+		namedHandler{"onAttachmentPress", p.OnAttachmentPress},
 	)
 }
 
@@ -100,12 +102,12 @@ func (p *MarkdownEditorProps) prepare() error {
 }
 
 type editorConfig struct {
-	props                                                      *MarkdownEditorProps
-	id, key                                                    string
-	view                                                       *View
-	host                                                       BuildProps
-	change, link, zoomChange, attachmentAdd, attachmentMissing func(...any)
-	translate                                                  func(string) string
+	props                                                                       *MarkdownEditorProps
+	id, key                                                                     string
+	view                                                                        *View
+	host                                                                        BuildProps
+	change, link, zoomChange, attachmentAdd, attachmentMissing, attachmentPress func(...any)
+	translate                                                                   func(string) string
 }
 type markdownEditorState struct {
 	*markdowneditor.Session
@@ -117,6 +119,7 @@ type markdownEditorState struct {
 	cancel                 context.CancelFunc
 	images                 map[editorImageKey]*editorImageEntry
 	missingNotified        map[string]bool
+	fileLocalCache         map[string]bool
 	imageBytes             int
 	imageSeq               uint64
 	imageInFlight          int
@@ -144,6 +147,7 @@ func buildMarkdownEditor(b *builder, n *Node, id string) widget.Widget {
 		zoomChange:        b.emit(p.OnZoomChange),
 		attachmentAdd:     b.emit(p.OnAttachmentAdd),
 		attachmentMissing: b.emit(p.OnAttachmentMissing),
+		attachmentPress:   b.emit(p.OnAttachmentPress),
 		translate:         b.translate,
 	}
 	return p.Style.wrapControl(b.theme(), widget.Stateful{Key: widget.Key(id), Type: (*markdownEditorState)(nil), Widget: config, CreateState: func() widget.State { return &markdownEditorState{} }})
@@ -154,6 +158,7 @@ func (s *markdownEditorState) InitState(ctx widget.StateContext, value any) {
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.images = make(map[editorImageKey]*editorImageEntry)
 	s.missingNotified = make(map[string]bool)
+	s.fileLocalCache = make(map[string]bool)
 	s.findEditor = widget.NewTextEditingController("")
 	s.linkEditor = widget.NewTextEditingController("")
 	s.findFocus, s.linkFocus = widget.NewFocusNode(), widget.NewFocusNode()
@@ -255,11 +260,13 @@ func (s *markdownEditorState) reset() {
 	s.changed = false
 	s.countDirty = true
 	clear(s.missingNotified)
+	clear(s.fileLocalCache)
 }
 
 func (s *markdownEditorState) DidUpdateWidget(_ widget.StateContext, previous, value any) {
 	old := previous.(editorConfig).props
 	s.config = value.(editorConfig)
+	clear(s.fileLocalCache)
 	oldHandler, newHandler := HandlerID(""), HandlerID("")
 	if old.OnChange != nil {
 		oldHandler = old.OnChange.ID
@@ -281,6 +288,7 @@ func (s *markdownEditorState) DidUpdateWidget(_ widget.StateContext, previous, v
 	}
 	if old.AttachmentDirectory != s.config.props.AttachmentDirectory {
 		clear(s.missingNotified)
+		clear(s.fileLocalCache)
 		s.images = make(map[editorImageKey]*editorImageEntry)
 		s.imageBytes = 0
 		if s.OnInvalidate != nil {
@@ -502,7 +510,7 @@ func (s *markdownEditorState) body(width, height float32, revealCaret, findRevea
 		Controller:         s.Editor,
 		FocusNode:          s.EditorFocus,
 		Autofocus:          c.props.Autofocus,
-		Focused:            (s.EditorFocus.HasFocus() || requestTextFocus) && s.FocusedImageBlock < 0 && s.FocusedTableBlock < 0,
+		Focused:            (s.EditorFocus.HasFocus() || requestTextFocus) && s.FocusedImageBlock < 0 && s.FocusedFileBlock < 0 && s.FocusedTableBlock < 0,
 		Selection:          s.Selection,
 		FindQuery:          query,
 		FindTarget:         target,
@@ -552,7 +560,22 @@ func (s *markdownEditorState) body(width, height float32, revealCaret, findRevea
 		OnImageLeave:          s.FocusTextBesideImage,
 		OnImageScale:          s.ScaleImage,
 		OnImageDelete:         s.DeleteImage,
-		ImageActionLabels:     component.MarkdownImageActionLabels{Smaller: c.translate("i18n:ui_markdown_editor_image_smaller"), Larger: c.translate("i18n:ui_markdown_editor_image_larger"), Delete: c.translate("i18n:ui_markdown_editor_image_delete")},
+		ImageActionLabels:     component.MarkdownImageActionLabels{Smaller: c.translate("i18n:ui_markdown_editor_image_smaller"), Larger: c.translate("i18n:ui_markdown_editor_image_larger"), Delete: c.translate("i18n:ui_markdown_editor_image_delete"), DeleteConfirm: c.translate("i18n:ui_markdown_editor_file_delete_confirm")},
+		FocusedFileBlock: s.FocusedFileBlock,
+		FileLocal:        s.fileLocal,
+		FileCloudLabel:   c.translate("i18n:ui_markdown_editor_file_cloud"),
+		OnFileFocus:      s.FocusFile,
+		OnFileLeave:      s.LeaveFile,
+		OnFileOpen:       func(block int) { s.emitAttachmentPress(block, "open") },
+		OnFileReveal:     func(block int) { s.emitAttachmentPress(block, "reveal") },
+		OnFileDelete:     s.DeleteFile,
+		FileActionLabels: component.MarkdownFileActionLabels{
+			Open:          c.translate("i18n:ui_markdown_editor_file_open"),
+			Download:      c.translate("i18n:ui_markdown_editor_file_download"),
+			Reveal:        c.translate("i18n:ui_markdown_editor_file_reveal"),
+			Delete:        c.translate("i18n:ui_markdown_editor_file_delete"),
+			DeleteConfirm: c.translate("i18n:ui_markdown_editor_file_delete_confirm"),
+		},
 		ReorderTaskLabel:      c.translate("i18n:ui_markdown_editor_reorder_task"),
 		ReorderingTask:        s.TaskReorderFrom,
 		HoveredTask:           s.TaskHover,
@@ -702,6 +725,22 @@ func (s *markdownEditorState) key(e ui.KeyEvent) bool {
 		return s.ChangeListIndent(-1)
 	}
 	if e.Modifiers == 0 {
+		if s.FocusedFileBlock >= 0 {
+			switch e.Key {
+			case ui.KeyEnter:
+				s.emitAttachmentPress(s.FocusedFileBlock, "open")
+				return true
+			case ui.KeyDelete, ui.KeyBackspace:
+				s.DeleteFile(s.FocusedFileBlock)
+				return true
+			case ui.KeyArrowUp, ui.KeyArrowLeft:
+				s.LeaveFile(s.FocusedFileBlock, false)
+				return true
+			case ui.KeyArrowDown, ui.KeyArrowRight:
+				s.LeaveFile(s.FocusedFileBlock, true)
+				return true
+			}
+		}
 		if e.Key == ui.KeyEnter {
 			return s.ContinueBlock()
 		}

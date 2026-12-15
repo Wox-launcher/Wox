@@ -108,3 +108,73 @@ func ReadImageConfig(path string) (image.Config, string, error) {
 	defer file.Close()
 	return image.DecodeConfig(file)
 }
+
+// MaxImportedFileBytes caps non-image attachment imports at the Cloud Blob single-file limit (10 MiB).
+const MaxImportedFileBytes = 10 * 1024 * 1024
+
+// ImportAttachmentFile copies a regular file (up to MaxImportedFileBytes) into the editor attachment directory.
+func ImportAttachmentFile(directory, src string) (File, error) {
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return File{}, fmt.Errorf("file path is required")
+	}
+	info, err := os.Stat(src)
+	if err != nil {
+		return File{}, fmt.Errorf("stat attachment: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return File{}, fmt.Errorf("attachment path is not a regular file")
+	}
+	if info.Size() > MaxImportedFileBytes {
+		return File{}, fmt.Errorf("attachment exceeds %d bytes", MaxImportedFileBytes)
+	}
+	source, err := os.Open(src)
+	if err != nil {
+		return File{}, fmt.Errorf("open attachment: %w", err)
+	}
+	defer source.Close()
+
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return File{}, err
+	}
+	id := uuid.NewString() + noteFileExtension(src)
+	destPath := filepath.Join(directory, id)
+	dest, err := os.Create(destPath)
+	if err != nil {
+		return File{}, fmt.Errorf("create attachment: %w", err)
+	}
+	written, err := io.Copy(dest, io.LimitReader(source, MaxImportedFileBytes+1))
+	if err != nil {
+		dest.Close()
+		_ = os.Remove(destPath)
+		return File{}, fmt.Errorf("copy attachment: %w", err)
+	}
+	if written > MaxImportedFileBytes {
+		dest.Close()
+		_ = os.Remove(destPath)
+		return File{}, fmt.Errorf("attachment exceeds %d bytes", MaxImportedFileBytes)
+	}
+	if err := dest.Close(); err != nil {
+		_ = os.Remove(destPath)
+		return File{}, err
+	}
+	return File{
+		ID:       id,
+		FileName: filepath.Base(src),
+		Size:     written,
+	}, nil
+}
+
+func noteFileExtension(path string) string {
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
+	if ext == "" || len(ext) > 12 {
+		return ""
+	}
+	for i := 0; i < len(ext); i++ {
+		c := ext[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return ""
+		}
+	}
+	return "." + ext
+}

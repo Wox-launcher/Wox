@@ -125,3 +125,34 @@ func TestMarkdownSessionMarkdownRoundTripKeepsBlankLinesBeforeHeadings(t *testin
 		t.Fatalf("preview round trip = %q, want %q", got, before)
 	}
 }
+
+func TestMarkdownSessionFileBlockFocusDeleteAndUndo(t *testing.T) {
+	session := NewSession()
+	session.Load(markdowndoc.Document{Blocks: []markdowndoc.Block{
+		{ID: "f1", Type: markdowndoc.BlockFile, File: &markdowndoc.File{ID: "spec.pdf", FileName: "spec.pdf", Size: 1024}},
+	}})
+	if len(session.Document.Blocks) != 3 || session.Document.Blocks[1].Type != markdowndoc.BlockFile {
+		t.Fatalf("expected edit gaps around BlockFile, got %+v", session.Document.Blocks)
+	}
+
+	session.FocusFile(1)
+	if session.FocusedFileBlock != 1 {
+		t.Fatalf("FocusedFileBlock = %d, want 1", session.FocusedFileBlock)
+	}
+	session.DeleteFile(1)
+	if session.FocusedFileBlock != -1 {
+		t.Fatalf("expected FocusedFileBlock=-1 after delete, got %d", session.FocusedFileBlock)
+	}
+	for _, b := range session.Document.Blocks {
+		if b.Type == markdowndoc.BlockFile {
+			t.Fatalf("expected BlockFile deleted, got %+v", session.Document.Blocks)
+		}
+	}
+
+	if !session.UndoDocument() {
+		t.Fatal("expected UndoDocument to succeed")
+	}
+	if len(session.Document.Blocks) != 3 || session.Document.Blocks[1].Type != markdowndoc.BlockFile || session.FocusedFileBlock != 1 {
+		t.Fatalf("expected BlockFile and focus restored on undo, got blocks=%+v focus=%d", session.Document.Blocks, session.FocusedFileBlock)
+	}
+}

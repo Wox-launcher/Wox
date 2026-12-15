@@ -615,6 +615,95 @@ func TestMarkdownEditorAttachmentAddAndMissingCallbacks(t *testing.T) {
 	require.Equal(t, 8, addPayload[0].Height)
 }
 
+func TestMarkdownEditorFileAttachmentImportSizeLimitAndPress(t *testing.T) {
+	dataDir := t.TempDir()
+	srcDir := t.TempDir()
+	pdfPath := filepath.Join(srcDir, "design.pdf")
+	require.NoError(t, os.WriteFile(pdfPath, []byte("%PDF-1.7 test"), 0o600))
+
+	hugePath := filepath.Join(srcDir, "huge.bin")
+	f, err := os.Create(hugePath)
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate(markdowndoc.MaxImportedFileBytes+1))
+	require.NoError(t, f.Close())
+
+	v := NewView()
+	var events []Event
+	raw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"root": map[string]any{
+			"type": "markdown-editor",
+			"key":  "notes",
+			"props": map[string]any{
+				"value":               "hello",
+				"attachmentDirectory": "attachments",
+				"onAttachmentAdd":     map[string]any{"$handler": "attachAdd"},
+				"onAttachmentPress":   map[string]any{"$handler": "attachPress"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	v.SetTree(mustParse(t, string(raw)))
+
+	host := widget.NewHost(func(info ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{
+			DataFolder: dataDir,
+			Width:      info.Size.Width,
+			Height:     info.Size.Height,
+			OnNodeEvent: func(e Event) {
+				events = append(events, e)
+			},
+		})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	renderLayout(host, 520, 320, 1)
+
+	var editor *markdownEditorState
+	for _, s := range v.editors {
+		editor = s
+	}
+	require.NotNil(t, editor)
+
+	// 1. Inserting a <= 10 MiB non-image file creates a BlockFile and emits onAttachmentAdd.
+	require.True(t, editor.insertFiles([]string{pdfPath}))
+	require.Len(t, events, 1)
+	require.Equal(t, HandlerID("attachAdd"), events[0].Handler)
+	var addPayload []MarkdownEditorAttachmentEvent
+	require.NoError(t, json.Unmarshal(events[0].Args, &addPayload))
+	require.Len(t, addPayload, 1)
+	require.Equal(t, "file", addPayload[0].Kind)
+	require.Equal(t, int64(13), addPayload[0].Size)
+	require.Equal(t, "design.pdf", addPayload[0].FileName)
+	require.Equal(t, "attachments/"+addPayload[0].ID, addPayload[0].Path)
+
+	// 2. Render with the BlockFile card and trigger Open + Reveal actions.
+	renderLayout(host, 520, 320, 1)
+	events = nil
+	fileBlock := -1
+	for i, b := range editor.Document.Blocks {
+		if b.Type == markdowndoc.BlockFile {
+			fileBlock = i
+			break
+		}
+	}
+	require.GreaterOrEqual(t, fileBlock, 0)
+	editor.emitAttachmentPress(fileBlock, "open")
+	editor.emitAttachmentPress(fileBlock, "reveal")
+	require.Len(t, events, 2)
+	var press1, press2 []MarkdownEditorAttachmentPressEvent
+	require.NoError(t, json.Unmarshal(events[0].Args, &press1))
+	require.NoError(t, json.Unmarshal(events[1].Args, &press2))
+	require.Equal(t, "open", press1[0].Action)
+	require.Equal(t, "reveal", press2[0].Action)
+	require.Equal(t, addPayload[0].ID, press1[0].ID)
+
+	// 3. Inserting a > 10 MiB file falls back to a link paragraph without emitting onAttachmentAdd.
+	events = nil
+	require.True(t, editor.insertFiles([]string{hugePath}))
+	require.Empty(t, events)
+}
+
 func TestMarkdownEditorEnsureAttachmentMaterializesBeforeMissingEvent(t *testing.T) {
 	dataDir := t.TempDir()
 	srcImgPath := filepath.Join(t.TempDir(), "cloud.png")

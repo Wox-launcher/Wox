@@ -449,6 +449,36 @@ pub struct SyncDataFileResult {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
+pub struct OpenDataFileOption {
+    pub path: String,
+    pub reveal: bool,
+}
+
+impl OpenDataFileOption {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            reveal: false,
+        }
+    }
+
+    pub fn with_reveal(mut self, reveal: bool) -> Self {
+        self.reveal = reveal;
+        self
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct OpenDataFileResult {
+    pub success: bool,
+    pub revealed: bool,
+    pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
 pub struct DbRenameResult {
     pub success: bool,
     pub err_msg: String,

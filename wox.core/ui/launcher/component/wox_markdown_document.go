@@ -51,17 +51,18 @@ type markdownDocInlineStyle struct {
 	link                                  string
 }
 
-// MarkdownDocumentSegment is one linear text run or one structural table/image block.
+// MarkdownDocumentSegment is one linear text run or one structural table/image/file block.
 type MarkdownDocumentSegment struct {
 	Start int
 	End   int
 	Table bool
 	Image bool
+	File  bool
 }
 
 // Structural reports segments that render outside the linear text field.
 func (s MarkdownDocumentSegment) Structural() bool {
-	return s.Table || s.Image
+	return s.Table || s.Image || s.File
 }
 
 var markdownDocInlineRules = []struct {
@@ -464,7 +465,7 @@ func parseMarkdownDocBlock(raw string, previous markdowndoc.BlockType, checked b
 	if raw == "---" || raw == "────────" {
 		return markdowndoc.BlockDivider, false, 0, ""
 	}
-	if previous == markdowndoc.BlockBullet || previous == markdowndoc.BlockOrdered || previous == markdowndoc.BlockTask || previous == markdowndoc.BlockQuote || previous == markdowndoc.BlockDivider || previous == markdowndoc.BlockTable || previous == markdowndoc.BlockImage {
+	if previous == markdowndoc.BlockBullet || previous == markdowndoc.BlockOrdered || previous == markdowndoc.BlockTask || previous == markdowndoc.BlockQuote || previous == markdowndoc.BlockDivider || previous == markdowndoc.BlockTable || previous == markdowndoc.BlockImage || previous == markdowndoc.BlockFile {
 		previous = markdowndoc.BlockParagraph
 	}
 	return previous, checked && previous == markdowndoc.BlockTask, 0, raw
@@ -1365,6 +1366,10 @@ func CloneMarkdownDocument(document markdowndoc.Document) markdowndoc.Document {
 			image := *block.Image
 			clone.Blocks[index].Image = &image
 		}
+		if block.File != nil {
+			file := *block.File
+			clone.Blocks[index].File = &file
+		}
 	}
 	return clone
 }
@@ -1389,7 +1394,13 @@ func markdownDocumentSegments(document markdowndoc.Document) []MarkdownDocumentS
 		if start < index {
 			segments = append(segments, MarkdownDocumentSegment{Start: start, End: index})
 		}
-		segments = append(segments, MarkdownDocumentSegment{Start: index, End: index + 1, Table: block.Type == markdowndoc.BlockTable, Image: block.Type == markdowndoc.BlockImage})
+		segments = append(segments, MarkdownDocumentSegment{
+			Start: index,
+			End:   index + 1,
+			Table: block.Type == markdowndoc.BlockTable,
+			Image: block.Type == markdowndoc.BlockImage,
+			File:  block.Type == markdowndoc.BlockFile,
+		})
 		start = index + 1
 	}
 	if start < len(document.Blocks) || len(segments) == 0 {
@@ -1467,22 +1478,25 @@ func ensureMarkdownDocumentHasTextBlock(document markdowndoc.Document) markdownd
 	return ensureMarkdownImageEditGaps(document)
 }
 
-// ensureMarkdownImageEditGaps keeps empty paragraphs around images so clicks and arrow keys can land a caret.
+// ensureMarkdownImageEditGaps keeps empty paragraphs around images and files so clicks and arrow keys can land a caret.
 func ensureMarkdownImageEditGaps(document markdowndoc.Document) markdowndoc.Document {
 	if len(document.Blocks) == 0 {
 		return document
 	}
+	isAttachment := func(t markdowndoc.BlockType) bool {
+		return t == markdowndoc.BlockImage || t == markdowndoc.BlockFile
+	}
 	blocks := make([]markdowndoc.Block, 0, len(document.Blocks)+2)
-	if document.Blocks[0].Type == markdowndoc.BlockImage {
+	if isAttachment(document.Blocks[0].Type) {
 		blocks = append(blocks, markdowndoc.Block{ID: uuid.NewString(), Type: markdowndoc.BlockParagraph})
 	}
 	for index, block := range document.Blocks {
-		if index > 0 && document.Blocks[index-1].Type == markdowndoc.BlockImage && block.Type == markdowndoc.BlockImage {
+		if index > 0 && isAttachment(document.Blocks[index-1].Type) && isAttachment(block.Type) {
 			blocks = append(blocks, markdowndoc.Block{ID: uuid.NewString(), Type: markdowndoc.BlockParagraph})
 		}
 		blocks = append(blocks, block)
 	}
-	if blocks[len(blocks)-1].Type == markdowndoc.BlockImage {
+	if isAttachment(blocks[len(blocks)-1].Type) {
 		blocks = append(blocks, markdowndoc.Block{ID: uuid.NewString(), Type: markdowndoc.BlockParagraph})
 	}
 	document.Blocks = blocks

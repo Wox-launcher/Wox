@@ -727,6 +727,7 @@ class WoxViewMarkdownEditorProps(TypedDict, total=False):
     label: str
     onAttachmentAdd: WoxViewHandler | None
     onAttachmentMissing: WoxViewHandler | None
+    onAttachmentPress: WoxViewHandler | None
     onChange: WoxViewHandler | None
     onContextMenu: WoxViewHandler | None
     onDoubleTap: WoxViewHandler | None
@@ -3004,6 +3005,7 @@ class WoxViewWindowTitlebarPropsShortcutsItem(TypedDict):
 
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItem(TypedDict, total=False):
     checked: bool
+    file: WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemFileVariant1 | None
     id: str
     image: WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemImageVariant1 | None
     indent: int
@@ -3030,6 +3032,12 @@ class WoxViewTablePropsRowsItemActionsItemRequired(TypedDict):
 class WoxViewTablePropsRowsItemActionsItem(WoxViewTablePropsRowsItemActionsItemRequired, total=False):
     disabled: bool
     icon: str
+
+
+class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemFileVariant1(TypedDict, total=False):
+    fileName: str
+    id: str
+    size: int
 
 
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemImageVariant1(TypedDict, total=False):

@@ -76,9 +76,12 @@ func PluginDetailPreviewView(props PluginDetailPreviewProps) woxwidget.Widget {
 	hasBadges := len(chips) > 0
 	headerHeight := PluginDetailPreviewHeaderHeight(props.Width, props.Height, props.DensityScale, hasBadges)
 
+	iconSize := s(36)
+	iconGap := s(10)
+	textIndent := float32(0)
 	var icon woxwidget.Widget
 	if props.HasIcon {
-		iconSize := s(36)
+		textIndent = iconSize + iconGap
 		if props.Icon != nil {
 			icon = woxwidget.Image{Source: props.Icon, Width: iconSize, Height: iconSize, Fit: woxwidget.ImageFitContain}
 		} else {
@@ -102,11 +105,14 @@ func PluginDetailPreviewView(props PluginDetailPreviewProps) woxwidget.Widget {
 			Color: props.Theme.ResultSubtitle,
 		})
 	}
-	titleRow := woxwidget.Flex{
-		Axis:               woxwidget.Horizontal,
-		Gap:                s(8),
-		CrossAxisAlignment: woxwidget.CrossAxisCenter,
-		Children:           titleChildren,
+	titleRow := woxwidget.Keyed{
+		Key: woxwidget.Key("plugin-preview-title"),
+		Child: woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                s(8),
+			CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children:           titleChildren,
+		},
 	}
 
 	authorChildren := make([]woxwidget.Widget, 0, 1+len(props.Statistics))
@@ -198,28 +204,35 @@ func PluginDetailPreviewView(props PluginDetailPreviewProps) woxwidget.Widget {
 	})
 	identityRow := woxwidget.Flex{
 		Axis:               woxwidget.Horizontal,
-		Gap:                s(10),
+		Gap:                iconGap,
 		CrossAxisAlignment: woxwidget.CrossAxisCenter,
 		Children:           identityChildren,
 	}
 
 	padX := s(14)
 	innerWidth := max(float32(0), props.Width-2*padX)
-	descriptionBlock := woxwidget.Keyed{
-		Key: "plugin-preview-description",
-		Child: woxwidget.TextBlock{
-			Value:         props.Description,
-			Width:         innerWidth,
-			MaxLines:      2,
-			MinLineHeight: s(18),
-			Style:         woxui.TextStyle{Size: s(12)},
-			Color:         props.Theme.PreviewText,
+	descriptionWidth := max(float32(0), innerWidth-textIndent)
+	descriptionBlock := woxwidget.Container{
+		Padding: woxwidget.Insets{Left: textIndent},
+		Child: woxwidget.Keyed{
+			Key: "plugin-preview-description",
+			Child: woxwidget.TextBlock{
+				Value:         props.Description,
+				Width:         descriptionWidth,
+				MaxLines:      2,
+				MinLineHeight: s(18),
+				Style:         woxui.TextStyle{Size: s(12)},
+				Color:         props.Theme.PreviewText,
+			},
 		},
 	}
 
 	headerLines := []woxwidget.Widget{identityRow}
 	if hasBadges && !inlineBadges {
-		headerLines = append(headerLines, badgesRow)
+		headerLines = append(headerLines, woxwidget.Container{
+			Padding: woxwidget.Insets{Left: textIndent},
+			Child:   badgesRow,
+		})
 	}
 	headerLines = append(headerLines, descriptionBlock)
 

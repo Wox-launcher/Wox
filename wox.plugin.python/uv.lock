@@ -624,7 +624,7 @@ wheels = [
 
 [[package]]
 name = "wox-plugin"
-version = "0.0.104"
+version = "0.0.105"
 source = { editable = "." }
 
 [package.optional-dependencies]

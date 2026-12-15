@@ -216,6 +216,11 @@ func TestWoxMarkdownEditorPlacesImageDeleteOnTheRight(t *testing.T) {
 	if !left["notes.editor.image.img.image-smaller"] || !left["notes.editor.image.img.image-larger"] {
 		t.Fatalf("left image actions = %#v, want scale controls on the left", left)
 	}
+	confirmWidget, ok := toolbar.Children[1].(woxwidget.Stateful)
+	confirmProps, okProps := confirmWidget.Widget.(ConfirmIconButtonProps)
+	if !ok || !okProps || !confirmProps.Tooltip {
+		t.Fatalf("image delete button = %#v, want WoxConfirmIconButton with Tooltip=true", toolbar.Children[1])
+	}
 }
 
 func TestWoxMarkdownEditorKeepsImageSkeletonWithoutFilename(t *testing.T) {
@@ -536,6 +541,10 @@ func collectMarkdownTableIDs(widget woxwidget.Widget, ids map[string]bool) {
 	case woxwidget.Stateful:
 		if child, ok := typed.Widget.(woxwidget.Widget); ok {
 			collectMarkdownTableIDs(child, ids)
+		} else if props, ok := typed.Widget.(TooltipProps); ok {
+			collectMarkdownTableIDs(props.Child, ids)
+		} else if props, ok := typed.Widget.(ConfirmIconButtonProps); ok {
+			ids[props.ID] = true
 		} else if props, ok := typed.Widget.(IconButtonProps); ok {
 			ids[props.ID] = true
 		}

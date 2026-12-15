@@ -101,6 +101,7 @@ var apiHandlers = map[string]apiHandler{
 	"CopyFileToData":              handleCopyFileToData,
 	"EnsureDataFile":              handleEnsureDataFile,
 	"SyncDataFile":                handleSyncDataFile,
+	"OpenDataFile":                handleOpenDataFile,
 	"GetCacheFolder":              handleGetCacheFolder,
 	"ReadCache":                   handleReadCache,
 	"WriteCache":                  handleWriteCache,
@@ -1006,6 +1007,14 @@ func handleSyncDataFile(_ *WasmPlugin, ctx context.Context, api plugin.API, raw 
 		return nil, err
 	}
 	return api.SyncDataFile(ctx, option), nil
+}
+
+func handleOpenDataFile(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.OpenDataFileOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.OpenDataFile(ctx, option), nil
 }
 
 func handleRegisterPluginTool(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {

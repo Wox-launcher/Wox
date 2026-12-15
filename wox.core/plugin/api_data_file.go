@@ -18,6 +18,12 @@ import (
 	"sync"
 	"wox/cloudsync"
 	"wox/util"
+	"wox/util/shell"
+)
+
+var (
+	openDataFileFn         = shell.Open
+	openDataFileInFolderFn = shell.OpenFileInFolder
 )
 
 const (
@@ -168,6 +174,19 @@ type SyncDataFileResult struct {
 	Size       int64              `json:"Size,omitempty"`
 	SyncStatus DataFileSyncStatus `json:"SyncStatus,omitempty"`
 	ErrMsg     string             `json:"ErrMsg,omitempty"`
+}
+
+// OpenDataFileOption opens or reveals a regular file inside the plugin's DataFolder.
+type OpenDataFileOption struct {
+	Path   string `json:"Path"`
+	Reveal bool   `json:"Reveal,omitempty"`
+}
+
+// OpenDataFileResult reports whether opening or revealing the DataFolder file succeeded.
+type OpenDataFileResult struct {
+	Success  bool   `json:"Success"`
+	Revealed bool   `json:"Revealed,omitempty"`
+	ErrMsg   string `json:"ErrMsg,omitempty"`
 }
 
 func validateRelativeDataPath(raw string) (string, error) {
@@ -843,6 +862,51 @@ func (a *APIImpl) SyncDataFile(ctx context.Context, option SyncDataFileOption) S
 		Size:       info.Size(),
 		SyncStatus: syncStatus,
 	}
+}
+
+func isExecutableDataFileExt(ext string) bool {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".app", ".exe", ".bat", ".cmd", ".com", ".msi", ".ps1",
+		".sh", ".bash", ".zsh", ".command", ".vbs", ".vbe", ".js", ".jse",
+		".wsf", ".wsh", ".jar", ".scr", ".lnk", ".desktop", ".dmg", ".pkg", ".run", ".appimage":
+		return true
+	default:
+		return false
+	}
+}
+
+// OpenDataFile opens a regular file inside this plugin's DataFolder, or reveals it in the file manager
+// when Reveal is true or the file extension is executable/script-like.
+func (a *APIImpl) OpenDataFile(_ context.Context, option OpenDataFileOption) OpenDataFileResult {
+	directory, fullPath, relative, err := a.resolvePluginDataFile(option.Path)
+	if err != nil {
+		return OpenDataFileResult{ErrMsg: err.Error()}
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return OpenDataFileResult{ErrMsg: err.Error()}
+	}
+	defer root.Close()
+
+	info, err := root.Stat(filepath.FromSlash(relative))
+	if err != nil {
+		return OpenDataFileResult{ErrMsg: err.Error()}
+	}
+	if !info.Mode().IsRegular() {
+		return OpenDataFileResult{ErrMsg: "path is not a regular file"}
+	}
+
+	reveal := option.Reveal || isExecutableDataFileExt(filepath.Ext(relative))
+	if reveal {
+		if err := openDataFileInFolderFn(fullPath); err != nil {
+			return OpenDataFileResult{ErrMsg: err.Error()}
+		}
+		return OpenDataFileResult{Success: true, Revealed: true}
+	}
+	if err := openDataFileFn(fullPath); err != nil {
+		return OpenDataFileResult{ErrMsg: err.Error()}
+	}
+	return OpenDataFileResult{Success: true, Revealed: false}
 }
 
 func (a *APIImpl) loadBlobFileRef(ctx context.Context, relSlash string) (cloudsync.BlobRef, bool) {

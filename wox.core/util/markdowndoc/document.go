@@ -28,6 +28,7 @@ const (
 	BlockDivider   BlockType = "divider"
 	BlockTable     BlockType = "table"
 	BlockImage     BlockType = "image"
+	BlockFile      BlockType = "file"
 	MaximumIndent            = 2
 )
 
@@ -125,6 +126,50 @@ func (img *Image) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// File is a non-image file attachment block. Local attachments use ID (bytes stay on disk).
+type File struct {
+	ID       string `json:"id"`
+	FileName string `json:"fileName,omitempty"`
+	Size     int64  `json:"size,omitempty"`
+}
+
+// UnmarshalJSON accepts whole-number JSON floats for Size while preserving strict unknown-field rejection.
+func (f *File) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	var raw struct {
+		ID       string   `json:"id"`
+		FileName string   `json:"fileName,omitempty"`
+		Size     *float64 `json:"size,omitempty"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("unexpected trailing JSON token in file")
+		}
+		return err
+	}
+	var size int64
+	if raw.Size != nil {
+		if math.IsNaN(*raw.Size) || math.IsInf(*raw.Size, 0) || *raw.Size < 0 || *raw.Size > float64(math.MaxInt64) {
+			return fmt.Errorf("file size out of range")
+		}
+		size = int64(math.Round(*raw.Size))
+	}
+	*f = File{
+		ID:       raw.ID,
+		FileName: raw.FileName,
+		Size:     size,
+	}
+	return nil
+}
+
 // Block is one editable block in a Markdown document.
 type Block struct {
 	ID      string    `json:"id"`
@@ -135,11 +180,12 @@ type Block struct {
 	Spans   []Span    `json:"spans,omitempty"`
 	Table   *Table    `json:"table,omitempty"`
 	Image   *Image    `json:"image,omitempty"`
+	File    *File     `json:"file,omitempty"`
 }
 
-// IsStructural reports blocks that sit outside the linear text field, such as tables and images.
+// IsStructural reports blocks that sit outside the linear text field, such as tables, images, and files.
 func (b Block) IsStructural() bool {
-	return b.Type == BlockTable || b.Type == BlockImage
+	return b.Type == BlockTable || b.Type == BlockImage || b.Type == BlockFile
 }
 
 // Document is the versioned rich-text payload exchanged with the Markdown editor.

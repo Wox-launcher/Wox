@@ -186,17 +186,49 @@ func TestPluginDetailPreviewLayoutBoundsKeepAllBadgesVisible(t *testing.T) {
 		require.LessOrEqual(t, starsBounds.X+starsBounds.Width, downloadsBounds.X)
 		require.LessOrEqual(t, downloadsBounds.X+downloadsBounds.Width, width)
 
+		titleBounds, ok := host.BoundsForKey("plugin-preview-title")
+		require.True(t, ok, "missing bounds for plugin-preview-title at width %.0f", width)
 		descBounds, ok := host.BoundsForKey("plugin-preview-description")
 		require.True(t, ok, "missing bounds for plugin-preview-description at width %.0f", width)
-		require.Equal(t, width-28, descBounds.Width, "description must always get full inner width at width %.0f", width)
+		require.Equal(t, titleBounds.X, descBounds.X, "description must align with title left edge at width %.0f", width)
+		require.Equal(t, float32(60), descBounds.X, "description must indent past icon at width %.0f", width)
+		require.Equal(t, width-28-46, descBounds.Width, "description must reserve icon indent width at width %.0f", width)
 
 		runtimeBounds, _ = host.BoundsForKey("plugin-preview-runtime")
 		if width >= 450 {
 			require.LessOrEqual(t, downloadsBounds.X+downloadsBounds.Width, runtimeBounds.X, "badges must sit to the right of author/stats at wide width")
 			require.LessOrEqual(t, runtimeBounds.Y+runtimeBounds.Height, descBounds.Y, "badges must sit above description at wide width")
 		} else {
+			require.GreaterOrEqual(t, runtimeBounds.X, descBounds.X, "stacked badges must align with description at narrow width")
 			require.LessOrEqual(t, downloadsBounds.Y+downloadsBounds.Height, runtimeBounds.Y, "badges must stack below author/stats at narrow width")
 			require.LessOrEqual(t, runtimeBounds.Y+runtimeBounds.Height, descBounds.Y, "badges must sit above description at narrow width")
 		}
 	}
+}
+
+func TestPluginDetailPreviewDescriptionWithoutIconUsesFullInnerWidth(t *testing.T) {
+	host := woxwidget.NewHost(func(frame woxui.FrameInfo) woxwidget.Widget {
+		return PluginDetailPreviewView(PluginDetailPreviewProps{
+			Width:        frame.Size.Width,
+			Height:       frame.Size.Height,
+			DensityScale: 1,
+			Theme:        woxcomponent.Theme{},
+			Name:         "Obsidian",
+			Description:  "Wox plugin to manage obsidian vault notes",
+			Author:       "qianlifeng",
+			Version:      "1.1.0",
+			HasIcon:      false,
+		})
+	})
+	host.AttachServices(terminalPreviewHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 500, Height: 480}, Scale: 1})
+	defer host.Dispose()
+
+	titleBounds, ok := host.BoundsForKey("plugin-preview-title")
+	require.True(t, ok)
+	descBounds, ok := host.BoundsForKey("plugin-preview-description")
+	require.True(t, ok)
+	require.Equal(t, float32(14), titleBounds.X)
+	require.Equal(t, float32(14), descBounds.X)
+	require.Equal(t, float32(500-28), descBounds.Width)
 }

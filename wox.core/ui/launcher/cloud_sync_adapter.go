@@ -983,8 +983,13 @@ func (c *cloudSettingsController) cloudConfigNotesViewProps(snapshot settingsSna
 			Tooltip: c.language.translate("i18n:" + tooltip),
 		})
 	}
+	countLabel := ""
+	if len(items) > 0 {
+		countLabel = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_config_notes_count"), "{count}", fmt.Sprint(len(items)))
+	}
 	return launcherview.CloudConfigNotesProps{
 		SectionLabel: c.language.translate("i18n:ui_cloud_sync_config_notes"),
+		CountLabel:   countLabel,
 		Tips:         c.language.translate("i18n:ui_cloud_sync_config_notes_tips"),
 		ViewLabel:    c.language.translate("i18n:ui_cloud_sync_config_notes_view"),
 		CloseLabel:   c.language.translate("i18n:ui_close"),

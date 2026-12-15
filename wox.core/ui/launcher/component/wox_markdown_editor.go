@@ -73,6 +73,16 @@ type MarkdownEditorProps struct {
 	OnImageScale          func(block, delta int)
 	OnImageDelete         func(block int)
 	OnImageActionHover    func(inside bool, label string, bounds woxui.Rect)
+	FocusedFileBlock      int
+	FileLocal             func(markdowndoc.File) bool
+	FileCloudLabel        string
+	OnFileFocus           func(block int)
+	OnFileLeave           func(block int, after bool)
+	OnFileOpen            func(block int)
+	OnFileReveal          func(block int)
+	OnFileDelete          func(block int)
+	OnFileActionHover     func(inside bool, label string, bounds woxui.Rect)
+	FileActionLabels      MarkdownFileActionLabels
 	OnTextFocus           func(segmentStart int)
 	ImageActionLabels     MarkdownImageActionLabels
 	ReorderTaskLabel      string
@@ -100,6 +110,9 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 	if props.FocusedImageBlock < 0 {
 		props.FocusedImageBlock = -1
 	}
+	if props.FocusedFileBlock < 0 {
+		props.FocusedFileBlock = -1
+	}
 	if props.ActiveSegmentStart < 0 {
 		props.ActiveSegmentStart = -1
 	}
@@ -124,6 +137,15 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 			padding := markdownEditorEdgePadding(props.Padding, len(children) == 0)
 			width := max(float32(0), props.Width-props.Padding.Left-props.Padding.Right)
 			child, height := markdownEditorImage(props, segment.Start, block, width)
+			children = append(children, woxwidget.Container{Width: props.Width, Padding: padding, Child: child})
+			contentHeight += padding.Top + height
+			continue
+		}
+		if segment.File {
+			block := props.Document.Blocks[segment.Start]
+			padding := markdownEditorEdgePadding(props.Padding, len(children) == 0)
+			width := max(float32(0), props.Width-props.Padding.Left-props.Padding.Right)
+			child, height := markdownEditorFile(props, segment.Start, block, width)
 			children = append(children, woxwidget.Container{Width: props.Width, Padding: padding, Child: child})
 			contentHeight += padding.Top + height
 			continue
@@ -240,7 +262,7 @@ func markdownEditorTextFieldProps(props MarkdownEditorProps, segment MarkdownDoc
 		focus = props.FocusNode
 		focused = props.Focused
 		// Reclaiming focus after a structural selection would clear it through OnTextFocus.
-		autofocus = props.Autofocus && props.FocusedImageBlock < 0 && props.FocusedTableBlock < 0
+		autofocus = props.Autofocus && props.FocusedImageBlock < 0 && props.FocusedFileBlock < 0 && props.FocusedTableBlock < 0
 		if controller != nil {
 			value = controller.Text()
 		}
@@ -399,7 +421,7 @@ const (
 
 // MarkdownImageActionLabels holds already-translated image structure commands.
 type MarkdownImageActionLabels struct {
-	Smaller, Larger, Delete string
+	Smaller, Larger, Delete, DeleteConfirm string
 }
 
 // DeleteMarkdownImage removes one image block and keeps a text block when the document would be empty.
@@ -578,7 +600,7 @@ func markdownEditorImageToolbar(props MarkdownEditorProps, block int, width floa
 	}
 	id := fmt.Sprintf("%s.image.%s", props.ID, props.Document.Blocks[block].ID)
 	button := func(kind, label string, action func()) woxwidget.Widget {
-		return WoxIconButton(IconButtonProps{
+		btn := WoxIconButton(IconButtonProps{
 			ID: id + "." + kind, Label: label, Icon: FormatGlyph(kind, 16, color),
 			Width: markdownEditorImageToolbarHeight, Height: markdownEditorImageToolbarHeight, Radius: 6,
 			HoverBackground: TitleBarAlpha(color, 20), FocusRingColor: props.Theme.Focus, OnTap: action,
@@ -588,8 +610,34 @@ func markdownEditorImageToolbar(props MarkdownEditorProps, block int, width floa
 				}
 			},
 		})
+		return WoxTooltip(TooltipProps{Key: woxwidget.Key(id + "." + kind + "/hint"), Message: label, Theme: props.Theme, Child: btn})
 	}
 	labels := props.ImageActionLabels
+	deleteLabel := labels.Delete
+	if deleteLabel == "" {
+		deleteLabel = "Delete image"
+	}
+	confirmLabel := labels.DeleteConfirm
+	if confirmLabel == "" {
+		confirmLabel = "Click again to delete"
+	}
+	deleteButton := WoxConfirmIconButton(ConfirmIconButtonProps{
+		ID:           id + ".image-delete",
+		Label:        deleteLabel,
+		ConfirmLabel: confirmLabel,
+		IdleIcon:     FormatGlyph("image-delete", 16, color),
+		Width:        markdownEditorImageToolbarHeight,
+		Height:       markdownEditorImageToolbarHeight,
+		Radius:       6,
+		Tooltip:      true,
+		Theme:        props.Theme,
+		OnDelete:     func() { props.OnImageDelete(block) },
+		OnHoverAt: func(inside bool, bounds woxui.Rect) {
+			if props.OnImageActionHover != nil {
+				props.OnImageActionHover(inside, deleteLabel, bounds)
+			}
+		},
+	})
 	return woxwidget.Container{Width: width, Height: markdownEditorImageToolbarHeight, Child: woxwidget.Flex{
 		Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisSpaceBetween, CrossAxisAlignment: woxwidget.CrossAxisCenter,
 		Children: []woxwidget.Widget{
@@ -597,7 +645,7 @@ func markdownEditorImageToolbar(props MarkdownEditorProps, block int, width floa
 				button("image-smaller", labels.Smaller, func() { props.OnImageScale(block, -markdownEditorImageScaleStep) }),
 				button("image-larger", labels.Larger, func() { props.OnImageScale(block, markdownEditorImageScaleStep) }),
 			}},
-			button("image-delete", labels.Delete, func() { props.OnImageDelete(block) }),
+			deleteButton,
 		},
 	}}
 }

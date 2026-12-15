@@ -46,3 +46,38 @@ func TestFormTableDeleteConfirmationClearsOnMouseLeave(t *testing.T) {
 		t.Fatalf("delete state after mouse leave = hovered %v confirm %v, want both cleared", state.hovered, state.confirm)
 	}
 }
+
+func TestConfirmIconButtonCustomSizeFallbackColorsAndTooltip(t *testing.T) {
+	props := ConfirmIconButtonProps{
+		ID:           "file.delete",
+		Label:        "Delete file",
+		ConfirmLabel: "Click again to delete",
+		IdleIcon:     FormatGlyph("image-delete", 16, woxui.Color{R: 160, G: 160, B: 160, A: 255}),
+		Width:        28,
+		Height:       28,
+		Radius:       6,
+		Tooltip:      true,
+	}
+	idleButton := confirmIconButtonWithState(props, false, nil, nil).(woxwidget.Stateful).Widget.(IconButtonProps)
+	if idleButton.Icon == nil {
+		t.Fatal("expected non-nil Icon when only IdleIcon is provided so hover keeps the icon visible")
+	}
+	button := confirmIconButtonWithState(props, true, nil, nil).(woxwidget.Stateful).Widget.(IconButtonProps)
+	if button.Width != 28 || button.Height != 28 || button.Radius != 6 {
+		t.Fatalf("custom size/radius = (%v, %v, %v), want (28, 28, 6)", button.Width, button.Height, button.Radius)
+	}
+	if button.Background.A == 0 {
+		t.Fatal("expected non-zero fallback error background color when Theme.Error is unset")
+	}
+
+	state := &confirmIconButtonState{}
+	idleTooltip := state.Build(woxwidget.StateContext{}, props).(woxwidget.Stateful).Widget.(TooltipProps)
+	if idleTooltip.Message != props.Label {
+		t.Fatalf("idle tooltip = %q, want %q", idleTooltip.Message, props.Label)
+	}
+	state.confirm = true
+	confirmTooltip := state.Build(woxwidget.StateContext{}, props).(woxwidget.Stateful).Widget.(TooltipProps)
+	if confirmTooltip.Message != props.ConfirmLabel {
+		t.Fatalf("confirm tooltip = %q, want %q", confirmTooltip.Message, props.ConfirmLabel)
+	}
+}

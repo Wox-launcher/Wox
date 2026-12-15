@@ -191,3 +191,16 @@ class SyncDataFileResult:
     size: int = 0
     sync_status: str = ""
     errmsg: str = ""
+
+
+@dataclass
+class OpenDataFileOption:
+    path: str
+    reveal: bool = False
+
+
+@dataclass
+class OpenDataFileResult:
+    success: bool = False
+    revealed: bool = False
+    errmsg: str = ""

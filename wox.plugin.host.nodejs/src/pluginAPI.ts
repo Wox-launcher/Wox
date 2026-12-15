@@ -71,6 +71,8 @@ import {
   EnsureDataFileResult,
   SyncDataFileOption,
   SyncDataFileResult,
+  OpenDataFileOption,
+  OpenDataFileResult,
   SetSettingOption,
   SetSettingResult,
   ShowToastMsgOption,
@@ -408,6 +410,10 @@ export class PluginAPI implements PublicAPI {
 
   async SyncDataFile(ctx: Context, option: SyncDataFileOption): Promise<SyncDataFileResult> {
     return (await this.invokeMethod(ctx, "SyncDataFile", { option: JSON.stringify(option) })) as SyncDataFileResult
+  }
+
+  async OpenDataFile(ctx: Context, option: OpenDataFileOption): Promise<OpenDataFileResult> {
+    return (await this.invokeMethod(ctx, "OpenDataFile", { option: JSON.stringify(option) })) as OpenDataFileResult
   }
 
   async SetSetting(ctx: Context, option: SetSettingOption): Promise<SetSettingResult> {

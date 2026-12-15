@@ -2,6 +2,8 @@ package markdowndoc
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -503,4 +505,62 @@ func noteTestImageBlock(document Document) *Image {
 		}
 	}
 	return nil
+}
+
+func TestFileBlockRoundTripAndImportLimit(t *testing.T) {
+	doc := NormalizeDocument(Document{
+		Version: 1,
+		Blocks: []Block{
+			{ID: "f1", Type: BlockFile, File: &File{ID: "abc.pdf", FileName: "spec.pdf", Size: 2048}},
+		},
+	})
+	if len(doc.Blocks) != 3 || doc.Blocks[0].Type != BlockParagraph || doc.Blocks[1].Type != BlockFile || doc.Blocks[2].Type != BlockParagraph {
+		t.Fatalf("expected edit gaps around BlockFile, got %+v", doc.Blocks)
+	}
+	md := ToMarkdown(doc)
+	if !strings.Contains(md, "[spec.pdf](notes-file:abc.pdf?size=2048)") {
+		t.Fatalf("unexpected markdown for BlockFile: %q", md)
+	}
+	fromMD := ParseMarkdown(md)
+	if len(fromMD.Blocks) < 2 || fromMD.Blocks[1].Type != BlockFile || fromMD.Blocks[1].File == nil || fromMD.Blocks[1].File.ID != "abc.pdf" || fromMD.Blocks[1].File.Size != 2048 {
+		t.Fatalf("markdown round-trip failed: %+v", fromMD.Blocks)
+	}
+	htmlOut := ToHTML(doc)
+	if !strings.Contains(htmlOut, `data-notes-file="abc.pdf"`) || !strings.Contains(htmlOut, `data-notes-file-size="2048"`) {
+		t.Fatalf("unexpected HTML for BlockFile: %q", htmlOut)
+	}
+	fromHTML := ParseHTML(htmlOut)
+	var found *File
+	for _, b := range fromHTML.Blocks {
+		if b.Type == BlockFile && b.File != nil {
+			found = b.File
+		}
+	}
+	if found == nil || found.ID != "abc.pdf" || found.FileName != "spec.pdf" || found.Size != 2048 {
+		t.Fatalf("HTML round-trip failed: %+v", fromHTML.Blocks)
+	}
+
+	// ImportAttachmentFile copies <= 10 MiB and rejects > 10 MiB.
+	dir := t.TempDir()
+	okSrc := filepath.Join(t.TempDir(), "report.pdf")
+	if err := os.WriteFile(okSrc, []byte("pdf-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	imported, err := ImportAttachmentFile(dir, okSrc)
+	if err != nil || imported.FileName != "report.pdf" || imported.Size != 9 || !strings.HasSuffix(imported.ID, ".pdf") {
+		t.Fatalf("ImportAttachmentFile failed: %+v err=%v", imported, err)
+	}
+	bigSrc := filepath.Join(t.TempDir(), "huge.bin")
+	f, err := os.Create(bigSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(MaxImportedFileBytes + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if _, err := ImportAttachmentFile(dir, bigSrc); err == nil {
+		t.Fatal("expected ImportAttachmentFile to reject > 10 MiB file")
+	}
 }

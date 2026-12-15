@@ -320,6 +320,9 @@ type StorageAPI interface {
 	// SyncDataFile enqueues an existing regular file in the plugin's DataFolder for cloud blob sync.
 	SyncDataFile(ctx context.Context, option SyncDataFileOption) SyncDataFileResult
 
+	// OpenDataFile opens or reveals a regular file inside the plugin's DataFolder (forcing reveal for executables/scripts).
+	OpenDataFile(ctx context.Context, option OpenDataFileOption) OpenDataFileResult
+
 	// GetCacheFolder returns this plugin's machine-local cache directory, creating it if needed, or an
 	// empty string on failure. Wox deletes it on uninstall; store settings through GetSetting and
 	// SetSetting instead.

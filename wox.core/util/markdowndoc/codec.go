@@ -78,6 +78,7 @@ func NormalizeDocument(document Document) Document {
 			block.Text = tableToMarkdown(*block.Table)
 			block.Spans = nil
 			block.Image = nil
+			block.File = nil
 			blocks = append(blocks, block)
 			continue
 		}
@@ -85,6 +86,18 @@ func NormalizeDocument(document Document) Document {
 			if image := normalizeNoteImage(block.Image); image != nil {
 				block.Image = image
 				block.Table = nil
+				block.File = nil
+				block.Text = ""
+				block.Spans = nil
+				blocks = append(blocks, block)
+			}
+			continue
+		}
+		if block.Type == BlockFile {
+			if file := normalizeNoteFile(block.File); file != nil {
+				block.File = file
+				block.Table = nil
+				block.Image = nil
 				block.Text = ""
 				block.Spans = nil
 				blocks = append(blocks, block)
@@ -93,6 +106,7 @@ func NormalizeDocument(document Document) Document {
 		}
 		block.Table = nil
 		block.Image = nil
+		block.File = nil
 		block.Spans = normalizeSpans(block.Text, block.Spans)
 		if block.Type == BlockCode && strings.Contains(block.Text, "\n") {
 			// Code stays line-oriented so the fence editor can remap each line.
@@ -110,22 +124,26 @@ func NormalizeDocument(document Document) Document {
 	return EnsureNoteImageEditGaps(document)
 }
 
-// EnsureNoteImageEditGaps keeps an empty paragraph before, after, and between images so the caret can land there.
+func isNoteAttachmentBlock(t BlockType) bool {
+	return t == BlockImage || t == BlockFile
+}
+
+// EnsureNoteImageEditGaps keeps an empty paragraph before, after, and between images/files so the caret can land there.
 func EnsureNoteImageEditGaps(document Document) Document {
 	if len(document.Blocks) == 0 {
 		return document
 	}
 	blocks := make([]Block, 0, len(document.Blocks)+2)
-	if document.Blocks[0].Type == BlockImage {
+	if isNoteAttachmentBlock(document.Blocks[0].Type) {
 		blocks = append(blocks, Block{ID: uuid.NewString(), Type: BlockParagraph})
 	}
 	for index, block := range document.Blocks {
-		if index > 0 && document.Blocks[index-1].Type == BlockImage && block.Type == BlockImage {
+		if index > 0 && isNoteAttachmentBlock(document.Blocks[index-1].Type) && isNoteAttachmentBlock(block.Type) {
 			blocks = append(blocks, Block{ID: uuid.NewString(), Type: BlockParagraph})
 		}
 		blocks = append(blocks, block)
 	}
-	if blocks[len(blocks)-1].Type == BlockImage {
+	if isNoteAttachmentBlock(blocks[len(blocks)-1].Type) {
 		blocks = append(blocks, Block{ID: uuid.NewString(), Type: BlockParagraph})
 	}
 	document.Blocks = blocks
@@ -182,7 +200,7 @@ func validBlockType(blockType BlockType) bool {
 	switch blockType {
 	case BlockParagraph, BlockHeading1, BlockHeading2, BlockHeading3,
 		BlockQuote, BlockCode, BlockBullet, BlockOrdered,
-		BlockTask, BlockDivider, BlockTable, BlockImage:
+		BlockTask, BlockDivider, BlockTable, BlockImage, BlockFile:
 		return true
 	default:
 		return false
@@ -285,6 +303,11 @@ func ToPlainText(document Document) string {
 				lines = append(lines, name)
 			}
 			continue
+		case BlockFile:
+			if name := noteFilePlainLabel(block.File); name != "" {
+				lines = append(lines, name)
+			}
+			continue
 		default:
 			ordered = 1
 		}
@@ -380,6 +403,8 @@ func MapMarkdown(document Document) MarkdownCaretMap {
 			}
 		case BlockImage:
 			value = noteImageMarkdown(block.Image)
+		case BlockFile:
+			value = noteFileMarkdown(block.File)
 		default:
 			ordered = [MaximumIndent + 1]int{1, 1, 1}
 		}
@@ -657,6 +682,8 @@ func ToHTML(document Document) string {
 				}
 			case BlockImage:
 				output.WriteString(noteImageHTML(block.Image))
+			case BlockFile:
+				output.WriteString(noteFileHTML(block.File))
 			default:
 				output.WriteString("<p>" + value + "</p>\n")
 			}
@@ -1002,6 +1029,9 @@ func markdownInlineBlocks(parent ast.Node, source []byte) []Block {
 	if image, ok := standaloneMarkdownImage(parent, source); ok {
 		return []Block{{ID: uuid.NewString(), Type: BlockImage, Image: &image}}
 	}
+	if file, ok := standaloneMarkdownFile(parent, source); ok {
+		return []Block{{ID: uuid.NewString(), Type: BlockFile, File: &file}}
+	}
 	type part struct {
 		image *Image
 		text  string
@@ -1194,6 +1224,18 @@ func htmlBlocks(node *xhtml.Node) []Block {
 		if image := standaloneHTMLImage(node); image != nil {
 			block.Type = BlockImage
 			block.Image = image
+			break
+		}
+		if file := standaloneHTMLFile(node); file != nil {
+			block.Type = BlockFile
+			block.File = file
+			break
+		}
+		block.Text, block.Spans = htmlSelectionText(node)
+	case "a":
+		if file := standaloneHTMLFile(node); file != nil {
+			block.Type = BlockFile
+			block.File = file
 			break
 		}
 		block.Text, block.Spans = htmlSelectionText(node)
@@ -1661,6 +1703,122 @@ func noteImageHTML(image *Image) string {
 		return ""
 	}
 	return fmt.Sprintf("<img alt=\"%s\" data-notes-image=\"%s\"%s>\n", html.EscapeString(noteImagePlainLabel(image)), html.EscapeString(image.ID), attrs)
+}
+
+func normalizeNoteFile(file *File) *File {
+	if file == nil {
+		return nil
+	}
+	id := SanitizeNoteImageID(file.ID)
+	if id == "" {
+		return nil
+	}
+	name := strings.TrimSpace(file.FileName)
+	if name == "" {
+		name = id
+	}
+	size := file.Size
+	if size < 0 {
+		size = 0
+	}
+	return &File{ID: id, FileName: name, Size: size}
+}
+
+func noteFilePlainLabel(file *File) string {
+	if file == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(file.FileName); name != "" {
+		return name
+	}
+	return strings.TrimSpace(file.ID)
+}
+
+func noteFileMarkdown(file *File) string {
+	normalized := normalizeNoteFile(file)
+	if normalized == nil {
+		return ""
+	}
+	label := strings.NewReplacer("[", "", "]", "").Replace(noteFilePlainLabel(normalized))
+	dest := notesFileRefPrefix + normalized.ID
+	if normalized.Size > 0 {
+		dest += fmt.Sprintf("?size=%d", normalized.Size)
+	}
+	return fmt.Sprintf("[%s](%s)", label, dest)
+}
+
+func noteFileHTML(file *File) string {
+	normalized := normalizeNoteFile(file)
+	if normalized == nil {
+		return ""
+	}
+	sizeAttr := ""
+	if normalized.Size > 0 {
+		sizeAttr = fmt.Sprintf(" data-notes-file-size=\"%d\"", normalized.Size)
+	}
+	return fmt.Sprintf("<a class=\"notes-file\" data-notes-file=\"%s\"%s href=\"%s%s\">%s</a>\n",
+		html.EscapeString(normalized.ID), sizeAttr, notesFileRefPrefix, html.EscapeString(normalized.ID), html.EscapeString(noteFilePlainLabel(normalized)))
+}
+
+func standaloneMarkdownFile(node ast.Node, source []byte) (File, bool) {
+	child := node.FirstChild()
+	if child == nil || child.NextSibling() != nil {
+		return File{}, false
+	}
+	link, ok := child.(*ast.Link)
+	if !ok {
+		return File{}, false
+	}
+	id, size := ParseNoteFileRef(string(link.Destination))
+	if id == "" {
+		return File{}, false
+	}
+	var label strings.Builder
+	for textNode := link.FirstChild(); textNode != nil; textNode = textNode.NextSibling() {
+		if t, ok := textNode.(*ast.Text); ok {
+			label.Write(t.Segment.Value(source))
+		}
+	}
+	name := strings.TrimSpace(label.String())
+	if name == "" {
+		name = id
+	}
+	return File{ID: id, FileName: name, Size: size}, true
+}
+
+func standaloneHTMLFile(node *xhtml.Node) *File {
+	link := node
+	if !strings.EqualFold(node.Data, "a") {
+		links := findHTMLElementsByTag(node, "a")
+		if len(links) != 1 {
+			return nil
+		}
+		link = links[0]
+		if strings.TrimSpace(htmlTextExcluding(node, "a")) != "" {
+			return nil
+		}
+	}
+	dataID, _ := htmlAttr(link, "data-notes-file")
+	hrefAttr, _ := htmlAttr(link, "href")
+	sizeAttr, _ := htmlAttr(link, "data-notes-file-size")
+	id := SanitizeNoteImageID(dataID)
+	var size int64
+	if id == "" {
+		id, size = ParseNoteFileRef(hrefAttr)
+	}
+	if id == "" {
+		return nil
+	}
+	if value := strings.TrimSpace(sizeAttr); value != "" {
+		if parsed, err := strconv.ParseInt(value, 10, 64); err == nil && parsed > 0 {
+			size = parsed
+		}
+	}
+	name := strings.TrimSpace(htmlTextExcluding(link))
+	if name == "" {
+		name = id
+	}
+	return &File{ID: id, FileName: name, Size: size}
 }
 
 func standaloneMarkdownImage(node ast.Node, source []byte) (Image, bool) {

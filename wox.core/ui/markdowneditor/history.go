@@ -27,6 +27,7 @@ func (c *Session) RememberDocumentUndo(document markdowndoc.Document, coalesce b
 		segment:          c.ActiveTextSegment,
 		tableBlock:       c.FocusedTableBlock,
 		imageBlock:       c.FocusedImageBlock,
+		fileBlock:        c.FocusedFileBlock,
 		DocumentSelected: c.DocumentSelected,
 	})
 	c.redoDocuments = nil
@@ -40,6 +41,7 @@ func (c *Session) liveUndoEntry() markdownUndoEntry {
 		segment:          c.ActiveTextSegment,
 		tableBlock:       c.FocusedTableBlock,
 		imageBlock:       c.FocusedImageBlock,
+		fileBlock:        c.FocusedFileBlock,
 		DocumentSelected: c.DocumentSelected,
 	}
 }
@@ -72,11 +74,13 @@ func (c *Session) applyUndoEntry(entry markdownUndoEntry) {
 	c.ActiveTextSegment = entry.segment
 	c.FocusedTableBlock = entry.tableBlock
 	c.FocusedImageBlock = entry.imageBlock
+	c.FocusedFileBlock = entry.fileBlock
 	c.DocumentSelected = entry.DocumentSelected
 	c.lastTextEdit = time.Time{}
 	c.syncEditorAfterDocumentChange(entry.Selection)
 	if c.DocumentSelected {
 		c.FocusedImageBlock = -1
+		c.FocusedFileBlock = -1
 		c.FocusedTableBlock = -1
 		c.Editor.SelectAll()
 		c.Selection = c.Editor.State().Selection

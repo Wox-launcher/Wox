@@ -42,11 +42,13 @@ type editorImageEntry struct {
 	failed      bool
 }
 
-// MarkdownEditorAttachmentEvent describes a local image added to attachmentDirectory.
+// MarkdownEditorAttachmentEvent describes a local image or file added to attachmentDirectory.
 type MarkdownEditorAttachmentEvent struct {
 	ID       string `json:"id"`
 	Path     string `json:"path"`
+	Kind     string `json:"kind,omitempty"`
 	FileName string `json:"fileName,omitempty"`
+	Size     int64  `json:"size,omitempty"`
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
 }
@@ -55,6 +57,53 @@ type MarkdownEditorAttachmentEvent struct {
 type MarkdownEditorAttachmentMissingEvent struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
+}
+
+// MarkdownEditorAttachmentPressEvent identifies a user action on a file attachment card.
+type MarkdownEditorAttachmentPressEvent struct {
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	FileName string `json:"fileName,omitempty"`
+	Size     int64  `json:"size,omitempty"`
+	Action   string `json:"action"`
+}
+
+func (s *markdownEditorState) fileLocal(file markdowndoc.File) bool {
+	id := markdowndoc.SanitizeNoteImageID(file.ID)
+	dir := s.attachmentPath()
+	if id == "" || dir == "" {
+		return false
+	}
+	if cached, ok := s.fileLocalCache[id]; ok {
+		return cached
+	}
+	info, err := os.Stat(filepath.Join(dir, id))
+	exists := err == nil && info.Mode().IsRegular()
+	if s.fileLocalCache != nil {
+		s.fileLocalCache[id] = exists
+	}
+	return exists
+}
+
+func (s *markdownEditorState) emitAttachmentPress(blockIndex int, action string) {
+	if s.config.attachmentPress == nil || blockIndex < 0 || blockIndex >= len(s.Document.Blocks) {
+		return
+	}
+	block := s.Document.Blocks[blockIndex]
+	if block.Type != markdowndoc.BlockFile || block.File == nil {
+		return
+	}
+	relPath := s.attachmentRelativePath(block.File.ID)
+	if relPath == "" {
+		return
+	}
+	s.config.attachmentPress(MarkdownEditorAttachmentPressEvent{
+		ID:       block.File.ID,
+		Path:     relPath,
+		FileName: block.File.FileName,
+		Size:     block.File.Size,
+		Action:   action,
+	})
 }
 
 func (s *markdownEditorState) attachmentRelativePath(id string) string {
@@ -72,6 +121,7 @@ func (s *markdownEditorState) attachmentRelativePath(id string) string {
 // retryRecoveredAttachments clears failed local image entries once the underlying file appears on disk,
 // allowing the editor to decode and display newly materialized attachments without resetting edit state.
 func (s *markdownEditorState) retryRecoveredAttachments() {
+	clear(s.fileLocalCache)
 	if len(s.images) == 0 {
 		return
 	}
@@ -321,14 +371,15 @@ func decodeEditorImage(ctx context.Context, source string, isRemote bool, maxDim
 	return ui.DecodeImageMax(bytes.NewReader(data), maxDim)
 }
 
-// insertFiles preserves local bitmap bytes and inserts other files as portable Markdown links.
+// insertFiles preserves local images and <=10 MiB files as synced attachments, falling back to links otherwise.
 func (s *markdownEditorState) insertFiles(paths []string) bool {
 	if s.ReadOnly {
 		return false
 	}
 	dir := s.attachmentPath()
 	var blocks []markdowndoc.Block
-	var added []markdowndoc.Image
+	var addedImages []markdowndoc.Image
+	var addedFiles []markdowndoc.File
 	for _, path := range paths {
 		if dir != "" {
 			if _, _, err := markdowndoc.ReadImageConfig(path); err == nil {
@@ -338,7 +389,17 @@ func (s *markdownEditorState) insertFiles(paths []string) bool {
 					continue
 				}
 				blocks = append(blocks, markdowndoc.Block{Type: markdowndoc.BlockImage, Image: &img})
-				added = append(added, img)
+				addedImages = append(addedImages, img)
+				continue
+			}
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() <= markdowndoc.MaxImportedFileBytes {
+				file, err := markdowndoc.ImportAttachmentFile(dir, path)
+				if err != nil {
+					util.GetLogger().Error(context.Background(), "could not import editor file attachment: "+err.Error())
+					continue
+				}
+				blocks = append(blocks, markdowndoc.Block{Type: markdowndoc.BlockFile, File: &file})
+				addedFiles = append(addedFiles, file)
 				continue
 			}
 		}
@@ -349,14 +410,26 @@ func (s *markdownEditorState) insertFiles(paths []string) bool {
 		return false
 	}
 	if s.config.attachmentAdd != nil {
-		for _, img := range added {
+		for _, img := range addedImages {
 			if relPath := s.attachmentRelativePath(img.ID); relPath != "" {
 				s.config.attachmentAdd(MarkdownEditorAttachmentEvent{
 					ID:       img.ID,
 					Path:     relPath,
+					Kind:     "image",
 					FileName: img.FileName,
 					Width:    img.Width,
 					Height:   img.Height,
+				})
+			}
+		}
+		for _, file := range addedFiles {
+			if relPath := s.attachmentRelativePath(file.ID); relPath != "" {
+				s.config.attachmentAdd(MarkdownEditorAttachmentEvent{
+					ID:       file.ID,
+					Path:     relPath,
+					Kind:     "file",
+					FileName: file.FileName,
+					Size:     file.Size,
 				})
 			}
 		}

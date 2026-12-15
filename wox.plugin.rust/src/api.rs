@@ -5,7 +5,8 @@ use crate::types::{
     CancelDownloadResult, ClearAlarmOption, ClearAlarmResult, ClearAllAlarmsOption,
     ClearAllAlarmsResult, CloseArchiveOption, CloseArchiveResult, ControlAudioOption,
     ControlAudioResult, CopyFileToDataOption, CopyFileToDataResult, CopyParams, CreateAlarmOption,
-    EnsureDataFileOption, EnsureDataFileResult, SyncDataFileOption, SyncDataFileResult,
+    EnsureDataFileOption, EnsureDataFileResult, OpenDataFileOption, OpenDataFileResult,
+    SyncDataFileOption, SyncDataFileResult,
     CreateAlarmResult, CreateWindowOption, CreateWindowResult, DataFileEntry, DbDeleteOption,
     DbDeleteResult, DbExecOption, DbExecResult, DbQueryOption, DbQueryResult, DbRenameOption,
     DbRenameResult, DeleteCacheOption, DeleteCacheResult, DeleteDataFileOption,
@@ -1176,6 +1177,19 @@ impl WoxApi {
     ) -> SyncDataFileResult {
         self.invoke("SyncDataFile", &option)
             .unwrap_or_else(|e| SyncDataFileResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn open_data_file(
+        &self,
+        _ctx: &Context,
+        option: OpenDataFileOption,
+    ) -> OpenDataFileResult {
+        self.invoke("OpenDataFile", &option)
+            .unwrap_or_else(|e| OpenDataFileResult {
                 success: false,
                 err_msg: e,
                 ..Default::default()

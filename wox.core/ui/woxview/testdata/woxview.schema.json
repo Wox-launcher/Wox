@@ -5709,6 +5709,28 @@
                       "checked": {
                         "type": "boolean"
                       },
+                      "file": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "fileName": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "size": {
+                                "type": "integer"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "id": {
                         "type": "string"
                       },
@@ -5938,6 +5960,16 @@
           ]
         },
         "onAttachmentMissing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onAttachmentPress": {
           "anyOf": [
             {
               "$ref": "#/$defs/Handler"

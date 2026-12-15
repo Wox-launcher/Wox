@@ -16,6 +16,7 @@ func (c *Session) FocusTableCell(block, row, column int) {
 	c.DocumentSelected = false
 	c.FocusedTableBlock, c.FocusedTableRow, c.FocusedTableCol = block, row, column
 	c.FocusedImageBlock = -1
+	c.FocusedFileBlock = -1
 	c.invalidate()
 }
 
@@ -141,12 +142,19 @@ func (c *Session) TableDeleteColumn(block int) {
 	c.Reproject(false)
 }
 
-// markdownSegmentTouchesImage reports empty caret gaps that must stay so typing can land beside an image.
+// markdownSegmentTouchesImage reports empty caret gaps that must stay so typing can land beside an image or file card.
 func markdownSegmentTouchesImage(document markdowndoc.Document, segment woxcomponent.MarkdownDocumentSegment) bool {
-	if segment.Start > 0 && segment.Start <= len(document.Blocks) && document.Blocks[segment.Start-1].Type == markdowndoc.BlockImage {
-		return true
+	if segment.Start > 0 && segment.Start <= len(document.Blocks) {
+		prev := document.Blocks[segment.Start-1].Type
+		if prev == markdowndoc.BlockImage || prev == markdowndoc.BlockFile {
+			return true
+		}
 	}
-	return segment.End < len(document.Blocks) && document.Blocks[segment.End].Type == markdowndoc.BlockImage
+	if segment.End < len(document.Blocks) {
+		next := document.Blocks[segment.End].Type
+		return next == markdowndoc.BlockImage || next == markdowndoc.BlockFile
+	}
+	return false
 }
 
 // deleteEmptyTextSegment removes a blank paragraph so Backspace can close the gap between tables.

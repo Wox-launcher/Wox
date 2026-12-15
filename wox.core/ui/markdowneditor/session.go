@@ -21,6 +21,7 @@ type markdownUndoEntry struct {
 	segment          woxcomponent.MarkdownDocumentSegment
 	tableBlock       int
 	imageBlock       int
+	fileBlock        int
 	DocumentSelected bool
 }
 
@@ -40,6 +41,7 @@ type Session struct {
 	FocusedTableRow   int
 	FocusedTableCol   int
 	FocusedImageBlock int
+	FocusedFileBlock  int
 	DocumentSelected  bool
 	MarkdownView      bool
 	RevealEditorCaret bool
@@ -63,7 +65,7 @@ type Session struct {
 func NewSession() *Session {
 	return &Session{
 		Editor: woxwidget.NewTextEditingController(""), EditorFocus: woxwidget.NewFocusNode(),
-		Zoom: 1, FocusedTableBlock: -1, FocusedImageBlock: -1,
+		Zoom: 1, FocusedTableBlock: -1, FocusedImageBlock: -1, FocusedFileBlock: -1,
 		TaskReorderFrom: -1, TaskReorderTo: -1, TaskHover: -1,
 		ControlTheme: func() woxcomponent.ControlTheme { return woxcomponent.ControlTheme{} },
 	}
@@ -100,6 +102,7 @@ func (c *Session) Load(document markdowndoc.Document) {
 	c.ActiveTextSegment = woxcomponent.MarkdownDocumentSegment{}
 	c.FocusedTableBlock = -1
 	c.FocusedImageBlock = -1
+	c.FocusedFileBlock = -1
 	c.DocumentSelected = false
 	c.TaskReorderFrom, c.TaskReorderTo, c.TaskHover = -1, -1, -1
 	if c.MarkdownView {
@@ -192,10 +195,10 @@ func (c *Session) lastTextSegment() woxcomponent.MarkdownDocumentSegment {
 	return found
 }
 
-// preferredTextSegment puts the caret below a leading image so the large empty editor area is editable.
+// preferredTextSegment puts the caret below a leading image or file so the large empty editor area is editable.
 func (c *Session) preferredTextSegment() woxcomponent.MarkdownDocumentSegment {
 	first := c.firstTextSegment()
-	if first.End < len(c.Document.Blocks) && c.Document.Blocks[first.End].Type == markdowndoc.BlockImage && woxcomponent.MarkdownSegmentIsEmpty(c.Document, first) {
+	if first.End < len(c.Document.Blocks) && (c.Document.Blocks[first.End].Type == markdowndoc.BlockImage || c.Document.Blocks[first.End].Type == markdowndoc.BlockFile) && woxcomponent.MarkdownSegmentIsEmpty(c.Document, first) {
 		return c.lastTextSegment()
 	}
 	return first
@@ -212,9 +215,10 @@ func (c *Session) ToggleMarkdownView() {
 		mapped := markdowndoc.MapMarkdown(c.Document)
 		anchor := alignMarkdownOffset(source, mapped.Markdown, selection.Anchor)
 		focus := alignMarkdownOffset(source, mapped.Markdown, selection.Focus)
-		block, imageBlock, tableBlock, textOff := markdownCaretTarget(c.Document, mapped, focus)
-		anchorBlock, _, _, textOffAnchor := markdownCaretTarget(c.Document, mapped, anchor)
+		block, imageBlock, fileBlock, tableBlock, textOff := markdownCaretTarget(c.Document, mapped, focus)
+		anchorBlock, _, _, _, textOffAnchor := markdownCaretTarget(c.Document, mapped, anchor)
 		c.FocusedImageBlock = imageBlock
+		c.FocusedFileBlock = fileBlock
 		c.FocusedTableBlock = tableBlock
 		c.ActiveTextSegment = markdownSegmentForCaretBlock(c.Document, block)
 		value, runs, ranges := c.ProjectActiveText()
@@ -230,10 +234,11 @@ func (c *Session) ToggleMarkdownView() {
 		c.setEditorSelection(next, utf8.RuneCountInString(value))
 	} else {
 		mapped := markdowndoc.MapMarkdown(c.Document)
-		next := markdownPreviewSelectionToMarkdown(c.Document, c.BlockRanges, selection, c.FocusedImageBlock, c.FocusedTableBlock, mapped)
+		next := markdownPreviewSelectionToMarkdown(c.Document, c.BlockRanges, selection, c.FocusedImageBlock, c.FocusedFileBlock, c.FocusedTableBlock, mapped)
 		c.MarkdownView = true
 		c.FocusedTableBlock = -1
 		c.FocusedImageBlock = -1
+		c.FocusedFileBlock = -1
 		c.Editor.SetText(mapped.Markdown, false)
 		if visual, ok := c.visualCaret(source, selection.Focus, sourceRuns, mapped.Markdown, nil); ok {
 			next = woxui.TextSelection{Anchor: visual, Focus: visual}
@@ -276,12 +281,27 @@ func (c *Session) OnMarkdownChanged(value string) {
 	c.edited()
 }
 
-// focusImage selects one attachment so its action bar can appear.
+// FocusImage selects one attachment so its action bar can appear.
 func (c *Session) FocusImage(block int) {
 	c.DocumentSelected = false
 	c.FocusedImageBlock = block
+	c.FocusedFileBlock = -1
 	c.FocusedTableBlock = -1
 	c.invalidate()
+}
+
+// FocusFile selects one file attachment card.
+func (c *Session) FocusFile(block int) {
+	c.DocumentSelected = false
+	c.FocusedFileBlock = block
+	c.FocusedImageBlock = -1
+	c.FocusedTableBlock = -1
+	c.invalidate()
+}
+
+// LeaveFile moves the caret into the paragraph before or after the focused file card.
+func (c *Session) LeaveFile(block int, after bool) {
+	c.FocusTextBesideImage(block, after)
 }
 
 // focusTextBesideImage puts the caret in the paragraph before or after the selected image.
@@ -315,7 +335,7 @@ func (c *Session) FocusTextBesideImage(block int, after bool) {
 
 // focusNoteText moves editing into a text run after the user taps it.
 func (c *Session) FocusText(segmentStart int) {
-	if c.FocusedImageBlock < 0 && c.FocusedTableBlock < 0 && c.ActiveTextSegment.Start == segmentStart && (c.EditorFocus == nil || c.EditorFocus.HasFocus()) {
+	if c.FocusedImageBlock < 0 && c.FocusedFileBlock < 0 && c.FocusedTableBlock < 0 && c.ActiveTextSegment.Start == segmentStart && (c.EditorFocus == nil || c.EditorFocus.HasFocus()) {
 		return
 	}
 	c.BindActiveText(segmentStart, true)
@@ -325,6 +345,7 @@ func (c *Session) FocusText(segmentStart int) {
 func (c *Session) BindActiveText(segmentStart int, caretAtEnd bool) {
 	c.DocumentSelected = false
 	c.FocusedImageBlock = -1
+	c.FocusedFileBlock = -1
 	c.FocusedTableBlock = -1
 	c.ActiveTextSegment = woxcomponent.MarkdownSegmentAtBlock(c.Document, segmentStart)
 	if c.ActiveTextSegment.Structural() {
@@ -356,7 +377,7 @@ func (c *Session) ScaleImage(block, delta int) {
 	c.edited()
 }
 
-// deleteImage removes the focused attachment block from the document.
+// DeleteImage removes the focused attachment block from the document.
 func (c *Session) DeleteImage(block int) {
 	if block < 0 || block >= len(c.Document.Blocks) || c.Document.Blocks[block].Type != markdowndoc.BlockImage {
 		return
@@ -364,6 +385,17 @@ func (c *Session) DeleteImage(block int) {
 	c.RememberDocumentUndo(c.Document, false)
 	c.Document = woxcomponent.DeleteMarkdownImage(c.Document, block)
 	c.FocusedImageBlock = -1
+	c.Reproject(false)
+}
+
+// DeleteFile removes the focused file attachment card from the document.
+func (c *Session) DeleteFile(block int) {
+	if block < 0 || block >= len(c.Document.Blocks) || c.Document.Blocks[block].Type != markdowndoc.BlockFile {
+		return
+	}
+	c.RememberDocumentUndo(c.Document, false)
+	c.Document = woxcomponent.DeleteMarkdownFile(c.Document, block)
+	c.FocusedFileBlock = -1
 	c.Reproject(false)
 }
 
@@ -375,6 +407,7 @@ func (c *Session) OnEditorSelectionChanged(selection woxui.TextSelection) {
 	c.Selection = selection
 	c.FocusedTableBlock = -1
 	c.FocusedImageBlock = -1
+	c.FocusedFileBlock = -1
 	if c.DocumentSelected && !c.editorHasFullSelection() {
 		c.DocumentSelected = false
 	}
@@ -388,6 +421,7 @@ func (c *Session) SelectEntireDocument() bool {
 	}
 	c.DocumentSelected = true
 	c.FocusedImageBlock = -1
+	c.FocusedFileBlock = -1
 	c.FocusedTableBlock = -1
 	if c.EditorFocus != nil {
 		c.EditorFocus.RequestFocus()
@@ -411,6 +445,7 @@ func (c *Session) replaceSelectedDocument(next markdowndoc.Document) bool {
 	c.RememberDocumentUndo(c.Document, false)
 	c.DocumentSelected = false
 	c.FocusedImageBlock = -1
+	c.FocusedFileBlock = -1
 	c.FocusedTableBlock = -1
 	c.Document = markdowndoc.EnsureNoteImageEditGaps(markdowndoc.NormalizeDocument(next))
 	if c.HydrateImages != nil {
@@ -716,6 +751,7 @@ func (c *Session) InsertPastedDocument(pasted markdowndoc.Document) bool {
 		c.Document.Blocks = slices.Insert(c.Document.Blocks, index+1, pasted.Blocks...)
 	}
 	c.FocusedImageBlock = -1
+	c.FocusedFileBlock = -1
 	if pasted.Blocks[0].Type == markdowndoc.BlockTable {
 		c.FocusedTableBlock, c.FocusedTableRow, c.FocusedTableCol = index+1, 0, 0
 		if index < len(c.Document.Blocks) && c.Document.Blocks[index].Type == markdowndoc.BlockTable && strings.TrimSpace(c.Document.Blocks[index].Text) == "" {
@@ -723,12 +759,16 @@ func (c *Session) InsertPastedDocument(pasted markdowndoc.Document) bool {
 		}
 	} else {
 		for offset, block := range pasted.Blocks {
-			if block.Type != markdowndoc.BlockImage {
-				continue
+			if block.Type == markdowndoc.BlockImage {
+				c.FocusedTableBlock = -1
+				c.FocusedImageBlock = insertAt + offset
+				break
 			}
-			c.FocusedTableBlock = -1
-			c.FocusedImageBlock = insertAt + offset
-			break
+			if block.Type == markdowndoc.BlockFile {
+				c.FocusedTableBlock = -1
+				c.FocusedFileBlock = insertAt + offset
+				break
+			}
 		}
 	}
 	if c.MarkdownView {
@@ -745,5 +785,5 @@ func markdownClipboardHasStructure(document markdowndoc.Document) bool {
 	if len(document.Blocks) != 1 {
 		return true
 	}
-	return document.Blocks[0].Type == markdowndoc.BlockTable || document.Blocks[0].Type == markdowndoc.BlockImage
+	return document.Blocks[0].Type == markdowndoc.BlockTable || document.Blocks[0].Type == markdowndoc.BlockImage || document.Blocks[0].Type == markdowndoc.BlockFile
 }

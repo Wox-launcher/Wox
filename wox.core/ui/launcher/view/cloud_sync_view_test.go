@@ -752,6 +752,108 @@ func TestCloudConfigNotesSummaryRowAndDialog(t *testing.T) {
 	}
 }
 
+func TestCloudConfigNotesSummaryCardSurfaceAndNarrowBounds(t *testing.T) {
+	theme := woxcomponent.ControlTheme{
+		Text:            woxui.Color{R: 245, G: 245, B: 247, A: 255},
+		TextSecondary:   woxui.Color{R: 168, G: 168, B: 179, A: 255},
+		InputBackground: woxui.Color{R: 255, G: 255, B: 255, A: 10},
+		Border:          woxui.Color{R: 255, G: 255, B: 255, A: 40},
+	}
+	style := newTableSurfaceStyle(theme)
+	infoIcon := &woxui.Image{Width: 14, Height: 14}
+
+	var opened int
+	notes := CloudConfigNotesProps{
+		SectionLabel: "Config Sync Notes",
+		CountLabel:   "19 special items",
+		Tips:         "Wox syncs all app and plugin configuration by default. This table lists special configuration items",
+		ViewLabel:    "View",
+		InfoIcon:     infoIcon,
+		OnOpen:       func() { opened++ },
+	}
+
+	outer := cloudConfigNotesSummaryRow(notes, 700, theme).(woxwidget.Container)
+	card, ok := outer.Child.(woxwidget.Container)
+	if !ok {
+		t.Fatalf("outer.Child = %T, want card Container", outer.Child)
+	}
+	if card.Radius != woxcomponent.SettingsTableRadius || card.BorderWidth != tableSurfaceBorderWidth || card.BorderColor != style.border || card.Color != style.bodyBackground {
+		t.Fatalf("card surface = %+v, want radius=%v borderWidth=%v border=%+v color=%+v", card, woxcomponent.SettingsTableRadius, tableSurfaceBorderWidth, style.border, style.bodyBackground)
+	}
+
+	for _, width := range []float32{700, 380} {
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			return cloudConfigNotesSummaryRow(notes, width, theme)
+		})
+		host.AttachServices(translatedLabelHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 240}, PixelSize: woxui.PixelSize{Width: int(width), Height: 240}, Scale: 1})
+		openBounds, ok := host.BoundsForKey("cloud-config-notes-open")
+		if !ok {
+			host.Dispose()
+			t.Fatalf("missing cloud-config-notes-open button at width %.0f", width)
+		}
+		if openBounds.X < 0 || openBounds.X+openBounds.Width > width {
+			host.Dispose()
+			t.Fatalf("button bounds %+v overflow width %.0f", openBounds, width)
+		}
+		if openBounds.Height != woxcomponent.SettingsControlHeight {
+			host.Dispose()
+			t.Fatalf("button height = %v, want %v", openBounds.Height, woxcomponent.SettingsControlHeight)
+		}
+		pos := woxui.Point{X: openBounds.X + openBounds.Width/2, Y: openBounds.Y + openBounds.Height/2}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: pos})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: pos})
+		host.Dispose()
+	}
+	if opened != 2 {
+		t.Fatalf("opened = %d, want 2", opened)
+	}
+}
+
+func TestCloudConfigNotesDialogBottomPaddingMatchesDialogInset(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	items := make([]CloudConfigNoteProps, 19)
+	for i := range items {
+		items[i] = CloudConfigNoteProps{Item: "Item", Mode: "Platform sync"}
+	}
+	notes := CloudConfigNotesProps{
+		SectionLabel: "Config Sync Notes",
+		Tips:         "Wox syncs all app and plugin configuration by default. This table lists special configuration items",
+		CloseLabel:   "Close",
+		ItemLabel:    "Configuration Item",
+		ModeLabel:    "Sync Mode",
+		Items:        items,
+	}
+
+	for _, width := range []float32{900, 500} {
+		dialog := CloudConfigNotesDialog(CloudConfigNotesDialogProps{Width: width, Height: 700, Notes: notes, Theme: theme})
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return dialog })
+		host.AttachServices(translatedLabelHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 700}, PixelSize: woxui.PixelSize{Width: int(width), Height: 700}, Scale: 1})
+
+		dialogBounds, ok := host.BoundsForKey("cloud-config-notes-dialog")
+		if !ok {
+			host.Dispose()
+			t.Fatalf("missing cloud-config-notes-dialog at width %.0f", width)
+		}
+		closeBounds, ok := host.BoundsForKey("cloud-config-notes-close")
+		if !ok {
+			host.Dispose()
+			t.Fatalf("missing cloud-config-notes-close at width %.0f", width)
+		}
+		if closeBounds.Height != woxcomponent.SettingsControlHeight {
+			host.Dispose()
+			t.Fatalf("close height at width %.0f = %v, want %v", width, closeBounds.Height, woxcomponent.SettingsControlHeight)
+		}
+		bottomGap := (dialogBounds.Y + dialogBounds.Height) - (closeBounds.Y + closeBounds.Height)
+		if bottomGap != 24 {
+			host.Dispose()
+			t.Fatalf("bottomGap at width %.0f = %v, want 24 (dialog=%+v close=%+v)", width, bottomGap, dialogBounds, closeBounds)
+		}
+		host.Dispose()
+	}
+}
+
 func TestCloudDeviceHeaderOmitsEmptyTips(t *testing.T) {
 	theme := woxcomponent.ControlTheme{}
 	header := cloudDeviceHeader(CloudDevicesProps{SectionLabel: "Devices", Tips: ""}, 830, theme).(woxwidget.Container)
@@ -887,8 +989,9 @@ func TestCloudStorageDetailsDialogShowsPluginsAndCleanupConfirmation(t *testing.
 	compactHost.AttachServices(translatedLabelHostServices{})
 	compactHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
 	defer compactHost.Dispose()
-	if panelBounds, ok := compactHost.BoundsForKey(woxwidget.Key("cloud-storage-details-dialog")); !ok || panelBounds.Height >= 300 {
-		t.Fatalf("expected compact dialog height < 300 for 1 plugin, got ok=%v bounds=%+v", ok, panelBounds)
+	dialogProps, ok := compactDialog.(woxwidget.Stateful).Widget.(woxcomponent.DialogProps)
+	if !ok || dialogProps.Height <= 0 || dialogProps.Height >= 300 {
+		t.Fatalf("expected compact dialog height < 300 for 1 plugin, got ok=%v height=%v", ok, dialogProps.Height)
 	}
 
 	dialog := CloudStorageDetailsDialog(CloudStorageDetailsDialogProps{

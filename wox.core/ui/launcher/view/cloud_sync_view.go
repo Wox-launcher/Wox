@@ -254,6 +254,7 @@ type CloudPluginExclusionProps struct {
 // CloudConfigNotesProps contains translated configuration caveats.
 type CloudConfigNotesProps struct {
 	SectionLabel string
+	CountLabel   string
 	Tips         string
 	ViewLabel    string
 	CloseLabel   string
@@ -1061,8 +1062,32 @@ func cloudConfigNotesSummaryRow(props CloudConfigNotesProps, width float32, them
 	if label == "" {
 		label = "View"
 	}
+	style := newTableSurfaceStyle(theme)
+
+	titleChildren := []woxwidget.Widget{
+		woxwidget.Flexible{Child: woxwidget.TextBlock{
+			Value:      props.SectionLabel,
+			MaxLines:   1,
+			ShrinkWrap: true,
+			Style:      woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold},
+			Color:      theme.Text,
+		}},
+	}
+	if props.CountLabel != "" {
+		titleChildren = append(titleChildren, woxwidget.Text{
+			Value: "· " + props.CountLabel,
+			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
+			Color: theme.TextSecondary,
+		})
+	}
+
 	summaryChildren := []woxwidget.Widget{
-		woxwidget.Text{Value: props.SectionLabel, Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+		woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                theme.Scaled(6),
+			CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children:           titleChildren,
+		},
 	}
 	if props.Tips != "" {
 		summaryChildren = append(summaryChildren, woxwidget.TextBlock{
@@ -1070,51 +1095,106 @@ func cloudConfigNotesSummaryRow(props CloudConfigNotesProps, width float32, them
 			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
 		})
 	}
+
+	rowChildren := make([]woxwidget.Widget, 0, 3)
+	if props.InfoIcon != nil {
+		badgeSize := theme.Scaled(28)
+		iconSize := theme.Scaled(14)
+		rowChildren = append(rowChildren, woxwidget.Container{
+			Width:  badgeSize,
+			Height: badgeSize,
+			Radius: 6,
+			Color:  theme.InputBackground,
+			Child: woxwidget.Align{
+				Width:      badgeSize,
+				Height:     badgeSize,
+				Horizontal: 0.5,
+				Vertical:   0.5,
+				Child:      woxwidget.Image{Source: props.InfoIcon, Width: iconSize, Height: iconSize, Fit: woxwidget.ImageFitContain},
+			},
+		})
+	}
+	rowChildren = append(rowChildren,
+		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: summaryChildren}},
+		woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "cloud-config-notes-open", Label: label, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnOpen, Theme: theme,
+		}),
+	)
+
+	card := woxwidget.Container{
+		Width:       width,
+		Radius:      woxcomponent.SettingsTableRadius,
+		Color:       style.bodyBackground,
+		BorderColor: style.border,
+		BorderWidth: tableSurfaceBorderWidth,
+		Padding: woxwidget.Insets{
+			Left:   theme.Scaled(16),
+			Right:  theme.Scaled(16),
+			Top:    theme.Scaled(14),
+			Bottom: theme.Scaled(14),
+		},
+		Child: woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                theme.Scaled(12),
+			CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children:           rowChildren,
+		},
+	}
 	return woxwidget.Container{
 		Width:   width,
 		Padding: woxwidget.Insets{Top: theme.Scaled(12)},
-		Child: woxwidget.Flex{
-			Axis:               woxwidget.Horizontal,
-			Gap:                theme.Scaled(16),
-			CrossAxisAlignment: woxwidget.CrossAxisCenter,
-			Children: []woxwidget.Widget{
-				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: summaryChildren}},
-				woxcomponent.WoxButton(woxcomponent.ButtonProps{
-					ID: "cloud-config-notes-open", Label: label, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnOpen, Theme: theme,
-				}),
-			},
-		},
+		Child:   card,
 	}
 }
 
 // CloudConfigNotesDialog renders the configuration sync caveats table inside a modal overlay.
 func CloudConfigNotesDialog(props CloudConfigNotesDialogProps) woxwidget.Widget {
-	panelWidth := max(float32(320), min(float32(680), props.Width-64))
-	panelHeight := max(float32(280), min(float32(580), props.Height-64))
-	innerWidth := max(float32(0), panelWidth-48)
-	innerHeight := max(float32(0), panelHeight-48)
-	const headerHeight = float32(76)
-	const actionsHeight = float32(36)
-	const bodyGap = float32(16)
-	tableHeight := max(float32(160), innerHeight-headerHeight-actionsHeight-bodyGap*2)
+	s := props.Theme.Scaled
+	pad := s(24)
+	bodyGap := s(16)
+	actionsHeight := s(woxcomponent.SettingsControlHeight)
+	panelWidth := max(s(320), min(s(680), props.Width-s(64)))
+	maxPanelHeight := max(s(280), min(s(580), props.Height-s(64)))
+	innerWidth := max(float32(0), panelWidth-pad*2)
+
+	headerHeight := s(20)
+	headerChildren := []woxwidget.Widget{
+		woxwidget.TextBlock{Value: props.Notes.SectionLabel, Width: innerWidth, MaxLines: 1, MinLineHeight: s(20),
+			Style: woxui.TextStyle{Size: s(16), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
+	}
+	if props.Notes.Tips != "" {
+		estimatedTipsWidth := float32(0)
+		for _, r := range props.Notes.Tips {
+			if r > 127 {
+				estimatedTipsWidth += s(12)
+			} else {
+				estimatedTipsWidth += s(6.5)
+			}
+		}
+		tipsLines := float32(1)
+		if innerWidth > 0 && estimatedTipsWidth > innerWidth {
+			tipsLines = 2
+		}
+		headerHeight += s(6) + tipsLines*s(18)
+		headerChildren = append(headerChildren, woxwidget.TextBlock{Value: props.Notes.Tips, Width: innerWidth, MaxLines: 2, LineHeight: s(18),
+			Style: woxui.TextStyle{Size: s(12)}, Color: props.Theme.TextSecondary})
+	}
+
+	const tableTopPad = float32(6)
+	maxTableGridHeight := max(float32(120), maxPanelHeight-pad*2-headerHeight-actionsHeight-bodyGap*2-tableTopPad)
+	gridHeight := formTableGridHeight(len(props.Notes.Items), int(maxTableGridHeight))
+	tableHeight := gridHeight + tableTopPad
+	panelHeight := min(maxPanelHeight, pad*2+headerHeight+bodyGap+tableHeight+bodyGap+actionsHeight)
 
 	rows := make([]FormTableRow, 0, len(props.Notes.Items))
 	for index, note := range props.Notes.Items {
 		rows = append(rows, FormTableRow{Index: index, Cells: []FormTableCell{{Text: note.Item}, {Text: note.Mode, Tooltip: note.Tooltip}}})
 	}
 	table := FormTableField(FormTableFieldProps{
-		ID: "cloud-config-notes", Width: innerWidth, Height: tableHeight, MaxHeight: int(tableHeight), InlineTitle: true, ReadOnly: true,
+		ID: "cloud-config-notes", Width: innerWidth, Height: tableHeight, MaxHeight: int(gridHeight), InlineTitle: true, ReadOnly: true,
 		Columns: []FormTableColumn{{Label: props.Notes.ItemLabel}, {Label: props.Notes.ModeLabel, Width: 220}}, Rows: rows,
 		InfoIcon: props.Notes.InfoIcon, HeaderWeight: woxui.FontWeightSemibold, Theme: props.Theme, OnTooltip: props.Notes.OnTooltip,
 	})
-	headerChildren := []woxwidget.Widget{
-		woxwidget.TextBlock{Value: props.Notes.SectionLabel, MaxLines: 1, MinLineHeight: props.Theme.Scaled(20),
-			Style: woxui.TextStyle{Size: props.Theme.Scaled(16), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
-	}
-	if props.Notes.Tips != "" {
-		headerChildren = append(headerChildren, woxwidget.TextBlock{Value: props.Notes.Tips, MaxLines: 2, LineHeight: props.Theme.Scaled(18),
-			Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.TextSecondary})
-	}
 	closeLabel := props.Notes.CloseLabel
 	if closeLabel == "" {
 		closeLabel = "Close"
@@ -1128,11 +1208,11 @@ func CloudConfigNotesDialog(props CloudConfigNotesDialogProps) woxwidget.Widget 
 	return woxcomponent.WoxDialog(woxcomponent.DialogProps{
 		ID: "cloud-config-notes-dialog", Label: props.Notes.SectionLabel, Width: panelWidth, Height: panelHeight, InitialFocus: "cloud-config-notes-close",
 		OverlayWidth: props.Width, OverlayHeight: props.Height, BackdropID: "cloud-config-notes-backdrop", BackdropColor: woxui.Color{R: 0, G: 0, B: 0, A: 112},
-		Radius: 16, Padding: woxwidget.UniformInsets(24), BorderColor: props.Theme.Border, BorderWidth: 1, Theme: props.Theme,
+		Radius: 16, Padding: woxwidget.UniformInsets(pad), BorderColor: props.Theme.Border, BorderWidth: 1, Theme: props.Theme,
 		OnEscape: props.Notes.OnClose, OnBackdrop: props.Notes.OnClose,
 		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: bodyGap, Children: []woxwidget.Widget{
-			woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: headerChildren},
-			table,
+			woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(6), Children: headerChildren},
+			woxwidget.Expanded{Child: table},
 			actions,
 		}},
 	})
@@ -1221,6 +1301,21 @@ func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.W
 				rows = append(rows, woxwidget.Container{Width: innerWidth, Height: 1, Color: cloudAlpha(theme.ChromeText, 24)})
 				listHeight += 1
 			}
+			cleanIconColor := theme.TextSecondary
+			if cleanIconColor.A == 0 {
+				cleanIconColor = theme.Text
+			}
+			if !item.Enabled && theme.Disabled.A != 0 {
+				cleanIconColor = theme.Disabled
+			}
+			cleanHoverColor := theme.Error
+			if cleanHoverColor.A == 0 {
+				cleanHoverColor = theme.Text
+			}
+			cleanHoverBg := theme.Hover
+			if cleanHoverBg.A == 0 {
+				cleanHoverBg = cloudAlpha(theme.Text, 20)
+			}
 			rows = append(rows, woxwidget.Container{
 				Width:   innerWidth,
 				Padding: woxwidget.Insets{Left: s(12), Right: s(12), Top: s(10), Bottom: s(10)},
@@ -1235,9 +1330,23 @@ func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.W
 								woxwidget.Text{Value: item.Detail, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
 							},
 						}},
-						woxcomponent.WoxButton(woxcomponent.ButtonProps{
-							ID: "cloud-storage-clean-" + item.PluginID, Label: item.CleanupLabel, IntrinsicWidth: true, Height: s(32), Radius: s(6),
-							Padding: woxwidget.Insets{Left: s(12), Right: s(12)}, Disabled: !item.Enabled, Variant: woxcomponent.ButtonSecondary, OnTap: item.OnCleanup, Theme: theme,
+						woxcomponent.WoxTooltip(woxcomponent.TooltipProps{
+							Key:     woxwidget.Key("cloud-storage-clean-" + item.PluginID + "/hint"),
+							Message: item.CleanupLabel,
+							Theme:   theme,
+							Child: woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
+								ID:              "cloud-storage-clean-" + item.PluginID,
+								Label:           item.CleanupLabel,
+								Icon:            woxcomponent.DeleteGlyph(s(16), cleanIconColor),
+								HoverIcon:       woxcomponent.DeleteGlyph(s(16), cleanHoverColor),
+								Width:           s(28),
+								Height:          s(28),
+								Radius:          s(6),
+								HoverBackground: cleanHoverBg,
+								FocusRingColor:  theme.Focus,
+								Disabled:        !item.Enabled,
+								OnTap:           item.OnCleanup,
+							}),
 						}),
 					},
 				},

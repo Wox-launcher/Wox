@@ -94,6 +94,8 @@ from wox_plugin import (
     EnsureDataFileResult,
     SyncDataFileOption,
     SyncDataFileResult,
+    OpenDataFileOption,
+    OpenDataFileResult,
     StoredPluginSetting,
     SetSettingOption,
     SetSettingResult,
@@ -493,6 +495,18 @@ class PluginAPI(PublicAPI):
             path=str(result.get("Path", "") or ""),
             size=int(result.get("Size", 0) or 0),
             sync_status=str(result.get("SyncStatus", "") or ""),
+            errmsg=str(result.get("ErrMsg", "") or ""),
+        )
+
+    async def open_data_file(self, ctx: Context, option: OpenDataFileOption) -> OpenDataFileResult:
+        result = await self.invoke_method(
+            ctx,
+            "OpenDataFile",
+            {"option": json.dumps({"Path": option.path, "Reveal": bool(option.reveal)})},
+        )
+        return OpenDataFileResult(
+            success=bool(result.get("Success", False)),
+            revealed=bool(result.get("Revealed", False)),
             errmsg=str(result.get("ErrMsg", "") or ""),
         )
 
