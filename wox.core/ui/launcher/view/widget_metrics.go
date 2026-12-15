@@ -91,9 +91,13 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 			ip = p.itemProps(m.Id)
 		}
 		it := ip.Theme
+		availHeight := page.height
+		if multiActionable {
+			availHeight = max(1, page.height-2*it.Scaled(2))
+		}
 		var body widget.Widget
 		if p.Declaration.Template == widgetmodel.Gauges {
-			body, tip = page.gauge(ip, m, value, cellWidth)
+			body, tip = page.gauge(ip, m, value, cellWidth, availHeight)
 		} else {
 			var dot widget.Widget
 			if m.Fraction != nil {
@@ -150,7 +154,7 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 }
 
 // gauge keeps optional detail in the tooltip when the gauge shows its title on the card.
-func (page metricPage) gauge(p WidgetCardProps, m widgetmodel.Metric, value string, width float32) (widget.Widget, string) {
+func (page metricPage) gauge(p WidgetCardProps, m widgetmodel.Metric, value string, width, height float32) (widget.Widget, string) {
 	t := p.Theme
 	style := m.Style
 	if style == "" && p.Instance.Snapshot != nil {
@@ -165,13 +169,25 @@ func (page metricPage) gauge(p WidgetCardProps, m widgetmodel.Metric, value stri
 	var body widget.Widget
 	if style == widgetmodel.Dial {
 		t.Accent = color
-		d := max(1, min(width, page.height*1.15, t.Scaled(64)))
+		labelHeight := float32(0)
+		if label != "" {
+			labelHeight = t.Scaled(14)
+		}
+		maxArcHeight := max(1, height-labelHeight)
+		d := max(1, min(width, height*1.15, maxArcHeight/.6, t.Scaled(64)))
 		arcHeight := d * .6
-		arc := widget.Stack{Width: d, Height: arcHeight, Children: []widget.StackChild{{Child: widgetDial(d, m.Fraction, t)}, {Child: widget.Align{Width: d, Height: arcHeight, Horizontal: .5, Vertical: 1, Child: widget.TextBlock{Value: value, MaxLines: 1, ShrinkWrap: true, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(11)}}}}}}
-		body = widget.Flex{Axis: widget.Vertical, CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{arc, widget.TextBlock{Value: label, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(11)}}}}
+		arc := widget.Stack{Width: d, Height: arcHeight, Children: []widget.StackChild{
+			{Child: widgetDial(d, m.Fraction, t)},
+			{Child: widget.Align{Width: d, Height: arcHeight, Horizontal: .5, Vertical: 1, Child: widget.TextBlock{Value: value, MaxLines: 1, LineHeight: t.Scaled(14), AlignmentY: .5, ShrinkWrap: true, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(11)}}}},
+		}}
+		dialLines := []widget.Widget{arc}
+		if label != "" {
+			dialLines = append(dialLines, widget.TextBlock{Value: label, MaxLines: 1, LineHeight: labelHeight, AlignmentY: .5, HardEllipsis: true, ShrinkWrap: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(11)}})
+		}
+		body = widget.Flex{Axis: widget.Vertical, CrossAxisAlignment: widget.CrossAxisCenter, Children: dialLines}
 	} else {
 		grouped := len(page.metrics) > 1
-		d := min(t.Scaled(32), page.height, width/3)
+		d := min(t.Scaled(32), height, width/3)
 		if grouped {
 			d = min(d, t.Scaled(24))
 		}
@@ -183,12 +199,14 @@ func (page metricPage) gauge(p WidgetCardProps, m widgetmodel.Metric, value stri
 				label, tip = m.Subtitle, m.Label
 			}
 		}
+		// Compact gauge cards share the same 38 logical unit body beneath their heading,
+		// so pin single-line heights to avoid overflow under taller native font leading.
 		var lines []widget.Widget
 		if value != "" {
-			lines = append(lines, cardText(value, width, t.Scaled(16), t.Text))
+			lines = append(lines, widget.TextBlock{Value: value, Width: width, MaxLines: 1, LineHeight: t.Scaled(20), AlignmentY: .5, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(16)}})
 		}
 		if label != "" {
-			lines = append(lines, widget.TextBlock{Value: label, HardEllipsis: grouped, MaxLines: 1, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(11)}})
+			lines = append(lines, widget.TextBlock{Value: label, HardEllipsis: grouped, MaxLines: 1, LineHeight: t.Scaled(14), AlignmentY: .5, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(11)}})
 		}
 		text := widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Children: lines}}
 		body = widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{text, ring}}

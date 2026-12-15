@@ -3,13 +3,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -26,6 +29,13 @@ const (
 	zigVersion = "0.17.0"
 	releaseURL = "https://release.files.ghostty.org/libghostty-vt/" + version + "/"
 	ghosttyKey = "RWQlAjJC23149WL2sEpT/l0QKy7hMIFhYdQOFy0Z7z7PbneUgvlsnYcV"
+)
+
+var (
+	downloadAttempts       = 3
+	downloadRetryBaseDelay = 2 * time.Second
+	smallDownloadTimeout   = 30 * time.Second
+	archiveDownloadTimeout = 3 * time.Minute
 )
 
 var zigArchives = map[string]string{
@@ -101,7 +111,7 @@ func build() error {
 		zigName, zigSuffix = "zig.exe", ".zip"
 		archiveName = "ghostty-vt-static.lib"
 	}
-	client := &http.Client{Timeout: 4 * time.Minute}
+	client := newHTTPClient()
 	zigURL := "https://ziglang.org/download/" + zigVersion + "/" + zigFolder + zigSuffix
 	if err := fetchArchive(client, work, zigURL, digest); err != nil {
 		return err
@@ -165,16 +175,75 @@ func staged(path string) bool {
 	return err == nil
 }
 
+type retryableError struct {
+	err error
+}
+
+func (e *retryableError) Error() string { return e.err.Error() }
+func (e *retryableError) Unwrap() error { return e.err }
+
+// newHTTPClient bounds dial, TLS, and header waits while letting per-attempt contexts govern total transfer time.
+func newHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	transport.DialContext = dialer.DialContext
+	transport.TLSHandshakeTimeout = 15 * time.Second
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	return &http.Client{Transport: transport}
+}
+
+func retryDownload(attempts int, baseDelay time.Duration, fn func() error) error {
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		err = fn()
+		if err == nil {
+			return nil
+		}
+		var retryable *retryableError
+		if attempt == attempts || !errors.As(err, &retryable) {
+			return err
+		}
+		time.Sleep(baseDelay * time.Duration(attempt))
+	}
+	return err
+}
+
+func isRetryableStatus(statusCode int) bool {
+	return statusCode == http.StatusTooManyRequests || statusCode >= http.StatusInternalServerError
+}
+
 func downloadSmall(client *http.Client, url string) ([]byte, error) {
-	response, err := client.Get(url)
+	var data []byte
+	err := retryDownload(downloadAttempts, downloadRetryBaseDelay, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), smallDownloadTimeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return fmt.Errorf("download %s: %w", url, err)
+		}
+		response, err := client.Do(req)
+		if err != nil {
+			return &retryableError{err: fmt.Errorf("download %s: %w", url, err)}
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			statusErr := fmt.Errorf("download %s: %s", url, response.Status)
+			if isRetryableStatus(response.StatusCode) {
+				return &retryableError{err: statusErr}
+			}
+			return statusErr
+		}
+		body, err := io.ReadAll(io.LimitReader(response.Body, 64*1024))
+		if err != nil {
+			return &retryableError{err: fmt.Errorf("download %s: %w", url, err)}
+		}
+		data = body
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download %s: %s", url, response.Status)
-	}
-	return io.ReadAll(io.LimitReader(response.Body, 64*1024))
+	return data, nil
 }
 
 // verifyChecksums verifies the prehashed Minisign packet and its signed comment using the upstream public key.
@@ -203,30 +272,49 @@ func fetchArchive(client *http.Client, work, url, want string) error {
 	if len(want) != 64 {
 		return fmt.Errorf("missing SHA-256 for %s", url)
 	}
-	response, err := client.Get(url)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: %s", url, response.Status)
-	}
 	path := filepath.Join(work, filepath.Base(url))
-	file, err := os.Create(path)
+	err := retryDownload(downloadAttempts, downloadRetryBaseDelay, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), archiveDownloadTimeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return fmt.Errorf("download %s: %w", url, err)
+		}
+		response, err := client.Do(req)
+		if err != nil {
+			return &retryableError{err: fmt.Errorf("download %s: %w", url, err)}
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			statusErr := fmt.Errorf("download %s: %s", url, response.Status)
+			if isRetryableStatus(response.StatusCode) {
+				return &retryableError{err: statusErr}
+			}
+			return statusErr
+		}
+		file, err := os.Create(path)
+		if err != nil {
+			return err
+		}
+		hash := sha256.New()
+		_, copyErr := io.Copy(io.MultiWriter(file, hash), response.Body)
+		closeErr := file.Close()
+		if copyErr != nil {
+			_ = os.Remove(path)
+			return &retryableError{err: fmt.Errorf("download %s: %w", url, copyErr)}
+		}
+		if closeErr != nil {
+			_ = os.Remove(path)
+			return closeErr
+		}
+		if fmt.Sprintf("%x", hash.Sum(nil)) != want {
+			_ = os.Remove(path)
+			return fmt.Errorf("SHA-256 mismatch for %s", url)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	hash := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(file, hash), response.Body)
-	closeErr := file.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if fmt.Sprintf("%x", hash.Sum(nil)) != want {
-		return fmt.Errorf("SHA-256 mismatch for %s", url)
 	}
 	cmd := exec.Command(tarExecutable(), "-xf", path, "-C", work)
 	cmd.Stderr = os.Stderr

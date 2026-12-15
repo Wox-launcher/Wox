@@ -2083,3 +2083,93 @@ func TestWidgetCardFailedStateExposesUnavailableValue(t *testing.T) {
 	require.NotEqual(t, -1, card)
 	require.Equal(t, "Couldn't refresh widget", host.Snapshot().Tree.Nodes[card].Value)
 }
+
+type tallMetricFontServices struct{ actionSearchHostServices }
+
+func (s tallMetricFontServices) MeasureText(text string, style ui.TextStyle) (ui.TextMetrics, error) {
+	metrics, err := s.actionSearchHostServices.MeasureText(text, style)
+	metrics.Size.Height = style.Size * 1.5
+	return metrics, err
+}
+
+func TestCompactMetricCardsAvoidOverflowWithTallFontMetrics(t *testing.T) {
+	fraction := 0.6
+	cases := []struct {
+		name     string
+		template widgetmodel.Template
+		metrics  []widgetmodel.Metric
+		pageSize int
+		width    float32
+	}{
+		{
+			name:     "gauges single ring paged",
+			template: widgetmodel.Gauges,
+			metrics:  []widgetmodel.Metric{{Label: "CPU", Value: "60%", Fraction: &fraction}, {Label: "Memory", Value: "50%", Fraction: &fraction}},
+			pageSize: 1,
+			width:    178,
+		},
+		{
+			name:     "gauges multi actionable ring",
+			template: widgetmodel.Gauges,
+			metrics: []widgetmodel.Metric{
+				{Id: "cpu", Label: "CPU", Value: "60%", Fraction: &fraction, ActionIds: []string{"open"}},
+				{Id: "mem", Label: "Memory", Value: "50%", Fraction: &fraction, ActionIds: []string{"open"}},
+			},
+			pageSize: 2,
+			width:    360,
+		},
+		{
+			name:     "gauges single dial",
+			template: widgetmodel.Gauges,
+			metrics:  []widgetmodel.Metric{{Label: "CPU", Value: "60%", Fraction: &fraction, Style: widgetmodel.Dial}},
+			pageSize: 1,
+			width:    178,
+		},
+		{
+			name:     "gauges multi dial",
+			template: widgetmodel.Gauges,
+			metrics: []widgetmodel.Metric{
+				{Id: "cpu", Label: "CPU", Value: "60%", Fraction: &fraction, Style: widgetmodel.Dial, ActionIds: []string{"open"}},
+				{Id: "mem", Label: "Memory", Value: "50%", Fraction: &fraction, Style: widgetmodel.Dial, ActionIds: []string{"open"}},
+			},
+			pageSize: 2,
+			width:    360,
+		},
+		{
+			name:     "stats single metric",
+			template: widgetmodel.Stats,
+			metrics:  []widgetmodel.Metric{{Label: "Memory", Value: "67%", Fraction: &fraction}},
+			pageSize: 1,
+			width:    178,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot := &widgetmodel.Snapshot{InstanceId: "m-1", Title: "System load"}
+			if tc.template == widgetmodel.Gauges {
+				snapshot.Gauges = tc.metrics
+			} else {
+				snapshot.Stats = tc.metrics
+			}
+			p := WidgetCardProps{
+				Instance:     widgetmodel.Instance{Id: "m-1", Snapshot: snapshot},
+				Declaration:  widgetmodel.Declaration{Name: "System load", Template: tc.template},
+				Width:        tc.width,
+				Height:       68,
+				Theme:        component.ControlTheme{Text: ui.Color{A: 255}, TextSecondary: ui.Color{A: 200}},
+				Pages:        widgetview.Paginate(tc.template, snapshot, tc.pageSize, 0),
+				OnScrollPage: func(int) {},
+			}
+			host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+			defer host.Dispose()
+			host.AttachServices(tallMetricFontServices{})
+			host.Frame(&ui.DisplayList{}, ui.FrameInfo{
+				Size:      ui.Size{Width: tc.width, Height: 68},
+				PixelSize: ui.PixelSize{Width: int(tc.width), Height: 68},
+				Scale:     1,
+			})
+			require.Empty(t, host.Snapshot().Diagnostics)
+		})
+	}
+}

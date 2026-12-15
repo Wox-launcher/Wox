@@ -77,6 +77,21 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 			return rows
 		}
 		row := node("widget-layout-preview")
+		// Filter the library so Memory stays pinned to the top row and remains in the viewport after widget-instance-settings expands.
+		require.NoError(t, c.Perform(ctx, "widget-library-search", ui.AccessibilityActionSetValue, "Memory"))
+		_, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
+			searchNode, ok := automationdriver.Find(s, "widget-library-search")
+			if !ok || searchNode.Value != "Memory" {
+				return false
+			}
+			mgr, ok := automationdriver.Find(s, "widget-manager")
+			if !ok {
+				return false
+			}
+			card, ok := automationdriver.Find(s, memoryCard)
+			return ok && card.Bounds.Y >= mgr.Bounds.Y && card.Bounds.Y+card.Bounds.Height <= mgr.Bounds.Y+mgr.Bounds.Height
+		})
+		require.NoError(t, err, "filter widget library to Memory")
 		drag(point(node(memoryCard), .5), point(row, .5), true)
 		first := waitPreview(1)[0].AutomationID
 		drag(point(node(memoryCard), .5), point(node(first), .2), true)
@@ -85,7 +100,7 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 		if second == first {
 			second = ids[1].AutomationID
 		}
-		_, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
+		_, err = c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
 			one, _ := automationdriver.Find(s, first)
 			two, _ := automationdriver.Find(s, second)
 			return two.Bounds.X < one.Bounds.X && one.Bounds.Width == two.Bounds.Width
@@ -134,6 +149,7 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 			return !handle && math.Abs(float64(n.Bounds.Width-row.Bounds.Width)) < 1
 		})
 		require.NoError(t, err, "last card reclaims full width")
+		require.NoError(t, c.Perform(ctx, "widget-library-search", ui.AccessibilityActionSetValue, ""))
 		click("widget-settings-add-" + common.MediaPlayerPluginID + "-now-playing")
 		click("widget-settings-left")
 		click("widget-settings-add-" + common.ConverterPluginID + "-world-clock")

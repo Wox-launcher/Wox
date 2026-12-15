@@ -145,6 +145,9 @@ func TestDeveloperAPILifecycle(t *testing.T) {
 	addr = fmt.Sprintf("127.0.0.1:%d", port)
 	call(route, token, addr, "", body("test.wox"), 200)
 	s.Stop()
+	// Close idle keep-alive sockets so the client does not reuse a connection
+	// closed by Stop when the server restarts on the same port.
+	client.CloseIdleConnections()
 	require.NoFileExists(t, portPath)
 	require.Empty(t, s.Token())
 	require.NoError(t, s.Start(ctx))
