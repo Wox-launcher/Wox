@@ -38,7 +38,12 @@ import (
 
 var appIcon = icons.Get(icons.PluginApp)
 
-var errSkipAppIndexing = errors.New("skip app indexing")
+var (
+	errSkipAppIndexing          = errors.New("skip app indexing")
+	errSkipAppIndexingTransient = errors.New("temporarily skip app indexing")
+)
+
+var checkPendingPlatformIcon = hasPendingPlatformIcon
 
 const appIndexToolbarMsgID = "app-index-status"
 
@@ -68,10 +73,16 @@ type appInfo struct {
 	// IconSourcePath records the real file used to render Icon. Windows shortcuts
 	// can keep their own mtime while the target executable changes, so cache reuse
 	// must compare this source in addition to the indexed shortcut path.
-	IconSourcePath         string  `json:"icon_source_path,omitempty"`
-	IconSourceModifiedUnix int64   `json:"icon_source_modified_unix,omitempty"`
-	Type                   AppType `json:"type,omitempty"`
-	LastModifiedUnix       int64   `json:"last_modified_unix,omitempty"`
+	IconSourcePath         string              `json:"icon_source_path,omitempty"`
+	IconSourceModifiedUnix int64               `json:"icon_source_modified_unix,omitempty"`
+	IconSourceFingerprint  *appFileFingerprint `json:"icon_source_fingerprint,omitempty"`
+	// PendingIconName remembers the declared themed icon name when the app fell
+	// back to the default icon (for example, during package install before the icon
+	// file lands), allowing cache invalidation once that icon appears.
+	PendingIconName         string              `json:"pending_icon_name,omitempty"`
+	Type                    AppType             `json:"type,omitempty"`
+	LastModifiedUnix        int64               `json:"last_modified_unix,omitempty"`
+	LastModifiedFingerprint *appFileFingerprint `json:"last_modified_fingerprint,omitempty"`
 	// Packaged desktop apps share the UWP index path but can expose the Windows runas verb.
 	CanRunAsAdministrator bool `json:"can_run_as_administrator,omitempty"`
 
@@ -106,8 +117,11 @@ func (info appInfo) equals(other appInfo) bool {
 		info.ResolvedIconPath == other.ResolvedIconPath &&
 		info.IconSourcePath == other.IconSourcePath &&
 		info.IconSourceModifiedUnix == other.IconSourceModifiedUnix &&
+		appFileFingerprintsEqual(info.IconSourceFingerprint, other.IconSourceFingerprint) &&
+		info.PendingIconName == other.PendingIconName &&
 		info.Type == other.Type &&
 		info.LastModifiedUnix == other.LastModifiedUnix &&
+		appFileFingerprintsEqual(info.LastModifiedFingerprint, other.LastModifiedFingerprint) &&
 		info.CanRunAsAdministrator == other.CanRunAsAdministrator &&
 		info.IsDefaultIcon == other.IsDefaultIcon &&
 		info.HasDedicatedIcon == other.HasDedicatedIcon
@@ -119,8 +133,9 @@ type appCacheFile struct {
 }
 
 // Bump this when cached appInfo fields or preprocessed icon semantics change.
-// Reindex persisted fallback icons after the Windows icon resolver upgrade.
-const appCacheVersion = 17
+// v18 records file fingerprints (device/inode/size/ctime) so zero-mtime OSTree
+// files remain cacheable and still invalidate on upgrade.
+const appCacheVersion = 18
 
 const (
 	appCommandLaunchpad = "launchpad"
@@ -137,10 +152,27 @@ const (
 )
 
 const (
-	appChangeDebounceWindow       = 3 * time.Second
-	appChangeMaxWait              = 20 * time.Second
-	appFallbackReconcileInterval  = 30 * time.Second
-	appExtraAppsReconcileInterval = 15 * time.Second
+	appChangeDebounceWindow          = 3 * time.Second
+	appChangeMaxWait                 = 20 * time.Second
+	appFallbackReconcileInterval     = 30 * time.Second
+	appPartialWatchReconcileInterval = 2 * time.Minute
+	appFullWatchReconcileInterval    = 10 * time.Minute
+	appExtraAppsReconcileInterval    = 15 * time.Second
+	appTransientUnparsableTTL        = 2 * time.Minute
+)
+
+type unparsableAppEntry struct {
+	fingerprint appFileFingerprint
+	expiresAt   time.Time // zero means permanent until fingerprint changes
+}
+
+type appUpsertOutcome uint8
+
+const (
+	appUpsertSkippedCached appUpsertOutcome = iota
+	appUpsertUnchanged
+	appUpsertAdded
+	appUpsertUpdated
 )
 
 type appPendingChange struct {
@@ -309,11 +341,11 @@ type ApplicationPlugin struct {
 	latestTrackedQuery *util.HashMap[string, string]           // sessionID -> latest queryID
 
 	// unparsableApps remembers paths whose ParseAppInfo failed, keyed by path cache key
-	// with the file mtime seen at failure. Shell-namespace shortcuts such as "Run.lnk"
+	// with the file fingerprint seen at failure. Shell-namespace shortcuts such as "Run.lnk"
 	// never resolve to a file, so without this the change-feed reconciliation would
 	// retry them (with backoff sleeps) on every cycle. The entry is dropped once the
-	// file mtime changes so a repaired shortcut is parsed again.
-	unparsableApps *util.HashMap[string, int64]
+	// file fingerprint changes so a repaired or upgraded file is parsed again.
+	unparsableApps *util.HashMap[string, unparsableAppEntry]
 }
 
 func (a *ApplicationPlugin) GetMetadata() plugin.Metadata {
@@ -422,7 +454,7 @@ func (a *ApplicationPlugin) Init(ctx context.Context, initParams plugin.InitPara
 	a.trackedResults = util.NewHashMap[string, trackedAppResult]()
 	a.latestTrackedQuery = util.NewHashMap[string, string]()
 	a.querySessionCache = util.NewHashMap[string, appQuerySessionCache]()
-	a.unparsableApps = util.NewHashMap[string, int64]()
+	a.unparsableApps = util.NewHashMap[string, unparsableAppEntry]()
 	a.rebuildIgnoreRuleMatchers(ctx)
 	a.api.OnEnterPluginQuery(ctx, a.syncAppIndexToolbar)
 
@@ -492,12 +524,14 @@ func (a *ApplicationPlugin) populateAppMetadata(ctx context.Context, appPath str
 			fileInfo = stat
 		} else {
 			info.LastModifiedUnix = 0
+			info.LastModifiedFingerprint = nil
 			info.Pid = 0
 			return
 		}
 	}
 
 	info.LastModifiedUnix = a.getAppModifiedUnix(appPath, fileInfo)
+	info.LastModifiedFingerprint = buildAppFileFingerprint(info.LastModifiedUnix, fileInfo)
 	info.Pid = 0
 	a.populateIconSourceMetadata(ctx, info)
 }
@@ -514,23 +548,26 @@ func (a *ApplicationPlugin) populateIconSourceMetadata(ctx context.Context, info
 	iconSourcePath := strings.TrimSpace(info.IconSourcePath)
 	if iconSourcePath == "" {
 		info.IconSourceModifiedUnix = 0
+		info.IconSourceFingerprint = nil
 		return
 	}
 
 	iconSourcePath = filepath.Clean(iconSourcePath)
 	fileInfo, statErr := os.Stat(iconSourcePath)
 	if statErr != nil {
-		// Record the missing source with a zero mtime. The cache stays reusable while
-		// the source is still missing, and is reparsed once installers finish moving
-		// files into place because the real mtime then differs from zero.
+		// Record the missing source with a zero mtime and nil fingerprint. The cache
+		// stays reusable while the source is still missing, and is reparsed once
+		// installers finish moving files into place.
 		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app icon source stat failed: pathKind=%s err=%s", diagnostic.PathKind(iconSourcePath), diagnostic.ErrorKind(statErr)))
 		info.IconSourcePath = iconSourcePath
 		info.IconSourceModifiedUnix = 0
+		info.IconSourceFingerprint = nil
 		return
 	}
 
 	info.IconSourcePath = iconSourcePath
 	info.IconSourceModifiedUnix = fileInfo.ModTime().UnixNano()
+	info.IconSourceFingerprint = buildAppFileFingerprint(info.IconSourceModifiedUnix, fileInfo)
 }
 
 func (a *ApplicationPlugin) reuseAppFromCache(ctx context.Context, appPath string, fileInfo os.FileInfo, cache map[string]appInfo) (appInfo, bool) {
@@ -540,11 +577,17 @@ func (a *ApplicationPlugin) reuseAppFromCache(ctx context.Context, appPath strin
 		return appInfo{}, false
 	}
 
-	if cached.LastModifiedUnix == 0 || fileInfo == nil {
+	if fileInfo == nil {
 		return appInfo{}, false
 	}
 
-	if cached.LastModifiedUnix != a.getAppModifiedUnix(appPath, fileInfo) {
+	currentModified := a.getAppModifiedUnix(appPath, fileInfo)
+	if cached.LastModifiedFingerprint != nil {
+		currentFP := buildAppFileFingerprint(currentModified, fileInfo)
+		if currentFP == nil || *cached.LastModifiedFingerprint != *currentFP {
+			return appInfo{}, false
+		}
+	} else if cached.LastModifiedUnix == 0 || cached.LastModifiedUnix != currentModified {
 		return appInfo{}, false
 	}
 
@@ -577,22 +620,36 @@ func (a *ApplicationPlugin) reuseAppFromCache(ctx context.Context, appPath strin
 func (a *ApplicationPlugin) isCachedIconSourceFresh(ctx context.Context, cached appInfo) bool {
 	iconSourcePath := strings.TrimSpace(cached.IconSourcePath)
 	if iconSourcePath == "" {
-		return cached.IconSourceModifiedUnix == 0
+		if cached.IconSourceModifiedUnix != 0 || cached.IconSourceFingerprint != nil {
+			return false
+		}
+		if pending := strings.TrimSpace(cached.PendingIconName); pending != "" && checkPendingPlatformIcon(pending) {
+			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("pending icon appeared for %s, rebuilding index entry", diagnostic.PathKind(cached.Path)))
+			return false
+		}
+		return true
 	}
 
 	fileInfo, statErr := os.Stat(iconSourcePath)
 	if statErr != nil {
 		// Bug fix: a cache entry indexed while the icon source was already missing
-		// records IconSourceModifiedUnix == 0. Reparsing it produces the same entry,
-		// so treating it as stale made the fallback reconciliation rebuild the whole
-		// query index and rewrite the cache file every cycle for shortcuts whose
-		// target no longer exists. Only a source that disappeared after indexing
-		// (or reappears later, handled below) needs a reparse.
-		if cached.IconSourceModifiedUnix == 0 {
+		// records IconSourceModifiedUnix == 0 and a nil IconSourceFingerprint.
+		// Reparsing it produces the same entry, so only a source that disappeared
+		// after indexing (or reappears later, handled below) needs a reparse.
+		if cached.IconSourceModifiedUnix == 0 && cached.IconSourceFingerprint == nil {
 			return true
 		}
 		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("cached icon source missing for %s, rebuilding index entry: %s", diagnostic.PathKind(cached.Path), diagnostic.ErrorKind(statErr)))
 		return false
+	}
+
+	if cached.IconSourceFingerprint != nil {
+		currentFP := buildAppFileFingerprint(fileInfo.ModTime().UnixNano(), fileInfo)
+		if currentFP == nil || *cached.IconSourceFingerprint != *currentFP {
+			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("cached icon source changed for %s, rebuilding index entry", diagnostic.PathKind(cached.Path)))
+			return false
+		}
+		return true
 	}
 
 	if cached.IconSourceModifiedUnix == 0 || cached.IconSourceModifiedUnix != fileInfo.ModTime().UnixNano() {
@@ -924,7 +981,7 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 				util.GetLogger().Info(ctx, "app_launch_timing stage=shell_open_start")
 				shellStart := time.Now()
 				if util.IsLinux() && strings.HasSuffix(strings.ToLower(info.Path), ".desktop") {
-					_, runErr = shell.Run("gio", "launch", info.Path)
+					runErr = shell.RunDetached("gio", "launch", info.Path)
 					if runErr != nil {
 						a.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("gio launch failed for %s: %s", diagnostic.PathKind(info.Path), diagnostic.ErrorKind(runErr)))
 						runErr = shell.Open(info.Path)
@@ -1260,9 +1317,12 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 	// Coverage can change after startup when the service disconnects or catches up.
 	fallbackTicker := time.NewTicker(appFallbackReconcileInterval)
 	defer fallbackTicker.Stop()
+	lastFallbackReconcileAt := make(map[string]time.Time, len(roots))
+	startedAt := time.Now()
 	rootPaths := map[string]string{}
 	for _, root := range roots {
 		rootPaths[root.ID] = root.Path
+		lastFallbackReconcileAt[a.pathCacheKey(filepath.Clean(root.Path))] = startedAt
 	}
 
 	pending := map[string]appPendingChange{}
@@ -1331,7 +1391,9 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 		case <-extraTickerC:
 			a.reconcileExtraApps(ctx)
 		case <-fallbackTicker.C:
-			a.reconcileFallbackAppDirectories(ctx, a.getFallbackReconcileDirectories(ctx, feed, roots, directories))
+			if dueDirectories := a.getDueFallbackReconcileDirectories(ctx, feed, roots, directories, time.Now(), lastFallbackReconcileAt); len(dueDirectories) > 0 {
+				a.reconcileFallbackAppDirectories(ctx, dueDirectories)
+			}
 		case signal, ok := <-feed.Signals():
 			if !ok {
 				stopTimer()
@@ -1370,6 +1432,12 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 
 // getFallbackReconcileDirectories selects tracked roots whose platform feed cannot observe subdirectories recursively.
 func (a *ApplicationPlugin) getFallbackReconcileDirectories(ctx context.Context, feed filesearch.ChangeFeed, roots []filesearch.RootRecord, directories []appDirectory) []appDirectory {
+	return a.getDueFallbackReconcileDirectories(ctx, feed, roots, directories, time.Time{}, nil)
+}
+
+// getDueFallbackReconcileDirectories selects fallback roots whose reconciliation interval has elapsed
+// based on how completely the change feed watches each root.
+func (a *ApplicationPlugin) getDueFallbackReconcileDirectories(ctx context.Context, feed filesearch.ChangeFeed, roots []filesearch.RootRecord, directories []appDirectory, now time.Time, lastReconciled map[string]time.Time) []appDirectory {
 	directoriesByPath := make(map[string]appDirectory, len(directories))
 	for _, directory := range directories {
 		if directory.trackChanges {
@@ -1396,10 +1464,32 @@ func (a *ApplicationPlugin) getFallbackReconcileDirectories(ctx context.Context,
 		if !exists || seen[key] {
 			continue
 		}
+		if lastReconciled != nil {
+			interval := fallbackReconcileIntervalForRoot(feed, root)
+			if lastAt, hasLast := lastReconciled[key]; hasLast && now.Sub(lastAt) < interval {
+				continue
+			}
+			lastReconciled[key] = now
+		}
 		seen[key] = true
 		selected = append(selected, directory)
 	}
 	return selected
+}
+
+func fallbackReconcileIntervalForRoot(feed filesearch.ChangeFeed, root filesearch.RootRecord) time.Duration {
+	reporter, ok := feed.(filesearch.RootWatchCoverageReporter)
+	if !ok {
+		return appFallbackReconcileInterval
+	}
+	switch reporter.RootWatchCoverage(root) {
+	case filesearch.RootWatchCoverageFull:
+		return appFullWatchReconcileInterval
+	case filesearch.RootWatchCoveragePartial:
+		return appPartialWatchReconcileInterval
+	default:
+		return appFallbackReconcileInterval
+	}
 }
 
 func (a *ApplicationPlugin) watchRootOnlyAppChanges(ctx context.Context, appDirectories []appDirectory, appExtensions []string) {
@@ -1555,6 +1645,7 @@ func (a *ApplicationPlugin) applyPendingAppChanges(ctx context.Context, pending 
 	}
 
 	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app change feed flushing pending changes: count=%d", len(pending)))
+	resetPlatformIconLookupCache()
 	changed := false
 	for _, change := range pending {
 		if change.PathIsDir {
@@ -1644,6 +1735,7 @@ func (a *ApplicationPlugin) reconcileIndexedAppsInDirectory(ctx context.Context,
 
 // reconcileIndexedAppsInAppDirectory compares one bounded scan scope with the current app cache.
 func (a *ApplicationPlugin) reconcileIndexedAppsInAppDirectory(ctx context.Context, directory appDirectory) bool {
+	started := time.Now()
 	info, statErr := os.Stat(directory.Path)
 	if statErr != nil {
 		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app change feed directory stat failed, removing cached entries if present: pathKind=%s err=%s", diagnostic.PathKind(directory.Path), diagnostic.ErrorKind(statErr)))
@@ -1663,15 +1755,34 @@ func (a *ApplicationPlugin) reconcileIndexedAppsInAppDirectory(ctx context.Conte
 		cachedByPath[a.pathCacheKey(app.Path)] = app
 	}
 	changed := false
+	cacheHits := 0
+	reparsed := 0
+	added := 0
+	updated := 0
+	removed := 0
 	for _, appPath := range paths {
 		key := a.pathCacheKey(appPath)
 		currentPaths[key] = true
 		if fileInfo, statErr := os.Stat(appPath); statErr == nil {
 			if _, fresh := a.reuseAppFromCache(ctx, appPath, fileInfo, cachedByPath); fresh {
+				cacheHits++
 				continue
 			}
 		}
-		changed = a.upsertIndexedAppByPath(ctx, appPath) || changed
+		outcome := a.upsertIndexedAppByPathWithOutcome(ctx, appPath)
+		if outcome == appUpsertSkippedCached {
+			cacheHits++
+			continue
+		}
+		reparsed++
+		switch outcome {
+		case appUpsertAdded:
+			changed = true
+			added++
+		case appUpsertUpdated:
+			changed = true
+			updated++
+		}
 	}
 
 	for _, app := range append([]appInfo(nil), a.apps...) {
@@ -1681,11 +1792,18 @@ func (a *ApplicationPlugin) reconcileIndexedAppsInAppDirectory(ctx context.Conte
 		if currentPaths[a.pathCacheKey(app.Path)] {
 			continue
 		}
-		changed = a.removeIndexedAppByPath(ctx, app.Path) || changed
+		if a.removeIndexedAppByPath(ctx, app.Path) {
+			changed = true
+			removed++
+		}
 	}
 
-	message := fmt.Sprintf("app directory reconciled by change feed: paths=%d changed=%t", len(paths), changed)
-	if changed {
+	costMs := time.Since(started).Milliseconds()
+	message := fmt.Sprintf(
+		"app directory reconciled by change feed: paths=%d cacheHits=%d reparsed=%d added=%d updated=%d removed=%d changed=%t costMs=%d",
+		len(paths), cacheHits, reparsed, added, updated, removed, changed, costMs,
+	)
+	if changed || costMs >= time.Second.Milliseconds() {
 		a.api.Log(ctx, plugin.LogLevelInfo, message)
 	} else {
 		a.api.Log(ctx, plugin.LogLevelDebug, message)
@@ -1725,6 +1843,7 @@ func (a *ApplicationPlugin) isAppPathInDirectoryScope(appPath string, directory 
 
 // reconcileFallbackAppDirectories provides eventual subtree updates without allocating one watcher per directory.
 func (a *ApplicationPlugin) reconcileFallbackAppDirectories(ctx context.Context, directories []appDirectory) {
+	resetPlatformIconLookupCache()
 	changed := false
 	for _, directory := range directories {
 		changed = a.reconcileIndexedAppsInAppDirectory(ctx, directory) || changed
@@ -1739,43 +1858,63 @@ func (a *ApplicationPlugin) reconcileFallbackAppDirectories(ctx context.Context,
 }
 
 func (a *ApplicationPlugin) upsertIndexedAppByPath(ctx context.Context, appPath string) bool {
+	outcome := a.upsertIndexedAppByPathWithOutcome(ctx, appPath)
+	return outcome == appUpsertAdded || outcome == appUpsertUpdated
+}
+
+func (a *ApplicationPlugin) upsertIndexedAppByPathWithOutcome(ctx context.Context, appPath string) appUpsertOutcome {
 	// Feature change: precise change-feed paths let us refresh one app entry instead
 	// of calling indexApps(). This keeps installer bursts cheap while still reusing
 	// the existing platform parser and icon conversion behavior.
 	key := a.pathCacheKey(appPath)
-	var modifiedUnix int64
+	var currentFP *appFileFingerprint
 	if fileInfo, statErr := os.Stat(appPath); statErr == nil {
-		modifiedUnix = a.getAppModifiedUnix(appPath, fileInfo)
-		if failedUnix, known := a.unparsableApps.Load(key); known && failedUnix == modifiedUnix {
-			return false
+		currentFP = buildAppFileFingerprint(a.getAppModifiedUnix(appPath, fileInfo), fileInfo)
+		if a.unparsableApps != nil && currentFP != nil {
+			if entry, known := a.unparsableApps.Load(key); known && entry.fingerprint == *currentFP && (entry.expiresAt.IsZero() || time.Now().Before(entry.expiresAt)) {
+				return appUpsertSkippedCached
+			}
 		}
 	}
 
 	var info appInfo
 	var getErr error
-	// Hidden, NoDisplay, and missing-TryExec launchers return errSkipAppIndexing.
-	// That result is stable until the file mtime changes, so the installer retry
-	// below must not apply. Sleeping on each one blocks the single change-feed
-	// goroutine; a few hundred such desktop files stalled new apps for many minutes.
+	// Hidden, NoDisplay, and missing-TryExec launchers return skip errors.
+	// Sleeping on each one blocks the single change-feed goroutine; a few hundred
+	// such desktop files stalled new apps for many minutes.
 	for i := 0; i < 3; i++ {
 		info, getErr = a.retriever.ParseAppInfo(ctx, appPath)
-		if getErr == nil || errors.Is(getErr, errSkipAppIndexing) {
+		if getErr == nil || errors.Is(getErr, errSkipAppIndexing) || errors.Is(getErr, errSkipAppIndexingTransient) {
 			break
 		}
 		time.Sleep(time.Second * time.Duration(i+1))
 	}
 	if getErr != nil {
-		if !errors.Is(getErr, errSkipAppIndexing) {
+		isPermanentSkip := errors.Is(getErr, errSkipAppIndexing)
+		isTransientSkip := errors.Is(getErr, errSkipAppIndexingTransient)
+		if !isPermanentSkip && !isTransientSkip {
 			a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read application metadata: %T", getErr))
 		}
-		if modifiedUnix != 0 {
-			a.unparsableApps.Store(key, modifiedUnix)
+		if a.unparsableApps != nil && currentFP != nil {
+			expiresAt := time.Time{}
+			if !isPermanentSkip {
+				// Transient skips (e.g. TryExec target not yet installed) and temporary
+				// read errors expire so newly installed apps can recover without the
+				// .desktop file itself changing.
+				expiresAt = time.Now().Add(appTransientUnparsableTTL)
+			}
+			a.unparsableApps.Store(key, unparsableAppEntry{
+				fingerprint: *currentFP,
+				expiresAt:   expiresAt,
+			})
 		}
 		// If a path is still locked or otherwise unreadable after a short retry,
 		// skip the local update rather than falling back to the expensive full index.
-		return false
+		return appUpsertUnchanged
 	}
-	a.unparsableApps.Delete(key)
+	if a.unparsableApps != nil {
+		a.unparsableApps.Delete(key)
+	}
 
 	a.populateAppMetadata(ctx, appPath, &info, nil)
 	a.prepareIndexedIcon(ctx, &info)
@@ -1789,16 +1928,16 @@ func (a *ApplicationPlugin) upsertIndexedAppByPath(ctx context.Context, appPath 
 		// index and rewrite the cache file for nothing.
 		if app.equals(info) {
 			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s reparsed by change feed without changes", diagnostic.PathKind(appPath)))
-			return false
+			return appUpsertUnchanged
 		}
 		a.apps[i] = info
 		a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s updated by change feed", diagnostic.PathKind(appPath)))
-		return true
+		return appUpsertUpdated
 	}
 
 	a.apps = append(a.apps, info)
 	a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s added by change feed", diagnostic.PathKind(appPath)))
-	return true
+	return appUpsertAdded
 }
 
 func (a *ApplicationPlugin) isAppPathExtensionMatch(appPath string, appExtensions []string) bool {
@@ -2097,7 +2236,7 @@ func (a *ApplicationPlugin) indexAppsByPaths(ctx context.Context, appPaths []str
 
 					info, getErr := a.retriever.ParseAppInfo(ctx, appPath)
 					if getErr != nil {
-						if errors.Is(getErr, errSkipAppIndexing) {
+						if errors.Is(getErr, errSkipAppIndexing) || errors.Is(getErr, errSkipAppIndexingTransient) {
 							a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("skip indexing app %s: %s", diagnostic.PathKind(appPath), diagnostic.ErrorKind(getErr)))
 							return
 						}

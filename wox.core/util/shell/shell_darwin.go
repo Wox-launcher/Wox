@@ -9,12 +9,10 @@ import (
 
 func Open(path string) error {
 	if strings.HasSuffix(path, ".app") {
-		_, err := Run("open", "-a", path)
-		return err
+		return RunDetached("open", "-a", path)
 	}
 
-	_, err := Run("open", path)
-	return err
+	return RunDetached("open", path)
 }
 
 func Run(name string, arg ...string) (*exec.Cmd, error) {
@@ -49,7 +47,12 @@ func RunOutput(name string, arg ...string) ([]byte, error) {
 }
 
 func OpenFileInFolder(path string) error {
-	return exec.Command("open", "-R", path).Start()
+	cmd := exec.Command("open", "-R", path)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	reapCommand(cmd)
+	return nil
 }
 
 // RunElevated is only implemented on Windows, where UAC can elevate a process.

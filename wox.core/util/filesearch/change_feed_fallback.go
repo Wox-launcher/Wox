@@ -50,6 +50,8 @@ type FallbackChangeFeed struct {
 	budget  int
 	// partialRoots have directories that exceed the watch budget.
 	partialRoots map[string]bool
+	// unavailableRoots failed root watch registration or stat.
+	unavailableRoots *util.HashMap[string, bool]
 	// maintenance is processed by one worker goroutine. Native Add/Remove calls
 	// never run on the event dispatch goroutine or under mu: on Windows they
 	// wait for the fsnotify I/O goroutine, which may be blocked handing an event
@@ -83,12 +85,13 @@ func NewFallbackChangeFeed() *FallbackChangeFeed {
 // newFallbackChangeFeed sizes the bounded delivery queue for its consumer.
 func newFallbackChangeFeed(bufferSize int) *FallbackChangeFeed {
 	return &FallbackChangeFeed{
-		watched:      map[string]struct{}{},
-		budget:       fallbackWatchBudget(),
-		partialRoots: map[string]bool{},
-		wake:         make(chan struct{}, 1),
-		done:         make(chan struct{}),
-		queue:        newChangeSignalQueue(bufferSize),
+		watched:          map[string]struct{}{},
+		budget:           fallbackWatchBudget(),
+		partialRoots:     map[string]bool{},
+		unavailableRoots: util.NewHashMap[string, bool](),
+		wake:             make(chan struct{}, 1),
+		done:             make(chan struct{}),
+		queue:            newChangeSignalQueue(bufferSize),
 	}
 }
 
@@ -117,7 +120,7 @@ func (f *FallbackChangeFeed) Refresh(_ context.Context, roots []RootRecord) erro
 		if err != nil {
 			f.mu.Unlock()
 			for _, root := range roots {
-				f.emitFeedUnavailable(root, err.Error())
+				f.emitFeedUnavailable(root, diagnostic.ErrorKind(err))
 			}
 			return nil
 		}
@@ -154,6 +157,18 @@ func (f *FallbackChangeFeed) Refresh(_ context.Context, roots []RootRecord) erro
 		}
 	}
 	f.mu.Unlock()
+	if f.unavailableRoots != nil {
+		var staleUnavailable []string
+		f.unavailableRoots.Range(func(rootID string, _ bool) bool {
+			if !activeRootIDs[rootID] {
+				staleUnavailable = append(staleUnavailable, rootID)
+			}
+			return true
+		})
+		for _, rootID := range staleUnavailable {
+			f.unavailableRoots.Delete(rootID)
+		}
+	}
 
 	if len(stale) > 0 {
 		f.enqueueTask(fallbackWatchTask{removePaths: stale})
@@ -165,11 +180,12 @@ func (f *FallbackChangeFeed) Refresh(_ context.Context, roots []RootRecord) erro
 		}
 		rootPath := filepath.Clean(root.Path)
 		info, err := os.Stat(rootPath)
-		if err == nil && !info.IsDir() {
-			err = fmt.Errorf("root path %q is not a directory", rootPath)
-		}
 		if err != nil {
-			f.emitFeedUnavailable(root, err.Error())
+			f.emitFeedUnavailable(root, diagnostic.ErrorKind(err))
+			continue
+		}
+		if !info.IsDir() {
+			f.emitFeedUnavailable(root, "root path is not a directory")
 			continue
 		}
 
@@ -181,13 +197,18 @@ func (f *FallbackChangeFeed) Refresh(_ context.Context, roots []RootRecord) erro
 		rootWatchAdded := false
 		if !alreadyWatched {
 			if err := watcher.Add(rootPath); err != nil {
-				f.emitFeedUnavailable(root, err.Error())
+				f.emitFeedUnavailable(root, diagnostic.ErrorKind(err))
 				continue
 			}
 			f.mu.Lock()
 			f.watched[rootPath] = struct{}{}
 			f.mu.Unlock()
+			if f.unavailableRoots != nil {
+				f.unavailableRoots.Delete(root.ID)
+			}
 			rootWatchAdded = true
+		} else if f.unavailableRoots != nil {
+			f.unavailableRoots.Delete(root.ID)
 		}
 
 		if root.FeedState == RootFeedStateUnavailable {
@@ -211,8 +232,12 @@ func (f *FallbackChangeFeed) Close() error {
 	f.roots = nil
 	f.rootMatcher = rootPathMatcher{}
 	f.watched = map[string]struct{}{}
+	f.partialRoots = map[string]bool{}
 	f.maintenance = nil
 	f.mu.Unlock()
+	if f.unavailableRoots != nil {
+		f.unavailableRoots.Clear()
+	}
 
 	f.queue.close()
 	if watcher == nil {
@@ -229,6 +254,29 @@ func (f *FallbackChangeFeed) SnapshotRootFeed(ctx context.Context, root RootReco
 		FeedCursor: "",
 		FeedState:  RootFeedStateReady,
 	}, nil
+}
+
+// RootWatchCoverage reports whether root is fully watched, partially watched
+// due to watch budget limits, or unavailable.
+func (f *FallbackChangeFeed) RootWatchCoverage(root RootRecord) RootWatchCoverage {
+	cleanRoot := filepath.Clean(root.Path)
+	if f.unavailableRoots != nil {
+		if unavailable, ok := f.unavailableRoots.Load(root.ID); ok && unavailable {
+			return RootWatchCoverageUnavailable
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed || f.watcher == nil {
+		return RootWatchCoverageUnavailable
+	}
+	if _, watched := f.watched[cleanRoot]; !watched {
+		return RootWatchCoverageUnavailable
+	}
+	if f.partialRoots[root.ID] {
+		return RootWatchCoveragePartial
+	}
+	return RootWatchCoverageFull
 }
 
 func (f *FallbackChangeFeed) dispatch(watcher fallbackNativeWatcher) {
@@ -255,8 +303,12 @@ func (f *FallbackChangeFeed) handleWatcherError(watchErr error) {
 	f.mu.Lock()
 	roots := append([]RootRecord(nil), f.roots...)
 	f.mu.Unlock()
+	reason := diagnostic.ErrorKind(watchErr)
+	if errors.Is(watchErr, fsnotify.ErrEventOverflow) {
+		reason = "event overflow"
+	}
 	for _, root := range roots {
-		f.emitHistoryLost(root, watchErr.Error())
+		f.emitHistoryLost(root, reason)
 	}
 }
 
@@ -561,6 +613,10 @@ func (f *FallbackChangeFeed) emitHistoryLost(root RootRecord, reason string) {
 }
 
 func (f *FallbackChangeFeed) emitFeedUnavailable(root RootRecord, reason string) {
+	if f.unavailableRoots != nil {
+		f.unavailableRoots.Store(root.ID, true)
+	}
+
 	f.queue.offer(ChangeSignal{
 		Kind:          ChangeSignalKindFeedUnavailable,
 		SemanticKind:  ChangeSemanticKindFeedUnavailable,

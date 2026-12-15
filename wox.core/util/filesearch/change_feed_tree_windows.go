@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+	"wox/util/diagnostic"
 
 	"golang.org/x/sys/windows"
 )
@@ -102,7 +103,7 @@ func (f *windowsTreeChangeFeed) run(ctx context.Context, watch *windowsTreeWatch
 		if ctx.Err() != nil {
 			return
 		}
-		f.report(watch.root, ChangeSignalKindFeedUnavailable, fmt.Sprint(err))
+		f.report(watch.root, ChangeSignalKindFeedUnavailable, diagnostic.ErrorKind(err))
 		timer := time.NewTimer(5 * time.Second)
 		select {
 		case <-ctx.Done():
@@ -181,7 +182,7 @@ func (f *windowsTreeChangeFeed) readTree(ctx context.Context, watch *windowsTree
 			return err
 		}
 		if err := f.decode(watch.root, buffer[:count]); err != nil {
-			f.report(watch.root, ChangeSignalKindHistoryLost, err.Error())
+			f.report(watch.root, ChangeSignalKindHistoryLost, diagnostic.ErrorKind(err))
 		}
 	}
 }

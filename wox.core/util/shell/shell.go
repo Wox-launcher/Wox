@@ -21,6 +21,28 @@ func IsElevationCancelled(err error) bool {
 	return errors.Is(err, ErrElevationCancelled)
 }
 
+// RunDetached starts a command without returning its *exec.Cmd and reaps the
+// child process asynchronously so fire-and-forget launches do not leave zombies.
+// Callers that need to wait for completion (or inspect Process) should use Run
+// and call cmd.Wait() themselves.
+func RunDetached(name string, arg ...string) error {
+	cmd, err := Run(name, arg...)
+	if err != nil {
+		return err
+	}
+	reapCommand(cmd)
+	return nil
+}
+
+func reapCommand(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	go func() {
+		_ = cmd.Wait()
+	}()
+}
+
 // BuildCommand builds an exec.Cmd with standard env and platform settings, without starting it.
 func BuildCommand(name string, envs []string, arg ...string) *exec.Cmd {
 	cmd := exec.Command(name, arg...)

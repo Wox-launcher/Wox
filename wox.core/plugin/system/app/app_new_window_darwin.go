@@ -33,6 +33,5 @@ func openAppNewWindow(info appInfo) error {
 	if !supportsAppNewWindow(info) {
 		return errNewWindowUnsupported
 	}
-	_, err := shell.Run("/usr/bin/open", macNewWindowArguments(info)...)
-	return err
+	return shell.RunDetached("/usr/bin/open", macNewWindowArguments(info)...)
 }

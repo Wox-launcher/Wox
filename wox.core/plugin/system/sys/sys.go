@@ -1133,10 +1133,17 @@ func (r *SysPlugin) executeConfirmedSystemCommand(ctx context.Context, commandID
 }
 
 func (r *SysPlugin) runSystemAction(ctx context.Context, commandID string, action func() (*exec.Cmd, error)) {
-	_, err := action()
+	cmd, err := action()
 	if err != nil {
 		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, diagnostic.ErrorKind(err)))
 		r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
+		return
+	}
+	if cmd != nil && cmd.Process != nil {
+		// Reap fire-and-forget system actions (gio trash, pactl, systemctl, etc.) so they do not become zombies.
+		util.Go(context.Background(), "reap system action", func() {
+			_ = cmd.Wait()
+		})
 	}
 }
 

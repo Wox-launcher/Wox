@@ -277,6 +277,64 @@ func TestFallbackDirectoryFilterBoundsInitialAndNewWatches(t *testing.T) {
 	}
 }
 
+func TestFallbackChangeFeedRootWatchCoverage(t *testing.T) {
+	feed := newFallbackChangeFeed(256)
+	defer feed.Close()
+
+	missingRoot := RootRecord{ID: "missing", Path: filepath.Join(t.TempDir(), "does-not-exist"), FeedType: RootFeedTypeFallback, FeedState: RootFeedStateReady}
+	if got := feed.RootWatchCoverage(missingRoot); got != RootWatchCoverageUnavailable {
+		t.Fatalf("coverage before refresh = %q, want %q", got, RootWatchCoverageUnavailable)
+	}
+
+	fullPath := t.TempDir()
+	fullRoot := RootRecord{ID: "full", Path: fullPath, FeedType: RootFeedTypeFallback, FeedState: RootFeedStateReady}
+	if err := feed.Refresh(context.Background(), []RootRecord{fullRoot, missingRoot}); err != nil {
+		t.Fatal(err)
+	}
+	for signal := mustReadChangeSignal(t, feed.Signals()); signal.Kind != ChangeSignalKindHistoryLost; signal = mustReadChangeSignal(t, feed.Signals()) {
+	}
+
+	if got := feed.RootWatchCoverage(fullRoot); got != RootWatchCoverageFull {
+		t.Fatalf("coverage for watched root = %q, want %q", got, RootWatchCoverageFull)
+	}
+	if got := feed.RootWatchCoverage(missingRoot); got != RootWatchCoverageUnavailable {
+		t.Fatalf("coverage for missing root = %q, want %q", got, RootWatchCoverageUnavailable)
+	}
+
+	// Exhaust the watch budget so a multi-directory root becomes partial.
+	partialPath := t.TempDir()
+	mustMkdirAll(t, filepath.Join(partialPath, "sub1"))
+	mustMkdirAll(t, filepath.Join(partialPath, "sub2"))
+	feed.mu.Lock()
+	feed.budget = len(feed.watched) + 1
+	feed.mu.Unlock()
+
+	partialRoot := RootRecord{ID: "partial", Path: partialPath, FeedType: RootFeedTypeFallback, FeedState: RootFeedStateReady}
+	if err := feed.Refresh(context.Background(), []RootRecord{fullRoot, partialRoot}); err != nil {
+		t.Fatal(err)
+	}
+	waitForFallbackPartialRoot(t, feed, partialRoot.ID)
+
+	if got := feed.RootWatchCoverage(partialRoot); got != RootWatchCoveragePartial {
+		t.Fatalf("coverage for budget-exhausted root = %q, want %q", got, RootWatchCoveragePartial)
+	}
+}
+
+func waitForFallbackPartialRoot(t *testing.T, feed *FallbackChangeFeed, rootID string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		feed.mu.Lock()
+		isPartial := feed.partialRoots[rootID]
+		feed.mu.Unlock()
+		if isPartial {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for root %q to become partial", rootID)
+}
+
 func mustReadChangeSignal(t *testing.T, signals <-chan ChangeSignal) ChangeSignal {
 	t.Helper()
 

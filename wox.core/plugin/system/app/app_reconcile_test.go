@@ -48,7 +48,7 @@ func TestUpsertSkipsPermanentParseFailureWithoutRetrySleep(t *testing.T) {
 	plugin := &ApplicationPlugin{
 		api:            emptyAPIImpl{},
 		retriever:      retriever,
-		unparsableApps: util.NewHashMap[string, int64](),
+		unparsableApps: util.NewHashMap[string, unparsableAppEntry](),
 	}
 
 	started := time.Now()
@@ -178,5 +178,289 @@ func TestFallbackReconcileDirectoriesSelectsOnlyTrackedFallbackRoots(t *testing.
 	selected := plugin.getFallbackReconcileDirectories(context.Background(), feed, roots, directories)
 	if len(selected) != 1 || selected[0].Path != trackedPath {
 		t.Fatalf("expected tracked fallback root, got %#v", selected)
+	}
+}
+
+type zeroMtimeRetriever struct {
+	Retriever
+}
+
+func TestReuseAppFromCacheHandlesZeroMtimeAndInvalidatesOnUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	appPath := filepath.Join(dir, "org.example.App.desktop")
+	iconPath := filepath.Join(dir, "icon.png")
+	requireZeroMtimeFile := func(path string, content string) os.FileInfo {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		epoch := time.Unix(0, 0)
+		if err := os.Chtimes(path, epoch, epoch); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+
+	appStat := requireZeroMtimeFile(appPath, "[Desktop Entry]\nName=Example\n")
+	requireZeroMtimeFile(iconPath, "png-v1")
+
+	// Use a retriever that does not implement appModifiedUnixRetriever (matching Linux)
+	// so getAppModifiedUnix reads fileInfo.ModTime().UnixNano() directly.
+	plugin := &ApplicationPlugin{retriever: zeroMtimeRetriever{Retriever: appRetriever}, api: emptyAPIImpl{}}
+	info := appInfo{
+		Name:           "Example",
+		Identity:       "org.example.App",
+		Path:           appPath,
+		Icon:           common.NewWoxImageAbsolutePath(iconPath),
+		IconSourcePath: iconPath,
+	}
+	plugin.populateAppMetadata(context.Background(), appPath, &info, appStat)
+	if info.LastModifiedUnix != 0 || info.IconSourceModifiedUnix != 0 {
+		t.Fatalf("expected zero mtimes on epoch-0 files, got app=%d icon=%d", info.LastModifiedUnix, info.IconSourceModifiedUnix)
+	}
+	if info.LastModifiedFingerprint == nil || info.IconSourceFingerprint == nil {
+		t.Fatal("expected file fingerprints to be populated for zero-mtime files")
+	}
+
+	cache := map[string]appInfo{plugin.pathCacheKey(appPath): info}
+	if _, reused := plugin.reuseAppFromCache(context.Background(), appPath, appStat, cache); !reused {
+		t.Fatal("expected unchanged zero-mtime app and icon to hit cache")
+	}
+
+	// Simulate an atomic OSTree / package upgrade: replace the file with a new
+	// file whose mtime is also pinned to epoch 0 (same size, new inode/ctime).
+	stagedApp := filepath.Join(dir, "org.example.App.desktop.next")
+	requireZeroMtimeFile(stagedApp, "[Desktop Entry]\nName=Updated\n")
+	if err := os.Rename(stagedApp, appPath); err != nil {
+		t.Fatal(err)
+	}
+	upgradedAppStat, err := os.Stat(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, reused := plugin.reuseAppFromCache(context.Background(), appPath, upgradedAppStat, cache); reused {
+		t.Fatal("expected cache miss after replacing zero-mtime app file")
+	}
+
+	// Restore matching app metadata and verify icon replacement with mtime=0 also invalidates.
+	info.LastModifiedFingerprint = buildAppFileFingerprint(plugin.getAppModifiedUnix(appPath, upgradedAppStat), upgradedAppStat)
+	cache[plugin.pathCacheKey(appPath)] = info
+	stagedIcon := filepath.Join(dir, "icon.png.next")
+	requireZeroMtimeFile(stagedIcon, "png-v2")
+	if err := os.Rename(stagedIcon, iconPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, reused := plugin.reuseAppFromCache(context.Background(), appPath, upgradedAppStat, cache); reused {
+		t.Fatal("expected cache miss after replacing zero-mtime icon source")
+	}
+}
+
+func TestUpsertCachesUnparsableZeroMtimeAppAndRetriesOnUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	appPath := filepath.Join(dir, "hidden.desktop")
+	writeEpochZero := func(path string, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		epoch := time.Unix(0, 0)
+		if err := os.Chtimes(path, epoch, epoch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeEpochZero(appPath, "[Desktop Entry]\nNoDisplay=true\n")
+
+	retriever := &skipParseRetriever{Retriever: appRetriever}
+	plugin := &ApplicationPlugin{
+		api:            emptyAPIImpl{},
+		retriever:      retriever,
+		unparsableApps: util.NewHashMap[string, unparsableAppEntry](),
+	}
+
+	if plugin.upsertIndexedAppByPath(context.Background(), appPath) {
+		t.Fatal("hidden launcher was indexed")
+	}
+	if calls := retriever.calls.Load(); calls != 1 {
+		t.Fatalf("parse calls = %d, want 1", calls)
+	}
+
+	if plugin.upsertIndexedAppByPath(context.Background(), appPath) {
+		t.Fatal("unchanged zero-mtime hidden launcher was indexed on next reconcile")
+	}
+	if calls := retriever.calls.Load(); calls != 1 {
+		t.Fatalf("parse calls for unchanged zero-mtime skip = %d, want 1", calls)
+	}
+
+	staged := filepath.Join(dir, "hidden.desktop.next")
+	writeEpochZero(staged, "[Desktop Entry]\nNoDisplay=false\n")
+	if err := os.Rename(staged, appPath); err != nil {
+		t.Fatal(err)
+	}
+	_ = plugin.upsertIndexedAppByPath(context.Background(), appPath)
+	if calls := retriever.calls.Load(); calls != 2 {
+		t.Fatalf("parse calls after replacing zero-mtime file = %d, want 2", calls)
+	}
+}
+
+type stubCoverageFeed struct {
+	filesearch.ChangeFeed
+	coverage map[string]filesearch.RootWatchCoverage
+}
+
+func (s *stubCoverageFeed) RootWatchCoverage(root filesearch.RootRecord) filesearch.RootWatchCoverage {
+	return s.coverage[root.ID]
+}
+
+func (s *stubCoverageFeed) SnapshotRootFeed(_ context.Context, _ filesearch.RootRecord) (filesearch.RootFeedSnapshot, error) {
+	return filesearch.RootFeedSnapshot{FeedType: filesearch.RootFeedTypeFallback, FeedState: filesearch.RootFeedStateReady}, nil
+}
+
+func TestGetDueFallbackReconcileDirectoriesRespectsWatchCoverage(t *testing.T) {
+	fullPath := t.TempDir()
+	partialPath := t.TempDir()
+	unavailPath := t.TempDir()
+
+	plugin := &ApplicationPlugin{retriever: appRetriever}
+	directories := []appDirectory{
+		{Path: fullPath, trackChanges: true},
+		{Path: partialPath, trackChanges: true},
+		{Path: unavailPath, trackChanges: true},
+	}
+	roots := []filesearch.RootRecord{
+		{ID: "full", Path: fullPath},
+		{ID: "partial", Path: partialPath},
+		{ID: "unavail", Path: unavailPath},
+	}
+	feed := &stubCoverageFeed{
+		coverage: map[string]filesearch.RootWatchCoverage{
+			"full":    filesearch.RootWatchCoverageFull,
+			"partial": filesearch.RootWatchCoveragePartial,
+			"unavail": filesearch.RootWatchCoverageUnavailable,
+		},
+	}
+
+	base := time.Now()
+	last := map[string]time.Time{
+		plugin.pathCacheKey(fullPath):    base,
+		plugin.pathCacheKey(partialPath): base,
+		plugin.pathCacheKey(unavailPath): base,
+	}
+
+	if due := plugin.getDueFallbackReconcileDirectories(context.Background(), feed, roots, directories, base.Add(15*time.Second), last); len(due) != 0 {
+		t.Fatalf("expected no directories due at +15s, got %#v", due)
+	}
+
+	due30 := plugin.getDueFallbackReconcileDirectories(context.Background(), feed, roots, directories, base.Add(30*time.Second), last)
+	if len(due30) != 1 || due30[0].Path != unavailPath {
+		t.Fatalf("expected only unavailable root due at +30s, got %#v", due30)
+	}
+
+	due2m := plugin.getDueFallbackReconcileDirectories(context.Background(), feed, roots, directories, base.Add(appPartialWatchReconcileInterval), last)
+	if len(due2m) != 2 {
+		t.Fatalf("expected unavailable and partial roots due at +2m, got %#v", due2m)
+	}
+
+	due10m := plugin.getDueFallbackReconcileDirectories(context.Background(), feed, roots, directories, base.Add(appFullWatchReconcileInterval), last)
+	if len(due10m) != 3 {
+		t.Fatalf("expected all 3 roots due at +10m, got %#v", due10m)
+	}
+}
+
+type transientSkipRetriever struct {
+	Retriever
+	calls atomic.Int32
+}
+
+func (r *transientSkipRetriever) ParseAppInfo(context.Context, string) (appInfo, error) {
+	r.calls.Add(1)
+	return appInfo{}, fmt.Errorf("%w: TryExec target missing", errSkipAppIndexingTransient)
+}
+
+func TestUpsertTransientFailureExpiresAndRetries(t *testing.T) {
+	appPath := filepath.Join(t.TempDir(), "pending.desktop")
+	if err := os.WriteFile(appPath, []byte("[Desktop Entry]\nTryExec=/missing/bin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	retriever := &transientSkipRetriever{Retriever: appRetriever}
+	plugin := &ApplicationPlugin{
+		api:            emptyAPIImpl{},
+		retriever:      retriever,
+		unparsableApps: util.NewHashMap[string, unparsableAppEntry](),
+	}
+
+	started := time.Now()
+	if plugin.upsertIndexedAppByPath(context.Background(), appPath) {
+		t.Fatal("transiently skipped launcher was indexed")
+	}
+	if elapsed := time.Since(started); elapsed >= 500*time.Millisecond {
+		t.Fatalf("transient skip slept for %s", elapsed)
+	}
+	if calls := retriever.calls.Load(); calls != 1 {
+		t.Fatalf("parse calls = %d, want 1", calls)
+	}
+
+	// Within TTL, unchanged file is skipped from cache.
+	if outcome := plugin.upsertIndexedAppByPathWithOutcome(context.Background(), appPath); outcome != appUpsertSkippedCached {
+		t.Fatalf("expected appUpsertSkippedCached within TTL, got %d", outcome)
+	}
+	if calls := retriever.calls.Load(); calls != 1 {
+		t.Fatalf("parse calls within TTL = %d, want 1", calls)
+	}
+
+	// Expire the entry and verify it retries even without .desktop file changes.
+	key := plugin.pathCacheKey(appPath)
+	entry, ok := plugin.unparsableApps.Load(key)
+	if !ok || entry.expiresAt.IsZero() {
+		t.Fatalf("expected non-zero expiry for transient skip, got ok=%t entry=%+v", ok, entry)
+	}
+	entry.expiresAt = time.Now().Add(-time.Second)
+	plugin.unparsableApps.Store(key, entry)
+
+	_ = plugin.upsertIndexedAppByPathWithOutcome(context.Background(), appPath)
+	if calls := retriever.calls.Load(); calls != 2 {
+		t.Fatalf("parse calls after TTL expiry = %d, want 2", calls)
+	}
+}
+
+func TestReuseAppFromCacheInvalidatesWhenPendingIconAppears(t *testing.T) {
+	appPath := filepath.Join(t.TempDir(), "org.example.Pending.desktop")
+	if err := os.WriteFile(appPath, []byte("[Desktop Entry]\nName=Pending\nIcon=org.example.Pending\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fileInfo, err := os.Stat(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	iconAvailable := false
+	origCheck := checkPendingPlatformIcon
+	checkPendingPlatformIcon = func(iconName string) bool {
+		return iconAvailable && iconName == "org.example.Pending"
+	}
+	defer func() {
+		checkPendingPlatformIcon = origCheck
+	}()
+
+	plugin := &ApplicationPlugin{retriever: zeroMtimeRetriever{Retriever: appRetriever}, api: emptyAPIImpl{}}
+	info := appInfo{
+		Name:            "Pending",
+		Identity:        "org.example.Pending",
+		Path:            appPath,
+		PendingIconName: "org.example.Pending",
+	}
+	plugin.populateAppMetadata(context.Background(), appPath, &info, fileInfo)
+	cache := map[string]appInfo{plugin.pathCacheKey(appPath): info}
+
+	if _, reused := plugin.reuseAppFromCache(context.Background(), appPath, fileInfo, cache); !reused {
+		t.Fatal("expected cache hit while pending icon is still absent")
+	}
+
+	iconAvailable = true
+	if _, reused := plugin.reuseAppFromCache(context.Background(), appPath, fileInfo, cache); reused {
+		t.Fatal("expected cache miss once pending icon appears")
 	}
 }

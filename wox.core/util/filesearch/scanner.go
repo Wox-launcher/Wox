@@ -1253,10 +1253,11 @@ func (s *Scanner) handleChangeSignal(ctx context.Context, signal ChangeSignal) {
 			return
 		}
 		util.GetLogger().Info(ctx, fmt.Sprintf(
-			"filesearch change feed lost history: root=%s path=%s feed_type=%s",
+			"filesearch change feed lost history: root=%s path=%s feed_type=%s reason=%s",
 			signal.RootID,
 			diagnostic.PathKind(signal.Path),
 			signal.FeedType,
+			sanitizeChangeFeedReason(signal.Reason),
 		))
 		if root.FeedState != RootFeedStateUnavailable {
 			s.updateRootFeedState(ctx, signal.RootID, RootFeedStateDegraded)
@@ -1267,14 +1268,28 @@ func (s *Scanner) handleChangeSignal(ctx context.Context, signal ChangeSignal) {
 			return
 		}
 		util.GetLogger().Info(ctx, fmt.Sprintf(
-			"filesearch change feed unavailable: root=%s path=%s feed_type=%s",
+			"filesearch change feed unavailable: root=%s path=%s feed_type=%s reason=%s",
 			signal.RootID,
 			diagnostic.PathKind(signal.Path),
 			signal.FeedType,
+			sanitizeChangeFeedReason(signal.Reason),
 		))
 		s.updateRootFeedState(ctx, signal.RootID, RootFeedStateUnavailable)
 		s.requestHistoryRecovery(ctx, signal.RootID, signal.Reason, signal.At)
 	}
+}
+
+// sanitizeChangeFeedReason ensures feed error strings never leak file paths or
+// raw OS error payloads into application logs.
+func sanitizeChangeFeedReason(reason string) string {
+	trimmed := strings.TrimSpace(reason)
+	if trimmed == "" {
+		return "unknown"
+	}
+	if strings.ContainsAny(trimmed, `/\:`) {
+		return "redacted"
+	}
+	return trimmed
 }
 
 func (s *Scanner) enqueueDirtyRetryForFailedBatch(ctx context.Context, root RootRecord, batch ReconcileBatch, at time.Time) bool {

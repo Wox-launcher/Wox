@@ -84,14 +84,15 @@ func (r *SysPlugin) reloadOmarchyCommands(ctx context.Context) bool {
 	state := newOmarchyWhenState()
 	guards := &omarchyGuardCache{state: state, evaluate: evaluateOmarchyGuards, script: omarchyGuardScript(items)}
 	commands := buildOmarchySysCommands(items, state, omarchyCommandIcon(), func(actionCtx context.Context, id string, action string) {
-		var started *exec.Cmd
-		r.runSystemAction(actionCtx, id, func() (*exec.Cmd, error) {
-			var err error
-			started, err = shell.Run("bash", "-lc", action)
-			return started, err
-		})
+		started, err := shell.Run("bash", "-lc", action)
+		if err != nil {
+			r.api.Log(actionCtx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", id, diagnostic.ErrorKind(err)))
+			r.api.ShowToastMsg(actionCtx, plugin.ShowToastMsgOption{Message: err.Error()})
+			return
+		}
 		if started != nil {
 			// Settings can change after the shell starts, so refresh after it exits.
+			// Wait() ownership stays with this goroutine instead of runSystemAction.
 			util.Go(actionCtx, "wait for omarchy action", func() {
 				_ = started.Wait()
 				guards.refreshSoon(context.Background())

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 	"wox/common"
 	"wox/plugin"
 	"wox/util"
@@ -120,13 +122,16 @@ func (a *LinuxRetriever) ParseAppInfo(ctx context.Context, path string) (appInfo
 		return appInfo{}, fmt.Errorf("%w: unsupported desktop entry type %s", errSkipAppIndexing, entry.Type)
 	}
 	if strings.TrimSpace(entry.TryExec) != "" && !linuxTryExecExists(entry.TryExec) {
-		return appInfo{}, fmt.Errorf("%w: TryExec target missing", errSkipAppIndexing)
+		return appInfo{}, fmt.Errorf("%w: TryExec target missing", errSkipAppIndexingTransient)
 	}
 
 	icon := appIcon
 	iconPath := resolveLinuxDesktopIcon(entry.Icon)
+	pendingIconName := ""
 	if iconPath != "" {
 		icon = common.NewWoxImageAbsolutePath(iconPath)
+	} else if entry.Icon != "" {
+		pendingIconName = entry.Icon
 	}
 
 	// Bug fix: the previous Linux parser always returned "not implemented", so even
@@ -138,6 +143,7 @@ func (a *LinuxRetriever) ParseAppInfo(ctx context.Context, path string) (appInfo
 		Path:            filepath.Clean(path),
 		Icon:            icon,
 		IconSourcePath:  iconPath,
+		PendingIconName: pendingIconName,
 		Type:            AppTypeDesktop,
 		IsDefaultIcon:   icon.ImageData == appIcon.ImageData,
 	}, nil
@@ -245,12 +251,19 @@ func resolveLinuxDesktopLocalizedValue(baseKey string, values map[string]string)
 
 func collectLinuxDesktopLocalizedValues(baseKey string, values map[string]string) []string {
 	prefix := baseKey + "["
-	collected := []string{}
-	for key, value := range values {
-		if !strings.HasPrefix(key, prefix) {
-			continue
+	keys := make([]string, 0)
+	for key := range values {
+		if strings.HasPrefix(key, prefix) {
+			keys = append(keys, key)
 		}
-		value = strings.TrimSpace(value)
+	}
+	// Sort localized keys so Go map iteration order never shuffles SearchableNames
+	// and causes appInfo.equals to falsely report cache changes.
+	sort.Strings(keys)
+
+	collected := make([]string, 0, len(keys))
+	for _, key := range keys {
+		value := strings.TrimSpace(values[key])
 		if value == "" {
 			continue
 		}
@@ -324,7 +337,6 @@ func resolveLinuxDesktopIcon(iconValue string) string {
 		return resolveLinuxAbsoluteIconPath(iconValue)
 	}
 
-	searchRoots := linuxDesktopIconSearchRoots()
 	iconNames := []string{iconValue}
 	if ext := filepath.Ext(iconValue); ext != "" {
 		iconNames = append(iconNames, strings.TrimSuffix(iconValue, ext))
@@ -336,18 +348,230 @@ func resolveLinuxDesktopIcon(iconValue string) string {
 	}
 	iconNames = util.UniqueStrings(iconNames)
 
-	// Bug fix: Linux launchers expose themed icon names rather than file paths.
-	// Resolve through the desktop icon themes so Flatpak, GNOME, and KDE launchers
-	// can reuse the same icon assets that the shell already displays.
+	snapshot := getLinuxIconSnapshot()
+	if resolved := snapshot.lookup(iconNames); resolved != "" {
+		return resolved
+	}
+
+	return ""
+}
+
+const linuxIconSnapshotTTL = 5 * time.Second
+
+type linuxIconSnapshot struct {
+	envKey    string
+	expiresAt time.Time
+	roots     []linuxIconRootIndex
+}
+
+type linuxIconRootIndex struct {
+	directExact  map[string]string
+	directByStem map[string][]string
+	themedByStem map[string][]string
+}
+
+var (
+	linuxIconSnapshotPtr atomic.Pointer[linuxIconSnapshot]
+	linuxIconSnapshotMu  sync.Mutex
+)
+
+func resetPlatformIconLookupCache() {
+	linuxIconSnapshotPtr.Store(nil)
+}
+
+func hasPendingPlatformIcon(iconName string) bool {
+	return resolveLinuxDesktopIcon(iconName) != ""
+}
+
+func linuxIconEnvKey() string {
+	return strings.Join([]string{
+		os.Getenv("HOME"),
+		os.Getenv("XDG_DATA_HOME"),
+		os.Getenv("XDG_DATA_DIRS"),
+	}, "\x00")
+}
+
+// getLinuxIconSnapshot caches the existing icon directory layout briefly so
+// batch app indexing and reconciliation do not issue thousands of os.Stat
+// probes against non-existent theme/size/category combinations.
+func getLinuxIconSnapshot() *linuxIconSnapshot {
+	now := time.Now()
+	envKey := linuxIconEnvKey()
+	if snap := linuxIconSnapshotPtr.Load(); snap != nil && snap.envKey == envKey && now.Before(snap.expiresAt) {
+		return snap
+	}
+
+	linuxIconSnapshotMu.Lock()
+	defer linuxIconSnapshotMu.Unlock()
+
+	now = time.Now()
+	if snap := linuxIconSnapshotPtr.Load(); snap != nil && snap.envKey == envKey && now.Before(snap.expiresAt) {
+		return snap
+	}
+
+	snap := buildLinuxIconSnapshot(envKey, now.Add(linuxIconSnapshotTTL))
+	linuxIconSnapshotPtr.Store(snap)
+	time.AfterFunc(linuxIconSnapshotTTL, func() {
+		linuxIconSnapshotPtr.CompareAndSwap(snap, nil)
+	})
+	return snap
+}
+
+func buildLinuxIconSnapshot(envKey string, expiresAt time.Time) *linuxIconSnapshot {
+	searchRoots := linuxDesktopIconSearchRoots()
+	roots := make([]linuxIconRootIndex, 0, len(searchRoots))
 	for _, root := range searchRoots {
+		if idx, ok := indexLinuxIconRoot(root); ok {
+			roots = append(roots, idx)
+		}
+	}
+	return &linuxIconSnapshot{
+		envKey:    envKey,
+		expiresAt: expiresAt,
+		roots:     roots,
+	}
+}
+
+func (s *linuxIconSnapshot) lookup(iconNames []string) string {
+	if s == nil {
+		return ""
+	}
+	for _, root := range s.roots {
 		for _, iconName := range iconNames {
-			if resolved := resolveLinuxNamedIconFromRoot(root, iconName); resolved != "" {
+			if resolved := root.lookup(iconName); resolved != "" {
 				return resolved
 			}
 		}
 	}
-
 	return ""
+}
+
+func (r *linuxIconRootIndex) lookup(iconName string) string {
+	if path := r.directExact[iconName]; path != "" && fileExists(path) {
+		return path
+	}
+	// Do not skip directByStem when filepath.Ext(iconName) != "": reverse-DNS
+	// icon names like "org.example.App" have ".App" as Ext and must still match
+	// "pixmaps/org.example.App.png" or "icons/org.example.App.png".
+	if path := firstExistingIconPath(r.directByStem[iconName]); path != "" {
+		return path
+	}
+	if path := firstExistingIconPath(r.themedByStem[iconName]); path != "" {
+		return path
+	}
+	return ""
+}
+
+func firstExistingIconPath(paths []string) string {
+	for _, path := range paths {
+		if fileExists(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+var (
+	linuxIconExtensions = []string{".png", ".svg", ".xpm"}
+	linuxIconSizeDirs   = []string{"512x512", "256x256", "128x128", "96x96", "64x64", "48x48", "32x32", "24x24", "22x22", "16x16", "scalable"}
+	linuxIconCategories = []string{"apps", "actions", "preferences", "devices", "places", "status", "categories", "mimetypes", "emblems", "applets", "legacy", "symbolic"}
+)
+
+func indexLinuxIconRoot(root string) (linuxIconRootIndex, bool) {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return linuxIconRootIndex{}, false
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return linuxIconRootIndex{}, false
+	}
+
+	idx := linuxIconRootIndex{
+		directExact:  map[string]string{},
+		directByStem: map[string][]string{},
+		themedByStem: map[string][]string{},
+	}
+	subdirs := map[string]bool{}
+
+	for _, entry := range entries {
+		name := entry.Name()
+		fullPath := filepath.Join(root, name)
+		isDir := entry.IsDir()
+		if !isDir && entry.Type()&os.ModeSymlink != 0 {
+			if info, statErr := os.Stat(fullPath); statErr == nil {
+				isDir = info.IsDir()
+			} else {
+				// Skip broken symlinks early so they never shadow valid fallback icons.
+				continue
+			}
+		}
+		if isDir {
+			subdirs[name] = true
+			continue
+		}
+		idx.directExact[name] = fullPath
+	}
+
+	appendIconStemsFromFiles(idx.directByStem, idx.directExact)
+
+	recordThemedDir := func(dirPath string) {
+		dirEntries, readErr := os.ReadDir(dirPath)
+		if readErr != nil {
+			return
+		}
+		files := make(map[string]string, len(dirEntries))
+		for _, entry := range dirEntries {
+			if entry.IsDir() {
+				continue
+			}
+			fullPath := filepath.Join(dirPath, entry.Name())
+			if entry.Type()&os.ModeSymlink != 0 && !fileExists(fullPath) {
+				continue
+			}
+			files[entry.Name()] = fullPath
+		}
+		appendIconStemsFromFiles(idx.themedByStem, files)
+	}
+
+	for _, sizeDir := range linuxIconSizeDirs {
+		if !subdirs[sizeDir] {
+			continue
+		}
+		for _, category := range linuxIconCategories {
+			recordThemedDir(filepath.Join(root, sizeDir, category))
+		}
+	}
+	for _, category := range linuxIconCategories {
+		if !subdirs[category] {
+			continue
+		}
+		for _, sizeDir := range linuxIconSizeDirs {
+			recordThemedDir(filepath.Join(root, category, sizeDir))
+		}
+	}
+	for _, category := range linuxIconCategories {
+		if !subdirs[category] {
+			continue
+		}
+		recordThemedDir(filepath.Join(root, category))
+	}
+
+	return idx, true
+}
+
+func appendIconStemsFromFiles(dest map[string][]string, files map[string]string) {
+	// Append in extension precedence (.png > .svg > .xpm) so lookup can fall
+	// through if a higher-priority candidate later disappears or breaks.
+	for _, ext := range linuxIconExtensions {
+		for name, fullPath := range files {
+			if !strings.HasSuffix(name, ext) {
+				continue
+			}
+			stem := strings.TrimSuffix(name, ext)
+			dest[stem] = append(dest[stem], fullPath)
+		}
+	}
 }
 
 func linuxDesktopIconSearchRoots() []string {
@@ -483,62 +707,6 @@ func linuxDesktopInstalledIconThemeRoots(themeParentRoots []string) []string {
 	}
 	sort.Strings(paths)
 	return paths
-}
-
-func resolveLinuxNamedIconFromRoot(root string, iconName string) string {
-	root = strings.TrimSpace(root)
-	iconName = strings.TrimSpace(iconName)
-	if root == "" || iconName == "" {
-		return ""
-	}
-
-	if resolved := resolveLinuxAbsoluteIconPath(filepath.Join(root, iconName)); resolved != "" {
-		return resolved
-	}
-
-	extensions := []string{".png", ".svg", ".xpm"}
-	sizeDirs := []string{"512x512", "256x256", "128x128", "96x96", "64x64", "48x48", "32x32", "24x24", "22x22", "16x16", "scalable"}
-	categories := []string{"apps", "actions", "preferences", "devices", "places", "status", "categories", "mimetypes", "emblems", "applets", "legacy", "symbolic"}
-
-	for _, sizeDir := range sizeDirs {
-		for _, category := range categories {
-			for _, extension := range extensions {
-				candidate := filepath.Join(root, sizeDir, category, iconName+extension)
-				if fileExists(candidate) {
-					return candidate
-				}
-			}
-		}
-	}
-
-	for _, category := range categories {
-		for _, sizeDir := range sizeDirs {
-			for _, extension := range extensions {
-				candidate := filepath.Join(root, category, sizeDir, iconName+extension)
-				if fileExists(candidate) {
-					return candidate
-				}
-			}
-		}
-	}
-
-	for _, category := range categories {
-		for _, extension := range extensions {
-			candidate := filepath.Join(root, category, iconName+extension)
-			if fileExists(candidate) {
-				return candidate
-			}
-		}
-	}
-
-	for _, extension := range extensions {
-		candidate := filepath.Join(root, iconName+extension)
-		if fileExists(candidate) {
-			return candidate
-		}
-	}
-
-	return ""
 }
 
 func resolveLinuxAbsoluteIconPath(iconPath string) string {

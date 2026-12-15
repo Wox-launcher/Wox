@@ -48,15 +48,13 @@ func openFolderWithApp(app FolderApp, dirPath string) error {
 	}
 	for _, cmdName := range candidate.commands {
 		if bin, err := exec.LookPath(cmdName); err == nil {
-			_, runErr := Run(bin, dirPath)
-			return runErr
+			return RunDetached(bin, dirPath)
 		}
 	}
 	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" && candidate.localSubdir != "" && candidate.localExe != "" {
 		fallback := filepath.Join(localAppData, "Programs", candidate.localSubdir, candidate.localExe)
 		if info, err := os.Stat(fallback); err == nil && !info.IsDir() {
-			_, runErr := Run(fallback, dirPath)
-			return runErr
+			return RunDetached(fallback, dirPath)
 		}
 	}
 	return fmt.Errorf("%s executable not found", app)

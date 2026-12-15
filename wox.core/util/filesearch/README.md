@@ -294,9 +294,10 @@ still exhaust the shared system quota. Recursive registration filters against
 Apps scan depth and exclusions before enqueueing children, reads directories in
 256-entry chunks, and bounds queued discoveries. Roots that exceed a budget or
 hit `ENOSPC`/`EMFILE` report history loss and retain periodic reconciliation.
-Apps checks fallback roots every 30 seconds; the filename feed reports partial
-roots every 10 minutes. These are eventual recovery paths, not real-time coverage
-of directories beyond the budget.
+Apps adjusts fallback reconciliation by watch coverage (`10m` when fully watched,
+`2m` when partially watched, and `30s` when unavailable or unreported); the
+filename feed reports partial roots every 10 minutes. These are eventual recovery
+paths, not real-time coverage of directories beyond the budget.
 
 Neither Linux nor FSEvents allocates a Windows-style read buffer per directory.
 Linux has one fsnotify read buffer per native instance, plus kernel watch records;

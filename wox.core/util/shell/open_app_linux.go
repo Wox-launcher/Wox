@@ -22,6 +22,5 @@ func openFolderWithApp(app FolderApp, dirPath string) error {
 	if err != nil {
 		return fmt.Errorf("%s executable not found in PATH: %w", cmdName, err)
 	}
-	_, err = Run(bin, dirPath)
-	return err
+	return RunDetached(bin, dirPath)
 }

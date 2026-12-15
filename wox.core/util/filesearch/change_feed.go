@@ -80,3 +80,19 @@ type DirectoryWatchFilter func(root RootRecord, directory string) bool
 type DirectoryWatchFilterSetter interface {
 	SetDirectoryWatchFilter(filter DirectoryWatchFilter)
 }
+
+// RootWatchCoverage describes how completely a fallback feed is watching a root.
+type RootWatchCoverage string
+
+const (
+	RootWatchCoverageUnknown     RootWatchCoverage = ""
+	RootWatchCoverageFull        RootWatchCoverage = "full"
+	RootWatchCoveragePartial     RootWatchCoverage = "partial"
+	RootWatchCoverageUnavailable RootWatchCoverage = "unavailable"
+)
+
+// RootWatchCoverageReporter lets consumers adjust fallback polling frequency
+// based on whether a root is fully watched, partially watched, or unavailable.
+type RootWatchCoverageReporter interface {
+	RootWatchCoverage(root RootRecord) RootWatchCoverage
+}

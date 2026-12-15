@@ -125,8 +125,7 @@ func openURLInWebSearchBrowser(url string, browser string) error {
 		if !ok {
 			return shell.Open(url)
 		}
-		_, err := shell.Run(executable, url)
-		if err != nil {
+		if err := shell.RunDetached(executable, url); err != nil {
 			return openURLInSystemBrowserWithFallback(url, err)
 		}
 		return nil
@@ -135,8 +134,7 @@ func openURLInWebSearchBrowser(url string, browser string) error {
 		if !ok {
 			return shell.Open(url)
 		}
-		_, err := shell.Run("open", "-a", appPath, url)
-		if err != nil {
+		if err := shell.RunDetached("open", "-a", appPath, url); err != nil {
 			return openURLInSystemBrowserWithFallback(url, err)
 		}
 		return nil
@@ -145,8 +143,7 @@ func openURLInWebSearchBrowser(url string, browser string) error {
 		if !ok {
 			return shell.Open(url)
 		}
-		_, err := shell.Run(command, url)
-		if err != nil {
+		if err := shell.RunDetached(command, url); err != nil {
 			return openURLInSystemBrowserWithFallback(url, err)
 		}
 		return nil

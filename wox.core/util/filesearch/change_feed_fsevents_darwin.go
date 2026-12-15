@@ -139,7 +139,7 @@ func (f *FSEventsChangeFeed) Refresh(ctx context.Context, roots []RootRecord) er
 				Path:          root.Path,
 				PathIsDir:     true,
 				PathTypeKnown: true,
-				Reason:        err.Error(),
+				Reason:        diagnostic.ErrorKind(err),
 				At:            time.Now(),
 			})
 		}

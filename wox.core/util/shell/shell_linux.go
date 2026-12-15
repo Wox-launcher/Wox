@@ -11,7 +11,11 @@ import (
 func Open(path string) error {
 	cmd := exec.Command("xdg-open", path)
 	cmd.Dir = getWorkingDirectory(path)
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	reapCommand(cmd)
+	return nil
 }
 
 func Run(name string, arg ...string) (*exec.Cmd, error) {
@@ -70,7 +74,12 @@ func OpenFileInFolder(path string) error {
 		targetPath = filepath.Dir(path)
 	}
 
-	return exec.Command("xdg-open", targetPath).Start()
+	cmd := exec.Command("xdg-open", targetPath)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	reapCommand(cmd)
+	return nil
 }
 
 // HideWindowCmd is a no-op on Linux as there's no console window to hide

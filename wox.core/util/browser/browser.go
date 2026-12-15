@@ -151,8 +151,7 @@ func openURL(targetURL string, browserID string, private bool) error {
 		if !ok {
 			return shell.Open(targetURL)
 		}
-		_, err := shell.Run(executable, args...)
-		if err != nil {
+		if err := shell.RunDetached(executable, args...); err != nil {
 			return openURLInSystemBrowserWithFallback(targetURL, err)
 		}
 		return nil
@@ -164,14 +163,12 @@ func openURL(targetURL string, browserID string, private bool) error {
 		// Existing Chrome-family processes ignore --args unless open starts a new instance.
 		if private && len(privateWindowArgs(id)) > 0 {
 			openArgs := append([]string{"-na", appPath, "--args"}, args...)
-			_, err := shell.Run("open", openArgs...)
-			if err != nil {
+			if err := shell.RunDetached("open", openArgs...); err != nil {
 				return openURLInSystemBrowserWithFallback(targetURL, err)
 			}
 			return nil
 		}
-		_, err := shell.Run("open", "-a", appPath, targetURL)
-		if err != nil {
+		if err := shell.RunDetached("open", "-a", appPath, targetURL); err != nil {
 			return openURLInSystemBrowserWithFallback(targetURL, err)
 		}
 		return nil
@@ -180,8 +177,7 @@ func openURL(targetURL string, browserID string, private bool) error {
 		if !ok {
 			return shell.Open(targetURL)
 		}
-		_, err := shell.Run(command, args...)
-		if err != nil {
+		if err := shell.RunDetached(command, args...); err != nil {
 			return openURLInSystemBrowserWithFallback(targetURL, err)
 		}
 		return nil

@@ -15,6 +15,5 @@ func openFolderWithApp(app FolderApp, dirPath string) error {
 	if !ok {
 		return fmt.Errorf("unsupported folder app %q", app)
 	}
-	_, err := Run("open", "-a", appName, dirPath)
-	return err
+	return RunDetached("open", "-a", appName, dirPath)
 }

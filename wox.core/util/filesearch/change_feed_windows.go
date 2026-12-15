@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+	"wox/util/diagnostic"
 
 	"golang.org/x/sys/windows"
 )
@@ -307,7 +308,7 @@ func (u *usnWatcherSet) runVolumeLoop(ctx context.Context, config usnVolumeConfi
 		if err != nil {
 			if isUSNReconcileError(err) {
 				for _, root := range config.roots {
-					u.emit(newUSNRecoverySignal(root, err.Error(), time.Now()))
+					u.emit(newUSNRecoverySignal(root, diagnostic.ErrorKind(err), time.Now()))
 				}
 				currentJournal = journal
 				currentUSN = journal.NextUSN
@@ -315,7 +316,7 @@ func (u *usnWatcherSet) runVolumeLoop(ctx context.Context, config usnVolumeConfi
 			}
 
 			if !unavailable {
-				u.emitUnavailable(config.roots, err.Error())
+				u.emitUnavailable(config.roots, diagnostic.ErrorKind(err))
 			}
 			unavailable = true
 			return
