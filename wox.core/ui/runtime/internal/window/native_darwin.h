@@ -70,6 +70,7 @@ int32_t wox_darwin_accessibility_add_node(WoxDarwinWindow *window, uint64_t id, 
 int32_t wox_darwin_accessibility_end(WoxDarwinWindow *window);
 int32_t wox_darwin_window_measure_text(WoxDarwinWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline);
 int32_t wox_darwin_window_close(WoxDarwinWindow *window);
+int32_t wox_darwin_should_wait_accessory_deactivation(void);
 void *wox_darwin_autorelease_pool_push(void);
 void wox_darwin_autorelease_pool_pop(void *pool);
 
@@ -110,5 +111,6 @@ int32_t wox_darwin_window_end_edge_fade(WoxDarwinWindow *window, float x, float 
 int32_t wox_darwin_test_opacity(uint8_t *pixels, int32_t size, float scale, float opacity);
 int32_t wox_darwin_test_edge_fade(uint8_t *pixels, int32_t size, float scale, float top, float bottom);
 int32_t wox_darwin_test_render_layer_drops_transitions(void);
+int32_t wox_darwin_test_accessory_deactivation_guard(void);
 
 #endif

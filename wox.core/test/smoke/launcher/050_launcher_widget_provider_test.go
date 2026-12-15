@@ -32,6 +32,7 @@ func Test050LauncherWidgetProvider(t *testing.T) {
 #   }]
 # }
 from wox_plugin import AcquireKeepAliveOption, ReleaseKeepAliveOption, QueryResponse, Result, WoxImage
+import json
 
 class WidgetPlugin:
     async def init(self, ctx, params):
@@ -41,7 +42,10 @@ class WidgetPlugin:
     async def query(self, ctx, query):
         title = "Widget provider ready"
         if query.search.strip() == "calls":
-            title = "Meter requests: " + await self.api.get_setting(ctx, "meterCalls")
+            raw = await self.api.get_setting(ctx, "meterCalls") or "{}"
+            counts = json.loads(raw)
+            summary = ", ".join(f"{k}={counts[k]}" for k in sorted(counts))
+            title = "Meter requests: " + summary
         return QueryResponse(results=[Result(title=title, icon=WoxImage.new_emoji("🧪"))])
 
     async def get_widget_snapshots(self, ctx, option):
@@ -50,8 +54,10 @@ class WidgetPlugin:
         snapshots = []
         for item in option["Instances"]:
             if item["WidgetId"] == "meters":
-                calls = int(await self.api.get_setting(ctx, "meterCalls") or "0") + 1
-                await self.api.save_setting(ctx, "meterCalls", str(calls), False)
+                reason = option.get("Reason") or "unknown"
+                counts = json.loads(await self.api.get_setting(ctx, "meterCalls") or "{}")
+                counts[reason] = counts.get(reason, 0) + 1
+                await self.api.save_setting(ctx, "meterCalls", json.dumps(counts), False)
                 snapshots.append({"InstanceId": item["InstanceId"],
                                   "Stats": [{"Value": f"Meter {n}"} for n in range(1, 6)]})
             else:
@@ -308,7 +314,7 @@ plugin = WidgetPlugin()
 		}); err != nil {
 			t.Fatalf("removing the selected widget must dismiss its panel and expand the remaining card: %v", err)
 		}
-		waitForQueryRequirementResult(t, ctx, c, "widgetsmoke calls", "Meter requests: 1")
+		waitForQueryRequirementResult(t, ctx, c, "widgetsmoke calls", "Meter requests: interval=1, manual=2, resize=2")
 		if err := c.OpenSettings(ctx, "/general"); err != nil {
 			t.Fatal(err)
 		}

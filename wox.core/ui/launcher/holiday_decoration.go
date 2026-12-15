@@ -206,7 +206,7 @@ func (a *App) placeHolidayDecoration() error {
 	if authored := a.appearance.palette.AppBorderRadius; authored != nil {
 		radius = max(0, float32(*authored))
 	}
-	radius = min(radius, owner.Height/2, owner.Width/2)
+	radius = max(0, min(radius, owner.Height/2, owner.Width/2))
 	refreshAttachment := !s.active || s.density != density
 	repaint := s.active && (s.radius != radius || s.density != density)
 	s.radius, s.density = radius, density

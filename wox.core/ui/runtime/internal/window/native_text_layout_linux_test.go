@@ -31,7 +31,7 @@ func TestLinuxDrawnTextFitsItsSlot(t *testing.T) {
 	for _, label := range labels {
 		for _, scale := range scales {
 			for _, size := range sizes {
-				overflow, lines := testLinuxDrawnTextFit(label, "", size, scale)
+				overflow, lines, unknownGlyphs := testLinuxDrawnTextFit(label, "", size, scale)
 				if overflow == -2147483648 {
 					t.Fatalf("native layout failed for %q at size %v scale %v", label, size, scale)
 				}
@@ -41,7 +41,10 @@ func TestLinuxDrawnTextFitsItsSlot(t *testing.T) {
 				if overflow > 0 {
 					t.Errorf("%q at size %v scale %v drew %dpx past its slot; the last glyph would be clipped", label, size, scale, overflow)
 				}
-				if overflow < 0 {
+				// Pango missing-glyph hexboxes do not scale linearly with cairo_scale when
+				// a host lacks fonts for a script, so only enforce exact device-scale width
+				// when every glyph resolved to a real font.
+				if overflow < 0 && unknownGlyphs == 0 {
 					t.Errorf("%q at size %v scale %v drew %dpx short of its slot; the raster is not at device scale", label, size, scale, -overflow)
 				}
 			}

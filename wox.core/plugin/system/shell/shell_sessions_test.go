@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -504,4 +505,107 @@ func TestEmptyQueryInteractiveRowUsesConfiguredREPLInterpreter(t *testing.T) {
 			require.Equal(t, interp, opts.Interpreter)
 		})
 	}
+}
+
+func TestInteractiveSessionPreservesLastUsedDirectoryUntilCommandRuns(t *testing.T) {
+	lastUsedDir := t.TempDir()
+	customDir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(customDir); err == nil {
+		customDir = resolved
+	}
+	api := &shellQueryTestAPI{settings: map[string]string{
+		shellDefaultWorkingDirectoryModeSettingKey: shellDefaultWorkingDirectoryModeCustom,
+		shellDefaultWorkingDirectorySettingKey:     customDir,
+	}}
+	p := &ShellPlugin{api: api}
+	p.initSessionStores()
+	p.rememberWorkingDirectory(context.Background(), lastUsedDir)
+
+	session, err := p.getOrStartInteractiveSession(interactive.Options{
+		Interpreter: "bash",
+		Directory:   customDir,
+	}, interactive.DefaultSize())
+	if err != nil {
+		t.Skipf("interactive PTY unavailable in this environment: %v", err)
+	}
+	defer p.restartInteractiveShell("")
+
+	// Wait briefly for the initial prompt cwd probe, then confirm last_used was not clobbered.
+	time.Sleep(250 * time.Millisecond)
+	require.Equal(t, lastUsedDir, p.lastUsedWorkingDirectory(context.Background()))
+
+	require.True(t, session.Text("cd "+customDir+"; echo wox-shell-cwd-test"))
+	require.True(t, session.Key(interactive.Key{Name: "enter"}))
+	require.Eventually(t, func() bool {
+		return p.lastUsedWorkingDirectory(context.Background()) == customDir
+	}, 3*time.Second, 20*time.Millisecond)
+}
+
+func TestResetInteractiveShellClosesSessionAndRotatesID(t *testing.T) {
+	savedDir := t.TempDir()
+	api := &shellQueryTestAPI{settings: map[string]string{}}
+	p := &ShellPlugin{api: api}
+	p.initSessionStores()
+	p.rememberWorkingDirectory(context.Background(), savedDir)
+
+	session, err := p.getOrStartInteractiveSession(interactive.Options{
+		Interpreter: "bash",
+		Directory:   t.TempDir(),
+	}, interactive.DefaultSize())
+	if err != nil {
+		t.Skipf("interactive PTY unavailable in this environment: %v", err)
+	}
+	defer p.restartInteractiveShell("")
+
+	oldID := p.currentInteractiveID()
+	p.ResetInteractiveShell()
+
+	select {
+	case <-session.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected ResetInteractiveShell to close active interactive session")
+	}
+	require.NotEqual(t, oldID, p.currentInteractiveID())
+	require.Equal(t, savedDir, p.lastUsedWorkingDirectory(context.Background()))
+}
+
+func TestInteractiveSessionRecordsDirectoryChangeWithoutCommandStart(t *testing.T) {
+	t.Setenv("HISTCONTROL", "ignorespace")
+	lastUsedDir := t.TempDir()
+	customDir := t.TempDir()
+	otherDir := t.TempDir()
+	api := &shellQueryTestAPI{settings: map[string]string{
+		shellDefaultWorkingDirectoryModeSettingKey: shellDefaultWorkingDirectoryModeCustom,
+		shellDefaultWorkingDirectorySettingKey:     customDir,
+	}}
+	p := &ShellPlugin{api: api}
+	p.initSessionStores()
+	p.rememberWorkingDirectory(context.Background(), lastUsedDir)
+
+	session, err := p.getOrStartInteractiveSession(interactive.Options{
+		Interpreter: "bash",
+		Directory:   customDir,
+	}, interactive.DefaultSize())
+	if err != nil {
+		t.Skipf("interactive PTY unavailable in this environment: %v", err)
+	}
+	defer p.restartInteractiveShell("")
+
+	// Startup prompt cwd echo must not clobber last_used_working_directory.
+	time.Sleep(250 * time.Millisecond)
+	require.Equal(t, lastUsedDir, p.lastUsedWorkingDirectory(context.Background()))
+
+	// Leading-space command with HISTCONTROL=ignorespace omits OSC 633 start, only emitting cwd.
+	require.True(t, session.Text(" cd "+otherDir))
+	require.True(t, session.Key(interactive.Key{Name: "enter"}))
+	require.Eventually(t, func() bool {
+		return sameWorkingDirectory(p.lastUsedWorkingDirectory(context.Background()), otherDir)
+	}, 3*time.Second, 20*time.Millisecond)
+
+	// Subsequent cd back to the initial directory must also be recorded once interacted.
+	require.True(t, session.Text(" cd "+customDir))
+	require.True(t, session.Key(interactive.Key{Name: "enter"}))
+	require.Eventually(t, func() bool {
+		return sameWorkingDirectory(p.lastUsedWorkingDirectory(context.Background()), customDir)
+	}, 3*time.Second, 20*time.Millisecond)
 }

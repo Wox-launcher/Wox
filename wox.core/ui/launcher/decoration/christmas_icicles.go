@@ -79,7 +79,7 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 	width := int(math.Ceil(float64(key.width * key.scale)))
 	height := int(math.Ceil(maxIcicleLength * scale))
 	pixels := image.NewNRGBA(image.Rect(0, 0, width, height))
-	cornerMargin := int(math.Ceil(float64(key.radius * key.scale)))
+	cornerMargin := max(0, int(math.Ceil(float64(key.radius*key.scale))))
 	if 2*cornerMargin >= width {
 		layer, _ := ui.NewImage(pixels)
 		return layer, nil

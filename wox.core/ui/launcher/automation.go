@@ -542,13 +542,14 @@ func (a *App) HideAutomationWindow() error {
 	if window == nil {
 		return errors.New("active window is not initialized")
 	}
+	if kind == automationSurfaceSettings {
+		return a.closeSettings()
+	}
 	var actionErr error
 	err := woxui.Call(func() {
 		switch kind {
 		case automationSurfaceOnboarding:
 			a.onboarding.finishOnboarding()
-		case automationSurfaceSettings:
-			actionErr = a.closeSettings()
 		default:
 			actionErr = a.hideWindow(true)
 		}

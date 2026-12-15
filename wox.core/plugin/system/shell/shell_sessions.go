@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"wox/common/icons"
@@ -530,6 +532,24 @@ func (s *ShellPlugin) openHistoryPreview(ctx context.Context, historyID string, 
 	return session, true, err
 }
 
+// sameWorkingDirectory reports whether two working-directory paths refer to the same location.
+func sameWorkingDirectory(a, b string) bool {
+	a = filepath.Clean(strings.TrimSpace(a))
+	b = filepath.Clean(strings.TrimSpace(b))
+	if a == "." || b == "." {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	if util.IsWindows() && strings.EqualFold(a, b) {
+		return true
+	}
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
 // getOrStartInteractiveSession keeps the interactive Shell alive across row switches and window hides.
 // If it has not run a command yet and the requested directory or interpreter changed, it restarts at the new target.
 func (s *ShellPlugin) getOrStartInteractiveSession(options interactive.Options, size interactive.Size) (*interactive.Session, error) {
@@ -557,11 +577,25 @@ func (s *ShellPlugin) getOrStartInteractiveSession(options interactive.Options, 
 		s.interactiveSession = nil
 	}
 
+	var hasInteracted atomic.Bool
 	session, err := interactive.StartInteractive(context.Background(), interactive.Options{
 		Interpreter: interp,
 		Directory:   dir,
 	}, size, interactive.InteractiveHooks{
+		OnCommandStart: func(record interactive.CommandRecord) {
+			hasInteracted.Store(true)
+			if record.Directory != "" {
+				s.rememberWorkingDirectory(context.Background(), record.Directory)
+			}
+		},
 		OnDirectory: func(cwd string) {
+			// Startup prompt probes echo the initial directory before any user command runs;
+			// ignore only those initial echoes so commands that omit OnCommandStart (e.g.
+			// HISTCONTROL=ignorespace leading-space cd) still record real directory changes.
+			if !hasInteracted.Load() && sameWorkingDirectory(cwd, dir) {
+				return
+			}
+			hasInteracted.Store(true)
 			s.rememberWorkingDirectory(context.Background(), cwd)
 		},
 	})
@@ -570,6 +604,11 @@ func (s *ShellPlugin) getOrStartInteractiveSession(options interactive.Options, 
 	}
 	s.interactiveSession = session
 	return session, nil
+}
+
+// ResetInteractiveShell closes any running interactive shell so the next open starts cleanly.
+func (s *ShellPlugin) ResetInteractiveShell() {
+	s.restartInteractiveShell("")
 }
 
 // restartInteractiveShell closes the current interactive shell and assigns a fresh instance ID.

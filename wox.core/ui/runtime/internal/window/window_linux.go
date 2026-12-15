@@ -1076,15 +1076,17 @@ func testLinuxResourceCacheGeneration() int32 {
 }
 
 // testLinuxDrawnTextFit wraps the native single-slot text layout for Go tests.
-// It returns the drawn overflow in device pixels and the drawn line count.
-func testLinuxDrawnTextFit(text, fontFamily string, fontSize, scale float32) (int32, int32) {
+// It returns the drawn overflow in device pixels, the drawn line count, and the
+// number of missing-font hexbox glyphs.
+func testLinuxDrawnTextFit(text, fontFamily string, fontSize, scale float32) (int32, int32, int32) {
 	nativeText := C.CString(text)
 	defer C.free(unsafe.Pointer(nativeText))
 	nativeFontFamily := C.CString(fontFamily)
 	defer C.free(unsafe.Pointer(nativeFontFamily))
 	var lines C.int32_t
-	overflow := int32(C.wox_linux_test_drawn_text_fit(nativeText, nativeFontFamily, C.float(fontSize), C.float(scale), &lines))
-	return overflow, int32(lines)
+	var unknownGlyphs C.int32_t
+	overflow := int32(C.wox_linux_test_drawn_text_fit(nativeText, nativeFontFamily, C.float(fontSize), C.float(scale), &lines, &unknownGlyphs))
+	return overflow, int32(lines), int32(unknownGlyphs)
 }
 
 func testLinuxResizeHit(x, y float32, width, height, grip int32) int32 {

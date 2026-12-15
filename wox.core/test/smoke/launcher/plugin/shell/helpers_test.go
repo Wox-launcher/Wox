@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"wox/common"
 	"wox/test/automationdriver"
@@ -65,6 +66,21 @@ func activateShellAction(t *testing.T, ctx context.Context, client *automationdr
 func assertShellSnapshot(t *testing.T, snapshot woxwidget.AutomationSnapshot) {
 	t.Helper()
 	smoke.AssertNoDiagnostics(t, snapshot)
+}
+
+// isShellLastRunDescription validates that a saved command description matches the localized
+// plugin_shell_command_last_run template wrapping a "2006-01-02 15:04:05" timestamp.
+func isShellLastRunDescription(description, localizedTemplate string) bool {
+	prefix, suffix, ok := strings.Cut(localizedTemplate, "%s")
+	if !ok {
+		return false
+	}
+	if !strings.HasPrefix(description, prefix) || !strings.HasSuffix(description, suffix) {
+		return false
+	}
+	timestamp := strings.TrimSuffix(strings.TrimPrefix(description, prefix), suffix)
+	_, err := time.Parse("2006-01-02 15:04:05", timestamp)
+	return err == nil
 }
 
 func openShellPluginSettings(t *testing.T, ctx context.Context, client *automationdriver.Client) {

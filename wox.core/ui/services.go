@@ -155,6 +155,13 @@ func (s *CoreServices) DestroyInstance(ctx context.Context, sessionID string) er
 // ResetAutomationSession clears query-owned core state without unregistering the primary UI.
 func (s *CoreServices) ResetAutomationSession(ctx context.Context, sessionID string) error {
 	plugin.GetPluginManager().ClearSessionState(uiServiceContext(ctx, sessionID), sessionID)
+	// Reset persistent interactive shells so PTY/readline state (e.g. a pending ESC prefix)
+	// cannot leak from one smoke case into the next.
+	if shellOwner, ok := plugin.GetPluginManager().GetSystemPlugin(common.ShellPluginID).(interface {
+		ResetInteractiveShell()
+	}); ok {
+		shellOwner.ResetInteractiveShell()
+	}
 	return nil
 }
 

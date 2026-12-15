@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"wox/test/automationdriver"
 	"wox/test/smoke"
@@ -207,19 +206,14 @@ func runConfiguredShellCommand(t *testing.T, ctx context.Context, client *automa
 	if err := client.PressKey(ctx, woxui.KeyEnter, 0); err != nil {
 		t.Fatalf("execute configured Shell command %q: %v", alias, err)
 	}
+	lastRunTemplate := smoke.LocalizedText(t, ctx, client, "plugin_shell_command_last_run")
 	snapshot, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
 		resultID, found := shellResult(snapshot, alias)
 		if !found {
 			return false
 		}
 		result, found := automationdriver.Find(snapshot, resultID)
-		if !found {
-			return false
-		}
-		if _, parseErr := time.Parse("2006-01-02 15:04:05", result.Description); parseErr != nil {
-			return false
-		}
-		return true
+		return found && isShellLastRunDescription(result.Description, lastRunTemplate)
 	})
 	if err != nil {
 		t.Fatalf("wait for configured Shell command %q completion: %v", alias, err)

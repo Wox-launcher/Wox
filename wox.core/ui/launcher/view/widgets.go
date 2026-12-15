@@ -197,6 +197,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 	}
 	if !valid {
 		if p.Failed {
+			value = strings.TrimSpace(p.Unavailable)
 			children = []widget.Widget{widgetMessage(p, title, p.Unavailable, "", widgetmodel.Color{}, width, height, true)}
 		} else {
 			if p.Declaration.Template != widgetmodel.List || !p.Declaration.HasListHeader() {

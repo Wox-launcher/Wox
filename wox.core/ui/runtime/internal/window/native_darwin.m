@@ -297,9 +297,15 @@ static NSInteger wox_open_window_count = 0;
 static BOOL wox_task_owned_loop;
 static BOOL wox_application_did_finish_launching;
 static NSInteger wox_unpinned_application_window_count = 0;
+static _Atomic uint64_t wox_darwin_last_accessory_transition_ns = 0;
+static _Atomic bool wox_darwin_pending_accessory_deactivation = false;
+static WoxDarwinWindow *wox_darwin_pending_focus_panel = NULL;
+static const uint64_t wox_darwin_accessory_deactivation_ttl_ns = 150ULL * 1000000ULL;
+static const uint64_t wox_darwin_accessory_settling_window_ns = 500ULL * 1000000ULL;
 static const CGFloat wox_window_corner_radius = 14.0;
 static CGFloat desktop_top(void);
 static void update_darwin_activation_policy(void);
+static void emit_focus(WoxDarwinWindow *window, bool active);
 
 static uint64_t wox_darwin_main_turn_start_ns = 0;
 static uint64_t wox_darwin_last_show_ns = 0;
@@ -308,6 +314,32 @@ static uint64_t wox_darwin_last_phase_ns = 0;
 
 static uint64_t wox_darwin_monotonic_ns(void) {
   return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
+static bool wox_darwin_accessory_deactivation_within_ttl(uint64_t transition_ns, uint64_t now_ns) {
+  return transition_ns != 0 && now_ns >= transition_ns && (now_ns - transition_ns) < wox_darwin_accessory_deactivation_ttl_ns;
+}
+
+static bool wox_darwin_can_reclaim_accessory_focus(bool pending, uint64_t transition_ns, uint64_t now_ns, bool has_other_key_window, NSUInteger pressed_mouse_buttons) {
+  return pending && !has_other_key_window && pressed_mouse_buttons == 0 &&
+         wox_darwin_accessory_deactivation_within_ttl(transition_ns, now_ns);
+}
+
+// Returns true only while a Regular -> Accessory deactivation notification is still
+// expected within its short TTL. Expired state is cleared so a later user-initiated
+// app switch can never be suppressed or reclaimed.
+static bool wox_darwin_accessory_deactivation_pending_now(void) {
+  if (!atomic_load(&wox_darwin_pending_accessory_deactivation)) {
+    return false;
+  }
+  if (!wox_darwin_accessory_deactivation_within_ttl(atomic_load(&wox_darwin_last_accessory_transition_ns), wox_darwin_monotonic_ns())) {
+    atomic_store(&wox_darwin_pending_accessory_deactivation, false);
+    if ([NSThread isMainThread]) {
+      wox_darwin_pending_focus_panel = NULL;
+    }
+    return false;
+  }
+  return true;
 }
 
 static void wox_darwin_note_main_phase(const char *phase) {
@@ -705,6 +737,29 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
   (void)notification;
   wox_darwin_note_main_phase("app_did_become_active");
+}
+
+- (void)applicationDidResignActive:(NSNotification *)notification {
+  (void)notification;
+  wox_darwin_note_main_phase("app_did_resign_active");
+  bool can_reclaim = wox_darwin_can_reclaim_accessory_focus(
+      atomic_load(&wox_darwin_pending_accessory_deactivation),
+      atomic_load(&wox_darwin_last_accessory_transition_ns),
+      wox_darwin_monotonic_ns(),
+      NSApp.keyWindow != nil,
+      [NSEvent pressedMouseButtons]);
+  atomic_store(&wox_darwin_pending_accessory_deactivation, false);
+  WoxDarwinWindow *panel = wox_darwin_pending_focus_panel;
+  wox_darwin_pending_focus_panel = NULL;
+  if (can_reclaim && panel != NULL && !panel->closed && panel->visible && panel->focus_without_activation) {
+    // Re-assert panel key focus only when the stale Regular -> Accessory deactivation
+    // from closing Settings finishes within its TTL and no user click or other Wox window took focus.
+    [panel->window makeKeyAndOrderFront:nil];
+    [panel->window makeFirstResponder:(NSResponder *)panel->view];
+    if (!panel->closed && panel->window.isKeyWindow) {
+      emit_focus(panel, true);
+    }
+  }
 }
 @end
 
@@ -2761,6 +2816,17 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   if (owner->native_dialog_active || owner->result_drag_source != NULL) {
     return;
   }
+  if (owner == wox_darwin_pending_focus_panel) {
+    if (wox_darwin_can_reclaim_accessory_focus(
+            wox_darwin_accessory_deactivation_pending_now(),
+            atomic_load(&wox_darwin_last_accessory_transition_ns),
+            wox_darwin_monotonic_ns(),
+            NSApp.keyWindow != nil,
+            [NSEvent pressedMouseButtons])) {
+      return;
+    }
+    wox_darwin_pending_focus_panel = NULL;
+  }
   emit_focus(owner, false);
   if (!owner->closed && owner->hide_on_blur && owner->visible) {
     hide_window_and_release_surfaces(owner);
@@ -3016,10 +3082,23 @@ int32_t wox_darwin_window_is_focused(WoxDarwinWindow *window) {
 }
 
 static void focus_darwin_window(WoxDarwinWindow *window, bool activate_app) {
-  // A foreground password field can block app activation. A nonactivating
-  // panel can receive keyboard input through AppKit while Secure Input stays on.
-  if (activate_app && !(window->focus_without_activation && IsSecureEventInputEnabled())) {
+  // A foreground password field can block app activation, and downgrading
+  // Regular -> Accessory triggers an async macOS foreground handoff ~100ms later
+  // that steals activation back if we race activateIgnoringOtherApps during that
+  // window. A nonactivating panel can still take key focus directly via
+  // makeKeyAndOrderFront without racing app activation.
+  uint64_t now_ns = wox_darwin_monotonic_ns();
+  uint64_t transition_ns = atomic_load(&wox_darwin_last_accessory_transition_ns);
+  bool accessory_settling = transition_ns != 0 &&
+                            now_ns >= transition_ns &&
+                            (now_ns - transition_ns) < wox_darwin_accessory_settling_window_ns;
+  if (activate_app && !(window->focus_without_activation && (IsSecureEventInputEnabled() || accessory_settling))) {
     [NSApp activateIgnoringOtherApps:YES];
+  }
+  if (window->focus_without_activation && wox_darwin_accessory_deactivation_pending_now()) {
+    wox_darwin_pending_focus_panel = window;
+  } else if (wox_darwin_pending_focus_panel == window) {
+    wox_darwin_pending_focus_panel = NULL;
   }
   if (activate_app && !window->closed && window->context != 0 && !IsSecureEventInputEnabled()) {
     wox_darwin_note_main_phase("before_focus");
@@ -3101,6 +3180,9 @@ int32_t wox_darwin_window_hide(WoxDarwinWindow *window) {
     if (window->closed) {
       result = -1;
       return;
+    }
+    if (wox_darwin_pending_focus_panel == window) {
+      wox_darwin_pending_focus_panel = NULL;
     }
     // AppKit may report a key panel as active even while another app is frontmost.
     BOOL was_wox_frontmost = (!window->focus_without_activation && NSApp.isActive) ||
@@ -3378,8 +3460,17 @@ static void update_darwin_activation_policy(void) {
   NSApplicationActivationPolicy desired = wox_unpinned_application_window_count > 0
                                               ? NSApplicationActivationPolicyRegular
                                               : NSApplicationActivationPolicyAccessory;
-  if ([NSApp activationPolicy] != desired) {
+  NSApplicationActivationPolicy current = [NSApp activationPolicy];
+  if (current != desired) {
     [NSApp setActivationPolicy:desired];
+    if (current == NSApplicationActivationPolicyRegular && desired == NSApplicationActivationPolicyAccessory) {
+      atomic_store(&wox_darwin_last_accessory_transition_ns, wox_darwin_monotonic_ns());
+      atomic_store(&wox_darwin_pending_accessory_deactivation, NSApp.isActive ? true : false);
+    } else if (desired == NSApplicationActivationPolicyRegular) {
+      atomic_store(&wox_darwin_last_accessory_transition_ns, 0);
+      atomic_store(&wox_darwin_pending_accessory_deactivation, false);
+      wox_darwin_pending_focus_panel = NULL;
+    }
   }
 }
 
@@ -4493,6 +4584,9 @@ int32_t wox_darwin_window_close(WoxDarwinWindow *window) {
     // Focus callbacks and WebView teardown can change visible content before close.
     wox_darwin_conceal_window(window->window);
     stop_darwin_display_link(window);
+    if (wox_darwin_pending_focus_panel == window) {
+      wox_darwin_pending_focus_panel = NULL;
+    }
     window->context = 0;
     clear_previous_active_app(window);
     if (was_active && context != 0) {
@@ -4559,6 +4653,10 @@ int32_t wox_darwin_window_close(WoxDarwinWindow *window) {
     // ponytail: retain the small closed handle as a tombstone; add reference-counted destruction only if windows are created repeatedly.
   });
   return 0;
+}
+
+int32_t wox_darwin_should_wait_accessory_deactivation(void) {
+  return ![NSThread isMainThread] && wox_darwin_accessory_deactivation_pending_now() ? 1 : 0;
 }
 
 void *wox_darwin_autorelease_pool_push(void) {
@@ -5545,6 +5643,47 @@ int32_t wox_darwin_test_render_layer_drops_transitions(void) {
     [layer removeAllAnimations];
     return 0;
   }
+}
+
+int32_t wox_darwin_test_accessory_deactivation_guard(void) {
+  uint64_t base_ns = 1000000000ULL;
+  if (!wox_darwin_can_reclaim_accessory_focus(true, base_ns, base_ns + 10ULL * 1000000ULL, false, 0)) {
+    return 1;
+  }
+  if (wox_darwin_can_reclaim_accessory_focus(true, base_ns, base_ns + wox_darwin_accessory_deactivation_ttl_ns, false, 0)) {
+    return 2;
+  }
+  if (wox_darwin_can_reclaim_accessory_focus(true, base_ns, base_ns + 500ULL * 1000000ULL, false, 0)) {
+    return 3;
+  }
+  if (wox_darwin_can_reclaim_accessory_focus(true, base_ns, base_ns + 10ULL * 1000000ULL, false, 1)) {
+    return 4;
+  }
+  if (wox_darwin_can_reclaim_accessory_focus(true, base_ns, base_ns + 10ULL * 1000000ULL, true, 0)) {
+    return 5;
+  }
+
+  uint64_t saved_transition_ns = atomic_load(&wox_darwin_last_accessory_transition_ns);
+  bool saved_pending = atomic_load(&wox_darwin_pending_accessory_deactivation);
+  WoxDarwinWindow *saved_panel = wox_darwin_pending_focus_panel;
+
+  uint64_t now_ns = wox_darwin_monotonic_ns();
+  uint64_t expired_ns = now_ns > (wox_darwin_accessory_deactivation_ttl_ns + 50ULL * 1000000ULL)
+                            ? now_ns - (wox_darwin_accessory_deactivation_ttl_ns + 50ULL * 1000000ULL)
+                            : 1;
+  atomic_store(&wox_darwin_last_accessory_transition_ns, expired_ns);
+  atomic_store(&wox_darwin_pending_accessory_deactivation, true);
+  if (wox_darwin_accessory_deactivation_pending_now() || atomic_load(&wox_darwin_pending_accessory_deactivation)) {
+    atomic_store(&wox_darwin_last_accessory_transition_ns, saved_transition_ns);
+    atomic_store(&wox_darwin_pending_accessory_deactivation, saved_pending);
+    wox_darwin_pending_focus_panel = saved_panel;
+    return 6;
+  }
+
+  atomic_store(&wox_darwin_last_accessory_transition_ns, saved_transition_ns);
+  atomic_store(&wox_darwin_pending_accessory_deactivation, saved_pending);
+  wox_darwin_pending_focus_panel = saved_panel;
+  return 0;
 }
 
 void wox_darwin_dispatch_sync(dispatch_block_t block) {

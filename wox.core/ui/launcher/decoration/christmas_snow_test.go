@@ -252,3 +252,13 @@ func TestSnowBankAccumulation(t *testing.T) {
 		t.Fatalf("expected half the final depth after five minutes, got %v", depths)
 	}
 }
+
+func TestWinterIciclesHandlesZeroAndNegativeRadius(t *testing.T) {
+	for _, radius := range []float32{-7, 0} {
+		layer, tip := winterIcicles(winterBankKey{width: 750, scale: 1, density: 1, radius: radius})
+		if layer == nil {
+			t.Fatalf("winterIcicles(radius=%v) returned nil layer", radius)
+		}
+		_ = tip
+	}
+}

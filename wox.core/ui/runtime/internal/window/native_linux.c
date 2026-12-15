@@ -4288,10 +4288,19 @@ static void get_bounds_main(void *data) {
     y += window->accessory_inset;
   }
   gtk_window_get_size(GTK_WINDOW(window->window), &width, &height);
+  int content_height = height - window->accessory_inset;
+  // Before GTK applies the resized window height after accessory_inset is set,
+  // gtk_window_get_size can still report the pre-accessory height, yielding a negative delta.
+  if (content_height <= 0 && window->preferred_height > 0.0f) {
+    content_height = (int)ceilf(window->preferred_height);
+  }
+  if (content_height < 0) {
+    content_height = 0;
+  }
   call->x = (float)x;
   call->y = (float)y;
   call->width = (float)width;
-  call->height = (float)(height - window->accessory_inset);
+  call->height = (float)content_height;
 }
 
 int32_t wox_linux_window_get_bounds(WoxLinuxWindow *window, float *x, float *y, float *width, float *height) {
@@ -7408,12 +7417,13 @@ int32_t wox_linux_test_resource_cache_generation(void) {
 // zero fits exactly, above zero is a clipped glyph, and below zero is text drawn
 // smaller than its slot. lines_out reports the drawn line count, where anything
 // above one is a dropped tail. Returns INT32_MIN on bad input.
-int32_t wox_linux_test_drawn_text_fit(const char *text, const char *font_family, float font_size, float scale, int32_t *lines_out) {
-  if (text == NULL || font_family == NULL || text[0] == '\0' || font_size <= 0.0f || scale <= 0.0f || lines_out == NULL) {
+int32_t wox_linux_test_drawn_text_fit(const char *text, const char *font_family, float font_size, float scale, int32_t *lines_out, int32_t *unknown_glyphs_out) {
+  if (text == NULL || font_family == NULL || text[0] == '\0' || font_size <= 0.0f || scale <= 0.0f || lines_out == NULL || unknown_glyphs_out == NULL) {
     return INT32_MIN;
   }
   const char *family = font_family[0] == '\0' ? "Sans" : font_family;
   *lines_out = 0;
+  *unknown_glyphs_out = 0;
 
   float logical_width = 0.0f;
   float logical_height = 0.0f;
@@ -7432,6 +7442,7 @@ int32_t wox_linux_test_drawn_text_fit(const char *text, const char *font_family,
   PangoRectangle drawn;
   pango_layout_get_extents(raster.layout, NULL, &drawn);
   *lines_out = (int32_t)pango_layout_get_line_count(raster.layout);
+  *unknown_glyphs_out = (int32_t)pango_layout_get_unknown_glyphs_count(raster.layout);
   double device_width = (double)drawn.width / PANGO_SCALE;
   double device_height = 0.0;
   cairo_user_to_device_distance(raster.cairo, &device_width, &device_height);

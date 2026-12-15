@@ -67,6 +67,25 @@ func TestShellOutputToolbarRespectsZeroRowHeightAndHideActions(t *testing.T) {
 	}
 }
 
+func TestShellOutputToolbarTruncatesLongStatusWithoutOverflow(t *testing.T) {
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return ShellOutputToolbar(ShellOutputToolbarProps{
+			Width:       481,
+			RowHeight:   34,
+			SessionID:   "s",
+			Status:      "exited",
+			StatusLabel: "Esc returns to query · Shift+Esc sends Esc to terminal",
+			ReopenLabel: "Reopen Shell",
+			OnReopen:    func() {},
+		})
+	})
+	host.AttachServices(terminalPreviewHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 481, Height: 34}, PixelSize: woxui.PixelSize{Width: 481, Height: 34}, Scale: 1})
+	if len(host.Snapshot().Diagnostics) != 0 {
+		t.Fatalf("expected no layout diagnostics, got %v", host.Snapshot().Diagnostics)
+	}
+}
+
 func containsAction(actions []woxui.AccessibilityAction, want woxui.AccessibilityAction) bool {
 	for _, action := range actions {
 		if action == want {

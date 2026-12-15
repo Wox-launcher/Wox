@@ -58,16 +58,17 @@ func ShellOutputToolbar(p ShellOutputToolbarProps) woxwidget.Widget {
 	var left woxwidget.Widget = woxwidget.Semantics{
 		AutomationID: "launcher.preview.terminal.status", Role: woxui.AccessibilityRoleText, Label: p.StatusLabel,
 		Value: p.Status, LiveRegion: woxui.AccessibilityLiveRegionPolite,
-		Child: woxwidget.Align{Height: p.RowHeight, Vertical: 0.5, Child: woxwidget.Text{
-			Value: p.StatusLabel, Style: woxui.TextStyle{Size: p.Theme.Controls.Scaled(woxcomponent.ResultSubtitleFontSize)}, Color: p.Theme.Controls.TextSecondary,
-		}},
+		Child: woxwidget.TextBlock{
+			Value: p.StatusLabel, Height: p.RowHeight, LineHeight: p.RowHeight, MaxLines: 1, HardEllipsis: true, AlignmentY: 0.5,
+			Style: woxui.TextStyle{Size: p.Theme.Controls.Scaled(woxcomponent.ResultSubtitleFontSize)}, Color: p.Theme.Controls.TextSecondary,
+		},
 	}
 	if p.ReopenLabel != "" && p.OnReopen != nil {
 		reopen := woxcomponent.WoxButton(woxcomponent.ButtonProps{
 			ID: "shell-interactive-open", Label: p.ReopenLabel, Variant: woxcomponent.ButtonOutlinedSurface,
 			Theme: p.Theme.Controls, OnTap: p.OnReopen,
 		})
-		left = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: []woxwidget.Widget{reopen, left}}
+		left = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{reopen, woxwidget.Expanded{Child: left}}}
 	}
 	var rowChildren []woxwidget.StackChild
 	if p.HideActions {

@@ -795,6 +795,15 @@ func (w *platformWindow) close() error {
 		return errors.New("woxui: failed to close macOS window")
 	}
 
+	// Wait briefly off the main thread for AppKit's Regular -> Accessory deactivation
+	// notification so an immediately following launcher Show cannot lose key focus.
+	if C.wox_darwin_should_wait_accessory_deactivation() != 0 {
+		deadline := time.Now().Add(100 * time.Millisecond)
+		for C.wox_darwin_should_wait_accessory_deactivation() != 0 && time.Now().Before(deadline) {
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+
 	// Native close drains onto the AppKit thread and clears its callback context before the handle is deleted.
 	w.markClosed()
 	return nil
@@ -1798,6 +1807,10 @@ func (w *platformWindow) setWindowChrome(custom bool, radius float32, background
 
 func testDarwinFractionalDamage(scale float32, origin Point) int32 {
 	return int32(C.wox_darwin_test_fractional_damage(C.float(scale), C.float(origin.X), C.float(origin.Y)))
+}
+
+func testDarwinAccessoryDeactivationGuard() int32 {
+	return int32(C.wox_darwin_test_accessory_deactivation_guard())
 }
 
 // testRenderDarwinMaterial exercises the native renderer without opening a window.

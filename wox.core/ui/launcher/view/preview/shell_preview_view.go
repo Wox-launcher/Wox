@@ -79,9 +79,15 @@ func ShellPreviewView(p ShellPreviewProps) woxwidget.Widget {
 	if p.BarHeight > 0 {
 		footer := p.Footer
 		if footer == nil {
-			footer = status(p.Help)
+			footerStatus := func(label string) woxwidget.Widget {
+				return woxwidget.TextBlock{
+					Value: label, Height: p.BarHeight, LineHeight: p.BarHeight, MaxLines: 1, HardEllipsis: true, AlignmentY: 0.5,
+					Style: woxui.TextStyle{Size: p.Theme.Controls.Scaled(woxcomponent.ResultSubtitleFontSize)}, Color: p.Theme.Controls.TextSecondary,
+				}
+			}
+			footer = footerStatus(p.Help)
 			if p.Interactive && (p.Frame.Exited || p.Error != "") {
-				footer = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: p.Padding, Children: []woxwidget.Widget{button, status(p.Error)}}
+				footer = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: p.Padding, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{button, woxwidget.Expanded{Child: footerStatus(p.Error)}}}
 			}
 		}
 		children = append(children, woxwidget.StackChild{Top: p.Padding + gridHeight, Left: p.Padding, Child: woxwidget.Align{Width: gridWidth, Height: p.BarHeight, Vertical: 0.5, Child: footer}})

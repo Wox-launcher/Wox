@@ -224,3 +224,9 @@ func TestDarwinRenderBackingLayerDropsTransitions(t *testing.T) {
 		t.Fatalf("render backing layer failed transition guard, status=%d", result)
 	}
 }
+
+func TestDarwinAccessoryDeactivationGuardExpiresAndYieldsToUserSwitch(t *testing.T) {
+	if result := testDarwinAccessoryDeactivationGuard(); result != 0 {
+		t.Fatalf("accessory deactivation guard failed check %d", result)
+	}
+}

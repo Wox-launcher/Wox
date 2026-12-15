@@ -45,6 +45,15 @@ func Test005LauncherPluginClipboardFavoritesWidget(t *testing.T) {
 			t.Helper()
 			require.NoError(t, c.Perform(ctx, waitNode(prefix, label).AutomationID, ui.AccessibilityActionActivate, ""))
 		}
+		activateExact := func(id string) {
+			t.Helper()
+			_, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
+				n, ok := automationdriver.Find(s, id)
+				return ok && n.Enabled
+			})
+			require.NoError(t, err, id)
+			require.NoError(t, c.Perform(ctx, id, ui.AccessibilityActionActivate, ""))
+		}
 		favoriteAction := func(key string) {
 			t.Helper()
 			label := smoke.LocalizedText(t, ctx, c, key)
@@ -56,13 +65,18 @@ func Test005LauncherPluginClipboardFavoritesWidget(t *testing.T) {
 		require.NoError(t, writeExternalClipboard(marker+"-ordinary-history"))
 		smoke.ReplaceLauncherQuery(t, ctx, c, "")
 		smoke.OpenWidgetManager(t, ctx, c)
-		activateNode("widget-settings-add-"+common.ClipboardPluginID+"-favorites", "")
+		activateExact("widget-settings-add-" + common.ClipboardPluginID + "-favorites")
+		_, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
+			_, found := automationdriver.Find(s, "widget-settings-remove")
+			return found
+		})
+		require.NoError(t, err)
 		require.NoError(t, c.Hide(ctx))
 		smoke.ShowLauncher(t, ctx, c)
 		row := waitNode("widget-item-", marker)
 		pos := ui.Point{X: row.Bounds.X + row.Bounds.Width - 2, Y: row.Bounds.Y + row.Bounds.Height/2}
 		require.NoError(t, c.MovePointer(ctx, pos))
-		_, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
+		_, err = c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
 			n, ok := automationdriver.Find(s, row.AutomationID)
 			return ok && n.Hovered
 		})
@@ -102,7 +116,7 @@ func Test005LauncherPluginClipboardFavoritesWidget(t *testing.T) {
 			}
 		}
 		smoke.OpenWidgetManager(t, ctx, c)
-		activateNode("widget-settings-remove", "")
+		activateExact("widget-settings-remove")
 		require.NoError(t, c.Hide(ctx))
 		smoke.ShowLauncher(t, ctx, c)
 		smoke.SetLauncherQueryAndWaitComplete(t, ctx, c, "cb fav "+marker)

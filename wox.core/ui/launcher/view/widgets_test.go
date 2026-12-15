@@ -2063,3 +2063,23 @@ func TestWidgetLayoutPreviewGapsRevealWindowBackground(t *testing.T) {
 	gapX := int((left.X + left.Width + right.X) / 2)
 	require.Zero(t, pixels.RGBAAt(gapX, y).A, "the gap between cards should stay transparent")
 }
+
+func TestWidgetCardFailedStateExposesUnavailableValue(t *testing.T) {
+	p := WidgetCardProps{
+		Instance:    widgetmodel.Instance{Id: "media-1"},
+		Declaration: widgetmodel.Declaration{Name: "Now playing", Template: widgetmodel.Media},
+		Width:       240,
+		Height:      84,
+		Failed:      true,
+		Unavailable: "Couldn't refresh widget",
+	}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 240, Height: 84}, Scale: 1})
+	card := slices.IndexFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool {
+		return n.AutomationID == "widget-card-media-1"
+	})
+	require.NotEqual(t, -1, card)
+	require.Equal(t, "Couldn't refresh widget", host.Snapshot().Tree.Nodes[card].Value)
+}

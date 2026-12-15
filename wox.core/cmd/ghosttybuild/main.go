@@ -228,9 +228,34 @@ func fetchArchive(client *http.Client, work, url, want string) error {
 	if fmt.Sprintf("%x", hash.Sum(nil)) != want {
 		return fmt.Errorf("SHA-256 mismatch for %s", url)
 	}
-	cmd := exec.Command("tar", "-xf", path, "-C", work)
+	cmd := exec.Command(tarExecutable(), "-xf", path, "-C", work)
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+// tarExecutable prefers Windows' built-in bsdtar (System32\tar.exe) over GNU tar on PATH,
+// because MSYS/MinGW/Git GNU tar misinterprets drive letters like C:\... as remote hosts
+// and cannot extract .zip archives.
+func tarExecutable() string {
+	return tarExecutableForOS(runtime.GOOS, os.Getenv("SystemRoot"), func(p string) bool {
+		_, err := os.Stat(p)
+		return err == nil
+	})
+}
+
+// tarExecutableForOS resolves the tar binary for the target OS, preferring Windows System32\tar.exe when present.
+func tarExecutableForOS(goos, systemRoot string, exists func(string) bool) string {
+	if goos != "windows" {
+		return "tar"
+	}
+	if strings.TrimSpace(systemRoot) == "" {
+		systemRoot = `C:\Windows`
+	}
+	candidate := filepath.Join(systemRoot, "System32", "tar.exe")
+	if exists != nil && exists(candidate) {
+		return candidate
+	}
+	return "tar"
 }
 
 // writeNotices collects license files from the verified linked dependency manifest.

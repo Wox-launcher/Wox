@@ -37,7 +37,8 @@ jobs:
             libpipewire-0.3-dev \
             xclip \
             xvfb \
-            xauth
+            xauth \
+            fonts-noto-cjk
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
@@ -94,7 +95,8 @@ jobs:
             libpipewire-0.3-dev \
             xclip \
             xvfb \
-            xauth
+            xauth \
+            fonts-noto-cjk
       - name: Test Linux desktop window adapter
         if: ${{ runner.os == 'Linux' }}
         run: python3 wox.core/ui/runtime/internal/window/testdata/test_linux_desktop.py
