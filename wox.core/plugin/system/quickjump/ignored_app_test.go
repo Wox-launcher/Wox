@@ -14,11 +14,93 @@ func TestQuickJumpPluginUsesDedicatedIcon(t *testing.T) {
 	}
 }
 
-func TestExplorerSettingsOmitTypeToSearchToggle(t *testing.T) {
-	for _, item := range (&QuickJumpPlugin{}).GetMetadata().SettingDefinitions {
-		if item.Value != nil && item.Value.GetKey() == "enableTypeToSearch" {
-			t.Fatal("type-to-search is always on; the enable setting must not appear")
+func TestExplorerSettingsOmitLegacyTypeToSearchToggle(t *testing.T) {
+	settings := (&QuickJumpPlugin{}).GetMetadata().SettingDefinitions
+	var foundTypeToSearch *definition.PluginSettingValueCheckBox
+	var foundDialogHint *definition.PluginSettingValueCheckBox
+	for _, item := range settings {
+		if item.Value == nil {
+			continue
 		}
+		if item.Value.GetKey() == "enableTypeToSearch" {
+			t.Fatal("legacy enableTypeToSearch key must not be reused")
+		}
+		checkbox, ok := item.Value.(*definition.PluginSettingValueCheckBox)
+		if !ok {
+			continue
+		}
+		if checkbox.Key == typeToSearchEnabledSettingKey {
+			if item.IsPlatformSpecific || len(item.DisabledInPlatforms) != 0 {
+				t.Fatalf("typeToSearchEnabled should be cross-platform: %+v", item)
+			}
+			foundTypeToSearch = checkbox
+		}
+		if checkbox.Key == showDialogSearchHintSettingKey {
+			if item.IsPlatformSpecific || len(item.DisabledInPlatforms) != 0 {
+				t.Fatalf("showDialogSearchHint should be cross-platform: %+v", item)
+			}
+			foundDialogHint = checkbox
+		}
+	}
+	if foundTypeToSearch == nil {
+		t.Fatal("typeToSearchEnabled setting is missing")
+	}
+	if foundTypeToSearch.DefaultValue != "true" ||
+		foundTypeToSearch.Label != "i18n:plugin_quickjump_setting_type_to_search" ||
+		foundTypeToSearch.Tooltip != "i18n:plugin_quickjump_setting_type_to_search_tooltip" {
+		t.Fatalf("unexpected typeToSearchEnabled setting: %+v", foundTypeToSearch)
+	}
+	if foundDialogHint == nil {
+		t.Fatal("showDialogSearchHint setting is missing")
+	}
+	if foundDialogHint.DefaultValue != "true" ||
+		foundDialogHint.Label != "i18n:plugin_quickjump_setting_show_dialog_search_hint" ||
+		foundDialogHint.Tooltip != "i18n:plugin_quickjump_setting_show_dialog_search_hint_tooltip" {
+		t.Fatalf("unexpected showDialogSearchHint setting: %+v", foundDialogHint)
+	}
+}
+
+func TestParseBoolSettingDefaultTrue(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want bool
+	}{
+		{raw: "", want: true},
+		{raw: "  ", want: true},
+		{raw: "true", want: true},
+		{raw: "TRUE", want: true},
+		{raw: "false", want: false},
+		{raw: "FALSE", want: false},
+		{raw: "invalid", want: true},
+	}
+	for _, tc := range cases {
+		if got := parseBoolSettingDefaultTrue(tc.raw); got != tc.want {
+			t.Fatalf("parseBoolSettingDefaultTrue(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestQuickJumpToggleDefaultsAndMonitorState(t *testing.T) {
+	t.Cleanup(func() { setTypeToSearchEnabled(true) })
+
+	q := &QuickJumpPlugin{}
+	if !q.isTypeToSearchEnabled() {
+		t.Fatal("type-to-search should default to enabled")
+	}
+	if !q.isShowDialogSearchHintEnabled() {
+		t.Fatal("show dialog search hint should default to enabled")
+	}
+	if !isTypeToSearchEnabled() {
+		t.Fatal("monitor type-to-search should default to enabled")
+	}
+
+	setTypeToSearchEnabled(false)
+	if isTypeToSearchEnabled() {
+		t.Fatal("monitor type-to-search should be disabled")
+	}
+	setTypeToSearchEnabled(true)
+	if !isTypeToSearchEnabled() {
+		t.Fatal("monitor type-to-search should be re-enabled")
 	}
 }
 

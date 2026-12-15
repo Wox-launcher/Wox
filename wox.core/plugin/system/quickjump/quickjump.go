@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,9 +49,11 @@ type quickJumpPathEntry struct {
 }
 
 const (
-	openSaveHistorySettingKey     = "openSaveHistory"
-	quickJumpPathsSettingKey      = "quickJumpPaths"
-	ignoredApplicationsSettingKey = "ignoredApplications"
+	openSaveHistorySettingKey      = "openSaveHistory"
+	quickJumpPathsSettingKey       = "quickJumpPaths"
+	ignoredApplicationsSettingKey  = "ignoredApplications"
+	typeToSearchEnabledSettingKey  = "typeToSearchEnabled"
+	showDialogSearchHintSettingKey = "showDialogSearchHint"
 
 	quickJumpPluginID                = common.QuickJumpPluginID
 	quickJumpCommandAdd              = "add"
@@ -95,6 +98,8 @@ type QuickJumpPlugin struct {
 	dialogNavigateMu       sync.Mutex
 	quickSwitch            *quickSwitchCoordinator
 	ignoredApps            ignoredApplicationState
+	typeToSearchDisabled   atomic.Bool
+	dialogHintDisabled     atomic.Bool
 }
 
 func (c *QuickJumpPlugin) GetMetadata() plugin.Metadata {
@@ -122,6 +127,24 @@ func (c *QuickJumpPlugin) GetMetadata() plugin.Metadata {
 			"Macos",
 		},
 		SettingDefinitions: definition.PluginSettingDefinitions{
+			{
+				Type: definition.PluginSettingDefinitionTypeCheckBox,
+				Value: &definition.PluginSettingValueCheckBox{
+					Key:          typeToSearchEnabledSettingKey,
+					Label:        "i18n:plugin_quickjump_setting_type_to_search",
+					Tooltip:      "i18n:plugin_quickjump_setting_type_to_search_tooltip",
+					DefaultValue: "true",
+				},
+			},
+			{
+				Type: definition.PluginSettingDefinitionTypeCheckBox,
+				Value: &definition.PluginSettingValueCheckBox{
+					Key:          showDialogSearchHintSettingKey,
+					Label:        "i18n:plugin_quickjump_setting_show_dialog_search_hint",
+					Tooltip:      "i18n:plugin_quickjump_setting_show_dialog_search_hint_tooltip",
+					DefaultValue: "true",
+				},
+			},
 			{
 				Type:               definition.PluginSettingDefinitionTypeTable,
 				IsPlatformSpecific: true,
@@ -189,14 +212,21 @@ func (c *QuickJumpPlugin) Init(ctx context.Context, initParams plugin.InitParams
 	c.api = initParams.API
 	c.quickSwitch = newQuickSwitchCoordinator(c.newQuickSwitchDeps())
 	c.reloadIgnoredApplications(ctx)
+	c.reloadTypeToSearchSetting(ctx)
+	c.reloadShowDialogSearchHintSetting(ctx)
 
-	// Type-to-search, dialog hints, and Quick Switch all follow the plugin
-	// enable state. Users who do not want them disable the plugin.
+	// Keep Explorer/Finder and dialog monitors active while the plugin is enabled;
+	// type-to-search and dialog hints are gated individually by their settings.
 	c.startIntegrationRuntime(ctx)
 
 	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, value string) {
-		if key == ignoredApplicationsSettingKey {
+		switch key {
+		case ignoredApplicationsSettingKey:
 			c.reloadIgnoredApplications(callbackCtx)
+		case typeToSearchEnabledSettingKey:
+			c.reloadTypeToSearchSetting(callbackCtx)
+		case showDialogSearchHintSettingKey:
+			c.reloadShowDialogSearchHintSetting(callbackCtx)
 		}
 	})
 	c.api.OnUnload(ctx, func(context.Context) {
@@ -1106,6 +1136,40 @@ func isDirectChildPath(path string, dir string, normalize func(string) string) b
 	return normalize(parent) == normalize(filepath.Clean(dir))
 }
 
+func parseBoolSettingDefaultTrue(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return true
+	}
+	parsed, err := strconv.ParseBool(trimmed)
+	if err != nil {
+		return true
+	}
+	return parsed
+}
+
+func (c *QuickJumpPlugin) isTypeToSearchEnabled() bool {
+	return !c.typeToSearchDisabled.Load()
+}
+
+func (c *QuickJumpPlugin) isShowDialogSearchHintEnabled() bool {
+	return !c.dialogHintDisabled.Load()
+}
+
+func (c *QuickJumpPlugin) reloadTypeToSearchSetting(ctx context.Context) {
+	enabled := parseBoolSettingDefaultTrue(c.api.GetSetting(ctx, typeToSearchEnabledSettingKey))
+	c.typeToSearchDisabled.Store(!enabled)
+	setTypeToSearchEnabled(enabled)
+}
+
+func (c *QuickJumpPlugin) reloadShowDialogSearchHintSetting(ctx context.Context) {
+	enabled := parseBoolSettingDefaultTrue(c.api.GetSetting(ctx, showDialogSearchHintSettingKey))
+	c.dialogHintDisabled.Store(!enabled)
+	if !enabled {
+		overlay.Close(quickJumpDialogHintOverlayName)
+	}
+}
+
 func (c *QuickJumpPlugin) typeToSearchDebugLog(ctx context.Context, format string, args ...any) {
 	// c.api.Log(ctx, plugin.LogLevelDebug, "typeToSearch: "+fmt.Sprintf(format, args...))
 }
@@ -1132,6 +1196,7 @@ func (c *QuickJumpPlugin) stopIntegrationRuntime() {
 		c.quickSwitch.Invalidate()
 	}
 	setIgnoreMonitoredApp(nil)
+	setTypeToSearchEnabled(true)
 	StopExplorerMonitor()
 	StopExplorerOpenSaveMonitor()
 	setExplorerDialogHookEnabled(false)
@@ -1162,6 +1227,7 @@ func (c *QuickJumpPlugin) startIntegrationRuntime(ctx context.Context) {
 	runtime := &integrationRuntime{stopCh: make(chan struct{})}
 	c.integrationRuntime.Store(runtime)
 	setIgnoreMonitoredApp(c.isIgnoredApplicationPid)
+	setTypeToSearchEnabled(c.isTypeToSearchEnabled())
 
 	type overlayEventType int
 	const (
@@ -1324,6 +1390,13 @@ func (c *QuickJumpPlugin) startIntegrationRuntime(ctx context.Context) {
 			if pid <= 0 || c.isIgnoredApplicationPid(pid) {
 				return
 			}
+			title := dialogWindowTitle(pid, dialogWindowId)
+			// Prefetch dialog path even when the hint bar is hidden so Ctrl+G/Cmd+G stays responsive.
+			c.prefetchOpenSaveDialogPath(localCtx, pid, title, dialogWindowId)
+			if !c.isShowDialogSearchHintEnabled() {
+				overlay.Close(quickJumpDialogHintOverlayName)
+				return
+			}
 			messageKey := "plugin_quickjump_hint_message_dialog"
 			// The old Windows renderer accepted points; DirectWrite uses DIPs.
 			fontSize := float32(10.0 * 96.0 / 72.0)
@@ -1332,9 +1405,7 @@ func (c *QuickJumpPlugin) startIntegrationRuntime(ctx context.Context) {
 				fontSize = 12
 			}
 
-			title := dialogWindowTitle(pid, dialogWindowId)
 			util.GetLogger().Info(localCtx, fmt.Sprintf("Explorer dialog hint: pid=%d dialogWindowId=%q", pid, dialogWindowId))
-			c.prefetchOpenSaveDialogPath(localCtx, pid, title, dialogWindowId)
 			textoverlay.Show(textoverlay.Options{
 				Window: overlay.WindowOptions{
 					ID:                  quickJumpDialogHintOverlayName,
@@ -1514,6 +1585,10 @@ func (c *QuickJumpPlugin) startIntegrationRuntime(ctx context.Context) {
 					localCtx := ev.ctx
 					if localCtx == nil {
 						localCtx = ctx
+					}
+					if !c.isTypeToSearchEnabled() {
+						resetState()
+						continue
 					}
 					if c.isIgnoredApplicationPid(activePid) {
 						c.typeToSearchDebugLog(localCtx, "ignore key=%q from ignored app pid=%d", ev.key, activePid)

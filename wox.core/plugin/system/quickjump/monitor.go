@@ -38,6 +38,18 @@ type ExplorerRawKeySubscription interface {
 
 var monitorLogger atomic.Value      // func(msg string)
 var ignoreMonitoredApp atomic.Value // func(int) bool
+var typeToSearchDisabled atomic.Bool
+
+// setTypeToSearchEnabled controls whether printable keys in active file managers
+// or dialog file lists trigger Quick Jump type-to-search.
+func setTypeToSearchEnabled(enabled bool) {
+	typeToSearchDisabled.Store(!enabled)
+}
+
+// isTypeToSearchEnabled reports whether type-to-search interception is enabled.
+func isTypeToSearchEnabled() bool {
+	return !typeToSearchDisabled.Load()
+}
 
 // setIgnoreMonitoredApp installs the Quick Jump ignore check used by raw-key dispatch.
 func setIgnoreMonitoredApp(fn func(int) bool) {

@@ -289,6 +289,11 @@ func handleExplorerRawKeyEvent(event keyboard.RawKeyEvent) bool {
 		return false
 	}
 
+	typeToSearch := isTypeToSearchEnabled()
+	if !typeToSearch && !isExplorerOpenSearchShortcut(event) {
+		return false
+	}
+
 	// Refresh native monitor state on each key so dialog text fields immediately
 	// stop participating in Explorer type-to-search.
 	if int(C.refreshFileExplorerMonitorState()) == 0 {
@@ -303,7 +308,7 @@ func handleExplorerRawKeyEvent(event keyboard.RawKeyEvent) bool {
 	stateMu.RUnlock()
 
 	ignoredApp := isMonitoredAppIgnored()
-	if state == stateExplorer && explorerListener != nil && !ignoredApp {
+	if typeToSearch && state == stateExplorer && explorerListener != nil && !ignoredApp {
 		if shouldDispatchTypeToSearch(event) {
 			explorerListener(key)
 		}
@@ -314,7 +319,7 @@ func handleExplorerRawKeyEvent(event keyboard.RawKeyEvent) bool {
 			return true
 		}
 		// Keep filename typing native without hiding the dialog hint or disabling its explicit shortcut.
-		if int(C.isOpenSaveDialogTextInputFocused()) == 0 && shouldDispatchTypeToSearch(event) {
+		if typeToSearch && int(C.isOpenSaveDialogTextInputFocused()) == 0 && shouldDispatchTypeToSearch(event) {
 			dialogListener(key)
 		}
 	}

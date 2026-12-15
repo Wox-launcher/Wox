@@ -384,6 +384,14 @@ func handleExplorerRawKeyEvent(event keyboard.RawKeyEvent) bool {
 		return true
 	}
 
+	typeToSearch := isTypeToSearchEnabled()
+	stateMu.RLock()
+	hasRawListeners := len(explorerRawKeyListeners) > 0 || len(dialogRawKeyListeners) > 0
+	stateMu.RUnlock()
+	if !typeToSearch && !isExplorerOpenSearchShortcut(event) && !hasRawListeners {
+		return false
+	}
+
 	// Refresh native Explorer/dialog state before consulting currentState.
 	// On Windows, returning focus to the same Explorer HWND after Wox hides does
 	// not always produce a new WinEvent activation callback, so relying on the
@@ -432,7 +440,7 @@ func handleExplorerRawKeyEvent(event keyboard.RawKeyEvent) bool {
 
 	if state == stateExplorer {
 		consume = dispatchRawKeyListeners(event, explorerRawListeners) || consume
-		if shouldDispatchTypeToSearch(event) && explorerListener != nil && !ignoredApp {
+		if typeToSearch && shouldDispatchTypeToSearch(event) && explorerListener != nil && !ignoredApp {
 			markTypeToSearchConsumedKey(event)
 			explorerListener(key)
 			consume = true
@@ -441,7 +449,7 @@ func handleExplorerRawKeyEvent(event keyboard.RawKeyEvent) bool {
 
 	if state == stateDialog {
 		consume = dispatchRawKeyListeners(event, dialogRawListeners) || consume
-		if shouldDispatchTypeToSearch(event) && dialogListener != nil && !ignoredApp {
+		if typeToSearch && shouldDispatchTypeToSearch(event) && dialogListener != nil && !ignoredApp {
 			markTypeToSearchConsumedKey(event)
 			dialogListener(key)
 			consume = true
