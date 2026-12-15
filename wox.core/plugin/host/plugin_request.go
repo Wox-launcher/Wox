@@ -140,6 +140,7 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"DeleteDataFile":              (*IPCHost).handleDeleteDataFile,
 	"ListDataFiles":               (*IPCHost).handleListDataFiles,
 	"CopyFileToData":              (*IPCHost).handleCopyFileToData,
+	"EnsureDataFile":              (*IPCHost).handleEnsureDataFile,
 	"SetSetting":                  (*IPCHost).handleSetSetting,
 	"OnHotkey":                    (*IPCHost).handleOnHotkey,
 	"OnPluginSettingChanged":      (*IPCHost).handleOnPluginSettingChanged,
@@ -394,4 +395,12 @@ func (w *IPCHost) handleCopyFileToData(ctx context.Context, instance *plugin.Ins
 		return nil, fmt.Errorf("failed to unmarshal CopyFileToData option: %w", err)
 	}
 	return instance.API.CopyFileToData(ctx, option), nil
+}
+
+func (w *IPCHost) handleEnsureDataFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.EnsureDataFileOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal EnsureDataFile option: %w", err)
+	}
+	return instance.API.EnsureDataFile(ctx, option), nil
 }

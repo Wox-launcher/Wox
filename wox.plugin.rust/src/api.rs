@@ -5,6 +5,7 @@ use crate::types::{
     CancelDownloadResult, ClearAlarmOption, ClearAlarmResult, ClearAllAlarmsOption,
     ClearAllAlarmsResult, CloseArchiveOption, CloseArchiveResult, ControlAudioOption,
     ControlAudioResult, CopyFileToDataOption, CopyFileToDataResult, CopyParams, CreateAlarmOption,
+    EnsureDataFileOption, EnsureDataFileResult,
     CreateAlarmResult, CreateWindowOption, CreateWindowResult, DataFileEntry, DbDeleteOption,
     DbDeleteResult, DbExecOption, DbExecResult, DbQueryOption, DbQueryResult, DbRenameOption,
     DbRenameResult, DeleteCacheOption, DeleteCacheResult, DeleteDataFileOption,
@@ -1149,6 +1150,19 @@ impl WoxApi {
     ) -> CopyFileToDataResult {
         self.invoke("CopyFileToData", &option)
             .unwrap_or_else(|e| CopyFileToDataResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn ensure_data_file(
+        &self,
+        _ctx: &Context,
+        option: EnsureDataFileOption,
+    ) -> EnsureDataFileResult {
+        self.invoke("EnsureDataFile", &option)
+            .unwrap_or_else(|e| EnsureDataFileResult {
                 success: false,
                 err_msg: e,
                 ..Default::default()

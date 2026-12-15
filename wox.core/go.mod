@@ -43,6 +43,8 @@ require (
 	howett.net/plist v1.0.1
 )
 
+require github.com/klauspost/compress v1.18.6 // indirect
+
 require (
 	github.com/alessio/shellescape v1.4.1 // indirect
 	github.com/danieljoos/wincred v1.1.0 // indirect

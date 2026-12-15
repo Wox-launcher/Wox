@@ -314,6 +314,9 @@ type StorageAPI interface {
 	// CopyFileToData copies an authorized host file into the plugin's persistent DataFolder.
 	CopyFileToData(ctx context.Context, option CopyFileToDataOption) CopyFileToDataResult
 
+	// EnsureDataFile ensures a synced DataFolder file is locally available (lazy-downloading if cloud_only).
+	EnsureDataFile(ctx context.Context, option EnsureDataFileOption) EnsureDataFileResult
+
 	// GetCacheFolder returns this plugin's machine-local cache directory, creating it if needed, or an
 	// empty string on failure. Wox deletes it on uninstall; store settings through GetSetting and
 	// SetSetting instead.

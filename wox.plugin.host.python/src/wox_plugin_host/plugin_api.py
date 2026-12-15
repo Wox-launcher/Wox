@@ -79,6 +79,19 @@ from wox_plugin import (
     StringMatch,
     GetDataFolderOption,
     GetDataFolderResult,
+    ReadDataFileOption,
+    ReadDataFileResult,
+    WriteDataFileOption,
+    WriteDataFileResult,
+    DeleteDataFileOption,
+    DeleteDataFileResult,
+    DataFileEntry,
+    ListDataFilesOption,
+    ListDataFilesResult,
+    CopyFileToDataOption,
+    CopyFileToDataResult,
+    EnsureDataFileOption,
+    EnsureDataFileResult,
     StoredPluginSetting,
     SetSettingOption,
     SetSettingResult,
@@ -375,6 +388,103 @@ class PluginAPI(PublicAPI):
     async def get_data_folder(self, ctx: Context, option: GetDataFolderOption) -> GetDataFolderResult:
         result = await self.invoke_method(ctx, "GetDataFolder", {"option": "{}"})
         return GetDataFolderResult(success=result["Success"], path=result["Path"], errmsg=result["ErrMsg"])
+
+    async def read_data_file(self, ctx: Context, option: ReadDataFileOption) -> ReadDataFileResult:
+        result = await self.invoke_method(
+            ctx, "ReadDataFile", {"option": json.dumps({"Path": option.path, "Binary": option.binary})}
+        )
+        return ReadDataFileResult(
+            success=bool(result.get("Success", False)),
+            found=bool(result.get("Found", False)),
+            data=str(result.get("Data", "") or ""),
+            data_base64=str(result.get("DataBase64", "") or ""),
+            path=str(result.get("Path", "") or ""),
+            size=int(result.get("Size", 0) or 0),
+            sync_status=str(result.get("SyncStatus", "") or ""),
+            errmsg=str(result.get("ErrMsg", "") or ""),
+        )
+
+    async def write_data_file(self, ctx: Context, option: WriteDataFileOption) -> WriteDataFileResult:
+        result = await self.invoke_method(
+            ctx,
+            "WriteDataFile",
+            {
+                "option": json.dumps(
+                    {
+                        "Path": option.path,
+                        "Data": option.data,
+                        "DataBase64": option.data_base64,
+                        "Sync": option.sync,
+                    }
+                )
+            },
+        )
+        return WriteDataFileResult(
+            success=bool(result.get("Success", False)),
+            path=str(result.get("Path", "") or ""),
+            size=int(result.get("Size", 0) or 0),
+            sync_status=str(result.get("SyncStatus", "") or ""),
+            errmsg=str(result.get("ErrMsg", "") or ""),
+        )
+
+    async def delete_data_file(self, ctx: Context, option: DeleteDataFileOption) -> DeleteDataFileResult:
+        result = await self.invoke_method(ctx, "DeleteDataFile", {"option": json.dumps({"Path": option.path})})
+        return DeleteDataFileResult(
+            success=bool(result.get("Success", False)),
+            errmsg=str(result.get("ErrMsg", "") or ""),
+        )
+
+    async def list_data_files(self, ctx: Context, option: ListDataFilesOption) -> ListDataFilesResult:
+        result = await self.invoke_method(ctx, "ListDataFiles", {"option": json.dumps({"Prefix": option.prefix})})
+        files = [
+            DataFileEntry(
+                path=str(item.get("Path", "") or ""),
+                size=int(item.get("Size", 0) or 0),
+                mod_time_unix=int(item.get("ModTimeUnix", 0) or 0),
+                sync_status=str(item.get("SyncStatus", "") or ""),
+            )
+            for item in (result.get("Files") or [])
+        ]
+        return ListDataFilesResult(
+            success=bool(result.get("Success", False)),
+            root_path=str(result.get("RootPath", "") or ""),
+            files=files,
+            truncated=bool(result.get("Truncated", False)),
+            errmsg=str(result.get("ErrMsg", "") or ""),
+        )
+
+    async def copy_file_to_data(self, ctx: Context, option: CopyFileToDataOption) -> CopyFileToDataResult:
+        result = await self.invoke_method(
+            ctx,
+            "CopyFileToData",
+            {
+                "option": json.dumps(
+                    {
+                        "SourcePath": option.source_path,
+                        "DestPath": option.dest_path,
+                        "Sync": option.sync,
+                    }
+                )
+            },
+        )
+        return CopyFileToDataResult(
+            success=bool(result.get("Success", False)),
+            path=str(result.get("Path", "") or ""),
+            size=int(result.get("Size", 0) or 0),
+            sync_status=str(result.get("SyncStatus", "") or ""),
+            errmsg=str(result.get("ErrMsg", "") or ""),
+        )
+
+    async def ensure_data_file(self, ctx: Context, option: EnsureDataFileOption) -> EnsureDataFileResult:
+        result = await self.invoke_method(ctx, "EnsureDataFile", {"option": json.dumps({"Path": option.path})})
+        return EnsureDataFileResult(
+            success=bool(result.get("Success", False)),
+            found=bool(result.get("Found", False)),
+            path=str(result.get("Path", "") or ""),
+            size=int(result.get("Size", 0) or 0),
+            sync_status=str(result.get("SyncStatus", "") or ""),
+            errmsg=str(result.get("ErrMsg", "") or ""),
+        )
 
     async def set_setting(self, ctx: Context, option: SetSettingOption) -> SetSettingResult:
         """Save a setting value with explicit persistence options."""

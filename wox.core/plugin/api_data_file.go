@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,14 +14,47 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"wox/cloudsync"
 	"wox/util"
 )
 
 const (
-	maxDataFileBytes   = 16 << 20 // 16 MiB
-	maxDataCopyBytes   = 32 << 20 // 32 MiB
-	maxDataListEntries = 5000
+	maxDataFileBytes     = 16 << 20 // 16 MiB
+	maxDataCopyBytes     = 32 << 20 // 32 MiB
+	maxDataListEntries   = 5000
+	blobFileSettingPrefx = "__wox_blob_file:"
 )
+
+// DataFileSyncStatus reports the cloud sync state of a plugin DataFolder file.
+type DataFileSyncStatus string
+
+const (
+	DataFileSyncStatusLocalOnly     DataFileSyncStatus = "local_only"
+	DataFileSyncStatusPendingUpload DataFileSyncStatus = "pending_upload"
+	DataFileSyncStatusSynced        DataFileSyncStatus = "synced"
+	DataFileSyncStatusCloudOnly     DataFileSyncStatus = "cloud_only"
+	DataFileSyncStatusSyncError     DataFileSyncStatus = "sync_error"
+)
+
+// BlobLocalFileState classifies the local disk state relative to any synced cloud BlobRef.
+type BlobLocalFileState string
+
+const (
+	BlobLocalMissing   BlobLocalFileState = "missing"
+	BlobLocalCurrent   BlobLocalFileState = "current"
+	BlobLocalStale     BlobLocalFileState = "stale"
+	BlobLocalModified  BlobLocalFileState = "modified"
+	BlobLocalUntracked BlobLocalFileState = "untracked"
+)
+
+var dataFilePathLocks = util.NewHashMap[string, *sync.Mutex]()
+
+func lockDataFilePath(fullPath string) func() {
+	mu, _ := dataFilePathLocks.LoadOrStore(fullPath, &sync.Mutex{})
+	mu.Lock()
+	return mu.Unlock
+}
 
 // ReadDataFileOption identifies a file relative to the plugin's persistent DataFolder.
 type ReadDataFileOption struct {
@@ -30,13 +64,14 @@ type ReadDataFileOption struct {
 
 // ReadDataFileResult returns the contents of a file inside the plugin's DataFolder.
 type ReadDataFileResult struct {
-	Success    bool   `json:"Success"`
-	Found      bool   `json:"Found"`
-	Data       string `json:"Data,omitempty"`
-	DataBase64 string `json:"DataBase64,omitempty"`
-	Path       string `json:"Path,omitempty"`
-	Size       int64  `json:"Size,omitempty"`
-	ErrMsg     string `json:"ErrMsg,omitempty"`
+	Success    bool               `json:"Success"`
+	Found      bool               `json:"Found"`
+	Data       string             `json:"Data,omitempty"`
+	DataBase64 string             `json:"DataBase64,omitempty"`
+	Path       string             `json:"Path,omitempty"`
+	Size       int64              `json:"Size,omitempty"`
+	SyncStatus DataFileSyncStatus `json:"SyncStatus,omitempty"`
+	ErrMsg     string             `json:"ErrMsg,omitempty"`
 }
 
 // WriteDataFileOption writes UTF-8 text or base64 binary data to a file inside the plugin's DataFolder.
@@ -44,14 +79,16 @@ type WriteDataFileOption struct {
 	Path       string `json:"Path"`
 	Data       string `json:"Data,omitempty"`
 	DataBase64 string `json:"DataBase64,omitempty"`
+	Sync       bool   `json:"Sync,omitempty"`
 }
 
 // WriteDataFileResult reports the persisted file location and size.
 type WriteDataFileResult struct {
-	Success bool   `json:"Success"`
-	Path    string `json:"Path,omitempty"`
-	Size    int64  `json:"Size,omitempty"`
-	ErrMsg  string `json:"ErrMsg,omitempty"`
+	Success    bool               `json:"Success"`
+	Path       string             `json:"Path,omitempty"`
+	Size       int64              `json:"Size,omitempty"`
+	SyncStatus DataFileSyncStatus `json:"SyncStatus,omitempty"`
+	ErrMsg     string             `json:"ErrMsg,omitempty"`
 }
 
 // DeleteDataFileOption identifies a file relative to the plugin's DataFolder to delete.
@@ -67,9 +104,10 @@ type DeleteDataFileResult struct {
 
 // DataFileEntry describes one file inside the plugin's DataFolder.
 type DataFileEntry struct {
-	Path        string `json:"Path"`
-	Size        int64  `json:"Size"`
-	ModTimeUnix int64  `json:"ModTimeUnix"`
+	Path        string             `json:"Path"`
+	Size        int64              `json:"Size"`
+	ModTimeUnix int64              `json:"ModTimeUnix"`
+	SyncStatus  DataFileSyncStatus `json:"SyncStatus,omitempty"`
 }
 
 // ListDataFilesOption enumerates files inside the plugin's DataFolder, optionally filtered by relative prefix.
@@ -90,14 +128,31 @@ type ListDataFilesResult struct {
 type CopyFileToDataOption struct {
 	SourcePath string `json:"SourcePath"`
 	DestPath   string `json:"DestPath"`
+	Sync       bool   `json:"Sync,omitempty"`
 }
 
 // CopyFileToDataResult reports the copied file location and size inside the plugin's DataFolder.
 type CopyFileToDataResult struct {
-	Success bool   `json:"Success"`
-	Path    string `json:"Path,omitempty"`
-	Size    int64  `json:"Size,omitempty"`
-	ErrMsg  string `json:"ErrMsg,omitempty"`
+	Success    bool               `json:"Success"`
+	Path       string             `json:"Path,omitempty"`
+	Size       int64              `json:"Size,omitempty"`
+	SyncStatus DataFileSyncStatus `json:"SyncStatus,omitempty"`
+	ErrMsg     string             `json:"ErrMsg,omitempty"`
+}
+
+// EnsureDataFileOption requests local availability of a synced file in the plugin's DataFolder.
+type EnsureDataFileOption struct {
+	Path string `json:"Path"`
+}
+
+// EnsureDataFileResult reports the local path and sync state of an ensured DataFolder file.
+type EnsureDataFileResult struct {
+	Success    bool               `json:"Success"`
+	Found      bool               `json:"Found"`
+	Path       string             `json:"Path,omitempty"`
+	Size       int64              `json:"Size,omitempty"`
+	SyncStatus DataFileSyncStatus `json:"SyncStatus,omitempty"`
+	ErrMsg     string             `json:"ErrMsg,omitempty"`
 }
 
 func validateRelativeDataPath(raw string) (string, error) {
@@ -132,6 +187,59 @@ func validateRelativeDataPath(raw string) (string, error) {
 	return strings.Join(cleanSegments, "/"), nil
 }
 
+func normalizeBlobRelPath(rel string) string {
+	return filepath.ToSlash(strings.ReplaceAll(rel, `\`, "/"))
+}
+
+func blobSettingKey(relPath string) string {
+	return blobFileSettingPrefx + normalizeBlobRelPath(relPath)
+}
+
+var blobPluginAPIRegistry = util.NewHashMap[string, *APIImpl]()
+
+// RegisterBlobUploadCommitHandler registers the startup handler that persists uploaded BlobRefs
+// into synced plugin settings, resolving plugins either from active API instances or PluginManager.
+func RegisterBlobUploadCommitHandler(blobSvc *cloudsync.BlobSyncService) {
+	if blobSvc == nil {
+		return
+	}
+	blobSvc.SetUploadCommitHandler(func(ctx context.Context, pluginID, relSlash string, ref cloudsync.BlobRef) (string, string, int64, cloudsync.BlobCommitOutcome) {
+		apiImpl, ok := blobPluginAPIRegistry.Load(pluginID)
+		if !ok || apiImpl == nil {
+			if mgr := GetPluginManager(); mgr != nil {
+				if inst := mgr.GetPluginInstanceById(pluginID); inst != nil {
+					if impl, castOK := inst.API.(*APIImpl); castOK {
+						apiImpl = impl
+						blobPluginAPIRegistry.Store(pluginID, impl)
+					}
+				}
+			}
+		}
+		if apiImpl == nil || apiImpl.pluginInstance == nil || apiImpl.pluginInstance.Setting == nil {
+			return "", "", 0, cloudsync.BlobCommitNotReady
+		}
+		prevRef, hadPrev := apiImpl.loadBlobFileRef(ctx, relSlash)
+		rawRef, err := json.Marshal(ref)
+		if err != nil {
+			return "", "", 0, cloudsync.BlobCommitFailed
+		}
+		key := blobSettingKey(relSlash)
+		writeTs := util.GetSystemTimestamp()
+		res := apiImpl.SetSetting(ctx, SetSettingOption{
+			Key:   key,
+			Value: string(rawRef),
+		})
+		if !res.Success {
+			return "", "", 0, cloudsync.BlobCommitFailed
+		}
+		prevRefID := ""
+		if hadPrev && prevRef.RefID != "" {
+			prevRefID = prevRef.RefID
+		}
+		return key, prevRefID, writeTs, cloudsync.BlobCommitSucceeded
+	})
+}
+
 func (a *APIImpl) resolvePluginDataFile(relPath string) (rootDir, fullPath, cleanRel string, err error) {
 	if a.pluginInstance == nil {
 		return "", "", "", fmt.Errorf("plugin instance is not initialized")
@@ -156,7 +264,7 @@ func (a *APIImpl) resolvePluginDataFile(relPath string) (rootDir, fullPath, clea
 		return "", "", "", err
 	}
 	cleanRel, err = filepath.Rel(realRoot, fullPath)
-	return realRoot, fullPath, cleanRel, err
+	return realRoot, fullPath, normalizeBlobRelPath(cleanRel), err
 }
 
 // writeAtomicFile writes a file selected by the native save dialog.
@@ -206,20 +314,51 @@ func writeRootedFile(directory, relative string, source io.Reader, limit int64, 
 }
 
 // ReadDataFile reads a UTF-8 or binary file inside this plugin's persistent DataFolder.
-func (a *APIImpl) ReadDataFile(_ context.Context, option ReadDataFileOption) ReadDataFileResult {
+func (a *APIImpl) ReadDataFile(ctx context.Context, option ReadDataFileOption) ReadDataFileResult {
 	directory, fullPath, relative, err := a.resolvePluginDataFile(option.Path)
 	if err != nil {
 		return ReadDataFileResult{ErrMsg: err.Error()}
 	}
+	osRel := filepath.FromSlash(relative)
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return ReadDataFileResult{ErrMsg: err.Error()}
 	}
-	defer root.Close()
-	info, err := root.Stat(relative)
+	info, err := root.Stat(osRel)
+	root.Close()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return ReadDataFileResult{Success: true, Found: false, Path: fullPath}
+			if _, hasRef := a.loadBlobFileRef(ctx, relative); hasRef {
+				ensured := a.EnsureDataFile(ctx, EnsureDataFileOption{Path: option.Path})
+				if !ensured.Success {
+					return ReadDataFileResult{ErrMsg: ensured.ErrMsg, SyncStatus: ensured.SyncStatus}
+				}
+				if !ensured.Found {
+					return ReadDataFileResult{Success: true, Found: false, Path: fullPath, SyncStatus: ensured.SyncStatus}
+				}
+			} else {
+				return ReadDataFileResult{Success: true, Found: false, Path: fullPath, SyncStatus: a.resolveDataFileSyncStatus(ctx, relative, false)}
+			}
+		} else {
+			return ReadDataFileResult{ErrMsg: err.Error()}
+		}
+	} else if _, hasRef, state := a.classifyLocalFileState(ctx, relative, info, nil); hasRef && (state == BlobLocalMissing || state == BlobLocalStale) {
+		ensured := a.EnsureDataFile(ctx, EnsureDataFileOption{Path: option.Path})
+		if !ensured.Success {
+			return ReadDataFileResult{ErrMsg: ensured.ErrMsg, SyncStatus: ensured.SyncStatus}
+		}
+	}
+	syncStatus := a.resolveDataFileSyncStatus(ctx, relative, true)
+
+	root, err = os.OpenRoot(directory)
+	if err != nil {
+		return ReadDataFileResult{ErrMsg: err.Error()}
+	}
+	defer root.Close()
+	info, err = root.Stat(osRel)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ReadDataFileResult{Success: true, Found: false, Path: fullPath, SyncStatus: syncStatus}
 		}
 		return ReadDataFileResult{ErrMsg: err.Error()}
 	}
@@ -229,7 +368,7 @@ func (a *APIImpl) ReadDataFile(_ context.Context, option ReadDataFileOption) Rea
 	if info.Size() > maxDataFileBytes {
 		return ReadDataFileResult{ErrMsg: fmt.Sprintf("data file exceeds %d bytes", maxDataFileBytes)}
 	}
-	file, err := root.Open(relative)
+	file, err := root.Open(osRel)
 	if err != nil {
 		return ReadDataFileResult{ErrMsg: err.Error()}
 	}
@@ -242,10 +381,11 @@ func (a *APIImpl) ReadDataFile(_ context.Context, option ReadDataFileOption) Rea
 		return ReadDataFileResult{ErrMsg: err.Error()}
 	}
 	res := ReadDataFileResult{
-		Success: true,
-		Found:   true,
-		Path:    fullPath,
-		Size:    int64(len(data)),
+		Success:    true,
+		Found:      true,
+		Path:       fullPath,
+		Size:       int64(len(data)),
+		SyncStatus: syncStatus,
 	}
 	if option.Binary {
 		res.DataBase64 = base64.StdEncoding.EncodeToString(data)
@@ -256,7 +396,7 @@ func (a *APIImpl) ReadDataFile(_ context.Context, option ReadDataFileOption) Rea
 }
 
 // WriteDataFile atomically writes UTF-8 text or base64 binary data inside this plugin's persistent DataFolder.
-func (a *APIImpl) WriteDataFile(_ context.Context, option WriteDataFileOption) WriteDataFileResult {
+func (a *APIImpl) WriteDataFile(ctx context.Context, option WriteDataFileOption) WriteDataFileResult {
 	directory, fullPath, relative, err := a.resolvePluginDataFile(option.Path)
 	if err != nil {
 		return WriteDataFileResult{ErrMsg: err.Error()}
@@ -274,35 +414,54 @@ func (a *APIImpl) WriteDataFile(_ context.Context, option WriteDataFileOption) W
 	if len(payload) > maxDataFileBytes {
 		return WriteDataFileResult{ErrMsg: fmt.Sprintf("data file exceeds %d bytes", maxDataFileBytes)}
 	}
-	if _, err := writeRootedFile(directory, relative, bytes.NewReader(payload), maxDataFileBytes, 0o600); err != nil {
+	unlock := lockDataFilePath(fullPath)
+	defer unlock()
+	if _, err := writeRootedFile(directory, filepath.FromSlash(relative), bytes.NewReader(payload), maxDataFileBytes, 0o600); err != nil {
 		return WriteDataFileResult{ErrMsg: err.Error()}
 	}
+	syncStatus := DataFileSyncStatusLocalOnly
+	if option.Sync {
+		syncStatus = a.enqueueDataFileBlobUpload(ctx, relative, fullPath)
+	} else {
+		if svc := cloudsync.GetService(); svc != nil && svc.BlobService != nil && a.pluginInstance != nil {
+			svc.BlobService.ClearLocalMaterialization(ctx, a.pluginInstance.Metadata.Id, relative)
+		}
+		if a.hasBlobFileRef(ctx, relative) {
+			a.releaseDataFileBlobRef(ctx, relative)
+		} else if svc := cloudsync.GetService(); svc != nil && svc.BlobService != nil && a.pluginInstance != nil {
+			svc.BlobService.CancelFileSyncAndRelease(ctx, a.pluginInstance.Metadata.Id, relative, "", "", 0)
+		}
+	}
 	return WriteDataFileResult{
-		Success: true,
-		Path:    fullPath,
-		Size:    int64(len(payload)),
+		Success:    true,
+		Path:       fullPath,
+		Size:       int64(len(payload)),
+		SyncStatus: syncStatus,
 	}
 }
 
 // DeleteDataFile removes a file inside this plugin's persistent DataFolder.
-func (a *APIImpl) DeleteDataFile(_ context.Context, option DeleteDataFileOption) DeleteDataFileResult {
+func (a *APIImpl) DeleteDataFile(ctx context.Context, option DeleteDataFileOption) DeleteDataFileResult {
 	directory, _, relative, err := a.resolvePluginDataFile(option.Path)
 	if err != nil {
 		return DeleteDataFileResult{ErrMsg: err.Error()}
 	}
+	unlock := lockDataFilePath(filepath.Join(directory, filepath.FromSlash(relative)))
+	defer unlock()
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return DeleteDataFileResult{ErrMsg: err.Error()}
 	}
 	defer root.Close()
-	if err := root.Remove(relative); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := root.Remove(filepath.FromSlash(relative)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return DeleteDataFileResult{ErrMsg: err.Error()}
 	}
+	a.releaseDataFileBlobRef(ctx, relative)
 	return DeleteDataFileResult{Success: true}
 }
 
 // ListDataFiles lists relative file paths stored under this plugin's persistent DataFolder.
-func (a *APIImpl) ListDataFiles(_ context.Context, option ListDataFilesOption) ListDataFilesResult {
+func (a *APIImpl) ListDataFiles(ctx context.Context, option ListDataFilesOption) ListDataFilesResult {
 	if a.pluginInstance == nil {
 		return ListDataFilesResult{ErrMsg: "plugin instance is not initialized"}
 	}
@@ -358,12 +517,14 @@ func (a *APIImpl) ListDataFiles(_ context.Context, option ListDataFilesOption) L
 			Path:        relSlash,
 			Size:        size,
 			ModTimeUnix: modUnix,
+			SyncStatus:  a.localEntrySyncStatus(ctx, relSlash),
 		})
 		return nil
 	})
 	if walkErr != nil && !errors.Is(walkErr, errStop) {
 		return ListDataFilesResult{ErrMsg: walkErr.Error()}
 	}
+	entries = a.mergeCloudOnlyDataFiles(ctx, prefix, entries)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	return ListDataFilesResult{
 		Success:   true,
@@ -395,13 +556,320 @@ func (a *APIImpl) CopyFileToData(ctx context.Context, option CopyFileToDataOptio
 	}
 	defer srcFile.Close()
 
-	written, err := writeRootedFile(directory, relative, srcFile, maxDataCopyBytes, 0o600)
+	unlock := lockDataFilePath(destFull)
+	defer unlock()
+	written, err := writeRootedFile(directory, filepath.FromSlash(relative), srcFile, maxDataCopyBytes, 0o600)
 	if err != nil {
 		return CopyFileToDataResult{ErrMsg: err.Error()}
 	}
+	syncStatus := DataFileSyncStatusLocalOnly
+	if option.Sync {
+		syncStatus = a.enqueueDataFileBlobUpload(ctx, relative, destFull)
+	} else {
+		if svc := cloudsync.GetService(); svc != nil && svc.BlobService != nil && a.pluginInstance != nil {
+			svc.BlobService.ClearLocalMaterialization(ctx, a.pluginInstance.Metadata.Id, relative)
+		}
+		if a.hasBlobFileRef(ctx, relative) {
+			a.releaseDataFileBlobRef(ctx, relative)
+		} else if svc := cloudsync.GetService(); svc != nil && svc.BlobService != nil && a.pluginInstance != nil {
+			svc.BlobService.CancelFileSyncAndRelease(ctx, a.pluginInstance.Metadata.Id, relative, "", "", 0)
+		}
+	}
 	return CopyFileToDataResult{
-		Success: true,
-		Path:    destFull,
-		Size:    written,
+		Success:    true,
+		Path:       destFull,
+		Size:       written,
+		SyncStatus: syncStatus,
+	}
+}
+
+// EnsureDataFile ensures a synced DataFolder file is locally available, lazy-downloading from wox-blob if needed.
+func (a *APIImpl) EnsureDataFile(ctx context.Context, option EnsureDataFileOption) EnsureDataFileResult {
+	directory, fullPath, relative, err := a.resolvePluginDataFile(option.Path)
+	if err != nil {
+		return EnsureDataFileResult{ErrMsg: err.Error()}
+	}
+
+	unlock := lockDataFilePath(fullPath)
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		unlock()
+		return EnsureDataFileResult{ErrMsg: err.Error()}
+	}
+	info, statErr := root.Stat(filepath.FromSlash(relative))
+	root.Close()
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		unlock()
+		return EnsureDataFileResult{ErrMsg: statErr.Error()}
+	}
+	if statErr == nil && !info.Mode().IsRegular() {
+		unlock()
+		return EnsureDataFileResult{ErrMsg: "path is not a regular file"}
+	}
+
+	ref, hasRef, state := a.classifyLocalFileState(ctx, relative, info, statErr)
+	switch state {
+	case BlobLocalCurrent, BlobLocalModified, BlobLocalUntracked:
+		unlock()
+		if statErr != nil {
+			return EnsureDataFileResult{Success: true, Found: false, Path: fullPath, SyncStatus: DataFileSyncStatusLocalOnly}
+		}
+		return EnsureDataFileResult{
+			Success:    true,
+			Found:      true,
+			Path:       fullPath,
+			Size:       info.Size(),
+			SyncStatus: a.resolveDataFileSyncStatus(ctx, relative, true),
+		}
+	case BlobLocalMissing, BlobLocalStale:
+		if !hasRef {
+			unlock()
+			return EnsureDataFileResult{Success: true, Found: false, Path: fullPath, SyncStatus: DataFileSyncStatusLocalOnly}
+		}
+	}
+
+	expectedBlobID := ref.BlobID
+	existedBefore := state == BlobLocalStale
+	var prevSize int64
+	var prevModTimeNs int64
+	if existedBefore && info != nil {
+		prevSize = info.Size()
+		prevModTimeNs = info.ModTime().UnixNano()
+	}
+	unlock()
+
+	svc := cloudsync.GetService()
+	if svc == nil || svc.BlobService == nil {
+		return EnsureDataFileResult{ErrMsg: "cloud blob sync is not available", SyncStatus: DataFileSyncStatusCloudOnly}
+	}
+	cachedPath, err := svc.BlobService.EnsureCached(ctx, ref)
+	if err != nil {
+		return EnsureDataFileResult{ErrMsg: err.Error(), SyncStatus: DataFileSyncStatusSyncError}
+	}
+
+	// Re-acquire path lock and verify neither local disk state nor synced BlobRef changed during network download.
+	unlockCommit := lockDataFilePath(fullPath)
+	defer unlockCommit()
+
+	curRef, curOK := a.loadBlobFileRef(ctx, relative)
+	if !curOK || curRef.BlobID != expectedBlobID {
+		if curInfo, curErr := os.Stat(fullPath); curErr == nil && curInfo.Mode().IsRegular() {
+			return EnsureDataFileResult{
+				Success:    true,
+				Found:      true,
+				Path:       fullPath,
+				Size:       curInfo.Size(),
+				SyncStatus: a.resolveDataFileSyncStatus(ctx, relative, true),
+			}
+		}
+		return EnsureDataFileResult{Success: true, Found: false, Path: fullPath, SyncStatus: a.resolveDataFileSyncStatus(ctx, relative, false)}
+	}
+	if a.pluginInstance != nil && svc.BlobService.HasPendingUpload(ctx, a.pluginInstance.Metadata.Id, relative) {
+		if curInfo, curErr := os.Stat(fullPath); curErr == nil && curInfo.Mode().IsRegular() {
+			return EnsureDataFileResult{
+				Success:    true,
+				Found:      true,
+				Path:       fullPath,
+				Size:       curInfo.Size(),
+				SyncStatus: DataFileSyncStatusPendingUpload,
+			}
+		}
+	}
+
+	curInfo, curStatErr := os.Stat(fullPath)
+	if curStatErr == nil {
+		if !existedBefore || curInfo.Size() != prevSize || curInfo.ModTime().UnixNano() != prevModTimeNs {
+			util.GetLogger().Warn(ctx, fmt.Sprintf("aborting remote refresh for %s: local file modified during download", relative))
+			return EnsureDataFileResult{
+				Success:    true,
+				Found:      true,
+				Path:       fullPath,
+				Size:       curInfo.Size(),
+				SyncStatus: DataFileSyncStatusLocalOnly,
+			}
+		}
+	} else if !errors.Is(curStatErr, os.ErrNotExist) {
+		return EnsureDataFileResult{ErrMsg: curStatErr.Error(), SyncStatus: DataFileSyncStatusSyncError}
+	}
+
+	if err := cloudsync.CopyFileAtomic(cachedPath, fullPath); err != nil {
+		return EnsureDataFileResult{ErrMsg: err.Error(), SyncStatus: DataFileSyncStatusSyncError}
+	}
+	ensuredInfo, err := os.Stat(fullPath)
+	if err != nil {
+		return EnsureDataFileResult{ErrMsg: err.Error(), SyncStatus: DataFileSyncStatusSyncError}
+	}
+	if a.pluginInstance != nil {
+		svc.BlobService.RecordLocalMaterialization(ctx, a.pluginInstance.Metadata.Id, relative, ref.BlobID, ensuredInfo.Size(), ensuredInfo.ModTime().UnixNano())
+	}
+	return EnsureDataFileResult{
+		Success:    true,
+		Found:      true,
+		Path:       fullPath,
+		Size:       ensuredInfo.Size(),
+		SyncStatus: a.resolveDataFileSyncStatus(ctx, relative, true),
+	}
+}
+
+func (a *APIImpl) loadBlobFileRef(ctx context.Context, relSlash string) (cloudsync.BlobRef, bool) {
+	if a.pluginInstance == nil || a.pluginInstance.Setting == nil {
+		return cloudsync.BlobRef{}, false
+	}
+	raw := strings.TrimSpace(a.GetSetting(ctx, blobSettingKey(relSlash)))
+	if raw == "" {
+		return cloudsync.BlobRef{}, false
+	}
+	var ref cloudsync.BlobRef
+	if err := json.Unmarshal([]byte(raw), &ref); err != nil || ref.BlobID == "" {
+		return cloudsync.BlobRef{}, false
+	}
+	return ref, true
+}
+
+func (a *APIImpl) hasBlobFileRef(ctx context.Context, relSlash string) bool {
+	_, ok := a.loadBlobFileRef(ctx, relSlash)
+	return ok
+}
+
+// classifyLocalFileState distinguishes missing, current, stale, locally modified, and untracked files
+// so untracked or modified local files are never overwritten silently by a remote BlobRef.
+func (a *APIImpl) classifyLocalFileState(ctx context.Context, relSlash string, info os.FileInfo, statErr error) (cloudsync.BlobRef, bool, BlobLocalFileState) {
+	normRel := normalizeBlobRelPath(relSlash)
+	ref, hasRef := a.loadBlobFileRef(ctx, normRel)
+	if errors.Is(statErr, os.ErrNotExist) || info == nil {
+		return ref, hasRef, BlobLocalMissing
+	}
+	if !hasRef {
+		return cloudsync.BlobRef{}, false, BlobLocalCurrent
+	}
+	svc := cloudsync.GetService()
+	if svc == nil || svc.BlobService == nil || a.pluginInstance == nil {
+		return ref, true, BlobLocalUntracked
+	}
+	pluginID := a.pluginInstance.Metadata.Id
+	if svc.BlobService.HasPendingUpload(ctx, pluginID, normRel) {
+		return ref, true, BlobLocalModified
+	}
+	mat, hasMat := svc.BlobService.GetLocalMaterialization(ctx, pluginID, normRel)
+	if !hasMat {
+		return ref, true, BlobLocalUntracked
+	}
+	edited := info.Size() != mat.FileSize || info.ModTime().UnixNano() != mat.ModTimeUnixNs
+	if edited {
+		return ref, true, BlobLocalModified
+	}
+	if mat.BlobID == ref.BlobID {
+		return ref, true, BlobLocalCurrent
+	}
+	return ref, true, BlobLocalStale
+}
+
+// resolveDataFileSyncStatus computes consistent sync status across ReadDataFile, EnsureDataFile, and ListDataFiles.
+func (a *APIImpl) resolveDataFileSyncStatus(ctx context.Context, relSlash string, existsLocally bool) DataFileSyncStatus {
+	normRel := normalizeBlobRelPath(relSlash)
+	if svc := cloudsync.GetService(); svc != nil && svc.BlobService != nil && a.pluginInstance != nil {
+		pluginID := a.pluginInstance.Metadata.Id
+		if svc.BlobService.LastFileError(ctx, pluginID, normRel) != "" {
+			return DataFileSyncStatusSyncError
+		}
+		if svc.BlobService.HasPendingUpload(ctx, pluginID, normRel) {
+			return DataFileSyncStatusPendingUpload
+		}
+	}
+	if ref, ok := a.loadBlobFileRef(ctx, normRel); ok {
+		if existsLocally {
+			if svc := cloudsync.GetService(); svc != nil && svc.BlobService != nil && a.pluginInstance != nil {
+				mat, hasMat := svc.BlobService.GetLocalMaterialization(ctx, a.pluginInstance.Metadata.Id, normRel)
+				if !hasMat {
+					return DataFileSyncStatusLocalOnly
+				}
+				if mat.BlobID != ref.BlobID {
+					return DataFileSyncStatusCloudOnly
+				}
+				return DataFileSyncStatusSynced
+			}
+			return DataFileSyncStatusLocalOnly
+		}
+		return DataFileSyncStatusCloudOnly
+	}
+	return DataFileSyncStatusLocalOnly
+}
+
+func (a *APIImpl) localEntrySyncStatus(ctx context.Context, relSlash string) DataFileSyncStatus {
+	return a.resolveDataFileSyncStatus(ctx, relSlash, true)
+}
+
+func (a *APIImpl) mergeCloudOnlyDataFiles(ctx context.Context, prefix string, entries []DataFileEntry) []DataFileEntry {
+	if a.pluginInstance == nil || a.pluginInstance.Setting == nil {
+		return entries
+	}
+	listRes := a.ListSettings(ctx, ListSettingsOption{Prefix: blobFileSettingPrefx, Limit: maxDataListEntries})
+	if !listRes.Success {
+		return entries
+	}
+	existing := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		existing[entry.Path] = true
+	}
+	for _, item := range listRes.Items {
+		if !strings.HasPrefix(item.Key, blobFileSettingPrefx) || strings.TrimSpace(item.Value) == "" {
+			continue
+		}
+		relSlash := strings.TrimPrefix(item.Key, blobFileSettingPrefx)
+		if existing[relSlash] {
+			continue
+		}
+		if prefix != "" && relSlash != prefix && !strings.HasPrefix(relSlash, prefix+"/") {
+			continue
+		}
+		var ref cloudsync.BlobRef
+		if err := json.Unmarshal([]byte(item.Value), &ref); err != nil || ref.BlobID == "" {
+			continue
+		}
+		entries = append(entries, DataFileEntry{
+			Path:       relSlash,
+			Size:       ref.RawSize,
+			SyncStatus: DataFileSyncStatusCloudOnly,
+		})
+	}
+	return entries
+}
+
+// enqueueDataFileBlobUpload persists an encrypted upload task for relSlash.
+// The upload worker commits the BlobRef into plugin settings only if the path version is still current,
+// then waits for main oplog sync completion before confirming the provisional ref on wox-blob.
+func (a *APIImpl) enqueueDataFileBlobUpload(ctx context.Context, relSlash string, fullPath string) DataFileSyncStatus {
+	svc := cloudsync.GetService()
+	if svc == nil || svc.BlobService == nil || svc.KeyManager == nil || !svc.KeyManager.GetStatus(ctx).Available || a.pluginInstance == nil || a.pluginInstance.Setting == nil {
+		return DataFileSyncStatusLocalOnly
+	}
+	pluginID := a.pluginInstance.Metadata.Id
+	blobPluginAPIRegistry.Store(pluginID, a)
+	RegisterBlobUploadCommitHandler(svc.BlobService)
+	normRel := normalizeBlobRelPath(relSlash)
+	if !svc.BlobService.EnqueueFileUpload(ctx, pluginID, normRel, fullPath, cloudsync.BlobRetentionDurable, filepath.Base(normRel)) {
+		return DataFileSyncStatusLocalOnly
+	}
+	return DataFileSyncStatusPendingUpload
+}
+
+// releaseDataFileBlobRef cancels any in-flight upload for relSlash, clears its synced setting mapping,
+// and queues a durable ref-release task gated on the delete oplog push.
+func (a *APIImpl) releaseDataFileBlobRef(ctx context.Context, relSlash string) {
+	normRel := normalizeBlobRelPath(relSlash)
+	ref, ok := a.loadBlobFileRef(ctx, normRel)
+	settingKey := blobSettingKey(normRel)
+	var deleteWriteTs int64
+	if ok {
+		deleteWriteTs = util.GetSystemTimestamp()
+		_ = a.SetSetting(ctx, SetSettingOption{
+			Key:   settingKey,
+			Value: "",
+		})
+	}
+	svc := cloudsync.GetService()
+	if svc != nil && svc.BlobService != nil && a.pluginInstance != nil {
+		svc.BlobService.ClearLocalMaterialization(ctx, a.pluginInstance.Metadata.Id, normRel)
+		svc.BlobService.CancelFileSyncAndRelease(ctx, a.pluginInstance.Metadata.Id, normRel, ref.RefID, settingKey, deleteWriteTs)
 	}
 }

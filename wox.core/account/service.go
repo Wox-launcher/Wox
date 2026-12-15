@@ -40,14 +40,39 @@ const (
 )
 
 type Service struct {
-	baseURL         string
-	appVersion      string
-	langProvider    func() string
-	baseURLMu       sync.RWMutex
-	keyring         cloudsync.KeyringStore
-	mu              sync.Mutex
-	refreshLoopOnce sync.Once
-	refreshWake     chan struct{}
+	baseURL          string
+	appVersion       string
+	langProvider     func() string
+	baseURLMu        sync.RWMutex
+	keyring          cloudsync.KeyringStore
+	mu               sync.Mutex
+	refreshLoopOnce  sync.Once
+	refreshWake      chan struct{}
+	onStateChangedMu sync.RWMutex
+	onStateChanged   []func(context.Context)
+}
+
+// AddOnStateChanged registers a callback invoked when account login, logout, or entitlement state changes.
+func (s *Service) AddOnStateChanged(fn func(context.Context)) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.onStateChangedMu.Lock()
+	s.onStateChanged = append(s.onStateChanged, fn)
+	s.onStateChangedMu.Unlock()
+}
+
+func (s *Service) notifyStateChanged(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.onStateChangedMu.RLock()
+	callbacks := make([]func(context.Context), len(s.onStateChanged))
+	copy(callbacks, s.onStateChanged)
+	s.onStateChangedMu.RUnlock()
+	for _, fn := range callbacks {
+		fn(ctx)
+	}
 }
 
 type Status struct {
@@ -534,7 +559,11 @@ func (s *Service) Logout(ctx context.Context) error {
 	clearEntitlementState(&state)
 	state.SyncEnabled = false
 	state.SessionExpired = false
-	return saveAccountState(ctx, state)
+	if err := saveAccountState(ctx, state); err != nil {
+		return err
+	}
+	s.notifyStateChanged(ctx)
+	return nil
 }
 
 // ResetLocalSession clears account state when the configured account server changes.
@@ -553,13 +582,21 @@ func (s *Service) ResetLocalSession(ctx context.Context) error {
 	clearEntitlementState(&state)
 	state.SyncEnabled = false
 	state.SessionExpired = false
-	return saveAccountState(ctx, state)
+	if err := saveAccountState(ctx, state); err != nil {
+		return err
+	}
+	s.notifyStateChanged(ctx)
+	return nil
 }
 
 func (s *Service) SetSyncEnabled(ctx context.Context, enabled bool) error {
 	state := s.loadState(ctx)
 	state.SyncEnabled = enabled
-	return saveAccountState(ctx, state)
+	if err := saveAccountState(ctx, state); err != nil {
+		return err
+	}
+	s.notifyStateChanged(ctx)
+	return nil
 }
 
 func (s *Service) MarkSessionExpired(ctx context.Context) {
@@ -770,7 +807,7 @@ func (s *Service) saveState(ctx context.Context, user User, syncEnabled bool, se
 	if user.Entitlement == nil {
 		autoSyncAllowed = normalizeSyncPlan(user.Plan) == "pro"
 	}
-	return saveAccountState(ctx, database.AccountState{
+	if err := saveAccountState(ctx, database.AccountState{
 		ID:              accountStateID,
 		LoggedIn:        true,
 		Email:           user.Email,
@@ -782,7 +819,11 @@ func (s *Service) saveState(ctx context.Context, user User, syncEnabled bool, se
 		SessionExpired:  sessionExpired,
 		AutoSyncAllowed: autoSyncAllowed,
 		EntitlementJSON: entitlementJSON,
-	})
+	}); err != nil {
+		return err
+	}
+	s.notifyStateChanged(ctx)
+	return nil
 }
 
 // clearEntitlementState drops cached plan data when the account is signed out or switched.
@@ -1031,7 +1072,11 @@ func (s *Service) savePendingEmail(ctx context.Context, email string) error {
 	clearEntitlementState(&state)
 	state.SyncEnabled = false
 	state.SessionExpired = false
-	return saveAccountState(ctx, state)
+	if err := saveAccountState(ctx, state); err != nil {
+		return err
+	}
+	s.notifyStateChanged(ctx)
+	return nil
 }
 
 func normalizeSyncPlan(plan string) string {

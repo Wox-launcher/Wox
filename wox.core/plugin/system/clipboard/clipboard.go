@@ -113,23 +113,24 @@ type ImageCacheEntry struct {
 
 // FavoriteClipboardItem represents a favorite clipboard item stored in settings
 type FavoriteClipboardItem struct {
-	ID        string   `json:"id"`
-	Type      string   `json:"type"`
-	Content   string   `json:"content"`
-	FilePath  string   `json:"filePath,omitempty"`
-	FilePaths []string `json:"filePaths,omitempty"`
-	ImageHash *string  `json:"imageHash,omitempty"`
-	IconData  *string  `json:"iconData,omitempty"`
-	Width     *int     `json:"width,omitempty"`
-	Height    *int     `json:"height,omitempty"`
-	FileSize  *int64   `json:"fileSize,omitempty"`
-	Alias     *string  `json:"alias,omitempty"`
-	OCRText   *string  `json:"ocrText,omitempty"`
-	Timestamp int64    `json:"timestamp"`
-	CreatedAt int64    `json:"createdAt"`
-	UseCount  int64    `json:"-"`
-	RankBonus int64    `json:"-"`
-	RankOrder int64    `json:"-"`
+	ID           string   `json:"id"`
+	Type         string   `json:"type"`
+	Content      string   `json:"content"`
+	FilePath     string   `json:"filePath,omitempty"`
+	SyncDataPath string   `json:"syncDataPath,omitempty"`
+	FilePaths    []string `json:"filePaths,omitempty"`
+	ImageHash    *string  `json:"imageHash,omitempty"`
+	IconData     *string  `json:"iconData,omitempty"`
+	Width        *int     `json:"width,omitempty"`
+	Height       *int     `json:"height,omitempty"`
+	FileSize     *int64   `json:"fileSize,omitempty"`
+	Alias        *string  `json:"alias,omitempty"`
+	OCRText      *string  `json:"ocrText,omitempty"`
+	Timestamp    int64    `json:"timestamp"`
+	CreatedAt    int64    `json:"createdAt"`
+	UseCount     int64    `json:"-"`
+	RankBonus    int64    `json:"-"`
+	RankOrder    int64    `json:"-"`
 }
 
 type favoriteRankStat struct {
@@ -182,6 +183,9 @@ type ClipboardPlugin struct {
 	// imagePostProcessMu serializes heavy large-image cleanup and OCR so rapid
 	// screenshots do not stack multiple native OCR allocations concurrently.
 	imagePostProcessMu sync.Mutex
+
+	// favoritePreviewDebounce delays remote blob download on preview selection (defaults to 350ms).
+	favoritePreviewDebounce time.Duration
 }
 
 const (
@@ -851,7 +855,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			if !clipboardFavoriteVisibleInFavQuery(ctx, favoriteItem, query.Search, selectedType) {
 				continue
 			}
-			record := c.convertFavoriteToRecord(favoriteItem)
+			record := c.convertFavoriteToRecord(ctx, favoriteItem)
 			result := addResult(record)
 			if query.Search == "" && selectedType == clipboardTypeRefinementAll {
 				c.appendFavoriteMoveActions(result, record.ID, i, len(favorites))
@@ -875,7 +879,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 					if !clipboardRecordMatchesType(favoriteItem.Type, favoriteItem.Content, selectedType) {
 						continue
 					}
-					record := c.convertFavoriteToRecord(favoriteItem)
+					record := c.convertFavoriteToRecord(ctx, favoriteItem)
 					result := addResult(record)
 					c.appendFavoriteMoveActions(result, record.ID, i, len(favorites))
 				}
@@ -920,7 +924,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			favoriteScores = favoriteDisplayScores(favorites)
 			for _, favoriteItem := range favorites {
 				if clipboardFavoriteMatchesSearch(ctx, favoriteItem, query.Search, selectedType) {
-					record := c.convertFavoriteToRecord(favoriteItem)
+					record := c.convertFavoriteToRecord(ctx, favoriteItem)
 					allResults = append(allResults, record)
 				}
 			}
@@ -1008,13 +1012,13 @@ func (c *ClipboardPlugin) mostRecentClipboardRecord(ctx context.Context) *Clipbo
 		if lastRecord.Timestamp > lastFavorite.Timestamp {
 			mostRecentRecord = lastRecord
 		} else {
-			favoriteRecord := c.convertFavoriteToRecord(*lastFavorite)
+			favoriteRecord := c.convertFavoriteToRecord(ctx, *lastFavorite)
 			mostRecentRecord = &favoriteRecord
 		}
 	} else if lastRecord != nil {
 		mostRecentRecord = lastRecord
 	} else if lastFavorite != nil {
-		favoriteRecord := c.convertFavoriteToRecord(*lastFavorite)
+		favoriteRecord := c.convertFavoriteToRecord(ctx, *lastFavorite)
 		mostRecentRecord = &favoriteRecord
 	}
 	return mostRecentRecord
@@ -1302,7 +1306,7 @@ func (c *ClipboardPlugin) findClipboardRecord(ctx context.Context, id string) (*
 	} else {
 		for _, favoriteItem := range favorites {
 			if favoriteItem.ID == id {
-				record := c.convertFavoriteToRecord(favoriteItem)
+				record := c.convertFavoriteToRecord(ctx, favoriteItem)
 				return &record, nil
 			}
 		}
@@ -1804,8 +1808,22 @@ func escapeClipboardMarkdownLinkDestination(link string) string {
 
 // convertImageRecord converts an image record to a query result
 func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record ClipboardRecord, query plugin.Query) plugin.QueryResult {
-	previewWoxImage, iconWoxImage := c.resolveImagePreviewAndIcon(record)
-	overlayWoxImage := common.NewWoxImageAbsolutePath(record.FilePath)
+	needsLazyDownload := record.SyncDataPath != "" && (record.FilePath == "" || !util.IsFileExists(record.FilePath))
+	var previewWoxImage common.WoxImage
+	var iconWoxImage common.WoxImage
+	var overlayWoxImage common.WoxImage
+	var previewType plugin.WoxPreviewType
+	var previewData string
+	if needsLazyDownload {
+		iconWoxImage = icons.Get(icons.PluginClipboard)
+		previewType = plugin.WoxPreviewTypeText
+		previewData = "i18n:plugin_clipboard_refinement_type_image"
+	} else {
+		previewWoxImage, iconWoxImage = c.resolveImagePreviewAndIcon(record)
+		overlayWoxImage = common.NewWoxImageAbsolutePath(record.FilePath)
+		previewType = plugin.WoxPreviewTypeImage
+		previewData = previewWoxImage.String()
+	}
 
 	group, groupScore := c.getResultGroup(ctx, record)
 
@@ -1849,12 +1867,45 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 		Group:             group,
 		GroupScore:        groupScore,
 		Preview: plugin.WoxPreview{
-			PreviewType: plugin.WoxPreviewTypeImage,
-			PreviewData: previewWoxImage.String(),
+			PreviewType: previewType,
+			PreviewData: previewData,
 			// Keep the inline preview on the cached thumbnail for query performance, but route
 			// click-to-enlarge through the original PNG so the native overlay shows the real image.
 			PreviewOverlayData: overlayWoxImage.String(),
 			PreviewTags:        previewTags,
+			Load: func() func(context.Context, *plugin.WoxPreview) {
+				if !needsLazyDownload {
+					return nil
+				}
+				return func(loadCtx context.Context, preview *plugin.WoxPreview) {
+					debounce := c.favoritePreviewDebounce
+					if debounce <= 0 {
+						debounce = 350 * time.Millisecond
+					}
+					timer := time.NewTimer(debounce)
+					defer timer.Stop()
+					select {
+					case <-loadCtx.Done():
+						return
+					case <-timer.C:
+					}
+					resolvedPath := c.ensureFavoriteImagePath(loadCtx, FavoriteClipboardItem{
+						FilePath:     record.FilePath,
+						SyncDataPath: record.SyncDataPath,
+					})
+					if resolvedPath == "" || !util.IsFileExists(resolvedPath) {
+						return
+					}
+					imgPreview, _ := c.resolveImagePreviewAndIcon(ClipboardRecord{
+						ID:        record.ID,
+						FilePath:  resolvedPath,
+						ImageHash: record.ImageHash,
+					})
+					preview.PreviewType = plugin.WoxPreviewTypeImage
+					preview.PreviewData = imgPreview.String()
+					preview.PreviewOverlayData = common.NewWoxImageAbsolutePath(resolvedPath).String()
+				}
+			}(),
 		},
 		Score: record.Timestamp,
 		DragData: &plugin.QueryResultDragData{
@@ -1946,6 +1997,12 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 
 // restoreImageRecordToClipboard writes a cached image record back to the system clipboard.
 func (c *ClipboardPlugin) restoreImageRecordToClipboard(ctx context.Context, record ClipboardRecord) error {
+	if (record.FilePath == "" || !util.IsFileExists(record.FilePath)) && record.SyncDataPath != "" {
+		record.FilePath = c.ensureFavoriteImagePath(ctx, FavoriteClipboardItem{
+			FilePath:     record.FilePath,
+			SyncDataPath: record.SyncDataPath,
+		})
+	}
 	if record.FilePath == "" || !util.IsFileExists(record.FilePath) {
 		return fmt.Errorf("clipboard restore skipped, file missing: id=%s", record.ID)
 	}
@@ -2103,9 +2160,10 @@ func clipboardTimestampTag(timestamp int64, now time.Time) plugin.WoxPreviewTag 
 
 // resolveImagePreviewAndIcon uses cached thumbnails without decoding originals during a query.
 func (c *ClipboardPlugin) resolveImagePreviewAndIcon(record ClipboardRecord) (previewImg, iconImg common.WoxImage) {
-	cached, exists := c.imageCache.Load(record.ID)
-	if exists {
-		return cached.Preview, cached.Icon
+	if c.imageCache != nil {
+		if cached, exists := c.imageCache.Load(record.ID); exists {
+			return cached.Preview, cached.Icon
+		}
 	}
 
 	imagePreviewFile := path.Join(util.GetLocation().GetImageCacheDirectory(), fmt.Sprintf("clipboard_%s_preview.png", record.ID))
@@ -2118,10 +2176,12 @@ func (c *ClipboardPlugin) resolveImagePreviewAndIcon(record ClipboardRecord) (pr
 		iconImg = common.NewWoxImageAbsolutePath(imageIconFile)
 
 		// Cache the result in memory for faster access
-		c.imageCache.Store(record.ID, &ImageCacheEntry{
-			Preview: previewImg,
-			Icon:    iconImg,
-		})
+		if c.imageCache != nil {
+			c.imageCache.Store(record.ID, &ImageCacheEntry{
+				Preview: previewImg,
+				Icon:    iconImg,
+			})
+		}
 		return
 	}
 
@@ -2701,21 +2761,37 @@ func (c *ClipboardPlugin) addToFavorites(ctx context.Context, record ClipboardRe
 	}
 
 	// Convert ClipboardRecord to FavoriteClipboardItem
+	syncDataPath := ""
+	if record.Type == "image" && record.FilePath != "" && c.api != nil {
+		destPath := "favorites/" + record.ID + ".png"
+		copyRes := c.api.CopyFileToData(plugin.WithTransientReadPaths(ctx, []string{record.FilePath}), plugin.CopyFileToDataOption{
+			SourcePath: record.FilePath,
+			DestPath:   destPath,
+			Sync:       true,
+		})
+		if copyRes.Success {
+			syncDataPath = destPath
+		} else {
+			c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to copy favorite image for cloud sync: %s", copyRes.ErrMsg))
+		}
+	}
+
 	favoriteItem := FavoriteClipboardItem{
-		ID:        record.ID,
-		Type:      record.Type,
-		Content:   record.Content,
-		FilePath:  record.FilePath,
-		FilePaths: append([]string(nil), record.FilePaths...),
-		ImageHash: record.ImageHash,
-		IconData:  record.IconData,
-		Width:     record.Width,
-		Height:    record.Height,
-		FileSize:  record.FileSize,
-		Alias:     record.Alias,
-		OCRText:   record.OCRText,
-		Timestamp: record.Timestamp,
-		CreatedAt: record.CreatedAt.Unix(),
+		ID:           record.ID,
+		Type:         record.Type,
+		Content:      record.Content,
+		FilePath:     record.FilePath,
+		SyncDataPath: syncDataPath,
+		FilePaths:    append([]string(nil), record.FilePaths...),
+		ImageHash:    record.ImageHash,
+		IconData:     record.IconData,
+		Width:        record.Width,
+		Height:       record.Height,
+		FileSize:     record.FileSize,
+		Alias:        record.Alias,
+		OCRText:      record.OCRText,
+		Timestamp:    record.Timestamp,
+		CreatedAt:    record.CreatedAt.Unix(),
 	}
 
 	favorites = append(favorites, favoriteItem)
@@ -2732,8 +2808,10 @@ func (c *ClipboardPlugin) removeFromFavorites(ctx context.Context, id string) er
 	}
 
 	// Find and remove the item
+	var removedSyncDataPath string
 	for i, fav := range favorites {
 		if fav.ID == id {
+			removedSyncDataPath = fav.SyncDataPath
 			favorites = append(favorites[:i], favorites[i+1:]...)
 			break
 		}
@@ -2742,30 +2820,59 @@ func (c *ClipboardPlugin) removeFromFavorites(ctx context.Context, id string) er
 	if err := c.saveFavoriteItems(ctx, favorites); err != nil {
 		return err
 	}
+	if removedSyncDataPath != "" && c.api != nil {
+		_ = c.api.DeleteDataFile(ctx, plugin.DeleteDataFileOption{Path: removedSyncDataPath})
+	}
 	if err := c.saveFavoriteRankStats(ctx, favorites); err != nil {
 		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to prune favorite ranking: %s", diagnostic.ErrorKind(err)))
 	}
 	return nil
 }
 
-// convertFavoriteToRecord converts FavoriteClipboardItem to ClipboardRecord
-func (c *ClipboardPlugin) convertFavoriteToRecord(item FavoriteClipboardItem) ClipboardRecord {
+// ensureFavoriteImagePath returns the local favorite image path, restoring from synced DataFolder if missing.
+func (c *ClipboardPlugin) ensureFavoriteImagePath(ctx context.Context, item FavoriteClipboardItem) string {
+	if item.FilePath != "" {
+		if _, err := os.Stat(item.FilePath); err == nil {
+			return item.FilePath
+		}
+	}
+	if item.SyncDataPath != "" && c.api != nil {
+		res := c.api.EnsureDataFile(ctx, plugin.EnsureDataFileOption{Path: item.SyncDataPath})
+		if res.Success && res.Found && res.Path != "" {
+			return res.Path
+		}
+	}
+	return item.FilePath
+}
+
+// convertFavoriteToRecord converts FavoriteClipboardItem to ClipboardRecord without triggering remote blob downloads.
+func (c *ClipboardPlugin) convertFavoriteToRecord(ctx context.Context, item FavoriteClipboardItem) ClipboardRecord {
+	filePath := item.FilePath
+	if item.Type == "image" && (filePath == "" || !util.IsFileExists(filePath)) && item.SyncDataPath != "" && c.api != nil {
+		if df := c.api.GetDataFolder(ctx, plugin.GetDataFolderOption{}); df.Success && df.Path != "" {
+			localCandidate := filepath.Join(df.Path, filepath.FromSlash(item.SyncDataPath))
+			if util.IsFileExists(localCandidate) {
+				filePath = localCandidate
+			}
+		}
+	}
 	return ClipboardRecord{
-		ID:         item.ID,
-		Type:       item.Type,
-		Content:    item.Content,
-		FilePath:   item.FilePath,
-		FilePaths:  append([]string(nil), item.FilePaths...),
-		ImageHash:  item.ImageHash,
-		IconData:   item.IconData,
-		Width:      item.Width,
-		Height:     item.Height,
-		FileSize:   item.FileSize,
-		Alias:      item.Alias,
-		OCRText:    item.OCRText,
-		Timestamp:  item.Timestamp,
-		IsFavorite: true,
-		CreatedAt:  time.Unix(item.CreatedAt, 0),
+		ID:           item.ID,
+		Type:         item.Type,
+		Content:      item.Content,
+		FilePath:     filePath,
+		SyncDataPath: item.SyncDataPath,
+		FilePaths:    append([]string(nil), item.FilePaths...),
+		ImageHash:    item.ImageHash,
+		IconData:     item.IconData,
+		Width:        item.Width,
+		Height:       item.Height,
+		FileSize:     item.FileSize,
+		Alias:        item.Alias,
+		OCRText:      item.OCRText,
+		Timestamp:    item.Timestamp,
+		IsFavorite:   true,
+		CreatedAt:    time.Unix(item.CreatedAt, 0),
 	}
 }
 
@@ -2805,7 +2912,7 @@ func (c *ClipboardPlugin) cancelFavorite(ctx context.Context, id string) error {
 	}
 
 	// Convert to ClipboardRecord and add to database
-	record := c.convertFavoriteToRecord(*favoriteItem)
+	record := c.convertFavoriteToRecord(ctx, *favoriteItem)
 	record.IsFavorite = false // Mark as non-favorite
 	if err := c.db.Insert(ctx, record); err != nil {
 		return fmt.Errorf("failed to insert to database: %w", err)

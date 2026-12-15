@@ -16,6 +16,18 @@ from .models.plugin_storage import (
     SetSettingsResult,
     GetDataFolderOption,
     GetDataFolderResult,
+    ReadDataFileOption,
+    ReadDataFileResult,
+    WriteDataFileOption,
+    WriteDataFileResult,
+    DeleteDataFileOption,
+    DeleteDataFileResult,
+    ListDataFilesOption,
+    ListDataFilesResult,
+    CopyFileToDataOption,
+    CopyFileToDataResult,
+    EnsureDataFileOption,
+    EnsureDataFileResult,
 )
 from .models.search import MatchStringsOption, MatchStringsResult
 from .models.hotkey import OnHotkeyOption, OnHotkeyResult
@@ -570,6 +582,30 @@ class PublicAPI(Protocol):
 
     async def get_data_folder(self, ctx: Context, option: GetDataFolderOption) -> GetDataFolderResult:
         """Return the persistent directory under the active user data root."""
+        ...
+
+    async def read_data_file(self, ctx: Context, option: ReadDataFileOption) -> ReadDataFileResult:
+        """Read a UTF-8 or base64 binary file inside the plugin's persistent DataFolder."""
+        ...
+
+    async def write_data_file(self, ctx: Context, option: WriteDataFileOption) -> WriteDataFileResult:
+        """Atomically write UTF-8 or base64 binary data inside the plugin's persistent DataFolder."""
+        ...
+
+    async def delete_data_file(self, ctx: Context, option: DeleteDataFileOption) -> DeleteDataFileResult:
+        """Delete a file inside the plugin's persistent DataFolder and release any synced cloud ref."""
+        ...
+
+    async def list_data_files(self, ctx: Context, option: ListDataFilesOption) -> ListDataFilesResult:
+        """List files stored inside the plugin's persistent DataFolder."""
+        ...
+
+    async def copy_file_to_data(self, ctx: Context, option: CopyFileToDataOption) -> CopyFileToDataResult:
+        """Copy an authorized host file into the plugin's persistent DataFolder."""
+        ...
+
+    async def ensure_data_file(self, ctx: Context, option: EnsureDataFileOption) -> EnsureDataFileResult:
+        """Ensure a synced DataFolder file is locally available, downloading on demand if needed."""
         ...
 
     async def set_setting(self, ctx: Context, option: SetSettingOption) -> SetSettingResult:

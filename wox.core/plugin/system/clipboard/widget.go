@@ -91,7 +91,7 @@ func (c *ClipboardPlugin) RunWidgetAction(ctx context.Context, option widget.Run
 	}
 	for _, item := range favorites {
 		if item.ID == id {
-			record := c.convertFavoriteToRecord(item)
+			record := c.convertFavoriteToRecord(ctx, item)
 			if err := c.writeRecordToClipboard(ctx, record); err != nil {
 				return widget.RunWidgetActionResult{}, err
 			}

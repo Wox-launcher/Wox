@@ -1248,3 +1248,98 @@ func TestClipboardTextRecordURLPayloads(t *testing.T) {
 		t.Fatalf("multi-word sentence payloads = %#v, want only [text]", sentenceResult.Payloads)
 	}
 }
+
+type favoriteImageSyncTestAPI struct {
+	clipboardFavoritesTestAPI
+	copied      []plugin.CopyFileToDataOption
+	ensured     map[string]string
+	ensureCalls []string
+	deleted     []string
+}
+
+func (a *favoriteImageSyncTestAPI) CopyFileToData(_ context.Context, option plugin.CopyFileToDataOption) plugin.CopyFileToDataResult {
+	a.copied = append(a.copied, option)
+	return plugin.CopyFileToDataResult{Success: true, Path: option.DestPath, SyncStatus: plugin.DataFileSyncStatusPendingUpload}
+}
+
+func (a *favoriteImageSyncTestAPI) EnsureDataFile(_ context.Context, option plugin.EnsureDataFileOption) plugin.EnsureDataFileResult {
+	a.ensureCalls = append(a.ensureCalls, option.Path)
+	if p, ok := a.ensured[option.Path]; ok {
+		return plugin.EnsureDataFileResult{Success: true, Found: true, Path: p, SyncStatus: plugin.DataFileSyncStatusSynced}
+	}
+	return plugin.EnsureDataFileResult{Success: true, Found: false}
+}
+
+func (a *favoriteImageSyncTestAPI) DeleteDataFile(_ context.Context, option plugin.DeleteDataFileOption) plugin.DeleteDataFileResult {
+	a.deleted = append(a.deleted, option.Path)
+	return plugin.DeleteDataFileResult{Success: true}
+}
+
+func TestFavoriteImageSyncDataPathAndEnsureRestore(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	origFile := filepath.Join(dir, "orig.png")
+	if err := os.WriteFile(origFile, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restoredFile := filepath.Join(dir, "restored.png")
+	if err := os.WriteFile(restoredFile, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	api := &favoriteImageSyncTestAPI{
+		clipboardFavoritesTestAPI: clipboardFavoritesTestAPI{settings: map[string]string{}},
+		ensured:                   map[string]string{"favorites/fav-1.png": restoredFile},
+	}
+	c := &ClipboardPlugin{api: api, favoritePreviewDebounce: 30 * time.Millisecond}
+
+	if err := c.addToFavorites(ctx, ClipboardRecord{ID: "fav-1", Type: string(clipboard.ClipboardTypeImage), FilePath: origFile}); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.copied) != 1 || !api.copied[0].Sync || api.copied[0].DestPath != "favorites/fav-1.png" {
+		t.Fatalf("unexpected CopyFileToData calls: %+v", api.copied)
+	}
+
+	// Simulate another device where origFile does not exist: querying favorites must NOT download eagerly!
+	items, err := c.getFavoriteItems(ctx)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("expected 1 favorite, got %v err=%v", items, err)
+	}
+	items[0].FilePath = filepath.Join(dir, "missing-on-other-device.png")
+	rec := c.convertFavoriteToRecord(ctx, items[0])
+	if len(api.ensureCalls) != 0 {
+		t.Fatalf("expected 0 EnsureDataFile calls during favorite query, got %v", api.ensureCalls)
+	}
+	if rec.SyncDataPath != "favorites/fav-1.png" {
+		t.Fatalf("expected SyncDataPath preserved, got %q", rec.SyncDataPath)
+	}
+
+	res := c.convertImageRecord(ctx, rec, plugin.Query{})
+	if res.Preview.Load == nil {
+		t.Fatalf("expected lazy Preview.Load callback for missing synced favorite image")
+	}
+
+	// Cancelling Preview.Load before debounce must not download.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	var cancelledPreview plugin.WoxPreview
+	res.Preview.Load(cancelCtx, &cancelledPreview)
+	if len(api.ensureCalls) != 0 {
+		t.Fatalf("expected 0 EnsureDataFile calls when preview cancelled before debounce, got %v", api.ensureCalls)
+	}
+
+	// Letting Preview.Load complete past debounce downloads the image.
+	var loadedPreview plugin.WoxPreview
+	res.Preview.Load(ctx, &loadedPreview)
+	if len(api.ensureCalls) != 1 || loadedPreview.PreviewType != plugin.WoxPreviewTypeImage {
+		t.Fatalf("expected 1 EnsureDataFile call and image preview, got calls=%v type=%v", api.ensureCalls, loadedPreview.PreviewType)
+	}
+
+	// Removing favorite cleans up synced data file
+	if err := c.removeFromFavorites(ctx, "fav-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(api.deleted, []string{"favorites/fav-1.png"}) {
+		t.Fatalf("expected DeleteDataFile for favorites/fav-1.png, got %v", api.deleted)
+	}
+}

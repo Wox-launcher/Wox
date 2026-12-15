@@ -1,6 +1,15 @@
 """Durable plugin settings and per-plugin file storage."""
 
 from dataclasses import dataclass, field
+from enum import Enum
+
+
+class DataFileSyncStatus(str, Enum):
+    LOCAL_ONLY = "local_only"
+    PENDING_UPLOAD = "pending_upload"
+    SYNCED = "synced"
+    CLOUD_ONLY = "cloud_only"
+    SYNC_ERROR = "sync_error"
 
 
 @dataclass
@@ -68,4 +77,103 @@ class GetDataFolderOption:
 class GetDataFolderResult:
     success: bool = False
     path: str = ""
+    errmsg: str = ""
+
+
+@dataclass
+class ReadDataFileOption:
+    path: str
+    binary: bool = False
+
+
+@dataclass
+class ReadDataFileResult:
+    success: bool = False
+    found: bool = False
+    data: str = ""
+    data_base64: str = ""
+    path: str = ""
+    size: int = 0
+    sync_status: str = ""
+    errmsg: str = ""
+
+
+@dataclass
+class WriteDataFileOption:
+    path: str
+    data: str = ""
+    data_base64: str = ""
+    sync: bool = False
+
+
+@dataclass
+class WriteDataFileResult:
+    success: bool = False
+    path: str = ""
+    size: int = 0
+    sync_status: str = ""
+    errmsg: str = ""
+
+
+@dataclass
+class DeleteDataFileOption:
+    path: str
+
+
+@dataclass
+class DeleteDataFileResult:
+    success: bool = False
+    errmsg: str = ""
+
+
+@dataclass
+class DataFileEntry:
+    path: str = ""
+    size: int = 0
+    mod_time_unix: int = 0
+    sync_status: str = ""
+
+
+@dataclass
+class ListDataFilesOption:
+    prefix: str = ""
+
+
+@dataclass
+class ListDataFilesResult:
+    success: bool = False
+    root_path: str = ""
+    files: list[DataFileEntry] = field(default_factory=list)
+    truncated: bool = False
+    errmsg: str = ""
+
+
+@dataclass
+class CopyFileToDataOption:
+    source_path: str
+    dest_path: str
+    sync: bool = False
+
+
+@dataclass
+class CopyFileToDataResult:
+    success: bool = False
+    path: str = ""
+    size: int = 0
+    sync_status: str = ""
+    errmsg: str = ""
+
+
+@dataclass
+class EnsureDataFileOption:
+    path: str
+
+
+@dataclass
+class EnsureDataFileResult:
+    success: bool = False
+    found: bool = False
+    path: str = ""
+    size: int = 0
+    sync_status: str = ""
     errmsg: str = ""

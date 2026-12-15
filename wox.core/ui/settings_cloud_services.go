@@ -87,6 +87,40 @@ func (s *CoreServices) BillingPlan(ctx context.Context, sessionID string) (accou
 	return service.GetBillingPlan(uiServiceContext(ctx, sessionID), accountRequestLang(""))
 }
 
+// CloudBlobUsage fetches cloud blob storage usage and local cache stats.
+func (s *CoreServices) CloudBlobUsage(ctx context.Context, sessionID string, forceRefresh bool) (cloudsync.BlobUsageResponse, cloudsync.BlobLocalCacheStats, error) {
+	ctx = uiServiceContext(ctx, sessionID)
+	service := cloudsync.GetService()
+	if service == nil || service.BlobService == nil {
+		return cloudsync.BlobUsageResponse{}, cloudsync.BlobLocalCacheStats{LimitBytes: cloudsync.DefaultBlobCacheMaxBytes}, errors.New("cloud blob sync is not configured")
+	}
+	cacheStats := service.BlobService.LocalCacheStats()
+	usage, err := service.BlobService.GetUsage(ctx, forceRefresh)
+	if err != nil {
+		return cloudsync.BlobUsageResponse{}, cacheStats, err
+	}
+	return usage, cacheStats, nil
+}
+
+// CleanupCloudBlobs releases cloud blob references for a specific plugin or all plugins.
+func (s *CoreServices) CleanupCloudBlobs(ctx context.Context, sessionID string, scope cloudsync.BlobCleanupScope, sourcePluginID string) (int, error) {
+	ctx = uiServiceContext(ctx, sessionID)
+	service := cloudsync.GetService()
+	if service == nil || service.BlobService == nil {
+		return 0, errors.New("cloud blob sync is not configured")
+	}
+	return service.BlobService.Cleanup(ctx, scope, sourcePluginID)
+}
+
+// ClearLocalBlobCache clears unprotected decrypted files from the local blob LRU cache.
+func (s *CoreServices) ClearLocalBlobCache(_ context.Context, _ string) (int64, error) {
+	service := cloudsync.GetService()
+	if service == nil || service.BlobService == nil {
+		return 0, nil
+	}
+	return service.BlobService.ClearLocalCache()
+}
+
 // LoginAccount authenticates an existing account using the account API locale set.
 func (s *CoreServices) LoginAccount(ctx context.Context, sessionID string, email string, password string, lang string) (account.ActionResult, error) {
 	service, err := configuredAccountService()

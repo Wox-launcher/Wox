@@ -352,7 +352,8 @@ type CloudSyncKeyResetRequest struct {
 }
 
 type CloudSyncKeyResetResponse struct {
-	ResetAt int64 `json:"reset_at"`
+	ResetAt        int64 `json:"reset_at"`
+	SyncGeneration int   `json:"sync_generation,omitempty"`
 }
 
 type CloudSyncOplogStore interface {

@@ -582,12 +582,15 @@ type ThemeOperationSettingsServices interface {
 	SaveAutoTheme(ctx context.Context, sessionID string, name string, lightThemeID string, darkThemeID string, themeID string, overwrite bool) (common.Theme, error)
 }
 
-// CloudSettingsServices exposes account, sync, device, billing, and exclusion metadata.
+// CloudSettingsServices exposes account, sync, device, billing, storage, and exclusion metadata.
 type CloudSettingsServices interface {
 	AccountStatus(ctx context.Context, sessionID string) (account.Status, error)
 	CloudSyncStatus(ctx context.Context, sessionID string) (cloudsync.ServiceStatus, error)
 	CloudDevices(ctx context.Context, sessionID string) (cloudsync.CloudSyncDeviceListResponse, error)
 	BillingPlan(ctx context.Context, sessionID string) (account.BillingPlan, error)
+	CloudBlobUsage(ctx context.Context, sessionID string, forceRefresh bool) (cloudsync.BlobUsageResponse, cloudsync.BlobLocalCacheStats, error)
+	CleanupCloudBlobs(ctx context.Context, sessionID string, scope cloudsync.BlobCleanupScope, sourcePluginID string) (int, error)
+	ClearLocalBlobCache(ctx context.Context, sessionID string) (int64, error)
 }
 
 // BillingSessionKind identifies the hosted billing flow requested by settings.

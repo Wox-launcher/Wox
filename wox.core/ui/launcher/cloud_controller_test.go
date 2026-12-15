@@ -38,6 +38,12 @@ type cloudFakeService struct {
 	entered chan<- struct{}
 	release <-chan struct{}
 	pathSel string
+
+	cleanupCalls int
+	cleanupErr   error
+	clearErr     error
+	blobStatsErr error
+	blobStats    cloudsync.BlobLocalCacheStats
 }
 
 func (f *cloudFakeService) operation(path string) {
@@ -69,6 +75,23 @@ func (f *cloudFakeService) BillingPlan(_ context.Context, _ string) (account.Bil
 	return f.plan, f.planErr
 }
 
+func (f *cloudFakeService) CloudBlobUsage(_ context.Context, _ string, _ bool) (cloudsync.BlobUsageResponse, cloudsync.BlobLocalCacheStats, error) {
+	stats := f.blobStats
+	if stats.LimitBytes == 0 {
+		stats.LimitBytes = cloudsync.DefaultBlobCacheMaxBytes
+	}
+	return cloudsync.BlobUsageResponse{}, stats, f.blobStatsErr
+}
+
+func (f *cloudFakeService) CleanupCloudBlobs(_ context.Context, _ string, _ cloudsync.BlobCleanupScope, _ string) (int, error) {
+	f.cleanupCalls++
+	return 0, f.cleanupErr
+}
+
+func (f *cloudFakeService) ClearLocalBlobCache(_ context.Context, _ string) (int64, error) {
+	return 0, f.clearErr
+}
+
 func (f *cloudFakeService) Plugins(_ context.Context, _ string, _ contract.PluginCatalog) ([]contract.PluginCatalogItem, error) {
 	f.operation("/plugin/installed")
 	return append([]contract.PluginCatalogItem(nil), f.plugins...), f.pluginsErr
@@ -94,6 +117,8 @@ func newCloudControllerDeps() (CommonDeps, *int) {
 func TestCloudControllerAccount(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 	c.SetAccount(cloudAccountStatus{LoggedIn: true, Email: "a@b.com", Plan: "pro"})
 	got := c.Account()
 	if !got.LoggedIn || got.Email != "a@b.com" || got.Plan != "pro" {
@@ -104,6 +129,8 @@ func TestCloudControllerAccount(t *testing.T) {
 func TestCloudControllerDevices(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 	c.SetDevices(cloudDeviceList{Devices: []cloudDevice{{DeviceID: "d1", DeviceName: "Mac"}}, CurrentDeviceID: "d1"})
 	got := c.Devices()
 	if len(got.Devices) != 1 || got.Devices[0].DeviceID != "d1" || got.CurrentDeviceID != "d1" {
@@ -119,6 +146,8 @@ func TestCloudControllerDevices(t *testing.T) {
 func TestCloudControllerForm(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 	form := &cloudFormState{kind: "login", title: "Login"}
 	c.SetForm(form)
 	if got := c.Form(); got != form {
@@ -129,6 +158,8 @@ func TestCloudControllerForm(t *testing.T) {
 func TestCloudControllerPluginDialogCopiesTransientState(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 	want := &cloudPluginExclusionDialogState{selected: "plugin-a", choiceOpen: true, choiceAnchor: woxui.Rect{X: 10, Y: 20, Width: 300, Height: 34}}
 	c.SetPluginDialog(want)
 
@@ -190,6 +221,8 @@ func TestCloudControllerReloadSuccess(t *testing.T) {
 func TestCloudControllerReloadError(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 	service := &cloudFakeService{accountErr: errors.New("network down")}
 	c.ReloadCloudSync(context.Background(), service, "session", nil, true)
 	snap := c.Snapshot()
@@ -207,6 +240,8 @@ func TestCloudControllerReloadError(t *testing.T) {
 func TestCloudControllerSilentReloadDoesNotShowLoading(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan struct{})
@@ -239,6 +274,8 @@ func TestCloudControllerSilentReloadDoesNotShowLoading(t *testing.T) {
 func TestCloudControllerRevisionGuard(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 
 	enteredAccount := make(chan struct{})
 	releaseAccount := make(chan struct{})
@@ -296,6 +333,8 @@ func TestCloudControllerRevisionGuard(t *testing.T) {
 func TestCloudControllerSilentReloadStillRequestsMissingBilling(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 	service := &cloudFakeService{
 		account: account.Status{LoggedIn: true, Email: "u@x.com"},
 		sync:    cloudsync.ServiceStatus{Enabled: true},
@@ -353,6 +392,8 @@ func TestCloudControllerReloadBillingPlan(t *testing.T) {
 func TestCloudControllerPreloadAndBillingRevisionGuard(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 
 	// Cold preload marks Loading while in flight and warms both account/sync and billing plan.
 	c.services = &cloudFakeService{
@@ -387,6 +428,8 @@ func TestCloudControllerPreloadAndBillingRevisionGuard(t *testing.T) {
 func TestCloudControllerSkipsDevicesWhenNotSyncEligible(t *testing.T) {
 	deps, _ := newCloudControllerDeps()
 	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
 	service := &cloudFakeService{
 		account:    account.Status{LoggedIn: true, Email: "new@x.com", SyncEligible: false},
 		sync:       cloudsync.ServiceStatus{Enabled: false},
@@ -433,5 +476,146 @@ func TestCloudBootstrapOpensRecoveryFormWithoutRemoteKeyAndKeepsError(t *testing
 	}
 	if !strings.Contains(c.Error(), "cloud sync key is missing") {
 		t.Fatalf("Error = %q, want bootstrap error preserved after reload", c.Error())
+	}
+}
+
+func TestCloudControllerStorageRefreshCleanupAndClearCache(t *testing.T) {
+	service := &cloudFakeService{
+		account: account.Status{LoggedIn: true, SyncEligible: true},
+	}
+	deps, _ := newCloudControllerDeps()
+	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
+
+	c.RefreshCloudStorage(context.Background(), service, "session")
+	snap := c.Snapshot()
+	if !snap.BlobLoaded || snap.BlobError != "" {
+		t.Fatalf("expected BlobLoaded=true and empty BlobError, got loaded=%v err=%q", snap.BlobLoaded, snap.BlobError)
+	}
+
+	c.RequestCleanupPluginBlobs("notes-id", "Notes")
+	snap = c.Snapshot()
+	if snap.PendingCleanupPluginID != "notes-id" || snap.PendingCleanupName != "Notes" {
+		t.Fatalf("unexpected pending cleanup state: %+v", snap)
+	}
+
+	c.ConfirmCleanupPluginBlobs(context.Background(), service, "session", "notes-id", "")
+	snap = c.Snapshot()
+	if snap.PendingCleanupPluginID != "" || snap.BlobError != "" {
+		t.Fatalf("expected cleared pending cleanup and no error, got id=%q err=%q", snap.PendingCleanupPluginID, snap.BlobError)
+	}
+
+	c.ClearLocalBlobCache(context.Background(), service, "session")
+}
+
+func TestCloudStorageViewPropsHidesSummaryUntilLoaded(t *testing.T) {
+	deps, _ := newCloudControllerDeps()
+	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
+	c.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image { return nil }
+
+	snap := settingsSnapshot{
+		cloud: cloudSettingsSnapshot{
+			Account:    cloudAccountStatus{LoggedIn: true, SyncEligible: true},
+			BlobLoaded: false,
+			BlobError:  "network timeout",
+		},
+	}
+	props := c.cloudStorageViewProps(snap, 1)
+	if props.Loaded {
+		t.Fatalf("expected Loaded=false")
+	}
+	if props.SummaryText != "" || props.ObjectsText != "" {
+		t.Fatalf("expected empty summary/objects before initial load, got summary=%q objects=%q", props.SummaryText, props.ObjectsText)
+	}
+	if props.Error != "network timeout" {
+		t.Fatalf("expected error preserved, got %q", props.Error)
+	}
+
+	// Standards #1: expired_grace accounts remain eligible to view storage card, with cleanup disabled
+	graceExp := time.Now().Add(10 * 24 * time.Hour).UnixMilli()
+	graceSnap := settingsSnapshot{
+		cloud: cloudSettingsSnapshot{
+			Account:    cloudAccountStatus{LoggedIn: true, SyncEligible: false, Entitlement: &cloudEntitlement{Status: account.EntitlementStatusExpired}},
+			BlobLoaded: true,
+			BlobUsage: cloudsync.BlobUsageResponse{
+				Plan:           cloudsync.BlobPlanExpiredGrace,
+				GraceExpiresAt: &graceExp,
+				QuotaBytes:     1024 * 1024 * 1024,
+				UsedBytes:      512 * 1024,
+				MaxObjects:     3000,
+				UsedObjects:    2,
+				Plugins:        []cloudsync.BlobPluginUsage{{SourcePluginID: "notes", QuotaBytes: 512 * 1024, FileCount: 2}},
+			},
+		},
+	}
+	graceProps := c.cloudStorageViewProps(graceSnap, 1)
+	if !graceProps.Eligible || graceProps.GraceBanner == "" || len(graceProps.Plugins) != 1 || graceProps.Plugins[0].Enabled {
+		t.Fatalf("expected eligible read-only expired_grace props with disabled cleanup, got %+v", graceProps)
+	}
+}
+
+func TestCloudControllerCleanupAccountBindingAndClearCacheErrorPreservation(t *testing.T) {
+	service := &cloudFakeService{
+		account:   account.Status{LoggedIn: true, Email: "alice@example.com", SyncEligible: true},
+		blobStats: cloudsync.BlobLocalCacheStats{UsedBytes: 2048, FileCount: 2, LimitBytes: cloudsync.DefaultBlobCacheMaxBytes},
+	}
+	deps, _ := newCloudControllerDeps()
+	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true}
+
+	// Load initial state as alice@example.com
+	c.ReloadCloudSync(context.Background(), service, "session", nil, false)
+	deadline := time.Now().Add(2 * time.Second)
+	for c.Snapshot().Loading && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	c.RequestCleanupPluginBlobs("notes-id", "Notes")
+	if c.Snapshot().PendingCleanupPluginID != "notes-id" {
+		t.Fatalf("expected pending cleanup for notes-id")
+	}
+
+	// Switching account clears pending cleanup state and aborts stale confirmation
+	service.account = account.Status{LoggedIn: true, Email: "bob@example.com", SyncEligible: true}
+	c.ConfirmCleanupPluginBlobs(context.Background(), service, "session", "notes-id", "alice@example.com")
+	if service.cleanupCalls != 0 {
+		t.Fatalf("expected CleanupCloudBlobs not called on account mismatch, got %d", service.cleanupCalls)
+	}
+
+	// Reload as bob, verify pendingCleanup cleared, then test ClearLocalBlobCache failure preserves existing cache stats
+	c.RequestCleanupPluginBlobs("notes-id", "Notes")
+	c.ReloadCloudSync(context.Background(), service, "session", nil, false)
+	deadline = time.Now().Add(2 * time.Second)
+	for (c.Snapshot().Loading || c.Snapshot().PendingCleanupPluginID != "") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if c.Snapshot().PendingCleanupPluginID != "" {
+		t.Fatalf("expected pending cleanup cleared on account switch, got %q", c.Snapshot().PendingCleanupPluginID)
+	}
+
+	service.clearErr = errors.New("disk permission denied")
+	service.blobStatsErr = errors.New("stats unavailable")
+	c.ClearLocalBlobCache(context.Background(), service, "session")
+	snap := c.Snapshot()
+	if snap.BlobCache.UsedBytes != 2048 {
+		t.Fatalf("expected previous cache stats preserved on error, got %d", snap.BlobCache.UsedBytes)
+	}
+	if snap.BlobError == "" || strings.Contains(snap.BlobError, "disk permission denied") {
+		t.Fatalf("expected localized BlobError without raw error string, got %q", snap.BlobError)
+	}
+
+	// Standards #2: fail closed when AccountStatus verification fails before cleanup
+	service.accountErr = errors.New("network offline")
+	c.ConfirmCleanupPluginBlobs(context.Background(), service, "session", "notes-id", "bob@example.com")
+	if service.cleanupCalls != 0 {
+		t.Fatalf("expected CleanupCloudBlobs not called when AccountStatus fails, got %d", service.cleanupCalls)
+	}
+	snap = c.Snapshot()
+	if snap.BlobLoading || snap.BlobError == "" {
+		t.Fatalf("expected BlobLoading=false and localized BlobError on AccountStatus error, got loading=%v err=%q", snap.BlobLoading, snap.BlobError)
 	}
 }

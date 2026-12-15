@@ -26,17 +26,18 @@ func (c *cloudSettingsController) buildCloudSettingsPage(snapshot settingsSnapsh
 	messageColor := theme.Error
 	account := c.cloudAccountViewProps(snapshot, contentWidth, imageScale)
 	sync := c.cloudSyncViewProps(snapshot, imageScale)
+	storage := c.cloudStorageViewProps(snapshot, imageScale)
 	devices := c.cloudDevicesViewProps(snapshot, imageScale)
-	// Share the widest translated action, including busy labels, across the three sections.
+	// Share the widest translated action, including busy labels, across the sections.
 	actionWidth := theme.Scaled(100)
 	if window := c.settings.settingsNativeWindow(); window != nil {
-		for _, label := range []string{account.SupportLabel, sync.ButtonLabel, devices.RefreshLabel} {
+		for _, label := range []string{account.SupportLabel, sync.ButtonLabel, storage.RefreshLabel, devices.RefreshLabel} {
 			if metrics, err := window.MeasureText(label, woxui.TextStyle{Size: theme.Scaled(woxcomponent.CompactButtonFontSize)}); err == nil {
 				actionWidth = max(actionWidth, metrics.Size.Width+48)
 			}
 		}
 	}
-	account.ActionWidth, sync.ActionWidth, devices.ActionWidth = actionWidth, actionWidth, actionWidth
+	account.ActionWidth, sync.ActionWidth, storage.ActionWidth, devices.ActionWidth = actionWidth, actionWidth, actionWidth, actionWidth
 	loadingPlaceholder := ""
 	if (!snapshot.cloud.Loaded && snapshot.cloud.Loading) || (!snapshot.cloud.Account.LoggedIn && !snapshot.cloud.BillingLoaded && snapshot.cloud.BillingLoading) {
 		loadingPlaceholder = c.language.translate("i18n:ui_cloud_sync_loading")
@@ -54,6 +55,7 @@ func (c *cloudSettingsController) buildCloudSettingsPage(snapshot settingsSnapsh
 		Account:            account,
 		Offers:             c.cloudOffersViewProps(snapshot),
 		Sync:               sync,
+		Storage:            storage,
 		Devices:            devices,
 		Options:            c.cloudSyncOptionsViewProps(snapshot, imageScale),
 		ConfigNotes:        c.cloudConfigNotesViewProps(snapshot, imageScale),
@@ -599,6 +601,245 @@ func (c *cloudSettingsController) cloudDevicesViewProps(snapshot settingsSnapsho
 		EmptyLabel:      c.language.translate("i18n:ui_cloud_sync_devices_empty"),
 		Items:           items,
 		OnRefresh:       func() { util.Go(c.lifecycleCtx, "reload cloud sync devices", c.reloadCloudSync) },
+	}
+}
+
+func formatCloudByteSize(bytes int64) string {
+	if bytes < 1024 {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	kb := float64(bytes) / 1024
+	if kb < 1024 {
+		return fmt.Sprintf("%.0f KB", kb)
+	}
+	mb := kb / 1024
+	if mb < 1024 {
+		if mb >= 100 {
+			return fmt.Sprintf("%.0f MB", mb)
+		}
+		return fmt.Sprintf("%.1f MB", mb)
+	}
+	gb := mb / 1024
+	if gb == float64(int64(gb)) {
+		return fmt.Sprintf("%d GB", int64(gb))
+	}
+	return fmt.Sprintf("%.2f GB", gb)
+}
+
+func (c *cloudSettingsController) resolveStoragePluginDisplay(snapshot settingsSnapshot, pluginID string, imageScale float32, fallbackColor woxui.Color) (string, *woxui.Image) {
+	for _, p := range snapshot.cloud.Plugins {
+		if p.ID == pluginID {
+			name := strings.TrimSpace(p.Name)
+			if name == "" {
+				name = pluginID
+			}
+			var img *woxui.Image
+			if p.Icon.ImageData != "" || p.Icon.ImageType != "" {
+				img = c.imageForSurface(p.Icon, physicalImageSize(20, imageScale), fallbackColor)
+			}
+			if img == nil {
+				img = c.imageForTint(fromCoreImage(icons.Get(icons.PluginWPM)), &fallbackColor, physicalImageSize(20, imageScale))
+			}
+			return name, img
+		}
+	}
+	shortID := pluginID
+	if len(shortID) > 8 {
+		shortID = shortID[:8]
+	}
+	name := strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_uninstalled_plugin"), "{id}", shortID)
+	img := c.imageForTint(fromCoreImage(icons.Get(icons.PluginWPM)), &fallbackColor, physicalImageSize(20, imageScale))
+	return name, img
+}
+
+func (c *cloudSettingsController) cloudStorageViewProps(snapshot settingsSnapshot, imageScale float32) launcherview.CloudStorageProps {
+	if !snapshot.cloud.Account.LoggedIn {
+		return launcherview.CloudStorageProps{Visible: false}
+	}
+	theme := snapshot.palette
+	refreshLabel := c.language.translate("i18n:ui_cloud_sync_refresh")
+	if snapshot.cloud.BlobLoading {
+		refreshLabel += "…"
+	}
+
+	isGraceReadonly := snapshot.cloud.BlobLoaded && snapshot.cloud.BlobUsage.Plan == cloudsync.BlobPlanExpiredGrace
+	if !snapshot.cloud.Account.SyncEligible && !isGraceReadonly {
+		return launcherview.CloudStorageProps{
+			Visible:          true,
+			Eligible:         false,
+			SectionLabel:     c.language.translate("i18n:ui_cloud_storage_title"),
+			IneligiblePrompt: c.language.translate("i18n:ui_cloud_storage_ineligible"),
+		}
+	}
+
+	usage := snapshot.cloud.BlobUsage
+	quotaBytes := usage.QuotaBytes
+	if quotaBytes <= 0 {
+		quotaBytes = 1024 * 1024 * 1024
+	}
+	maxObjects := usage.MaxObjects
+	if maxObjects <= 0 {
+		maxObjects = 3000
+	}
+
+	var summaryText, objectsText string
+	if snapshot.cloud.BlobLoaded {
+		summaryText = strings.ReplaceAll(
+			strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_summary"), "{used}", formatCloudByteSize(usage.UsedBytes)),
+			"{quota}",
+			formatCloudByteSize(quotaBytes),
+		)
+		if usage.Plan == cloudsync.BlobPlanTrial {
+			summaryText += " (" + c.language.translate("i18n:ui_cloud_storage_trial_tag") + ")"
+		}
+		objectsText = strings.ReplaceAll(
+			strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_objects"), "{used}", fmt.Sprint(usage.UsedObjects)),
+			"{max}",
+			fmt.Sprint(maxObjects),
+		)
+	}
+
+	var statusMsg string
+	statusColor := theme.TextSecondary
+	usedRatio := float64(usage.UsedBytes) / float64(quotaBytes)
+	if usedRatio >= 0.95 || usage.UsedObjects >= maxObjects {
+		statusMsg = c.language.translate("i18n:ui_cloud_storage_status_full")
+		statusColor = theme.Error
+	} else if usedRatio >= 0.80 {
+		statusMsg = c.language.translate("i18n:ui_cloud_storage_status_warn")
+		statusColor = theme.Warning
+	}
+
+	graceBanner := ""
+	if usage.Plan == cloudsync.BlobPlanExpiredGrace && usage.GraceExpiresAt != nil {
+		daysLeft := max(1, int(time.Until(time.UnixMilli(*usage.GraceExpiresAt)).Hours()/24))
+		graceBanner = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_grace_banner"), "{days}", fmt.Sprint(daysLeft))
+	}
+
+	softDeletedNote := ""
+	if usage.SoftDeletedBytes > 0 {
+		softDeletedNote = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_soft_deleted_note"), "{size}", formatCloudByteSize(usage.SoftDeletedBytes))
+	}
+
+	segmentColors := []woxui.Color{
+		theme.Accent,
+		theme.Warning,
+		theme.Success,
+		theme.TextSecondary,
+	}
+	segments := make([]launcherview.CloudStorageSegmentProps, 0, 4)
+	pluginItems := make([]launcherview.CloudStoragePluginItemProps, 0, len(usage.Plugins))
+	var otherBytes int64
+	var totalPluginBytes int64
+
+	for idx, p := range usage.Plugins {
+		totalPluginBytes += p.QuotaBytes
+		name, icon := c.resolveStoragePluginDisplay(snapshot, p.SourcePluginID, imageScale, theme.TextSecondary)
+		detail := strings.ReplaceAll(
+			strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_plugin_detail"), "{size}", formatCloudByteSize(p.QuotaBytes)),
+			"{count}",
+			fmt.Sprint(p.FileCount),
+		)
+		pluginID := p.SourcePluginID
+		pluginName := name
+		pluginItems = append(pluginItems, launcherview.CloudStoragePluginItemProps{
+			PluginID:     pluginID,
+			Name:         pluginName,
+			Detail:       detail,
+			Icon:         icon,
+			CleanupLabel: c.language.translate("i18n:ui_cloud_storage_cleanup_action"),
+			Enabled:      !snapshot.cloud.BlobLoading && snapshot.cloud.Busy == "" && !isGraceReadonly,
+			OnCleanup: func() {
+				c.RequestCleanupPluginBlobs(pluginID, pluginName)
+			},
+		})
+		if idx < 3 {
+			segments = append(segments, launcherview.CloudStorageSegmentProps{
+				Label:    fmt.Sprintf("%s (%s)", pluginName, formatCloudByteSize(p.QuotaBytes)),
+				Fraction: float32(p.QuotaBytes) / float32(quotaBytes),
+				Color:    segmentColors[idx],
+			})
+		} else {
+			otherBytes += p.QuotaBytes
+		}
+	}
+	if otherBytes > 0 {
+		segments = append(segments, launcherview.CloudStorageSegmentProps{
+			Label:    fmt.Sprintf("%s (%s)", c.language.translate("i18n:ui_cloud_storage_other_plugins"), formatCloudByteSize(otherBytes)),
+			Fraction: float32(otherBytes) / float32(quotaBytes),
+			Color:    segmentColors[3],
+		})
+	}
+
+	dedupNote := ""
+	if totalPluginBytes > usage.UsedBytes && usage.UsedBytes > 0 {
+		dedupNote = c.language.translate("i18n:ui_cloud_storage_dedup_note")
+	}
+
+	cacheLimit := snapshot.cloud.BlobCache.LimitBytes
+	if cacheLimit <= 0 {
+		cacheLimit = cloudsync.DefaultBlobCacheMaxBytes
+	}
+	localCacheText := strings.ReplaceAll(
+		strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_local_cache"), "{used}", formatCloudByteSize(snapshot.cloud.BlobCache.UsedBytes)),
+		"{limit}",
+		formatCloudByteSize(cacheLimit),
+	)
+
+	confirmMsg := strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_cleanup_confirm_message"), "{plugin}", snapshot.cloud.PendingCleanupName)
+
+	return launcherview.CloudStorageProps{
+		Visible:            true,
+		Eligible:           true,
+		SectionLabel:       c.language.translate("i18n:ui_cloud_storage_title"),
+		Tips:               c.language.translate("i18n:ui_cloud_storage_tips"),
+		RefreshLabel:       refreshLabel,
+		RefreshIcon:        c.imageForTint(settingControlIconSource("refresh"), &theme.Text, physicalImageSize(16, imageScale)),
+		RefreshEnabled:     !snapshot.cloud.BlobLoading && snapshot.cloud.Busy == "",
+		Loaded:             snapshot.cloud.BlobLoaded,
+		Loading:            snapshot.cloud.BlobLoading && !snapshot.cloud.BlobLoaded,
+		LoadingLabel:       c.language.translate("i18n:ui_cloud_sync_loading"),
+		Error:              snapshot.cloud.BlobError,
+		RetryLabel:         c.language.translate("i18n:ui_cloud_storage_retry"),
+		SummaryText:        summaryText,
+		ObjectsText:        objectsText,
+		StatusMessage:      statusMsg,
+		StatusColor:        statusColor,
+		GraceBanner:        graceBanner,
+		EmptyLabel:         c.language.translate("i18n:ui_cloud_storage_empty"),
+		DedupNote:          dedupNote,
+		SoftDeletedNote:    softDeletedNote,
+		Segments:           segments,
+		PluginsTitle:       c.language.translate("i18n:ui_cloud_storage_plugins_title"),
+		Plugins:            pluginItems,
+		ConfirmTitle:       c.language.translate("i18n:ui_cloud_storage_cleanup_confirm_title"),
+		ConfirmMessage:     confirmMsg,
+		ConfirmButtonLabel: c.language.translate("i18n:ui_cloud_storage_cleanup_confirm_button"),
+		CancelButtonLabel:  c.language.translate("i18n:ui_cloud_sync_cancel"),
+		PendingCleanupID:   snapshot.cloud.PendingCleanupPluginID,
+		LocalCacheText:     localCacheText,
+		ClearCacheLabel:    c.language.translate("i18n:ui_cloud_storage_clear_cache"),
+		ClearCacheEnabled:  snapshot.cloud.BlobCache.UsedBytes > 0 && !snapshot.cloud.BlobLoading,
+		OnRefresh: func() {
+			util.Go(c.lifecycleCtx, "refresh cloud blob storage", func() {
+				c.RefreshCloudStorage(context.Background(), c.services, c.sessionID)
+			})
+		},
+		OnConfirmCleanup: func() {
+			targetPluginID := snapshot.cloud.PendingCleanupPluginID
+			targetAccountEmail := snapshot.cloud.Account.Email
+			util.Go(c.lifecycleCtx, "cleanup cloud plugin blobs", func() {
+				c.ConfirmCleanupPluginBlobs(context.Background(), c.services, c.sessionID, targetPluginID, targetAccountEmail)
+			})
+		},
+		OnCancelCleanup: func() {
+			c.CancelCleanupPluginBlobs()
+		},
+		OnClearLocalCache: func() {
+			util.Go(c.lifecycleCtx, "clear local blob cache", func() {
+				c.ClearLocalBlobCache(context.Background(), c.services, c.sessionID)
+			})
+		},
 	}
 }
 

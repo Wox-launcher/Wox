@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -65,8 +66,10 @@ type responseEnvelope struct {
 }
 
 type CloudSyncRequestError struct {
-	Code    string
-	Message string
+	StatusCode int
+	Code       string
+	Message    string
+	RetryAfter time.Duration
 }
 
 func (e *CloudSyncRequestError) Error() string {
@@ -383,17 +386,31 @@ func (c *CloudSyncHTTPClient) postWithToken(ctx context.Context, path string, pa
 		return errCloudSyncUnauthorized
 	}
 	if resp.StatusCode >= 400 {
+		retryAfter := parseRetryAfterHeader(resp.Header.Get("Retry-After"))
 		if envelopeErr == nil && envelope.Code != "" {
-			return cloudSyncRequestErrorFromEnvelope(envelope)
+			return &CloudSyncRequestError{
+				StatusCode: resp.StatusCode,
+				Code:       envelope.Code,
+				Message:    envelope.Message,
+				RetryAfter: retryAfter,
+			}
 		}
 		if envelopeErr == nil && envelope.Message != "" {
-			return errors.New(envelope.Message)
+			return &CloudSyncRequestError{
+				StatusCode: resp.StatusCode,
+				Message:    envelope.Message,
+				RetryAfter: retryAfter,
+			}
 		}
 		rawError := strings.TrimSpace(string(responsePayload))
 		if len(rawError) > 256 {
 			rawError = rawError[:256] + "..."
 		}
-		return fmt.Errorf("cloud sync request failed (%d): %s", resp.StatusCode, rawError)
+		return &CloudSyncRequestError{
+			StatusCode: resp.StatusCode,
+			Message:    fmt.Sprintf("cloud sync request failed (%d): %s", resp.StatusCode, rawError),
+			RetryAfter: retryAfter,
+		}
 	}
 
 	if target == nil {
@@ -417,8 +434,40 @@ func (c *CloudSyncHTTPClient) postWithToken(ctx context.Context, path string, pa
 	return nil
 }
 
+func parseRetryAfterHeader(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(raw); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
 func cloudSyncRequestErrorFromEnvelope(envelope responseEnvelope) error {
 	return &CloudSyncRequestError{Code: envelope.Code, Message: envelope.Message}
+}
+
+// FetchBlobToken requests a short-lived asymmetric access token for wox-blob.
+func (c *CloudSyncHTTPClient) FetchBlobToken(ctx context.Context, deviceID string) (*BlobTokenResponse, error) {
+	if deviceID == "" {
+		resolved, err := c.resolveDeviceID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		deviceID = resolved
+	}
+	var resp BlobTokenResponse
+	if err := c.post(ctx, "/v1/blobs/token", map[string]string{"device_id": deviceID}, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }
 
 func (c *CloudSyncHTTPClient) resolveAccessToken(ctx context.Context) (string, error) {

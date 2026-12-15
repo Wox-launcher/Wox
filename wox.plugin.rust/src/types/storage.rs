@@ -259,6 +259,10 @@ pub struct ReadDataFileResult {
     pub err_msg: String,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
@@ -268,6 +272,8 @@ pub struct WriteDataFileOption {
     pub data: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub data_base64: String,
+    #[serde(skip_serializing_if = "is_false")]
+    pub sync: bool,
 }
 
 impl WriteDataFileOption {
@@ -276,6 +282,7 @@ impl WriteDataFileOption {
             path: path.into(),
             data: data.into(),
             data_base64: String::new(),
+            sync: false,
         }
     }
 
@@ -284,7 +291,13 @@ impl WriteDataFileOption {
             path: path.into(),
             data: String::new(),
             data_base64: data_base64.into(),
+            sync: false,
         }
+    }
+
+    pub fn with_sync(mut self, sync: bool) -> Self {
+        self.sync = sync;
+        self
     }
 }
 
@@ -358,6 +371,8 @@ pub struct ListDataFilesResult {
 pub struct CopyFileToDataOption {
     pub source_path: String,
     pub dest_path: String,
+    #[serde(skip_serializing_if = "is_false")]
+    pub sync: bool,
 }
 
 impl CopyFileToDataOption {
@@ -365,7 +380,13 @@ impl CopyFileToDataOption {
         Self {
             source_path: source_path.into(),
             dest_path: dest_path.into(),
+            sync: false,
         }
+    }
+
+    pub fn with_sync(mut self, sync: bool) -> Self {
+        self.sync = sync;
+        self
     }
 }
 
@@ -375,6 +396,31 @@ pub struct CopyFileToDataResult {
     pub success: bool,
     pub path: String,
     pub size: i64,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct EnsureDataFileOption {
+    pub path: String,
+}
+
+impl EnsureDataFileOption {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self { path: path.into() }
+    }
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct EnsureDataFileResult {
+    pub success: bool,
+    pub found: bool,
+    pub path: String,
+    pub size: i64,
+    pub sync_status: String,
     pub err_msg: String,
 }
 
@@ -658,5 +704,25 @@ mod tests {
         assert!(parsed.success);
         assert_eq!(parsed.name, "icons.json");
         assert_eq!(parsed.size, 42);
+    }
+
+    #[test]
+    fn data_file_options_and_legacy_results_remain_backward_compatible() {
+        let write_opt = WriteDataFileOption::text("notes/a.txt", "hello");
+        assert!(!write_opt.sync);
+        let copy_opt = CopyFileToDataOption::new("/tmp/a.png", "images/a.png");
+        assert!(!copy_opt.sync);
+
+        let parsed: ReadDataFileResult = serde_json::from_value(json!({
+            "Success": true,
+            "Found": true,
+            "Data": "hello",
+            "Path": "/tmp/a.txt",
+            "Size": 5,
+            "SyncStatus": "synced",
+        }))
+        .expect("deserialize ReadDataFileResult ignoring SyncStatus");
+        assert!(parsed.success);
+        assert!(parsed.found);
     }
 }

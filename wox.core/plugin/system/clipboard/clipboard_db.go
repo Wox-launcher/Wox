@@ -23,21 +23,22 @@ type ClipboardDB struct {
 
 // ClipboardRecord represents a clipboard history record in the database
 type ClipboardRecord struct {
-	ID         string
-	Type       string
-	Content    string // For text content or metadata
-	FilePath   string // For image files
-	FilePaths  []string
-	ImageHash  *string // For image deduplication hash, nullable
-	IconData   *string // For storing icon data (base64 or file path), nullable
-	Width      *int    // For image width, nullable
-	Height     *int    // For image height, nullable
-	FileSize   *int64  // For file size in bytes, nullable
-	Alias      *string // For user-defined alias, nullable
-	OCRText    *string // For local OCR text extracted from image records, nullable
-	Timestamp  int64
-	IsFavorite bool
-	CreatedAt  time.Time
+	ID           string
+	Type         string
+	Content      string // For text content or metadata
+	FilePath     string // For image files
+	SyncDataPath string // Relative synced DataFolder path for cloud-backed favorite images
+	FilePaths    []string
+	ImageHash    *string // For image deduplication hash, nullable
+	IconData     *string // For storing icon data (base64 or file path), nullable
+	Width        *int    // For image width, nullable
+	Height       *int    // For image height, nullable
+	FileSize     *int64  // For file size in bytes, nullable
+	Alias        *string // For user-defined alias, nullable
+	OCRText      *string // For local OCR text extracted from image records, nullable
+	Timestamp    int64
+	IsFavorite   bool
+	CreatedAt    time.Time
 }
 
 // NewClipboardDB creates a new clipboard database instance

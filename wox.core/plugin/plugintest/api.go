@@ -194,6 +194,10 @@ func (StubAPI) CopyFileToData(ctx context.Context, option plugin.CopyFileToDataO
 	return plugin.CopyFileToDataResult{}
 }
 
+func (StubAPI) EnsureDataFile(ctx context.Context, option plugin.EnsureDataFileOption) plugin.EnsureDataFileResult {
+	return plugin.EnsureDataFileResult{}
+}
+
 func (StubAPI) GetCacheFolder(ctx context.Context) string {
 	return ""
 }

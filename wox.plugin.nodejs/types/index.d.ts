@@ -1777,6 +1777,80 @@ export interface GetDataFolderResult {
   Path: string
   ErrMsg: string
 }
+export type DataFileSyncStatus = "local_only" | "pending_upload" | "synced" | "cloud_only" | "sync_error"
+export interface ReadDataFileOption {
+  Path: string
+  Binary?: boolean
+}
+export interface ReadDataFileResult {
+  Success: boolean
+  Found: boolean
+  Data?: string
+  DataBase64?: string
+  Path?: string
+  Size?: number
+  SyncStatus?: DataFileSyncStatus
+  ErrMsg?: string
+}
+export interface WriteDataFileOption {
+  Path: string
+  Data?: string
+  DataBase64?: string
+  Sync?: boolean
+}
+export interface WriteDataFileResult {
+  Success: boolean
+  Path?: string
+  Size?: number
+  SyncStatus?: DataFileSyncStatus
+  ErrMsg?: string
+}
+export interface DeleteDataFileOption {
+  Path: string
+}
+export interface DeleteDataFileResult {
+  Success: boolean
+  ErrMsg?: string
+}
+export interface DataFileEntry {
+  Path: string
+  Size: number
+  ModTimeUnix: number
+  SyncStatus?: DataFileSyncStatus
+}
+export interface ListDataFilesOption {
+  Prefix?: string
+}
+export interface ListDataFilesResult {
+  Success: boolean
+  RootPath?: string
+  Files?: DataFileEntry[]
+  Truncated?: boolean
+  ErrMsg?: string
+}
+export interface CopyFileToDataOption {
+  SourcePath: string
+  DestPath: string
+  Sync?: boolean
+}
+export interface CopyFileToDataResult {
+  Success: boolean
+  Path?: string
+  Size?: number
+  SyncStatus?: DataFileSyncStatus
+  ErrMsg?: string
+}
+export interface EnsureDataFileOption {
+  Path: string
+}
+export interface EnsureDataFileResult {
+  Success: boolean
+  Found: boolean
+  Path?: string
+  Size?: number
+  SyncStatus?: DataFileSyncStatus
+  ErrMsg?: string
+}
 
 /** An optional one-shot action for a transient notification. */
 export interface ToastMsgActionContext {
@@ -1898,6 +1972,12 @@ export interface PublicAPI {
   SetSettings: (ctx: Context, option: SetSettingsOption) => Promise<SetSettingsResult>
   MatchStrings: (ctx: Context, option: MatchStringsOption) => Promise<MatchStringsResult>
   GetDataFolder: (ctx: Context, option: GetDataFolderOption) => Promise<GetDataFolderResult>
+  ReadDataFile: (ctx: Context, option: ReadDataFileOption) => Promise<ReadDataFileResult>
+  WriteDataFile: (ctx: Context, option: WriteDataFileOption) => Promise<WriteDataFileResult>
+  DeleteDataFile: (ctx: Context, option: DeleteDataFileOption) => Promise<DeleteDataFileResult>
+  ListDataFiles: (ctx: Context, option: ListDataFilesOption) => Promise<ListDataFilesResult>
+  CopyFileToData: (ctx: Context, option: CopyFileToDataOption) => Promise<CopyFileToDataResult>
+  EnsureDataFile: (ctx: Context, option: EnsureDataFileOption) => Promise<EnsureDataFileResult>
 
   SetSetting: (ctx: Context, option: SetSettingOption) => Promise<SetSettingResult>
 

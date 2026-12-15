@@ -43,6 +43,7 @@ type KeyManager struct {
 	keyClient      CloudSyncKeyClient
 	deviceProvider CloudSyncDeviceProvider
 	kdfDefaults    CloudSyncKDF
+	onKeyReset     func(ctx context.Context, newGeneration int)
 }
 
 type KeyManagerConfig struct {
@@ -51,6 +52,7 @@ type KeyManagerConfig struct {
 	KeyClient      CloudSyncKeyClient
 	DeviceProvider CloudSyncDeviceProvider
 	KDFDefaults    CloudSyncKDF
+	OnKeyReset     func(ctx context.Context, newGeneration int)
 }
 
 func NewKeyManager(config KeyManagerConfig) *KeyManager {
@@ -77,6 +79,7 @@ func NewKeyManager(config KeyManagerConfig) *KeyManager {
 		keyClient:      config.KeyClient,
 		deviceProvider: config.DeviceProvider,
 		kdfDefaults:    kdf,
+		onKeyReset:     config.OnKeyReset,
 	}
 }
 
@@ -291,6 +294,9 @@ func (m *KeyManager) Reset(ctx context.Context, resetToken string) (*CloudSyncKe
 
 	if err := m.keyring.Delete(ctx, keyringKeyDEK); err != nil {
 		return nil, err
+	}
+	if m.onKeyReset != nil {
+		m.onKeyReset(ctx, resp.SyncGeneration)
 	}
 	return resp, ResetCloudSyncState(ctx)
 }

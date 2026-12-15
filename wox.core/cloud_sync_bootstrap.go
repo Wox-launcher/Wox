@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"wox/account"
 	"wox/cloudsync"
 	"wox/cloudsync/settingadapter"
 	"wox/i18n"
+	"wox/plugin"
 	"wox/setting"
 	"wox/ui"
 	"wox/updater"
@@ -40,12 +42,31 @@ func initCloudSync(ctx context.Context) {
 		return
 	}
 
+	var blobService *cloudsync.BlobSyncService
 	keyManager := cloudsync.NewKeyManager(cloudsync.KeyManagerConfig{
 		AccountID:      accountService.SyncIdentity,
 		KeyClient:      client,
 		DeviceProvider: deviceProvider,
+		OnKeyReset: func(resetCtx context.Context, newGen int) {
+			if blobService != nil {
+				blobService.HandleKeyReset(resetCtx, newGen)
+			}
+		},
 	})
 	historyStore := cloudsync.NewDefaultCloudSyncHistoryStore()
+
+	exclusionProvider := settingadapter.NewCloudSyncPluginExclusionProvider()
+	blobClient := cloudsync.NewBlobHTTPClient(client, deviceProvider, nil)
+	blobCacheDir := filepath.Join(util.GetLocation().GetCacheDirectory(), "cloudsync_blobs")
+	blobService = cloudsync.NewBlobSyncService(blobClient, keyManager, accountService.SyncIdentity, blobCacheDir)
+	blobService.SetQueuePath(filepath.Join(util.GetLocation().GetWoxDataDirectory(), "cloudsync_blob_queue.json"))
+	blobService.SetExclusionProvider(exclusionProvider)
+	accountService.AddOnStateChanged(func(changeCtx context.Context) {
+		if blobService != nil {
+			blobService.NotifyAuthOrEntitlementChanged(changeCtx)
+		}
+	})
+	plugin.RegisterBlobUploadCommitHandler(blobService)
 
 	crypto := cloudsync.NewAesGcmCrypto(keyManager)
 	manager := cloudsync.NewCloudSyncManager(cloudsync.DefaultCloudSyncConfig(), cloudsync.CloudSyncDependencies{
@@ -59,11 +80,12 @@ func initCloudSync(ctx context.Context) {
 		OplogStore:        cloudsync.NewDefaultOplogStore(),
 		Snapshotter:       settingadapter.NewLocalSnapshotter(),
 		ProgressNotifier:  cloudSyncUIProgressNotifier{},
-		ExclusionProvider: settingadapter.NewCloudSyncPluginExclusionProvider(),
+		ExclusionProvider: exclusionProvider,
 		SettingReloader:   cloudSyncUISettingReloader{},
 		HistoryStore:      historyStore,
 		ConflictPreserver: settingadapter.LocalConflictPreserver{Crypto: crypto},
 		AutoSyncAllowed:   cloudSyncAutoSyncAllowedFromAccount,
+		OnOplogsSynced:    blobService.NotifyOplogsSynced,
 	})
 
 	service := &cloudsync.Service{
@@ -73,6 +95,7 @@ func initCloudSync(ctx context.Context) {
 		KeyManager:     keyManager,
 		DeviceProvider: deviceProvider,
 		HistoryStore:   historyStore,
+		BlobService:    blobService,
 	}
 	cloudsync.SetService(service)
 }

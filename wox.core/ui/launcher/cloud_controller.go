@@ -10,26 +10,34 @@ import (
 	"wox/cloudsync"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
+	"wox/util"
 )
 
 // cloudSettingsSnapshot is the immutable Cloud tab state consumed by the view layer.
 // revision and billingRevision are excluded because they are runtime guards only.
 // Loaded and BillingLoading let the view distinguish initial preload from an offline fallback.
 type cloudSettingsSnapshot struct {
-	Account        cloudAccountStatus
-	Sync           cloudSyncStatus
-	BillingPlan    cloudBillingPlan
-	BillingLoaded  bool
-	BillingLoading bool
-	Devices        cloudDeviceList
-	Loading        bool
-	Loaded         bool
-	Busy           string
-	Error          string
-	Form           *cloudFormSnapshot
-	ActionMenu     string
-	PluginDialog   *cloudPluginExclusionDialogSnapshot
-	Plugins        []pluginSettingsPlugin
+	Account                cloudAccountStatus
+	Sync                   cloudSyncStatus
+	BillingPlan            cloudBillingPlan
+	BillingLoaded          bool
+	BillingLoading         bool
+	Devices                cloudDeviceList
+	Loading                bool
+	Loaded                 bool
+	Busy                   string
+	Error                  string
+	Form                   *cloudFormSnapshot
+	ActionMenu             string
+	PluginDialog           *cloudPluginExclusionDialogSnapshot
+	Plugins                []pluginSettingsPlugin
+	BlobUsage              cloudsync.BlobUsageResponse
+	BlobCache              cloudsync.BlobLocalCacheStats
+	BlobLoaded             bool
+	BlobLoading            bool
+	BlobError              string
+	PendingCleanupPluginID string
+	PendingCleanupName     string
 	// OffersExpanded keeps the purchase cards visible for an active paid account that chose to renew early.
 	OffersExpanded  bool
 	ConfigNotesOpen bool
@@ -81,19 +89,27 @@ type cloudSettingsController struct {
 	billingLoading  bool
 	billingRevision uint64
 	// billingLang is the language the loaded plan was localized for; a language change triggers a refetch.
-	billingLang     string
-	devices         cloudDeviceList
-	loading         bool
-	loaded          bool
-	busy            string
-	errMsg          string
-	revision        uint64
-	form            *cloudFormState
-	actionMenu      string
-	pluginDialog    *cloudPluginExclusionDialogState
-	plugins         []pluginSettingsPlugin
-	offersExpanded  bool
-	configNotesOpen bool
+	billingLang                string
+	devices                    cloudDeviceList
+	loading                    bool
+	loaded                     bool
+	busy                       string
+	errMsg                     string
+	revision                   uint64
+	form                       *cloudFormState
+	actionMenu                 string
+	pluginDialog               *cloudPluginExclusionDialogState
+	plugins                    []pluginSettingsPlugin
+	blobUsage                  cloudsync.BlobUsageResponse
+	blobCache                  cloudsync.BlobLocalCacheStats
+	blobLoaded                 bool
+	blobLoading                bool
+	blobError                  string
+	pendingCleanupPluginID     string
+	pendingCleanupName         string
+	pendingCleanupAccountEmail string
+	offersExpanded             bool
+	configNotesOpen            bool
 }
 
 type cloudReloadServices interface {
@@ -352,6 +368,8 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 	var syncStatus cloudSyncStatus
 	var deviceList cloudDeviceList
 	var plugins []pluginSettingsPlugin
+	var blobUsage cloudsync.BlobUsageResponse
+	var blobCache cloudsync.BlobLocalCacheStats
 	loadedAccount, accountErr := service.AccountStatus(timeoutCtx, sessionID)
 	if accountErr == nil {
 		accountStatus = cloudAccountStatusFromContract(loadedAccount)
@@ -359,6 +377,7 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 	var statusErr error
 	var devicesErr error
 	var pluginsErr error
+	var blobErr error
 	if accountErr == nil {
 		loadedStatus, err := service.CloudSyncStatus(timeoutCtx, sessionID)
 		statusErr = err
@@ -371,6 +390,15 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 				devicesErr = err
 				if err == nil {
 					deviceList = cloudDeviceListFromContract(loadedDevices)
+				}
+			}
+			// Always check blob usage when logged in so expired_grace accounts can view/recover attachments.
+			if accountStatus.SyncEligible || (accountStatus.Entitlement != nil && accountStatus.Entitlement.Status == account.EntitlementStatusExpired) {
+				loadedUsage, loadedCache, err := service.CloudBlobUsage(timeoutCtx, sessionID, false)
+				blobErr = err
+				blobCache = loadedCache
+				if err == nil {
+					blobUsage = loadedUsage
 				}
 			}
 			loadedPlugins, err := service.Plugins(timeoutCtx, sessionID, contract.PluginCatalogInstalled)
@@ -406,6 +434,7 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 		if revision != c.revision {
 			return
 		}
+		prevEmail := c.account.Email
 		c.loading = false
 		if accountErr == nil {
 			c.account = accountStatus
@@ -413,13 +442,37 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 		if statusErr == nil {
 			c.sync = syncStatus
 		}
+		if !accountStatus.LoggedIn || (prevEmail != "" && accountStatus.Email != prevEmail) {
+			c.pendingCleanupPluginID = ""
+			c.pendingCleanupName = ""
+			c.pendingCleanupAccountEmail = ""
+		}
 		if !accountStatus.LoggedIn {
 			c.devices = cloudDeviceList{}
 			c.plugins = nil
-		} else if !accountStatus.SyncEligible {
+			c.blobUsage = cloudsync.BlobUsageResponse{}
+			c.blobLoaded = false
+			c.blobError = ""
+		} else if !accountStatus.SyncEligible && (blobErr != nil || blobUsage.Plan != cloudsync.BlobPlanExpiredGrace) {
 			c.devices = cloudDeviceList{}
-		} else if devicesErr == nil {
-			c.devices = deviceList
+			c.blobUsage = cloudsync.BlobUsageResponse{}
+			c.blobLoaded = false
+			c.blobError = ""
+		} else {
+			if accountStatus.SyncEligible && devicesErr == nil {
+				c.devices = deviceList
+			} else if !accountStatus.SyncEligible {
+				c.devices = cloudDeviceList{}
+			}
+			c.blobCache = blobCache
+			if blobErr == nil {
+				c.blobUsage = blobUsage
+				c.blobLoaded = true
+				c.blobError = ""
+			} else {
+				util.GetLogger().Warn(ctx, "failed to load cloud blob usage: "+blobErr.Error())
+				c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_load")
+			}
 		}
 		if accountStatus.LoggedIn && pluginsErr == nil {
 			c.plugins = plugins
@@ -601,8 +654,157 @@ func (c *cloudSettingsController) Snapshot() cloudSettingsSnapshot {
 			}
 			return &cloudPluginExclusionDialogSnapshot{Selected: c.pluginDialog.selected, ChoiceOpen: c.pluginDialog.choiceOpen, ChoiceAnchor: c.pluginDialog.choiceAnchor}
 		}(),
-		Plugins:         append([]pluginSettingsPlugin(nil), c.plugins...),
-		OffersExpanded:  c.offersExpanded,
-		ConfigNotesOpen: c.configNotesOpen,
+		Plugins:                append([]pluginSettingsPlugin(nil), c.plugins...),
+		BlobUsage:              c.blobUsage,
+		BlobCache:              c.blobCache,
+		BlobLoaded:             c.blobLoaded,
+		BlobLoading:            c.blobLoading,
+		BlobError:              c.blobError,
+		PendingCleanupPluginID: c.pendingCleanupPluginID,
+		PendingCleanupName:     c.pendingCleanupName,
+		OffersExpanded:         c.offersExpanded,
+		ConfigNotesOpen:        c.configNotesOpen,
 	}
+}
+
+func (c *cloudSettingsController) translateBlobError(key string) string {
+	if c.language != nil {
+		return c.language.translate(key)
+	}
+	return key
+}
+
+func (c *cloudSettingsController) RefreshCloudStorage(ctx context.Context, service contract.CloudSettingsServices, sessionID string) {
+	if c == nil || service == nil {
+		return
+	}
+	c.deps.OnUI("start loading cloud blob usage", func() {
+		c.blobLoading = true
+		c.blobError = ""
+		c.deps.Invalidate()
+	})
+	timeoutCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	usage, cacheStats, err := service.CloudBlobUsage(timeoutCtx, sessionID, true)
+	c.deps.OnUI("apply cloud blob usage", func() {
+		c.blobLoading = false
+		c.blobCache = cacheStats
+		if err != nil {
+			util.GetLogger().Warn(ctx, "failed to refresh cloud blob usage: "+err.Error())
+			c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_load")
+		} else {
+			c.blobUsage = usage
+			c.blobLoaded = true
+			c.blobError = ""
+		}
+		c.deps.Invalidate()
+	})
+}
+
+func (c *cloudSettingsController) RequestCleanupPluginBlobs(pluginID string, name string) {
+	c.deps.OnUI("request cleanup plugin blobs", func() {
+		if !c.account.LoggedIn {
+			return
+		}
+		c.pendingCleanupPluginID = pluginID
+		c.pendingCleanupName = name
+		c.pendingCleanupAccountEmail = c.account.Email
+		c.deps.Invalidate()
+	})
+}
+
+func (c *cloudSettingsController) CancelCleanupPluginBlobs() {
+	c.deps.OnUI("cancel cleanup plugin blobs", func() {
+		c.pendingCleanupPluginID = ""
+		c.pendingCleanupName = ""
+		c.pendingCleanupAccountEmail = ""
+		c.deps.Invalidate()
+	})
+}
+
+func (c *cloudSettingsController) ConfirmCleanupPluginBlobs(ctx context.Context, service contract.CloudSettingsServices, sessionID string, pluginID string, expectedAccountEmail string) {
+	if pluginID == "" || service == nil {
+		return
+	}
+	proceed := true
+	c.deps.OnUI("start cleanup plugin blobs", func() {
+		if !c.account.LoggedIn || (expectedAccountEmail != "" && c.account.Email != expectedAccountEmail) {
+			proceed = false
+			c.pendingCleanupPluginID = ""
+			c.pendingCleanupName = ""
+			c.pendingCleanupAccountEmail = ""
+			c.deps.Invalidate()
+			return
+		}
+		c.pendingCleanupPluginID = ""
+		c.pendingCleanupName = ""
+		c.pendingCleanupAccountEmail = ""
+		c.blobLoading = true
+		c.deps.Invalidate()
+	})
+	if !proceed {
+		return
+	}
+	timeoutCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if expectedAccountEmail != "" {
+		loadedAccount, accErr := service.AccountStatus(timeoutCtx, sessionID)
+		if accErr != nil {
+			util.GetLogger().Warn(ctx, "failed to verify account before cloud blob cleanup: "+accErr.Error())
+			c.deps.OnUI("abort cleanup on account verification error", func() {
+				c.blobLoading = false
+				c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_cleanup")
+				c.deps.Invalidate()
+			})
+			return
+		}
+		if !loadedAccount.LoggedIn || loadedAccount.Email != expectedAccountEmail {
+			c.deps.OnUI("abort cleanup on account mismatch", func() {
+				c.blobLoading = false
+				c.deps.Invalidate()
+			})
+			return
+		}
+	}
+	_, err := service.CleanupCloudBlobs(timeoutCtx, sessionID, cloudsync.BlobCleanupScopePlugin, pluginID)
+	usage, cacheStats, usageErr := service.CloudBlobUsage(timeoutCtx, sessionID, true)
+	c.deps.OnUI("finish cleanup plugin blobs", func() {
+		c.blobLoading = false
+		c.blobCache = cacheStats
+		if err != nil {
+			util.GetLogger().Warn(ctx, "failed to cleanup cloud plugin blobs: "+err.Error())
+			c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_cleanup")
+		} else if usageErr != nil {
+			util.GetLogger().Warn(ctx, "failed to refresh cloud blob usage after cleanup: "+usageErr.Error())
+			c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_load")
+		} else {
+			c.blobUsage = usage
+			c.blobLoaded = true
+			c.blobError = ""
+		}
+		c.deps.Invalidate()
+	})
+}
+
+func (c *cloudSettingsController) ClearLocalBlobCache(ctx context.Context, service contract.CloudSettingsServices, sessionID string) {
+	if service == nil {
+		return
+	}
+	_, clearErr := service.ClearLocalBlobCache(ctx, sessionID)
+	_, cacheStats, statsErr := service.CloudBlobUsage(ctx, sessionID, false)
+	c.deps.OnUI("update local blob cache stats", func() {
+		if statsErr == nil {
+			c.blobCache = cacheStats
+		}
+		if clearErr != nil {
+			util.GetLogger().Warn(ctx, "failed to clear local blob cache: "+clearErr.Error())
+			c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_clear_cache")
+		} else if statsErr != nil {
+			util.GetLogger().Warn(ctx, "failed to refresh local blob cache stats: "+statsErr.Error())
+			c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_load")
+		} else {
+			c.blobError = ""
+		}
+		c.deps.Invalidate()
+	})
 }

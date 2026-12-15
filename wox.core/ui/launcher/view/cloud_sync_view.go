@@ -17,6 +17,7 @@ type CloudSettingsPageProps struct {
 	Account            CloudAccountProps
 	Offers             CloudOffersProps
 	Sync               CloudSyncProps
+	Storage            CloudStorageProps
 	Devices            CloudDevicesProps
 	Options            CloudSyncOptionsProps
 	ConfigNotes        CloudConfigNotesProps
@@ -112,6 +113,65 @@ type CloudSyncProps struct {
 	ButtonLabel   string
 	ButtonEnabled bool
 	OnSync        func()
+}
+
+// CloudStorageProps contains cloud blob storage usage, segmented bar, per-plugin breakdown, and local cache controls.
+type CloudStorageProps struct {
+	ActionWidth        float32
+	Visible            bool
+	Eligible           bool
+	SectionLabel       string
+	Tips               string
+	RefreshLabel       string
+	RefreshIcon        *woxui.Image
+	RefreshEnabled     bool
+	Loaded             bool
+	Loading            bool
+	LoadingLabel       string
+	Error              string
+	RetryLabel         string
+	SummaryText        string
+	ObjectsText        string
+	StatusMessage      string
+	StatusColor        woxui.Color
+	GraceBanner        string
+	IneligiblePrompt   string
+	EmptyLabel         string
+	DedupNote          string
+	SoftDeletedNote    string
+	Segments           []CloudStorageSegmentProps
+	PluginsTitle       string
+	Plugins            []CloudStoragePluginItemProps
+	ConfirmTitle       string
+	ConfirmMessage     string
+	ConfirmButtonLabel string
+	CancelButtonLabel  string
+	PendingCleanupID   string
+	LocalCacheText     string
+	ClearCacheLabel    string
+	ClearCacheEnabled  bool
+	OnRefresh          func()
+	OnConfirmCleanup   func()
+	OnCancelCleanup    func()
+	OnClearLocalCache  func()
+}
+
+// CloudStorageSegmentProps represents one colored segment in the segmented storage bar.
+type CloudStorageSegmentProps struct {
+	Label    string
+	Fraction float32
+	Color    woxui.Color
+}
+
+// CloudStoragePluginItemProps represents one plugin's cloud storage row.
+type CloudStoragePluginItemProps struct {
+	PluginID     string
+	Name         string
+	Detail       string
+	Icon         *woxui.Image
+	CleanupLabel string
+	Enabled      bool
+	OnCleanup    func()
 }
 
 // CloudSyncOptionsProps contains the settings that control what Cloud Sync shares.
@@ -313,6 +373,10 @@ func CloudSettingsPage(props CloudSettingsPageProps) woxwidget.Widget {
 	if props.LoadingPlaceholder == "" && props.Account.LoggedIn {
 		appendChild(woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Sync.SectionLabel, Width: contentWidth, Theme: props.Theme}))
 		appendChild(cloudSyncCard(props.Sync, contentWidth, props.Theme))
+		if props.Storage.Visible {
+			appendChild(cloudStorageHeader(props.Storage, contentWidth, props.Theme))
+			appendChild(cloudStorageCard(props.Storage, contentWidth, props.Theme))
+		}
 		appendChild(cloudDeviceHeader(props.Devices, contentWidth, props.Theme))
 		appendChild(cloudDeviceCard(props.Devices, contentWidth, props.Theme))
 		appendChild(cloudSyncOptions(props.Options, props.ConfigNotes, contentWidth, props.Theme))
@@ -583,6 +647,274 @@ func cloudSyncCard(props CloudSyncProps, width float32, theme woxcomponent.Contr
 			woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-sync", Label: props.ButtonLabel, Icon: props.ButtonIcon, IconSize: 16, Width: props.ActionWidth, Disabled: !props.ButtonEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnSync, Theme: theme}),
 		},
 	}}
+}
+
+func cloudStorageHeader(props CloudStorageProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	refresh := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+		ID: "cloud-storage-refresh", Label: props.RefreshLabel, Icon: props.RefreshIcon, IconSize: 16, Width: props.ActionWidth,
+		Disabled: !props.RefreshEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnRefresh, Theme: theme,
+	})
+	label, size := woxcomponent.SettingsChromeLabel(props.SectionLabel)
+	headerChildren := []woxwidget.Widget{
+		woxwidget.TextBlock{Value: label, Style: woxui.TextStyle{Size: theme.Scaled(size), Weight: woxui.FontWeightSemibold}, Color: theme.TextSecondary},
+	}
+	if props.Tips != "" {
+		headerChildren = append(headerChildren, woxwidget.TextBlock{Value: props.Tips, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
+	}
+	headerRow := []woxwidget.Widget{
+		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(8), Children: headerChildren}},
+	}
+	if props.Eligible {
+		headerRow = append(headerRow, refresh)
+	}
+	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
+		woxwidget.Container{Width: width, Height: 1, Color: cloudAlpha(theme.ChromeText, 26)},
+		woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: theme.Scaled(16), Bottom: theme.Scaled(12)}, Child: woxwidget.Flex{
+			Axis: woxwidget.Horizontal, Gap: theme.Scaled(16), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: headerRow,
+		}},
+	}}}
+}
+
+func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	if !props.Eligible {
+		return woxwidget.Container{
+			Width:   width,
+			Padding: woxwidget.Insets{Bottom: theme.Scaled(12)},
+			Child: woxwidget.TextBlock{
+				Value:      props.IneligiblePrompt,
+				LineHeight: theme.Scaled(18),
+				Style:      woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
+				Color:      theme.TextSecondary,
+			},
+		}
+	}
+
+	children := make([]woxwidget.Widget, 0, 8)
+	if props.GraceBanner != "" {
+		children = append(children, woxwidget.Container{
+			Padding: woxwidget.Insets{Left: theme.Scaled(12), Right: theme.Scaled(12), Top: theme.Scaled(8), Bottom: theme.Scaled(8)},
+			Color:   cloudAlpha(theme.Warning, 32),
+			Radius:  theme.Scaled(6),
+			Child: woxwidget.TextBlock{
+				Value:      props.GraceBanner,
+				LineHeight: theme.Scaled(18),
+				Style:      woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize), Weight: woxui.FontWeightSemibold},
+				Color:      theme.Warning,
+			},
+		})
+	}
+
+	if !props.Loaded && props.Error != "" {
+		children = append(children, woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                theme.Scaled(12),
+			CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children: []woxwidget.Widget{
+				woxwidget.Expanded{Child: woxwidget.TextBlock{Value: props.Error, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Error}},
+				woxcomponent.WoxButton(woxcomponent.ButtonProps{
+					ID: "cloud-storage-retry", Label: props.RetryLabel, Width: props.ActionWidth, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnRefresh, Theme: theme,
+				}),
+			},
+		})
+	} else if !props.Loaded {
+		children = append(children, woxwidget.Text{
+			Value: props.LoadingLabel,
+			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
+			Color: theme.TextSecondary,
+		})
+	} else {
+		if props.Error != "" {
+			children = append(children, woxwidget.Flex{
+				Axis:               woxwidget.Horizontal,
+				Gap:                theme.Scaled(12),
+				CrossAxisAlignment: woxwidget.CrossAxisCenter,
+				Children: []woxwidget.Widget{
+					woxwidget.Expanded{Child: woxwidget.TextBlock{Value: props.Error, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Error}},
+					woxcomponent.WoxButton(woxcomponent.ButtonProps{
+						ID: "cloud-storage-retry", Label: props.RetryLabel, Width: props.ActionWidth, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnRefresh, Theme: theme,
+					}),
+				},
+			})
+		}
+		// Summary row: Used / Quota + Objects count
+		children = append(children, woxwidget.Flex{
+			Axis:               woxwidget.Horizontal,
+			Gap:                theme.Scaled(12),
+			CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children: []woxwidget.Widget{
+				woxwidget.Expanded{Child: woxwidget.Text{Value: props.SummaryText, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text}},
+				woxwidget.Text{Value: props.ObjectsText, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
+			},
+		})
+
+		// Segmented progress bar
+		barHeight := theme.Scaled(8)
+		segWidgets := make([]woxwidget.Widget, 0, len(props.Segments)+1)
+		var usedFrac float32
+		for _, seg := range props.Segments {
+			if seg.Fraction <= 0 {
+				continue
+			}
+			f := seg.Fraction
+			if usedFrac+f > 1 {
+				f = 1 - usedFrac
+			}
+			if f <= 0 {
+				continue
+			}
+			usedFrac += f
+			segWidgets = append(segWidgets, woxwidget.Container{
+				Width:  width * f,
+				Height: barHeight,
+				Color:  seg.Color,
+			})
+		}
+		if usedFrac < 1 {
+			segWidgets = append(segWidgets, woxwidget.Expanded{
+				Child: woxwidget.Container{Height: barHeight, Color: cloudAlpha(theme.ChromeText, 24)},
+			})
+		}
+		children = append(children, woxwidget.Container{
+			Width:  width,
+			Height: barHeight,
+			Radius: theme.Scaled(4),
+			Child:  woxwidget.Flex{Axis: woxwidget.Horizontal, Children: segWidgets},
+		})
+
+		// Segment legend
+		if len(props.Segments) > 0 {
+			legendItems := make([]woxwidget.Widget, 0, len(props.Segments))
+			for _, seg := range props.Segments {
+				legendItems = append(legendItems, woxwidget.Flex{
+					Axis:               woxwidget.Horizontal,
+					Gap:                theme.Scaled(6),
+					CrossAxisAlignment: woxwidget.CrossAxisCenter,
+					Children: []woxwidget.Widget{
+						woxwidget.Container{Width: theme.Scaled(8), Height: theme.Scaled(8), Radius: theme.Scaled(4), Color: seg.Color},
+						woxwidget.Text{Value: seg.Label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
+					},
+				})
+			}
+			children = append(children, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(14), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: legendItems})
+		}
+
+		if props.StatusMessage != "" {
+			children = append(children, woxwidget.TextBlock{
+				Value:      props.StatusMessage,
+				LineHeight: theme.Scaled(18),
+				Style:      woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize), Weight: woxui.FontWeightSemibold},
+				Color:      props.StatusColor,
+			})
+		}
+		if props.DedupNote != "" {
+			children = append(children, woxwidget.TextBlock{Value: props.DedupNote, LineHeight: theme.Scaled(16), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
+		}
+		if props.SoftDeletedNote != "" {
+			children = append(children, woxwidget.TextBlock{Value: props.SoftDeletedNote, LineHeight: theme.Scaled(16), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
+		}
+
+		// Per-plugin breakdown
+		if len(props.Plugins) == 0 {
+			children = append(children, woxwidget.Text{
+				Value: props.EmptyLabel,
+				Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
+				Color: theme.TextSecondary,
+			})
+		} else {
+			if props.PluginsTitle != "" {
+				children = append(children, woxwidget.Text{
+					Value: props.PluginsTitle,
+					Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize), Weight: woxui.FontWeightSemibold},
+					Color: theme.TextSecondary,
+				})
+			}
+			for _, item := range props.Plugins {
+				btnWidth := theme.Scaled(cloudFormButtonWidth(item.CleanupLabel, false))
+				rowChildren := []woxwidget.Widget{
+					woxwidget.Image{Source: item.Icon, Width: theme.Scaled(20), Height: theme.Scaled(20)},
+					woxwidget.Expanded{Child: woxwidget.Flex{
+						Axis: woxwidget.Vertical,
+						Gap:  theme.Scaled(2),
+						Children: []woxwidget.Widget{
+							woxwidget.TextBlock{Value: item.Name, MaxLines: 1, ShrinkWrap: true, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+							woxwidget.Text{Value: item.Detail, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
+						},
+					}},
+					woxcomponent.WoxButton(woxcomponent.ButtonProps{
+						ID:       "cloud-storage-clean-" + item.PluginID,
+						Label:    item.CleanupLabel,
+						Width:    btnWidth,
+						Disabled: !item.Enabled,
+						Variant:  woxcomponent.ButtonSecondary,
+						OnTap:    item.OnCleanup,
+						Theme:    theme,
+					}),
+				}
+				children = append(children, woxwidget.Container{
+					Padding: woxwidget.Insets{Top: theme.Scaled(6), Bottom: theme.Scaled(6)},
+					Child:   woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(10), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: rowChildren},
+				})
+			}
+		}
+
+		// Inline confirmation card for plugin cloud cleanup
+		if props.PendingCleanupID != "" {
+			confirmWidth := theme.Scaled(cloudFormButtonWidth(props.ConfirmButtonLabel, false))
+			cancelWidth := theme.Scaled(cloudFormButtonWidth(props.CancelButtonLabel, false))
+			children = append(children, woxwidget.Container{
+				Padding: woxwidget.Insets{Left: theme.Scaled(12), Right: theme.Scaled(12), Top: theme.Scaled(10), Bottom: theme.Scaled(10)},
+				Color:   cloudAlpha(theme.Error, 24),
+				Radius:  theme.Scaled(6),
+				Child: woxwidget.Flex{
+					Axis: woxwidget.Vertical,
+					Gap:  theme.Scaled(8),
+					Children: []woxwidget.Widget{
+						woxwidget.Text{Value: props.ConfirmTitle, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Error},
+						woxwidget.TextBlock{Value: props.ConfirmMessage, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Text},
+						woxwidget.Flex{
+							Axis: woxwidget.Horizontal,
+							Gap:  theme.Scaled(8),
+							Children: []woxwidget.Widget{
+								woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-storage-confirm-clean", Label: props.ConfirmButtonLabel, Width: confirmWidth, Variant: woxcomponent.ButtonPrimary, OnTap: props.OnConfirmCleanup, Theme: theme}),
+								woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-storage-cancel-clean", Label: props.CancelButtonLabel, Width: cancelWidth, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnCancelCleanup, Theme: theme}),
+							},
+						},
+					},
+				},
+			})
+		}
+	}
+
+	// Local cache footer row
+	if props.LocalCacheText != "" {
+		clearWidth := theme.Scaled(cloudFormButtonWidth(props.ClearCacheLabel, false))
+		children = append(children, woxwidget.Container{
+			Padding: woxwidget.Insets{Top: theme.Scaled(8)},
+			Child: woxwidget.Flex{
+				Axis:               woxwidget.Horizontal,
+				Gap:                theme.Scaled(12),
+				CrossAxisAlignment: woxwidget.CrossAxisCenter,
+				Children: []woxwidget.Widget{
+					woxwidget.Expanded{Child: woxwidget.Text{Value: props.LocalCacheText, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary}},
+					woxcomponent.WoxButton(woxcomponent.ButtonProps{
+						ID:       "cloud-storage-clear-cache",
+						Label:    props.ClearCacheLabel,
+						Width:    clearWidth,
+						Disabled: !props.ClearCacheEnabled,
+						Variant:  woxcomponent.ButtonSecondary,
+						OnTap:    props.OnClearLocalCache,
+						Theme:    theme,
+					}),
+				},
+			},
+		})
+	}
+
+	return woxwidget.Container{
+		Width:   width,
+		Padding: woxwidget.Insets{Bottom: theme.Scaled(12)},
+		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(10), Children: children},
+	}
 }
 
 // cloudDeviceHeader centers refresh against the complete title and help block below the divider.

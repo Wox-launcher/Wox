@@ -57,6 +57,18 @@ import {
   MatchStringsResult,
   GetDataFolderOption,
   GetDataFolderResult,
+  ReadDataFileOption,
+  ReadDataFileResult,
+  WriteDataFileOption,
+  WriteDataFileResult,
+  DeleteDataFileOption,
+  DeleteDataFileResult,
+  ListDataFilesOption,
+  ListDataFilesResult,
+  CopyFileToDataOption,
+  CopyFileToDataResult,
+  EnsureDataFileOption,
+  EnsureDataFileResult,
   SetSettingOption,
   SetSettingResult,
   ShowToastMsgOption,
@@ -366,6 +378,30 @@ export class PluginAPI implements PublicAPI {
 
   async GetDataFolder(ctx: Context, option: GetDataFolderOption): Promise<GetDataFolderResult> {
     return (await this.invokeMethod(ctx, "GetDataFolder", { option: JSON.stringify(option) })) as GetDataFolderResult
+  }
+
+  async ReadDataFile(ctx: Context, option: ReadDataFileOption): Promise<ReadDataFileResult> {
+    return (await this.invokeMethod(ctx, "ReadDataFile", { option: JSON.stringify(option) })) as ReadDataFileResult
+  }
+
+  async WriteDataFile(ctx: Context, option: WriteDataFileOption): Promise<WriteDataFileResult> {
+    return (await this.invokeMethod(ctx, "WriteDataFile", { option: JSON.stringify(option) })) as WriteDataFileResult
+  }
+
+  async DeleteDataFile(ctx: Context, option: DeleteDataFileOption): Promise<DeleteDataFileResult> {
+    return (await this.invokeMethod(ctx, "DeleteDataFile", { option: JSON.stringify(option) })) as DeleteDataFileResult
+  }
+
+  async ListDataFiles(ctx: Context, option: ListDataFilesOption): Promise<ListDataFilesResult> {
+    return (await this.invokeMethod(ctx, "ListDataFiles", { option: JSON.stringify(option) })) as ListDataFilesResult
+  }
+
+  async CopyFileToData(ctx: Context, option: CopyFileToDataOption): Promise<CopyFileToDataResult> {
+    return (await this.invokeMethod(ctx, "CopyFileToData", { option: JSON.stringify(option) })) as CopyFileToDataResult
+  }
+
+  async EnsureDataFile(ctx: Context, option: EnsureDataFileOption): Promise<EnsureDataFileResult> {
+    return (await this.invokeMethod(ctx, "EnsureDataFile", { option: JSON.stringify(option) })) as EnsureDataFileResult
   }
 
   async SetSetting(ctx: Context, option: SetSettingOption): Promise<SetSettingResult> {

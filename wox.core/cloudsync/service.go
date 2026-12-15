@@ -15,6 +15,7 @@ type Service struct {
 	KeyManager     *KeyManager
 	DeviceProvider CloudSyncDeviceProvider
 	HistoryStore   CloudSyncHistoryStore
+	BlobService    *BlobSyncService
 }
 
 type ServiceStatus struct {
@@ -54,10 +55,15 @@ func GetService() *Service {
 }
 
 func (s *Service) StartManager(ctx context.Context) {
-	if s == nil || s.Manager == nil {
+	if s == nil {
 		return
 	}
-	s.Manager.Start(ctx)
+	if s.BlobService != nil {
+		s.BlobService.StartWorker(ctx)
+	}
+	if s.Manager != nil {
+		s.Manager.Start(ctx)
+	}
 }
 
 // UpdateCurrentDevice refreshes server-side metadata for the local device without requiring a sync pass.
@@ -137,6 +143,9 @@ func (s *Service) ResetLocalState(ctx context.Context) error {
 		if err := s.KeyManager.ClearLocalKey(ctx); err != nil {
 			return err
 		}
+	}
+	if s.BlobService != nil {
+		s.BlobService.ResetAccountState()
 	}
 	return ResetCloudSyncState(ctx)
 }

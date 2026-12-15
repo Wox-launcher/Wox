@@ -736,3 +736,45 @@ func TestCloudFormOverlayTrailingFieldLinkDoesNotClipInput(t *testing.T) {
 		t.Fatalf("password input bottom (%v) exceeds dialog bottom (%v)", passwordBounds.Y+passwordBounds.Height, dialogBounds.Y+dialogBounds.Height)
 	}
 }
+
+func TestCloudStorageSectionRendersAllStatesWithoutPanic(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	states := []CloudStorageProps{
+		{Visible: true, Eligible: false, SectionLabel: "Cloud Storage", IneligiblePrompt: "Upgrade to Pass"},
+		{Visible: true, Eligible: true, SectionLabel: "Cloud Storage", Loading: true, LoadingLabel: "Loading..."},
+		{Visible: true, Eligible: true, SectionLabel: "Cloud Storage", Error: "network failed", RetryLabel: "Retry"},
+		{
+			Visible: true, Eligible: true, SectionLabel: "Cloud Storage",
+			SummaryText: "Used 850 MB / 1 GB", ObjectsText: "142 / 3000 files",
+			StatusMessage: "Almost full", GraceBanner: "Expired, 12 days left",
+			DedupNote: "Dedup active", SoftDeletedNote: "12 MB pending cleanup",
+			Segments: []CloudStorageSegmentProps{
+				{Label: "Notes (500 MB)", Fraction: 0.5, Color: theme.Accent},
+				{Label: "Clipboard (350 MB)", Fraction: 0.35, Color: theme.Warning},
+			},
+			PluginsTitle: "Usage by Plugin",
+			Plugins: []CloudStoragePluginItemProps{
+				{PluginID: "notes", Name: "Notes", Detail: "500 MB · 100 files", CleanupLabel: "Clean Cloud", Enabled: true},
+				{PluginID: "deadbeef1234", Name: "Uninstalled plugin (deadbeef)", Detail: "350 MB · 42 files", CleanupLabel: "Clean Cloud", Enabled: true},
+			},
+			PendingCleanupID: "notes", ConfirmTitle: "Clean Cloud Files", ConfirmMessage: "Delete Notes cloud files?",
+			ConfirmButtonLabel: "Confirm Clean", CancelButtonLabel: "Cancel",
+			LocalCacheText: "Local cache: 64 MB / 500 MB", ClearCacheLabel: "Clear Local Cache", ClearCacheEnabled: true,
+		},
+	}
+	for _, st := range states {
+		page := CloudSettingsPage(CloudSettingsPageProps{
+			Width:   900,
+			Height:  700,
+			Title:   "Cloud Sync",
+			Account: CloudAccountProps{LoggedIn: true, SectionLabel: "Account"},
+			Sync:    CloudSyncProps{SectionLabel: "Sync", Label: "Enabled", ButtonLabel: "Sync Now"},
+			Storage: st,
+			Devices: CloudDevicesProps{SectionLabel: "Devices", RefreshLabel: "Refresh", EmptyLabel: "None"},
+			Theme:   theme,
+		})
+		if page == nil {
+			t.Fatal("expected non-nil CloudSettingsPage widget")
+		}
+	}
+}

@@ -3,9 +3,15 @@ package plugin
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+	"wox/cloudsync"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -241,4 +247,251 @@ func TestDataFileCreationConfinedToPluginRoot(t *testing.T) {
 	require.NoError(t, os.Symlink(parent, filepath.Join(root, "internal")))
 	inside := api.WriteDataFile(ctx, WriteDataFileOption{Path: "internal/new", Data: "ok"})
 	require.True(t, inside.Success, inside.ErrMsg)
+}
+
+func TestDataFileSyncDegradationAndEnsureDataFile(t *testing.T) {
+	initSingleFileTestLocation(t)
+	ctx := t.Context()
+	api := NewAPI(sandboxedInstance("sync-data-test", nil))
+
+	// When Cloud Sync is not configured, Sync: true degrades cleanly to local_only.
+	wRes := api.WriteDataFile(ctx, WriteDataFileOption{
+		Path: "attachments/doc.txt",
+		Data: "synced-content",
+		Sync: true,
+	})
+	require.True(t, wRes.Success, wRes.ErrMsg)
+	require.Equal(t, DataFileSyncStatusLocalOnly, wRes.SyncStatus)
+
+	// EnsureDataFile finds existing local file.
+	eRes := api.EnsureDataFile(ctx, EnsureDataFileOption{Path: "attachments/doc.txt"})
+	require.True(t, eRes.Success)
+	require.True(t, eRes.Found)
+	require.Equal(t, wRes.Path, eRes.Path)
+	require.Equal(t, DataFileSyncStatusLocalOnly, eRes.SyncStatus)
+
+	// EnsureDataFile reports Found=false when absent.
+	missingRes := api.EnsureDataFile(ctx, EnsureDataFileOption{Path: "attachments/missing.txt"})
+	require.True(t, missingRes.Success)
+	require.False(t, missingRes.Found)
+}
+
+func TestBlobSettingKeyNormalizesWindowsAndPosixPaths(t *testing.T) {
+	require.Equal(t, "__wox_blob_file:favorites/abc.png", blobSettingKey(`favorites\abc.png`))
+	require.Equal(t, "__wox_blob_file:favorites/abc.png", blobSettingKey("favorites/abc.png"))
+	require.Equal(t, "favorites/abc.png", normalizeBlobRelPath(`favorites\abc.png`))
+}
+
+func TestResolveDataFileSyncStatusPrecedence(t *testing.T) {
+	initSingleFileTestLocation(t)
+	ctx := t.Context()
+	inst := sandboxedInstance("status-prec-test", nil)
+	api := NewAPI(inst).(*APIImpl)
+
+	prevSvc := cloudsync.GetService()
+	defer cloudsync.SetService(prevSvc)
+	blobSvc := cloudsync.NewBlobSyncService(nil, nil, nil, t.TempDir())
+	cloudsync.SetService(&cloudsync.Service{BlobService: blobSvc})
+
+	// Local-only when no ref and no pending upload
+	require.Equal(t, DataFileSyncStatusLocalOnly, api.resolveDataFileSyncStatus(ctx, "doc.txt", true))
+
+	// Pending upload beats local_only
+	blobSvc.EnqueueFileUpload(ctx, inst.Metadata.Id, "doc.txt", filepath.Join(t.TempDir(), "doc.txt"), cloudsync.BlobRetentionDurable, "doc.txt")
+	require.Equal(t, DataFileSyncStatusPendingUpload, api.resolveDataFileSyncStatus(ctx, "doc.txt", true))
+
+	// Sync error beats pending upload / local_only
+	blobSvc.CancelFileSyncAndRelease(ctx, inst.Metadata.Id, "doc.txt", "", "", 0)
+	require.Equal(t, DataFileSyncStatusLocalOnly, api.resolveDataFileSyncStatus(ctx, "doc.txt", true))
+
+	// Standards #4: overwriting a previously synced file with Sync:false clears the stale BlobRef setting
+	_, rawAPI := openFSTestPlugin(t, "sync-overwrite-test", nil)
+	apiWithSetting := rawAPI.(*APIImpl)
+	sRes := apiWithSetting.SetSetting(ctx, SetSettingOption{
+		Key:   blobSettingKey("doc.txt"),
+		Value: `{"blob_id":"b1","ref_id":"r1","raw_size":3}`,
+	})
+	require.True(t, sRes.Success, sRes.ErrMsg)
+	blobSvc.RecordLocalMaterialization(ctx, "sync-overwrite-test", "doc.txt", "b1", 0, 0)
+	require.Equal(t, DataFileSyncStatusSynced, apiWithSetting.resolveDataFileSyncStatus(ctx, "doc.txt", true))
+	wRes := apiWithSetting.WriteDataFile(ctx, WriteDataFileOption{Path: "doc.txt", Data: "new-local", Sync: false})
+	require.True(t, wRes.Success, wRes.ErrMsg)
+	require.Equal(t, DataFileSyncStatusLocalOnly, wRes.SyncStatus)
+	require.False(t, apiWithSetting.hasBlobFileRef(ctx, "doc.txt"))
+}
+
+type testBlobTokenProvider struct {
+	baseURL string
+}
+
+func (p testBlobTokenProvider) FetchBlobToken(_ context.Context, _ string) (*cloudsync.BlobTokenResponse, error) {
+	return &cloudsync.BlobTokenResponse{
+		Token:          "tok",
+		ExpiresAt:      time.Now().Add(10 * time.Minute).UnixMilli(),
+		BlobBaseURL:    p.baseURL,
+		Plan:           cloudsync.BlobPlanPaid,
+		SyncGeneration: 1,
+	}, nil
+}
+
+type testBlobKeyProvider struct {
+	key []byte
+}
+
+func (k testBlobKeyProvider) GetLatestKey(context.Context) ([]byte, int, error) {
+	return k.key, 1, nil
+}
+
+func (k testBlobKeyProvider) GetKey(context.Context, int) ([]byte, error) {
+	return k.key, nil
+}
+
+func TestDataFileRefreshesWhenRemoteBlobUpdatesAndPreservesLocalEdits(t *testing.T) {
+	initSingleFileTestLocation(t)
+	ctx := context.Background()
+
+	masterKey := make([]byte, 32)
+	for i := range masterKey {
+		masterKey[i] = byte(i + 1)
+	}
+	v2Plain := []byte("v2-from-device-a")
+	encV2, err := cloudsync.EncryptBlobV1(cloudsync.EncryptBlobV1Options{
+		MasterKey:      masterKey,
+		KeyVersion:     1,
+		SyncGeneration: 1,
+		BlobID:         "blob-v2",
+		Meta:           cloudsync.BlobInnerMeta{Compression: cloudsync.BlobCompressionNone, Filename: "doc.txt"},
+		BodyBytes:      v2Plain,
+	})
+	require.NoError(t, err)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/blobs/blob-v2" {
+			w.Header().Set("X-Wox-Wrapped-Dek", encV2.WrappedDek)
+			w.Header().Set("X-Wox-Key-Version", "1")
+			w.Header().Set("X-Wox-Enc-Size", fmt.Sprintf("%d", len(encV2.WireBytes)))
+			w.Header().Set("X-Wox-Raw-Size", fmt.Sprintf("%d", len(v2Plain)))
+			_, _ = w.Write(encV2.WireBytes)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	prevSvc := cloudsync.GetService()
+	defer cloudsync.SetService(prevSvc)
+	blobClient := cloudsync.NewBlobHTTPClient(testBlobTokenProvider{baseURL: server.URL}, nil, server.Client())
+	blobSvc := cloudsync.NewBlobSyncService(blobClient, testBlobKeyProvider{key: masterKey}, func(context.Context) string { return "acct-1" }, t.TempDir())
+	cloudsync.SetService(&cloudsync.Service{BlobService: blobSvc})
+
+	inst, rawAPI := openFSTestPlugin(t, "remote-refresh-test", nil)
+	api := rawAPI.(*APIImpl)
+
+	// Device B currently has v1 on disk, materialized with blob-v1
+	wLocal := api.WriteDataFile(ctx, WriteDataFileOption{Path: "doc.txt", Data: "v1-local", Sync: false})
+	require.True(t, wLocal.Success, wLocal.ErrMsg)
+	infoV1, err := os.Stat(wLocal.Path)
+	require.NoError(t, err)
+	blobSvc.RecordLocalMaterialization(ctx, inst.Metadata.Id, "doc.txt", "blob-v1", infoV1.Size(), infoV1.ModTime().UnixNano())
+
+	// Synced setting updates to blob-v2 from Device A
+	refV2Bytes, err := json.Marshal(cloudsync.BlobRef{BlobID: "blob-v2", RefID: "ref-v2", RawSize: int64(len(v2Plain))})
+	require.NoError(t, err)
+	sRes := api.SetSetting(ctx, SetSettingOption{Key: blobSettingKey("doc.txt"), Value: string(refV2Bytes)})
+	require.True(t, sRes.Success, sRes.ErrMsg)
+
+	// Before ReadDataFile, status must NOT falsely claim synced
+	require.Equal(t, DataFileSyncStatusCloudOnly, api.resolveDataFileSyncStatus(ctx, "doc.txt", true))
+
+	// ReadDataFile automatically fetches v2 and returns synced
+	rRes := api.ReadDataFile(ctx, ReadDataFileOption{Path: "doc.txt"})
+	require.True(t, rRes.Success, rRes.ErrMsg)
+	require.True(t, rRes.Found)
+	require.Equal(t, string(v2Plain), rRes.Data)
+	require.Equal(t, DataFileSyncStatusSynced, rRes.SyncStatus)
+
+	// Now simulate local edits on disk AFTER v2 materialization while remote moves to blob-v3 -> local edits preserved!
+	require.NoError(t, os.WriteFile(rRes.Path, []byte("local-unsaved-edits"), 0o600))
+	refV3Bytes, err := json.Marshal(cloudsync.BlobRef{BlobID: "blob-v3", RefID: "ref-v3", RawSize: 10})
+	require.NoError(t, err)
+	sRes3 := api.SetSetting(ctx, SetSettingOption{Key: blobSettingKey("doc.txt"), Value: string(refV3Bytes)})
+	require.True(t, sRes3.Success, sRes3.ErrMsg)
+
+	rEdited := api.ReadDataFile(ctx, ReadDataFileOption{Path: "doc.txt"})
+	require.True(t, rEdited.Success, rEdited.ErrMsg)
+	require.Equal(t, "local-unsaved-edits", rEdited.Data)
+}
+
+func TestDataFileProtectsConcurrentEditDuringDownloadAndUntrackedLocalFiles(t *testing.T) {
+	initSingleFileTestLocation(t)
+	ctx := context.Background()
+
+	masterKey := make([]byte, 32)
+	for i := range masterKey {
+		masterKey[i] = byte(i + 7)
+	}
+	v2Plain := []byte("v2-from-remote")
+	encV2, err := cloudsync.EncryptBlobV1(cloudsync.EncryptBlobV1Options{
+		MasterKey:      masterKey,
+		KeyVersion:     1,
+		SyncGeneration: 1,
+		BlobID:         "blob-v2-race",
+		Meta:           cloudsync.BlobInnerMeta{Compression: cloudsync.BlobCompressionNone, Filename: "doc.txt"},
+		BodyBytes:      v2Plain,
+	})
+	require.NoError(t, err)
+
+	var onDownload func()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/blobs/blob-v2-race" {
+			if onDownload != nil {
+				onDownload()
+			}
+			w.Header().Set("X-Wox-Wrapped-Dek", encV2.WrappedDek)
+			w.Header().Set("X-Wox-Key-Version", "1")
+			w.Header().Set("X-Wox-Enc-Size", fmt.Sprintf("%d", len(encV2.WireBytes)))
+			w.Header().Set("X-Wox-Raw-Size", fmt.Sprintf("%d", len(v2Plain)))
+			_, _ = w.Write(encV2.WireBytes)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	prevSvc := cloudsync.GetService()
+	defer cloudsync.SetService(prevSvc)
+	blobClient := cloudsync.NewBlobHTTPClient(testBlobTokenProvider{baseURL: server.URL}, nil, server.Client())
+	blobSvc := cloudsync.NewBlobSyncService(blobClient, testBlobKeyProvider{key: masterKey}, func(context.Context) string { return "acct-1" }, t.TempDir())
+	cloudsync.SetService(&cloudsync.Service{BlobService: blobSvc})
+
+	inst, rawAPI := openFSTestPlugin(t, "concurrent-edit-test", nil)
+	api := rawAPI.(*APIImpl)
+
+	// P1-2: Existing local file WITHOUT materialization record (untracked) must NEVER be overwritten or marked synced
+	wUntracked := api.WriteDataFile(ctx, WriteDataFileOption{Path: "untracked.txt", Data: "local-only-keep", Sync: false})
+	require.True(t, wUntracked.Success, wUntracked.ErrMsg)
+	refV2Bytes, err := json.Marshal(cloudsync.BlobRef{BlobID: "blob-v2-race", RefID: "ref-v2", RawSize: int64(len(v2Plain))})
+	require.NoError(t, err)
+	require.True(t, api.SetSetting(ctx, SetSettingOption{Key: blobSettingKey("untracked.txt"), Value: string(refV2Bytes)}).Success)
+	require.Equal(t, DataFileSyncStatusLocalOnly, api.resolveDataFileSyncStatus(ctx, "untracked.txt", true))
+	rUntracked := api.ReadDataFile(ctx, ReadDataFileOption{Path: "untracked.txt"})
+	require.True(t, rUntracked.Success, rUntracked.ErrMsg)
+	require.Equal(t, "local-only-keep", rUntracked.Data)
+
+	// P1-1: Concurrent local edit DURING network download must NOT be overwritten when download finishes
+	wRace := api.WriteDataFile(ctx, WriteDataFileOption{Path: "race.txt", Data: "v1-local", Sync: false})
+	require.True(t, wRace.Success, wRace.ErrMsg)
+	infoV1, err := os.Stat(wRace.Path)
+	require.NoError(t, err)
+	blobSvc.RecordLocalMaterialization(ctx, inst.Metadata.Id, "race.txt", "blob-v1", infoV1.Size(), infoV1.ModTime().UnixNano())
+	require.True(t, api.SetSetting(ctx, SetSettingOption{Key: blobSettingKey("race.txt"), Value: string(refV2Bytes)}).Success)
+
+	onDownload = func() {
+		// Simulate user editing race.txt locally while v2 is in flight over HTTP
+		require.NoError(t, os.WriteFile(wRace.Path, []byte("local-edit-during-download"), 0o600))
+	}
+
+	rRace := api.ReadDataFile(ctx, ReadDataFileOption{Path: "race.txt"})
+	require.True(t, rRace.Success, rRace.ErrMsg)
+	require.Equal(t, "local-edit-during-download", rRace.Data)
 }

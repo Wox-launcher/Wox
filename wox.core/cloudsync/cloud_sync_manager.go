@@ -57,6 +57,7 @@ type CloudSyncDependencies struct {
 	HistoryStore      CloudSyncHistoryStore
 	ConflictPreserver ConflictPreserver
 	AutoSyncAllowed   func(ctx context.Context) bool
+	OnOplogsSynced    func(ctx context.Context, changes []CloudSyncChange)
 }
 
 type CloudSyncManager struct {
@@ -76,6 +77,7 @@ type CloudSyncManager struct {
 	historyStore      CloudSyncHistoryStore
 	conflictPreserver ConflictPreserver
 	autoSyncAllowed   func(ctx context.Context) bool
+	onOplogsSynced    func(ctx context.Context, changes []CloudSyncChange)
 
 	mu         sync.Mutex
 	pushMu     sync.Mutex
@@ -113,6 +115,7 @@ func NewCloudSyncManager(config CloudSyncConfig, deps CloudSyncDependencies) *Cl
 		historyStore:      deps.HistoryStore,
 		conflictPreserver: deps.ConflictPreserver,
 		autoSyncAllowed:   deps.AutoSyncAllowed,
+		onOplogsSynced:    deps.OnOplogsSynced,
 	}
 }
 
@@ -546,6 +549,9 @@ func (m *CloudSyncManager) pushPendingLocked(ctx context.Context, reason string)
 				return historyErr
 			}
 			syncedChanges := cloudSyncChangesForIDs(changes, oplogIds, syncedIds)
+			if m.onOplogsSynced != nil {
+				m.onOplogsSynced(ctx, syncedChanges)
+			}
 			addCloudSyncChangeEntityCounts(entityCounts, syncedChanges)
 			historyKeys = append(historyKeys, cloudSyncChangeRecordKeys(syncedChanges)...)
 		}
