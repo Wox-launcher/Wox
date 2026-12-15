@@ -20,6 +20,7 @@ type ProcessPool struct {
 	standbyEnabled func() bool
 	warmCancel     context.CancelFunc
 	warmDone       chan struct{}
+	warmPreflight  bool
 	active         *util.HashMap[Host, bool]
 	lastAttempt    Host
 	mu             sync.Mutex
@@ -56,20 +57,20 @@ func pluginStandbyEnabled() bool {
 	return settings == nil || settings.EnablePluginStandby.Get()
 }
 
-// Start checks that the runtime can launch even when standby is disabled.
+// Start checks that the runtime can launch even when standby is disabled or reclaimed.
 func (p *ProcessPool) Start(ctx context.Context) error {
 	if p.disableStandby {
 		return nil
 	}
 	p.mu.Lock()
 	generation := p.generation
-	p.reclaimed = false
 	p.mu.Unlock()
 	return p.warm(ctx, generation, true)
 }
 
 // warm serializes empty-host creation separately from handoff and status reads.
-// A preflight start still validates the runtime when standby is disabled.
+// A preflight start still validates the runtime when standby is disabled or reclaimed,
+// and is only canceled by pool Stop rather than idle/no-plugin standby reclamation.
 func (p *ProcessPool) warm(ctx context.Context, generation uint64, preflight bool) error {
 	p.mu.Lock()
 	for p.warmDone != nil {
@@ -82,7 +83,14 @@ func (p *ProcessPool) warm(ctx context.Context, generation uint64, preflight boo
 		}
 		p.mu.Lock()
 	}
-	if generation != p.generation || p.reclaimed {
+	if generation != p.generation {
+		p.mu.Unlock()
+		if preflight {
+			return context.Canceled
+		}
+		return nil
+	}
+	if !preflight && p.reclaimed {
 		p.mu.Unlock()
 		return nil
 	}
@@ -93,14 +101,14 @@ func (p *ProcessPool) warm(ctx context.Context, generation uint64, preflight boo
 	}
 	warmCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	p.warmCancel, p.warmDone = cancel, done
+	p.warmCancel, p.warmDone, p.warmPreflight = cancel, done, preflight
 	previous := p.standby
 	p.standby = nil
 	p.mu.Unlock()
 	defer func() {
 		cancel()
 		p.mu.Lock()
-		p.warmCancel, p.warmDone = nil, nil
+		p.warmCancel, p.warmDone, p.warmPreflight = nil, nil, false
 		close(done)
 		p.mu.Unlock()
 	}()
@@ -110,10 +118,10 @@ func (p *ProcessPool) warm(ctx context.Context, generation uint64, preflight boo
 	host := p.newHost()
 	err := host.Start(warmCtx)
 	p.mu.Lock()
-	current := warmCtx.Err() == nil && generation == p.generation && !p.reclaimed
-	if current {
+	stopped := generation != p.generation
+	if warmCtx.Err() == nil && !stopped {
 		p.lastAttempt = host
-		if err == nil && p.standbyEnabled() {
+		if err == nil && !p.reclaimed && p.standbyEnabled() {
 			p.standby = host
 			p.mu.Unlock()
 			return nil
@@ -124,13 +132,16 @@ func (p *ProcessPool) warm(ctx context.Context, generation uint64, preflight boo
 	if err != nil {
 		return err
 	}
+	if stopped {
+		return context.Canceled
+	}
 	return warmCtx.Err()
 }
 
 func (p *ProcessPool) Stop(ctx context.Context) {
 	p.mu.Lock()
 	p.generation++
-	host, done := p.releaseStandbyLocked()
+	host, done := p.releaseStandbyLocked(true)
 	p.mu.Unlock()
 	if host != nil {
 		host.Stop(ctx)
@@ -141,12 +152,12 @@ func (p *ProcessPool) Stop(ctx context.Context) {
 }
 
 // releaseStandbyLocked cancels only the empty interpreter. Idle reclamation must
-// leave the pool generation intact so an in-flight dedicated start can finish.
-func (p *ProcessPool) releaseStandbyLocked() (Host, <-chan struct{}) {
+// leave the pool generation intact so an in-flight dedicated or preflight start can finish.
+func (p *ProcessPool) releaseStandbyLocked(cancelPreflight bool) (Host, <-chan struct{}) {
 	host := p.standby
 	p.standby = nil
 	p.lastAttempt = nil
-	if p.warmCancel != nil {
+	if p.warmCancel != nil && (cancelPreflight || !p.warmPreflight) {
 		p.warmCancel()
 	}
 	return host, p.warmDone

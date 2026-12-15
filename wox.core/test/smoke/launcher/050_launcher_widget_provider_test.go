@@ -59,6 +59,7 @@ class WidgetPlugin:
                 counts[reason] = counts.get(reason, 0) + 1
                 await self.api.save_setting(ctx, "meterCalls", json.dumps(counts), False)
                 snapshots.append({"InstanceId": item["InstanceId"],
+                                  "Title": f"Meters r={counts.get('resize', 0)}",
                                   "Stats": [{"Value": f"Meter {n}"} for n in range(1, 6)]})
             else:
                 snapshots.append({"InstanceId": item["InstanceId"],
@@ -281,9 +282,11 @@ plugin = WidgetPlugin()
 		activate("result-toolbar-more")
 		meterActions := "action-" + strings.Replace(meters, "widget-card-", "widget-", 1) + "-"
 		activate(meterActions + "shrink")
+		// Wait for each async resize snapshot before the next resize or removal so
+		// removing the card cannot cancel a queued second resize refresh.
 		if _, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
 			card, _ := automationdriver.Find(s, meters)
-			return card.Selected && card.Bounds.Width < target.Bounds.Width
+			return card.Selected && card.Bounds.Width < target.Bounds.Width && card.Label == "Meters r=1"
 		}); err != nil {
 			t.Fatalf("shrinking the selected card must reduce its displayed width: %v", err)
 		}
@@ -292,7 +295,7 @@ plugin = WidgetPlugin()
 		}
 		if _, err := c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
 			card, _ := automationdriver.Find(s, meters)
-			return card.Selected && card.Bounds.Width == target.Bounds.Width
+			return card.Selected && card.Bounds.Width == target.Bounds.Width && card.Label == "Meters r=2"
 		}); err != nil {
 			t.Fatalf("growing the card must restore its width: %v", err)
 		}

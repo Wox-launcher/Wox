@@ -62,9 +62,14 @@ func Test001LauncherQueryMultiline(t *testing.T) {
 		expected := "one\ntwothree\nfour\nfive\nsix"
 		pasteCtx, cancelPaste := context.WithTimeout(ctx, 5*time.Second)
 		defer cancelPaste()
+		// Wait for both the pasted value and the resulting resize/caret KeepVisible scroll
+		// so a late geometryChanged frame does not override the reset to top below.
 		snapshot, err := client.WaitFor(pasteCtx, func(snapshot woxwidget.AutomationSnapshot) bool {
 			input, found := automationdriver.Find(snapshot, "launcher.query.input")
-			return found && input.Value == expected
+			scroll, scrollFound := automationdriver.Find(snapshot, "launcher.query.scroll")
+			var offset, maximum float64
+			_, parseErr := fmt.Sscanf(scroll.Value, "%f/%f", &offset, &maximum)
+			return found && input.Value == expected && scrollFound && parseErr == nil && maximum > 0 && offset > 0
 		})
 		if err != nil {
 			input, found := automationdriver.Find(snapshot, "launcher.query.input")

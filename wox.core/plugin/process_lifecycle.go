@@ -603,7 +603,7 @@ func (l *pluginLifecycle) maintainStandby(ctx context.Context, pool *ProcessPool
 			return
 		}
 		pool.reclaimed = true
-		host, _ := pool.releaseStandbyLocked()
+		host, _ := pool.releaseStandbyLocked(false)
 		pool.mu.Unlock()
 		if host != nil {
 			host.Stop(ctx)

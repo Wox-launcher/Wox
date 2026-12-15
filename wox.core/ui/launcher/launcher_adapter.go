@@ -1227,7 +1227,7 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 			Icon: icon, IconShowContainer: result.IconShowContainer, Loading: loading, TitleTags: fromCoreResultTitleTags(result.TitleTags), Tails: tails, TailWidth: tailWidth, TailHeight: tailHeight,
 			QuickSelectNumber: quickSelectNumberFor(snapshot.results, quickSelectVisible, index),
 			PreviewIcon:       previewIcon, PreviewTooltip: previewTooltip, OnOpenPreview: func() { a.toggleSelectedPreview() },
-			OnHover: func(inside bool) { a.resultList.hoverResult(index, inside) }, OnSelect: func() { a.selectResult(index) }, OnSecondaryTapDown: func() { a.openResultActionPanel(index) }, OnActivate: func() { a.activateResult(index) },
+			OnHover: func(inside bool) { a.hoverResult(index, inside) }, OnSelect: func() { a.selectResult(index) }, OnSecondaryTapDown: func() { a.openResultActionPanel(index) }, OnActivate: func() { a.activateResult(index) },
 			OnDragStart: func() { a.resultDrag.startResultDrag(index) }, OnTooltip: a.setResultTailTooltip,
 		})
 	}

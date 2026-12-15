@@ -353,6 +353,17 @@ func (a *App) setHoveredWidget(id string) {
 	a.resetWidgetAutoPage(previous)
 	a.resetWidgetAutoPage(id)
 	a.syncWidgetAutoPageTimer()
+	invalidated := false
+	if a.host != nil {
+		for _, cardID := range []string{previous, id} {
+			if cardID != "" && a.host.InvalidateKey(widget.Key("widget-card-"+cardID)) {
+				invalidated = true
+			}
+		}
+	}
+	if !invalidated && a.window != nil {
+		_ = a.window.Invalidate()
+	}
 }
 
 // widgetCardAutoPagePaused stops a card from turning pages while the user is interacting with it or an overlay.

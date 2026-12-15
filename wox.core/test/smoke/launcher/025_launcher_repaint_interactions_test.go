@@ -26,6 +26,11 @@ func Test025LauncherRepaintInteractions(t *testing.T) {
 		smoke.ShowLauncher(t, ctx, client)
 		smoke.SetLauncherQueryAndWaitComplete(t, ctx, client, "> "+actionPanelShellCommand)
 		snapshot := smoke.OpenResultActionPanel(t, ctx, client)
+		// Clear any desktop or prior-case pointer inside the window so shrinking the
+		// action panel cannot trigger unrelated hover transitions under a stray cursor.
+		if err := client.LeavePointer(ctx); err != nil {
+			t.Fatal(err)
+		}
 		var panel woxui.Rect
 		for _, node := range snapshot.Tree.Nodes {
 			if strings.HasPrefix(node.AutomationID, "action-") {

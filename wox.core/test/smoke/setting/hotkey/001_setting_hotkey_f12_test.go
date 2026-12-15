@@ -4,6 +4,9 @@ package hotkey
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"wox/test/automationdriver"
@@ -114,8 +117,13 @@ func ensureMainHotkey(t *testing.T, ctx context.Context, client *automationdrive
 		return
 	}
 	recorderDescription := startMainHotkeyRecording(t, ctx, client)
+	logPath := filepath.Join(os.Getenv(automationdriver.SharedDataDirectoryEnvironment), "log", "wox.log")
+	offset := currentHotkeyLogSize(t, logPath)
 	sendNativeHotkey(t, hotkey)
 	waitForMainHotkeyValue(t, ctx, client, hotkey)
+	// The field displays the recorded candidate before async availability probing and
+	// persistence complete; stopping early clears Recording() and drops the save.
+	waitForHotkeyLog(t, ctx, logPath, offset, fmt.Sprintf("hotkey UI save: key=MainHotkey hotkey=%s error=<nil>", hotkey))
 	stopMainHotkeyRecording(t, ctx, client, recorderDescription)
 }
 
@@ -134,8 +142,11 @@ func restoreMainHotkey(t *testing.T, client *automationdriver.Client, previous s
 		return
 	}
 	recorderDescription := startMainHotkeyRecording(t, ctx, client)
+	logPath := filepath.Join(os.Getenv(automationdriver.SharedDataDirectoryEnvironment), "log", "wox.log")
+	offset := currentHotkeyLogSize(t, logPath)
 	sendNativeHotkey(t, previous)
 	waitForMainHotkeyValue(t, ctx, client, previous)
+	waitForHotkeyLog(t, ctx, logPath, offset, fmt.Sprintf("hotkey UI save: key=MainHotkey hotkey=%s error=<nil>", previous))
 	stopMainHotkeyRecording(t, ctx, client, recorderDescription)
 	if err := client.Hide(ctx); err != nil {
 		t.Errorf("close settings after restoring main hotkey: %v", err)

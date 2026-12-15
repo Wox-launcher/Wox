@@ -247,7 +247,7 @@ func TestReuseAppFromCacheHandlesZeroMtimeAndInvalidatesOnUpgrade(t *testing.T) 
 	}
 
 	// Restore matching app metadata and verify icon replacement with mtime=0 also invalidates.
-	info.LastModifiedFingerprint = buildAppFileFingerprint(plugin.getAppModifiedUnix(appPath, upgradedAppStat), upgradedAppStat)
+	info.LastModifiedFingerprint = buildAppFileFingerprint(appPath, plugin.getAppModifiedUnix(appPath, upgradedAppStat), upgradedAppStat)
 	cache[plugin.pathCacheKey(appPath)] = info
 	stagedIcon := filepath.Join(dir, "icon.png.next")
 	requireZeroMtimeFile(stagedIcon, "png-v2")

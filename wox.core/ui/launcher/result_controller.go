@@ -51,14 +51,21 @@ func (a *resultController) resultNavigationColumns() int {
 	return normalizedGridLayout(layout).Columns
 }
 
-func (a *resultController) hoverResult(index int, inside bool) {
+func (a *resultController) hoverResult(index int, inside bool) (int, int, bool) {
+	previous := a.hoveredResult
+	next := previous
 	if inside {
 		if index >= 0 && index < len(a.results) && !a.results[index].IsGroup {
-			a.hoveredResult = index
+			next = index
 		}
-	} else if a.hoveredResult == index {
-		a.hoveredResult = -1
+	} else if previous == index {
+		next = -1
 	}
+	if next == previous {
+		return previous, next, false
+	}
+	a.hoveredResult = next
+	return previous, next, true
 }
 
 // publishRows assigns stable invalidation generations before exposing a result batch.

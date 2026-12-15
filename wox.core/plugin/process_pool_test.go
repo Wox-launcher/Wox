@@ -96,3 +96,54 @@ func TestProcessPoolDiscardsInFlightStandbyWhenDisabled(t *testing.T) {
 	require.Nil(t, pool.standby)
 	require.False(t, pool.IsStarted(ctx))
 }
+
+func TestProcessPoolPreflightStartSurvivesStandbyReclaim(t *testing.T) {
+	ctx := t.Context()
+	var starts atomic.Int32
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	pool := NewProcessPool(func() Host {
+		// NewProcessPool calls factory once for the prototype Host before any Start().
+		if starts.Add(1) == 2 {
+			return &cancellableStartHost{entered: entered, proceed: proceed}
+		}
+		return &standbyTestHost{pid: int(starts.Load())}
+	})
+	pool.standbyEnabled = func() bool { return true }
+	t.Cleanup(func() { pool.Stop(context.Background()) })
+
+	// 1. Standby reclamation with no enabled plugins must not cancel an in-flight preflight Start.
+	startDone := make(chan error, 1)
+	go func() { startDone <- pool.Start(ctx) }()
+	<-entered
+
+	lifecycle := &pluginLifecycle{}
+	lifecycle.maintainStandby(ctx, pool, true, time.Now())
+	close(proceed)
+	require.NoError(t, <-startDone)
+	require.Zero(t, pool.ProcessID())
+	pool.mu.Lock()
+	require.True(t, pool.reclaimed)
+	require.NotNil(t, pool.lastAttempt)
+	require.Nil(t, pool.standby)
+	pool.mu.Unlock()
+
+	// 2. Subsequent preflight Start while reclaimed still probes the runtime without retaining standby.
+	require.NoError(t, pool.Start(ctx))
+	require.Equal(t, int32(3), starts.Load())
+	require.Zero(t, pool.ProcessID())
+
+	// 3. Background standby warm is still canceled by standby reclamation.
+	bgEntered, bgProceed := make(chan struct{}), make(chan struct{})
+	bgPool := NewProcessPool(func() Host {
+		return &cancellableStartHost{entered: bgEntered, proceed: bgProceed}
+	})
+	bgPool.standbyEnabled = func() bool { return true }
+	t.Cleanup(func() { bgPool.Stop(context.Background()) })
+
+	warmDone := make(chan error, 1)
+	go func() { warmDone <- bgPool.warm(ctx, 0, false) }()
+	<-bgEntered
+
+	lifecycle.maintainStandby(ctx, bgPool, true, time.Now())
+	require.ErrorIs(t, <-warmDone, context.Canceled)
+}

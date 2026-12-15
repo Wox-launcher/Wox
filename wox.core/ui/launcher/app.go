@@ -2435,6 +2435,29 @@ func (a *App) moveSelectionByGroup(direction int) {
 	_ = a.window.Invalidate()
 }
 
+// hoverResult updates result hover and invalidates changed rows because
+// Host.refreshHoverFromPointer can already track the node under a still cursor,
+// leaving a later real PointerMove without a Host.setHovered transition.
+func (a *App) hoverResult(index int, inside bool) {
+	previous, next, changed := a.resultList.hoverResult(index, inside)
+	if !changed {
+		return
+	}
+	invalidated := false
+	if a.host != nil {
+		for _, rowIndex := range []int{previous, next} {
+			if rowIndex >= 0 && rowIndex < len(a.resultList.results) {
+				if a.host.InvalidateKey(woxwidget.Key("launcher-result-key-" + a.resultList.results[rowIndex].ID)) {
+					invalidated = true
+				}
+			}
+		}
+	}
+	if !invalidated && a.window != nil {
+		_ = a.window.Invalidate()
+	}
+}
+
 func (a *App) selectResult(index int) {
 	a.setFocusedWidget("")
 	closedPanel := false

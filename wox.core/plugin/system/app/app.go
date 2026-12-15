@@ -532,7 +532,7 @@ func (a *ApplicationPlugin) populateAppMetadata(ctx context.Context, appPath str
 	}
 
 	info.LastModifiedUnix = a.getAppModifiedUnix(appPath, fileInfo)
-	info.LastModifiedFingerprint = buildAppFileFingerprint(info.LastModifiedUnix, fileInfo)
+	info.LastModifiedFingerprint = buildAppFileFingerprint(appPath, info.LastModifiedUnix, fileInfo)
 	info.Pid = 0
 	a.populateIconSourceMetadata(ctx, info)
 }
@@ -568,7 +568,7 @@ func (a *ApplicationPlugin) populateIconSourceMetadata(ctx context.Context, info
 
 	info.IconSourcePath = iconSourcePath
 	info.IconSourceModifiedUnix = fileInfo.ModTime().UnixNano()
-	info.IconSourceFingerprint = buildAppFileFingerprint(info.IconSourceModifiedUnix, fileInfo)
+	info.IconSourceFingerprint = buildAppFileFingerprint(iconSourcePath, info.IconSourceModifiedUnix, fileInfo)
 }
 
 func (a *ApplicationPlugin) reuseAppFromCache(ctx context.Context, appPath string, fileInfo os.FileInfo, cache map[string]appInfo) (appInfo, bool) {
@@ -584,7 +584,7 @@ func (a *ApplicationPlugin) reuseAppFromCache(ctx context.Context, appPath strin
 
 	currentModified := a.getAppModifiedUnix(appPath, fileInfo)
 	if cached.LastModifiedFingerprint != nil {
-		currentFP := buildAppFileFingerprint(currentModified, fileInfo)
+		currentFP := buildAppFileFingerprint(appPath, currentModified, fileInfo)
 		if currentFP == nil || *cached.LastModifiedFingerprint != *currentFP {
 			return appInfo{}, false
 		}
@@ -645,7 +645,7 @@ func (a *ApplicationPlugin) isCachedIconSourceFresh(ctx context.Context, cached 
 	}
 
 	if cached.IconSourceFingerprint != nil {
-		currentFP := buildAppFileFingerprint(fileInfo.ModTime().UnixNano(), fileInfo)
+		currentFP := buildAppFileFingerprint(iconSourcePath, fileInfo.ModTime().UnixNano(), fileInfo)
 		if currentFP == nil || *cached.IconSourceFingerprint != *currentFP {
 			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("cached icon source changed for %s, rebuilding index entry", diagnostic.PathKind(cached.Path)))
 			return false
@@ -1870,7 +1870,7 @@ func (a *ApplicationPlugin) upsertIndexedAppByPathWithOutcome(ctx context.Contex
 	key := a.pathCacheKey(appPath)
 	var currentFP *appFileFingerprint
 	if fileInfo, statErr := os.Stat(appPath); statErr == nil {
-		currentFP = buildAppFileFingerprint(a.getAppModifiedUnix(appPath, fileInfo), fileInfo)
+		currentFP = buildAppFileFingerprint(appPath, a.getAppModifiedUnix(appPath, fileInfo), fileInfo)
 		if a.unparsableApps != nil && currentFP != nil {
 			if entry, known := a.unparsableApps.Load(key); known && entry.fingerprint == *currentFP && (entry.expiresAt.IsZero() || time.Now().Before(entry.expiresAt)) {
 				return appUpsertSkippedCached

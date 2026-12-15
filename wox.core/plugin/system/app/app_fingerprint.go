@@ -12,7 +12,7 @@ type appFileFingerprint struct {
 	ChangedUnix  int64  `json:"changed_unix,omitempty"`
 }
 
-func buildAppFileFingerprint(modifiedUnix int64, fileInfo os.FileInfo) *appFileFingerprint {
+func buildAppFileFingerprint(path string, modifiedUnix int64, fileInfo os.FileInfo) *appFileFingerprint {
 	if fileInfo == nil {
 		return nil
 	}
@@ -20,7 +20,7 @@ func buildAppFileFingerprint(modifiedUnix int64, fileInfo os.FileInfo) *appFileF
 		ModifiedUnix: modifiedUnix,
 		Size:         fileInfo.Size(),
 	}
-	populatePlatformFileFingerprint(fp, fileInfo)
+	populatePlatformFileFingerprint(fp, path, fileInfo)
 	return fp
 }
 
