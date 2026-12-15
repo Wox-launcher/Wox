@@ -4092,6 +4092,46 @@
         "plugin_description": "查询 Argus 任务管理器：系统概览、进程、历史记录、服务和启动项"
       }
     }
+  },
+  {
+    "Id": "5879c4fa-8da8-43eb-a64d-418c780b3c52",
+    "Name": "Gofer",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "wasm",
+    "Description": "i18n:plugin_desc",
+    "IconUrl": "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Gofer/main/images/app.svg",
+    "Website": "https://github.com/dragonish/Wox.Plugin.Gofer",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Plugin.Gofer/releases/latest/download/wox.plugin.gofer.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Gofer/main/screenshots/attention.jpg",
+      "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Gofer/main/screenshots/search.jpg"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-15 19:22:10",
+    "DateUpdated": "2026-12-15 19:22:10",
+    "Permissions": {
+      "AllowCustomNetwork": true,
+      "Capabilities": [
+        "alarm",
+        "open_url",
+        "clipboard_write",
+        "window"
+      ]
+    },
+    "I18n": {
+      "en_US": {
+        "plugin_desc": "Unread mail, search and new-mail attention items from your Gofer server."
+      },
+      "zh_CN": {
+        "plugin_desc": "查看 Gofer 未读邮件、搜索邮件，新邮件推送到关注事项。"
+      }
+    }
   }
 ]
 
