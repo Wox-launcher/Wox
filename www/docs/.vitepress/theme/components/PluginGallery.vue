@@ -72,7 +72,7 @@ const uiText = computed(() => {
         description: `基于 ${label} 插件运行时执行。`,
       }),
       widgetsTooltipTitle: "首页小组件",
-      widgetsTooltipDesc: "提供可固定到 Wox 首页的小组件（设置 → 界面 → 管理小组件）。",
+      widgetsTooltipDesc: "提供可固定到 Wox 首页的小组件。",
       widgetsTooltipIncludes: "包含：",
       widgetsListSeparator: "、",
     };
@@ -123,7 +123,7 @@ const uiText = computed(() => {
       description: `Runs using the ${label} plugin runtime.`,
     }),
     widgetsTooltipTitle: "Homepage Widgets",
-    widgetsTooltipDesc: "Provides widgets you can pin to the Wox homepage from Settings → UI → Manage widgets.",
+    widgetsTooltipDesc: "Provides widgets you can pin to the Wox homepage.",
     widgetsTooltipIncludes: "Includes: ",
     widgetsListSeparator: ", ",
   };

@@ -51,7 +51,7 @@ const uiText = computed(() => {
       permissions: "所需权限",
       widgetsLabel: "小组件",
       widgetsTitle: "首页小组件",
-      widgetsDesc: "安装后可在「设置 → 界面 → 管理小组件」中将以下小组件添加到首页。",
+      widgetsTooltipDesc: "提供可固定到 Wox 首页的小组件。",
       widgetsIncludes: "包含：",
       widgetsListSeparator: "、",
     };
@@ -88,7 +88,7 @@ const uiText = computed(() => {
     permissions: "Required Permissions",
     widgetsLabel: "Widgets",
     widgetsTitle: "Homepage Widgets",
-    widgetsDesc: "After installing, add these widgets to your homepage from Settings → UI → Manage widgets.",
+    widgetsTooltipDesc: "Provides widgets you can pin to the Wox homepage.",
     widgetsIncludes: "Includes: ",
     widgetsListSeparator: ", ",
   };
@@ -319,7 +319,7 @@ onUnmounted(() => {
                   <span>{{ uiText.sandboxDesc }}</span>
                 </span>
               </span>
-              <span v-if="widgetItems.length" class="widget-pill" tabindex="0" :aria-label="`${uiText.widgetsTitle}: ${uiText.widgetsDesc}`">
+              <span v-if="widgetItems.length" class="widget-pill" tabindex="0" :aria-label="`${uiText.widgetsTitle}: ${uiText.widgetsTooltipDesc}`">
                 <svg class="widget-pill-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <rect x="3" y="3" width="8" height="10" rx="2" fill="currentColor" />
                   <rect x="13" y="3" width="8" height="6" rx="2" fill="currentColor" opacity="0.65" />
@@ -329,7 +329,7 @@ onUnmounted(() => {
                 <span>{{ uiText.widgetsLabel }}</span>
                 <span class="pill-tooltip pill-tooltip-widget" role="tooltip">
                   <strong>{{ uiText.widgetsTitle }}</strong>
-                  <span>{{ uiText.widgetsDesc }}</span>
+                  <span>{{ uiText.widgetsTooltipDesc }}</span>
                   <span v-if="widgetSummary" class="pill-tooltip-meta">{{ uiText.widgetsIncludes }}{{ widgetSummary }}</span>
                 </span>
               </span>
@@ -469,7 +469,6 @@ onUnmounted(() => {
             </svg>
             <h2>{{ uiText.widgetsTitle }}</h2>
           </div>
-          <p class="widgets-section-desc">{{ uiText.widgetsDesc }}</p>
         </div>
 
         <div class="permissions-grid" :class="{ 'permissions-grid-two': widgetItems.length <= 2 }">
@@ -1067,13 +1066,6 @@ onUnmounted(() => {
 
 .dark .widget-section-icon {
   color: #8aa8ff;
-}
-
-.widgets-section-desc {
-  margin: 0;
-  color: var(--vp-c-text-2);
-  font-size: 13px;
-  line-height: 1.5;
 }
 
 .permissions-card {
