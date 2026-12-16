@@ -124,6 +124,10 @@ func (u *uiImpl) OpenOnboardingWindow(ctx context.Context) {
 	u.applyView(ctx, "open onboarding", func(view contract.View) error { return view.OpenOnboarding(ctx) })
 }
 
+func (u *uiImpl) OpenWrappedWindow(ctx context.Context, year int) {
+	u.applyView(ctx, "open wrapped", func(view contract.View) error { return view.OpenWrapped(ctx, year) })
+}
+
 // OpenMacOSPermissionFlow asks the UI host to present the native permission guide for one permission.
 func (u *uiImpl) OpenMacOSPermissionFlow(ctx context.Context, permissionType string) {
 	u.applyView(ctx, "open macOS permission flow", func(view contract.View) error { return view.OpenMacOSPermissionFlow(ctx, permissionType) })

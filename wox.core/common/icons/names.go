@@ -165,6 +165,7 @@ const (
 	SysAttention    = "sys.attention"
 	SysOnboarding   = "sys.onboarding"
 	SysWidgets      = "sys.widgets"
+	SysWrapped      = "sys.wrapped"
 
 	// UI chrome.
 	SettingsGeneral            = "settings.general"

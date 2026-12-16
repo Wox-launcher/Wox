@@ -27,6 +27,7 @@ import (
 	"wox/util/notifier"
 	"wox/util/overlay/confettioverlay"
 	"wox/util/timetracking"
+	"wox/wrapped"
 
 	"github.com/google/uuid"
 )
@@ -133,8 +134,10 @@ func (r *SysPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	r.commandsMu.RUnlock()
 }
 
+var wrappedNow = time.Now
+
 func (r *SysPlugin) buildCommands() []SysCommand {
-	return []SysCommand{
+	commands := []SysCommand{
 		{
 			ID:      "confetti",
 			Title:   "i18n:plugin_sys_confetti",
@@ -480,6 +483,25 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			},
 		},
 	}
+
+	for _, meta := range wrapped.RegisteredEditions() {
+		editionMeta := meta
+		commands = append(commands, SysCommand{
+			ID:                     editionMeta.CommandID,
+			Title:                  editionMeta.TitleI18nKey,
+			SubTitle:               editionMeta.SubTitleI18nKey,
+			Icon:                   icons.Get(icons.SysWrapped),
+			Aliases:                editionMeta.Aliases,
+			PreventHideAfterAction: true,
+			IsAvailable: func() bool {
+				return editionMeta.IsAvailableAt(wrappedNow())
+			},
+			Action: func(ctx context.Context, _ plugin.ActionContext) {
+				plugin.GetPluginManager().GetUI().OpenWrappedWindow(ctx, editionMeta.Year)
+			},
+		})
+	}
+	return commands
 }
 
 func (r *SysPlugin) buildDevCommands() []SysCommand {

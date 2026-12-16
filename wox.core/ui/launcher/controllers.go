@@ -19,6 +19,7 @@ func (app *App) bindControllers() {
 	app.bindChat()
 	app.bindSettingsWindow()
 	app.bindOnboarding()
+	app.bindWrapped()
 	app.bindChatWindow()
 	app.bindGlance()
 	app.bindToolbar()
@@ -72,6 +73,9 @@ func (a *App) disposeControllers() {
 	a.nativeFile.dispose()
 	a.webView.dispose()
 	a.settingsWindow.clearFlashLocked()
+	if a.wrapped != nil {
+		a.wrapped.Close()
+	}
 	a.tooltips.disposeOnUI()
 	a.chat.cancelChatAttachmentImports()
 	a.toolbar.toolbarRevision++

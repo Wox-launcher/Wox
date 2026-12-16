@@ -13,6 +13,7 @@ type Services interface {
 	QueryServices
 	InteractionServices
 	SettingsServices
+	WrappedServices
 }
 
 // QueryRequest contains one already-decoded query from the launcher.

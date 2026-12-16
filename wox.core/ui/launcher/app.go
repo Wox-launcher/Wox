@@ -23,6 +23,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/ui/woxview"
+	wrappedui "wox/ui/wrapped"
 	"wox/util"
 	"wox/util/clipboard"
 	"wox/util/ime"
@@ -477,6 +478,7 @@ type App struct {
 	toolbar         toolbarController
 	settingsWindow  settingsWindowController
 	onboarding      onboardingController
+	wrapped         *wrappedui.Controller
 	chatWindow      chatWindowController
 	chat            chatController
 	querySession    queryController

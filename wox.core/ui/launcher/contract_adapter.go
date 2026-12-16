@@ -208,6 +208,14 @@ func (a *App) OpenOnboarding(_ context.Context) error {
 	return a.openOnboarding()
 }
 
+// OpenWrapped opens the annual Wrapped review window for year.
+func (a *App) OpenWrapped(ctx context.Context, year int) error {
+	if !a.isPrimary && a.primary != nil {
+		return a.primary.OpenWrapped(ctx, year)
+	}
+	return a.openWrapped(ctx, year)
+}
+
 // OpenMacOSPermissionFlow presents the native drag-to-authorize panel after a user action.
 func (a *App) OpenMacOSPermissionFlow(_ context.Context, permissionType string) error {
 	if !a.isPrimary && a.primary != nil {

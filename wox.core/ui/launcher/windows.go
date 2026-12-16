@@ -229,6 +229,9 @@ func (a *App) invalidateAllWindows() {
 	if view := a.onboarding.view; view != nil {
 		_ = view.Window().Invalidate()
 	}
+	if a.wrapped != nil {
+		a.wrapped.Invalidate()
+	}
 	a.chatWindow.invalidateChatWindow()
 }
 

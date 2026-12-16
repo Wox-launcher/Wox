@@ -100,6 +100,7 @@ type UI interface {
 	RecordHotkey(ctx context.Context, hotkey string, kind string)
 	OpenSettingWindow(ctx context.Context, windowContext SettingWindowContext)
 	OpenOnboardingWindow(ctx context.Context)
+	OpenWrappedWindow(ctx context.Context, year int)
 	OpenMacOSPermissionFlow(ctx context.Context, permissionType string)
 	PickFiles(ctx context.Context, params PickFilesParams) []string
 	CaptureScreenshot(ctx context.Context, request CaptureScreenshotRequest) (CaptureScreenshotResult, error)

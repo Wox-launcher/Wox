@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"wox/common"
 	"wox/i18n"
@@ -190,11 +191,16 @@ func TestDevCommandsIncludeToolbarActionsPreview(t *testing.T) {
 
 type stubSettingWindowUI struct {
 	common.UI
-	opened []common.SettingWindowContext
+	opened       []common.SettingWindowContext
+	wrappedYears []int
 }
 
 func (s *stubSettingWindowUI) OpenSettingWindow(_ context.Context, windowContext common.SettingWindowContext) {
 	s.opened = append(s.opened, windowContext)
+}
+
+func (s *stubSettingWindowUI) OpenWrappedWindow(_ context.Context, year int) {
+	s.wrappedYears = append(s.wrappedYears, year)
 }
 
 func TestOpenWidgetSettingsCommandOpensWidgetsPage(t *testing.T) {
@@ -246,5 +252,58 @@ func TestOpenWidgetSettingsCommandOpensWidgetsPage(t *testing.T) {
 	command.Action(context.Background(), plugin.ActionContext{})
 	if len(stubUI.opened) != 1 || stubUI.opened[0] != (common.SettingWindowContext{Path: "/general/widgets"}) {
 		t.Fatalf("opened setting windows = %+v, want [/general/widgets]", stubUI.opened)
+	}
+}
+
+func TestWrapped2026CommandAvailabilityWindow(t *testing.T) {
+	prevNow := wrappedNow
+	t.Cleanup(func() {
+		wrappedNow = prevNow
+	})
+
+	p := &SysPlugin{}
+	var command *SysCommand
+	for _, candidate := range p.buildCommands() {
+		if candidate.ID == "wrapped_2026" {
+			c := candidate
+			command = &c
+			break
+		}
+	}
+	if command == nil {
+		t.Fatal("wrapped_2026 command is missing")
+	}
+	if !command.PreventHideAfterAction || command.IsAvailable == nil || command.Action == nil || command.Icon.IsEmpty() {
+		t.Fatalf("wrapped_2026 command must stay visible during handoff, have an availability check, icon, and action: %+v", command)
+	}
+
+	cases := []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		{"before window", time.Date(2026, 12, 14, 23, 59, 0, 0, time.Local), false},
+		{"start of window", time.Date(2026, 12, 15, 0, 0, 0, 0, time.Local), true},
+		{"end of window", time.Date(2027, 1, 15, 23, 59, 0, 0, time.Local), true},
+		{"after window", time.Date(2027, 1, 16, 0, 0, 0, 0, time.Local), false},
+	}
+	for _, tc := range cases {
+		wrappedNow = func() time.Time { return tc.at }
+		if got := command.IsAvailable(); got != tc.want {
+			t.Fatalf("%s (%s): IsAvailable = %v, want %v", tc.name, tc.at.Format(time.RFC3339), got, tc.want)
+		}
+	}
+
+	manager := plugin.GetPluginManager()
+	previousUI := manager.GetUI()
+	stubUI := &stubSettingWindowUI{}
+	manager.AttachUI(stubUI)
+	t.Cleanup(func() {
+		manager.AttachUI(previousUI)
+	})
+
+	command.Action(context.Background(), plugin.ActionContext{})
+	if len(stubUI.wrappedYears) != 1 || stubUI.wrappedYears[0] != 2026 {
+		t.Fatalf("opened wrapped years = %+v, want [2026]", stubUI.wrappedYears)
 	}
 }
