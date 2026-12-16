@@ -23,6 +23,11 @@ func (m *Metadata) effectivePermissions() MetadataPermissions {
 		p = *m.Permissions
 		p.Capabilities = slices.Clone(p.Capabilities)
 		p.URLSchemes = slices.Clone(p.URLSchemes)
+		if normalizedExts, err := normalizeWriteExtensions(p.WriteExtensions); err == nil {
+			p.WriteExtensions = normalizedExts
+		} else {
+			p.WriteExtensions = slices.Clone(p.WriteExtensions)
+		}
 	}
 	if m.IsSupportFeature(MetadataFeatureAI) {
 		p.Capabilities = append(p.Capabilities, PluginCapabilityAI)
@@ -76,17 +81,41 @@ func addedPermissions(previous, next MetadataPermissions) MetadataPermissions {
 			added.Network = append(added.Network, strings.ToLower(strings.TrimSpace(raw)))
 		}
 	}
+	prevExts := normalizePermissionWriteExts(previous.WriteExtensions)
+	nextExts := normalizePermissionWriteExts(next.WriteExtensions)
+	for _, ext := range nextExts {
+		if !slices.Contains(prevExts, ext) {
+			added.WriteExtensions = append(added.WriteExtensions, ext)
+		}
+	}
 	slices.Sort(added.Network)
 	added.Network = slices.Compact(added.Network)
 	slices.Sort(added.URLSchemes)
 	added.URLSchemes = slices.Compact(added.URLSchemes)
+	slices.Sort(added.WriteExtensions)
+	added.WriteExtensions = slices.Compact(added.WriteExtensions)
 	slices.Sort(added.Capabilities)
 	added.Capabilities = slices.Compact(added.Capabilities)
 	return added
 }
 
+func normalizePermissionWriteExts(raw []string) []string {
+	if normalized, err := normalizeWriteExtensions(raw); err == nil {
+		return normalized
+	}
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		ext := strings.ToLower(strings.TrimSpace(entry))
+		if ext != "" && !slices.Contains(out, ext) {
+			out = append(out, ext)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func (p MetadataPermissions) empty() bool {
-	return len(p.Capabilities) == 0 && len(p.Network) == 0 && !p.AllowCustomNetwork && !p.AllowCustomFilesystem && len(p.URLSchemes) == 0
+	return len(p.Capabilities) == 0 && len(p.Network) == 0 && !p.AllowCustomNetwork && !p.AllowCustomFilesystem && len(p.URLSchemes) == 0 && len(p.WriteExtensions) == 0
 }
 
 func capabilityReviewLabel(ctx context.Context, cap PluginCapability) string {
@@ -113,7 +142,7 @@ func (p MetadataPermissions) reviewGroups(ctx context.Context) []PermissionRevie
 	for _, cap := range p.Capabilities {
 		label := capabilityReviewLabel(ctx, cap)
 		switch cap {
-		case PluginCapabilityFilesystemRead, PluginCapabilityOpenFolder:
+		case PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite, PluginCapabilityOpenFolder:
 			filesystemEntries = append(filesystemEntries, label)
 		default:
 			capabilityEntries = append(capabilityEntries, label)
@@ -145,11 +174,17 @@ func (p MetadataPermissions) reviewGroups(ctx context.Context) []PermissionRevie
 			Note:    note,
 		})
 	}
-	if len(filesystemEntries) > 0 {
+	if len(filesystemEntries) > 0 || len(p.WriteExtensions) > 0 {
+		var fsNote string
+		if len(p.WriteExtensions) > 0 {
+			exts := strings.Join(normalizePermissionWriteExts(p.WriteExtensions), ", ")
+			fsNote = strings.ReplaceAll(tr("ui_plugin_install_write_extensions_note"), "{extensions}", exts)
+		}
 		groups = append(groups, PermissionReviewGroup{
 			Kind:    PermissionGroupFilesystem,
 			Title:   tr("ui_plugin_install_group_filesystem"),
 			Entries: filesystemEntries,
+			Note:    fsNote,
 		})
 	}
 	if len(p.URLSchemes) > 0 {

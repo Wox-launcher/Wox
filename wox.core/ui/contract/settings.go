@@ -470,43 +470,44 @@ type PluginContribution struct {
 
 // PluginCatalogItem contains the plugin metadata consumed across settings surfaces.
 type PluginCatalogItem struct {
-	Process                *plugin.ProcessSnapshot
-	HasDynamicSettings     bool
-	ID                     string
-	Name                   string
-	NameEn                 string
-	Description            string
-	DescriptionEn          string
-	Author                 string
-	Website                string
-	Version                string
-	Runtime                string
-	Entry                  string
-	PluginDirectory        string
-	Icon                   common.WoxImage
-	ScreenshotURLs         []string
-	TriggerKeywords        []string
-	RuntimeTriggerKeywords []string
-	Commands               []plugin.MetadataCommand
-	SupportedOS            []string
-	Features               []plugin.MetadataFeature
-	Permissions            *plugin.MetadataPermissions
-	GrantedNetworkHosts    []string
-	GrantedFilesystemPaths []string
-	AuthorizedDirectories  []string
-	Glances                []plugin.MetadataGlance
-	Widgets                []PluginContribution
-	IsSystem               bool
-	IsInstalled            bool
-	IsDisable              bool
-	IsUpgradable           bool
-	Store                  string
-	StarCount              *int
-	DownloadCount          *int
-	DateUpdated            string
-	SettingDefinitions     definition.PluginSettingDefinitions
-	Setting                PluginSetting
-	HasNativeSettings      bool
+	Process                     *plugin.ProcessSnapshot
+	HasDynamicSettings          bool
+	ID                          string
+	Name                        string
+	NameEn                      string
+	Description                 string
+	DescriptionEn               string
+	Author                      string
+	Website                     string
+	Version                     string
+	Runtime                     string
+	Entry                       string
+	PluginDirectory             string
+	Icon                        common.WoxImage
+	ScreenshotURLs              []string
+	TriggerKeywords             []string
+	RuntimeTriggerKeywords      []string
+	Commands                    []plugin.MetadataCommand
+	SupportedOS                 []string
+	Features                    []plugin.MetadataFeature
+	Permissions                 *plugin.MetadataPermissions
+	GrantedNetworkHosts         []string
+	GrantedFilesystemPaths      []string
+	GrantedFilesystemWritePaths []string
+	AuthorizedDirectories       []string
+	Glances                     []plugin.MetadataGlance
+	Widgets                     []PluginContribution
+	IsSystem                    bool
+	IsInstalled                 bool
+	IsDisable                   bool
+	IsUpgradable                bool
+	Store                       string
+	StarCount                   *int
+	DownloadCount               *int
+	DateUpdated                 string
+	SettingDefinitions          definition.PluginSettingDefinitions
+	Setting                     PluginSetting
+	HasNativeSettings           bool
 }
 
 // PluginProcessItem summarizes one external plugin's runtime identity and resource sample.
@@ -561,6 +562,7 @@ type PluginOperationSettingsServices interface {
 	UpdatePluginSettings(ctx context.Context, sessionID string, pluginID string, values map[string]string) error
 	RevokePluginNetworkHost(ctx context.Context, sessionID string, pluginID string, host string) error
 	RevokePluginFilesystemPath(ctx context.Context, sessionID string, pluginID string, path string) error
+	RevokePluginFilesystemWritePath(ctx context.Context, sessionID string, pluginID string, path string) error
 }
 
 // ThemeOperation identifies one lifecycle action supported by theme settings.

@@ -12,8 +12,11 @@ import (
 // PluginNetworkPermissionPrefix identifies per-device custom network host approvals granted to sandboxed plugins.
 const PluginNetworkPermissionPrefix = "PluginNetworkPermission."
 
-// PluginFilesystemPermissionPrefix identifies per-device custom filesystem path approvals granted to sandboxed plugins.
+// PluginFilesystemPermissionPrefix identifies per-device custom filesystem read path approvals granted to sandboxed plugins.
 const PluginFilesystemPermissionPrefix = "PluginFilesystemPermission."
+
+// PluginFilesystemWritePermissionPrefix identifies per-device custom filesystem write grants for sandboxed plugins.
+const PluginFilesystemWritePermissionPrefix = "PluginFilesystemWritePermission."
 
 // PluginRuntimeTriggerKeywordsPrefix identifies per-device runtime trigger keywords registered by managed plugins.
 const PluginRuntimeTriggerKeywordsPrefix = "PluginRuntimeTriggerKeywords."

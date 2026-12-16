@@ -22,14 +22,25 @@ type filesystemPermissionReviewDialog struct {
 	finished  chan reviewOutcome
 }
 
+func (d *filesystemPermissionReviewDialog) isWriteRequest() bool {
+	return d.request.Access == plugin.FilesystemAccessReadWrite
+}
+
 func (d *filesystemPermissionReviewDialog) title() string {
+	if d.isWriteRequest() {
+		return strings.ReplaceAll(d.tr("ui_plugin_filesystem_write_permission_title"), "{name}", d.request.Name)
+	}
 	return d.tr("ui_plugin_filesystem_permission_title")
 }
 
 func (d *filesystemPermissionReviewDialog) header() reviewNode {
+	introKey := "ui_plugin_filesystem_permission_intro"
+	if d.isWriteRequest() {
+		introKey = "ui_plugin_filesystem_write_permission_intro"
+	}
 	infoChildren := []reviewNode{
 		{Type: "text", Props: map[string]any{"text": d.request.Name, "style": map[string]any{"fontSize": "$fontMd", "fontWeight": "semibold"}}},
-		{Type: "text", Props: map[string]any{"text": d.tr("ui_plugin_filesystem_permission_intro"), "style": map[string]any{"fontSize": "$fontMd", "color": "$textSecondary"}}},
+		{Type: "text", Props: map[string]any{"text": d.tr(introKey), "style": map[string]any{"fontSize": "$fontMd", "color": "$textSecondary"}}},
 	}
 	if reason := strings.TrimSpace(d.request.Reason); reason != "" {
 		infoChildren = append(infoChildren, reviewNode{
@@ -75,11 +86,15 @@ func (d *filesystemPermissionReviewDialog) document() string {
 	list := reviewNode{Type: "scroll", Props: map[string]any{"style": map[string]any{
 		"flex": 1, "alignItems": "stretch", "borderWidth": 1, "borderColor": "$border", "borderRadius": "$radiusMd",
 	}}, Children: rows}
+	allowKey := "ui_plugin_filesystem_permission_allow"
+	if d.isWriteRequest() {
+		allowKey = "ui_plugin_filesystem_write_permission_allow"
+	}
 	footer := reviewNode{Type: "row", Props: map[string]any{"style": map[string]any{
 		"justifyContent": "end", "alignItems": "end", "gap": "$space2",
 	}}, Children: []reviewNode{
 		{Type: "button", Props: map[string]any{"label": tr("ui_cancel"), "style": map[string]any{"fontSize": "$fontMd"}, "onPress": map[string]string{"$handler": "cancel"}}},
-		{Type: "submit", Props: map[string]any{"label": tr("ui_plugin_filesystem_permission_allow"), "style": map[string]any{"fontSize": "$fontMd"}, "variant": "primary"}},
+		{Type: "submit", Props: map[string]any{"label": tr(allowKey), "style": map[string]any{"fontSize": "$fontMd"}, "variant": "primary"}},
 	}}
 	if len(d.request.Paths) > 1 {
 		bulk := reviewNode{Type: "row", Props: map[string]any{"wrap": true, "style": map[string]any{"flex": 1, "gap": "$space1"}}, Children: []reviewNode{
@@ -88,10 +103,36 @@ func (d *filesystemPermissionReviewDialog) document() string {
 		}}
 		footer.Children = append([]reviewNode{bulk}, footer.Children...)
 	}
+	formChildren := []reviewNode{d.header(), list}
+	if d.isWriteRequest() {
+		var writeDetails []reviewNode
+		if len(d.request.WriteExtensions) > 0 {
+			writeDetails = append(writeDetails,
+				reviewNode{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_extensions_title"), "style": map[string]any{"fontSize": "$fontSm", "fontWeight": "semibold"}}},
+				reviewNode{Type: "text", Props: map[string]any{"text": strings.Join(d.request.WriteExtensions, "  "), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
+			)
+		}
+		writeDetails = append(writeDetails,
+			reviewNode{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_scope_title"), "style": map[string]any{"fontSize": "$fontSm", "fontWeight": "semibold"}}},
+			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_read"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
+			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_modify"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
+			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_mkdir"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
+			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_delete"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
+			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_background"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
+			reviewNode{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_delete_note"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
+			reviewNode{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_revoke_note"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
+		)
+		formChildren = append(formChildren, reviewNode{
+			Type:     "column",
+			Props:    map[string]any{"style": map[string]any{"gap": "$space1", "alignItems": "stretch"}},
+			Children: writeDetails,
+		})
+	}
+	formChildren = append(formChildren, footer)
 	form := reviewNode{Type: "form", Props: map[string]any{
 		"onSubmit": map[string]string{"$handler": "apply"},
 		"style":    map[string]any{"flex": 1, "padding": "$space4", "gap": "$space3", "alignItems": "stretch"},
-	}, Children: []reviewNode{d.header(), list, footer}}
+	}, Children: formChildren}
 	root := reviewNode{Type: "column", Props: map[string]any{"style": map[string]any{"alignItems": "stretch"}}, Children: []reviewNode{
 		{Type: "window-titlebar", Props: map[string]any{"title": d.title()}}, form,
 	}}
@@ -102,6 +143,12 @@ func (d *filesystemPermissionReviewDialog) document() string {
 func (d *filesystemPermissionReviewDialog) options() plugin.CreateWindowOption {
 	width := float64(560)
 	height := float64(250 + 48*min(len(d.request.Paths), 6))
+	if d.isWriteRequest() {
+		height += 210
+		if len(d.request.WriteExtensions) > 0 {
+			height += 40
+		}
+	}
 	if strings.TrimSpace(d.request.Reason) != "" {
 		height += 28
 	}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"wox/setting/definition"
@@ -14,18 +16,19 @@ import (
 type PluginCapability string
 
 const (
-	PluginCapabilityClipboardWrite PluginCapability = "clipboard_write"
-	PluginCapabilityScreenshot     PluginCapability = "screenshot"
-	PluginCapabilityAI             PluginCapability = "ai"
-	PluginCapabilityQueryEnv       PluginCapability = "query_env"
-	PluginCapabilityOSPermission   PluginCapability = "os_permission"
-	PluginCapabilityWindow         PluginCapability = "window"
-	PluginCapabilityPluginTools    PluginCapability = "plugin_tools"
-	PluginCapabilityOpenURL        PluginCapability = "open_url"
-	PluginCapabilityAlarm          PluginCapability = "alarm"
-	PluginCapabilityAudio          PluginCapability = "audio"
-	PluginCapabilityFilesystemRead PluginCapability = "filesystem_read"
-	PluginCapabilityOpenFolder     PluginCapability = "open_folder"
+	PluginCapabilityClipboardWrite  PluginCapability = "clipboard_write"
+	PluginCapabilityScreenshot      PluginCapability = "screenshot"
+	PluginCapabilityAI              PluginCapability = "ai"
+	PluginCapabilityQueryEnv        PluginCapability = "query_env"
+	PluginCapabilityOSPermission    PluginCapability = "os_permission"
+	PluginCapabilityWindow          PluginCapability = "window"
+	PluginCapabilityPluginTools     PluginCapability = "plugin_tools"
+	PluginCapabilityOpenURL         PluginCapability = "open_url"
+	PluginCapabilityAlarm           PluginCapability = "alarm"
+	PluginCapabilityAudio           PluginCapability = "audio"
+	PluginCapabilityFilesystemRead  PluginCapability = "filesystem_read"
+	PluginCapabilityFilesystemWrite PluginCapability = "filesystem_write"
+	PluginCapabilityOpenFolder      PluginCapability = "open_folder"
 )
 
 // MetadataPermissions is the hard permission declaration in plugin.json.
@@ -39,8 +42,10 @@ type MetadataPermissions struct {
 	// AllowCustomFilesystem lets the plugin request user approval for additional host files or directories at runtime.
 	AllowCustomFilesystem bool `json:",omitempty"`
 	// URLSchemes lists allowed custom URL schemes for OpenURL (e.g. "obsidian", "notion").
-	URLSchemes   []string           `json:",omitempty"`
-	Capabilities []PluginCapability `json:",omitempty"`
+	URLSchemes []string `json:",omitempty"`
+	// WriteExtensions lists normalized file extensions (e.g. ".md", ".canvas") that a plugin with filesystem_write may write or move.
+	WriteExtensions []string           `json:",omitempty"`
+	Capabilities    []PluginCapability `json:",omitempty"`
 }
 
 var blockedCustomURLSchemes = map[string]struct{}{
@@ -65,6 +70,73 @@ var blockedCustomURLSchemes = map[string]struct{}{
 	"smb":          {},
 	"afp":          {},
 	"nfs":          {},
+}
+
+// blockedWriteExtensions are executable, script, shortcut, autostart, and macro-enabled extensions
+// that Core unconditionally forbids sandboxed plugins from writing or renaming to, even if listed in plugin.json.
+var blockedWriteExtensions = map[string]struct{}{
+	// Executables & native binaries
+	".exe": {}, ".dll": {}, ".so": {}, ".dylib": {}, ".bin": {}, ".app": {}, ".msi": {}, ".msp": {},
+	".pkg": {}, ".dmg": {}, ".deb": {}, ".rpm": {}, ".appimage": {}, ".apk": {}, ".ipa": {},
+	".sys": {}, ".drv": {}, ".ocx": {}, ".cpl": {}, ".gadget": {}, ".wasm": {}, ".jar": {}, ".war": {},
+	".ear": {}, ".dex": {}, ".elf": {}, ".o": {}, ".a": {},
+	// Scripts & runtimes
+	".sh": {}, ".bash": {}, ".zsh": {}, ".fish": {}, ".csh": {}, ".ksh": {}, ".command": {}, ".tool": {},
+	".bat": {}, ".cmd": {}, ".ps1": {}, ".psm1": {}, ".psd1": {}, ".vbs": {}, ".vbe": {},
+	".js": {}, ".jse": {}, ".mjs": {}, ".cjs": {}, ".wsf": {}, ".wsh": {}, ".hta": {}, ".scr": {},
+	".pif": {}, ".com": {}, ".applescript": {}, ".scpt": {}, ".scptd": {}, ".workflow": {}, ".action": {},
+	".py": {}, ".pyw": {}, ".rb": {}, ".pl": {}, ".pm": {}, ".php": {}, ".lua": {}, ".tcl": {}, ".awk": {},
+	// Shortcuts, autostart & OS config triggers
+	".lnk": {}, ".url": {}, ".webloc": {}, ".desktop": {}, ".plist": {}, ".reg": {}, ".inf": {}, ".msc": {},
+	".service": {}, ".timer": {}, ".socket": {}, ".mount": {}, ".mobileconfig": {}, ".terminal": {},
+	".inetloc": {}, ".fileloc": {}, ".scf": {}, ".settingcontent-ms": {}, ".library-ms": {},
+	".searchconnector-ms": {}, ".appref-ms": {},
+	// Macro-enabled Office files
+	".docm": {}, ".xlsm": {}, ".pptm": {}, ".dotm": {}, ".xltm": {}, ".potm": {}, ".xlam": {}, ".ppam": {},
+}
+
+func normalizeWriteExtension(raw string) (string, error) {
+	ext := strings.ToLower(strings.TrimSpace(raw))
+	if len(ext) < 2 || len(ext) > 16 {
+		return "", fmt.Errorf("extension must be 2 to 16 characters")
+	}
+	if ext[0] != '.' {
+		return "", fmt.Errorf("extension must start with '.'")
+	}
+	for i := 1; i < len(ext); i++ {
+		c := ext[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		isSpecial := c == '_' || c == '-'
+		if !isLower && !isDigit && !isSpecial {
+			return "", fmt.Errorf("extension contains invalid character %q", c)
+		}
+	}
+	if _, blocked := blockedWriteExtensions[ext]; blocked {
+		return "", fmt.Errorf("extension %q is blocked by security policy", ext)
+	}
+	return ext, nil
+}
+
+func normalizeWriteExtensions(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	normalized := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		ext, err := normalizeWriteExtension(entry)
+		if err != nil {
+			return nil, fmt.Errorf("invalid Permissions.WriteExtensions entry %q: %w", entry, err)
+		}
+		if _, ok := seen[ext]; ok {
+			continue
+		}
+		seen[ext] = struct{}{}
+		normalized = append(normalized, ext)
+	}
+	sort.Strings(normalized)
+	return normalized, nil
 }
 
 // normalizeCustomURLScheme validates an RFC 3986 URL scheme for Permissions.URLSchemes and OpenURL,
@@ -110,9 +182,37 @@ func (m *Metadata) ValidatePermissions() error {
 			return fmt.Errorf("invalid Permissions.URLSchemes entry %q: %w", scheme, err)
 		}
 	}
+	hasFilesystemRead := false
+	hasFilesystemWrite := false
 	for _, capability := range m.Permissions.Capabilities {
-		if strings.TrimSpace(string(capability)) == "" {
+		trimmed := strings.TrimSpace(string(capability))
+		if trimmed == "" {
 			return fmt.Errorf("empty Permissions.Capabilities entry")
+		}
+		if strings.EqualFold(trimmed, string(PluginCapabilityFilesystemRead)) {
+			hasFilesystemRead = true
+		}
+		if strings.EqualFold(trimmed, string(PluginCapabilityFilesystemWrite)) {
+			hasFilesystemWrite = true
+		}
+	}
+	if len(m.Permissions.WriteExtensions) > 0 {
+		if !hasFilesystemWrite {
+			return fmt.Errorf("Permissions.WriteExtensions requires %s capability", PluginCapabilityFilesystemWrite)
+		}
+		if _, err := normalizeWriteExtensions(m.Permissions.WriteExtensions); err != nil {
+			return err
+		}
+	}
+	if hasFilesystemWrite {
+		if !hasFilesystemRead {
+			return fmt.Errorf("%s capability requires %s capability", PluginCapabilityFilesystemWrite, PluginCapabilityFilesystemRead)
+		}
+		if !m.Permissions.AllowCustomFilesystem {
+			return fmt.Errorf("%s capability requires Permissions.AllowCustomFilesystem: true", PluginCapabilityFilesystemWrite)
+		}
+		if len(m.Permissions.WriteExtensions) == 0 {
+			return fmt.Errorf("%s capability requires a non-empty Permissions.WriteExtensions list", PluginCapabilityFilesystemWrite)
 		}
 	}
 	return nil
@@ -260,6 +360,52 @@ func (i *Instance) HasCapability(capability PluginCapability) bool {
 		return i.Metadata.IsSupportFeature(MetadataFeatureQueryEnv)
 	}
 	return false
+}
+
+// NormalizedWriteExtensions returns the sorted, deduplicated lowercase extensions declared for filesystem_write.
+func (i *Instance) NormalizedWriteExtensions() []string {
+	if i == nil || i.Metadata.Permissions == nil || len(i.Metadata.Permissions.WriteExtensions) == 0 {
+		return nil
+	}
+	normalized, err := normalizeWriteExtensions(i.Metadata.Permissions.WriteExtensions)
+	if err == nil {
+		return normalized
+	}
+	seen := make(map[string]struct{}, len(i.Metadata.Permissions.WriteExtensions))
+	fallback := make([]string, 0, len(i.Metadata.Permissions.WriteExtensions))
+	for _, raw := range i.Metadata.Permissions.WriteExtensions {
+		ext := strings.ToLower(strings.TrimSpace(raw))
+		if ext == "" {
+			continue
+		}
+		if _, ok := seen[ext]; ok {
+			continue
+		}
+		seen[ext] = struct{}{}
+		fallback = append(fallback, ext)
+	}
+	sort.Strings(fallback)
+	return fallback
+}
+
+// AllowsWriteExtension reports whether a filename's extension is permitted for sandboxed writes.
+func (i *Instance) AllowsWriteExtension(filename string) error {
+	ext := strings.ToLower(filepath.Ext(filename))
+	if ext == "" {
+		return fmt.Errorf("file extension is required for write operations")
+	}
+	if _, blocked := blockedWriteExtensions[ext]; blocked {
+		return fmt.Errorf("extension %q is blocked by security policy", ext)
+	}
+	if i == nil || !i.IsSandboxed() || i.IsSystemPlugin {
+		return nil
+	}
+	for _, allowed := range i.NormalizedWriteExtensions() {
+		if allowed == ext {
+			return nil
+		}
+	}
+	return fmt.Errorf("extension %q is not in Permissions.WriteExtensions", ext)
 }
 
 // CanOpenCustomURLScheme reports whether the plugin is allowed to launch URLs with the given custom scheme.

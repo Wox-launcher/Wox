@@ -2,7 +2,9 @@ package plugin
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -51,14 +53,15 @@ type StatPathOption struct {
 
 // StatPathResult reports existence and metadata for a path inside an authorized directory.
 type StatPathResult struct {
-	Success     bool   `json:"Success"`
-	Exists      bool   `json:"Exists"`
-	Path        string `json:"Path,omitempty"`
-	IsDir       bool   `json:"IsDir,omitempty"`
-	IsSymlink   bool   `json:"IsSymlink,omitempty"`
-	Size        int64  `json:"Size,omitempty"`
-	ModTimeUnix int64  `json:"ModTimeUnix,omitempty"`
-	ErrMsg      string `json:"ErrMsg,omitempty"`
+	Success          bool   `json:"Success"`
+	Exists           bool   `json:"Exists"`
+	Path             string `json:"Path,omitempty"`
+	IsDir            bool   `json:"IsDir,omitempty"`
+	IsSymlink        bool   `json:"IsSymlink,omitempty"`
+	Size             int64  `json:"Size,omitempty"`
+	ModTimeUnix      int64  `json:"ModTimeUnix,omitempty"`
+	ModTimeUnixMilli int64  `json:"ModTimeUnixMilli,omitempty"`
+	ErrMsg           string `json:"ErrMsg,omitempty"`
 }
 
 // ReadFileOption configures a bounded file read inside an authorized directory.
@@ -71,12 +74,15 @@ type ReadFileOption struct {
 
 // ReadFileResult returns file contents as UTF-8 text or base64 when Binary is true.
 type ReadFileResult struct {
-	Success    bool   `json:"Success"`
-	Data       string `json:"Data,omitempty"`
-	DataBase64 string `json:"DataBase64,omitempty"`
-	Size       int64  `json:"Size,omitempty"`
-	Truncated  bool   `json:"Truncated,omitempty"`
-	ErrMsg     string `json:"ErrMsg,omitempty"`
+	Success          bool   `json:"Success"`
+	Data             string `json:"Data,omitempty"`
+	DataBase64       string `json:"DataBase64,omitempty"`
+	Size             int64  `json:"Size,omitempty"`
+	Version          string `json:"Version,omitempty"`
+	ModTimeUnix      int64  `json:"ModTimeUnix,omitempty"`
+	ModTimeUnixMilli int64  `json:"ModTimeUnixMilli,omitempty"`
+	Truncated        bool   `json:"Truncated,omitempty"`
+	ErrMsg           string `json:"ErrMsg,omitempty"`
 }
 
 // OpenFolderOption requests opening an authorized directory in the file manager or an allowlisted editor.
@@ -232,13 +238,13 @@ func isTruthySettingFlag(raw any) bool {
 	}
 }
 
-// authorizedRoots combines user-configured Settings directories with runtime-granted files and directories.
+// authorizedRoots combines user-configured Settings directories with runtime-granted read and write paths.
 func authorizedRoots(instance *Instance) []string {
 	dirs := authorizedDirs(instance)
 	if instance == nil {
 		return dirs
 	}
-	grants := instance.GrantedFilesystemPaths()
+	grants := append(instance.GrantedFilesystemPaths(), instance.GrantedFilesystemWritePaths()...)
 	if len(grants) == 0 {
 		return dirs
 	}
@@ -528,13 +534,14 @@ func (a *APIImpl) StatPath(ctx context.Context, option StatPathOption) StatPathR
 	}
 
 	return StatPathResult{
-		Success:     true,
-		Exists:      true,
-		Path:        realPath,
-		IsDir:       info.IsDir(),
-		IsSymlink:   isSymlink,
-		Size:        info.Size(),
-		ModTimeUnix: info.ModTime().Unix(),
+		Success:          true,
+		Exists:           true,
+		Path:             realPath,
+		IsDir:            info.IsDir(),
+		IsSymlink:        isSymlink,
+		Size:             info.Size(),
+		ModTimeUnix:      info.ModTime().Unix(),
+		ModTimeUnixMilli: info.ModTime().UnixMilli(),
 	}
 }
 
@@ -590,9 +597,16 @@ func (a *APIImpl) ReadFile(ctx context.Context, option ReadFileOption) ReadFileR
 	}
 
 	res := ReadFileResult{
-		Success:   true,
-		Size:      info.Size(),
-		Truncated: truncated,
+		Success:          true,
+		Size:             info.Size(),
+		ModTimeUnix:      info.ModTime().Unix(),
+		ModTimeUnixMilli: info.ModTime().UnixMilli(),
+		Truncated:        truncated,
+	}
+	// Only emit a Version token for complete, untailed reads so callers cannot save a truncated payload against it.
+	if !truncated && option.TailBytes == 0 {
+		sum := sha256.Sum256(buf)
+		res.Version = "sha256:" + hex.EncodeToString(sum[:])
 	}
 	if option.Binary {
 		res.DataBase64 = base64.StdEncoding.EncodeToString(buf)

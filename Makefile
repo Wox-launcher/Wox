@@ -17,6 +17,22 @@ slow:
 endif
 endif
 
+ifeq ($(firstword $(MAKECMDGOALS)),sdk)
+SDK_ARGUMENTS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+ifneq ($(strip $(SDK_ARGUMENTS)),)
+SDK_NORMALIZED := $(patsubst node,nodejs,$(patsubst py,python,$(patsubst wasm,rust,$(SDK_ARGUMENTS))))
+SDK_INVALID := $(filter-out nodejs python rust,$(SDK_NORMALIZED))
+ifneq ($(strip $(SDK_INVALID)),)
+$(error Unknown sdk runtime(s): $(SDK_INVALID). Valid values: nodejs, python, rust (aliases: node, py, wasm))
+endif
+SDK_TARGETS := $(SDK_NORMALIZED)
+.PHONY: $(SDK_ARGUMENTS)
+$(SDK_ARGUMENTS):
+	@:
+endif
+endif
+SDK_TARGETS ?= nodejs python rust
+
 SQLITE_BUILD_TAGS ?= sqlite_fts5
 
 # GNU Make on Windows may choose Git's sh.exe without exposing Git usr/bin to
@@ -129,7 +145,7 @@ help:
 	@echo "             Add slow to pause 500ms after visible steps; override with SMOKE_STEP_DELAY=1s"
 	@echo "  smoke-perf-baseline  Run the perf package 10 times and write JSON artifacts"
 	@echo "  build      Build all components"
-	@echo "  sdk        Bump Node.js, Python, and Rust SDK patch versions, publish SDKs, and sync hosts"
+	@echo "  sdk [nodejs|python|rust]  Bump selected (or all) SDK patch versions, publish SDKs, and sync hosts"
 	@echo "  appimage   Build Linux AppImage"
 	@echo "  deb        Build Linux .deb package"
 	@echo "  rpm        Build Linux .rpm package"
@@ -209,19 +225,31 @@ endif
 # still waits until all publishes succeed so bundled hosts never point at an
 # SDK release that failed partway through the workflow.
 sdk: _update_sdk_versions
+ifneq ($(filter nodejs,$(SDK_TARGETS)),)
 	$(MAKE) -C wox.plugin.nodejs publish
+endif
+ifneq ($(filter python,$(SDK_TARGETS)),)
 	$(MAKE) -C wox.plugin.python publish
+endif
+ifneq ($(filter rust,$(SDK_TARGETS)),)
 	$(MAKE) -C wox.plugin.rust publish
+endif
 	$(MAKE) _sync_sdk_versions SYNC_NODEJS_SDK_VERSION=$(NEXT_NODEJS_SDK_VERSION) SYNC_PYTHON_SDK_VERSION=$(NEXT_PYTHON_SDK_VERSION) SYNC_RUST_SDK_VERSION=$(NEXT_RUST_SDK_VERSION)
 
 _update_sdk_versions:
+ifneq ($(filter nodejs,$(SDK_TARGETS)),)
 	@echo "Updating Node.js SDK version from $(CURRENT_NODEJS_SDK_VERSION) to $(NEXT_NODEJS_SDK_VERSION)"
 	# Use direct JSON edits here so the release flow only changes the version field instead of letting a package-manager helper normalize unrelated package.json content.
 	cd wox.plugin.nodejs && node -e "const fs=require('fs'); const p='package.json'; const data=JSON.parse(fs.readFileSync(p,'utf8')); data.version='$(NEXT_NODEJS_SDK_VERSION)'; fs.writeFileSync(p, JSON.stringify(data, null, 2) + '\n');"
+endif
+ifneq ($(filter python,$(SDK_TARGETS)),)
 	@echo "Updating Python SDK version from $(CURRENT_PYTHON_SDK_VERSION) to $(NEXT_PYTHON_SDK_VERSION)"
 	cd wox.plugin.python && perl -0pi -e 's/^version = "[^"]+"/version = "$(NEXT_PYTHON_SDK_VERSION)"/m' pyproject.toml
+endif
+ifneq ($(filter rust,$(SDK_TARGETS)),)
 	@echo "Updating Rust SDK version from $(CURRENT_RUST_SDK_VERSION) to $(NEXT_RUST_SDK_VERSION)"
 	cd wox.plugin.rust && perl -0pi -e 's/^version = "[^"]+"/version = "$(NEXT_RUST_SDK_VERSION)"/m' Cargo.toml
+endif
 
 _sync_sdk_versions:
 	@echo "Hosts use local SDK sources; skip syncing published SDK versions into host dependencies."

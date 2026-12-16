@@ -173,3 +173,128 @@ func TestRequestListRevokeFilesystemPermissions(t *testing.T) {
 	assert.False(t, api.ReadFile(t.Context(), ReadFileOption{Path: noteFile}).Success)
 	assert.False(t, api.ListDir(t.Context(), ListDirOption{Path: vaultDir}).Success)
 }
+
+func TestNormalizeFilesystemWriteGrantPathAndSeparation(t *testing.T) {
+	initSingleFileTestLocation(t)
+	store := openNetworkPermissionTestStore(t)
+
+	home := t.TempDir()
+	realHome, err := filepath.EvalSymlinks(home)
+	require.NoError(t, err)
+	t.Setenv("HOME", realHome)
+	t.Setenv("USERPROFILE", realHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(realHome, ".config"))
+	t.Setenv("AppData", filepath.Join(realHome, "AppData", "Roaming"))
+
+	// Broad roots, $CONFIG_DIR descendants, hidden ancestors, and Wox data dir must be rejected for write grants.
+	desktop := filepath.Join(realHome, "Desktop")
+	require.NoError(t, os.MkdirAll(desktop, 0o755))
+	cfgSub := filepath.Join(realHome, ".config", "obsidian")
+	require.NoError(t, os.MkdirAll(cfgSub, 0o755))
+	hiddenParent := filepath.Join(realHome, ".hidden_vault", "sub")
+	require.NoError(t, os.MkdirAll(hiddenParent, 0o755))
+	woxDir := filepath.Join(realHome, "WoxData")
+	require.NoError(t, os.MkdirAll(woxDir, 0o755))
+
+	for _, bad := range []string{"/", realHome, desktop, cfgSub, hiddenParent} {
+		_, _, _, normErr := NormalizeFilesystemWriteGrantPath(bad)
+		assert.Errorf(t, normErr, "expected %q to be rejected as write root", bad)
+	}
+
+	// Normal subfolder under Documents and macOS Mobile Documents style paths are allowed.
+	vaultDir := filepath.Join(realHome, "Documents", "MyVault")
+	require.NoError(t, os.MkdirAll(vaultDir, 0o755))
+	canonicalVault, kind, exists, err := NormalizeFilesystemWriteGrantPath(vaultDir)
+	require.NoError(t, err)
+	assert.True(t, exists)
+	assert.Equal(t, FilesystemGrantDirectory, kind)
+	assert.Equal(t, vaultDir, canonicalVault)
+
+	icloudVault := filepath.Join(realHome, "Library", "Mobile Documents", "iCloud~md~obsidian", "Documents", "qlf")
+	require.NoError(t, os.MkdirAll(icloudVault, 0o755))
+	_, kind, exists, err = NormalizeFilesystemWriteGrantPath(icloudVault)
+	require.NoError(t, err)
+	assert.True(t, exists)
+	assert.Equal(t, FilesystemGrantDirectory, kind)
+
+	// Read-only grant does not satisfy write request; write request prompts and stores structured ledger.
+	inst := &Instance{
+		Metadata: Metadata{
+			Id:      "fs-write-perm-test",
+			Name:    "FS Write Perm Test",
+			Runtime: string(PLUGIN_RUNTIME_WASM),
+			Permissions: &MetadataPermissions{
+				AllowCustomFilesystem: true,
+				WriteExtensions:       []string{".md"},
+				Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+			},
+		},
+		fsGrantsStore: store,
+	}
+	api := NewAPI(inst).(*APIImpl)
+	inst.API = api
+
+	var seenReqs []FilesystemPermissionReviewRequest
+	SetFilesystemPermissionReviewPresenter(func(_ context.Context, req FilesystemPermissionReviewRequest) ([]bool, error) {
+		seenReqs = append(seenReqs, req)
+		choices := make([]bool, len(req.Paths))
+		for i := range choices {
+			choices[i] = true
+		}
+		return choices, nil
+	})
+	defer SetFilesystemPermissionReviewPresenter(nil)
+
+	readRes := api.RequestFilesystemPermission(WithPermissionInteraction(t.Context(), true), FilesystemPermissionRequestOption{
+		Paths: []string{vaultDir},
+	})
+	require.True(t, readRes.Success)
+	assert.Equal(t, FilesystemAccessRead, readRes.Access)
+	assert.Empty(t, readRes.GrantedWritePaths)
+
+	// Upgrading the same vaultDir to read_write still prompts the user.
+	writeRes := api.RequestFilesystemPermission(WithPermissionInteraction(t.Context(), true), FilesystemPermissionRequestOption{
+		Paths:  []string{vaultDir},
+		Access: FilesystemAccessReadWrite,
+	})
+	require.True(t, writeRes.Success)
+	assert.Equal(t, FilesystemAccessReadWrite, writeRes.Access)
+	assert.Equal(t, []string{vaultDir}, writeRes.GrantedWritePaths)
+	require.Len(t, seenReqs, 2)
+	assert.Equal(t, FilesystemAccessReadWrite, seenReqs[1].Access)
+	assert.Equal(t, []string{".md"}, seenReqs[1].WriteExtensions)
+
+	// Revoking read_write removes write grant while preserving the original read grant.
+	revWrite := api.RevokeFilesystemPermission(t.Context(), RevokeFilesystemPermissionOption{
+		Paths:  []string{vaultDir},
+		Access: FilesystemAccessReadWrite,
+	})
+	require.True(t, revWrite.Success)
+	assert.Empty(t, revWrite.GrantedWritePaths)
+	assert.Equal(t, []string{vaultDir}, revWrite.GrantedPaths)
+
+	// Unknown access mode returns invalid_argument.
+	badRevoke := api.RevokeFilesystemPermission(t.Context(), RevokeFilesystemPermissionOption{
+		Paths:  []string{vaultDir},
+		Access: FilesystemAccessMode("admin"),
+	})
+	assert.False(t, badRevoke.Success)
+	assert.Equal(t, FilesystemErrorInvalidArgument, badRevoke.ErrorCode)
+
+	// Parent-child overlapping write grants: revoking parent preserves child write access while blocking parent siblings.
+	childDir := filepath.Join(vaultDir, "sub")
+	require.NoError(t, os.MkdirAll(childDir, 0o755))
+	_, err = inst.GrantFilesystemWriteGrants(t.Context(), []FilesystemWriteGrant{
+		{Path: vaultDir, Kind: FilesystemGrantDirectory},
+		{Path: childDir, Kind: FilesystemGrantDirectory},
+	})
+	require.NoError(t, err)
+	revParent := api.RevokeFilesystemPermission(t.Context(), RevokeFilesystemPermissionOption{
+		Paths:  []string{vaultDir},
+		Access: FilesystemAccessReadWrite,
+	})
+	require.True(t, revParent.Success)
+	assert.Equal(t, []string{childDir}, revParent.GrantedWritePaths)
+	assert.False(t, api.WriteFile(t.Context(), WriteFileOption{Path: filepath.Join(vaultDir, "root.md"), Data: strPtr("no")}).Success)
+	assert.True(t, api.WriteFile(t.Context(), WriteFileOption{Path: filepath.Join(childDir, "ok.md"), Data: strPtr("yes")}).Success)
+}

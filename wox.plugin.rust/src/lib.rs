@@ -474,6 +474,56 @@ mod tests {
         let open_opt = OpenFolderOption::with_app("/tmp/projects/a", "vscode");
         let open_json = serde_json::to_string(&open_opt).unwrap();
         assert!(open_json.contains("\"App\":\"vscode\""));
+
+        // WriteFileOption omits Data when None (e.g. default), and serializes explicit empty string when Some("")
+        let missing_data = WriteFileOption::default();
+        let missing_json = serde_json::to_string(&missing_data).unwrap();
+        assert!(!missing_json.contains("\"Data\""));
+        assert!(!missing_json.contains("\"DataBase64\""));
+
+        let empty_text = WriteFileOption::text("/vault/a.md", "")
+            .create_parents(true)
+            .with_expected_version("sha256:abc");
+        let empty_json = serde_json::to_string(&empty_text).unwrap();
+        assert!(empty_json.contains("\"Data\":\"\""));
+        assert!(empty_json.contains("\"CreateParents\":true"));
+        assert!(empty_json.contains("\"ExpectedVersion\":\"sha256:abc\""));
+
+        let perm_req = FilesystemPermissionRequestOption::new(vec!["/vault".into()], "Edit notes")
+            .with_access(FilesystemAccessMode::ReadWrite);
+        let perm_json = serde_json::to_string(&perm_req).unwrap();
+        assert!(perm_json.contains("\"Access\":\"read_write\""));
+
+        let write_res: WriteFileResult = serde_json::from_str(
+            r#"{"Success":false,"Conflict":true,"ErrorCode":"conflict","Version":"sha256:def","ModTimeUnixMilli":1700000000123}"#,
+        )
+        .unwrap();
+        assert!(write_res.conflict);
+        assert_eq!(write_res.error_code, Some(FilesystemErrorCode::Conflict));
+        assert_eq!(write_res.version, "sha256:def");
+        assert_eq!(write_res.mod_time_unix_milli, 1700000000123);
+
+        let del_res: DeletePathResult = serde_json::from_str(
+            r#"{"Success":true,"Path":"/vault/a.md","Trashed":true}"#,
+        )
+        .unwrap();
+        assert!(del_res.success);
+        assert!(del_res.trashed);
+
+        let revoke_opt = RevokeFilesystemPermissionOption::new(vec!["/vault".into()])
+            .with_access(FilesystemAccessMode::ReadWrite);
+        let revoke_json = serde_json::to_string(&revoke_opt).unwrap();
+        assert!(revoke_json.contains("\"Access\":\"read_write\""));
+
+        // Old-Core compatibility guard: requesting ReadWrite against a Core that omits Access must fail with Unsupported
+        let old_core_res: FilesystemPermissionRequestResult =
+            serde_json::from_str(r#"{"Success":true,"GrantedPaths":["/vault"]}"#).unwrap();
+        let guarded = api::finalize_filesystem_permission_result(&perm_req, old_core_res);
+        assert!(!guarded.success);
+        assert!(guarded.granted_paths.is_empty());
+        assert!(guarded.granted_write_paths.is_empty());
+        assert_eq!(guarded.denied_paths, vec!["/vault".to_string()]);
+        assert_eq!(guarded.error_code, Some(FilesystemErrorCode::Unsupported));
     }
 
     #[test]

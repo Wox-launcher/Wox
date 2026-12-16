@@ -27,13 +27,21 @@ func MoveToTrash(path string) error {
 		return nil
 	}
 
-	return fmt.Errorf("no trash command available (gio or trash-put)")
+	return fmt.Errorf("%w: no trash command available (gio or trash-put)", ErrTrashUnsupported)
 }
 
 func runTrashCommand(cmd string, args ...string) error {
 	output, err := exec.Command(cmd, args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("trash failed: %w (%s)", err, strings.TrimSpace(string(output)))
+		msg := strings.TrimSpace(string(output))
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, "unable to find or create trash directory") ||
+			strings.Contains(lower, "trashing on") ||
+			strings.Contains(lower, "operation not supported") ||
+			strings.Contains(lower, "not supported") {
+			return fmt.Errorf("%w: %v (%s)", ErrTrashUnsupported, err, msg)
+		}
+		return fmt.Errorf("trash failed: %w (%s)", err, msg)
 	}
 	return nil
 }

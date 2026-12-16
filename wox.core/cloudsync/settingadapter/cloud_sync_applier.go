@@ -40,7 +40,7 @@ func NewLocalSettingApplier() *LocalSettingApplier {
 }
 
 func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, op string, rawValue string) error {
-	if strings.HasPrefix(key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(key, setting.PluginRuntimeTriggerKeywordsPrefix) {
+	if strings.HasPrefix(key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemWritePermissionPrefix) || strings.HasPrefix(key, setting.PluginRuntimeTriggerKeywordsPrefix) {
 		return nil
 	}
 	if cloudsync.PluginProcessSettingID(key) != "" {

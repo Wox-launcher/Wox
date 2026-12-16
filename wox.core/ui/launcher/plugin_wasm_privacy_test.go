@@ -223,3 +223,57 @@ func TestPluginPrivacyCustomNetworkAndAuthorizedDirs(t *testing.T) {
 	assert.Equal(t, "Read selected folders", items[4].Title)
 	assert.Equal(t, []string{"/Users/demo/Notes"}, items[4].Entries)
 }
+
+func TestPluginWasmPrivacySeparatesWritableFilesystemPaths(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.uiCall = func(callback func()) error { callback(); return nil }
+	a.language.translations = map[string]string{
+		"ui_plugin_privacy_sandboxed":                        "WebAssembly Sandbox",
+		"ui_plugin_privacy_sandboxed_desc":                   "Isolated execution",
+		"ui_plugin_privacy_network_none_desc":                "No network access",
+		"ui_plugin_privacy_network":                          "Network access",
+		"ui_plugin_privacy_custom_filesystem":                "Custom file & folder access",
+		"ui_plugin_privacy_custom_filesystem_desc":           "User-approved files and folders:",
+		"ui_plugin_privacy_custom_filesystem_empty_desc":     "May request files",
+		"ui_plugin_privacy_custom_filesystem_write":          "Custom writable files & folders",
+		"ui_plugin_privacy_custom_filesystem_write_desc":     "User-approved writable paths:",
+		"ui_plugin_privacy_revoke":                           "Revoke",
+		"ui_plugin_privacy_capability_filesystem_read":       "Read selected folders",
+		"ui_plugin_privacy_capability_filesystem_read_desc":  "Reads configured folders",
+		"ui_plugin_privacy_capability_filesystem_write":      "Modify selected folders",
+		"ui_plugin_privacy_capability_filesystem_write_desc": "Modifies write-authorized folders",
+	}
+
+	var revokedRead, revokedWrite string
+	obsidian := pluginSettingsPlugin{
+		ID:      "obsidian",
+		Name:    "Obsidian",
+		Runtime: "WASM",
+		Permissions: &plugin.MetadataPermissions{
+			AllowCustomFilesystem: true,
+			WriteExtensions:       []string{".md", ".canvas"},
+			Capabilities:          []plugin.PluginCapability{plugin.PluginCapabilityFilesystemRead, plugin.PluginCapabilityFilesystemWrite},
+		},
+		GrantedFilesystemPaths:      []string{"/Users/demo/Library/Application Support/obsidian/obsidian.json"},
+		GrantedFilesystemWritePaths: []string{"/Users/demo/Documents/MyVault"},
+	}
+
+	items := pluginPrivacyItemsWithAllActions(&a.language, obsidian, nil, func(p string) {
+		revokedRead = p
+	}, func(p string) {
+		revokedWrite = p
+	})
+	require.Len(t, items, 6)
+	assert.Equal(t, "Custom file & folder access", items[2].Title)
+	items[2].ActionEntries[0].OnAction()
+	assert.Equal(t, "/Users/demo/Library/Application Support/obsidian/obsidian.json", revokedRead)
+
+	assert.Equal(t, "Custom writable files & folders", items[3].Title)
+	require.Len(t, items[3].ActionEntries, 1)
+	items[3].ActionEntries[0].OnAction()
+	assert.Equal(t, "/Users/demo/Documents/MyVault", revokedWrite)
+
+	assert.Equal(t, "Modify selected folders", items[5].Title)
+	assert.Equal(t, []string{".md", ".canvas"}, items[5].Entries)
+}

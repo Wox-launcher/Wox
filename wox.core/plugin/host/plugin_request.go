@@ -180,6 +180,10 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"RequestFilesystemPermission": (*IPCHost).handleRequestFilesystemPermission,
 	"ListFilesystemPermissions":   (*IPCHost).handleListFilesystemPermissions,
 	"RevokeFilesystemPermission":  (*IPCHost).handleRevokeFilesystemPermission,
+	"WriteFile":                   (*IPCHost).handleWriteFile,
+	"CreateDir":                   (*IPCHost).handleCreateDir,
+	"MovePath":                    (*IPCHost).handleMovePath,
+	"DeletePath":                  (*IPCHost).handleDeletePath,
 	"OpenURL":                     (*IPCHost).handleOpenURL,
 	"CreateAlarm":                 (*IPCHost).handleCreateAlarm,
 	"ClearAlarm":                  (*IPCHost).handleClearAlarm,
@@ -267,6 +271,38 @@ func (w *IPCHost) handleRevokeFilesystemPermission(ctx context.Context, instance
 		return nil, fmt.Errorf("failed to unmarshal RevokeFilesystemPermission option: %w", err)
 	}
 	return instance.API.RevokeFilesystemPermission(ctx, option), nil
+}
+
+func (w *IPCHost) handleWriteFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.WriteFileOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal WriteFile option: %w", err)
+	}
+	return instance.API.WriteFile(ctx, option), nil
+}
+
+func (w *IPCHost) handleCreateDir(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.CreateDirOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal CreateDir option: %w", err)
+	}
+	return instance.API.CreateDir(ctx, option), nil
+}
+
+func (w *IPCHost) handleMovePath(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.MovePathOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal MovePath option: %w", err)
+	}
+	return instance.API.MovePath(ctx, option), nil
+}
+
+func (w *IPCHost) handleDeletePath(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.DeletePathOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal DeletePath option: %w", err)
+	}
+	return instance.API.DeletePath(ctx, option), nil
 }
 
 // handleOpenURL adapts the OpenURL wire call to the plugin API.

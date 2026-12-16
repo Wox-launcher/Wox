@@ -337,7 +337,7 @@ func currentCloudSyncDisabledPlugins(ctx context.Context) map[string]struct{} {
 
 // allowsWoxUpload checks physical keys from all platforms, including pre-upgrade oplogs.
 func allowsWoxUpload(policy map[string]bool, key string) bool {
-	if strings.HasPrefix(key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(key, setting.PluginRuntimeTriggerKeywordsPrefix) {
+	if strings.HasPrefix(key, setting.PluginNetworkPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemPermissionPrefix) || strings.HasPrefix(key, setting.PluginFilesystemWritePermissionPrefix) || strings.HasPrefix(key, setting.PluginRuntimeTriggerKeywordsPrefix) {
 		return false
 	}
 	if base, _, ok := setting.SplitPlatformSettingKey(key); ok {

@@ -5,20 +5,22 @@ use crate::types::{
     CancelDownloadResult, ClearAlarmOption, ClearAlarmResult, ClearAllAlarmsOption,
     ClearAllAlarmsResult, CloseArchiveOption, CloseArchiveResult, ControlAudioOption,
     ControlAudioResult, CopyFileToDataOption, CopyFileToDataResult, CopyParams, CreateAlarmOption,
+    CreateDirOption, CreateDirResult,
     EnsureDataFileOption, EnsureDataFileResult, OpenDataFileOption, OpenDataFileResult,
     SyncDataFileOption, SyncDataFileResult,
     CreateAlarmResult, CreateWindowOption, CreateWindowResult, DataFileEntry, DbDeleteOption,
     DbDeleteResult, DbExecOption, DbExecResult, DbQueryOption, DbQueryResult, DbRenameOption,
     DbRenameResult, DeleteCacheOption, DeleteCacheResult, DeleteDataFileOption,
-    DeleteDataFileResult, DeleteDownloadCacheOption, DeleteDownloadCacheResult, DownloadStatus,
+    DeleteDataFileResult, DeleteDownloadCacheOption, DeleteDownloadCacheResult, DeletePathOption, DeletePathResult, DownloadStatus,
     FormActionContext, GetAlarmOption, GetAlarmResult, GetAudioStateOption, GetAudioStateResult,
     GetDownloadStatusOption, GetDownloadStatusResult, GetThemeColorsResult, OnHotkeyOption, OnHotkeyResult, HttpFetchBatchOption,
-    FilesystemPermissionRequestOption, FilesystemPermissionRequestResult, ListFilesystemPermissionsOption, ListFilesystemPermissionsResult,
+    FilesystemAccessMode, FilesystemErrorCode, FilesystemPermissionRequestOption, FilesystemPermissionRequestResult, ListFilesystemPermissionsOption, ListFilesystemPermissionsResult,
     RevokeFilesystemPermissionOption, RevokeFilesystemPermissionResult,
     HttpFetchBatchResult, HttpFetchOption, HttpFetchResult, ListAlarmsOption, ListAlarmsResult,
     ListDataFilesOption, ListDataFilesResult, ListDirOption, ListDirResult,
     ListNetworkPermissionsOption, ListNetworkPermissionsResult, ListSettingsOption,
     ListSettingsResult, LogLevel, MRUData, MatchStringsOption, MatchStringsResult,
+    MovePathOption, MovePathResult,
     NetworkPermissionRequestOption, NetworkPermissionRequestResult, OpenArchiveOption,
     OpenArchiveResult, OpenFolderOption, OpenFolderResult, OpenUrlOption, OpenUrlResult,
     PlainQuery, PlayAudioOption, PlayAudioResult, PluginToolDescriptor, PluginToolError,
@@ -38,6 +40,7 @@ use crate::types::{
     WindowGetBoundsOption, WindowGetBoundsResult, WindowHideOption, WindowResult,
     WindowSaveFileOption, WindowSaveFileResult, WindowSetOptionsOption, WindowShowOption,
     WoxPreview, WoxViewPreviewEvent, WriteCacheOption, WriteCacheResult, WriteDataFileOption,
+    WriteFileOption, WriteFileResult,
     WriteDataFileResult,
 };
 use serde::de::DeserializeOwned;
@@ -838,12 +841,14 @@ impl WoxApi {
         _ctx: &Context,
         option: FilesystemPermissionRequestOption,
     ) -> FilesystemPermissionRequestResult {
-        self.invoke("RequestFilesystemPermission", &option)
+        let res = self
+            .invoke("RequestFilesystemPermission", &option)
             .unwrap_or_else(|e| FilesystemPermissionRequestResult {
                 success: false,
                 err_msg: e,
                 ..Default::default()
-            })
+            });
+        finalize_filesystem_permission_result(&option, res)
     }
 
     pub fn list_filesystem_permissions(
@@ -866,6 +871,42 @@ impl WoxApi {
     ) -> RevokeFilesystemPermissionResult {
         self.invoke("RevokeFilesystemPermission", &option)
             .unwrap_or_else(|e| RevokeFilesystemPermissionResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn write_file(&self, _ctx: &Context, option: WriteFileOption) -> WriteFileResult {
+        self.invoke("WriteFile", &option)
+            .unwrap_or_else(|e| WriteFileResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn create_dir(&self, _ctx: &Context, option: CreateDirOption) -> CreateDirResult {
+        self.invoke("CreateDir", &option)
+            .unwrap_or_else(|e| CreateDirResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn move_path(&self, _ctx: &Context, option: MovePathOption) -> MovePathResult {
+        self.invoke("MovePath", &option)
+            .unwrap_or_else(|e| MovePathResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn delete_path(&self, _ctx: &Context, option: DeletePathOption) -> DeletePathResult {
+        self.invoke("DeletePath", &option)
+            .unwrap_or_else(|e| DeletePathResult {
                 success: false,
                 err_msg: e,
                 ..Default::default()
@@ -1343,4 +1384,28 @@ impl WoxApi {
                 err_msg: e,
             })
     }
+}
+
+/// Guards against older Wox Core builds that ignore `Access` and treat `read_write` requests as read-only.
+pub(crate) fn finalize_filesystem_permission_result(
+    option: &FilesystemPermissionRequestOption,
+    res: FilesystemPermissionRequestResult,
+) -> FilesystemPermissionRequestResult {
+    let wants_write = option.access == Some(FilesystemAccessMode::ReadWrite);
+    if wants_write && res.access != Some(FilesystemAccessMode::ReadWrite) {
+        return FilesystemPermissionRequestResult {
+            success: false,
+            access: res.access,
+            granted_paths: Vec::new(),
+            granted_write_paths: Vec::new(),
+            denied_paths: option.paths.clone(),
+            error_code: Some(FilesystemErrorCode::Unsupported),
+            err_msg: if res.err_msg.is_empty() {
+                "Wox core does not support filesystem_write permissions".to_string()
+            } else {
+                res.err_msg
+            },
+        };
+    }
+    res
 }

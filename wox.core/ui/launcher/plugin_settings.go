@@ -21,42 +21,43 @@ import (
 )
 
 type pluginSettingsPlugin struct {
-	Process                *plugin.ProcessSnapshot
-	HasDynamicSettings     bool
-	ID                     string                      `json:"Id"`
-	Name                   string                      `json:"Name"`
-	NameEn                 string                      `json:"NameEn"`
-	Description            string                      `json:"Description"`
-	DescriptionEn          string                      `json:"DescriptionEn"`
-	Author                 string                      `json:"Author"`
-	Website                string                      `json:"Website"`
-	Version                string                      `json:"Version"`
-	Runtime                string                      `json:"Runtime"`
-	Entry                  string                      `json:"Entry"`
-	PluginDirectory        string                      `json:"PluginDirectory"`
-	Icon                   woxImage                    `json:"Icon"`
-	ScreenshotURLs         []string                    `json:"ScreenshotUrls"`
-	TriggerKeywords        []string                    `json:"TriggerKeywords"`
-	RuntimeTriggerKeywords []string                    `json:"RuntimeTriggerKeywords,omitempty"`
-	Commands               []pluginCommand             `json:"Commands"`
-	SupportedOS            []string                    `json:"SupportedOS"`
-	Features               []pluginFeature             `json:"Features"`
-	Permissions            *plugin.MetadataPermissions `json:"Permissions,omitempty"`
-	GrantedNetworkHosts    []string                    `json:"GrantedNetworkHosts,omitempty"`
-	GrantedFilesystemPaths []string                    `json:"GrantedFilesystemPaths,omitempty"`
-	AuthorizedDirectories  []string                    `json:"AuthorizedDirectories,omitempty"`
-	Glances                []pluginGlance              `json:"Glances"`
-	IsSystem               bool                        `json:"IsSystem"`
-	IsInstalled            bool                        `json:"IsInstalled"`
-	IsDisable              bool                        `json:"IsDisable"`
-	IsUpgradable           bool                        `json:"IsUpgradable"`
-	Store                  string                      `json:"Store"`
-	StarCount              *int                        `json:"StarCount"`
-	DownloadCount          *int                        `json:"DownloadCount"`
-	DateUpdated            string                      `json:"DateUpdated"`
-	SettingDefinitions     []formDefinition            `json:"SettingDefinitions"`
-	Setting                pluginSettingsData          `json:"Setting"`
-	HasNativeSettings      bool                        `json:"HasNativeSettings"`
+	Process                     *plugin.ProcessSnapshot
+	HasDynamicSettings          bool
+	ID                          string                      `json:"Id"`
+	Name                        string                      `json:"Name"`
+	NameEn                      string                      `json:"NameEn"`
+	Description                 string                      `json:"Description"`
+	DescriptionEn               string                      `json:"DescriptionEn"`
+	Author                      string                      `json:"Author"`
+	Website                     string                      `json:"Website"`
+	Version                     string                      `json:"Version"`
+	Runtime                     string                      `json:"Runtime"`
+	Entry                       string                      `json:"Entry"`
+	PluginDirectory             string                      `json:"PluginDirectory"`
+	Icon                        woxImage                    `json:"Icon"`
+	ScreenshotURLs              []string                    `json:"ScreenshotUrls"`
+	TriggerKeywords             []string                    `json:"TriggerKeywords"`
+	RuntimeTriggerKeywords      []string                    `json:"RuntimeTriggerKeywords,omitempty"`
+	Commands                    []pluginCommand             `json:"Commands"`
+	SupportedOS                 []string                    `json:"SupportedOS"`
+	Features                    []pluginFeature             `json:"Features"`
+	Permissions                 *plugin.MetadataPermissions `json:"Permissions,omitempty"`
+	GrantedNetworkHosts         []string                    `json:"GrantedNetworkHosts,omitempty"`
+	GrantedFilesystemPaths      []string                    `json:"GrantedFilesystemPaths,omitempty"`
+	GrantedFilesystemWritePaths []string                    `json:"GrantedFilesystemWritePaths,omitempty"`
+	AuthorizedDirectories       []string                    `json:"AuthorizedDirectories,omitempty"`
+	Glances                     []pluginGlance              `json:"Glances"`
+	IsSystem                    bool                        `json:"IsSystem"`
+	IsInstalled                 bool                        `json:"IsInstalled"`
+	IsDisable                   bool                        `json:"IsDisable"`
+	IsUpgradable                bool                        `json:"IsUpgradable"`
+	Store                       string                      `json:"Store"`
+	StarCount                   *int                        `json:"StarCount"`
+	DownloadCount               *int                        `json:"DownloadCount"`
+	DateUpdated                 string                      `json:"DateUpdated"`
+	SettingDefinitions          []formDefinition            `json:"SettingDefinitions"`
+	Setting                     pluginSettingsData          `json:"Setting"`
+	HasNativeSettings           bool                        `json:"HasNativeSettings"`
 
 	Tools   []contract.PluginContribution `json:"Tools"`
 	Widgets []contract.PluginContribution `json:"Widgets"`
@@ -1457,6 +1458,24 @@ func (c *pluginSettingsController) revokePluginFilesystemPath(pluginID, path str
 		}
 		if err != nil {
 			util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("revoke plugin filesystem path %q for %s: %v", path, pluginID, err))
+		}
+	})
+}
+
+// revokePluginFilesystemWritePath revokes a user-granted custom writable filesystem path and refreshes the plugin catalog.
+func (c *pluginSettingsController) revokePluginFilesystemWritePath(pluginID, path string) {
+	pluginID = strings.TrimSpace(pluginID)
+	path = strings.TrimSpace(path)
+	if pluginID == "" || path == "" || c.services == nil {
+		return
+	}
+	util.Go(c.lifecycleCtx, "revoke plugin filesystem write path", func() {
+		err := c.services.RevokePluginFilesystemWritePath(context.Background(), c.sessionID, pluginID, path)
+		if err == nil {
+			err = c.reloadPlugins(false, pluginID)
+		}
+		if err != nil {
+			util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("revoke plugin filesystem write path %q for %s: %v", path, pluginID, err))
 		}
 	})
 }

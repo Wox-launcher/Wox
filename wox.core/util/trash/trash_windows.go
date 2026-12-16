@@ -67,6 +67,11 @@ func MoveToTrash(path string) error {
 	}
 	ret, _, _ := procSHFileOperationW.Call(uintptr(unsafe.Pointer(&op)))
 	if ret != 0 {
+		// 0x402 (ERROR_NOT_SUPPORTED / DE_ERROR_MAX) or 0x7C (DE_INVALIDFILES) when volume lacks Recycle Bin;
+		// do not treat access denied (0x5), sharing violation (0x20), or file not found (0x2) as unsupported.
+		if ret == 0x32 || ret == 0x402 {
+			return fmt.Errorf("%w: SHFileOperationW code 0x%X", ErrTrashUnsupported, uint32(ret))
+		}
 		return fmt.Errorf("trash failed for %q with SHFileOperationW code 0x%X", path, uint32(ret))
 	}
 	if op.fAnyOperationsAborted != 0 {

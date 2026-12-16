@@ -745,10 +745,12 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 		props.Description = plugin.Description
 	case "privacy":
 		props.Header = c.language.translate("i18n:ui_plugin_tab_privacy")
-		props.Items = pluginPrivacyItemsWithActions(c.language, plugin, func(host string) {
+		props.Items = pluginPrivacyItemsWithAllActions(c.language, plugin, func(host string) {
 			c.revokePluginNetworkHost(plugin.ID, host)
 		}, func(path string) {
 			c.revokePluginFilesystemPath(plugin.ID, path)
+		}, func(path string) {
+			c.revokePluginFilesystemWritePath(plugin.ID, path)
 		})
 		if len(props.Items) == 0 {
 			props.EmptyTitle = c.language.translate("i18n:ui_plugin_no_data_access")
@@ -759,10 +761,14 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 }
 
 func pluginPrivacyItems(language *languageCatalog, plugin pluginSettingsPlugin) []launcherview.PluginMetadataItem {
-	return pluginPrivacyItemsWithActions(language, plugin, nil, nil)
+	return pluginPrivacyItemsWithAllActions(language, plugin, nil, nil, nil)
 }
 
 func pluginPrivacyItemsWithActions(language *languageCatalog, plugin pluginSettingsPlugin, onRevokeNetworkHost func(string), onRevokeFilesystemPath func(string)) []launcherview.PluginMetadataItem {
+	return pluginPrivacyItemsWithAllActions(language, plugin, onRevokeNetworkHost, onRevokeFilesystemPath, nil)
+}
+
+func pluginPrivacyItemsWithAllActions(language *languageCatalog, plugin pluginSettingsPlugin, onRevokeNetworkHost func(string), onRevokeFilesystemPath func(string), onRevokeFilesystemWritePath func(string)) []launcherview.PluginMetadataItem {
 	var items []launcherview.PluginMetadataItem
 	isWasm := strings.EqualFold(plugin.Runtime, "wasm")
 	if isWasm {
@@ -842,6 +848,34 @@ func pluginPrivacyItemsWithActions(language *languageCatalog, plugin pluginSetti
 		}
 		items = append(items, customFS)
 	}
+	declaresFSWrite := plugin.Permissions != nil && slices.ContainsFunc(plugin.Permissions.Capabilities, func(cap woxplugin.PluginCapability) bool {
+		return strings.EqualFold(strings.TrimSpace(string(cap)), string(woxplugin.PluginCapabilityFilesystemWrite))
+	})
+	if (plugin.Permissions != nil && plugin.Permissions.AllowCustomFilesystem && declaresFSWrite) || len(plugin.GrantedFilesystemWritePaths) > 0 {
+		customWriteFS := launcherview.PluginMetadataItem{
+			Title: language.translate("i18n:ui_plugin_privacy_custom_filesystem_write"),
+		}
+		if len(plugin.GrantedFilesystemWritePaths) > 0 {
+			customWriteFS.Description = language.translate("i18n:ui_plugin_privacy_custom_filesystem_write_desc")
+			revokeLabel := language.translate("i18n:ui_plugin_privacy_revoke")
+			for _, path := range plugin.GrantedFilesystemWritePaths {
+				p := path
+				var onAction func()
+				if onRevokeFilesystemWritePath != nil {
+					onAction = func() { onRevokeFilesystemWritePath(p) }
+				}
+				customWriteFS.ActionEntries = append(customWriteFS.ActionEntries, launcherview.PluginMetadataActionEntry{
+					ID:          "plugin-privacy-revoke-fs-write-" + p,
+					Label:       p,
+					ActionLabel: revokeLabel,
+					OnAction:    onAction,
+				})
+			}
+		} else {
+			customWriteFS.Description = language.translate("i18n:ui_plugin_privacy_custom_filesystem_write_empty_desc")
+		}
+		items = append(items, customWriteFS)
+	}
 	accesses := pluginPrivacyAccessesWithPermissions(plugin.Features, plugin.Permissions)
 	for _, access := range accesses {
 		item := launcherview.PluginMetadataItem{
@@ -850,6 +884,9 @@ func pluginPrivacyItemsWithActions(language *languageCatalog, plugin pluginSetti
 		}
 		if access == "cap:filesystem_read" && len(plugin.AuthorizedDirectories) > 0 {
 			item.Entries = slices.Clone(plugin.AuthorizedDirectories)
+		}
+		if access == "cap:filesystem_write" && plugin.Permissions != nil && len(plugin.Permissions.WriteExtensions) > 0 {
+			item.Entries = slices.Clone(plugin.Permissions.WriteExtensions)
 		}
 		items = append(items, item)
 	}
@@ -893,12 +930,13 @@ func pluginPrivacyAccessesWithPermissions(features []pluginFeature, permissions 
 				string(woxplugin.PluginCapabilityAlarm),
 				string(woxplugin.PluginCapabilityAudio),
 				string(woxplugin.PluginCapabilityFilesystemRead),
+				string(woxplugin.PluginCapabilityFilesystemWrite),
 				string(woxplugin.PluginCapabilityOpenFolder):
 				accessSet["cap:"+strings.ToLower(strings.TrimSpace(string(cap)))] = true
 			}
 		}
 	}
-	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm", "cap:clipboard_write", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder"}
+	order := []string{"requireActiveWindowName", "requireActiveWindowPid", "requireActiveWindowId", "requireActiveWindowIcon", "requireActiveWindowIsOpenSaveDialog", "requireActiveWindowIsOpenSaveDialogSelectFolder", "requireActiveBrowserUrl", "llm", "cap:clipboard_write", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:filesystem_write", "cap:open_folder"}
 	accesses := make([]string, 0, len(accessSet))
 	for _, access := range order {
 		if accessSet[access] {
@@ -932,7 +970,7 @@ func pluginPrivacyDescription(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url_desc")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm_desc")
-	case "cap:clipboard_write", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder":
+	case "cap:clipboard_write", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:filesystem_write", "cap:open_folder":
 		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:") + "_desc")
 	default:
 		return ""
@@ -957,7 +995,7 @@ func pluginPrivacyTitle(language *languageCatalog, access string) string {
 		return language.translate("i18n:ui_plugin_privacy_browser_url")
 	case "llm":
 		return language.translate("i18n:ui_plugin_privacy_llm")
-	case "cap:clipboard_write", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:open_folder":
+	case "cap:clipboard_write", "cap:screenshot", "cap:os_permission", "cap:window", "cap:plugin_tools", "cap:open_url", "cap:wallpaper", "cap:alarm", "cap:audio", "cap:filesystem_read", "cap:filesystem_write", "cap:open_folder":
 		return language.translate("i18n:ui_plugin_privacy_capability_" + strings.TrimPrefix(access, "cap:"))
 	default:
 		return access

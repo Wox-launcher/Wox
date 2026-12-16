@@ -377,6 +377,18 @@ type FilesystemAPI interface {
 
 	// RevokeFilesystemPermission removes user-approved custom filesystem paths from Core's permission ledger.
 	RevokeFilesystemPermission(ctx context.Context, option RevokeFilesystemPermissionOption) RevokeFilesystemPermissionResult
+
+	// WriteFile atomically writes UTF-8 text or base64 binary data inside a write-authorized directory.
+	WriteFile(ctx context.Context, option WriteFileOption) WriteFileResult
+
+	// CreateDir creates a directory inside a write-authorized directory.
+	CreateDir(ctx context.Context, option CreateDirOption) CreateDirResult
+
+	// MovePath moves or renames a regular file within the same write-authorized directory.
+	MovePath(ctx context.Context, option MovePathOption) MovePathResult
+
+	// DeletePath removes a file or directory inside a write-authorized directory (preferring system Trash).
+	DeletePath(ctx context.Context, option DeletePathOption) DeletePathResult
 }
 
 // NetworkAPI handles HTTP requests, network permissions, background downloads, and archive reading.

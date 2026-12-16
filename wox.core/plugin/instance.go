@@ -26,10 +26,12 @@ type Instance struct {
 	networkGrants       []string
 	networkGrantsStore  *setting.WoxSettingStore
 
-	fsGrantsMu     sync.Mutex
-	fsGrantsLoaded bool
-	fsGrants       []string
-	fsGrantsStore  *setting.WoxSettingStore
+	fsGrantsMu          sync.Mutex
+	fsGrantsLoaded      bool
+	fsGrants            []string
+	fsWriteGrantsLoaded bool
+	fsWriteGrants       []FilesystemWriteGrant
+	fsGrantsStore       *setting.WoxSettingStore
 
 	Plugin                 Plugin                 // plugin implementation
 	API                    API                    // APIs exposed to plugin

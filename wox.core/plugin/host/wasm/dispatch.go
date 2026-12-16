@@ -113,6 +113,10 @@ var apiHandlers = map[string]apiHandler{
 	"RequestFilesystemPermission": handleRequestFilesystemPermission,
 	"ListFilesystemPermissions":   handleListFilesystemPermissions,
 	"RevokeFilesystemPermission":  handleRevokeFilesystemPermission,
+	"WriteFile":                   handleWriteFile,
+	"CreateDir":                   handleCreateDir,
+	"MovePath":                    handleMovePath,
+	"DeletePath":                  handleDeletePath,
 	"DBExec":                      handleDBExec,
 	"DBQuery":                     handleDBQuery,
 	"DBDelete":                    handleDBDelete,
@@ -781,6 +785,38 @@ func handleRevokeFilesystemPermission(_ *WasmPlugin, ctx context.Context, api pl
 		return nil, err
 	}
 	return api.RevokeFilesystemPermission(ctx, option), nil
+}
+
+func handleWriteFile(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.WriteFileOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.WriteFile(ctx, option), nil
+}
+
+func handleCreateDir(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.CreateDirOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.CreateDir(ctx, option), nil
+}
+
+func handleMovePath(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.MovePathOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.MovePath(ctx, option), nil
+}
+
+func handleDeletePath(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.DeletePathOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.DeletePath(ctx, option), nil
 }
 
 func handleDBExec(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {

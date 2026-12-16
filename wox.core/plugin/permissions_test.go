@@ -329,3 +329,116 @@ func TestHttpFetchBatchBoundsRequestsAndRetainedBytes(t *testing.T) {
 	require.Positive(t, retained)
 	require.LessOrEqual(t, retained, httpFetchBatchBudgetBytes)
 }
+
+func TestValidateFilesystemWritePermissionsAndUpgradeReview(t *testing.T) {
+	validMeta := Metadata{
+		Runtime: string(PLUGIN_RUNTIME_WASM),
+		Permissions: &MetadataPermissions{
+			AllowCustomFilesystem: true,
+			WriteExtensions:       []string{" .MD ", ".canvas", ".md"},
+			Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+		},
+	}
+	require.NoError(t, validMeta.ValidatePermissions())
+
+	inst := &Instance{Metadata: validMeta}
+	assert.Equal(t, []string{".canvas", ".md"}, inst.NormalizedWriteExtensions())
+	assert.NoError(t, inst.AllowsWriteExtension("note.MD"))
+	assert.Error(t, inst.AllowsWriteExtension("note.txt"))
+	assert.Error(t, inst.AllowsWriteExtension("run.sh"))
+
+	invalidCases := []struct {
+		name string
+		perm *MetadataPermissions
+	}{
+		{
+			name: "missing filesystem_read",
+			perm: &MetadataPermissions{
+				AllowCustomFilesystem: true,
+				WriteExtensions:       []string{".md"},
+				Capabilities:          []PluginCapability{PluginCapabilityFilesystemWrite},
+			},
+		},
+		{
+			name: "missing AllowCustomFilesystem",
+			perm: &MetadataPermissions{
+				WriteExtensions: []string{".md"},
+				Capabilities:    []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+			},
+		},
+		{
+			name: "empty WriteExtensions",
+			perm: &MetadataPermissions{
+				AllowCustomFilesystem: true,
+				Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+			},
+		},
+		{
+			name: "WriteExtensions without filesystem_write",
+			perm: &MetadataPermissions{
+				AllowCustomFilesystem: true,
+				WriteExtensions:       []string{".md"},
+				Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead},
+			},
+		},
+		{
+			name: "wildcard extension",
+			perm: &MetadataPermissions{
+				AllowCustomFilesystem: true,
+				WriteExtensions:       []string{".*"},
+				Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+			},
+		},
+		{
+			name: "blocked script extension",
+			perm: &MetadataPermissions{
+				AllowCustomFilesystem: true,
+				WriteExtensions:       []string{".sh"},
+				Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+			},
+		},
+		{
+			name: "blocked plist extension",
+			perm: &MetadataPermissions{
+				AllowCustomFilesystem: true,
+				WriteExtensions:       []string{".plist"},
+				Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+			},
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := Metadata{Permissions: tc.perm}
+			require.Error(t, m.ValidatePermissions())
+		})
+	}
+
+	// Upgrade review rules: adding extension triggers review; case/order/narrowing/removal do not.
+	prev := MetadataPermissions{
+		AllowCustomFilesystem: true,
+		WriteExtensions:       []string{".md", ".canvas"},
+		Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+	}
+	sameCaseOrder := MetadataPermissions{
+		AllowCustomFilesystem: true,
+		WriteExtensions:       []string{".CANVAS", ".MD"},
+		Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+	}
+	assert.True(t, addedPermissions(prev, sameCaseOrder).empty())
+
+	narrowed := MetadataPermissions{
+		AllowCustomFilesystem: true,
+		WriteExtensions:       []string{".md"},
+		Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+	}
+	assert.True(t, addedPermissions(prev, narrowed).empty())
+
+	expanded := MetadataPermissions{
+		AllowCustomFilesystem: true,
+		WriteExtensions:       []string{".md", ".canvas", ".txt"},
+		Capabilities:          []PluginCapability{PluginCapabilityFilesystemRead, PluginCapabilityFilesystemWrite},
+	}
+	added := addedPermissions(prev, expanded)
+	assert.False(t, added.empty())
+	assert.Equal(t, []string{".txt"}, added.WriteExtensions)
+}

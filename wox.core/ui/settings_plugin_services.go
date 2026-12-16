@@ -60,12 +60,13 @@ func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 			ScreenshotURLs: append([]string(nil), item.ScreenshotUrls...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...), RuntimeTriggerKeywords: append([]string(nil), item.RuntimeTriggerKeywords...),
 			Commands: append([]plugin.MetadataCommand(nil), item.Commands...), SupportedOS: append([]string(nil), item.SupportedOS...),
 			Features: append([]plugin.MetadataFeature(nil), item.Features...), Permissions: item.Permissions,
-			GrantedNetworkHosts:    append([]string(nil), item.GrantedNetworkHosts...),
-			GrantedFilesystemPaths: append([]string(nil), item.GrantedFilesystemPaths...),
-			AuthorizedDirectories:  append([]string(nil), item.AuthorizedDirectories...),
-			Glances:                append([]plugin.MetadataGlance(nil), item.Glances...),
-			Widgets:                widgets,
-			IsSystem:               item.IsSystem, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
+			GrantedNetworkHosts:         append([]string(nil), item.GrantedNetworkHosts...),
+			GrantedFilesystemPaths:      append([]string(nil), item.GrantedFilesystemPaths...),
+			GrantedFilesystemWritePaths: append([]string(nil), item.GrantedFilesystemWritePaths...),
+			AuthorizedDirectories:       append([]string(nil), item.AuthorizedDirectories...),
+			Glances:                     append([]plugin.MetadataGlance(nil), item.Glances...),
+			Widgets:                     widgets,
+			IsSystem:                    item.IsSystem, IsInstalled: item.IsInstalled, IsDisable: item.IsDisable, IsUpgradable: item.IsUpgradable,
 			Store:     item.Store,
 			StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,
 			SettingDefinitions: item.SettingDefinitions,
@@ -154,6 +155,13 @@ func (s *CoreServices) RevokePluginNetworkHost(ctx context.Context, sessionID st
 func (s *CoreServices) RevokePluginFilesystemPath(ctx context.Context, sessionID string, pluginID string, path string) error {
 	ctx = uiServiceContext(ctx, sessionID)
 	_, err := plugin.GetPluginManager().RevokeFilesystemPaths(ctx, pluginID, []string{path})
+	return err
+}
+
+// RevokePluginFilesystemWritePath removes one user-approved custom writable filesystem path from the plugin's write ledger.
+func (s *CoreServices) RevokePluginFilesystemWritePath(ctx context.Context, sessionID string, pluginID string, path string) error {
+	ctx = uiServiceContext(ctx, sessionID)
+	_, err := plugin.GetPluginManager().RevokeFilesystemWritePaths(ctx, pluginID, []string{path})
 	return err
 }
 

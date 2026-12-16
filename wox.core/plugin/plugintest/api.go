@@ -268,6 +268,22 @@ func (StubAPI) RevokeFilesystemPermission(ctx context.Context, option plugin.Rev
 	return plugin.RevokeFilesystemPermissionResult{}
 }
 
+func (StubAPI) WriteFile(ctx context.Context, option plugin.WriteFileOption) plugin.WriteFileResult {
+	return plugin.WriteFileResult{}
+}
+
+func (StubAPI) CreateDir(ctx context.Context, option plugin.CreateDirOption) plugin.CreateDirResult {
+	return plugin.CreateDirResult{}
+}
+
+func (StubAPI) MovePath(ctx context.Context, option plugin.MovePathOption) plugin.MovePathResult {
+	return plugin.MovePathResult{}
+}
+
+func (StubAPI) DeletePath(ctx context.Context, option plugin.DeletePathOption) plugin.DeletePathResult {
+	return plugin.DeletePathResult{}
+}
+
 // NetworkAPI
 
 func (StubAPI) HttpFetch(ctx context.Context, option plugin.HttpFetchOption) plugin.HttpFetchResult {
