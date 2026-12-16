@@ -123,6 +123,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		ShowPerformanceTailPluginQuery:        woxSetting.ShowPerformanceTailPluginQuery.Get(),
 		ShowPerformanceTailBackendPrepared:    woxSetting.ShowPerformanceTailBackendPrepared.Get(),
 		ShowPerformanceTailUIReceived:         woxSetting.ShowPerformanceTailUiReceived.Get(),
+		DebugHolidayDecoration:                woxSetting.DebugHolidayDecoration.Get(),
 	}, nil
 }
 
@@ -436,6 +437,8 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		woxSetting.ShowPerformanceTailBackendPrepared.Set(boolValue)
 	case "ShowPerformanceTailUiReceived":
 		woxSetting.ShowPerformanceTailUiReceived.Set(boolValue)
+	case "DebugHolidayDecoration":
+		woxSetting.DebugHolidayDecoration.Set(strings.TrimSpace(value))
 	case "EnableAnonymousUsageStats":
 		woxSetting.EnableAnonymousUsageStats.Set(boolValue)
 		if !boolValue {

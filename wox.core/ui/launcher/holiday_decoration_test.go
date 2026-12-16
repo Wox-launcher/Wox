@@ -36,11 +36,16 @@ func TestHolidayDecorationDescription(t *testing.T) {
 		"ui_holiday_decorations_tips":       "Seasonal decorations",
 		"ui_holiday_decoration_active":      "%s (%s to %s)",
 		"ui_holiday_decoration_winter_snow": "Snowfall",
+		"ui_holiday_decoration_new_year":    "New Year Fireworks",
 	}}})
 	december := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.Local)
+	newYear := time.Date(2027, time.January, 1, 12, 0, 0, 0, time.Local)
 	app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
 	if got := app.holidayDecorationDescription(december); got != "Seasonal decorations\nSnowfall (2026-12-01 to 2026-12-25)" {
 		t.Fatalf("active description = %q", got)
+	}
+	if got := app.holidayDecorationDescription(newYear); got != "Seasonal decorations\nNew Year Fireworks (2026-12-30 to 2027-01-03)" {
+		t.Fatalf("new year description = %q", got)
 	}
 	if got := app.holidayDecorationDescription(december.AddDate(0, 1, 0)); got != "Seasonal decorations" {
 		t.Fatalf("out-of-season description = %q", got)
@@ -292,6 +297,25 @@ func TestHolidayDecorationVisibleFrameClock(t *testing.T) {
 	if recorder.frame.JustOpened || recorder.frame.VisibleDelta != 0 {
 		t.Fatal("restoring decoration placement must resume with no elapsed animation time")
 	}
+	app.querySession.query.QueryText = "wox"
+	s.isQueryActive = app.holidayDecorationQueryActive
+	draw()
+	if !recorder.frame.QueryActive {
+		t.Fatal("expected QueryActive=true when query text is non-empty")
+	}
+	app.querySession.query.QueryText = ""
+	app.appearance.palette.AppContentBackground = ui.Color{}
+	app.appearance.palette.background = ui.Color{R: 255, G: 255, B: 255, A: 255}
+	s.isDarkTheme = func() bool { return app.appearance.palette.isDark() }
+	draw()
+	if recorder.frame.QueryActive || recorder.frame.DarkTheme {
+		t.Fatal("expected QueryActive=false and DarkTheme=false for white theme")
+	}
+	app.appearance.palette.background = ui.Color{R: 20, G: 22, B: 28, A: 255}
+	draw()
+	if !recorder.frame.DarkTheme {
+		t.Fatal("expected DarkTheme=true for dark theme")
+	}
 }
 
 func TestSyncHolidayDecorationWithVisibilityCancelsDeferredShow(t *testing.T) {
@@ -310,5 +334,80 @@ func TestSyncHolidayDecorationWithVisibilityCancelsDeferredShow(t *testing.T) {
 	app.syncHolidayDecorationWithVisibility(true)
 	if app.decoration.showTimer != nil {
 		t.Fatal("syncHolidayDecorationWithVisibility did not cancel pending show timer")
+	}
+}
+
+func TestDebugHolidayDecorationOverride(t *testing.T) {
+	app := bindTestApp(&App{
+		isDev: true,
+		language: languageCatalog{translations: map[string]string{
+			"ui_holiday_decorations_tips":       "Seasonal decorations",
+			"ui_holiday_decoration_active":      "%s (%s to %s)",
+			"ui_holiday_decoration_winter_snow": "Winter Snowfall",
+			"ui_holiday_decoration_new_year":    "New Year Fireworks",
+			"ui_debug_holiday_decoration":       "Holiday decoration preview",
+			"ui_debug_holiday_decoration_tips":  "Preview any registered holiday decoration without changing the system date",
+			"ui_debug_holiday_decoration_auto":  "Automatic",
+		}},
+	})
+	t.Cleanup(func() {
+		app.stopDecorationTimer()
+		app.decoration.close()
+	})
+
+	// Debug tab includes Automatic + all registered decorations, localized cleanly.
+	items := settingItems("debug", settingsData{DebugHolidayDecoration: "new_year"})
+	var previewItem *settingItem
+	for i := range items {
+		if items[i].key == "DebugHolidayDecoration" {
+			localized := app.generalSettings.localizedSettingItem(items[i])
+			previewItem = &localized
+			break
+		}
+	}
+	if previewItem == nil {
+		t.Fatal("DebugHolidayDecoration missing from debug tab items")
+	}
+	all := decoration.All()
+	if len(previewItem.choices) != len(all)+1 || previewItem.choices[0].value != "" || previewItem.choices[0].label != "Automatic" {
+		t.Fatalf("unexpected DebugHolidayDecoration choices: %+v", previewItem.choices)
+	}
+	if previewItem.value != "new_year" {
+		t.Fatalf("previewItem.value = %q, want new_year", previewItem.value)
+	}
+	foundNewYear := false
+	for _, ch := range previewItem.choices {
+		if ch.value == "new_year" {
+			if ch.label != "New Year Fireworks" {
+				t.Fatalf("expected localized label New Year Fireworks, got %q", ch.label)
+			}
+			foundNewYear = true
+		}
+	}
+	if !foundNewYear {
+		t.Fatal("new_year choice missing from DebugHolidayDecoration")
+	}
+
+	// Out-of-season date and HolidayDecorations=false still resolve to the persisted override in dev mode.
+	july := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.Local)
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: false, DebugHolidayDecoration: "new_year"})
+	if d, _ := app.activeHolidayDecoration(july); d == nil || d.ID != "new_year" {
+		t.Fatalf("activeHolidayDecoration(july) = %+v, want new_year", d)
+	}
+	if got := app.holidayDecorationDescription(july); got != "Seasonal decorations\nNew Year Fireworks (2026-12-30 to 2027-01-03)" {
+		t.Fatalf("description during override = %q", got)
+	}
+
+	// Resetting to Automatic restores normal calendar behavior.
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: true, DebugHolidayDecoration: ""})
+	if d, _ := app.activeHolidayDecoration(july); d != nil {
+		t.Fatalf("expected nil after resetting override, got %+v", d)
+	}
+
+	// Non-dev mode ignores persisted debug overrides.
+	app.isDev = false
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: false, DebugHolidayDecoration: "new_year"})
+	if app.debugHolidayDecoration() != nil {
+		t.Fatal("non-dev mode must ignore debug holiday decoration overrides")
 	}
 }

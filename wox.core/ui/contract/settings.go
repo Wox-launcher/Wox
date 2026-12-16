@@ -227,6 +227,7 @@ type GeneralSettings struct {
 	ShowPerformanceTailPluginQuery        bool
 	ShowPerformanceTailBackendPrepared    bool
 	ShowPerformanceTailUIReceived         bool
+	DebugHolidayDecoration                string
 }
 
 // GeneralSettingsServices exposes the shared settings snapshot and language catalog.

@@ -563,8 +563,9 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"ShowScoreTail":         {"ui_debug_show_score_tail", "ui_debug_show_score_tail_tips"}, "ShowPerformanceTail": {"ui_debug_show_performance_tail", "ui_debug_show_performance_tail_tips"},
 		"ShowPerformanceTailBatch": {"ui_debug_show_performance_tail_batch", "ui_debug_show_performance_tail_batch_tips"}, "ShowPerformanceTailPluginQuery": {"ui_debug_show_performance_tail_plugin_query", "ui_debug_show_performance_tail_plugin_query_tips"},
 		"ShowPerformanceTailBackendPrepared": {"ui_debug_show_performance_tail_backend_prepared", "ui_debug_show_performance_tail_backend_prepared_tips"}, "ShowPerformanceTailUiReceived": {"ui_debug_show_performance_tail_ui_received", "ui_debug_show_performance_tail_ui_received_tips"},
-		"EnableOfflineMode": {"ui_offline_title", "ui_offline_description"},
-		"EnableAutoUpdate":  {"ui_enable_auto_update", "ui_enable_auto_update_tips"}, "ReleaseChannel": {"ui_release_channel", "ui_release_channel_tips"},
+		"DebugHolidayDecoration": {"ui_debug_holiday_decoration", "ui_debug_holiday_decoration_tips"},
+		"EnableOfflineMode":      {"ui_offline_title", "ui_offline_description"},
+		"EnableAutoUpdate":       {"ui_enable_auto_update", "ui_enable_auto_update_tips"}, "ReleaseChannel": {"ui_release_channel", "ui_release_channel_tips"},
 	}
 	if pair, ok := keys[item.key]; ok {
 		item.title = c.language.translate("i18n:" + pair[0])
@@ -582,6 +583,12 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 }
 
 func (c *generalSettingsController) localizedSettingChoiceLabel(key string, choice settingChoice) string {
+	if key == "DebugHolidayDecoration" {
+		if choice.value == "" {
+			return c.language.translate("i18n:ui_debug_holiday_decoration_auto")
+		}
+		return c.language.translate(choice.label)
+	}
 	choiceKeys := map[string]map[string]string{
 		"LaunchMode":    {"fresh": "ui_launch_mode_fresh", "continue": "ui_launch_mode_continue"},
 		"StartPage":     {"blank": "ui_start_page_blank", "homepage": "ui_start_page_homepage"},

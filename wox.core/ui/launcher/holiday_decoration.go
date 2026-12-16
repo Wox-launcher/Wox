@@ -14,6 +14,27 @@ import (
 
 const holidayDecorationShowDelay = 50 * time.Millisecond
 
+func (a *App) holidayDecorationContext() decoration.Context {
+	return decoration.Context{
+		LangCode: a.currentLangCode(),
+		Timezone: decoration.LocalTimezone(),
+	}
+}
+
+func (a *App) debugHolidayDecoration() *decoration.Definition {
+	if !a.isDev || a.generalSettings == nil {
+		return nil
+	}
+	return decoration.ByID(a.generalSettings.Data().DebugHolidayDecoration)
+}
+
+func (a *App) activeHolidayDecoration(now time.Time) (*decoration.Definition, decoration.Period) {
+	if d := a.debugHolidayDecoration(); d != nil {
+		return d, d.PeriodStartingIn(now.Year(), now.Location())
+	}
+	return decoration.Active(now, a.holidayDecorationContext())
+}
+
 // holidayDecorationWindow owns a passive surface above one launcher. All state and
 // frame callbacks live on the UI thread, independently of launcher repainting.
 type holidayDecorationWindow struct {
@@ -31,6 +52,10 @@ type holidayDecorationWindow struct {
 	effect                   decoration.Effect
 	edge                     decoration.LauncherEdge
 	invalidateEdge           func(ui.Rect) error
+	isQueryActive            func() bool
+	isDarkTheme              func() bool
+	translate                func(string) string
+	measureText              func(string, ui.TextStyle) (ui.TextMetrics, error)
 	showTimer                *time.Timer
 	showGeneration           uint64
 }
@@ -51,7 +76,7 @@ func (a *App) scheduleHolidayDecorationOnShow() {
 
 func (a *App) scheduleHolidayDecorationOnShowAt(now time.Time, delay time.Duration) {
 	s := &a.decoration
-	activeDecoration, _ := decoration.Active(now)
+	activeDecoration, _ := a.activeHolidayDecoration(now)
 	if !a.holidayDecorationsEnabled() || s.active || activeDecoration == nil {
 		a.syncHolidayDecoration()
 		return
@@ -108,7 +133,7 @@ func (a *App) scheduleDecorationPlacement() {
 }
 
 func (a *App) holidayDecorationsEnabled() bool {
-	return a.generalSettings != nil && a.generalSettings.Data().HolidayDecorations && !a.appearance.palette.Surfaces.UsesImages()
+	return a.generalSettings != nil && (a.generalSettings.Data().HolidayDecorations || a.debugHolidayDecoration() != nil) && !a.appearance.palette.Surfaces.UsesImages()
 }
 
 // Settings can be open while the launcher is hidden, so resolve the calendar
@@ -116,7 +141,7 @@ func (a *App) holidayDecorationsEnabled() bool {
 func (a *App) holidayDecorationDescription(now time.Time) string {
 	description := a.language.translate("i18n:ui_holiday_decorations_tips")
 	if a.holidayDecorationsEnabled() {
-		if d, period := decoration.Active(now); d != nil {
+		if d, period := a.activeHolidayDecoration(now); d != nil {
 			description += "\n" + fmt.Sprintf(a.language.translate("i18n:ui_holiday_decoration_active"), a.language.translate(d.NameKey),
 				period.From.Format(time.DateOnly), period.Through.Format(time.DateOnly))
 		}
@@ -176,7 +201,7 @@ func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 		s.hide()
 		return
 	}
-	definition, _ := decoration.Active(now)
+	definition, _ := a.activeHolidayDecoration(now)
 	if definition != s.definition {
 		s.close()
 		s.definition = definition
@@ -226,6 +251,10 @@ func (a *App) placeHolidayDecoration() error {
 		}
 		s.window = win
 		s.invalidateEdge = a.window.InvalidateRect
+		s.isQueryActive = a.holidayDecorationQueryActive
+		s.isDarkTheme = func() bool { return a.appearance.palette.isDark() }
+		s.translate = a.language.translate
+		s.measureText = win.Window().MeasureText
 		if err := win.Window().SetPointerPassthrough(true); err != nil {
 			return err
 		}
@@ -381,13 +410,28 @@ func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo)
 	if !s.lastFrame.IsZero() {
 		delta = now.Sub(s.lastFrame)
 	}
-	result := s.effect.Draw(list, decoration.Frame{FrameInfo: frame, Elapsed: elapsed, Density: s.density,
-		CornerRadius: s.radius, LauncherHeight: s.ownerHeight, VisibleDelta: delta, JustOpened: s.opening})
+	result := s.effect.Draw(list, decoration.Frame{FrameInfo: frame, Now: now, Elapsed: elapsed, Density: s.density,
+		CornerRadius: s.radius, LauncherHeight: s.ownerHeight, VisibleDelta: delta, JustOpened: s.opening,
+		QueryActive: s.isQueryActive != nil && s.isQueryActive(),
+		DarkTheme:   s.isDarkTheme != nil && s.isDarkTheme(),
+		Translate:   s.translate,
+		MeasureText: s.measureText})
 	s.lastFrame, s.opening = now, false
 	s.setLauncherEdge(result.Edge)
 	if result.Animate {
 		_ = s.window.Window().RequestAnimationFrame()
 	}
+}
+
+func (a *App) holidayDecorationQueryActive() bool {
+	if a.querySession.query.QueryText != "" {
+		return true
+	}
+	if a.querySession.editor != nil {
+		state := a.querySession.editor.State()
+		return state.Text != "" || state.Composition != ""
+	}
+	return false
 }
 
 // Repaint both footprints so shrinking or removing a decoration clears its old tips.
