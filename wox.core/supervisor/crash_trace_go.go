@@ -336,7 +336,7 @@ func selectRelevantGoroutines(goroutines []CrashGoroutine, limit int) []CrashGor
 			score += 500
 		}
 		for _, f := range g.Frames {
-			if strings.HasPrefix(f.File, "wox.core/") || strings.HasPrefix(f.Function, "wox"+"/") {
+			if strings.HasPrefix(f.File, "wox.core/") || strings.HasPrefix(f.File, "wox"+"/") || strings.HasPrefix(f.Function, "wox"+"/") {
 				score += 100
 				break
 			}

@@ -310,6 +310,9 @@ static AXUIElementRef copyMatchingSheetForWindowId(AXUIElementRef parentWindow, 
         CFIndex sheetCount = CFArrayGetCount(sheets);
         for (CFIndex i = 0; i < sheetCount; i++) {
             AXUIElementRef candidate = (AXUIElementRef)CFArrayGetValueAtIndex(sheets, i);
+            if (!candidate || CFGetTypeID(candidate) != AXUIElementGetTypeID()) {
+                continue;
+            }
             CGWindowID candidateId = 0;
             if (getAXWindowId(candidate, &candidateId) && candidateId == targetWindowId) {
                 matchedSheet = (AXUIElementRef)CFRetain(candidate);
@@ -367,6 +370,9 @@ static AXUIElementRef copyWindowForId(pid_t pid, CGWindowID targetWindowId) {
         if (targetWindowId != 0) {
             for (CFIndex i = 0; i < windowCount; i++) {
                 AXUIElementRef candidate = (AXUIElementRef)CFArrayGetValueAtIndex(windows, i);
+                if (!candidate || CFGetTypeID(candidate) != AXUIElementGetTypeID()) {
+                    continue;
+                }
                 CGWindowID candidateId = 0;
                 if (getAXWindowId(candidate, &candidateId) && candidateId == targetWindowId) {
                     matchedWindow = (AXUIElementRef)CFRetain(candidate);
@@ -376,6 +382,9 @@ static AXUIElementRef copyWindowForId(pid_t pid, CGWindowID targetWindowId) {
             if (!matchedWindow) {
                 for (CFIndex i = 0; i < windowCount; i++) {
                     AXUIElementRef candidate = (AXUIElementRef)CFArrayGetValueAtIndex(windows, i);
+                    if (!candidate || CFGetTypeID(candidate) != AXUIElementGetTypeID()) {
+                        continue;
+                    }
                     matchedWindow = copyMatchingSheetForWindowId(candidate, targetWindowId);
                     if (matchedWindow) {
                         break;
@@ -1172,6 +1181,27 @@ static NSString* getAXStringAttribute(AXUIElementRef element, CFStringRef attr) 
     return result;
 }
 
+// Copy an AX array attribute, rejecting non-CFArray values so CFArrayGetCount cannot trap.
+static CFArrayRef copyAXArrayAttribute(AXUIElementRef element, CFStringRef attr) {
+    if (!element || !attr) {
+        return NULL;
+    }
+
+    CFTypeRef value = NULL;
+    if (AXUIElementCopyAttributeValue(element, attr, &value) != kAXErrorSuccess || !value) {
+        if (value) {
+            CFRelease(value);
+        }
+        return NULL;
+    }
+
+    if (CFGetTypeID(value) != CFArrayGetTypeID()) {
+        CFRelease(value);
+        return NULL;
+    }
+    return (CFArrayRef)value;
+}
+
 BOOL woxIsAppKitFilePanel(AXUIElementRef window) {
     NSString *identifier = getAXStringAttribute(window, kAXIdentifierAttribute);
     return [identifier isEqualToString:@"open-panel"] || [identifier isEqualToString:@"save-panel"];
@@ -1197,14 +1227,14 @@ static BOOL visitFileDialogControls(AXUIElementRef element, int depth, BOOL (^vi
         return NO;
     }
 
-    CFArrayRef children = NULL;
-    if (AXUIElementCopyAttributeValue(element, kAXChildrenAttribute, (CFTypeRef *)&children) != kAXErrorSuccess || !children) {
+    CFArrayRef children = copyAXArrayAttribute(element, kAXChildrenAttribute);
+    if (!children) {
         return NO;
     }
     BOOL found = NO;
     for (CFIndex i = 0; i < CFArrayGetCount(children); i++) {
         AXUIElementRef child = (AXUIElementRef)CFArrayGetValueAtIndex(children, i);
-        if (CFGetTypeID(child) == AXUIElementGetTypeID() && visitFileDialogControls(child, depth + 1, visit)) {
+        if (child && CFGetTypeID(child) == AXUIElementGetTypeID() && visitFileDialogControls(child, depth + 1, visit)) {
             found = YES;
             break;
         }
@@ -1258,12 +1288,8 @@ static AXUIElementRef copyDialogSheetFromWindow(AXUIElementRef parentWindow) {
         return NULL;
     }
 
-    CFArrayRef sheets = NULL;
-    AXError sheetsErr = AXUIElementCopyAttributeValue(parentWindow, CFSTR("AXSheets"), (CFTypeRef *)&sheets);
-    if (sheetsErr != kAXErrorSuccess || !sheets) {
-        if (sheets) {
-            CFRelease(sheets);
-        }
+    CFArrayRef sheets = copyAXArrayAttribute(parentWindow, CFSTR("AXSheets"));
+    if (!sheets) {
         return NULL;
     }
 
@@ -1290,12 +1316,8 @@ static AXUIElementRef copyDialogWindowFromAppWindows(AXUIElementRef appElement) 
         return NULL;
     }
 
-    CFArrayRef windows = NULL;
-    AXError windowsErr = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute, (CFTypeRef *)&windows);
-    if (windowsErr != kAXErrorSuccess || !windows) {
-        if (windows) {
-            CFRelease(windows);
-        }
+    CFArrayRef windows = copyAXArrayAttribute(appElement, kAXWindowsAttribute);
+    if (!windows) {
         return NULL;
     }
 
@@ -1474,12 +1496,8 @@ static char* findDirectoryPathInElementTree(AXUIElementRef element, int depth) {
         }
     }
 
-    CFArrayRef children = NULL;
-    AXError childrenErr = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute, (CFTypeRef *)&children);
-    if (childrenErr != kAXErrorSuccess || !children) {
-        if (children) {
-            CFRelease(children);
-        }
+    CFArrayRef children = copyAXArrayAttribute(element, kAXChildrenAttribute);
+    if (!children) {
         return NULL;
     }
 
@@ -1717,12 +1735,8 @@ static BOOL elementOrDescendantMatchesFileName(AXUIElementRef element, NSString 
         }
     }
 
-    CFArrayRef children = NULL;
-    AXError childrenErr = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute, (CFTypeRef *)&children);
-    if (childrenErr != kAXErrorSuccess || !children) {
-        if (children) {
-            CFRelease(children);
-        }
+    CFArrayRef children = copyAXArrayAttribute(element, kAXChildrenAttribute);
+    if (!children) {
         return NO;
     }
 
@@ -1748,17 +1762,10 @@ static BOOL selectMatchingRowInListElement(AXUIElementRef listElement, NSString 
         return NO;
     }
 
-    CFArrayRef rows = NULL;
-    AXError rowsErr = AXUIElementCopyAttributeValue(listElement, CFSTR("AXRows"), (CFTypeRef *)&rows);
-    if (rowsErr != kAXErrorSuccess || !rows) {
-        if (rows) {
-            CFRelease(rows);
-        }
-        rows = NULL;
-        if (AXUIElementCopyAttributeValue(listElement, kAXChildrenAttribute, (CFTypeRef *)&rows) != kAXErrorSuccess || !rows) {
-            if (rows) {
-                CFRelease(rows);
-            }
+    CFArrayRef rows = copyAXArrayAttribute(listElement, CFSTR("AXRows"));
+    if (!rows) {
+        rows = copyAXArrayAttribute(listElement, kAXChildrenAttribute);
+        if (!rows) {
             return NO;
         }
     }
@@ -1808,12 +1815,8 @@ static BOOL selectItemInDialogTreeByName(AXUIElementRef element, NSString *targe
         }
     }
 
-    CFArrayRef children = NULL;
-    AXError childrenErr = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute, (CFTypeRef *)&children);
-    if (childrenErr != kAXErrorSuccess || !children) {
-        if (children) {
-            CFRelease(children);
-        }
+    CFArrayRef children = copyAXArrayAttribute(element, kAXChildrenAttribute);
+    if (!children) {
         return NO;
     }
 
@@ -1843,40 +1846,52 @@ int selectInActiveFileDialog(const char* path) {
             return 0;
         }
 
-        NSString *pathStr = [NSString stringWithUTF8String:path];
-        if (!pathStr || [pathStr length] == 0) {
-            return 0;
+        AXUIElementRef appElement = NULL;
+        AXUIElementRef dialogWindow = NULL;
+        BOOL selected = NO;
+
+        @try {
+            NSString *pathStr = [NSString stringWithUTF8String:path];
+            if (!pathStr || [pathStr length] == 0) {
+                return 0;
+            }
+
+            NSString *targetName = [pathStr lastPathComponent];
+            if (!targetName || [targetName length] == 0) {
+                return 0;
+            }
+
+            NSRunningApplication *activeApp = [[NSWorkspace sharedWorkspace] frontmostApplication];
+            if (!activeApp) {
+                return 0;
+            }
+
+            appElement = AXUIElementCreateApplication([activeApp processIdentifier]);
+            if (!appElement) {
+                return 0;
+            }
+
+            dialogWindow = copyOpenSaveDialogWindowForActiveApp(appElement);
+            if (!dialogWindow) {
+                return 0;
+            }
+
+            AXUIElementPerformAction(dialogWindow, kAXRaiseAction);
+            activateRunningApplication(activeApp);
+            usleep(80 * 1000);
+
+            selected = selectItemInDialogTreeByName(dialogWindow, targetName, 0);
+        } @catch (NSException *exception) {
+            selected = NO;
+        } @finally {
+            if (dialogWindow) {
+                CFRelease(dialogWindow);
+            }
+            if (appElement) {
+                CFRelease(appElement);
+            }
         }
 
-        NSString *targetName = [pathStr lastPathComponent];
-        if (!targetName || [targetName length] == 0) {
-            return 0;
-        }
-
-        NSRunningApplication *activeApp = [[NSWorkspace sharedWorkspace] frontmostApplication];
-        if (!activeApp) {
-            return 0;
-        }
-
-        AXUIElementRef appElement = AXUIElementCreateApplication([activeApp processIdentifier]);
-        if (!appElement) {
-            return 0;
-        }
-
-        AXUIElementRef dialogWindow = copyOpenSaveDialogWindowForActiveApp(appElement);
-        if (!dialogWindow) {
-            CFRelease(appElement);
-            return 0;
-        }
-
-        AXUIElementPerformAction(dialogWindow, kAXRaiseAction);
-        activateRunningApplication(activeApp);
-        usleep(80 * 1000);
-
-        BOOL selected = selectItemInDialogTreeByName(dialogWindow, targetName, 0);
-
-        CFRelease(dialogWindow);
-        CFRelease(appElement);
         return selected ? 1 : 0;
     }
 }
@@ -2051,11 +2066,8 @@ static AXUIElementRef findGoToTextFieldRecursive(AXUIElementRef element, int dep
         return NULL;
     }
 
-    CFArrayRef children = NULL;
-    if (AXUIElementCopyAttributeValue(element, kAXChildrenAttribute, (CFTypeRef *)&children) != kAXErrorSuccess || !children) {
-        if (children) {
-            CFRelease(children);
-        }
+    CFArrayRef children = copyAXArrayAttribute(element, kAXChildrenAttribute);
+    if (!children) {
         return NULL;
     }
 
@@ -2063,7 +2075,7 @@ static AXUIElementRef findGoToTextFieldRecursive(AXUIElementRef element, int dep
     CFIndex count = CFArrayGetCount(children);
     for (CFIndex i = 0; i < count; i++) {
         AXUIElementRef child = (AXUIElementRef)CFArrayGetValueAtIndex(children, i);
-        if (CFGetTypeID(child) != AXUIElementGetTypeID()) {
+        if (!child || CFGetTypeID(child) != AXUIElementGetTypeID()) {
             continue;
         }
         found = findGoToTextFieldRecursive(child, depth + 1);
@@ -2491,17 +2503,20 @@ int activateWindowByPid(int pid) {
             kCFBooleanTrue
         );
 
-        CFArrayRef windows = NULL;
+        CFTypeRef windowsValue = NULL;
         AXError windowsErr = AXUIElementCopyAttributeValue(
             appElement,
             kAXWindowsAttribute,
-            (CFTypeRef *)&windows
+            &windowsValue
         );
+        CFArrayRef windows = (windowsErr == kAXErrorSuccess && windowsValue && CFGetTypeID(windowsValue) == CFArrayGetTypeID())
+            ? (CFArrayRef)windowsValue
+            : NULL;
 
         BOOL raised = NO;
-        if (windowsErr == kAXErrorSuccess && windows && CFArrayGetCount(windows) > 0) {
+        if (windows && CFArrayGetCount(windows) > 0) {
             AXUIElementRef window = (AXUIElementRef)CFArrayGetValueAtIndex(windows, 0);
-            if (window) {
+            if (window && CFGetTypeID(window) == AXUIElementGetTypeID()) {
                 AXUIElementSetAttributeValue(window, kAXMainAttribute, kCFBooleanTrue);
                 AXUIElementSetAttributeValue(appElement, kAXFocusedWindowAttribute, window);
                 AXUIElementPerformAction(window, kAXRaiseAction);
@@ -2521,7 +2536,9 @@ int activateWindowByPid(int pid) {
         CFIndex windowCount = 0;
         if (windows) {
             windowCount = CFArrayGetCount(windows);
-            CFRelease(windows);
+        }
+        if (windowsValue) {
+            CFRelease(windowsValue);
         }
         CFRelease(appElement);
 

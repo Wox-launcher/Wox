@@ -493,13 +493,15 @@ func SelectInFileDialog(windowId string, pid int, targetPath string) bool {
 	return SelectInActiveFileDialog(targetPath)
 }
 
+// HighlightInActiveFileDialog is a no-op on macOS because SelectInActiveFileDialog
+// already selects the item synchronously and macOS has no separate highlight animation.
 func HighlightInActiveFileDialog(targetPath string) bool {
-	return SelectInActiveFileDialog(targetPath)
+	return false
 }
 
-// HighlightInFileDialog uses the active Accessibility dialog on macOS.
+// HighlightInFileDialog is a no-op on macOS; SelectInFileDialog already selects the item.
 func HighlightInFileDialog(windowId string, pid int, targetPath string) bool {
-	return HighlightInActiveFileDialog(targetPath)
+	return false
 }
 
 // GetActiveFileDialogPath returns the currently opened directory path in the

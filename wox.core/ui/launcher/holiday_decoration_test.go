@@ -32,12 +32,14 @@ func TestHolidayDecorationEdgeDamage(t *testing.T) {
 
 // Settings describes the eligible occurrence even when its launcher is hidden.
 func TestHolidayDecorationDescription(t *testing.T) {
-	app := bindTestApp(&App{language: languageCatalog{translations: map[string]string{
-		"ui_holiday_decorations_tips":       "Seasonal decorations",
-		"ui_holiday_decoration_active":      "%s (%s to %s)",
-		"ui_holiday_decoration_winter_snow": "Snowfall",
-		"ui_holiday_decoration_new_year":    "New Year Fireworks",
-	}}})
+	app := bindTestApp(&App{
+		isPrimary: true,
+		language: languageCatalog{translations: map[string]string{
+			"ui_holiday_decorations_tips":       "Seasonal decorations",
+			"ui_holiday_decoration_active":      "%s (%s to %s)",
+			"ui_holiday_decoration_winter_snow": "Snowfall",
+			"ui_holiday_decoration_new_year":    "New Year Fireworks",
+		}}})
 	december := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.Local)
 	newYear := time.Date(2027, time.January, 1, 12, 0, 0, 0, time.Local)
 	app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
@@ -122,7 +124,8 @@ func TestScheduleHolidayDecorationOnShowDefersAndCancels(t *testing.T) {
 	t.Run("defers in-season show until timer posts to UI", func(t *testing.T) {
 		posted := make(chan func(), 1)
 		app := bindTestApp(&App{
-			visible: true,
+			isPrimary: true,
+			visible:   true,
 			uiPost: func(fn func()) error {
 				posted <- fn
 				return nil
@@ -161,7 +164,8 @@ func TestScheduleHolidayDecorationOnShowDefersAndCancels(t *testing.T) {
 	t.Run("hide cancels pending show and ignores stale posted callback", func(t *testing.T) {
 		posted := make(chan func(), 1)
 		app := bindTestApp(&App{
-			visible: true,
+			isPrimary: true,
+			visible:   true,
 			uiPost: func(fn func()) error {
 				posted <- fn
 				return nil
@@ -194,7 +198,7 @@ func TestScheduleHolidayDecorationOnShowDefersAndCancels(t *testing.T) {
 	})
 
 	t.Run("skips deferral when disabled, out of season, or already active", func(t *testing.T) {
-		app := bindTestApp(&App{visible: true})
+		app := bindTestApp(&App{isPrimary: true, visible: true})
 		t.Cleanup(func() {
 			app.stopDecorationTimer()
 			app.decoration.close()
@@ -222,7 +226,8 @@ func TestScheduleHolidayDecorationOnShowDefersAndCancels(t *testing.T) {
 	t.Run("bounds placement and close respect pending deferred show", func(t *testing.T) {
 		postedCount := 0
 		app := bindTestApp(&App{
-			visible: true,
+			isPrimary: true,
+			visible:   true,
 			uiPost: func(fn func()) error {
 				postedCount++
 				return nil
@@ -320,7 +325,7 @@ func TestHolidayDecorationVisibleFrameClock(t *testing.T) {
 
 func TestSyncHolidayDecorationWithVisibilityCancelsDeferredShow(t *testing.T) {
 	december := time.Date(2026, time.December, 8, 12, 0, 0, 0, time.Local)
-	app := bindTestApp(&App{visible: true})
+	app := bindTestApp(&App{isPrimary: true, visible: true})
 	t.Cleanup(func() {
 		app.stopDecorationTimer()
 		app.decoration.close()
@@ -339,7 +344,8 @@ func TestSyncHolidayDecorationWithVisibilityCancelsDeferredShow(t *testing.T) {
 
 func TestDebugHolidayDecorationOverride(t *testing.T) {
 	app := bindTestApp(&App{
-		isDev: true,
+		isPrimary: true,
+		isDev:     true,
 		language: languageCatalog{translations: map[string]string{
 			"ui_holiday_decorations_tips":       "Seasonal decorations",
 			"ui_holiday_decoration_active":      "%s (%s to %s)",
@@ -409,5 +415,34 @@ func TestDebugHolidayDecorationOverride(t *testing.T) {
 	app.generalSettings.ApplyData(settingsData{HolidayDecorations: false, DebugHolidayDecoration: "new_year"})
 	if app.debugHolidayDecoration() != nil {
 		t.Fatal("non-dev mode must ignore debug holiday decoration overrides")
+	}
+}
+
+func TestHolidayDecorationPrimaryLauncherOnly(t *testing.T) {
+	december := time.Date(2026, time.December, 8, 12, 0, 0, 0, time.Local)
+	app := bindTestApp(&App{
+		isPrimary: false,
+		isDev:     true,
+		visible:   true,
+	})
+	t.Cleanup(func() {
+		app.stopDecorationTimer()
+		app.decoration.close()
+	})
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: true, DebugHolidayDecoration: "lunar_new_year"})
+
+	if app.holidayDecorationsEnabled() {
+		t.Fatal("secondary launcher instances must not enable holiday decorations")
+	}
+
+	app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
+	if app.decoration.showTimer != nil {
+		t.Fatal("secondary launcher must not arm a deferred show timer")
+	}
+
+	app.syncHolidayDecorationWithVisibility(true)
+	if app.decorationTimer != nil || app.decoration.active || app.decoration.definition != nil {
+		t.Fatalf("secondary launcher must not activate holiday decorations, got timer=%v active=%v def=%v",
+			app.decorationTimer != nil, app.decoration.active, app.decoration.definition)
 	}
 }

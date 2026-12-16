@@ -401,6 +401,11 @@ func normalizeCrashSourceFile(raw string) string {
 		if isSafeRelativePath(p) {
 			return p
 		}
+	} else if strings.HasPrefix(p, "wox"+"/") {
+		// Release builds compiled with -trimpath emit module-relative wox/... paths.
+		if isSafeRelativePath(p) {
+			return p
+		}
 	}
 	if idx := strings.Index(p, "/pkg/mod/"); idx >= 0 {
 		p = p[idx+1:]

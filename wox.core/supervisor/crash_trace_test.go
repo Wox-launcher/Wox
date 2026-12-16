@@ -841,3 +841,35 @@ func TestIsWindowsMinidumpPath(t *testing.T) {
 		}
 	}
 }
+
+func TestParseGoCrashTraceTrimpathReleaseSIGTRAP(t *testing.T) {
+	raw := `SIGTRAP: trace trap
+PC=0x186147744 m=45 sigcode=0
+signal arrived during cgo execution
+
+goroutine 219860 gp=0x65d53f4a4b40 m=45 mp=0x65d53f078808 [syscall]:
+runtime.cgocall(0x105ee41d0, 0x65d53ef86718)
+	runtime/cgocall.go:167 +0x44 fp=0x65d53ef866e0 sp=0x65d53ef866a0 pc=0x104b548c4
+wox/util/window._Cfunc_selectInActiveFileDialog(0x600001354660)
+	_cgo_gotypes.go:592 +0x30 fp=0x65d53ef86710 sp=0x65d53ef866e0 pc=0x1052610c0
+wox/util/window.SelectInActiveFileDialog({0x65d53f69a360?, 0x0?})
+	wox/util/window/window_darwin.go:485 +0x6c fp=0x65d53ef86750 sp=0x65d53ef86710 pc=0x10526408c
+wox/plugin/system/quickjump.(*QuickJumpPlugin).revealEntry.func1()
+	wox/plugin/system/quickjump/quickjump.go:509 +0x28 fp=0x65d53ef86770 sp=0x65d53ef86750 pc=0x1056fe6c8
+`
+	trace := ParseGoCrashTrace([]byte(raw), CrashTraceSourceGoCrashLog)
+	if trace == nil {
+		t.Fatal("expected non-nil trace")
+	}
+	if trace.Kind != CrashTraceKindSignal || trace.Signal != "SIGTRAP" || len(trace.Fingerprint) != 8 {
+		t.Fatalf("unexpected trace metadata: %+v", trace)
+	}
+	frames := trace.Goroutines[0].Frames
+	if len(frames) != 4 || frames[2].File != "wox/util/window/window_darwin.go" || frames[3].File != "wox/plugin/system/quickjump/quickjump.go" {
+		t.Fatalf("trimpath wox/... paths were not preserved: %+v", frames)
+	}
+	summary := FormatCrashIssueSummary(CrashIncident{Version: "2.5.2", ExitCode: 2, Trace: trace}, "darwin", "arm64", "20h52m47s", 6, 850)
+	if !strings.Contains(summary, "wox/util/window.SelectInActiveFileDialog") || !strings.Contains(summary, "wox/plugin/system/quickjump/quickjump.go:509") {
+		t.Fatalf("summary missing expected frames:\n%s", summary)
+	}
+}

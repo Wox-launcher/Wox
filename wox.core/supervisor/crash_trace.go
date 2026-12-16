@@ -245,7 +245,7 @@ func isBoilerplateCrashFrame(f CrashStackFrame) bool {
 }
 
 func isWoxApplicationFrame(f CrashStackFrame) bool {
-	if strings.HasPrefix(f.Function, "wox"+"/") || strings.HasPrefix(f.File, "wox.core/") {
+	if strings.HasPrefix(f.Function, "wox"+"/") || strings.HasPrefix(f.File, "wox.core/") || strings.HasPrefix(f.File, "wox"+"/") {
 		return true
 	}
 	return strings.EqualFold(f.Image, "wox") || strings.EqualFold(f.Image, "wox.exe")
