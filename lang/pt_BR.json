@@ -1410,6 +1410,8 @@
   "ui_holiday_decoration_winter_snow": "Neve de inverno",
   "ui_holiday_decoration_new_year": "Fogos de Ano Novo",
   "ui_holiday_decoration_new_year_greeting": "Feliz Ano Novo",
+  "ui_holiday_decoration_lunar_new_year": "Festival do Ano Novo Lunar",
+  "ui_holiday_decoration_lunar_new_year_greeting": "Feliz Ano Novo Lunar",
   "ui_debug_holiday_decoration": "Prévia de decorações festivas",
   "ui_debug_holiday_decoration_tips": "Visualize qualquer decoração festiva registrada sem alterar a data do sistema",
   "ui_debug_holiday_decoration_auto": "Automático",

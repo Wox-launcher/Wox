@@ -81,7 +81,7 @@ func TestDecorationRegistryAllAndByID(t *testing.T) {
 			t.Fatalf("ByID(%q) did not return registered definition", d.ID)
 		}
 	}
-	for _, id := range []string{"winter_snow", "new_year"} {
+	for _, id := range []string{"winter_snow", "new_year", "lunar_new_year"} {
 		if !seen[id] {
 			t.Fatalf("missing expected decoration ID %q in All()", id)
 		}

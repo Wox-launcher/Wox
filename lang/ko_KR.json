@@ -1449,6 +1449,8 @@
   "ui_holiday_decoration_winter_snow": "겨울 눈",
   "ui_holiday_decoration_new_year": "새해 불꽃놀이",
   "ui_holiday_decoration_new_year_greeting": "새해 복 많이",
+  "ui_holiday_decoration_lunar_new_year": "설날 등불 축제",
+  "ui_holiday_decoration_lunar_new_year_greeting": "새해 복 많이",
   "ui_debug_holiday_decoration": "시즌 장식 미리보기",
   "ui_debug_holiday_decoration_tips": "시스템 날짜를 변경하지 않고 등록된 모든 시즌 장식을 바로 미리봅니다",
   "ui_debug_holiday_decoration_auto": "자동",

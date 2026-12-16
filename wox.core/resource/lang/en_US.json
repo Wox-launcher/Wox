@@ -1467,6 +1467,8 @@
   "ui_holiday_decoration_winter_snow": "Winter Snowfall",
   "ui_holiday_decoration_new_year": "New Year Fireworks",
   "ui_holiday_decoration_new_year_greeting": "Happy New Year",
+  "ui_holiday_decoration_lunar_new_year": "Lunar New Year Festival",
+  "ui_holiday_decoration_lunar_new_year_greeting": "Happy Lunar New Year",
   "ui_debug_holiday_decoration": "Holiday decoration preview",
   "ui_debug_holiday_decoration_tips": "Preview any registered holiday decoration without changing the system date",
   "ui_debug_holiday_decoration_auto": "Automatic",

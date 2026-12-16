@@ -1449,6 +1449,8 @@
   "ui_holiday_decoration_winter_snow": "冬の雪",
   "ui_holiday_decoration_new_year": "新年の花火",
   "ui_holiday_decoration_new_year_greeting": "謹賀新年",
+  "ui_holiday_decoration_lunar_new_year": "春節ランタン祭り",
+  "ui_holiday_decoration_lunar_new_year_greeting": "春節おめでとう",
   "ui_debug_holiday_decoration": "季節の装飾プレビュー",
   "ui_debug_holiday_decoration_tips": "システム日付を変更せずに登録済みの季節の装飾を切り替えて確認します",
   "ui_debug_holiday_decoration_auto": "自動",

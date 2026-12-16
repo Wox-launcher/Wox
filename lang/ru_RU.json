@@ -1410,6 +1410,8 @@
   "ui_holiday_decoration_winter_snow": "Зимний снегопад",
   "ui_holiday_decoration_new_year": "Новогодний салют",
   "ui_holiday_decoration_new_year_greeting": "С Новым годом!",
+  "ui_holiday_decoration_lunar_new_year": "Праздник Лунного Нового года",
+  "ui_holiday_decoration_lunar_new_year_greeting": "С Новым годом!",
   "ui_debug_holiday_decoration": "Предпросмотр праздничных украшений",
   "ui_debug_holiday_decoration_tips": "Просматривайте любое зарегистрированное праздничное украшение без изменения системной даты",
   "ui_debug_holiday_decoration_auto": "Автоматически",

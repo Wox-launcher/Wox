@@ -1394,6 +1394,8 @@
   "ui_holiday_decoration_winter_snow": "تساقط الثلوج الشتوية",
   "ui_holiday_decoration_new_year": "ألعاب نارية لرأس السنة",
   "ui_holiday_decoration_new_year_greeting": "عام سعيد",
+  "ui_holiday_decoration_lunar_new_year": "مهرجان رأس السنة القمرية",
+  "ui_holiday_decoration_lunar_new_year_greeting": "سنة قمرية سعيدة",
   "ui_debug_holiday_decoration": "معاينة زينة الأعياد",
   "ui_debug_holiday_decoration_tips": "عاين أي زينة عيد مسجلة فورًا دون تغيير تاريخ النظام",
   "ui_debug_holiday_decoration_auto": "تلقائي",
