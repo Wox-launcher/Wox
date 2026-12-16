@@ -32,6 +32,7 @@ type Session struct {
 	EditorFocus       *woxwidget.FocusNode
 	RequestTextFocus  bool
 	ReadOnly          bool
+	CustomLinkSchemes []string
 	HydrateImages     func(markdowndoc.Document)
 	Document          markdowndoc.Document
 	RichRuns          []woxcomponent.MarkdownTextRun
@@ -162,7 +163,7 @@ func (c *Session) ProjectActiveText() (string, []woxcomponent.MarkdownTextRun, [
 		c.Document.Blocks = append(c.Document.Blocks, markdowndoc.Block{ID: uuid.NewString(), Type: markdowndoc.BlockParagraph})
 	}
 	c.ActiveTextSegment = c.resolveActiveTextSegment()
-	return woxcomponent.ProjectMarkdownSegment(c.Document, c.ActiveTextSegment, c.EditorStyle(), c.ControlTheme())
+	return woxcomponent.ProjectMarkdownSegment(c.Document, c.ActiveTextSegment, c.EditorStyle(), c.ControlTheme(), c.CustomLinkSchemes...)
 }
 
 // resolveActiveTextSegment keeps the caret in the text run the user last entered.
@@ -351,7 +352,7 @@ func (c *Session) BindActiveText(segmentStart int, caretAtEnd bool) {
 	if c.ActiveTextSegment.Structural() {
 		c.ActiveTextSegment = c.preferredTextSegment()
 	}
-	value, runs, ranges := woxcomponent.ProjectMarkdownSegment(c.Document, c.ActiveTextSegment, c.EditorStyle(), c.ControlTheme())
+	value, runs, ranges := woxcomponent.ProjectMarkdownSegment(c.Document, c.ActiveTextSegment, c.EditorStyle(), c.ControlTheme(), c.CustomLinkSchemes...)
 	c.RichRuns, c.BlockRanges = runs, ranges
 	c.Editor.SetText(value, false)
 	if caretAtEnd {
@@ -608,7 +609,13 @@ func (c *Session) EditorCursorAt(offset int) woxui.PointerCursor {
 	if _, ok := woxcomponent.MarkdownTaskAtOffset(c.Document, c.BlockRanges, offset); ok {
 		return woxui.PointerCursorHand
 	}
-	if woxcomponent.MarkdownLinkAtOffset(c.Document, c.BlockRanges, offset) != "" {
+	var link string
+	if len(c.CustomLinkSchemes) > 0 {
+		link = woxcomponent.MarkdownCustomLinkAtOffset(c.Document, c.BlockRanges, offset, c.CustomLinkSchemes...)
+	} else {
+		link = woxcomponent.MarkdownLinkAtOffset(c.Document, c.BlockRanges, offset)
+	}
+	if link != "" {
 		return woxui.PointerCursorHand
 	}
 	if woxcomponent.MarkdownDividerAtOffset(c.Document, c.BlockRanges, offset) {

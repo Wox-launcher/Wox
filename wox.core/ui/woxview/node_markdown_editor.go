@@ -36,28 +36,33 @@ func (ToolbarAlignment) enumValues() []string {
 // MarkdownEditorProps initializes a local edit session. Change revision to explicitly replace the document.
 type MarkdownEditorProps struct {
 	Styled
-	Value               string                `json:"value,omitempty"`
-	Document            *markdowndoc.Document `json:"document,omitempty"`
-	Zoom                *float32              `json:"zoom,omitempty"`
-	OnZoomChange        *Handler              `json:"onZoomChange,omitempty"`
-	Revision            uint64                `json:"revision,omitempty"`
-	Label               string                `json:"label,omitempty"`
-	Autofocus           bool                  `json:"autofocus,omitempty"`
-	ContentPadding      *Edges                `json:"contentPadding,omitempty"`
-	EdgeFade            Size                  `json:"edgeFade,omitempty"`
-	ToolbarAlign        ToolbarAlignment      `json:"toolbarAlign,omitempty"`
-	ShowSourceToggle    *bool                 `json:"showSourceToggle,omitempty"`
-	ShowCharacterCount  bool                  `json:"showCharacterCount,omitempty"`
-	ShowToolbar         *bool                 `json:"showToolbar,omitempty"`
-	SourceMode          bool                  `json:"sourceMode,omitempty"`
-	ReadOnly            bool                  `json:"readOnly,omitempty"`
-	ChangeDebounce      int                   `json:"changeDebounce,omitempty"`
-	AttachmentDirectory string                `json:"attachmentDirectory,omitempty"`
-	OnChange            *Handler              `json:"onChange,omitempty"`
-	OnLinkPress         *Handler              `json:"onLinkPress,omitempty"`
-	OnAttachmentAdd     *Handler              `json:"onAttachmentAdd,omitempty"`
-	OnAttachmentMissing *Handler              `json:"onAttachmentMissing,omitempty"`
-	OnAttachmentPress   *Handler              `json:"onAttachmentPress,omitempty"`
+	Value               string                     `json:"value,omitempty"`
+	Document            *markdowndoc.Document      `json:"document,omitempty"`
+	Zoom                *float32                   `json:"zoom,omitempty"`
+	OnZoomChange        *Handler                   `json:"onZoomChange,omitempty"`
+	Revision            uint64                     `json:"revision,omitempty"`
+	Label               string                     `json:"label,omitempty"`
+	Autofocus           bool                       `json:"autofocus,omitempty"`
+	ContentPadding      *Edges                     `json:"contentPadding,omitempty"`
+	EdgeFade            Size                       `json:"edgeFade,omitempty"`
+	ToolbarAlign        ToolbarAlignment           `json:"toolbarAlign,omitempty"`
+	ShowSourceToggle    *bool                      `json:"showSourceToggle,omitempty"`
+	ShowCharacterCount  bool                       `json:"showCharacterCount,omitempty"`
+	ShowToolbar         *bool                      `json:"showToolbar,omitempty"`
+	SourceMode          bool                       `json:"sourceMode,omitempty"`
+	ReadOnly            bool                       `json:"readOnly,omitempty"`
+	ChangeDebounce      int                        `json:"changeDebounce,omitempty"`
+	AttachmentDirectory string                     `json:"attachmentDirectory,omitempty"`
+	CustomLinkSchemes   []string                   `json:"customLinkSchemes,omitempty"`
+	Triggers            []MarkdownEditorTrigger    `json:"triggers,omitempty"`
+	Completions         []MarkdownEditorCompletion `json:"completions,omitempty"`
+	OnChange            *Handler                   `json:"onChange,omitempty"`
+	OnLinkPress         *Handler                   `json:"onLinkPress,omitempty"`
+	OnTriggerChange     *Handler                   `json:"onTriggerChange,omitempty"`
+	OnCompletionSelect  *Handler                   `json:"onCompletionSelect,omitempty"`
+	OnAttachmentAdd     *Handler                   `json:"onAttachmentAdd,omitempty"`
+	OnAttachmentMissing *Handler                   `json:"onAttachmentMissing,omitempty"`
+	OnAttachmentPress   *Handler                   `json:"onAttachmentPress,omitempty"`
 }
 
 func (p *MarkdownEditorProps) handlers() []namedHandler {
@@ -66,6 +71,8 @@ func (p *MarkdownEditorProps) handlers() []namedHandler {
 		namedHandler{"onChange", p.OnChange},
 		namedHandler{"onLinkPress", p.OnLinkPress},
 		namedHandler{"onZoomChange", p.OnZoomChange},
+		namedHandler{"onTriggerChange", p.OnTriggerChange},
+		namedHandler{"onCompletionSelect", p.OnCompletionSelect},
 		namedHandler{"onAttachmentAdd", p.OnAttachmentAdd},
 		namedHandler{"onAttachmentMissing", p.OnAttachmentMissing},
 		namedHandler{"onAttachmentPress", p.OnAttachmentPress},
@@ -98,16 +105,35 @@ func (p *MarkdownEditorProps) prepare() error {
 	default:
 		return errors.New("toolbarAlign must be start, center or end")
 	}
+	if len(p.CustomLinkSchemes) > maxMarkdownEditorCustomLinkSchemes {
+		return fmt.Errorf("customLinkSchemes exceeds %d entries", maxMarkdownEditorCustomLinkSchemes)
+	}
+	seenSchemes := make(map[string]bool, len(p.CustomLinkSchemes))
+	for _, scheme := range p.CustomLinkSchemes {
+		if err := component.ValidateCustomLinkScheme(scheme); err != nil {
+			return err
+		}
+		if seenSchemes[scheme] {
+			return fmt.Errorf("duplicate customLinkSchemes entry %q", scheme)
+		}
+		seenSchemes[scheme] = true
+	}
+	if err := validateMarkdownEditorTriggers(p.Triggers); err != nil {
+		return err
+	}
+	if err := validateMarkdownEditorCompletions(p.Completions); err != nil {
+		return err
+	}
 	return p.Style.validate()
 }
 
 type editorConfig struct {
-	props                                                                       *MarkdownEditorProps
-	id, key                                                                     string
-	view                                                                        *View
-	host                                                                        BuildProps
-	change, link, zoomChange, attachmentAdd, attachmentMissing, attachmentPress func(...any)
-	translate                                                                   func(string) string
+	props                                                                                                        *MarkdownEditorProps
+	id, key                                                                                                      string
+	view                                                                                                         *View
+	host                                                                                                         BuildProps
+	change, link, zoomChange, triggerChange, completionSelect, attachmentAdd, attachmentMissing, attachmentPress func(...any)
+	translate                                                                                                    func(string) string
 }
 type markdownEditorState struct {
 	*markdowneditor.Session
@@ -131,6 +157,13 @@ type markdownEditorState struct {
 	findIndex              int
 	findEditor, linkEditor *widget.TextEditingController
 	findFocus, linkFocus   *widget.FocusNode
+	activeTrigger          activeEditorTrigger
+	dismissedTriggerStart  int
+	completionIndex        int
+	hoveredCompletion      int
+	scrollOffset           float32
+	caretPoint             ui.Point
+	caretLineHeight        float32
 }
 
 // buildMarkdownEditor retains selection, native input and undo history independently of plugin updates.
@@ -145,12 +178,21 @@ func buildMarkdownEditor(b *builder, n *Node, id string) widget.Widget {
 		change:            b.emitChange(p.OnChange),
 		link:              b.emitAction(p.OnLinkPress),
 		zoomChange:        b.emit(p.OnZoomChange),
+		triggerChange:     b.emit(p.OnTriggerChange),
+		completionSelect:  b.emit(p.OnCompletionSelect),
 		attachmentAdd:     b.emit(p.OnAttachmentAdd),
 		attachmentMissing: b.emit(p.OnAttachmentMissing),
 		attachmentPress:   b.emit(p.OnAttachmentPress),
 		translate:         b.translate,
 	}
 	return p.Style.wrapControl(b.theme(), widget.Stateful{Key: widget.Key(id), Type: (*markdownEditorState)(nil), Widget: config, CreateState: func() widget.State { return &markdownEditorState{} }})
+}
+
+func (s *markdownEditorState) activeCustomLinkSchemes() []string {
+	if s.config.link == nil || len(s.config.props.CustomLinkSchemes) == 0 {
+		return nil
+	}
+	return s.config.props.CustomLinkSchemes
 }
 
 func (s *markdownEditorState) InitState(ctx widget.StateContext, value any) {
@@ -162,7 +204,10 @@ func (s *markdownEditorState) InitState(ctx widget.StateContext, value any) {
 	s.findEditor = widget.NewTextEditingController("")
 	s.linkEditor = widget.NewTextEditingController("")
 	s.findFocus, s.linkFocus = widget.NewFocusNode(), widget.NewFocusNode()
+	s.dismissedTriggerStart = -1
+	s.hoveredCompletion = -1
 	s.config = value.(editorConfig)
+	s.CustomLinkSchemes = s.activeCustomLinkSchemes()
 	if s.config.view.editors == nil {
 		s.config.view.editors = map[string]*markdownEditorState{}
 	}
@@ -173,6 +218,7 @@ func (s *markdownEditorState) InitState(ctx widget.StateContext, value any) {
 	s.OnChanged = func() {
 		s.changed = true
 		s.countDirty = true
+		s.syncTrigger()
 		s.scheduleOnChange()
 	}
 	if s.config.props.Zoom != nil {
@@ -239,6 +285,7 @@ func (s *markdownEditorState) markdown() string {
 // reset clones structured input before editing so shared WoxView trees remain immutable.
 func (s *markdownEditorState) reset() {
 	s.cancelPendingChange()
+	s.clearTrigger(false)
 	s.unpinImages()
 	s.evictUnpinnedImages()
 	p := s.config.props
@@ -266,6 +313,7 @@ func (s *markdownEditorState) reset() {
 func (s *markdownEditorState) DidUpdateWidget(_ widget.StateContext, previous, value any) {
 	old := previous.(editorConfig).props
 	s.config = value.(editorConfig)
+	s.CustomLinkSchemes = s.activeCustomLinkSchemes()
 	clear(s.fileLocalCache)
 	oldHandler, newHandler := HandlerID(""), HandlerID("")
 	if old.OnChange != nil {
@@ -371,6 +419,7 @@ func (s *markdownEditorState) Build(ctx widget.StateContext, _ any) widget.Widge
 		Key: widget.Key(c.id + "/editor-focus"),
 		OnChange: func(focused bool) {
 			if !focused {
+				s.clearTrigger(true)
 				s.flushPendingChange()
 			}
 		},
@@ -392,7 +441,19 @@ func (s *markdownEditorState) Build(ctx widget.StateContext, _ any) widget.Widge
 			if s.findOpen || s.linkOpen {
 				auxHeight = theme.Scaled(32)
 			}
-			children := []widget.Widget{s.body(width, max(float32(1), height-bar-auxHeight), revealCaret, findReveal, requestTextFocus)}
+			bodyHeight := max(float32(1), height-bar-auxHeight)
+			bodyWidget := s.body(width, bodyHeight, revealCaret, findReveal, requestTextFocus)
+			if popup, ok := s.completionPopover(width, bodyHeight); ok {
+				bodyWidget = widget.Stack{
+					Width:  width,
+					Height: bodyHeight,
+					Children: []widget.StackChild{
+						{Child: bodyWidget},
+						popup,
+					},
+				}
+			}
+			children := []widget.Widget{bodyWidget}
 			if auxHeight > 0 {
 				children = append(children, s.inputBar(width, auxHeight))
 			}
@@ -486,11 +547,23 @@ func (s *markdownEditorState) body(width, height float32, revealCaret, findRevea
 			Theme:       t,
 			Find:        sourceFind,
 			OnChanged:   s.OnMarkdownChanged,
-			OnUndo:      s.UndoDocument,
-			OnRedo:      s.RedoDocument,
-			OnKey:       s.key,
+			OnSelectionChanged: func(sel ui.TextSelection) {
+				s.Selection = sel
+				s.syncTrigger()
+			},
+			OnUndo: s.UndoDocument,
+			OnRedo: s.RedoDocument,
+			OnKey:  s.key,
 		})
-		return component.WoxScrollView(component.ScrollViewProps{Key: widget.Key(c.id + "/scroll"), Width: width, Height: height, EdgeFade: c.props.EdgeFade.resolve(t), Content: field, Theme: t})
+		return component.WoxScrollView(component.ScrollViewProps{
+			Key:             widget.Key(c.id + "/scroll"),
+			Width:           width,
+			Height:          height,
+			EdgeFade:        c.props.EdgeFade.resolve(t),
+			Content:         field,
+			Theme:           t,
+			OnOffsetChanged: func(off float32) { s.scrollOffset = off },
+		})
 	}
 	return component.WoxMarkdownEditor(component.MarkdownEditorProps{
 		ID:                 c.id,
@@ -519,23 +592,34 @@ func (s *markdownEditorState) body(width, height float32, revealCaret, findRevea
 		ActiveSegmentStart: s.ActiveTextSegment.Start,
 		OnTextFocus:        s.FocusText,
 		OnChanged:          s.OnSegmentChanged,
-		OnSelectionChanged: s.OnEditorSelectionChanged,
-		DocumentSelected:   s.DocumentSelected,
-		OnSelectAll:        s.SelectEntireDocument,
-		OnCopy:             s.copySelection,
-		OnCut:              s.cutSelection,
-		OnKey:              s.key,
-		OnUndo:             s.UndoDocument,
-		OnRedo:             s.RedoDocument,
-		OnPaste:            s.paste,
-		OnTapOffset:        s.tap,
-		OnTapBelowText:     s.AppendParagraphBelowText,
-		CursorAtOffset:     s.EditorCursorAt,
-		FocusedTableBlock:  s.FocusedTableBlock,
-		FocusedTableRow:    s.FocusedTableRow,
-		FocusedTableCol:    s.FocusedTableCol,
-		OnTableChange:      s.ReplaceTable,
-		OnTableFocus:       s.FocusTableCell,
+		OnSelectionChanged: func(sel ui.TextSelection) {
+			s.OnEditorSelectionChanged(sel)
+			s.syncTrigger()
+		},
+		OnScrollOffset: func(off float32) {
+			s.scrollOffset = off
+		},
+		OnCaretLayout: func(pt ui.Point, lh float32) {
+			s.caretPoint = pt
+			s.caretLineHeight = lh
+		},
+		CustomLinkSchemes: s.CustomLinkSchemes,
+		DocumentSelected:  s.DocumentSelected,
+		OnSelectAll:       s.SelectEntireDocument,
+		OnCopy:            s.copySelection,
+		OnCut:             s.cutSelection,
+		OnKey:             s.key,
+		OnUndo:            s.UndoDocument,
+		OnRedo:            s.RedoDocument,
+		OnPaste:           s.paste,
+		OnTapOffset:       s.tap,
+		OnTapBelowText:    s.AppendParagraphBelowText,
+		CursorAtOffset:    s.EditorCursorAt,
+		FocusedTableBlock: s.FocusedTableBlock,
+		FocusedTableRow:   s.FocusedTableRow,
+		FocusedTableCol:   s.FocusedTableCol,
+		OnTableChange:     s.ReplaceTable,
+		OnTableFocus:      s.FocusTableCell,
 		OnTableKey: func(b, r, col int, e ui.KeyEvent) bool {
 			if e.Modifiers.HasPrimary() && (e.Key == "f" || e.Key == "k" || e.Key == "+" || e.Key == "=" || e.Key == "-" || e.Key == "0") {
 				return s.key(e)
@@ -617,8 +701,15 @@ func (s *markdownEditorState) tap(offset int) bool {
 	if index, ok := component.MarkdownTaskAtOffset(s.Document, s.BlockRanges, offset); ok {
 		return s.ToggleTaskBlock(index)
 	}
-	if url := component.MarkdownLinkAtOffset(s.Document, s.BlockRanges, offset); url != "" {
+	var url string
+	if s.config.link != nil {
+		url = component.MarkdownCustomLinkAtOffset(s.Document, s.BlockRanges, offset, s.CustomLinkSchemes...)
+	} else {
+		url = component.MarkdownLinkAtOffset(s.Document, s.BlockRanges, offset)
+	}
+	if url != "" {
 		if s.config.link != nil {
+			s.flushPendingChange()
 			s.config.link(url)
 		} else if s.config.host.OnOpenLink != nil && (strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "mailto:")) {
 			s.config.host.OnOpenLink(url)
@@ -632,6 +723,28 @@ func (s *markdownEditorState) tap(offset int) bool {
 func (s *markdownEditorState) key(e ui.KeyEvent) bool {
 	if !e.Down || e.Composing {
 		return false
+	}
+	if s.completionVisible() {
+		items := s.config.props.Completions
+		switch e.Key {
+		case ui.KeyEscape:
+			s.dismissTrigger()
+			return true
+		case ui.KeyArrowDown:
+			s.completionIndex = (s.completionIndex + 1) % len(items)
+			s.hoveredCompletion = -1
+			s.OnInvalidate()
+			return true
+		case ui.KeyArrowUp:
+			s.completionIndex = (s.completionIndex - 1 + len(items)) % len(items)
+			s.hoveredCompletion = -1
+			s.OnInvalidate()
+			return true
+		case ui.KeyEnter, ui.KeyTab:
+			idx := min(max(0, s.completionIndex), len(items)-1)
+			s.applyCompletion(items[idx])
+			return true
+		}
 	}
 	if e.Modifiers.HasPrimary() {
 		if s.config.props.Zoom != nil || s.config.zoomChange != nil {

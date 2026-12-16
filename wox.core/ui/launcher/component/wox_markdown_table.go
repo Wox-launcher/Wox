@@ -39,30 +39,31 @@ var markdownTableCellPadding = woxwidget.Insets{Top: 2, Bottom: 2}
 
 // MarkdownTableProps describes one editable Markdown table block.
 type MarkdownTableProps struct {
-	FindQuery   string
-	FindTarget  *MarkdownFindTarget
-	ID          string
-	Block       int
-	Table       markdowndoc.Table
-	Width       float32
-	ReadOnly    bool
-	Theme       ControlTheme
-	Window      *woxui.Window
-	Zoom        float32
-	Style       woxui.TextStyle
-	Focused     bool
-	FocusRow    int
-	FocusCol    int
-	OnChange    func(markdowndoc.Table)
-	OnFocus     func(row, column int)
-	OnKey       func(row, column int, event woxui.KeyEvent) bool
-	OnPaste     func(row, column int, value string) bool
-	OnUndo      func() bool
-	OnRedo      func() bool
-	OnSelectAll func() bool
-	OnCopy      func() bool
-	OnCut       func() bool
-	Actions     MarkdownTableActions
+	FindQuery         string
+	FindTarget        *MarkdownFindTarget
+	ID                string
+	Block             int
+	Table             markdowndoc.Table
+	Width             float32
+	ReadOnly          bool
+	Theme             ControlTheme
+	Window            *woxui.Window
+	Zoom              float32
+	Style             woxui.TextStyle
+	Focused           bool
+	FocusRow          int
+	FocusCol          int
+	OnChange          func(markdowndoc.Table)
+	OnFocus           func(row, column int)
+	OnKey             func(row, column int, event woxui.KeyEvent) bool
+	OnPaste           func(row, column int, value string) bool
+	OnUndo            func() bool
+	OnRedo            func() bool
+	OnSelectAll       func() bool
+	OnCopy            func() bool
+	OnCut             func() bool
+	Actions           MarkdownTableActions
+	CustomLinkSchemes []string
 }
 
 // WoxMarkdownTable builds an editable GFM table at document editor density.
@@ -171,7 +172,7 @@ func markdownTableCellField(props MarkdownTableProps, table markdowndoc.Table, r
 		background = withAlpha(props.Theme.BodyText, 12)
 	}
 	focused := props.Focused && props.FocusRow == row && props.FocusCol == column
-	runs := MarkdownFieldRuns(markdownTableCellRuns(cell, woxui.TextStyle{Size: props.Style.Size, Weight: weight, Family: props.Style.Family}))
+	runs := MarkdownFieldRuns(markdownTableCellRuns(cell, woxui.TextStyle{Size: props.Style.Size, Weight: weight, Family: props.Style.Family}, props.CustomLinkSchemes...))
 	rowIndex, colIndex := row, column
 	cellHeight := markdownTableRowHeight(props.Zoom)
 	lineHeight := markdownTableLineHeight(props.Zoom)
@@ -228,7 +229,7 @@ func markdownTableCellField(props MarkdownTableProps, table markdowndoc.Table, r
 	})
 }
 
-func markdownTableCellRuns(cell markdowndoc.TableCell, base woxui.TextStyle) []MarkdownTextRun {
+func markdownTableCellRuns(cell markdowndoc.TableCell, base woxui.TextStyle, customLinkSchemes ...string) []MarkdownTextRun {
 	styles := markdownDocBlockStyles(markdowndoc.Block{Text: cell.Text, Spans: cell.Spans}, cell.Text)
 	runs := make([]MarkdownTextRun, 0)
 	for offset := 0; offset < len(styles); {
@@ -246,12 +247,13 @@ func markdownTableCellRuns(cell markdowndoc.TableCell, base woxui.TextStyle) []M
 			style.Family = woxui.FontFamilyMonospace
 		}
 		color := woxui.Color{}
-		if MarkdownOpenableLink(inline.link) != "" {
+		link := MarkdownCustomLink(inline.link, customLinkSchemes...)
+		if link != "" {
 			color = DocumentListMarkerColor
 		}
 		runs = append(runs, MarkdownTextRun{
 			Start: offset, End: end, Style: style, Color: color,
-			Underline: inline.underline || inline.link != "", Strike: inline.strike,
+			Underline: inline.underline || link != "", Strike: inline.strike,
 		})
 		offset = end
 	}

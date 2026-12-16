@@ -386,6 +386,28 @@ func schemaFor(t reflect.Type) schemaObject {
 		if t == reflect.TypeFor[MarkdownEditorProps]() {
 			props["zoom"] = schemaObject{"anyOf": []any{schemaObject{"type": "number", "minimum": 0.75, "maximum": 2}, schemaObject{"type": "null"}}}
 			props["changeDebounce"] = schemaObject{"type": "integer", "minimum": 0, "maximum": 60000}
+			props["customLinkSchemes"] = schemaObject{
+				"type":     "array",
+				"maxItems": maxMarkdownEditorCustomLinkSchemes,
+				"items":    schemaObject{"type": "string", "minLength": 1, "maxLength": 32},
+			}
+			props["triggers"].(schemaObject)["maxItems"] = maxMarkdownEditorTriggers
+			props["completions"].(schemaObject)["maxItems"] = maxMarkdownEditorCompletions
+		}
+		if t == reflect.TypeFor[MarkdownEditorTrigger]() {
+			result["required"] = []string{"id", "prefix"}
+			props["id"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 64}
+			props["prefix"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 8}
+		}
+		if t == reflect.TypeFor[MarkdownEditorCompletion]() {
+			result["required"] = []string{"id", "label"}
+			props["id"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 128}
+			props["label"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 256}
+		}
+		if t == reflect.TypeFor[MarkdownEditorCompletionLink]() {
+			result["required"] = []string{"text", "url"}
+			props["text"] = schemaObject{"type": "string", "minLength": 1}
+			props["url"] = schemaObject{"type": "string", "minLength": 1}
 		}
 		if t == reflect.TypeFor[ScrollProps]() {
 			props["initialOffset"] = schemaObject{"type": "number", "minimum": 0}

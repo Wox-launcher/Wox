@@ -685,3 +685,38 @@ func BenchmarkChatMarkdownScroll(b *testing.B) {
 		})
 	}
 }
+
+func TestMarkdownTableRowExpandsForWrappedMultiLineCells(t *testing.T) {
+	theme := ControlTheme{Border: woxui.Color{R: 90, G: 90, B: 90, A: 255}, BodyText: woxui.Color{A: 255}}
+	table := markdownTableData{
+		headerRows: 1,
+		rows: [][]string{
+			{"Time", "Place", "Detail"},
+			{"11:30", "二年坂", "Line 1\nLine 2\nLine 3\nLine 4"},
+		},
+	}
+	widget := markdownTableWidget(table, MarkdownProps{
+		ID:    "preview",
+		Theme: theme,
+	}, 360, new(int))
+
+	frame := widget.(woxwidget.Stack)
+	scroll := frame.Children[0].Child.(woxwidget.ScrollView)
+	rows := scroll.Child.(woxwidget.Flex)
+	if len(rows.Children) != 2 {
+		t.Fatalf("row count = %d, want 2", len(rows.Children))
+	}
+
+	headerCell := rows.Children[0].(woxwidget.Flex).Children[0].(woxwidget.Container)
+	if headerCell.Height != 38 {
+		t.Fatalf("short header row height = %v, want 38", headerCell.Height)
+	}
+
+	bodyCell := rows.Children[1].(woxwidget.Flex).Children[2].(woxwidget.Container)
+	if bodyCell.Height <= 38 {
+		t.Fatalf("wrapped multi-line cell height = %v, want > 38", bodyCell.Height)
+	}
+	if scroll.Height != headerCell.Height+bodyCell.Height {
+		t.Fatalf("table scroll height = %v, want %v", scroll.Height, headerCell.Height+bodyCell.Height)
+	}
+}

@@ -1900,3 +1900,58 @@ func TestFocusNodeSurvivesSameFrameReparent(t *testing.T) {
 		t.Fatalf("RequestFocus after reparent failed: focusedKey=%q hasFocus=%v", host.FocusedKey(), focusNode.HasFocus())
 	}
 }
+
+func TestHostPressedTapSurvivesOverlayRootMount(t *testing.T) {
+	taps := 0
+	host := NewHost(func(frame woxui.FrameInfo) Widget {
+		return Container{
+			Width:  200,
+			Height: 120,
+			Child: Gesture{
+				ID:    "nav-back",
+				OnTap: func() { taps++ },
+				Child: Container{Width: 40, Height: 30},
+			},
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	defer host.Dispose()
+	renderTestFrame(host)
+
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: woxui.Point{X: 16, Y: 16}})
+	// Mounting an overlay while the button is pressed wraps the base tree in overlay-stack, shifting node IDs.
+	host.SetOverlay("", Stack{Width: 200, Height: 120, Children: []StackChild{{Left: 10, Top: 40, Child: Container{Width: 60, Height: 24}}}})
+	renderTestFrame(host)
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: woxui.Point{X: 16, Y: 16}})
+
+	if taps != 1 {
+		t.Fatalf("expected tap to survive overlay mount during press, got %d taps", taps)
+	}
+}
+
+func TestHostSelectionGestureAllowsSmallClickJitter(t *testing.T) {
+	extendCalls, tapCalls := 0, 0
+	host := NewHost(func(frame woxui.FrameInfo) Widget {
+		return Gesture{
+			ID:                "editor-link",
+			OnTap:             func() { tapCalls++ },
+			OnSelectionStart:  func(woxui.Point, woxui.KeyModifiers) {},
+			OnSelectionExtend: func(woxui.Point) { extendCalls++ },
+			Child:             Container{Width: 120, Height: 40},
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	defer host.Dispose()
+	renderTestFrame(host)
+
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: woxui.Point{X: 10, Y: 10}})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: 12, Y: 10}})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: woxui.Point{X: 12, Y: 10}})
+
+	if extendCalls != 0 {
+		t.Fatalf("expected 2px click jitter not to trigger selection extend, got %d", extendCalls)
+	}
+	if tapCalls != 1 {
+		t.Fatalf("expected 2px click jitter to dispatch tap once, got %d", tapCalls)
+	}
+}

@@ -96,10 +96,13 @@ type MarkdownEditorProps struct {
 	// RevealCaret scrolls the document so the text caret is inside the viewport.
 	RevealCaret bool
 	// DocumentSelected highlights every text run and image because select-all spans structural blocks.
-	DocumentSelected bool
-	OnSelectAll      func() bool
-	OnCopy           func() bool
-	OnCut            func() bool
+	DocumentSelected  bool
+	OnSelectAll       func() bool
+	OnCopy            func() bool
+	OnCut             func() bool
+	OnScrollOffset    func(float32)
+	OnCaretLayout     func(woxui.Point, float32)
+	CustomLinkSchemes []string
 }
 
 // WoxMarkdownEditor renders linear Markdown text segments and structural table and image blocks.
@@ -166,7 +169,7 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 				ID: fmt.Sprintf("%s.table.%s", props.ID, block.ID), Block: segment.Start, Table: table,
 				Width: max(float32(0), props.Width-props.Padding.Left-props.Padding.Right), ReadOnly: props.ReadOnly,
 				Theme: props.Theme, Window: props.Window, Zoom: props.Zoom, Style: props.Style,
-				FindQuery: props.FindQuery, FindTarget: props.FindTarget,
+				FindQuery: props.FindQuery, FindTarget: props.FindTarget, CustomLinkSchemes: props.CustomLinkSchemes,
 				Focused: props.FocusedTableBlock == segment.Start, FocusRow: props.FocusedTableRow, FocusCol: props.FocusedTableCol,
 				OnChange: func(updated markdowndoc.Table) {
 					if props.OnTableChange != nil {
@@ -220,6 +223,23 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 		if segment.End == len(props.Document.Blocks) {
 			field.Height = max(field.Height, props.Height-contentHeight-props.Padding.Bottom)
 		}
+		if primary && props.OnCaretLayout != nil {
+			caret := props.Selection.Focus
+			if props.Controller != nil {
+				caret = props.Controller.State().Selection.Focus
+			}
+			if caretLayout, ok := TextFieldCaretLayoutAt(field.Value, caret, props.Window, field.textStyle(), width, lineHeight, field.RichRuns); ok {
+				props.OnCaretLayout(woxui.Point{
+					X: padding.Left + caretLayout.Point.X,
+					Y: contentHeight + padding.Top + caretLayout.Point.Y,
+				}, lineHeight)
+			} else {
+				props.OnCaretLayout(woxui.Point{
+					X: padding.Left,
+					Y: contentHeight + padding.Top,
+				}, lineHeight)
+			}
+		}
 		if props.RevealCaret && primary && caretVisible == nil && props.LineHeight > 0 {
 			caret := props.Selection.Focus
 			if props.Controller != nil {
@@ -247,12 +267,13 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 		Key:      woxwidget.Key(props.ID + ".scroll"), AutomationID: props.ID + ".scroll", Label: props.Label,
 		Width: props.Width, Height: props.Height, Content: content, KeepVisible: caretVisible,
 		RetainState: true, Theme: props.Theme, ThumbColor: props.Theme.TextSecondary,
+		OnOffsetChanged: props.OnScrollOffset,
 	})
 }
 
 // markdownEditorTextFieldProps projects a segment once and binds its editing callbacks.
 func markdownEditorTextFieldProps(props MarkdownEditorProps, segment MarkdownDocumentSegment, id string, primary bool, padding woxwidget.Insets) TextFieldProps {
-	value, runs, ranges := ProjectMarkdownSegment(props.Document, segment, props.Style, props.Theme)
+	value, runs, ranges := ProjectMarkdownSegment(props.Document, segment, props.Style, props.Theme, props.CustomLinkSchemes...)
 	controller := (*woxwidget.TextEditingController)(nil)
 	focus := (*woxwidget.FocusNode)(nil)
 	focused := false
@@ -397,7 +418,7 @@ func markdownEditorInsertLineY(props MarkdownEditorProps, segment MarkdownDocume
 	if props.LineHeight <= 0 {
 		return 0, false
 	}
-	value, runs, _ := ProjectMarkdownSegment(props.Document, segment, props.Style, props.Theme)
+	value, runs, _ := ProjectMarkdownSegment(props.Document, segment, props.Style, props.Theme, props.CustomLinkSchemes...)
 	if props.Controller != nil && props.ActiveSegmentStart == segment.Start && props.Controller.Text() != "" {
 		value = props.Controller.Text()
 	}

@@ -725,6 +725,11 @@ func markdownLinkAt(links []markdownLinkRange, offset int) string {
 }
 
 func markdownSelectableText(id, value string, rich []TextFieldRichRun, links []markdownLinkRange, props MarkdownProps, width, fontSize float32) woxwidget.Widget {
+	field, _ := markdownSelectableTextWithHeight(id, value, rich, links, props, width, fontSize)
+	return field
+}
+
+func markdownSelectableTextWithHeight(id, value string, rich []TextFieldRichRun, links []markdownLinkRange, props MarkdownProps, width, fontSize float32) (woxwidget.Widget, float32) {
 	style := woxui.TextStyle{Size: fontSize}
 	lines := textFieldRichLines(value, props.Window, style, width, true, rich)
 	lineHeight := markdownSelectableLineHeight(value, lines, rich, style, props.Window)
@@ -755,7 +760,7 @@ func markdownSelectableText(id, value string, rich []TextFieldRichRun, links []m
 		fieldProps.Controller = field.controller
 		fieldProps.markdownSelection = field
 	}
-	return WoxTextField(fieldProps)
+	return WoxTextField(fieldProps), height
 }
 
 func markdownCursorAt(links []markdownLinkRange, offset int) woxui.PointerCursor {
@@ -892,9 +897,21 @@ func markdownTableWidget(table markdownTableData, props MarkdownProps, width flo
 	}
 	cellWidth := max(float32(120), width/float32(columns))
 	contentWidth := cellWidth * float32(columns)
+	cellWidthInner := max(float32(0), cellWidth-16)
+	const minRowHeight float32 = 38
+	const cellPadV float32 = 8
+	fontSize := markdownFontSize(props)
+
+	type preparedCell struct {
+		widget     woxwidget.Widget
+		background woxui.Color
+	}
+
 	rows := make([]woxwidget.Widget, 0, len(table.rows))
+	var totalHeight float32
 	for rowIndex, row := range table.rows {
-		cells := make([]woxwidget.Widget, 0, columns)
+		prepared := make([]preparedCell, 0, columns)
+		rowHeight := minRowHeight
 		for column := 0; column < columns; column++ {
 			value := ""
 			if column < len(row) {
@@ -906,28 +923,38 @@ func markdownTableWidget(table markdownTableData, props MarkdownProps, width flo
 				weight = woxui.FontWeightSemibold
 				background = withAlpha(props.Theme.BodyText, 12)
 			}
-			cellWidthInner := max(float32(0), cellWidth-16)
-			var cellText woxwidget.Widget = woxwidget.TextBlock{
-				Value: value, Width: cellWidthInner, Height: 18, LineHeight: 18, MaxLines: 1, AlignmentY: 0.5, Style: woxui.TextStyle{Size: markdownFontSize(props), Weight: weight}, Color: props.Theme.BodyText,
-			}
+			style := woxui.TextStyle{Size: fontSize, Weight: weight}
+			var cellText woxwidget.Widget
+			var cellHeight float32
 			if props.Window != nil && textIndex != nil && strings.TrimSpace(value) != "" {
 				*textIndex++
-				style := woxui.TextStyle{Size: markdownFontSize(props), Weight: weight}
 				rich := []TextFieldRichRun{{Start: 0, End: utf8.RuneCountInString(value), Style: style, Color: props.Theme.BodyText}}
-				cellText = markdownSelectableText(fmt.Sprintf("%s-cell-%d", markdownSelectableID(props.ID), *textIndex), value, rich, nil, props, cellWidthInner, style.Size)
+				cellText, cellHeight = markdownSelectableTextWithHeight(fmt.Sprintf("%s-cell-%d", markdownSelectableID(props.ID), *textIndex), value, rich, nil, props, cellWidthInner, style.Size)
+			} else {
+				lineHeight := max(float32(18), fontSize+6)
+				layout := woxwidget.LayoutTextBlock(props.Window, value, style, cellWidthInner, 0, lineHeight)
+				cellHeight = max(lineHeight, layout.Size.Height)
+				cellText = woxwidget.TextBlock{
+					Value: value, Width: cellWidthInner, Height: cellHeight, Layout: &layout, LineHeight: lineHeight, AlignmentY: 0.5, Style: style, Color: props.Theme.BodyText,
+				}
 			}
+			rowHeight = max(rowHeight, float32(math.Ceil(float64(cellHeight)))+cellPadV*2)
+			prepared = append(prepared, preparedCell{widget: cellText, background: background})
+		}
+		cells := make([]woxwidget.Widget, 0, columns)
+		for column, cell := range prepared {
 			cells = append(cells, WoxTableGridCell(TableGridCellProps{
-				Width: cellWidth, Height: 38, Color: background, Border: withAlpha(props.Theme.Border, 100),
+				Width: cellWidth, Height: rowHeight, Color: cell.background, Border: withAlpha(props.Theme.Border, 100),
 				Trailing: column < columns-1, Bottom: rowIndex < len(table.rows)-1,
 				Padding: woxwidget.Insets{Left: 8, Right: 8},
-				Child:   woxwidget.Align{Width: cellWidthInner, Height: 38, Vertical: 0.5, Child: cellText},
+				Child:   woxwidget.Align{Width: cellWidthInner, Height: rowHeight, Vertical: 0.5, Child: cell.widget},
 			}))
 		}
 		rows = append(rows, woxwidget.Flex{Axis: woxwidget.Horizontal, Children: cells})
+		totalHeight += rowHeight
 	}
-	height := float32(len(rows)) * 38
-	return WoxTableGridFrame(width, height, withAlpha(props.Theme.Border, 100), woxwidget.ScrollView{
-		Width: width, Height: height, ContentWidth: contentWidth, Horizontal: true,
+	return WoxTableGridFrame(width, totalHeight, withAlpha(props.Theme.Border, 100), woxwidget.ScrollView{
+		Width: width, Height: totalHeight, ContentWidth: contentWidth, Horizontal: true,
 		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows},
 	})
 }

@@ -1,6 +1,7 @@
 package component
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -141,7 +142,7 @@ func MarkdownFieldRuns(runs []MarkdownTextRun) []TextFieldRichRun {
 }
 
 // ProjectMarkdownDocument creates the editor's plain-text backing value and its non-overlapping visual runs.
-func ProjectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle, theme ControlTheme) (string, []MarkdownTextRun, []MarkdownBlockRange) {
+func ProjectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle, theme ControlTheme, customLinkSchemes ...string) (string, []MarkdownTextRun, []MarkdownBlockRange) {
 	var output strings.Builder
 	runs := make([]MarkdownTextRun, 0)
 	ranges := make([]MarkdownBlockRange, 0, len(document.Blocks))
@@ -232,7 +233,7 @@ func ProjectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle
 			if block.Type == markdowndoc.BlockTask && block.Checked {
 				color = theme.TextSecondary
 			}
-			link := MarkdownOpenableLink(inline.link)
+			link := MarkdownCustomLink(inline.link, customLinkSchemes...)
 			if link != "" && color == (woxui.Color{}) {
 				color = DocumentListMarkerColor
 			}
@@ -244,7 +245,7 @@ func ProjectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle
 			runs = append(runs, MarkdownTextRun{
 				Start: textStart + offset, End: textStart + end, Style: style,
 				LineBox: lineBox,
-				Color:   color, Underline: inline.underline || inline.link != "",
+				Color:   color, Underline: inline.underline || link != "",
 				Strike: inline.strike || block.Type == markdowndoc.BlockTask && block.Checked, Background: background,
 			})
 			offset = end
@@ -1034,8 +1035,82 @@ func MarkdownOpenableLink(target string) string {
 	return ""
 }
 
+// ValidateCustomLinkScheme checks that a plugin-declared custom URI scheme uses valid
+// lowercase ASCII scheme syntax and does not shadow built-in or dangerous schemes.
+func ValidateCustomLinkScheme(scheme string) error {
+	if len(scheme) == 0 || len(scheme) > 32 {
+		return fmt.Errorf("customLinkSchemes entry must be 1-32 bytes")
+	}
+	for i := 0; i < len(scheme); i++ {
+		c := scheme[i]
+		if i == 0 {
+			if c < 'a' || c > 'z' {
+				return fmt.Errorf("customLinkSchemes entry %q must start with lowercase a-z", scheme)
+			}
+			continue
+		}
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+			return fmt.Errorf("customLinkSchemes entry %q contains invalid character %q", scheme, c)
+		}
+	}
+	switch scheme {
+	case "http", "https", "mailto", "javascript", "vbscript", "data", "file", "blob", "about":
+		return fmt.Errorf("customLinkSchemes cannot include built-in or disallowed scheme %q", scheme)
+	}
+	return nil
+}
+
+// MarkdownCustomLink accepts external openable links plus explicitly allowlisted custom
+// URI schemes handled by a plugin's onLinkPress callback (for example "obsidian-wiki:...").
+// Unlisted or dangerous schemes are rejected.
+func MarkdownCustomLink(target string, allowedSchemes ...string) string {
+	if link := MarkdownOpenableLink(target); link != "" {
+		return link
+	}
+	if len(allowedSchemes) == 0 {
+		return ""
+	}
+	target = strings.TrimSpace(target)
+	if target == "" || strings.ContainsAny(target, " \t\r\n") {
+		return ""
+	}
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Scheme == "" {
+		return ""
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if ValidateCustomLinkScheme(scheme) != nil {
+		return ""
+	}
+	allowed := false
+	for _, s := range allowedSchemes {
+		if strings.EqualFold(s, scheme) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return ""
+	}
+	if parsed.Opaque == "" && parsed.Host == "" && parsed.Path == "" {
+		return ""
+	}
+	return parsed.String()
+}
+
 // MarkdownLinkAtOffset returns the openable URL under a projected editor offset.
 func MarkdownLinkAtOffset(document markdowndoc.Document, ranges []MarkdownBlockRange, offset int) string {
+	return markdownLinkAtOffset(document, ranges, offset, MarkdownOpenableLink)
+}
+
+// MarkdownCustomLinkAtOffset returns the openable or allowlisted custom-scheme URL under a projected editor offset.
+func MarkdownCustomLinkAtOffset(document markdowndoc.Document, ranges []MarkdownBlockRange, offset int, allowedSchemes ...string) string {
+	return markdownLinkAtOffset(document, ranges, offset, func(target string) string {
+		return MarkdownCustomLink(target, allowedSchemes...)
+	})
+}
+
+func markdownLinkAtOffset(document markdowndoc.Document, ranges []MarkdownBlockRange, offset int, resolve func(string) string) string {
 	if len(document.Blocks) == 0 || len(ranges) == 0 {
 		return ""
 	}
@@ -1054,12 +1129,12 @@ func MarkdownLinkAtOffset(document markdowndoc.Document, ranges []MarkdownBlockR
 		return ""
 	}
 	if runeOffset < len(styles) {
-		if link := MarkdownOpenableLink(styles[runeOffset].link); link != "" {
+		if link := resolve(styles[runeOffset].link); link != "" {
 			return link
 		}
 	}
 	if runeOffset > 0 {
-		return MarkdownOpenableLink(styles[runeOffset-1].link)
+		return resolve(styles[runeOffset-1].link)
 	}
 	return ""
 }
@@ -1410,8 +1485,8 @@ func markdownDocumentSegments(document markdowndoc.Document) []MarkdownDocumentS
 }
 
 // ProjectMarkdownSegment projects one text segment and remaps ranges onto the full document.
-func ProjectMarkdownSegment(document markdowndoc.Document, segment MarkdownDocumentSegment, base woxui.TextStyle, theme ControlTheme) (string, []MarkdownTextRun, []MarkdownBlockRange) {
-	value, runs, ranges := ProjectMarkdownDocument(markdownSegmentDocument(document, segment), base, theme)
+func ProjectMarkdownSegment(document markdowndoc.Document, segment MarkdownDocumentSegment, base woxui.TextStyle, theme ControlTheme, customLinkSchemes ...string) (string, []MarkdownTextRun, []MarkdownBlockRange) {
+	value, runs, ranges := ProjectMarkdownDocument(markdownSegmentDocument(document, segment), base, theme, customLinkSchemes...)
 	for index := range ranges {
 		ranges[index].Block += segment.Start
 	}

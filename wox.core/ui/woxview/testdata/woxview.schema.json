@@ -5640,6 +5640,61 @@
           "minimum": 0,
           "type": "integer"
         },
+        "completions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "insertLink": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "text": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "url": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text",
+                      "url"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "insertText": {
+                "type": "string"
+              },
+              "label": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "type": "object"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
         "contentPadding": {
           "anyOf": [
             {
@@ -5685,6 +5740,15 @@
             "type": "object"
           },
           "maxItems": 500,
+          "type": "array"
+        },
+        "customLinkSchemes": {
+          "items": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
           "type": "array"
         },
         "disabledStyle": {
@@ -5989,6 +6053,16 @@
             }
           ]
         },
+        "onCompletionSelect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "onContextMenu": {
           "anyOf": [
             {
@@ -6030,6 +6104,16 @@
           ]
         },
         "onLinkPress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onTriggerChange": {
           "anyOf": [
             {
               "$ref": "#/$defs/Handler"
@@ -6151,6 +6235,30 @@
               "type": "null"
             }
           ]
+        },
+        "triggers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "prefix": {
+                "maxLength": 8,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "prefix"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "type": "array"
         },
         "value": {
           "type": "string"

@@ -97,12 +97,24 @@ A README editor can start with this tree:
 {"version":1,"root":{"type":"markdown-editor","key":"readme","props":{"value":"# README","sourceMode":true,"onChange":{"$handler":"save"}}}}
 ```
 
+To handle plugin-specific link schemes (such as `obsidian-wiki:`), declare `customLinkSchemes` alongside `onLinkPress`. Only explicitly allowlisted custom schemes are styled and dispatched to `onLinkPress`; unlisted schemes and dangerous schemes are rejected.
+
 The structured document format is defined by [markdowndoc.Document](../../util/markdowndoc/document.go). Its version, block IDs, styles and attachment references are also used in editor events.
 
 For a rich-text notebook, supply `document` and set `attachmentDirectory` to
 `attachments`. This one relative directory name enables file drops and clipboard
 image imports under the owning plugin's durable data folder. The Markdown and JSON
 representations keep attachment IDs independent of the machine's absolute paths.
+
+To provide inline autocomplete (such as `[[` wikilinks or `#` tags), pass
+`triggers` (`[{ "id": "wikilink", "prefix": "[[" }]`) and `onTriggerChange`.
+When the caret enters an active trigger, `onTriggerChange` receives
+`{ "active": true, "triggerId": "...", "query": "..." }` (and `{ "active": false }`
+when dismissed or exited). Supply matching candidates in `completions`
+(`[{ "id": "...", "label": "...", "subtitle": "...", "insertText": "...", "insertLink": { "text": "...", "url": "..." } }]`).
+The editor renders a caret-anchored popover, handles `Up`/`Down`/`Enter`/`Tab`/`Esc`,
+atomically replaces the trigger text while preserving undo history, and emits
+`onCompletionSelect`.
 
 Launcher results can also set `PreviewType` to `woxview` and `PreviewData` to a
 serialized tree. Interactive previews need a unique `WoxViewID` and a callback
@@ -510,7 +522,7 @@ font features the runtime cannot consistently measure and render.
 | `span` | `text`, `onPress`; inline style subset and common interactions; only allowed inside `text` |
 | `markdown` | `content`, `onLinkPress`; links open externally only when the handler is absent |
 | `window-titlebar` | `title`, optional leading and trailing children with explicit widths |
-| `markdown-editor` | `value` or `document`, `revision`, `readOnly`, `changeDebounce` (0–60000 ms, default 0), `zoom`, `onZoomChange`, `showCharacterCount`, `sourceMode`, `showToolbar`, `showSourceToggle`, `toolbarAlign`, `contentPadding`, `edgeFade`, `attachmentDirectory`, `onChange`, `onLinkPress`, `onAttachmentAdd`, `onAttachmentMissing`, `onAttachmentPress` |
+| `markdown-editor` | `value` or `document`, `revision`, `readOnly`, `changeDebounce` (0–60000 ms, default 0), `zoom`, `onZoomChange`, `showCharacterCount`, `sourceMode`, `showToolbar`, `showSourceToggle`, `toolbarAlign`, `contentPadding`, `edgeFade`, `attachmentDirectory`, `customLinkSchemes`, `triggers`, `completions`, `onChange`, `onLinkPress`, `onTriggerChange`, `onCompletionSelect`, `onAttachmentAdd`, `onAttachmentMissing`, `onAttachmentPress` |
 | `image` | exactly one of `icon` (Wox catalog name) or `source` (`imageType`, `imageData`); `fit`: `contain`, `cover`, `fill`. Sources support `base64`, `svg`, `absolute`; catalog icons accept `iconColorMode` |
 | `line-chart` | `values`: up to 4096 evenly spaced numbers in −1e100..1e100; optional `pointLabels` supplies one label per value for the hover readout and X axis; optional accessible `label`. `chart` configures axes, grid, fill and hover; see below. `style.color` sets the line color and `style.height` defaults to 160 logical units |
 | `bar-chart` | `values` and optional `pointLabels` describe categories. Supports positive and negative bars, a zero baseline, configurable axes, colors and local hover. |

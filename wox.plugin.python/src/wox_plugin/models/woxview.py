@@ -712,8 +712,10 @@ class WoxViewMarkdownEditorProps(TypedDict, total=False):
     attachmentDirectory: str
     autofocus: bool
     changeDebounce: int
+    completions: list[WoxViewMarkdownEditorPropsCompletionsItem]
     contentPadding: WoxViewEdges | None
     contextMenu: list[WoxViewMarkdownEditorPropsContextMenuItem]
+    customLinkSchemes: list[str]
     disabledStyle: WoxViewStateStyle | None
     document: WoxViewMarkdownEditorPropsDocumentVariant1 | None
     dragType: str
@@ -729,11 +731,13 @@ class WoxViewMarkdownEditorProps(TypedDict, total=False):
     onAttachmentMissing: WoxViewHandler | None
     onAttachmentPress: WoxViewHandler | None
     onChange: WoxViewHandler | None
+    onCompletionSelect: WoxViewHandler | None
     onContextMenu: WoxViewHandler | None
     onDoubleTap: WoxViewHandler | None
     onFocusChange: WoxViewHandler | None
     onHoverChange: WoxViewHandler | None
     onLinkPress: WoxViewHandler | None
+    onTriggerChange: WoxViewHandler | None
     onZoomChange: WoxViewHandler | None
     pressedStyle: WoxViewStateStyle | None
     readOnly: bool
@@ -749,6 +753,7 @@ class WoxViewMarkdownEditorProps(TypedDict, total=False):
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
+    triggers: list[WoxViewMarkdownEditorPropsTriggersItem]
     value: str
     zoom: float | None
 
@@ -2414,6 +2419,17 @@ class WoxViewLoadingPropsShortcutsItem(TypedDict):
     onPress: WoxViewHandler
 
 
+class WoxViewMarkdownEditorPropsCompletionsItemRequired(TypedDict):
+    id: str
+    label: str
+
+
+class WoxViewMarkdownEditorPropsCompletionsItem(WoxViewMarkdownEditorPropsCompletionsItemRequired, total=False):
+    insertLink: WoxViewMarkdownEditorPropsCompletionsItemInsertLinkVariant1 | None
+    insertText: str
+    subtitle: str
+
+
 class WoxViewMarkdownEditorPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
@@ -2433,6 +2449,11 @@ class WoxViewMarkdownEditorPropsDocumentVariant1(TypedDict, total=False):
 class WoxViewMarkdownEditorPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
+
+
+class WoxViewMarkdownEditorPropsTriggersItem(TypedDict):
+    id: str
+    prefix: str
 
 
 class WoxViewMarkdownPropsContextMenuItemRequired(TypedDict):
@@ -3001,6 +3022,11 @@ class WoxViewWindowTitlebarPropsContextMenuItem(WoxViewWindowTitlebarPropsContex
 class WoxViewWindowTitlebarPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
+
+
+class WoxViewMarkdownEditorPropsCompletionsItemInsertLinkVariant1(TypedDict):
+    text: str
+    url: str
 
 
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItem(TypedDict, total=False):

@@ -79,13 +79,14 @@ type Host struct {
 	hoverAnchors map[woxui.AccessibilityNodeID]*node
 	// pointerInside/pointerAt remember the last in-window pointer so hover can
 	// be recomputed after layout when content moves under a stationary cursor.
-	pointerInside bool
-	pointerAt     woxui.Point
-	rawHovered    woxui.AccessibilityNodeID
-	rawPressed    woxui.AccessibilityNodeID
-	pressed       woxui.AccessibilityNodeID
-	pressedAt     woxui.Point
-	dragging      bool
+	pointerInside    bool
+	pointerAt        woxui.Point
+	rawHovered       woxui.AccessibilityNodeID
+	rawPressed       woxui.AccessibilityNodeID
+	pressed          woxui.AccessibilityNodeID
+	pressedGestureID string
+	pressedAt        woxui.Point
+	dragging         bool
 	// pointerDispatch counts nested Pointer calls so blur handlers can tell a press
 	// from a keyboard focus change. The press blurs on pointer-down and activates on pointer-up.
 	pointerDispatch int
@@ -918,8 +919,13 @@ func (h *Host) reconcileTransientState(oldHovered *node) {
 		}
 	}
 	if h.pressed != 0 && h.nodes[h.pressed] == nil {
-		h.pressed = 0
-		h.dragging = false
+		if replacement := h.gestureNodeByID(h.pressedGestureID); replacement != nil {
+			h.pressed = replacement.id
+		} else {
+			h.pressed = 0
+			h.pressedGestureID = ""
+			h.dragging = false
+		}
 	}
 	if h.lastTapID != 0 && h.nodes[h.lastTapID] == nil {
 		h.lastTapID = 0
@@ -1612,6 +1618,10 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 	if event.Kind == woxui.PointerDown && event.Button == woxui.PointerButtonPrimary {
 		h.updatePointerFocus(target)
 		h.pressed = nodeID(target)
+		h.pressedGestureID = ""
+		if target != nil && target.gesture != nil {
+			h.pressedGestureID = target.gesture.id
+		}
 		h.pressedAt = event.Position
 		h.dragging = false
 		h.selecting = 0
@@ -1657,16 +1667,19 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 			dragTarget = dragTarget.parent
 		}
 	}
+	const selectionDragThresholdSq float32 = 9
+
 	if event.Kind == woxui.PointerMove && dragTarget != nil && dragTarget.gesture != nil && dragTarget.gesture.onDragStart != nil && !h.dragging && h.selecting == 0 && h.panning == 0 {
 		deltaX := event.Position.X - h.pressedAt.X
 		deltaY := event.Position.Y - h.pressedAt.Y
-		if deltaX*deltaX+deltaY*deltaY >= 9 {
+		if deltaX*deltaX+deltaY*deltaY >= selectionDragThresholdSq {
 			h.endObservedPress()
 			if !pressed.gesture.observeDescendants && pressed.gesture.onPressChange != nil {
 				pressed.gesture.onPressChange(false)
 				h.invalidate()
 			}
 			h.pressed = 0
+			h.pressedGestureID = ""
 			h.dragging = true
 			dragTarget.gesture.onDragStart()
 		}
@@ -1676,12 +1689,14 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 		if selector := h.nodes[h.selecting]; selector != nil && selector.gesture != nil && selector.gesture.onSelectionExtend != nil {
 			deltaX := event.Position.X - h.pressedAt.X
 			deltaY := event.Position.Y - h.pressedAt.Y
-			// Any movement counts as a drag so a click without movement still collapses to a caret via tap.
-			if !h.dragging && deltaX*deltaX+deltaY*deltaY >= 1 {
+			// Allow a small click-slop radius so normal clicks on links/carets do not turn into drags.
+			if !h.dragging && deltaX*deltaX+deltaY*deltaY >= selectionDragThresholdSq {
 				h.dragging = true
 			}
-			selector.gesture.onSelectionExtend(selector.localPoint(event.Position))
-			h.invalidate()
+			if h.dragging {
+				selector.gesture.onSelectionExtend(selector.localPoint(event.Position))
+				h.invalidate()
+			}
 		}
 	}
 	if event.Kind == woxui.PointerMove && h.panning != 0 {
@@ -1702,6 +1717,7 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 			h.updatePointerCursor(target, event.Position)
 			h.dragging = false
 			h.pressed = 0
+			h.pressedGestureID = ""
 			if panner != nil && panner.gesture != nil && panner.gesture.onPanEnd != nil {
 				panner.gesture.onPanEnd()
 			}
@@ -1716,7 +1732,7 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 			deltaY := event.Position.Y - h.pressedAt.Y
 			// Native backends may coalesce pointer moves while a complex form is rebuilding. Always
 			// apply the release position so the final drag range is not mistaken for a plain click.
-			if selector != nil && selector.gesture != nil && selector.gesture.onSelectionExtend != nil && deltaX*deltaX+deltaY*deltaY >= 1 {
+			if selector != nil && selector.gesture != nil && selector.gesture.onSelectionExtend != nil && (h.dragging || deltaX*deltaX+deltaY*deltaY >= selectionDragThresholdSq) {
 				selector.gesture.onSelectionExtend(selector.localPoint(event.Position))
 				h.dragging = true
 			}
@@ -1729,6 +1745,7 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 			h.dragging = false
 			if selectingMoved {
 				h.pressed = 0
+				h.pressedGestureID = ""
 				h.invalidate()
 				return
 			}
@@ -1736,12 +1753,14 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 		if h.dragging {
 			h.dragging = false
 			h.pressed = 0
+			h.pressedGestureID = ""
 			return
 		}
 		if target != nil && target.id == h.pressed {
 			h.activatePointerTarget(target, event.Position)
 		}
 		h.pressed = 0
+		h.pressedGestureID = ""
 	}
 }
 
