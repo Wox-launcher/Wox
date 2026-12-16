@@ -1097,7 +1097,6 @@ func (s *session) buildAppStoryPane(width, height float32, elapsed time.Duration
 			"{primary}", st.PrimaryApp.Name,
 		)
 		subline = s.trFmt("i18n:ui_wrapped_story_weekend_sub", "{count}", fmt.Sprintf("%d", st.WeekendCount))
-		visual = s.iconBadge(s.resolveIcon(st.PrimaryApp.Icon, "app:"+st.PrimaryApp.ID, 36), "W", 36, true)
 	case wrapped.AppStoryBriefInfatuation:
 		headline = s.trFmt("i18n:ui_wrapped_story_spike_head",
 			"{month}", fmt.Sprintf("%d", st.SpikeMonth),
@@ -1105,11 +1104,9 @@ func (s *session) buildAppStoryPane(width, height float32, elapsed time.Duration
 			"{primary}", st.PrimaryApp.Name,
 		)
 		subline = s.trFmt("i18n:ui_wrapped_story_spike_sub", "{count}", fmt.Sprintf("%d", st.AfterCount))
-		visual = s.iconBadge(s.resolveIcon(st.PrimaryApp.Icon, "app:"+st.PrimaryApp.ID, 36), firstRuneUpper(st.PrimaryApp.Name), 36, true)
 	case wrapped.AppStoryAllYearCompanion:
 		headline = s.trFmt("i18n:ui_wrapped_story_allyear_head", "{apps}", fmt.Sprintf("%d", s.deps.Report.DistinctApps))
 		subline = s.trFmt("i18n:ui_wrapped_story_allyear_sub", "{primary}", st.PrimaryApp.Name)
-		visual = s.iconBadge(s.resolveIcon(st.PrimaryApp.Icon, "app:"+st.PrimaryApp.ID, 36), "A", 36, true)
 	default:
 		headline = s.trFmt("i18n:ui_wrapped_story_default_head", "{apps}", fmt.Sprintf("%d", s.deps.Report.DistinctApps))
 		subline = s.trFmt("i18n:ui_wrapped_story_default_sub", "{count}", formatComma(s.deps.Report.TotalAppLaunches))
