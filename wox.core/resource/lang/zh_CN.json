@@ -1702,6 +1702,8 @@
   "plugin_feedback_crash_duration": "运行时长",
   "plugin_feedback_crash_version": "版本",
   "plugin_feedback_crash_package": "本机详细包",
+  "plugin_feedback_crash_fingerprint": "崩溃指纹",
+  "plugin_feedback_crash_reason_redacted": "崩溃消息已出于隐私保护隐藏",
   "ui_previous_crash_github_issue": "Wox 上次运行时意外退出。请输入 feedback crash 生成可公开分享的崩溃摘要，并前往 GitHub 提交 Issue。",
   "plugin_feedback_notify_export_failed": "导出诊断报告失败：%s",
   "plugin_feedback_notify_exported": "诊断报告已导出：%s",

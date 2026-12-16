@@ -45,16 +45,18 @@ type Breadcrumb struct {
 
 // CrashIncident records one abnormal exit and its locally generated report.
 type CrashIncident struct {
-	ID         string `json:"id"`
-	DetectedAt int64  `json:"detectedAt"`
-	PID        int    `json:"pid"`
-	ExitCode   int    `json:"exitCode"`
-	Signal     string `json:"signal,omitempty"`
-	DurationMs int64  `json:"durationMs"`
-	ReportPath string `json:"reportPath"`
-	DumpPath   string `json:"dumpPath,omitempty"`
-	Version    string `json:"version"`
-	Prompted   bool   `json:"prompted"`
+	ID         string      `json:"id"`
+	DetectedAt int64       `json:"detectedAt"`
+	PID        int         `json:"pid"`
+	ExitCode   int         `json:"exitCode"`
+	Signal     string      `json:"signal,omitempty"`
+	DurationMs int64       `json:"durationMs"`
+	ReportPath string      `json:"reportPath"`
+	DumpPath   string      `json:"dumpPath,omitempty"`
+	Version    string      `json:"version"`
+	DebugMode  bool        `json:"debugMode,omitempty"`
+	Trace      *CrashTrace `json:"trace,omitempty"`
+	Prompted   bool        `json:"prompted"`
 }
 
 type Manager struct {

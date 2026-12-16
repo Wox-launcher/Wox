@@ -1583,6 +1583,8 @@
   "plugin_feedback_crash_duration": "Длительность",
   "plugin_feedback_crash_version": "Версия",
   "plugin_feedback_crash_package": "Приватный архив на этом устройстве",
+  "plugin_feedback_crash_fingerprint": "ID сбоя",
+  "plugin_feedback_crash_reason_redacted": "Сообщение скрыто для защиты конфиденциальности",
   "ui_previous_crash_github_issue": "В прошлый раз Wox неожиданно завершил работу. Введите feedback crash, чтобы подготовить публичную сводку о сбое и создать issue на GitHub.",
   "plugin_feedback_notify_export_failed": "Не удалось экспортировать диагностику: %s",
   "plugin_feedback_notify_exported": "Диагностика экспортирована: %s",

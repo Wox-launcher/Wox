@@ -1702,6 +1702,8 @@
   "plugin_feedback_crash_duration": "Duration",
   "plugin_feedback_crash_version": "Version",
   "plugin_feedback_crash_package": "Private package on this device",
+  "plugin_feedback_crash_fingerprint": "Crash ID",
+  "plugin_feedback_crash_reason_redacted": "Message omitted for privacy",
   "ui_previous_crash_github_issue": "Wox exited unexpectedly last time. Type feedback crash to prepare a shareable crash summary and create a GitHub issue.",
   "plugin_feedback_notify_export_failed": "Failed to export diagnostics: %s",
   "plugin_feedback_notify_exported": "Diagnostics exported: %s",

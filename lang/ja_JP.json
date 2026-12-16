@@ -1684,6 +1684,8 @@
   "plugin_feedback_crash_duration": "実行時間",
   "plugin_feedback_crash_version": "バージョン",
   "plugin_feedback_crash_package": "この端末の非公開パッケージ",
+  "plugin_feedback_crash_fingerprint": "クラッシュ ID",
+  "plugin_feedback_crash_reason_redacted": "プライバシー保護のためメッセージを省略しました",
   "ui_previous_crash_github_issue": "Wox が前回予期せず終了しました。feedback crash と入力して共有可能なクラッシュサマリーを作成し、GitHub Issue を作成してください。",
   "plugin_feedback_notify_export_failed": "診断情報のエクスポートに失敗しました : %s",
   "plugin_feedback_notify_exported": "診断情報をエクスポートしました : %s",

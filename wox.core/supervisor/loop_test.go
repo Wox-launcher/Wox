@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,6 +59,29 @@ func TestMain(m *testing.M) {
 			data, err := json.Marshal(result)
 			if err != nil || os.WriteFile(filepath.Join(directory, "child-result.json"), data, 0644) != nil {
 				os.Exit(11)
+			}
+		}
+		if mode == "panic-once" || mode == "panic-system-once" || mode == "panic-multiline-once" {
+			directory := os.Getenv(supervisorTestDirEnv)
+			SetDataDirectory(directory)
+			markerPath := filepath.Join(directory, "panicked-once")
+			if _, err := os.Stat(markerPath); os.IsNotExist(err) {
+				_ = os.WriteFile(markerPath, []byte("1"), 0644)
+				m := GetManager()
+				_ = m.EnsureDirectories()
+				if crashFile, err := os.OpenFile(filepath.Join(m.LogDirectory(), "crash.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600); err == nil {
+					_ = debug.SetCrashOutput(crashFile, debug.CrashOptions{})
+					_ = crashFile.Close()
+				}
+				switch mode {
+				case "panic-system-once":
+					debug.SetTraceback("system")
+					panic("runtime error: customer token ABC123")
+				case "panic-multiline-once":
+					panic("bad\ngoroutine 9 [running]:\ncreated by /Users/alice/customer-token\nmain.go:123\n")
+				default:
+					panic("synthetic-private-panic-secret")
+				}
 			}
 		}
 		os.Exit(0)
@@ -166,5 +191,93 @@ func TestSupervisorCapturesShutdownCrashBeforeRunningTask(t *testing.T) {
 	}
 	if _, err := os.Stat(m.taskJournalPath()); !os.IsNotExist(err) {
 		t.Fatalf("completed task journal still exists: %v", err)
+	}
+}
+
+func TestSupervisorCapturesSanitizedGoPanicTrace(t *testing.T) {
+	directory := setupSupervisorTest(t)
+	t.Setenv(supervisorTestModeEnv, "panic-once")
+	t.Setenv(supervisorTestDirEnv, directory)
+	m := GetManager()
+	if code := m.RunSupervisor(context.Background(), []string{os.Args[0], ArgSupervisor}); code != 0 {
+		t.Fatalf("supervisor returned code %d, want 0 after restart", code)
+	}
+	incident, ok := m.LatestCrashIncident()
+	if !ok {
+		t.Fatal("expected recorded crash incident")
+	}
+	if incident.Trace == nil {
+		t.Fatal("expected sanitized trace on crash incident")
+	}
+	if incident.Trace.Source != CrashTraceSourceGoCrashLog || incident.Trace.Kind != CrashTraceKindPanic {
+		t.Fatalf("unexpected trace source/kind: %+v", incident.Trace)
+	}
+	if incident.Trace.Reason != "" || !incident.Trace.ReasonRedacted {
+		t.Fatalf("unexpected trace reason=%q redacted=%t", incident.Trace.Reason, incident.Trace.ReasonRedacted)
+	}
+	if len(incident.Trace.Fingerprint) != 8 {
+		t.Fatalf("expected 8-char fingerprint, got %q", incident.Trace.Fingerprint)
+	}
+	if len(incident.Trace.Goroutines) == 0 || len(incident.Trace.Goroutines[0].Frames) == 0 {
+		t.Fatalf("expected captured stack frames, got %+v", incident.Trace)
+	}
+	preview := FormatCrashTracePreview(incident.Trace, 10, "REDACTED")
+	if strings.Contains(preview, "synthetic-private-panic-secret") {
+		t.Fatalf("panic secret leaked in trace preview:\n%s", preview)
+	}
+}
+
+func TestSupervisorCapturesSanitizedSystemTracebackPanic(t *testing.T) {
+	directory := setupSupervisorTest(t)
+	t.Setenv(supervisorTestModeEnv, "panic-system-once")
+	t.Setenv(supervisorTestDirEnv, directory)
+	m := GetManager()
+	if code := m.RunSupervisor(context.Background(), []string{os.Args[0], ArgSupervisor}); code != 0 {
+		t.Fatalf("supervisor returned code %d, want 0 after restart", code)
+	}
+	incident, ok := m.LatestCrashIncident()
+	if !ok || incident.Trace == nil {
+		t.Fatalf("expected crash incident with trace, got ok=%t incident=%+v", ok, incident)
+	}
+	if incident.Trace.Reason != "" || !incident.Trace.ReasonRedacted {
+		t.Fatalf("forged runtime error leaked: reason=%q redacted=%t", incident.Trace.Reason, incident.Trace.ReasonRedacted)
+	}
+	if len(incident.Trace.Goroutines) == 0 || len(incident.Trace.Goroutines[0].Frames) == 0 {
+		t.Fatalf("expected system traceback goroutines/frames, got %+v", incident.Trace)
+	}
+	if len(incident.Trace.Fingerprint) != 8 {
+		t.Fatalf("expected 8-char fingerprint, got %q", incident.Trace.Fingerprint)
+	}
+	preview := FormatCrashTracePreview(incident.Trace, 10, "REDACTED")
+	for _, forbidden := range []string{"customer", "ABC123"} {
+		if strings.Contains(preview, forbidden) {
+			t.Fatalf("forged panic leaked %q in preview:\n%s", forbidden, preview)
+		}
+	}
+}
+
+func TestSupervisorCapturesSanitizedMultilinePanic(t *testing.T) {
+	directory := setupSupervisorTest(t)
+	t.Setenv(supervisorTestModeEnv, "panic-multiline-once")
+	t.Setenv(supervisorTestDirEnv, directory)
+	m := GetManager()
+	if code := m.RunSupervisor(context.Background(), []string{os.Args[0], ArgSupervisor}); code != 0 {
+		t.Fatalf("supervisor returned code %d, want 0 after restart", code)
+	}
+	incident, ok := m.LatestCrashIncident()
+	if !ok || incident.Trace == nil {
+		t.Fatalf("expected crash incident with trace, got ok=%t incident=%+v", ok, incident)
+	}
+	if incident.Trace.Reason != "" || !incident.Trace.ReasonRedacted {
+		t.Fatalf("expected redacted reason, got reason=%q redacted=%t", incident.Trace.Reason, incident.Trace.ReasonRedacted)
+	}
+	if len(incident.Trace.Goroutines) == 0 || incident.Trace.Goroutines[0].ID == 9 {
+		t.Fatalf("forged goroutine 9 was captured: %+v", incident.Trace.Goroutines)
+	}
+	preview := FormatCrashTracePreview(incident.Trace, 10, "REDACTED")
+	for _, forbidden := range []string{"alice", "customer-token", "main.go:123"} {
+		if strings.Contains(preview, forbidden) {
+			t.Fatalf("multiline panic leaked %q in preview:\n%s", forbidden, preview)
+		}
 	}
 }

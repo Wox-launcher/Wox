@@ -1627,6 +1627,8 @@
   "plugin_feedback_crash_duration": "المدة",
   "plugin_feedback_crash_version": "الإصدار",
   "plugin_feedback_crash_package": "الحزمة الخاصة على هذا الجهاز",
+  "plugin_feedback_crash_fingerprint": "معرّف العطل",
+  "plugin_feedback_crash_reason_redacted": "تم إخفاء الرسالة حفاظًا على الخصوصية",
   "ui_previous_crash_github_issue": "أُغلق Wox بشكل غير متوقع في المرة الماضية. اكتب feedback crash لإعداد ملخص أعطال قابل للمشاركة وإنشاء مشكلة على GitHub.",
   "plugin_feedback_notify_export_failed": "تعذّر تصدير التشخيصات: %s",
   "plugin_feedback_notify_exported": "تم تصدير التشخيصات: %s",

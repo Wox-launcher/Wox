@@ -1583,6 +1583,8 @@
   "plugin_feedback_crash_duration": "Duração",
   "plugin_feedback_crash_version": "Versão",
   "plugin_feedback_crash_package": "Pacote privado neste dispositivo",
+  "plugin_feedback_crash_fingerprint": "ID da falha",
+  "plugin_feedback_crash_reason_redacted": "Mensagem omitida por privacidade",
   "ui_previous_crash_github_issue": "O Wox foi encerrado inesperadamente na última vez. Digite feedback crash para preparar um resumo de falha compartilhável e criar uma issue no GitHub.",
   "plugin_feedback_notify_export_failed": "Falha ao exportar diagnósticos: %s",
   "plugin_feedback_notify_exported": "Diagnósticos exportados: %s",

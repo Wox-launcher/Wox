@@ -117,6 +117,7 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 	for firstLaunch := true; ; firstLaunch = false {
 		ranTask := m.runPendingTask(ctx)
 		childArgs := supervisedChildArgs(args, firstLaunch && !ranTask)
+		baseline := m.captureCrashLogBaseline()
 		cmd, startedAt, startErr := m.startSupervisedChild(ctx, logFile, executable, childArgs)
 		if startErr != nil {
 			return 1
@@ -125,7 +126,7 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 		stopWatch := m.watchUI(ctx, cmd.Process.Pid)
 		waitErr := cmd.Wait()
 		stopWatch()
-		duration := m.recordChildExit(ctx, cmd.Process.Pid, waitErr, startedAt)
+		duration := m.recordChildExit(ctx, cmd.Process.Pid, waitErr, startedAt, baseline)
 		if m.hasPendingTask() {
 			m.logf("child exited with a pending task")
 			continue

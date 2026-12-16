@@ -7,9 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"syscall"
 	"time"
 	"wox/common"
 	"wox/plugin"
@@ -54,29 +52,27 @@ type feedbackQueryTiming struct {
 }
 
 type feedbackCrash struct {
-	Version    string `json:"version,omitempty"`
-	DetectedAt int64  `json:"detectedAt"`
-	ExitCode   int    `json:"exitCode"`
-	Signal     string `json:"signal,omitempty"`
-	DurationMs int64  `json:"durationMs"`
+	Version    string                 `json:"version,omitempty"`
+	DetectedAt int64                  `json:"detectedAt"`
+	ExitCode   int                    `json:"exitCode"`
+	Signal     string                 `json:"signal,omitempty"`
+	DurationMs int64                  `json:"durationMs"`
+	DebugMode  bool                   `json:"debugMode,omitempty"`
+	Trace      *supervisor.CrashTrace `json:"trace,omitempty"`
 }
-
-var feedbackReleaseVersion = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-(alpha|beta|rc)\.[0-9]{1,5})?$`)
 
 // buildFeedbackReport keeps a historical incident independent of the restarted session.
 func buildFeedbackReport(ctx context.Context, incident *supervisor.CrashIncident, snapshotSession func(context.Context) feedbackSession) feedbackReport {
 	report := feedbackReport{SchemaVersion: 1, WoxVersion: updater.CURRENT_VERSION, OS: runtime.GOOS, Arch: runtime.GOARCH, WindowsBuild: util.WindowsBuild()}
 	if incident != nil {
-		crash := &feedbackCrash{DetectedAt: incident.DetectedAt, ExitCode: incident.ExitCode, DurationMs: incident.DurationMs}
-		if feedbackReleaseVersion.MatchString(incident.Version) {
-			crash.Version = incident.Version
-		}
-		// Older incidents can have a free-form wait error in the signal field.
-		for n := syscall.Signal(1); n <= 64; n++ {
-			if n.String() == incident.Signal {
-				crash.Signal = n.String()
-				break
-			}
+		crash := &feedbackCrash{
+			DetectedAt: incident.DetectedAt,
+			ExitCode:   incident.ExitCode,
+			DurationMs: incident.DurationMs,
+			DebugMode:  incident.DebugMode,
+			Version:    supervisor.SanitizeCrashReleaseVersion(incident.Version),
+			Signal:     supervisor.SanitizeCrashSignal(incident.Signal),
+			Trace:      supervisor.SanitizeCrashTrace(incident.Trace),
 		}
 		report.Crash = crash
 		return report
