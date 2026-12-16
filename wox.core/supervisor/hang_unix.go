@@ -16,8 +16,37 @@ import (
 
 const unixUIHeartbeatInterval = 5 * time.Second
 
+var stackCaptureActive atomic.Bool
+
 func (m *Manager) uiHeartbeatPath(pid int) string {
 	return filepath.Join(m.RuntimeDirectory(), fmt.Sprintf("ui-heartbeat-%d", pid))
+}
+
+// StartStackCapture listens for SIGUSR1 to capture a goroutine stack snapshot
+// before UI hang diagnosis or forced shutdown termination.
+func (m *Manager) StartStackCapture(ctx context.Context) {
+	if err := m.EnsureDirectories(); err != nil {
+		m.logf("prepare stack capture directories: %T", err)
+		return
+	}
+	if !stackCaptureActive.CompareAndSwap(false, true) {
+		return
+	}
+	pid := os.Getpid()
+	requests := make(chan os.Signal, 1)
+	signal.Notify(requests, syscall.SIGUSR1)
+	go func() {
+		defer stackCaptureActive.Store(false)
+		defer signal.Stop(requests)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-requests:
+				m.captureGoroutineStacks(pid)
+			}
+		}
+	}()
 }
 
 // StartUIHeartbeat publishes progress only when the UI thread dispatches a posted callback.
@@ -26,12 +55,10 @@ func (m *Manager) StartUIHeartbeat(ctx context.Context, post func(func()) error)
 		m.logf("prepare UI watchdog directories: %T", err)
 		return
 	}
+	m.StartStackCapture(ctx)
 	pid := os.Getpid()
 	path := m.uiHeartbeatPath(pid)
-	requests := make(chan os.Signal, 1)
-	signal.Notify(requests, syscall.SIGUSR1)
 	go func() {
-		defer signal.Stop(requests)
 		interval := unixUIHeartbeatInterval
 		if DebugModeEnabled() {
 			interval = time.Second
@@ -45,8 +72,6 @@ func (m *Manager) StartUIHeartbeat(ctx context.Context, post func(func()) error)
 			select {
 			case <-ctx.Done():
 				return
-			case <-requests:
-				m.captureGoroutineStacks(pid)
 			case at := <-beats:
 				if !initialized {
 					if err := os.WriteFile(path, nil, 0600); err != nil {
@@ -147,4 +172,26 @@ func (m *Manager) captureGoroutineStacks(pid int) {
 	}
 	m.retainNewestCrashFiles(m.CrashDumpsDirectory(), ".txt", retainedCrashArtifacts)
 	m.logf("captured UI hang stacks: pid=%d", pid)
+}
+
+func (m *Manager) requestChildStackSnapshot(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	return syscall.Kill(pid, syscall.SIGUSR1) == nil
+}
+
+func (m *Manager) listPidStackDumps(pid int) map[string]struct{} {
+	if pid <= 0 {
+		return nil
+	}
+	matches, err := filepath.Glob(filepath.Join(m.CrashDumpsDirectory(), fmt.Sprintf("wox-%d-*.txt", pid)))
+	if err != nil || len(matches) == 0 {
+		return nil
+	}
+	result := make(map[string]struct{}, len(matches))
+	for _, match := range matches {
+		result[match] = struct{}{}
+	}
+	return result
 }

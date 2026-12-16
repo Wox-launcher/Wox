@@ -57,3 +57,44 @@ func TestFilesystemPermissionReviewDialogDefaultsCheckedAndSubmits(t *testing.T)
 	require.NoError(t, cancelOutcome.err)
 	require.Nil(t, cancelOutcome.choices)
 }
+
+func TestFilesystemWritePermissionReviewDialogLayoutAndSubmits(t *testing.T) {
+	tr := func(key string) string { return strings.TrimPrefix(key, "ui_") }
+	req := plugin.FilesystemPermissionReviewRequest{
+		PluginID:        "obsidian",
+		Name:            "Obsidian",
+		Reason:          "Edit notes in vault",
+		Icon:            icons.Get(icons.SettingsPlugins),
+		Paths:           []string{"/Users/demo/Documents/MyVault"},
+		Access:          plugin.FilesystemAccessReadWrite,
+		WriteExtensions: []string{".md", ".canvas"},
+	}
+	d := filesystemPermissionReviewDialog{
+		request:  req,
+		tr:       tr,
+		finished: make(chan reviewOutcome, 1),
+	}
+	opts := d.options()
+	require.Equal(t, float64(540), *opts.Window.Width)
+	require.Equal(t, float64(420), *opts.Window.MinWidth)
+
+	doc := opts.Content.Data
+	tree, err := woxview.Parse([]byte(doc))
+	require.NoError(t, err)
+	require.NotNil(t, tree.TitleBar())
+	require.Contains(t, doc, `"type":"tag"`)
+	require.Contains(t, doc, `".md"`)
+	require.Contains(t, doc, `".canvas"`)
+	require.Contains(t, doc, `"type":"divider"`)
+	require.Contains(t, doc, "plugin_filesystem_write_permission_allow")
+
+	payload, err := json.Marshal(map[string]any{
+		"Handler": "apply",
+		"Args":    []any{map[string]bool{"0": true}},
+	})
+	require.NoError(t, err)
+	d.handleEvent(plugin.WindowEvent{Type: plugin.WindowEventWoxView, Data: payload})
+	outcome := <-d.finished
+	require.NoError(t, outcome.err)
+	require.Equal(t, []bool{true}, outcome.choices)
+}

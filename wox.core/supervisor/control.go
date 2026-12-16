@@ -59,6 +59,25 @@ func TakeTaskResult() (TaskResult, bool) {
 	return *response.Result, true
 }
 
+// NotifyShutdown informs the running supervisor that this child is already
+// handling a termination signal so timeout protection and crash policy apply.
+func NotifyShutdown() error {
+	if !GetManager().IsChildArg(os.Args) {
+		return nil
+	}
+	response, err := roundTrip(controlRequest{Op: "notifyShutdown"})
+	if err != nil {
+		return err
+	}
+	if !response.OK {
+		if response.Error == "" {
+			return fmt.Errorf("supervisor rejected shutdown notification")
+		}
+		return fmt.Errorf("%s", response.Error)
+	}
+	return nil
+}
+
 func submitOnce(task Task) error {
 	response, err := roundTrip(controlRequest{Op: "submit", Task: &task})
 	if err != nil {
@@ -79,6 +98,9 @@ func roundTrip(request controlRequest) (controlResponse, error) {
 		return controlResponse{}, err
 	}
 	defer conn.Close()
+	if deadlineConn, ok := conn.(interface{ SetDeadline(time.Time) error }); ok {
+		_ = deadlineConn.SetDeadline(time.Now().Add(500 * time.Millisecond))
+	}
 	if err := json.NewEncoder(conn).Encode(request); err != nil {
 		return controlResponse{}, err
 	}
@@ -91,6 +113,10 @@ func roundTrip(request controlRequest) (controlResponse, error) {
 
 // serveControl handles requests on the endpoint owned by this supervisor.
 func (m *Manager) serveControl(ctx context.Context, listener controlListener) {
+	m.serveControlWithShutdown(ctx, listener, nil)
+}
+
+func (m *Manager) serveControlWithShutdown(ctx context.Context, listener controlListener, onShutdown func()) {
 	go func() {
 		<-ctx.Done()
 		_ = listener.Close()
@@ -100,12 +126,12 @@ func (m *Manager) serveControl(ctx context.Context, listener controlListener) {
 		if err != nil {
 			return
 		}
-		m.handleControl(conn)
+		m.handleControl(conn, onShutdown)
 		_ = conn.Close()
 	}
 }
 
-func (m *Manager) handleControl(conn io.ReadWriteCloser) {
+func (m *Manager) handleControl(conn io.ReadWriteCloser, onShutdown func()) {
 	var request controlRequest
 	if err := json.NewDecoder(io.LimitReader(conn, 1<<20)).Decode(&request); err != nil {
 		_ = json.NewEncoder(conn).Encode(controlResponse{OK: false, Error: err.Error()})
@@ -126,6 +152,10 @@ func (m *Manager) handleControl(conn io.ReadWriteCloser) {
 	case "takeResult":
 		if result, ok := m.takeTaskResult(); ok {
 			response.Result = &result
+		}
+	case "notifyShutdown":
+		if onShutdown != nil {
+			onShutdown()
 		}
 	default:
 		response.OK = false

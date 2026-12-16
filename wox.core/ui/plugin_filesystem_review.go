@@ -58,81 +58,156 @@ func (d *filesystemPermissionReviewDialog) header() reviewNode {
 	}
 }
 
+func (d *filesystemPermissionReviewDialog) writeScopeBullet(text string) reviewNode {
+	return reviewNode{
+		Type:  "row",
+		Props: map[string]any{"style": map[string]any{"gap": "$space2", "alignItems": "start"}},
+		Children: []reviewNode{
+			{Type: "text", Props: map[string]any{"text": "•", "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
+			{Type: "text", Props: map[string]any{"text": text, "style": map[string]any{"flex": 1, "fontSize": "$fontSm", "color": "$textSecondary"}}},
+		},
+	}
+}
+
+func (d *filesystemPermissionReviewDialog) buildPathRow(index int, path string, checked bool) reviewNode {
+	field := strconv.Itoa(index)
+	pathStyle := map[string]any{"fontSize": "$fontMd", "fontWeight": "semibold"}
+	rowStyle := map[string]any{
+		"alignItems": "center",
+		"gap":        "$space3",
+		"padding":    map[string]any{"vertical": "$space2", "horizontal": "$space3"},
+	}
+	if d.isWriteRequest() {
+		pathStyle = map[string]any{"fontSize": "$fontSm", "fontFamily": "monospace", "color": "$text"}
+		rowStyle["backgroundColor"] = "$surface"
+		rowStyle["borderRadius"] = "$radiusSm"
+	}
+	return reviewNode{
+		Type:  "row",
+		Key:   field,
+		Props: map[string]any{"style": rowStyle},
+		Children: []reviewNode{
+			{Type: "column", Props: map[string]any{"style": map[string]any{"flex": 1, "alignItems": "stretch"}}, Children: []reviewNode{
+				{Type: "text", Props: map[string]any{"text": path, "style": pathStyle}},
+			}},
+			{Type: "checkbox", Props: map[string]any{"name": field, "label": path, "value": checked, "revision": d.revision}},
+		},
+	}
+}
+
+func (d *filesystemPermissionReviewDialog) writeBody(rows []reviewNode) reviewNode {
+	tr := d.tr
+	sections := []reviewNode{
+		{Type: "column", Props: map[string]any{"style": map[string]any{"gap": "$space2", "alignItems": "stretch"}}, Children: rows},
+	}
+	if len(d.request.WriteExtensions) > 0 {
+		tags := make([]reviewNode, len(d.request.WriteExtensions))
+		for i, ext := range d.request.WriteExtensions {
+			tags[i] = reviewNode{Type: "tag", Props: map[string]any{"text": ext, "style": map[string]any{"color": "$text"}}}
+		}
+		sections = append(sections,
+			reviewNode{Type: "divider"},
+			reviewNode{
+				Type:  "column",
+				Props: map[string]any{"style": map[string]any{"gap": "$space2", "alignItems": "stretch"}},
+				Children: []reviewNode{
+					{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_extensions_title"), "style": map[string]any{"fontSize": "$fontSm", "fontWeight": "semibold", "color": "$text"}}},
+					{Type: "row", Props: map[string]any{"wrap": true, "style": map[string]any{"gap": "$space2"}}, Children: tags},
+				},
+			},
+		)
+	}
+	sections = append(sections,
+		reviewNode{Type: "divider"},
+		reviewNode{
+			Type:  "column",
+			Props: map[string]any{"style": map[string]any{"gap": "$space2", "alignItems": "stretch"}},
+			Children: []reviewNode{
+				{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_scope_title"), "style": map[string]any{"fontSize": "$fontSm", "fontWeight": "semibold", "color": "$text"}}},
+				{
+					Type:  "column",
+					Props: map[string]any{"style": map[string]any{"gap": "$space2", "alignItems": "stretch"}},
+					Children: []reviewNode{
+						d.writeScopeBullet(tr("ui_plugin_filesystem_write_permission_scope_read")),
+						d.writeScopeBullet(tr("ui_plugin_filesystem_write_permission_scope_modify")),
+						d.writeScopeBullet(tr("ui_plugin_filesystem_write_permission_scope_mkdir")),
+						d.writeScopeBullet(tr("ui_plugin_filesystem_write_permission_scope_delete")),
+						d.writeScopeBullet(tr("ui_plugin_filesystem_write_permission_scope_background")),
+					},
+				},
+			},
+		},
+	)
+	return reviewNode{
+		Type: "scroll",
+		Props: map[string]any{"style": map[string]any{
+			"flex": 1, "alignItems": "stretch", "borderWidth": 1, "borderColor": "$border", "borderRadius": "$radiusMd",
+		}},
+		Children: []reviewNode{
+			{Type: "column", Props: map[string]any{"style": map[string]any{"padding": "$space3", "gap": "$space3", "alignItems": "stretch"}}, Children: sections},
+		},
+	}
+}
+
 func (d *filesystemPermissionReviewDialog) document() string {
 	tr := d.tr
 	rows := make([]reviewNode, len(d.request.Paths))
 	for n, path := range d.request.Paths {
-		field := strconv.Itoa(n)
 		checked := true
 		if d.revision > 0 {
 			checked = d.bulkValue
 		}
-		rows[n] = reviewNode{
-			Type: "row",
-			Key:  field,
-			Props: map[string]any{"style": map[string]any{
-				"alignItems": "center",
-				"gap":        "$space3",
-				"padding":    map[string]any{"vertical": "$space2", "horizontal": "$space3"},
-			}},
-			Children: []reviewNode{
-				{Type: "column", Props: map[string]any{"style": map[string]any{"flex": 1, "alignItems": "stretch"}}, Children: []reviewNode{
-					{Type: "text", Props: map[string]any{"text": path, "style": map[string]any{"fontSize": "$fontMd", "fontWeight": "semibold"}}},
-				}},
-				{Type: "checkbox", Props: map[string]any{"name": field, "label": path, "value": checked, "revision": d.revision}},
-			},
-		}
+		rows[n] = d.buildPathRow(n, path, checked)
 	}
-	list := reviewNode{Type: "scroll", Props: map[string]any{"style": map[string]any{
+	allowKey := "ui_plugin_filesystem_permission_allow"
+	body := reviewNode{Type: "scroll", Props: map[string]any{"style": map[string]any{
 		"flex": 1, "alignItems": "stretch", "borderWidth": 1, "borderColor": "$border", "borderRadius": "$radiusMd",
 	}}, Children: rows}
-	allowKey := "ui_plugin_filesystem_permission_allow"
 	if d.isWriteRequest() {
 		allowKey = "ui_plugin_filesystem_write_permission_allow"
+		body = d.writeBody(rows)
+	}
+	footerAlign := "end"
+	if d.isWriteRequest() {
+		footerAlign = "center"
 	}
 	footer := reviewNode{Type: "row", Props: map[string]any{"style": map[string]any{
-		"justifyContent": "end", "alignItems": "end", "gap": "$space2",
+		"justifyContent": "end", "alignItems": footerAlign, "gap": "$space2",
 	}}, Children: []reviewNode{
 		{Type: "button", Props: map[string]any{"label": tr("ui_cancel"), "style": map[string]any{"fontSize": "$fontMd"}, "onPress": map[string]string{"$handler": "cancel"}}},
 		{Type: "submit", Props: map[string]any{"label": tr(allowKey), "style": map[string]any{"fontSize": "$fontMd"}, "variant": "primary"}},
 	}}
+	var leftChildren []reviewNode
 	if len(d.request.Paths) > 1 {
-		bulk := reviewNode{Type: "row", Props: map[string]any{"wrap": true, "style": map[string]any{"flex": 1, "gap": "$space1"}}, Children: []reviewNode{
+		leftChildren = append(leftChildren, reviewNode{Type: "row", Props: map[string]any{"wrap": true, "style": map[string]any{"gap": "$space1"}}, Children: []reviewNode{
 			{Type: "button", Props: map[string]any{"label": tr("ui_select_all"), "variant": "text", "style": map[string]any{"fontSize": "$fontMd"}, "onPress": map[string]string{"$handler": "selectAll"}}},
 			{Type: "button", Props: map[string]any{"label": tr("ui_deselect_all"), "variant": "text", "style": map[string]any{"fontSize": "$fontMd"}, "onPress": map[string]string{"$handler": "deselectAll"}}},
-		}}
-		footer.Children = append([]reviewNode{bulk}, footer.Children...)
+		}})
 	}
-	formChildren := []reviewNode{d.header(), list}
 	if d.isWriteRequest() {
-		var writeDetails []reviewNode
-		if len(d.request.WriteExtensions) > 0 {
-			writeDetails = append(writeDetails,
-				reviewNode{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_extensions_title"), "style": map[string]any{"fontSize": "$fontSm", "fontWeight": "semibold"}}},
-				reviewNode{Type: "text", Props: map[string]any{"text": strings.Join(d.request.WriteExtensions, "  "), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
-			)
-		}
-		writeDetails = append(writeDetails,
-			reviewNode{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_scope_title"), "style": map[string]any{"fontSize": "$fontSm", "fontWeight": "semibold"}}},
-			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_read"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
-			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_modify"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
-			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_mkdir"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
-			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_delete"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
-			reviewNode{Type: "text", Props: map[string]any{"text": "• " + tr("ui_plugin_filesystem_write_permission_scope_background"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
-			reviewNode{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_delete_note"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
-			reviewNode{Type: "text", Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_revoke_note"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}}},
-		)
-		formChildren = append(formChildren, reviewNode{
-			Type:     "column",
-			Props:    map[string]any{"style": map[string]any{"gap": "$space1", "alignItems": "stretch"}},
-			Children: writeDetails,
+		leftChildren = append(leftChildren, reviewNode{
+			Type:  "text",
+			Props: map[string]any{"text": tr("ui_plugin_filesystem_write_permission_revoke_note"), "style": map[string]any{"fontSize": "$fontSm", "color": "$textSecondary"}},
 		})
 	}
-	formChildren = append(formChildren, footer)
+	if len(leftChildren) == 1 {
+		if leftChildren[0].Props["style"] == nil {
+			leftChildren[0].Props["style"] = map[string]any{}
+		}
+		leftChildren[0].Props["style"].(map[string]any)["flex"] = 1
+		footer.Children = append([]reviewNode{leftChildren[0]}, footer.Children...)
+	} else if len(leftChildren) > 1 {
+		leftCol := reviewNode{
+			Type:     "column",
+			Props:    map[string]any{"style": map[string]any{"flex": 1, "gap": "$space1", "alignItems": "stretch"}},
+			Children: leftChildren,
+		}
+		footer.Children = append([]reviewNode{leftCol}, footer.Children...)
+	}
 	form := reviewNode{Type: "form", Props: map[string]any{
 		"onSubmit": map[string]string{"$handler": "apply"},
 		"style":    map[string]any{"flex": 1, "padding": "$space4", "gap": "$space3", "alignItems": "stretch"},
-	}, Children: formChildren}
+	}, Children: []reviewNode{d.header(), body, footer}}
 	root := reviewNode{Type: "column", Props: map[string]any{"style": map[string]any{"alignItems": "stretch"}}, Children: []reviewNode{
 		{Type: "window-titlebar", Props: map[string]any{"title": d.title()}}, form,
 	}}
@@ -143,16 +218,18 @@ func (d *filesystemPermissionReviewDialog) document() string {
 func (d *filesystemPermissionReviewDialog) options() plugin.CreateWindowOption {
 	width := float64(560)
 	height := float64(250 + 48*min(len(d.request.Paths), 6))
+	minWidth, minHeight := float64(380), float64(260)
 	if d.isWriteRequest() {
-		height += 210
-		if len(d.request.WriteExtensions) > 0 {
-			height += 40
+		width = 540
+		height = float64(485 + 48*min(max(len(d.request.Paths)-1, 0), 4))
+		if len(d.request.WriteExtensions) == 0 {
+			height -= 48
 		}
+		minWidth, minHeight = 420, 420
 	}
 	if strings.TrimSpace(d.request.Reason) != "" {
 		height += 28
 	}
-	minWidth, minHeight := float64(380), float64(260)
 	movable, resizable, focusable, topmost := true, true, true, true
 	centerOffset := float64(0)
 	return plugin.CreateWindowOption{

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"sync/atomic"
 	"wox/ai"
 	"wox/analytics"
 	"wox/cloudsync"
@@ -282,6 +283,21 @@ func run() {
 	}
 
 	supervisor.GetManager().RecordRunStart(ctx, supervisor.GetManager().IsChildArg(os.Args))
+	if supervisor.GetManager().IsChildArg(os.Args) {
+		supervisor.GetManager().StartStackCapture(ctx)
+	}
+	var gracefulExitReady atomic.Bool
+	installShutdownSignalHandler(func(sig os.Signal) {
+		signalCtx := util.NewTraceContext()
+		util.GetLogger().Info(signalCtx, fmt.Sprintf("received termination signal: %s", sig))
+		_ = supervisor.NotifyShutdown()
+		if gracefulExitReady.Load() {
+			ui.GetUIManager().ExitApp(signalCtx)
+			return
+		}
+		supervisor.GetManager().MarkCleanExit(signalCtx)
+		os.Exit(0)
+	})
 
 	util.GetLogger().Info(ctx, "no existing instance found, proceeding with full startup")
 	util.LogPlatformDiagnostics(ctx)
@@ -402,6 +418,7 @@ func run() {
 
 	// Start plugins before registering the collected hotkeys.
 	plugin.GetPluginManager().Start(ctx, shareUI)
+	gracefulExitReady.Store(true)
 	ai.SetModelProviders(woxSetting.AIProviders.Get())
 	ai.StartModelCatalog(ctx, func() { shareUI.ReloadChatResources(ctx, "capabilities") })
 

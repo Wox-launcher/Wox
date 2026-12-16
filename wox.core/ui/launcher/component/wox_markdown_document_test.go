@@ -146,20 +146,58 @@ func TestMarkdownTaskDropAndNudgeDest(t *testing.T) {
 	}
 }
 
-func TestProjectMarkdownDocumentShrinksASingleParagraphSeparator(t *testing.T) {
-	document := markdowndoc.Document{Blocks: []markdowndoc.Block{
-		{Type: markdowndoc.BlockParagraph, Text: "first"},
-		{Type: markdowndoc.BlockParagraph},
-		{Type: markdowndoc.BlockParagraph, Text: "second"},
-	}}
-	value, runs, _ := ProjectMarkdownDocument(document, woxui.TextStyle{Size: 14}, ControlTheme{})
-	if value != "first\n\nsecond" {
-		t.Fatalf("projection = %q, want the separator block to stay in the text", value)
+func TestProjectMarkdownDocumentKeepsEmptyParagraphFullHeight(t *testing.T) {
+	style := woxui.TextStyle{Size: 14}
+	cases := []struct {
+		name  string
+		first string
+		next  markdowndoc.Block
+	}{
+		{name: "paragraph-blank-paragraph", first: "first", next: markdowndoc.Block{Type: markdowndoc.BlockParagraph, Text: "second"}},
+		{name: "paragraph-blank-heading", first: "FCP", next: markdowndoc.Block{Type: markdowndoc.BlockHeading2, Text: "v2.0.0.beta3"}},
 	}
-	lines := textFieldRichLines(value, nil, woxui.TextStyle{Size: 14}, 400, true, MarkdownFieldRuns(runs))
-	layout := textFieldLayoutLines(lines, 24)
-	if layout.box(1) != markdownParagraphGap || layout.top(2) != 24+markdownParagraphGap {
-		t.Fatalf("separator line box %v top %v, want a %v gap instead of a full line", layout.box(1), layout.top(2), markdownParagraphGap)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			document := markdowndoc.Document{Blocks: []markdowndoc.Block{
+				{Type: markdowndoc.BlockParagraph, Text: tc.first},
+				{Type: markdowndoc.BlockParagraph},
+				tc.next,
+			}}
+			value, runs, _ := ProjectMarkdownDocument(document, style, ControlTheme{})
+			wantValue := tc.first + "\n\n" + tc.next.Text
+			if value != wantValue {
+				t.Fatalf("projection = %q, want %q", value, wantValue)
+			}
+			fields := MarkdownFieldRuns(runs)
+			lines := textFieldRichLines(value, nil, style, 400, true, fields)
+			layout := textFieldLayoutLines(lines, 24)
+			if layout.box(1) != 24 || layout.top(1) != 24+markdownParagraphGap || layout.top(2) != 24+markdownParagraphGap+24 {
+				t.Fatalf("empty line box=%v top1=%v top2=%v, want box=24 top1=%v top2=%v",
+					layout.box(1), layout.top(1), layout.top(2), 24+markdownParagraphGap, 24+markdownParagraphGap+24)
+			}
+
+			caretOffset := utf8.RuneCountInString(tc.first + "\n")
+			state := woxui.TextEditingState{
+				Text:      value,
+				Selection: woxui.TextSelection{Anchor: caretOffset, Focus: caretOffset},
+			}
+			caret := textFieldCursorRect(state, style, fields, 1000, 24, 0, woxui.Rect{Width: 400, Height: 200}, true, nil, textFieldWrap{})
+			if caret.Height != 24 || caret.Y != 24+markdownParagraphGap {
+				t.Fatalf("caret on empty line = %+v, want Height=24 Y=%v", caret, 24+markdownParagraphGap)
+			}
+
+			typed := markdowndoc.Document{Blocks: []markdowndoc.Block{
+				{Type: markdowndoc.BlockParagraph, Text: tc.first},
+				{Type: markdowndoc.BlockParagraph, Text: "a"},
+				tc.next,
+			}}
+			typedValue, typedRuns, _ := ProjectMarkdownDocument(typed, style, ControlTheme{})
+			typedLines := textFieldRichLines(typedValue, nil, style, 400, true, MarkdownFieldRuns(typedRuns))
+			typedLayout := textFieldLayoutLines(typedLines, 24)
+			if typedLayout.top(1) != 24+markdownParagraphGap {
+				t.Fatalf("line 1 top after typing = %v, want %v", typedLayout.top(1), 24+markdownParagraphGap)
+			}
+		})
 	}
 }
 
@@ -189,8 +227,9 @@ func TestProjectMarkdownDocumentKeepsExtraBlankLinesFullHeight(t *testing.T) {
 	value, runs, _ := ProjectMarkdownDocument(document, woxui.TextStyle{Size: 14}, ControlTheme{})
 	lines := textFieldRichLines(value, nil, woxui.TextStyle{Size: 14}, 400, true, MarkdownFieldRuns(runs))
 	layout := textFieldLayoutLines(lines, 24)
-	if layout.top(len(lines)-1) != 24*3 {
-		t.Fatalf("tops end at %v across %d lines, want two full blank lines", layout.top(len(lines)-1), len(lines))
+	if layout.box(1) != 24 || layout.box(2) != 24 || layout.top(len(lines)-1) != 24*3+markdownParagraphGap {
+		t.Fatalf("boxes=(%v,%v) tops end at %v across %d lines, want two full blank lines plus paragraph gap",
+			layout.box(1), layout.box(2), layout.top(len(lines)-1), len(lines))
 	}
 }
 

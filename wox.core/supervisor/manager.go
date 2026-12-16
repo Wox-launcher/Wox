@@ -45,16 +45,17 @@ type Breadcrumb struct {
 
 // CrashIncident records one abnormal exit and its locally generated report.
 type CrashIncident struct {
-	ID         string `json:"id"`
-	DetectedAt int64  `json:"detectedAt"`
-	PID        int    `json:"pid"`
-	ExitCode   int    `json:"exitCode"`
-	Signal     string `json:"signal,omitempty"`
-	DurationMs int64  `json:"durationMs"`
-	ReportPath string `json:"reportPath"`
-	DumpPath   string `json:"dumpPath,omitempty"`
-	Version    string `json:"version"`
-	Prompted   bool   `json:"prompted"`
+	ID         string      `json:"id"`
+	DetectedAt int64       `json:"detectedAt"`
+	PID        int         `json:"pid"`
+	ExitCode   int         `json:"exitCode"`
+	Signal     string      `json:"signal,omitempty"`
+	DurationMs int64       `json:"durationMs"`
+	ReportPath string      `json:"reportPath"`
+	DumpPath   string      `json:"dumpPath,omitempty"`
+	Reason     CrashReason `json:"reason,omitempty"`
+	Version    string      `json:"version"`
+	Prompted   bool        `json:"prompted"`
 }
 
 type Manager struct {
@@ -198,7 +199,7 @@ func (m *Manager) RecordUIExit(ctx context.Context, pid int, waitErr error, expe
 	m.AppendBreadcrumb(ctx, "ui_process_exit", map[string]any{"pid": pid, "exitCode": exitCode, "signal": signalName, "expected": expected})
 }
 
-func (m *Manager) RecordSupervisorExit(ctx context.Context, pid int, waitErr error, durationMs int64) {
+func (m *Manager) RecordSupervisorExit(ctx context.Context, pid int, waitErr error, durationMs int64, cleanExit bool) {
 	exitCode, signalName := ResolveProcessExit(waitErr)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -207,7 +208,7 @@ func (m *Manager) RecordSupervisorExit(ctx context.Context, pid int, waitErr err
 	state.ChildPid = pid
 	state.LastCoreExitCode = exitCode
 	state.LastCoreSignal = signalName
-	state.LastCleanExit = waitErr == nil
+	state.LastCleanExit = cleanExit
 	state.LastHeartbeatAt = time.Now().UnixMilli()
 	_ = m.SaveState(state)
 	m.AppendBreadcrumb(ctx, "core_child_exit", map[string]any{"pid": pid, "exitCode": exitCode, "signal": signalName, "durationMs": durationMs})
@@ -262,6 +263,10 @@ func (m *Manager) trimBreadcrumbsIfOversized() {
 
 // ExportCrash writes an automatic report outside the manually reset diagnostics session.
 func (m *Manager) ExportCrash(ctx context.Context) (string, error) {
+	return m.exportCrashWithArtifact(ctx, "")
+}
+
+func (m *Manager) exportCrashWithArtifact(ctx context.Context, artifactPath string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -275,14 +280,14 @@ func (m *Manager) ExportCrash(ctx context.Context) (string, error) {
 		}
 		exportPath = filepath.Join(m.CrashReportsDirectory(), fmt.Sprintf("wox-crash-%s-%d.zip", time.Now().Format("20060102-150405.000"), suffix))
 	}
-	path, err := m.exportLocked(ctx, exportPath)
+	path, err := m.exportLocked(ctx, exportPath, artifactPath)
 	if err == nil {
 		m.retainNewestCrashFiles(m.CrashReportsDirectory(), ".zip", retainedCrashArtifacts)
 	}
 	return path, err
 }
 
-func (m *Manager) exportLocked(ctx context.Context, exportPath string) (string, error) {
+func (m *Manager) exportLocked(ctx context.Context, exportPath string, artifactPath string) (string, error) {
 	file, err := os.OpenFile(exportPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return "", err
@@ -297,6 +302,9 @@ func (m *Manager) exportLocked(ctx context.Context, exportPath string) (string, 
 	m.addMetadata(zipWriter)
 	m.addMacOSCrashReports(zipWriter)
 	m.addWindowsCrashDumps(zipWriter)
+	if artifactPath != "" && strings.HasSuffix(strings.ToLower(artifactPath), ".txt") {
+		_ = addExistingFile(zipWriter, artifactPath, filepath.ToSlash(filepath.Join("diagnostics", "dumps", filepath.Base(artifactPath))))
+	}
 	// Full dumps can exhaust disk space during compression or finalization.
 	// Do not report success or retain a corrupt ZIP when those writes fail.
 	zipErr := zipWriter.Close()

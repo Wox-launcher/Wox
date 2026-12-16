@@ -3,11 +3,31 @@
 package supervisor
 
 import (
+	"context"
+	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 
 	"golang.org/x/sys/windows"
 )
+
+func watchShutdownSignals(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, os.Interrupt)
+}
+
+func signalChildTerminate(int) error { return nil }
+
+func signalChildKill(pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return process.Kill()
+}
 
 const windowsProcessStillActive = 259
 

@@ -21,7 +21,13 @@ var (
 )
 
 // Windows probes the native message loop directly.
+func (*Manager) StartStackCapture(context.Context) {}
+
 func (*Manager) StartUIHeartbeat(context.Context, func(func()) error) {}
+
+func (*Manager) requestChildStackSnapshot(int) bool { return false }
+
+func (*Manager) listPidStackDumps(int) map[string]struct{} { return nil }
 
 // watchUI probes hidden as well as visible top-level windows from outside Wox.
 // WM_NULL must be dispatched by the owning thread, so background Go activity

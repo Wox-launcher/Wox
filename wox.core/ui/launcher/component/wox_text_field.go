@@ -81,7 +81,7 @@ type TextFieldRichRun struct {
 	// BlockGap adds space after the visual line that ends at End.
 	// Lines wrapped inside the run keep the normal line box.
 	BlockGap float32
-	// LineBox reserves vertical space for this run or an empty separator line.
+	// LineBox reserves minimum vertical space for visual lines containing this run.
 	LineBox float32
 }
 
@@ -1882,10 +1882,7 @@ func textFieldLayoutLines(lines []textFieldLine, lineHeight float32) textFieldLi
 	for index, line := range lines {
 		height := lineHeight
 		if line.box > 0 {
-			height = line.box
-			if line.start != line.end {
-				height = max(height, lineHeight)
-			}
+			height = max(line.box, lineHeight)
 		}
 		layout.tops[index] = y
 		layout.boxes[index] = height

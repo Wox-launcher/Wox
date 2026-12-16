@@ -3,14 +3,116 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	crashLoopWindow             = 30 * time.Second
-	crashRestartDelay           = 500 * time.Millisecond
 	maxConsecutiveCrashRestarts = 2
+	childStderrTailMaxBytes     = 4096
 )
+
+var (
+	crashRestartDelay = 500 * time.Millisecond
+	supervisorGOOS    = runtime.GOOS
+)
+
+// CrashReason identifies why a supervised child exit was recorded as a crash.
+type CrashReason string
+
+const CrashReasonShutdownTimeout CrashReason = "shutdown_timeout"
+
+// childExitDisposition classifies why a supervised Wox child exited so
+// recording, crash capture, and restart decisions share one source of truth.
+type childExitDisposition int
+
+const (
+	childExitClean childExitDisposition = iota
+	childExitTerminated
+	childExitDisplayDisconnected
+	childExitDisplayUnavailable
+	childExitShutdownTimeout
+	childExitCrash
+)
+
+func (d childExitDisposition) String() string {
+	switch d {
+	case childExitClean:
+		return "clean"
+	case childExitTerminated:
+		return "terminated"
+	case childExitDisplayDisconnected:
+		return "display_disconnected"
+	case childExitDisplayUnavailable:
+		return "display_unavailable"
+	case childExitShutdownTimeout:
+		return "shutdown_timeout"
+	default:
+		return "crash"
+	}
+}
+
+func (d childExitDisposition) isCleanExit() bool {
+	return d == childExitClean || d == childExitTerminated || d == childExitDisplayDisconnected
+}
+
+func (d childExitDisposition) shouldCaptureCrash() bool {
+	return d == childExitCrash || d == childExitShutdownTimeout
+}
+
+func (d childExitDisposition) crashReason() CrashReason {
+	if d == childExitShutdownTimeout {
+		return CrashReasonShutdownTimeout
+	}
+	return ""
+}
+
+// stderrTailBuffer retains only the last childStderrTailMaxBytes of child stderr
+// so exit classification can inspect fatal GDK/X11 messages without unbounded memory growth.
+type stderrTailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *stderrTailBuffer) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if len(p) >= childStderrTailMaxBytes {
+		if cap(b.buf) < childStderrTailMaxBytes {
+			b.buf = make([]byte, childStderrTailMaxBytes)
+		} else {
+			b.buf = b.buf[:childStderrTailMaxBytes]
+		}
+		copy(b.buf, p[len(p)-childStderrTailMaxBytes:])
+		return len(p), nil
+	}
+
+	total := len(b.buf) + len(p)
+	if total <= childStderrTailMaxBytes {
+		b.buf = append(b.buf, p...)
+		return len(p), nil
+	}
+
+	overflow := total - childStderrTailMaxBytes
+	kept := len(b.buf) - overflow
+	copy(b.buf[:kept], b.buf[overflow:])
+	b.buf = b.buf[:kept]
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *stderrTailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
+}
 
 var preserveRestartArgs = []string{ArgDebugMode}
 
@@ -42,23 +144,88 @@ func supervisedChildArgs(args []string, firstLaunch bool) []string {
 	return childArgs
 }
 
+func classifyChildExit(waitErr error, stderrTail string, shutdownTimedOut bool) childExitDisposition {
+	exitCode, signalName := ResolveProcessExit(waitErr)
+	return classifyChildExitStatus(supervisorGOOS, exitCode, signalName, stderrTail, shutdownTimedOut)
+}
+
+func classifyChildExitStatus(goos string, exitCode int, signalName string, stderrTail string, shutdownTimedOut bool) childExitDisposition {
+	if shutdownTimedOut {
+		return childExitShutdownTimeout
+	}
+	if exitCode == 0 && signalName == "" {
+		return childExitClean
+	}
+	if isTerminationSignalForOS(goos, signalName) {
+		return childExitTerminated
+	}
+	if goos != "linux" || exitCode != 1 || signalName != "" {
+		return childExitCrash
+	}
+
+	var sawDisplayUnavailable bool
+	for _, rawLine := range strings.Split(stderrTail, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if isLinuxDisplayDisconnectedLine(line) {
+			return childExitDisplayDisconnected
+		}
+		if strings.Contains(line, "woxui: GTK could not connect to a Linux display") {
+			sawDisplayUnavailable = true
+		}
+	}
+	if sawDisplayUnavailable {
+		return childExitDisplayUnavailable
+	}
+	return childExitCrash
+}
+
+func isTerminationSignalForOS(goos string, signalName string) bool {
+	if goos != "linux" && goos != "darwin" {
+		return false
+	}
+	return signalName == "terminated" || signalName == "interrupt" || signalName == "hangup"
+}
+
+func isLinuxDisplayDisconnectedLine(line string) bool {
+	if strings.Contains(line, "Gdk-Message:") &&
+		(strings.Contains(line, "Error reading events from display:") ||
+			strings.Contains(line, "Error flushing display:") ||
+			strings.Contains(line, "Lost connection to Wayland compositor.")) {
+		return true
+	}
+	if strings.Contains(line, "Fatal IO error") && strings.Contains(line, "on X server") {
+		return true
+	}
+	if strings.Contains(line, "XIO:") && strings.Contains(line, "fatal IO error") && strings.Contains(line, "on X server") {
+		return true
+	}
+	if strings.Contains(line, "X connection to ") && strings.Contains(line, " broken") {
+		return true
+	}
+	return false
+}
+
 // recordChildExit preserves crash evidence even when an accepted task will replace user data next.
-func (m *Manager) recordChildExit(ctx context.Context, pid int, waitErr error, startedAt time.Time) time.Duration {
+func (m *Manager) recordChildExit(ctx context.Context, pid int, waitErr error, startedAt time.Time, stderrTail string, shutdownTimedOut bool, preCapturedDumpPath string) (time.Duration, childExitDisposition) {
 	duration := time.Since(startedAt)
 	durationMs := duration.Milliseconds()
 	exitCode, _ := ResolveProcessExit(waitErr)
+	disposition := classifyChildExit(waitErr, stderrTail, shutdownTimedOut)
 	m.logf("child exited: pid=%d durationMs=%d exitCode=%d", pid, durationMs, exitCode)
-	m.RecordSupervisorExit(ctx, pid, waitErr, durationMs)
-	if waitErr != nil {
-		m.captureCrash(ctx, pid, waitErr, startedAt, durationMs)
+	m.RecordSupervisorExit(ctx, pid, waitErr, durationMs, disposition.isCleanExit())
+	if disposition.shouldCaptureCrash() {
+		m.captureCrash(ctx, pid, waitErr, startedAt, durationMs, disposition.crashReason(), preCapturedDumpPath)
 	}
-	return duration
+	return duration, disposition
 }
 
 // captureCrash persists diagnostics before any replacement Wox process starts.
-func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, startedAt time.Time, durationMs int64) {
-	dumpPath := m.waitForCrashArtifacts(pid, startedAt)
-	exportPath, exportErr := m.ExportCrash(ctx)
+func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, startedAt time.Time, durationMs int64, reason CrashReason, preCapturedDumpPath string) {
+	dumpPath := preCapturedDumpPath
+	if dumpPath == "" {
+		dumpPath = m.waitForCrashArtifacts(pid, startedAt)
+	}
+	exportPath, exportErr := m.exportCrashWithArtifact(ctx, dumpPath)
 	if exportErr != nil {
 		m.logf("crash report export failed: %T", exportErr)
 		return
@@ -74,6 +241,7 @@ func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, star
 		DurationMs: durationMs,
 		ReportPath: exportPath,
 		DumpPath:   dumpPath,
+		Reason:     reason,
 		Version:    currentVersion(),
 	}
 	if saveErr := m.SaveCrashIncident(incident); saveErr != nil {
@@ -82,7 +250,11 @@ func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, star
 	if dumpPath != "" {
 		m.logf("crash dump captured")
 	}
-	m.logf("crash report exported")
+	if reason != "" {
+		m.logf("crash report exported: reason=%s", reason)
+	} else {
+		m.logf("crash report exported")
+	}
 }
 
 // nextCrashRestart resets the crash budget after a stable run and bounds startup crash loops.

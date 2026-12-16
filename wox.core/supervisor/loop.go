@@ -10,11 +10,17 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 const parentWaitTimeout = 10 * time.Second
 const parentWaitWithTask = 30 * time.Second
+
+var (
+	shutdownGraceTimeout       = 5 * time.Second
+	shutdownStackCaptureWindow = 1 * time.Second
+)
 
 // logStartup records the supervisor process itself, separate from the Wox child log.
 func (m *Manager) logStartup() {
@@ -91,9 +97,18 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 	}
 	// Close synchronously before main calls os.Exit, including removal of our Unix socket.
 	defer listener.Close()
+	signalCtx, stopSignals := watchShutdownSignals(ctx)
+	defer stopSignals()
+	shutdownCtx, triggerShutdown := context.WithCancel(signalCtx)
+	defer triggerShutdown()
+	var childNotifiedShutdown atomic.Bool
+
 	controlCtx, stopControl := context.WithCancel(ctx)
 	defer stopControl()
-	go m.serveControl(controlCtx, listener)
+	go m.serveControlWithShutdown(controlCtx, listener, func() {
+		childNotifiedShutdown.Store(true)
+		triggerShutdown()
+	})
 
 	waitParentPid := parseWaitParentPid(args)
 	if waitParentPid > 0 {
@@ -101,7 +116,11 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 		if m.hasPendingTask() {
 			timeout = parentWaitWithTask
 		}
-		if err := m.waitForParentExit(ctx, waitParentPid, timeout); err != nil {
+		if err := m.waitForParentExit(shutdownCtx, waitParentPid, timeout); err != nil {
+			if shutdownCtx.Err() != nil && ctx.Err() == nil {
+				m.logf("supervisor received shutdown signal while waiting for parent exit")
+				return 0
+			}
 			m.logf("parent exit not confirmed; leaving accepted task queued: %T", err)
 			return 1
 		}
@@ -115,22 +134,50 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 
 	consecutiveCrashes := 0
 	for firstLaunch := true; ; firstLaunch = false {
+		if shutdownCtx.Err() != nil {
+			return 0
+		}
 		ranTask := m.runPendingTask(ctx)
+		if shutdownCtx.Err() != nil {
+			m.logf("supervisor received shutdown signal during task execution; supervisor will stop")
+			return 0
+		}
 		childArgs := supervisedChildArgs(args, firstLaunch && !ranTask)
-		cmd, startedAt, startErr := m.startSupervisedChild(ctx, logFile, executable, childArgs)
+		cmd, stderrTail, startedAt, startErr := m.startSupervisedChild(ctx, logFile, executable, childArgs)
 		if startErr != nil {
 			return 1
 		}
 
 		stopWatch := m.watchUI(ctx, cmd.Process.Pid)
-		waitErr := cmd.Wait()
+		waitErr, shutdownRequested, shutdownTimedOut, preKillDumpPath := m.waitForSupervisedChild(ctx, shutdownCtx, &childNotifiedShutdown, cmd)
 		stopWatch()
-		duration := m.recordChildExit(ctx, cmd.Process.Pid, waitErr, startedAt)
+		duration, disposition := m.recordChildExit(ctx, cmd.Process.Pid, waitErr, startedAt, stderrTail.String(), shutdownTimedOut, preKillDumpPath)
+		switch disposition {
+		case childExitTerminated:
+			m.logf("child exited due to termination signal; supervisor will stop")
+			return 0
+		case childExitDisplayDisconnected:
+			m.logf("Linux display connection closed; supervisor will stop")
+			return 0
+		case childExitDisplayUnavailable:
+			m.logf("Linux display unavailable; supervisor will stop")
+			return 1
+		case childExitShutdownTimeout:
+			m.logf("child shutdown timed out; supervisor will stop")
+			return 1
+		}
+		if shutdownRequested {
+			if disposition == childExitClean {
+				return 0
+			}
+			m.logf("child crashed during shutdown; supervisor will stop")
+			return 1
+		}
 		if m.hasPendingTask() {
 			m.logf("child exited with a pending task")
 			continue
 		}
-		if waitErr == nil {
+		if disposition == childExitClean {
 			return 0
 		}
 
@@ -145,25 +192,105 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 		}
 		m.logf("restarting Wox after crash: attempt=%d delayMs=%d", consecutiveCrashes, crashRestartDelay.Milliseconds())
 		m.AppendBreadcrumb(ctx, "crash_restart_scheduled", map[string]any{"attempt": consecutiveCrashes, "delayMs": crashRestartDelay.Milliseconds()})
-		time.Sleep(crashRestartDelay)
+		timer := time.NewTimer(crashRestartDelay)
+		select {
+		case <-shutdownCtx.Done():
+			timer.Stop()
+			m.logf("supervisor received shutdown signal during restart delay; supervisor will stop")
+			return 0
+		case <-timer.C:
+		}
 	}
 }
 
-func (m *Manager) startSupervisedChild(ctx context.Context, logFile io.Writer, executable string, childArgs []string) (*exec.Cmd, time.Time, error) {
+// waitForSupervisedChild forwards shutdown signals to the child and captures
+// goroutine stacks before force-killing a stalled shutdown.
+func (m *Manager) waitForSupervisedChild(ctx context.Context, shutdownCtx context.Context, childNotifiedShutdown *atomic.Bool, cmd *exec.Cmd) (error, bool, bool, string) {
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- cmd.Wait()
+	}()
+
+	select {
+	case err := <-waitDone:
+		return err, shutdownCtx.Err() != nil, false, ""
+	case <-shutdownCtx.Done():
+	}
+
+	pid := cmd.Process.Pid
+	if childNotifiedShutdown.Load() {
+		m.logf("child reported shutdown; waiting for exit: pid=%d timeoutMs=%d", pid, shutdownGraceTimeout.Milliseconds())
+	} else {
+		m.logf("supervisor received shutdown signal; stopping child: pid=%d timeoutMs=%d", pid, shutdownGraceTimeout.Milliseconds())
+		_ = signalChildTerminate(pid)
+	}
+
+	graceTimer := time.NewTimer(shutdownGraceTimeout)
+	defer graceTimer.Stop()
+	select {
+	case err := <-waitDone:
+		return err, true, false, ""
+	case <-graceTimer.C:
+	}
+
+	m.logf("child shutdown exceeded grace period; capturing goroutine stacks before force kill: pid=%d timeoutMs=%d", pid, shutdownGraceTimeout.Milliseconds())
+	dumpPath, exitedErr, exited := m.captureChildStacksBeforeKill(pid, waitDone)
+	if exited {
+		m.logf("child exited before force kill: pid=%d", pid)
+		return exitedErr, true, false, dumpPath
+	}
+
+	m.AppendBreadcrumb(ctx, "shutdown_timeout", map[string]any{"pid": pid, "timeoutMs": shutdownGraceTimeout.Milliseconds()})
+	m.logf("forcing child termination after shutdown timeout: pid=%d", pid)
+	_ = signalChildKill(pid)
+	err := <-waitDone
+	return err, true, true, dumpPath
+}
+
+func (m *Manager) captureChildStacksBeforeKill(pid int, waitDone <-chan error) (string, error, bool) {
+	existing := m.listPidStackDumps(pid)
+	if !m.requestChildStackSnapshot(pid) {
+		return "", nil, false
+	}
+
+	deadline := time.NewTimer(shutdownStackCaptureWindow)
+	defer deadline.Stop()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case err := <-waitDone:
+			return "", err, true
+		case <-deadline.C:
+			return "", nil, false
+		case <-ticker.C:
+			for path := range m.listPidStackDumps(pid) {
+				if _, seen := existing[path]; !seen {
+					m.logf("captured pre-kill goroutine stacks: pid=%d", pid)
+					return path, nil, false
+				}
+			}
+		}
+	}
+}
+
+func (m *Manager) startSupervisedChild(ctx context.Context, logFile io.Writer, executable string, childArgs []string) (*exec.Cmd, *stderrTailBuffer, time.Time, error) {
+	stderrTail := &stderrTailBuffer{}
 	cmd := exec.Command(executable, childArgs...)
 	cmd.Env = os.Environ()
 	cmd.Dir = executableDirectory(executable)
 	cmd.Stdout = io.MultiWriter(logFile)
-	cmd.Stderr = io.MultiWriter(logFile)
+	cmd.Stderr = io.MultiWriter(logFile, stderrTail)
 	hideWindow(cmd)
 	startedAt := time.Now()
 	m.logf("starting child: argumentCount=%d", len(childArgs))
 	if err := cmd.Start(); err != nil {
 		m.logf("failed to start child: %T", err)
-		return nil, startedAt, err
+		return nil, stderrTail, startedAt, err
 	}
 	m.AppendBreadcrumb(ctx, "supervisor_child_started", map[string]any{"pid": cmd.Process.Pid})
-	return cmd, startedAt, nil
+	return cmd, stderrTail, startedAt, nil
 }
 
 // waitForParentExit confirms that the launching Wox released its files before any task or child starts.

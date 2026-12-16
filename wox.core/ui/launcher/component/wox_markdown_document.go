@@ -43,7 +43,7 @@ type MarkdownTextRun struct {
 	ListMarker string
 	// BlockGap is extra space after the visual line that ends this run.
 	BlockGap float32
-	// LineBox reserves vertical space for this run or an empty separator line.
+	// LineBox reserves minimum vertical space for visual lines containing this run.
 	LineBox float32
 }
 
@@ -80,8 +80,7 @@ var markdownDocInlineRules = []struct {
 var markdownDocOrderedPrefix = regexp.MustCompile(`^\d+\. `)
 
 // markdownParagraphGap is the extra space after a prose block in the rich document view.
-// Four units is a slight separation on the 24-unit line box, not a blank line.
-// An explicit empty paragraph still renders as that full empty line.
+// An explicit empty paragraph still renders as a full empty line.
 const markdownParagraphGap = float32(8)
 
 // FieldRun converts a document decoration into a generic text-field run.
@@ -253,11 +252,6 @@ func ProjectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle
 		if markdownParagraphSeparates(document.Blocks, index) {
 			markdownMarkParagraphGap(runs, textEnd, markdownParagraphGapSize(base))
 		}
-		if markdownDocSeparatorParagraph(document.Blocks, index) {
-			// A markdown blank line is the paragraph break. Keep the block so editing
-			// can still land here, but draw it as the slight gap instead of a full line.
-			runs = append(runs, MarkdownTextRun{Start: textStart, End: textEnd, LineBox: markdownParagraphGapSize(base)})
-		}
 	}
 	return output.String(), runs, ranges
 }
@@ -272,38 +266,13 @@ func markdownParagraphGapSize(base woxui.TextStyle) float32 {
 }
 
 // markdownParagraphSeparates reports whether this prose block should open space before the next one.
-// A following empty paragraph already is that space, so another gap would stack on the blank line.
+// Keeping the gap before an empty paragraph keeps the newly inserted line and caret at the same Y
+// position when the user starts typing or backspaces it.
 func markdownParagraphSeparates(blocks []markdowndoc.Block, index int) bool {
 	if index < 0 || index+1 >= len(blocks) {
 		return false
 	}
 	block := blocks[index]
-	if strings.TrimSpace(block.Text) == "" {
-		return false
-	}
-	switch block.Type {
-	case markdowndoc.BlockParagraph, markdowndoc.BlockHeading1, markdowndoc.BlockHeading2, markdowndoc.BlockHeading3:
-	default:
-		return false
-	}
-	next := blocks[index+1]
-	return next.Type != markdowndoc.BlockParagraph || strings.TrimSpace(next.Text) != ""
-}
-
-// markdownDocSeparatorParagraph reports an empty paragraph that only separates two prose blocks.
-// Extra blank lines and the caret gaps around images stay full height.
-func markdownDocSeparatorParagraph(blocks []markdowndoc.Block, index int) bool {
-	if index <= 0 || index+1 >= len(blocks) {
-		return false
-	}
-	block := blocks[index]
-	if block.Type != markdowndoc.BlockParagraph || strings.TrimSpace(block.Text) != "" {
-		return false
-	}
-	return markdownDocProseBlock(blocks[index-1]) && markdownDocProseBlock(blocks[index+1])
-}
-
-func markdownDocProseBlock(block markdowndoc.Block) bool {
 	if strings.TrimSpace(block.Text) == "" {
 		return false
 	}

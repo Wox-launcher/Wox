@@ -59,6 +59,35 @@ func TestMain(m *testing.M) {
 				os.Exit(11)
 			}
 		}
+		if mode == "linux-display-disconnected" || mode == "linux-display-unavailable" || mode == "plain-exit-1" {
+			attemptPath := filepath.Join(os.Getenv(supervisorTestDirEnv), "launch-attempts")
+			attempts, err := os.ReadFile(attemptPath)
+			if err != nil && !os.IsNotExist(err) {
+				os.Exit(8)
+			}
+			attempts = append(attempts, 'x')
+			if err := os.WriteFile(attemptPath, attempts, 0644); err != nil {
+				os.Exit(9)
+			}
+			if len(attempts) > maxConsecutiveCrashRestarts+1 {
+				if handleUnixTestChildMode(mode) {
+					os.Exit(0)
+				}
+				os.Exit(0)
+			}
+			switch mode {
+			case "linux-display-disconnected":
+				_, _ = os.Stderr.WriteString("Gdk-Message: 18:12:36.661: Error reading events from display: 断开的管道\n")
+			case "linux-display-unavailable":
+				_, _ = os.Stderr.WriteString("woxui: GTK could not connect to a Linux display\n")
+			default:
+				_, _ = os.Stderr.WriteString("unexpected fatal error\n")
+			}
+			os.Exit(1)
+		}
+		if handleUnixTestChildMode(mode) {
+			os.Exit(0)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -166,5 +195,80 @@ func TestSupervisorCapturesShutdownCrashBeforeRunningTask(t *testing.T) {
 	}
 	if _, err := os.Stat(m.taskJournalPath()); !os.IsNotExist(err) {
 		t.Fatalf("completed task journal still exists: %v", err)
+	}
+}
+
+func TestSupervisorStopsCleanlyOnLinuxDisplayDisconnect(t *testing.T) {
+	directory := setupSupervisorTest(t)
+	previousGOOS := supervisorGOOS
+	supervisorGOOS = "linux"
+	t.Cleanup(func() { supervisorGOOS = previousGOOS })
+
+	t.Setenv(supervisorTestModeEnv, "linux-display-disconnected")
+	t.Setenv(supervisorTestDirEnv, directory)
+	m := GetManager()
+	if code := m.RunSupervisor(context.Background(), []string{os.Args[0], ArgSupervisor}); code != 0 {
+		t.Fatalf("display disconnect returned code %d, want 0", code)
+	}
+	attempts, err := os.ReadFile(filepath.Join(directory, "launch-attempts"))
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("child launches=%d error=%v, want 1", len(attempts), err)
+	}
+	if incidents := m.ListCrashIncidents(); len(incidents) != 0 {
+		t.Fatalf("recorded %d crash incidents, want 0", len(incidents))
+	}
+	if state := m.LoadState(); !state.LastCleanExit {
+		t.Fatalf("LastCleanExit = false, want true")
+	}
+	if reports, _ := filepath.Glob(filepath.Join(m.CrashReportsDirectory(), "*.zip")); len(reports) != 0 {
+		t.Fatalf("exported crash reports %v, want none", reports)
+	}
+}
+
+func TestSupervisorStopsWithoutCrashOnLinuxDisplayUnavailable(t *testing.T) {
+	directory := setupSupervisorTest(t)
+	previousGOOS := supervisorGOOS
+	supervisorGOOS = "linux"
+	t.Cleanup(func() { supervisorGOOS = previousGOOS })
+
+	t.Setenv(supervisorTestModeEnv, "linux-display-unavailable")
+	t.Setenv(supervisorTestDirEnv, directory)
+	m := GetManager()
+	if code := m.RunSupervisor(context.Background(), []string{os.Args[0], ArgSupervisor}); code != 1 {
+		t.Fatalf("display unavailable returned code %d, want 1", code)
+	}
+	attempts, err := os.ReadFile(filepath.Join(directory, "launch-attempts"))
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("child launches=%d error=%v, want 1", len(attempts), err)
+	}
+	if incidents := m.ListCrashIncidents(); len(incidents) != 0 {
+		t.Fatalf("recorded %d crash incidents, want 0", len(incidents))
+	}
+	if state := m.LoadState(); state.LastCleanExit {
+		t.Fatalf("LastCleanExit = true, want false")
+	}
+	if reports, _ := filepath.Glob(filepath.Join(m.CrashReportsDirectory(), "*.zip")); len(reports) != 0 {
+		t.Fatalf("exported crash reports %v, want none", reports)
+	}
+}
+
+func TestSupervisorStillTreatsPlainExitOneAsCrashOnLinux(t *testing.T) {
+	directory := setupSupervisorTest(t)
+	previousGOOS := supervisorGOOS
+	supervisorGOOS = "linux"
+	t.Cleanup(func() { supervisorGOOS = previousGOOS })
+
+	t.Setenv(supervisorTestModeEnv, "plain-exit-1")
+	t.Setenv(supervisorTestDirEnv, directory)
+	m := GetManager()
+	if code := m.RunSupervisor(context.Background(), []string{os.Args[0], ArgSupervisor}); code != 1 {
+		t.Fatalf("plain exit 1 returned code %d, want 1", code)
+	}
+	attempts, err := os.ReadFile(filepath.Join(directory, "launch-attempts"))
+	if err != nil || len(attempts) != maxConsecutiveCrashRestarts+1 {
+		t.Fatalf("child launches=%d error=%v, want %d", len(attempts), err, maxConsecutiveCrashRestarts+1)
+	}
+	if incidents := m.ListCrashIncidents(); len(incidents) != maxConsecutiveCrashRestarts+1 {
+		t.Fatalf("retained %d crash incidents, want %d", len(incidents), maxConsecutiveCrashRestarts+1)
 	}
 }

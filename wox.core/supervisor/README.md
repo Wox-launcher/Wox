@@ -16,6 +16,8 @@ Crash monitoring is the process loop, not a queued task:
 
 - A clean exit with no accepted task stops the supervisor.
 - An abnormal exit is recorded and Wox is restarted within a small limit.
+- On Linux, expected display-server disconnection during session logout/shutdown stops the supervisor cleanly without recording a crash incident, and startup failure with no available Linux display stops without recording a crash or restarting.
+- On Linux and macOS, `SIGTERM`, `SIGINT`, and `SIGHUP` trigger graceful shutdown without recording a crash or restarting. Both supervisor signals and child termination signals (reported over the control connection) share the same shutdown path. Display disconnects, termination signals, and active shutdowns stop the supervisor without running queued tasks (leaving them in the journal) or launching new children after a running task finishes. If cleanup crashes, diagnostics are preserved without restarting; after the 5-second grace period, the supervisor requests a goroutine stack snapshot via `SIGUSR1`, lets the child exit cleanly if it finishes during stack capture, and otherwise records a `shutdown_timeout` crash incident and force-kills the child without restarting.
 - An accepted task runs after the process has exited, and then Wox starts again.
 - If the launching Wox process does not exit within the wait limit, the supervisor stops without running tasks or launching another Wox. An accepted task remains in the journal for a later launch.
 - An abnormal exit is captured before any accepted task runs, including crashes during shutdown.

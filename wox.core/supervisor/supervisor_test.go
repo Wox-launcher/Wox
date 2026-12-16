@@ -208,3 +208,208 @@ func TestExportCrashExcludesHistoricalLogsAndDirectoryPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestStderrTailBuffer(t *testing.T) {
+	var buf stderrTailBuffer
+	_, _ = buf.Write([]byte("hello "))
+	_, _ = buf.Write([]byte("world"))
+	if got := buf.String(); got != "hello world" {
+		t.Fatalf("small writes = %q, want %q", got, "hello world")
+	}
+
+	chunk := strings.Repeat("a", 3000)
+	_, _ = buf.Write([]byte(chunk))
+	_, _ = buf.Write([]byte("TAIL"))
+	got := buf.String()
+	if len(got) != 3000+len("hello world")+len("TAIL") {
+		t.Fatalf("under-limit total length = %d", len(got))
+	}
+
+	_, _ = buf.Write([]byte(strings.Repeat("b", 2000)))
+	got = buf.String()
+	if len(got) != childStderrTailMaxBytes {
+		t.Fatalf("chunked overflow length = %d, want %d", len(got), childStderrTailMaxBytes)
+	}
+	if !strings.HasSuffix(got, "TAIL"+strings.Repeat("b", 2000)) {
+		t.Fatalf("chunked overflow did not retain tail")
+	}
+
+	large := strings.Repeat("x", childStderrTailMaxBytes) + "END"
+	_, _ = buf.Write([]byte(large))
+	got = buf.String()
+	if len(got) != childStderrTailMaxBytes {
+		t.Fatalf("single large write length = %d, want %d", len(got), childStderrTailMaxBytes)
+	}
+	if !strings.HasSuffix(got, "END") || strings.Contains(got, "TAIL") {
+		t.Fatalf("single large write did not replace buffer with trailing bytes")
+	}
+}
+
+func TestClassifyChildExitStatus(t *testing.T) {
+	if got := classifyChildExit(nil, "Gdk-Message: 18:12:36.661: Error reading events from display: Broken pipe\n", false); got != childExitClean {
+		t.Fatalf("nil waitErr = %s, want %s", got, childExitClean)
+	}
+	if got := classifyChildExit(nil, "", true); got != childExitShutdownTimeout {
+		t.Fatalf("shutdownTimedOut = %s, want %s", got, childExitShutdownTimeout)
+	}
+
+	tests := []struct {
+		name             string
+		goos             string
+		exitCode         int
+		signalName       string
+		stderrTail       string
+		shutdownTimedOut bool
+		want             childExitDisposition
+	}{
+		{
+			name:       "wayland read events broken pipe",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "Gdk-Message: 18:12:36.661: Error reading events from display: 断开的管道\n",
+			want:       childExitDisplayDisconnected,
+		},
+		{
+			name:       "wayland flush display",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "Gdk-Message: 18:12:36.661: Error flushing display: Broken pipe\r\n",
+			want:       childExitDisplayDisconnected,
+		},
+		{
+			name:       "wayland lost connection",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "Gdk-Message: 18:12:36.661: Lost connection to Wayland compositor.\n",
+			want:       childExitDisplayDisconnected,
+		},
+		{
+			name:       "gdk x11 fatal io error",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "wox: Fatal IO error 11 (Resource temporarily unavailable) on X server :0.\n",
+			want:       childExitDisplayDisconnected,
+		},
+		{
+			name:       "xlib fatal io error",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "XIO:  fatal IO error 104 (Connection reset by peer) on X server \":0\"\n",
+			want:       childExitDisplayDisconnected,
+		},
+		{
+			name:       "x11 connection broken",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "X connection to :0 broken (explicit kill or server shutdown).\n",
+			want:       childExitDisplayDisconnected,
+		},
+		{
+			name:       "no linux display on startup",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "woxui: GTK could not connect to a Linux display\n",
+			want:       childExitDisplayUnavailable,
+		},
+		{
+			name:       "non-linux ignores linux patterns",
+			goos:       "darwin",
+			exitCode:   1,
+			stderrTail: "Gdk-Message: 18:12:36.661: Error reading events from display: Broken pipe\n",
+			want:       childExitCrash,
+		},
+		{
+			name:       "generic fatal io error without x server is crash",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "Fatal IO error in plugin host\n",
+			want:       childExitCrash,
+		},
+		{
+			name:       "split across lines does not match",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "Gdk-Message: warning\nError reading events from display: Broken pipe\n",
+			want:       childExitCrash,
+		},
+		{
+			name:       "plain exit 1 is crash",
+			goos:       "linux",
+			exitCode:   1,
+			stderrTail: "unexpected error\n",
+			want:       childExitCrash,
+		},
+		{
+			name:       "non-1 exit code is crash",
+			goos:       "linux",
+			exitCode:   2,
+			stderrTail: "Gdk-Message: 18:12:36.661: Error reading events from display: Broken pipe\n",
+			want:       childExitCrash,
+		},
+		{
+			name:       "signaled exit is crash",
+			goos:       "linux",
+			exitCode:   -1,
+			signalName: "killed",
+			stderrTail: "Gdk-Message: 18:12:36.661: Error reading events from display: Broken pipe\n",
+			want:       childExitCrash,
+		},
+		{
+			name:       "unix sigterm is terminated",
+			goos:       "linux",
+			exitCode:   -1,
+			signalName: "terminated",
+			want:       childExitTerminated,
+		},
+		{
+			name:       "unix sigint is terminated",
+			goos:       "darwin",
+			exitCode:   -1,
+			signalName: "interrupt",
+			want:       childExitTerminated,
+		},
+		{
+			name:       "unix sighup is terminated",
+			goos:       "linux",
+			exitCode:   -1,
+			signalName: "hangup",
+			want:       childExitTerminated,
+		},
+		{
+			name:       "windows terminated string is crash",
+			goos:       "windows",
+			exitCode:   -1,
+			signalName: "terminated",
+			want:       childExitCrash,
+		},
+		{
+			name:       "segfault is crash",
+			goos:       "linux",
+			exitCode:   -1,
+			signalName: "segmentation fault",
+			want:       childExitCrash,
+		},
+		{
+			name:             "shutdown timeout overrides signal",
+			goos:             "linux",
+			exitCode:         -1,
+			signalName:       "killed",
+			shutdownTimedOut: true,
+			want:             childExitShutdownTimeout,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyChildExitStatus(tc.goos, tc.exitCode, tc.signalName, tc.stderrTail, tc.shutdownTimedOut); got != tc.want {
+				t.Fatalf("classifyChildExitStatus() = %s, want %s", got, tc.want)
+			}
+		})
+	}
+	if !childExitTerminated.isCleanExit() || childExitTerminated.shouldCaptureCrash() {
+		t.Fatalf("childExitTerminated flags mismatch")
+	}
+	if childExitShutdownTimeout.isCleanExit() || !childExitShutdownTimeout.shouldCaptureCrash() || childExitShutdownTimeout.crashReason() != CrashReasonShutdownTimeout {
+		t.Fatalf("childExitShutdownTimeout flags mismatch")
+	}
+}
