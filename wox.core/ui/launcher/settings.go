@@ -9,6 +9,7 @@ import (
 	"time"
 	"wox/network"
 	woxcomponent "wox/ui/launcher/component"
+	"wox/ui/launcher/decoration"
 	"wox/util/diagnostic"
 
 	"wox/common"
@@ -125,6 +126,7 @@ type settingsData struct {
 	ShowPerformanceTailPluginQuery        bool
 	ShowPerformanceTailBackendPrepared    bool
 	ShowPerformanceTailUIReceived         bool `json:"ShowPerformanceTailUiReceived"`
+	DebugHolidayDecoration                string
 }
 
 type queryHotkeySetting struct {
@@ -781,6 +783,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		ShowPerformanceTailPluginQuery:        loaded.ShowPerformanceTailPluginQuery,
 		ShowPerformanceTailBackendPrepared:    loaded.ShowPerformanceTailBackendPrepared,
 		ShowPerformanceTailUIReceived:         loaded.ShowPerformanceTailUIReceived,
+		DebugHolidayDecoration:                loaded.DebugHolidayDecoration,
 	}, nil
 }
 
@@ -1671,6 +1674,26 @@ func appearanceFontInsertIndex(items []settingItem) int {
 	return min(5, len(items))
 }
 
+func debugHolidayDecorationSettingItem(current string) settingItem {
+	all := decoration.All()
+	choices := make([]settingChoice, 0, len(all)+1)
+	choices = append(choices, settingChoice{value: "", label: "Automatic"})
+	value := ""
+	for _, d := range all {
+		choices = append(choices, settingChoice{value: d.ID, label: d.NameKey})
+		if d.ID == current {
+			value = current
+		}
+	}
+	return settingItem{
+		key:         "DebugHolidayDecoration",
+		title:       "Holiday decoration preview",
+		description: "Preview any registered holiday decoration without changing the system date",
+		value:       value,
+		choices:     choices,
+	}
+}
+
 func primaryGlanceSettingItem(snapshot settingsSnapshot) settingItem {
 	appearance := snapshot.appearance
 	current := snapshot.general.Data.PrimaryGlance
@@ -1794,6 +1817,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "ShowPerformanceTailPluginQuery", title: "Plugin query timing", description: "Show time spent querying each plugin", value: boolValue(data.ShowPerformanceTailPluginQuery), choices: boolChoices, disabled: performanceDisabled},
 			{key: "ShowPerformanceTailBackendPrepared", title: "Backend prepared timing", description: "Show time until core prepared the response", value: boolValue(data.ShowPerformanceTailBackendPrepared), choices: boolChoices, disabled: performanceDisabled},
 			{key: "ShowPerformanceTailUiReceived", title: "UI received timing", description: "Show time until the Go UI received the result", value: boolValue(data.ShowPerformanceTailUIReceived), choices: boolChoices, disabled: performanceDisabled},
+			debugHolidayDecorationSettingItem(data.DebugHolidayDecoration),
 		}
 	case "updates":
 		if data.ManagedUpdateCommand != "" {

@@ -134,12 +134,17 @@ func TestLocalizedDebugSettings(t *testing.T) {
 				"ui_debug_show_performance_tail_backend_prepared_tips": "显示后端耗时",
 				"ui_debug_show_performance_tail_ui_received":           "UI 收到结果时间",
 				"ui_debug_show_performance_tail_ui_received_tips":      "显示 UI 接收耗时",
+				"ui_debug_holiday_decoration":                          "节日装饰预览",
+				"ui_debug_holiday_decoration_tips":                     "直接切换预览所有可用的节日装饰效果，无需修改系统时间",
+				"ui_debug_holiday_decoration_auto":                     "自动",
+				"ui_holiday_decoration_winter_snow":                    "冬日飘雪",
+				"ui_holiday_decoration_new_year":                       "元旦烟火",
 			},
 		},
 	})
 	items := settingItems("debug", settingsData{})
-	wantTitles := []string{"同步服务地址", "显示分数尾标", "显示性能尾标", "批次", "插件执行时间", "后端准备发送时间", "UI 收到结果时间"}
-	wantDescriptions := []string{"切换后退出当前同步账户", "显示排序分数", "显示查询耗时", "显示批次", "显示插件耗时", "显示后端耗时", "显示 UI 接收耗时"}
+	wantTitles := []string{"同步服务地址", "显示分数尾标", "显示性能尾标", "批次", "插件执行时间", "后端准备发送时间", "UI 收到结果时间", "节日装饰预览"}
+	wantDescriptions := []string{"切换后退出当前同步账户", "显示排序分数", "显示查询耗时", "显示批次", "显示插件耗时", "显示后端耗时", "显示 UI 接收耗时", "直接切换预览所有可用的节日装饰效果，无需修改系统时间"}
 	for index := range items {
 		items[index] = app.generalSettings.localizedSettingItem(items[index])
 		if items[index].title != wantTitles[index] || items[index].description != wantDescriptions[index] {

@@ -27,6 +27,7 @@ const (
 )
 
 var christmasSnow = Definition{
+	ID:               "winter_snow",
 	NameKey:          "i18n:ui_holiday_decoration_winter_snow",
 	PeriodStartingIn: annualPeriod{From: monthDay{time.December, 1}, Through: monthDay{time.December, 25}}.startingIn,
 	Height:           winterSnowHeight,

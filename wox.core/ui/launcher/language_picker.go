@@ -69,6 +69,7 @@ func (a *App) reloadLanguagePicker() error {
 	if err := a.runOnUI("apply language picker result", func() {
 		a.generalSettings.languagePicker.setCatalog(catalog)
 		a.generalSettings.Update(func(data *settingsData) { data.LangCode = a.language.activeCode() })
+		a.syncHolidayDecoration()
 	}); err != nil {
 		return err
 	}

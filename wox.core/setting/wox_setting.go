@@ -140,6 +140,7 @@ type WoxSetting struct {
 	ShowPerformanceTailPluginQuery     *WoxSettingValue[bool]
 	ShowPerformanceTailBackendPrepared *WoxSettingValue[bool]
 	ShowPerformanceTailUiReceived      *WoxSettingValue[bool]
+	DebugHolidayDecoration             *WoxSettingValue[string]
 
 	// LastWindowPosition is a local, atomic origin for last-location mode.
 	LastWindowPosition *WoxSettingValue[SavedWindowPosition]
@@ -589,6 +590,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		ShowPerformanceTailPluginQuery:        NewWoxSettingValue(store, "ShowPerformanceTailPluginQuery", true),
 		ShowPerformanceTailBackendPrepared:    NewWoxSettingValue(store, "ShowPerformanceTailBackendPrepared", true),
 		ShowPerformanceTailUiReceived:         NewWoxSettingValue(store, "ShowPerformanceTailUiReceived", true),
+		DebugHolidayDecoration:                NewLocalWoxSettingValue(store, "DebugHolidayDecoration", ""),
 		EnableAutostart:                       NewPlatformValue(store, "EnableAutostart", false, false, false),
 		HttpProxyEnabled:                      NewLocalPlatformValue(store, "HttpProxyEnabled", false, false, false),
 		HttpProxyUrl:                          NewLocalPlatformValue(store, "HttpProxyUrl", "", "", ""),
