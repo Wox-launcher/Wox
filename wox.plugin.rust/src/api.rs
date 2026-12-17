@@ -22,6 +22,7 @@ use crate::types::{
     NetworkPermissionRequestOption, NetworkPermissionRequestResult, OpenArchiveOption,
     OpenArchiveResult, OpenFolderOption, OpenFolderResult, OpenUrlOption, OpenUrlResult,
     PlainQuery, PlayAudioOption, PlayAudioResult, PluginToolDescriptor, PluginToolError,
+    MarkAttentionReadOption, MarkAttentionReadResult,
     PushAttentionRequest, QueryResult, QueryResultAction, ReadCacheOption, ReadCacheResult,
     ReadDataFileOption,
     ReadDataFileResult, ReadFileOption, ReadFileResult, ReadNextArchiveEntryOption,
@@ -580,6 +581,15 @@ impl WoxApi {
                 toolbar_msg_id: toolbar_msg_id.into(),
             },
         );
+    }
+
+    /// Mark this plugin's item as read without executing its action.
+    pub fn mark_attention_read(
+        &self,
+        _ctx: &Context,
+        option: MarkAttentionReadOption,
+    ) -> MarkAttentionReadResult {
+        self.invoke("MarkAttentionRead", &option).unwrap_or_default()
     }
 
     pub fn push_attention(&self, _ctx: &Context, req: PushAttentionRequest) {

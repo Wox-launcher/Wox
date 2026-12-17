@@ -36,7 +36,7 @@ from .models.plugin_storage import (
 from .models.search import MatchStringsOption, MatchStringsResult
 from .models.hotkey import OnHotkeyOption, OnHotkeyResult
 from .models.ai import AIModel, ChatOptions, ChatStreamCallback, Conversation
-from .models.attention import PushAttentionRequest
+from .models.attention import MarkAttentionReadOption, MarkAttentionReadResult, PushAttentionRequest
 from .models.context import Context
 from .models.window import CreateWindowOption, CreateWindowResult
 from .models.woxview import WoxViewScatterChartPropsPointsItem
@@ -291,7 +291,7 @@ class PublicAPI(Protocol):
     initialization via PluginInitParams.
 
     Method categories:
-        - UI Control: create_window, show_app, hide_app, is_visible, show_toast_msg, notify, push_attention
+        - UI Control: create_window, show_app, hide_app, is_visible, show_toast_msg, notify, push_attention, mark_attention_read
         - Query: change_query, refresh_query, push_results, register_query_commands,
           register_trigger_keyword, unregister_trigger_keyword
         - Settings: get_setting, set_setting, save_setting, on_setting_changed, on_get_dynamic_setting
@@ -452,6 +452,10 @@ class PublicAPI(Protocol):
         item, shows an unread badge near the query box, and opens the attention
         inbox when the badge is clicked.
         """
+        ...
+
+    async def mark_attention_read(self, ctx: Context, option: MarkAttentionReadOption) -> MarkAttentionReadResult:
+        """Mark this plugin's item as read without executing its action."""
         ...
 
     async def show_toolbar_msg(self, ctx: Context, msg: ToolbarMsg) -> None:

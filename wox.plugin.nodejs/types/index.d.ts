@@ -1690,6 +1690,16 @@ export interface PushAttentionRequest {
   action?: AttentionAction
 }
 
+export interface MarkAttentionReadOption {
+  /** Same plugin-scoped key used in PushAttention. */
+  key: string
+}
+
+export interface MarkAttentionReadResult {
+  /** Also true when the item is already read or absent. */
+  success: boolean
+}
+
 /**
  * Options for the built-in screenshot workflow.
  */
@@ -1934,6 +1944,9 @@ export interface PublicAPI {
    * count near the query box and opens the attention inbox when the badge is clicked.
    */
   PushAttention: (ctx: Context, request: PushAttentionRequest) => Promise<void>
+
+  /** Mark this plugin's item as read without executing its action. */
+  MarkAttentionRead: (ctx: Context, option: MarkAttentionReadOption) => Promise<MarkAttentionReadResult>
 
   /**
    * Show or update a toolbar msg.

@@ -290,7 +290,7 @@ from .models.ai import (
     ConversationRole,
     ToolCallInfo,
 )
-from .models.attention import AttentionAction, AttentionActionType, PushAttentionRequest
+from .models.attention import AttentionAction, AttentionActionType, MarkAttentionReadOption, MarkAttentionReadResult, PushAttentionRequest
 from .models.context import Context
 from .models.toast_msg import ShowToastMsgOption, ShowToastMsgResult, ToastMsgAction, ToastMsgActionContext
 from .models.image import WoxImage, WoxImageType
@@ -529,6 +529,8 @@ __all__: List[str] = [
     "PluginSettingEdit",
     "SetSettingOption",
     "SetSettingResult",
+    "MarkAttentionReadOption",
+    "MarkAttentionReadResult",
     "PushAttentionRequest",
     "AttentionAction",
     "AttentionActionType",

@@ -11,4 +11,6 @@ Attention collects notices from plugins that you can come back to later. For exa
 
 ## Handle an Item
 
+If the source plugin syncs read status, notifications you read on the web move to the read list the next time the plugin syncs. Wox updates the unread count without running the item's **Open** action.
+
 If an item offers **Open**, it takes you to a related query or the source plugin's settings and marks the item as read. To change the read status directly, open the [Action Panel](../../usage/action-panel.md) and choose **Mark as read** or **Mark as unread**.

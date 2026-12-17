@@ -62,8 +62,9 @@ var apiHandlers = map[string]apiHandler{
 		api.ClearToolbarMsg(ctx, params.ToolbarMsgId)
 		return "", nil
 	},
-	"PushAttention":  handlePushAttention,
-	"GetThemeColors": handleGetThemeColors,
+	"MarkAttentionRead": handleMarkAttentionRead,
+	"PushAttention":     handlePushAttention,
+	"GetThemeColors":    handleGetThemeColors,
 
 	"Copy":                        handleCopy,
 	"Screenshot":                  handleScreenshot,
@@ -479,6 +480,15 @@ func handleShowToolbarMsg(p *WasmPlugin, ctx context.Context, api plugin.API, ra
 	}
 	api.ShowToolbarMsg(ctx, msg)
 	return "", nil
+}
+
+// handleMarkAttentionRead accepts the same option object as the IPC hosts.
+func handleMarkAttentionRead(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.MarkAttentionReadOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.MarkAttentionRead(ctx, option), nil
 }
 
 func handlePushAttention(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {

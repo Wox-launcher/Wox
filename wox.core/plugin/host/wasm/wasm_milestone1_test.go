@@ -73,6 +73,10 @@ func (a *milestone1DispatchAPI) OnDeepLink(_ context.Context, cb func(context.Co
 	a.deepLinkRegistered = cb != nil
 }
 
+func (a *milestone1DispatchAPI) MarkAttentionRead(_ context.Context, option plugin.MarkAttentionReadOption) plugin.MarkAttentionReadResult {
+	return plugin.MarkAttentionReadResult{Success: option.Key == "thread:42"}
+}
+
 func TestWasmDispatchRoutesMilestone1APIs(t *testing.T) {
 	ctx := context.Background()
 	api := &milestone1DispatchAPI{}
@@ -88,6 +92,9 @@ func TestWasmDispatchRoutesMilestone1APIs(t *testing.T) {
 		require.NoError(t, err, method)
 		return res
 	}
+
+	read := dispatch("MarkAttentionRead", map[string]string{"key": "thread:42"})
+	assert.Equal(t, plugin.MarkAttentionReadResult{Success: true}, read)
 
 	dispatch("WriteDataFile", plugin.WriteDataFileOption{Path: "a.txt", Data: "hi"})
 	dispatch("ReadDataFile", plugin.ReadDataFileOption{Path: "a.txt"})
