@@ -17,6 +17,16 @@ type manifest struct {
 	AllowedExtensions []string `json:"allowed_extensions,omitempty"`
 }
 
+// RegistrationIssue explains why automatic native messaging registration did not cover a browser.
+type RegistrationIssue string
+
+const (
+	RegistrationIssueNone               RegistrationIssue = ""
+	RegistrationIssueSandboxedOnly      RegistrationIssue = "sandboxed_only"
+	RegistrationIssueSandboxedSkipped   RegistrationIssue = "sandboxed_skipped"
+	RegistrationIssueNoSupportedBrowser RegistrationIssue = "no_supported_browser"
+)
+
 // UpdateRegistration refreshes absolute executable paths after Wox is moved or upgraded.
 // It returns non-fatal per-browser warnings alongside any fatal error.
 func UpdateRegistration(dataDir string, enabled bool) ([]error, error) {
@@ -28,6 +38,11 @@ func UpdateRegistration(dataDir string, enabled bool) ([]error, error) {
 		exe = os.Getenv("APPIMAGE")
 	}
 	return updatePlatform(dataDir, exe, enabled)
+}
+
+// InspectRegistration checks whether supported native browsers are present for automatic extension connection.
+func InspectRegistration() RegistrationIssue {
+	return inspectPlatform()
 }
 
 // writeManifest atomically publishes a complete browser-readable configuration.
