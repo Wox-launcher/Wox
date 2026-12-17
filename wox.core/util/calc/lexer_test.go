@@ -22,6 +22,11 @@ func TestNumberPrefixDigitSeparator(t *testing.T) {
 		{input: "1_.5", thousandsSep: ",", decimalSep: ".", want: "1", consumed: 1},
 		{input: "1._5", thousandsSep: ",", decimalSep: ".", want: "1.", consumed: 2},
 		{input: "_1000", thousandsSep: ",", decimalSep: ".", wantErr: true},
+		{input: "1,234,567", thousandsSep: ",", decimalSep: ".", want: "1234567", consumed: len("1,234,567")},
+		{input: "2,1000", thousandsSep: ",", decimalSep: ".", want: "2", consumed: 1},
+		{input: "1,234,5678", thousandsSep: ",", decimalSep: ".", want: "1234", consumed: len("1,234")},
+		{input: "1.2345", thousandsSep: ".", decimalSep: ",", want: "1", consumed: 1},
+		{input: "1 2345", thousandsSep: " ", decimalSep: ".", want: "1", consumed: 1},
 	}
 
 	for _, test := range tests {
