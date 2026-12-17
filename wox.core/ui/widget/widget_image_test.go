@@ -63,6 +63,24 @@ func TestImageCoverRadiusFollowsWidgetBox(t *testing.T) {
 	}
 }
 
+func TestImageContainRadiusPreservesAspectRatio(t *testing.T) {
+	pixels := image.NewRGBA(image.Rect(0, 0, 200, 100))
+	source, err := woxui.NewImage(pixels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := (Image{Source: source, Width: 100, Height: 100, Fit: ImageFitContain, Radius: 8}).layout(
+		context{}, constraints{width: 100, height: 100},
+	)
+	actual := &woxui.DisplayList{}
+	root.draw(actual, 0, 0, false, false, false, nil)
+	expected := &woxui.DisplayList{}
+	expected.DrawRotatedRoundedImage(source, woxui.Rect{X: 0, Y: 25, Width: 100, Height: 50}, 0, 8)
+	if err := actual.Compare(expected); err != nil {
+		t.Fatalf("contained rounded image dest: %v", err)
+	}
+}
+
 func TestImagePaintsCurrentGIFFrame(t *testing.T) {
 	animated := decodeTestAnimatedGIF(t)
 	host := &animationHost{}

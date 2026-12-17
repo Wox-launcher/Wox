@@ -4185,5 +4185,13 @@
   "ui_cloud_storage_error_load": "无法加载云空间用量，请重试。",
   "ui_cloud_storage_error_cleanup": "清理云端文件失败，请重试。",
   "ui_cloud_storage_error_clear_cache": "清理本地云端附件缓存失败，请稍后重试。",
-  "ui_cloud_storage_manage": "管理"
+  "ui_cloud_storage_manage": "管理",
+  "homepage_highlight_badge_new": "新功能",
+  "homepage_highlight_action_dismiss": "不再提示",
+  "homepage_highlight_widgets_title": "探索首页小组件",
+  "homepage_highlight_widgets_subtitle": "在首页固定实时指标、剪贴板、媒体控制与快捷操作",
+  "homepage_highlight_widgets_action_learn": "了解首页小组件",
+  "homepage_highlight_widgets_action_manage": "管理小组件",
+  "ui_debug_homepage_highlight": "首页推荐提示预览",
+  "ui_debug_homepage_highlight_tips": "无需模拟版本升级，直接预览已注册的首页推荐提示"
 }

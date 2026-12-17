@@ -4196,5 +4196,13 @@
   "ui_cloud_storage_error_load": "클라우드 저장소 사용량을 불러올 수 없습니다. 다시 시도해 주세요.",
   "ui_cloud_storage_error_cleanup": "클라우드 파일을 정리할 수 없습니다. 다시 시도해 주세요.",
   "ui_cloud_storage_error_clear_cache": "로컬 클라우드 첨부 파일 캐시를 지우지 못했습니다. 다시 시도하세요.",
-  "ui_cloud_storage_manage": "관리"
+  "ui_cloud_storage_manage": "관리",
+  "homepage_highlight_badge_new": "새 기능",
+  "homepage_highlight_action_dismiss": "닫기",
+  "homepage_highlight_widgets_title": "홈페이지 위젯 만나보기",
+  "homepage_highlight_widgets_subtitle": "실시간 지표, 클립보드, 미디어, 빠른 작업을 홈페이지에 고정하세요",
+  "homepage_highlight_widgets_action_learn": "위젯 알아보기",
+  "homepage_highlight_widgets_action_manage": "위젯 관리",
+  "ui_debug_homepage_highlight": "홈페이지 하이라이트 미리보기",
+  "ui_debug_homepage_highlight_tips": "버전 업그레이드를 시뮬레이션하지 않고 등록된 홈페이지 하이라이트를 미리 봅니다"
 }

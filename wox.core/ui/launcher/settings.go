@@ -13,6 +13,7 @@ import (
 	"wox/util/diagnostic"
 
 	"wox/common"
+	"wox/plugin"
 	"wox/setting"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
@@ -127,6 +128,7 @@ type settingsData struct {
 	ShowPerformanceTailBackendPrepared    bool
 	ShowPerformanceTailUIReceived         bool `json:"ShowPerformanceTailUiReceived"`
 	DebugHolidayDecoration                string
+	DebugHomepageHighlight                string
 }
 
 type queryHotkeySetting struct {
@@ -784,6 +786,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		ShowPerformanceTailBackendPrepared:    loaded.ShowPerformanceTailBackendPrepared,
 		ShowPerformanceTailUIReceived:         loaded.ShowPerformanceTailUIReceived,
 		DebugHolidayDecoration:                loaded.DebugHolidayDecoration,
+		DebugHomepageHighlight:                loaded.DebugHomepageHighlight,
 	}, nil
 }
 
@@ -1694,6 +1697,26 @@ func debugHolidayDecorationSettingItem(current string) settingItem {
 	}
 }
 
+func debugHomepageHighlightSettingItem(current string) settingItem {
+	all := plugin.ListHomepageHighlights()
+	choices := make([]settingChoice, 0, len(all)+1)
+	choices = append(choices, settingChoice{value: "", label: "Automatic"})
+	value := ""
+	for _, h := range all {
+		choices = append(choices, settingChoice{value: h.ID, label: h.NameKey})
+		if h.ID == current {
+			value = current
+		}
+	}
+	return settingItem{
+		key:         "DebugHomepageHighlight",
+		title:       "Homepage highlight preview",
+		description: "Preview any registered homepage highlight without simulating a version upgrade",
+		value:       value,
+		choices:     choices,
+	}
+}
+
 func primaryGlanceSettingItem(snapshot settingsSnapshot) settingItem {
 	appearance := snapshot.appearance
 	current := snapshot.general.Data.PrimaryGlance
@@ -1818,6 +1841,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "ShowPerformanceTailBackendPrepared", title: "Backend prepared timing", description: "Show time until core prepared the response", value: boolValue(data.ShowPerformanceTailBackendPrepared), choices: boolChoices, disabled: performanceDisabled},
 			{key: "ShowPerformanceTailUiReceived", title: "UI received timing", description: "Show time until the Go UI received the result", value: boolValue(data.ShowPerformanceTailUIReceived), choices: boolChoices, disabled: performanceDisabled},
 			debugHolidayDecorationSettingItem(data.DebugHolidayDecoration),
+			debugHomepageHighlightSettingItem(data.DebugHomepageHighlight),
 		}
 	case "updates":
 		if data.ManagedUpdateCommand != "" {

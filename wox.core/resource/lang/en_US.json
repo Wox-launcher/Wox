@@ -4185,5 +4185,13 @@
   "ui_cloud_storage_error_load": "Unable to load cloud storage usage. Please try again.",
   "ui_cloud_storage_error_cleanup": "Unable to clean cloud files. Please try again.",
   "ui_cloud_storage_error_clear_cache": "Failed to clear local cloud attachment cache. Please try again.",
-  "ui_cloud_storage_manage": "Manage"
+  "ui_cloud_storage_manage": "Manage",
+  "homepage_highlight_badge_new": "New",
+  "homepage_highlight_action_dismiss": "Dismiss",
+  "homepage_highlight_widgets_title": "Meet Homepage Widgets",
+  "homepage_highlight_widgets_subtitle": "Pin live metrics, clipboard, media, and quick actions to your homepage",
+  "homepage_highlight_widgets_action_learn": "Learn about Widgets",
+  "homepage_highlight_widgets_action_manage": "Manage Widgets",
+  "ui_debug_homepage_highlight": "Homepage highlight preview",
+  "ui_debug_homepage_highlight_tips": "Preview any registered homepage highlight without simulating a version upgrade"
 }

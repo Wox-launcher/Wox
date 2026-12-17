@@ -189,7 +189,7 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	previewGlobalStart := util.GetSystemTimestamp()
 	previewGlobalTimingStart := time.Now()
 	// Global search stays compact: hide previews, and flatten groups except file search.
-	if shouldHidePreviewForGlobalQuery(query, result.Preview) {
+	if shouldHidePreviewForGlobalQuery(query, result.Preview) && !result.isHomepageHighlight {
 		result.Preview = WoxPreview{}
 	}
 	if shouldClearGroupForGlobalQuery(query, pluginInstance) {
@@ -242,7 +242,9 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 	AutoScoreCostUs := time.Since(autoScoreTimingStart).Microseconds()
 	favoriteStart := util.GetSystemTimestamp()
 	favoriteTimingStart := time.Now()
-	result.Tails = m.appendPinnedResultTail(ctx, pluginInstance, query, result, result.Tails)
+	if !result.isHomepageHighlight {
+		result.Tails = m.appendPinnedResultTail(ctx, pluginInstance, query, result, result.Tails)
+	}
 	FavoriteCost := util.GetSystemTimestamp() - favoriteStart
 	FavoriteCostUs := time.Since(favoriteTimingStart).Microseconds()
 
@@ -253,7 +255,9 @@ func (m *Manager) polishResult(ctx context.Context, pluginInstance *Instance, qu
 		// of provisional fallback rows in both the UI response and cached snapshots.
 		result.Score = -1
 	}
-	result.Tails = m.appendDevScoreTail(ctx, result.Tails, result.Score)
+	if !result.isHomepageHighlight {
+		result.Tails = m.appendDevScoreTail(ctx, result.Tails, result.Score)
+	}
 	sourceHash = resolveResultSourceHash(pluginInstance, query, result, sourceHash)
 	m.applyResultTitleTags(ctx, pluginInstance, query, &result, sourceHash)
 	DevScoreTailCost := util.GetSystemTimestamp() - devScoreTailStart

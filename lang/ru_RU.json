@@ -3943,5 +3943,13 @@
   "ui_cloud_storage_error_load": "Не удалось загрузить данные об использовании облачного хранилища. Попробуйте снова.",
   "ui_cloud_storage_error_cleanup": "Не удалось очистить облачные файлы. Попробуйте снова.",
   "ui_cloud_storage_error_clear_cache": "Не удалось очистить локальный кэш облачных вложений. Попробуйте ещё раз.",
-  "ui_cloud_storage_manage": "Управление"
+  "ui_cloud_storage_manage": "Управление",
+  "homepage_highlight_badge_new": "Новое",
+  "homepage_highlight_action_dismiss": "Скрыть",
+  "homepage_highlight_widgets_title": "Знакомьтесь: виджеты главной страницы",
+  "homepage_highlight_widgets_subtitle": "Закрепляйте живые метрики, буфер обмена, медиа и быстрые действия на главной странице",
+  "homepage_highlight_widgets_action_learn": "Узнать о виджетах",
+  "homepage_highlight_widgets_action_manage": "Управление виджетами",
+  "ui_debug_homepage_highlight": "Предпросмотр рекомендации на главной",
+  "ui_debug_homepage_highlight_tips": "Просмотр любой зарегистрированной рекомендации на главной без имитации обновления версии"
 }

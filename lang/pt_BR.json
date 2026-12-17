@@ -3942,5 +3942,13 @@
   "ui_cloud_storage_error_load": "Não foi possível carregar o uso do armazenamento na nuvem. Tente novamente.",
   "ui_cloud_storage_error_cleanup": "Não foi possível limpar os arquivos na nuvem. Tente novamente.",
   "ui_cloud_storage_error_clear_cache": "Falha ao limpar o cache local de anexos na nuvem. Tente novamente.",
-  "ui_cloud_storage_manage": "Gerenciar"
+  "ui_cloud_storage_manage": "Gerenciar",
+  "homepage_highlight_badge_new": "Novo",
+  "homepage_highlight_action_dismiss": "Dispensar",
+  "homepage_highlight_widgets_title": "Conheça os widgets da página inicial",
+  "homepage_highlight_widgets_subtitle": "Fixe métricas ao vivo, área de transferência, mídia e ações rápidas na página inicial",
+  "homepage_highlight_widgets_action_learn": "Saiba mais sobre widgets",
+  "homepage_highlight_widgets_action_manage": "Gerenciar widgets",
+  "ui_debug_homepage_highlight": "Pré-visualização do destaque inicial",
+  "ui_debug_homepage_highlight_tips": "Pré-visualize qualquer destaque inicial registrado sem simular uma atualização de versão"
 }

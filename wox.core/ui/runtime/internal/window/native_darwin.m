@@ -4066,8 +4066,12 @@ int32_t wox_darwin_window_forward_embedded_surface_pointer(WoxDarwinWindow *wind
   if (event == nil) {
     return -1;
   }
-  NSPoint local = [window->active_web_view convertPoint:event.locationInWindow fromView:nil];
-  NSView *target = [window->active_web_view hitTest:local];
+  NSView *superview = window->active_web_view.superview;
+  if (superview == nil) {
+    return -1;
+  }
+  NSPoint point_in_superview = [superview convertPoint:event.locationInWindow fromView:nil];
+  NSView *target = [window->active_web_view hitTest:point_in_superview];
   if (target == nil) {
     return -1;
   }

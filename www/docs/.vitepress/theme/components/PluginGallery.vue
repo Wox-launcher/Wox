@@ -348,6 +348,18 @@ function widgetTooltipSummary(plugin: LocalizedStorePluginManifest) {
         <span>{{ uiText.widgetsFilter }}</span>
         <span class="runtime-pill-count">{{ widgetCount }}</span>
       </button>
+
+      <button
+        v-if="hasActiveFilters"
+        type="button"
+        class="filter-reset-btn"
+        @click="resetFilters"
+      >
+        <svg class="filter-reset-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3.5 6.5A5 5 0 1 1 4.4 11.2M3.5 3.5v3h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>{{ uiText.resetFilters }}</span>
+      </button>
     </div>
 
     <div v-if="filteredPlugins.length" class="grid">
@@ -452,6 +464,7 @@ function widgetTooltipSummary(plugin: LocalizedStorePluginManifest) {
 }
 
 .runtime-pill:focus-visible,
+.filter-reset-btn:focus-visible,
 .reset-btn:focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 2px;
@@ -596,6 +609,38 @@ function widgetTooltipSummary(plugin: LocalizedStorePluginManifest) {
 
 .widget-filter-pill.active .widget-pill-icon {
   color: #ffffff;
+}
+
+.filter-reset-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.18s,
+    background-color 0.18s,
+    color 0.18s;
+}
+
+.filter-reset-btn:hover {
+  border-color: var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+}
+
+.filter-reset-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
 }
 
 .sort-menu {

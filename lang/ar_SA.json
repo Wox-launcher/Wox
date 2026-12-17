@@ -4086,5 +4086,13 @@
   "ui_cloud_storage_error_load": "تعذر تحميل استخدام التخزين السحابي. يرجى المحاولة مرة أخرى.",
   "ui_cloud_storage_error_cleanup": "تعذر تنظيف الملفات السحابية. يرجى المحاولة مرة أخرى.",
   "ui_cloud_storage_error_clear_cache": "فشل مسح ذاكرة التخزين المؤقت للمرفقات السحابية المحلية. يرجى المحاولة مرة أخرى.",
-  "ui_cloud_storage_manage": "إدارة"
+  "ui_cloud_storage_manage": "إدارة",
+  "homepage_highlight_badge_new": "جديد",
+  "homepage_highlight_action_dismiss": "إخفاء",
+  "homepage_highlight_widgets_title": "تعرّف على ودجات الصفحة الرئيسية",
+  "homepage_highlight_widgets_subtitle": "ثبّت المؤشرات الحية والحافظة والوسائط والإجراءات السريعة في صفحتك الرئيسية",
+  "homepage_highlight_widgets_action_learn": "تعرّف على الودجات",
+  "homepage_highlight_widgets_action_manage": "إدارة الودجات",
+  "ui_debug_homepage_highlight": "معاينة إبراز الصفحة الرئيسية",
+  "ui_debug_homepage_highlight_tips": "معاينة أي إبراز مسجّل في الصفحة الرئيسية دون محاكاة ترقية الإصدار"
 }

@@ -8,6 +8,7 @@ import (
 	"image/gif"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,6 +224,27 @@ func TestLargeBuiltInInteractivePreviewsBypassRemoteWrapping(t *testing.T) {
 		assert.Equal(t, previewType, result.Preview.PreviewType)
 		assert.Equal(t, previewData, result.Preview.PreviewData)
 	}
+}
+
+func TestPreviewForUIEscapesSpecialCharactersInResultID(t *testing.T) {
+	sessionID := "session 1&a=b"
+	queryID := "query#1"
+	resultID := "issue:owner/repo#42&x=1"
+
+	result := (&Manager{}).buildResultUI(&QueryResultCache{
+		Result: QueryResult{
+			Id:      resultID,
+			Preview: WoxPreview{PreviewType: WoxPreviewTypeMarkdown, PreviewData: strings.Repeat("x", previewDataMaxSize+1)},
+		},
+		Query: Query{SessionId: sessionID},
+	}, queryID)
+
+	assert.Equal(t, WoxPreviewTypeRemote, result.Preview.PreviewType)
+	parsed, err := url.Parse(result.Preview.PreviewData)
+	require.NoError(t, err)
+	assert.Equal(t, sessionID, parsed.Query().Get("sessionId"))
+	assert.Equal(t, queryID, parsed.Query().Get("queryId"))
+	assert.Equal(t, resultID, parsed.Query().Get("id"))
 }
 
 func Test_QueryAlias(t *testing.T) {

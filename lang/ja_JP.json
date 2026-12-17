@@ -4197,5 +4197,13 @@
   "ui_cloud_storage_error_load": "クラウドストレージの使用量を読み込めませんでした。もう一度お試しください。",
   "ui_cloud_storage_error_cleanup": "クラウドファイルを整理できませんでした。もう一度お試しください。",
   "ui_cloud_storage_error_clear_cache": "ローカルのクラウド添付キャッシュの消去に失敗しました。もう一度お試しください。",
-  "ui_cloud_storage_manage": "管理"
+  "ui_cloud_storage_manage": "管理",
+  "homepage_highlight_badge_new": "新機能",
+  "homepage_highlight_action_dismiss": "閉じる",
+  "homepage_highlight_widgets_title": "ホームウィジェットを使ってみよう",
+  "homepage_highlight_widgets_subtitle": "ライブ指標、クリップボード、メディア、クイック操作をホームページに固定",
+  "homepage_highlight_widgets_action_learn": "ウィジェットについて詳しく",
+  "homepage_highlight_widgets_action_manage": "ウィジェットを管理",
+  "ui_debug_homepage_highlight": "ホームハイライトのプレビュー",
+  "ui_debug_homepage_highlight_tips": "バージョンアップをシミュレートせずに登録済みのホームハイライトをプレビューします"
 }

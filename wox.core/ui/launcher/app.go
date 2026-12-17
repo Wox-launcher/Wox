@@ -192,21 +192,22 @@ type queryRefinementOption struct {
 }
 
 type queryResult struct {
-	QueryID           string               `json:"QueryId"`
-	ID                string               `json:"Id"`
-	Title             string               `json:"Title"`
-	SubTitle          string               `json:"SubTitle"`
-	Icon              woxImage             `json:"Icon"`
-	IconShowContainer bool                 `json:"IconShowContainer"`
-	Preview           queryPreview         `json:"Preview"`
-	TitleTags         []resultTitleTag     `json:"TitleTags"`
-	Tails             []resultTail         `json:"Tails"`
-	Actions           []resultAction       `json:"Actions"`
-	DragData          *queryResultDragData `json:"DragData"`
-	IsGroup           bool                 `json:"IsGroup"`
-	Revision          uint64               `json:"-"`
-	score, groupScore int64
-	localShellRow     bool
+	QueryID              string               `json:"QueryId"`
+	ID                   string               `json:"Id"`
+	Title                string               `json:"Title"`
+	SubTitle             string               `json:"SubTitle"`
+	Icon                 woxImage             `json:"Icon"`
+	IconShowContainer    bool                 `json:"IconShowContainer"`
+	Preview              queryPreview         `json:"Preview"`
+	TitleTags            []resultTitleTag     `json:"TitleTags"`
+	Tails                []resultTail         `json:"Tails"`
+	Actions              []resultAction       `json:"Actions"`
+	DragData             *queryResultDragData `json:"DragData"`
+	IsGroup              bool                 `json:"IsGroup"`
+	SkipDefaultSelection bool                 `json:"SkipDefaultSelection"`
+	Revision             uint64               `json:"-"`
+	score, groupScore    int64
+	localShellRow        bool
 }
 
 type queryResultDragData struct {
@@ -1043,6 +1044,14 @@ func (a *App) restoreQueryFocusAfterShow() bool {
 	}
 	a.restoreQueryTextInput()
 	return true
+}
+
+func (a *App) woxViewPreviewFocused() bool {
+	if a == nil || a.host == nil || a.previews.woxView == nil || a.previews.woxViewKey == "" {
+		return false
+	}
+	prefix := "preview/" + a.previews.woxViewKey + "/"
+	return strings.HasPrefix(string(a.host.FocusedKey()), prefix)
 }
 
 func (a *App) hideWindow(notify bool) error {
@@ -2241,6 +2250,14 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 			a.host.ClearOverlay(launcherview.LauncherQueryInputKey, 0)
 			return true
 		}
+		if a.woxViewPreviewFocused() && a.queryCanFocus() {
+			a.host.RequestFocus(launcherview.LauncherQueryInputKey)
+			a.restoreQueryTextInput()
+			if a.window != nil {
+				_ = a.window.InvalidateInteractive()
+			}
+			return true
+		}
 		if a.shellPreview.fullscreen {
 			a.toggleShellFullscreen()
 			return true
@@ -2530,12 +2547,19 @@ func (a *App) activateResult(index int) {
 }
 
 func selectableIndex(results []queryResult) int {
+	fallback := -1
 	for index, result := range results {
-		if !result.IsGroup {
+		if result.IsGroup {
+			continue
+		}
+		if !result.SkipDefaultSelection {
 			return index
 		}
+		if fallback < 0 {
+			fallback = index
+		}
 	}
-	return -1
+	return fallback
 }
 
 // queryGroupJumpModifier is Option on macOS so it does not collide with Cocoa

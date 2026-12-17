@@ -564,6 +564,7 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"ShowPerformanceTailBatch": {"ui_debug_show_performance_tail_batch", "ui_debug_show_performance_tail_batch_tips"}, "ShowPerformanceTailPluginQuery": {"ui_debug_show_performance_tail_plugin_query", "ui_debug_show_performance_tail_plugin_query_tips"},
 		"ShowPerformanceTailBackendPrepared": {"ui_debug_show_performance_tail_backend_prepared", "ui_debug_show_performance_tail_backend_prepared_tips"}, "ShowPerformanceTailUiReceived": {"ui_debug_show_performance_tail_ui_received", "ui_debug_show_performance_tail_ui_received_tips"},
 		"DebugHolidayDecoration": {"ui_debug_holiday_decoration", "ui_debug_holiday_decoration_tips"},
+		"DebugHomepageHighlight": {"ui_debug_homepage_highlight", "ui_debug_homepage_highlight_tips"},
 		"EnableOfflineMode":      {"ui_offline_title", "ui_offline_description"},
 		"EnableAutoUpdate":       {"ui_enable_auto_update", "ui_enable_auto_update_tips"}, "ReleaseChannel": {"ui_release_channel", "ui_release_channel_tips"},
 	}
@@ -584,6 +585,12 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 
 func (c *generalSettingsController) localizedSettingChoiceLabel(key string, choice settingChoice) string {
 	if key == "DebugHolidayDecoration" {
+		if choice.value == "" {
+			return c.language.translate("i18n:ui_debug_holiday_decoration_auto")
+		}
+		return c.language.translate(choice.label)
+	}
+	if key == "DebugHomepageHighlight" {
 		if choice.value == "" {
 			return c.language.translate("i18n:ui_debug_holiday_decoration_auto")
 		}

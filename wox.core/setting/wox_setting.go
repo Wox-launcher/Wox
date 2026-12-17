@@ -141,6 +141,9 @@ type WoxSetting struct {
 	ShowPerformanceTailBackendPrepared *WoxSettingValue[bool]
 	ShowPerformanceTailUiReceived      *WoxSettingValue[bool]
 	DebugHolidayDecoration             *WoxSettingValue[string]
+	HomepageHighlightState             *WoxSettingValue[HomepageHighlightState]
+	DismissedHomepageHighlights        *WoxSettingValue[[]string]
+	DebugHomepageHighlight             *WoxSettingValue[string]
 
 	// LastWindowPosition is a local, atomic origin for last-location mode.
 	LastWindowPosition *WoxSettingValue[SavedWindowPosition]
@@ -170,6 +173,14 @@ type StartPage = string
 
 type UiDensity string
 type ReleaseChannel string
+
+// HomepageHighlightState tracks local app version transitions for post-upgrade homepage highlights.
+type HomepageHighlightState struct {
+	LastSeenVersion    string `json:"LastSeenVersion,omitempty"`
+	UpgradeFromVersion string `json:"UpgradeFromVersion,omitempty"`
+	UpgradeToVersion   string `json:"UpgradeToVersion,omitempty"`
+	UpgradeDetectedAt  int64  `json:"UpgradeDetectedAt,omitempty"`
+}
 
 type PositionType string
 
@@ -591,6 +602,9 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		ShowPerformanceTailBackendPrepared:    NewWoxSettingValue(store, "ShowPerformanceTailBackendPrepared", true),
 		ShowPerformanceTailUiReceived:         NewWoxSettingValue(store, "ShowPerformanceTailUiReceived", true),
 		DebugHolidayDecoration:                NewLocalWoxSettingValue(store, "DebugHolidayDecoration", ""),
+		HomepageHighlightState:                NewLocalWoxSettingValue(store, "HomepageHighlightState", HomepageHighlightState{}),
+		DismissedHomepageHighlights:           NewWoxSettingValue(store, "DismissedHomepageHighlights", []string{}),
+		DebugHomepageHighlight:                NewLocalWoxSettingValue(store, "DebugHomepageHighlight", ""),
 		EnableAutostart:                       NewPlatformValue(store, "EnableAutostart", false, false, false),
 		HttpProxyEnabled:                      NewLocalPlatformValue(store, "HttpProxyEnabled", false, false, false),
 		HttpProxyUrl:                          NewLocalPlatformValue(store, "HttpProxyUrl", "", "", ""),

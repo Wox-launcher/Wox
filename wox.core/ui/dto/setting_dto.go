@@ -81,4 +81,5 @@ type WoxSettingDto struct {
 	ShowPerformanceTailBackendPrepared bool
 	ShowPerformanceTailUiReceived      bool
 	DebugHolidayDecoration             string
+	DebugHomepageHighlight             string
 }
