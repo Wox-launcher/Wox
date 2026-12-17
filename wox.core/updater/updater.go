@@ -67,6 +67,7 @@ type UpdateInfo struct {
 	Checksum              string // Checksum for verification
 	Status                UpdateStatus
 	UpdateError           error
+	manifestFetchFailed   bool
 	DownloadedPath        string
 	HasUpdate             bool // Whether there is an update available
 }
@@ -302,7 +303,7 @@ func CheckForUpdatesWithCallback(ctx context.Context, callback UpdateInfoCallbac
 		return
 	}
 
-	currentUpdateInfo = parseLatestVersion(ctx, releaseChannel)
+	currentUpdateInfo = parseLatestVersion(ctx, releaseChannel, getLatestVersion)
 	if callback != nil {
 		callback(currentUpdateInfo)
 	}
@@ -335,15 +336,16 @@ func ResetUpdateInfoForReleaseChannel(releaseChannel setting.ReleaseChannel) {
 	resetCurrentUpdateInfoForReleaseChannel(releaseChannel)
 }
 
-func parseLatestVersion(ctx context.Context, releaseChannel setting.ReleaseChannel) UpdateInfo {
+func parseLatestVersion(ctx context.Context, releaseChannel setting.ReleaseChannel, fetchManifest versionManifestFetcher) UpdateInfo {
 	util.GetLogger().Info(ctx, "start parsing lastest version")
-	latestVersion, err := getLatestVersion(ctx, releaseChannel)
+	latestVersion, err := fetchManifest(ctx, releaseChannel)
 	if err != nil {
 		util.GetLogger().Error(ctx, "failed to parse latest update version: "+diagnostic.ErrorKind(err))
 		return UpdateInfo{
-			ReleaseChannel: string(setting.NormalizeReleaseChannel(string(releaseChannel))),
-			Status:         UpdateStatusError,
-			UpdateError:    err,
+			ReleaseChannel:      string(setting.NormalizeReleaseChannel(string(releaseChannel))),
+			Status:              UpdateStatusError,
+			UpdateError:         err,
+			manifestFetchFailed: true,
 		}
 	}
 
@@ -447,7 +449,8 @@ func manifestURLForReleaseChannel(releaseChannel setting.ReleaseChannel) string 
 }
 
 // getUpdateChannelVersions reads both channel manifests while keeping stable protected from prerelease manifests.
-func getUpdateChannelVersions(ctx context.Context, fetchManifest versionManifestFetcher) []UpdateChannelVersion {
+// Only the preview copy is refreshed so opening the plugin cannot start or overwrite a download.
+func getUpdateChannelVersions(ctx context.Context, preview *UpdateInfo, fetchManifest versionManifestFetcher) []UpdateChannelVersion {
 	channels := []setting.ReleaseChannel{setting.ReleaseChannelStable, setting.ReleaseChannelBeta}
 	versions := make([]UpdateChannelVersion, 0, len(channels))
 	for _, releaseChannel := range channels {
@@ -473,10 +476,26 @@ func getUpdateChannelVersions(ctx context.Context, fetchManifest versionManifest
 			continue
 		}
 
+		if preview != nil && preview.manifestFetchFailed && preview.ReleaseChannel == channelVersion.Channel {
+			*preview = buildUpdateInfoFromManifest(ctx, CURRENT_VERSION, normalizedChannel, manifest)
+		}
 		channelVersion.LatestVersion = latestVersion.String()
 		versions = append(versions, channelVersion)
 	}
 	return versions
+}
+
+// GetUpdatePreview reuses the channel lookup for the visible release channel only.
+func GetUpdatePreview(ctx context.Context, channel setting.ReleaseChannel) (UpdateInfo, []UpdateChannelVersion) {
+	info := GetUpdateInfo()
+	if info.ReleaseChannel != string(channel) {
+		return info, GetUpdateChannelVersions(ctx)
+	}
+	if ManagedUpdateCommand() != "" || network.IsOffline() {
+		return info, nil
+	}
+	versions := getUpdateChannelVersions(ctx, &info, getLatestVersion)
+	return info, versions
 }
 
 // GetUpdateChannelVersions returns the latest manifest version for each update channel.
@@ -484,7 +503,7 @@ func GetUpdateChannelVersions(ctx context.Context) []UpdateChannelVersion {
 	if ManagedUpdateCommand() != "" || network.IsOffline() {
 		return nil
 	}
-	return getUpdateChannelVersions(ctx, getLatestVersion)
+	return getUpdateChannelVersions(ctx, nil, getLatestVersion)
 }
 
 func getLatestVersion(ctx context.Context, releaseChannel setting.ReleaseChannel) (VersionManifest, error) {

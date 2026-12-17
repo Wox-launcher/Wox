@@ -98,7 +98,7 @@ func TestRemoveBackupFile(t *testing.T) {
 }
 
 func TestGetUpdateChannelVersionsReturnsStableAndBetaVersions(t *testing.T) {
-	versions := getUpdateChannelVersions(context.Background(), func(ctx context.Context, releaseChannel setting.ReleaseChannel) (VersionManifest, error) {
+	versions := getUpdateChannelVersions(context.Background(), nil, func(ctx context.Context, releaseChannel setting.ReleaseChannel) (VersionManifest, error) {
 		switch releaseChannel {
 		case setting.ReleaseChannelStable:
 			return testVersionManifest("2.1.2"), nil
@@ -115,7 +115,7 @@ func TestGetUpdateChannelVersionsReturnsStableAndBetaVersions(t *testing.T) {
 }
 
 func TestGetUpdateChannelVersionsKeepsOtherChannelWhenOneManifestFails(t *testing.T) {
-	versions := getUpdateChannelVersions(context.Background(), func(ctx context.Context, releaseChannel setting.ReleaseChannel) (VersionManifest, error) {
+	versions := getUpdateChannelVersions(context.Background(), nil, func(ctx context.Context, releaseChannel setting.ReleaseChannel) (VersionManifest, error) {
 		if releaseChannel == setting.ReleaseChannelStable {
 			return VersionManifest{}, errors.New("network unavailable")
 		}
@@ -130,7 +130,7 @@ func TestGetUpdateChannelVersionsKeepsOtherChannelWhenOneManifestFails(t *testin
 }
 
 func TestGetUpdateChannelVersionsDoesNotExposePrereleaseAsStableLatest(t *testing.T) {
-	versions := getUpdateChannelVersions(context.Background(), func(ctx context.Context, releaseChannel setting.ReleaseChannel) (VersionManifest, error) {
+	versions := getUpdateChannelVersions(context.Background(), nil, func(ctx context.Context, releaseChannel setting.ReleaseChannel) (VersionManifest, error) {
 		if releaseChannel == setting.ReleaseChannelStable {
 			return testVersionManifest("2.2.0-beta.1"), nil
 		}
@@ -209,4 +209,48 @@ func testVersionManifest(version string) VersionManifest {
 		LinuxChecksum:       "linux-md5",
 		ReleaseNotes:        "release notes",
 	}
+}
+
+// TestUpdatePreviewRecoversManifestFailure simulates a failed startup check followed by a healthy query.
+func TestUpdatePreviewRecoversManifestFailure(t *testing.T) {
+	ctx := context.Background()
+	failed := parseLatestVersion(ctx, setting.ReleaseChannelBeta, func(context.Context, setting.ReleaseChannel) (VersionManifest, error) {
+		return VersionManifest{}, errors.New("network unreachable")
+	})
+	assert.Error(t, failed.UpdateError)
+	preview := failed
+	var requests []setting.ReleaseChannel
+	versions := getUpdateChannelVersions(ctx, &preview, func(_ context.Context, channel setting.ReleaseChannel) (VersionManifest, error) {
+		requests = append(requests, channel)
+		if channel == setting.ReleaseChannelStable {
+			return testVersionManifest(CURRENT_VERSION), nil
+		}
+		return testVersionManifest("999.0.0-beta.1"), nil
+	})
+	assert.Equal(t, []setting.ReleaseChannel{setting.ReleaseChannelStable, setting.ReleaseChannelBeta}, requests)
+	assert.Len(t, versions, 2)
+	assert.NoError(t, preview.UpdateError)
+	assert.Equal(t, UpdateStatusAvailable, preview.Status)
+	assert.Equal(t, "999.0.0-beta.1", preview.LatestVersion)
+	assert.Equal(t, "release notes", preview.ReleaseNotes)
+	assert.NotEmpty(t, preview.DownloadUrl)
+
+	preview = failed
+	getUpdateChannelVersions(ctx, &preview, func(_ context.Context, channel setting.ReleaseChannel) (VersionManifest, error) {
+		if channel == setting.ReleaseChannelBeta {
+			return VersionManifest{}, errors.New("still offline")
+		}
+		return testVersionManifest(CURRENT_VERSION), nil
+	})
+	assert.Equal(t, failed, preview)
+}
+
+// TestUpdatePreviewPreservesDownloadError protects errors that a manifest refresh cannot resolve.
+func TestUpdatePreviewPreservesDownloadError(t *testing.T) {
+	failed := UpdateInfo{ReleaseChannel: "stable", Status: UpdateStatusError, UpdateError: errors.New("checksum verification failed")}
+	preview := failed
+	getUpdateChannelVersions(context.Background(), &preview, func(context.Context, setting.ReleaseChannel) (VersionManifest, error) {
+		return testVersionManifest(CURRENT_VERSION), nil
+	})
+	assert.Equal(t, failed, preview)
 }
