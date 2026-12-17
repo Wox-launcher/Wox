@@ -105,7 +105,7 @@ func buildLunarLanternSprites(scale, density float32) lunarLanternSprites {
 				}
 			}
 		}
-		img, _ := ui.NewImage(atlas)
+		img := freezeImage(atlas)
 		return img, pw, ph, tw, th
 	}
 
@@ -328,7 +328,7 @@ func buildLunarDrumSprites(scale, density float32) lunarDrumSprites {
 		}
 	}
 
-	img, _ := ui.NewImage(atlas)
+	img := freezeImage(atlas)
 	return lunarDrumSprites{
 		scale:   scale,
 		density: density,
@@ -416,7 +416,7 @@ func buildLunarFirecrackerSprites(scale, density float32) lunarFirecrackerSprite
 		}
 	}
 
-	img, _ := ui.NewImage(atlas)
+	img := freezeImage(atlas)
 	return lunarFirecrackerSprites{
 		scale:   scale,
 		density: density,

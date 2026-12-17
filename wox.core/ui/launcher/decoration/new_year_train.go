@@ -540,8 +540,8 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 		drawTrackLantern(fgImg, postX, railY, s, d)
 	}
 
-	out.mountains, _ = ui.NewImage(mtnImg)
-	out.foreground, _ = ui.NewImage(fgImg)
+	out.mountains = freezeImage(mtnImg)
+	out.foreground = freezeImage(fgImg)
 	return out
 }
 
@@ -1082,7 +1082,7 @@ func buildNewYearTrainSprites(scale, density float32, year int, greeting string,
 		fillCircle(lView, totalLogicalW-(128.5+bodyShift)-hubDX, 20.5+hubDY, 0.5, 160, 172, 194, 0.85)
 	}
 
-	atlasImg, _ := ui.NewImage(atlas)
+	atlasImg := freezeImage(atlas)
 	return newYearTrainSprites{
 		scale:            scale,
 		density:          density,
@@ -1551,7 +1551,7 @@ func buildNewYearFishSprites(scale, density float32) newYearFishSprites {
 		}
 	}
 
-	atlas, _ := ui.NewImage(pixels)
+	atlas := freezeImage(pixels)
 	return newYearFishSprites{
 		scale:   scale,
 		density: density,
