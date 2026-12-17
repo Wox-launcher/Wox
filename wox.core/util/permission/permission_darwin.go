@@ -105,20 +105,49 @@ func RunProbeHelper(in io.Reader, out io.Writer) int {
 	})
 }
 
-// GetFullDiskAccessPermissionState probes the protected user TCC database without prompting for access.
+// GetFullDiskAccessPermissionState probes protected files without prompting for access.
+// Newer macOS releases may not create a user-level TCC.db, so probe several silent FDA-only paths.
 func GetFullDiskAccessPermissionState(ctx context.Context) MacOSPermissionState {
-	homeDirectory, err := os.UserHomeDir()
-	if err != nil {
-		return MacOSPermissionUnknown
-	}
+	homeDirectory, _ := os.UserHomeDir()
+	return probeFullDiskAccessPaths(fullDiskAccessProbePaths(homeDirectory), func(path string) error {
+		file, err := os.Open(path)
+		if err == nil {
+			_ = file.Close()
+		}
+		return err
+	})
+}
 
-	tccDatabasePath := filepath.Join(homeDirectory, "Library", "Application Support", "com.apple.TCC", "TCC.db")
-	file, err := os.Open(tccDatabasePath)
-	if err == nil {
-		_ = file.Close()
-		return MacOSPermissionGranted
+func fullDiskAccessProbePaths(homeDirectory string) []string {
+	paths := make([]string, 0, 5)
+	if homeDirectory != "" {
+		paths = append(paths, filepath.Join(homeDirectory, "Library", "Application Support", "com.apple.TCC", "TCC.db"))
 	}
-	if errors.Is(err, os.ErrPermission) {
+	paths = append(paths,
+		"/Library/Application Support/com.apple.TCC/TCC.db",
+		"/Library/Preferences/com.apple.TimeMachine.plist",
+	)
+	if homeDirectory != "" {
+		paths = append(paths,
+			filepath.Join(homeDirectory, "Library", "Safari", "Bookmarks.plist"),
+			filepath.Join(homeDirectory, "Library", "Messages", "chat.db"),
+		)
+	}
+	return paths
+}
+
+func probeFullDiskAccessPaths(paths []string, openFile func(string) error) MacOSPermissionState {
+	sawPermissionDenied := false
+	for _, path := range paths {
+		err := openFile(path)
+		if err == nil {
+			return MacOSPermissionGranted
+		}
+		if errors.Is(err, os.ErrPermission) {
+			sawPermissionDenied = true
+		}
+	}
+	if sawPermissionDenied {
 		return MacOSPermissionNotGranted
 	}
 	return MacOSPermissionUnknown
