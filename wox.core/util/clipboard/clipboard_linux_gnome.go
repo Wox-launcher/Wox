@@ -99,3 +99,7 @@ func (gnomeWaylandClipboard) watchSnapshot() string {
 	}
 	return portalWatchSnapshot() + " " + dataControlWatchSnapshot()
 }
+
+func (gnomeWaylandClipboard) checkAfterWake() {
+	portalCheckAfterWake()
+}

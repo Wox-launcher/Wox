@@ -52,7 +52,12 @@ KDE Wayland reads and watches through `ext-data-control-v1`; text and file write
 use a native data-control source that serves immutable payloads until ownership
 changes. This avoids creating a RemoteDesktop session, whose startup authorization
 dialog appears on every launch. No `wl-copy` executable is required. Image writes
-retain the focused GTK adapter. GNOME continues to use its portal backend.
+retain the focused GTK adapter. GNOME continues to use its portal backend. Once a
+user authorizes the GNOME portal session after startup, Wox watches for session
+teardown (`Session.Closed`, portal owner changes, dead-session errors, and wake
+checks) and automatically re-opens the portal authorization dialog after screen
+unlock. Declining either the initial prompt or a re-authorization prompt disables
+further automatic prompts for the rest of the process lifetime.
 
 On Windows, independently build this package and run image/lifetime/watcher
 tests with CGO enabled. Native image-format fixtures inspect prepared handles
