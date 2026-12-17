@@ -745,7 +745,7 @@
     "Id": "2f326a0c-cd9f-4ddf-9b45-f8abf082283f",
     "Name": "i18n:plugin_name",
     "Author": "Wox-launcher",
-    "Version": "0.9.0",
+    "Version": "0.9.1",
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_desc",
@@ -761,7 +761,7 @@
       "Linux"
     ],
     "DateCreated": "2026-03-08 15:56:00",
-    "DateUpdated": "2026-12-13 06:47:04",
+    "DateUpdated": "2026-12-17 07:54:54",
     "I18n": {
       "en_US": {
         "plugin_desc": "Show AI rate limits inside Wox",
@@ -4146,6 +4146,7 @@
     }
   }
 ]
+
 
 
 
