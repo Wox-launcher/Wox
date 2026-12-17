@@ -34,6 +34,23 @@ class AttentionAction:
 
 
 @dataclass
+class MarkAttentionReadOption:
+    """Identify an item by the same plugin-scoped key used in push_attention."""
+
+    key: str
+
+    def to_json(self) -> str:
+        return json.dumps({"key": self.key})
+
+
+@dataclass
+class MarkAttentionReadResult:
+    """Success includes items that are already read or absent."""
+
+    success: bool = False
+
+
+@dataclass
 class PushAttentionRequest:
     """
     Persistent item that asks Wox to keep something visible until the user sees it.

@@ -1467,6 +1467,8 @@
   "ui_holiday_decoration_winter_snow": "冬日飘雪",
   "ui_holiday_decoration_new_year": "元旦烟火",
   "ui_holiday_decoration_new_year_greeting": "新年快乐",
+  "ui_holiday_decoration_lunar_new_year": "春节灯会",
+  "ui_holiday_decoration_lunar_new_year_greeting": "新春快乐",
   "ui_debug_holiday_decoration": "节日装饰预览",
   "ui_debug_holiday_decoration_tips": "直接切换预览所有可用的节日装饰效果，无需修改系统时间",
   "ui_debug_holiday_decoration_auto": "自动",
@@ -1700,6 +1702,8 @@
   "plugin_feedback_crash_duration": "运行时长",
   "plugin_feedback_crash_version": "版本",
   "plugin_feedback_crash_package": "本机详细包",
+  "plugin_feedback_crash_fingerprint": "崩溃指纹",
+  "plugin_feedback_crash_reason_redacted": "崩溃消息已出于隐私保护隐藏",
   "ui_previous_crash_github_issue": "Wox 上次运行时意外退出。请输入 feedback crash 生成可公开分享的崩溃摘要，并前往 GitHub 提交 Issue。",
   "plugin_feedback_notify_export_failed": "导出诊断报告失败：%s",
   "plugin_feedback_notify_exported": "诊断报告已导出：%s",
@@ -4328,5 +4332,13 @@
   "ui_wrapped_app_vibe_video": "忙里偷闲的时候，画面一直亮着。",
   "ui_wrapped_app_vibe_office": "表格、文档和邮件，一样都没落下。",
   "ui_wrapped_app_vibe_system": "你很喜欢把电脑收拾得明明白白。",
-  "ui_wrapped_app_vibe_reading": "这一年，安静读进去不少东西。"
+  "ui_wrapped_app_vibe_reading": "这一年，安静读进去不少东西。",
+  "homepage_highlight_badge_new": "新功能",
+  "homepage_highlight_action_dismiss": "不再提示",
+  "homepage_highlight_widgets_title": "探索首页小组件",
+  "homepage_highlight_widgets_subtitle": "在首页固定实时指标、剪贴板、媒体控制与快捷操作",
+  "homepage_highlight_widgets_action_learn": "了解首页小组件",
+  "homepage_highlight_widgets_action_manage": "管理小组件",
+  "ui_debug_homepage_highlight": "首页推荐提示预览",
+  "ui_debug_homepage_highlight_tips": "无需模拟版本升级，直接预览已注册的首页推荐提示"
 }

@@ -124,6 +124,7 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"RequestOSPermission":         (*IPCHost).handleRequestOSPermission,
 	"Notify":                      (*IPCHost).handleNotify,
 	"ShowToastMsg":                (*IPCHost).handleShowToastMsg,
+	"MarkAttentionRead":           (*IPCHost).handleMarkAttentionRead,
 	"PushAttention":               (*IPCHost).handlePushAttention,
 	"ShowToolbarMsg":              (*IPCHost).handleShowToolbarMsg,
 	"ClearToolbarMsg":             (*IPCHost).handleClearToolbarMsg,

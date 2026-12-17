@@ -91,6 +91,7 @@ func TestPluginRequestInvalidArgumentsReply(t *testing.T) {
 		{"SaveSetting", map[string]string{"key": ""}, `"value"`},
 		{"SaveSetting", map[string]string{"key": "", "value": ""}, `"isPlatformSpecific"`},
 		{"Notify", nil, `"message"`},
+		{"MarkAttentionRead", nil, `"option"`},
 		{"PushAttention", nil, `"request"`},
 		{"ShowToolbarMsg", nil, `"msg"`},
 		{"ClearToolbarMsg", nil, `"toolbarMsgId"`},
@@ -118,6 +119,7 @@ func TestPluginRequestInvalidArgumentsReply(t *testing.T) {
 		{"GetOSPermissionStatus", map[string]string{"option": `{"Permission":"camera"}`}, "invalid OS permission"},
 		{"RequestOSPermission", map[string]string{"option": "{}"}, "invalid OS permission"},
 		{"SetSetting", map[string]string{"option": "{"}, "unmarshal SetSetting option"},
+		{"MarkAttentionRead", map[string]string{"option": "{"}, "unmarshal mark attention read option"},
 		{"PushAttention", map[string]string{"request": "{"}, "unmarshal push attention request"},
 	}
 	for _, method := range []string{"OnPluginSettingChanged", "OnGetDynamicSetting", "OnDeepLink", "OnUnload", "OnEnterPluginQuery", "OnLeavePluginQuery", "OnDragOut", "OnMRURestore"} {
@@ -316,6 +318,10 @@ func TestPasteRPCAcceptsTextAndImage(t *testing.T) {
 	}
 }
 
+func (a *requestTestAPI) MarkAttentionRead(_ context.Context, option plugin.MarkAttentionReadOption) plugin.MarkAttentionReadResult {
+	return plugin.MarkAttentionReadResult{Success: option.Key == "thread:42"}
+}
+
 func (a *requestTestAPI) Screenshot(_ context.Context, option plugin.ScreenshotOption) plugin.ScreenshotResult {
 	a.screenshot = option
 	return plugin.ScreenshotResult{Success: true, ScreenshotPath: "capture.png"}
@@ -364,6 +370,9 @@ func TestPluginRequestPreservesLegacyWireValues(t *testing.T) {
 	call("ChangeQuery", map[string]string{"queryType": "input", "queryText": "", "queryHint": "{"})
 	if api.query.QueryType != plugin.QueryTypeInput || api.query.QueryText != "" || api.query.QueryHint != nil {
 		t.Fatalf("optional malformed hint changed query: %+v", api.query)
+	}
+	if got := call("MarkAttentionRead", map[string]string{"option": `{"key":"thread:42"}`}).(map[string]any); got["success"] != true {
+		t.Fatalf("mark attention read wire result = %#v", got)
 	}
 	toast := call("ShowToastMsg", map[string]string{"option": `{"Message":"hello","Title":"title","Action":{"Name":"Open","CallbackId":"action-id","ContextData":{"path":"file"}}}`}).(map[string]any)
 	if toast["Success"] != true || api.toast.Message != "hello" || api.toast.Title != "title" || api.toast.Action == nil || api.toast.Action.Name != "Open" || api.toast.Action.ContextData["path"] != "file" || api.toast.Action.Action == nil || api.toast.Action.Release == nil {

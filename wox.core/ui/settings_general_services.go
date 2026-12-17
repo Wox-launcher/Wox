@@ -124,6 +124,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		ShowPerformanceTailBackendPrepared:    woxSetting.ShowPerformanceTailBackendPrepared.Get(),
 		ShowPerformanceTailUIReceived:         woxSetting.ShowPerformanceTailUiReceived.Get(),
 		DebugHolidayDecoration:                woxSetting.DebugHolidayDecoration.Get(),
+		DebugHomepageHighlight:                woxSetting.DebugHomepageHighlight.Get(),
 	}, nil
 }
 
@@ -439,6 +440,8 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		woxSetting.ShowPerformanceTailUiReceived.Set(boolValue)
 	case "DebugHolidayDecoration":
 		woxSetting.DebugHolidayDecoration.Set(strings.TrimSpace(value))
+	case "DebugHomepageHighlight":
+		woxSetting.DebugHomepageHighlight.Set(strings.TrimSpace(value))
 	case "EnableAnonymousUsageStats":
 		woxSetting.EnableAnonymousUsageStats.Set(boolValue)
 		if !boolValue {

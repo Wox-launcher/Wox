@@ -159,6 +159,19 @@ func (w *IPCHost) handlePushAttention(ctx context.Context, pluginInstance *plugi
 	return "", nil
 }
 
+// handleMarkAttentionRead decodes the SDK option for the calling plugin.
+func (w *IPCHost) handleMarkAttentionRead(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	raw, err := requirePluginParam(request.Params, "option")
+	if err != nil {
+		return nil, err
+	}
+	var option plugin.MarkAttentionReadOption
+	if err := json.Unmarshal([]byte(raw), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal mark attention read option: %w", err)
+	}
+	return pluginInstance.API.MarkAttentionRead(ctx, option), nil
+}
+
 // toolbarMsgWire keeps the transport-only callback snapshot out of JSON plugin payloads.
 type toolbarMsgWire struct {
 	plugin.ToolbarMsg

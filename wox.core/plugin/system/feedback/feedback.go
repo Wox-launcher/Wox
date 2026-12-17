@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"wox/common"
@@ -271,10 +272,16 @@ func (p *FeedbackPlugin) buildCrashIncidentResult(ctx context.Context, incident 
 	}
 	title := fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_crash_title"), incident.ID)
 	subtitle := fmt.Sprintf(p.api.GetTranslation(ctx, "plugin_feedback_crash_subtitle"), util.FormatTimestampWithMs(incident.DetectedAt))
+	trace := supervisor.SanitizeCrashTrace(incident.Trace)
+	fingerprintLine := ""
+	if trace != nil && trace.Fingerprint != "" {
+		fingerprintLine = fmt.Sprintf("\n- %s: `%s`", p.api.GetTranslation(ctx, "plugin_feedback_crash_fingerprint"), trace.Fingerprint)
+	}
 	preview := fmt.Sprintf(
-		"## %s\n\n%s\n\n- %s: `%d`\n- %s: `%d`\n- %s: `%s`\n- %s: `%s`\n- %s: `%s`\n- %s: `%s`\n- %s: `%s`",
+		"## %s\n\n%s%s\n\n- %s: `%d`\n- %s: `%d`\n- %s: `%s`\n- %s: `%s`\n- %s: `%s`\n- %s: `%s`\n- %s: `%s`",
 		title,
 		subtitle,
+		fingerprintLine,
 		p.api.GetTranslation(ctx, "plugin_feedback_crash_pid"),
 		incident.PID,
 		p.api.GetTranslation(ctx, "plugin_feedback_crash_exit_code"),
@@ -290,6 +297,9 @@ func (p *FeedbackPlugin) buildCrashIncidentResult(ctx context.Context, incident 
 		p.api.GetTranslation(ctx, "plugin_feedback_crash_package"),
 		incident.ReportPath,
 	)
+	if tracePreview := supervisor.FormatCrashTracePreview(trace, 10, p.api.GetTranslation(ctx, "plugin_feedback_crash_reason_redacted")); tracePreview != "" {
+		preview += "\n\n```text\n" + tracePreview + "\n```"
+	}
 	return plugin.QueryResult{
 		Title:       title,
 		SubTitle:    subtitle,
@@ -367,13 +377,26 @@ func githubIssueURL(template, title, version string) string {
 	return feedbackGitHubNewIssueURL + "?" + query.Encode()
 }
 
-// crashIssueURL pre-fills the GitHub issue title with the selected event time.
+// crashIssueURL pre-fills the GitHub issue title, crash fingerprint, and a compact sanitized stack summary.
 func crashIssueURL(incident supervisor.CrashIncident) string {
-	version := ""
-	if feedbackReleaseVersion.MatchString(incident.Version) {
-		version = incident.Version
+	version := supervisor.SanitizeCrashReleaseVersion(incident.Version)
+	trace := supervisor.SanitizeCrashTrace(incident.Trace)
+	title := fmt.Sprintf("[Crash] %s", util.FormatTimestampWithMs(incident.DetectedAt))
+	if trace != nil && trace.Fingerprint != "" {
+		title = fmt.Sprintf("[Crash] [%s] %s", trace.Fingerprint, util.FormatTimestampWithMs(incident.DetectedAt))
 	}
-	return githubIssueURL(feedbackBugTemplate, fmt.Sprintf("[Crash] %s", util.FormatTimestampWithMs(incident.DetectedAt)), version)
+	base := githubIssueURL(feedbackBugTemplate, title, version)
+	parsed, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	summary := supervisor.FormatCrashIssueSummary(incident, runtime.GOOS, runtime.GOARCH, formatCrashDuration(incident.DurationMs), 6, 850)
+	if summary != "" {
+		query := parsed.Query()
+		query.Set("description", fmt.Sprintf("### What happened?\n<!-- Please describe what you were doing before Wox crashed -->\n\n### Crash Summary\n```text\n%s\n```", summary))
+		parsed.RawQuery = query.Encode()
+	}
+	return parsed.String()
 }
 
 // formatCrashDuration keeps short startup crashes readable in result subtitles.

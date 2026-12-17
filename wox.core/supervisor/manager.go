@@ -55,6 +55,8 @@ type CrashIncident struct {
 	DumpPath   string      `json:"dumpPath,omitempty"`
 	Reason     CrashReason `json:"reason,omitempty"`
 	Version    string      `json:"version"`
+	DebugMode  bool        `json:"debugMode,omitempty"`
+	Trace      *CrashTrace `json:"trace,omitempty"`
 	Prompted   bool        `json:"prompted"`
 }
 

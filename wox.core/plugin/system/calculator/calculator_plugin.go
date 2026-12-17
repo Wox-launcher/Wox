@@ -435,8 +435,36 @@ func (c *CalculatorPlugin) addThousandsSeparator(s string, sep string) string {
 	return string(result)
 }
 
+// hasScientificNotation reports whether query contains a digit-prefixed e/E exponent so standalone literals like 2.7e4 trigger without an explicit operator.
+func hasScientificNotation(query string) bool {
+	runes := []rune(query)
+	for i, r := range runes {
+		if r != 'e' && r != 'E' {
+			continue
+		}
+		if i == 0 {
+			continue
+		}
+		prev := runes[i-1]
+		hasDigitPrefix := (prev >= '0' && prev <= '9') ||
+			((prev == '.' || prev == ',') && i >= 2 && runes[i-2] >= '0' && runes[i-2] <= '9')
+		if !hasDigitPrefix {
+			continue
+		}
+
+		nextIdx := i + 1
+		if nextIdx < len(runes) && (runes[nextIdx] == '+' || runes[nextIdx] == '-') {
+			nextIdx++
+		}
+		if nextIdx < len(runes) && runes[nextIdx] >= '0' && runes[nextIdx] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *CalculatorPlugin) hasOperator(query string) bool {
-	if strings.ContainsAny(query, "+-*/(^") {
+	if strings.ContainsAny(query, "+-*/(^") || hasScientificNotation(query) {
 		return true
 	}
 

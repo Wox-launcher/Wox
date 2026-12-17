@@ -90,8 +90,24 @@ func TestAttentionReadItemStaysReadWhenContentFingerprintUnchanged(t *testing.T)
 	if err != nil {
 		t.Fatalf("push item: %v", err)
 	}
-	if err := manager.MarkRead(ctx, item.IdentityKey); err != nil {
-		t.Fatalf("mark read: %v", err)
+	if err := manager.MarkPluginRead(ctx, "github", " "); err == nil {
+		t.Fatal("blank key should fail")
+	}
+	for _, key := range []string{item.Key, item.IdentityKey} {
+		if err := manager.MarkPluginRead(ctx, "other", key); err != nil {
+			t.Fatalf("missing item should be a no-op: %v", err)
+		}
+	}
+	if count, err := manager.UnreadCount(ctx); err != nil || count != 1 {
+		t.Fatalf("foreign plugin changed unread items: count=%d err=%v", count, err)
+	}
+	for range 2 {
+		if err := manager.MarkPluginRead(ctx, "github", " notifications "); err != nil {
+			t.Fatalf("mark read: %v", err)
+		}
+	}
+	if count, err := manager.UnreadCount(ctx); err != nil || count != 0 {
+		t.Fatalf("expected no unread items: count=%d err=%v", count, err)
 	}
 
 	updated, err := manager.Push(ctx, testAttentionSource(), plugin.PushAttentionRequest{

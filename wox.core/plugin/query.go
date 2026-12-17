@@ -316,6 +316,8 @@ type QueryResult struct {
 	restoreItem           *setting.HomepageItem
 	isSnapshotPlaceholder bool
 	restoreTimedOut       bool
+	isHomepageHighlight   bool
+	skipDefaultSelection  bool
 	Payloads              []QueryResultPayload `json:",omitempty"`
 	// Result id, should be unique. It's optional, if you don't set it, Wox will assign a random id for you
 	Id string
@@ -559,19 +561,20 @@ func (q *QueryResult) ToUI() QueryResultUI {
 		}
 	}
 	return QueryResultUI{
-		Id:                q.Id,
-		Title:             q.Title,
-		SubTitle:          q.SubTitle,
-		Icon:              q.Icon,
-		IconShowContainer: q.IconShowContainer,
-		Preview:           q.Preview,
-		Score:             q.Score,
-		Group:             q.Group,
-		GroupScore:        q.GroupScore,
-		TitleTags:         titleTags,
-		Tails:             q.Tails,
-		DragData:          q.DragData,
-		Actions:           actions,
+		Id:                   q.Id,
+		Title:                q.Title,
+		SubTitle:             q.SubTitle,
+		Icon:                 q.Icon,
+		IconShowContainer:    q.IconShowContainer,
+		Preview:              q.Preview,
+		Score:                q.Score,
+		Group:                q.Group,
+		GroupScore:           q.GroupScore,
+		TitleTags:            titleTags,
+		Tails:                q.Tails,
+		DragData:             q.DragData,
+		Actions:              actions,
+		SkipDefaultSelection: q.skipDefaultSelection,
 	}
 }
 
@@ -593,21 +596,22 @@ func (q *QueryResponse) ToUI() QueryResponseUI {
 }
 
 type QueryResultUI struct {
-	QueryId           string
-	Id                string
-	Title             string
-	SubTitle          string
-	Icon              common.WoxImage
-	IconShowContainer bool
-	Preview           WoxPreview
-	Score             int64
-	Group             string
-	GroupScore        int64
-	TitleTags         []QueryResultTitleTag
-	Tails             []QueryResultTail
-	Actions           []QueryResultActionUI
-	DragData          *QueryResultDragData
-	IsGroup           bool
+	QueryId              string
+	Id                   string
+	Title                string
+	SubTitle             string
+	Icon                 common.WoxImage
+	IconShowContainer    bool
+	Preview              WoxPreview
+	Score                int64
+	Group                string
+	GroupScore           int64
+	TitleTags            []QueryResultTitleTag
+	Tails                []QueryResultTail
+	Actions              []QueryResultActionUI
+	DragData             *QueryResultDragData
+	IsGroup              bool
+	SkipDefaultSelection bool
 }
 
 type QueryResponseUI struct {

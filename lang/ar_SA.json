@@ -1394,6 +1394,8 @@
   "ui_holiday_decoration_winter_snow": "تساقط الثلوج الشتوية",
   "ui_holiday_decoration_new_year": "ألعاب نارية لرأس السنة",
   "ui_holiday_decoration_new_year_greeting": "عام سعيد",
+  "ui_holiday_decoration_lunar_new_year": "مهرجان رأس السنة القمرية",
+  "ui_holiday_decoration_lunar_new_year_greeting": "سنة قمرية سعيدة",
   "ui_debug_holiday_decoration": "معاينة زينة الأعياد",
   "ui_debug_holiday_decoration_tips": "عاين أي زينة عيد مسجلة فورًا دون تغيير تاريخ النظام",
   "ui_debug_holiday_decoration_auto": "تلقائي",
@@ -1625,6 +1627,8 @@
   "plugin_feedback_crash_duration": "المدة",
   "plugin_feedback_crash_version": "الإصدار",
   "plugin_feedback_crash_package": "الحزمة الخاصة على هذا الجهاز",
+  "plugin_feedback_crash_fingerprint": "معرّف العطل",
+  "plugin_feedback_crash_reason_redacted": "تم إخفاء الرسالة حفاظًا على الخصوصية",
   "ui_previous_crash_github_issue": "أُغلق Wox بشكل غير متوقع في المرة الماضية. اكتب feedback crash لإعداد ملخص أعطال قابل للمشاركة وإنشاء مشكلة على GitHub.",
   "plugin_feedback_notify_export_failed": "تعذّر تصدير التشخيصات: %s",
   "plugin_feedback_notify_exported": "تم تصدير التشخيصات: %s",
@@ -4100,5 +4104,13 @@
   "ui_plugin_filesystem_write_permission_revoke_note": "You can revoke this permission anytime in Settings → Privacy.",
   "ui_plugin_privacy_custom_filesystem_write": "Custom writable files & folders",
   "ui_plugin_privacy_custom_filesystem_write_desc": "User-approved files and folders this plugin can currently read and modify:",
-  "ui_plugin_privacy_custom_filesystem_write_empty_desc": "May request write access to specific files or folders when needed. No writable paths granted yet"
+  "ui_plugin_privacy_custom_filesystem_write_empty_desc": "May request write access to specific files or folders when needed. No writable paths granted yet",
+  "homepage_highlight_badge_new": "جديد",
+  "homepage_highlight_action_dismiss": "إخفاء",
+  "homepage_highlight_widgets_title": "تعرّف على ودجات الصفحة الرئيسية",
+  "homepage_highlight_widgets_subtitle": "ثبّت المؤشرات الحية والحافظة والوسائط والإجراءات السريعة في صفحتك الرئيسية",
+  "homepage_highlight_widgets_action_learn": "تعرّف على الودجات",
+  "homepage_highlight_widgets_action_manage": "إدارة الودجات",
+  "ui_debug_homepage_highlight": "معاينة إبراز الصفحة الرئيسية",
+  "ui_debug_homepage_highlight_tips": "معاينة أي إبراز مسجّل في الصفحة الرئيسية دون محاكاة ترقية الإصدار"
 }

@@ -191,3 +191,101 @@ func TestCalculatorMRURestoreRecalculatesExpression(t *testing.T) {
 		t.Fatal("invalid expression should fail restore")
 	}
 }
+
+func TestCalculateScientificNotation(t *testing.T) {
+	tests := []struct {
+		expression string
+		expected   string
+	}{
+		{expression: "2.7e4 / 15", expected: "1800"},
+		{expression: "2.3E-2", expected: "0.023"},
+		{expression: "2.3e-2", expected: "0.023"},
+		{expression: "1e+5 + 2e4", expected: "120000"},
+		{expression: "-2.5e3", expected: "-2500"},
+		{expression: "2e3^2", expected: "4000000"},
+		{expression: "sqrt(1e4)", expected: "100"},
+		{expression: "1e-500 * 1e500", expected: "1"},
+		{expression: "1e3 + e", expected: "1002.718281828459045"},
+		{expression: "2 * e", expected: "5.43656365691809"},
+		{expression: "e^2", expected: "7.3890560989306495"},
+	}
+
+	for _, test := range tests {
+		result, err := Calculate(test.expression, ",", ".")
+		if err != nil {
+			t.Fatalf("Calculate(%q) returned an error: %v", test.expression, err)
+		}
+		if result.String() != test.expected {
+			t.Errorf("Calculate(%q) = %s, expected %s", test.expression, result, test.expected)
+		}
+	}
+
+	euResult, err := Calculate("2,7e4 / 15", ".", ",")
+	if err != nil {
+		t.Fatalf("Calculate EU scientific notation returned an error: %v", err)
+	}
+	if euResult.String() != "1800" {
+		t.Fatalf("Calculate EU scientific notation = %s, expected 1800", euResult)
+	}
+
+	invalidExprs := []string{
+		"1e",
+		"1e+",
+		"1e-",
+		"1e 4",
+		"1e2e3",
+		"1e2.5",
+		"2e",
+		"1e1001",
+		"1e-1001",
+		"1e999999999",
+	}
+	for _, expr := range invalidExprs {
+		if result, err := Calculate(expr, ",", "."); err == nil {
+			t.Errorf("Calculate(%q) unexpectedly succeeded with %s", expr, result)
+		}
+	}
+}
+
+func TestCalculatorQueryScientificNotation(t *testing.T) {
+	api := &calculatorTestAPI{settings: map[string]string{
+		"DecimalSeparator":   "Dot",
+		"ThousandsSeparator": "Comma",
+	}}
+	calculator := &CalculatorPlugin{api: api, debounceInterval: time.Hour}
+	t.Cleanup(func() {
+		if calculator.debounceTimer != nil {
+			calculator.debounceTimer.Stop()
+		}
+	})
+
+	cases := []struct {
+		query string
+		title string
+	}{
+		{query: "2.7e4 / 15", title: "1,800"},
+		{query: "2.7e4", title: "27,000"},
+		{query: "2.3E-2", title: "0.023"},
+	}
+	for _, tc := range cases {
+		response := calculator.Query(context.Background(), plugin.Query{
+			Type:     plugin.QueryTypeInput,
+			RawQuery: tc.query,
+			Search:   tc.query,
+		})
+		if len(response.Results) != 1 || response.Results[0].Title != tc.title {
+			t.Fatalf("Query(%q) = %#v, want title %q", tc.query, response.Results, tc.title)
+		}
+	}
+
+	for _, nonTrigger := range []string{"e", "1e", "1234"} {
+		response := calculator.Query(context.Background(), plugin.Query{
+			Type:     plugin.QueryTypeInput,
+			RawQuery: nonTrigger,
+			Search:   nonTrigger,
+		})
+		if len(response.Results) != 0 {
+			t.Fatalf("Query(%q) unexpectedly returned %#v", nonTrigger, response.Results)
+		}
+	}
+}

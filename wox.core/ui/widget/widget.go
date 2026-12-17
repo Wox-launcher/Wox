@@ -1330,6 +1330,10 @@ func (w Image) layout(ctx context, available constraints) *node {
 			}
 			imageBounds := fittedImageBounds(w.Source, bounds, w.Fit)
 			if w.Radius > 0 {
+				if w.Fit == ImageFitContain {
+					displayList.DrawRotatedRoundedImage(w.Source, imageBounds, 0, w.Radius)
+					return
+				}
 				// Corner radius belongs to the widget box. Cover's overflowing
 				// destination would round the hidden overflow corners and leave
 				// the visible window corners filled with wallpaper.

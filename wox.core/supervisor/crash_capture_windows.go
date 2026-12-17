@@ -174,7 +174,7 @@ func (m *Manager) addWindowsCrashDumps(zipWriter *zip.Writer) {
 	}
 }
 
-func (m *Manager) waitForCrashArtifacts(pid int, runStartedAt time.Time) string {
+func (m *Manager) waitForCrashArtifacts(pid int, _ error, runStartedAt time.Time) string {
 	// WER can finish writing just after the process handle signals. Give it a
 	// short bounded window so the first generated report contains the dump.
 	crashDetectedAt := time.Now()

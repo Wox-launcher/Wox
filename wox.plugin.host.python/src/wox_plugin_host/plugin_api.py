@@ -13,6 +13,8 @@ from .ipc import HostConnection
 from wox_plugin import (
     AIModel,
     ChatOptions,
+    MarkAttentionReadOption,
+    MarkAttentionReadResult,
     PushAttentionRequest,
     ChangeQueryParam,
     ChatStreamCallback,
@@ -315,6 +317,11 @@ class PluginAPI(PublicAPI):
     async def push_attention(self, ctx: Context, request: PushAttentionRequest) -> None:
         """Push a persistent attention item into Wox."""
         await self.invoke_method(ctx, "PushAttention", {"request": request.to_json()})
+
+    async def mark_attention_read(self, ctx: Context, option: MarkAttentionReadOption) -> MarkAttentionReadResult:
+        """Sync a read from the source service."""
+        result = await self.invoke_method(ctx, "MarkAttentionRead", {"option": option.to_json()})
+        return MarkAttentionReadResult(success=result.get("success", False))
 
     async def show_toolbar_msg(self, ctx: Context, msg: ToolbarMsg) -> None:
         from .plugin_manager import plugin_instances

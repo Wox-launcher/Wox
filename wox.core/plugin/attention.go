@@ -51,6 +51,16 @@ type PushAttentionRequest struct {
 	Action      *AttentionAction `json:"action,omitempty"`
 }
 
+// MarkAttentionReadOption identifies an item by the key used in PushAttention.
+type MarkAttentionReadOption struct {
+	Key string `json:"key"`
+}
+
+// MarkAttentionReadResult treats missing and already read items as successful no-ops.
+type MarkAttentionReadResult struct {
+	Success bool `json:"success"`
+}
+
 // AttentionAction describes the user action attached to an attention item.
 type AttentionAction struct {
 	Type  AttentionActionType `json:"type"`
@@ -164,18 +174,28 @@ func (m *AttentionManager) Push(ctx context.Context, source AttentionPluginSourc
 	return saved, nil
 }
 
+// MarkPluginRead scopes an SDK key to its caller before updating the inbox.
+func (m *AttentionManager) MarkPluginRead(ctx context.Context, pluginID, key string) error {
+	pluginID = strings.TrimSpace(pluginID)
+	key = strings.TrimSpace(key)
+	if pluginID == "" || key == "" {
+		return errors.New("plugin id and attention key are required")
+	}
+	return m.setReadState(ctx, buildAttentionIdentityKey(pluginID, key), pluginID, true)
+}
+
 // MarkRead marks an attention item as read when it exists.
 func (m *AttentionManager) MarkRead(ctx context.Context, identityKey string) error {
-	return m.setReadState(ctx, identityKey, true)
+	return m.setReadState(ctx, identityKey, "", true)
 }
 
 // MarkUnread restores a read attention item to the unread inbox.
 func (m *AttentionManager) MarkUnread(ctx context.Context, identityKey string) error {
-	return m.setReadState(ctx, identityKey, false)
+	return m.setReadState(ctx, identityKey, "", false)
 }
 
 // setReadState flips one item between the unread inbox and the read history.
-func (m *AttentionManager) setReadState(ctx context.Context, identityKey string, read bool) error {
+func (m *AttentionManager) setReadState(ctx context.Context, identityKey, pluginID string, read bool) error {
 	if m == nil || m.db == nil {
 		return errors.New("attention manager database is not initialized")
 	}
@@ -196,10 +216,13 @@ func (m *AttentionManager) setReadState(ctx context.Context, identityKey string,
 		updates["read_timestamp"] = 0
 	}
 	return retryAttentionDatabaseWrite(ctx, func() error {
-		return m.db.WithContext(ctx).
-			Model(&database.AttentionItem{}).
-			Where("identity_key = ? AND is_read = ?", identityKey, !read).
-			Updates(updates).Error
+		query := m.db.WithContext(ctx).Model(&database.AttentionItem{}).
+			Where("identity_key = ? AND is_read = ?", identityKey, !read)
+		// Plugin calls must match the stored owner even if a key contains the identity separator.
+		if pluginID != "" {
+			query = query.Where("plugin_id = ?", pluginID)
+		}
+		return query.Updates(updates).Error
 	})
 }
 

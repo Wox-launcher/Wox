@@ -44,7 +44,7 @@ Generated in `~/.wox/diagnostics/exports/shareable/` (up to 5 most recent kept) 
   - `renderMode`, `presentedFrames`: UI rendering mode and frame count
   - `bookmarkIndex`: per-source bookmark file counts, pre-dedup entry counts, and boolean error categories (when bookmark indexing has run)
   - `pluginQueries`: query counts, slow/timeout/panic counts, and P50/P95 latencies (`systemPluginId` is included only for built-in Wox plugins; third-party plugins are anonymous)
-- **Crash summary (`crash`)**: `version` (validated release string), `detectedAt`, `exitCode`, `signal` (recognized POSIX signal only), and `durationMs`.
+- **Crash summary (`crash`)**: `version` (validated release string), `detectedAt`, `exitCode`, `signal` (recognized POSIX signal only), `durationMs`, `debugMode`, and an allowlisted `trace` when available (`source`, `kind`, `fingerprint` [8-character hash for grouping identical crashes], strictly allowlisted runtime/stdlib/signal `reason` or `reasonRedacted: true`, `signal`, `goVersion`, `osVersion`, and up to 8 goroutines / 32 stack frames with function names, repository/module/stdlib-relative source files or basenames, line numbers, hex offsets, and module basenames—including best-effort Windows minidump module/offset stacks). Arbitrary panic messages, local user directory paths, function argument values, macOS `asi` strings, and memory contents are excluded. The GitHub crash issue URL also prefills the crash fingerprint and a short sanitized stack summary in `description`.
 
 Raw logs, memory dumps, breadcrumbs, file paths, and third-party plugin identities are **excluded** from `wox-feedback-*.zip`. Attaching it to a GitHub issue is optional.
 

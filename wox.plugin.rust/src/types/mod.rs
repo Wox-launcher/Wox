@@ -1278,6 +1278,18 @@ pub struct PushAttentionRequest {
     pub action: Option<AttentionAction>,
 }
 
+/// Use the same plugin-scoped key passed to push_attention.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MarkAttentionReadOption {
+    pub key: String,
+}
+
+/// Success includes items that are already read or absent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MarkAttentionReadResult {
+    pub success: bool,
+}
+
 impl PushAttentionRequest {
     pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
         Self {

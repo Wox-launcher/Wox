@@ -183,7 +183,11 @@ func (c *BrowserPlugin) Init(ctx context.Context, initParams plugin.InitParams) 
 		// While the plugin is unloaded the browser can retry without spawning Wox.
 		dir, err := util.ResolveWoxDataDirectory()
 		if err == nil {
-			err = bridge.UpdateRegistration(dir, false)
+			var warnings []error
+			warnings, err = bridge.UpdateRegistration(dir, false)
+			for _, warn := range warnings {
+				util.GetLogger().Warn(callbackCtx, "skipped browser native messaging cleanup: "+warn.Error())
+			}
 		}
 		if err != nil {
 			util.GetLogger().Warn(callbackCtx, "could not unregister browser integration: "+diagnostic.ErrorKind(err))
@@ -227,7 +231,8 @@ func (c *BrowserPlugin) HandleSettingUpdate(ctx context.Context, key, value stri
 		}
 		if err := os.WriteFile(path, nil, 0600); err != nil {
 			c.stopBridge()
-			return true, errors.Join(err, bridge.UpdateRegistration(dir, false))
+			_, cleanupErr := bridge.UpdateRegistration(dir, false)
+			return true, errors.Join(err, cleanupErr)
 		}
 		return true, nil
 	}
@@ -236,7 +241,11 @@ func (c *BrowserPlugin) HandleSettingUpdate(ctx context.Context, key, value stri
 	if os.IsNotExist(err) {
 		err = nil
 	}
-	return true, errors.Join(err, bridge.UpdateRegistration(dir, false))
+	warnings, unregErr := bridge.UpdateRegistration(dir, false)
+	for _, warn := range warnings {
+		util.GetLogger().Warn(ctx, "skipped browser native messaging cleanup: "+warn.Error())
+	}
+	return true, errors.Join(err, unregErr)
 }
 
 func (c *BrowserPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -304,9 +313,14 @@ func (c *BrowserPlugin) startBridge(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err = bridge.UpdateRegistration(dir, true); err != nil {
+	warnings, err := bridge.UpdateRegistration(dir, true)
+	if err != nil {
 		listener.Close()
-		return errors.Join(err, bridge.UpdateRegistration(dir, false))
+		_, cleanupErr := bridge.UpdateRegistration(dir, false)
+		return errors.Join(err, cleanupErr)
+	}
+	for _, warn := range warnings {
+		util.GetLogger().Warn(ctx, "skipped browser native messaging registration: "+warn.Error())
 	}
 	c.serve(ctx, listener)
 	return nil

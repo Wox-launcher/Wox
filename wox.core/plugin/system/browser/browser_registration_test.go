@@ -37,16 +37,24 @@ func TestBrowserExtensionOptIn(t *testing.T) {
 	if value, handled := bp.GetSettingOverride(ctx, browserConnectionSetting); !handled || value != "false" {
 		t.Fatalf("default = %s", value)
 	}
-	if _, err := bp.HandleSettingUpdate(ctx, browserConnectionSetting, "true"); err != nil {
-		t.Fatal(err)
-	}
 	config, err := os.UserConfigDir()
 	if err != nil {
 		t.Fatal(err)
 	}
 	browserRoot := "google-chrome"
+	absentBrowserRoot := "microsoft-edge"
 	if runtime.GOOS == "darwin" {
 		browserRoot = "Google/Chrome"
+		absentBrowserRoot = "Microsoft Edge"
+	}
+	if err := os.MkdirAll(filepath.Join(config, browserRoot), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bp.HandleSettingUpdate(ctx, browserConnectionSetting, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(config, absentBrowserRoot)); !os.IsNotExist(err) {
+		t.Fatalf("absent browser dir created: %v", err)
 	}
 	path := filepath.Join(config, browserRoot, "NativeMessagingHosts", bridge.Name+".json")
 	if _, err := os.Stat(path); err != nil {

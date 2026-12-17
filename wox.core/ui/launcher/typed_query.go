@@ -354,9 +354,10 @@ func fromCoreQueryResultWithCache(result plugin.QueryResultUI, formCache *formDe
 			}
 			return &queryResultDragData{Type: result.DragData.Type, Files: append([]string(nil), result.DragData.Files...), PreventHideAfterDrag: result.DragData.PreventHideAfterDrag}
 		}(),
-		IsGroup:    result.IsGroup,
-		score:      result.Score,
-		groupScore: result.GroupScore,
+		IsGroup:              result.IsGroup,
+		SkipDefaultSelection: result.SkipDefaultSelection,
+		score:                result.Score,
+		groupScore:           result.GroupScore,
 	}
 }
 

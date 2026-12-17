@@ -211,6 +211,8 @@ type PresentationAPI interface {
 
 	// PushAttention persists a plugin-owned attention item and refreshes the unread badge.
 	PushAttention(ctx context.Context, request PushAttentionRequest)
+	// MarkAttentionRead marks a persistent item owned by the calling plugin as read.
+	MarkAttentionRead(ctx context.Context, option MarkAttentionReadOption) MarkAttentionReadResult
 
 	// ShowToolbarMsg creates or updates a toolbar message in the plugin's active context.
 	// Messages expire after 10 seconds unless IsPersist is true; updates reset the timer.
@@ -681,6 +683,19 @@ func (a *APIImpl) PushAttention(ctx context.Context, request PushAttentionReques
 	}
 
 	PublishAttentionUnreadCount(ctx)
+}
+
+// MarkAttentionRead syncs an external read without running the item's action.
+func (a *APIImpl) MarkAttentionRead(ctx context.Context, option MarkAttentionReadOption) MarkAttentionReadResult {
+	if a.pluginInstance == nil {
+		return MarkAttentionReadResult{}
+	}
+	if err := GetAttentionManager().MarkPluginRead(ctx, a.pluginInstance.Metadata.Id, option.Key); err != nil {
+		a.Log(ctx, LogLevelWarning, fmt.Sprintf("failed to mark attention item read: %s", diagnostic.ErrorKind(err)))
+		return MarkAttentionReadResult{}
+	}
+	PublishAttentionUnreadCount(ctx)
+	return MarkAttentionReadResult{Success: true}
 }
 
 // PublishAttentionUnreadCount pushes the current unread attention count to the UI.

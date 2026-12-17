@@ -3,11 +3,20 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
+
+var windowsDumpPathPattern = regexp.MustCompile(`\.m?dmp(?:-\d+)?$`)
+
+func isWindowsMinidumpPath(path string) bool {
+	return windowsDumpPathPattern.MatchString(strings.ToLower(path))
+}
 
 const (
 	crashLoopWindow             = 30 * time.Second
@@ -205,8 +214,27 @@ func isLinuxDisplayDisconnectedLine(line string) bool {
 	return false
 }
 
+type crashLogBaseline struct {
+	crashLogOffset      int64
+	supervisorLogOffset int64
+}
+
+func (m *Manager) captureCrashLogBaseline() crashLogBaseline {
+	return crashLogBaseline{
+		crashLogOffset:      fileSizeOrZero(filepath.Join(m.LogDirectory(), "crash.log")),
+		supervisorLogOffset: fileSizeOrZero(m.SupervisorLogPath()),
+	}
+}
+
+func fileSizeOrZero(path string) int64 {
+	if info, err := os.Stat(path); err == nil {
+		return info.Size()
+	}
+	return 0
+}
+
 // recordChildExit preserves crash evidence even when an accepted task will replace user data next.
-func (m *Manager) recordChildExit(ctx context.Context, pid int, waitErr error, startedAt time.Time, stderrTail string, shutdownTimedOut bool, preCapturedDumpPath string) (time.Duration, childExitDisposition) {
+func (m *Manager) recordChildExit(ctx context.Context, pid int, waitErr error, startedAt time.Time, stderrTail string, shutdownTimedOut bool, preCapturedDumpPath string, baseline crashLogBaseline) (time.Duration, childExitDisposition) {
 	duration := time.Since(startedAt)
 	durationMs := duration.Milliseconds()
 	exitCode, _ := ResolveProcessExit(waitErr)
@@ -214,16 +242,16 @@ func (m *Manager) recordChildExit(ctx context.Context, pid int, waitErr error, s
 	m.logf("child exited: pid=%d durationMs=%d exitCode=%d", pid, durationMs, exitCode)
 	m.RecordSupervisorExit(ctx, pid, waitErr, durationMs, disposition.isCleanExit())
 	if disposition.shouldCaptureCrash() {
-		m.captureCrash(ctx, pid, waitErr, startedAt, durationMs, disposition.crashReason(), preCapturedDumpPath)
+		m.captureCrash(ctx, pid, waitErr, startedAt, durationMs, disposition.crashReason(), preCapturedDumpPath, baseline)
 	}
 	return duration, disposition
 }
 
 // captureCrash persists diagnostics before any replacement Wox process starts.
-func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, startedAt time.Time, durationMs int64, reason CrashReason, preCapturedDumpPath string) {
+func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, startedAt time.Time, durationMs int64, reason CrashReason, preCapturedDumpPath string, baseline crashLogBaseline) {
 	dumpPath := preCapturedDumpPath
 	if dumpPath == "" {
-		dumpPath = m.waitForCrashArtifacts(pid, startedAt)
+		dumpPath = m.waitForCrashArtifacts(pid, waitErr, startedAt)
 	}
 	exportPath, exportErr := m.exportCrashWithArtifact(ctx, dumpPath)
 	if exportErr != nil {
@@ -232,6 +260,7 @@ func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, star
 	}
 	exitCode, signalName := ResolveProcessExit(waitErr)
 	detectedAt := time.Now().UnixMilli()
+	trace := m.extractCrashTrace(baseline, dumpPath)
 	incident := CrashIncident{
 		ID:         fmt.Sprintf("%d-%d", detectedAt, pid),
 		DetectedAt: detectedAt,
@@ -243,6 +272,8 @@ func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, star
 		DumpPath:   dumpPath,
 		Reason:     reason,
 		Version:    currentVersion(),
+		DebugMode:  DebugModeEnabled(),
+		Trace:      trace,
 	}
 	if saveErr := m.SaveCrashIncident(incident); saveErr != nil {
 		m.logf("failed to persist crash incident: %T", saveErr)
@@ -255,6 +286,36 @@ func (m *Manager) captureCrash(ctx context.Context, pid int, waitErr error, star
 	} else {
 		m.logf("crash report exported")
 	}
+}
+
+// extractCrashTrace derives a sanitized stack trace from the current run's log delta or crash artifact.
+func (m *Manager) extractCrashTrace(baseline crashLogBaseline, dumpPath string) *CrashTrace {
+	crashLogPath := filepath.Join(m.LogDirectory(), "crash.log")
+	if delta := readCrashLogDelta(crashLogPath, baseline.crashLogOffset, maxCrashDeltaBytes); len(delta) > 0 {
+		if trace := ParseGoCrashTrace(delta, CrashTraceSourceGoCrashLog); trace != nil {
+			return trace
+		}
+	}
+	if delta := readSupervisorLogCrashDelta(m.SupervisorLogPath(), baseline.supervisorLogOffset, maxCrashDeltaBytes); len(delta) > 0 {
+		if trace := ParseGoCrashTrace(delta, CrashTraceSourceGoStderr); trace != nil {
+			return trace
+		}
+	}
+	if dumpPath != "" {
+		lower := strings.ToLower(dumpPath)
+		if strings.HasSuffix(lower, ".ips") {
+			if data, err := os.ReadFile(dumpPath); err == nil {
+				if trace := ParseMacOSIPSTrace(data); trace != nil {
+					return trace
+				}
+			}
+		} else if isWindowsMinidumpPath(dumpPath) {
+			if trace := ParseWindowsMinidumpTrace(dumpPath); trace != nil {
+				return trace
+			}
+		}
+	}
+	return nil
 }
 
 // nextCrashRestart resets the crash budget after a stable run and bounds startup crash loops.

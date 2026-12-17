@@ -338,6 +338,7 @@ func run() {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restore private mode settings: %s", err.Error()))
 		return
 	}
+	plugin.SyncHomepageHighlightVersionState(ctx, updater.CURRENT_VERSION)
 	// Default the main Windows UI to WARP to avoid hardware GPU driver memory overhead.
 	// Short-lived helper subprocesses (such as screenshot capture via apphelpers.Dispatch)
 	// exit before reaching run() and keep the default hardware GPU backend.

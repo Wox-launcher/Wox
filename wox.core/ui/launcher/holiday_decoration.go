@@ -104,6 +104,9 @@ func (a *App) scheduleHolidayDecorationOnShowAt(now time.Time, delay time.Durati
 // scheduleDecorationPlacement defers until native move/resize finishes. Several
 // notifications can describe a single drag or DPI transition.
 func (a *App) scheduleDecorationPlacement() {
+	if !a.isPrimary {
+		return
+	}
 	s := &a.decoration
 	launcherVisible := a.visible && a.launcher != nil && a.launcher.Lifecycle() == ui.WindowLifecycleVisible
 	if s.window == nil || !launcherVisible || s.placementPending || s.showTimer != nil {
@@ -132,8 +135,10 @@ func (a *App) scheduleDecorationPlacement() {
 	}
 }
 
+// Holiday decorations apply only to the primary launcher window, not secondary sessions
+// such as QuickJump, tray queries, or quick-look previews.
 func (a *App) holidayDecorationsEnabled() bool {
-	return a.generalSettings != nil && (a.generalSettings.Data().HolidayDecorations || a.debugHolidayDecoration() != nil) && !a.appearance.palette.Surfaces.UsesImages()
+	return a.isPrimary && a.generalSettings != nil && (a.generalSettings.Data().HolidayDecorations || a.debugHolidayDecoration() != nil) && !a.appearance.palette.Surfaces.UsesImages()
 }
 
 // Settings can be open while the launcher is hidden, so resolve the calendar
@@ -153,7 +158,7 @@ func (a *App) holidayDecorationDescription(now time.Time) string {
 // before launcher.Show maps the toplevel, avoiding a post-map Wayland layer-shell
 // resize and top-margin jump after the launcher is already visible.
 func (a *App) prepareEmbeddedHolidayDecorationBeforeShow() {
-	if runtime.GOOS != "linux" || a.isDestroyed() || a.launcher == nil || a.window == nil || !a.visible {
+	if !a.isPrimary || runtime.GOOS != "linux" || a.isDestroyed() || a.launcher == nil || a.window == nil || !a.visible {
 		return
 	}
 	a.syncHolidayDecorationWithVisibility(true)

@@ -18,10 +18,11 @@ type manifest struct {
 }
 
 // UpdateRegistration refreshes absolute executable paths after Wox is moved or upgraded.
-func UpdateRegistration(dataDir string, enabled bool) error {
+// It returns non-fatal per-browser warnings alongside any fatal error.
+func UpdateRegistration(dataDir string, enabled bool) ([]error, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if runtime.GOOS == "linux" && filepath.IsAbs(os.Getenv("APPIMAGE")) {
 		exe = os.Getenv("APPIMAGE")

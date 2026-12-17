@@ -1,6 +1,8 @@
 package calculator
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 	"wox/util/calc"
@@ -42,7 +44,10 @@ func (e *invalidTokenError) Error() string {
 	return ""
 }
 
-const operators = "+-*/^(),;"
+const (
+	operators             = "+-*/^(),;"
+	maxScientificExponent = 1000
+)
 
 func isOperator(char rune) bool {
 	for _, op := range operators {
@@ -59,6 +64,34 @@ func isAlpha(char rune) bool {
 
 func isAlNum(char rune) bool {
 	return isAlpha(char) || (char >= '0' && char <= '9')
+}
+
+// scanScientificExponent parses an optional e/E scientific exponent immediately following a number.
+func scanScientificExponent(chars []rune, start int) (exp int, end int, matched bool, err error) {
+	if start >= len(chars) || (chars[start] != 'e' && chars[start] != 'E') {
+		return 0, start, false, nil
+	}
+
+	j := start + 1
+	if j < len(chars) && (chars[j] == '+' || chars[j] == '-') {
+		j++
+	}
+
+	digitStart := j
+	for j < len(chars) && chars[j] >= '0' && chars[j] <= '9' {
+		j++
+	}
+	if j == digitStart {
+		return 0, start, false, nil
+	}
+
+	expStr := string(chars[start+1 : j])
+	exp, convErr := strconv.Atoi(expStr)
+	if convErr != nil || exp < -maxScientificExponent || exp > maxScientificExponent {
+		return 0, start, true, fmt.Errorf("scientific notation exponent out of range: %s", expStr)
+	}
+
+	return exp, j, true, nil
 }
 
 func tokenize(input string, thousandsSep, decimalSep string) ([]token, error) {
@@ -89,6 +122,14 @@ func tokenize(input string, thousandsSep, decimalSep string) ([]token, error) {
 			val, parseErr := decimal.NewFromString(number)
 			if parseErr != nil {
 				return nil, parseErr
+			}
+			exp, end, matched, expErr := scanScientificExponent(chars, i)
+			if expErr != nil {
+				return nil, expErr
+			}
+			if matched {
+				val = val.Shift(int32(exp))
+				i = end
 			}
 			tokens = append(tokens, token{kind: numberToken, val: val})
 			continue

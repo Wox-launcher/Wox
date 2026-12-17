@@ -187,6 +187,192 @@ func TestTokenize(t *testing.T) {
 			},
 			hasError: false,
 		},
+		// Scientific notation
+		{
+			input:        "2.7e4",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("27000")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "2.3E-2",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("0.023")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1e+5",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("100000")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        ".5e3",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("500")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "5.e3",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("5000")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1e0",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("1")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1e-0",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("1")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1e04",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("10000")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1,000.5e2",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("100050")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1.000,5e2",
+			thousandsSep: ".",
+			decimalSep:   ",",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("100050")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1_000e3",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("1000000")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "2.7e4 / 15",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("27000")},
+				{kind: reservedToken, str: "/"},
+				{kind: numberToken, val: decimal.RequireFromString("15")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1e3 + e",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("1000")},
+				{kind: reservedToken, str: "+"},
+				{kind: identToken, str: "e"},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "max(5,e)",
+			thousandsSep: ".",
+			decimalSep:   ",",
+			expected: []token{
+				{kind: identToken, str: "max"},
+				{kind: reservedToken, str: "("},
+				{kind: numberToken, val: decimal.RequireFromString("5")},
+				{kind: reservedToken, str: ","},
+				{kind: identToken, str: "e"},
+				{kind: reservedToken, str: ")"},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1e",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("1")},
+				{kind: identToken, str: "e"},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1e+",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("1")},
+				{kind: identToken, str: "e"},
+				{kind: reservedToken, str: "+"},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1e 4",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: numberToken, val: decimal.RequireFromString("1")},
+				{kind: identToken, str: "e"},
+				{kind: numberToken, val: decimal.RequireFromString("4")},
+				{kind: eosToken},
+			},
+		},
+		{
+			input:        "1e1001",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			hasError:     true,
+		},
+		{
+			input:        "1e-1001",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			hasError:     true,
+		},
+		{
+			input:        "1e99999999999999999999",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			hasError:     true,
+		},
 	}
 
 	for _, test := range tests {

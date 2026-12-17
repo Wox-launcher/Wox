@@ -44,7 +44,36 @@ func TestFeedbackPublicPackage(t *testing.T) {
 	if err := manager.SaveState(supervisor.State{LastExportPath: marker}); err != nil {
 		t.Fatal(err)
 	}
-	incident := supervisor.CrashIncident{ID: marker, Signal: marker, Version: "2.5.0-beta.1", DetectedAt: 42, DurationMs: 900, ExitCode: 17, ReportPath: private, DumpPath: marker}
+	incident := supervisor.CrashIncident{
+		ID:         marker,
+		Signal:     marker,
+		Version:    "2.5.0-beta.1",
+		DetectedAt: 42,
+		DurationMs: 900,
+		ExitCode:   17,
+		ReportPath: private,
+		DumpPath:   marker,
+		DebugMode:  true,
+		Trace: &supervisor.CrashTrace{
+			Source:      supervisor.CrashTraceSourceGoCrashLog,
+			Kind:        supervisor.CrashTraceKindPanic,
+			Fingerprint: marker,
+			Reason:      "runtime error: " + marker,
+			Goroutines: []supervisor.CrashGoroutine{
+				{
+					ID:    1,
+					State: "running",
+					Frames: []supervisor.CrashStackFrame{
+						{
+							Function: "wox/main.run",
+							File:     "/Users/" + marker + "/Projects/Wox/wox.core/main.go",
+							Line:     185,
+						},
+					},
+				},
+			},
+		},
+	}
 	for _, event := range []*supervisor.CrashIncident{nil, &incident} {
 		reportToShare := buildFeedbackReport(context.Background(), event, func(context.Context) feedbackSession {
 			if event != nil {
@@ -94,7 +123,7 @@ func TestFeedbackPublicPackage(t *testing.T) {
 			if report.Session.BookmarkIndex == nil || *report.Session.BookmarkIndex != *(feedbackBookmarkFixture{}).BookmarkIndexSummary() {
 				t.Fatalf("missing bookmark index in public ZIP: %s", data)
 			}
-		} else if report.Session != nil || report.Crash == nil || report.Crash.Version != incident.Version || report.Crash.ExitCode != 17 || report.Crash.DetectedAt != 42 || report.Crash.DurationMs != 900 || report.Crash.Signal != "" {
+		} else if report.Session != nil || report.Crash == nil || report.Crash.Version != incident.Version || report.Crash.ExitCode != 17 || report.Crash.DetectedAt != 42 || report.Crash.DurationMs != 900 || report.Crash.Signal != "" || !report.Crash.DebugMode || report.Crash.Trace == nil || !report.Crash.Trace.ReasonRedacted || len(report.Crash.Trace.Fingerprint) != 8 || len(report.Crash.Trace.Goroutines) != 1 || report.Crash.Trace.Goroutines[0].Frames[0].File != "wox.core/main.go" {
 			t.Fatalf("unexpected incident summary: %s", data)
 		}
 	}

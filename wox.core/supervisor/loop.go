@@ -143,6 +143,7 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 			return 0
 		}
 		childArgs := supervisedChildArgs(args, firstLaunch && !ranTask)
+		baseline := m.captureCrashLogBaseline()
 		cmd, stderrTail, startedAt, startErr := m.startSupervisedChild(ctx, logFile, executable, childArgs)
 		if startErr != nil {
 			return 1
@@ -151,7 +152,7 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 		stopWatch := m.watchUI(ctx, cmd.Process.Pid)
 		waitErr, shutdownRequested, shutdownTimedOut, preKillDumpPath := m.waitForSupervisedChild(ctx, shutdownCtx, &childNotifiedShutdown, cmd)
 		stopWatch()
-		duration, disposition := m.recordChildExit(ctx, cmd.Process.Pid, waitErr, startedAt, stderrTail.String(), shutdownTimedOut, preKillDumpPath)
+		duration, disposition := m.recordChildExit(ctx, cmd.Process.Pid, waitErr, startedAt, stderrTail.String(), shutdownTimedOut, preKillDumpPath, baseline)
 		switch disposition {
 		case childExitTerminated:
 			m.logf("child exited due to termination signal; supervisor will stop")

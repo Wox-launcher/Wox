@@ -10,7 +10,7 @@ import (
 
 // Register only under HKCU. Firefox requires a separate manifest because its
 // allowlist contains add-on IDs rather than extension origins.
-func updatePlatform(dataDir, exe string, enabled bool) error {
+func updatePlatform(dataDir, exe string, enabled bool) ([]error, error) {
 	var errs []error
 	for _, family := range []string{"chromium", "firefox"} {
 		dir := filepath.Join(dataDir, "native-messaging", family)
@@ -40,5 +40,5 @@ func updatePlatform(dataDir, exe string, enabled bool) error {
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	return nil, errors.Join(errs...)
 }

@@ -1410,6 +1410,8 @@
   "ui_holiday_decoration_winter_snow": "Зимний снегопад",
   "ui_holiday_decoration_new_year": "Новогодний салют",
   "ui_holiday_decoration_new_year_greeting": "С Новым годом!",
+  "ui_holiday_decoration_lunar_new_year": "Праздник Лунного Нового года",
+  "ui_holiday_decoration_lunar_new_year_greeting": "С Новым годом!",
   "ui_debug_holiday_decoration": "Предпросмотр праздничных украшений",
   "ui_debug_holiday_decoration_tips": "Просматривайте любое зарегистрированное праздничное украшение без изменения системной даты",
   "ui_debug_holiday_decoration_auto": "Автоматически",
@@ -1581,6 +1583,8 @@
   "plugin_feedback_crash_duration": "Длительность",
   "plugin_feedback_crash_version": "Версия",
   "plugin_feedback_crash_package": "Приватный архив на этом устройстве",
+  "plugin_feedback_crash_fingerprint": "ID сбоя",
+  "plugin_feedback_crash_reason_redacted": "Сообщение скрыто для защиты конфиденциальности",
   "ui_previous_crash_github_issue": "В прошлый раз Wox неожиданно завершил работу. Введите feedback crash, чтобы подготовить публичную сводку о сбое и создать issue на GitHub.",
   "plugin_feedback_notify_export_failed": "Не удалось экспортировать диагностику: %s",
   "plugin_feedback_notify_exported": "Диагностика экспортирована: %s",
@@ -3957,5 +3961,13 @@
   "ui_plugin_filesystem_write_permission_revoke_note": "You can revoke this permission anytime in Settings → Privacy.",
   "ui_plugin_privacy_custom_filesystem_write": "Custom writable files & folders",
   "ui_plugin_privacy_custom_filesystem_write_desc": "User-approved files and folders this plugin can currently read and modify:",
-  "ui_plugin_privacy_custom_filesystem_write_empty_desc": "May request write access to specific files or folders when needed. No writable paths granted yet"
+  "ui_plugin_privacy_custom_filesystem_write_empty_desc": "May request write access to specific files or folders when needed. No writable paths granted yet",
+  "homepage_highlight_badge_new": "Новое",
+  "homepage_highlight_action_dismiss": "Скрыть",
+  "homepage_highlight_widgets_title": "Знакомьтесь: виджеты главной страницы",
+  "homepage_highlight_widgets_subtitle": "Закрепляйте живые метрики, буфер обмена, медиа и быстрые действия на главной странице",
+  "homepage_highlight_widgets_action_learn": "Узнать о виджетах",
+  "homepage_highlight_widgets_action_manage": "Управление виджетами",
+  "ui_debug_homepage_highlight": "Предпросмотр рекомендации на главной",
+  "ui_debug_homepage_highlight_tips": "Просмотр любой зарегистрированной рекомендации на главной без имитации обновления версии"
 }

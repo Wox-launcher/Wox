@@ -1449,6 +1449,8 @@
   "ui_holiday_decoration_winter_snow": "Nevada invernal",
   "ui_holiday_decoration_new_year": "Fuegos de Año Nuevo",
   "ui_holiday_decoration_new_year_greeting": "¡Feliz Año!",
+  "ui_holiday_decoration_lunar_new_year": "Festival de Año Nuevo Lunar",
+  "ui_holiday_decoration_lunar_new_year_greeting": "¡Feliz Año Lunar!",
   "ui_debug_holiday_decoration": "Vista previa de adornos festivos",
   "ui_debug_holiday_decoration_tips": "Previsualiza cualquier adorno festivo registrado sin cambiar la fecha del sistema",
   "ui_debug_holiday_decoration_auto": "Automático",
@@ -1680,6 +1682,8 @@
   "plugin_feedback_crash_duration": "Duración",
   "plugin_feedback_crash_version": "Versión",
   "plugin_feedback_crash_package": "Paquete privado en este dispositivo",
+  "plugin_feedback_crash_fingerprint": "ID de fallo",
+  "plugin_feedback_crash_reason_redacted": "Mensaje omitido por privacidad",
   "ui_previous_crash_github_issue": "Wox se cerró inesperadamente la última vez. Escriba feedback crash para preparar un resumen de fallo compartible y crear un issue en GitHub.",
   "plugin_feedback_notify_export_failed": "Fallo al exportar diagnósticos: %s",
   "plugin_feedback_notify_exported": "Diagnósticos exportados: %s",
@@ -4203,5 +4207,13 @@
   "ui_plugin_filesystem_write_permission_revoke_note": "You can revoke this permission anytime in Settings → Privacy.",
   "ui_plugin_privacy_custom_filesystem_write": "Custom writable files & folders",
   "ui_plugin_privacy_custom_filesystem_write_desc": "User-approved files and folders this plugin can currently read and modify:",
-  "ui_plugin_privacy_custom_filesystem_write_empty_desc": "May request write access to specific files or folders when needed. No writable paths granted yet"
+  "ui_plugin_privacy_custom_filesystem_write_empty_desc": "May request write access to specific files or folders when needed. No writable paths granted yet",
+  "homepage_highlight_badge_new": "Nuevo",
+  "homepage_highlight_action_dismiss": "Descartar",
+  "homepage_highlight_widgets_title": "Descubre los widgets de la página de inicio",
+  "homepage_highlight_widgets_subtitle": "Fija métricas en vivo, portapapeles, multimedia y acciones rápidas en tu página de inicio",
+  "homepage_highlight_widgets_action_learn": "Más información sobre widgets",
+  "homepage_highlight_widgets_action_manage": "Gestionar widgets",
+  "ui_debug_homepage_highlight": "Vista previa del destacado de inicio",
+  "ui_debug_homepage_highlight_tips": "Previsualiza cualquier destacado de inicio registrado sin simular una actualización de versión"
 }

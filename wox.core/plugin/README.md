@@ -137,6 +137,13 @@ on that plugin's result before they can appear; selecting a result alone stays q
 Messages are scoped to the window and plugin rather than the
 query that started an operation; object-specific status should identify that object.
 
+`PushAttention` stores a persistent item. After a service confirms an external read,
+call `MarkAttentionRead(ctx, MarkAttentionReadOption{Key: key})` with the original key.
+Core derives the owner from the caller, retains history and refreshes the badge
+without executing the item action. Missing and already read items succeed.
+Blank keys and write failures return `Success: false`. The SDK wire fields are
+`key` and `success`.
+
 `ShowToastMsg` displays one independent transient overlay. Its optional action
 is invalidated on dismissal, replacement, or plugin unload and runs outside the
 UI thread. Existing Node.js and Python plugins keep the legacy `Notify` wire

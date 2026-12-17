@@ -17,6 +17,7 @@ import (
 	"wox/database"
 	"wox/setting"
 	"wox/supervisor"
+	"wox/updater"
 	"wox/util"
 	"wox/util/shell"
 )
@@ -214,6 +215,9 @@ func ApplyPreservedSettings(woxSetting *setting.WoxSetting) error {
 	}
 	// A privacy profile can only be enabled after onboarding, so a cleaned session must not show it again.
 	applyErrors = appendIfError(applyErrors, woxSetting.OnboardingFinished.SetLocal(true))
+	applyErrors = appendIfError(applyErrors, woxSetting.HomepageHighlightState.SetLocal(setting.HomepageHighlightState{
+		LastSeenVersion: updater.CURRENT_VERSION,
+	}))
 
 	db := database.GetDB()
 	if db != nil && profile.DeviceID != "" {

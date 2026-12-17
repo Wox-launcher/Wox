@@ -1449,6 +1449,8 @@
   "ui_holiday_decoration_winter_snow": "겨울 눈",
   "ui_holiday_decoration_new_year": "새해 불꽃놀이",
   "ui_holiday_decoration_new_year_greeting": "새해 복 많이",
+  "ui_holiday_decoration_lunar_new_year": "설날 등불 축제",
+  "ui_holiday_decoration_lunar_new_year_greeting": "새해 복 많이",
   "ui_debug_holiday_decoration": "시즌 장식 미리보기",
   "ui_debug_holiday_decoration_tips": "시스템 날짜를 변경하지 않고 등록된 모든 시즌 장식을 바로 미리봅니다",
   "ui_debug_holiday_decoration_auto": "자동",
@@ -1682,6 +1684,8 @@
   "plugin_feedback_crash_duration": "실행 시간",
   "plugin_feedback_crash_version": "버전",
   "plugin_feedback_crash_package": "이 기기의 비공개 패키지",
+  "plugin_feedback_crash_fingerprint": "크래시 ID",
+  "plugin_feedback_crash_reason_redacted": "개인정보 보호를 위해 메시지가 생략되었습니다",
   "ui_previous_crash_github_issue": "Wox가 지난번에 예기치 않게 종료되었습니다. feedback crash를 입력하여 공유 가능한 충돌 요약을 준비하고 GitHub 이슈를 만드세요.",
   "plugin_feedback_notify_export_failed": "진단 정보 내보내기에 실패했습니다: %s",
   "plugin_feedback_notify_exported": "진단 정보가 내보내졌습니다: %s",
@@ -4210,5 +4214,13 @@
   "ui_plugin_filesystem_write_permission_revoke_note": "You can revoke this permission anytime in Settings → Privacy.",
   "ui_plugin_privacy_custom_filesystem_write": "Custom writable files & folders",
   "ui_plugin_privacy_custom_filesystem_write_desc": "User-approved files and folders this plugin can currently read and modify:",
-  "ui_plugin_privacy_custom_filesystem_write_empty_desc": "May request write access to specific files or folders when needed. No writable paths granted yet"
+  "ui_plugin_privacy_custom_filesystem_write_empty_desc": "May request write access to specific files or folders when needed. No writable paths granted yet",
+  "homepage_highlight_badge_new": "새 기능",
+  "homepage_highlight_action_dismiss": "닫기",
+  "homepage_highlight_widgets_title": "홈페이지 위젯 만나보기",
+  "homepage_highlight_widgets_subtitle": "실시간 지표, 클립보드, 미디어, 빠른 작업을 홈페이지에 고정하세요",
+  "homepage_highlight_widgets_action_learn": "위젯 알아보기",
+  "homepage_highlight_widgets_action_manage": "위젯 관리",
+  "ui_debug_homepage_highlight": "홈페이지 하이라이트 미리보기",
+  "ui_debug_homepage_highlight_tips": "버전 업그레이드를 시뮬레이션하지 않고 등록된 홈페이지 하이라이트를 미리 봅니다"
 }

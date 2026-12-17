@@ -10,6 +10,8 @@ import {
   PasteResult,
   MapString,
   PublicAPI,
+  MarkAttentionReadOption,
+  MarkAttentionReadResult,
   PushAttentionRequest,
   Query,
   RefreshQueryParam,
@@ -316,6 +318,10 @@ export class PluginAPI implements PublicAPI {
       this.toastCallbacks.delete(callbackId)
       throw error
     }
+  }
+
+  async MarkAttentionRead(ctx: Context, option: MarkAttentionReadOption): Promise<MarkAttentionReadResult> {
+    return (await this.invokeMethod(ctx, "MarkAttentionRead", { option: JSON.stringify(option) })) as MarkAttentionReadResult
   }
 
   async PushAttention(ctx: Context, request: PushAttentionRequest): Promise<void> {

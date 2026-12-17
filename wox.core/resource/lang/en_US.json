@@ -1467,6 +1467,8 @@
   "ui_holiday_decoration_winter_snow": "Winter Snowfall",
   "ui_holiday_decoration_new_year": "New Year Fireworks",
   "ui_holiday_decoration_new_year_greeting": "Happy New Year",
+  "ui_holiday_decoration_lunar_new_year": "Lunar New Year Festival",
+  "ui_holiday_decoration_lunar_new_year_greeting": "Happy Lunar New Year",
   "ui_debug_holiday_decoration": "Holiday decoration preview",
   "ui_debug_holiday_decoration_tips": "Preview any registered holiday decoration without changing the system date",
   "ui_debug_holiday_decoration_auto": "Automatic",
@@ -1700,6 +1702,8 @@
   "plugin_feedback_crash_duration": "Duration",
   "plugin_feedback_crash_version": "Version",
   "plugin_feedback_crash_package": "Private package on this device",
+  "plugin_feedback_crash_fingerprint": "Crash ID",
+  "plugin_feedback_crash_reason_redacted": "Message omitted for privacy",
   "ui_previous_crash_github_issue": "Wox exited unexpectedly last time. Type feedback crash to prepare a shareable crash summary and create a GitHub issue.",
   "plugin_feedback_notify_export_failed": "Failed to export diagnostics: %s",
   "plugin_feedback_notify_exported": "Diagnostics exported: %s",
@@ -4328,5 +4332,13 @@
   "ui_wrapped_app_vibe_video": "Good stories kept playing in the background.",
   "ui_wrapped_app_vibe_office": "Docs, sheets, and inbox — all in a year's work.",
   "ui_wrapped_app_vibe_system": "You like keeping your machine running sharp.",
-  "ui_wrapped_app_vibe_reading": "You made quiet room to read this year."
+  "ui_wrapped_app_vibe_reading": "You made quiet room to read this year.",
+  "homepage_highlight_badge_new": "New",
+  "homepage_highlight_action_dismiss": "Dismiss",
+  "homepage_highlight_widgets_title": "Meet Homepage Widgets",
+  "homepage_highlight_widgets_subtitle": "Pin live metrics, clipboard, media, and quick actions to your homepage",
+  "homepage_highlight_widgets_action_learn": "Learn about Widgets",
+  "homepage_highlight_widgets_action_manage": "Manage Widgets",
+  "ui_debug_homepage_highlight": "Homepage highlight preview",
+  "ui_debug_homepage_highlight_tips": "Preview any registered homepage highlight without simulating a version upgrade"
 }

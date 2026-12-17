@@ -32,6 +32,22 @@ impl WoxPlugin for HelloPlugin {
 export_wox_plugin!(HelloPlugin);
 ```
 
+## Syncing persistent notifications
+
+Use a stable key for each thread. When the service confirms a thread was read elsewhere, call `mark_attention_read` with the same key. A missing thread in a partial response does not establish that it was read.
+
+```rust
+let key = format!("thread:{}", thread.id);
+if thread.unread {
+    api.push_attention(ctx, PushAttentionRequest::new(key, thread.title.clone()));
+} else {
+    let result = api.mark_attention_read(ctx, MarkAttentionReadOption { key });
+    // Retry on the next sync if result.success is false.
+}
+```
+
+The key belongs to the calling plugin. Marking an item read updates the badge and keeps the item in history without running its action. An already read or missing item returns `success = true` without creating a record. A blank key or storage failure returns `success = false`. Pushing the same title and description preserves read status. Changing either makes the item unread again.
+
 ## Building for Wox
 
 ```bash

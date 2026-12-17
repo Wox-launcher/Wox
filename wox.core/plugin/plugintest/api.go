@@ -99,6 +99,10 @@ func (StubAPI) ShowToastMsg(ctx context.Context, option plugin.ShowToastMsgOptio
 	return plugin.ShowToastMsgResult{Success: true}
 }
 
+func (StubAPI) MarkAttentionRead(context.Context, plugin.MarkAttentionReadOption) plugin.MarkAttentionReadResult {
+	return plugin.MarkAttentionReadResult{}
+}
+
 func (StubAPI) PushAttention(ctx context.Context, request plugin.PushAttentionRequest) {}
 
 func (StubAPI) ShowToolbarMsg(ctx context.Context, msg plugin.ToolbarMsg) {}

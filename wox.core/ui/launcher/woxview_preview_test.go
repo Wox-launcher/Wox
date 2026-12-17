@@ -9,6 +9,7 @@ import (
 
 	"wox/plugin"
 	"wox/ui/contract"
+	launcherview "wox/ui/launcher/view"
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
 	"wox/ui/woxview"
@@ -261,5 +262,47 @@ func (p *previewController) initWoxViewForTest(t *testing.T, app *App, key, data
 	app.buildWoxViewPreview(queryResult{}, key, queryPreview{PreviewData: data}, uiPalette{}, 300, 200)
 	if p.woxView == nil || p.woxViewKey != key || p.woxViewData != data {
 		t.Fatal("failed to install WoxView preview")
+	}
+}
+
+func TestWoxViewPreviewEscapeReturnsFocusToQueryBox(t *testing.T) {
+	app := New(false, nil)
+	defer app.cancel()
+	app.uiCall = nil
+	app.visible = true
+
+	result := queryResult{ID: "row", QueryID: "query"}
+	preview := queryPreview{
+		PreviewType: "woxview",
+		PreviewData: `{"version":1,"root":{"type":"text-field","key":"reply","props":{"value":""}}}`,
+	}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
+		return widget.Flex{
+			Axis: widget.Vertical,
+			Children: []widget.Widget{
+				widget.Focusable{Key: launcherview.LauncherQueryInputKey, Child: widget.Container{Width: 100, Height: 30}},
+				app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100),
+			},
+		}
+	})
+	host.AttachServices(formTableHostServices{})
+	defer host.Dispose()
+	app.host = host
+
+	host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: 300, Height: 200}, PixelSize: ui.PixelSize{Width: 300, Height: 200}, Scale: 1})
+	if !host.RequestFocus("preview/key/k:reply/text-field/field") {
+		t.Fatalf("failed to focus WoxView text-field, focused=%q", host.FocusedKey())
+	}
+	if !app.woxViewPreviewFocused() {
+		t.Fatalf("expected woxViewPreviewFocused() true, focused=%q", host.FocusedKey())
+	}
+	if !app.onKey(ui.KeyEvent{Key: ui.KeyEscape, Down: true}) {
+		t.Fatal("expected Escape to be handled")
+	}
+	if !host.HasFocus(launcherview.LauncherQueryInputKey) {
+		t.Fatalf("expected query box focus, got %q", host.FocusedKey())
+	}
+	if app.woxViewPreviewFocused() {
+		t.Fatal("expected woxViewPreviewFocused() false after Escape")
 	}
 }

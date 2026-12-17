@@ -224,6 +224,78 @@ func TestBuildCrashIncidentResultPreservesNewestFirstOrdering(t *testing.T) {
 	}
 }
 
+func TestCrashIssueURLPrefillsFingerprintAndSummary(t *testing.T) {
+	incident := supervisor.CrashIncident{
+		ID:         "1797412585400-123",
+		DetectedAt: 1797412585400,
+		ExitCode:   2,
+		DurationMs: 4200,
+		Version:    "2.5.2",
+		Trace: &supervisor.CrashTrace{
+			Source: supervisor.CrashTraceSourceGoCrashLog,
+			Kind:   supervisor.CrashTraceKindPanic,
+			Reason: "secret /Users/alice/token",
+			Goroutines: []supervisor.CrashGoroutine{
+				{
+					ID:    1,
+					State: "running",
+					Frames: []supervisor.CrashStackFrame{
+						{
+							Function: "wox/ui/launcher.(*Launcher).UpdateResults",
+							File:     "/Users/alice/Projects/Wox/wox.core/ui/launcher/launcher.go",
+							Line:     382,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	rawURL := crashIssueURL(incident)
+	if len(rawURL) > 2000 {
+		t.Fatalf("crashIssueURL too long (%d bytes)", len(rawURL))
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := parsed.Query()
+	title := q.Get("title")
+	desc := q.Get("description")
+	fp := supervisor.SanitizeCrashTrace(incident.Trace).Fingerprint
+	if !strings.Contains(title, "["+fp+"]") {
+		t.Fatalf("title %q missing fingerprint %q", title, fp)
+	}
+	for _, want := range []string{"Crash ID: " + fp, "Version: 2.5.2", "wox/ui/launcher.(*Launcher).UpdateResults", "wox.core/ui/launcher/launcher.go:382"} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("description missing %q:\n%s", want, desc)
+		}
+	}
+	for _, forbidden := range []string{"alice", "secret", "/Users/"} {
+		if strings.Contains(rawURL, forbidden) || strings.Contains(desc, forbidden) {
+			t.Fatalf("URL/description leaked %q:\n%s", forbidden, desc)
+		}
+	}
+
+	p := &FeedbackPlugin{api: feedbackTestAPI{}}
+	res := p.buildCrashIncidentResult(context.Background(), incident)
+	if !strings.Contains(res.Preview.PreviewData, "plugin_feedback_crash_fingerprint") || !strings.Contains(res.Preview.PreviewData, "plugin_feedback_crash_reason_redacted") {
+		t.Fatalf("preview missing i18n keys:\n%s", res.Preview.PreviewData)
+	}
+	if strings.Contains(res.Preview.PreviewData, "Crash ID: "+fp) {
+		t.Fatalf("preview duplicated Crash ID inside code block:\n%s", res.Preview.PreviewData)
+	}
+
+	// Non-release version and invalid signal must be excluded from GitHub issue summary just like summary.json.
+	nonRelease := incident
+	nonRelease.Version = "dev-secret-branch"
+	nonRelease.Signal = "SIGFAKE"
+	nonReleaseSummary := url.QueryEscape(crashIssueURL(nonRelease))
+	if strings.Contains(nonReleaseSummary, "dev-secret-branch") || strings.Contains(nonReleaseSummary, "SIGFAKE") {
+		t.Fatalf("crashIssueURL leaked non-release version or invalid signal")
+	}
+}
+
 // TestFeedbackDiagnosticModes verifies that changing one session mode preserves the other.
 func TestFeedbackDiagnosticModes(t *testing.T) {
 	previous := os.Args
