@@ -180,13 +180,28 @@ func TestResolveActiveHomepageHighlight(t *testing.T) {
 	_, _, _, ok = resolveActiveHomepageHighlight(ctx, candidates, settings, "2.6.1", false, now)
 	require.False(t, ok)
 
-	// ExpiresAfterDays suppresses expired highlights.
+	// ExpiresAfterDays defaults to 2 days for upgrade highlights when unset (0).
+	require.NoError(t, settings.HomepageWidgetLayout.Set(widget.Layout{Enabled: true}))
 	require.NoError(t, settings.HomepageHighlightState.Set(setting.HomepageHighlightState{
 		LastSeenVersion:    "2.5.3",
 		UpgradeFromVersion: "2.5.2",
 		UpgradeToVersion:   "2.5.3",
-		UpgradeDetectedAt:  now.Add(-15 * 24 * time.Hour).UnixMilli(),
+		UpgradeDetectedAt:  now.Add(-47 * time.Hour).UnixMilli(),
 	}))
+	chosen, _, _, ok = resolveActiveHomepageHighlight(ctx, builtinHomepageHighlights(), settings, "2.5.3", false, now)
+	require.True(t, ok)
+	require.Equal(t, "feature.homepage_widgets", chosen.ID)
+
+	require.NoError(t, settings.HomepageHighlightState.Set(setting.HomepageHighlightState{
+		LastSeenVersion:    "2.5.3",
+		UpgradeFromVersion: "2.5.2",
+		UpgradeToVersion:   "2.5.3",
+		UpgradeDetectedAt:  now.Add(-49 * time.Hour).UnixMilli(),
+	}))
+	_, _, _, ok = resolveActiveHomepageHighlight(ctx, builtinHomepageHighlights(), settings, "2.5.3", false, now)
+	require.False(t, ok)
+
+	// Explicit positive ExpiresAfterDays overrides the 2-day default.
 	expiring := []HomepageHighlight{{
 		ID:                  "expiring",
 		NameKey:             "expiring",
@@ -195,8 +210,48 @@ func TestResolveActiveHomepageHighlight(t *testing.T) {
 		ExpiresAfterDays:    7,
 		BuildResult:         func(context.Context, HomepageHighlightContext) QueryResult { return QueryResult{Title: "expiring"} },
 	}}
+	require.NoError(t, settings.HomepageHighlightState.Set(setting.HomepageHighlightState{
+		LastSeenVersion:    "2.5.3",
+		UpgradeFromVersion: "2.5.2",
+		UpgradeToVersion:   "2.5.3",
+		UpgradeDetectedAt:  now.Add(-3 * 24 * time.Hour).UnixMilli(),
+	}))
+	chosen, _, _, ok = resolveActiveHomepageHighlight(ctx, expiring, settings, "2.5.3", false, now)
+	require.True(t, ok)
+	require.Equal(t, "expiring", chosen.ID)
+
+	require.NoError(t, settings.HomepageHighlightState.Set(setting.HomepageHighlightState{
+		LastSeenVersion:    "2.5.3",
+		UpgradeFromVersion: "2.5.2",
+		UpgradeToVersion:   "2.5.3",
+		UpgradeDetectedAt:  now.Add(-15 * 24 * time.Hour).UnixMilli(),
+	}))
 	_, _, _, ok = resolveActiveHomepageHighlight(ctx, expiring, settings, "2.5.3", false, now)
 	require.False(t, ok)
+
+	// Negative ExpiresAfterDays disables automatic expiration.
+	nonExpiring := []HomepageHighlight{{
+		ID:                  "non-expiring",
+		NameKey:             "non-expiring",
+		Trigger:             HomepageHighlightTriggerUpgrade,
+		IntroducedInVersion: "2.5.3",
+		ExpiresAfterDays:    -1,
+		BuildResult:         func(context.Context, HomepageHighlightContext) QueryResult { return QueryResult{Title: "non-expiring"} },
+	}}
+	chosen, _, _, ok = resolveActiveHomepageHighlight(ctx, nonExpiring, settings, "2.5.3", false, now)
+	require.True(t, ok)
+	require.Equal(t, "non-expiring", chosen.ID)
+
+	// TriggerAlways with ExpiresAfterDays=0 is not expired by an old UpgradeDetectedAt.
+	always := []HomepageHighlight{{
+		ID:          "always",
+		NameKey:     "always",
+		Trigger:     HomepageHighlightTriggerAlways,
+		BuildResult: func(context.Context, HomepageHighlightContext) QueryResult { return QueryResult{Title: "always"} },
+	}}
+	chosen, _, _, ok = resolveActiveHomepageHighlight(ctx, always, settings, "2.5.3", false, now)
+	require.True(t, ok)
+	require.Equal(t, "always", chosen.ID)
 
 	// Built-in widgets highlight is suppressed if widgets are disabled or already configured.
 	require.NoError(t, settings.HomepageHighlightState.Set(setting.HomepageHighlightState{

@@ -23,10 +23,11 @@ const (
 )
 
 const (
-	homepageHighlightOwnerPluginID          = "wox.core.homepage_highlight"
-	homepageHighlightResultIDPrefix         = "homepage-highlight:"
-	systemActionDismissHomepageHighlightID  = "__system_dismiss_homepage_highlight__"
-	preTrackingHomepageHighlightUpgradeFrom = "0.0.0"
+	homepageHighlightOwnerPluginID                  = "wox.core.homepage_highlight"
+	homepageHighlightResultIDPrefix                 = "homepage-highlight:"
+	systemActionDismissHomepageHighlightID          = "__system_dismiss_homepage_highlight__"
+	preTrackingHomepageHighlightUpgradeFrom         = "0.0.0"
+	defaultUpgradeHomepageHighlightExpiresAfterDays = 2
 )
 
 // HomepageHighlight defines a restrained, single-slot homepage recommendation or post-upgrade highlight.
@@ -36,9 +37,12 @@ type HomepageHighlight struct {
 	Trigger             HomepageHighlightTrigger
 	IntroducedInVersion string
 	Priority            int
-	ExpiresAfterDays    int
-	ShouldShow          func(ctx context.Context, eval HomepageHighlightContext) bool
-	BuildResult         func(ctx context.Context, eval HomepageHighlightContext) QueryResult
+	// ExpiresAfterDays controls automatic expiration after UpgradeDetectedAt.
+	// 0 defaults to defaultUpgradeHomepageHighlightExpiresAfterDays for upgrade highlights;
+	// positive values override the duration, and negative values disable expiration.
+	ExpiresAfterDays int
+	ShouldShow       func(ctx context.Context, eval HomepageHighlightContext) bool
+	BuildResult      func(ctx context.Context, eval HomepageHighlightContext) QueryResult
 }
 
 // HomepageHighlightInfo exposes registered highlight metadata to settings UI.
@@ -257,8 +261,12 @@ func resolveActiveHomepageHighlight(
 		default:
 			continue
 		}
-		if item.ExpiresAfterDays > 0 && eval.State.UpgradeDetectedAt > 0 {
-			maxAge := time.Duration(item.ExpiresAfterDays) * 24 * time.Hour
+		expiresAfterDays := item.ExpiresAfterDays
+		if expiresAfterDays == 0 && item.Trigger == HomepageHighlightTriggerUpgrade {
+			expiresAfterDays = defaultUpgradeHomepageHighlightExpiresAfterDays
+		}
+		if expiresAfterDays > 0 && eval.State.UpgradeDetectedAt > 0 {
+			maxAge := time.Duration(expiresAfterDays) * 24 * time.Hour
 			if now.Sub(time.UnixMilli(eval.State.UpgradeDetectedAt)) > maxAge {
 				continue
 			}
