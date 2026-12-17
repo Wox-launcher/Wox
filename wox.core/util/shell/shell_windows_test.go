@@ -2,9 +2,13 @@ package shell
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestOpenAsAdministratorRejectsInvalidPath(t *testing.T) {
@@ -75,6 +79,38 @@ func TestCreateShellItemIDListHandlesSpecialPathCharacters(t *testing.T) {
 		t.Fatal("expected non-zero Shell item ID list")
 	}
 	procILFree.Call(itemIDList)
+}
+
+func TestHideWindowCmdSetsCreateNoWindowAndPreservesExistingFlags(t *testing.T) {
+	cmd := exec.Command("cmd.exe", "/c", "echo", "ok")
+	HideWindowCmd(cmd)
+	if cmd.SysProcAttr == nil {
+		t.Fatal("expected SysProcAttr to be initialized")
+	}
+	if !cmd.SysProcAttr.HideWindow {
+		t.Fatal("expected HideWindow to be true")
+	}
+	if cmd.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
+		t.Fatalf("expected CREATE_NO_WINDOW flag, got %#x", cmd.SysProcAttr.CreationFlags)
+	}
+
+	withExisting := exec.Command("cmd.exe", "/c", "echo", "ok")
+	withExisting.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
+	HideWindowCmd(withExisting)
+	if withExisting.SysProcAttr.CreationFlags&windows.CREATE_NEW_PROCESS_GROUP == 0 {
+		t.Fatalf("expected existing CREATE_NEW_PROCESS_GROUP flag to be preserved, got %#x", withExisting.SysProcAttr.CreationFlags)
+	}
+	if withExisting.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
+		t.Fatalf("expected CREATE_NO_WINDOW flag to be added, got %#x", withExisting.SysProcAttr.CreationFlags)
+	}
+
+	PrepareLifetimeBoundCmd(withExisting)
+	if withExisting.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
+		t.Fatalf("expected CREATE_NO_WINDOW to remain after PrepareLifetimeBoundCmd, got %#x", withExisting.SysProcAttr.CreationFlags)
+	}
+	if withExisting.SysProcAttr.CreationFlags&processJobCreateSuspended == 0 {
+		t.Fatalf("expected CREATE_SUSPENDED flag from PrepareLifetimeBoundCmd, got %#x", withExisting.SysProcAttr.CreationFlags)
+	}
 }
 
 func mustMkdirAll(t *testing.T, path string) {

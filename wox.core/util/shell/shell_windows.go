@@ -309,7 +309,11 @@ func createShellItemIDList(path string) (uintptr, error) {
 	return itemIDList, nil
 }
 
-// HideWindowCmd sets the SysProcAttr to hide the console window on Windows
+// HideWindowCmd configures a Windows command to run without allocating or showing a console window.
 func HideWindowCmd(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
 }
