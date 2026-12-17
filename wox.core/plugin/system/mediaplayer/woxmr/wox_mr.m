@@ -2,8 +2,10 @@
 #import <Cocoa/Cocoa.h>
 #import <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // Dynamic symbols for MediaRemote (private)
 static void (*MRMediaRemoteGetNowPlayingInfo)(dispatch_queue_t, void (^)(NSDictionary *)) = NULL;
@@ -239,4 +241,89 @@ const char *wox_mr_get_now_playing_json(void) {
 
 void wox_mr_free(char *p) {
     if (p) free(p);
+}
+
+// Entry points invoked via Perl DynaLoader::dl_install_xsub flush stdio and call _exit
+// directly so libwoxmr.dylib needs no perl.h ABI or Perl stack manipulation.
+static void wox_mr_cli_run_control(const char *command) {
+    if (!wox_mr_control(command)) {
+        fprintf(stderr, "%s failed\n", command ? command : "control");
+        fflush(stderr);
+        _exit(1);
+    }
+    printf("{\"ok\":true}");
+    fflush(stdout);
+    _exit(0);
+}
+
+__attribute__((visibility("default")))
+void wox_mr_cli_get(void *perl, void *cv) {
+    (void)perl;
+    (void)cv;
+    const char *json = wox_mr_get_now_playing_json();
+    if (!json || json[0] == '\0') {
+        if (json) {
+            wox_mr_free((char *)json);
+        }
+        fprintf(stderr, "MediaRemote not available or no now playing info\n");
+        fflush(stderr);
+        _exit(1);
+    }
+    printf("%s", json);
+    fflush(stdout);
+    wox_mr_free((char *)json);
+    _exit(0);
+}
+
+__attribute__((visibility("default")))
+void wox_mr_cli_toggle(void *perl, void *cv) {
+    (void)perl;
+    (void)cv;
+    int ok = wox_mr_toggle();
+    if (!ok) {
+        // Try an extra get to ensure session is alive
+        const char *json = wox_mr_get_now_playing_json();
+        if (json && json[0] != '\0') {
+            wox_mr_free((char *)json);
+            ok = wox_mr_toggle();
+        } else if (json) {
+            wox_mr_free((char *)json);
+        }
+    }
+    if (!ok) {
+        fprintf(stderr, "toggle failed\n");
+        fflush(stderr);
+        _exit(1);
+    }
+    printf("{\"ok\":true}");
+    fflush(stdout);
+    _exit(0);
+}
+
+__attribute__((visibility("default")))
+void wox_mr_cli_play(void *perl, void *cv) {
+    (void)perl;
+    (void)cv;
+    wox_mr_cli_run_control("play");
+}
+
+__attribute__((visibility("default")))
+void wox_mr_cli_pause(void *perl, void *cv) {
+    (void)perl;
+    (void)cv;
+    wox_mr_cli_run_control("pause");
+}
+
+__attribute__((visibility("default")))
+void wox_mr_cli_next(void *perl, void *cv) {
+    (void)perl;
+    (void)cv;
+    wox_mr_cli_run_control("next");
+}
+
+__attribute__((visibility("default")))
+void wox_mr_cli_previous(void *perl, void *cv) {
+    (void)perl;
+    (void)cv;
+    wox_mr_cli_run_control("previous");
 }

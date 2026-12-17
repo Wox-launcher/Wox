@@ -3,14 +3,29 @@ package mediaplayer
 // Using Perl script approach to bypass MediaRemote restrictions
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
-	"path"
+	"path/filepath"
 	"strings"
 	"wox/plugin"
 	"wox/util"
+)
+
+const (
+	woxMRLibraryName = "libwoxmr.dylib"
+	// Inline Perl bootstrap avoids shipping separate .pm/.pl files outside the app bundle.
+	woxMRPerlBootstrap = `use strict;
+use warnings;
+use DynaLoader;
+my ($library, $entry) = @ARGV;
+my $handle = DynaLoader::dl_load_file($library, 0x01) or die "load $library: " . DynaLoader::dl_error();
+my $address = DynaLoader::dl_find_symbol($handle, $entry) or die "symbol $entry: " . DynaLoader::dl_error();
+DynaLoader::dl_install_xsub("main::woxmr_entry", $address);
+main::woxmr_entry();`
 )
 
 var mediaRetriever = &DarwinRetriever{}
@@ -33,16 +48,9 @@ func (d *DarwinRetriever) IsMediaPlaying(ctx context.Context) bool {
 }
 
 func (d *DarwinRetriever) GetCurrentMedia(ctx context.Context) (*MediaInfo, error) {
-	// Use Perl script to bypass MediaRemote restrictions
-	// This leverages /usr/bin/perl's com.apple.perl bundle ID to access MediaRemote
-	scriptPath := d.getScriptPath()
-
-	// Execute the Perl script with com.apple.perl privileges
-	cmd := exec.CommandContext(ctx, "/usr/bin/perl", scriptPath, "get")
-
-	output, err := cmd.Output()
+	output, err := d.runWoxMR(ctx, "wox_mr_cli_get")
 	if err != nil {
-		return nil, fmt.Errorf("failed to execute MediaRemote Perl script: %w", err)
+		return nil, fmt.Errorf("failed to execute MediaRemote adapter: %w", err)
 	}
 
 	// Parse JSON response
@@ -143,16 +151,109 @@ func (d *DarwinRetriever) parseMediaRemoteInfo(rawInfo map[string]interface{}, i
 	return mediaInfo, nil
 }
 
-func (d *DarwinRetriever) getScriptPath() string {
-	// Return the path to the MediaRemote adapter Perl script in woxmr install dir
-	return path.Join(util.GetLocation().GetOthersDirectory(), "woxmr", "adapter.pl")
+func (d *DarwinRetriever) getLibraryPath() (string, error) {
+	exePath, _ := os.Executable()
+	wd, _ := os.Getwd()
+	return resolveWoxMRLibraryPath(exePath, wd)
+}
+
+func (d *DarwinRetriever) runWoxMR(ctx context.Context, entrySymbol string) ([]byte, error) {
+	libraryPath, err := d.getLibraryPath()
+	if err != nil {
+		return nil, err
+	}
+
+	// Execute via /usr/bin/perl so the process carries com.apple.perl for MediaRemote access.
+	cmd := exec.CommandContext(ctx, "/usr/bin/perl", "-e", woxMRPerlBootstrap, libraryPath, entrySymbol)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		errMsg := strings.TrimSpace(stderr.String())
+		if errMsg != "" {
+			return nil, fmt.Errorf("%w: %s", err, errMsg)
+		}
+		return nil, err
+	}
+	return stdout.Bytes(), nil
+}
+
+// resolveWoxMRLibraryPath locates libwoxmr.dylib inside a packaged Wox.app bundle
+// or in local development/test build directories.
+func resolveWoxMRLibraryPath(exePath, wd string) (string, error) {
+	candidates := make([]string, 0, 12)
+	addExeCandidates := func(p string) {
+		if p == "" {
+			return
+		}
+		exeDir := filepath.Dir(p)
+		candidates = append(candidates,
+			filepath.Clean(filepath.Join(exeDir, "..", "Frameworks", woxMRLibraryName)),
+			filepath.Join(exeDir, ".build", "woxmr", woxMRLibraryName),
+			filepath.Clean(filepath.Join(exeDir, "..", ".build", "woxmr", woxMRLibraryName)),
+		)
+	}
+
+	if exePath != "" {
+		if resolved, err := filepath.EvalSymlinks(exePath); err == nil && resolved != exePath {
+			addExeCandidates(resolved)
+		}
+		addExeCandidates(exePath)
+	}
+
+	if wd != "" {
+		dir := filepath.Clean(wd)
+		for i := 0; i < 6; i++ {
+			candidates = append(candidates,
+				filepath.Join(dir, ".build", "woxmr", woxMRLibraryName),
+				filepath.Join(dir, "wox.core", ".build", "woxmr", woxMRLibraryName),
+			)
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+
+	seen := make(map[string]struct{}, len(candidates))
+	for _, candidate := range candidates {
+		if _, ok := seen[candidate]; ok {
+			continue
+		}
+		seen[candidate] = struct{}{}
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, nil
+		}
+	}
+
+	return "", fmt.Errorf("%s not found in app Frameworks or .build/woxmr", woxMRLibraryName)
+}
+
+func woxMREntrySymbolForCommand(command string) (string, error) {
+	switch command {
+	case mediaControlPlay:
+		return "wox_mr_cli_play", nil
+	case mediaControlPause:
+		return "wox_mr_cli_pause", nil
+	case mediaControlToggle:
+		return "wox_mr_cli_toggle", nil
+	case mediaControlNext:
+		return "wox_mr_cli_next", nil
+	case mediaControlPrevious:
+		return "wox_mr_cli_previous", nil
+	default:
+		return "", fmt.Errorf("unknown media control command: %s", command)
+	}
 }
 
 // ControlMedia delegates playback commands to the Perl adapter that owns MediaRemote access.
 func (d *DarwinRetriever) ControlMedia(ctx context.Context, command string) error {
-	scriptPath := d.getScriptPath()
-	cmd := exec.CommandContext(ctx, "/usr/bin/perl", scriptPath, command)
-	if err := cmd.Run(); err != nil {
+	entrySymbol, err := woxMREntrySymbolForCommand(command)
+	if err != nil {
+		return err
+	}
+	if _, err := d.runWoxMR(ctx, entrySymbol); err != nil {
 		return fmt.Errorf("failed to run media command %s via adapter: %w", command, err)
 	}
 	return nil

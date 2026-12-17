@@ -184,6 +184,14 @@ dev: _check_deps ensure-resources
 	$(MAKE) -C wox.core ghostty-build
 	$(MAKE) -C wox.core licenses-build LICENSE_BUILD_TAGS=wox_automation
 
+ifeq ($(PLATFORM),macos)
+# The Now Playing adapter dylib is loaded via /usr/bin/perl from .build/woxmr in dev/smoke builds.
+WOXMR_DYLIB := wox.core/.build/woxmr/libwoxmr.dylib
+$(WOXMR_DYLIB): wox.core/plugin/system/mediaplayer/woxmr/wox_mr.m
+	$(MAKE) -C wox.core woxmr-build
+run: $(WOXMR_DYLIB)
+endif
+
 # Mirrors Wox.code-workspace "Run Wox": automation-enabled debug build, stable
 # binary name, automation info file, and the Windows crash-dump preLaunchTask.
 # Optimizations stay disabled so crash stacks match a delve debug launch.
@@ -447,11 +455,7 @@ GO_UI_SMOKE_BINARY := $(CURDIR)/wox.core/.tmp/$(GO_UI_SMOKE_BINARY_NAME)
 GO_UI_SMOKE_RUNNER ?=
 
 ifeq ($(PLATFORM),macos)
-# The Now Playing smoke case reads the embedded native adapter on a fresh checkout.
-GO_UI_SMOKE_MEDIA_BUNDLE := wox.core/resource/others/woxmr/woxmr.bundle
-$(GO_UI_SMOKE_MEDIA_BUNDLE): $(wildcard wox.core/plugin/system/mediaplayer/woxmr/*.[mh] wox.core/plugin/system/mediaplayer/woxmr/*.xs wox.core/plugin/system/mediaplayer/woxmr/*.pm wox.core/plugin/system/mediaplayer/woxmr/*.pl) wox.core/plugin/system/mediaplayer/woxmr/Makefile.PL
-	$(MAKE) -C wox.core woxmr-build
-build-go-ui-smoke: $(GO_UI_SMOKE_MEDIA_BUNDLE)
+build-go-ui-smoke: $(WOXMR_DYLIB)
 endif
 
 # Keep the smoke binary build reusable by CI, make, and editor launch configurations.
@@ -521,9 +525,12 @@ _bundle_mac_app:
 	rm -rf $(APP_NAME).app Wox.app
 	mkdir -p $(APP_NAME).app/Contents/MacOS
 	mkdir -p $(APP_NAME).app/Contents/Resources
+	mkdir -p $(APP_NAME).app/Contents/Frameworks
 	cp $(APP_NAME) $(APP_NAME).app/Contents/MacOS/wox
 	cp ../assets/mac/Info.plist $(APP_NAME).app/Contents/Info.plist
 	cp ../assets/mac/app.icns $(APP_NAME).app/Contents/Resources/app.icns
+	test -f "$(REPO_ROOT)/wox.core/.build/woxmr/libwoxmr.dylib"
+	cp "$(REPO_ROOT)/wox.core/.build/woxmr/libwoxmr.dylib" $(APP_NAME).app/Contents/Frameworks/libwoxmr.dylib
 	mv $(APP_NAME).app Wox.app
 	@if [ -n "$(MACOS_KEYCHAINPWD)" ]; then \
 		security unlock-keychain -p "$(MACOS_KEYCHAINPWD)"; \
@@ -532,11 +539,14 @@ _bundle_mac_app:
 	# The outer development bundle gets a stable designated requirement so TCC grants
 	# survive code changes without requiring an interactive signing certificate.
 	@if [ -n "$(MACOS_SIGN_IDENTITY)" ]; then \
-		codesign --options=runtime --force --entitlements ../assets/mac/Wox.entitlements --sign "$(MACOS_SIGN_IDENTITY)" Wox.app; \
+		codesign --options=runtime --timestamp --force --sign "$(MACOS_SIGN_IDENTITY)" Wox.app/Contents/Frameworks/libwoxmr.dylib; \
+		codesign --options=runtime --timestamp --force --entitlements ../assets/mac/Wox.entitlements --sign "$(MACOS_SIGN_IDENTITY)" Wox.app; \
+		codesign --verify --deep --strict --verbose=2 Wox.app; \
 	else \
 		/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.github.wox.dev" Wox.app/Contents/Info.plist; \
-		codesign --force --deep --sign - Wox.app; \
+		codesign --force --sign - Wox.app/Contents/Frameworks/libwoxmr.dylib; \
 		codesign --force --sign - --requirements '=designated => identifier "com.github.wox.dev"' Wox.app; \
+		codesign --verify --deep --strict Wox.app; \
 		echo "MACOS_SIGN_IDENTITY is empty; use the stable com.github.wox.dev development requirement"; \
 	fi
 	@if [ -n "$(MACOS_SIGN_IDENTITY)" ]; then \
