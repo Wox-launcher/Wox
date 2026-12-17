@@ -2,6 +2,8 @@ package launcher
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -39,9 +41,21 @@ type cloudSettingsSnapshot struct {
 	PendingCleanupPluginID string
 	PendingCleanupName     string
 	// OffersExpanded keeps the purchase cards visible for an active paid account that chose to renew early.
-	OffersExpanded    bool
-	ConfigNotesOpen   bool
-	StorageDialogOpen bool
+	OffersExpanded               bool
+	ConfigNotesOpen              bool
+	StorageDialogOpen            bool
+	BackupsDialogOpen            bool
+	Backups                      []cloudsync.CloudSyncPluginBackupSummary
+	BackupsLoaded                bool
+	BackupsLoading               bool
+	BackupsError                 string
+	BackupsStatusMessage         string
+	BackupsStatusIsError         bool
+	PendingRestoreBackupPluginID string
+	PendingRestoreBackupName     string
+	PendingDeleteBackupPluginID  string
+	PendingDeleteBackupName      string
+	BackupActionBusyPluginID     string
 }
 
 // cloudPluginExclusionDialogState keeps selection state separate from the persisted settings value.
@@ -90,28 +104,40 @@ type cloudSettingsController struct {
 	billingLoading  bool
 	billingRevision uint64
 	// billingLang is the language the loaded plan was localized for; a language change triggers a refetch.
-	billingLang                string
-	devices                    cloudDeviceList
-	loading                    bool
-	loaded                     bool
-	busy                       string
-	errMsg                     string
-	revision                   uint64
-	form                       *cloudFormState
-	actionMenu                 string
-	pluginDialog               *cloudPluginExclusionDialogState
-	plugins                    []pluginSettingsPlugin
-	blobUsage                  cloudsync.BlobUsageResponse
-	blobCache                  cloudsync.BlobLocalCacheStats
-	blobLoaded                 bool
-	blobLoading                bool
-	blobError                  string
-	pendingCleanupPluginID     string
-	pendingCleanupName         string
-	pendingCleanupAccountEmail string
-	offersExpanded             bool
-	configNotesOpen            bool
-	storageDialogOpen          bool
+	billingLang                  string
+	devices                      cloudDeviceList
+	loading                      bool
+	loaded                       bool
+	busy                         string
+	errMsg                       string
+	revision                     uint64
+	form                         *cloudFormState
+	actionMenu                   string
+	pluginDialog                 *cloudPluginExclusionDialogState
+	plugins                      []pluginSettingsPlugin
+	blobUsage                    cloudsync.BlobUsageResponse
+	blobCache                    cloudsync.BlobLocalCacheStats
+	blobLoaded                   bool
+	blobLoading                  bool
+	blobError                    string
+	pendingCleanupPluginID       string
+	pendingCleanupName           string
+	pendingCleanupAccountEmail   string
+	offersExpanded               bool
+	configNotesOpen              bool
+	storageDialogOpen            bool
+	backupsDialogOpen            bool
+	backups                      []cloudsync.CloudSyncPluginBackupSummary
+	backupsLoaded                bool
+	backupsLoading               bool
+	backupsError                 string
+	backupsStatusMessage         string
+	backupsStatusIsError         bool
+	pendingRestoreBackupPluginID string
+	pendingRestoreBackupName     string
+	pendingDeleteBackupPluginID  string
+	pendingDeleteBackupName      string
+	backupActionBusyPluginID     string
 }
 
 type cloudReloadServices interface {
@@ -341,6 +367,24 @@ func (c *cloudSettingsController) SetStorageDialogOpen(open bool) {
 			c.pendingCleanupPluginID = ""
 			c.pendingCleanupName = ""
 			c.pendingCleanupAccountEmail = ""
+		}
+	})
+}
+
+func (c *cloudSettingsController) BackupsDialogOpen() bool {
+	return c.backupsDialogOpen
+}
+
+func (c *cloudSettingsController) SetBackupsDialogOpen(open bool) {
+	c.deps.OnUI("set cloud plugin backups dialog open", func() {
+		c.backupsDialogOpen = open
+		if !open {
+			c.pendingRestoreBackupPluginID = ""
+			c.pendingRestoreBackupName = ""
+			c.pendingDeleteBackupPluginID = ""
+			c.pendingDeleteBackupName = ""
+			c.backupsStatusMessage = ""
+			c.backupsStatusIsError = false
 		}
 	})
 }
@@ -672,17 +716,29 @@ func (c *cloudSettingsController) Snapshot() cloudSettingsSnapshot {
 			}
 			return &cloudPluginExclusionDialogSnapshot{Selected: c.pluginDialog.selected, ChoiceOpen: c.pluginDialog.choiceOpen, ChoiceAnchor: c.pluginDialog.choiceAnchor}
 		}(),
-		Plugins:                append([]pluginSettingsPlugin(nil), c.plugins...),
-		BlobUsage:              c.blobUsage,
-		BlobCache:              c.blobCache,
-		BlobLoaded:             c.blobLoaded,
-		BlobLoading:            c.blobLoading,
-		BlobError:              c.blobError,
-		PendingCleanupPluginID: c.pendingCleanupPluginID,
-		PendingCleanupName:     c.pendingCleanupName,
-		OffersExpanded:         c.offersExpanded,
-		ConfigNotesOpen:        c.configNotesOpen,
-		StorageDialogOpen:      c.storageDialogOpen,
+		Plugins:                      append([]pluginSettingsPlugin(nil), c.plugins...),
+		BlobUsage:                    c.blobUsage,
+		BlobCache:                    c.blobCache,
+		BlobLoaded:                   c.blobLoaded,
+		BlobLoading:                  c.blobLoading,
+		BlobError:                    c.blobError,
+		PendingCleanupPluginID:       c.pendingCleanupPluginID,
+		PendingCleanupName:           c.pendingCleanupName,
+		OffersExpanded:               c.offersExpanded,
+		ConfigNotesOpen:              c.configNotesOpen,
+		StorageDialogOpen:            c.storageDialogOpen,
+		BackupsDialogOpen:            c.backupsDialogOpen,
+		Backups:                      append([]cloudsync.CloudSyncPluginBackupSummary(nil), c.backups...),
+		BackupsLoaded:                c.backupsLoaded,
+		BackupsLoading:               c.backupsLoading,
+		BackupsError:                 c.backupsError,
+		BackupsStatusMessage:         c.backupsStatusMessage,
+		BackupsStatusIsError:         c.backupsStatusIsError,
+		PendingRestoreBackupPluginID: c.pendingRestoreBackupPluginID,
+		PendingRestoreBackupName:     c.pendingRestoreBackupName,
+		PendingDeleteBackupPluginID:  c.pendingDeleteBackupPluginID,
+		PendingDeleteBackupName:      c.pendingDeleteBackupName,
+		BackupActionBusyPluginID:     c.backupActionBusyPluginID,
 	}
 }
 
@@ -823,6 +879,172 @@ func (c *cloudSettingsController) ClearLocalBlobCache(ctx context.Context, servi
 			c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_load")
 		} else {
 			c.blobError = ""
+		}
+		c.deps.Invalidate()
+	})
+}
+
+func isCloudPluginBackupsUnsupportedErr(err error) bool {
+	var reqErr *cloudsync.CloudSyncRequestError
+	return errors.As(err, &reqErr) && reqErr.StatusCode == 404
+}
+
+func (c *cloudSettingsController) RefreshCloudPluginBackups(ctx context.Context, service contract.CloudSyncOperationSettingsServices, sessionID string) {
+	if c == nil || service == nil {
+		return
+	}
+	c.deps.OnUI("start loading cloud plugin backups", func() {
+		c.backupsLoading = true
+		c.backupsError = ""
+		c.deps.Invalidate()
+	})
+	timeoutCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	backups, err := service.ListCloudPluginBackups(timeoutCtx, sessionID)
+	c.deps.OnUI("apply cloud plugin backups", func() {
+		c.backupsLoading = false
+		if err != nil {
+			util.GetLogger().Warn(ctx, "failed to load cloud plugin backups: "+err.Error())
+			if isCloudPluginBackupsUnsupportedErr(err) {
+				c.backupsError = c.translateBlobError("i18n:ui_cloud_sync_backups_unsupported")
+			} else {
+				c.backupsError = c.translateBlobError("i18n:ui_cloud_sync_backups_error_load")
+			}
+		} else {
+			c.backups = backups
+			c.backupsLoaded = true
+			c.backupsError = ""
+		}
+		c.deps.Invalidate()
+	})
+}
+
+func (c *cloudSettingsController) RequestRestorePluginBackup(pluginID string, name string) {
+	c.deps.OnUI("request restore cloud plugin backup", func() {
+		if !c.account.LoggedIn || c.backupActionBusyPluginID != "" {
+			return
+		}
+		c.pendingDeleteBackupPluginID = ""
+		c.pendingDeleteBackupName = ""
+		c.pendingRestoreBackupPluginID = pluginID
+		c.pendingRestoreBackupName = name
+		c.backupsStatusMessage = ""
+		c.backupsStatusIsError = false
+		c.deps.Invalidate()
+	})
+}
+
+func (c *cloudSettingsController) RequestDeletePluginBackup(pluginID string, name string) {
+	c.deps.OnUI("request delete cloud plugin backup", func() {
+		if !c.account.LoggedIn || c.backupActionBusyPluginID != "" {
+			return
+		}
+		c.pendingRestoreBackupPluginID = ""
+		c.pendingRestoreBackupName = ""
+		c.pendingDeleteBackupPluginID = pluginID
+		c.pendingDeleteBackupName = name
+		c.backupsStatusMessage = ""
+		c.backupsStatusIsError = false
+		c.deps.Invalidate()
+	})
+}
+
+func (c *cloudSettingsController) CancelBackupConfirm() {
+	c.deps.OnUI("cancel cloud plugin backup confirm", func() {
+		c.pendingRestoreBackupPluginID = ""
+		c.pendingRestoreBackupName = ""
+		c.pendingDeleteBackupPluginID = ""
+		c.pendingDeleteBackupName = ""
+		c.deps.Invalidate()
+	})
+}
+
+func (c *cloudSettingsController) ConfirmRestorePluginBackup(ctx context.Context, service contract.CloudSyncOperationSettingsServices, sessionID string, pluginID string, name string) {
+	if c == nil || service == nil || pluginID == "" {
+		return
+	}
+	proceed := true
+	c.deps.OnUI("start restore cloud plugin backup", func() {
+		if !c.account.LoggedIn || c.backupActionBusyPluginID != "" {
+			proceed = false
+			return
+		}
+		c.pendingRestoreBackupPluginID = ""
+		c.pendingRestoreBackupName = ""
+		c.backupActionBusyPluginID = pluginID
+		c.backupsStatusMessage = ""
+		c.backupsStatusIsError = false
+		c.deps.Invalidate()
+	})
+	if !proceed {
+		return
+	}
+
+	timeoutCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	res, err := service.RestoreCloudPluginBackup(timeoutCtx, sessionID, pluginID)
+	if err == nil && c.reloadSettings != nil {
+		_ = c.reloadSettings()
+	}
+	c.deps.OnUI("finish restore cloud plugin backup", func() {
+		c.backupActionBusyPluginID = ""
+		if err != nil {
+			util.GetLogger().Warn(ctx, "failed to restore cloud plugin backup: "+err.Error())
+			c.backupsStatusMessage = c.translateBlobError("i18n:ui_cloud_sync_backups_error_restore")
+			c.backupsStatusIsError = true
+		} else {
+			msg := c.translateBlobError("i18n:ui_cloud_sync_backups_restored")
+			msg = strings.ReplaceAll(msg, "{name}", name)
+			msg = strings.ReplaceAll(msg, "{count}", fmt.Sprint(res.Applied))
+			c.backupsStatusMessage = msg
+			c.backupsStatusIsError = false
+		}
+		c.deps.Invalidate()
+	})
+}
+
+func (c *cloudSettingsController) ConfirmDeletePluginBackup(ctx context.Context, service contract.CloudSyncOperationSettingsServices, sessionID string, pluginID string) {
+	if c == nil || service == nil || pluginID == "" {
+		return
+	}
+	proceed := true
+	c.deps.OnUI("start delete cloud plugin backup", func() {
+		if !c.account.LoggedIn || c.backupActionBusyPluginID != "" {
+			proceed = false
+			return
+		}
+		c.pendingDeleteBackupPluginID = ""
+		c.pendingDeleteBackupName = ""
+		c.backupActionBusyPluginID = pluginID
+		c.backupsStatusMessage = ""
+		c.backupsStatusIsError = false
+		c.deps.Invalidate()
+	})
+	if !proceed {
+		return
+	}
+
+	timeoutCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	err := service.DeleteCloudPluginBackup(timeoutCtx, sessionID, pluginID)
+	var backups []cloudsync.CloudSyncPluginBackupSummary
+	var listErr error
+	if err == nil {
+		backups, listErr = service.ListCloudPluginBackups(timeoutCtx, sessionID)
+	}
+	c.deps.OnUI("finish delete cloud plugin backup", func() {
+		c.backupActionBusyPluginID = ""
+		if err != nil {
+			util.GetLogger().Warn(ctx, "failed to delete cloud plugin backup: "+err.Error())
+			c.backupsStatusMessage = c.translateBlobError("i18n:ui_cloud_sync_backups_error_delete")
+			c.backupsStatusIsError = true
+		} else {
+			if listErr == nil {
+				c.backups = backups
+				c.backupsLoaded = true
+			}
+			c.backupsStatusMessage = c.translateBlobError("i18n:ui_cloud_sync_backups_deleted")
+			c.backupsStatusIsError = false
 		}
 		c.deps.Invalidate()
 	})

@@ -162,6 +162,9 @@ func (l *pluginLifecycle) reloadSingleFilePlugin(ctx context.Context, filePath, 
 		util.Go(ctx, "review single-file plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), metadata.Id) })
 	}
 	logger.Info(ctx, "Successfully reloaded single-file plugin")
+	util.Go(context.WithoutCancel(ctx), "sync hot-loaded single-file plugin", func() {
+		syncInstalledPluginAfterInstall(context.WithoutCancel(ctx), metadata.Id)
+	})
 }
 
 func (l *pluginLifecycle) unloadSingleFilePluginByPath(ctx context.Context, filePath string) {

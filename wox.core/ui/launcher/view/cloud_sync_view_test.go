@@ -97,9 +97,8 @@ func TestCloudSettingsActionsUseSharedButtonHeight(t *testing.T) {
 	}
 
 	manageIcon := &woxui.Image{}
-	storageHeader := cloudStorageHeader(CloudStorageProps{Eligible: true, ManageLabel: "Manage", ManageIcon: manageIcon, ActionWidth: 120}, 830, theme).(woxwidget.Container)
-	storageSection := storageHeader.Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
-	storageFlex := storageSection.Child.(woxwidget.Flex)
+	storageCard := cloudStorageCard(CloudStorageProps{Eligible: true, Loaded: true, SummaryText: "Used 170 KB / 1 GB", ManageLabel: "Manage", ManageIcon: manageIcon, ActionWidth: 120}, 830, theme).(woxwidget.Container)
+	storageFlex := storageCard.Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
 	if storageFlex.CrossAxisAlignment != woxwidget.CrossAxisCenter {
 		t.Fatal("manage button must be centered beside the storage title and help block")
 	}
@@ -111,12 +110,25 @@ func TestCloudSettingsActionsUseSharedButtonHeight(t *testing.T) {
 	if manageLeadIcon.Source != manageIcon || manageLeadIcon.Width != 16 || manageLeadIcon.Height != 16 {
 		t.Fatalf("manage button leading icon = %+v, want 16x16 ManageIcon", manageLeadIcon)
 	}
+
+	viewIcon := &woxui.Image{}
+	backupsRow := cloudPluginBackupsRow(CloudPluginBackupsProps{Visible: true, SectionLabel: "Plugin Config Backups", ViewLabel: "View Backups", ViewIcon: viewIcon, ActionWidth: 120}, 830, theme).(woxwidget.Container)
+	backupsFlex := backupsRow.Child.(woxwidget.Flex)
+	if got := buttonHeight(backupsFlex.Children[1]); got != 32 {
+		t.Fatalf("backups button height = %v, want shared 32", got)
+	}
+	backupsContent := focusedControlGesture(backupsFlex.Children[1]).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	backupsLeadIcon := backupsContent.Children[0].(woxwidget.Image)
+	if backupsLeadIcon.Source != viewIcon || backupsLeadIcon.Width != 16 || backupsLeadIcon.Height != 16 {
+		t.Fatalf("backups button leading icon = %+v, want 16x16 ViewIcon", backupsLeadIcon)
+	}
+
 	deviceHeader := cloudDeviceHeader(CloudDevicesProps{SectionLabel: "Devices", ActionWidth: 120}, 830, theme).(woxwidget.Container)
 	section := deviceHeader.Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
 	if section.Padding.Top != theme.Scaled(16) {
 		t.Fatal("device header must preserve top spacing below the divider")
 	}
-	for _, button := range []woxwidget.Widget{billingRow.Children[1].(woxwidget.Align).Child, syncRow.Children[2], storageFlex.Children[1]} {
+	for _, button := range []woxwidget.Widget{billingRow.Children[1].(woxwidget.Align).Child, syncRow.Children[2], storageFlex.Children[1], backupsFlex.Children[1]} {
 		if got := focusedControlGesture(button).Child.(woxwidget.Container).Width; got != 120 {
 			t.Fatalf("cloud action width = %v, want shared width 120", got)
 		}
@@ -1007,6 +1019,40 @@ func TestCloudStorageDetailsDialogShowsPluginsAndCleanupConfirmation(t *testing.
 	for _, id := range []string{"cloud-storage-clean-notes", "cloud-storage-details-close", "cloud-storage-confirm-dialog/confirm", "cloud-storage-confirm-dialog/cancel"} {
 		if _, ok := dHost.BoundsForKey(woxwidget.Key(id)); !ok {
 			t.Fatalf("expected %q in CloudStorageDetailsDialog", id)
+		}
+	}
+}
+
+func TestCloudPluginBackupsDialogRendersStatesAndConfirmation(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	states := []CloudPluginBackupsProps{
+		{Visible: true, SectionLabel: "Plugin Config Backups", Loading: true, LoadingLabel: "Loading...", CloseLabel: "Close"},
+		{Visible: true, SectionLabel: "Plugin Config Backups", Error: "Failed", RetryLabel: "Retry", CloseLabel: "Close"},
+		{Visible: true, SectionLabel: "Plugin Config Backups", Loaded: true, EmptyLabel: "Empty", CloseLabel: "Close"},
+	}
+	for _, st := range states {
+		dialog := CloudPluginBackupsDialog(CloudPluginBackupsDialogProps{Width: 900, Height: 700, Backups: st, Theme: theme})
+		if dialog == nil {
+			t.Fatal("expected non-nil CloudPluginBackupsDialog")
+		}
+	}
+
+	props := CloudPluginBackupsProps{
+		Visible: true, SectionLabel: "Plugin Config Backups", Tips: "Daily backup", ViewLabel: "View Backups", ViewEnabled: true,
+		CloseLabel: "Close", Loaded: true,
+		Items: []CloudPluginBackupItemProps{
+			{PluginID: "crypto", Name: "Crypto Portfolio", Detail: "9 settings · 2026-12-17 03:00", Installed: true, RestoreLabel: "Restore", RestoreEnabled: true, DeleteLabel: "Delete", DeleteEnabled: true},
+		},
+		ConfirmTitle: "Restore?", ConfirmMessage: "Restore Crypto Portfolio?", ConfirmButtonLabel: "Restore", CancelButtonLabel: "Cancel",
+	}
+	dialog := CloudPluginBackupsDialog(CloudPluginBackupsDialogProps{Width: 900, Height: 700, Backups: props, Theme: theme})
+	dHost := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return dialog })
+	dHost.AttachServices(translatedLabelHostServices{})
+	dHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
+	defer dHost.Dispose()
+	for _, id := range []string{"cloud-backup-restore-crypto", "cloud-backup-delete-crypto", "cloud-backups-close", "cloud-backups-confirm-dialog/confirm", "cloud-backups-confirm-dialog/cancel"} {
+		if _, ok := dHost.BoundsForKey(woxwidget.Key(id)); !ok {
+			t.Fatalf("expected %q in CloudPluginBackupsDialog", id)
 		}
 	}
 }

@@ -190,6 +190,38 @@ func (c *CloudSyncHTTPClient) ListRecordKeys(ctx context.Context, req CloudSyncR
 	return &resp, nil
 }
 
+func (c *CloudSyncHTTPClient) PluginSnapshot(ctx context.Context, req CloudSyncPluginSnapshotRequest) (*CloudSyncPullResponse, error) {
+	var resp CloudSyncPullResponse
+	if err := c.post(ctx, "/v1/sync/plugin/snapshot", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *CloudSyncHTTPClient) ListPluginBackups(ctx context.Context, req CloudSyncPluginBackupListRequest) (*CloudSyncPluginBackupListResponse, error) {
+	var resp CloudSyncPluginBackupListResponse
+	if err := c.post(ctx, "/v1/sync/plugin/backups/list", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *CloudSyncHTTPClient) GetPluginBackup(ctx context.Context, req CloudSyncPluginBackupGetRequest) (*CloudSyncPluginBackupGetResponse, error) {
+	var resp CloudSyncPluginBackupGetResponse
+	if err := c.post(ctx, "/v1/sync/plugin/backups/get", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *CloudSyncHTTPClient) DeletePluginBackup(ctx context.Context, req CloudSyncPluginBackupDeleteRequest) (*CloudSyncPluginBackupDeleteResponse, error) {
+	var resp CloudSyncPluginBackupDeleteResponse
+	if err := c.post(ctx, "/v1/sync/plugin/backups/delete", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 func (c *CloudSyncHTTPClient) ListDevices(ctx context.Context, req CloudSyncDeviceListRequest) (*CloudSyncDeviceListResponse, error) {
 	var resp CloudSyncDeviceListResponse
 	if err := c.post(ctx, "/v1/sync/devices/list", req, &resp); err != nil {

@@ -45,6 +45,14 @@ type cloudFakeService struct {
 	clearErr     error
 	blobStatsErr error
 	blobStats    cloudsync.BlobLocalCacheStats
+
+	backups       []cloudsync.CloudSyncPluginBackupSummary
+	backupsErr    error
+	restoreResult cloudsync.CloudSyncPluginBackupRestoreResult
+	restoreErr    error
+	deleteErr     error
+	restoreCalls  int
+	deleteCalls   int
 }
 
 func (f *cloudFakeService) operation(path string) {
@@ -91,6 +99,27 @@ func (f *cloudFakeService) CleanupCloudBlobs(_ context.Context, _ string, _ clou
 
 func (f *cloudFakeService) ClearLocalBlobCache(_ context.Context, _ string) (int64, error) {
 	return 0, f.clearErr
+}
+
+func (f *cloudFakeService) ListCloudPluginBackups(_ context.Context, _ string) ([]cloudsync.CloudSyncPluginBackupSummary, error) {
+	return append([]cloudsync.CloudSyncPluginBackupSummary(nil), f.backups...), f.backupsErr
+}
+
+func (f *cloudFakeService) RestoreCloudPluginBackup(_ context.Context, _ string, pluginID string) (cloudsync.CloudSyncPluginBackupRestoreResult, error) {
+	f.restoreCalls++
+	if f.restoreErr != nil {
+		return cloudsync.CloudSyncPluginBackupRestoreResult{}, f.restoreErr
+	}
+	res := f.restoreResult
+	if res.PluginID == "" {
+		res.PluginID = pluginID
+	}
+	return res, nil
+}
+
+func (f *cloudFakeService) DeleteCloudPluginBackup(_ context.Context, _ string, _ string) error {
+	f.deleteCalls++
+	return f.deleteErr
 }
 
 func (f *cloudFakeService) Plugins(_ context.Context, _ string, _ contract.PluginCatalog) ([]contract.PluginCatalogItem, error) {
@@ -658,5 +687,90 @@ func TestCloudControllerStorageDialogLifecycle(t *testing.T) {
 	storageProps := c.cloudStorageViewProps(settingsSnapshot{cloud: snap}, 1)
 	if storageProps.CloseLabel != "Close" {
 		t.Fatalf("expected CloseLabel from ui_close, got %q", storageProps.CloseLabel)
+	}
+}
+
+func TestCloudControllerPluginBackupsLifecycle(t *testing.T) {
+	deps, _ := newCloudControllerDeps()
+	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{
+		translations: map[string]string{
+			"ui_cloud_sync_backups_title":       "Plugin Config Backups",
+			"ui_cloud_sync_backups_uninstalled": "Not installed",
+			"ui_cloud_sync_backups_item_detail": "{count} settings · {time}",
+			"ui_cloud_sync_backups_restored":    "Restored {count} settings for {name}",
+			"ui_cloud_sync_backups_deleted":     "Deleted cloud backup",
+			"ui_cloud_sync_backups_unsupported": "Unsupported",
+			"ui_close":                          "Close",
+		},
+	}
+	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true, Plan: "pro", Entitlement: &cloudEntitlement{Status: account.EntitlementStatusActivePass}}
+	c.sync = cloudSyncStatus{Enabled: true, KeyStatus: cloudSyncKeyStatus{Available: true, Version: 1}, State: &cloudSyncState{Bootstrapped: true}}
+	c.plugins = []pluginSettingsPlugin{{ID: "crypto-portfolio", Name: "Crypto Portfolio"}}
+
+	service := &cloudFakeService{
+		backups: []cloudsync.CloudSyncPluginBackupSummary{
+			{PluginID: "crypto-portfolio", KeyVersion: 1, RecordFormat: cloudsync.RecordAuthenticated, RecordCount: 9, UpdatedAt: 1797514292000},
+			{PluginID: "private-missing", KeyVersion: 1, RecordFormat: cloudsync.RecordAuthenticated, RecordCount: 3, UpdatedAt: 1797514292000},
+		},
+		restoreResult: cloudsync.CloudSyncPluginBackupRestoreResult{PluginID: "crypto-portfolio", Applied: 9},
+	}
+
+	c.SetBackupsDialogOpen(true)
+	c.RefreshCloudPluginBackups(context.Background(), service, "s1")
+	snap := c.Snapshot()
+	if !snap.BackupsDialogOpen || !snap.BackupsLoaded || len(snap.Backups) != 2 {
+		t.Fatalf("expected 2 loaded backups, got open=%v loaded=%v count=%d", snap.BackupsDialogOpen, snap.BackupsLoaded, len(snap.Backups))
+	}
+
+	props := c.cloudPluginBackupsViewProps(settingsSnapshot{cloud: snap}, 1)
+	if len(props.Items) != 2 || !props.Items[0].RestoreEnabled || props.Items[1].RestoreEnabled {
+		t.Fatalf("expected installed plugin restore enabled and uninstalled disabled, got %+v", props.Items)
+	}
+
+	c.RequestRestorePluginBackup("crypto-portfolio", "Crypto Portfolio")
+	c.ConfirmRestorePluginBackup(context.Background(), service, "s1", "crypto-portfolio", "Crypto Portfolio")
+	snap = c.Snapshot()
+	if service.restoreCalls != 1 || snap.BackupsStatusIsError || snap.BackupsStatusMessage != "Restored 9 settings for Crypto Portfolio" {
+		t.Fatalf("unexpected restore outcome calls=%d msg=%q err=%v", service.restoreCalls, snap.BackupsStatusMessage, snap.BackupsStatusIsError)
+	}
+
+	service.backups = service.backups[1:]
+	c.RequestDeletePluginBackup("crypto-portfolio", "Crypto Portfolio")
+	c.ConfirmDeletePluginBackup(context.Background(), service, "s1", "crypto-portfolio")
+	snap = c.Snapshot()
+	if service.deleteCalls != 1 || len(snap.Backups) != 1 || snap.BackupsStatusMessage != "Deleted cloud backup" {
+		t.Fatalf("unexpected delete outcome calls=%d len=%d msg=%q", service.deleteCalls, len(snap.Backups), snap.BackupsStatusMessage)
+	}
+
+	// 404 from older wox-sync server produces unsupported hint.
+	service.backupsErr = &cloudsync.CloudSyncRequestError{StatusCode: 404, Code: "not_found"}
+	c.RefreshCloudPluginBackups(context.Background(), service, "s1")
+	if c.Snapshot().BackupsError != "Unsupported" {
+		t.Fatalf("expected unsupported error on 404, got %q", c.Snapshot().BackupsError)
+	}
+
+	c.SetBackupsDialogOpen(false)
+	if c.Snapshot().BackupsDialogOpen {
+		t.Fatal("expected BackupsDialogOpen=false")
+	}
+}
+
+func TestCloudAccountHasPaidProForPluginBackups(t *testing.T) {
+	if !cloudAccountHasPaidPro(cloudAccountStatus{SyncEligible: true, Plan: "pro", Entitlement: &cloudEntitlement{Status: account.EntitlementStatusActivePass}}) {
+		t.Fatal("expected active_pass to have paid Pro backup access")
+	}
+	if !cloudAccountHasPaidPro(cloudAccountStatus{SyncEligible: true, Plan: "pro", Entitlement: &cloudEntitlement{Status: account.EntitlementStatusActiveSubscription}}) {
+		t.Fatal("expected active_subscription to have paid Pro backup access")
+	}
+	for _, status := range []account.EntitlementStatusKind{
+		account.EntitlementStatusTrial,
+		account.EntitlementStatusLegacyFree,
+		account.EntitlementStatusExpired,
+		account.EntitlementStatusNone,
+	} {
+		if cloudAccountHasPaidPro(cloudAccountStatus{SyncEligible: true, Plan: "pro", Entitlement: &cloudEntitlement{Status: status}}) {
+			t.Fatalf("expected %s not to have paid Pro backup access", status)
+		}
 	}
 }

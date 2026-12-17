@@ -77,7 +77,10 @@ type CloudSyncState struct {
 type CloudSyncRetry struct {
 	RetryAfter int64
 	Attempts   uint
-	ID         uint `gorm:"primaryKey"`
+	ID         uint   `gorm:"primaryKey"`
+	PluginID   string `gorm:"index:idx_cloud_sync_retry_plugin_key,priority:1;default:''"`
+	RecordKey  string `gorm:"index:idx_cloud_sync_retry_plugin_key,priority:2;default:''"`
+	Reason     string `gorm:"index;default:''"`
 	Record     string
 	Digest     string `gorm:"uniqueIndex"`
 }

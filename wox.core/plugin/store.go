@@ -670,30 +670,37 @@ func (s *Store) installWithProgress(ctx context.Context, manifest StorePluginMan
 			stagedIcon = candidate
 		}
 	}
-	processChoices, processReviewed, err := s.lockReviewedInstallWithMetadata(ctx, manifest, &prepared.metadata, stagedIcon, true)
-	if err != nil {
+	if err := func() error {
+		processChoices, processReviewed, err := s.lockReviewedInstallWithMetadata(ctx, manifest, &prepared.metadata, stagedIcon, true)
+		if err != nil {
+			return err
+		}
+		defer s.installMu.Unlock()
+		if err := ensureStorePluginRuntimeReady(ctx, manifest); err != nil {
+			logger.Error(ctx, fmt.Sprintf("plugin runtime preparation failed: %s", diagnostic.ErrorKind(err)))
+			return fmt.Errorf("failed to prepare %s runtime for plugin %s(%s): %w", manifest.Runtime, manifest.GetName(ctx), manifest.Version, err)
+		}
+		installedPlugin, err := checkNewerVersionInstalled(ctx, manifest)
+		if err != nil {
+			return err
+		}
+		if err := s.promotePreparedArtifact(ctx, installedPlugin, manifest, kind, prepared, progressCallback, true); err != nil {
+			return err
+		}
+		if processReviewed {
+			applyInstallProcessChoices(ctx, manifest.Id, processChoices)
+		}
+		reloadSettingPlugins(ctx)
+		s.logInstalledPluginUpsert(ctx, manifest)
+		if !processReviewed {
+			util.Go(ctx, "review installed plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
+		}
+		return nil
+	}(); err != nil {
 		return err
 	}
-	defer s.installMu.Unlock()
-	if err := ensureStorePluginRuntimeReady(ctx, manifest); err != nil {
-		logger.Error(ctx, fmt.Sprintf("plugin runtime preparation failed: %s", diagnostic.ErrorKind(err)))
-		return fmt.Errorf("failed to prepare %s runtime for plugin %s(%s): %w", manifest.Runtime, manifest.GetName(ctx), manifest.Version, err)
-	}
-	installedPlugin, err := checkNewerVersionInstalled(ctx, manifest)
-	if err != nil {
-		return err
-	}
-	if err := s.promotePreparedArtifact(ctx, installedPlugin, manifest, kind, prepared, progressCallback, true); err != nil {
-		return err
-	}
-	if processReviewed {
-		applyInstallProcessChoices(ctx, manifest.Id, processChoices)
-	}
-	reloadSettingPlugins(ctx)
-	s.logInstalledPluginUpsert(ctx, manifest)
-	if !processReviewed {
-		util.Go(ctx, "review installed plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
-	}
+	// Run outside installMu so SyncInstalledPlugin can acquire pullMu without lock-order inversion.
+	syncInstalledPluginAfterInstall(ctx, manifest.Id)
 	return nil
 }
 
@@ -844,28 +851,54 @@ func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath strin
 		manifest.Name = resolvedName
 	}
 
-	processChoices, processReviewed, err := s.lockReviewedInstallWithMetadata(ctx, manifest, &prepared.metadata, icon, true)
-	if err != nil {
-		return err
-	}
-	defer s.installMu.Unlock()
-	if err := GetPluginManager().EnsureHostStarted(ctx, ConvertToRuntime(pluginMetadata.Runtime)); err != nil {
-		logger.Error(ctx, fmt.Sprintf("local plugin runtime preparation failed: %s", diagnostic.ErrorKind(err)))
-		return fmt.Errorf("failed to prepare %s runtime for local plugin %s(%s): %w", pluginMetadata.Runtime, pluginMetadata.GetName(ctx), pluginMetadata.Version, err)
-	}
+	if err := func() error {
+		processChoices, processReviewed, err := s.lockReviewedInstallWithMetadata(ctx, manifest, &prepared.metadata, icon, true)
+		if err != nil {
+			return err
+		}
+		defer s.installMu.Unlock()
+		if err := GetPluginManager().EnsureHostStarted(ctx, ConvertToRuntime(pluginMetadata.Runtime)); err != nil {
+			logger.Error(ctx, fmt.Sprintf("local plugin runtime preparation failed: %s", diagnostic.ErrorKind(err)))
+			return fmt.Errorf("failed to prepare %s runtime for local plugin %s(%s): %w", pluginMetadata.Runtime, pluginMetadata.GetName(ctx), pluginMetadata.Version, err)
+		}
 
-	old := GetPluginManager().GetPluginInstanceById(pluginMetadata.Id)
-	if err := s.promotePreparedArtifact(ctx, old, manifest, PluginArtifactPackage, prepared, progressCallback, true); err != nil {
+		old := GetPluginManager().GetPluginInstanceById(pluginMetadata.Id)
+		if err := s.promotePreparedArtifact(ctx, old, manifest, PluginArtifactPackage, prepared, progressCallback, true); err != nil {
+			return err
+		}
+		if processReviewed {
+			applyInstallProcessChoices(ctx, manifest.Id, processChoices)
+		}
+		reloadSettingPlugins(ctx)
+		if !processReviewed {
+			util.Go(ctx, "review local plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
+		}
+		return nil
+	}(); err != nil {
 		return err
 	}
-	if processReviewed {
-		applyInstallProcessChoices(ctx, manifest.Id, processChoices)
-	}
-	reloadSettingPlugins(ctx)
-	if !processReviewed {
-		util.Go(ctx, "review local plugin permissions", func() { GetPluginManager().reviewInstalledProcess(context.WithoutCancel(ctx), manifest.Id) })
-	}
+	// Run outside installMu so parked/cloud settings apply immediately without lock-order inversion.
+	syncInstalledPluginAfterInstall(ctx, pluginMetadata.Id)
 	return nil
+}
+
+// syncInstalledPluginAfterInstall replays parked local retries and falls back to the cloud plugin snapshot
+// so manually installed plugins have their synced settings immediately available.
+func syncInstalledPluginAfterInstall(ctx context.Context, pluginID string) {
+	svc := cloudsync.GetService()
+	if svc == nil || svc.Manager == nil || strings.TrimSpace(pluginID) == "" {
+		return
+	}
+	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	applied, err := svc.Manager.SyncInstalledPlugin(syncCtx, pluginID)
+	if err != nil {
+		logger.Warn(ctx, fmt.Sprintf("post-install plugin sync failed for %s: %s", pluginID, diagnostic.ErrorKind(err)))
+		return
+	}
+	if applied > 0 {
+		reloadSettingPlugins(ctx)
+	}
 }
 
 func (s *Store) Uninstall(ctx context.Context, plugin *Instance, skipCleanSetting bool) error {

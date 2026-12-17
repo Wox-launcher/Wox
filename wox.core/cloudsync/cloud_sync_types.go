@@ -147,6 +147,59 @@ type CloudSyncPullResponse struct {
 	HasMore    bool              `json:"has_more"`
 }
 
+type CloudSyncPluginSnapshotRequest struct {
+	DeviceID string `json:"device_id"`
+	Platform string `json:"platform"`
+	PluginID string `json:"plugin_id"`
+	Cursor   string `json:"cursor"`
+	Limit    int    `json:"limit"`
+}
+
+type CloudSyncPluginBackupSummary struct {
+	PluginID     string       `json:"plugin_id"`
+	KeyVersion   int          `json:"key_version"`
+	RecordFormat RecordFormat `json:"record_format"`
+	RecordCount  int          `json:"record_count"`
+	UpdatedAt    int64        `json:"updated_at"`
+}
+
+type CloudSyncPluginBackupListRequest struct {
+	DeviceID string `json:"device_id"`
+	Platform string `json:"platform"`
+}
+
+type CloudSyncPluginBackupListResponse struct {
+	Backups []CloudSyncPluginBackupSummary `json:"backups"`
+}
+
+type CloudSyncPluginBackupGetRequest struct {
+	DeviceID string `json:"device_id"`
+	Platform string `json:"platform"`
+	PluginID string `json:"plugin_id"`
+}
+
+type CloudSyncPluginBackupGetResponse struct {
+	Backup  CloudSyncPluginBackupSummary `json:"backup"`
+	Records []CloudSyncRecord            `json:"records"`
+}
+
+type CloudSyncPluginBackupDeleteRequest struct {
+	DeviceID string `json:"device_id"`
+	PluginID string `json:"plugin_id"`
+}
+
+type CloudSyncPluginBackupDeleteResponse struct {
+	OK      bool `json:"ok"`
+	Deleted bool `json:"deleted"`
+}
+
+type CloudSyncPluginBackupRestoreResult struct {
+	PluginID       string `json:"plugin_id"`
+	Applied        int    `json:"applied"`
+	SkippedLocal   int    `json:"skipped_local"`
+	SkippedSandbox int    `json:"skipped_sandbox"`
+}
+
 type CloudSyncRecordKey struct {
 	EntityType string `json:"entity_type"`
 	PluginID   string `json:"plugin_id"`
@@ -229,6 +282,23 @@ type CloudSyncClient interface {
 	Snapshot(ctx context.Context, req CloudSyncPullRequest) (*CloudSyncPullResponse, error)
 	ListRecordKeys(ctx context.Context, req CloudSyncRecordKeyListRequest) (*CloudSyncRecordKeyListResponse, error)
 	UpdateDevice(ctx context.Context, req CloudSyncDeviceUpdateRequest) (*CloudSyncDeviceUpdateResponse, error)
+}
+
+// CloudSyncPluginSnapshotClient is an optional extension implemented by clients that support per-plugin snapshot pulls.
+type CloudSyncPluginSnapshotClient interface {
+	PluginSnapshot(ctx context.Context, req CloudSyncPluginSnapshotRequest) (*CloudSyncPullResponse, error)
+}
+
+// CloudSyncPluginBackupClient is an optional extension implemented by clients that support daily plugin config backups.
+type CloudSyncPluginBackupClient interface {
+	ListPluginBackups(ctx context.Context, req CloudSyncPluginBackupListRequest) (*CloudSyncPluginBackupListResponse, error)
+	GetPluginBackup(ctx context.Context, req CloudSyncPluginBackupGetRequest) (*CloudSyncPluginBackupGetResponse, error)
+	DeletePluginBackup(ctx context.Context, req CloudSyncPluginBackupDeleteRequest) (*CloudSyncPluginBackupDeleteResponse, error)
+}
+
+// CloudSyncPluginBackupApplier writes decrypted plugin backup settings locally with full permission/local-only guards.
+type CloudSyncPluginBackupApplier interface {
+	RestorePluginSettings(ctx context.Context, pluginID string, settings map[string]string) (applied int, skippedLocal int, skippedSandbox int, err error)
 }
 
 type CloudSyncKeyClient interface {

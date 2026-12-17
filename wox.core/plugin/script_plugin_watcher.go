@@ -165,6 +165,9 @@ func (l *pluginLifecycle) reloadScriptPlugin(ctx context.Context, scriptPath, re
 	}
 
 	logger.Info(ctx, "Successfully reloaded script plugin")
+	util.Go(context.WithoutCancel(ctx), "sync hot-loaded script plugin", func() {
+		syncInstalledPluginAfterInstall(context.WithoutCancel(ctx), metadata.Id)
+	})
 }
 
 // unloadScriptPluginByPath unloads a script plugin by its file path

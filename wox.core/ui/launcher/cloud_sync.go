@@ -798,6 +798,21 @@ func (c *cloudSettingsController) closeCloudStorageDialog() {
 	c.settings.invalidateSettingsWindow()
 }
 
+func (c *cloudSettingsController) openCloudPluginBackupsDialog() {
+	c.SetBackupsDialogOpen(true)
+	c.settings.invalidateSettingsWindow()
+	if c.services != nil {
+		util.Go(c.lifecycleCtx, "refresh cloud plugin backups", func() {
+			c.RefreshCloudPluginBackups(context.Background(), c.services, c.sessionID)
+		})
+	}
+}
+
+func (c *cloudSettingsController) closeCloudPluginBackupsDialog() {
+	c.SetBackupsDialogOpen(false)
+	c.settings.invalidateSettingsWindow()
+}
+
 // onCloudSettingsKey gives the active account/bootstrap modal exclusive keyboard ownership.
 func (c *cloudSettingsController) onCloudSettingsKey(event woxui.KeyEvent) bool {
 	if c.settings.open && c.ConfigNotesOpen() {
@@ -812,6 +827,17 @@ func (c *cloudSettingsController) onCloudSettingsKey(event woxui.KeyEvent) bool 
 				c.CancelCleanupPluginBlobs()
 			} else {
 				c.closeCloudStorageDialog()
+			}
+		}
+		return true
+	}
+	if c.settings.open && c.BackupsDialogOpen() {
+		if event.Key == woxui.KeyEscape {
+			snap := c.Snapshot()
+			if snap.PendingRestoreBackupPluginID != "" || snap.PendingDeleteBackupPluginID != "" {
+				c.CancelBackupConfirm()
+			} else {
+				c.closeCloudPluginBackupsDialog()
 			}
 		}
 		return true

@@ -338,3 +338,127 @@ func TestPrepareUploadsRetiresMissingPluginAfterDeferralLimit(t *testing.T) {
 		t.Fatalf("expected delayed row to be deferred with incremented count, got count=%d sync_after=%d", refreshed.CloudSyncPushFailedCount, refreshed.SyncAfter)
 	}
 }
+
+func TestRestorePluginSettingsEnforcesGuardsAndWritesOplogs(t *testing.T) {
+	initSnapshotterTestDatabase(t)
+	ctx := context.Background()
+	db := database.GetDB()
+
+	applier := NewLocalSettingApplier()
+	applier.instance = func(string) *plugin.Instance { return nil }
+	if _, _, _, err := applier.RestorePluginSettings(ctx, "test-plugin", map[string]string{"k": "v"}); err != cloudsync.ErrPluginNotReady {
+		t.Fatalf("expected ErrPluginNotReady when uninstalled, got %v", err)
+	}
+
+	if err := db.Create(&database.PluginSetting{PluginID: "test-plugin", Key: "localSecret", Value: "keep", IsLocal: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	meta := plugin.Metadata{
+		Runtime: "WASM",
+		SettingDefinitions: definition.PluginSettingDefinitions{{
+			Type:  definition.PluginSettingDefinitionTypeDirPath,
+			Value: &definition.PluginSettingValueDirPath{Key: "AllowedFolder"},
+		}},
+	}
+	applier.instance = func(string) *plugin.Instance { return &plugin.Instance{Metadata: meta} }
+
+	var notified []string
+	origDispatch := dispatchPluginSettingChange
+	dispatchPluginSettingChange = func(_ context.Context, pluginID, key, value string) {
+		notified = append(notified, pluginID+":"+key+"="+value)
+	}
+	t.Cleanup(func() { dispatchPluginSettingChange = origDispatch })
+
+	applied, skippedLocal, skippedSandbox, err := applier.RestorePluginSettings(ctx, "test-plugin", map[string]string{
+		"localSecret":   "overwrite-attempt",
+		"AllowedFolder": "/tmp/hack",
+		"btc_addresses": "bc1q-restored",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied != 1 || skippedLocal != 1 || skippedSandbox != 1 {
+		t.Fatalf("unexpected counts applied=%d local=%d sandbox=%d", applied, skippedLocal, skippedSandbox)
+	}
+
+	var stored database.PluginSetting
+	if err := db.Where("plugin_id = ? AND key = ?", "test-plugin", "btc_addresses").First(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Value != "bc1q-restored" || stored.IsLocal {
+		t.Fatalf("unexpected stored setting: %+v", stored)
+	}
+
+	var oplogs []database.Oplog
+	if err := db.Where("entity_type = ? AND entity_id = ? AND key = ?", cloudsync.EntityPluginSetting, "test-plugin", "btc_addresses").Find(&oplogs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(oplogs) != 1 || oplogs[0].Operation != cloudsync.OpUpsert || oplogs[0].Value != "bc1q-restored" {
+		t.Fatalf("expected fresh upsert oplog, got %+v", oplogs)
+	}
+	if len(notified) != 1 || notified[0] != "test-plugin:btc_addresses=bc1q-restored" {
+		t.Fatalf("unexpected setting notifications: %v", notified)
+	}
+}
+
+func TestRestorePluginSettingsRollsBackAtomicallyOnWriteFailure(t *testing.T) {
+	initSnapshotterTestDatabase(t)
+	ctx := context.Background()
+	db := database.GetDB()
+
+	applier := NewLocalSettingApplier()
+	applier.instance = func(string) *plugin.Instance {
+		return &plugin.Instance{Metadata: plugin.Metadata{Runtime: "WASM"}}
+	}
+
+	var notified []string
+	origDispatch := dispatchPluginSettingChange
+	dispatchPluginSettingChange = func(_ context.Context, pluginID, key, value string) {
+		notified = append(notified, pluginID+":"+key+"="+value)
+	}
+	t.Cleanup(func() { dispatchPluginSettingChange = origDispatch })
+
+	err := db.Exec(`
+		CREATE TRIGGER fail_restore_k_fail
+		BEFORE INSERT ON plugin_settings
+		WHEN NEW.key = 'k_fail'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected write failure');
+		END;
+	`).Error
+	if err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	applied, _, _, err := applier.RestorePluginSettings(ctx, "test-plugin", map[string]string{
+		"k_1":    "v1",
+		"k_2":    "v2",
+		"k_fail": "v3",
+	})
+	if err == nil {
+		t.Fatal("expected error from failing transaction")
+	}
+	if applied != 0 {
+		t.Fatalf("expected 0 applied on rollback, got %d", applied)
+	}
+
+	var settingCount int64
+	if err := db.Model(&database.PluginSetting{}).Where("plugin_id = ?", "test-plugin").Count(&settingCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if settingCount != 0 {
+		t.Fatalf("expected plugin_settings to roll back completely, found %d rows", settingCount)
+	}
+
+	var oplogCount int64
+	if err := db.Model(&database.Oplog{}).Where("entity_type = ? AND entity_id = ?", cloudsync.EntityPluginSetting, "test-plugin").Count(&oplogCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if oplogCount != 0 {
+		t.Fatalf("expected oplogs to roll back completely, found %d rows", oplogCount)
+	}
+
+	if len(notified) != 0 {
+		t.Fatalf("expected zero plugin callbacks on rollback, got %v", notified)
+	}
+}

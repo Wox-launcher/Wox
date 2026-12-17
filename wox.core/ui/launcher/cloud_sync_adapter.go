@@ -27,17 +27,18 @@ func (c *cloudSettingsController) buildCloudSettingsPage(snapshot settingsSnapsh
 	account := c.cloudAccountViewProps(snapshot, contentWidth, imageScale)
 	sync := c.cloudSyncViewProps(snapshot, imageScale)
 	storage := c.cloudStorageViewProps(snapshot, imageScale)
+	backups := c.cloudPluginBackupsViewProps(snapshot, imageScale)
 	devices := c.cloudDevicesViewProps(snapshot, imageScale)
 	// Share the widest translated action, including busy labels, across the sections.
 	actionWidth := theme.Scaled(100)
 	if window := c.settings.settingsNativeWindow(); window != nil {
-		for _, label := range []string{account.SupportLabel, sync.ButtonLabel, storage.ManageLabel} {
+		for _, label := range []string{account.SupportLabel, sync.ButtonLabel, storage.ManageLabel, backups.ViewLabel} {
 			if metrics, err := window.MeasureText(label, woxui.TextStyle{Size: theme.Scaled(woxcomponent.CompactButtonFontSize)}); err == nil {
 				actionWidth = max(actionWidth, metrics.Size.Width+48)
 			}
 		}
 	}
-	account.ActionWidth, sync.ActionWidth, storage.ActionWidth, devices.ActionWidth = actionWidth, actionWidth, actionWidth, actionWidth
+	account.ActionWidth, sync.ActionWidth, storage.ActionWidth, backups.ActionWidth, devices.ActionWidth = actionWidth, actionWidth, actionWidth, actionWidth, actionWidth
 	loadingPlaceholder := ""
 	if (!snapshot.cloud.Loaded && snapshot.cloud.Loading) || (!snapshot.cloud.Account.LoggedIn && !snapshot.cloud.BillingLoaded && snapshot.cloud.BillingLoading) {
 		loadingPlaceholder = c.language.translate("i18n:ui_cloud_sync_loading")
@@ -56,6 +57,7 @@ func (c *cloudSettingsController) buildCloudSettingsPage(snapshot settingsSnapsh
 		Offers:             c.cloudOffersViewProps(snapshot),
 		Sync:               sync,
 		Storage:            storage,
+		Backups:            backups,
 		Devices:            devices,
 		Options:            c.cloudSyncOptionsViewProps(snapshot, imageScale),
 		ConfigNotes:        c.cloudConfigNotesViewProps(snapshot, imageScale),
@@ -1020,6 +1022,176 @@ func (c *cloudSettingsController) buildCloudStorageOverlay(snapshot settingsSnap
 		Height:  height,
 		Storage: c.cloudStorageViewProps(snapshot, imageScale),
 		OnClose: c.closeCloudStorageDialog,
+		Theme:   snapshot.palette,
+	})
+}
+
+func (c *cloudSettingsController) cloudPluginBackupsViewProps(snapshot settingsSnapshot, imageScale float32) launcherview.CloudPluginBackupsProps {
+	acct := snapshot.cloud.Account
+	if !acct.LoggedIn {
+		return launcherview.CloudPluginBackupsProps{Visible: false}
+	}
+
+	installedByID := make(map[string]pluginSettingsPlugin, len(snapshot.cloud.Plugins))
+	for _, p := range snapshot.cloud.Plugins {
+		installedByID[strings.ToLower(p.ID)] = p
+	}
+	var fallbackIcon *woxui.Image
+	iconSize := physicalImageSize(24, imageScale)
+	if c.imageForSurface != nil {
+		fallbackIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginWPM)), iconSize, snapshot.palette.Surface)
+	}
+
+	items := make([]launcherview.CloudPluginBackupItemProps, 0, len(snapshot.cloud.Backups))
+	for _, b := range snapshot.cloud.Backups {
+		lowerID := strings.ToLower(b.PluginID)
+		displayName := b.PluginID + " · " + c.language.translate("i18n:ui_cloud_sync_backups_uninstalled")
+		icon := fallbackIcon
+		installed := false
+		if inst, ok := installedByID[lowerID]; ok {
+			installed = true
+			if strings.TrimSpace(inst.Name) != "" {
+				displayName = inst.Name
+			}
+			if inst.Icon.ImageData != "" && c.imageForSurface != nil {
+				icon = c.imageForSurface(inst.Icon, iconSize, snapshot.palette.Surface)
+			}
+		} else if storeMgr := plugin.GetStoreManager(); storeMgr != nil {
+			if manifest, err := storeMgr.GetStorePluginManifestById(context.Background(), b.PluginID); err == nil && strings.TrimSpace(manifest.Name) != "" {
+				displayName = manifest.GetName(context.Background()) + " · " + c.language.translate("i18n:ui_cloud_sync_backups_uninstalled")
+			}
+		}
+
+		updatedText := "-"
+		if b.UpdatedAt > 0 {
+			updatedText = time.UnixMilli(b.UpdatedAt).Local().Format("2006-01-02 15:04")
+		}
+		detail := strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_backups_item_detail"), "{count}", fmt.Sprint(b.RecordCount))
+		detail = strings.ReplaceAll(detail, "{time}", updatedText)
+
+		restoreEnabled := installed && snapshot.cloud.BackupActionBusyPluginID == ""
+		restoreTooltip := ""
+		if !installed {
+			restoreTooltip = c.language.translate("i18n:ui_cloud_sync_backups_install_required")
+		} else if snapshot.cloud.Sync.KeyStatus.Available && snapshot.cloud.Sync.KeyStatus.Version > 0 && b.KeyVersion != snapshot.cloud.Sync.KeyStatus.Version {
+			restoreEnabled = false
+			restoreTooltip = c.language.translate("i18n:ui_cloud_sync_backups_key_mismatch")
+		}
+
+		pluginID := b.PluginID
+		pluginName := displayName
+		deleteEnabled := snapshot.cloud.BackupActionBusyPluginID == ""
+		items = append(items, launcherview.CloudPluginBackupItemProps{
+			PluginID:       pluginID,
+			Name:           pluginName,
+			Detail:         detail,
+			Icon:           icon,
+			Installed:      installed,
+			RestoreLabel:   c.language.translate("i18n:ui_cloud_sync_backups_restore"),
+			RestoreEnabled: restoreEnabled,
+			RestoreTooltip: restoreTooltip,
+			DeleteLabel:    c.language.translate("i18n:ui_cloud_sync_backups_delete"),
+			DeleteEnabled:  deleteEnabled,
+			OnRestore:      func() { c.RequestRestorePluginBackup(pluginID, pluginName) },
+			OnDelete:       func() { c.RequestDeletePluginBackup(pluginID, pluginName) },
+		})
+	}
+
+	confirmTitle := ""
+	confirmMessage := ""
+	confirmButtonLabel := ""
+	var onConfirm func()
+	if snapshot.cloud.PendingRestoreBackupPluginID != "" {
+		pluginID := snapshot.cloud.PendingRestoreBackupPluginID
+		pluginName := snapshot.cloud.PendingRestoreBackupName
+		confirmTitle = c.language.translate("i18n:ui_cloud_sync_backups_restore_confirm_title")
+		confirmMessage = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_backups_restore_confirm_message"), "{name}", pluginName)
+		confirmButtonLabel = c.language.translate("i18n:ui_cloud_sync_backups_restore")
+		onConfirm = func() {
+			util.Go(c.lifecycleCtx, "restore cloud plugin backup", func() {
+				c.ConfirmRestorePluginBackup(context.Background(), c.services, c.sessionID, pluginID, pluginName)
+			})
+		}
+	} else if snapshot.cloud.PendingDeleteBackupPluginID != "" {
+		pluginID := snapshot.cloud.PendingDeleteBackupPluginID
+		pluginName := snapshot.cloud.PendingDeleteBackupName
+		confirmTitle = c.language.translate("i18n:ui_cloud_sync_backups_delete_confirm_title")
+		confirmMessage = strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_backups_delete_confirm_message"), "{name}", pluginName)
+		confirmButtonLabel = c.language.translate("i18n:ui_cloud_sync_backups_delete")
+		onConfirm = func() {
+			util.Go(c.lifecycleCtx, "delete cloud plugin backup", func() {
+				c.ConfirmDeletePluginBackup(context.Background(), c.services, c.sessionID, pluginID)
+			})
+		}
+	}
+
+	statusColor := snapshot.palette.Success
+	if snapshot.cloud.BackupsStatusIsError {
+		statusColor = snapshot.palette.Error
+	}
+
+	var viewIcon *woxui.Image
+	if c.imageForTint != nil {
+		viewIcon = c.imageForTint(fromCoreImage(icons.Get(icons.SettingsDataBackup)), &snapshot.palette.Text, physicalImageSize(16, imageScale))
+	}
+
+	viewEnabled := cloudSyncReady(snapshot) && cloudAccountHasPaidPro(acct) && !snapshot.cloud.Account.SessionExpired && snapshot.cloud.Busy == ""
+	return launcherview.CloudPluginBackupsProps{
+		Visible:            cloudAccountHasPaidPro(acct) && cloudSyncReady(snapshot),
+		SectionLabel:       c.language.translate("i18n:ui_cloud_sync_backups_title"),
+		Tips:               c.language.translate("i18n:ui_cloud_sync_backups_tips"),
+		ViewLabel:          c.language.translate("i18n:ui_cloud_sync_backups_view"),
+		ViewIcon:           viewIcon,
+		ViewEnabled:        viewEnabled,
+		CloseLabel:         c.language.translate("i18n:ui_close"),
+		Loaded:             snapshot.cloud.BackupsLoaded,
+		Loading:            snapshot.cloud.BackupsLoading,
+		LoadingLabel:       c.language.translate("i18n:ui_cloud_sync_backups_loading"),
+		Error:              snapshot.cloud.BackupsError,
+		RetryLabel:         c.language.translate("i18n:ui_cloud_storage_retry"),
+		EmptyLabel:         c.language.translate("i18n:ui_cloud_sync_backups_empty"),
+		StatusMessage:      snapshot.cloud.BackupsStatusMessage,
+		StatusColor:        statusColor,
+		Items:              items,
+		ConfirmTitle:       confirmTitle,
+		ConfirmMessage:     confirmMessage,
+		ConfirmButtonLabel: confirmButtonLabel,
+		CancelButtonLabel:  c.language.translate("i18n:ui_cancel"),
+		OnOpen:             c.openCloudPluginBackupsDialog,
+		OnRefresh: func() {
+			util.Go(c.lifecycleCtx, "retry cloud plugin backups", func() {
+				c.RefreshCloudPluginBackups(context.Background(), c.services, c.sessionID)
+			})
+		},
+		OnConfirm: onConfirm,
+		OnCancel:  c.CancelBackupConfirm,
+	}
+}
+
+// cloudAccountHasPaidPro returns true only for paid/Pro entitlements (active Pass or active subscription),
+// excluding trial, legacy free, expired, and free accounts.
+func cloudAccountHasPaidPro(status cloudAccountStatus) bool {
+	if !status.SyncEligible {
+		return false
+	}
+	if status.Entitlement == nil {
+		return strings.EqualFold(status.Plan, "pro")
+	}
+	switch status.Entitlement.Status {
+	case account.EntitlementStatusActivePass, account.EntitlementStatusActiveSubscription:
+		return true
+	default:
+		return false
+	}
+}
+
+// buildCloudPluginBackupsOverlay maps the daily plugin backup list into a modal dialog.
+func (c *cloudSettingsController) buildCloudPluginBackupsOverlay(snapshot settingsSnapshot, width, height, imageScale float32) woxwidget.Widget {
+	return launcherview.CloudPluginBackupsDialog(launcherview.CloudPluginBackupsDialogProps{
+		Width:   width,
+		Height:  height,
+		Backups: c.cloudPluginBackupsViewProps(snapshot, imageScale),
+		OnClose: c.closeCloudPluginBackupsDialog,
 		Theme:   snapshot.palette,
 	})
 }

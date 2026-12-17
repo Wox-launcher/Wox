@@ -188,3 +188,24 @@ func (s *Service) Status(ctx context.Context) ServiceStatus {
 
 	return status
 }
+
+func (s *Service) ListPluginBackups(ctx context.Context) ([]CloudSyncPluginBackupSummary, error) {
+	if s == nil || s.Manager == nil {
+		return nil, fmt.Errorf("cloud sync is not configured")
+	}
+	return s.Manager.ListPluginBackups(ctx)
+}
+
+func (s *Service) RestorePluginBackup(ctx context.Context, pluginID string) (CloudSyncPluginBackupRestoreResult, error) {
+	if s == nil || s.Manager == nil {
+		return CloudSyncPluginBackupRestoreResult{}, fmt.Errorf("cloud sync is not configured")
+	}
+	return s.Manager.RestorePluginBackup(ctx, pluginID)
+}
+
+func (s *Service) DeletePluginBackup(ctx context.Context, pluginID string) error {
+	if s == nil || s.Manager == nil {
+		return fmt.Errorf("cloud sync is not configured")
+	}
+	return s.Manager.DeletePluginBackup(ctx, pluginID)
+}

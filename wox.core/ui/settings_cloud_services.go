@@ -322,6 +322,36 @@ func (s *CoreServices) RevokeCloudDevice(ctx context.Context, sessionID string, 
 	return deviceClient.RevokeDevice(ctx, cloudsync.CloudSyncDeviceRevokeRequest{DeviceID: deviceID, TargetDeviceID: targetDeviceID})
 }
 
+// ListCloudPluginBackups lists the user's daily plugin configuration backups from wox-sync.
+func (s *CoreServices) ListCloudPluginBackups(ctx context.Context, sessionID string) ([]cloudsync.CloudSyncPluginBackupSummary, error) {
+	ctx = uiServiceContext(ctx, sessionID)
+	service := cloudsync.GetService()
+	if service == nil || service.Manager == nil {
+		return nil, errors.New("cloud sync is not configured")
+	}
+	return service.ListPluginBackups(ctx)
+}
+
+// RestoreCloudPluginBackup restores a plugin's daily cloud backup into local plugin settings.
+func (s *CoreServices) RestoreCloudPluginBackup(ctx context.Context, sessionID string, pluginID string) (cloudsync.CloudSyncPluginBackupRestoreResult, error) {
+	ctx = uiServiceContext(ctx, sessionID)
+	service := cloudsync.GetService()
+	if service == nil || service.Manager == nil {
+		return cloudsync.CloudSyncPluginBackupRestoreResult{}, errors.New("cloud sync is not configured")
+	}
+	return service.RestorePluginBackup(ctx, pluginID)
+}
+
+// DeleteCloudPluginBackup deletes a plugin's cloud configuration backup.
+func (s *CoreServices) DeleteCloudPluginBackup(ctx context.Context, sessionID string, pluginID string) error {
+	ctx = uiServiceContext(ctx, sessionID)
+	service := cloudsync.GetService()
+	if service == nil || service.Manager == nil {
+		return errors.New("cloud sync is not configured")
+	}
+	return service.DeletePluginBackup(ctx, pluginID)
+}
+
 func configuredAccountService() (*account.Service, error) {
 	service := account.GetService()
 	if service == nil {

@@ -276,21 +276,106 @@ func (s *PluginSettingStore) DeleteAll() error {
 	})
 }
 
+// PluginSettingSyncEntry represents one plugin setting write inside a transactional batch.
+type PluginSettingSyncEntry struct {
+	Key      string
+	Value    interface{}
+	Syncable bool
+}
+
 func (s *PluginSettingStore) SetWithSync(key string, value interface{}, syncable bool) error {
+	return s.SetManyWithSync([]PluginSettingSyncEntry{{
+		Key:      key,
+		Value:    value,
+		Syncable: syncable,
+	}})
+}
+
+// PluginSettingRestoreChange reports a setting written during a transactional backup restore.
+type PluginSettingRestoreChange struct {
+	Key     string
+	Value   string
+	Changed bool
+}
+
+// writeSyncEntry persists one plugin setting and updates its sync oplog within an active transaction.
+func (s *PluginSettingStore) writeSyncEntry(entry PluginSettingSyncEntry) error {
+	if err := s.set(entry.Key, entry.Value, !entry.Syncable); err != nil {
+		return err
+	}
+	if !entry.Syncable {
+		return s.discardPendingOplogs(entry.Key)
+	}
+	return s.logOplog(entry.Key, entry.Value, cloudsync.OpUpsert)
+}
+
+// SetManyWithSync writes multiple plugin settings and their oplogs in a single atomic transaction.
+func (s *PluginSettingStore) SetManyWithSync(entries []PluginSettingSyncEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
 	return cloudsync.WithLocalSyncMutation(func() error {
 		return retrySQLiteWrite(func() error {
 			return s.db.Transaction(func(tx *gorm.DB) error {
 				txStore := &PluginSettingStore{db: tx, pluginId: s.pluginId}
-				if err := txStore.set(key, value, !syncable); err != nil {
-					return err
+				for _, entry := range entries {
+					if err := txStore.writeSyncEntry(entry); err != nil {
+						return err
+					}
 				}
-				if !syncable {
-					return txStore.discardPendingOplogs(key)
-				}
-				return txStore.logOplog(key, value, cloudsync.OpUpsert)
+				return nil
 			})
 		})
 	})
+}
+
+// RestoreManyWithSync atomically checks is_local inside the transaction, skips local-only keys,
+// writes remaining plugin settings + oplogs, and returns the committed changes.
+func (s *PluginSettingStore) RestoreManyWithSync(entries []PluginSettingSyncEntry) ([]PluginSettingRestoreChange, int, error) {
+	if len(entries) == 0 {
+		return nil, 0, nil
+	}
+	var applied []PluginSettingRestoreChange
+	var skippedLocal int
+	err := cloudsync.WithLocalSyncMutation(func() error {
+		return retrySQLiteWrite(func() error {
+			applied = make([]PluginSettingRestoreChange, 0, len(entries))
+			skippedLocal = 0
+			return s.db.Transaction(func(tx *gorm.DB) error {
+				var existingRows []database.PluginSetting
+				if err := tx.Select("key", "value", "is_local").Where("plugin_id = ?", s.pluginId).Find(&existingRows).Error; err != nil {
+					return err
+				}
+				existingByKey := make(map[string]database.PluginSetting, len(existingRows))
+				for _, row := range existingRows {
+					existingByKey[row.Key] = row
+				}
+
+				txStore := &PluginSettingStore{db: tx, pluginId: s.pluginId}
+				for _, entry := range entries {
+					existing, ok := existingByKey[entry.Key]
+					if ok && existing.IsLocal {
+						skippedLocal++
+						continue
+					}
+					if err := txStore.writeSyncEntry(entry); err != nil {
+						return err
+					}
+					rawValue := fmt.Sprint(entry.Value)
+					applied = append(applied, PluginSettingRestoreChange{
+						Key:     entry.Key,
+						Value:   rawValue,
+						Changed: !ok || existing.Value != rawValue,
+					})
+				}
+				return nil
+			})
+		})
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return applied, skippedLocal, nil
 }
 
 func (s *PluginSettingStore) DeleteWithSync(key string, syncable bool) error {

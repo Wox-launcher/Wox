@@ -641,6 +641,9 @@ type CloudSyncOperationSettingsServices interface {
 	SyncCloud(ctx context.Context, sessionID string) error
 	JoinCloudDevice(ctx context.Context, sessionID string) error
 	RevokeCloudDevice(ctx context.Context, sessionID string, targetDeviceID string) (*cloudsync.CloudSyncDeviceRevokeResponse, error)
+	ListCloudPluginBackups(ctx context.Context, sessionID string) ([]cloudsync.CloudSyncPluginBackupSummary, error)
+	RestoreCloudPluginBackup(ctx context.Context, sessionID string, pluginID string) (cloudsync.CloudSyncPluginBackupRestoreResult, error)
+	DeleteCloudPluginBackup(ctx context.Context, sessionID string, pluginID string) error
 }
 
 // SettingsServices combines typed settings domains exposed by core.

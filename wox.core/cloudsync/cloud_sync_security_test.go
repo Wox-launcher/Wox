@@ -432,7 +432,7 @@ func (c *blockingPullClient) Pull(ctx context.Context, req CloudSyncPullRequest)
 func TestRetryPendingRetiresAfterMaxAttempts(t *testing.T) {
 	initCloudSyncTestDatabase(t)
 	ctx := t.Context()
-	applier := &testCloudSyncApplier{err: ErrPluginNotReady}
+	applier := &testCloudSyncApplier{err: errors.New("temporary storage busy")}
 	manager := NewCloudSyncManager(DefaultCloudSyncConfig(), CloudSyncDependencies{
 		Applier:      applier,
 		Crypto:       NewAesGcmCrypto(staticKeyProvider{make([]byte, 32), 1}),
@@ -443,9 +443,9 @@ func TestRetryPendingRetiresAfterMaxAttempts(t *testing.T) {
 	require.NoError(t, err)
 	c2, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "p2", Key: "k2", Operation: OpUpsert, Timestamp: 100, Value: "v2"}, RecordLegacy)
 	require.NoError(t, err)
-	require.NoError(t, saveRetries(ctx, []CloudSyncRecord{
-		{EntityType: c1.EntityType, PluginID: c1.PluginID, Key: c1.Key, Op: c1.Op, ClientTs: 100, Value: c1.Value},
-		{EntityType: c2.EntityType, PluginID: c2.PluginID, Key: c2.Key, Op: c2.Op, ClientTs: 100, Value: c2.Value},
+	require.NoError(t, saveRetries(ctx, []cloudSyncRetryItem{
+		{Record: CloudSyncRecord{EntityType: c1.EntityType, PluginID: c1.PluginID, Key: c1.Key, Op: c1.Op, ClientTs: 100, Value: c1.Value}, Reason: CloudSyncRetryReasonTransient},
+		{Record: CloudSyncRecord{EntityType: c2.EntityType, PluginID: c2.PluginID, Key: c2.Key, Op: c2.Op, ClientTs: 100, Value: c2.Value}, Reason: CloudSyncRetryReasonTransient},
 	}))
 	var rows []database.CloudSyncRetry
 	require.NoError(t, database.GetDB().Order("id asc").Find(&rows).Error)

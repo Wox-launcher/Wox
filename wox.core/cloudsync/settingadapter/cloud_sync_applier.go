@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"wox/cloudsync"
@@ -164,6 +165,51 @@ func (a *LocalSettingApplier) ApplyPluginSetting(ctx context.Context, pluginID s
 	default:
 		return fmt.Errorf("unknown oplog op: %s", op)
 	}
+}
+
+// RestorePluginSettings merges decrypted backup settings into an installed plugin's local store,
+// skipping local-only and sandboxed directory-path keys and writing fresh syncable oplogs.
+func (a *LocalSettingApplier) RestorePluginSettings(ctx context.Context, pluginID string, settings map[string]string) (applied int, skippedLocal int, skippedSandbox int, err error) {
+	instance := a.instance(pluginID)
+	if instance == nil {
+		return 0, 0, 0, cloudsync.ErrPluginNotReady
+	}
+	db := database.GetDB()
+	if db == nil {
+		return 0, 0, 0, fmt.Errorf("database not initialized")
+	}
+
+	keys := make([]string, 0, len(settings))
+	for k := range settings {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	store := setting.NewPluginSettingStore(db, pluginID)
+	entries := make([]setting.PluginSettingSyncEntry, 0, len(keys))
+	for _, key := range keys {
+		if instance.IsSandboxed() && instance.Metadata.IsDirPathSettingKey(key) {
+			skippedSandbox++
+			continue
+		}
+		entries = append(entries, setting.PluginSettingSyncEntry{
+			Key:      key,
+			Value:    settings[key],
+			Syncable: true,
+		})
+	}
+
+	restored, skippedLocal, err := store.RestoreManyWithSync(entries)
+	if err != nil {
+		return 0, 0, skippedSandbox, err
+	}
+
+	for _, item := range restored {
+		if item.Changed {
+			dispatchPluginSettingChange(ctx, pluginID, normalizePluginSettingKey(item.Key), item.Value)
+		}
+	}
+	return len(restored), skippedLocal, skippedSandbox, nil
 }
 
 func (a *LocalSettingApplier) rememberPluginSettingNotice(pluginID string, key string, value string) {
