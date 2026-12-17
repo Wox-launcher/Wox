@@ -1931,6 +1931,45 @@ func TestWidgetMultiItemMetricsAndChartsSelection(t *testing.T) {
 	})
 }
 
+// Only presses outside the add button can drag a library card into the preview.
+func TestWidgetLibraryDragStart(t *testing.T) {
+	var added, dropped int
+	p := WidgetManagerProps{Width: 720, Height: 640, Back: "Back", SearchLabel: "Search", Add: "Add", Available: []WidgetManagerEntry{{
+		ID: "stock", Name: "Stock chart",
+		Activate: func() { added++ },
+		Place:    func(string, bool) { dropped++ },
+	}}}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(p) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 1440, Height: 1280}, Scale: 2}
+	host.Frame(&ui.DisplayList{}, frame)
+	center := func(key widget.Key) ui.Point {
+		t.Helper()
+		b, ok := host.BoundsForKey(key)
+		require.True(t, ok)
+		return ui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}
+	}
+	drag := func(from, to ui.Point) {
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: from})
+		host.Frame(&ui.DisplayList{}, frame)
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Button: ui.PointerButtonPrimary, Position: to})
+		host.Frame(&ui.DisplayList{}, frame)
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: to})
+		host.Frame(&ui.DisplayList{}, frame)
+	}
+	plus, preview := center("stock"), center(widgetPreviewRow)
+	drag(plus, preview)
+	require.Zero(t, dropped)
+	require.Zero(t, added)
+	drag(center("stock/card"), preview)
+	require.Equal(t, 1, dropped)
+	require.Zero(t, added)
+	drag(plus, ui.Point{X: plus.X + 6, Y: plus.Y})
+	require.Equal(t, 1, added)
+	require.Equal(t, 1, dropped)
+}
+
 // Hovering the library add button shows a high-contrast circle, and clicking it
 // launches a flying card overlay from the clicked card up to the newly added slot.
 func TestWidgetLibraryAddHoverAndFlyAnimation(t *testing.T) {

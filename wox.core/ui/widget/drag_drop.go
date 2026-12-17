@@ -23,10 +23,12 @@ type DragRegion struct {
 	Key                   Key
 	Scope                 *DragScope
 	SourceKey, SourceType string
-	Horizontal            bool
-	Positions             func(sourceType string) []DropPosition
-	OnDrop                func(source string, position DropPosition)
-	OnHoverInside         func(source string)
+	// ExcludeDragStartKey reserves presses in a keyed subtree for its own controls.
+	ExcludeDragStartKey Key
+	Horizontal          bool
+	Positions           func(sourceType string) []DropPosition
+	OnDrop              func(source string, position DropPosition)
+	OnHoverInside       func(source string)
 	// CapturePreview records the source once when the drag threshold is crossed.
 	CapturePreview bool
 	// OnDragFeedback receives window-local logical geometry and a zero value on release or cancellation.
@@ -145,11 +147,19 @@ func (h *Host) handleRegionDrag(e ui.PointerEvent) bool {
 	d := &h.regionDrag
 	if e.Kind == ui.PointerDown && e.Button == ui.PointerButtonPrimary {
 		h.cancelRegionDrag()
-		for n := h.root.hitTest(e.Position); n != nil; n = n.parent {
+		hit := h.root.hitTest(e.Position)
+		for n := hit; n != nil; n = n.parent {
 			if g := n.gesture; g != nil && (g.onSelectionStart != nil || g.onPanStart != nil) {
 				break
 			}
 			if w := n.dragRegion; w != nil && w.SourceType != "" {
+				if w.ExcludeDragStartKey != "" {
+					for child := hit; child != n; child = child.parent {
+						if child.key == w.ExcludeDragStartKey {
+							return false
+						}
+					}
+				}
 				*d = regionDrag{source: n.id, sourceKey: w.Key, scope: w.Scope, start: e.Position, grab: n.localPoint(e.Position)}
 				break
 			}

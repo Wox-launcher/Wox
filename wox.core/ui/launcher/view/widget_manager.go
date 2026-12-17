@@ -248,7 +248,10 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 			OnTap: func() { ctx.SetState(func() { s.selectedLibraryID = item.ID }) },
 			Child: widget.Align{Width: cellWidth - 2*cellInset, Height: cellHeight, Vertical: .5, Child: content}})
 		if count < widgetmodel.MaxCards {
-			tile = widget.DragRegion{Key: widget.Key(item.ID + "-drag"), Scope: &s.scope, SourceKey: item.ID, SourceType: string(widgetLibrarySource), OnDragFeedback: onDrag, Child: tile}
+			tile = widget.DragRegion{
+				Key: widget.Key(item.ID + "-drag"), Scope: &s.scope, SourceKey: item.ID, SourceType: string(widgetLibrarySource),
+				ExcludeDragStartKey: widget.Key(item.ID), OnDragFeedback: onDrag, Child: tile,
+			}
 		}
 		tiles = append(tiles, tile)
 	}
