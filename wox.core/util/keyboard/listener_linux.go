@@ -46,6 +46,15 @@ func RegisterGlobalHotkey(modifiers Modifier, key Key, callback func()) (HotkeyR
 	return registerGlobalHotkeyLinuxX11(modifiers, key, callback)
 }
 
+// WaylandHotkeyBindingStatus distinguishes native bindings from portal registrations
+// so callers only check desktop identity where portal authorization applies.
+func WaylandHotkeyBindingStatus() (bound, usesPortal bool) {
+	if isHyprlandSession() {
+		return hasHyprlandHotkeyBindings(), false
+	}
+	return HasWaylandPortalHotkeyBindings(), true
+}
+
 func registerGlobalHotkeysLinux(specs []GlobalHotkeySpec) (HotkeyRegistration, bool, error) {
 	if !IsWaylandSession() {
 		return nil, false, nil

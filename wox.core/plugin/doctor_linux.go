@@ -59,7 +59,7 @@ func checkGnomeTrayIndicator(ctx context.Context) (DoctorCheckResult, bool) {
 }
 
 // checkWaylandDesktopLaunch uses the launch identity as a fallback when no
-// successful portal binding is available.
+// successful shortcut binding is available.
 func checkWaylandDesktopLaunch(ctx context.Context) (DoctorCheckResult, bool) {
 	if !util.IsLinuxWaylandSession() {
 		return DoctorCheckResult{}, false
@@ -72,10 +72,13 @@ func checkWaylandDesktopLaunch(ctx context.Context) (DoctorCheckResult, bool) {
 		Action:      func(ctx context.Context, actionContext ActionContext) {},
 	}
 
+	bound, usesPortal := keyboard.WaylandHotkeyBindingStatus()
 	switch {
-	case keyboard.HasWaylandPortalHotkeyBindings():
+	case bound:
 		result.Passed = true
 		result.Description = "i18n:plugin_doctor_wayland_desktop_launch_shortcuts_bound"
+	case !usesPortal:
+		return DoctorCheckResult{}, false
 	case util.IsLinuxLaunchedFromStableDesktopEntry():
 		result.Passed = true
 		result.Description = "i18n:plugin_doctor_wayland_desktop_launch_ok"

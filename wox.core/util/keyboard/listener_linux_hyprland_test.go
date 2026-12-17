@@ -165,3 +165,17 @@ func TestUnregisterHyprlandHotkeyCallbacks(t *testing.T) {
 		t.Fatalf("callback for %q was removed unexpectedly", retainedKey)
 	}
 }
+
+// Doctor must recognize native registrations without a portal session.
+func TestWaylandHotkeyBindingsOnHyprland(t *testing.T) {
+	t.Setenv("XDG_SESSION_TYPE", "wayland")
+	t.Setenv("WAYLAND_DISPLAY", "wayland-1")
+	t.Setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+	for _, active := range []bool{true, false} {
+		setHyprlandBindsActiveForTest(t, active)
+		bound, usesPortal := WaylandHotkeyBindingStatus()
+		if bound != active || usesPortal {
+			t.Fatalf("active=%v: bound=%v usesPortal=%v", active, bound, usesPortal)
+		}
+	}
+}

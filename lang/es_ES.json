@@ -2773,7 +2773,7 @@
   "plugin_doctor_gnome_tray_open_extension": "Abrir la página de extensión de GNOME",
   "plugin_doctor_wayland_desktop_launch": "Portal de atajos de Wayland",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox se inició con su identidad de escritorio estable. Los permisos del portal de acceso rápido global Wayland se pueden igualar a Wox.",
-  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "El portal de Wayland aceptó las asignaciones de atajos globales de Wox.",
+  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wox ha registrado los atajos globales en Wayland.",
   "plugin_doctor_wayland_desktop_launch_missing": "No se pudo verificar la identidad de escritorio de Wox. Si los atajos globales fallan, cierra Wox y vuelve a abrirlo desde el menú de aplicaciones del sistema.",
   "plugin_doctor_linux_input_group": "Acceso al dispositivo de entrada Linux",
   "plugin_doctor_linux_input_group_ok": "El acceso de lectura del teclado Evdev está disponible. Los atajos de teclado con doble modificador (por ejemplo, Ctrl doble) pueden funcionar.",

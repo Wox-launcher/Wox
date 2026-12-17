@@ -2718,7 +2718,7 @@
   "plugin_doctor_gnome_tray_open_extension": "فتح صفحة إضافة GNOME",
   "plugin_doctor_wayland_desktop_launch": "بوابة الاختصارات على Wayland",
   "plugin_doctor_wayland_desktop_launch_ok": "تم تشغيل Wox بهويته الثابتة على سطح المكتب. يمكن مطابقة أذونات بوابة اختصارات Wayland العامة مع Wox.",
-  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "قبلت بوابة Wayland روابط الاختصارات العامة الخاصة بـ Wox.",
+  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "سجّل Wox اختصارات لوحة المفاتيح العامة على Wayland.",
   "plugin_doctor_wayland_desktop_launch_missing": "تعذّر التحقق من هوية Wox على سطح المكتب. إذا فشلت الاختصارات العامة، فأغلق Wox ثم أعد فتحه من قائمة تطبيقات النظام.",
   "plugin_doctor_linux_input_group": "الوصول إلى أجهزة الإدخال في Linux",
   "plugin_doctor_linux_input_group_ok": "إمكانية قراءة لوحة مفاتيح evdev متاحة. يمكن أن تعمل اختصارات المُعدِّلات المزدوجة (مثل Ctrl مزدوجًا).",

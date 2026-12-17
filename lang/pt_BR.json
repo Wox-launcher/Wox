@@ -2595,7 +2595,7 @@
   "plugin_doctor_gnome_tray_open_extension": "Abrir página da extensão GNOME",
   "plugin_doctor_wayland_desktop_launch": "Portal de atalhos do Wayland",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox was started with its stable desktop identity. Wayland global shortcut portal permissions can be matched to Wox.",
-  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "O portal do Wayland aceitou os atalhos globais configurados no Wox.",
+  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "O Wox registrou os atalhos globais no Wayland.",
   "plugin_doctor_wayland_desktop_launch_missing": "Não foi possível verificar a identidade de aplicativo do Wox. Se os atalhos globais falharem, feche o Wox e abra-o novamente pelo menu de aplicativos do sistema.",
   "plugin_doctor_linux_input_group": "Acesso a dispositivos de entrada Linux",
   "plugin_doctor_linux_input_group_ok": "Acesso de leitura evdev está disponível. Atalhos com modificador duplo podem funcionar.",

@@ -2781,7 +2781,7 @@
   "plugin_doctor_gnome_tray_open_extension": "GNOME 拡張機能ページを開く",
   "plugin_doctor_wayland_desktop_launch": "Wayland ショートカットポータル",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox は安定したデスクトップ ID で起動されました。Wayland グローバルショートカットポータルの権限を Wox に一致させることができます。",
-  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wayland ポータルが Wox のグローバルショートカットの割り当てを受け付けました。",
+  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wox は Wayland でグローバルショートカットを登録しました。",
   "plugin_doctor_wayland_desktop_launch_missing": "Wox のデスクトップアプリ ID を確認できませんでした。グローバルショートカットが動作しない場合は、Wox を終了してシステムのアプリケーションメニューから起動し直してください。",
   "plugin_doctor_linux_input_group": "Linux 入力デバイスアクセス",
   "plugin_doctor_linux_input_group_ok": "Evdev キーボード読み取りアクセスが利用可能です。ダブル修飾キーホットキー(例 : ダブルCtrl)が動作します。",

@@ -2799,7 +2799,7 @@
   "plugin_doctor_gnome_tray_open_extension": "Open GNOME extension page",
   "plugin_doctor_wayland_desktop_launch": "Wayland shortcut portal",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox was started with its stable desktop identity. Wayland global shortcut portal permissions can be matched to Wox.",
-  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "The Wayland portal accepted Wox's global shortcut bindings.",
+  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wox registered global shortcuts on Wayland.",
   "plugin_doctor_wayland_desktop_launch_missing": "Wox's desktop identity could not be verified. If global shortcuts fail, quit Wox and reopen it from the system application menu.",
   "plugin_doctor_linux_input_group": "Linux input device access",
   "plugin_doctor_linux_input_group_ok": "Evdev keyboard read access is available. Double-modifier hotkeys (e.g. double Ctrl) can work.",

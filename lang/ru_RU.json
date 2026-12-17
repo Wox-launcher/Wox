@@ -2596,7 +2596,7 @@
   "plugin_doctor_gnome_tray_open_extension": "Открыть страницу расширения GNOME",
   "plugin_doctor_wayland_desktop_launch": "Портал сочетаний клавиш Wayland",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox was started with its stable desktop identity. Wayland global shortcut portal permissions can be matched to Wox.",
-  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Портал Wayland принял настройки глобальных сочетаний клавиш Wox.",
+  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wox зарегистрировал глобальные сочетания клавиш в Wayland.",
   "plugin_doctor_wayland_desktop_launch_missing": "Не удалось подтвердить идентификатор приложения Wox. Если глобальные сочетания клавиш не работают, закройте Wox и снова запустите его из системного меню приложений.",
   "plugin_doctor_linux_input_group": "Доступ к устройствам ввода Linux",
   "plugin_doctor_linux_input_group_ok": "Доступ к чтению клавиатуры evdev доступен. Горячие клавиши с двойным модификатором могут работать.",

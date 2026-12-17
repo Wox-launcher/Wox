@@ -2780,7 +2780,7 @@
   "plugin_doctor_gnome_tray_open_extension": "GNOME 확장 페이지 열기",
   "plugin_doctor_wayland_desktop_launch": "Wayland 단축키 포털",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox가 안정적인 데스크톱 ID로 시작되었습니다. Wayland 전역 단축키 포털 권한을 Wox와 일치시킬 수 있습니다.",
-  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wayland 포털에서 Wox의 전역 단축키 바인딩을 수락했습니다.",
+  "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wox가 Wayland에서 전역 단축키를 등록했습니다.",
   "plugin_doctor_wayland_desktop_launch_missing": "Wox의 데스크톱 앱 ID를 확인할 수 없습니다. 전역 단축키가 작동하지 않으면 Wox를 종료한 뒤 시스템 앱 메뉴에서 다시 실행하세요.",
   "plugin_doctor_linux_input_group": "Linux 입력 장치 액세스",
   "plugin_doctor_linux_input_group_ok": "Evdev 키보드 읽기 액세스를 사용할 수 있습니다. 보조 키 두 번 누르기 단축키(예: Ctrl 두 번 누르기)가 작동할 수 있습니다.",
